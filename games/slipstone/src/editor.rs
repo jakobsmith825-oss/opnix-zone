@@ -9,11 +9,11 @@ use crate::{
     level::{Kind, Laws, Level, MAX_PIECES, Piece, Skin, TINTS, Unit},
     look::look,
     menus::{Page, Pages},
-    physics::{Course, DT, World as CourseWorld, clock},
+    physics::{DT, Power, World as CourseWorld, clock},
     race::{Launch, Phase, Racer, Rig, Run, Scene, Source},
     save::{self, Profile, Settings},
     sound::{Fx, Speaker},
-    stage::{Builder, Kit, Stage, dress},
+    stage::{Builder, Kit, Stage, model},
     ui::{self, DIM, INK, cap, paint, text},
 };
 use bevy::{pbr::NotShadowCaster, prelude::*, window::PrimaryWindow};
@@ -142,8 +142,8 @@ struct Dial {
 fn reach(piece: &Piece) -> i32 {
     match piece.kind {
         Kind::Box => piece.p[2] as i32 / 2,
-        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt => piece.p[1] as i32 / 2,
-        Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome => piece.p[0] as i32,
+        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => piece.p[1] as i32 / 2,
+        Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel => piece.p[0] as i32,
         _ => 0,
     }
 }
@@ -155,7 +155,10 @@ pub fn mirrored(mut p: Piece) -> Piece {
     match p.kind {
         Kind::Bend | Kind::Spiral => p.p[4] = 1 - p.p[4],
         Kind::PipeBend => p.p[3] = 1 - p.p[3],
-        Kind::Loop => p.p[2] = -p.p[2],
+        Kind::Loop | Kind::Rails => p.p[2] = -p.p[2],
+        Kind::Corkscrew => p.p[3] = 1 - p.p[3],
+        Kind::Carousel => p.p[5] = 1 - p.p[5],
+        Kind::Roller if p.p[3] == 0 => p.p[2] = -p.p[2],
         Kind::Mover | Kind::Warp => p.p[if p.kind == Kind::Mover { 2 } else { 0 }] *= -1,
         Kind::Spinner | Kind::Turntable => p.p[3] = 1 - p.p[3],
         _ => {}
@@ -273,6 +276,10 @@ impl Editor {
         save::save_level(&self.file, &self.level)
     }
 
+    pub fn shelf(&self) -> usize {
+        self.shelf
+    }
+
     pub fn say(&mut self, text: impl Into<String>) {
         self.note = (text.into(), 2.6);
     }
@@ -315,7 +322,11 @@ impl Editor {
                     ("UP / ALONG", _) => ["UP", "ALONG"][v.clamp(0, 1) as usize].into(),
                     ("BACKWARDS", _) => ["NO", "YES"][v.clamp(0, 1) as usize].into(),
                     ("STYLE", _) => crate::scenery::STYLES.get(v as usize).copied().unwrap_or("?").into(),
-                    ("POWER", _) if p.kind == Kind::Power => ["SURGE", "LEAP", "FEATHER"][v.clamp(0, 2) as usize].into(),
+                    ("POWER", _) if p.kind == Kind::Power => Power::from(v).title().into(),
+                    ("AHEAD / SIDE", _) => ["AHEAD", "SIDE"][v.clamp(0, 1) as usize].into(),
+                    ("WALL / FLOOR", _) => ["WALL", "FLOOR"][v.clamp(0, 1) as usize].into(),
+                    ("STARTED BY", _) if v == 0 => "RIDING".into(),
+                    ("STARTED BY" | "CHANNEL" | "KEY COLOR", _) => ["ALL GEMS", "RED", "SKY", "YELLOW", "PURPLE", "GREEN", "PINK", "ORANGE", "TEAL", "BLUE"][v.clamp(0, 9) as usize].into(),
                     (_, Unit::Half) => format!("{:.1} M", v as f32 * 0.5),
                     (_, Unit::Tenth) => format!("{:.1} S", v as f32 * 0.1),
                     _ => v.to_string(),
@@ -391,7 +402,7 @@ impl Editor {
         self.lifted.clear();
         if self.chain && !moved && let [one] = new.as_slice() && (one.kind.solid() || reach(one) > 0) {
             let (at, rot) = geometry::exit(one);
-            let at = if matches!(one.kind, Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome) { one.at + spin(IVec3::new(0, 0, -reach(one)), one.rot) } else { at };
+            let at = if matches!(one.kind, Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel) { one.at + spin(IVec3::new(0, 0, -reach(one)), one.rot) } else { at };
             self.cursor = at;
             self.hand[0].rot = rot;
             self.joined = true;
@@ -446,13 +457,16 @@ pub struct Edit {
     pub level: Level,
 }
 
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Editing;
+
 pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Editor>()
+        app.init_resource::<crate::studio::Studio>().init_resource::<Editor>()
             .add_event::<Edit>()
-            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, look_on, panel).chain().after(crate::race::Racing));
+            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, look_on, crate::studio::photograph, panel).chain().in_set(Editing).after(crate::race::Racing));
     }
 }
 
@@ -828,7 +842,8 @@ fn obey(
                 drop_hand(ed);
                 ed.save();
                 *scene = Scene::Menu;
-                pages.home(Page::Workshop);
+                pages.home(Page::Title);
+                pages.push(Page::Workshop(crate::menus::Aim::Solo));
             }
         }
     }
@@ -901,35 +916,17 @@ fn preview(
     let accent = look(editor.level.world).ui;
     let mut lamps = 80;
     for p in &pieces {
-        for patch in geometry::build(p) {
-            let (skin, tint) = (patch.skin, patch.tint);
-            let mesh = b.meshes.add(patch.mesh());
-            let material = b.kit.surface(b.materials, editor.level.world, skin, tint);
-            b.add(&mesh, material, Transform::default());
-        }
-        dress(&mut b, p, usize::MAX, &stage, &mut lamps);
-        if p.kind.moving() {
-            let course = Course::new(&Level { pieces: vec![*p], ..default() });
-            let veil = b.veil(accent, 0.45);
-            let cube = b.kit.cube.clone();
-            for m in &course.moving {
-                for (half, at) in m.boxes(&CourseWorld::default(), 0.0) {
-                    b.add(&cube, veil.clone(), at.with_scale(at.scale * half_size(p, half)));
-                }
-                // Where a platform slides to.
-                if p.kind == Kind::Mover {
-                    let there = b.veil(accent, 0.15);
-                    for (half, at) in m.boxes(&CourseWorld::default(), p.s(5) * 0.5) {
-                        b.add(&cube, there.clone(), at.with_scale(at.scale * half_size(p, half)));
-                    }
-                }
-            }
-        }
+        model(&mut b, p, &stage, &mut lamps);
+        // Where a platform goes to.
+        let far = match p.kind {
+            Kind::Mover => Vec3::new(p.m(2), p.m(3), -p.m(4)),
+            Kind::Lift => Vec3::Y * p.m(2),
+            _ => continue,
+        };
+        let there = b.veil(accent, 0.22);
+        let cube = b.kit.cube.clone();
+        b.add(&cube, there, p.transform() * Transform::from_translation(far - Vec3::Y * 0.25).with_scale(Vec3::new(p.m(0), 0.5, p.m(1))));
     }
-}
-
-fn half_size(_: &Piece, half: Vec3) -> Vec3 {
-    half * 2.0
 }
 
 #[derive(Component)]
@@ -1022,12 +1019,12 @@ pub enum Touch {
 
 /// A dial like on a mixing desk: a ring of lights and a needle.
 fn dial(to: &mut ChildSpawnerCommands, faces: &Faces, i: usize, d: &Dial, on: bool, accent: Vec3) {
-    const SIZE: f32 = 56.0;
+    const SIZE: f32 = 48.0;
     to.spawn((
         Touch::Dial(i),
         Interaction::default(),
-        Node { width: Val::Px(98.0), height: Val::Px(102.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() },
-        BackgroundColor(paint(accent, if on { 0.22 } else { 0.0 })),
+        Node { width: Val::Px(96.0), height: Val::Px(90.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() },
+        BackgroundColor(if on { paint(accent, 0.20) } else { paint(INK, 0.035) }),
         BorderColor(if on { paint(accent, 1.0) } else { Color::NONE }),
         BorderRadius::all(Val::Px(10.0)),
     ))
@@ -1039,24 +1036,41 @@ fn dial(to: &mut ChildSpawnerCommands, faces: &Faces, i: usize, d: &Dial, on: bo
                 let f = n as f32 / (LIGHTS - 1) as f32;
                 let a = (-0.75 + 1.5 * f) * PI;
                 let lit = f <= d.k + 0.001;
-                let r = SIZE * 0.5 - 3.0;
+                let r = SIZE * 0.5 - 2.5;
                 ring.spawn((
-                    Node { position_type: PositionType::Absolute, width: Val::Px(5.0), height: Val::Px(5.0), left: Val::Px(SIZE * 0.5 - 2.5 + a.sin() * r), top: Val::Px(SIZE * 0.5 - 2.5 - a.cos() * r), ..default() },
-                    BackgroundColor(if lit { paint(accent, 1.0) } else { paint(INK, 0.18) }),
+                    Node { position_type: PositionType::Absolute, width: Val::Px(4.0), height: Val::Px(4.0), left: Val::Px(SIZE * 0.5 - 2.0 + a.sin() * r), top: Val::Px(SIZE * 0.5 - 2.0 - a.cos() * r), ..default() },
+                    BackgroundColor(if lit { paint(accent, 1.0) } else { paint(INK, 0.16) }),
                     BorderRadius::MAX,
                 ));
             }
+            // The paint knob wears its color.
+            let face = match d.knob {
+                Knob::Paint if d.k > 0.0 => Vec3::from(TINTS.iter().find(|t| t.0 == d.value).map_or([0.03; 3], |t| t.1)) * 0.8,
+                _ => Vec3::splat(if on { 0.10 } else { 0.03 }),
+            };
             ring.spawn((
-                Node { width: Val::Px(36.0), height: Val::Px(36.0), justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
-                BackgroundColor(paint(Vec3::splat(if on { 0.10 } else { 0.035 }), 1.0)),
-                BorderColor(paint(INK, if on { 0.9 } else { 0.35 })),
+                Node { width: Val::Px(32.0), height: Val::Px(32.0), justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
+                BackgroundColor(paint(face, 1.0)),
+                BorderColor(paint(INK, if on { 0.9 } else { 0.30 })),
                 BorderRadius::MAX,
                 Transform::from_rotation(Quat::from_rotation_z((-0.75 + 1.5 * d.k) * PI)),
             ))
-            .with_child((Node { width: Val::Px(4.0), height: Val::Px(13.0), margin: UiRect::top(Val::Px(1.0)), ..default() }, BackgroundColor(paint(if on { INK } else { accent }, 1.0)), BorderRadius::MAX));
+            .with_child((Node { width: Val::Px(4.0), height: Val::Px(11.0), margin: UiRect::top(Val::Px(1.0)), ..default() }, BackgroundColor(paint(if on { INK } else { accent }, 1.0)), BorderRadius::MAX));
         });
-        c.spawn(text(faces, d.value.clone(), 13.0, if on { INK } else { DIM.lerp(INK, 0.5) }, false));
-        c.spawn(text(faces, d.name, 9.0, DIM.lerp(INK, 0.2), false));
+        c.spawn(text(faces, d.value.clone(), 12.0, if on { INK } else { DIM.lerp(INK, 0.6) }, false));
+        c.spawn(text(faces, d.name, 9.0, DIM.lerp(INK, 0.15), false));
+    });
+}
+
+/// Every panel is the same dark glass.
+fn glass(node: Node) -> impl Bundle {
+    (node, BackgroundColor(paint(Vec3::new(0.005, 0.007, 0.014), 0.86)), BorderColor(paint(INK, 0.10)), BorderRadius::all(Val::Px(14.0)), BoxShadow::new(paint(Vec3::ZERO, 0.45), Val::Px(0.0), Val::Px(6.0), Val::Px(0.0), Val::Px(18.0)))
+}
+
+fn heading(c: &mut ChildSpawnerCommands, faces: &Faces, name: &str) {
+    c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() }).with_children(|r| {
+        r.spawn(text(faces, name, 10.0, DIM.lerp(INK, 0.2), false));
+        r.spawn((Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() }, BackgroundColor(paint(INK, 0.14))));
     });
 }
 
@@ -1070,6 +1084,7 @@ fn panel(
     faces: Res<Faces>,
     old: Query<Entity, With<Panel>>,
     overlay: Query<Entity, With<ui::Overlay>>,
+    studio: Res<crate::studio::Studio>,
     mut last: Local<String>,
 ) {
     let on = *scene == Scene::Edit && !pages.open();
@@ -1077,8 +1092,8 @@ fn panel(
     let [first, ..] = editor.hand.as_slice() else { return };
     let note = if editor.note.1 > 0.0 { editor.note.0.as_str() } else { "" };
     let key = format!(
-        "{on} {:?} {} {} {} {:?} {} {} {:?} {:?} {note} {} {:?}",
-        editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.cursor.y, editor.level.par + editor.level.world as u32, menu.device
+        "{on} {} {:?} {} {} {} {:?} {} {} {:?} {:?} {note} {} {:?}",
+        studio.hung, editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.cursor.y, editor.level.par + editor.level.world as u32, menu.device
     );
     if *last == key {
         return;
@@ -1089,28 +1104,52 @@ fn panel(
     }
     let Some(camera) = overlay.iter().next().filter(|_| on) else { return };
     let accent = look(editor.level.world).ui;
-    let glass = BackgroundColor(paint(Vec3::new(0.004, 0.006, 0.012), 0.80));
     let faces = &*faces;
+    let world = editor.level.world;
+    let column = |gap| Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(gap), padding: UiRect::all(Val::Px(14.0)), border: UiRect::all(Val::Px(1.0)), position_type: PositionType::Absolute, ..default() };
+    let grid = || Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), ..default() };
+    let row = |gap| Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: Val::Px(gap), ..default() };
     commands.spawn((Panel, UiTargetCamera(camera), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() })).with_children(|page| {
         // The piece in hand and its knobs.
-        page.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(18.0), top: Val::Px(18.0), width: Val::Px(330.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, glass, BorderColor(paint(accent, 1.0)), BorderRadius::right(Val::Px(12.0)))).with_children(|c| {
+        page.spawn(glass(Node { left: Val::Px(16.0), top: Val::Px(16.0), width: Val::Px(326.0), ..column(5.0) })).with_children(|c| {
             let many = editor.hand.len();
-            c.spawn(text(faces, if many > 1 { format!("{many} PIECES") } else { first.kind.title().into() }, 27.0, INK, true));
-            c.spawn(text(faces, if many > 1 { "PLACE AS OFTEN AS YOU LIKE" } else { first.kind.blurb() }, 12.0, accent.lerp(INK, 0.45), false));
-            c.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(1.0), row_gap: Val::Px(2.0), margin: UiRect::top(Val::Px(4.0)), ..default() }).with_children(|grid| {
-                for (i, d) in dials.iter().enumerate() {
-                    dial(grid, faces, i, d, i == editor.knob, accent);
+            c.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                if many == 1 && let Some(image) = studio.picture(world, first.kind) {
+                    top.spawn((Node { width: Val::Px(84.0), height: Val::Px(50.0), flex_shrink: 0.0, ..default() }, ImageNode::new(image), BackgroundColor(paint(INK, 0.06)), BorderRadius::all(Val::Px(8.0))));
+                }
+                top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 1.0, ..default() }).with_children(|t| {
+                    t.spawn(text(faces, if many > 1 { format!("{many} PIECES") } else { first.kind.title().into() }, 20.0, INK, true));
+                    t.spawn(text(faces, if many > 1 { "PLACE AS OFTEN AS YOU LIKE" } else { first.kind.blurb() }, 10.0, accent.lerp(INK, 0.45), false));
+                });
+            });
+            let own = dials.iter().take_while(|d| !matches!(d.knob, Knob::Turn | Knob::Grid | Knob::Chain)).count();
+            if own > 0 {
+                heading(c, faces, "SHAPE AND LOOK");
+                c.spawn(grid()).with_children(|g| {
+                    for (i, d) in dials[..own].iter().enumerate() {
+                        dial(g, faces, i, d, i == editor.knob, accent);
+                    }
+                });
+            }
+            heading(c, faces, "PLACING");
+            c.spawn(grid()).with_children(|g| {
+                for (i, d) in dials.iter().enumerate().skip(own) {
+                    dial(g, faces, i, d, i == editor.knob, accent);
                 }
             });
         });
         // The level.
-        page.spawn((Node { position_type: PositionType::Absolute, right: Val::Px(18.0), top: Val::Px(18.0), width: Val::Px(290.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::right(Val::Px(4.0)), ..default() }, glass, BorderColor(paint(accent, 1.0)), BorderRadius::left(Val::Px(12.0)))).with_children(|c| {
-            c.spawn(text(faces, editor.level.name.clone(), 24.0, INK, true));
-            ui::words(c, faces, &ui::pair(campaign::WORLDS[editor.level.world as usize % 5].name, format!("{} / {MAX_PIECES}", editor.level.pieces.len())).size(13.0));
-            ui::words(c, faces, &ui::pair("CURSOR HEIGHT", format!("{:.1} M", editor.cursor.y as f32 * 0.5)).size(13.0).color(DIM.lerp(INK, 0.4)));
+        page.spawn(glass(Node { right: Val::Px(16.0), top: Val::Px(16.0), width: Val::Px(270.0), ..column(6.0) })).with_children(|c| {
+            c.spawn(text(faces, editor.level.name.clone(), 20.0, INK, true));
+            heading(c, faces, campaign::WORLDS[world as usize % 5].name);
+            let line = |a: &str, b: String| ui::pair(a, b).size(12.0).color(DIM.lerp(INK, 0.55));
+            ui::words(c, faces, &line("PIECES", format!("{} / {MAX_PIECES}", editor.level.pieces.len())));
+            let full = editor.level.pieces.len() as f32 / MAX_PIECES as f32;
+            c.spawn((Node { height: Val::Px(4.0), ..default() }, BackgroundColor(paint(INK, 0.12)), BorderRadius::MAX)).with_child((Node { width: Val::Percent((full * 100.0).max(1.5)), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(accent, 1.0)), BorderRadius::MAX));
+            ui::words(c, faces, &line("CURSOR HEIGHT", format!("{:.1} M", editor.cursor.y as f32 * 0.5)));
             match editor.missing() {
-                Some(what) => c.spawn(text(faces, what, 13.0, crate::race::GOLD, false)),
-                None => c.spawn(text(faces, format!("AUTHOR TIME {}", clock(editor.level.par)), 13.0, crate::race::GOOD, false)),
+                Some(what) => c.spawn(text(faces, what, 12.0, crate::race::GOLD, false)),
+                None => c.spawn(text(faces, format!("AUTHOR TIME  {}", clock(editor.level.par)), 12.0, crate::race::GOOD, false)),
             };
         });
         let shout = match editor.area {
@@ -1121,27 +1160,52 @@ fn panel(
         if !shout.is_empty() {
             page.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top: Val::Px(150.0), justify_content: JustifyContent::Center, ..default() }).with_child((text(faces, shout, 32.0, INK, true), TextShadow { offset: Vec2::splat(3.0), color: paint(Vec3::ZERO, 0.8) }));
         }
-        // Shelves.
-        page.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(0.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(8.0), padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)), ..default() }, glass)).with_children(|c| {
-            c.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                cap(r, faces, &menu.prompt(&settings, Do::Shelf), "");
-                for (i, (name, _)) in Kind::SHELVES.iter().enumerate() {
-                    let here = i == editor.shelf;
-                    r.spawn((Touch::Shelf(i), Interaction::default(), Node { padding: UiRect::axes(Val::Px(13.0), Val::Px(5.0)), ..default() }, BackgroundColor(if here { paint(accent, 1.0) } else { paint(INK, 0.08) }), BorderRadius::all(Val::Px(6.0)))).with_child(text(faces, *name, 13.0, if here { Vec3::ZERO } else { INK }, false));
-                }
-            });
-            c.spawn(Node { column_gap: Val::Px(5.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                for (i, kind) in Kind::SHELVES[editor.shelf].1.iter().enumerate() {
-                    let here = i == editor.slot;
-                    r.spawn((Touch::Slot(i), Interaction::default(), Node { width: Val::Px(110.0), height: Val::Px(40.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(2.0)), padding: UiRect::horizontal(Val::Px(4.0)), ..default() }, BackgroundColor(paint(if here { accent } else { INK }, if here { 0.30 } else { 0.06 })), BorderColor(if here { paint(accent, 1.0) } else { Color::NONE }), BorderRadius::all(Val::Px(8.0))))
-                        .with_child(text(faces, kind.title(), 11.0, if here { INK } else { DIM.lerp(INK, 0.5) }, false));
-                }
-            });
-            c.spawn(Node { column_gap: Val::Px(9.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
-                for (action, what) in [(Do::Place, "PLACE"), (Do::Turn, "TURN"), (Do::Grab, "GRAB"), (Do::Pick, "COPY"), (Do::Delete, "DELETE"), (Do::Raise, "UP"), (Do::Lower, "DOWN"), (Do::NextPiece, "NEXT"), (Do::Undo, "UNDO"), (Do::Tools, "TOOLS AND TEST")] {
-                    cap(r, faces, &menu.prompt(&settings, action), what);
-                }
-                cap(r, faces, if menu.device.is_pad() { "D-PAD" } else { "ARROWS" }, "KNOBS");
+        // The dock: shelves as tabs, parts as cards, and what the buttons do.
+        page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(12.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }).with_children(|dock| {
+            dock.spawn(glass(Node { position_type: PositionType::Relative, width: Val::Px(1_172.0), align_items: AlignItems::Center, padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)), ..column(8.0) })).with_children(|c| {
+                c.spawn(row(4.0)).with_children(|r| {
+                    for (i, (name, _)) in Kind::SHELVES.iter().enumerate() {
+                        let here = i == editor.shelf;
+                        r.spawn((
+                            Touch::Shelf(i),
+                            Interaction::default(),
+                            Node { width: Val::Px(112.0), height: Val::Px(26.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+                            BackgroundColor(if here { paint(accent, 1.0) } else { paint(INK, 0.05) }),
+                            BorderRadius::all(Val::Px(8.0)),
+                        ))
+                        .with_child(text(faces, *name, 12.0, if here { Vec3::splat(0.01) } else { DIM.lerp(INK, 0.55) }, false));
+                    }
+                });
+                c.spawn(Node { height: Val::Px(92.0), ..row(6.0) }).with_children(|r| {
+                    for (i, kind) in Kind::SHELVES[editor.shelf].1.iter().enumerate() {
+                        let here = i == editor.slot;
+                        r.spawn((
+                            Touch::Slot(i),
+                            Interaction::default(),
+                            Node { width: Val::Px(108.0), height: Val::Px(92.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect { top: Val::Px(3.0), bottom: Val::Px(6.0), ..default() }, border: UiRect::all(Val::Px(2.0)), ..default() },
+                            BackgroundColor(if here { paint(accent, 0.24) } else { paint(INK, 0.055) }),
+                            BorderColor(if here { paint(accent, 1.0) } else { Color::NONE }),
+                            BorderRadius::all(Val::Px(10.0)),
+                        ))
+                        .with_children(|card| {
+                            let mut shot = card.spawn(Node { width: Val::Px(100.0), height: Val::Px(60.0), ..default() });
+                            if let Some(image) = studio.picture(world, *kind) {
+                                shot.insert(ImageNode::new(image).with_color(Color::WHITE.with_alpha(if here { 1.0 } else { 0.85 })));
+                            }
+                            card.spawn(text(faces, kind.title(), 9.5, if here { INK } else { DIM.lerp(INK, 0.6) }, false));
+                        });
+                    }
+                });
+                c.spawn(row(17.0)).with_children(|r| {
+                    let knobs = if menu.device.is_pad() { "D-PAD" } else { "ARROWS" };
+                    for (action, what) in [(Do::Place, "PLACE"), (Do::Grab, "GRAB"), (Do::Delete, "DELETE"), (Do::Turn, "TURN")] {
+                        cap(r, faces, &menu.prompt(&settings, action), what);
+                    }
+                    cap(r, faces, knobs, "KNOBS");
+                    for (action, what) in [(Do::Shelf, "SHELF"), (Do::NextPiece, "NEXT"), (Do::Raise, "UP"), (Do::Lower, "DOWN"), (Do::Undo, "UNDO"), (Do::Tools, "TOOLS")] {
+                        cap(r, faces, &menu.prompt(&settings, action), what);
+                    }
+                });
             });
         });
     });
@@ -1150,6 +1214,7 @@ fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::physics::Course;
 
     #[test]
     fn chains_join_up_and_undo_goes_all_the_way_back() {

@@ -914,6 +914,64 @@ pub fn all() -> &'static [Entry] {
     })
 }
 
+/// Neither runs into itself nor comes back too close under or over an earlier stretch.
+fn clear_of_itself(route: &[Way]) -> bool {
+    route.iter().enumerate().all(|(i, a)| {
+        route.iter().skip(i + 1).enumerate().all(|(n, b)| {
+            // (Points close along the way may be close together.)
+            let along: f32 = route[i..=i + n + 1].windows(2).map(|w| w[0].at.distance(w[1].at)).sum();
+            let gap = a.at - b.at;
+            along < 26.0 || gap.xz().length() > 9.0 || gap.y.abs() > 7.0
+        })
+    })
+}
+
+/// A level nobody has seen before, that the pilot has finished without a fall.
+pub fn surprise(seed: u64) -> Level {
+    let mut rng = oz_core::rng::Rng::new(seed);
+    const FIRST: [&str; 8] = ["LUCKY", "WILD", "SUDDEN", "CROOKED", "MIDNIGHT", "LITTLE", "ELECTRIC", "LOST"];
+    const LAST: [&str; 8] = ["TANGLE", "DESCENT", "ERRAND", "RIBBON", "DETOUR", "CIRCUIT", "GAMBLE", "SPRINT"];
+    for _ in 0..60 {
+        let world = rng.below(5) as u8;
+        let name = format!("{} {}", FIRST[rng.below(8)], LAST[rng.below(8)]);
+        let mut t = Track::new("", "Made up a moment ago. Nobody has rolled it before you.");
+        t.flat(24);
+        for part in 0..5 + rng.below(5) {
+            let side = if rng.below(2) == 0 { -1 } else { 1 };
+            let even = |rng: &mut oz_core::rng::Rng, lo: i32, hi: i32| lo + rng.below(((hi - lo) / 2 + 1) as usize) as i32 * 2;
+            match rng.below(10) {
+                0 | 1 => { let r = even(&mut rng, 18, 28); let rise = -even(&mut rng, 0, 8); t.bend(side, r, 30, rise).flat(12); }
+                2 => { let r = even(&mut rng, 20, 26); t.bend(side, r, 32, 0).bend(-side, r, 32, 0).flat(12); }
+                3 => { let d = even(&mut rng, 8, 16); t.hill(-d, d * 2 + 8).flat(14); }
+                4 => { let l = even(&mut rng, 10, 14); t.flat(20).gap(l, 0).flat(26); }
+                5 => { t.flat(16).boost(8, 30).flat(16).looped(9, side).flat(20); }
+                6 => { let l = even(&mut rng, 26, 34); t.flat(16).boost(8, 28).ramp(6, 14).fly(l, -8).wide(14).flat(44).wide(10); }
+                7 => { let d = even(&mut rng, 16, 28); t.spiral(side, 22, 30, -d, 4).flat(18); }
+                8 => { t.wave(48, -6, 2, 3).flat(14); }
+                _ => { t.flat(12).ferry(18, 0, 46).flat(18); }
+            }
+            if part % 2 == 1 {
+                t.check();
+            }
+        }
+        t.flat(12).goal();
+        let mut entry = t.build(world);
+        if !clear_of_itself(&entry.route) {
+            continue;
+        }
+        entry.level.name = name;
+        let course = crate::physics::Course::new(&entry.level);
+        if let Some((drove, _)) = crate::pilot::best(&course, &entry.route)
+            && drove.falls == 0
+            && let Some(ms) = drove.ms
+        {
+            entry.level.par = ms;
+            return entry.level;
+        }
+    }
+    all()[0].level.clone()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Medal {
     Bronze,

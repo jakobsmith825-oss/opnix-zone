@@ -72,7 +72,7 @@ pub fn noise(p: Vec3, seed: u32) -> f32 {
     let f = p - cell;
     let f = f * f * (3.0 - 2.0 * f);
     let i = cell.as_ivec3();
-    let at = |x, y, z| hash(i + IVec3::new(x, y, z), seed);
+    let at = |x, y, z| hash(i.wrapping_add(IVec3::new(x, y, z)), seed);
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let layer = |z| mix(mix(at(0, 0, z), at(1, 0, z), f.x), mix(at(0, 1, z), at(1, 1, z), f.x), f.y);
     mix(layer(0), layer(1), f.z)
@@ -437,6 +437,71 @@ fn surface(skin: Skin, u: f32, v: f32) -> (f32, f32, f32) {
             let k = (1.0 - (a * a + b * b) * 4.4).max(0.0).sqrt();
             (k, 0.66 + 0.40 * k, 0.6)
         }
+        Skin::Wood => {
+            // Four planks, joints staggered, grain along them.
+            let plank = (u * 4.0).floor();
+            let along = (v + plank * 0.37).fract();
+            let gap = step(0.008, 0.022, (0.5 - ((u * 4.0).fract() - 0.5).abs()) / 4.0) * step(0.004, 0.012, (0.5 - (along - 0.5).abs()).min(1.0));
+            let g = grain(1.4, 11 + plank as u32);
+            let rings = ((u * 42.0 + g * 7.0 + (v * TAU).sin() * 0.6).sin() * 0.5 + 0.5).powf(1.6);
+            let tone = 0.80 + 0.2 * ((plank * 2.4).sin() * 0.5 + 0.5);
+            (gap * 0.8 + rings * 0.07, tone * (0.72 + 0.28 * rings) * (0.45 + 0.55 * gap), 0.95 - 0.15 * rings)
+        }
+        Skin::Stone => {
+            // Bricks, every other row shifted.
+            let row = (v * 4.0).floor();
+            let x = (u * 2.0 + (row as i32 % 2) as f32 * 0.5).rem_euclid(2.0);
+            let edge = (0.5 - (x.fract() - 0.5).abs()) * 0.5;
+            let rise = (0.5 - ((v * 4.0).fract() - 0.5).abs()) * 0.25;
+            let k = step(0.006, 0.030, edge.min(rise));
+            let g = grain(3.6, 21);
+            let tone = 0.78 + 0.26 * (((x.floor() * 3.7 + row * 5.3).sin() * 91.7).fract().abs());
+            (k * 0.9 + g * 0.22, tone * (0.42 + 0.58 * k) * (0.8 + 0.35 * g), 1.25)
+        }
+        Skin::Grass => {
+            let (g, fine) = (grain(2.2, 31), grain(9.0, 32));
+            let blades = ((u * TAU * 40.0 + fine * 9.0).sin() * (v * TAU * 28.0 + g * 8.0).sin()).abs();
+            let mown = if ((u * 2.0).floor() as i32) % 2 == 0 { 1.0 } else { 0.86 };
+            (blades * 0.6 + fine * 0.4, mown * (0.62 + 0.30 * blades + 0.22 * g), 1.4)
+        }
+        Skin::Sand => {
+            let g = grain(1.6, 41);
+            let ripple = ((v * 9.0 + g * 1.5 + (u * TAU).sin() * 0.22) * TAU).sin() * 0.5 + 0.5;
+            (ripple * 0.55 + grain(11.0, 42) * 0.2, 0.82 + 0.16 * ripple + 0.08 * g, 1.4)
+        }
+        Skin::Metal => {
+            // Brushed plates with a rivet in each corner.
+            let edge = grid(1.0);
+            let groove = step(0.006, 0.014, edge);
+            let brushed = (v * TAU * 90.0 + grain(1.0, 51) * 30.0).sin() * 0.5 + 0.5;
+            let f = |t: f32| 0.5 - (t.fract() - 0.5).abs() - 0.07;
+            let rivet = step(0.026, 0.016, f(u).hypot(f(v)));
+            (groove * 0.7 + rivet * 0.35 + brushed * 0.03, (0.45 + 0.55 * groove) * (0.86 + 0.1 * brushed) + rivet * 0.12, 0.42 + 0.22 * brushed)
+        }
+        Skin::Glass => {
+            let line = step(0.012, 0.020, grid(1.0));
+            (line * 0.5, if line > 0.5 { 0.86 } else { 1.0 }, if line > 0.5 { 0.12 } else { 0.7 })
+        }
+        Skin::Candy => {
+            let t = (u + v).rem_euclid(0.5) * 2.0;
+            let k = step(0.48, 0.52, t) * step(1.0, 0.96, t) + step(0.02, 0.0, t);
+            (0.5, 0.30 + 0.70 * k.min(1.0), 0.30)
+        }
+        Skin::Neon => {
+            let line = step(0.020, 0.010, grid(2.0));
+            (0.5 - 0.3 * line, 0.06 + 0.94 * line, 0.55)
+        }
+        Skin::Honey => {
+            // Comb.
+            let (x, y) = (u * 4.0, v * 4.0);
+            let hex = |x: f32, y: f32| {
+                let (px, py) = (x.rem_euclid(1.0) - 0.5, y.rem_euclid(2.0) - 1.0);
+                (px.abs()).max(px.abs() * 0.5 + py.abs() * 0.75)
+            };
+            let k = step(0.50, 0.42, hex(x, y).min(hex(x + 0.5, y + 1.0)));
+            let g = grain(2.0, 61);
+            (1.0 - k * 0.6 + g * 0.1, 1.0 - 0.38 * k + 0.1 * g, 0.18 + 0.2 * (1.0 - k))
+        }
         Skin::Trim => (0.5, 1.0, 1.0),
     }
 }
@@ -455,6 +520,8 @@ pub fn surface_maps(skin: Skin) -> SurfaceMaps {
         Skin::Track | Skin::Accent => 2.2,
         Skin::Ice => 1.0,
         Skin::Bouncy => 6.0,
+        Skin::Wood => 2.0,
+        Skin::Metal | Skin::Glass | Skin::Candy | Skin::Neon => 1.4,
         _ => 3.0,
     };
     let (mut color, mut normal, mut rough) = (Vec::new(), Vec::new(), Vec::new());

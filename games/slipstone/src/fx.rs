@@ -106,9 +106,10 @@ struct Particle {
 
 const MOST: usize = 520;
 
-fn hatch(mut commands: Commands, mut sparks: ResMut<Sparks>, mut kit: ResMut<Kit>, mut materials: ResMut<Assets<StandardMaterial>>, live: Query<(), With<Particle>>) {
-    let room = MOST.saturating_sub(live.iter().count());
-    let bits: Vec<Bit> = sparks.queue.drain(..).take(room).collect();
+fn hatch(mut commands: Commands, settings: Res<Settings>, mut sparks: ResMut<Sparks>, mut kit: ResMut<Kit>, mut materials: ResMut<Assets<StandardMaterial>>, live: Query<(), With<Particle>>) {
+    let room = ((MOST as f32 * settings.particles) as usize).saturating_sub(live.iter().count());
+    let keep = (settings.particles * 4.0) as usize;
+    let bits: Vec<Bit> = sparks.queue.drain(..).enumerate().filter(|(i, _)| i % 4 < keep).map(|(_, b)| b).take(room).collect();
     for bit in bits {
         // A few shades, not a material for every spark.
         let shade = (bit.color * 8.0).round() / 8.0;
@@ -188,6 +189,7 @@ fn trails(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut sparks: ResMut<Sparks>,
+    settings: Res<Settings>,
     racers: Query<(Entity, &Racer, &Transform)>,
     ribbons: Query<(Entity, &Ribbon)>,
     time: Res<Time>,
@@ -203,7 +205,7 @@ fn trails(
     let Wakes(wakes, material) = &mut *wakes;
     let material = material.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: AlphaMode::Add, cull_mode: None, double_sided: true, fog_enabled: false, ..default() })).clone();
     for (e, racer, at) in &racers {
-        let trail = (racer.trail as usize).min(TRAILS.len() - 1);
+        let trail = if settings.show_trails { (racer.trail as usize).min(TRAILS.len() - 1) } else { 0 };
         let wake = wakes.entry(e).or_insert_with(|| {
             let mesh = meshes.add(empty());
             let ribbon = commands.spawn((Ribbon(e), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default(), NotShadowCaster, NotShadowReceiver, NoFrustumCulling)).id();
@@ -341,12 +343,14 @@ fn weather(
     mut flecks: Query<(Entity, &Fleck, &mut Transform)>,
 ) {
     let world = stage.course.level.world;
-    if now.0 != Some(world) {
-        now.0 = Some(world);
+    // (World 9 is no weather at all.)
+    let want = if settings.weather { world } else { 9 };
+    if now.0 != Some(want) {
+        now.0 = Some(want);
         for (e, ..) in &flecks {
             commands.entity(e).despawn();
         }
-        let count = [40, 100, 220][settings.quality as usize % 3];
+        let count = if want == 9 { 0 } else { [40, 100, 220][settings.quality as usize % 3] };
         let mut rng = Rng::new(7);
         let paint: [Handle<StandardMaterial>; 2] = match world {
             0 => [kit.glow(&mut materials, Vec3::new(1.0, 0.65, 0.75), 0.8), kit.glow(&mut materials, Vec3::new(1.0, 0.95, 0.8), 0.8)],
@@ -392,6 +396,7 @@ struct Landing(Entity);
 fn landing(
     mut commands: Commands,
     stage: Res<Stage>,
+    settings: Res<Settings>,
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     racers: Query<(Entity, &Racer, &Transform), Without<Landing>>,
@@ -403,7 +408,7 @@ fn landing(
             continue;
         };
         let from = body.translation;
-        let drop = if racer.run.on_ground { None } else { stage.course.ray(from, Vec3::NEG_Y, 40.0).filter(|d| *d > 0.75) };
+        let drop = if racer.run.on_ground || !settings.landing_ring { None } else { stage.course.ray(from, Vec3::NEG_Y, 40.0).filter(|d| *d > 0.75) };
         *seen = if drop.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if let Some(d) = drop {
             at.translation = from - Vec3::Y * (d - 0.06);

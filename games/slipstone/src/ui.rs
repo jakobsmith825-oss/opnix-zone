@@ -112,6 +112,7 @@ impl Line {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct View<A> {
     pub title: String,
     pub sub: String,
@@ -126,11 +127,17 @@ pub struct View<A> {
     pub logo: bool,
     /// Leave the picture behind clear (choosing marbles, results).
     pub clear: bool,
+    /// The words at the bottom right, leaving room above them.
+    pub low: bool,
+    /// Big sub-heading: what is being typed.
+    pub big_sub: bool,
+    /// Buttons and what they do, instead of things to choose.
+    pub caps: Vec<(String, String, String)>,
 }
 
 impl<A> View<A> {
     pub fn new(title: impl Into<String>, accent: Vec3) -> Self {
-        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false }
+        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false, low: false, big_sub: false, caps: Vec::new() }
     }
 }
 
@@ -184,8 +191,18 @@ pub fn text(faces: &Faces, words: impl Into<String>, size: f32, color: Vec3, lou
 
 /// A key cap and what it does.
 pub fn cap(row: &mut ChildSpawnerCommands, faces: &Faces, button: &str, what: &str) {
-    row.spawn((Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.92)), BorderRadius::all(Val::Px(5.0)))).with_child(text(faces, button, 14.0, Vec3::ZERO, false));
-    row.spawn((Node { margin: UiRect { left: Val::Px(-6.0), right: Val::Px(12.0), ..default() }, ..default() }, text(faces, what, 14.0, INK, false)));
+    row.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(7.0), ..default() }).with_children(|r| {
+        r.spawn((
+            Node { min_width: Val::Px(26.0), height: Val::Px(24.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(7.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
+            BackgroundColor(paint(INK, 0.95)),
+            BorderColor(paint(INK * 0.45, 1.0)),
+            BorderRadius::all(Val::Px(6.0)),
+        ))
+        .with_child(text(faces, button, 13.0, Vec3::splat(0.01), false));
+        if !what.is_empty() {
+            r.spawn(text(faces, what, 13.0, INK, false));
+        }
+    });
 }
 
 const SHOWN: usize = 11;
@@ -201,7 +218,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
         ))
         .with_children(|page| {
             // Heading.
-            page.spawn(Node { flex_direction: FlexDirection::Column, height: Val::Px(if view.logo { 150.0 } else { 78.0 }), ..default() }).with_children(|head| {
+            page.spawn(Node { flex_direction: FlexDirection::Column, height: Val::Px(if view.logo { 150.0 } else if view.big_sub { 104.0 } else { 78.0 }), ..default() }).with_children(|head| {
                 if view.logo {
                     head.spawn((text(faces, "SLIPSTONE", 92.0, INK, true), TextShadow { offset: Vec2::new(5.0, 5.0), color: paint(a * 0.55, 1.0) }));
                     head.spawn((Node { width: Val::Px(560.0), height: Val::Px(6.0), margin: UiRect::vertical(Val::Px(4.0)), ..default() }, BackgroundColor(paint(a, 1.0))));
@@ -209,7 +226,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                     head.spawn((text(faces, view.title.clone(), 44.0, INK, true), TextShadow { offset: Vec2::new(3.0, 3.0), color: paint(a * 0.55, 1.0) }));
                 }
                 if !view.sub.is_empty() {
-                    head.spawn(text(faces, view.sub.clone(), 17.0, a.lerp(INK, 0.35), false));
+                    head.spawn(text(faces, view.sub.clone(), if view.big_sub { 30.0 } else { 17.0 }, a.lerp(INK, 0.35), false));
                 }
             });
             if !view.tabs.is_empty() {
@@ -221,6 +238,10 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             }
             // Choices on the left, words on the right.
             page.spawn(Node { flex_grow: 1.0, column_gap: Val::Px(36.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|body| {
+                if !view.caps.is_empty() {
+                    lessons(body, faces, view);
+                    return;
+                }
                 match view.shape {
                     Shape::List => {
                         body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), width: Val::Px(520.0), flex_shrink: 0.0, ..default() }).with_children(|list| {
@@ -251,7 +272,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                     }
                 }
                 if !view.side.is_empty() {
-                    body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(280.0), padding: UiRect::all(Val::Px(20.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.62)), BorderColor(paint(a, 1.0)), BorderRadius::right(Val::Px(10.0)))).with_children(|side| {
+                    body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(280.0), align_self: if view.low { AlignSelf::FlexEnd } else { AlignSelf::FlexStart }, padding: UiRect::all(Val::Px(20.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.62)), BorderColor(paint(a, 1.0)), BorderRadius::right(Val::Px(10.0)))).with_children(|side| {
                         for l in &view.side {
                             words(side, faces, l);
                         }
@@ -261,10 +282,29 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             // What the buttons do.
             page.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, height: Val::Px(34.0), ..default() }).with_children(|foot| {
                 for (button, what) in &view.foot {
-                    cap(foot, faces, button, what);
+                    if button.is_empty() {
+                        foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
+                    } else {
+                        cap(foot, faces, button, what);
+                    }
                 }
             });
         });
+}
+
+/// A page of buttons, big enough to take in at a glance.
+fn lessons<A>(body: &mut ChildSpawnerCommands, faces: &Faces, view: &View<A>) {
+    body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), width: Val::Percent(100.0), ..default() },)).with_children(|list| {
+        for (button, what, more) in &view.caps {
+            list.spawn((Node { height: Val::Px(if view.caps.len() > 8 { 43.0 } else { 52.0 }), align_items: AlignItems::Center, column_gap: Val::Px(20.0), padding: UiRect::horizontal(Val::Px(14.0)), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.6)), BorderRadius::all(Val::Px(9.0)))).with_children(|r| {
+                r.spawn(Node { width: Val::Px(210.0), justify_content: JustifyContent::Center, ..default() }).with_children(|c| {
+                    c.spawn((Node { height: Val::Px(34.0), min_width: Val::Px(40.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::horizontal(Val::Px(12.0)), border: UiRect::bottom(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.95)), BorderColor(paint(INK * 0.45, 1.0)), BorderRadius::all(Val::Px(8.0)))).with_child(text(faces, button.clone(), 17.0, Vec3::splat(0.01), false));
+                });
+                r.spawn(Node { width: Val::Px(230.0), ..default() }).with_child(text(faces, what.clone(), 21.0, view.accent.lerp(INK, 0.5), true));
+                r.spawn(text(faces, more.clone(), 15.0, INK, false));
+            });
+        }
+    });
 }
 
 pub fn words(to: &mut ChildSpawnerCommands, faces: &Faces, l: &Line) {

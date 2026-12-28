@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds one self-contained AppImage per game into dist/.
-#   packaging/build-appimage.sh            # both games
+#   packaging/build-appimage.sh            # every game
 #   packaging/build-appimage.sh iron_town  # just one
 # Needs: cargo, curl, mksquashfs (squashfs-tools) and the ALSA and udev
 # headers (libasound2-dev libudev-dev).
@@ -13,7 +13,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-iron_town ember_atoll}")
+GAMES=("${@:-iron_town ember_atoll slipstone}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 
@@ -26,6 +26,8 @@ for game in "${GAMES[@]}"; do
   case "$game" in
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
     ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
+    # (No server: rooms are hosted from inside the game.)
+    slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
   if command -v cargo-zigbuild >/dev/null; then
@@ -39,7 +41,7 @@ for game in "${GAMES[@]}"; do
   fi
   dir="target/appimage/$name.AppDir"
   rm -rf "$dir"; mkdir -p "$dir/usr/bin"
-  cp "$bin/$game" "$bin/$server" "$dir/usr/bin/"
+  cp "$bin/$game" ${server:+"$bin/$server"} "$dir/usr/bin/"
   strip "$dir/usr/bin/"* || true
   cp "packaging/$game.png" "$dir/$game.png"
   ln -sf "$game.png" "$dir/.DirIcon"
@@ -53,11 +55,11 @@ Icon=$game
 Categories=Game;ActionGame;
 Terminal=false
 DESKTOP
-  # Runs the game; "AppImage server ..." runs the dedicated server instead.
+  # Runs the game; "AppImage server ..." runs the dedicated server instead, if it has one.
   cat > "$dir/AppRun" <<APPRUN
 #!/bin/sh
 here="\$(dirname "\$(readlink -f "\$0")")"
-if [ "\$1" = "server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi
+if [ "\$1" = "server" ] && [ -n "$server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi
 exec "\$here/usr/bin/$game" "\$@"
 APPRUN
   chmod +x "$dir/AppRun"

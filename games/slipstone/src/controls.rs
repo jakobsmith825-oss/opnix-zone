@@ -166,6 +166,8 @@ pub struct Menu {
     /// The pad that pressed accept or start, for joining a split-screen game.
     pub from: Option<Hold>,
     pub start: bool,
+    /// Some direction is held.
+    pub pushing: bool,
     repeat: Repeater,
 }
 
@@ -214,7 +216,7 @@ impl Inputs<'_, '_> {
 
     pub fn play(&self, hold: Hold, settings: &Settings, dt: f32) -> Play {
         let map = &settings.controls;
-        let flip = if settings.invert_y { -1.0 } else { 1.0 };
+        let (flip, mirror) = (if settings.invert_y { -1.0 } else { 1.0 }, if settings.invert_x { -1.0 } else { 1.0 });
         if matches!(hold, Hold::LeftKeys | Hold::RightKeys) {
             use KeyCode as K;
             let left = hold == Hold::LeftKeys;
@@ -238,7 +240,7 @@ impl Inputs<'_, '_> {
             let mouse = if hands.keys.is_some() { self.motion.delta * Vec2::new(0.0026, 0.0022 * flip) } else { Vec2::ZERO };
             Play {
                 roll: if keys.length() > push.length() { keys } else { push },
-                look: (Vec2::new(turn.x * 3.4, -turn.y * 2.2 * flip) * dt + mouse) * settings.camera_speed,
+                look: (Vec2::new(turn.x * 3.4, -turn.y * 2.2 * flip) * dt + mouse) * Vec2::new(mirror, 1.0) * settings.camera_speed,
                 jump: map.pressed(Do::Jump, hands) || hands.pads.iter().any(|p| p.pressed(G::RightTrigger2)),
                 power: map.pressed(Do::Power, hands) || hands.pads.iter().any(|p| p.pressed(G::LeftTrigger2)),
                 checkpoint: map.just_pressed(Do::Checkpoint, hands),
@@ -274,6 +276,7 @@ pub fn read_menu(mut menu: ResMut<Menu>, inputs: Inputs, settings: Res<Settings>
     let pads = || inputs.pads.iter().map(|(_, p, _)| p);
     let digital = [(G::DPadUp, K::ArrowUp, K::KeyW), (G::DPadDown, K::ArrowDown, K::KeyS), (G::DPadLeft, K::ArrowLeft, K::KeyA), (G::DPadRight, K::ArrowRight, K::KeyD)].map(|(b, a, w)| pads().any(|p| p.pressed(b)) || inputs.keys.any_pressed([a, w]));
     let push = inputs.stick(Hold::Anything, false, &settings);
+    menu.pushing = digital.contains(&true) || push.length() > 0.3;
     if let Some(direction) = menu.repeat.step(digital, push, time.delta_secs()) {
         nav.press(direction);
     }
@@ -287,4 +290,23 @@ pub fn read_menu(mut menu: ResMut<Menu>, inputs: Inputs, settings: Res<Settings>
     menu.start = just(G::Start);
     menu.from = inputs.newcomer();
     menu.nav = nav;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oz_input::actions::ActionMap;
+
+    #[test]
+    fn every_control_survives_the_settings_file() {
+        let map = ActionMap::<Do>::default();
+        let mut back = ActionMap::<Do>::default();
+        for line in map.save_lines().lines() {
+            let (key, value) = line.split_once('=').unwrap();
+            back.load_line(key, value);
+        }
+        for a in Do::ALL {
+            assert_eq!((back.key(*a, 0), back.key(*a, 1), back.pad(*a)), (map.key(*a, 0), map.key(*a, 1), map.pad(*a)), "{a:?}");
+        }
+    }
 }

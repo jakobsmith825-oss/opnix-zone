@@ -14,7 +14,7 @@ use crate::{
     stage::{Bumped, Kit, MAX_SEATS, Sprung, Stage},
 };
 use bevy::{
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    core_pipeline::tonemapping::Tonemapping,
     input::gamepad::GamepadRumbleRequest,
     prelude::*,
     render::{camera::Viewport, view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, RenderLayers}},
@@ -43,6 +43,8 @@ pub enum Source {
     Own(String),
     /// Straight from the editor.
     Test,
+    /// Several players at this screen.
+    Versus,
     Online,
 }
 
@@ -148,6 +150,8 @@ pub struct Racer {
     pub shout: Option<Shout>,
     /// Someone else moves it: where it was heard from last.
     pub remote: Option<Remote>,
+    /// Buttons held since a menu closed, not for the marble.
+    held: bool,
     events: Vec<Happened>,
 }
 
@@ -177,6 +181,7 @@ impl Racer {
             drive: Drive::default(),
             shout: None,
             remote: None,
+            held: true,
             events: Vec::new(),
         }
     }
@@ -285,7 +290,7 @@ fn launch(
     *run = Run { source: order.source.clone(), key, scores, rounds: run.rounds, from: order.from, ..default() };
     run.record = profile.record(&run.key);
     run.level = order.level;
-    let several = order.players.len() > 1 || run.source == Source::Online;
+    let several = matches!(run.source, Source::Versus | Source::Online);
     run.phase = if demo { Phase::Going } else if several { Phase::Count(3.6) } else { Phase::Ready };
     if !demo {
         *scene = Scene::Race;
@@ -351,6 +356,17 @@ pub fn line_up(racer: &mut Racer, seat: usize, of: usize) {
     racer.was = (racer.run.pos, racer.run.rot);
 }
 
+/// Remembers which controls a player has found, so tips can stop.
+fn learn(profile: &mut Profile, play: &Play, has_power: bool, dt: f32, spent: &mut [f32; 2]) {
+    spent[0] += dt * (play.roll.length() > 0.3) as u8 as f32;
+    spent[1] += play.look.length();
+    for (what, done) in [("did-roll", spent[0] > 1.2), ("did-look", spent[1] > 1.2), ("did-jump", play.jump), ("did-power", play.power && has_power), ("did-checkpoint", play.checkpoint), ("did-restart", play.restart)] {
+        if done && !profile.seen.iter().any(|s| s == what) {
+            profile.seen.push(what.into());
+        }
+    }
+}
+
 /// Reads every player's hands and turns them into a push.
 fn steer(
     inputs: Inputs,
@@ -364,15 +380,27 @@ fn steer(
     stage: Res<Stage>,
     mut speaker: ResMut<Speaker>,
     mut pages: ResMut<crate::menus::Pages>,
+    mut profile: ResMut<Profile>,
+    mut taught: Local<[f32; 2]>,
 ) {
     if *scene != Scene::Race || run.paused || pages.open() {
+        // (Whatever is held when a menu closes was not meant for the marble.)
+        racers.iter_mut().for_each(|mut r| {
+            r.held = true;
+            r.drive = Drive::default();
+        });
         return;
     }
     let players: Vec<Hold> = racers.iter().filter(|r| r.remote.is_none()).map(|r| r.hold).collect();
     let several = players.len() > 1 || run.source == Source::Online;
     for mut racer in &mut racers {
         let Some(seat) = racer.seat.filter(|_| racer.remote.is_none()) else { continue };
-        let play: Play = inputs.play(racer.hold, &settings, time.delta_secs());
+        let mut play: Play = inputs.play(racer.hold, &settings, time.delta_secs());
+        if racer.held {
+            racer.held = play.jump || play.power;
+            (play.jump, play.power) = (false, false);
+        }
+        learn(&mut profile, &play, racer.run.power.is_some(), time.delta_secs(), &mut taught);
         let mut yaw = 0.0;
         for mut rig in &mut rigs {
             if rig.seat == seat {
@@ -394,6 +422,7 @@ fn steer(
             continue;
         }
         let push = Quat::from_rotation_y(yaw) * Vec3::new(play.roll.x, 0.0, -play.roll.y);
+        racer.run.brakes = settings.brakes;
         racer.drive = Drive { dir: Vec2::new(push.x, push.z), jump: play.jump, power: play.power };
         let moving = play.roll.length() > 0.1 || play.jump;
         if run.phase == Phase::Ready && moving {
@@ -402,7 +431,7 @@ fn steer(
         if racer.run.finished.is_some() {
             continue;
         }
-        if play.restart && !several {
+        if (play.restart || settings.hardcore && racer.run.falls > 0 && racer.run.finished.is_none()) && !several {
             // From the top, at once: in a marathon only this level's time is lost.
             again.write(Launch { source: run.source.clone(), level: run.level.clone(), players: players.clone(), from: run.from, again: true });
             speaker.play_as(Fx::Back, 0.7, 1.4);
@@ -594,7 +623,7 @@ fn react(
                     play(Fx::Check, 0.8, 1.0);
                     sparks.ring(course.level.pieces[piece].pos() + Vec3::Y, GOOD, 30);
                     let nth = racer.run.splits.len();
-                    match run.record.splits.get(nth.wrapping_sub(1)).filter(|_| run.solo()) {
+                    match run.record.splits.get(nth.wrapping_sub(1)).filter(|_| run.solo() && settings.show_splits) {
                         Some(best) => {
                             let delta = ms as i64 - *best as i64;
                             let color = if delta <= 0 { GOOD } else { BAD };
@@ -632,8 +661,10 @@ fn react(
                 Happened::Spring => {
                     play(Fx::Spring, 0.8, 1.0);
                     sparks.ring(pos - Vec3::Y * 0.4, GOLD, 18);
-                    if let Some(i) = nearest(&course, crate::level::Kind::Spring, pos) {
-                        sprung.0.insert(i, now);
+                    for kind in [crate::level::Kind::Spring, crate::level::Kind::Trampoline] {
+                        if let Some(i) = nearest(&course, kind, pos) {
+                            sprung.0.insert(i, now);
+                        }
                     }
                     buzz = (0.5, 0.14);
                 }
@@ -674,6 +705,31 @@ fn react(
                     play(Fx::Switch, 0.85, 1.0);
                     racer.say("GATE OPEN", GOOD, 1.4);
                 }
+                Happened::Key(n) => {
+                    play(Fx::Relic, 0.7, 1.25);
+                    sparks.burst(pos, crate::stage::channel(n), 26, 6.0);
+                    racer.say("KEY FOUND", crate::stage::channel(n), 1.6);
+                }
+                Happened::Door(at) => {
+                    play(Fx::Switch, 0.9, 0.8);
+                    sparks.ring(at + Vec3::Y, GOLD, 30);
+                    racer.say("DOOR OPEN", GOOD, 1.4);
+                }
+                Happened::Smash(at) => {
+                    play(Fx::Smash, 1.0, 1.0);
+                    for k in 0..4 {
+                        sparks.burst(at + Vec3::new((k as f32 - 1.5) * 0.8, 0.6, 0.0), Vec3::new(0.65, 0.95, 1.0), 22, 11.0);
+                    }
+                    shake = 0.9;
+                    buzz = (1.0, 0.25);
+                }
+                Happened::Stomp => {
+                    play(Fx::Stomp, 1.0, 1.0);
+                    sparks.ring(pos - Vec3::Y * 0.4, Vec3::new(1.0, 0.3, 0.2), 40);
+                    sparks.puff(pos, Vec3::splat(0.8), 22, 7.0);
+                    shake = 1.0;
+                    buzz = (1.0, 0.3);
+                }
                 Happened::Warp => {
                     play(Fx::Warp, 0.8, 1.0);
                     sparks.burst(pos, Vec3::new(0.7, 0.4, 1.0), 26, 6.0);
@@ -704,6 +760,7 @@ fn react(
                     taken.gems.clone_from(&racer.run.gems);
                 }
                 taken.relic = racer.run.relic;
+                taken.keys = racer.run.keys;
                 taken.clocks.clone_from(&racer.run.clocks);
                 taken.check = racer.run.check;
             }
@@ -719,7 +776,9 @@ fn react(
     // The race itself is over once everyone is home, or a while after the first.
     if live && run.phase == Phase::Going && !run.places.is_empty() {
         let racing = racers.iter().filter(|(_, r, _)| r.run.finished.is_none()).count();
-        if racing == 0 || run.solo() {
+        // Whoever is not home half a minute after the winner is out.
+        let late = run.source == Source::Versus && racers.iter().any(|(_, r, _)| r.run.ms() > run.places[0].1 + 30_000);
+        if racing == 0 || run.solo() || late {
             run.phase = Phase::Done(0.0);
             if !run.solo() && run.source != Source::Online {
                 let first = run.places[0].0;
@@ -848,7 +907,7 @@ fn follow(
             rig.yaw += turn * (1.0 - (-dt * assist * k * (0.7 + flat.length() * 0.13)).exp());
         }
         if rig.idle > 1.6 {
-            let rest = if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
+            let rest = settings.camera_height * if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
             rig.pitch += (rest - rig.pitch) * (1.0 - (-dt * 1.4).exp());
         }
         let done = if let Phase::Done(t) = run.phase { t } else if me.finished.is_some() { 1.0 } else { 0.0 };
@@ -934,7 +993,7 @@ fn seats(
 }
 
 fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
-    let mut camera = commands.spawn((
+    commands.spawn((
         Camera3d::default(),
         Camera { hdr: true, order: seat as isize, ..default() },
         Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.08, far: 2_400.0, ..default() }),
@@ -945,7 +1004,4 @@ fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
         if settings.quality == 0 { Msaa::Off } else { Msaa::Sample4 },
         Transform::from_xyz(0.0, 4.0, 9.0),
     ));
-    if settings.quality > 0 {
-        camera.insert(Bloom { intensity: 0.16, ..Bloom::NATURAL });
-    }
 }

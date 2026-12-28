@@ -256,6 +256,33 @@ fn path_of(piece: &Piece) -> Vec<Frame> {
                 (Vec3::new(shift * smooth(t), radius * (1.0 - a.cos()), -radius * a.sin()), Vec3::X, Vec3::new(0.0, a.cos(), a.sin()))
             })
         }
+        Kind::Corkscrew => {
+            let (radius, length, side) = (piece.m(0), piece.m(2), if piece.p[3] == 1 { 1.0 } else { -1.0 });
+            let whole = length.hypot(radius * TAU);
+            frames(cuts(whole * 1.6), whole, |t| {
+                let a = smooth(t) * TAU;
+                let up = Vec3::new(-side * a.sin(), a.cos(), 0.0);
+                let ahead = Vec3::new(side * a.cos(), a.sin(), 0.0) * radius * TAU * 6.0 * t * (1.0 - t) + Vec3::NEG_Z * length;
+                (Vec3::new(side * radius * a.sin(), radius * (1.0 - a.cos()), -length * t), ahead.cross(up).normalize(), up)
+            })
+        }
+        Kind::Kicker => {
+            let (radius, angle) = (piece.m(0), (piece.p[2] as f32).to_radians());
+            let length = radius * angle;
+            frames(cuts(length * 1.5), length, |t| {
+                let a = t * angle;
+                (Vec3::new(0.0, radius * (1.0 - a.cos()), -radius * a.sin()), Vec3::X, Vec3::new(0.0, a.cos(), a.sin()))
+            })
+        }
+        Kind::Rails => {
+            let (length, rise, aside) = (piece.m(0), piece.m(1), piece.m(2));
+            let mut out = frames(cuts(length), length.hypot(rise).hypot(aside), |t| {
+                let k = 6.0 * t * (1.0 - t);
+                (Vec3::new(aside * smooth(t), rise * smooth(t), -length * t), Vec3::X, Vec3::new(0.0, length, rise * k).normalize())
+            });
+            out.iter_mut().for_each(|f| f.lift = Vec3::Y);
+            out
+        }
         _ => Vec::new(),
     }
 }
@@ -321,8 +348,8 @@ pub fn build(piece: &Piece) -> Vec<Patch> {
                 }
             }
         }
-        Kind::Ramp | Kind::Hill | Kind::Wave | Kind::Bend | Kind::Spiral | Kind::Loop => {
-            let width = piece.m(if matches!(piece.kind, Kind::Bend | Kind::Spiral | Kind::Loop) { 1 } else { 0 });
+        Kind::Ramp | Kind::Hill | Kind::Wave | Kind::Bend | Kind::Spiral | Kind::Loop | Kind::Kicker => {
+            let width = piece.m(if matches!(piece.kind, Kind::Bend | Kind::Spiral | Kind::Loop | Kind::Kicker) { 1 } else { 0 });
             let path = path_of(piece);
             sweep(&mut body, &path, &slab(width));
             slab_ends(&mut body, &path, width);
@@ -335,6 +362,34 @@ pub fn build(piece: &Piece) -> Vec<Patch> {
                     strip(v(x + T, -0.07), v(x + T, -0.19), Vec2::X),
                     strip(v(x - T, -0.19), v(x - T, -0.07), Vec2::NEG_X),
                 ]);
+            }
+        }
+        Kind::Corkscrew => {
+            // A trough: its sides turn the marble round with it.
+            let path = path_of(piece);
+            let (w, wide, high) = (piece.m(1) * 0.5, piece.m(1) * 0.5 + 0.25, 0.45);
+            let v = Vec2::new;
+            sweep(&mut body, &path, &[
+                strip(v(-w, 0.0), v(w, 0.0), Vec2::Y),
+                strip(v(wide, -SLAB), v(-wide, -SLAB), Vec2::NEG_Y),
+                strip(v(w, 0.0), v(w, high), Vec2::NEG_X),
+                strip(v(w, high), v(wide, high), Vec2::Y),
+                strip(v(wide, high), v(wide, -SLAB), Vec2::X),
+                strip(v(-w, high), v(-w, 0.0), Vec2::X),
+                strip(v(-wide, high), v(-w, high), Vec2::Y),
+                strip(v(-wide, -SLAB), v(-wide, high), Vec2::NEG_X),
+            ]);
+            for (f, side) in [(path.first(), 1.0), (path.last(), -1.0)] {
+                let Some(f) = f else { continue };
+                let n = f.right.cross(f.lift) * side;
+                for (x0, x1, y1) in [(-w, w, 0.0), (w, wide, high), (-wide, -w, high)] {
+                    let c = |x: f32, y: f32| (f.point(v(x * side, y)), n, v(x, -y) * 0.5);
+                    body.quad([c(x0, -SLAB), c(x1, -SLAB), c(x1, y1), c(x0, y1)]);
+                }
+            }
+            for side in [-1.0, 1.0] {
+                let x = side * (w + 0.125);
+                sweep(&mut trim, &path, &[strip(v(x - 0.07, high + 0.02), v(x + 0.07, high + 0.02), Vec2::Y)]);
             }
         }
         Kind::Stairs => {
@@ -451,6 +506,44 @@ pub fn build(piece: &Piece) -> Vec<Patch> {
                 }
             }
         }
+        Kind::Funnel => {
+            let (r, h, hole) = (piece.m(0), piece.m(1), piece.m(2).min(piece.m(0) - 0.5));
+            const STEEP: f32 = 2.2;
+            let ring = |i: i32| {
+                let u = i as f32 / 24.0;
+                let slope = h * STEEP * u.powf(STEEP - 1.0) / (r - hole);
+                (r + (hole - r) * u, -h * u.powf(STEEP), Vec2::new(-slope, 1.0).normalize())
+            };
+            let inside: Vec<_> = (0..=24).map(ring).collect();
+            let outside: Vec<_> = (0..=24).rev().map(|i| { let (x, y, n) = ring(i); (x, y - SLAB, -n) }).collect();
+            round(&mut body, &inside, None);
+            round(&mut body, &outside, None);
+            round(&mut body, &[(hole, -h, Vec2::NEG_X), (hole, -h - SLAB, Vec2::NEG_X)], None);
+            round(&mut body, &[(r + 0.25, 0.0, Vec2::Y), (r, 0.0, Vec2::Y)], None);
+            round(&mut body, &[(r, -SLAB, Vec2::NEG_Y), (r + 0.25, -SLAB, Vec2::NEG_Y)], None);
+            round(&mut body, &[(r + 0.25, -SLAB, Vec2::X), (r + 0.25, 0.0, Vec2::X)], None);
+            round(&mut trim, &[(r + 0.25 + T, -0.19, Vec2::X), (r + 0.25 + T, -0.07, Vec2::X)], None);
+            round(&mut trim, &[(hole - T, -h - 0.07, Vec2::NEG_X), (hole - T, -h - 0.19, Vec2::NEG_X)], None);
+        }
+        Kind::Rails => {
+            let path = path_of(piece);
+            const N: usize = 10;
+            for side in [-1.0, 1.0] {
+                let centre = Vec2::new(side * 0.33, -0.12);
+                let dir = |i: usize| Vec2::from_angle(-(i as f32) / N as f32 * TAU);
+                let strips: Vec<_> = (0..N).map(|i| { let (a, b) = (dir(i), dir(i + 1)); Strip { a: centre + a * 0.12, b: centre + b * 0.12, na: a, nb: b } }).collect();
+                sweep(&mut body, &path, &strips);
+                for (f, way) in [(path.first(), 1.0), (path.last(), -1.0)] {
+                    let Some(f) = f else { continue };
+                    let n = f.right.cross(f.lift) * way;
+                    trim.cuboid(f.point(centre) + n * 0.02, Vec3::new(0.10, 0.10, 0.02));
+                }
+            }
+            // Sleepers, well below a rolling marble.
+            for f in path.iter().step_by(4) {
+                trim.cuboid(f.point(Vec2::new(0.0, -0.34)), Vec3::new(0.52, 0.05, 0.07));
+            }
+        }
         Kind::Disc | Kind::Turntable => {
             let (r, h) = (piece.m(0), piece.m(1));
             round(&mut body, &[(0.0, -h, Vec2::NEG_Y), (r, -h, Vec2::NEG_Y)], None);
@@ -508,8 +601,11 @@ pub fn exit(piece: &Piece) -> (IVec3, u8) {
             (at, (quarters * way % 4) as u8)
         }
         Kind::Loop => (IVec3::new(p[2] as i32, 0, 0), 0),
+        Kind::Corkscrew => (IVec3::new(0, 0, -p[2] as i32), 0),
+        Kind::Rails => (IVec3::new(p[2] as i32, p[1] as i32, -p[0] as i32), 0),
+        Kind::Piano => (IVec3::new(0, 0, -p[1] as i32), 0),
         Kind::Box => (IVec3::new(0, 0, -(p[2] as i32) / 2), 0),
-        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt => (IVec3::new(0, 0, -(p[1] as i32) / 2), 0),
+        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => (IVec3::new(0, 0, -(p[1] as i32) / 2), 0),
         _ => (IVec3::ZERO, 0),
     };
     (piece.at + spin(local, piece.rot), (piece.rot + turned) % 4)
@@ -536,10 +632,17 @@ pub fn bounds(piece: &Piece) -> (Vec3, Vec3) {
     }
     if !lo.is_finite() {
         let half = match piece.kind {
-            Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Boost => Vec3::new(piece.m(0) * 0.5, 0.25, piece.m(1) * 0.5),
+            Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Boost | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => Vec3::new(piece.m(0) * 0.5, 0.25, piece.m(1) * 0.5),
             Kind::Crusher => Vec3::new(piece.m(0) * 0.5, (piece.m(1) + piece.m(3)) * 0.5, piece.m(2) * 0.5),
             Kind::Hammer => Vec3::new(piece.m(0) * 0.8, piece.m(0) * 0.6, piece.m(1) * 0.5),
             Kind::Wheel => Vec3::new(piece.m(1) * 0.5, piece.m(0) + 0.3, piece.m(0) + piece.m(2) * 0.5),
+            Kind::Carousel => Vec3::new(piece.m(0) + piece.m(1) * 0.5, 0.4, piece.m(0) + piece.m(2) * 0.5),
+            Kind::Pusher => Vec3::new(piece.m(0) * 0.5, piece.m(1) * 0.5, piece.m(2)),
+            Kind::Piano => Vec3::new(piece.m(0) * 0.5, piece.m(3) * 0.5, piece.m(1)),
+            Kind::Roller if piece.p[3] == 1 => Vec3::new(piece.m(1) * 0.5, piece.m(0), piece.m(0)),
+            Kind::Roller => Vec3::new(piece.m(0), piece.m(0), piece.m(1) * 0.5),
+            Kind::Smash if piece.p[3] == 1 => Vec3::new(piece.m(0) * 0.5, 0.2, piece.m(1) * 0.5),
+            Kind::Saw => Vec3::new(0.3, piece.m(0), piece.m(1) + piece.m(0)),
             Kind::Gravity | Kind::Slow => Vec3::new(piece.m(0), piece.m(2), piece.m(1)) * 0.5,
             Kind::Hoop => Vec3::new(piece.m(0), piece.m(0), 0.3),
             Kind::Laser => Vec3::new(piece.m(0) * 0.5, 0.3 + piece.m(1) * 0.5, 0.2),
@@ -547,12 +650,12 @@ pub fn bounds(piece: &Piece) -> (Vec3, Vec3) {
             Kind::Cannon => Vec3::splat(1.0),
             Kind::Spinner => Vec3::new(piece.m(0), 0.6, piece.m(0)),
             Kind::Fan if piece.p[4] == 0 => Vec3::new(piece.m(0) * 0.5, piece.m(2) * 0.5, piece.m(1) * 0.5),
-            Kind::Gate => Vec3::new(piece.m(0) * 0.5, piece.m(1) * 0.5, 0.3),
+            Kind::Gate | Kind::Door | Kind::Smash => Vec3::new(piece.m(0) * 0.5, piece.m(1) * 0.5, 0.3),
             Kind::Check | Kind::Goal => Vec3::new(piece.m(0) * 0.5, 1.5, 0.4),
             _ => Vec3::splat(0.7),
         };
         let half = (piece.turn() * half).abs();
-        let standing = !matches!(piece.kind, Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Boost | Kind::Spinner);
+        let standing = !matches!(piece.kind, Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Boost | Kind::Spinner | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline | Kind::Carousel | Kind::Roller);
         return (piece.pos() + if standing { Vec3::Y * half.y } else { Vec3::ZERO }, half);
     }
     ((lo + hi) * 0.5, (hi - lo) * 0.5)
@@ -585,7 +688,7 @@ mod tests {
 
     #[test]
     fn pieces_end_where_exit_says() {
-        for kind in [Kind::Ramp, Kind::Hill, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::PipeBend, Kind::Loop, Kind::Pipe, Kind::Tube] {
+        for kind in [Kind::Corkscrew, Kind::Rails, Kind::Ramp, Kind::Hill, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::PipeBend, Kind::Loop, Kind::Pipe, Kind::Tube] {
             for rot in 0..4 {
                 for right in 0..2 {
                     let mut piece = Piece::new(kind, IVec3::new(2, 6, -4));

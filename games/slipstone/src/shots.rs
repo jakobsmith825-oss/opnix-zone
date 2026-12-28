@@ -32,7 +32,7 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
-        .add_systems(PreUpdate, play.after(InputSystem));
+        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu));
 }
 
 fn play(
@@ -68,7 +68,7 @@ fn play(
     };
     let word = |i: usize| step.get(i).map_or("", String::as_str);
     let number = |i: usize| word(i).parse::<f32>().unwrap_or(0.0);
-    let named = |name: &str| KEYS.iter().find(|(k, _)| format!("{k:?}").eq_ignore_ascii_case(name)).map(|(k, _)| *k);
+    let named = |name: &str| if name == "Escape" { Some(KeyCode::Escape) } else { KEYS.iter().find(|(k, _)| format!("{k:?}").eq_ignore_ascii_case(name)).map(|(k, _)| *k) };
     match word(0) {
         "wait" => script.wait = (number(1) * 30.0) as u32,
         // `key Enter`, or held: `key KeyW 2`.
@@ -144,6 +144,29 @@ fn play(
         // `edit 7`: a campaign level in the editor (a copy).
         "edit" => {
             let level = campaign::all()[number(1) as usize % campaign::all().len()].level.clone();
+            commands.queue(move |world: &mut World| {
+                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+            });
+            script.wait = 3;
+        }
+        // `parts 0`: a row of new parts to look at, in the editor.
+        "parts" => {
+            use crate::level::{Kind as K, Level, Piece, Skin};
+            let world = number(1) as u8;
+            let mut level = Level { name: "PARTS".into(), world, pieces: Vec::new(), ..default() };
+            let kinds = [K::Corkscrew, K::Kicker, K::Funnel, K::Rails, K::Lift, K::Carousel, K::Flipper, K::Swing, K::Pusher, K::Piano, K::Roller, K::Door, K::Smash, K::Trampoline, K::Saw, K::Key];
+            for (i, kind) in kinds.into_iter().enumerate() {
+                level.pieces.push(Piece::new(kind, IVec3::new((i as i32 % 4) * 40 - 60, 0, -(i as i32 / 4) * 50)));
+            }
+            for (i, skin) in Skin::ALL.into_iter().enumerate() {
+                level.pieces.push(Piece { skin, ..Piece::new(K::Box, IVec3::new(i as i32 * 9 - 63, 0, 30)) });
+            }
+            for n in 0..7 {
+                let mut p = Piece::new(K::Power, IVec3::new(n as i32 * 9 - 27, 0, 30));
+                p.p[0] = n;
+                level.pieces.push(p);
+            }
+            level.pieces.push(Piece::new(K::Start, IVec3::new(0, 0, 44)));
             commands.queue(move |world: &mut World| {
                 world.send_event(crate::editor::Edit { file: "shot".into(), level });
             });

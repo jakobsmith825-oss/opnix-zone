@@ -115,14 +115,24 @@ pub enum Power {
     Surge,
     Leap,
     Feather,
+    /// A short hop through space, straight ahead.
+    Blink,
+    /// Slams down, breaks what is under it, bounces back up.
+    Stomp,
+    /// Rolls up walls and along ceilings for a while.
+    Climb,
+    /// A few moments of thrust.
+    Jet,
 }
 
 impl Power {
+    pub const ALL: [Power; 7] = [Power::Surge, Power::Leap, Power::Feather, Power::Blink, Power::Stomp, Power::Climb, Power::Jet];
+
     pub fn from(n: i16) -> Self {
-        [Power::Surge, Power::Leap, Power::Feather][n.clamp(0, 2) as usize]
+        Self::ALL[n.clamp(0, 6) as usize]
     }
     pub fn title(self) -> &'static str {
-        ["SURGE", "LEAP", "FEATHER"][self as usize]
+        ["SURGE", "LEAP", "FEATHER", "BLINK", "STOMP", "CLIMB", "JET"][self as usize]
     }
 }
 
@@ -144,6 +154,12 @@ pub enum Event {
     Took(Power),
     Used(Power),
     Switch(usize),
+    /// Picked up a key of this color.
+    Key(i16),
+    Door(Vec3),
+    Smash(Vec3),
+    /// Came down from a stomp.
+    Stomp,
     Warp,
     Relic,
     Clock(u32),
@@ -179,6 +195,18 @@ pub struct Runner {
     pub splits: Vec<(usize, u32)>,
     pub power: Option<Power>,
     pub feather: f32,
+    /// Seconds of climbing and of thrust left.
+    pub climb: f32,
+    pub jet: f32,
+    pub stomping: bool,
+    /// Keys in hand, a bit for each color.
+    pub keys: u16,
+    /// Where it is being steered.
+    lean: Vec3,
+    /// On something that moves.
+    riding: bool,
+    /// Letting go stops it quickly (a setting).
+    pub brakes: bool,
     pub finished: Option<u32>,
     pub falls: u32,
     warp_wait: u32,
@@ -218,7 +246,7 @@ impl Course {
             hi = hi.max(c + h);
             match piece.kind {
                 kind if kind.moving() => {
-                    if kind == Kind::Mover {
+                    if matches!(kind, Kind::Mover | Kind::Lift) {
                         let far = c + piece.turn() * mover_reach(piece);
                         lo = lo.min(far - h);
                         hi = hi.max(far + h);
@@ -231,6 +259,9 @@ impl Course {
                     course.triggers.push(index);
                 }
                 _ => {
+                    if piece.kind == Kind::Corkscrew {
+                        course.triggers.push(index);
+                    }
                     for patch in geometry::build(piece).iter().filter(|p| p.skin != Skin::Trim) {
                         for t in patch.indices.chunks(3) {
                             let [i, j, k] = [t[0] as usize, t[1] as usize, t[2] as usize];
@@ -291,7 +322,8 @@ impl Course {
         for (i, m) in self.moving.iter().enumerate() {
             let p = &m.piece;
             let reach = match p.kind {
-                Kind::Mover => mover_reach(p).length() + 30.0,
+                Kind::Mover | Kind::Lift => mover_reach(p).length() + 30.0,
+                Kind::Carousel => p.m(0) + 12.0,
                 Kind::Wheel => p.m(0) * 2.0 + 12.0,
                 _ => 45.0,
             };
@@ -304,6 +336,23 @@ impl Course {
                 if local.y > -RADIUS && local.y < BUMPER_HEIGHT + RADIUS && flat.length() < r + RADIUS {
                     let depth = r + RADIUS - flat.length();
                     out.push(Contact { depth, normal: flat.normalize_or(Vec3::X), velocity: Vec3::ZERO, skin: Skin::Wall, moving: Some(i) });
+                }
+                continue;
+            }
+            if p.kind == Kind::Roller {
+                let (r, half) = (p.m(0), p.m(1) * 0.5);
+                let axis = if p.p[3] == 1 { Vec3::X } else { Vec3::Z };
+                let local = p.turn().inverse() * (at - p.pos()) + Vec3::Y * r;
+                let along = local.dot(axis);
+                let out_from = local - axis * along;
+                let near = axis * along.clamp(-half, half) + out_from.clamp_length_max(r);
+                let gap = local - near;
+                let distance = gap.length();
+                if distance < RADIUS && distance > 1e-4 {
+                    let normal = gap / distance;
+                    // Turning so that its top runs right (or ahead).
+                    let spin = -axis * p.p[2] as f32 / r;
+                    out.push(Contact { depth: RADIUS - distance, normal: p.turn() * normal, velocity: p.turn() * spin.cross(near - axis * along.clamp(-half, half)), skin: p.skin, moving: Some(i) });
                 }
                 continue;
             }
@@ -327,7 +376,7 @@ impl Course {
                 let point = pose.translation + pose.rotation * near;
                 let velocity = m.boxes(world, time + DT).get(boxes_index(m, world, time, &pose)).map_or(Vec3::ZERO, |(_, next)| (*next * (pose.compute_affine().inverse().transform_point3(point)) - point) / DT);
                 let skin = match p.kind {
-                    Kind::Mover | Kind::Wheel | Kind::Blinker => p.skin,
+                    _ if p.kind.skinned() => p.skin,
                     Kind::Crumble => Skin::Accent,
                     _ => Skin::Wall,
                 };
@@ -369,7 +418,7 @@ impl Course {
 
 /// Which box of a moving piece has this pose (spinners have several).
 fn boxes_index(m: &Moving, world: &World, time: f32, pose: &Transform) -> usize {
-    if !matches!(m.piece.kind, Kind::Spinner | Kind::Wheel) {
+    if !matches!(m.piece.kind, Kind::Spinner | Kind::Wheel | Kind::Carousel | Kind::Piano) {
         return 0;
     }
     m.boxes(world, time).iter().position(|(_, p)| p == pose).unwrap_or(0)
@@ -378,6 +427,9 @@ fn boxes_index(m: &Moving, world: &World, time: f32, pose: &Transform) -> usize 
 pub const BUMPER_HEIGHT: f32 = 1.2;
 
 fn mover_reach(p: &Piece) -> Vec3 {
+    if p.kind == Kind::Lift {
+        return Vec3::Y * p.m(2);
+    }
     Vec3::new(p.m(2), p.m(3), -p.m(4))
 }
 
@@ -411,6 +463,54 @@ impl Moving {
                 let sunk = world.opened(p.p[2] as usize, time) * (h + 0.6);
                 if sunk > h { vec![] } else { vec![(Vec3::new(p.m(0), h, 0.5) * 0.5, at(Vec3::Y * (h * 0.5 - sunk)))] }
             }
+            Kind::Door => {
+                let h = p.m(1);
+                let sunk = self.since(world, time).map_or(0.0, |t| (t / GATE_SECONDS).clamp(0.0, 1.0)) * (h + 0.6);
+                if sunk > h { vec![] } else { vec![(Vec3::new(p.m(0), h, 0.5) * 0.5, at(Vec3::Y * (h * 0.5 - sunk)))] }
+            }
+            Kind::Smash => match self.since(world, time) {
+                Some(_) => vec![],
+                None if p.p[3] == 1 => vec![(Vec3::new(p.m(0), 0.3, p.m(1)) * 0.5, at(Vec3::Y * -0.15))],
+                None => vec![(Vec3::new(p.m(0), p.m(1), 0.3) * 0.5, at(Vec3::Y * p.m(1) * 0.5))],
+            },
+            Kind::Lift => vec![(Vec3::new(p.m(0), 0.5, p.m(1)) * 0.5, at(Vec3::Y * (p.m(2) * self.lifted(world, time) - 0.25)))],
+            Kind::Carousel => {
+                let (r, count) = (p.m(0), p.p[3].max(1));
+                let way = if p.p[5] == 1 { -1.0 } else { 1.0 };
+                (0..count)
+                    .map(|i| {
+                        let a = way * time / p.s(4) * TAU + i as f32 * TAU / count as f32;
+                        (Vec3::new(p.m(1), 0.4, p.m(2)) * 0.5, at(Vec3::new(r * a.sin(), -0.2, r * a.cos())))
+                    })
+                    .collect()
+            }
+            Kind::Flipper => {
+                const SWIFT: f32 = 0.45;
+                let every = p.s(2).max(SWIFT + 0.2);
+                let t = (time + p.s(3)) / every;
+                let k = ((t.fract() * every - (every - SWIFT)) / SWIFT).clamp(0.0, 1.0);
+                let angle = (t.floor() % 2.0 + k * k * (3.0 - 2.0 * k)) * TAU * 0.5;
+                vec![(Vec3::new(p.m(0), 0.4, p.m(1)) * 0.5, Transform { translation: base * (Vec3::Y * -0.2), rotation: base.rotation * Quat::from_rotation_z(angle), scale: Vec3::ONE })]
+            }
+            Kind::Swing => {
+                let (rope, turned) = swing(p, time);
+                vec![(Vec3::new(p.m(0), 0.4, p.m(1)) * 0.5, Transform { translation: base * (Vec3::Y * rope + turned * (Vec3::NEG_Y * (rope + 0.2))), rotation: base.rotation * turned, scale: Vec3::ONE })]
+            }
+            Kind::Pusher => {
+                let out = 1.0 - crusher_height(((time + p.s(4)) / p.s(3)).fract());
+                let half = Vec3::new(p.m(0), p.m(1), 1.0) * 0.5;
+                vec![(half, at(Vec3::new(0.0, half.y + 0.05, 0.5 - p.m(2) * out)))]
+            }
+            Kind::Piano => {
+                let tiles = p.p[2].max(2);
+                let deep = p.m(1) / tiles as f32;
+                (0..tiles)
+                    .map(|i| {
+                        let wave = 0.5 - 0.5 * ((time / p.s(4) - i as f32 / tiles as f32) * TAU).cos();
+                        (Vec3::new(p.m(0), 0.5, deep) * 0.5, at(Vec3::new(0.0, p.m(3) * wave - 0.25, -deep * (i as f32 + 0.5))))
+                    })
+                    .collect()
+            }
             Kind::Blinker => {
                 if self.blink(time) > 0.0 { vec![(Vec3::new(p.m(0), 0.4, p.m(1)) * 0.5, at(Vec3::Y * -0.2))] } else { vec![] }
             }
@@ -439,6 +539,25 @@ impl Moving {
         }
     }
 
+    /// Seconds since a door opened or a wall broke.
+    pub fn since(&self, world: &World, time: f32) -> Option<f32> {
+        Some(time - *world.touched.get(&self.index)? as f32 * DT)
+    }
+
+    /// How far up a lift is, 0..1.
+    fn lifted(&self, world: &World, time: f32) -> f32 {
+        let p = &self.piece;
+        let (travel, wait) = (p.s(3).max(0.1), p.s(4));
+        let k = if p.p[5] > 0 {
+            world.opened_over(p.p[5] as usize, time, travel)
+        } else {
+            let t = self.since(world, time).unwrap_or(-1.0) - LIFT_PAUSE;
+            (t / travel).min((travel * 2.0 + wait - t) / travel)
+        };
+        let k = k.clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    }
+
     /// How much of its time a blinking tile has left (seconds; below zero: until it is back).
     pub fn blink(&self, time: f32) -> f32 {
         let (there, gone) = (self.piece.s(2), self.piece.s(3));
@@ -451,6 +570,21 @@ impl Moving {
         let since = time - *world.touched.get(&self.index)? as f32 * DT - self.piece.s(2);
         (since < CRUMBLE_BACK).then_some(since)
     }
+}
+
+/// How long a lift waits once someone is on it.
+const LIFT_PAUSE: f32 = 0.35;
+
+/// A swing's rope and the way it hangs.
+pub fn swing(p: &Piece, time: f32) -> (f32, Quat) {
+    let angle = (p.p[3] as f32).to_radians() * ((time + p.s(5)) / p.s(4) * TAU).sin();
+    (p.m(2), if p.p[6] == 1 { Quat::from_rotation_z(angle) } else { Quat::from_rotation_x(angle) })
+}
+
+/// Where the middle of a saw is, in its own frame.
+pub fn saw_at(p: &Piece, time: f32) -> Vec3 {
+    let k = 0.5 - 0.5 * ((time + p.s(3)) / p.s(2) * TAU).cos();
+    Vec3::new(0.0, 0.15, p.m(1) * (0.5 - k))
 }
 
 /// A press: hangs, slams, rests, rises. 0 = down, 1 = up.
@@ -479,9 +613,13 @@ impl World {
 
     /// 0 = shut, 1 = open.
     pub fn opened(&self, channel: usize, time: f32) -> f32 {
+        self.opened_over(channel, time, GATE_SECONDS)
+    }
+
+    fn opened_over(&self, channel: usize, time: f32, seconds: f32) -> f32 {
         let Some((from, until)) = self.open[channel.min(9)] else { return 0.0 };
         let (from, until) = (from as f32 * DT, until as f32 * DT);
-        ((time - from) / GATE_SECONDS).min((until - time) / GATE_SECONDS).clamp(0.0, 1.0)
+        ((time - from) / seconds).min((until - time) / seconds).clamp(0.0, 1.0)
     }
 
     /// A pick-up that comes back is there now.
@@ -561,6 +699,13 @@ impl Runner {
             splits: Vec::new(),
             power: None,
             feather: 0.0,
+            climb: 0.0,
+            jet: 0.0,
+            stomping: false,
+            keys: 0,
+            lean: Vec3::ZERO,
+            riding: false,
+            brakes: false,
             finished: None,
             falls: 0,
             warp_wait: 0,
@@ -594,7 +739,7 @@ impl Runner {
         self.spin = Vec3::ZERO;
         self.facing = facing;
         self.cuts += 1;
-        self.feather = 0.0;
+        (self.feather, self.climb, self.jet, self.stomping) = (0.0, 0.0, 0.0, false);
         self.power = None;
     }
 
@@ -622,7 +767,7 @@ impl Runner {
                 change -= axis * ahead;
             }
             let brakes = push > 0.01 && now.dot(axis) < 0.0;
-            let force = if push < 0.01 { 3.0 } else if brakes { ROLL_FORCE * 1.35 } else { ROLL_FORCE } * if slick { 1.6 } else { 1.0 };
+            let force = if push < 0.01 { if self.riding || self.brakes { 14.0 } else { 3.0 } } else if brakes { ROLL_FORCE * 1.35 } else { ROLL_FORCE } * if slick { 1.6 } else { 1.0 };
             // (3.5 = a solid ball's 1 + 2/5 over 2/5.)
             self.spin += change.clamp_length_max(force * 3.5 / RADIUS * DT);
             // Spinning on the spot like a top dies away.
@@ -648,7 +793,7 @@ impl Runner {
             self.since_ground = COYOTE + 1;
             self.on_ground = false;
             // Off slopes and walls mostly upward, a little away from them.
-            let n = (self.normal + Vec3::Y).normalize_or(Vec3::Y);
+            let n = if self.normal.y < -0.5 { self.normal } else { (self.normal + Vec3::Y).normalize_or(Vec3::Y) };
             let into = self.vel.dot(n).min(0.0);
             let jump = JUMP * course.level.laws.jump as f32 * 0.01;
             self.vel += n * (jump - into);
@@ -658,10 +803,23 @@ impl Runner {
             events.push(Event::Jump);
         }
         if drive.power && !self.held_power && self.finished.is_none() {
-            self.use_power(dir, events);
+            self.use_power(course, world, dir, events);
         }
         self.held_power = drive.power;
         self.feather = (self.feather - DT).max(0.0);
+        self.climb = (self.climb - DT).max(0.0);
+        self.lean = dir;
+        if self.jet > 0.0 {
+            self.jet -= DT;
+            self.vel.y += (13.0 - self.vel.y).clamp(0.0, 62.0 * DT);
+        }
+        // Held to honey, or to anything while climbing: the surface pulls instead of the ground.
+        let stuck = self.on_ground && (self.climb > 0.0 || self.skin == Skin::Honey);
+        if self.on_ground {
+            let keep = (-self.skin.drag() * DT).exp();
+            self.vel *= keep;
+            self.spin *= keep;
+        }
 
         self.weight = course.level.laws.gravity as f32 * 0.01;
         self.fields(course, world, events);
@@ -674,7 +832,7 @@ impl Runner {
         self.on_ground = false;
         let mut hardest = (0.0f32, Vec3::ZERO);
         for _ in 0..steps {
-            self.vel.y -= gravity * dt;
+            self.vel -= if stuck { self.normal * 45.0 } else { Vec3::Y * gravity } * dt;
             self.vel = self.vel.clamp_length_max(TOP_SPEED);
             self.pos += self.vel * dt;
             for _ in 0..5 {
@@ -717,7 +875,23 @@ impl Runner {
 
     fn touch(&mut self, hit: &Contact, course: &Course, world: &mut World, events: &mut Vec<Event>, hardest: &mut (f32, Vec3)) {
         let n = hit.normal;
+        if let Some(m) = hit.moving.map(|i| &course.moving[i]) {
+            let hard = -self.vel.dot(n);
+            if m.piece.kind == Kind::Smash && (hard >= m.piece.p[2] as f32 || self.stomping && n.y > 0.5) {
+                // Straight through, hardly slowed.
+                world.touched.insert(m.index, world.tick);
+                self.vel *= 0.94;
+                events.push(Event::Smash(self.pos));
+                return;
+            }
+        }
         self.pos += n * hit.depth;
+        if self.stomping && n.y > 0.5 {
+            self.stomping = false;
+            self.vel.y = 12.5;
+            events.push(Event::Stomp);
+            return;
+        }
         if let Some(m) = hit.moving.map(|i| &course.moving[i]) {
             if m.piece.kind == Kind::Bumper {
                 let out = m.piece.p[1] as f32;
@@ -728,6 +902,13 @@ impl Runner {
             }
             if m.piece.kind == Kind::Crumble && n.y > 0.5 && m.crumbled(world, world.time()).is_none() {
                 world.touched.insert(m.index, world.tick);
+            }
+            if m.piece.kind == Kind::Lift && m.piece.p[5] == 0 && n.y > 0.5 {
+                // Back down and ridden again: up it goes again.
+                let round = LIFT_PAUSE + m.piece.s(3) * 2.0 + m.piece.s(4);
+                if m.since(world, world.time()).is_none_or(|t| t > round) {
+                    world.touched.insert(m.index, world.tick);
+                }
             }
         }
         let (friction, bounce) = hit.skin.feel();
@@ -754,16 +935,19 @@ impl Runner {
         }
         // Ground is anything we could roll on; keep the flattest if there are several.
         let steep = n.y < 0.3;
-        if !steep || self.vel.length() > 7.0 && hit.skin != Skin::Wall {
-            if !self.on_ground || n.y > self.normal.y {
+        let holds = self.climb > 0.0 || hit.skin == Skin::Honey;
+        if !steep || holds || self.vel.length() > 7.0 && hit.skin != Skin::Wall {
+            // Climbing: steering into a wall starts up it.
+            if !self.on_ground || n.y > self.normal.y && !(holds && self.lean.dot(self.normal) < -0.3) || holds && self.lean.dot(n) < -0.3 {
                 self.normal = n;
                 self.skin = hit.skin;
+                self.riding = hit.moving.is_some();
             }
             self.on_ground = true;
         }
     }
 
-    fn use_power(&mut self, dir: Vec3, events: &mut Vec<Event>) {
+    fn use_power(&mut self, course: &Course, world: &World, dir: Vec3, events: &mut Vec<Event>) {
         let Some(power) = self.power.take() else { return };
         match power {
             Power::Surge => {
@@ -774,6 +958,26 @@ impl Runner {
             }
             Power::Leap => self.vel.y = self.vel.y.max(0.0) * 0.3 + LEAP,
             Power::Feather => self.feather = 4.0,
+            Power::Blink => {
+                let flat = Vec3::new(self.vel.x, 0.0, self.vel.z);
+                let way = if dir.length() > 0.2 { dir } else { flat }.normalize_or(turn_forward(self.facing));
+                let mut contacts = Vec::new();
+                for _ in 0..36 {
+                    let next = self.pos + way * 0.25;
+                    course.contacts(next, world, &mut contacts);
+                    if contacts.iter().any(|c| c.normal.dot(way) < -0.5) {
+                        break;
+                    }
+                    self.pos = next;
+                }
+                self.vel.y = self.vel.y.max(1.0);
+            }
+            Power::Stomp => {
+                self.vel = Vec3::new(self.vel.x * 0.35, -40.0, self.vel.z * 0.35);
+                self.stomping = true;
+            }
+            Power::Climb => self.climb = 6.0,
+            Power::Jet => self.jet = 1.3,
         }
         events.push(Event::Used(power));
     }
@@ -814,6 +1018,35 @@ impl Runner {
                         self.zapped = true;
                     }
                 }
+                // A corkscrew leads the marble round; how far it gets is still a matter of speed.
+                Kind::Corkscrew if self.on_ground => {
+                    let (r, length, side) = (p.m(0), p.m(2), if p.p[3] == 1 { 1.0 } else { -1.0 });
+                    let t = -local.z / length;
+                    if (0.0..1.0).contains(&t) && Vec2::new(local.x, local.y - r).length() < r + 0.2 {
+                        let a = t * t * (3.0 - 2.0 * t) * TAU;
+                        let swirl = (r - RADIUS) * TAU * 6.0 * t * (1.0 - t);
+                        let ahead = p.turn() * Vec3::new(side * a.cos() * swirl, a.sin() * swirl, -length).normalize();
+                        let speed = self.vel.length();
+                        let way = ahead * self.vel.dot(ahead).signum();
+                        if self.vel.dot(ahead).abs() > speed * 0.3 {
+                            self.vel = self.vel.lerp(way * speed, 0.3).normalize_or_zero() * speed;
+                        }
+                    }
+                }
+                Kind::Saw => {
+                    let gap = local - saw_at(p, world.time());
+                    if gap.x.abs() < RADIUS + 0.06 && Vec2::new(gap.y, gap.z).length() < p.m(0) + RADIUS - 0.12 {
+                        self.zapped = true;
+                    }
+                }
+                Kind::Trampoline if inside && (-0.4..RADIUS + 0.12).contains(&local.y) && self.vel.y < 4.0 => {
+                    let power = p.p[2] as f32 * if self.held_jump { 1.25 } else { 1.0 };
+                    self.vel.y = power;
+                    self.stomping = false;
+                    self.on_ground = false;
+                    self.since_ground = COYOTE + 1;
+                    events.push(Event::Spring);
+                }
                 Kind::Cannon if self.warp_wait == 0 && self.pos.distance_squared(p.pos() + Vec3::Y * 0.6) < 1.0 => {
                     self.warp_wait = HZ / 4;
                     let up = (p.p[1] as f32).to_radians();
@@ -852,6 +1085,14 @@ impl Runner {
     fn pickups(&mut self, course: &Course, world: &mut World, before: Vec3, events: &mut Vec<Event>) {
         self.warp_wait = self.warp_wait.saturating_sub(1);
         self.lock_wait = self.lock_wait.saturating_sub(1);
+        if self.keys != 0 {
+            for m in course.moving.iter().filter(|m| m.piece.kind == Kind::Door && self.keys >> m.piece.p[2] & 1 == 1) {
+                if m.piece.pos().distance_squared(self.pos) < (4.5 + m.piece.m(0) * 0.5).powi(2) && !world.touched.contains_key(&m.index) {
+                    world.touched.insert(m.index, world.tick);
+                    events.push(Event::Door(m.piece.pos()));
+                }
+            }
+        }
         for index in &course.triggers {
             let (index, p) = (*index, course.piece(*index));
             let centre = p.pos() + Vec3::Y * if matches!(p.kind, Kind::Spring | Kind::Switch) { 0.3 } else { 0.9 };
@@ -869,6 +1110,10 @@ impl Runner {
                         events.push(Event::AllGems);
                         world.open[0].get_or_insert((world.tick, u32::MAX));
                     }
+                }
+                Kind::Key if near && self.keys >> p.p[0] & 1 == 0 => {
+                    self.keys |= 1 << p.p[0];
+                    events.push(Event::Key(p.p[0]));
                 }
                 Kind::Relic if near && !self.relic => {
                     self.relic = true;
@@ -1086,5 +1331,175 @@ mod tests {
             (r.pos, r.vel, r.falls)
         };
         assert_eq!(go(), go());
+    }
+
+    fn floor(skin: Skin) -> Piece {
+        Piece { skin, ..piece(Kind::Box, [0, 0, 0], &[80, 1, 80]) }
+    }
+
+    fn at(course: &Course, pos: [f32; 3], vel: [f32; 3]) -> Runner {
+        let mut r = Runner::new(course);
+        (r.pos, r.vel) = (pos.into(), vel.into());
+        r.spin = Vec3::Y.cross(r.vel) / RADIUS;
+        r
+    }
+
+    #[test]
+    fn corkscrews_go_right_round_and_rails_carry() {
+        for (kind, p) in [(Kind::Corkscrew, vec![7, 6, 40, 1]), (Kind::Corkscrew, vec![7, 6, 40, 0]), (Kind::Rails, vec![40, -8, 0]), (Kind::Rails, vec![60, 6, 10])] {
+            let track = piece(kind, [0, 0, 0], &p);
+            let (exit, _) = geometry::exit(&track);
+            let c = course(vec![piece(Kind::Box, [0, 0, 10], &[10, 1, 20]), track, piece(Kind::Box, [exit.x, exit.y, exit.z - 20], &[20, 1, 40])]);
+            let (mut r, mut w) = (at(&c, [0.0, RADIUS, 6.0], [0.0, 0.0, -24.0]), World::default());
+            let mut top = 0.0f32;
+            for _ in 0..HZ * 3 {
+                r.step(&c, &mut w, AHEAD, &mut Vec::new());
+                w.advance();
+                top = top.max(r.pos.y);
+                if r.pos.z < exit.z as f32 * 0.5 - 2.0 {
+                    break;
+                }
+            }
+            assert!(r.falls == 0 && r.pos.z < exit.z as f32 * 0.5 - 1.9 && (r.pos.y - exit.y as f32 * 0.5) < 2.5, "{kind:?} {p:?}: at {} after {} falls", r.pos, r.falls);
+            assert!(kind != Kind::Corkscrew || top > 6.0, "over the top: {top}");
+            println!("{kind:?} {p:?} leaves at {}", r.vel);
+        }
+    }
+
+    #[test]
+    fn kickers_throw_and_funnels_swallow() {
+        let c = course(vec![floor(Skin::Track), piece(Kind::Kicker, [0, 0, -10], &[14, 8, 45]), piece(Kind::Funnel, [100, 0, 0], &[16, 10, 3])]);
+        let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0, 0.0, -20.0]), World::default());
+        let mut top = 0.0f32;
+        for _ in 0..HZ {
+            r.step(&c, &mut w, Drive::default(), &mut Vec::new());
+            top = top.max(r.pos.y);
+        }
+        assert!(top > 5.0, "flew {top} m up");
+        let mut r = at(&c, [44.0, RADIUS, 0.0], [0.0, 0.0, 6.0]);
+        let mut through = false;
+        for _ in 0..HZ * 12 {
+            r.step(&c, &mut w, Drive::default(), &mut Vec::new());
+            through |= r.pos.y < -5.5 && (r.pos.x - 50.0).hypot(r.pos.z) < 2.5;
+        }
+        assert!(through, "down the hole, not over the side: {}", r.pos);
+    }
+
+    #[test]
+    fn lifts_carry_and_trampolines_throw() {
+        let c = course(vec![piece(Kind::Lift, [0, 0, 0], &[8, 8, 20, 20, 30, 0]), piece(Kind::Trampoline, [60, 0, 0], &[8, 8, 17])]);
+        let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0; 3]), World::default());
+        run(&c, &mut r, &mut w, 3.0, Drive::default());
+        assert!((r.pos.y - 10.0 - RADIUS).abs() < 0.1, "at the top: {}", r.pos);
+        run(&c, &mut r, &mut w, 4.5, Drive::default());
+        assert!(r.pos.y < 9.0 && r.falls == 0, "and down again: {}", r.pos);
+        let high = |jump| {
+            let mut r = at(&c, [30.0, 3.0, 0.0], [0.0; 3]);
+            let (mut top, mut w) = (0.0f32, World::default());
+            for i in 0..HZ * 2 {
+                r.step(&c, &mut w, Drive { jump, ..default() }, &mut Vec::new());
+                top = top.max(if i > 80 { r.pos.y } else { 0.0 });
+            }
+            assert_eq!(r.falls, 0);
+            top
+        };
+        assert!(high(false) > 6.0 && high(true) > high(false) * 1.3, "{} {}", high(false), high(true));
+    }
+
+    #[test]
+    fn doors_want_their_key_and_glass_wants_speed() {
+        let door = piece(Kind::Door, [0, 0, -16], &[80, 12, 3]);
+        let c = course(vec![floor(Skin::Track), door]);
+        let (mut r, mut w) = (Runner::new(&c), World::default());
+        run(&c, &mut r, &mut w, 3.0, AHEAD);
+        assert!(r.pos.z > -8.0, "shut: {}", r.pos);
+        let c = course(vec![floor(Skin::Track), door, piece(Kind::Key, [0, 0, -6], &[3])]);
+        let (mut r, mut w) = (Runner::new(&c), World::default());
+        let events = run(&c, &mut r, &mut w, 2.2, AHEAD);
+        assert!(events.contains(&Event::Key(3)) && events.iter().any(|e| matches!(e, Event::Door(_))) && r.pos.z < -9.0, "{} {events:?}", r.pos);
+        let c = course(vec![floor(Skin::Track), piece(Kind::Smash, [0, 0, -10], &[80, 12, 18, 0])]);
+        for (speed, breaks) in [(10.0, false), (24.0, true)] {
+            let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0, 0.0, -speed]), World::default());
+            let events = run(&c, &mut r, &mut w, 0.6, Drive::default());
+            assert_eq!(events.iter().any(|e| matches!(e, Event::Smash(_))), breaks, "{speed}");
+            assert_eq!(r.pos.z < -6.0, breaks, "{speed}: {}", r.pos);
+        }
+    }
+
+    #[test]
+    fn machines_push_carry_and_cut() {
+        // A log turning to the right rolls a marble off to the right; end on, it is a treadmill.
+        let c = course(vec![piece(Kind::Roller, [0, 0, 0], &[4, 40, 8, 0])]);
+        let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0; 3]), World::default());
+        run(&c, &mut r, &mut w, 0.5, Drive::default());
+        assert!(r.pos.x > 0.3, "{}", r.pos);
+        let c = course(vec![piece(Kind::Roller, [0, 0, 0], &[4, 40, 8, 1])]);
+        let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0; 3]), World::default());
+        run(&c, &mut r, &mut w, 0.5, Drive::default());
+        assert!(r.pos.z < -0.3, "{}", r.pos);
+        // Riders stay on.
+        for (kind, start) in [(Kind::Carousel, [0.0, RADIUS, 7.0]), (Kind::Piano, [0.0, RADIUS, -1.2])] {
+            let c = course(vec![piece(kind, [0, 0, 0], &[])]);
+            let (mut r, mut w) = (at(&c, start, [0.0; 3]), World::default());
+            run(&c, &mut r, &mut w, 2.0, Drive::default());
+            assert!(r.falls == 0 && r.pos.y > 0.0, "{kind:?}: {}", r.pos);
+            assert!(r.pos.distance(start.into()) > 0.5, "{kind:?} moved it: {}", r.pos);
+        }
+        for (kind, p) in [(Kind::Flipper, vec![8, 8, 10, 0]), (Kind::Swing, vec![7, 7, 16, 60, 30, 0, 0])] {
+            let c = course(vec![piece(kind, [0, 0, 0], &p)]);
+            let (mut r, mut w) = (at(&c, [0.5, RADIUS, 0.0], [0.0; 3]), World::default());
+            run(&c, &mut r, &mut w, 4.0, Drive::default());
+            assert!(r.pos.is_finite());
+        }
+        let c = course(vec![floor(Skin::Track), piece(Kind::Pusher, [0, 0, 6], &[8, 5, 14, 20, 0])]);
+        let (mut r, mut w) = (Runner::new(&c), World::default());
+        run(&c, &mut r, &mut w, 1.5, Drive::default());
+        assert!(r.pos.z < -4.0, "punched: {}", r.pos);
+        let c = course(vec![floor(Skin::Track), piece(Kind::Saw, [0, 0, 0], &[2, 20, 20, 0])]);
+        let (mut r, mut w) = (Runner::new(&c), World::default());
+        assert!(run(&c, &mut r, &mut w, 2.0, Drive::default()).contains(&Event::Zapped));
+    }
+
+    #[test]
+    fn honey_climbs_walls_and_sand_drags() {
+        for (skin, power) in [(Skin::Honey, false), (Skin::Track, false), (Skin::Track, true)] {
+            let mut wall = piece(Kind::Box, [0, 30, -14], &[80, 32, 2]);
+            wall.skin = skin;
+            let c = course(vec![floor(Skin::Track), wall]);
+            let (mut r, mut w) = (Runner::new(&c), World::default());
+            r.power = power.then_some(Power::Climb);
+            r.step(&c, &mut w, Drive { power, ..AHEAD }, &mut Vec::new());
+            run(&c, &mut r, &mut w, 3.0, AHEAD);
+            assert_eq!(r.pos.y > 3.0, skin == Skin::Honey || power, "{skin:?} {power}: {}", r.pos);
+        }
+        let far = |skin| {
+            let c = course(vec![floor(skin)]);
+            let (mut r, mut w) = (Runner::new(&c), World::default());
+            run(&c, &mut r, &mut w, 1.4, AHEAD);
+            -r.pos.z
+        };
+        assert!(far(Skin::Sand) < far(Skin::Track) * 0.8, "{} {}", far(Skin::Sand), far(Skin::Track));
+    }
+
+    #[test]
+    fn powers_do_what_they_say() {
+        let glass = piece(Kind::Smash, [0, 16, 0], &[20, 20, 40, 1]);
+        let c = course(vec![floor(Skin::Track), glass, piece(Kind::Gate, [0, 0, -12], &[80, 10, 1])]);
+        let using = |power, from: [f32; 3], seconds| {
+            let (mut r, mut w) = (at(&c, from, [0.0; 3]), World::default());
+            r.power = Some(power);
+            let mut events = Vec::new();
+            r.step(&c, &mut w, Drive { power: true, ..AHEAD }, &mut events);
+            events.extend(run(&c, &mut r, &mut w, seconds, Drive::default()));
+            (r, events)
+        };
+        let (r, _) = using(Power::Blink, [0.0, RADIUS, 12.0], 0.0);
+        assert!((r.pos.z - 3.0).abs() < 0.2, "nine metres on: {}", r.pos);
+        let (r, _) = using(Power::Blink, [0.0, RADIUS, -3.0], 0.1);
+        assert!(r.pos.z > -6.0, "never through a gate: {}", r.pos);
+        let (r, events) = using(Power::Stomp, [0.0, 12.0, 0.0], 0.6);
+        assert!(events.contains(&Event::Stomp) && events.iter().any(|e| matches!(e, Event::Smash(_))) && r.pos.y < 8.0, "{} {events:?}", r.pos);
+        let (r, _) = using(Power::Jet, [15.0, RADIUS, 12.0], 1.2);
+        assert!(r.pos.y > 8.0, "{}", r.pos);
     }
 }

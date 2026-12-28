@@ -1,14 +1,1412 @@
-use bevy::prelude::*;
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum Page { Tools, Workshop, Pause }
+//! Every screen. A [`Page`] is turned into a [`View`] from what is true right now, and drawn
+//! again when that changes; what its items do is an [`Act`].
+
+use crate::{
+    campaign::{self, LEVELS_PER_WORLD, Medal, WORLDS},
+    clipboard,
+    controls::{Do, Hold, Inputs, Menu},
+    editor::{Edit, Editor, Order, STAMPS},
+    face::Faces,
+    level::{Kind, Laws, Level},
+    look::look,
+    marbles::{DESIGNS, TRAILS, Tailor, Wardrobe, Whirl},
+    online::{After, Club, PHRASES, Part},
+    options::{self, SETTINGS},
+    physics::clock,
+    race::{BAD, GOLD, GOOD, Launch, Phase, Racer, Racing, Run, Scene, Source, medal_color},
+    save::{self, Profile, Settings},
+    sound::{Fx, Speaker},
+    stage::{Kit, MAX_SEATS, Stage},
+    ui::{self, Choice, DIM, INK, Item, Line, Shape, Sheet, View, bar, big, gap, line, pair},
+};
+use bevy::{
+    ecs::system::SystemParam,
+    input::{ButtonState, keyboard::{Key, KeyboardInput}},
+    prelude::*,
+    render::view::RenderLayers,
+};
+use oz_input::{actions::Action, bind::{Bind, KEYS}};
+use oz_net::meet::Progress;
+
+/// What a level is being chosen for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Aim {
+    Solo,
+    Versus,
+    Room,
+    /// To take apart in the editor.
+    Copy,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Field {
+    Name,
+    Code,
+    Share,
+    /// Of the level being edited.
+    Title,
+    Hint,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Page {
+    Title,
+    Worlds(Aim),
+    Levels(Aim, usize),
+    Results,
+    Pause,
+    /// Whose, and trails instead of marbles.
+    Garage(usize, bool),
+    Settings(usize),
+    /// The controller's buttons instead of the keyboard's.
+    Binds(bool),
+    /// The editor's controls instead of the marble's.
+    HowTo(bool),
+    Workshop(Aim),
+    Mine(String),
+    Tools,
+    Rules,
+    Stamps,
+    Versus,
+    Online,
+    Room,
+    Standings,
+    Type(Field),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Act {
+    Nothing,
+    Go(Page),
+    Back,
+    Quit,
+    Continue,
+    Level(Aim, usize),
+    Own(Aim, String),
+    Marathon(usize),
+    Again,
+    Next,
+    Leave,
+    Set(usize),
+    ResetTab(usize),
+    Wear(usize),
+    Trail(usize),
+    Bind(Do),
+    ResetBinds,
+    New,
+    Surprise,
+    Paste,
+    EditOwn(String),
+    CopyOwn(String),
+    Duplicate(String),
+    Delete(String),
+    Order(Order),
+    World,
+    Law(usize),
+    Key(char),
+    Erase,
+    Done,
+    Start,
+    Rounds,
+    Host,
+    Around,
+    Found(usize),
+    PasteJoin,
+    CopyReply,
+    Ready,
+    Say,
+    After,
+    Open,
+    Go4,
+    CopyRoom,
+    CopyInvite,
+    PasteReply,
+    LeaveRoom,
+    SitOut,
+}
+
 #[derive(Resource, Default)]
-pub struct Pages { stack: Vec<Page> }
+pub struct Pages {
+    stack: Vec<(Page, usize)>,
+    /// Just opened: whatever was pressed to get here is not meant for it.
+    fresh: bool,
+    /// A direction held from before (a marble was being rolled) does not move the cursor.
+    still: bool,
+    typed: String,
+    pub crew: Vec<Hold>,
+    capture: Option<Do>,
+    note: Option<(String, f32)>,
+    phrase: usize,
+    /// Pressed once already: do it the second time.
+    sure: Option<Act>,
+    /// Where the marble in the garage stands.
+    spot: Option<Vec3>,
+    news: Vec<String>,
+}
+
 impl Pages {
-    pub fn open(&self) -> bool { !self.stack.is_empty() }
-    pub fn halts(&self) -> bool { self.open() }
-    pub fn pause(&mut self) { self.push(Page::Pause) }
-    pub fn push(&mut self, p: Page) { self.stack.push(p) }
-    pub fn close(&mut self) { self.stack.clear() }
-    pub fn home(&mut self, p: Page) { self.stack = vec![p] }
-    pub fn showcase(&self) -> Option<Transform> { None }
+    pub fn open(&self) -> bool {
+        !self.stack.is_empty()
+    }
+    pub fn halts(&self) -> bool {
+        self.open()
+    }
+    pub fn pause(&mut self) {
+        self.push(Page::Pause);
+    }
+    pub fn push(&mut self, page: Page) {
+        self.fresh = true;
+        self.still = self.stack.is_empty();
+        self.sure = None;
+        let cursor = match &page {
+            Page::Garage(..) => usize::MAX,
+            _ => 0,
+        };
+        self.stack.push((page, cursor));
+    }
+    pub fn close(&mut self) {
+        self.stack.clear();
+        self.sure = None;
+    }
+    pub fn home(&mut self, page: Page) {
+        self.close();
+        self.push(page);
+    }
+    /// Somewhere among the pages that are open.
+    pub fn at(&self, page: &Page) -> bool {
+        self.stack.iter().any(|p| p.0 == *page)
+    }
+    fn top(&self) -> Option<&Page> {
+        self.stack.last().map(|p| &p.0)
+    }
+    /// Swaps the page on top (another tab of it).
+    fn swap(&mut self, page: Page) {
+        self.stack.pop();
+        self.push(page);
+        self.fresh = false;
+    }
+    fn say(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), 3.5));
+    }
+    /// The camera, when a page wants it.
+    pub fn showcase(&self) -> Option<Transform> {
+        self.spot.map(|at| Transform::from_translation(at + Vec3::new(-1.15, 0.45, 3.0)).with_rotation(Quat::from_rotation_x(-0.06)))
+    }
+}
+
+pub struct MenuPlugin;
+
+impl Plugin for MenuPlugin {
+    fn build(&self, app: &mut App) {
+        let mut pages = Pages::default();
+        // (Scripts that take pictures begin wherever they like.)
+        if std::env::var_os("SLIPSTONE_NO_TITLE").is_none() {
+            pages.home(Page::Title);
+        }
+        app.insert_resource(pages)
+            .init_resource::<Club>()
+            .add_systems(Update, (crate::online::listen, crate::online::follow).chain().before(Racing))
+            .add_systems(Update, (after_race, act, demo, stand, song, draw).chain().after(crate::editor::Editing));
+    }
+}
+
+/// Everything a page may look at or change.
+#[derive(SystemParam)]
+struct Desk<'w> {
+    pages: ResMut<'w, Pages>,
+    settings: ResMut<'w, Settings>,
+    profile: ResMut<'w, Profile>,
+    club: ResMut<'w, Club>,
+    run: ResMut<'w, Run>,
+    scene: ResMut<'w, Scene>,
+    editor: ResMut<'w, Editor>,
+    menu: Res<'w, Menu>,
+    speaker: ResMut<'w, Speaker>,
+    launch: EventWriter<'w, Launch>,
+    edit: EventWriter<'w, Edit>,
+    exit: EventWriter<'w, AppExit>,
+}
+
+// ---- What pages say ------------------------------------------------------------------------
+
+/// Where PLAY goes: the first open level without a medal, then those worth another try.
+fn next_level(profile: &Profile) -> usize {
+    let open: Vec<usize> = (0..campaign::all().len()).filter(|i| profile.level_open(*i)).collect();
+    let short = |want: Option<Medal>| open.iter().copied().find(|i| profile.medal(*i) < want);
+    short(Some(Medal::Bronze)).or_else(|| short(Some(Medal::Gold))).or_else(|| short(Some(Medal::Platinum))).unwrap_or(0)
+}
+
+/// The unlock closest to being won.
+fn next_prize(profile: &Profile) -> Option<(String, String, f32)> {
+    let marbles = DESIGNS.iter().map(|d| (d.name, d.need, "MARBLE"));
+    let trails = TRAILS.iter().map(|t| (t.name, t.need, "TRAIL"));
+    marbles
+        .chain(trails)
+        .filter(|p| !p.1.met(profile))
+        .map(|(name, need, what)| {
+            let (have, want) = need.progress(profile);
+            (format!("{name} {what}"), need.text(), have as f32 / want.max(1) as f32)
+        })
+        // (The first of equals: they are listed easiest first.)
+        .fold(None, |best: Option<(String, String, f32)>, p| if best.as_ref().is_some_and(|b| b.2 >= p.2) { best } else { Some(p) })
+}
+
+fn level_name(index: usize) -> String {
+    format!("{}-{}  {}", index / LEVELS_PER_WORLD + 1, index % LEVELS_PER_WORLD + 1, campaign::all()[index].level.name)
+}
+
+/// (button, what, more about it)
+fn lessons(menu: &Menu, settings: &Settings, editor: bool) -> Vec<(String, String, String)> {
+    let pad = menu.device.is_pad();
+    let say = |keys: &str, sticks: &str| if pad { sticks.to_string() } else { keys.to_string() };
+    let on = |a: Do| menu.prompt(settings, a);
+    let l = |button: String, what: &str, more: &str| (button, what.to_string(), more.to_string());
+    let roll = [Do::Forward, Do::Left, Do::Back, Do::Right].map(on).join(" ");
+    if editor {
+        return vec![
+            l(say(&roll, "LEFT STICK"), "MOVE", "THE CURSOR ON THE GRID. THE MOUSE WORKS TOO"),
+            l(format!("{} {}", on(Do::Lower), on(Do::Raise)), "DOWN AND UP", "THE HEIGHT PARTS ARE PLACED AT"),
+            l(on(Do::Place), "PLACE", "THE PART IN HAND. WITH CHAIN ON, THE NEXT ONE JOINS UP BY ITSELF"),
+            l(on(Do::Turn), "TURN", "A QUARTER AT A TIME"),
+            l(format!("{} {}", on(Do::LastPiece), on(Do::NextPiece)), "OTHER PARTS", "ONE BY ONE"),
+            l(on(Do::Shelf), "NEXT SHELF", "TRACK, CURVES, RIDES, TROUBLE AND MORE"),
+            l(say("ARROWS", "D-PAD"), "KNOBS", "UP AND DOWN PICK ONE, LEFT AND RIGHT TURN IT"),
+            l(format!("{} {}", on(Do::Grab), on(Do::Delete)), "GRAB, DELETE", "WHATEVER THE CURSOR IS ON"),
+            l(say("RIGHT MOUSE", "RIGHT STICK"), "LOOK AROUND", "THE WHEEL MOVES CLOSER"),
+            l(on(Do::Tools), "TOOLS", "TEST DRIVE, READY-MADE STRETCHES, AREAS, RULES, SHARING"),
+        ];
+    }
+    vec![
+        l(say(&roll, "LEFT STICK"), "ROLL", "YOU PUSH, THE MARBLE SPINS UP. PUSH AGAINST IT TO BRAKE"),
+        l(say("MOUSE", "RIGHT STICK"), "LOOK", "FORWARD IS ALWAYS AWAY FROM THE CAMERA"),
+        l(on(Do::Jump), "JUMP", "HOLD IT TO JUMP THE MOMENT YOU LAND"),
+        l(on(Do::Power), "USE A POWER", "THE ONE YOU ROLLED THROUGH LAST"),
+        l(on(Do::Checkpoint), "LAST CHECKPOINT", "THE CLOCK KEEPS RUNNING"),
+        l(on(Do::Restart), "START OVER", "AT ONCE. THE CLOCK WAITS FOR YOUR FIRST PUSH"),
+        l(on(Do::LookBack), "LOOK BEHIND", ""),
+        l(on(Do::Pause), "PAUSE", ""),
+    ]
+}
+
+fn level_side(profile: &Profile, level: &Level, campaign: bool, accent: Vec3) -> Vec<Line> {
+    let r = profile.record(&save::key(level, campaign));
+    let mut out = vec![big(level.name.clone(), 26.0, INK)];
+    if !level.hint.is_empty() {
+        out.push(line(level.hint.clone()).size(14.0).color(accent.lerp(INK, 0.4)));
+    }
+    out.push(gap());
+    if level.par > 0 {
+        for medal in Medal::ALL.into_iter().rev() {
+            let won = r.best > 0 && r.best <= medal.time(level.par);
+            out.push(pair(format!("{}{}", medal.title(), if won { "  WON" } else { "" }), clock(medal.time(level.par))).color(if won { medal_color(medal) } else { DIM }));
+        }
+        out.push(gap());
+    }
+    out.push(pair("YOUR BEST", if r.best > 0 { clock(r.best) } else { "-".into() }).color(GOLD));
+    for (i, ms) in r.top.iter().enumerate().skip(1) {
+        out.push(pair(format!("  {}.", i + 1), clock(*ms)).size(14.0).color(DIM.lerp(INK, 0.4)));
+    }
+    if level.has(Kind::Relic) {
+        out.push(gap());
+        out.push(if r.relic { line("RELIC FOUND").color(GOOD) } else { line("A RELIC IS HIDDEN HERE").color(DIM.lerp(INK, 0.3)) });
+    }
+    out
+}
+
+fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option<u32>, Option<usize>)]) -> View<Act> {
+    let Desk { pages, settings, profile, club, run, scene, editor, menu, .. } = desk;
+    let accent = look(if **scene == Scene::Edit { editor.level.world } else { run.level.world }).ui;
+    let i = |label: &str, act: Act| Item::new(label, act);
+    let mut v = View::new("", accent);
+    let choose = (menu.accept(), "CHOOSE".to_string());
+    let back = (menu.back(), "BACK".to_string());
+    v.foot = vec![choose, back];
+    match page {
+        Page::Title => {
+            v.logo = true;
+            v.sub = "ROLL FAST. FALL LESS. BEAT YOURSELF".into();
+            let next = next_level(profile);
+            v.items = vec![
+                i("PLAY", Act::Continue).value(level_name(next)),
+                i("WORLDS", Act::Go(Page::Worlds(Aim::Solo))),
+                i("TOGETHER ON THIS SCREEN", Act::Go(Page::Versus)).value("2 TO 4"),
+                i("PLAY ONLINE", Act::Go(Page::Online)).value(if club.on() { "IN A ROOM" } else { "" }),
+                i("LEVEL EDITOR", Act::Go(Page::Workshop(Aim::Solo))),
+                i("MARBLES", Act::Go(Page::Garage(0, false))),
+                i("SETTINGS", Act::Go(Page::Settings(0))),
+                i("HOW TO PLAY", Act::Go(Page::HowTo(false))),
+                i("QUIT", Act::Quit),
+            ];
+            let t = profile.tally();
+            let all = campaign::all().len() as u32;
+            v.side = vec![pair("MEDAL POINTS", format!("{} / {}", t.medals, all * 4)), bar(t.medals as f32 / (all * 4) as f32, GOLD), pair("RELICS", format!("{} / {all}", t.relics)), bar(t.relics as f32 / all as f32, Vec3::new(0.5, 1.0, 0.8))];
+            if let Some((name, how, k)) = next_prize(profile) {
+                v.side.extend([gap(), line("NEXT PRIZE").size(13.0).color(DIM.lerp(INK, 0.3)), big(name, 22.0, accent.lerp(INK, 0.4)), line(how).size(14.0), bar(k, accent)]);
+            }
+            v.foot.pop();
+        }
+        Page::Worlds(aim) => {
+            v.title = match aim { Aim::Solo => "WORLDS", Aim::Copy => "COPY WHICH LEVEL?", _ => "CHOOSE A MAP" }.into();
+            let t = profile.tally();
+            v.items = WORLDS.iter().enumerate().map(|(w, info)| {
+                let open = profile.world_open(w) || matches!(aim, Aim::Versus | Aim::Room);
+                let value = if open { format!("{} / {LEVELS_PER_WORLD}", t.worlds[w]) } else { format!("{} MEDAL POINTS", info.medals) };
+                i(info.name, if open { Act::Go(Page::Levels(*aim, w)) } else { Act::Nothing }).value(value).lock(!open).color(look(w as u8).ui)
+            }).collect();
+            if *aim != Aim::Copy {
+                v.items.push(i("YOUR OWN LEVELS", Act::Go(Page::Workshop(*aim))));
+            }
+            if let Some(info) = WORLDS.get(cursor) {
+                v.accent = look(cursor as u8).ui;
+                v.side = vec![big(info.name, 30.0, INK), line(info.blurb).color(v.accent.lerp(INK, 0.4)), gap(), pair("YOUR MEDAL POINTS", t.medals.to_string()), pair("NEEDED TO ENTER", info.medals.to_string())];
+                if profile.marathons[cursor] > 0 {
+                    v.side.push(pair("BEST MARATHON", clock(profile.marathons[cursor])).color(GOLD));
+                }
+            }
+        }
+        Page::Levels(aim, w) => {
+            v.title = WORLDS[*w].name.into();
+            v.sub = WORLDS[*w].blurb.into();
+            v.accent = look(*w as u8).ui;
+            v.shape = Shape::Cards(2);
+            v.items = (w * LEVELS_PER_WORLD..(w + 1) * LEVELS_PER_WORLD).map(|n| {
+                let open = profile.level_open(n) || matches!(aim, Aim::Versus | Aim::Room);
+                let medal = profile.medal(n);
+                let best = profile.record(&save::key(&campaign::all()[n].level, true)).best;
+                let item = i(&level_name(n), if open { Act::Level(*aim, n) } else { Act::Nothing }).value(if !open { "LOCKED".into() } else if best > 0 { clock(best) } else { "NEW".into() }).lock(!open);
+                if let Some(m) = medal { item.color(medal_color(m)) } else { item }
+            }).collect();
+            if *aim == Aim::Solo {
+                let open = profile.tally().worlds[*w] as usize == LEVELS_PER_WORLD || std::env::var_os("SLIPSTONE_UNLOCK").is_some();
+                v.items.push(i("MARATHON", if open { Act::Marathon(*w) } else { Act::Nothing }).value(if open { "ALL IN A ROW" } else { "FINISH THEM ALL FIRST" }).lock(!open));
+            }
+            v.side = if cursor < LEVELS_PER_WORLD {
+                level_side(profile, &campaign::all()[w * LEVELS_PER_WORLD + cursor].level, true, v.accent)
+            } else {
+                vec![big("MARATHON", 26.0, INK), line("EVERY LEVEL OF THIS WORLD, ONE AFTER ANOTHER, ON ONE CLOCK"), gap(), pair("YOUR BEST", if profile.marathons[*w] > 0 { clock(profile.marathons[*w]) } else { "-".into() }).color(GOLD)]
+            };
+        }
+        Page::Results => results(&mut v, desk, racers),
+        Page::Pause => {
+            v.title = if club.on() { "MENU" } else { "PAUSED" }.into();
+            v.sub = run.level.name.clone();
+            v.items = vec![i("CARRY ON", Act::Back)];
+            if run.source == Source::Online {
+                v.items.push(i("SIT THIS ONE OUT", Act::SitOut));
+            } else {
+                v.items.push(i("START OVER", Act::Again));
+            }
+            v.items.extend([i("HOW TO PLAY", Act::Go(Page::HowTo(false))), i("SETTINGS", Act::Go(Page::Settings(0)))]);
+            v.items.push(if run.source == Source::Online { i("LEAVE THE ROOM", Act::LeaveRoom) } else { i("LEAVE", Act::Leave) });
+            v.side = level_side(profile, &run.level, matches!(run.source, Source::Campaign(_) | Source::Marathon { .. }), accent);
+        }
+        Page::Garage(seat, trails) => {
+            v.title = if *trails { "TRAILS" } else { "MARBLES" }.into();
+            v.sub = format!("FOR PLAYER {}    {} NEXT PLAYER", seat + 1, menu.extra());
+            v.tabs = vec![("MARBLES".into(), !trails), ("TRAILS".into(), *trails)];
+            v.clear = true;
+            v.low = true;
+            v.foot.push((menu.tabs(), "MARBLES / TRAILS".into()));
+            let need = if *trails {
+                v.shape = Shape::Cards(2);
+                v.items = TRAILS.iter().enumerate().map(|(n, t)| {
+                    let open = t.need.met(profile);
+                    i(t.name, if open { Act::Trail(n) } else { Act::Nothing }).value(if open { if settings.trails[*seat] as usize == n { "ON" } else { "YOURS" } } else { "LOCKED" }).lock(!open).mark(settings.trails[*seat] as usize == n)
+                }).collect();
+                TRAILS.get(cursor).map(|t| (t.name, t.need))
+            } else {
+                v.shape = Shape::Swatches(7);
+                v.items = DESIGNS.iter().enumerate().map(|(n, d)| {
+                    let open = d.need.met(profile);
+                    i(d.name, if open { Act::Wear(n) } else { Act::Nothing }).lock(!open).color(d.color).mark(settings.marbles[*seat] as usize == n)
+                }).collect();
+                DESIGNS.get(cursor).map(|d| (d.name, d.need))
+            };
+            if let Some((name, need)) = need {
+                let (have, want) = need.progress(profile);
+                v.side = vec![big(name, 32.0, INK), line(need.text()).color(if need.met(profile) { GOOD } else { GOLD })];
+                if !need.met(profile) {
+                    v.side.extend([bar(have as f32 / want.max(1) as f32, accent), pair("", format!("{have} / {want}"))]);
+                }
+            }
+        }
+        Page::Settings(tab) => {
+            v.title = "SETTINGS".into();
+            v.tabs = options::TABS.iter().enumerate().map(|(n, t)| (t.to_string(), n == *tab)).collect();
+            v.foot = vec![("< >".into(), "CHANGE".into()), (menu.tabs(), "OTHER SETTINGS".into()), (menu.back(), "BACK".into())];
+            if *tab == 0 {
+                v.items.push(i("YOUR NAME", Act::Go(Page::Type(Field::Name))).value(settings.name.clone()));
+            }
+            if *tab == 4 {
+                v.items.push(i("CHANGE KEYS", Act::Go(Page::Binds(false))));
+                v.items.push(i("CHANGE CONTROLLER BUTTONS", Act::Go(Page::Binds(true))));
+            }
+            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == *tab).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings))));
+            v.items.push(i("PUT THESE BACK AS THEY CAME", Act::ResetTab(*tab)));
+            v.side = match v.items.get(cursor).map(|i| &i.act) {
+                Some(Act::Set(n)) => {
+                    let s = &SETTINGS[*n];
+                    let mut side = vec![big(s.title, 24.0, INK), line(s.about), gap(), big(s.shown(settings), 34.0, accent.lerp(INK, 0.3))];
+                    side.extend(s.along(settings).map(|k| bar(k, accent)));
+                    side
+                }
+                _ => vec![line("CHANGES COUNT AT ONCE AND ARE KEPT")],
+            };
+        }
+        Page::Binds(pad) => {
+            v.title = "BUTTONS".into();
+            v.tabs = vec![("KEYBOARD AND MOUSE".into(), !pad), ("CONTROLLER".into(), *pad)];
+            v.foot.push((menu.tabs(), "KEYBOARD / CONTROLLER".into()));
+            v.items = Do::ALL.iter().filter(|a| !pad || settings.controls.pad(**a).is_some()).map(|a| {
+                let shown = if pages.capture == Some(*a) {
+                    "PRESS...".into()
+                } else if *pad {
+                    settings.controls.pad(*a).map_or(String::new(), |b| menu.family.label(b).into())
+                } else {
+                    (0..2).filter_map(|n| settings.controls.key(*a, n)).map(Bind::name).collect::<Vec<_>>().join("  OR  ")
+                };
+                i(a.title(), Act::Bind(*a)).value(shown)
+            }).collect();
+            v.items.push(i("PUT THEM ALL BACK", Act::ResetBinds));
+            v.side = vec![line("CHOOSE ONE, THEN PRESS WHAT SHOULD DO IT."), line("IF SOMETHING ELSE USED THAT BUTTON, THE TWO SWAP.").color(DIM.lerp(INK, 0.4))];
+            if pages.capture.is_some() {
+                v.side.push(big("NOW PRESS IT", 28.0, GOLD));
+            }
+        }
+        Page::HowTo(for_editor) => {
+            v.title = if *for_editor { "BUILDING" } else { "HOW TO PLAY" }.into();
+            v.tabs = vec![("ROLLING".into(), !for_editor), ("BUILDING".into(), *for_editor)];
+            v.sub = if *for_editor { "PLACE A START, A ROAD AND A GOAL. THEN FINISH IT YOURSELF TO SET ITS TIME" } else { "REACH THE GOAL. TAKE EVERY GEM ON THE WAY. BE QUICK" }.into();
+            v.caps = lessons(menu, settings, *for_editor);
+            v.foot = vec![(menu.accept(), if pages.stack.len() == 1 { "GO" } else { "GOT IT" }.into()), (menu.tabs(), "ROLLING / BUILDING".into())];
+        }
+        Page::Workshop(aim) => {
+            v.title = if *aim == Aim::Solo { "LEVEL EDITOR" } else { "YOUR OWN LEVELS" }.into();
+            if *aim == Aim::Solo {
+                v.items = vec![
+                    i("START A NEW LEVEL", Act::New),
+                    i("SURPRISE ME", Act::Surprise).value("MADE UP ON THE SPOT"),
+                    i("TAKE A CAMPAIGN LEVEL APART", Act::Go(Page::Worlds(Aim::Copy))),
+                    i("PASTE A SHARE CODE", Act::Paste),
+                    i("HOW BUILDING WORKS", Act::Go(Page::HowTo(true))),
+                ];
+            }
+            let own = save::own_levels();
+            for (file, level) in &own {
+                let act = if *aim == Aim::Solo { Act::Go(Page::Mine(file.clone())) } else { Act::Own(*aim, file.clone()) };
+                v.items.push(i(&level.name, act).value(format!("{} PARTS", level.pieces.len())).color(look(level.world).ui));
+            }
+            if own.is_empty() {
+                v.side = vec![line("THE LEVELS YOU MAKE SHOW UP HERE"), line("SHARE ONE AS A LINE OF TEXT, OR PLAY IT WITH FRIENDS ONLINE").color(DIM.lerp(INK, 0.4))];
+                if *aim != Aim::Solo {
+                    v.items.push(i("NONE YET", Act::Back));
+                }
+            } else if let Some((_, level)) = cursor.checked_sub(v.items.len() - own.len()).and_then(|n| own.get(n)) {
+                v.side = level_side(profile, level, false, look(level.world).ui);
+                v.side.push(if level.par > 0 { pair("AUTHOR TIME", clock(level.par)) } else { line("NOT FINISHED BY ITS AUTHOR YET").color(GOLD) });
+            }
+        }
+        Page::Mine(file) => {
+            let level = save::own_levels().into_iter().find(|l| l.0 == *file).map(|l| l.1).unwrap_or_default();
+            v.title = level.name.clone();
+            v.items = vec![
+                i("EDIT", Act::EditOwn(file.clone())),
+                i("PLAY", Act::Own(Aim::Solo, file.clone())),
+                i("COPY SHARE CODE", Act::CopyOwn(file.clone())),
+                i("MAKE A COPY", Act::Duplicate(file.clone())),
+                i(if pages.sure == Some(Act::Delete(file.clone())) { "REALLY DELETE IT" } else { "DELETE" }, Act::Delete(file.clone())),
+            ];
+            v.side = level_side(profile, &level, false, look(level.world).ui);
+        }
+        Page::Tools => {
+            v.title = "TOOLS".into();
+            v.sub = format!("{}  {}", editor.level.name, editor.missing().unwrap_or("READY TO SHARE"));
+            let o = |label: &str, order: Order| i(label, Act::Order(order));
+            v.items = vec![
+                o("TEST DRIVE", Order::Test).value(menu.prompt(settings, Do::Test)),
+                o("TEST FROM THE CURSOR", Order::TestHere),
+                i("READY-MADE STRETCHES", Act::Go(Page::Stamps)),
+                o("COPY OR MOVE AN AREA", Order::SelectArea),
+                o("MIRROR WHAT IS IN HAND", Order::Mirror),
+                o("REDO", Order::Redo),
+                i("WORLD AND RULES", Act::Go(Page::Rules)),
+                i("NAME", Act::Go(Page::Type(Field::Title))).value(editor.level.name.clone()),
+                o("COPY SHARE CODE", Order::Copy),
+                i("BUTTONS", Act::Go(Page::HowTo(true))),
+                o("SAVE AND LEAVE", Order::Exit),
+            ];
+        }
+        Page::Rules => {
+            v.title = "WORLD AND RULES".into();
+            let laws = editor.level.laws;
+            v.items = vec![i("LOOKS LIKE", Act::World).turns(WORLDS[editor.level.world as usize % 5].name)];
+            v.items.extend(Laws::NAMES.iter().enumerate().map(|(n, (name, ..))| i(name, Act::Law(n)).turns(format!("{}%", laws.get(n)))));
+            v.items.push(i("HINT AT THE START", Act::Go(Page::Type(Field::Hint))).value(editor.level.hint.chars().take(18).collect::<String>()));
+            v.side = vec![line("LOW GRAVITY AND A BIG JUMP MAKE A MOON. NO JUMP AND ICE MAKE A PUZZLE.")];
+            v.foot = vec![("< >".into(), "CHANGE".into()), (menu.back(), "BACK".into())];
+        }
+        Page::Stamps => {
+            v.title = "READY-MADE STRETCHES".into();
+            v.items = STAMPS.iter().enumerate().map(|(n, s)| i(s, Act::Order(Order::Stamp(n)))).collect();
+            v.side = vec![line("TAKES IT IN HAND. PLACE IT AS OFTEN AS YOU LIKE, THEN CHANGE ITS PARTS ONE BY ONE")];
+        }
+        Page::Versus => {
+            v.title = "TOGETHER ON THIS SCREEN".into();
+            v.sub = "FIRST TO THE GOAL TAKES THE ROUND".into();
+            let ready = pages.crew.len() > 1;
+            v.items = vec![
+                i("CHOOSE A MAP AND GO", if ready { Act::Go(Page::Worlds(Aim::Versus)) } else { Act::Nothing }).lock(!ready).value(if ready { "" } else { "TWO PLAYERS NEEDED" }),
+                i("ROUNDS TO WIN", Act::Rounds).turns(run.rounds.to_string()),
+                i("MARBLES", Act::Go(Page::Garage(0, false))),
+            ];
+            v.side = vec![big("WHO PLAYS?", 26.0, INK), line("CONTROLLER: PRESS ITS BOTTOM BUTTON"), line("WASD: PRESS SPACE"), line("ARROWS: PRESS ENTER"), gap()];
+            for seat in 0..MAX_SEATS {
+                let design = &DESIGNS[settings.marbles[seat] as usize % DESIGNS.len()];
+                v.side.push(match pages.crew.get(seat) {
+                    Some(hold) => pair(format!("PLAYER {}", seat + 1), match hold { Hold::LeftKeys => "WASD", Hold::RightKeys => "ARROWS", _ => "CONTROLLER" }).color(design.color.lerp(INK, 0.3)),
+                    None => pair(format!("PLAYER {}", seat + 1), "-").color(DIM),
+                });
+            }
+        }
+        Page::Online => {
+            v.title = "PLAY ONLINE".into();
+            v.sub = "STRAIGHT FROM COMPUTER TO COMPUTER. NO SERVER, NO ACCOUNT, NO COST".into();
+            if club.trying() {
+                v.items = vec![i("GIVE UP", Act::LeaveRoom)];
+                if club.reply.is_some() {
+                    v.items.push(i("COPY REPLY FOR THE HOST", Act::CopyReply));
+                }
+                v.side = vec![big(match club.progress { Progress::LookingUp => "LOOKING THE ROOM UP", Progress::Connecting => "GETTING THROUGH", _ => "ALMOST THERE" }, 26.0, GOLD), line("THIS CAN TAKE HALF A MINUTE THE FIRST TIME")];
+                if club.reply.is_some() {
+                    v.side.push(line("NOT THROUGH AFTER TEN SECONDS? SEND THE HOST YOUR REPLY. THEY PICK \"PASTE A REPLY\" IN THE ROOM").color(DIM.lerp(INK, 0.5)));
+                }
+            } else {
+                v.items = vec![
+                    i("OPEN A ROOM", Act::Host),
+                    i("JOIN WITH A CODE", Act::Go(Page::Type(Field::Code))),
+                    i("PASTE A CODE OR INVITE", Act::PasteJoin),
+                    i("LOOK AGAIN ON THIS NETWORK", Act::Around),
+                    i("YOUR NAME", Act::Go(Page::Type(Field::Name))).value(settings.name.clone()),
+                ];
+                v.items.extend(club.near.iter().enumerate().map(|(n, f)| i(&f.name, Act::Found(n)).value(format!("{}  {} IN", f.mode, f.players)).color(GOOD)));
+                v.side = vec![line("OPEN A ROOM AND TELL FRIENDS ITS CODE. EVERYONE STAYS IN THE ROOM FROM RACE TO RACE."), gap(), line("ROOMS ON YOUR OWN NETWORK SHOW UP BY THEMSELVES.").color(DIM.lerp(INK, 0.4))];
+                if let Some(why) = &club.trouble {
+                    v.side.extend([gap(), line(why.clone()).color(BAD)]);
+                }
+            }
+        }
+        Page::Room => {
+            let room = &club.room;
+            let me = club.mine();
+            v.title = room.level.clone();
+            v.accent = look(room.world).ui;
+            v.sub = room.number_text();
+            let ready = me.is_some_and(|m| m.ready);
+            let alone = room.members.len() < 2;
+            v.items = vec![i(if ready { "READY! WAITING FOR THE OTHERS" } else { "READY" }, Act::Ready).color(if ready { GOOD } else { DIM })];
+            if club.may_pick() {
+                v.items.push(i("CHANGE MAP", Act::Go(Page::Worlds(Aim::Room))));
+            }
+            v.items.extend([i("SAY", Act::Say).turns(PHRASES[pages.phrase]), i("MARBLES", Act::Go(Page::Garage(0, false)))]);
+            if club.hosting {
+                v.items.extend([
+                    i(if alone { "PRACTISE WHILE YOU WAIT" } else { "START NOW" }, Act::Go4),
+                    i("AFTER EACH RACE", Act::After).turns(room.after.title()),
+                    i("WHO PICKS THE MAP", Act::Open).turns(if room.open { "ANYONE" } else { "ONLY YOU" }),
+                    i("COPY CODE", Act::CopyRoom),
+                ]);
+                if club.invite.is_some() {
+                    v.items.extend([i("COPY DIRECT INVITE", Act::CopyInvite), i("PASTE A REPLY", Act::PasteReply)]);
+                }
+            }
+            v.items.extend([i("SETTINGS", Act::Go(Page::Settings(0))), i(if pages.sure == Some(Act::LeaveRoom) { "REALLY LEAVE" } else { "LEAVE THE ROOM" }, Act::LeaveRoom)]);
+            if let Some(code) = &club.code {
+                v.side = vec![line("ROOM CODE").size(13.0).color(DIM.lerp(INK, 0.4)), big(oz_net::rendezvous::pretty_code(code), 40.0, v.accent.lerp(INK, 0.4))];
+            }
+            v.side.push(pair("PLAYER", "POINTS   WINS   PING").size(12.0).color(DIM.lerp(INK, 0.4)));
+            for m in &room.members {
+                let state = if m.racing { "RACING" } else if m.ready { "READY" } else { "" };
+                let ping = if m.id == 0 { "HOST".into() } else { format!("{} MS", m.ping) };
+                v.side.push(pair(format!("{}  {state}", m.name), format!("{}   {}   {ping}", m.points, m.wins)).color(if m.ready { GOOD } else { DESIGNS[m.design as usize % DESIGNS.len()].color.lerp(INK, 0.35) }));
+            }
+            v.side.push(gap());
+            v.side.extend(room.talk.iter().map(|t| line(t.clone()).size(14.0).color(DIM.lerp(INK, 0.5))));
+            v.foot.pop();
+        }
+        Page::Standings => {
+            let room = &club.room;
+            v.clear = true;
+            let over = room.part != Part::Racing;
+            v.title = if over { "RESULT" } else { "WAITING FOR THE OTHERS" }.into();
+            v.sub = room.level.clone();
+            v.items = vec![i("SAY", Act::Say).turns(PHRASES[pages.phrase])];
+            if club.may_pick() {
+                v.items.push(i("PICK THE NEXT MAP", Act::Go(Page::Worlds(Aim::Room))));
+            }
+            if club.hosting && over {
+                v.items.push(i("RACE AGAIN NOW", Act::Go4));
+            }
+            v.items.push(i("LEAVE THE ROOM", Act::LeaveRoom));
+            for (place, n) in room.standings().into_iter().enumerate() {
+                let m = &room.members[n];
+                let time = match m.time { None => "STILL ROLLING".into(), Some(0) => "OUT".into(), Some(ms) => clock(ms) };
+                v.side.push(pair(format!("{}.  {}", place + 1, m.name), time).size(20.0).color(if place == 0 && m.time.is_some_and(|t| t > 0) { GOLD } else { DESIGNS[m.design as usize % DESIGNS.len()].color.lerp(INK, 0.4) }));
+            }
+            v.side.push(gap());
+            let mut order: Vec<_> = room.members.iter().collect();
+            order.sort_by_key(|m| std::cmp::Reverse(m.points));
+            v.side.push(line("POINTS SO FAR").size(13.0).color(DIM.lerp(INK, 0.4)));
+            v.side.extend(order.iter().map(|m| pair(m.name.clone(), m.points.to_string()).size(15.0)));
+            v.side.extend(room.talk.iter().rev().take(3).rev().map(|t| line(t.clone()).size(14.0).color(DIM.lerp(INK, 0.5))));
+        }
+        Page::Type(field) => {
+            v.title = match field { Field::Name => "YOUR NAME", Field::Code => "ROOM CODE", Field::Share => "SHARE CODE", Field::Title => "NAME OF THE LEVEL", Field::Hint => "HINT AT THE START" }.into();
+            v.shape = Shape::Keys(10);
+            v.sub = format!("{}_", pages.typed);
+            v.big_sub = true;
+            v.items = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM!?.".chars().map(|c| i(&c.to_string(), Act::Key(c))).collect();
+            v.items.extend([i("SPACE", Act::Key(' ')), i("DEL", Act::Erase), i("DONE", Act::Done)]);
+            v.foot.extend([(menu.extra(), "DELETE".into()), (if menu.device.is_pad() { menu.other() } else { "ENTER".into() }, "DONE".into())]);
+        }
+    }
+    if let Some((note, _)) = &pages.note {
+        v.foot.push((String::new(), note.clone()));
+    }
+    v
+}
+
+fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>, Option<usize>)]) {
+    let Desk { pages, profile, run, .. } = desk;
+    let i = |label: &str, act: Act| Item::new(label, act);
+    v.clear = true;
+    v.sub = run.level.name.clone();
+    if run.source == Source::Versus {
+        let best = run.scores.iter().max().copied().unwrap_or(0);
+        let over = best >= run.rounds;
+        let mut order: Vec<_> = racers.iter().collect();
+        order.sort_by_key(|r| r.2.unwrap_or(u32::MAX));
+        v.title = match order.first() {
+            Some(r) if over => format!("{} WINS THE MATCH", racers.iter().find(|r| r.3.is_some_and(|s| run.scores[s] == best)).map_or(r.0.as_str(), |r| r.0.as_str())),
+            Some(r) => format!("{} WINS THE ROUND", r.0),
+            None => "ROUND OVER".into(),
+        };
+        v.items = vec![i(if over { "NEW MATCH" } else { "NEXT ROUND" }, Act::Again), i("ANOTHER MAP", Act::Go(Page::Worlds(Aim::Versus))), i("LEAVE", Act::Leave)];
+        for r in order {
+            v.side.push(pair(r.0.clone(), r.2.map_or("OUT".into(), clock)).size(20.0).color(r.1.lerp(INK, 0.35)));
+        }
+        v.side.extend([gap(), line(format!("FIRST TO {}", run.rounds)).size(13.0).color(DIM.lerp(INK, 0.4))]);
+        v.side.extend(racers.iter().filter_map(|r| Some(pair(r.0.clone(), format!("{} WON", run.scores[r.3?])))));
+        return;
+    }
+    let Some(o) = &run.outcome else {
+        v.title = "FINISHED".into();
+        v.items = vec![i("AGAIN", Act::Again), i("LEAVE", Act::Leave)];
+        return;
+    };
+    if let Source::Marathon { world, sum, .. } = run.source {
+        v.title = "MARATHON FINISHED".into();
+        v.items = vec![i("AGAIN", Act::Marathon(world)), i("LEAVE", Act::Leave)];
+        v.side = vec![big(clock(sum + o.ms), 44.0, GOLD), pair("YOUR BEST", clock(profile.marathons[world]))];
+    } else {
+        v.title = o.medal.map_or("FINISHED".into(), |m| format!("{} MEDAL", m.title()));
+        if let Some(m) = o.medal {
+            v.accent = medal_color(m);
+        }
+        if let Source::Campaign(n) = run.source {
+            let next = n + 1;
+            if next < campaign::all().len() && profile.level_open(next) {
+                v.items.push(i("NEXT LEVEL", Act::Next).value(campaign::all()[next].level.name.clone()));
+            }
+        }
+        v.items.extend([i("AGAIN", Act::Again), i("LEAVE", Act::Leave)]);
+        v.side = vec![big(clock(o.ms), 44.0, if o.best { GOLD } else { INK })];
+        if o.best && o.before > 0 {
+            v.side.push(line(format!("NEW BEST, {} FASTER", clock(o.before - o.ms))).color(GOOD));
+        } else if o.best {
+            v.side.push(line("YOUR FIRST TIME HERE").color(GOOD));
+        } else {
+            v.side.push(line(format!("{} BEHIND YOUR BEST", clock(o.ms.saturating_sub(o.before)))).color(DIM.lerp(INK, 0.5)));
+        }
+        if let Some(next) = Medal::ALL.into_iter().find(|m| m.time(run.level.par) < o.ms) {
+            v.side.push(pair(format!("{} AT {}", next.title(), clock(next.time(run.level.par))), format!("-{}", clock(o.ms - next.time(run.level.par)))).color(medal_color(next)));
+        }
+        if o.relic {
+            v.side.push(line("RELIC FOUND").color(GOLD));
+        }
+        // Where the time went, checkpoint by checkpoint.
+        let was = &run.record.splits;
+        let mine = profile.record(&run.key).splits;
+        if o.best && !was.is_empty() && was.len() == mine.len() {
+            v.side.push(gap());
+            for (n, (a, b)) in mine.iter().zip(was).enumerate() {
+                let d = *a as i64 - *b as i64;
+                v.side.push(pair(format!("CHECKPOINT {}   {}", n + 1, clock(*a)), format!("{}{:.2}", if d < 0 { "-" } else { "+" }, d.unsigned_abs() as f32 / 1000.0)).size(14.0).color(if d <= 0 { GOOD } else { BAD }));
+            }
+        }
+    }
+    if !pages.news.is_empty() {
+        v.side.extend([gap(), line("UNLOCKED").size(13.0).color(DIM.lerp(INK, 0.4))]);
+        v.side.extend(pages.news.iter().map(|n| big(n.clone(), 22.0, GOLD)));
+    }
+}
+
+// ---- What pages do -------------------------------------------------------------------------
+
+/// The page for a race that is over comes up by itself; a marathon rolls on.
+fn after_race(mut desk: Desk) {
+    let Phase::Done(t) = desk.run.phase else { return };
+    if *desk.scene != Scene::Race || desk.pages.open() || matches!(desk.run.source, Source::Test | Source::Online | Source::Demo) {
+        return;
+    }
+    if t < if matches!(desk.run.source, Source::Marathon { .. }) { 1.6 } else { 2.0 } {
+        return;
+    }
+    if let Source::Marathon { world, at, sum } = desk.run.source {
+        let ms = desk.run.outcome.as_ref().map_or(0, |o| o.ms);
+        if at + 1 < LEVELS_PER_WORLD {
+            let source = Source::Marathon { world, at: at + 1, sum: sum + ms };
+            desk.launch.write(Launch { source, level: campaign::all()[world * LEVELS_PER_WORLD + at + 1].level.clone(), players: vec![Hold::Anything], from: None, again: false });
+            return;
+        }
+        let best = &mut desk.profile.marathons[world];
+        if *best == 0 || sum + ms < *best {
+            *best = sum + ms;
+        }
+    }
+    // Anything new to show off?
+    let mut news = Vec::new();
+    let profile = &mut *desk.profile;
+    let marbles = DESIGNS.iter().enumerate().map(|(n, d)| (format!("m{n}"), d.need, format!("{} MARBLE", d.name)));
+    let trails = TRAILS.iter().enumerate().map(|(n, t)| (format!("t{n}"), t.need, format!("{} TRAIL", t.name)));
+    for (id, need, name) in marbles.chain(trails).collect::<Vec<_>>() {
+        if need.met(profile) && !profile.seen.contains(&id) {
+            profile.seen.push(id);
+            if need != crate::marbles::Need::Free {
+                news.push(name);
+            }
+        }
+    }
+    profile.save();
+    if !news.is_empty() {
+        desk.speaker.play(Fx::Relic);
+    }
+    news.truncate(4);
+    desk.pages.news = news;
+    desk.pages.home(Page::Results);
+}
+
+fn open_level(desk: &mut Desk, aim: Aim, level: Level, number: Option<usize>, file: Option<String>) {
+    match aim {
+        Aim::Room => {
+            desk.club.pick(&level, number);
+            let room = if desk.club.room.part == Part::Results { Page::Standings } else { Page::Room };
+            desk.pages.home(room);
+        }
+        Aim::Copy => {
+            let level = Level { name: format!("{} 2", level.name), author: desk.settings.name.clone(), par: 0, ..level };
+            desk.edit.write(Edit { file: save::new_file(), level });
+        }
+        Aim::Solo | Aim::Versus => {
+            let source = match (aim, number, file) {
+                (Aim::Versus, ..) => Source::Versus,
+                (_, Some(n), _) => Source::Campaign(n),
+                (_, _, file) => Source::Own(file.unwrap_or_default()),
+            };
+            let players = if aim == Aim::Versus { desk.pages.crew.clone() } else { vec![Hold::Anything] };
+            desk.launch.write(Launch { source, level, players, from: None, again: false });
+            desk.pages.close();
+        }
+    }
+}
+
+fn leave(desk: &mut Desk) {
+    let source = desk.run.source.clone();
+    *desk.scene = Scene::Menu;
+    desk.run.source = Source::Demo;
+    desk.pages.home(Page::Title);
+    match source {
+        Source::Campaign(n) => {
+            desk.pages.push(Page::Worlds(Aim::Solo));
+            desk.pages.stack.last_mut().unwrap().1 = n / LEVELS_PER_WORLD;
+            desk.pages.push(Page::Levels(Aim::Solo, n / LEVELS_PER_WORLD));
+            desk.pages.stack.last_mut().unwrap().1 = n % LEVELS_PER_WORLD;
+        }
+        Source::Own(file) => {
+            desk.pages.push(Page::Workshop(Aim::Solo));
+            desk.pages.push(Page::Mine(file));
+        }
+        Source::Versus => desk.pages.push(Page::Versus),
+        _ => {}
+    }
+}
+
+/// Everything an item can do. `by`: left or right was pressed on it rather than accept.
+fn obey(desk: &mut Desk, act: Act, by: i32) {
+    let own = |file: &str| save::own_levels().into_iter().find(|l| l.0 == file).map(|l| l.1);
+    let turn = if by == 0 { 1 } else { by };
+    if by != 0 && !matches!(act, Act::Set(_) | Act::World | Act::Law(_) | Act::Rounds | Act::Say | Act::After | Act::Open) {
+        return;
+    }
+    if !matches!(act, Act::Nothing) {
+        desk.speaker.play(if by != 0 { Fx::Knob } else { Fx::Accept });
+    }
+    // Things that ask twice.
+    let twice = matches!(act, Act::Delete(_)) || act == Act::LeaveRoom && desk.pages.at(&Page::Room);
+    if twice && desk.pages.sure.as_ref() != Some(&act) {
+        desk.pages.sure = Some(act);
+        return;
+    }
+    desk.pages.sure = None;
+    match act {
+        Act::Nothing => desk.speaker.play(Fx::Deny),
+        Act::Go(page) => {
+            if let Page::Type(field) = &page {
+                desk.pages.typed = match field {
+                    Field::Name => desk.settings.name.clone(),
+                    Field::Title => desk.editor.level.name.clone(),
+                    Field::Hint => desk.editor.level.hint.clone(),
+                    _ => String::new(),
+                };
+            }
+            if page == Page::Online {
+                if desk.club.on() && !desk.club.trying() {
+                    desk.pages.home(Page::Room);
+                    return;
+                }
+                desk.club.look_around();
+            }
+            if page == Page::Versus {
+                desk.pages.crew.clear();
+            }
+            desk.pages.push(page);
+        }
+        Act::Back => {
+            desk.pages.stack.pop();
+        }
+        Act::Quit => {
+            desk.club.leave();
+            desk.exit.write(AppExit::Success);
+        }
+        Act::Continue => {
+            let n = next_level(&desk.profile);
+            let first = desk.profile.records.is_empty();
+            open_level(desk, Aim::Solo, campaign::all()[n].level.clone(), Some(n), None);
+            if first {
+                desk.pages.home(Page::HowTo(false));
+            }
+        }
+        Act::Level(aim, n) => open_level(desk, aim, campaign::all()[n].level.clone(), Some(n), None),
+        Act::Own(aim, file) => {
+            if let Some(level) = own(&file) {
+                if level.has(Kind::Start) && level.has(Kind::Goal) {
+                    open_level(desk, aim, level, None, Some(file));
+                } else {
+                    desk.pages.say("IT NEEDS A START AND A GOAL FIRST");
+                }
+            }
+        }
+        Act::Marathon(world) => {
+            desk.launch.write(Launch { source: Source::Marathon { world, at: 0, sum: 0 }, level: campaign::all()[world * LEVELS_PER_WORLD].level.clone(), players: vec![Hold::Anything], from: None, again: false });
+            desk.pages.close();
+        }
+        Act::Again => {
+            let versus = desk.run.source == Source::Versus;
+            let over = desk.run.scores.iter().any(|s| *s >= desk.run.rounds);
+            let players = if versus { desk.pages.crew.clone() } else { vec![Hold::Anything] };
+            let (source, level) = (desk.run.source.clone(), desk.run.level.clone());
+            desk.launch.write(Launch { source, level, players, from: None, again: versus && !over });
+            desk.pages.close();
+        }
+        Act::Next => {
+            if let Source::Campaign(n) = desk.run.source {
+                open_level(desk, Aim::Solo, campaign::all()[n + 1].level.clone(), Some(n + 1), None);
+            }
+        }
+        Act::Leave => leave(desk),
+        Act::Set(n) => {
+            SETTINGS[n].step(&mut desk.settings, turn);
+            desk.settings.save();
+        }
+        Act::ResetTab(tab) => {
+            SETTINGS.iter().filter(|s| s.tab == tab).for_each(|s| s.reset(&mut desk.settings));
+            desk.settings.save();
+            desk.pages.say("BACK TO NORMAL");
+        }
+        Act::Wear(n) | Act::Trail(n) => {
+            let Some(Page::Garage(seat, _)) = desk.pages.top().cloned() else { return };
+            if matches!(act, Act::Wear(_)) { desk.settings.marbles[seat] = n as u8 } else { desk.settings.trails[seat] = n as u8 }
+            desk.settings.save();
+            if seat == 0 {
+                let (design, trail) = (desk.settings.marbles[0], desk.settings.trails[0]);
+                desk.club.look(design, trail);
+            }
+        }
+        Act::Bind(action) => desk.pages.capture = Some(action),
+        Act::ResetBinds => {
+            desk.settings.controls = default();
+            desk.settings.save();
+            desk.pages.say("BACK TO NORMAL");
+        }
+        Act::New => {
+            let level = Level { author: desk.settings.name.clone(), name: format!("LEVEL {}", save::own_levels().len() + 1), ..default() };
+            desk.edit.write(Edit { file: save::new_file(), level });
+        }
+        Act::Surprise => {
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+            let level = campaign::surprise(seed);
+            let file = save::new_file();
+            save::save_level(&file, &level);
+            open_level(desk, Aim::Solo, level, None, Some(file));
+        }
+        Act::Paste => match clipboard::paste().as_deref().and_then(Level::from_share) {
+            Some(level) => {
+                let file = save::new_file();
+                save::save_level(&file, &level);
+                desk.pages.push(Page::Mine(file));
+            }
+            None => desk.pages.say("NO SHARE CODE ON THE CLIPBOARD"),
+        },
+        Act::EditOwn(file) => {
+            if let Some(level) = own(&file) {
+                desk.edit.write(Edit { file, level });
+            }
+        }
+        Act::CopyOwn(file) => {
+            let done = own(&file).is_some_and(|l| clipboard::copy(&l.to_share()));
+            desk.pages.say(if done { "COPIED. PASTE IT TO A FRIEND" } else { "NO CLIPBOARD HERE" });
+        }
+        Act::Duplicate(file) => {
+            if let Some(level) = own(&file) {
+                save::save_level(&save::new_file(), &Level { name: format!("{} 2", level.name), ..level });
+                desk.pages.stack.pop();
+                desk.pages.say("COPIED");
+            }
+        }
+        Act::Delete(file) => {
+            save::delete_level(&file);
+            desk.pages.stack.pop();
+            desk.pages.say("DELETED");
+        }
+        Act::Order(order) => {
+            desk.editor.orders.push(order);
+            if order == Order::Redo {
+                desk.pages.close();
+            }
+        }
+        Act::World => {
+            desk.editor.mark();
+            desk.editor.level.world = (desk.editor.level.world as i32 + turn).rem_euclid(5) as u8;
+        }
+        Act::Law(n) => {
+            desk.editor.mark();
+            let (_, lo, hi) = Laws::NAMES[n];
+            let v = (desk.editor.level.laws.get(n) + turn as i16 * 10).clamp(lo, hi);
+            desk.editor.level.laws.set(n, v);
+        }
+        Act::Key(c) => {
+            let most = match desk.pages.top() { Some(Page::Type(Field::Name)) => 12, Some(Page::Type(Field::Hint)) => 60, Some(Page::Type(Field::Title)) => 24, _ => 400 };
+            if desk.pages.typed.chars().count() < most {
+                desk.pages.typed.push(c);
+            }
+        }
+        Act::Erase => {
+            desk.pages.typed.pop();
+        }
+        Act::Done => {
+            let Some(Page::Type(field)) = desk.pages.top().cloned() else { return };
+            let text = desk.pages.typed.trim().to_string();
+            desk.pages.stack.pop();
+            desk.pages.fresh = true;
+            match field {
+                _ if text.is_empty() => {}
+                Field::Name => {
+                    desk.settings.name = text;
+                    desk.settings.save();
+                }
+                Field::Code => desk.club.join(&text),
+                Field::Title => desk.editor.level.name = text,
+                Field::Hint => desk.editor.level.hint = text,
+                Field::Share => {}
+            }
+        }
+        Act::Start => {}
+        Act::Rounds => desk.run.rounds = (desk.run.rounds as i32 + turn).clamp(1, 9) as u32,
+        Act::Host => {
+            desk.club.host(&desk.settings);
+            if desk.club.hosting {
+                desk.pages.home(Page::Room);
+            }
+        }
+        Act::Around => desk.club.look_around(),
+        Act::Found(n) => {
+            if let Some(found) = desk.club.near.get(n) {
+                let address = found.address.to_string();
+                desk.club.join(&address);
+            }
+        }
+        Act::PasteJoin => match clipboard::paste() {
+            Some(text) => desk.club.join(&text),
+            None => desk.pages.say("THE CLIPBOARD IS EMPTY"),
+        },
+        Act::CopyReply => {
+            let done = desk.club.reply.as_deref().is_some_and(clipboard::copy);
+            desk.pages.say(if done { "COPIED. SEND IT TO THE HOST" } else { "NO CLIPBOARD HERE" });
+        }
+        Act::Ready => desk.club.ready(),
+        Act::Say => {
+            if by == 0 {
+                let n = desk.pages.phrase;
+                desk.club.say(n);
+            } else {
+                desk.pages.phrase = (desk.pages.phrase as i32 + turn).rem_euclid(PHRASES.len() as i32) as usize;
+            }
+        }
+        Act::After => {
+            let next = [After::Room, After::NextLevel, After::SameAgain][(desk.club.room.after as i32 + turn).rem_euclid(3) as usize];
+            desk.club.set_after(next);
+        }
+        Act::Open => {
+            let open = !desk.club.room.open;
+            desk.club.set_open(open);
+        }
+        Act::Go4 => desk.club.start(),
+        Act::CopyRoom => {
+            let done = desk.club.code.as_deref().is_some_and(|c| clipboard::copy(&oz_net::rendezvous::pretty_code(c)));
+            desk.pages.say(if done { "CODE COPIED" } else { "NO CLIPBOARD HERE" });
+        }
+        Act::CopyInvite => {
+            let done = desk.club.invite.as_deref().is_some_and(clipboard::copy);
+            desk.pages.say(if done { "INVITE COPIED. IT WORKS WITHOUT LOOKING ANYTHING UP" } else { "NO CLIPBOARD HERE" });
+        }
+        Act::PasteReply => {
+            let done = clipboard::paste().is_some_and(|t| desk.club.accept_reply(&t));
+            desk.pages.say(if done { "LETTING THEM IN" } else { "NO REPLY ON THE CLIPBOARD" });
+        }
+        Act::LeaveRoom => {
+            desk.club.leave();
+            leave(desk);
+            desk.pages.push(Page::Online);
+            desk.club.look_around();
+        }
+        Act::SitOut => {
+            desk.club.sit_out();
+            desk.pages.home(Page::Standings);
+        }
+    }
+}
+
+type Row = (String, Vec3, Option<u32>, Option<usize>);
+
+fn rows(racers: &Query<&Racer>) -> Vec<Row> {
+    racers.iter().map(|r| (r.name.clone(), r.color(), r.run.finished, r.seat)).collect()
+}
+
+fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, choices: Query<(&Interaction, &Choice), Changed<Interaction>>, racers: Query<&Racer>, time: Res<Time<Real>>) {
+    let words: Vec<KeyboardInput> = typed.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
+    if let Some((_, left)) = &mut desk.pages.note {
+        *left -= time.delta_secs();
+        if *left <= 0.0 {
+            desk.pages.note = None;
+        }
+    }
+    if std::mem::take(&mut desk.pages.fresh) {
+        return;
+    }
+    let Some((page, cursor)) = desk.pages.stack.last().cloned() else { return };
+    let mut nav = desk.menu.nav;
+    if desk.pages.still {
+        desk.pages.still = desk.menu.pushing;
+        (nav.up, nav.down, nav.left, nav.right) = (false, false, false, false);
+    }
+
+    // ---- Waiting for a button to bind.
+    if let Some(action) = desk.pages.capture {
+        let pad = page == Page::Binds(true);
+        if inputs.keys.just_pressed(KeyCode::Escape) {
+            desk.pages.capture = None;
+        } else if pad {
+            let hit = inputs.pads.iter().find_map(|(_, p, _)| p.get_just_pressed().next().copied());
+            if let Some(button) = hit {
+                desk.settings.controls.set_pad(action, button);
+                desk.pages.capture = None;
+            }
+        } else {
+            let key = inputs.keys.get_just_pressed().find(|k| KEYS.iter().any(|(known, _)| known == *k)).map(|k| Bind::Key(*k));
+            let hit = key.or_else(|| inputs.mouse.get_just_pressed().next().map(|b| Bind::Mouse(*b)));
+            if let Some(bind) = hit {
+                desk.settings.controls.set_key(action, 0, bind);
+                desk.pages.capture = None;
+            }
+        }
+        if desk.pages.capture.is_none() {
+            desk.settings.save();
+            desk.speaker.play(Fx::Took);
+        }
+        return;
+    }
+
+    // ---- Typing on a real keyboard.
+    if let Page::Type(_) = page {
+        let mut hit = false;
+        for k in &words {
+            match &k.logical_key {
+                Key::Character(c) if !inputs.keys.any_pressed([KeyCode::ControlLeft, KeyCode::SuperLeft]) => {
+                    for c in c.chars().filter(|c| c.is_ascii_graphic()) {
+                        obey(&mut desk, Act::Key(c.to_ascii_uppercase()), 0);
+                    }
+                    hit = true;
+                }
+                Key::Space => {
+                    obey(&mut desk, Act::Key(' '), 0);
+                    hit = true;
+                }
+                Key::Backspace => {
+                    obey(&mut desk, Act::Erase, 0);
+                    hit = true;
+                }
+                Key::Enter => {
+                    obey(&mut desk, Act::Done, 0);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if inputs.keys.pressed(KeyCode::ControlLeft) && inputs.keys.just_pressed(KeyCode::KeyV)
+            && let Some(text) = clipboard::paste()
+        {
+            desk.pages.typed = text.trim().chars().take(400).collect();
+            return;
+        }
+        let letters = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
+        if hit || inputs.keys.any_pressed(letters) {
+            return;
+        }
+        if desk.menu.extra {
+            obey(&mut desk, Act::Erase, 0);
+            return;
+        }
+        if desk.menu.other {
+            obey(&mut desk, Act::Done, 0);
+            return;
+        }
+    }
+
+    // ---- Players joining.
+    if page == Page::Versus
+        && let Some(hold) = desk.menu.from
+        && !desk.pages.crew.contains(&hold)
+        && desk.pages.crew.len() < MAX_SEATS
+    {
+        desk.pages.crew.push(hold);
+        desk.speaker.play(Fx::Took);
+        return;
+    }
+
+    let shown = view(&page, cursor, &desk, &rows(&racers));
+    let count = shown.items.len();
+    let mut at = cursor;
+    if at == usize::MAX {
+        // The garage opens on the marble you wear.
+        at = shown.items.iter().position(|i| i.marked).unwrap_or(0);
+    }
+    at = at.min(count.saturating_sub(1));
+
+    // ---- The mouse.
+    let mut click = false;
+    for (state, Choice(n)) in &choices {
+        match state {
+            Interaction::Hovered if inputs.motion.delta != Vec2::ZERO => at = *n,
+            Interaction::Pressed => {
+                at = *n;
+                click = true;
+            }
+            _ => {}
+        }
+    }
+    let wheel = inputs.scroll.delta.y;
+    if wheel != 0.0 && count > 0 {
+        at = (at as i32 - wheel.signum() as i32).clamp(0, count as i32 - 1) as usize;
+    }
+
+    // ---- Buttons.
+    let turns = shown.items.get(at).is_some_and(|i| i.turns);
+    let mut by = 0;
+    let (x, y) = (nav.right as i32 - nav.left as i32, nav.down as i32 - nav.up as i32);
+    if (x, y) != (0, 0) {
+        if x != 0 && turns {
+            by = x;
+        } else {
+            let to = ui::walk(shown.shape, count, at, x, y);
+            if to != at {
+                desk.speaker.play(Fx::Move);
+            }
+            at = to;
+        }
+    }
+    if at != cursor {
+        if let Some(top) = desk.pages.stack.last_mut() {
+            top.1 = at;
+        }
+        if cursor != usize::MAX {
+            desk.pages.sure = None;
+        }
+    }
+    if nav.tab_prev || nav.tab_next {
+        let step = if nav.tab_next { 1 } else { -1 };
+        let to = match page.clone() {
+            Page::Settings(tab) => Some(Page::Settings((tab as i32 + step).rem_euclid(options::TABS.len() as i32) as usize)),
+            Page::Garage(seat, trails) => Some(Page::Garage(seat, !trails)),
+            Page::Binds(pad) => Some(Page::Binds(!pad)),
+            Page::HowTo(editor) => Some(Page::HowTo(!editor)),
+            Page::Levels(aim, w) => {
+                let to = (w as i32 + step).rem_euclid(5) as usize;
+                (desk.profile.world_open(to) || matches!(aim, Aim::Versus | Aim::Room)).then_some(Page::Levels(aim, to))
+            }
+            _ => None,
+        };
+        if let Some(to) = to {
+            desk.pages.swap(to);
+            desk.speaker.play(Fx::Move);
+            return;
+        }
+    }
+    if desk.menu.extra && let Page::Garage(seat, trails) = page {
+        desk.pages.swap(Page::Garage((seat + 1) % MAX_SEATS, trails));
+        desk.speaker.play(Fx::Move);
+        return;
+    }
+    if matches!(page, Page::HowTo(_)) && (nav.accept || inputs.mouse.just_pressed(MouseButton::Left)) {
+        nav.back = true;
+    }
+    if nav.back || desk.menu.start && page == Page::Pause {
+        let base = desk.pages.stack.len() == 1;
+        desk.speaker.play(Fx::Back);
+        desk.pages.sure = None;
+        match page {
+            // Nowhere further back from here.
+            Page::Title | Page::Room | Page::Standings => {
+                if let Some(top) = desk.pages.stack.last_mut() {
+                    top.1 = count.saturating_sub(1);
+                }
+            }
+            Page::Results if base => leave(&mut desk),
+            _ => {
+                if page == Page::Online && desk.club.trying() {
+                    desk.club.leave();
+                }
+                desk.pages.stack.pop();
+            }
+        }
+        return;
+    }
+    if let Some(item) = shown.items.get(at) {
+        let item = item.act.clone();
+        if by != 0 {
+            obey(&mut desk, item, by);
+        } else if nav.accept || click {
+            obey(&mut desk, item, 0);
+        }
+    }
+}
+
+/// A level rolls by behind the menus: the one being looked at, if there is one.
+fn demo(mut desk: Desk, time: Res<Time<Real>>, mut since: Local<f32>, mut last: Local<Option<usize>>, racers: Query<&Racer>) {
+    if *desk.scene != Scene::Menu {
+        *since = 0.0;
+        *last = None;
+        return;
+    }
+    *since += time.delta_secs();
+    let wanted = match desk.pages.stack.last() {
+        Some((Page::Levels(_, w), n)) => Some(w * LEVELS_PER_WORLD + n.min(&(LEVELS_PER_WORLD - 1))),
+        Some((Page::Worlds(_), w)) if *w < WORLDS.len() => Some(w * LEVELS_PER_WORLD + 1),
+        Some((Page::Room, _)) => desk.club.room.number.map(usize::from),
+        _ => None,
+    };
+    let running = desk.run.source == Source::Demo && !racers.is_empty();
+    let go = if !running {
+        Some(wanted.unwrap_or_else(|| next_level(&desk.profile)))
+    } else if let Some(n) = wanted {
+        // (Not for every level the cursor only passes over.)
+        if *last == Some(n) { *since = 0.0; }
+        (*last != Some(n) && *since > 0.9).then_some(n)
+    } else {
+        let open: Vec<usize> = (0..campaign::all().len()).filter(|i| desk.profile.world_open(i / LEVELS_PER_WORLD)).collect();
+        (*since > 50.0).then(|| open[(last.unwrap_or(0) * 7 + 3) % open.len()])
+    };
+    if let Some(n) = go {
+        *since = 0.0;
+        *last = Some(n);
+        desk.launch.write(Launch { source: Source::Demo, level: campaign::all()[n].level.clone(), players: vec![Hold::Anything], from: None, again: false });
+    }
+}
+
+#[derive(Component)]
+struct OnShow(u8);
+
+/// The marble being chosen, large.
+fn stand(
+    mut commands: Commands,
+    mut pages: ResMut<Pages>,
+    scene: Res<Scene>,
+    stage: Res<Stage>,
+    mut wardrobe: ResMut<Wardrobe>,
+    mut kit: ResMut<Kit>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    shown: Query<(Entity, &OnShow)>,
+) {
+    let want = match pages.stack.last() {
+        Some((Page::Garage(_, false), n)) if *scene == Scene::Menu => Some((*n).min(DESIGNS.len() - 1) as u8),
+        _ => None,
+    };
+    let spot = want.map(|_| stage.course.level.start().0 + Vec3::new(0.0, 46.0, 0.0));
+    if pages.spot != spot {
+        pages.spot = spot;
+    }
+    let mut there = false;
+    for (e, had) in &shown {
+        if Some(had.0) == want { there = true } else { commands.entity(e).despawn() }
+    }
+    if let (Some(design), Some(spot), false) = (want, spot, there) {
+        let mut tailor = Tailor { commands: &mut commands, wardrobe: &mut wardrobe, kit: &mut kit, materials: &mut materials, images: &mut images };
+        // (Whirling goes round the parent, so the marble hangs from something that stands still.)
+        let stand = tailor.commands.spawn((OnShow(design), Transform::from_translation(spot), Visibility::default())).id();
+        let body = tailor.commands.spawn((Whirl(Vec3::new(0.25, 1.0, 0.0).normalize(), 0.7), Transform::default(), Visibility::default(), ChildOf(stand))).id();
+        tailor.dress(body, design as usize, &RenderLayers::from_layers(&[0]));
+    }
+}
+
+/// Which song plays, and how loud.
+fn song(mut speaker: ResMut<Speaker>, scene: Res<Scene>, run: Res<Run>, editor: Res<Editor>, pages: Res<Pages>, club: Res<Club>, settings: Res<Settings>, windows: Query<&Window>) {
+    let song = match *scene {
+        Scene::Menu => if club.on() { club.room.world as usize % 5 + 1 } else { 0 },
+        Scene::Race => run.level.world as usize % 5 + 1,
+        Scene::Edit => editor.level.world as usize % 5 + 1,
+    };
+    let hush = *scene == Scene::Edit || (*scene == Scene::Race && pages.open());
+    let away = settings.quiet_away && windows.iter().all(|w| !w.focused);
+    if (speaker.song, speaker.hush, speaker.away) != (song, hush, away) {
+        (speaker.song, speaker.hush, speaker.away) = (song, hush, away);
+    }
+}
+
+fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity, With<Sheet>>, overlay: Query<Entity, With<ui::Overlay>>, racers: Query<&Racer>, mut last: Local<String>) {
+    let Some((page, cursor)) = desk.pages.stack.last() else {
+        if !last.is_empty() {
+            last.clear();
+            old.iter().for_each(|e| commands.entity(e).despawn());
+        }
+        return;
+    };
+    let shown = view(page, *cursor, &desk, &rows(&racers));
+    let cursor = if *cursor == usize::MAX { shown.items.iter().position(|i| i.marked).unwrap_or(0) } else { (*cursor).min(shown.items.len().saturating_sub(1)) };
+    let key = format!("{cursor} {shown:?}");
+    if *last == key {
+        return;
+    }
+    let Some(camera) = overlay.iter().next() else { return };
+    *last = key;
+    old.iter().for_each(|e| commands.entity(e).despawn());
+    ui::draw(&mut commands, &faces, &shown, cursor, camera);
 }

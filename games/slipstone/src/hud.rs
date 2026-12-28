@@ -8,7 +8,7 @@ use crate::{
     menus::Pages,
     physics::clock,
     race::{Phase, Racer, Rig, Run, Scene, Source, medal_color},
-    save::Settings,
+    save::{Profile, Settings},
     stage::Stage,
     ui::{DIM, INK, paint, text},
 };
@@ -29,6 +29,28 @@ pub enum Bit {
     Count,
     Hint,
     Place,
+    TipBox,
+    TipKey,
+    Tip,
+    Fps,
+}
+
+impl Bit {
+    fn size(self) -> f32 {
+        match self {
+            Bit::Clock => 46.0,
+            Bit::Under => 16.0,
+            Bit::Speed => 32.0,
+            Bit::Gems => 24.0,
+            Bit::Power => 20.0,
+            Bit::Shout => 40.0,
+            Bit::Count => 130.0,
+            Bit::TipKey => 20.0,
+            Bit::Tip => 22.0,
+            Bit::Fps => 14.0,
+            _ => 19.0,
+        }
+    }
 }
 
 /// Which bit, of which seat.
@@ -74,9 +96,16 @@ pub fn show(
                 page.spawn(Node { bottom: Val::Px(26.0), ..middle(Val::Auto) }).with_children(|c| {
                     c.spawn((Part(Bit::Hint, seat), text(&faces, "", 19.0, INK, false), shade));
                 });
+                page.spawn(Node { bottom: Val::Px(70.0), align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..middle(Val::Auto) }).with_children(|c| {
+                    c.spawn((Part(Bit::TipBox, seat), Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), display: Display::None, ..default() }, BackgroundColor(paint(INK, 0.95)), BorderRadius::all(Val::Px(8.0)))).with_child((Part(Bit::TipKey, seat), text(&faces, "", 20.0, Vec3::splat(0.01), false)));
+                    c.spawn((Part(Bit::Tip, seat), text(&faces, "", 22.0, INK, true), shade));
+                });
+                page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(12.0), ..default() }).with_children(|c| {
+                    c.spawn((Part(Bit::Fps, seat), text(&faces, "", 14.0, INK, false), shade));
+                });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
                     c.spawn((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
-                    c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 38.0, INK, true), shade));
+                    c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 32.0, INK, true), shade));
                     c.spawn((Node { width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)), BorderRadius::MAX)).with_child((Part(Bit::SpeedBar, seat), Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0)), BorderRadius::MAX));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|c| {
@@ -94,6 +123,8 @@ pub fn update(
     settings: Res<Settings>,
     pages: Res<Pages>,
     racers: Query<&Racer>,
+    profile: Res<Profile>,
+    frames: Res<Frames>,
     mut parts: Query<(&Part, Option<&mut Text>, Option<&mut TextColor>, Option<&mut TextFont>, &mut Node, Option<&mut BackgroundColor>)>,
     mut huds: Query<&mut Visibility, With<Hud>>,
 ) {
@@ -116,7 +147,18 @@ pub fn update(
             }
             continue;
         }
+        let tip = if settings.show_tips && racer.seat == Some(0) && racer.pilot.is_none() { tip(&profile, me, run.phase, &menu, &settings) } else { None };
         let (text, ink) = match bit {
+            Bit::TipBox => {
+                let show = if tip.is_some() { Display::Flex } else { Display::None };
+                if node.display != show {
+                    node.display = show;
+                }
+                continue;
+            }
+            Bit::TipKey => (tip.map_or(String::new(), |t| t.0), Vec3::splat(0.01)),
+            Bit::Tip => (tip.map_or(String::new(), |t| t.1.into()), INK),
+            Bit::Fps => (if settings.show_fps && *seat == 0 { format!("{:.0} FPS", frames.0) } else { String::new() }, DIM.lerp(INK, 0.6)),
             Bit::Clock => {
                 let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
                 (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
@@ -124,13 +166,13 @@ pub fn update(
             Bit::Under => match (&run.source, run.solo()) {
                 (Source::Marathon { at, .. }, _) => (format!("LEVEL {} OF {}", at + 1, crate::campaign::LEVELS_PER_WORLD), DIM.lerp(INK, 0.5)),
                 // The next medal still within reach, so there is always something to chase.
-                (_, true) if run.level.par > 0 => match Medal::ALL.into_iter().rev().find(|m| m.time(run.level.par) >= me.ms()) {
+                (_, true) if run.level.par > 0 && settings.show_medals => match Medal::ALL.into_iter().rev().find(|m| m.time(run.level.par) >= me.ms()) {
                     Some(m) => (format!("{} {}", m.title(), clock(m.time(run.level.par))), medal_color(m)),
                     None => ("NO MEDAL".into(), DIM),
                 },
                 _ => (String::new(), DIM),
             },
-            Bit::Speed => (format!("{:.0}", speed * 3.6), INK),
+            Bit::Speed => (if settings.show_speed { format!("{:.0} {}", speed * [3.6, 2.237, 1.0][settings.units as usize % 3], ["KM/H", "MPH", "M/S"][settings.units as usize % 3]) } else { String::new() }, INK),
             Bit::Gems => {
                 let n = stage.course.gems;
                 (if n > 0 { format!("GEMS {} / {n}", me.gems_taken()) } else { String::new() }, if me.gems_taken() == n { crate::race::GOOD } else { accent.lerp(INK, 0.3) })
@@ -156,8 +198,8 @@ pub fn update(
                     let mut all: Vec<&Racer> = racers.iter().collect();
                     all.sort_by_key(|r| standing(r));
                     let place = all.iter().position(|r| r.seat == Some(*seat)).unwrap_or(0) + 1;
-                    let wins = run.scores[*seat];
-                    (format!("{}  {}   WINS {wins}", racer.name, ["1ST", "2ND", "3RD", "4TH"][(place - 1).min(3)]), racer.color().lerp(INK, 0.4))
+                    let wins = if run.source == Source::Versus { format!("   WINS {} OF {}", run.scores[*seat], run.rounds) } else { String::new() };
+                    (format!("{}  {}{wins}", racer.name, ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"][(place - 1).min(7)]), racer.color().lerp(INK, 0.4))
                 }
             }
             Bit::SpeedBar => continue,
@@ -170,16 +212,52 @@ pub fn update(
         if color.0 != ink {
             color.0 = ink;
         }
-        if *bit == Bit::Shout
-            && let (Some(mut font), Some(shout)) = (font, &racer.shout)
-        {
-            // It lands with a thump.
-            let size = 40.0 + 26.0 * (shout.left - shout_length(shout)).clamp(0.0, 1.0);
-            if (font.font_size - size).abs() > 0.5 {
-                font.font_size = size.round();
+        if let Some(mut font) = font {
+            let mut size = bit.size();
+            if let (Bit::Shout, Some(shout)) = (bit, &racer.shout) {
+                // It lands with a thump.
+                size += 26.0 * (shout.left - shout_length(shout)).clamp(0.0, 1.0);
+            }
+            let size = (size * settings.hud_size).round();
+            if font.font_size != size {
+                font.font_size = size;
             }
         }
     }
+}
+
+/// The next control this player has not found yet and could use now: button, what it does.
+fn tip(profile: &Profile, me: &crate::physics::Runner, phase: Phase, menu: &Menu, settings: &Settings) -> Option<(String, &'static str)> {
+    if !matches!(phase, Phase::Ready | Phase::Going) || me.finished.is_some() {
+        return None;
+    }
+    let new = |what: &str| !profile.seen.iter().any(|s| s == what);
+    let pad = menu.device.is_pad();
+    let on = |a: Do| menu.prompt(settings, a);
+    if new("did-roll") {
+        Some((if pad { "LEFT STICK".into() } else { [Do::Forward, Do::Left, Do::Back, Do::Right].map(on).join(" ") }, "ROLL"))
+    } else if new("did-look") {
+        Some((if pad { "RIGHT STICK" } else { "MOUSE" }.into(), "LOOK AROUND"))
+    } else if new("did-power") && me.power.is_some() {
+        Some((on(Do::Power), "USE THE POWER YOU PICKED UP"))
+    } else if new("did-jump") {
+        Some((on(Do::Jump), "JUMP"))
+    } else if new("did-restart") && me.ticks > 900 {
+        Some((on(Do::Restart), "START OVER, ANY TIME"))
+    } else if new("did-checkpoint") && me.falls > 0 && !me.splits.is_empty() {
+        Some((on(Do::Checkpoint), "BACK TO THE LAST CHECKPOINT"))
+    } else {
+        None
+    }
+}
+
+/// Frames per second, smoothed.
+#[derive(Resource, Default)]
+pub struct Frames(f32);
+
+pub fn frames(time: Res<Time<Real>>, mut frames: ResMut<Frames>) {
+    let now = 1.0 / time.delta_secs().max(1e-4);
+    frames.0 += (now - frames.0) * 0.05;
 }
 
 fn shout_length(s: &crate::race::Shout) -> f32 {

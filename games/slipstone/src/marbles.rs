@@ -5,7 +5,7 @@ use crate::{
     geometry::Patch,
     level::Skin,
     look::{self, fbm, noise},
-    save::Profile,
+    save::{Profile, Settings},
     stage::{Kit, put, size},
 };
 use bevy::{pbr::NotShadowCaster, prelude::*, render::{render_resource::{Face, TextureFormat}, view::RenderLayers}};
@@ -553,17 +553,15 @@ impl Tailor<'_, '_, '_> {
             let clear = self.kit.paint(self.materials, Vec3::ONE, 0.0, 0.5);
             self.commands.entity(body).with_child((Mesh3d(self.kit.rough_ball.clone()), MeshMaterial3d(clear), Transform::from_scale(Vec3::splat(0.86)), RenderLayers::layer(5)));
         }
-        // Outlined twice, light then dark, so it stands out from any floor.
-        for (r, c) in [(1.09, Vec3::splat(0.95)), (1.15, Vec3::splat(0.012))] {
-            let line = self.kit.cached_public(self.materials, &format!("outline {r}"), || StandardMaterial { base_color: look::color(c), unlit: true, fog_enabled: false, cull_mode: Some(Face::Front), ..default() });
+        // Outlined twice, light then dark, so it stands out from any floor. (How thick is a setting.)
+        for (thick, c) in [(0.09, Vec3::splat(0.95)), (0.15, Vec3::splat(0.012))] {
+            let line = self.kit.cached_public(self.materials, &format!("outline {thick}"), || StandardMaterial { base_color: look::color(c), unlit: true, fog_enabled: false, cull_mode: Some(Face::Front), ..default() });
             let mesh = self.wardrobe.shell.clone();
-            self.commands.entity(body).with_child((Mesh3d(mesh), MeshMaterial3d(line), Transform::from_scale(Vec3::splat(r)), NotShadowCaster, layers.clone()));
+            self.commands.entity(body).with_child((Outline(thick), Mesh3d(mesh), MeshMaterial3d(line), Transform::from_scale(Vec3::ZERO), NotShadowCaster, layers.clone()));
         }
         // Every marble lights its own way a little.
-        {
-            let light = info.light.max(0.35);
-            self.commands.entity(body).with_child((PointLight { color: look::color(info.color.lerp(Vec3::ONE, 0.4)), intensity: light * 60_000.0, range: 9.0, radius: 0.4, ..default() }, Transform::default(), crate::stage::all_layers()));
-        }
+        let light = info.light.max(0.35);
+        self.commands.entity(body).with_child((OwnLight, PointLight { color: look::color(info.color.lerp(Vec3::ONE, 0.4)), intensity: light * 60_000.0, range: 9.0, radius: 0.4, ..default() }, Transform::default(), crate::stage::all_layers()));
     }
 
     /// The see-through marble of a recorded run.
@@ -574,6 +572,29 @@ impl Tailor<'_, '_, '_> {
         let ring = self.kit.veil(self.materials, color, 0.9);
         let torus = self.kit.thin_torus.clone();
         self.commands.entity(body).with_child((Mesh3d(torus), MeshMaterial3d(ring), Transform::from_scale(Vec3::splat(0.5)), NotShadowCaster, layers.clone()));
+    }
+}
+
+/// A line round a marble, this thick at full strength.
+#[derive(Component)]
+pub struct Outline(f32);
+
+#[derive(Component)]
+pub struct OwnLight;
+
+/// How marbles stand out is up to the player.
+pub fn stand_out(settings: Res<Settings>, mut lines: Query<(Ref<Outline>, &mut Transform, &mut Visibility), Without<OwnLight>>, mut lights: Query<(Ref<OwnLight>, &mut Visibility), Without<Outline>>) {
+    let seen = |on| if on { Visibility::Inherited } else { Visibility::Hidden };
+    for (line, mut at, mut see) in &mut lines {
+        if settings.is_changed() || line.is_added() {
+            at.scale = Vec3::splat(1.0 + line.0 * settings.outline);
+            *see = seen(settings.outline > 0.01);
+        }
+    }
+    for (light, mut see) in &mut lights {
+        if settings.is_changed() || light.is_added() {
+            *see = seen(settings.marble_light);
+        }
     }
 }
 

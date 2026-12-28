@@ -115,11 +115,14 @@ fn windows(seed: u32) -> [Image; 2] {
 struct Scatter<'a> {
     rng: Rng,
     course: &'a Course,
+    /// Keep well clear, so nothing is in the way of building.
+    clear: bool,
 }
 
 impl Scatter<'_> {
     /// Somewhere at least `gap` metres away from the course (seen from above).
     fn spot(&mut self, near: f32, far: f32, gap: f32) -> Option<Vec3> {
+        let (near, far, gap) = if self.clear { (near + 95.0, far + 110.0, gap + 70.0) } else { (near, far, gap) };
         for _ in 0..12 {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
             let at = self.course.centre + Vec3::new(a.cos() * r, 0.0, a.sin() * r);
@@ -131,11 +134,11 @@ impl Scatter<'_> {
     }
 }
 
-pub fn backdrop(b: &mut Builder, course: &Course) {
+pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
     let world = course.level.world;
     let l = look(world);
     let (floor, mid, reach) = (course.floor, course.centre.y, course.reach.clamp(25.0, 160.0));
-    let mut s = Scatter { rng: Rng::new(world as u64 * 77 + 5), course };
+    let mut s = Scatter { rng: Rng::new(world as u64 * 77 + 5), course, clear };
     let (cube, cylinder, ball, cone, torus) = (b.kit.cube.clone(), b.kit.cylinder.clone(), b.kit.ball.clone(), b.kit.cone.clone(), b.kit.torus.clone());
     match world {
         0 => {

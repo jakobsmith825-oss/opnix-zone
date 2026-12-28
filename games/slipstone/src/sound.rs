@@ -48,11 +48,13 @@ pub enum Fx {
     Erase,
     Turn,
     Knob,
+    Smash,
+    Stomp,
 }
 
-const ALL: [Fx; 32] = [
+const ALL: [Fx; 34] = [
     Fx::Jump, Fx::Knock, Fx::Gem, Fx::AllGems, Fx::Check, Fx::Finish, Fx::Fall, Fx::Boost, Fx::Spring, Fx::Cannon, Fx::Zap, Fx::Bumper, Fx::Took, Fx::Used, Fx::Switch, Fx::Warp,
-    Fx::Relic, Fx::Clock, Fx::Locked, Fx::Count, Fx::Go, Fx::Medal, Fx::Unlock, Fx::Crack, Fx::Move, Fx::Accept, Fx::Back, Fx::Deny, Fx::Place, Fx::Erase, Fx::Turn, Fx::Knob,
+    Fx::Relic, Fx::Clock, Fx::Locked, Fx::Count, Fx::Go, Fx::Medal, Fx::Unlock, Fx::Crack, Fx::Move, Fx::Accept, Fx::Back, Fx::Deny, Fx::Place, Fx::Erase, Fx::Turn, Fx::Knob, Fx::Smash, Fx::Stomp,
 ];
 
 struct Mix {
@@ -213,6 +215,20 @@ fn render(fx: Fx) -> Vec<f32> {
             [0.0, 4.0, 7.0, 12.0, 16.0, 19.0, 24.0].iter().enumerate().for_each(|(i, n)| m.bell(i as f32 * 0.06, semis(*n), 0.16, 2.0));
             m.sweep(0.0, |t| 0.22 * (t * 2.0).min(1.0) * (-t * 2.0).exp(), |t| 3_000.0 + 5_000.0 * t, 0.4);
         }
+        Fx::Smash => {
+            m.sweep(0.0, |t| 1.1 * (-t * 16.0).exp(), |_| 5_200.0, 0.4);
+            m.strike(0.0, 0.5, &[(120.0, 1.0, 20.0)]);
+            // Bits of glass landing.
+            for i in 0..14 {
+                let at = 0.03 + i as f32 * 0.038 + (i as f32 * 1.7).sin().abs() * 0.03;
+                let hz = 2_300.0 + (i as f32 * 2.9).sin().abs() * 4_200.0;
+                m.strike(at, 0.13 * (1.0 - i as f32 * 0.05), &[(hz, 1.0, 30.0), (hz * 1.51, 0.6, 42.0)]);
+            }
+        }
+        Fx::Stomp => {
+            m.each(0.0, |t, n| ((TAU * (34.0 * t + 5.5 * (1.0 - (-t * 14.0).exp()))).sin() * 1.5 + n * 0.8 * (-t * 26.0).exp()).tanh() * (-t * 5.0).exp());
+            m.sweep(0.02, |t| 0.5 * (-t * 6.0).exp(), |t| 900.0 * (-t * 7.0).exp() + 90.0, 0.5);
+        }
         Fx::Crack => {
             m.sweep(0.0, |t| 0.8 * (-t * 18.0).exp() * if (t * 47.0).fract() < 0.55 { 1.0 } else { 0.25 }, |_| 1_100.0, 0.5);
             m.strike(0.0, 0.4, &[(150.0, 1.0, 22.0)]);
@@ -274,9 +290,16 @@ pub struct Speaker {
     pub drive: f32,
     /// Quieter under menus.
     pub hush: bool,
+    /// Another window is in front.
+    pub away: bool,
 }
 
 impl Speaker {
+    #[cfg(feature = "audio")]
+    fn awake(&self) -> f32 {
+        !self.away as u8 as f32
+    }
+
     pub fn play(&mut self, fx: Fx) {
         self.play_as(fx, 1.0, 1.0);
     }
@@ -338,7 +361,7 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
 #[cfg(feature = "audio")]
 fn play(mut commands: Commands, bank: Res<Bank>, mut speaker: ResMut<Speaker>, settings: Res<Settings>) {
     for (fx, volume, pitch) in std::mem::take(&mut speaker.queue) {
-        let level = volume * settings.sound;
+        let level = volume * settings.sound * speaker.awake();
         if level > 0.01
             && let Some(clip) = bank.0.get(&fx)
         {
@@ -356,7 +379,7 @@ fn hum(speaker: Res<Speaker>, settings: Res<Settings>, time: Res<Time<Real>>, mu
     for (hum, mut sink) in &mut hums {
         let level = &mut now[hum.0];
         *level += (want[hum.0] - *level) * (time.delta_secs() * 14.0).min(1.0);
-        sink.set_volume(Volume::Linear(*level * settings.sound));
+        sink.set_volume(Volume::Linear(*level * settings.sound * settings.rolling * 1.2 * speaker.awake()));
         sink.set_speed(if hum.0 == 2 { 0.7 + speaker.wind / 40.0 } else { 0.55 + k * 0.95 });
     }
 }
@@ -398,7 +421,7 @@ fn jukebox(
         let target = if !on { 0.0 } else { (if p.layer == 0 { 1.0 } else { speaker.drive.clamp(0.0, 1.0) }) * if speaker.hush { 0.55 } else { 1.0 } };
         p.level += (target - p.level).clamp(-dt * 0.9, dt * 0.7);
         if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(p.level * settings.music * 0.62));
+            sink.set_volume(Volume::Linear(p.level * settings.music * 0.62 * speaker.awake()));
         }
         if !on && p.level <= 0.001 {
             commands.entity(e).despawn();

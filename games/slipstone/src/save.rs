@@ -5,6 +5,7 @@ use crate::{
     campaign::{self, LEVELS_PER_WORLD, Medal},
     controls::Do,
     level::Level,
+    options::SETTINGS,
 };
 use bevy::prelude::*;
 use oz_input::{actions::ActionMap, stick::Tuning};
@@ -54,6 +55,30 @@ pub struct Settings {
     pub vsync: bool,
     pub ghost: bool,
     pub house_ghost: bool,
+    pub show_splits: bool,
+    pub show_tips: bool,
+    pub hardcore: bool,
+    pub brakes: bool,
+    pub outline: f32,
+    pub marble_light: bool,
+    pub landing_ring: bool,
+    pub show_trails: bool,
+    pub brightness: f32,
+    pub bloom: f32,
+    pub color: f32,
+    pub particles: f32,
+    pub weather: bool,
+    pub shadows: bool,
+    pub camera_height: f32,
+    pub hud_size: f32,
+    pub show_speed: bool,
+    /// 0 km/h, 1 mph, 2 m/s.
+    pub units: u8,
+    pub show_medals: bool,
+    pub show_fps: bool,
+    pub rolling: f32,
+    pub quiet_away: bool,
+    pub invert_x: bool,
     pub marbles: [u8; 4],
     pub trails: [u8; 4],
     pub tuning: Tuning,
@@ -78,6 +103,29 @@ impl Default for Settings {
             vsync: true,
             ghost: true,
             house_ghost: false,
+            show_splits: true,
+            show_tips: true,
+            hardcore: false,
+            brakes: false,
+            outline: 0.3,
+            marble_light: true,
+            landing_ring: true,
+            show_trails: true,
+            brightness: 1.0,
+            bloom: 1.0,
+            color: 1.0,
+            particles: 1.0,
+            weather: true,
+            shadows: true,
+            camera_height: 1.0,
+            hud_size: 1.0,
+            show_speed: true,
+            units: 0,
+            show_medals: true,
+            show_fps: false,
+            rolling: 0.8,
+            quiet_away: true,
+            invert_x: false,
             marbles: [0, 1, 2, 1],
             trails: [1, 1, 1, 1],
             tuning: Tuning::default(),
@@ -92,12 +140,6 @@ impl Settings {
         let text = home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
-            let number = value.parse::<f32>().ok().filter(|n| n.is_finite());
-            let take = |slot: &mut f32, lo: f32, hi: f32| {
-                if let Some(n) = number {
-                    *slot = n.clamp(lo, hi);
-                }
-            };
             let four = || {
                 let mut out = [0u8; 4];
                 out.iter_mut().zip(value.split(',')).for_each(|(o, v)| *o = v.parse().unwrap_or(0));
@@ -105,25 +147,12 @@ impl Settings {
             };
             match key {
                 "name" => s.name = value.chars().filter(char::is_ascii_graphic).take(12).collect(),
-                "sound" => take(&mut s.sound, 0.0, 1.0),
-                "music" => take(&mut s.music, 0.0, 1.0),
-                "rumble" => take(&mut s.rumble, 0.0, 1.0),
-                "camera_speed" => take(&mut s.camera_speed, 0.2, 3.0),
-                "camera_assist" => take(&mut s.camera_assist, 0.0, 1.0),
-                "camera_distance" => take(&mut s.camera_distance, 0.6, 1.8),
-                "fov" => take(&mut s.fov, 50.0, 110.0),
-                "shake" => take(&mut s.shake, 0.0, 1.0),
-                "deadzone" => take(&mut s.tuning.deadzone, 0.0, 0.4),
-                "curve" => take(&mut s.tuning.curve, 0.0, 1.0),
-                "invert_y" => s.invert_y = value == "true",
-                "quality" => s.quality = value.parse().unwrap_or(2).min(2),
-                "fullscreen" => s.fullscreen = value == "true",
-                "vsync" => s.vsync = value != "false",
-                "ghost" => s.ghost = value != "false",
-                "house_ghost" => s.house_ghost = value == "true",
                 "marbles" => s.marbles = four(),
                 "trails" => s.trails = four(),
-                _ => s.controls.load_line(key, value),
+                _ => match SETTINGS.iter().find(|o| o.id == key) {
+                    Some(o) => o.load(&mut s, value),
+                    None => s.controls.load_line(key, value),
+                },
             }
         }
         s
@@ -132,11 +161,8 @@ impl Settings {
     pub fn save(&self) {
         let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
-        let text = format!(
-            "name={}\nsound={}\nmusic={}\nrumble={}\ncamera_speed={}\ncamera_assist={}\ncamera_distance={}\ninvert_y={}\nfov={}\nshake={}\nquality={}\nfullscreen={}\nvsync={}\nghost={}\nhouse_ghost={}\nmarbles={}\ntrails={}\ndeadzone={}\ncurve={}\n{}",
-            self.name, self.sound, self.music, self.rumble, self.camera_speed, self.camera_assist, self.camera_distance, self.invert_y, self.fov, self.shake, self.quality, self.fullscreen, self.vsync, self.ghost, self.house_ghost,
-            four(&self.marbles), four(&self.trails), self.tuning.deadzone, self.tuning.curve, self.controls.save_lines()
-        );
+        let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
+        let text = format!("name={}\n{knobs}marbles={}\ntrails={}\n{}", self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
         write(&path, text.as_bytes());
     }
 }

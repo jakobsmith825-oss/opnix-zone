@@ -17,16 +17,29 @@ pub enum Skin {
     Grip,
     Wall,
     Bouncy,
+    Wood,
+    Stone,
+    Grass,
+    /// Drags on anything rolling through it.
+    Sand,
+    Metal,
+    Glass,
+    Candy,
+    Neon,
+    /// Holds a marble to it: up walls and along ceilings, slowly.
+    Honey,
     /// Glowing edge strips; drawn, never solid.
     Trim,
 }
 
 impl Skin {
     /// The ones a player can pick.
-    pub const ALL: [Skin; 6] = [Skin::Track, Skin::Accent, Skin::Ice, Skin::Grip, Skin::Wall, Skin::Bouncy];
+    pub const ALL: [Skin; 15] = [
+        Skin::Track, Skin::Accent, Skin::Ice, Skin::Grip, Skin::Wall, Skin::Bouncy, Skin::Wood, Skin::Stone, Skin::Grass, Skin::Sand, Skin::Metal, Skin::Glass, Skin::Candy, Skin::Neon, Skin::Honey,
+    ];
 
     pub fn title(self) -> &'static str {
-        ["TRACK", "ACCENT", "ICE", "GRIP", "WALL", "BOUNCY", "TRIM"][self as usize]
+        ["TRACK", "ACCENT", "ICE", "GRIP", "WALL", "BOUNCY", "WOOD", "STONE", "GRASS", "SAND", "METAL", "GLASS", "CANDY", "NEON", "HONEY", "TRIM"][self as usize]
     }
 
     /// (friction, bounce)
@@ -36,7 +49,26 @@ impl Skin {
             Skin::Grip => (2.4, 0.1),
             Skin::Wall => (0.35, 0.45),
             Skin::Bouncy => (1.0, 0.98),
+            Skin::Wood => (1.3, 0.35),
+            Skin::Stone => (1.15, 0.28),
+            Skin::Grass => (1.7, 0.15),
+            Skin::Sand => (1.1, 0.0),
+            Skin::Metal => (0.75, 0.5),
+            Skin::Glass => (0.9, 0.42),
+            Skin::Candy => (1.25, 0.65),
+            Skin::Neon => (1.5, 0.4),
+            Skin::Honey => (2.2, 0.0),
             _ => (1.25, 0.38),
+        }
+    }
+
+    /// How fast it eats speed, per second.
+    pub fn drag(self) -> f32 {
+        match self {
+            Skin::Sand => 1.5,
+            Skin::Honey => 1.0,
+            Skin::Grass => 0.12,
+            _ => 0.0,
         }
     }
 }
@@ -59,6 +91,10 @@ pub enum Kind {
     Dome,
     Bowl,
     Ring,
+    Corkscrew,
+    Kicker,
+    Funnel,
+    Rails,
     Belt,
     Turntable,
     Mover,
@@ -68,17 +104,29 @@ pub enum Kind {
     Crusher,
     Hammer,
     Wheel,
+    Lift,
+    Carousel,
+    Flipper,
+    Swing,
+    Pusher,
+    Piano,
+    Roller,
+    Door,
+    Smash,
     Bumper,
     Gate,
     Boost,
     Hoop,
     Spring,
+    Trampoline,
     Cannon,
     Fan,
     Gravity,
     Slow,
     Magnet,
     Laser,
+    Saw,
+    Key,
     Switch,
     Warp,
     Check,
@@ -123,13 +171,13 @@ const fn raw(name: &'static str, min: i16, max: i16, default: i16) -> Param {
 pub const MAX_PARAMS: usize = 7;
 
 impl Kind {
-    pub const ALL: [Kind; 46] = [
-        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start,
+    pub const ALL: [Kind; 62] = [
+        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Corkscrew, Kind::Kicker, Kind::Funnel, Kind::Rails, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Lift, Kind::Carousel, Kind::Flipper, Kind::Swing, Kind::Pusher, Kind::Piano, Kind::Roller, Kind::Door, Kind::Smash, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Trampoline, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Saw, Kind::Key, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start,
     ];
 
     pub fn title(self) -> &'static str {
         [
-            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START",
+            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CORKSCREW", "KICKER", "FUNNEL", "RAILS", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "LIFT", "CAROUSEL", "FLIPPER", "SWING", "PUSHER", "WAVE FLOOR", "ROLLING LOG", "DOOR", "SMASH WALL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "TRAMPOLINE", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SAW", "KEY", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START",
         ][self as usize]
     }
 
@@ -157,7 +205,23 @@ impl Kind {
             Kind::Goal => "OPENS ONCE EVERY GEM IS TAKEN",
             Kind::Gem => "THE GOAL NEEDS THEM ALL",
             Kind::Clock => "TAKES SECONDS OFF YOUR TIME",
-            Kind::Power => "0 SURGE   1 LEAP   2 FEATHER",
+            Kind::Power => "CARRY ONE, USE IT WHEN YOU LIKE",
+            Kind::Corkscrew => "A TWIST RIGHT ROUND, UPSIDE DOWN AND BACK",
+            Kind::Kicker => "CURLS UP AND THROWS YOU OFF ITS LIP",
+            Kind::Funnel => "SWIRL ROUND AND DROP OUT OF THE HOLE",
+            Kind::Rails => "TWO THIN RAILS. STAY ON THEM",
+            Kind::Lift => "RISES WHEN YOU RIDE IT, OR WHEN A SWITCH SAYS",
+            Kind::Carousel => "PLATFORMS GLIDING ROUND A POST",
+            Kind::Flipper => "A TILE THAT TURNS OVER ON A BEAT",
+            Kind::Swing => "A PLATFORM ON ROPES. JUMP AT THE TOP",
+            Kind::Pusher => "PUNCHES OUT OF THE WALL ON A BEAT",
+            Kind::Piano => "TILES RISING AND FALLING IN A WAVE",
+            Kind::Roller => "A LOG THAT NEVER STOPS TURNING",
+            Kind::Door => "NEEDS THE KEY OF ITS COLOR",
+            Kind::Smash => "BREAKS IF YOU HIT IT FAST ENOUGH",
+            Kind::Trampoline => "BIG BOUNCE. HOLD JUMP FOR A BIGGER ONE",
+            Kind::Saw => "RUNS UP AND DOWN ITS SLOT. DO NOT TOUCH",
+            Kind::Key => "OPENS EVERY DOOR OF ITS COLOR",
             Kind::Relic => "ONE PER LEVEL. HIDE IT WELL",
             Kind::Stairs => "BOUNCY GOING DOWN, JUMPY GOING UP",
             Kind::Wave => "ROLLING BUMPS. SPEED MAKES THEM JUMPS",
@@ -204,7 +268,7 @@ impl Kind {
         const WARP: &[Param] = &[half("TO SIDE", -200, 200, 0), half("TO UP", -200, 200, 0), half("TO AHEAD", -200, 200, 20), raw("TURN", 0, 3, 0)];
         const CHECK: &[Param] = &[half("WIDTH", 2, 40, 8)];
         const CLOCK: &[Param] = &[tenth("SECONDS", 5, 100, 20)];
-        const POWER: &[Param] = &[raw("POWER", 0, 2, 0)];
+        const POWER: &[Param] = &[raw("POWER", 0, 6, 0)];
         const STAIRS: &[Param] = &[half("WIDTH", 1, 80, 8), half("RISE", -60, 60, -6), half("LENGTH", 4, 80, 24), raw("STEPS", 2, 30, 6)];
         const WAVE: &[Param] = &[half("WIDTH", 1, 80, 8), half("RISE", -60, 60, 0), half("LENGTH", 6, 80, 36), half("BUMPS HIGH", 1, 12, 2), raw("BUMPS", 1, 10, 3)];
         const SPIRAL: &[Param] = &[half("RADIUS", 6, 80, 16), half("WIDTH", 2, 40, 8), raw("BANK", 0, 60, 20), half("RISE", -120, 120, -20), raw("LEFT / RIGHT", 0, 1, 1), raw("QUARTERS", 2, 16, 4)];
@@ -225,7 +289,39 @@ impl Kind {
         const LASER: &[Param] = &[half("WIDTH", 2, 80, 8), half("HEIGHT", 0, 20, 1), tenth("ON", 1, 100, 15), tenth("OFF", 0, 100, 15), tenth("DELAY", 0, 200, 0)];
         const DECOR: &[Param] = &[raw("STYLE", 0, 9, 0), half("SIZE", 1, 60, 6), raw("TURN", 0, 7, 0)];
         const LIGHT: &[Param] = &[raw("COLOR", 0, 11, 0), raw("BRIGHTNESS", 1, 20, 6), half("REACH", 4, 80, 24), half("HEIGHT", 0, 40, 6)];
+        const CORKSCREW: &[Param] = &[half("RADIUS", 5, 20, 7), half("WIDTH", 3, 12, 6), half("LENGTH", 16, 80, 40), raw("LEFT / RIGHT", 0, 1, 1)];
+        const KICKER: &[Param] = &[half("RADIUS", 4, 40, 14), half("WIDTH", 2, 40, 8), raw("ANGLE", 10, 95, 40)];
+        const FUNNEL: &[Param] = &[half("RADIUS", 6, 40, 16), half("DEPTH", 2, 40, 10), half("HOLE", 2, 10, 3)];
+        const RAILS: &[Param] = &[half("LENGTH", 4, 80, 30), half("RISE", -60, 60, 0), half("SIDEWAYS", -40, 40, 0)];
+        const LIFT: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), half("RISE", -80, 80, 16), tenth("TRAVEL TIME", 5, 200, 25), tenth("WAIT", 0, 200, 15), raw("STARTED BY", 0, 9, 0)];
+        const CAROUSEL: &[Param] = &[half("RADIUS", 4, 60, 14), half("WIDTH", 2, 20, 6), half("LENGTH", 2, 20, 6), raw("PLATFORMS", 1, 8, 4), tenth("TURN TIME", 20, 400, 100), raw("BACKWARDS", 0, 1, 0)];
+        const FLIPPER: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), tenth("TIME", 10, 200, 30), tenth("DELAY", 0, 200, 0)];
+        const SWING: &[Param] = &[half("WIDTH", 2, 24, 7), half("LENGTH", 2, 24, 7), half("ROPE", 4, 40, 16), raw("SWING", 5, 80, 40), tenth("TIME", 10, 150, 40), tenth("DELAY", 0, 200, 0), raw("AHEAD / SIDE", 0, 1, 0)];
+        const PUSHER: &[Param] = &[half("WIDTH", 2, 40, 6), half("HEIGHT", 2, 20, 5), half("REACH", 2, 40, 8), tenth("TIME", 10, 100, 25), tenth("DELAY", 0, 200, 0)];
+        const PIANO: &[Param] = &[half("WIDTH", 2, 40, 10), half("LENGTH", 6, 80, 40), raw("TILES", 2, 16, 8), half("HEIGHT", 1, 20, 4), tenth("TIME", 10, 200, 40)];
+        const ROLLER: &[Param] = &[half("RADIUS", 2, 20, 4), half("LENGTH", 2, 80, 24), raw("SPEED", -30, 30, 6), raw("AHEAD / SIDE", 0, 1, 0)];
+        const DOOR: &[Param] = &[half("WIDTH", 2, 40, 8), half("HEIGHT", 2, 40, 6), raw("KEY COLOR", 1, 9, 1)];
+        const SMASH: &[Param] = &[half("WIDTH", 2, 40, 8), half("HEIGHT", 2, 40, 8), raw("SPEED", 4, 45, 16), raw("WALL / FLOOR", 0, 1, 0)];
+        const TRAMPOLINE: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), raw("POWER", 8, 45, 17)];
+        const SAW: &[Param] = &[half("RADIUS", 1, 10, 2), half("RUN", 0, 80, 14), tenth("TIME", 5, 200, 25), tenth("DELAY", 0, 200, 0)];
+        const KEY: &[Param] = &[raw("KEY COLOR", 1, 9, 1)];
         match self {
+            Kind::Corkscrew => CORKSCREW,
+            Kind::Kicker => KICKER,
+            Kind::Funnel => FUNNEL,
+            Kind::Rails => RAILS,
+            Kind::Lift => LIFT,
+            Kind::Carousel => CAROUSEL,
+            Kind::Flipper => FLIPPER,
+            Kind::Swing => SWING,
+            Kind::Pusher => PUSHER,
+            Kind::Piano => PIANO,
+            Kind::Roller => ROLLER,
+            Kind::Door => DOOR,
+            Kind::Smash => SMASH,
+            Kind::Trampoline => TRAMPOLINE,
+            Kind::Saw => SAW,
+            Kind::Key => KEY,
             Kind::Stairs => STAIRS,
             Kind::Wave => WAVE,
             Kind::Spiral => SPIRAL,
@@ -283,16 +379,19 @@ impl Kind {
 
     /// Whether the skin and the tint change anything.
     pub fn skinned(self) -> bool {
-        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker)
+        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker | Kind::Lift | Kind::Carousel | Kind::Flipper | Kind::Swing | Kind::Piano | Kind::Roller)
     }
 
     /// Shelves of the editor's toolbox.
-    pub const SHELVES: [(&'static str, &'static [Kind]); 6] = [
-        ("TRACK", &[Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Disc, Kind::Dome, Kind::Bowl]),
-        ("CURVES", &[Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Ring]),
-        ("MACHINES", &[Kind::Mover, Kind::Wheel, Kind::Belt, Kind::Turntable, Kind::Crumble, Kind::Blinker, Kind::Spinner, Kind::Hammer, Kind::Crusher, Kind::Laser]),
-        ("FORCES", &[Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Cannon, Kind::Fan, Kind::Bumper, Kind::Gravity, Kind::Slow, Kind::Magnet]),
-        ("RULES", &[Kind::Start, Kind::Check, Kind::Goal, Kind::Gem, Kind::Switch, Kind::Gate, Kind::Warp, Kind::Clock, Kind::Power, Kind::Relic]),
+    pub const SHELVES: [(&'static str, &'static [Kind]); 9] = [
+        ("TRACK", &[Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Rails, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Funnel]),
+        ("CURVES", &[Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Corkscrew, Kind::Kicker, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Ring]),
+        ("RIDES", &[Kind::Mover, Kind::Lift, Kind::Swing, Kind::Wheel, Kind::Carousel, Kind::Piano, Kind::Roller, Kind::Belt, Kind::Turntable]),
+        ("TROUBLE", &[Kind::Crumble, Kind::Blinker, Kind::Flipper, Kind::Spinner, Kind::Hammer, Kind::Crusher, Kind::Pusher, Kind::Saw, Kind::Laser]),
+        ("BOUNCE", &[Kind::Trampoline, Kind::Spring, Kind::Bumper, Kind::Cannon]),
+        ("FORCES", &[Kind::Boost, Kind::Hoop, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Power]),
+        ("PUZZLE", &[Kind::Key, Kind::Door, Kind::Switch, Kind::Gate, Kind::Smash, Kind::Warp, Kind::Gem]),
+        ("RULES", &[Kind::Start, Kind::Check, Kind::Goal, Kind::Clock, Kind::Relic]),
         ("SCENERY", &[Kind::Decor, Kind::Light]),
     ];
 }

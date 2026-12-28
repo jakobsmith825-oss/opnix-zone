@@ -5,7 +5,7 @@ use crate::{
     geometry::{self, Patch},
     level::{Kind, Level, Piece, Skin, TINTS},
     look::{self, Look, color, look},
-    physics::{BUMPER_HEIGHT, CRUMBLE_BACK, Course, POWER_BACK, World as CourseWorld, laser_on},
+    physics::{BUMPER_HEIGHT, CRUMBLE_BACK, Course, Moving, saw_at, swing, POWER_BACK, World as CourseWorld, laser_on},
 };
 use bevy::{
     core_pipeline::Skybox,
@@ -31,6 +31,7 @@ pub const MAX_SEATS: usize = 4;
 pub struct Taken {
     pub gems: Vec<bool>,
     pub relic: bool,
+    pub keys: u16,
     pub clocks: Vec<usize>,
     pub check: Option<usize>,
 }
@@ -91,6 +92,14 @@ pub enum Alive {
     Check(usize),
     Goal,
     Spring(usize),
+    /// The sheet of a trampoline.
+    Sheet(usize),
+    /// A saw's blade.
+    Saw(usize),
+    /// The ropes of a swing.
+    Swing(usize),
+    /// A key, until this seat has it.
+    Key(usize, usize),
     Drift(f32, Vec3),
 }
 
@@ -129,7 +138,7 @@ impl Plugin for StagePlugin {
             .init_resource::<Sprung>()
             .insert_resource(Stage::new(&Level::default()))
             .add_systems(PreStartup, make_kit)
-            .add_systems(PostUpdate, (rebuild, (move_parts, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate));
+            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate));
     }
 }
 
@@ -280,6 +289,15 @@ impl Kit {
                     Skin::Wall => l.wall,
                     Skin::Ice => Vec3::new(0.62, 0.84, 0.98),
                     Skin::Grip => Vec3::new(0.17, 0.17, 0.19),
+                    Skin::Wood => Vec3::new(0.62, 0.36, 0.17),
+                    Skin::Stone => Vec3::new(0.55, 0.52, 0.49),
+                    Skin::Grass => Vec3::new(0.22, 0.56, 0.13),
+                    Skin::Sand => Vec3::new(0.90, 0.70, 0.42),
+                    Skin::Metal => Vec3::new(0.66, 0.69, 0.74),
+                    Skin::Glass => Vec3::new(0.60, 0.88, 1.0),
+                    Skin::Candy => Vec3::new(1.0, 0.24, 0.34),
+                    Skin::Neon => Vec3::new(0.1, 0.8, 1.0),
+                    Skin::Honey => Vec3::new(1.0, 0.56, 0.06),
                     _ => Vec3::new(0.95, 0.22, 0.42),
                 };
                 let base = match (tint, skin) {
@@ -291,17 +309,29 @@ impl Kit {
                     Skin::Ice => (0.1, 0.9),
                     Skin::Grip => (0.85, 0.8),
                     Skin::Bouncy => (0.0, 0.7),
+                    Skin::Metal => (1.0, 0.8),
+                    Skin::Wood | Skin::Stone | Skin::Grass | Skin::Sand => (0.0, 0.95),
+                    Skin::Glass | Skin::Candy | Skin::Honey => (0.0, 0.6),
+                    Skin::Neon => (0.3, 0.6),
                     _ => (l.metal, l.rough * 1.4),
                 };
-                let glow = if skin == Skin::Ice { base * 0.06 } else { Vec3::ZERO };
+                let glow = match skin {
+                    Skin::Ice => base * 0.06,
+                    Skin::Honey => base * 0.12,
+                    Skin::Neon => base * 5.0,
+                    _ => Vec3::ZERO,
+                };
+                let clear = skin == Skin::Glass;
                 materials.add(StandardMaterial {
-                    base_color: color(base),
+                    base_color: if clear { color(base).with_alpha(0.34) } else { color(base) },
+                    alpha_mode: if clear { AlphaMode::Blend } else { AlphaMode::Opaque },
+                    emissive_texture: (skin == Skin::Neon).then(|| map.clone()),
                     base_color_texture: Some(map.clone()),
                     normal_map_texture: Some(normal.clone()),
                     metallic_roughness_texture: Some(rough.clone()),
                     metallic: metal,
                     perceptual_roughness: r,
-                    reflectance: if skin == Skin::Ice { 0.8 } else { 0.5 },
+                    reflectance: if matches!(skin, Skin::Ice | Skin::Glass | Skin::Honey | Skin::Candy) { 0.8 } else { 0.5 },
                     emissive: LinearRgba::rgb(glow.x, glow.y, glow.z),
                     ..default()
                 })
@@ -316,7 +346,7 @@ pub fn channel(n: i16) -> Vec3 {
 }
 
 pub fn power_color(n: i16) -> Vec3 {
-    [Vec3::new(1.0, 0.45, 0.05), Vec3::new(0.25, 1.0, 0.35), Vec3::new(0.45, 0.65, 1.0)][n.clamp(0, 2) as usize]
+    [Vec3::new(1.0, 0.45, 0.05), Vec3::new(0.25, 1.0, 0.35), Vec3::new(0.45, 0.65, 1.0), Vec3::new(0.75, 0.3, 1.0), Vec3::new(1.0, 0.15, 0.2), Vec3::new(1.0, 0.7, 0.05), Vec3::new(0.2, 0.95, 1.0)][n.clamp(0, 6) as usize]
 }
 
 /// Everything needed to put things on stage.
@@ -414,17 +444,18 @@ pub fn rebuild(
         dress(&mut b, piece, index, &stage, &mut lights);
     }
     for (i, m) in stage.course.moving.iter().enumerate() {
-        machine(&mut b, i, &m.piece, level.world);
+        machine(&mut b, i, m.index, &m.piece, level.world);
     }
     let centre = stage.course.centre.with_y(stage.course.floor);
     // (While editing the course grows all the time; the scenery stays where it was.)
-    if !backdrops.iter().any(|(_, w)| w.0 == level.world && (stage.editing || w.1 == centre)) {
+    let place = level.world + if stage.editing { 100 } else { 0 };
+    if !backdrops.iter().any(|(_, w)| w.0 == place && (stage.editing || w.1 == centre)) {
         for (e, _) in &backdrops {
             commands.entity(e).despawn();
         }
-        let root = commands.spawn((Backdrop(level.world, centre), Transform::default(), Visibility::default())).id();
+        let root = commands.spawn((Backdrop(place, centre), Transform::default(), Visibility::default())).id();
         let mut b = Builder { commands: &mut commands, kit: &mut kit, meshes: &mut meshes, materials: &mut materials, images: &mut images, root };
-        crate::scenery::backdrop(&mut b, &stage.course);
+        crate::scenery::backdrop(&mut b, &stage.course, stage.editing);
         let l = look(level.world);
         commands.spawn((
             DirectionalLight { color: color(l.sun), illuminance: l.lux, shadows_enabled: true, shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, ..default() },
@@ -442,14 +473,14 @@ fn dress_cameras(
     stage: Res<Stage>,
     mut skies: ResMut<Skies>,
     mut images: ResMut<Assets<Image>>,
-    cameras: Query<(Entity, Option<&Skybox>), With<Camera3d>>,
+    cameras: Query<(Entity, Has<EnvironmentMapLight>, Has<Portrait>), With<Camera3d>>,
     mut last: Local<Option<u8>>,
 ) {
     let world = stage.course.level.world;
     let fresh = *last != Some(world);
     *last = Some(world);
-    for (camera, sky) in &cameras {
-        if sky.is_some() && !fresh {
+    for (camera, lit, portrait) in &cameras {
+        if lit && !fresh {
             continue;
         }
         let maps = skies.ready.entry(world).or_insert_with(|| {
@@ -457,9 +488,14 @@ fn dress_cameras(
             (images.add(maps.sky), images.add(maps.specular), images.add(maps.diffuse))
         });
         let l: &Look = look(world);
+        let light = EnvironmentMapLight { diffuse_map: maps.2.clone(), specular_map: maps.1.clone(), intensity: 700.0 * l.sky_light, ..default() };
+        if portrait {
+            commands.entity(camera).insert(light);
+            continue;
+        }
         commands.entity(camera).insert((
+            light,
             Skybox { image: maps.0.clone(), brightness: 850.0, rotation: Quat::IDENTITY },
-            EnvironmentMapLight { diffuse_map: maps.2.clone(), specular_map: maps.1.clone(), intensity: 700.0 * l.sky_light, ..default() },
             DistanceFog {
                 color: color(l.fog),
                 directional_light_color: color(l.sun * 0.35),
@@ -467,6 +503,44 @@ fn dress_cameras(
                 falloff: FogFalloff::Exponential { density: 1.0 / l.fog_far },
             },
         ));
+    }
+}
+
+/// A camera taking a picture of one thing: no sky behind it.
+#[derive(Component)]
+pub struct Portrait;
+
+/// A piece on its own, off the course; its moving parts still move.
+#[derive(Component)]
+pub struct Model(Moving);
+
+pub fn model(b: &mut Builder, p: &Piece, stage: &Stage, lights: &mut usize) {
+    let holder = b.holder(Transform::default());
+    b.commands.entity(holder).insert(Model(Moving { piece: *p, index: usize::MAX }));
+    b.within(holder, |b| {
+        let world = stage.course.level.world;
+        for patch in geometry::build(p) {
+            let material = b.kit.surface(b.materials, world, patch.skin, patch.tint);
+            let mesh = b.meshes.add(patch.mesh());
+            b.add(&mesh, material, Transform::default());
+        }
+        dress(b, p, usize::MAX, stage, lights);
+        if p.kind.moving() {
+            machine(b, usize::MAX, usize::MAX, p, world);
+        }
+    });
+}
+
+fn move_models(stage: Res<Stage>, models: Query<&Model>, mut parts: Query<(&Part, &ChildOf, &mut Transform, &mut Visibility)>) {
+    for (Part(_, n), parent, mut at, mut seen) in &mut parts {
+        let Ok(Model(m)) = models.get(parent.parent()) else { continue };
+        // (Blinking tiles are always shown: gone is no way to look at one.)
+        let time = if m.piece.kind == Kind::Blinker { 0.0 } else { stage.time };
+        let boxes = m.boxes(&CourseWorld::default(), time);
+        if let Some((_, pose)) = boxes.get(*n).or(boxes.first()) {
+            *at = *pose;
+            *seen = Visibility::Inherited;
+        }
     }
 }
 
@@ -551,6 +625,75 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
                 b.commands.entity(e).insert(Alive::Spring(index));
             });
             lamp(b, at * Vec3::Y, Vec3::new(0.25, 1.0, 0.35), 40_000.0, 7.0);
+        }
+        Kind::Trampoline => {
+            let (w, l) = (p.m(0), p.m(1));
+            let (cube, cylinder) = (b.kit.cube.clone(), b.kit.cylinder.clone());
+            let frame = b.paint(Vec3::new(0.10, 0.11, 0.16), 0.8, 0.35);
+            let sheet = b.kit.surface(b.materials, stage.course.level.world, Skin::Candy, if p.tint == 0 { 7 } else { p.tint });
+            let glow = b.glow(Vec3::new(0.25, 1.0, 0.55), 4.0);
+            for s in [-1.0, 1.0] {
+                b.add(&cube, frame.clone(), at * put(s * (w * 0.5 - 0.1), -0.06, 0.0) * size(0.24, 0.24, l));
+                b.add(&cube, frame.clone(), at * put(0.0, -0.06, s * (l * 0.5 - 0.1)) * size(w, 0.24, 0.24));
+                b.add(&cube, glow.clone(), at * put(s * (w * 0.5 + 0.03), -0.06, 0.0) * size(0.04, 0.08, l));
+                b.add(&cube, glow.clone(), at * put(0.0, -0.06, s * (l * 0.5 + 0.03)) * size(w, 0.08, 0.04));
+                for t in [-1.0, 1.0] {
+                    b.add(&cylinder, frame.clone(), at * put(s * (w * 0.5 - 0.12), -0.6, t * (l * 0.5 - 0.12)) * size(0.18, 1.0, 0.18));
+                }
+            }
+            let holder = b.holder(at);
+            b.within(holder, |b| {
+                let e = b.add(&cube, sheet, size(w - 0.4, 0.06, l - 0.4));
+                b.commands.entity(e).insert(Alive::Sheet(index));
+            });
+            lamp(b, at * Vec3::Y, Vec3::new(0.25, 1.0, 0.55), 40_000.0, 8.0);
+        }
+        Kind::Saw => {
+            let (r, run) = (p.m(0), p.m(1));
+            let (cube, cylinder, cone) = (b.kit.cube.clone(), b.kit.cylinder.clone(), b.kit.cone.clone());
+            let steel = b.paint(Vec3::new(0.72, 0.74, 0.78), 1.0, 0.22);
+            let dark = b.paint(Vec3::new(0.03, 0.03, 0.04), 0.4, 0.7);
+            let glow = b.glow(Vec3::new(1.0, 0.18, 0.06), 5.0);
+            // The slot it runs in.
+            b.add(&cube, dark.clone(), at * put(0.0, 0.012, 0.0) * size(0.26, 0.03, run + r * 1.6));
+            for s in [-1.0, 1.0] {
+                b.add(&cube, glow.clone(), at * put(s * 0.17, 0.014, 0.0) * size(0.05, 0.03, run + r * 1.6));
+            }
+            let blade = b.holder(at);
+            b.commands.entity(blade).insert(Alive::Saw(index));
+            b.within(blade, |b| {
+                let flat = Transform::from_rotation(Quat::from_rotation_z(FRAC_PI_2));
+                b.add(&cylinder, steel.clone(), flat * size(r * 1.84, 0.09, r * 1.84));
+                b.add(&cylinder, glow, flat * size(r * 0.8, 0.12, r * 0.8));
+                b.add(&cylinder, dark, flat * size(r * 0.45, 0.20, r * 0.45));
+                let teeth = (r * 14.0).round().clamp(10.0, 40.0) as i32;
+                for i in 0..teeth {
+                    let turned = Transform::from_rotation(Quat::from_rotation_x(i as f32 / teeth as f32 * TAU));
+                    b.add(&cone, steel.clone(), turned * put(0.0, r * 0.95, 0.0) * Transform::from_rotation(Quat::from_rotation_x(-0.5)) * size(0.09, r * 0.24, r * 0.26));
+                }
+            });
+        }
+        Kind::Key => {
+            let c = channel(p.p[0]);
+            let (torus, cube) = (b.kit.torus.clone(), b.kit.cube.clone());
+            let glow = b.glow(c, 3.5);
+            for seat in 0..stage.taken.len().max(1) {
+                let holder = b.holder(at);
+                b.commands.entity(holder).insert(Alive::Key(index, seat));
+                let layer = if stage.taken.len() <= 1 { RenderLayers::layer(0) } else { RenderLayers::layer(seat + 1) };
+                b.within(holder, |b| {
+                    let parts = [
+                    b.add(&torus, glow.clone(), put(0.0, 0.26, 0.0) * Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) * size(0.24, 1.0, 0.24)),
+                    b.add(&cube, glow.clone(), put(0.0, -0.20, 0.0) * size(0.10, 0.62, 0.10)),
+                    b.add(&cube, glow.clone(), put(0.13, -0.44, 0.0) * size(0.20, 0.10, 0.09)),
+                    b.add(&cube, glow.clone(), put(0.11, -0.26, 0.0) * size(0.15, 0.09, 0.09)),
+                    ];
+                    for e in parts {
+                        b.commands.entity(e).insert(layer.clone());
+                    }
+                });
+            }
+            lamp(b, at * Vec3::Y * 1.2, c, 60_000.0, 8.0);
         }
         Kind::Cannon => {
             let angle = (p.p[1] as f32).to_radians();
@@ -782,7 +925,7 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
             let holder = b.holder(at * put(0.0, 0.9, 0.0));
             b.commands.entity(holder).insert(Alive::Power(index));
             let glow = b.glow(c, 4.0);
-            let (ball, torus, cone, cube) = (b.kit.ball.clone(), b.kit.thin_torus.clone(), b.kit.cone.clone(), b.kit.cube.clone());
+            let (ball, torus, cone, cube, cylinder) = (b.kit.ball.clone(), b.kit.thin_torus.clone(), b.kit.cone.clone(), b.kit.cube.clone(), b.kit.cylinder.clone());
             let veil = b.veil(c, 0.12);
             b.within(holder, |b| {
                 b.add(&ball, veil, size(1.2, 1.2, 1.2));
@@ -793,6 +936,27 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
                         let turned = Transform::from_rotation(Quat::from_rotation_z(if p.p[0] == 0 { -FRAC_PI_2 } else { 0.0 }));
                         b.add(&cone, glow.clone(), turned * put(0.0, 0.14, 0.0) * size(0.5, 0.36, 0.5));
                         b.add(&cube, glow, turned * put(0.0, -0.18, 0.0) * size(0.16, 0.34, 0.16));
+                    }
+                    // Blink: two halves apart. Stomp: an arrow down. Climb: a hook. Jet: a flame.
+                    3 => {
+                        for s in [-1.0, 1.0] {
+                            b.add(&ball, glow.clone(), put(s * 0.24, 0.0, 0.0) * size(0.24, 0.46, 0.24));
+                        }
+                        b.add(&cube, glow, size(0.5, 0.04, 0.04));
+                    }
+                    4 => {
+                        b.add(&cone, glow.clone(), Transform::from_rotation(Quat::from_rotation_x(PI)) * put(0.0, 0.08, 0.0) * size(0.56, 0.4, 0.56));
+                        b.add(&cube, glow, put(0.0, 0.28, 0.0) * size(0.5, 0.08, 0.5));
+                    }
+                    5 => {
+                        for i in 0..3 {
+                            b.add(&cube, glow.clone(), put(-0.24 + i as f32 * 0.24, -0.24 + i as f32 * 0.24, 0.0) * size(0.26, 0.09, 0.22));
+                            b.add(&cube, glow.clone(), put(-0.14 + i as f32 * 0.24, -0.14 + i as f32 * 0.24, 0.0) * size(0.08, 0.26, 0.22));
+                        }
+                    }
+                    6 => {
+                        b.add(&cylinder, glow.clone(), put(0.0, 0.16, 0.0) * size(0.24, 0.34, 0.24));
+                        b.add(&cone, glow, Transform::from_rotation(Quat::from_rotation_x(PI)) * put(0.0, 0.2, 0.0) * size(0.36, 0.36, 0.36));
                     }
                     _ => {
                         for i in 0..5 {
@@ -854,7 +1018,7 @@ fn portal(b: &mut Builder, at: Transform, c: Vec3) {
     });
 }
 
-fn machine(b: &mut Builder, i: usize, p: &Piece, world: u8) {
+fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
     let at = p.transform();
     let l = look(world);
     let world_box = |b: &mut Builder, n: usize, size: Vec3, skin: Skin, tint: u8| {
@@ -877,6 +1041,149 @@ fn machine(b: &mut Builder, i: usize, p: &Piece, world: u8) {
                 let e = b.add(&cube, rail, at * put(0.0, -0.6, 0.0) * Transform::from_translation(reach * 0.5).looking_to(reach.normalize(), if reach.x.abs() + reach.z.abs() < 0.01 { Vec3::X } else { Vec3::Y }) * size(0.12, 0.12, reach.length()));
                 b.commands.entity(e).insert(NotShadowCaster);
             }
+        }
+        Kind::Lift => {
+            world_box(b, 0, Vec3::new(p.m(0), 0.5, p.m(1)), p.skin, p.tint);
+            let (w, d, rise) = (p.m(0), p.m(1), p.m(2));
+            let c = if p.p[5] > 0 { channel(p.p[5]) } else { l.trim };
+            let (rail, glow) = (b.veil(c, 0.16), b.glow(c, 4.0));
+            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let e = b.add(&cube, rail.clone(), at * put(x * w * 0.5, rise * 0.5, z * d * 0.5) * size(0.08, rise.abs() + 0.5, 0.08));
+                b.commands.entity(e).insert(NotShadowCaster);
+                for y in [-0.5, rise] {
+                    b.add(&ball, glow.clone(), at * put(x * w * 0.5, y, z * d * 0.5) * size(0.22, 0.22, 0.22));
+                }
+            }
+        }
+        Kind::Carousel => {
+            let r = p.m(0);
+            for n in 0..p.p[3].max(1) as usize {
+                world_box(b, n, Vec3::new(p.m(1), 0.4, p.m(2)), p.skin, p.tint);
+            }
+            let steel = b.paint(Vec3::new(0.45, 0.46, 0.5), 1.0, 0.3);
+            let glow = b.glow(l.trim, 4.0);
+            b.add(&cylinder, dark.clone(), at * put(0.0, -0.9, 0.0) * size(1.4, 1.6, 1.4));
+            b.add(&ball, glow, at * put(0.0, 0.0, 0.0) * size(0.9, 0.6, 0.9));
+            let hub = b.holder(at * put(0.0, -0.75, 0.0));
+            b.commands.entity(hub).insert(Alive::Turn(Vec3::Y, p.s(4) * if p.p[5] == 1 { -1.0 } else { 1.0 }));
+            b.within(hub, |b| {
+                b.add(&torus, steel.clone(), size(r, 1.2, r));
+                for k in 0..p.p[3].max(1) {
+                    b.add(&cube, steel.clone(), Transform::from_rotation(Quat::from_rotation_y(k as f32 * TAU / p.p[3].max(1) as f32)) * put(0.0, 0.0, r * 0.5) * size(0.2, 0.2, r));
+                }
+            });
+        }
+        Kind::Flipper => {
+            world_box(b, 0, Vec3::new(p.m(0), 0.4, p.m(1)), p.skin, if p.tint == 0 { 9 } else { p.tint });
+            for s in [-1.0, 1.0] {
+                b.add(&cylinder, dark.clone(), at * put(0.0, -0.2, s * (p.m(1) * 0.5 + 0.15)) * Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) * size(0.36, 0.3, 0.36));
+            }
+        }
+        Kind::Swing => {
+            let (w, d, rope) = (p.m(0), p.m(1), p.m(2));
+            world_box(b, 0, Vec3::new(w, 0.4, d), p.skin, p.tint);
+            let cord = b.paint(Vec3::new(0.75, 0.62, 0.42), 0.0, 0.9);
+            let glow = b.glow(l.trim, 4.0);
+            let hang = b.holder(at * put(0.0, rope, 0.0));
+            b.commands.entity(hang).insert(Alive::Swing(index));
+            b.within(hang, |b| {
+                for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    let foot = Vec3::new(x * (w * 0.5 - 0.08), -rope, z * (d * 0.5 - 0.08));
+                    b.add(&cylinder, cord.clone(), Transform::from_translation(foot * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, foot.normalize())) * size(0.09, foot.length(), 0.09));
+                }
+                b.add(&ball, glow, size(0.7, 0.7, 0.7));
+            });
+            b.add(&cube, dark.clone(), at * put(0.0, rope + 0.35, 0.0) * if p.p[6] == 1 { size(0.3, 0.3, d + 3.0) } else { size(w + 3.0, 0.3, 0.3) });
+        }
+        Kind::Pusher => {
+            let (w, h, reach) = (p.m(0), p.m(1), p.m(2));
+            world_box(b, 0, Vec3::new(w, h, 1.0), Skin::Metal, 0);
+            let warn = b.glow(Vec3::new(1.0, 0.55, 0.05), 3.0);
+            let holder = b.holder(at);
+            b.commands.entity(holder).insert(Part(i, 0));
+            let shaft = b.paint(Vec3::new(0.6, 0.6, 0.65), 1.0, 0.25);
+            b.within(holder, |b| {
+                for y in [-0.36, 0.36] {
+                    b.add(&cube, warn.clone(), put(0.0, y * h, -0.5) * size(w * 0.94, h * 0.07, 0.05));
+                }
+                b.add(&cylinder, shaft, put(0.0, 0.0, 0.5 + reach * 0.5) * Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) * size(h * 0.4, reach, h * 0.4));
+            });
+            b.add(&cube, dark.clone(), at * put(0.0, h * 0.5, 1.0 + reach * 0.5) * size(w + 0.4, h + 0.4, reach.max(1.0)));
+        }
+        Kind::Piano => {
+            for n in 0..p.p[2].max(2) as usize {
+                world_box(b, n, Vec3::new(p.m(0), 0.5, p.m(1) / p.p[2].max(2) as f32 - 0.04), if n % 2 == 0 { p.skin } else { Skin::Accent }, p.tint);
+            }
+        }
+        Kind::Roller => {
+            let (r, long) = (p.m(0), p.m(1));
+            let side = p.p[3] == 1;
+            let mut log = Patch::new(p.skin);
+            log.tint = p.tint;
+            geometry::round(&mut log, &[(0.0, -long * 0.5, Vec2::NEG_Y), (r, -long * 0.5, Vec2::NEG_Y)], None);
+            geometry::round(&mut log, &[(r, -long * 0.5, Vec2::X), (r, long * 0.5, Vec2::X)], Some(long * 0.5));
+            let mesh = b.meshes.add(log.mesh());
+            let skin = b.kit.surface(b.materials, world, p.skin, p.tint);
+            let glow = b.glow(l.trim, 4.0);
+            let lay = if side { Transform::from_rotation(Quat::from_rotation_z(-FRAC_PI_2)) } else { Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) };
+            let axle = b.holder(at * put(0.0, -r, 0.0) * lay);
+            b.within(axle, |b| {
+                let turning = b.holder(Transform::default());
+                // (Round its own axis; the way its top runs is what the speed says.)
+                b.commands.entity(turning).insert(Alive::Turn(Vec3::Y, -TAU * r / if p.p[2] == 0 { 0.001 } else { p.p[2] as f32 }));
+                b.within(turning, |b| {
+                    b.add(&mesh, skin, Transform::default());
+                    for s in [-1.0, 1.0] {
+                        for k in 0..6 {
+                            b.add(&ball, glow.clone(), Transform::from_rotation(Quat::from_rotation_y(k as f32 / 6.0 * TAU)) * put(r * 0.75, s * long * 0.5, 0.0) * size(0.2, 0.08, 0.2));
+                        }
+                    }
+                });
+                for s in [-1.0, 1.0] {
+                    b.add(&cylinder, dark.clone(), put(0.0, s * (long * 0.5 + 0.25), 0.0) * size(r * 0.6, 0.5, r * 0.6));
+                }
+            });
+        }
+        Kind::Door => {
+            let (w, h) = (p.m(0), p.m(1));
+            let c = channel(p.p[2]);
+            world_box(b, 0, Vec3::new(w, h, 0.5), Skin::Wood, 0);
+            let holder = b.holder(at);
+            b.commands.entity(holder).insert(Part(i, 0));
+            let glow = b.glow(c, 4.5);
+            let iron = b.paint(Vec3::new(0.14, 0.14, 0.17), 0.9, 0.35);
+            b.within(holder, |b| {
+                for y in [-0.36, 0.36] {
+                    b.add(&cube, iron.clone(), put(0.0, y * h, 0.0) * size(w, h * 0.09, 0.6));
+                }
+                for s in [-1.0, 1.0] {
+                    // A keyhole, both sides.
+                    b.add(&cylinder, iron.clone(), put(0.0, 0.0, s * 0.27) * Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) * size(1.3, 0.08, 1.3));
+                    b.add(&cylinder, glow.clone(), put(0.0, 0.14, s * 0.31) * Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) * size(0.46, 0.06, 0.46));
+                    b.add(&cube, glow.clone(), put(0.0, -0.18, s * 0.31) * size(0.18, 0.5, 0.06));
+                }
+            });
+            for s in [-1.0, 1.0] {
+                b.add(&cube, dark.clone(), at * put(s * (w * 0.5 + 0.25), h * 0.5, 0.0) * size(0.5, h + 0.5, 0.9));
+                b.add(&cube, glow.clone(), at * put(s * (w * 0.5 + 0.25), h * 0.5, 0.0) * size(0.12, h * 0.9, 0.94));
+            }
+            b.light(at * put(0.0, h * 0.5, 0.9).translation, c, 60_000.0, 9.0);
+        }
+        Kind::Smash => {
+            let flat = p.p[3] == 1;
+            world_box(b, 0, if flat { Vec3::new(p.m(0), 0.3, p.m(1)) } else { Vec3::new(p.m(0), p.m(1), 0.3) }, Skin::Glass, if p.tint == 0 { 6 } else { p.tint });
+            // Cracks already waiting.
+            let holder = b.holder(at);
+            b.commands.entity(holder).insert(Part(i, 0));
+            let glow = b.glow(Vec3::new(0.6, 0.95, 1.0), 2.5);
+            b.within(holder, |b| {
+                let lie = if flat { Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)) } else { Transform::default() };
+                for k in 0..9 {
+                    let a = k as f32 * 2.399;
+                    let long = p.m(0).min(p.m(1)) * (0.22 + 0.2 * (k as f32 * 1.7).sin().abs());
+                    b.add(&cube, glow.clone(), lie * Transform::from_rotation(Quat::from_rotation_z(a)) * put(0.0, long * 0.5, 0.0) * size(0.03, long, 0.34));
+                }
+            });
         }
         Kind::Blinker => world_box(b, 0, Vec3::new(p.m(0), 0.4, p.m(1)), p.skin, if p.tint == 0 { 6 } else { p.tint }),
         Kind::Crumble => world_box(b, 0, Vec3::new(p.m(0), 0.4, p.m(1)), Skin::Accent, 2),
@@ -1106,6 +1413,26 @@ fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: 
             Alive::Spring(index) => {
                 let t = sprung.0.get(&index).map_or(9.0, |t| now - t);
                 at.translation.y = 0.42 + 0.7 * (-t * 7.0).exp() * (t * 22.0).cos().abs();
+            }
+            Alive::Sheet(index) => {
+                let t = sprung.0.get(&index).map_or(9.0, |t| now - t);
+                at.translation.y = 0.02 - 0.55 * (-t * 6.0).exp() * (t * 26.0).cos();
+            }
+            Alive::Saw(index) => {
+                if let Some(p) = level.pieces.get(index) {
+                    at.translation = p.transform() * saw_at(p, stage.time);
+                    at.rotation = p.turn() * Quat::from_rotation_x(now * -14.0);
+                }
+            }
+            Alive::Swing(index) => {
+                if let Some(p) = level.pieces.get(index) {
+                    at.rotation = p.turn() * swing(p, stage.time).1;
+                }
+            }
+            Alive::Key(index, seat) => {
+                float(&mut at, index);
+                let bit = level.pieces.get(index).map_or(0, |p| p.p[0]);
+                *seen = show(stage.taken.get(seat).is_none_or(|t| t.keys >> bit & 1 == 0));
             }
             Alive::Drift(phase, way) => {
                 let k = (now * 0.42 + phase).fract();
