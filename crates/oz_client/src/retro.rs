@@ -51,9 +51,13 @@ pub struct Retro {
     pub time: f32,
     /// How many of `palette` are in use; none leaves the even steps of `levels`.
     pub colours: f32,
-    pub _pad: f32,
+    /// How closely it keeps to them, 0..1.
+    pub keep: f32,
     /// The only colours the picture may have, as sRGB. Dithered between, like an old card.
     pub palette: [Vec4; PALETTE],
+    /// Brightness, 1 being as it was made.
+    pub lift: f32,
+    pub _pad: Vec3,
 }
 
 /// The most colours a palette can hold.
@@ -73,7 +77,7 @@ impl Retro {
 
 impl Default for Retro {
     fn default() -> Self {
-        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, colours: 0.0, _pad: 0.0, palette: [Vec4::ZERO; PALETTE] }
+        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, colours: 0.0, keep: 1.0, lift: 1.0, _pad: Vec3::ZERO, palette: [Vec4::ZERO; PALETTE] }
     }
 }
 

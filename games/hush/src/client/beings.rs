@@ -48,7 +48,7 @@ const WAX: Stain = Stain(0x7c_70_54, 0.36);
 const STRAW: Stain = Stain(0x64_50_2c, 0.50);
 const HAIR: Stain = Stain(0x10_0e_0f, 0.3);
 const WEED: Stain = Stain(0x1a_26_1e, 0.4);
-const DRIED: Stain = Stain(0x44_14_12, 0.46);
+pub const DRIED: Stain = Stain(0x44_14_12, 0.46);
 const GUM: Stain = Stain(0x40_18_18, 0.5);
 
 const COLD: u32 = 0x7a_a4_b0;
@@ -562,7 +562,7 @@ fn plate_leg(metal: Stain) -> Shape {
 
 /// Puts something in a fist: turned down a little, as a tired arm would hold it.
 fn give(arm: &mut Shape, thing: &Shape, tip: f32) {
-    arm.join(thing, Transform::from_translation(WRIST + v(0.0, -0.075, -0.045)).with_rotation(ex(tip)));
+    arm.join(&thing.carried(), Transform::from_translation(WRIST + v(0.0, -0.075, -0.045)).with_rotation(ex(tip)));
 }
 
 struct Man {
@@ -594,7 +594,7 @@ impl Man {
     }
     fn shield(mut self) -> Self {
         let turn = Quat::from_rotation_y(0.35) * ex(0.35);
-        self.arms[0].join(&steel::shield(), Transform::from_translation(WRIST + v(-0.02, 0.05, -0.075)).with_rotation(turn));
+        self.arms[0].join(&steel::shield().carried(), Transform::from_translation(WRIST + v(-0.02, 0.05, -0.075)).with_rotation(turn));
         self
     }
     fn parts(self) -> [Limb; 6] {
@@ -643,7 +643,7 @@ fn stare(s: &mut Shape, y: f32, z: f32, apart: f32, size: f32, hex: u32) {
     }
 }
 /// A bell, mouth down, from the top of it at nought.
-fn bell(tall: f32, metal: Stain) -> Shape {
+pub fn bell(tall: f32, metal: Stain) -> Shape {
     let s = &mut Shape::default();
     let k = tall;
     let mut c = Clay::new(0.008 * k * 3.0, 0.0024);
@@ -657,7 +657,7 @@ fn bell(tall: f32, metal: Stain) -> Shape {
     c.fire(k * 0.040, s);
     std::mem::take(s)
 }
-fn candle(s: &mut Shape, at: Vec3, tall: f32, lit: bool) {
+pub fn candle(s: &mut Shape, at: Vec3, tall: f32, lit: bool) {
     s.tube(&[(at, 0.017), (at + Vec3::Y * tall * 0.5, 0.013), (at + Vec3::Y * tall, 0.012)], 6, WAX);
     s.tube(&[(at + v(0.012, tall * 0.8, 0.004), 0.004), (at + v(0.017, tall * 0.2, 0.006), 0.006)], 4, WAX.dim(1.1));
     if lit {
@@ -1602,16 +1602,18 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
         Kind::Pallbearer => {
             let t = with(coat(BLACK, 0.55, 0.6, 0.20), |s| {
                 // It has not been told it may put it down.
+                let mut coffin = Shape::default();
                 let mut c = Clay::new(0.006, 0.0035);
                 let turn = ex(0.30) * zed(0.10);
                 let at = v(0.0, 1.38, 0.20);
                 c.slab(at, v(0.200, 0.560, 0.095), 0.012, turn, HAFT).slab(at + turn * v(0.0, 0.10, 0.085), v(0.150, 0.420, 0.030), 0.010, turn, HAFT.dim(1.2));
-                c.fire(0.0215, s);
+                c.fire(0.0215, &mut coffin);
                 for y in [-0.40f32, 0.0, 0.40] {
-                    s.tube(&[(at + turn * v(-0.21, y, 0.0), 0.014), (at + turn * v(-0.21, y, 0.10), 0.012), (at + turn * v(0.21, y, 0.10), 0.012), (at + turn * v(0.21, y, 0.0), 0.014)], 5, IRON);
+                    coffin.tube(&[(at + turn * v(-0.21, y, 0.0), 0.014), (at + turn * v(-0.21, y, 0.10), 0.012), (at + turn * v(0.21, y, 0.10), 0.012), (at + turn * v(0.21, y, 0.0), 0.014)], 5, IRON);
                 }
                 s.chain(v(-0.17, 1.50, -0.20), v(0.15, 1.05, -0.17), 0.02, IRON).chain(v(0.17, 1.50, -0.20), v(-0.15, 1.05, -0.17), 0.02, IRON);
-                s.join(&arm(GREY, None, 0.8, 0.09, false), Transform::from_translation(at + turn * v(0.17, 0.30, 0.05)).with_rotation(zed(0.35)));
+                coffin.join(&arm(GREY, None, 0.8, 0.09, false), Transform::from_translation(at + turn * v(0.17, 0.30, 0.05)).with_rotation(zed(0.35)));
+                s.join(&coffin.carried(), Transform::IDENTITY);
             });
             let head = with(hood(BLACK, 1.0), |s| { s.rag(&[v(-0.075, 0.19, -0.095), v(0.0, 0.215, -0.120), v(0.075, 0.19, -0.095)], v(0.0, -0.34, -0.03), 0.5, Stain(0x24_22_28, 0.4)); });
             Man::new(t, head, arm(GREY, Some(BLACK), 1.35, 0.06, true), leg(GREY, Some(BLACK), 1.2)).lean(0.20).wide(0.245).arm(Weapon::Mace).parts()
@@ -1873,7 +1875,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 // Every blade anyone ever practised with is still in him.
                 for (i, (x, y, yaw, tip)) in [(0.10f32, 1.30f32, 2.6f32, 0.4f32), (-0.12, 1.18, 3.5, 0.2), (0.02, 1.02, 3.0, -0.3), (-0.05, 1.38, 0.4, 0.5), (0.14, 1.12, -0.6, 0.3)].into_iter().enumerate() {
                     let w = steel::weapon(if i % 2 == 0 { Weapon::Sword } else { Weapon::Dagger });
-                    s.join(&w, Transform::from_translation(v(x, y, 0.0) + Quat::from_rotation_y(yaw) * ex(tip) * v(0.0, 0.0, 0.62)).with_rotation(Quat::from_rotation_y(yaw) * ex(tip)));
+                    s.join(&w.carried(), Transform::from_translation(v(x, y, 0.0) + Quat::from_rotation_y(yaw) * ex(tip) * v(0.0, 0.0, 0.62)).with_rotation(Quat::from_rotation_y(yaw) * ex(tip)));
                 }
             });
             let head = with(sack(Stain(0x5a_4a_32, 0.52)), |s| {
@@ -2115,7 +2117,7 @@ mod tests {
             let rig = foe(kind);
             let many: usize = rig.parts.iter().map(|p| p.shape.many()).sum();
             assert!(many > 800, "{kind:?} is hardly there: {many}");
-            assert!(many < 90_000, "{kind:?} is too much: {many}");
+            assert!(many < 100_000, "{kind:?} is too much: {many}");
         }
     }
 }

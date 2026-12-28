@@ -5,7 +5,7 @@ use super::{
     canvas::*,
     eye::{Eye, on_sheet},
     icons,
-    options::{Do, Options},
+    options::{Do, Options, Set},
     scene::v3,
 };
 use crate::{
@@ -79,7 +79,7 @@ fn tone(t: Tone) -> Ink {
 pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, eye: Res<Eye>, mut sheet: ResMut<Sheet>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>) {
     let Ok(window) = windows.single() else { return };
     let (w, h) = (window.physical_width().max(16) as i32, window.physical_height().max(16) as i32);
-    let size = ((h as f32 / 360.0).round() as i32).max(1);
+    let size = ((h as f32 / [450.0, 360.0, 300.0, 240.0][o.n(Set::Words) as usize]).round() as i32).max(1);
     let s = &mut *sheet;
     s.size = size;
     s.c.fit(w / size, h / size);
@@ -90,7 +90,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     let now = time.elapsed_secs();
     if let Some(game) = &play.game {
         if !game.paused() && !play.panel.open {
-            marks(s, game, &eye, now);
+            marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
         }
         said(s);
@@ -158,7 +158,7 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
 }
 
 /// Marks over heads, and the numbers of what was done to them.
-fn marks(s: &mut Sheet, game: &Game, eye: &Eye, now: f32) {
+fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
     let (w, h) = (s.c.w as f32, s.c.h as f32);
     let place = |at: Vec3| on_sheet(eye, w / h, eye.vertical(), at).map(|p| (p.x * w, p.y * h));
     for foe in &game.foes {
@@ -170,7 +170,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, now: f32) {
         let lord = foe.kind.is_lord();
         let locked = game.body.lock == Some(foe.id);
         let sees = game.floor.sees(game.body.at, foe.at);
-        if let Some((omen, along, left)) = foe.omen().filter(|_| !foe.silent() && (sees || near)) {
+        if let Some((omen, along, left)) = foe.omen().filter(|_| o.on(Set::Marks) && !foe.silent() && (sees || near)) {
             let Some((x, y)) = place(head) else {
                 // It is behind: a mark at the edge says so.
                 aside(s, game, foe.at, left, omen);
@@ -209,7 +209,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, now: f32) {
         }
     }
     let numbers = std::mem::take(&mut s.numbers);
-    for n in &numbers {
+    for n in numbers.iter().filter(|_| o.on(Set::Numbers)) {
         if let Some((x, y)) = place(n.at) {
             let up = 1.0 - (1.0 - n.age / 0.85).powi(3);
             let size = if n.great { if n.age < 0.08 { 3 } else { 2 } } else { 1 };

@@ -175,6 +175,10 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                     f.yaw = toward(best - to);
                     f.wake();
                 }
+                if name == "film" {
+                    // Someone who will stand there and take it.
+                    (g.body.life, g.body.max_life) = (1.0e6, 1.0e6);
+                }
             }
         }
     }
@@ -202,19 +206,20 @@ fn place(g: &mut Game) {
     (g.body.at, g.body.yaw) = (best, yaw);
 }
 
-pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<(u32, bool)>, mut exit: EventWriter<AppExit>) {
+/// Pictures, and then out. `HUSH_FRAMES` may name several, for something that moves.
+pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<u32>, mut exit: EventWriter<AppExit>) {
     let Ok(path) = std::env::var("HUSH_SHOT") else { return };
-    // Counted in frames, for a machine that draws with no card: each is up to a tenth of a second.
-    let frames: u32 = std::env::var("HUSH_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
-    t.0 += 1;
-    if t.0 == frames {
-        if let Some(g) = &play.game {
+    // Counted in frames: each is a thirtieth of a second, however long it takes to draw.
+    let frames: Vec<u32> = std::env::var("HUSH_FRAMES").unwrap_or_else(|_| "40".into()).split(',').filter_map(|n| n.parse().ok()).collect();
+    *t += 1;
+    if let Some(n) = frames.iter().position(|f| f == &*t) {
+        if let (Some(g), 0) = (&play.game, n) {
             info!("at {} looking {:.2}, {:?}, {} foes", g.body.at, g.body.yaw, g.body.now, g.foes.len());
         }
+        let path = if n == 0 { path } else { path.replace(".png", &format!("_{n}.png")) };
         commands.spawn(Screenshot::primary_window()).observe(save_ppm(path));
-        t.1 = true;
     }
-    if t.0 > frames + 8 {
+    if *t > frames.iter().max().copied().unwrap_or(0) + 8 {
         exit.write(AppExit::Success);
     }
 }

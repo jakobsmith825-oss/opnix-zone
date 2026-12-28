@@ -17,8 +17,9 @@ struct Retro {
     grain: f32,
     time: f32,
     colours: f32,
-    pad: f32,
+    keep: f32,
     palette: array<vec4<f32>, 48>,
+    lift: f32,
 }
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -34,6 +35,8 @@ fn graded(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     let l2 = dot(c, vec3<f32>(0.299, 0.587, 0.114));
     c = mix(vec3<f32>(l2), c, retro.saturation);
     c = (c - 0.5) * retro.contrast + 0.5;
+    // Lifts the dark more than the light, so nothing burns out.
+    c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / retro.lift));
     let n = hash2(pixel + vec2<f32>(fract(retro.time * 7.13) * 311.0, fract(retro.time * 3.7) * 173.0)) - 0.5;
     c = c + n * retro.grain * (1.2 - l);
     return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
@@ -90,7 +93,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                 best = c;
             }
         }
-        return vec4<f32>(pow(best, vec3<f32>(2.2)), 1.0);
+        // Kept to loosely, the picture is only stepped a little toward the old colours.
+        let soft = clamp(dimmed + bayer(cell) * retro.strength * 0.05, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(pow(mix(soft, best, retro.keep), vec3<f32>(2.2)), 1.0);
     }
     let q = clamp(floor(srgb * n + 0.5 + bayer(cell) * retro.strength) / n, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(pow(q, vec3<f32>(2.2)) * vignette, 1.0);

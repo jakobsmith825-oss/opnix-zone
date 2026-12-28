@@ -4,7 +4,9 @@
 use super::{
     Play, eye::Eye,
     fair::hash,
-    beings::{self, HEAD, LEFT, LEG_L, LEG_R, RIGHT, TRUNK},
+    beings,
+    manner::{self, Mind, Seen},
+    puppet::{self, Hide, Puppet},
     flesh::{Clay, Shape, Stain, v},
     models, steel,
     scene::{Lamp, v3},
@@ -12,13 +14,13 @@ use super::{
 use crate::{
     data::{
         arms::Element,
-        foes::{Body, Kind, Missile, Omen},
+        foes::{Body, Kind, Missile},
         gear::What,
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, game::Loot, foe::{Foe, State}, map::turn},
+    sim::{Fx, game::Loot, foe::State, map::turn},
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::view::NoFrustumCulling};
+use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::{mesh::skinning::SkinnedMeshInverseBindposes, view::NoFrustumCulling}};
 use oz_client::art::{Art, Baked, MeshBuilder};
 use oz_core::{model::{BlockModel, Paint as P}, worldgen::srgb_to_linear, rng::Rng};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
@@ -45,20 +47,11 @@ impl Flesh {
 }
 
 struct Actor {
-    root: Entity,
-    limbs: [Entity; 6],
-    joints: [Vec3; 6],
-    /// Everything with a skin, and the skin.
-    skins: Vec<(Entity, Handle<StandardMaterial>)>,
+    doll: Puppet,
+    mind: Mind,
     white: bool,
     at: Vec2,
     yaw: f32,
-    walked: f32,
-    scale: f32,
-    /// The limbs ease to where they should be.
-    pose: [Quat; 6],
-    lift: f32,
-    tip: f32,
     glow: f32,
 }
 
@@ -68,7 +61,7 @@ pub struct Cast {
     shots: HashMap<u32, Entity>,
     drops: HashMap<u32, Entity>,
     friend: Option<Entity>,
-    rigs: HashMap<Kind, ([Baked; 6], [Vec3; 6], f32)>,
+    hides: HashMap<Kind, Hide>,
     baked: HashMap<String, Baked>,
     white: Option<Handle<StandardMaterial>>,
 }
@@ -86,258 +79,16 @@ pub fn rgb(element: Element) -> [f32; 3] {
 
 const RARE: [[f32; 3]; 5] = [[0.75, 0.72, 0.66], [0.40, 0.85, 0.42], [0.36, 0.62, 1.0], [0.72, 0.42, 1.0], [1.0, 0.68, 0.22]];
 
-fn rig<'a>(cast: &'a mut Cast, meshes: &mut Assets<Mesh>, kind: Kind) -> &'a ([Baked; 6], [Vec3; 6], f32) {
-    cast.rigs.entry(kind).or_insert_with(|| {
-        let rig = beings::made(kind);
-        (rig.parts.each_ref().map(|p| p.shape.bake(meshes)), rig.parts.each_ref().map(|p| p.at), rig.scale)
-    })
-}
-
-fn embody(commands: &mut Commands, cast: &mut Cast, art: &Art, flesh: &Handle<StandardMaterial>, meshes: &mut Assets<Mesh>, foe: &Foe) -> Actor {
-    let (parts, joints, scale) = rig(cast, meshes, foe.kind).clone();
-    let root = commands.spawn((Transform::from_translation(v3(foe.at, 0.0)), Visibility::Hidden)).id();
-    let mut skins = Vec::new();
-    let mut n = 0;
-    let limbs = parts.map(|baked| {
-        let e = commands.spawn((Transform::from_translation(joints[n]), Visibility::Inherited)).id();
-        n += 1;
-        for (mesh, skin) in [(&baked.lit, flesh), (&baked.unlit, &art.unlit)] {
-            if let Some(mesh) = mesh {
-                let m = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(skin.clone()))).id();
-                commands.entity(e).add_child(m);
-                skins.push((m, skin.clone()));
-            }
-        }
-        commands.entity(root).add_child(e);
-        e
-    });
-    Actor { root, limbs, joints, skins, white: false, at: foe.at, yaw: foe.yaw, walked: 0.0, scale, pose: [Quat::IDENTITY; 6], lift: 0.0, tip: 0.0, glow: 0.0 }
-}
-
-/// How a body stands: a turn for each limb, how high it is, how far it tips over.
-#[derive(Default)]
-struct Pose {
-    limbs: [Quat; 6],
-    lift: f32,
-    tip: f32,
-    /// How quickly it gets there, a second.
-    fast: f32,
-    squash: f32,
-}
-
-fn xyz(x: f32, y: f32, z: f32) -> Quat {
-    Quat::from_euler(EulerRot::YXZ, y, x, z)
-}
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn pose(foe: &Foe, walked: f32, speed: f32, now: f32) -> Pose {
-    let body = foe.kind.facts().body;
-    let seed = foe.id as f32 * 1.3;
-    let breath = (now * 1.9 + seed).sin();
-    let mut p = Pose { fast: 14.0, squash: 1.0, ..Pose::default() };
-    let stride = (walked * if body == Body::Beast || body == Body::Stag { 2.6 } else { 2.9 } / foe.tall().max(0.6).sqrt()).sin();
-    let gait = (speed / 2.0).min(1.0);
-    let winged = matches!(body, Body::Moth | Body::Wisp);
-    match body {
-        Body::Man | Body::Child => {
-            p.limbs[TRUNK] = xyz(-0.10 * gait - 0.02 + breath * 0.012, stride * 0.10 * gait, 0.0);
-            p.limbs[HEAD] = xyz(breath * 0.03, (now * 0.7 + seed).sin() * 0.12, 0.0);
-            p.limbs[LEFT] = xyz(0.42 - stride * 0.5 * gait + breath * 0.04, 0.0, -0.14);
-            p.limbs[RIGHT] = xyz(0.62 + stride * 0.35 * gait + breath * 0.04, 0.0, 0.14);
-            p.limbs[LEG_L] = xyz(stride * 0.75 * gait, 0.0, 0.0);
-            p.limbs[LEG_R] = xyz(-stride * 0.75 * gait, 0.0, 0.0);
-            p.lift = (stride * stride) * 0.04 * gait;
-        }
-        Body::Robe | Body::Hole => {
-            p.limbs[TRUNK] = xyz(-0.08 * gait, breath * 0.03, (now * 1.1 + seed).sin() * 0.03);
-            p.limbs[HEAD] = xyz(0.06 + breath * 0.04, (now * 0.6 + seed).sin() * 0.16, 0.0);
-            p.limbs[LEFT] = xyz(0.5 + breath * 0.08, 0.0, -0.2);
-            p.limbs[RIGHT] = xyz(0.55 - breath * 0.08, 0.0, 0.2);
-            p.lift = 0.08 + breath * 0.05;
-        }
-        Body::Beast | Body::Stag => {
-            let s = |k: f32| (walked * 2.6 / foe.tall().max(0.6).sqrt() + k).sin() * 0.7 * gait;
-            p.limbs[LEFT] = xyz(s(0.0), 0.0, 0.0);
-            p.limbs[RIGHT] = xyz(s(0.9), 0.0, 0.0);
-            p.limbs[LEG_L] = xyz(s(PI), 0.0, 0.0);
-            p.limbs[LEG_R] = xyz(s(PI + 0.9), 0.0, 0.0);
-            p.limbs[HEAD] = xyz(breath * 0.05 - 0.05 * gait, (now * 0.8 + seed).sin() * 0.14, 0.0);
-            p.limbs[TRUNK] = xyz(s(0.4) * 0.06, 0.0, 0.0);
-            p.lift = (s(0.5)).abs() * 0.08;
-        }
-        Body::Moth | Body::Wisp => {
-            let beat = (now * if body == Body::Moth { 17.0 } else { 7.0 } + seed).sin();
-            p.limbs[LEFT] = xyz(0.0, 0.0, -beat * 0.75);
-            p.limbs[RIGHT] = xyz(0.0, 0.0, beat * 0.75);
-            p.limbs[TRUNK] = xyz(-0.12 * gait, 0.0, breath * 0.05);
-            p.lift = (now * 2.3 + seed).sin() * 0.12 * foe.tall() / 1.6;
-            p.fast = 60.0;
-        }
-        Body::Crab => {
-            p.limbs[LEG_L] = xyz(0.0, stride * 0.22 * gait, stride.abs() * 0.12 * gait);
-            p.limbs[LEG_R] = xyz(0.0, stride * 0.22 * gait, -stride.abs() * 0.12 * gait);
-            p.limbs[LEFT] = xyz(breath * 0.05, 0.12, 0.0);
-            p.limbs[RIGHT] = xyz(-breath * 0.05, -0.12, 0.0);
-            p.lift = stride.abs() * 0.05 * gait;
-        }
-        Body::Chest => {
-            p.limbs[HEAD] = xyz(if foe.hidden { 0.0 } else { 0.35 + (walked * 5.0).sin().abs() * 0.35 }, 0.0, 0.0);
-            p.limbs[LEG_L] = xyz(stride * 0.8 * gait, 0.0, 0.0);
-            p.limbs[LEG_R] = xyz(-stride * 0.8 * gait, 0.0, 0.0);
-            p.lift = if foe.hidden { -0.04 } else { 0.16 + stride.abs() * 0.12 * gait };
-        }
-    }
-    match foe.state {
-        State::Wind { mv, blow, t, long } => {
-            let left = long - t;
-            // Back while there is time; through in the last tenth of a second.
-            let swing = 0.11f32.min(long * 0.4);
-            let back = ease(t / (long - swing).max(0.05) * 1.35);
-            let through = 1.0 - (left / swing).clamp(0.0, 1.0);
-            let through = through * through;
-            let which = (foe.next + blow) % 3;
-            // A shiver before it comes.
-            let shiver = if left < 0.3 && left > swing { (now * 70.0).sin() * 0.03 } else { 0.0 };
-            p.fast = if through > 0.0 { 60.0 } else { 18.0 };
-            strike(&mut p, body, mv.omen, which, back, through, shiver);
-        }
-        State::Rest { t } => {
-            p.fast = 9.0;
-            strike(&mut p, body, Omen::Ring, 0, 0.0, ease(t * 3.0) * 0.8, 0.0);
-            p.lift -= 0.02;
-        }
-        State::Reel { .. } => {
-            p.fast = 12.0;
-            let sway = (now * 3.1 + seed).sin();
-            p.tip = 0.30;
-            p.limbs[TRUNK] = xyz(0.22, sway * 0.12, sway * 0.08);
-            p.limbs[HEAD] = xyz(0.45, sway * 0.4, sway * 0.2);
-            if !winged && matches!(body, Body::Man | Body::Robe | Body::Hole | Body::Child) {
-                p.limbs[LEFT] = xyz(-0.35, 0.0, -0.7 - sway * 0.1);
-                p.limbs[RIGHT] = xyz(-0.35, 0.0, 0.7 - sway * 0.1);
-                p.limbs[LEG_L] = xyz(0.55, 0.0, -0.1);
-                p.limbs[LEG_R] = xyz(-0.35, 0.0, 0.1);
-            }
-            p.lift = -0.14 * foe.tall() / 1.8;
-        }
-        State::Flinch { .. } => {
-            p.fast = 26.0;
-            p.tip = 0.24;
-            p.limbs[HEAD] = xyz(0.35, 0.3, 0.0);
-        }
-        State::Rise { t } => {
-            // A heap, until it is not.
-            let up = ease((t - 0.6) / 1.2);
-            p.squash = 0.14 + 0.86 * up;
-            p.fast = 30.0;
-        }
-        State::Dead { t } => {
-            p.fast = 10.0;
-            let down = ease(t / 0.45);
-            p.tip = if winged || body == Body::Crab { 0.0 } else { 1.45 * down };
-            p.lift = -(t - 1.2).max(0.0) * foe.tall() * 0.8 - if winged { down * foe.tall() * 0.55 } else { 0.0 };
-            p.squash = if matches!(body, Body::Crab | Body::Robe | Body::Hole | Body::Chest) { 1.0 - 0.7 * down } else { 1.0 };
-            p.limbs[LEFT] = xyz(2.2, 0.0, -0.5);
-            p.limbs[RIGHT] = xyz(1.6, 0.0, 0.7);
-        }
-        _ => {}
-    }
-    if foe.stone {
-        // Caught as it was.
-        p = Pose { limbs: [xyz(-0.1, 0.2, 0.0), xyz(0.1, -0.3, 0.0), xyz(2.3, 0.0, -0.3), xyz(1.5, 0.0, 0.3), xyz(0.4, 0.0, 0.0), xyz(-0.4, 0.0, 0.0)], fast: 40.0, squash: 1.0, ..Pose::default() };
-    } else if foe.hidden && matches!(body, Body::Man | Body::Beast) {
-        p = Pose { limbs: [xyz(-0.35, 0.0, 0.0), xyz(-0.5, 0.0, 0.0), xyz(0.9, 0.0, 0.5), xyz(0.9, 0.0, -0.5), Quat::IDENTITY, Quat::IDENTITY], fast: 40.0, squash: 1.0, ..Pose::default() };
-    }
-    p
-}
-
-/// A blow, from drawn back (`back`) to gone through (`through`).
-fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, through: f32, shiver: f32) {
-    let mix = |rest: f32, up: f32, down: f32| {
-        let a = rest + (up - rest) * back;
-        a + (down - a) * through
-    };
-    match body {
-        Body::Man | Body::Robe | Body::Child | Body::Hole => match (omen, which) {
-            (Omen::Diamond, _) => {
-                // Both hands back, then straight out.
-                p.limbs[RIGHT] = xyz(mix(0.6, -0.55, 1.55) + shiver, 0.0, mix(0.1, 0.5, 0.0));
-                p.limbs[LEFT] = xyz(mix(0.4, 1.0, 1.45), 0.0, mix(-0.1, -0.3, 0.05));
-                p.limbs[TRUNK] = xyz(mix(0.0, 0.15, -0.35), mix(0.0, -0.6, 0.35), 0.0);
-                p.limbs[LEG_L] = xyz(mix(0.0, 0.3, 0.7), 0.0, 0.0);
-                p.limbs[LEG_R] = xyz(mix(0.0, -0.3, -0.6), 0.0, 0.0);
-            }
-            (Omen::Triangle, _) => {
-                p.limbs[RIGHT] = xyz(mix(0.6, 3.0, 0.6) + shiver, 0.0, mix(0.1, 0.25, 0.1));
-                p.limbs[LEFT] = xyz(mix(0.4, 3.0, 0.6) + shiver, 0.0, mix(-0.1, -0.25, -0.1));
-                p.limbs[TRUNK] = xyz(mix(0.0, 0.32, -0.62), 0.0, 0.0);
-                p.limbs[HEAD] = xyz(mix(0.0, 0.3, -0.2), 0.0, 0.0);
-                p.lift += mix(0.0, 0.16, -0.10);
-            }
-            (Omen::Dart, _) => {
-                p.limbs[LEFT] = xyz(mix(0.4, 1.55, 1.55), 0.0, mix(-0.1, 0.1, 0.1));
-                p.limbs[RIGHT] = xyz(mix(0.6, 1.2, 1.7) + shiver, 0.0, mix(0.1, 0.9, 0.1));
-                p.limbs[TRUNK] = xyz(mix(0.0, 0.1, -0.1), mix(0.0, -0.5, 0.0), 0.0);
-            }
-            (_, 0) => {
-                // Over the head.
-                p.limbs[RIGHT] = xyz(mix(0.6, 2.9, 0.55) + shiver, 0.0, mix(0.1, 0.1, -0.15));
-                p.limbs[LEFT] = xyz(mix(0.4, 0.9, 0.2), 0.0, -0.3);
-                p.limbs[TRUNK] = xyz(mix(0.0, 0.22, -0.42), mix(0.0, -0.35, 0.3), 0.0);
-                p.limbs[LEG_L] = xyz(mix(0.0, 0.1, 0.45), 0.0, 0.0);
-                p.limbs[LEG_R] = xyz(mix(0.0, -0.1, -0.45), 0.0, 0.0);
-            }
-            (_, 1) => {
-                // From the right, all the way across.
-                p.limbs[RIGHT] = xyz(mix(0.6, 1.2, 1.35), mix(0.0, -1.5, 1.1) + shiver, mix(0.1, 0.6, 0.0));
-                p.limbs[LEFT] = xyz(0.5, 0.0, -0.4);
-                p.limbs[TRUNK] = xyz(-0.1, mix(0.0, -0.75, 0.65), 0.0);
-            }
-            _ => {
-                p.limbs[RIGHT] = xyz(mix(0.6, 1.5, 1.2), mix(0.0, 1.5, -1.0) + shiver, mix(0.1, -0.2, 0.3));
-                p.limbs[LEFT] = xyz(mix(0.4, 1.0, 0.3), 0.0, -0.3);
-                p.limbs[TRUNK] = xyz(-0.1, mix(0.0, 0.75, -0.6), 0.0);
-            }
-        },
-        Body::Beast | Body::Stag => {
-            // Down on its haunches, and then not.
-            p.tip = mix(0.0, 0.22, -0.18);
-            p.limbs[HEAD] = xyz(mix(0.0, 0.42, -0.55) + shiver, 0.0, mix(0.0, if which == 1 { 0.4 } else { -0.4 }, 0.0));
-            p.limbs[LEFT] = xyz(mix(0.0, 0.5, 1.1), 0.0, 0.0);
-            p.limbs[RIGHT] = xyz(mix(0.0, 0.3, 1.1), 0.0, 0.0);
-            p.limbs[LEG_L] = xyz(mix(0.0, 0.7, -0.7), 0.0, 0.0);
-            p.limbs[LEG_R] = xyz(mix(0.0, 0.7, -0.7), 0.0, 0.0);
-            p.lift -= back * (1.0 - through) * 0.12;
-        }
-        Body::Moth | Body::Wisp => {
-            p.tip = mix(0.0, 0.55, -0.6);
-            p.lift += mix(0.0, 0.28, -0.12);
-        }
-        Body::Crab => {
-            p.limbs[LEFT] = xyz(mix(0.0, 1.1, -0.35) + shiver, mix(0.12, 0.5, -0.2), 0.0);
-            p.limbs[RIGHT] = xyz(mix(0.0, 1.1, -0.35) - shiver, mix(-0.12, -0.5, 0.2), 0.0);
-            p.tip = mix(0.0, 0.24, -0.16);
-        }
-        Body::Chest => {
-            p.limbs[HEAD] = xyz(mix(0.3, 1.5, 0.05) + shiver, 0.0, 0.0);
-            p.tip = mix(0.0, 0.3, -0.35);
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn act(
     mut commands: Commands, time: Res<Time>, play: Res<Play>, mut cast: ResMut<Cast>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
-    skin: Res<Flesh>, mut shines: ResMut<Shines>, mut bits: ResMut<Bits>, mut at: Query<&mut Transform>, mut seen: Query<&mut Visibility>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>,
+    skin: Res<Flesh>, mut shines: ResMut<Shines>, mut bits: ResMut<Bits>, mut at: Query<&mut Transform>, mut seen: Query<&mut Visibility>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>, mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>,
 ) {
     let cast = &mut *cast;
     shines.0.clear();
     let Some(game) = &play.game else {
         for a in cast.foes.drain() {
-            commands.entity(a.1.root).despawn();
+            commands.entity(a.1.doll.root).despawn();
         }
         for e in cast.shots.drain().chain(cast.drops.drain()).map(|(_, e)| e).chain(cast.friend.take()) {
             commands.entity(e).despawn();
@@ -353,7 +104,7 @@ pub fn act(
     cast.foes.retain(|id, a| {
         let here = game.foes.iter().any(|f| f.id == *id);
         if !here {
-            commands.entity(a.root).despawn();
+            commands.entity(a.doll.root).despawn();
         }
         here
     });
@@ -362,14 +113,15 @@ pub fn act(
             if foe.at.distance(hero) > 46.0 {
                 continue;
             }
-            let actor = embody(&mut commands, cast, &art, &skin.0, &mut meshes, foe);
-            cast.foes.insert(foe.id, actor);
+            let hide = cast.hides.entry(foe.kind).or_insert_with(|| puppet::hide(&beings::made(foe.kind), foe.kind.facts().body, &mut meshes, &mut bones));
+            let doll = Puppet::new(&mut commands, hide, &skin, &art);
+            cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, at: foe.at, yaw: foe.yaw, glow: 0.0 });
             continue;
         }
         let a = cast.foes.get_mut(&foe.id).expect("it was just looked for");
         let under = matches!(foe.state, State::Under { .. });
         let far = foe.at.distance(hero) > 52.0;
-        if let Ok(mut v) = seen.get_mut(a.root) {
+        if let Ok(mut v) = seen.get_mut(a.doll.root) {
             v.set_if_neq(if under || far { Visibility::Hidden } else { Visibility::Inherited });
         }
         if far {
@@ -381,42 +133,32 @@ pub fn act(
         let before = a.at;
         a.at = a.at.lerp(foe.at, k);
         let speed = if jump || dt == 0.0 { 0.0 } else { a.at.distance(before) / dt };
-        a.walked += if jump { 0.0 } else { a.at.distance(before) };
+        let gone = if jump { 0.0 } else { a.at.distance(before) };
         a.yaw += turn(a.yaw, foe.yaw) * (1.0 - (-18.0 * dt).exp());
         if jump && !under {
             bits.puff(v3(before, 0.8), [0.1, 0.08, 0.16], 14);
             bits.puff(v3(foe.at, 0.8), [0.1, 0.08, 0.16], 14);
         }
-        let want = pose(foe, a.walked, speed, now);
         // Hit, it is knocked where it stands, and the world waits a moment for it.
         let jolt = if still { (now * 90.0 + foe.id as f32).sin() * 0.05 * (1.0 - foe.struck * 8.0).max(0.0) } else { 0.0 };
-        let e = 1.0 - (-want.fast * dt).exp();
-        a.lift += (want.lift - a.lift) * e;
-        a.tip += (want.tip - a.tip) * e;
-        for i in 0..6 {
-            a.pose[i] = a.pose[i].slerp(want.limbs[i], e);
-            if let Ok(mut t) = at.get_mut(a.limbs[i]) {
-                t.rotation = a.pose[i];
-                t.translation = a.joints[i];
-                if i == HEAD || i == LEFT || i == RIGHT {
-                    // The head and the arms go with the trunk.
-                    t.translation = a.pose[TRUNK] * a.joints[i];
-                    t.rotation = a.pose[TRUNK] * a.pose[i];
-                }
+        let seen = Seen { at: a.at, yaw: a.yaw, gone, speed, hero, now, dt };
+        let want = manner::want(foe, &mut a.mind, &mut a.doll, &seen);
+        a.doll.drive(&want, dt, |e, to, turn| {
+            if let Ok(mut t) = at.get_mut(e) {
+                *t = Transform::from_translation(to).with_rotation(turn);
             }
-        }
-        if let Ok(mut t) = at.get_mut(a.root) {
-            let size = a.scale * if foe.small { 0.65 } else { 1.0 };
-            t.translation = v3(a.at, a.lift) + Vec3::new(jolt, 0.0, -jolt);
-            t.rotation = Quat::from_rotation_y(a.yaw) * Quat::from_rotation_x(a.tip);
-            t.scale = Vec3::new(size, size * want.squash.max(0.02), size);
+        });
+        if let Ok(mut t) = at.get_mut(a.doll.root) {
+            t.translation = v3(a.at, -manner::gone(foe)) + Vec3::new(jolt, 0.0, -jolt);
+            t.rotation = Quat::from_rotation_y(a.yaw) * a.doll.lean();
+            t.scale = Vec3::splat(a.doll.scale * if foe.small { 0.65 } else { 1.0 });
         }
         let flash = foe.struck < 0.07 && foe.alive();
         if flash != a.white {
             a.white = flash;
-            for (e, skin) in &a.skins {
+            for (e, lit) in &a.doll.skins {
                 if let Ok(mut m) = skins.get_mut(*e) {
-                    m.0 = if flash { white.clone() } else { skin.clone() };
+                    m.0 = if flash { white.clone() } else if *lit { skin.0.clone() } else { art.unlit.clone() };
                 }
             }
         }

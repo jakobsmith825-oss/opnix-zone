@@ -6,7 +6,7 @@ use super::{
     actors::{Bits, rgb},
     flesh::Shape,
     steel,
-    options::Options,
+    options::{Options, Set},
     scene::v3,
 };
 use crate::{
@@ -197,10 +197,17 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     if game.paused() || play.panel.open || game.dying.is_some() {
         return;
     }
-    let up = if o.invert { -1.0 } else { 1.0 };
-    let by = d.mouse * 0.0022 * (f32::from(o.mouse) / 50.0);
-    eye.stick.deadzone = f32::from(o.deadzone) / 100.0;
-    let push = eye.stick.turn(d.right, f32::from(o.stick) / 50.0, dt);
+    let up = if o.on(Set::Invert) { -1.0 } else { 1.0 };
+    let by = d.mouse * 0.0022 * (o.part(Set::Mouse) * 2.0);
+    eye.stick.deadzone = o.part(Set::Dead);
+    // On a pad the view drags a little over whatever is in the middle of it.
+    let near = game.foes.iter().filter(|f| d.is_pad() && f.shows() && f.alive() && f.awake()).filter_map(|f| {
+        let to = f.at - game.body.at;
+        let (far, off) = (to.length(), turn(eye.yaw, toward(to)).abs());
+        (far < 9.0 && off < (f.wide() * 1.2 / far.max(0.6)).atan() + 0.05).then_some(())
+    }).next().is_some();
+    let drag = if near { 1.0 - 0.6 * o.part(Set::Magnet) } else { 1.0 };
+    let push = eye.stick.turn(d.right, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
     let lock = game.body.lock.and_then(|id| game.foes.iter().find(|f| f.id == id));
     let free = if lock.is_some() { 0.25 } else { 1.0 };
     eye.yaw -= (by.x + push.x) * free;
@@ -259,11 +266,13 @@ pub fn see(
     if let Ok(mut m) = moon.single_mut() {
         m.illuminance = if town { 420.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
     }
-    retro.enabled = f32::from(u8::from(o.dither));
+    retro.enabled = f32::from(u8::from(o.on(Set::Inks) || o.on(Set::Dither)));
+    retro.keep = o.part(Set::Inks);
+    retro.lift = o.part(Set::Bright);
     if retro.colours < 1.0 {
         retro.paint_with(&INKS);
     }
-    retro.strength = 0.72;
+    retro.strength = o.part(Set::Dither) * 1.4;
     retro.grain = 0.0;
     retro.time = now;
     retro.contrast = 1.12;
@@ -306,7 +315,7 @@ pub fn see(
             _ => {}
         }
     }
-    let shake = f32::from(o.shake) / 100.0;
+    let shake = o.part(Set::Shake);
     eye.shake *= (-7.0 * dt).exp();
     eye.knock *= (-9.0 * dt).exp();
     eye.punch *= (-12.0 * dt).exp();
@@ -317,7 +326,7 @@ pub fn see(
     if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !game.paused() {
         eye.walked += speed * dt;
     }
-    let gait = (speed / 5.0).min(1.3);
+    let gait = (speed / 5.0).min(1.3) * o.part(Set::Bob);
     let step = eye.walked * 1.9;
     let bob = Vec3::new((step).sin() * 0.022, (step * 2.0).cos().abs() * 0.034 - 0.017, 0.0) * gait;
     let mut high = HIGH;
@@ -349,7 +358,7 @@ pub fn see(
     eye.at = v3(at, high) + level * (bob + quake);
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - eye.knock.x * 0.4 * shake + quake.x * 0.4, pitch - eye.knock.y * 0.5 * shake + quake.y * 0.5, roll + eye.knock.x * 0.5 * shake);
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
-    let wide = (f32::from(o.fov) + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0).to_radians();
+    let wide = (o.n(Set::View) as f32 + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
     if eye.fov < 0.3 {
         eye.fov = wide;
@@ -381,7 +390,7 @@ pub fn see(
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.intensity = if lit { 640_000.0 * flick * low } else { 5_000.0 };
         l.range = if lit { 21.0 } else { 6.0 };
-        l.shadows_enabled = o.shadows && lit;
+        l.shadows_enabled = o.on(Set::Shadows) && lit;
     }
     if let Ok(mut l) = glimmer.single_mut() {
         l.color = if lit || town { Color::srgb(1.0, 0.90, 0.78) } else { Color::srgb(0.6, 0.7, 1.0) };
@@ -538,7 +547,7 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
 pub fn resize(o: Res<Options>, target: Res<Target>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>) {
     let Ok(window) = windows.single() else { return };
     let (w, h) = (window.physical_width().max(16), window.physical_height().max(16));
-    let rows = if o.rows == 0 { h } else { u32::from(o.rows).min(h) };
+    let rows = if o.rows() == 0 { h } else { o.rows().min(h) };
     // Every pixel of it covers the same whole number of the window's.
     let each = ((h as f32 / rows as f32).round() as u32).max(1);
     let size = UVec2::new(w.div_ceil(each), h.div_ceil(each));

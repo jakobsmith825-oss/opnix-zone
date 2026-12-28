@@ -110,9 +110,9 @@ impl Body {
     }
 
     /// Whether nothing can touch them, and whether a blow now would be dodged cleanly.
-    pub fn safe(&self, sum: &Sum) -> (bool, bool) {
+    pub fn safe(&self, sum: &Sum, window: f32) -> (bool, bool) {
         match self.now {
-            Do::Dodge { .. } => (self.t < SAFE, self.t < CLEAN * sum.more(Perk::Clean)),
+            Do::Dodge { .. } => (self.t < SAFE * window.max(1.0), self.t < CLEAN * window * sum.more(Perk::Clean)),
             _ => (false, false),
         }
     }
@@ -937,7 +937,7 @@ impl Game {
 
     /// A blow comes to the delver. Says whether it got to them.
     pub fn take_blow(&mut self, by: Option<usize>, harm: f32, through: bool, from: Vec2, shot: bool) -> Taken {
-        let (safe, clean) = self.body.safe(&self.sum);
+        let (safe, clean) = self.body.safe(&self.sum, self.rules.window);
         if safe {
             if clean && self.body.answer < ANSWER - 0.2 {
                 self.body.answer = ANSWER;
@@ -970,7 +970,7 @@ impl Game {
         let facing = (from - self.body.at).normalize_or(self.body.ahead()).dot(self.body.ahead()) > 0.25;
         if self.body.blocking && facing && !through {
             // Raising it again and again is not the same as raising it once.
-            let perfect = self.body.block_for < PERFECT * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
+            let perfect = self.body.block_for < PERFECT * self.rules.window * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
             if perfect {
                 self.body.answer = ANSWER;
                 self.body.breath = (self.body.breath + 12.0).min(self.body.max_breath);
@@ -1027,7 +1027,7 @@ impl Game {
 
     /// Takes life away, through armour and ward.
     pub fn wound(&mut self, harm: f32, from: Vec2, open: bool) {
-        let mut harm = harm * (1.0 - self.sum.get(Perk::Armour) as f32 / 100.0).max(0.4);
+        let mut harm = harm * self.rules.harm * (1.0 - self.sum.get(Perk::Armour) as f32 / 100.0).max(0.4);
         if self.sum.has(Perk::Glass) {
             harm *= 2.0;
         }

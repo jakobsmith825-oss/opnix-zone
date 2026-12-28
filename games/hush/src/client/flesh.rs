@@ -5,7 +5,7 @@
 //! clay (blades, ribs, rags, rope) is drawn out by [`Shape`] itself.
 
 use super::fair::noise;
-use bevy::{asset::RenderAssetUsages, prelude::*, render::mesh::{Indices, PrimitiveTopology}};
+use bevy::{asset::RenderAssetUsages, prelude::*, render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues}};
 use oz_client::art::Baked;
 use oz_core::worldgen::srgb_to_linear;
 use std::f32::consts::TAU;
@@ -47,9 +47,24 @@ pub struct Skin {
     normal: Vec<[f32; 3]>,
     color: Vec<[f32; 4]>,
     index: Vec<u32>,
+    /// What is held (true) goes with the hand, whatever shape it is.
+    held: Vec<bool>,
 }
 
 impl Skin {
+    pub fn is_empty(&self) -> bool {
+        self.at.is_empty()
+    }
+    /// Every corner of it, and whether it is held.
+    pub fn places(&self) -> impl Iterator<Item = (Vec3, bool)> + '_ {
+        self.at.iter().enumerate().map(|(i, p)| (Vec3::from(*p), self.held.get(i).copied().unwrap_or(false)))
+    }
+    pub fn skinned(&self, by: &[[(usize, f32); 4]]) -> Option<Mesh> {
+        self.mesh().map(|m| {
+            m.with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_INDEX, VertexAttributeValues::Uint16x4(by.iter().map(|w| w.map(|(j, _)| j as u16)).collect()))
+                .with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, by.iter().map(|w| w.map(|(_, k)| k)).collect::<Vec<_>>())
+        })
+    }
     fn put(&mut self, at: Vec3, n: Vec3, c: Vec3) -> u32 {
         self.at.push(at.to_array());
         self.normal.push(n.normalize_or(Vec3::Y).to_array());
@@ -66,6 +81,8 @@ impl Skin {
         self.at.extend(other.at.iter().map(|p| by.transform_point(Vec3::from(*p)).to_array()));
         self.normal.extend(other.normal.iter().map(|n| (by.rotation * (Vec3::from(*n) / by.scale)).normalize_or(Vec3::Y).to_array()));
         self.color.extend(&other.color);
+        self.held.resize(from as usize, false);
+        self.held.extend(other.places().map(|(_, h)| h));
         // Turned inside out, it must be wound the other way.
         if by.scale.x * by.scale.y * by.scale.z < 0.0 {
             self.index.extend(other.index.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).map(|i| i + from));
@@ -102,6 +119,14 @@ impl Shape {
         self.glow.join(&other.glow, by);
     }
 
+    /// The same, marked as something carried rather than grown.
+    pub fn carried(&self) -> Shape {
+        let mut s = self.clone();
+        s.lit.held = vec![true; s.lit.at.len()];
+        s.glow.held = vec![true; s.glow.at.len()];
+        s
+    }
+
     pub fn moved(&self, by: Transform) -> Shape {
         let mut s = Shape::default();
         s.join(self, by);
@@ -114,6 +139,7 @@ impl Shape {
     }
 
     /// How many triangles there are to it.
+    #[cfg(test)]
     pub fn many(&self) -> usize {
         (self.lit.index.len() + self.glow.index.len()) / 3
     }

@@ -144,6 +144,22 @@ pub struct Friend {
     pub wait: f32,
 }
 
+/// How the player asked to be treated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    /// Harm taken, and the time there is to answer a blow: 1 is as it was meant.
+    pub harm: f32,
+    pub window: f32,
+    /// 0 is no sudden ones, 2 is all of them.
+    pub fright: u8,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self { harm: 1.0, window: 1.0, fright: 2 }
+    }
+}
+
 pub struct Game {
     pub save: Save,
     pub sum: Sum,
@@ -180,6 +196,7 @@ pub struct Game {
     pub tab: Tab,
     /// The player asked for the settings, which are not the rules' business.
     pub settings: bool,
+    pub rules: Rules,
 }
 
 impl Game {
@@ -190,7 +207,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false,
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;

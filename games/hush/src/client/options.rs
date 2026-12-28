@@ -70,33 +70,93 @@ impl Action for Do {
     }
 }
 
+/// Everything that can be set, but for the buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[rustfmt::skip]
+pub enum Set {
+    // The picture.
+    Pixels, Inks, Dither, Bright, View, Shadows, Full, Vsync,
+    // What the head and the screen do.
+    Shake, Bob, Flash, Numbers, Words, Compass, Blood,
+    // Sound.
+    Volume, Music, Voices, Captions,
+    // Hands.
+    Mouse, StickX, StickY, Dead, Invert, RunHolds, BlockHolds, Magnet, Rumble,
+    // The fight.
+    Hard, Window, Marks, Teach, Fright,
+}
+
+enum Kind {
+    /// From, to, by.
+    Level(i32, i32, i32),
+    Flag,
+    Pick(&'static [&'static str]),
+}
+
+struct Knob {
+    #[cfg_attr(not(test), allow(dead_code))]
+    set: Set,
+    page: usize,
+    id: &'static str,
+    title: &'static str,
+    kind: Kind,
+    usual: i32,
+    about: &'static str,
+}
+
+const PAGES: [&str; 5] = ["PICTURE", "SCREEN", "SOUND", "HANDS", "THE FIGHT"];
+const ROWS: [u32; 6] = [240, 300, 360, 480, 720, 0];
+
+const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind: Kind, usual: i32, about: &'static str) -> Knob {
+    Knob { set, page, id, title, kind, usual, about }
+}
+
+/// In the order of [`Set`].
+const KNOBS: [Knob; 33] = [
+    knob(Set::Pixels, 0, "pixels", "PIXELS", Kind::Pick(&["HUGE", "LARGE", "OLD", "FINE", "FINER", "ALL OF THEM"]), 3, "HOW LARGE EACH ONE IS. LARGER IS OLDER, AND FASTER TO DRAW."),
+    knob(Set::Inks, 0, "inks", "OLD COLOURS", Kind::Level(0, 100, 10), 70, "HOW CLOSELY THE PICTURE KEEPS TO FORTY-SIX COLOURS, AS AN OLD CARD WOULD."),
+    knob(Set::Dither, 0, "speckle", "SPECKLE", Kind::Level(0, 100, 10), 40, "THE DOTS BETWEEN ONE COLOUR AND THE NEXT."),
+    knob(Set::Bright, 0, "bright", "BRIGHTNESS", Kind::Level(50, 170, 5), 100, "TURN IT UP UNTIL YOU CAN JUST SEE THE CORNERS. NO FARTHER."),
+    knob(Set::View, 0, "view", "WIDTH OF VIEW", Kind::Level(60, 110, 2), 78, "IN DEGREES, ACROSS A WIDE SCREEN."),
+    knob(Set::Shadows, 0, "shadows", "LAMP SHADOWS", Kind::Flag, 1, "THE LAMP IN YOUR HAND THROWS THEM. TURN IT OFF ON A SLOW MACHINE."),
+    knob(Set::Full, 0, "full", "WHOLE SCREEN", Kind::Flag, 0, ""),
+    knob(Set::Vsync, 0, "vsync", "WAIT FOR THE SCREEN", Kind::Flag, 1, "STOPS THE PICTURE TEARING. OFF ANSWERS THE HAND A LITTLE SOONER."),
+    knob(Set::Shake, 1, "shake", "SHAKE", Kind::Level(0, 100, 10), 80, "HOW HARD THE VIEW IS KNOCKED ABOUT BY A BLOW."),
+    knob(Set::Bob, 1, "bob", "WALKING SWAY", Kind::Level(0, 100, 10), 80, "TURN IT DOWN IF WALKING MAKES YOU ILL."),
+    knob(Set::Flash, 1, "flash", "FLASHES", Kind::Flag, 1, "BRIGHT FLASHES WHEN THINGS ARE STRUCK, AND A LAMP THAT FAILS."),
+    knob(Set::Numbers, 1, "numbers", "NUMBERS ON HITS", Kind::Flag, 1, "HOW MUCH EACH BLOW DID."),
+    knob(Set::Words, 1, "words", "SIZE OF WORDS", Kind::Pick(&["SMALL", "PLAIN", "LARGE", "LARGER"]), 1, "OF EVERYTHING WRITTEN ON THE SCREEN."),
+    knob(Set::Compass, 1, "compass", "LITTLE MAP", Kind::Flag, 1, "THE ROUND MAP IN THE CORNER."),
+    knob(Set::Blood, 1, "blood", "BLOOD", Kind::Flag, 1, ""),
+    knob(Set::Volume, 2, "volume", "EVERYTHING", Kind::Level(0, 100, 5), 80, "BEST WITH SOMETHING OVER YOUR EARS. THEY MAKE NOISE BEFORE YOU SEE THEM."),
+    knob(Set::Music, 2, "music", "MUSIC", Kind::Level(0, 100, 5), 60, ""),
+    knob(Set::Voices, 2, "voices", "WHAT IS IN THE DARK", Kind::Level(0, 100, 5), 80, "BREATH, FOOTSTEPS, AND THINGS FARTHER OFF."),
+    knob(Set::Captions, 2, "captions", "SOUNDS IN WORDS", Kind::Flag, 0, "WRITES WHAT IS HEARD, AND WHICH SIDE IT CAME FROM."),
+    knob(Set::Mouse, 3, "mouse", "MOUSE SPEED", Kind::Level(5, 200, 5), 50, ""),
+    knob(Set::StickX, 3, "stick", "STICK SPEED, ACROSS", Kind::Level(5, 200, 5), 50, ""),
+    knob(Set::StickY, 3, "stick_up", "STICK SPEED, UP", Kind::Level(5, 200, 5), 40, ""),
+    knob(Set::Dead, 3, "deadzone", "STICK DEAD ZONE", Kind::Level(2, 40, 2), 14, "TURN IT UP IF THE VIEW DRIFTS WITH NOBODY TOUCHING IT."),
+    knob(Set::Invert, 3, "invert", "UP IS DOWN", Kind::Flag, 0, "FOR THOSE WHO LEARNED IT THE OTHER WAY ROUND."),
+    knob(Set::RunHolds, 3, "run", "RUN", Kind::Pick(&["HOLD", "PRESS ONCE"]), 0, "WHETHER THE BUTTON MUST BE HELD."),
+    knob(Set::BlockHolds, 3, "block", "BLOCK", Kind::Pick(&["HOLD", "PRESS ONCE"]), 0, "WHETHER THE BUTTON MUST BE HELD."),
+    knob(Set::Magnet, 3, "magnet", "AIM HELP ON A PAD", Kind::Level(0, 100, 10), 50, "THE VIEW SLOWS AS IT CROSSES SOMETHING THAT WANTS YOU DEAD."),
+    knob(Set::Rumble, 3, "rumble", "RUMBLE", Kind::Level(0, 100, 10), 100, ""),
+    knob(Set::Hard, 4, "hard", "HOW HARD THEY HIT", Kind::Pick(&["GENTLY", "FAIRLY", "AS THEY MEAN IT", "CRUELLY"]), 2, "ONLY YOU ARE HURT LESS OR MORE. CHANGE IT WHENEVER YOU LIKE; NOTHING IS HELD AGAINST YOU."),
+    knob(Set::Window, 4, "window", "TIME TO ANSWER", Kind::Level(50, 200, 10), 100, "HOW LONG A DODGE OR A SHIELD HAS TO BE PERFECT."),
+    knob(Set::Marks, 4, "marks", "MARKS OVER HEADS", Kind::Flag, 1, "THE RING, THE DIAMOND, THE TRIANGLE AND THE DART. WITHOUT THEM YOU MUST WATCH THE HANDS."),
+    knob(Set::Teach, 4, "teach", "LESSONS", Kind::Flag, 1, "A LINE ON WHAT TO PRESS, THE FIRST TIME IT WOULD HELP."),
+    knob(Set::Fright, 4, "fright", "FRIGHTS", Kind::Pick(&["NONE SUDDEN", "SOME", "ALL OF THEM"]), 2, "THINGS THAT ARE NOT THERE, AND THINGS THAT ARE. NONE SUDDEN KEEPS THE DARK AND LEAVES OUT THE JUMPING."),
+];
+
 #[derive(Resource, Clone, Debug)]
 pub struct Options {
-    pub volume: u8,
-    pub music: u8,
-    pub fov: u8,
-    /// Rows of pixels the world is drawn in; 0 is as many as the window has.
-    pub rows: u16,
-    pub dither: bool,
-    pub shadows: bool,
-    pub shake: u8,
-    pub numbers: bool,
-    pub mouse: u8,
-    pub stick: u8,
-    pub deadzone: u8,
-    pub invert: bool,
-    pub rumble: u8,
-    pub full: bool,
-    pub vsync: bool,
+    now: [i32; KNOBS.len()],
     pub binds: ActionMap<Do>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self {
-            volume: 80, music: 60, fov: 78, rows: 240, dither: true, shadows: true, shake: 100, numbers: true, mouse: 50, stick: 50, deadzone: 14, invert: false, rumble: 100,
-            full: false, vsync: true, binds: ActionMap::default(),
-        }
+        Self { now: std::array::from_fn(|i| KNOBS[i].usual), binds: ActionMap::default() }
     }
 }
 
@@ -108,9 +168,32 @@ pub fn home() -> PathBuf {
     oz_client::settings::config_dir().map_or_else(|| PathBuf::from("hush-saves"), |dir| dir.join("hush"))
 }
 
-const ROWS: [u16; 5] = [240, 360, 480, 720, 0];
+impl Kind {
+    fn hold(&self, v: i32) -> i32 {
+        match self {
+            Kind::Level(low, high, _) => v.clamp(*low, *high),
+            Kind::Flag => v.clamp(0, 1),
+            Kind::Pick(names) => v.clamp(0, names.len() as i32 - 1),
+        }
+    }
+}
 
 impl Options {
+    pub fn n(&self, set: Set) -> i32 {
+        self.now[set as usize]
+    }
+    pub fn on(&self, set: Set) -> bool {
+        self.n(set) != 0
+    }
+    /// A level out of a hundred, as a share.
+    pub fn part(&self, set: Set) -> f32 {
+        self.n(set) as f32 / 100.0
+    }
+    /// Rows of pixels the world is drawn in; 0 is as many as the window has.
+    pub fn rows(&self) -> u32 {
+        ROWS[self.n(Set::Pixels) as usize]
+    }
+
     fn file() -> PathBuf {
         home().join("options.txt")
     }
@@ -118,87 +201,65 @@ impl Options {
     pub fn load() -> Self {
         let mut o = Self::default();
         let Ok(text) = std::fs::read_to_string(Self::file()) else { return o };
-        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
-            let (key, value) = (key.trim(), value.trim());
-            let small = |old: u8, low: u8, high: u8| value.parse::<u8>().map_or(old, |v| v.clamp(low, high));
-            let yes = value == "true";
-            match key {
-                "volume" => o.volume = small(o.volume, 0, 100),
-                "music" => o.music = small(o.music, 0, 100),
-                "fov" => o.fov = small(o.fov, 60, 110),
-                "rows" => o.rows = value.parse().ok().filter(|v| ROWS.contains(v)).unwrap_or(o.rows),
-                "dither" => o.dither = yes,
-                "shadows" => o.shadows = yes,
-                "shake" => o.shake = small(o.shake, 0, 100),
-                "numbers" => o.numbers = yes,
-                "mouse" => o.mouse = small(o.mouse, 5, 200),
-                "stick" => o.stick = small(o.stick, 5, 200),
-                "deadzone" => o.deadzone = small(o.deadzone, 2, 40),
-                "invert" => o.invert = yes,
-                "rumble" => o.rumble = small(o.rumble, 0, 100),
-                "full" => o.full = yes,
-                "vsync" => o.vsync = yes,
-                _ => o.binds.load_line(key, value),
-            }
-        }
+        o.read(&text);
         o
     }
 
+    fn read(&mut self, text: &str) {
+        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            let (key, value) = (key.trim(), value.trim());
+            if let Some((i, k)) = KNOBS.iter().enumerate().find(|(_, k)| k.id == key) {
+                if let Ok(v) = value.parse() {
+                    self.now[i] = k.kind.hold(v);
+                }
+            } else {
+                self.binds.load_line(key, value);
+            }
+        }
+    }
+
+    fn write(&self) -> String {
+        let mut text: String = KNOBS.iter().zip(self.now).map(|(k, v)| format!("{}={v}\n", k.id)).collect();
+        text.push_str(&self.binds.save_lines());
+        text
+    }
+
     pub fn save(&self) {
-        let o = self;
-        let text = format!(
-            "volume={}\nmusic={}\nfov={}\nrows={}\ndither={}\nshadows={}\nshake={}\nnumbers={}\nmouse={}\nstick={}\ndeadzone={}\ninvert={}\nrumble={}\nfull={}\nvsync={}\n{}",
-            o.volume, o.music, o.fov, o.rows, o.dither, o.shadows, o.shake, o.numbers, o.mouse, o.stick, o.deadzone, o.invert, o.rumble, o.full, o.vsync, o.binds.save_lines(),
-        );
         let path = Self::file();
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text));
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, self.write()));
         if let Err(error) = written {
             warn!("Could not keep the settings: {error}");
         }
     }
 
-    fn rows_of_settings(&self) -> Vec<(&'static str, String)> {
-        let yes = |on: bool| if on { "ON" } else { "OFF" }.to_string();
-        vec![
-            ("SOUND", self.volume.to_string()), ("MUSIC", self.music.to_string()), ("VIEW, DEGREES", self.fov.to_string()),
-            ("PIXELS, TOP TO BOTTOM", if self.rows == 0 { "ALL OF THEM".into() } else { self.rows.to_string() }), ("DITHER", yes(self.dither)), ("LAMP SHADOWS", yes(self.shadows)),
-            ("SHAKE", self.shake.to_string()), ("NUMBERS ON HITS", yes(self.numbers)), ("MOUSE SPEED", self.mouse.to_string()), ("STICK SPEED", self.stick.to_string()),
-            ("STICK DEAD ZONE", self.deadzone.to_string()), ("UP IS DOWN", yes(self.invert)), ("RUMBLE", self.rumble.to_string()), ("WHOLE SCREEN", yes(self.full)), ("WAIT FOR THE SCREEN", yes(self.vsync)),
-            ("BUTTONS", String::new()),
-        ]
+    /// Turns one setting one notch. What is only on or off, or has names, goes round.
+    fn turn(&mut self, at: usize, way: i32) {
+        let v = &mut self.now[at];
+        *v = match &KNOBS[at].kind {
+            Kind::Level(low, high, by) => (*v + way * by).clamp(*low, *high),
+            Kind::Flag => 1 - *v,
+            Kind::Pick(names) => (*v + way).rem_euclid(names.len() as i32),
+        };
     }
 
-    /// Turns one setting one notch.
-    fn turn(&mut self, at: usize, way: i32) {
-        let notch = |v: u8, by: i32, low: i32, high: i32| (i32::from(v) + way * by).clamp(low, high) as u8;
-        match at {
-            0 => self.volume = notch(self.volume, 10, 0, 100),
-            1 => self.music = notch(self.music, 10, 0, 100),
-            2 => self.fov = notch(self.fov, 2, 60, 110),
-            3 => {
-                let now = ROWS.iter().position(|r| *r == self.rows).unwrap_or(1) as i32;
-                self.rows = ROWS[(now + way).rem_euclid(ROWS.len() as i32) as usize];
+    fn says(&self, at: usize) -> String {
+        let v = self.now[at];
+        match &KNOBS[at].kind {
+            Kind::Level(low, high, _) => {
+                let full = ((v - low) * 10 + (high - low) / 2) / (high - low);
+                format!("{}{} {v:>3}", "|".repeat(full as usize), ".".repeat(10 - full as usize))
             }
-            4 => self.dither = !self.dither,
-            5 => self.shadows = !self.shadows,
-            6 => self.shake = notch(self.shake, 10, 0, 100),
-            7 => self.numbers = !self.numbers,
-            8 => self.mouse = notch(self.mouse, 5, 5, 200),
-            9 => self.stick = notch(self.stick, 5, 5, 200),
-            10 => self.deadzone = notch(self.deadzone, 2, 2, 40),
-            11 => self.invert = !self.invert,
-            12 => self.rumble = notch(self.rumble, 10, 0, 100),
-            13 => self.full = !self.full,
-            _ => self.vsync = !self.vsync,
+            Kind::Flag => if v == 1 { "ON" } else { "OFF" }.into(),
+            Kind::Pick(names) => names[v as usize].into(),
         }
     }
 }
 
-/// The settings pages, drawn like every other page.
+/// The settings pages, drawn like every other page: one tab for each kind, and the buttons.
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
-    buttons: bool,
+    pub tab: usize,
     pub at: usize,
     /// Waiting for the button this action is to have.
     waiting: bool,
@@ -210,6 +271,7 @@ pub struct Said {
     pub step: Option<(i32, i32)>,
     pub accept: bool,
     pub back: bool,
+    pub tab: i32,
     pub point: Option<usize>,
 }
 
@@ -222,33 +284,35 @@ impl Panel {
         self.waiting
     }
 
+    fn buttons(&self) -> bool {
+        self.tab == PAGES.len()
+    }
+    fn knobs(&self) -> Vec<usize> {
+        (0..KNOBS.len()).filter(|i| KNOBS[*i].page == self.tab).collect()
+    }
+
     pub fn view(&self, o: &Options, d: &Devices) -> View {
-        if self.buttons {
-            let rows = Do::all().iter().map(|a| {
+        let tabs = PAGES.into_iter().chain(["BUTTONS"]).collect();
+        if self.buttons() {
+            let mut rows: Vec<Row> = Do::all().iter().map(|a| {
                 let name = |slot| o.binds.get(*a, slot).map_or("-".to_string(), |b| d.label(b));
                 Row { text: a.title().into(), right: format!("{:>12} {:>8}", name(Slot::Keys), name(Slot::Pad)), ..Row::default() }
-            });
+            }).collect();
+            rows.push(Row { text: "PUT THEM ALL BACK".into(), ..Row::default() });
             return View {
-                shape: Shape::List, title: "BUTTONS".into(), rows: rows.collect(), at: self.at,
+                shape: Shape::List, tabs, tab: self.tab, rows, at: self.at,
                 detail: vec![if self.waiting { ("PRESS WHAT IT SHOULD BE. ESCAPE LEAVES IT AS IT IS.".into(), Tone::Gold) } else { ("KEYS AND THE PAD ARE KEPT APART: PRESS EITHER AND THAT ONE CHANGES. IF SOMETHING ELSE HAD IT, THE TWO TRADE.".into(), Tone::Dim) }],
-                hint: "(A) CHANGE   (B) BACK".into(), ..View::default()
+                hint: "(LB)(RB) PAGE   (A) CHANGE   (B) BACK".into(), ..View::default()
             };
         }
-        View {
-            shape: Shape::List, title: "SETTINGS".into(), at: self.at,
-            rows: o.rows_of_settings().into_iter().map(|(text, right)| Row { text: text.into(), right, ..Row::default() }).collect(),
-            detail: vec![(
-                match self.at {
-                    3 => "FEWER IS OLDER, AND FASTER.",
-                    5 => "THE LAMP IN YOUR HAND THROWS THEM. TURN IT OFF ON A SLOW MACHINE.",
-                    11 => "FOR THOSE WHO LEARNED IT THE OTHER WAY ROUND.",
-                    15 => "WHAT EVERY KEY AND BUTTON DOES.",
-                    _ => "",
-                }.into(),
-                Tone::Dim,
-            )],
-            hint: "LEFT AND RIGHT CHANGE IT   (B) BACK".into(), ..View::default()
-        }
+        let knobs = self.knobs();
+        let mut rows: Vec<Row> = knobs.iter().map(|i| Row { text: KNOBS[*i].title.into(), right: o.says(*i), tone: if o.now[*i] == KNOBS[*i].usual { Tone::Plain } else { Tone::Gold }, ..Row::default() }).collect();
+        rows.push(Row { text: "PUT THIS PAGE BACK".into(), ..Row::default() });
+        let detail = knobs.get(self.at).map_or(vec![("AS IT WAS WHEN YOU FIRST CAME.".into(), Tone::Dim)], |i| {
+            let k = &KNOBS[*i];
+            vec![(k.title.into(), Tone::Gold), (k.about.into(), Tone::Plain), (if o.now[*i] == k.usual { "" } else { "YOU HAVE CHANGED THIS ONE." }.into(), Tone::Dim)]
+        });
+        View { shape: Shape::List, tabs, tab: self.tab, at: self.at, rows, detail, hint: "(LB)(RB) PAGE   LEFT RIGHT CHANGE IT   (B) BACK".into(), ..View::default() }
     }
 
     /// Says whether anything was changed.
@@ -265,33 +329,41 @@ impl Panel {
             }
             return false;
         }
-        let len = if self.buttons { Do::all().len() } else { o.rows_of_settings().len() };
+        if said.tab != 0 {
+            (self.tab, self.at) = ((self.tab as i32 + said.tab).rem_euclid(PAGES.len() as i32 + 1) as usize, 0);
+            return false;
+        }
+        let knobs = self.knobs();
+        let len = if self.buttons() { Do::all().len() } else { knobs.len() } + 1;
         if let Some(point) = said.point.filter(|p| *p < len) {
             self.at = point;
         }
         if said.back {
-            if self.buttons {
-                (self.buttons, self.at) = (false, 15);
-            } else {
-                self.open = false;
-            }
+            self.open = false;
             return false;
         }
         if let Some((x, y)) = said.step {
             if y != 0 {
                 self.at = (self.at as i32 + y).rem_euclid(len as i32) as usize;
-            } else if !self.buttons && self.at < 15 {
-                o.turn(self.at, x);
+            } else if let Some(i) = knobs.get(self.at) {
+                o.turn(*i, x);
                 return true;
             }
         }
         if said.accept {
-            if self.buttons {
+            if self.at == len - 1 {
+                if self.buttons() {
+                    o.binds = ActionMap::default();
+                }
+                for i in knobs {
+                    o.now[i] = KNOBS[i].usual;
+                }
+                return true;
+            }
+            if self.buttons() {
                 self.waiting = true;
-            } else if self.at == 15 {
-                (self.buttons, self.at) = (true, 0);
             } else {
-                o.turn(self.at, 1);
+                o.turn(knobs[self.at], 1);
                 return true;
             }
         }
@@ -313,5 +385,31 @@ mod tests {
             assert_eq!(all.len(), many);
         }
         assert!(Do::all().iter().enumerate().all(|(i, a)| *a as usize == i));
+    }
+
+    #[test]
+    fn settings_are_kept_and_none_goes_out_of_its_range() {
+        assert!(KNOBS.iter().enumerate().all(|(i, k)| k.set as usize == i && k.kind.hold(k.usual) == k.usual));
+        let mut ids: Vec<&str> = KNOBS.iter().map(|k| k.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), KNOBS.len());
+        let mut o = Options::default();
+        for i in 0..KNOBS.len() {
+            for _ in 0..=i {
+                o.turn(i, 1);
+            }
+        }
+        let mut back = Options::default();
+        back.read(&o.write());
+        assert_eq!(back.now, o.now);
+        back.read("pixels=99\nview=-4\nshake=what");
+        assert_eq!((back.n(Set::Pixels), back.n(Set::View), back.n(Set::Shake)), (5, 60, o.n(Set::Shake)));
+        for i in 0..KNOBS.len() {
+            for _ in 0..60 {
+                back.turn(i, -1);
+                assert!(!back.says(i).is_empty());
+            }
+        }
     }
 }

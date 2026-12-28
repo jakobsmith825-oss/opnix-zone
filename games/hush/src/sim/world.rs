@@ -913,7 +913,7 @@ impl Game {
             }
             self.fields[n].tick = 0.5;
             if f.theirs {
-                let safe = self.body.safe(&self.sum).0 || f.element == Element::Blood && self.sum.has(Perk::CleanAir);
+                let safe = self.body.safe(&self.sum, self.rules.window).0 || f.element == Element::Blood && self.sum.has(Perk::CleanAir);
                 if self.body.at.distance(f.at) < f.radius && !safe {
                     self.wound(f.harm, self.body.at, false);
                 }
@@ -1043,7 +1043,7 @@ impl Game {
                     self.sound(Snd::Find);
                     self.note("A KEY.");
                 }
-                Prop::Snare(snare) if p.at.distance(hero) < 1.05 && !self.body.safe(&self.sum).0 => self.spring_snare(i, snare),
+                Prop::Snare(snare) if p.at.distance(hero) < 1.05 && !self.body.safe(&self.sum, self.rules.window).0 => self.spring_snare(i, snare),
                 _ => {}
             }
         }

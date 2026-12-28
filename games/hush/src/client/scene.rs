@@ -3,6 +3,7 @@
 //! square again and not the whole floor.
 
 use super::{
+    puppet::{self, Puppet},
     Play, models,
     fair::{hash, noise},
 };
@@ -14,7 +15,7 @@ use crate::{
         town,
     },
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*};
+use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::mesh::skinning::SkinnedMeshInverseBindposes};
 use oz_client::{
     art::{Art, Baked, MeshBuilder},
     surfaces::Surfaces,
@@ -77,7 +78,8 @@ pub struct Rung(f32);
 #[derive(Component)]
 pub struct Someone {
     prop: usize,
-    limbs: [Entity; 6],
+    who: crate::data::story::Who,
+    doll: Puppet,
     asleep: bool,
 }
 
@@ -644,7 +646,7 @@ fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     mut commands: Commands, play: Res<Play>, skin: Res<super::actors::Flesh>, mut stage: ResMut<Stage>, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
-    mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>,
+    mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>, mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>,
 ) {
     let Some(floor) = play.floor() else { return };
     let enter = play.fx.contains(&Fx::Enter) || !stage.built;
@@ -662,7 +664,7 @@ pub fn build(
         (stage.props, stage.doors, stage.lamps) = (Vec::new(), Vec::new(), Vec::new());
         stage.was.clone_from(&floor.tiles);
         stage.now.clear();
-        put_props(&mut commands, stage, floor, &st, &art, &mut meshes, &play, &skin);
+        put_props(&mut commands, stage, floor, &st, &art, &mut meshes, &play, &skin, &mut bones);
         put_doors(&mut commands, stage, floor, &art);
         dress(&mut commands, stage, floor, &st, &art, &mut meshes, &skin);
         if st.town {
@@ -780,7 +782,7 @@ fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Ar
     }
 }
 
-fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh) {
+fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh, bones: &mut Assets<SkinnedMeshInverseBindposes>) {
     let region = &REGIONS[floor.region];
     let warm = if st.town { [1.0, 0.70, 0.38] } else { region.lamp };
     for (i, p) in floor.props.iter().enumerate() {
@@ -802,27 +804,29 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
         if let Prop::Person(who) = p.prop {
             let rig = super::beings::person(who);
             let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
-            let root = commands.spawn((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(rig.scale)), Visibility::Inherited)).id();
-            let limbs = rig.parts.each_ref().map(|part| {
-                let e = commands.spawn(Transform::from_translation(part.at)).id();
-                skin.spawn(commands, e, &part.shape.bake(meshes), art);
-                commands.entity(root).add_child(e);
-                e
-            });
-            commands.entity(root).insert(Someone { prop: i, limbs, asleep });
+            let body = if who == crate::data::story::Who::Wren { crate::data::foes::Body::Child } else { crate::data::foes::Body::Man };
+            let doll = Puppet::new(commands, &puppet::hide(&rig, body, meshes, bones), skin, art);
+            let root = doll.root;
+            commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(rig.scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
             stage.all.push(root);
             stage.props.push((root, p.used));
             continue;
         }
-        let thing = models::prop(p.prop, st.trim, st.town);
-        let still = stage.baked.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| art.bake(&thing.model, meshes)).clone();
+        let (made, moving) = match super::relics::relic(p.prop, st.town) {
+            Some((still, moving)) => (Some(still), moving.map(|(at, m)| (at, m.bake(meshes), true))),
+            None => (None, None),
+        };
+        let cast = made.is_some();
+        let thing = if cast { models::Thing::default() } else { models::prop(p.prop, st.trim, st.town) };
+        let moving = moving.or_else(|| thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes), false)));
+        let still = stage.baked.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match made { Some(m) => m.bake(meshes), None => art.bake(&thing.model, meshes) }).clone();
         let root = commands.spawn(Transform::from_translation(at).with_rotation(turn)).id();
-        art.spawn(commands, root, &still);
+        if cast { skin.spawn(commands, root, &still, art) } else { art.spawn(commands, root, &still) }
         stage.all.push(root);
         let mut handle = root;
-        if let Some((joint, model)) = thing.moving {
+        if let Some((joint, model, cast)) = moving {
             let e = commands.spawn(Transform::from_translation(joint)).id();
-            art.spawn(commands, e, &art.bake(&model, meshes));
+            if cast { skin.spawn(commands, e, &model, art) } else { art.spawn(commands, e, &model) }
             commands.entity(root).add_child(e);
             let hinge = |turn: f32| Hinge { axis: Vec3::X, turn, slide: Vec3::ZERO, base: joint, on: f32::from(u8::from(p.used)), to: f32::from(u8::from(p.used)), speed: 6.0 };
             match p.prop {
@@ -902,7 +906,7 @@ fn kind_of(p: Prop) -> Prop {
 
 pub fn move_things(
     time: Res<Time>, play: Res<Play>, mut hinges: Query<(&mut Hinge, &mut Transform), (Without<Rung>, Without<Spins>)>, mut bells: Query<(&mut Rung, &mut Transform), Without<Spins>>,
-    mut spins: Query<&mut Transform, With<Spins>>, mut people: Query<(&Someone, &mut Transform), (Without<Hinge>, Without<Rung>, Without<Spins>)>,
+    mut spins: Query<&mut Transform, With<Spins>>, mut people: Query<(&mut Someone, &mut Transform), (Without<Hinge>, Without<Rung>, Without<Spins>)>,
     mut limbs: Query<&mut Transform, (Without<Someone>, Without<Hinge>, Without<Rung>, Without<Spins>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
@@ -927,11 +931,19 @@ pub fn move_things(
     }
     let Some(floor) = play.floor() else { return };
     let hero = play.game.as_ref().map_or(Vec2::splat(-99.0), |g| g.body.at);
-    for (who, mut t) in &mut people {
+    let talk = play.game.as_ref().is_some_and(|g| g.paused());
+    for (mut who, mut t) in &mut people {
+        let who = &mut *who;
         let Some(p) = floor.props.get(who.prop) else { continue };
         let seed = who.prop as f32 * 1.7;
+        let mut put = |e: Entity, to: Vec3, q: Quat| {
+            if let Ok(mut l) = limbs.get_mut(e) {
+                *l = Transform::from_translation(to).with_rotation(q);
+            }
+        };
         if who.asleep {
-            t.rotation = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(1.5);
+            who.doll.drive(&puppet::at_rest(who.who, now, seed, Vec2::ZERO, false, true), dt, &mut put);
+            t.rotation = Quat::from_rotation_y(p.yaw) * who.doll.lean();
             t.translation.y = 0.16;
             continue;
         }
@@ -939,16 +951,10 @@ pub fn move_things(
         let want = if near { toward(hero - p.at) } else { p.yaw };
         let (yaw, _, _) = t.rotation.to_euler(EulerRot::YXZ);
         t.rotation = Quat::from_rotation_y(yaw + turn(yaw, want) * (1.0 - (-4.0 * dt).exp()));
-        let breath = (now * 1.6 + seed).sin();
-        let mut pose = |i: usize, q: Quat| {
-            if let Ok(mut l) = limbs.get_mut(who.limbs[i]) {
-                l.rotation = q;
-            }
-        };
-        pose(super::beings::TRUNK, Quat::from_rotation_x(breath * 0.012));
-        pose(super::beings::HEAD, Quat::from_euler(EulerRot::YXZ, if near { 0.0 } else { (now * 0.4 + seed).sin() * 0.5 }, breath * 0.03, 0.0));
-        pose(super::beings::LEFT, Quat::from_euler(EulerRot::XYZ, 0.10 + breath * 0.03, 0.0, -0.07));
-        pose(super::beings::RIGHT, Quat::from_euler(EulerRot::XYZ, 0.12 - breath * 0.03, 0.0, 0.07));
+        // The eyes come round before the feet do.
+        let far = hero.distance(p.at);
+        let look = if far < 9.0 { Vec2::new(turn(yaw, toward(hero - p.at)).clamp(-1.3, 1.3), 0.02) } else { Vec2::ZERO };
+        who.doll.drive(&puppet::at_rest(who.who, now, seed, look, talk && far < 3.2, false), dt, &mut put);
     }
 }
 

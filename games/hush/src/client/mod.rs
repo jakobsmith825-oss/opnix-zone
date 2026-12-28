@@ -9,8 +9,11 @@ mod eye;
 mod fair;
 mod flesh;
 mod icons;
+mod manner;
 mod models;
 mod options;
+mod puppet;
+mod relics;
 mod scene;
 mod screen;
 mod steel;
@@ -30,7 +33,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, PresentMode, PrimaryWindow, WindowMode},
 };
-use options::{Do, Options, Panel, Said};
+use options::{Do, Options, Panel, Said, Set};
 use oz_client::{art::ArtPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin};
 use oz_input::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
 
@@ -100,8 +103,8 @@ pub fn run() {
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "HUSH".into(), resolution: dev::window().into(), present_mode: if o.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
-                    mode: if o.full { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }, ..default()
+                    title: "HUSH".into(), resolution: dev::window().into(), present_mode: if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
+                    mode: if o.on(Set::Full) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }, ..default()
                 }),
                 ..default()
             })
@@ -114,6 +117,10 @@ pub fn run() {
     app.init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
     app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, actors::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
+    if std::env::var_os("HUSH_SHOT").is_some() {
+        // Pictures are the same however slow the machine that takes them.
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
+    }
     app.add_systems(Update, (
         scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, actors::act, eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, screen::draw, (window, leave, dev::shoot),
     ).chain());
@@ -165,7 +172,7 @@ fn to_body(d: &Devices, o: &Options) -> Input {
     let held = |a| b.down(d, a);
     let axis = |plus, minus| f32::from(u8::from(held(plus))) - f32::from(u8::from(held(minus)));
     let keys = Vec2::new(axis(Do::East, Do::West), axis(Do::North, Do::South)).clamp_length_max(1.0);
-    let stick = shape(d.left, f32::from(o.deadzone) / 100.0);
+    let stick = shape(d.left, o.part(Set::Dead));
     let wheel = d.scroll as i32;
     Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
@@ -191,6 +198,9 @@ fn add_up(old: &Input, new: Input) -> Input {
 
 #[derive(Default)]
 struct Flick {
+    /// Pressed once, where once is enough.
+    run: bool,
+    block: bool,
     away: bool,
     mouse: f32,
     page: bool,
@@ -200,7 +210,7 @@ struct Flick {
 fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<screen::Sheet>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: EventReader<KeyboardInput>, mut play: ResMut<Play>, mut rumble: ResMut<Rumble>, mut flick: Local<Flick>) {
     let play = &mut *play;
     let dt = time.delta_secs().min(0.1);
-    rumble.level = f32::from(o.rumble) / 100.0;
+    rumble.level = o.part(Set::Rumble);
     play.fx = std::mem::take(&mut play.later);
     play.steps = 0;
     play.black = (play.black - dt * 1.6).max(0.0);
@@ -209,9 +219,9 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
 
     if play.panel.open {
-        let m = to_page(&d, &o, &sheet, cursor, moved, 0);
+        let m = to_page(&d, &o, &sheet, cursor, moved, play.panel.tab + 1);
         let waited = play.panel.is_waiting();
-        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, point: m.point };
+        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point };
         let o = &mut *o;
         if play.panel.step(said, o, &d) {
             o.save();
@@ -267,6 +277,15 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     };
 
     let mut new = to_body(&d, &o);
+    if o.on(Set::RunHolds) {
+        flick.run = (flick.run != o.binds.hit(&d, Do::Sprint)) && new.walk.length() > 0.3;
+        new.sprint = flick.run;
+    }
+    if o.on(Set::BlockHolds) {
+        flick.block = (flick.block != o.binds.hit(&d, Do::Block)) && !new.light && !new.heavy && !new.dodge;
+        new.block = flick.block;
+    }
+    game.rules = crate::sim::game::Rules { harm: [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard) as usize], window: o.part(Set::Window), fright: o.n(Set::Fright) as u8 };
     if game.body.lock.is_some() {
         // A flick of the stick, or a sweep of the mouse, looks to the next one.
         let x = d.right.x;
@@ -348,11 +367,11 @@ fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<
         w.set_cursor_position(Some(middle));
     }
     if o.is_changed() {
-        let mode = if o.full { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        let mode = if o.on(Set::Full) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
         if w.mode != mode {
             w.mode = mode;
         }
-        let present = if o.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        let present = if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
         if w.present_mode != present {
             w.present_mode = present;
         }
