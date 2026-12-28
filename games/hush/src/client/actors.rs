@@ -504,7 +504,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     commands.insert_resource(Flesh(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.62, reflectance: 0.28, ..default() })));
     for light in [false, true] {
         let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: if light { AlphaMode::Add } else { AlphaMode::Opaque }, cull_mode: None, double_sided: true, ..default() });
-        commands.spawn((BitMesh(light), Mesh3d(meshes.add(MeshBuilder::default().build())), MeshMaterial3d(material), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
+        commands.spawn((BitMesh(light), super::lod::AsItIs, Mesh3d(meshes.add(MeshBuilder::default().build())), MeshMaterial3d(material), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
     }
 }
 

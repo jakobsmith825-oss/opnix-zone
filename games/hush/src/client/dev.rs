@@ -241,3 +241,45 @@ pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<u32>, mut exi
         exit.write(AppExit::Success);
     }
 }
+
+/// `HUSH_BENCH=N` with `HUSH_SHOW`: how long N frames take once things have settled, what is
+/// in them, and then out.
+pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, &ViewVisibility)>, lights: Query<&PointLight>, works: Res<super::lod::Works>, worth: Res<super::lod::Worth>, mut n: Local<(u32, f32, Vec<f32>)>, mut exit: EventWriter<AppExit>) {
+    let Some(many) = std::env::var("HUSH_BENCH").ok().and_then(|n| n.parse::<u32>().ok()) else { return };
+    if n.0 < 12 || !works.busy() {
+        n.0 += 1;
+    }
+    if n.0 <= 18 {
+        return;
+    }
+    n.1 += time.delta_secs();
+    n.2.push(time.delta_secs() * 1000.0);
+    if n.0 < 18 + many {
+        return;
+    }
+    let tris = |m: &Mesh3d| meshes.get(&m.0).map_or(0, |m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3);
+    let (mut every, mut seen, mut calls) = (0, 0, 0);
+    for (m, v) in &all {
+        every += tris(m);
+        if v.get() {
+            seen += tris(m);
+            calls += 1;
+        }
+    }
+    if std::env::var_os("HUSH_WHO").is_some() {
+        // What weighs most, by how large it is and how often it is there.
+        let mut by: std::collections::HashMap<_, (usize, usize, Vec3)> = std::collections::HashMap::new();
+        for (m, _) in all.iter().filter(|(_, v)| v.get()) {
+            let e = by.entry(m.0.id()).or_insert((0, tris(m), meshes.get(&m.0).and_then(|m| bevy::render::mesh::MeshAabb::compute_aabb(m)).map_or(Vec3::ZERO, |a| a.half_extents.into())));
+            e.0 += 1;
+        }
+        let mut by: Vec<_> = by.into_values().collect();
+        by.sort_by_key(|b| std::cmp::Reverse(b.0 * b.1));
+        for (many, each, half) in by.into_iter().take(16) {
+            println!("  {}k: {many} of {each}, {half:.1}", many * each / 1000);
+        }
+    }
+    n.2.sort_by(f32::total_cmp);
+    println!("BENCH detail {} {:.1} ms a frame, {:.1} middling; {calls} of {} meshes drawn, {}k of {}k triangles, {} lights lit", worth.level, n.1 / many as f32 * 1000.0, n.2[many as usize / 2], all.iter().len(), seen / 1000, every / 1000, lights.iter().filter(|l| l.intensity > 0.0).count());
+    exit.write(AppExit::Success);
+}

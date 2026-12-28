@@ -561,13 +561,18 @@ pub fn build(
         put_doors(&mut commands, stage, floor, &art);
         dress(&mut commands, stage, floor, &st, &art, &mut meshes, &skin);
         if st.town {
-            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
-            for (n, h) in town::HOUSES.iter().enumerate() {
-                village::house(&mut s, &mut stage.lamps, *h, n as i32);
+            // Each house by itself, so that those behind one's back are not drawn.
+            for n in 0..=town::HOUSES.len() {
+                let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+                match town::HOUSES.get(n) {
+                    Some(h) => village::house(&mut s, &mut stage.lamps, *h, n as i32),
+                    None => village::chapel(&mut s, &mut stage.lamps),
+                }
+                stage.all.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+                if !s.glow.is_empty() {
+                    stage.all.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+                }
             }
-            village::chapel(&mut s, &mut stage.lamps);
-            stage.all.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
-            stage.all.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
         }
     }
     let (gw, gh) = (floor.w.div_euclid(SQUARE) + 1, floor.h.div_euclid(SQUARE) + 1);
@@ -601,6 +606,19 @@ pub fn build(
             if !water.is_empty() {
                 let material = stage.water.clone().expect("it was made above");
                 made.push(commands.spawn((Mesh3d(meshes.add(water.build())), MeshMaterial3d(material), Transform::IDENTITY, NotShadowCaster)).id());
+            }
+            if st.town {
+                // Cobbles and grass, in smaller squares, and only underfoot.
+                const PART: i32 = SQUARE / 2;
+                for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+                    for c in (0..PART * PART).map(|k| IVec2::new(x * SQUARE + i * PART + k % PART, y * SQUARE + j * PART + k / PART)) {
+                        village::underfoot(&mut s, floor, c);
+                    }
+                    if !s.lit.is_empty() {
+                        made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, NotShadowCaster, super::lod::Reach(19.0))).id());
+                    }
+                }
             }
             stage.squares.insert((x, y), made);
         }
@@ -894,6 +912,9 @@ pub fn move_things(
         t.rotation = Quat::from_rotation_y(yaw + turn(yaw, want) * (1.0 - (-4.0 * dt).exp()));
         // The eyes come round before the feet do.
         let far = hero.distance(p.at);
+        if far > 40.0 {
+            continue;
+        }
         let look = if far < 9.0 { Vec2::new(turn(yaw, toward(hero - p.at)).clamp(-1.3, 1.3), 0.02) } else { Vec2::ZERO };
         who.doll.drive(&puppet::at_rest(who.who, now, seed, look, talk && far < 3.2, false), dt, &mut put);
     }
@@ -922,7 +943,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let moon = BlockModel::new().cylinder(P::Cream, [0.0; 3], [26.0, 0.2, 26.0]).rotated([90.0, 0.0, 0.0]);
     art.add_model(&mut stars, &mut MeshBuilder::default(), &moon, Transform::from_translation(Vec3::new(-0.45, 0.42, -0.78).normalize() * 296.0).looking_at(Vec3::ZERO, Vec3::Y));
     let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, ..default() });
-    commands.spawn((Sky, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
+    commands.spawn((Sky, super::lod::AsItIs, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
 }
 
 /// How bright a lamp is just now, 1 being as bright as it goes. Some are nearly done.
@@ -938,11 +959,12 @@ pub fn flicker(l: &Lamp, now: f32, fails: bool) -> f32 {
     if bad { steady * (0.35 + 0.65 * f32::from(u8::from(noise(Vec3::new(now * 11.0, seed, 5.0)) > 0.0))) } else { steady }
 }
 
-pub fn shine(o: Res<Options>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
+pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
     let from = eye.at;
-    let mut all: Vec<(f32, Lamp)> = stage.lamps.iter().chain(&extra.0).map(|l| (l.at.distance(from) - l.reach * 0.5, *l)).filter(|(d, _)| *d < 34.0).collect();
+    let mut all: Vec<(f32, Lamp)> = stage.lamps.iter().chain(&extra.0).map(|l| (l.at.distance(from) - l.reach * 0.9, *l)).filter(|(d, _)| *d < 34.0).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let now = time.elapsed_secs();
+    all.truncate(worth.lights());
     for (p, mut light, mut t) in &mut pool {
         let Some((d, l)) = all.get(p.0) else {
             light.intensity = 0.0;

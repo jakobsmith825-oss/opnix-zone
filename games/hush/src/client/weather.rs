@@ -58,12 +58,13 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; at.len()]).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at);
     let (mesh, wet) = (meshes.add(mesh), materials.add(StandardMaterial { base_color: Color::srgba(0.55, 0.62, 0.68, 0.30), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() }));
     for i in 0..2 {
-        commands.spawn((Rain(i as f32), Mesh3d(mesh.clone()), MeshMaterial3d(wet.clone()), Transform::default(), none(), bevy::render::view::NoFrustumCulling));
+        commands.spawn((Rain(i as f32), super::lod::AsItIs, Mesh3d(mesh.clone()), MeshMaterial3d(wet.clone()), Transform::default(), none(), bevy::render::view::NoFrustumCulling));
     }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn blow(
+    worth: Res<super::lod::Worth>,
     time: Res<Time>, play: Res<Play>, o: Res<Options>, eye: Res<Eye>, stage: Res<Stage>, extra: Res<Shines>, mut materials: ResMut<Assets<StandardMaterial>>,
     mut haloes: Query<(&Halo, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), (Without<Mist>, Without<Rain>)>,
     mut mists: Query<(&Mist, &mut Transform, &mut Visibility, &MeshMaterial3d<StandardMaterial>), (Without<Halo>, Without<Rain>)>,
@@ -104,7 +105,7 @@ pub fn blow(
         let at = home - ((home - from.xz()) / SPAN).round() * SPAN;
         let gap = at.distance(from.xz());
         let open = floor.tile_at(at) != Tile::House && (town || floor.tile_at(at).sees());
-        if !wild || !open {
+        if !wild || !open || m.0 >= worth.mist() {
             v.set_if_neq(Visibility::Hidden);
             continue;
         }

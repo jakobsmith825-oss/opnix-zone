@@ -167,7 +167,7 @@ fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
 pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let target = images.add(oz_client::view::target_image(640, 360));
     commands.insert_resource(Target(target.clone()));
-    commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() }, Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 30.0, ..default() }.build(), Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
     commands.insert_resource(AmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
     commands
         .spawn((
@@ -247,7 +247,7 @@ pub fn see(
     time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<AmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
     mut camera: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Retro), With<WorldEye>>,
     mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
-    mut hands: Query<&mut Visibility, With<Hands>>, mut sky: Query<&mut Camera, With<WorldEye>>,
+    mut hands: Query<&mut Visibility, With<Hands>>, mut sky: Query<&mut Camera, With<WorldEye>>, worth: Res<super::lod::Worth>,
     mut right: Query<&mut Transform, (With<Right>, Without<WorldEye>, Without<Left>)>, mut left: Query<&mut Transform, (With<Left>, Without<WorldEye>, Without<Right>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
@@ -268,7 +268,7 @@ pub fn see(
     ambient.color = Color::srgb(0.45 + tint.x * 0.55, 0.45 + tint.y * 0.55, 0.45 + tint.z * 0.55);
     ambient.brightness = if town { 300.0 } else { 62.0 * glow };
     if let Ok(mut m) = moon.single_mut() {
-        m.shadows_enabled = town && o.on(Set::Shadows);
+        m.shadows_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
         m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
     }
     retro.enabled = f32::from(u8::from(o.on(Set::Inks) || o.on(Set::Dither)));
@@ -395,7 +395,7 @@ pub fn see(
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.intensity = if lit { 640_000.0 * flick * low } else { 5_000.0 };
         l.range = if lit { 21.0 } else { 6.0 };
-        l.shadows_enabled = o.on(Set::Shadows) && lit;
+        l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
     if let Ok(mut l) = glimmer.single_mut() {
         l.color = if lit || town { Color::srgb(1.0, 0.90, 0.78) } else { Color::srgb(0.6, 0.7, 1.0) };

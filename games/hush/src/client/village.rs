@@ -449,22 +449,27 @@ fn lie(p: Vec2) -> f32 {
 
 const PUDDLE: f32 = -0.062;
 
+/// Dark gathers along the foot of a house.
+fn shade(floor: &Floor, p: Vec2) -> f32 {
+    let near = crate::sim::map::AROUND.iter().any(|w| matches!(floor.tile_at(p + w.as_vec2()), Tile::House | Tile::Rock));
+    if near { 0.55 } else { 1.0 }
+}
+
+fn bridged(floor: &Floor, c: IVec2) -> bool {
+    floor.tile(c) == Tile::Path && (43..53).contains(&c.x) && [IVec2::Y, -IVec2::Y].iter().any(|w| floor.tile(c + *w) == Tile::Deep)
+}
+
 /// Mud, and what is left of the cobbles, and what has collected in the low places.
 pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) {
     let r = |k: i32| hash(c.x, c.y, 100 + k);
     let low = c.as_vec2() * CELL;
     let path = |p: Vec2| floor.tile_at(p) == Tile::Path;
-    let bridge = floor.tile(c) == Tile::Path && (43..53).contains(&c.x) && [IVec2::Y, -IVec2::Y].iter().any(|w| floor.tile(c + *w) == Tile::Deep);
-    let wall = |p: Vec2| {
-        // Shade gathers along the foot of a house.
-        let mut near: f32 = 1.0;
-        for w in crate::sim::map::AROUND {
-            if matches!(floor.tile_at(p + w.as_vec2() * 1.0), Tile::House | Tile::Rock) {
-                near = near.min(0.55);
-            }
-        }
-        near
-    };
+    let bridge = bridged(floor, c);
+    // Nobody will ever see under the middle of a house.
+    let round = (-1..=1).flat_map(|y| (-1..=1).map(move |x| IVec2::new(x, y)));
+    if round.into_iter().all(|w| floor.tile(c + w) == Tile::House) {
+        return;
+    }
     if bridge {
         // Boards, not all of them.
         let still = Bend { at: Vec3::ZERO, turn: Quat::IDENTITY, tall: 9.0, long: 9e9, lean: Vec2::ZERO, twist: 0.0, sag: 0.0, seed: 3.0 };
@@ -498,7 +503,7 @@ pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) 
             let bare = noise(v3(mid, 40.0) * 0.33);
             let paint = if path(mid + stray) { if bare > 0.18 { P::Wood } else { P::Rock } } else if bare > 0.05 { P::Wood } else { P::Leaf };
             let base = match paint { P::Rock => 0.42, P::Wood => 0.24, _ => 0.34 };
-            let tint = p.map(|q| base * wall(q) * (1.0 + 0.5 * noise(v3(q, 12.0) * 0.5) + 0.25 * noise(v3(q, 2.0) * 1.9)) * if lie(q) < PUDDLE + 0.02 { 0.5 } else { 1.0 });
+            let tint = p.map(|q| base * shade(floor, q) * (1.0 + 0.5 * noise(v3(q, 12.0) * 0.5) + 0.25 * noise(v3(q, 2.0) * 1.9)) * if lie(q) < PUDDLE + 0.02 { 0.5 } else { 1.0 });
             s.quad(p.map(|q| v3(q, lie(q))), paint, tint);
             if p.iter().any(|q| lie(*q) < PUDDLE) {
                 for k in [0, 1, 2, 0, 2, 3] {
@@ -507,10 +512,15 @@ pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) 
             }
         }
     }
-    let house = floor.tile(c) == Tile::House;
-    if house {
+}
+
+/// What lies on the ground and is too small to be seen from across the square.
+pub fn underfoot(s: &mut Shaper, floor: &Floor, c: IVec2) {
+    if !matches!(floor.tile(c), Tile::Floor | Tile::Path | Tile::Tree | Tile::Fence) || bridged(floor, c) {
         return;
     }
+    let low = c.as_vec2() * CELL;
+    let path = |p: Vec2| floor.tile_at(p) == Tile::Path;
     // Cobbles, where there still are any.
     for k in 0..26 {
         let h = |n: i32| hash(c.x * 61 + k, c.y * 53 + n, 120);
@@ -518,7 +528,7 @@ pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) 
         let stray = Vec2::new(noise(v3(q, 3.0) * 0.7), noise(v3(q, 90.0) * 0.7)) * 1.1;
         if path(q + stray) && noise(v3(q, 40.0) * 0.33) < 0.16 + h(2) * 0.12 {
             let (y, size, turn) = (lie(q), 0.19 + h(3) * 0.12, h(4) * TAU);
-            let tint = (0.34 + h(5) * 0.30) * wall(q);
+            let tint = (0.34 + h(5) * 0.30) * shade(floor, q);
             let up = 0.035 + h(6) * 0.045;
             let p = |i: i32, k: f32, up: f32| {
                 let a = turn + i as f32 / 6.0 * TAU;
@@ -567,17 +577,18 @@ pub fn tree(n: i32) -> Shape {
         // A branch never goes the way it meant to.
         let mut path = vec![(at, thick)];
         let (mut p, mut w) = (at, way);
-        for i in 1..=4 {
+        let steps = [2, 3, 4, 4, 4][left as usize];
+        for i in 1..=steps {
             w = (w + v(h() - 0.5, (h() - 0.42) * 0.7, h() - 0.5) * 0.75).normalize();
-            p += w * long / 4.0;
-            path.push((p, thick * (1.0 - 0.13 * i as f32)));
+            p += w * long / steps as f32;
+            path.push((p, thick * (1.0 - 0.52 * i as f32 / steps as f32)));
         }
         let forks: Vec<(Vec3, Vec3)> = (0..if left > 2 { 3 } else { 2 }).map(|i| {
-            let from = path[if i == 0 { 4 } else { 2 + (h() * 2.0) as usize }].0;
+            let from = path[if i == 0 { steps } else { steps / 2 + (h() * 2.0) as usize % 2 }].0;
             let side = Quat::from_rotation_y(h() * TAU) * v(0.9, 0.35 + h() * 0.5, 0.0);
             (from, (w * 0.7 + side).normalize())
         }).collect();
-        s.tube(&path, if left > 2 { 8 } else { 4 }, BARK);
+        s.tube(&path, [3, 3, 4, 6, 8][left as usize], BARK);
         if left > 0 {
             for (from, to) in forks {
                 grow(s, n, seed, from, to, long * 0.68, thick * 0.50, left - 1);

@@ -75,7 +75,7 @@ impl Action for Do {
 #[rustfmt::skip]
 pub enum Set {
     // The picture.
-    Pixels, Inks, Dither, Bright, View, Shadows, Full, Vsync,
+    Pixels, Detail, Inks, Dither, Bright, View, Shadows, Full, Vsync,
     // What the head and the screen do.
     Shake, Bob, Flash, Numbers, Words, Compass, Blood,
     // Sound.
@@ -112,8 +112,9 @@ const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind
 }
 
 /// In the order of [`Set`].
-const KNOBS: [Knob; 33] = [
+const KNOBS: [Knob; 34] = [
     knob(Set::Pixels, 0, "pixels", "PIXELS", Kind::Pick(&["HUGE", "LARGE", "OLD", "FINE", "FINER", "ALL OF THEM"]), 3, "HOW LARGE EACH ONE IS. LARGER IS OLDER, AND FASTER TO DRAW."),
+    knob(Set::Detail, 0, "detail", "DETAIL", Kind::Pick(&["AUTO", "LOW", "MEDIUM", "HIGH"]), 0, "HOW MUCH IS DRAWN. AUTO WATCHES HOW FAST YOUR MACHINE KEEPS UP."),
     knob(Set::Inks, 0, "inks", "OLD COLOURS", Kind::Level(0, 100, 10), 70, "HOW CLOSELY THE PICTURE KEEPS TO FORTY-SIX COLOURS, AS AN OLD CARD WOULD."),
     knob(Set::Dither, 0, "speckle", "SPECKLE", Kind::Level(0, 100, 10), 40, "THE DOTS BETWEEN ONE COLOUR AND THE NEXT."),
     knob(Set::Bright, 0, "bright", "BRIGHTNESS", Kind::Level(50, 170, 5), 100, "TURN IT UP UNTIL YOU CAN JUST SEE THE CORNERS. NO FARTHER."),
