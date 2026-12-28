@@ -1,0 +1,439 @@
+//! One evening's play: a delver on a floor, and everything on it with them.
+
+use super::{
+    build,
+    foe::Foe,
+    hero::Body,
+    map::{Floor, Prop, Tile, ahead, toward},
+    menu::{Goods, MenuInput, Open, Page, Tab, Then},
+    save::Save,
+    town,
+};
+use crate::data::{
+    arms::{Element, Path},
+    foes::{Kind, Missile},
+    magic::Spell,
+    gear::{Trait, Use, What},
+    perks::{Perk, Sum},
+    regions::{self, REGIONS},
+    story,
+};
+use glam::Vec2;
+use oz_core::rng::Rng;
+
+pub const STEP: f32 = 1.0 / 60.0;
+
+/// What the buttons say. `light`, `heavy` and the rest are true on the step they go down.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    pub walk: Vec2,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub sprint: bool,
+    pub light: bool,
+    pub light_held: bool,
+    pub heavy: bool,
+    pub block: bool,
+    pub dodge: bool,
+    pub act: bool,
+    pub cast: bool,
+    pub item: bool,
+    pub swap: bool,
+    pub lamp: bool,
+    pub lock: bool,
+    pub lock_step: i32,
+    pub spell_step: i32,
+    pub item_step: i32,
+    pub pack: bool,
+    pub journal: bool,
+    pub pause: bool,
+    pub menu: MenuInput,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[rustfmt::skip]
+pub enum Snd {
+    Step, WetStep, Dodge, Clean, Swing, BigSwing, Loose, Hit, BigHit, Reel, Kill, Block, Perfect, GuardBreak, Hurt, Tired,
+    Wind, Now, Grab, Slam, Throw, Bell, Knell, Fire, Frost, Light, Heal, Ward, Blink, Drink, Gold, Find, Chest, Urn, Door, Gate, Locked, Secret,
+    Lever, Spring, Snare, Water, Wake, FoeDie, LordWake, LordPart, LordDie, Level, Learn, Move, Accept, Back, Buy, Deny, Sleep, Fall, Talk, Lamp, LampOut, Draft,
+}
+
+/// Something that happened, for whoever shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fx {
+    /// A sound, and where it came from if it was not the delver's own.
+    Sound(Snd, Option<Vec2>),
+    /// The hands began a blow: which way, how long until it lands, and until it is over.
+    Swing(Path, f32, f32),
+    /// Harm done: where, how much, whether it was a great one.
+    Harm { at: Vec2, high: f32, amount: f32, great: bool, element: Element },
+    /// Bits flying off something.
+    Chips { at: Vec2, high: f32, element: Element, many: u8, from: Vec2 },
+    /// A ring running out along the floor.
+    Wave { at: Vec2, radius: f32, element: Element },
+    Shake(f32),
+    /// The head is knocked this way (the hurt, or the heft of a blow).
+    Knock(Vec2),
+    Rumble(f32, f32, f32),
+    /// Red at the edges, 0..1.
+    Bleed(f32),
+    /// Large words across the middle, and small ones under them.
+    Banner(String, String),
+    /// A line at the side.
+    Note(String),
+    /// The floor changed: build it all again.
+    Enter,
+    /// Tiles or props changed.
+    Changed,
+    Saved,
+}
+
+/// Something in flight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub id: u32,
+    pub at: Vec2,
+    pub way: Vec2,
+    pub harm: f32,
+    pub shake: f32,
+    pub element: Element,
+    /// Thrown by a foe, or by the delver.
+    pub theirs: bool,
+    pub missile: Missile,
+    pub left: f32,
+    pub blast: f32,
+    pub pierce: bool,
+    pub hit: [u32; 6],
+    /// Loosed by a spell (rather than a bow).
+    pub spell: bool,
+}
+
+/// A place on the floor that keeps working.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub at: Vec2,
+    pub radius: f32,
+    pub harm: f32,
+    pub element: Element,
+    pub left: f32,
+    pub tick: f32,
+    pub theirs: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Loot {
+    Gold(u32),
+    Use(Use),
+    Thing(What, u8, Vec<Trait>, Option<u8>),
+    Book(Spell),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drop {
+    pub id: u32,
+    pub at: Vec2,
+    pub loot: Loot,
+    pub age: f32,
+}
+
+/// A moth that came to the lamp.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Friend {
+    pub at: Vec2,
+    pub left: f32,
+    pub wait: f32,
+}
+
+pub struct Game {
+    pub save: Save,
+    pub sum: Sum,
+    pub floor: Floor,
+    pub body: Body,
+    pub foes: Vec<Foe>,
+    pub shots: Vec<Shot>,
+    pub fields: Vec<Field>,
+    pub drops: Vec<Drop>,
+    pub friend: Option<Friend>,
+    /// Cells that have been seen, for the map.
+    pub seen: Vec<bool>,
+    pub keys: u8,
+    pub time: f32,
+    /// Seconds the world holds still, and seconds it crawls.
+    pub hitstop: f32,
+    pub crawl: f32,
+    pub fx: Vec<Fx>,
+    pub pages: Vec<Open>,
+    /// Steps from the delver to everywhere, kept up as they move.
+    pub flow: Vec<u16>,
+    pub(super) flow_from: glam::IVec2,
+    /// The guardian whose hall is shut, by id.
+    pub lord: Option<u32>,
+    pub rng: Rng,
+    pub(super) ids: u32,
+    /// Set when the evening is to end: back to the title.
+    pub leave: bool,
+    pub(super) drafts: Vec<glam::IVec2>,
+    /// Seconds since the last of life went.
+    pub dying: Option<f32>,
+    /// What the shops have today.
+    pub shelves: Vec<(story::Who, Vec<Goods>)>,
+    pub tab: Tab,
+    /// The player asked for the settings, which are not the rules' business.
+    pub settings: bool,
+}
+
+impl Game {
+    /// Takes a delver up where they were left: always in the town.
+    pub fn new(save: Save) -> Self {
+        let floor = town::build(&save);
+        let sum = save.sum();
+        let mut game = Self {
+            body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
+            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), pages: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false,
+        };
+        if game.save.errands.is_empty() {
+            let quest = crate::data::quests::Quest::Stair;
+            game.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
+        }
+        game.restock();
+        game.enter(0);
+        if game.save.met.is_empty() {
+            game.say("", story::OPENING, Then::Nothing);
+        }
+        game
+    }
+
+    pub fn in_town(&self) -> bool {
+        self.floor.number == 0
+    }
+
+    pub fn id(&mut self) -> u32 {
+        self.ids += 1;
+        self.ids
+    }
+
+    pub fn sound(&mut self, sound: Snd) {
+        self.fx.push(Fx::Sound(sound, None));
+    }
+    pub fn sound_at(&mut self, sound: Snd, at: Vec2) {
+        self.fx.push(Fx::Sound(sound, Some(at)));
+    }
+    pub fn note(&mut self, text: impl Into<String>) {
+        self.fx.push(Fx::Note(text.into()));
+    }
+
+    /// The level foes here are.
+    pub fn level(&self) -> f32 {
+        if self.in_town() { 1.0 } else { regions::level(self.depth()) + self.save.again as f32 * 12.0 }
+    }
+
+    /// Goes to a floor (0 is the town).
+    pub fn enter(&mut self, number: u16) {
+        self.keep_body();
+        self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
+        self.settle();
+        if number > 0 {
+            self.save.deepest = self.save.deepest.max(number);
+            self.reached(number);
+            let region = &REGIONS[self.floor.region];
+            let sub = if number > regions::BOTTOM {
+                format!("THE DEEP STAIR, FLOOR {}", number - regions::BOTTOM)
+            } else {
+                format!("FLOOR {} OF {}", (number - 1) % regions::FLOORS + 1, regions::FLOORS)
+            };
+            let about = if (number - 1) % regions::FLOORS == 0 && !region.about.is_empty() { format!("{sub}.  {}", region.about) } else { sub };
+            self.fx.push(Fx::Banner(region.name.into(), about));
+        } else {
+            self.fx.push(Fx::Banner("LOWMARCH".into(), String::new()));
+        }
+        self.fx.push(Fx::Enter);
+    }
+
+    /// Stands the delver and everyone else on the floor that is there now.
+    pub(super) fn settle(&mut self) {
+        self.body = Body::new(&self.save, &self.sum, self.floor.start, self.floor.start_yaw);
+        (self.shots, self.fields, self.drops, self.friend) = (Vec::new(), Vec::new(), Vec::new(), None);
+        (self.keys, self.lord, self.hitstop, self.crawl) = (0, None, 0.0, 0.0);
+        self.seen = vec![self.in_town(); self.floor.tiles.len()];
+        self.flow_from = glam::IVec2::MIN;
+        self.drafts.clear();
+        let level = self.level();
+        let spawns = self.floor.foes.clone();
+        self.foes.clear();
+        for (kind, at) in spawns {
+            self.add_foe(kind, at, level);
+        }
+        self.walk_flow();
+    }
+
+    pub fn add_foe(&mut self, kind: Kind, at: Vec2, level: f32) -> u32 {
+        let id = self.id();
+        let yaw = self.rng.range(-3.1, 3.1);
+        let mut foe = Foe::new(id, kind, at, yaw, level);
+        if kind.is_lord() || kind == Kind::Straw {
+            foe.yaw = toward(self.floor.start - at);
+        }
+        self.foes.push(foe);
+        id
+    }
+
+    /// Writes what the body has left into the save.
+    pub fn keep_body(&mut self) {
+        self.save.life = self.body.life.max(1.0);
+        self.save.spirit = self.body.spirit;
+    }
+
+    /// Adds everything up again after something changed.
+    pub fn tally(&mut self) {
+        self.sum = self.save.sum();
+        let (life, spirit, breath) = (self.save.max_life(&self.sum), self.save.max_spirit(&self.sum), self.save.max_breath(&self.sum));
+        let b = &mut self.body;
+        (b.max_life, b.max_spirit, b.max_breath) = (life, spirit, breath);
+        (b.life, b.spirit, b.breath) = (b.life.min(life), b.spirit.min(spirit), b.breath.min(breath));
+    }
+
+    pub fn paused(&self) -> bool {
+        !self.pages.is_empty()
+    }
+
+    /// One sixtieth of a second.
+    pub fn step(&mut self, input: &Input) {
+        if self.paused() {
+            self.menu_step(&input.menu);
+            return;
+        }
+        if self.dying.is_some() {
+            self.foes_step(STEP * 0.4);
+            self.fall();
+            return;
+        }
+        self.save.played += STEP;
+        self.hear(input);
+        if input.pause {
+            self.open(Page::Pause);
+            self.sound(Snd::Accept);
+            return;
+        }
+        if input.pack {
+            self.open(Page::Book(self.tab));
+            self.sound(Snd::Accept);
+            return;
+        }
+        if input.journal {
+            self.open(Page::Book(Tab::Map));
+            self.sound(Snd::Accept);
+            return;
+        }
+        if self.hitstop > 0.0 {
+            self.hitstop -= STEP;
+            return;
+        }
+        // After a clean dodge everything crawls but you.
+        let crawling = self.crawl > 0.0;
+        self.crawl -= STEP;
+        self.time += STEP;
+        self.hero_step(input, if crawling { STEP * 0.8 } else { STEP });
+        let world = if crawling { STEP * 0.25 } else { STEP };
+        self.foes_step(world);
+        self.shots_step(world);
+        self.fields_step(world);
+        self.friend_step(STEP);
+        self.drops_step(STEP);
+        self.floor_step(STEP);
+        if self.body.life <= 0.0 && !self.paused() {
+            self.fall();
+        }
+    }
+
+    /// Keeps the field of steps to the delver, and what has been seen.
+    pub(super) fn walk_flow(&mut self) {
+        let from = Floor::cell(self.body.at);
+        if from == self.flow_from {
+            return;
+        }
+        self.flow_from = from;
+        self.flow = self.floor.distances(from, |t| t.walks() || t == Tile::Door);
+        let lit = if self.save.lamp && self.save.oil > 0.0 || self.sum.has(Perk::NightEye) { 6 } else { 3 };
+        for y in -lit..=lit {
+            for x in -lit..=lit {
+                let c = from + glam::IVec2::new(x, y);
+                if x * x + y * y > lit * lit + 2 {
+                    continue;
+                }
+                let Some(i) = self.floor.index(c) else { continue };
+                if self.seen[i] {
+                    continue;
+                }
+                // A wall is seen when the open cell before it is.
+                let open = self.floor.tiles[i].sees();
+                let near = if open { c } else { c - glam::IVec2::new(x.signum(), y.signum()) };
+                self.seen[i] = self.floor.sees(self.body.at, Floor::middle(near)) || !open && self.floor.sees(self.body.at, Floor::middle(c - glam::IVec2::new(x.signum(), 0))) || !open && self.floor.sees(self.body.at, Floor::middle(c - glam::IVec2::new(0, y.signum())));
+            }
+        }
+    }
+
+    pub fn throw(&mut self, at: Vec2, way: Vec2, theirs: bool, missile: Missile, speed: f32, harm: f32, element: Element) -> &mut Shot {
+        let id = self.id();
+        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, harm, shake: 0.8, element, theirs, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
+        self.shots.last_mut().expect("it was just pushed")
+    }
+
+    pub fn drop_loot(&mut self, at: Vec2, loot: Loot) {
+        let id = self.id();
+        let mut to = at + Vec2::from_angle(self.rng.range(0.0, 6.3)) * self.rng.range(0.3, 0.9);
+        if !self.floor.tile_at(to).walks() {
+            to = at;
+        }
+        self.drops.push(Drop { id, at: to, loot, age: 0.0 });
+    }
+
+    /// Something worth having for this floor.
+    pub fn drop_find(&mut self, at: Vec2, luck: u32) {
+        let floor = self.depth();
+        let (what, tier, traits, named) = self.save.roll(&mut self.rng, floor, luck);
+        self.drop_loot(at, Loot::Thing(what, tier, traits, named));
+    }
+
+    /// What is ahead that can be used, and what doing so is called.
+    pub fn prompt(&self) -> Option<(Target, String)> {
+        let b = &self.body;
+        let way = ahead(b.yaw);
+        let mut best: Option<(f32, usize)> = None;
+        for (i, p) in self.floor.props.iter().enumerate() {
+            let to = p.at - b.at;
+            let gap = to.length();
+            let reach = if matches!(p.prop, Prop::Well) { 3.4 } else { build::REACH + 0.6 };
+            if gap > reach || p.prop.quiet(p.used) || gap > 0.7 && to.normalize().dot(way) < 0.35 {
+                continue;
+            }
+            if best.is_none_or(|(d, _)| gap < d) {
+                best = Some((gap, i));
+            }
+        }
+        if let Some((_, i)) = best {
+            return Some((Target::Prop(i), self.prop_words(i)));
+        }
+        for far in [1.2, 2.0] {
+            let cell = Floor::cell(b.at + way * far);
+            let words = match self.floor.tile(cell) {
+                Tile::Door => "OPEN",
+                Tile::Open if Floor::cell(b.at) != cell && self.lord.is_none() && far > 1.5 => "SHUT THE DOOR",
+                Tile::Locked if self.keys > 0 => "UNLOCK",
+                Tile::Locked => "LOCKED: FIND A KEY ON THIS FLOOR",
+                Tile::Gate if self.lord.is_some() => return None,
+                Tile::Gate => "SHUT: SOMETHING HERE RAISES IT",
+                Tile::Hidden if self.drafts.contains(&cell) => "PUSH",
+                _ => continue,
+            };
+            return Some((Target::Tile(cell), words.into()));
+        }
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Target {
+    Prop(usize),
+    Tile(glam::IVec2),
+}

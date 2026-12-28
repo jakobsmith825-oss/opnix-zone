@@ -1,0 +1,438 @@
+//! One delver: everything that is kept between floors and between evenings, and the sums
+//! that follow from it. Three can be kept side by side.
+
+use crate::data::{
+    foes::Kind,
+    gear::{NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
+    charms::CHARMS,
+    magic::Spell,
+    people::{CALLINGS, PEOPLES},
+    perks::{Perk, Sum},
+    quests::Quest,
+    regions,
+    skills::{self, SKILLS},
+    story::{Act, Ending, Who},
+};
+use oz_core::rng::Rng;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Raise it when an old file can no longer be read.
+const VERSION: u32 = 1;
+pub const SLOTS: usize = 3;
+/// How many things fit in the pack.
+pub const PACK: usize = 60;
+pub const CHARMS_WORN: usize = 3;
+pub const SPELLS_READY: usize = 4;
+
+/// A quest that has been taken: which step, and how far along.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Errand {
+    pub quest: Quest,
+    pub step: u8,
+    pub count: u16,
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Save {
+    pub name: String,
+    pub people: u8,
+    pub calling: u8,
+    pub level: u32,
+    pub lesson: u32,
+    pub points: u32,
+    pub skills: Vec<u8>,
+    pub gold: u32,
+    pub life: f32,
+    pub spirit: f32,
+    /// 0..1.
+    pub oil: f32,
+    pub lamp: bool,
+    /// Life given away for good.
+    pub given: i32,
+
+    pub pack: Vec<Thing>,
+    pub next_id: u32,
+    pub hands: [Option<u32>; 2],
+    pub hand: u8,
+    pub worn: [Option<u32>; 5],
+    pub charms: [Option<u32>; CHARMS_WORN],
+    pub uses: Vec<u8>,
+    pub ready_use: u8,
+    pub spells: Vec<Spell>,
+    pub ready: Vec<Spell>,
+    pub ready_at: u8,
+
+    pub seed: u64,
+    /// How many times they have slept: every floor is new after.
+    pub nights: u32,
+    pub falls: u32,
+    /// The deepest floor reached, and guardians beaten (floors).
+    pub deepest: u16,
+    pub beaten: Vec<u16>,
+    pub errands: Vec<Errand>,
+    pub bells: Vec<u8>,
+    /// Those of the four who were found and told.
+    pub freed: Vec<Who>,
+    pub heartbell: bool,
+    pub knows: bool,
+    pub mae_spared: bool,
+    pub mae_met: bool,
+    pub ending: Option<Ending>,
+    pub again: u32,
+    pub met: Vec<Who>,
+    pub straw_hits: u32,
+    pub fifth_beaten: bool,
+    pub mire_beaten: bool,
+    pub felled: Vec<(Kind, u32)>,
+    pub tablets: Vec<(u8, u8)>,
+    pub named_found: Vec<u8>,
+    pub second_wind: bool,
+    pub played: f32,
+}
+
+impl Save {
+    pub fn new(name: &str, people: u8, calling: u8, seed: u64) -> Self {
+        let (people, calling) = (people % 6, calling % 6);
+        let facts = &CALLINGS[usize::from(calling)];
+        let mut save = Self {
+            name: name.into(), people, calling, level: 1, lesson: 0, points: 1, skills: vec![0; SKILLS.len()], gold: 40,
+            life: 1.0, spirit: 1.0, oil: 1.0, lamp: true, given: 0,
+            pack: Vec::new(), next_id: 1, hands: [None; 2], hand: 0, worn: [None; 5], charms: [None; 3],
+            uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
+            seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
+            heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0,
+        };
+        for (hand, weapon) in facts.arms.into_iter().enumerate() {
+            let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
+            save.hands[hand] = Some(id);
+        }
+        for slot in [Slot::Shield, Slot::Coat] {
+            let id = save.gain(What::Worn(slot), 0, Vec::new(), None);
+            save.worn[slot as usize] = Some(id);
+        }
+        save.uses[Use::Tonic as usize] = 3;
+        save.uses[Use::Oil as usize] = 1;
+        for thing in &mut save.pack {
+            thing.fresh = false;
+        }
+        save.skills[skills::first(facts.branch)] = 1;
+        let sum = save.sum();
+        (save.life, save.spirit) = (save.max_life(&sum), save.max_spirit(&sum));
+        save
+    }
+
+    /// Puts a new thing in the pack and says which it is. A full pack still takes it.
+    pub fn gain(&mut self, what: What, tier: u8, traits: Vec<Trait>, named: Option<u8>) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        if let Some(named) = named {
+            self.named_found.push(named);
+        }
+        self.pack.push(Thing { id, what, tier, plus: 0, traits, named, fresh: true, kept: false });
+        id
+    }
+
+    pub fn thing(&self, id: u32) -> Option<&Thing> {
+        self.pack.iter().find(|t| t.id == id)
+    }
+
+    pub fn is_on(&self, id: u32) -> bool {
+        self.hands.iter().chain(&self.worn).chain(&self.charms).any(|on| *on == Some(id))
+    }
+
+    pub fn arm(&self) -> Option<&Thing> {
+        self.thing(self.hands[usize::from(self.hand) % 2]?)
+    }
+
+    /// Puts it on, or takes it off if it is on. Weapons take the hand that is not in use
+    /// only if the other is empty; charms push the oldest out.
+    pub fn wear(&mut self, id: u32) {
+        if self.is_on(id) {
+            for on in self.worn.iter_mut().chain(&mut self.charms) {
+                if *on == Some(id) {
+                    *on = None;
+                }
+            }
+            // A delver never has empty hands: a weapon that is on swaps to the hand in use.
+            if let Some(hand) = self.hands.iter().position(|h| *h == Some(id)) {
+                self.hand = hand as u8;
+            }
+            return;
+        }
+        let Some(what) = self.thing(id).map(|t| t.what) else { return };
+        match what {
+            What::Arm(_) => {
+                let hand = self.hands.iter().position(Option::is_none).unwrap_or(usize::from(self.hand) % 2);
+                self.hands[hand] = Some(id);
+                self.hand = hand as u8;
+            }
+            What::Worn(slot) => self.worn[slot as usize] = Some(id),
+            What::Charm(kind) => {
+                // Never two of the same.
+                if self.charms.iter().flatten().any(|c| self.thing(*c).is_some_and(|t| t.what == What::Charm(kind))) {
+                    return;
+                }
+                if let Some(empty) = self.charms.iter_mut().find(|c| c.is_none()) {
+                    *empty = Some(id);
+                } else {
+                    self.charms.rotate_left(1);
+                    self.charms[CHARMS_WORN - 1] = Some(id);
+                }
+            }
+        }
+    }
+
+    /// Everything that makes them stronger, added up.
+    pub fn sum(&self) -> Sum {
+        let mut sum = Sum::default();
+        sum.add(PEOPLES[usize::from(self.people) % 6].perks);
+        sum.add(CALLINGS[usize::from(self.calling) % 6].perks);
+        for (skill, rank) in SKILLS.iter().zip(&self.skills) {
+            for _ in 0..*rank {
+                sum.add(skill.perks);
+            }
+        }
+        let on = self.worn.iter().chain(&self.charms).chain([&self.hands[usize::from(self.hand) % 2]]);
+        for thing in on.flatten().filter_map(|id| self.thing(*id)) {
+            sum.add(&thing.perks());
+        }
+        sum
+    }
+
+    pub fn max_life(&self, sum: &Sum) -> f32 {
+        let life = (60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(12) as f32;
+        if sum.has(Perk::Glass) { (life * 0.65).floor() } else { life }
+    }
+
+    pub fn max_spirit(&self, sum: &Sum) -> f32 {
+        (12 + self.level as i32 / 2 + sum.get(Perk::Spirit)).max(4) as f32
+    }
+
+    pub fn max_breath(&self, sum: &Sum) -> f32 {
+        (62 + sum.get(Perk::Breath)).max(30) as f32
+    }
+
+    /// What the next level takes.
+    pub fn needed(&self) -> u32 {
+        320 + 80 * (self.level - 1)
+    }
+
+    /// Learns; says how many levels it made.
+    pub fn learn(&mut self, lesson: f32) -> u32 {
+        self.lesson += lesson.round() as u32;
+        let mut levels = 0;
+        while self.lesson >= self.needed() {
+            self.lesson -= self.needed();
+            self.level += 1;
+            self.points += 1;
+            levels += 1;
+        }
+        levels
+    }
+
+    pub fn learn_skill(&mut self, skill: usize) -> bool {
+        let can = self.points > 0 && skills::open(&self.skills, skill);
+        if can {
+            self.points -= 1;
+            self.skills[skill] += 1;
+        }
+        can
+    }
+
+    pub fn count(&self, thing: Use) -> u8 {
+        self.uses[thing as usize]
+    }
+
+    /// Adds so many, up to what can be carried; says how many fitted.
+    pub fn stock(&mut self, thing: Use, many: u8) -> u8 {
+        let had = self.uses[thing as usize];
+        let now = had.saturating_add(many).min(thing.facts().3);
+        self.uses[thing as usize] = now;
+        now - had
+    }
+
+    pub fn ready_spell(&self) -> Option<Spell> {
+        self.ready.get(usize::from(self.ready_at)).or(self.ready.first()).copied()
+    }
+
+    pub fn act(&self) -> Act {
+        match self.ending {
+            Some(ending) => Act::After(ending),
+            None if self.knows => Act::Quiet,
+            None if self.heartbell => Act::Borrowed,
+            None => Act::Stair,
+        }
+    }
+
+    pub fn errand(&self, quest: Quest) -> Option<&Errand> {
+        self.errands.iter().find(|e| e.quest == quest)
+    }
+
+    pub fn is_done(&self, quest: Quest) -> bool {
+        self.errand(quest).is_some_and(|e| e.done)
+    }
+
+    /// The step a quest is on, if it is taken and not finished.
+    pub fn step_of(&self, quest: Quest) -> Option<&'static crate::data::quests::Step> {
+        let errand = self.errand(quest).filter(|e| !e.done)?;
+        quest.facts().steps.get(usize::from(errand.step))
+    }
+
+    /// Whether they could sing her awake: all four told, and all nine bells.
+    pub fn can_sing(&self) -> bool {
+        [Who::Rook, Who::Vex, Who::Orin].iter().all(|w| self.freed.contains(w)) && self.mae_spared && self.bells.len() >= regions::COUNT
+    }
+
+    pub fn fell(&mut self, kind: Kind) {
+        match self.felled.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => self.felled.push((kind, 1)),
+        }
+    }
+
+    /// Something to find on this floor. `luck` raises how good it is.
+    pub fn roll(&self, rng: &mut Rng, floor: u16, luck: u32) -> (What, u8, Vec<Trait>, Option<u8>) {
+        let region = regions::of(floor) as u8 + 1;
+        // Things past the ninth region are as strong as the floor is deep.
+        let tier = (f32::from(floor.max(1) - 1) / 3.0 + rng.range(-0.2, 0.75)).clamp(0.0, 30.0) as u8;
+        let luck = luck + self.sum().get(Perk::Find).max(0) as u32;
+        let chance = |base: f32| base * (1.0 + luck as f32 * 0.35);
+        if rng.chance(chance(0.045).min(0.5)) {
+            let new: Vec<u8> = NAMED.iter().enumerate().filter(|(i, n)| n.from.is_some_and(|r| r <= region) && !self.named_found.contains(&(*i as u8))).map(|(i, _)| i as u8).collect();
+            if let Some(named) = rng.pick(&new) {
+                return (NAMED[usize::from(*named)].what, tier, Vec::new(), Some(*named));
+            }
+        }
+        if rng.chance(chance(0.10).min(0.4)) {
+            let has = |c: u8| self.pack.iter().any(|t| t.what == What::Charm(c));
+            let new: Vec<u8> = (0..CHARMS.len() as u8).filter(|c| CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region) && !has(*c)).collect();
+            if let Some(charm) = rng.pick(&new) {
+                return (What::Charm(*charm), 0, Vec::new(), None);
+            }
+        }
+        let what = if rng.chance(0.42) {
+            // Half the time something for the hands they have.
+            let own = self.hands.iter().flatten().filter_map(|id| self.thing(*id)).map(|t| t.what).collect::<Vec<_>>();
+            if rng.chance(0.45) && !own.is_empty() { own[rng.below(own.len())] } else { What::Arm(crate::data::arms::Weapon::ALL[rng.below(12)]) }
+        } else {
+            What::Worn(Slot::ALL[rng.below(5)])
+        };
+        let mut traits = Vec::new();
+        for share in [0.62, 0.34, 0.16] {
+            if !rng.chance(chance(share).min(0.95)) {
+                break;
+            }
+            let fits: Vec<u8> = (0..TRAITS.len() as u8)
+                .filter(|t| if matches!(what, What::Arm(_)) { TRAITS[usize::from(*t)].on_arms } else { TRAITS[usize::from(*t)].on_worn })
+                .filter(|t| !traits.contains(&Trait(*t)))
+                .collect();
+            traits.extend(rng.pick(&fits).map(|t| Trait(*t)));
+        }
+        (what, tier, traits, None)
+    }
+
+    pub fn named(index: u8) -> &'static Named {
+        &NAMED[usize::from(index) % NAMED.len()]
+    }
+
+    /// Begins the story again, as strong as they are.
+    pub fn begin_again(&mut self) {
+        let keep = self.clone();
+        *self = Self {
+            deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(), heartbell: false, knows: false,
+            mae_spared: false, mae_met: false, ending: None, met: Vec::new(), again: keep.again + 1, nights: keep.nights + 1,
+            fifth_beaten: false, mire_beaten: false, tablets: Vec::new(), ..keep
+        };
+    }
+
+    pub fn path(dir: &Path, slot: usize) -> PathBuf {
+        dir.join(format!("delver{}.sav", slot + 1))
+    }
+
+    /// Writes beside the old file and then over it, so a crash never leaves half a delver.
+    pub fn write(&self, dir: &Path, slot: usize) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut bytes = VERSION.to_le_bytes().to_vec();
+        bytes.extend(bincode::serialize(self).map_err(std::io::Error::other)?);
+        let (path, new) = (Self::path(dir, slot), dir.join(format!("delver{}.new", slot + 1)));
+        std::fs::write(&new, bytes)?;
+        std::fs::rename(new, path)
+    }
+
+    pub fn read(dir: &Path, slot: usize) -> Option<Self> {
+        let bytes = std::fs::read(Self::path(dir, slot)).ok()?;
+        let (version, rest) = bytes.split_at_checked(4)?;
+        if version != VERSION.to_le_bytes() {
+            return None;
+        }
+        let save: Self = bincode::deserialize(rest).ok()?;
+        // Lists the rules walk by place must be as long as the tables.
+        (save.skills.len() == SKILLS.len() && save.uses.len() == Use::ALL.len() && save.level > 0).then_some(save)
+    }
+}
+
+/// What a plain hit does to a foe, and all the life one has, at a level: what foes are
+/// measured in.
+pub fn usual_harm(level: f32) -> f32 {
+    10.0 * (1.0 + 0.085 * (level - 1.0))
+}
+pub fn usual_life(level: f32) -> f32 {
+    65.0 + 6.2 * (level - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delver_survives_the_file() {
+        let dir = std::env::temp_dir().join(format!("hush-save-{}", std::process::id()));
+        let mut save = Save::new("ROWAN", 2, 3, 77);
+        save.learn(5000.0);
+        save.gain(What::Charm(4), 0, Vec::new(), None);
+        save.write(&dir, 1).unwrap();
+        assert_eq!(Save::read(&dir, 1), Some(save));
+        assert_eq!(Save::read(&dir, 0), None);
+        std::fs::write(Save::path(&dir, 1), b"nonsense").unwrap();
+        assert_eq!(Save::read(&dir, 1), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn wearing_swaps_and_charms_push_the_oldest_out() {
+        let mut save = Save::new("A", 0, 0, 1);
+        let coat = save.gain(What::Worn(Slot::Coat), 3, vec![Trait(12)], None);
+        let before = save.sum().get(Perk::Life);
+        save.wear(coat);
+        assert!(save.sum().get(Perk::Life) > before + 11);
+        let ids: Vec<u32> = (0..4).map(|c| save.gain(What::Charm(c), 0, Vec::new(), None)).collect();
+        for id in &ids {
+            save.wear(*id);
+        }
+        assert_eq!(save.charms, [Some(ids[1]), Some(ids[2]), Some(ids[3])]);
+        let twin = save.gain(What::Charm(3), 0, Vec::new(), None);
+        save.wear(twin);
+        assert!(!save.is_on(twin));
+        assert!(save.arm().is_some());
+    }
+
+    #[test]
+    fn named_things_are_found_once() {
+        let mut save = Save::new("A", 0, 0, 1);
+        let mut rng = Rng::new(5);
+        for _ in 0..3000 {
+            let (what, tier, traits, named) = save.roll(&mut rng, 27, 6);
+            if named.is_some() {
+                save.gain(what, tier, traits, named);
+            }
+        }
+        let mut found = save.named_found.clone();
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found.len(), save.named_found.len());
+        assert_eq!(found.len(), NAMED.iter().filter(|n| n.from.is_some()).count());
+    }
+}

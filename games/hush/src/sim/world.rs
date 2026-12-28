@@ -1,0 +1,1127 @@
+//! What is not a fight: things to open, ring, read and pick up, people to speak with,
+//! errands, guardians falling, and falling oneself.
+
+use super::{
+    build,
+    game::{Field, Friend, Fx, Game, Loot, STEP, Snd, Target},
+    hero::{Hit, Taken},
+    map::{AROUND, Floor, Placed, Prop, Snare, Tile, toward},
+    menu::{Page, Tab, Then},
+    save::{usual_harm, usual_life},
+};
+use crate::data::{
+    arms::Element,
+    charms, gear,
+    events::{Cost, EVENTS, Gift},
+    foes::{Kind, Missile},
+    gear::{Use, What},
+    magic::Spell,
+    perks::Perk,
+    quests::{Goal, Pay, Quest},
+    regions::{self, REGIONS},
+    story::{self, Act, Ending, Who},
+};
+use glam::{IVec2, Vec2};
+
+/// The hall under the barn.
+pub const BARN: u16 = 900;
+
+impl Prop {
+    /// Nothing more to be done with it.
+    pub fn quiet(self, used: bool) -> bool {
+        match self {
+            Prop::Snare(_) | Prop::Lamp | Prop::Bones | Prop::Stall | Prop::Key | Prop::Barrel | Prop::Urn => true,
+            Prop::Tablet(..) | Prop::Person(_) | Prop::Grave | Prop::Bell(_) => false,
+            _ => used,
+        }
+    }
+
+    /// How wide it is to whoever walks into it.
+    pub fn bulk(self, used: bool) -> Option<f32> {
+        Some(match self {
+            Prop::Chest { .. } => 0.45,
+            Prop::Urn | Prop::Barrel if used => return None,
+            Prop::Urn => 0.25,
+            Prop::Barrel => 0.38,
+            Prop::Spring => 0.75,
+            Prop::Well => 1.7,
+            Prop::Tablet(..) | Prop::Grave | Prop::Board => 0.4,
+            Prop::Person(_) => 0.4,
+            Prop::Stall => 0.8,
+            Prop::Bed | Prop::SmallBed => 0.6,
+            Prop::Bell(_) | Prop::Heartbell | Prop::Event(_) => 0.6,
+            _ => return None,
+        })
+    }
+}
+
+impl Game {
+    pub(super) fn prop_words(&self, i: usize) -> String {
+        let p = self.floor.props[i];
+        match p.prop {
+            Prop::Chest { .. } => "OPEN".into(),
+            Prop::Lever => "PULL".into(),
+            Prop::Bell(_) if p.used => "LISTEN".into(),
+            Prop::Bell(_) => "RING".into(),
+            Prop::Heartbell => "RING THE HEART-BELL".into(),
+            Prop::Spring => "DRINK".into(),
+            Prop::Tablet(..) | Prop::Grave => "READ".into(),
+            Prop::Down => "GO DOWN".into(),
+            Prop::Rope => "CLIMB HOME".into(),
+            Prop::Person(who) => format!("SPEAK WITH {}", who.name().split(',').next().unwrap_or("")),
+            Prop::Event(e) => EVENTS[usize::from(e) % EVENTS.len()].name.into(),
+            Prop::Bed => "SLEEP".into(),
+            Prop::Quest(_) => "TAKE IT".into(),
+            Prop::Well => "THE WELL".into(),
+            Prop::Hatch => "LIFT THE HATCH".into(),
+            Prop::Board => "THE BOARD".into(),
+            Prop::SmallBed => "THE SMALL BED".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Uses whatever is ahead.
+    pub(super) fn act(&mut self) {
+        let Some((target, _)) = self.prompt() else { return };
+        match target {
+            Target::Tile(cell) => self.act_tile(cell),
+            Target::Prop(i) => self.act_prop(i),
+        }
+    }
+
+    fn act_tile(&mut self, cell: IVec2) {
+        let at = Floor::middle(cell);
+        match self.floor.tile(cell) {
+            Tile::Door => {
+                self.floor.set(cell, Tile::Open);
+                self.sound_at(Snd::Door, at);
+            }
+            Tile::Open => {
+                self.floor.set(cell, Tile::Door);
+                self.sound_at(Snd::Door, at);
+            }
+            Tile::Locked if self.keys > 0 => {
+                self.keys -= 1;
+                self.floor.set(cell, Tile::Open);
+                self.sound_at(Snd::Chest, at);
+            }
+            Tile::Locked | Tile::Gate => self.sound(Snd::Locked),
+            Tile::Hidden => self.open_hidden(cell),
+            _ => return,
+        }
+        self.flow_from = IVec2::MIN;
+        self.fx.push(Fx::Changed);
+    }
+
+    pub(super) fn open_hidden(&mut self, cell: IVec2) {
+        self.floor.set(cell, Tile::Open);
+        self.drafts.retain(|c| *c != cell);
+        let at = Floor::middle(cell);
+        self.sound_at(Snd::Secret, at);
+        self.fx.push(Fx::Chips { at, high: 1.3, element: Element::None, many: 26, from: Vec2::ZERO });
+        self.fx.push(Fx::Changed);
+        self.fx.push(Fx::Banner(String::new(), "THE WALL WAS NOT A WALL.".into()));
+        self.flow_from = IVec2::MIN;
+        let lesson = 25.0 * self.level();
+        self.teach(lesson);
+    }
+
+    fn use_up(&mut self, i: usize) {
+        self.floor.props[i].used = true;
+        self.fx.push(Fx::Changed);
+    }
+
+    fn act_prop(&mut self, i: usize) {
+        let Placed { prop, at, .. } = self.floor.props[i];
+        match prop {
+            Prop::Chest { rich } => {
+                self.use_up(i);
+                self.sound_at(Snd::Chest, at);
+                self.fx.push(Fx::Chips { at, high: 0.7, element: Element::Light, many: if rich { 24 } else { 10 }, from: Vec2::ZERO });
+                let level = self.level();
+                let gold = (self.rng.range(14.0, 26.0) * (0.7 + level * 0.3) * if rich { 2.6 } else { 1.0 } * self.sum.more(Perk::Gold)) as u32;
+                self.drop_loot(at, Loot::Gold(gold));
+                if rich || self.rng.chance(0.62) {
+                    self.drop_find(at, if rich { 4 } else { 1 });
+                }
+                if rich && self.rng.chance(0.4) {
+                    self.drop_find(at, 2);
+                }
+                if self.rng.chance(if rich { 0.35 } else { 0.06 }) {
+                    self.drop_book(at);
+                }
+                if self.rng.chance(0.4) {
+                    let thing = Use::ALL[self.rng.below(Use::ALL.len())];
+                    self.drop_loot(at, Loot::Use(thing));
+                }
+            }
+            Prop::Lever => {
+                self.use_up(i);
+                self.sound_at(Snd::Lever, at);
+                for gate in build::raise_gates(&mut self.floor) {
+                    self.sound_at(Snd::Gate, gate);
+                }
+                self.fx.push(Fx::Shake(0.3));
+                self.fx.push(Fx::Banner(String::new(), "SOMEWHERE A GATE GOES UP.".into()));
+                self.flow_from = IVec2::MIN;
+            }
+            Prop::Bell(region) => {
+                self.sound_at(Snd::Knell, at);
+                self.fx.push(Fx::Wave { at, radius: 9.0, element: Element::Toll });
+                if self.save.bells.contains(&region) {
+                    return;
+                }
+                self.save.bells.push(region);
+                self.use_up(i);
+                let n = self.save.bells.len();
+                self.save.points += 1;
+                self.body.life = self.body.max_life;
+                self.body.spirit = self.body.max_spirit;
+                self.fx.push(Fx::Banner(format!("{n} OF NINE"), "A SMALL BELL. A SMALL NOTE. YOU FEEL YOU HAVE KNOWN IT ALL YOUR LIFE. ONE SKILL POINT.".into()));
+                self.check_errands();
+            }
+            Prop::Heartbell => {
+                self.use_up(i);
+                self.save.heartbell = true;
+                self.sound(Snd::Knell);
+                self.fx.push(Fx::Shake(1.0));
+                self.fx.push(Fx::Wave { at, radius: 20.0, element: Element::Toll });
+                self.say("", story::HEARTBELL, Then::Nothing);
+                self.check_errands();
+            }
+            Prop::Spring => {
+                self.use_up(i);
+                self.sound(Snd::Spring);
+                self.heal(1.0);
+                self.body.spirit = self.body.max_spirit;
+                self.note("THE WATER IS COLD AND CLEAN. YOU ARE WHOLE.");
+            }
+            Prop::Tablet(region, n) => {
+                self.sound(Snd::Talk);
+                if !self.save.tablets.contains(&(region, n)) {
+                    self.save.tablets.push((region, n));
+                    let lesson = 30.0 * self.level();
+                    self.teach(lesson);
+                }
+                let text = REGIONS[usize::from(region) % regions::COUNT].tablets[usize::from(n) % 3];
+                self.say_text("CUT IN THE STONE", vec![text.into()], Then::Nothing);
+            }
+            Prop::Grave => {
+                let small = self.in_town() && i % 9 == 4;
+                let words = if small { "NO NAME. IT IS A SMALL ONE. SOMEBODY MOWS ROUND IT." } else {
+                    ["RINGER, FATHER, RINGER.", "SHE KEPT THE THIRD HOUR FOR FIFTY YEARS.", "HE ASKED TOO OFTEN.", "ASLEEP. WE THINK.", "PUT HER WHERE SHE CAN HEAR THE RIVER.", "FORGIVEN. FOR WHAT, WE FORGOT."][i % 6]
+                };
+                self.say_text("A STONE", vec![words.into()], Then::Nothing);
+            }
+            Prop::Down => {
+                self.sound(Snd::Accept);
+                let next = self.floor.number + 1;
+                self.fx.push(Fx::Saved);
+                self.enter(next);
+            }
+            Prop::Rope => {
+                self.sound(Snd::Accept);
+                self.go_home();
+            }
+            Prop::Person(who) => self.meet(who),
+            Prop::Event(e) => {
+                self.sound(Snd::Talk);
+                self.open(Page::Event { event: e, prop: i });
+            }
+            Prop::Bed => self.open(Page::Sleep),
+            Prop::Quest(quest) => {
+                self.use_up(i);
+                self.sound(Snd::Find);
+                if let Some(step) = self.save.step_of(quest) {
+                    self.say_text(step.thing, vec![step.said.into()], Then::Nothing);
+                }
+                self.advance(quest);
+            }
+            Prop::Well => self.open(Page::Rope),
+            Prop::Board => self.open(Page::Book(Tab::Quests)),
+            Prop::Hatch => {
+                self.sound(Snd::Door);
+                self.enter_barn();
+            }
+            Prop::SmallBed => self.say_text("", vec!["A SMALL BED, MADE UP WITH CLEAN SHEETS. THE LAMP BESIDE IT HAS BEEN LEFT ON FOR FORTY YEARS.".into()], Then::Nothing),
+            _ => {}
+        }
+    }
+
+    pub fn break_urn(&mut self, i: usize) {
+        let at = self.floor.props[i].at;
+        self.use_up(i);
+        self.sound_at(Snd::Urn, at);
+        self.fx.push(Fx::Chips { at, high: 0.4, element: Element::None, many: 12, from: Vec2::ZERO });
+        let roll = self.rng.unit();
+        let gold = (self.rng.range(2.0, 7.0) * (0.8 + self.level() * 0.25)) as u32 + 1;
+        if roll < 0.45 {
+            self.drop_loot(at, Loot::Gold(gold));
+        } else if roll < 0.55 {
+            let thing = [Use::Oil, Use::Tonic, Use::Firepot, Use::Bread][self.rng.below(4)];
+            self.drop_loot(at, Loot::Use(thing));
+        } else if roll < 0.57 {
+            self.drop_find(at, 0);
+        }
+    }
+
+    fn drop_book(&mut self, at: Vec2) {
+        let region = regions::of(self.depth()) as u8 + 1;
+        let new: Vec<Spell> = Spell::all().filter(|s| s.facts().from <= region && !self.save.spells.contains(s)).collect();
+        if let Some(spell) = self.rng.pick(&new).copied() {
+            self.drop_loot(at, Loot::Book(spell));
+        }
+    }
+
+    /// The floor, for sums: the barn counts as the middle of the stair.
+    pub fn depth(&self) -> u16 {
+        if self.floor.number == BARN { 12 } else { self.floor.number.max(1) }
+    }
+
+    pub fn learn_spell(&mut self, spell: Spell) {
+        if !self.save.spells.contains(&spell) {
+            self.save.spells.push(spell);
+            if self.save.ready.len() < super::save::SPELLS_READY {
+                self.save.ready.push(spell);
+            }
+            self.sound(Snd::Learn);
+            self.fx.push(Fx::Banner(spell.facts().name.into(), spell.facts().about.into()));
+        }
+    }
+
+    fn enter_barn(&mut self) {
+        self.keep_body();
+        let (w, h) = (15, 17);
+        let mut floor = Floor { number: BARN, region: 0, w, h, tiles: vec![Tile::Rock; (w * h) as usize], props: Vec::new(), foes: vec![(Kind::StrawKing, Floor::middle(IVec2::new(7, 5)))], start: Floor::middle(IVec2::new(7, 14)), start_yaw: 0.0, hall: None };
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                floor.set(IVec2::new(x, y), Tile::Floor);
+            }
+        }
+        for (x, y) in [(3, 3), (11, 3), (3, 9), (11, 9)] {
+            floor.set(IVec2::new(x, y), Tile::Pillar);
+            floor.props.push(Placed { prop: Prop::Lamp, at: Floor::middle(IVec2::new(x, y + 1)), yaw: 0.0, used: false });
+        }
+        floor.props.push(Placed { prop: Prop::Rope, at: Floor::middle(IVec2::new(7, 15)), yaw: 0.0, used: false });
+        self.floor = floor;
+        self.settle();
+        self.fx.push(Fx::Banner("UNDER THE BARN".into(), "WHERE THE OLD STRAW GOES.".into()));
+        self.fx.push(Fx::Enter);
+    }
+
+    /// The hatch comes unstuck while one stands there hitting straw.
+    pub(super) fn enter_hatch(&mut self) {
+        let at = Floor::middle(IVec2::new(12, 15));
+        self.floor.props.push(Placed { prop: Prop::Hatch, at, yaw: 0.0, used: false });
+        self.sound(Snd::Secret);
+        self.fx.push(Fx::Changed);
+    }
+
+    pub fn go_home(&mut self) {
+        self.fx.push(Fx::Saved);
+        self.enter(0);
+        self.floor.start = Floor::middle(IVec2::new(31, 25));
+    }
+
+    pub fn sleep(&mut self) {
+        self.save.nights += 1;
+        self.save.second_wind = true;
+        self.save.oil = 1.0;
+        self.keep_body();
+        (self.save.life, self.save.spirit) = (self.body.max_life, self.body.max_spirit);
+        (self.body.life, self.body.spirit) = (self.body.max_life, self.body.max_spirit);
+        self.sound(Snd::Sleep);
+        self.fx.push(Fx::Banner(String::new(), "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT.".into()));
+        self.restock();
+        self.fx.push(Fx::Saved);
+    }
+
+    // ---- falling -----------------------------------------------------------------------
+
+    /// The delver's life is gone: a moment to see it, and then the stair.
+    pub(super) fn fall(&mut self) {
+        let long = self.dying.map_or(0.0, |t| t + STEP);
+        if self.dying.is_none() {
+            self.sound(Snd::Fall);
+            self.fx.push(Fx::Rumble(1.0, 1.0, 0.5));
+            self.keys = 0;
+        }
+        self.dying = Some(long);
+        if long < 2.6 {
+            return;
+        }
+        self.dying = None;
+        let save = &mut self.save;
+        save.falls += 1;
+        save.nights += 1;
+        save.second_wind = true;
+        let alone = save.beaten.contains(&24) && !save.mae_spared;
+        save.gold = if alone { 0 } else { save.gold - save.gold / 2 };
+        let words = if alone {
+            story::WOKEN_ALONE
+        } else if save.mae_spared {
+            story::WOKEN_MAE
+        } else {
+            story::WOKEN[(save.falls as usize - 1) % story::WOKEN.len()]
+        };
+        self.body.life = self.body.max_life;
+        self.body.spirit = self.body.max_spirit;
+        self.enter(0);
+        self.restock();
+        self.fx.push(Fx::Saved);
+        self.say_text("", vec![words.into()], Then::Nothing);
+    }
+
+    pub fn teach(&mut self, lesson: f32) {
+        let levels = self.save.learn(lesson * self.sum.more(Perk::Lesson));
+        if levels > 0 {
+            self.level_up(levels);
+        }
+    }
+
+    pub(super) fn level_up(&mut self, levels: u32) {
+        self.tally();
+        self.body.life = self.body.max_life;
+        self.body.spirit = self.body.max_spirit;
+        self.sound(Snd::Level);
+        let points = if levels > 1 { format!("{levels} SKILL POINTS") } else { "A SKILL POINT".into() };
+        self.fx.push(Fx::Banner(format!("LEVEL {}", self.save.level), format!("{points} TO SPEND. YOU ARE WHOLE AGAIN.")));
+    }
+
+    // ---- guardians ---------------------------------------------------------------------
+
+    /// Two do not end with the last blow: they speak first.
+    pub(super) fn lord_yields(&mut self, kind: Kind) {
+        self.crawl = 0.0;
+        self.hitstop = 0.3;
+        self.fx.push(Fx::Shake(0.8));
+        self.sound(Snd::LordPart);
+        if kind == Kind::Mae {
+            self.say("MAE", story::MAE_BEATEN, Then::Open(Page::MaeChoice));
+        } else {
+            self.say("WREN", story::WREN, Then::Open(Page::EndChoice));
+        }
+    }
+
+    pub fn end_mae(&mut self, spared: bool) {
+        self.save.mae_spared = spared;
+        if let Some(i) = self.foes.iter().position(|f| f.kind == Kind::Mae) {
+            let at = self.foes[i].at;
+            self.foes[i].state = super::foe::State::Dead { t: 0.0 };
+            self.foes[i].life = 0.0;
+            self.save.fell(Kind::Mae);
+            let gain = self.foes[i].kind.facts().hits * 6.5 * (1.0 + 0.25 * (self.level() - 1.0));
+            self.lord_falls(Kind::Mae, at);
+            self.teach(gain);
+        }
+        if spared {
+            self.say_text("MAE", vec![story::MAE_SPARED.into()], Then::Nothing);
+        } else {
+            self.give_named(gear::given::MAES_KNIFE);
+            self.say_text("", vec![story::MAE_ENDED.into()], Then::Nothing);
+        }
+        self.fx.push(Fx::Saved);
+    }
+
+    pub fn end_story(&mut self, ending: Ending) {
+        self.save.ending = Some(ending);
+        if !self.save.beaten.contains(&regions::BOTTOM) {
+            self.save.beaten.push(regions::BOTTOM);
+        }
+        self.save.fell(Kind::FirstSleeper);
+        self.check_errands();
+        for errand in &mut self.save.errands {
+            errand.done |= errand.quest == Quest::Stair;
+        }
+        self.lord = None;
+        self.sound(if ending == Ending::Ring { Snd::Knell } else { Snd::Heal });
+        self.enter(0);
+        self.fx.push(Fx::Saved);
+        self.say("", story::ENDINGS[ending as usize], Then::Open(Page::Credits));
+    }
+
+    pub(super) fn lord_falls(&mut self, kind: Kind, at: Vec2) {
+        self.lord = None;
+        self.body.lock = None;
+        self.shots.retain(|s| !s.theirs);
+        self.fields.retain(|f| !f.theirs);
+        for foe in &mut self.foes {
+            // What it raised goes with it.
+            if foe.risen && !foe.kind.is_lord() && foe.at.distance(at) < 30.0 && foe.alive() {
+                foe.state = super::foe::State::Dead { t: 0.3 };
+            }
+        }
+        if let Some((_, gate)) = self.floor.hall {
+            self.floor.set(gate, Tile::Open);
+            self.flow_from = IVec2::MIN;
+        }
+        self.fx.push(Fx::Changed);
+        self.fx.push(Fx::Shake(1.0));
+        self.crawl = 1.2;
+        let name = kind.facts().name;
+        let number = self.floor.number;
+        let first = match kind {
+            Kind::Miremaw => !std::mem::replace(&mut self.save.mire_beaten, true),
+            Kind::FifthDelver => !std::mem::replace(&mut self.save.fifth_beaten, true),
+            Kind::StrawKing => self.save.felled.iter().any(|(k, n)| *k == kind && *n == 1),
+            _ if !self.save.beaten.contains(&number) => {
+                self.save.beaten.push(number);
+                true
+            }
+            _ => false,
+        };
+        let words = if first {
+            self.save.points += 1;
+            self.save.stock(Use::Tonic, 2);
+            "GONE QUIET. ONE SKILL POINT, AND ITS THINGS ARE YOURS."
+        } else {
+            "GONE QUIET AGAIN."
+        };
+        self.fx.push(Fx::Banner(name.into(), words.into()));
+        if kind == Kind::FifthDelver && first {
+            self.give_named(gear::given::WHAT_YOU_WERE);
+        }
+        self.drop_find(at, 10);
+        self.drop_find(at, 4);
+        if kind == Kind::Miremaw {
+            self.drop_find(at, 14);
+        }
+        self.drop_book(at);
+        self.check_errands();
+        self.fx.push(Fx::Saved);
+    }
+
+    pub fn give_named(&mut self, named: u8) {
+        let what = super::save::Save::named(named).what;
+        let tier = (self.save.deepest / 3).min(12) as u8 + 1;
+        self.save.gain(what, tier, Vec::new(), Some(named));
+        self.sound(Snd::Find);
+        self.note(format!("YOU HAVE: {}.", super::save::Save::named(named).name));
+    }
+
+    // ---- people and errands ------------------------------------------------------------
+
+    fn meet(&mut self, who: Who) {
+        self.sound(Snd::Talk);
+        // Those who wait below.
+        if !self.in_town() {
+            let words = match who {
+                Who::Rook => story::ROOK,
+                Who::Vex => story::VEX,
+                _ => story::ORIN,
+            };
+            self.say(who.name(), words, Then::Open(Page::Free(who)));
+            return;
+        }
+        if !super::town::people(&self.save).iter().any(|(w, awake)| *w == who && *awake) {
+            self.say_text(who.name(), vec![story::SLEEPING.into()], Then::Nothing);
+            return;
+        }
+        let new = !self.save.met.contains(&who);
+        if new {
+            self.save.met.push(who);
+        }
+        // Whatever they were waiting to hear comes first.
+        let waiting: Vec<Quest> = self.save.errands.iter().filter(|e| !e.done).map(|e| e.quest).filter(|q| self.save.step_of(*q).is_some_and(|s| s.goal == Goal::Talk(who))).collect();
+        for quest in waiting {
+            if quest == Quest::Stair {
+                let first = self.save.errand(quest).is_some_and(|e| e.step < 5);
+                self.advance(quest);
+                if first {
+                    self.say(who.name(), story::AFTER_BELL, Then::Nothing);
+                } else {
+                    self.save.knows = true;
+                    self.say(who.name(), story::SMALL_ROOM, Then::Nothing);
+                }
+                self.fx.push(Fx::Saved);
+            } else {
+                self.advance(quest);
+                self.finish(quest, who);
+            }
+            return;
+        }
+        let owed = self.save.errands.iter().find(|e| !e.done && e.quest.facts().giver == who && usize::from(e.step) >= e.quest.facts().steps.len()).map(|e| e.quest);
+        if let Some(quest) = owed {
+            self.finish(quest, who);
+            return;
+        }
+        if new && who == Who::Hesk && self.save.act() == Act::Stair {
+            self.say(who.name(), story::WELCOME, Then::Open(Page::Talk(who)));
+            return;
+        }
+        self.open(Page::Talk(who));
+    }
+
+    /// Rook, Vex or Orin hears what they needed to.
+    pub fn free(&mut self, who: Who) {
+        self.save.freed.push(who);
+        self.floor.props.retain(|p| p.prop != Prop::Person(who));
+        self.fx.push(Fx::Changed);
+        let words = match who {
+            Who::Rook => story::ROOK_TOLD,
+            Who::Vex => story::VEX_TOLD,
+            _ => story::ORIN_TOLD,
+        };
+        match who {
+            Who::Rook => {
+                self.save.points += 1;
+                self.note("ROOK GOES HOME. ONE SKILL POINT.");
+            }
+            Who::Vex => {
+                self.save.gain(What::Charm(charms::given::CHECKMATE), 0, Vec::new(), None);
+                self.note("VEX GOES HOME, AND LEAVES YOU A CHARM.");
+            }
+            _ => self.give_named(gear::given::ORINS_PEN),
+        }
+        self.check_errands();
+        self.fx.push(Fx::Saved);
+        self.say_text(who.name(), vec![words.into()], Then::Nothing);
+    }
+
+    /// What they ask for that has not been taken on yet.
+    pub fn offers(&self, who: Who) -> Vec<Quest> {
+        Quest::ALL.into_iter().filter(|q| q.facts().giver == who && q.facts().from <= self.save.deepest && self.save.errand(*q).is_none()).collect()
+    }
+
+    pub fn take_quest(&mut self, quest: Quest) {
+        self.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
+        self.sound(Snd::Learn);
+        self.fx.push(Fx::Banner(String::new(), format!("NEW: {}", quest.facts().name)));
+        self.check_errands();
+    }
+
+    /// The step is done: on to the next, and past any that are done already.
+    pub fn advance(&mut self, quest: Quest) {
+        if let Some(errand) = self.save.errands.iter_mut().find(|e| e.quest == quest && !e.done) {
+            errand.step += 1;
+            errand.count = 0;
+            match self.save.step_of(quest) {
+                Some(step) => self.note(step.ask),
+                None if quest != Quest::Stair => self.note(format!("{}: GO BACK TO {}.", quest.facts().name, quest.facts().giver.name())),
+                None => {}
+            }
+        }
+        self.check_errands();
+    }
+
+    pub(super) fn check_errands(&mut self) {
+        for quest in Quest::ALL {
+            let Some(step) = self.save.step_of(quest) else { continue };
+            let done = match step.goal {
+                Goal::Meet(who, _) => self.save.freed.contains(&who),
+                Goal::Ring(n) => self.save.bells.len() >= usize::from(n),
+                Goal::Reach(n) => self.save.deepest >= n,
+                Goal::Fell(Kind::Hourwarden) => self.save.heartbell,
+                Goal::Fell(kind) => match REGIONS.iter().position(|r| r.lord == kind) {
+                    Some(r) => self.save.beaten.contains(&(regions::FLOORS * (r as u16 + 1))),
+                    None => self.save.felled.iter().any(|(k, _)| *k == kind),
+                },
+                Goal::Talk(_) | Goal::Find(_) | Goal::Hunt(..) => false,
+            };
+            if done {
+                self.advance(quest);
+                return;
+            }
+        }
+    }
+
+    pub(super) fn felled(&mut self, kind: Kind) {
+        let mut full = Vec::new();
+        for errand in self.save.errands.iter_mut().filter(|e| !e.done) {
+            if let Some(step) = errand.quest.facts().steps.get(usize::from(errand.step)) {
+                if let Goal::Hunt(what, many) = step.goal {
+                    if what == kind {
+                        errand.count += 1;
+                        if errand.count >= many {
+                            full.push(errand.quest);
+                        }
+                    }
+                }
+            }
+        }
+        for quest in full {
+            self.advance(quest);
+        }
+    }
+
+    pub(super) fn reached(&mut self, _floor: u16) {
+        self.check_errands();
+    }
+
+    fn finish(&mut self, quest: Quest, who: Who) {
+        let facts = quest.facts();
+        let Some(errand) = self.save.errands.iter_mut().find(|e| e.quest == quest && !e.done && usize::from(e.step) >= facts.steps.len()) else { return };
+        errand.done = true;
+        let mut got = Vec::new();
+        for pay in facts.pay {
+            match *pay {
+                Pay::Nothing => {}
+                Pay::Gold(gold) => {
+                    self.save.gold += gold;
+                    got.push(format!("{gold} GOLD"));
+                }
+                Pay::Named(named) => {
+                    self.give_named(named);
+                    got.push(super::save::Save::named(named).name.into());
+                }
+                Pay::Charm(charm) => {
+                    self.save.gain(What::Charm(charm), 0, Vec::new(), None);
+                    got.push(charms::CHARMS[usize::from(charm)].name.into());
+                }
+                Pay::Point => {
+                    self.save.points += 1;
+                    got.push("A SKILL POINT".into());
+                }
+                Pay::Bread(many) => {
+                    self.save.stock(Use::Bread, many);
+                    got.push(format!("{many} LOAVES"));
+                }
+            }
+        }
+        self.sound(Snd::Level);
+        self.fx.push(Fx::Banner(facts.name.into(), format!("DONE. {}.", got.join(", "))));
+        self.fx.push(Fx::Saved);
+        self.say_text(who.name(), vec![facts.thanks.into()], Then::Nothing);
+    }
+
+    // ---- events ------------------------------------------------------------------------
+
+    pub fn can_pay(&self, cost: Cost) -> bool {
+        match cost {
+            Cost::Nothing | Cost::Forever(_) => true,
+            Cost::Gold(g) => self.save.gold >= g * u32::from(self.depth()),
+            Cost::Life(p) => self.body.life > self.body.max_life * p as f32 / 100.0,
+            Cost::Spirit(p) => self.body.spirit >= self.body.max_spirit * p as f32 / 100.0,
+            Cost::Oil(p) => self.save.oil >= p as f32 / 100.0,
+            Cost::Tonic => self.save.count(Use::Tonic) > 0,
+        }
+    }
+
+    pub fn pick_event(&mut self, event: u8, prop: usize, pick: usize) {
+        let facts = &EVENTS[usize::from(event) % EVENTS.len()];
+        let Some(pick) = facts.picks.get(pick) else { return };
+        if !self.can_pay(pick.cost) {
+            self.sound(Snd::Deny);
+            return;
+        }
+        match pick.cost {
+            Cost::Nothing => {}
+            Cost::Gold(g) => self.save.gold -= g * u32::from(self.depth()),
+            Cost::Life(p) => {
+                self.body.life -= self.body.max_life * p as f32 / 100.0;
+                self.fx.push(Fx::Bleed(0.6));
+            }
+            Cost::Spirit(p) => self.body.spirit -= self.body.max_spirit * p as f32 / 100.0,
+            Cost::Oil(p) => self.save.oil -= p as f32 / 100.0,
+            Cost::Tonic => self.save.uses[Use::Tonic as usize] -= 1,
+            Cost::Forever(n) => {
+                self.save.given += n as i32;
+                self.tally();
+            }
+        }
+        self.pages.pop();
+        if pick.cost == Cost::Nothing && pick.gift == Gift::Nothing && pick.other.is_none() {
+            // Walked on: it will still be here.
+            return;
+        }
+        let (gift, said) = match pick.other {
+            Some((gift, said)) if self.rng.chance(0.5) => (gift, said),
+            _ => (pick.gift, pick.said),
+        };
+        if let Some(p) = self.floor.props.get_mut(prop) {
+            p.used = true;
+        }
+        self.fx.push(Fx::Changed);
+        let got = self.give(gift, self.floor.props.get(prop).map_or(self.body.at, |p| p.at));
+        let mut lines = vec![said.to_string()];
+        if !got.is_empty() {
+            lines.push(got);
+        }
+        self.say_text(facts.name, lines, Then::Nothing);
+    }
+
+    fn give(&mut self, gift: Gift, at: Vec2) -> String {
+        let level = self.level();
+        match gift {
+            Gift::Nothing => return String::new(),
+            Gift::Gold(g) => {
+                let gold = (g as f32 * (0.8 + level * 0.3)) as u32;
+                self.save.gold += gold;
+                self.sound(Snd::Gold);
+                return format!("{gold} GOLD.");
+            }
+            Gift::Gear | Gift::Named | Gift::Charm => {
+                let near = at.lerp(self.body.at, 0.5);
+                let region = regions::of(self.depth()) as u8 + 1;
+                let depth = self.depth();
+                let new_named: Vec<u8> = (0..24u8).filter(|n| super::save::Save::named(*n).from.is_some_and(|r| r <= region + 1) && !self.save.named_found.contains(n)).collect();
+                let new_charm: Vec<u8> = (0..20u8).filter(|c| charms::CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region + 1) && !self.save.pack.iter().any(|t| t.what == What::Charm(*c))).collect();
+                let loot = match gift {
+                    Gift::Named => self.rng.pick(&new_named).map(|n| Loot::Thing(super::save::Save::named(*n).what, (depth / 3) as u8, Vec::new(), Some(*n))),
+                    Gift::Charm => self.rng.pick(&new_charm).map(|c| Loot::Thing(What::Charm(*c), 0, Vec::new(), None)),
+                    _ => None,
+                };
+                match loot {
+                    Some(loot) => self.drop_loot(near, loot),
+                    None => self.drop_find(near, 6),
+                }
+                return "SOMETHING LIES ON THE FLOOR FOR YOU.".into();
+            }
+            Gift::Book => {
+                self.drop_book(at.lerp(self.body.at, 0.5));
+                return "A BOOK. IT IS OPEN AT THE PAGE.".into();
+            }
+            Gift::Lesson(n) => {
+                self.teach(n as f32 * level.max(1.0) * 0.8 + 20.0);
+                return "YOU ARE WISER FOR IT.".into();
+            }
+            Gift::Point => {
+                self.save.points += 1;
+                self.sound(Snd::Level);
+                return "ONE SKILL POINT.".into();
+            }
+            Gift::Heal => self.heal(1.0),
+            Gift::Spirit => {
+                self.body.spirit = self.body.max_spirit;
+                self.sound(Snd::Heal);
+            }
+            Gift::Oil => {
+                self.save.oil = 1.0;
+                self.sound(Snd::Lamp);
+            }
+            Gift::Tonics(n) => {
+                self.save.stock(Use::Tonic, n);
+                self.sound(Snd::Find);
+                return format!("{n} TONICS.");
+            }
+            Gift::Map => {
+                self.seen.iter_mut().for_each(|s| *s = true);
+                return "YOU KNOW THIS WHOLE FLOOR NOW.".into();
+            }
+            Gift::Fight => {
+                let foes = REGIONS[self.floor.region].foes;
+                for (n, side) in [0.9f32, -0.9, 2.6].into_iter().enumerate() {
+                    let to = self.body.at + super::map::ahead(self.body.yaw + side) * 3.4;
+                    if self.floor.tile_at(to).walks() {
+                        let id = self.add_foe(foes[n % 2], to, level);
+                        if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
+                            foe.wake();
+                            foe.wait = 1.0;
+                        }
+                    }
+                }
+                self.sound(Snd::Wake);
+            }
+        }
+        String::new()
+    }
+
+    // ---- what goes on by itself --------------------------------------------------------
+
+    pub(super) fn shots_step(&mut self, dt: f32) {
+        let mut shots = std::mem::take(&mut self.shots);
+        shots.retain_mut(|s| {
+            s.left -= dt;
+            let was = s.at;
+            s.at += s.way * dt;
+            let tile = self.floor.tile_at(s.at);
+            let wall = !tile.sees() || tile.round().is_some_and(|r| s.at.distance(Floor::middle(Floor::cell(s.at))) < r);
+            if wall || s.left <= 0.0 {
+                self.shot_ends(s, was);
+                if tile == Tile::Hidden && !s.theirs {
+                    self.open_hidden(Floor::cell(s.at));
+                }
+                return false;
+            }
+            if s.theirs {
+                if s.at.distance(self.body.at) > 0.62 {
+                    return true;
+                }
+                let from = s.at - s.way * 0.1;
+                match self.take_blow(None, s.harm, false, from, true) {
+                    // It goes past.
+                    Taken::Dodged | Taken::Clean => {
+                        s.at += s.way.normalize_or_zero() * 1.3;
+                        return true;
+                    }
+                    Taken::Perfect if self.sum.has(Perk::Mirror) => {
+                        s.theirs = false;
+                        s.way = -s.way * 1.3;
+                        s.harm *= 2.5 * usual_harm(self.save.level as f32) / usual_life(self.save.level as f32) * 2.0;
+                        s.left = 2.0;
+                        return true;
+                    }
+                    _ => {}
+                }
+                self.shot_ends(s, was);
+                return false;
+            }
+            for i in self.near(s.at, 0.32) {
+                let id = self.foes[i].id;
+                if s.hit.contains(&id) {
+                    continue;
+                }
+                let hit = Hit { harm: s.harm, shake: s.shake, element: s.element, from: s.at - s.way * 0.1, by_hand: !s.spell, heavy: false, last: false };
+                self.harm_foe(i, hit);
+                if s.blast > 0.0 {
+                    self.shot_ends(s, s.at);
+                    return false;
+                }
+                if !s.pierce {
+                    self.fx.push(Fx::Chips { at: s.at, high: 1.2, element: s.element, many: 6, from: Vec2::ZERO });
+                    return false;
+                }
+                s.hit.rotate_right(1);
+                s.hit[0] = id;
+            }
+            // Urns are fair game.
+            let urn = self.floor.props.iter().position(|p| matches!(p.prop, Prop::Urn | Prop::Barrel) && !p.used && p.at.distance(s.at) < 0.5);
+            if let Some(i) = urn.filter(|_| !self.in_town()) {
+                self.break_urn(i);
+            }
+            true
+        });
+        shots.append(&mut self.shots);
+        self.shots = shots;
+    }
+
+    fn shot_ends(&mut self, s: &super::game::Shot, at: Vec2) {
+        self.fx.push(Fx::Chips { at, high: 1.1, element: s.element, many: 6, from: -s.way.normalize_or_zero() });
+        if s.blast > 0.0 && !s.theirs {
+            self.fx.push(Fx::Wave { at, radius: s.blast, element: s.element });
+            self.fx.push(Fx::Shake(0.3));
+            self.sound_at(if s.element == Element::Toll { Snd::Knell } else { Snd::Fire }, at);
+            for i in self.near(at, s.blast) {
+                self.harm_foe(i, Hit { harm: s.harm * 0.9, shake: s.shake + 1.0, element: s.element, from: at, by_hand: false, heavy: false, last: false });
+            }
+            if s.element == Element::Fire {
+                self.fields.push(Field { at, radius: s.blast * 0.7, harm: s.harm * 0.12, element: Element::Fire, left: 3.0, tick: 0.4, theirs: false });
+            }
+        }
+        if s.theirs && s.missile == Missile::Dust {
+            self.fields.push(Field { at, radius: 1.7, harm: s.harm * 0.3, element: Element::Blood, left: 3.0, tick: 0.3, theirs: true });
+        }
+    }
+
+    pub(super) fn fields_step(&mut self, dt: f32) {
+        for n in 0..self.fields.len() {
+            self.fields[n].left -= dt;
+            self.fields[n].tick -= dt;
+            let f = self.fields[n];
+            if f.tick > 0.0 {
+                continue;
+            }
+            self.fields[n].tick = 0.5;
+            if f.theirs {
+                let safe = self.body.safe(&self.sum).0 || f.element == Element::Blood && self.sum.has(Perk::CleanAir);
+                if self.body.at.distance(f.at) < f.radius && !safe {
+                    self.wound(f.harm, self.body.at, false);
+                }
+                continue;
+            }
+            for i in self.near(f.at, f.radius) {
+                self.harm_foe(i, Hit { harm: f.harm, shake: 0.3, element: f.element, from: f.at, by_hand: false, heavy: false, last: false });
+                match f.element {
+                    Element::Frost => self.foes[i].chill += 1.5,
+                    Element::Blood => self.foes[i].pace *= 0.3,
+                    _ => {}
+                }
+            }
+        }
+        self.fields.retain(|f| f.left > 0.0);
+    }
+
+    pub(super) fn friend_step(&mut self, dt: f32) {
+        let Some(mut friend) = self.friend else { return };
+        friend.left -= dt;
+        friend.wait -= dt;
+        let to = self.body.at - self.body.ahead() * 0.6 + self.body.ahead().perp() * 1.1;
+        friend.at += (to - friend.at) * (1.0 - (-3.0 * dt).exp());
+        if friend.wait <= 0.0 {
+            let next = self.near(friend.at, 11.0).into_iter().filter(|i| self.foes[*i].awake() && self.foes[*i].kind != Kind::Straw && self.floor.sees(friend.at, self.foes[*i].at))
+                .min_by(|a, b| self.foes[*a].at.distance(friend.at).total_cmp(&self.foes[*b].at.distance(friend.at)));
+            friend.wait = 0.4;
+            if let Some(i) = next {
+                friend.wait = 1.1;
+                let (harm, way) = (self.spell_harm(8.0), self.foes[i].at - friend.at);
+                self.throw(friend.at, way, false, Missile::Wisp, 18.0, harm, Element::Light).spell = true;
+            }
+        }
+        self.friend = (friend.left > 0.0).then_some(Friend { ..friend });
+    }
+
+    pub(super) fn drops_step(&mut self, dt: f32) {
+        let mut taken = Vec::new();
+        let hero = self.body.at;
+        let far = self.sum.has(Perk::Magnet);
+        self.drops.retain_mut(|d| {
+            d.age += dt;
+            let gap = d.at.distance(hero);
+            let gold = matches!(d.loot, Loot::Gold(_));
+            let pull = if far { 9.0 } else if gold { 3.6 } else { 2.0 };
+            if d.age > 0.45 && gap < pull {
+                d.at += (hero - d.at).normalize_or_zero() * (9.0 * dt).min(gap);
+            }
+            if d.age > 0.45 && gap < 0.85 {
+                taken.push(d.loot.clone());
+                return false;
+            }
+            true
+        });
+        for loot in taken {
+            match loot {
+                Loot::Gold(gold) => {
+                    self.save.gold += gold;
+                    self.sound(Snd::Gold);
+                }
+                Loot::Use(thing) => {
+                    let (name, _, price, _) = thing.facts();
+                    if self.save.stock(thing, 1) == 0 {
+                        self.save.gold += price / 3;
+                        self.note(format!("{name}: NO ROOM. {} GOLD FOR IT.", price / 3));
+                    } else {
+                        self.note(name);
+                    }
+                    self.sound(Snd::Find);
+                }
+                Loot::Book(spell) => self.learn_spell(spell),
+                Loot::Thing(what, tier, traits, named) => {
+                    let id = self.save.gain(what, tier, traits, named);
+                    self.thin_pack();
+                    if let Some(thing) = self.save.thing(id) {
+                        let name = thing.name();
+                        if thing.rarity() >= 4 {
+                            let about = thing.about().to_string();
+                            self.fx.push(Fx::Banner(name, about));
+                            self.sound(Snd::Secret);
+                        } else {
+                            self.note(name);
+                            self.sound(Snd::Find);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pack that is full lets go of its poorest thing, for what it is worth.
+    fn thin_pack(&mut self) {
+        while self.save.pack.len() > super::save::PACK {
+            let poorest = self.save.pack.iter().filter(|t| !t.kept && t.rarity() < 4 && !self.save.is_on(t.id)).min_by_key(|t| t.price()).map(|t| (t.id, t.price() / 3, t.name()));
+            let Some((id, price, name)) = poorest else { return };
+            self.save.pack.retain(|t| t.id != id);
+            self.save.gold += price;
+            self.note(format!("PACK FULL: LET GO OF {name} FOR {price} GOLD."));
+        }
+    }
+
+    pub(super) fn floor_step(&mut self, dt: f32) {
+        if self.in_town() {
+            return;
+        }
+        if self.save.lamp && self.save.oil > 0.0 {
+            let before = self.save.oil;
+            self.save.oil = (before - dt / (620.0 * self.sum.more(Perk::Oil))).max(0.0);
+            if before > 0.12 && self.save.oil <= 0.12 {
+                self.note("THE LAMP IS LOW.");
+            }
+            if self.save.oil <= 0.0 {
+                self.sound(Snd::LampOut);
+                self.note("THE LAMP IS OUT.");
+            }
+        }
+        let hero = self.body.at;
+        for i in 0..self.floor.props.len() {
+            let p = self.floor.props[i];
+            if p.used || p.at.distance_squared(hero) > 4.0 {
+                continue;
+            }
+            match p.prop {
+                Prop::Key if p.at.distance(hero) < 1.3 => {
+                    self.use_up(i);
+                    self.keys += 1;
+                    self.sound(Snd::Find);
+                    self.note("A KEY.");
+                }
+                Prop::Snare(snare) if p.at.distance(hero) < 1.05 && !self.body.safe(&self.sum).0 => self.spring_snare(i, snare),
+                _ => {}
+            }
+        }
+        // A draft from a wall that is not a wall.
+        let reach = if self.sum.has(Perk::Secrets) { 4 } else { 1 };
+        let here = Floor::cell(hero);
+        for y in -reach..=reach {
+            for x in -reach..=reach {
+                let c = here + IVec2::new(x, y);
+                if self.floor.tile(c) == Tile::Hidden && !self.drafts.contains(&c) {
+                    let near = AROUND.iter().any(|a| self.floor.tile(c + *a).walks() && self.floor.sees(hero, Floor::middle(c + *a)));
+                    if near {
+                        self.drafts.push(c);
+                        self.sound_at(Snd::Draft, Floor::middle(c));
+                        self.note("A DRAFT. FROM A WALL.");
+                        self.fx.push(Fx::Changed);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn drafts(&self) -> &[IVec2] {
+        &self.drafts
+    }
+
+    fn spring_snare(&mut self, i: usize, snare: Snare) {
+        self.use_up(i);
+        let at = self.floor.props[i].at;
+        self.sound_at(Snd::Snare, at);
+        let harm = usual_life(self.level());
+        match snare {
+            Snare::Spikes => {
+                self.wound(harm * 0.16, at, true);
+                self.fx.push(Fx::Chips { at, high: 0.3, element: Element::None, many: 12, from: Vec2::ZERO });
+            }
+            Snare::Darts => {
+                for way in AROUND {
+                    let from = at + way.as_vec2() * 3.4;
+                    if self.floor.sees(from, at) {
+                        self.throw(from, -way.as_vec2(), true, Missile::Arrow, 11.0, harm * 0.10, Element::None);
+                    }
+                }
+            }
+            Snare::Flame => {
+                self.sound_at(Snd::Fire, at);
+                self.fields.push(Field { at, radius: 2.2, harm: harm * 0.05, element: Element::Fire, left: 4.0, tick: 0.35, theirs: true });
+            }
+            Snare::Gas => self.fields.push(Field { at, radius: 3.0, harm: harm * 0.035, element: Element::Blood, left: 6.0, tick: 0.5, theirs: true }),
+            Snare::Alarm => {
+                self.sound_at(Snd::Bell, at);
+                self.note("SOMETHING RINGS. SOMETHING HEARS IT.");
+                for foe in &mut self.foes {
+                    if foe.at.distance(at) < 26.0 && !foe.kind.is_lord() && !foe.hidden {
+                        foe.wake();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the quest being followed wants one to go, on this floor.
+    pub fn beacon(&self) -> Option<Vec2> {
+        if self.in_town() {
+            let talk = self.save.errands.iter().filter(|e| !e.done).find_map(|e| match self.save.step_of(e.quest) {
+                Some(step) => if let Goal::Talk(who) = step.goal { Some(who) } else { None },
+                None => Some(e.quest.facts().giver),
+            });
+            let who = if self.save.met.is_empty() { Some(Who::Hesk) } else { talk };
+            let at = |prop: Prop| self.floor.find(|p| p == prop).map(|i| self.floor.props[i].at);
+            return who.and_then(|w| at(Prop::Person(w))).or_else(|| at(Prop::Well));
+        }
+        let i = self.floor.find(|p| matches!(p, Prop::Quest(_)))?;
+        (!self.floor.props[i].used).then_some(self.floor.props[i].at)
+    }
+
+    /// The way something lies from the delver, as a turn from where they look.
+    pub fn bearing(&self, at: Vec2) -> f32 {
+        super::map::turn(self.body.yaw, toward(at - self.body.at))
+    }
+}

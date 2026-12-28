@@ -1,0 +1,979 @@
+//! Foes: how they notice, close in, take turns, strike and fall. Nothing here is luck in a
+//! fight: each does its moves in the same order every time, and two blows from two foes
+//! never land so close together that one dodge could not answer both.
+
+use super::{
+    game::{Field, Fx, Game, Loot, Snd},
+    hero::{Hit, Taken, WIDE},
+    map::{Floor, Tile, ahead, toward, turn},
+    save::{usual_harm, usual_life},
+};
+use crate::data::{
+    arms::Element,
+    foes::{Able, Kind, Missile, Move, Omen},
+    gear::Use,
+    perks::Perk,
+};
+use glam::Vec2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    /// Has not noticed.
+    Idle,
+    Hunt,
+    /// Drawing back: which move, which blow of it, seconds in and in all.
+    Wind { mv: Move, blow: usize, t: f32, long: f32 },
+    /// Open, after its blows.
+    Rest { t: f32 },
+    /// Broken: everything hits twice as hard.
+    Reel { t: f32 },
+    Flinch { t: f32 },
+    /// Bones, drawing themselves together again.
+    Rise { t: f32 },
+    /// Gone from sight, and coming up again there.
+    Under { t: f32, to: Vec2 },
+    Dead { t: f32 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Foe {
+    pub id: u32,
+    pub kind: Kind,
+    pub at: Vec2,
+    pub pace: Vec2,
+    pub yaw: f32,
+    pub home: Vec2,
+    pub life: f32,
+    pub max: f32,
+    pub harm: f32,
+    pub level: f32,
+    pub stance: f32,
+    pub stance_wait: f32,
+    pub state: State,
+    /// Its next move, and the part of its fight.
+    pub next: usize,
+    pub part: usize,
+    /// Seconds before it may strike again.
+    pub wait: f32,
+    pub struck: f32,
+    pub burn: f32,
+    pub chill: f32,
+    pub bleed: f32,
+    pub toll: f32,
+    pub slow: (f32, f32),
+    pub shove: Vec2,
+    pub fence: f32,
+    pub cracked: bool,
+    pub stone: bool,
+    /// Pretending to be a chest, a stump, a statue.
+    pub hidden: bool,
+    pub risen: bool,
+    pub small: bool,
+    pub loot: u32,
+    pub blink: f32,
+    circle: f32,
+    lost: f32,
+    tick: f32,
+}
+
+impl Foe {
+    pub fn new(id: u32, kind: Kind, at: Vec2, yaw: f32, level: f32) -> Self {
+        let f = kind.facts();
+        // A guardian grows a little less by the level: its fight is long already.
+        let max = f.hits * usual_harm(level) * if kind.is_lord() { 0.92 } else { 1.0 };
+        Self {
+            id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
+            state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0,
+            circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
+        }
+    }
+
+    pub fn alive(&self) -> bool {
+        !matches!(self.state, State::Dead { .. })
+    }
+    /// Can be hit and bumped into.
+    pub fn solid(&self) -> bool {
+        !matches!(self.state, State::Dead { .. } | State::Under { .. } | State::Rise { .. })
+    }
+    /// Is there to be looked at and aimed for.
+    pub fn shows(&self) -> bool {
+        self.solid() && !self.hidden
+    }
+    pub fn awake(&self) -> bool {
+        !matches!(self.state, State::Idle)
+    }
+    pub fn wide(&self) -> f32 {
+        self.kind.facts().wide * if self.small { 0.7 } else { 1.0 }
+    }
+    pub fn tall(&self) -> f32 {
+        self.kind.facts().tall * if self.small { 0.65 } else { 1.0 }
+    }
+    pub fn weight(&self) -> f32 {
+        if self.kind.is_lord() { 6.0 } else { (self.wide() / 0.45).powi(2).clamp(0.5, 4.0) }
+    }
+    pub fn sturdy(&self) -> f32 {
+        self.kind.facts().sturdy * if self.small { 0.5 } else { 1.0 }
+    }
+    pub fn flies(&self) -> bool {
+        self.kind.can(Able::Flies)
+    }
+    /// It gives no warning over its head.
+    pub fn silent(&self) -> bool {
+        self.kind.can(Able::Silent) || self.kind == Kind::FirstSleeper && self.part == 2
+    }
+    pub fn wake(&mut self) {
+        if matches!(self.state, State::Idle) {
+            self.state = State::Hunt;
+            self.wait = 0.5;
+        }
+        self.hidden = false;
+        self.lost = 0.0;
+    }
+    pub fn lose_sight(&mut self) {
+        if matches!(self.state, State::Hunt) && !self.kind.is_lord() {
+            self.state = State::Idle;
+        }
+    }
+
+    /// The blow it is drawing back for: how it comes, and how far along it is, 0..1.
+    pub fn omen(&self) -> Option<(Omen, f32, f32)> {
+        let State::Wind { mv, blow, t, long } = self.state else { return None };
+        let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
+        Some((omen, (t / long).clamp(0.0, 1.0), long - t))
+    }
+
+    /// Seconds until each blow it has begun will land.
+    fn landings(&self) -> impl Iterator<Item = f32> + '_ {
+        let mut at = 0.0;
+        let (mv, blow, left) = match &self.state {
+            State::Wind { mv, blow, t, long } => (Some(mv), *blow, long - t),
+            _ => (None, 0, 0.0),
+        };
+        mv.into_iter().flat_map(move |mv| std::iter::once(left).chain(mv.then[blow.min(mv.then.len())..].iter().map(|(_, gap)| *gap))).map(move |gap| {
+            at += gap;
+            at
+        })
+    }
+}
+
+impl Game {
+    pub(super) fn foes_step(&mut self, dt: f32) {
+        for i in 0..self.foes.len() {
+            // What is far away and has not noticed can be left alone.
+            if !self.foes[i].awake() && self.foes[i].at.distance_squared(self.body.at) > 45.0 * 45.0 {
+                continue;
+            }
+            self.foe_step(i, dt);
+        }
+        self.part_them();
+        self.foes.retain(|f| !matches!(f.state, State::Dead { t } if t > 2.2));
+    }
+
+    fn foe_step(&mut self, i: usize, dt: f32) {
+        self.foe_ails(i, dt);
+        let hero = self.body.at;
+        let foe = &mut self.foes[i];
+        let mut dt = dt;
+        if foe.slow.1 > 0.0 {
+            foe.slow.1 -= dt;
+            dt *= foe.slow.0;
+        }
+        if foe.chill > 1.0 {
+            dt *= 0.72;
+        }
+        foe.struck += dt;
+        foe.wait -= dt;
+        foe.blink -= dt;
+        foe.fence -= dt;
+        foe.stance_wait += dt;
+        if foe.stance_wait > 2.5 {
+            foe.stance = (foe.stance + foe.kind.facts().sturdy * 0.6 * dt).min(foe.kind.facts().sturdy);
+        }
+        // Shoves slide out.
+        let push = foe.shove * dt * 3.0;
+        foe.shove *= (1.0 - dt * 6.0).max(0.0);
+        let (wide, flies) = (foe.wide(), foe.flies());
+        foe.at = self.floor.slide(foe.at + push, wide.min(1.2), flies);
+
+        match self.foes[i].state {
+            State::Idle => self.foe_idles(i, dt),
+            State::Hunt => self.foe_hunts(i, dt),
+            State::Wind { mv, blow, t, long } => {
+                let foe = &mut self.foes[i];
+                let t = t + dt;
+                foe.state = State::Wind { mv, blow, t, long };
+                // It follows you until late, and then it has decided.
+                let to = toward(hero - foe.at);
+                if t < long * 0.72 {
+                    let most = if blow > 0 { 4.5 } else { 6.5 };
+                    foe.yaw += turn(foe.yaw, to).clamp(-most * dt, most * dt);
+                }
+                // The feet go with the last of it.
+                let late = long * 0.3;
+                if t > long - late && mv.step > 0.0 {
+                    let gap = hero.distance(foe.at) - foe.wide() - WIDE;
+                    let share = if blow == 0 { 1.0 } else { 0.7 };
+                    // A leap goes all the way; a step stops short of you.
+                    let far = if mv.step > 2.5 { mv.step } else { mv.step.min((gap - 0.4).max(0.0)) };
+                    let step = ahead(foe.yaw) * far * share * dt / late;
+                    foe.at = self.floor.slide(foe.at + step, foe.wide().min(1.2), foe.flies());
+                }
+                if t >= long {
+                    self.foe_lands(i, mv, blow);
+                    let foe = &mut self.foes[i];
+                    if matches!(foe.state, State::Wind { .. }) {
+                        foe.state = match mv.then.get(blow) {
+                            Some((_, gap)) => State::Wind { mv, blow: blow + 1, t: 0.0, long: *gap },
+                            None => State::Rest { t: foe.kind.facts().open },
+                        };
+                    }
+                }
+            }
+            State::Rest { t } | State::Flinch { t } | State::Reel { t } => {
+                let resting = matches!(self.foes[i].state, State::Rest { .. });
+                let foe = &mut self.foes[i];
+                let left = t - dt;
+                if left > 0.0 {
+                    foe.state = match foe.state {
+                        State::Rest { .. } => State::Rest { t: left },
+                        State::Reel { .. } => State::Reel { t: left },
+                        _ => State::Flinch { t: left },
+                    };
+                } else {
+                    if matches!(foe.state, State::Reel { .. }) {
+                        foe.stance = foe.kind.facts().sturdy;
+                        foe.toll = 0.0;
+                    }
+                    foe.state = State::Hunt;
+                    foe.wait = foe.wait.max(if foe.kind.is_lord() { 0.35 } else { 0.55 });
+                    if resting {
+                        self.after_blows(i);
+                    }
+                }
+            }
+            State::Rise { t } => {
+                let foe = &mut self.foes[i];
+                foe.state = State::Rise { t: t - dt };
+                if t - dt <= 0.0 {
+                    foe.state = State::Hunt;
+                    foe.life = foe.max * 0.5;
+                    foe.risen = true;
+                    foe.stance = foe.kind.facts().sturdy;
+                    let at = foe.at;
+                    self.sound_at(Snd::Wake, at);
+                }
+            }
+            State::Under { t, to } => {
+                let foe = &mut self.foes[i];
+                foe.state = State::Under { t: t - dt, to };
+                if t < 0.45 && t - dt >= 0.0 && foe.tick <= 0.0 {
+                    foe.tick = 1.0;
+                    let element = if foe.kind.can(Able::Dives) { Element::Frost } else { Element::Light };
+                    self.fx.push(Fx::Wave { at: to, radius: 1.4, element });
+                    self.sound_at(if element == Element::Frost { Snd::Water } else { Snd::Blink }, to);
+                }
+                let foe = &mut self.foes[i];
+                if t - dt <= 0.0 {
+                    foe.at = to;
+                    foe.tick = 0.0;
+                    foe.yaw = toward(hero - to);
+                    foe.state = State::Hunt;
+                    foe.wait = 0.15;
+                }
+            }
+            State::Dead { t } => self.foes[i].state = State::Dead { t: t + dt },
+        }
+    }
+
+    /// Fire, wounds, cold and the toll.
+    fn foe_ails(&mut self, i: usize, dt: f32) {
+        let foe = &mut self.foes[i];
+        if !foe.solid() {
+            return;
+        }
+        let unit = usual_harm(foe.level);
+        foe.burn = (foe.burn - dt).clamp(0.0, 8.0);
+        foe.chill = (foe.chill - dt).clamp(0.0, 9.0);
+        foe.bleed = (foe.bleed - dt * 0.8).clamp(0.0, 9.0);
+        let full = 6.0 + foe.kind.facts().sturdy * 0.8;
+        foe.toll = (foe.toll - dt * 0.5).max(0.0);
+        if foe.toll >= full && !matches!(foe.state, State::Reel { .. }) {
+            foe.toll = 0.0;
+            foe.stance = 0.0;
+            let at = foe.at;
+            self.sound_at(Snd::Knell, at);
+            self.fx.push(Fx::Wave { at, radius: 2.5, element: Element::Toll });
+            if self.sum.has(Perk::Knellborn) {
+                for j in self.near(at, 6.0) {
+                    if j != i {
+                        self.foes[j].toll += 4.0;
+                    }
+                }
+            }
+            self.foe_shaken(i);
+        }
+        let foe = &mut self.foes[i];
+        let mut harm = 0.0;
+        if foe.burn > 0.0 {
+            harm += unit * 0.11 * dt * if foe.kind.facts().weak == Element::Fire { 1.8 } else { 1.0 };
+        }
+        if foe.bleed > 0.0 {
+            harm += unit * 0.035 * foe.bleed.min(6.0) * dt;
+        }
+        if harm > 0.0 && foe.kind != Kind::Straw {
+            foe.life -= harm;
+            foe.tick += dt;
+            if foe.life <= 0.0 {
+                self.foe_dies(i, false, false);
+            }
+        }
+    }
+
+    fn foe_idles(&mut self, i: usize, dt: f32) {
+        let hero = self.body.at;
+        let foe = &self.foes[i];
+        let gap = foe.at.distance(hero);
+        if foe.kind == Kind::Straw {
+            if gap < 3.4 {
+                self.foes[i].state = State::Hunt;
+                self.foes[i].wait = 1.2;
+            }
+            return;
+        }
+        if foe.kind.is_lord() {
+            if gap < 11.0 && self.floor.sees(foe.at, hero) {
+                self.lord_wakes(i);
+            }
+            return;
+        }
+        // Noticing: farther if you run, or carry a light; hardly at all if you have the feet for it.
+        let mut ear = 11.5;
+        if self.body.pace.length() > 5.2 {
+            ear += 4.0;
+        }
+        if self.save.lamp && self.save.oil > 0.0 {
+            ear += 1.5;
+        }
+        if self.sum.has(Perk::Softfoot) {
+            ear *= 0.55;
+        }
+        if self.body.unseen > 0.0 {
+            ear = 1.6;
+        }
+        if foe.hidden {
+            ear = 2.4;
+        }
+        let faces = turn(foe.yaw, toward(hero - foe.at)).abs() < 1.9;
+        if gap < if faces { ear } else { ear * 0.5 } && self.floor.sees(foe.at, hero) {
+            let hidden = foe.hidden;
+            let at = foe.at;
+            self.foes[i].wake();
+            self.sound_at(Snd::Wake, at);
+            if hidden {
+                self.fx.push(Fx::Shake(0.3));
+                self.foes[i].wait = 0.1;
+            }
+            // The ones beside it hear.
+            for other in &mut self.foes {
+                if other.at.distance(at) < 6.5 && !other.kind.is_lord() && !other.hidden && other.kind != Kind::Straw {
+                    other.wake();
+                }
+            }
+            return;
+        }
+        // Otherwise it wanders about home a little.
+        if foe.hidden || foe.stone || foe.kind.facts().pace < 1.0 {
+            return;
+        }
+        let foe = &mut self.foes[i];
+        foe.tick -= dt;
+        if foe.tick <= 0.0 {
+            foe.tick = 2.0 + (foe.id % 5) as f32;
+            foe.lost = if foe.lost > 0.0 { 0.0 } else { 1.6 };
+            let home = foe.home - foe.at;
+            foe.yaw = if home.length() > 3.0 { toward(home) } else { foe.yaw + 1.9 * foe.circle };
+        }
+        if foe.lost > 0.0 {
+            foe.lost -= dt;
+            let step = ahead(foe.yaw) * foe.kind.facts().pace * 0.35 * dt;
+            let to = foe.at + step;
+            if self.floor.tile_at(to + step.normalize_or_zero() * 0.9).walks() {
+                foe.at = to;
+                foe.pace = step / dt.max(1e-4);
+            } else {
+                foe.lost = 0.0;
+            }
+        } else {
+            foe.pace = Vec2::ZERO;
+        }
+    }
+
+    fn lord_wakes(&mut self, i: usize) {
+        let (at, name) = (self.foes[i].at, self.foes[i].kind.facts().name);
+        if self.foes[i].kind == Kind::Mae && !self.save.mae_met {
+            self.save.mae_met = true;
+            self.say("MAE", crate::data::story::MAE_BEFORE, super::menu::Then::Nothing);
+        }
+        self.foes[i].wake();
+        self.foes[i].wait = 1.3;
+        self.lord = Some(self.foes[i].id);
+        self.body.lock = Some(self.foes[i].id);
+        // The door of the hall shuts, if this is whose hall it is.
+        if let Some((_, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
+            self.floor.set(gate, Tile::Gate);
+            self.fx.push(Fx::Changed);
+            self.sound_at(Snd::Gate, Floor::middle(gate));
+        }
+        self.fx.push(Fx::Banner(name.into(), String::new()));
+        self.fx.push(Fx::Shake(0.7));
+        self.sound_at(Snd::LordWake, at);
+    }
+
+    fn foe_hunts(&mut self, i: usize, dt: f32) {
+        let hero = self.body.at;
+        let (kind, at) = (self.foes[i].kind, self.foes[i].at);
+        let facts = kind.facts();
+        let to = hero - at;
+        let gap = to.length() - self.foes[i].wide() - WIDE;
+        let sees = gap < 26.0 && self.floor.sees(at, hero);
+        if kind == Kind::Straw && gap > 3.0 {
+            self.foes[i].state = State::Idle;
+            return;
+        }
+        // It gives up in the end.
+        let foe = &mut self.foes[i];
+        foe.lost = if sees { 0.0 } else { foe.lost + dt };
+        if foe.lost > 7.0 && !kind.is_lord() || self.body.unseen > 0.0 && !sees {
+            foe.state = State::Idle;
+            foe.home = foe.at;
+            foe.lost = 0.0;
+            return;
+        }
+        if kind.can(Able::Stone) {
+            // Stone while you look at it.
+            let seen = sees && turn(self.body.yaw, toward(at - hero)).abs() < 0.75;
+            if seen != foe.stone {
+                foe.stone = seen;
+                self.sound_at(Snd::Slam, at);
+            }
+            if seen && self.foes[i].struck > 0.8 {
+                self.foes[i].pace = Vec2::ZERO;
+                return;
+            }
+        }
+        if kind.can(Able::Steals) && self.foes[i].loot > 0 {
+            self.run_away(i, dt);
+            return;
+        }
+
+        let moves = kind.moves(self.foes[i].part);
+        let mv = moves[self.foes[i].next % moves.len()];
+        let throws = mv.omen == Omen::Dart;
+        let reach = if throws { mv.reach } else { mv.reach + mv.step.min(5.0) * 0.8 - 0.3 };
+        let facing = turn(self.foes[i].yaw, toward(to)).abs() < 0.6;
+        if self.foes[i].wait <= 0.0 && gap < reach && facing && sees && self.may_strike(i, &mv, gap, throws) {
+            self.begin_blow(i, mv);
+            return;
+        }
+
+        // Going under, or through the dark, to come up closer.
+        let can_go = kind.can(Able::Dives) && self.foes[i].blink <= 0.0 || kind.can(Able::Blinks) && self.foes[i].blink <= 0.0;
+        if can_go && sees && (gap > 4.5 || kind.is_lord()) && gap < 16.0 && self.foes[i].wait > -2.0 {
+            if let Some(to) = self.beside_hero(i) {
+                let foe = &mut self.foes[i];
+                foe.blink = if kind.is_lord() { 7.0 - foe.part as f32 } else { 6.0 };
+                foe.state = State::Under { t: if kind.can(Able::Dives) { 0.95 } else { 0.6 }, to };
+                foe.tick = 0.0;
+                self.sound_at(if kind.can(Able::Dives) { Snd::Water } else { Snd::Blink }, at);
+                self.fx.push(Fx::Chips { at, high: 0.8, element: Element::Light, many: 10, from: Vec2::ZERO });
+                return;
+            }
+        }
+
+        // Walking: straight if there is nothing between, else the way round.
+        let shy = kind.shy();
+        let busy = self.foes.iter().filter(|f| f.id != self.foes[i].id && matches!(f.state, State::Wind { .. })).count();
+        let foe = &self.foes[i];
+        let waiting = foe.wait > 0.0 || busy >= self.at_once();
+        let ring = if shy > 0.0 && (throws || gap < shy * 0.6) { shy } else if waiting { mv.reach + 1.3 } else { (mv.reach * 0.62).min(1.7) };
+        let mut wish = if sees && (foe.flies() || self.floor.clear(at, hero, foe.wide().min(0.6))) {
+            let way = to.normalize_or_zero();
+            let side = way.perp() * foe.circle;
+            if gap > ring + 0.5 {
+                way + side * if waiting && gap < 7.0 { 0.45 } else { 0.0 }
+            } else if gap < ring - 0.7 {
+                -way * 0.8 + side * 0.4
+            } else if waiting || shy > 0.0 {
+                side * 0.55
+            } else {
+                Vec2::ZERO
+            }
+        } else {
+            self.floor.downhill(&self.flow, at).map_or(Vec2::ZERO, |next| (next - at).normalize_or_zero())
+        };
+        // Doors do not stop it.
+        if !sees {
+            let cell = Floor::cell(at + wish * 1.6);
+            if self.floor.tile(cell) == Tile::Door {
+                self.floor.set(cell, Tile::Open);
+                self.sound_at(Snd::Door, Floor::middle(cell));
+                self.fx.push(Fx::Changed);
+            }
+        }
+        let foe = &mut self.foes[i];
+        if wish.length() > 1.0 {
+            wish = wish.normalize();
+        }
+        let fed = if kind.can(Able::Douses) && foe.loot > 0 { 1.3 } else { 1.0 };
+        let speed = facts.pace * fed * if waiting && gap < 6.0 { 0.62 } else { 1.0 };
+        foe.pace += (wish * speed - foe.pace) * (1.0 - (-8.0 * dt).exp());
+        let before = foe.at;
+        foe.at = self.floor.slide(foe.at + foe.pace * dt, foe.wide().min(1.2), foe.flies());
+        if wish.length() > 0.3 && foe.at.distance(before) < speed * dt * 0.2 {
+            foe.circle = -foe.circle;
+        }
+        let look = if sees { toward(to) } else { toward(foe.pace) };
+        foe.yaw += turn(foe.yaw, look).clamp(-5.5 * dt, 5.5 * dt);
+        self.mend_and_call(i);
+    }
+
+    /// How many may be striking at once here.
+    fn at_once(&self) -> usize {
+        if self.floor.number >= 13 { 3 } else if self.floor.number >= 4 { 2 } else { 1 }
+    }
+
+    /// Whether it is its turn: a place among those striking, and a moment of its own.
+    fn may_strike(&self, i: usize, mv: &Move, gap: f32, throws: bool) -> bool {
+        let id = self.foes[i].id;
+        let others = self.foes.iter().filter(|f| f.id != id && matches!(f.state, State::Wind { .. }));
+        if others.clone().count() >= self.at_once() + usize::from(throws) && !self.foes[i].kind.is_lord() {
+            return false;
+        }
+        let flight = if throws { gap / 13.0 } else { 0.0 };
+        let mut at = mv.wind + flight;
+        let mut mine = vec![at];
+        for (_, more) in mv.then {
+            at += more;
+            mine.push(at);
+        }
+        !others.flat_map(Foe::landings).any(|theirs| mine.iter().any(|m| (m - theirs).abs() < 0.42))
+    }
+
+    pub fn begin_blow(&mut self, i: usize, mv: Move) {
+        let copies = self.foes[i].kind.can(Able::Copies);
+        // It has watched your hands: a heavy weapon makes it slow and hard, a light one quick.
+        let heft = if copies { (self.weapon().facts().wind / 0.16).clamp(0.8, 1.7).powf(0.5) } else { 1.0 };
+        let foe = &mut self.foes[i];
+        foe.next += 1;
+        foe.state = State::Wind { mv, blow: 0, t: 0.0, long: mv.wind * heft };
+        let at = foe.at;
+        let silent = foe.silent();
+        if !silent {
+            self.sound_at(if mv.omen == Omen::Diamond { Snd::Grab } else { Snd::Wind }, at);
+        }
+    }
+
+    fn foe_lands(&mut self, i: usize, mv: Move, blow: usize) {
+        let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
+        let hero = self.body.at;
+        let foe = &self.foes[i];
+        let (at, yaw, kind) = (foe.at, foe.yaw, foe.kind);
+        let copies = if kind.can(Able::Copies) { (self.weapon().facts().wind / 0.16).clamp(0.8, 1.7).powf(0.4) } else { 1.0 };
+        let harm = foe.harm * mv.harm * copies * if foe.small { 0.6 } else { 1.0 };
+        let to = hero - at;
+        let gap = to.length() - foe.wide() - WIDE;
+        let off = turn(yaw, toward(to)).abs();
+        match omen {
+            Omen::Dart => {
+                let missile = kind.missile().unwrap_or(Missile::Arrow);
+                let element = match missile {
+                    Missile::Coal => Element::Fire,
+                    Missile::Wisp | Missile::Spark => Element::Light,
+                    Missile::Note => Element::Toll,
+                    Missile::Salt | Missile::Arrow => Element::None,
+                    Missile::Dust => Element::Blood,
+                };
+                let speed = match missile {
+                    Missile::Arrow => 17.0,
+                    Missile::Dust => 8.0,
+                    _ => 12.0,
+                };
+                let way = if off < 1.2 { to } else { ahead(yaw) };
+                // One that flies past where you are going, now and then, is fair: it leads a little.
+                let lead = self.body.pace * (to.length() / speed) * if blow % 2 == 1 { 0.55 } else { 0.0 };
+                let from = at + ahead(yaw) * (self.foes[i].wide() + 0.2);
+                self.throw(from, way + lead, true, missile, speed, harm, element);
+                self.sound_at(Snd::Throw, at);
+                return;
+            }
+            Omen::Triangle => {
+                self.fx.push(Fx::Wave { at, radius: mv.reach, element: if kind.can(Able::Kindles) { Element::Fire } else { Element::None } });
+                self.fx.push(Fx::Shake((0.5 - gap * 0.04).max(0.1)));
+                self.sound_at(Snd::Slam, at);
+                if kind.can(Able::Kindles) {
+                    let near = at + ahead(yaw) * 2.0;
+                    self.fields.push(Field { at: near, radius: 2.0, harm: harm * 0.25, element: Element::Fire, left: 4.0, tick: 0.6, theirs: true });
+                }
+            }
+            _ => self.sound_at(if mv.harm > 1.05 || kind.is_lord() { Snd::BigSwing } else { Snd::Swing }, at),
+        }
+        let reaches = match omen {
+            Omen::Triangle => gap < mv.reach,
+            Omen::Diamond => gap < mv.reach * 0.8 && off < 0.62,
+            _ => gap < mv.reach * 0.8 + 0.3 && off < 0.95,
+        };
+        if !reaches || kind != Kind::Straw && self.body.unseen > 0.0 && gap > 1.5 {
+            return;
+        }
+        let through = matches!(omen, Omen::Diamond | Omen::Triangle);
+        let taken = self.take_blow(Some(i), harm, through, at, false);
+        if kind == Kind::Straw {
+            let said = match taken {
+                Taken::Clean => "CLEAN. NOW ANSWER IT.",
+                Taken::Perfect => "PERFECT. NOW ANSWER IT.",
+                Taken::Dodged => "SAFE, BUT EARLY. WAIT LONGER.",
+                Taken::Blocked => "BLOCKED. RAISE IT LATER FOR A PERFECT ONE.",
+                Taken::Hit if through => "A BROKEN SHIELD GOES THROUGH YOURS. DODGE.",
+                Taken::Hit => "DODGE LATE, OR HOLD THE SHIELD UP.",
+            };
+            self.note(said);
+            self.body.life = self.body.life.max(1.0);
+            return;
+        }
+        if taken == Taken::Perfect && !self.foes[i].kind.is_lord() {
+            self.foes[i].state = State::Rest { t: 1.15 };
+            self.foe_shaken(i);
+        }
+        if taken == Taken::Perfect && self.foes[i].kind.is_lord() {
+            self.foe_shaken(i);
+        }
+        if taken == Taken::Hit {
+            if kind.can(Able::Douses) {
+                self.save.oil = (self.save.oil - 0.12).max(0.0);
+                self.foes[i].loot = 1;
+                self.sound(Snd::LampOut);
+            }
+            if kind.can(Able::Roots) && omen == Omen::Diamond && !self.sum.has(Perk::Unheld) {
+                self.body.rooted = 0.7;
+            }
+            if kind.can(Able::Kindles) && omen != Omen::Ring && !self.sum.has(Perk::Unheld) {
+                self.body.burning = 2.0;
+            }
+            if kind.can(Able::Steals) {
+                let tenth = (self.save.gold / 10).max(1).min(self.save.gold);
+                self.save.gold -= tenth;
+                self.foes[i].loot = tenth.max(1);
+                self.foes[i].state = State::Hunt;
+                self.note(format!("THE TAXMAN TOOK {tenth} GOLD. CATCH HIM."));
+            }
+        }
+    }
+
+    /// What some do when their blows are done.
+    fn after_blows(&mut self, i: usize) {
+        let foe = &self.foes[i];
+        let dives = foe.kind.can(Able::Dives) && foe.blink < 3.0 && self.body.at.distance(foe.at) < 14.0;
+        if foe.kind.can(Able::Dodges) {
+            // Back out of reach, or round.
+            let away = (foe.at - self.body.at).normalize_or_zero();
+            let side = away.perp() * foe.circle;
+            let foe = &mut self.foes[i];
+            foe.shove += (away * 0.5 + side) * 4.5 / foe.weight().min(2.0);
+        }
+        if dives {
+            self.foes[i].blink = 0.0;
+        }
+    }
+
+    fn mend_and_call(&mut self, i: usize) {
+        let (kind, at) = (self.foes[i].kind, self.foes[i].at);
+        if kind.can(Able::Mends) && self.foes[i].blink <= 0.0 {
+            let hurt = (0..self.foes.len()).filter(|j| *j != i && self.foes[*j].alive() && self.foes[*j].life < self.foes[*j].max * 0.7 && self.foes[*j].at.distance(at) < 11.0).min_by(|a, b| (self.foes[*a].life / self.foes[*a].max).total_cmp(&(self.foes[*b].life / self.foes[*b].max)));
+            if let Some(j) = hurt {
+                self.foes[i].blink = 4.0;
+                let foe = &mut self.foes[j];
+                foe.life = (foe.life + foe.max * 0.3).min(foe.max);
+                let to = foe.at;
+                self.sound_at(Snd::Heal, to);
+                self.fx.push(Fx::Wave { at: to, radius: 1.2, element: Element::Blood });
+                self.fx.push(Fx::Wave { at, radius: 0.8, element: Element::Blood });
+            }
+        }
+        if kind.can(Able::Calls) && !self.foes[i].risen {
+            self.foes[i].risen = true;
+            self.sound_at(Snd::Bell, at);
+            self.fx.push(Fx::Wave { at, radius: 6.0, element: Element::Toll });
+            for foe in &mut self.foes {
+                if foe.at.distance(at) < 20.0 && !foe.kind.is_lord() && !foe.hidden {
+                    foe.wake();
+                }
+            }
+        }
+    }
+
+    fn run_away(&mut self, i: usize, dt: f32) {
+        let hero = self.body.at;
+        let foe = &mut self.foes[i];
+        let away = (foe.at - hero).normalize_or(Vec2::X);
+        // Uphill on the field of steps: anywhere farther.
+        let here = Floor::cell(foe.at);
+        let value = |c: glam::IVec2| self.floor.index(c).map_or(0, |i| if self.flow[i] == u16::MAX { 0 } else { self.flow[i] });
+        let next = super::map::AROUND.iter().map(|a| here + *a).max_by_key(|c| value(*c)).filter(|c| value(*c) > value(here));
+        let wish = next.map_or(away, |c| (Floor::middle(c) - foe.at).normalize_or_zero());
+        foe.pace = wish * foe.kind.facts().pace * 1.15;
+        foe.at = self.floor.slide(foe.at + foe.pace * dt, foe.wide(), false);
+        foe.yaw = toward(foe.pace);
+        if foe.at.distance(hero) > 32.0 {
+            foe.state = State::Dead { t: 9.0 };
+            self.note("THE TAXMAN GOT AWAY.");
+        }
+    }
+
+    /// A place beside or behind the delver where it could stand.
+    fn beside_hero(&self, i: usize) -> Option<Vec2> {
+        let foe = &self.foes[i];
+        // The order it chooses sides in never changes.
+        let sides = [1.6f32, -1.6, 2.6, 0.7, -2.6];
+        (0..sides.len()).map(|n| sides[(n + foe.next) % sides.len()]).map(|a| {
+            let gap = foe.wide() + WIDE + 1.6;
+            self.body.at + ahead(self.body.yaw + a) * gap
+        }).find(|to| self.floor.tile_at(*to).walks() && self.floor.sees(self.body.at, *to))
+    }
+
+    /// Whether what was done to its stance breaks it.
+    pub fn foe_shaken(&mut self, i: usize) {
+        let foe = &mut self.foes[i];
+        if !foe.solid() || matches!(foe.state, State::Reel { .. }) {
+            return;
+        }
+        if foe.stance <= 0.0 {
+            foe.state = State::Reel { t: if foe.kind.is_lord() { 2.6 } else { 1.9 } };
+            foe.stance = 0.0;
+            foe.cracked = true;
+            foe.stone = false;
+            let (at, high) = (foe.at, foe.tall());
+            self.hitstop = self.hitstop.max(0.12);
+            self.sound_at(Snd::Reel, at);
+            self.fx.push(Fx::Shake(0.35));
+            self.fx.push(Fx::Chips { at, high, element: Element::Light, many: 16, from: Vec2::ZERO });
+            self.fx.push(Fx::Rumble(0.8, 0.8, 0.16));
+        } else if foe.sturdy() < 3.5 && matches!(foe.state, State::Hunt | State::Flinch { .. } | State::Rest { .. }) {
+            // The lighter ones are knocked off their thought, though never out of a blow begun.
+            let t = if let State::Rest { t } = foe.state { t } else { 0.0 };
+            foe.state = State::Flinch { t: 0.3f32.max(t) };
+        }
+    }
+
+    pub fn foe_dies(&mut self, i: usize, finished: bool, reeling: bool) {
+        let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
+        if !self.foes[i].alive() || kind == Kind::Straw {
+            return;
+        }
+        if kind.can(Able::Rises) && !self.foes[i].risen && !finished {
+            let foe = &mut self.foes[i];
+            foe.life = 1.0;
+            foe.state = State::Rise { t: 2.6 };
+            self.sound_at(Snd::FoeDie, at);
+            return;
+        }
+        // Two of them do not end with the last blow.
+        if kind == Kind::Mae || kind == Kind::FirstSleeper {
+            self.foes[i].life = 1.0;
+            self.foes[i].state = State::Reel { t: 9999.0 };
+            self.shots.clear();
+            self.lord_yields(kind);
+            return;
+        }
+        self.foes[i].life = 0.0;
+        self.foes[i].state = State::Dead { t: 0.0 };
+        self.foes[i].pace = Vec2::ZERO;
+        self.hitstop = self.hitstop.max(if kind.is_lord() { 0.3 } else { 0.07 });
+        self.sound_at(if kind.is_lord() { Snd::LordDie } else { Snd::Kill }, at);
+        let high = self.foes[i].tall() * 0.6;
+        self.fx.push(Fx::Chips { at, high, element: kind.facts().weak, many: if kind.is_lord() { 60 } else { 22 }, from: Vec2::ZERO });
+        self.save.fell(kind);
+
+        // What the dead leave to the living.
+        let (feast, sip) = (self.sum.get(Perk::Feast) as f32, self.sum.get(Perk::Sip) as f32);
+        self.body.life = (self.body.life + feast).min(self.body.max_life);
+        self.body.spirit = (self.body.spirit + sip + 0.5).min(self.body.max_spirit);
+        if reeling && self.sum.has(Perk::Reaper) {
+            self.body.breath = self.body.max_breath;
+        }
+        if self.sum.has(Perk::Wildfire) && self.foes[i].burn > 0.0 {
+            for j in self.near(at, 5.0) {
+                self.foes[j].burn += 5.0;
+            }
+            self.fx.push(Fx::Wave { at, radius: 5.0, element: Element::Fire });
+        }
+        if kind.can(Able::Bursts) {
+            self.fx.push(Fx::Wave { at, radius: 3.0, element: Element::Fire });
+            self.sound_at(Snd::Fire, at);
+            let harm = self.foes[i].harm;
+            for j in self.near(at, 3.0) {
+                if j != i {
+                    let hit = Hit { harm: usual_harm(level) * 1.5, shake: 2.0, element: Element::Fire, from: at, by_hand: false, heavy: false, last: false };
+                    self.harm_foe(j, hit);
+                }
+            }
+            if self.body.at.distance(at) < 2.6 {
+                self.take_blow(None, harm, false, at, true);
+            }
+        }
+        if kind.can(Able::Splits) && !self.foes[i].small {
+            for side in [-0.6, 0.6] {
+                let to = self.floor.slide(at + Vec2::new(side, 0.2), 0.4, false);
+                let id = self.add_foe(kind, to, level);
+                if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
+                    (foe.small, foe.state, foe.wait) = (true, State::Flinch { t: 0.5 }, 0.8);
+                    foe.max *= 0.4;
+                    foe.life = foe.max;
+                }
+            }
+        }
+        let small = self.foes[i].small;
+        let stolen = if kind.can(Able::Steals) { self.foes[i].loot } else { 0 };
+        self.foe_leaves(kind, at, level, small, stolen);
+        self.felled(kind);
+        if kind.is_lord() {
+            self.lord_falls(kind, at);
+        }
+    }
+
+    fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, stolen: u32) {
+        let size = kind.facts().hits * if small { 0.3 } else { 1.0 };
+        let lesson = size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * self.sum.more(Perk::Lesson) * if kind.is_lord() { 1.6 } else { 1.0 };
+        let levels = self.save.learn(lesson);
+        if levels > 0 {
+            self.level_up(levels);
+        }
+        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * self.sum.more(Perk::Gold)) as u32 + stolen * 3 / 2;
+        if gold > 0 && (kind.is_lord() || stolen > 0 || self.rng.chance(0.65)) {
+            for _ in 0..if kind.is_lord() { 6 } else { 1 } {
+                self.drop_loot(at, Loot::Gold(gold.max(1) / if kind.is_lord() { 3 } else { 1 }));
+            }
+        }
+        if small || kind.is_lord() {
+            return;
+        }
+        if kind == Kind::HungryChest {
+            self.drop_find(at, 5);
+        } else if self.rng.chance(0.07) {
+            self.drop_find(at, 0);
+        }
+        let hurt = self.body.life < self.body.max_life * 0.4;
+        if self.rng.chance(if hurt { 0.13 } else { 0.06 }) {
+            self.drop_loot(at, Loot::Use(Use::Tonic));
+        } else if self.rng.chance(0.07) {
+            let thing = [Use::Oil, Use::Cordial, Use::Firepot, Use::Saltbag, Use::Bread][self.rng.below(5)];
+            self.drop_loot(at, Loot::Use(thing));
+        }
+    }
+
+    /// They do not stand inside one another.
+    fn part_them(&mut self) {
+        for i in 0..self.foes.len() {
+            if !self.foes[i].solid() || !self.foes[i].awake() {
+                continue;
+            }
+            for j in 0..i {
+                if !self.foes[j].solid() {
+                    continue;
+                }
+                let gap = self.foes[i].at - self.foes[j].at;
+                let least = self.foes[i].wide() + self.foes[j].wide() + 0.15;
+                if gap.length_squared() < least * least {
+                    let push = gap.normalize_or(Vec2::X) * (least - gap.length()) * 0.5;
+                    let (wi, wj) = (self.foes[i].wide().min(1.2), self.foes[j].wide().min(1.2));
+                    let (fi, fj) = (self.foes[i].flies(), self.foes[j].flies());
+                    self.foes[i].at = self.floor.slide(self.foes[i].at + push, wi, fi);
+                    if self.foes[j].kind != Kind::Straw && !self.foes[j].hidden {
+                        self.foes[j].at = self.floor.slide(self.foes[j].at - push, wj, fj);
+                    }
+                }
+            }
+            // Guardians change as they are worn down.
+            if self.foes[i].kind.is_lord() {
+                let part = match self.foes[i].life / self.foes[i].max {
+                    x if x > 0.67 => 0,
+                    x if x > 0.34 => 1,
+                    _ => 2,
+                };
+                if part > self.foes[i].part && !matches!(self.foes[i].state, State::Reel { .. } | State::Dead { .. }) {
+                    self.lord_turns(i, part);
+                }
+            }
+        }
+    }
+
+    fn lord_turns(&mut self, i: usize, part: usize) {
+        let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
+        let foe = &mut self.foes[i];
+        (foe.part, foe.next, foe.state, foe.wait) = (part, 0, State::Flinch { t: 1.1 }, 1.0);
+        foe.cracked = false;
+        foe.stance = foe.kind.facts().sturdy;
+        self.sound_at(Snd::LordPart, at);
+        self.fx.push(Fx::Wave { at, radius: 7.0, element: kind.facts().weak });
+        self.fx.push(Fx::Shake(0.8));
+        self.fx.push(Fx::Banner(String::new(), lord_words(kind, part).into()));
+        // It throws you clear, and that is all it does.
+        let away = (self.body.at - at).normalize_or(Vec2::Y);
+        self.body.pace += away * 9.0;
+        for able in kind.facts().able {
+            match able {
+                Able::Rings(small) => {
+                    for n in 0..2 + part {
+                        let way = Vec2::from_angle(n as f32 * 2.2 + 0.4) * 4.5;
+                        let to = self.floor.slide(at + way, 0.5, false);
+                        if self.floor.tile_at(to).walks() {
+                            let id = self.add_foe(*small, to, level);
+                            if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
+                                foe.wake();
+                                (foe.wait, foe.risen) = (1.6, true);
+                                foe.life = foe.life.min(usual_harm(level) * 3.0);
+                                foe.max = foe.life;
+                            }
+                            self.fx.push(Fx::Wave { at: to, radius: 1.0, element: Element::None });
+                        }
+                    }
+                }
+                Able::Darkens if part == 2 && !self.sum.has(Perk::Lastlight) => {
+                    self.save.lamp = false;
+                    self.sound(Snd::LampOut);
+                    self.note("SOMETHING PINCHED YOUR LAMP OUT. LIGHT IT AGAIN.");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn lord_words(kind: Kind, part: usize) -> &'static str {
+    match (kind, part) {
+        (Kind::Choirless, 1) => "HE RINGS UP THE BONES.",
+        (Kind::Choirless, _) => "HE RINGS THEM UP AGAIN.",
+        (Kind::Ferrywife, 1) => "SHE GOES ROUND BEHIND.",
+        (Kind::Ferrywife, _) => "SHE PUTS OUT THE LIGHT.",
+        (Kind::Hourwarden, 1) => "THE HOUR STRIKES.",
+        (Kind::Hourwarden, _) => "THE LAST HOUR STRIKES.",
+        (Kind::LanternStag, 1) => "THE TREES LEAN IN TO SEE.",
+        (Kind::LanternStag, _) => "THE LANTERN IN ITS HORNS IS THE ONLY ONE LIT.",
+        (Kind::Bellfounder, 1) => "HE OPENS THE KILN DOOR IN HIS CHEST.",
+        (Kind::Bellfounder, _) => "LET IT TAKE FROM ME INSTEAD, HE SAYS. LET IT TAKE FROM ME.",
+        (Kind::OtherHesk, 1) => "MOVE LATE, HE SAYS. EVERYONE MOVES TOO SOON.",
+        (Kind::OtherHesk, _) => "WHOSE ROOM IS IT, HE SAYS. WHOSE ROOM IS IT.",
+        (Kind::Choirmother, 1) => "THE CHILDREN COME IN ON THE SECOND VERSE.",
+        (Kind::Choirmother, _) => "SHE OPENS HER MOUTH FOR VERSE NINE. NOTHING COMES OUT.",
+        (Kind::Mae, 1) => "\"THAT'S IT. LATER. LATER THAN THAT.\"",
+        (Kind::Mae, _) => "SHE IS CRYING, AND SHE HASN'T SLOWED DOWN AT ALL.",
+        (Kind::FirstSleeper, 1) => "SHE PUTS ON THE WHOLE TOWN, LIKE A COAT THAT IS TOO BIG.",
+        (Kind::FirstSleeper, _) => "HUSH.",
+        (Kind::Miremaw, 1) => "THE WATER RISES.",
+        (Kind::Miremaw, _) => "MIREMAW IS HUNGRY.",
+        (Kind::FifthDelver, 1) => "IT SMILES WHEN YOU DO. A LITTLE AFTER.",
+        (Kind::FifthDelver, _) => "I REMEMBER THIS PART, IT SAYS.",
+        (_, 1) => "FORTY YEARS OF STRAW GETS UP.",
+        _ => "AGAIN, SAYS THE KING. AGAIN. AGAIN.",
+    }
+}

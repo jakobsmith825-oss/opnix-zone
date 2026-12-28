@@ -2411,6 +2411,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hush"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "glam",
+ "oz_client",
+ "oz_core",
+ "oz_input",
+ "serde",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

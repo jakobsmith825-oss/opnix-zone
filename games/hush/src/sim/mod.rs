@@ -1,0 +1,14 @@
+//! The rules. No window, no sound, no clock of its own: [`Game::step`] takes what the
+//! buttons say and a sixtieth of a second, and says what happened.
+
+pub mod build;
+pub mod foe;
+pub mod game;
+pub mod hero;
+pub mod map;
+pub mod menu;
+pub mod save;
+pub mod town;
+pub mod world;
+
+pub use game::{Fx, Game, Input, Snd};

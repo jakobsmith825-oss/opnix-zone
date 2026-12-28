@@ -1,0 +1,1257 @@
+//! Every page there is, as a stack: what is on it, what is chosen, and what comes of
+//! choosing it. A page is told as a [`View`], and the client only has to draw views.
+
+use super::{
+    game::{Fx, Game, STEP, Snd},
+    save::{SLOTS, SPELLS_READY, Save},
+};
+use crate::data::{
+    arms::{Element, Weapon},
+    charms::CHARMS,
+    events::{Cost, EVENTS},
+    foes::Kind,
+    gear::{Slot, Thing, Trait, Use, What},
+    magic::Spell,
+    people::{CALLINGS, PEOPLES},
+    perks::Perk,
+    quests::{Goal, Quest},
+    regions::{self, REGIONS},
+    skills::{self, Branch, PER_BRANCH, SKILLS},
+    story::{self, Act, Ending, Who},
+};
+use oz_core::rng::Rng;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MenuInput {
+    pub step: Option<(i32, i32)>,
+    pub accept: bool,
+    pub back: bool,
+    pub tab: i32,
+    /// The third button: keep, ready, sell.
+    pub alt: bool,
+    /// The row the mouse is on, if it moved there.
+    pub point: Option<usize>,
+    pub click: bool,
+    /// The button that opened it, pressed again.
+    pub close: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Arms,
+    Worn,
+    Charms,
+    Supplies,
+    Spells,
+    Skills,
+    Quests,
+    Map,
+    Foes,
+    Stones,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 10] = [Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones];
+    pub fn name(self) -> &'static str {
+        ["ARMS", "WORN", "CHARMS", "SUPPLIES", "SPELLS", "SKILLS", "QUESTS", "MAP", "FOES", "STONES"][self as usize]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    Say { name: String, lines: Vec<String>, n: usize, then: Box<Then> },
+    Talk(Who),
+    Shop { who: Who, selling: bool },
+    Forge,
+    Rope,
+    Book(Tab),
+    Event { event: u8, prop: usize },
+    Free(Who),
+    MaeChoice,
+    EndChoice,
+    Sleep,
+    Pause,
+    Help,
+    Credits,
+}
+
+/// What comes when a speech is over.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Then {
+    Nothing,
+    Open(Page),
+}
+
+#[derive(Clone, Debug)]
+pub struct Open {
+    pub page: Page,
+    pub at: usize,
+    /// Seconds it has been up (speech is spelled out).
+    pub t: f32,
+    /// What the person last said.
+    pub said: String,
+    pub turn: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sold {
+    Thing(What, u8, Vec<Trait>, Option<u8>),
+    Use(Use),
+    Book(Spell),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goods {
+    pub sold: Sold,
+    pub price: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Plain,
+    Dim,
+    Good,
+    Bad,
+    Gold,
+    /// The colour of how rare a thing is, 0..4.
+    Rare(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Arm(Weapon),
+    Worn(Slot),
+    Charm(u8),
+    Use(Use),
+    Spell(Spell),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub text: String,
+    pub right: String,
+    pub tone: Tone,
+    pub icon: Option<Icon>,
+    /// Worn, readied, learned.
+    pub on: bool,
+    pub fresh: bool,
+    pub kept: bool,
+    /// Cannot be chosen now.
+    pub off: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub branch: Branch,
+    pub at: (f32, f32),
+    pub needs: Vec<usize>,
+    pub rank: u8,
+    pub ranks: u8,
+    pub open: bool,
+    pub barred: bool,
+    /// One of the last two of its branch.
+    pub last: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shape {
+    /// Someone's words, with the rows under them.
+    Speech,
+    #[default]
+    List,
+    Grid(usize),
+    Tree,
+    Map,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct View {
+    pub shape: Shape,
+    pub title: String,
+    pub text: String,
+    pub tabs: Vec<&'static str>,
+    pub tab: usize,
+    pub rows: Vec<Row>,
+    pub at: usize,
+    pub detail: Vec<(String, Tone)>,
+    pub nodes: Vec<Node>,
+    /// What the buttons do: (A) (B) (X) are named for whatever is in the hand.
+    pub hint: String,
+}
+
+fn row(text: impl Into<String>) -> Row {
+    Row { text: text.into(), ..Row::default() }
+}
+
+fn thing_row(save: &Save, t: &Thing) -> Row {
+    let icon = match t.what {
+        What::Arm(w) => Icon::Arm(w),
+        What::Worn(s) => Icon::Worn(s),
+        What::Charm(c) => Icon::Charm(c),
+    };
+    Row { text: t.name(), right: String::new(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, off: false }
+}
+
+/// Moves a choice about a list or a grid.
+fn roam(at: usize, len: usize, columns: usize, (x, y): (i32, i32)) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let (at, len, columns) = (at.min(len - 1) as i32, len as i32, columns as i32);
+    let next = if columns == 1 {
+        (at + y).rem_euclid(len)
+    } else if x != 0 {
+        (at + x).rem_euclid(len)
+    } else {
+        let to = at + y * columns;
+        if to < 0 {
+            // Up from the top row comes round to the bottom.
+            let last = (len - 1) / columns * columns + at;
+            if last >= len { last - columns } else { last }
+        } else if to >= len {
+            if at / columns == (len - 1) / columns { at % columns } else { len - 1 }
+        } else {
+            to
+        }
+    };
+    next.clamp(0, len - 1) as usize
+}
+
+impl Game {
+    pub fn open(&mut self, page: Page) {
+        let at = match &page {
+            Page::Rope => self.ropes().len().saturating_sub(1),
+            Page::Book(Tab::Skills) => skills::first(CALLINGS[usize::from(self.save.calling) % 6].branch),
+            _ => 0,
+        };
+        let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0 };
+        if let Page::Talk(who) = open.page {
+            open.said = self.small_talk(who, 0);
+        }
+        self.pages.push(open);
+    }
+
+    pub fn say(&mut self, name: &str, lines: &[&str], then: Then) {
+        self.say_text(name, lines.iter().map(|l| (*l).to_string()).collect(), then);
+    }
+
+    pub fn say_text(&mut self, name: &str, lines: Vec<String>, then: Then) {
+        self.open(Page::Say { name: name.into(), lines, n: 0, then: Box::new(then) });
+    }
+
+    fn small_talk(&self, who: Who, turn: usize) -> String {
+        let lines = story::chatter(who, self.save.act());
+        lines[(turn + self.save.nights as usize) % lines.len().max(1)].to_string()
+    }
+
+    /// Fills the shelves: the same for as long as one does not sleep.
+    pub fn restock(&mut self) {
+        self.shelves.clear();
+        let deep = self.save.deepest.max(1);
+        let save = &self.save;
+        let mut rng = Rng::new(save.seed ^ u64::from(save.nights) * 977 ^ u64::from(deep) << 24);
+        let dear = |price: u32| (price as f32 * (1.0 + 0.10 * f32::from(deep.min(27) - 1))) as u32;
+        let uses = |all: &[Use]| all.iter().map(|u| Goods { sold: Sold::Use(*u), price: dear(u.facts().2) }).collect::<Vec<_>>();
+        let mut gear = Vec::new();
+        for _ in 0..9 {
+            let (what, tier, traits, named) = save.roll(&mut rng, deep, 1);
+            let thing = Thing { id: 0, what, tier, plus: 0, traits: traits.clone(), named, fresh: false, kept: false };
+            let known = gear.iter().any(|g: &Goods| matches!(&g.sold, Sold::Thing(w, _, _, n) if *w == what && *n == named));
+            if !known {
+                gear.push(Goods { sold: Sold::Thing(what, tier, traits, named), price: thing.price() * if thing.rarity() == 4 { 2 } else { 1 } });
+            }
+        }
+        let region = regions::of(deep) as u8 + 1;
+        let mut books: Vec<Spell> = Spell::all().filter(|s| s.facts().from <= region && !save.spells.contains(s)).collect();
+        let mut odd = Vec::new();
+        while !books.is_empty() && odd.len() < 5 {
+            let spell = books.swap_remove(rng.below(books.len()));
+            odd.push(Goods { sold: Sold::Book(spell), price: 70 + 65 * u32::from(spell.facts().from) });
+        }
+        let mut charms: Vec<u8> = (0..CHARMS.len() as u8).filter(|c| CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region) && !save.pack.iter().any(|t| t.what == What::Charm(*c))).collect();
+        while !charms.is_empty() && odd.len() < 8 {
+            let charm = charms.swap_remove(rng.below(charms.len()));
+            odd.push(Goods { sold: Sold::Thing(What::Charm(charm), 0, Vec::new(), None), price: 90 + 60 * u32::from(CHARMS[usize::from(charm)].from.unwrap_or(1)) });
+        }
+        self.shelves = vec![
+            (Who::Bram, gear), (Who::Ness, uses(&[Use::Bread, Use::Tonic, Use::Cordial])),
+            (Who::Merrin, uses(&[Use::Bellcord, Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle])), (Who::Odd, odd),
+        ];
+    }
+
+    fn shelf(&self, who: Who) -> &[Goods] {
+        self.shelves.iter().find(|(w, _)| *w == who).map_or(&[], |(_, g)| g)
+    }
+
+    /// Floors the rope goes to: the first of every region whose guardian before it is beaten.
+    pub fn ropes(&self) -> Vec<u16> {
+        let mut all: Vec<u16> = (0..=regions::BOTTOM).step_by(usize::from(regions::FLOORS)).filter(|f| *f == 0 || self.save.beaten.contains(f)).map(|f| f + 1).collect();
+        // Past the bottom it goes down five at a time.
+        all.extend((1..).map(|n| regions::BOTTOM + n * 5).take_while(|f| self.save.beaten.contains(f)).map(|f| f + 1));
+        all
+    }
+
+    /// What someone can do for you, beside talk.
+    fn services(who: Who) -> &'static [(&'static str, Service)] {
+        match who {
+            Who::Bram => &[("SEE WHAT HE HAS", Service::Buy), ("SELL", Service::Sell), ("PUT AN EDGE ON IT", Service::Forge)],
+            Who::Merrin => &[("SEE WHAT THERE IS", Service::Buy), ("GO DOWN THE ROPE", Service::Rope)],
+            Who::Ness => &[("SEE WHAT'S BAKED", Service::Buy)],
+            Who::Odd => &[("SEE WHAT'S UNDER THE BARREL", Service::Buy), ("SELL", Service::Sell)],
+            Who::Olla => &[("ASK FOR A BED", Service::Sleep)],
+            _ => &[],
+        }
+    }
+
+    fn cards(&self, tab: Tab) -> Vec<u32> {
+        let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| match t.what {
+            What::Arm(_) => tab == Tab::Arms,
+            What::Worn(_) => tab == Tab::Worn,
+            What::Charm(_) => tab == Tab::Charms,
+        }).collect();
+        // What is on first, then by kind, then the best of each.
+        all.sort_by_key(|t| (!self.save.is_on(t.id), if let What::Worn(s) = t.what { s as u8 } else { 0 }, std::cmp::Reverse((t.strength() * 100.0) as i32), t.id));
+        all.iter().map(|t| t.id).collect()
+    }
+
+    fn saleable(&self) -> Vec<u32> {
+        let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| !t.kept && !self.save.is_on(t.id)).collect();
+        all.sort_by_key(|t| (t.rarity() == 4, t.price()));
+        all.iter().map(|t| t.id).collect()
+    }
+
+    fn forgeable(&self) -> Vec<u32> {
+        let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| !matches!(t.what, What::Charm(_))).collect();
+        all.sort_by_key(|t| (!self.save.is_on(t.id), t.id));
+        all.iter().map(|t| t.id).collect()
+    }
+
+    fn forge_price(t: &Thing) -> Option<u32> {
+        (t.plus < 9).then(|| (28 + 24 * u32::from(t.tier)) * (u32::from(t.plus) + 1))
+    }
+
+    /// What one needs to know of a thing: what it does, and against what is on.
+    fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
+        let mut out = vec![(t.name(), Tone::Rare(t.rarity()))];
+        let worn = match t.what {
+            What::Arm(w) => {
+                let f = w.facts();
+                out.push((format!("{:.0} HARM A BLOW, {:.0} BREATH", t.harm(), f.breath), Tone::Plain));
+                out.push((format!("{} BLOWS TO A STRING, {:.1} S EACH", f.string.len(), f.wind + f.rest), Tone::Dim));
+                if f.element != Element::None {
+                    out.push((f.element.name().into(), Tone::Gold));
+                }
+                if f.two_hands {
+                    out.push(("BOTH HANDS: NO SHIELD WITH IT".into(), Tone::Dim));
+                }
+                self.save.arm()
+            }
+            What::Worn(slot) => self.save.worn[slot as usize].and_then(|id| self.save.thing(id)),
+            What::Charm(_) => None,
+        };
+        for (perk, amount) in t.perks() {
+            out.push((perk.text(amount), if perk.is_rule() { Tone::Gold } else if amount < 0 { Tone::Bad } else { Tone::Good }));
+        }
+        if !t.about().is_empty() {
+            out.push((t.about().into(), Tone::Dim));
+        }
+        if let Some(worn) = worn.filter(|w| w.id != t.id) {
+            out.push((String::new(), Tone::Plain));
+            out.push((format!("AGAINST {}", worn.name()), Tone::Dim));
+            if let (What::Arm(a), What::Arm(b)) = (t.what, worn.what) {
+                let pace = |w: Weapon, harm: f32| {
+                    let f = w.facts();
+                    let string: f32 = f.string.iter().map(|b| b.harm).sum();
+                    let time: f32 = f.string.iter().map(|b| f.wind * b.wind + f.rest * b.rest * 0.55).sum();
+                    harm * string / time
+                };
+                let (new, old) = (pace(a, t.harm()), pace(b, worn.harm()));
+                let change = ((new / old - 1.0) * 100.0).round();
+                out.push((format!("{change:+.0}% HARM A SECOND"), if change < 0.0 { Tone::Bad } else { Tone::Good }));
+            }
+            let total = |t: &Thing, perk: Perk| t.perks().iter().filter(|(p, _)| *p == perk).map(|(_, n)| n).sum::<i32>();
+            let mut told = Vec::new();
+            for (perk, _) in t.perks().into_iter().chain(worn.perks()) {
+                let change = total(t, perk) - total(worn, perk);
+                if told.contains(&perk) || change == 0 {
+                    continue;
+                }
+                told.push(perk);
+                let text = if perk.is_rule() { format!("{} {}", if change > 0 { "GAIN:" } else { "LOSE:" }, perk.text(1)) } else { perk.text(change) };
+                out.push((text, if change > 0 { Tone::Good } else { Tone::Bad }));
+            }
+        }
+        out
+    }
+
+    /// The page on top, as it should be drawn.
+    pub fn view(&self) -> Option<View> {
+        let open = self.pages.last()?;
+        let mut v = View { at: open.at, hint: "(A) CHOOSE   (B) BACK".into(), ..View::default() };
+        let save = &self.save;
+        match &open.page {
+            Page::Say { name, lines, n, .. } => {
+                v.shape = Shape::Speech;
+                v.title.clone_from(name);
+                let line = lines.get(*n).map_or("", String::as_str);
+                v.text = line.chars().take((open.t * 52.0) as usize).collect();
+                v.hint = "(A) GO ON".into();
+            }
+            Page::Talk(who) => {
+                v.shape = Shape::Speech;
+                v.title = who.name().into();
+                v.text = open.said.chars().take((open.t * 52.0) as usize).collect();
+                v.rows = self.talk_rows(*who).into_iter().map(|(text, _)| row(text)).collect();
+            }
+            Page::Shop { who, selling: false } => {
+                v.title = who.name().into();
+                v.text = format!("{} GOLD", save.gold);
+                for g in self.shelf(*who) {
+                    let mut r = match &g.sold {
+                        Sold::Thing(what, tier, traits, named) => thing_row(save, &Thing { id: 0, what: *what, tier: *tier, plus: 0, traits: traits.clone(), named: *named, fresh: false, kept: false }),
+                        Sold::Use(u) => Row { text: format!("{} ({})", u.facts().0, save.count(*u)), icon: Some(Icon::Use(*u)), ..Row::default() },
+                        Sold::Book(s) => Row { text: format!("BOOK: {}", s.facts().name), icon: Some(Icon::Spell(*s)), tone: Tone::Rare(2), ..Row::default() },
+                    };
+                    (r.right, r.off) = (g.price.to_string(), g.price > save.gold);
+                    v.rows.push(r);
+                }
+                v.detail = match self.shelf(*who).get(open.at).map(|g| &g.sold) {
+                    Some(Sold::Thing(what, tier, traits, named)) => self.detail(&Thing { id: 0, what: *what, tier: *tier, plus: 0, traits: traits.clone(), named: *named, fresh: false, kept: false }),
+                    Some(Sold::Use(u)) => vec![(u.facts().0.into(), Tone::Plain), (u.facts().1.into(), Tone::Dim), (format!("YOU HAVE {} OF {}", save.count(*u), u.facts().3), Tone::Plain)],
+                    Some(Sold::Book(s)) => spell_detail(self, *s),
+                    None => vec![("THE SHELF IS BARE. SLEEP, AND COME BACK.".into(), Tone::Dim)],
+                };
+                v.hint = "(A) BUY   (B) BACK".into();
+            }
+            Page::Shop { who, selling: true } => {
+                v.title = format!("SELL TO {}", who.name());
+                v.text = format!("{} GOLD", save.gold);
+                let all = self.saleable();
+                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| Row { right: (t.price() / 3).to_string(), ..thing_row(save, t) }).collect();
+                v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING TO SELL. WHAT IS ON YOU OR MARKED TO KEEP IS NOT SHOWN.".into(), Tone::Dim)], |t| self.detail(t));
+                v.hint = "(A) SELL   (X) SELL EVERYTHING PLAIN   (B) BACK".into();
+            }
+            Page::Forge => {
+                v.title = "BRAM'S ANVIL".into();
+                v.text = format!("{} GOLD", save.gold);
+                let all = self.forgeable();
+                for t in all.iter().filter_map(|id| save.thing(*id)) {
+                    let price = Self::forge_price(t);
+                    v.rows.push(Row { right: price.map_or("AS GOOD AS IT GETS".into(), |p| p.to_string()), off: price.is_none_or(|p| p > save.gold), ..thing_row(save, t) });
+                }
+                if let Some(t) = all.get(open.at).and_then(|id| save.thing(*id)) {
+                    v.detail = self.detail(t);
+                    v.detail.push((String::new(), Tone::Plain));
+                    let better = Thing { plus: t.plus + 1, ..t.clone() };
+                    v.detail.push((if t.harm() > 0.0 { format!("AFTER: {:.1} HARM A BLOW", better.harm()) } else { "EVERY SECOND STEP COUNTS AS A BETTER MAKE".into() }, Tone::Gold));
+                }
+                v.hint = "(A) PAY HIM   (B) BACK".into();
+            }
+            Page::Rope => {
+                v.title = "THE STAIR".into();
+                v.text = "THE ROPE GOES AS FAR AS THE LAST GUARDIAN YOU BEAT.".into();
+                for floor in self.ropes() {
+                    let region = &REGIONS[regions::of(floor)];
+                    let name = if floor > regions::BOTTOM { "THE DEEP STAIR" } else { region.name };
+                    v.rows.push(Row { text: name.into(), right: format!("FLOOR {floor}"), ..Row::default() });
+                }
+                v.detail = self.ropes().get(open.at).map_or_else(Vec::new, |f| {
+                    let region = regions::of(*f);
+                    let mut out = vec![(REGIONS[region].name.to_string(), Tone::Gold), (REGIONS[region].about.into(), Tone::Dim)];
+                    out.push((format!("BEST GONE TO AT LEVEL {:.0}", regions::level(*f)), if save.level as f32 + 2.0 < regions::level(*f) { Tone::Bad } else { Tone::Plain }));
+                    if save.bells.contains(&(region as u8)) && *f <= regions::BOTTOM {
+                        out.push(("ITS HIDDEN BELL HAS RUNG".into(), Tone::Good));
+                    } else if *f <= regions::BOTTOM {
+                        out.push(("ITS HIDDEN BELL IS SILENT".into(), Tone::Dim));
+                    }
+                    out
+                });
+                v.hint = "(A) GO DOWN   (B) NOT YET".into();
+            }
+            Page::Book(tab) => self.view_book(*tab, open, &mut v),
+            Page::Event { event, .. } => {
+                let e = &EVENTS[usize::from(*event) % EVENTS.len()];
+                v.shape = Shape::Speech;
+                (v.title, v.text) = (e.name.into(), e.scene.chars().take((open.t * 60.0) as usize).collect());
+                for p in e.picks {
+                    let cost = match p.cost {
+                        Cost::Nothing => String::new(),
+                        Cost::Gold(g) => format!("{} GOLD", g * u32::from(self.depth())),
+                        Cost::Life(n) => format!("{n}% LIFE"),
+                        Cost::Spirit(n) => format!("{n}% SPIRIT"),
+                        Cost::Oil(n) => format!("{n}% OIL"),
+                        Cost::Tonic => "A TONIC".into(),
+                        Cost::Forever(n) => format!("{n} LIFE, FOREVER"),
+                    };
+                    v.rows.push(Row { text: p.name.into(), right: cost, off: !self.can_pay(p.cost), tone: if p.other.is_some() { Tone::Gold } else { Tone::Plain }, ..Row::default() });
+                }
+            }
+            Page::Free(who) => {
+                v.shape = Shape::Speech;
+                v.title = who.name().into();
+                let (text, a, b) = match who {
+                    Who::Rook => ("THE GATE BEHIND HIM RUSTED AWAY YEARS AGO. HIS ARMS ARE STILL UP.", "TELL HIM THEY GOT ACROSS", "SAY NOTHING"),
+                    Who::Vex => ("THE BOARD IS OLD. ONE OF THE HORSES HAS BEEN DRAWN ON, IN BLUE.", "TELL VEX TO LET HER WIN", "SAY NOTHING"),
+                    _ => ("THE PAGES GO ALL THE WAY UP THE WALLS. EVERY ONE IS BLANK.", "SAY IT WITH ORIN", "SAY NOTHING"),
+                };
+                v.text = text.into();
+                v.rows = vec![row(a), row(b)];
+            }
+            Page::MaeChoice => {
+                v.shape = Shape::Speech;
+                (v.title, v.text) = ("MAE".into(), "SHE HAS PUT THE KNIFE DOWN. SHE IS LOOKING AT YOUR BOOTS, TO SEE IF THEY ARE TIED.".into());
+                v.rows = vec![row("HELP HER UP"), row("END IT")];
+                v.hint = "(A) CHOOSE. THIS CANNOT BE TAKEN BACK.".into();
+            }
+            Page::EndChoice => {
+                v.shape = Shape::Speech;
+                (v.title, v.text) = ("THE LAST BELL".into(), "SHE SITS ON THE SMALL BED WITH HER HANDS UNDER HER KNEES. THE LAST BELL HANGS OVER HER. IT IS WAITING TO BE TOLD.".into());
+                v.rows = vec![row("RING IT. LET HER SLEEP, AND THE TOWN DREAM."), row("CUT IT DOWN. TAKE HER HOME.")];
+                v.rows.push(if save.can_sing() { Row { tone: Tone::Gold, ..row("HUM THE TUNE THE NINE BELLS MADE.") } } else { Row { off: true, ..row("THERE IS A TUNE. YOU DON'T KNOW ALL OF IT. SOMEONE IS MISSING FROM IT.") } });
+                v.hint = "(A) CHOOSE. THIS CANNOT BE TAKEN BACK.".into();
+            }
+            Page::Sleep => {
+                v.shape = Shape::Speech;
+                (v.title, v.text) = ("A FREE BED".into(), "CLEAN SHEETS. IT IS A LITTLE SHORT FOR YOU.".into());
+                v.rows = vec![row("SLEEP. EVERY FLOOR WILL BE NEW."), row("NOT NOW")];
+            }
+            Page::Pause => {
+                v.title = "PAUSED".into();
+                v.rows = ["GO ON", "PACK", "SETTINGS", "HOW TO FIGHT"].map(row).to_vec();
+                if save.ending.is_some() {
+                    v.rows.push(row("BEGIN AGAIN, AS STRONG AS YOU ARE"));
+                }
+                v.rows.push(row("SAVE AND LEAVE"));
+                let (h, m) = ((save.played / 3600.0) as u32, (save.played / 60.0) as u32 % 60);
+                v.detail = vec![
+                    (save.name.clone(), Tone::Gold), (format!("LEVEL {} {} {}", save.level, PEOPLES[usize::from(save.people) % 6].name, CALLINGS[usize::from(save.calling) % 6].name), Tone::Plain),
+                    (format!("{h} H {m:02} M"), Tone::Dim), (format!("DEEPEST: FLOOR {}", save.deepest), Tone::Dim), (format!("CARRIED UP {} TIMES", save.falls), Tone::Dim),
+                ];
+                if !self.in_town() {
+                    v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
+                }
+            }
+            Page::Help => {
+                v.title = "HOW TO FIGHT".into();
+                v.detail = HELP.iter().map(|(t, tone)| ((*t).to_string(), *tone)).collect();
+                v.hint = "(B) BACK".into();
+            }
+            Page::Credits => {
+                v.title = "HUSH".into();
+                v.shape = Shape::Speech;
+                v.text = "THE WELL IS STILL THERE. BELOW THE LAST FLOOR THE STAIR GOES ON, AND NOBODY KNOWS HOW FAR.".into();
+                v.hint = "(A) GO ON".into();
+            }
+        }
+        v.at = v.at.min(v.rows.len().max(v.nodes.len()).saturating_sub(1));
+        Some(v)
+    }
+
+    fn view_book(&self, tab: Tab, open: &Open, v: &mut View) {
+        let save = &self.save;
+        v.tabs = Tab::ALL.iter().map(|t| t.name()).collect();
+        v.tab = tab as usize;
+        v.title = tab.name().into();
+        v.hint = "(LB)(RB) TURN THE PAGE   (B) CLOSE".into();
+        match tab {
+            Tab::Arms | Tab::Worn | Tab::Charms => {
+                v.shape = Shape::Grid(6);
+                let all = self.cards(tab);
+                v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)).collect();
+                v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING YET.".into(), Tone::Dim)], |t| self.detail(t));
+                v.text = format!("{} OF {} CARRIED", save.pack.len(), super::save::PACK);
+                v.hint = format!("(A) {}   (X) KEEP   (LB)(RB) TURN THE PAGE", if tab == Tab::Arms { "TAKE IN HAND" } else { "PUT ON OR OFF" });
+            }
+            Tab::Supplies => {
+                v.shape = Shape::Grid(4);
+                v.rows = Use::ALL.iter().map(|u| Row { text: u.facts().0.into(), right: save.count(*u).to_string(), icon: Some(Icon::Use(*u)), on: save.ready_use == *u as u8, off: save.count(*u) == 0, ..Row::default() }).collect();
+                let u = Use::ALL[open.at.min(Use::ALL.len() - 1)];
+                v.detail = vec![(u.facts().0.into(), Tone::Gold), (u.facts().1.into(), Tone::Plain), (format!("{} OF {}", save.count(u), u.facts().3), Tone::Dim)];
+                v.text = format!("{} GOLD", save.gold);
+                v.hint = "(A) KEEP IT READY   (X) USE IT NOW   (LB)(RB) TURN THE PAGE".into();
+            }
+            Tab::Spells => {
+                v.shape = Shape::Grid(6);
+                v.rows = save.spells.iter().map(|s| Row { text: s.facts().name.into(), icon: Some(Icon::Spell(*s)), on: save.ready.contains(s), ..Row::default() }).collect();
+                v.detail = save.spells.get(open.at).map_or_else(Vec::new, |s| spell_detail(self, *s));
+                v.text = format!("{} OF {SPELLS_READY} READY", save.ready.len());
+                v.hint = "(A) READY IT, OR PUT IT AWAY   (LB)(RB) TURN THE PAGE".into();
+            }
+            Tab::Skills => {
+                v.shape = Shape::Tree;
+                v.nodes = (0..SKILLS.len()).map(|i| self.node(i)).collect();
+                v.text = format!("{} TO SPEND", save.points);
+                let i = open.at.min(SKILLS.len() - 1);
+                let (s, rank) = (&SKILLS[i], save.skills[i]);
+                v.detail = vec![(s.name.into(), Tone::Gold), (format!("{}   {rank} OF {}", s.branch.name(), s.ranks), Tone::Dim)];
+                v.detail.extend(s.perks.iter().map(|(p, n)| (p.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
+                if s.ranks > 1 {
+                    v.detail.push(("FOR EACH RANK".into(), Tone::Dim));
+                }
+                v.detail.push((s.about.into(), Tone::Plain));
+                if let Some(other) = s.bars {
+                    v.detail.push((format!("TAKING IT SHUTS {}", SKILLS[skills::first(s.branch) + usize::from(other)].name), Tone::Bad));
+                }
+                v.hint = "(A) LEARN   (LB)(RB) TURN THE PAGE".into();
+            }
+            Tab::Quests => {
+                let all = self.quest_order();
+                for q in &all {
+                    let e = save.errand(*q);
+                    let done = e.is_some_and(|e| e.done);
+                    v.rows.push(Row { text: q.facts().name.into(), right: if done { "DONE".into() } else { String::new() }, tone: if done { Tone::Dim } else if q.facts().main { Tone::Gold } else { Tone::Plain }, ..Row::default() });
+                }
+                if let Some(q) = all.get(open.at) {
+                    let (f, e) = (q.facts(), save.errand(*q));
+                    v.detail = vec![(f.name.into(), Tone::Gold), (f.ask.into(), Tone::Dim), (String::new(), Tone::Plain)];
+                    let step = e.map_or(0, |e| usize::from(e.step));
+                    for s in f.steps.iter().take(step) {
+                        v.detail.push((format!("- {}", s.ask), Tone::Dim));
+                    }
+                    if !e.is_some_and(|e| e.done) {
+                        match f.steps.get(step) {
+                            Some(s) => {
+                                let count = if let Goal::Hunt(_, n) = s.goal { format!(" {} OF {n}.", e.map_or(0, |e| e.count)) } else { String::new() };
+                                v.detail.push((format!("- {}{count}", s.ask), Tone::Good));
+                            }
+                            None => v.detail.push((format!("- GO BACK TO {}.", f.giver.name()), Tone::Good)),
+                        }
+                    }
+                }
+            }
+            Tab::Map => {
+                v.shape = Shape::Map;
+                v.title = if self.in_town() { "LOWMARCH".into() } else { REGIONS[self.floor.region].name.into() };
+                v.text = if self.in_town() { "ABOVE THE STAIR".into() } else { format!("FLOOR {}", self.floor.number) };
+            }
+            Tab::Foes => {
+                let all: Vec<(Kind, u32)> = Kind::all().filter(|k| *k != Kind::Straw).map(|k| (k, save.felled.iter().find(|(f, _)| *f == k).map_or(0, |(_, n)| *n))).collect();
+                v.rows = all.iter().map(|(k, n)| if *n > 0 { Row { text: k.facts().name.into(), right: n.to_string(), tone: if k.is_lord() { Tone::Gold } else { Tone::Plain }, ..Row::default() } } else { Row { text: "?".into(), tone: Tone::Dim, ..Row::default() } }).collect();
+                v.text = format!("{} OF {} FELLED", all.iter().filter(|(_, n)| *n > 0).count(), all.len());
+                if let Some((k, n)) = all.get(open.at) {
+                    v.detail = if *n > 0 {
+                        let f = k.facts();
+                        let mut out = vec![(f.name.to_string(), Tone::Gold), (f.beaten.into(), Tone::Plain)];
+                        if f.weak != Element::None {
+                            out.push((format!("WEAK TO {}", f.weak.name()), Tone::Good));
+                        }
+                        out
+                    } else {
+                        vec![("YOU HAVE NOT FELLED THIS YET.".into(), Tone::Dim)]
+                    };
+                }
+            }
+            Tab::Stones => {
+                let all = regions::COUNT * 3;
+                for i in 0..all {
+                    let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
+                    v.rows.push(if has { row(format!("{}, {}", REGIONS[i / 3].name, ["FIRST", "SECOND", "THIRD"][i % 3])) } else { Row { text: "?".into(), tone: Tone::Dim, ..Row::default() } });
+                }
+                v.text = format!("{} OF {all} READ", save.tablets.len());
+                let i = open.at.min(all - 1);
+                let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
+                v.detail = vec![if has { (REGIONS[i / 3].tablets[i % 3].into(), Tone::Plain) } else { ("ONE STANDS ON EVERY FLOOR.".into(), Tone::Dim) }];
+            }
+        }
+    }
+
+    fn quest_order(&self) -> Vec<Quest> {
+        let mut all: Vec<Quest> = Quest::ALL.into_iter().filter(|q| self.save.errand(*q).is_some()).collect();
+        all.sort_by_key(|q| (self.save.is_done(*q), !q.facts().main));
+        all
+    }
+
+    fn node(&self, i: usize) -> Node {
+        let s = &SKILLS[i];
+        let first = skills::first(s.branch);
+        Node {
+            branch: s.branch, at: (s.branch as usize as f32 * 6.0 + f32::from(s.at.0), f32::from(s.at.1)), needs: s.needs.iter().map(|n| first + usize::from(*n)).collect(),
+            rank: self.save.skills[i], ranks: s.ranks, open: skills::open(&self.save.skills, i),
+            barred: s.bars.is_some_and(|b| self.save.skills[first + usize::from(b)] > 0), last: s.bars.is_some(),
+        }
+    }
+
+    fn talk_rows(&self, who: Who) -> Vec<(String, TalkPick)> {
+        let mut rows: Vec<(String, TalkPick)> = self.offers(who).into_iter().map(|q| (format!("! {}", q.facts().name), TalkPick::Quest(q))).collect();
+        rows.extend(Self::services(who).iter().map(|(t, s)| ((*t).to_string(), TalkPick::Service(*s))));
+        rows.push(("TALK".into(), TalkPick::Talk));
+        rows.push(("GOODBYE".into(), TalkPick::Leave));
+        rows
+    }
+
+    /// One step of whatever page is up.
+    pub(super) fn menu_step(&mut self, input: &MenuInput) {
+        let Some(open) = self.pages.last_mut() else { return };
+        open.t += STEP;
+        let (page, t) = (open.page.clone(), open.t);
+        if let Page::Say { lines, n, then, .. } = &page {
+            let long = lines.get(*n).map_or(0, |l| l.chars().count());
+            if input.accept || input.click || input.back {
+                if t * 52.0 < long as f32 {
+                    self.pages.last_mut().expect("a page is up").t = 99.0;
+                } else if n + 1 < lines.len() {
+                    let open = self.pages.last_mut().expect("a page is up");
+                    open.t = 0.0;
+                    if let Page::Say { n, .. } = &mut open.page {
+                        *n += 1;
+                    }
+                    self.sound(Snd::Talk);
+                } else {
+                    self.pages.pop();
+                    if let Then::Open(next) = then.as_ref() {
+                        self.open(next.clone());
+                    }
+                }
+            }
+            return;
+        }
+        let Some(view) = self.view() else { return };
+        let len = view.rows.len().max(view.nodes.len());
+        let mut at = view.at;
+        if let Some(step) = input.step {
+            let to = match view.shape {
+                Shape::Tree => {
+                    let from = view.nodes[at].at;
+                    // The nearest that way, and rather straight on than aside.
+                    let ahead = |n: &Node| {
+                        let (dx, dy) = (n.at.0 - from.0, n.at.1 - from.1);
+                        let along = dx * step.0 as f32 - dy * step.1 as f32;
+                        let aside = (dx * step.1 as f32).abs() + (dy * step.0 as f32).abs();
+                        (along > 0.4).then_some(along + aside * 1.7)
+                    };
+                    view.nodes.iter().enumerate().filter_map(|(i, n)| ahead(n).map(|d| (d, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(at, |(_, i)| i)
+                }
+                Shape::Grid(columns) => roam(at, len, columns, step),
+                _ => roam(at, len, 1, step),
+            };
+            if to != at {
+                at = to;
+                self.sound(Snd::Move);
+            }
+        }
+        if let Some(point) = input.point.filter(|p| *p < len) {
+            at = point;
+        }
+        if let Some(open) = self.pages.last_mut() {
+            open.at = at;
+        }
+        let tab = if let Page::Book(tab) = page { Some(tab) } else { None };
+        if let Some(tab) = tab.filter(|_| input.tab != 0) {
+            let next = Tab::ALL[(tab as i32 + input.tab).rem_euclid(Tab::ALL.len() as i32) as usize];
+            self.pages.pop();
+            self.open(Page::Book(next));
+            self.tab = next;
+            self.sound(Snd::Move);
+            return;
+        }
+        let must = matches!(page, Page::MaeChoice | Page::EndChoice | Page::Free(_));
+        if (input.back || input.close && (tab.is_some() || page == Page::Pause)) && !must {
+            // Seen is no longer new.
+            if tab.is_some() {
+                self.save.pack.iter_mut().for_each(|t| t.fresh = false);
+            }
+            self.pages.pop();
+            self.sound(Snd::Back);
+            return;
+        }
+        let accept = input.accept || input.click;
+        if !accept && !input.alt {
+            return;
+        }
+        if accept && view.rows.get(at).is_some_and(|r| r.off) {
+            self.sound(Snd::Deny);
+            return;
+        }
+        self.choose_on(page, at, !accept);
+    }
+
+    fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
+        match page {
+            Page::Talk(who) if !alt => {
+                let Some((_, pick)) = self.talk_rows(who).into_iter().nth(at) else { return };
+                match pick {
+                    TalkPick::Quest(q) => {
+                        self.take_quest(q);
+                        self.told(q.facts().ask.into());
+                    }
+                    TalkPick::Service(Service::Buy) => self.open(Page::Shop { who, selling: false }),
+                    TalkPick::Service(Service::Sell) => self.open(Page::Shop { who, selling: true }),
+                    TalkPick::Service(Service::Forge) => self.open(Page::Forge),
+                    TalkPick::Service(Service::Rope) => self.open(Page::Rope),
+                    TalkPick::Service(Service::Sleep) => self.open(Page::Sleep),
+                    TalkPick::Talk => {
+                        let turn = self.pages.last().map_or(0, |o| o.turn + 1);
+                        let said = self.small_talk(who, turn);
+                        self.told(said);
+                        if let Some(open) = self.pages.last_mut() {
+                            open.turn = turn;
+                        }
+                    }
+                    TalkPick::Leave => {
+                        self.pages.pop();
+                        self.sound(Snd::Back);
+                        return;
+                    }
+                }
+                self.sound(Snd::Accept);
+            }
+            Page::Shop { who, selling: false } if !alt => self.buy(who, at),
+            Page::Shop { selling: true, .. } => {
+                let all = self.saleable();
+                let ids: Vec<u32> = if alt { all.into_iter().filter(|id| self.save.thing(*id).is_some_and(|t| t.rarity() < 2)).collect() } else { all.get(at).copied().into_iter().collect() };
+                if ids.is_empty() {
+                    self.sound(Snd::Deny);
+                    return;
+                }
+                for id in ids {
+                    self.save.gold += self.save.thing(id).map_or(0, |t| t.price() / 3);
+                    self.save.pack.retain(|t| t.id != id);
+                }
+                self.sound(Snd::Gold);
+            }
+            Page::Forge if !alt => {
+                let Some(id) = self.forgeable().get(at).copied() else { return };
+                let gold = self.save.gold;
+                if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+                    if let Some(price) = Self::forge_price(t).filter(|p| *p <= gold) {
+                        t.plus += 1;
+                        self.save.gold -= price;
+                        self.sound(Snd::Perfect);
+                        self.tally();
+                        self.fx.push(Fx::Saved);
+                    }
+                }
+            }
+            Page::Rope if !alt => {
+                if let Some(floor) = self.ropes().get(at).copied() {
+                    self.pages.clear();
+                    self.sound(Snd::Accept);
+                    self.enter(floor);
+                    self.fx.push(Fx::Saved);
+                }
+            }
+            Page::Book(tab) => self.choose_in_book(tab, at, alt),
+            Page::Event { event, prop } if !alt => self.pick_event(event, prop, at),
+            Page::Free(who) if !alt => {
+                self.pages.pop();
+                if at == 0 {
+                    self.free(who);
+                }
+            }
+            Page::MaeChoice if !alt => {
+                self.pages.pop();
+                self.end_mae(at == 0);
+            }
+            Page::EndChoice if !alt => {
+                self.pages.pop();
+                self.end_story([Ending::Ring, Ending::Cut, Ending::Sing][at.min(2)]);
+            }
+            Page::Sleep if !alt => {
+                self.pages.clear();
+                if at == 0 {
+                    self.sleep();
+                }
+            }
+            Page::Pause if !alt => {
+                let rows = self.view().map_or(0, |v| v.rows.len());
+                self.sound(Snd::Accept);
+                match at {
+                    0 => {
+                        self.pages.pop();
+                    }
+                    1 => self.open(Page::Book(self.tab)),
+                    2 => self.settings = true,
+                    3 => self.open(Page::Help),
+                    _ if at + 1 == rows => {
+                        self.keep_body();
+                        self.fx.push(Fx::Saved);
+                        self.leave = true;
+                    }
+                    _ => {
+                        self.save.begin_again();
+                        let quest = Quest::Stair;
+                        self.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
+                        self.pages.clear();
+                        self.enter(0);
+                        self.restock();
+                        self.fx.push(Fx::Saved);
+                        self.say("", story::OPENING, Then::Nothing);
+                    }
+                }
+            }
+            Page::Credits | Page::Help if !alt => {
+                self.pages.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn told(&mut self, said: String) {
+        if let Some(open) = self.pages.last_mut() {
+            (open.said, open.t) = (said, 0.0);
+        }
+        self.sound(Snd::Talk);
+    }
+
+    fn buy(&mut self, who: Who, at: usize) {
+        let Some(goods) = self.shelf(who).get(at).cloned() else { return };
+        if goods.price > self.save.gold {
+            self.sound(Snd::Deny);
+            return;
+        }
+        match goods.sold {
+            Sold::Use(thing) => {
+                if self.save.stock(thing, 1) == 0 {
+                    self.sound(Snd::Deny);
+                    self.note("YOU CAN'T CARRY ANY MORE OF THOSE.");
+                    return;
+                }
+            }
+            Sold::Thing(what, tier, traits, named) => {
+                self.save.gain(what, tier, traits, named);
+                self.take_down(who, at);
+            }
+            Sold::Book(spell) => {
+                self.learn_spell(spell);
+                self.take_down(who, at);
+            }
+        }
+        self.save.gold -= goods.price;
+        self.sound(Snd::Buy);
+    }
+
+    fn take_down(&mut self, who: Who, at: usize) {
+        if let Some((_, shelf)) = self.shelves.iter_mut().find(|(w, _)| *w == who) {
+            shelf.remove(at);
+        }
+    }
+
+    fn choose_in_book(&mut self, tab: Tab, at: usize, alt: bool) {
+        match tab {
+            Tab::Arms | Tab::Worn | Tab::Charms => {
+                let Some(id) = self.cards(tab).get(at).copied() else { return };
+                if alt {
+                    if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+                        t.kept = !t.kept;
+                    }
+                    self.sound(Snd::Move);
+                    return;
+                }
+                self.save.wear(id);
+                if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+                    t.fresh = false;
+                }
+                // The choice stays on what was chosen, wherever it went.
+                let to = self.cards(tab).iter().position(|i| *i == id).unwrap_or(at);
+                if let Some(open) = self.pages.last_mut() {
+                    open.at = to;
+                }
+                self.tally();
+                self.sound(Snd::Accept);
+            }
+            Tab::Supplies => {
+                let thing = Use::ALL[at.min(Use::ALL.len() - 1)];
+                if alt {
+                    if self.save.count(thing) > 0 {
+                        if matches!(thing, Use::Firepot | Use::Saltbag | Use::Bellcord) {
+                            self.pages.clear();
+                        }
+                        self.swallow(thing);
+                    } else {
+                        self.sound(Snd::Deny);
+                    }
+                } else {
+                    self.save.ready_use = thing as u8;
+                    self.sound(Snd::Accept);
+                }
+            }
+            Tab::Spells => {
+                let Some(spell) = self.save.spells.get(at).copied() else { return };
+                let ready = &mut self.save.ready;
+                if let Some(i) = ready.iter().position(|s| *s == spell) {
+                    if ready.len() > 1 {
+                        ready.remove(i);
+                    }
+                } else {
+                    if ready.len() >= SPELLS_READY {
+                        ready.remove(0);
+                    }
+                    ready.push(spell);
+                }
+                self.save.ready_at = self.save.ready_at.min(self.save.ready.len() as u8 - 1);
+                self.sound(Snd::Accept);
+            }
+            Tab::Skills if !alt => {
+                if self.save.learn_skill(at) {
+                    self.tally();
+                    self.sound(Snd::Learn);
+                } else {
+                    self.sound(Snd::Deny);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The step of the story being followed, for the corner of the view.
+    pub fn follows(&self) -> Option<String> {
+        if self.save.met.is_empty() {
+            return Some("SPEAK WITH HESK, BY THE WELL.".into());
+        }
+        self.save.step_of(Quest::Stair).map(|s| s.ask.to_string())
+    }
+
+    /// Whether anyone in town has something new to ask.
+    pub fn wants(&self, who: Who) -> bool {
+        !self.offers(who).is_empty() || !self.save.met.contains(&who) && who == Who::Hesk || self.save.act() != Act::Stair && self.save.errands.iter().any(|e| !e.done && self.save.step_of(e.quest).is_some_and(|s| s.goal == Goal::Talk(who)))
+            || self.save.errands.iter().any(|e| !e.done && match self.save.step_of(e.quest) { Some(s) => s.goal == Goal::Talk(who), None => e.quest.facts().giver == who })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Service {
+    Buy,
+    Sell,
+    Forge,
+    Rope,
+    Sleep,
+}
+
+enum TalkPick {
+    Quest(Quest),
+    Service(Service),
+    Talk,
+    Leave,
+}
+
+fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
+    use crate::data::magic::Work;
+    let f = s.facts();
+    let harm = |h: f32| format!("{:.0} HARM", game.spell_harm(h));
+    let work = match f.work {
+        Work::Bolt { harm: h, count, blast, .. } => format!("{}{}{}", harm(h), if count > 1 { format!(" EACH, {count} OF THEM") } else { String::new() }, if blast > 0.0 { ", AND TO ALL AROUND" } else { "" }),
+        Work::Nova { harm: h, radius, .. } => format!("{} TO ALL WITHIN {radius:.0} M", harm(h)),
+        Work::Cone { harm: h, reach, .. } => format!("{} TO ALL AHEAD WITHIN {reach:.0} M", harm(h)),
+        Work::Chain { harm: h, leaps } => format!("{}, LEAPS {leaps} TIMES", harm(h)),
+        Work::Heal(p) => format!("HEALS {:.0}% OF ALL LIFE", p * 100.0),
+        Work::Balm(p) => format!("HEALS {:.0}% OF ALL LIFE OVER TEN SECONDS", p * 100.0),
+        Work::Ward(h) => format!("STOPS {:.0} HARM", game.spell_harm(h)),
+        Work::Drain { harm: h, share } => format!("{}, {:.0}% OF IT YOURS", harm(h), share * 100.0),
+        Work::Field { harm: h, secs, .. } => format!("{} EACH HALF SECOND, FOR {secs:.0} S", harm(h)),
+        Work::Blink(m) => format!("{m:.0} M, THROUGH ANYTHING BUT WALLS"),
+        Work::Fury { might, secs } => format!("+{might:.0}% HARM FOR {secs:.0} S"),
+        Work::Slow { share, secs } => format!("ALL NEAR AT {:.0}% SPEED FOR {secs:.0} S", share * 100.0),
+        Work::Friend { secs } => format!("FIGHTS BESIDE YOU FOR {secs:.0} S"),
+        Work::Pull(m) => format!("PULLS ALL AHEAD WITHIN {m:.0} M"),
+        Work::Unseen(secs) => format!("UNSEEN FOR {secs:.0} S"),
+        Work::Sight => "SHOWS THE FLOOR, AND WALLS THAT ARE NOT WALLS".into(),
+    };
+    vec![(f.name.into(), Tone::Gold), (format!("{:.0} SPIRIT", game.spell_cost(s)), Tone::Plain), (work, Tone::Good), (f.about.into(), Tone::Dim)]
+}
+
+const HELP: [(&str, Tone); 13] = [
+    ("WHITE RING: A PLAIN BLOW. A SHIELD STOPS IT.", Tone::Plain),
+    ("RED DIAMOND: A GRAB OR A THRUST. IT GOES THROUGH A SHIELD. DODGE.", Tone::Bad),
+    ("ORANGE TRIANGLE: IT HITS ALL ROUND. DODGE THROUGH IT OR GET OUT.", Tone::Gold),
+    ("BLUE DART: SOMETHING WILL FLY.", Tone::Plain),
+    ("THE MARK CLOSES AS THE BLOW COMES. WHEN IT SHUTS, IT LANDS.", Tone::Dim),
+    ("", Tone::Plain),
+    ("DODGE LATE AND THE WORLD SLOWS. YOUR NEXT BLOW IS A GREAT ONE.", Tone::Good),
+    ("RAISE THE SHIELD JUST BEFORE THE BLOW: A PERFECT BLOCK COSTS NOTHING, AND BREAKS THEIR STANCE.", Tone::Good),
+    ("HEAVY BLOWS BREAK STANCES AND CRACK SHELLS. WHAT REELS TAKES NEARLY TWICE THE HARM.", Tone::Good),
+    ("FROM BEHIND, OR ON WHAT HAS NOT SEEN YOU, EVERY BLOW IS A GREAT ONE.", Tone::Good),
+    ("THE WHITE BAR IS BREATH. EVERYTHING COSTS IT. LET IT COME BACK.", Tone::Dim),
+    ("EACH FOE DOES THE SAME THINGS IN THE SAME ORDER, EVERY TIME. LEARN IT.", Tone::Dim),
+    ("HIT ANY WALL WITH A DRAFT.", Tone::Dim),
+];
+
+// ---- before the game ---------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontPage {
+    Title,
+    Slots,
+    Erase(usize),
+    People,
+    Calling,
+    Name,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FrontDoes {
+    Play(usize, Box<Save>),
+    Erase(usize),
+    Settings,
+    Quit,
+}
+
+/// The title, the three delvers, and making a new one.
+pub struct Front {
+    pub page: FrontPage,
+    pub at: usize,
+    pub t: f32,
+    pub slots: [Option<Save>; SLOTS],
+    pub slot: usize,
+    pub people: usize,
+    pub calling: usize,
+    pub name: String,
+}
+
+const NAMES: [&str; 14] = ["ROWAN", "ASH", "PERRIN", "SABLE", "MARLOW", "WYNN", "TARN", "LARK", "EMBER", "QUILL", "BRIAR", "SORREL", "FENN", "HOLLIS"];
+
+impl Front {
+    pub fn new(slots: [Option<Save>; SLOTS]) -> Self {
+        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new() }
+    }
+
+    fn go(&mut self, page: FrontPage, at: usize) {
+        (self.page, self.at, self.t) = (page, at, 0.0);
+    }
+
+    pub fn view(&self) -> View {
+        let mut v = View { at: self.at, hint: "(A) CHOOSE   (B) BACK".into(), ..View::default() };
+        match self.page {
+            FrontPage::Title => {
+                v.title = "HUSH".into();
+                v.rows = ["PLAY", "SETTINGS", "QUIT"].map(row).to_vec();
+                v.hint = "(A) CHOOSE".into();
+            }
+            FrontPage::Slots => {
+                v.title = "WHO GOES DOWN?".into();
+                for s in &self.slots {
+                    v.rows.push(match s {
+                        Some(s) => Row { text: s.name.clone(), right: format!("LEVEL {}  FLOOR {}", s.level, s.deepest), tone: Tone::Gold, ..Row::default() },
+                        None => Row { text: "SOMEONE NEW".into(), tone: Tone::Dim, ..Row::default() },
+                    });
+                }
+                if let Some(Some(s)) = self.slots.get(self.at) {
+                    v.detail = vec![
+                        (s.name.clone(), Tone::Gold), (format!("{} {}", PEOPLES[usize::from(s.people) % 6].name, CALLINGS[usize::from(s.calling) % 6].name), Tone::Plain), (format!("{} GOLD", s.gold), Tone::Dim),
+                        (format!("{} OF 9 BELLS", s.bells.len()), Tone::Dim), (format!("CARRIED UP {} TIMES", s.falls), Tone::Dim),
+                        (format!("{} H {:02} M", (s.played / 3600.0) as u32, (s.played / 60.0) as u32 % 60), Tone::Dim),
+                    ];
+                    v.hint = "(A) CHOOSE   (X) FORGET THEM   (B) BACK".into();
+                }
+            }
+            FrontPage::Erase(i) => {
+                let name = self.slots[i].as_ref().map_or("", |s| s.name.as_str());
+                v.shape = Shape::Speech;
+                (v.title, v.text) = (format!("FORGET {name}?"), "NOBODY WILL REMEMBER THEM. IT HAS HAPPENED BEFORE.".into());
+                v.rows = vec![row("NO. KEEP THEM."), Row { tone: Tone::Bad, ..row("FORGET THEM.") }];
+            }
+            FrontPage::People => {
+                v.title = "WHAT ARE YOU?".into();
+                v.rows = PEOPLES.iter().map(|p| row(p.name)).collect();
+                let p = &PEOPLES[self.at.min(5)];
+                v.detail = vec![(p.name.into(), Tone::Gold), (p.about.into(), Tone::Plain)];
+                v.detail.extend(p.perks.iter().map(|(k, n)| (k.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
+            }
+            FrontPage::Calling => {
+                v.title = "WHAT DO YOU DO?".into();
+                v.rows = CALLINGS.iter().map(|c| row(c.name)).collect();
+                let c = &CALLINGS[self.at.min(5)];
+                v.detail = vec![(c.name.into(), Tone::Gold), (c.about.into(), Tone::Plain)];
+                v.detail.extend(c.perks.iter().map(|(k, n)| (k.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
+                v.detail.push((format!("{} AND {}", c.arms[0].facts().name, c.arms[1].facts().name), Tone::Dim));
+                v.detail.push((c.spells.iter().map(|s| s.facts().name).collect::<Vec<_>>().join(", "), Tone::Dim));
+                v.detail.push((format!("LEARNS {} FIRST", c.branch.name()), Tone::Dim));
+            }
+            FrontPage::Name => {
+                v.title = "WHAT WILL HESK WRITE DOWN?".into();
+                v.text.clone_from(&self.name);
+                v.rows = vec![Row { tone: Tone::Gold, ..row("GO DOWN") }, row("ANOTHER NAME")];
+                v.hint = "TYPE A NAME, OR (A) CHOOSE   (B) BACK".into();
+            }
+        }
+        v
+    }
+
+    /// `seed` is only used for someone new.
+    pub fn step(&mut self, input: &MenuInput, typed: &str, erase: bool, seed: u64) -> (Option<FrontDoes>, Option<Snd>) {
+        self.t += STEP;
+        let view = self.view();
+        let mut sound = None;
+        if let Some(step) = input.step {
+            self.at = roam(self.at, view.rows.len(), 1, step);
+            sound = Some(Snd::Move);
+        }
+        if let Some(point) = input.point.filter(|p| *p < view.rows.len()) {
+            self.at = point;
+        }
+        if self.page == FrontPage::Name {
+            for c in typed.chars().map(|c| c.to_ascii_uppercase()).filter(|c| c.is_ascii_alphanumeric() || " '-".contains(*c)) {
+                if self.name.len() < 14 {
+                    self.name.push(c);
+                }
+            }
+            if erase {
+                self.name.pop();
+            }
+        }
+        if input.back {
+            match self.page {
+                FrontPage::Title => return (None, None),
+                FrontPage::Slots => self.go(FrontPage::Title, 0),
+                FrontPage::Erase(i) => self.go(FrontPage::Slots, i),
+                FrontPage::People => self.go(FrontPage::Slots, self.slot),
+                FrontPage::Calling => self.go(FrontPage::People, self.people),
+                FrontPage::Name => self.go(FrontPage::Calling, self.calling),
+            }
+            return (None, Some(Snd::Back));
+        }
+        if input.alt && self.page == FrontPage::Slots && self.slots.get(self.at).is_some_and(Option::is_some) {
+            self.go(FrontPage::Erase(self.at), 0);
+            return (None, Some(Snd::Accept));
+        }
+        if !(input.accept || input.click) {
+            return (None, sound);
+        }
+        let at = self.at;
+        match self.page {
+            FrontPage::Title => match at {
+                0 => self.go(FrontPage::Slots, 0),
+                1 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
+                _ => return (Some(FrontDoes::Quit), None),
+            },
+            FrontPage::Slots => {
+                self.slot = at;
+                match self.slots.get(at) {
+                    Some(Some(save)) => return (Some(FrontDoes::Play(at, Box::new(save.clone()))), Some(Snd::Accept)),
+                    _ => self.go(FrontPage::People, 0),
+                }
+            }
+            FrontPage::Erase(i) => {
+                self.go(FrontPage::Slots, i);
+                if at == 1 {
+                    self.slots[i] = None;
+                    return (Some(FrontDoes::Erase(i)), Some(Snd::Fall));
+                }
+            }
+            FrontPage::People => {
+                self.people = at;
+                self.go(FrontPage::Calling, 0);
+            }
+            FrontPage::Calling => {
+                self.calling = at;
+                if self.name.is_empty() {
+                    self.name = NAMES[(seed % NAMES.len() as u64) as usize].into();
+                }
+                self.go(FrontPage::Name, 0);
+            }
+            FrontPage::Name if at == 1 => {
+                let now = NAMES.iter().position(|n| *n == self.name).unwrap_or(0);
+                self.name = NAMES[(now + 1) % NAMES.len()].into();
+            }
+            FrontPage::Name => {
+                let name = self.name.trim();
+                let save = Save::new(if name.is_empty() { NAMES[0] } else { name }, self.people as u8, self.calling as u8, seed);
+                return (Some(FrontDoes::Play(self.slot, Box::new(save))), Some(Snd::Level));
+            }
+        }
+        (None, Some(Snd::Accept))
+    }
+}
+
+const _: () = assert!(PER_BRANCH == 14);
