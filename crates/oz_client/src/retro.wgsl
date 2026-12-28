@@ -16,7 +16,9 @@ struct Retro {
     contrast: f32,
     grain: f32,
     time: f32,
-    pad: vec2<f32>,
+    colours: f32,
+    pad: f32,
+    palette: array<vec4<f32>, 48>,
 }
 
 fn hash2(p: vec2<f32>) -> f32 {
@@ -69,6 +71,27 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let srgb = pow(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
     let n = max(2.0, retro.levels);
     let cell = vec2<u32>(in.position.xy);
+    if retro.colours > 0.5 {
+        // The nearest colour there is, with the pattern pushing it one way or the other.
+        // A smaller push in the dark, where the steps of the palette are closer together.
+        let dimmed = srgb * vignette;
+        let light = dot(dimmed, vec3<f32>(0.299, 0.587, 0.114));
+        let want = dimmed + bayer(cell) * retro.strength * mix(0.05, 0.16, smoothstep(0.0, 0.5, light));
+        var best = retro.palette[0].rgb;
+        var least = 1e9;
+        for (var i = 0u; i < u32(retro.colours); i = i + 1u) {
+            let c = retro.palette[i].rgb;
+            let d = want - c;
+            // Brightness tells more to the eye than hue does.
+            let l = dot(d, vec3<f32>(0.299, 0.587, 0.114));
+            let far = dot(d * d, vec3<f32>(0.35, 0.45, 0.30)) + l * l * 1.4;
+            if far < least {
+                least = far;
+                best = c;
+            }
+        }
+        return vec4<f32>(pow(best, vec3<f32>(2.2)), 1.0);
+    }
     let q = clamp(floor(srgb * n + 0.5 + bayer(cell) * retro.strength) / n, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(pow(q, vec3<f32>(2.2)) * vignette, 1.0);
 }

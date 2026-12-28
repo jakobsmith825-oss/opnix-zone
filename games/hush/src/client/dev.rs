@@ -1,0 +1,220 @@
+//! Pictures taken by script, for whoever works on the game. `HUSH_SHOW=<scene>` plays a
+//! scene and `HUSH_SHOT=<file>` is where its picture goes; the game then closes.
+
+use super::Play;
+use crate::{
+    data::{arms::Weapon, foes::Kind, gear::{Slot, What}, story::Who},
+    sim::{Game, map::{CELL, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
+};
+use bevy::{prelude::*, render::view::screenshot::Screenshot};
+use oz_client::devshots::save_ppm;
+use oz_input::{Bind, Devices};
+
+pub fn window() -> (f32, f32) {
+    let ask = std::env::var("HUSH_SIZE").ok().and_then(|s| s.split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok())));
+    match ask {
+        Some((Some(w), Some(h))) => (w, h),
+        _ => (1280.0, 720.0),
+    }
+}
+
+fn scene() -> Option<String> {
+    std::env::var("HUSH_SHOW").ok()
+}
+
+/// Someone who has been at it a while.
+fn veteran(floor: u16) -> Save {
+    let mut save = Save::new("ROWAN", 0, 0, 77);
+    save.met = vec![Who::Hesk, Who::Bram, Who::Tavi];
+    save.level = 1 + u32::from(floor);
+    save.deepest = floor;
+    save.gold = 412;
+    save.points = 3;
+    for i in [0, 0, 0, 1, 1, 2, 2, 3, 4, 14, 14, 15, 28, 28, 29, 42, 42, 43, 43, 44] {
+        save.points += 1;
+        save.learn_skill(i);
+    }
+    let mut rng = oz_core::rng::Rng::new(5);
+    for _ in 0..20 {
+        let (what, tier, traits, named) = save.roll(&mut rng, floor.max(8), 3);
+        save.gain(what, tier, traits, named);
+    }
+    let shield = save.gain(What::Worn(Slot::Shield), 1, Vec::new(), None);
+    save.wear(shield);
+    save.uses = vec![4, 2, 1, 3, 1, 2, 1, 1];
+    save.spells = crate::data::magic::Spell::all().take(14).collect();
+    save.tablets = vec![(0, 0), (0, 1), (1, 0)];
+    save
+}
+
+#[derive(Default)]
+pub struct Script {
+    t: f32,
+    begun: bool,
+    frames: u32,
+    held: Vec<Bind>,
+}
+
+/// `name[:floor[:foe or weapon[:seconds]]]`
+#[allow(clippy::needless_pass_by_value)]
+pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>) {
+    let Some(scene) = scene() else { return };
+    let mut parts = scene.split(':');
+    let name = parts.next().unwrap_or_default();
+    let floor: u16 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let what = parts.next().unwrap_or_default().to_uppercase();
+    s.frames += 1;
+    if s.frames < 4 || name == "title" {
+        return;
+    }
+    s.t += time.delta_secs();
+    if !s.begun {
+        s.begun = true;
+        let mut save = veteran(floor);
+        if let Some(w) = Weapon::ALL.into_iter().find(|w| w.facts().name.replace(' ', "") == what) {
+            let id = save.gain(What::Arm(w), 1, Vec::new(), None);
+            save.wear(id);
+        } else if name != "town" {
+            let id = save.gain(What::Arm(Weapon::Sword), 1, Vec::new(), None);
+            save.wear(id);
+        }
+        play.begin(0, save);
+        play.later.clear();
+        let Some(g) = &mut play.game else { return };
+        g.pages.clear();
+        if floor > 0 {
+            g.enter(floor);
+        }
+        pose(g, name, &what);
+        let fx = std::mem::take(&mut g.fx);
+        play.later = fx;
+        play.black = 0.0;
+        play.still = name == "row";
+    }
+    let press = |d: &mut Devices, held: &mut Vec<Bind>, bind: Bind| {
+        d.press(bind);
+        held.push(bind);
+    };
+    for b in std::mem::take(&mut s.held) {
+        d.release(b);
+    }
+    let s = &mut *s;
+    let every = |t: f32, gap: f32| (t / gap) as i32 != ((t - time.delta_secs()) / gap) as i32;
+    match name {
+        "swing" if every(s.t, 0.42) => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Left)),
+        "heavy" if every(s.t, 1.2) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyR)),
+        "cast" if every(s.t, 0.9) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyQ)),
+        "block" => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Right)),
+        "walk" => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyW)),
+        _ => {}
+    }
+}
+
+fn pose(g: &mut Game, name: &str, what: &str) {
+    let tab = |t: Tab| Page::Book(t);
+    match name {
+        "tree" => g.open(tab(Tab::Skills)),
+        "arms" => g.open(tab(Tab::Arms)),
+        "charms" => g.open(tab(Tab::Charms)),
+        "map" => {
+            g.seen.fill(true);
+            g.open(tab(Tab::Map));
+        }
+        "quests" => g.open(tab(Tab::Quests)),
+        "talk" => g.open(Page::Talk(Who::Hesk)),
+        "shop" => g.open(Page::Shop { who: Who::Bram, selling: false }),
+        "pause" => g.open(Page::Pause),
+        "lord" => {
+            // At the guardian's door, looking in.
+            if let Some(i) = g.foes.iter().position(|f| f.kind.is_lord()) {
+                let at = g.foes[i].at;
+                let gap = 7.0;
+                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927)).find(|w| g.floor.clear(at, at + *w * gap, 0.6)).unwrap_or(Vec2::Y);
+                g.body.at = at + way * gap;
+                g.body.yaw = toward(-way);
+                g.foes[i].wake();
+                g.lord = Some(g.foes[i].id);
+            }
+        }
+        "row" => {
+            // Several, side by side and still: `row:floor:GHOUL+DROWNLING`.
+            place(g);
+            let kinds: Vec<Kind> = what.split('+').filter_map(|w| Kind::all().find(|k| k.facts().name.replace(' ', "") == w)).collect();
+            let (at, yaw, level) = (g.body.at, g.body.yaw, g.level());
+            g.foes.clear();
+            let far = kinds.iter().fold(2.6f32, |f, k| f.max(k.facts().tall * 1.35 + k.facts().wide));
+            let total: f32 = kinds.iter().map(|k| k.facts().wide * 2.0 + 0.55).sum();
+            let mut x = -total / 2.0;
+            for k in kinds {
+                let half = k.facts().wide + 0.275;
+                x += half;
+                g.add_foe(k, at + ahead(yaw) * far + ahead(yaw).perp() * x, level);
+                x += half;
+                let f = g.foes.last_mut().expect("it was just added");
+                f.yaw = toward(at - f.at);
+                f.hidden = false;
+                f.stone = false;
+            }
+        }
+        _ => {
+            if g.in_town() {
+                return;
+            }
+            // The most open place there is, with something in it if asked.
+            let kind = Kind::all().find(|k| k.facts().name.replace(' ', "") == what);
+            if let Some(kind) = kind.or_else(|| (name != "look" && name != "walk").then_some(g.foes[0].kind)) {
+                place(g);
+                let (best, yaw) = (g.body.at, g.body.yaw);
+                let level = g.level();
+                g.foes.retain(|f| f.at.distance(best) > 9.0);
+                let many = if name == "pack" { 3 } else { 1 };
+                for i in 0..many {
+                    let to = best + ahead(yaw + (i as f32 - 1.0) * if many > 1 { 0.45 } else { 0.0 }) * if many > 1 { 4.6 } else { 3.4 };
+                    g.add_foe(kind, to, level);
+                    let f = g.foes.last_mut().expect("it was just added");
+                    f.yaw = toward(best - to);
+                    f.wake();
+                }
+            }
+        }
+    }
+}
+
+/// The most open place there is.
+fn place(g: &mut Game) {
+    let (mut best, mut most) = (g.body.at, 0);
+    let mut yaw = g.body.yaw;
+    for y in 0..g.floor.h {
+        for x in 0..g.floor.w {
+            let at = (Vec2::new(x as f32, y as f32) + 0.5) * CELL;
+            if g.floor.tile_at(at) != Tile::Floor || g.floor.props.iter().any(|p| p.at.distance(at) < 3.0) {
+                continue;
+            }
+            for i in 0..8 {
+                let turn = i as f32 * std::f32::consts::FRAC_PI_4;
+                let open = (1..9).take_while(|n| g.floor.clear(at, at + ahead(turn) * *n as f32 * 1.5, 0.7)).count();
+                if open > most {
+                    (best, most, yaw) = (at, open, turn);
+                }
+            }
+        }
+    }
+    (g.body.at, g.body.yaw) = (best, yaw);
+}
+
+pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<(u32, bool)>, mut exit: EventWriter<AppExit>) {
+    let Ok(path) = std::env::var("HUSH_SHOT") else { return };
+    // Counted in frames, for a machine that draws with no card: each is up to a tenth of a second.
+    let frames: u32 = std::env::var("HUSH_FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
+    t.0 += 1;
+    if t.0 == frames {
+        if let Some(g) = &play.game {
+            info!("at {} looking {:.2}, {:?}, {} foes", g.body.at, g.body.yaw, g.body.now, g.foes.len());
+        }
+        commands.spawn(Screenshot::primary_window()).observe(save_ppm(path));
+        t.1 = true;
+    }
+    if t.0 > frames + 8 {
+        exit.write(AppExit::Success);
+    }
+}

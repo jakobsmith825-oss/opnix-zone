@@ -1,0 +1,565 @@
+//! What the delver sees with, and the hands in front of it. The hands are posed from the
+//! same clock the rules strike by: a blade is where it looks to be when it lands.
+
+use super::{
+    Play,
+    actors::{Bits, rgb},
+    flesh::Shape,
+    steel,
+    options::Options,
+    scene::v3,
+};
+use crate::{
+    data::{
+        arms::{Path, Weapon},
+        magic::Work,
+        regions::{Layout, REGIONS},
+    },
+    sim::{Fx, hero::Do, map::{ahead, toward, turn}},
+};
+use bevy::{
+    core_pipeline::tonemapping::Tonemapping, pbr::NotShadowCaster, prelude::*,
+    render::camera::RenderTarget,
+};
+use oz_client::{art::Art, retro::Retro};
+use oz_input::{Devices, LookStick};
+use std::f32::consts::{PI, TAU};
+
+/// The hands are drawn this small and this near, so that no wall can cut them.
+const HANDS: f32 = 0.30;
+pub const HIGH: f32 = 1.64;
+
+#[derive(Resource, Default)]
+pub struct Eye {
+    pub at: Vec3,
+    pub turn: Quat,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub fov: f32,
+    stick: LookStick,
+    before: Vec2,
+    after: Vec2,
+    walked: f32,
+    lean: f32,
+    shake: f32,
+    knock: Vec2,
+    pub bleed: f32,
+    punch: f32,
+    sway: Vec2,
+    held: Option<(Weapon, bool, bool)>,
+    hand: Option<Pose>,
+    last_t: f32,
+    /// How long what is in the right hand is.
+    long: f32,
+    drift: f32,
+}
+
+#[derive(Component)]
+pub struct WorldEye;
+#[derive(Component)]
+pub struct Hands;
+#[derive(Component)]
+pub struct Right;
+#[derive(Component)]
+pub struct Left;
+#[derive(Component)]
+pub struct Glimmer;
+#[derive(Component)]
+pub struct HandLamp;
+#[derive(Component)]
+pub struct Moon;
+
+/// Every colour the world may be: ramps from the dark up, as an old card would have them.
+const INKS: [u32; 46] = [
+    0x050407, 0x0c0a10, 0x15121a, 0x201c26, 0x2d2833, 0x3d3742, 0x504a54, 0x6a636a, 0x878080, 0xa8a19a, // stone
+    0x1a0f0c, 0x2b1911, 0x432718, 0x5f3a20, 0x80522c, 0xa3713e, 0xc4965a, 0xe0bf86, 0xf4e4bc, // wood, sand, bone
+    0x8a4a12, 0xc27318, 0xeca233, 0xffd878, // lamplight
+    0x2a0709, 0x4d0d11, 0x7d181a, 0xb03028, 0xdc5e48, // blood
+    0x0b1410, 0x14241b, 0x203a29, 0x32583a, 0x4f7f4c, 0x82aa62, // moss
+    0x080c18, 0x0f172b, 0x192645, 0x283d66, 0x3f618f, 0x6a95b8, 0xaad2dc, // night, water
+    0x1a0e26, 0x33194a, 0x5a2f7c, 0x8f5ab0, 0xc89ad8, // what should not be there
+];
+
+#[derive(Resource)]
+pub struct Target(pub Handle<Image>);
+
+#[derive(Clone, Copy)]
+struct Pose {
+    at: Vec3,
+    /// Yaw (left), pitch (up), and roll of the wrist, in degrees.
+    turn: Vec3,
+}
+
+const fn pose(x: f32, y: f32, z: f32, yaw: f32, pitch: f32, roll: f32) -> Pose {
+    Pose { at: Vec3::new(x, y, z), turn: Vec3::new(yaw, pitch, roll) }
+}
+
+impl Pose {
+    fn to(self, other: Self, t: f32) -> Self {
+        Self { at: self.at.lerp(other.at, t), turn: self.turn.lerp(other.turn, t) }
+    }
+    fn quat(self) -> Quat {
+        Quat::from_euler(EulerRot::YXZ, self.turn.x.to_radians(), self.turn.y.to_radians(), self.turn.z.to_radians())
+    }
+    fn place(self) -> Transform {
+        Transform { translation: self.at, rotation: self.quat(), scale: Vec3::ONE }
+    }
+}
+
+fn rest(w: Weapon) -> Pose {
+    match w {
+        Weapon::Bow => pose(0.16, -0.30, -0.74, 6.0, 2.0, -24.0),
+        Weapon::Spear => pose(0.36, -0.36, -0.42, 7.0, 11.0, 0.0),
+        Weapon::Staff => pose(0.38, -0.44, -0.62, 10.0, 58.0, -6.0),
+        Weapon::Greatblade | Weapon::Scythe => pose(0.52, -0.52, -0.80, 20.0, 58.0, -14.0),
+        Weapon::Handbell => pose(0.36, -0.30, -0.66, 8.0, -52.0, 0.0),
+        Weapon::Lantern => pose(0.38, -0.26, -0.66, 6.0, -48.0, 0.0),
+        Weapon::Dagger | Weapon::Hooks => pose(0.34, -0.32, -0.58, 14.0, 34.0, -14.0),
+        _ => pose(0.50, -0.46, -0.76, 16.0, 56.0, -12.0),
+    }
+}
+
+/// Drawn back, where it lands, and where it ends.
+fn blow(path: Path, w: Weapon) -> [Pose; 3] {
+    let long = if matches!(w, Weapon::Greatblade | Weapon::Scythe) { 1.0 } else { 0.0 };
+    match path {
+        Path::Right => [pose(0.60, -0.10, -0.42, -72.0 - long * 14.0, 26.0, -70.0), pose(0.10, -0.16, -0.72, 6.0, 4.0, -88.0), pose(-0.44, -0.26, -0.48, 86.0, -10.0, -98.0)],
+        Path::Left => [pose(-0.42, -0.06, -0.46, 78.0 + long * 10.0, 24.0, 72.0), pose(0.04, -0.16, -0.72, -4.0, 4.0, 88.0), pose(0.58, -0.28, -0.46, -80.0, -12.0, 98.0)],
+        Path::Over => [pose(0.26, 0.16, -0.30, 8.0, 118.0, -8.0), pose(0.08, -0.10, -0.74, 6.0, 8.0, 0.0), pose(0.00, -0.50, -0.56, 6.0, -52.0, 4.0)],
+        Path::Slam => [pose(0.16, 0.26, -0.24, 4.0, 138.0, 0.0), pose(0.04, -0.14, -0.76, 3.0, 2.0, 0.0), pose(0.02, -0.52, -0.62, 2.0, -48.0, 0.0)],
+        Path::Up => [pose(0.34, -0.60, -0.36, -6.0, -58.0, -20.0), pose(0.10, -0.20, -0.72, 4.0, 12.0, -10.0), pose(-0.06, 0.18, -0.46, 14.0, 104.0, 0.0)],
+        Path::Thrust => [pose(0.34, -0.24, -0.08, 5.0, 5.0, -30.0), pose(0.08, -0.14, -1.02, 3.0, 2.0, -60.0), pose(0.10, -0.16, -0.94, 4.0, 3.0, -60.0)],
+        Path::Spin => [pose(0.62, -0.16, -0.36, -104.0, 10.0, -84.0), pose(0.08, -0.18, -0.74, 8.0, 0.0, -90.0), pose(-0.52, -0.22, -0.34, 128.0, -4.0, -94.0)],
+        Path::Shot => match w {
+            Weapon::Bow => [pose(0.02, -0.12, -0.80, 2.0, 0.0, -8.0), pose(0.02, -0.12, -0.78, 2.0, 3.0, -8.0), pose(0.10, -0.24, -0.76, 4.0, -4.0, -18.0)],
+            _ => [pose(0.40, -0.16, -0.40, 4.0, 84.0, -8.0), pose(0.16, -0.20, -0.80, 4.0, 14.0, 0.0), pose(0.14, -0.30, -0.74, 4.0, -8.0, 0.0)],
+        },
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Where the weapon is, this long into a blow.
+fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
+    let home = rest(w);
+    let [back, mid, end] = blow(path, w);
+    let draw = wind * 0.58;
+    if t < draw {
+        let k = 1.0 - (1.0 - t / draw).powi(3);
+        return home.to(back, k);
+    }
+    if t < wind {
+        let k = (t - draw) / (wind - draw);
+        return back.to(mid, k * k);
+    }
+    let after = t - wind;
+    let through = (rest_for * 0.30).min(0.11);
+    if after < through {
+        let k = 1.0 - (1.0 - after / through).powi(2);
+        return mid.to(end, k);
+    }
+    end.to(home, smooth((after - through - rest_for * 0.10) / (rest_for * 0.6)))
+}
+
+pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let target = images.add(oz_client::view::target_image(640, 360));
+    commands.insert_resource(Target(target.clone()));
+    commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() }, Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.insert_resource(AmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
+    commands
+        .spawn((
+            WorldEye, Camera3d::default(), Camera { target: RenderTarget::Image(target.into()), order: 0, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+            Projection::Perspective(PerspectiveProjection { fov: 1.2, near: 0.03, far: 340.0, ..default() }), Msaa::Off, Tonemapping::Reinhard, Retro::default(),
+            DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 30.0 }, ..default() }, Transform::default(),
+        ))
+        .with_children(|eye| {
+            eye.spawn((HandLamp, PointLight { intensity: 0.0, range: 16.0, radius: 0.05, shadow_depth_bias: 0.12, shadow_normal_bias: 1.4, ..default() }, Transform::from_xyz(-0.26, 0.22, 0.05)));
+            eye.spawn((Hands, Transform::from_scale(Vec3::splat(HANDS)), Visibility::Inherited)).with_children(|hands| {
+                hands.spawn((Right, Transform::default(), Visibility::Inherited));
+                hands.spawn((Left, Transform::default(), Visibility::Inherited));
+                // Its own small light: the hands are never lost in the dark.
+                hands.spawn((Glimmer, PointLight { intensity: 0.0, range: 0.9, radius: 0.0, ..default() }, Transform::from_xyz(-0.25, 0.3, 0.1)));
+            });
+        });
+}
+
+/// Turns the head. Runs before the rules, so a blow goes where one looks.
+pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResMut<Eye>) {
+    let eye = &mut *eye;
+    let dt = time.delta_secs();
+    let Some(game) = &play.game else { return };
+    if play.fx.contains(&Fx::Enter) || play.later.contains(&Fx::Enter) {
+        (eye.yaw, eye.pitch) = (game.body.yaw, 0.0);
+    }
+    if game.paused() || play.panel.open || game.dying.is_some() {
+        return;
+    }
+    let up = if o.invert { -1.0 } else { 1.0 };
+    let by = d.mouse * 0.0022 * (f32::from(o.mouse) / 50.0);
+    eye.stick.deadzone = f32::from(o.deadzone) / 100.0;
+    let push = eye.stick.turn(d.right, f32::from(o.stick) / 50.0, dt);
+    let lock = game.body.lock.and_then(|id| game.foes.iter().find(|f| f.id == id));
+    let free = if lock.is_some() { 0.25 } else { 1.0 };
+    eye.yaw -= (by.x + push.x) * free;
+    eye.pitch = (eye.pitch - (by.y + push.y) * up * free).clamp(-1.35, 1.35);
+    if let Some(foe) = lock {
+        let to = foe.at - game.body.at;
+        let k = 1.0 - (-11.0 * dt).exp();
+        eye.yaw += turn(eye.yaw, toward(to)) * k;
+        let want = f32::atan2(foe.tall() * 0.62 - HIGH, to.length().max(1.2)).clamp(-0.5, 0.5);
+        eye.pitch += (want - eye.pitch) * k;
+    } else if d.is_pad() && push == Vec2::ZERO && game.body.pace.length() > 1.0 {
+        // On a pad, walking levels the head by itself.
+        eye.pitch *= (-1.2 * dt).exp();
+    }
+    eye.yaw = eye.yaw.rem_euclid(TAU);
+    let look = (eye.yaw, eye.pitch);
+    play.look = look;
+}
+
+/// Keeps where the feet were, so that between two steps of the rules one is between them.
+pub fn stepped(play: Res<Play>, mut eye: ResMut<Eye>) {
+    let Some(game) = &play.game else { return };
+    if play.fx.contains(&Fx::Enter) {
+        (eye.before, eye.after) = (game.body.at, game.body.at);
+        eye.held = None;
+    } else if play.steps > 0 {
+        eye.before = if play.steps == 1 { eye.after } else { eye.after.lerp(game.body.at, 0.5) };
+        eye.after = game.body.at;
+        if eye.before.distance(eye.after) > 3.0 {
+            eye.before = eye.after;
+        }
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn see(
+    time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<AmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
+    mut camera: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Retro), With<WorldEye>>,
+    mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
+    mut hands: Query<&mut Visibility, With<Hands>>,
+    mut right: Query<&mut Transform, (With<Right>, Without<WorldEye>, Without<Left>)>, mut left: Query<&mut Transform, (With<Left>, Without<WorldEye>, Without<Right>)>,
+) {
+    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let Ok((mut place, mut projection, mut fog, mut retro)) = camera.single_mut() else { return };
+    let eye = &mut *eye;
+    let Some(floor) = play.floor() else { return };
+    let region = &REGIONS[floor.region];
+    let town = floor.number == 0;
+    // The dark of the place.
+    let (dark, sight, glow) = if town { ([0.050, 0.062, 0.120], 95.0, 1.0) } else { (region.fog, region.sight, region.glow) };
+    fog.color = Color::srgb(dark[0], dark[1], dark[2]);
+    fog.falloff = FogFalloff::Linear { start: if town { 14.0 } else { 3.0 }, end: sight };
+    let tint = Vec3::from(dark).normalize_or(Vec3::ONE);
+    ambient.color = Color::srgb(0.45 + tint.x * 0.55, 0.45 + tint.y * 0.55, 0.45 + tint.z * 0.55);
+    ambient.brightness = if town { 210.0 } else { 62.0 * glow };
+    if let Ok(mut m) = moon.single_mut() {
+        m.illuminance = if town { 420.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
+    }
+    retro.enabled = f32::from(u8::from(o.dither));
+    if retro.colours < 1.0 {
+        retro.paint_with(&INKS);
+    }
+    retro.strength = 0.72;
+    retro.grain = 0.0;
+    retro.time = now;
+    retro.contrast = 1.12;
+    retro.shadows = Vec3::ONE.lerp(tint * 1.3, 0.35);
+    retro.highlights = Vec3::new(1.02, 1.0, 0.96);
+    let show = |v: &mut Query<&mut Visibility, With<Hands>>, on: bool| {
+        if let Ok(mut v) = v.single_mut() {
+            v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    };
+
+    let Some(game) = &play.game else {
+        // The title: once round the well, slowly, for ever.
+        eye.drift += dt;
+        let well = Vec3::new(96.0, 0.0, 69.0);
+        let a = eye.drift * 0.025 + 0.9;
+        eye.at = well + Vec3::new(a.cos() * 17.0, 3.4, a.sin() * 17.0);
+        *place = Transform::from_translation(eye.at).looking_at(well + Vec3::Y * 4.4, Vec3::Y);
+        eye.turn = place.rotation;
+        if let Projection::Perspective(p) = &mut *projection {
+            p.fov = 0.95;
+        }
+        (retro.edge_a, retro.aberration) = (0.0, 0.0);
+        show(&mut hands, false);
+        for mut l in lamp.iter_mut().chain(&mut glimmer) {
+            l.intensity = 0.0;
+        }
+        return;
+    };
+    let b = &game.body;
+    for fx in &play.fx {
+        match fx {
+            Fx::Shake(k) => eye.shake = eye.shake.max(*k),
+            Fx::Knock(way) => {
+                let (f, r) = (ahead(b.yaw), ahead(b.yaw).perp());
+                eye.knock += Vec2::new(way.dot(r), way.dot(f)) * 0.06;
+            }
+            Fx::Bleed(k) => eye.bleed = eye.bleed.max(*k),
+            Fx::Harm { great, .. } => eye.punch = eye.punch.max(if *great { 0.05 } else { 0.018 }),
+            _ => {}
+        }
+    }
+    let shake = f32::from(o.shake) / 100.0;
+    eye.shake *= (-7.0 * dt).exp();
+    eye.knock *= (-9.0 * dt).exp();
+    eye.punch *= (-12.0 * dt).exp();
+    eye.bleed *= (-1.8 * dt).exp();
+
+    let at = eye.before.lerp(eye.after, play.between);
+    let speed = b.pace.length();
+    if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !game.paused() {
+        eye.walked += speed * dt;
+    }
+    let gait = (speed / 5.0).min(1.3);
+    let step = eye.walked * 1.9;
+    let bob = Vec3::new((step).sin() * 0.022, (step * 2.0).cos().abs() * 0.034 - 0.017, 0.0) * gait;
+    let mut high = HIGH;
+    let mut roll = -(step).sin() * 0.0035 * gait;
+    let side = ahead(b.yaw).perp();
+    let mut lean = -b.pace.dot(side) * 0.0045;
+    let mut dip = 0.0;
+    if let Do::Dodge { way } = b.now {
+        let k = (b.t / crate::sim::hero::DODGE * PI).sin().max(0.0);
+        high -= 0.34 * k;
+        lean -= way.dot(side) * 0.10 * k;
+        dip = -way.dot(ahead(b.yaw)) * 0.05 * k;
+    }
+    eye.lean += (lean - eye.lean) * (1.0 - (-12.0 * dt).exp());
+    roll += eye.lean;
+    if floor.tile_at(at) == crate::sim::map::Tile::Water {
+        high -= 0.22;
+    }
+    let mut pitch = eye.pitch + dip;
+    if let Some(t) = game.dying {
+        let k = smooth(t / 1.4);
+        high += (0.28 - high) * k;
+        roll += 1.1 * k;
+        pitch += 0.4 * k;
+    }
+    let n = |k: f32| (now * k).sin() * (now * k * 0.61 + 1.7).sin();
+    let quake = Vec3::new(n(61.0), n(53.0), n(47.0)) * eye.shake.min(1.4) * 0.045 * shake;
+    let level = Quat::from_rotation_y(eye.yaw);
+    eye.at = v3(at, high) + level * (bob + quake);
+    eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - eye.knock.x * 0.4 * shake + quake.x * 0.4, pitch - eye.knock.y * 0.5 * shake + quake.y * 0.5, roll + eye.knock.x * 0.5 * shake);
+    *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
+    let wide = (f32::from(o.fov) + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0).to_radians();
+    eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
+    if eye.fov < 0.3 {
+        eye.fov = wide;
+    }
+    if let Projection::Perspective(p) = &mut *projection {
+        // `fov` is measured side to side on a 16:9 window.
+        p.fov = 2.0 * ((eye.fov / 2.0).tan() / 1.6).atan();
+    }
+    // Red at the edges when hurt; gold while there is an answer to give.
+    let low = (1.0 - b.life / b.max_life * 3.2).clamp(0.0, 1.0) * (0.55 + 0.2 * (now * 4.0).sin());
+    let red = eye.bleed.max(low);
+    let answer = (b.answer / 0.6).clamp(0.0, 1.0) * 0.35;
+    let slow = if game.crawl > 0.0 { 0.45 } else { 0.0 };
+    if red > answer.max(slow) {
+        (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (0.62, 0.02, 0.03, red * 0.85);
+    } else if slow > 0.0 {
+        (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (0.35, 0.55, 0.85, slow);
+    } else {
+        (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (1.0, 0.72, 0.3, answer);
+    }
+    retro.aberration = (eye.shake * 0.5).min(0.8) * shake;
+    retro.saturation = if game.crawl > 0.0 { 0.35 } else if b.unseen > 0.0 { 0.4 } else { 0.74 };
+
+    // The lamp.
+    let lit = game.save.lamp && game.save.oil > 0.0;
+    let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0);
+    let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
+    if let Ok(mut l) = lamp.single_mut() {
+        l.color = Color::srgb(1.0, 0.86, 0.70);
+        l.intensity = if lit { 640_000.0 * flick * low } else { 5_000.0 };
+        l.range = if lit { 21.0 } else { 6.0 };
+        l.shadows_enabled = o.shadows && lit;
+    }
+    if let Ok(mut l) = glimmer.single_mut() {
+        l.color = if lit || town { Color::srgb(1.0, 0.90, 0.78) } else { Color::srgb(0.6, 0.7, 1.0) };
+        l.intensity = if lit { 2_600.0 * flick } else if town { 1_700.0 } else { 700.0 };
+    }
+
+    // The hands.
+    show(&mut hands, game.dying.is_none() && !game.paused() && !play.panel.open);
+    let w = game.weapon();
+    let home = rest(w);
+    let mut hand = home;
+    let mut quick = 16.0;
+    let cutting;
+    let mut spun = 0.0;
+    if let Do::Strike { blow: n, heavy, .. } = b.now {
+        let (facts, wind, rest_for) = game.timing(n, heavy);
+        hand = swing(w, facts.path, b.t, wind, rest_for);
+        quick = 90.0;
+        cutting = b.t > wind * 0.58 && b.t < wind + 0.12 && facts.path != Path::Shot;
+        if facts.path == Path::Spin {
+            spun = smooth((b.t - wind * 0.4) / 0.3) * (1.0 - smooth((b.t - wind - 0.12) / 0.2)) * 0.05;
+        }
+        if cutting && eye.last_t < b.t {
+            // Many places for each frame, or a fast blade would leave a broken line.
+            let long = eye.long;
+            for i in 1..=8 {
+                let t = eye.last_t.max(wind * 0.58) + (b.t - eye.last_t.max(wind * 0.58)) * i as f32 / 8.0;
+                let p = swing(w, facts.path, t, wind, rest_for);
+                let out = |z: f32| eye.at + eye.turn * ((p.at + p.quat() * Vec3::new(0.0, 0.0, -z)) * HANDS);
+                bits.trail.push((out(long), out(long * 0.45), 0.0));
+            }
+            bits.trail_color = rgb(w.facts().element);
+        }
+    }
+    eye.last_t = if matches!(b.now, Do::Strike { .. }) { b.t } else { 0.0 };
+    let shield = game.has_shield();
+    match b.now {
+        Do::Stand if b.blocking && !shield => (hand, quick) = (pose(0.24, -0.16, -0.56, 66.0, 20.0, -20.0), 26.0),
+        Do::Cast { .. } | Do::Drink { .. } => hand = pose(0.46, -0.52, -0.52, 10.0, 40.0, -10.0),
+        Do::Dodge { .. } => hand = pose(0.44, -0.46, -0.50, 26.0, 60.0, -20.0),
+        Do::Stagger { .. } => hand = pose(0.52, -0.56, -0.44, -20.0, 30.0, -30.0),
+        _ => {}
+    }
+    if b.swapped < 0.26 {
+        hand.at.y -= (1.0 - b.swapped / 0.26) * 0.7;
+    }
+    let was = eye.hand.unwrap_or(hand);
+    let hand = was.to(hand, 1.0 - (-quick * dt).exp());
+    eye.hand = Some(hand);
+    // They trail a little behind the head.
+    let pull = Vec2::new(turn(place.rotation.to_euler(EulerRot::YXZ).0, eye.yaw), 0.0) + Vec2::new(-b.pace.dot(side) * 0.006, 0.0);
+    eye.sway += (pull - eye.sway) * (1.0 - (-9.0 * dt).exp());
+    let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
+    if let Ok(mut t) = right.single_mut() {
+        *t = hand.place();
+        t.translation += idle;
+        t.rotation = Quat::from_rotation_y(spun) * t.rotation;
+    }
+    if let Ok(mut t) = left.single_mut() {
+        let two = w.facts().two_hands;
+        let k = if b.blocking { smooth(b.block_for / 0.09) } else { 1.0 - smooth(b.since_block / 0.16) };
+        let mut p = if two && w != Weapon::Hooks {
+            // The other hand is on it too.
+            let hold = hand.at + hand.quat() * match w {
+                Weapon::Bow => Vec3::new(-0.02, 0.0, 0.22 - draw_of(game) * -0.30),
+                Weapon::Spear => Vec3::new(0.0, 0.0, -0.42),
+                Weapon::Staff => Vec3::new(0.0, 0.0, 0.26),
+                _ => Vec3::new(0.0, 0.0, 0.20),
+            };
+            Pose { at: hold, turn: Vec3::new(-14.0, hand.turn.y * 0.3, 0.0) }
+        } else if w == Weapon::Hooks {
+            Pose { at: hand.at * Vec3::new(-1.0, 1.0, 1.0), turn: hand.turn * Vec3::new(-1.0, 1.0, -1.0) }
+        } else if shield {
+            pose(-0.62, -0.56, -0.78, 30.0, -4.0, 8.0).to(pose(-0.13, -0.17, -0.60, 6.0, 4.0, 2.0), k)
+        } else {
+            let swing = (step).sin() * 4.0 * gait;
+            pose(-0.44, -0.20, -0.74, 0.0, 0.0, swing)
+        };
+        match b.now {
+            Do::Cast { spell, said } => {
+                let k = smooth(b.t / 0.12);
+                let out = if said { 1.0 } else { 0.0 };
+                p = p.to(pose(-0.20, -0.14 + 0.05 * out, -0.62 - 0.22 * out, -8.0, 40.0, 0.0), k);
+                let c = rgb(spell.facts().element);
+                let c = if matches!(spell.facts().work, Work::Heal(_) | Work::Balm(_)) { [0.5, 1.0, 0.55] } else { c };
+                let spot = eye.at + eye.turn * ((p.at + Vec3::new(0.0, 0.12, -0.04)) * HANDS);
+                bits.push(super::actors::Bit { at: spot, pace: Vec3::Y * 0.10, life: 0.12, size: 0.020, color: c, ..default() });
+            }
+            Do::Drink { .. } => {
+                let k = smooth(b.t / 0.18);
+                p = p.to(pose(-0.06, -0.12, -0.36, 0.0, -30.0, 0.0), k);
+            }
+            _ => {}
+        }
+        *t = p.place();
+        t.translation += idle * Vec3::new(1.0, 0.8, 1.0);
+    }
+}
+
+/// How far a bow is drawn.
+fn draw_of(game: &crate::sim::Game) -> f32 {
+    match game.body.now {
+        Do::Strike { blow, heavy, .. } => {
+            let (_, wind, _) = game.timing(blow, heavy);
+            if game.body.t < wind { smooth(game.body.t / wind / 0.8) } else { 0.0 }
+        }
+        _ => 0.0,
+    }
+}
+
+/// Puts what is carried into the hands.
+pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut skin: Local<Option<Handle<StandardMaterial>>>, mut eye: ResMut<Eye>, right: Query<Entity, With<Right>>, left: Query<Entity, With<Left>>) {
+    let Some(game) = &play.game else { return };
+    let (w, shield, lit) = (game.weapon(), game.has_shield(), game.save.lamp && game.save.oil > 0.0);
+    if eye.held == Some((w, shield, lit)) {
+        return;
+    }
+    eye.held = Some((w, shield, lit));
+    let (Ok(right), Ok(left)) = (right.single(), left.single()) else { return };
+    // The lamp is far nearer to the hands than to anything else, so they take less of it.
+    let skin = skin.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::linear_rgb(0.05, 0.05, 0.05), perceptual_roughness: 0.7, reflectance: 0.05, ..default() })).clone();
+    let mut fill = |hand: Entity, m: &Shape| {
+        commands.entity(hand).despawn_related::<Children>();
+        let baked = m.bake(&mut meshes);
+        commands.entity(hand).with_children(|h| {
+            for (mesh, skin) in [(&baked.lit, &skin), (&baked.unlit, &art.unlit)] {
+                if let Some(mesh) = mesh {
+                    h.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(skin.clone()), NotShadowCaster));
+                }
+            }
+        });
+    };
+    let arm = steel::weapon(w);
+    eye.long = arm.reach();
+    let both = |mut thing: Shape, left: bool, at: Vec3| {
+        thing.join(&steel::sleeve(left), Transform::from_translation(at));
+        thing
+    };
+    fill(right, &both(arm.clone(), false, Vec3::ZERO));
+    let two = w.facts().two_hands;
+    let other = if w == Weapon::Hooks {
+        both(arm, true, Vec3::ZERO)
+    } else if two {
+        steel::sleeve(true)
+    } else if shield {
+        both(steel::shield(), true, Vec3::new(0.0, 0.0, 0.07))
+    } else {
+        both(steel::hand_lamp(lit), true, Vec3::new(0.0, 0.0, 0.0))
+    };
+    fill(left, &other);
+}
+
+/// The picture is as many pixels as the options say, and the window stretches them.
+pub fn resize(o: Res<Options>, target: Res<Target>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>) {
+    let Ok(window) = windows.single() else { return };
+    let (w, h) = (window.physical_width().max(16), window.physical_height().max(16));
+    let rows = if o.rows == 0 { h } else { u32::from(o.rows).min(h) };
+    // Every pixel of it covers the same whole number of the window's.
+    let each = ((h as f32 / rows as f32).round() as u32).max(1);
+    let size = UVec2::new(w.div_ceil(each), h.div_ceil(each));
+    if images.get(&target.0).is_some_and(|i| i.size() != size) && let Some(image) = images.get_mut(&target.0) {
+        image.resize(bevy::render::render_resource::Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+    }
+}
+
+/// Where a place in the world is on the sheet, 0..1 across and down, if it is ahead.
+pub fn on_sheet(eye: &Eye, aspect: f32, vertical: f32, at: Vec3) -> Option<Vec2> {
+    let p = eye.turn.inverse() * (at - eye.at);
+    if p.z > -0.1 {
+        return None;
+    }
+    let t = (vertical / 2.0).tan();
+    Some(Vec2::new(p.x / -p.z / (t * aspect) * 0.5 + 0.5, 0.5 - p.y / -p.z / t * 0.5))
+}
+
+impl Eye {
+    /// The angle of view from top to bottom.
+    pub fn vertical(&self) -> f32 {
+        2.0 * ((self.fov / 2.0).tan() / 1.6).atan()
+    }
+}

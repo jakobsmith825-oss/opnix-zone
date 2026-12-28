@@ -52,6 +52,16 @@ impl MeshBuilder {
         self.positions.is_empty()
     }
 
+    /// One corner as it is, for whoever shapes a mesh by hand: every three make a triangle,
+    /// wound counter-clockwise from the front. `tint` darkens or lightens the paint.
+    pub fn corner(&mut self, at: Vec3, normal: Vec3, paint: Paint, tint: f32) {
+        let [r, g, b, a] = linear(paint);
+        self.positions.push(at.to_array());
+        self.normals.push(normal.to_array());
+        self.colors.push([r * tint, g * tint, b * tint, a]);
+        self.uvs.push(crate::surfaces::surface_uv(paint));
+    }
+
     pub fn build(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, KEEP_FOR_BOUNDS)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)

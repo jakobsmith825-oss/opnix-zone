@@ -49,12 +49,31 @@ pub struct Retro {
     pub contrast: f32,
     pub grain: f32,
     pub time: f32,
-    pub _pad: Vec2,
+    /// How many of `palette` are in use; none leaves the even steps of `levels`.
+    pub colours: f32,
+    pub _pad: f32,
+    /// The only colours the picture may have, as sRGB. Dithered between, like an old card.
+    pub palette: [Vec4; PALETTE],
+}
+
+/// The most colours a palette can hold.
+pub const PALETTE: usize = 48;
+
+impl Retro {
+    /// Holds the picture to these colours (`0xRRGGBB`).
+    pub fn paint_with(&mut self, colours: &[u32]) {
+        let many = colours.len().min(PALETTE);
+        self.colours = many as f32;
+        for (slot, c) in self.palette.iter_mut().zip(colours) {
+            let part = |shift: u32| (c >> shift & 255) as f32 / 255.0;
+            *slot = Vec4::new(part(16), part(8), part(0), 1.0);
+        }
+    }
 }
 
 impl Default for Retro {
     fn default() -> Self {
-        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, _pad: Vec2::ZERO }
+        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, colours: 0.0, _pad: 0.0, palette: [Vec4::ZERO; PALETTE] }
     }
 }
 

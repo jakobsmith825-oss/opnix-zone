@@ -253,7 +253,8 @@ fn camera_tour(
     }
 }
 
-pub(crate) fn target_image(width: u32, height: u32) -> Image {
+/// A small texture a camera can draw to, shown again with hard-edged pixels.
+pub fn target_image(width: u32, height: u32) -> Image {
     let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
     let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::bevy_default(), RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;

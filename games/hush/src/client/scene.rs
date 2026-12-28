@@ -1,0 +1,1024 @@
+//! The floor one stands on, built out of its cells: walls, vaults, water, what stands
+//! about, and the lamps. Built in squares of 8 cells, so that opening a wall builds one
+//! square again and not the whole floor.
+
+use super::{
+    Play, models,
+    fair::{hash, noise},
+};
+use crate::{
+    data::regions::{Layout, REGIONS},
+    sim::{
+        Fx,
+        map::{AROUND, CELL, Floor, Prop, Tile, toward, turn},
+        town,
+    },
+};
+use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*};
+use oz_client::{
+    art::{Art, Baked, MeshBuilder},
+    surfaces::Surfaces,
+};
+use oz_core::model::{BlockModel, Paint, Paint as P};
+use std::collections::HashMap;
+
+const SQUARE: i32 = 8;
+const DOOR_HIGH: f32 = 2.75;
+
+#[derive(Resource, Default)]
+pub struct Stage {
+    /// Tiles as they were dug, and as they were last drawn.
+    was: Vec<Tile>,
+    now: Vec<Tile>,
+    squares: HashMap<(i32, i32), Vec<Entity>>,
+    props: Vec<(Entity, bool)>,
+    doors: Vec<(Entity, IVec2, Tile)>,
+    all: Vec<Entity>,
+    pub lamps: Vec<Lamp>,
+    baked: HashMap<String, Baked>,
+    dressing: Vec<Baked>,
+    leaf: Option<Leaves>,
+    water: Option<Handle<StandardMaterial>>,
+    pub built: bool,
+}
+
+#[derive(Clone)]
+struct Leaves {
+    door: Baked,
+    locked: Baked,
+    gate: Baked,
+    crack: Baked,
+}
+
+/// Something that gives light.
+#[derive(Clone, Copy)]
+pub struct Lamp {
+    pub at: Vec3,
+    pub color: [f32; 3],
+    pub power: f32,
+    pub reach: f32,
+}
+
+/// The moving part of a door or a prop: eased to where it should be.
+#[derive(Component)]
+pub struct Hinge {
+    axis: Vec3,
+    turn: f32,
+    slide: Vec3,
+    base: Vec3,
+    pub on: f32,
+    pub to: f32,
+    speed: f32,
+}
+
+#[derive(Component)]
+pub struct Rung(f32);
+
+#[derive(Component)]
+pub struct Someone {
+    prop: usize,
+    limbs: [Entity; 6],
+    asleep: bool,
+}
+
+#[derive(Component)]
+pub struct Spins;
+
+#[derive(Component)]
+pub struct Sky;
+
+pub fn v3(at: Vec2, y: f32) -> Vec3 {
+    Vec3::new(at.x, y, at.y)
+}
+
+/// How a layout's walls are made.
+struct Style {
+    layout: Layout,
+    town: bool,
+    walls: Paint,
+    floor: Paint,
+    roof: Paint,
+    trim: Paint,
+    high: f32,
+    ceiling: bool,
+    /// Metres the rock wanders.
+    rough: f32,
+    /// Water in the deep places, or nothing at all.
+    flooded: bool,
+}
+
+fn style(floor: &Floor) -> Style {
+    let r = &REGIONS[floor.region];
+    if floor.number == 0 {
+        return Style { layout: Layout::Wood, town: true, walls: P::Leaf, floor: P::Leaf, roof: P::Dark, trim: P::Wood, high: 4.0, ceiling: false, rough: 0.8, flooded: true };
+    }
+    let rough = match r.layout {
+        Layout::Wood => 0.85,
+        Layout::Foundry => 0.38,
+        Layout::Rooms => 0.10,
+        Layout::Rings => 0.06,
+        _ => 0.0,
+    };
+    Style {
+        layout: r.layout, town: false, walls: r.walls, floor: r.floor, roof: r.roof, trim: r.trim, high: r.height.unwrap_or(5.4), ceiling: r.height.is_some(), rough,
+        flooded: matches!(r.layout, Layout::Halls | Layout::Wood | Layout::Mirror | Layout::Rooms),
+    }
+}
+
+struct Shaper<'a> {
+    art: &'a Art,
+    lit: MeshBuilder,
+    glow: MeshBuilder,
+}
+
+impl Shaper<'_> {
+    /// Corners go round counter-clockwise from the front, with a tint each.
+    fn quad(&mut self, p: [Vec3; 4], paint: Paint, t: [f32; 4]) {
+        let n = (p[1] - p[0]).cross(p[3] - p[0]) + (p[3] - p[2]).cross(p[1] - p[2]);
+        let n = n.normalize_or_zero();
+        let mesh = if paint.unlit() { &mut self.glow } else { &mut self.lit };
+        // Split along whichever way keeps the shade even.
+        let order = if t[0] + t[2] > t[1] + t[3] { [0, 1, 2, 0, 2, 3] } else { [1, 2, 3, 1, 3, 0] };
+        for i in order {
+            mesh.corner(p[i], n, paint, t[i]);
+        }
+    }
+    fn model(&mut self, m: &BlockModel, at: Transform) {
+        self.art.add_model(&mut self.lit, &mut self.glow, m, at);
+    }
+}
+
+/// Where rough rock really is: the same nudge for the same place, so nothing comes apart.
+fn nudge(p: Vec3, rough: f32) -> Vec3 {
+    if rough == 0.0 {
+        return p;
+    }
+    let up = (p.y / 0.7).clamp(0.0, 1.0);
+    let q = p * 0.55;
+    p + Vec3::new(noise(q), noise(q + Vec3::splat(31.7)) * 0.5, noise(q + Vec3::new(9.1, 77.3, 5.0))) * rough * up
+}
+
+fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Tile], st: &Style, sx: i32, sy: i32) {
+    let solid = |t: Tile| matches!(t, Tile::Rock | Tile::Hidden | Tile::House);
+    for y in sy * SQUARE..((sy + 1) * SQUARE).min(floor.h) {
+        for x in sx * SQUARE..((sx + 1) * SQUARE).min(floor.w) {
+            let c = IVec2::new(x, y);
+            let t = floor.tile(c);
+            if solid(t) && t != Tile::Hidden {
+                continue;
+            }
+            if t == Tile::Hidden {
+                continue;
+            }
+            let low = c.as_vec2() * CELL;
+            let r = hash(x, y, 1);
+            let deep = t == Tile::Deep;
+            // Shade gathers in corners.
+            let shade = |dx: i32, dy: i32| {
+                let near = [(dx, 0), (0, dy), (dx, dy)].iter().filter(|(a, b)| solid(floor.tile(c + IVec2::new(*a, *b)))).count();
+                [1.0, 0.72, 0.56, 0.46][near] * (0.90 + r * 0.16)
+            };
+            let tints = [shade(-1, 1), shade(1, 1), shade(1, -1), shade(-1, -1)];
+            let base = if t == Tile::Water { -0.34 } else { 0.0 };
+            let corners = |y: f32| [v3(low + Vec2::new(0.0, CELL), y), v3(low + CELL, y), v3(low + Vec2::new(CELL, 0.0), y), v3(low, y)];
+            if !deep {
+                let paint = match t {
+                    Tile::Path if st.town => P::Rock,
+                    Tile::Path => st.trim,
+                    Tile::Water => P::Slate,
+                    _ => st.floor,
+                };
+                let paint = if st.town && t == Tile::House { P::Rock } else { paint };
+                s.quad(corners(base), paint, tints);
+            }
+            if t == Tile::Water || deep && st.flooded {
+                let level = if deep { -0.42 } else { -0.10 };
+                let q = corners(level);
+                for i in [0, 1, 2, 0, 2, 3] {
+                    water.corner(q[i], Vec3::Y, P::Teal, if deep { 0.35 } else { 0.8 });
+                }
+            }
+            if st.ceiling {
+                let q = corners(st.high);
+                let q = [q[3], q[2], q[1], q[0]].map(|p| nudge(p, st.rough));
+                s.quad(q, st.roof, [tints[3], tints[2], tints[1], tints[0]].map(|t| t * 0.8));
+            }
+            for (side, way) in AROUND.iter().enumerate() {
+                let n = c + *way;
+                let next = floor.tile(n);
+                let out = way.as_vec2();
+                let along = Vec2::new(-out.y, out.x);
+                let mid = low + CELL / 2.0 + out * CELL / 2.0;
+                // Left and right as seen from inside.
+                let (a, b) = (mid - along * CELL / 2.0, mid + along * CELL / 2.0);
+                let edge = |to: Tile| match to {
+                    Tile::Water => -0.34,
+                    Tile::Deep => -0.42,
+                    _ => 0.0,
+                };
+                // A step down into water, or into nothing.
+                if !solid(next) {
+                    let (here, there) = (if deep { -9.0 } else { base }, if next == Tile::Deep { -9.0 } else { edge(next) });
+                    if deep && next != Tile::Deep {
+                        // Seen across the gap: the rim goes a long way down.
+                        let top = edge(next);
+                        for i in 0..3 {
+                            let (y1, y0) = (top - i as f32 * 3.0, top - (i + 1) as f32 * 3.0);
+                            let k = |y: f32| (1.0 + (y - top) / 7.0).max(0.04);
+                            s.quad([v3(a, y0), v3(b, y0), v3(b, y1), v3(a, y1)], if st.town { P::Rock } else { st.trim }, [k(y0), k(y0), k(y1), k(y1)]);
+                        }
+                    } else if there > here {
+                        s.quad([v3(a, here), v3(b, here), v3(b, there), v3(a, there)], st.trim, [0.5, 0.5, 0.8, 0.8]);
+                    }
+                    if next == Tile::Deep && !deep && matches!(st.layout, Layout::Rings | Layout::Islands) && t != Tile::Path && hash(x * 4 + side as i32, y, 2) < 0.8 {
+                        // A kerb, broken here and there.
+                        let turn = Quat::from_rotation_y(f32::atan2(-along.y, along.x));
+                        let high = 0.16 + hash(x, y * 4 + side as i32, 3) * 0.16;
+                        s.model(&BlockModel::new().cube(st.trim, [0.0, high / 2.0, 0.0], [CELL * (0.55 + hash(x, y, 4) * 0.42), high, 0.28]), Transform::from_translation(v3(mid - out * 0.12, 0.0)).with_rotation(turn));
+                    }
+                    continue;
+                }
+                if next == Tile::House && st.town {
+                    continue;
+                }
+                wall(s, st, (a, b), out, base.min(0.0), (x, y, side as i32));
+                if next == Tile::Hidden {
+                    // It is only a little too clean.
+                    let turn = Quat::from_rotation_y(f32::atan2(-along.y, along.x));
+                    let seam = BlockModel::new().cube(P::Dark, [-1.15, 1.25, 0.0], [0.03, 2.5, 0.03]).cube(P::Dark, [1.15, 1.25, 0.0], [0.03, 2.5, 0.03]).cube(P::Dark, [0.0, 2.5, 0.0], [2.33, 0.03, 0.03]);
+                    s.model(&seam, Transform::from_translation(v3(mid - out * (0.02 + st.rough * 0.4), 0.0)).with_rotation(turn));
+                }
+            }
+            stands(s, floor, was, st, c, t);
+        }
+    }
+}
+
+type Place = (i32, i32, i32);
+
+/// One cell's width of wall, facing in.
+fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, (x, y, side): Place) {
+    let turn = Quat::from_rotation_y(f32::atan2(-(b - a).y, (b - a).x));
+    let mid = (a + b) / 2.0;
+    let place = |inward: f32| Transform::from_translation(v3(mid - out * inward, 0.0)).with_rotation(turn);
+    let r = |k: i32| hash(x * 5 + side, y * 7 + k, 11);
+    let high = st.high + if st.ceiling { 0.0 } else { noise(v3(mid, 0.0) * 0.2) * 1.6 };
+    let (cols, rows) = if st.rough > 0.3 { (4, 5) } else if st.rough > 0.0 { (2, 4) } else { (1, 4) };
+    let shade = |v: f32| {
+        // Dark at the foot, and again under the roof.
+        let low = 0.42 + 0.58 * (v * 4.0).min(1.0);
+        low * if st.ceiling { 1.0 - 0.45 * ((v - 0.7) / 0.3).max(0.0) } else { 1.0 - 0.75 * ((v - 0.5) / 0.5).max(0.0) }
+    };
+    for i in 0..cols {
+        for j in 0..rows {
+            let p = |i: i32, j: i32| {
+                let y = foot + (high - foot) * j as f32 / rows as f32;
+                nudge(v3(a.lerp(b, i as f32 / cols as f32), y), st.rough)
+            };
+            let k = 0.92 + hash(x * 9 + i, y * 9 + j, side) * if st.rough > 0.3 { 0.22 } else { 0.08 };
+            let (v0, v1) = (shade(j as f32 / rows as f32) * k, shade((j + 1) as f32 / rows as f32) * k);
+            s.quad([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], st.walls, [v0, v0, v1, v1]);
+        }
+    }
+    let w = CELL + 0.02;
+    let m = BlockModel::new;
+    match st.layout {
+        _ if st.town => {
+            // The wood's edge: brambles and trunks.
+            for k in 0..2 {
+                let (u, h) = ((r(k) - 0.5) * 2.4, 0.5 + r(k + 4) * 0.8);
+                s.model(&m().shard(P::Leaf, [u, h * 0.4, 0.0], [0.7 + r(k + 7) * 0.5, h, 0.6]), place(0.1));
+            }
+        }
+        Layout::Rooms => {
+            s.model(&m().cube(P::Slate, [0.0, 0.16, 0.0], [w, 0.34, 0.24]).cube(P::Slate, [0.0, st.high - 0.14, 0.0], [w, 0.30, 0.30]), place(0.02));
+            if (x + y) % 2 == 0 {
+                s.model(&m().cube(P::Slate, [-1.5, st.high / 2.0, 0.0], [0.42, st.high, 0.34]).cube(P::Rock, [-1.5, 0.3, 0.0], [0.56, 0.6, 0.46]).cube(P::Rock, [-1.5, st.high - 0.45, 0.0], [0.56, 0.34, 0.46]), place(0.02));
+            }
+            if r(1) < 0.36 {
+                // A shelf in the wall, and who is on it.
+                let mut n = m().cube(P::Screen, [0.0, 1.35, 0.0], [1.5, 0.62, 0.10]).cube(P::Slate, [0.0, 1.00, 0.06], [1.75, 0.10, 0.26]).cube(P::Slate, [0.0, 1.70, 0.06], [1.75, 0.10, 0.22]);
+                for i in 0..4 {
+                    let u = -0.55 + i as f32 * 0.36 + r(20 + i) * 0.1;
+                    if r(30 + i) < 0.75 {
+                        n = n.shard(P::Bone, [u, 1.17, 0.12], [0.12, 0.13, 0.12]).cube(P::Dark, [u - 0.045, 1.18, 0.23], [0.05, 0.05, 0.03]).cube(P::Dark, [u + 0.045, 1.18, 0.23], [0.05, 0.05, 0.03]).cube(P::Bone, [u, 1.07, 0.17], [0.11, 0.05, 0.10]);
+                    }
+                }
+                s.model(&n, place(0.12));
+            }
+        }
+        Layout::Halls => {
+            s.model(&m().cube(P::Teal, [0.0, 0.30, 0.0], [w, 0.62, 0.12]).cube(P::Shell, [0.0, 0.66, 0.0], [w, 0.10, 0.22]).cube(P::Shell, [0.0, st.high - 0.2, 0.0], [w, 0.4, 0.34]), place(0.0));
+            if (x + y) % 2 == 0 {
+                s.model(&m().cylinder(P::Shell, [-1.5, st.high / 2.0, 0.0], [0.5, st.high, 0.5]).cylinder(P::Tile, [-1.5, 0.25, 0.0], [0.72, 0.5, 0.72]).cylinder(P::Tile, [-1.5, st.high - 0.6, 0.0], [0.72, 0.3, 0.72]), place(0.05));
+            } else if r(2) < 0.3 {
+                // Weed, and something in it that shines.
+                let mut n = m();
+                for i in 0..5 {
+                    let u = -0.9 + i as f32 * 0.42;
+                    n = n.cube(P::Leaf, [u, 1.0 + r(40 + i) * 0.5, 0.0], [0.14, 1.5 + r(50 + i), 0.05]);
+                }
+                s.model(&n.shard(P::Aether, [r(3) - 0.5, 1.5, 0.05], [0.08, 0.08, 0.08]).shard(P::Aether, [r(4) - 0.2, 0.9, 0.05], [0.05, 0.05, 0.05]), place(0.06));
+            }
+        }
+        Layout::Mirror => {
+            s.model(&m().cube(P::Gold, [0.0, 0.10, 0.0], [w, 0.20, 0.20]).cube(P::Wood, [0.0, 0.66, 0.0], [w, 0.92, 0.10]).cube(P::Gold, [0.0, 1.16, 0.0], [w, 0.07, 0.18]).cube(P::Gold, [0.0, st.high - 0.12, 0.0], [w, 0.24, 0.26]), place(0.0));
+            if (x + y) % 2 == 0 {
+                s.model(&m().cube(P::Wood, [-1.5, st.high / 2.0, 0.0], [0.34, st.high, 0.24]).cube(P::Gold, [-1.5, 2.6, 0.0], [0.40, 0.08, 0.30]), place(0.0));
+            } else if r(1) < 0.62 {
+                let k = 0.7 + r(2) * 0.7;
+                // Every one of them stopped at the same minute.
+                let n = m().cylinder(P::Gold, [0.0, 2.5, 0.0], [k * 1.15, 0.10, k * 1.15]).rotated([90.0, 0.0, 0.0]).cylinder(P::Cream, [0.0, 2.5, 0.05], [k, 0.04, k]).rotated([90.0, 0.0, 0.0]).segment(P::Dark, [0.0, 2.5, 0.09], [-k * 0.14, 2.5 + k * 0.22, 0.09], 0.05).segment(P::Dark, [0.0, 2.5, 0.09], [-k * 0.38, 2.5 + k * 0.08, 0.09], 0.035)
+                    .cube(P::Dark, [0.0, 2.5 + k * 0.42, 0.08], [0.03, k * 0.08, 0.02]).cube(P::Dark, [0.0, 2.5 - k * 0.42, 0.08], [0.03, k * 0.08, 0.02]).cube(P::Dark, [k * 0.42, 2.5, 0.08], [k * 0.08, 0.03, 0.02]).cube(P::Dark, [-k * 0.42, 2.5, 0.08], [k * 0.08, 0.03, 0.02]);
+                s.model(&n, place(0.05));
+            }
+        }
+        Layout::Wood => {
+            for k in 0..3 {
+                let u = -1.1 + k as f32 * 1.1 + (r(k) - 0.5) * 0.6;
+                match (r(k + 10) * 7.0) as i32 {
+                    0 | 1 => s.model(&m().segment(P::Wood, [u, 0.0, 0.25], [u + r(k + 2) - 0.5, st.high * 0.9, -0.2], 0.34).segment(P::Wood, [u, 0.0, 0.25], [u + 0.7, -0.1, 0.9], 0.2), place(0.1)),
+                    2 | 3 => s.model(&m().shard(P::LeafLight, [u, 0.25, 0.1], [0.5, 0.45, 0.4]), place(0.2)),
+                    4 => {
+                        // Caps that shine.
+                        let glow = if r(k + 20) < 0.5 { P::Aether } else { P::Green };
+                        let mut n = m();
+                        for i in 0..3 {
+                            let (du, h) = ((i - 1) as f32 * 0.24, 0.24 + r(k * 3 + i + 60) * 0.35);
+                            n = n.cylinder(P::Cream, [u + du, h / 2.0, 0.1 + i as f32 * 0.07], [0.07, h, 0.07]).cone(glow, [u + du, h + 0.05, 0.1 + i as f32 * 0.07], [0.26, 0.13, 0.26]);
+                        }
+                        s.model(&n, place(0.35));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Layout::Foundry => {
+            if r(1) < 0.20 {
+                // The rock is still warm.
+                let mut n = m();
+                let mut p = [-1.2, 0.1 + r(2), 0.12];
+                for i in 0..4 {
+                    let q = [p[0] + 0.6, (p[1] + (r(20 + i) - 0.45) * 0.9).clamp(0.05, 3.5), 0.12];
+                    n = n.segment(P::Glow, p, q, 0.07);
+                    p = q;
+                }
+                s.model(&n, place(0.16));
+            } else if r(1) < 0.42 {
+                s.model(&m().cylinder(P::Iron, [0.0, 3.2, 0.0], [0.34, w, 0.34]).rotated([0.0, 0.0, 90.0]).cylinder(P::Rust, [0.0, 3.2, 0.0], [0.46, 0.2, 0.46]).rotated([0.0, 0.0, 90.0]).cylinder(P::Rust, [0.8, 1.6, 0.0], [0.24, 3.2, 0.24]), place(0.35));
+            } else if r(1) < 0.55 {
+                s.model(&m().cube(P::Rust, [0.0, 1.0, 0.0], [1.5, 2.0, 0.30]).cube(P::Dark, [0.0, 1.0, 0.14], [1.1, 1.2, 0.10]).cube(P::Glow, [0.0, 0.62, 0.16], [0.95, 0.34, 0.08]).cube(P::Iron, [-0.3, 0.95, 0.21], [0.07, 1.1, 0.05]).cube(P::Iron, [0.0, 0.95, 0.21], [0.07, 1.1, 0.05]).cube(P::Iron, [0.3, 0.95, 0.21], [0.07, 1.1, 0.05]), place(0.24));
+            }
+        }
+        Layout::Streets => facade(s, st, &place, &r, w),
+        Layout::Naves => {
+            s.model(&m().cube(P::Tile, [0.0, 0.22, 0.0], [w, 0.44, 0.22]).cube(P::Tile, [0.0, 5.2, 0.0], [w, 0.16, 0.24]).cube(P::Tile, [0.0, st.high - 0.2, 0.0], [w, 0.4, 0.4]), place(0.0));
+            if (x + y) % 2 == 0 {
+                s.model(&m().cube(P::Cream, [-1.5, st.high / 2.0, 0.0], [0.42, st.high, 0.5]).cube(P::Tile, [-1.5, 0.4, 0.0], [0.6, 0.8, 0.7]), place(0.05));
+            } else if r(1) < 0.7 {
+                // A tall window, and white behind it.
+                s.model(&m().cube(P::White, [0.0, 3.0, 0.0], [0.66, 2.7, 0.04]).cone(P::White, [0.0, 4.65, 0.0], [0.66, 0.6, 0.04]).cube(P::Tile, [0.0, 3.0, 0.03], [0.07, 2.9, 0.06]).cube(P::Tile, [0.0, 2.5, 0.03], [0.7, 0.07, 0.06]).cube(P::Tile, [0.0, 3.5, 0.03], [0.7, 0.07, 0.06]).cube(P::Tile, [-0.42, 3.0, 0.02], [0.18, 3.0, 0.14]).cube(P::Tile, [0.42, 3.0, 0.02], [0.18, 3.0, 0.14]).cube(P::Tile, [0.0, 1.55, 0.04], [1.1, 0.16, 0.26]), place(0.03));
+            }
+        }
+        Layout::Rings => {
+            s.model(&m().cube(P::Iron, [0.0, 0.14, 0.0], [w, 0.28, 0.22]).cube(P::Iron, [0.0, 3.2, 0.0], [w, 0.26, 0.20]).cube(P::Iron, [0.0, st.high - 0.16, 0.0], [w, 0.32, 0.3]), place(0.02));
+            if (x + y) % 2 == 0 {
+                s.model(&m().cube(P::Wood, [-1.5, st.high / 2.0, 0.0], [0.4, st.high, 0.4]).segment(P::Wood, [-1.5, st.high - 1.5, 0.1], [-1.5, st.high - 0.1, 1.4], 0.26), place(0.05));
+            }
+            if r(1) < 0.3 {
+                // Ropes that go up to nothing.
+                let mut n = m();
+                for i in 0..3 {
+                    let u = -0.6 + i as f32 * 0.6;
+                    let h = 1.1 + r(9 + i) * 1.0;
+                    n = n.cube(P::Sand, [u, (st.high + h) / 2.0, 0.0], [0.045, st.high - h, 0.045]).cube(P::Carpet, [u, h, 0.0], [0.10, 0.42, 0.10]);
+                }
+                s.model(&n, place(0.5));
+            }
+        }
+        Layout::Islands => {}
+    }
+}
+
+fn facade(s: &mut Shaper, st: &Style, place: &dyn Fn(f32) -> Transform, r: &dyn Fn(i32) -> f32, w: f32) {
+    let m = BlockModel::new;
+    let beam = |n: BlockModel, x: f32, y: f32, sx: f32, sy: f32| n.cube(P::Wood, [x, y, 0.0], [sx, sy, 0.16]);
+    let mut n = beam(beam(beam(m(), 0.0, 2.75, w, 0.22), -1.5, 2.6, 0.22, 5.2), 0.0, 5.0, w, 0.2);
+    n = n.cube(P::Rock, [0.0, 0.25, 0.0], [w, 0.5, 0.2]);
+    let lit = r(1) < 0.22;
+    let pane = if lit { P::Glow } else { P::Screen };
+    if r(2) < 0.55 {
+        n = n.cube(pane, [0.1, 1.6, 0.02], [0.8, 0.9, 0.08]).cube(P::Wood, [0.1, 1.6, 0.05], [0.06, 0.95, 0.08]).cube(P::Wood, [0.1, 1.6, 0.05], [0.85, 0.06, 0.08]).cube(P::Wood, [0.1, 1.10, 0.08], [1.05, 0.10, 0.22]).cube(P::Wood, [-0.42, 1.6, 0.05], [0.12, 1.0, 0.10]).cube(P::Wood, [0.62, 1.6, 0.05], [0.12, 1.0, 0.10]);
+    } else if r(2) < 0.8 {
+        n = n.cube(P::Wood, [0.1, 1.05, 0.03], [1.05, 2.1, 0.12]).cube(P::Navy, [0.1, 1.02, 0.08], [0.85, 1.95, 0.08]).shard(P::Gold, [0.40, 1.0, 0.15], [0.04, 0.04, 0.04]).cube(P::Rock, [0.1, 0.06, 0.3], [1.2, 0.12, 0.5]);
+    } else {
+        n = n.segment(P::Wood, [-1.4, 0.5, 0.02], [0.0, 2.65, 0.02], 0.16).segment(P::Wood, [1.4, 0.5, 0.02], [0.0, 2.65, 0.02], 0.16);
+    }
+    if r(3) < 0.6 {
+        let up = if r(4) < 0.16 { P::Glow } else { P::Screen };
+        n = n.cube(up, [0.1, 3.95, 0.02], [0.7, 0.8, 0.08]).cube(P::Wood, [0.1, 3.95, 0.05], [0.06, 0.85, 0.08]).cube(P::Wood, [0.1, 3.95, 0.05], [0.75, 0.06, 0.08]).cube(P::Wood, [0.1, 3.5, 0.08], [0.95, 0.09, 0.2]);
+    }
+    // The eaves lean out over the street.
+    n = n.cube(P::Slate, [0.0, st.high + 0.05, 0.28], [w, 0.12, 1.1]).rotated([32.0, 0.0, 0.0]);
+    s.model(&n, place(0.04));
+}
+
+/// What fills a cell of its own: pillars, trees, fences, the frames of doors.
+fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: Tile) {
+    let at = Transform::from_translation(v3(Floor::middle(c), 0.0));
+    let r = |k: i32| hash(c.x, c.y, 40 + k);
+    let m = BlockModel::new;
+    let old = floor.index(c).map_or(t, |i| was[i]);
+    match t {
+        Tile::Pillar => {
+            let h = st.high;
+            let n = match st.layout {
+                Layout::Foundry => m().cube(P::Brick, [0.0, h / 2.0, 0.0], [1.2, h, 1.2]).cube(P::Iron, [0.0, 0.3, 0.0], [1.45, 0.6, 1.45]).cube(P::Iron, [0.0, 2.6, 0.0], [1.32, 0.2, 1.32]).cube(P::Iron, [0.0, h - 0.3, 0.0], [1.6, 0.6, 1.6]),
+                Layout::Mirror => m().cylinder(P::Copper, [0.0, h / 2.0, 0.0], [0.95, h, 0.95]).cylinder(P::Gold, [0.0, 0.2, 0.0], [1.4, 0.4, 1.4]).cylinder(P::Gold, [0.0, 2.2, 0.0], [1.05, 0.14, 1.05]).cylinder(P::Gold, [0.0, h - 0.25, 0.0], [1.5, 0.5, 1.5]),
+                Layout::Islands => m().cube(P::Dark, [0.0, 1.6, 0.0], [0.9, 3.2 + r(1) * 2.0, 0.9]).rotated([r(2) * 8.0 - 4.0, r(3) * 90.0, r(4) * 8.0 - 4.0]).cube(P::Steel, [0.0, 0.2, 0.0], [1.3, 0.4, 1.3]),
+                Layout::Rings => m().cube(P::Wood, [0.0, h / 2.0, 0.0], [0.7, h, 0.7]).cube(P::Iron, [0.0, 0.3, 0.0], [0.95, 0.6, 0.95]).cube(P::Iron, [0.0, 3.0, 0.0], [0.85, 0.2, 0.85]).segment(P::Wood, [0.0, h - 1.6, 0.0], [1.4, h, 0.0], 0.28).segment(P::Wood, [0.0, h - 1.6, 0.0], [-1.4, h, 0.0], 0.28),
+                _ => {
+                    let (shaft, foot) = (if st.layout == Layout::Naves { P::Cream } else { st.trim }, if st.layout == Layout::Rooms { P::Rock } else { P::Tile });
+                    m().cylinder(shaft, [0.0, h / 2.0, 0.0], [1.0, h, 1.0]).cube(foot, [0.0, 0.14, 0.0], [1.6, 0.28, 1.6]).cylinder(foot, [0.0, 0.42, 0.0], [1.3, 0.28, 1.3]).cylinder(foot, [0.0, h - 0.65, 0.0], [1.3, 0.24, 1.3]).cube(foot, [0.0, h - 0.27, 0.0], [1.7, 0.54, 1.7])
+                }
+            };
+            s.model(&n, at);
+        }
+        Tile::Tree if st.town => {
+            let h = 3.2 + r(1) * 2.0;
+            let pine = r(2) < 0.55;
+            let mut n = m().segment(P::Wood, [0.0, -0.1, 0.0], [r(3) * 0.4 - 0.2, h, r(4) * 0.4 - 0.2], 0.42).segment(P::Wood, [0.0, 0.1, 0.0], [0.55, -0.05, 0.3], 0.24).segment(P::Wood, [0.0, 0.1, 0.0], [-0.4, -0.05, 0.45], 0.24);
+            if pine {
+                for i in 0..4 {
+                    let k = i as f32;
+                    n = n.cone(P::Leaf, [0.0, 1.9 + k * 1.15, 0.0], [3.3 - k * 0.72, 1.9, 3.3 - k * 0.72]).rotated([0.0, k * 31.0 + r(5) * 90.0, 0.0]);
+                }
+            } else {
+                for i in 0..5 {
+                    let a = i as f32 * 1.26 + r(6) * 6.0;
+                    let k = if i == 4 { 0.0 } else { 1.0 };
+                    n = n.shard(if i % 2 == 0 { P::Leaf } else { P::LeafLight }, [a.cos() * 0.9 * k, h + 0.3 + (1.0 - k) * 0.8 + r(10 + i) * 0.5, a.sin() * 0.9 * k], [1.15, 0.95, 1.15]);
+                }
+            }
+            s.model(&n, at.with_rotation(Quat::from_rotation_y(r(7) * 6.0)));
+        }
+        Tile::Tree => {
+            // Trunks that go up out of the light.
+            let k = 0.8 + r(1) * 0.5;
+            let lean = Vec2::new(r(2) - 0.5, r(3) - 0.5) * 1.6;
+            let mut n = m().segment(P::Wood, [0.0, -0.1, 0.0], [lean.x * 0.4, 5.0, lean.y * 0.4], 0.62 * k).segment(P::Wood, [lean.x * 0.4, 4.9, lean.y * 0.4], [lean.x * 1.6, 11.0, lean.y * 1.6], 0.46 * k);
+            for i in 0..4 {
+                let a = i as f32 * 1.57 + r(4) * 3.0;
+                n = n.segment(P::Wood, [a.cos() * 0.1, 0.55, a.sin() * 0.1], [a.cos() * 1.0, -0.08, a.sin() * 1.0], 0.24 * k).segment(P::Wood, [lean.x * 0.3, 3.6 + i as f32 * 0.7, lean.y * 0.3], [a.cos() * 2.4, 5.6 + i as f32 * 0.6, a.sin() * 2.4], 0.16);
+                n = n.shard(P::Leaf, [a.cos() * 2.4, 5.8 + i as f32 * 0.6, a.sin() * 2.4], [1.3, 0.6, 1.3]);
+            }
+            if r(8) < 0.35 {
+                n = n.cone(P::Aether, [0.36, 1.1, 0.12], [0.34, 0.12, 0.34]).cone(P::Aether, [0.34, 1.45, -0.1], [0.26, 0.10, 0.26]).cone(P::Aether, [-0.36, 0.8, 0.1], [0.24, 0.09, 0.24]);
+            }
+            s.model(&n, at);
+        }
+        Tile::Fence => {
+            let runs = floor.tile(c + IVec2::X) == Tile::Fence || floor.tile(c - IVec2::X) == Tile::Fence;
+            let mut n = m();
+            for i in 0..3 {
+                n = n.cube(P::Wood, [-1.0 + i as f32, 0.55, 0.0], [0.14, 1.1 + hash(c.x, i, 5) * 0.1, 0.14]);
+            }
+            n = n.cube(P::Wood, [0.0, 0.85, 0.05], [3.0, 0.12, 0.06]).rotated([0.0, 0.0, 1.5]).cube(P::Wood, [0.0, 0.45, 0.05], [3.0, 0.12, 0.06]).rotated([0.0, 0.0, -1.0]);
+            s.model(&n, at.with_rotation(Quat::from_rotation_y(if runs { 0.0 } else { std::f32::consts::FRAC_PI_2 })));
+        }
+        Tile::Door | Tile::Locked | Tile::Gate | Tile::Open => {
+            let turned = across(floor, c);
+            let h = st.high;
+            let (post, lintel) = (match st.layout {
+                Layout::Naves => P::Tile,
+                Layout::Streets | Layout::Wood | Layout::Rings => P::Wood,
+                Layout::Mirror => P::Gold,
+                Layout::Foundry => P::Iron,
+                _ => P::Slate,
+            }, st.walls);
+            let mut n = m().cube(post, [-1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [0.0, DOOR_HIGH + 0.14, 0.0], [3.06, 0.34, 0.8]);
+            n = n.cube(lintel, [0.0, (h + DOOR_HIGH) / 2.0 + 0.14, 0.0], [3.0, (h - DOOR_HIGH - 0.28).max(0.1), 0.5]);
+            if old == Tile::Hidden {
+                for i in 0..7 {
+                    n = n.shard(st.walls, [r(i) * 2.4 - 1.2, 0.08, r(i + 9) * 1.6 - 0.8], [0.2 + r(i + 20) * 0.2, 0.16, 0.2]);
+                }
+            }
+            s.model(&n, at.with_rotation(Quat::from_rotation_y(turned)));
+        }
+        _ => {}
+    }
+}
+
+/// How a door stands: turned so that it shuts the way through.
+fn across(floor: &Floor, c: IVec2) -> f32 {
+    let open = |w: IVec2| floor.tile(c + w).sees();
+    let east = u8::from(open(IVec2::X)) + u8::from(open(-IVec2::X));
+    let south = u8::from(open(IVec2::Y)) + u8::from(open(-IVec2::Y));
+    if east > south { std::f32::consts::FRAC_PI_2 } else { 0.0 }
+}
+
+/// The houses of the town: plaster and beams under steep slates.
+fn house(s: &mut Shaper, (x, y, w, h, storeys): (i32, i32, i32, i32, i32), n: i32) {
+    let r = |k: i32| hash(n, k, 77);
+    let (wide, deep) = (w as f32 * CELL, h as f32 * CELL);
+    let tall = 0.4 + storeys as f32 * 2.7;
+    let at = Transform::from_xyz(x as f32 * CELL + wide / 2.0, 0.0, y as f32 * CELL + deep / 2.0);
+    let plaster = [P::Cream, P::Sandstone, P::Bone, P::Concrete][n as usize % 4];
+    let roof = [P::Slate, P::Rust, P::Slate, P::Wood][(n as usize / 2) % 4];
+    let mut m = BlockModel::new().cube(P::Rock, [0.0, 0.35, 0.0], [wide, 0.7, deep]).cube(plaster, [0.0, tall / 2.0 + 0.2, 0.0], [wide - 0.16, tall, deep - 0.16]);
+    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        m = m.cube(P::Wood, [sx * (wide / 2.0 - 0.12), tall / 2.0 + 0.3, sz * (deep / 2.0 - 0.12)], [0.30, tall, 0.30]);
+    }
+    for f in 0..=storeys {
+        let y = 0.62 + f as f32 * 2.7;
+        let y = y.min(tall + 0.2);
+        m = m.cube(P::Wood, [0.0, y, 0.0], [wide + 0.06, 0.22, deep + 0.06]);
+    }
+    let door = (n % 3) as usize;
+    for (side, long) in [(0, wide), (1, deep), (2, wide), (3, deep)] {
+        let turn = side as f32 * 90.0;
+        let off = if side % 2 == 0 { deep } else { wide } / 2.0;
+        let q = Quat::from_rotation_y(f32::to_radians(turn));
+        let mut put = |u: f32, y: f32, out: f32, size: [f32; 3], paint: Paint| {
+            let p = q * Vec3::new(u, y, off + out);
+            m = std::mem::take(&mut m).cube(paint, p.to_array(), size).rotated([0.0, turn, 0.0]);
+        };
+        let bays = (long / 2.6) as i32;
+        for f in 0..storeys {
+            for b in 0..bays {
+                let u = (b as f32 + 0.5) / bays as f32 * long - long / 2.0;
+                let base = 0.7 + f as f32 * 2.7;
+                put(u - long / bays as f32 / 2.0, base + 1.3, -0.02, [0.18, 2.6, 0.14], P::Wood);
+                let k = side * 31 + f * 7 + b * 3;
+                if f == 0 && b as usize == door % bays.max(1) as usize && side % 2 == n % 2 {
+                    put(u, base + 0.95, 0.0, [1.35, 2.2, 0.14], P::Wood);
+                    put(u, base + 0.9, 0.04, [1.05, 2.0, 0.12], [P::Navy, P::Carpet, P::Leaf][n as usize % 3]);
+                    put(u + 0.36, base + 0.85, 0.12, [0.08, 0.08, 0.08], P::Gold);
+                    put(u, base - 0.45, 0.4, [1.6, 0.25, 0.8], P::Rock);
+                } else if r(k) < 0.72 {
+                    let lit = r(k + 200) < 0.42;
+                    put(u, base + 1.35, 0.0, [0.86, 1.0, 0.10], if lit { P::Glow } else { P::Screen });
+                    put(u, base + 1.35, 0.04, [0.07, 1.0, 0.09], P::Wood);
+                    put(u, base + 1.35, 0.04, [0.9, 0.07, 0.09], P::Wood);
+                    put(u, base + 0.80, 0.08, [1.1, 0.12, 0.24], P::Wood);
+                    put(u - 0.62, base + 1.35, 0.03, [0.34, 1.06, 0.07], [P::Leaf, P::Navy, P::Rust][n as usize % 3]);
+                    put(u + 0.62, base + 1.35, 0.03, [0.34, 1.06, 0.07], [P::Leaf, P::Navy, P::Rust][n as usize % 3]);
+                }
+            }
+        }
+    }
+    // The roof runs the long way.
+    let along = wide >= deep;
+    let (long, half) = if along { (wide, deep / 2.0) } else { (deep, wide / 2.0) };
+    let rise = half * 1.05;
+    let slope = f32::atan2(rise, half).to_degrees();
+    let len = (half * half + rise * rise).sqrt() + 0.6;
+    let mut top = BlockModel::new();
+    for side in [-1.0f32, 1.0] {
+        top = top.cube(roof, [0.0, rise / 2.0 - 0.1, side * (half / 2.0 + 0.12)], [long + 0.9, 0.18, len]).rotated([side * slope, 0.0, 0.0]);
+    }
+    for i in 0..5 {
+        // The gable ends.
+        let k = i as f32 / 5.0;
+        let w = (half * 2.0 - 0.2) * (1.0 - k - 0.1);
+        top = top.cube(plaster, [0.0, rise * (k + 0.1), 0.0], [long - 0.16, rise / 5.0 + 0.01, w]);
+    }
+    top = top.cube(P::Wood, [0.0, rise + 0.02, 0.0], [long + 1.0, 0.2, 0.26]).cube(P::Brick, [long * 0.28, rise + 0.3, half * 0.35], [0.8, 1.7, 0.8]).cube(P::Rock, [long * 0.28, rise + 1.2, half * 0.35], [0.95, 0.16, 0.95]);
+    s.model(&m, at);
+    let turn = if along { 0.0 } else { std::f32::consts::FRAC_PI_2 };
+    s.model(&top, Transform::from_translation(at.translation + Vec3::Y * (tall + 0.25)).with_rotation(Quat::from_rotation_y(turn)));
+}
+
+fn chapel(s: &mut Shaper) {
+    let (x, y, w, h) = town::CHAPEL;
+    let (wide, deep) = (w as f32 * CELL, h as f32 * CELL);
+    let at = Transform::from_xyz(x as f32 * CELL + wide / 2.0, 0.0, y as f32 * CELL + deep / 2.0);
+    let mut m = BlockModel::new().cube(P::Rock, [0.0, 3.2, 1.5], [wide - 4.0, 6.4, deep - 3.0]).cube(P::Slate, [0.0, 0.3, 0.0], [wide, 0.6, deep]);
+    for side in [-1.0f32, 1.0] {
+        m = m.cube(P::Slate, [side * 3.6, 9.4, 1.5], [0.3, 9.6, deep - 2.0]).rotated([0.0, 0.0, side * 50.0]);
+        for i in 0..4 {
+            let z = -3.0 + i as f32 * 3.4;
+            m = m.cube(P::Rock, [side * (wide / 2.0 - 1.6), 2.6, z - 1.7], [0.9, 5.2, 0.7]).cube(P::Glow, [side * (wide / 2.0 - 1.98), 3.4, z], [0.10, 2.4, 0.7]).cone(P::Glow, [side * (wide / 2.0 - 1.98), 4.9, z], [0.10, 0.6, 0.7]);
+        }
+    }
+    // The tower, with its bell; it has no tongue.
+    m = m.cube(P::Rock, [0.0, 6.0, -deep / 2.0 + 2.2], [4.4, 12.0, 4.4]).cube(P::Slate, [0.0, 12.1, -deep / 2.0 + 2.2], [5.0, 0.4, 5.0]).cone(P::Slate, [0.0, 19.0, -deep / 2.0 + 2.2], [5.4, 7.2, 5.4]).rotated([0.0, 22.5, 0.0]);
+    for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        m = m.cube(P::Rock, [a * 1.8, 13.8, b * 1.8 - deep / 2.0 + 2.2], [0.7, 3.2, 0.7]);
+    }
+    m = m.cone(P::Gold, [0.0, 13.7, -deep / 2.0 + 2.2], [1.9, 1.9, 1.9]).cylinder(P::Gold, [0.0, 12.9, -deep / 2.0 + 2.2], [2.0, 0.3, 2.0]).cube(P::Wood, [0.0, 1.5, -deep / 2.0 - 0.04], [2.0, 3.0, 0.2]).cube(P::Glow, [0.0, 8.0, -deep / 2.0 - 0.02], [0.9, 1.4, 0.1]);
+    s.model(&m, at);
+}
+
+fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
+    let m = BlockModel::new;
+    let plank = |gold: bool| {
+        let mut n = m().cube(P::Wood, [0.59, DOOR_HIGH / 2.0, 0.0], [1.17, DOOR_HIGH - 0.02, 0.11]);
+        for (y, k) in [(0.5, 0.16), (2.1, 0.16)] {
+            n = n.cube(P::Iron, [0.55, y, 0.0], [1.08, k, 0.17]);
+        }
+        for i in 0..4 {
+            n = n.cube(P::Dark, [0.12 + i as f32 * 0.29, DOOR_HIGH / 2.0, 0.0], [0.02, DOOR_HIGH - 0.1, 0.125]);
+        }
+        n = n.cylinder(P::Iron, [1.0, 1.15, 0.0], [0.17, 0.26, 0.17]).rotated([90.0, 0.0, 0.0]);
+        if gold { n.cube(P::Gold, [1.08, 1.3, 0.0], [0.26, 0.4, 0.28]).cube(P::Iron, [0.6, 1.3, 0.0], [1.1, 0.1, 0.22]) } else { n }
+    };
+    let mut gate = m();
+    for i in 0..7 {
+        let x = -1.05 + i as f32 * 0.35;
+        gate = gate.cube(P::Iron, [x, DOOR_HIGH / 2.0, 0.0], [0.085, DOOR_HIGH, 0.085]).cone(P::Iron, [x, 0.0, 0.0], [0.09, 0.2, 0.09]).rotated([180.0, 0.0, 0.0]);
+    }
+    for i in 0..4 {
+        gate = gate.cube(P::Iron, [0.0, 0.5 + i as f32 * 0.62, 0.0], [2.4, 0.08, 0.11]);
+    }
+    let mut crack = m();
+    let mut p = [0.1f32, 0.2, 0.0];
+    for i in 0..6 {
+        let q = [(hash(i, 3, 3) - 0.5) * 0.9, p[1] + 0.36, 0.0];
+        crack = crack.segment(P::White, p, q, 0.03);
+        p = q;
+    }
+    Leaves { door: art.bake(&plank(false), meshes), locked: art.bake(&plank(true), meshes), gate: art.bake(&gate, meshes), crack: art.bake(&crack, meshes) }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build(
+    mut commands: Commands, play: Res<Play>, skin: Res<super::actors::Flesh>, mut stage: ResMut<Stage>, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
+    mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>,
+) {
+    let Some(floor) = play.floor() else { return };
+    let enter = play.fx.contains(&Fx::Enter) || !stage.built;
+    let stage = &mut *stage;
+    if stage.leaf.is_none() {
+        stage.leaf = Some(leaves(&art, &mut meshes));
+        stage.water = Some(materials.add(StandardMaterial { base_color: Color::srgba(0.20, 0.27, 0.27, 0.86), alpha_mode: AlphaMode::Blend, perceptual_roughness: 0.30, metallic: 0.0, reflectance: 0.35, ..default() }));
+    }
+    let st = style(floor);
+    if enter {
+        stage.built = true;
+        for e in stage.all.drain(..).chain(stage.squares.drain().flat_map(|(_, e)| e)) {
+            commands.entity(e).despawn();
+        }
+        (stage.props, stage.doors, stage.lamps) = (Vec::new(), Vec::new(), Vec::new());
+        stage.was.clone_from(&floor.tiles);
+        stage.now.clear();
+        put_props(&mut commands, stage, floor, &st, &art, &mut meshes, &play, &skin);
+        put_doors(&mut commands, stage, floor, &art);
+        dress(&mut commands, stage, floor, &st, &art, &mut meshes, &skin);
+        if st.town {
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+            for (n, h) in town::HOUSES.iter().enumerate() {
+                house(&mut s, *h, n as i32);
+            }
+            chapel(&mut s);
+            stage.all.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+            stage.all.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+        }
+    }
+    let (gw, gh) = (floor.w.div_euclid(SQUARE) + 1, floor.h.div_euclid(SQUARE) + 1);
+    let changed: Vec<IVec2> = if stage.now.len() == floor.tiles.len() {
+        (0..floor.tiles.len()).filter(|i| stage.now[*i] != floor.tiles[*i]).map(|i| IVec2::new(i as i32 % floor.w, i as i32 / floor.w)).collect()
+    } else {
+        Vec::new()
+    };
+    if enter || !changed.is_empty() {
+        let mut redo: Vec<(i32, i32)> = if enter {
+            (0..gh).flat_map(|y| (0..gw).map(move |x| (x, y))).collect()
+        } else {
+            changed.iter().flat_map(|c| [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, y)| ((c.x + x).div_euclid(SQUARE), (c.y + y).div_euclid(SQUARE)))).collect()
+        };
+        redo.sort_unstable();
+        redo.dedup();
+        for (x, y) in redo {
+            for e in stage.squares.remove(&(x, y)).unwrap_or_default() {
+                commands.entity(e).despawn();
+            }
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+            let mut water = MeshBuilder::default();
+            draw_square(&mut s, &mut water, floor, &stage.was, &st, x, y);
+            let mut made = Vec::new();
+            if !s.lit.is_empty() {
+                made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+            }
+            if !s.glow.is_empty() {
+                made.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+            }
+            if !water.is_empty() {
+                let material = stage.water.clone().expect("it was made above");
+                made.push(commands.spawn((Mesh3d(meshes.add(water.build())), MeshMaterial3d(material), Transform::IDENTITY, NotShadowCaster)).id());
+            }
+            stage.squares.insert((x, y), made);
+        }
+        stage.now.clone_from(&floor.tiles);
+    }
+    // Doors and lids go where the rules say they are.
+    for (e, cell, was) in &stage.doors {
+        let open = floor.tile(*cell) == Tile::Open;
+        if let Ok(mut h) = hinges.get_mut(*e) {
+            h.to = f32::from(u8::from(open));
+        } else if *was == Tile::Hidden && let Ok(mut v) = seen.get_mut(*e) {
+            let felt = play.game.as_ref().is_some_and(|g| g.drafts().contains(cell));
+            v.set_if_neq(if felt && !open { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    if stage.props.len() != floor.props.len() {
+        return;
+    }
+    for ((e, used), p) in stage.props.iter_mut().zip(&floor.props) {
+        if *used == p.used {
+            continue;
+        }
+        *used = p.used;
+        if matches!(p.prop, Prop::Urn | Prop::Barrel | Prop::Key) && let Ok(mut v) = seen.get_mut(*e) {
+            *v = Visibility::Hidden;
+        }
+        if let Ok(mut h) = hinges.get_mut(*e) {
+            h.to = f32::from(u8::from(p.used));
+        }
+        if let Ok(mut r) = rung.get_mut(*e) {
+            r.0 = 6.0;
+        }
+    }
+}
+
+fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Art) {
+    let l = stage.leaf.clone().expect("they are made first");
+    for (i, t) in floor.tiles.iter().enumerate() {
+        let c = IVec2::new(i as i32 % floor.w, i as i32 / floor.w);
+        let turned = Quat::from_rotation_y(across(floor, c));
+        let at = v3(Floor::middle(c), 0.0);
+        match t {
+            Tile::Door | Tile::Locked => {
+                for side in [1.0f32, -1.0] {
+                    let base = turned * Vec3::new(-1.19 * side, 0.0, 0.0) + at;
+                    let hold = commands.spawn((Transform::from_translation(base).with_rotation(turned * Quat::from_rotation_y(if side > 0.0 { 0.0 } else { std::f32::consts::PI })), Visibility::Inherited)).id();
+                    let e = commands.spawn((Transform::IDENTITY, Hinge { axis: Vec3::Y, turn: -1.75 * side, slide: Vec3::ZERO, base: Vec3::ZERO, on: 0.0, to: 0.0, speed: 7.0 })).id();
+                    art.spawn(commands, e, if *t == Tile::Door { &l.door } else { &l.locked });
+                    commands.entity(hold).add_child(e);
+                    stage.all.push(hold);
+                    stage.doors.push((e, c, *t));
+                }
+            }
+            Tile::Gate => {
+                let e = commands.spawn((Transform::from_translation(at).with_rotation(turned), Hinge { axis: Vec3::Y, turn: 0.0, slide: Vec3::Y * (DOOR_HIGH - 0.15), base: at, on: 0.0, to: 0.0, speed: 2.2 })).id();
+                art.spawn(commands, e, &l.gate);
+                stage.all.push(e);
+                stage.doors.push((e, c, *t));
+            }
+            Tile::Hidden => {
+                for way in AROUND.iter().filter(|w| floor.tile(c + **w).walks()) {
+                    let out = way.as_vec2();
+                    let e = commands.spawn(Transform::from_translation(at + v3(out * (CELL / 2.0 + 0.12), 0.0)).with_rotation(Quat::from_rotation_y(f32::atan2(out.x, out.y)))).id();
+                    art.spawn(commands, e, &l.crack);
+                    commands.entity(e).insert(Visibility::Hidden);
+                    stage.all.push(e);
+                    stage.doors.push((e, c, *t));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh) {
+    let region = &REGIONS[floor.region];
+    let warm = if st.town { [1.0, 0.70, 0.38] } else { region.lamp };
+    for (i, p) in floor.props.iter().enumerate() {
+        let wet = if floor.tile_at(p.at) == Tile::Water { -0.30 } else { 0.0 };
+        let at = v3(p.at, wet);
+        let turn = Quat::from_rotation_y(p.yaw);
+        let mut lamp = |up: f32, color, power, reach| stage.lamps.push(Lamp { at: at + Vec3::Y * up, color, power, reach });
+        match p.prop {
+            Prop::Lamp if st.town => lamp(2.7, warm, 1.0, 13.0),
+            Prop::Lamp => lamp(1.7, warm, 1.0, 11.0),
+            Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
+            Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
+            Prop::Down => lamp(0.8, [0.4, 0.8, 0.9], 0.45, 6.0),
+            Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
+            Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
+            Prop::Bed | Prop::SmallBed => lamp(1.1, [1.0, 0.65, 0.3], 0.5, 6.0),
+            _ => {}
+        }
+        if let Prop::Person(who) = p.prop {
+            let rig = super::beings::person(who);
+            let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
+            let root = commands.spawn((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(rig.scale)), Visibility::Inherited)).id();
+            let limbs = rig.parts.each_ref().map(|part| {
+                let e = commands.spawn(Transform::from_translation(part.at)).id();
+                skin.spawn(commands, e, &part.shape.bake(meshes), art);
+                commands.entity(root).add_child(e);
+                e
+            });
+            commands.entity(root).insert(Someone { prop: i, limbs, asleep });
+            stage.all.push(root);
+            stage.props.push((root, p.used));
+            continue;
+        }
+        let thing = models::prop(p.prop, st.trim, st.town);
+        let still = stage.baked.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| art.bake(&thing.model, meshes)).clone();
+        let root = commands.spawn(Transform::from_translation(at).with_rotation(turn)).id();
+        art.spawn(commands, root, &still);
+        stage.all.push(root);
+        let mut handle = root;
+        if let Some((joint, model)) = thing.moving {
+            let e = commands.spawn(Transform::from_translation(joint)).id();
+            art.spawn(commands, e, &art.bake(&model, meshes));
+            commands.entity(root).add_child(e);
+            let hinge = |turn: f32| Hinge { axis: Vec3::X, turn, slide: Vec3::ZERO, base: joint, on: f32::from(u8::from(p.used)), to: f32::from(u8::from(p.used)), speed: 6.0 };
+            match p.prop {
+                Prop::Chest { .. } => { commands.entity(e).insert(hinge(1.9)); }
+                Prop::Lever => { commands.entity(e).insert(hinge(1.5)); }
+                _ => { commands.entity(e).insert(Rung(0.0)); }
+            }
+            handle = e;
+        }
+        if matches!(p.prop, Prop::Key | Prop::Quest(_)) {
+            commands.entity(root).insert(Spins);
+        }
+        if p.used && matches!(p.prop, Prop::Urn | Prop::Barrel | Prop::Key) {
+            commands.entity(root).insert(Visibility::Hidden);
+        }
+        stage.props.push((handle, p.used));
+    }
+}
+
+/// The dead, and what has been done with them, along the walls and overhead.
+fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, skin: &super::actors::Flesh) {
+    use super::beings::{CANDLES, DRESSING, HUNG, dressing};
+    if st.town {
+        return;
+    }
+    if stage.dressing.is_empty() {
+        stage.dressing = (0..DRESSING).map(|n| dressing(n).bake(meshes)).collect();
+    }
+    let seed = i32::from(floor.number) * 131;
+    for y in 1..floor.h - 1 {
+        for x in 1..floor.w - 1 {
+            let c = IVec2::new(x, y);
+            if floor.tile(c) != Tile::Floor {
+                continue;
+            }
+            let r = hash(x + seed, y, 41);
+            let middle = (c.as_vec2() + 0.5) * CELL;
+            let wall = crate::sim::map::AROUND.into_iter().find(|w| matches!(floor.tile(c + *w), Tile::Rock));
+            let pick = (hash(x, y + seed, 43) * 97.0) as usize;
+            let (n, at, yaw) = if let Some(w) = wall.filter(|_| r < 0.085) {
+                let ground = [0usize, 2, CANDLES, 4, 5, 8, 1, 2, CANDLES];
+                (ground[pick % ground.len()], v3(middle + w.as_vec2() * 1.02, 0.0), toward(-w.as_vec2()))
+            } else if st.ceiling && r > 0.978 {
+                let n = HUNG[pick % 2];
+                // Out of the way of heads.
+                if st.high < if n == HUNG[0] { 4.7 } else { 3.3 } {
+                    continue;
+                }
+                (n, v3(middle, st.high), r * 900.0)
+            } else {
+                continue;
+            };
+            if floor.props.iter().any(|p| p.at.distance(middle) < 2.4) {
+                continue;
+            }
+            let e = commands.spawn(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw + (hash(x, y, 47) - 0.5) * 0.5)).with_scale(Vec3::splat(0.92 + hash(x, y, 49) * 0.2))).id();
+            skin.spawn(commands, e, &stage.dressing[n], art);
+            stage.all.push(e);
+            if n == CANDLES || n == 8 {
+                stage.lamps.push(Lamp { at: at + Vec3::Y * 0.35, color: [1.0, 0.62, 0.28], power: 0.42, reach: 5.5 });
+            }
+        }
+    }
+}
+
+/// Props that look the same share their meshes.
+fn kind_of(p: Prop) -> Prop {
+    use crate::data::quests::Quest;
+    match p {
+        Prop::Tablet(..) => Prop::Tablet(0, 0),
+        Prop::Event(_) => Prop::Event(0),
+        Prop::Bell(_) => Prop::Bell(0),
+        Prop::Quest(_) => Prop::Quest(Quest::ALL[0]),
+        p => p,
+    }
+}
+
+pub fn move_things(
+    time: Res<Time>, play: Res<Play>, mut hinges: Query<(&mut Hinge, &mut Transform), (Without<Rung>, Without<Spins>)>, mut bells: Query<(&mut Rung, &mut Transform), Without<Spins>>,
+    mut spins: Query<&mut Transform, With<Spins>>, mut people: Query<(&Someone, &mut Transform), (Without<Hinge>, Without<Rung>, Without<Spins>)>,
+    mut limbs: Query<&mut Transform, (Without<Someone>, Without<Hinge>, Without<Rung>, Without<Spins>)>,
+) {
+    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    for (mut h, mut t) in &mut hinges {
+        if (h.on - h.to).abs() < 1e-3 && !h.is_added() {
+            continue;
+        }
+        h.on += (h.to - h.on) * (1.0 - (-h.speed * dt).exp());
+        t.translation = h.base + h.slide * h.on;
+        if h.turn != 0.0 {
+            t.rotation = Quat::from_axis_angle(h.axis, h.turn * h.on);
+        }
+    }
+    for (mut r, mut t) in &mut bells {
+        if r.0 > 0.0 {
+            r.0 -= dt;
+            t.rotation = Quat::from_rotation_z((r.0 * 5.2).sin() * 0.55 * (r.0 / 6.0).powi(2));
+        }
+    }
+    for mut t in &mut spins {
+        t.rotate_y(dt * 1.4);
+    }
+    let Some(floor) = play.floor() else { return };
+    let hero = play.game.as_ref().map_or(Vec2::splat(-99.0), |g| g.body.at);
+    for (who, mut t) in &mut people {
+        let Some(p) = floor.props.get(who.prop) else { continue };
+        let seed = who.prop as f32 * 1.7;
+        if who.asleep {
+            t.rotation = Quat::from_rotation_y(p.yaw) * Quat::from_rotation_x(1.5);
+            t.translation.y = 0.16;
+            continue;
+        }
+        let near = hero.distance(p.at) < 5.0;
+        let want = if near { toward(hero - p.at) } else { p.yaw };
+        let (yaw, _, _) = t.rotation.to_euler(EulerRot::YXZ);
+        t.rotation = Quat::from_rotation_y(yaw + turn(yaw, want) * (1.0 - (-4.0 * dt).exp()));
+        let breath = (now * 1.6 + seed).sin();
+        let mut pose = |i: usize, q: Quat| {
+            if let Ok(mut l) = limbs.get_mut(who.limbs[i]) {
+                l.rotation = q;
+            }
+        };
+        pose(super::beings::TRUNK, Quat::from_rotation_x(breath * 0.012));
+        pose(super::beings::HEAD, Quat::from_euler(EulerRot::YXZ, if near { 0.0 } else { (now * 0.4 + seed).sin() * 0.5 }, breath * 0.03, 0.0));
+        pose(super::beings::LEFT, Quat::from_euler(EulerRot::XYZ, 0.10 + breath * 0.03, 0.0, -0.07));
+        pose(super::beings::RIGHT, Quat::from_euler(EulerRot::XYZ, 0.12 - breath * 0.03, 0.0, 0.07));
+    }
+}
+
+/// Lights are moved to whatever is nearest: a few real ones go a long way.
+#[derive(Component)]
+pub struct Pool(usize);
+
+pub const LIGHTS: usize = 10;
+
+pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, art: Res<Art>) {
+    for i in 0..LIGHTS {
+        commands.spawn((Pool(i), PointLight { intensity: 0.0, shadows_enabled: false, radius: 0.1, ..default() }, Transform::from_xyz(0.0, -90.0, 0.0)));
+    }
+    // Stars, or what passes for them.
+    let mut stars = MeshBuilder::default();
+    for i in 0..520 {
+        let (a, up) = (hash(i, 1, 9) * std::f32::consts::TAU, hash(i, 2, 9).powf(0.8) * 0.97 + 0.03);
+        let flat = (1.0 - up * up).sqrt();
+        let to = Vec3::new(a.cos() * flat, up, a.sin() * flat);
+        let size = 0.35 + hash(i, 3, 9).powi(4) * 1.1;
+        let part = BlockModel::new().cube(if hash(i, 4, 9) < 0.12 { P::Spark } else { P::White }, [0.0; 3], [size, size, 0.01]);
+        art.add_model(&mut MeshBuilder::default(), &mut stars, &part, Transform::from_translation(to * 300.0).looking_at(Vec3::ZERO, Vec3::Y));
+    }
+    let moon = BlockModel::new().cylinder(P::Cream, [0.0; 3], [26.0, 0.2, 26.0]).rotated([90.0, 0.0, 0.0]);
+    art.add_model(&mut stars, &mut MeshBuilder::default(), &moon, Transform::from_translation(Vec3::new(-0.45, 0.42, -0.78).normalize() * 296.0).looking_at(Vec3::ZERO, Vec3::Y));
+    let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, ..default() });
+    commands.spawn((Sky, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
+}
+
+pub fn shine(time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
+    let from = eye.at;
+    let mut all: Vec<(f32, Lamp)> = stage.lamps.iter().chain(&extra.0).map(|l| (l.at.distance(from) - l.reach * 0.5, *l)).filter(|(d, _)| *d < 34.0).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let now = time.elapsed_secs();
+    for (p, mut light, mut t) in &mut pool {
+        let Some((d, l)) = all.get(p.0) else {
+            light.intensity = 0.0;
+            continue;
+        };
+        let seed = l.at.x * 3.1 + l.at.z * 1.7;
+        let flick = 0.92 + 0.08 * ((now * 9.0 + seed).sin() * (now * 5.3 + seed * 2.0).sin());
+        // Fades out before the light is wanted elsewhere.
+        let far = ((34.0 - d) / 10.0).clamp(0.0, 1.0);
+        t.translation = l.at;
+        light.color = Color::srgb(l.color[0], l.color[1], l.color[2]);
+        light.range = l.reach;
+        light.intensity = 520_000.0 * l.power * flick * far;
+    }
+    if let Ok((mut t, mut v)) = sky.single_mut() {
+        t.translation = from;
+        let open = play.floor().is_some_and(|f| f.number == 0 || matches!(REGIONS[f.region].layout, Layout::Streets | Layout::Islands));
+        v.set_if_neq(if open { Visibility::Visible } else { Visibility::Hidden });
+    }
+}
+
+/// Coarser and harder than the framework's surfaces come: each fleck of a wall is a pixel
+/// one could point at, near or far, and the lamp does not round it off.
+pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: ResMut<Assets<oz_client::surfaces::Textured>>, mut images: ResMut<Assets<Image>>) {
+    if *done {
+        return;
+    }
+    let Some(material) = materials.get_mut(&surfaces.material) else { return };
+    *done = true;
+    material.extension.strength = Vec4::new(1.0, 0.45, 60.0, 0.55);
+    // Nothing here has been clean for forty years.
+    material.base.base_color = Color::srgb(0.80, 0.78, 0.76);
+    for map in [&material.extension.detail, &material.extension.normal] {
+        if let Some(image) = images.get_mut(map) && let bevy::image::ImageSampler::Descriptor(s) = &mut image.sampler {
+            s.lod_min_clamp = 1.0;
+            (s.mag_filter, s.min_filter, s.mipmap_filter) = (bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest);
+        }
+    }
+}

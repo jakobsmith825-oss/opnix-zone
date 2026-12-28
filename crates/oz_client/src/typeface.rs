@@ -80,6 +80,12 @@ const GLYPHS: &[(char, &[&str])] = &[
     ('}', &["#..", ".#.", ".#.", "..#", ".#.", ".#.", "#.."]),
 ];
 
+/// The rows of a letter (`#` is ink), for whoever draws them on pixels of their own.
+pub fn rows(letter: char) -> Option<&'static [&'static str]> {
+    let letter = letter.to_ascii_uppercase();
+    GLYPHS.iter().find(|(c, _)| *c == letter).map(|(_, rows)| *rows)
+}
+
 /// Font units per pixel of a glyph, and per em.
 const PX: i16 = 100;
 const EM: u16 = 1000;
