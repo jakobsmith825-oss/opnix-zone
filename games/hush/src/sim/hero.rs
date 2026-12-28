@@ -193,7 +193,7 @@ impl Game {
             self.sound(Snd::Lamp);
             self.flow_from = glam::IVec2::MIN;
         }
-        if input.act && !matches!(self.body.now, Do::Stagger { .. }) {
+        if input.act && self.fallen_near().is_none() && !matches!(self.body.now, Do::Stagger { .. }) {
             self.act();
             if self.paused() {
                 return;
@@ -589,7 +589,7 @@ impl Game {
             }
             Special::Embers => {
                 let at = self.body.at + way * reach * 0.7;
-                self.fields.push(Field { at, radius: 1.8, harm: harm * 0.16, element: Element::Fire, left: 3.5, tick: 0.0, theirs: false });
+                self.fields.push(Field { at, radius: 1.8, harm: harm * 0.16, element: Element::Fire, left: 3.5, tick: 0.0, theirs: false, whose: self.me });
             }
             Special::Shove | Special::Hook => {
                 let pull = if blow.special == Special::Hook { -1.0 } else { 1.0 };
@@ -803,7 +803,7 @@ impl Game {
                 let aim = self.aim(way, 9.0, 0.5);
                 let near = self.near(at, 8.0).into_iter().find(|i| (self.foes[*i].at - at).normalize_or_zero().dot(aim) > 0.95);
                 let to = near.map_or(at + way * 4.0, |i| self.foes[i].at);
-                self.fields.push(Field { at: to, radius, harm, element: facts.element, left: secs, tick: 0.0, theirs: false });
+                self.fields.push(Field { at: to, radius, harm, element: facts.element, left: secs, tick: 0.0, theirs: false, whose: self.me });
             }
             Work::Blink(reach) => {
                 let wish = if self.body.pace.length() > 1.0 { self.body.pace.normalize() } else { way };
@@ -1113,6 +1113,9 @@ impl Game {
             return 0.0;
         }
         foe.wake();
+        foe.sore = self.me;
+        // Many hands do not make it stagger the sooner.
+        let shake = shake / (1.0 + 0.45 * self.others.len() as f32);
         let harm = harm.max(1.0);
         foe.life -= harm;
         foe.struck = 0.0;

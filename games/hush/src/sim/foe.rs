@@ -71,6 +71,9 @@ pub struct Foe {
     pub small: bool,
     pub loot: u32,
     pub blink: f32,
+    /// Which delver it is after, and which one last hurt it.
+    pub whom: u8,
+    pub sore: u8,
     circle: f32,
     lost: f32,
     tick: f32,
@@ -84,7 +87,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0, whom: 0, sore: 0,
             circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -161,10 +164,13 @@ impl Game {
     pub(super) fn foes_step(&mut self, dt: f32) {
         for i in 0..self.foes.len() {
             // What is far away and has not noticed can be left alone.
-            if !self.foes[i].awake() && self.foes[i].at.distance_squared(self.body.at) > 45.0 * 45.0 {
+            let at = self.foes[i].at;
+            if !self.foes[i].awake() && self.bodies().all(|(_, b, _)| at.distance_squared(b.at) > 45.0 * 45.0) {
                 continue;
             }
-            self.foe_step(i, dt);
+            let whom = self.whom(i);
+            self.foes[i].whom = whom;
+            self.with(whom, |g| g.foe_step(i, dt));
         }
         self.part_them();
         self.foes.retain(|f| !matches!(f.state, State::Dead { t } if t > 2.2));
@@ -413,19 +419,20 @@ impl Game {
         let (at, name) = (self.foes[i].at, self.foes[i].kind.facts().name);
         if self.foes[i].kind == Kind::Mae && !self.save.mae_met {
             self.save.mae_met = true;
-            self.say("MAE", crate::data::story::MAE_BEFORE, super::menu::Then::Nothing);
+            self.tell("MAE", crate::data::story::MAE_BEFORE, super::menu::Then::Nothing);
         }
         self.foes[i].wake();
         self.foes[i].wait = 1.3;
         self.lord = Some(self.foes[i].id);
         self.body.lock = Some(self.foes[i].id);
         // The door of the hall shuts, if this is whose hall it is.
-        if let Some((_, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
+        if let Some((middle, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
+            self.draw_in(middle);
             self.floor.set(gate, Tile::Gate);
             self.fx.push(Fx::Changed);
             self.sound_at(Snd::Gate, Floor::middle(gate));
         }
-        self.fx.push(Fx::Banner(name.into(), String::new()));
+        self.banner(name, "");
         self.fx.push(Fx::Shake(0.7));
         self.sound_at(Snd::LordWake, at);
     }
@@ -452,7 +459,7 @@ impl Game {
         }
         if kind.can(Able::Stone) {
             // Stone while you look at it.
-            let seen = sees && turn(self.body.yaw, toward(at - hero)).abs() < 0.75;
+            let seen = sees && turn(self.body.yaw, toward(at - hero)).abs() < 0.75 || self.others.iter().any(|o| o.down.is_none() && turn(o.body.yaw, toward(at - o.body.at)).abs() < 0.75 && self.floor.sees(at, o.body.at));
             if seen != foe.stone {
                 foe.stone = seen;
                 self.sound_at(Snd::Slam, at);
@@ -545,8 +552,8 @@ impl Game {
 
     /// Whether it is its turn: a place among those striking, and a moment of its own.
     fn may_strike(&self, i: usize, mv: &Move, gap: f32, throws: bool) -> bool {
-        let id = self.foes[i].id;
-        let others = self.foes.iter().filter(|f| f.id != id && matches!(f.state, State::Wind { .. }));
+        let (id, whom) = (self.foes[i].id, self.foes[i].whom);
+        let others = self.foes.iter().filter(|f| f.id != id && f.whom == whom && matches!(f.state, State::Wind { .. }));
         if others.clone().count() >= self.at_once() + usize::from(throws) && !self.foes[i].kind.is_lord() {
             return false;
         }
@@ -613,7 +620,7 @@ impl Game {
                 self.sound_at(Snd::Slam, at);
                 if kind.can(Able::Kindles) {
                     let near = at + ahead(yaw) * 2.0;
-                    self.fields.push(Field { at: near, radius: 2.0, harm: harm * 0.25, element: Element::Fire, left: 4.0, tick: 0.6, theirs: true });
+                    self.fields.push(Field { at: near, radius: 2.0, harm: harm * 0.25, element: Element::Fire, left: 4.0, tick: 0.6, theirs: true, whose: self.me });
                 }
             }
             _ => self.sound_at(if mv.harm > 1.05 || kind.is_lord() { Snd::BigSwing } else { Snd::Swing }, at),
@@ -792,7 +799,7 @@ impl Game {
         self.sound_at(if kind.is_lord() { Snd::LordDie } else { Snd::Kill }, at);
         let high = self.foes[i].tall() * 0.6;
         self.fx.push(Fx::Chips { at, high, element: kind.facts().weak, many: if kind.is_lord() { 60 } else { 22 }, from: Vec2::ZERO });
-        self.save.fell(kind);
+        self.everyone(|g| g.save.fell(kind));
 
         // What the dead leave to the living.
         let (feast, sip) = (self.sum.get(Perk::Feast) as f32, self.sum.get(Perk::Sip) as f32);
@@ -843,11 +850,7 @@ impl Game {
 
     fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, stolen: u32) {
         let size = kind.facts().hits * if small { 0.3 } else { 1.0 };
-        let lesson = size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * self.sum.more(Perk::Lesson) * if kind.is_lord() { 1.6 } else { 1.0 };
-        let levels = self.save.learn(lesson);
-        if levels > 0 {
-            self.level_up(levels);
-        }
+        self.teach(size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * if kind.is_lord() { 1.6 } else { 1.0 });
         let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * self.sum.more(Perk::Gold)) as u32 + stolen * 3 / 2;
         if gold > 0 && (kind.is_lord() || stolen > 0 || self.rng.chance(0.65)) {
             for _ in 0..if kind.is_lord() { 6 } else { 1 } {
@@ -916,10 +919,9 @@ impl Game {
         self.sound_at(Snd::LordPart, at);
         self.fx.push(Fx::Wave { at, radius: 7.0, element: kind.facts().weak });
         self.fx.push(Fx::Shake(0.8));
-        self.fx.push(Fx::Banner(String::new(), lord_words(kind, part).into()));
+        self.banner("", lord_words(kind, part));
         // It throws you clear, and that is all it does.
-        let away = (self.body.at - at).normalize_or(Vec2::Y);
-        self.body.pace += away * 9.0;
+        self.everyone(|g| g.body.pace += (g.body.at - at).normalize_or(Vec2::Y) * 9.0 * f32::from(u8::from(g.down.is_none())));
         for able in kind.facts().able {
             match able {
                 Able::Rings(small) => {

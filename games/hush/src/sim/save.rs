@@ -124,6 +124,14 @@ impl Save {
         save
     }
 
+    /// Swaps the story two saves tell, and nothing of what belongs to the delver.
+    pub fn trade_tale(&mut self, other: &mut Self) {
+        macro_rules! trade {
+            ($($field:ident)*) => { $(std::mem::swap(&mut self.$field, &mut other.$field);)* };
+        }
+        trade!(seed nights falls deepest beaten errands bells freed heartbell knows mae_spared mae_met ending again met fifth_beaten mire_beaten tablets);
+    }
+
     /// Puts a new thing in the pack and says which it is. A full pack still takes it.
     pub fn gain(&mut self, what: What, tier: u8, traits: Vec<Trait>, named: Option<u8>) -> u32 {
         let id = self.next_id;

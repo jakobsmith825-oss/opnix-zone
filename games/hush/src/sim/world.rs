@@ -120,7 +120,7 @@ impl Game {
         self.sound_at(Snd::Secret, at);
         self.fx.push(Fx::Chips { at, high: 1.3, element: Element::None, many: 26, from: Vec2::ZERO });
         self.fx.push(Fx::Changed);
-        self.fx.push(Fx::Banner(String::new(), "THE WALL WAS NOT A WALL.".into()));
+        self.banner("", "THE WALL WAS NOT A WALL.");
         self.flow_from = IVec2::MIN;
         let lesson = 25.0 * self.level();
         self.teach(lesson);
@@ -162,8 +162,8 @@ impl Game {
                     self.sound_at(Snd::Gate, gate);
                 }
                 self.fx.push(Fx::Shake(0.3));
-                self.fx.push(Fx::Banner(String::new(), "SOMEWHERE A GATE GOES UP.".into()));
-                self.flow_from = IVec2::MIN;
+                self.banner("", "SOMEWHERE A GATE GOES UP.");
+                self.everyone(|g| g.flow_from = IVec2::MIN);
             }
             Prop::Bell(region) => {
                 self.sound_at(Snd::Knell, at);
@@ -174,10 +174,13 @@ impl Game {
                 self.save.bells.push(region);
                 self.use_up(i);
                 let n = self.save.bells.len();
-                self.save.points += 1;
-                self.body.life = self.body.max_life;
-                self.body.spirit = self.body.max_spirit;
-                self.fx.push(Fx::Banner(format!("{n} OF NINE"), "A SMALL BELL. A SMALL NOTE. YOU FEEL YOU HAVE KNOWN IT ALL YOUR LIFE. ONE SKILL POINT.".into()));
+                self.everyone(|g| {
+                    g.save.points += 1;
+                    if g.down.is_none() {
+                        (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
+                    }
+                });
+                self.banner(format!("{n} OF NINE"), "A SMALL BELL. A SMALL NOTE. YOU FEEL YOU HAVE KNOWN IT ALL YOUR LIFE. ONE SKILL POINT.");
                 self.check_errands();
             }
             Prop::Heartbell => {
@@ -186,15 +189,19 @@ impl Game {
                 self.sound(Snd::Knell);
                 self.fx.push(Fx::Shake(1.0));
                 self.fx.push(Fx::Wave { at, radius: 20.0, element: Element::Toll });
-                self.say("", story::HEARTBELL, Then::Nothing);
+                self.tell("", story::HEARTBELL, Then::Nothing);
                 self.check_errands();
             }
             Prop::Spring => {
                 self.use_up(i);
                 self.sound(Snd::Spring);
-                self.heal(1.0);
-                self.body.spirit = self.body.max_spirit;
-                self.note("THE WATER IS COLD AND CLEAN. YOU ARE WHOLE.");
+                self.everyone(|g| {
+                    if g.down.is_none() {
+                        g.heal(1.0);
+                        g.body.spirit = g.body.max_spirit;
+                        g.note("THE WATER IS COLD AND CLEAN. YOU ARE WHOLE.");
+                    }
+                });
             }
             Prop::Tablet(region, n) => {
                 self.sound(Snd::Talk);
@@ -214,14 +221,19 @@ impl Game {
                 self.say_text("A STONE", vec![words.into()], Then::Nothing);
             }
             Prop::Down => {
-                self.sound(Snd::Accept);
                 let next = self.floor.number + 1;
+                if !self.gathered(at, next) {
+                    return;
+                }
+                self.sound(Snd::Accept);
                 self.fx.push(Fx::Saved);
                 self.enter(next);
             }
             Prop::Rope => {
-                self.sound(Snd::Accept);
-                self.go_home();
+                if self.gathered(at, 0) {
+                    self.sound(Snd::Accept);
+                    self.go_home();
+                }
             }
             Prop::Person(who) => self.meet(who),
             Prop::Event(e) => {
@@ -233,15 +245,17 @@ impl Game {
                 self.use_up(i);
                 self.sound(Snd::Find);
                 if let Some(step) = self.save.step_of(quest) {
-                    self.say_text(step.thing, vec![step.said.into()], Then::Nothing);
+                    self.tell(step.thing, &[step.said], Then::Nothing);
                 }
                 self.advance(quest);
             }
             Prop::Well => self.open(Page::Rope),
             Prop::Board => self.open(Page::Book(Tab::Quests)),
             Prop::Hatch => {
-                self.sound(Snd::Door);
-                self.enter_barn();
+                if self.gathered(at, BARN) {
+                    self.sound(Snd::Door);
+                    self.enter_barn();
+                }
             }
             Prop::SmallBed => self.say_text("", vec!["A SMALL BED, MADE UP WITH CLEAN SHEETS. THE LAMP BESIDE IT HAS BEEN LEFT ON FOR FORTY YEARS.".into()], Then::Nothing),
             _ => {}
@@ -290,7 +304,7 @@ impl Game {
     }
 
     fn enter_barn(&mut self) {
-        self.keep_body();
+        self.everyone(Self::keep_body);
         let (w, h) = (15, 17);
         let mut floor = Floor { number: BARN, region: 0, w, h, tiles: vec![Tile::Rock; (w * h) as usize], props: Vec::new(), foes: vec![(Kind::StrawKing, Floor::middle(IVec2::new(7, 5)))], start: Floor::middle(IVec2::new(7, 14)), start_yaw: 0.0, hall: None };
         for y in 1..h - 1 {
@@ -305,7 +319,7 @@ impl Game {
         floor.props.push(Placed { prop: Prop::Rope, at: Floor::middle(IVec2::new(7, 15)), yaw: 0.0, used: false });
         self.floor = floor;
         self.settle();
-        self.fx.push(Fx::Banner("UNDER THE BARN".into(), "WHERE THE OLD STRAW GOES.".into()));
+        self.banner("UNDER THE BARN", "WHERE THE OLD STRAW GOES.");
         self.fx.push(Fx::Enter);
     }
 
@@ -325,14 +339,14 @@ impl Game {
 
     pub fn sleep(&mut self) {
         self.save.nights += 1;
-        self.save.second_wind = true;
-        self.save.oil = 1.0;
-        self.keep_body();
-        (self.save.life, self.save.spirit) = (self.body.max_life, self.body.max_spirit);
-        (self.body.life, self.body.spirit) = (self.body.max_life, self.body.max_spirit);
-        self.sound(Snd::Sleep);
-        self.fx.push(Fx::Banner(String::new(), "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT.".into()));
-        self.restock();
+        self.everyone(|g| {
+            (g.save.second_wind, g.save.oil) = (true, 1.0);
+            (g.save.life, g.save.spirit) = (g.body.max_life, g.body.max_spirit);
+            (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
+            g.sound(Snd::Sleep);
+            g.restock();
+        });
+        self.banner("", "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT.");
         self.fx.push(Fx::Saved);
     }
 
@@ -351,12 +365,10 @@ impl Game {
             return;
         }
         self.dying = None;
-        let save = &mut self.save;
-        save.falls += 1;
-        save.nights += 1;
-        save.second_wind = true;
+        self.save.falls += 1;
+        self.save.nights += 1;
+        let save = &self.save;
         let alone = save.beaten.contains(&24) && !save.mae_spared;
-        save.gold = if alone { 0 } else { save.gold - save.gold / 2 };
         let words = if alone {
             story::WOKEN_ALONE
         } else if save.mae_spared {
@@ -364,25 +376,32 @@ impl Game {
         } else {
             story::WOKEN[(save.falls as usize - 1) % story::WOKEN.len()]
         };
-        self.body.life = self.body.max_life;
-        self.body.spirit = self.body.max_spirit;
+        self.everyone(|g| {
+            g.save.second_wind = true;
+            g.save.gold = if alone { 0 } else { g.save.gold - g.save.gold / 2 };
+            g.down = None;
+            (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
+        });
         self.enter(0);
-        self.restock();
+        self.everyone(Self::restock);
         self.fx.push(Fx::Saved);
-        self.say_text("", vec![words.into()], Then::Nothing);
+        self.tell("", &[words], Then::Nothing);
     }
 
     pub fn teach(&mut self, lesson: f32) {
-        let levels = self.save.learn(lesson * self.sum.more(Perk::Lesson));
-        if levels > 0 {
-            self.level_up(levels);
-        }
+        self.everyone(|g| {
+            let levels = g.save.learn(lesson * g.sum.more(Perk::Lesson));
+            if levels > 0 {
+                g.level_up(levels);
+            }
+        });
     }
 
     pub(super) fn level_up(&mut self, levels: u32) {
         self.tally();
-        self.body.life = self.body.max_life;
-        self.body.spirit = self.body.max_spirit;
+        if self.down.is_none() {
+            (self.body.life, self.body.spirit) = (self.body.max_life, self.body.max_spirit);
+        }
         self.sound(Snd::Level);
         let points = if levels > 1 { format!("{levels} SKILL POINTS") } else { "A SKILL POINT".into() };
         self.fx.push(Fx::Banner(format!("LEVEL {}", self.save.level), format!("{points} TO SPEND. YOU ARE WHOLE AGAIN.")));
@@ -397,9 +416,9 @@ impl Game {
         self.fx.push(Fx::Shake(0.8));
         self.sound(Snd::LordPart);
         if kind == Kind::Mae {
-            self.say("MAE", story::MAE_BEATEN, Then::Open(Page::MaeChoice));
+            self.tell_host("MAE", story::MAE_BEATEN, Then::Open(Page::MaeChoice));
         } else {
-            self.say("WREN", story::WREN, Then::Open(Page::EndChoice));
+            self.tell_host("WREN", story::WREN, Then::Open(Page::EndChoice));
         }
     }
 
@@ -415,10 +434,10 @@ impl Game {
             self.teach(gain);
         }
         if spared {
-            self.say_text("MAE", vec![story::MAE_SPARED.into()], Then::Nothing);
+            self.tell("MAE", &[story::MAE_SPARED], Then::Nothing);
         } else {
-            self.give_named(gear::given::MAES_KNIFE);
-            self.say_text("", vec![story::MAE_ENDED.into()], Then::Nothing);
+            self.everyone(|g| g.give_named(gear::given::MAES_KNIFE));
+            self.tell("", &[story::MAE_ENDED], Then::Nothing);
         }
         self.fx.push(Fx::Saved);
     }
@@ -437,12 +456,18 @@ impl Game {
         self.sound(if ending == Ending::Ring { Snd::Knell } else { Snd::Heal });
         self.enter(0);
         self.fx.push(Fx::Saved);
-        self.say("", story::ENDINGS[ending as usize], Then::Open(Page::Credits));
+        self.everyone(|g| g.say("", story::ENDINGS[ending as usize], Then::Open(Page::Credits)));
     }
 
     pub(super) fn lord_falls(&mut self, kind: Kind, at: Vec2) {
         self.lord = None;
-        self.body.lock = None;
+        self.everyone(|g| {
+            g.body.lock = None;
+            // It is over: whoever is on the floor gets off it.
+            if g.down.is_some() {
+                g.get_up(0.3);
+            }
+        });
         self.shots.retain(|s| !s.theirs);
         self.fields.retain(|f| !f.theirs);
         for foe in &mut self.foes {
@@ -471,15 +496,17 @@ impl Game {
             _ => false,
         };
         let words = if first {
-            self.save.points += 1;
-            self.save.stock(Use::Tonic, 2);
+            self.everyone(|g| {
+                g.save.points += 1;
+                g.save.stock(Use::Tonic, 2);
+            });
             "GONE QUIET. ONE SKILL POINT, AND ITS THINGS ARE YOURS."
         } else {
             "GONE QUIET AGAIN."
         };
-        self.fx.push(Fx::Banner(name.into(), words.into()));
+        self.banner(name, words);
         if kind == Kind::FifthDelver && first {
-            self.give_named(gear::given::WHAT_YOU_WERE);
+            self.everyone(|g| g.give_named(gear::given::WHAT_YOU_WERE));
         }
         self.drop_find(at, 10);
         self.drop_find(at, 4);
@@ -564,18 +591,20 @@ impl Game {
         };
         match who {
             Who::Rook => {
-                self.save.points += 1;
+                self.everyone(|g| g.save.points += 1);
                 self.note("ROOK GOES HOME. ONE SKILL POINT.");
             }
             Who::Vex => {
-                self.save.gain(What::Charm(charms::given::CHECKMATE), 0, Vec::new(), None);
+                self.everyone(|g| {
+                    g.save.gain(What::Charm(charms::given::CHECKMATE), 0, Vec::new(), None);
+                });
                 self.note("VEX GOES HOME, AND LEAVES YOU A CHARM.");
             }
-            _ => self.give_named(gear::given::ORINS_PEN),
+            _ => self.everyone(|g| g.give_named(gear::given::ORINS_PEN)),
         }
         self.check_errands();
         self.fx.push(Fx::Saved);
-        self.say_text(who.name(), vec![words.into()], Then::Nothing);
+        self.tell(who.name(), &[words], Then::Nothing);
     }
 
     /// What they ask for that has not been taken on yet.
@@ -586,7 +615,7 @@ impl Game {
     pub fn take_quest(&mut self, quest: Quest) {
         self.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
         self.sound(Snd::Learn);
-        self.fx.push(Fx::Banner(String::new(), format!("NEW: {}", quest.facts().name)));
+        self.banner("", format!("NEW: {}", quest.facts().name));
         self.check_errands();
     }
 
@@ -657,29 +686,33 @@ impl Game {
             match *pay {
                 Pay::Nothing => {}
                 Pay::Gold(gold) => {
-                    self.save.gold += gold;
+                    self.everyone(|g| g.save.gold += gold);
                     got.push(format!("{gold} GOLD"));
                 }
                 Pay::Named(named) => {
-                    self.give_named(named);
+                    self.everyone(|g| g.give_named(named));
                     got.push(super::save::Save::named(named).name.into());
                 }
                 Pay::Charm(charm) => {
-                    self.save.gain(What::Charm(charm), 0, Vec::new(), None);
+                    self.everyone(|g| {
+                        g.save.gain(What::Charm(charm), 0, Vec::new(), None);
+                    });
                     got.push(charms::CHARMS[usize::from(charm)].name.into());
                 }
                 Pay::Point => {
-                    self.save.points += 1;
+                    self.everyone(|g| g.save.points += 1);
                     got.push("A SKILL POINT".into());
                 }
                 Pay::Bread(many) => {
-                    self.save.stock(Use::Bread, many);
+                    self.everyone(|g| {
+                        g.save.stock(Use::Bread, many);
+                    });
                     got.push(format!("{many} LOAVES"));
                 }
             }
         }
         self.sound(Snd::Level);
-        self.fx.push(Fx::Banner(facts.name.into(), format!("DONE. {}.", got.join(", "))));
+        self.banner(facts.name, format!("DONE. {}.", got.join(", ")));
         self.fx.push(Fx::Saved);
         self.say_text(who.name(), vec![facts.thanks.into()], Then::Nothing);
     }
@@ -821,6 +854,15 @@ impl Game {
     pub(super) fn shots_step(&mut self, dt: f32) {
         let mut shots = std::mem::take(&mut self.shots);
         shots.retain_mut(|s| {
+            let whose = if s.theirs { self.nearest(s.at) } else { s.whose };
+            self.with(whose, |g| g.shot_step(s, dt))
+        });
+        shots.append(&mut self.shots);
+        self.shots = shots;
+    }
+
+    /// Says whether it is still flying.
+    fn shot_step(&mut self, s: &mut super::game::Shot, dt: f32) -> bool {
             s.left -= dt;
             let was = s.at;
             s.at += s.way * dt;
@@ -845,7 +887,7 @@ impl Game {
                         return true;
                     }
                     Taken::Perfect if self.sum.has(Perk::Mirror) => {
-                        s.theirs = false;
+                        (s.theirs, s.whose) = (false, self.me);
                         s.way = -s.way * 1.3;
                         s.harm *= 2.5 * usual_harm(self.save.level as f32) / usual_life(self.save.level as f32) * 2.0;
                         s.left = 2.0;
@@ -880,9 +922,6 @@ impl Game {
                 self.break_urn(i);
             }
             true
-        });
-        shots.append(&mut self.shots);
-        self.shots = shots;
     }
 
     fn shot_ends(&mut self, s: &super::game::Shot, at: Vec2) {
@@ -895,11 +934,11 @@ impl Game {
                 self.harm_foe(i, Hit { harm: s.harm * 0.9, shake: s.shake + 1.0, element: s.element, from: at, by_hand: false, heavy: false, last: false });
             }
             if s.element == Element::Fire {
-                self.fields.push(Field { at, radius: s.blast * 0.7, harm: s.harm * 0.12, element: Element::Fire, left: 3.0, tick: 0.4, theirs: false });
+                self.fields.push(Field { at, radius: s.blast * 0.7, harm: s.harm * 0.12, element: Element::Fire, left: 3.0, tick: 0.4, theirs: false, whose: self.me });
             }
         }
         if s.theirs && s.missile == Missile::Dust {
-            self.fields.push(Field { at, radius: 1.7, harm: s.harm * 0.3, element: Element::Blood, left: 3.0, tick: 0.3, theirs: true });
+            self.fields.push(Field { at, radius: 1.7, harm: s.harm * 0.3, element: Element::Blood, left: 3.0, tick: 0.3, theirs: true, whose: self.me });
         }
     }
 
@@ -913,14 +952,16 @@ impl Game {
             }
             self.fields[n].tick = 0.5;
             if f.theirs {
-                let safe = self.body.safe(&self.sum, self.rules.window).0 || f.element == Element::Blood && self.sum.has(Perk::CleanAir);
-                if self.body.at.distance(f.at) < f.radius && !safe {
-                    self.wound(f.harm, self.body.at, false);
-                }
+                self.everyone(|g| {
+                    let safe = g.body.safe(&g.sum, g.rules.window).0 || f.element == Element::Blood && g.sum.has(Perk::CleanAir);
+                    if g.down.is_none() && g.body.at.distance(f.at) < f.radius && !safe {
+                        g.wound(f.harm, g.body.at, false);
+                    }
+                });
                 continue;
             }
             for i in self.near(f.at, f.radius) {
-                self.harm_foe(i, Hit { harm: f.harm, shake: 0.3, element: f.element, from: f.at, by_hand: false, heavy: false, last: false });
+                self.with(f.whose, |g| g.harm_foe(i, Hit { harm: f.harm, shake: 0.3, element: f.element, from: f.at, by_hand: false, heavy: false, last: false }));
                 match f.element {
                     Element::Frost => self.foes[i].chill += 1.5,
                     Element::Blood => self.foes[i].pace *= 0.3,
@@ -953,8 +994,11 @@ impl Game {
     pub(super) fn drops_step(&mut self, dt: f32) {
         let mut taken = Vec::new();
         let hero = self.body.at;
-        let far = self.sum.has(Perk::Magnet);
+        let (far, me) = (self.sum.has(Perk::Magnet), self.me);
         self.drops.retain_mut(|d| {
+            if d.whose != me {
+                return true;
+            }
             d.age += dt;
             let gap = d.at.distance(hero);
             let gold = matches!(d.loot, Loot::Gold(_));
@@ -1090,9 +1134,9 @@ impl Game {
             }
             Snare::Flame => {
                 self.sound_at(Snd::Fire, at);
-                self.fields.push(Field { at, radius: 2.2, harm: harm * 0.05, element: Element::Fire, left: 4.0, tick: 0.35, theirs: true });
+                self.fields.push(Field { at, radius: 2.2, harm: harm * 0.05, element: Element::Fire, left: 4.0, tick: 0.35, theirs: true, whose: self.me });
             }
-            Snare::Gas => self.fields.push(Field { at, radius: 3.0, harm: harm * 0.035, element: Element::Blood, left: 6.0, tick: 0.5, theirs: true }),
+            Snare::Gas => self.fields.push(Field { at, radius: 3.0, harm: harm * 0.035, element: Element::Blood, left: 6.0, tick: 0.5, theirs: true, whose: self.me }),
             Snare::Alarm => {
                 self.sound_at(Snd::Bell, at);
                 self.note("SOMETHING RINGS. SOMETHING HEARS IT.");
@@ -1107,6 +1151,9 @@ impl Game {
 
     /// Where the quest being followed wants one to go, on this floor.
     pub fn beacon(&self) -> Option<Vec2> {
+        if let Some(call) = self.call.as_ref().filter(|c| c.by != self.me) {
+            return Some(call.at);
+        }
         if self.in_town() {
             let talk = self.save.errands.iter().filter(|e| !e.done).find_map(|e| match self.save.step_of(e.quest) {
                 Some(step) => if let Goal::Talk(who) = step.goal { Some(who) } else { None },

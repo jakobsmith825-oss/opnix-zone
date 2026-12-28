@@ -1,6 +1,7 @@
 //! One evening's play: a delver on a floor, and everything on it with them.
 
 use super::{
+    party::{Call, Down, Soul},
     build,
     foe::Foe,
     hero::Body,
@@ -36,6 +37,7 @@ pub struct Input {
     pub block: bool,
     pub dodge: bool,
     pub act: bool,
+    pub act_held: bool,
     pub cast: bool,
     pub item: bool,
     pub swap: bool,
@@ -56,6 +58,28 @@ pub enum Snd {
     Step, WetStep, Dodge, Clean, Swing, BigSwing, Loose, Hit, BigHit, Reel, Kill, Block, Perfect, GuardBreak, Hurt, Tired,
     Wind, Now, Grab, Slam, Throw, Bell, Knell, Fire, Frost, Light, Heal, Ward, Blink, Drink, Gold, Find, Chest, Urn, Door, Gate, Locked, Secret,
     Lever, Spring, Snare, Water, Wake, FoeDie, LordWake, LordPart, LordDie, Level, Learn, Move, Accept, Back, Buy, Deny, Sleep, Fall, Talk, Lamp, LampOut, Draft,
+}
+
+impl Input {
+    /// What goes on being so until something else is said.
+    pub fn held(&self) -> Self {
+        Self { walk: self.walk, yaw: self.yaw, pitch: self.pitch, sprint: self.sprint, light_held: self.light_held, block: self.block, act_held: self.act_held, ..Self::default() }
+    }
+
+    /// Presses add up; what is held is as it is now.
+    pub fn then(&self, new: Self) -> Self {
+        let old = self;
+        Self {
+            light: old.light || new.light, heavy: old.heavy || new.heavy, dodge: old.dodge || new.dodge, act: old.act || new.act, cast: old.cast || new.cast, item: old.item || new.item,
+            swap: old.swap || new.swap, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
+            spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause,
+            menu: MenuInput {
+                step: new.menu.step.or(old.menu.step), accept: old.menu.accept || new.menu.accept, back: old.menu.back || new.menu.back, tab: if new.menu.tab != 0 { new.menu.tab } else { old.menu.tab },
+                alt: old.menu.alt || new.menu.alt, point: new.menu.point.or(old.menu.point), click: old.menu.click || new.menu.click, close: old.menu.close || new.menu.close,
+            },
+            ..new
+        }
+    }
 }
 
 /// Something that happened, for whoever shows it.
@@ -99,6 +123,8 @@ pub struct Shot {
     pub element: Element,
     /// Thrown by a foe, or by the delver.
     pub theirs: bool,
+    /// Which delver's, if it is not theirs.
+    pub whose: u8,
     pub missile: Missile,
     pub left: f32,
     pub blast: f32,
@@ -118,6 +144,7 @@ pub struct Field {
     pub left: f32,
     pub tick: f32,
     pub theirs: bool,
+    pub whose: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +161,8 @@ pub struct Drop {
     pub at: Vec2,
     pub loot: Loot,
     pub age: f32,
+    /// Everyone finds their own.
+    pub whose: u8,
 }
 
 /// A moth that came to the lamp.
@@ -197,6 +226,12 @@ pub struct Game {
     /// The player asked for the settings, which are not the rules' business.
     pub settings: bool,
     pub rules: Rules,
+    /// Whose turn it is in hand, and everyone else ([`super::party`]).
+    pub me: u8,
+    pub others: Vec<Soul>,
+    pub down: Option<Down>,
+    pub call: Option<Call>,
+    pub(super) shared: usize,
 }
 
 impl Game {
@@ -207,7 +242,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0,
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -247,7 +282,7 @@ impl Game {
 
     /// Goes to a floor (0 is the town).
     pub fn enter(&mut self, number: u16) {
-        self.keep_body();
+        self.everyone(Self::keep_body);
         self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
         self.settle();
         if number > 0 {
@@ -260,20 +295,19 @@ impl Game {
                 format!("FLOOR {} OF {}", (number - 1) % regions::FLOORS + 1, regions::FLOORS)
             };
             let about = if (number - 1) % regions::FLOORS == 0 && !region.about.is_empty() { format!("{sub}.  {}", region.about) } else { sub };
-            self.fx.push(Fx::Banner(region.name.into(), about));
+            self.banner(region.name, about);
         } else {
-            self.fx.push(Fx::Banner("LOWMARCH".into(), String::new()));
+            self.banner("LOWMARCH", "");
         }
         self.fx.push(Fx::Enter);
     }
 
     /// Stands the delver and everyone else on the floor that is there now.
     pub(super) fn settle(&mut self) {
-        self.body = Body::new(&self.save, &self.sum, self.floor.start, self.floor.start_yaw);
-        (self.shots, self.fields, self.drops, self.friend) = (Vec::new(), Vec::new(), Vec::new(), None);
-        (self.keys, self.lord, self.hitstop, self.crawl) = (0, None, 0.0, 0.0);
+        (self.shots, self.fields, self.drops) = (Vec::new(), Vec::new(), Vec::new());
+        (self.keys, self.lord, self.crawl) = (0, None, 0.0);
         self.seen = vec![self.in_town(); self.floor.tiles.len()];
-        self.flow_from = glam::IVec2::MIN;
+        self.stand_all();
         self.drafts.clear();
         let level = self.level();
         let spawns = self.floor.foes.clone();
@@ -281,7 +315,6 @@ impl Game {
         for (kind, at) in spawns {
             self.add_foe(kind, at, level);
         }
-        self.walk_flow();
     }
 
     pub fn add_foe(&mut self, kind: Kind, at: Vec2, level: f32) -> u32 {
@@ -291,6 +324,9 @@ impl Game {
         if kind.is_lord() || kind == Kind::Straw {
             foe.yaw = toward(self.floor.start - at);
         }
+        // There is more of it when there are more of you.
+        foe.max *= 1.0 + self.others.len() as f32 * if kind.is_lord() { 0.8 } else { 0.55 };
+        foe.life = foe.max;
         self.foes.push(foe);
         id
     }
@@ -316,6 +352,9 @@ impl Game {
 
     /// One sixtieth of a second.
     pub fn step(&mut self, input: &Input) {
+        if !self.others.is_empty() {
+            return self.step_party(input);
+        }
         if self.paused() {
             self.menu_step(&input.menu);
             return;
@@ -327,19 +366,7 @@ impl Game {
         }
         self.save.played += STEP;
         self.hear(input);
-        if input.pause {
-            self.open(Page::Pause);
-            self.sound(Snd::Accept);
-            return;
-        }
-        if input.pack {
-            self.open(Page::Book(self.tab));
-            self.sound(Snd::Accept);
-            return;
-        }
-        if input.journal {
-            self.open(Page::Book(Tab::Map));
-            self.sound(Snd::Accept);
+        if self.opens(input) {
             return;
         }
         if self.hitstop > 0.0 {
@@ -361,6 +388,14 @@ impl Game {
         if self.body.life <= 0.0 && !self.paused() {
             self.fall();
         }
+    }
+
+    /// Whether a page was asked for.
+    pub(super) fn opens(&mut self, input: &Input) -> bool {
+        let page = if input.pause { Page::Pause } else if input.pack { Page::Book(self.tab) } else if input.journal { Page::Book(Tab::Map) } else { return false };
+        self.open(page);
+        self.sound(Snd::Accept);
+        true
     }
 
     /// Keeps the field of steps to the delver, and what has been seen.
@@ -392,24 +427,33 @@ impl Game {
 
     pub fn throw(&mut self, at: Vec2, way: Vec2, theirs: bool, missile: Missile, speed: f32, harm: f32, element: Element) -> &mut Shot {
         let id = self.id();
-        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, harm, shake: 0.8, element, theirs, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
+        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, harm, shake: 0.8, element, theirs, whose: self.me, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
         self.shots.last_mut().expect("it was just pushed")
     }
 
     pub fn drop_loot(&mut self, at: Vec2, loot: Loot) {
+        // Everyone finds the same, and none of it is anyone else's.
+        for whose in self.ids() {
+            self.drop_for(whose, at, loot.clone());
+        }
+    }
+
+    fn drop_for(&mut self, whose: u8, at: Vec2, loot: Loot) {
         let id = self.id();
         let mut to = at + Vec2::from_angle(self.rng.range(0.0, 6.3)) * self.rng.range(0.3, 0.9);
         if !self.floor.tile_at(to).walks() {
             to = at;
         }
-        self.drops.push(Drop { id, at: to, loot, age: 0.0 });
+        self.drops.push(Drop { id, at: to, loot, age: 0.0, whose });
     }
 
     /// Something worth having for this floor.
     pub fn drop_find(&mut self, at: Vec2, luck: u32) {
         let floor = self.depth();
-        let (what, tier, traits, named) = self.save.roll(&mut self.rng, floor, luck);
-        self.drop_loot(at, Loot::Thing(what, tier, traits, named));
+        self.everyone(|g| {
+            let (what, tier, traits, named) = g.save.roll(&mut g.rng, floor, luck);
+            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named));
+        });
     }
 
     /// What is ahead that can be used, and what doing so is called.

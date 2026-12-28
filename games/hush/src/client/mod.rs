@@ -17,6 +17,8 @@ mod relics;
 mod scene;
 mod screen;
 mod steel;
+mod village;
+mod weather;
 #[cfg(feature = "audio")]
 mod sound;
 
@@ -115,14 +117,14 @@ pub fn run() {
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
     app.init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
-    app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, actors::set_up).chain());
+    app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, weather::set_up, actors::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
     if std::env::var_os("HUSH_SHOT").is_some() {
         // Pictures are the same however slow the machine that takes them.
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
     }
     app.add_systems(Update, (
-        scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, actors::act, eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, screen::draw, (window, leave, dev::shoot),
+        scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, actors::act, eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (window, leave, dev::shoot),
     ).chain());
     app.run();
 }

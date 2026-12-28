@@ -28,6 +28,9 @@ pub fn relic(prop: Prop, town: bool) -> Option<Relic> {
     let mut s = Shape::default();
     let mut moving = None;
     match prop {
+        Prop::Well => s = super::village::well(),
+        Prop::Stall => s = super::village::stall(),
+        Prop::Board => s = super::village::board(),
         Prop::Chest { rich } => {
             let band = if rich { OLD_GOLD } else { IRON };
             let mut c = Clay::new(0.006, 0.004);

@@ -247,7 +247,7 @@ pub fn see(
     time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<AmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
     mut camera: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Retro), With<WorldEye>>,
     mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
-    mut hands: Query<&mut Visibility, With<Hands>>,
+    mut hands: Query<&mut Visibility, With<Hands>>, mut sky: Query<&mut Camera, With<WorldEye>>,
     mut right: Query<&mut Transform, (With<Right>, Without<WorldEye>, Without<Left>)>, mut left: Query<&mut Transform, (With<Left>, Without<WorldEye>, Without<Right>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
@@ -257,14 +257,19 @@ pub fn see(
     let region = &REGIONS[floor.region];
     let town = floor.number == 0;
     // The dark of the place.
-    let (dark, sight, glow) = if town { ([0.050, 0.062, 0.120], 95.0, 1.0) } else { (region.fog, region.sight, region.glow) };
+    let (dark, sight, glow) = if town { ([0.150, 0.172, 0.180], 74.0, 1.0) } else { (region.fog, region.sight, region.glow) };
     fog.color = Color::srgb(dark[0], dark[1], dark[2]);
-    fog.falloff = FogFalloff::Linear { start: if town { 14.0 } else { 3.0 }, end: sight };
+    if let Ok(mut c) = sky.single_mut() {
+        // Under the open sky the mist goes all the way up.
+        c.clear_color = ClearColorConfig::Custom(if town { Color::srgb(dark[0], dark[1], dark[2]) } else { Color::BLACK });
+    }
+    fog.falloff = FogFalloff::Linear { start: if town { 3.0 } else { 3.0 }, end: sight };
     let tint = Vec3::from(dark).normalize_or(Vec3::ONE);
     ambient.color = Color::srgb(0.45 + tint.x * 0.55, 0.45 + tint.y * 0.55, 0.45 + tint.z * 0.55);
-    ambient.brightness = if town { 210.0 } else { 62.0 * glow };
+    ambient.brightness = if town { 300.0 } else { 62.0 * glow };
     if let Ok(mut m) = moon.single_mut() {
-        m.illuminance = if town { 420.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
+        m.shadows_enabled = town && o.on(Set::Shadows);
+        m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
     }
     retro.enabled = f32::from(u8::from(o.on(Set::Inks) || o.on(Set::Dither)));
     retro.keep = o.part(Set::Inks);

@@ -86,6 +86,14 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             g.enter(floor);
         }
         pose(g, name, &what);
+        if name == "at" {
+            // at:FLOOR:X/Y/DEGREES, in cells.
+            let n: Vec<f32> = what.split('/').filter_map(|n| n.parse().ok()).collect();
+            if let [x, y, a] = n[..] {
+                g.body.at = Vec2::new(x, y) * crate::sim::map::CELL;
+                g.body.yaw = a.to_radians();
+            }
+        }
         let fx = std::mem::take(&mut g.fx);
         play.later = fx;
         play.black = 0.0;

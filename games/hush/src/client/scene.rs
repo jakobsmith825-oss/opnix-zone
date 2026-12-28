@@ -4,7 +4,7 @@
 
 use super::{
     puppet::{self, Puppet},
-    Play, models,
+    Play, models, village, options::{Options, Set},
     fair::{hash, noise},
 };
 use crate::{
@@ -38,6 +38,9 @@ pub struct Stage {
     pub lamps: Vec<Lamp>,
     baked: HashMap<String, Baked>,
     dressing: Vec<Baked>,
+    trees: Vec<Baked>,
+    junk: Vec<Baked>,
+    lines: Vec<Baked>,
     leaf: Option<Leaves>,
     water: Option<Handle<StandardMaterial>>,
     pub built: bool,
@@ -127,7 +130,7 @@ fn style(floor: &Floor) -> Style {
     }
 }
 
-struct Shaper<'a> {
+pub(super) struct Shaper<'a> {
     art: &'a Art,
     lit: MeshBuilder,
     glow: MeshBuilder,
@@ -135,7 +138,7 @@ struct Shaper<'a> {
 
 impl Shaper<'_> {
     /// Corners go round counter-clockwise from the front, with a tint each.
-    fn quad(&mut self, p: [Vec3; 4], paint: Paint, t: [f32; 4]) {
+    pub(super) fn quad(&mut self, p: [Vec3; 4], paint: Paint, t: [f32; 4]) {
         let n = (p[1] - p[0]).cross(p[3] - p[0]) + (p[3] - p[2]).cross(p[1] - p[2]);
         let n = n.normalize_or_zero();
         let mesh = if paint.unlit() { &mut self.glow } else { &mut self.lit };
@@ -183,14 +186,14 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
             let tints = [shade(-1, 1), shade(1, 1), shade(1, -1), shade(-1, -1)];
             let base = if t == Tile::Water { -0.34 } else { 0.0 };
             let corners = |y: f32| [v3(low + Vec2::new(0.0, CELL), y), v3(low + CELL, y), v3(low + Vec2::new(CELL, 0.0), y), v3(low, y)];
-            if !deep {
+            if st.town && !deep {
+                village::ground(s, water, floor, c);
+            } else if !deep {
                 let paint = match t {
-                    Tile::Path if st.town => P::Rock,
                     Tile::Path => st.trim,
                     Tile::Water => P::Slate,
                     _ => st.floor,
                 };
-                let paint = if st.town && t == Tile::House { P::Rock } else { paint };
                 s.quad(corners(base), paint, tints);
             }
             if t == Tile::Water || deep && st.flooded {
@@ -446,24 +449,7 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
             };
             s.model(&n, at);
         }
-        Tile::Tree if st.town => {
-            let h = 3.2 + r(1) * 2.0;
-            let pine = r(2) < 0.55;
-            let mut n = m().segment(P::Wood, [0.0, -0.1, 0.0], [r(3) * 0.4 - 0.2, h, r(4) * 0.4 - 0.2], 0.42).segment(P::Wood, [0.0, 0.1, 0.0], [0.55, -0.05, 0.3], 0.24).segment(P::Wood, [0.0, 0.1, 0.0], [-0.4, -0.05, 0.45], 0.24);
-            if pine {
-                for i in 0..4 {
-                    let k = i as f32;
-                    n = n.cone(P::Leaf, [0.0, 1.9 + k * 1.15, 0.0], [3.3 - k * 0.72, 1.9, 3.3 - k * 0.72]).rotated([0.0, k * 31.0 + r(5) * 90.0, 0.0]);
-                }
-            } else {
-                for i in 0..5 {
-                    let a = i as f32 * 1.26 + r(6) * 6.0;
-                    let k = if i == 4 { 0.0 } else { 1.0 };
-                    n = n.shard(if i % 2 == 0 { P::Leaf } else { P::LeafLight }, [a.cos() * 0.9 * k, h + 0.3 + (1.0 - k) * 0.8 + r(10 + i) * 0.5, a.sin() * 0.9 * k], [1.15, 0.95, 1.15]);
-                }
-            }
-            s.model(&n, at.with_rotation(Quat::from_rotation_y(r(7) * 6.0)));
-        }
+        Tile::Tree if st.town => {}
         Tile::Tree => {
             // Trunks that go up out of the light.
             let k = 0.8 + r(1) * 0.5;
@@ -517,99 +503,6 @@ fn across(floor: &Floor, c: IVec2) -> f32 {
     let east = u8::from(open(IVec2::X)) + u8::from(open(-IVec2::X));
     let south = u8::from(open(IVec2::Y)) + u8::from(open(-IVec2::Y));
     if east > south { std::f32::consts::FRAC_PI_2 } else { 0.0 }
-}
-
-/// The houses of the town: plaster and beams under steep slates.
-fn house(s: &mut Shaper, (x, y, w, h, storeys): (i32, i32, i32, i32, i32), n: i32) {
-    let r = |k: i32| hash(n, k, 77);
-    let (wide, deep) = (w as f32 * CELL, h as f32 * CELL);
-    let tall = 0.4 + storeys as f32 * 2.7;
-    let at = Transform::from_xyz(x as f32 * CELL + wide / 2.0, 0.0, y as f32 * CELL + deep / 2.0);
-    let plaster = [P::Cream, P::Sandstone, P::Bone, P::Concrete][n as usize % 4];
-    let roof = [P::Slate, P::Rust, P::Slate, P::Wood][(n as usize / 2) % 4];
-    let mut m = BlockModel::new().cube(P::Rock, [0.0, 0.35, 0.0], [wide, 0.7, deep]).cube(plaster, [0.0, tall / 2.0 + 0.2, 0.0], [wide - 0.16, tall, deep - 0.16]);
-    for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        m = m.cube(P::Wood, [sx * (wide / 2.0 - 0.12), tall / 2.0 + 0.3, sz * (deep / 2.0 - 0.12)], [0.30, tall, 0.30]);
-    }
-    for f in 0..=storeys {
-        let y = 0.62 + f as f32 * 2.7;
-        let y = y.min(tall + 0.2);
-        m = m.cube(P::Wood, [0.0, y, 0.0], [wide + 0.06, 0.22, deep + 0.06]);
-    }
-    let door = (n % 3) as usize;
-    for (side, long) in [(0, wide), (1, deep), (2, wide), (3, deep)] {
-        let turn = side as f32 * 90.0;
-        let off = if side % 2 == 0 { deep } else { wide } / 2.0;
-        let q = Quat::from_rotation_y(f32::to_radians(turn));
-        let mut put = |u: f32, y: f32, out: f32, size: [f32; 3], paint: Paint| {
-            let p = q * Vec3::new(u, y, off + out);
-            m = std::mem::take(&mut m).cube(paint, p.to_array(), size).rotated([0.0, turn, 0.0]);
-        };
-        let bays = (long / 2.6) as i32;
-        for f in 0..storeys {
-            for b in 0..bays {
-                let u = (b as f32 + 0.5) / bays as f32 * long - long / 2.0;
-                let base = 0.7 + f as f32 * 2.7;
-                put(u - long / bays as f32 / 2.0, base + 1.3, -0.02, [0.18, 2.6, 0.14], P::Wood);
-                let k = side * 31 + f * 7 + b * 3;
-                if f == 0 && b as usize == door % bays.max(1) as usize && side % 2 == n % 2 {
-                    put(u, base + 0.95, 0.0, [1.35, 2.2, 0.14], P::Wood);
-                    put(u, base + 0.9, 0.04, [1.05, 2.0, 0.12], [P::Navy, P::Carpet, P::Leaf][n as usize % 3]);
-                    put(u + 0.36, base + 0.85, 0.12, [0.08, 0.08, 0.08], P::Gold);
-                    put(u, base - 0.45, 0.4, [1.6, 0.25, 0.8], P::Rock);
-                } else if r(k) < 0.72 {
-                    let lit = r(k + 200) < 0.42;
-                    put(u, base + 1.35, 0.0, [0.86, 1.0, 0.10], if lit { P::Glow } else { P::Screen });
-                    put(u, base + 1.35, 0.04, [0.07, 1.0, 0.09], P::Wood);
-                    put(u, base + 1.35, 0.04, [0.9, 0.07, 0.09], P::Wood);
-                    put(u, base + 0.80, 0.08, [1.1, 0.12, 0.24], P::Wood);
-                    put(u - 0.62, base + 1.35, 0.03, [0.34, 1.06, 0.07], [P::Leaf, P::Navy, P::Rust][n as usize % 3]);
-                    put(u + 0.62, base + 1.35, 0.03, [0.34, 1.06, 0.07], [P::Leaf, P::Navy, P::Rust][n as usize % 3]);
-                }
-            }
-        }
-    }
-    // The roof runs the long way.
-    let along = wide >= deep;
-    let (long, half) = if along { (wide, deep / 2.0) } else { (deep, wide / 2.0) };
-    let rise = half * 1.05;
-    let slope = f32::atan2(rise, half).to_degrees();
-    let len = (half * half + rise * rise).sqrt() + 0.6;
-    let mut top = BlockModel::new();
-    for side in [-1.0f32, 1.0] {
-        top = top.cube(roof, [0.0, rise / 2.0 - 0.1, side * (half / 2.0 + 0.12)], [long + 0.9, 0.18, len]).rotated([side * slope, 0.0, 0.0]);
-    }
-    for i in 0..5 {
-        // The gable ends.
-        let k = i as f32 / 5.0;
-        let w = (half * 2.0 - 0.2) * (1.0 - k - 0.1);
-        top = top.cube(plaster, [0.0, rise * (k + 0.1), 0.0], [long - 0.16, rise / 5.0 + 0.01, w]);
-    }
-    top = top.cube(P::Wood, [0.0, rise + 0.02, 0.0], [long + 1.0, 0.2, 0.26]).cube(P::Brick, [long * 0.28, rise + 0.3, half * 0.35], [0.8, 1.7, 0.8]).cube(P::Rock, [long * 0.28, rise + 1.2, half * 0.35], [0.95, 0.16, 0.95]);
-    s.model(&m, at);
-    let turn = if along { 0.0 } else { std::f32::consts::FRAC_PI_2 };
-    s.model(&top, Transform::from_translation(at.translation + Vec3::Y * (tall + 0.25)).with_rotation(Quat::from_rotation_y(turn)));
-}
-
-fn chapel(s: &mut Shaper) {
-    let (x, y, w, h) = town::CHAPEL;
-    let (wide, deep) = (w as f32 * CELL, h as f32 * CELL);
-    let at = Transform::from_xyz(x as f32 * CELL + wide / 2.0, 0.0, y as f32 * CELL + deep / 2.0);
-    let mut m = BlockModel::new().cube(P::Rock, [0.0, 3.2, 1.5], [wide - 4.0, 6.4, deep - 3.0]).cube(P::Slate, [0.0, 0.3, 0.0], [wide, 0.6, deep]);
-    for side in [-1.0f32, 1.0] {
-        m = m.cube(P::Slate, [side * 3.6, 9.4, 1.5], [0.3, 9.6, deep - 2.0]).rotated([0.0, 0.0, side * 50.0]);
-        for i in 0..4 {
-            let z = -3.0 + i as f32 * 3.4;
-            m = m.cube(P::Rock, [side * (wide / 2.0 - 1.6), 2.6, z - 1.7], [0.9, 5.2, 0.7]).cube(P::Glow, [side * (wide / 2.0 - 1.98), 3.4, z], [0.10, 2.4, 0.7]).cone(P::Glow, [side * (wide / 2.0 - 1.98), 4.9, z], [0.10, 0.6, 0.7]);
-        }
-    }
-    // The tower, with its bell; it has no tongue.
-    m = m.cube(P::Rock, [0.0, 6.0, -deep / 2.0 + 2.2], [4.4, 12.0, 4.4]).cube(P::Slate, [0.0, 12.1, -deep / 2.0 + 2.2], [5.0, 0.4, 5.0]).cone(P::Slate, [0.0, 19.0, -deep / 2.0 + 2.2], [5.4, 7.2, 5.4]).rotated([0.0, 22.5, 0.0]);
-    for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        m = m.cube(P::Rock, [a * 1.8, 13.8, b * 1.8 - deep / 2.0 + 2.2], [0.7, 3.2, 0.7]);
-    }
-    m = m.cone(P::Gold, [0.0, 13.7, -deep / 2.0 + 2.2], [1.9, 1.9, 1.9]).cylinder(P::Gold, [0.0, 12.9, -deep / 2.0 + 2.2], [2.0, 0.3, 2.0]).cube(P::Wood, [0.0, 1.5, -deep / 2.0 - 0.04], [2.0, 3.0, 0.2]).cube(P::Glow, [0.0, 8.0, -deep / 2.0 - 0.02], [0.9, 1.4, 0.1]);
-    s.model(&m, at);
 }
 
 fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
@@ -670,9 +563,9 @@ pub fn build(
         if st.town {
             let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
             for (n, h) in town::HOUSES.iter().enumerate() {
-                house(&mut s, *h, n as i32);
+                village::house(&mut s, &mut stage.lamps, *h, n as i32);
             }
-            chapel(&mut s);
+            village::chapel(&mut s, &mut stage.lamps);
             stage.all.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
             stage.all.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
         }
@@ -784,14 +677,15 @@ fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Ar
 
 fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh, bones: &mut Assets<SkinnedMeshInverseBindposes>) {
     let region = &REGIONS[floor.region];
-    let warm = if st.town { [1.0, 0.70, 0.38] } else { region.lamp };
+    let warm = if st.town { [1.0, 0.60, 0.26] } else { region.lamp };
     for (i, p) in floor.props.iter().enumerate() {
         let wet = if floor.tile_at(p.at) == Tile::Water { -0.30 } else { 0.0 };
         let at = v3(p.at, wet);
         let turn = Quat::from_rotation_y(p.yaw);
         let mut lamp = |up: f32, color, power, reach| stage.lamps.push(Lamp { at: at + Vec3::Y * up, color, power, reach });
         match p.prop {
-            Prop::Lamp if st.town => lamp(2.7, warm, 1.0, 13.0),
+            // Nobody fills all of them any more.
+            Prop::Lamp if st.town => if i % 5 != 3 { lamp(2.7, warm, if i % 4 == 1 { 0.55 } else { 0.85 }, 12.0) },
             Prop::Lamp => lamp(1.7, warm, 1.0, 11.0),
             Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
             Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
@@ -850,7 +744,7 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
 fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, skin: &super::actors::Flesh) {
     use super::beings::{CANDLES, DRESSING, HUNG, dressing};
     if st.town {
-        return;
+        return dress_town(commands, stage, floor, art, meshes, skin);
     }
     if stage.dressing.is_empty() {
         stage.dressing = (0..DRESSING).map(|n| dressing(n).bake(meshes)).collect();
@@ -887,6 +781,53 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
             stage.all.push(e);
             if n == CANDLES || n == 8 {
                 stage.lamps.push(Lamp { at: at + Vec3::Y * 0.35, color: [1.0, 0.62, 0.28], power: 0.42, reach: 5.5 });
+            }
+        }
+    }
+}
+
+/// Dead trees, what was left out, and washing over the lanes.
+fn dress_town(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Art, meshes: &mut Assets<Mesh>, skin: &super::actors::Flesh) {
+    if stage.trees.is_empty() {
+        stage.trees = (0..6).map(|n| village::tree(n).bake(meshes)).collect();
+        stage.junk = (0..village::JUNK).map(|n| village::junk(n).bake(meshes)).collect();
+        stage.lines = village::lines().into_iter().enumerate().filter(|(i, _)| i % 2 == 0).map(|(i, (a, b))| village::washing(a, b, i as i32).bake(meshes)).collect();
+    }
+    let mut stand = |stage: &mut Stage, baked: &Baked, at: Transform| {
+        let e = commands.spawn(at).id();
+        skin.spawn(commands, e, baked, art);
+        stage.all.push(e);
+    };
+    for line in stage.lines.clone() {
+        stand(stage, &line, Transform::IDENTITY);
+    }
+    for y in 1..floor.h - 1 {
+        for x in 1..floor.w - 1 {
+            let c = IVec2::new(x, y);
+            let r = |k: i32| hash(x, y, 200 + k);
+            let middle = (c.as_vec2() + 0.5) * CELL;
+            match floor.tile(c) {
+                Tile::Tree => {
+                    let tree = stage.trees[(r(0) * 6.0) as usize % 6].clone();
+                    stand(stage, &tree, Transform::from_translation(v3(middle, -0.05)).with_rotation(Quat::from_rotation_y(r(1) * 6.3)).with_scale(Vec3::splat(0.85 + r(2) * 0.55)));
+                }
+                Tile::Floor | Tile::Path => {
+                    let Some(w) = AROUND.into_iter().find(|w| floor.tile(c + *w) == Tile::House) else { continue };
+                    // Against the wall, and beside the middle, where the door is.
+                    let side = w.as_vec2().perp() * if r(3) < 0.5 { 1.05 } else { -1.05 };
+                    let at = middle + w.as_vec2() * 0.95 + side;
+                    if r(4) > 0.36 || floor.props.iter().any(|p| p.at.distance(middle) < 2.2) {
+                        continue;
+                    }
+                    let n = [0, 1, 2, 3, 4, 5, 5, 6, 1, 4][(r(5) * 10.0) as usize % 10];
+                    let out = if n == 3 { 0.35 } else { 0.0 };
+                    let junk = stage.junk[n].clone();
+                    stand(stage, &junk, Transform::from_translation(v3(at - w.as_vec2() * out, -0.03)).with_rotation(Quat::from_rotation_y(toward(-w.as_vec2()) + (r(6) - 0.5) * 0.7)));
+                    if n == 5 {
+                        stage.lamps.push(Lamp { at: v3(at - w.as_vec2() * 0.2, 0.4), color: [1.0, 0.55, 0.22], power: 0.24, reach: 5.0 });
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -984,7 +925,20 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     commands.spawn((Sky, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
 }
 
-pub fn shine(time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
+/// How bright a lamp is just now, 1 being as bright as it goes. Some are nearly done.
+pub fn flicker(l: &Lamp, now: f32, fails: bool) -> f32 {
+    let seed = l.at.x * 3.1 + l.at.z * 1.7;
+    let steady = 0.92 + 0.08 * ((now * 9.0 + seed).sin() * (now * 5.3 + seed * 2.0).sin());
+    if !fails || hash(seed as i32, 3, 303) > 0.22 {
+        return steady;
+    }
+    // It holds, and holds, and then it does not.
+    let t = now * 0.35 + seed;
+    let bad = noise(Vec3::new(t, seed, 0.0)) > 0.12;
+    if bad { steady * (0.35 + 0.65 * f32::from(u8::from(noise(Vec3::new(now * 11.0, seed, 5.0)) > 0.0))) } else { steady }
+}
+
+pub fn shine(o: Res<Options>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
     let from = eye.at;
     let mut all: Vec<(f32, Lamp)> = stage.lamps.iter().chain(&extra.0).map(|l| (l.at.distance(from) - l.reach * 0.5, *l)).filter(|(d, _)| *d < 34.0).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -994,8 +948,7 @@ pub fn shine(time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super
             light.intensity = 0.0;
             continue;
         };
-        let seed = l.at.x * 3.1 + l.at.z * 1.7;
-        let flick = 0.92 + 0.08 * ((now * 9.0 + seed).sin() * (now * 5.3 + seed * 2.0).sin());
+        let flick = flicker(l, now, o.on(Set::Flash));
         // Fades out before the light is wanted elsewhere.
         let far = ((34.0 - d) / 10.0).clamp(0.0, 1.0);
         t.translation = l.at;
@@ -1005,7 +958,7 @@ pub fn shine(time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super
     }
     if let Ok((mut t, mut v)) = sky.single_mut() {
         t.translation = from;
-        let open = play.floor().is_some_and(|f| f.number == 0 || matches!(REGIONS[f.region].layout, Layout::Streets | Layout::Islands));
+        let open = play.floor().is_some_and(|f| f.number != 0 && matches!(REGIONS[f.region].layout, Layout::Streets | Layout::Islands));
         v.set_if_neq(if open { Visibility::Visible } else { Visibility::Hidden });
     }
 }

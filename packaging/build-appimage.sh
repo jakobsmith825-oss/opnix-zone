@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds one self-contained AppImage per game into dist/.
-#   packaging/build-appimage.sh            # both games
+#   packaging/build-appimage.sh            # all of them
 #   packaging/build-appimage.sh iron_town  # just one
 # Needs: cargo, curl, mksquashfs (squashfs-tools) and the ALSA and udev
 # headers (libasound2-dev libudev-dev).
@@ -13,7 +13,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-iron_town ember_atoll}")
+GAMES=("${@:-iron_town ember_atoll hush}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 
@@ -26,6 +26,7 @@ for game in "${GAMES[@]}"; do
   case "$game" in
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
     ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
+    hush)        title="Hush";        name=Hush;       server="";           blurb="A dark first-person roguelike under a town that does not dream" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
   if command -v cargo-zigbuild >/dev/null; then
@@ -39,7 +40,8 @@ for game in "${GAMES[@]}"; do
   fi
   dir="target/appimage/$name.AppDir"
   rm -rf "$dir"; mkdir -p "$dir/usr/bin"
-  cp "$bin/$game" "$bin/$server" "$dir/usr/bin/"
+  # A game whose host is one of its players has no server of its own.
+  cp "$bin/$game" ${server:+"$bin/$server"} "$dir/usr/bin/"
   strip "$dir/usr/bin/"* || true
   cp "packaging/$game.png" "$dir/$game.png"
   ln -sf "$game.png" "$dir/.DirIcon"
@@ -57,7 +59,7 @@ DESKTOP
   cat > "$dir/AppRun" <<APPRUN
 #!/bin/sh
 here="\$(dirname "\$(readlink -f "\$0")")"
-if [ "\$1" = "server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi
+${server:+if [ "\$1" = "server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi}
 exec "\$here/usr/bin/$game" "\$@"
 APPRUN
   chmod +x "$dir/AppRun"

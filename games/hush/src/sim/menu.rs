@@ -520,7 +520,7 @@ impl Game {
             Page::Pause => {
                 v.title = "PAUSED".into();
                 v.rows = ["GO ON", "PACK", "SETTINGS", "HOW TO FIGHT"].map(row).to_vec();
-                if save.ending.is_some() {
+                if save.ending.is_some() && self.me == 0 {
                     v.rows.push(row("BEGIN AGAIN, AS STRONG AS YOU ARE"));
                 }
                 v.rows.push(row("SAVE AND LEAVE"));
@@ -827,6 +827,10 @@ impl Game {
             Page::Rope if !alt => {
                 if let Some(floor) = self.ropes().get(at).copied() {
                     self.pages.clear();
+                    let here = self.floor.find(|p| p == super::map::Prop::Well).map_or(self.body.at, |i| self.floor.props[i].at);
+                    if !self.gathered(here, floor) {
+                        return;
+                    }
                     self.sound(Snd::Accept);
                     self.enter(floor);
                     self.fx.push(Fx::Saved);
@@ -875,9 +879,9 @@ impl Game {
                         self.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
                         self.pages.clear();
                         self.enter(0);
-                        self.restock();
+                        self.everyone(Self::restock);
                         self.fx.push(Fx::Saved);
-                        self.say("", story::OPENING, Then::Nothing);
+                        self.tell("", story::OPENING, Then::Nothing);
                     }
                 }
             }

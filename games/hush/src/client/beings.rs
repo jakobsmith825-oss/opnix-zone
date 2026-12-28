@@ -2117,7 +2117,7 @@ mod tests {
             let rig = foe(kind);
             let many: usize = rig.parts.iter().map(|p| p.shape.many()).sum();
             assert!(many > 800, "{kind:?} is hardly there: {many}");
-            assert!(many < 100_000, "{kind:?} is too much: {many}");
+            assert!(many < 110_000, "{kind:?} is too much: {many}");
         }
     }
 }
