@@ -43,7 +43,7 @@ fn play(
     mut racers: Query<&mut Racer>,
     mut settings: ResMut<Settings>,
     mut exit: EventWriter<AppExit>,
-    mut raw: EventWriter<RawGamepadEvent>,
+    mut plug: EventWriter<bevy::input::gamepad::GamepadConnectionEvent>,
     mut keyboard: EventWriter<bevy::input::keyboard::KeyboardInput>,
     windows: Query<Entity, With<Window>>,
 ) {
@@ -93,18 +93,19 @@ fn play(
         }
         "pad" => {
             let gamepad = commands.spawn(Name::new("Xbox pad")).id();
-            raw.write(RawGamepadEvent::Connection(bevy::input::gamepad::GamepadConnectionEvent { gamepad, connection: bevy::input::gamepad::GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } }));
+            plug.write(bevy::input::gamepad::GamepadConnectionEvent { gamepad, connection: bevy::input::gamepad::GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } });
             commands.insert_resource(FakePad(gamepad));
             script.wait = 2;
         }
-        "button" | "stick" | "rstick" => {
+        // `hold`: a button without waiting for it to come up.
+        "button" | "hold" | "stick" | "rstick" => {
             let step = step.clone();
-            let hold = if step[0] == "button" { number(2) } else { number(3) };
+            let hold = if step[0] == "hold" { 0.1 } else if step[0] == "button" { number(2) } else { number(3) };
             script.wait = (hold * 30.0) as u32 + 1;
             commands.queue(move |world: &mut World| {
                 let Some(FakePad(gamepad)) = world.get_resource::<FakePad>().copied() else { return };
                 let f = |i: usize| step.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
-                if step[0] == "button" {
+                if step[0] == "button" || step[0] == "hold" {
                     let Some(button) = oz_input::pad::button_named(&step[1]) else { return };
                     world.send_event(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, 1.0)));
                     world.resource_mut::<Lift>().0.push((gamepad, button, (f(2) * 30.0) as u32 + 1));

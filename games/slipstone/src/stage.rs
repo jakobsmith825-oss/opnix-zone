@@ -1112,7 +1112,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
         }
         Kind::Piano => {
             for n in 0..p.p[2].max(2) as usize {
-                world_box(b, n, Vec3::new(p.m(0), 0.5, p.m(1) / p.p[2].max(2) as f32 - 0.04), if n % 2 == 0 { p.skin } else { Skin::Accent }, p.tint);
+                world_box(b, n, Vec3::new(p.m(0), 0.5 + p.m(3), p.m(1) / p.p[2].max(2) as f32 - 0.04), if n % 2 == 0 { p.skin } else { Skin::Accent }, p.tint);
             }
         }
         Kind::Roller => {

@@ -93,6 +93,8 @@ pub enum Act {
     Trail(usize),
     Bind(Do),
     ResetBinds,
+    /// The editor's first steps again.
+    Lesson,
     New,
     Surprise,
     Paste,
@@ -273,12 +275,15 @@ fn lessons(menu: &Menu, settings: &Settings, editor: bool) -> Vec<(String, Strin
             l(say("ARROWS", "D-PAD"), "KNOBS", "UP AND DOWN PICK ONE, LEFT AND RIGHT TURN IT"),
             l(format!("{} {}", on(Do::Grab), on(Do::Delete)), "GRAB, DELETE", "WHATEVER THE CURSOR IS ON"),
             l(say("RIGHT MOUSE", "RIGHT STICK"), "LOOK AROUND", "THE WHEEL MOVES CLOSER"),
+            l(format!("HOLD {}", if pad { on(Do::Shelf) } else { "SHIFT".into() }), if pad { "MORE BUTTONS" } else { "BIGGER STEPS" }, if pad { "WITH THE OTHERS: PLAY, SELECT, GRID, CHAIN, NEARER AND FURTHER, REDO" } else { "THE CURSOR MOVES FOUR SQUARES AT A TIME" }),
             l(on(Do::Tools), "TOOLS", "TEST DRIVE, READY-MADE STRETCHES, AREAS, RULES, SHARING"),
         ];
     }
     vec![
         l(say(&roll, "LEFT STICK"), "ROLL", "YOU PUSH, THE MARBLE SPINS UP. PUSH AGAINST IT TO BRAKE"),
         l(say("MOUSE", "RIGHT STICK"), "LOOK", "FORWARD IS ALWAYS AWAY FROM THE CAMERA"),
+        l(format!("{} {}", on(Do::TurnLeft), on(Do::TurnRight)), "TURN THE CAMERA", "SPEED, DIRECTION AND MORE ARE UNDER SETTINGS, CAMERA"),
+        l(on(Do::Center), "CAMERA BEHIND YOU", "AT ONCE, THE WAY YOU ROLL"),
         l(on(Do::Jump), "JUMP", "HOLD IT TO JUMP THE MOMENT YOU LAND"),
         l(on(Do::Power), "USE A POWER", "THE ONE YOU ROLLED THROUGH LAST"),
         l(on(Do::Checkpoint), "LAST CHECKPOINT", "THE CLOCK KEEPS RUNNING"),
@@ -437,9 +442,11 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             if *tab == 0 {
                 v.items.push(i("YOUR NAME", Act::Go(Page::Type(Field::Name))).value(settings.name.clone()));
             }
-            if *tab == 4 {
+            if *tab == 5 {
+                v.items.push(i("CHANGE BUTTONS", Act::Go(Page::Binds(true))));
+            }
+            if *tab == 6 {
                 v.items.push(i("CHANGE KEYS", Act::Go(Page::Binds(false))));
-                v.items.push(i("CHANGE CONTROLLER BUTTONS", Act::Go(Page::Binds(true))));
             }
             v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == *tab).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings))));
             v.items.push(i("PUT THESE BACK AS THEY CAME", Act::ResetTab(*tab)));
@@ -533,6 +540,9 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 i("NAME", Act::Go(Page::Type(Field::Title))).value(editor.level.name.clone()),
                 o("COPY SHARE CODE", Order::Copy),
                 i("BUTTONS", Act::Go(Page::HowTo(true))),
+                i("BUTTON GUIDE ON SCREEN", Act::Set(SETTINGS.iter().position(|s| s.id == "edit_guide").unwrap())).turns(SETTINGS.iter().find(|s| s.id == "edit_guide").unwrap().shown(settings)),
+                i("FIRST STEPS, FROM THE START", Act::Lesson),
+                i("SETTINGS", Act::Go(Page::Settings(4))),
                 o("SAVE AND LEAVE", Order::Exit),
             ];
         }
@@ -942,6 +952,11 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             }
         }
         Act::Bind(action) => desk.pages.capture = Some(action),
+        Act::Lesson => {
+            desk.profile.seen.retain(|s| !s.starts_with("ed-"));
+            desk.settings.show_tips = true;
+            desk.pages.close();
+        }
         Act::ResetBinds => {
             desk.settings.controls = default();
             desk.settings.save();

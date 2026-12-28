@@ -209,6 +209,10 @@ pub struct Rig {
     pub shake: f32,
     fov: f32,
     up: f32,
+    /// How fast the stick is turning it, softened: right, up.
+    sweep: Vec2,
+    /// Still to turn, after a camera button.
+    owed: f32,
 }
 
 /// Put racers on a level.
@@ -359,7 +363,7 @@ pub fn line_up(racer: &mut Racer, seat: usize, of: usize) {
 /// Remembers which controls a player has found, so tips can stop.
 fn learn(profile: &mut Profile, play: &Play, has_power: bool, dt: f32, spent: &mut [f32; 2]) {
     spent[0] += dt * (play.roll.length() > 0.3) as u8 as f32;
-    spent[1] += play.look.length();
+    spent[1] += play.look.length() + play.turn.length() * dt + play.swing.abs() * dt;
     for (what, done) in [("did-roll", spent[0] > 1.2), ("did-look", spent[1] > 1.2), ("did-jump", play.jump), ("did-power", play.power && has_power), ("did-checkpoint", play.checkpoint), ("did-restart", play.restart)] {
         if done && !profile.seen.iter().any(|s| s == what) {
             profile.seen.push(what.into());
@@ -404,11 +408,37 @@ fn steer(
         let mut yaw = 0.0;
         for mut rig in &mut rigs {
             if rig.seat == seat {
-                if play.look.length() > 1e-4 {
+                let dt = time.delta_secs().min(0.1);
+                if play.look.length() > 1e-4 || play.turn.length() > 0.01 || play.swing != 0.0 {
                     rig.idle = 0.0;
                 }
-                rig.yaw -= play.look.x;
-                rig.pitch = (rig.pitch - play.look.y).clamp(-0.35, 1.35);
+                let soft = settings.look_smooth;
+                let k = if soft > 0.0 { 1.0 - (-dt / (soft * 0.22)).exp() } else { 1.0 };
+                let sweep = rig.sweep;
+                rig.sweep = sweep + (play.turn - sweep) * k;
+                let mut right = play.look.x + rig.sweep.x * dt;
+                let quick = settings.swing_speed;
+                match settings.swing {
+                    0 => right += play.swing * 2.4 * quick * dt,
+                    n if play.swung => rig.owed += play.swing * FRAC_PI_2 / if n == 1 { 2.0 } else { 1.0 },
+                    _ => {}
+                }
+                if play.center {
+                    // Behind the way it rolls; standing still, the way the course goes.
+                    let v = racer.run.vel;
+                    let want = if v.xz().length() > 1.0 { (-v.x).atan2(-v.z) } else { racer.run.facing as f32 * FRAC_PI_2 };
+                    rig.owed = -wrap(want - rig.yaw);
+                    rig.pitch = 0.4 * settings.camera_height;
+                }
+                if rig.owed != 0.0 {
+                    let now = rig.owed * (1.0 - (-dt * 11.0 * quick.max(0.6)).exp()) + rig.owed.signum() * 0.2 * dt;
+                    let now = if now.abs() >= rig.owed.abs() { rig.owed } else { now };
+                    rig.owed -= now;
+                    right += now;
+                    rig.idle = 0.0;
+                }
+                rig.yaw -= right;
+                rig.pitch = (rig.pitch - play.look.y - rig.sweep.y * dt).clamp(-0.35, 1.35);
                 yaw = rig.yaw;
                 rig.up = if play.look_back { PI } else { 0.0 };
             }
@@ -899,14 +929,14 @@ fn follow(
         // Swing round behind the way it rolls, unless the player is looking or it is mid-loop.
         let level = me.normal.y > 0.55 || !me.on_ground;
         let assist = if demo { 1.0 } else { settings.camera_assist };
-        if flat.length() > 3.0 && level && rig.idle > 0.9 && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
+        if flat.length() > 3.0 && level && rig.idle > if demo { 0.0 } else { settings.follow_after } && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
             let want = (-flat.x).atan2(-flat.z);
             let turn = wrap(want - rig.yaw);
             // Rolling back toward the camera is steering, not a request to spin round.
             let k = if turn.abs() > 2.3 && !demo { 0.0 } else { (1.0 - (turn.abs() / PI).powi(3)).max(0.0) };
             rig.yaw += turn * (1.0 - (-dt * assist * k * (0.7 + flat.length() * 0.13)).exp());
         }
-        if rig.idle > 1.6 {
+        if rig.idle > settings.follow_after + 0.7 && (settings.levels_out || demo) {
             let rest = settings.camera_height * if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
             rig.pitch += (rest - rig.pitch) * (1.0 - (-dt * 1.4).exp());
         }
@@ -1000,7 +1030,7 @@ fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
         Tonemapping::AcesFitted,
         ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },
         RenderLayers::from_layers(&[0, seat + 1]),
-        Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0 },
+        Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0, sweep: Vec2::ZERO, owed: 0.0 },
         if settings.quality == 0 { Msaa::Off } else { Msaa::Sample4 },
         Transform::from_xyz(0.0, 4.0, 9.0),
     ));

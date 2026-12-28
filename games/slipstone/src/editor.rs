@@ -2,7 +2,6 @@
 //! along the bottom, and everything is a button on a pad, a key, or the mouse.
 
 use crate::{
-    campaign,
     controls::{Do, Hold, Inputs, Menu},
     face::Faces,
     geometry::{self, spin},
@@ -16,7 +15,12 @@ use crate::{
     stage::{Builder, Kit, Stage, model},
     ui::{self, DIM, INK, cap, paint, text},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*, window::PrimaryWindow};
+use bevy::{
+    pbr::{NotShadowCaster, NotShadowReceiver},
+    prelude::*,
+    render::{mesh::PrimitiveTopology, render_asset::RenderAssetUsages, view::NoFrustumCulling},
+    window::PrimaryWindow,
+};
 use oz_input::nav::{Direction, Repeater};
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -82,6 +86,47 @@ pub struct Editor {
     walk: Repeater,
     turn: Repeater,
     held: f32,
+    pub tool: Tool,
+    /// The placed piece whose knobs are on show.
+    chosen: Option<usize>,
+    /// What the mouse points at, for choosing.
+    pointed: Option<usize>,
+    /// Seconds since a placed piece was last turned at its knobs: one undo takes back the lot.
+    tuned: f32,
+    /// How far the scene list is scrolled.
+    scroll: usize,
+    pub lines: bool,
+    /// The pad's shelf button is down: the other buttons mean something else.
+    more: bool,
+    /// ...and one of them was used, so letting go does not change the shelf.
+    used_more: bool,
+    /// Things just done for the first steps (see [`STEPS`]).
+    did: Vec<&'static str>,
+    looked: f32,
+}
+
+/// The first steps, one at a time: kept as done under these names. Keys, sticks, what, why.
+pub const STEPS: [(&str, &str, &str); 11] = [
+    ("ed-move", "MOVE THE CURSOR", "THE RING ON THE GRID. PARTS GO WHERE IT IS"),
+    ("ed-look", "LOOK AROUND", "THE VIEW TURNS ROUND THE CURSOR"),
+    ("ed-part", "PICK ANOTHER PART", "THE SHELF ALONG THE BOTTOM HOLDS THEM"),
+    ("ed-place", "PLACE IT", "THE NEXT ONE JOINS UP TO IT BY ITSELF"),
+    ("ed-turn", "TURN IT", "A QUARTER TURN EACH PRESS"),
+    ("ed-high", "GO HIGHER OR LOWER", "THE GRID AND THE CURSOR MOVE WITH IT"),
+    ("ed-knob", "TURN A KNOB", "UP AND DOWN PICK A KNOB, LEFT AND RIGHT TURN IT. EVERY PART HAS ITS OWN"),
+    ("ed-shelf", "OPEN ANOTHER SHELF", "CURVES, RIDES, TROUBLE, BOUNCE, PUZZLES AND MORE"),
+    ("ed-choose", "CHOOSE A PLACED PART", "PUT THE CURSOR ON ONE. THEN ITS KNOBS CHANGE IT WHERE IT STANDS"),
+    ("ed-undo", "UNDO", "NOTHING YOU TRY IS EVER LOST"),
+    ("ed-test", "PLAY YOUR LEVEL", "FINISH IT ONCE AND IT IS READY TO SHARE. PAUSE BRINGS YOU BACK"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tool {
+    /// Put the piece in hand down.
+    #[default]
+    Build,
+    /// Pick placed pieces and change them where they are.
+    Select,
 }
 
 const GRIDS: [i32; 4] = [1, 2, 4, 8];
@@ -115,6 +160,16 @@ impl Default for Editor {
             walk: Repeater::default(),
             turn: Repeater::default(),
             held: 0.0,
+            tool: Tool::Build,
+            chosen: None,
+            pointed: None,
+            tuned: 9.0,
+            scroll: 0,
+            lines: true,
+            more: false,
+            used_more: false,
+            did: Vec::new(),
+            looked: 0.0,
         }
     }
 }
@@ -230,7 +285,7 @@ pub fn stamp(index: usize) -> Vec<Piece> {
 
 impl Editor {
     pub fn open(&mut self, file: String, level: Level) {
-        *self = Self { file, chain: self.chain, ..default() };
+        *self = Self { file, chain: self.chain, lines: self.lines, ..default() };
         // Start where the course leaves off.
         let end = level.pieces.iter().rev().find(|p| p.kind.solid()).copied();
         (self.cursor, self.hand[0].rot) = end.map_or((IVec3::ZERO, 0), |p| geometry::exit(&p));
@@ -268,6 +323,7 @@ impl Editor {
         self.level.par = 0;
         self.stale = true;
         self.unsaved += 0.001;
+        self.chosen = self.chosen.filter(|i| *i < self.level.pieces.len());
         true
     }
 
@@ -294,6 +350,8 @@ impl Editor {
         self.knob = 0;
         self.lifted.clear();
         self.area = Area::No;
+        self.tool = Tool::Build;
+        self.chosen = None;
     }
 
     /// Where the hand's pieces would go.
@@ -305,6 +363,56 @@ impl Editor {
         self.hand.iter().map(|p| Piece { at: base + p.at, ..*p }).collect()
     }
 
+    /// Whose knobs these are.
+    fn subject(&self) -> &Piece {
+        self.chosen.and_then(|i| self.level.pieces.get(i)).unwrap_or(&self.hand[0])
+    }
+
+    /// Changes the piece on show: the one in hand, or a placed one where it stands.
+    fn adjust(&mut self, change: impl FnOnce(&mut Piece)) {
+        let Some(i) = self.chosen.filter(|i| *i < self.level.pieces.len()) else {
+            change(&mut self.hand[0]);
+            return;
+        };
+        if self.tuned > 1.0 {
+            self.mark();
+        }
+        self.tuned = 0.0;
+        change(&mut self.level.pieces[i]);
+        self.level.par = 0;
+        self.stale = true;
+        self.unsaved += 0.001;
+    }
+
+    fn choose(&mut self, i: Option<usize>, go: bool) {
+        self.chosen = i.filter(|i| *i < self.level.pieces.len());
+        self.knob = 0;
+        self.tuned = 9.0;
+        if let Some(i) = self.chosen {
+            self.tool = Tool::Select;
+            if go {
+                self.cursor = self.level.pieces[i].at;
+                self.joined = false;
+            }
+            if i < self.scroll || i >= self.scroll + ROWS {
+                self.scroll = i.saturating_sub(ROWS / 2);
+            }
+        }
+    }
+
+    /// The first piece a ray from the eye meets.
+    fn aimed(&self, from: Vec3, along: Vec3) -> Option<usize> {
+        let hit = |p: &Piece| {
+            let (mid, half) = geometry::bounds(p);
+            let half = half.max(Vec3::splat(0.25));
+            let (a, b) = ((mid - half - from) / along, (mid + half - from) / along);
+            let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
+            (near <= far && far > 0.0).then_some((near.max(0.0), half.x * half.y * half.z))
+        };
+        // Small things standing on big ones are what is meant.
+        self.level.pieces.iter().enumerate().filter_map(|(i, p)| hit(p).map(|h| (i, h))).min_by(|a, b| (a.1.0 + a.1.1.sqrt() * 0.4).total_cmp(&(b.1.0 + b.1.1.sqrt() * 0.4))).map(|(i, _)| i)
+    }
+
     fn turn_hand(&mut self) {
         for p in &mut self.hand {
             p.at = spin(p.at, 1);
@@ -314,7 +422,8 @@ impl Editor {
 
     fn dials(&self) -> Vec<Dial> {
         let mut out = Vec::new();
-        if let [p] = self.hand.as_slice() {
+        let p = self.subject();
+        if self.hand.len() == 1 || self.chosen.is_some() {
             for (i, param) in p.kind.params().iter().enumerate() {
                 let v = p.p[i];
                 let value = match (param.name, param.unit) {
@@ -339,7 +448,7 @@ impl Editor {
                 out.push(Dial { knob: Knob::Paint, name: "PAINT", value: TINTS[p.tint as usize].0.into(), k: p.tint as f32 / (TINTS.len() - 1) as f32 });
             }
         }
-        out.push(Dial { knob: Knob::Turn, name: "TURN", value: format!("{}", self.hand[0].rot as u32 * 90), k: self.hand[0].rot as f32 / 3.0 });
+        out.push(Dial { knob: Knob::Turn, name: "TURN", value: format!("{}", p.rot as u32 * 90), k: p.rot as f32 / 3.0 });
         out.push(Dial { knob: Knob::Grid, name: "GRID", value: format!("{:.1} M", GRIDS[self.grid] as f32 * 0.5), k: self.grid as f32 / 3.0 });
         out.push(Dial { knob: Knob::Chain, name: "CHAIN", value: if self.chain { "ON" } else { "OFF" }.into(), k: self.chain as i32 as f32 });
         out
@@ -350,18 +459,19 @@ impl Editor {
         let Some(dial) = dials.get(self.knob) else { return };
         match dial.knob {
             Knob::Own(i) => {
-                let p = &mut self.hand[0];
-                let param = &p.kind.params()[i];
+                let param = &self.subject().kind.params()[i];
                 let wide = (param.max - param.min) as i32;
                 let step = if fast { (wide / 12).max(1) } else { 1 };
-                let v = p.p[i] as i32 + by * step;
-                p.p[i] = if wide <= 1 { (v - param.min as i32).rem_euclid(wide + 1) + param.min as i32 } else { v.clamp(param.min as i32, param.max as i32) } as i16;
+                let v = self.subject().p[i] as i32 + by * step;
+                let v = if wide <= 1 { (v - param.min as i32).rem_euclid(wide + 1) + param.min as i32 } else { v.clamp(param.min as i32, param.max as i32) } as i16;
+                self.adjust(|p| p.p[i] = v);
             }
             Knob::Surface => {
-                let at = Skin::ALL.iter().position(|s| *s == self.hand[0].skin).unwrap_or(0) as i32;
-                self.hand[0].skin = Skin::ALL[(at + by).rem_euclid(Skin::ALL.len() as i32) as usize];
+                let at = Skin::ALL.iter().position(|s| *s == self.subject().skin).unwrap_or(0) as i32;
+                self.adjust(|p| p.skin = Skin::ALL[(at + by).rem_euclid(Skin::ALL.len() as i32) as usize]);
             }
-            Knob::Paint => self.hand[0].tint = (self.hand[0].tint as i32 + by).rem_euclid(TINTS.len() as i32) as u8,
+            Knob::Paint => self.adjust(|p| p.tint = (p.tint as i32 + by).rem_euclid(TINTS.len() as i32) as u8),
+            Knob::Turn if self.chosen.is_some() => self.adjust(|p| p.rot = (p.rot as i32 + by).rem_euclid(4) as u8),
             Knob::Turn => (0..if by > 0 { 1 } else { 3 }).for_each(|_| self.turn_hand()),
             Knob::Grid => self.grid = (self.grid as i32 + by).clamp(0, 3) as usize,
             Knob::Chain => self.chain = !self.chain,
@@ -466,7 +576,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::studio::Studio>().init_resource::<Editor>()
             .add_event::<Edit>()
-            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, look_on, crate::studio::photograph, panel).chain().in_set(Editing).after(crate::race::Racing));
+            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, grid_lines, look_on, crate::studio::photograph, panel).chain().in_set(Editing).after(crate::race::Racing));
     }
 }
 
@@ -529,6 +639,7 @@ fn edit(
     time: Res<Time<Real>>,
     mut pages: ResMut<Pages>,
     mut speaker: ResMut<Speaker>,
+    mut profile: ResMut<Profile>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Rig>>,
     touched: Query<(&Interaction, &Touch)>,
@@ -539,6 +650,7 @@ fn edit(
     let ed = &mut *editor;
     let dt = time.delta_secs().min(0.1);
     ed.note.1 -= dt;
+    ed.tuned += dt;
     if ed.unsaved > 0.0 {
         ed.unsaved += dt;
         if ed.unsaved > 12.0 {
@@ -546,21 +658,97 @@ fn edit(
         }
     }
     let map = &settings.controls;
-    let just = |a: Do| inputs.with(Hold::Anything, |h| map.just_pressed(a, h));
+    let hover = touched.iter().filter(|(i, _)| **i != Interaction::None).max_by_key(|(_, t)| **t != Touch::Panel).map(|(i, t)| (*i, *t));
+    let click = inputs.mouse.just_pressed(MouseButton::Left);
+    let tap = match hover {
+        Some((_, Touch::Tap(tap))) if click => Some(tap),
+        _ => None,
+    };
+    // Holding the pad's shelf button gives the others a second meaning; a tap is still the shelf.
+    let more = map.pad(Do::Shelf);
+    let pads = |read: &dyn Fn(&Gamepad) -> bool| inputs.pads.iter().any(|(_, p, _)| read(p));
+    let was_more = ed.more;
+    ed.more = more.is_some_and(|b| pads(&|p| p.pressed(b)));
+    if ed.more && !was_more {
+        ed.used_more = false;
+    }
+    let tapped = was_more && !ed.more && !ed.used_more;
+    let shift = ed.more;
+    let just = |a: Do| {
+        let fresh = !shift && inputs.with(Hold::Anything, |h| map.just_pressed(a, h));
+        tap == Some(Tap::Do(a)) || if a == Do::Shelf { tapped || fresh && !pads(&|p| more.is_some_and(|b| p.just_pressed(b))) } else { fresh }
+    };
+    for (action, step) in [(Do::NextPiece, "ed-part"), (Do::LastPiece, "ed-part"), (Do::Place, "ed-place"), (Do::Turn, "ed-turn"), (Do::Raise, "ed-high"), (Do::Lower, "ed-high"), (Do::Shelf, "ed-shelf"), (Do::Undo, "ed-undo"), (Do::Test, "ed-test")] {
+        if just(action) {
+            ed.did.push(step);
+        }
+    }
+    if ed.chosen.is_some() {
+        ed.did.push("ed-choose");
+    }
+    if tap == Some(Tap::Skip) {
+        ed.did.extend(STEPS.iter().map(|s| s.0));
+    }
+    for step in std::mem::take(&mut ed.did) {
+        if !profile.seen.iter().any(|s| s == step) {
+            profile.seen.push(step.into());
+        }
+    }
+    if shift {
+        let on = |a: Do| map.pad(a).is_some_and(|b| pads(&|p| p.just_pressed(b)));
+        let mut used = true;
+        if on(Do::Place) {
+            ed.did.push("ed-test");
+            ed.orders.push(Order::Test);
+        } else if on(Do::Grab) {
+            let to = if ed.tool == Tool::Select { Tool::Build } else { Tool::Select };
+            drop_hand(ed);
+            ed.choose(None, false);
+            ed.tool = to;
+        } else if on(Do::Turn) {
+            ed.grid = (ed.grid + 1) % GRIDS.len();
+        } else if on(Do::Delete) {
+            ed.chain = !ed.chain;
+        } else if on(Do::Undo) {
+            ed.orders.push(Order::Redo);
+        } else if on(Do::NextPiece) || on(Do::LastPiece) {
+            let shelves = Kind::SHELVES.len();
+            let to = (ed.shelf + if on(Do::NextPiece) { 1 } else { shelves - 1 }) % shelves;
+            ed.did.push("ed-shelf");
+            ed.take(to, 0);
+        } else {
+            used = false;
+        }
+        if used {
+            ed.used_more = true;
+            speaker.play(Fx::Accept);
+        }
+    }
     let down = |a: Do| inputs.with(Hold::Anything, |h| map.pressed(a, h));
     let key = |k: KeyCode| inputs.keys.pressed(k);
     let control = inputs.keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft]);
     let fast = down(Do::Fast);
 
     // ---- Looking around.
-    let mut turn = inputs.stick(Hold::Anything, true, &settings) * Vec2::new(2.6, 1.8) * dt;
+    let mut turn = inputs.turning(Hold::Anything, &settings) * dt;
+    if shift && turn != Vec2::ZERO {
+        // With the shelf button held, up and down go nearer and further.
+        ed.distance = (ed.distance * (1.0 - turn.y)).clamp(5.0, 160.0);
+        ed.used_more = true;
+        turn.y = 0.0;
+    }
+    if ed.looked < 0.6 {
+        ed.looked += turn.length();
+        if ed.looked >= 0.6 {
+            ed.did.push("ed-look");
+        }
+    }
     let dragging = inputs.mouse.pressed(MouseButton::Right);
     if dragging {
         turn += inputs.motion.delta * Vec2::new(0.005, -0.004);
     }
     ed.yaw -= turn.x;
     ed.pitch = (ed.pitch - turn.y).clamp(0.05, 1.5);
-    let hover = touched.iter().find(|(i, _)| **i != Interaction::None).map(|(i, t)| (*i, *t));
     let wheel = inputs.scroll.delta.y;
 
     // ---- Moving the cursor.
@@ -577,6 +765,7 @@ fn edit(
             Direction::Left => IVec3::NEG_X,
             Direction::Right => IVec3::X,
         };
+        ed.did.push("ed-move");
         let far = if fast { 4 } else if ed.held > 0.9 { 2 } else { 1 };
         ed.cursor += spin(v, quarter.rem_euclid(4) as u8) * grid * far;
         ed.joined = false;
@@ -591,6 +780,7 @@ fn edit(
         && let (Ok(window), Some((camera, at))) = (windows.single(), cameras.iter().next())
         && let Some(ray) = window.cursor_position().and_then(|p| camera.viewport_to_world(at, p).ok())
     {
+        ed.pointed = ed.aimed(ray.origin, *ray.direction);
         let y = ed.cursor.y as f32 * 0.5;
         let t = (y - ray.origin.y) / ray.direction.y;
         if t > 0.0 && t < 300.0 {
@@ -619,6 +809,7 @@ fn edit(
             speaker.play(Fx::Move);
         }
         Some(way) => {
+            ed.did.push("ed-knob");
             ed.twist(if way == Direction::Left { -1 } else { 1 }, fast);
             speaker.play(Fx::Knob);
         }
@@ -631,6 +822,7 @@ fn edit(
             }
             if wheel != 0.0 {
                 ed.knob = i;
+                ed.did.push("ed-knob");
                 ed.twist(wheel.signum() as i32, fast);
                 speaker.play(Fx::Knob);
             }
@@ -644,6 +836,15 @@ fn edit(
             ed.take(shelf, i);
             speaker.play(Fx::Move);
         }
+        Some((_, Touch::Row(i))) => {
+            if click {
+                ed.choose(Some(i), true);
+                speaker.play(Fx::Accept);
+            }
+            if wheel != 0.0 {
+                ed.scroll = (ed.scroll as i32 - wheel.signum() as i32 * 3).clamp(0, ed.level.pieces.len().saturating_sub(ROWS) as i32) as usize;
+            }
+        }
         None if wheel != 0.0 => ed.distance = (ed.distance * (1.0 - wheel.signum() * 0.12)).clamp(5.0, 160.0),
         _ => {}
     }
@@ -655,7 +856,13 @@ fn edit(
 
     // ---- Choosing pieces.
     let kinds = Kind::SHELVES[ed.shelf].1.len();
-    if just(Do::NextPiece) || just(Do::LastPiece) {
+    let several = ed.level.pieces.len();
+    if ed.tool == Tool::Select && (just(Do::NextPiece) || just(Do::LastPiece)) && several > 0 {
+        // Choosing: through the scene list.
+        let at = ed.chosen.map_or(0, |i| if just(Do::NextPiece) { (i + 1) % several } else { (i + several - 1) % several });
+        ed.choose(Some(at), true);
+        speaker.play(Fx::Move);
+    } else if just(Do::NextPiece) || just(Do::LastPiece) {
         // Past the end of a shelf comes the next shelf.
         let shelves = Kind::SHELVES.len();
         if just(Do::NextPiece) {
@@ -675,8 +882,36 @@ fn edit(
 
     // ---- Doing things.
     let clear = hover.is_none();
+    match tap {
+        Some(Tap::Tool(tool)) => {
+            drop_hand(ed);
+            ed.choose(None, false);
+            ed.tool = tool;
+            speaker.play(Fx::Accept);
+            return;
+        }
+        Some(Tap::Order(order)) => {
+            ed.orders.push(order);
+            return;
+        }
+        Some(Tap::Snap) => ed.grid = (ed.grid + 1) % GRIDS.len(),
+        Some(Tap::Chain) => ed.chain = !ed.chain,
+        Some(Tap::Lines) => ed.lines = !ed.lines,
+        _ => {}
+    }
+    if inputs.keys.just_pressed(KeyCode::KeyV) && !control {
+        let to = if ed.tool == Tool::Select { Tool::Build } else { Tool::Select };
+        drop_hand(ed);
+        ed.choose(None, false);
+        ed.tool = to;
+        speaker.play(Fx::Accept);
+    }
     if just(Do::Tools) {
-        if ed.area != Area::No || !ed.lifted.is_empty() || ed.hand.len() > 1 {
+        if ed.tool == Tool::Select && tap.is_none() {
+            ed.choose(None, false);
+            ed.tool = Tool::Build;
+            speaker.play(Fx::Back);
+        } else if ed.area != Area::No || !ed.lifted.is_empty() || ed.hand.len() > 1 {
             drop_hand(ed);
             speaker.play(Fx::Back);
         } else {
@@ -706,7 +941,7 @@ fn edit(
         return;
     }
     if just(Do::Turn) {
-        ed.turn_hand();
+        if ed.chosen.is_some() { ed.adjust(|p| p.rot = (p.rot + 1) % 4) } else { ed.turn_hand() }
         speaker.play(Fx::Turn);
     }
     match ed.area {
@@ -726,6 +961,24 @@ fn edit(
         Area::No => {}
         _ => return,
     }
+    let by_mouse = click && hover.is_none();
+    let under = if by_mouse || menu.device == oz_input::device::Device::Keyboard && ed.pointed.is_some() && ed.tool == Tool::Select { ed.pointed } else { ed.under() };
+    if ed.tool == Tool::Select && ed.lifted.is_empty() {
+        let chosen = ed.chosen.or(under);
+        if just(Do::Place) && clear {
+            ed.choose(under, false);
+            speaker.play(if under.is_some() { Fx::Accept } else { Fx::Back });
+        } else if let Some(i) = chosen && just(Do::Delete) {
+            ed.mark();
+            ed.level.pieces.remove(i);
+            ed.choose(None, false);
+            speaker.play(Fx::Erase);
+        } else if let Some(i) = chosen && (just(Do::Grab) || just(Do::Pick)) {
+            take_up(ed, i, just(Do::Grab));
+            speaker.play(Fx::Took);
+        }
+        return;
+    }
     if just(Do::Place) && clear {
         match ed.place() {
             Ok(()) => speaker.play(Fx::Place),
@@ -735,7 +988,6 @@ fn edit(
             }
         }
     }
-    let under = ed.under();
     if just(Do::Delete) {
         if !ed.lifted.is_empty() || ed.hand.len() > 1 {
             // (What was lifted is thrown away.)
@@ -753,22 +1005,29 @@ fn edit(
         && (just(Do::Grab) || just(Do::Pick))
         && ed.lifted.is_empty()
     {
-        let p = ed.level.pieces[i];
-        if just(Do::Grab) {
-            ed.mark();
-            ed.level.pieces.remove(i);
-            ed.lifted = vec![p];
-            ed.cursor = p.at;
-        }
-        ed.hand = vec![Piece { at: IVec3::ZERO, ..p }];
-        ed.joined = false;
-        ed.knob = 0;
-        if let Some((shelf, slot)) = Kind::SHELVES.iter().enumerate().find_map(|(s, (_, kinds))| kinds.iter().position(|k| *k == p.kind).map(|n| (s, n))) {
-            (ed.shelf, ed.slot) = (shelf, slot);
-        }
+        // Grabbing shows a piece's knobs first; once more picks it up.
+        if just(Do::Grab) { ed.choose(Some(i), false) } else { take_up(ed, i, false) }
         speaker.play(Fx::Took);
     }
-    let _ = menu;
+}
+
+/// Takes a placed piece in hand: to move it, or another one like it.
+fn take_up(ed: &mut Editor, i: usize, lift: bool) {
+    let p = ed.level.pieces[i];
+    ed.choose(None, false);
+    ed.tool = Tool::Build;
+    if lift {
+        ed.mark();
+        ed.level.pieces.remove(i);
+        ed.lifted = vec![p];
+        ed.cursor = p.at;
+    }
+    ed.hand = vec![Piece { at: IVec3::ZERO, ..p }];
+    ed.joined = false;
+    ed.knob = 0;
+    if let Some((shelf, slot)) = Kind::SHELVES.iter().enumerate().find_map(|(s, (_, kinds))| kinds.iter().position(|k| *k == p.kind).map(|n| (s, n))) {
+        (ed.shelf, ed.slot) = (shelf, slot);
+    }
 }
 
 fn drop_hand(ed: &mut Editor) {
@@ -886,7 +1145,7 @@ fn preview(
     mut shown: Query<(Entity, &Shown, &mut Transform)>,
     time: Res<Time>,
 ) {
-    if *scene != Scene::Edit || editor.area != Area::No {
+    if *scene != Scene::Edit || editor.area != Area::No || editor.tool == Tool::Select {
         for (e, ..) in &shown {
             commands.entity(e).despawn();
         }
@@ -940,11 +1199,12 @@ fn frames(
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     old: Query<Entity, With<Frame>>,
-    mut last: Local<Option<(IVec3, usize, bool, usize)>>,
+    mut last: Local<Option<(IVec3, [usize; 2], bool, usize)>>,
 ) {
     let on = *scene == Scene::Edit;
-    let under = if on { editor.under() } else { None };
-    let key = (editor.cursor, under.map_or(usize::MAX, |i| i), on, editor.level.pieces.len() * 4 + matches!(editor.area, Area::Second(_)) as usize * 2 + (editor.area != Area::No) as usize);
+    let select = editor.tool == Tool::Select;
+    let under = if !on { None } else if select && editor.pointed.is_some() { editor.pointed } else { editor.under() };
+    let key = (editor.cursor, [under, editor.chosen].map(|i| i.unwrap_or(usize::MAX)), on, editor.level.pieces.len() * 1000 + editor.chosen.map_or(0, |_| editor.subject().p.iter().map(|v| *v as i32 + 200).sum::<i32>() as usize % 997) * 4 + matches!(editor.area, Area::Second(_)) as usize * 2 + (editor.area != Area::No) as usize);
     if *last == Some(key) {
         return;
     }
@@ -972,9 +1232,28 @@ fn frames(
     if let Area::Second(a) = editor.area {
         let a = a.as_vec3() * 0.5;
         outline((a + at) * 0.5, ((a - at) * 0.5).abs() + Vec3::new(0.05, 2.0, 0.05), Vec3::new(1.0, 0.8, 0.2), 0.08);
-    } else if let Some(p) = under.and_then(|i| editor.level.pieces.get(i)) {
-        let (mid, half) = geometry::bounds(p);
-        outline(mid, half + 0.04, INK, 0.05);
+    } else {
+        let mut box_round = |i: Option<usize>, color, thick| {
+            if let Some(p) = i.and_then(|i| editor.level.pieces.get(i)) {
+                let (mid, half) = geometry::bounds(p);
+                outline(mid, half + 0.04, color, thick);
+            }
+        };
+        if under != editor.chosen {
+            box_round(under, INK, 0.05);
+        }
+        box_round(editor.chosen, Vec3::new(1.0, 0.62, 0.12), 0.09);
+    }
+    // Which way is which: red across, green up, blue along.
+    let origin = editor.chosen.and_then(|i| editor.level.pieces.get(i)).map_or(at, Piece::pos);
+    for (axis, color) in [Vec3::new(1.0, 0.10, 0.12), Vec3::new(0.25, 0.95, 0.15), Vec3::new(0.12, 0.40, 1.0)].into_iter().enumerate() {
+        let arm = kit.glow(&mut materials, color, 3.0);
+        let mut way = Vec3::ZERO;
+        way[axis] = 1.0;
+        let mut size = Vec3::splat(0.07);
+        size[axis] = 2.0;
+        commands.spawn((Frame, Mesh3d(kit.cube.clone()), MeshMaterial3d(arm.clone()), Transform::from_translation(origin + way + Vec3::Y * 0.06).with_scale(size), NotShadowCaster));
+        commands.spawn((Frame, Mesh3d(kit.cone.clone()), MeshMaterial3d(arm), Transform::from_translation(origin + way * 2.15 + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_arc(Vec3::Y, way)).with_scale(Vec3::new(0.24, 0.36, 0.24)), NotShadowCaster));
     }
     // A pole down from the cursor shows how high it is.
     let accent = look(editor.level.world).ui;
@@ -997,7 +1276,9 @@ fn look_on(mut editor: ResMut<Editor>, scene: Res<Scene>, time: Res<Time<Real>>,
     let turn = Quat::from_rotation_y(ed.yaw) * Quat::from_rotation_x(-ed.pitch);
     for (_, mut at, mut lens) in &mut rigs {
         at.rotation = turn;
-        at.translation = ed.focus + turn * Vec3::Z * ed.distance;
+        // The panels leave a window that is not in the middle: aim so the cursor is in the middle of that.
+        let px = ed.distance * 0.00134;
+        at.translation = ed.focus + turn * (Vec3::Z * ed.distance + Vec3::new(52.0 * px, -52.0 * px, 0.0));
         if let Projection::Perspective(lens) = &mut *lens {
             lens.fov = 0.9;
         }
@@ -1012,18 +1293,87 @@ struct Panel;
 /// What a click or the wheel on the panel is about.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Touch {
+    /// Only in the way of the mouse.
+    Panel,
+    Row(usize),
+    Tap(Tap),
     Dial(usize),
     Shelf(usize),
     Slot(usize),
 }
 
+/// A button on the toolbar.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tap {
+    Tool(Tool),
+    Do(Do),
+    Order(Order),
+    Snap,
+    Chain,
+    Lines,
+    /// Enough of the first steps.
+    Skip,
+}
+
+/// Lines of the scene list that fit.
+const ROWS: usize = 19;
+
+/// Lines on the ground at the height of the cursor.
+#[derive(Component)]
+struct Lines(i32);
+
+fn grid_lines(mut commands: Commands, editor: Res<Editor>, scene: Res<Scene>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut old: Query<(Entity, &Lines, &mut Transform)>) {
+    let step = GRIDS[editor.grid].max(2);
+    let on = *scene == Scene::Edit && editor.lines;
+    let at = {
+        let c = editor.cursor;
+        // It moves by whole squares, so it looks nailed down.
+        let snap = |v: i32| (v as f32 / (step * 4) as f32).round() * (step * 4) as f32 * 0.5;
+        Transform::from_xyz(snap(c.x), c.y as f32 * 0.5 + 0.015, snap(c.z))
+    };
+    let mut there = false;
+    for (e, had, mut place) in &mut old {
+        if on && had.0 == step {
+            there = true;
+            if *place != at {
+                *place = at;
+            }
+        } else {
+            commands.entity(e).despawn();
+        }
+    }
+    if !on || there {
+        return;
+    }
+    let (mut points, mut colors) = (Vec::new(), Vec::new());
+    const HALF: i32 = 24;
+    let size = step as f32 * 0.5;
+    for i in -HALF..=HALF {
+        let strong = if i % 4 == 0 { 0.34 } else { 0.12 };
+        for j in -HALF..HALF {
+            for (a, b) in [((i, j), (i, j + 1)), ((j, i), (j + 1, i))] {
+                for (x, z) in [a, b] {
+                    let far = (Vec2::new(x as f32, z as f32).length() / HALF as f32).min(1.0);
+                    points.push([x as f32 * size, 0.0, z as f32 * size]);
+                    colors.push([0.75, 0.9, 1.0, strong * (1.0 - far * far)]);
+                }
+            }
+        }
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    let paint = materials.add(StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, fog_enabled: false, ..default() });
+    commands.spawn((Lines(step), Mesh3d(meshes.add(mesh)), MeshMaterial3d(paint), at, NotShadowCaster, NotShadowReceiver, NoFrustumCulling));
+}
+
 /// A dial like on a mixing desk: a ring of lights and a needle.
 fn dial(to: &mut ChildSpawnerCommands, faces: &Faces, i: usize, d: &Dial, on: bool, accent: Vec3) {
-    const SIZE: f32 = 48.0;
+    const SIZE: f32 = 43.0;
     to.spawn((
         Touch::Dial(i),
         Interaction::default(),
-        Node { width: Val::Px(96.0), height: Val::Px(90.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() },
+        Node { width: Val::Px(84.0), height: Val::Px(73.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(Val::Px(2.0)), border: UiRect::all(Val::Px(2.0)), ..default() },
         BackgroundColor(if on { paint(accent, 0.20) } else { paint(INK, 0.035) }),
         BorderColor(if on { paint(accent, 1.0) } else { Color::NONE }),
         BorderRadius::all(Val::Px(10.0)),
@@ -1049,7 +1399,7 @@ fn dial(to: &mut ChildSpawnerCommands, faces: &Faces, i: usize, d: &Dial, on: bo
                 _ => Vec3::splat(if on { 0.10 } else { 0.03 }),
             };
             ring.spawn((
-                Node { width: Val::Px(32.0), height: Val::Px(32.0), justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
+                Node { width: Val::Px(28.0), height: Val::Px(28.0), justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(2.0)), ..default() },
                 BackgroundColor(paint(face, 1.0)),
                 BorderColor(paint(INK, if on { 0.9 } else { 0.30 })),
                 BorderRadius::MAX,
@@ -1062,16 +1412,54 @@ fn dial(to: &mut ChildSpawnerCommands, faces: &Faces, i: usize, d: &Dial, on: bo
     });
 }
 
-/// Every panel is the same dark glass.
-fn glass(node: Node) -> impl Bundle {
-    (node, BackgroundColor(paint(Vec3::new(0.005, 0.007, 0.014), 0.86)), BorderColor(paint(INK, 0.10)), BorderRadius::all(Val::Px(14.0)), BoxShadow::new(paint(Vec3::ZERO, 0.45), Val::Px(0.0), Val::Px(6.0), Val::Px(0.0), Val::Px(18.0)))
+const BACK: Vec3 = Vec3::new(0.012, 0.014, 0.020);
+const EDGE: Vec3 = Vec3::new(0.045, 0.052, 0.068);
+
+/// Every dock is the same flat dark panel, edge to edge.
+fn dock(node: Node) -> impl Bundle {
+    (Touch::Panel, Interaction::default(), node, BackgroundColor(paint(BACK, 0.96)), BorderColor(paint(EDGE, 1.0)))
+}
+
+/// The title strip of a dock.
+fn strip(c: &mut ChildSpawnerCommands, faces: &Faces, name: &str, right: &str) {
+    c.spawn((Node { height: Val::Px(26.0), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(Val::Px(10.0)), flex_shrink: 0.0, ..default() }, BackgroundColor(paint(EDGE * 0.7, 1.0)))).with_children(|r| {
+        r.spawn(text(faces, name, 11.0, INK, false));
+        r.spawn(text(faces, right, 11.0, DIM.lerp(INK, 0.35), false));
+    });
 }
 
 fn heading(c: &mut ChildSpawnerCommands, faces: &Faces, name: &str) {
-    c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() }).with_children(|r| {
-        r.spawn(text(faces, name, 10.0, DIM.lerp(INK, 0.2), false));
-        r.spawn((Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() }, BackgroundColor(paint(INK, 0.14))));
+    c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), margin: UiRect::vertical(Val::Px(2.0)), ..default() }).with_children(|r| {
+        r.spawn(text(faces, name, 10.0, DIM.lerp(INK, 0.3), false));
+        r.spawn((Node { flex_grow: 1.0, height: Val::Px(1.0), ..default() }, BackgroundColor(paint(INK, 0.12))));
     });
+}
+
+/// A toolbar button: lit when on.
+fn button(r: &mut ChildSpawnerCommands, faces: &Faces, tap: Tap, name: &str, key: &str, on: bool, accent: Vec3) {
+    r.spawn((
+        Touch::Tap(tap),
+        Interaction::default(),
+        Node { height: Val::Px(30.0), align_items: AlignItems::Center, column_gap: Val::Px(6.0), padding: UiRect::horizontal(Val::Px(9.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+        BackgroundColor(if on { paint(accent, 1.0) } else { paint(EDGE, 1.0) }),
+        BorderColor(paint(INK, if on { 0.5 } else { 0.07 })),
+        BorderRadius::all(Val::Px(5.0)),
+    ))
+    .with_children(|b| {
+        b.spawn(text(faces, name, 11.5, if on { Vec3::splat(0.01) } else { INK }, false));
+        if !key.is_empty() {
+            b.spawn(text(faces, key, 10.0, if on { Vec3::splat(0.12) } else { DIM.lerp(INK, 0.1) }, false));
+        }
+    });
+}
+
+/// What a piece looks like in a list: its shelf's color.
+fn swatch(kind: Kind) -> Vec3 {
+    const COLORS: [Vec3; 9] = [
+        Vec3::new(0.75, 0.70, 0.60), Vec3::new(0.35, 0.70, 1.0), Vec3::new(0.35, 0.95, 0.55), Vec3::new(1.0, 0.30, 0.25), Vec3::new(1.0, 0.45, 0.80),
+        Vec3::new(0.30, 0.95, 1.0), Vec3::new(1.0, 0.80, 0.25), Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.40, 0.75, 0.30),
+    ];
+    Kind::SHELVES.iter().position(|(_, kinds)| kinds.contains(&kind)).map_or(INK, |i| COLORS[i])
 }
 
 fn panel(
@@ -1085,15 +1473,17 @@ fn panel(
     old: Query<Entity, With<Panel>>,
     overlay: Query<Entity, With<ui::Overlay>>,
     studio: Res<crate::studio::Studio>,
+    profile: Res<Profile>,
     mut last: Local<String>,
 ) {
     let on = *scene == Scene::Edit && !pages.open();
+    let step = STEPS.iter().position(|s| !profile.seen.iter().any(|d| d == s.0));
     let dials = editor.dials();
-    let [first, ..] = editor.hand.as_slice() else { return };
+    let first = editor.subject();
     let note = if editor.note.1 > 0.0 { editor.note.0.as_str() } else { "" };
     let key = format!(
-        "{on} {} {:?} {} {} {} {:?} {} {} {:?} {:?} {note} {} {:?}",
-        studio.hung, editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.cursor.y, editor.level.par + editor.level.world as u32, menu.device
+        "{on} {} {:?} {} {} {} {:?} {} {} {:?} {:?} {note} {} {:?} {:?} {:?} {} {} {:?} {step:?} {} {}",
+        studio.hung, editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.cursor, editor.level.par + editor.level.world as u32, menu.device, editor.tool, editor.chosen, editor.scroll, editor.lines, first.kind, editor.more, settings.edit_guide
     );
     if *last == key {
         return;
@@ -1106,106 +1496,294 @@ fn panel(
     let accent = look(editor.level.world).ui;
     let faces = &*faces;
     let world = editor.level.world;
-    let column = |gap| Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(gap), padding: UiRect::all(Val::Px(14.0)), border: UiRect::all(Val::Px(1.0)), position_type: PositionType::Absolute, ..default() };
-    let grid = || Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), ..default() };
-    let row = |gap| Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: Val::Px(gap), ..default() };
+    // (A full stop alone is too small to read; the same key is ">".)
+    let on_key = |a: Do| match menu.prompt(&settings, a) {
+        key if key == "." => ">".into(),
+        key if key == "," => "<".into(),
+        key => key,
+    };
+    let select = editor.tool == Tool::Select;
+    let docked = |node: Node| Node { position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..node };
+    let row = |gap| Node { align_items: AlignItems::Center, column_gap: Val::Px(gap), ..default() };
+    const TOP: f32 = 46.0;
+    const LOW: f32 = 164.0;
     commands.spawn((Panel, UiTargetCamera(camera), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() })).with_children(|page| {
-        // The piece in hand and its knobs.
-        page.spawn(glass(Node { left: Val::Px(16.0), top: Val::Px(16.0), width: Val::Px(326.0), ..column(5.0) })).with_children(|c| {
-            let many = editor.hand.len();
-            c.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|top| {
-                if many == 1 && let Some(image) = studio.picture(world, first.kind) {
-                    top.spawn((Node { width: Val::Px(84.0), height: Val::Px(50.0), flex_shrink: 0.0, ..default() }, ImageNode::new(image), BackgroundColor(paint(INK, 0.06)), BorderRadius::all(Val::Px(8.0))));
-                }
-                top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 1.0, ..default() }).with_children(|t| {
-                    t.spawn(text(faces, if many > 1 { format!("{many} PIECES") } else { first.kind.title().into() }, 20.0, INK, true));
-                    t.spawn(text(faces, if many > 1 { "PLACE AS OFTEN AS YOU LIKE" } else { first.kind.blurb() }, 10.0, accent.lerp(INK, 0.45), false));
-                });
+        // ---- Toolbar.
+        page.spawn(dock(Node { flex_direction: FlexDirection::Row, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), height: Val::Px(TOP), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(Val::Px(8.0)), border: UiRect::bottom(Val::Px(1.0)), ..docked(default()) })).with_children(|bar| {
+            let split = |r: &mut ChildSpawnerCommands| {
+                r.spawn((Node { width: Val::Px(1.0), height: Val::Px(24.0), margin: UiRect::horizontal(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.15))));
+            };
+            bar.spawn(row(4.0)).with_children(|r| {
+                button(r, faces, Tap::Tool(Tool::Build), "BUILD", if select && !menu.device.is_pad() { "V" } else { "" }, !select, accent);
+                button(r, faces, Tap::Tool(Tool::Select), "SELECT", if select || menu.device.is_pad() { "" } else { "V" }, select, accent);
+                split(r);
+                button(r, faces, Tap::Do(Do::Grab), "MOVE", &on_key(Do::Grab), !editor.lifted.is_empty(), accent);
+                button(r, faces, Tap::Do(Do::Turn), "TURN", &on_key(Do::Turn), false, accent);
+                button(r, faces, Tap::Do(Do::Pick), "COPY", &on_key(Do::Pick), false, accent);
+                button(r, faces, Tap::Do(Do::Delete), "DELETE", "", false, accent);
+                split(r);
+                button(r, faces, Tap::Order(Order::Undo), "UNDO", &on_key(Do::Undo), false, accent);
+                button(r, faces, Tap::Order(Order::Redo), "REDO", "", false, accent);
             });
-            let own = dials.iter().take_while(|d| !matches!(d.knob, Knob::Turn | Knob::Grid | Knob::Chain)).count();
-            if own > 0 {
-                heading(c, faces, "SHAPE AND LOOK");
+            bar.spawn(row(4.0)).with_children(|r| {
+                button(r, faces, Tap::Order(Order::Test), "PLAY", if menu.device.is_pad() { "" } else { "T" }, true, Vec3::new(0.20, 0.95, 0.40));
+                button(r, faces, Tap::Order(Order::TestHere), "FROM HERE", "", false, accent);
+            });
+            bar.spawn(row(4.0)).with_children(|r| {
+                button(r, faces, Tap::Snap, "SNAP", &format!("{:.1} M", GRIDS[editor.grid] as f32 * 0.5), false, accent);
+                button(r, faces, Tap::Chain, "CHAIN", "", editor.chain, accent);
+                button(r, faces, Tap::Lines, "GRID", "", editor.lines, accent);
+                split(r);
+                button(r, faces, Tap::Order(Order::Save), "SAVE", "", false, accent);
+                button(r, faces, Tap::Do(Do::Tools), "MENU", &on_key(Do::Tools), false, accent);
+            });
+        });
+        // ---- Scene: every piece there is.
+        page.spawn(dock(Node { left: Val::Px(0.0), top: Val::Px(TOP), bottom: Val::Px(LOW), width: Val::Px(196.0), border: UiRect::right(Val::Px(1.0)), ..docked(default()) })).with_children(|c| {
+            strip(c, faces, "SCENE", &format!("{} / {MAX_PIECES}", editor.level.pieces.len()));
+            c.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)), row_gap: Val::Px(3.0), ..default() }).with_children(|h| {
+                h.spawn(text(faces, editor.level.name.clone(), 16.0, INK, true));
+                match editor.missing() {
+                    Some(what) => h.spawn(text(faces, what, 10.0, crate::race::GOLD, false)),
+                    None => h.spawn(text(faces, format!("AUTHOR TIME {}", clock(editor.level.par)), 10.0, crate::race::GOOD, false)),
+                };
+            });
+            let count = editor.level.pieces.len();
+            let from = editor.scroll.min(count.saturating_sub(ROWS));
+            for (i, p) in editor.level.pieces.iter().enumerate().skip(from).take(ROWS) {
+                let here = editor.chosen == Some(i);
+                c.spawn((
+                    Touch::Row(i),
+                    Interaction::default(),
+                    Node { height: Val::Px(21.0), flex_shrink: 0.0, align_items: AlignItems::Center, column_gap: Val::Px(7.0), padding: UiRect::horizontal(Val::Px(9.0)), ..default() },
+                    BackgroundColor(if here { paint(accent, 1.0) } else { paint(INK, if i % 2 == 0 { 0.025 } else { 0.0 }) }),
+                ))
+                .with_children(|r| {
+                    r.spawn((Node { width: Val::Px(8.0), height: Val::Px(8.0), ..default() }, BackgroundColor(paint(swatch(p.kind), 1.0)), BorderRadius::all(Val::Px(2.0))));
+                    r.spawn((Node { flex_grow: 1.0, ..default() }, text(faces, p.kind.title(), 11.0, if here { Vec3::splat(0.01) } else { DIM.lerp(INK, 0.65) }, false)));
+                    r.spawn(text(faces, format!("{}", i + 1), 9.0, if here { Vec3::splat(0.1) } else { DIM * 0.8 }, false));
+                });
+            }
+        });
+        // ---- Inspector: the piece in hand or the one chosen.
+        page.spawn(dock(Node { right: Val::Px(0.0), top: Val::Px(TOP), bottom: Val::Px(LOW), width: Val::Px(290.0), border: UiRect::left(Val::Px(1.0)), ..docked(default()) })).with_children(|c| {
+            strip(c, faces, "INSPECTOR", match editor.chosen { Some(_) => "CHANGES AT ONCE", None if select => "", None => "IN HAND" });
+            c.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), padding: UiRect::all(Val::Px(10.0)), ..default() }).with_children(|c| {
+                if select && editor.chosen.is_none() {
+                    // Nothing to inspect: say how to, and what there is.
+                    c.spawn(text(faces, "NOTHING CHOSEN", 18.0, INK, true));
+                    c.spawn(text(faces, if menu.device.is_pad() { "MOVE THE CURSOR TO A PART AND TAKE IT" } else { "CLICK A PART, HERE OR IN THE SCENE LIST" }, 10.0, accent.lerp(INK, 0.45), false));
+                    heading(c, faces, "LEVEL");
+                    let count = |k: Kind| editor.level.pieces.iter().filter(|p| p.kind == k).count();
+                    for (name, value) in [("WORLD", crate::campaign::WORLDS[world as usize % crate::campaign::WORLDS.len()].name.to_string()), ("PARTS", format!("{}", editor.level.pieces.len())), ("CHECKPOINTS", count(Kind::Check).to_string()), ("GEMS", count(Kind::Gem).to_string()), ("RELIC", if count(Kind::Relic) > 0 { "HIDDEN" } else { "NONE YET" }.into())] {
+                        c.spawn(Node { justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                            r.spawn(text(faces, name, 11.0, DIM.lerp(INK, 0.4), false));
+                            r.spawn(text(faces, value, 11.0, INK, false));
+                        });
+                    }
+                    return;
+                }
+                let many = if editor.chosen.is_some() { 1 } else { editor.hand.len() };
+                c.spawn(Node { column_gap: Val::Px(10.0), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                    if many == 1 && let Some(image) = studio.picture(world, first.kind) {
+                        top.spawn((Node { width: Val::Px(84.0), height: Val::Px(50.0), flex_shrink: 0.0, ..default() }, ImageNode::new(image), BackgroundColor(paint(INK, 0.06)), BorderRadius::all(Val::Px(5.0))));
+                    }
+                    top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), flex_shrink: 1.0, ..default() }).with_children(|t| {
+                        t.spawn(text(faces, if many > 1 { format!("{many} PIECES") } else { first.kind.title().into() }, 18.0, INK, true));
+                        t.spawn(text(faces, if many > 1 { "PLACE AS OFTEN AS YOU LIKE" } else { first.kind.blurb() }, 10.0, accent.lerp(INK, 0.45), false));
+                    });
+                });
+                let grid = || Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(5.0), row_gap: Val::Px(5.0), ..default() };
+                let own = dials.iter().take_while(|d| !matches!(d.knob, Knob::Turn | Knob::Grid | Knob::Chain)).count();
+                if own > 0 {
+                    heading(c, faces, "SHAPE AND LOOK");
+                    c.spawn(grid()).with_children(|g| {
+                        for (i, d) in dials[..own].iter().enumerate() {
+                            dial(g, faces, i, d, i == editor.knob, accent);
+                        }
+                    });
+                }
+                heading(c, faces, "PLACING");
                 c.spawn(grid()).with_children(|g| {
-                    for (i, d) in dials[..own].iter().enumerate() {
+                    for (i, d) in dials.iter().enumerate().skip(own) {
                         dial(g, faces, i, d, i == editor.knob, accent);
                     }
                 });
-            }
-            heading(c, faces, "PLACING");
-            c.spawn(grid()).with_children(|g| {
-                for (i, d) in dials.iter().enumerate().skip(own) {
-                    dial(g, faces, i, d, i == editor.knob, accent);
-                }
+                let at = if editor.chosen.is_some() { first.at } else { editor.cursor };
+                c.spawn(Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(Val::Px(3.0)), ..default() }).with_children(|r| {
+                    for (name, v, color) in [("X", at.x, Vec3::new(1.0, 0.35, 0.35)), ("Y", at.y, Vec3::new(0.45, 1.0, 0.4)), ("Z", at.z, Vec3::new(0.4, 0.65, 1.0))] {
+                        r.spawn((Node { width: Val::Px(84.0), height: Val::Px(22.0), align_items: AlignItems::Center, column_gap: Val::Px(8.0), padding: UiRect::horizontal(Val::Px(7.0)), ..default() }, BackgroundColor(paint(INK, 0.05)), BorderRadius::all(Val::Px(4.0)))).with_children(|b| {
+                            b.spawn(text(faces, name, 11.0, color, false));
+                            b.spawn(text(faces, format!("{:.1}", v as f32 * 0.5), 11.0, INK, false));
+                        });
+                    }
+                });
             });
         });
-        // The level.
-        page.spawn(glass(Node { right: Val::Px(16.0), top: Val::Px(16.0), width: Val::Px(270.0), ..column(6.0) })).with_children(|c| {
-            c.spawn(text(faces, editor.level.name.clone(), 20.0, INK, true));
-            heading(c, faces, campaign::WORLDS[world as usize % 5].name);
-            let line = |a: &str, b: String| ui::pair(a, b).size(12.0).color(DIM.lerp(INK, 0.55));
-            ui::words(c, faces, &line("PIECES", format!("{} / {MAX_PIECES}", editor.level.pieces.len())));
-            let full = editor.level.pieces.len() as f32 / MAX_PIECES as f32;
-            c.spawn((Node { height: Val::Px(4.0), ..default() }, BackgroundColor(paint(INK, 0.12)), BorderRadius::MAX)).with_child((Node { width: Val::Percent((full * 100.0).max(1.5)), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(accent, 1.0)), BorderRadius::MAX));
-            ui::words(c, faces, &line("CURSOR HEIGHT", format!("{:.1} M", editor.cursor.y as f32 * 0.5)));
-            match editor.missing() {
-                Some(what) => c.spawn(text(faces, what, 12.0, crate::race::GOLD, false)),
-                None => c.spawn(text(faces, format!("AUTHOR TIME  {}", clock(editor.level.par)), 12.0, crate::race::GOOD, false)),
-            };
-        });
+        // ---- What is going on, over the view.
         let shout = match editor.area {
             Area::First => "MARK ONE CORNER",
             Area::Second(_) => "MARK THE OTHER CORNER",
             Area::No => note,
         };
+        let window = |node: Node| Node { position_type: PositionType::Absolute, left: Val::Px(196.0), right: Val::Px(290.0), justify_content: JustifyContent::Center, ..node };
         if !shout.is_empty() {
-            page.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top: Val::Px(150.0), justify_content: JustifyContent::Center, ..default() }).with_child((text(faces, shout, 32.0, INK, true), TextShadow { offset: Vec2::splat(3.0), color: paint(Vec3::ZERO, 0.8) }));
+            page.spawn(Node { top: Val::Px(TOP + if step.is_some() && settings.show_tips { 112.0 } else { 14.0 }), ..window(default()) }).with_child((text(faces, shout, 26.0, INK, true), TextShadow { offset: Vec2::splat(3.0), color: paint(Vec3::ZERO, 0.8) }));
         }
-        // The dock: shelves as tabs, parts as cards, and what the buttons do.
-        page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(12.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() }).with_children(|dock| {
-            dock.spawn(glass(Node { position_type: PositionType::Relative, width: Val::Px(1_172.0), align_items: AlignItems::Center, padding: UiRect::axes(Val::Px(14.0), Val::Px(9.0)), ..column(8.0) })).with_children(|c| {
-                c.spawn(row(4.0)).with_children(|r| {
-                    for (i, (name, _)) in Kind::SHELVES.iter().enumerate() {
-                        let here = i == editor.shelf;
-                        r.spawn((
-                            Touch::Shelf(i),
-                            Interaction::default(),
-                            Node { width: Val::Px(112.0), height: Val::Px(26.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-                            BackgroundColor(if here { paint(accent, 1.0) } else { paint(INK, 0.05) }),
-                            BorderRadius::all(Val::Px(8.0)),
-                        ))
-                        .with_child(text(faces, *name, 12.0, if here { Vec3::splat(0.01) } else { DIM.lerp(INK, 0.55) }, false));
-                    }
-                });
-                c.spawn(Node { height: Val::Px(92.0), ..row(6.0) }).with_children(|r| {
-                    for (i, kind) in Kind::SHELVES[editor.shelf].1.iter().enumerate() {
-                        let here = i == editor.slot;
-                        r.spawn((
-                            Touch::Slot(i),
-                            Interaction::default(),
-                            Node { width: Val::Px(108.0), height: Val::Px(92.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect { top: Val::Px(3.0), bottom: Val::Px(6.0), ..default() }, border: UiRect::all(Val::Px(2.0)), ..default() },
-                            BackgroundColor(if here { paint(accent, 0.24) } else { paint(INK, 0.055) }),
-                            BorderColor(if here { paint(accent, 1.0) } else { Color::NONE }),
-                            BorderRadius::all(Val::Px(10.0)),
-                        ))
-                        .with_children(|card| {
-                            let mut shot = card.spawn(Node { width: Val::Px(100.0), height: Val::Px(60.0), ..default() });
-                            if let Some(image) = studio.picture(world, *kind) {
-                                shot.insert(ImageNode::new(image).with_color(Color::WHITE.with_alpha(if here { 1.0 } else { 0.85 })));
-                            }
-                            card.spawn(text(faces, kind.title(), 9.5, if here { INK } else { DIM.lerp(INK, 0.6) }, false));
+        let pad = menu.device.is_pad();
+        // The first steps, one at a time, until each has been done once.
+        if let Some(n) = step.filter(|_| settings.show_tips) {
+            let (id, what, why) = STEPS[n];
+            let say = |keys: &str, sticks: &str| if pad { sticks.to_string() } else { keys.to_string() };
+            let two = |a: Do, b: Do| format!("{} {}", on_key(a), on_key(b));
+            let button = match id {
+                "ed-move" => say("W A S D", "LEFT STICK"),
+                "ed-look" => say("RIGHT MOUSE", "RIGHT STICK"),
+                "ed-part" => two(Do::LastPiece, Do::NextPiece),
+                "ed-place" => on_key(Do::Place),
+                "ed-turn" => on_key(Do::Turn),
+                "ed-high" => two(Do::Lower, Do::Raise),
+                "ed-knob" => say("ARROWS", "D-PAD"),
+                "ed-shelf" => on_key(Do::Shelf),
+                "ed-choose" => on_key(Do::Grab),
+                "ed-undo" => on_key(Do::Undo),
+                _ if pad => format!("HOLD {} + {}", on_key(Do::Shelf), on_key(Do::Place)),
+                _ => on_key(Do::Test),
+            };
+            page.spawn(Node { top: Val::Px(TOP + 12.0), ..window(default()) }).with_children(|c| {
+                c.spawn((Node { width: Val::Px(500.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), padding: UiRect::axes(Val::Px(16.0), Val::Px(11.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(BACK, 0.92)), BorderColor(paint(accent, 1.0)), BorderRadius::all(Val::Px(8.0)))).with_children(|t| {
+                    t.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                        r.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
+                            cap(r, faces, &button, "");
+                            r.spawn(text(faces, what, 20.0, INK, true));
                         });
-                    }
+                        if pad {
+                            r.spawn(text(faces, format!("{} / {}", n + 1, STEPS.len()), 11.0, DIM.lerp(INK, 0.4), false));
+                        } else {
+                            self::button(r, faces, Tap::Skip, "SKIP", "", false, accent);
+                        }
+                    });
+                    t.spawn(text(faces, why, 11.5, accent.lerp(INK, 0.5), false));
+                    t.spawn(Node { column_gap: Val::Px(4.0), ..default() }).with_children(|r| {
+                        for (i, s) in STEPS.iter().enumerate() {
+                            let done = profile.seen.iter().any(|d| d == s.0);
+                            r.spawn((Node { flex_grow: 1.0, height: Val::Px(4.0), ..default() }, BackgroundColor(if done { paint(crate::race::GOOD, 1.0) } else if i == n { paint(accent, 1.0) } else { paint(INK, 0.18) }), BorderRadius::all(Val::Px(2.0))));
+                        }
+                    });
                 });
-                c.spawn(row(17.0)).with_children(|r| {
-                    let knobs = if menu.device.is_pad() { "D-PAD" } else { "ARROWS" };
-                    for (action, what) in [(Do::Place, "PLACE"), (Do::Grab, "GRAB"), (Do::Delete, "DELETE"), (Do::Turn, "TURN")] {
-                        cap(r, faces, &menu.prompt(&settings, action), what);
-                    }
-                    cap(r, faces, knobs, "KNOBS");
-                    for (action, what) in [(Do::Shelf, "SHELF"), (Do::NextPiece, "NEXT"), (Do::Raise, "UP"), (Do::Lower, "DOWN"), (Do::Undo, "UNDO"), (Do::Tools, "TOOLS")] {
-                        cap(r, faces, &menu.prompt(&settings, action), what);
-                    }
+            });
+        }
+        // Every button of the pad, and what it does right now.
+        if pad && (settings.edit_guide == 2 || editor.more) {
+            let two = |a: Do, b: Do| format!("{} {}", on_key(a), on_key(b));
+            let chosen = editor.chosen.is_some();
+            let more = on_key(Do::Shelf);
+            let list: Vec<(String, &str)> = if editor.more {
+                vec![
+                    (on_key(Do::Place), "PLAY THE LEVEL"),
+                    (on_key(Do::Grab), if select { "BUILD AGAIN" } else { "SELECT PARTS" }),
+                    (on_key(Do::Turn), "GRID SIZE"),
+                    (on_key(Do::Delete), "CHAIN ON OR OFF"),
+                    (two(Do::LastPiece, Do::NextPiece), "OTHER SHELF"),
+                    ("RIGHT STICK".into(), "NEARER, FURTHER"),
+                    (on_key(Do::Undo), "REDO"),
+                ]
+            } else {
+                vec![
+                    ("LEFT STICK".into(), "MOVE THE CURSOR"),
+                    ("RIGHT STICK".into(), "LOOK AROUND"),
+                    (two(Do::Lower, Do::Raise), "LOWER, HIGHER"),
+                    (on_key(Do::Place), if select { "CHOOSE" } else if !editor.lifted.is_empty() { "PUT DOWN" } else { "PLACE" }),
+                    (on_key(Do::Grab), if chosen { "PICK IT UP" } else { "CHOOSE A PLACED PART" }),
+                    (on_key(Do::Turn), "TURN"),
+                    (on_key(Do::Delete), "DELETE"),
+                    (two(Do::LastPiece, Do::NextPiece), if select { "NEXT IN THE SCENE" } else { "OTHER PART" }),
+                    ("D-PAD".into(), "KNOBS"),
+                    (on_key(Do::Pick), "COPY A PLACED PART"),
+                    (on_key(Do::Undo), "UNDO"),
+                    (more.clone(), "NEXT SHELF"),
+                    (format!("HOLD {more}"), "MORE BUTTONS"),
+                    (on_key(Do::Tools), if select || !editor.lifted.is_empty() { "BACK" } else { "MENU" }),
+                ]
+            };
+            page.spawn((
+                Node { position_type: PositionType::Absolute, left: Val::Px(204.0), bottom: Val::Px(LOW + 8.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), padding: UiRect::all(Val::Px(9.0)), ..default() },
+                BackgroundColor(paint(BACK, 0.80)),
+                BorderRadius::all(Val::Px(7.0)),
+            ))
+            .with_children(|c| {
+                c.spawn(text(faces, if editor.more { format!("WHILE YOU HOLD {more}") } else { "BUTTONS".into() }, 11.0, accent.lerp(INK, 0.3), false));
+                for (key, what) in list {
+                    c.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(8.0), height: Val::Px(21.0), ..default() }).with_children(|r| {
+                        r.spawn((Node { width: Val::Px(84.0), height: Val::Px(19.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(paint(INK, 0.92)), BorderRadius::all(Val::Px(4.0)))).with_child(text(faces, key, 10.5, Vec3::splat(0.01), false));
+                        r.spawn(text(faces, what, 11.0, INK, false));
+                    });
+                }
+                if !editor.more {
+                    c.spawn(text(faces, "HIDE THIS IN THE MENU", 9.0, DIM.lerp(INK, 0.2), false));
+                }
+            });
+        }
+        page.spawn(Node { bottom: Val::Px(LOW + 8.0), ..window(default()) }).with_children(|c| {
+            if settings.edit_guide == 0 || pad && (settings.edit_guide == 2 || editor.more) {
+                return;
+            }
+            c.spawn((Node { column_gap: Val::Px(12.0), padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)), ..default() }, BackgroundColor(paint(BACK, 0.72)), BorderRadius::all(Val::Px(7.0)))).with_children(|r| {
+                let knobs = if menu.device.is_pad() { "D-PAD" } else { "ARROWS" };
+                let hints: Vec<(String, &str)> = if !editor.lifted.is_empty() {
+                    vec![(on_key(Do::Place), "PUT DOWN"), (on_key(Do::Turn), "TURN"), (on_key(Do::Tools), "PUT BACK")]
+                } else if editor.chosen.is_some() {
+                    vec![(knobs.into(), "KNOBS"), (on_key(Do::Grab), "MOVE IT"), (on_key(Do::Turn), "TURN"), (on_key(Do::Delete), "DELETE"), (on_key(Do::Tools), "DONE")]
+                } else if select {
+                    vec![(if menu.device.is_pad() { on_key(Do::Place) } else { "CLICK".into() }, "CHOOSE A PART"), (on_key(Do::NextPiece), "NEXT IN LIST"), (on_key(Do::Tools), "BUILD AGAIN")]
+                } else {
+                    vec![(on_key(Do::Place), "PLACE"), (on_key(Do::Turn), "TURN"), (knobs.into(), "KNOBS"), (format!("{} {}", on_key(Do::Lower), on_key(Do::Raise)), "HEIGHT"), (on_key(Do::Grab), "CHOOSE PLACED")]
+                };
+                for (key, what) in hints {
+                    cap(r, faces, &key, what);
+                }
+            });
+        });
+        // ---- Parts.
+        page.spawn(dock(Node { left: Val::Px(0.0), right: Val::Px(0.0), bottom: Val::Px(0.0), height: Val::Px(LOW), border: UiRect::top(Val::Px(1.0)), ..docked(default()) })).with_children(|c| {
+            c.spawn((Node { height: Val::Px(32.0), column_gap: Val::Px(2.0), align_items: AlignItems::FlexEnd, padding: UiRect::left(Val::Px(8.0)), ..default() }, BackgroundColor(paint(EDGE * 0.7, 1.0)))).with_children(|r| {
+                for (i, (name, kinds)) in Kind::SHELVES.iter().enumerate() {
+                    let here = i == editor.shelf;
+                    r.spawn((
+                        Touch::Shelf(i),
+                        Interaction::default(),
+                        Node { width: Val::Px(116.0), height: Val::Px(28.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: Val::Px(7.0), border: UiRect::top(Val::Px(2.0)), ..default() },
+                        BackgroundColor(if here { paint(BACK, 1.0) } else { Color::NONE }),
+                        BorderColor(if here { paint(accent, 1.0) } else { Color::NONE }),
+                    ))
+                    .with_children(|t| {
+                        t.spawn((Node { width: Val::Px(8.0), height: Val::Px(8.0), ..default() }, BackgroundColor(paint(swatch(kinds[0]), 1.0)), BorderRadius::all(Val::Px(2.0))));
+                        t.spawn(text(faces, *name, 11.5, if here { INK } else { DIM.lerp(INK, 0.4) }, false));
+                    });
+                }
+                r.spawn(Node { height: Val::Px(28.0), align_items: AlignItems::Center, column_gap: Val::Px(10.0), margin: UiRect::left(Val::Px(12.0)), ..default() }).with_children(|k| {
+                    cap(k, faces, &on_key(Do::Shelf), "SHELF");
                 });
+            });
+            c.spawn(Node { flex_grow: 1.0, padding: UiRect::horizontal(Val::Px(8.0)), ..row(6.0) }).with_children(|r| {
+                for (i, kind) in Kind::SHELVES[editor.shelf].1.iter().enumerate() {
+                    let here = i == editor.slot && !select;
+                    r.spawn((
+                        Touch::Slot(i),
+                        Interaction::default(),
+                        Node { width: Val::Px(120.0), height: Val::Px(112.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect { top: Val::Px(5.0), bottom: Val::Px(7.0), ..default() }, border: UiRect::all(Val::Px(2.0)), ..default() },
+                        BackgroundColor(if here { paint(accent, 0.24) } else { paint(EDGE, 0.8) }),
+                        BorderColor(if here { paint(accent, 1.0) } else { Color::NONE }),
+                        BorderRadius::all(Val::Px(6.0)),
+                    ))
+                    .with_children(|card| {
+                        let mut shot = card.spawn(Node { width: Val::Px(112.0), height: Val::Px(67.0), ..default() });
+                        if let Some(image) = studio.picture(world, *kind) {
+                            shot.insert(ImageNode::new(image).with_color(Color::WHITE.with_alpha(if here { 1.0 } else { 0.88 })));
+                        }
+                        card.spawn(text(faces, kind.title(), 10.5, if here { INK } else { DIM.lerp(INK, 0.65) }, false));
+                    });
+                }
             });
         });
     });

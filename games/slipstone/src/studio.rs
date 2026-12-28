@@ -96,6 +96,9 @@ pub fn photograph(
         let open = Kind::SHELVES[editor.shelf()].1.iter();
         open.chain(Kind::SHELVES.iter().flat_map(|(_, kinds)| kinds.iter())).copied().find(|k| studio.shots.get(&(world, *k)).is_none_or(|s| s.1 <= round))
     });
+    // The very first one was taken before anything was warm: again, soon.
+    let taken = studio.shots.values().map(|s| s.1 as u32).sum::<u32>();
+    let next = if taken == 3 { studio.shots.keys().find(|(w, k)| *w == world && *k == Kind::SHELVES[editor.shelf()].1[0]).map(|(_, k)| *k).or(next) } else { next };
     let Some(kind) = next else { return };
     let p = posed(kind);
     let root = commands.spawn((Transform::from_translation(FAR_AWAY), Visibility::default())).id();

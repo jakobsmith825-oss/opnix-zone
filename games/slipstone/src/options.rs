@@ -20,7 +20,7 @@ pub struct Setting {
     pub set: fn(&mut Settings, f32),
 }
 
-pub const TABS: [&str; 5] = ["PLAY", "PICTURE", "SCREEN", "SOUND", "CONTROLS"];
+pub const TABS: [&str; 7] = ["PLAY", "PICTURE", "SCREEN", "SOUND", "CAMERA", "CONTROLLER", "MOUSE AND KEYS"];
 
 macro_rules! slide {
     ($tab:expr, $title:expr, $field:ident, $lo:expr, $hi:expr, $step:expr, $about:expr) => {
@@ -46,6 +46,7 @@ pub static SETTINGS: &[Setting] = &[
     switch!(0, "TIPS WHILE PLAYING", show_tips, "SHOWS WHICH BUTTON DOES WHAT UNTIL YOU HAVE USED IT"),
     switch!(0, "FALLING STARTS OVER", hardcore, "A FALL PUTS YOU BACK AT THE START, CLOCK AND ALL. FOR SPEEDRUNS"),
     switch!(0, "ASSIST: STRONG BRAKES", brakes, "LET GO AND THE MARBLE STOPS QUICKLY. TIMES STILL COUNT"),
+    pick!(0, "BUTTON GUIDE IN THE EDITOR", edit_guide, &["OFF", "SHORT", "EVERYTHING"], "SHOWS WHAT EVERY BUTTON DOES WHILE YOU BUILD"),
     // ---- Picture
     slide!(1, "MARBLE OUTLINE", outline, 0.0, 1.0, 0.1, "A LINE ROUND THE MARBLE SO IT STANDS OUT. ZERO TURNS IT OFF"),
     switch!(1, "MARBLE LIGHT", marble_light, "THE MARBLE LIGHTS THE TRACK AROUND IT"),
@@ -61,10 +62,6 @@ pub static SETTINGS: &[Setting] = &[
     // ---- Screen
     switch!(2, "FULLSCREEN", fullscreen, "FILL THE WHOLE SCREEN"),
     switch!(2, "WAIT FOR SCREEN", vsync, "NO TEARING. OFF: A LITTLE QUICKER TO ANSWER"),
-    slide!(2, "FIELD OF VIEW", fov, 50.0, 110.0, 5.0, "WIDER FEELS FASTER"),
-    slide!(2, "CAMERA DISTANCE", camera_distance, 0.6, 1.8, 0.1, "HOW FAR BEHIND THE MARBLE"),
-    slide!(2, "CAMERA HEIGHT", camera_height, 0.4, 1.8, 0.1, "LOW AND FAST, OR HIGH AND CLEAR"),
-    slide!(2, "SCREEN SHAKE", shake, 0.0, 1.0, 0.1, "ZERO TURNS IT OFF"),
     slide!(2, "SIZE OF NUMBERS", hud_size, 0.6, 1.6, 0.1, "CLOCK, SPEED AND GEMS WHILE RACING"),
     switch!(2, "SHOW SPEED", show_speed, "THE SPEEDOMETER"),
     pick!(2, "SPEED IN", units, &["KM/H", "MPH", "M/S"], "WHAT THE SPEEDOMETER COUNTS"),
@@ -75,14 +72,32 @@ pub static SETTINGS: &[Setting] = &[
     slide!(3, "MUSIC", music, 0.0, 1.0, 0.1, "IT DRIVES HARDER THE FASTER YOU GO"),
     slide!(3, "ROLLING AND WIND", rolling, 0.0, 1.0, 0.1, "HEARING YOUR SPEED HELPS"),
     switch!(3, "QUIET WHEN AWAY", quiet_away, "SILENT WHILE ANOTHER WINDOW IS IN FRONT"),
-    // ---- Controls
-    slide!(4, "CAMERA SPEED", camera_speed, 0.2, 3.0, 0.1, "RIGHT STICK AND MOUSE"),
-    slide!(4, "CAMERA FOLLOWS", camera_assist, 0.0, 1.0, 0.1, "TURNS BEHIND YOU BY ITSELF. ZERO: NEVER"),
-    switch!(4, "CAMERA UPSIDE DOWN", invert_y, "UP LOOKS DOWN"),
-    switch!(4, "CAMERA MIRRORED", invert_x, "LEFT LOOKS RIGHT"),
-    slide!(4, "RUMBLE", rumble, 0.0, 1.0, 0.1, "THE CONTROLLER SHAKES WITH HITS"),
-    Setting { id: "deadzone", tab: 4, title: "STICK DEAD ZONE", about: "RAISE IT IF THE MARBLE ROLLS WITH NOBODY TOUCHING THE STICK", shape: Shape::Slide(0.0, 0.4, 0.02), get: |s| s.tuning.deadzone, set: |s, v| s.tuning.deadzone = v },
-    Setting { id: "curve", tab: 4, title: "GENTLE STICK MIDDLE", about: "HIGHER: FINER CONTROL FOR SMALL PUSHES", shape: Shape::Slide(0.0, 1.0, 0.1), get: |s| s.tuning.curve, set: |s, v| s.tuning.curve = v },
+    // ---- Camera
+    slide!(4, "FOLLOWS BY ITSELF", camera_assist, 0.0, 1.0, 0.1, "HOW HARD THE CAMERA SWINGS IN BEHIND YOU. ZERO: YOU TURN IT, ALWAYS"),
+    slide!(4, "WAITS BEFORE FOLLOWING", follow_after, 0.2, 5.0, 0.2, "AFTER YOU TURN THE CAMERA, HOW LONG IT STAYS WHERE YOU PUT IT"),
+    switch!(4, "GOES BACK TO LEVEL", levels_out, "HEIGHT RETURNS TO NORMAL AFTER A WHILE. OFF: IT STAYS AS HIGH OR LOW AS YOU LEFT IT"),
+    slide!(4, "DISTANCE", camera_distance, 0.6, 1.8, 0.1, "HOW FAR BEHIND THE MARBLE"),
+    slide!(4, "HEIGHT", camera_height, 0.4, 1.8, 0.1, "LOW AND FAST, OR HIGH AND CLEAR"),
+    slide!(4, "FIELD OF VIEW", fov, 50.0, 110.0, 5.0, "WIDER FEELS FASTER"),
+    pick!(4, "CAMERA BUTTONS", swing, &["TURN WHILE HELD", "AN EIGHTH EACH", "A QUARTER EACH"], "THE SHOULDER BUTTONS (Z AND X ON A KEYBOARD) TURN THE CAMERA LEFT AND RIGHT"),
+    slide!(4, "CAMERA BUTTON SPEED", swing_speed, 0.3, 2.5, 0.1, "HOW FAST THOSE BUTTONS TURN IT"),
+    slide!(4, "SCREEN SHAKE", shake, 0.0, 1.0, 0.1, "ZERO TURNS IT OFF"),
+    // ---- Controller
+    slide!(5, "CAMERA LEFT AND RIGHT SPEED", look_x, 0.1, 3.0, 0.1, "HOW FAST THE CAMERA STICK TURNS YOU SIDEWAYS"),
+    slide!(5, "CAMERA UP AND DOWN SPEED", look_y, 0.0, 3.0, 0.1, "ZERO LOCKS THE HEIGHT, SO THE STICK ONLY TURNS"),
+    switch!(5, "SWAP LEFT AND RIGHT", swap_x, "OFF: PUSH RIGHT, LOOK RIGHT. ON: PUSH RIGHT, LOOK LEFT"),
+    switch!(5, "SWAP UP AND DOWN", swap_y, "OFF: PUSH UP, LOOK UP. ON: PUSH UP, LOOK DOWN"),
+    slide!(5, "SOFT CAMERA", look_smooth, 0.0, 1.0, 0.1, "HIGHER: STARTS AND STOPS GENTLY. ZERO: AT ONCE"),
+    slide!(5, "CAMERA STICK GENTLE MIDDLE", look_curve, 0.0, 1.0, 0.1, "HIGHER: SMALL PUSHES TURN SLOWLY, FULL PUSHES STILL TURN FAST"),
+    slide!(5, "CAMERA STICK DEAD ZONE", look_deadzone, 0.0, 0.4, 0.02, "RAISE IT IF THE CAMERA DRIFTS BY ITSELF"),
+    switch!(5, "SWAP THE STICKS", swap_sticks, "ROLL WITH THE RIGHT ONE, LOOK WITH THE LEFT ONE"),
+    Setting { id: "curve", tab: 5, title: "ROLLING STICK GENTLE MIDDLE", about: "HIGHER: FINER CONTROL FOR SMALL PUSHES", shape: Shape::Slide(0.0, 1.0, 0.1), get: |s| s.tuning.curve, set: |s, v| s.tuning.curve = v },
+    Setting { id: "deadzone", tab: 5, title: "ROLLING STICK DEAD ZONE", about: "RAISE IT IF THE MARBLE ROLLS WITH NOBODY TOUCHING THE STICK", shape: Shape::Slide(0.0, 0.4, 0.02), get: |s| s.tuning.deadzone, set: |s, v| s.tuning.deadzone = v },
+    slide!(5, "RUMBLE", rumble, 0.0, 1.0, 0.1, "THE CONTROLLER SHAKES WITH HITS"),
+    // ---- Mouse and keys
+    slide!(6, "MOUSE SPEED", camera_speed, 0.2, 3.0, 0.1, "HOW FAR THE CAMERA TURNS FOR A MOVE OF THE MOUSE"),
+    switch!(6, "SWAP LEFT AND RIGHT", mouse_swap_x, "ON: MOVE RIGHT, LOOK LEFT"),
+    switch!(6, "SWAP UP AND DOWN", mouse_swap_y, "ON: PUSH AWAY, LOOK DOWN"),
 ];
 
 impl Setting {
@@ -91,6 +106,7 @@ impl Setting {
         match self.shape {
             Shape::Switch => if v > 0.5 { "ON" } else { "OFF" }.into(),
             Shape::Pick(names) => names[(v as usize).min(names.len() - 1)].into(),
+            Shape::Slide(..) if self.id == "follow_after" => format!("{v:.1} SEC"),
             Shape::Slide(_, hi, _) if hi > 10.0 => format!("{v:.0}"),
             Shape::Slide(..) => format!("{:.0}%", v * 100.0),
         }

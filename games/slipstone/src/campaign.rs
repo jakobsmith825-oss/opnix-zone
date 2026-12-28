@@ -1,4 +1,4 @@
-//! The campaign: five worlds of six levels, laid out with a [`Track`] - a cursor that moves
+//! The campaign: five worlds of ten levels, laid out with a [`Track`] - a cursor that moves
 //! along and leaves pieces behind it, and the route a good player takes with them.
 
 use crate::{
@@ -18,13 +18,13 @@ pub struct WorldInfo {
 
 pub const WORLDS: [WorldInfo; 5] = [
     WorldInfo { name: "SKY GARDENS", blurb: "GRASS, STONE AND A LONG WAY DOWN", medals: 0 },
-    WorldInfo { name: "NEON HARBOR", blurb: "NIGHT LANES OVER A SLEEPING CITY", medals: 6 },
-    WorldInfo { name: "GLASSWIND", blurb: "ICE, WIND AND THIN BRIDGES", medals: 16 },
-    WorldInfo { name: "CINDERWORKS", blurb: "MACHINES ABOVE A SEA OF FIRE", medals: 30 },
-    WorldInfo { name: "FAR ORBIT", blurb: "WHERE DOWN IS A SUGGESTION", medals: 46 },
+    WorldInfo { name: "NEON HARBOR", blurb: "NIGHT LANES OVER A SLEEPING CITY", medals: 10 },
+    WorldInfo { name: "GLASSWIND", blurb: "ICE, WIND AND THIN BRIDGES", medals: 28 },
+    WorldInfo { name: "CINDERWORKS", blurb: "MACHINES ABOVE A SEA OF FIRE", medals: 52 },
+    WorldInfo { name: "FAR ORBIT", blurb: "WHERE DOWN IS A SUGGESTION", medals: 80 },
 ];
 
-pub const LEVELS_PER_WORLD: usize = 6;
+pub const LEVELS_PER_WORLD: usize = 10;
 
 pub struct Entry {
     pub level: Level,
@@ -335,6 +335,90 @@ impl Track {
         self
     }
 
+    /// Right round and upside down; `side` is the way it twists.
+    fn corkscrew(&mut self, radius: i32, length: i32, side: i32) -> &mut Self {
+        self.runway();
+        self.put(Kind::Corkscrew, [0, 0, 0], &[radius, 7, length, (side > 0) as i32]);
+        self.at = geometry::exit(self.pieces.last().unwrap()).0;
+        self.flat(10);
+        self.act(Act::Fly);
+        self
+    }
+
+    /// Thin rails instead of a floor.
+    fn rails(&mut self, length: i32, rise: i32) -> &mut Self {
+        self.put(Kind::Rails, [0, 0, 0], &[length, rise, 0]);
+        self.at = self.spot([0, rise, length]);
+        self.way(Act::Roll);
+        self
+    }
+
+    /// A platform that takes you `up` once you are on it.
+    fn lift(&mut self, up: i32, tenths: i32) -> &mut Self {
+        let size = 10;
+        self.put(Kind::Lift, [0, 0, size / 2 + 1], &[size, size, up, tenths, 12, 0]);
+        let piece = self.last();
+        self.halt(Act::Board(piece, 1.2));
+        self.speed = 9.0;
+        self.way_at([0, 0, size / 2 + 1], Act::Ride(piece, 6.5));
+        self.at = self.spot([0, up, size + 2]);
+        self.way_at([0, 0, 3], Act::Roll);
+        self.speed = 16.0;
+        self
+    }
+
+    /// A trampoline across a hole, on to a floor `up` higher.
+    fn bounce(&mut self, power: i32, ahead: i32, up: i32, speed: f32) -> &mut Self {
+        let width = self.width;
+        self.fast(speed);
+        self.put(Kind::Trampoline, [0, 0, 5], &[width, 10, power]);
+        let before = std::mem::replace(&mut self.speed, speed);
+        self.way_at([0, 0, 5], Act::Fly);
+        self.at = self.spot([0, up, 10 + ahead]);
+        self.way_at([0, 0, 6], Act::Fly);
+        self.speed = before;
+        self
+    }
+
+    /// A wave of tiles for a floor.
+    fn piano(&mut self, length: i32, high: i32, tenths: i32) -> &mut Self {
+        let width = self.width;
+        self.put(Kind::Piano, [0, 0, 0], &[width, length, length / 5, high, tenths]);
+        self.at = self.spot([0, 0, length]);
+        self.way(Act::Roll);
+        self
+    }
+
+    /// Logs side by side across the way, turning with you or against you.
+    fn logs(&mut self, count: i32, speed: i32) -> &mut Self {
+        let width = self.width;
+        self.fast(12.0);
+        for i in 0..count {
+            self.put(Kind::Roller, [0, 0, 3 + i * 6], &[4, width, if i % 2 == 0 { speed } else { speed / 2 }, 1]);
+        }
+        self.at = self.spot([0, 0, count * 6]);
+        self.way(Act::Roll);
+        self
+    }
+
+    /// Glass across the last floor that only speed breaks.
+    fn glass(&mut self, back: i32, speed: i32) -> &mut Self {
+        let width = self.width;
+        self.put(Kind::Smash, [0, 0, -back], &[width, 8, speed, 0]);
+        self
+    }
+
+    fn key(&mut self, off: [i32; 3], color: i32) -> &mut Self {
+        self.put(Kind::Key, off, &[color]);
+        self
+    }
+
+    fn door(&mut self, back: i32, color: i32) -> &mut Self {
+        let width = self.width;
+        self.put(Kind::Door, [0, 0, -back], &[width, 7, color]);
+        self
+    }
+
     fn goal(&mut self) -> &mut Self {
         self.wide(14);
         self.skinned(Skin::Accent, |t| {
@@ -427,6 +511,41 @@ fn rolling_hills() -> Entry {
     t.pace(16.0).flat(20).relic([0, 9, -4]).wave(70, -6, 2, 5).flat(12).goal().build(0)
 }
 
+fn lily_pads() -> Entry {
+    let mut t = Track::new("LILY PADS", "Trampolines throw you further if you hold jump.");
+    t.wide(12).flat(26).bounce(15, 12, 6, 11.0).wide(16).flat(26).check().wide(12).right(18, 10).flat(16).bounce(16, 14, 8, 11.0).wide(16).flat(26).check();
+    t.relic([0, 13, -8]).wide(12).left(18, 10).flat(16).bounce(17, 20, -4, 13.0).wide(18).flat(34).goal().build(0)
+}
+
+fn log_ride() -> Entry {
+    let mut t = Track::new("LOG RIDE", "The logs never stop. Neither should you.");
+    t.flat(26).logs(6, 5).flat(20).check().right(20, 26).flat(14).logs(7, -5).flat(22).check().hill(-10, 26).left(22, 30).flat(16).logs(8, 8).flat(12);
+    t.relic([-13, 3, -6]);
+    t.put(Kind::Box, [-13, 3, -6], &[6, 1, 6]);
+    t.ramp(4, 12).fly(20, -8).wide(14).flat(40).goal().build(0)
+}
+
+fn greenhouse() -> Entry {
+    let mut t = Track::new("THE GREENHOUSE", "Doors want keys. Glass wants speed.");
+    t.flat(16).wide(30).flat(36);
+    // The key grows on a mound in the corner.
+    t.put(Kind::Dome, [-9, 0, -12], &[7, 3]);
+    t.key([-9, 3, -12], 5);
+    t.route.pop();
+    t.speed = 9.0;
+    t.way_at([-9, 0, -26], Act::Roll).way_at([-9, 3, -12], Act::Roll).way_at([-2, 0, -4], Act::Roll);
+    t.speed = 16.0;
+    t.way(Act::Roll);
+    t.wide(10).flat(20).door(8, 5).check().hill(-10, 26).flat(30).boost(18, 28).glass(4, 18).right(24, 34).flat(18).check();
+    t.relic([0, 9, -8]).flat(20).boost(12, 30).flat(16).glass(6, 20).flat(20).left(24, 34).goal().build(0)
+}
+
+fn skylark() -> Entry {
+    let mut t = Track::new("SKYLARK", "No brakes. The whole garden in one breath.");
+    t.flat(18).boost(6, 32).flat(16).corkscrew(7, 44, 1).flat(16).bend(1, 28, 40, -8).flat(14).boost(6, 34).looped(10, 1).flat(16).check();
+    t.bend(-1, 28, 40, -8).flat(12).boost(4, 32).ramp(6, 14).fly(40, -10).wide(14).flat(54).relic([0, 9, -30]).wide(10).bend(-1, 28, 40, 0).flat(20).goal().build(0)
+}
+
 // ---- Neon Harbor -------------------------------------------------------------------------
 
 fn green_light() -> Entry {
@@ -508,6 +627,55 @@ fn the_drop() -> Entry {
         t.put(Kind::Hoop, [0, 3 - i, 12 + 18 * i], &[8, 28]);
     }
     t.fly(48, -10).wide(14).flat(50).check().wide(10).spiral(-1, 20, 30, -20, 4).flat(24).tube(6, 40, 0).flat(16).goal().build(1)
+}
+
+fn soundcheck() -> Entry {
+    let mut t = Track::new("SOUNDCHECK", "Ride the crest and it carries you. Meet it and it stops you.");
+    t.flat(24).piano(40, 2, 40).flat(16).check().right(20, 28).flat(12).piano(50, 2, 34).flat(16).left(20, 28).check();
+    t.relic([0, 9, 24]).piano(60, 3, 30).flat(20).hill(-8, 22).goal().build(1)
+}
+
+fn keycard() -> Entry {
+    let mut t = Track::new("KEYCARD", "Red opens blue's room. Blue opens the way out.");
+    t.wide(14).flat(20).wide(50).flat(20);
+    // Two side rooms, each behind a wall with a gap; the second gap is a door.
+    t.key([-20, 0, -5], 1);
+    t.skinned(Skin::Wall, |t| {
+        t.put(Kind::Box, [10, 5, -10], &[1, 5, 20]);
+    });
+    t.pieces.pop();
+    t.skinned(Skin::Wall, |t| {
+        t.put(Kind::Box, [10, 5, -16], &[1, 5, 8]);
+        t.put(Kind::Box, [10, 5, -2], &[1, 5, 4]);
+    });
+    t.rot = (t.rot + 1) % 4;
+    let door = t.at + geometry::spin(IVec3::new(10, 0, 8), (t.rot + 3) % 4);
+    t.pieces.push(Piece { rot: t.rot, skin: t.skin, at: door, ..Piece::new(Kind::Door, door) });
+    t.pieces.last_mut().unwrap().p[..3].copy_from_slice(&[8, 7, 1]);
+    t.rot = (t.rot + 3) % 4;
+    t.key([20, 0, -8], 2);
+    t.route.pop();
+    t.speed = 8.0;
+    t.way_at([-6, 0, -14], Act::Roll).way_at([-20, 0, -5], Act::Roll).way_at([-6, 0, -8], Act::Roll).way_at([6, 0, -8], Act::Roll).way_at([20, 0, -8], Act::Roll).way_at([6, 0, -8], Act::Roll).way_at([0, 0, -4], Act::Roll);
+    t.speed = 14.0;
+    t.way(Act::Roll);
+    t.wide(10).flat(20).door(10, 2).check().right(20, 26).flat(20).relic([12, 3, -8]);
+    t.put(Kind::Box, [12, 3, -8], &[6, 1, 6]);
+    t.gap(12, 0).flat(24).goal().build(1)
+}
+
+fn elevator_pitch() -> Entry {
+    let mut t = Track::new("ELEVATOR PITCH", "Stand still, go up. Then make up for the lost time.");
+    t.flat(24).lift(20, 22).flat(20).check().right(20, 24).flat(18).boost(8, 28).ramp(5, 12).fly(26, -6).wide(14).flat(40).wide(10).check();
+    t.flat(8).lift(24, 24).flat(16).relic([-12, 0, -6]);
+    t.put(Kind::Box, [-12, 0, -6], &[6, 1, 6]);
+    t.check().spiral(-1, 22, 32, -36, 5).flat(20).goal().build(1)
+}
+
+fn twister() -> Entry {
+    let mut t = Track::new("TWISTER", "Speed holds you to the wall. Trust it.");
+    t.flat(20).boost(6, 32).flat(14).corkscrew(7, 42, 1).flat(18).boost(6, 32).corkscrew(8, 48, -1).flat(16).check().right(26, 38).flat(16).boost(6, 33).looped(9, -1).flat(14).boost(4, 33).corkscrew(7, 42, 1);
+    t.flat(16).check().left(26, 38).flat(14).relic([0, 9, -4]).boost(6, 30).ramp(6, 14).fly(34, -8).wide(14).flat(48).goal().build(1)
 }
 
 // ---- Glasswind ---------------------------------------------------------------------------
@@ -638,6 +806,60 @@ fn pendulum() -> Entry {
     t.flat(24).hill(-14, 34).goal().build(2)
 }
 
+fn glass_house() -> Entry {
+    let mut t = Track::new("GLASS HOUSE", "Hit it hard or not at all.");
+    t.flat(20).hill(-10, 26).flat(20).glass(6, 11).flat(16).check().right(22, 30).skinned(Skin::Ice, |t| {
+        t.hill(-14, 34).flat(20);
+    });
+    t.walls(20).glass(6, 18).flat(20).check().left(24, 34).flat(20).boost(14, 32).flat(16).glass(10, 22).glass(2, 16).flat(20);
+    t.relic([0, 9, 0]).hill(8, 24).flat(8).goal().build(2)
+}
+
+fn tightrope() -> Entry {
+    let mut t = Track::new("TIGHTROPE", "Two rails, one marble. Small pushes.");
+    t.flat(20).pace(11.0).rails(30, 0).flat(16).check().pace(12.0).right(18, 14).flat(12).pace(11.0).rails(40, -8).flat(16).check().pace(12.0).left(18, 14).flat(12).pace(11.0).rails(36, 4);
+    t.wide(14).flat(18).relic([13, -3, -8]);
+    t.put(Kind::Box, [13, -3, -8], &[6, 1, 6]);
+    t.wide(10).pace(14.0).hill(-8, 24).goal().build(2)
+}
+
+fn whirlpool() -> Entry {
+    let mut t = Track::new("WHIRLPOOL", "Everything ends up in the middle. So do you.");
+    let drain = |t: &mut Track| {
+        t.put(Kind::Funnel, [0, 0, 16], &[16, 9, 4]);
+        t.speed = 6.0;
+        t.way_at([0, -9, 16], Act::Roll);
+        t.at = t.spot([0, -18, 6]);
+        t.wide(20).flat(30);
+        t.wide(10);
+        t.speed = 14.0;
+        t.flat(14).check();
+    };
+    t.pace(10.0).flat(24);
+    drain(&mut t);
+    t.right(20, 24).pace(10.0).flat(16);
+    drain(&mut t);
+    t.relic([0, 10, -34]);
+    t.left(20, 26).flat(20).gap(12, 0).flat(22).goal().build(2)
+}
+
+fn bobsled() -> Entry {
+    let mut t = Track::new("BOBSLED", "Ice all the way down. High on the wall is the fast way.");
+    t.wide(12).flat(16);
+    t.skinned(Skin::Ice, |t| {
+        t.hill(-14, 34).bend(1, 30, 44, -6).bend(-1, 30, 44, -6).flat(12).hill(-12, 30);
+    });
+    t.flat(12).check();
+    t.skinned(Skin::Ice, |t| {
+        t.bend(-1, 32, 46, -6).flat(14).tube(8, 50, -10);
+    });
+    t.flat(14).check().relic([0, 9, -4]);
+    t.skinned(Skin::Ice, |t| {
+        t.bend(1, 30, 44, -4).hill(-10, 28);
+    });
+    t.flat(24).goal().build(2)
+}
+
 // ---- Cinderworks -------------------------------------------------------------------------
 
 fn pinwheel() -> Entry {
@@ -743,6 +965,83 @@ fn meltdown() -> Entry {
     t.flat(16).ferry(20, 8, 44).flat(20).check().hill(-14, 30).left(26, 38).flat(26).boost(10, 33).looped(10, 1).flat(16).relic([-14, 2, -6]);
     t.put(Kind::Box, [-14, 2, -6], &[6, 1, 6]);
     t.ramp(6, 14).fly(26, -8).wide(14).flat(54).goal().build(3)
+}
+
+fn sawmill() -> Entry {
+    let mut t = Track::new("SAWMILL", "Blades keep to their slots. Keep out of them.");
+    t.flat(24).wide(16);
+    // A slalom of blades, each running up and down its own side.
+    let saws = |t: &mut Track, count: i32, tenths: i32| {
+        t.flat(count * 16);
+        let end = t.route.pop().unwrap();
+        t.speed = 13.0;
+        for i in 0..count {
+            let (side, z) = (if i % 2 == 0 { 4 } else { -4 }, (i - count) * 16 + 8);
+            t.put(Kind::Saw, [side, 0, z], &[3, 10, tenths, i * 7]);
+            t.way_at([-side, 0, z - 4], Act::Roll).way_at([-side, 0, z + 4], Act::Roll);
+        }
+        t.speed = 16.0;
+        t.route.push(end);
+        t.flat(8);
+    };
+    t.flat(14);
+    saws(&mut t, 3, 28);
+    t.check().wide(12).right(20, 24).flat(14).logs(6, 6).flat(18).check().wide(16).flat(14);
+    saws(&mut t, 4, 24);
+    t.relic([-14, 2, -26]);
+    t.put(Kind::Box, [-14, 2, -26], &[6, 1, 6]);
+    t.wide(10).flat(14).left(20, 26).logs(6, -6).flat(20).goal().build(3)
+}
+
+fn punch_clock() -> Entry {
+    let mut t = Track::new("PUNCH CLOCK", "They punch on the beat. You go off it.");
+    let punch = |t: &mut Track, z: i32, delay: i32| {
+        let at = t.spot([-5, 0, z]);
+        let rot = (t.rot + 3) % 4;
+        let mut p = Piece { rot, skin: Skin::Wall, ..Piece::new(Kind::Pusher, at) };
+        p.p[..5].copy_from_slice(&[6, 5, 9, 30, delay as i16]);
+        t.pieces.push(p);
+    };
+    t.flat(24).flat(40);
+    for (z, d) in [(-32, 0), (-20, 10), (-8, 20)] {
+        punch(&mut t, z, d);
+    }
+    t.check().right(20, 26).flat(16).flat(50);
+    for (z, d) in [(-42, 5), (-30, 15), (-18, 25), (-6, 5)] {
+        punch(&mut t, z, d);
+    }
+    t.check().relic([0, 10, -24]).left(20, 26).flat(20).boost(10, 28).ramp(5, 12).fly(24, -6).wide(14).flat(40).goal().build(3)
+}
+
+fn hotplates() -> Entry {
+    let mut t = Track::new("HOTPLATES", "Every plate turns over sooner or later. Be on the next one.");
+    let plates = |t: &mut Track, count: i32, tenths: i32, step: i32| {
+        for i in 0..count {
+            t.put(Kind::Flipper, [0, 0, 5 + i * 10], &[10, 10, tenths, i * step]);
+        }
+        t.at = t.spot([0, 0, count * 10]);
+        t.way(Act::Roll);
+    };
+    t.flat(24);
+    plates(&mut t, 3, 50, 4);
+    t.flat(16).check().right(20, 26).flat(16);
+    plates(&mut t, 5, 46, 4);
+    t.flat(18).check().left(20, 26).flat(14).relic([-12, 0, 20]);
+    t.put(Kind::Box, [-12, 0, 20], &[6, 1, 6]);
+    plates(&mut t, 6, 42, 3);
+    t.flat(20).goal().build(3)
+}
+
+fn blast_doors() -> Entry {
+    let mut t = Track::new("BLAST DOORS", "Yellow key up top. Then straight through everything.");
+    t.flat(24).lift(16, 22).wide(24).flat(24).key([8, 0, -8], 3).relic([-8, 0, -8]);
+    t.route.pop();
+    t.speed = 9.0;
+    t.way_at([8, 0, -9], Act::Roll).way_at([2, 0, -3], Act::Roll);
+    t.speed = 16.0;
+    t.way(Act::Roll);
+    t.wide(10).flat(14).check().hill(-16, 36).flat(20).door(6, 3).flat(14).boost(6, 32).flat(16).glass(6, 22).right(26, 38).flat(16).check().boost(8, 32).glass(2, 22).looped(10, 1);
+    t.flat(16).dodge(Kind::Crusher, 9, &[10, 6, 6, 9, 30, 0], 18).flat(30).goal().build(3)
 }
 
 // ---- Far Orbit ---------------------------------------------------------------------------
@@ -887,20 +1186,49 @@ fn event_horizon() -> Entry {
     t.wide(10).ramp(6, 14).fly(30, -12).wide(16).flat(50).goal().build(4)
 }
 
+fn moonwalk() -> Entry {
+    let mut t = Track::new("MOONWALK", "One small push. Wait. Then the giant leap.");
+    t.wide(14).flat(26);
+    t.put(Kind::Gravity, [0, -14, 36], &[40, 80, 80, 22]);
+    t.put(Kind::Gravity, [0, -14, 116], &[40, 80, 80, 22]);
+    t.put(Kind::Gravity, [0, -14, 190], &[40, 68, 80, 22]);
+    t.pace(12.0).gap(30, 4).wide(18).flat(30).check().gap(34, 6).flat(30).check().relic([0, 16, -14]).gap(30, -8).flat(30).wide(10).left(22, 24).flat(20).goal().build(4)
+}
+
+fn sky_hook() -> Entry {
+    let mut t = Track::new("SKY HOOK", "Up, and up again. Mind the last step.");
+    t.wide(12).flat(24).bounce(18, 14, 12, 10.0).wide(18).flat(28).check().wide(12).lift(30, 26).flat(24).check().bounce(20, 14, 16, 10.0).wide(18).flat(28).check();
+    t.relic([0, 13, -8]).wide(10).left(20, 26).flat(16).boost(6, 30).ramp(6, 14).fly(46, -24).wide(20).flat(60).goal().build(4)
+}
+
+fn clockwork() -> Entry {
+    let mut t = Track::new("CLOCKWORK", "The machine has a rhythm. Find the green light through it.");
+    t.flat(24).pinwheel(18, 44, 2).flat(16).check().piano(40, 2, 36).flat(16).right(20, 28).flat(20).dodge(Kind::Hammer, 8, &[14, 4, 65, 28, 0], 16).flat(26).check();
+    t.ferry(20, 0, 46).flat(20).relic([12, 3, -8]);
+    t.put(Kind::Box, [12, 3, -8], &[6, 1, 6]);
+    t.logs(6, 6).flat(16).left(20, 28).flat(20).dodge(Kind::Crusher, 9, &[10, 6, 6, 9, 30, 0], 18).flat(30).goal().build(4)
+}
+
+fn comet_tail() -> Entry {
+    let mut t = Track::new("COMET TAIL", "The fastest thing out here is you.");
+    t.flat(16).boost(6, 36).flat(16).corkscrew(8, 50, 1).flat(14).boost(4, 38).looped(12, -1).flat(20).check().bend(1, 32, 44, -10).bend(1, 32, 44, -10).flat(16).boost(4, 36).ramp(7, 16).fly(44, -12);
+    t.wide(16).flat(60).check().relic([0, 9, -20]).wide(10).flat(30).boost(6, 36).flat(12).corkscrew(8, 50, -1).flat(16).bend(-1, 32, 44, -6).flat(28).boost(10, 38).looped(13, 1).flat(20).goal().build(4)
+}
+
 /// Best time of the pilot in every level, in milliseconds: the platinum time. Printed by
 /// `cargo test -p slipstone --test campaign -- --nocapture`; a test keeps them honest.
-const TIMES: [u32; 30] = [8567, 13873, 11430, 16347, 15366, 13450, 10011, 21068, 13684, 13025, 23898, 25419, 10397, 16723, 8036, 12544, 15236, 18959, 15420, 11157, 10873, 25114, 18343, 25072, 11148, 14590, 13521, 23656, 17958, 32347];
+const TIMES: [u32; 50] = [8567, 13873, 11430, 10979, 16347, 15366, 15250, 12972, 13450, 15230, 10011, 21053, 18956, 13684, 13025, 11984, 21015, 23898, 17686, 25419, 10397, 16723, 11371, 8036, 10566, 12544, 10594, 15227, 17373, 18959, 15420, 11157, 14786, 10911, 23796, 25068, 11409, 18343, 18715, 25072, 11148, 14590, 18255, 13521, 23656, 14332, 17958, 24877, 24094, 32575];
 
 /// Every campaign level, in order.
 pub fn all() -> &'static [Entry] {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let build: [fn() -> Entry; 30] = [
-            first_roll, high_banks, stepping_stones, pocket_change, rolling_hills, garden_loop,
-            green_light, crosstown, last_call, rooftops, the_drop, overpass,
-            thin_ice, updraft, frozen_pipes, crystal_bridge, pendulum, avalanche,
-            pinwheel, pinball, burning_bridges, assembly_line, press_room, meltdown,
-            folded_space, long_fall, switchyard, slingshot, cannonade, event_horizon,
+        let build: [fn() -> Entry; 50] = [
+            first_roll, high_banks, stepping_stones, lily_pads, pocket_change, rolling_hills, log_ride, greenhouse, garden_loop, skylark,
+            green_light, crosstown, soundcheck, last_call, rooftops, keycard, elevator_pitch, the_drop, twister, overpass,
+            thin_ice, updraft, tightrope, frozen_pipes, glass_house, crystal_bridge, whirlpool, pendulum, bobsled, avalanche,
+            pinwheel, pinball, punch_clock, burning_bridges, sawmill, assembly_line, hotplates, press_room, blast_doors, meltdown,
+            folded_space, long_fall, moonwalk, switchyard, slingshot, sky_hook, cannonade, clockwork, comet_tail, event_horizon,
         ];
         build
             .iter()

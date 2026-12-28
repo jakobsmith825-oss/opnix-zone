@@ -27,6 +27,9 @@ pub enum Do {
     Checkpoint,
     Restart,
     LookBack,
+    TurnLeft,
+    TurnRight,
+    Center,
     Pause,
     // The editor.
     Place,
@@ -48,17 +51,17 @@ pub enum Do {
 
 impl Action for Do {
     const ALL: &'static [Self] = &[
-        Do::Forward, Do::Back, Do::Left, Do::Right, Do::Jump, Do::Power, Do::Checkpoint, Do::Restart, Do::LookBack, Do::Pause,
+        Do::Forward, Do::Back, Do::Left, Do::Right, Do::Jump, Do::Power, Do::Checkpoint, Do::Restart, Do::LookBack, Do::TurnLeft, Do::TurnRight, Do::Center, Do::Pause,
         Do::Place, Do::Grab, Do::Delete, Do::Turn, Do::Raise, Do::Lower, Do::Shelf, Do::NextPiece, Do::LastPiece, Do::Pick, Do::Undo, Do::Redo, Do::Test, Do::Tools, Do::Fast,
     ];
 
     fn id(self) -> &'static str {
-        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast"][self as usize]
+        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "camera_left", "camera_right", "camera_center", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast"][self as usize]
     }
 
     fn title(self) -> &'static str {
         [
-            "ROLL FORWARD", "ROLL BACK", "ROLL LEFT", "ROLL RIGHT", "JUMP", "USE POWER-UP", "BACK TO CHECKPOINT", "RESTART LEVEL", "LOOK BEHIND", "PAUSE",
+            "ROLL FORWARD", "ROLL BACK", "ROLL LEFT", "ROLL RIGHT", "JUMP", "USE POWER-UP", "BACK TO CHECKPOINT", "RESTART LEVEL", "LOOK BEHIND", "TURN CAMERA LEFT", "TURN CAMERA RIGHT", "CAMERA BEHIND ME", "PAUSE",
             "PLACE", "GRAB / SELECT", "DELETE", "ROTATE", "RAISE", "LOWER", "PIECE SHELF", "NEXT PIECE", "LAST PIECE", "COPY PIECE", "UNDO", "REDO", "TEST DRIVE", "TOOLS MENU", "MOVE FAST",
         ][self as usize]
     }
@@ -77,6 +80,9 @@ impl Action for Do {
             Do::Checkpoint => [key(K::KeyQ), None],
             Do::Restart => [key(K::KeyR), None],
             Do::LookBack => [key(K::KeyC), mouse(MouseButton::Middle)],
+            Do::TurnLeft => [key(K::KeyZ), None],
+            Do::TurnRight => [key(K::KeyX), None],
+            Do::Center => [key(K::KeyV), None],
             Do::Pause => [key(K::Escape), key(K::KeyP)],
             Do::Place => [key(K::Space), mouse(MouseButton::Left)],
             Do::Grab => [key(K::KeyF), None],
@@ -104,6 +110,9 @@ impl Action for Do {
             Do::Checkpoint => G::East,
             Do::Restart => G::North,
             Do::LookBack => G::RightThumb,
+            Do::TurnLeft => G::LeftTrigger,
+            Do::TurnRight => G::RightTrigger,
+            Do::Center => G::DPadDown,
             Do::Pause => G::Start,
             Do::Place => G::South,
             Do::Grab => G::West,
@@ -144,8 +153,14 @@ pub enum Hold {
 pub struct Play {
     /// Stick or keys: right, forward.
     pub roll: Vec2,
-    /// Radians this frame.
+    /// The mouse, in radians this frame: right, up.
     pub look: Vec2,
+    /// The camera stick, in radians a second: right, up.
+    pub turn: Vec2,
+    /// The camera buttons: -1 left, 1 right; and whether that is news.
+    pub swing: f32,
+    pub swung: bool,
+    pub center: bool,
     pub jump: bool,
     pub power: bool,
     pub checkpoint: bool,
@@ -211,12 +226,20 @@ impl Inputs<'_, '_> {
 
     /// A stick, whichever pad pushes hardest.
     pub fn stick(&self, hold: Hold, right: bool, settings: &Settings) -> Vec2 {
-        self.with(hold, |h| h.pads.iter().map(|p| stick::shape(if right { p.right_stick() } else { p.left_stick() }, settings.tuning)).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_default())
+        let tuning = if right { stick::Tuning { deadzone: settings.look_deadzone, curve: settings.look_curve, ..settings.tuning } } else { settings.tuning };
+        let right = right != settings.swap_sticks;
+        self.with(hold, |h| h.pads.iter().map(|p| stick::shape(if right { p.right_stick() } else { p.left_stick() }, tuning)).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or_default())
+    }
+
+    /// The camera stick, as fast and the way round the player wants it: right, up.
+    pub fn turning(&self, hold: Hold, settings: &Settings) -> Vec2 {
+        let way = |swapped: bool| if swapped { -1.0 } else { 1.0 };
+        self.stick(hold, true, settings) * Vec2::new(3.0 * settings.look_x * way(settings.swap_x), 1.8 * settings.look_y * way(settings.swap_y))
     }
 
     pub fn play(&self, hold: Hold, settings: &Settings, dt: f32) -> Play {
         let map = &settings.controls;
-        let (flip, mirror) = (if settings.invert_y { -1.0 } else { 1.0 }, if settings.invert_x { -1.0 } else { 1.0 });
+        let (flip, mirror) = (if settings.mouse_swap_y { 1.0 } else { -1.0 }, if settings.mouse_swap_x { -1.0 } else { 1.0 });
         if matches!(hold, Hold::LeftKeys | Hold::RightKeys) {
             use KeyCode as K;
             let left = hold == Hold::LeftKeys;
@@ -224,6 +247,10 @@ impl Inputs<'_, '_> {
             let axis = |a: bool, b: bool| a as i8 as f32 - b as i8 as f32;
             return Play {
                 roll: Vec2::new(axis(k(K::KeyD, K::ArrowRight), k(K::KeyA, K::ArrowLeft)), axis(k(K::KeyW, K::ArrowUp), k(K::KeyS, K::ArrowDown))).normalize_or_zero(),
+                turn: Vec2::ZERO,
+                swing: 0.0,
+                swung: false,
+                center: false,
                 look: Vec2::new(axis(k(K::KeyE, K::PageDown), k(K::KeyQ, K::Delete)), 0.0) * 2.6 * dt,
                 jump: k(K::Space, K::Enter),
                 power: k(K::ShiftLeft, K::ShiftRight),
@@ -236,11 +263,14 @@ impl Inputs<'_, '_> {
         self.with(hold, |hands| {
             let keys = Vec2::new(map.axis(Do::Left, Do::Right, hands), map.axis(Do::Back, Do::Forward, hands)).normalize_or_zero();
             let push = self.stick(hold, false, settings);
-            let turn = self.stick(hold, true, settings);
-            let mouse = if hands.keys.is_some() { self.motion.delta * Vec2::new(0.0026, 0.0022 * flip) } else { Vec2::ZERO };
+            let mouse = if hands.keys.is_some() { self.motion.delta * Vec2::new(0.0026 * mirror, 0.0022 * flip) } else { Vec2::ZERO };
             Play {
                 roll: if keys.length() > push.length() { keys } else { push },
-                look: (Vec2::new(turn.x * 3.4, -turn.y * 2.2 * flip) * dt + mouse) * Vec2::new(mirror, 1.0) * settings.camera_speed,
+                look: mouse * settings.camera_speed,
+                turn: self.turning(hold, settings),
+                swing: map.axis(Do::TurnLeft, Do::TurnRight, hands),
+                swung: map.just_pressed(Do::TurnLeft, hands) || map.just_pressed(Do::TurnRight, hands),
+                center: map.just_pressed(Do::Center, hands),
                 jump: map.pressed(Do::Jump, hands) || hands.pads.iter().any(|p| p.pressed(G::RightTrigger2)),
                 power: map.pressed(Do::Power, hands) || hands.pads.iter().any(|p| p.pressed(G::LeftTrigger2)),
                 checkpoint: map.just_pressed(Do::Checkpoint, hands),

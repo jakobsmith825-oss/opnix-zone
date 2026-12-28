@@ -507,7 +507,9 @@ impl Moving {
                 (0..tiles)
                     .map(|i| {
                         let wave = 0.5 - 0.5 * ((time / p.s(4) - i as f32 / tiles as f32) * TAU).cos();
-                        (Vec3::new(p.m(0), 0.5, deep) * 0.5, at(Vec3::new(0.0, p.m(3) * wave - 0.25, -deep * (i as f32 + 0.5))))
+                        // As deep as it rises, so nothing rolls in under it.
+                        let tall = 0.5 + p.m(3);
+                        (Vec3::new(p.m(0), tall, deep) * 0.5, at(Vec3::new(0.0, p.m(3) * wave - tall * 0.5, -deep * (i as f32 + 0.5))))
                     })
                     .collect()
             }
@@ -1019,16 +1021,19 @@ impl Runner {
                     }
                 }
                 // A corkscrew leads the marble round; how far it gets is still a matter of speed.
-                Kind::Corkscrew if self.on_ground => {
+                Kind::Corkscrew => {
                     let (r, length, side) = (p.m(0), p.m(2), if p.p[3] == 1 { 1.0 } else { -1.0 });
                     let t = -local.z / length;
-                    if (0.0..1.0).contains(&t) && Vec2::new(local.x, local.y - r).length() < r + 0.2 {
+                    if (0.0..1.0).contains(&t) {
                         let a = t * t * (3.0 - 2.0 * t) * TAU;
                         let swirl = (r - RADIUS) * TAU * 6.0 * t * (1.0 - t);
                         let ahead = p.turn() * Vec3::new(side * a.cos() * swirl, a.sin() * swirl, -length).normalize();
                         let speed = self.vel.length();
-                        let way = ahead * self.vel.dot(ahead).signum();
-                        if self.vel.dot(ahead).abs() > speed * 0.3 {
+                        let off = Vec3::new(side * (r - RADIUS) * a.sin() - local.x, r - (r - RADIUS) * a.cos() - local.y, 0.0);
+                        // Fast enough and it holds you to its floor even where that is the ceiling.
+                        let held = speed > 11.0 && off.length() < 1.6;
+                        if (held || self.on_ground && off.length() < r) && self.vel.dot(ahead).abs() > speed * 0.3 {
+                            let way = ahead * self.vel.dot(ahead).signum() + if held { p.turn() * off * 0.25 } else { Vec3::ZERO };
                             self.vel = self.vel.lerp(way * speed, 0.3).normalize_or_zero() * speed;
                         }
                     }
