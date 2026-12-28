@@ -264,6 +264,28 @@ impl Shape {
         self
     }
 
+    /// Cloth stretched between two lines of as many points.
+    pub fn sheet(&mut self, top: &[Vec3], foot: &[Vec3], stain: Stain) -> &mut Self {
+        let seed = self.seed();
+        const ROWS: usize = 4;
+        let place = |i: usize, j: usize| {
+            let t = j as f32 / ROWS as f32;
+            top[i].lerp(foot[i], t) + Vec3::Y * (t * (1.0 - t)) * 0.14
+        };
+        for i in 0..top.len().min(foot.len()) - 1 {
+            for j in 0..ROWS {
+                let p = [place(i, j), place(i + 1, j), place(i, j + 1), place(i + 1, j + 1)];
+                let [a, b, c, d] = p;
+                let [ca, cb, cc, cd] = p.map(|p| worn(stain, p, seed));
+                self.lit.face([a, c, b], [ca, cc, cb]);
+                self.lit.face([b, c, d], [cb, cc, cd]);
+                self.lit.face([a, b, c], [ca * 0.6, cb * 0.6, cc * 0.6]);
+                self.lit.face([b, d, c], [cb * 0.6, cd * 0.6, cc * 0.6]);
+            }
+        }
+        self
+    }
+
     /// Cloth hung from a ring.
     pub fn skirt(&mut self, at: Vec3, wide: f32, deep: f32, drop: Vec3, flare: f32, tear: f32, stain: Stain) -> &mut Self {
         let parts = 6;

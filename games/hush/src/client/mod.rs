@@ -8,6 +8,7 @@ mod dev;
 mod eye;
 mod fair;
 mod flesh;
+mod heads;
 mod icons;
 mod manner;
 mod models;

@@ -4,6 +4,7 @@
 //! not there; nobody down here was meant to be heard. Faces look toward -z.
 
 use super::{
+    heads::{self, Cut, Look},
     flesh::{Clay, Shape, Stain, v},
     steel::{self, BONE, BRONZE, GORE, HAFT, IRON, LEATHER, ROPE, RUST, STEEL, VOID, WRAP},
 };
@@ -180,7 +181,7 @@ fn face(skin: Stain, mouth: Mouth, gone: f32) -> Shape {
 fn eyes(s: &mut Shape) {
     let mut c = Clay::new(0.001, 0.0);
     for x in [-1.0f32, 1.0] {
-        c.ball(v(x * 0.029, 0.109, -0.077), v(0.0125, 0.009, 0.010), Stain(0x8c_84_78, 0.1)).ball(v(x * 0.028, 0.109, -0.086), v(0.0050, 0.0055, 0.003), VOID);
+        c.ball(v(x * 0.029, 0.109, -0.077), v(0.0120, 0.0078, 0.010), Stain(0x6e_66_5c, 0.2)).ball(v(x * 0.028, 0.109, -0.086), v(0.0050, 0.0055, 0.003), VOID);
     }
     c.fire(0.0045, s);
     for x in [-1.0f32, 1.0] {
@@ -370,6 +371,64 @@ fn coat(cloth: Stain, long: f32, tear: f32, lean: f32) -> Shape {
     s.tube(&ring, 5, LEATHER);
     s.tube(&[(v(-0.025, 0.965, -0.118), 0.018), (v(0.025, 0.965, -0.118), 0.018)], 4, IRON);
     std::mem::take(s)
+}
+
+/// What people put on over a coat when it has rained for a year: a cape of whatever there
+/// was, a scarf wound twice, straps, and pockets with somebody's whole life in them.
+fn wraps(s: &mut Shape, who: Who, cloth: Stain) {
+    let n = who as i32;
+    let r = |k: i32| ((n * 37 + k * 101) as f32 * 0.6180).fract();
+    let ring = |y: f32, w: f32, d: f32, from: f32, to: f32, many: i32| -> Vec<Vec3> {
+        (0..=many).map(|i| {
+            let a = (from + (to - from) * i as f32 / many as f32) * TAU;
+            v(a.sin() * w, y - (a.sin().abs()).powi(2) * 0.055, 0.0 + a.cos() * d)
+        }).collect()
+    };
+    // The cape goes round the back and does not quite meet in front.
+    let dark = cloth.dim(0.72);
+    let long = 0.30 + r(1) * 0.26;
+    for (i, (from, to)) in [(-0.46f32, -0.22f32), (-0.24, 0.02), (-0.02, 0.24), (0.22, 0.46)].into_iter().enumerate() {
+        let a = (from + to) / 2.0 * TAU;
+        // Over the shoulder, and then down.
+        let ink = dark.dim(0.85 + 0.15 * (i % 2) as f32);
+        let (top, edge) = (ring(1.500, 0.085, 0.080, from, to, 16), ring(1.400, 0.292, 0.180, from, to, 16));
+        s.sheet(&top, &edge, ink);
+        s.rag(&edge, v(a.sin() * 0.03, -long, a.cos() * 0.02), 0.34, ink);
+        s.rag(&ring(1.462, 0.205, 0.138, from, to, 8), v(a.sin() * 0.100, -long * 0.40, a.cos() * 0.05), 0.40, cloth.dim(0.95));
+    }
+    // A scarf, wound and tucked.
+    let wool = [Stain(0x4a_22_1e, 0.5), Stain(0x3a_3c_2c, 0.5), Stain(0x4e_44_34, 0.5), Stain(0x28_30_38, 0.5)][n as usize % 4];
+    for (y, w, tip) in [(1.478f32, 0.083f32, 0.014f32), (1.506, 0.074, -0.012), (1.530, 0.066, 0.008)] {
+        let coil: Vec<_> = (0..=14).map(|i| {
+            let a = i as f32 / 14.0 * TAU;
+            (v(a.sin() * w, y + a.cos() * tip + (a * 3.0).sin() * 0.003, -0.004 + a.cos() * w * 0.92), 0.021 + (a * 2.0 + y * 40.0).sin() * 0.004)
+        }).collect();
+        s.tube(&coil, 6, wool);
+    }
+    s.rag(&[v(0.080, 1.470, -0.090), v(0.020, 1.475, -0.106)], v(0.015, -0.30 - r(2) * 0.12, -0.055), 0.45, wool.dim(0.9));
+    // A strap over one shoulder, down to a bag.
+    let side = if r(3) < 0.5 { 1.0 } else { -1.0 };
+    let strap: Vec<_> = (0..=8).map(|i| {
+        let t = i as f32 / 8.0;
+        (v(side * (-0.125 + 0.285 * t), 1.440 - 0.50 * t, -0.105 - (t * PI).sin() * 0.052), 0.013)
+    }).collect();
+    s.tube(&strap, 5, LEATHER);
+    let mut c = Clay::new(0.010, 0.004);
+    c.slab(v(side * 0.195, 0.860, -0.045), v(0.030, 0.075, 0.070), 0.022, zed(side * 0.12), LEATHER.dim(0.9));
+    c.slab(v(side * 0.208, 0.905, -0.045), v(0.028, 0.032, 0.074), 0.012, zed(side * 0.16), LEATHER.dim(0.7));
+    // The coat buttons across; two of the buttons are not the same.
+    for i in 0..4 {
+        c.ball(v(0.045, 1.33 - i as f32 * 0.085, -0.142 + i as f32 * 0.004), v(0.009, 0.009, 0.006), if i == 2 { BONE.dim(0.7) } else { IRON });
+    }
+    c.fire(0.010, s);
+    s.tube(&[(v(0.018, 1.43, -0.108), 0.009), (v(0.022, 1.25, -0.142), 0.010), (v(0.016, 1.02, -0.112), 0.009)], 4, cloth.dim(0.55));
+    // Patches, sewn on by people who could not sew.
+    for i in 0..3 {
+        let a = r(10 + i) * TAU;
+        let at = v(a.sin() * 0.185, 0.62 + r(14 + i) * 0.22, a.cos() * 0.150);
+        let across = v(a.cos(), 0.0, -a.sin()) * 0.045;
+        s.rag(&[at - across, at + across], v(0.0, -0.085, 0.0), 0.12, [wool, WRAP, ASH][i as usize].dim(0.8));
+    }
 }
 
 /// Plate over mail over nothing in particular.
@@ -1940,24 +1999,35 @@ pub fn person(who: Who) -> Rig {
         Who::Mae => (skins[2], Stain(0x24_2a_24, 0.42), 0.46, 0.0, 0x24_1a_16, 1.74),
         Who::Iva => (skins[3], Stain(0x40_1e_20, 0.38), 0.40, 0.20, 0x5a_34_20, 1.80),
         Who::Wren => {
-            let head = with(face(skins[2], Mouth::Shut, 0.05), |s| { eyes(s); hair(s, 0.26, 0.0, HAIR); });
+            let head = heads::head(&Look { skin: skins[2], dye: HAIR, iris: 0x3c_4a_4c, age: 0.0, jaw: 0.84, nose: 0.1, cut: Cut::Loose(0.24), beard: 0.0, seed: 4.4 });
             return Rig { parts: child(skins[2], Stain(0x5a_1e_1c, 0.36), sized(&head, 0.98, Vec3::ZERO), 0.2), scale: 1.0 };
         }
     };
-    let dye = Stain(dye, 0.3);
-    let mut head = face(skin, Mouth::Shut, 0.22);
-    eyes(&mut head);
-    if locks > 0.0 {
-        hair(&mut head, locks, 0.0, dye);
-    }
+    // A lamp held up at arm's length whitens everything; they start darker to allow for it.
+    let (skin, cloth, dye) = (skin.dim(0.66), cloth.dim(0.72), Stain(dye, 0.3).dim(0.72));
+    // How old, how wide in the jaw, how much nose, how the hair is worn, how long the beard.
+    let (age, jaw, nose, cut, beard) = match who {
+        Who::Hesk => (0.95, 0.98, 1.3, Cut::Loose(locks), 0.115),
+        Who::Merrin => (0.45, 0.90, 0.8, Cut::Loose(locks), 0.0),
+        Who::Tavi => (0.0, 0.88, 0.3, Cut::Loose(0.05), 0.0),
+        Who::Bram => (0.50, 1.22, 1.2, Cut::Cropped, 0.070),
+        Who::Olla => (0.60, 1.02, 0.7, Cut::Tied(0.12), 0.0),
+        Who::Ness => (0.20, 0.90, 0.7, Cut::Tied(locks), 0.0),
+        Who::Vale => (0.30, 1.04, 1.1, Cut::Loose(0.07), 0.018),
+        Who::Widow => (0.90, 0.88, 1.0, Cut::Under, 0.0),
+        Who::Odd => (1.00, 0.94, 1.6, Cut::Loose(locks), 0.170),
+        Who::Sister => (0.35, 0.90, 0.8, Cut::Under, 0.0),
+        Who::Gravekeeper => (0.80, 1.00, 1.4, Cut::Loose(locks), 0.060),
+        Who::Fisher => (0.55, 1.05, 1.0, Cut::Cropped, 0.0),
+        Who::Rook => (0.35, 1.18, 1.0, Cut::Cropped, 0.030),
+        Who::Vex => (0.25, 0.86, 0.9, Cut::Loose(locks), 0.0),
+        Who::Orin => (0.75, 0.96, 1.2, Cut::Loose(locks), 0.045),
+        Who::Mae => (0.40, 0.94, 0.9, Cut::Under, 0.0),
+        _ => (0.25, 0.96, 0.8, Cut::Tied(locks), 0.0),
+    };
+    let iris = [0x3c_4a_4c, 0x38_26_18, 0x34_40_2c, 0x4a_40_2a][who as usize % 4];
+    let mut head = heads::head(&Look { skin, dye, iris, age, jaw, nose, cut, beard, seed: who as i32 as f32 * 1.7 + 0.3 });
     match who {
-        Who::Hesk | Who::Bram | Who::Odd | Who::Gravekeeper | Who::Orin => {
-            for i in 0..15 {
-                let x = (i as f32 - 7.0) * 0.0080;
-                let long = if who == Who::Odd { 0.17 } else { 0.075 };
-                head.tube(&[(v(x, 0.030 + x.abs() * 0.5, -0.080 + x * x * 7.0), 0.0085), (v(x * 0.7, -0.01 - (0.056 - x.abs()) * long * 18.0, -0.082 + x * x * 3.0), 0.001)], 4, dye);
-            }
-        }
         Who::Widow | Who::Sister | Who::Mae => head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018))),
         Who::Fisher | Who::Rook => {
             let mut c = Clay::new(0.012, 0.003);
@@ -1975,6 +2045,9 @@ pub fn person(who: Who) -> Rig {
     let body = if armed { plate(IRON, cloth) } else { coat(cloth, long, 0.25, 0.02) };
     let wide = if who == Who::Bram || who == Who::Rook { 1.22 } else { 1.0 };
     let mut m = Man::new(body, head, if armed { plate_arm(IRON) } else { arm(skin, Some(cloth.dim(0.9)), wide, 0.05, true) }, if armed { plate_leg(IRON) } else { leg(skin, Some(ASH), wide) }).lean(0.02).wide(if armed { 0.228 } else { 0.205 });
+    if !armed {
+        wraps(&mut m.trunk, who, cloth);
+    }
     let low = -1.15;
     match who {
         Who::Hesk => give(&mut m.arms[1], &steel::hand_lamp(true), 0.0),
@@ -1985,9 +2058,9 @@ pub fn person(who: Who) -> Rig {
         _ => {}
     }
     match who {
-        Who::Bram => { m.trunk.rag(&[v(-0.12, 1.36, -0.135), v(0.12, 1.36, -0.135)], v(0.0, -0.86, -0.03), 0.2, LEATHER); }
-        Who::Olla | Who::Merrin | Who::Ness => { m.trunk.rag(&[v(-0.10, 0.96, -0.125), v(0.10, 0.96, -0.125)], v(0.0, -0.52, -0.05), 0.2, WRAP); }
-        Who::Widow => { m.trunk.rag(&[v(-0.12, 1.47, -0.09), v(0.0, 1.49, -0.12), v(0.12, 1.47, -0.09)], v(0.0, -0.42, -0.05), 0.4, ASH); }
+        Who::Bram => { m.trunk.rag(&[v(0.13, 1.33, -0.168), v(-0.13, 1.33, -0.168)], v(0.0, -0.80, -0.03), 0.2, LEATHER); }
+        Who::Olla | Who::Merrin | Who::Ness => { m.trunk.rag(&[v(0.10, 0.96, -0.130), v(-0.10, 0.96, -0.130)], v(0.0, -0.52, -0.05), 0.2, WRAP); }
+        Who::Widow => { m.trunk.rag(&[v(0.12, 1.47, -0.09), v(0.0, 1.49, -0.12), v(-0.12, 1.47, -0.09)], v(0.0, -0.42, -0.05), 0.4, ASH); }
         _ => {}
     }
     Rig { parts: m.parts(), scale: tall / 1.8 }

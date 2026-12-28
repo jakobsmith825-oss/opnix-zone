@@ -4,7 +4,7 @@
 use super::Play;
 use crate::{
     data::{arms::Weapon, foes::Kind, gear::{Slot, What}, story::Who},
-    sim::{Game, map::{CELL, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
+    sim::{Game, map::{CELL, Prop, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
 };
 use bevy::{prelude::*, render::view::screenshot::Screenshot};
 use oz_client::devshots::save_ppm;
@@ -57,7 +57,7 @@ pub struct Script {
 
 /// `name[:floor[:foe or weapon[:seconds]]]`
 #[allow(clippy::needless_pass_by_value)]
-pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>) {
+pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut eye: ResMut<super::eye::Eye>, mut s: Local<Script>) {
     let Some(scene) = scene() else { return };
     let mut parts = scene.split(':');
     let name = parts.next().unwrap_or_default();
@@ -86,6 +86,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             g.enter(floor);
         }
         pose(g, name, &what);
+        let mut look = None;
         if name == "at" {
             // at:FLOOR:X/Y/DEGREES, in cells.
             let n: Vec<f32> = what.split('/').filter_map(|n| n.parse().ok()).collect();
@@ -93,9 +94,18 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
                 g.body.at = Vec2::new(x, y) * crate::sim::map::CELL;
                 g.body.yaw = a.to_radians();
             }
+            // at:0:HESK is face to face with them.
+            if let Some(p) = g.floor.props.iter().find(|p| matches!(p.prop, Prop::Person(w) if format!("{w:?}").to_uppercase() == what)) {
+                (g.body.at, g.body.yaw) = (p.at + ahead(p.yaw) * 1.15, toward(-ahead(p.yaw)));
+            }
+            look = Some((g.body.yaw, 0.0));
         }
         let fx = std::mem::take(&mut g.fx);
         play.later = fx;
+        if let Some(look) = look {
+            play.look = look;
+            (eye.yaw, eye.pitch) = look;
+        }
         play.black = 0.0;
         play.still = name == "row";
     }

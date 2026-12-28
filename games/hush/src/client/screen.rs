@@ -370,7 +370,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     if let Some((_, words)) = game.prompt().filter(|(_, w)| !w.is_empty()) {
         let key = label(Do::Act);
         let long = width(&key) + width(&words) + 14;
-        let (x, y) = (w / 2 - long / 2, h * 2 / 3);
+        let (x, y) = (w / 2 - long / 2, h * 4 / 5);
         c.plate(x - 5, y - 4, width(&key) + 8, 15, SHADE, AMBER);
         c.text(x - 1, y, 1, AMBER, &key);
         c.bold(x + width(&key) + 10, y, 1, PALE, &words);

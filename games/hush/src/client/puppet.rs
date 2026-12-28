@@ -527,10 +527,18 @@ pub fn at_rest(who: Who, now: f32, seed: f32, look: Vec2, talking: bool, asleep:
     p.arm(1, 0.08 - breath * 0.02, 0.0, 0.07, 0.34, 0.05);
     match who {
         Who::Bram => p.arm(1, 0.35 + (now * 3.2).sin().max(0.0) * 1.1, 0.0, 0.10, 0.9 + (now * 3.2).sin() * 0.5, 0.2),
-        Who::Widow | Who::Sister => p.arms(0.42, -0.24, 1.35, 0.25),
+        // Hands held together low, and wrung now and then.
+        Who::Widow | Who::Sister | Who::Ness | Who::Merrin | Who::Olla => {
+            let wring = (now * 1.9 + seed).sin() * ((now * 0.31 + seed).sin()).max(0.0) * 0.16;
+            p.arm(0, 0.10, -0.95, -0.05, 1.05 + wring, 0.2 + wring);
+            p.arm(1, 0.15, 0.95, 0.05, 1.12 - wring, 0.2 - wring);
+        }
         Who::Hesk => p.arm(1, 0.55, 0.0, 0.12, 0.85, 0.2),
         Who::Wren => p.arms(0.10 + (now * 0.9).sin() * 0.08, 0.05, 0.2, 0.0),
-        Who::Vex | Who::Merrin => p.arms(0.30, -0.16, 1.55, 0.1),
+        Who::Vex => {
+            p.arm(0, 0.12, -1.05, -0.06, 1.35, 0.1);
+            p.arm(1, 0.22, 1.05, 0.06, 1.45, 0.1);
+        }
         _ => {}
     }
     if talking {
