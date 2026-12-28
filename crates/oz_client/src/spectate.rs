@@ -74,7 +74,7 @@ fn reset_camera(mut spectate: ResMut<Spectate>, mut subject: ResMut<crate::view:
 #[allow(clippy::too_many_arguments)]
 fn follow(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    devices: Res<oz_input::Devices>,
     statics: Res<Statics>,
     mut spectate: ResMut<Spectate>,
     mut events: EventReader<FxEvent>,
@@ -106,7 +106,7 @@ fn follow(
         }
     } else if spectate.observing || rules.ranked && alive {
         spectate.enabled = false;
-    } else if can_switch && keys.just_pressed(KeyCode::KeyV) {
+    } else if can_switch && devices.key(KeyCode::KeyV) {
         spectate.enabled = !spectate.enabled;
         spectate.hold = 0.0;
         spectate.position = None;
@@ -143,7 +143,7 @@ fn follow(
         subject.0 = None;
         return;
     }
-    if can_switch && (keys.just_pressed(KeyCode::KeyB) || controls.gamepad && controls.weapon_step > 0) {
+    if can_switch && (devices.key(KeyCode::KeyB) || controls.gamepad && controls.weapon_step > 0) {
         spectate.first_person = !spectate.first_person;
         spectate.position = None;
         spectate.rotation = None;

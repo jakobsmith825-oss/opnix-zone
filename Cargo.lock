@@ -3460,6 +3460,7 @@ dependencies = [
  "arboard",
  "bevy",
  "oz_core",
+ "oz_input",
  "oz_net",
  "oz_sim",
 ]
@@ -3470,6 +3471,13 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "serde",
+]
+
+[[package]]
+name = "oz_input"
+version = "0.1.0"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]

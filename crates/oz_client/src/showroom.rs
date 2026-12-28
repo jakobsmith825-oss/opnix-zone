@@ -10,7 +10,7 @@ use crate::{
     ClientSet,
     art::{Art, Baked},
     avatar::{Pose, RobotParts, face, spawn_robot},
-    input::Controls,
+
     retro::Retro,
     settings::Settings,
     view::WorldCamera,
@@ -19,7 +19,6 @@ use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
-    input::mouse::AccumulatedMouseMotion,
     pbr::NotShadowCaster,
     prelude::*,
     render::{
@@ -321,10 +320,7 @@ fn spin(
     time: Res<Time<Real>>,
     stage: Res<Stage>,
     mut turn: ResMut<Turn>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    controls: Res<Controls>,
-    gamepads: Query<&Gamepad>,
+    devices: Res<oz_input::Devices>,
     windows: Query<&Window, With<PrimaryWindow>>,
     scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
     mut tables: Query<&mut Transform, (With<Turntable>, With<Subject>, Without<ShowCamera>)>,
@@ -333,16 +329,16 @@ fn spin(
     let dt = time.delta_secs();
     let cursor = windows.single().ok().and_then(|w| w.cursor_position().map(|c| c.x / w.width()));
     let centre_drag = cursor.is_some_and(|x| (x - 0.5).abs() < 0.2);
-    let stick = gamepads.iter().map(|pad| pad.right_stick()).find(|s| s.length() > 0.2).unwrap_or(Vec2::ZERO);
+    let stick = oz_input::shape(devices.right, 0.15);
     let gun = matches!(*stage, Stage::Gun { .. } | Stage::Armory { .. });
     let armory = matches!(*stage, Stage::Armory { .. });
     // In the armory the right of the screen is the gun's: drag or scroll there to handle it.
     let over_gun = cursor.is_some_and(|x| x > 0.69);
     turn.handled += dt;
-    if mouse.pressed(MouseButton::Left) && ((armory && over_gun) || (gun && centre_drag)) {
-        turn.yaw += motion.delta.x * 0.01;
+    if devices.down(oz_input::Bind::Mouse(MouseButton::Left)) && ((armory && over_gun) || (gun && centre_drag)) {
+        turn.yaw += devices.mouse.x * 0.01;
         if armory {
-            turn.pitch = (turn.pitch + motion.delta.y * 0.008).clamp(-1.2, 1.2);
+            turn.pitch = (turn.pitch + devices.mouse.y * 0.008).clamp(-1.2, 1.2);
         }
         turn.handled = 0.0;
     } else if stick != Vec2::ZERO {
@@ -357,7 +353,7 @@ fn spin(
         turn.pitch -= turn.pitch * (dt * 1.5).min(1.0);
     }
     if armory {
-        let triggers: f32 = gamepads.iter().map(|pad| pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0) - pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0)).sum();
+        let triggers = devices.triggers[1] - devices.triggers[0];
         let wheel = if over_gun { scroll.delta.y.clamp(-3.0, 3.0) * 0.12 } else { 0.0 };
         if wheel != 0.0 || triggers.abs() > 0.1 {
             turn.zoom = (turn.zoom + wheel + triggers * dt * 1.2).clamp(0.0, 1.0);
@@ -370,7 +366,6 @@ fn spin(
             }
         }
     }
-    let _ = &controls;
     for mut transform in &mut tables {
         transform.rotation = if armory {
             Quat::from_rotation_x(turn.pitch) * Quat::from_rotation_y(turn.yaw)

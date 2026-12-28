@@ -582,7 +582,7 @@ pub fn build_lobby(
         });
         // How to drive it, out of the way in the bottom right.
         root.spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), right: Val::Px(24.0), ..default() }).with_children(|corner| {
-            let hint = if controls.gamepad { "D-PAD / STICK MOVES   (A) SELECT   (A) ON A SETTING, THEN LEFT / RIGHT" } else { "CLICK  <  >  TO CHANGE A SETTING, OR ARROWS + ENTER" };
+            let hint = controls.hint("D-PAD / STICK MOVES   (A) SELECT   (A) ON A SETTING, THEN LEFT / RIGHT", "CLICK  <  >  TO CHANGE A SETTING, OR ARROWS + ENTER");
             ui::label(corner, hint, 12.0, ui::DIM);
         });
         // Right: the lobby code on top, big and a click to copy; under it everyone here, both

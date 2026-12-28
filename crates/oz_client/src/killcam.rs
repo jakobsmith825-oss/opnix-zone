@@ -595,7 +595,7 @@ fn run(
                 }
                 let name = state.roster.iter().find(|r| r.id == killer).map_or("?".to_string(), |r| r.name.clone());
                 let weapon = cam.sample(killer, died).and_then(|s| content.weapons.get(s.weapon as usize)).map_or("", |w| w.name);
-                let skip = if controls.gamepad { "(A)".to_string() } else { settings.bindings.label(crate::bindings::Action::Jump) };
+                let skip = controls.prompt(&settings.bindings, crate::bindings::Action::Jump);
                 let overlay = overlay(&mut commands, "KILLCAM", &format!("KILLED BY  {name}"), weapon, &format!("[{skip}]  SKIP"));
                 take_view(&mut cam, &mut view, killer, start);
                 cam.replay = Some(Replay { clock: start, end: died + AFTER, death: died, killer, ghosts, overlay, finale: false, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });

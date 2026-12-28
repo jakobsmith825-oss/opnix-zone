@@ -238,7 +238,7 @@ fn panels(
     let blink = (now * 4.0).fract() < 0.5;
     let dom = shown && obj.kind == kind::DOMINATION && !obj.points.is_empty() && matches!(state.phase, Phase::Lobby | Phase::Live | Phase::Won);
     let round = shown && obj.kind == kind::BOMB && obj.round > 0 && matches!(state.phase, Phase::Live | Phase::Won);
-    let key = if controls.gamepad { "X".to_string() } else { settings.bindings.label(Action::Interact) };
+    let key = controls.prompt(&settings.bindings, Action::Interact);
     let attacking = me.team == obj.attackers;
     let alive = health.alive() && state.phase == Phase::Live;
 

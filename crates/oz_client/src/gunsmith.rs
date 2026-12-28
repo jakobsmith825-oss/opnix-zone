@@ -245,7 +245,7 @@ pub fn build_gunsmith(
             ..default()
         })
         .with_children(|bottom| {
-            let hint = if controls.gamepad { "RIGHT STICK ROTATE    LB / RB SLOT    A FIT    B BACK" } else { "DRAG THE GUN TO ROTATE    HOVER TO PREVIEW    CLICK TO FIT    ESC BACK" };
+            let hint = controls.hint("RIGHT STICK ROTATE    LB / RB SLOT    (A) FIT    (B) BACK", "DRAG THE GUN TO ROTATE    HOVER TO PREVIEW    CLICK TO FIT    ESC BACK");
             ui::label(bottom, hint, 13.0, ui::DIM);
             ui::sized_button(bottom, order, "BACK", Act::Back, None, Val::Px(120.0));
         });

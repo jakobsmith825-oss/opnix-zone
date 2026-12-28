@@ -611,7 +611,7 @@ fn build_menu(
                         ui::button(panel, order, "RECONNECT", Act::Reconnect);
                     }
                 });
-                ui::label(root, "MOUSE  |  ARROWS + ENTER  |  D-PAD + A", 13.0, ui::DIM);
+                ui::label(root, "MOUSE  |  ARROWS + ENTER  |  D-PAD + (A)", 13.0, ui::DIM);
             });
         }
         Screen::Join => {

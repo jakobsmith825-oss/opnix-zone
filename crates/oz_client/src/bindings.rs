@@ -1,10 +1,10 @@
-//! Remappable keyboard and mouse controls.
+//! Remappable controls, for keyboard and mouse and for the pad.
 //!
 //! Every gameplay action reads its key through [`Bindings`], which lives in
-//! the settings file as `bind.<action>=<key>` lines. The CONTROLS screen
-//! (from SETTINGS) lists them; pick one and press the new key or mouse
-//! button. A key already used elsewhere swaps places, so nothing is lost.
-//! Weapon number keys, Escape and the menu keys stay fixed.
+//! the settings file as `bind.<action>=<key>` and `pad.<action>=<button>` lines. The
+//! CONTROLS screen (from SETTINGS) lists them; pick one and press the new key, mouse
+//! button or pad button. One already used elsewhere swaps places, so nothing is lost.
+//! Weapon number keys, Escape, Start, the sticks and the menu buttons stay fixed.
 
 use crate::{
     ClientSet,
@@ -13,152 +13,9 @@ use crate::{
     ui::{self, Act, ActEvent, Order, Screen, UiDirty},
 };
 use bevy::prelude::*;
+pub use oz_input::{Bind, Devices, PadFamily, map::Slot};
+use oz_input::{ActionMap, bind::KEYS};
 use oz_sim::prelude::MatchPhase;
-
-/// A physical key or mouse button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bind {
-    Key(KeyCode),
-    Mouse(MouseButton),
-}
-
-impl Bind {
-    pub fn pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
-        match self {
-            Bind::Key(key) => keys.pressed(key),
-            Bind::Mouse(button) => mouse.pressed(button),
-        }
-    }
-
-    pub fn just_pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
-        match self {
-            Bind::Key(key) => keys.just_pressed(key),
-            Bind::Mouse(button) => mouse.just_pressed(button),
-        }
-    }
-
-    /// Short name for prompts and the settings file.
-    pub fn name(self) -> String {
-        match self {
-            Bind::Mouse(MouseButton::Left) => "MOUSE1".into(),
-            Bind::Mouse(MouseButton::Right) => "MOUSE2".into(),
-            Bind::Mouse(MouseButton::Middle) => "MOUSE3".into(),
-            Bind::Mouse(MouseButton::Back) => "MOUSE4".into(),
-            Bind::Mouse(MouseButton::Forward) => "MOUSE5".into(),
-            Bind::Mouse(MouseButton::Other(n)) => format!("MOUSE{}", n as u32 + 6),
-            Bind::Key(key) => KEYS.iter().find(|(code, _)| *code == key).map_or("?".into(), |(_, name)| (*name).into()),
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Bind> {
-        let text = text.trim();
-        if let Some(n) = text.strip_prefix("MOUSE").and_then(|n| n.parse::<u16>().ok()) {
-            return Some(Bind::Mouse(match n {
-                1 => MouseButton::Left,
-                2 => MouseButton::Right,
-                3 => MouseButton::Middle,
-                4 => MouseButton::Back,
-                5 => MouseButton::Forward,
-                n => MouseButton::Other(n.saturating_sub(6)),
-            }));
-        }
-        KEYS.iter().find(|(_, name)| *name == text).map(|(code, _)| Bind::Key(*code))
-    }
-}
-
-/// Keys that can be bound, with their names.
-const KEYS: &[(KeyCode, &str)] = &[
-    (KeyCode::KeyA, "A"),
-    (KeyCode::KeyB, "B"),
-    (KeyCode::KeyC, "C"),
-    (KeyCode::KeyD, "D"),
-    (KeyCode::KeyE, "E"),
-    (KeyCode::KeyF, "F"),
-    (KeyCode::KeyG, "G"),
-    (KeyCode::KeyH, "H"),
-    (KeyCode::KeyI, "I"),
-    (KeyCode::KeyJ, "J"),
-    (KeyCode::KeyK, "K"),
-    (KeyCode::KeyL, "L"),
-    (KeyCode::KeyM, "M"),
-    (KeyCode::KeyN, "N"),
-    (KeyCode::KeyO, "O"),
-    (KeyCode::KeyP, "P"),
-    (KeyCode::KeyQ, "Q"),
-    (KeyCode::KeyR, "R"),
-    (KeyCode::KeyS, "S"),
-    (KeyCode::KeyT, "T"),
-    (KeyCode::KeyU, "U"),
-    (KeyCode::KeyV, "V"),
-    (KeyCode::KeyW, "W"),
-    (KeyCode::KeyX, "X"),
-    (KeyCode::KeyY, "Y"),
-    (KeyCode::KeyZ, "Z"),
-    (KeyCode::Digit0, "0"),
-    (KeyCode::Digit1, "1"),
-    (KeyCode::Digit2, "2"),
-    (KeyCode::Digit3, "3"),
-    (KeyCode::Digit4, "4"),
-    (KeyCode::Digit5, "5"),
-    (KeyCode::Digit6, "6"),
-    (KeyCode::Digit7, "7"),
-    (KeyCode::Digit8, "8"),
-    (KeyCode::Digit9, "9"),
-    (KeyCode::F1, "F1"),
-    (KeyCode::F2, "F2"),
-    (KeyCode::F3, "F3"),
-    (KeyCode::F4, "F4"),
-    (KeyCode::F5, "F5"),
-    (KeyCode::F6, "F6"),
-    (KeyCode::F7, "F7"),
-    (KeyCode::F8, "F8"),
-    (KeyCode::F9, "F9"),
-    (KeyCode::F10, "F10"),
-    (KeyCode::F11, "F11"),
-    (KeyCode::F12, "F12"),
-    (KeyCode::Space, "SPACE"),
-    (KeyCode::Tab, "TAB"),
-    (KeyCode::CapsLock, "CAPS"),
-    (KeyCode::Enter, "ENTER"),
-    (KeyCode::Backspace, "BACKSPACE"),
-    (KeyCode::ShiftLeft, "LSHIFT"),
-    (KeyCode::ShiftRight, "RSHIFT"),
-    (KeyCode::ControlLeft, "LCTRL"),
-    (KeyCode::ControlRight, "RCTRL"),
-    (KeyCode::AltLeft, "LALT"),
-    (KeyCode::AltRight, "RALT"),
-    (KeyCode::ArrowUp, "UP"),
-    (KeyCode::ArrowDown, "DOWN"),
-    (KeyCode::ArrowLeft, "LEFT"),
-    (KeyCode::ArrowRight, "RIGHT"),
-    (KeyCode::Backquote, "`"),
-    (KeyCode::Minus, "-"),
-    (KeyCode::Equal, "="),
-    (KeyCode::BracketLeft, "["),
-    (KeyCode::BracketRight, "]"),
-    (KeyCode::Semicolon, ";"),
-    (KeyCode::Quote, "'"),
-    (KeyCode::Comma, ","),
-    (KeyCode::Period, "."),
-    (KeyCode::Slash, "/"),
-    (KeyCode::Backslash, "\\"),
-    (KeyCode::Insert, "INSERT"),
-    (KeyCode::Delete, "DELETE"),
-    (KeyCode::Home, "HOME"),
-    (KeyCode::End, "END"),
-    (KeyCode::PageUp, "PGUP"),
-    (KeyCode::PageDown, "PGDN"),
-    (KeyCode::Numpad0, "NUM0"),
-    (KeyCode::Numpad1, "NUM1"),
-    (KeyCode::Numpad2, "NUM2"),
-    (KeyCode::Numpad3, "NUM3"),
-    (KeyCode::Numpad4, "NUM4"),
-    (KeyCode::Numpad5, "NUM5"),
-    (KeyCode::Numpad6, "NUM6"),
-    (KeyCode::Numpad7, "NUM7"),
-    (KeyCode::Numpad8, "NUM8"),
-    (KeyCode::Numpad9, "NUM9"),
-];
 
 /// Everything a player can rebind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,10 +44,11 @@ pub enum Action {
     Suppressor,
     Flashlight,
     ScopeZoom,
+    NextWeapon,
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -215,6 +73,7 @@ impl Action {
         Action::Suppressor,
         Action::Flashlight,
         Action::ScopeZoom,
+        Action::NextWeapon,
     ];
 
     /// Shown on the controls screen.
@@ -236,6 +95,7 @@ impl Action {
             Action::Suppressor => "SUPPRESSOR ON / OFF",
             Action::Flashlight => "FLASHLIGHT",
             Action::ScopeZoom => "CYCLE SCOPE ZOOM",
+            Action::NextWeapon => "NEXT WEAPON",
             Action::Cover => "TAKE COVER",
             Action::Killstreak => "KILLSTREAK",
             Action::TeamComms => "TEAM PING / HOLD FOR COMMS",
@@ -266,6 +126,7 @@ impl Action {
             Action::Suppressor => "suppressor",
             Action::Flashlight => "flashlight",
             Action::ScopeZoom => "scope_zoom",
+            Action::NextWeapon => "next_weapon",
             Action::Cover => "cover",
             Action::Killstreak => "killstreak",
             Action::TeamComms => "team_comms",
@@ -277,9 +138,9 @@ impl Action {
         }
     }
 
-    fn default_bind(self) -> Bind {
+    fn default_key(self) -> Option<Bind> {
         use KeyCode as K;
-        match self {
+        Some(match self {
             Action::Forward => Bind::Key(K::KeyW),
             Action::Back => Bind::Key(K::KeyS),
             Action::Left => Bind::Key(K::KeyA),
@@ -304,62 +165,111 @@ impl Action {
             Action::Flashlight => Bind::Key(K::KeyH),
             Action::TeamComms => Bind::Key(K::KeyN),
             Action::ScopeZoom => Bind::Key(K::KeyX),
+            // The wheel and the number keys do this already.
+            Action::NextWeapon => return None,
+        })
+    }
+
+    /// `None` for what a stick does, or what shares another action's button ([`Action::shares`]).
+    fn default_pad(self) -> Option<Bind> {
+        use GamepadButton as G;
+        Some(Bind::Pad(match self {
+            Action::Fire => G::RightTrigger2,
+            Action::Aim => G::LeftTrigger2,
+            Action::Interact => G::West,
+            Action::Jump => G::South,
+            Action::Sprint => G::LeftThumb,
+            Action::Crouch => G::East,
+            Action::Cover => G::LeftTrigger,
+            Action::Gear => G::RightTrigger,
+            Action::Inspect => G::DPadUp,
+            Action::Scoreboard => G::Select,
+            Action::Killstreak => G::DPadRight,
+            Action::TeamComms => G::DPadLeft,
+            Action::Melee => G::RightThumb,
+            Action::Suppressor => G::DPadDown,
+            Action::NextWeapon => G::North,
+            _ => return None,
+        }))
+    }
+
+    /// The action whose pad button also does this one, until it is given its own: use also
+    /// reloads and steps the zoom, holding crouch goes prone, holding the suppressor button
+    /// switches the flashlight.
+    pub fn shares(self) -> Option<Action> {
+        match self {
+            Action::Reload | Action::ScopeZoom => Some(Action::Interact),
+            Action::Prone => Some(Action::Crouch),
+            Action::Flashlight => Some(Action::Suppressor),
+            _ => None,
         }
     }
 }
 
-/// The current key for every [`Action`], in [`Action::ALL`] order.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bindings(pub [Bind; Action::ALL.len()]);
-
-impl Default for Bindings {
-    fn default() -> Self {
-        Self(Action::ALL.map(Action::default_bind))
+impl oz_input::Action for Action {
+    fn all() -> &'static [Self] {
+        &Self::ALL
+    }
+    fn id(self) -> &'static str {
+        self.id()
+    }
+    fn title(self) -> &'static str {
+        self.title()
+    }
+    fn defaults(self) -> [Option<Bind>; 2] {
+        [self.default_key(), self.default_pad()]
     }
 }
 
+/// The current buttons for every [`Action`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bindings(pub ActionMap<Action>);
+
 impl Bindings {
-    pub fn get(&self, action: Action) -> Bind {
-        self.0[action as usize]
+    pub fn get(&self, action: Action, slot: Slot) -> Option<Bind> {
+        self.0.get(action, slot)
+    }
+
+    pub fn down(&self, d: &Devices, action: Action, slot: Slot) -> bool {
+        self.get(action, slot).is_some_and(|bind| d.down(bind))
+    }
+
+    pub fn hit(&self, d: &Devices, action: Action, slot: Slot) -> bool {
+        self.get(action, slot).is_some_and(|bind| d.hit(bind))
     }
 
     /// Short name of an action's key, for on-screen prompts.
     pub fn label(&self, action: Action) -> String {
-        self.get(action).name()
+        self.get(action, Slot::Keys).map_or("-".into(), Bind::name)
     }
 
-    /// Binds `action` to `bind`; whatever held that key takes the old one.
+    /// Name of an action's pad button, on this kind of pad.
+    pub fn pad_label(&self, action: Action, family: PadFamily) -> String {
+        let own = self.get(action, Slot::Pad);
+        own.or_else(|| self.get(action.shares()?, Slot::Pad)).map_or_else(|| self.label(action), |bind| bind.label(family))
+    }
+
+    /// Binds `action` on whichever device `bind` is on; the action that held it takes the old one.
     pub fn set(&mut self, action: Action, bind: Bind) {
-        let old = self.0[action as usize];
-        for slot in self.0.iter_mut() {
-            if *slot == bind {
-                *slot = old;
-            }
-        }
-        self.0[action as usize] = bind;
+        self.0.set(action, bind);
     }
 
-    /// Reads a `bind.<id>` line from the settings file.
+    /// Reads a `bind.<id>` or `pad.<id>` line from the settings file.
     pub fn load_line(&mut self, key: &str, value: &str) {
-        let Some(id) = key.strip_prefix("bind.") else {
-            return;
-        };
-        if let (Some(action), Some(bind)) = (Action::ALL.iter().find(|a| a.id() == id), Bind::parse(value)) {
-            self.0[*action as usize] = bind;
-        }
+        self.0.load_line(key, value);
     }
 
     pub fn save_lines(&self) -> String {
-        Action::ALL.iter().map(|a| format!("bind.{}={}\n", a.id(), self.get(*a).name())).collect()
+        self.0.save_lines()
     }
 
     // Older preferences could bind X to another action before zoom was added.
     pub(crate) fn keep_scope_binding_unique(&mut self) {
-        let taken = |key| Action::ALL.iter().any(|&action| action != Action::ScopeZoom && self.get(action) == key);
-        if taken(self.get(Action::ScopeZoom)) {
+        let taken = |key| Action::ALL.iter().any(|&action| action != Action::ScopeZoom && self.get(action, Slot::Keys) == Some(key));
+        if self.get(Action::ScopeZoom, Slot::Keys).is_some_and(taken) {
             let keys = [KeyCode::KeyO, KeyCode::KeyP].into_iter().chain(KEYS.iter().map(|&(key, _)| key));
             if let Some(free) = keys.map(Bind::Key).find(|&key| !taken(key)) {
-                self.0[Action::ScopeZoom as usize] = free;
+                self.0.set(Action::ScopeZoom, free);
             }
         }
     }
@@ -382,8 +292,7 @@ impl Plugin for BindingsPlugin {
 }
 
 fn capture(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    devices: Res<Devices>,
     mut capture: ResMut<Capture>,
     mut settings: ResMut<Settings>,
     mut controls: ResMut<Controls>,
@@ -396,7 +305,7 @@ fn capture(
         capture.action = None;
         return;
     }
-    if mouse.just_pressed(MouseButton::Left)
+    if devices.hit(Bind::Mouse(MouseButton::Left))
         && buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && button.act == Act::Back)
     {
         capture.action = None;
@@ -405,14 +314,13 @@ fn capture(
     // Nothing else in the menus reacts while a key is being chosen.
     controls.ui = default();
     if !capture.armed {
-        capture.armed = keys.get_pressed().next().is_none() && mouse.get_pressed().next().is_none();
+        capture.armed = !devices.anything_down();
         return;
     }
-    let pressed = keys.get_just_pressed().next().map(|k| Bind::Key(*k)).or_else(|| mouse.get_just_pressed().next().map(|m| Bind::Mouse(*m)));
-    let Some(bind) = pressed else { return };
+    let Some(bind) = devices.first_hit(false).or_else(|| devices.first_hit(true)) else { return };
     capture.action = None;
     dirty.0 = true;
-    if bind == Bind::Key(KeyCode::Escape) {
+    if bind == Bind::Key(KeyCode::Escape) || bind == Bind::Pad(GamepadButton::Start) {
         return;
     }
     if bind.name() != "?" {
@@ -441,7 +349,7 @@ fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Captur
 }
 
 /// The CONTROLS screen: two columns of actions and their keys.
-pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, phase: Res<State<MatchPhase>>) {
+pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, controls: Res<Controls>, phase: Res<State<MatchPhase>>) {
     if *screen != Screen::Controls || !dirty.0 {
         return;
     }
@@ -451,16 +359,19 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
     let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
     root.with_children(|root| {
         ui::label(root, "CONTROLS", 34.0, ui::TEXT);
-        root.spawn(ui::panel(700.0)).with_children(|panel| {
+        root.spawn(ui::panel(880.0)).with_children(|panel| {
             panel.spawn(ui::row(8.0)).with_children(|grid| {
                 for (index, action) in Action::ALL.iter().enumerate() {
-                    let key = if capture.action == Some(*action) { "PRESS KEY".to_string() } else { settings.bindings.label(*action) };
-                    ui::sized_button(grid, order, format!("{:<20} {key}", action.title()), Act::Rebind(index as u8), None, Val::Px(320.0));
+                    let binds = &settings.bindings;
+                    let pad = binds.get(*action, Slot::Pad).map(|bind| bind.label(controls.family));
+                    let pad = pad.or_else(|| Some(format!("({})", binds.get(action.shares()?, Slot::Pad)?.label(controls.family)))).unwrap_or("-".into());
+                    let key = if capture.action == Some(*action) { "PRESS A BUTTON".to_string() } else { format!("{:<9}{pad}", binds.label(*action)) };
+                    ui::sized_button(grid, order, format!("{:<27}{key}", action.title()), Act::Rebind(index as u8), None, Val::Px(410.0));
                 }
             });
-            let hint = if capture.action.is_some() { "PRESS ANY KEY OR MOUSE BUTTON.  ESC CANCELS." } else { "CLICK AN ACTION, THEN PRESS ITS NEW KEY. A KEY IN USE SWAPS PLACES." };
+            let hint = if capture.action.is_some() { "PRESS ANY KEY, MOUSE BUTTON OR PAD BUTTON.  ESC OR START CANCELS." } else { "PICK AN ACTION, THEN PRESS ITS NEW BUTTON. ONE IN USE SWAPS PLACES." };
             ui::label(panel, hint, 13.0, if capture.action.is_some() { ui::GOOD } else { ui::DIM });
-            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC PAUSE    GAMEPAD: SEE README", 13.0, ui::DIM);
+            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC / START PAUSE    (BRACKETS): SHARES THAT BUTTON", 13.0, ui::DIM);
             ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
         });
         ui::back_button(root, order);
@@ -472,17 +383,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_round_trip_and_rebinding_swaps() {
-        for (code, _) in KEYS {
-            assert_eq!(Bind::parse(&Bind::Key(*code).name()), Some(Bind::Key(*code)));
-        }
-        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle, MouseButton::Back, MouseButton::Forward, MouseButton::Other(3)] {
-            assert_eq!(Bind::parse(&Bind::Mouse(button).name()), Some(Bind::Mouse(button)));
-        }
+    fn rebinding_swaps_and_survives_the_settings_file() {
         let mut binds = Bindings::default();
         binds.set(Action::Jump, Bind::Key(KeyCode::KeyC));
-        assert_eq!(binds.get(Action::Jump), Bind::Key(KeyCode::KeyC));
-        assert_eq!(binds.get(Action::Crouch), Bind::Key(KeyCode::Space));
+        assert_eq!(binds.get(Action::Jump, Slot::Keys), Some(Bind::Key(KeyCode::KeyC)));
+        assert_eq!(binds.get(Action::Crouch, Slot::Keys), Some(Bind::Key(KeyCode::Space)));
         let mut loaded = Bindings::default();
         for line in binds.save_lines().lines() {
             let (key, value) = line.split_once('=').unwrap();
@@ -496,7 +401,19 @@ mod tests {
         let mut binds = Bindings::default();
         binds.load_line("bind.killstreak", "X");
         binds.keep_scope_binding_unique();
-        assert_eq!(binds.get(Action::Killstreak), Bind::Key(KeyCode::KeyX));
-        assert_eq!(binds.get(Action::ScopeZoom), Bind::Key(KeyCode::KeyO));
+        assert_eq!(binds.get(Action::Killstreak, Slot::Keys), Some(Bind::Key(KeyCode::KeyX)));
+        assert_eq!(binds.get(Action::ScopeZoom, Slot::Keys), Some(Bind::Key(KeyCode::KeyO)));
+    }
+
+    #[test]
+    fn pad_buttons_rebind_and_shared_ones_name_their_owner() {
+        let mut binds = Bindings::default();
+        assert_eq!(binds.pad_label(Action::Reload, PadFamily::PlayStation), "SQUARE");
+        binds.set(Action::Melee, Bind::Pad(GamepadButton::RightTrigger));
+        assert_eq!(binds.pad_label(Action::Gear, PadFamily::Xbox), "R3");
+        binds.set(Action::Reload, Bind::Pad(GamepadButton::DPadUp));
+        assert_eq!(binds.pad_label(Action::Reload, PadFamily::Xbox), "D-PAD UP");
+        // Nothing on the pad does this: name the key.
+        assert_eq!(binds.pad_label(Action::Chat, PadFamily::Xbox), "T");
     }
 }

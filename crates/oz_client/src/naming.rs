@@ -154,7 +154,7 @@ pub fn build_name(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Scree
                 ui::grid_button(line, order, "DELETE", Act::NameDel, None, Val::Px(146.0), 3, row);
                 ui::grid_button(line, order, "DONE", Act::NameDone, None, Val::Px(146.0), 6, row);
             });
-            let hint = if controls.gamepad { "D-PAD PICKS A KEY   (A) TYPES IT   DONE KEEPS THE NAME   (B) CANCELS" } else { "TYPE YOUR NAME   BACKSPACE DELETES   ENTER KEEPS IT   ESC CANCELS" };
+            let hint = controls.hint("D-PAD PICKS A KEY   (A) TYPES IT   DONE KEEPS THE NAME   (B) CANCELS", "TYPE YOUR NAME   BACKSPACE DELETES   ENTER KEEPS IT   ESC CANCELS");
             ui::label(panel, hint, 14.0, ui::DIM);
         });
         ui::back_button(root, order);

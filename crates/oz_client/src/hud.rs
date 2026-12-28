@@ -657,9 +657,8 @@ fn update_text(
     };
 
     use crate::bindings::Action;
-    let key = |action| settings.bindings.label(action);
-    let (use_key, fire_key, cancel_key, rotate_key): (String, String, String, String) =
-        if controls.gamepad { ("X".into(), "RT".into(), "B".into(), "X".into()) } else { (key(Action::Interact), key(Action::Fire), "ESC".into(), key(Action::Reload)) };
+    let key = |action| controls.prompt(&settings.bindings, action);
+    let (use_key, fire_key, cancel_key, rotate_key) = (key(Action::Interact), key(Action::Fire), controls.hint("(B)", "ESC"), key(Action::Reload));
     let killer = death.killer.and_then(|id| state.roster.iter().find(|r| r.id == id)).map(|r| r.name.clone());
     // Search and destroy, and a hunt with no lives left: dead is out.
     let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB || rules.hunt && state.lives == 0) && state.phase == Phase::Live;
@@ -691,24 +690,24 @@ fn update_text(
             chips.push((use_key.clone(), content.stations.get(kind as usize).map_or("STATION", |s| s.name).to_string()));
         }
         if weapon.is_some_and(|(def, _)| def.mag > 0) && ammo == 0 && has_reserve && reload.is_none() {
-            chips.push((if controls.gamepad { "X".into() } else { key(Action::Reload) }, "RELOAD".into()));
+            chips.push((controls.prompt(&settings.bindings, Action::Reload), "RELOAD".into()));
         }
         chips.extend(hand_actions.0.iter().cloned());
         if cover.wall.is_some() && !cover.aiming {
-            let (cover_key, aim_key) = if controls.gamepad { ("LB".to_string(), "LT".to_string()) } else { (key(Action::Cover), key(Action::Aim)) };
+            let (cover_key, aim_key) = (key(Action::Cover), key(Action::Aim));
             let what = match cover.wall.map(|w| w.low) {
                 Some(true) => "POP UP",
                 _ if cover.edges.contains(&true) => "PEEK",
                 _ => "AIM",
             };
             chips.push((aim_key, what.into()));
-            chips.push((if controls.gamepad { "RT".to_string() } else { key(Action::Fire) }, "BLIND FIRE".into()));
+            chips.push((controls.prompt(&settings.bindings, Action::Fire), "BLIND FIRE".into()));
             if cover.wall.is_some_and(|w| w.low) && !chips.iter().any(|c| c.1 == "VAULT") {
-                chips.push((if controls.gamepad { "A".to_string() } else { key(Action::Jump) }, "VAULT".into()));
+                chips.push((controls.prompt(&settings.bindings, Action::Jump), "VAULT".into()));
             }
             chips.push((cover_key, "LEAVE COVER".into()));
         } else if cover.available && cover.wall.is_none() {
-            chips.push((if controls.gamepad { "LB".into() } else { key(Action::Cover) }, "TAKE COVER".into()));
+            chips.push((controls.prompt(&settings.bindings, Action::Cover), "TAKE COVER".into()));
         }
     }
     chips.truncate(STRIP_ROWS);
@@ -716,7 +715,20 @@ fn update_text(
         strip.0 = chips;
     }
     // Controls are shown while a match is young    // Controls are shown while a match is young, then get out of the way.
-    let help = if rules.pvp {
+    let help = if controls.gamepad {
+        format!(
+            "STICKS MOVE / LOOK    {} FIRE    {} AIM    {} RELOAD / USE    {} JUMP / VAULT    {} CROUCH (HOLD PRONE)    {} COVER    HOLD {} COOK GEAR    {} MELEE    {} WEAPON    START PAUSE",
+            key(Action::Fire),
+            key(Action::Aim),
+            key(Action::Interact),
+            key(Action::Jump),
+            key(Action::Crouch),
+            key(Action::Cover),
+            key(Action::Gear),
+            key(Action::Melee),
+            key(Action::NextWeapon)
+        )
+    } else if rules.pvp {
         format!(
             "{} FIRE   {} AIM   {} RELOAD   {} COVER   HOLD {} COOK GEAR   {} MELEE   {} CLASS   {} SPRINT   ESC PAUSE",
             key(Action::Fire),
@@ -740,7 +752,7 @@ fn update_text(
         )
     };
     let watching = if controls.gamepad {
-        format!("SPECTATING  {}    D-PAD LEFT / RIGHT SWITCH    Y CAMERA    START PAUSE", spectate.name)
+        format!("SPECTATING  {}    D-PAD LEFT / RIGHT SWITCH    {} CAMERA    START PAUSE", spectate.name, key(Action::NextWeapon))
     } else if spectate.observing {
         format!("SPECTATING  {}    LEFT / RIGHT SWITCH    B CAMERA    ESC PAUSE", spectate.name)
     } else {
@@ -750,8 +762,6 @@ fn update_text(
         watching.as_str()
     } else if *shown_for > 30.0 {
         ""
-    } else if controls.gamepad {
-        "STICKS MOVE / LOOK    RT FIRE    LT AIM    X RELOAD / USE    A JUMP / VAULT    B CROUCH (HOLD PRONE)    LB COVER    HOLD RB COOK GEAR    R3 MELEE    Y WEAPON    START PAUSE"
     } else {
         help.as_str()
     };

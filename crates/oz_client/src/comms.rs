@@ -68,7 +68,7 @@ fn show_downed(
     mut message: Query<(&mut Text, &mut Visibility), With<DownedMessage>>,
 ) {
     let Ok((mut text, mut visibility)) = message.single_mut() else { return };
-    let key = if controls.gamepad { "X".into() } else { settings.bindings.label(crate::bindings::Action::Interact) };
+    let key = controls.prompt(&settings.bindings, crate::bindings::Action::Interact);
     let next = if *screen != Screen::None || context.player.is_none() { None }
     else if let crate::use_action::UseTarget::Revive(id) = context.target {
         let pct = state.downed.iter().find(|p| p.player == id).map_or(0.0, |p| p.progress * 100.0);
