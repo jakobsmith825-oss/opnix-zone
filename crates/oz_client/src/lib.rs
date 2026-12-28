@@ -43,6 +43,7 @@ pub mod extraction_hud;
 pub mod frametime;
 pub mod fx;
 pub mod gunsmith;
+pub mod help;
 pub mod hud;
 pub mod input;
 pub mod use_action;
@@ -68,6 +69,7 @@ pub mod shop_ui;
 pub mod showroom;
 pub mod spectate;
 pub mod dread;
+pub mod statics;
 pub mod stations;
 pub mod surfaces;
 pub mod theater;
@@ -98,6 +100,8 @@ pub struct ClientPlugin {
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let settings = settings::Settings::load();
+        // Worlds are built while the menus keep running.
+        app.insert_resource(oz_sim::loader::WorldLoader::background());
         app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
@@ -124,7 +128,7 @@ impl Plugin for ClientPlugin {
             cover::CoverPlugin,
             (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
             view::ViewPlugin,
-            (scene::ScenePlugin, lighting::LightingPlugin),
+            (scene::ScenePlugin, statics::StaticsPlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
             fx::FxPlugin,
             ui::UiKitPlugin,
@@ -151,7 +155,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins(dizzy::DizzyPlugin);
+        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }

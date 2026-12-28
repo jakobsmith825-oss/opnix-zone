@@ -33,7 +33,8 @@ fn graded(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     c = mix(vec3<f32>(l2), c, retro.saturation);
     c = (c - 0.5) * retro.contrast + 0.5;
     let n = hash2(pixel + vec2<f32>(fract(retro.time * 7.13) * 311.0, fract(retro.time * 3.7) * 173.0)) - 0.5;
-    c = c + n * retro.grain * (1.2 - l);
+    // Grain belongs to the retro look; a sharp picture keeps only a trace of it.
+    c = c + n * retro.grain * mix(0.3, 1.0, retro.enabled) * (1.2 - l);
     return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
 }
 

@@ -74,7 +74,11 @@ fn light_lamps(
     eyes: Query<&GlobalTransform, With<WorldCamera>>,
     mut lamps: Query<(&mut Lamp, &mut PointLight, &mut Visibility, &Transform)>,
     mut clock: Local<f32>,
+    stage: Res<crate::showroom::Stage>,
 ) {
+    // Behind a menu that shows the showroom the town's lamps are out: nobody sees them, and
+    // their shadows would still be drawn.
+    let resting = *stage != crate::showroom::Stage::Hidden;
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
     let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
@@ -94,7 +98,7 @@ fn light_lamps(
         let step = dt * 3.0;
         lamp.level += (lamp.target - lamp.level).clamp(-step, step);
         let on = lamp.level * if lamp.dusk { dusk } else { 1.0 };
-        let wanted = if on > 0.001 { Visibility::Inherited } else { Visibility::Hidden };
+        let wanted = if on > 0.001 && !resting { Visibility::Inherited } else { Visibility::Hidden };
         if *shown != wanted {
             *shown = wanted;
         }

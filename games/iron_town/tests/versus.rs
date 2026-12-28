@@ -2,7 +2,7 @@
 
 use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use iron_town::{IronTownPlugin, deathmatch_rules};
-use oz_sim::{bots::{Noise, Noises}, breakables::Blasts, session::Relaunch};
+use oz_sim::{bots::{Noise, Noises}, breakables::{Blasts, door}, session::Relaunch};
 use oz_sim::{net, prelude::*};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,14 @@ fn teams(app: &mut App) -> [(usize, usize); 2] {
         if bot { out[player.team as usize].1 += 1 } else { out[player.team as usize].0 += 1 }
     }
     out
+}
+
+/// Every door shut and whole, every pane in its frame, every piece of clutter standing.
+fn assert_nothing_broken(state: &MatchState) {
+    assert!(!state.panes.is_empty() && !state.clutter.is_empty());
+    assert!(state.doors.iter().all(|d| *d != door::BROKEN), "a door is still broken");
+    assert!(state.panes.iter().all(|p| *p == 0), "a pane is still broken");
+    assert!(state.clutter.iter().all(|hp| *hp > 0), "clutter is still wrecked");
 }
 
 #[test]
@@ -1558,7 +1566,9 @@ fn the_host_ends_a_match_and_everyone_is_back_in_the_same_lobby() {
     assert_eq!(state.phase, Phase::Lobby, "straight back to the lobby");
     assert_eq!(rules_of(&app), lobby_rules, "with the same settings");
     assert_eq!(state.team_size, 3);
-    assert!(!std::sync::Arc::ptr_eq(&map_before, &app.world().resource::<Map>().0), "on a fresh copy of the map");
+    // The map itself never changes (what breaks lives in the match state), so it is kept.
+    assert!(std::sync::Arc::ptr_eq(&map_before, &app.world().resource::<Map>().0), "the same map again is not built twice");
+    assert_nothing_broken(&state);
     assert_eq!(teams(&mut app), [(1, 2), (0, 3)]);
     assert_eq!(local_player(&mut app), (0, "TEST".to_string(), 0));
 }
@@ -1671,7 +1681,7 @@ fn a_timed_match_ends_on_the_clock_and_the_rematch_starts_clean() {
     assert_eq!(state.phase, Phase::Won, "the clock ends the match");
     let [teal, coral] = state.scores;
     assert_eq!(state.winner, if teal > coral { 0 } else if coral > teal { 1 } else { 2 });
-    // After the results everyone is back in the lobby, on a fresh copy of the same map.
+    // After the results everyone is back in the lobby, on the same map, whole again.
     run_for(&mut app, 16.0);
     let state = app.world().resource::<MatchState>().clone();
     assert_eq!(state.phase, Phase::Lobby);
@@ -1679,7 +1689,8 @@ fn a_timed_match_ends_on_the_clock_and_the_rematch_starts_clean() {
     assert!(state.roster.iter().all(|r| r.kills == 0 && r.deaths == 0), "{:?}", state.roster);
     assert_eq!(state.roster.len(), 4);
     let map_after = app.world().resource::<Map>().0.clone();
-    assert!(!std::sync::Arc::ptr_eq(&map_before, &map_after) && map_before.recipe == map_after.recipe);
+    assert!(std::sync::Arc::ptr_eq(&map_before, &map_after), "the same map again is not built twice");
+    assert_nothing_broken(&state);
     let world = app.world_mut();
     assert_eq!(world.query::<&Projectile>().iter(world).count(), 0, "nothing from the last match is left lying around");
     assert_eq!(world.query::<&Player>().iter(world).filter(|p| p.streak > 0 || p.kills > 0).count(), 0);

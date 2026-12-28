@@ -11,17 +11,19 @@ use bevy::{
     pbr::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
-    render::mesh::{MeshBuilder as _, PrimitiveTopology},
+    render::mesh::{Indices, MeshBuilder as _, PrimitiveTopology},
 };
 use oz_core::{
     model::{Anim, BlockModel, Hull, Paint, Part, Shape, convex_hull},
     worldgen::srgb_to_linear,
 };
 
-/// Unit primitive as flat triangle data.
+/// Unit primitive as indexed triangles: corners that share a normal share a vertex, so a cube
+/// is 24 vertices instead of 36 (every pass over the world pays per vertex).
 struct Template {
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
+    indices: Vec<u32>,
 }
 
 impl Template {
@@ -33,9 +35,30 @@ impl Template {
         let read = |mesh: &Mesh, id| -> Vec<Vec3> {
             mesh.attribute(id).and_then(|a| a.as_float3()).map(|v| v.iter().map(|p| Vec3::from(*p)).collect()).unwrap_or_default()
         };
-        Self { positions: read(&mesh, Mesh::ATTRIBUTE_POSITION), normals: read(&mesh, Mesh::ATTRIBUTE_NORMAL) }
+        let (soup, soup_normals) = (read(&mesh, Mesh::ATTRIBUTE_POSITION), read(&mesh, Mesh::ATTRIBUTE_NORMAL));
+        let (mut positions, mut normals, mut indices) = (Vec::<Vec3>::new(), Vec::<Vec3>::new(), Vec::new());
+        for (position, normal) in soup.into_iter().zip(soup_normals) {
+            let known = positions.iter().zip(&normals).position(|(p, n)| p.abs_diff_eq(position, 1e-5) && n.abs_diff_eq(normal, 1e-4));
+            indices.push(known.unwrap_or_else(|| {
+                positions.push(position);
+                normals.push(normal);
+                positions.len() - 1
+            }) as u32);
+        }
+        Self { positions, normals, indices }
     }
 }
+
+/// The six faces of a box: the way each looks, and its corners' signs, counter-clockwise
+/// from outside. The order matches the bits of [`Art::add_box`]'s `skip`.
+const FACES: [(Vec3, [Vec3; 4]); 6] = [
+    (Vec3::X, [Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)]),
+    (Vec3::NEG_X, [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, -1.0)]),
+    (Vec3::Y, [Vec3::new(-1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0)]),
+    (Vec3::NEG_Y, [Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, -1.0, 1.0)]),
+    (Vec3::Z, [Vec3::new(-1.0, -1.0, 1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)]),
+    (Vec3::NEG_Z, [Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0)]),
+];
 
 /// Accumulates painted primitives into one vertex-coloured mesh.
 #[derive(Default)]
@@ -45,6 +68,7 @@ pub struct MeshBuilder {
     colors: Vec<[f32; 4]>,
     /// Each vertex's surface texture (see `surfaces::surface_uv`).
     uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
 }
 
 impl MeshBuilder {
@@ -58,6 +82,14 @@ impl MeshBuilder {
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+            .with_inserted_indices(Indices::U32(self.indices))
+    }
+
+    fn vertex(&mut self, position: Vec3, normal: Vec3, color: [f32; 4], uv: [f32; 2]) {
+        self.positions.push(position.to_array());
+        self.normals.push(normal.to_array());
+        self.colors.push(color);
+        self.uvs.push(uv);
     }
 }
 
@@ -141,25 +173,39 @@ impl Art {
         let rotation = local.rotation;
         let color = linear(part.paint);
         let uv = crate::surfaces::surface_uv(part.paint);
+        let base = builder.positions.len() as u32;
         for (position, normal) in template.positions.iter().zip(&template.normals) {
-            builder.positions.push(matrix.transform_point3(*position).to_array());
             // Inverse-transpose for non-uniform scale keeps facets lit correctly.
-            builder.normals.push((rotation * (*normal / part.size.max(Vec3::splat(1e-4)))).normalize_or_zero().to_array());
-            builder.colors.push(color);
-            builder.uvs.push(uv);
+            builder.vertex(matrix.transform_point3(*position), (rotation * (*normal / part.size.max(Vec3::splat(1e-4)))).normalize_or_zero(), color, uv);
+        }
+        builder.indices.extend(template.indices.iter().map(|i| base + i));
+    }
+
+    /// An upright box without the faces nobody can see: bit `i` of `skip` leaves out face `i`
+    /// (+x, -x, +y, -y, +z, -z).
+    pub fn add_box(&self, builder: &mut MeshBuilder, center: Vec3, half: Vec3, paint: Paint, skip: u8) {
+        let color = linear(paint);
+        let uv = crate::surfaces::surface_uv(paint);
+        for (i, (normal, corners)) in FACES.iter().enumerate() {
+            if skip & (1 << i) != 0 {
+                continue;
+            }
+            let base = builder.positions.len() as u32;
+            for corner in corners {
+                builder.vertex(center + *corner * half, *normal, color, uv);
+            }
+            builder.indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
         }
     }
 
     /// One flat triangle, facing the way it winds (counter-clockwise from the front).
     pub fn add_triangle(&self, builder: &mut MeshBuilder, [a, b, c]: [Vec3; 3], paint: Paint) {
-        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        let normal = (b - a).cross(c - a).normalize_or_zero();
         let color = linear(paint);
         let uv = crate::surfaces::surface_uv(paint);
         for p in [a, b, c] {
-            builder.positions.push(p.to_array());
-            builder.normals.push(normal);
-            builder.colors.push(color);
-            builder.uvs.push(uv);
+            builder.indices.push(builder.positions.len() as u32);
+            builder.vertex(p, normal, color, uv);
         }
     }
 
@@ -168,14 +214,18 @@ impl Art {
         let matrix = offset.compute_matrix();
         let color = linear(hull.paint);
         let uv = crate::surfaces::surface_uv(hull.paint);
+        let first = builder.positions.len();
         for triangle in convex_hull(&hull.points) {
             let [a, b, c] = triangle.map(|p| matrix.transform_point3(p));
-            let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+            let normal = (b - a).cross(c - a).normalize_or_zero();
             for p in [a, b, c] {
-                builder.positions.push(p.to_array());
-                builder.normals.push(normal);
-                builder.colors.push(color);
-                builder.uvs.push(uv);
+                // The two triangles of a flat side share their corners.
+                let shared = (first..builder.positions.len()).find(|&i| Vec3::from(builder.positions[i]).abs_diff_eq(p, 1e-5) && Vec3::from(builder.normals[i]).abs_diff_eq(normal, 1e-4));
+                let index = shared.unwrap_or(builder.positions.len());
+                if shared.is_none() {
+                    builder.vertex(p, normal, color, uv);
+                }
+                builder.indices.push(index as u32);
             }
         }
     }
@@ -256,7 +306,8 @@ fn setup_art(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
         // Stand-alone primitives reuse the flattened data so they match baked models exactly.
         let standalone = Mesh::new(PrimitiveTopology::TriangleList, KEEP_FOR_BOUNDS)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, template.positions.iter().map(|p| p.to_array()).collect::<Vec<_>>())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, template.normals.iter().map(|n| n.to_array()).collect::<Vec<_>>());
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, template.normals.iter().map(|n| n.to_array()).collect::<Vec<_>>())
+            .with_inserted_indices(Indices::U32(template.indices.clone()));
         primitives.insert(shape, meshes.add(standalone));
         templates.insert(shape, template);
     }
@@ -285,11 +336,28 @@ mod tests {
     /// robots would be culled while in plain view (the "flickering robot" bug).
     #[test]
     fn meshes_keep_what_culling_needs() {
-        let builder = MeshBuilder { positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 2.0, 1.0]], normals: vec![[0.0, 1.0, 0.0]; 3], colors: vec![[1.0; 4]; 3], uvs: vec![[0.0; 2]; 3] };
+        let builder = MeshBuilder { positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 2.0, 1.0]], normals: vec![[0.0, 1.0, 0.0]; 3], colors: vec![[1.0; 4]; 3], uvs: vec![[0.0; 2]; 3], indices: vec![0, 1, 2] };
         let mesh = builder.build();
         assert!(mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
         use bevy::render::mesh::MeshAabb;
         let aabb = mesh.compute_aabb().expect("bounds");
         assert!((aabb.half_extents.y - 1.0).abs() < 1e-5);
+    }
+
+    /// A box face wound the wrong way would be culled: a hole in the wall.
+    #[test]
+    fn box_faces_wind_outward() {
+        for (normal, [a, b, c, d]) in FACES {
+            assert!((b - a).cross(c - a).normalize().abs_diff_eq(normal, 1e-5), "{normal}");
+            assert!((c - a).cross(d - a).normalize().abs_diff_eq(normal, 1e-5), "{normal}");
+        }
+    }
+
+    #[test]
+    fn primitives_share_their_corners() {
+        let cube = Template::new(Cuboid::default().mesh().build(), false);
+        assert_eq!((cube.positions.len(), cube.indices.len()), (24, 36));
+        let shard = Template::new(Sphere::new(1.0).mesh().ico(0).unwrap(), true);
+        assert_eq!(shard.indices.len(), 60);
     }
 }

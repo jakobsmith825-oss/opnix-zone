@@ -224,7 +224,12 @@ pub fn relaunch(
     mut next: ResMut<NextState<MatchPhase>>,
     mut back: ResMut<crate::versus::LobbyReturn>,
     observer: Option<Res<LocalObserver>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
+    // The next world is built first; until then everyone stays where they are.
+    if request.0.as_ref().is_some_and(|rules| rules.recipe != old.recipe && loader.loading(&rules.recipe)) {
+        return;
+    }
     let Some(rules) = request.0.take() else { return };
     let countdown = if rules.extract && rules.run.round > 1 {
         // The next round of an extraction run goes in by itself.
@@ -324,9 +329,15 @@ pub fn start_pending_match(
     mut commands: Commands,
     mut next: ResMut<NextState<MatchPhase>>,
     current: Res<State<MatchPhase>>,
-    previous: (Option<Res<Rules>>, Option<Res<Map>>),
+    previous: Option<Res<Map>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
     if *current.get() != MatchPhase::None {
+        return;
+    }
+    // The world stays the same from match to match unless the recipe changes.
+    let reused = |setup: &MatchSetup| previous.as_ref().filter(|map| setup.carry.is_some() && map.recipe == setup.rules.recipe).map(|map| map.0.clone());
+    if pending.0.as_ref().is_some_and(|setup| reused(setup).is_none() && loader.loading(&setup.rules.recipe)) {
         return;
     }
     let Some(mut setup) = pending.0.take() else { return };
@@ -339,16 +350,13 @@ pub fn start_pending_match(
         commands.insert_resource(crate::versus::LobbyModeSettings::default());
     }
     let catalog = Arc::new((mode.catalog)(&rules));
-    // A mode change can reuse the immutable world when the recipe stays the same.
-    // Collision and entities still use the new mode's catalog and rules.
-    let map = match previous {
-        (Some(old_rules), Some(old_map))
-            if setup.carry.is_some() && old_rules.mode != rules.mode && old_map.recipe == rules.recipe =>
-        {
-            old_map.0.clone()
-        }
-        _ => Arc::new(GameMap::generate(rules.recipe)),
-    };
+    // Collision and entities use the new mode's catalog and rules, whatever world it is.
+    let map = previous
+        .as_ref()
+        .filter(|map| setup.carry.is_some() && map.recipe == rules.recipe)
+        .map(|map| map.0.clone())
+        .or_else(|| loader.take(&rules.recipe))
+        .unwrap_or_else(|| Arc::new(GameMap::generate(rules.recipe)));
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.

@@ -100,12 +100,11 @@ fn array_image(maps: &[Vec<[u8; 4]>], normals: bool) -> Image {
     image.data = Some(data);
     image.texture_descriptor.mip_level_count = levels;
     image.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
-    // Crisp up close (it suits the chunky render), smooth with distance.
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
         address_mode_w: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Nearest,
+        mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
         ..default()

@@ -48,16 +48,38 @@ pub enum Paint {
     Sandstone,
     /// Sandstone carved with glyphs.
     Glyph,
+    // Furnishing finishes (lit), for the insides of buildings.
+    /// Mid-brown joinery: tables, shelves, doors.
+    Oak,
+    /// Dark polished joinery.
+    Walnut,
+    /// Glazed white: baths, sinks, fridges.
+    Porcelain,
+    /// Oatmeal cloth: bedding, lampshades, curtains.
+    Linen,
+    /// Pale painted plaster: ceilings and walls.
+    Ivory,
+    /// Grey-green wallpaper.
+    Sage,
+    /// Dusty pink wallpaper.
+    Blush,
+    /// Pale blue wallpaper.
+    Haze,
+    /// Upholstery: deep blue-green, ochre and dusty rose cloth.
+    Petrol,
+    Ochre,
+    Rose,
 }
 
 impl Paint {
-    pub const ALL: [Paint; 38] = [
+    pub const ALL: [Paint; 49] = [
         Paint::Dark, Paint::Metal, Paint::Gold, Paint::Wood, Paint::Teal, Paint::Coral, Paint::Purple,
         Paint::Shell, Paint::Bone, Paint::Steel, Paint::Rock, Paint::Leaf, Paint::LeafLight,
         Paint::Concrete, Paint::Rust, Paint::Sand, Paint::Iron, Paint::Copper,
         Paint::Glow, Paint::Spark, Paint::Red, Paint::Green, Paint::Blue, Paint::Violet, Paint::Aether, Paint::White,
         Paint::Screen, Paint::Planks, Paint::Tile, Paint::Carpet, Paint::Lino, Paint::Brick, Paint::Slate, Paint::Cream, Paint::Navy,
-        Paint::Mustard, Paint::Sandstone, Paint::Glyph,
+        Paint::Mustard, Paint::Sandstone, Paint::Glyph, Paint::Oak, Paint::Walnut, Paint::Porcelain, Paint::Linen, Paint::Ivory,
+        Paint::Sage, Paint::Blush, Paint::Haze, Paint::Petrol, Paint::Ochre, Paint::Rose,
     ];
 
     /// sRGB colour as `0xRRGGBB`.
@@ -75,6 +97,9 @@ impl Paint {
             Paint::Planks => 0xb27a45, Paint::Tile => 0xb4cbd0, Paint::Carpet => 0x7a3149, Paint::Lino => 0x4f8a7c,
             Paint::Brick => 0x9a4636, Paint::Slate => 0x4a5562, Paint::Cream => 0xeee0c2, Paint::Navy => 0x2c3a63,
             Paint::Mustard => 0xd9a43a, Paint::Sandstone => 0xc9a46c, Paint::Glyph => 0xb8935e,
+            Paint::Oak => 0xa8764a, Paint::Walnut => 0x5e4033, Paint::Porcelain => 0xe9eeec, Paint::Linen => 0xd8cfbb, Paint::Ivory => 0xe9dfc9,
+            Paint::Sage => 0x9fb09a, Paint::Blush => 0xd3a998, Paint::Haze => 0x9db7c4,
+            Paint::Petrol => 0x2f6a70, Paint::Ochre => 0xc79443, Paint::Rose => 0xb8655c,
         }
     }
 
@@ -103,14 +128,18 @@ impl Paint {
             Paint::Wood | Paint::Planks => S::Planks,
             Paint::Sand => S::Ground,
             Paint::Bone | Paint::Cream => S::Plaster,
-            Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Gold | Paint::Mustard | Paint::Navy => S::Chipped,
+            Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Gold | Paint::Mustard => S::Chipped,
             Paint::Tile => S::Tiles,
             Paint::Lino => S::Lino,
-            Paint::Carpet => S::Fabric,
+            Paint::Carpet | Paint::Navy => S::Fabric,
             Paint::Leaf | Paint::LeafLight => S::Foliage,
             Paint::Rock | Paint::Slate => S::Stone,
             Paint::Sandstone => S::Sandstone,
             Paint::Glyph => S::Glyphs,
+            Paint::Oak | Paint::Walnut => S::Grain,
+            Paint::Linen | Paint::Petrol | Paint::Ochre | Paint::Rose => S::Fabric,
+            Paint::Porcelain => S::Enamel,
+            Paint::Ivory | Paint::Sage | Paint::Blush | Paint::Haze => S::Paper,
             _ => S::Plain,
         }
     }

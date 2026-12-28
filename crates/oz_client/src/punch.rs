@@ -1002,10 +1002,13 @@ fn screen_pulse(time: Res<Time>, settings: Res<Settings>, cam: Res<crate::killca
 
 /// The kill hit-stop: the world camera stops drawing for a few frames, so the
 /// last frame holds on screen while the game (and the HUD) runs on.
-fn hit_stop(time: Res<Time>, cam: Res<crate::killcam::KillCam>, mut punch: ResMut<Punch>, mut cameras: Query<&mut Camera, With<WorldCamera>>) {
-    if cam.playing() {
+fn hit_stop(time: Res<Time>, settings: Res<Settings>, cam: Res<crate::killcam::KillCam>, mut punch: ResMut<Punch>, mut cameras: Query<&mut Camera, With<WorldCamera>>) {
+    if cam.playing() || !settings.hit_stop {
         punch.stop = 0.0;
         punch.stop_frames = 0;
+        if punch.frozen && !cam.playing() {
+            cameras.iter_mut().for_each(|mut camera| camera.is_active = true);
+        }
         punch.frozen = false;
         return;
     }

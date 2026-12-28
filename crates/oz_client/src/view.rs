@@ -1,9 +1,8 @@
-//! The first-person view: cameras, the low-resolution render target and the viewmodel.
+//! The first-person view: cameras, the world's render target and the viewmodel.
 //!
-//! The 3D world is rendered into a small texture (window size divided by the
-//! `pixel_size` setting) and blown up with nearest-neighbour filtering. That
-//! is where both the chunky look and most of the frame rate come from: at
-//! pixel size 3 the GPU shades one ninth of the pixels.
+//! The 3D world is rendered into a texture of its own (see [`render_size`]) under the HUD:
+//! the window's size times the render scale, smoothed as it is enlarged, or, with retro
+//! pixels on, a fraction of it blown up with hard edges.
 
 use crate::{ClientSet, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
@@ -290,14 +289,23 @@ fn resize_target(
         }
     }
     let Ok(window) = windows.single() else { return };
-    let scale = settings.pixel_size.max(1);
-    let (width, height) = ((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    let UVec2 { x: width, y: height } = render_size(&settings, window, settings.pixel_size);
     let current = images.get(&target.0).map(|image| image.size());
     if current != Some(UVec2::new(width, height))
         && let Some(image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width, height, depth_or_array_layers: 1 });
+        // Retro pixels keep hard edges; a lower render scale is smoothed.
+        image.sampler = if settings.pixel_size > 1 { ImageSampler::nearest() } else { ImageSampler::linear() };
     }
+}
+
+/// How many pixels a scene filling the window is drawn with: big retro pixels, or the
+/// render scale.
+pub(crate) fn render_size(settings: &Settings, window: &Window, pixel: u32) -> UVec2 {
+    let size = Vec2::new(window.physical_width() as f32, window.physical_height() as f32);
+    let share = if pixel > 1 { 1.0 / pixel as f32 } else { settings.render_scale };
+    (size * share).as_uvec2().max(UVec2::splat(16))
 }
 
 /// Spawned by `scene` once the sky exists.

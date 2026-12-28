@@ -64,9 +64,31 @@ fn fragment(
         let uv_y = vec2<f32>(p.x, p.z * sign(n.y));
         let uv_z = vec2<f32>(-p.x * sign(n.z), -p.y);
 
-        let dx = textureSample(detail_maps, detail_sampler, uv_x, layer);
-        let dy = textureSample(detail_maps, detail_sampler, uv_y, layer);
-        let dz = textureSample(detail_maps, detail_sampler, uv_z, layer);
+        // Most faces look along one axis: only the projections that show are sampled. (Skipping
+        // a sample needs its footprint worked out up front.)
+        let ddx = dpdx(p);
+        let ddy = dpdy(p);
+        let seen = w > vec3<f32>(0.02);
+        w = w * vec3<f32>(seen);
+        w = w / max(w.x + w.y + w.z, 1e-4);
+        var dx = vec4<f32>(0.0);
+        var dy = vec4<f32>(0.0);
+        var dz = vec4<f32>(0.0);
+        var tx = vec3<f32>(0.0, 0.0, 1.0);
+        var ty = tx;
+        var tz = tx;
+        if (seen.x) {
+            dx = textureSampleGrad(detail_maps, detail_sampler, uv_x, layer, ddx.zy, ddy.zy);
+            tx = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_x, layer, ddx.zy, ddy.zy));
+        }
+        if (seen.y) {
+            dy = textureSampleGrad(detail_maps, detail_sampler, uv_y, layer, ddx.xz, ddy.xz);
+            ty = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_y, layer, ddx.xz, ddy.xz));
+        }
+        if (seen.z) {
+            dz = textureSampleGrad(detail_maps, detail_sampler, uv_z, layer, ddx.xy, ddy.xy);
+            tz = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_z, layer, ddx.xy, ddy.xy));
+        }
         let mixed = dx * w.x + dy * w.y + dz * w.z;
         let detail = mixed.rgb * 2.0;
         let gloss = mixed.a;
@@ -86,9 +108,6 @@ fn fragment(
         pbr_input.material.base_color = vec4<f32>(colour, pbr_input.material.base_color.a);
 
         // Relief: each projection's tangent-space normal, "whiteout" blended onto the face.
-        var tx = unpack(textureSample(normal_maps, normal_sampler, uv_x, layer));
-        var ty = unpack(textureSample(normal_maps, normal_sampler, uv_y, layer));
-        var tz = unpack(textureSample(normal_maps, normal_sampler, uv_z, layer));
         let r = strength.y * fade;
         tx = vec3<f32>(tx.xy * r * vec2<f32>(sign(n.x), -1.0) + n.zy, abs(tx.z) * n.x);
         ty = vec3<f32>(ty.xy * r * vec2<f32>(1.0, sign(n.y)) + n.xz, abs(ty.z) * n.y);

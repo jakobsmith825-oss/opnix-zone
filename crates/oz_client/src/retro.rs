@@ -1,7 +1,7 @@
 //! Full-screen ordered colour quantisation, after tonemapping and before UI.
 //!
-//! The world camera renders to a low-resolution target (see `view`), so this
-//! pass runs on very few pixels and the chunky look is nearly free.
+//! The quantisation is the optional retro look (`Retro::enabled`); the colour grade,
+//! vignette and hit effects always apply.
 
 #![allow(dead_code)] // The `ShaderType` derive emits helper functions that are never called.
 
@@ -67,7 +67,7 @@ impl Plugin for RetroPlugin {
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .add_render_graph_node::<ViewNodeRunner<RetroNode>>(Core3d, RetroLabel)
-                .add_render_graph_edges(Core3d, (Node3d::Tonemapping, RetroLabel, Node3d::EndMainPassPostProcessing));
+                .add_render_graph_edges(Core3d, (Node3d::Tonemapping, Node3d::Fxaa, RetroLabel, Node3d::EndMainPassPostProcessing));
         }
     }
 

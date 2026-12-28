@@ -60,6 +60,10 @@ struct ShowImage;
 #[derive(Component)]
 struct Subject;
 
+/// A squad robot's place in the row.
+#[derive(Component)]
+struct Place(usize);
+
 #[derive(Component)]
 struct Turntable;
 
@@ -161,13 +165,13 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
 
 fn resize(settings: Res<Settings>, target: Res<ShowTarget>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>) {
     let Ok(window) = windows.single() else { return };
-    // Menus are a little crisper than the game: half the pixel size, at least 2.
-    let scale = (settings.pixel_size / 2).max(2);
-    let wanted = UVec2::new((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    // Menus are a little crisper than the game: half the pixel size, never smaller than the screen's.
+    let wanted = crate::view::render_size(&settings, window, settings.pixel_size.div_ceil(2));
     if images.get(&target.0).map(|i| i.size()) != Some(wanted)
         && let Some(image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width: wanted.x, height: wanted.y, depth_or_array_layers: 1 });
+        image.sampler = if settings.pixel_size > 2 { ImageSampler::nearest() } else { ImageSampler::linear() };
     }
 }
 
@@ -201,7 +205,7 @@ fn rebuild(
     content: Option<Res<Content>>,
     catalog: Res<crate::loadout::ArmoryCatalog>,
     mut meshes: ResMut<Assets<Mesh>>,
-    subjects: Query<Entity, With<Subject>>,
+    subjects: Query<(Entity, Option<&Place>), With<Subject>>,
     mut camera: Query<&mut Transform, With<ShowCamera>>,
 ) {
     let armory = matches!(*stage, Stage::Armory { .. } | Stage::Operator { weapon: Some(_), .. });
@@ -211,6 +215,11 @@ fn rebuild(
     // Gun previews swap parts constantly; keep the turntable angle when only parts change.
     let same_gun =
         matches!((&turn.built, &*stage), (Some(Stage::Gun { weapon: a, .. }), Stage::Gun { weapon: b, .. }) | (Some(Stage::Armory { weapon: a, .. }), Stage::Armory { weapon: b, .. }) if a == b);
+    // A squad that only grows or shrinks (a mode with other team sizes) keeps who is there.
+    let staying = match (&turn.built, &*stage) {
+        (Some(Stage::Squad { team: a, count: from }), Stage::Squad { team: b, count: to }) if a == b => (*from.min(to) as usize).clamp(1, 6),
+        _ => 0,
+    };
     turn.built = Some(stage.clone());
     if !same_gun {
         turn.yaw = 0.6;
@@ -218,7 +227,10 @@ fn rebuild(
         turn.zoom = 0.0;
         turn.handled = 9.0;
     }
-    for entity in &subjects {
+    for (entity, place) in &subjects {
+        if place.is_some_and(|place| place.0 < staying) {
+            continue;
+        }
         commands.entity(entity).despawn();
     }
     let Ok(mut camera) = camera.single_mut() else {
@@ -236,7 +248,7 @@ fn rebuild(
     };
     let robot = |commands: &mut Commands, at: Vec3, yaw: f32, team: u8, gun: &Baked, pose: Pose, seed: f32| {
         // Models face -Z; the camera looks from +Z, so turn them round to face it.
-        let root = commands.spawn((Subject, Transform::from_translation(STAGE + at + Vec3::Y * 0.11).with_rotation(Quat::from_rotation_y(yaw + std::f32::consts::PI)))).id();
+        let root = commands.spawn((Subject, Transform::from_translation(STAGE + at + Vec3::Y * 0.11).with_rotation(Quat::from_rotation_y(yaw + std::f32::consts::PI)), Visibility::Inherited)).id();
         let rig = spawn_robot(commands, &art, &parts, root, team, Some(gun));
         commands.entity(root).insert((rig, pose, Idle { seed, base: pose }));
         root
@@ -253,9 +265,10 @@ fn rebuild(
         Stage::Squad { team, count } => {
             let gun = gun_for(None, &mut meshes);
             let slots = [0.0, -1.3, 1.3, -2.6, 2.6, -3.9];
-            for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate() {
+            for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate().skip(staying) {
                 let pose = Pose { stance: if i % 3 == 2 { stance::CROUCH } else { stance::STAND }, ..default() };
-                robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                let root = robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                commands.entity(root).insert(Place(i));
             }
             *camera = Transform::from_translation(STAGE + Vec3::new(0.0, 1.5, 7.4)).looking_at(STAGE + Vec3::new(0.0, 0.95, 0.0), Vec3::Y);
         }
@@ -402,10 +415,13 @@ fn idle_robots(time: Res<Time<Real>>, mut robots: Query<(&mut Pose, &Idle)>) {
     }
 }
 
-/// Shows the stage camera while a menu is using it.
+/// Shows the stage camera while a menu is using it, and rests the world camera meanwhile:
+/// drawing a whole town nobody can see made the lobby twice as heavy as the match.
 fn toggle(
     stage: Res<Stage>,
     mut show: Query<&mut Camera, (With<ShowCamera>, Without<WorldCamera>)>,
+    mut world: Query<&mut Camera, With<WorldCamera>>,
+    mut was: Local<bool>,
     mut image: Query<&mut Visibility, With<ShowImage>>,
 ) {
     let up = *stage != Stage::Hidden;
@@ -414,6 +430,13 @@ fn toggle(
     {
         camera.is_active = up;
     }
+    // (A kill freeze also rests it: only wake it when the stage goes down.)
+    if let Ok(mut camera) = world.single_mut()
+        && (up && camera.is_active || *was && !up)
+    {
+        camera.is_active = !up;
+    }
+    *was = up;
     if let Ok(mut visibility) = image.single_mut() {
         let wanted = if up { Visibility::Visible } else { Visibility::Hidden };
         if *visibility != wanted {

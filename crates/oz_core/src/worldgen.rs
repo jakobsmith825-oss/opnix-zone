@@ -33,6 +33,7 @@ pub use audit::Finding;
 pub use paving::Lane;
 pub use themes::Theme;
 pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id, EVERY_LEVEL};
+use interiors::Lining;
 use shapes::{Furnish, Plan, Roof};
 
 use crate::{collide::{Aabb, Ramp, StaticWorld}, economy::Ore, material::Material, model::{Hull, Paint, Part}, noise, rng::Rng};
@@ -1600,22 +1601,7 @@ impl World {
     /// `fixed` is the wall's extent across its thickness; openings are (start, end, bottom, top) along the wall.
     #[allow(clippy::too_many_arguments)]
     fn wall(&mut self, along_x: bool, fixed: (f32, f32), start: f32, length: f32, base: f32, height: f32, openings: &[(f32, f32, f32, f32)], paint: Paint) {
-        let mut pieces: Vec<(f32, f32, f32, f32)> = Vec::new();
-        let mut cursor = 0.0;
-        let mut sorted = openings.to_vec();
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (u0, u1, y0, y1) in sorted {
-            pieces.push((cursor, u0, 0.0, height));
-            if y0 > 0.0 {
-                pieces.push((u0, u1, 0.0, y0));
-            }
-            if y1 < height {
-                pieces.push((u0, u1, y1, height));
-            }
-            cursor = u1;
-        }
-        pieces.push((cursor, length, 0.0, height));
-        for (u0, u1, y0, y1) in pieces {
+        for (u0, u1, y0, y1) in wall_pieces(openings, length, height) {
             if u1 - u0 < 0.01 || y1 - y0 < 0.01 {
                 continue;
             }
@@ -1750,6 +1736,11 @@ impl World {
         // a building on a slope never stands on stilts of air.
         let footing = (g - 2.5).min(self.lowest(c, half) - 0.4);
         self.solid(Aabb::span(Vec3::new(x0, footing, z0), Vec3::new(x1, g, z1)), Paint::Concrete);
+        // Inside, the walls of a lived-in building are papered and panelled, floor by floor.
+        let lined = matches!(plan.furnish, Furnish::Home | Furnish::Plain);
+        let mut taste = self.detail_rng(c, 0xd1);
+        let linings: Vec<Lining> = (0..floors).map(|_| Lining::pick(&mut taste, plan.furnish == Furnish::Home)).collect();
+        let inside = |floor: u32| if lined { linings[floor as usize].upper } else { paint };
         // Floors by what the rooms are for, always telling apart from the walls (and partitions).
         let auto = plan.floor_paint == Paint::Wood;
         let ground_floor = Self::floor_finish(
@@ -1759,11 +1750,11 @@ impl World {
                 (true, Furnish::Plain) => *self.detail_rng(c, 0xf1).pick(&[Paint::Lino, Paint::Tile, Paint::Slate, Paint::Planks]).unwrap_or(&Paint::Lino),
                 (true, _) => Paint::Slate,
             },
-            &[paint, trim],
+            &if lined { vec![inside(0)] } else { vec![paint, trim] },
         );
-        let upper_floor = Self::floor_finish(if !auto { plan.floor_paint } else if plan.furnish == Furnish::Home { Paint::Carpet } else { Paint::Planks }, &[paint, trim]);
+        let upper_floor = Self::floor_finish(if !auto { plan.floor_paint } else if plan.furnish == Furnish::Home { Paint::Carpet } else { Paint::Planks }, &if lined { linings.iter().map(|l| l.upper).collect() } else { vec![paint, trim] });
         self.decor(Aabb::span(Vec3::new(x0 + T, g, z0 + T), Vec3::new(x1 - T, g + 0.012, z1 - T)), ground_floor);
-        self.note_room(ground_floor, paint);
+        self.note_room(ground_floor, inside(0));
 
         // Doors go on up to two sides; buildings with stairs keep the stair walls (north, and south above two storeys) solid.
         // Sides: 0 south (-z), 1 west (-x), 2 east (+x), 3 north (+z). A door is (centre along the wall, width).
@@ -1794,6 +1785,8 @@ impl World {
         for floor in 0..floors {
             let base = g + floor as f32 * STOREY;
             let ground = floor == 0;
+            // The ceiling: the roof slab's underside, or the next floor's.
+            let ceiling = if floor + 1 == floors { STOREY } else { STOREY - 0.25 };
             let door_for = |side: usize| -> Option<(f32, f32)> {
                 if ground {
                     doors[side].map(|(center, width)| (center - start[side], width))
@@ -1807,23 +1800,40 @@ impl World {
             if !open[0] {
                 let south = Self::openings_at(rng, 2.0 * hx, door_for(0), plan.windows);
                 self.wall(true, (z0, z0 + T), x0, 2.0 * hx, base, STOREY, &south, paint);
+                if lined {
+                    self.line_wall(true, z0 + T, 1.0, x0, 2.0 * hx, (x0 + T, x1 - T), base, ceiling, &south, linings[floor as usize]);
+                }
             }
             if !open[3] {
                 let north = Self::openings_at(rng, 2.0 * hx, door_for(3), plan.windows && (floor > 0 || floors == 1));
                 self.wall(true, (z1 - T, z1), x0, 2.0 * hx, base, STOREY, &north, paint);
+                if lined {
+                    self.line_wall(true, z1 - T, -1.0, x0, 2.0 * hx, (x0 + T, x1 - T), base, ceiling, &north, linings[floor as usize]);
+                }
             }
             if !open[1] {
                 let west = Self::openings_at(rng, 2.0 * hz - 2.0 * T, door_for(1), plan.windows);
                 self.wall(false, (x0, x0 + T), z0 + T, 2.0 * hz - 2.0 * T, base, STOREY, &west, paint);
+                if lined {
+                    self.line_wall(false, x0 + T, 1.0, z0 + T, 2.0 * hz - 2.0 * T, (z0 + T, z1 - T), base, ceiling, &west, linings[floor as usize]);
+                }
             }
             if !open[2] {
                 let east = Self::openings_at(rng, 2.0 * hz - 2.0 * T, door_for(2), plan.windows);
                 self.wall(false, (x1 - T, x1), z0 + T, 2.0 * hz - 2.0 * T, base, STOREY, &east, paint);
+                if lined {
+                    self.line_wall(false, x1 - T, -1.0, z0 + T, 2.0 * hz - 2.0 * T, (z0 + T, z1 - T), base, ceiling, &east, linings[floor as usize]);
+                }
             }
             // A trim band at each floor line, on the outside of the walls only.
             self.ring(x0, x1, z0, z1, base + STOREY - 0.14, base + STOREY, 0.05, Paint::Dark, open);
-            // Ceiling lamp, flush with the ceiling (the roof slab's underside, or the next floor's).
-            let ceiling = if floor + 1 == floors { STOREY } else { STOREY - 0.25 };
+            // Bare buildings have a lamp flush with the ceiling; furnished rooms hang their own.
+            if lined {
+                if floor + 1 == floors {
+                    self.decor(Aabb::span(Vec3::new(x0 + T, base + ceiling - 0.014, z0 + T), Vec3::new(x1 - T, base + ceiling, z1 - T)), Paint::Ivory);
+                }
+                continue;
+            }
             self.decor(Aabb::new(Vec3::new(c.x, base + ceiling - 0.03, c.y - hz * 0.3), Vec3::new(0.35, 0.03, 0.35)), Paint::Glow);
         }
         // Steps up to any door that stands above the ground outside it.
@@ -1863,7 +1873,23 @@ impl World {
                 let top = base + (i + 1) as f32 * rise;
                 let (a, b) = if k % 2 == 0 { (lx0 + i as f32 * RUN, lx0 + (i + 1) as f32 * RUN) } else { (lx1 - (i + 1) as f32 * RUN, lx1 - i as f32 * RUN) };
                 let step = Aabb::span(Vec3::new(a, base, lz0), Vec3::new(b, top, lz1));
-                self.solid(step, if i % 2 == 0 { Paint::Wood } else { Paint::Steel });
+                self.solid(step, if lined { Paint::Oak } else if i % 2 == 0 { Paint::Wood } else { Paint::Steel });
+                if lined {
+                    // A nosing on each tread and a runner up the middle.
+                    let lip = if k % 2 == 0 { a } else { b };
+                    self.trim(Vec3::new(lip - 0.03, top - 0.045, lz0), Vec3::new(lip + 0.03, top + 0.004, lz1), Paint::Walnut);
+                    self.trim(Vec3::new(a, top, lz0 + 0.25), Vec3::new(b, top + 0.012, lz1 - 0.25), Paint::Carpet);
+                }
+            }
+            if lined {
+                // Banisters up the open side.
+                let side = if k % 2 == 0 { lz0 + 0.05 } else { lz1 - 0.05 };
+                let foot = |i: usize| Vec3::new(if k % 2 == 0 { lx0 + (i as f32 + 0.5) * RUN } else { lx1 - (i as f32 + 0.5) * RUN }, base + (i + 1) as f32 * rise, side);
+                for i in 0..STEPS {
+                    self.trim_at(foot(i) + Vec3::Y * 0.42, Vec3::new(0.018, 0.42, 0.018), Paint::Ivory);
+                }
+                self.trim_bar(foot(0) + Vec3::Y * 0.86, foot(STEPS - 1) + Vec3::Y * 0.86, 0.07, Paint::Walnut);
+                self.trim_at(foot(0) + Vec3::Y * 0.4, Vec3::new(0.055, 0.56, 0.055), Paint::Walnut);
             }
         }
         // Floor slabs, each with a hole above the flight that arrives through it.
@@ -1877,14 +1903,17 @@ impl World {
                 if a1 - a0 > 0.05 && b1 - b0 > 0.05 {
                     self.solid(Aabb::span(Vec3::new(a0, top - 0.25, b0), Vec3::new(a1, top, b1)), Paint::Concrete);
                     self.decor(Aabb::span(Vec3::new(a0.max(x0 + T), top, b0.max(z0 + T)), Vec3::new(a1.min(x1 - T), top + 0.012, b1.min(z1 - T))), upper_floor);
+                    if lined {
+                        self.decor(Aabb::span(Vec3::new(a0.max(x0 + T), top - 0.264, b0.max(z0 + T)), Vec3::new(a1.min(x1 - T), top - 0.25, b1.min(z1 - T))), Paint::Ivory);
+                    }
                 }
             }
             // Railing along the open side of the hole; the high end is left open as the way in.
             let rail_z = if (k - 1) % 2 == 0 { hz0 - 0.08 } else { hz1 + 0.08 };
             let (r0, r1) = if (k - 1) % 2 == 0 { (hx0, hx1 - 1.0) } else { (hx0 + 1.0, hx1) };
-            self.solid(Aabb::span(Vec3::new(r0, top, rail_z - 0.04), Vec3::new(r1, top + 0.95, rail_z + 0.04)), Paint::Dark);
-            self.decor(Aabb::span(Vec3::new(r0, top + 0.92, rail_z - 0.06), Vec3::new(r1, top + 1.0, rail_z + 0.06)), Paint::Gold);
-            self.note_room(upper_floor, paint);
+            self.solid(Aabb::span(Vec3::new(r0, top, rail_z - 0.04), Vec3::new(r1, top + 0.95, rail_z + 0.04)), if lined { Paint::Ivory } else { Paint::Dark });
+            self.decor(Aabb::span(Vec3::new(r0, top + 0.92, rail_z - 0.06), Vec3::new(r1, top + 1.0, rail_z + 0.06)), if lined { Paint::Walnut } else { Paint::Gold });
+            self.note_room(upper_floor, inside(k));
             // The rooms up here, between the stair lanes along the north and south walls.
             if plan.furnish != Furnish::Bare {
                 // The rolls this floor's furniture always took from the map's stream, so the
@@ -1893,15 +1922,18 @@ impl World {
                 if plan.furnish == Furnish::Home && hz > 3.2 {
                     let _ = rng.chance(0.5);
                 }
-                let band = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T + LANE + 0.35, z1: z1 - T - LANE - 0.35, y: top };
+                let band = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T + LANE + 0.35, z1: z1 - T - LANE - 0.35, y: top, h: if k + 1 == floors { STOREY } else { STOREY - 0.25 } };
                 let mut roll = self.detail_rng(c + Vec2::splat(k as f32), 0xb0);
                 match plan.furnish {
                     Furnish::Home if band.x1 - band.x0 > 8.0 && roll.chance(0.6) => {
                         let split = band.x1 - 3.6;
                         self.furnish_room(interiors::RoomKind::Bedroom, interiors::Room { x1: split - 0.2, ..band }, [true, false, true, true]);
                         self.furnish_room(interiors::RoomKind::Bathroom, interiors::Room { x0: split, ..band }, [true, true, false, true]);
-                        // A screen wall between them (thin, waist to head: it hides nobody).
-                        self.trim(Vec3::new(split - 0.12, top, band.z0 + 0.4), Vec3::new(split - 0.04, top + 2.1, band.z1 - 0.4), trim);
+                        // A wall between them, open at both ends onto the landings.
+                        self.solid(Aabb::span(Vec3::new(split - 0.2, top, band.z0), Vec3::new(split, top + band.h, band.z1)), linings[k as usize].upper);
+                        for (face, into) in [(split - 0.2, -1.0), (split, 1.0)] {
+                            self.line_wall(false, face, into, band.z0, band.z1 - band.z0, (band.z0, band.z1), top, band.h, &[], linings[k as usize]);
+                        }
                     }
                     Furnish::Home => self.furnish_room(interiors::RoomKind::Bedroom, band, [true, false, false, true]),
                     Furnish::Plain => {
@@ -1932,8 +1964,12 @@ impl World {
         if partitioned {
             let length = 2.0 * hz - 2.0 * T - LANE - 0.1;
             let door = Self::openings(rng, length, true, false);
-            self.wall(false, (partition, partition + 0.2), z0 + T, length, g, STOREY - 0.25, &door, trim);
-            self.note_room(ground_floor, trim);
+            self.wall(false, (partition, partition + 0.2), z0 + T, length, g, STOREY - 0.25, &door, inside(0));
+            if lined {
+                for (face, into) in [(partition, -1.0), (partition + 0.2, 1.0)] {
+                    self.line_wall(false, face, into, z0 + T, length, (z0 + T, z1 - T), g, STOREY - 0.25, &door, linings[0]);
+                }
+            }
         }
 
         // Furniture on the ground floor, away from the doors and stairs.
@@ -1941,7 +1977,7 @@ impl World {
         let furnished = self.blocks.len();
         // The ground floor's rooms: with stairs, the stair side (its north strip is the flight)
         // and the room past the partition; without, one room split down the middle.
-        let inner = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T, z1: z1 - T, y: g };
+        let inner = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T, z1: z1 - T, y: g, h: if floors == 1 { STOREY } else { STOREY - 0.25 } };
         let (west, east, east_skip) = if floors > 1 {
             let stair_side = interiors::Room { x1: if partitioned { partition } else { x1 - T }, z1: z1 - T - LANE - 0.5, ..inner };
             (stair_side, partitioned.then_some(interiors::Room { x0: partition + 0.2, ..inner }), [false; 4])
@@ -2267,6 +2303,26 @@ impl World {
 }
 
 /// The runs of a wall (`length` long) that stand on its foot between its doorways: (start, end, 0, _).
+/// The solid pieces of a wall with `openings` cut out of it: (start, end, bottom, top).
+pub(crate) fn wall_pieces(openings: &[(f32, f32, f32, f32)], length: f32, height: f32) -> Vec<(f32, f32, f32, f32)> {
+    let mut pieces = Vec::new();
+    let mut cursor = 0.0;
+    let mut sorted = openings.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (u0, u1, y0, y1) in sorted {
+        pieces.push((cursor, u0, 0.0, height));
+        if y0 > 0.0 {
+            pieces.push((u0, u1, 0.0, y0));
+        }
+        if y1 < height {
+            pieces.push((u0, u1, y1, height));
+        }
+        cursor = u1;
+    }
+    pieces.push((cursor, length, 0.0, height));
+    pieces
+}
+
 fn pieces_at_foot(openings: &[(f32, f32, f32, f32)], length: f32) -> Vec<(f32, f32, f32, f32)> {
     let mut doors: Vec<(f32, f32)> = openings.iter().filter(|o| o.2 <= 0.0).map(|o| (o.0, o.1)).collect();
     doors.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2284,57 +2340,76 @@ pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-/// RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order.
+/// RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order: a graded
+/// sky, a glowing sun or a moon and stars, and soft banks of cloud. The faces are painted on a
+/// thread each.
 pub fn sky_cubemap(look: &BiomeLook, night: bool, size: u32) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity((size * size * 6 * 4) as usize);
+    std::thread::scope(|scope| {
+        let faces: Vec<_> = (0..6).map(|face| scope.spawn(move || sky_face(look, night, size, face))).collect();
+        faces.into_iter().flat_map(|face| face.join().expect("sky painter")).collect()
+    })
+}
+
+fn sky_face(look: &BiomeLook, night: bool, size: u32, face: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     let sun = Vec3::new(-0.54, 0.21, 0.81).normalize();
     let (horizon, zenith) = if night { (Vec3::new(0.10, 0.13, 0.22), Vec3::new(0.012, 0.018, 0.05)) } else { (Vec3::from(look.horizon), Vec3::from(look.zenith)) };
     let sea = if night { Vec3::new(0.03, 0.06, 0.10) } else { Vec3::from(look.water) * 1.25 };
-    for face in 0..6 {
-        for y in 0..size {
-            for x in 0..size {
-                let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
-                let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
-                let d = match face {
-                    0 => Vec3::new(1.0, -v, -u),
-                    1 => Vec3::new(-1.0, -v, u),
-                    2 => Vec3::new(u, 1.0, v),
-                    3 => Vec3::new(u, -1.0, -v),
-                    4 => Vec3::new(u, -v, 1.0),
-                    _ => Vec3::new(-u, -v, -1.0),
-                }
-                .normalize();
-                let elev = d.y.max(0.0);
-                let mut rgb = horizon.lerp(zenith, elev.powf(0.52));
-                if d.y < 0.0 {
-                    rgb = rgb.lerp(sea, (-d.y * 3.0).min(1.0));
-                }
-                let angle = d.dot(sun);
-                if night {
-                    // Stars: hash the direction onto a coarse lattice.
-                    let cell = (d * 90.0).floor();
-                    let h = noise::value(0x57a2, cell.x * 12.9898 + cell.z * 4.1414, cell.y * 78.233);
-                    if d.y > 0.02 && h > 0.965 {
-                        rgb = rgb.lerp(Vec3::new(0.85, 0.92, 1.0), ((h - 0.965) * 28.0).min(1.0));
-                    }
-                    if angle > 0.9975 {
-                        rgb = Vec3::new(0.82, 0.88, 0.96);
-                    } else {
-                        rgb = rgb.lerp(Vec3::new(0.35, 0.45, 0.62), ((angle - 0.93) / 0.07).clamp(0.0, 1.0).powi(3) * 0.4);
-                    }
-                } else {
-                    rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.49), ((angle - 0.82) / 0.18).clamp(0.0, 1.0).powi(3) * 0.65);
-                    let streak = (d.x * 17.0 + d.z * 7.0).sin() + (d.x * 32.0 - d.z * 15.0).sin() * 0.45 + (d.y * 75.0).sin() * 0.9;
-                    if elev > 0.12 && elev < 0.46 && streak > 1.38 {
-                        rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.65), 0.56);
-                    }
-                    if angle > 0.9962 {
-                        rgb = Vec3::new(1.0, 0.94, 0.72);
-                    }
-                }
-                pixels.extend(rgb.to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8));
-                pixels.push(255);
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    for y in 0..size {
+        for x in 0..size {
+            let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+            let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+            let d = match face {
+                0 => Vec3::new(1.0, -v, -u),
+                1 => Vec3::new(-1.0, -v, u),
+                2 => Vec3::new(u, 1.0, v),
+                3 => Vec3::new(u, -1.0, -v),
+                4 => Vec3::new(u, -v, 1.0),
+                _ => Vec3::new(-u, -v, -1.0),
             }
+            .normalize();
+            let elev = d.y.max(0.0);
+            let mut rgb = horizon.lerp(zenith, elev.powf(0.52));
+            if d.y < 0.0 {
+                rgb = rgb.lerp(sea, (-d.y * 3.0).min(1.0));
+            }
+            let angle = d.dot(sun);
+            if night {
+                // Stars: one here and there on a lattice over the face, some brighter.
+                let (cu, cv) = ((u * 70.0).floor(), (v * 70.0).floor());
+                let h = noise::value(0x57a2 + u64::from(face), cu * 12.9898 + cv * 4.1414, cv * 78.233);
+                let off = Vec2::new((u * 70.0).fract().abs() - 0.5, (v * 70.0).fract().abs() - 0.5).length();
+                if d.y > 0.02 && h > 0.93 {
+                    rgb = rgb.lerp(Vec3::new(0.85, 0.92, 1.0), ((h - 0.93) * 16.0).min(1.0) * (1.0 - off * 2.2).clamp(0.0, 1.0));
+                }
+                rgb = rgb.lerp(Vec3::new(0.35, 0.45, 0.62), ((angle - 0.93) / 0.07).clamp(0.0, 1.0).powi(3) * 0.4);
+                rgb = rgb.lerp(Vec3::new(0.82, 0.88, 0.96), smooth(0.9972, 0.9979, angle));
+            } else {
+                rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.49), ((angle - 0.82) / 0.18).clamp(0.0, 1.0).powi(3) * 0.65);
+                rgb = rgb.lerp(Vec3::new(1.0, 0.94, 0.72), smooth(0.9956, 0.9966, angle));
+            }
+            // Clouds lie on a flat sheet overhead, so they shrink and crowd toward the horizon.
+            if elev > 0.015 {
+                let sheet = Vec2::new(d.x, d.z) / (elev + 0.16);
+                let fbm = |p: Vec2| noise::value(0xc10d, p.x, p.y) * 0.52 + noise::value(0xc10e, p.x * 2.1, p.y * 2.1) * 0.27 + noise::value(0xc10f, p.x * 4.3, p.y * 4.3) * 0.14 + noise::value(0xc110, p.x * 9.1, p.y * 9.1) * 0.07;
+                let p = Vec2::new(sheet.x * 1.1, sheet.y * 1.7);
+                let thick = fbm(p);
+                let cover = smooth(0.5, 0.74, thick) * smooth(0.015, 0.16, elev) * if night { 0.35 } else { 0.85 };
+                if cover > 0.0 {
+                    // Lit from the sun's side: brighter where the cloud thins toward it.
+                    let lit = ((thick - fbm(p + Vec2::new(sun.x, sun.z) * 0.12)) * 3.2 + 0.55).clamp(0.0, 1.0);
+                    let (shade, bright) = if night { (Vec3::new(0.05, 0.07, 0.12), Vec3::new(0.17, 0.2, 0.3)) } else { (horizon.lerp(zenith, 0.35) * 0.9, horizon.lerp(Vec3::new(1.0, 0.97, 0.92), 0.72)) };
+                    rgb = rgb.lerp(shade.lerp(bright, lit), cover);
+                }
+            }
+            // A touch of noise, so the gradient never shows bands.
+            let grain = ((x.wrapping_mul(0x9e37) ^ y.wrapping_mul(0x79b9) ^ (x * y)) & 0xff) as f32 / 255.0 - 0.5;
+            pixels.extend(rgb.to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5 + grain) as u8));
+            pixels.push(255);
         }
     }
     pixels
@@ -2660,7 +2735,7 @@ mod tests {
         }
         // Homes are furnished as homes: beds, sofas and kitchens somewhere in the suburbs.
         let w = &maps[0].1;
-        assert!(w.blocks.iter().filter(|b| b.solid && b.paint == Paint::White && b.aabb.half.y > 0.85).count() >= 3, "no fridges in the suburbs");
+        assert!(w.blocks.iter().filter(|b| b.solid && b.paint == Paint::Porcelain && b.aabb.half.y > 0.85).count() >= 3, "no fridges in the suburbs");
         assert!(w.dressing.iter().filter(|p| p.size.y < 0.02 && p.size.x > 1.5).count() > 10, "no rugs in the suburbs");
     }
 

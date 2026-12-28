@@ -35,6 +35,7 @@ pub mod extraction;
 pub mod fire;
 pub mod killstreak;
 pub mod lagcomp;
+pub mod loader;
 pub mod loot;
 pub mod nav;
 pub mod net;
@@ -109,6 +110,7 @@ impl Plugin for SimPlugin {
             .init_resource::<state::NetRole>()
             .init_resource::<session::Modes>()
             .init_resource::<session::PendingMatch>()
+            .init_resource::<loader::WorldLoader>()
             .init_resource::<session::Relaunch>()
             .init_resource::<session::Relaunched>()
             .init_resource::<versus::LobbyReturn>()
@@ -145,6 +147,7 @@ impl Plugin for SimPlugin {
             .add_systems(Update, session::mark_arrived.in_set(SimSet::Orders).before(orders::process_commands))
             .add_systems(Update, breakables::sync_breakables.run_if(in_state(Active)))
             .add_systems(Update, (session::choose_local_role, versus::run_versus, versus::fill_teams, session::relaunch, objective::run_objectives.run_if(objective::objective_mode)).chain().in_set(SimSet::Orders).after(orders::process_commands).run_if(versus::versus))
+            .add_systems(Update, loader::build_ahead.in_set(SimSet::Orders).after(versus::run_versus).run_if(versus::versus))
             // Co-op matches started from the lobby go back to it.
             .add_systems(Update, (versus::back_to_lobby, session::relaunch).chain().in_set(SimSet::Orders).after(orders::process_commands).run_if(not(versus::versus)))
             .add_systems(

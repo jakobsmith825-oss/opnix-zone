@@ -715,7 +715,7 @@ fn update_text(
     if strip.0 != chips {
         strip.0 = chips;
     }
-    // Controls are shown while a match is young    // Controls are shown while a match is young, then get out of the way.
+    // Controls are shown while a match is young, then get out of the way.
     let help = if rules.pvp {
         format!(
             "{} FIRE   {} AIM   {} RELOAD   {} COVER   HOLD {} COOK GEAR   {} MELEE   {} CLASS   {} SPRINT   ESC PAUSE",

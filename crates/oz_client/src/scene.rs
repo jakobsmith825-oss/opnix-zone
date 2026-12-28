@@ -1,13 +1,14 @@
 //! The static world: terrain, sea, props, sky, and the day/night lighting.
 //!
 //! Everything here is built once per match from the map recipe. Terrain is
-//! split into chunks and props are merged into one mesh per 64 m region, so
-//! the whole island costs a few dozen draw calls and culls well.
+//! split into chunks and everything standing on it is merged into tiles (see
+//! `statics`), so the whole map costs few draw calls and culls well.
 
 use crate::{
     ClientSet,
-    art::{Art, MeshBuilder},
+    art::{Art, Baked, MeshBuilder},
     settings::Settings,
+    statics::Statics,
     view::{WorldCamera, spawn_camera},
 };
 use bevy::{
@@ -28,8 +29,9 @@ use oz_core::{
 use oz_sim::prelude::*;
 use std::f32::consts::TAU;
 
-const CHUNK_CELLS: usize = 32;
-const PROP_REGION: f32 = 64.0;
+const CHUNK_CELLS: usize = 16;
+/// How many different bushes there are.
+const BUSH_SHAPES: i32 = 12;
 
 #[derive(Resource)]
 pub struct Sky {
@@ -174,13 +176,19 @@ fn build_scene(
             if chunk.positions.is_empty() {
                 continue;
             }
+            // Level ground shades nothing but itself.
+            let (low, high) = chunk.positions.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p[1]), high.max(p[1])));
+            let flat = high - low < 1.0;
             let uvs = vec![crate::surfaces::ground_uv(rules.recipe.layout); chunk.positions.len()];
             let mesh = Mesh::new(PrimitiveTopology::TriangleList, crate::art::KEEP_FOR_BOUNDS)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, chunk.normals)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, chunk.colors)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(mesh)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+            let mut ground = commands.spawn((MatchEntity, Mesh3d(meshes.add(mesh)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+            if flat {
+                ground.insert(NotShadowCaster);
+            }
         }
     }
 
@@ -195,57 +203,44 @@ fn build_scene(
         NotShadowCaster,
     ));
 
-    // Props, merged per region; glowing bits go to the unlit mesh.
-    let mut regions: HashMap<(i32, i32), (MeshBuilder, MeshBuilder)> = HashMap::default();
+    // Props, architecture and dressing, merged into tiles the GPU can skip (see `statics`).
+    let mut statics = Statics::default();
+    // Bushes stand on their own so they can shake when someone pushes through (see `bushes`).
+    // They come in a few shapes, shared, so a hedge draws as one batch.
+    let mut bushes: HashMap<i32, Baked> = HashMap::default();
     for prop in &map.props {
-        // Bushes stand on their own so they can shake when someone pushes through (see `bushes`).
         if matches!(prop.kind, PropKind::Bush) {
-            let baked = art.bake(&prop_model(prop), &mut meshes);
+            let shape = ((prop.yaw * 100.0) as i32).rem_euclid(BUSH_SHAPES);
+            let baked = bushes.entry(shape).or_insert_with(|| art.bake(&prop_model(&Prop { yaw: shape as f32 * 0.77, scale: 1.0, ..*prop }), &mut meshes));
             let entity = commands
                 .spawn((
                     MatchEntity,
                     crate::bushes::Bush { yaw: prop.yaw, radius: 0.75 * prop.scale, shake: 0.0, heard: 0.0 },
-                    Transform::from_translation(prop.pos).with_rotation(Quat::from_rotation_y(prop.yaw)),
+                    Transform::from_translation(prop.pos).with_rotation(Quat::from_rotation_y(prop.yaw)).with_scale(Vec3::splat(prop.scale)),
                     Visibility::Inherited,
                 ))
                 .id();
-            art.spawn(&mut commands, entity, &baked);
+            art.spawn(&mut commands, entity, baked);
             continue;
         }
-        let key = ((prop.pos.x / PROP_REGION).floor() as i32, (prop.pos.z / PROP_REGION).floor() as i32);
-        let (lit, unlit) = regions.entry(key).or_default();
         // Boxy props stay axis-aligned so they match their collision boxes.
-        let yaw = if matches!(prop.kind, PropKind::Palm | PropKind::Rock | PropKind::Bush | PropKind::Lamp) { prop.yaw } else { 0.0 };
-        art.add_model(lit, unlit, &prop_model(prop), Transform::from_translation(prop.pos).with_rotation(Quat::from_rotation_y(yaw)));
+        let yaw = if matches!(prop.kind, PropKind::Palm | PropKind::Rock | PropKind::Lamp) { prop.yaw } else { 0.0 };
+        statics.model(&art, &prop_model(prop), Transform::from_translation(prop.pos).with_rotation(Quat::from_rotation_y(yaw)));
     }
-    // Architecture: every wall, floor, stair and trim, merged with the props of its region.
-    for block in map.blocks.iter().filter(|b| !b.hidden) {
-        let at = block.aabb.center;
-        let key = ((at.x / PROP_REGION).floor() as i32, (at.z / PROP_REGION).floor() as i32);
-        let (lit, unlit) = regions.entry(key).or_default();
-        // Drawn a hair larger than it collides, thin pieces more, so flush trims never flicker.
-        let part = Part { shape: Shape::Cube, paint: block.paint, pos: at, size: block.drawn().half * 2.0, rot: Quat::IDENTITY, anim: Anim::None };
-        art.add_part(if block.paint.unlit() { unlit } else { lit }, &part, Transform::IDENTITY);
-    }
+    // Every wall, floor, stair and trim, drawn a hair larger than it collides (thin pieces
+    // more), so flush trims never flicker.
+    statics.blocks(&art, &map);
     // Sloped roofs, caps and curved shells, with collision supplied by the map.
     for roof in &map.roofs {
-        let at = roof.points.iter().copied().sum::<Vec3>() / roof.points.len().max(1) as f32;
-        let key = ((at.x / PROP_REGION).floor() as i32, (at.z / PROP_REGION).floor() as i32);
-        let (lit, unlit) = regions.entry(key).or_default();
-        art.add_hull(if roof.paint.unlit() { unlit } else { lit }, roof, Transform::IDENTITY);
+        statics.roof(&art, roof);
     }
-    // Dressing: trims, frames, cushions, wires and flowers - small, so merged like the rest.
+    // Dressing: trims, frames, cushions, wires and flowers.
     for part in &map.dressing {
-        let key = ((part.pos.x / PROP_REGION).floor() as i32, (part.pos.z / PROP_REGION).floor() as i32);
-        let (lit, unlit) = regions.entry(key).or_default();
-        art.add_part(if part.paint.unlit() { unlit } else { lit }, &crate::art::seated(part), Transform::IDENTITY);
+        statics.part(&art, &crate::art::seated(part), Transform::IDENTITY);
     }
     // Roads, pavements and painted ground, lying on the terrain.
     for (paint, triangle) in &map.paving {
-        let at = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
-        let key = ((at.x / PROP_REGION).floor() as i32, (at.z / PROP_REGION).floor() as i32);
-        let (lit, unlit) = regions.entry(key).or_default();
-        art.add_triangle(if paint.unlit() { unlit } else { lit }, *triangle, *paint);
+        statics.paving(&art, *triangle, *paint);
     }
     // Foam streaks on the water give the sea some life for free.
     let mut rng = Rng::new(rules.recipe.seed ^ 0xf0a);
@@ -265,25 +260,20 @@ fn build_scene(
         };
         art.add_part(&mut foam, &part, Transform::IDENTITY);
     }
-    regions.entry((i32::MAX, 0)).or_default().1 = foam;
-    for (_, (lit, unlit)) in regions {
-        if !lit.is_empty() {
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
-        }
-        if !unlit.is_empty() {
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(unlit.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
-        }
+    if !foam.is_empty() {
+        commands.spawn((MatchEntity, Mesh3d(meshes.add(foam.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
     }
+    statics.spawn(&mut commands, &mut meshes, &surfaces.material, &art.unlit);
 
     // The objective.
     if rules.objective_hp > 0.0 {
-        let root = commands.spawn((MatchEntity, Transform::from_translation(map.ground(map.core.x, map.core.y)))).id();
+        let root = commands.spawn((MatchEntity, Transform::from_translation(map.ground(map.core.x, map.core.y)), Visibility::Inherited)).id();
         let baked = art.bake(&content.objective_model, &mut meshes);
         art.spawn(&mut commands, root, &baked);
     }
 
     // Sky and lights.
-    let size = 128;
+    let size = 256;
     commands.insert_resource(Sky {
         day: images.add(cubemap(sky_cubemap(&look, false, size), size)),
         night: images.add(cubemap(sky_cubemap(&look, true, size), size)),
@@ -311,11 +301,16 @@ fn day_night(
     settings: Res<Settings>,
     mut ambient: ResMut<AmbientLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut suns: Query<&mut DirectionalLight, With<Sun>>,
+    mut suns: Query<(&mut DirectionalLight, &mut Visibility), With<Sun>>,
     mut cameras: Query<(&mut Skybox, &mut DistanceFog), With<WorldCamera>>,
     mut last: Local<(f32, Option<oz_core::worldgen::Weather>)>,
     lamp: Res<crate::tactical::Lamp>,
+    stage: Res<crate::showroom::Stage>,
 ) {
+    // The town's sun does not shine on the showroom (nor cost it the town's shadows).
+    if let Ok((_, mut shown)) = suns.single_mut() {
+        shown.set_if_neq(if *stage == crate::showroom::Stage::Hidden { Visibility::Inherited } else { Visibility::Hidden });
+    }
     let last = &mut *last;
     let last = (&mut last.0, &mut last.1);
     let day = state.daylight.clamp(0.0, 1.0);
@@ -328,7 +323,7 @@ fn day_night(
     // The sky light comes from the core lighting rig: sun or moon, fill, fog and sky.
     let layout = rules.recipe.layout;
     let rig = oz_core::lighting::rig(layout, day, state.weather, sky.fog.to_array());
-    if let Ok(mut sun) = suns.single_mut() {
+    if let Ok((mut sun, _)) = suns.single_mut() {
         sun.color = Color::srgb(rig.sun[0], rig.sun[1], rig.sun[2]);
         sun.illuminance = rig.sun_lux;
         sun.shadows_enabled = settings.shadows && rig.sun_shadows;

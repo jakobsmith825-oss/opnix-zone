@@ -441,7 +441,7 @@ fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Captur
 }
 
 /// The CONTROLS screen: two columns of actions and their keys.
-pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, phase: Res<State<MatchPhase>>) {
+pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, controls: Res<Controls>, phase: Res<State<MatchPhase>>) {
     if *screen != Screen::Controls || !dirty.0 {
         return;
     }
@@ -450,7 +450,8 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
     let in_match = *phase.get() == MatchPhase::Active;
     let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
     root.with_children(|root| {
-        ui::label(root, "CONTROLS", 34.0, ui::TEXT);
+        ui::label(root, "KEY BINDINGS", 34.0, ui::TEXT);
+        ui::settings_tabs(root, controls.gamepad, &screen);
         root.spawn(ui::panel(700.0)).with_children(|panel| {
             panel.spawn(ui::row(8.0)).with_children(|grid| {
                 for (index, action) in Action::ALL.iter().enumerate() {
@@ -460,9 +461,10 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
             });
             let hint = if capture.action.is_some() { "PRESS ANY KEY OR MOUSE BUTTON.  ESC CANCELS." } else { "CLICK AN ACTION, THEN PRESS ITS NEW KEY. A KEY IN USE SWAPS PLACES." };
             ui::label(panel, hint, 13.0, if capture.action.is_some() { ui::GOOD } else { ui::DIM });
-            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC PAUSE    GAMEPAD: SEE README", 13.0, ui::DIM);
+            ui::label(panel, "ALWAYS: 1-9 / WHEEL WEAPONS, ESC PAUSE, F1 HOW TO PLAY (AND THE CONTROLLER'S BUTTONS).", 13.0, ui::DIM);
             ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
         });
+        ui::footer(root, controls.gamepad, &[]);
         ui::back_button(root, order);
     });
 }

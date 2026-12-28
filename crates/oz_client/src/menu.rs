@@ -84,6 +84,7 @@ impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MenuState>()
             .init_resource::<JoinStatus>()
+            .add_systems(Startup, choose_graphics)
             .add_systems(Startup, initialize_host_setup.run_if(resource_exists::<LobbyFirstMenu>))
             .add_systems(OnEnter(MatchPhase::Active), enter_match.in_set(EnterMatch))
             .add_systems(OnExit(MatchPhase::Active), |mut screen: ResMut<Screen>, pending: Res<PendingMatch>| {
@@ -114,6 +115,18 @@ impl Plugin for MenuPlugin {
                     .in_set(ClientSet::Present),
             );
     }
+}
+
+/// First run on this machine: start on a preset it can hold, by the kind of graphics chip.
+fn choose_graphics(adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>, mut settings: ResMut<Settings>) {
+    let Some(adapter) = adapter.filter(|_| !settings.graphics_chosen) else { return };
+    let preset = match format!("{:?}", adapter.device_type).as_str() {
+        "DiscreteGpu" => 2,
+        "Cpu" => 0,
+        _ => 1,
+    };
+    settings.set_graphics(preset);
+    settings.save();
 }
 
 fn initialize_host_setup(modes: Res<Modes>, mut menu: ResMut<MenuState>, mut settings: ResMut<Settings>) {
@@ -283,7 +296,7 @@ fn watch_match(
     }
     // Offline the menus pause the game; online it pauses when everyone has paused (the host
     // decides, see `oz_sim::player::everyone_paused`).
-    let pause = active && ((*role == NetRole::Offline && (screen.is_settings() || matches!(*screen, Screen::Pause | Screen::Name))) || state.as_ref().is_some_and(|state| state.paused));
+    let pause = active && ((*role == NetRole::Offline && (screen.is_settings() || matches!(*screen, Screen::Pause | Screen::Name | Screen::Help))) || state.as_ref().is_some_and(|state| state.paused));
     if pause != time.is_paused() {
         if pause { time.pause() } else { time.unpause() }
     }
@@ -305,7 +318,7 @@ fn menu_actions(
     mut commands: Commands,
     mut exit: EventWriter<AppExit>,
     mut spectate: ResMut<crate::spectate::Spectate>,
-    lobby_first: Option<Res<LobbyFirstMenu>>,
+    (lobby_first, mut help_back): (Option<Res<LobbyFirstMenu>>, ResMut<crate::help::HelpBack>),
     local: Query<&Player, With<LocalPlayer>>,
     mut orders: EventWriter<CommandEvent>,
 ) {
@@ -316,6 +329,9 @@ fn menu_actions(
                 match target {
                     Screen::Join if lobby_first.is_none() => start_search(&mut commands, &mut menu),
                     Screen::Settings => menu.settings_back = screen.clone(),
+                    Screen::Help => help_back.0 = screen.clone(),
+                    // CHANGE KEYS on the help screen: back from the settings returns to where help was opened.
+                    Screen::Controls if *screen == Screen::Help => menu.settings_back = help_back.0.clone(),
                     Screen::Lineup => menu.lineup_back = screen.clone(),
                     _ => {}
                 }
@@ -329,7 +345,7 @@ fn menu_actions(
                     menu.editing = None;
                     *screen = Screen::Main;
                 }
-                Screen::HostSetup => *screen = Screen::Main,
+                Screen::Help => *screen = help_back.0.clone(),
                 Screen::Lineup => *screen = menu.lineup_back.clone(),
                 Screen::Settings => *screen = menu.settings_back.clone(),
                 Screen::Controls | Screen::Aim | Screen::HudOptions | Screen::Display | Screen::Audio | Screen::Accessibility | Screen::WeaponHandling => *screen = Screen::Settings,
@@ -337,6 +353,10 @@ fn menu_actions(
                 Screen::GameOver => *screen = Screen::None,
                 _ => {}
             },
+            Act::Tab(step) if screen.is_settings() && *screen != Screen::Settings => {
+                let at = ui::SETTINGS_PAGES.iter().position(|(_, page)| *page == *screen).unwrap_or(0);
+                *screen = ui::SETTINGS_PAGES[cycle(at, *step, ui::SETTINGS_PAGES.len())].1.clone();
+            }
             Act::Mode(step) => {
                 menu.mode = cycle(menu.mode, *step, modes.0.len());
                 if modes.0.get(menu.mode).is_some_and(|mode| (mode.rules)(0).horde) {
@@ -417,8 +437,16 @@ fn menu_actions(
                     Setting::NetStats => settings.net_stats = !settings.net_stats,
                     Setting::InvertY => settings.invert_y = !settings.invert_y,
                     Setting::PixelSize => settings.pixel_size = (settings.pixel_size as i32 + step as i32 - 1).rem_euclid(6) as u32 + 1,
+                    Setting::RenderScale => settings.render_scale = ((settings.render_scale * 20.0).round() + step).clamp(10.0, 20.0) / 20.0,
+                    Setting::Antialias => settings.antialias = !settings.antialias,
                     Setting::Dither => settings.dither = !settings.dither,
                     Setting::Shadows => settings.shadows = !settings.shadows,
+                    Setting::Occlusion => settings.occlusion = !settings.occlusion,
+                    Setting::HitStop => settings.hit_stop = !settings.hit_stop,
+                    Setting::Graphics => {
+                        let next = settings.graphics().map_or(1, |at| cycle(at, step as i32, Settings::GRAPHICS.len()));
+                        settings.set_graphics(next);
+                    }
                     Setting::Glow => settings.glow = !settings.glow,
                     Setting::Fullscreen => settings.fullscreen = !settings.fullscreen,
                     Setting::Vsync => settings.vsync = !settings.vsync,
@@ -496,13 +524,17 @@ fn apply_settings(
         }
     }
     for (mut retro, mut camera, bloom, occluded, entity) in &mut cameras {
-        // With shadows on, the world camera also darkens corners and contact points (SSAO).
-        if settings.shadows != occluded {
-            if settings.shadows {
+        if settings.occlusion != occluded {
+            if settings.occlusion {
                 commands.entity(entity).insert(crate::lighting::occlusion());
             } else {
                 commands.entity(entity).remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::prepass::DepthPrepass, bevy::core_pipeline::prepass::NormalPrepass)>();
             }
+        }
+        if settings.antialias {
+            commands.entity(entity).insert_if_new(bevy::core_pipeline::fxaa::Fxaa::default());
+        } else {
+            commands.entity(entity).remove::<bevy::core_pipeline::fxaa::Fxaa>();
         }
         retro.enabled = settings.dither as u8 as f32;
         // Glow: an HDR camera with bloom (only the world camera has a retro pass).
@@ -536,7 +568,7 @@ fn build_menu(
     phase: Res<State<MatchPhase>>,
     spectate: Res<crate::spectate::Spectate>,
     reconnect: Res<crate::reconnect::Reconnect>,
-    (rules, killcam, lobby_first, content, local, shop_tab): (Option<Res<Rules>>, Res<crate::killcam::KillCam>, Option<Res<LobbyFirstMenu>>, Option<Res<oz_sim::session::Content>>, Query<&Player, With<LocalPlayer>>, Option<Res<crate::extraction_hud::ShopTab>>),
+    (controls, rules, killcam, lobby_first, content, local, shop_tab): (Res<Controls>, Option<Res<Rules>>, Res<crate::killcam::KillCam>, Option<Res<LobbyFirstMenu>>, Option<Res<oz_sim::session::Content>>, Query<&Player, With<LocalPlayer>>, Option<Res<crate::extraction_hud::ShopTab>>),
 ) {
     if !dirty.0 {
         return;
@@ -553,30 +585,28 @@ fn build_menu(
             ui::root_left(&mut commands, 0.0).with_children(|root| {
                 ui::label(root, title.0.clone(), 44.0, ui::TEXT);
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
-                    ui::button(panel, order, "HOST LOBBY", Act::Go(Screen::HostSetup));
-                    ui::button(panel, order, "JOIN LOBBY", Act::Go(Screen::Join));
-                    if let Some(status) = reconnect.status() {
+                    ui::button(panel, order, "PLAY SOLO", Act::Solo);
+                    ui::button(panel, order, "HOST ONLINE", Act::Host);
+                    ui::button(panel, order, "JOIN A FRIEND", Act::Go(Screen::Join));
+                    if reconnect.gave_up() {
+                        ui::button(panel, order, "RECONNECT", Act::Reconnect);
+                    }
+                    panel.spawn(Node { height: Val::Px(6.0), ..default() });
+                    ui::button(panel, order, "HOW TO PLAY", Act::Go(Screen::Help));
+                    ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
+                    ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
+                    ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
+                    ui::button(panel, order, "QUIT", Act::Quit);
+                    ui::explain_line(panel);
+                    if !menu.status.is_empty() {
+                        ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
+                    } else if let Some(status) = reconnect.status() {
                         ui::label(panel, status, 14.0, ui::ACCENT);
                     } else if let JoinStatus::Failed(why) = &*join {
                         ui::label(panel, why.clone(), 14.0, ui::WARN);
                     }
                 });
-            });
-        }
-        Screen::HostSetup => {
-            ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, "HOST LOBBY", 44.0, ui::TEXT);
-                root.spawn(ui::panel(460.0)).with_children(|panel| {
-                    ui::button(panel, order, "OPEN ONLINE LOBBY", Act::Host);
-                    ui::button(panel, order, "OPEN OFFLINE LOBBY", Act::Solo);
-                    ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
-                    ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
-                    ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
-                    if !menu.status.is_empty() {
-                        ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
-                    }
-                });
-                ui::back_button(root, order);
+                ui::footer(root, controls.gamepad, &[("F1", "", "HOW TO PLAY")]);
             });
         }
         Screen::Main => {
@@ -611,7 +641,7 @@ fn build_menu(
                         ui::button(panel, order, "RECONNECT", Act::Reconnect);
                     }
                 });
-                ui::label(root, "MOUSE  |  ARROWS + ENTER  |  D-PAD + A", 13.0, ui::DIM);
+                ui::footer(root, controls.gamepad, &[("F1", "", "HOW TO PLAY")]);
             });
         }
         Screen::Join => {
@@ -667,20 +697,22 @@ fn build_menu(
             root.with_children(|root| {
                 ui::label(root, "SETTINGS", 34.0, ui::TEXT);
                 root.spawn(ui::panel(510.0)).with_children(|panel| {
-                    for (label, page) in [("AIM AND CONTROLLER", Screen::Aim), ("DISPLAY", Screen::Display), ("HUD AND MINIMAP", Screen::HudOptions),
-                        ("AUDIO", Screen::Audio), ("ACCESSIBILITY", Screen::Accessibility), ("WEAPON HANDLING", Screen::WeaponHandling), ("KEY BINDINGS", Screen::Controls)] {
+                    for (label, page) in [("DISPLAY AND GRAPHICS", Screen::Display), ("AIM: MOUSE AND CONTROLLER", Screen::Aim), ("KEY BINDINGS", Screen::Controls), ("AUDIO", Screen::Audio),
+                        ("HUD AND MINIMAP", Screen::HudOptions), ("WEAPON HANDLING", Screen::WeaponHandling), ("ACCESSIBILITY", Screen::Accessibility)] {
                         ui::button(panel, order, label, Act::Go(page));
                     }
                     ui::button(panel, order, format!("NAME   {}", settings.callsign), Act::EditName);
+                    ui::explain_line(panel);
                 });
+                ui::footer(root, controls.gamepad, &[]);
                 ui::back_button(root, order);
             });
         }
         Screen::Aim | Screen::Display | Screen::HudOptions | Screen::Accessibility => {
             let (title, rows): (&str, Vec<(String, Setting)>) = match *screen {
-                Screen::Aim => ("AIM AND CONTROLLER", vec![
+                Screen::Aim => ("AIM: MOUSE AND CONTROLLER", vec![
                     (format!("LOOK SENSITIVITY  {:.1}", settings.sensitivity), Setting::Sensitivity),
-                    (format!("AIM SENSITIVITY  {:.2}", settings.ads_sensitivity), Setting::AdsSensitivity),
+                    (format!("AIMING SENSITIVITY  {:.2}", settings.ads_sensitivity), Setting::AdsSensitivity),
                     (format!("INVERT Y  {}", on_off(settings.invert_y)), Setting::InvertY),
                     (format!("AIM ASSIST (PAD)  {}", on_off(settings.aim_assist)), Setting::AimAssist),
                     (format!("STICK CURVE  {}", if settings.dynamic_curve { "DYNAMIC" } else { "STANDARD" }), Setting::AimCurve),
@@ -689,13 +721,18 @@ fn build_menu(
                     (format!("AIM DOWN SIGHTS  {}", if settings.toggle_aim { "TOGGLE" } else { "HOLD" }), Setting::AimToggle),
                     (format!("CONTROLLER RUMBLE  {:.0}%", settings.vibration * 100.0), Setting::Vibration),
                 ]),
-                Screen::Display => ("DISPLAY", vec![
+                Screen::Display => ("DISPLAY AND GRAPHICS", vec![
+                    (format!("GRAPHICS  {}", settings.graphics().map_or("CUSTOM", |at| Settings::GRAPHICS[at].0)), Setting::Graphics),
                     (format!("FIELD OF VIEW  {:.0}", settings.fov), Setting::Fov),
-                    (format!("PIXEL SIZE  {}", settings.pixel_size), Setting::PixelSize),
+                    (format!("RENDER SCALE  {:.0}%", settings.render_scale * 100.0), Setting::RenderScale),
+                    (format!("SMOOTH EDGES  {}", on_off(settings.antialias)), Setting::Antialias),
+                    (format!("RETRO PIXELS  {}", if settings.pixel_size > 1 { format!("{}X", settings.pixel_size) } else { "OFF".into() }), Setting::PixelSize),
                     (format!("RETRO DITHER  {}", on_off(settings.dither)), Setting::Dither),
                     (format!("SHADOWS  {}", on_off(settings.shadows)), Setting::Shadows),
+                    (format!("SOFT CORNERS  {}", on_off(settings.occlusion)), Setting::Occlusion),
                     (format!("GLOW  {}", on_off(settings.glow)), Setting::Glow),
                     (format!("EFFECTS  {}", if settings.full_effects { "FULL" } else { "REDUCED" }), Setting::Effects),
+                    (format!("KILL FREEZE  {}", on_off(settings.hit_stop)), Setting::HitStop),
                     (format!("FULLSCREEN  {}", on_off(settings.fullscreen)), Setting::Fullscreen),
                     (format!("VSYNC  {}", on_off(settings.vsync)), Setting::Vsync),
                 ]),
@@ -721,13 +758,15 @@ fn build_menu(
             let mut root = if *phase.get() == MatchPhase::Active { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
                 ui::label(root, title, 34.0, ui::TEXT);
-                root.spawn(ui::panel(570.0)).with_children(|panel| {
+                ui::settings_tabs(root, controls.gamepad, &screen);
+                root.spawn(ui::panel(620.0)).with_children(|panel| {
                     for (label, setting) in rows {
                         let (name, value) = label.split_once("  ").unwrap_or((&label, ""));
                         ui::slim(panel, order, format!("{name:<21} < {} >", value.trim()), Act::Set(setting, 1), Some(Act::Set(setting, -1)), false, Val::Percent(100.0));
                     }
+                    ui::explain_line(panel);
                 });
-                ui::label(root, "UP / DOWN   SELECT     LEFT / RIGHT   CHANGE", 14.0, ui::DIM);
+                ui::footer(root, controls.gamepad, &[("LEFT / RIGHT", "D-PAD", "CHANGE")]);
                 ui::back_button(root, order);
             });
         }
@@ -735,6 +774,7 @@ fn build_menu(
             let mut root = if *phase.get() == MatchPhase::Active { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
                 ui::label(root, "AUDIO", 34.0, ui::TEXT);
+                ui::settings_tabs(root, controls.gamepad, &screen);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     for (label, gain, setting) in [
                         ("MASTER", settings.volume, Setting::Volume),
@@ -746,7 +786,9 @@ fn build_menu(
                     }
                     ui::stepper(panel, order, format!("DYNAMIC RANGE   {}", if settings.quiet_mix { "NIGHT" } else { "FULL" }),
                         Act::Set(Setting::DynamicRange, -1), Act::Set(Setting::DynamicRange, 1));
+                    ui::explain_line(panel);
                 });
+                ui::footer(root, controls.gamepad, &[("LEFT / RIGHT", "D-PAD", "CHANGE")]);
                 ui::back_button(root, order);
             });
         }
@@ -755,6 +797,7 @@ fn build_menu(
             let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
                 ui::label(root, "WEAPON HANDLING", 34.0, ui::TEXT);
+                ui::settings_tabs(root, controls.gamepad, &screen);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     let label = Settings::RELOAD_MODES[settings.reload_mode as usize].2;
                     ui::stepper(panel, order, format!("RELOAD             {label}"), Act::Set(Setting::ReloadMode, -1), Act::Set(Setting::ReloadMode, 1));
@@ -768,6 +811,7 @@ fn build_menu(
                     ui::stepper(panel, order, format!("AUTO SWITCH        {}", on_off(settings.auto_swap)), Act::Set(swap, -1), Act::Set(swap, 1));
                     ui::label(panel, "SWITCH WEAPONS WHEN BOTH MAGAZINE AND RESERVE ARE EMPTY.", 13.0, ui::DIM);
                 });
+                ui::footer(root, controls.gamepad, &[("LEFT / RIGHT", "D-PAD", "CHANGE")]);
                 ui::back_button(root, order);
             });
         }
@@ -792,6 +836,7 @@ fn build_menu(
                     if rules.as_deref().is_none_or(|rules| !rules.ranked) {
                         ui::button(panel, order, if spectate.enabled { "STOP SPECTATING" } else { "SPECTATE" }, Act::ToggleSpectate);
                     }
+                    ui::button(panel, order, "HOW TO PLAY", Act::Go(Screen::Help));
                     ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
                     if !local.is_empty() && !spectate.enabled {
                         ui::button(panel, order, "SELF-DESTRUCT (IF YOU ARE STUCK)", Act::SelfDestruct);
@@ -803,6 +848,7 @@ fn build_menu(
                     }
                     ui::label(panel, net, 13.0, ui::DIM);
                 });
+                ui::footer(root, controls.gamepad, &[("F1", "", "HOW TO PLAY")]);
             });
         }
         Screen::GameOver if rules.as_deref().is_some_and(|r| r.extract) && state.as_deref().is_some_and(|s| s.extract.started) => {
@@ -917,7 +963,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater => {}
+        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Help => {}
     }
 }
 
@@ -930,7 +976,7 @@ fn choose_stage(screen: Res<Screen>, phase: Res<State<MatchPhase>>, state: Optio
     let wanted = match &*screen {
         // The gunsmith drives the stage itself (it previews parts).
         Screen::Gunsmith { .. } => return,
-        Screen::Main | Screen::HostSetup | Screen::Join => Stage::Operator { team: 2, weapon: None },
+        Screen::Main | Screen::Help | Screen::Join if !in_match => Stage::Operator { team: 2, weapon: None },
         screen if screen.is_settings() && !in_match => Stage::Operator { team: 2, weapon: None },
         Screen::Lineup => Stage::Lineup,
         Screen::Lobby => {

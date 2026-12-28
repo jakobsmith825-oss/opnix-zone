@@ -20,7 +20,8 @@
 //! | Class / scores  | L / hold Tab            | D-pad down / hold Back      |
 //! | Chat / spectate | T / V                   | -                           |
 //! | Pause / back    | Esc                     | Start / B                   |
-//! | Menus           | arrows, Enter, mouse    | D-pad or stick, A, LB / RB for tabs |
+//! | Menus           | arrows or WASD, Enter or Space, Q / E for tabs, mouse (right button goes back) | D-pad or stick, A, B, LB / RB for tabs |
+//! | How to play     | F1                      | pause menu                  |
 //!
 //! Keyboard and mouse keys can be changed in SETTINGS > CONTROLS (see `bindings`).
 
@@ -47,6 +48,33 @@ pub struct UiNav {
     pub back: bool,
     pub tab_prev: bool,
     pub tab_next: bool,
+    /// Right mouse button: steps a value back, or leaves the screen.
+    pub alt: bool,
+}
+
+/// A held direction repeats: once at first, then steadily after a short wait.
+#[derive(Default)]
+struct Repeat {
+    held: Option<Direction>,
+    clock: f32,
+}
+
+impl Repeat {
+    const WAIT: f32 = 0.38;
+    const EVERY: f32 = 0.085;
+
+    fn step(&mut self, held: Option<Direction>, dt: f32) -> Option<Direction> {
+        if held.is_none() || held != self.held {
+            (self.held, self.clock) = (held, Self::WAIT);
+            return None;
+        }
+        self.clock -= dt;
+        if self.clock > 0.0 {
+            return None;
+        }
+        self.clock = Self::EVERY;
+        held
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +222,7 @@ fn read_devices(
     content: Option<Res<Content>>,
     local: Query<(&Health, &Arsenal), With<LocalPlayer>>,
     mut controls: ResMut<Controls>,
-    mut pad_nav: Local<PadNavigation>,
+    (mut pad_nav, mut repeat): (Local<PadNavigation>, Local<Repeat>),
     mut dpad_down: Local<f32>,
     mut aiming_latch: Local<bool>,
     (mut pad_x, mut key_use, context): (Local<crate::use_action::UsePress>, Local<crate::use_action::UsePress>, Res<crate::use_action::UseContext>),
@@ -257,15 +285,22 @@ fn read_devices(
     };
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
     c.weapon_slot = digits.iter().position(|code| tap(*code)).map(|i| i as u8);
+    // In the menus WASD, Space, Q / E and Backspace work like the arrows, Enter, the tab keys
+    // and Escape, except where you are typing.
+    let in_menu = !matches!(*screen, Screen::None | Screen::Comms | Screen::Theater);
+    let letters = in_menu && !matches!(*screen, Screen::Name | Screen::Chat | Screen::Join);
+    let either = |key, letter| tap(key) || letters && tap(letter);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     c.ui = UiNav {
-        up: tap(KeyCode::ArrowUp),
-        down: tap(KeyCode::ArrowDown),
-        left: tap(KeyCode::ArrowLeft),
-        right: tap(KeyCode::ArrowRight),
-        accept: tap(KeyCode::Enter) || tap(KeyCode::NumpadEnter),
-        back: tap(KeyCode::Escape),
-        tab_prev: tap(KeyCode::PageUp),
-        tab_next: tap(KeyCode::PageDown) || tap(KeyCode::Tab),
+        up: either(KeyCode::ArrowUp, KeyCode::KeyW),
+        down: either(KeyCode::ArrowDown, KeyCode::KeyS),
+        left: either(KeyCode::ArrowLeft, KeyCode::KeyA),
+        right: either(KeyCode::ArrowRight, KeyCode::KeyD),
+        accept: either(KeyCode::Enter, KeyCode::Space) || tap(KeyCode::NumpadEnter),
+        back: either(KeyCode::Escape, KeyCode::Backspace),
+        tab_prev: either(KeyCode::PageUp, KeyCode::KeyQ) || tap(KeyCode::Tab) && shift,
+        tab_next: either(KeyCode::PageDown, KeyCode::KeyE) || tap(KeyCode::Tab) && !shift,
+        alt: in_menu && mouse.just_pressed(MouseButton::Right),
     };
     if keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some() || motion.delta != Vec2::ZERO {
         c.gamepad = false;
@@ -360,6 +395,21 @@ fn read_devices(
         c.ui.down = direction == Direction::Down;
         c.ui.left = direction == Direction::Left;
         c.ui.right = direction == Direction::Right;
+    }
+    if in_menu {
+        let key = |code, letter| keys.pressed(code) || letters && keys.pressed(letter);
+        let held = [(KeyCode::ArrowUp, KeyCode::KeyW), (KeyCode::ArrowDown, KeyCode::KeyS), (KeyCode::ArrowLeft, KeyCode::KeyA), (KeyCode::ArrowRight, KeyCode::KeyD)]
+            .into_iter()
+            .position(|(code, letter)| key(code, letter))
+            .map(|i| PadNavigation::DIRECTIONS[i])
+            .or(pad_nav.held);
+        match repeat.step(held, time.delta_secs()) {
+            Some(Direction::Up) => c.ui.up = true,
+            Some(Direction::Down) => c.ui.down = true,
+            Some(Direction::Left) => c.ui.left = true,
+            Some(Direction::Right) => c.ui.right = true,
+            None => {}
+        }
     }
     c.movement = c.movement.clamp_length_max(1.0);
     if settings.invert_y {

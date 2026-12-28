@@ -14,10 +14,18 @@ pub struct Settings {
     /// Show frame rate and ping in the corner.
     pub net_stats: bool,
     pub invert_y: bool,
-    /// Size of one rendered pixel on screen. Higher = chunkier and much cheaper to render.
+    /// Retro look: size of one rendered pixel on screen (1 = off, sharp).
     pub pixel_size: u32,
+    /// Share of the screen's resolution the world is drawn at, smoothly enlarged. Lower = faster.
+    pub render_scale: f32,
+    /// Smooth the stair-steps off edges (FXAA).
+    pub antialias: bool,
+    /// The graphics were chosen (by the player, or for this machine on its first run).
+    pub graphics_chosen: bool,
     pub dither: bool,
     pub shadows: bool,
+    /// Corners and contact points darken (screen-space ambient occlusion).
+    pub occlusion: bool,
     /// Bloom: lamps, beams, screens and plasma glow into the air around them.
     pub glow: bool,
     pub camera_shake: f32,
@@ -31,7 +39,9 @@ pub struct Settings {
     pub announcer_volume: f32,
     pub quiet_mix: bool,
     pub sound_captions: bool,
-    /// Combat effects: full (hit-stop, big shakes, every particle) or reduced (calmer, cheaper).
+    /// A kill freezes the picture for an instant (off: aiming never skips a frame).
+    pub hit_stop: bool,
+    /// Combat effects: full (big shakes, every particle) or reduced (calmer, cheaper).
     pub full_effects: bool,
     /// Controller aim assist (slowdown over targets and a gentle pull while moving).
     pub aim_assist: bool,
@@ -64,6 +74,21 @@ pub struct Settings {
     pub lobby_map: u8,
 }
 
+/// Settings files older than this had the retro look (big dithered pixels) on by default.
+const LOOK: u32 = 2;
+
+/// What a graphics preset sets (see [`Settings::GRAPHICS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Graphics {
+    shadows: bool,
+    occlusion: bool,
+    glow: bool,
+    reduced_debris: bool,
+    antialias: bool,
+    /// Percent.
+    render_scale: u32,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -72,9 +97,13 @@ impl Default for Settings {
             fov: 75.0,
             net_stats: false,
             invert_y: false,
-            pixel_size: 3,
-            dither: true,
+            pixel_size: 1,
+            render_scale: 1.0,
+            antialias: true,
+            graphics_chosen: false,
+            dither: false,
             shadows: true,
+            occlusion: true,
             glow: true,
             camera_shake: 1.0,
             head_bob: 1.0,
@@ -87,6 +116,7 @@ impl Default for Settings {
             announcer_volume: 1.0,
             quiet_mix: false,
             sound_captions: false,
+            hit_stop: false,
             full_effects: true,
             aim_assist: true,
             dynamic_curve: true,
@@ -135,6 +165,7 @@ impl Settings {
             s.ensure_token();
             return s;
         };
+        let mut look = 0;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
@@ -147,9 +178,15 @@ impl Settings {
                 "ads_sensitivity" => s.ads_sensitivity = number.unwrap_or(0.8).clamp(0.2, 2.0),
                 "fov" => s.fov = number.unwrap_or(75.0).clamp(60.0, 100.0),
                 "net_stats" => s.net_stats = flag,
-                "pixel_size" => s.pixel_size = number.unwrap_or(3.0).clamp(1.0, 6.0) as u32,
+                "pixel_size" => s.pixel_size = number.unwrap_or(1.0).clamp(1.0, 6.0) as u32,
+                "render_scale" => s.render_scale = number.unwrap_or(1.0).clamp(0.5, 1.0),
+                "antialias" => s.antialias = flag,
+                "graphics_chosen" => s.graphics_chosen = flag,
+                "look" => look = number.unwrap_or(0.0) as u32,
                 "dither" => s.dither = flag,
                 "shadows" => s.shadows = flag,
+                "occlusion" => s.occlusion = flag,
+                "hit_stop" => s.hit_stop = flag,
                 "glow" => s.glow = flag,
                 "camera_shake" => s.camera_shake = number.unwrap_or(1.0).clamp(0.0, 1.0),
                 "head_bob" => s.head_bob = number.unwrap_or(1.0).clamp(0.0, 1.0),
@@ -193,6 +230,9 @@ impl Settings {
                 _ => s.bindings.load_line(key, value),
             }
         }
+        if look < LOOK {
+            (s.pixel_size, s.dither) = (1, false);
+        }
         s.bindings.keep_scope_binding_unique();
         s.ensure_token();
         s
@@ -230,7 +270,7 @@ impl Settings {
             self.callsign,
             self.last_address
         );
-        let text = text + &format!("effects={}\nglow={}\n", if self.full_effects { "full" } else { "reduced" }, self.glow);
+        let text = text + &format!("effects={}\nglow={}\nocclusion={}\nhit_stop={}\nlook={LOOK}\nrender_scale={}\nantialias={}\ngraphics_chosen={}\n", if self.full_effects { "full" } else { "reduced" }, self.glow, self.occlusion, self.hit_stop, self.render_scale, self.antialias, self.graphics_chosen);
         let text = text + &format!(
             "effects_volume={}\nambience_volume={}\nannouncer_volume={}\nquiet_mix={}\nsound_captions={}\n",
             self.effects_volume, self.ambience_volume, self.announcer_volume, self.quiet_mix, self.sound_captions,
@@ -260,6 +300,25 @@ impl Settings {
         (ReloadMode::OnTrigger, "on-trigger", "ON TRIGGER"),
         (ReloadMode::Manual, "manual", "MANUAL"),
     ];
+
+    /// The graphics presets, cheapest first.
+    pub const GRAPHICS: [(&'static str, Graphics); 3] = [
+        ("LOW - FASTEST", Graphics { shadows: false, occlusion: false, glow: false, reduced_debris: true, antialias: false, render_scale: 65 }),
+        ("MEDIUM", Graphics { shadows: true, occlusion: false, glow: true, reduced_debris: false, antialias: true, render_scale: 100 }),
+        ("HIGH", Graphics { shadows: true, occlusion: true, glow: true, reduced_debris: false, antialias: true, render_scale: 100 }),
+    ];
+
+    /// The preset these settings amount to, if any.
+    pub fn graphics(&self) -> Option<usize> {
+        let now = Graphics { shadows: self.shadows, occlusion: self.occlusion, glow: self.glow, reduced_debris: self.reduced_debris, antialias: self.antialias, render_scale: (self.render_scale * 100.0).round() as u32 };
+        Self::GRAPHICS.iter().position(|(_, preset)| *preset == now)
+    }
+
+    pub fn set_graphics(&mut self, preset: usize) {
+        let Graphics { shadows, occlusion, glow, reduced_debris, antialias, render_scale } = Self::GRAPHICS[preset].1;
+        (self.shadows, self.occlusion, self.glow, self.reduced_debris) = (shadows, occlusion, glow, reduced_debris);
+        (self.antialias, self.render_scale, self.graphics_chosen) = (antialias, render_scale as f32 / 100.0, true);
+    }
 
     pub const CROSSHAIRS: [(&'static str, Color); 4] = [
         ("WHITE", Color::srgb(0.95, 0.98, 0.96)),

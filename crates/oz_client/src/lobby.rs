@@ -560,11 +560,21 @@ pub fn build_lobby(
                 rows.item(list, format!("{:<13}{my_name}", "NAME"), Act::EditName);
                 rows.item(list, if host { "CLOSE LOBBY" } else { "DISCONNECT" }.to_string(), Act::Leave);
             });
+            if let NetLink::Host(host) = &*link {
+                ui::label(bottom, host_address(host), 13.0, ui::ACCENT);
+            }
+        });
+        ui::footer_at(root, controls.gamepad, &[("LEFT / RIGHT", "D-PAD", "CHANGE"), ("F1", "", "HOW TO PLAY")], true);
+        // What the chosen mode and map are, under the teams.
+        let about = |right: &mut ChildSpawnerCommands| {
+            right
+                .spawn((Node { width: Val::Px(612.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::left(Val::Px(3.0)), ..default() }, BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.82)), BorderColor(ui::ACCENT)))
+                .with_children(|bottom| {
             if page.0 == 1 {
                 let note = if rules.hunt { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT, AND HOW MANY HOSTILES HOLD THE TOWN." } else { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT." };
-                ui::label(bottom, note, 13.0, ui::DIM);
+                ui::label(bottom, note, 14.0, ui::TEXT);
             } else if let Some(mode) = modes.0.get(state.next_mode as usize) {
-                ui::label(bottom, mode.blurb, 13.0, ui::DIM);
+                ui::label(bottom, mode.blurb, 14.0, ui::TEXT);
                 let map = if coop.is_some() {
                     "A SET MAP BUILT FOR THIS MODE."
                 } else if !is_random_map(state.next_map) {
@@ -576,15 +586,8 @@ pub fn build_lobby(
                 };
                 ui::label(bottom, map, 13.0, ui::ACCENT);
             }
-            if let NetLink::Host(host) = &*link {
-                ui::label(bottom, host_address(host), 13.0, ui::ACCENT);
-            }
-        });
-        // How to drive it, out of the way in the bottom right.
-        root.spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), right: Val::Px(24.0), ..default() }).with_children(|corner| {
-            let hint = if controls.gamepad { "D-PAD / STICK MOVES   (A) SELECT   (A) ON A SETTING, THEN LEFT / RIGHT" } else { "CLICK  <  >  TO CHANGE A SETTING, OR ARROWS + ENTER" };
-            ui::label(corner, hint, 12.0, ui::DIM);
-        });
+                });
+        };
         // Right: the lobby code on top, big and a click to copy; under it everyone here, both
         // teams side by side (a co-op squad or a hunt's squad is one team).
         root.spawn(Node {
@@ -612,6 +615,7 @@ pub fn build_lobby(
                     roster_panel(teams, 1, team_title(rules, 1, state.obj.attackers), &state, me, false, None, 300.0);
                 }
             });
+            about(right);
             if !observers.0.is_empty() {
                 ui::label(right, format!("SPECTATORS   {}", observers.0.join("  /  ")), 16.0, ui::ACCENT);
             }
