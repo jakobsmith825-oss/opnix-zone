@@ -1,4 +1,4 @@
-//! Remappable keyboard and mouse controls.
+//! Remappable keyboard, mouse and gamepad controls.
 //!
 //! Every gameplay action reads its key through [`Bindings`], which lives in
 //! the settings file as `bind.<action>=<key>` lines. The CONTROLS screen
@@ -15,150 +15,7 @@ use crate::{
 use bevy::prelude::*;
 use oz_sim::prelude::MatchPhase;
 
-/// A physical key or mouse button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bind {
-    Key(KeyCode),
-    Mouse(MouseButton),
-}
-
-impl Bind {
-    pub fn pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
-        match self {
-            Bind::Key(key) => keys.pressed(key),
-            Bind::Mouse(button) => mouse.pressed(button),
-        }
-    }
-
-    pub fn just_pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
-        match self {
-            Bind::Key(key) => keys.just_pressed(key),
-            Bind::Mouse(button) => mouse.just_pressed(button),
-        }
-    }
-
-    /// Short name for prompts and the settings file.
-    pub fn name(self) -> String {
-        match self {
-            Bind::Mouse(MouseButton::Left) => "MOUSE1".into(),
-            Bind::Mouse(MouseButton::Right) => "MOUSE2".into(),
-            Bind::Mouse(MouseButton::Middle) => "MOUSE3".into(),
-            Bind::Mouse(MouseButton::Back) => "MOUSE4".into(),
-            Bind::Mouse(MouseButton::Forward) => "MOUSE5".into(),
-            Bind::Mouse(MouseButton::Other(n)) => format!("MOUSE{}", n as u32 + 6),
-            Bind::Key(key) => KEYS.iter().find(|(code, _)| *code == key).map_or("?".into(), |(_, name)| (*name).into()),
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Bind> {
-        let text = text.trim();
-        if let Some(n) = text.strip_prefix("MOUSE").and_then(|n| n.parse::<u16>().ok()) {
-            return Some(Bind::Mouse(match n {
-                1 => MouseButton::Left,
-                2 => MouseButton::Right,
-                3 => MouseButton::Middle,
-                4 => MouseButton::Back,
-                5 => MouseButton::Forward,
-                n => MouseButton::Other(n.saturating_sub(6)),
-            }));
-        }
-        KEYS.iter().find(|(_, name)| *name == text).map(|(code, _)| Bind::Key(*code))
-    }
-}
-
-/// Keys that can be bound, with their names.
-const KEYS: &[(KeyCode, &str)] = &[
-    (KeyCode::KeyA, "A"),
-    (KeyCode::KeyB, "B"),
-    (KeyCode::KeyC, "C"),
-    (KeyCode::KeyD, "D"),
-    (KeyCode::KeyE, "E"),
-    (KeyCode::KeyF, "F"),
-    (KeyCode::KeyG, "G"),
-    (KeyCode::KeyH, "H"),
-    (KeyCode::KeyI, "I"),
-    (KeyCode::KeyJ, "J"),
-    (KeyCode::KeyK, "K"),
-    (KeyCode::KeyL, "L"),
-    (KeyCode::KeyM, "M"),
-    (KeyCode::KeyN, "N"),
-    (KeyCode::KeyO, "O"),
-    (KeyCode::KeyP, "P"),
-    (KeyCode::KeyQ, "Q"),
-    (KeyCode::KeyR, "R"),
-    (KeyCode::KeyS, "S"),
-    (KeyCode::KeyT, "T"),
-    (KeyCode::KeyU, "U"),
-    (KeyCode::KeyV, "V"),
-    (KeyCode::KeyW, "W"),
-    (KeyCode::KeyX, "X"),
-    (KeyCode::KeyY, "Y"),
-    (KeyCode::KeyZ, "Z"),
-    (KeyCode::Digit0, "0"),
-    (KeyCode::Digit1, "1"),
-    (KeyCode::Digit2, "2"),
-    (KeyCode::Digit3, "3"),
-    (KeyCode::Digit4, "4"),
-    (KeyCode::Digit5, "5"),
-    (KeyCode::Digit6, "6"),
-    (KeyCode::Digit7, "7"),
-    (KeyCode::Digit8, "8"),
-    (KeyCode::Digit9, "9"),
-    (KeyCode::F1, "F1"),
-    (KeyCode::F2, "F2"),
-    (KeyCode::F3, "F3"),
-    (KeyCode::F4, "F4"),
-    (KeyCode::F5, "F5"),
-    (KeyCode::F6, "F6"),
-    (KeyCode::F7, "F7"),
-    (KeyCode::F8, "F8"),
-    (KeyCode::F9, "F9"),
-    (KeyCode::F10, "F10"),
-    (KeyCode::F11, "F11"),
-    (KeyCode::F12, "F12"),
-    (KeyCode::Space, "SPACE"),
-    (KeyCode::Tab, "TAB"),
-    (KeyCode::CapsLock, "CAPS"),
-    (KeyCode::Enter, "ENTER"),
-    (KeyCode::Backspace, "BACKSPACE"),
-    (KeyCode::ShiftLeft, "LSHIFT"),
-    (KeyCode::ShiftRight, "RSHIFT"),
-    (KeyCode::ControlLeft, "LCTRL"),
-    (KeyCode::ControlRight, "RCTRL"),
-    (KeyCode::AltLeft, "LALT"),
-    (KeyCode::AltRight, "RALT"),
-    (KeyCode::ArrowUp, "UP"),
-    (KeyCode::ArrowDown, "DOWN"),
-    (KeyCode::ArrowLeft, "LEFT"),
-    (KeyCode::ArrowRight, "RIGHT"),
-    (KeyCode::Backquote, "`"),
-    (KeyCode::Minus, "-"),
-    (KeyCode::Equal, "="),
-    (KeyCode::BracketLeft, "["),
-    (KeyCode::BracketRight, "]"),
-    (KeyCode::Semicolon, ";"),
-    (KeyCode::Quote, "'"),
-    (KeyCode::Comma, ","),
-    (KeyCode::Period, "."),
-    (KeyCode::Slash, "/"),
-    (KeyCode::Backslash, "\\"),
-    (KeyCode::Insert, "INSERT"),
-    (KeyCode::Delete, "DELETE"),
-    (KeyCode::Home, "HOME"),
-    (KeyCode::End, "END"),
-    (KeyCode::PageUp, "PGUP"),
-    (KeyCode::PageDown, "PGDN"),
-    (KeyCode::Numpad0, "NUM0"),
-    (KeyCode::Numpad1, "NUM1"),
-    (KeyCode::Numpad2, "NUM2"),
-    (KeyCode::Numpad3, "NUM3"),
-    (KeyCode::Numpad4, "NUM4"),
-    (KeyCode::Numpad5, "NUM5"),
-    (KeyCode::Numpad6, "NUM6"),
-    (KeyCode::Numpad7, "NUM7"),
-    (KeyCode::Numpad8, "NUM8"),
-    (KeyCode::Numpad9, "NUM9"),
-];
+pub use oz_input::bind::{Bind, KEYS};
 
 /// Everything a player can rebind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,9 +226,31 @@ impl Bindings {
 #[derive(Resource, Default)]
 pub struct Capture {
     pub action: Option<Action>,
+    /// The gamepad job waiting for a new button (index into [`PAD_ROLES`]).
+    pub pad: Option<usize>,
+    /// The gamepad page is open.
+    pub pad_page: bool,
     /// Becomes true once every button from the click that started the capture is released.
     armed: bool,
 }
+
+/// What each gamepad button does, by its place on an untouched pad.
+pub const PAD_ROLES: [(GamepadButton, &str); 14] = [
+    (GamepadButton::RightTrigger2, "FIRE"),
+    (GamepadButton::LeftTrigger2, "AIM"),
+    (GamepadButton::South, "JUMP / VAULT"),
+    (GamepadButton::East, "CROUCH / PRONE"),
+    (GamepadButton::West, "RELOAD / USE"),
+    (GamepadButton::North, "NEXT WEAPON"),
+    (GamepadButton::LeftTrigger, "TAKE COVER"),
+    (GamepadButton::RightTrigger, "THROW GEAR"),
+    (GamepadButton::LeftThumb, "SPRINT / STABILIZE"),
+    (GamepadButton::RightThumb, "MELEE"),
+    (GamepadButton::DPadUp, "INSPECT WEAPON"),
+    (GamepadButton::DPadDown, "SUPPRESSOR / LIGHT"),
+    (GamepadButton::DPadLeft, "TEAM PING / COMMS"),
+    (GamepadButton::DPadRight, "KILLSTREAK"),
+];
 
 pub struct BindingsPlugin;
 
@@ -390,7 +269,30 @@ fn capture(
     mut dirty: ResMut<UiDirty>,
     screen: Res<Screen>,
     buttons: Query<(&Interaction, &ui::Clickable)>,
+    pads: Query<&Gamepad>,
 ) {
+    if *screen != Screen::Controls {
+        capture.pad = None;
+    }
+    if let Some(role) = capture.pad {
+        controls.ui = default();
+        if !capture.armed {
+            capture.armed = pads.iter().all(|pad| pad.get_pressed().next().is_none()) && keys.get_pressed().next().is_none();
+            return;
+        }
+        let button = pads.iter().find_map(|pad| pad.get_just_pressed().next().copied());
+        if button.is_none() && !keys.just_pressed(KeyCode::Escape) {
+            return;
+        }
+        capture.pad = None;
+        dirty.0 = true;
+        // Menu opens the pause menu and always will: it cancels here.
+        if let Some(button) = button.filter(|b| !matches!(b, GamepadButton::Start | GamepadButton::Select)) {
+            settings.pad.set(PAD_ROLES[role].0, button);
+            settings.save();
+        }
+        return;
+    }
     let Some(action) = capture.action else { return };
     if *screen != Screen::Controls {
         capture.action = None;
@@ -426,12 +328,29 @@ fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Captur
         match act {
             Act::Rebind(index) => {
                 if let Some(action) = Action::ALL.get(*index as usize) {
-                    *capture = Capture { action: Some(*action), armed: false };
+                    *capture = Capture { action: Some(*action), ..default() };
                     dirty.0 = true;
                 }
             }
             Act::ResetBindings => {
-                settings.bindings = Bindings::default();
+                if capture.pad_page {
+                    settings.pad = default();
+                } else {
+                    settings.bindings = Bindings::default();
+                }
+                settings.save();
+                dirty.0 = true;
+            }
+            Act::PadPage(open) => {
+                *capture = Capture { pad_page: *open, ..default() };
+                dirty.0 = true;
+            }
+            Act::RebindPad(index) => {
+                *capture = Capture { pad: Some((*index as usize).min(PAD_ROLES.len() - 1)), pad_page: true, ..default() };
+                dirty.0 = true;
+            }
+            Act::SwapSticks => {
+                settings.pad.swap_sticks = !settings.pad.swap_sticks;
                 settings.save();
                 dirty.0 = true;
             }
@@ -441,7 +360,7 @@ fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Captur
 }
 
 /// The CONTROLS screen: two columns of actions and their keys.
-pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, phase: Res<State<MatchPhase>>) {
+pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, settings: Res<Settings>, capture: Res<Capture>, controls: Res<Controls>, phase: Res<State<MatchPhase>>) {
     if *screen != Screen::Controls || !dirty.0 {
         return;
     }
@@ -452,6 +371,25 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
     root.with_children(|root| {
         ui::label(root, "CONTROLS", 34.0, ui::TEXT);
         root.spawn(ui::panel(700.0)).with_children(|panel| {
+            panel.spawn(ui::row(8.0)).with_children(|tabs| {
+                ui::chip(tabs, order, "KEYBOARD AND MOUSE", Act::PadPage(false), !capture.pad_page, Val::Px(320.0));
+                ui::chip(tabs, order, "GAMEPAD", Act::PadPage(true), capture.pad_page, Val::Px(320.0));
+            });
+            if capture.pad_page {
+                panel.spawn(ui::row(8.0)).with_children(|grid| {
+                    for (index, (role, title)) in PAD_ROLES.iter().enumerate() {
+                        let button = if capture.pad == Some(index) { "PRESS BUTTON".to_string() } else { controls.pad(*role) };
+                        ui::sized_button(grid, order, format!("{title:<20} {button}"), Act::RebindPad(index as u8), None, Val::Px(320.0));
+                    }
+                });
+                let waiting = capture.pad.is_some();
+                let hint = if waiting { "PRESS A BUTTON ON THE GAMEPAD.  MENU OR ESC CANCELS." } else { "PICK A JOB, THEN PRESS ITS NEW BUTTON. THE TWO SWAP PLACES. MENUS NEVER CHANGE." };
+                ui::label(panel, hint, 13.0, if waiting { ui::GOOD } else { ui::DIM });
+                let sticks = if settings.pad.swap_sticks { "STICKS   RIGHT MOVES, LEFT LOOKS" } else { "STICKS   LEFT MOVES, RIGHT LOOKS" };
+                ui::sized_button(panel, order, sticks, Act::SwapSticks, None, Val::Px(420.0));
+                ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
+                return;
+            }
             panel.spawn(ui::row(8.0)).with_children(|grid| {
                 for (index, action) in Action::ALL.iter().enumerate() {
                     let key = if capture.action == Some(*action) { "PRESS KEY".to_string() } else { settings.bindings.label(*action) };
@@ -460,7 +398,7 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
             });
             let hint = if capture.action.is_some() { "PRESS ANY KEY OR MOUSE BUTTON.  ESC CANCELS." } else { "CLICK AN ACTION, THEN PRESS ITS NEW KEY. A KEY IN USE SWAPS PLACES." };
             ui::label(panel, hint, 13.0, if capture.action.is_some() { ui::GOOD } else { ui::DIM });
-            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC PAUSE    GAMEPAD: SEE README", 13.0, ui::DIM);
+            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC PAUSE", 13.0, ui::DIM);
             ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
         });
         ui::back_button(root, order);

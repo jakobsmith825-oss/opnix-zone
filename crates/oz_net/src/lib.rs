@@ -20,22 +20,28 @@
 //! UDP is what makes playing over the internet without a server or VPN
 //! possible: both sides learn their public address from a STUN server
 //! ([`Host::discover_public_address`]), swap addresses through a public
-//! message board ([`rendezvous`]), and fire packets at each other
+//! phone book nobody owns (`dht`; message boards too, [`rendezvous`]), and fire packets at each other
 //! ([`Host::punch`]) so both routers let the other side in.
 
+mod dht;
 pub mod lan;
+pub mod meet;
+mod mqtt;
 pub mod rendezvous;
 mod stun;
+mod wire;
 
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     io::{self, ErrorKind},
     marker::PhantomData,
-    net::{SocketAddr, ToSocketAddrs, UdpSocket},
+    net::{SocketAddr, ToSocketAddrs},
     time::{Duration, Instant},
 };
+use dht::Dht;
 use stun::Stun;
+use wire::Wire;
 
 pub const DEFAULT_PORT: u16 = 27_650;
 /// Frames larger than this are treated as a protocol violation.
@@ -53,6 +59,11 @@ const BULK_BURST: usize = 72;
 const MAX_FRAGMENTS: usize = 64;
 const KEEPALIVE: Duration = Duration::from_millis(250);
 const HELLO_EVERY: Duration = Duration::from_millis(100);
+/// How long a host keeps opening its router toward one joiner. A joiner tries for 30 s, and
+/// its post can take a few seconds to arrive, so this outlasts the whole attempt.
+const PUNCH_FOR: Duration = Duration::from_secs(30);
+/// Punch targets and join candidates come from outside: never fire at more than this many.
+const MAX_TARGETS: usize = 24;
 
 const MAGIC: [u8; 2] = *b"OZ";
 const VERSION: u8 = 2;
@@ -389,7 +400,7 @@ impl Session {
         }
     }
 
-    fn send_raw(&mut self, socket: &UdpSocket, packet: &[u8]) {
+    fn send_raw(&mut self, socket: &Wire, packet: &[u8]) {
         self.last_sent = Instant::now();
         if self.loss > 0.0 {
             // xorshift: deterministic pseudo-random loss for tests.
@@ -404,7 +415,7 @@ impl Session {
     }
 
     /// Sends resends, new segments and latest-only fragments, packed into datagrams.
-    fn flush(&mut self, socket: &UdpSocket) {
+    fn flush(&mut self, socket: &Wire) {
         let now = Instant::now();
         let rto = self.rto();
         let mut entries = Vec::new();
@@ -435,30 +446,10 @@ impl Session {
         }
     }
 
-    fn bye(&mut self, socket: &UdpSocket) {
+    fn bye(&mut self, socket: &Wire) {
         let packet = header(kind::BYE, self.conn);
         for _ in 0..3 {
             let _ = socket.send_to(&packet, self.addr);
-        }
-    }
-}
-
-fn bind_udp(addr: impl ToSocketAddrs) -> io::Result<UdpSocket> {
-    let socket = UdpSocket::bind(addr)?;
-    socket.set_nonblocking(true)?;
-    Ok(socket)
-}
-
-/// Reads every waiting datagram.
-fn drain(socket: &UdpSocket, mut handle: impl FnMut(&[u8], SocketAddr)) {
-    let mut buffer = [0u8; 2048];
-    loop {
-        match socket.recv_from(&mut buffer) {
-            Ok((n, from)) => handle(&buffer[..n], from),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-            // ICMP "port unreachable" from an earlier send shows up here on some systems; skip it.
-            Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused | ErrorKind::Interrupted) => {}
-            Err(_) => break,
         }
     }
 }
@@ -471,24 +462,31 @@ pub enum HostEvent<In> {
 
 /// The listening side. `In` is what clients send, `Out` is what the host sends.
 pub struct Host<In, Out> {
-    socket: UdpSocket,
+    socket: Wire,
     peers: Vec<(PeerId, Session)>,
     next_id: PeerId,
     /// Addresses to fire packets at (hole punching), until a deadline.
     punches: Vec<(SocketAddr, Instant)>,
     punch_timer: Instant,
     stun: Option<Stun>,
+    dht: Option<Dht>,
     loss: f32,
     _marker: PhantomData<fn(In, Out)>,
 }
 
 impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
     pub fn bind(addr: impl ToSocketAddrs) -> io::Result<Self> {
-        Ok(Self { socket: bind_udp(addr)?, peers: Vec::new(), next_id: 1, punches: Vec::new(), punch_timer: Instant::now(), stun: None, loss: 0.0, _marker: PhantomData })
+        Ok(Self { socket: Wire::bind(addr)?, peers: Vec::new(), next_id: 1, punches: Vec::new(), punch_timer: Instant::now(), stun: None, dht: None, loss: 0.0, _marker: PhantomData })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.socket.local_addr()
+    }
+
+    /// Our IPv6 address on the internet, if this machine has one. IPv6 has no address
+    /// translation, so it gets through where IPv4 hole punching cannot.
+    pub fn v6_addr(&self) -> Option<SocketAddr> {
+        self.socket.v6_addr()
     }
 
     pub fn peer_count(&self) -> usize {
@@ -496,21 +494,36 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
     }
 
     /// Asks public STUN servers what this socket looks like from the internet.
+    /// Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
+    pub fn meet_by_code(&mut self, code: &str) {
+        self.dht = Some(Dht::meet(code));
+    }
+
     pub fn discover_public_address(&mut self) {
         self.stun.get_or_insert_with(Stun::start);
     }
 
     /// This host's address as the internet sees it, once STUN has answered.
     pub fn public_addr(&self) -> Option<SocketAddr> {
-        self.stun.as_ref().and_then(|stun| stun.public)
+        self.stun.as_ref().and_then(|stun| stun.public).or(self.dht.as_ref().and_then(|dht| dht.public))
     }
 
     /// Fires packets at `addr` for a few seconds so this side's router lets it in.
     pub fn punch(&mut self, addr: SocketAddr) {
-        let until = Instant::now() + Duration::from_secs(6);
+        self.punch_for(addr, PUNCH_FOR);
+    }
+
+    pub fn punch_for(&mut self, addr: SocketAddr, time: Duration) {
+        let until = Instant::now() + time;
         match self.punches.iter_mut().find(|(a, _)| *a == addr) {
-            Some(entry) => entry.1 = until,
-            None => self.punches.push((addr, until)),
+            Some(entry) => entry.1 = entry.1.max(until),
+            None => {
+                self.punches.push((addr, until));
+                // Full: the ones that have been at it longest give way.
+                if self.punches.len() > MAX_TARGETS {
+                    self.punches.remove(0);
+                }
+            }
         }
     }
 
@@ -526,12 +539,16 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
     pub fn poll(&mut self) -> Vec<HostEvent<In>> {
         let mut events = Vec::new();
         let (socket, peers, stun) = (&self.socket, &mut self.peers, &mut self.stun);
+        let dht = &mut self.dht;
         let mut welcomes = Vec::new();
-        drain(socket, |packet, from| {
+        socket.drain(|packet, from| {
             if let Some(stun) = stun.as_mut()
                 && stun.handle(packet) {
                     return;
                 }
+            if dht.as_mut().is_some_and(|dht| dht.handle(packet, from)) {
+                return;
+            }
             let Some((kind, conn, body)) = parse(packet) else { return };
             let existing = peers.iter().position(|(_, s)| s.addr == from);
             match kind {
@@ -580,16 +597,24 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
         }
         self.peers.retain(|(_, s)| !s.closed);
 
+        if let Some(dht) = &mut self.dht {
+            dht.poll(self.socket.v4());
+            for addr in dht.take_peers() {
+                if self.public_addr() != Some(addr) {
+                    self.punch(addr);
+                }
+            }
+        }
         let now = Instant::now();
         self.punches.retain(|(_, until)| *until > now);
         if now >= self.punch_timer && !self.punches.is_empty() {
             self.punch_timer = now + Duration::from_millis(150);
             for (addr, _) in &self.punches {
-                let _ = self.socket.send_to(&header(kind::PUNCH, 0), addr);
+                let _ = self.socket.send_to(&header(kind::PUNCH, 0), *addr);
             }
         }
         if let Some(stun) = &mut self.stun {
-            stun.poll(&self.socket);
+            stun.poll(self.socket.v4());
         }
         events
     }
@@ -679,13 +704,14 @@ pub enum ClientEvent<In> {
 /// and given addresses later ([`Client::add_candidates`]); it says hello to all
 /// of them until one answers.
 pub struct Client<In, Out> {
-    socket: UdpSocket,
+    socket: Wire,
     candidates: Vec<SocketAddr>,
     session: Session,
     established: bool,
     hello_timer: Instant,
     reported_close: bool,
     stun: Option<Stun>,
+    dht: Option<Dht>,
     _marker: PhantomData<fn(In, Out)>,
 }
 
@@ -703,7 +729,7 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
 
     /// A client with no host yet.
     pub fn open() -> io::Result<Self> {
-        let socket = bind_udp("0.0.0.0:0")?;
+        let socket = Wire::bind("0.0.0.0:0")?;
         let placeholder = SocketAddr::from(([0, 0, 0, 0], 0));
         Ok(Self {
             socket,
@@ -712,7 +738,7 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
             established: false,
             hello_timer: Instant::now(),
             reported_close: false,
-            stun: None,
+            stun: None, dht: None,
             _marker: PhantomData,
         })
     }
@@ -722,11 +748,16 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
         for addr in addrs {
             // Loopback stands in for "this machine" when the host advertised 0.0.0.0.
             let addr = if addr.ip().is_unspecified() { SocketAddr::from(([127, 0, 0, 1], addr.port())) } else { *addr };
-            if !self.candidates.contains(&addr) {
+            if !self.candidates.contains(&addr) && self.candidates.len() < MAX_TARGETS {
                 self.candidates.push(addr);
                 self.hello_timer = Instant::now();
             }
         }
+    }
+
+    /// Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
+    pub fn meet_by_code(&mut self, code: &str) {
+        self.dht = Some(Dht::meet(code));
     }
 
     pub fn discover_public_address(&mut self) {
@@ -734,7 +765,12 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
     }
 
     pub fn public_addr(&self) -> Option<SocketAddr> {
-        self.stun.as_ref().and_then(|stun| stun.public)
+        self.stun.as_ref().and_then(|stun| stun.public).or(self.dht.as_ref().and_then(|dht| dht.public))
+    }
+
+    /// See [`Host::v6_addr`].
+    pub fn v6_addr(&self) -> Option<SocketAddr> {
+        self.socket.v6_addr()
     }
 
     pub fn local_port(&self) -> u16 {
@@ -748,12 +784,17 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
     pub fn poll(&mut self) -> Vec<ClientEvent<In>> {
         let mut events = Vec::new();
         let (socket, session, stun) = (&self.socket, &mut self.session, &mut self.stun);
+        let dht = &mut self.dht;
         let established = &mut self.established;
-        drain(socket, |packet, from| {
+        let mut punched_from = Vec::new();
+        socket.drain(|packet, from| {
             if let Some(stun) = stun.as_mut()
                 && stun.handle(packet) {
                     return;
                 }
+            if dht.as_mut().is_some_and(|dht| dht.handle(packet, from)) {
+                return;
+            }
             let Some((kind, conn, body)) = parse(packet) else { return };
             match kind {
                 // The connection id is a 64-bit secret, so a welcome carrying it is genuine even
@@ -763,11 +804,23 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
                     session.heard = Instant::now();
                     *established = true;
                 }
+                // The host's router gave it a port nobody could predict (a "symmetric" NAT), but
+                // its punch got through to us: answer the address it really came from.
+                kind::PUNCH if !*established && punched_from.len() < 4 => punched_from.push(from),
                 kind::DATA if *established && from == session.addr && conn == session.conn => session.receive(body),
                 kind::BYE if *established && from == session.addr && conn == session.conn => session.closed = true,
                 _ => {}
             }
         });
+        self.add_candidates(&punched_from);
+        if self.established {
+            // Found each other: no more questions.
+            self.dht = None;
+        } else if let Some(dht) = &mut self.dht {
+            dht.poll(self.socket.v4());
+            let found = dht.take_peers();
+            self.add_candidates(&found);
+        }
         if self.established {
             self.session.deliver(|message| events.push(ClientEvent::Message(message)));
             if !self.session.closed {
@@ -777,11 +830,11 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
             self.hello_timer = Instant::now() + HELLO_EVERY;
             let hello = header(kind::HELLO, self.session.conn);
             for addr in &self.candidates {
-                let _ = self.socket.send_to(&hello, addr);
+                let _ = self.socket.send_to(&hello, *addr);
             }
         }
         if let Some(stun) = &mut self.stun {
-            stun.poll(&self.socket);
+            stun.poll(self.socket.v4());
         }
         if self.session.closed && !self.reported_close {
             self.reported_close = true;
@@ -825,6 +878,11 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
     }
 
     /// The host answered and the connection is up.
+    /// Some address to try is known.
+    pub fn has_candidates(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
     pub fn is_established(&self) -> bool {
         self.established
     }

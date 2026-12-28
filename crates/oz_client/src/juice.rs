@@ -343,17 +343,17 @@ fn show_target_overlay(
     for (mut label, advice) in &mut texts {
         let text = if advice && map_open {
             let purpose = match reward {
-                killstreak::reward::AIRSTRIKE if controls.gamepad => "LB and RB rotate the marked flight path.",
-                killstreak::reward::AIRSTRIKE => "Rotate the flight path with the buttons or Page Up and Page Down.",
-                killstreak::reward::DRONE_STRIKE => "The drone can follow an enemy near your mark.",
-                _ => "Shells land within the marked area.",
+                killstreak::reward::AIRSTRIKE if controls.gamepad => format!("{} and {} rotate the marked flight path.", controls.menu_pad(GamepadButton::LeftTrigger), controls.menu_pad(GamepadButton::RightTrigger)),
+                killstreak::reward::AIRSTRIKE => "Rotate the flight path with the buttons or Page Up and Page Down.".into(),
+                killstreak::reward::DRONE_STRIKE => "The drone can follow an enemy near your mark.".into(),
+                _ => "Shells land within the marked area.".into(),
             };
-            let inputs = if controls.gamepad { "Stick to aim  ·  A or RT to deploy  ·  B to cancel" }
-                else { "Mouse or arrows to aim  ·  Enter to deploy  ·  Esc to cancel" };
+            let inputs = if controls.gamepad { format!("Stick to aim  ·  {} or {} to deploy  ·  {} to cancel", controls.menu_pad(GamepadButton::South), controls.pad(GamepadButton::RightTrigger2), controls.menu_pad(GamepadButton::East)) }
+                else { "Mouse or arrows to aim  ·  Enter to deploy  ·  Esc to cancel".into() };
             format!("{purpose}\n{inputs}")
         } else if advice {
-            let confirm = if controls.gamepad { "A or RT".to_owned() } else { settings.bindings.label(crate::bindings::Action::Fire) };
-            let cancel = if controls.gamepad { "B" } else { "Esc" };
+            let confirm = if controls.gamepad { format!("{} or {}", controls.menu_pad(GamepadButton::South), controls.pad(GamepadButton::RightTrigger2)) } else { settings.bindings.label(crate::bindings::Action::Fire) };
+            let cancel = if controls.gamepad { controls.menu_pad(GamepadButton::East) } else { "Esc" };
             let blurb = killstreak::def(reward).map_or("", |def| def.blurb);
             format!("{blurb}\n{confirm} to deploy  ·  {cancel} to cancel")
         } else {

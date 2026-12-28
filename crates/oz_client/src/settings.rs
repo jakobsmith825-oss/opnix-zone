@@ -54,6 +54,8 @@ pub struct Settings {
     pub callsign: String,
     pub last_address: String,
     pub bindings: crate::bindings::Bindings,
+    /// Gamepad buttons moved around by the player.
+    pub pad: oz_input::pad::Remap,
     /// Identifies this install to hosts, so a dropped connection can take its seat back.
     pub token: u64,
     /// The five saved classes, encoded by `loadout` (empty = defaults).
@@ -107,6 +109,7 @@ impl Default for Settings {
             callsign: "OPERATOR".into(),
             last_address: "127.0.0.1".into(),
             bindings: Default::default(),
+            pad: Default::default(),
             token: 0,
             classes: Vec::new(),
             lobby_mode: 0,
@@ -190,6 +193,7 @@ impl Settings {
                 "class" => s.classes.push(sanitize(value, 200)),
                 "lobby_mode" => s.lobby_mode = value.parse().unwrap_or(0),
                 "lobby_map" => s.lobby_map = value.parse().unwrap_or(0),
+                _ if key.starts_with("pad.") => s.pad.load_line(key, value),
                 _ => s.bindings.load_line(key, value),
             }
         }
@@ -244,7 +248,7 @@ impl Settings {
             "move_deadzone={}\nlook_deadzone={}\ntoggle_aim={}\nvibration={}\nui_scale={}\nreduced_debris={}\ncrosshair={}\n",
             self.move_deadzone, self.look_deadzone, self.toggle_aim, self.vibration, self.ui_scale, self.reduced_debris, self.crosshair,
         );
-        let text = text + &format!("token={}\n", self.token) + &self.bindings.save_lines();
+        let text = text + &format!("token={}\n", self.token) + &self.bindings.save_lines() + &self.pad.save_lines();
         let text = text + &format!("reload_mode={}\nauto_swap={}\n", Self::RELOAD_MODES[self.reload_mode as usize].1, self.auto_swap);
         let text = text + &self.classes.iter().map(|c| format!("class={c}\n")).collect::<String>();
         if let Some(dir) = path.parent() {
