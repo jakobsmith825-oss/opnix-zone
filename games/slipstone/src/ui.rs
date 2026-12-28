@@ -1,0 +1,380 @@
+//! Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what
+//! they show; how it looks, scrolls and answers the mouse is all here.
+
+use crate::{face::Faces, look};
+use bevy::{prelude::*, render::{camera::CameraOutputMode, render_resource::BlendState, view::RenderLayers}};
+
+pub const INK: Vec3 = Vec3::ONE;
+pub const DIM: Vec3 = Vec3::new(0.42, 0.47, 0.55);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    /// One under the other.
+    List,
+    /// Cards, this many across.
+    Cards(usize),
+    /// Round swatches, this many across.
+    Swatches(usize),
+    /// An on-screen keyboard.
+    Keys(usize),
+}
+
+impl Shape {
+    pub fn across(self) -> usize {
+        match self {
+            Shape::List => 1,
+            Shape::Cards(n) | Shape::Swatches(n) | Shape::Keys(n) => n,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Item<A> {
+    pub label: String,
+    /// On the right of a list row (between arrows if left and right change it), or small on a card.
+    pub value: String,
+    pub turns: bool,
+    pub locked: bool,
+    /// A dot, or the swatch itself.
+    pub color: Option<Vec3>,
+    pub marked: bool,
+    pub act: A,
+}
+
+impl<A> Item<A> {
+    pub fn new(label: impl Into<String>, act: A) -> Self {
+        Self { label: label.into(), value: String::new(), turns: false, locked: false, color: None, marked: false, act }
+    }
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+    /// Left and right change it.
+    pub fn turns(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self.turns = true;
+        self
+    }
+    pub fn lock(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
+    }
+    pub fn color(mut self, color: Vec3) -> Self {
+        self.color = Some(color);
+        self
+    }
+    pub fn mark(mut self, marked: bool) -> Self {
+        self.marked = marked;
+        self
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub text: String,
+    /// Sits at the right edge of the same line.
+    pub right: String,
+    pub size: f32,
+    pub color: Vec3,
+    pub loud: bool,
+    /// 0..1: a bar instead of words.
+    pub bar: Option<f32>,
+}
+
+pub fn line(text: impl Into<String>) -> Line {
+    Line { text: text.into(), right: String::new(), size: 17.0, color: INK, loud: false, bar: None }
+}
+
+pub fn big(text: impl Into<String>, size: f32, color: Vec3) -> Line {
+    Line { size, color, loud: true, ..line(text) }
+}
+
+pub fn pair(left: impl Into<String>, right: impl Into<String>) -> Line {
+    Line { right: right.into(), ..line(left) }
+}
+
+pub fn gap() -> Line {
+    Line { size: 8.0, ..line("") }
+}
+
+pub fn bar(k: f32, color: Vec3) -> Line {
+    Line { bar: Some(k.clamp(0.0, 1.0)), color, ..line("") }
+}
+
+impl Line {
+    pub fn color(mut self, color: Vec3) -> Self {
+        self.color = color;
+        self
+    }
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+pub struct View<A> {
+    pub title: String,
+    pub sub: String,
+    pub tabs: Vec<(String, bool)>,
+    pub shape: Shape,
+    pub items: Vec<Item<A>>,
+    pub side: Vec<Line>,
+    /// (button, what it does)
+    pub foot: Vec<(String, String)>,
+    pub accent: Vec3,
+    /// The logo instead of a heading.
+    pub logo: bool,
+    /// Leave the picture behind clear (choosing marbles, results).
+    pub clear: bool,
+}
+
+impl<A> View<A> {
+    pub fn new(title: impl Into<String>, accent: Vec3) -> Self {
+        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false }
+    }
+}
+
+#[derive(Component)]
+pub struct Sheet;
+
+/// The nth thing of the view on show.
+#[derive(Component)]
+pub struct Choice(pub usize);
+
+/// Draws over everything, whatever the 3D cameras do.
+#[derive(Component)]
+pub struct Overlay;
+
+pub fn overlay(mut commands: Commands) {
+    commands.spawn((
+        Overlay,
+        Camera2d,
+        Camera {
+            order: 20,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
+            output_mode: CameraOutputMode::Write { blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), clear_color: ClearColorConfig::None },
+            ..default()
+        },
+        RenderLayers::layer(30),
+        Msaa::Off,
+    ));
+}
+
+/// Everything is laid out for 1280 by 720 and grows with the window.
+pub fn scale(windows: Query<&Window>, mut scale: ResMut<UiScale>) {
+    let Ok(w) = windows.single() else { return };
+    let s = (w.width() / 1280.0).min(w.height() / 720.0).max(0.4);
+    if (scale.0 - s).abs() > 0.001 {
+        scale.0 = s;
+    }
+}
+
+pub fn paint(v: Vec3, a: f32) -> Color {
+    look::color(v).with_alpha(a)
+}
+
+pub fn text(faces: &Faces, words: impl Into<String>, size: f32, color: Vec3, loud: bool) -> impl Bundle {
+    (
+        Text::new(words),
+        TextFont { font: if loud { faces.loud.clone() } else { faces.text.clone() }, font_size: size, ..default() },
+        TextColor(paint(color, 1.0)),
+        TextLayout::new_with_linebreak(LineBreak::WordBoundary),
+    )
+}
+
+/// A key cap and what it does.
+pub fn cap(row: &mut ChildSpawnerCommands, faces: &Faces, button: &str, what: &str) {
+    row.spawn((Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.92)), BorderRadius::all(Val::Px(5.0)))).with_child(text(faces, button, 14.0, Vec3::ZERO, false));
+    row.spawn((Node { margin: UiRect { left: Val::Px(-6.0), right: Val::Px(12.0), ..default() }, ..default() }, text(faces, what, 14.0, INK, false)));
+}
+
+const SHOWN: usize = 11;
+
+pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, camera: Entity) {
+    let a = view.accent;
+    commands
+        .spawn((
+            Sheet,
+            UiTargetCamera(camera),
+            Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(56.0), Val::Px(34.0)), ..default() },
+            BackgroundColor(paint(Vec3::new(0.0, 0.004, 0.012), if view.clear { 0.0 } else { 0.42 })),
+        ))
+        .with_children(|page| {
+            // Heading.
+            page.spawn(Node { flex_direction: FlexDirection::Column, height: Val::Px(if view.logo { 150.0 } else { 78.0 }), ..default() }).with_children(|head| {
+                if view.logo {
+                    head.spawn((text(faces, "SLIPSTONE", 92.0, INK, true), TextShadow { offset: Vec2::new(5.0, 5.0), color: paint(a * 0.55, 1.0) }));
+                    head.spawn((Node { width: Val::Px(560.0), height: Val::Px(6.0), margin: UiRect::vertical(Val::Px(4.0)), ..default() }, BackgroundColor(paint(a, 1.0))));
+                } else {
+                    head.spawn((text(faces, view.title.clone(), 44.0, INK, true), TextShadow { offset: Vec2::new(3.0, 3.0), color: paint(a * 0.55, 1.0) }));
+                }
+                if !view.sub.is_empty() {
+                    head.spawn(text(faces, view.sub.clone(), 17.0, a.lerp(INK, 0.35), false));
+                }
+            });
+            if !view.tabs.is_empty() {
+                page.spawn(Node { column_gap: Val::Px(6.0), margin: UiRect::bottom(Val::Px(12.0)), ..default() }).with_children(|row| {
+                    for (name, on) in &view.tabs {
+                        row.spawn((Node { padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), ..default() }, BackgroundColor(if *on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.55) }), BorderRadius::all(Val::Px(6.0)))).with_child(text(faces, name.clone(), 15.0, if *on { Vec3::ZERO } else { INK }, false));
+                    }
+                });
+            }
+            // Choices on the left, words on the right.
+            page.spawn(Node { flex_grow: 1.0, column_gap: Val::Px(36.0), align_items: AlignItems::FlexStart, ..default() }).with_children(|body| {
+                match view.shape {
+                    Shape::List => {
+                        body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), width: Val::Px(520.0), flex_shrink: 0.0, ..default() }).with_children(|list| {
+                            let first = cursor.saturating_sub(SHOWN / 2).min(view.items.len().saturating_sub(SHOWN));
+                            if first > 0 {
+                                list.spawn(text(faces, format!("{first} MORE ABOVE"), 12.0, DIM, false));
+                            }
+                            for (i, item) in view.items.iter().enumerate().skip(first).take(SHOWN) {
+                                row(list, faces, item, i, i == cursor, a);
+                            }
+                            let after = view.items.len().saturating_sub(first + SHOWN);
+                            if after > 0 {
+                                list.spawn(text(faces, format!("{after} MORE BELOW"), 12.0, DIM, false));
+                            }
+                        });
+                    }
+                    Shape::Cards(n) | Shape::Swatches(n) | Shape::Keys(n) => {
+                        let (w, h) = match view.shape {
+                            Shape::Cards(_) => (206.0, 66.0),
+                            Shape::Swatches(_) => (68.0, 68.0),
+                            _ => (56.0, 48.0),
+                        };
+                        body.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(7.0), row_gap: Val::Px(7.0), width: Val::Px((w + 7.0) * n as f32), flex_shrink: 0.0, ..default() }).with_children(|grid| {
+                            for (i, item) in view.items.iter().enumerate() {
+                                cell(grid, faces, item, i, i == cursor, a, view.shape, Vec2::new(w, h));
+                            }
+                        });
+                    }
+                }
+                if !view.side.is_empty() {
+                    body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), flex_grow: 1.0, flex_basis: Val::Px(0.0), min_width: Val::Px(280.0), padding: UiRect::all(Val::Px(20.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.62)), BorderColor(paint(a, 1.0)), BorderRadius::right(Val::Px(10.0)))).with_children(|side| {
+                        for l in &view.side {
+                            words(side, faces, l);
+                        }
+                    });
+                }
+            });
+            // What the buttons do.
+            page.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, height: Val::Px(34.0), ..default() }).with_children(|foot| {
+                for (button, what) in &view.foot {
+                    cap(foot, faces, button, what);
+                }
+            });
+        });
+}
+
+pub fn words(to: &mut ChildSpawnerCommands, faces: &Faces, l: &Line) {
+    if let Some(k) = l.bar {
+        to.spawn((Node { width: Val::Percent(100.0), height: Val::Px(10.0), margin: UiRect::vertical(Val::Px(3.0)), ..default() }, BackgroundColor(paint(INK, 0.12)), BorderRadius::all(Val::Px(5.0)))).with_child((Node { width: Val::Percent(k * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(l.color, 1.0)), BorderRadius::all(Val::Px(5.0))));
+    } else if l.text.is_empty() && l.right.is_empty() {
+        to.spawn(Node { height: Val::Px(l.size), ..default() });
+    } else if l.right.is_empty() {
+        to.spawn(text(faces, l.text.clone(), l.size, l.color, l.loud));
+    } else {
+        to.spawn(Node { justify_content: JustifyContent::SpaceBetween, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
+            r.spawn(text(faces, l.text.clone(), l.size, l.color, l.loud));
+            r.spawn(text(faces, l.right.clone(), l.size, l.color, l.loud));
+        });
+    }
+}
+
+fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usize, on: bool, a: Vec3) {
+    let ink = if on { Vec3::ZERO } else if item.locked { DIM } else { INK };
+    list.spawn((
+        Choice(i),
+        Button,
+        Node { height: Val::Px(39.0), align_items: AlignItems::Center, padding: UiRect { left: Val::Px(if on { 22.0 } else { 14.0 }), right: Val::Px(14.0), ..default() }, column_gap: Val::Px(12.0), ..default() },
+        BackgroundColor(if on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.55) }),
+        BorderRadius::all(Val::Px(7.0)),
+    ))
+    .with_children(|r| {
+        if let Some(c) = item.color {
+            r.spawn((Node { width: Val::Px(18.0), height: Val::Px(18.0), border: UiRect::all(Val::Px(2.0)), flex_shrink: 0.0, ..default() }, BackgroundColor(paint(c, 1.0)), BorderColor(paint(if on { Vec3::ZERO } else { INK }, 0.8)), BorderRadius::MAX));
+        }
+        r.spawn((Node { flex_grow: 1.0, ..default() }, text(faces, item.label.clone(), 18.0, ink, false)));
+        if !item.value.is_empty() || item.turns {
+            let shown = if item.turns && on { format!("< {} >", item.value) } else { item.value.clone() };
+            r.spawn(text(faces, shown, 17.0, if on { Vec3::ZERO } else { a.lerp(INK, 0.4) }, false));
+        }
+    });
+}
+
+fn cell<A>(grid: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usize, on: bool, a: Vec3, shape: Shape, size: Vec2) {
+    let node = Node { width: Val::Px(size.x), height: Val::Px(size.y), border: UiRect::all(Val::Px(3.0)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() };
+    match shape {
+        Shape::Cards(_) => {
+            let ink = if on { Vec3::ZERO } else if item.locked { DIM } else { INK };
+            grid.spawn((
+                Choice(i),
+                Button,
+                Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), row_gap: Val::Px(4.0), ..node },
+                BackgroundColor(if on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.6) }),
+                BorderColor(if item.marked { paint(a, 1.0) } else { Color::NONE }),
+                BorderRadius::all(Val::Px(8.0)),
+            ))
+            .with_children(|c| {
+                c.spawn(text(faces, item.label.clone(), 15.0, ink, false));
+                c.spawn(Node { column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                    if let Some(color) = item.color {
+                        r.spawn((Node { width: Val::Px(15.0), height: Val::Px(15.0), ..default() }, BackgroundColor(paint(color, 1.0)), BorderRadius::MAX));
+                    }
+                    r.spawn(text(faces, item.value.clone(), 14.0, if on { Vec3::ZERO } else { DIM.lerp(INK, 0.3) }, false));
+                });
+            });
+        }
+        Shape::Swatches(_) => {
+            grid.spawn((Choice(i), Button, node, BackgroundColor(paint(Vec3::ZERO, if on { 0.9 } else { 0.55 })), BorderColor(if on { paint(INK, 1.0) } else if item.marked { paint(a, 1.0) } else { Color::NONE }), BorderRadius::all(Val::Px(12.0)))).with_children(|c| {
+                if item.locked {
+                    c.spawn(text(faces, "?", 26.0, DIM, true));
+                } else {
+                    c.spawn((Node { width: Val::Px(40.0), height: Val::Px(40.0), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(paint(item.color.unwrap_or(INK), 1.0)), BorderColor(paint(INK, 0.85)), BorderRadius::MAX));
+                }
+            });
+        }
+        _ => {
+            grid.spawn((Choice(i), Button, node, BackgroundColor(if on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.6) }), BorderColor(Color::NONE), BorderRadius::all(Val::Px(7.0)))).with_child(text(faces, item.label.clone(), if item.label.len() > 1 { 13.0 } else { 20.0 }, if on { Vec3::ZERO } else { INK }, false));
+        }
+    }
+}
+
+/// Where the cursor goes from here: (across, down) steps, wrapping in a list.
+pub fn walk(shape: Shape, count: usize, cursor: usize, x: i32, y: i32) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let n = shape.across() as i32;
+    let (count, cursor) = (count as i32, cursor as i32);
+    if n == 1 {
+        return (cursor + y).rem_euclid(count) as usize;
+    }
+    let rows = (count + n - 1) / n;
+    let (mut c, mut r) = (cursor % n, cursor / n);
+    r = (r + y).rem_euclid(rows);
+    let width = if r == rows - 1 { count - r * n } else { n };
+    c = if x == 0 { c.min(width - 1) } else { (c + x).rem_euclid(width) };
+    (r * n + c) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_always_lands_on_something() {
+        for shape in [Shape::List, Shape::Cards(3), Shape::Keys(10)] {
+            for count in 1..25 {
+                for cursor in 0..count {
+                    for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        assert!(walk(shape, count, cursor, x, y) < count);
+                    }
+                }
+            }
+        }
+        assert_eq!(walk(Shape::Cards(3), 7, 6, 0, 1), 0);
+        assert_eq!(walk(Shape::Cards(3), 7, 5, 0, 1), 6);
+    }
+}

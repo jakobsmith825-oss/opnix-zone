@@ -80,6 +80,8 @@ pub struct Shout {
     pub text: String,
     pub color: Vec3,
     pub left: f32,
+    /// Seconds it had to begin with.
+    pub full: f32,
 }
 
 #[derive(Resource)]
@@ -184,7 +186,7 @@ impl Racer {
     }
 
     pub fn say(&mut self, text: impl Into<String>, color: Vec3, seconds: f32) {
-        self.shout = Some(Shout { text: text.into(), color, left: seconds });
+        self.shout = Some(Shout { text: text.into(), color, left: seconds, full: seconds });
     }
 }
 

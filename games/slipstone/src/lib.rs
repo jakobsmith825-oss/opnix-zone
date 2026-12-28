@@ -1,9 +1,12 @@
 pub mod app;
 pub mod campaign;
+pub mod clipboard;
 pub mod controls;
+pub mod editor;
 pub mod face;
 pub mod fx;
 pub mod geometry;
+pub mod hud;
 pub mod level;
 pub mod look;
 pub mod marbles;
@@ -17,3 +20,4 @@ pub mod scenery;
 pub mod shots;
 pub mod sound;
 pub mod stage;
+pub mod ui;

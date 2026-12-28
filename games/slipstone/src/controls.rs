@@ -115,9 +115,9 @@ impl Action for Do {
             Do::LastPiece => G::LeftTrigger,
             Do::Shelf => G::Select,
             Do::Pick => G::RightThumb,
-            Do::Fast => G::LeftThumb,
+            Do::Undo => G::LeftThumb,
             Do::Tools => G::Start,
-            Do::Undo | Do::Redo | Do::Test => return None,
+            Do::Fast | Do::Redo | Do::Test => return None,
         })
     }
 

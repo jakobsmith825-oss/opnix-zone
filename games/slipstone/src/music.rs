@@ -195,8 +195,6 @@ impl Filter {
 
 struct Maker<'a> {
     song: &'a Song,
-    /// Samples in an eighth note.
-    eighth: f32,
     rng: Rng,
 }
 
@@ -383,7 +381,7 @@ pub fn render(index: usize) -> [Vec<f32>; 2] {
     let eighth = R * 30.0 / song.bpm;
     const BARS: usize = 32;
     let n = (eighth * 8.0 * BARS as f32) as usize;
-    let mut m = Maker { song, eighth, rng: Rng::new(song.seed) };
+    let mut m = Maker { song, rng: Rng::new(song.seed) };
     let (mut pads, mut arp, mut lead, mut drums, mut bass, mut wash) = (Bus::new(n), Bus::new(n), Bus::new(n), Bus::new(n), Bus::new(n), Bus::new(n));
     let bar_length = eighth * 8.0;
     let mut kicks: Vec<usize> = Vec::new();

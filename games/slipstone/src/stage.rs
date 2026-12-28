@@ -470,7 +470,7 @@ fn dress_cameras(
     }
 }
 
-fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &mut usize) {
+pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &mut usize) {
     let at = p.transform();
     let home = b.root;
     let world = stage.course.level.world;

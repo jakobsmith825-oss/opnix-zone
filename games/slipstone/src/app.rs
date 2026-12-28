@@ -1,6 +1,6 @@
 //! Puts the game together.
 
-use crate::{controls, face, fx, marbles, menus, race, save, shots, sound, stage};
+use crate::{controls, editor, face, fx, hud, marbles, menus, race, save, shots, sound, stage, ui};
 use bevy::{
     prelude::*,
     window::{PresentMode, PrimaryWindow, WindowMode, WindowResolution},
@@ -34,11 +34,11 @@ pub fn run() {
         .init_resource::<marbles::Wardrobe>()
         .init_resource::<shots::Lift>()
         .init_resource::<menus::Pages>()
-        .add_plugins((stage::StagePlugin, race::RacePlugin, fx::FxPlugin, sound::SoundPlugin))
-        .add_systems(Startup, marbles::open)
+        .add_plugins((stage::StagePlugin, race::RacePlugin, fx::FxPlugin, sound::SoundPlugin, editor::EditorPlugin))
+        .add_systems(Startup, (marbles::open, ui::overlay))
         .add_systems(PreUpdate, controls::read_menu.after(bevy::input::InputSystem))
         .add_systems(First, shots::lift)
-        .add_systems(Update, (marbles::whirl, apply));
+        .add_systems(Update, (marbles::whirl, apply, ui::scale, (hud::show, hud::update).chain().after(race::Racing)));
     shots::install(&mut app);
     app.run();
 }

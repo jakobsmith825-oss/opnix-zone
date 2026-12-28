@@ -1,0 +1,196 @@
+//! What each player sees over their part of the screen: clock, speed, gems and shouts.
+
+use crate::{
+    campaign::Medal,
+    controls::{Do, Menu},
+    face::Faces,
+    look::look,
+    menus::Pages,
+    physics::clock,
+    race::{Phase, Racer, Rig, Run, Scene, Source, medal_color},
+    save::Settings,
+    stage::Stage,
+    ui::{DIM, INK, paint, text},
+};
+use bevy::prelude::*;
+
+#[derive(Component)]
+pub struct Hud(usize);
+
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Bit {
+    Clock,
+    Under,
+    Speed,
+    SpeedBar,
+    Gems,
+    Power,
+    Shout,
+    Count,
+    Hint,
+    Place,
+}
+
+/// Which bit, of which seat.
+#[derive(Component)]
+pub struct Part(Bit, usize);
+
+pub fn show(
+    mut commands: Commands,
+    scene: Res<Scene>,
+    faces: Res<Faces>,
+    rigs: Query<(Entity, &Rig)>,
+    huds: Query<(Entity, &Hud, &UiTargetCamera)>,
+) {
+    let on = *scene == Scene::Race;
+    for (e, hud, camera) in &huds {
+        if !on || !rigs.iter().any(|(c, r)| c == camera.0 && r.seat == hud.0) {
+            commands.entity(e).despawn();
+        }
+    }
+    if !on {
+        return;
+    }
+    for (camera, rig) in &rigs {
+        let seat = rig.seat;
+        if huds.iter().any(|(_, h, c)| h.0 == seat && c.0 == camera) {
+            continue;
+        }
+        let shade = TextShadow { offset: Vec2::splat(2.5), color: paint(Vec3::ZERO, 0.75) };
+        commands
+            .spawn((Hud(seat), UiTargetCamera(camera), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() }))
+            .with_children(|page| {
+                let middle = |top: Val| Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top, justify_content: JustifyContent::Center, ..default() };
+                page.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::FlexStart, ..middle(Val::Px(16.0)) }).with_children(|c| {
+                    c.spawn((Part(Bit::Clock, seat), text(&faces, "0:00.000", 46.0, INK, true), shade));
+                    c.spawn((Part(Bit::Under, seat), text(&faces, "", 16.0, DIM, false), shade));
+                });
+                page.spawn(middle(Val::Percent(30.0))).with_children(|c| {
+                    c.spawn((Part(Bit::Shout, seat), text(&faces, "", 40.0, INK, true), shade));
+                });
+                page.spawn(middle(Val::Percent(38.0))).with_children(|c| {
+                    c.spawn((Part(Bit::Count, seat), text(&faces, "", 130.0, INK, true), shade));
+                });
+                page.spawn(Node { bottom: Val::Px(26.0), ..middle(Val::Auto) }).with_children(|c| {
+                    c.spawn((Part(Bit::Hint, seat), text(&faces, "", 19.0, INK, false), shade));
+                });
+                page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
+                    c.spawn((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
+                    c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 38.0, INK, true), shade));
+                    c.spawn((Node { width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)), BorderRadius::MAX)).with_child((Part(Bit::SpeedBar, seat), Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0)), BorderRadius::MAX));
+                });
+                page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|c| {
+                    c.spawn((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
+                    c.spawn((Part(Bit::Gems, seat), text(&faces, "", 24.0, INK, true), shade));
+                });
+            });
+    }
+}
+
+pub fn update(
+    run: Res<Run>,
+    stage: Res<Stage>,
+    menu: Res<Menu>,
+    settings: Res<Settings>,
+    pages: Res<Pages>,
+    racers: Query<&Racer>,
+    mut parts: Query<(&Part, Option<&mut Text>, Option<&mut TextColor>, Option<&mut TextFont>, &mut Node, Option<&mut BackgroundColor>)>,
+    mut huds: Query<&mut Visibility, With<Hud>>,
+) {
+    let want = if pages.open() { Visibility::Hidden } else { Visibility::Inherited };
+    for mut seen in &mut huds {
+        if *seen != want {
+            *seen = want;
+        }
+    }
+    let accent = look(run.level.world).ui;
+    for (Part(bit, seat), words, color, font, mut node, fill) in &mut parts {
+        let Some(racer) = racers.iter().find(|r| r.seat == Some(*seat)) else { continue };
+        let me = &racer.run;
+        let speed = me.vel.length();
+        if *bit == Bit::SpeedBar {
+            let k = (speed / 40.0).min(1.0);
+            node.width = Val::Percent((k * 100.0).round());
+            if let Some(mut fill) = fill {
+                fill.0 = paint(INK.lerp(accent, k), 1.0);
+            }
+            continue;
+        }
+        let (text, ink) = match bit {
+            Bit::Clock => {
+                let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
+                (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
+            }
+            Bit::Under => match (&run.source, run.solo()) {
+                (Source::Marathon { at, .. }, _) => (format!("LEVEL {} OF {}", at + 1, crate::campaign::LEVELS_PER_WORLD), DIM.lerp(INK, 0.5)),
+                // The next medal still within reach, so there is always something to chase.
+                (_, true) if run.level.par > 0 => match Medal::ALL.into_iter().rev().find(|m| m.time(run.level.par) >= me.ms()) {
+                    Some(m) => (format!("{} {}", m.title(), clock(m.time(run.level.par))), medal_color(m)),
+                    None => ("NO MEDAL".into(), DIM),
+                },
+                _ => (String::new(), DIM),
+            },
+            Bit::Speed => (format!("{:.0}", speed * 3.6), INK),
+            Bit::Gems => {
+                let n = stage.course.gems;
+                (if n > 0 { format!("GEMS {} / {n}", me.gems_taken()) } else { String::new() }, if me.gems_taken() == n { crate::race::GOOD } else { accent.lerp(INK, 0.3) })
+            }
+            Bit::Power => (me.power.map_or(String::new(), |p| format!("{}  {}", menu.prompt(&settings, Do::Power), p.title())), accent.lerp(INK, 0.4)),
+            Bit::Shout => racer.shout.as_ref().map_or((String::new(), INK), |s| (s.text.clone(), s.color)),
+            Bit::Count => match run.phase {
+                Phase::Count(t) if t > 60.0 => ("...".into(), INK),
+                Phase::Count(t) if t <= 3.0 => (format!("{}", t.ceil() as u32), INK),
+                Phase::Going if !run.solo() && me.ticks < 90 => ("GO!".into(), crate::race::GOOD),
+                _ => (String::new(), INK),
+            },
+            Bit::Hint => match run.phase {
+                Phase::Ready => (if run.level.hint.is_empty() { run.level.name.clone() } else { run.level.hint.clone() }, INK),
+                // Stuck for good? Say how to get out of it.
+                Phase::Going if me.falls >= 3 && run.solo() && me.ticks % 1200 < 400 => (format!("{} STARTS OVER    {} BACK TO THE CHECKPOINT", menu.prompt(&settings, Do::Restart), menu.prompt(&settings, Do::Checkpoint)), DIM.lerp(INK, 0.6)),
+                _ => (String::new(), INK),
+            },
+            Bit::Place => {
+                if run.solo() || run.source == Source::Demo {
+                    (String::new(), INK)
+                } else {
+                    let mut all: Vec<&Racer> = racers.iter().collect();
+                    all.sort_by_key(|r| standing(r));
+                    let place = all.iter().position(|r| r.seat == Some(*seat)).unwrap_or(0) + 1;
+                    let wins = run.scores[*seat];
+                    (format!("{}  {}   WINS {wins}", racer.name, ["1ST", "2ND", "3RD", "4TH"][(place - 1).min(3)]), racer.color().lerp(INK, 0.4))
+                }
+            }
+            Bit::SpeedBar => continue,
+        };
+        let (Some(mut words), Some(mut color)) = (words, color) else { continue };
+        if words.0 != text {
+            words.0 = text;
+        }
+        let ink = paint(ink, 1.0);
+        if color.0 != ink {
+            color.0 = ink;
+        }
+        if *bit == Bit::Shout
+            && let (Some(mut font), Some(shout)) = (font, &racer.shout)
+        {
+            // It lands with a thump.
+            let size = 40.0 + 26.0 * (shout.left - shout_length(shout)).clamp(0.0, 1.0);
+            if (font.font_size - size).abs() > 0.5 {
+                font.font_size = size.round();
+            }
+        }
+    }
+}
+
+fn shout_length(s: &crate::race::Shout) -> f32 {
+    s.full - 0.15
+}
+
+/// Smaller is further ahead.
+pub fn standing(r: &Racer) -> (u32, u32, i64) {
+    if let Some(ms) = r.run.finished {
+        return (0, ms, 0);
+    }
+    let passed = r.remote.as_ref().map_or(r.run.splits.len() as u32 * 1000 + r.run.gems_taken() as u32 * 10, |far| far.progress);
+    (1, u32::MAX - passed, 0)
+}

@@ -141,6 +141,14 @@ fn play(
                 }
             });
         }
+        // `edit 7`: a campaign level in the editor (a copy).
+        "edit" => {
+            let level = campaign::all()[number(1) as usize % campaign::all().len()].level.clone();
+            commands.queue(move |world: &mut World| {
+                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+            });
+            script.wait = 3;
+        }
         "marble" => {
             settings.marbles[number(1) as usize % 4] = number(2) as u8;
             settings.trails[number(1) as usize % 4] = number(3) as u8;
