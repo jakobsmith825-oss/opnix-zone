@@ -55,25 +55,29 @@ impl<'a> Pilot<'a> {
         Self { route, next: 0, nerve, jumping: 0, saved: 0, waiting: false, stuck: 0 }
     }
 
-    pub fn drive(&mut self, course: &Course, world: &World, me: &Runner, events: &[Event]) -> Drive {
+    /// What happened to the marble since the last push, which can put it elsewhere on the route.
+    pub fn hear(&mut self, pos: Vec3, events: &[Event]) {
         for event in events {
             match event {
                 Event::Check { .. } => self.saved = self.next,
                 // Thrown across the map: on from the nearest point ahead.
                 Event::Warp => {
                     let ahead = self.next..(self.next + 4).min(self.route.len());
-                    self.next = ahead.min_by(|a, b| self.route[*a].at.distance(me.pos).total_cmp(&self.route[*b].at.distance(me.pos))).unwrap_or(self.next);
+                    self.next = ahead.min_by(|a, b| self.route[*a].at.distance(pos).total_cmp(&self.route[*b].at.distance(pos))).unwrap_or(self.next);
                     self.waiting = false;
                 }
                 Event::Fall => {
                     // Pick up from the first point ahead of where we came back.
                     let from = self.saved.saturating_sub(4);
-                    self.next = (from..(self.saved + 3).min(self.route.len())).min_by(|a, b| self.route[*a].at.distance(me.pos).total_cmp(&self.route[*b].at.distance(me.pos))).unwrap_or(from);
+                    self.next = (from..(self.saved + 3).min(self.route.len())).min_by(|a, b| self.route[*a].at.distance(pos).total_cmp(&self.route[*b].at.distance(pos))).unwrap_or(from);
                     self.waiting = false;
                 }
                 _ => {}
             }
         }
+    }
+
+    pub fn drive(&mut self, course: &Course, world: &World, me: &Runner) -> Drive {
         let mut drive = Drive::default();
         let flat = |v: Vec3| Vec2::new(v.x, v.z);
         let pose = |piece: usize, time: f32| course.moving.iter().find(|m| m.index == piece).and_then(|m| m.boxes(world, time).first().map(|(h, t)| t.translation + Vec3::Y * h.y));
@@ -210,7 +214,8 @@ pub fn drive(course: &Course, route: &[Way], nerve: f32, limit: f32) -> Drove {
         if tick % TRACK_EVERY == 0 {
             out.track.push(me.pos);
         }
-        let input = pilot.drive(course, &world, &me, &events);
+        pilot.hear(me.pos, &events);
+        let input = pilot.drive(course, &world, &me);
         events.clear();
         let before = me.pos;
         me.step(course, &mut world, input, &mut events);

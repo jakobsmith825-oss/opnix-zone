@@ -20,7 +20,7 @@ pub struct Patch {
 }
 
 impl Patch {
-    fn new(skin: Skin) -> Self {
+    pub fn new(skin: Skin) -> Self {
         Self { skin, ..default() }
     }
 
@@ -32,7 +32,7 @@ impl Patch {
     }
 
     /// Corners anticlockwise seen from outside, each with its own normal.
-    fn quad(&mut self, corners: [(Vec3, Vec3, Vec2); 4]) {
+    pub fn quad(&mut self, corners: [(Vec3, Vec3, Vec2); 4]) {
         let first = self.positions.len() as u32;
         for (p, n, uv) in corners {
             self.vertex(p, n, uv);
@@ -40,7 +40,7 @@ impl Patch {
         self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
     }
 
-    fn cuboid(&mut self, centre: Vec3, half: Vec3) {
+    pub fn cuboid(&mut self, centre: Vec3, half: Vec3) {
         for (normal, u, v) in [
             (Vec3::Y, Vec3::X, Vec3::NEG_Z),
             (Vec3::NEG_Y, Vec3::X, Vec3::Z),
@@ -64,6 +64,34 @@ impl Patch {
             *n = transform.rotation * *n;
         }
         self
+    }
+
+    pub fn mesh(self) -> Mesh {
+        use bevy::render::{mesh::{Indices, PrimitiveTopology}, render_asset::RenderAssetUsages};
+        // Which way the texture runs on each face, for bumps.
+        let mut tangents = vec![[1.0f32, 0.0, 0.0, 1.0]; self.positions.len()];
+        for t in self.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| t[i] as usize);
+            let (e1, e2) = (self.positions[b] - self.positions[a], self.positions[c] - self.positions[a]);
+            let (d1, d2) = (self.uvs[b] - self.uvs[a], self.uvs[c] - self.uvs[a]);
+            let det = d1.x * d2.y - d2.x * d1.y;
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let along = (e1 * d2.y - e2 * d1.y) / det;
+            for i in [a, b, c] {
+                let n = self.normals[i];
+                let side = (along - n * along.dot(n)).normalize_or(n.any_orthonormal_vector());
+                tangents[i] = [side.x, side.y, side.z, if det < 0.0 { 1.0 } else { -1.0 }];
+            }
+        }
+        // (Kept in main memory too: the bounds that culling needs are measured there, later.)
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions.iter().map(|p| p.to_array()).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals.iter().map(|p| p.to_array()).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs.iter().map(|p| p.to_array()).collect::<Vec<_>>())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_indices(Indices::U32(self.indices))
     }
 
     pub fn append(&mut self, other: &Patch) {
@@ -232,7 +260,7 @@ fn path_of(piece: &Piece) -> Vec<Frame> {
     }
 }
 
-fn round(patch: &mut Patch, rings: &[(f32, f32, Vec2)], cap: Option<f32>) {
+pub fn round(patch: &mut Patch, rings: &[(f32, f32, Vec2)], cap: Option<f32>) {
     const N: usize = 48;
     let at = |r: f32, y: f32, i: usize| {
         let a = i as f32 / N as f32 * TAU;
@@ -261,6 +289,20 @@ fn round(patch: &mut Patch, rings: &[(f32, f32, Vec2)], cap: Option<f32>) {
             patch.indices.extend([centre, first + i, first + (i + 1) % N as u32]);
         }
     }
+}
+
+/// A solid block of a moving piece about its middle, with glowing edges round the top.
+pub fn block(size: Vec3, skin: Skin, tint: u8) -> [Patch; 2] {
+    let mut body = Patch::new(skin);
+    let mut trim = Patch::new(Skin::Trim);
+    body.cuboid(Vec3::ZERO, size * 0.5);
+    let y = size.y * 0.5 - 0.13;
+    for side in [-1.0, 1.0] {
+        trim.cuboid(Vec3::new(side * size.x * 0.5, y, 0.0), Vec3::new(0.05, 0.06, size.z * 0.5));
+        trim.cuboid(Vec3::new(0.0, y, side * size.z * 0.5), Vec3::new(size.x * 0.5, 0.06, 0.05));
+    }
+    (body.tint, trim.tint) = (tint, tint);
+    [body, trim]
 }
 
 /// The fixed, solid part of a piece in the level's space (empty for gadgets), and its glowing edges.

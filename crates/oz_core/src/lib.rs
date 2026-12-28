@@ -14,6 +14,7 @@
 //! * [`kit`] - a ready-made arsenal games can reuse.
 //! * [`economy`] - shared stock and costs.
 //! * [`synth`] - procedural sound effects.
+//! * [`ttf`] - fonts drawn in code.
 //! * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
 
@@ -32,6 +33,7 @@ pub mod sights;
 pub mod synth;
 pub mod particles;
 pub mod texture;
+pub mod ttf;
 pub mod weapon_progression;
 
 pub mod worldgen;

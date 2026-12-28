@@ -1,0 +1,949 @@
+//! Running a level: racers, the clock, ghosts, medals and the camera that follows it all.
+
+use crate::{
+    campaign::{self, Medal},
+    controls::{Hold, Inputs, Play},
+    fx::Sparks,
+    level::{Level, Skin},
+    look::look,
+    marbles::{DESIGNS, Tailor, Wardrobe},
+    physics::{Course, DT, Drive, Event as Happened, HZ, ROLL_SPEED, Runner, World as CourseWorld, bump, clock},
+    pilot::{Pilot, TRACK_EVERY},
+    save::{self, Profile, Record, Settings},
+    sound::{Fx, Speaker},
+    stage::{Bumped, Kit, MAX_SEATS, Sprung, Stage},
+};
+use bevy::{
+    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    input::gamepad::GamepadRumbleRequest,
+    prelude::*,
+    render::{camera::Viewport, view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, RenderLayers}},
+};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// What is in front of the player.
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Scene {
+    /// Menus, with a level rolling by behind them.
+    #[default]
+    Menu,
+    Race,
+    Edit,
+}
+
+/// Where the level came from, which decides what its result is good for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Source {
+    /// Behind the menus.
+    Demo,
+    Campaign(usize),
+    /// Level number within the world, and the milliseconds of those before it.
+    Marathon { world: usize, at: usize, sum: u32 },
+    /// A level of yours, by file.
+    Own(String),
+    /// Straight from the editor.
+    Test,
+    Online,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Phase {
+    /// The clock waits for the first push, so every run sees the machines in the same places.
+    Ready,
+    /// Seconds until GO.
+    Count(f32),
+    Going,
+    /// Seconds since it was over.
+    Done(f32),
+}
+
+pub struct Ghost {
+    pub track: Vec<Vec3>,
+    pub body: Entity,
+}
+
+/// What a finished solo run was worth.
+#[derive(Clone, Default, Debug)]
+pub struct Outcome {
+    pub ms: u32,
+    pub medal: Option<Medal>,
+    pub had: Option<Medal>,
+    pub best: bool,
+    /// The best time before this run.
+    pub before: u32,
+    pub relic: bool,
+}
+
+/// A line that shows for a moment: text, color, seconds left.
+#[derive(Clone, Debug)]
+pub struct Shout {
+    pub text: String,
+    pub color: Vec3,
+    pub left: f32,
+}
+
+#[derive(Resource)]
+pub struct Run {
+    pub source: Source,
+    pub level: Level,
+    pub key: String,
+    pub phase: Phase,
+    pub paused: bool,
+    pub record: Record,
+    pub track: Vec<Vec3>,
+    pub ghosts: Vec<Ghost>,
+    pub outcome: Option<Outcome>,
+    /// Rounds won, and how many it takes.
+    pub scores: [u32; MAX_SEATS],
+    pub rounds: u32,
+    /// Places so far this round: racer, milliseconds.
+    pub places: Vec<(Entity, u32)>,
+    /// Seconds not yet stepped.
+    pub owed: f32,
+    /// Tests start from here instead of the start.
+    pub from: Option<(Vec3, u8)>,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            source: Source::Demo,
+            level: Level::default(),
+            key: String::new(),
+            phase: Phase::Ready,
+            paused: false,
+            record: Record::default(),
+            track: Vec::new(),
+            ghosts: Vec::new(),
+            outcome: None,
+            scores: [0; MAX_SEATS],
+            rounds: 3,
+            places: Vec::new(),
+            owed: 0.0,
+            from: None,
+        }
+    }
+}
+
+impl Run {
+    pub fn solo(&self) -> bool {
+        matches!(self.source, Source::Campaign(_) | Source::Marathon { .. } | Source::Own(_) | Source::Test)
+    }
+}
+
+#[derive(Component)]
+pub struct Racer {
+    /// Which part of the screen follows it.
+    pub seat: Option<usize>,
+    pub hold: Hold,
+    pub name: String,
+    pub design: u8,
+    pub trail: u8,
+    pub run: Runner,
+    pub was: (Vec3, Quat),
+    pub pilot: Option<Pilot<'static>>,
+    pub drive: Drive,
+    pub shout: Option<Shout>,
+    /// Someone else moves it: where it was heard from last.
+    pub remote: Option<Remote>,
+    events: Vec<Happened>,
+}
+
+/// Another player's marble, as last heard.
+#[derive(Clone, Default)]
+pub struct Remote {
+    pub peer: u32,
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub age: f32,
+    /// Checkpoints passed and gems taken, for the standings.
+    pub progress: u32,
+}
+
+impl Racer {
+    pub fn new(course: &Course, seat: Option<usize>, hold: Hold, name: &str, design: u8, trail: u8) -> Self {
+        let run = Runner::new(course);
+        Self {
+            seat,
+            hold,
+            name: name.into(),
+            design,
+            trail,
+            was: (run.pos, run.rot),
+            run,
+            pilot: None,
+            drive: Drive::default(),
+            shout: None,
+            remote: None,
+            events: Vec::new(),
+        }
+    }
+
+    pub fn color(&self) -> Vec3 {
+        DESIGNS[(self.design as usize).min(DESIGNS.len() - 1)].color
+    }
+
+    pub fn say(&mut self, text: impl Into<String>, color: Vec3, seconds: f32) {
+        self.shout = Some(Shout { text: text.into(), color, left: seconds });
+    }
+}
+
+/// Follows a racer.
+#[derive(Component)]
+pub struct Rig {
+    pub seat: usize,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Seconds since the player last turned the camera.
+    idle: f32,
+    focus: Vec3,
+    reach: f32,
+    cuts: Option<u32>,
+    pub shake: f32,
+    fov: f32,
+    up: f32,
+}
+
+/// Put racers on a level.
+#[derive(Event, Clone)]
+pub struct Launch {
+    pub source: Source,
+    pub level: Level,
+    /// Holds of the players at this screen.
+    pub players: Vec<Hold>,
+    pub from: Option<(Vec3, u8)>,
+    /// Keep the score of the match so far.
+    pub again: bool,
+}
+
+pub struct RacePlugin;
+
+impl Plugin for RacePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Run>()
+            .init_resource::<Scene>()
+            .add_event::<Launch>()
+            .add_systems(Update, (launch, steer, tick, react, haunt, follow, seats).chain().in_set(Racing));
+    }
+}
+
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Racing;
+
+pub const GOLD: Vec3 = Vec3::new(1.0, 0.72, 0.25);
+pub const GOOD: Vec3 = Vec3::new(0.25, 1.0, 0.45);
+pub const BAD: Vec3 = Vec3::new(1.0, 0.28, 0.22);
+
+pub fn medal_color(medal: Medal) -> Vec3 {
+    match medal {
+        Medal::Bronze => Vec3::new(0.85, 0.42, 0.18),
+        Medal::Silver => Vec3::new(0.72, 0.78, 0.88),
+        Medal::Gold => GOLD,
+        Medal::Platinum => Vec3::new(0.55, 0.95, 1.0),
+    }
+}
+
+fn launch(
+    mut commands: Commands,
+    mut launches: EventReader<Launch>,
+    mut run: ResMut<Run>,
+    mut stage: ResMut<Stage>,
+    mut scene: ResMut<Scene>,
+    mut wardrobe: ResMut<Wardrobe>,
+    mut kit: ResMut<Kit>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut sprung: ResMut<Sprung>,
+    settings: Res<Settings>,
+    profile: Res<Profile>,
+    old: Query<Entity, With<Racer>>,
+) {
+    let Some(order) = launches.read().last().cloned() else { return };
+    for e in &old {
+        commands.entity(e).despawn();
+    }
+    for ghost in run.ghosts.drain(..) {
+        commands.entity(ghost.body).despawn();
+    }
+    sprung.0.clear();
+    let demo = order.source == Source::Demo;
+    // Going again on the same course need not rebuild it.
+    if stage.course.level == order.level && !stage.editing && stage.taken.len() == order.players.len().max(1) {
+        stage.world = CourseWorld::default();
+        stage.time = 0.0;
+        for t in &mut stage.taken {
+            *t = crate::stage::Taken { gems: vec![false; order.level.pieces.len()], ..default() };
+        }
+    } else {
+        stage.show(&order.level, order.players.len().max(1), false);
+    }
+    let campaign = matches!(order.source, Source::Campaign(_) | Source::Marathon { .. });
+    let key = save::key(&order.level, campaign);
+    let scores = if order.again { run.scores } else { [0; MAX_SEATS] };
+    *run = Run { source: order.source.clone(), key, scores, rounds: run.rounds, from: order.from, ..default() };
+    run.record = profile.record(&run.key);
+    run.level = order.level;
+    let several = order.players.len() > 1 || run.source == Source::Online;
+    run.phase = if demo { Phase::Going } else if several { Phase::Count(3.6) } else { Phase::Ready };
+    if !demo {
+        *scene = Scene::Race;
+    }
+    let mut tailor = Tailor { commands: &mut commands, wardrobe: &mut wardrobe, kit: &mut kit, materials: &mut materials, images: &mut images };
+    let shared = RenderLayers::from_layers(&[0]);
+    for (seat, hold) in order.players.iter().enumerate() {
+        let (design, trail) = (settings.marbles[seat % 4], settings.trails[seat % 4]);
+        let name = if several && order.players.len() > 1 { format!("PLAYER {}", seat + 1) } else { settings.name.clone() };
+        let mut racer = Racer::new(&stage.course, Some(seat), *hold, &name, design, trail);
+        line_up(&mut racer, seat, order.players.len());
+        if let Some((at, facing)) = run.from {
+            (racer.run.pos, racer.run.facing) = (at + Vec3::Y, facing);
+        }
+        racer.was = (racer.run.pos, racer.run.rot);
+        if demo {
+            racer.pilot = demo_pilot(&run.level);
+            racer.seat = Some(0);
+        }
+        let body = tailor.commands.spawn((racer, Transform::default(), Visibility::default())).id();
+        tailor.dress(body, design as usize, &shared);
+    }
+    if run.solo() && order.players.len() == 1 && run.from.is_none() {
+        let mut tracks = Vec::new();
+        if settings.ghost
+            && let Some(track) = save::load_ghost(&run.key)
+        {
+            tracks.push((track, look(run.level.world).ui));
+        }
+        if settings.house_ghost
+            && let Source::Campaign(i) = run.source
+            && let Some(track) = house(i)
+        {
+            tracks.push((track, GOLD));
+        }
+        for (track, color) in tracks {
+            let body = tailor.commands.spawn((Transform::from_translation(track[0]), Visibility::default())).id();
+            tailor.ghost(body, color, &RenderLayers::layer(1));
+            run.ghosts.push(Ghost { track, body });
+        }
+    }
+}
+
+/// The run that set the platinum time.
+fn house(index: usize) -> Option<Vec<Vec3>> {
+    let entry = &campaign::all()[index];
+    let course = Course::new(&entry.level);
+    let (drove, _) = crate::pilot::best(&course, &entry.route)?;
+    Some(drove.track)
+}
+
+pub fn demo_pilot(level: &Level) -> Option<Pilot<'static>> {
+    let entry = campaign::all().iter().find(|e| e.level.name == level.name)?;
+    Some(Pilot::new(&entry.route, 0.9))
+}
+
+/// Side by side behind the line.
+pub fn line_up(racer: &mut Racer, seat: usize, of: usize) {
+    if of > 1 {
+        let side = crate::level::turn(racer.run.facing) * Vec3::X;
+        racer.run.pos += side * (seat as f32 - (of - 1) as f32 * 0.5) * 1.15;
+    }
+    racer.was = (racer.run.pos, racer.run.rot);
+}
+
+/// Reads every player's hands and turns them into a push.
+fn steer(
+    inputs: Inputs,
+    settings: Res<Settings>,
+    time: Res<Time>,
+    scene: Res<Scene>,
+    mut run: ResMut<Run>,
+    mut again: EventWriter<Launch>,
+    mut racers: Query<&mut Racer>,
+    mut rigs: Query<&mut Rig>,
+    stage: Res<Stage>,
+    mut speaker: ResMut<Speaker>,
+    mut pages: ResMut<crate::menus::Pages>,
+) {
+    if *scene != Scene::Race || run.paused || pages.open() {
+        return;
+    }
+    let players: Vec<Hold> = racers.iter().filter(|r| r.remote.is_none()).map(|r| r.hold).collect();
+    let several = players.len() > 1 || run.source == Source::Online;
+    for mut racer in &mut racers {
+        let Some(seat) = racer.seat.filter(|_| racer.remote.is_none()) else { continue };
+        let play: Play = inputs.play(racer.hold, &settings, time.delta_secs());
+        let mut yaw = 0.0;
+        for mut rig in &mut rigs {
+            if rig.seat == seat {
+                if play.look.length() > 1e-4 {
+                    rig.idle = 0.0;
+                }
+                rig.yaw -= play.look.x;
+                rig.pitch = (rig.pitch - play.look.y).clamp(-0.35, 1.35);
+                yaw = rig.yaw;
+                rig.up = if play.look_back { PI } else { 0.0 };
+            }
+        }
+        if play.pause {
+            pages.pause();
+            speaker.play(Fx::Back);
+            return;
+        }
+        if racer.pilot.is_some() {
+            continue;
+        }
+        let push = Quat::from_rotation_y(yaw) * Vec3::new(play.roll.x, 0.0, -play.roll.y);
+        racer.drive = Drive { dir: Vec2::new(push.x, push.z), jump: play.jump, power: play.power };
+        let moving = play.roll.length() > 0.1 || play.jump;
+        if run.phase == Phase::Ready && moving {
+            run.phase = Phase::Going;
+        }
+        if racer.run.finished.is_some() {
+            continue;
+        }
+        if play.restart && !several {
+            // From the top, at once: in a marathon only this level's time is lost.
+            again.write(Launch { source: run.source.clone(), level: run.level.clone(), players: players.clone(), from: run.from, again: true });
+            speaker.play_as(Fx::Back, 0.7, 1.4);
+            return;
+        }
+        if (play.checkpoint || (several && play.restart)) && run.phase == Phase::Going {
+            racer.run.respawn(&stage.course);
+            racer.was = (racer.run.pos, racer.run.rot);
+            speaker.play_as(Fx::Back, 0.8, 0.8);
+        }
+    }
+}
+
+fn tick(
+    time: Res<Time>,
+    scene: Res<Scene>,
+    mut run: ResMut<Run>,
+    mut stage: ResMut<Stage>,
+    mut racers: Query<(Entity, &mut Racer)>,
+    mut speaker: ResMut<Speaker>,
+    pages: Res<crate::menus::Pages>,
+) {
+    let dt = time.delta_secs().min(0.1);
+    let online = run.source == Source::Online;
+    if *scene == Scene::Edit || (*scene == Scene::Race && (run.paused || pages.halts()) && !online) {
+        return;
+    }
+    if let Phase::Count(left) = &mut run.phase {
+        let before = *left;
+        *left -= dt;
+        if before.ceil() != left.ceil() && *left <= 3.0 && *left > 0.0 {
+            speaker.play(Fx::Count);
+        }
+        if *left <= 0.0 {
+            speaker.play(Fx::Go);
+            run.owed = -*left;
+            run.phase = Phase::Going;
+        }
+    }
+    match &mut run.phase {
+        Phase::Ready | Phase::Count(_) => return,
+        Phase::Done(t) => *t += dt,
+        Phase::Going => {}
+    }
+    run.owed = (run.owed + dt).min(0.12);
+    let course = stage.course.clone();
+    while run.owed >= DT {
+        run.owed -= DT;
+        let solo = run.solo();
+        for (_, mut racer) in &mut racers {
+            let racer = &mut *racer;
+            if racer.remote.is_some() {
+                continue;
+            }
+            if solo && run.phase == Phase::Going && racer.run.ticks.is_multiple_of(TRACK_EVERY) && racer.run.finished.is_none() {
+                run.track.push(racer.run.pos);
+            }
+            racer.was = (racer.run.pos, racer.run.rot);
+            if let Some(pilot) = &mut racer.pilot {
+                racer.drive = pilot.drive(&course, &stage.world, &racer.run);
+            }
+            let mut events = Vec::new();
+            racer.run.step(&course, &mut stage.world, racer.drive, &mut events);
+            if let Some(pilot) = &mut racer.pilot
+                && !events.is_empty()
+            {
+                pilot.hear(racer.run.pos, &events);
+            }
+            racer.events.append(&mut events);
+        }
+        // Marbles knock into each other.
+        let all: Vec<(Entity, Vec3, Vec3)> = racers.iter().map(|(e, r)| if let Some(far) = &r.remote { (e, far.pos, far.vel) } else { (e, r.run.pos, r.run.vel) }).collect();
+        if all.len() > 1 {
+            for (e, mut racer) in &mut racers {
+                if racer.remote.is_some() {
+                    continue;
+                }
+                for (other, pos, vel) in &all {
+                    if *other != e {
+                        let hard = bump(&mut racer.run, *pos, *vel);
+                        if hard > 1.5 {
+                            let normal = (racer.run.pos - *pos).normalize_or(Vec3::Y);
+                            racer.events.push(Happened::Knock(hard, normal));
+                        }
+                    }
+                }
+            }
+        }
+        stage.world.advance();
+    }
+    stage.time = (stage.world.time() - DT + run.owed).max(0.0);
+}
+
+/// Turns what happened into sound, sparks, words and results.
+fn react(
+    time: Res<Time>,
+    mut run: ResMut<Run>,
+    mut stage: ResMut<Stage>,
+    mut racers: Query<(Entity, &mut Racer, &mut Transform)>,
+    mut rigs: Query<&mut Rig>,
+    mut speaker: ResMut<Speaker>,
+    mut sparks: ResMut<Sparks>,
+    mut rumble: EventWriter<GamepadRumbleRequest>,
+    pads: Query<Entity, With<Gamepad>>,
+    settings: Res<Settings>,
+    mut profile: ResMut<Profile>,
+    scene: Res<Scene>,
+    mut sprung: ResMut<Sprung>,
+    mut bumped: Query<&mut Bumped>,
+) {
+    if *scene == Scene::Edit {
+        return;
+    }
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs();
+    let live = *scene == Scene::Race;
+    let part = if matches!(run.phase, Phase::Going | Phase::Done(_)) { (run.owed / DT).clamp(0.0, 1.0) } else { 1.0 };
+    let (mut roll, mut wind, mut fastest): (Option<(f32, Skin)>, f32, f32) = (None, 0.0, 0.0);
+    let course = stage.course.clone();
+    let accent = look(course.level.world).ui;
+    for (entity, mut racer, mut at) in &mut racers {
+        let racer = &mut *racer;
+        if let Some(far) = &racer.remote {
+            // Coast on what was last heard, easing onto it.
+            let want = far.pos + far.vel * far.age.min(0.25);
+            let step = want - at.translation;
+            let jump = step.length() > 6.0;
+            let moved = if jump { step } else { step * (1.0 - (-dt * 16.0).exp()) };
+            at.translation += moved;
+            let axis = Vec3::Y.cross(moved);
+            if !jump && axis.length() > 1e-5 {
+                at.rotation = Quat::from_axis_angle(axis.normalize(), axis.length() / 0.5) * at.rotation;
+            }
+            racer.run.pos = at.translation;
+            racer.run.vel = far.vel;
+            continue;
+        }
+        at.translation = racer.was.0.lerp(racer.run.pos, part);
+        at.rotation = racer.was.1.slerp(racer.run.rot, part);
+        if let Some(shout) = &mut racer.shout {
+            shout.left -= dt;
+            if shout.left <= 0.0 {
+                racer.shout = None;
+            }
+        }
+        let speed = racer.run.vel.length();
+        if live {
+            profile.metres += (speed * dt) as f64 * (run.phase == Phase::Going) as u8 as f64;
+        }
+        if racer.run.on_ground && roll.is_none_or(|(s, _)| s < speed) {
+            roll = Some((speed, racer.run.skin));
+        }
+        wind = wind.max(speed - 9.0);
+        fastest = fastest.max(speed);
+        let pos = racer.run.pos;
+        let color = racer.color();
+        let mut shake = 0.0f32;
+        let mut buzz = (0.0f32, 0.0f32);
+        for event in std::mem::take(&mut racer.events) {
+            let volume = if live { 1.0 } else { 0.0 };
+            let mut play = |fx, v: f32, p: f32| speaker.play_as(fx, v * volume, p);
+            match event {
+                Happened::Jump => {
+                    play(Fx::Jump, 0.7, 1.0);
+                    sparks.puff(pos - Vec3::Y * 0.45, Vec3::splat(0.9), 7, 2.4);
+                    buzz = (0.15, 0.05);
+                }
+                Happened::Knock(hard, normal) => {
+                    let k = (hard / 18.0).clamp(0.0, 1.0);
+                    play(Fx::Knock, 0.15 + k * 0.85, 1.15 - k * 0.35 + (now * 91.0).sin() * 0.05);
+                    if hard > 6.0 {
+                        sparks.burst(pos - normal * 0.5, color, (k * 22.0) as usize, 3.0 + k * 6.0);
+                        shake = shake.max(k * 0.6);
+                    }
+                    buzz = (k * 0.9, 0.05 + k * 0.13);
+                }
+                Happened::Gem(i) => {
+                    let n = racer.run.gems_taken();
+                    play(Fx::Gem, 0.8, 1.0 + 0.06 * (n as f32 - 1.0).min(12.0));
+                    sparks.burst(course.level.pieces[i].pos() + Vec3::Y * 0.8, accent, 24, 5.0);
+                    racer.say(format!("GEM {n} OF {}", course.gems), accent, 1.2);
+                    buzz = (0.25, 0.08);
+                }
+                Happened::AllGems => {
+                    play(Fx::AllGems, 0.8, 1.0);
+                    racer.say("GOAL OPEN", GOOD, 1.8);
+                }
+                Happened::Check { piece, ms } => {
+                    play(Fx::Check, 0.8, 1.0);
+                    sparks.ring(course.level.pieces[piece].pos() + Vec3::Y, GOOD, 30);
+                    let nth = racer.run.splits.len();
+                    match run.record.splits.get(nth.wrapping_sub(1)).filter(|_| run.solo()) {
+                        Some(best) => {
+                            let delta = ms as i64 - *best as i64;
+                            let color = if delta <= 0 { GOOD } else { BAD };
+                            racer.say(format!("{}{:.3}", if delta <= 0 { "-" } else { "+" }, delta.abs() as f32 / 1000.0), color, 2.2);
+                        }
+                        None => racer.say(clock(ms), Vec3::ONE, 1.8),
+                    }
+                    buzz = (0.35, 0.1);
+                }
+                Happened::Finish { ms } => {
+                    play(Fx::Finish, 0.95, 1.0);
+                    for i in 0..5 {
+                        sparks.confetti(pos + Vec3::new((i as f32 - 2.0) * 1.2, 2.0, 0.0), 26);
+                    }
+                    shake = 0.3;
+                    buzz = (0.8, 0.35);
+                    run.places.push((entity, ms));
+                    if live && let Some(seat) = racer.seat {
+                        finish(&mut run, &mut profile, racer, seat, ms);
+                    }
+                }
+                Happened::Fall => {
+                    play(Fx::Fall, 0.8, 1.0);
+                    if live {
+                        profile.falls += 1;
+                    }
+                    buzz = (0.5, 0.22);
+                }
+                Happened::Boost => {
+                    play(Fx::Boost, 0.75, 1.0);
+                    sparks.burst(pos, accent, 18, 7.0);
+                    shake = 0.25;
+                    buzz = (0.6, 0.18);
+                }
+                Happened::Spring => {
+                    play(Fx::Spring, 0.8, 1.0);
+                    sparks.ring(pos - Vec3::Y * 0.4, GOLD, 18);
+                    if let Some(i) = nearest(&course, crate::level::Kind::Spring, pos) {
+                        sprung.0.insert(i, now);
+                    }
+                    buzz = (0.5, 0.14);
+                }
+                Happened::Cannon => {
+                    play(Fx::Cannon, 1.0, 1.0);
+                    sparks.puff(pos, Vec3::splat(0.75), 26, 8.0);
+                    sparks.burst(pos, Vec3::new(1.0, 0.5, 0.1), 30, 12.0);
+                    shake = 0.9;
+                    buzz = (1.0, 0.3);
+                }
+                Happened::Zapped => {
+                    play(Fx::Zap, 0.8, 1.0);
+                    sparks.burst(pos, BAD, 34, 9.0);
+                    shake = 0.5;
+                }
+                Happened::Bumper(where_) => {
+                    play(Fx::Bumper, 0.85, 0.94 + (now * 37.0).sin().abs() * 0.2);
+                    for mut b in &mut bumped {
+                        if b.0.distance(where_) < 1.0 {
+                            b.1 = 1.0;
+                        }
+                    }
+                    sparks.burst(pos, Vec3::new(1.0, 0.4, 0.8), 16, 7.0);
+                    shake = 0.35;
+                    buzz = (0.8, 0.12);
+                }
+                Happened::Took(power) => {
+                    play(Fx::Took, 0.8, 1.0);
+                    racer.say(power.title(), accent, 1.4);
+                }
+                Happened::Used(_) => {
+                    play(Fx::Used, 0.9, 1.0);
+                    sparks.ring(pos, color, 30);
+                    shake = 0.25;
+                    buzz = (0.7, 0.2);
+                }
+                Happened::Switch(_) => {
+                    play(Fx::Switch, 0.85, 1.0);
+                    racer.say("GATE OPEN", GOOD, 1.4);
+                }
+                Happened::Warp => {
+                    play(Fx::Warp, 0.8, 1.0);
+                    sparks.burst(pos, Vec3::new(0.7, 0.4, 1.0), 26, 6.0);
+                }
+                Happened::Relic => {
+                    play(Fx::Relic, 1.0, 1.0);
+                    sparks.confetti(pos + Vec3::Y, 40);
+                    racer.say("RELIC FOUND. NOW FINISH", GOLD, 2.6);
+                }
+                Happened::Clock(ms) => {
+                    play(Fx::Clock, 0.8, 1.0);
+                    racer.say(format!("-{:.1} SECONDS", ms as f32 / 1000.0), GOOD, 1.6);
+                }
+                Happened::Locked => {
+                    play(Fx::Locked, 0.7, 1.0);
+                    racer.say(format!("{} GEMS TO GO", course.gems - racer.run.gems_taken()), BAD, 1.6);
+                }
+            }
+        }
+        if let Some(seat) = racer.seat {
+            for mut rig in &mut rigs {
+                if rig.seat == seat {
+                    rig.shake = rig.shake.max(shake * settings.shake);
+                }
+            }
+            if let Some(taken) = stage.taken.get_mut(seat) {
+                if taken.gems != racer.run.gems {
+                    taken.gems.clone_from(&racer.run.gems);
+                }
+                taken.relic = racer.run.relic;
+                taken.clocks.clone_from(&racer.run.clocks);
+                taken.check = racer.run.check;
+            }
+        }
+        if live && buzz.0 > 0.02 {
+            for pad in &pads {
+                if racer.hold == Hold::Anything || racer.hold == Hold::Pad(pad) {
+                    oz_input::rumble::pulse(&mut rumble, pad, buzz.0, settings.rumble, buzz.1);
+                }
+            }
+        }
+    }
+    // The race itself is over once everyone is home, or a while after the first.
+    if live && run.phase == Phase::Going && !run.places.is_empty() {
+        let racing = racers.iter().filter(|(_, r, _)| r.run.finished.is_none()).count();
+        if racing == 0 || run.solo() {
+            run.phase = Phase::Done(0.0);
+            if !run.solo() && run.source != Source::Online {
+                let first = run.places[0].0;
+                if let Some(seat) = racers.get(first).ok().and_then(|(_, r, _)| r.seat) {
+                    run.scores[seat] += 1;
+                }
+                profile.wins += 1;
+                profile.save();
+            }
+        }
+    }
+    // Past a bend in the road the demo goes round again.
+    if !live {
+        for (_, mut racer, _) in &mut racers {
+            if racer.run.finished.is_some() || racer.run.falls > 2 {
+                let level = &course.level;
+                racer.run = Runner::new(&course);
+                racer.was = (racer.run.pos, racer.run.rot);
+                racer.pilot = demo_pilot(level);
+            }
+        }
+    }
+    speaker.roll = if live && run.phase == Phase::Going { roll } else { None };
+    speaker.wind = if live && run.phase == Phase::Going { wind } else { 0.0 };
+    speaker.drive = if live { 0.35 + (fastest / (ROLL_SPEED * 1.3)).min(1.0) * 0.65 } else { 0.45 };
+}
+
+fn nearest(course: &Course, kind: crate::level::Kind, pos: Vec3) -> Option<usize> {
+    course.level.pieces.iter().enumerate().filter(|(_, p)| p.kind == kind).min_by(|a, b| a.1.pos().distance(pos).total_cmp(&b.1.pos().distance(pos))).map(|(i, _)| i)
+}
+
+fn finish(run: &mut Run, profile: &mut Profile, racer: &mut Racer, seat: usize, ms: u32) {
+    if !run.solo() || run.from.is_some() {
+        let place = run.places.len();
+        racer.say(if place == 1 { "FIRST!".into() } else { format!("{place}. PLACE") }, if place == 1 { GOLD } else { Vec3::ONE }, 4.0);
+        return;
+    }
+    if seat != 0 {
+        return;
+    }
+    // Test drives of the editor are entered too: that is how a level gets its author's time.
+    let before = run.record.best;
+    let had = (before > 0).then(|| Medal::earned(before, run.level.par)).flatten();
+    let medal = Medal::earned(ms, run.level.par);
+    let splits = racer.run.splits.iter().map(|(_, ms)| *ms).collect();
+    let best = racer.pilot.is_none() && run.source != Source::Test && profile.enter(&run.key, ms, splits, racer.run.relic);
+    if best {
+        save::save_ghost(&run.key, &run.track);
+    }
+    if racer.pilot.is_none() {
+        profile.save();
+    }
+    racer.say(if best && before > 0 { "NEW BEST!".into() } else if let Some(m) = medal { m.title().to_string() } else { "FINISH".into() }, medal.map_or(Vec3::ONE, medal_color), 3.0);
+    run.outcome = Some(Outcome { ms, medal, had, best, before, relic: racer.run.relic });
+}
+
+/// Ghosts keep pace with the clock.
+fn haunt(run: Res<Run>, stage: Res<Stage>, racers: Query<&Racer>, mut bodies: Query<(&mut Transform, &mut Visibility), Without<Racer>>) {
+    let me = racers.iter().next().map_or(Vec3::ZERO, |r| r.run.pos);
+    for ghost in &run.ghosts {
+        let Ok((mut at, mut seen)) = bodies.get_mut(ghost.body) else { continue };
+        let t = stage.time * HZ as f32 / TRACK_EVERY as f32;
+        let i = (t as usize).min(ghost.track.len().saturating_sub(1));
+        let next = (i + 1).min(ghost.track.len() - 1);
+        let (a, b) = (ghost.track[i], ghost.track[next]);
+        // (A jump that long is a respawn or a warp.)
+        at.translation = if a.distance(b) > 4.0 { a } else { a.lerp(b, t.fract()) };
+        // Out of the way when it would sit in the player's face, and at the end.
+        let away = at.translation.distance(me);
+        let over = i + 1 >= ghost.track.len();
+        *seen = if over || away < 0.7 { Visibility::Hidden } else { Visibility::Inherited };
+    }
+}
+
+fn wrap(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+/// The chase camera: behind the marble, out of walls, pulling back with speed.
+fn follow(
+    time: Res<Time>,
+    stage: Res<Stage>,
+    scene: Res<Scene>,
+    run: Res<Run>,
+    settings: Res<Settings>,
+    racers: Query<(&Racer, &Transform), Without<Rig>>,
+    mut rigs: Query<(&mut Rig, &mut Transform, &mut Projection)>,
+    garage: Res<crate::menus::Pages>,
+) {
+    if *scene == Scene::Edit {
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    let now = time.elapsed_secs();
+    for (mut rig, mut at, mut lens) in &mut rigs {
+        if let Some(view) = garage.showcase() {
+            // (Menus that want the camera for themselves place it.)
+            *at = view;
+            continue;
+        }
+        let Some((racer, body)) = racers.iter().find(|(r, _)| r.seat == Some(rig.seat)) else { continue };
+        let me = &racer.run;
+        let pos = body.translation;
+        let flat = Vec3::new(me.vel.x, 0.0, me.vel.z);
+        let speed = me.vel.length();
+        if rig.cuts != Some(me.cuts) {
+            let first = rig.cuts.is_none();
+            rig.cuts = Some(me.cuts);
+            rig.yaw = me.facing as f32 * FRAC_PI_2;
+            rig.focus = pos;
+            rig.reach = 0.0;
+            if first {
+                rig.pitch = 0.42;
+            }
+        }
+        rig.idle += dt;
+        let demo = racer.pilot.is_some();
+        // Swing round behind the way it rolls, unless the player is looking or it is mid-loop.
+        let level = me.normal.y > 0.55 || !me.on_ground;
+        let assist = if demo { 1.0 } else { settings.camera_assist };
+        if flat.length() > 3.0 && level && rig.idle > 0.9 && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
+            let want = (-flat.x).atan2(-flat.z);
+            let turn = wrap(want - rig.yaw);
+            // Rolling back toward the camera is steering, not a request to spin round.
+            let k = if turn.abs() > 2.3 && !demo { 0.0 } else { (1.0 - (turn.abs() / PI).powi(3)).max(0.0) };
+            rig.yaw += turn * (1.0 - (-dt * assist * k * (0.7 + flat.length() * 0.13)).exp());
+        }
+        if rig.idle > 1.6 {
+            let rest = if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
+            rig.pitch += (rest - rig.pitch) * (1.0 - (-dt * 1.4).exp());
+        }
+        let done = if let Phase::Done(t) = run.phase { t } else if me.finished.is_some() { 1.0 } else { 0.0 };
+        if done > 0.0 && !demo {
+            rig.yaw += dt * 0.7;
+            rig.pitch += (0.25 - rig.pitch) * dt * 2.0;
+        }
+        // Up and down is followed softly so bumps do not shake the view.
+        let k = 1.0 - (-dt * 22.0).exp();
+        let lift = 1.0 - (-dt * if me.on_ground { 13.0 } else { 17.0 }).exp();
+        rig.focus.x += (pos.x - rig.focus.x) * k.max(0.5);
+        rig.focus.z += (pos.z - rig.focus.z) * k.max(0.5);
+        rig.focus.y += (pos.y - rig.focus.y) * lift;
+        if rig.focus.distance(pos) > 2.5 {
+            rig.focus = pos + (rig.focus - pos).clamp_length_max(2.5);
+        }
+        let turn = Quat::from_rotation_y(rig.yaw + rig.up) * Quat::from_rotation_x(-rig.pitch);
+        let back = turn * Vec3::Z;
+        let want = (3.7 + (speed * 0.045).min(1.6)) * settings.camera_distance * if done > 0.0 { 0.75 } else { 1.0 };
+        let eye = rig.focus + Vec3::Y * 0.75;
+        let clear = stage.course.ray(eye, back, want + 0.4).map_or(want, |d| (d - 0.35).max(0.9));
+        // In at once, out gently.
+        rig.reach = if rig.reach == 0.0 || clear < rig.reach { clear } else { rig.reach + (clear - rig.reach) * (1.0 - (-dt * 4.0).exp()) };
+        rig.shake = (rig.shake - dt * 1.8).max(0.0);
+        let s = rig.shake * rig.shake * 0.35;
+        let jolt = Vec3::new((now * 61.0).sin(), (now * 73.0).cos(), (now * 47.0).sin()) * s;
+        at.translation = eye + back * rig.reach + jolt;
+        at.rotation = turn * Quat::from_rotation_z((now * 53.0).sin() * s * 0.12);
+        if let Projection::Perspective(lens) = &mut *lens {
+            let want = settings.fov + ((speed - 12.0) * 0.75).clamp(0.0, 16.0);
+            rig.fov = if rig.fov == 0.0 { want } else { rig.fov + (want - rig.fov) * (1.0 - (-dt * 5.0).exp()) };
+            lens.fov = ((rig.fov.to_radians() * 0.5).tan() * 0.62).atan() * 2.0;
+        }
+    }
+}
+
+/// One camera per player, sharing the window.
+fn seats(
+    mut commands: Commands,
+    racers: Query<&Racer>,
+    mut rigs: Query<(Entity, &Rig, &mut Camera)>,
+    windows: Query<&Window>,
+    settings: Res<Settings>,
+    scene: Res<Scene>,
+) {
+    let count = if *scene == Scene::Edit { 1 } else { racers.iter().filter_map(|r| r.seat).max().map_or(1, |m| m + 1) };
+    let have = rigs.iter().count();
+    for (e, rig, _) in &rigs {
+        if rig.seat >= count {
+            commands.entity(e).despawn();
+        }
+    }
+    for seat in 0..count {
+        if have == 0 || !rigs.iter().any(|(_, r, _)| r.seat == seat) {
+            spawn_camera(&mut commands, seat, &settings);
+        }
+    }
+    let Ok(window) = windows.single() else { return };
+    let whole = window.physical_size();
+    if whole.x < 8 || whole.y < 8 {
+        return;
+    }
+    for (_, rig, mut camera) in &mut rigs {
+        let (columns, rows) = match count {
+            1 => (1, 1),
+            // Side by side on wide screens, else one above the other.
+            2 if whole.x * 10 >= whole.y * 13 => (2, 1),
+            2 => (1, 2),
+            _ => (2, 2),
+        };
+        let cell = UVec2::new(whole.x / columns, whole.y / rows);
+        let at = UVec2::new(rig.seat as u32 % columns, rig.seat as u32 / columns);
+        let view = (count > 1).then(|| Viewport { physical_position: at * cell, physical_size: cell.max(UVec2::ONE), ..default() });
+        let same = match (&camera.viewport, &view) {
+            (Some(a), Some(b)) => a.physical_position == b.physical_position && a.physical_size == b.physical_size,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            camera.viewport = view;
+        }
+    }
+}
+
+fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
+    let mut camera = commands.spawn((
+        Camera3d::default(),
+        Camera { hdr: true, order: seat as isize, ..default() },
+        Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.08, far: 2_400.0, ..default() }),
+        Tonemapping::AcesFitted,
+        ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },
+        RenderLayers::from_layers(&[0, seat + 1]),
+        Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0 },
+        if settings.quality == 0 { Msaa::Off } else { Msaa::Sample4 },
+        Transform::from_xyz(0.0, 4.0, 9.0),
+    ));
+    if settings.quality > 0 {
+        camera.insert(Bloom { intensity: 0.16, ..Bloom::NATURAL });
+    }
+}

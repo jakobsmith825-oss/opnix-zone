@@ -1,0 +1,375 @@
+//! What is kept between sessions: settings, times, relics, ghosts and your own levels. Plain
+//! files in the settings folder, each replaced whole so a crash never leaves half of one.
+
+use crate::{
+    campaign::{self, LEVELS_PER_WORLD, Medal},
+    controls::Do,
+    level::Level,
+};
+use bevy::prelude::*;
+use oz_input::{actions::ActionMap, stick::Tuning};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// `SLIPSTONE_HOME` moves everything (tests, screenshots, a USB stick).
+pub fn home() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("SLIPSTONE_HOME") {
+        return Some(PathBuf::from(home));
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .map(|dir| dir.join("opnix-zone").join("slipstone"))
+}
+
+fn write(path: &Path, bytes: &[u8]) -> bool {
+    let part = path.with_extension("part");
+    let done = path.parent().is_none_or(|dir| fs::create_dir_all(dir).is_ok()) && fs::write(&part, bytes).is_ok() && fs::rename(&part, path).is_ok();
+    if !done {
+        warn!("could not save {}", path.display());
+    }
+    done
+}
+
+#[derive(Resource, Clone, PartialEq)]
+pub struct Settings {
+    pub name: String,
+    pub sound: f32,
+    pub music: f32,
+    pub rumble: f32,
+    pub camera_speed: f32,
+    /// 0 = the camera never turns by itself.
+    pub camera_assist: f32,
+    pub camera_distance: f32,
+    pub invert_y: bool,
+    pub fov: f32,
+    pub shake: f32,
+    /// 0 low, 1 medium, 2 high.
+    pub quality: u8,
+    pub fullscreen: bool,
+    pub vsync: bool,
+    pub ghost: bool,
+    pub house_ghost: bool,
+    pub marbles: [u8; 4],
+    pub trails: [u8; 4],
+    pub tuning: Tuning,
+    pub controls: ActionMap<Do>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            name: "PLAYER".into(),
+            sound: 0.8,
+            music: 0.6,
+            rumble: 0.7,
+            camera_speed: 1.0,
+            camera_assist: 0.7,
+            camera_distance: 1.0,
+            invert_y: false,
+            fov: 75.0,
+            shake: 1.0,
+            quality: 2,
+            fullscreen: false,
+            vsync: true,
+            ghost: true,
+            house_ghost: false,
+            marbles: [0, 1, 2, 1],
+            trails: [1, 1, 1, 1],
+            tuning: Tuning::default(),
+            controls: ActionMap::default(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let mut s = Self::default();
+        let text = home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let number = value.parse::<f32>().ok().filter(|n| n.is_finite());
+            let take = |slot: &mut f32, lo: f32, hi: f32| {
+                if let Some(n) = number {
+                    *slot = n.clamp(lo, hi);
+                }
+            };
+            let four = || {
+                let mut out = [0u8; 4];
+                out.iter_mut().zip(value.split(',')).for_each(|(o, v)| *o = v.parse().unwrap_or(0));
+                out
+            };
+            match key {
+                "name" => s.name = value.chars().filter(char::is_ascii_graphic).take(12).collect(),
+                "sound" => take(&mut s.sound, 0.0, 1.0),
+                "music" => take(&mut s.music, 0.0, 1.0),
+                "rumble" => take(&mut s.rumble, 0.0, 1.0),
+                "camera_speed" => take(&mut s.camera_speed, 0.2, 3.0),
+                "camera_assist" => take(&mut s.camera_assist, 0.0, 1.0),
+                "camera_distance" => take(&mut s.camera_distance, 0.6, 1.8),
+                "fov" => take(&mut s.fov, 50.0, 110.0),
+                "shake" => take(&mut s.shake, 0.0, 1.0),
+                "deadzone" => take(&mut s.tuning.deadzone, 0.0, 0.4),
+                "curve" => take(&mut s.tuning.curve, 0.0, 1.0),
+                "invert_y" => s.invert_y = value == "true",
+                "quality" => s.quality = value.parse().unwrap_or(2).min(2),
+                "fullscreen" => s.fullscreen = value == "true",
+                "vsync" => s.vsync = value != "false",
+                "ghost" => s.ghost = value != "false",
+                "house_ghost" => s.house_ghost = value == "true",
+                "marbles" => s.marbles = four(),
+                "trails" => s.trails = four(),
+                _ => s.controls.load_line(key, value),
+            }
+        }
+        s
+    }
+
+    pub fn save(&self) {
+        let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
+        let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
+        let text = format!(
+            "name={}\nsound={}\nmusic={}\nrumble={}\ncamera_speed={}\ncamera_assist={}\ncamera_distance={}\ninvert_y={}\nfov={}\nshake={}\nquality={}\nfullscreen={}\nvsync={}\nghost={}\nhouse_ghost={}\nmarbles={}\ntrails={}\ndeadzone={}\ncurve={}\n{}",
+            self.name, self.sound, self.music, self.rumble, self.camera_speed, self.camera_assist, self.camera_distance, self.invert_y, self.fov, self.shake, self.quality, self.fullscreen, self.vsync, self.ghost, self.house_ghost,
+            four(&self.marbles), four(&self.trails), self.tuning.deadzone, self.tuning.curve, self.controls.save_lines()
+        );
+        write(&path, text.as_bytes());
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Record {
+    /// Milliseconds, 0 = never finished.
+    pub best: u32,
+    pub splits: Vec<u32>,
+    /// The five fastest runs.
+    pub top: Vec<u32>,
+    pub relic: bool,
+    pub plays: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    pub medals: u32,
+    pub golds: u32,
+    pub platinums: u32,
+    pub relics: u32,
+    /// Levels finished, by world.
+    pub worlds: [u32; 5],
+}
+
+#[derive(Resource, Clone, Default, PartialEq, Debug)]
+pub struct Profile {
+    pub records: HashMap<String, Record>,
+    pub marathons: [u32; 5],
+    pub falls: u32,
+    pub metres: f64,
+    pub wins: u32,
+    pub built: u32,
+    /// Unlocks already shown.
+    pub seen: Vec<String>,
+}
+
+/// Campaign levels go by name; anyone else's by what is in it.
+pub fn key(level: &Level, campaign: bool) -> String {
+    let slug: String = level.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    if campaign {
+        return slug;
+    }
+    // (Not the par or the author: beating your own level must not make it another level.)
+    let bare = Level { par: 0, author: String::new(), ..level.clone() };
+    let hash = bare.to_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    format!("own-{hash:016x}")
+}
+
+impl Profile {
+    pub fn load() -> Self {
+        let text = home().and_then(|h| fs::read_to_string(h.join("profile.txt")).ok()).unwrap_or_default();
+        Self::read(&text)
+    }
+
+    fn read(text: &str) -> Self {
+        let mut p = Self::default();
+        let list = |s: &str| -> Vec<u32> { s.split(',').filter_map(|n| n.parse().ok()).collect() };
+        for line in text.lines() {
+            let words: Vec<&str> = line.split(' ').collect();
+            let n = |i: usize| words.get(i).and_then(|w| w.parse::<u32>().ok()).unwrap_or(0);
+            match words[0] {
+                "level" if words.len() >= 7 => {
+                    p.records.insert(words[1].into(), Record { best: n(2), plays: n(3), relic: words[4] == "relic", splits: list(words[5]), top: list(words[6]) });
+                }
+                "marathons" => p.marathons.iter_mut().zip(1..).for_each(|(m, i)| *m = n(i)),
+                "falls" => p.falls = n(1),
+                "metres" => p.metres = words.get(1).and_then(|w| w.parse().ok()).unwrap_or(0.0),
+                "wins" => p.wins = n(1),
+                "built" => p.built = n(1),
+                "seen" => p.seen = words[1..].iter().map(ToString::to_string).collect(),
+                _ => {}
+            }
+        }
+        p
+    }
+
+    fn text(&self) -> String {
+        let list = |v: &[u32]| if v.is_empty() { "-".into() } else { v.iter().map(ToString::to_string).collect::<Vec<_>>().join(",") };
+        let mut out = format!("falls {}\nmetres {}\nwins {}\nbuilt {}\nmarathons {}\nseen {}\n", self.falls, self.metres, self.wins, self.built, self.marathons.map(|m| m.to_string()).join(" "), self.seen.join(" "));
+        let mut keys: Vec<_> = self.records.iter().collect();
+        keys.sort_by_key(|k| k.0.clone());
+        for (key, r) in keys {
+            out += &format!("level {key} {} {} {} {} {}\n", r.best, r.plays, if r.relic { "relic" } else { "-" }, list(&r.splits), list(&r.top));
+        }
+        out
+    }
+
+    pub fn save(&self) {
+        if let Some(home) = home() {
+            write(&home.join("profile.txt"), self.text().as_bytes());
+        }
+    }
+
+    pub fn record(&self, key: &str) -> Record {
+        self.records.get(key).cloned().unwrap_or_default()
+    }
+
+    pub fn medal(&self, index: usize) -> Option<Medal> {
+        let level = &campaign::all()[index].level;
+        let best = self.records.get(&key(level, true))?.best;
+        if best == 0 { None } else { Medal::earned(best, level.par) }
+    }
+
+    pub fn tally(&self) -> Tally {
+        let mut t = Tally::default();
+        for (i, entry) in campaign::all().iter().enumerate() {
+            let Some(r) = self.records.get(&key(&entry.level, true)) else { continue };
+            t.relics += r.relic as u32;
+            if r.best == 0 {
+                continue;
+            }
+            t.worlds[i / LEVELS_PER_WORLD] += 1;
+            if let Some(medal) = Medal::earned(r.best, entry.level.par) {
+                t.medals += medal as u32 + 1;
+                t.golds += (medal >= Medal::Gold) as u32;
+                t.platinums += (medal == Medal::Platinum) as u32;
+            }
+        }
+        t
+    }
+
+    pub fn world_open(&self, world: usize) -> bool {
+        std::env::var_os("SLIPSTONE_UNLOCK").is_some() || self.tally().medals >= campaign::WORLDS[world].medals
+    }
+
+    /// A world's levels open one after another, two ahead of the last one finished.
+    pub fn level_open(&self, index: usize) -> bool {
+        let (world, n) = (index / LEVELS_PER_WORLD, index % LEVELS_PER_WORLD);
+        self.world_open(world) && (std::env::var_os("SLIPSTONE_UNLOCK").is_some() || n < 3 || self.tally().worlds[world] as usize + 2 >= n)
+    }
+
+    /// Enters a finished run; true if it is a new best.
+    pub fn enter(&mut self, key: &str, ms: u32, splits: Vec<u32>, relic: bool) -> bool {
+        let r = self.records.entry(key.into()).or_default();
+        r.plays += 1;
+        r.relic |= relic;
+        r.top.push(ms);
+        r.top.sort();
+        r.top.dedup();
+        r.top.truncate(5);
+        let best = r.best == 0 || ms < r.best;
+        if best {
+            r.best = ms;
+            r.splits = splits;
+        }
+        best
+    }
+}
+
+// ---- Ghosts -------------------------------------------------------------------------------
+
+pub fn save_ghost(key: &str, track: &[Vec3]) {
+    let Some(home) = home() else { return };
+    // A sixty-fourth of a metre is plenty.
+    let bytes: Vec<u8> = track.iter().flat_map(|p| p.to_array()).flat_map(|c| ((c * 64.0) as i32).to_le_bytes()).collect();
+    write(&home.join("ghosts").join(format!("{key}.ghost")), &bytes);
+}
+
+pub fn load_ghost(key: &str) -> Option<Vec<Vec3>> {
+    let bytes = fs::read(home()?.join("ghosts").join(format!("{key}.ghost"))).ok()?;
+    let n: Vec<f32> = bytes.chunks_exact(4).map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 64.0).collect();
+    Some(n.chunks_exact(3).map(|c| Vec3::new(c[0], c[1], c[2])).collect())
+}
+
+// ---- Own levels ---------------------------------------------------------------------------
+
+fn workshop() -> Option<PathBuf> {
+    Some(home()?.join("levels"))
+}
+
+/// Your levels, last changed first, with their file names.
+pub fn own_levels() -> Vec<(String, Level)> {
+    let mut found: Vec<_> = workshop()
+        .and_then(|dir| fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.path().extension().is_some_and(|e| e == "slip"))
+        .filter_map(|f| {
+            let level = Level::from_text(&fs::read_to_string(f.path()).ok()?)?;
+            let when = f.metadata().and_then(|m| m.modified()).ok()?;
+            Some((when, f.path().file_stem()?.to_str()?.to_string(), level))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, file, level)| (file, level)).collect()
+}
+
+pub fn new_file() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("level-{now}")
+}
+
+pub fn save_level(file: &str, level: &Level) -> bool {
+    workshop().is_some_and(|dir| write(&dir.join(format!("{file}.slip")), level.to_text().as_bytes()))
+}
+
+/// Moved aside, not erased: a slip of the thumb should not cost an evening's work.
+pub fn delete_level(file: &str) {
+    if let Some(dir) = workshop() {
+        let _ = fs::rename(dir.join(format!("{file}.slip")), dir.join(format!("{file}.deleted")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_survive_and_best_times_only_get_better() {
+        let mut p = Profile::default();
+        let first = &campaign::all()[0].level;
+        let k = key(first, true);
+        assert!(p.enter(&k, first.par * 3, vec![900, 1800], false));
+        assert!(p.enter(&k, first.par, vec![800], true));
+        assert!(!p.enter(&k, first.par + 5, vec![1], false));
+        p.metres = 12.5;
+        p.seen = vec!["m3".into()];
+        assert_eq!(p.record(&k).best, first.par);
+        assert_eq!(p.medal(0), Some(Medal::Platinum));
+        assert_eq!((p.tally().medals, p.tally().relics), (4, 1));
+        assert_eq!(Profile::read(&p.text()), p);
+        assert!(p.level_open(0) && !p.world_open(1));
+    }
+
+    #[test]
+    fn beating_your_level_does_not_change_what_it_is() {
+        let mut level = Level::default();
+        let before = key(&level, false);
+        level.par = 9_000;
+        assert_eq!(key(&level, false), before);
+        level.laws.gravity = 50;
+        assert_ne!(key(&level, false), before);
+    }
+}
