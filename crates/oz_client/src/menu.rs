@@ -846,7 +846,7 @@ fn build_menu(
                         ("MISSION FAILED".to_string(), ui::WARN, format!("{kills} HOSTILES DOWN   |   {} STILL STANDING", state.hostiles))
                     }
                 }
-                Some(state) if state.phase == Phase::Won && rules.as_deref().and_then(|r| r.custom.as_ref()).is_some_and(|v| v.tallied()) => crate::custom_hud::result(state, rules.as_deref(), local.single().ok().map(|p| p.id)),
+                Some(state) if state.phase == Phase::Won && rules.as_deref().and_then(|r| r.custom.as_ref()).is_some_and(|v| v.tallied()) => crate::custom_hud::result(state, rules.as_deref().and_then(|r| r.custom.as_ref()), local.single().ok().map(|p| p.id)),
                 Some(state) if state.phase == Phase::Won && state.winner < 2 && !state.roster.is_empty() => {
                     (format!("TEAM {} WINS", if state.winner == 0 { "TEAL" } else { "CORAL" }), ui::GOOD, format!("TEAL {}   |   CORAL {}", state.scores[0], state.scores[1]))
                 }

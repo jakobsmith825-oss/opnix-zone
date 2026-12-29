@@ -171,8 +171,21 @@ fn clock(v: &Variant, state: &MatchState) -> String {
     parts.join("   ")
 }
 
+/// Who is looking: their id and side.
+#[derive(Clone, Copy)]
+struct Me {
+    id: u8,
+    team: u8,
+}
+
+impl From<&Player> for Me {
+    fn from(player: &Player) -> Self {
+        Self { id: player.id, team: player.team }
+    }
+}
+
 /// What matters to this player right now, and its colour.
-fn status(v: &Variant, state: &MatchState, me: &Player) -> (String, Color) {
+fn status(v: &Variant, state: &MatchState, me: Me) -> (String, Color) {
     let custom = &state.custom;
     let carried = custom.carrying(me.id).map(|m| m.kind);
     let solo = v.solo();
@@ -244,8 +257,8 @@ fn ranking(state: &MatchState) -> Vec<&RosterEntry> {
 }
 
 /// The results of a game players win by themselves: headline, colour, summary.
-pub fn result(state: &MatchState, rules: Option<&Rules>, me: Option<u8>) -> (String, Color, String) {
-    let Some(v) = rules.and_then(|r| r.custom.as_ref()) else { return (String::new(), ui::TEXT, String::new()) };
+pub fn result(state: &MatchState, variant: Option<&Variant>, me: Option<u8>) -> (String, Color, String) {
+    let Some(v) = variant else { return (String::new(), ui::TEXT, String::new()) };
     let table: Vec<String> = ranking(state).into_iter().take(3).map(|r| format!("{} {}", r.name, if v.game == Game::Race { format!("{} GATES", state.custom.points(r.id)) } else { state.custom.points(r.id).to_string() })).collect();
     let (headline, tint) = match state.custom.champion {
         Some(id) if Some(id) == me => ("YOU WIN".to_string(), ui::GOOD),
@@ -263,7 +276,7 @@ struct Spot {
 }
 
 /// Where to look, from where this player stands.
-fn spots(v: &Variant, state: &MatchState, me: &Player, feet: Vec3, others: &[(u8, Vec3)]) -> Vec<Spot> {
+fn spots(v: &Variant, state: &MatchState, me: Me, feet: Vec3, others: &[(u8, Vec3)]) -> Vec<Spot> {
     let custom = &state.custom;
     let far = |at: Vec3| format!("{:.0}m", at.distance(feet));
     let mut out = Vec::new();
@@ -361,7 +374,7 @@ fn panels(
             _ => {}
         }
     }
-    let (status, status_color) = if state.phase == Phase::Live { status(v, &state, me) } else { (String::new(), ui::TEXT) };
+    let (status, status_color) = if state.phase == Phase::Live { status(v, &state, me.into()) } else { (String::new(), ui::TEXT) };
     let mut extras: Vec<String> = state.custom.boosts.iter().filter(|b| b.player == me.id).map(|b| format!("{} {:.0}", if b.kind == boost::POWER { "DOUBLE DAMAGE" } else { "HASTE" }, b.left.ceil())).collect();
     if let Some((_, lives)) = state.custom.lives.iter().find(|(id, _)| *id == me.id) {
         extras.push(match lives {
@@ -400,7 +413,7 @@ fn markers(
     let (Some(v), Ok((camera, view)), Ok((me, body))) = (&rules.custom, camera.single(), local.single()) else { return };
     let showing = matches!(*screen, Screen::None | Screen::Chat) && state.phase == Phase::Live && !killcam.playing();
     let others: Vec<(u8, Vec3)> = others.iter().filter(|(_, _, h)| h.alive()).map(|(p, t, _)| (p.id, t.translation)).collect();
-    let list = if showing { spots(v, &state, me, body.translation, &others) } else { Vec::new() };
+    let list = if showing { spots(v, &state, me.into(), body.translation, &others) } else { Vec::new() };
     for (part, mut node, border, visibility) in &mut nodes {
         match *part {
             Part::Marker(i) => {
@@ -463,7 +476,7 @@ fn minimap(
         return;
     }
     let others: Vec<(u8, Vec3)> = others.iter().map(|(p, t)| (p.id, t.translation)).collect();
-    let list = if state.phase == Phase::Live { spots(v, &state, me, body.translation, &others) } else { Vec::new() };
+    let list = if state.phase == Phase::Live { spots(v, &state, me.into(), body.translation, &others) } else { Vec::new() };
     let radar = crate::tactical::RadarLayout::new(&settings, input.yaw);
     for (part, mut node, mut fill, mut visibility) in &mut icons {
         let Part::Mini(i) = *part else { continue };
@@ -710,8 +723,7 @@ mod tests {
     fn the_best_are_first_and_the_winner_is_named() {
         let mut state = state(&[(1, 5), (2, 9)]);
         assert_eq!(ranking(&state).iter().map(|r| r.id).collect::<Vec<_>>(), [2, 1, 0]);
-        let mut rules = Rules::default();
-        Variant::of(Game::FreeForAll).apply(&mut rules);
+        let rules = Variant::of(Game::FreeForAll);
         state.custom.champion = Some(2);
         assert_eq!(result(&state, Some(&rules), Some(0)).0, "ANN WINS");
         assert_eq!(result(&state, Some(&rules), Some(2)).0, "YOU WIN");
@@ -725,8 +737,8 @@ mod tests {
         let mut state = state(&[(0, 4)]);
         let gate = |x: f32| Mark { kind: mark::GATE, team: NEUTRAL, at: Vec3::X * x, home: Vec3::ZERO, state: mark::HOME, holder: None, size: 4.0, yaw: 0.0 };
         state.custom.marks = vec![gate(0.0), gate(10.0), gate(20.0)];
-        let me = Player { id: 0, team: 3, ..Default::default() };
-        let spots = spots(&v, &state, &me, Vec3::ZERO, &[]);
+        let me = Me { id: 0, team: 3 };
+        let spots = spots(&v, &state, me, Vec3::ZERO, &[]);
         assert_eq!(spots.iter().map(|s| s.letter.as_str()).collect::<Vec<_>>(), ["2", "3"]);
         assert_eq!(points(&v, &state.custom, 0), "LAP 2  1/3");
     }
@@ -737,13 +749,13 @@ mod tests {
         let mut state = state(&[]);
         let flag = |team: u8| Mark { kind: mark::FLAG, team, at: Vec3::ZERO, home: Vec3::ZERO, state: mark::HOME, holder: None, size: 0.0, yaw: 0.0 };
         state.custom.marks = vec![flag(0), flag(1)];
-        let me = Player { id: 0, team: 0, ..Default::default() };
-        assert_eq!(status(&v, &state, &me).0, "TAKE THEIR FLAG");
+        let me = Me { id: 0, team: 0 };
+        assert_eq!(status(&v, &state, me).0, "TAKE THEIR FLAG");
         state.custom.marks[0] = Mark { state: mark::CARRIED, holder: Some(1), ..flag(0) };
-        assert_eq!(status(&v, &state, &me).0, "BOB HAS YOUR FLAG");
+        assert_eq!(status(&v, &state, me).0, "BOB HAS YOUR FLAG");
         state.custom.marks[1] = Mark { state: mark::CARRIED, holder: Some(0), ..flag(1) };
-        assert!(status(&v, &state, &me).0.starts_with("YOU HAVE THEIR FLAG"));
+        assert!(status(&v, &state, me).0.starts_with("YOU HAVE THEIR FLAG"));
         // What you carry has no marker; where to bring it does.
-        assert_eq!(spots(&v, &state, &me, Vec3::ZERO, &[]).len(), 1);
+        assert_eq!(spots(&v, &state, me, Vec3::ZERO, &[]).len(), 1);
     }
 }

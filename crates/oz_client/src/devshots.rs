@@ -122,8 +122,16 @@ fn script(
                 lift.push(button);
             }
         }
-        Some("hold") => { button().map(|b| pad.digital_mut().press(b)); }
-        Some("free") => { button().map(|b| pad.digital_mut().release(b)); }
+        Some("hold") => {
+            if let Some(button) = button() {
+                pad.digital_mut().press(button);
+            }
+        }
+        Some("free") => {
+            if let Some(button) = button() {
+                pad.digital_mut().release(button);
+            }
+        }
         Some("move") => {
             pad.analog_mut().set(GamepadAxis::LeftStickX, number(1));
             pad.analog_mut().set(GamepadAxis::LeftStickY, number(2));

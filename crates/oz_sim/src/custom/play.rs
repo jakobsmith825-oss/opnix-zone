@@ -638,7 +638,7 @@ pub fn run_games(
                     finish(state, &mut fx, w.team, Some(w.id), line);
                     return;
                 }
-                if done as usize % gates.len() == 0 {
+                if (done as usize).is_multiple_of(gates.len()) {
                     let left = (goal - done) as usize / gates.len();
                     fx.write(FxEvent::tell(w.id, if left == 1 { "LAST LAP".to_string() } else { format!("{left} LAPS TO GO") }));
                 }
@@ -986,7 +986,7 @@ pub fn errand(rules: &Rules, state: &MatchState, me: &Player, feet: Vec3, enemie
                 return to(ours.home, 0.4, true);
             }
             // One in four stays by the stand; the rest go and get theirs, or ours back.
-            if ours.state != mark::HOME && (me.id % 2 == 0 || ours.at.distance(feet) < 18.0) {
+            if ours.state != mark::HOME && (me.id.is_multiple_of(2) || ours.at.distance(feet) < 18.0) {
                 return to(ours.at, 0.4, true);
             }
             if me.id % 4 == 3 && ours.state == mark::HOME {

@@ -149,6 +149,37 @@ counts kills toward the score limit, and returns everyone to the lobby for a
 rematch. `MatchState::roster` carries names, teams, ready flags and K/D to
 every machine; it feeds the lobby, the scoreboard and remote players' names.
 
+## Custom games
+
+`oz_sim::custom` is one list, `OPTIONS`: each rule's name, help, values, default and the
+games it belongs to. A `Variant` is a game and a value for each rule; `Law` is that turned
+into numbers. The rules editor (`oz_client::custom_ui`), the saved files, the network and
+the systems all read the list, so **a new rule is one entry there and one place that uses
+it**. `custom::play` runs the games and `custom::pads` what a map's pads do.
+
+`Rules::custom` carries the variant to every machine. `MatchState::custom` is what the game
+is doing: marks (flags, hill, core, gates), points, rounds, lives, boosts. The client draws
+it from there (`custom_hud`); nothing about a game is worked out twice. In games without
+sides every player gets a team of their own from `custom::SOLO` up: never index an array
+of two with a team, use `lobby::side_color` and `avatar::look_of`.
+
+## Forge
+
+A `ForgeMap` (`oz_core::forge`) is a base world (a recipe) and a list of small objects: a prop
+from the catalogue (`forge/props.rs`), a place, a turn and settings. **A new prop is one entry
+in the catalogue**: its model, solids, price and shelf; the menu and the files find it. Props
+are saved by name, so the catalogue can be put in another order.
+
+`Rules::forge` holds the map, and every machine builds the same world from it. While building
+(`Rules::forging`) `oz_sim::forge::Forged` holds the live map: a `ForgeOrder` from a builder is
+checked by the host (budget, bounds), applied, kept for undo, and sent on; only the objects
+that changed are sent. The builder is a player in the form `form::WARDEN`, which flies and
+cannot be hurt. Building never pauses the clock, or orders would wait.
+
+On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
+with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
+strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
 ## Players as robots
 
 Every player and bot is drawn as a jointed robot with a CRT head
