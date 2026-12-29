@@ -1059,6 +1059,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                 b.commands.entity(e).insert(NotShadowCaster);
             }
         }
+        Kind::Pillar => world_box(b, 0, Vec3::new(p.m(0), p.m(3), p.m(1)), p.skin, p.tint),
         Kind::Lift => {
             world_box(b, 0, Vec3::new(p.m(0), 0.5, p.m(1)), p.skin, p.tint);
             let (w, d, rise) = (p.m(0), p.m(1), p.m(2));

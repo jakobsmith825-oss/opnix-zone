@@ -458,7 +458,10 @@ impl Club {
 
     pub fn join(&mut self, target: &str) {
         self.leave();
-        match Attempt::join(target.trim(), Boards::public()) {
+        // An address without a port means this game's own.
+        let target = target.trim();
+        let target = if target.contains('.') && !target.contains(':') { format!("{target}:{PORT}") } else { target.into() };
+        match Attempt::join(&target, Boards::public()) {
             Ok(attempt) => *self.line.lock().unwrap() = Line::Guest { attempt: Box::new(attempt), said_hello: false },
             Err(_) => self.trouble = Some("THAT IS NOT A CODE, AN INVITE OR AN ADDRESS".into()),
         }

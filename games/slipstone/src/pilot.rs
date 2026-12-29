@@ -2,7 +2,7 @@
 //! player has. It proves every campaign level can be finished, sets the times to beat, and is
 //! the "house" ghost you race.
 
-use crate::physics::{Course, DT, Drive, Event, HZ, Runner, World, laser_on};
+use crate::physics::{Course, DT, Drive, Event, HZ, RADIUS, Runner, World, laser_on};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -15,6 +15,8 @@ pub enum Act {
     Board(usize, f32),
     /// Stay on mover `.0` until it is within `.1` metres of the next point.
     Ride(usize, f32),
+    /// Stop here until the top of pillar `.0` is about level with us, then hop over.
+    Step(usize),
     /// Stop here until crossing to the next point misses spinner `.0`'s arms.
     Pass(usize),
     /// Stop here until channel `.0` is open.
@@ -43,6 +45,7 @@ pub struct Pilot<'a> {
     /// Scales every speed in the route.
     pub nerve: f32,
     jumping: u32,
+    runup: u32,
     /// Route position at each checkpoint, to pick up from after a fall.
     saved: usize,
     waiting: bool,
@@ -52,7 +55,7 @@ pub struct Pilot<'a> {
 
 impl<'a> Pilot<'a> {
     pub fn new(route: &'a [Way], nerve: f32) -> Self {
-        Self { route, next: 0, nerve, jumping: 0, saved: 0, waiting: false, stuck: 0 }
+        Self { route, next: 0, nerve, jumping: 0, runup: 0, saved: 0, waiting: false, stuck: 0 }
     }
 
     /// What happened to the marble since the last push, which can put it elsewhere on the route.
@@ -94,7 +97,7 @@ impl<'a> Pilot<'a> {
                 match way.act {
                     Act::Jump => self.jumping = 6,
                     Act::Power => drive.power = true,
-                    Act::Board(..) | Act::Ride(..) | Act::Gate(_) | Act::Pass(_) | Act::Dark(_) | Act::Blink(_) => self.waiting = true,
+                    Act::Step(_) | Act::Board(..) | Act::Ride(..) | Act::Gate(_) | Act::Pass(_) | Act::Dark(_) | Act::Blink(_) => self.waiting = true,
                     _ => {}
                 }
             }
@@ -102,6 +105,12 @@ impl<'a> Pilot<'a> {
                 let next = self.route.get(self.next + 1).map_or(way.at, |w| w.at);
                 let clear = match way.act {
                     Act::Board(piece, near) | Act::Ride(piece, near) => pose(piece, world.time() + 0.25).is_none_or(|p| flat(p - next).length() < near && (p.y - next.y).abs() < 1.2),
+                    Act::Step(piece) => {
+                        let feet = me.pos.y - RADIUS;
+                        let top = |t: f32| pose(piece, world.time() + t).unwrap_or(next).y;
+                        // (Level when we get there, and not above us as we cross.)
+                        [0.5, 0.75, 1.0].iter().all(|t| (-1.8..0.45).contains(&(top(*t) - feet))) && flat(way.at - me.pos).length() < 0.6 && me.vel.length() < 2.5
+                    }
                     Act::Gate(channel) => world.opened(channel, world.time()) > 0.9,
                     Act::Dark(piece) => {
                         let p = course.piece(piece);
@@ -132,6 +141,11 @@ impl<'a> Pilot<'a> {
                 };
                 if !clear {
                     break;
+                }
+                if matches!(way.act, Act::Step(_)) {
+                    // (Not before the edge.)
+                    self.jumping = 14;
+                    self.runup = 46;
                 }
                 self.waiting = false;
             }
@@ -180,7 +194,8 @@ impl<'a> Pilot<'a> {
         }
         let want = gap.normalize_or_zero() * wish;
         drive.dir = ((want - flat(me.vel)) * 0.35).clamp_length_max(1.0);
-        if self.jumping > 0 {
+        self.runup = self.runup.saturating_sub(1);
+        if self.jumping > 0 && self.runup == 0 {
             self.jumping -= 1;
             drive.jump = true;
         }

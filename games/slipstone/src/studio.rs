@@ -52,6 +52,7 @@ fn posed(kind: Kind) -> Piece {
         Kind::Piano => p.p[..5].copy_from_slice(&[8, 20, 5, 6, 40]),
         Kind::Roller => p.p[..3].copy_from_slice(&[4, 14, 6]),
         Kind::Mover => p.p[..5].copy_from_slice(&[7, 7, 0, 0, 8]),
+        Kind::Pillar => p.p[..4].copy_from_slice(&[7, 7, 0, 10]),
         Kind::Lift => p.p[..4].copy_from_slice(&[7, 7, 7, 25]),
         Kind::Boost => p.p[..2].copy_from_slice(&[5, 7]),
         Kind::Fan => p.p[..3].copy_from_slice(&[7, 7, 6]),
@@ -107,6 +108,7 @@ pub fn photograph(
     let (mut mid, mut half) = geometry::bounds(&p);
     match kind {
         Kind::Swing => (mid, half) = (Vec3::Y * 2.2, Vec3::new(2.2, 2.7, 2.2)),
+        Kind::Pillar => (mid, half) = (Vec3::NEG_Y * 2.0, Vec3::new(2.0, 2.6, 2.0)),
         Kind::Lift => (mid, half) = (Vec3::Y * 1.6, Vec3::new(2.0, 2.0, 2.0)),
         Kind::Warp | Kind::Gem | Kind::Relic | Kind::Clock | Kind::Power | Kind::Key => (mid, half) = (Vec3::Y * 0.95, Vec3::splat(0.72)),
         Kind::Piano => mid = Vec3::new(0.0, 0.8, -5.0),

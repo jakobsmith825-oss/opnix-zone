@@ -361,6 +361,7 @@ impl Course {
             let reach = match p.kind {
                 Kind::Mover | Kind::Lift => mover_reach(p).length() + 30.0,
                 Kind::Carousel => p.m(0) + 12.0,
+                Kind::Pillar => p.m(0).max(p.m(1)) + p.m(2) + p.m(3) + 12.0,
                 Kind::Wheel => p.m(0) * 2.0 + 12.0,
                 _ => 45.0,
             };
@@ -480,6 +481,10 @@ impl Moving {
             Kind::Mover => {
                 let k = 0.5 - 0.5 * ((time + p.s(6)) / p.s(5) * TAU).cos();
                 vec![(Vec3::new(p.m(0), 0.5, p.m(1)) * 0.5, at(mover_reach(p) * k - Vec3::Y * 0.25))]
+            }
+            Kind::Pillar => {
+                let k = 0.5 - 0.5 * ((time + p.s(5)) / p.s(4) * TAU).cos();
+                vec![(Vec3::new(p.m(0), p.m(3), p.m(1)) * 0.5, at(Vec3::Y * (p.m(2) * k - p.m(3) * 0.5)))]
             }
             Kind::Spinner => {
                 let (arm, arms) = (p.m(0), p.p[2].max(1));

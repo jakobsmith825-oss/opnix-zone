@@ -725,6 +725,8 @@ times, a hidden relic, and ghosts of your best run and of the platinum one.
 * **Fair times.** STANDARD handling is the same for everyone and the only one that earns platinum.
   MARBLE POWERS lets each marble roll in its own way, and MY OWN lets you set weight, steering and
   grip; both keep times of their own.
+* **Playgrounds.** Ten open maps with no set way round: skateparks, pools, a car park with three
+  floors, a maze, and forests of rising pillars.
 * **Endless runs.** The course is made up from a seed as you roll, one stretch at a time, and each
   stretch is finished by a pilot before you see it, so it can always be done. Choose the style,
   the difficulty, how many falls end it, what chases you, and the rules. TODAY'S course is the
@@ -738,4 +740,4 @@ times, a hidden relic, and ghosts of your best run and of the platinum one.
 * **Music.** Every song and sound is made by the game when it starts or is first needed. SETTINGS,
   SOUND picks a song.
 
-`cargo test -p slipstone` has the pilot finish all 60 maps and compares the times.
+`cargo test -p slipstone` has the pilot finish all 70 maps and compares the times.

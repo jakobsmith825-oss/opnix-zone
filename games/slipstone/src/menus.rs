@@ -57,6 +57,8 @@ pub enum Page {
     Endless,
     /// The maps you earn.
     Bonus(Aim),
+    /// The open ones.
+    Parks(Aim),
     Results,
     Pause,
     /// Whose, and trails instead of marbles.
@@ -385,10 +387,15 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 let value = if open { format!("{} / {LEVELS_PER_WORLD}", t.worlds[w]) } else { format!("{} MEDAL POINTS", info.medals) };
                 i(info.name, if open { Act::Go(Page::Levels(*aim, w)) } else { Act::Nothing }).value(value).lock(!open).color(look(w as u8).ui)
             }).collect();
-            let earned = campaign::BONUS.iter().filter(|b| b.1.met(profile)).count();
-            v.items.push(i("BONUS MAPS", Act::Go(Page::Bonus(*aim))).value(format!("{earned} / {} EARNED", campaign::BONUS.len())).color(GOLD));
+            v.items.push(i("PLAYGROUNDS", Act::Go(Page::Parks(*aim))).value("OPEN MAPS").color(GOOD));
+            let earned = campaign::BONUS[..campaign::PARKS].iter().filter(|b| b.1.met(profile)).count();
+            v.items.push(i("BONUS MAPS", Act::Go(Page::Bonus(*aim))).value(format!("{earned} / {} EARNED", campaign::PARKS)).color(GOLD));
             if *aim != Aim::Copy {
                 v.items.push(i("YOUR OWN LEVELS", Act::Go(Page::Workshop(*aim))));
+            }
+            if cursor == WORLDS.len() {
+                v.accent = GOOD;
+                v.side = vec![big("PLAYGROUNDS", 30.0, INK), line("SKATEPARKS, BIG FLOORS, TOWERS AND FORESTS OF PILLARS. NO SET WAY ROUND: FIND YOUR OWN").color(GOOD.lerp(INK, 0.4))];
             }
             if let Some(info) = WORLDS.get(cursor) {
                 v.accent = look(cursor as u8).ui;
@@ -446,12 +453,14 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 v.side.push(pair(format!("{}, {}", name(&crate::endless::STYLES, 0), name(&crate::endless::GRADES, 1)), format!("{metres} M")));
             }
         }
-        Page::Bonus(aim) => {
-            v.title = "BONUS MAPS".into();
-            v.sub = "STRANGE RULES, JUST FOR FUN. EARN THEM ALL".into();
-            v.accent = GOLD;
+        Page::Bonus(aim) | Page::Parks(aim) => {
+            let parks = matches!(page, Page::Parks(_));
+            let maps = if parks { campaign::PARKS..campaign::BONUS.len() } else { 0..campaign::PARKS };
+            v.title = if parks { "PLAYGROUNDS" } else { "BONUS MAPS" }.into();
+            v.sub = if parks { "WIDE OPEN. FIND YOUR OWN WAY ROUND" } else { "STRANGE RULES, JUST FOR FUN. EARN THEM ALL" }.into();
+            v.accent = if parks { GOOD } else { GOLD };
             v.shape = Shape::Cards(2);
-            v.items = campaign::bonus().iter().zip(campaign::BONUS).enumerate().map(|(n, (entry, (_, need)))| {
+            v.items = campaign::bonus().iter().zip(campaign::BONUS).enumerate().skip(maps.start).take(maps.len()).map(|(n, (entry, (_, need)))| {
                 let open = need.met(profile) || std::env::var_os("SLIPSTONE_UNLOCK").is_some() || matches!(aim, Aim::Versus | Aim::Room);
                 let best = profile.record(&save::key(&entry.level, true)).best;
                 let item = i(&entry.level.name, if open { Act::Extra(*aim, n) } else { Act::Nothing }).lock(!open);
@@ -461,7 +470,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             if matches!(aim, Aim::Solo | Aim::Versus) {
                 v.items.push(handling(settings));
             }
-            if let Some((entry, (_, need))) = campaign::bonus().iter().zip(campaign::BONUS).nth(cursor) {
+            if let Some((entry, (_, need))) = campaign::bonus().iter().zip(campaign::BONUS).take(maps.end).nth(maps.start + cursor) {
                 v.side = level_side(profile, &entry.level, true, look(entry.level.world).ui);
                 if !need.met(profile) {
                     let (have, want) = need.progress(profile);
@@ -769,6 +778,10 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.big_sub = true;
             v.items = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM!?.".chars().map(|c| i(&c.to_string(), Act::Key(c))).collect();
             v.items.extend([i("SPACE", Act::Key(' ')), i("DEL", Act::Erase), i("DONE", Act::Done)]);
+            if !menu.device.is_pad() {
+                // (Enter is for being done; the keys on the screen are for the mouse.)
+                v.foot.remove(0);
+            }
             v.foot.extend([(menu.extra(), "DELETE".into()), (if menu.device.is_pad() { menu.other() } else { "ENTER".into() }, "DONE".into())]);
         }
     }
@@ -960,9 +973,10 @@ fn leave(desk: &mut Desk) {
         }
         Source::Bonus(n) => {
             desk.pages.push(Page::Worlds(Aim::Solo));
-            desk.pages.stack.last_mut().unwrap().1 = WORLDS.len();
-            desk.pages.push(Page::Bonus(Aim::Solo));
-            desk.pages.stack.last_mut().unwrap().1 = n;
+            let parks = n >= campaign::PARKS;
+            desk.pages.stack.last_mut().unwrap().1 = WORLDS.len() + !parks as usize;
+            desk.pages.push(if parks { Page::Parks(Aim::Solo) } else { Page::Bonus(Aim::Solo) });
+            desk.pages.stack.last_mut().unwrap().1 = n % campaign::PARKS;
         }
         Source::Own(file) => {
             desk.pages.push(Page::Workshop(Aim::Solo));

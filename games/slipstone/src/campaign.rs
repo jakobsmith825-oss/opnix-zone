@@ -10,6 +10,9 @@ use crate::{
 use bevy::prelude::*;
 use std::sync::OnceLock;
 
+#[path = "playgrounds.rs"]
+mod playgrounds;
+
 pub struct WorldInfo {
     pub name: &'static str,
     pub blurb: &'static str,
@@ -1244,7 +1247,10 @@ pub fn all() -> &'static [Entry] {
 }
 
 /// Maps that are earned like marbles, with rules of their own, and what each takes.
-pub const BONUS: [(u32, Need); 10] = [
+/// Where the playgrounds begin in the list: open maps, there from the start.
+pub const PARKS: usize = 10;
+
+pub const BONUS: [(u32, Need); 20] = [
     (29583, Need::Medals(8)),
     (13529, Need::Falls(10)),
     (15685, Need::World(0)),
@@ -1255,12 +1261,22 @@ pub const BONUS: [(u32, Need); 10] = [
     (22961, Need::Marathons(1)),
     (11865, Need::Relics(14)),
     (26651, Need::Medals(90)),
+    (28347, Need::Free),
+    (21146, Need::Free),
+    (56188, Need::Free),
+    (36841, Need::Free),
+    (26908, Need::Free),
+    (21113, Need::Free),
+    (32144, Need::Free),
+    (40945, Need::Free),
+    (8931, Need::Free),
+    (87534, Need::Free),
 ];
 
 pub fn bonus() -> &'static [Entry] {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let build: [fn() -> Entry; 10] = [small_step, bumper_crop, big_dipper, down_the_drain, copycat, loop_the_loop, slip_and_slide, cannon_circus, rebound, escape_speed];
+        let build: [fn() -> Entry; 20] = [small_step, bumper_crop, big_dipper, down_the_drain, copycat, loop_the_loop, slip_and_slide, cannon_circus, rebound, escape_speed, playgrounds::plaza, playgrounds::deep_end, playgrounds::pillar_forest, playgrounds::car_park, playgrounds::vert, playgrounds::pinball, playgrounds::quarry, playgrounds::clock_tower, playgrounds::big_air, playgrounds::maze];
         build
             .iter()
             .zip(BONUS)

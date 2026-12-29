@@ -25,6 +25,7 @@ pub struct Script {
     dir: PathBuf,
     bench: Option<(String, u32, std::time::Instant)>,
     watch: Option<(String, u32, u32)>,
+    aerial: bool,
 }
 
 pub fn install(app: &mut App) {
@@ -33,9 +34,20 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
-        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu));
+        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu))
+        .add_systems(PostUpdate, above.before(TransformSystem::TransformPropagate));
+}
+
+/// The whole map from the air.
+fn above(script: Res<Script>, stage: Res<crate::stage::Stage>, mut eyes: Query<&mut Transform, With<Camera3d>>) {
+    if script.aerial {
+        let course = &stage.course;
+        for mut eye in &mut eyes {
+            *eye = Transform::from_translation(course.centre + Vec3::new(0.35, 0.95, 1.0) * course.reach * 1.05).looking_at(course.centre, Vec3::Y);
+        }
+    }
 }
 
 fn play(
@@ -115,6 +127,14 @@ fn play(
                 error!("no key called {}", word(1));
             }
         }
+        // The Enter key as text fields hear it.
+        "enter" => {
+            if let Ok(window) = windows.single() {
+                keyboard.write(bevy::input::keyboard::KeyboardInput { key_code: KeyCode::Enter, logical_key: bevy::input::keyboard::Key::Enter, state: bevy::input::ButtonState::Pressed, text: None, repeat: false, window });
+                keyboard.write(bevy::input::keyboard::KeyboardInput { key_code: KeyCode::Enter, logical_key: bevy::input::keyboard::Key::Enter, state: bevy::input::ButtonState::Released, text: None, repeat: false, window });
+            }
+            script.wait = 2;
+        }
         "type" => {
             if let Ok(window) = windows.single() {
                 for c in word(1).chars() {
@@ -163,6 +183,7 @@ fn play(
             script.wait = 3;
         }
         // `endless`: a run as the settings have it.
+        "aerial" => script.aerial = true,
         "endless" => {
             let order = crate::endless::launch(&settings, Some(crate::endless::Plan { seed: 5, ..crate::endless::Plan::new(&settings) }));
             launch.write(order);
@@ -197,7 +218,7 @@ fn play(
         }
         // `edit 7`: a campaign level in the editor (a copy).
         "edit" => {
-            let level = campaign::all()[number(1) as usize % campaign::all().len()].level.clone();
+            let level = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();
             commands.queue(move |world: &mut World| {
                 world.send_event(crate::editor::Edit { file: "shot".into(), level });
             });

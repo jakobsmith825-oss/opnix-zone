@@ -197,7 +197,7 @@ struct Dial {
 fn reach(piece: &Piece) -> i32 {
     match piece.kind {
         Kind::Box => piece.p[2] as i32 / 2,
-        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => piece.p[1] as i32 / 2,
+        Kind::Mover | Kind::Pillar | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => piece.p[1] as i32 / 2,
         Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel => piece.p[0] as i32,
         _ => 0,
     }
@@ -1179,7 +1179,7 @@ fn preview(
         // Where a platform goes to.
         let far = match p.kind {
             Kind::Mover => Vec3::new(p.m(2), p.m(3), -p.m(4)),
-            Kind::Lift => Vec3::Y * p.m(2),
+            Kind::Lift | Kind::Pillar => Vec3::Y * p.m(2),
             _ => continue,
         };
         let there = b.veil(accent, 0.22);

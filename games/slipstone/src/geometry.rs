@@ -605,7 +605,7 @@ pub fn exit(piece: &Piece) -> (IVec3, u8) {
         Kind::Rails => (IVec3::new(p[2] as i32, p[1] as i32, -p[0] as i32), 0),
         Kind::Piano => (IVec3::new(0, 0, -p[1] as i32), 0),
         Kind::Box => (IVec3::new(0, 0, -(p[2] as i32) / 2), 0),
-        Kind::Mover | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => (IVec3::new(0, 0, -(p[1] as i32) / 2), 0),
+        Kind::Mover | Kind::Pillar | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => (IVec3::new(0, 0, -(p[1] as i32) / 2), 0),
         _ => (IVec3::ZERO, 0),
     };
     (piece.at + spin(local, piece.rot), (piece.rot + turned) % 4)
@@ -638,6 +638,7 @@ pub fn bounds(piece: &Piece) -> (Vec3, Vec3) {
             Kind::Wheel => Vec3::new(piece.m(1) * 0.5, piece.m(0) + 0.3, piece.m(0) + piece.m(2) * 0.5),
             Kind::Carousel => Vec3::new(piece.m(0) + piece.m(1) * 0.5, 0.4, piece.m(0) + piece.m(2) * 0.5),
             Kind::Pusher => Vec3::new(piece.m(0) * 0.5, piece.m(1) * 0.5, piece.m(2)),
+            Kind::Pillar => Vec3::new(piece.m(0), piece.m(2) + 0.3, piece.m(1)) * 0.5,
             Kind::Piano => Vec3::new(piece.m(0) * 0.5, piece.m(3) * 0.5, piece.m(1)),
             Kind::Roller if piece.p[3] == 1 => Vec3::new(piece.m(1) * 0.5, piece.m(0), piece.m(0)),
             Kind::Roller => Vec3::new(piece.m(0), piece.m(0), piece.m(1) * 0.5),

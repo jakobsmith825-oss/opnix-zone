@@ -138,6 +138,7 @@ pub enum Kind {
     Decor,
     Light,
     Start,
+    Pillar,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,13 +172,13 @@ const fn raw(name: &'static str, min: i16, max: i16, default: i16) -> Param {
 pub const MAX_PARAMS: usize = 7;
 
 impl Kind {
-    pub const ALL: [Kind; 62] = [
-        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Corkscrew, Kind::Kicker, Kind::Funnel, Kind::Rails, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Lift, Kind::Carousel, Kind::Flipper, Kind::Swing, Kind::Pusher, Kind::Piano, Kind::Roller, Kind::Door, Kind::Smash, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Trampoline, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Saw, Kind::Key, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start,
+    pub const ALL: [Kind; 63] = [
+        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Corkscrew, Kind::Kicker, Kind::Funnel, Kind::Rails, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Lift, Kind::Carousel, Kind::Flipper, Kind::Swing, Kind::Pusher, Kind::Piano, Kind::Roller, Kind::Door, Kind::Smash, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Trampoline, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Saw, Kind::Key, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start, Kind::Pillar,
     ];
 
     pub fn title(self) -> &'static str {
         [
-            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CORKSCREW", "KICKER", "FUNNEL", "RAILS", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "LIFT", "CAROUSEL", "FLIPPER", "SWING", "PUSHER", "WAVE FLOOR", "ROLLING LOG", "DOOR", "SMASH WALL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "TRAMPOLINE", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SAW", "KEY", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START",
+            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CORKSCREW", "KICKER", "FUNNEL", "RAILS", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "LIFT", "CAROUSEL", "FLIPPER", "SWING", "PUSHER", "WAVE FLOOR", "ROLLING LOG", "DOOR", "SMASH WALL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "TRAMPOLINE", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SAW", "KEY", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START", "RISING PILLAR",
         ][self as usize]
     }
 
@@ -245,6 +246,7 @@ impl Kind {
             Kind::Decor => "SCENERY. NOT SOLID",
             Kind::Light => "A LAMP OF ANY COLOR",
             Kind::Start => "WHERE THE RUN BEGINS",
+            Kind::Pillar => "A COLUMN GOING UP AND DOWN. STAND A FOREST OF THEM",
         }
     }
 
@@ -261,6 +263,7 @@ impl Kind {
         const BUMPER: &[Param] = &[half("RADIUS", 1, 8, 2), raw("POWER", 4, 30, 14)];
         const FAN: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), half("REACH", 2, 60, 16), raw("POWER", 5, 80, 34), raw("UP / ALONG", 0, 1, 0)];
         const MOVER: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), half("MOVE SIDE", -80, 80, 0), half("MOVE UP", -60, 60, 0), half("MOVE AHEAD", -80, 80, 16), tenth("TIME", 10, 200, 50), tenth("DELAY", 0, 200, 0)];
+        const PILLAR: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), half("RISE", 0, 60, 8), half("DEPTH", 1, 80, 40), tenth("TIME", 10, 200, 50), tenth("DELAY", 0, 200, 0)];
         const SPINNER: &[Param] = &[half("ARM", 2, 30, 8), tenth("TURN TIME", 8, 200, 40), raw("ARMS", 1, 4, 2), raw("BACKWARDS", 0, 1, 0)];
         const CRUMBLE: &[Param] = &[half("WIDTH", 2, 40, 6), half("LENGTH", 2, 40, 6), tenth("DELAY", 1, 50, 6)];
         const GATE: &[Param] = &[half("WIDTH", 2, 40, 8), half("HEIGHT", 2, 40, 6), raw("CHANNEL", 0, 9, 1)];
@@ -355,6 +358,7 @@ impl Kind {
             Kind::Bumper => BUMPER,
             Kind::Fan => FAN,
             Kind::Mover => MOVER,
+            Kind::Pillar => PILLAR,
             Kind::Spinner => SPINNER,
             Kind::Crumble => CRUMBLE,
             Kind::Gate => GATE,
@@ -374,19 +378,19 @@ impl Kind {
 
     /// Solid, but it moves or goes away.
     pub fn moving(self) -> bool {
-        (Kind::Mover as u8..=Kind::Gate as u8).contains(&(self as u8))
+        (Kind::Mover as u8..=Kind::Gate as u8).contains(&(self as u8)) || self == Kind::Pillar
     }
 
     /// Whether the skin and the tint change anything.
     pub fn skinned(self) -> bool {
-        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker | Kind::Lift | Kind::Carousel | Kind::Flipper | Kind::Swing | Kind::Piano | Kind::Roller)
+        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker | Kind::Lift | Kind::Carousel | Kind::Flipper | Kind::Swing | Kind::Piano | Kind::Roller | Kind::Pillar)
     }
 
     /// Shelves of the editor's toolbox.
     pub const SHELVES: [(&'static str, &'static [Kind]); 9] = [
         ("TRACK", &[Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Rails, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Funnel]),
         ("CURVES", &[Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Corkscrew, Kind::Kicker, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Ring]),
-        ("RIDES", &[Kind::Mover, Kind::Lift, Kind::Swing, Kind::Wheel, Kind::Carousel, Kind::Piano, Kind::Roller, Kind::Belt, Kind::Turntable]),
+        ("RIDES", &[Kind::Mover, Kind::Lift, Kind::Pillar, Kind::Swing, Kind::Wheel, Kind::Carousel, Kind::Piano, Kind::Roller, Kind::Belt, Kind::Turntable]),
         ("TROUBLE", &[Kind::Crumble, Kind::Blinker, Kind::Flipper, Kind::Spinner, Kind::Hammer, Kind::Crusher, Kind::Pusher, Kind::Saw, Kind::Laser]),
         ("BOUNCE", &[Kind::Trampoline, Kind::Spring, Kind::Bumper, Kind::Cannon]),
         ("FORCES", &[Kind::Boost, Kind::Hoop, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Power]),
