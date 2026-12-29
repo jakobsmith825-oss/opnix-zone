@@ -1,7 +1,7 @@
 //! What is kept between sessions: settings, three story slots, and the garage of saved builds.
 //! Plain JSON in the config folder, written to a side file first so a crash never eats a save.
 
-use oz_brick::{build::Build, control::Ctl};
+use oz_brick::{build::Build, control::Ctl, levels::custom::Plan};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -332,6 +332,51 @@ pub fn erase_build(name: &str) {
 }
 
 /// A build as text to paste to a friend.
+/// The machine last on the bench outside the story.
+pub fn load_creative() -> Option<Build> {
+    read::<Build>(dir()?.join("creative.json")).filter(sound)
+}
+
+pub fn save_creative(b: &Build) {
+    if let Some(d) = dir() { write(d.join("creative.json"), b); }
+}
+
+/// Levels the player made or was given, by name.
+pub fn load_plans() -> Vec<Plan> {
+    let Some(d) = dir() else { return Vec::new() };
+    let mut all: Vec<Plan> = fs::read_dir(d.join("levels")).into_iter().flatten().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "json")).filter_map(|f| read(f.path())).collect();
+    all.iter_mut().for_each(Plan::tidy);
+    all.sort_by_key(|p| p.name.to_lowercase());
+    all
+}
+
+fn plan_path(name: &str) -> Option<PathBuf> {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    Some(dir()?.join("levels").join(format!("{safe}.json")))
+}
+
+pub fn save_plan(p: &Plan) {
+    if let Some(path) = plan_path(&p.name) { write(path, p); }
+}
+
+pub fn erase_plan(name: &str) {
+    if let Some(p) = plan_path(name) { let _ = fs::remove_file(p); }
+}
+
+pub fn share_plan(p: &Plan) -> String {
+    format!("GAPLEVEL1:{}", serde_json::to_string(p).unwrap_or_default())
+}
+
+pub fn unshare_plan(text: &str) -> Option<Plan> {
+    let at = text.find("GAPLEVEL1:")?;
+    if text.len() > 200_000 { return None }
+    let mut p: Plan = serde_json::from_str(text[at + 10..].trim()).ok()?;
+    p.tidy();
+    // Which machine won it is for this version of the game to find out.
+    p.winner = p.winner.filter(|w| *w < oz_brick::proven::all().len());
+    Some(p)
+}
+
 pub fn share(b: &Build) -> String {
     format!("GAPWORKS1:{}", serde_json::to_string(b).unwrap_or_default())
 }

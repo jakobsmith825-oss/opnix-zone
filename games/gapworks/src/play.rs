@@ -7,10 +7,12 @@ use oz_brick::{
     build::Build,
     control::Pad,
     designs::{Design, Style},
+    level::Level,
     levels,
     sim::{Event, Pose, RATE, RopeView, Sim},
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snap {
@@ -183,6 +185,9 @@ pub struct Play {
     /// Changes when the scene has to be built again.
     pub id: u64,
     pub level: usize,
+    pub course: Arc<Level>,
+    /// Which set to stand it in; differs for every version of a level of the player's own.
+    pub stage: usize,
     pub builds: Vec<Build>,
     pub body_of: Vec<Vec<Vec<usize>>>,
     pub me: usize,
@@ -208,15 +213,19 @@ pub struct Play {
 
 impl Play {
     pub fn new(id: u64, level: usize, builds: Vec<(Build, f32)>, me: usize, bump: bool) -> Self {
-        let mut sim = Sim::new(levels::number(level).clone());
+        Self::on(id, level, level, Arc::new(levels::number(level).clone()), builds, me, bump)
+    }
+
+    pub fn on(id: u64, level: usize, stage: usize, course: Arc<Level>, builds: Vec<(Build, f32)>, me: usize, bump: bool) -> Self {
+        let mut sim = Sim::new((*course).clone());
         sim.set_bump(bump);
-        crate::scenery::around(levels::number(level), level as u32).solidify(&mut sim);
+        crate::scenery::around(&course, stage as u32).solidify(&mut sim);
         for (b, lane) in &builds {
             sim.add_machine(b.clone(), *lane);
         }
         let now = Snap::of(&sim);
         Self {
-            id, level, body_of: sim.machines.iter().map(|m| m.body_of.clone()).collect(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
+            id, level, course, stage, body_of: sim.machines.iter().map(|m| m.body_of.clone()).collect(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
             pilot: None, events: Vec::new(), paused: false, nudge: 0, trace: Vec::new(), ticks: 0, over: 0.0, cost: 0.0,
         }
     }
@@ -302,7 +311,7 @@ impl Play {
     }
 
     pub fn focus(&self, machine: usize) -> Vec3 {
-        let start = levels::number(self.level).start;
+        let start = self.course.start;
         let (a, b) = (self.before.focus.get(machine).copied().unwrap_or(start), self.now.focus.get(machine).copied().unwrap_or(start));
         a.lerp(b, self.mix)
     }
@@ -325,11 +334,11 @@ fn pick(a: Option<&Vec<Pose>>, b: Option<&Vec<Pose>>, i: usize, t: f32) -> Pose 
 }
 
 /// Ready to go on the mat? Says why not.
-pub fn may_start(build: &Build, level: usize) -> Result<(), String> {
+pub fn may_start(build: &Build, level: &Level) -> Result<(), String> {
     if let Some(p) = build.problems().into_iter().find(|p| p.serious && !p.text.contains("no button")) {
         return Err(p.text);
     }
-    let room = levels::number(level).room;
+    let room = level.room;
     let (lo, hi) = build.bounds().unwrap_or_default();
     let size = (hi - lo).as_vec3() + 1.0;
     for (axis, name) in ["long", "tall", "wide"].iter().enumerate() {

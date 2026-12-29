@@ -4,7 +4,7 @@
 use crate::{
     game::{Act, Game, Mode, Screen},
     bench::Tool,
-    hud, panels, save, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots, table, ui,
+    hud, maker::OWN, maker_view, panels, save, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots, table, ui,
 };
 use bevy::{
     app::AppExit,
@@ -14,7 +14,7 @@ use bevy::{
     ui::UiSystem,
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
 };
-use oz_brick::{control::{Ctl, Pad}, level::Place, levels};
+use oz_brick::{control::{Ctl, Pad}, level::Place};
 use oz_input::bind::Bind;
 
 #[derive(Clone, Copy)]
@@ -34,6 +34,7 @@ pub struct View {
     pretty: bool,
     bench: Orbit,
     drive: Orbit,
+    make: Orbit,
     set: Option<Set>,
     /// How much of its distance the camera keeps, with furniture in the way.
     room: f32,
@@ -46,8 +47,16 @@ pub struct View {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Set {
     Table,
+    /// The level editor: the place, and about how far the course goes.
+    Maker(Place, i32),
     /// Level, and the run whose machines stand on it.
     Level(usize, u64),
+}
+
+impl View {
+    pub fn making(&self) -> bool {
+        matches!(self.set, Some(Set::Maker(..)))
+    }
 }
 
 const PADS: [(GamepadButton, Ctl); 12] = [
@@ -61,10 +70,10 @@ pub fn plugin(app: &mut App) {
     let mut game = Game::new(save::load_settings());
     game.dev = std::env::var_os("GAPWORKS_DEV").is_some();
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
-        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO })
+        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO })
         .add_systems(Startup, crate::font::install)
         .add_systems(PreUpdate, stick_pointer.after(InputSystem).before(UiSystem::Focus))
-        .add_systems(Update, (press, keys, point, drive, dress_set, table::draw, look, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
+        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
 }
 
 fn ctrl(k: &ButtonInput<KeyCode>) -> bool {
@@ -101,7 +110,7 @@ fn press(mut game: ResMut<Game>, all: Query<(&Interaction, &ui::Does), Changed<I
     if let Some((_, does)) = all.iter().find(|(i, _)| **i == Interaction::Pressed) {
         let act = does.0.clone();
         // The main menu forgets what was open.
-        if act == Act::Go(Screen::Title) { game.save(); game.play = None; game.screens.clear() }
+        if act == Act::Go(Screen::Title) { game.save(); game.play = None; game.trying = false; if !game.maker.saved && game.screens.contains(&Screen::Maker) { game.act(Act::Make(crate::maker::Make::Save)) } game.screens.clear() }
         game.act(act);
         if game.screens.is_empty() { game.screens.push(Screen::Title) }
     }
@@ -158,6 +167,10 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     if game.screen() == Screen::Results && (hit(KeyCode::Enter) || hit(KeyCode::Space)) {
         let watched = game.result.as_ref().is_some_and(|r| r.watched);
         return game.act(if watched { Act::ToBench } else { Act::Next });
+    }
+    if game.making() {
+        if let Some(act) = maker_view::shortcut(&game, &keys, pad) { game.act(act) }
+        return;
     }
     if !game.building() { return }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -234,14 +247,19 @@ fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>
 }
 
 fn on_title(game: &Game) -> bool {
-    game.play.is_none() && game.demo.is_some() && !game.screens.contains(&Screen::Bench) && !game.screens.contains(&Screen::Story)
+    game.play.is_none() && game.demo.is_some() && !game.screens.contains(&Screen::Bench) && !game.screens.contains(&Screen::Story) && !game.screens.contains(&Screen::Maker)
 }
 
 /// Puts up the set that belongs to the screen, and takes the old one down.
 #[allow(clippy::too_many_arguments)]
 fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut kit: ResMut<Kit>, mut tints: ResMut<table::Tints>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, old: Query<Entity, With<Stage>>, runs: Query<(Entity, &Moves)>) {
     let run = if on_title(&game) { game.demo.as_ref() } else { game.play.as_ref() };
-    let want = run.map_or(Set::Table, |p| Set::Level(p.level, p.id));
+    let making = run.is_none() && game.screens.contains(&Screen::Maker);
+    let want = if making {
+        // The room is only put up again once the hand is off the piece that made it longer.
+        let busy = game.maker.holding() || game.maker.ghost.is_some();
+        match v.set { Some(s @ Set::Maker(..)) if busy => s, _ => Set::Maker(game.maker.plan.place, (scenery::ends(&game.maker.plan.level()).1 / 20.0).ceil() as i32) }
+    } else { run.map_or(Set::Table, |p| Set::Level(p.stage, p.id)) };
     if v.set == Some(want) { return }
     let was = v.set.replace(want);
     let mut b = Bench { meshes: &mut meshes, materials: &mut materials, images: &mut images };
@@ -254,8 +272,13 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
     }
     for e in &old { commands.entity(e).despawn() }
     let place = match (want, run) {
+        (Set::Maker(place, _), _) => {
+            let level = game.maker.plan.level();
+            scene::room(&mut commands, &mut kit, &mut b, &level, &scenery::around(&level, OWN as u32));
+            place
+        }
         (Set::Level(n, _), Some(p)) => {
-            let level = levels::number(n);
+            let level = &*p.course;
             scene::stage(&mut commands, &mut kit, &mut b, level, n as u32);
             for (i, build) in p.builds.iter().enumerate() { scene::machine(&mut commands, &mut kit, &mut b, build, i) }
             v.drive.focus = p.now.focus[p.me];
@@ -264,7 +287,7 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
         _ => { table::set(&mut commands, &mut kit, &mut b, &mut tints); Place::Bedroom }
     };
     let s = &game.settings;
-    let soft = if want == Set::Table { 0.12 } else { s.miniature };
+    let soft = if want == Set::Table || making { 0.12 } else { s.miniature };
     let eye = scene::eye(&mut b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft, shade: s.quality > 1 }, 40.0);
     let camera = commands.spawn((Stage, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: s.fov.to_radians(), near: 0.5, far: 5000.0, ..default() }), Transform::default(), eye)).id();
     if !v.pretty || s.quality == 0 {
@@ -277,24 +300,32 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
 fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>, pads: Query<&Gamepad>, panels: Query<&Interaction>, mut eye: Query<(&mut Transform, Option<&mut DepthOfField>), With<Camera3d>>) {
     let dt = time.delta_secs();
     let table = v.set == Some(Set::Table);
+    let make = v.making();
     let blocked = panels.iter().any(|i| *i != Interaction::None);
     let title = on_title(&game);
     let s = game.settings.clone();
     let flip = vec2(if s.invert_x { -1.0 } else { 1.0 }, if s.invert_y { -1.0 } else { 1.0 });
     let steady = game.right_stick_taken();
-    let mut o = if table { v.bench } else { v.drive };
-    let playing = game.building() || game.driving();
+    let mut o = if table { v.bench } else if make { v.make } else { v.drive };
+    let playing = game.building() || game.driving() || game.making();
     let mut turn = Vec2::ZERO;
     if playing {
         let middle = mouse.pressed(MouseButton::Middle) || mouse.pressed(MouseButton::Right) && keys.pressed(KeyCode::ShiftLeft);
+        if make {
+            // Over the ground, the way it is seen.
+            let (right, on) = (Quat::from_rotation_y(o.yaw) * Vec3::X, Quat::from_rotation_y(o.yaw) * Vec3::NEG_Z);
+            if middle { o.focus += (-right * motion.delta.x + on * motion.delta.y) * o.far * 0.0011 * s.pan }
+            let held = |k: KeyCode| keys.pressed(k) as u8 as f32;
+            if !ctrl(&keys) { o.focus += (right * (held(KeyCode::KeyD) - held(KeyCode::KeyA)) + on * (held(KeyCode::KeyW) - held(KeyCode::KeyS))) * o.far * 0.9 * dt }
+        }
         if middle && table {
             let right = Quat::from_rotation_y(o.yaw) * Vec3::X;
             o.focus += (-right * motion.delta.x + Vec3::Y * motion.delta.y) * o.far * 0.0011 * s.pan;
-        } else if mouse.pressed(MouseButton::Right) || !table && mouse.pressed(MouseButton::Left) { turn += motion.delta * 0.005 }
+        } else if mouse.pressed(MouseButton::Right) && !(make && middle) || !table && !make && mouse.pressed(MouseButton::Left) { turn += motion.delta * 0.005 }
         for g in &pads {
             let r = round(g.right_stick(), s.deadzone);
-            if table || !steady { turn += vec2(r.x, -r.y) * 2.2 * dt }
-            if table { o.far *= 1.0 + (g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0) - g.get(GamepadButton::RightTrigger2).unwrap_or(0.0)) * 1.4 * dt }
+            if table || make || !steady { turn += vec2(r.x, -r.y) * 2.2 * dt }
+            if table || make { o.far *= 1.0 + (g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0) - g.get(GamepadButton::RightTrigger2).unwrap_or(0.0)) * 1.4 * dt }
         }
         if !blocked { o.far *= 0.9_f32.powf(wheel.delta.y * s.zoom / if wheel.unit == MouseScrollUnit::Pixel { 60.0 } else { 1.0 }) }
     }
@@ -312,6 +343,13 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
             if !picked.is_empty() { o.focus = picked.iter().sum::<Vec3>() / picked.len() as f32 }
         }
         v.bench = o;
+    } else if make {
+        o.pitch = o.pitch.clamp(0.05, 1.5);
+        o.far = o.far.clamp(15.0, 300.0);
+        if std::mem::take(&mut game.focus) && let Some(p) = game.maker.piece() { o.focus = p.middle() }
+        let end = game.maker.plan.pieces.iter().map(|p| p.at[0]).fold(0.0, f32::max);
+        o.focus = o.focus.clamp(vec3(-45.0, -14.0, -20.0), vec3(end + 40.0, 45.0, 20.0));
+        v.make = o;
     } else {
         o.pitch = o.pitch.clamp(0.05, 1.4);
         o.far = o.far.clamp(18.0, 140.0);
@@ -331,7 +369,7 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
     // come closer when that does not help either.
     let from = |pitch: f32| vec3(o.yaw.sin() * pitch.cos(), pitch.sin(), o.yaw.cos() * pitch.cos());
     let (mut room, mut lift) = (1.0_f32, 0.0_f32);
-    let sim = if title || table { None } else { game.play.as_ref().and_then(|p| p.sim.as_ref()) };
+    let sim = if title || table || make { None } else { game.play.as_ref().and_then(|p| p.sim.as_ref()) };
     if let Some(sim) = sim.filter(|s| o.focus.y < s.level.floor) {
         // Three looks side by side, so that a chair leg counts before it is right in front.
         let side = vec3(o.yaw.cos(), 0.0, -o.yaw.sin()) * 1.5;
@@ -342,8 +380,8 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
     }
     v.room += (room - v.room) * (1.0 - (-dt * if room < v.room { 10.0 } else { 2.5 }).exp());
     v.lift += (lift - v.lift) * (1.0 - (-dt * 5.0).exp());
-    if !table { o.far *= v.room }
-    let out = from(if table { o.pitch } else { (o.pitch + v.lift).min(1.45) });
+    if !table && !make { o.far *= v.room }
+    let out = from(if table || make { o.pitch } else { (o.pitch + v.lift).min(1.45) });
     for (mut at, dof) in &mut eye {
         *at = Transform::from_translation(o.focus + out * o.far).looking_at(o.focus, Vec3::Y);
         if let Some(mut d) = dof { d.focal_distance = o.far }

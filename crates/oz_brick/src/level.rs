@@ -4,7 +4,7 @@ use glam::{Quat, Vec3, vec3};
 use std::borrow::Cow;
 
 /// Where a level takes place: sets the scenery, light and music.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Place {
     Bedroom,
     Kitchen,
@@ -51,7 +51,7 @@ impl Place {
 }
 
 /// What a surface is, for grip, looks and sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ground {
     Wood,
     Carpet,

@@ -6,13 +6,15 @@ use crate::{
     bench::Tool,
     drive::View,
     game::{Act, Field, Game, Mode, Screen, Slide},
+    maker::OWN,
+    maker_view,
     save::{self, Kind},
     table::{CHANNEL, emblem},
     tutor,
     ui::*,
 };
 use bevy::{input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
-use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, levels, part::{Family, Material}};
+use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
 
 #[derive(Component)]
 pub struct Panel;
@@ -25,10 +27,18 @@ pub struct Roll(pub u8);
 pub struct Icons {
     parts: HashMap<u16, Handle<Image>>,
     stickers: HashMap<u8, Handle<Image>>,
+    pieces: HashMap<Piece, Handle<Image>>,
     down: HashMap<(u8, u8), f32>,
 }
 
 impl Icons {
+    /// How far down a list was.
+    pub fn down(&self, list: u8, tab: u8) -> f32 {
+        self.down.get(&(list, tab)).copied().unwrap_or(0.0)
+    }
+    pub fn piece(&mut self, images: &mut Assets<Image>, k: Piece) -> Handle<Image> {
+        self.pieces.entry(k).or_insert_with(|| images.add(maker_view::icon(k))).clone()
+    }
     fn part(&mut self, images: &mut Assets<Image>, k: u16) -> Handle<Image> {
         self.parts.entry(k).or_insert_with(|| images.add(art::part_icon(k))).clone()
     }
@@ -37,10 +47,10 @@ impl Icons {
     }
 }
 
-struct Look<'a> {
-    g: &'a Game,
-    icons: &'a mut Icons,
-    images: &'a mut Assets<Image>,
+pub struct Look<'a> {
+    pub g: &'a Game,
+    pub icons: &'a mut Icons,
+    pub images: &'a mut Assets<Image>,
 }
 
 const PAINTS: [[u8; 3]; 24] = [
@@ -53,7 +63,7 @@ fn rgb(c: [u8; 3]) -> Color {
     Color::srgb_u8(c[0], c[1], c[2])
 }
 
-fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
+pub fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
     (Node { overflow: Overflow::scroll_y(), ..node }, Roll(roll), ScrollPosition { offset_y: down, ..default() }, Interaction::None)
 }
 
@@ -61,7 +71,7 @@ fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
 pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query<Entity, With<Panel>>, mut icons: ResMut<Icons>, mut images: ResMut<Assets<Image>>, mut was: Local<String>) {
     let g = &*game;
     let shown = g.result.as_ref().map_or(0, |r| (r.shown * 2.5) as u32);
-    let key = format!("{} {} {} {} {} {shown} {:?}", g.version, g.bench.version, view.pad, view.help, g.text, g.screen());
+    let key = format!("{} {} {} {} {} {shown} {:?} {} {}", g.version, g.bench.version, view.pad, view.help, g.text, g.screen(), if g.making() { g.maker.version } else { 0 }, g.maker.check.as_ref().map_or(0, |c| c.tried.load(std::sync::atomic::Ordering::Relaxed)));
     if key == *was { return }
     *was = key;
     for e in &old { commands.entity(e).despawn() }
@@ -71,6 +81,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
     };
     let full = |shade: bool| Node { width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: if shade { UiRect::ZERO } else { UiRect::top(px(120.0)) }, ..default() };
     match g.screen() {
+        Screen::Maker => maker_view::panels(&mut put, &mut l, view.pad),
         Screen::Bench => bench(&mut put, &mut l, view.pad),
         Screen::Drive => {}
         Screen::Title => {
@@ -83,7 +94,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                             p.text(c, 50.0, if i % 4 == 2 { INK } else { Color::WHITE });
                         });
                     });
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), YELLOW), ("Creative: every part, any level", Act::Creative, PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), YELLOW), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(58.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -116,7 +127,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
     }
 }
 
-type Put<'a> = dyn FnMut(Node, i32, &mut dyn FnMut(&mut Pen)) + 'a;
+pub type Put<'a> = dyn FnMut(Node, i32, &mut dyn FnMut(&mut Pen)) + 'a;
 
 // ---------------------------------------------------------------------------- the bench
 
@@ -197,13 +208,14 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         }
         p.plate(padded(row(8.0), 10.0, 8.0), PLATE, |p| {
             let all = levels::all().len();
-            if g.mode != Mode::Story { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
-            let say = if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
+            let own = g.level == OWN;
+            if g.mode != Mode::Story && !own { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
+            let say = if own { g.here().name.to_string() } else if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
             p.button(Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
                 p.text(say, 19.0, INK);
-                p.text(levels::number(g.level).place.name(), 14.0, SOFT);
+                p.text(g.here().place.name(), 14.0, SOFT);
             });
-            if g.mode != Mode::Story { p.press(Act::Level((g.level + 1) % (all + 1)), "→", DIM); }
+            if g.mode != Mode::Story && !own { p.press(Act::Level((g.level + 1) % (all + 1)), "→", DIM); }
         });
     });
 }
@@ -374,9 +386,9 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                         });
                     }
                 });
-                let level = levels::number(g.level);
+                let level = g.here();
                 p.node(Node { width: px(330.0), ..column(12.0) }, (), |p| {
-                    p.lines(format!("{}. {}", g.level, level.name), 27.0, INK, 330.0);
+                    p.lines(if g.level == OWN { level.name.to_string() } else { format!("{}. {}", g.level, level.name) }, 27.0, INK, 330.0);
                     p.text(level.place.name(), 17.0, SOFT);
                     p.lines(level.blurb.clone(), 19.0, INK, 330.0);
                     p.text(format!("★ reach the flag\n★ {} parts or fewer\n★ under {:.0} seconds", level.par_parts, level.par_time), 18.0, SOFT);
@@ -405,9 +417,10 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
         Screen::Pause => {
             title(p, "Paused");
             let driving = g.play.is_some();
+            let making = g.screens.contains(&Screen::Maker);
             big(p, Act::Back, "Carry on", YELLOW);
-            if driving { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else { big(p, Act::Starter, "Give me a rolling frame", DIM); }
-            big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM);
+            if driving { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
+            if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
             big(p, Act::Go(Screen::Settings), "Settings", DIM);
             big(p, Act::Go(Screen::Title), "Main menu", DIM);
@@ -419,9 +432,10 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 p.text(format!("{}{}", "★".repeat(n), "☆".repeat(3 - n)), 60.0, GOLD);
                 p.text(if r.watched { "That is one way to do it" } else { "You made it!" }, 32.0, INK);
                 p.text(format!("{:.1} seconds, {} parts", r.time, r.parts), 21.0, SOFT);
-                if !r.watched { big(p, Act::Next, "Next level", GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
+                let own = g.level == OWN;
+                if !r.watched { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
                 big(p, Act::Retry, "Again", DIM);
-                big(p, Act::ToBench, "Back to the workbench", DIM);
+                if !g.trying { big(p, Act::ToBench, "Back to the workbench", DIM); }
             });
         }
         Screen::NewParts => {
@@ -439,7 +453,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             p.row(12.0, |p| { p.press(Act::Yes, "Yes", YELLOW); p.press(Act::Back, "No", DIM); });
         }
         Screen::Typing => {
-            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part" };
+            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level" };
             title(p, what);
             p.node(Node { width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, (BackgroundColor(Color::WHITE), BorderRadius::all(px(8.0))), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
             for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {
@@ -492,6 +506,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 });
             });
         }
+        Screen::Makers => { title(p, "Your levels"); maker_view::shelf(p, l) }
         _ => title(p, "Not here yet"),
     }
 }

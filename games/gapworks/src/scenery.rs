@@ -9,7 +9,7 @@ use oz_brick::{
     part::Prim,
     sim::{Pose, Sim, Thing},
 };
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 /// The floor of every room.
 pub const FLOOR: f32 = -46.0;
@@ -118,7 +118,7 @@ pub fn middle(bits: &[Bit]) -> Vec3 {
 
 /// The foot of the flag at the finish.
 pub fn flag_pole(goal: Vec3) -> Vec3 {
-    vec3(goal.x + 1.0, goal.y + 0.5, -14.6)
+    vec3(goal.x + 1.0, goal.y + 0.5, goal.z - 1.6)
 }
 
 impl Set {
@@ -596,6 +596,29 @@ impl Set {
 
 fn self_shift(i: usize) -> f32 {
     [-4.0, 5.0, 2.0][i % 3]
+}
+
+/// Radius of a fan.
+pub const FAN: f32 = 6.0;
+
+/// A fan for every stretch of wind, beside the lane on the side it blows from: where, and which
+/// way it blows.
+pub fn fans(level: &Level) -> Vec<(Vec3, Vec3)> {
+    let mut out = Vec::new();
+    for w in &level.winds {
+        let away = w.blow.normalize_or(Vec3::Z);
+        let y = w.zone.lo.y + 9.0;
+        if away.z.abs() > 0.5 {
+            let n = ((w.zone.hi.x - w.zone.lo.x) / 15.0).round().clamp(1.0, 6.0);
+            for i in 0..n as usize {
+                out.push((vec3(w.zone.lo.x + (w.zone.hi.x - w.zone.lo.x) * (i as f32 + 0.5) / n, y, -away.z.signum() * 21.0), away));
+            }
+        } else {
+            let x = if away.x > 0.0 { w.zone.lo.x } else { w.zone.hi.x };
+            for z in [-21.0, 21.0] { out.push((vec3(x, y, z), (away * 2.0 - vec3(0.0, 0.0, z.signum()) * 0.7).normalize())) }
+        }
+    }
+    out
 }
 
 /// How far the level reaches.
@@ -1206,6 +1229,15 @@ impl Set {
                 self.stick(vec3(x, FLOOR + 6.0, -10.5), vec3(x, low - 4.0, 10.5), 0.8, ground, colour);
             }
         }
+        for (at, away) in fans(level) {
+            // A ring on a pole, with a cage; the blades are drawn by the scene.
+            let turn = Quat::from_rotation_arc(Vec3::X, away);
+            self.put(Prim::Tyre(FAN, 1.6, 0), at, Ground::Metal, 0xdfe5ea).rot = turn;
+            self.put(Prim::Disc(1.0, 2.2), at - away * 0.4, Ground::Metal, DARK).rot = turn;
+            for k in 0..4 { self.put(Prim::Block(vec3(0.2, FAN * 2.0, 0.2)), at - away * 0.9, Ground::Metal, STEEL).rot = turn * Quat::from_rotation_x(k as f32 * FRAC_PI_4); }
+            self.stick(vec3(at.x, FLOOR, at.z), at - Vec3::Y * FAN, 0.8, Ground::Metal, DARK);
+            self.can(vec3(at.x, FLOOR, at.z), 5.0, 1.2, Ground::Metal, DARK);
+        }
         self.supports = self.bits.split_off(kept);
     }
 
@@ -1341,9 +1373,16 @@ mod tests {
             let (a, z) = ends(level);
             for b in set.bits.iter().chain(set.loose.iter().flatten()) {
                 assert!(b.at.is_finite() && b.rot.is_normalized() && reach(b.prim).min_element() > 0.0, "{}: {b:?}", level.name);
-                let half = bevy::math::Mat3::from_quat(b.rot).abs() * reach(b.prim);
-                let (lo, hi) = (b.at - half, b.at + half);
-                let clear = hi.z < -CLEAR || lo.z > CLEAR || hi.x < a - 4.0 || lo.x > z + 4.0 || lo.y > 60.0 || hi.y < FLOOR + 3.0;
+                // Long slanted things a stretch at a time: their box is mostly air.
+                let half = reach(b.prim);
+                let long = if half.x > 12.0 { 8 } else { 1 };
+                let clear = (0..long).all(|k| {
+                    let part = half.x / long as f32;
+                    let at = b.at + b.rot * Vec3::X * (part * (2 * k + 1 - long) as f32);
+                    let half = bevy::math::Mat3::from_quat(b.rot).abs() * vec3(part, half.y, half.z);
+                    let (lo, hi) = (at - half, at + half);
+                    hi.z < -CLEAR || lo.z > CLEAR || hi.x < a - 4.0 || lo.x > z + 4.0 || lo.y > 60.0 || hi.y < FLOOR + 3.0
+                });
                 if !clear { bad.push(format!("{}: {:?} at {} is in the way", level.name, b.prim, b.at)) }
             }
         }

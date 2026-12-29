@@ -3,7 +3,7 @@
 
 use crate::{drive::View, game::{Game, Screen}, ui::*};
 use bevy::prelude::*;
-use oz_brick::{build::Source, control::Ctl, levels};
+use oz_brick::{build::Source, control::Ctl};
 
 #[derive(Component)]
 pub struct Hud;
@@ -43,7 +43,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     if now == *was { return }
     *was = now;
     for e in &old { commands.entity(e).despawn() }
-    let level = levels::number(play.level);
+    let level = &*play.course;
     let build = &play.builds[play.me];
     let parts = build.parts.len();
     let mut put = |node: Node, inside: &mut dyn FnMut(&mut Pen)| {
@@ -55,7 +55,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             for x in [10.0, 42.0] {
                 q.node(Node { position_type: PositionType::Absolute, left: px(x), top: px(-7.0), width: px(22.0), height: px(8.0), ..default() }, (BackgroundColor(YELLOW), BorderRadius::top(px(4.0))), |_| {});
             }
-            q.text(play.level.to_string(), 38.0, INK);
+            q.text(if play.level == crate::maker::OWN { "★".to_string() } else { play.level.to_string() }, 38.0, INK);
         });
         p.plate(padded(column(3.0), 18.0, 10.0), PLATE, |q| {
             q.text(level.name.clone(), 28.0, INK);
@@ -115,7 +115,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
 
 pub fn tick(g: Res<Game>, mut live: Query<(&Live, Option<&mut Text>, &mut Node, Option<&mut BackgroundColor>)>) {
     let Some(play) = &g.play else { return };
-    let level = levels::number(play.level);
+    let level = &*play.course;
     let pad = play.sim.as_ref().and_then(|s| s.machines.get(play.me)).map(|m| m.pad).unwrap_or(g.pad);
     let done = play.now.finished[play.me];
     for (l, text, mut node, colour) in &mut live {

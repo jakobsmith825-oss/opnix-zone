@@ -162,57 +162,48 @@ fn block_mesh(s: &mut Shape, b: &Block, at: Transform) {
 /// Ground, colour, glow, and whether it lets the sun through.
 type Key = (Ground, u32, u32, bool);
 
-/// Builds the whole set. `seed` picks among variations of the scenery.
-pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, seed: u32) {
-    let mood = scenery::mood(level.place);
-    let set = scenery::around(level, seed);
-    // Everything that stands still and looks alike becomes one mesh.
-    let mut still: HashMap<Key, Shape> = HashMap::default();
-    for x in &level.blocks {
-        block_mesh(still.entry((x.ground, x.colour, 0, false)).or_insert_with(Shape::new), x, Transform::from_translation(x.at).with_rotation(x.rot));
+/// Everything that stands still and looks alike becomes one mesh.
+#[derive(Default)]
+struct Still(HashMap<Key, Shape>);
+
+impl Still {
+    fn of(&mut self, ground: Ground, colour: u32, glow: f32, shell: bool) -> &mut Shape {
+        self.0.entry((ground, colour, glow.to_bits(), shell)).or_insert_with(Shape::new)
     }
-    for (x, shell) in set.bits.iter().chain(&set.supports).map(|b| (b, false)).chain(set.shell.iter().map(|b| (b, true))) {
-        let s = still.entry((x.ground, x.colour, x.glow.to_bits(), shell)).or_insert_with(Shape::new);
+
+    fn bit(&mut self, x: &scenery::Bit, shell: bool) {
+        let s = self.of(x.ground, x.colour, x.glow, shell);
         s.at(Transform::from_translation(x.at).with_rotation(x.rot));
         match x.prim {
             Prim::Block(size) => { s.block(size, 0.35); }
             p => { s.prim(p); }
         }
     }
-    let (lo, hi) = (level.goal.lo, level.goal.hi);
-    // The workbench is a place too, but nothing finishes there.
-    if hi.x > lo.x {
-    // The finish: a chequered band and a flag; a mat to start from.
-    for i in 0..13 {
-        for j in 0..2 {
-            let dark = (i + j) % 2 == 0;
-            let at = vec3(lo.x + 1.0 + j as f32 * 2.0, lo.y + 0.53, -12.0 + i as f32 * 2.0);
-            still.entry((Ground::Paper, if dark { 0x202226 } else { 0xf4f2ec }, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(at)).block(vec3(2.0, 0.08, 2.0), 0.01);
-        }
+
+    fn spawn(self, commands: &mut Commands, kit: &mut Kit, b: &mut Bench) -> Vec<Entity> {
+        self.0.into_iter().map(|((ground, colour, glow, shell), shape)| {
+            let glow = f32::from_bits(glow);
+            let mut e = commands.spawn((Stage, Mesh3d(b.meshes.add(if glow > 0.0 { shape.mesh() } else { shape.textured_mesh() })), MeshMaterial3d(kit.surface(b, ground, colour, glow))));
+            if glow > 0.0 || shell { e.insert(NotShadowCaster); }
+            e.id()
+        }).collect()
     }
-    let pole = scenery::flag_pole(lo);
-    still.entry((Ground::Metal, 0xd8dde2, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(pole + Vec3::Y * 12.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.35, 24.0);
-    for i in 0..8 {
-        let x = i as f32 + 0.5;
-        let flag = still.entry((Ground::Fabric, 0xe8453a, 0, false)).or_insert_with(Shape::new);
-        flag.at(Transform::from_xyz(pole.x + x, pole.y + 20.5 - x * 0.06, pole.z + (x * 0.8).sin() * 0.5).with_rotation(Quat::from_rotation_y(-(x * 0.8).cos() * 0.4))).block(vec3(1.16, 6.0, 0.16), 0.02);
-    }
-    }
-    for x in &level.buttons {
-        still.entry((Ground::Metal, 0x50565e, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
-        still.entry((Ground::Plastic, 0xff5a3c, 0.6_f32.to_bits(), false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
-    }
-    for ((ground, colour, glow, shell), shape) in still {
-        let glow = f32::from_bits(glow);
-        let mut e = commands.spawn((Stage, Mesh3d(b.meshes.add(if glow > 0.0 { shape.mesh() } else { shape.textured_mesh() })), MeshMaterial3d(kit.surface(b, ground, colour, glow))));
-        if glow > 0.0 || shell { e.insert(NotShadowCaster); }
-    }
-    for (i, block) in level.props.iter().map(|p| &p.block).chain(level.movers.iter().map(|m| &m.block)).enumerate() {
-        let mut s = Shape::new();
-        block_mesh(&mut s, block, Transform::IDENTITY);
-        let what = if i < level.props.len() { Moves::Prop(i) } else { Moves::Mover(i - level.props.len()) };
-        commands.spawn((Stage, what, Transform::from_translation(block.at).with_rotation(block.rot), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, block.ground, block.colour, 0.0))));
-    }
+}
+
+/// Builds the whole set. `seed` picks among variations of the scenery.
+pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, seed: u32) {
+    let set = scenery::around(level, seed);
+    room(commands, kit, b, level, &set);
+    course(commands, kit, b, level, &set);
+}
+
+/// The place: everything that is there whatever the course looks like.
+pub fn room(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, set: &scenery::Set) {
+    let mood = scenery::mood(level.place);
+    let mut still = Still::default();
+    for x in &set.bits { still.bit(x, false) }
+    for x in &set.shell { still.bit(x, true) }
+    still.spawn(commands, kit, b);
     for (i, bits) in set.loose.iter().enumerate() {
         let mid = scenery::middle(bits);
         let root = commands.spawn((Stage, Moves::Prop(level.props.len() + i), Transform::from_translation(mid), Visibility::default())).id();
@@ -230,14 +221,117 @@ pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Leve
             commands.spawn((Mesh3d(b.meshes.add(if glow > 0.0 { s.mesh() } else { s.textured_mesh() })), MeshMaterial3d(kit.surface(b, g, c, glow)), ChildOf(root)));
         }
     }
+    sky(commands, b, &mood);
+    lights(commands, &mood, set);
+}
+
+/// Goes round by itself, for looks: about its own x, this fast.
+#[derive(Component)]
+pub struct Whirl(f32);
+
+/// Slides from `from` along `by` (studs a second) and starts again after `far` studs.
+#[derive(Component)]
+pub struct Drift { from: Vec3, by: Vec3, far: f32, ahead: f32 }
+
+pub fn drift(time: Res<Time>, mut all: Query<(&Drift, &mut Transform), Without<Whirl>>, mut fans: Query<(&Whirl, &mut Transform)>) {
+    let t = time.elapsed_secs_wrapped();
+    for (d, mut at) in &mut all {
+        let gone = (d.ahead + t * d.by.length()).rem_euclid(d.far);
+        at.translation = d.from + d.by.normalize_or_zero() * gone;
+        // Comes and goes softly instead of popping up.
+        let edge = (gone.min(d.far - gone) / 1.5).clamp(0.02, 1.0);
+        at.scale = Vec3::new(1.0, edge, 1.0);
+    }
+    for (w, mut at) in &mut fans { at.rotate_local_x(w.0 * time.delta_secs()) }
+}
+
+/// The course itself, with what holds it up. Returns what was made, so that a level being
+/// edited can be put up again without its surroundings.
+pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, set: &scenery::Set) -> Vec<Entity> {
+    let mut still = Still::default();
+    for x in &level.blocks {
+        block_mesh(still.of(x.ground, x.colour, 0.0, false), x, Transform::from_translation(x.at).with_rotation(x.rot));
+    }
+    for x in &set.supports { still.bit(x, false) }
+    let (lo, hi) = (level.goal.lo, level.goal.hi);
+    // The workbench is a place too, but nothing finishes there.
+    if hi.x > lo.x {
+        // The finish: a chequered band and a flag.
+        let n = ((hi.z - lo.z) / 2.0).floor() as i32;
+        for i in 0..n {
+            for j in 0..2 {
+                let at = vec3(lo.x + 1.0 + j as f32 * 2.0, lo.y + 0.53, (lo.z + hi.z) * 0.5 - (n - 1) as f32 + i as f32 * 2.0);
+                still.of(Ground::Paper, if (i + j) % 2 == 0 { 0x202226 } else { 0xf4f2ec }, 0.0, false).at(Transform::from_translation(at)).block(vec3(2.0, 0.08, 2.0), 0.01);
+            }
+        }
+        let pole = scenery::flag_pole(lo);
+        still.of(Ground::Metal, 0xd8dde2, 0.0, false).at(Transform::from_translation(pole + Vec3::Y * 12.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.35, 24.0);
+        for i in 0..8 {
+            let x = i as f32 + 0.5;
+            still.of(Ground::Fabric, 0xe8453a, 0.0, false).at(Transform::from_xyz(pole.x + x, pole.y + 20.5 - x * 0.06, pole.z + (x * 0.8).sin() * 0.5).with_rotation(Quat::from_rotation_y(-(x * 0.8).cos() * 0.4))).block(vec3(1.16, 6.0, 0.16), 0.02);
+        }
+    }
+    for x in &level.buttons {
+        still.of(Ground::Metal, 0x50565e, 0.0, false).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
+        still.of(Ground::Plastic, 0xff5a3c, 0.6, false).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
+    }
+    let mut made = still.spawn(commands, kit, b);
+    for (i, block) in level.props.iter().map(|p| &p.block).chain(level.movers.iter().map(|m| &m.block)).enumerate() {
+        let mut s = Shape::new();
+        block_mesh(&mut s, block, Transform::IDENTITY);
+        let what = if i < level.props.len() { Moves::Prop(i) } else { Moves::Mover(i - level.props.len()) };
+        let root = commands.spawn((Stage, what, Transform::from_translation(block.at).with_rotation(block.rot), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, block.ground, block.colour, 0.0)))).id();
+        made.push(root);
+        // Something plain and round does not show that it turns, so it gets stripes.
+        let Some(m) = i.checked_sub(level.props.len()).map(|i| &level.movers[i]).filter(|m| m.spin != Vec3::ZERO) else { continue };
+        let mut s = Shape::new();
+        let (r, long) = (block.size.x * 0.5, block.size.y);
+        for k in 0..6 {
+            let turn = Quat::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_3);
+            if m.spin.y != 0.0 { s.at(Transform::from_translation(turn * Vec3::X * r * 0.62 + Vec3::Y * (long * 0.5 + 0.02)).with_rotation(turn)).block(vec3(r * 0.6, 0.06, 0.5), 0.01); }
+            else { s.at(Transform::from_translation(turn * Vec3::X * r).with_rotation(turn)).block(vec3(0.12, long - 0.4, 0.5), 0.02); }
+        }
+        commands.spawn((Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, Ground::Paper, if m.spin.y != 0.0 { 0x3f6fae } else { 0x4a4640 }, 0.0)), ChildOf(root)));
+    }
+    // Conveyors have slats that go along with what they carry.
+    for x in level.blocks.iter().filter(|x| x.flow != 0.0) {
+        let n = (x.size.x / 4.0).floor().max(1.0);
+        let mesh = b.meshes.add({ let mut s = Shape::new(); s.at(Transform::IDENTITY).block(vec3(0.5, 0.1, x.size.z - 0.6), 0.02); s.textured_mesh() });
+        let from = x.at + vec3(-x.flow.signum() * x.size.x * 0.5, x.size.y * 0.5, 0.0);
+        for i in 0..n as usize {
+            made.push(commands.spawn((Stage, Drift { from, by: Vec3::X * x.flow, far: x.size.x, ahead: i as f32 * x.size.x / n }, Mesh3d(mesh.clone()), MeshMaterial3d(kit.surface(b, Ground::Rubber, 0xe0b13c, 0.0)), Transform::from_translation(from), NotShadowCaster)).id());
+        }
+    }
+    // Wind: blades in every fan, and streaks where it blows.
+    for (at, away) in scenery::fans(level) {
+        let mut s = Shape::new();
+        for k in 0..4 {
+            let turn = Quat::from_rotation_x(k as f32 * std::f32::consts::FRAC_PI_2);
+            s.at(Transform::from_translation(turn * Vec3::Y * scenery::FAN * 0.5).with_rotation(turn * Quat::from_rotation_y(0.5))).block(vec3(0.2, scenery::FAN * 0.86, 2.4), 0.05);
+        }
+        made.push(commands.spawn((Stage, Whirl(16.0), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, Ground::Plastic, 0x4a90c8, 0.0)), Transform::from_translation(at + away * 0.2).with_rotation(Quat::from_rotation_arc(Vec3::X, away)))).id());
+    }
+    for w in &level.winds {
+        let away = w.blow.normalize_or(Vec3::Z);
+        let size = w.zone.hi - w.zone.lo;
+        let far = if away.x.abs() > 0.5 { size.x } else { size.z };
+        let look = b.materials.add(StandardMaterial { base_color: Color::srgba(1.0, 1.0, 1.0, 0.5), unlit: true, alpha_mode: AlphaMode::Blend, ..default() });
+        let mesh = b.meshes.add({ let mut s = Shape::new(); s.at(Transform::IDENTITY).block(vec3(3.4, 0.07, 0.07), 0.01); s.mesh() });
+        for i in 0..18 {
+            // Spread out evenly without a pattern showing.
+            let (p, q) = ((i as f32 * 0.618).fract(), (i as f32 * 0.755).fract());
+            let mid = w.zone.lo + size * if away.x.abs() > 0.5 { vec3(0.5, 0.3 + 0.6 * q, p) } else { vec3(p, 0.3 + 0.6 * q, 0.5) };
+            let from = mid - away * far * 0.5;
+            made.push(commands.spawn((Stage, Drift { from, by: w.blow * 1.2, far, ahead: i as f32 * far * 0.41 }, Mesh3d(mesh.clone()), MeshMaterial3d(look.clone()), Transform::from_translation(from).with_rotation(Quat::from_rotation_arc(Vec3::X, away)), NotShadowCaster, NotShadowReceiver)).id());
+        }
+    }
     let wet = b.materials.add(StandardMaterial { base_color: Color::srgba(0.10, 0.42, 0.55, 0.62), perceptual_roughness: 0.06, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
     for w in &level.water {
         let mut s = Shape::new();
         s.at(Transform::from_translation((w.lo + w.hi) * 0.5)).block(w.hi - w.lo - vec3(0.0, 0.0, 0.1), 0.02);
-        commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(wet.clone()), NotShadowCaster));
+        made.push(commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(wet.clone()), NotShadowCaster)).id());
     }
-    sky(commands, b, &mood);
-    lights(commands, &mood, &set);
+    made
 }
 
 /// A dome that fades from the sky's colour overhead to the haze at the horizon.
@@ -336,7 +430,7 @@ impl Ready {
 pub fn plugin(app: &mut App) {
     use bevy::render::{Render, RenderApp, render_resource::PipelineCache};
     let ready = Ready::default();
-    app.insert_resource(ready.clone()).init_resource::<Kit>();
+    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, drift);
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(ready).add_systems(Render, |cache: Res<PipelineCache>, ready: Res<Ready>| {
             let busy = cache.waiting_pipelines().next().is_some();

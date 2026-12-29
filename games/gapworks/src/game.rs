@@ -4,6 +4,7 @@
 use crate::{
     bench::{Bench, Note, Tool},
     net::{Match, Online, Phase, Say},
+    maker::{Make, Maker, OWN, next_place},
     play::{Play, Trace, may_start},
     save::{self, Kind as RowKind, Settings, Story},
     tutor,
@@ -14,11 +15,12 @@ use oz_brick::{
     build::{Build, Finish, PartId, Source},
     catalog::def,
     control::{CHANNELS, Channel, Ctl, Mode as ChannelMode, Pad},
-    levels,
+    level::Level,
+    levels::{self, custom::{Kind, Plan}},
     part::{Family, Material},
     sim::Event,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Screen {
@@ -40,6 +42,9 @@ pub enum Screen {
     Typing,
     NewParts,
     Credits,
+    /// Levels of the player's own, and the editor.
+    Makers,
+    Maker,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +63,7 @@ pub enum Field {
     ChannelName(u8),
     JoinCode,
     FindPart,
+    LevelName,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -176,6 +182,7 @@ pub enum Act {
     Cheer(u8),
     Leave,
     CopyCode,
+    Make(Make),
     Dev(Dev),
 }
 
@@ -231,6 +238,16 @@ pub struct Game {
     pub best: HashMap<usize, Trace>,
     pub tries: u32,
     pub online: Option<Online>,
+    pub plans: Vec<Plan>,
+    pub maker: Maker,
+    /// The player's own level being played, when `level` is `OWN`.
+    pub course: Option<Arc<Level>>,
+    /// Goes up with every version of it.
+    stage: usize,
+    /// The place in `proven::all` of a machine that wins it.
+    winner: Option<usize>,
+    /// Playing to try out what is in the editor.
+    pub trying: bool,
     pub ask: Option<(&'static str, Act)>,
     pub field: Field,
     pub text: String,
@@ -273,7 +290,7 @@ impl Game {
         let camera = settings.camera;
         Self {
             screens: vec![Screen::Title], mode: Mode::Story, settings, stories: (0..save::SLOTS).map(save::load_story).collect(), current: None,
-            creative: Bench::default(), bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None,
+            creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
             fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
             online_level: 0, countdown: 0, clip: String::new(),
@@ -282,6 +299,15 @@ impl Game {
 
     pub fn screen(&self) -> Screen {
         *self.screens.last().unwrap_or(&Screen::Title)
+    }
+
+    /// The level that would be driven now.
+    pub fn here(&self) -> &Level {
+        match &self.course { Some(l) if self.level == OWN => l, _ => levels::number(self.level) }
+    }
+
+    pub fn making(&self) -> bool {
+        self.screen() == Screen::Maker
     }
 
     /// The pointer builds, rather than walking menus.
@@ -344,7 +370,13 @@ impl Game {
                 }
                 return self.go(Screen::Pause);
             }
+            Screen::Drive if self.trying => return self.act(Act::ToBench),
             Screen::Drive => return self.go(Screen::Pause),
+            Screen::Maker => {
+                if self.maker.cancel() { return }
+                if !self.maker.saved { self.make(Make::Save) }
+                self.maker.halt();
+            }
             Screen::Results => return self.act(Act::ToBench),
             Screen::Room => return self.act(Act::Ask("Leave the room?", Box::new(Act::Leave))),
             Screen::Settings => save::save_settings(&self.settings),
@@ -363,6 +395,10 @@ impl Game {
                 s.bench = Some(build);
                 save::save_story(i, s);
             }
+        }
+        if self.mode == Mode::Creative {
+            self.creative.build = self.bench.build.clone();
+            save::save_creative(&self.creative.build);
         }
         self.saved = self.bench.version;
         self.since_save = 0.0;
@@ -418,6 +454,8 @@ impl Game {
                 if let Some((_, yes)) = self.ask.take() { self.act(yes) }
             }
             Act::Slot(i) => {
+                self.save();
+                self.trying = false;
                 self.sound(Snd::Press);
                 self.current = Some(i);
                 self.mode = Mode::Story;
@@ -432,6 +470,8 @@ impl Game {
             }
             Act::EraseSlot(i) => { save::erase_story(i); self.stories[i] = None; self.sound(Snd::Remove) }
             Act::Creative => {
+                self.save();
+                self.trying = false;
                 self.sound(Snd::Press);
                 self.mode = Mode::Creative;
                 self.current = None;
@@ -523,10 +563,13 @@ impl Game {
                 self.sound(Snd::Back);
                 self.play = None;
                 self.result = None;
+                if std::mem::take(&mut self.trying) { return self.jump(&[Screen::Makers, Screen::Maker]) }
                 if self.mode == Mode::Online { self.jump(&[Screen::Room, Screen::Bench]) } else if self.mode == Mode::Story { self.jump(&[Screen::Story, Screen::Bench]) } else { self.jump(&[Screen::Bench]) }
                 self.show_new();
             }
             Act::Next => {
+                if self.trying { return self.act(Act::ToBench) }
+                if self.level == OWN { (self.play, self.result, self.tries, self.level) = (None, None, 0, 0); self.sound(Snd::Press); return self.jump(&[Screen::Makers]) }
                 self.play = None;
                 self.result = None;
                 self.tries = 0;
@@ -537,7 +580,8 @@ impl Game {
             }
             Act::Camera => { self.camera = (self.camera + 1) % save::CAMERAS.len() as u8; self.sound(Snd::Press); self.say(format!("Camera: {}", save::CAMERAS[self.camera as usize])) }
             Act::Watch => {
-                let winners: Vec<_> = oz_brick::proven::all().into_iter().filter(|w| w.0 as usize == self.level).collect();
+                let own = self.winner.filter(|_| self.level == OWN);
+                let winners: Vec<_> = oz_brick::proven::all().into_iter().enumerate().filter(|(i, w)| if self.level == OWN { own == Some(*i) } else { w.0 as usize == self.level }).map(|w| w.1).collect();
                 if winners.is_empty() { return self.say("Nobody has a trick for this one") }
                 let (n, d, s) = winners[self.tries as usize % winners.len()].clone();
                 self.tries += 1;
@@ -605,6 +649,7 @@ impl Game {
                     Field::ChannelName(c) => self.bench.build.channels[c as usize].name.clone(),
                     Field::JoinCode => String::new(),
                     Field::FindPart => self.find.clone(),
+                    Field::LevelName => self.maker.plan.name.clone(),
                 };
                 self.capitals = self.text.is_empty();
                 self.sound(Snd::Press);
@@ -646,7 +691,127 @@ impl Game {
             Act::Ready => self.ready(),
             Act::Cheer(c) => if let Some(o) = &mut self.online { o.say(Say::Cheer(c)) },
             Act::CopyCode => if let Some(code) = self.online.as_ref().and_then(Online::code) { let ok = oz_client::clipboard::copy(&code); self.say(if ok { "Code copied" } else { "No clipboard here" }) },
+            Act::Make(m) => self.make(m),
             Act::Dev(d) => self.develop(d),
+        }
+    }
+
+    /// Sets the level in the editor up to be driven.
+    fn lay(&mut self, plan: &Plan) {
+        self.stage += 1;
+        self.course = Some(Arc::new(plan.level()));
+        self.winner = plan.winner;
+        (self.level, self.tries) = (OWN, 0);
+        self.best.remove(&OWN);
+    }
+
+    fn make(&mut self, m: Make) {
+        let refuse = |g: &mut Self, why: &str| { g.sound(Snd::Refuse); g.say(why) };
+        match m {
+            Make::New => {
+                let mut plan = Plan { by: self.settings.name.clone(), ..Plan::default() };
+                let mut n = 2;
+                while self.plans.iter().any(|p| p.name == plan.name) { plan.name = format!("My Level {n}"); n += 1 }
+                self.sound(Snd::Press);
+                self.maker.open(plan);
+                self.go(Screen::Maker);
+            }
+            Make::Open(i) => {
+                let Some(p) = self.plans.get(i).cloned() else { return };
+                self.sound(Snd::Press);
+                self.maker.open(p);
+                self.go(Screen::Maker);
+            }
+            Make::Play(i) => {
+                let Some(p) = self.plans.get(i).cloned() else { return };
+                if let Some(why) = p.problem() { return refuse(self, &why) }
+                self.act(Act::Creative);
+                self.lay(&p);
+                self.say(format!("\"{}\": build something for it, then press Test drive", p.name));
+            }
+            Make::Erase(i) => if i < self.plans.len() { let p = self.plans.remove(i); save::erase_plan(&p.name); self.sound(Snd::Remove) },
+            Make::Share(i) => {
+                let Some(p) = self.plans.get(i) else { return };
+                let ok = oz_client::clipboard::copy(&save::share_plan(p));
+                self.say(if ok { "Copied. Paste it to a friend." } else { "No clipboard here" });
+            }
+            Make::Import => match oz_client::clipboard::paste().as_deref().and_then(save::unshare_plan) {
+                Some(mut p) => {
+                    // A friend's level never replaces one of yours.
+                    let (name, mut n) = (p.name.clone(), 2);
+                    while self.plans.iter().any(|q| q.name == p.name) { p.name = format!("{} {n}", name.chars().take(24).collect::<String>()); n += 1 }
+                    save::save_plan(&p);
+                    self.say(format!("\"{}\" is in your levels", p.name));
+                    self.plans.push(p);
+                    self.plans.sort_by_key(|p| p.name.to_lowercase());
+                    self.sound(Snd::Place);
+                }
+                None => refuse(self, "No shared level on the clipboard"),
+            },
+            Make::Save => {
+                let p = self.maker.plan.clone();
+                save::save_plan(&p);
+                self.say(format!("Saved \"{}\"", p.name));
+                self.plans.retain(|q| q.name != p.name);
+                self.plans.push(p);
+                self.plans.sort_by_key(|p| p.name.to_lowercase());
+                self.maker.saved = true;
+                self.sound(Snd::Place);
+            }
+            Make::Take(k) => { self.sound(Snd::Press); self.maker.take(k) }
+            Make::Undo => { let ok = self.maker.undo(); self.sound(if ok { Snd::Back } else { Snd::Refuse }) }
+            Make::Redo => { let ok = self.maker.redo(); self.sound(if ok { Snd::Press } else { Snd::Refuse }) }
+            Make::Delete => match self.maker.delete() { Ok(()) => self.sound(Snd::Remove), Err(e) => refuse(self, e) },
+            Make::Duplicate => match self.maker.duplicate() { Ok(()) => self.sound(Snd::Place), Err(e) => refuse(self, e) },
+            Make::Size(i, by) => { let ok = self.maker.edit(|p| { let step = if p.kind == Kind::Bridge { 3.2 } else if i == 1 || p.size[i] < 4.0 { 0.5 } else { 1.0 }; p.size[i] += step * by as f32; }); self.sound(if ok { Snd::Hover } else { Snd::Refuse }) }
+            Make::Move(i, by) => { let ok = self.maker.edit(|p| p.at[i] += if i == 1 { 0.5 } else { 1.0 } * by as f32); if ok && let Some(p) = self.maker.piece() && p.kind.spec().top { self.maker.level = p.at[1] } self.sound(if ok { Snd::Hover } else { Snd::Refuse }) }
+            Make::Turn(by) => { let ok = self.maker.edit(|p| p.turn += by as i16 * if p.kind == Kind::Fan { 90 } else { 15 }); self.sound(if ok { Snd::Turn } else { Snd::Refuse }) }
+            Make::Dial(by) => { let ok = self.maker.edit(|p| if let Some((d, _)) = p.kind.spec().dial { p.dial = ((p.dial / d.step).round() + by as f32) * d.step }); self.sound(if ok { Snd::Hover } else { Snd::Refuse }) }
+            Make::Ground(g) => { self.maker.edit(|p| p.ground = g); self.sound(Snd::Paint) }
+            Make::Colour(c) => { self.maker.edit(|p| p.colour = c); self.sound(Snd::Paint) }
+            Make::Drop => { let ok = self.maker.drop(); self.sound(if ok { Snd::Place } else { Snd::Refuse }) }
+            Make::Place(by) => { self.maker.change(|p| p.place = next_place(p.place, by)); self.sound(Snd::Press) }
+            Make::Gravity(by) => { self.maker.change(|p| p.gravity = (p.gravity as i32 + by * 5).clamp(15, 200) as u16); self.sound(Snd::Hover) }
+            // What earns a star changes nothing about the course.
+            Make::Parts(by) => { let m = &mut self.maker; m.plan.par_parts = (m.plan.par_parts as i32 + by).clamp(1, 200) as usize; m.saved = false; m.version += 1; self.sound(Snd::Hover) }
+            Make::Time(by) => { let m = &mut self.maker; m.plan.par_time = (m.plan.par_time + by as f32).clamp(1.0, 300.0); m.saved = false; m.version += 1; self.sound(Snd::Hover) }
+            Make::Check => {
+                if let Some(why) = self.maker.plan.problem() { return refuse(self, &why) }
+                self.sound(Snd::Press);
+                self.maker.ask();
+            }
+            Make::Stop => { self.sound(Snd::Back); self.maker.halt() }
+            Make::Test | Make::Bench => {
+                let plan = self.maker.plan.clone();
+                if let Some(why) = plan.problem() { return refuse(self, &why) }
+                self.maker.cancel();
+                if m == Make::Bench {
+                    self.make(Make::Save);
+                    self.act(Act::Creative);
+                    self.lay(&plan);
+                    return;
+                }
+                if self.mode != Mode::Creative {
+                    // The story's bench goes back where it belongs first.
+                    self.save();
+                    self.mode = Mode::Creative;
+                    (self.current, self.lesson) = (None, None);
+                    let last = self.creative.build.clone();
+                    self.open_bench(last);
+                }
+                self.lay(&plan);
+                self.trying = true;
+                // Your own machine if there is one, or one of ours to try it with.
+                let mine = [&self.bench.build, &self.creative.build].into_iter().find(|b| !b.wires.is_empty() && may_start(b, self.here()).is_ok()).cloned();
+                let build = mine.unwrap_or_else(|| {
+                    let all = oz_brick::proven::all();
+                    let (n, d, _) = &all[plan.winner.filter(|w| *w < all.len()).unwrap_or_else(|| all.iter().position(|w| w.0 == 5).unwrap_or(0))];
+                    d.build(*n)
+                });
+                self.say(format!("Driving \"{}\". Esc goes back to the editor.", build.name));
+                self.sound(Snd::Go);
+                self.start(build, None);
+            }
         }
     }
 
@@ -682,6 +847,14 @@ impl Game {
             },
             Field::FindPart => { self.find = clean.to_lowercase(); if self.bench.tool != Tool::Build { self.bench.use_tool(Tool::Build) } }
             _ if clean.is_empty() => {}
+            Field::LevelName => {
+                // Under its new name it is the same level, not a copy.
+                let old = self.maker.plan.name.clone();
+                self.maker.plan.name = clean;
+                self.maker.plan.tidy();
+                if old != self.maker.plan.name && self.plans.iter().any(|p| p.name == old) { save::erase_plan(&old); self.plans.retain(|p| p.name != old) }
+                self.make(Make::Save);
+            }
             Field::BuildName => self.bench.change(|b| b.name = clean.chars().take(24).collect()),
             Field::SaveAs => { self.bench.change(|b| b.name = clean.chars().take(24).collect()); self.act(Act::Save) }
             Field::PlayerName => { self.settings.name = clean; self.settings.tidy(); save::save_settings(&self.settings) }
@@ -753,7 +926,7 @@ impl Game {
         let _ = watch;
         self.bench.cancel();
         let b = self.bench.build.clone();
-        if let Err(why) = may_start(&b, self.level) {
+        if let Err(why) = may_start(&b, self.here()) {
             self.sound(Snd::Refuse);
             return self.say(why);
         }
@@ -761,7 +934,7 @@ impl Game {
         self.sound(Snd::Go);
         self.start(b, None);
         if self.settings.tips && self.tries >= 3 && self.mode == Mode::Story && self.tries % 3 == 0 {
-            self.say(format!("Tip: {}", levels::number(self.level).tip));
+            self.say(format!("Tip: {}", self.here().tip));
         }
     }
 
@@ -771,7 +944,10 @@ impl Game {
 
     fn start_on(&mut self, level: usize, b: Build, pilot: Option<(oz_brick::designs::Design, oz_brick::designs::Style)>) {
         self.plays += 1;
-        let mut p = Play::new(self.plays, level, vec![(b, 0.0)], 0, false);
+        let mut p = match &self.course {
+            Some(l) if level == OWN => Play::on(self.plays, OWN, self.stage, l.clone(), vec![(b, 0.0)], 0, false),
+            _ => Play::new(self.plays, level, vec![(b, 0.0)], 0, false),
+        };
         if pilot.is_none() {
             self.tries += 1;
         }
@@ -779,7 +955,7 @@ impl Game {
         self.play = Some(p);
         self.result = None;
         let base: &[Screen] = match self.mode { Mode::Story => &[Screen::Story, Screen::Bench, Screen::Drive], Mode::Creative => &[Screen::Bench, Screen::Drive], Mode::Online => &[Screen::Room, Screen::Bench, Screen::Drive] };
-        self.jump(base);
+        if self.trying { self.jump(&[Screen::Makers, Screen::Maker, Screen::Drive]) } else { self.jump(base) }
     }
 
     fn show_new(&mut self) {
@@ -789,7 +965,7 @@ impl Game {
     fn finish(&mut self) {
         let Some(p) = &self.play else { return };
         let Some(time) = p.now.finished[p.me] else { return };
-        let level = levels::number(p.level);
+        let level = p.course.clone();
         let parts = p.builds[p.me].parts.len();
         let watched = p.pilot.is_some();
         let stars = level.stars(time, parts);
@@ -810,6 +986,12 @@ impl Game {
             }
             if self.lesson.is_some() && number == 1 { self.act(Act::SkipLesson) }
             self.save();
+        }
+        if number == OWN && !watched {
+            // Its maker (or anybody here) has done it.
+            let name = level.name.to_string();
+            if self.trying { self.maker.plan.won = true; self.maker.version += 1 }
+            if let Some(p) = self.plans.iter_mut().find(|p| p.name == name && !p.won) { p.won = true; save::save_plan(p) }
         }
         self.sound(Snd::Win);
         self.result = Some(Result { stars, time, parts, better, shown: 0.0, watched });
@@ -833,6 +1015,7 @@ impl Game {
         }
         if let Some(s) = self.slot_mut() { s.seconds += dt }
         self.tick_lesson();
+        self.maker.listen();
         self.tick_demo(dt);
 
         let live = matches!(self.screen(), Screen::Drive | Screen::Results) || self.mode == Mode::Online;
@@ -935,7 +1118,7 @@ impl Game {
     fn ready(&mut self) {
         let Some(o) = &self.online else { return };
         let build = o.room.phase == Phase::Build;
-        if build && let Err(why) = may_start(&self.bench.build, self.level) {
+        if build && let Err(why) = may_start(&self.bench.build, self.here()) {
             self.sound(Snd::Refuse);
             return self.say(why);
         }
@@ -949,7 +1132,7 @@ impl Game {
         let before = (o.room.phase, o.room.round);
         let old = o.room.clone();
         let mine = o.mine().is_some_and(|p| p.ready);
-        let draft = (!mine && may_start(&self.bench.build, self.level).is_ok()).then_some(&self.bench.build);
+        let draft = (!mine && may_start(&self.bench.build, self.here()).is_ok()).then_some(&self.bench.build);
         o.update(dt, pad, draft, &self.settings);
         if o.room != old { self.version += 1 }
         if let Some(t) = o.trouble.take() {
@@ -1164,6 +1347,61 @@ mod tests {
         g.act(Act::Undo);
         assert_eq!(g.bench.build.wires[0].gain.abs(), 1.0);
         assert_eq!(g.bench.build.wires.len(), 2);
+    }
+
+    #[test]
+    fn making_a_level_driving_it_and_keeping_it() {
+        let mut g = game();
+        g.act(Act::Go(Screen::Makers));
+        g.act(Act::Make(Make::New));
+        assert!(g.making());
+        g.maker.picked = Some(0);
+        g.act(Act::Make(Make::Move(0, -2)));
+        g.act(Act::Make(Make::Test));
+        assert!(g.driving() && g.trying && g.level == OWN);
+        wait(&mut g, 12.0, Pad::default().with(Ctl::LUp, 1.0));
+        assert_eq!(g.screen(), Screen::Results);
+        assert!(g.maker.plan.won, "winning it proves it");
+        g.act(Act::Next);
+        assert!(g.making() && g.play.is_none() && !g.trying);
+        g.act(Act::Make(Make::Save));
+        g.act(Act::Back);
+        assert_eq!((g.screen(), g.plans.len()), (Screen::Makers, 1));
+        // Playing it is like any other level, with a bench to build on.
+        g.act(Act::Make(Make::Play(0)));
+        assert!(g.building() && g.level == OWN && g.here().name == "My Level");
+        g.act(Act::Starter);
+        g.bench.change(tests_wire);
+        g.act(Act::Test);
+        wait(&mut g, 12.0, Pad::default().with(Ctl::LUp, 1.0));
+        assert_eq!(g.screen(), Screen::Results);
+        g.act(Act::Next);
+        assert_eq!(g.screen(), Screen::Makers);
+    }
+
+    #[test]
+    fn trying_a_level_leaves_the_story_machine_alone() {
+        let mut g = game();
+        g.act(Act::Slot(0));
+        g.act(Act::Starter);
+        let mine = g.bench.build.clone();
+        g.act(Act::Go(Screen::Makers));
+        g.act(Act::Make(Make::New));
+        g.act(Act::Make(Make::Test));
+        g.act(Act::Back);
+        assert!(g.making());
+        assert_eq!(g.stories[0].as_ref().unwrap().bench.as_ref(), Some(&mine));
+        g.act(Act::Creative);
+        assert!(g.bench.build.parts.is_empty(), "nor does it turn up in creative");
+    }
+
+    #[test]
+    fn a_shared_level_survives_the_trip() {
+        let mut p = Plan::default();
+        for k in Kind::ALL { p.pieces.push(oz_brick::levels::custom::Piece::new(k, Vec3::new(20.0, 0.5, 0.0))) }
+        p.tidy();
+        assert_eq!(save::unshare_plan(&format!("look at this:\n{}\n", save::share_plan(&p))), Some(p));
+        assert_eq!(save::unshare_plan("GAPLEVEL1:{\"name\":3}"), None);
     }
 
     #[test]

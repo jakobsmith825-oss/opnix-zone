@@ -176,6 +176,7 @@ pub fn level_pile(l: &Level) -> Pile {
         s.at(Transform::from_translation((w.lo + w.hi) * 0.5 + Vec3::Y * ((w.hi.y - w.lo.y) * 0.5 - 0.1))).block(Vec3::new(w.hi.x - w.lo.x, 0.2, w.hi.z - w.lo.z), 0.05);
         out.push((s, [0.05, 0.3, 0.5], false));
     }
+    if l.goal.hi.x <= l.goal.lo.x { return out }
     let mut s = Shape::new();
     s.at(Transform::from_xyz(l.goal.lo.x + 1.0, l.goal.lo.y + 6.0, -8.0)).block(Vec3::new(0.6, 12.0, 0.6), 0.1);
     s.at(Transform::from_xyz(l.goal.lo.x + 4.4, l.goal.lo.y + 9.5, -8.0)).block(Vec3::new(6.0, 4.0, 0.4), 0.1);

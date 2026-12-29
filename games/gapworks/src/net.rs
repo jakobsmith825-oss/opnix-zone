@@ -202,7 +202,7 @@ impl Party {
     /// Only machines that could have been built here are let in.
     fn hand_in(&mut self, from: u64, b: Build) -> bool {
         let owned = self.parts_level();
-        let fair = self.room.phase == Phase::Build && sound(&b) && b.parts.iter().all(|p| p.def().unlock < owned) && crate::play::may_start(&b, self.room.level as usize).is_ok();
+        let fair = self.room.phase == Phase::Build && sound(&b) && b.parts.iter().all(|p| p.def().unlock < owned) && crate::play::may_start(&b, levels::number(self.room.level as usize)).is_ok();
         if fair {
             self.builds.retain(|x| x.0 != from);
             self.builds.push((from, b));

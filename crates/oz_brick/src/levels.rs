@@ -3,6 +3,7 @@
 //! Every one is won by at least two different reference machines using only parts unlocked by
 //! then: see `tests/winnable.rs`.
 
+pub mod custom;
 mod more;
 mod odd;
 

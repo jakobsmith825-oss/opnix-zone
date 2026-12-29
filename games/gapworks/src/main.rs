@@ -8,6 +8,8 @@ mod drive;
 mod font;
 mod game;
 mod hud;
+mod maker;
+mod maker_view;
 mod net;
 mod panels;
 mod play;
