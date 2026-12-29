@@ -18,6 +18,8 @@ pub struct Snap {
     /// By machine, by body.
     pub bodies: Vec<Vec<Pose>>,
     pub props: Vec<Pose>,
+    /// Props not known to be where they began.
+    pub moved: Vec<bool>,
     pub movers: Vec<Pose>,
     pub ropes: Vec<Vec<RopeView>>,
     /// By machine, by part: what its device was told or says.
@@ -38,6 +40,7 @@ impl Snap {
             time: s.time,
             bodies: n.clone().map(|m| s.body_poses(m).collect()).collect(),
             props: s.prop_poses().collect(),
+            moved: (0..s.prop_poses().count()).map(|i| s.prop_moved(i)).collect(),
             movers: s.mover_poses().collect(),
             ropes: n.clone().map(|m| s.rope_views(m).collect()).collect(),
             inputs: s.machines.iter().map(|m| m.states.iter().map(|d| if d.output != 0.0 { d.output } else { d.input }).collect()).collect(),
@@ -56,7 +59,8 @@ impl Snap {
 pub struct Frame {
     pub time: f32,
     bodies: Vec<Vec<[i16; 7]>>,
-    props: Vec<[i16; 7]>,
+    /// Only those that something has touched.
+    props: Vec<(u16, [i16; 7])>,
     movers: Vec<[i16; 7]>,
     ropes: Vec<Vec<([i16; 6], u16, bool)>>,
     inputs: Vec<Vec<i8>>,
@@ -97,7 +101,7 @@ impl Frame {
         Self {
             time: s.time,
             bodies: s.bodies.iter().map(|m| m.iter().map(pose).collect()).collect(),
-            props: s.props.iter().map(pose).collect(),
+            props: s.props.iter().enumerate().filter(|(i, _)| s.moved.get(*i) != Some(&false)).map(|(i, p)| (i as u16, pose(p))).collect(),
             movers: s.movers.iter().map(pose).collect(),
             ropes: s.ropes.iter().map(|m| m.iter().map(|r| { let (a, b) = (point(r.a), point(r.b)); ([a[0], a[1], a[2], b[0], b[1], b[2]], (r.length * 64.0).clamp(0.0, 65535.0) as u16, r.bungee) }).collect()).collect(),
             inputs: s.inputs.iter().map(|m| m.iter().map(|v| (v * 100.0) as i8).collect()).collect(),
@@ -111,11 +115,18 @@ impl Frame {
         }
     }
 
-    pub fn snap(&self) -> Snap {
+    /// `was` tells where the things are that this frame does not mention.
+    pub fn snap(&self, was: &Snap) -> Snap {
+        let (mut props, mut moved) = (was.props.clone(), was.moved.clone());
+        for (i, p) in &self.props {
+            if let Some(at) = props.get_mut(*i as usize) { *at = unpose(p) }
+            if let Some(m) = moved.get_mut(*i as usize) { *m = true }
+        }
         Snap {
             time: self.time,
             bodies: self.bodies.iter().map(|m| m.iter().map(unpose).collect()).collect(),
-            props: self.props.iter().map(unpose).collect(),
+            props,
+            moved,
             movers: self.movers.iter().map(unpose).collect(),
             ropes: self.ropes.iter().map(|m| m.iter().map(|(p, l, bungee)| RopeView { a: unpoint([p[0], p[1], p[2]]), b: unpoint([p[3], p[4], p[5]]), length: *l as f32 / 64.0, bungee: *bungee }).collect()).collect(),
             inputs: self.inputs.iter().map(|m| m.iter().map(|v| *v as f32 / 100.0).collect()).collect(),
@@ -199,6 +210,7 @@ impl Play {
     pub fn new(id: u64, level: usize, builds: Vec<(Build, f32)>, me: usize, bump: bool) -> Self {
         let mut sim = Sim::new(levels::number(level).clone());
         sim.set_bump(bump);
+        crate::scenery::around(levels::number(level), level as u32).solidify(&mut sim);
         for (b, lane) in &builds {
             sim.add_machine(b.clone(), *lane);
         }
@@ -258,7 +270,7 @@ impl Play {
         }
         // Start from what is on screen, so a late frame never jumps back.
         self.before = self.blend();
-        self.now = frame.snap();
+        self.now = frame.snap(&self.before);
         self.mix = 0.0;
         self.events.extend(frame.events.iter().map(|n| n.event()));
     }
@@ -345,7 +357,7 @@ mod tests {
             p.advance(1.0 / 60.0, Pad::default());
         }
         let f = Frame::of(&p.now, &[]);
-        let s = f.snap();
+        let s = f.snap(&p.now);
         for (a, b) in p.now.bodies[0].iter().zip(&s.bodies[0]) {
             assert!(a.at.distance(b.at) < 0.02 && a.rot.angle_between(b.rot) < 0.01);
         }

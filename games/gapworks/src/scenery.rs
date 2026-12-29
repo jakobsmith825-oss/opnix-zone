@@ -1,11 +1,13 @@
-//! The room around a level: walls, furniture and big everyday things. Only for looking at, and
-//! never inside the lane the machines drive in. One stud is about a centimetre and a half, the
+//! The room around a level: walls, furniture and big everyday things, never inside the lane the
+//! machines drive in. All of it is solid, so what falls off the course lands on the furniture and
+//! the floor, and small things there get knocked about. One stud is about a centimetre and a half, the
 //! floor is 46 studs below the desk tops, and the camera mostly looks from +z towards -z.
 
 use bevy::math::{Quat, Vec3, vec3};
 use oz_brick::{
     level::{Ground, Level, Place},
     part::Prim,
+    sim::{Pose, Sim, Thing},
 };
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -23,6 +25,8 @@ pub struct Bit {
     pub colour: u32,
     /// Shines by itself, this strongly.
     pub glow: f32,
+    /// Bubbles, falling snow and clouds are not.
+    pub solid: bool,
 }
 
 /// Everything a place needs besides the level itself.
@@ -33,6 +37,8 @@ pub struct Set {
     pub supports: Vec<Bit>,
     /// Walls and floor: they catch shadows, and let the sun in from outside.
     pub shell: Vec<Bit>,
+    /// Things that are not fixed to anything, each made of a few bits.
+    pub loose: Vec<Vec<Bit>>,
     /// Lamps: where, colour, brightness, reach.
     pub lamps: Vec<(Vec3, u32, f32, f32)>,
     seed: u32,
@@ -73,6 +79,9 @@ pub fn mood(place: Place) -> Mood {
         Place::Beach => Mood { sun: 0xfff0cc, lux: 17000.0, sky: 0x86c4f2, side: 0xd8ecf4, below: 0xd4bc84, fill: 720.0, air: 0xb4dcf2, ..open },
         Place::Winter => Mood { sun: 0xffeedd, lux: 10000.0, towards: vec3(0.8, -0.7, -0.5), sky: 0xa8c4e6, side: 0xdce8f4, below: 0xc8d8e8, fill: 720.0, air: 0xcfdeec, far: 900.0, ..open },
         Place::Site => Mood { sun: 0xffdcae, lux: 12000.0, towards: vec3(0.8, -0.8, -0.45), sky: 0xa4c0da, side: 0xe0ccb0, below: 0x8a7050, fill: 560.0, air: 0xd8c8b0, ..open },
+        Place::Party => Mood { sun: 0xffe0c8, lux: 9500.0, sky: 0xfff0f4, side: 0xf0d4dc, below: 0xa88890, fill: 560.0, air: 0xe8c4cc, ..room },
+        Place::Attic => Mood { sun: 0xb8c4ff, lux: 3200.0, towards: vec3(0.7, -0.9, -0.4), sky: 0x5a5c84, side: 0x4a4050, below: 0x2c2220, fill: 430.0, air: 0x282434, far: 700.0, ..room },
+        Place::Moon => Mood { sun: 0xffffff, lux: 15000.0, towards: vec3(0.9, -0.7, -0.4), sky: 0x20243c, side: 0x34364c, below: 0x585860, fill: 360.0, air: 0x06070f, far: 1600.0, ..open },
         Place::Museum => Mood { sun: 0xa8c0ff, lux: 2600.0, sky: 0x4a5680, side: 0x3a3a50, below: 0x2a2420, fill: 430.0, air: 0x1a1c2c, far: 900.0, ..room },
     }
 }
@@ -98,7 +107,40 @@ const BRASS: u32 = 0xc9a24a;
 const BRIGHTS: [u32; 8] = [RED, BLUE, GREEN, YELLOW, ORANGE, TEAL, PURPLE, CREAM];
 const UP: Quat = Quat::from_xyzw(0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
 
+fn thing(b: &Bit, from: Vec3) -> Thing {
+    Thing { prim: b.prim, at: b.at - from, rot: b.rot, ground: b.ground }
+}
+
+/// Where a loose thing is held: the middle of what it is made of.
+pub fn middle(bits: &[Bit]) -> Vec3 {
+    bits.iter().map(|b| b.at).sum::<Vec3>() / bits.len().max(1) as f32
+}
+
+/// The foot of the flag at the finish.
+pub fn flag_pole(goal: Vec3) -> Vec3 {
+    vec3(goal.x + 1.0, goal.y + 0.5, -14.6)
+}
+
 impl Set {
+    /// Hands everything here to the physics.
+    pub fn solidify(&self, sim: &mut Sim) {
+        let goal = sim.level.goal;
+        let pole = Thing { prim: Prim::Disc(0.35, 24.0), at: flag_pole(goal.lo) + Vec3::Y * 12.0, rot: UP, ground: Ground::Metal };
+        let still = self.bits.iter().chain(&self.supports).chain(&self.shell).filter(|b| b.solid).map(|b| thing(b, Vec3::ZERO));
+        sim.surround(still.chain([pole]), self.loose.iter().map(|bits| {
+            let at = middle(bits);
+            (Pose { at, rot: Quat::IDENTITY }, bits.iter().map(|b| thing(b, at)).collect())
+        }));
+    }
+
+    /// What `make` adds is one thing that can be pushed around.
+    fn loose(&mut self, make: impl FnOnce(&mut Self)) {
+        let kept = self.bits.len();
+        make(self);
+        let bits = self.bits.split_off(kept);
+        if !bits.is_empty() { self.loose.push(bits) }
+    }
+
     fn roll(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 17;
@@ -115,7 +157,7 @@ impl Set {
     }
 
     fn put(&mut self, prim: Prim, at: Vec3, ground: Ground, colour: u32) -> &mut Bit {
-        self.bits.push(Bit { prim, at, rot: Quat::IDENTITY, ground, colour, glow: 0.0 });
+        self.bits.push(Bit { prim, at, rot: Quat::IDENTITY, ground, colour, glow: 0.0, solid: true });
         self.bits.last_mut().unwrap()
     }
 
@@ -257,9 +299,9 @@ impl Set {
             let (w, d, h) = (self.between(15.0, 19.0), self.between(11.0, 14.0), self.between(1.6, 3.4));
             let (c, turn) = (self.pick(&BRIGHTS), self.between(-0.25, 0.25));
             let mid = vec3(at.x, y + h * 0.5, at.z);
-            for (size, colour) in [(vec3(w, h, d), c), (vec3(w - 0.7, h - 0.7, d + 0.12), WHITE)] {
-                self.put(Prim::Block(size), mid, Ground::Paper, colour).rot = Quat::from_rotation_y(turn);
-            }
+            self.loose(|s| for (size, colour) in [(vec3(w, h, d), c), (vec3(w - 0.7, h - 0.7, d + 0.12), WHITE)] {
+                s.put(Prim::Block(size), mid, Ground::Paper, colour).rot = Quat::from_rotation_y(turn);
+            });
             y += h;
         }
     }
@@ -292,15 +334,17 @@ impl Set {
     }
 
     fn chair(&mut self, x: f32, z: f32, turn: f32, colour: u32, ground: Ground) {
-        let q = Quat::from_rotation_y(turn);
-        let base = vec3(x, FLOOR, z);
-        let part = |s: &mut Self, at: Vec3, size: Vec3| { s.put(Prim::Block(size), base + q * at, ground, colour).rot = q };
-        part(self, vec3(0.0, 28.0, 0.0), vec3(26.0, 2.0, 26.0));
-        for (a, b) in [(-11.0, -11.0), (11.0, -11.0), (-11.0, 11.0), (11.0, 11.0)] {
-            part(self, vec3(a, 13.5, b), vec3(2.2, 27.0, 2.2));
-        }
-        for a in [-11.0, 11.0] { part(self, vec3(a, 43.0, -12.0), vec3(2.2, 30.0, 2.0)) }
-        for y in [38.0, 46.0, 54.0] { part(self, vec3(0.0, y, -12.0), vec3(22.0, 4.0, 1.4)) }
+        self.loose(|s| {
+            let q = Quat::from_rotation_y(turn);
+            let base = vec3(x, FLOOR, z);
+            let part = |s: &mut Self, at: Vec3, size: Vec3| { s.put(Prim::Block(size), base + q * at, ground, colour).rot = q };
+            part(s, vec3(0.0, 28.0, 0.0), vec3(26.0, 2.0, 26.0));
+            for (a, b) in [(-11.0, -11.0), (11.0, -11.0), (-11.0, 11.0), (11.0, 11.0)] {
+                part(s, vec3(a, 13.5, b), vec3(2.2, 27.0, 2.2));
+            }
+            for a in [-11.0, 11.0] { part(s, vec3(a, 43.0, -12.0), vec3(2.2, 30.0, 2.0)) }
+            for y in [38.0, 46.0, 54.0] { part(s, vec3(0.0, y, -12.0), vec3(22.0, 4.0, 1.4)) }
+        });
     }
 
     fn sofa(&mut self, x: f32, z: f32, wide: f32, colour: u32, cushion: u32) {
@@ -332,13 +376,15 @@ impl Set {
     // -------------------------------------------------------------------- things on tables
 
     fn mug(&mut self, at: Vec3, colour: u32) {
-        self.can(at, 3.0, 6.6, Ground::Plastic, colour);
-        self.can(at + Vec3::Y * 6.3, 2.6, 0.34, Ground::Plastic, 0x3a2418);
-        for i in 0..6 {
-            let a = |i: usize| -FRAC_PI_2 + i as f32 / 6.0 * PI;
-            let p = |i: usize| at + vec3(2.8 + a(i).cos() * 2.1, 3.4 + a(i).sin() * 2.0, 0.0);
-            self.stick(p(i), p(i + 1), 0.42, Ground::Plastic, colour);
-        }
+        self.loose(|s| {
+            s.can(at, 3.0, 6.6, Ground::Plastic, colour);
+            s.can(at + Vec3::Y * 6.3, 2.6, 0.34, Ground::Plastic, 0x3a2418);
+            for i in 0..6 {
+                let a = |i: usize| -FRAC_PI_2 + i as f32 / 6.0 * PI;
+                let p = |i: usize| at + vec3(2.8 + a(i).cos() * 2.1, 3.4 + a(i).sin() * 2.0, 0.0);
+                s.stick(p(i), p(i + 1), 0.42, Ground::Plastic, colour);
+            }
+        });
     }
 
     fn pencil(&mut self, a: Vec3, b: Vec3, colour: u32) {
@@ -350,24 +396,28 @@ impl Set {
     }
 
     fn pencil_cup(&mut self, at: Vec3, colour: u32) {
-        self.can(at, 3.0, 7.0, Ground::Metal, colour);
-        for i in 0..5 {
-            let a = i as f32 * 1.3;
-            let out = vec3(a.cos(), 0.0, a.sin());
-            let c = self.pick(&BRIGHTS);
-            self.pencil(at + vec3(0.0, 1.0, 0.0) + out * 0.6, at + Vec3::Y * (11.0 + (i % 3) as f32 * 1.3) + out * 2.8, c);
-        }
+        self.loose(|s| {
+            s.can(at, 3.0, 7.0, Ground::Metal, colour);
+            for i in 0..5 {
+                let a = i as f32 * 1.3;
+                let out = vec3(a.cos(), 0.0, a.sin());
+                let c = s.pick(&BRIGHTS);
+                s.pencil(at + vec3(0.0, 1.0, 0.0) + out * 0.6, at + Vec3::Y * (11.0 + (i % 3) as f32 * 1.3) + out * 2.8, c);
+            }
+        });
     }
 
-    fn pot(&mut self, at: Vec3, s: f32) {
-        self.can(at, s * 0.9, s * 1.5, Ground::Brick, 0xb8653e);
-        self.can(at + Vec3::Y * s * 1.4, s * 1.05, s * 0.35, Ground::Brick, 0xc4714a);
-        for i in 0..9 {
-            let a = i as f32 * 2.4;
-            let r = s * (0.25 + 0.1 * (i % 4) as f32);
-            let c = self.pick(&[LEAF, 0x3e7a3a, 0x6aa04a]);
-            self.ball(at + vec3(a.cos() * s * 0.75, s * (2.1 + 0.28 * (i % 5) as f32), a.sin() * s * 0.75), r + s * 0.3, Ground::Grass, c);
-        }
+    fn pot(&mut self, at: Vec3, big: f32) {
+        self.loose(|s| {
+            s.can(at, big * 0.9, big * 1.5, Ground::Brick, 0xb8653e);
+            s.can(at + Vec3::Y * big * 1.4, big * 1.05, big * 0.35, Ground::Brick, 0xc4714a);
+            for i in 0..9 {
+                let a = i as f32 * 2.4;
+                let r = big * (0.25 + 0.1 * (i % 4) as f32);
+                let c = s.pick(&[LEAF, 0x3e7a3a, 0x6aa04a]);
+                s.ball(at + vec3(a.cos() * big * 0.75, big * (2.1 + 0.28 * (i % 5) as f32), a.sin() * big * 0.75), r + big * 0.3, Ground::Grass, c);
+            }
+        });
     }
 
     /// A tall plant with big leaves, on the floor.
@@ -418,13 +468,15 @@ impl Set {
             let a = i as f32 * 2.399;
             let r = size * 1.1 * (i as f32).sqrt();
             let (c, t) = (self.pick(&BRIGHTS), self.between(0.0, 1.5));
-            self.put(Prim::Block(Vec3::splat(size)), at + vec3(a.cos() * r, size * 0.5, a.sin() * r), Ground::Wood, c).rot = Quat::from_rotation_y(t);
+            self.loose(|s| s.put(Prim::Block(Vec3::splat(size)), at + vec3(a.cos() * r, size * 0.5, a.sin() * r), Ground::Wood, c).rot = Quat::from_rotation_y(t));
         }
     }
 
     fn crate_box(&mut self, at: Vec3, size: Vec3, colour: u32) {
-        self.put(Prim::Block(size), at + Vec3::Y * size.y * 0.5, Ground::Paper, colour);
-        self.put(Prim::Block(vec3(size.x + 0.2, size.y + 0.2, size.z * 0.14)), at + Vec3::Y * size.y * 0.5, Ground::Plastic, 0xd9c49a);
+        self.loose(|s| {
+            s.put(Prim::Block(size), at + Vec3::Y * size.y * 0.5, Ground::Paper, colour);
+            s.put(Prim::Block(vec3(size.x + 0.2, size.y + 0.2, size.z * 0.14)), at + Vec3::Y * size.y * 0.5, Ground::Plastic, 0xd9c49a);
+        });
     }
 
     fn pendant(&mut self, at: Vec3, ceiling: f32, colour: u32, light: u32) {
@@ -536,7 +588,8 @@ impl Set {
     fn cloud(&mut self, at: Vec3, s: f32) {
         for i in 0..7 {
             let t = i as f32 / 6.0 - 0.5;
-            self.ball(at + vec3(t * s * 3.6, (0.25 - t * t) * s * 1.6, ((i * 3) % 4) as f32 * s * 0.18), s * (0.95 - t.abs()), Ground::Paper, 0xffffff).glow = 0.35;
+            let b = self.ball(at + vec3(t * s * 3.6, (0.25 - t * t) * s * 1.6, ((i * 3) % 4) as f32 * s * 0.18), s * (0.95 - t.abs()), Ground::Paper, 0xffffff);
+            (b.glow, b.solid) = (0.35, false);
         }
     }
 }
@@ -579,7 +632,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.bed(x0 + 6.0, x0 + 118.0, 58.0, 118.0, 0x3f6fae);
             s.rug([-10.0, 26.0], [90.0, 88.0], 0xc4574a, CREAM);
             s.blocks(v(42.0, FLOOR + 1.0, 46.0), 9, 7.0);
-            s.chair(24.0, 34.0, 2.7, PINE, G::Wood);
+            s.chair(24.0, 46.0, 2.7, PINE, G::Wood);
             s.picture(-34.0, 48.0, -78.0, 34.0, 26.0, WALNUT);
             s.pot(v(62.0, 15.0 - 1.0, -74.0), 3.4);
             s.door(x1 - 40.0, -78.0, 0xe8dcc6);
@@ -608,8 +661,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             for zz in [-52.0, -47.0] { s.span([-26.0, 8.0, zz - 0.8], [-14.0, 18.0, zz + 0.8], G::Fabric, 0xc48a4c); }
             for (i, c) in [0xd8b070, 0x7a4a2c, 0xe8e0d0].into_iter().enumerate() {
                 let p = v(2.0 + i as f32 * 12.0, -2.0, -56.0);
-                s.can(p, 4.8, 13.0 - i as f32 * 1.5, G::Paper, c);
-                s.can(p + Vec3::Y * (13.0 - i as f32 * 1.5), 5.0, 2.0, G::Wood, PINE);
+                s.loose(|s| { s.can(p, 4.8, 13.0 - i as f32 * 1.5, G::Paper, c); s.can(p + Vec3::Y * (13.0 - i as f32 * 1.5), 5.0, 2.0, G::Wood, PINE); });
             }
             s.can(v(48.0, -2.0, -46.0), 5.0, 2.0, G::Wood, WALNUT);
             s.can(v(48.0, 0.0, -46.0), 12.0, 3.4, G::Wood, WALNUT);
@@ -650,21 +702,21 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.table([-46.0, -88.0], [70.0, -52.0], -2.0, G::Wood, WALNUT);
             s.span([-40.0, -2.0, -78.0], [-14.0, 10.0, -62.0], G::Metal, RED);
             s.span([-38.0, 10.0, -72.0], [-16.0, 12.0, -68.0], G::Metal, DARK);
-            for i in 0..4 { let c = s.pick(&BRIGHTS); let p = v(0.0 + i as f32 * 9.5, -2.0, -72.0); s.can(p, 4.2, 10.0, G::Metal, STEEL); s.can(p + Vec3::Y * 2.0, 4.3, 5.5, G::Paper, c); }
+            for i in 0..4 { let c = s.pick(&BRIGHTS); let p = v(0.0 + i as f32 * 9.5, -2.0, -72.0); s.loose(|s| { s.can(p, 4.2, 10.0, G::Metal, STEEL); s.can(p + Vec3::Y * 2.0, 4.3, 5.5, G::Paper, c); }); }
             s.span([46.0, -2.0, -76.0], [60.0, 3.0, -62.0], G::Metal, STEEL);
             s.span([48.0, 3.0, -74.0], [52.0, 12.0, -64.0], G::Metal, BLUE);
             s.span([55.0, 3.0, -74.0], [59.0, 12.0, -64.0], G::Metal, BLUE);
             // Half a car.
             s.car(v(118.0, FLOOR, -52.0), 1.0, 0xb83a32);
             // Tyres, cans, boxes, ladder.
-            for i in 0..4 { let b = s.put(Prim::Tyre(16.0, 9.0, 0), v(-70.0, FLOOR + 4.6 + i as f32 * 9.2, -58.0), G::Rubber, 0x2a2c30); b.rot = UP; }
+            for i in 0..4 { s.loose(|s| s.put(Prim::Tyre(16.0, 9.0, 0), v(-70.0, FLOOR + 4.6 + i as f32 * 9.2, -58.0), G::Rubber, 0x2a2c30).rot = UP); }
             s.crate_box(v(20.0, FLOOR, -66.0), v(30.0, 22.0, 24.0), 0xb08a5a);
             s.crate_box(v(18.0, FLOOR + 22.0, -66.0), v(22.0, 16.0, 20.0), 0xc09a68);
             for sx in [-7.0, 7.0] { s.stick(v(84.0 + sx, FLOOR, -76.0), v(84.0 + sx, 88.0, -90.0), 1.3, G::Metal, YELLOW); }
             for i in 0..9 { let t = i as f32 / 9.0; let y = FLOOR + 12.0 + t * 120.0; let zz = -76.0 - 14.0 * (y - FLOOR) / 134.0; s.stick(v(77.0, y, zz), v(91.0, y, zz), 1.0, G::Metal, STEEL); }
             s.span([-60.0, FLOOR, 36.0], [-20.0, FLOOR + 0.2, 70.0], G::Rubber, 0x47443e);
-            s.can(v(40.0, FLOOR, 48.0), 11.0, 26.0, G::Metal, BLUE);
-            s.can(v(68.0, FLOOR, 56.0), 9.0, 16.0, G::Metal, RED);
+            s.loose(|s| { s.can(v(40.0, FLOOR, 48.0), 11.0, 26.0, G::Metal, BLUE); });
+            s.loose(|s| { s.can(v(68.0, FLOOR, 56.0), 9.0, 16.0, G::Metal, RED); });
             for x in [0.0, 110.0] { s.tube_light(x, 104.0, 6.0, 74.0); }
             s.window(-78.0, 30.0, -91.8, 34.0, 26.0, 0xdcecf4, 2.4);
         }
@@ -754,8 +806,10 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.stick(w + v(7.0, 5.0, 0.0), w + v(24.0, 21.0, 0.0), 1.6, G::Metal, TEAL);
             s.put(Prim::Cone(4.0, 5.0), w + v(27.0, 24.0, 0.0), G::Metal, TEAL).rot = Quat::from_rotation_z(FRAC_PI_2 + 2.4);
             for i in 0..6 { let p = |i: usize| { let t = 0.2 + i as f32 / 6.0 * 2.7; w + v(-4.0 + t.cos() * 9.0, 14.0 + t.sin() * 11.0, 0.0) }; s.stick(p(i), p(i + 1), 0.9, G::Metal, TEAL); }
-            s.ball(v(72.0, FLOOR + 11.0, 44.0), 11.0, G::Rubber, 0xe8e4da);
-            for i in 0..5 { let t = i as f32 * 1.26; s.ball(v(72.0, FLOOR + 11.0, 44.0) + v(t.cos() * 8.6, t.sin() * 6.0 + 2.0, 3.4), 3.2, G::Rubber, DARK); }
+            s.loose(|s| {
+                s.ball(v(72.0, FLOOR + 11.0, 44.0), 11.0, G::Rubber, 0xe8e4da);
+                for i in 0..5 { let t = i as f32 * 1.26; s.ball(v(72.0, FLOOR + 11.0, 44.0) + v(t.cos() * 8.6, t.sin() * 6.0 + 2.0, 3.4), 3.2, G::Rubber, DARK); }
+            });
             for i in 0..14 { let p = |i: usize| { let t = i as f32 * 0.45; v(-6.0 + t.cos() * (18.0 - i as f32 * 0.4), FLOOR + 1.0 + i as f32 * 0.12, 48.0 + t.sin() * (14.0 - i as f32 * 0.3)) }; s.stick(p(i), p(i + 1), 1.0, G::Rubber, 0x3f9a50); }
             s.stick(v(118.0, FLOOR - 1.0, -44.0), v(124.0, FLOOR + 62.0, -50.0), 1.3, G::Wood, PINE);
             s.put(Prim::Block(v(14.0, 18.0, 1.4)), v(117.5, FLOOR + 5.0, -43.0), G::Metal, STEEL).rot = Quat::from_rotation_z(-0.1);
@@ -787,7 +841,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.span([-86.0, FLOOR, 30.0], [-26.0, FLOOR + 6.0, 78.0], G::Wood, OAK);
             s.span([-83.0, FLOOR, 33.0], [-29.0, FLOOR + 6.4, 75.0], G::Sand, 0xe8d09a);
             for i in 0..3 { let c = v(-70.0 + i as f32 * 12.0, FLOOR + 6.4, 50.0 + (i % 2) as f32 * 8.0); s.can(c, 4.0, 7.0, G::Sand, 0xd8bc80); s.cone(c + Vec3::Y * 7.0, 4.2, 5.0, G::Sand, 0xd8bc80); }
-            s.can(v(-40.0, FLOOR + 6.4, 44.0), 5.0, 9.0, G::Plastic, RED);
+            s.loose(|s| { s.can(v(-40.0, FLOOR + 6.4, 44.0), 5.0, 9.0, G::Plastic, RED); });
             for i in 0..7 { let x = x0 - 60.0 + i as f32 * 80.0; s.tree(v(x, FLOOR, -210.0 - (i % 3) as f32 * 40.0), 190.0 + (i % 2) as f32 * 50.0, &[LEAF, 0x5f9a44, 0x86b050]); }
             s.fence(x0 - 60.0, x1 + 160.0, -150.0, 46.0, WHITE);
             s.horizon(x1 + 110.0, &[LEAF, 0x5f9a44, 0x86b050], 0x8cc068);
@@ -825,7 +879,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             // Bath with foam, taps and a duck.
             s.span([18.0, FLOOR, -72.0], [138.0, -8.0, -24.0], G::Plastic, WHITE);
             s.span([15.0, -9.0, -75.0], [141.0, -5.0, -21.0], G::Plastic, WHITE);
-            for i in 0..34 { let (x, zz, r) = (s.between(26.0, 130.0), s.between(-66.0, -30.0), s.between(3.0, 7.0)); s.ball(v(x, -6.0 + r * 0.2, zz), r, G::Paper, 0xf8fcff); }
+            for _ in 0..34 { let (x, zz, r) = (s.between(26.0, 130.0), s.between(-66.0, -30.0), s.between(3.0, 7.0)); s.ball(v(x, -6.0 + r * 0.2, zz), r, G::Paper, 0xf8fcff); }
             s.duck(v(66.0, 1.0, -34.0), 1.0);
             s.duck(v(94.0, 0.0, -44.0), 0.6);
             s.stick(v(130.0, -5.0, -58.0), v(130.0, 12.0, -58.0), 1.6, G::Metal, 0xd8dde2);
@@ -849,10 +903,10 @@ pub fn around(level: &Level, seed: u32) -> Set {
             // Towels, loo rolls, a mat, a round window.
             for (i, c) in [PINK, CREAM, 0x8ad0c8].into_iter().enumerate() { s.span([148.0, 14.0 - i as f32 * 7.0 + 14.0, -76.0], [184.0, 20.0 - i as f32 * 7.0 + 14.0, -58.0], G::Fabric, c); }
             s.span([146.0, 12.0, -76.0], [186.0, 14.0, -57.0], G::Glass, 0xc8e4e8);
-            for i in 0..5 { s.can(v(154.0 + (i % 3) as f32 * 11.0 + (i / 3) as f32 * 5.5, FLOOR + (i / 3) as f32 * 10.0, -58.0), 5.4, 9.6, G::Paper, WHITE); }
+            for i in 0..5 { s.loose(|s| { s.can(v(154.0 + (i % 3) as f32 * 11.0 + (i / 3) as f32 * 5.5, FLOOR + (i / 3) as f32 * 10.0, -58.0), 5.4, 9.6, G::Paper, WHITE); }); }
             s.rug([-30.0, 24.0], [50.0, 66.0], 0x8ad0c8, WHITE);
             s.window(94.0, 40.0, -75.6, 44.0, 40.0, 0xf4fbff, 3.0);
-            for i in 0..16 { let (x, y, zz, r) = (s.between(10.0, 140.0), s.between(6.0, 60.0), s.between(-60.0, -24.0), s.between(0.8, 2.6)); s.ball(v(x, y, zz), r, G::Glass, 0xe8f8ff).glow = 0.4; }
+            for _ in 0..16 { let (x, y, zz, r) = (s.between(10.0, 140.0), s.between(6.0, 60.0), s.between(-60.0, -24.0), s.between(0.8, 2.6)); let b = s.ball(v(x, y, zz), r, G::Glass, 0xe8f8ff); (b.glow, b.solid) = (0.4, false); }
         }
         Place::Classroom => {
             s.room(x0, x1, -110.0, 132.0, (G::Wood, 0xc89a62), (G::Plaster, 0xe9dfb4), 0x7a9a6a);
@@ -895,11 +949,12 @@ pub fn around(level: &Level, seed: u32) -> Set {
             for (x, c) in [(-34.0, RED), (72.0, TEAL), (184.0, YELLOW)] { s.parasol(v(x, FLOOR, -74.0), c); }
             for (x, c) in [(-8.0, BLUE), (102.0, PINK)] { s.span([x, FLOOR, -86.0], [x + 34.0, FLOOR + 1.0, -52.0], G::Fabric, c); for k in 0..3 { s.span([x + 4.0 + k as f32 * 10.0, FLOOR, -86.2], [x + 8.0 + k as f32 * 10.0, FLOOR + 1.2, -51.8], G::Fabric, WHITE); } }
             // Bucket, spade, ball, shells, starfish.
-            s.can(v(40.0, FLOOR, -40.0), 9.0, 17.0, G::Plastic, YELLOW);
-            s.can(v(40.0, FLOOR + 16.0, -40.0), 9.8, 1.8, G::Plastic, RED);
+            s.loose(|s| { s.can(v(40.0, FLOOR, -40.0), 9.0, 17.0, G::Plastic, YELLOW); s.can(v(40.0, FLOOR + 16.0, -40.0), 9.8, 1.8, G::Plastic, RED); });
             s.stick(v(56.0, FLOOR + 1.0, -36.0), v(66.0, FLOOR + 30.0, -44.0), 1.0, G::Plastic, BLUE);
-            s.ball(v(20.0, FLOOR + 13.0, 46.0), 13.0, G::Rubber, WHITE);
-            for i in 0..3 { let t = i as f32 * 2.09; s.ball(v(20.0, FLOOR + 13.0, 46.0) + v(t.cos() * 4.0, 3.0, t.sin() * 4.0), 10.2, G::Rubber, [RED, BLUE, YELLOW][i]); }
+            s.loose(|s| {
+                s.ball(v(20.0, FLOOR + 13.0, 46.0), 13.0, G::Rubber, WHITE);
+                for i in 0..3 { let t = i as f32 * 2.09; s.ball(v(20.0, FLOOR + 13.0, 46.0) + v(t.cos() * 4.0, 3.0, t.sin() * 4.0), 10.2, G::Rubber, [RED, BLUE, YELLOW][i]); }
+            });
             for i in 0..12 { let (x, zz) = (s.between(x0, x1), if i % 2 == 0 { s.between(24.0, 80.0) } else { s.between(-110.0, -30.0) }); let c = s.pick(&[0xf0c8a8, 0xe8a088, WHITE, 0xd8a8c0]); if i % 3 == 0 { for k in 0..5 { let t = k as f32 * PI * 0.4; let b = s.put(Prim::Cone(2.0, 6.0), v(x, FLOOR + 1.0, zz), G::Sand, ORANGE); b.rot = Quat::from_rotation_y(t); } } else { let b = s.put(Prim::Cone(2.8, 6.0), v(x, FLOOR + 1.8, zz), G::Plastic, c); b.rot = Quat::from_rotation_y(i as f32); } }
             // Palms, a lighthouse, a boat, gulls.
             for (x, zz, h) in [(-90.0, -120.0, 190.0), (132.0, -170.0, 220.0), (x1 + 70.0, -90.0, 180.0), (x1 + 130.0, 30.0, 210.0)] { s.coconut(v(x, FLOOR, zz), h); }
@@ -913,7 +968,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.put(Prim::Ramp(v(56.0, 104.0, 1.2)), b + v(31.0, 74.0, 0.0), G::Fabric, WHITE);
             s.put(Prim::Ramp(v(34.0, 80.0, 1.2)), b + v(-20.0, 62.0, 0.0), G::Fabric, RED).rot = Quat::from_rotation_y(PI);
             for i in 0..7 { let r = s.between(60.0, 110.0); s.ball(v(x1 + 260.0 + (i % 2) as f32 * 70.0, FLOOR - r * 0.62, -190.0 + i as f32 * 90.0), r, G::Sand, 0xe8d29a); }
-            for i in 0..24 { let (x, zz) = (s.between(x1 + 50.0, x1 + 240.0), s.between(-150.0, 180.0)); for k in 0..4 { let t = k as f32 * 1.6; s.stick(v(x, FLOOR, zz), v(x + t.cos() * 7.0, FLOOR + 17.0, zz + t.sin() * 7.0), 0.5, G::Grass, 0x9aa860); } }
+            for _ in 0..24 { let (x, zz) = (s.between(x1 + 50.0, x1 + 240.0), s.between(-150.0, 180.0)); for k in 0..4 { let t = k as f32 * 1.6; s.stick(v(x, FLOOR, zz), v(x + t.cos() * 7.0, FLOOR + 17.0, zz + t.sin() * 7.0), 0.5, G::Grass, 0x9aa860); } }
             for i in 0..5 { s.cloud(v(-300.0 + i as f32 * 210.0, 330.0 + (i % 2) as f32 * 60.0, -900.0), 60.0); }
         }
         Place::Winter => {
@@ -943,7 +998,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             for x in [-44.0, 132.0] { let p = v(x, FLOOR, -58.0); s.can(p, 4.0, 3.0, G::Metal, DARK); s.can(p, 1.6, 92.0, G::Metal, DARK); s.can(p + Vec3::Y * 92.0, 6.0, 13.0, G::Glass, 0xffd890).glow = 6.0; s.cone(p + Vec3::Y * 105.0, 8.5, 8.0, G::Metal, DARK); s.ball(p + Vec3::Y * 108.0, 4.5, G::Fabric, 0xf8fbfe); s.lamps.push((p + v(0.0, 98.0, 10.0), 0xffc870, 1.0, 140.0)); }
             s.fence(x0 - 60.0, x1 + 140.0, -112.0, 34.0, 0x9a7a5c);
             // Snow in the air.
-            for _ in 0..150 { let p = v(s.between(x0, x1), s.between(-20.0, 120.0), if s.roll() < 0.35 { s.between(20.0, 90.0) } else { s.between(-140.0, -20.0) }); s.ball(p, 0.7, G::Paper, 0xffffff).glow = 0.8; }
+            for _ in 0..150 { let p = v(s.between(x0, x1), s.between(-20.0, 120.0), if s.roll() < 0.35 { s.between(20.0, 90.0) } else { s.between(-140.0, -20.0) }); let b = s.ball(p, 0.7, G::Paper, 0xffffff); (b.glow, b.solid) = (0.8, false); }
         }
         Place::Site => {
             s.grass(x0 - 600.0, x1 + 700.0, G::Dirt, 0xb08a60);
@@ -964,10 +1019,10 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.digger(v(-26.0, FLOOR, -70.0));
             // Pipes, cones, barriers, a cement mixer, sand and brick piles.
             for (i, (y, zz)) in [(9.0, -58.0), (9.0, -40.0), (24.6, -49.0)].into_iter().enumerate() { s.stick(v(58.0, FLOOR + y, zz), v(112.0, FLOOR + y, zz), 9.0, G::Concrete, 0xc0b8a8); let _ = i; for x in [57.6, 112.4] { s.stick(v(x - 0.2, FLOOR + y, zz), v(x + 0.2, FLOOR + y, zz), 6.8, G::Rubber, 0x3a3630); } }
-            for (x, zz) in [(-50.0, 34.0), (-20.0, 40.0), (12.0, 36.0), (130.0, -34.0), (44.0, -32.0)] { let p = v(x, FLOOR, zz); s.put(Prim::Block(v(14.0, 1.6, 14.0)), p + Vec3::Y * 0.8, G::Rubber, ORANGE); s.cone(p + Vec3::Y * 1.0, 5.4, 23.0, G::Plastic, ORANGE); s.can(p + Vec3::Y * 9.0, 3.9, 4.0, G::Plastic, WHITE); }
+            for (x, zz) in [(-50.0, 34.0), (-20.0, 40.0), (12.0, 36.0), (130.0, -34.0), (44.0, -32.0)] { let p = v(x, FLOOR, zz); s.loose(|s| { s.put(Prim::Block(v(14.0, 1.6, 14.0)), p + Vec3::Y * 0.8, G::Rubber, ORANGE); s.cone(p + Vec3::Y * 1.0, 5.4, 23.0, G::Plastic, ORANGE); s.can(p + Vec3::Y * 9.0, 3.9, 4.0, G::Plastic, WHITE); }); }
             for x in [126.0, 170.0] { s.span([x, FLOOR + 18.0, -56.0], [x + 38.0, FLOOR + 28.0, -54.0], G::Plastic, WHITE); for k in 0..4 { s.put(Prim::Block(v(5.0, 10.0, 2.2)), v(x + 5.0 + k as f32 * 10.0, FLOOR + 23.0, -55.0), G::Plastic, RED); } for e in [4.0, 34.0] { s.span([x + e - 1.0, FLOOR, -59.0], [x + e + 1.0, FLOOR + 30.0, -51.0], G::Plastic, WHITE); } }
             s.ball(v(x1 + 10.0, FLOOR - 12.0, -80.0), 46.0, G::Sand, 0xd8b878);
-            for l in 0..4 { for k in 0..4 { let c = s.pick(&[0xa8482f, 0xb9583c, 0x9c4028]); s.span([40.0 + k as f32 * 9.4, FLOOR + l as f32 * 5.0, 40.0], [48.8 + k as f32 * 9.4, FLOOR + 4.8 + l as f32 * 5.0, 58.0], G::Brick, c); } }
+            for l in 0..4 { for k in 0..4 { let c = s.pick(&[0xa8482f, 0xb9583c, 0x9c4028]); s.loose(|s| { s.span([40.0 + k as f32 * 9.4, FLOOR + l as f32 * 5.0, 40.0], [48.8 + k as f32 * 9.4, FLOOR + 4.8 + l as f32 * 5.0, 58.0], G::Brick, c); }); } }
             // Hoarding, a site hut and a lorry at the far end.
             for i in 0..11 { let zz = -150.0 + i as f32 * 34.0; s.span([x1 + 120.0, FLOOR, zz], [x1 + 122.0, FLOOR + 74.0, zz + 33.2], G::Wood, if i % 2 == 0 { 0x3a6a9a } else { 0xe8e4da }); }
             s.span([x1 + 40.0, FLOOR + 6.0, -96.0], [x1 + 104.0, FLOOR + 58.0, -50.0], G::Metal, 0x5a9a6a);
@@ -976,6 +1031,98 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.span([x1 + 82.0, FLOOR + 6.0, -50.4], [x1 + 97.0, FLOOR + 48.0, -49.2], G::Wood, WHITE);
             s.car(v(x1 + 74.0, FLOOR, 34.0), 1.3, 0xd8842c);
             for i in 0..3 { s.cloud(v(-140.0 + i as f32 * 230.0, 360.0, -760.0), 56.0); }
+        }
+        Place::Party => {
+            s.room(x0, x1, -88.0, 124.0, (G::Wood, PINE), (G::Plaster, 0xf0b8c4), WHITE);
+            s.window(-36.0, 10.0, -88.0, 50.0, 62.0, 0xfff4e8, 2.8);
+            s.curtains(-36.0, 10.0, -88.0, 50.0, 66.0, TEAL);
+            // The big table with the cake and the presents.
+            s.table([-20.0, -78.0], [150.0, -32.0], -4.0, G::Wood, WHITE);
+            for (k, (r, h, c)) in [(17.0, 11.0, 0xf6d8e0), (12.0, 10.0, CREAM), (7.5, 8.0, 0xf6d8e0)].into_iter().enumerate() {
+                let y = -4.0 + [0.0, 11.0, 21.0][k];
+                s.can(v(24.0, y, -56.0), r, h, G::Plastic, c);
+                for i in 0..(r as usize) { let t = i as f32 / r.floor() * PI * 2.0; s.ball(v(24.0 + t.cos() * r, y + h, -56.0 + t.sin() * r), 1.5, G::Plastic, WHITE); }
+            }
+            for i in 0..5 { let t = i as f32 * PI * 0.4; let p = v(24.0 + t.cos() * 5.0, 25.0, -56.0 + t.sin() * 5.0); let c = s.pick(&BRIGHTS); s.can(p, 0.6, 7.0, G::Paper, c); s.ball(p + Vec3::Y * 8.2, 0.9, G::Glass, 0xffc040).glow = 9.0; }
+            s.lamps.push((v(24.0, 40.0, -50.0), 0xffc070, 0.9, 90.0));
+            for (i, x) in [66.0, 92.0, 118.0, 138.0].into_iter().enumerate() {
+                let (w, h) = (12.0 + (i % 3) as f32 * 4.0, 10.0 + (i % 2) as f32 * 6.0);
+                let (c, t) = (s.pick(&BRIGHTS), s.pick(&[WHITE, YELLOW, CREAM]));
+                s.loose(|s| { let p = v(x, -4.0 + h * 0.5, -56.0); s.put(Prim::Block(v(w, h, w)), p, G::Paper, c); s.put(Prim::Block(v(w + 0.3, h + 0.3, 2.4)), p, G::Fabric, t); s.put(Prim::Block(v(2.4, h + 0.3, w + 0.3)), p, G::Fabric, t); });
+            }
+            for x in [-8.0, 50.0, 80.0, 106.0] { let c = s.pick(&BRIGHTS); s.loose(|s| { s.can(v(x, -4.0, -37.0), 2.4, 6.0, G::Paper, c); }); }
+            // Balloons on the ceiling and tied to chairs, bunting along the wall.
+            for i in 0..14 { let p = v(x0 + 20.0 + i as f32 * 22.0, 104.0 + (i % 3) as f32 * 5.0, -50.0 + ((i * 7) % 5) as f32 * 9.0); if p.x > x1 - 10.0 { continue } let c = s.pick(&BRIGHTS); s.ball(p, 8.0, G::Rubber, c); s.stick(p - Vec3::Y * 8.0, p - v(2.0, 46.0, 0.0), 0.2, G::Fabric, WHITE).solid = false; }
+            let mut x = x0 + 10.0;
+            while x < x1 - 12.0 { let c = s.pick(&BRIGHTS); let y = 84.0 - ((x - x0) / 46.0 * PI).sin().abs() * 9.0; s.put(Prim::Cone(4.6, 10.0), v(x, y, -86.0), G::Fabric, c).rot = Quat::from_rotation_z(-FRAC_PI_2); x += 10.0; }
+            for (i, x) in [-30.0, 36.0, 96.0].into_iter().enumerate() { s.chair(x, 48.0, 3.0 + i as f32 * 0.3, [YELLOW, TEAL, PURPLE][i], G::Wood); }
+            s.rug([-40.0, 24.0], [120.0, 92.0], PURPLE, CREAM);
+            for _ in 0..26 { let (x, zz, c) = (s.between(x0 + 20.0, x1 - 20.0), s.between(24.0, 90.0), s.pick(&BRIGHTS)); s.span([x, FLOOR + 1.0, zz], [x + 1.6, FLOOR + 1.2, zz + 1.6], G::Paper, c); }
+            s.pendant(v(60.0, 78.0, -4.0), 124.0, PINK, 0xffe4d0);
+            s.door(x1 - 44.0, -88.0, WHITE);
+        }
+        Place::Attic => {
+            s.room(x0, x1, -80.0, 120.0, (G::Wood, 0x6a4c38), (G::Wood, 0x5a4232), 0x3e2c22);
+            // Rafters, a round window with the moon in it, dust sheets.
+            let mut x = x0 + 12.0;
+            while x < x1 { s.stick(v(x, 40.0, -79.0), v(x, 116.0, 10.0), 2.4, G::Wood, 0x4a3424); x += 34.0; }
+            s.span([x0, 100.0, -20.0], [x1, 105.0, -14.0], G::Wood, 0x4a3424);
+            s.put(Prim::Disc(20.0, 1.0), v(52.0, 34.0, -79.0), G::Glass, 0x8aa4f0).rot = Quat::from_rotation_y(FRAC_PI_2);
+            s.bits.last_mut().unwrap().glow = 1.6;
+            s.ball(v(58.0, 40.0, -79.0), 5.0, G::Paper, 0xf4f4e0).glow = 5.0;
+            for (a, b) in [(v(32.0, 34.0, -78.0), v(72.0, 34.0, -78.0)), (v(52.0, 14.0, -78.0), v(52.0, 54.0, -78.0))] { s.stick(a, b, 0.9, G::Wood, 0x3e2c22); }
+            for i in 0..12 { let p = |i: usize| { let t = i as f32 / 12.0 * PI * 2.0; v(52.0 + t.cos() * 20.5, 34.0 + t.sin() * 20.5, -78.0) }; s.stick(p(i), p(i + 1), 1.8, G::Wood, 0x3e2c22); }
+            for (i, x) in [-34.0, 8.0, 104.0].into_iter().enumerate() {
+                // Trunks with brass bands.
+                s.span([x, FLOOR, -70.0], [x + 34.0, FLOOR + 18.0, -46.0], G::Wood, [0x7a3e2c, 0x3e5a4a, 0x4a4470][i]);
+                s.put(Prim::Disc(12.0, 34.0), v(x + 17.0, FLOOR + 18.0, -58.0), G::Wood, [0x7a3e2c, 0x3e5a4a, 0x4a4470][i]);
+                for e in [4.0, 27.0] { s.span([x + e, FLOOR, -70.4], [x + e + 3.0, FLOOR + 18.0, -45.6], G::Metal, BRASS); s.put(Prim::Disc(12.4, 3.0), v(x + e + 1.5, FLOOR + 18.0, -58.0), G::Metal, BRASS); }
+            }
+            // A sheeted ghost of a wardrobe, with eyes.
+            s.span([146.0, FLOOR, -74.0], [178.0, 40.0, -50.0], G::Fabric, 0xdcdce4);
+            s.ball(v(162.0, 40.0, -62.0), 16.0, G::Fabric, 0xdcdce4);
+            for e in [-5.0, 5.0] { s.ball(v(162.0 + e, 38.0, -47.0), 1.8, G::Plastic, 0xa0ffc0).glow = 4.0; }
+            s.table([60.0, -72.0], [96.0, -40.0], -10.0, G::Wood, WALNUT);
+            s.globe(v(70.0, -10.0, -56.0));
+            s.can(v(86.0, -10.0, -52.0), 2.0, 6.0, G::Paper, CREAM);
+            s.ball(v(86.0, -2.6, -52.0), 1.1, G::Glass, 0xffb040).glow = 10.0;
+            s.lamps.push((v(86.0, 4.0, -46.0), 0xffa850, 1.1, 130.0));
+            for i in 0..7 { let c = s.pick(&[0xb08a5a, 0xa07a4a, 0xc09a68]); s.crate_box(v(-54.0 + i as f32 * 26.0, FLOOR, 40.0 + (i % 3) as f32 * 9.0), v(18.0 + (i % 2) as f32 * 5.0, 15.0, 17.0), c); }
+            s.stack(v(-46.0, FLOOR, -36.0), 7);
+            s.chair(126.0, -44.0, 0.9, WALNUT, G::Wood);
+            s.picture(4.0, 20.0, -80.0, 28.0, 36.0, BRASS);
+            for x in [-20.0, 90.0] { s.pendant(v(x, 84.0, 4.0), 120.0, DARK, 0xffb868); }
+        }
+        Place::Moon => {
+            s.span([x0 - 900.0, FLOOR - 4.0, -1100.0], [x1 + 1000.0, FLOOR, 700.0], G::Dirt, 0xa8a8b0);
+            // Craters: a ring of rubble around a dark patch.
+            for i in 0..9 {
+                let (x, zz, r) = (s.between(x0, x1), if i % 3 == 0 { s.between(44.0, 90.0) } else { s.between(-190.0, -50.0) }, s.between(14.0, 26.0));
+                s.can(v(x, FLOOR, zz), r * 0.9, 0.3, G::Dirt, 0x78787f);
+                for k in 0..18 { let t = k as f32 / 18.0 * PI * 2.0; s.ball(v(x + t.cos() * r, FLOOR - r * 0.08, zz + t.sin() * r), r * 0.26, G::Dirt, 0xb4b4bc); }
+            }
+            for i in 0..16 { let (x, zz, r) = (s.between(x0, x1), if i % 3 == 0 { s.between(24.0, 70.0) } else { s.between(-90.0, -28.0) }, s.between(2.5, 6.0)); s.loose(|s| { s.ball(v(x, FLOOR + r, zz), r, G::Stone, 0x8c8c94); }); }
+            for i in 0..8 { let r = s.between(120.0, 220.0); s.ball(v(x0 - 200.0 + i as f32 * 130.0, FLOOR - r * 0.7, -640.0), r, G::Dirt, 0x94949c); }
+            // Home, and a sky full of stars.
+            s.ball(v(180.0, 300.0, -900.0), 74.0, G::Plastic, 0x3a78c8).glow = 0.7;
+            for (dx, dy, r) in [(-20.0, 22.0, 60.0), (24.0, -14.0, 58.0), (-6.0, -40.0, 52.0)] { s.ball(v(180.0 + dx, 300.0 + dy, -884.0), r, G::Plastic, 0x4c9a58).glow = 0.6; }
+            for _ in 0..140 { let p = v(s.between(x0 - 700.0, x1 + 700.0), s.between(60.0, 700.0), -1000.0); let r = s.between(0.8, 2.4); let b = s.ball(p, r, G::Paper, 0xffffff); (b.glow, b.solid) = (6.0, false); }
+            // A lander, a flag, a dome with a plant inside, a dish.
+            let l = v(12.0, FLOOR, -84.0);
+            for k in 0..4 { let t = k as f32 * FRAC_PI_2 + 0.78; let foot = l + v(t.cos() * 30.0, 1.0, t.sin() * 30.0); s.stick(foot, l + v(t.cos() * 12.0, 30.0, t.sin() * 12.0), 1.4, G::Metal, BRASS); s.can(foot - Vec3::Y, 5.0, 1.4, G::Metal, BRASS); }
+            s.can(l + Vec3::Y * 20.0, 18.0, 20.0, G::Metal, BRASS);
+            s.can(l + Vec3::Y * 40.0, 14.0, 18.0, G::Metal, 0xd8dce2);
+            s.ball(l + Vec3::Y * 60.0, 12.0, G::Metal, 0xd8dce2);
+            s.can(l + v(0.0, 48.0, 12.0), 4.0, 5.0, G::Glass, 0xffe8a0).glow = 2.0;
+            s.stick(v(56.0, FLOOR, -50.0), v(56.0, FLOOR + 46.0, -50.0), 0.7, G::Metal, WHITE);
+            s.span([56.0, FLOOR + 30.0, -50.3], [80.0, FLOOR + 45.0, -49.7], G::Fabric, ORANGE);
+            let d = v(118.0, FLOOR, -80.0);
+            s.can(d, 30.0, 4.0, G::Metal, 0xd8dce2);
+            s.ball(d + Vec3::Y * 2.0, 27.0, G::Plastic, 0x9ad8c8).glow = 0.4;
+            for k in 0..6 { let t = k as f32 * PI / 6.0; for i in 0..8 { let p = |i: usize| { let a = i as f32 / 8.0 * PI; d + v(t.cos() * a.cos() * 27.4, 2.0 + a.sin() * 27.4, t.sin() * a.cos() * 27.4) }; s.stick(p(i), p(i + 1), 0.7, G::Metal, WHITE); } }
+            let q = v(172.0, FLOOR, -64.0);
+            s.stick(q, q + Vec3::Y * 34.0, 1.8, G::Metal, STEEL);
+            s.put(Prim::Cone(18.0, 9.0), q + v(0.0, 42.0, 5.0), G::Metal, WHITE).rot = Quat::from_rotation_arc(Vec3::X, v(-0.3, -0.7, -0.5).normalize());
         }
         Place::Museum => {
             s.room(x0, x1, -118.0, 176.0, (G::Tile, 0x8a7a70), (G::Plaster, 0x4a3a4c), BRASS);
@@ -1091,18 +1238,20 @@ impl Set {
     }
 
     fn globe(&mut self, at: Vec3) {
-        self.can(at, 6.0, 1.4, Ground::Wood, WALNUT);
-        self.can(at, 0.9, 5.0, Ground::Metal, BRASS);
-        let c = at + Vec3::Y * 14.0;
-        self.ball(c, 9.0, Ground::Plastic, 0x3f86c0);
-        for (i, r) in [4.4, 3.6, 5.0, 3.0, 4.0, 3.4].into_iter().enumerate() {
-            let (a, b) = (i as f32 * 1.7, (i as f32 * 2.3).sin() * 0.8);
-            self.ball(c + vec3(a.cos() * b.cos(), b.sin(), a.sin() * b.cos()) * (9.35 - r), r, Ground::Grass, if i % 2 == 0 { GREEN } else { 0xc8a860 });
-        }
-        for i in 0..10 {
-            let p = |i: usize| { let t = -FRAC_PI_2 + i as f32 / 10.0 * PI; c + vec3(-t.cos() * 10.0, t.sin() * 10.0, 0.0) };
-            self.stick(p(i), p(i + 1), 0.5, Ground::Metal, BRASS);
-        }
+        self.loose(|s| {
+            s.can(at, 6.0, 1.4, Ground::Wood, WALNUT);
+            s.can(at, 0.9, 5.0, Ground::Metal, BRASS);
+            let c = at + Vec3::Y * 14.0;
+            s.ball(c, 9.0, Ground::Plastic, 0x3f86c0);
+            for (i, r) in [4.4, 3.6, 5.0, 3.0, 4.0, 3.4].into_iter().enumerate() {
+                let (a, b) = (i as f32 * 1.7, (i as f32 * 2.3).sin() * 0.8);
+                s.ball(c + vec3(a.cos() * b.cos(), b.sin(), a.sin() * b.cos()) * (9.35 - r), r, Ground::Grass, if i % 2 == 0 { GREEN } else { 0xc8a860 });
+            }
+            for i in 0..10 {
+                let p = |i: usize| { let t = -FRAC_PI_2 + i as f32 / 10.0 * PI; c + vec3(-t.cos() * 10.0, t.sin() * 10.0, 0.0) };
+                s.stick(p(i), p(i + 1), 0.5, Ground::Metal, BRASS);
+            }
+        });
     }
 
     fn parasol(&mut self, at: Vec3, colour: u32) {
@@ -1181,16 +1330,16 @@ mod tests {
         }
     }
 
-    /// Scenery is not solid, so none of it may stand where a machine could drive through it.
+    /// Scenery is no part of the course, so none of it may stand where the machines drive.
     #[test]
     fn nothing_stands_in_the_lane() {
         let mut bad = Vec::new();
         for (i, level) in oz_brick::levels::all().iter().enumerate() {
             let set = around(level, i as u32);
-            assert!(set.bits.len() > 80, "{} is bare: {}", level.name, set.bits.len());
+            assert!(set.bits.len() + set.loose.len() > 80, "{} is bare: {}", level.name, set.bits.len());
             assert!(set.bits.len() < 1500 && set.lamps.len() <= 16, "{} is too much: {} bits, {} lamps", level.name, set.bits.len(), set.lamps.len());
             let (a, z) = ends(level);
-            for b in &set.bits {
+            for b in set.bits.iter().chain(set.loose.iter().flatten()) {
                 assert!(b.at.is_finite() && b.rot.is_normalized() && reach(b.prim).min_element() > 0.0, "{}: {b:?}", level.name);
                 let half = bevy::math::Mat3::from_quat(b.rot).abs() * reach(b.prim);
                 let (lo, hi) = (b.at - half, b.at + half);
@@ -1206,5 +1355,91 @@ mod tests {
         for (i, l) in oz_brick::levels::all().iter().enumerate().step_by(5) {
             assert_eq!(format!("{:?}", around(l, i as u32)), format!("{:?}", around(l, i as u32)));
         }
+    }
+
+    fn solid(n: usize) -> Sim {
+        let level = oz_brick::levels::number(n);
+        let mut sim = Sim::new(level.clone());
+        around(level, n as u32).solidify(&mut sim);
+        sim
+    }
+
+    /// Pushed off the course anywhere, to either side, a machine lands on something and stays
+    /// out of the furniture, and nothing ends up under the floor.
+    #[test]
+    fn what_falls_lands_in_the_room() {
+        let bad: Vec<String> = std::thread::scope(|t| {
+            let all: Vec<_> = (0..4).map(|k| t.spawn(move || {
+                let mut bad = Vec::new();
+                for n in (1..=oz_brick::levels::all().len()).skip(k).step_by(4) {
+                    let (a, z) = ends(oz_brick::levels::number(n));
+                    let mut sim = solid(n);
+                    sim.set_bump(false);
+                    let build = oz_brick::proven::all()[0].1.build(1);
+                    let mut from = Vec::new();
+                    for i in 0..5 { for side in [-24.0, 0.0, 24.0] { from.push(vec3(a + 8.0 + (z - a - 16.0) * i as f32 / 4.0, 6.0, side)) } }
+                    for at in &from {
+                        let m = sim.add_machine(build.clone(), 0.0);
+                        let by = *at - sim.level.start;
+                        sim.teleport(m, by);
+                    }
+                    for _ in 0..60 * 5 {
+                        sim.step();
+                        for m in 0..sim.machines.len() {
+                            for p in &build.parts {
+                                let at = sim.point_on(m, p.id, 0, Vec3::ZERO);
+                                if !at.is_finite() || at.y < FLOOR { bad.push(format!("level {n}: {} went through to {at}", from[m])); break }
+                            }
+                        }
+                        if !bad.is_empty() { return bad }
+                    }
+                    if let Some(p) = sim.prop_poses().skip(sim.level.props.len()).find(|p| !p.at.is_finite() || p.at.y < FLOOR - 2.0) { bad.push(format!("level {n}: a loose thing fell through at {}", p.at)) }
+                }
+                bad
+            })).collect();
+            all.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Nothing moves until it is touched, and then it does.
+    #[test]
+    fn loose_things_wait_and_then_give_way() {
+        let mut sim = solid(1);
+        let own = sim.level.props.len();
+        let was: Vec<_> = sim.prop_poses().collect();
+        assert!(was.len() - own > 15);
+        sim.run(1.0);
+        assert!((own..was.len()).all(|i| !sim.prop_moved(i)));
+        let m = sim.add_machine(oz_brick::proven::all()[0].1.build(1), 0.0);
+        // Over the toy blocks on the carpet.
+        let by = vec3(42.0, -20.0, 46.0) - sim.level.start;
+        sim.teleport(m, by);
+        sim.run(3.0);
+        let moved = sim.prop_poses().zip(&was).skip(own).filter(|(a, b)| a.at.distance(b.at) > 0.5).count();
+        assert!(moved > 0 && moved < 15, "{moved} moved");
+    }
+
+    /// A solid room changes nothing for a machine that stays on the course.
+    #[test]
+    fn winners_still_win_in_the_room() {
+        let lost: Vec<String> = std::thread::scope(|t| {
+            let all: Vec<_> = (0..4).map(|k| t.spawn(move || {
+                let mut lost = Vec::new();
+                for (n, d, style) in oz_brick::proven::all().into_iter().skip(k).step_by(4) {
+                    let mut sim = solid(n as usize);
+                    let m = sim.add_machine(d.build(n), 0.0);
+                    for i in 0..60 * 45 {
+                        if sim.machines[m].finished.is_some() || sim.machines[m].fell { break }
+                        sim.machines[m].pad = if i < 20 { Default::default() } else { d.pad(style, &sim, m) };
+                        sim.step();
+                    }
+                    if sim.machines[m].finished.is_none() { lost.push(format!("level {n}: {}", d.name())) }
+                }
+                lost
+            })).collect();
+            all.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        assert!(lost.is_empty(), "{}", lost.join("\n"));
     }
 }

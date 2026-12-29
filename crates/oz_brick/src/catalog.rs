@@ -1,6 +1,7 @@
 //! Every part in the game. Shafts, outputs, hooks and sensors all face local +x.
 
 mod extra;
+mod odd;
 
 use crate::part::*;
 use glam::{IVec3, Quat, Vec3, ivec3, vec3};
@@ -44,7 +45,7 @@ fn new(id: &'static str, name: &'static str, blurb: &'static str, family: Family
     PartDef {
         id, name, blurb, family, unlock, colour,
         cells: Vec::new(), sockets: Vec::new(), nodes: 1, joints: Vec::new(), gearing: Vec::new(), collide: Vec::new(), looks: Vec::new(),
-        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, symmetric: 2,
+        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, symmetric: 2,
     }
 }
 
@@ -602,6 +603,7 @@ fn make() -> Vec<PartDef> {
     };
     parts.push(spoiler);
     parts.extend(extra::make());
+    parts.extend(odd::make());
     parts
 }
 

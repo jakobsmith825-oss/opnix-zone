@@ -9,14 +9,17 @@ mod font;
 mod game;
 mod hud;
 mod net;
+mod panels;
 mod play;
 mod save;
 mod scene;
 mod scenery;
 mod shapes;
 mod shots;
+mod table;
 mod textures;
 mod tutor;
+mod ui;
 
 use bevy::{prelude::*, window::WindowResolution};
 

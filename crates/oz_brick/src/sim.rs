@@ -72,6 +72,7 @@ pub enum Event {
     Grapple { at: Vec3, hit: bool },
     Rocket { at: Vec3 },
     Kick { at: Vec3 },
+    Pop { at: Vec3 },
 }
 
 /// One `factor * (turning speed of body relative to carrier about axis)` in a drivetrain equation.
@@ -158,6 +159,52 @@ pub struct Machine {
     splashed: bool,
 }
 
+/// A solid thing beside the course: furniture, a mug, the floor of the room.
+#[derive(Clone, Copy, Debug)]
+pub struct Thing {
+    pub prim: Prim,
+    pub at: Vec3,
+    pub rot: Quat,
+    pub ground: Ground,
+}
+
+/// As heavy as a loose thing gets: even a chair can be knocked over.
+const LOOSE_MASS: f32 = 14.0;
+
+impl Thing {
+    fn volume(&self) -> f32 {
+        match self.prim {
+            Prim::Block(s) => s.x * s.y * s.z,
+            Prim::Ramp(s) => s.x * s.y * s.z * 0.5,
+            Prim::Ball(r) => 4.19 * r * r * r,
+            Prim::Cone(r, l) => 1.05 * r * r * l,
+            Prim::Disc(r, w) | Prim::Tyre(r, w, _) | Prim::Gear(r, w, _) | Prim::Pulley(r, w) | Prim::Coil(r, w) => 3.14 * r * r * w,
+            Prim::Holed(_) | Prim::Studs(..) => 0.0,
+        }
+    }
+
+    fn collider(&self) -> Option<ColliderBuilder> {
+        let along = Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
+        let (shape, at, turn) = match self.prim {
+            Prim::Block(s) => (SharedShape::cuboid(s.x * 0.5, s.y * 0.5, s.z * 0.5), Vec3::ZERO, Quat::IDENTITY),
+            Prim::Ramp(s) => {
+                let p = [[-1., -1., -1.], [-1., -1., 1.], [1., -1., -1.], [1., -1., 1.], [-1., 1., -1.], [-1., 1., 1.]].map(|c: [f32; 3]| v(s * 0.5 * Vec3::from_array(c)));
+                (SharedShape::convex_hull(&p)?, Vec3::ZERO, Quat::IDENTITY)
+            }
+            Prim::Ball(r) => (SharedShape::ball(r), Vec3::ZERO, Quat::IDENTITY),
+            // Drawn from its base along x; Rapier's stands on y around its middle.
+            Prim::Cone(r, l) => (SharedShape::cone(l * 0.5, r), Vec3::X * l * 0.5, along),
+            Prim::Disc(r, w) | Prim::Tyre(r, w, _) | Prim::Gear(r, w, _) | Prim::Pulley(r, w) => (SharedShape::cylinder(w * 0.5, r), Vec3::ZERO, along),
+            Prim::Coil(r, l) => (SharedShape::cylinder(l * 0.5, r), Vec3::ZERO, Quat::IDENTITY),
+            Prim::Holed(_) | Prim::Studs(..) => return None,
+        };
+        Some(ColliderBuilder::new(shape).position(RPose::from_parts(v(self.at + self.rot * at), q(self.rot * turn)))
+            .friction(self.ground.friction()).friction_combine_rule(CoefficientCombineRule::Multiply)
+            .restitution(if self.ground == Ground::Rubber { 0.6 } else { 0.1 }).user_data(if self.ground == Ground::Metal { STEEL } else { 0 })
+            .collision_groups(groups(1, u32::MAX)))
+    }
+}
+
 pub struct Sim {
     world: PhysicsWorld,
     pub level: Level,
@@ -165,8 +212,12 @@ pub struct Sim {
     pub time: f32,
     pub events: Vec<Event>,
     pub pressed: Vec<bool>,
+    /// The level's own first, then whatever stands loose around it.
     props: Vec<RigidBodyHandle>,
-    movers: Vec<(RigidBodyHandle, f32)>,
+    /// Loose things around the level that something has touched.
+    stirred: Vec<bool>,
+    /// Body, how far along its way, how far round.
+    movers: Vec<(RigidBodyHandle, f32, f32)>,
     /// Conveyor belts in the level.
     flows: Vec<(ColliderHandle, f32)>,
     ground_of: HashMap<ColliderHandle, Ground>,
@@ -214,7 +265,7 @@ fn block_shape(b: &Block) -> SharedShape {
 
 fn block_collider(b: &Block) -> ColliderBuilder {
     ColliderBuilder::new(block_shape(b)).friction(b.ground.friction()).friction_combine_rule(CoefficientCombineRule::Multiply)
-        .restitution(if b.ground == Ground::Rubber { 0.6 } else { 0.1 }).user_data(if b.ground == Ground::Metal { STEEL } else { 0 })
+        .restitution(if b.ground == Ground::Rubber { 0.6 } else if b.ground == Ground::Jelly { 1.15 } else { 0.1 }).restitution_combine_rule(if b.ground == Ground::Jelly { CoefficientCombineRule::Max } else { CoefficientCombineRule::Average }).user_data(if b.ground == Ground::Metal { STEEL } else { 0 })
 }
 
 fn solid_shape(s: Solid) -> SharedShape {
@@ -249,13 +300,13 @@ fn solid_volume(s: Solid) -> f32 {
 
 impl Sim {
     pub fn new(level: Level) -> Self {
-        let mut world = PhysicsWorld { gravity: Vector::new(0.0, -GRAVITY, 0.0), ..PhysicsWorld::default() };
+        let mut world = PhysicsWorld { gravity: Vector::new(0.0, -GRAVITY * level.gravity, 0.0), ..PhysicsWorld::default() };
         let p = &mut world.integration_parameters;
         p.dt = SUB;
         p.length_unit = 3.0;
         p.num_solver_iterations = 4;
         let mut sim = Self {
-            world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], props: Vec::new(), movers: Vec::new(), flows: Vec::new(),
+            world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], props: Vec::new(), stirred: Vec::new(), movers: Vec::new(), flows: Vec::new(),
             ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, level,
         };
         let everything = groups(1, u32::MAX);
@@ -301,9 +352,44 @@ impl Sim {
             let body = sim.world.insert_body(RigidBodyBuilder::kinematic_position_based().translation(v(b.at)).rotation(q(b.rot).to_scaled_axis()));
             let h = sim.world.insert_collider(block_collider(b).collision_groups(everything), Some(body));
             sim.ground_of.insert(h, b.ground);
-            sim.movers.push((body, 0.0));
+            sim.movers.push((body, 0.0, 0.0));
         }
         sim
+    }
+
+    /// Makes the surroundings solid: `still` never moves, each of `loose` is one thing that can
+    /// be knocked about. A loose thing's parts are placed around its `Pose`.
+    pub fn surround(&mut self, still: impl IntoIterator<Item = Thing>, loose: impl IntoIterator<Item = (Pose, Vec<Thing>)>) {
+        for t in still {
+            let Some(c) = t.collider() else { continue };
+            let h = self.world.insert_collider(c, None);
+            self.ground_of.insert(h, t.ground);
+        }
+        for (pose, things) in loose {
+            // Asleep until something bumps into it, so a full shelf costs nothing.
+            let body = self.world.insert_body(RigidBodyBuilder::dynamic().translation(v(pose.at)).rotation(q(pose.rot).to_scaled_axis()).linear_damping(0.1).angular_damping(0.6).sleeping(true));
+            let volume: f32 = things.iter().map(Thing::volume).sum();
+            let density = 0.05_f32.min(LOOSE_MASS / volume.max(0.01));
+            for t in &things {
+                let Some(c) = t.collider() else { continue };
+                let h = self.world.insert_collider(c.density(density), Some(body));
+                self.ground_of.insert(h, t.ground);
+            }
+            self.props.push(body);
+            self.stirred.push(false);
+        }
+    }
+
+    /// Whether prop `i` may be somewhere else than where it began.
+    pub fn prop_moved(&self, i: usize) -> bool {
+        i.checked_sub(self.level.props.len()).and_then(|i| self.stirred.get(i)).copied().unwrap_or(true)
+    }
+
+    /// How far a straight look from `from` towards `to` gets before something solid that is
+    /// not a machine: 1 = all the way.
+    pub fn sight(&self, from: Vec3, to: Vec3) -> f32 {
+        let ray = Ray::new(v(from), v(to - from));
+        self.world.cast_ray(&ray, 1.0, true, QueryFilter::default().groups(groups(1, 1))).map_or(1.0, |(_, t)| t)
     }
 
     /// Whether machines added from now on bump into each other.
@@ -357,7 +443,7 @@ impl Sim {
             for c in &d.collide {
                 let mut col = ColliderBuilder::new(solid_shape(c.solid)).position(RPose::from_parts(v(p.point(c.at)), q(collide_turn(p.orient(), c.solid))))
                     .mass(collide_mass(p, c)).friction(c.friction.unwrap_or(stuff.friction)).friction_combine_rule(CoefficientCombineRule::Multiply)
-                    .restitution(if c.friction.is_some() { 0.2 } else { stuff.bounce }).collision_groups(collide).user_data(if steel { STEEL } else { 0 });
+                    .restitution(if d.bounce > 0.0 { d.bounce } else if c.friction.is_some() { 0.2 } else { stuff.bounce }).collision_groups(collide).user_data(if steel { STEEL } else { 0 });
                 if matches!(d.device, Some(Device::Tread { .. })) {
                     col = col.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
                 }
@@ -388,6 +474,7 @@ impl Sim {
                 JointKind::Shock { min, max, stiffness, damping } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max])
                     .motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, stiffness, damping),
                 JointKind::Ball => base(JointAxesMask::LOCKED_SPHERICAL_AXES),
+                JointKind::Clasp => base(JointAxesMask::LOCKED_FIXED_AXES),
                 JointKind::Universal => base(JointAxesMask::LOCKED_SPHERICAL_AXES | JointAxesMask::ANG_X),
             };
             joints.insert((*i, *j), self.world.insert_impulse_joint(a, b, joint.build()));
@@ -443,6 +530,13 @@ impl Sim {
                 drivetrain(&mut self.world, &mut self.machines[m]);
             }
         }
+        let own = self.level.props.len();
+        // New bodies wake in their first step whatever they are told: put them back to bed.
+        let begun = self.time > DT * 2.5;
+        for (h, stirred) in self.props[own..].iter().zip(&mut self.stirred) {
+            let body = &mut self.world.bodies[*h];
+            if begun { *stirred |= !body.is_sleeping() } else { body.sleep() }
+        }
         self.listen();
         self.judge();
     }
@@ -489,6 +583,29 @@ impl Sim {
                     let nose = self.pose(m.handles[m.body_of[i][0]]).rot * Vec3::X;
                     (nose.y.asin() / std::f32::consts::FRAC_PI_4).clamp(-1.0, 1.0)
                 }
+                Device::Wobble => (self.time / p.tune.max(0.1) * std::f32::consts::TAU).sin(),
+                Device::Toggle => {
+                    let s = &mut m.states[i];
+                    if sum > 0.5 && !s.was_on { s.at = 1.0 - s.at }
+                    s.was_on = sum > 0.5;
+                    s.at
+                }
+                Device::Dice => {
+                    // The same run gives the same luck, so replays and friends agree.
+                    let s = &mut m.states[i];
+                    if sum > 0.5 && !s.was_on {
+                        let mut x = (self.time * RATE) as u32 ^ (p.id.wrapping_mul(0x9E37_79B9));
+                        for k in [13, 17, 5] { x ^= if k == 17 { x >> k } else { x << k } }
+                        s.at = (x >> 8) as f32 / 8_388_608.0 - 1.0;
+                    }
+                    s.was_on = sum > 0.5;
+                    s.at
+                }
+                Device::Speedo => {
+                    let body = m.handles[m.body_of[i][0]];
+                    let pose = self.pose(body);
+                    (self.speed_at(Some(body), pose.point(p.centre())).dot(pose.rot * p.orient().applyf(Vec3::X)) / p.tune.max(1.0)).clamp(-1.0, 1.0)
+                }
                 Device::Timer => ((self.time / p.tune.max(0.1)).fract() < 0.5) as u8 as f32,
                 Device::And => if inputs.is_empty() { 0.0 } else { inputs.iter().copied().fold(1.0, |a: f32, b| if b.abs() < a.abs() { b } else { a }) },
                 Device::Or => most,
@@ -519,6 +636,10 @@ impl Sim {
         let charge = m.charge;
         let input = m.states[i].input;
         let body = m.handles[m.body_of[i][0]];
+        let back = matches!(device, Device::Ratchet { .. }) && {
+            let [a, b] = [0, 1].map(|n| g(self.world.bodies[m.handles[m.body_of[i][n]]].angvel()));
+            (b - a).dot(self.pose(body).rot * p.orient().applyf(p.def().joints[0].axis)) < 0.05
+        };
         let mut motor = |axis: JointAxis, set: &dyn Fn(&mut rapier3d::prelude::GenericJoint)| {
             if let Some(j) = m.joints.get(&(i, 0)).and_then(|h| self.world.impulse_joints.get_mut(*h, true)) {
                 j.data.set_motor_model(axis, MotorModel::ForceBased);
@@ -559,6 +680,26 @@ impl Sim {
                     j.set_motor_position(JointAxis::LinX, at, force * 14.0, force * 0.5);
                     j.set_motor_max_force(JointAxis::LinX, force);
                 });
+            }
+            Device::Ratchet { torque } => {
+                motor(JointAxis::AngX, &|j| {
+                    j.set_motor_velocity(JointAxis::AngX, 0.0, torque * 20.0);
+                    j.set_motor_max_force(JointAxis::AngX, if back { torque } else { 0.4 });
+                });
+            }
+            Device::Popper { force } if input > 0.5 => {
+                if let Some(h) = m.joints.remove(&(i, 0)) {
+                    self.world.impulse_joints.remove(h, true);
+                    let pose = self.pose(body);
+                    let (at, out) = (pose.point(p.point(p.def().joints[0].at)), pose.rot * p.orient().applyf(Vec3::X));
+                    let other = m.handles[m.body_of[i][1]];
+                    if other != body {
+                        self.world.bodies[body].apply_impulse_at_point(v(-out * force), v(at), true);
+                        self.world.bodies[other].apply_impulse_at_point(v(out * force), v(at), true);
+                    }
+                    m.states[i].output = 1.0;
+                    self.events.push(Event::Pop { at });
+                }
             }
             Device::Tread { speed, .. } => {
                 let s = &mut m.states[i];
@@ -700,6 +841,27 @@ impl Sim {
                 Some(Device::Rocket { force, burn }) if m.states[i].at > 0.0 && m.states[i].at < burn => self.push(body, front * force, centre),
                 Some(Device::Magnet { force, reach }) if input > 0.05 => self.stick(&m, body, pose.point(p.point(vec3(0.5, 0.0, 0.0))), force * input, reach, true),
                 Some(Device::Sticky { force }) if input > 0.05 => self.stick(&m, body, pose.point(p.point(vec3(0.5, 0.0, 0.0))), force * input, 0.4, false),
+                Some(Device::Lifter { force }) if input > 0.02 => self.push(body, Vec3::Y * force * input * p.tune, centre),
+                Some(Device::Repel { force, reach }) if input.abs() > 0.02 => {
+                    let from = pose.point(p.point(vec3(0.5, 0.0, 0.0)));
+                    let own = &m.handles;
+                    let foreign = |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|b| !own.contains(&b));
+                    let hit = self.world.cast_ray(&Ray::new(v(from), v(front)), reach, true, QueryFilter::default().predicate(&foreign));
+                    if let Some((c, far)) = hit {
+                        let other = self.world.colliders[c].parent();
+                        let away = (self.speed_at(Some(body), from) - self.speed_at(other, from)).dot(front);
+                        // A soft cushion: firmer when close, and it swallows its own bouncing.
+                        let push = ((1.0 - far / reach) * force + away * force * 0.06).clamp(0.0, force * 1.5) * input.abs() * p.tune;
+                        self.push(body, -front * push, from);
+                        if let Some(o) = other.filter(|o| self.world.bodies[*o].is_dynamic()) { self.push(o, front * push, from + front * far); }
+                    }
+                }
+                Some(Device::Flywheel { torque }) if input != 0.0 => {
+                    // It can only spin up so far, so it tips a machine but never whirls it.
+                    let side = pose.rot * p.orient().applyf(Vec3::Z);
+                    let spin = g(self.world.bodies[body].angvel()).dot(side) * input.signum();
+                    self.world.bodies[body].apply_torque_impulse(v(side * input * torque * p.tune * (1.0 - spin / 7.0).clamp(0.0, 1.0) * SUB), true);
+                }
                 Some(Device::Gyro { torque }) => {
                     let spin = g(self.world.bodies[body].angvel());
                     let up = pose.rot * Vec3::Y;
@@ -708,6 +870,16 @@ impl Sim {
                     self.world.bodies[body].apply_torque_impulse(v(t * SUB), true);
                 }
                 _ => {}
+            }
+        }
+        if !self.level.winds.is_empty() {
+            for (b, local, volume) in &m.wet {
+                let h = m.handles[*b];
+                let at = self.pose(h).point(*local);
+                if let Some(w) = self.level.winds.iter().find(|w| w.zone.holds(at)) {
+                    let push = (w.blow - self.speed_at(Some(h), at)).dot(w.blow.normalize_or_zero()).max(0.0) * 0.32 * volume.min(1.0);
+                    self.push(h, w.blow.normalize_or_zero() * push, at);
+                }
             }
         }
         if !self.level.water.is_empty() {
@@ -755,14 +927,14 @@ impl Sim {
         let w = self.level.water.iter().find(|w| w.holds(at - Vec3::Y * 0.5))?;
         let under = (w.hi.y - at.y + 0.5).clamp(0.0, 1.0);
         let vel = self.speed_at(Some(body), at);
-        Some((Vec3::Y * GRAVITY * WATER - vel * (0.35 + 0.05 * vel.length())) * volume * under)
+        Some((Vec3::Y * GRAVITY * self.level.gravity * WATER - vel * (0.35 + 0.05 * vel.length())) * volume * under)
     }
 
     fn float_props(&mut self) {
         if self.level.water.is_empty() {
             return;
         }
-        for i in 0..self.props.len() {
+        for i in 0..self.level.props.len() {
             let (h, b) = (self.props[i], self.level.props[i].block);
             let pose = self.pose(h);
             let quarter = b.size * vec3(0.3, 0.0, 0.3);
@@ -778,7 +950,7 @@ impl Sim {
     // ------------------------------------------------------------ the level
 
     fn push_movers(&mut self) {
-        for (i, (h, phase)) in self.movers.iter_mut().enumerate() {
+        for (i, (h, phase, round)) in self.movers.iter_mut().enumerate() {
             let m = &self.level.movers[i];
             let step = SUB / m.time.max(0.1);
             let along = match m.button {
@@ -794,6 +966,11 @@ impl Sim {
             };
             let to = m.block.at + m.by * along;
             self.world.bodies[*h].set_next_kinematic_translation(v(to));
+            if m.spin != Vec3::ZERO {
+                *round += SUB;
+                let turn = Quat::from_scaled_axis(m.spin * *round) * m.block.rot;
+                self.world.bodies[*h].set_next_kinematic_rotation(q(turn));
+            }
         }
     }
 
@@ -803,7 +980,7 @@ impl Sim {
             let half = button.size * 0.5 + 0.3;
             let on = |p: Vec3| (p.x - button.at.x).abs() < half && (p.z - button.at.z).abs() < half && p.y > button.at.y - 0.5 && p.y < button.at.y + 4.0;
             let pressed = self.pressed[b] && button.latch
-                || self.props.iter().any(|h| on(self.pose(*h).at))
+                || self.props[..self.level.props.len()].iter().any(|h| on(self.pose(*h).at))
                 || self.machines.iter().any(|m| m.build.parts.iter().enumerate().any(|(i, p)| on(self.pose(m.handles[m.body_of[i][0]]).point(p.centre()))));
             if pressed != self.pressed[b] {
                 self.pressed[b] = pressed;

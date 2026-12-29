@@ -1,6 +1,7 @@
 //! What a level is made of. Machines drive towards +x; y is up; one unit is one stud.
 
 use glam::{Quat, Vec3, vec3};
+use std::borrow::Cow;
 
 /// Where a level takes place: sets the scenery, light and music.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -19,10 +20,13 @@ pub enum Place {
     Winter,
     Site,
     Museum,
+    Party,
+    Attic,
+    Moon,
 }
 
 impl Place {
-    pub const ALL: [Place; 14] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop, Place::Bathroom, Place::Classroom, Place::Beach, Place::Winter, Place::Site, Place::Museum];
+    pub const ALL: [Place; 17] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop, Place::Bathroom, Place::Classroom, Place::Beach, Place::Winter, Place::Site, Place::Museum, Place::Party, Place::Attic, Place::Moon];
     pub fn name(self) -> &'static str {
         match self {
             Place::Bedroom => "Bedroom Desks",
@@ -39,6 +43,9 @@ impl Place {
             Place::Winter => "Snow Day",
             Place::Site => "Building Site",
             Place::Museum => "Museum at Night",
+            Place::Party => "Birthday Table",
+            Place::Attic => "Haunted Attic",
+            Place::Moon => "Moon Diorama",
         }
     }
 }
@@ -64,6 +71,21 @@ pub enum Ground {
     Sand,
     Brick,
     Stone,
+    /// Throws back what lands on it.
+    Jelly,
+}
+
+impl Ground {
+    pub const ALL: [Ground; 18] = [Ground::Wood, Ground::Carpet, Ground::Tile, Ground::Metal, Ground::Concrete, Ground::Grass, Ground::Dirt, Ground::Slippery, Ground::Fabric, Ground::Paper, Ground::Rubber, Ground::Plaster, Ground::Plastic, Ground::Glass, Ground::Sand, Ground::Brick, Ground::Stone, Ground::Jelly];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Ground::Slippery => "Ice",
+            Ground::Wood => "Wood", Ground::Carpet => "Carpet", Ground::Tile => "Tile", Ground::Metal => "Metal", Ground::Concrete => "Concrete", Ground::Grass => "Grass", Ground::Dirt => "Dirt",
+            Ground::Fabric => "Cloth", Ground::Paper => "Card", Ground::Rubber => "Rubber", Ground::Plaster => "Plaster", Ground::Plastic => "Plastic", Ground::Glass => "Glass", Ground::Sand => "Sand",
+            Ground::Brick => "Brick", Ground::Stone => "Stone", Ground::Jelly => "Jelly (bouncy)",
+        }
+    }
 }
 
 impl Ground {
@@ -80,6 +102,7 @@ impl Ground {
             Ground::Sand => 0.65,
             Ground::Slippery => 0.2,
             Ground::Rubber => 1.2,
+            Ground::Jelly => 0.9,
         }
     }
 }
@@ -162,6 +185,15 @@ pub struct Mover {
     pub time: f32,
     /// Moves while this button is down; None = back and forth for ever.
     pub button: Option<usize>,
+    /// Turns about its middle as well (radians a second).
+    pub spin: Vec3,
+}
+
+/// Moving air. Things in it are carried along at up to this speed.
+#[derive(Clone, Copy, Debug)]
+pub struct Wind {
+    pub zone: Zone,
+    pub blow: Vec3,
 }
 
 /// A plate that is on while something heavy enough stands on it.
@@ -191,17 +223,20 @@ impl Zone {
 
 #[derive(Clone, Debug)]
 pub struct Level {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub place: Place,
-    pub blurb: &'static str,
+    pub blurb: Cow<'static, str>,
     /// Shown after a few failures.
-    pub tip: &'static str,
+    pub tip: Cow<'static, str>,
     pub blocks: Vec<Block>,
     pub props: Vec<Prop>,
     pub pins: Vec<Pin>,
     pub movers: Vec<Mover>,
     pub buttons: Vec<Button>,
     pub water: Vec<Zone>,
+    pub winds: Vec<Wind>,
+    /// Compared with an ordinary room.
+    pub gravity: f32,
     /// Middle of the starting mat, on its surface.
     pub start: Vec3,
     pub goal: Zone,
@@ -216,9 +251,9 @@ pub struct Level {
 }
 
 impl Level {
-    pub fn new(name: &'static str, place: Place, blurb: &'static str, tip: &'static str) -> Self {
+    pub fn new(name: impl Into<Cow<'static, str>>, place: Place, blurb: impl Into<Cow<'static, str>>, tip: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            name, place, blurb, tip,
+            name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), gravity: 1.0,
             blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
             start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0),
         }

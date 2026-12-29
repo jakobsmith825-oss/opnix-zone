@@ -1,0 +1,513 @@
+//! Every screen except the driving one: what is drawn is worked out from the game, and every
+//! button does an `Act`. Panels are laid out again when something they say has changed.
+
+use crate::{
+    art,
+    bench::Tool,
+    drive::View,
+    game::{Act, Field, Game, Mode, Screen, Slide},
+    save::{self, Kind},
+    table::{CHANNEL, emblem},
+    tutor,
+    ui::*,
+};
+use bevy::{input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
+use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, levels, part::{Family, Material}};
+
+#[derive(Component)]
+pub struct Panel;
+
+/// A list longer than its panel; remembers how far down it was.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Roll(pub u8);
+
+#[derive(Resource, Default)]
+pub struct Icons {
+    parts: HashMap<u16, Handle<Image>>,
+    stickers: HashMap<u8, Handle<Image>>,
+    down: HashMap<(u8, u8), f32>,
+}
+
+impl Icons {
+    fn part(&mut self, images: &mut Assets<Image>, k: u16) -> Handle<Image> {
+        self.parts.entry(k).or_insert_with(|| images.add(art::part_icon(k))).clone()
+    }
+    fn sticker(&mut self, images: &mut Assets<Image>, i: u8) -> Handle<Image> {
+        self.stickers.entry(i).or_insert_with(|| images.add(art::sticker(i))).clone()
+    }
+}
+
+struct Look<'a> {
+    g: &'a Game,
+    icons: &'a mut Icons,
+    images: &'a mut Assets<Image>,
+}
+
+const PAINTS: [[u8; 3]; 24] = [
+    [214, 48, 42], [236, 104, 40], [246, 190, 40], [250, 226, 90], [140, 200, 60], [44, 150, 74], [30, 100, 60], [38, 160, 160],
+    [70, 180, 230], [40, 104, 190], [36, 54, 120], [128, 84, 180], [190, 80, 170], [240, 130, 176], [250, 200, 190], [150, 80, 50],
+    [96, 62, 44], [206, 172, 122], [240, 226, 196], [240, 240, 236], [170, 176, 184], [110, 116, 126], [58, 62, 70], [24, 26, 30],
+];
+
+fn rgb(c: [u8; 3]) -> Color {
+    Color::srgb_u8(c[0], c[1], c[2])
+}
+
+fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
+    (Node { overflow: Overflow::scroll_y(), ..node }, Roll(roll), ScrollPosition { offset_y: down, ..default() }, Interaction::None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query<Entity, With<Panel>>, mut icons: ResMut<Icons>, mut images: ResMut<Assets<Image>>, mut was: Local<String>) {
+    let g = &*game;
+    let shown = g.result.as_ref().map_or(0, |r| (r.shown * 2.5) as u32);
+    let key = format!("{} {} {} {} {} {shown} {:?}", g.version, g.bench.version, view.pad, view.help, g.text, g.screen());
+    if key == *was { return }
+    *was = key;
+    for e in &old { commands.entity(e).despawn() }
+    let mut l = Look { g, icons: &mut icons, images: &mut images };
+    let mut put = |node: Node, z: i32, inside: &mut dyn FnMut(&mut Pen)| {
+        commands.spawn((Panel, GlobalZIndex(z), Node { position_type: PositionType::Absolute, ..node })).with_children(|c| inside(&mut Pen { c }));
+    };
+    let full = |shade: bool| Node { width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: if shade { UiRect::ZERO } else { UiRect::top(px(120.0)) }, ..default() };
+    match g.screen() {
+        Screen::Bench => bench(&mut put, &mut l, view.pad),
+        Screen::Drive => {}
+        Screen::Title => {
+            put(Node { left: px(60.0), top: Val::Percent(20.0), ..default() }, 2, &mut |p| {
+                p.node(column(12.0), (), |p| {
+                    p.node(Node { column_gap: px(6.0), margin: UiRect::bottom(px(14.0)), ..default() }, (), |p| for (i, c) in "GAPWORKS".chars().enumerate() {
+                        let colour = [RED, Color::srgb(0.16, 0.42, 0.78), YELLOW, GREEN][i % 4];
+                        p.plate(Node { width: px(68.0), height: px(78.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, colour, |p| {
+                            for x in [8.0, 38.0] { p.node(Node { position_type: PositionType::Absolute, left: px(x), top: px(-8.0), width: px(22.0), height: px(9.0), ..default() }, (BackgroundColor(colour), BorderRadius::top(px(4.0))), |_| {}); }
+                            p.text(c, 50.0, if i % 4 == 2 { INK } else { Color::WHITE });
+                        });
+                    });
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), YELLOW), ("Creative: every part, any level", Act::Creative, PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                        p.button(act, Node { width: px(420.0), height: px(58.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
+                    }
+                });
+            });
+        }
+        s => {
+            put(full(true), 5, &mut |p| {
+                p.plate(padded(column(16.0), 30.0, 24.0), PLATE, |p| sheet(p, &mut l, s));
+            });
+        }
+    }
+    if let Some(at) = g.lesson && g.screen() == Screen::Bench && let Some(step) = tutor::first_machine().get(at) {
+        put(Node { width: Val::Percent(100.0), top: px(92.0), justify_content: JustifyContent::Center, ..default() }, 3, &mut |p| {
+            p.plate(padded(column(6.0), 22.0, 14.0), YELLOW, |p| {
+                p.text(format!("{}.  {}", at + 1, step.title), 24.0, INK);
+                p.lines(step.text, 18.0, INK, 620.0);
+                p.row(10.0, |p| {
+                    if let Some(a) = &step.show { p.press(a.clone(), "Show me", PLATE); }
+                    p.press(Act::SkipLesson, "Skip lessons", NONE);
+                });
+            });
+        });
+    }
+    if !g.toasts.is_empty() {
+        put(Node { width: Val::Percent(100.0), bottom: px(120.0), justify_content: JustifyContent::Center, ..default() }, 9, &mut |p| {
+            p.node(Node { align_items: AlignItems::Center, ..column(6.0) }, (), |p| for (t, _) in &g.toasts {
+                p.node(Node { padding: pad(18.0, 9.0), ..default() }, (BackgroundColor(INK), BorderRadius::all(px(9.0))), |p| p.lines(t.as_str(), 19.0, Color::WHITE, 700.0));
+            });
+        });
+    }
+}
+
+type Put<'a> = dyn FnMut(Node, i32, &mut dyn FnMut(&mut Pen)) + 'a;
+
+// ---------------------------------------------------------------------------- the bench
+
+fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
+    let g = l.g;
+    let b = &g.bench;
+    // Tools along the top.
+    put(Node { left: px(18.0), right: px(18.0), top: px(16.0), justify_content: JustifyContent::SpaceBetween, ..default() }, 1, &mut |p| {
+        p.plate(padded(row(8.0), 8.0, 7.0), PLATE, |p| {
+            p.press(Act::Go(Screen::Pause), "Menu", DIM);
+            p.press(Act::Type(Field::BuildName), &b.build.name, NONE);
+            p.press(Act::Save, "Save", DIM);
+            p.press(Act::Go(Screen::Garage), "Garage", DIM);
+        });
+        p.plate(padded(row(4.0), 8.0, 7.0), PLATE, |p| for (i, t) in Tool::ALL.into_iter().enumerate() {
+            p.button(Act::Tool(t), Node { flex_direction: FlexDirection::Column, width: px(62.0), height: px(46.0), ..default() }, if b.tool == t { YELLOW } else { NONE }, |p| {
+                p.text(t.name(), 16.0, INK);
+                p.text(((i + 1) % 10).to_string(), 12.0, SOFT);
+            });
+        });
+        p.plate(padded(row(8.0), 8.0, 7.0), PLATE, |p| {
+            p.press(Act::Mirror, "Mirror", lit(b.mirror));
+            p.press(Act::Undo, "Undo", if b.can_undo() { DIM } else { NONE });
+            p.press(Act::Redo, "Redo", if b.can_redo() { DIM } else { NONE });
+            p.press(Act::Test, "Test drive", GREEN);
+        });
+    });
+    // The parts drawer.
+    put(Node { left: px(18.0), top: px(96.0), bottom: px(96.0), ..default() }, 1, &mut |p| {
+        p.plate(Node { column_gap: px(8.0), padding: pad(8.0, 8.0), ..default() }, PLATE, |p| {
+            p.node(column(3.0), (), |p| for f in Family::ALL {
+                let icon = l.icons.part(l.images, kind(emblem(f)));
+                p.button(Act::Drawer(f), Node { flex_direction: FlexDirection::Column, width: px(86.0), height: px(64.0), ..default() }, if b.drawer == f && g.find.is_empty() { YELLOW } else { NONE }, |p| {
+                    p.node(Node { width: px(40.0), height: px(40.0), ..default() }, ImageNode::new(icon), |_| {});
+                    p.text(f.name(), 13.0, INK);
+                });
+            });
+            p.node(column(8.0), (), |p| {
+                p.press(Act::Type(Field::FindPart), &if g.find.is_empty() { "Find a part...".to_string() } else { format!("\"{}\"  (clear with a tab)", g.find) }, DIM);
+                let mut list: Vec<u16> = (0..catalog::all().len() as u16).filter(|k| if g.find.is_empty() { def(*k).family == b.drawer } else { def(*k).name.to_lowercase().contains(&g.find) || def(*k).blurb.to_lowercase().contains(&g.find) }).collect();
+                list.sort_by_key(|k| (!b.owns(def(*k)), def(*k).unlock));
+                let id = if g.find.is_empty() { Family::ALL.iter().position(|f| *f == b.drawer).unwrap_or(0) as u8 } else { 99 };
+                let down = l.icons.down.get(&(0, id)).copied().unwrap_or(0.0);
+                p.c.spawn((rolling(0, Node { width: px(252.0), flex_grow: 1.0, flex_basis: px(0.0), align_content: AlignContent::FlexStart, ..wrap(4.0) }, down), Tab(id))).with_children(|c| {
+                    let mut p = Pen { c };
+                    for k in list {
+                        let mine = b.owns(def(k));
+                        let icon = l.icons.part(l.images, k);
+                        let tint = if mine { Color::WHITE } else { Color::srgba(0.25, 0.25, 0.3, 0.35) };
+                        p.button(Act::Part(k), Node { flex_direction: FlexDirection::Column, width: px(81.0), height: px(92.0), overflow: Overflow::clip(), flex_shrink: 0.0, ..default() }, if b.part == k && b.tool == Tool::Build { YELLOW } else { DIM }, |p| {
+                            p.node(Node { width: px(58.0), height: px(58.0), ..default() }, ImageNode::new(icon).with_color(tint), |_| {});
+                            p.c.spawn((Text::new(if mine { def(k).name.to_string() } else { format!("Level {}", def(k).unlock) }), TextFont::from_font_size(12.0), TextColor(if mine { INK } else { SOFT }), TextLayout::new_with_justify(JustifyText::Center), Node { max_width: px(77.0), ..default() }));
+                        });
+                    }
+                });
+            });
+        });
+    });
+    // What the tool in use needs.
+    put(Node { right: px(18.0), top: px(96.0), ..default() }, 1, &mut |p| {
+        p.plate(Node { width: px(330.0), ..padded(column(10.0), 16.0, 14.0) }, PLATE, |p| tool_panel(p, l, pad_used));
+    });
+    // Along the bottom: keys, checklist, level.
+    put(Node { left: px(18.0), right: px(18.0), bottom: px(18.0), align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..default() }, 1, &mut |p| {
+        p.plate(padded(row(2.0), 12.0, 8.0), PLATE, |p| {
+            let keys: &[(&[&str], &str)] = if pad_used { &[(&["A"], "Place"), (&["LB", "RB"], "Turn"), (&["X"], "Remove"), (&["Y"], "Test"), (&["B"], "Back")] } else { &[(&["R", "T", "Y"], "Turn"), (&["Del"], "Remove"), (&["G"], "Pick up"), (&["Right drag"], "Look"), (&["Wheel"], "Zoom")] };
+            for (caps, what) in keys { p.hint(caps, what); }
+        });
+        let problems = if g.settings.problems && !b.build.parts.is_empty() { b.build.problems() } else { Vec::new() };
+        if !problems.is_empty() {
+            p.plate(padded(column(4.0), 14.0, 9.0), PLATE, |p| for q in problems.iter().take(3) {
+                let act = q.part.map_or(Act::None, Act::Select);
+                p.button(act, Node { column_gap: px(8.0), justify_content: JustifyContent::FlexStart, ..default() }, NONE, |p| {
+                    p.text(if q.serious { "!" } else { "·" }, 18.0, if q.serious { RED } else { SOFT });
+                    p.lines(q.text.as_str(), 16.0, INK, 330.0);
+                });
+            });
+        }
+        p.plate(padded(row(8.0), 10.0, 8.0), PLATE, |p| {
+            let all = levels::all().len();
+            if g.mode != Mode::Story { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
+            let say = if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
+            p.button(Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
+                p.text(say, 19.0, INK);
+                p.text(levels::number(g.level).place.name(), 14.0, SOFT);
+            });
+            if g.mode != Mode::Story { p.press(Act::Level((g.level + 1) % (all + 1)), "→", DIM); }
+        });
+    });
+}
+
+fn paints(p: &mut Pen, g: &Game) {
+    let b = &g.bench;
+    p.node(wrap(5.0), (), |p| for c in PAINTS {
+        p.button(Act::Colour(c), Node { width: px(32.0), height: px(32.0), border: UiRect::all(px(3.0)), ..default() }, rgb(c), |_| {}).insert(BorderColor(if b.colour == c && (b.brush || b.tool == Tool::Paint) { INK } else { NONE }));
+    });
+    p.node(wrap(5.0), (), |p| for f in Finish::ALL { p.press(Act::Finish(f), f.name(), lit(b.finish == f)); });
+    p.text("Made of", 16.0, SOFT);
+    p.node(wrap(5.0), (), |p| for m in Material::ALL { p.press(Act::Material(if b.material == Some(m) { None } else { Some(m) }), m.name(), lit(b.material == Some(m))); });
+    if let Some(m) = b.material { p.lines(m.blurb(), 15.0, SOFT, 296.0) }
+}
+
+fn tool_panel(p: &mut Pen, l: &mut Look, pad: bool) {
+    let g = l.g;
+    let b = &g.bench;
+    p.text(b.tool.name(), 24.0, INK);
+    match b.tool {
+        Tool::Build => {
+            let d = def(b.part);
+            let icon = l.icons.part(l.images, b.part);
+            p.row(12.0, |p| {
+                p.node(Node { width: px(84.0), height: px(84.0), flex_shrink: 0.0, ..default() }, ImageNode::new(icon), |_| {});
+                p.node(column(3.0), (), |p| { p.lines(d.name, 20.0, INK, 200.0); p.lines(d.blurb, 15.0, SOFT, 200.0); });
+            });
+            p.row(6.0, |p| {
+                p.press(Act::Turn(1, 1), "Turn", DIM);
+                p.press(Act::Turn(2, 1), "Tip", DIM);
+                p.press(Act::Turn(0, 1), "Roll", DIM);
+            });
+            p.press(Act::Brush, if b.brush { "New parts: my colour" } else { "New parts: own colour" }, lit(b.brush));
+            if b.brush { paints(p, g) }
+        }
+        Tool::Paint => { p.lines(b.tool.help(), 15.0, SOFT, 296.0); paints(p, g) }
+        Tool::Sticker => {
+            p.lines(b.tool.help(), 15.0, SOFT, 296.0);
+            p.node(wrap(4.0), (), |p| for i in 0..art::STICKERS as u8 {
+                let icon = l.icons.sticker(l.images, i);
+                p.button(Act::Picture(i), Node { width: px(33.0), height: px(33.0), ..default() }, if b.picture == i { YELLOW } else { DIM }, |p| { p.node(Node { width: px(28.0), height: px(28.0), ..default() }, ImageNode::new(icon), |_| {}); });
+            });
+        }
+        Tool::Wire => channels(p, g, pad),
+        Tool::Select if !b.selected.is_empty() => {
+            if let [id] = b.selected[..] && let Some(part) = b.build.get(id) {
+                p.lines(part.def().name, 20.0, INK, 296.0);
+                p.lines(part.def().blurb, 15.0, SOFT, 296.0);
+                if let Some((name, ..)) = part.def().device.and_then(|d| d.tuning()) {
+                    let shown = if name == "Power" { format!("{:.0}%", part.tune * 100.0) } else { format!("{:.1}", part.tune) };
+                    p.row(8.0, |p| {
+                        p.press(Act::Nudge(Slide::Tune(id), -2), "-", DIM);
+                        p.text(format!("{name}: {shown}"), 17.0, INK);
+                        p.press(Act::Nudge(Slide::Tune(id), 2), "+", DIM);
+                    });
+                }
+                for (i, w) in b.wires_to(id) {
+                    let (name, colour) = match w.from {
+                        Source::Channel(c) => (b.build.channels[c as usize].name.clone(), rgb(CHANNEL[c as usize % 8])),
+                        Source::Part(s) => (b.build.get(s).map_or("?".into(), |p| p.def().name.to_string()), SOFT),
+                    };
+                    p.node(Node { ..column(4.0) }, (), |p| {
+                        p.row(8.0, |p| {
+                            p.node(Node { width: px(14.0), height: px(14.0), ..default() }, (BackgroundColor(colour), BorderRadius::MAX), |_| {});
+                            p.text(format!("{name}  {:.0}%", w.gain * 100.0), 17.0, INK);
+                        });
+                        p.row(5.0, |p| {
+                            p.press(Act::Reverse(i), "Reverse", DIM);
+                            p.press(Act::Nudge(Slide::Gain(i), -2), "-", DIM);
+                            p.press(Act::Nudge(Slide::Gain(i), 2), "+", DIM);
+                            p.press(Act::Unwire(i), "Cut", DIM);
+                        });
+                    });
+                }
+            } else {
+                p.text(format!("{} parts", b.selected.len()), 19.0, INK);
+            }
+            p.node(wrap(5.0), (), |p| for (act, word) in [(Act::Lift, "Pick up"), (Act::Duplicate, "Copy"), (Act::SelectJoined, "All joined"), (Act::Delete, "Remove")] { p.press(act, word, DIM); });
+            paints(p, g);
+        }
+        t => {
+            p.lines(t.help(), 16.0, SOFT, 296.0);
+            if t == Tool::Select { p.node(wrap(5.0), (), |p| { p.press(Act::SelectAll, "Select all", DIM); p.press(Act::Centre, "Centre", DIM); p.press(Act::Ask("Take everything off the mat?", Box::new(Act::Clear)), "Clear mat", DIM); }); }
+        }
+    }
+    let (draw, have) = b.build.power();
+    if !b.build.parts.is_empty() && b.tool != Tool::Wire {
+        p.node(Node { width: Val::Percent(100.0), height: px(1.0), ..default() }, BackgroundColor(DIM), |_| {});
+        p.text(format!("{} parts    weight {:.1}", b.build.parts.len(), b.build.mass()), 15.0, SOFT);
+        if have > 0.0 { p.text(format!("power {draw:.1} of {have:.1}"), 15.0, if draw > have { RED } else { SOFT }); }
+    }
+}
+
+/// The in-game controller: eight channels, what each drives, and which buttons it listens to.
+fn channels(p: &mut Pen, g: &Game, sticks: bool) {
+    let b = &g.bench;
+    p.lines("Pick a channel and click motors to wire them. Then give it buttons: press Forward or Back, and push what you want to use.", 15.0, SOFT, 296.0);
+    for (i, c) in b.build.channels.iter().enumerate() {
+        let n = i as u8;
+        let used = b.drives(n);
+        if used.is_empty() && b.channel != n && i > 1 && c.plus.is_empty() {
+            // Idle channels stay small.
+            p.button(Act::Channel(n), Node { justify_content: JustifyContent::FlexStart, column_gap: px(8.0), padding: pad(8.0, 3.0), ..default() }, NONE, |p| {
+                p.node(Node { width: px(14.0), height: px(14.0), ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |_| {});
+                p.text(c.name.as_str(), 15.0, SOFT);
+            });
+            continue;
+        }
+        p.node(padded(column(5.0), 8.0, 7.0), (BackgroundColor(if b.channel == n { Color::srgb(1.0, 0.93, 0.66) } else { DIM }), BorderRadius::all(px(8.0))), |p| {
+            p.button(Act::Channel(n), Node { justify_content: JustifyContent::FlexStart, column_gap: px(8.0), ..default() }, NONE, |p| {
+                p.node(Node { width: px(18.0), height: px(18.0), ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |_| {});
+                p.text(c.name.as_str(), 18.0, INK);
+                p.lines(if used.is_empty() { "nothing wired".to_string() } else { used.clone() }, 14.0, SOFT, 170.0);
+            });
+            p.row(5.0, |p| {
+                for (plus, word, list) in [(true, "Forward", &c.plus), (false, "Back", &c.minus)] {
+                    let on = g.listen == Some((n, plus));
+                    let say = if on { "press it now...".to_string() } else if list.is_empty() { format!("{word}?") } else { list.iter().map(|c| crate::hud::cap_name(*c, g.settings.key(*c), sticks)).collect::<Vec<_>>().join(" or ") };
+                    p.press(Act::Listen(n, plus), &say, if on { YELLOW } else { Color::WHITE });
+                }
+            });
+            if b.channel == n {
+                p.row(5.0, |p| {
+                    p.press(Act::ChannelMode(n), match c.mode { ChannelMode::Hold => "While held", ChannelMode::Toggle => "On / off", ChannelMode::Stay => "Stays put" }, Color::WHITE);
+                    p.press(Act::ChannelSwap(n), "Swap", Color::WHITE);
+                    p.press(Act::Type(Field::ChannelName(n)), "Name", Color::WHITE);
+                });
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------- the other screens
+
+fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
+    let g = l.g;
+    let title = |p: &mut Pen, t: &str| { p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(40.0), ..default() }, (), |p| { p.text(t, 32.0, INK); p.press(Act::Back, "Back", DIM); }); };
+    let big = |p: &mut Pen, act: Act, word: &str, colour: Color| { p.button(act, Node { width: px(360.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 22.0, if colour == GREEN { Color::WHITE } else { INK }); }); };
+    match s {
+        Screen::Slots => {
+            title(p, "Story");
+            for i in 0..save::SLOTS {
+                p.row(10.0, |p| {
+                    let (a, b) = g.stories[i].as_ref().map_or(("Start a new story".to_string(), "Parts come as you go".to_string()), |s| (format!("Story {}", i + 1), format!("{} levels, {} stars, {:.0} minutes", s.cleared(), s.stars(), s.seconds / 60.0)));
+                    p.button(Act::Slot(i), Node { flex_direction: FlexDirection::Column, width: px(460.0), height: px(78.0), ..default() }, YELLOW, |p| { p.text(a, 24.0, INK); p.text(b, 16.0, INK); });
+                    if g.stories[i].is_some() { p.press(Act::Ask("Erase this story for good?", Box::new(Act::EraseSlot(i))), "Erase", DIM); }
+                });
+            }
+        }
+        Screen::Story | Screen::Levels => {
+            title(p, if s == Screen::Story { "Where to?" } else { "Levels" });
+            p.node(Node { column_gap: px(24.0), ..default() }, (), |p| {
+                let down = l.icons.down.get(&(1, 0)).copied().unwrap_or(0.0);
+                p.c.spawn((rolling(1, Node { width: px(560.0), height: px(560.0), ..column(8.0) }, down), Tab(0))).with_children(|c| {
+                    let mut p = Pen { c };
+                    for (i, place) in levels::all().chunks(5).enumerate() {
+                        p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| {
+                            p.text(place[0].place.name(), 17.0, INK).insert(Node { width: px(170.0), ..default() });
+                            for k in 0..place.len() {
+                                let n = i * 5 + k + 1;
+                                let open = g.mode != Mode::Story || g.slot().is_some_and(|s| s.open(n));
+                                let stars = g.slot().map_or(0, |s| s.record(n).stars);
+                                p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(66.0), height: px(52.0), ..default() }, if g.level == n { YELLOW } else if open { DIM } else { NONE }, |p| {
+                                    p.text(n.to_string(), 20.0, if open { INK } else { SOFT });
+                                    if stars > 0 { p.text("★".repeat(stars as usize), 13.0, GOLD); }
+                                });
+                            }
+                        });
+                    }
+                });
+                let level = levels::number(g.level);
+                p.node(Node { width: px(330.0), ..column(12.0) }, (), |p| {
+                    p.lines(format!("{}. {}", g.level, level.name), 27.0, INK, 330.0);
+                    p.text(level.place.name(), 17.0, SOFT);
+                    p.lines(level.blurb.clone(), 19.0, INK, 330.0);
+                    p.text(format!("★ reach the flag\n★ {} parts or fewer\n★ under {:.0} seconds", level.par_parts, level.par_time), 18.0, SOFT);
+                    big(p, Act::Begin, "To the workbench", GREEN);
+                    p.press(Act::Watch, "Watch one way to do it", DIM);
+                });
+            });
+        }
+        Screen::Garage => {
+            title(p, "Garage");
+            if g.garage.is_empty() { p.text("Nothing saved yet. Save on the workbench puts your machine here.", 19.0, SOFT); }
+            let down = l.icons.down.get(&(2, 0)).copied().unwrap_or(0.0);
+            p.c.spawn((rolling(2, Node { width: px(640.0), max_height: px(480.0), ..column(6.0) }, down), Tab(0))).with_children(|c| {
+                let mut p = Pen { c };
+                for (i, b) in g.garage.iter().enumerate() {
+                    p.node(Node { flex_shrink: 0.0, ..row(8.0) }, (), |p| {
+                        p.text(format!("{}  ({} parts)", b.name, b.parts.len()), 19.0, INK).insert(Node { width: px(340.0), ..default() });
+                        p.press(Act::Load(i), "Open", YELLOW);
+                        p.press(Act::Share(i), "Share", DIM);
+                        p.press(Act::Ask("Throw this machine away?", Box::new(Act::Erase(i))), "Delete", DIM);
+                    });
+                }
+            });
+            p.row(8.0, |p| { p.press(Act::Type(Field::SaveAs), "Save this one as...", DIM); p.press(Act::Import, "Paste a shared machine", DIM); });
+        }
+        Screen::Pause => {
+            title(p, "Paused");
+            let driving = g.play.is_some();
+            big(p, Act::Back, "Carry on", YELLOW);
+            if driving { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else { big(p, Act::Starter, "Give me a rolling frame", DIM); }
+            big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM);
+            big(p, Act::Go(Screen::Handbook), "How to build", DIM);
+            big(p, Act::Go(Screen::Settings), "Settings", DIM);
+            big(p, Act::Go(Screen::Title), "Main menu", DIM);
+        }
+        Screen::Results => {
+            let Some(r) = &g.result else { return };
+            let n = ((r.shown * 2.5) as u8).min(r.stars) as usize;
+            p.node(Node { align_items: AlignItems::Center, ..column(12.0) }, (), |p| {
+                p.text(format!("{}{}", "★".repeat(n), "☆".repeat(3 - n)), 60.0, GOLD);
+                p.text(if r.watched { "That is one way to do it" } else { "You made it!" }, 32.0, INK);
+                p.text(format!("{:.1} seconds, {} parts", r.time, r.parts), 21.0, SOFT);
+                if !r.watched { big(p, Act::Next, "Next level", GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
+                big(p, Act::Retry, "Again", DIM);
+                big(p, Act::ToBench, "Back to the workbench", DIM);
+            });
+        }
+        Screen::NewParts => {
+            title(p, "New parts!");
+            p.node(Node { max_width: px(760.0), ..wrap(8.0) }, (), |p| for k in g.fresh.iter().take(12) {
+                let icon = l.icons.part(l.images, *k);
+                p.node(Node { width: px(240.0), ..row(8.0) }, (), |p| {
+                    p.node(Node { width: px(72.0), height: px(72.0), flex_shrink: 0.0, ..default() }, ImageNode::new(icon), |_| {});
+                    p.node(column(2.0), (), |p| { p.lines(def(*k).name, 17.0, INK, 155.0); p.lines(def(*k).blurb, 13.0, SOFT, 155.0); });
+                });
+            });
+        }
+        Screen::Confirm => {
+            p.text(g.ask.as_ref().map_or("Sure?", |a| a.0), 27.0, INK);
+            p.row(12.0, |p| { p.press(Act::Yes, "Yes", YELLOW); p.press(Act::Back, "No", DIM); });
+        }
+        Screen::Typing => {
+            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part" };
+            title(p, what);
+            p.node(Node { width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, (BackgroundColor(Color::WHITE), BorderRadius::all(px(8.0))), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
+            for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {
+                p.row(5.0, |p| for c in line.chars() {
+                    let shown = if c == ' ' { "Space".to_string() } else if g.capitals { c.to_ascii_uppercase().to_string() } else { c.to_string() };
+                    p.button(Act::Letter(c), Node { width: px(if c == ' ' { 90.0 } else { 58.0 }), height: px(50.0), ..default() }, DIM, |p| { p.text(shown, 21.0, INK); });
+                });
+            }
+            p.row(8.0, |p| { p.press(Act::Shift, "Capitals", lit(g.capitals)); p.press(Act::Rub, "Rub out", DIM); p.press(Act::Enter, "Done", GREEN); });
+        }
+        Screen::Settings => {
+            title(p, "Settings");
+            p.row(5.0, |p| for (i, t) in save::TABS.into_iter().enumerate() { p.press(Act::Tab(i), t, lit(g.tab == i)); });
+            let down = l.icons.down.get(&(3, g.tab as u8)).copied().unwrap_or(0.0);
+            p.c.spawn((rolling(3, Node { width: px(860.0), height: px(500.0), ..column(6.0) }, down), Tab(g.tab as u8))).with_children(|c| {
+                let mut p = Pen { c };
+                if g.tab == save::KEYS_TAB {
+                    p.node(wrap(8.0), (), |p| for c in oz_brick::control::Ctl::ALL {
+                        p.node(Node { width: px(415.0), justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, (), |p| {
+                            p.text(c.name(), 18.0, INK);
+                            p.press(Act::BindKey(c), if g.bind == Some(c) { "press a key..." } else { g.settings.key(c) }, if g.bind == Some(c) { YELLOW } else { DIM });
+                        });
+                    });
+                }
+                if g.tab == save::PLAYER_TAB { p.press(Act::Type(Field::PlayerName), &format!("Name: {}", g.settings.name), DIM); }
+                let mut copy = g.settings.clone();
+                for (i, r) in save::rows().iter().enumerate().filter(|(_, r)| r.tab == g.tab) {
+                    p.node(Node { justify_content: JustifyContent::SpaceBetween, padding: UiRect::right(px(14.0)), flex_shrink: 0.0, ..row(10.0) }, (), |p| {
+                        p.node(column(1.0), (), |p| { p.text(r.name, 19.0, INK); if !r.blurb.is_empty() { p.lines(r.blurb, 14.0, SOFT, 520.0) } });
+                        match &r.kind {
+                            Kind::Toggle(at) => { let on = *at(&mut copy); p.press(Act::Flip(i), if on { "On" } else { "Off" }, lit(on)); }
+                            Kind::Pick(at, names) => p.row(5.0, |p| { p.press(Act::Cycle(i, -1), "←", DIM); p.text(names[*at(&mut copy) as usize], 18.0, INK); p.press(Act::Cycle(i, 1), "→", DIM); }),
+                            Kind::Slide(at, .., unit) => { let v = *at(&mut copy); p.row(5.0, |p| { p.press(Act::Nudge(Slide::Row(i), -1), "-", DIM); p.text(if *unit == "%" { format!("{:.0}%", v * 100.0) } else { format!("{v:.0}{unit}") }, 18.0, INK).insert(Node { min_width: px(58.0), ..default() }); p.press(Act::Nudge(Slide::Row(i), 1), "+", DIM); }) }
+                        }
+                    });
+                }
+            });
+            p.press(Act::Ask("Put every setting back?", Box::new(Act::Defaults)), "Put everything back", DIM);
+        }
+        Screen::Handbook => {
+            title(p, "How to build");
+            let pages = tutor::pages();
+            p.node(Node { column_gap: px(24.0), ..default() }, (), |p| {
+                p.node(column(3.0), (), |p| for (i, q) in pages.iter().enumerate() { p.press(Act::Page(i), q.title, if g.page == i { YELLOW } else { NONE }); });
+                let Some(q) = pages.get(g.page) else { return };
+                p.node(Node { width: px(560.0), ..column(16.0) }, (), |p| {
+                    p.text(q.title, 27.0, INK);
+                    p.lines(q.text, 19.0, INK, 560.0);
+                    if q.example.is_some() { p.press(Act::Example(g.page), "Show me one", GREEN); }
+                });
+            });
+        }
+        _ => title(p, "Not here yet"),
+    }
+}
+
+/// Which list a rolling panel shows, so each remembers its own place.
+#[derive(Component)]
+pub struct Tab(pub u8);
+
+/// The wheel moves the list under the pointer.
+pub fn roll(mut lists: Query<(&Roll, &Tab, &Interaction, &mut ScrollPosition, &ComputedNode)>, wheel: Res<AccumulatedMouseScroll>, mut icons: ResMut<Icons>) {
+    let notches = wheel.delta.y / if wheel.unit == bevy::input::mouse::MouseScrollUnit::Pixel { 60.0 } else { 1.0 };
+    if notches == 0.0 { return }
+    for (r, tab, i, mut at, size) in &mut lists {
+        if *i == Interaction::None { continue }
+        let most = ((size.content_size().y - size.size().y) * size.inverse_scale_factor()).max(0.0);
+        at.offset_y = (at.offset_y - notches * 70.0).clamp(0.0, most);
+        icons.down.insert((r.0, tab.0), at.offset_y);
+    }
+}

@@ -136,7 +136,7 @@ impl Kit {
     }
 
     /// One half of a part as a few meshes, one for each kind of surface.
-    fn part(&mut self, b: &mut Bench, kind: u16, node: u8) -> Vec<(Skin, Handle<Mesh>)> {
+    pub fn part(&mut self, b: &mut Bench, kind: u16, node: u8) -> Vec<(Skin, Handle<Mesh>)> {
         self.parts.entry((kind, node)).or_insert_with(|| {
             let mut by: Vec<(Skin, Shape)> = Vec::new();
             for l in oz_brick::catalog::def(kind).looks.iter().filter(|l| l.node == node) {
@@ -180,6 +180,8 @@ pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Leve
         }
     }
     let (lo, hi) = (level.goal.lo, level.goal.hi);
+    // The workbench is a place too, but nothing finishes there.
+    if hi.x > lo.x {
     // The finish: a chequered band and a flag; a mat to start from.
     for i in 0..13 {
         for j in 0..2 {
@@ -188,14 +190,14 @@ pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Leve
             still.entry((Ground::Paper, if dark { 0x202226 } else { 0xf4f2ec }, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(at)).block(vec3(2.0, 0.08, 2.0), 0.01);
         }
     }
-    let pole = vec3(lo.x + 1.0, lo.y + 0.5, -14.6);
+    let pole = scenery::flag_pole(lo);
     still.entry((Ground::Metal, 0xd8dde2, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(pole + Vec3::Y * 12.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.35, 24.0);
     for i in 0..8 {
         let x = i as f32 + 0.5;
         let flag = still.entry((Ground::Fabric, 0xe8453a, 0, false)).or_insert_with(Shape::new);
         flag.at(Transform::from_xyz(pole.x + x, pole.y + 20.5 - x * 0.06, pole.z + (x * 0.8).sin() * 0.5).with_rotation(Quat::from_rotation_y(-(x * 0.8).cos() * 0.4))).block(vec3(1.16, 6.0, 0.16), 0.02);
     }
-    let _ = hi;
+    }
     for x in &level.buttons {
         still.entry((Ground::Metal, 0x50565e, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
         still.entry((Ground::Plastic, 0xff5a3c, 0.6_f32.to_bits(), false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
@@ -210,6 +212,23 @@ pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Leve
         block_mesh(&mut s, block, Transform::IDENTITY);
         let what = if i < level.props.len() { Moves::Prop(i) } else { Moves::Mover(i - level.props.len()) };
         commands.spawn((Stage, what, Transform::from_translation(block.at).with_rotation(block.rot), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, block.ground, block.colour, 0.0))));
+    }
+    for (i, bits) in set.loose.iter().enumerate() {
+        let mid = scenery::middle(bits);
+        let root = commands.spawn((Stage, Moves::Prop(level.props.len() + i), Transform::from_translation(mid), Visibility::default())).id();
+        let mut looks: HashMap<(Ground, u32, u32), Shape> = HashMap::default();
+        for x in bits {
+            let s = looks.entry((x.ground, x.colour, x.glow.to_bits())).or_insert_with(Shape::new);
+            s.at(Transform::from_translation(x.at - mid).with_rotation(x.rot));
+            match x.prim {
+                Prim::Block(size) => { s.block(size, 0.35); }
+                p => { s.prim(p); }
+            }
+        }
+        for ((g, c, glow), s) in looks {
+            let glow = f32::from_bits(glow);
+            commands.spawn((Mesh3d(b.meshes.add(if glow > 0.0 { s.mesh() } else { s.textured_mesh() })), MeshMaterial3d(kit.surface(b, g, c, glow)), ChildOf(root)));
+        }
     }
     let wet = b.materials.add(StandardMaterial { base_color: Color::srgba(0.10, 0.42, 0.55, 0.62), perceptual_roughness: 0.06, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
     for w in &level.water {

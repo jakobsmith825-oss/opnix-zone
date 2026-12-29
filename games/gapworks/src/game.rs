@@ -407,6 +407,8 @@ impl Game {
         self.version += 1;
         match act {
             Act::None => {}
+            // The controller lives in the wiring panel.
+            Act::Go(Screen::Controller) => { self.sound(Snd::Press); if self.screens.contains(&Screen::Bench) { while self.screen() != Screen::Bench { self.screens.pop(); } } self.bench.use_tool(Tool::Wire) }
             Act::Go(s) => { self.sound(Snd::Press); self.go(s) }
             Act::Back => { self.sound(Snd::Back); self.back() }
             Act::Quit => { self.save(); save::save_settings(&self.settings); self.online = None; self.quit = true }
@@ -853,7 +855,8 @@ impl Game {
                 if let Some(s) = self.slot_mut() { s.falls += 1 }
                 self.version += 1;
             }
-            if fell && over > 1.4 && self.settings.auto_reset { self.act(Act::Retry) }
+            // Long enough to see it land and what it knocks over.
+            if fell && over > 4.0 && self.settings.auto_reset { self.act(Act::Retry) }
         }
         if let Some(r) = &mut self.result && self.screens.last() == Some(&Screen::Results) {
             let before = (r.shown * 2.5) as u8;

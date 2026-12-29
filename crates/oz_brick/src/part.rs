@@ -131,6 +131,8 @@ pub enum JointKind {
     Ball,
     /// Bends every way but passes the turning on, like a drive shaft's elbow.
     Universal,
+    /// Holds fast, until its part lets go.
+    Clasp,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -193,6 +195,16 @@ pub enum Device {
     Grapple { reach: f32, force: f32, speed: f32 },
     /// Resists tipping, always on.
     Gyro { torque: f32 },
+    /// Pushes off whatever is in front of the +x face; hardest when close.
+    Repel { force: f32, reach: f32 },
+    /// A heavy wheel inside: turning it one way tips the machine the other. Nose up is positive.
+    Flywheel { torque: f32 },
+    /// Pulls upwards.
+    Lifter { force: f32 },
+    /// Lets go of joint 0, once and for all, throwing the halves apart.
+    Popper { force: f32 },
+    /// Joint 0 turns one way only.
+    Ratchet { torque: f32 },
     Light,
     Horn,
     /// Carries the channels; also powers three small motors.
@@ -206,6 +218,14 @@ pub enum Device {
     Tilt,
     /// On, off, on, off. Tuned period.
     Timer,
+    /// Back and forth smoothly between -1 and 1. Tuned period.
+    Wobble,
+    /// Each press switches it over.
+    Toggle,
+    /// Each press says something between -1 and 1, and nobody knows what.
+    Dice,
+    /// How fast it goes along +x; full at the tuned speed.
+    Speedo,
     And,
     Or,
     Not,
@@ -218,7 +238,8 @@ impl Device {
             Device::Motor { torque, speed } => (torque * speed / 4800.0).clamp(0.5, 4.0),
             Device::Servo { .. } | Device::Piston { .. } => 0.5,
             Device::Winch { .. } | Device::Tread { .. } | Device::Grapple { .. } => 1.0,
-            Device::Fan { .. } => 1.5,
+            Device::Fan { .. } | Device::Repel { .. } | Device::Lifter { .. } => 1.5,
+            Device::Flywheel { .. } => 1.0,
             Device::Magnet { .. } | Device::Sticky { .. } => 0.5,
             _ => 0.0,
         }
@@ -234,21 +255,22 @@ impl Device {
 
     /// Takes a wire.
     pub fn has_input(self) -> bool {
-        !matches!(self, Device::Receiver | Device::Battery { .. } | Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::Gyro { .. })
+        !matches!(self, Device::Receiver | Device::Battery { .. } | Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::Gyro { .. } | Device::Wobble | Device::Speedo | Device::Ratchet { .. })
     }
 
     /// Can be the start of a wire (the receiver's channels are separate).
     pub fn has_output(self) -> bool {
-        matches!(self, Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::And | Device::Or | Device::Not)
+        matches!(self, Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::And | Device::Or | Device::Not | Device::Wobble | Device::Toggle | Device::Dice | Device::Speedo)
     }
 
     /// A number the player can set: name, lowest, highest, start.
     pub fn tuning(self) -> Option<(&'static str, f32, f32, f32)> {
         match self {
-            Device::Motor { .. } | Device::Winch { .. } | Device::Tread { .. } | Device::Fan { .. } => Some(("Power", 0.1, 1.0, 1.0)),
+            Device::Motor { .. } | Device::Winch { .. } | Device::Tread { .. } | Device::Fan { .. } | Device::Repel { .. } | Device::Lifter { .. } | Device::Flywheel { .. } => Some(("Power", 0.1, 1.0, 1.0)),
             Device::Servo { range, .. } => Some(("Swing (degrees)", 10.0, 120.0, range.to_degrees().round())),
             Device::Eye { reach } => Some(("Sees up to (studs)", 1.0, reach, 5.0)),
-            Device::Timer => Some(("Period (seconds)", 0.2, 6.0, 1.0)),
+            Device::Speedo => Some(("Full at (studs a second)", 5.0, 60.0, 20.0)),
+            Device::Timer | Device::Wobble => Some(("Period (seconds)", 0.2, 6.0, 1.0)),
             _ => None,
         }
     }
@@ -338,6 +360,8 @@ pub struct PartDef {
     pub sail: f32,
     /// Cloth: holds back movement in any direction.
     pub drag: f32,
+    /// Replaces the material's bounce when above 0.
+    pub bounce: f32,
     /// Which of its own axes it looks the same along both ways; used by the mirror tool.
     pub symmetric: usize,
 }
