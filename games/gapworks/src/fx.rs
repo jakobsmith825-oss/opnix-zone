@@ -50,7 +50,19 @@ impl FromWorld for Dust {
 
 pub fn plugin(app: &mut App) {
     if crate::shots::wanted().is_some() { return }
-    app.init_resource::<Dust>().add_systems(Update, (spray, fly, strings).chain().after(crate::drive::drive));
+    app.init_resource::<Dust>().add_systems(Update, (warm, spray, fly, strings).chain().after(crate::drive::drive));
+}
+
+/// One speck of everything while the curtain is down, so that nothing is drawn for the first
+/// time (and black, until its shader is ready) in the middle of a win.
+fn warm(mut commands: Commands, d: Res<Dust>, v: Res<crate::drive::View>, eye: Query<&Transform, With<Camera3d>>, there: Query<(), With<Bit>>) {
+    let Ok(eye) = eye.single() else { return };
+    if v.cover < 0.95 || !there.is_empty() { return }
+    for (i, look) in d.looks.iter().enumerate() {
+        let at = eye.translation + eye.forward() * 20.0 + eye.right() * (i as f32 - 5.0) * 0.5;
+        let bit = Bit { fly: Vec3::ZERO, turn: Vec3::ZERO, left: 1.0, life: 1.0, size: 0.1, fall: 0.0, drag: 0.0 };
+        commands.spawn((Stage, bit, Mesh3d(d.cube.clone()), MeshMaterial3d(look.clone()), Transform::from_translation(at).with_scale(Vec3::splat(0.1)), NotShadowCaster, NotShadowReceiver));
+    }
 }
 
 /// Turns what was heard into something to see, before the speakers take it.
@@ -90,6 +102,8 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
     // Rockets and fans that are on blow all the time.
     d.since += time.delta_secs();
     if d.since < 0.03 || p.paused { return }
+    // As thick on a slow computer: what a long frame missed is already on its way.
+    let puffs = ((d.since / 0.03) as usize).min(8);
     d.since = 0.0;
     for (m, b) in p.builds.iter().enumerate() {
         for (i, part) in b.parts.iter().enumerate() {
@@ -99,8 +113,14 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
             let Some(body) = p.body_of.get(m).and_then(|b| b.get(i)).map(|b| p.body(m, b[0])) else { continue };
             let back = body.rot * part.orient().applyf(Vec3::NEG_X) * push.signum();
             let at = body.at + body.rot * part.centre() + back * 1.2;
-            if fire { toss(d, 3, FIRE, at, back * 16.0, 2.5, 0.42, 0.25, 0.0, 2.0); toss(d, 1, SMOKE, at + back, back * 9.0 + Vec3::Y * 2.0, 2.0, 0.7, 0.9, -2.0, 1.5); }
-            else if p.course.water.iter().any(|w| at.cmpge(w.lo).all() && at.cmple(w.hi + Vec3::Y).all()) { toss(d, 1, WATER, at, back * 8.0 + Vec3::Y * 5.0, 3.0, 0.28, 0.5, 30.0, 0.5) }
+            if fire {
+                for k in 0..puffs {
+                    let gone = back * k as f32 * 0.5;
+                    toss(d, 3, FIRE, at + gone, back * 16.0, 2.5, 0.5, 0.3, 0.0, 2.0);
+                    toss(d, 1, SMOKE, at + back + gone * 1.5, back * 9.0 + Vec3::Y * 2.0, 2.0, 0.7, 0.9, -2.0, 1.5);
+                }
+            }
+            else if p.course.water.iter().any(|w| at.cmpge(w.lo).all() && at.cmple(w.hi + Vec3::Y).all()) { toss(d, puffs, WATER, at, back * 8.0 + Vec3::Y * 5.0, 3.0, 0.28, 0.5, 30.0, 0.5) }
         }
     }
 }

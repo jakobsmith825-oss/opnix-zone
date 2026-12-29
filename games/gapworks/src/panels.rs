@@ -478,7 +478,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 // What stands between this run and three stars.
                 if !r.watched && r.stars < 3 {
                     let l = g.here();
-                    if r.parts > l.par_parts { p.text(format!("{} parts fewer for another star", r.parts - l.par_parts), 17.0, SOFT); }
+                    if r.parts > l.par_parts { p.text(format!("{} part{} fewer for another star", r.parts - l.par_parts, if r.parts - l.par_parts == 1 { "" } else { "s" }), 17.0, SOFT); }
                     if r.time > l.par_time { p.text(format!("{:.1} seconds quicker for another star", r.time - l.par_time + 0.05), 17.0, SOFT); }
                 }
                 let own = g.level == OWN;
