@@ -67,7 +67,7 @@ fn play(
     mut plug: EventWriter<bevy::input::gamepad::GamepadConnectionEvent>,
     mut keyboard: EventWriter<bevy::input::keyboard::KeyboardInput>,
     windows: Query<Entity, With<Window>>,
-    race: Res<crate::race::Run>,
+    mut race: ResMut<crate::race::Run>,
 ) {
     let mut up = Vec::new();
     for (key, left) in &mut script.held {
@@ -275,6 +275,9 @@ fn play(
             let level = race.level.clone();
             for mut racer in racers.iter_mut().filter(|r| r.remote.is_none()) {
                 racer.pilot = demo_pilot(&level);
+                if race.phase == crate::race::Phase::Ready {
+                    race.phase = crate::race::Phase::Going;
+                }
                 eprintln!("RACE {} with {:?}, {} here", level.name, race.phase, racer.name);
             }
         }

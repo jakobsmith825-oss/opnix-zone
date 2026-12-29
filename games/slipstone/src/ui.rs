@@ -272,7 +272,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                     head.spawn((text(faces, view.title.clone(), 44.0, INK, true), TextShadow { offset: Vec2::new(3.0, 3.0), color: paint(a * 0.55, 1.0) }));
                 }
                 if !view.sub.is_empty() {
-                    head.spawn(text(faces, view.sub.clone(), if view.big_sub { 30.0 } else { 17.0 }, a.lerp(INK, 0.35), false));
+                    head.spawn((text(faces, view.sub.clone(), if view.big_sub { 30.0 } else { 17.0 }, a.lerp(INK, 0.35), false), TextShadow { offset: Vec2::splat(1.5), color: paint(Vec3::ZERO, 0.7) }));
                 }
             });
             if !view.tabs.is_empty() {

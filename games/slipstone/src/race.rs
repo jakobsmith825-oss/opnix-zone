@@ -319,7 +319,7 @@ impl Plugin for RacePlugin {
             .init_resource::<Scene>()
             .init_resource::<crate::endless::Trek>()
             .add_event::<Launch>()
-            .add_systems(Update, (launch, face, steer, tick, crate::endless::go, react, haunt, follow, seats, crate::endless::dark).chain().in_set(Racing));
+            .add_systems(Update, (launch, face, steer, tick, crate::endless::go, react, haunt, follow, make_way, seats, crate::endless::dark).chain().in_set(Racing));
     }
 }
 
@@ -404,7 +404,7 @@ fn launch(
     let mut tailor = Tailor { commands: &mut commands, wardrobe: &mut wardrobe, kit: &mut kit, materials: &mut materials, images: &mut images };
     let shared = RenderLayers::from_layers(&[0]);
     for (seat, hold) in order.players.iter().enumerate() {
-        let (design, trail) = (settings.marbles[seat % 4], settings.trails[seat % 4]);
+        let (design, trail) = (settings.worn()[seat % 4], settings.trails[seat % 4]);
         let name = if several && order.players.len() > 1 { format!("PLAYER {}", seat + 1) } else { settings.name.clone() };
         let mut racer = Racer::new(&stage.course, Some(seat), *hold, &name, design, trail);
         racer.run.nature = nature(design);
@@ -1120,6 +1120,46 @@ fn wrap(a: f32) -> f32 {
 }
 
 /// The chase camera: behind the marble, out of walls, pulling back with speed.
+/// Is something at `other` in the way of an eye looking at `mine`?
+fn hides(eye: Vec3, mine: Vec3, other: Vec3) -> bool {
+    let sight = mine - eye;
+    let along = (other - eye).dot(sight) / sight.length_squared().max(1e-4);
+    // (Side by side is not in the way.)
+    (0.0..0.93).contains(&along) && other.distance(eye + sight * along) < crate::physics::RADIUS * (0.35 + 0.65 * along) + 0.12
+}
+
+/// A rival right between the camera and its own marble is not shown to that player for as long.
+fn make_way(
+    mut commands: Commands,
+    rigs: Query<(&Rig, &Transform)>,
+    racers: Query<(Entity, &Racer, &Transform), Without<Rig>>,
+    children: Query<&Children>,
+    layers: Query<&RenderLayers>,
+    mut was: Local<Vec<(Entity, Vec<usize>)>>,
+) {
+    was.retain(|w| racers.contains(w.0));
+    for (e, _, at) in &racers {
+        let blind: Vec<usize> = rigs
+            .iter()
+            .filter(|(rig, eye)| racers.iter().any(|(own, r, mine)| own != e && r.seat == Some(rig.seat) && hides(eye.translation, mine.translation, at.translation)))
+            .map(|(rig, _)| rig.seat)
+            .collect();
+        let before = was.iter().position(|w| w.0 == e);
+        if before.map_or(blind.is_empty(), |i| was[i].1 == blind) {
+            continue;
+        }
+        let shown = if blind.is_empty() { RenderLayers::layer(0) } else { (0..MAX_SEATS).filter(|s| !blind.contains(s)).fold(RenderLayers::none(), |l, s| l.with(s + 1)) };
+        // (Layer 5 is for what only throws shadows.)
+        for part in children.iter_descendants(e).filter(|c| layers.get(*c).is_ok_and(|l| !l.intersects(&RenderLayers::layer(5)))) {
+            commands.entity(part).insert(shown.clone());
+        }
+        match before {
+            Some(i) => was[i].1 = blind,
+            None => was.push((e, blind)),
+        }
+    }
+}
+
 fn follow(
     time: Res<Time>,
     stage: Res<Stage>,
@@ -1267,4 +1307,19 @@ fn spawn_camera(commands: &mut Commands, seat: usize) {
         Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0, sweep: Vec2::ZERO, owed: 0.0, punch: 0.0, lean: 0.0, dip: 0.0 },
         Transform::from_xyz(0.0, 4.0, 9.0),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_in_front_is_in_the_way() {
+        let (eye, mine) = (Vec3::new(0.0, 2.0, 5.0), Vec3::ZERO);
+        assert!(hides(eye, mine, Vec3::new(0.0, 0.5, 1.4)));
+        assert!(!hides(eye, mine, Vec3::new(1.0, 0.0, 0.0)), "beside");
+        assert!(!hides(eye, mine, Vec3::new(0.0, 0.0, -1.5)), "ahead");
+        assert!(!hides(eye, mine, Vec3::new(1.2, 0.5, 2.0)), "behind, but off to the side");
+        assert!(!hides(eye, mine, Vec3::new(0.0, 3.0, 8.0)), "behind the camera");
+    }
 }

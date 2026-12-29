@@ -39,7 +39,7 @@ pub fn run() {
         .add_systems(Startup, (marbles::open, ui::overlay))
         .add_systems(PreUpdate, controls::read_menu.after(bevy::input::InputSystem))
         .add_systems(First, shots::lift)
-        .add_systems(Update, (marbles::whirl, marbles::stand_out, apply, hud::frames, ui::scale, (hud::show, hud::update).chain().after(race::Racing)));
+        .add_systems(Update, (marbles::whirl, marbles::stand_out, apply, hud::frames, ui::scale, (hud::show, hud::update, hud::plates).chain().after(race::Racing)));
     shots::install(&mut app);
     app.run();
 }

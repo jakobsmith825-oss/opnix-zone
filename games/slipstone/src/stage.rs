@@ -1390,9 +1390,11 @@ fn move_parts(stage: Res<Stage>, mut parts: Query<(&Part, &mut Transform, &mut V
     }
 }
 
-fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: Query<(&Alive, &mut Transform, &mut Visibility)>) {
+fn animate(stage: Res<Stage>, racers: Query<&crate::race::Racer>, time: Res<Time>, sprung: Res<Sprung>, mut things: Query<(&Alive, &mut Transform, &mut Visibility)>) {
     let (now, dt) = (time.elapsed_secs(), time.delta_secs());
     let level = &stage.course.level;
+    // Through it, the camera looks back from behind the curtain in the goal: gone, then, or all is pale.
+    let through = racers.iter().any(|r| r.seat.is_some()) && racers.iter().filter(|r| r.seat.is_some()).all(|r| r.run.finished.is_some());
     let show = |on: bool| if on { Visibility::Inherited } else { Visibility::Hidden };
     let float = |at: &mut Transform, index: usize| {
         let base = level.pieces.get(index).map_or(Vec3::ZERO, |p| p.pos());
@@ -1431,7 +1433,7 @@ fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: 
             }
             Alive::Goal => {
                 let locked = stage.course.gems > 0 && !stage.taken.iter().any(|t| t.gems.iter().filter(|g| **g).count() == stage.course.gems);
-                seen.set_if_neq(show(!locked || (now * 2.0).fract() < 0.5));
+                seen.set_if_neq(show(!through && (!locked || (now * 2.0).fract() < 0.5)));
             }
             Alive::Spring(index) => {
                 let t = sprung.0.get(&index).map_or(9.0, |t| now - t);

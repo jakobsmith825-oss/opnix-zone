@@ -1205,10 +1205,13 @@ pub fn tags(
         let Some((_, _, mut node, mut seen)) = tags.iter_mut().find(|t| t.1.0 == e) else {
             commands
                 .spawn((Tag(e), UiTargetCamera(overlay), GlobalZIndex(-11), Visibility::Hidden, Node { position_type: PositionType::Absolute, width: Val::Px(240.0), margin: UiRect::left(Val::Px(-120.0)), justify_content: JustifyContent::Center, ..default() }))
-                .with_child((crate::ui::text(&faces, racer.name.clone(), 15.0, racer.color().lerp(Vec3::ONE, 0.55), false), TextShadow { offset: Vec2::splat(2.0), color: Color::BLACK.with_alpha(0.8) }));
+                .with_children(|c| {
+                    c.spawn((Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)), ..default() }, BackgroundColor(Color::BLACK.with_alpha(0.4)), BorderRadius::all(Val::Px(5.0))))
+                        .with_child((crate::ui::text(&faces, racer.name.clone(), 15.0, racer.color().lerp(Vec3::ONE, 0.55), false), TextShadow { offset: Vec2::splat(2.0), color: Color::BLACK.with_alpha(0.8) }));
+                });
             continue;
         };
-        let over = body.translation + Vec3::Y * 0.95;
+        let over = body.translation + Vec3::Y * 0.8;
         let away = over.distance(eye.translation);
         let at = camera.world_to_ndc(&GlobalTransform::from(*eye), over).filter(|n| n.z > 0.0 && n.z < 1.0 && n.x.abs() < 1.0 && n.y.abs() < 1.0 && away < 120.0);
         let want = if at.is_some() && !pages.open() { Visibility::Inherited } else { Visibility::Hidden };

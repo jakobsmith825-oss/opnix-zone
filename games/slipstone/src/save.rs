@@ -223,6 +223,18 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The marble each seat rolls: its own choice, unless someone before it has the same one.
+    /// (Whoever is told apart from nobody else gets another on loan.)
+    pub fn worn(&self) -> [u8; 4] {
+        let mut worn = self.marbles;
+        for seat in 1..worn.len() {
+            if worn[..seat].contains(&worn[seat]) {
+                worn[seat] = (0..crate::marbles::DESIGNS.len() as u8).find(|d| !worn[..seat].contains(d) && !self.marbles.contains(d)).unwrap_or(worn[seat]);
+            }
+        }
+        worn
+    }
+
     pub fn load() -> Self {
         Self::read(&home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default())
     }
@@ -531,6 +543,16 @@ pub fn delete_level(file: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_shares_a_marble_on_one_screen() {
+        let mut s = Settings::default();
+        assert_eq!(s.worn(), [0, 1, 2, 3]);
+        s.marbles = [5, 5, 5, 0];
+        assert_eq!(s.worn(), [5, 1, 2, 0]);
+        s.marbles = [9, 8, 7, 6];
+        assert_eq!(s.worn(), s.marbles);
+    }
 
     #[test]
     fn the_first_camera_comes_back_but_what_was_chosen_stays() {

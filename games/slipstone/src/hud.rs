@@ -97,6 +97,8 @@ pub fn show(
             }
             continue;
         }
+        // (Small letters get something dark to stand on; see `update`.)
+        let plate = || (Plate, Node { padding: UiRect::axes(Val::Px(9.0), Val::Px(2.0)), display: Display::None, ..default() }, BackgroundColor(Color::NONE), BorderRadius::all(Val::Px(6.0)));
         let shade = TextShadow { offset: Vec2::splat(2.5), color: paint(Vec3::ZERO, 0.75) };
         commands
             .spawn((Hud(seat), UiTargetCamera(overlay), GlobalZIndex(-10), node))
@@ -105,7 +107,7 @@ pub fn show(
                 let middle = |top: Val| Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top, justify_content: JustifyContent::Center, ..default() };
                 page.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::FlexStart, ..middle(Val::Px(16.0)) }).with_children(|c| {
                     c.spawn((Part(Bit::Clock, seat), text(&faces, "0:00.000", 46.0, INK, true), shade));
-                    c.spawn((Part(Bit::Under, seat), text(&faces, "", 16.0, DIM, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Under, seat), text(&faces, "", 16.0, DIM, false), shade));
                 });
                 page.spawn(middle(Val::Percent(30.0))).with_children(|c| {
                     c.spawn((Part(Bit::Shout, seat), text(&faces, "", 40.0, INK, true), shade));
@@ -114,38 +116,56 @@ pub fn show(
                     c.spawn((Part(Bit::Count, seat), text(&faces, "", 130.0, INK, true), shade));
                 });
                 page.spawn(Node { bottom: Val::Px(26.0), ..middle(Val::Auto) }).with_children(|c| {
-                    c.spawn((Part(Bit::Hint, seat), text(&faces, "", 19.0, INK, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Hint, seat), text(&faces, "", 19.0, INK, false), shade));
                 });
                 page.spawn(Node { bottom: Val::Px(70.0), align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..middle(Val::Auto) }).with_children(|c| {
                     c.spawn((Part(Bit::TipBox, seat), Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), display: Display::None, ..default() }, BackgroundColor(paint(INK, 0.95)), BorderRadius::all(Val::Px(8.0)))).with_child((Part(Bit::TipKey, seat), text(&faces, "", 20.0, Vec3::splat(0.01), false)));
                     c.spawn((Part(Bit::Tip, seat), text(&faces, "", 22.0, INK, true), shade));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(12.0), ..default() }).with_children(|c| {
-                    c.spawn((Part(Bit::Fps, seat), text(&faces, "", 14.0, INK, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Fps, seat), text(&faces, "", 14.0, INK, false), shade));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), bottom: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|c| {
                     if seat == 0 {
                         for n in 0..4 {
-                            c.spawn((Part(Bit::Talk(n), seat), text(&faces, "", 16.0, INK, false), shade));
+                            c.spawn(plate()).with_child((Part(Bit::Talk(n), seat), text(&faces, "", 16.0, INK, false), shade));
                         }
                     }
-                    c.spawn((Part(Bit::Song, seat), text(&faces, "", 16.0, INK, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Song, seat), text(&faces, "", 16.0, INK, false), shade));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
-                    c.spawn((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
                     c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 32.0, INK, true), shade));
                     c.spawn((Node { width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)), BorderRadius::MAX)).with_child((Part(Bit::SpeedBar, seat), Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0)), BorderRadius::MAX));
                 });
                 page.spawn((Part(Bit::Corner, seat), Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() })).with_children(|c| {
-                    c.spawn((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
+                    c.spawn(plate()).with_child((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
                     c.spawn((Part(Bit::Gems, seat), text(&faces, "", 24.0, INK, true), shade));
                     if seat == 0 {
                         for n in 0..crate::online::MOST as u8 {
-                            c.spawn((Part(Bit::Rank(n), seat), text(&faces, "", 16.0, INK, false), shade));
+                            c.spawn(plate()).with_child((Part(Bit::Rank(n), seat), text(&faces, "", 16.0, INK, false), shade));
                         }
                     }
                 });
             });
+    }
+}
+
+/// The dark behind small letters: there when they are, and fading with them.
+#[derive(Component)]
+pub struct Plate;
+
+pub fn plates(mut plates: Query<(&Children, &mut Node, &mut BackgroundColor), With<Plate>>, words: Query<(&Text, &TextColor)>) {
+    for (children, mut node, mut fill) in &mut plates {
+        let Some((text, color)) = children.first().and_then(|c| words.get(*c).ok()) else { continue };
+        let show = if text.0.is_empty() { Display::None } else { Display::Flex };
+        if node.display != show {
+            node.display = show;
+        }
+        let to = paint(Vec3::ZERO, 0.42 * color.0.alpha());
+        if fill.0 != to {
+            fill.0 = to;
+        }
     }
 }
 
@@ -158,7 +178,7 @@ pub fn update(
     racers: Query<&Racer>,
     profile: Res<Profile>,
     frames: Res<Frames>,
-    mut parts: Query<(&Part, Option<&mut Text>, Option<&mut TextColor>, Option<&mut TextFont>, &mut Node, Option<&mut BackgroundColor>)>,
+    mut parts: Query<(&Part, Option<&mut Text>, Option<&mut TextColor>, Option<&mut TextFont>, &mut Node, Option<&mut BackgroundColor>, Option<&mut TextShadow>)>,
     mut huds: Query<&mut Visibility, With<Hud>>,
 ) {
     let want = if pages.open() { Visibility::Hidden } else { Visibility::Inherited };
@@ -171,7 +191,7 @@ pub fn update(
     let online = run.source == Source::Online;
     let watched = run.watch.and_then(|w| racers.get(w).ok()).and_then(|r| r.remote.as_ref()).map(|f| f.peer);
     let crowded = racers.iter().filter(|r| r.seat.is_some()).count() > 1;
-    for (Part(bit, seat), words, color, font, mut node, fill) in &mut parts {
+    for (Part(bit, seat), words, color, font, mut node, fill, shadow) in &mut parts {
         let Some(racer) = racers.iter().find(|r| r.seat == Some(*seat)) else { continue };
         let me = &racer.run;
         let speed = me.vel.length();
@@ -217,7 +237,7 @@ pub fn update(
             Bit::Song => {
                 let since = speaker.since;
                 let on = settings.music > 0.0 && settings.show_song && *seat == 0 && since < 6.0;
-                (if on { format!("MUSIC: {}", crate::music::name(speaker.song)) } else { String::new() }, accent.lerp(INK, 0.5) * (6.0 - since).clamp(0.0, 1.0))
+                (if on { format!("MUSIC: {}", crate::music::name(speaker.song)) } else { String::new() }, accent.lerp(INK, 0.5))
             }
             Bit::TipKey => (tip.map_or(String::new(), |t| t.0), Vec3::splat(0.01)),
             Bit::Tip => (tip.map_or(String::new(), |t| t.1.into()), INK),
@@ -242,7 +262,7 @@ pub fn update(
                 None => (String::new(), INK),
             },
             Bit::Talk(n) => match club.feed.get(*n as usize).filter(|_| online && settings.show_talk) {
-                Some((said, age)) => (said.clone(), INK * (9.0 - age).clamp(0.0, 1.0)),
+                Some((said, _)) => (said.clone(), INK),
                 None => (String::new(), INK),
             },
             Bit::Under if online => match (club.room.last, club.room.cup) {
@@ -317,7 +337,19 @@ pub fn update(
         if words.0 != text {
             words.0 = text;
         }
-        let ink = paint(ink, 1.0);
+        // What was only worth a moment fades away.
+        let left = match bit {
+            Bit::Song => (6.0 - speaker.since).clamp(0.0, 1.0),
+            Bit::Talk(n) => club.feed.get(*n as usize).map_or(0.0, |f| (9.0 - f.1).clamp(0.0, 1.0)),
+            _ => 1.0,
+        };
+        if let Some(mut shadow) = shadow {
+            let to = paint(Vec3::ZERO, 0.75 * left);
+            if shadow.color != to {
+                shadow.color = to;
+            }
+        }
+        let ink = paint(ink, left);
         if color.0 != ink {
             color.0 = ink;
         }

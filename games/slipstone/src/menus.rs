@@ -223,7 +223,7 @@ impl Pages {
     }
     /// The camera, when a page wants it.
     pub fn showcase(&self) -> Option<Transform> {
-        self.spot.map(|at| Transform::from_translation(at + Vec3::new(-1.15, 0.45, 3.0)).with_rotation(Quat::from_rotation_x(-0.06)))
+        self.spot.map(|at| Transform::from_translation(at + Vec3::new(-1.15, 0.45, 3.0)).with_rotation(Quat::from_rotation_x(-0.25)))
     }
 }
 
@@ -727,7 +727,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             ];
             v.side = vec![big("WHO PLAYS?", 26.0, INK), line("CONTROLLER: PRESS ITS BOTTOM BUTTON"), line("WASD: PRESS SPACE"), line("ARROWS: PRESS ENTER"), gap()];
             for seat in 0..MAX_SEATS {
-                let design = &DESIGNS[settings.marbles[seat] as usize % DESIGNS.len()];
+                let design = &DESIGNS[settings.worn()[seat] as usize % DESIGNS.len()];
                 v.side.push(match pages.crew.get(seat) {
                     Some(hold) => pair(format!("PLAYER {}", seat + 1), match hold { Hold::LeftKeys => "WASD", Hold::RightKeys => "ARROWS", _ => "CONTROLLER" }).color(design.color.lerp(INK, 0.3)),
                     None => pair(format!("PLAYER {}", seat + 1), "-").color(DIM),
