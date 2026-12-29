@@ -132,7 +132,8 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
     }
     s.notes.retain(|n| n.1 < 4.6);
     if let Some(b) = &mut s.banner {
-        b.2 += dt;
+        // Not now, if something is coming.
+        b.2 += dt * if play.game.as_ref().is_some_and(|g| g.foes.iter().any(|f| f.awake() && f.at.distance(g.body.at) < 9.0)) { 2.5 } else { 1.0 };
         if b.2 > 4.2 {
             s.banner = None;
         }
@@ -411,9 +412,9 @@ fn said(s: &mut Sheet) {
     }
     if let Some((big, small, age)) = &s.banner {
         let a = (age * 2.5).min(1.0) * ((4.2 - age) * 1.6).min(1.0);
-        let (x, y) = (s.c.w / 2, s.c.h * 3 / 10);
+        let (x, y) = (s.c.w / 2, s.c.h / 5);
         if !big.is_empty() {
-            let size = if width(big) * 3 < s.c.w - 40 { 3 } else { 2 };
+            let size = if width(big) * 2 < s.c.w - 240 { 2 } else { 1 };
             s.c.centred(x, y - 12, size, fade(PALE, a), big);
             let half = (width(big) * size / 2 + 12) as f32 * (age * 1.6).min(1.0);
             s.c.rect(x - half as i32, y + 14, half as i32 * 2, 1, fade(AMBER, a));

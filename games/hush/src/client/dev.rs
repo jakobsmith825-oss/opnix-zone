@@ -109,6 +109,10 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         play.black = 0.0;
         play.still = name == "row";
     }
+    if name == "gore" && let Some(g) = &play.game && let Some(f) = g.foes.iter().min_by(|a, b| a.at.distance(g.body.at).total_cmp(&b.at.distance(g.body.at))) {
+        play.look = (toward(f.at - g.body.at), -0.25);
+        (eye.yaw, eye.pitch) = play.look;
+    }
     let press = |d: &mut Devices, held: &mut Vec<Bind>, bind: Bind| {
         d.press(bind);
         held.push(bind);
@@ -119,7 +123,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let s = &mut *s;
     let every = |t: f32, gap: f32| (t / gap) as i32 != ((t - time.delta_secs()) / gap) as i32;
     match name {
-        "swing" if every(s.t, 0.42) => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Left)),
+        "swing" | "gore" if every(s.t, 0.42) => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Left)),
         "heavy" if every(s.t, 1.2) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyR)),
         "cast" if every(s.t, 0.9) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyQ)),
         "block" => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Right)),
@@ -198,7 +202,13 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                     f.yaw = toward(best - to);
                     f.wake();
                 }
-                if name == "film" {
+                if name == "gore" {
+                    // And something that will not die of it.
+                    for f in &mut g.foes {
+                        (f.life, f.max) = (1.0e5, 1.0e5);
+                    }
+                }
+                if matches!(name, "film" | "gore") {
                     // Someone who will stand there and take it.
                     (g.body.life, g.body.max_life) = (1.0e6, 1.0e6);
                 }

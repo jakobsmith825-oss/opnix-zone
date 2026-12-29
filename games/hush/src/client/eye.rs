@@ -43,6 +43,13 @@ pub struct Eye {
     lean: f32,
     shake: f32,
     knock: Vec2,
+    /// Which way the blade is going across the picture, and how hard it carries the head with it.
+    pub slash: Vec2,
+    carry: Vec2,
+    /// How hard the blade was stopped, or the guard was struck.
+    jar: f32,
+    guard: f32,
+    landed: bool,
     pub bleed: f32,
     punch: f32,
     sway: Vec2,
@@ -271,7 +278,7 @@ pub fn see(
     // The eyes get used to the dark: without the lamp there is less to see, and never nothing.
     let lamp_on = play.game.as_ref().is_none_or(|g| g.save.lamp && g.save.oil > 0.0);
     eye.dark += (if lamp_on || town { 0.0 } else { 1.0 } - eye.dark) * (1.0 - (-dt * if lamp_on { 5.0 } else { 0.9 }).exp());
-    ambient.brightness = if town { 300.0 } else { 62.0 * glow + eye.dark * 430.0 };
+    ambient.brightness = if town { 300.0 } else { 190.0 * glow.sqrt() * (1.0 - eye.dark) + eye.dark * (430.0 + 62.0 * glow) };
     if let Ok(mut m) = moon.single_mut() {
         m.shadows_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
         m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
@@ -321,7 +328,17 @@ pub fn see(
                 eye.knock += Vec2::new(way.dot(r), way.dot(f)) * 0.06;
             }
             Fx::Bleed(k) => eye.bleed = eye.bleed.max(*k),
-            Fx::Harm { great, .. } => eye.punch = eye.punch.max(if *great { 0.05 } else { 0.018 }),
+            Fx::Harm { great, .. } => {
+                eye.punch = eye.punch.max(if *great { 0.05 } else { 0.018 });
+                if matches!(b.now, Do::Strike { .. }) && game.weapon() != Weapon::Bow {
+                    // A blade that meets something slows, and the arm behind it feels that.
+                    let k = if *great { 1.0 } else { 0.55 };
+                    eye.jar = eye.jar.max(k);
+                    eye.carry += eye.slash * 0.030 * k;
+                }
+            }
+            Fx::Sound(crate::sim::Snd::Block, None) => eye.guard = 1.0,
+            Fx::Sound(crate::sim::Snd::Perfect, _) => (eye.guard, eye.punch) = (-0.8, 0.045),
             _ => {}
         }
     }
@@ -329,6 +346,11 @@ pub fn see(
     eye.shake *= (-7.0 * dt).exp();
     eye.knock *= (-9.0 * dt).exp();
     eye.punch *= (-12.0 * dt).exp();
+    eye.carry *= (-10.0 * dt).exp();
+    eye.guard *= (-11.0 * dt).exp();
+    if game.hitstop <= 0.0 {
+        eye.jar *= (-13.0 * dt).exp();
+    }
     eye.bleed *= (-1.8 * dt).exp();
 
     let at = eye.before.lerp(eye.after, play.between);
@@ -366,7 +388,7 @@ pub fn see(
     let quake = Vec3::new(n(61.0), n(53.0), n(47.0)) * eye.shake.min(1.4) * 0.045 * shake;
     let level = Quat::from_rotation_y(eye.yaw);
     eye.at = v3(at, high) + level * (bob + quake);
-    eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - eye.knock.x * 0.4 * shake + quake.x * 0.4, pitch - eye.knock.y * 0.5 * shake + quake.y * 0.5, roll + eye.knock.x * 0.5 * shake);
+    eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - (eye.knock.x * 0.4 + eye.carry.x) * shake + quake.x * 0.4, pitch - (eye.knock.y * 0.5 - eye.carry.y) * shake + quake.y * 0.5, roll + (eye.knock.x * 0.5 - eye.carry.x * 0.8) * shake);
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
     let wide = (o.n(Set::View) as f32 + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
@@ -399,8 +421,8 @@ pub fn see(
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
-        l.intensity = if lit { 640_000.0 * flick * low } else { 60_000.0 + 330_000.0 * eye.dark };
-        l.range = if lit { 21.0 } else { 19.0 };
+        l.intensity = if lit { 1_250_000.0 * flick * low } else { 60_000.0 + 330_000.0 * eye.dark };
+        l.range = if lit { 25.0 } else { 19.0 };
         l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
     if let Ok(mut l) = glimmer.single_mut() {
@@ -420,6 +442,15 @@ pub fn see(
         let (facts, wind, rest_for) = game.timing(n, heavy);
         hand = swing(w, facts.path, b.t, wind, rest_for);
         quick = 90.0;
+        let [back, _, end] = blow(facts.path, w);
+        eye.slash = (end.at - back.at).truncate().normalize_or_zero();
+        // The body goes with the blade, whether or not it finds anything.
+        if b.t < wind {
+            eye.landed = false;
+        } else if !eye.landed {
+            eye.landed = true;
+            eye.carry += eye.slash * if heavy { 0.018 } else { 0.008 };
+        }
         cutting = b.t > wind * 0.58 && b.t < wind + 0.12 && facts.path != Path::Shot;
         if facts.path == Path::Spin {
             spun = smooth((b.t - wind * 0.4) / 0.3) * (1.0 - smooth((b.t - wind - 0.12) / 0.2)) * 0.05;
@@ -455,9 +486,12 @@ pub fn see(
     let pull = Vec2::new(turn(place.rotation.to_euler(EulerRot::YXZ).0, eye.yaw), 0.0) + Vec2::new(-b.pace.dot(side) * 0.006, 0.0);
     eye.sway += (pull - eye.sway) * (1.0 - (-9.0 * dt).exp());
     let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
+    // Held in what it hit, shivering, and then thrown a little back the way it came.
+    let shiver = if game.hitstop > 0.0 { (now * 170.0).sin() * 0.010 * eye.jar } else { 0.0 };
+    let thrown = (-eye.slash * 0.055 * eye.jar).extend(0.045 * eye.jar + 0.07 * eye.guard);
     if let Ok(mut t) = right.single_mut() {
         *t = hand.place();
-        t.translation += idle;
+        t.translation += idle + thrown + Vec3::new(shiver, -shiver, 0.0);
         t.rotation = Quat::from_rotation_y(spun) * t.rotation;
     }
     if let Ok(mut t) = left.single_mut() {
@@ -497,7 +531,8 @@ pub fn see(
             _ => {}
         }
         *t = p.place();
-        t.translation += idle * Vec3::new(1.0, 0.8, 1.0);
+        t.translation += idle * Vec3::new(1.0, 0.8, 1.0) + Vec3::new(0.0, -0.03, 0.13) * eye.guard;
+        t.rotation *= Quat::from_rotation_x(0.22 * eye.guard);
     }
 }
 

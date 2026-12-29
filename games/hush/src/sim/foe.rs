@@ -795,7 +795,7 @@ impl Game {
         self.foes[i].life = 0.0;
         self.foes[i].state = State::Dead { t: 0.0 };
         self.foes[i].pace = Vec2::ZERO;
-        self.hitstop = self.hitstop.max(if kind.is_lord() { 0.3 } else { 0.07 });
+        self.hitstop = self.hitstop.max(if kind.is_lord() { 0.3 } else if finished { 0.13 } else { 0.08 });
         self.sound_at(if kind.is_lord() { Snd::LordDie } else { Snd::Kill }, at);
         let high = self.foes[i].tall() * 0.6;
         self.fx.push(Fx::Chips { at, high, element: kind.facts().weak, many: if kind.is_lord() { 60 } else { 22 }, from: Vec2::ZERO });

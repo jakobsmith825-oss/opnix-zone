@@ -1139,7 +1139,9 @@ impl Game {
         self.fx.push(Fx::Chips { at: foe_at, high: tall * 0.6, element: hit.element, many: if great { 14 } else { 7 }, from: -to });
         self.sound_at(if great || hit.heavy { Snd::BigHit } else { Snd::Hit }, foe_at);
         if hit.by_hand {
-            self.hitstop = self.hitstop.max(if great { 0.11 } else if hit.heavy || hit.last { 0.085 } else { 0.045 });
+            // A heavier thing stops harder.
+            let weight = (self.weapon().facts().wind / 0.17).sqrt().clamp(0.85, 1.35);
+            self.hitstop = self.hitstop.max(weight * if great { 0.11 } else if hit.heavy || hit.last { 0.085 } else { 0.045 });
             self.body.rhythm += 1;
             let leech = element(Perk::Leech);
             self.body.life = (self.body.life + leech).min(self.body.max_life);

@@ -18,7 +18,8 @@ use crate::{
         gear::What,
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, game::Loot, foe::State, map::turn},
+    sim::{Fx, Snd, game::Loot, foe::State, map::turn},
+    sound::cues::{Stuff, stuff},
 };
 use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::{mesh::skinning::SkinnedMeshInverseBindposes, view::NoFrustumCulling}};
 use oz_client::art::{Art, Baked, MeshBuilder};
@@ -394,11 +395,13 @@ pub struct Bit {
     /// Metres a second, each second: down.
     pub fall: f32,
     pub grow: f32,
+    /// Leaves a mark where it comes down.
+    pub wet: bool,
 }
 
 impl Default for Bit {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, pace: Vec3::ZERO, age: 0.0, life: 1.0, size: 0.05, color: [1.0; 3], fall: 0.0, grow: 0.0 }
+        Self { at: Vec3::ZERO, pace: Vec3::ZERO, age: 0.0, life: 1.0, size: 0.05, color: [1.0; 3], fall: 0.0, grow: 0.0, wet: false }
     }
 }
 
@@ -416,6 +419,8 @@ type Corner = (Vec3, [f32; 4]);
 #[derive(Resource)]
 pub struct Bits {
     all: Vec<Bit>,
+    /// What has been spilt here: where, how wide, its colour. The oldest goes first.
+    stains: std::collections::VecDeque<(Vec3, f32, [f32; 3])>,
     waves: Vec<Wave>,
     light: Vec<Corner>,
     rng: Rng,
@@ -428,7 +433,7 @@ pub struct Bits {
 
 impl Default for Bits {
     fn default() -> Self {
-        Self { all: Vec::new(), waves: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0 }
+        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0 }
     }
 }
 
@@ -451,6 +456,24 @@ impl Bits {
             let way = self.way();
             let life = self.rng.range(0.3, 0.8);
             self.push(Bit { at: at + way * 0.3, pace: way * 1.6, life, size: 0.12, color, fall: -0.4, grow: 0.1, ..Bit::default() });
+        }
+    }
+    /// What comes out of them, along the cut.
+    fn spill(&mut self, at: Vec3, along: Vec3, stuff: Stuff, many: u32, blood: bool) {
+        for i in 0..many {
+            let way = self.way();
+            let pace = (along * self.rng.range(0.4, 1.5) + way * 0.55 + Vec3::Y * 0.35) * self.rng.range(1.2, 4.6);
+            let (color, wet, size, life, fall) = match stuff {
+                Stuff::Flesh if blood => ([self.rng.range(0.40, 0.62), 0.03, 0.04], true, self.rng.range(0.02, 0.06), 1.6, 9.5),
+                Stuff::Metal => ([1.0, self.rng.range(0.55, 0.9), 0.30], false, self.rng.range(0.012, 0.030), self.rng.range(0.15, 0.5), 7.0),
+                Stuff::Bone => ([0.50, 0.46, 0.38], false, self.rng.range(0.02, 0.07), self.rng.range(0.5, 1.3), 9.5),
+                Stuff::Stone => ([0.26, 0.25, 0.25], false, self.rng.range(0.03, 0.09), self.rng.range(0.4, 1.1), 9.5),
+                Stuff::Straw => ([0.42, 0.33, 0.14], false, self.rng.range(0.015, 0.05), self.rng.range(0.6, 1.4), 2.2),
+                Stuff::Nothing => ([0.02, 0.02, 0.03], false, self.rng.range(0.06, 0.18), self.rng.range(0.3, 0.8), -0.6),
+                _ => ([0.10, 0.09, 0.09], i % 3 == 0 && blood, self.rng.range(0.02, 0.07), self.rng.range(0.5, 1.2), 3.0),
+            };
+            let quick = if stuff == Stuff::Metal { 1.7 } else { 1.0 };
+            self.push(Bit { at: at + way * 0.10, pace: pace * quick, life, size, color, fall, wet, ..Bit::default() });
         }
     }
     fn chips(&mut self, at: Vec3, from: Vec2, element: Element, many: u8) {
@@ -509,17 +532,33 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bits>, mut shines: ResMut<Shines>, holders: Query<(&BitMesh, &Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
+pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bits>, mut shines: ResMut<Shines>, o: Res<super::options::Options>, holders: Query<(&BitMesh, &Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
     let b = &mut *bits;
     let dt = time.delta_secs();
+    let blood = o.on(super::options::Set::Blood);
+    let here = |at: Vec2| play.game.as_ref().and_then(|g| g.foes.iter().filter(|f| f.at.distance_squared(at) < 1.0).min_by(|a, b| a.at.distance_squared(at).total_cmp(&b.at.distance_squared(at)))).map(|f| (stuff(f.kind), f.tall()));
+    let cut = eye.turn * eye.slash.extend(-0.5);
     for fx in &play.fx {
         match fx {
+            Fx::Sound(Snd::Kill | Snd::LordDie, Some(at)) => if let Some((stuff, tall)) = here(*at) {
+                b.spill(v3(*at, tall * 0.6), cut * 1.3, stuff, 34, blood);
+                b.spill(v3(*at, tall * 0.4), Vec3::Y * 0.4, stuff, 14, blood);
+            },
+            Fx::Sound(s @ (Snd::Block | Snd::Perfect), at) => {
+                // Where the two of them met.
+                let spot = at.map_or(eye.at + eye.turn * Vec3::new(-0.05, -0.12, -0.75), |at| v3(at, 1.3));
+                b.spill(spot, eye.turn * Vec3::new(0.0, 0.3, 0.6), Stuff::Metal, if *s == Snd::Perfect { 30 } else { 12 }, false);
+                shines.0.push(Lamp { at: spot, color: [1.0, 0.75, 0.4], power: if *s == Snd::Perfect { 1.8 } else { 0.7 }, reach: 5.0 });
+            }
             Fx::Chips { at, high, element, many, from } => b.chips(v3(*at, *high), *from, *element, *many),
             Fx::Harm { at, high, great, element, .. } => {
                 shines.0.push(Lamp { at: v3(*at, high * 0.7), color: rgb(*element), power: if *great { 1.6 } else { 0.7 }, reach: 5.0 });
                 let c = rgb(*element);
                 let spot = v3(*at, high * 0.62);
                 let to = (eye.at - spot).normalize_or_zero();
+                if let Some((stuff, _)) = here(*at) {
+                    b.spill(spot, cut, stuff, if *great { 22 } else { 11 }, blood);
+                }
                 // A star where it landed.
                 let size = if *great { 0.75 } else { 0.42 };
                 b.push(Bit { at: spot + to * 0.5, pace: Vec3::ZERO, life: 0.08, size, color: [c[0], c[1], c[2]], ..Bit::default() });
@@ -527,6 +566,7 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
             Fx::Wave { at, radius, element } => b.waves.push(Wave { at: v3(*at, 0.08), radius: *radius, color: rgb(*element), age: 0.0 }),
             Fx::Enter => {
                 b.all.clear();
+                b.stains.clear();
                 b.waves.clear();
                 b.trail.clear();
             }
@@ -560,12 +600,18 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
         bit.age += dt;
         bit.pace.y -= bit.fall * dt;
         bit.at += bit.pace * dt;
-        if bit.at.y < 0.02 && bit.fall > 1.0 {
+        if bit.wet && bit.at.y < 0.02 {
+            bit.age = bit.life;
+            b.stains.push_back((Vec3::new(bit.at.x, 0.012, bit.at.z), bit.size * 3.4, bit.color.map(|c| c * 0.72)));
+        } else if bit.at.y < 0.02 && bit.fall > 1.0 {
             (bit.at.y, bit.pace) = (0.02, bit.pace * 0.4);
             bit.pace.y = bit.pace.y.abs() * 0.4;
         }
     }
     b.all.retain(|bit| bit.age < bit.life);
+    while b.stains.len() > 160 {
+        b.stains.pop_front();
+    }
     let mut waves = std::mem::take(&mut b.waves);
     for w in &mut waves {
         w.age += dt;
@@ -602,6 +648,18 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 colors.push([srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), c[3]]);
             }
         } else {
+            for (at, wide, c) in &b.stains {
+                // No two the same shape.
+                let r = |i: i32| 0.6 + 0.4 * ((at.x * 37.0 + at.z * 91.0 + i as f32 * 2.3).sin());
+                let c = [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0];
+                let p = |i: i32| *at + v3(Vec2::from_angle(i as f32 * TAU / 6.0) * *wide * r(i % 6), 0.0);
+                for i in 0..6 {
+                    for p in [*at, p(i + 1), p(i)] {
+                        positions.push(p.to_array());
+                        colors.push(c);
+                    }
+                }
+            }
             for bit in &b.all {
                 let left = 1.0 - bit.age / bit.life;
                 let half = (bit.size + bit.grow * bit.age) * left.sqrt() * 0.5;

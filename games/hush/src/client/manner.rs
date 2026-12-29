@@ -262,7 +262,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
 
     // Struck: every joint takes some of it, and which way depends on where it stands to you.
     if foe.struck < m.struck && foe.struck < 0.05 && !foe.stone {
-        let k = if matches!(foe.state, State::Wind { .. }) { 0.35 } else { 1.0 } / foe.weight().max(1.0).sqrt();
+        let k = if matches!(foe.state, State::Wind { .. }) { 0.5 } else { 1.4 } / foe.weight().max(1.0).sqrt();
         let way = turn(s.yaw, toward(s.at - s.hero));
         let (ahead, aside) = (way.cos(), way.sin());
         let r = hash((s.now * 60.0) as i32, foe.id as i32, 75) * 2.0 - 1.0;
