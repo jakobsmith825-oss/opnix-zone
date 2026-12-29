@@ -197,6 +197,7 @@ fn compose(world: &World, page: Page) -> View<Act> {
                 v.items.push(it(if room.am_ready() { "READY!" } else { "I AM READY" }, Act::Ready).mark(room.am_ready()).value(if room.playing() { "THEY ARE PLAYING" } else { "" }));
             }
             v.items.extend((g.setup)(world).into_iter().map(|i| if mine { i } else { Item { turns: false, locked: true, act: Act::None, ..i } }));
+            v.items.extend((g.own)(world));
             if room.online() {
                 v.items.push(it("YOUR COLOR", Act::Color).turns(format!("{}", settings.color + 1)).color(room.color(room.me)));
                 v.items.push(it("SAY SOMETHING", Act::Go(Page::Typing(Field::Chat))));

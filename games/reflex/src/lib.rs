@@ -54,6 +54,7 @@ pub static GAME: Game = Game {
     clicks: [heard::S::MOVE as usize, heard::S::ACCEPT as usize, heard::S::BACK as usize, heard::S::DENY as usize],
     colors: &[Vec3::new(0.35, 0.6, 1.0), Vec3::new(1.0, 0.45, 0.25), Vec3::new(0.4, 1.0, 0.5), Vec3::new(1.0, 0.85, 0.3), Vec3::new(0.85, 0.45, 1.0), Vec3::new(0.3, 0.95, 0.95), Vec3::new(1.0, 0.5, 0.75), Vec3::new(0.9, 0.9, 0.95)],
     setup: pages::setup,
+    own: |_| Vec::new(),
     brief: pages::brief,
     page: pages::page,
     extras: &[("THE KEEPERS", Act::Go(Page::Game(pages::BOOK)))],

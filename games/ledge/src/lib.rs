@@ -45,6 +45,7 @@ pub static GAME: Game = Game {
     clicks: [heard::S::MOVE as usize, heard::S::ACCEPT as usize, heard::S::BACK as usize, heard::S::DENY as usize],
     colors: &[Vec3::new(0.25, 0.45, 0.95), Vec3::new(0.95, 0.3, 0.22), Vec3::new(0.3, 0.85, 0.4), Vec3::new(1.0, 0.8, 0.25), Vec3::new(0.75, 0.4, 0.95), Vec3::new(0.25, 0.85, 0.85), Vec3::new(1.0, 0.5, 0.7), Vec3::new(0.85, 0.85, 0.9)],
     setup: pages::setup,
+    own: |_| Vec::new(),
     brief: pages::brief,
     page: pages::page,
     extras: &[],

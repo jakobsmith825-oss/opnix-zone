@@ -167,6 +167,8 @@ pub struct SkyMaps {
 
 /// The sky to look at, and the light it casts, sharp to blurred.
 pub fn sky_maps(sky: &(dyn Fn(Vec3) -> Vec3 + Sync), size: usize) -> SkyMaps {
+    // (Cube pictures are left-handed: what lies ahead is kept on the far side of them.)
+    let sky = &|d: Vec3| sky(d * Vec3::new(1.0, 1.0, -1.0));
     let shown = cube(size, sky);
     const BASE: usize = 128;
     let base = cube(BASE, sky);

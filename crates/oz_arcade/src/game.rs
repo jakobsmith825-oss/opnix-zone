@@ -58,6 +58,8 @@ pub struct Game {
     pub colors: &'static [Vec3],
     /// What is chosen before playing (mode, level, ...), changed by whoever hosts.
     pub setup: fn(&World) -> Vec<Item<Act>>,
+    /// What each player chooses alone, in the same place (a ship, ...).
+    pub own: fn(&World) -> Vec<Item<Act>>,
     /// Words about what is chosen.
     pub brief: fn(&World) -> Vec<Line>,
     /// Pages of its own, by number.
@@ -99,6 +101,7 @@ static NONE: Game = Game {
     clicks: [0; 4],
     colors: &[Vec3::ONE],
     setup: |_| Vec::new(),
+    own: |_| Vec::new(),
     brief: |_| Vec::new(),
     page: |_, _| View::new("", Vec3::ONE),
     extras: &[],
