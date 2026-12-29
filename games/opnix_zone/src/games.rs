@@ -58,6 +58,17 @@ pub const GAMES: &[Game] = &[
         call: || slipstone::sound::clip(Fx::Go),
     },
     Game {
+        id: "nightpatch",
+        title: "NIGHTPATCH",
+        blurb: "A music studio to build, patch and play in together, with synths, racks and tape.",
+        players: "SOLO, OR UP TO 8 IN ONE STUDIO ONLINE",
+        accent: [1.0, 0.66, 0.35],
+        play: nightpatch::app::run,
+        serve: None,
+        scene: nightpatch,
+        call: nightpatch::showcase::call,
+    },
+    Game {
         id: "reflex",
         title: "REFLEX",
         blurb: "Eighteen keepers of light, and all you have is a mirror. Send it back.",
@@ -194,6 +205,17 @@ fn slipstone(props: &mut Props, root: Entity) {
     props.commands.entity(prize).insert((Transform::from_xyz(0.0, 1.75, 0.0).with_scale(Vec3::splat(1.9)), Motion::Turn(Vec3::new(0.3, 1.0, 0.1).normalize(), 0.5)));
     props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.3, 0.0], [0.9, 0.6, 0.9]).cylinder(Paint::Violet, [0.0, 0.62, 0.0], [0.7, 0.05, 0.7]), Transform::IDENTITY);
     props.lamp(root, Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.6, 0.45, 1.0), 60_000.0);
+}
+
+/// A patched rack in the corner of a studio, with somebody listening.
+fn nightpatch(props: &mut Props, root: Entity) {
+    /// The real things are as big as in a room; here they fill the stage.
+    const SIZE: f32 = 1.45;
+    let corner = props.commands.spawn((Transform::from_xyz(0.1, 0.0, -0.3).with_scale(Vec3::splat(SIZE)), Visibility::default(), ChildOf(root))).id();
+    props.studio(corner);
+    props.robot(root, 0, None, Transform::from_xyz(-1.5, 0.03, 0.85).with_rotation(Quat::from_rotation_y(-0.5)), false);
+    props.lamp(root, Vec3::new(-0.6, 3.3, 1.6), Vec3::new(1.0, 0.72, 0.45), 130_000.0);
+    props.lamp(root, Vec3::new(2.4, 1.6, 0.4), Vec3::new(0.45, 0.65, 1.0), 60_000.0);
 }
 
 /// The first keeper among its lamps, with what it throws going round it.

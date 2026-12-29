@@ -653,7 +653,7 @@ fn follow_player(
             let (sfx, volume) = match input.stance {
                 stance::PRONE => (Sfx::Crawl, 0.6),
                 stance::CROUCH => (Sfx::StepSoft, 0.7),
-                _ => (crate::audio::underfoot(&map, &statics, feet), if sprinting { 1.25 } else { 0.9 }),
+                _ => (crate::underfoot::underfoot(&map, &statics, feet), if sprinting { 1.25 } else { 0.9 }),
             };
             if sprinting && input.stance == stance::STAND {
                 sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, None).quiet(0.8));

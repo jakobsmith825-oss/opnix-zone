@@ -81,6 +81,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::hud`](oz_client.md#oz_clienthud): The heads-up display, drawn as shapes rather than sentences.
 * [`oz_client::primer`](oz_client.md#oz_clientprimer): The controls card: for the first moments of a match, the few keys (or pad buttons) that matter most, as small key caps down the left side. F2 turns it off for good (and back on), as does CONTROLS LIST in the HUD settings; F1 opens the full page any time.
 * [`oz_client::input`](oz_client.md#oz_clientinput): Device input. Keyboard, mouse and gamepad all feed one [`Controls`] resource; nothing else in the client reads devices directly, so rebinding or adding a device only ever touches this file.
+* [`oz_client::underfoot`](oz_client.md#oz_clientunderfoot): What a step sounds like where it lands, and whether that is under a roof.
 * [`oz_client::use_action`](oz_client.md#oz_clientuse_action): Resolve the shared use button once, when the press begins.
 * [`oz_client::juice`](oz_client.md#oz_clientjuice): Feel-good feedback on top of the plain effects: medal banners for your kills (double kill, headshot, revenge, first blood...), killstreak fanfares and call-in announcements, a heartbeat when you are nearly dead, and a little punch of the view on every kill. Also sends the killstreak call-in controls and targeting overlay.
 * [`oz_client::killcam`](oz_client.md#oz_clientkillcam): Kill-cam: after you go down, watch how it happened.
@@ -159,6 +160,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::robot::face`](oz_core.md#oz_corerobotface): Facial expressions, in the order they are baked.
 * [`oz_core::sights`](oz_core.md#oz_coresights): Checks a gun's sight picture as it is actually built, block by block.
 * [`oz_core::spread`](oz_core.md#oz_corespread): Shares a big job out over the processor's cores.
+* [`oz_core::strokes`](oz_core.md#oz_corestrokes): Lettering drawn as strokes on a small grid: thickened into a real font here, or drawn straight onto a picture by whoever needs small signs and labels.
 * [`oz_core::synth`](oz_core.md#oz_coresynth): Procedural sound effects. No audio files ship with the game.
 * [`oz_core::synth::engines`](oz_core.md#oz_coresynthengines): Engines, rotors, jets and tracks, modelled on how they make their noise.
 * [`oz_core::particles`](oz_core.md#oz_coreparticles): A small CPU particle system: data-driven emitters, a fixed-capacity pool, and nothing engine-specific, so it runs (and is tested) without a renderer. The client draws the pool as camera-facing quads in two batched meshes (glowing and plain); see `oz_client::particles`.
@@ -226,6 +228,19 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_net::lan`](oz_net.md#oz_netlan): Finding games and getting reachable without any cloud service.
 * [`oz_net::meet`](oz_net.md#oz_netmeet): Everything it takes for two players to find each other, in one place: a game opens a [`Lobby`] or an [`Attempt`], polls it every frame, and is handed a working connection.
 * [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Join codes, and message boards of one's own as a second way for them to work.
+
+## [`oz_rack`](oz_rack.md)
+
+`oz_rack` - a modular studio as plain Rust: no engine, no sound card, no window.
+
+* [`oz_rack::def`](oz_rack.md#oz_rackdef): What a module is.
+* [`oz_rack::dsp`](oz_rack.md#oz_rackdsp): The pieces modules are made of.
+* [`oz_rack::face`](oz_rack.md#oz_rackface): Where everything sits on a panel. Nobody places a knob by hand: the entry says what there is and in what order, and it is laid out the same way every time: name, lights, screen, knobs, then inputs, then outputs at the bottom.
+* [`oz_rack::graph`](oz_rack.md#oz_rackgraph): A patch and what plays it.
+* [`oz_rack::modules`](oz_rack.md#oz_rackmodules): Every module there is. Adding one is one entry in the file of its kind: its panel, jacks, lights, help and place in the catalogue all come from it.
+* [`oz_rack::reel`](oz_rack.md#oz_rackreel): Recordings. The sound thread writes and reads them while other threads draw, save or send them: every sample is its own atomic, so nobody ever waits.
+* [`oz_rack::score`](oz_rack.md#oz_rackscore): Songs as the studio computer keeps them: eight tracks, sixteen patterns, and the order the patterns come in. Where in a song the music is follows from the shared clock alone, so everybody in a studio is always at the same note.
+* [`oz_rack::space`](oz_rack.md#oz_rackspace): Sound in a room, heard by one person. Every loudspeaker reaches the ears straight and off each wall, a little later at the far ear, duller from behind or through a wall, and feeds the room's own ringing, which is long in a bare room and short in one full of sofas and foam.
 
 ## [`oz_shell`](oz_shell.md)
 

@@ -2588,6 +2588,38 @@ pub fn spread<T: Send>(n: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T>
 `make(0), make(1), ... make(n - 1)`, in that order, worked out on every core at once.
 
 
+## `oz_core::strokes`
+
+Lettering drawn as strokes on a small grid: thickened into a real font here, or drawn
+straight onto a picture by whoever needs small signs and labels.
+
+```rust
+pub const STROKES: &[(char, &str)];
+```
+
+Paths of points on a grid, two digits each (`x` 0-4, `y` 0-6 up from the baseline,
+`a` = one below it), parted by spaces.
+
+```rust
+pub fn paths(ch: char) -> Option<impl Iterator<Item = Vec<Vec2>>>
+```
+
+A letter's strokes on the grid, for whoever draws letters without a font. Small letters are
+the same as capitals; an unknown one is `None`.
+
+```rust
+pub fn width(ch: char) -> f32
+```
+
+How far a letter reaches to the right on the grid.
+
+```rust
+pub fn build(family: &str, weight: f32, lean: f32) -> Vec<u8>
+```
+
+`weight`: stroke width in font units. `lean`: sideways per unit of height.
+
+
 ## `oz_core::synth`
 
 Procedural sound effects. No audio files ship with the game.

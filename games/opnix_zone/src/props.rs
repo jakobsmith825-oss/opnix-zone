@@ -32,6 +32,9 @@ pub struct Props<'w, 's> {
     robots: Res<'w, RobotParts>,
     kit: ResMut<'w, Kit>,
     wardrobe: ResMut<'w, Wardrobe>,
+    looks: Res<'w, nightpatch::shape::Looks>,
+    rooms: ResMut<'w, nightpatch::stage::Stage>,
+    plates: ResMut<'w, nightpatch::panel::Plates>,
 }
 
 /// How a thing moves by itself.
@@ -107,6 +110,11 @@ impl Props<'_, '_> {
         gapworks::shelf::scene(&mut self.commands, &mut self.meshes, &mut self.materials, &mut self.images, root)
     }
 
+    /// A corner of a Nightpatch studio.
+    pub fn studio(&mut self, root: Entity) {
+        nightpatch::showcase::build(&mut self.commands, &mut self.rooms, &mut self.plates, &self.looks, (&mut self.meshes, &mut self.materials, &mut self.images), root);
+    }
+
     pub fn lamp(&mut self, root: Entity, at: Vec3, color: Vec3, lumens: f32) {
         self.commands.spawn((Lamp(lumens), PointLight { color: Color::linear_rgb(color.x, color.y, color.z), intensity: 0.0, range: 9.0, radius: 0.12, ..default() }, Transform::from_translation(at), ChildOf(root)));
     }
@@ -129,10 +137,11 @@ pub struct Stocked;
 
 impl Plugin for PropsPlugin {
     fn build(&self, app: &mut App) {
+        nightpatch::showcase::install(app);
         app.add_plugins(ArtPlugin)
             .init_resource::<Wardrobe>()
             .add_systems(PreStartup, make_kit)
-            .add_systems(Startup, (polish, marbles::open, bake_robots, ApplyDeferred).chain().in_set(Stocked))
+            .add_systems(Startup, (polish, nightpatch::shape::setup, marbles::open, bake_robots, ApplyDeferred).chain().in_set(Stocked))
             .add_systems(Update, (moves, pulse, watch.before(animate_rigs), animate_rigs, marbles::whirl));
     }
 }
