@@ -306,8 +306,8 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
                     c.disc(k, 0.44 * d, st.accent * 0.6, 0.9);
                     e.ring(k, 0.4 * d, 0.05 * d, st.accent, 0.7);
                 }
-                c.text(low, name, 0.2 * d, (p.w - 0.06) * d, Side::Middle, color);
-                e.text(low, name, 0.2 * d, (p.w - 0.06) * d, Side::Middle, shine(if out && f.plate.is_some() { st.accent * 0.5 } else { (st.ink * 0.5 + st.accent * 0.5) * 0.7 }));
+                c.text(low, name, 0.2 * d, (p.w - 0.16) * d, Side::Middle, color);
+                e.text(low, name, 0.2 * d, (p.w - 0.16) * d, Side::Middle, shine(if out && f.plate.is_some() { st.accent * 0.5 } else { (st.ink * 0.5 + st.accent * 0.5) * 0.7 }));
             }
             Ctl::Led(name, _) => {
                 if !name.is_empty() {

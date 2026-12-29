@@ -811,6 +811,10 @@ at once.
   on your controller: from then on it follows. M at an instrument gives it a keyboard of its own.
 * **Cables.** Every jack goes to every other jack. A loudspeaker plays what is plugged into it,
   from where it stands; the headphone box (H) plays only to whoever wears it.
+* **The studio computer.** Plug its MIDI, PITCH and GATE jacks into your gear and sequence the whole
+  room: eight tracks, sixteen patterns and a song, a piano roll and drum grid with tools for
+  chords, strums, rolls and more, curves for every knob, arps and echoes per track. It records what
+  you play. People take turns with its mouse, and televisions and projectors show its screen.
 * **Recording.** R writes the MASTER to a WAV file. The four-track and the tape machines record
   inside the studio and are saved with it. Takes are listed under Escape, RECORDINGS.
 * **Saving.** A studio saves itself every twenty seconds and when you leave: room, racks, cables,
@@ -819,6 +823,9 @@ at once.
 * **The room.** Its size, walls, floor, windows and lights are yours (Escape, ROOM), with nine
   places outside. B opens the catalogue: desks, seats, lamps, neon, plants, posters, a television
   that draws the music, a dance floor, an arcade cabinet, stage lights.
+* **Things to do.** A games table (chess, cards, dice and more), darts, arcade cabinets for one or
+  two, pinball, a ball and a hoop. Small things can be picked up, spun, dropped and thrown; they
+  tumble, bounce and knock each other over.
 * **Together.** Escape, FRIENDS opens the door and shows a code like `K7Q-4MZ`; guests need nothing
   else. The host decides whether guests may listen, play or build. Only what people do is sent,
   never sound: each computer plays the whole studio itself.
@@ -829,7 +836,8 @@ at once.
 | Left button | turn, press, pull or plug a cable; right button looks closer |
 | Tab | loose pointer, for a long stay at the rack |
 | B, G, N, V, X | catalogue, move, one more, colour, take away |
-| E, F, H | use or sit, play with the keyboard, headphones |
+| Holding something: F, right button, X, G | throw (hold for further), spin it, tip it over, drop it |
+| E, F, H | use, sit or pick up, play with the keyboard, headphones |
 | P, [ and ] | start or stop the clock, tempo |
 | R, L | record, thin out the cables |
 | T, Q, 1-8 | talk, point something out to everybody, wave and dance |

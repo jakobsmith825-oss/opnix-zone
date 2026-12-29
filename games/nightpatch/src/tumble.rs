@@ -566,6 +566,24 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// What was thrown lies where it ended up, whichever way round, and one step takes it back.
+    #[test]
+    fn a_throw_can_be_taken_back() {
+        let mut studio = Studio::default();
+        studio.apply(&Op::Add { id: 1, thing: Thing::new("mug", Place::Room { at: [0.5, 0.0, 0.5], yaw: 0.3 }) });
+        let was = studio.clone();
+        let turn = (Quat::from_rotation_y(1.0) * Quat::from_rotation_x(1.6)).to_array();
+        let op = Op::Rest { id: 1, at: [1.0, 0.05, -1.0], turn };
+        let back = studio.undo(&op);
+        assert!(studio.apply(&op) && reach::place(&studio, 1).unwrap().rotation.angle_between(Quat::from_array(turn)) < 0.01);
+        let again = studio.undo(&back[0]);
+        assert!(studio.apply(&back[0]));
+        assert_eq!(studio, was);
+        assert!(studio.apply(&again[0]) && studio.things[&1].lean.is_some());
+        assert!(!studio.apply(&Op::Rest { id: 1, at: [f32::NAN, 0.0, 0.0], turn }) && !studio.apply(&Op::Rest { id: 1, at: [90.0, 0.0, 0.0], turn }));
+        assert!(!studio.apply(&Op::Fly { id: 1, who: 0, at: [0.0; 3], turn: [0.0; 4], speed: [0.0; 3], spin: [0.0; 3], held: false }));
+    }
+
     #[test]
     fn furniture_moves_over() {
         let mut studio = Studio::default();

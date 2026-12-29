@@ -252,7 +252,7 @@ impl Studio {
                 }
                 thing.color %= COLORS.len() as u8;
                 thing.words = tidy_words(&thing.words);
-                thing.lean = thing.lean.map(|l| Quat::from_array(l)).filter(|q| q.is_finite() && (0.5..2.0).contains(&q.length())).map(|q| q.normalize().to_array());
+                thing.lean = thing.lean.map(Quat::from_array).filter(|q| q.is_finite() && (0.5..2.0).contains(&q.length())).map(|q| q.normalize().to_array());
                 thing.shared = match thing.shared.take() { Some(s) => s.fixed(&thing.key).map(Box::new), None => crate::shared::new(&thing.key) };
                 thing.shared.iter_mut().for_each(|s| s.queue.clear());
                 self.things.insert(*id, thing);

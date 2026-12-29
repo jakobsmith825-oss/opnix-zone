@@ -31,7 +31,12 @@ Zone framework; players are Iron Town's television-headed robots.
 | `games/nightpatch/src/{panel,build,more,room}.rs` | Panels, furniture, the room |
 | `games/nightpatch/src/outside.{rs,wesl}` | The nine places outside: shapes, and a shader for sky, city, ground, water and leaves |
 | `games/nightpatch/src/show.rs` | Living pictures (televisions, boards, the dance floor), stage lights, the mirror ball |
-| `games/nightpatch/src/arcade.rs` | The game in the arcade cabinet |
+| `crates/oz_rack/src/{score,modules/computer}.rs` | A song: patterns, tracks and what they do to their notes, and the box of jacks that plays it |
+| `games/nightpatch/src/computer.rs` | The studio computer's screen and working at it. Every button is an entry in `buttons()`: drawn from it and hit by it |
+| `games/nightpatch/src/shared.rs` | What people do together at one thing: a song, a game, a cabinet, and whose turn it is |
+| `games/nightpatch/src/{tables,together}.rs` | Rules of the board, card and dice games and darts; sitting at them |
+| `games/nightpatch/src/{cabinet,arcade}.rs` | Rules of the arcade games and pinball; playing them, alone or by twos |
+| `games/nightpatch/src/tumble.rs` | What is solid: furniture that moves over, and things that fall, bounce and come to rest |
 | `games/nightpatch/src/shots.rs` | Drives the game from a script, for pictures |
 | `games/nightpatch/src/pad.rs` | Controllers: buttons become the keys and clicks the rest listens to; focus in menus; keys given other jobs |
 | `games/nightpatch/src/midi.rs` | MIDI keyboards and controllers, and what they are linked to (saved beside the studio as `.midi`) |
@@ -40,6 +45,28 @@ Zone framework; players are Iron Town's television-headed robots.
 
 Signals are volts, as on real racks: audio about 5 V each way, pitch 1 V per octave from C4,
 gates 0 or 8 V.
+
+## The studio computer
+
+It makes no sound. Its box has MIDI, PITCH, GATE and MOVE for each of eight tracks, and CLOCK and
+START. What a cable goes to is what a track is: its name, its drums, and its knobs, which the screen
+turns with the same `Op::Param` a hand uses. The song is `score::Song`, worked out tick by tick by
+everybody's own engine; edits are `Say::Song`. One person has the mouse (the first in the queue).
+
+The screen is 1280 x 800 points. `Screen::paint` paints a part again only when what it shows has
+changed, and hands back the rectangles that did: only those go to the picture on the monitor, on
+televisions and on projectors. To look at the pages without the game:
+
+```bash
+NIGHTPATCH_SHOTS=/some/folder cargo test -p nightpatch pictures -- --ignored
+```
+
+## Solid things
+
+`tumble::solids` gives the boxes a thing is made of; a table is only its top, so chairs go under.
+Carried furniture is pushed aside until it is clear (`make_room`). What is light (`tumble::light`)
+is thrown with `Op::Fly`: everybody works out the same flight to look at, and whoever let go says
+with `Op::Rest` where it ended up. Two things that are both in the air do not meet.
 
 ## Outside
 

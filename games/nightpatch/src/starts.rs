@@ -544,7 +544,7 @@ pub fn big_room() -> Studio {
     s.put("bar_stool", [-2.55, 0.0, 3.05], 180.0);
     s.put("bar_stool", [-2.55, 0.0, 1.35], 0.0);
     s.put("dartboard", [-5.98, 1.62, 2.75], 90.0);
-    s.put("arcade_duo", [-5.5, 0.0, 3.82], 115.0);
+    s.put("arcade_duo", [-5.56, 0.0, 4.0], 90.0);
     // Something to throw, and somewhere to throw it.
     s.put("hoop", [2.2, 2.15, 4.7], 180.0);
     s.put("ball", [2.6, 0.0, 3.4], 0.0);
