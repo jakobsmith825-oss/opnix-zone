@@ -73,7 +73,7 @@ impl Plugin for DevShotsPlugin {
 /// * `pad BUTTON` taps a button of the made controller (names as in `GamepadButton`);
 /// * `hold BUTTON` / `free BUTTON` keep one down and let it go;
 /// * `move X Y`, `look X Y` set the sticks; `key CODE` taps a key (`KeyV`, `Escape`);
-/// * `view YAW PITCH` turns your player there at once; `shot PATH` takes a picture; `quit`.
+/// * `at X Y Z` puts your player there, `view YAW PITCH` turns it; `shot PATH` takes a picture; `quit`.
 fn script(
     time: Res<Time<Real>>,
     mut commands: Commands,
@@ -82,7 +82,7 @@ fn script(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut lift_keys: Local<Vec<KeyCode>>,
     mut pads: Query<&mut Gamepad>,
-    mut players: Query<&mut PlayerInput, With<LocalPlayer>>,
+    mut players: Query<(&mut PlayerInput, &mut Transform), With<LocalPlayer>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let lines = lines.get_or_insert_with(|| {
@@ -148,8 +148,13 @@ fn script(
             }
         }
         Some("view") => {
-            for mut input in &mut players {
+            for (mut input, _) in &mut players {
                 (input.yaw, input.pitch) = (number(1), number(2));
+            }
+        }
+        Some("at") => {
+            for (_, mut body) in &mut players {
+                body.translation = Vec3::new(number(1), number(2), number(3));
             }
         }
         Some("shot") => { commands.spawn(Screenshot::primary_window()).observe(save_ppm(words.get(1).cloned().unwrap_or_default())); }

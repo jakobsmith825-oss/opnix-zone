@@ -425,7 +425,7 @@ fn title(root: &mut ChildSpawnerCommands, text: impl Into<String>, note: impl In
 }
 
 fn foot(root: &mut ChildSpawnerCommands, text: String) {
-    root.spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), left: Val::Px(24.0), ..default() }).with_children(|line| ui::label(line, text, 13.0, ui::DIM));
+    root.spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), left: Val::Px(24.0), ..default() }).with_children(|line| ui::label(line, text, 13.0, ui::TEXT));
 }
 
 const HALF: Val = Val::Percent(49.2);

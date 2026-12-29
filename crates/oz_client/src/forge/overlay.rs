@@ -44,7 +44,7 @@ pub fn spawn(mut commands: Commands) {
             top.spawn((Line::Name, text(22.0, ui::TEXT)));
             top.spawn((Node { width: Val::Px(BAR), height: Val::Px(7.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(Color::srgba(0.1, 0.14, 0.17, 0.75)), BorderColor::all(Color::srgba(0.8, 0.85, 0.85, 0.5))))
                 .with_child((Line::Fill, Node { height: Val::Percent(100.0), width: Val::Px(0.0), ..default() }, BackgroundColor(ui::ACCENT)));
-            top.spawn((Line::Spent, text(13.0, ui::DIM)));
+            top.spawn((Line::Spent, text(13.0, ui::TEXT)));
             top.spawn((Line::With, text(13.0, ui::ACCENT)));
         });
         root.spawn(across(Val::Percent(21.0), Val::Auto)).with_child((Line::Notice, text(19.0, ui::ACCENT)));
