@@ -806,7 +806,7 @@ fn pose_players(
     time: Res<Time>,
     mut robots: Query<(&mut Rig, &mut Pose, &Transform, &Player, &PlayerInput, &Health, Has<LocalPlayer>, Option<&Mover>), With<PlayerRobot>>,
     mut sounds: EventWriter<crate::fx::PlaySfx>,
-    map: Res<Map>,
+    (map, statics): (Res<Map>, Res<Statics>),
     (state, content): (Res<MatchState>, Res<oz_sim::session::Content>),
     machines: Query<(&oz_sim::war::vehicle::VehicleBody, &Transform, Option<&crate::war::Machine>), Without<PlayerRobot>>,
     mut slow: Local<Option<f32>>,
@@ -831,13 +831,15 @@ fn pose_players(
                 let (sfx, volume) = match pose.stance {
                     stance::PRONE => (Sfx::Crawl, 0.5),
                     stance::CROUCH => (Sfx::StepSoft, 0.6),
-                    _ if pose.sprinting => (Sfx::StepHeavy, 1.6),
-                    _ => (Sfx::Step, 1.2),
+                    _ => (crate::audio::underfoot(&map, &statics, transform.translation), if pose.sprinting { 2.0 } else { 1.4 }),
                 };
                 // Dead Silence: barely a whisper.
                 let perk = state.roster.iter().find(|r| r.id == player.id).map_or(player.perk, |r| r.perk);
                 let hush = oz_sim::player::footstep_volume(&content, perk);
                 sounds.write(crate::fx::PlaySfx::new(sfx, Some(transform.translation)).quiet(volume * hush));
+                if pose.sprinting && pose.stance == stance::STAND {
+                    sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, Some(transform.translation)).quiet(1.3 * hush));
+                }
             }
         }
         let moved = if rig.last_pos.is_finite() { transform.translation - rig.last_pos } else { Vec3::ZERO };
@@ -998,7 +1000,7 @@ fn pose_players(
         }
         if let Some((step, at)) = boot && rig.heard != step {
             rig.heard = step;
-            sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, Some(at)).quiet(0.8));
+            sounds.write(crate::fx::PlaySfx::new(Sfx::StepMetal, Some(at)).quiet(1.2));
         }
         // Out of something moving: over the shoulder, knees in, and up again running.
         rig.bail.0 += dt.min(0.05);

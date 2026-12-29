@@ -1,21 +1,27 @@
 //! Writes sounds to WAV files for listening to and looking at:
-//! `cargo run --release -p oz_core --example sounds -- DIR` (engines, what flies, and a drive in
-//! each vehicle as the game mixes it).
+//! `cargo run --release -p oz_core --example sounds -- DIR` (every sound in every place it is
+//! made for, and a drive in each vehicle as the game mixes it).
 
-use oz_core::synth::{SAMPLE_RATE, Sfx, Space, engines, render_in, wav};
+use oz_core::synth::{Clip, Sfx, Space, engines, engines::SAMPLE_RATE, render_in};
 
 fn main() {
     let dir = std::env::args().nth(1).unwrap_or_else(|| ".".into());
-    let save = |name: &str, samples: &[f32]| std::fs::write(format!("{dir}/{name}.wav"), wav(samples)).expect("written");
-    for sfx in [Sfx::EngineLight, Sfx::EngineDiesel, Sfx::EngineTank, Sfx::Tracks, Sfx::RotorLight, Sfx::RotorHeavy, Sfx::JetEngine, Sfx::StartLight, Sfx::StartHeavy] {
-        for take in 0..sfx.variants() {
-            save(&format!("{sfx:?}{take}"), &render_in(sfx, take, Space::Open));
+    let save = |name: &str, samples: &[f32]| std::fs::write(format!("{dir}/{name}.wav"), Clip { samples: samples.to_vec(), rate: SAMPLE_RATE, channels: 1 }.wav()).expect("written");
+    let (mut bytes, since) = (0, std::time::Instant::now());
+    for sfx in Sfx::all() {
+        for space in sfx.spaces() {
+            for take in 0..sfx.takes(*space) {
+                let wav = render_in(sfx, take, *space).wav();
+                bytes += wav.len();
+                std::fs::write(format!("{dir}/{sfx:?}_{space:?}{take}.wav").replace(['(', ')'], ""), wav).expect("written");
+            }
         }
     }
+    println!("{} MB in {:.1?}", bytes / 1_000_000, since.elapsed());
     for (name, sfx, start, gears) in [("jeep", Sfx::EngineLight, Sfx::StartLight, 5), ("carrier", Sfx::EngineDiesel, Sfx::StartHeavy, 5), ("tank", Sfx::EngineTank, Sfx::StartHeavy, 4)] {
         let rig = engines::rig(sfx);
-        let takes = [0, 1, 2].map(|take| render_in(sfx, take, Space::Open));
-        let (starter, tracks) = (render_in(start, 0, Space::Open), render_in(Sfx::Tracks, 0, Space::Open));
+        let takes = [0, 1, 2].map(|take| render_in(sfx, take, Space::Open).samples);
+        let (starter, tracks) = (render_in(start, 0, Space::Open).samples, render_in(Sfx::Tracks, 0, Space::Open).samples);
         let mut gears_at = engines::Gearbox::new(&rig);
         let (mut at, mut clatter) = ([0.0f32; 3], 0.0f32);
         let play = |clip: &[f32], at: &mut f32, speed: f32| {

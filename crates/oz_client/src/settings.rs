@@ -43,6 +43,7 @@ pub struct Settings {
     pub effects_volume: f32,
     pub ambience_volume: f32,
     pub announcer_volume: f32,
+    pub music_volume: f32,
     pub quiet_mix: bool,
     pub sound_captions: bool,
     /// A kill freezes the picture for an instant (off: aiming never skips a frame).
@@ -125,6 +126,7 @@ impl Default for Settings {
             effects_volume: 1.0,
             ambience_volume: 1.0,
             announcer_volume: 1.0,
+            music_volume: 0.6,
             quiet_mix: false,
             sound_captions: false,
             hit_stop: false,
@@ -212,6 +214,7 @@ impl Settings {
                 "effects_volume" => s.effects_volume = number.unwrap_or(1.0).clamp(0.0, 1.0),
                 "ambience_volume" => s.ambience_volume = number.unwrap_or(1.0).clamp(0.0, 1.0),
                 "announcer_volume" => s.announcer_volume = number.unwrap_or(1.0).clamp(0.0, 1.0),
+                "music_volume" => s.music_volume = number.unwrap_or(0.6).clamp(0.0, 1.0),
                 "quiet_mix" => s.quiet_mix = flag,
                 "sound_captions" => s.sound_captions = flag,
                 "effects" => s.full_effects = value != "reduced",
@@ -289,8 +292,8 @@ impl Settings {
         );
         let text = text + &format!("effects={}\nglow={}\nocclusion={}\nhit_stop={}\nlook={LOOK}\nrender_scale={}\nantialias={}\ngraphics_chosen={}\n", if self.full_effects { "full" } else { "reduced" }, self.glow, self.occlusion, self.hit_stop, self.render_scale, self.antialias, self.graphics_chosen);
         let text = text + &format!(
-            "effects_volume={}\nambience_volume={}\nannouncer_volume={}\nquiet_mix={}\nsound_captions={}\n",
-            self.effects_volume, self.ambience_volume, self.announcer_volume, self.quiet_mix, self.sound_captions,
+            "effects_volume={}\nambience_volume={}\nannouncer_volume={}\nmusic_volume={}\nquiet_mix={}\nsound_captions={}\n",
+            self.effects_volume, self.ambience_volume, self.announcer_volume, self.music_volume, self.quiet_mix, self.sound_captions,
         );
         let text = text + &format!("camera_shake={}\nhead_bob={}\ndark_flashbangs={}\n", self.camera_shake, self.head_bob, self.dark_flashbangs);
         let text = text + &format!("aim_assist={}\nstick_curve={}\n", if self.aim_assist { "on" } else { "off" }, if self.dynamic_curve { "dynamic" } else { "standard" });

@@ -457,6 +457,7 @@ fn menu_actions(
                     Setting::EffectsVolume => settings.effects_volume = (settings.effects_volume + 0.1 * step).clamp(0.0, 1.0),
                     Setting::AmbienceVolume => settings.ambience_volume = (settings.ambience_volume + 0.1 * step).clamp(0.0, 1.0),
                     Setting::AnnouncerVolume => settings.announcer_volume = (settings.announcer_volume + 0.1 * step).clamp(0.0, 1.0),
+                    Setting::MusicVolume => settings.music_volume = (settings.music_volume + 0.1 * step).clamp(0.0, 1.0),
                     Setting::DynamicRange => settings.quiet_mix = !settings.quiet_mix,
                     Setting::SoundCaptions => settings.sound_captions = !settings.sound_captions,
                     Setting::Effects => settings.full_effects = !settings.full_effects,
@@ -786,6 +787,7 @@ fn build_menu(
                         ("MASTER", settings.volume, Setting::Volume),
                         ("SOUND EFFECTS", settings.effects_volume, Setting::EffectsVolume),
                         ("AMBIENCE", settings.ambience_volume, Setting::AmbienceVolume),
+                        ("MUSIC", settings.music_volume, Setting::MusicVolume),
                         ("ANNOUNCER", settings.announcer_volume, Setting::AnnouncerVolume),
                     ] {
                         ui::stepper(panel, order, format!("{label}   {:.0}%", gain * 100.0), Act::Set(setting, -1), Act::Set(setting, 1));

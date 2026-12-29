@@ -8,11 +8,15 @@
 //! played faster and slower is never right: every engine is made at three speeds ([`Rig::rpm`]),
 //! and the game blends from one to the next.
 
-use super::{Biquad, SAMPLE_RATE, Sfx, sfx_seed};
+use super::{Sfx, kit::Filter, sfx_seed};
 use crate::rng::Rng;
 use std::f32::consts::TAU;
 
+/// (Nothing an engine does is up where a higher one would show.)
+pub const SAMPLE_RATE: u32 = 22_050;
 const RATE: f32 = SAMPLE_RATE as f32;
+
+type Biquad = Filter<SAMPLE_RATE>;
 
 /// What an engine is.
 pub struct Rig {
@@ -365,7 +369,7 @@ mod tests {
     fn loops_come_round_without_a_click() {
         for sfx in [Sfx::EngineLight, Sfx::EngineDiesel, Sfx::EngineTank, Sfx::Tracks, Sfx::RotorLight, Sfx::RotorHeavy, Sfx::JetEngine] {
             for take in 0..sfx.variants() {
-                let out = super::super::render_in(sfx, take, super::super::Space::Open);
+                let out = super::super::render_in(sfx, take, super::super::Space::Open).samples;
                 let steps: Vec<f32> = out.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
                 let worst = steps.iter().fold(0.0f32, |m, x| m.max(*x));
                 let seam = (out[0] - out[out.len() - 1]).abs();
@@ -410,7 +414,7 @@ mod tests {
         // Synthesised engines give themselves away by pure tones: no narrow band above the
         // firing may stand far out of its neighbours.
         for sfx in [Sfx::EngineTank, Sfx::EngineDiesel, Sfx::JetEngine, Sfx::RotorHeavy] {
-            let out = super::super::render_in(sfx, sfx.variants() - 1, super::super::Space::Open);
+            let out = super::super::render_in(sfx, sfx.variants() - 1, super::super::Space::Open).samples;
             let narrow = |hz: f32| {
                 let w = washed(&out, Biquad::bandpass(hz, 60.0));
                 (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt()

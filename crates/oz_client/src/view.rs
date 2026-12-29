@@ -526,7 +526,7 @@ fn follow_player(
     mut view: ResMut<ViewState>,
     (players, subject): (Query<(&Transform, &PlayerInput, &Arsenal, &Mover, &Health, &Player, Has<LocalPlayer>)>, Res<ViewSubject>),
     mut cameras: Query<(&mut Transform, &mut Projection), (With<WorldCamera>, Without<Player>)>,
-    (role, prediction, settings, statics, cover): (Res<NetRole>, Res<crate::predict::Prediction>, Res<crate::settings::Settings>, Res<Statics>, Res<crate::cover::Cover>),
+    (role, prediction, settings, statics, cover, map): (Res<NetRole>, Res<crate::predict::Prediction>, Res<crate::settings::Settings>, Res<Statics>, Res<crate::cover::Cover>, Res<Map>),
 ) {
     let dt = time.delta_secs().min(0.05);
     // A kill cam replay: the killer's own first-person view, from the recording.
@@ -649,14 +649,14 @@ fn follow_player(
         view.step = step;
         if walking > 0.15 && health.alive() {
             let feet = player.translation;
-            let on_floor = feet.y - statics.support(feet.x, feet.z, feet.y + 0.1) < 0.06;
             let (sfx, volume) = match input.stance {
                 stance::PRONE => (Sfx::Crawl, 0.6),
                 stance::CROUCH => (Sfx::StepSoft, 0.7),
-                _ if sprinting => (Sfx::StepHeavy, 1.0),
-                _ if on_floor => (Sfx::StepWood, 0.9),
-                _ => (Sfx::Step, 0.9),
+                _ => (crate::audio::underfoot(&map, &statics, feet), if sprinting { 1.25 } else { 0.9 }),
             };
+            if sprinting && input.stance == stance::STAND {
+                sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, None).quiet(0.8));
+            }
             sounds.write(crate::fx::PlaySfx::new(sfx, None).quiet(volume));
         }
     }

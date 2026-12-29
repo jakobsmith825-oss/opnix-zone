@@ -112,6 +112,7 @@ pub enum Setting {
     EffectsVolume,
     AmbienceVolume,
     AnnouncerVolume,
+    MusicVolume,
     DynamicRange,
     SoundCaptions,
     Effects,
@@ -294,6 +295,7 @@ impl Setting {
             Setting::DarkFlashbangs => "FLASHBANGS TURN THE SCREEN BLACK INSTEAD OF WHITE.",
             Setting::SoundCaptions => "SHOWS IMPORTANT SOUNDS AND WHERE THEY CAME FROM.",
             Setting::ReducedDebris => "FEWER LOOSE ROBOT PARTS.",
+            Setting::MusicVolume => "MUSIC PLAYS IN THE MENUS AND THE LOBBY, NEVER IN A FIGHT.",
             Setting::DynamicRange => "NIGHT EVENS OUT LOUD AND QUIET SOUNDS.",
             _ => " ",
         }

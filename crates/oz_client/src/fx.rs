@@ -68,6 +68,16 @@ impl PlaySfx {
         Self { sfx, at, volume: 1.0, delay: 0.0, pitch: 1.0, shooter: None }
     }
 
+    /// A gun going off. (What has no powder in it has nothing for a suppressor to do, and is
+    /// only fainter.)
+    pub fn shot(kind: u8, quiet: bool, at: Option<Vec3>) -> Self {
+        match quiet {
+            true if oz_core::synth::powder(kind) => Self::new(Sfx::ShotQuiet(kind), at),
+            true => Self::new(Sfx::Shot(kind), at).quiet(0.3),
+            false => Self::new(Sfx::Shot(kind), at),
+        }
+    }
+
     /// A non-positional interface sound.
     pub fn ui(sfx: Sfx) -> Self {
         Self::new(sfx, None)
@@ -146,7 +156,7 @@ fn spawn_effects(
     mut view: ResMut<ViewState>,
     mut notices: ResMut<Notices>,
     mut sounds: EventWriter<PlaySfx>,
-    local: Query<(&Player, Option<&Arsenal>), With<LocalPlayer>>,
+    (local, state): (Query<(&Player, Option<&Arsenal>), With<LocalPlayer>>, Res<MatchState>),
     particles: Query<(), With<Particle>>,
     cameras: Query<&Transform, With<WorldCamera>>,
     (role, mut death, statics, bodies, map, rules): (Res<NetRole>, ResMut<DeathInfo>, Res<Statics>, Query<(&Player, &Transform)>, Res<Map>, Res<oz_sim::prelude::Rules>),
@@ -311,7 +321,7 @@ fn spawn_effects(
                         }
                     }
                 }
-                sounds.write(PlaySfx { shooter: Some(*by), volume: if *quiet { 0.3 } else { 1.0 }, ..PlaySfx::new(Sfx::Shot(*sound), (*by != me).then_some(*from)) });
+                sounds.write(PlaySfx { shooter: Some(*by), ..PlaySfx::shot(*sound, *quiet, (*by != me).then_some(*from)) });
                 if !*beam {
                     // Where it lands: dirt, a wall, or a robot.
                     let ground = to.y - map.height(to.x, to.z) < 0.2;
@@ -325,7 +335,9 @@ fn spawn_effects(
                         (Sfx::ImpactMetal, 0.7)
                     } else if matches!(material, Some(Material::Metal | Material::Armored)) {
                         (Sfx::ImpactMetal, 0.55)
-                    } else if ground || matches!(material, Some(Material::Vegetation | Material::Wood)) {
+                    } else if matches!(material, Some(Material::Wood)) {
+                        (Sfx::ImpactWood, 0.6)
+                    } else if ground || matches!(material, Some(Material::Vegetation)) {
                         (Sfx::ImpactDirt, 0.5)
                     } else {
                         (Sfx::ImpactConcrete, 0.55)
@@ -493,6 +505,10 @@ fn spawn_effects(
                 sounds.write(PlaySfx::new(Sfx::Medal, None));
             }
             FxEvent::Hurt { player, strength } if *player == me => hit = hit.max(*strength),
+            FxEvent::Sound { sfx: Sfx::Dawn, at: None } if state.phase == Phase::Won && state.winner < 2 && state.roster.iter().any(|r| r.id == me && r.team != state.winner) => {
+                // The other side's victory.
+                sounds.write(PlaySfx::new(Sfx::Dusk, None));
+            }
             FxEvent::Sound { sfx, at } => {
                 sounds.write(PlaySfx::new(*sfx, *at));
             }

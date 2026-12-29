@@ -941,7 +941,7 @@ fn run(
         let dir = span / length;
         let own = shot.by == replay.killer && replay.seen == Seen::Eyes && recording.seat_at(shot.by, shot.t).is_none_or(|(_, kind, seat)| kind.spec().seats[seat].gun == Gun::Own);
         past.write(Past(FxEvent::Shot { by: shot.by, sound: shot.sound, from: shot.from, to: shot.to, beam: shot.beam, tracer: shot.tracer, quiet: shot.quiet, muzzle_flash: 0, local: false }));
-        sounds.write(PlaySfx { volume: if shot.quiet { 0.3 } else { 1.0 }, ..PlaySfx::new(Sfx::Shot(shot.sound), (!own).then_some(shot.from)) });
+        sounds.write(PlaySfx::shot(shot.sound, shot.quiet, (!own).then_some(shot.from)));
         // The killer's rounds leave from the screen: they start a little ahead and thin, as
         // our own do, instead of a bar out of the middle of the view.
         let ahead = if own { (1.2f32).min(length * 0.5) } else { 0.0 };

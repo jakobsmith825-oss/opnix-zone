@@ -665,11 +665,10 @@ fn react(
                 }
                 punch.edge = tint.map_or(Vec3::new(1.0, 0.55, 0.2), |t| tint_rgb(t).to_srgba().to_vec3());
                 punch.edge_a = punch.edge_a.max(close * 0.35 * calm);
-                // Sound travels: far blasts are seen before they are heard.
-                let delay = (distance / 340.0).min(0.5);
-                sounds.write(PlaySfx::new(Sfx::Rumble, Some(*at)).later(delay).quiet((0.6 + radius * 0.08).min(1.0)));
+                // (Sound travels: far blasts are seen before they are heard. See `audio`.)
+                sounds.write(PlaySfx::new(Sfx::Rumble, Some(*at)).quiet((0.6 + radius * 0.08).min(1.0)));
                 if distance < 40.0 {
-                    sounds.write(PlaySfx::new(Sfx::Crack, Some(*at)).later(delay).quiet(0.8));
+                    sounds.write(PlaySfx::new(Sfx::Crack, Some(*at)).quiet(0.8));
                 }
             }
             _ => {}

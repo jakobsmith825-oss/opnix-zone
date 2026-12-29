@@ -679,6 +679,16 @@ it down at 4 s and finishes it off at 7 s.
 
 ## Look and sound
 
+Every sound is synthesised when the game starts, on background threads: guns
+from their blast wave, gas and working parts, footsteps from what is underfoot
+(earth, road, boards, plate, water), husks from a torn voice box behind a
+broken loudspeaker, engines cylinder by cylinder. A shot is only the shot; what
+the room, the street or the hills give back is a sound of its own, distant
+fire loses its edge and arrives late, and walls muffle. Any sound can be
+replaced by a recording (see the top of `crates/oz_client/src/audio.rs`).
+`cargo run --release -p oz_core --example sounds -- DIR` writes them all to WAV
+files, and `OPNIX_SOUNDS=1` logs each one as it plays.
+
 The typeface (Opnix Pixel) is drawn in code like everything else and built
 into a TrueType font when the game starts. If [Piper](https://github.com/rhasspy/piper)
 and a voice model are installed (`piper` on the `PATH` or `OPNIX_PIPER`, and

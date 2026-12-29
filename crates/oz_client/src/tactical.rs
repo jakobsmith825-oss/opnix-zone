@@ -418,10 +418,10 @@ fn show_sound_captions(
             continue;
         }
         let (sound, range) = match event.sfx {
-            Sfx::Shot(_) | Sfx::EnemyShot | Sfx::CannonShot => ("Gunfire", 72.0),
+            Sfx::Shot(_) | Sfx::ShotQuiet(_) | Sfx::EnemyShot | Sfx::CannonShot => ("Gunfire", 72.0),
             Sfx::Explosion | Sfx::Rumble | Sfx::Crack => ("Explosion", 85.0),
-            Sfx::Step | Sfx::StepWood | Sfx::StepHeavy | Sfx::Land => ("Footsteps", 14.0),
             Sfx::StepSoft | Sfx::Crawl => ("Footsteps", 6.0),
+            sfx if sfx.footfall() => ("Footsteps", 14.0),
             Sfx::Growl => ("Husk growl", 26.0),
             Sfx::Clink => ("Grenade landing", 24.0),
             Sfx::DoorOpen | Sfx::DoorBreak => ("Door", 20.0),

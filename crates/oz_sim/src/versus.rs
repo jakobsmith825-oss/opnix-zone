@@ -932,7 +932,7 @@ pub fn run_versus(
                 state.winner = winner;
                 state.timer = POST_MATCH;
                 fx.write(FxEvent::notice(line));
-                fx.write(FxEvent::Sound { sfx: if winner == 0 { Sfx::Dawn } else { Sfx::Alarm }, at: None });
+                fx.write(FxEvent::Sound { sfx: if winner == 0 { Sfx::Dawn } else { Sfx::Dusk }, at: None });
             }
         }
         Phase::Live => {

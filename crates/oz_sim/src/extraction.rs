@@ -1143,7 +1143,7 @@ fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, pla
         state.winner = 1;
         state.timer = RUN_OVER;
         fx.write(FxEvent::notice(format!("RUN OVER - {} ROUNDS, ${} BANKED", x.run.round() - 1, x.run.banked)));
-        fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
+        fx.write(FxEvent::Sound { sfx: Sfx::Dusk, at: None });
         return;
     }
     state.winner = 0;

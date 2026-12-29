@@ -321,7 +321,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 55.0,
             recoil: 0.6,
             ads_fov: 55.0,
-            sound: 1,
+            sound: 12,
             weight: 8.6,
             frame: Some(GunFrame {
                 body: Paint::Gunmetal,
@@ -432,7 +432,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 40.0,
             recoil: 1.3,
             ads_fov: 56.0,
-            sound: 8,
+            sound: 15,
             weight: 1.4,
             frame: Some(GunFrame {
                 body: Paint::Metal,
@@ -470,7 +470,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 80.0,
             recoil: 0.95,
             ads_fov: 42.0,
-            sound: 3,
+            sound: 14,
             weight: 4.6,
             frame: Some(GunFrame {
                 body: Paint::Tan,
@@ -506,7 +506,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 6.0,
             recoil: 1.25,
             ads_fov: 62.0,
-            sound: 2,
+            sound: 17,
             weight: 5.2,
             frame: Some(GunFrame {
                 body: Paint::Polymer,
@@ -544,7 +544,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 10.0,
             recoil: 0.24,
             ads_fov: 60.0,
-            sound: 1,
+            sound: 13,
             weight: 2.2,
             frame: Some(GunFrame {
                 body: Paint::Gunmetal,
@@ -583,7 +583,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 60.0,
             recoil: 1.0,
             ads_fov: 48.0,
-            sound: 3,
+            sound: 14,
             weight: 4.8,
             frame: Some(GunFrame {
                 body: Paint::Gunmetal,
@@ -769,7 +769,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 60.0,
             recoil: 1.1,
             ads_fov: 46.0,
-            sound: 8,
+            sound: 16,
             weight: 3.6,
             frame: Some(GunFrame {
                 body: Paint::Copper,
@@ -806,7 +806,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 200.0,
             recoil: 2.8,
             ads_fov: 40.0,
-            sound: 8,
+            sound: 19,
             weight: 13.0,
             defaults: scoped,
             frame: Some(GunFrame {
@@ -847,7 +847,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 30.0,
             recoil: 0.42,
             ads_fov: 58.0,
-            sound: 1,
+            sound: 18,
             weight: 14.5,
             frame: Some(GunFrame {
                 body: Paint::Gunmetal,
@@ -889,7 +889,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 130.0,
             recoil: 1.3,
             ads_fov: 40.0,
-            sound: 8,
+            sound: 16,
             weight: 3.6,
             defaults: six,
             frame: Some(GunFrame {
@@ -927,7 +927,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 110.0,
             recoil: 1.15,
             ads_fov: 40.0,
-            sound: 3,
+            sound: 14,
             weight: 5.3,
             defaults: scoped,
             frame: Some(GunFrame {
@@ -968,7 +968,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 8.0,
             recoil: 1.9,
             ads_fov: 62.0,
-            sound: 2,
+            sound: 17,
             weight: 3.2,
             frame: Some(GunFrame {
                 body: Paint::Iron,
@@ -1007,7 +1007,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 9.0,
             recoil: 1.3,
             ads_fov: 60.0,
-            sound: 2,
+            sound: 17,
             weight: 4.4,
             frame: Some(GunFrame {
                 body: Paint::Polymer,
@@ -1045,7 +1045,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 25.0,
             recoil: 1.7,
             ads_fov: 55.0,
-            sound: 8,
+            sound: 15,
             weight: 2.0,
             frame: Some(GunFrame {
                 body: Paint::Metal,
@@ -1081,7 +1081,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 50.0,
             recoil: 0.5,
             ads_fov: 52.0,
-            sound: 1,
+            sound: 12,
             weight: 6.2,
             frame: Some(GunFrame {
                 body: Paint::Olive,
@@ -1121,7 +1121,7 @@ pub fn standard_guns() -> Vec<WeaponDef> {
             range: 11.0,
             recoil: 0.26,
             ads_fov: 58.0,
-            sound: 1,
+            sound: 13,
             weight: 1.9,
             frame: Some(GunFrame {
                 body: Paint::Polymer,

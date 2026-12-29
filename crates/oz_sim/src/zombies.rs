@@ -2332,7 +2332,7 @@ fn survivors(
         state.kills = state.horde.kills;
         state.day = state.horde.round as u32;
         fx.write(FxEvent::notice(format!("OVERRUN - YOU SURVIVED {} ROUNDS", state.horde.round.saturating_sub(1))));
-        fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
+        fx.write(FxEvent::Sound { sfx: Sfx::Dusk, at: None });
     }
 }
 
