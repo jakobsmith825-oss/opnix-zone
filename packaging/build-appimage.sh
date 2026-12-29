@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 GAMES=("${@:-iron_town ember_atoll}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
+BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
 
 RUNTIME=target/appimage/runtime-x86_64
 if [ ! -s "$RUNTIME" ]; then
@@ -32,10 +33,10 @@ for game in "${GAMES[@]}"; do
     # Only the sonames of ALSA / udev / wayland are linked; the player's own copies load at run time.
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" \
       cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.31 -p "$game" --bins
-    bin=target/x86_64-unknown-linux-gnu/release
+    bin=$BUILT/x86_64-unknown-linux-gnu/release
   else
     cargo build --locked --release -p "$game" --bins
-    bin=target/release
+    bin=$BUILT/release
   fi
   dir="target/appimage/$name.AppDir"
   rm -rf "$dir"; mkdir -p "$dir/usr/bin"
