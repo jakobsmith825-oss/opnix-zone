@@ -585,7 +585,7 @@ pub mod tests {
     /// A folder of its own for a test, gone afterwards.
     pub struct Temp(pub PathBuf);
     impl Temp {
-        pub fn new() -> Self {
+        pub fn fresh() -> Self {
             let dir = std::env::temp_dir().join(format!("sluice-test-{:x}", oz_net::random_u64()));
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -611,7 +611,7 @@ pub mod tests {
 
     #[test]
     fn nobody_on_the_way_can_change_what_was_shared() {
-        let (from, to) = (Temp::new(), Temp::new());
+        let (from, to) = (Temp::fresh(), Temp::fresh());
         let file = from.0.join("letter.txt");
         fs::write(&file, b"I owe you ten").unwrap();
         let shared = share(&file, &me(), false).unwrap();
@@ -650,7 +650,7 @@ pub mod tests {
 
     #[test]
     fn a_folder_arrives_as_it_was() {
-        let (from, to) = (Temp::new(), Temp::new());
+        let (from, to) = (Temp::fresh(), Temp::fresh());
         let dir = from.0.join("trip");
         fs::create_dir_all(dir.join("a/b")).unwrap();
         fs::create_dir_all(dir.join("nothing here")).unwrap();
@@ -681,7 +681,7 @@ pub mod tests {
 
     #[test]
     fn a_download_goes_on_where_it_stopped_and_never_replaces_a_file() {
-        let (from, to) = (Temp::new(), Temp::new());
+        let (from, to) = (Temp::fresh(), Temp::fresh());
         let file = from.0.join("film.mkv");
         fs::write(&file, vec![5u8; PIECE as usize * 3]).unwrap();
         fs::write(to.0.join("film.mkv"), b"mine").unwrap();
@@ -705,7 +705,7 @@ pub mod tests {
 
     #[test]
     fn a_file_that_changed_is_not_sent_half_old_half_new() {
-        let from = Temp::new();
+        let from = Temp::fresh();
         let file = from.0.join("notes.txt");
         fs::write(&file, b"one").unwrap();
         let shared = share(&file, &me(), false).unwrap();
@@ -717,7 +717,7 @@ pub mod tests {
 
     #[test]
     fn a_wicked_list_stays_inside_and_a_wrong_one_is_refused() {
-        let to = Temp::new();
+        let to = Temp::fresh();
         let manifest = Manifest { files: vec![Entry { path: "../../../evil".into(), size: 1, runs: false }, Entry { path: "/abs".into(), size: 1, runs: false }, Entry { path: "Same".into(), size: 1, runs: false }, Entry { path: "same".into(), size: 1, runs: false }], empty: vec!["../../out".into()] };
         let list = super::super::words::encode(&manifest);
         let offer = Offer { id: FileId([3; 16]), owner: 2, by: "M".into(), name: "../x".into(), size: 4, files: 4, folder: true, list: Manifest::hash(&list), thumb: vec![], at: 0, private: false, key: [0; 32], seal: vec![0; 64] };

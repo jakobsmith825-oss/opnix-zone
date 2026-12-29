@@ -9,6 +9,7 @@ use crate::{
     menu::{LobbyFirstMenu, MenuState},
     naming::{NameEdit, Naming},
     settings::Settings,
+    share_ui::{ShareAct, Sharing},
     ui::{self, Act, ActEvent, FocusRequest, MapsFor, Order, Screen, UiDirty},
 };
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*};
@@ -22,6 +23,7 @@ use oz_sim::{
     forge::{ForgeOrder, Forged},
     net,
     prelude::*,
+    share::Creation,
     state::CustomOrder,
     versus::map_recipe,
 };
@@ -340,7 +342,7 @@ pub fn actions(
                 match *screen {
                     Screen::Maps(MapsFor::Build) => start(map, editor.online, &modes, &settings, lobby_first.is_some(), &mut pending, &mut menu),
                     Screen::Maps(MapsFor::Play) => {
-                        send(PlayerCommand::Custom(CustomOrder::Map(Some(map))));
+                        send(PlayerCommand::Custom(CustomOrder::Bring(Creation::map(map))));
                         *screen = Screen::Lobby;
                         request.0 = Some(Act::Go(Screen::Maps(MapsFor::Play)));
                     }
@@ -353,12 +355,6 @@ pub fn actions(
                     _ => {}
                 }
             }
-            ForgeAct::Forget(index) if sure == Some(Sure::Forget(*index)) => {
-                if let Some(name) = library.maps.get(*index as usize).filter(|s| s.from == Source::Mine).map(|s| s.map.name.clone()) {
-                    library.delete_map(&name);
-                }
-            }
-            ForgeAct::Forget(index) => editor.sure = Some(Sure::Forget(*index)),
             ForgeAct::NoMap => {
                 send(PlayerCommand::Custom(CustomOrder::Map(None)));
                 *screen = Screen::Lobby;
@@ -514,7 +510,7 @@ pub fn build_site(
     state: Option<Res<MatchState>>,
     link: Res<NetLink>,
     controls: Res<Controls>,
-    copied: Res<crate::lobby::Copied>,
+    (copied, sharing): (Res<crate::lobby::Copied>, Res<Sharing>),
 ) {
     let (Screen::Site, true, Some(forged), Some(state)) = (&*screen, dirty.0, forged, state) else { return };
     let host = !matches!(&*link, NetLink::Client(_));
@@ -534,8 +530,22 @@ pub fn build_site(
             if host {
                 item(list, "OPEN ANOTHER MAP", Act::Go(Screen::Maps(MapsFor::Swap)));
             }
-            item(list, "UNDO", Act::Forge(ForgeAct::Undo));
-            item(list, "REDO", Act::Forge(ForgeAct::Redo));
+            // Two to a line, so the whole menu fits a 720-line screen.
+            let two = |list: &mut ChildSpawnerCommands, order: &mut Order, left: (&str, Act), right: (&str, Act)| {
+                list.spawn(Node { column_gap: Val::Percent(1.6), ..default() }).with_children(|line| {
+                    for (text, act) in [left, right] {
+                        ui::slim(line, order, text, act, None, false, HALF);
+                    }
+                });
+            };
+            let share = Act::Share(ShareAct::Picked);
+            if sharing.sent.is_empty() {
+                ui::slim(list, order, "SEND OR COPY THIS MAP", share, None, false, full);
+            } else {
+                two(list, order, ("SEND OR COPY", share), (&format!("FROM FRIENDS ({})", sharing.sent.len()), Act::Share(ShareAct::Inbox)));
+            }
+            two(list, order, ("UNDO", Act::Forge(ForgeAct::Undo)), ("REDO", Act::Forge(ForgeAct::Redo)));
+            let mut item = |list: &mut ChildSpawnerCommands, text: &str, act: Act| ui::slim(list, order, text, act, None, false, full);
             if host {
                 item(list, if editor.sure == Some(Sure::Clear) { "PRESS AGAIN TO REMOVE EVERYTHING" } else { "REMOVE EVERYTHING" }, Act::Forge(ForgeAct::Clear));
             }
@@ -586,13 +596,18 @@ pub fn build_maps(
     screen: Res<Screen>,
     editor: Res<Editor>,
     library: Res<Library>,
-    page: Res<ListPage>,
+    (page, sharing, role): (Res<ListPage>, Res<Sharing>, Res<NetRole>),
+    (focused, mut request): (Res<ui::Focused>, ResMut<FocusRequest>),
     controls: Res<Controls>,
     menu: Res<MenuState>,
     (rules, state): (Option<Res<Rules>>, Option<Res<MatchState>>),
     phase: Res<State<MatchPhase>>,
 ) {
     let (Screen::Maps(what), true) = (&*screen, dirty.0) else { return };
+    // The cursor starts on the maps: that is what the list was opened for.
+    if *what == MapsFor::Play && request.0.is_none() && !matches!(focused.0, Some(Act::Forge(_) | Act::Share(_))) {
+        request.0 = Some(Act::Forge(ForgeAct::Open((page.0 * PAGE) as u16)));
+    }
     let mut order = Order::default();
     let order = &mut order;
     let full = Val::Percent(100.0);
@@ -611,10 +626,13 @@ pub fn build_maps(
                 }
                 MapsFor::Play => {
                     let forged = rules.as_deref().zip(state.as_deref()).is_some_and(|(r, s)| s.selected_rules(r).forge.is_some());
-                    if forged {
+                    let host = *role != NetRole::Client;
+                    if forged && host {
                         ui::slim(list, order, "PLAY ON THE GAME'S OWN MAPS", Act::Forge(ForgeAct::NoMap), None, false, full);
                     }
-                    ui::slim(list, order, if forged { "EDIT THIS MAP IN FORGE" } else { "BUILD ON THIS MAP IN FORGE" }, Act::Forge(ForgeAct::Edit), None, false, full);
+                    if host {
+                        ui::slim(list, order, if forged { "EDIT THIS MAP IN FORGE" } else { "BUILD ON THIS MAP IN FORGE" }, Act::Forge(ForgeAct::Edit), None, false, full);
+                    }
                 }
                 MapsFor::Swap => {}
             }
@@ -638,6 +656,13 @@ pub fn build_maps(
             if !menu.status.is_empty() {
                 ui::label(list, menu.status.clone(), 13.0, ui::WARN);
             }
+            if !sharing.note.is_empty() {
+                ui::label(list, sharing.note.clone(), 13.0, ui::WARN);
+            }
+            if !sharing.sent.is_empty() {
+                ui::slim(list, order, sharing.inbox_label(), Act::Share(ShareAct::Inbox), None, false, full);
+            }
+            ui::slim(list, order, "PASTE A CODE", Act::Share(ShareAct::Paste), None, false, full);
             ui::slim(list, order, "BACK", Act::Back, None, false, full);
         });
         box_at(root, 84.0, Some(448.0), None, 800.0, |list| {
@@ -651,20 +676,16 @@ pub fn build_maps(
                     Source::Mine => "YOURS",
                     Source::Starter => "READY-MADE",
                 };
-                let mine = saved.from == Source::Mine;
                 list.spawn(Node { column_gap: Val::Percent(1.0), ..default() }).with_children(|line| {
                     let text = format!("{}   -   {from}   {} OBJECTS   {}", map.name, map.objects.len(), map.recipe.layout.title());
-                    ui::slim(line, order, text, Act::Forge(ForgeAct::Open(i as u16)), None, false, Val::Percent(if mine { 84.0 } else { 100.0 }));
-                    if mine {
-                        let sure = editor.sure == Some(Sure::Forget(i as u16));
-                        ui::slim(line, order, if sure { "SURE?" } else { "DELETE" }, Act::Forge(ForgeAct::Forget(i as u16)), None, false, Val::Percent(15.0));
-                    }
+                    ui::slim(line, order, text, Act::Forge(ForgeAct::Open(i as u16)), None, false, Val::Percent(84.0));
+                    ui::slim(line, order, "MORE", Act::Share(ShareAct::Map(i as u16)), None, false, Val::Percent(15.0));
                 });
             }
             if pages > 1 {
                 ui::slim(list, order, format!("PAGE   <  {} OF {pages}  >", page + 1), Act::Tab(1), Some(Act::Tab(-1)), false, full);
             }
-            ui::label(list, "MAPS ARE FILES IN THE FORGE FOLDER OF THE GAME'S SETTINGS: COPY ONE TO A FRIEND TO SHARE IT.", 12.0, ui::DIM);
+            ui::label(list, "MORE: SEND A MAP TO FRIENDS, COPY IT AS A CODE, DELETE IT.", 12.0, ui::DIM);
         });
         let hint = if controls.gamepad { format!("({}) OPEN    ({}) BACK", controls.menu_pad(GamepadButton::South), controls.menu_pad(GamepadButton::East)) } else { "CLICK OR ENTER: OPEN    ESC OR RIGHT CLICK: BACK".into() };
         foot(root, hint);

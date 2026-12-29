@@ -8,9 +8,11 @@ crates/
   oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
+  oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
 games/
   iron_town    content + deathmatch director
-  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
+  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
+  reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
   opnix_zone   every game in one program, and the shelf to pick them from
 tools/
   sluice       rooms for sharing files; on the shelf like a game (its README says how it works)
@@ -200,6 +202,25 @@ cannot be hurt. Building never pauses the clock, or orders would wait.
 On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
 with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
 strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
+## Sharing games and maps
+
+`oz_sim::share::Creation` is a game's rules, a forged map, or both; it is what a saved game
+file holds and what travels between players:
+
+- **Picked by anyone.** `CustomOrder::Bring` puts any lobby on a creation, from whatever mode
+  it was on. Guests may use it unless `Rules::host_picks`; every other `CustomOrder` stays the
+  host's.
+- **Sent.** `ShareOrder::Send` goes to the host, who checks it and hands it on as a `Gift`. The
+  host's `Shelf` lives in the connection, so it outlasts a change of map and newcomers get what
+  was sent before them.
+- **Asked for.** Snapshots leave a picked map's objects out, so a guest only knows its name
+  until the match loads; `ShareOrder::Ask` gets all of it.
+- **As text.** `Creation::code` packs the file's text into one word for a chat;
+  `from_pasted` finds it in a whole message and refuses anything broken or oversized.
+
+Whole maps go over the bulk stream, so play does not stutter behind them. On the client
+`share_ui` has the page every list opens with MORE, and the list of what friends sent.
 
 ## Players as robots
 

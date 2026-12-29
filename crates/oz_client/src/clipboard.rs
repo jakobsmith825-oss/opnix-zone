@@ -26,6 +26,11 @@ pub fn paste() -> Option<String> {
     with(|clipboard| clipboard.get_text().ok()).map(|text| clean(&text)).filter(|text| !text.is_empty())
 }
 
+/// The clipboard's text as it is, however long (a map's code may come with line breaks).
+pub fn paste_all() -> Option<String> {
+    with(|clipboard| clipboard.get_text().ok()).filter(|text| !text.trim().is_empty())
+}
+
 /// Pasted text on one line: no surrounding whitespace, inner line breaks dropped.
 pub fn clean(text: &str) -> String {
     text.trim().chars().filter(|c| !c.is_control()).collect()

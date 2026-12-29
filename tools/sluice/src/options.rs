@@ -234,7 +234,7 @@ mod tests {
         let mut o = Options::new();
         let code = Code::read("K7Q-4MZ-P2XA").unwrap();
         o.visit(&code, "ADA");
-        o.visit(&Code::new(), "");
+        o.visit(&Code::fresh(), "");
         o.visit(&code, "");
         assert_eq!((o.recent.len(), o.recent[0].with.as_str()), (2, "ADA"));
     }

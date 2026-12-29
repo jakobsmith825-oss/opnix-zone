@@ -4,7 +4,7 @@
 //! game                      open the main menu
 //! game --solo [--mode N]    jump straight into an offline match
 //! game --host [--mode N]    host a match on the default port
-//! game --join ADDRESS       join a host
+//! game --join CODE          join a host by the code it shows, or by its address
 //! game --forge [NAME]       build a map: an empty one, or a saved or ready-made one
 //! game --custom NAME        a custom game (`"ARMS RACE"`, `"MOON SNIPERS"`, one of yours)
 //! ```
@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use bevy::prelude::*;
 use oz_net::{DEFAULT_PORT, normalize_address};
 use oz_core::worldgen::MapSize;
-use oz_sim::{net, prelude::*, versus};
+use oz_sim::{net, prelude::*, share::Creation, versus};
 
 /// Add as a `Startup` system.
 pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res<Settings>, mut pending: ResMut<PendingMatch>) {
@@ -45,8 +45,8 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
             }
         }
         if let Some(name) = value("--custom") {
-            match oz_sim::custom::presets().iter().chain(&library.variants).find(|v| squeeze(&v.name) == squeeze(&name)) {
-                Some(variant) => variant.apply(&mut rules),
+            match oz_sim::custom::presets().iter().map(|v| Creation::game(v.clone())).chain(library.games.iter().cloned()).find(|c| c.game.as_ref().is_some_and(|v| squeeze(&v.name) == squeeze(&name))) {
+                Some(game) => oz_sim::share::put_on(game, &mut rules),
                 None => error!("no custom game called {name}"),
             }
         }
@@ -97,7 +97,11 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
         Some(rules)
     };
     if let Some(address) = value("--join") {
-        net::join_as(&mut commands, &normalize_address(&address), settings.callsign.clone(), settings.token);
+        if oz_net::rendezvous::normalize_code(&address).is_some() {
+            net::join_code(&mut commands, &address, settings.callsign.clone(), settings.token);
+        } else {
+            net::join_as(&mut commands, &normalize_address(&address), settings.callsign.clone(), settings.token);
+        }
     } else if has("--host") {
         match rules().map(|rules| net::host_setup(rules, settings.callsign.clone(), &format!("0.0.0.0:{DEFAULT_PORT}"), false)) {
             Some(Ok(setup)) => pending.0 = Some(setup),

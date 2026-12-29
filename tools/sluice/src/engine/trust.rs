@@ -43,7 +43,8 @@ pub const DOOR: Duration = Duration::from_secs(90);
 pub struct Code(String);
 
 impl Code {
-    pub fn new() -> Self {
+    /// One nobody has yet.
+    pub fn fresh() -> Self {
         // (Two draws: each has more than enough chance in it for its own part.)
         Self(new_code() + &new_code()[..SECRET])
     }
@@ -272,7 +273,7 @@ mod tests {
     #[test]
     fn a_code_is_read_however_it_is_typed() {
         for _ in 0..200 {
-            let code = Code::new();
+            let code = Code::fresh();
             assert_eq!(Code::read(&code.pretty()), Some(code.clone()));
             assert_eq!(Code::read(&format!(" {} \n", code.pretty().to_lowercase().replace('-', " "))), Some(code));
         }
@@ -285,6 +286,6 @@ mod tests {
     fn the_part_that_is_looked_up_does_not_give_away_the_rest() {
         let code = Code::read("K7Q4MZP2XA").unwrap();
         assert_eq!(code.lookup(), "K7Q4MZ");
-        assert_ne!(Code::new(), Code::new());
+        assert_ne!(Code::fresh(), Code::fresh());
     }
 }

@@ -160,8 +160,8 @@ fn refresh_lobby(
     (mut copied, time): (ResMut<Copied>, Res<Time<Real>>),
     (focused, mut request): (Res<ui::Focused>, ResMut<FocusRequest>),
     observer: Option<Res<LocalObserver>>,
-    observers: Res<oz_sim::net::ObserverList>,
-    mut last: Local<Option<(Vec<RosterEntry>, Vec<String>, u8, i32, Phase, String, (u8, u8), (Rules, u8, u8, bool))>>,
+    (observers, notices): (Res<oz_sim::net::ObserverList>, Res<crate::hud::Notices>),
+    mut last: Local<Option<(Vec<RosterEntry>, Vec<String>, u8, i32, Phase, String, (u8, u8), (Rules, u8, u8, bool), Option<String>)>>,
 ) {
     if *screen != Screen::Lobby {
         *last = None;
@@ -187,7 +187,7 @@ fn refresh_lobby(
     // Ping changes constantly; leave it out so the lobby does not rebuild every frame.
     let roster: Vec<RosterEntry> = state.roster.iter().map(|r| RosterEntry { ping: 0, weapon: 0, parts: Default::default(), weapon_appearance: 0, weapon_mods: Default::default(), ..r.clone() }).collect();
     let picking = (state.selected_rules(&rules).clone(), state.next_mode, state.next_map, state.change_in > 0.0);
-    let signature = (roster, observers.0.clone(), state.team_size, state.countdown.ceil() as i32, state.phase, router, (state.time_mode, state.weather_mode), picking);
+    let signature = (roster, observers.0.clone(), state.team_size, state.countdown.ceil() as i32, state.phase, router, (state.time_mode, state.weather_mode), picking, notices.latest().map(String::from));
     if last.as_ref() != Some(&signature) {
         if last.is_some() {
             dirty.0 = true;
@@ -392,6 +392,16 @@ impl List<'_> {
         self.at += 1;
     }
 
+    /// MATCH SETTINGS, and beside it the way to the custom games where they are not on yet.
+    fn settings(&mut self, list: &mut ChildSpawnerCommands, own_games: bool) {
+        let text = if self.host { "MATCH SETTINGS" } else { "VIEW MATCH SETTINGS" }.to_string();
+        if own_games {
+            self.pair(list, text, Act::LobbyPage(1), "CUSTOM GAME", Act::Go(Screen::Games));
+        } else {
+            self.item(list, text, Act::LobbyPage(1));
+        }
+    }
+
     /// Two buttons on one row, the second a small one.
     fn pair(&mut self, list: &mut ChildSpawnerCommands, text: String, act: Act, side: &str, other: Act) {
         const SIDE: f32 = 132.0;
@@ -427,7 +437,7 @@ pub fn build_lobby(
     modes: Res<Modes>,
     players: Query<&Player, With<LocalPlayer>>,
     (observer, observers): (Option<Res<LocalObserver>>, Res<oz_sim::net::ObserverList>),
-    page: Res<LobbyPage>,
+    (page, sharing, notices): (Res<LobbyPage>, Res<crate::share_ui::Sharing>, Res<crate::hud::Notices>),
     copied: Res<Copied>,
 ) {
     let (Screen::Lobby, true, Some(rules), Some(state)) = (&*screen, dirty.0, rules, state) else {
@@ -519,12 +529,18 @@ pub fn build_lobby(
             } else {
                 "WAITING FOR THE HOST TO START".to_string()
             };
-            ui::label(bottom, status, 18.0, if switching || state.countdown > 0.0 { ui::GOOD } else { ui::TEXT });
+            // Who joined, picked or sent something takes the line for a moment.
+            match notices.latest().filter(|_| !switching && state.countdown <= 0.0) {
+                Some(news) => ui::label(bottom, news.to_string(), 18.0, ui::GOOD),
+                None => ui::label(bottom, status, 18.0, if switching || state.countdown > 0.0 { ui::GOOD } else { ui::TEXT }),
+            };
             // One list, the mode first: everything under it is what that mode plays on and
             // uses. Then what you do (start / ready, class, team, name). The match settings
             // are a page of their own. A on a setting starts editing it (left / right).
             bottom.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), ..default() }).with_children(|list| {
                 let mut rows = List { order: &mut order, at: 0, host };
+                // Anyone's own game, from whatever mode is on.
+                let own_games = rules.custom.is_none() && crate::custom_ui::modes_at(&modes, false).is_some();
                 if page.0 == 1 {
                     // Only the settings this mode uses.
                     let custom = rules.custom.as_ref();
@@ -542,6 +558,9 @@ pub fn build_lobby(
                     rows.value(list, "BOT SKILL", skill.to_string(), LobbyAction::BotSkill);
                     if !rules.bomb && custom.is_none() {
                         rows.value(list, "RESPAWN", format!("{} S", rules.respawn_seconds), LobbyAction::Respawn);
+                    }
+                    if crate::custom_ui::modes_at(&modes, false).is_some() && !matches!(&*link, NetLink::None) {
+                        rows.value(list, "WHO PICKS", if rules.host_picks { "ONLY THE HOST" } else { "ANYONE, THEIR OWN GAMES TOO" }.to_string(), |_| LobbyAction::HostPicks);
                     }
                     rows.value(list, "TIME OF DAY", time.to_string(), LobbyAction::TimeOfDay);
                     rows.value(list, "WEATHER", weather.to_string(), LobbyAction::Weather);
@@ -580,30 +599,23 @@ pub fn build_lobby(
                     // Every round is a fresh Neon City.
                     fixed(list, "MAP", "NEON CITY  (NEW EVERY ROUND)".to_string());
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
-                    rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
+                    rows.settings(list, own_games);
                 } else if rules.battle || oz_sim::versus::is_battle_map(state.next_map) {
                     let vast = oz_sim::versus::choice_layout(state.next_map) == oz_core::worldgen::Layout::BrokenCoast;
                     rows.value(list, "MAP", format!("{}  -  {}", next_map_name, if vast { "ENORMOUS" } else { "VERY LARGE" }), LobbyAction::Map);
                     rows.value(list, "TEAMS", format!("{n} V {n}"), LobbyAction::TeamSize);
-                    rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
+                    rows.settings(list, own_games);
                 } else {
                     let random = is_random_map(state.next_map);
                     if let Some(variant) = &rules.custom {
-                        if host {
-                            rows.pair(list, format!("{:<13}{}", "GAME", variant.name), Act::Go(Screen::Games), "RULES", Act::Go(Screen::RuleBook));
-                        } else {
-                            fixed(list, "GAME", variant.name.clone());
-                            rows.item(list, "VIEW THE RULES".to_string(), Act::Go(Screen::RuleBook));
-                        }
+                        rows.pair(list, format!("{:<13}{}", "GAME", variant.name), Act::Go(Screen::Games), "RULES", Act::Go(Screen::RuleBook));
                     }
                     let maps = Act::Go(Screen::Maps(ui::MapsFor::Play));
                     let kind = if random { "RANDOM TOWN" } else { "SET MAP" }.to_string();
                     if let Some(map) = &rules.forge {
-                        if host {
-                            rows.item(list, format!("{:<13}{}", "FORGED MAP", map.name), maps);
-                        } else {
-                            fixed(list, "FORGED MAP", map.name.clone());
-                        }
+                        rows.item(list, format!("{:<13}{}", "FORGED MAP", map.name), maps);
+                    } else if rules.custom.is_some() && !host {
+                        rows.item(list, format!("{:<13}{kind}  (PLAY A FORGED MAP)", "MAP TYPE"), maps);
                     } else if rules.custom.is_some() {
                         rows.value_and(list, "MAP TYPE", kind, |_| LobbyAction::MapKind, "FORGED", maps);
                     } else {
@@ -630,7 +642,11 @@ pub fn build_lobby(
                     let one_side = rules.custom.as_ref().is_some_and(|v| v.tallied());
                     let size = if one_side { format!("UP TO {}", n * 2) } else if rules.hunt { format!("{n}") } else { format!("{n} V {n}") };
                     rows.value(list, if one_side { "PLAYERS" } else if rules.hunt { "SQUAD" } else { "TEAMS" }, size, LobbyAction::TeamSize);
-                    rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
+                    rows.settings(list, own_games);
+                }
+                // (Co-op has no match settings to put it beside.)
+                if coop.is_some() && own_games {
+                    rows.item(list, "CUSTOM GAME".to_string(), Act::Go(Screen::Games));
                 }
                 heading(list, "YOU");
                 if !watching {
@@ -656,6 +672,10 @@ pub fn build_lobby(
             right
                 .spawn((Node { width: Val::Px(612.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::left(Val::Px(3.0)), ..default() }, BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.82)), BorderColor::all(ui::ACCENT)))
                 .with_children(|bottom| {
+            if sharing.fresh > 0 {
+                let way = if rules.custom.is_some() { "GAME" } else { "CUSTOM GAME" };
+                ui::label(bottom, format!("{} NEW FROM FRIENDS: OPEN {way}, THEN SENT BY FRIENDS.", sharing.fresh), 14.0, ui::GOOD);
+            }
             if page.0 == 1 {
                 let note = if rules.hunt { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT, AND HOW MANY HOSTILES HOLD THE TOWN." } else { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT." };
                 ui::label(bottom, note, 14.0, ui::TEXT);

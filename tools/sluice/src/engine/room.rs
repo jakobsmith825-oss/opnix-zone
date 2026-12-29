@@ -1367,7 +1367,7 @@ impl Room {
 
     fn obey(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Open(code) => self.enter(code.unwrap_or_else(Code::new), None, Vec::new()),
+            Cmd::Open(code) => self.enter(code.unwrap_or_else(Code::fresh), None, Vec::new()),
             Cmd::Join(target) => self.enter(target.code, Some(Seeking { since: Instant::now(), found: false, knocking: false, check: None }), target.addrs),
             Cmd::Knock(at) => {
                 self.leave();

@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn folders_come_first_and_marks_last() {
-        let dir = disk::tests::Temp::new();
+        let dir = disk::tests::Temp::fresh();
         fs::create_dir(dir.0.join("zoo")).unwrap();
         for name in ["b.txt", "A.txt", ".secret"] {
             fs::write(dir.0.join(name), name).unwrap();

@@ -342,7 +342,9 @@ fn far(to: SocketAddr, delay: Duration, loss: u64, rate: f64) -> SocketAddr {
                     *caller.lock().unwrap() = Some(by);
                 }
                 let now = Instant::now();
-                (dice ^= dice << 13, dice ^= dice >> 7, dice ^= dice << 17);
+                dice ^= dice << 13;
+                dice ^= dice >> 7;
+                dice ^= dice << 17;
                 // (An ordinary line takes no packets larger than this.)
                 if n > 1_472 || dice % 1_000 < loss || free > now + Duration::from_millis(100) {
                     continue;

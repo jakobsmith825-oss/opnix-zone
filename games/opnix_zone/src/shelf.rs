@@ -24,9 +24,10 @@ use std::sync::{Arc, Mutex};
 const APART: f32 = 7.0;
 
 /// How many games the shelf has room for: with few of them there are free places at its ends
-/// rather than scenes so close that they reach into the title.
+/// rather than scenes so close that they reach into the title. A little is left over, so that the
+/// outermost do not touch the edge.
 fn room() -> f32 {
-    GAMES.len().max(3) as f32
+    (GAMES.len() as f32 + 0.35).max(3.0)
 }
 
 /// How wide the camera sees, in radians. The height follows from the window, so every game is in

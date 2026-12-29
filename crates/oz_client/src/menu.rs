@@ -148,7 +148,7 @@ fn enter_match(mut screen: ResMut<Screen>, relaunched: Res<Relaunched>, rules: O
     let forging = rules.is_some_and(|rules| rules.forging);
     if !relaunched.0 || coop || forging {
         *screen = Screen::None;
-    } else if !screen.is_settings() && !matches!(*screen, Screen::Loadout | Screen::Gunsmith { .. } | Screen::Name | Screen::Games | Screen::RuleBook | Screen::Maps(_)) {
+    } else if !screen.is_settings() && !matches!(*screen, Screen::Loadout | Screen::Gunsmith { .. } | Screen::Name | Screen::Games | Screen::RuleBook | Screen::Share | Screen::Inbox | Screen::Maps(_)) {
         *screen = Screen::Lobby;
         // The rows may shift (a hunt has no SWITCH TEAM); keep the cursor on the same one.
         request.0 = focused.0.clone();
@@ -180,10 +180,11 @@ fn lobby_rules(modes: &Modes, settings: &Settings, custom: bool) -> Option<Rules
         rules.map = if settings.lobby_map <= oz_core::worldgen::Theme::ALL.len() as u8 { settings.lobby_map } else { 0 };
         rules.team_size = rules.team_size.min(team_cap(map_size(&rules)));
     }
+    // The game last played, alone or not, and the map it was on.
     if rules.custom.is_some()
-        && let Some(last) = crate::forge::files::last_variant()
+        && let Some(last) = crate::forge::files::last_game()
     {
-        last.apply(&mut rules);
+        oz_sim::share::put_on(last, &mut rules);
     }
     Some(rules)
 }
@@ -1006,7 +1007,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::None | Screen::Station { .. } | Screen::Field { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Help | Screen::Props | Screen::Tune | Screen::Site | Screen::Maps(_) | Screen::Games | Screen::RuleBook => {}
+        Screen::None | Screen::Station { .. } | Screen::Field { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Help | Screen::Props | Screen::Tune | Screen::Site | Screen::Maps(_) | Screen::Games | Screen::RuleBook | Screen::Share | Screen::Inbox => {}
     }
 }
 
@@ -1023,7 +1024,7 @@ fn choose_stage(screen: Res<Screen>, phase: Res<State<MatchPhase>>, state: Optio
         screen if screen.is_settings() && !in_match => Stage::Operator { team: 2, weapon: None },
         Screen::Lineup => Stage::Lineup,
         // (The screens opened from the lobby keep it behind them.)
-        Screen::Lobby | Screen::Games | Screen::RuleBook | Screen::Maps(ui::MapsFor::Play) => {
+        Screen::Lobby | Screen::Games | Screen::RuleBook | Screen::Share | Screen::Inbox | Screen::Maps(ui::MapsFor::Play) => {
             // Where everyone is alone, everyone who plays.
             let count = state.as_ref().map_or(1, |s| s.roster.iter().filter(|r| r.team == team || team >= oz_sim::custom::SOLO).count().max(1) as u8);
             Stage::Squad { team, count }

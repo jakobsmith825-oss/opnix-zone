@@ -91,7 +91,7 @@ impl Line {
             let bytes = &buf[..meta.len];
             // (Packets arrive in bundles of one length from one sender, so of one kind.)
             let stride = meta.stride.clamp(1, meta.len.max(1));
-            if bytes.first().is_some() && other(&bytes[..stride.min(bytes.len())], meta.addr).is_some() {
+            if !bytes.is_empty() && other(&bytes[..stride.min(bytes.len())], meta.addr).is_some() {
                 for packet in bytes.chunks(stride) {
                     if let Some(other) = other(packet, plain(meta.addr)) {
                         let _ = self.others.send(other);

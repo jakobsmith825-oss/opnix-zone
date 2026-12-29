@@ -84,8 +84,6 @@ pub enum ForgeAct {
     New(u8),
     /// Open the map at this place in the library.
     Open(u16),
-    /// Delete it (asks once more).
-    Forget(u16),
     /// The lobby: back to the maps that come with the game.
     NoMap,
     /// The lobby: work on the map (or a new one) in Forge.
@@ -112,7 +110,6 @@ pub enum Knob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sure {
     Clear,
-    Forget(u16),
     Replace,
 }
 

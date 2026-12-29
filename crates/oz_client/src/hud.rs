@@ -76,6 +76,10 @@ impl Notices {
         self.0.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join("\n")
     }
 
+    pub fn latest(&self) -> Option<&str> {
+        self.0.last().map(|(text, _)| text.as_str())
+    }
+
     pub fn push(&mut self, text: String) {
         self.0.retain(|(existing, _)| *existing != text);
         self.0.push((text, 5.0));

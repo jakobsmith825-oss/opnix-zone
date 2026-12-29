@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn a_picture_gets_smaller_and_nonsense_is_no_picture() {
-        let dir = crate::engine::disk::tests::Temp::new();
+        let dir = crate::engine::disk::tests::Temp::fresh();
         let png = png(400, 200, &[200; 400 * 200 * 4]).unwrap();
         let path = dir.0.join("a.png");
         std::fs::write(&path, &png).unwrap();
