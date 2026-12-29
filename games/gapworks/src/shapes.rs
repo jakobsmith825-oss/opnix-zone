@@ -58,7 +58,7 @@ impl Shape {
         self
     }
 
-    fn vert(&mut self, p: Vec3, n: Vec3, uv: Vec2) -> u32 {
+    pub fn vert(&mut self, p: Vec3, n: Vec3, uv: Vec2) -> u32 {
         self.pos.push(self.at.transform_point(p).to_array());
         self.nor.push((self.at.rotation * n).to_array());
         self.uv.push(uv.to_array());
@@ -74,7 +74,7 @@ impl Shape {
         if let Some(last) = self.tan.last_mut() { *last = [t.x, t.y, t.z, if n.cross(u).dot(v) < 0.0 { -1.0 } else { 1.0 }] }
     }
 
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub fn tri(&mut self, a: u32, b: u32, c: u32) {
         // Wind it to face the way its normals do.
         let p = |i: u32| Vec3::from_array(self.pos[i as usize]);
         let n = Vec3::from_array(self.nor[a as usize]) + Vec3::from_array(self.nor[b as usize]) + Vec3::from_array(self.nor[c as usize]);

@@ -626,7 +626,7 @@ impl Bench {
         }
         let to = |id: PartId| new.iter().find(|n| n.0 == id).map(|n| n.1).or_else(|| self.build.get(id).map(|_| id));
         let wires: Vec<Wire> = clip.wires.iter().filter_map(|w| Some(Wire { from: match w.from { Source::Part(p) => Source::Part(to(p)?), c => c }, to: to(w.to)?, gain: w.gain })).collect();
-        let ropes: Vec<Rope> = clip.ropes.iter().filter_map(|r| Some(Rope { a: to(r.a)?, b: to(r.b)?, ..r.clone() })).collect();
+        let ropes: Vec<Rope> = clip.ropes.iter().filter_map(|r| Some(Rope { a: to(r.a)?, b: to(r.b)?, ..*r })).collect();
         let belts: Vec<Belt> = clip.belts.iter().filter_map(|r| Some(Belt { a: to(r.a)?, b: to(r.b)? })).collect();
         let cuts: Vec<(PartId, PartId)> = clip.cuts.iter().filter_map(|(a, b)| Some((to(*a)?, to(*b)?))).map(|(a, b)| (a.min(b), a.max(b))).collect();
         self.build.wires.extend(wires);

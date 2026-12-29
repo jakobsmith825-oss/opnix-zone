@@ -27,7 +27,7 @@ fn candidates(level: u8) -> Vec<Design> {
         let rear = roll(2) == 0;
         let w = if have("weight") { [0, 0, 2, 4][roll(4)] } else { 0 };
         let receiver = if rear { roll(3) as i32 } else { len - 2 - roll(3) as i32 };
-        let weights = (0..w).map(|i| { let k = (i / 2) as i32; if rear { k } else { len - 1 - k } }).collect();
+        let weights = (0..w).map(|i| { let k = i / 2; if rear { k } else { len - 1 - k } }).collect();
         let draw = if motor == "motor_big" { 2.5 } else { 1.1 } * 2.0 * n as f32;
         let batteries = if have("battery") { ((draw - 4.0) / 6.0).ceil().clamp(0.0, 3.0) as i32 } else { 0 };
         out.push(Design::Rover(Rover { len, axles: xs.iter().map(|x| (*x, wheel, Some(motor))).collect(), receiver, weights, batteries }));

@@ -69,6 +69,12 @@ pub struct Settings {
     /// Code of the room last joined, and the story last played.
     pub last_room: String,
     pub last_story: u8,
+    // Games against robots
+    pub rivals: u8,
+    pub skill: u8,
+    pub laps: u8,
+    /// Best lap on each track, in seconds.
+    pub best_laps: BTreeMap<String, f32>,
 }
 
 impl Default for Settings {
@@ -82,6 +88,7 @@ impl Default for Settings {
             camera: 0, cam_distance: 1.0, cam_ease: 0.5, shake: 0.5, game_speed: 1.0, auto_reset: true, tips: true, show_pad: true, ghost: true,
             ui_scale: 1.0, contrast: false, calm: false, wire_marks: true,
             name: "Builder".into(), paint: 0, public_lobby: true, last_room: String::new(), last_story: 0,
+            rivals: 3, skill: 1, laps: 3, best_laps: BTreeMap::new(),
         }
     }
 }

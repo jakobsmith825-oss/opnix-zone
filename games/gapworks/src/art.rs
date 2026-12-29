@@ -197,7 +197,7 @@ pub fn block_shape(s: &mut Shape, b: &oz_brick::level::Block, at: Transform) {
 /// Draws a pile from the front left, a little above, fitted to a square picture.
 pub fn icon(pile: &Pile, size: usize, from: Vec3) -> Vec<u8> {
     let ss = size * 2;
-    let view = Quat::from_mat3(&Mat3::from_cols({ let r = Vec3::Y.cross(from).normalize(); r }, { let r = Vec3::Y.cross(from).normalize(); from.normalize().cross(r) }, from.normalize())).inverse();
+    let view = Quat::from_mat3(&Mat3::from_cols({  Vec3::Y.cross(from).normalize() }, { let r = Vec3::Y.cross(from).normalize(); from.normalize().cross(r) }, from.normalize())).inverse();
     let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
     for (s, ..) in pile {
         for p in &s.pos {

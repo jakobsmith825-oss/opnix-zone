@@ -8,15 +8,15 @@ pub const RATE: f32 = 32_000.0;
 /// What the speakers can play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Clip {
-    Tick, Press, Back, Refuse, Snap, Pop, Ratchet, Spray, Wire, Knock, Crash, Splash, Clunk, Hook, Rocket, Punch, Win, Fall, Bell, Unlock, Beep, Go, Grind, Shatter, Boom, Shot, Zap,
+    Tick, Press, Back, Refuse, Snap, Pop, Ratchet, Spray, Wire, Knock, Crash, Splash, Clunk, Hook, Rocket, Punch, Win, Fall, Bell, Unlock, Beep, Go, Grind, Shatter, Boom, Shot, Zap, Whoosh, Whistle,
     /// Goes round and round; played faster and slower.
     Motor,
 }
 
 impl Clip {
-    pub const ALL: [Clip; 28] = [
+    pub const ALL: [Clip; 30] = [
         Clip::Tick, Clip::Press, Clip::Back, Clip::Refuse, Clip::Snap, Clip::Pop, Clip::Ratchet, Clip::Spray, Clip::Wire, Clip::Knock, Clip::Crash, Clip::Splash, Clip::Clunk, Clip::Hook, Clip::Rocket,
-        Clip::Punch, Clip::Win, Clip::Fall, Clip::Bell, Clip::Unlock, Clip::Beep, Clip::Go, Clip::Motor, Clip::Grind, Clip::Shatter, Clip::Boom, Clip::Shot, Clip::Zap,
+        Clip::Punch, Clip::Win, Clip::Fall, Clip::Bell, Clip::Unlock, Clip::Beep, Clip::Go, Clip::Motor, Clip::Grind, Clip::Shatter, Clip::Boom, Clip::Shot, Clip::Zap, Clip::Whoosh, Clip::Whistle,
     ];
 }
 
@@ -32,10 +32,12 @@ pub enum Song {
     Party,
     /// Machines breaking each other.
     Battle,
+    /// Round and round, flat out.
+    Race,
 }
 
 impl Song {
-    pub const ALL: [Song; 6] = [Song::Title, Song::Bench, Song::Sunny, Song::Dusk, Song::Party, Song::Battle];
+    pub const ALL: [Song; 7] = [Song::Title, Song::Bench, Song::Sunny, Song::Dusk, Song::Party, Song::Battle, Song::Race];
 }
 
 struct Tape(Vec<f32>);
@@ -95,7 +97,7 @@ impl Tape {
 }
 
 pub fn clip(c: Clip) -> Vec<f32> {
-    let mut t = Tape::new(match c { Clip::Win => 2.6, Clip::Unlock => 1.8, Clip::Rocket => 1.3, Clip::Splash | Clip::Bell => 0.9, Clip::Fall | Clip::Go => 0.6, Clip::Crash => 0.5, Clip::Motor => 1.0, Clip::Boom => 1.4, Clip::Shatter => 0.8, Clip::Shot | Clip::Zap => 0.45, _ => 0.3 });
+    let mut t = Tape::new(match c { Clip::Win => 2.6, Clip::Unlock => 1.8, Clip::Rocket => 1.3, Clip::Splash | Clip::Bell => 0.9, Clip::Fall | Clip::Go => 0.6, Clip::Whoosh | Clip::Whistle => 0.75, Clip::Crash => 0.5, Clip::Motor => 1.0, Clip::Boom => 1.4, Clip::Shatter => 0.8, Clip::Shot | Clip::Zap => 0.45, _ => 0.3 });
     let slide = |from: f32, to: f32, long: f32| move |t: f32| { let k = (to / from).ln() / long; (from * ((k * t).exp() - 1.0) / k * TAU).sin() };
     match c {
         Clip::Tick => { t.click(0.0, 2600.0, 0.35, 1); }
@@ -130,6 +132,10 @@ pub fn clip(c: Clip) -> Vec<f32> {
         Clip::Unlock => for (i, n) in [0, 7, 12, 14, 19, 24].into_iter().enumerate() { t.bell(i as f32 * 0.07, note(n), 0.6, 1.2); },
         Clip::Beep => { t.add(0.0, 0.16, |x| (x * 523.25 * TAU).sin() * (x * 400.0).min(1.0) * (1.0 - x / 0.16)); }
         Clip::Go => { t.add(0.0, 0.5, |x| ((x * 1046.5 * TAU).sin() + 0.3 * (x * 2093.0 * TAU).sin()) * (x * 400.0).min(1.0) * (1.0 - x / 0.5) * 0.8); }
+        // Air going past, faster and faster.
+        Clip::Whoosh => { t.hiss(0.0, 0.7, 40, |t| 500.0 + 3200.0 * (t / 0.7), |t| (t * 9.0).min(1.0) * (1.0 - t / 0.7) * 0.9).add(0.0, 0.5, |x| slide(150.0, 620.0, 0.5)(x) * (x * 20.0).min(1.0) * (1.0 - x / 0.5) * 0.35); }
+        // A pea rattling in a referee's whistle, twice.
+        Clip::Whistle => for (at, long) in [(0.0, 0.16), (0.22, 0.5)] { t.add(at, long, |x| { let wobble = 0.55 + 0.45 * (x * 34.0 * TAU).sin(); ((x * 2350.0 * TAU).sin() + 0.5 * (x * 2480.0 * TAU).sin()) * wobble * (x * 120.0).min(1.0) * ((long - x) * 40.0).min(1.0) * 0.4 }); },
         // Steel on steel: high noise that flickers.
         Clip::Grind => { t.hiss(0.0, 0.26, 30, |t| 4200.0 - 3000.0 * t, |t| (t * 200.0).min(1.0) * (-t / 0.09).exp() * (0.6 + 0.4 * (t * 90.0 * TAU).sin())).add(0.0, 0.22, |x| ((x * 1740.0 * TAU).sin() + 0.6 * (x * 2630.0 * TAU).sin()) * (-x / 0.05).exp() * 0.3); }
         Clip::Shatter => {
@@ -175,6 +181,7 @@ fn score(s: Song) -> Score {
         Song::Dusk => Score { bpm: 104.0, key: -3, chords: [0, 5, 2, 6, 0, 3, 5, 4], minor: true, beat: 0.7, busy: 0.35, seed: 51 },
         Song::Party => Score { bpm: 128.0, key: 2, chords: [0, 4, 5, 3, 3, 0, 1, 4], minor: false, beat: 1.0, busy: 0.6, seed: 67 },
         Song::Battle => Score { bpm: 138.0, key: -5, chords: [0, 0, 5, 6, 0, 3, 5, 6], minor: true, beat: 1.0, busy: 0.65, seed: 83 },
+        Song::Race => Score { bpm: 146.0, key: 4, chords: [0, 0, 3, 4, 5, 3, 0, 4], minor: false, beat: 1.0, busy: 0.7, seed: 101 },
     }
 }
 

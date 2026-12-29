@@ -70,7 +70,7 @@ fn body_with(len: i32, wheel: &str, power: i32, arms: Option<i32>) -> Build {
 fn roof(b: &mut Build, from: i32, to: i32) {
     let y = b.parts.iter().filter(|p| ["battery", "receiver"].contains(&p.def().id)).flat_map(|p| p.cells().map(|c| c.0.y)).max().unwrap_or(1) + 1;
     let mut x = from;
-    while x + 1 <= to {
+    while x < to {
         b.place(Part::new(kind("plate24"), IVec3::new(x, y, -2), O), None);
         x += 2;
     }

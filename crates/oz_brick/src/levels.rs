@@ -5,13 +5,15 @@
 //! then: see `tests/winnable.rs`.
 
 pub mod arenas;
+pub mod fields;
+pub mod tracks;
 pub mod custom;
 mod journeys;
 mod low;
 mod more;
 mod odd;
 
-use crate::level::{Block, Button, Form, Ground, Level, Mover, Pin, Place, Prop, Zone};
+use crate::level::{Block, Button, Form, Ground, Level, Mover, Pin, Place, Prop, Sport, Zone};
 use glam::{Quat, Vec3, vec3};
 use std::sync::LazyLock;
 
@@ -41,6 +43,16 @@ pub fn means(number: u8) -> u8 {
     if (101..=110).contains(&number) { (number - 100) * 10 + 1 } else { number }
 }
 
+/// Numbers of all the places made for a game. Crossings are the story and the journeys.
+pub fn places(sport: Sport) -> Vec<usize> {
+    match sport {
+        Sport::Cross => (1..=ALL.len()).collect(),
+        Sport::Battle => (arenas::FIRST..arenas::FIRST + arenas::all().len()).collect(),
+        Sport::Laps => (tracks::FIRST..tracks::FIRST + tracks::all().len()).collect(),
+        _ => fields::all().iter().enumerate().filter(|(_, l)| l.sport == sport).map(|(i, _)| fields::FIRST + i).collect(),
+    }
+}
+
 static YARD: LazyLock<Level> = LazyLock::new(test_yard);
 
 /// Level 0: a flat floor with one of everything, for trying things out.
@@ -51,6 +63,8 @@ pub fn yard() -> &'static Level {
 /// Level by the number players see; 0 is the test yard, arenas follow far behind the story.
 pub fn number(n: usize) -> &'static Level {
     if let Some(l) = n.checked_sub(arenas::FIRST).and_then(|i| arenas::all().get(i)) { return l }
+    if let Some(l) = n.checked_sub(tracks::FIRST).and_then(|i| tracks::all().get(i)) { return l }
+    if let Some(l) = n.checked_sub(fields::FIRST).and_then(|i| fields::all().get(i)) { return l }
     n.checked_sub(1).and_then(|i| ALL.get(i)).unwrap_or(&YARD)
 }
 

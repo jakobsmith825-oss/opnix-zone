@@ -294,7 +294,7 @@ fn whole(p: &mut Pen, g: &Game) {
     p.row(6.0, |p| { p.press(Act::Make(Make::Check), "Can it be won?", YELLOW); p.press(Act::Make(Make::Extend), "Add a stretch", GREEN); });
     p.node(Node { width: Val::Percent(100.0), height: px(1.0), ..default() }, BackgroundColor(DIM), |_| {});
     p.text("Or make me one", 15.0, SOFT);
-    p.row(4.0, |p| for (i, (name, _)) in SIZES.iter().enumerate() { p.press(Act::Make(Make::Roll(i)), *name, DIM); });
+    p.row(4.0, |p| for (i, (name, _)) in SIZES.iter().enumerate() { p.press(Act::Make(Make::Roll(i)), name, DIM); });
     dial(p, "How hard", ["Easy", "Fair", "Tricky", "Hard", "Mean"][m.hard as usize % 5].into(), Act::Make(Make::Hard(-1)), Act::Make(Make::Hard(1)));
 }
 

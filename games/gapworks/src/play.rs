@@ -8,8 +8,8 @@ use oz_brick::{
     control::Pad,
     designs::{Design, Style},
     fighters::{self, Trigger},
-    level::Level,
-    levels,
+    level::{Level, Sport},
+    levels, racers,
     sim::{Event, Out, Pose, RATE, RopeView, Sim},
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,45 @@ pub struct Snap {
     pub checks: Vec<u8>,
     pub coins: Vec<u8>,
     pub taken: Vec<bool>,
+    /// Laps, points and places, where that is what it is about.
+    pub board: Option<Board>,
+}
+
+/// The state of a contest: small enough to go over the network as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub over: Option<f32>,
+    /// When the bell rings.
+    pub bell: f32,
+    pub laps: u8,
+    pub rows: Vec<Row>,
+    /// Machines, best first, and those that have won.
+    pub order: Vec<u8>,
+    pub winners: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    pub points: f32,
+    pub way: i16,
+    pub since: f32,
+    pub last: f32,
+    pub best: f32,
+    /// Seconds without getting on: time to say how to be put back.
+    pub lag: f32,
+}
+
+impl Board {
+    fn of(s: &Sim) -> Option<Self> {
+        let c = s.contest.as_ref()?;
+        Some(Self {
+            over: c.over, bell: c.bell, laps: s.level.road.laps, order: s.standings().into_iter().map(|m| m as u8).collect(), winners: if c.over.is_some() { s.winners().into_iter().map(|m| m as u8).collect() } else { Vec::new() },
+            rows: c.runners.iter().map(|r| Row { points: r.points, way: r.way.clamp(-9999, 9999) as i16, since: r.since, last: r.last, best: r.best, lag: r.lag.max(r.tipped * 2.0) }).collect(),
+        })
+    }
+    pub fn place(&self, m: usize) -> usize {
+        self.order.iter().position(|k| *k as usize == m).unwrap_or(0)
+    }
 }
 
 /// (part, half, body)
@@ -73,6 +112,7 @@ impl Snap {
             checks: s.machines.iter().map(|m| m.check as u8).collect(),
             coins: s.machines.iter().map(|m| m.coins.min(255) as u8).collect(),
             taken: s.taken.clone(),
+            board: Board::of(s),
         }
     }
 }
@@ -100,6 +140,7 @@ pub struct Frame {
     checks: Vec<u8>,
     coins: Vec<u8>,
     taken: Vec<bool>,
+    pub board: Option<Board>,
     pub events: Vec<Noise>,
 }
 
@@ -154,6 +195,7 @@ impl Frame {
             checks: s.checks.clone(),
             coins: s.coins.clone(),
             taken: s.taken.clone(),
+            board: s.board.clone(),
             events: {
                 // When there is too much going on, scraping goes first.
                 let mut all: Vec<Noise> = events.iter().filter_map(noise).collect();
@@ -192,6 +234,7 @@ impl Frame {
             checks: self.checks.clone(),
             coins: self.coins.clone(),
             taken: self.taken.clone(),
+            board: self.board.clone(),
         }
     }
 }
@@ -213,6 +256,10 @@ fn noise(e: &Event) -> Option<Noise> {
         Event::Check { at, machine } => (11, *at, *machine as f32),
         Event::Rescue { at, machine } => (12, *at, *machine as f32),
         Event::Coin { at, machine } => (13, *at, *machine as f32),
+        Event::Lap { at, machine, .. } => (14, *at, *machine as f32),
+        Event::Boost { at, machine } => (15, *at, *machine as f32),
+        Event::Goal { at, team } => (16, *at, *team as f32),
+        Event::Whistle => (17, Vec3::ZERO, 1.0),
         _ => return None,
     };
     Some(Noise { kind, at: point(at), force: force.min(255.0) as u8, to: point(end) })
@@ -235,6 +282,10 @@ impl Noise {
             11 => Event::Check { machine: self.force as usize, at },
             12 => Event::Rescue { machine: self.force as usize, at },
             13 => Event::Coin { machine: self.force as usize, at },
+            14 => Event::Lap { machine: self.force as usize, at, time: 0.0 },
+            15 => Event::Boost { machine: self.force as usize, at },
+            16 => Event::Goal { team: self.force as usize, at },
+            17 => Event::Whistle,
             _ => Event::Button { index: 0, down: self.force > 0 },
         }
     }
@@ -284,6 +335,10 @@ pub struct Play {
     rest: f32,
     /// Machines that drive themselves in a battle, and when they use their weapon.
     pub robots: Vec<(usize, Trigger)>,
+    /// How well they drive, 0 to 1.
+    pub skill: f32,
+    /// Seconds until "go".
+    pub wait: f32,
     pub me: usize,
     pub before: Snap,
     pub now: Snap,
@@ -314,16 +369,16 @@ impl Play {
 
     pub fn on(id: u64, level: usize, stage: usize, course: Arc<Level>, builds: Vec<(Build, f32)>, me: usize, bump: bool) -> Self {
         let mut sim = Sim::new((*course).clone());
-        let battle = course.ring > 0.0;
-        if battle { sim.allow_battle() } else { sim.set_bump(bump) }
+        let ring = course.sport != Sport::Cross;
+        if ring { sim.open() } else { sim.set_bump(bump) }
         crate::scenery::around(&course, stage as u32).solidify(&mut sim);
         for (i, (b, lane)) in builds.iter().enumerate() {
-            if battle { sim.add_fighter(b.clone(), i, builds.len().max(2)); } else { sim.add_machine(b.clone(), *lane); }
+            if ring { sim.enter(b.clone(), i, builds.len().max(2)); } else { sim.add_machine(b.clone(), *lane); }
         }
         let now = Snap::of(&sim);
         let whole: Vec<Vec<Vec<usize>>> = sim.machines.iter().map(|m| m.body_of.clone()).collect();
         Self {
-            id, level, course, stage, body_of: whole.clone(), whole, grouped: Vec::new(), breaks: 0, hold: 0.0, slow: 0.0, rest: 0.0, robots: Vec::new(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
+            id, level, course, stage, body_of: whole.clone(), whole, grouped: Vec::new(), breaks: 0, hold: 0.0, slow: 0.0, rest: 0.0, robots: Vec::new(), skill: 0.7, wait: 0.0, builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
             pilot: None, events: Vec::new(), paused: false, nudge: 0, trace: Vec::new(), ticks: 0, over: 0.0, late: false, cost: 0.0,
         }
     }
@@ -351,7 +406,26 @@ impl Play {
     }
 
     pub fn is_battle(&self) -> bool {
-        self.course.ring > 0.0
+        self.course.sport == Sport::Battle
+    }
+
+    /// Laps, gold, the hill, sumo or football.
+    pub fn is_contest(&self) -> bool {
+        self.now.board.is_some()
+    }
+
+    /// How long it takes and how many times round.
+    pub fn terms(&mut self, bell: f32, laps: u8) {
+        let Some(sim) = &mut self.sim else { return };
+        sim.level.road.laps = laps.max(1);
+        if let Some(c) = &mut sim.contest { c.bell = bell }
+        self.now = Snap::of(sim);
+        self.before = self.now.clone();
+    }
+
+    /// Over for everybody, or at least for the one we look at.
+    fn done(&self) -> bool {
+        self.now.fell.get(self.me) == Some(&true) || self.now.finished.get(self.me).is_some_and(Option::is_some) || self.now.board.as_ref().is_some_and(|b| b.over.is_some())
     }
 
     /// Parts that came off belong to other bodies from now on.
@@ -373,10 +447,12 @@ impl Play {
 
     /// Moves time on. Events since last time are in `events`.
     pub fn advance(&mut self, dt: f32, pad: Pad) {
-        let Some(sim) = &mut self.sim else { return };
-        if self.over > 0.0 || self.now.fell.get(self.me) == Some(&true) || self.now.finished.get(self.me).is_some_and(Option::is_some) {
-            self.over += dt;
+        if self.sim.is_some() && (self.over > 0.0 || self.done()) { self.over += dt }
+        if self.wait > 0.0 && self.sim.is_some() {
+            if !self.paused { self.wait -= dt }
+            return;
         }
+        let Some(sim) = &mut self.sim else { return };
         // Everything holds its breath when something breaks, and goes slowly when somebody is out.
         let pace = if self.hold > 0.0 { 0.06 } else if self.slow > 0.0 { 0.28 } else { 1.0 };
         if !self.paused { (self.hold, self.slow) = ((self.hold - dt).max(0.0), (self.slow - dt).max(0.0)) }
@@ -395,7 +471,11 @@ impl Play {
                 sim.machines[self.me].pad = auto.unwrap_or(pad);
             }
             for (m, trigger) in &self.robots {
-                if *m < sim.machines.len() { sim.machines[*m].pad = if self.ticks < 40 { Pad::default() } else { fighters::hunt(sim, *m, *trigger) } }
+                if *m >= sim.machines.len() { continue }
+                if sim.contest.is_some() {
+                    sim.machines[*m].pad = if self.ticks < 30 { Pad::default() } else { racers::play(sim, *m, self.skill - 0.05 * *m as f32) };
+                    racers::mind(sim, *m);
+                } else { sim.machines[*m].pad = if self.ticks < 40 { Pad::default() } else { fighters::hunt(sim, *m, *trigger) } }
             }
             sim.step();
             for e in &sim.events {

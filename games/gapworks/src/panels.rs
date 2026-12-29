@@ -15,7 +15,7 @@ use crate::{
     ui::*,
 };
 use bevy::{input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
-use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
+use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, level::Sport, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
 
 #[derive(Component)]
 pub struct Panel;
@@ -102,7 +102,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Battle robots", Act::Battle, PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -377,8 +377,6 @@ fn channels(p: &mut Pen, g: &Game, sticks: bool) {
 
 fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
     let g = l.g;
-    let title = |p: &mut Pen, t: &str| { p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(40.0), ..default() }, (), |p| { p.text(t, 32.0, INK); p.press(Act::Back, "Back", DIM); }); };
-    let big = |p: &mut Pen, act: Act, word: &str, colour: Color| { p.button(act, Node { width: px(360.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 22.0, if colour == GREEN { Color::WHITE } else { INK }); }); };
     match s {
         Screen::Slots => {
             title(p, "Story");
@@ -394,21 +392,18 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             title(p, if s == Screen::Story { "Where to?" } else { "Levels" });
             let online = g.mode == Mode::Online;
             let picked = if online { g.online.as_ref().map_or(0, |o| o.room.rules.level as usize) } else { g.level };
-            let battle = online && g.online.as_ref().is_some_and(|o| o.room.rules.kind == crate::net::Match::Battle);
+            let sport = if online { g.online.as_ref().map_or(Sport::Cross, |o| o.room.rules.kind.sport()) } else { Sport::Cross };
+            let battle = sport != Sport::Cross;
             p.node(Node { column_gap: px(24.0), ..default() }, (), |p| {
                 let down = l.icons.down.get(&(1, 0)).copied().unwrap_or(0.0);
                 p.c.spawn((rolling(1, Node { width: px(560.0), height: px(560.0), ..column(8.0) }, down), Tab(0))).with_children(|c| {
                     let mut p = Pen { c };
-                    if battle || g.mode == Mode::Creative {
-                        p.text(if battle { "Where to fight" } else { "Arenas, with somebody to fight" }, 17.0, SOFT);
-                        for (i, pair) in levels::arenas::all().chunks(2).enumerate() {
-                            p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
-                                let n = levels::arenas::FIRST + i * 2 + k;
-                                p.button(Act::Level(n), Node { width: px(240.0), height: px(46.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| { p.text(a.name.clone(), 18.0, INK); });
-                            });
-                        }
-                        if battle { return }
+                    let games: &[(Sport, &str)] = if g.mode == Mode::Creative { &GAMES } else { &[] };
+                    for (s, _) in GAMES.iter().filter(|x| x.0 == sport).chain(games) {
+                        p.text(crate::net::Match::of(*s).name(), 17.0, SOFT);
+                        places(&mut p, *s, picked, 262.0);
                     }
+                    if battle { return }
                     p.text("Big journeys: long, with checkpoints", 17.0, SOFT);
                     for (i, pair) in levels::all()[levels::STORY..].chunks(2).enumerate() {
                         p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
@@ -460,11 +455,13 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 });
             });
         }
+        Screen::Games => games(p, l),
+        Screen::Standings => standings(p, l),
         Screen::Garage => {
             title(p, "Garage");
             if g.garage.is_empty() { p.text("Nothing saved yet. Save on the workbench puts your machine here.", 19.0, SOFT); }
             let down = l.icons.down.get(&(2, 0)).copied().unwrap_or(0.0);
-            p.c.spawn((rolling(2, Node { width: px(640.0), max_height: px(480.0), ..column(6.0) }, down), Tab(0))).with_children(|c| {
+            p.c.spawn((rolling(2, Node { width: px(640.0), max_height: px(400.0), ..column(6.0) }, down), Tab(0))).with_children(|c| {
                 let mut p = Pen { c };
                 for (i, b) in g.garage.iter().enumerate() {
                     p.node(Node { flex_shrink: 0.0, ..row(8.0) }, (), |p| {
@@ -475,6 +472,8 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                     });
                 }
             });
+            p.text("Ready-made racers", 17.0, SOFT);
+            p.node(Node { max_width: px(640.0), ..wrap(6.0) }, (), |p| for (i, r) in oz_brick::racers::ALL.iter().enumerate() { p.press(Act::Racer(i), r.name, DIM); });
             p.text("Ready-made robots, to fight with or to take apart", 17.0, SOFT);
             p.node(Node { max_width: px(640.0), ..wrap(6.0) }, (), |p| for (i, f) in oz_brick::fighters::ALL.iter().enumerate() { p.press(Act::Fighter(i), f.name, DIM); });
             p.row(8.0, |p| { p.press(Act::Type(Field::SaveAs), "Save this one as...", DIM); p.press(Act::Import, "Paste a shared machine", DIM); });
@@ -491,7 +490,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 return big(p, Act::Ask("Leave the room?", Box::new(Act::Leave)), "Leave the room", DIM);
             }
             if driving { big(p, Act::Afresh, "From the start", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
-            if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
+            if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else if g.play.as_ref().is_some_and(|p| p.course.sport != Sport::Cross) { big(p, Act::Go(Screen::Games), "Other games", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
             big(p, Act::Go(Screen::Settings), "Settings", DIM);
             big(p, Act::Go(Screen::Title), "Main menu", DIM);
@@ -537,7 +536,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
         Screen::Typing => {
             let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level", Field::Chat => "Say to everyone" };
             title(p, what);
-            p.node(Node { border_radius: BorderRadius::all(px(8.0)), width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, BackgroundColor(Color::WHITE), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
+            p.node(Node { border_radius: BorderRadius::all(px(8.0)), width: px(640.0), height: px(54.0), align_items: AlignItems::Center, overflow: Overflow::clip(), justify_content: if g.text.chars().count() > 34 { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, padding: pad(16.0, 0.0), ..default() }, BackgroundColor(Color::WHITE), |p| { let long = g.text.chars().count(); let end: String = g.text.chars().skip(long.saturating_sub(60)).collect(); p.text(format!("{end}_"), 26.0, INK); });
             for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {
                 p.row(5.0, |p| for c in line.chars() {
                     let shown = if c == ' ' { "Space".to_string() } else if g.capitals { c.to_ascii_uppercase().to_string() } else { c.to_string() };
@@ -612,4 +611,124 @@ pub fn roll(game: Res<Game>, time: Res<Time>, pads: Query<&Gamepad>, mut lists: 
         at.y = (at.y - notches * 70.0).clamp(0.0, most);
         icons.down.insert((r.0, tab.0), at.y);
     }
+}
+
+/// What a screen is called, and the way out of it.
+fn title(p: &mut Pen, t: &str) {
+    p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(40.0), ..default() }, (), |p| { p.text(t, 32.0, INK); p.press(Act::Back, "Back", DIM); });
+}
+
+fn big(p: &mut Pen, act: Act, word: &str, colour: Color) {
+    p.button(act, Node { width: px(360.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 22.0, if colour == GREEN { Color::WHITE } else { INK }); });
+}
+
+/// The games there are, and what to call them on the shortest of buttons.
+const GAMES: [(Sport, &str); 6] = [(Sport::Laps, "Racetracks"), (Sport::Battle, "Battle"), (Sport::Gold, "Gold rush"), (Sport::Hill, "King of the hill"), (Sport::Sumo, "Sumo"), (Sport::Football, "Football")];
+
+/// Where a game can be played, two in a row.
+fn places(p: &mut Pen, sport: Sport, picked: usize, wide: f32) {
+    for pair in levels::places(sport).chunks(2) {
+        p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for n in pair {
+            let l = levels::number(*n);
+            p.button(Act::Level(*n), Node { flex_direction: FlexDirection::Column, width: px(wide), height: px(50.0), ..default() }, if picked == *n { YELLOW } else { DIM }, |p| {
+                p.text(l.name.clone(), 17.0, INK);
+                p.text(l.place.name(), 13.0, SOFT);
+            });
+        });
+    }
+}
+
+/// A value with an arrow on either side.
+fn choice(p: &mut Pen, name: &str, value: String, less: Act, more: Act) {
+    p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, height: px(40.0), width: px(370.0), ..default() }, (), |p| {
+        p.text(name, 18.0, INK);
+        p.row(6.0, |p| {
+            p.press(less, "←", DIM);
+            p.node(Node { width: px(150.0), justify_content: JustifyContent::Center, ..default() }, (), |p| { p.text(value, 18.0, INK); });
+            p.press(more, "→", DIM);
+        });
+    });
+}
+
+fn games(p: &mut Pen, l: &mut Look) {
+    let g = l.g;
+    title(p, "Games against robots");
+    p.node(Node { column_gap: px(8.0), ..default() }, (), |p| for (s, name) in GAMES { p.press(Act::Sport(s), name, lit(g.sport == s)); });
+    p.node(Node { column_gap: px(26.0), ..default() }, (), |p| {
+        let down = l.icons.down.get(&(3, 0)).copied().unwrap_or(0.0);
+        p.c.spawn((rolling(3, Node { width: px(500.0), height: px(440.0), ..column(8.0) }, down), Tab(0))).with_children(|c| {
+            let mut p = Pen { c };
+            places(&mut p, g.sport, g.level, 236.0);
+        });
+        p.node(Node { width: px(380.0), ..column(8.0) }, (), |p| {
+            let at = g.here();
+            p.text(at.name.clone(), 27.0, INK);
+            p.lines(at.blurb.clone(), 18.0, INK, 370.0);
+            p.lines(crate::net::Match::of(g.sport).blurb(), 16.0, SOFT, 370.0);
+            if g.sport == Sport::Laps {
+                let best = g.settings.best_laps.get(at.name.as_ref()).map_or("no lap yet".to_string(), |t| format!("best lap {t:.2} s"));
+                p.text(format!("{:.0} studs round, {best}", at.road.length()), 16.0, GREEN);
+            }
+            let ride = if g.ride == 0 { "from the bench".to_string() } else if matches!(g.sport, Sport::Battle | Sport::Sumo) { oz_brick::racers::ready(g.sport, g.ride - 1).name } else { oz_brick::racers::ALL[(g.ride - 1) % 6].name.to_string() };
+            choice(p, "Your machine", ride, Act::Ride(-1), Act::Ride(1));
+            let alone = g.settings.rivals == 0 && matches!(g.sport, Sport::Laps | Sport::Gold);
+            let rivals = g.settings.rivals.max(u8::from(!alone));
+            choice(p, "Robots", if alone { "none, on time".into() } else { rivals.to_string() }, Act::Rivals(-1), Act::Rivals(1));
+            if !alone && g.sport != Sport::Battle { choice(p, "They are", ["easy", "good", "very good"][g.settings.skill as usize % 3].into(), Act::Skill(-1), Act::Skill(1)); }
+            if g.sport == Sport::Laps { choice(p, "Laps", g.settings.laps.to_string(), Act::Laps(-1), Act::Laps(1)); }
+            big(p, Act::Quick, "Go!", GREEN);
+            p.row(8.0, |p| { p.press(Act::BuildForIt, "To the workbench", YELLOW); p.press(Act::WithFriends, "With friends", DIM); });
+        });
+    });
+}
+
+fn standings(p: &mut Pen, l: &mut Look) {
+    let g = l.g;
+    let Some(q) = &g.play else { return };
+    let Some(b) = &q.now.board else { return };
+    let sport = q.course.sport;
+    let place = b.place(q.me);
+    let won = b.winners.contains(&(q.me as u8)) || sport == Sport::Laps && place == 0 && q.now.finished[q.me].is_some();
+    let alone = q.builds.len() == 1;
+    let head = if alone { q.now.finished[q.me].map_or("Out of time".to_string(), |t| format!("{t:.2} seconds")) } else if won { "You win!".into() } else if b.over.is_some() && b.winners.is_empty() && sport != Sport::Laps { "A draw".into() } else if sport == Sport::Football { "They were better".into() } else { format!("You are {}", nth(place)) };
+    p.node(Node { align_items: AlignItems::Center, ..column(12.0) }, (), |p| {
+        p.text(head, 40.0, if won { GREEN } else { INK });
+        p.text(q.course.name.clone(), 18.0, SOFT);
+        for (i, m) in b.order.iter().map(|m| *m as usize).enumerate() {
+            let (Some(row), Some(build)) = (b.rows.get(m), q.builds.get(m)) else { continue };
+            p.node(Node { border_radius: BorderRadius::all(px(8.0)), height: px(44.0), padding: pad(14.0, 0.0), justify_content: JustifyContent::SpaceBetween, width: px(620.0), ..list(8.0) }, BackgroundColor(if m == q.me { Color::srgb(1.0, 0.94, 0.72) } else { Color::WHITE }), |p| {
+                p.row(12.0, |p| {
+                    p.text((i + 1).to_string(), 22.0, SOFT).insert(Node { width: px(22.0), ..default() });
+                    if sport == Sport::Football { lobby::brick(p, crate::hud::side(m), 26.0); }
+                    p.text(if m == q.me { format!("{} (you)", build.name) } else { build.name.clone() }, 20.0, INK);
+                });
+                p.row(20.0, |p| {
+                    if sport == Sport::Laps && row.best > 0.0 { p.text(format!("best lap {:.2}", row.best), 17.0, SOFT); }
+                    let say = match sport {
+                        Sport::Laps => q.now.finished[m].map_or_else(|| format!("lap {} of {}", (row.way.max(0) as usize / q.course.road.line.len().max(1) + 1).min(b.laps as usize), b.laps), |t| format!("{t:.2} s")),
+                        Sport::Gold => format!("{:.0} studs", row.points),
+                        Sport::Hill => format!("{:.0} s on top", row.points),
+                        Sport::Football => format!("{:.0} goals", row.points),
+                        _ => if q.now.fell[m] { "off the table".into() } else { "still on it".into() },
+                    };
+                    p.text(say, 19.0, if q.now.finished[m].is_some() { GREEN } else { INK });
+                });
+            });
+        }
+        p.row(12.0, |p| {
+            p.press(Act::Afresh, "Again", GREEN);
+            p.press(Act::ToBench, "To the workbench", YELLOW);
+            p.press(Act::Go(Screen::Games), "Other games", DIM);
+        });
+    });
+}
+
+/// The same as `row`, where that name is taken.
+fn list(gap: f32) -> Node {
+    row(gap)
+}
+
+/// First, second, third...
+pub fn nth(place: usize) -> String {
+    match place { 0 => "first".into(), 1 => "second".into(), 2 => "third".into(), n => format!("{}th", n + 1) }
 }

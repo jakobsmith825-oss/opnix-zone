@@ -71,7 +71,7 @@ pub const GAMES: &[Game] = &[
         id: "gapworks",
         title: "GAPWORKS",
         blurb: "Build a machine from bricks and motors, and drive it over the gap.",
-        players: "SOLO, OR UP TO 8 ONLINE IN RACES AND ROBOT BATTLES",
+        players: "SOLO, OR UP TO 8 ONLINE: RACES, BATTLES, FOOTBALL",
         accent: [1.0, 0.80, 0.16],
         play: gapworks::run,
         serve: None,

@@ -116,8 +116,27 @@ the room from there on. Room for 400 pieces over 1100 studs.
 
 ## Modes
 
-Story, Creative (everything unlocked, any level), Battle robots, and Play
+Story, Creative (everything unlocked, any level), games against robots, and Play
 together.
+
+**Games** are told apart by `Level.sport`. `Cross` is getting over the gap;
+`Battle` has rules of its own (below); `Laps`, `Gold`, `Hill`, `Sumo` and
+`Football` share `oz_brick::sim::contest`, which keeps a `Runner` for each
+machine (points, laps, how long it has been stuck) and says when it is over and
+who won. In these, motors roll out instead of braking hard, or a light machine
+would land on its nose when the throttle is let go.
+
+* Tracks are levels 221 to 230 (`levels/tracks.rs`): a list of points becomes a
+  closed road, and fences, bridges, jumps and boosts are laid along it. A test
+  checks that no bend is too sharp and the road stays on its floor. Fields are
+  236 to 247 (`levels/fields.rs`).
+* `racers.rs` has six ready-made racers and the robots' driving for every game.
+  `cargo run -p oz_brick --example laps` prints each racer's best lap on every
+  track; look at it after changing either.
+* In the game: `Screen::Games` picks the game, place, machine and robots,
+  `Screen::Standings` is the table afterwards, `scene::road` draws the road.
+* Pictures: `GAPWORKS_WIDE=1` takes them from above, `GAPWORKS_AT=6` that many
+  seconds into the game.
 
 **Battles** (`oz_brick::sim::battle`). Two to eight machines in an arena, and the
 last one standing wins. How hard two parts meet, and how fast a blade turns,

@@ -8,13 +8,14 @@
 //! steps, so torque really is multiplied and really does push back on the frame.
 
 mod battle;
+pub mod contest;
 pub use battle::{Ending, Out, PATIENCE, toughness};
 
 use crate::{
     build::{Build, PartId, RopeKind, Source, collide_mass, part_mass},
     control::{CHANNELS, Memory, Pad},
     grid::Orient,
-    level::{Block, Form, Ground, Level},
+    level::{Block, Form, Ground, Level, Sport},
     part::*,
 };
 use glam::{IVec3, Quat, Vec3, vec3};
@@ -88,6 +89,13 @@ pub enum Event {
     /// A machine is out of the battle.
     Out { machine: usize, at: Vec3 },
     Shot { from: Vec3, to: Vec3, hit: bool },
+    /// Once round the track, in so many seconds.
+    Lap { machine: usize, at: Vec3, time: f32 },
+    Boost { machine: usize, at: Vec3 },
+    /// The ball is in; `team` gets the point.
+    Goal { team: usize, at: Vec3 },
+    /// A contest is over.
+    Whistle,
     /// A jammer's lightning.
     Zap { from: Vec3, to: Vec3 },
 }
@@ -263,6 +271,8 @@ pub struct Sim {
     pub(crate) bump: bool,
     /// Machines can break each other.
     fight: Option<battle::Fight>,
+    /// Laps, points and the clock of everything that is not about reaching a flag.
+    pub contest: Option<contest::Contest>,
 }
 
 #[derive(Default)]
@@ -303,7 +313,7 @@ fn block_shape(b: &Block) -> SharedShape {
 }
 
 fn block_collider(b: &Block) -> ColliderBuilder {
-    ColliderBuilder::new(block_shape(b)).friction(b.ground.friction()).friction_combine_rule(CoefficientCombineRule::Multiply)
+    ColliderBuilder::new(block_shape(b)).friction(if b.slick { 0.06 } else { b.ground.friction() }).friction_combine_rule(CoefficientCombineRule::Multiply)
         .restitution(if b.ground == Ground::Rubber { 0.6 } else if b.ground == Ground::Jelly { 1.15 } else { 0.1 }).restitution_combine_rule(if b.ground == Ground::Jelly { CoefficientCombineRule::Max } else { CoefficientCombineRule::Average }).user_data(if b.ground == Ground::Metal { STEEL } else { 0 })
 }
 
@@ -346,7 +356,7 @@ impl Sim {
         p.num_solver_iterations = 4;
         let mut sim = Self {
             world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], taken: vec![false; level.coins.len()], props: Vec::new(), stirred: Vec::new(), movers: Vec::new(), flows: Vec::new(),
-            ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, fight: None, level,
+            ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, fight: None, contest: None, level,
         };
         let everything = groups(1, u32::MAX);
         for b in sim.level.blocks.iter().filter(|b| !b.ghost) {
@@ -677,6 +687,11 @@ impl Sim {
             let [a, b] = [0, 1].map(|n| g(self.world.bodies[m.handles[m.body_of[i][n]]].angvel()));
             (b - a).dot(self.pose(body).rot * p.orient().applyf(p.def().joints[0].axis)) < 0.05
         };
+        let racing = self.contest.is_some() && matches!(device, Device::Motor { .. });
+        let spin = if racing {
+            let [a, b] = [0, 1].map(|n| g(self.world.bodies[m.handles[m.body_of[i][n]]].angvel()));
+            (b - a).dot(self.pose(body).rot * p.orient().applyf(p.def().joints[0].axis))
+        } else { 0.0 };
         let mut motor = |axis: JointAxis, set: &dyn Fn(&mut rapier3d::prelude::GenericJoint)| {
             if let Some(j) = m.joints.get(&(i, 0)).and_then(|h| self.world.impulse_joints.get_mut(*h, true)) {
                 j.data.set_motor_model(axis, MotorModel::ForceBased);
@@ -688,6 +703,9 @@ impl Sim {
                 let torque = torque * charge.max(0.05) * p.tune.max(0.1);
                 // Full torque up to three quarters of top speed; at rest it is a brake.
                 let stiff = if input.abs() < 0.02 { torque / speed * 40.0 } else { torque / speed * 4.0 };
+                // In races and ball games a wheel that still spins rolls out and brakes softly: with
+                // all its strength at once, letting go would throw a light machine on its nose.
+                let torque = if racing && (input.abs() < 0.02 || spin * input < 0.0) && spin.abs() > speed * 0.12 { torque * if input.abs() < 0.02 { 0.22 } else { 0.5 } } else { torque };
                 motor(JointAxis::AngX, &|j| {
                     j.set_motor_velocity(JointAxis::AngX, input * speed * charge.sqrt() * p.tune.max(0.1), stiff);
                     j.set_motor_max_force(JointAxis::AngX, torque);
@@ -1022,6 +1040,7 @@ impl Sim {
 
     fn judge(&mut self) {
         if self.fight.is_some() { return self.count_out() }
+        if self.contest.is_some() { return self.referee() }
         for b in 0..self.level.buttons.len() {
             let button = self.level.buttons[b];
             let half = button.size * 0.5 + 0.3;
@@ -1051,19 +1070,8 @@ impl Sim {
                 m.check = k + 1;
                 self.events.push(Event::Check { machine: i, at });
             }
-            for (coin, taken) in self.level.coins.iter().zip(&mut self.taken).filter(|(c, taken)| !**taken && c.distance_squared(at) < 45.0 * 45.0) {
-                // Any part of the machine will do.
-                let mine = m.build.parts.iter().enumerate().any(|(k, p)| {
-                    let body = &self.world.bodies[m.handles[m.body_of[k][0]]];
-                    let c = Pose { at: g(body.translation()), rot: gq(body.rotation()) }.point(p.centre());
-                    c.distance_squared(*coin) < COIN * COIN
-                });
-                if mine {
-                    *taken = true;
-                    m.coins += 1;
-                    self.events.push(Event::Coin { machine: i, at: *coin });
-                }
-            }
+            self.pick_up(i, at);
+            let m = &mut self.machines[i];
             if self.level.goal.holds(at) && cargo_home && !m.fell {
                 m.hold += DT;
                 if m.hold >= HOLD {
@@ -1076,6 +1084,24 @@ impl Sim {
         }
         for m in lost { self.rescue(m) }
         self.mind_the_cargo();
+    }
+
+    /// Gold studs this machine is touching.
+    fn pick_up(&mut self, i: usize, at: Vec3) {
+        let m = &mut self.machines[i];
+        for (coin, taken) in self.level.coins.iter().zip(&mut self.taken).filter(|(c, taken)| !**taken && c.distance_squared(at) < 45.0 * 45.0) {
+            // Any part of the machine will do.
+            let mine = m.build.parts.iter().enumerate().any(|(k, p)| {
+                let body = &self.world.bodies[m.handles[m.body_of[k][0]]];
+                let c = Pose { at: g(body.translation()), rot: gq(body.rotation()) }.point(p.centre());
+                c.distance_squared(*coin) < COIN * COIN
+            });
+            if mine {
+                *taken = true;
+                m.coins += 1;
+                self.events.push(Event::Coin { machine: i, at: *coin });
+            }
+        }
     }
 
     /// On a course with checkpoints cargo comes back as well.
@@ -1104,10 +1130,12 @@ impl Sim {
     /// Puts a machine back in one piece where it last drove through a checkpoint, or on the
     /// mat. The clock runs on.
     pub fn rescue(&mut self, machine: usize) {
-        if self.fight.is_some() { return }
+        // Off the table is off the table.
+        if self.fight.is_some() || self.level.sport == Sport::Sumo { return }
         let m = &mut self.machines[machine];
         if m.finished.is_some() || m.fell { return }
         m.rescues += 1;
+        if let Some(r) = self.contest.as_mut().and_then(|c| c.runners.get_mut(machine)) { (r.lag, r.idle, r.tipped) = (0.0, 0.0, 0.0) }
         self.place(machine);
         let at = self.receiver_at(machine).unwrap_or(self.level.start);
         self.events.push(Event::Rescue { machine, at });
@@ -1124,6 +1152,8 @@ impl Sim {
         let m = &mut self.machines[machine];
         let by = m.check.checked_sub(1).map_or(Vec3::ZERO, |k| self.level.checks[k].at - self.level.start);
         let to = Pose { at: m.spawn.at + by, rot: m.spawn.rot };
+        let to = self.back_on(machine).unwrap_or(to);
+        let m = &mut self.machines[machine];
         m.states.fill(DeviceState::default());
         (m.memory, m.channels, m.hold, m.splashed) = (Default::default(), [0.0; CHANNELS], 0.0, false);
         m.ropes.clone_from(&m.tied);

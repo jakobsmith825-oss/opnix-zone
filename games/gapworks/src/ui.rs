@@ -107,9 +107,14 @@ pub fn lit(on: bool) -> Color {
     if on { YELLOW } else { DIM }
 }
 
-/// Buttons brighten under the pointer.
-pub fn glow(mut all: Query<(&Interaction, &Rest, &mut BackgroundColor), Changed<Interaction>>) {
-    for (i, rest, mut bg) in &mut all {
+/// Buttons change under the pointer and get an edge, so that the one picked is clear from afar.
+pub fn glow(game: Res<crate::game::Game>, mut all: Query<(&Interaction, &Rest, &mut BackgroundColor, Option<&mut Outline>), Changed<Interaction>>) {
+    for (i, rest, mut bg, edge) in &mut all {
+        if let Some(mut e) = edge {
+            let on = *i != Interaction::None;
+            (e.width, e.offset) = (px(if on { 3.0 } else { 2.0 }), px(if on { -3.0 } else { -2.0 }));
+            e.color = if on || game.settings.contrast { INK } else { Color::NONE };
+        }
         bg.0 = match i {
             Interaction::None => rest.0,
             _ if rest.0.alpha() < 0.1 => Color::srgba(0.0, 0.0, 0.0, 0.10),

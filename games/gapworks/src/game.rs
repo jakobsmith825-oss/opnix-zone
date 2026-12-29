@@ -17,7 +17,9 @@ use oz_brick::{
     control::{CHANNELS, Channel, Ctl, Mode as ChannelMode, Pad},
     level::Level,
     fighters,
-    levels::{self, arenas, custom::{Kind, Plan}},
+    level::Sport,
+    levels::{self, custom::{Kind, Plan}},
+    racers,
     part::{Family, Material},
     sim::Event,
 };
@@ -46,6 +48,10 @@ pub enum Screen {
     /// Levels of the player's own, and the editor.
     Makers,
     Maker,
+    /// Racing, battles, gold rush and so on, against robots.
+    Games,
+    /// Who came where.
+    Standings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +196,20 @@ pub enum Act {
     Robots,
     /// Fight them.
     Battle,
+    /// Which game is looked at on the games screen, and how it is played.
+    Sport(Sport),
+    Ride(i32),
+    Rivals(i32),
+    Skill(i32),
+    Laps(i32),
+    /// Straight into it.
+    Quick,
+    /// First to the workbench.
+    BuildForIt,
+    /// A room for friends where this is played.
+    WithFriends,
+    /// A ready-made racer on the bench.
+    Racer(usize),
     /// A ready-made robot on the bench.
     Fighter(usize),
     Robot,
@@ -234,6 +254,9 @@ pub enum Snd {
     Fall,
     Star(u8),
     Coin,
+    Boost,
+    Goal,
+    Whistle,
     Unlock,
     Count,
     Go,
@@ -271,6 +294,15 @@ pub struct Game {
     pub demo: Option<Play>,
     pub result: Option<Result>,
     pub best: HashMap<usize, Trace>,
+    /// The game picked on the games screen, whose machine is taken (0: the one on the bench),
+    /// and whether the workbench was left out.
+    pub sport: Sport,
+    pub ride: usize,
+    quick: bool,
+    /// Seconds of driving the wrong way round.
+    pub wrong: f32,
+    /// What the table last showed.
+    stood: (Vec<u8>, usize),
     pub tries: u32,
     pub online: Option<Online>,
     pub plans: Vec<Plan>,
@@ -335,6 +367,7 @@ impl Game {
     pub fn new(settings: Settings) -> Self {
         let camera = settings.camera;
         Self {
+            sport: Sport::Laps, ride: 1, quick: false, wrong: 0.0, stood: Default::default(),
             screens: vec![Screen::Title], mode: Mode::Story, settings, stories: (0..save::SLOTS).map(save::load_story).collect(), current: None,
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
@@ -426,6 +459,7 @@ impl Game {
                 self.maker.halt();
             }
             Screen::Results => return self.act(Act::ToBench),
+            Screen::Standings => return self.act(Act::Go(Screen::Games)),
             Screen::Room => return self.act(Act::Ask("Leave the room?", Box::new(Act::Leave))),
             Screen::Settings => save::save_settings(&self.settings),
             Screen::Confirm => self.ask = None,
@@ -493,6 +527,16 @@ impl Game {
             Act::None => {}
             // The controller lives in the wiring panel.
             Act::Go(Screen::Controller) => { self.sound(Snd::Press); if self.screens.contains(&Screen::Bench) { while self.screen() != Screen::Bench { self.screens.pop(); } } self.bench.use_tool(Tool::Wire) }
+            Act::Go(Screen::Games) => {
+                self.sound(Snd::Press);
+                if self.mode != Mode::Creative || !self.screens.contains(&Screen::Bench) && self.bench.build.parts.is_empty() { self.act(Act::Creative) }
+                self.play = None;
+                self.result = None;
+                self.quick = false;
+                if self.bench.build.receiver().is_none() && self.ride == 0 { self.ride = 1 }
+                if !levels::places(self.sport).contains(&self.level) { self.level = levels::places(self.sport)[0] }
+                self.jump(&[Screen::Games]);
+            }
             Act::Go(s) => { self.sound(Snd::Press); self.go(s) }
             Act::Back => { self.sound(Snd::Back); self.back() }
             Act::Quit => { self.save(); save::save_settings(&self.settings); self.online = None; self.quit = true }
@@ -624,6 +668,8 @@ impl Game {
             }
             Act::ToBench => {
                 self.sound(Snd::Back);
+                // A ready-made machine that was driven comes along, to be worked on.
+                if std::mem::take(&mut self.quick) && self.ride > 0 && let Some(b) = self.play.as_ref().and_then(|p| p.builds.get(p.me)).cloned() { self.bench.load(b); self.bench.centre(); self.ride = 0 }
                 self.play = None;
                 self.result = None;
                 if std::mem::take(&mut self.trying) { return self.jump(&[Screen::Makers, Screen::Maker]) }
@@ -723,7 +769,7 @@ impl Game {
             Act::Letter(c) => if self.text.chars().count() < 60 { self.text.push(if self.capitals { c.to_ascii_uppercase() } else { c }); self.capitals = false; self.sound(Snd::Hover) },
             Act::Rub => { self.text.pop(); self.sound(Snd::Back) }
             Act::Shift => self.capitals = !self.capitals,
-            Act::PasteText => if let Some(t) = oz_client::clipboard::paste() { self.text.push_str(t.trim()); self.text.truncate(2000) },
+            Act::PasteText => if let Some(t) = oz_client::clipboard::paste() { self.text.push_str(t.trim()); self.text = self.text.chars().take(2000).collect() },
             Act::Enter => self.enter(),
             // ---------------------------------------------------------------- lessons
             Act::Page(p) => { self.sound(Snd::Press); self.page = p }
@@ -753,6 +799,55 @@ impl Game {
                 Ok(o) => self.enter_room(o),
                 Err(e) => self.say(e),
             },
+            Act::Sport(s) => {
+                self.sound(Snd::Press);
+                self.sport = s;
+                self.level = levels::places(s)[0];
+                self.ride = self.ride.min(racers::count(s));
+            }
+            Act::Ride(by) => {
+                self.sound(Snd::Press);
+                let n = racers::count(self.sport) as i32 + 1;
+                self.ride = (self.ride as i32 + by).rem_euclid(n) as usize;
+                // An empty bench has nothing to offer.
+                if self.ride == 0 && self.bench.build.receiver().is_none() { self.ride = if by > 0 { 1 } else { n as usize - 1 } }
+            }
+            Act::Rivals(by) => { self.sound(Snd::Press); self.settings.rivals = (self.settings.rivals as i32 + by).clamp(i32::from(!matches!(self.sport, Sport::Laps | Sport::Gold)), 7) as u8 }
+            Act::Skill(by) => { self.sound(Snd::Press); self.settings.skill = (self.settings.skill as i32 + by).clamp(0, 2) as u8 }
+            Act::Laps(by) => { self.sound(Snd::Press); self.settings.laps = (self.settings.laps as i32 + by).clamp(1, 9) as u8 }
+            Act::Quick => {
+                let b = if self.ride == 0 { self.bench.build.clone() } else { let mut b = racers::ready(self.sport, self.ride - 1); dress(&mut b, self.ride as u64); b };
+                if let Err(why) = may_start(&b, self.here()) { self.sound(Snd::Refuse); return self.say(why) }
+                save::save_settings(&self.settings);
+                self.sound(Snd::Go);
+                (self.quick, self.tries) = (true, 0);
+                self.start(b, None);
+            }
+            Act::BuildForIt => {
+                self.sound(Snd::Press);
+                if self.ride > 0 { let mut b = racers::ready(self.sport, self.ride - 1); dress(&mut b, self.ride as u64); self.bench.load(b); self.bench.centre(); self.ride = 0 }
+                self.jump(&[Screen::Games, Screen::Bench]);
+            }
+            Act::WithFriends => {
+                let (kind, level) = (Match::of(self.sport), self.level as u8);
+                match Online::host(&self.settings) {
+                    Ok(mut o) => { if let Some(p) = o.party() { p.set_rules(|r| (r.kind, r.rounds) = (kind, 3)); p.set_rules(|r| r.level = level) } self.enter_room(o) }
+                    Err(e) => self.say(e),
+                }
+            }
+            Act::Racer(i) => {
+                let Some(r) = racers::ALL.get(i) else { return };
+                let b = r.build();
+                if let Some(p) = b.parts.iter().find(|p| !self.bench.owns(p.def())) {
+                    self.sound(Snd::Refuse);
+                    return self.say(format!("It uses a part you do not have here yet: {}", p.def().name));
+                }
+                self.sound(Snd::Place);
+                self.bench.load(b);
+                self.bench.centre();
+                self.act(Act::ToBench);
+                self.say(format!("{} is on the mat. Make it yours! Undo brings back what was there.", r.name));
+            }
             Act::Battle => match Online::practice(&self.settings, 3) {
                 Ok(mut o) => { if let Some(p) = o.party() { p.set_rules(|r| (r.kind, r.rounds) = (Match::Battle, 3)) } self.enter_room(o) }
                 Err(e) => self.say(e),
@@ -1060,7 +1155,7 @@ impl Game {
         self.save();
         self.sound(Snd::Go);
         self.start(b, None);
-        if self.settings.tips && self.tries >= 3 && self.mode == Mode::Story && self.tries % 3 == 0 {
+        if self.settings.tips && self.tries >= 3 && self.mode == Mode::Story && self.tries.is_multiple_of(3) {
             self.say(format!("Tip: {}", self.here().tip));
         }
     }
@@ -1073,6 +1168,40 @@ impl Game {
         self.plays += 1;
         let mut p = match &self.course {
             Some(l) if level == OWN => Play::on(self.plays, OWN, self.stage, l.clone(), vec![(b, 0.0)], 0, false),
+            _ if !matches!(levels::number(level).sport, Sport::Cross | Sport::Battle) => {
+                let sport = levels::number(level).sport;
+                let mut all = vec![(b, 0.0)];
+                let first = self.tries as usize + if self.quick { self.ride } else { 0 };
+                for k in 0..self.settings.rivals as usize {
+                    let mut other = racers::ready(sport, first + k);
+                    dress(&mut other, self.plays + k as u64);
+                    all.push((other, 0.0));
+                }
+                if sport == Sport::Football { for (i, b) in all.iter_mut().enumerate() { shirt(&mut b.0, i) } }
+                let n = all.len();
+                let mut p = Play::new(self.plays, level, all, 0, true);
+                p.terms(levels::number(level).bell, self.settings.laps);
+                p.robots = (1..n).map(|m| (m, fighters::Trigger::Always)).collect();
+                p.skill = [0.35, 0.7, 1.0][self.settings.skill as usize % 3];
+                p.wait = 3.0;
+                self.sport = sport;
+                (self.wrong, self.countdown, self.stood) = (0.0, 4, Default::default());
+                p
+            }
+            _ if levels::number(level).ring > 0.0 && self.quick => {
+                let mut all = vec![(b, 0.0)];
+                let mut robots = Vec::new();
+                for k in 0..self.settings.rivals.max(1) as usize {
+                    let f = (self.tries as usize + self.ride + k * 5) % fighters::ALL.len();
+                    let mut other = fighters::ALL[f].build();
+                    dress(&mut other, self.plays + k as u64);
+                    all.push((other, 0.0));
+                    robots.push((k + 1, fighters::ALL[f].trigger));
+                }
+                let mut p = Play::new(self.plays, level, all, 0, true);
+                p.robots = robots;
+                p
+            }
             _ if levels::number(level).ring > 0.0 => {
                 // Somebody to try it on; a different one every time.
                 let k = (self.tries as usize + 1) % fighters::ALL.len();
@@ -1091,7 +1220,7 @@ impl Game {
         p.pilot = pilot;
         self.play = Some(p);
         self.result = None;
-        let base: &[Screen] = match self.mode { Mode::Story => &[Screen::Story, Screen::Bench, Screen::Drive], Mode::Creative => &[Screen::Bench, Screen::Drive], Mode::Online => &[Screen::Room, Screen::Bench, Screen::Drive] };
+        let base: &[Screen] = match self.mode { Mode::Story => &[Screen::Story, Screen::Bench, Screen::Drive], Mode::Creative if self.quick => &[Screen::Games, Screen::Drive], Mode::Creative => &[Screen::Bench, Screen::Drive], Mode::Online => &[Screen::Room, Screen::Bench, Screen::Drive] };
         if self.trying { self.jump(&[Screen::Makers, Screen::Maker, Screen::Drive]) } else { self.jump(base) }
     }
 
@@ -1171,7 +1300,7 @@ impl Game {
         self.maker.listen();
         self.tick_demo(dt);
 
-        let live = matches!(self.screen(), Screen::Drive | Screen::Results) || self.mode == Mode::Online;
+        let live = matches!(self.screen(), Screen::Drive | Screen::Results | Screen::Standings) || self.mode == Mode::Online;
         let slow = crate::play::speed_of(&self.settings);
         if let Some(p) = self.play.as_mut().filter(|_| live) {
             if p.is_remote() { p.glide(dt) } else {
@@ -1181,12 +1310,18 @@ impl Game {
             }
         }
         self.hear();
+        self.count_down();
+        self.look_out(dt);
         let Some(p) = &self.play else { return };
         if self.driving() && !p.is_remote() && p.me < p.builds.len() {
             let (over, fell, done) = (p.over, p.now.fell[p.me], p.now.finished[p.me].is_some());
             if p.is_battle() {
                 if done && over <= dt * 1.5 { self.sound(Snd::Win); self.say("You win!") }
                 if done && over > 5.0 { self.act(Act::Retry) }
+            } else if p.is_contest() {
+                if done && over <= dt * 1.5 { self.sound(Snd::Win) }
+                if over > if fell { 2.6 } else { 2.0 } { self.compare(); self.go(Screen::Standings) }
+                return;
             } else {
                 if done && self.result.is_none() { self.finish() }
                 if done && over > 1.1 { self.go(Screen::Results) }
@@ -1207,12 +1342,60 @@ impl Game {
         }
     }
 
+    /// Three, two, one before a game against robots.
+    fn count_down(&mut self) {
+        let Some(p) = self.play.as_ref().filter(|p| !p.is_remote() && p.is_contest() && self.screens.last() == Some(&Screen::Drive)) else { return };
+        let c = p.wait.ceil().max(0.0) as i32;
+        if c == self.countdown { return }
+        self.countdown = c;
+        self.version += 1;
+        self.sound(if c == 0 { Snd::Go } else { Snd::Count });
+    }
+
+    /// Says when somebody is going round the wrong way, and keeps the table up to date.
+    fn look_out(&mut self, dt: f32) {
+        let Some(p) = &self.play else { return };
+        let Some(b) = &p.now.board else { return };
+        let now = (b.order.clone(), p.now.finished.iter().flatten().count());
+        if now != self.stood && self.screens.last() == Some(&Screen::Standings) { self.version += 1 }
+        self.stood = now;
+        let road = &p.course.road;
+        if road.line.is_empty() { return }
+        let Some(row) = b.rows.get(p.me) else { return };
+        let v = p.now.focus[p.me] - p.before.focus[p.me];
+        let back = v.dot(road.way(row.way as i32)) < -0.04 && p.now.speed[p.me] > 5.0;
+        self.wrong = if back { self.wrong + dt } else { (self.wrong - dt * 3.0).max(0.0) }.min(2.0);
+    }
+
+    /// The end of a contest: a best run is kept to race against.
+    fn compare(&mut self) {
+        let Some(p) = &self.play else { return };
+        let (number, me) = (p.level, p.me);
+        if p.course.sport != Sport::Laps || p.is_remote() || p.now.board.as_ref().is_some_and(|b| b.rows.len() > 1) { return }
+        let Some(time) = p.now.finished[me] else { return };
+        if self.best.get(&number).is_none_or(|b| time < b.time) { self.best.insert(number, p.trace(time)); }
+    }
+
+    /// Once round: is it the best ever here?
+    fn lap(&mut self) {
+        let Some(p) = &self.play else { return };
+        let Some(row) = p.now.board.as_ref().and_then(|b| b.rows.get(p.me)).copied().filter(|r| r.last > 0.0) else { return };
+        let name = p.course.name.to_string();
+        let old = self.settings.best_laps.get(&name).copied();
+        if old.is_none_or(|o| row.last < o - 0.005) {
+            self.settings.best_laps.insert(name, row.last);
+            save::save_settings(&self.settings);
+            self.say(if let Some(o) = old { format!("{:.2} s. A new best lap, by {:.2}!", row.last, o - row.last) } else { format!("First lap here: {:.2} s", row.last) });
+        } else { self.say(format!("{:.2} s", row.last)) }
+    }
+
     fn hear(&mut self) {
         let Some(p) = &mut self.play else { return };
         let me = p.focus(p.me.min(p.builds.len().saturating_sub(1)));
         let (mine, battle) = (p.me, p.is_battle());
         let mut gone = Vec::new();
         let mut back = 0;
+        let mut lap = false;
         let pop = |pops: &mut Vec<Pop>, at: Vec3, say: &'static str, big: f32, colour: u32| {
             // One word at a time in one spot.
             if battle && pops.len() < 7 && !pops.iter().any(|q| q.age < 0.35 && q.at.distance(at) < 6.0 && q.big >= big) {
@@ -1263,10 +1446,27 @@ impl Game {
                     if machine == mine { self.pops.push(Pop { at: at + Vec3::Y * 2.5, say: "+1", big: 0.9, colour: 0xffcc22, age: 0.0, life: 0.8, lean: 0.0 }) }
                     (Snd::Coin, at)
                 }
+                Event::Lap { at, machine, .. } => {
+                    if machine != mine { continue }
+                    lap = true;
+                    (Snd::Star(3), at)
+                }
+                Event::Boost { at, machine } => {
+                    if machine == mine { self.shake = (self.shake + 0.35).min(1.0) }
+                    (Snd::Boost, at)
+                }
+                Event::Goal { at, team } => {
+                    self.shake = 1.0;
+                    let ours = team == oz_brick::sim::contest::team(mine);
+                    self.pops.push(Pop { at: at + Vec3::Y * 9.0, say: if ours { "Goal!" } else { "Against us!" }, big: 2.2, colour: if team == 0 { 0xff6a50 } else { 0x58a8ff }, age: 0.0, life: 2.0, lean: 0.0 });
+                    (Snd::Goal, me)
+                }
+                Event::Whistle => (Snd::Whistle, me),
                 _ => continue,
             };
             if self.sounds.len() < 24 { self.sounds.push((s, Some(at))) }
         }
+        if lap { self.lap() }
         if back > 0 && let Some(s) = self.slot_mut() { s.falls += back }
         for m in gone.into_iter().filter(|m| *m != mine) {
             let name = self.online.as_ref().and_then(|o| o.room.players.iter().find(|q| q.machine.map(|k| k as usize) == Some(m)).map(|q| q.name.clone())).or_else(|| self.play.as_ref().and_then(|p| p.builds.get(m)).map(|b| b.name.clone()));
@@ -1311,16 +1511,17 @@ impl Game {
         let step = |v: u16, by: i32, size: i32, lo: i32, hi: i32| (v as i32 + by * size).clamp(lo, hi) as u16;
         p.set_rules(|r| match which {
             0 => { let i = Match::ALL.iter().position(|m| *m == r.kind).unwrap_or(0) as i32; r.kind = Match::ALL[(i + by).rem_euclid(Match::ALL.len() as i32) as usize] }
-            1 if r.kind == Match::Battle => {
-                let n = arenas::all().len() as i32 + 1;
-                let at = (if r.level == 0 { 0 } else { r.level as i32 - arenas::FIRST as i32 + 1 } + by).rem_euclid(n);
-                r.level = if at == 0 { 0 } else { (arenas::FIRST as i32 + at - 1) as u8 };
+            1 if r.kind.sport() != Sport::Cross => {
+                let all = levels::places(r.kind.sport());
+                let at = all.iter().position(|n| *n == r.level as usize).map_or(0, |i| i as i32 + 1) + by;
+                r.level = match at.rem_euclid(all.len() as i32 + 1) { 0 => 0, i => all[i as usize - 1] as u8 };
             }
             1 => r.level = (if r.level == crate::net::HOMEMADE { 0 } else { r.level as i32 } + by).rem_euclid(levels::all().len() as i32 + 1) as u8,
             2 => r.rounds = step(r.rounds as u16, by, 1, 1, 20) as u8,
             3 => r.build_time = step(r.build_time, by, 30, 30, 1200),
-            4 => r.drive_time = step(r.drive_time, by, 10, 20, 300),
+            4 => r.drive_time = step(r.drive_time, by, 10, 20, 600),
             5 => r.all_parts = !r.all_parts,
+            7 => r.laps = (r.laps as i32 + by).clamp(1, 9) as u8,
             _ => r.bump = !r.bump,
         });
     }
@@ -1369,9 +1570,8 @@ impl Game {
         // Whoever is out looks on over the shoulder of somebody who is not.
         let out = self.play.as_ref().filter(|p| p.is_remote() && phase == Phase::Drive && p.now.fell.get(p.me) == Some(&true));
         self.lying = if out.is_some() { self.lying + dt } else { 0.0 };
-        if self.lying > 2.2 && let Some(p) = out {
-            if let Some(m) = (0..p.builds.len()).find(|m| p.now.finished[*m].is_none() && !p.now.fell[*m]) { (self.watching, self.lying) = (Some(m), 0.0) }
-        }
+        if self.lying > 2.2 && let Some(p) = out
+            && let Some(m) = (0..p.builds.len()).find(|m| p.now.finished[*m].is_none() && !p.now.fell[*m]) { (self.watching, self.lying) = (Some(m), 0.0) }
         let me = self.watching.or(mine).unwrap_or(0);
         if let Some(machines) = o.machines.take() {
             self.plays += 1;
@@ -1407,7 +1607,7 @@ impl Game {
                     self.open_bench(if keep.parts.iter().all(|p| p.def().unlock <= owned) { keep } else { Bench::default().build });
                     self.jump(&[Screen::Room, Screen::Bench]);
                     let bare = self.here().ring > 0.0 && self.bench.build.parts.is_empty();
-                    self.say(format!("Round {}: {}{}", round.1, self.here().name, if bare { ". Ready-made robots are in the Garage" } else { "" }));
+                    self.say(format!("Round {}: {}{}", round.1, self.here().name, if bare { ". Ready-made machines are in the Garage" } else { "" }));
                     self.sound(Snd::Go);
                 }
                 Phase::Drive => { self.countdown = -1; self.jump(&[Screen::Room, Screen::Drive]) }
@@ -1464,6 +1664,12 @@ impl Game {
         let used: Vec<u8> = b.wires.iter().filter_map(|w| match w.from { Source::Channel(c) => Some(c), Source::Part(_) => None }).collect();
         (0..CHANNELS as u8).filter(|c| used.contains(c)).any(|c| b.channels[c as usize].plus.iter().chain(&b.channels[c as usize].minus).any(|c| matches!(c, Ctl::RUp | Ctl::RDown | Ctl::RLeft | Ctl::RRight)))
     }
+}
+
+/// Paints a machine in the colour of its team.
+pub fn shirt(b: &mut Build, k: usize) {
+    let c = if oz_brick::sim::contest::team(k) == 0 { [0xe2, 0x3b, 0x2e] } else { [0x1f, 0x7a, 0xc8] };
+    for p in &mut b.parts { if matches!(p.def().family, Family::Beams | Family::Plates | Family::Motors) { p.colour = c } }
 }
 
 /// Colours for show machines, so the title screen is not all grey.
@@ -1688,5 +1894,54 @@ mod tests {
         let mut g = game();
         wait(&mut g, 3.0, Pad::default());
         assert!(g.demo.is_some());
+    }
+
+    #[test]
+    fn every_game_against_robots_from_the_title_to_the_table_and_again() {
+        for (sport, _) in [(Sport::Laps, 0), (Sport::Battle, 0), (Sport::Gold, 0), (Sport::Hill, 0), (Sport::Sumo, 0), (Sport::Football, 0)] {
+            let mut g = game();
+            (g.settings.rivals, g.settings.laps) = (2, 1);
+            g.act(Act::Go(Screen::Games));
+            assert_eq!(g.screen(), Screen::Games);
+            g.act(Act::Sport(sport));
+            assert!(levels::places(sport).contains(&g.level));
+            g.act(Act::Quick);
+            assert!(g.driving(), "{sport:?}: {:?}", g.screen());
+            assert_eq!(g.play.as_ref().unwrap().builds.len(), 3);
+            if sport == Sport::Battle { continue }
+            assert!(g.play.as_ref().unwrap().wait > 2.0);
+            wait(&mut g, 2.0, Pad::default());
+            assert_eq!(g.play.as_ref().unwrap().now.time, 0.0, "nobody moves before go");
+            for _ in 0..300 { if g.screen() == Screen::Standings { break } wait(&mut g, 1.0, Pad::default()) }
+            assert_eq!(g.screen(), Screen::Standings, "{sport:?} never ends");
+            assert_eq!(g.play.as_ref().unwrap().now.board.as_ref().unwrap().order.len(), 3);
+            g.act(Act::Afresh);
+            assert!(g.driving() && g.play.as_ref().unwrap().wait > 2.0);
+            // Back from there to the games, and on to the title.
+            g.act(Act::Go(Screen::Games));
+            assert!(g.play.is_none() && g.screen() == Screen::Games);
+            g.act(Act::Back);
+            assert_eq!(g.screen(), Screen::Title);
+        }
+    }
+
+    #[test]
+    fn alone_on_a_track_the_best_run_and_the_best_lap_are_kept() {
+        let mut g = game();
+        (g.settings.rivals, g.settings.laps) = (0, 1);
+        g.act(Act::Go(Screen::Games));
+        g.act(Act::Quick);
+        assert_eq!(g.play.as_ref().unwrap().builds.len(), 1);
+        for _ in 0..60 * 240 {
+            if g.screen() == Screen::Standings { break }
+            // A robot's hands on the player's controls.
+            let pad = { let p = g.play.as_mut().unwrap(); let s = p.sim.as_mut().unwrap(); racers::mind(s, 0); racers::play(s, 0, 1.0) };
+            g.tick(1.0 / 60.0, pad);
+        }
+        assert_eq!(g.screen(), Screen::Standings);
+        assert!(g.best.contains_key(&g.level));
+        assert!(g.settings.best_laps.values().all(|t| *t > 5.0) && g.settings.best_laps.len() == 1);
+        g.act(Act::ToBench);
+        assert!(g.building() && !g.bench.build.parts.is_empty(), "the machine that was driven is on the bench");
     }
 }

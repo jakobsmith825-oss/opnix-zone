@@ -13,16 +13,17 @@ pub fn all() -> &'static [Level] {
 }
 
 /// Where the ground is in places seen from close to it, and in rooms seen from a table.
-const LOW: f32 = -10.0;
+pub(super) const LOW: f32 = -10.0;
 
-struct Ring(Level, f32);
+pub(super) struct Ring(pub(super) Level, pub(super) f32);
 
 impl Ring {
     /// An arena `half` studs from its middle to each side, its surface at `y`.
-    fn new(name: &'static str, place: Place, blurb: &'static str, half: f32, y: f32) -> Self {
+    pub(super) fn new(name: &'static str, place: Place, blurb: &'static str, half: f32, y: f32) -> Self {
         let mut l = Level::new(name, place, blurb, "Break their receiver, throw them out, or stop them moving for twelve seconds.");
         l.start = vec3(0.0, y, 0.0);
         l.ring = half * 0.68;
+        l.sport = Sport::Battle;
         l.floor = y - 5.0;
         l.goal = Zone::new([-half - 4.0, y - 60.0, -half - 4.0], [half + 4.0, y + 90.0, half + 4.0]);
         l.room = vec3(20.0, 14.0, 20.0);
@@ -30,19 +31,19 @@ impl Ring {
         Self(l, half)
     }
 
-    fn block(mut self, lo: [f32; 3], hi: [f32; 3], ground: Ground, colour: u32) -> Self {
+    pub(super) fn block(mut self, lo: [f32; 3], hi: [f32; 3], ground: Ground, colour: u32) -> Self {
         let up = Vec3::Y * self.0.start.y;
         self.0.blocks.push(Block::span(Vec3::from_array(lo) + up, Vec3::from_array(hi) + up, ground, colour));
         self
     }
 
-    fn floor(self, thick: f32, ground: Ground, colour: u32) -> Self {
+    pub(super) fn floor(self, thick: f32, ground: Ground, colour: u32) -> Self {
         let h = self.1;
         self.block([-h, -thick, -h], [h, 0.0, h], ground, colour)
     }
 
     /// All the way round, with the colours taking turns.
-    fn wall(mut self, high: f32, ground: Ground, colours: [u32; 2]) -> Self {
+    pub(super) fn wall(mut self, high: f32, ground: Ground, colours: [u32; 2]) -> Self {
         let h = self.1;
         let n = (h / 4.0).round() as i32;
         let w = h / n as f32;
@@ -57,26 +58,26 @@ impl Ring {
         self
     }
 
-    fn mover(mut self, block: Block, by: Vec3, time: f32, spin: Vec3) -> Self {
+    pub(super) fn mover(mut self, block: Block, by: Vec3, time: f32, spin: Vec3) -> Self {
         self.0.movers.push(Mover { block, by, time, button: None, spin, swing: Vec3::ZERO });
         self
     }
 
     /// A saw blade standing up through a slot in the floor.
-    fn saw(self, x: f32, z: f32, r: f32) -> Self {
+    pub(super) fn saw(self, x: f32, z: f32, r: f32) -> Self {
         let y = self.0.start.y;
         self.mover(Block { at: vec3(x, y - r * 0.45, z), size: vec3(r * 2.0, 0.5, r * 2.0), rot: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), form: Form::Drum, ..Block::span(Vec3::ZERO, Vec3::ONE, Ground::Metal, CHROME) }, Vec3::ZERO, 1.0, Vec3::Z * 14.0)
             .block([x - r, -0.02, z - 0.9], [x + r, 0.06, z - 0.5], Ground::Metal, YELLOW).block([x - r, -0.02, z + 0.5], [x + r, 0.06, z + 0.9], Ground::Metal, YELLOW)
     }
 
     /// A slope up towards the middle from one side: dir is the way up.
-    fn ramp(mut self, x: f32, z: f32, size: Vec3, turn: f32, ground: Ground, colour: u32) -> Self {
+    pub(super) fn ramp(mut self, x: f32, z: f32, size: Vec3, turn: f32, ground: Ground, colour: u32) -> Self {
         let y = self.0.start.y;
         self.0.blocks.push(Block { at: vec3(x, y + size.y * 0.5, z), size, rot: Quat::from_rotation_y(turn), form: Form::Ramp, ..Block::span(Vec3::ZERO, Vec3::ONE, ground, colour) });
         self
     }
 
-    fn with(mut self, f: impl FnOnce(&mut Level)) -> Self {
+    pub(super) fn with(mut self, f: impl FnOnce(&mut Level)) -> Self {
         f(&mut self.0);
         self
     }

@@ -5,7 +5,7 @@
 
 use bevy::math::{Quat, Vec3, vec3};
 use oz_brick::{
-    level::{Ground, Level, Place},
+    level::{Ground, Level, Place, Sport},
     part::Prim,
     sim::{Pose, Sim, Thing},
 };
@@ -1474,8 +1474,8 @@ impl Set {
     /// than the lane the room was furnished around.
     fn settle(&mut self, level: &Level) {
         let up = Vec3::Y * (ground(level.place) - FLOOR);
-        let wide = level.blocks.iter().map(|b| b.at.z.abs() + if level.ring > 0.0 { b.size.z.max(b.size.x) } else { (b.rot * Vec3::X * b.size.x).z.abs() + (b.rot * Vec3::Z * b.size.z).z.abs() } * 0.5).fold(0.0, f32::max);
-        let out = if level.ring > 0.0 || wide > 22.0 { (wide + 5.0 - CLEAR).max(0.0) } else { 0.0 };
+        let wide = level.blocks.iter().map(|b| b.at.z.abs() + if level.sport == Sport::Battle { b.size.z.max(b.size.x) } else { (b.rot * Vec3::X * b.size.x).z.abs() + (b.rot * Vec3::Z * b.size.z).z.abs() } * 0.5).fold(0.0, f32::max);
+        let out = if level.ring > 0.0 || wide > 22.0 { (wide + if level.road.line.is_empty() { 5.0 } else { 13.0 } - CLEAR).max(0.0) } else { 0.0 };
         let aside = |z: f32| if z < 0.0 { -out } else { out };
         // Floors and walls get longer instead, so that no gap opens.
         let shift = |b: &mut Bit, by: f32| match &mut b.prim {
@@ -1652,11 +1652,12 @@ mod tests {
     #[test]
     fn nothing_stands_in_the_lane() {
         let mut bad = Vec::new();
-        for (i, level) in oz_brick::levels::all().iter().chain(oz_brick::levels::arenas::all()).enumerate() {
+        for (i, level) in oz_brick::levels::all().iter().chain(oz_brick::levels::arenas::all()).chain(oz_brick::levels::tracks::all()).chain(oz_brick::levels::fields::all()).enumerate() {
             let floor = ground(level.place);
-            // An arena is as wide as its widest piece.
-            let wide = if level.ring > 0.0 { level.ring / 0.68 + 1.0 } else { CLEAR };
-            let (near, end) = if level.ring > 0.0 { (-wide, wide) } else { ends(level) };
+            // An arena is as wide as its widest piece, a track as far as its floor goes.
+            let edge = |way: Vec3| level.blocks.iter().map(|b| (b.at * way).element_sum().abs() + ((b.rot * Vec3::X * b.size.x * way).element_sum().abs() + (b.rot * Vec3::Z * b.size.z * way).element_sum().abs()) * 0.5).fold(0.0, f32::max);
+            let wide = match level.sport { Sport::Cross => CLEAR, Sport::Battle => level.ring / 0.68 + 1.0, _ => edge(Vec3::Z) };
+            let (near, end) = match level.sport { Sport::Cross => ends(level), Sport::Battle => (-wide, wide), _ => (-edge(Vec3::X), edge(Vec3::X)) };
             let set = around(level, i as u32);
             assert!(set.bits.len() + set.loose.len() > 80, "{} is bare: {}", level.name, set.bits.len());
             assert!(set.bits.len() < 1500 * rooms(level).len() && set.lamps.len() <= 16 * rooms(level).len(), "{} is too much: {} bits, {} lamps", level.name, set.bits.len(), set.lamps.len());

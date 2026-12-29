@@ -16,7 +16,7 @@ use bevy::{
 };
 use oz_brick::{
     build::{Build, Finish},
-    level::{Block, Form, Ground, Level},
+    level::{Block, Form, Ground, Level, Place},
     part::{Material, Prim},
     sim::Pose,
 };
@@ -176,7 +176,7 @@ struct Still(HashMap<Key, Shape>);
 
 impl Still {
     fn of(&mut self, ground: Ground, colour: u32, glow: f32, shell: bool) -> &mut Shape {
-        self.0.entry((ground, colour, glow.to_bits(), shell)).or_insert_with(Shape::new)
+        self.0.entry((ground, colour, glow.to_bits(), shell)).or_default()
     }
 
     fn bit(&mut self, x: &scenery::Bit, shell: bool) {
@@ -217,7 +217,7 @@ pub fn room(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level
         let root = commands.spawn((Stage, Moves::Prop(level.props.len() + i), Transform::from_translation(mid), Visibility::default())).id();
         let mut looks: HashMap<(Ground, u32, u32), Shape> = HashMap::default();
         for x in bits {
-            let s = looks.entry((x.ground, x.colour, x.glow.to_bits())).or_insert_with(Shape::new);
+            let s = looks.entry((x.ground, x.colour, x.glow.to_bits())).or_default();
             s.at(Transform::from_translation(x.at - mid).with_rotation(x.rot));
             match x.prim {
                 Prim::Block(size) => { s.block(size, 0.35); }
@@ -313,6 +313,16 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
         for i in 0..(x.wide / 2.0) as i32 { still.of(Ground::Paper, if i % 2 == 0 { 0xffffff } else { 0x5fd06a }, 0.0, false).at(Transform::from_translation(x.at + vec3(0.0, 0.03, 1.0 - x.wide * 0.5 + i as f32 * 2.0))).block(vec3(1.2, 0.08, 2.0), 0.01); }
     }
     let mut made = still.spawn(commands, kit, b);
+    if !level.road.line.is_empty() { made.append(&mut road(commands, kit, b, level)) }
+    if level.hill > 0.0 {
+        // A glowing ring around what counts as the top.
+        let mut s = Shape::new();
+        let r = level.hill;
+        let top = level.blocks.iter().filter(|x| x.at.x.abs() < 1.0 && x.at.z.abs() < 1.0).map(|x| x.at.y + x.size.y * 0.5).fold(level.start.y, f32::max);
+        for k in 0..40 { let t = k as f32 * std::f32::consts::TAU / 40.0; if (t.cos() * r).abs() < 8.0 && (t.sin() * r).abs() < 8.0 { s.at(Transform::from_xyz(t.cos() * r * 0.8, top + 0.04, t.sin() * r * 0.8).with_rotation(Quat::from_rotation_y(-t))).block(vec3(0.5, 0.08, 1.1), 0.02); } }
+        for k in 0..32 { let t = k as f32 * std::f32::consts::TAU / 32.0; s.at(Transform::from_xyz(t.cos() * 7.0, top + 0.04, t.sin() * 7.0).with_rotation(Quat::from_rotation_y(-t))).block(vec3(0.6, 0.08, 1.2), 0.02); }
+        made.push(commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(kit.surface(b, Ground::Plastic, 0xffc21e, 1.6)), NotShadowCaster)).id());
+    }
     for (i, x) in level.checks.iter().enumerate() {
         for on in [false, true] {
             let mut s = Shape::new();
@@ -397,6 +407,74 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
         s.at(Transform::from_translation((w.lo + w.hi) * 0.5)).block(w.hi - w.lo - vec3(0.0, 0.0, 0.1), 0.02);
         made.push(commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(wet.clone()), NotShadowCaster)).id());
     }
+    made
+}
+
+/// The road of a racetrack: one long ribbon with white edges, kerbs in the bends, a start line
+/// with a gantry over it, and arrows that glow where it pushes.
+fn road(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level) -> Vec<Entity> {
+    let r = &level.road;
+    let n = r.line.len() as i32;
+    let mut made = Vec::new();
+    // A flat strip from `a` to `z` studs right of the middle, over the pieces `on` agrees to.
+    let mut strip = |a: f32, z: f32, up: f32, ground: Ground, colour: u32, glow: f32, on: &dyn Fn(i32) -> bool| {
+        let mut s = Shape::new();
+        let edge = |i: i32, by: f32| { let w = r.way(i); r.at(i) + vec3(-w.z, 0.0, w.x) * by + Vec3::Y * up };
+        for i in (0..n).filter(|i| on(*i)) {
+            let corner: Vec<u32> = [(i, a), (i, z), (i + 1, z), (i + 1, a)].iter().map(|(k, by)| s.vert(edge(*k, *by), Vec3::Y, vec2(*k as f32 * 0.25, *by * 0.12))).collect();
+            s.tri(corner[0], corner[1], corner[2]);
+            s.tri(corner[0], corner[2], corner[3]);
+        }
+        let look = kit.surface(b, ground, colour, glow);
+        commands.spawn((Stage, Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(look), NotShadowCaster)).id()
+    };
+    let h = r.wide * 0.5;
+    let (tar, line) = match level.place {
+        Place::Beach => (0xc9a868, 0xffffff), Place::Winter => (0xb9d4e4, 0x2f6fb0), Place::Moon => (0x77746e, 0xffffff), Place::Party => (0x8a5a3c, 0xffffff), Place::Bedroom => (0x3d434c, 0xffe27a), _ => (0x3a3f47, 0xffffff),
+    };
+    // Bends, a little before and after as well.
+    let bend = |i: i32| r.way(i - 5).angle_between(r.way(i + 5)) > 0.42;
+    made.push(strip(-h, h, 0.05, Ground::Concrete, tar, 0.0, &|_| true));
+    for s in [-1.0_f32, 1.0] {
+        let (a, z) = ((s * h).min(s * (h - 0.5)), (s * h).max(s * (h - 0.5)));
+        made.push(strip(a, z, 0.08, Ground::Paper, line, 0.0, &|i| !bend(i)));
+        let (a, z) = ((s * h).min(s * (h - 1.3)), (s * h).max(s * (h - 1.3)));
+        made.push(strip(a, z, 0.09, Ground::Plastic, 0xd8382c, 0.0, &|i| bend(i) && i.rem_euclid(4) < 2));
+        made.push(strip(a, z, 0.09, Ground::Plastic, 0xf6f4ee, 0.0, &|i| bend(i) && i.rem_euclid(4) >= 2));
+    }
+    made.push(strip(-0.25, 0.25, 0.08, Ground::Paper, line, 0.0, &|i| i.rem_euclid(6) < 3 && (3..n - 3).contains(&i)));
+    let mut still = Still::default();
+    let (at, way) = (r.at(0), r.way(0));
+    let turn = Quat::from_rotation_y((-way.z).atan2(way.x));
+    let place = |p: Vec3| Transform::from_translation(at + turn * p).with_rotation(turn);
+    let squares = (r.wide / 1.5) as i32;
+    for i in 0..squares { for k in 0..3 { still.of(Ground::Paper, if (i + k) % 2 == 0 { 0x15171b } else { 0xf6f4ee }, 0.0, false).at(place(vec3(k as f32 * 1.5 - 1.5, 0.1, (i as f32 + 0.5 - squares as f32 * 0.5) * 1.5))).block(vec3(1.5, 0.05, 1.5), 0.01); } }
+    // Boxes to start from.
+    for k in 0..8 {
+        let i = -5 - (k / 2) * 8 - (k % 2) * 3 + 2;
+        let (p, w) = (r.at(i), r.way(i));
+        let q = Quat::from_rotation_y((-w.z).atan2(w.x));
+        let z = r.wide * if k % 2 == 0 { -0.24 } else { 0.24 };
+        still.of(Ground::Paper, 0xf6f4ee, 0.0, false).at(Transform::from_translation(p + q * vec3(0.0, 0.09, z)).with_rotation(q)).block(vec3(0.35, 0.05, r.wide * 0.36), 0.01);
+    }
+    // The gantry, with lamps under it.
+    let (side, high) = (h + 1.8, 15.0);
+    for z in [-side, side] {
+        still.of(Ground::Metal, 0x30353d, 0.0, false).at(place(vec3(0.0, high * 0.5, z))).block(vec3(1.0, high, 1.0), 0.1);
+        still.of(Ground::Plastic, 0xe0b13c, 0.0, false).at(place(vec3(0.0, 0.6, z))).block(vec3(2.0, 1.2, 2.0), 0.15);
+    }
+    still.of(Ground::Plastic, 0xd8382c, 0.0, false).at(place(vec3(0.0, high + 1.0, 0.0))).block(vec3(1.4, 3.0, side * 2.0 + 1.6), 0.15);
+    for i in 0..(side * 2.0 / 1.5) as i32 { for k in 0..2 { if (i + k) % 2 == 0 { still.of(Ground::Paper, 0xf6f4ee, 0.0, false).at(place(vec3(-0.72, high + 0.35 + k as f32 * 1.3, (i as f32 + 0.5) * 1.5 - side))).block(vec3(0.06, 1.3, 1.5), 0.01); } } }
+    for i in 0..5 { still.of(Ground::Glass, if i < 4 { 0xff4030 } else { 0x4cff70 }, 3.0, false).at(place(vec3(-0.4, high - 1.0, (i as f32 - 2.0) * 2.4)).with_rotation(turn * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.6, 0.8); }
+    // Pads that push: three arrows each.
+    for x in &level.boosts {
+        let turn = Quat::from_rotation_y((-x.way.z).atan2(x.way.x));
+        still.of(Ground::Metal, 0x20242a, 0.0, false).at(Transform::from_translation(x.at + Vec3::Y * 0.1).with_rotation(turn)).block(vec3(8.0, 0.06, 8.4), 0.02);
+        for k in 0..3 { for z in [-1.0_f32, 1.0] {
+            still.of(Ground::Plastic, 0x35d0ff, 4.0, false).at(Transform::from_translation(x.at + turn * vec3(k as f32 * 2.4 - 2.6, 0.16, z * 1.7)).with_rotation(turn * Quat::from_rotation_y(z * 0.8))).block(vec3(0.7, 0.08, 4.4), 0.02);
+        } }
+    }
+    made.extend(still.spawn(commands, kit, b));
     made
 }
 
@@ -501,7 +579,7 @@ pub fn come_off(mut commands: Commands, game: Option<Res<crate::game::Game>>, mu
 }
 
 /// Puts everything that moves where the snap says.
-pub fn follow(snap: &Snap, moving: &mut Query<(&Moves, &mut Transform)>) {
+pub fn follow<F: bevy::ecs::query::QueryFilter>(snap: &Snap, moving: &mut Query<(&Moves, &mut Transform), F>) {
     for (what, mut at) in moving {
         let pose = match *what {
             Moves::Body(m, i) => snap.bodies.get(m).and_then(|m| m.get(i)),

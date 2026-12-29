@@ -7,6 +7,7 @@
 //! * [`level`], [`levels`] - obstacle courses as data.
 //! * [`sim`] - all of it running: rigid bodies, drivetrains, ropes, power, water, triggers.
 //! * [`fighters`] - ready-made robots for battles, and their drivers.
+//! * [`racers`] - ready-made machines for tracks and pitches, and robots that can play every game.
 //! * [`designs`], [`proven`] - reference machines and the drivers that prove each level can be won.
 
 pub mod build;
@@ -19,4 +20,5 @@ pub mod level;
 pub mod levels;
 pub mod part;
 pub mod proven;
+pub mod racers;
 pub mod sim;

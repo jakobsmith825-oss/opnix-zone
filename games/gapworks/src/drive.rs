@@ -51,6 +51,8 @@ pub struct View {
     way: u8,
     /// Which way the machine points, for riding along.
     nose: Vec3,
+    /// The run `nose` belongs to.
+    turned: u64,
     /// The settings the camera was made with.
     lens: String,
 }
@@ -81,9 +83,10 @@ pub fn plugin(app: &mut App) {
     let mut game = Game::new(save::load_settings());
     game.dev = std::env::var_os("GAPWORKS_DEV").is_some();
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
-        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, lens: String::new() })
+        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, turned: 0, lens: String::new() })
         .add_systems(Startup, (crate::font::install, tags::setup))
         .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystems).before(UiSystems::Focus))
+        .add_systems(PostUpdate, fresh.before(TransformSystems::Propagate))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
         .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
 }
@@ -160,8 +163,8 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
                 Key::Enter => return game.act(Act::Enter),
                 Key::Backspace => game.act(Act::Rub),
                 Key::Escape => return game.act(Act::Back),
-                Key::Space => { game.text.push(' '); game.version += 1 }
-                Key::Character(s) if !ctrl(&keys) => { game.text.push_str(s); game.version += 1 }
+                Key::Space if game.text.chars().count() < 60 => { game.text.push(' '); game.version += 1 }
+                Key::Character(s) if !ctrl(&keys) && game.text.chars().count() < 60 => { game.text.push_str(s); game.version += 1 }
                 Key::Character(s) if s.as_str() == "v" => game.act(Act::PasteText),
                 _ => {}
             }
@@ -296,6 +299,13 @@ pub fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyC
     }
 }
 
+/// What has just been put up is where it belongs before anybody sees it.
+fn fresh(game: Res<Game>, mut moving: Query<(&Moves, &mut Transform), Added<Moves>>) {
+    if moving.is_empty() { return }
+    let run = if on_title(&game) { game.demo.as_ref() } else { game.play.as_ref() };
+    if let Some(p) = run { scene::follow(&p.blend(), &mut moving) }
+}
+
 fn on_title(game: &Game) -> bool {
     game.play.is_none() && game.demo.is_some() && !game.screens.contains(&Screen::Bench) && !game.screens.contains(&Screen::Story) && !game.screens.contains(&Screen::Maker)
 }
@@ -388,13 +398,13 @@ fn picture(game: Res<Game>, mut lights: Query<&mut DirectionalLight>, mut eyes: 
     }
 }
 
-/// With solid menus every button gets an edge.
+/// Every button has an edge: seen under the pointer, and always with solid menus.
 fn outlines(mut commands: Commands, game: Res<Game>, fresh: Query<Entity, Added<ui::Does>>) {
-    if game.settings.contrast { for e in &fresh { commands.entity(e).insert(Outline::new(px(2.0), px(0.0), ui::INK)); } }
+    for e in &fresh { commands.entity(e).insert(Outline::new(px(2.0), px(-2.0), if game.settings.contrast { ui::INK } else { Color::NONE })); }
 }
 
 /// In menus the D-pad and arrow keys jump from button to button; Enter presses.
-fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
+fn hop(game: Res<Game>, time: Res<Time<Real>>, mut held: Local<f32>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
     if game.building() || game.driving() || game.making() || game.listen.is_some() || game.bind.is_some() { return }
     let typing = game.screen() == Screen::Typing;
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
@@ -403,15 +413,28 @@ fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pa
         if key(KeyCode::Enter) { mouse.press(MouseButton::Left) }
         if keys.just_released(KeyCode::Enter) { mouse.release(MouseButton::Left) }
     }
-    let way = vec2((pad(GamepadButton::DPadRight) || key(KeyCode::ArrowRight)) as i32 as f32 - (pad(GamepadButton::DPadLeft) || key(KeyCode::ArrowLeft)) as i32 as f32, (pad(GamepadButton::DPadDown) || key(KeyCode::ArrowDown)) as i32 as f32 - (pad(GamepadButton::DPadUp) || key(KeyCode::ArrowUp)) as i32 as f32);
-    if way == Vec2::ZERO { return }
+    let down = |b: GamepadButton, k: KeyCode| (pads.iter().any(|g| g.pressed(b)) || !typing && keys.pressed(k)) as i32 as f32;
+    let fresh = [GamepadButton::DPadRight, GamepadButton::DPadLeft, GamepadButton::DPadDown, GamepadButton::DPadUp].into_iter().any(pad) || [KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowDown, KeyCode::ArrowUp].into_iter().any(key);
+    let way = vec2(down(GamepadButton::DPadRight, KeyCode::ArrowRight) - down(GamepadButton::DPadLeft, KeyCode::ArrowLeft), down(GamepadButton::DPadDown, KeyCode::ArrowDown) - down(GamepadButton::DPadUp, KeyCode::ArrowUp));
+    if way == Vec2::ZERO { *held = 0.0; return }
+    // Held down it goes on by itself, after a moment.
+    *held = if fresh { 0.42 } else { *held - time.delta_secs() };
+    if !fresh && *held > 0.0 { return }
+    if !fresh { *held = 0.11 }
     let from = window.physical_cursor_position().unwrap_or(window.physical_size().as_vec2() * vec2(0.5, 0.1));
-    let spots: Vec<Vec2> = all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation))).map(|(_, at, ..)| at.translation).collect();
-    if let Some(p) = next_spot(from, way, &spots) {
+    let seen = || all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation)));
+    let spots: Vec<Vec2> = seen().map(|(_, at, ..)| at.translation).collect();
+    let over = seen().any(|(node, at, ..)| ((from - at.translation).abs() * 2.0).cmple(node.size()).all());
+    if let Some(p) = if over { next_spot(from, way, &spots) } else { first_spot(&spots) } {
         let p = p / window.scale_factor();
         v.pointer = p;
         window.set_cursor_position(Some(p));
     }
+}
+
+/// Where to begin when the pointer is on nothing: top left, as one reads.
+fn first_spot(spots: &[Vec2]) -> Option<Vec2> {
+    spots.iter().copied().min_by(|a, b| (a.y + a.x * 0.3).total_cmp(&(b.y + b.x * 0.3)))
 }
 
 /// The nearest spot that way; what lies straight ahead counts as nearer.
@@ -487,7 +510,8 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         o.pitch = o.pitch.clamp(0.05, 1.4);
         o.far = o.far.clamp(18.0, 140.0);
         // Behind the scenery on the far side there is nothing to see.
-        o.yaw = o.yaw.clamp(-1.9, 1.5);
+        let chase = !title && game.camera == 0 && game.play.as_ref().is_some_and(|p| p.is_contest());
+        o.yaw = if chase { (o.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI } else { o.yaw.clamp(-1.9, 1.5) };
         let run = if title { game.demo.as_ref() } else { game.play.as_ref() };
         let way = if title { 0 } else { game.camera };
         if v.way != way {
@@ -496,7 +520,7 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         }
         if let Some(p) = run.filter(|_| way == 4) {
             // Stands still and sees it all.
-            let (a, b) = if p.is_battle() { let out = Vec3::X * p.course.ring * 1.6; (p.course.start - out, p.course.start + out) } else { (p.course.start, p.course.goal.lo) };
+            let (a, b) = if p.course.ring > 0.0 { let out = Vec3::X * p.course.ring * 1.6; (p.course.start - out, p.course.start + out) } else { (p.course.start, p.course.goal.lo) };
             o.focus = o.focus.lerp((a + b) * 0.5, 1.0 - (-4.0 * dt).exp());
             if p.now.time < 0.1 { o.far = ((b.x - a.x).abs() * 0.95 + 45.0).min(140.0) }
         } else if let Some(p) = run {
@@ -508,7 +532,16 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         }
         v.drive = o;
         o.far *= s.cam_distance;
-        o.focus += vec3(6.0, 1.0, 0.0);
+        if let Some(p) = game.play.as_ref().filter(|_| chase) {
+            // Behind the machine, wherever it is heading; looking around is on top of that.
+            let nose = (p.body(p.me, 0).rot * Vec3::X * vec3(1.0, 0.0, 1.0)).normalize_or(v.nose);
+            let nose = if (p.body(p.me, 0).rot * Vec3::Y).y > 0.2 { nose } else { v.nose };
+            if v.turned != p.id { (v.turned, v.nose) = (p.id, nose) }
+            v.nose = v.nose.lerp(nose, 1.0 - (-3.2 * dt).exp()).normalize_or(nose);
+            o.yaw = (-v.nose.x).atan2(-v.nose.z) + v.drive.yaw + 0.75;
+            o.far *= 0.74;
+            o.focus += v.nose * 7.0 + Vec3::Y;
+        } else { o.focus += vec3(6.0, 1.0, 0.0) }
         if title { (o.yaw, o.pitch, o.far) = (-0.6 + (game.clock * 0.07).sin() * 0.3, 0.3, 58.0); o.focus.x -= 10.0; }
     }
     // Down among the furniture something may stand in the way: look from higher up, and only
@@ -516,7 +549,7 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
     let from = |pitch: f32| vec3(o.yaw.sin() * pitch.cos(), pitch.sin(), o.yaw.cos() * pitch.cos());
     let (mut room, mut lift) = (1.0_f32, 0.0_f32);
     let sim = if title || table || make { None } else { game.play.as_ref().and_then(|p| p.sim.as_ref()) };
-    if let Some(sim) = sim.filter(|s| o.focus.y < s.level.floor) {
+    if let Some(sim) = sim.filter(|s| o.focus.y < s.level.floor || s.contest.is_some() && game.camera == 0) {
         // Three looks side by side, so that a chair leg counts before it is right in front.
         let side = vec3(o.yaw.cos(), 0.0, -o.yaw.sin()) * 1.5;
         let clear = |lift: f32| [-1.0, 0.0, 1.0].into_iter().map(|s| sim.sight(o.focus + vec3(-6.0, 1.0, 0.0), o.focus + side * s + from((o.pitch + lift).min(1.45)) * o.far)).fold(1.0_f32, f32::min);

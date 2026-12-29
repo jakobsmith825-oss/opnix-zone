@@ -5,7 +5,7 @@
 //! matches over the loopback without a window.
 
 use crate::{play::{Frame, Play}, save::{Settings, sound}};
-use oz_brick::{build::Build, control::Pad, designs::{Design, Style}, level::Level, fighters, levels::{self, arenas, custom::Plan}};
+use oz_brick::{build::Build, control::Pad, designs::{Design, Style}, level::{Level, Sport}, fighters, levels::{self, custom::Plan}, racers};
 use oz_net::{ClientEvent, HostEvent, meet::{Attempt, Lobby, Progress}, rendezvous::Boards};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -14,7 +14,7 @@ pub const PORT: u16 = 27_690;
 /// Frames a second from the host.
 pub const FRAMES: f32 = 20.0;
 pub const MOST: usize = 8;
-const VERSION: u16 = 4;
+const VERSION: u16 = 5;
 /// `Rules::level` and `Room::level` for a level the host made.
 pub const HOMEMADE: u8 = 255;
 /// Robots have numbers from here on.
@@ -41,16 +41,27 @@ pub enum Match {
     Together,
     /// Machines break each other in an arena; the last one going wins.
     Battle,
+    /// Laps round a track.
+    Prix,
+    Gold,
+    Hill,
+    Sumo,
+    Football,
 }
 
 impl Match {
-    pub const ALL: [Match; 4] = [Match::Race, Match::Battle, Match::Thrifty, Match::Together];
+    pub const ALL: [Match; 9] = [Match::Race, Match::Prix, Match::Battle, Match::Gold, Match::Hill, Match::Sumo, Match::Football, Match::Thrifty, Match::Together];
     pub fn name(self) -> &'static str {
         match self {
-            Match::Race => "Race",
+            Match::Race => "Race to the flag",
             Match::Thrifty => "Fewest parts",
             Match::Together => "Co-op",
             Match::Battle => "Battle",
+            Match::Prix => "Grand prix",
+            Match::Gold => "Gold rush",
+            Match::Hill => "King of the hill",
+            Match::Sumo => "Sumo",
+            Match::Football => "Football",
         }
     }
     pub fn blurb(self) -> &'static str {
@@ -59,8 +70,34 @@ impl Match {
             Match::Thrifty => "Get across with fewer parts than the others.",
             Match::Together => "Everyone has to get across. Tow, push and carry each other.",
             Match::Battle => "Break the other machines. Out when your receiver breaks, when you leave the arena, or when you do not move for twelve seconds.",
+            Match::Prix => "Laps round a small racetrack. Shoving is allowed.",
+            Match::Gold => "Pick up more gold studs than the others before the bell.",
+            Match::Hill => "Stand closest to the middle of the hill. Thirty seconds up there win.",
+            Match::Sumo => "Push the others off the table. The last one on it wins.",
+            Match::Football => "Two teams and a ball. Five goals win.",
         }
     }
+    /// What kind of place it is played in.
+    pub fn sport(self) -> Sport {
+        match self {
+            Match::Race | Match::Thrifty | Match::Together => Sport::Cross,
+            Match::Battle => Sport::Battle,
+            Match::Prix => Sport::Laps,
+            Match::Gold => Sport::Gold,
+            Match::Hill => Sport::Hill,
+            Match::Sumo => Sport::Sumo,
+            Match::Football => Sport::Football,
+        }
+    }
+    /// The one played in such a place.
+    pub fn of(sport: Sport) -> Self {
+        Match::ALL.into_iter().find(|m| m.sport() == sport).unwrap_or(Match::Race)
+    }
+}
+
+/// What is played in a level. The host's own are always crossings.
+pub fn sport_of(level: u8) -> Sport {
+    if level == HOMEMADE { Sport::Cross } else { levels::number(level as usize).sport }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,11 +111,13 @@ pub struct Rules {
     /// Every part, or only what the level's story place has.
     pub all_parts: bool,
     pub bump: bool,
+    /// Grand prix: how many times round.
+    pub laps: u8,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Self { kind: Match::Race, level: 0, rounds: 5, build_time: 240, drive_time: 60, all_parts: false, bump: false }
+        Self { kind: Match::Race, level: 0, rounds: 5, build_time: 240, drive_time: 60, all_parts: false, bump: false, laps: 3 }
     }
 }
 
@@ -105,6 +144,8 @@ pub struct Player {
     pub dealt: u16,
     pub kills: u8,
     pub left: u8,
+    /// In a contest: gold studs, seconds or goals.
+    pub points: u16,
 }
 
 impl Player {
@@ -214,7 +255,7 @@ impl Party {
         // Colours nobody has yet come first.
         let taken = |c: u8| self.room.players.iter().any(|p| p.paint == c);
         let paint = (0..8).map(|k| (paint + k) % 8).find(|c| !taken(*c)).unwrap_or(paint % 8);
-        self.room.players.push(Player { id, name: if name.is_empty() { format!("Player {}", self.room.players.len() + 1) } else { name }, paint, ready: id >= ROBOTS, score: 0, gained: 0, time: None, reach: 0.0, parts: 0, machine: None, ping: 0, wins: 0, lasted: 0.0, dealt: 0, kills: 0, left: 0 });
+        self.room.players.push(Player { id, name: if name.is_empty() { format!("Player {}", self.room.players.len() + 1) } else { name }, paint, ready: id >= ROBOTS, score: 0, gained: 0, time: None, reach: 0.0, parts: 0, machine: None, ping: 0, wins: 0, lasted: 0.0, dealt: 0, kills: 0, left: 0, points: 0 });
         self.changed = true;
     }
 
@@ -263,11 +304,12 @@ impl Party {
 
     /// Every robot builds something that has been seen to win here, if the parts allow it.
     fn robots_build(&mut self) {
-        if self.room.rules.kind == Match::Battle {
+        let sport = self.room.rules.kind.sport();
+        if sport != Sport::Cross {
             let from = self.roll();
             for i in 0..self.robots.len() {
-                let (id, k) = (self.robots[i].id, (from + i * 4) % fighters::ALL.len());
-                let mut b = fighters::ALL[k].build();
+                let (id, k) = (self.robots[i].id, (from + i * if sport == Sport::Battle { 4 } else { 1 }) % racers::count(sport));
+                let mut b = racers::ready(sport, k);
                 crate::game::dress(&mut b, id);
                 self.robots[i].fighter = self.hand_in(id, b).then_some(k);
             }
@@ -293,9 +335,12 @@ impl Party {
             change(&mut self.room.rules);
             let r = &mut self.room.rules;
             // Battles have places of their own, and everything goes there.
-            if (r.kind == Match::Battle) != (r.level as usize >= arenas::FIRST && r.level != HOMEMADE) { r.level = 0 }
-            if r.kind == Match::Battle && was != Match::Battle { (r.all_parts, r.drive_time) = (true, r.drive_time.max(120)) }
-            if was == Match::Battle && r.kind != Match::Battle { r.drive_time = 60 }
+            let sport = r.kind.sport();
+            if r.level != 0 && sport != sport_of(r.level) { r.level = 0 }
+            if r.kind != was && sport != was.sport() {
+                r.all_parts |= sport != Sport::Cross;
+                r.drive_time = match sport { Sport::Cross => 60, Sport::Laps => 240, Sport::Battle | Sport::Hill => 120, Sport::Gold => 90, Sport::Sumo => 75, Sport::Football => 150 };
+            }
             if self.room.rules.level != HOMEMADE { self.room.homemade = None }
             self.changed = true;
         }
@@ -384,14 +429,16 @@ impl Party {
         let count = levels::STORY as u64;
         // Surprises climb: early rounds early levels.
         let spread = (count / self.room.rules.rounds.max(1) as u64).max(1);
-        let arenas = arenas::all().len() as u64;
-        self.room.level = if self.room.rules.kind == Match::Battle {
-            // One arena after the other, from the chosen one or from anywhere.
-            let from = if self.room.rules.level == 0 { if self.room.round == 1 { self.seed >> 33 } else { self.room.level as u64 - arenas::FIRST as u64 + 5 } } else { self.room.rules.level as u64 - arenas::FIRST as u64 + self.room.round as u64 - 1 };
-            (arenas::FIRST as u64 + from % arenas) as u8
+        let sport = self.room.rules.kind.sport();
+        self.room.level = if sport != Sport::Cross {
+            // One place after the other, from the chosen one or from anywhere.
+            let all = levels::places(sport);
+            let at = |n: u8| all.iter().position(|k| *k == n as usize).unwrap_or(0);
+            let next = if self.room.rules.level != 0 { at(self.room.rules.level) + self.room.round as usize - 1 } else if self.room.round == 1 { (self.seed >> 33) as usize } else { at(self.room.level) + 1 };
+            all[next % all.len()] as u8
         } else if self.room.rules.level == HOMEMADE { HOMEMADE } else if self.room.rules.level == 0 { ((self.room.round as u64 - 1) * spread + (self.seed >> 33) % spread + 1).min(count) as u8 } else { (self.room.rules.level as u64 + self.room.round as u64 - 2).min(if self.room.rules.level as usize > levels::STORY { levels::all().len() as u64 } else { count } - 1) as u8 + 1 };
         self.phase(Phase::Build, self.room.rules.build_time as f32);
-        for p in &mut self.room.players { (p.gained, p.time, p.reach, p.machine) = (0, None, 0.0, None); (p.lasted, p.dealt, p.kills, p.left) = (0.0, 0, 0, 0); }
+        for p in &mut self.room.players { (p.gained, p.time, p.reach, p.machine) = (0, None, 0.0, None); (p.lasted, p.dealt, p.kills, p.left, p.points) = (0.0, 0, 0, 0, 0); }
         self.robots_build();
     }
 
@@ -432,6 +479,8 @@ impl Party {
         if n == 0 { return self.score() }
         // Up to three abreast; without bumping they stand closer, so all can be seen.
         let lane = |i: usize| if bump { ((i % 3) as f32 - (n.min(3) - 1) as f32 * 0.5) * 8.0 } else { (i as f32 - (n - 1) as f32 * 0.5) * (12.0 / (n - 1).max(1) as f32).min(5.0) };
+        let teams = self.room.rules.kind == Match::Football;
+        for (i, b) in self.builds.iter_mut().enumerate() { if teams { crate::game::shirt(&mut b.1, i) } }
         let start: Vec<(Build, f32)> = self.builds.iter().enumerate().map(|(i, b)| (b.1.clone(), lane(i))).collect();
         for (i, (id, b)) in self.builds.clone().iter().enumerate() {
             if let Some(p) = self.player(*id) { (p.machine, p.parts) = (Some(i as u8), b.parts.len() as u16) }
@@ -444,13 +493,15 @@ impl Party {
             Some((_, l)) if self.room.level == HOMEMADE => Play::on(self.runs, crate::maker::OWN, crate::maker::OWN, l.clone(), start, usize::MAX, bump),
             _ => Play::new(self.runs, self.room.level as usize, start, usize::MAX, bump),
         });
+        let (bell, laps) = (self.drive_time(), self.room.rules.laps);
+        if let Some(a) = self.arena.as_mut().filter(|a| a.is_contest()) { a.terms(bell, laps) }
         self.starts = self.arena.iter().flat_map(|a| a.now.focus.iter().map(|f| f.x)).collect();
         self.phase(Phase::Drive, self.drive_time() + COUNTDOWN);
     }
 
     /// A long course needs longer, whatever the rules say.
     fn drive_time(&self) -> f32 {
-        (self.room.rules.drive_time as f32).max(if self.room.rules.kind == Match::Battle { 0.0 } else { self.course().length() * 0.3 })
+        (self.room.rules.drive_time as f32).max(if self.room.rules.kind.sport() != Sport::Cross { 0.0 } else { self.course().length() * 0.3 })
     }
 
     fn drive(&mut self, dt: f32) {
@@ -463,6 +514,11 @@ impl Party {
                 for p in &self.room.players {
                     let Some(m) = p.machine.map(|m| m as usize).filter(|m| *m < sim.machines.len()) else { continue };
                     let robot = self.robots.iter().find(|r| r.id == p.id);
+                    if sim.contest.is_some() && robot.is_some() {
+                        sim.machines[m].pad = if gone > 0.3 { racers::play(sim, m, 0.85 - 0.05 * m as f32) } else { Pad::default() };
+                        racers::mind(sim, m);
+                        continue;
+                    }
                     sim.machines[m].pad = match robot {
                         Some(Robot { fighter: Some(f), .. }) => if gone > 0.5 { fighters::hunt(sim, m, fighters::ALL[*f].trigger) } else { Pad::default() },
                         Some(r) => r.plan.as_ref().filter(|_| gone > r.sleepy && arena.now.finished[m].is_none()).map_or(Pad::default(), |(d, s)| d.pad(*s, sim, m)),
@@ -498,6 +554,16 @@ impl Party {
             if self.room.left <= 0.0 || end.is_some_and(|t| sim.time > t + 3.0) { self.score() }
             return;
         }
+        if let Some(board) = &arena.now.board {
+            for p in &mut self.room.players {
+                let Some((m, row)) = p.machine.and_then(|m| Some((m, board.rows.get(m as usize)?))) else { continue };
+                (p.points, p.reach) = (row.points as u16, if sport_of(self.room.level) == Sport::Laps { row.way.max(0) as f32 * 2.0 } else { p.reach });
+                if board.winners.contains(&m) && p.time.is_none() { p.time = board.over }
+            }
+            let over = board.over;
+            if self.room.left <= -4.0 || over.is_some_and(|t| arena.now.time > t + 3.5) { self.score() }
+            return;
+        }
         let done = self.room.players.iter().filter_map(|p| p.machine).all(|m| arena.now.finished[m as usize].is_some() || arena.now.fell[m as usize]);
         if self.room.left <= 0.0 || done {
             self.score();
@@ -506,12 +572,29 @@ impl Party {
 
     fn score(&mut self) {
         let kind = self.room.rules.kind;
+        let board = self.arena.as_ref().and_then(|a| a.now.board.clone());
         let players = &mut self.room.players;
         let racers = players.iter().filter(|p| p.machine.is_some()).count();
         self.room.won = racers > 0 && players.iter().all(|p| p.machine.is_none() || p.time.is_some());
         if kind == Match::Together {
             let gain = if self.room.won { 10 } else { 0 };
             for p in players.iter_mut() { p.gained = gain; p.score += gain; p.wins += (gain > 0) as u8; }
+        } else if let Some(board) = board {
+            let sport = kind.sport();
+            for p in players.iter_mut() {
+                let Some(m) = p.machine else { continue };
+                let (place, won) = (board.place(m as usize), board.winners.contains(&m));
+                p.gained = match sport {
+                    // A team wins, loses or draws together.
+                    Sport::Football => if won { 10 } else if board.winners.is_empty() { 4 } else { 1 },
+                    Sport::Gold | Sport::Hill if p.points == 0 => 0,
+                    Sport::Laps if p.time.is_none() => u16::from(p.reach > 50.0) * 2,
+                    _ if won => 10,
+                    _ => [8, 7, 5, 4, 3, 2, 2, 1][place.min(7)],
+                };
+                p.score += p.gained;
+                p.wins += won as u8;
+            }
         } else if kind == Match::Battle {
             // The last one going, then who lasted longest; at the bell, who is in the best shape.
             let mut order: Vec<usize> = (0..players.len()).filter(|i| players[*i].machine.is_some()).collect();
@@ -556,7 +639,7 @@ fn levels_winners(level: u8, homemade: Option<usize>) -> Vec<(u8, Design, Style)
 }
 
 pub fn parts_level(room: &Room) -> u8 {
-    if room.rules.all_parts || room.rules.kind == Match::Battle || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { levels::means(room.level).max(6) }
+    if room.rules.all_parts || room.rules.kind.sport() != Sport::Cross || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { levels::means(room.level).max(6) }
 }
 
 pub enum Link {
@@ -896,7 +979,7 @@ mod tests {
         assert!(p.room.rules.all_parts && p.room.rules.level == 0);
         for _ in 0..3 { assert!(p.add_robot()) }
         p.start();
-        assert!(p.room.level as usize >= arenas::FIRST);
+        assert!(p.room.level as usize >= oz_brick::levels::arenas::FIRST);
         for _ in 0..80 * 30 {
             p.tick(1.0 / 30.0);
             p.out.clear();
@@ -913,5 +996,31 @@ mod tests {
         assert_eq!(p.room.rules.level, 203);
         p.set_rules(|r| r.kind = Match::Race);
         assert_eq!(p.room.rules.level, 0);
+    }
+
+    #[test]
+    fn every_kind_of_game_is_played_and_scored_among_robots() {
+        for kind in [Match::Prix, Match::Gold, Match::Hill, Match::Sumo, Match::Football] {
+            let mut p = Party::new("Ann", 0, 7);
+            p.set_rules(|r| { r.kind = kind; });
+            p.set_rules(|r| { r.rounds = 1; r.build_time = 1; r.drive_time = if kind == Match::Prix { 200 } else { 60 }; r.laps = 1; });
+            for _ in 0..3 { assert!(p.add_robot()) }
+            p.start();
+            assert_eq!(sport_of(p.room.level), kind.sport());
+            for _ in 0..260 * 30 {
+                p.tick(1.0 / 30.0);
+                p.out.clear();
+                if p.room.phase == Phase::Score { break }
+            }
+            assert_eq!(p.room.phase, Phase::Score, "{kind:?} never ends");
+            let robots: Vec<&Player> = p.room.players.iter().filter(|q| q.robot()).collect();
+            assert!(robots.iter().all(|r| r.machine.is_some()), "{kind:?}");
+            assert!(robots.iter().map(|r| r.gained as u32).sum::<u32>() > 0, "{kind:?}: nobody gets anything");
+            if matches!(kind, Match::Prix) { assert!(robots.iter().any(|r| r.time.is_some()), "nobody got round") }
+            // Back to crossing gaps: the level goes back as well.
+            p.to_lobby();
+            p.set_rules(|r| r.kind = Match::Race);
+            assert_eq!(p.room.rules.level, 0);
+        }
     }
 }

@@ -3,6 +3,62 @@
 use glam::{Quat, Vec3, vec3};
 use std::borrow::Cow;
 
+/// What is played in a level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Sport {
+    /// From the mat to the flag.
+    #[default]
+    Cross,
+    /// Break the others.
+    Battle,
+    /// Round and round a track.
+    Laps,
+    /// Most gold studs.
+    Gold,
+    /// Longest on the hill.
+    Hill,
+    /// Last one on the table.
+    Sumo,
+    /// Two teams and a ball.
+    Football,
+}
+
+/// A racetrack: a line that ends where it begins, a point every [`Road::STEP`] studs. The first
+/// is on the finishing line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Road {
+    pub line: Vec<Vec3>,
+    pub wide: f32,
+    pub laps: u8,
+}
+
+impl Road {
+    pub const STEP: f32 = 2.0;
+
+    fn index(&self, i: i32) -> usize {
+        i.rem_euclid(self.line.len().max(1) as i32) as usize
+    }
+    /// Any number is a place on the road: it goes round.
+    pub fn at(&self, i: i32) -> Vec3 {
+        self.line.get(self.index(i)).copied().unwrap_or_default()
+    }
+    /// The way on, level with the ground.
+    pub fn way(&self, i: i32) -> Vec3 {
+        let d = self.at(i + 1) - self.at(i - 1);
+        vec3(d.x, 0.0, d.z).normalize_or(Vec3::X)
+    }
+    pub fn length(&self) -> f32 {
+        self.line.len() as f32 * Self::STEP
+    }
+}
+
+/// Speeds up whoever drives over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Boost {
+    pub at: Vec3,
+    pub way: Vec3,
+}
+
 /// Where a level takes place: sets the scenery, light and music.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Place {
@@ -135,12 +191,14 @@ pub struct Block {
     pub ghost: bool,
     /// A conveyor: carries what stands on it along x (studs a second).
     pub flow: f32,
+    /// Polished: things slide along it whatever it is made of.
+    pub slick: bool,
 }
 
 impl Block {
     /// A box given by its lowest and highest corners.
     pub fn span(lo: Vec3, hi: Vec3, ground: Ground, colour: u32) -> Self {
-        Self { at: (lo + hi) * 0.5, size: hi - lo, rot: Quat::IDENTITY, form: Form::Box, ground, colour, ghost: false, flow: 0.0 }
+        Self { at: (lo + hi) * 0.5, size: hi - lo, rot: Quat::IDENTITY, form: Form::Box, ground, colour, ghost: false, flow: 0.0, slick: false }
     }
 
     pub fn turned(mut self, rot: Quat) -> Self {
@@ -280,8 +338,17 @@ pub struct Level {
     pub par_time: f32,
     /// Largest machine that may start (studs).
     pub room: Vec3,
-    /// How far from the middle the machines of a battle start; 0 = not made for battles.
+    /// How far from the middle machines start that do not go from here to there; 0 = they do.
     pub ring: f32,
+    pub sport: Sport,
+    pub road: Road,
+    pub boosts: Vec<Boost>,
+    /// Football: where the ball has to go for the first and for the second team to be scored on.
+    pub nets: Vec<Zone>,
+    /// How far from the middle still counts as on the hill.
+    pub hill: f32,
+    /// Seconds a contest takes.
+    pub bell: f32,
 }
 
 impl Level {
@@ -290,6 +357,7 @@ impl Level {
             name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), checks: Vec::new(), coins: Vec::new(), rooms: Vec::new(), gravity: 1.0,
             blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
             start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0), ring: 0.0,
+            sport: Sport::Cross, road: Road::default(), boosts: Vec::new(), nets: Vec::new(), hill: 0.0, bell: 90.0,
         }
     }
 

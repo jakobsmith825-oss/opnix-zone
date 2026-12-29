@@ -121,7 +121,9 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
                 if !bolt { let far = at.distance(*to); toss(d, 1, DUST, *at, (*to - *at) / (far / 170.0).max(0.05), 0.0, 0.9, (far / 170.0).max(0.05), 0.0, 0.0) }
                 toss(d, 5, SMOKE, *at, (*to - *at).normalize_or_zero() * 8.0, 3.0, 0.6, 0.5, -2.0, 3.0);
             }
-            (Snd::Win, _) if p.is_battle() => toss(d, 120, PAPER, p.focus(p.me) + Vec3::Y * 4.0, Vec3::Y * 24.0, 15.0, 0.5, 2.8, 22.0, 1.3),
+            (Snd::Boost, Some(at)) => { flash(*at, 6e5); toss(d, 16, BOLT, *at - Vec3::Y, Vec3::Y * 3.0, 9.0, 0.3, 0.45, 6.0, 1.0) }
+            (Snd::Goal, _) => for m in 0..p.builds.len() { toss(d, 40, PAPER, p.focus(m) + Vec3::Y * 8.0, Vec3::Y * 18.0, 14.0, 0.5, 2.4, 22.0, 1.3) },
+            (Snd::Win, _) if p.is_battle() || p.is_contest() => toss(d, 120, PAPER, p.focus(p.me) + Vec3::Y * 4.0, Vec3::Y * 24.0, 15.0, 0.5, 2.8, 22.0, 1.3),
             (Snd::Win, _) => {
                 let goal = (p.course.goal.lo + p.course.goal.hi) * 0.5;
                 for z in [-9.0, 9.0] { toss(d, 90, PAPER, vec3(goal.x, p.course.goal.lo.y + 1.0, goal.z + z), vec3(0.0, 26.0, -z * 0.7), 9.0, 0.5, 2.8, 22.0, 1.3) }

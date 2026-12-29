@@ -2,7 +2,7 @@
 
 use crate::{game::{Game, Mode, Screen, Snd}, tunes::{self, Clip, Song}};
 use bevy::{audio::Volume, platform::collections::HashMap, prelude::*};
-use oz_brick::{level::Place, part::Device};
+use oz_brick::{level::{Place, Sport}, part::Device};
 use std::sync::{Arc, Mutex};
 
 /// Rendered on a thread of its own, so the game does not wait for its music.
@@ -76,6 +76,9 @@ fn voice(s: Snd) -> (Clip, f32, f32, bool) {
         Snd::Fall => (Clip::Fall, 0.5, 1.0, false),
         Snd::Star(n) => (Clip::Bell, 0.7, [1.0, 1.26, 1.5][(n.max(1) as usize - 1).min(2)], false),
         Snd::Coin => (Clip::Bell, 0.5, 2.0, false),
+        Snd::Boost => (Clip::Whoosh, 0.8, 1.0, false),
+        Snd::Goal => (Clip::Win, 0.8, 1.12, false),
+        Snd::Whistle => (Clip::Whistle, 0.6, 1.0, false),
         Snd::Unlock => (Clip::Unlock, 0.7, 1.0, false),
         Snd::Count => (Clip::Beep, 0.6, 1.0, false),
         Snd::Go => (Clip::Go, 0.5, 1.0, false),
@@ -99,7 +102,7 @@ fn play(mut commands: Commands, mut game: ResMut<Game>, mut speakers: ResMut<Spe
         if loud < 0.01 { continue }
         speakers.dice = speakers.dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let wobble = 0.95 + 0.1 * (speakers.dice >> 16) as f32 / 65536.0;
-        let fast = if matches!(snd, Snd::Star(_) | Snd::Count | Snd::Go | Snd::Win | Snd::Unlock) { fast } else { fast * wobble };
+        let fast = if matches!(snd, Snd::Star(_) | Snd::Count | Snd::Go | Snd::Win | Snd::Goal | Snd::Whistle | Snd::Unlock) { fast } else { fast * wobble };
         commands.spawn((Once, AudioPlayer(h), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud)).with_speed(fast)));
         said.push(clip);
         room -= 1;
@@ -135,7 +138,7 @@ fn motor(mut commands: Commands, windows: Query<&Window>, game: Res<Game>, time:
 fn wanted(game: &Game) -> Song {
     if game.mode == Mode::Online && game.screens.contains(&Screen::Room) && !matches!(game.screen(), Screen::Bench) { return Song::Party }
     if let Some(p) = game.play.as_ref().filter(|_| game.screens.contains(&Screen::Drive)) {
-        if p.is_battle() { return Song::Battle }
+        match p.course.sport { Sport::Battle | Sport::Sumo => return Song::Battle, Sport::Laps => return Song::Race, Sport::Gold | Sport::Football => return Song::Party, _ => {} }
         return if matches!(p.course.place, Place::Garage | Place::Workshop | Place::Museum | Place::Attic | Place::Moon | Place::Winter) { Song::Dusk } else { Song::Sunny };
     }
     if game.screens.contains(&Screen::Bench) || game.screens.contains(&Screen::Maker) { Song::Bench } else { Song::Title }

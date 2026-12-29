@@ -3,7 +3,7 @@
 
 use crate::{play::Snap, scene::{self, Bench, Kit, Moves, Quality, Ready, Stage}, scenery};
 use bevy::{app::AppExit, prelude::*, render::view::screenshot::{Screenshot, ScreenshotCaptured}};
-use oz_brick::{levels, proven, sim::Sim};
+use oz_brick::{level::Sport, levels, proven, sim::Sim};
 
 /// Quiet frames to wait for before each picture.
 const CALM: u32 = 3;
@@ -34,6 +34,17 @@ pub fn plugin(app: &mut App) {
 
 /// The first recorded winner, part of the way.
 fn moment(n: usize) -> (Vec<oz_brick::build::Build>, Snap) {
+    if !matches!(levels::number(n).sport, Sport::Cross | Sport::Battle) {
+        // GAPWORKS_AT: seconds into the game.
+        let seconds = std::env::var("GAPWORKS_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(5.0_f32);
+        let sim = oz_brick::racers::contest(levels::number(n), 6, seconds);
+        let mut builds: Vec<oz_brick::build::Build> = sim.machines.iter().map(|m| m.build.clone()).collect();
+        for (i, b) in builds.iter_mut().enumerate() { if sim.sport() == Sport::Football { crate::game::shirt(b, i) } else { crate::game::dress(b, i as u64) } }
+        // GAPWORKS_WIDE: from above, everything.
+        let wide = std::env::var("GAPWORKS_WIDE").is_ok();
+        let focus = if wide { vec![levels::number(n).start] } else { sim.receiver_at(0).into_iter().collect() };
+        return (builds, Snap { focus, ..Snap::of(&sim) });
+    }
     if levels::number(n).ring > 0.0 {
         // Four of the ready-made robots, about to meet.
         let sim = oz_brick::fighters::duel(levels::number(n), &[n % 12, (n + 1) % 12, (n + 3) % 12, (n + 9) % 12], 1.4);

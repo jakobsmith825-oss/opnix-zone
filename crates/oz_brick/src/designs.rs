@@ -58,7 +58,7 @@ pub fn chassis(name: &str, len: i32, level: u8) -> Build {
 
 /// A motor on each side of the spine with a wheel on it, skid-steered.
 pub fn driven_axle(b: &mut Build, x: i32, y: i32, motor: &str, wheel: &str) -> [PartId; 2] {
-    let long = if motor == "motor_big" { 3 } else { 2 };
+    let long = if matches!(motor, "motor_big" | "motor_race") { 3 } else { 2 };
     [1, -1].map(|side| {
         let rot = along_z(side > 0);
         // The big motor is two cells tall and wide; keep its body level with the spine.
@@ -215,7 +215,7 @@ impl Design {
                 for side in [1, -1] {
                     let t = b.add(if *long { "tread10" } else { "tread6" }, [0, 0, side], Orient(0));
                     b.wire(DRIVE, t, 1.0);
-                    b.wire(STEER, t, side as f32 * -1.0);
+                    b.wire(STEER, t, -(side as f32));
                 }
                 b.add("beam2", [n / 2 - 1, 1, 0], Orient(0));
                 b.add("receiver", [n / 2 - 1, 2, 0], Orient(0));
