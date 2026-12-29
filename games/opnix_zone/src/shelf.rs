@@ -34,6 +34,16 @@ fn room() -> f32 {
 const WIDE: f32 = 0.60;
 /// Text sizes are for a window this big, and grow and shrink with it.
 const DRAWN_FOR: Vec2 = Vec2::new(1280.0, 720.0);
+/// How large a game's name is, and how much of its letters' height one is wide.
+const TITLE: f32 = 30.0;
+const LETTER: f32 = 0.61;
+
+/// The size of the names: as large as they can be with a gap to the next one.
+fn title_size() -> f32 {
+    let longest = GAMES.iter().map(|g| g.title.len()).max().unwrap_or(1) as f32;
+    TITLE.min(DRAWN_FOR.x / room() * 0.88 / (longest * LETTER))
+}
+
 /// How bright a scene is that is not the chosen one.
 const ASIDE: f32 = 0.22;
 /// Slipstone's night sky, which the floor and the glossy things reflect.
@@ -263,9 +273,9 @@ fn write(mut commands: Commands, notice: Res<Notice>) {
         // A column for each game: the whole of it, scene and all, belongs to the mouse.
         page.spawn(Node { width: percent(100.0 * GAMES.len() as f32 / room()), align_self: AlignSelf::Center, flex_grow: 1.0, ..default() }).with_children(|row| {
             for (game, info) in GAMES.iter().enumerate() {
-                row.spawn((Item::Game(game), Node { flex_grow: 1.0, flex_basis: px(0), height: percent(100), flex_direction: FlexDirection::Column, justify_content: JustifyContent::FlexEnd, align_items: AlignItems::Center, row_gap: px(8), padding: UiRect::bottom(px(16)), ..default() })).with_children(|column| {
-                    column.spawn((Words::Title(game), words(info.title, 30.0, DIM)));
-                    column.spawn((Underline(Item::Game(game)), Node { width: px(190), height: px(4), ..default() }, BackgroundColor(Color::NONE)));
+                row.spawn((Item::Game(game), Node { flex_grow: 1.0, flex_basis: px(0), min_width: px(0), height: percent(100), flex_direction: FlexDirection::Column, justify_content: JustifyContent::FlexEnd, align_items: AlignItems::Center, row_gap: px(8), padding: UiRect::bottom(px(16)), ..default() })).with_children(|column| {
+                    column.spawn((Words::Title(game), words(info.title, title_size(), DIM)));
+                    column.spawn((Underline(Item::Game(game)), Node { width: percent(88), max_width: px(190), height: px(4), ..default() }, BackgroundColor(Color::NONE)));
                 });
             }
         });

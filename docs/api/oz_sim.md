@@ -3875,7 +3875,7 @@ pub struct HostLink {
     pub port: u16,
     /// Automatic router port forwarding, if attempted.
     pub router: Option<Arc<Mutex<PortStatus>>>,
-    /// Join-code matchmaking through a public board (internet hosts only).
+    /// Join-code matchmaking by code (internet hosts only).
     pub rendezvous: Option<Rendezvous>,
     /// Seconds a dropped player's robot waits for them before it is taken out of the match.
     pub grace: f32,
@@ -3888,7 +3888,7 @@ pub struct HostLink {
 * `pub fn resend_soon(&mut self)` - Send a full snapshot on the next frame.
 * `pub fn router_status(&self) -> Option<PortStatus>`
 * `pub fn join_code(&self) -> Option<String>` - The code friends type to join, if this host is reachable that way.
-* `pub fn public_addr(&self) -> Option<std::net::SocketAddr>` - Our address as the internet sees it (from STUN).
+* `pub fn public_addr(&self) -> Option<std::net::SocketAddr>` - Our address as the internet sees it.
 
 ```rust
 pub const ORPHAN_GRACE: f32 = 12.0;
@@ -3952,7 +3952,7 @@ Loopback-only hosts (tests, local experiments) skip LAN discovery and router set
 pub fn default_board() -> Boards
 ```
 
-The public boards join codes go through (see [`Boards::public`]).
+Message boards of one's own that join codes also go through; none unless set (see [`Boards::chosen`]).
 
 ```rust
 pub fn host_setup_with(
@@ -4232,7 +4232,7 @@ holds them where the authority put them.
 pub fn print_join_code(link: Res<NetLink>, mut said: Local<(bool, bool)>)
 ```
 
-Dedicated servers: prints the join code, and the public address once STUN answers.
+Dedicated servers: prints the join code, and the public address once it is known.
 
 
 ## `oz_sim::objective`

@@ -24,9 +24,9 @@ Underneath is one UDP socket per side with three lanes:
   Used for snapshots and pings, where only the newest state matters.
 
 UDP is what makes playing over the internet without a server or VPN
-possible: both sides learn their public address from a STUN server
-([`Host::discover_public_address`]), swap addresses through a public
-phone book nobody owns (`dht`; message boards too, [`rendezvous`]), and fire packets at each other
+possible: both sides learn their public address from a public
+phone book nobody owns (`dht`, [`Host::discover_public_address`]), swap addresses through
+the same (message boards of one's own too, [`rendezvous`]), and fire packets at each other
 ([`Host::punch`]) so both routers let the other side in.
 
 ```rust
@@ -41,7 +41,7 @@ pub type PeerId = u32;
 pub fn random_u64() -> u64
 ```
 
-A random 64-bit number from the clock and the address space; good enough for connection ids.
+A random 64-bit number nobody can guess: join codes and connection ids are made from these.
 
 ```rust
 pub enum HostEvent<In> {
@@ -61,9 +61,9 @@ The listening side. `In` is what clients send, `Out` is what the host sends.
 * `pub fn local_addr(&self) -> io::Result<SocketAddr>`
 * `pub fn v6_addr(&self) -> Option<SocketAddr>` - Our IPv6 address on the internet, if this machine has one. IPv6 has no address translation, so it gets through where IPv4 hole punching cannot.
 * `pub fn peer_count(&self) -> usize`
-* `pub fn meet_by_code(&mut self, code: &str)` - Asks public STUN servers what this socket looks like from the internet. Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
-* `pub fn discover_public_address(&mut self)`
-* `pub fn public_addr(&self) -> Option<SocketAddr>` - This host's address as the internet sees it, once STUN has answered.
+* `pub fn meet_by_code(&mut self, code: &str)` - Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
+* `pub fn discover_public_address(&mut self)` - Finds out what this socket looks like from the internet, without any company's server.
+* `pub fn public_addr(&self) -> Option<SocketAddr>` - This host's address as the internet sees it, once somebody has said so.
 * `pub fn punch(&mut self, addr: SocketAddr)` - Fires packets at `addr` for a few seconds so this side's router lets it in.
 * `pub fn punch_for(&mut self, addr: SocketAddr, time: Duration)`
 * `pub fn simulate_loss(&mut self, fraction: f32)` - Test hook: drop this fraction of every outgoing datagram.
@@ -100,7 +100,7 @@ of them until one answers.
 * `pub fn open() -> io::Result<Self>` - A client with no host yet.
 * `pub fn add_candidates(&mut self, addrs: &[SocketAddr])` - More places the host might be reachable (LAN, public, forwarded).
 * `pub fn meet_by_code(&mut self, code: &str)` - Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
-* `pub fn discover_public_address(&mut self)`
+* `pub fn discover_public_address(&mut self)` - Finds out what this socket looks like from the internet, without any company's server.
 * `pub fn public_addr(&self) -> Option<SocketAddr>`
 * `pub fn v6_addr(&self) -> Option<SocketAddr>` - See [`Host::v6_addr`].
 * `pub fn local_port(&self) -> u16`
@@ -121,6 +121,31 @@ pub fn normalize_address(input: &str) -> String
 ```
 
 Accepts `host`, `host:port` or `ip:port`; fills in [`DEFAULT_PORT`] when missing.
+
+
+## `oz_net::doorway`
+
+Finding each other for programs that bring their own transport.
+
+[`crate::meet`] hands a game a finished connection of ours. A program that speaks something
+else over its UDP socket (Sluice sends files over QUIC) only needs the other half: which
+addresses to try, and what to tell the world about its own. A [`Doorway`] does that for one
+socket it does not own: feed it the packets that are not yours, poll it now and then.
+
+```rust
+pub struct Doorway { /* private fields */ }
+```
+
+* `pub fn new(port: u16, v6: Option<SocketAddr>, lookup: bool) -> Self` - For the socket on `port`; `v6` is where its IPv6 twin is reached, if there is one.
+* `pub fn quiet(port: u16) -> Self` - Asks nobody outside: for the local network alone, and for tests.
+* `pub fn host(&mut self, code: &str, boards: Boards)` - Lets those who look for `code` find us.
+* `pub fn join(&mut self, code: &str, boards: Boards)` - Looks for whoever hosts `code`.
+* `pub fn rest(&mut self)` - Stops both.
+* `pub fn handle(&mut self, packet: &[u8], from: SocketAddr) -> bool` - Takes a packet that was meant for finding each other.
+* `pub fn is_ours(packet: &[u8]) -> bool` - Whether a packet could be for [`Self::handle`] at all. Cheap: it sees every packet.
+* `pub fn ours(&self) -> Vec<SocketAddr>` - Everywhere this socket might be reached.
+* `pub fn is_public(&self) -> bool` - Whether our address on the internet is known.
+* `pub fn poll(&mut self, socket: &UdpSocket) -> Vec<SocketAddr>` - Keeps looking, and returns addresses to try. They can come more than once: a friend who asks again wants to be tried again. `socket` is the IPv4 one.
 
 
 ## `oz_net::lan`
@@ -274,11 +299,13 @@ The joining side.
 
 ## `oz_net::rendezvous`
 
-Message boards: a quick second way for a join code to find the other player.
+Join codes, and message boards of one's own as a second way for them to work.
 
-Codes do not depend on this. The main road is [`crate::dht`], which no one owns; boards
-usually answer a few seconds sooner, and cover networks that block it. If every board
-closed tomorrow codes would still work, and `OPNIX_BOARD=none` plays without them today.
+**No board outside is used unless you name one.** Within one house a board of our own does
+([`crate::house`]); everywhere else codes work through [`crate::dht`], which no one owns,
+so nothing here depends on a service that could close, cost money or run into a limit. Who
+runs an [ntfy](https://ntfy.sh) or MQTT server of their own can list it in `OPNIX_BOARD`:
+boards answer a few seconds sooner and cover networks that block the DHT.
 
 A host gets a short code like `K7Q4MZ`. Host and joiner both post where
 they can be reached (LAN address, the public address STUN reported, a
@@ -289,9 +316,7 @@ lets the joiner's packets in. After that the boards are not needed: the
 game traffic goes directly between players.
 
 **Several boards at once.** Both sides use every board in the list, and one
-that works is enough, so no single free service has to stay up for codes to
-work: <https://ntfy.sh> plus two public MQTT brokers, each run by somebody
-else. `OPNIX_BOARD` replaces the list (see [`Boards::public`]).
+that works is enough (see [`Boards::chosen`]).
 
 **Light on the boards.** Nothing polls. Each side holds one connection per
 board that the board pushes messages down, posts only when an address
@@ -303,10 +328,6 @@ stretched from the code, and the topic name does not give the code away.
 Never game data.
 
 All of it happens on background threads, so a slow network never stalls a frame.
-
-```rust
-pub const DEFAULT_BOARDS: [&str; 3];
-```
 
 ```rust
 pub trait Board: Send + Sync + 'static {
@@ -356,7 +377,7 @@ pub struct Boards(pub Vec<Arc<dyn Board>>);
 
 The boards to meet on. Any one of them working is enough.
 
-* `pub fn public() -> Self` - [`DEFAULT_BOARDS`], or the comma-separated `OPNIX_BOARD` list if it is set (`https://ntfy.example.org,mqtt://broker.example.org:1883`), or no boards at all for `none`.
+* `pub fn chosen() -> Self` - The local network ([`crate::house`]), and the comma-separated `OPNIX_BOARD` list if it is set (`https://ntfy.example.org,mqtt://broker.example.org:1883`). Nothing outside unless you name it.
 * `pub fn parse(list: &str) -> Self`
 
 ```rust

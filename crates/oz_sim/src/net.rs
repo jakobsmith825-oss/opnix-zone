@@ -472,7 +472,7 @@ pub struct HostLink {
     pub router: Option<Arc<Mutex<PortStatus>>>,
     /// Peer -> reconnect token.
     tokens: HashMap<PeerId, u64>,
-    /// Join-code matchmaking through a public board (internet hosts only).
+    /// Join-code matchmaking by code (internet hosts only).
     pub rendezvous: Option<Rendezvous>,
     rendezvous_timer: f32,
     /// Players who dropped recently, kept so they can take their seat back.
@@ -592,7 +592,7 @@ impl HostLink {
         self.rendezvous.as_ref().map(|r| r.code.clone())
     }
 
-    /// Our address as the internet sees it (from STUN).
+    /// Our address as the internet sees it.
     pub fn public_addr(&self) -> Option<std::net::SocketAddr> {
         self.host.public_addr()
     }
@@ -686,9 +686,9 @@ pub fn host_setup(rules: Rules, player_name: impl Into<String>, addr: &str, dedi
     host_setup_with(rules, player_name, addr, dedicated, board)
 }
 
-/// The public boards join codes go through (see [`Boards::public`]).
+/// Message boards of one's own that join codes also go through; none unless set (see [`Boards::chosen`]).
 pub fn default_board() -> Boards {
-    Boards::public()
+    Boards::chosen()
 }
 
 /// Like [`host_setup`], with an explicit board for join codes (`None` = no code).
@@ -824,7 +824,7 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
     // Joining by code: keep the board told where we are, and try wherever the host says it is.
     let joining = &mut *joining;
     if let (Some(rendezvous), Some(client)) = (&joining.rendezvous, &mut joining.client) {
-        // Give STUN a moment so the first post already carries the public address.
+        // Give it a moment so the first post already carries the public address.
         let router = joining.router.as_ref().and_then(|status| status.lock().ok().map(|s| s.clone()));
         let ours = oz_net::meet::candidates(client.local_port(), client.public_addr(), client.v6_addr(), router.as_ref());
         if client.public_addr().is_some() || joining.waited > 2.0 {
@@ -1948,7 +1948,7 @@ impl Departed {
     }
 }
 
-/// Dedicated servers: prints the join code, and the public address once STUN answers.
+/// Dedicated servers: prints the join code, and the public address once it is known.
 pub fn print_join_code(link: Res<NetLink>, mut said: Local<(bool, bool)>) {
     let NetLink::Host(host) = &*link else { return };
     if !said.0 {

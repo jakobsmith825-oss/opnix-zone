@@ -59,7 +59,7 @@ impl Wire {
 }
 
 /// An IPv6 socket and its internet address, if this machine has a routable one.
-fn bind_v6() -> Option<(UdpSocket, SocketAddr)> {
+pub fn bind_v6() -> Option<(UdpSocket, SocketAddr)> {
     // Connecting a UDP socket sends nothing; it only asks which address would be used.
     let probe = UdpSocket::bind("[::]:0").ok()?;
     probe.connect("[2001:4860:4860::8888]:53").ok()?;
