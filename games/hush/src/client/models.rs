@@ -70,6 +70,19 @@ pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
             }
             still(s.cube(trim, [-1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [0.0, 1.98, -1.12], [2.6, 0.24, 0.36]).cube(P::Aether, [0.0, 0.03, -0.7], [0.7, 0.02, 0.25]))
         }
+        Prop::Aside(k) => {
+            // A way down that is made of where it goes.
+            let there = &crate::data::regions::REGIONS[(crate::data::regions::COUNT + usize::from(k)) % crate::data::regions::REGIONS.len()];
+            let light = [P::Glow, P::Red, P::Glow, P::Violet][usize::from(k) % 4];
+            let mut s = m.cube(P::Screen, [0.0, 0.012, 0.0], [1.70, 0.02, 1.9]);
+            for i in 0..5 {
+                s = s.cube(there.floor, [0.0, 0.17 - i as f32 * 0.03, 0.80 - i as f32 * 0.34], [1.60 - i as f32 * 0.08, 0.05, 0.24]);
+            }
+            for x in [-0.98f32, 0.98] {
+                s = s.cube(there.walls, [x, 0.30, 0.0], [0.30, 0.60, 2.1]).cube(there.trim, [x, 1.15, -1.0], [0.34, 2.3, 0.34]).shard(light, [x, 2.45, -1.0], [0.16, 0.24, 0.16]);
+            }
+            still(s.cube(there.walls, [0.0, 0.7, -1.08], [2.2, 1.4, 0.2]).cube(there.trim, [0.0, 2.2, -1.0], [2.5, 0.24, 0.38]).cube(light, [0.0, 0.03, -0.66], [0.8, 0.02, 0.24]))
+        }
         Prop::Rope => {
             let mut r = m.cylinder(P::Concrete, [0.0, 0.08, 0.0], [0.62, 0.10, 0.62]).cylinder(P::Concrete, [0.0, 0.17, 0.0], [0.50, 0.10, 0.50]);
             for i in 0..14 {

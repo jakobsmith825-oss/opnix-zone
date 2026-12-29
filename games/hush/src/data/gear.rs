@@ -184,7 +184,7 @@ pub struct Named {
 const fn n(name: &'static str, what: What, from: Option<u8>, perks: Perks, tale: &'static str) -> Named {
     Named { name, what, tale, perks, from }
 }
-use What::{Arm, Worn};
+use What::{Arm, Held as Hold, Worn};
 
 /// Places in [`NAMED`] the story hands out.
 pub mod given {
@@ -194,9 +194,14 @@ pub mod given {
     pub const STRAW_CROWN: u8 = 27;
     pub const WHAT_YOU_WERE: u8 = 28;
     pub const MAES_KNIFE: u8 = 29;
+    pub const NIGHT_LOG: u8 = 72;
+    pub const JOSS_HOOK: u8 = 73;
+    pub const RABBIT_BOOK: u8 = 74;
+    pub const PRIZE: u8 = 75;
+    pub const TAMS_SPADE: u8 = 76;
 }
 
-pub static NAMED: [Named; 54] = [
+pub static NAMED: [Named; 77] = [
     n("SEXTON'S APOLOGY", Arm(Weapon::Mace), Some(1), &[(Shake, 40), (Feast, 5)], "SCRATCHED ON THE HAFT, SMALL: SORRY. SORRY. SORRY."),
     n("THE LONG GOODBYE", Arm(Weapon::Spear), Some(1), &[(Might, 14), (Bleed, 4)], "ROOK'S BROTHER CARRIED IT DOWN. ROOK CARRIED IT HALF WAY BACK."),
     n("HER OTHER SHOE", Worn(Slot::Boots), Some(1), &[(Nimble, 25), (Burst, 1)], "ONE BOOT. IT FITS EITHER FOOT. NOBODY COMES LOOKING."),
@@ -252,6 +257,31 @@ pub static NAMED: [Named; 54] = [
     n("GRUDGE", Arm(Weapon::Hooks), Some(8), &[(Grudge, 45), (Haste, 10)], "IT REMEMBERS SO YOU CAN GET ON WITH YOUR LIFE."),
     n("EVERYONE'S COAT", Worn(Slot::Coat), Some(9), &[(Kin, 25), (Life, 25), (Marrow, 8)], "THERE IS ROOM. THERE IS ALWAYS ROOM."),
     n("NIGHT LIGHT", Arm(Weapon::Lantern), Some(9), &[(Blaze, 1), (Lastlight, 1), (Might, 18)], "A SMALL ONE, WITH A RABBIT ON IT. NOTHING HERE WILL GO NEAR IT."),
+    // One way to each of these ([`super::deeds`]).
+    n("NOT A MARK ON IT", Arm(Weapon::Rapier), None, &[(Clean, 30), (Rhythm, 1), (Might, 18), (Flow, 1)], "NOTHING HAS EVER TOUCHED IT, EITHER."),
+    n("WHAT THE TENTH ONE SAID", Arm(Weapon::Maul), None, &[(Thunder, 1), (Toll, 5), (Shake, 40)], "THE CLAPPER OF IT. THERE IS A HAND ROUND THE OTHER END, AND THEN THERE IS YOURS."),
+    n("SOMEBODY'S FACE", Worn(Slot::Cap), None, &[(Carrion, 1), (Life, 25), (Find, 2)], "IT WORE THIS ONE ON SUNDAYS. YOU THINK YOU WENT TO SCHOOL WITH THEM."),
+    n("LIGHTS OUT", Arm(Weapon::Dagger), None, &[(Blackheart, 1), (NightEye, 1), (Backstab, 40)], "IT WAS PUT INTO YOUR HAND. YOU DID NOT SEE WHO BY."),
+    n("THE THIRD TIME", Arm(Weapon::Halberd), None, &[(Ghostblow, 1), (Might, 20)], "ONE FOR WHO IS DEAD. TWO FOR HOW MANY. THREE, AND THEY COME AND LOOK."),
+    n("RED HANDS", Worn(Slot::Gloves), None, &[(Leech, 2), (Wrath, 1), (Haste, 12)], "IT WASHES OFF. IT IS BACK BY MORNING."),
+    n("SOMEBODY ELSE'S SACK", Hold(Held::Relic), None, &[(Debt, 1), (Gold, 60), (Magnet, 1)], "ONE DOLL. NINE WEDDING RINGS. A DOOR KEY. A TOOTH, WRAPPED IN A NOTE THAT SAYS THANK YOU."),
+    n("THE FIFTH ONE'S COAT", Worn(Slot::Coat), None, &[(SecondWind, 1), (Softfoot, 1), (Armour, 8)], "FOUR CARRIED. ONE WAS CARRIED. IT FITS YOU VERY WELL."),
+    n("SHUT EYES", Worn(Slot::Cap), None, &[(NightEye, 1), (Blackheart, 1), (Clean, 30)], "A STRIP OF BLACK CLOTH, FOR SOMEBODY WHO WAS TOLD NOT TO LOOK, AND DID NOT."),
+    n("ONE RED THREAD", Worn(Slot::Boots), None, &[(Encore, 1), (Nimble, 25), (Wrath, 1)], "TIED ROUND THE LEFT ANKLE. THE OTHER END GOES UP THE STAIR."),
+    n("THE POLITE NO", Hold(Held::Buckler), None, &[(Mirror, 1), (Bash, 1), (Parry, 30)], "THANK YOU, BUT NO. THANK YOU, BUT NO. THANK YOU, BUT NO."),
+    n("THREE HUNDRED AND ONE", Arm(Weapon::Shortsword), None, &[(Haste, 18), (Ninth, 1), (Switch, 40)], "IT WAS IN THE STRAW THE WHOLE TIME. YOU MUST HAVE HIT IT TWENTY TIMES."),
+    n("HER SCARF", Worn(Slot::Coat), None, &[(Carried, 1), (Mending, 8), (Life, 30)], "SOMEONE LEFT IT ON YOU. IT IS STILL WARM FROM THEM. THEY WERE OUT OF BREATH."),
+    n("BARE FEET", Worn(Slot::Boots), None, &[(Softfoot, 1), (Stride, 16), (Backstab, 60)], "NOT BOOTS AT ALL. YOU HAVE ONLY REMEMBERED HOW YOU USED TO CROSS THE LANDING AT NIGHT."),
+    n("WHAT IS LEFT", Hold(Held::Tower), None, &[(Bulwark, 40), (Thorns, 120), (Life, 40)], "YOU GAVE THE REST AWAY. THIS PART WOULD NOT GO."),
+    n("FOUR CORNERS", Arm(Weapon::Greatblade), None, &[(Quake, 1), (Ghostblow, 1), (Heavy, 30)], "SNOW, AND MEAT, AND PAPER, AND PAINT. IT CUTS ALL FOUR."),
+    n("HOLLOW BELL", Arm(Weapon::Handbell), None, &[(Echo, 1), (Knellborn, 1), (Thunder, 1)], "SHE CUT THE TONGUE OUT OF THIS ONE HERSELF. IT RINGS ALL THE SAME."),
+    n("ALL THE WORDS", Hold(Held::Book), None, &[(Twin, 1), (Lore, 30), (Thrift, 25)], "EVERY STONE ON THE STAIR, IN ORDER. READ LIKE THAT, IT IS A LULLABY."),
+    // For those who ran somebody's errand.
+    n("NIGHT LOG", Hold(Held::Book), None, &[(Mending, 10), (Lore, 15), (SecondWind, 1)], "TWO O'CLOCK: ASLEEP. THREE O'CLOCK: ASLEEP. FOUR O'CLOCK: ASKED FOR HER FATHER. TOLD HER HE WAS COMING."),
+    n("JOSS'S HOOK", Arm(Weapon::Hooks), None, &[(Undertow, 1), (Bleed, 5), (Leech, 2)], "THERE IS A SMALL BOW ON IT. YOU CANNOT BRING YOURSELF TO TAKE IT OFF."),
+    n("THE RABBIT WHO STAYED UP", Hold(Held::Book), None, &[(Quicktongue, 35), (Coda, 3), (Spirit, 14)], "AND THE RABBIT SAID: I AM NOT TIRED. I AM NOT EVEN A BIT TIRED."),
+    n("PAPER CROWN", Worn(Slot::Cap), None, &[(Lesson, 20), (Clean, 25), (Burst, 1), (Find, 1)], "FIRST PRIZE. IT DOES NOT SAY WHAT FOR."),
+    n("TAM'S SPADE", Arm(Weapon::Halberd), None, &[(Execute, 45), (Marrow, 8), (Quake, 1)], "NINE NOTCHES ON THE HANDLE. THEN ONE, A GOOD WAY FURTHER DOWN."),
 ];
 
 impl Thing {
@@ -360,6 +390,6 @@ mod tests {
         assert_eq!(name(given::STRAW_CROWN), "STRAW CROWN");
         assert_eq!(name(given::WHAT_YOU_WERE), "WHAT YOU WERE");
         assert_eq!(name(given::MAES_KNIFE), "MAE'S KNIFE");
-        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == (24..30).contains(&i)));
+        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == ((24..30).contains(&i) || i >= 54)));
     }
 }

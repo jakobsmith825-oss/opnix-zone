@@ -296,6 +296,7 @@ impl Game {
         self.foes_step(world);
         self.shots_step(world);
         self.fields_step(world);
+        self.omen_step(world);
         self.riddle_step();
         self.everyone(|g| {
             if g.body.life <= 0.0 && g.down.is_none() && !g.far {

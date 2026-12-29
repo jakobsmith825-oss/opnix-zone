@@ -94,7 +94,7 @@ pub fn blow(
         ink(&mut materials, m, Color::srgba(l.color[0], l.color[1], l.color[2], k));
     }
     let region = &REGIONS[floor.region];
-    let wild = town || matches!(region.layout, Layout::Wood | Layout::Streets | Layout::Islands | Layout::Halls | Layout::Mirror);
+    let wild = town || matches!(region.layout, Layout::Wood | Layout::Streets | Layout::Islands | Layout::Halls | Layout::Mirror | Layout::Snow | Layout::Fair | Layout::Flesh);
     let tone = if town { Vec3::new(0.24, 0.275, 0.285) } else { Vec3::from(region.fog) * 1.7 + 0.025 };
     for (m, mut t, mut v, h) in &mut mists {
         // Each keeps to its own patch of ground, and comes round again far ahead.

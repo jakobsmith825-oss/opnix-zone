@@ -583,7 +583,7 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
     }
     // The air of the place: dust in the lamp, ash, snow of salt.
     if let Some(floor) = play.floor() {
-        b.dust += dt * 22.0;
+        b.dust += dt * if floor.number != 0 && REGIONS[floor.region].layout == Layout::Snow { 95.0 } else { 22.0 };
         while b.dust > 1.0 {
             b.dust -= 1.0;
             let at = eye.at + Vec3::new(b.rng.range(-7.0, 7.0), b.rng.range(-1.6, 2.6), b.rng.range(-7.0, 7.0));
@@ -591,6 +591,10 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 match REGIONS[floor.region].layout {
                     Layout::Foundry => ([1.0, 0.42, 0.12], -0.25, 0.022),
                     Layout::Naves => ([0.9, 0.92, 1.0], 0.12, 0.022),
+                    Layout::Snow => ([0.72, 0.80, 0.92], 0.55, 0.020),
+                    Layout::Flesh => ([0.75, 0.22, 0.16], -0.06, 0.020),
+                    Layout::Stacks => ([0.80, 0.66, 0.40], 0.02, 0.014),
+                    Layout::Fair => ([0.95, 0.45, 0.25], -0.03, 0.020),
                     Layout::Wood => ([0.4, 0.95, 0.7], -0.02, 0.022),
                     Layout::Halls => ([0.25, 0.5, 0.5], 0.3, 0.018),
                     Layout::Islands => ([0.5, 0.5, 0.75], -0.10, 0.03),

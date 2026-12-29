@@ -12,6 +12,8 @@ use crate::data::{arms::Weapon, foes::{Body, Kind}, gear::What, story::Who};
 use bevy::prelude::*;
 use std::{collections::HashMap, f32::consts::{FRAC_PI_2, PI, TAU}, sync::{Arc, LazyLock, Mutex}};
 
+mod aside;
+
 #[derive(Clone, Default)]
 pub struct Limb {
     pub at: Vec3,
@@ -2290,6 +2292,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
             give(&mut m.arms[1], &steel::weapon(Weapon::Scythe), 0.1);
             m.parts()
         }
+        _ => aside::anatomy(kind),
     }
 }
 
@@ -2593,7 +2596,11 @@ pub fn remains(n: u32) -> Shape {
 }
 
 /// What is left lying about, by what it is; each stands with its back (+z) to a wall.
-pub const DRESSING: usize = 9;
+pub const DRESSING: usize = 21;
+/// Where those of the places aside begin: two to each.
+pub const ASIDE: usize = 9;
+/// And those that grow out of a wall, towards +z.
+pub const GROWN: usize = 17;
 /// Those that hang from above, with the ceiling at nought.
 pub const HUNG: [usize; 2] = [6, 7];
 pub const CANDLES: usize = 3;
@@ -2658,6 +2665,7 @@ pub fn dressing(n: usize) -> Shape {
             s.bow(v(-0.10, -1.88, 0.0), v(-0.10, -2.20, -0.16), v(-0.10, -2.02, -0.17), 0.013, 0.003, IRON);
             s.bow(v(0.18, -1.33, 0.05), v(0.18, -1.62, -0.10), v(0.18, -1.46, -0.12), 0.013, 0.003, IRON);
         }),
+        ASIDE.. => aside::dressing(n - ASIDE),
         // Where the bells were taken, somebody has been leaving things.
         _ => with(Shape::default(), |s| {
             for i in 0..12 {

@@ -256,16 +256,7 @@ impl Dig {
             Layout::Wood => {
                 self.caves(0.56, 4);
                 self.keep_largest(Tile::Rock);
-                for y in 2..h - 2 {
-                    for x in 2..w - 2 {
-                        let c = v(x, y);
-                        // Trees stand alone, so there is always a way past them.
-                        let open = (-1..=1).all(|j| (-1..=1).all(|i| self.get(c + v(i, j)) == Tile::Floor));
-                        if open && self.rng.chance(0.42) {
-                            self.set(c, Tile::Tree);
-                        }
-                    }
-                }
+                self.trees(0.42);
                 let seed = self.rng.next_u64();
                 self.flood(seed, 0.36, Tile::Water);
             }
@@ -414,6 +405,130 @@ impl Dig {
                 self.join(&rooms, 1, rooms.len() / 2, Tile::Floor);
                 self.keep_largest(Tile::Deep);
             }
+            Layout::Snow => {
+                self.caves(0.60, 4);
+                self.keep_largest(Tile::Rock);
+                // Cabins, with room to walk all the way round each.
+                for lot in self.rooms((v(5, 5), v(w - 10, h - 10)), 90, 6, 8, 6) {
+                    self.fill((lot.0 - 2, lot.1 + 4), Tile::Floor);
+                    self.fill(lot, Tile::House);
+                    self.fill((lot.0 + 1, lot.1 - 2), Tile::Floor);
+                    let doors = [v(lot.1.x / 2, 0), v(lot.1.x / 2, lot.1.y - 1), v(0, lot.1.y / 2), v(lot.1.x - 1, lot.1.y / 2)];
+                    let first = self.rng.below(4);
+                    self.set(lot.0 + doors[first], Tile::Door);
+                    if self.rng.chance(0.4) {
+                        self.set(lot.0 + doors[(first + 1) % 4], Tile::Door);
+                    }
+                }
+                self.keep_largest(Tile::Rock);
+                self.trees(0.16);
+                let seed = self.rng.next_u64();
+                self.flood(seed, 0.33, Tile::Water);
+            }
+            Layout::Flesh => {
+                let rooms = self.rooms(all, 260, 6, 12, 2);
+                for r in &rooms {
+                    self.round(*r, Tile::Floor);
+                }
+                self.join(&rooms, 2, rooms.len() / 3, Tile::Floor);
+                // The ways are chewed at the edges.
+                for _ in 0..w * h / 14 {
+                    let c = v(self.int(2, w - 3), self.int(2, h - 3));
+                    if AROUND.iter().filter(|a| self.get(c + **a).walks()).count() == 1 {
+                        self.set(c, Tile::Floor);
+                    }
+                }
+                for r in rooms.iter().filter(|r| r.1.min_element() >= 9) {
+                    for c in [v(r.1.x / 2 - 2, r.1.y / 2), v(r.1.x / 2 + 2, r.1.y / 2 + 1)] {
+                        self.set(r.0 + c, Tile::Pillar);
+                    }
+                }
+                let seed = self.rng.next_u64();
+                self.flood(seed, 0.36, Tile::Water);
+            }
+            Layout::Stacks => {
+                let rooms = self.rooms(all, 200, 9, 16, 2);
+                for r in &rooms {
+                    self.fill(*r, Tile::Floor);
+                }
+                self.join(&rooms, 2, rooms.len() / 2, Tile::Floor);
+                for r in &rooms {
+                    // Shelves in rows, one way or the other, with a gap somewhere in each.
+                    let along = self.rng.chance(0.5);
+                    let (long, wide) = if along { (r.1.x, r.1.y) } else { (r.1.y, r.1.x) };
+                    let turn = |a: i32, b: i32| r.0 + if along { v(a, b) } else { v(b, a) };
+                    for b in (2..wide - 2).step_by(3) {
+                        let gap = self.int(3, long - 4);
+                        for a in (2..long - 2).filter(|a| (*a - gap).abs() > 0) {
+                            self.set(turn(a, b), Tile::Rock);
+                        }
+                    }
+                }
+                self.keep_largest(Tile::Rock);
+                self.doors(0.25);
+            }
+            Layout::Fair => {
+                self.fill((v(3, 3), v(w - 6, h - 6)), Tile::Floor);
+                // The edge of the field is not straight.
+                for _ in 0..w * 2 {
+                    let c = [v(self.int(1, w - 2), 3), v(self.int(1, w - 2), h - 4), v(3, self.int(1, h - 2)), v(w - 4, self.int(1, h - 2))][self.rng.below(4)];
+                    self.set(c, Tile::Rock);
+                }
+                // Lanes, and poles along them every few steps.
+                for k in 1..4 {
+                    let (x, y) = (w * k / 4, h * k / 4);
+                    self.fill((v(x - 1, 4), v(3, h - 8)), Tile::Path);
+                    self.fill((v(4, y - 1), v(w - 8, 3)), Tile::Path);
+                }
+                for k in 1..4 {
+                    for i in (8..w - 8).step_by(4) {
+                        for c in [v(w * k / 4 + if k % 2 == 0 { 2 } else { -2 }, i), v(i, h * k / 4 + if k % 2 == 0 { 2 } else { -2 })] {
+                            if self.get(c) == Tile::Floor {
+                                self.set(c, Tile::Pillar);
+                            }
+                        }
+                    }
+                }
+                for lot in self.rooms((v(5, 5), v(w - 10, h - 10)), 300, 5, 10, 2) {
+                    // Nothing is pitched on a lane.
+                    let clear = (-1..=lot.1.y).all(|y| (-1..=lot.1.x).all(|x| self.get(lot.0 + v(x, y)) != Tile::Path));
+                    if !clear {
+                        continue;
+                    }
+                    self.fill((lot.0 - 1, lot.1 + 2), Tile::Floor);
+                    self.fill(lot, Tile::House);
+                    self.fill((lot.0 + 1, lot.1 - 2), Tile::Floor);
+                    let at = [v(lot.1.x / 2, 0), v(lot.1.x / 2, lot.1.y - 1), v(0, lot.1.y / 2), v(lot.1.x - 1, lot.1.y / 2)];
+                    let first = self.rng.below(4);
+                    self.set(lot.0 + at[first], Tile::Door);
+                    if self.rng.chance(0.5) {
+                        self.set(lot.0 + at[(first + 1) % 4], Tile::Door);
+                    }
+                }
+                self.keep_largest(Tile::Rock);
+            }
+        }
+    }
+
+    /// Trees that stand alone, so there is always a way past them.
+    fn trees(&mut self, share: f32) {
+        for y in 2..self.h - 2 {
+            for x in 2..self.w - 2 {
+                let c = v(x, y);
+                if (-1..=1).all(|j| (-1..=1).all(|i| self.get(c + v(i, j)) == Tile::Floor)) && self.rng.chance(share) {
+                    self.set(c, Tile::Tree);
+                }
+            }
+        }
+    }
+
+    /// A room with no corners.
+    fn round(&mut self, (at, size): Rect, tile: Tile) {
+        let middle = size.as_vec2() / 2.0 - 0.5;
+        for c in (0..size.x * size.y).map(|i| v(i % size.x, i / size.x)) {
+            if ((c.as_vec2() - middle) / (size.as_vec2() / 2.0)).length() < 1.06 {
+                self.set(at + c, tile);
+            }
         }
     }
 
@@ -528,7 +643,10 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     let region_at = regions::of(number);
     let region = &REGIONS[region_at];
     let lords = regions::is_lords(number);
-    let size = 48 + region_at as i32 * 4 + i32::from((number - 1) % 3) * 4;
+    // How far down it is, whatever its number, and which region is as far.
+    let deep = regions::depth(number);
+    let rank = regions::of(deep).min(regions::COUNT - 1);
+    let size = 58 + rank as i32 * 4 + i32::from(regions::nth(number)) * 5;
     let fill = if region.layout == Layout::Islands { Tile::Deep } else { Tile::Rock };
     let mut dig = Dig::new(size, rng, fill);
     dig.lay(region.layout);
@@ -568,6 +686,11 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         if number == 9 && !save.heartbell {
             hand.put(Prop::Heartbell, middle + away(gate, middle) * 5, toward((gate - middle).as_vec2()));
         }
+        if let Some(k) = regions::is_aside(number).filter(|_| !save.beaten.contains(&number)) {
+            // The first time, there is something of its own behind its guardian.
+            hand.put(Prop::Chest { rich: true }, middle + away(gate, middle) * 5 + away(gate, middle).perp() * 2, toward((gate - middle).as_vec2()));
+            let _ = k;
+        }
         if number == regions::BOTTOM {
             hand.put(Prop::SmallBed, middle + away(gate, middle) * 5, toward((gate - middle).as_vec2()));
         } else {
@@ -589,6 +712,12 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     if let Some(who) = who.filter(|w| !save.freed.contains(w)) {
         let (room, gate) = dig.pocket(v(4, 4), Tile::Door, &steps, true)?;
         hand.put(Prop::Person(who), room.0 + 1, toward((gate - room.0 - 1).as_vec2()));
+        hand.put(Prop::Lamp, room.0 + v(3, 3), 0.0);
+    }
+    // A stair to somewhere else.
+    if let Some(k) = regions::WAYS_ASIDE.iter().position(|f| *f == number) {
+        let (room, gate) = dig.pocket(v(4, 4), Tile::Door, &steps, false)?;
+        hand.put(Prop::Aside(k as u8), room.0 + 1, toward((gate - room.0 - 1).as_vec2()));
         hand.put(Prop::Lamp, room.0 + v(3, 3), 0.0);
     }
     // The small bell of the region, behind a wall that is not one.
@@ -681,7 +810,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
             }
         }
     };
-    scatter(&mut dig, &mut hand, 1, true, 0.3, &mut |_| Prop::Tablet(region_at as u8, ((number - 1) % 3) as u8));
+    scatter(&mut dig, &mut hand, 1, true, 0.3, &mut |_| Prop::Tablet(region_at as u8, regions::nth(number) as u8));
     scatter(&mut dig, &mut hand, 1, true, 0.25, &mut |_| Prop::Spring);
     let mut event = dig.rng.below(EVENTS.len()) as u8;
     scatter(&mut dig, &mut hand, 2, false, 0.2, &mut |_| {
@@ -695,7 +824,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     if region_at == 0 {
         scatter(&mut dig, &mut hand, 10, false, 0.0, &mut |_| Prop::Grave);
     }
-    scatter(&mut dig, &mut hand, some(230) + region_at / 2, false, 0.15, &mut |r| Prop::Snare(Snare::ALL[r.below(5)]));
+    scatter(&mut dig, &mut hand, some(230) + rank / 2, false, 0.15, &mut |r| Prop::Snare(Snare::ALL[r.below(5)]));
 
     // Who is home: groups, well apart, larger and stranger the deeper.
     let mut camps: Vec<IVec2> = vec![start];
@@ -712,7 +841,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         }
         camps.push(c);
         let deeper = f32::from(d) / f32::from(reach);
-        let many = 1 + usize::from(dig.rng.chance(0.55)) + usize::from(dig.rng.chance(0.25 + deeper * 0.3)) + usize::from(dig.rng.chance(region_at as f32 * 0.05));
+        let many = 1 + usize::from(dig.rng.chance(0.55)) + usize::from(dig.rng.chance(0.25 + deeper * 0.3)) + usize::from(dig.rng.chance(rank as f32 * 0.05));
         if dig.rng.chance(0.12) && number > 1 {
             foes.push((WANDERERS[dig.rng.below(WANDERERS.len())], Floor::middle(c)));
             continue;
@@ -828,7 +957,7 @@ mod tests {
     #[test]
     #[ignore = "prints how often each floor has to be dug again"]
     fn how_often_it_digs_again() {
-        for number in 1..=27 {
+        for number in (1..=27).chain([601, 602, 603, 611, 612, 613, 621, 622, 623, 631, 632, 633]) {
             let save = Save::new("A", 0, 0, 5);
             let mut rng = Rng::new(number.into());
             let good: Vec<_> = (0..30).filter_map(|_| attempt(&save, number, rng.fork())).collect();
@@ -848,7 +977,7 @@ mod tests {
                     for run in 0..6u64 {
                         let mut save = Save::new("A", 0, 0, run * 4 + part);
                         save.falls = 1;
-                        for number in 1..=40u16 {
+                        for number in (1..=40u16).chain((0..4).flat_map(|k| (0..3).map(move |f| regions::aside(k) + f))) {
                             let floor = build(&save, number);
                             check(&floor, number);
                         }

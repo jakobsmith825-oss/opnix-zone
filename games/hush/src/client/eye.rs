@@ -52,6 +52,9 @@ pub struct Eye {
     guard: f32,
     landed: bool,
     pub bleed: f32,
+    /// How far the lamps are out, and how red the hour is.
+    pub gloom: f32,
+    pub hour: f32,
     /// Down on hands and knees, 0..1.
     low: f32,
     punch: f32,
@@ -228,7 +231,7 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
         (far < 9.0 && off < (f.wide() * 1.2 / far.max(0.6)).atan() + 0.05).then_some(())
     }).next().is_some();
     let drag = if near { 1.0 - 0.6 * o.part(Set::Magnet) } else { 1.0 };
-    let push = eye.stick.turn(d.right, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
+    let push = eye.stick.turn(o.sticks(&d).1, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
     let lock = game.body.lock.and_then(|id| game.foes.iter().find(|f| f.id == id));
     let free = if lock.is_some() { 0.25 } else { 1.0 };
     eye.yaw -= (by.x + push.x) * free;
@@ -239,6 +242,9 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
         eye.yaw += turn(eye.yaw, toward(to)) * k;
         let want = f32::atan2(foe.tall() * 0.62 - HIGH, to.length().max(1.2)).clamp(-0.5, 0.5);
         eye.pitch += (want - eye.pitch) * k;
+    } else if let Some(to) = meant_for(game).filter(|_| d.is_pad() && o.n(Set::Swing) > 0) {
+        // The arm knows who it was for.
+        eye.yaw += turn(eye.yaw, to) * (1.0 - (-9.0 * o.part(Set::Swing) * dt).exp());
     } else if d.is_pad() && push == Vec2::ZERO && game.body.pace.length() > 1.0 {
         // On a pad, walking levels the head by itself.
         eye.pitch *= (-1.2 * dt).exp();
@@ -246,6 +252,22 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     eye.yaw = eye.yaw.rem_euclid(TAU);
     let look = (eye.yaw, eye.pitch);
     play.look = look;
+}
+
+/// Which way whatever a blow just begun was meant for lies, if there is any doubt.
+fn meant_for(game: &crate::sim::Game) -> Option<f32> {
+    let b = &game.body;
+    if !matches!(b.now, Do::Strike { .. }) || b.t > 0.24 {
+        return None;
+    }
+    let reach = game.weapon().facts();
+    let far = if reach.shot > 0.0 { 13.0 } else { reach.reach + 1.6 };
+    game.foes.iter().filter(|f| f.shows() && f.alive() && !f.tame).filter_map(|f| {
+        let to = f.at - b.at;
+        let (gap, way) = (to.length() - f.wide(), toward(to));
+        let off = turn(b.yaw, way).abs();
+        (gap < far && off < if reach.shot > 0.0 { 0.16 } else { 0.75 }).then_some((off + gap * 0.12, way))
+    }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, way)| way)
 }
 
 /// Keeps where the feet were, so that between two steps of the rules one is between them.
@@ -282,7 +304,7 @@ pub fn see(
     fog.color = Color::srgb(dark[0], dark[1], dark[2]);
     if let Ok(mut c) = sky.single_mut() {
         // Under the open sky the mist goes all the way up.
-        c.clear_color = ClearColorConfig::Custom(if town { Color::srgb(dark[0], dark[1], dark[2]) } else { Color::BLACK });
+        c.clear_color = ClearColorConfig::Custom(if town || region.layout == Layout::Snow { Color::srgb(dark[0], dark[1], dark[2]) } else { Color::BLACK });
     }
     fog.falloff = FogFalloff::Linear { start: if town { 3.0 } else { 3.0 }, end: sight };
     let tint = Vec3::from(dark).normalize_or(Vec3::ONE);
@@ -293,11 +315,21 @@ pub fn see(
     ambient.brightness = if town { 300.0 } else { 190.0 * glow.sqrt() * (1.0 - eye.dark) + eye.dark * (430.0 + 62.0 * glow) };
     if let Ok(mut m) = moon.single_mut() {
         m.shadows_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
-        m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
+        m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets | Layout::Fair) { 260.0 } else if region.layout == Layout::Snow { 620.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
     }
     retro.enabled = f32::from(u8::from(o.on(Set::Inks) || o.on(Set::Dither)));
     retro.keep = o.part(Set::Inks);
     retro.lift = o.part(Set::Bright);
+    let odd = play.game.as_ref().and_then(|g| g.strange_for());
+    let (gloom, hour) = match odd {
+        Some((crate::sim::omen::Strange::Blackout, t)) => (1.0 - crate::sim::omen::lamplight(t), 0.0),
+        Some((crate::sim::omen::Strange::RedHour, _)) => (0.0, 1.0),
+        Some((crate::sim::omen::Strange::Toll | crate::sim::omen::Strange::Bearers, _)) => (0.22, 0.0),
+        _ => (0.0, 0.0),
+    };
+    eye.gloom += (gloom - eye.gloom) * (1.0 - (-3.0 * dt).exp());
+    eye.hour += (hour - eye.hour) * (1.0 - (-1.2 * dt).exp());
+    retro.lift *= 1.0 - 0.42 * eye.gloom;
     if retro.colours < 1.0 {
         retro.paint_with(&INKS);
     }
@@ -306,7 +338,8 @@ pub fn see(
     retro.time = now;
     retro.contrast = 1.12;
     retro.shadows = Vec3::ONE.lerp(tint * 1.3, 0.35);
-    retro.highlights = Vec3::new(1.02, 1.0, 0.96);
+    retro.highlights = Vec3::new(1.02, 1.0, 0.96).lerp(Vec3::new(1.35, 0.52, 0.44), eye.hour);
+    retro.shadows = retro.shadows.lerp(Vec3::new(1.5, 0.35, 0.30), eye.hour * 0.8);
     let show = |v: &mut Query<&mut Visibility, With<Hands>>, on: bool| {
         if let Ok(mut v) = v.single_mut() {
             v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -430,7 +463,7 @@ pub fn see(
 
     // The lamp.
     let lit = game.save.lamp && game.save.oil > 0.0;
-    let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0);
+    let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0) - eye.gloom * (0.15 + 0.3 * n(23.0).max(0.0));
     let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);

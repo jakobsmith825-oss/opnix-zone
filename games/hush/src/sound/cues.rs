@@ -59,17 +59,17 @@ pub enum Cue {
 pub fn voice(kind: Kind) -> (Voice, f32) {
     use Kind::*;
     let v = match kind {
-        Rattlebone | BoneArcher | Choirless => Voice::Bone,
-        Ghoul | Drownling | Sleepwalker | Mouldling | EelWisp | Ferrywife | Miremaw | Handful | Veil => Voice::Wet,
-        CogHound | BrassSentry | Hourwarden | Clapper | SparkMite | Lamplighter | LateGuest => Voice::Brass,
-        Bramblewolf | LanternStag | Rootsnare | HungryChest | NotADeer | UnmadeBed => Voice::Beast,
+        Rattlebone | BoneArcher | Choirless | Molar => Voice::Bone,
+        Ghoul | Drownling | Sleepwalker | Mouldling | EelWisp | Ferrywife | Miremaw | Handful | Veil | Swallowed | BellTongue | Blot | SwallowedWord => Voice::Wet,
+        CogHound | BrassSentry | Hourwarden | Clapper | SparkMite | Lamplighter | LateGuest | TenthBell | Collector => Voice::Brass,
+        Bramblewolf | LanternStag | Rootsnare | HungryChest | NotADeer | UnmadeBed | HarnessDog | Bookworm | TwinCalf | Drifter => Voice::Beast,
         Choirling | FirstSleeper | Piggyback => Voice::Child,
         GraveMoth | DustNurse | Hymnal => Voice::Moth,
         Shellguard | Stillstone | Gargoyle | PillarSaint => Voice::Stone,
         SlagHulk | CinderImp | BellowsMan | Bellfounder | Candlewight | PouringTick => Voice::Fire,
         Hushling | Nothing | LateShadow | Everyone => Voice::Shade,
         Straw | StrawKing => Voice::Straw,
-        LampEater | Chimer | Taxman | SaltNun | Tongueless | Choirmother | LongAunt | Spinster => Voice::Robe,
+        LampEater | Chimer | Taxman | SaltNun | Tongueless | Choirmother | LongAunt | Spinster | Reader | BalloonMan | NightNurse | KeeperOfNames => Voice::Robe,
         _ => Voice::Man,
     };
     // Large things speak lower.
@@ -107,6 +107,10 @@ pub fn place(town: bool, layout: Layout) -> ([f32; 3], Bed, Ground, &'static [Fa
         Layout::Naves => ([5.0, 0.24, 0.55], Bed::Nave, Ground::Salt, &[Chant, Chant, Gasp, Whisper, Bell]),
         Layout::Rings => ([4.0, 0.30, 0.45], Bed::Tower, Ground::Wood, &[Bell, Creak, Creak, Slam, Howl, Behind]),
         Layout::Islands => ([6.0, 0.65, 0.50], Bed::Hush, Ground::Stone, &[Hum, Gasp, Whisper, Behind, Sob]),
+        Layout::Snow => ([0.7, 0.72, 0.08], Bed::Wind, Ground::Salt, &[Howl, Creak, Dog, Sob, Behind, Knock]),
+        Layout::Flesh => ([1.3, 0.70, 0.22], Bed::Heart, Ground::Wet, &[Drip, Gasp, Rumble, Hum, Sob, Behind]),
+        Layout::Stacks => ([2.6, 0.55, 0.24], Bed::Clocks, Ground::Wood, &[Whisper, Creak, Whisper, Scrape, Slam, Behind]),
+        Layout::Fair => ([0.9, 0.50, 0.14], Bed::Street, Ground::Leaf, &[Bell, Creak, Shutter, Dog, Behind, Hum]),
     }
 }
 

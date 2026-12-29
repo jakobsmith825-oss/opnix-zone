@@ -12,7 +12,7 @@ const ORDERS: [[u8; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0,
 pub const CANDLES: u8 = 6;
 pub const CASKETS: u8 = 7;
 /// Seconds one of the candles burns.
-pub const BURNS: f32 = 32.0;
+pub const BURNS: f32 = 42.0;
 pub const TAPERS: usize = 3;
 
 const FIRST: [&str; 3] = ["THE LOW ONE WAKES HER.", "THE MIDDLE ONE WAKES HER.", "THE HIGH ONE WAKES HER."];
@@ -24,7 +24,7 @@ const LAST: [&str; 3] = ["AND THE LOW ONE SENDS HER BACK TO BED.", "AND THE MIDD
 pub struct Riddle {
     rung: Vec<u8>,
     /// Which candles are lit, and how long they have left.
-    lit: Vec<(usize, f32)>,
+    pub(super) lit: Vec<(usize, f32)>,
 }
 
 pub fn verse(casket: u8) -> Vec<String> {

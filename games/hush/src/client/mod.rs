@@ -294,7 +294,7 @@ fn to_body(d: &Devices, o: &Options) -> Input {
     let held = |a| b.down(d, a);
     let axis = |plus, minus| f32::from(u8::from(held(plus))) - f32::from(u8::from(held(minus)));
     let keys = Vec2::new(axis(Do::East, Do::West), axis(Do::North, Do::South)).clamp_length_max(1.0);
-    let stick = shape(d.left, o.part(Set::Dead));
+    let stick = shape(o.sticks(d).0, o.part(Set::Dead));
     let wheel = d.scroll as i32;
     Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
@@ -434,7 +434,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     game.rules = crate::sim::game::Rules { harm: [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard) as usize], window: o.part(Set::Window), fright: o.n(Set::Fright) as u8 };
     if game.body.lock.is_some() {
         // A flick of the stick, or a sweep of the mouse, looks to the next one.
-        let x = d.right.x;
+        let x = o.sticks(&d).1.x;
         flick.mouse = (flick.mouse + d.mouse.x) * (-8.0 * dt).exp();
         if x.abs() > 0.6 && !flick.away {
             (new.lock_step, flick.away) = (x.signum() as i32, true);
@@ -464,6 +464,23 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     for fx in &play.fx {
         if let Fx::Rumble(heavy, light, secs) = fx {
             rumble.kick(*heavy, *light, *secs);
+        }
+    }
+    if o.on(Set::Feel) && !game.paused() {
+        // The last moment to do something about it is felt, whichever way one is looking.
+        let me = game.me;
+        let near = |f: &crate::sim::foe::Foe| match f.state {
+            crate::sim::foe::State::Wind { t, long, .. } if f.whom == me && f.at.distance(game.body.at) < 7.0 => Some(long - t),
+            _ => None,
+        };
+        let soon = game.foes.iter().filter_map(near).any(|left| (0.16..0.16 + STEP * 1.5).contains(&left));
+        if soon {
+            rumble.kick(0.0, 0.42, 0.05);
+        }
+        let left = game.body.life / game.body.max_life;
+        let beat = (game.time * 1.5).fract();
+        if left < 0.28 && game.down.is_none() && beat < STEP * 1.5 * 1.5 {
+            rumble.kick(0.34, 0.0, 0.09);
         }
     }
     if left {

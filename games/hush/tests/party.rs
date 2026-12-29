@@ -16,7 +16,7 @@ fn delver(name: &str, floor: u16, level: u32, seed: u64) -> Save {
     save.mae_met = true;
     save.met.push(Who::Hesk);
     for t in &mut save.pack {
-        t.tier = (floor / 3) as u8;
+        t.tier = (regions::depth(floor) / 3) as u8;
     }
     let sum = save.sum();
     save.life = save.max_life(&sum);
@@ -129,7 +129,7 @@ fn guardians_are_as_hard_for_four_as_for_one() {
                 let mut all = Vec::new();
                 for (r, kind) in lords {
                     for seed in [5, 17] {
-                        all.push(play(many, 3 * (*r as u16 + 1), Some(0.14), seed, lord(*kind), [0; 4]));
+                        all.push(play(many, regions::lords_floor(*r), Some(0.14), seed, lord(*kind), [0; 4]));
                     }
                 }
                 all

@@ -229,7 +229,7 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
                 Path::Shot => (Omen::Dart, 0),
                 Path::Right | Path::Spin => (Omen::Ring, 1),
                 Path::Left => (Omen::Ring, 2),
-                Path::Up => (Omen::Ring, 0),
+                Path::Up => (Omen::Ring, 4),
             };
             let guard = p.clone();
             manner::strike(&mut p, Body::Man, omen, which, back, through);

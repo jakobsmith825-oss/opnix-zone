@@ -26,8 +26,9 @@ fn scene() -> Option<String> {
 fn veteran(floor: u16) -> Save {
     let mut save = Save::new("ROWAN", 0, 0, 77);
     save.met = vec![Who::Hesk, Who::Bram, Who::Tavi];
-    save.level = 1 + u32::from(floor);
-    save.deepest = floor;
+    let deep = crate::data::regions::depth(floor);
+    save.level = 1 + u32::from(deep);
+    save.deepest = deep;
     save.gold = 412;
     save.points = 3;
     for i in [0, 0, 0, 1, 1, 2, 2, 3, 4, 14, 14, 15, 28, 28, 29, 42, 42, 43, 43, 44] {
@@ -36,7 +37,7 @@ fn veteran(floor: u16) -> Save {
     }
     let mut rng = oz_core::rng::Rng::new(5);
     for _ in 0..20 {
-        let (what, tier, traits, named) = save.roll(&mut rng, floor.max(8), 3);
+        let (what, tier, traits, named) = save.roll(&mut rng, deep.max(8), 3);
         save.gain(what, tier, traits, named);
     }
     let shield = save.gain(What::Worn(Slot::Shield), 1, Vec::new(), None);

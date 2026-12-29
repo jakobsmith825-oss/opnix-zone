@@ -7,6 +7,7 @@ pub mod foe;
 pub mod game;
 pub mod hero;
 pub mod map;
+pub mod omen;
 pub mod party;
 pub mod riddle;
 pub mod menu;

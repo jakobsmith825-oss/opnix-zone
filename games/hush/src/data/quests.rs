@@ -17,6 +17,12 @@ pub enum Quest {
     Rope,
     Boots,
     Straw,
+    ColdRoom,
+    Line,
+    Overdue,
+    Ticket,
+    TenthGrave,
+    OtherList,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +82,7 @@ const fn f(floor: u16, ask: &'static str, thing: &'static str, said: &'static st
 
 use Goal::*;
 
-static FACTS: [Facts; 12] = [
+static FACTS: [Facts; 18] = [
     Facts { name: "THE SILENT STAIR", giver: Who::Hesk, main: true, from: 0, ask: "GO DOWN. FIND OUT WHY NOBODY DREAMS.",
         steps: &[
             s(Fell(Kind::Choirless), "GO DOWN THE WELL. SOMETHING IN THE CRYPT STILL KEEPS THE HOURS."),
@@ -128,12 +134,31 @@ static FACTS: [Facts; 12] = [
     Facts { name: "WHAT THE STRAW IS FOR", giver: Who::Odd, main: false, from: 7, ask: "WARDEN'S BEEN STUFFING THAT DUMMY FORTY YEARS. WHERE D'YOU THINK THE OLD STRAW GOES? THERE'S A HATCH. BEHIND THE BARN. ONLY OPENS IF YOU'VE HIT THE THING A HUNDRED TIMES.",
         steps: &[s(Fell(Kind::StrawKing), "HIT THE STRAW WARDEN A HUNDRED TIMES. THEN LOOK BEHIND THE BARN.")],
         pay: &[Pay::Named(gear::given::STRAW_CROWN)], thanks: "HA! LONG LIVE YOU, THEN." },
+    Facts { name: "THE COLD ROOM", giver: Who::Olla, main: false, from: 4, ask: "OUR MAM SAT UP NIGHTS WITH A SICK CHILD, THE WINTER BEFORE I WAS BORN. SHE NEVER CAME OFF SHIFT. THERE'S A STAIR ON THE FOURTH FLOOR THAT GOES OFF TO THE SIDE. THERE'S SNOW ON IT.",
+        steps: &[s(Fell(Kind::NightNurse), "TAKE THE SIDE STAIR ON THE FOURTH FLOOR. FIND WHO IS STILL ON DUTY."), s(Talk(Who::Olla), "TELL OLLA THE SHIFT IS OVER.")],
+        pay: &[Pay::Named(gear::given::NIGHT_LOG), Pay::Gold(200)], thanks: "DID SHE SIT DOWN? AT THE END? ...GOOD. SHE'D HAVE BEEN ON HER FEET THE WHOLE TIME. THIS IS HER BOOK. SHE WROTE DOWN EVERY HOUR THE CHILD SLEPT. IT ISN'T ANY CHILD I EVER HEARD OF." },
+    Facts { name: "SOMETHING TOOK THE LINE", giver: Who::Fisher, main: false, from: 10, ask: "I LET A HOOK DOWN THE WELL ONCE. FORTY FATHOMS. SOMETHING TOOK IT, VERY GENTLY, AND THEN IT SAID MY NAME. I'D LIKE THE HOOK BACK.",
+        steps: &[f(612, "THE SIDE STAIR ON THE TENTH FLOOR GOES DOWN A THROAT. FIND JOSS'S HOOK.", "A FISH-HOOK AS LONG AS A HAND", "IT HAS NOT BEEN SWALLOWED. IT HAS BEEN KEPT. SOMEONE HAS TIED A SMALL BOW ON IT."), s(Talk(Who::Fisher), "TAKE JOSS THE HOOK.")],
+        pay: &[Pay::Named(gear::given::JOSS_HOOK)], thanks: "A BOW. ...I HAD A NIECE, I THINK. OR SOMEBODY HAD. SHE TIED BOWS ON EVERYTHING. TAKE IT. I DON'T WANT TO CATCH ANYTHING ELSE." },
+    Facts { name: "OVERDUE", giver: Who::Sister, main: false, from: 16, ask: "I KEPT THE CHAPEL'S BOOKS. ONE WAS LENT AND NEVER CAME BACK, AND I CANNOT SEE WHO TO. THE LINE IN THE LEDGER IS WET. IT HAS BEEN WET FOR FORTY YEARS.",
+        steps: &[f(622, "THE SIDE STAIR ON THE SIXTEENTH FLOOR GOES TO THE STACKS. FIND THE BOOK.", "THE RABBIT WHO STAYED UP ALL NIGHT", "THE CARD IN THE BACK: LENT TO W., AGE SIX. DUE BACK SUNDAY."), s(Talk(Who::Sister), "TAKE SISTER PELL HER BOOK.")],
+        pay: &[Pay::Named(gear::given::RABBIT_BOOK)], thanks: "SUNDAY. IT WAS THAT SUNDAY. ...I SIGNED IT, YOU KNOW. WE ALL SIGNED IT. PLEASE TAKE THIS AWAY. READ IT TO SOMEBODY. IT SHOULD BE READ TO SOMEBODY." },
+    Facts { name: "ADMIT ONE", giver: Who::Tavi, main: false, from: 22, ask: "I CAN HEAR A FAIR. AT NIGHT. UNDER THE FLOOR. THERE HASN'T BEEN A FAIR SINCE BEFORE I WAS BORN. IF THERE'S PRIZES, WILL YOU WIN ME ONE?",
+        steps: &[s(Fell(Kind::Ringmaster), "THE SIDE STAIR ON THE TWENTY-SECOND FLOOR GOES TO THE FAIR. CLOSE IT."), s(Talk(Who::Tavi), "BRING TAVI A PRIZE.")],
+        pay: &[Pay::Named(gear::given::PRIZE), Pay::Point], thanks: "A RABBIT! ...IT'S GOT A NAME SEWN IN IT. IT'S NOT MINE. YOU'D BETTER HAVE THE CROWN, AND I'LL KEEP THE RABBIT UNTIL SHE COMES FOR IT." },
+    Facts { name: "THE TENTH GRAVE", giver: Who::Gravekeeper, main: false, from: 5, ask: "NINE BELLS WERE SPOILED, THEY SAID, AND I DUG NINE HOLES. THEN SOMEBODY CAME IN THE NIGHT AND ASKED ME FOR ONE MORE. A LONG ONE. I NEVER SAW WHAT WENT IN. IT'S EMPTY NOW.",
+        steps: &[s(Fell(Kind::TenthBell), "A BELL IS WALKING THE STAIR. WHEN IT COMES FOR YOU, PUT IT BACK IN THE GROUND."), s(Talk(Who::Gravekeeper), "TELL OLD TAM HE CAN FILL IT IN.")],
+        pay: &[Pay::Named(gear::given::TAMS_SPADE), Pay::Gold(400)], thanks: "THEN THAT'S DONE. HERE. TAKE THE SPADE. FORTY YEARS I'VE BEEN ONE BEHIND, AND I'LL NOT DIG ANOTHER." },
+    Facts { name: "THE OTHER LIST", giver: Who::Vale, main: false, from: 5, ask: "THERE'S A SECOND LIST. IT ISN'T IN MY WRITING. IT PAYS BETTER.",
+        steps: &[s(Hunt(Kind::RimeWalker, 5), "FELL 5 RIME WALKERS, IN THE SNOW."), s(Hunt(Kind::Molar, 5), "FELL 5 MOLARS, IN THE THROAT."), s(Hunt(Kind::Reader, 5), "FELL 5 READERS, IN THE STACKS."), s(Hunt(Kind::Tumbler, 5), "FELL 5 TUMBLERS, AT THE FAIR.")],
+        pay: &[Pay::Point, Pay::Gold(2500)], thanks: "PAID. I ASKED WHO WROTE IT. THE PAPER SAYS: SO THAT SHE CAN GO OUTSIDE." },
 ];
 
 impl Quest {
-    pub const ALL: [Quest; 12] = [
+    pub const ALL: [Quest; 18] = [
         Quest::Stair, Quest::Four, Quest::Bells, Quest::Locket, Quest::Ledger, Quest::Seed,
         Quest::Baby, Quest::OtherVale, Quest::Bounties, Quest::Rope, Quest::Boots, Quest::Straw,
+        Quest::ColdRoom, Quest::Line, Quest::Overdue, Quest::Ticket, Quest::TenthGrave, Quest::OtherList,
     ];
 
     pub fn facts(self) -> &'static Facts {

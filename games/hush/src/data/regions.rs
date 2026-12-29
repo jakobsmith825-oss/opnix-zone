@@ -1,4 +1,4 @@
-//! The nine regions of the stair: how each is built, what walks it, what it looks like.
+//! The nine regions of the stair, and the four places off to the side of it: how each is built, what walks it, what it looks like.
 
 use super::foes::Kind;
 use oz_core::model::Paint;
@@ -24,6 +24,14 @@ pub enum Layout {
     Rings,
     /// Rooms far apart in nothing.
     Islands,
+    /// Clearings in deep snow, cabins, and holes in the ice.
+    Snow,
+    /// Chambers with wet ways between them, and nothing square anywhere.
+    Flesh,
+    /// Halls full of shelves.
+    Stacks,
+    /// Tents, lanes and poles with lights strung over them.
+    Fair,
 }
 
 pub struct Region {
@@ -49,7 +57,7 @@ pub struct Region {
     pub tablets: [&'static str; 3],
 }
 
-pub static REGIONS: [Region; 9] = [
+pub static REGIONS: [Region; 13] = [
     Region {
         name: "BONE CRYPT", about: "WHERE THE RINGERS ARE KEPT.", layout: Layout::Rooms,
         foes: [Kind::Rattlebone, Kind::BoneArcher, Kind::GraveMoth, Kind::Ghoul, Kind::Handful], lord: Kind::Choirless,
@@ -149,27 +157,125 @@ pub static REGIONS: [Region; 9] = [
             "THE LAMP IN THE BIG HOUSE IS STILL ON.",
         ],
     },
+    // Off to the side.
+    Region {
+        name: "WINTERGLASS", about: "IT HAS BEEN THE SAME NIGHT HERE FOR A LONG WHILE.", layout: Layout::Snow,
+        foes: [Kind::RimeWalker, Kind::HarnessDog, Kind::Drifter, Kind::RimeWalker, Kind::NotADeer], lord: Kind::NightNurse,
+        walls: Paint::Snow, floor: Paint::Snow, roof: Paint::Dark, trim: Paint::Wood,
+        fog: [0.085, 0.110, 0.150], lamp: [1.0, 0.68, 0.36], sight: 46.0, glow: 1.9, height: None,
+        tablets: [
+            "THE WINTER SHE WAS SICK THEY CARRIED HER TO THE WINDOW TO SEE THE SNOW. SHE WAS NOT LET OUT IN IT.",
+            "ON THE GLASS, FROM THE INSIDE, AT THE HEIGHT OF A CHILD'S MOUTH: A BREATH, AND A FACE DRAWN IN IT. IT HAS NOT FADED.",
+            "NIGHT LOG. FED THE FIRE AT TWO. FED THE FIRE AT FOUR. CHILD ASLEEP. NO MORE WOOD. DID NOT LIKE TO WAKE ANYONE.",
+        ],
+    },
+    Region {
+        name: "THE THROAT", about: "DO NOT TOUCH THE WALLS. THEY LIKE IT.", layout: Layout::Flesh,
+        foes: [Kind::Swallowed, Kind::Molar, Kind::BellTongue, Kind::Ghoul, Kind::BellTongue], lord: Kind::SwallowedWord,
+        walls: Paint::Flesh, floor: Paint::Flesh, roof: Paint::Flesh, trim: Paint::Bone,
+        fog: [0.070, 0.018, 0.020], lamp: [1.0, 0.42, 0.28], sight: 30.0, glow: 1.2, height: Some(4.4),
+        tablets: [
+            "SET IN THE WALL, LIKE A TOOTH: NINE TONGUES WERE CUT AND THROWN DOWN. SOMETHING HAS TO BE DONE WITH A TONGUE.",
+            "SHE WAS TOLD TO SWALLOW IT. SHE WAS A GOOD GIRL. SHE SWALLOWED IT.",
+            "IF YOU PUT YOUR EAR TO IT THERE IS ONE WORD, OVER AND OVER, FROM VERY FAR DOWN. IT IS WHAT ONE SAYS WHEN ONE WAKES IN THE DARK AND WANTS SOMEBODY.",
+        ],
+    },
+    Region {
+        name: "THE STACKS", about: "EVERYTHING THE TOWN AGREED TO FORGET. IT IS IN ORDER.", layout: Layout::Stacks,
+        foes: [Kind::Blot, Kind::Reader, Kind::Bookworm, Kind::Hymnal, Kind::Blot], lord: Kind::KeeperOfNames,
+        walls: Paint::Spines, floor: Paint::Planks, roof: Paint::Dark, trim: Paint::Wood,
+        fog: [0.040, 0.030, 0.018], lamp: [1.0, 0.80, 0.46], sight: 34.0, glow: 1.2, height: Some(6.4),
+        tablets: [
+            "A CARD IN A DRAWER. HESK, DAUGHTER OF. THE REST HAS BEEN CUT OUT WITH SMALL SCISSORS, VERY NEATLY, BY SOMEBODY WHO WAS CRYING.",
+            "THE MINUTES. MOVED: THAT THERE WAS NEVER A CHILD. SECONDED. ALL IN FAVOUR. ONE CHAIR EMPTY.",
+            "A SHELF OF BOOKS FOR SOMEBODY WHO HAS JUST LEARNED TO READ. THEY HAVE ALL BEEN TAKEN OUT NINE THOUSAND TIMES.",
+        ],
+    },
+    Region {
+        name: "THE LAST FAIR", about: "IT CAME ONCE A YEAR. SHE COULD HEAR IT FROM HER BED.", layout: Layout::Fair,
+        foes: [Kind::Tumbler, Kind::TwinCalf, Kind::BalloonMan, Kind::Tumbler, Kind::Piggyback], lord: Kind::Ringmaster,
+        walls: Paint::Canvas, floor: Paint::Mud, roof: Paint::Dark, trim: Paint::Planks,
+        fog: [0.060, 0.032, 0.052], lamp: [1.0, 0.60, 0.34], sight: 44.0, glow: 1.6, height: None,
+        tablets: [
+            "ADMIT ONE. THE STUB IS STILL ON IT. SOMEBODY PROMISED, AND BOUGHT IT, AND THEN HAD TO KEEP IT IN A DRAWER.",
+            "PAINTED ON THE BACK OF THE SIGN: SHE HAS NEVER SEEN ONE. SHE HAS ONLY HEARD IT THROUGH A WALL. THIS IS WHAT SHE THINKS IT IS.",
+            "THE LAST NIGHT OF THE FAIR THE BELLS BEGAN. THE HORSES WENT ON GOING ROUND WITH EVERYBODY ASLEEP ON THEM.",
+        ],
+    },
 ];
+
+/// The first of the places off to the side, the number of its first floor less one, and how
+/// far apart their numbers are.
+const SIDE: u16 = 600;
+const APART: u16 = 10;
+/// Which floors have a stair to each of them. They are as hard as the floors beside them.
+pub const WAYS_ASIDE: [u16; 4] = [4, 10, 16, 22];
+/// The hall under the barn.
+pub const BARN: u16 = 900;
+
+/// The first floor of one of the places aside.
+pub fn aside(which: usize) -> u16 {
+    SIDE + which as u16 * APART + 1
+}
+
+/// Which of them a floor is in.
+pub fn is_aside(floor: u16) -> Option<usize> {
+    (SIDE..BARN).contains(&floor).then(|| usize::from((floor - SIDE) / APART).min(WAYS_ASIDE.len() - 1))
+}
+
+/// How far down a floor is, for every sum there is.
+pub fn depth(floor: u16) -> u16 {
+    match is_aside(floor) {
+        Some(k) => WAYS_ASIDE[k] + (floor - SIDE) % APART,
+        None if floor == BARN => 12,
+        None => floor.max(1),
+    }
+}
+
+/// Which floor of its region it is, from 0.
+pub fn nth(floor: u16) -> u16 {
+    if is_aside(floor).is_some() { ((floor - SIDE) % APART).saturating_sub(1) } else { (floor.max(1) - 1) % FLOORS }
+}
+
+/// Where the way down goes. A place aside lets one out on the stair again, a floor farther.
+pub fn after(floor: u16) -> u16 {
+    match is_aside(floor) {
+        Some(k) if nth(floor) + 1 == FLOORS => WAYS_ASIDE[k] + 1,
+        // However deep it goes, it does not run into those.
+        _ => if floor < SIDE { (floor + 1).min(SIDE - 1) } else { floor + 1 },
+    }
+}
+
+/// The floor a region's guardian is on.
+pub fn lords_floor(region: usize) -> u16 {
+    if region < COUNT { FLOORS * (region as u16 + 1) } else { aside(region - COUNT) + FLOORS - 1 }
+}
 
 /// Regions, floors in each, and floors in all before the deep stair.
 pub const COUNT: usize = 9;
 pub const FLOORS: u16 = 3;
 pub const BOTTOM: u16 = COUNT as u16 * FLOORS;
 
-/// Which region a floor (from 1) is in. The deep stair goes round them again.
+/// Which region a floor (from 1) is in. The deep stair goes round them all again.
 pub fn of(floor: u16) -> usize {
+    if let Some(k) = is_aside(floor) {
+        return COUNT + k;
+    }
     let floor = floor.max(1) - 1;
-    if floor < BOTTOM { usize::from(floor / FLOORS) } else { usize::from((floor - BOTTOM) / 5 * 4 + floor % 5) % COUNT }
+    if floor < BOTTOM { usize::from(floor / FLOORS) } else { usize::from((floor - BOTTOM) / 5 * 4 + floor % 5) % REGIONS.len() }
 }
 
 /// Whether a guardian stands on it.
 pub fn is_lords(floor: u16) -> bool {
+    if is_aside(floor).is_some() {
+        return nth(floor) + 1 == FLOORS;
+    }
     if floor <= BOTTOM { floor % FLOORS == 0 } else { (floor - BOTTOM) % 5 == 0 }
 }
 
 /// How strong things are on it: the level a delver should be.
 pub fn level(floor: u16) -> f32 {
-    1.0 + f32::from(floor.max(1) - 1) * 1.3
+    1.0 + f32::from(depth(floor) - 1) * 1.3
 }
 
 /// Things that go through any wall.

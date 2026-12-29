@@ -135,13 +135,44 @@ fn style(floor: &Floor) -> Style {
         Layout::Foundry => 0.38,
         Layout::Rooms => 0.10,
         Layout::Rings => 0.06,
+        Layout::Snow => 0.80,
+        Layout::Flesh => 0.72,
         _ => 0.0,
     };
     Style {
         layout: r.layout, town: false, walls: r.walls, floor: r.floor, roof: r.roof, trim: r.trim, high: r.height.unwrap_or(5.4), ceiling: r.height.is_some(), rough,
-        flooded: matches!(r.layout, Layout::Halls | Layout::Wood | Layout::Mirror | Layout::Rooms),
+        flooded: matches!(r.layout, Layout::Halls | Layout::Wood | Layout::Mirror | Layout::Rooms | Layout::Snow | Layout::Flesh),
     }
 }
+
+/// Whether a cell is part of something with a roof of its own, out in the open.
+fn roofed(floor: &Floor, st: &Style, c: IVec2) -> bool {
+    if st.town || !matches!(st.layout, Layout::Snow | Layout::Fair) {
+        return false;
+    }
+    match floor.tile(c) {
+        Tile::House => true,
+        Tile::Rock | Tile::Hidden | Tile::Path | Tile::Tree => false,
+        // Between two walls of the same house, both ways; or in one of them, for a door.
+        t => {
+            let meets = |w: IVec2| (1..11).map(|k| floor.tile(c + w * k)).find_map(|t| match t {
+                Tile::House => Some(true),
+                Tile::Rock | Tile::Path | Tile::Tree => Some(false),
+                _ => None,
+            }).unwrap_or(false);
+            let (a, b) = (meets(IVec2::X) && meets(-IVec2::X), meets(IVec2::Y) && meets(-IVec2::Y));
+            let beside = |w: IVec2| floor.tile(c + w) == Tile::House && floor.tile(c - w) == Tile::House;
+            if matches!(t, Tile::Door | Tile::Open | Tile::Locked | Tile::Gate) { beside(IVec2::X) || beside(IVec2::Y) } else { a && b }
+        }
+    }
+}
+
+/// How high such a roof is over a corner of the cells: up from the eaves, towards the middle.
+fn ridge(floor: &Floor, st: &Style, corner: IVec2) -> f32 {
+    let steps = (0..4).take_while(|k| (-k - 1..=*k).all(|j| (-k - 1..=*k).all(|i| roofed(floor, st, corner + IVec2::new(i, j))))).count();
+    DOOR_HIGH + 0.40 + steps as f32 * if st.layout == Layout::Fair { 1.15 } else { 0.62 }
+}
+
 
 pub(super) struct Shaper<'a> {
     art: &'a Art,
@@ -149,6 +180,8 @@ pub(super) struct Shaper<'a> {
     glow: MeshBuilder,
     /// Those who are kept in the walls.
     skulls: Vec<Transform>,
+    /// Other sculpted things that are part of a wall, by which ([`super::beings::dressing`]).
+    pieces: Vec<(usize, Transform)>,
 }
 
 impl Shaper<'_> {
@@ -184,6 +217,49 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
         for x in sx * SQUARE..((sx + 1) * SQUARE).min(floor.w) {
             let c = IVec2::new(x, y);
             let t = floor.tile(c);
+            let covered = roofed(floor, st, c);
+            if covered {
+                let q = [(0, 1), (1, 1), (1, 0), (0, 0)].map(|(i, j)| v3((c + IVec2::new(i, j)).as_vec2() * CELL, ridge(floor, st, c + IVec2::new(i, j))));
+                let thick = Vec3::Y * 0.14;
+                let (over, under) = if st.layout == Layout::Fair { (if (x + y) % 2 == 0 { P::Carpet } else { P::Canvas }, if (x + y) % 2 == 0 { P::Carpet } else { P::Canvas }) } else { (P::Snow, P::Planks) };
+                s.quad(q.map(|p| p + thick), over, [0.95; 4]);
+                s.quad([q[3], q[2], q[1], q[0]], under, [0.62; 4]);
+                // Its edge, where it stands out over the wall.
+                for (side, way) in AROUND.iter().enumerate() {
+                    if roofed(floor, st, c + *way) {
+                        continue;
+                    }
+                    let out = way.as_vec2();
+                    let along = Vec2::new(-out.y, out.x);
+                    let mid = (c.as_vec2() + 0.5) * CELL + out * CELL / 2.0;
+                    let (a, b) = (mid + along * CELL / 2.0, mid - along * CELL / 2.0);
+                    let low = DOOR_HIGH + 0.40;
+                    let lip = |p: Vec2, y: f32| v3(p + out * 0.42, y);
+                    s.quad([v3(b, low + 0.14), v3(a, low + 0.14), lip(a, low - 0.06), lip(b, low - 0.06)], over, [0.95, 0.95, 0.85, 0.85]);
+                    s.quad([v3(a, low + 0.02), v3(b, low + 0.02), lip(b, low - 0.18), lip(a, low - 0.18)], under, [0.5; 4]);
+                    s.quad([lip(b, low - 0.06), lip(a, low - 0.06), lip(a, low - 0.18), lip(b, low - 0.18)], over, [0.7; 4]);
+                    if st.layout == Layout::Fair {
+                        // Points along the edge, most of them still on.
+                        for k in 0..6 {
+                            let r = hash(x * 6 + k, y * 4 + side as i32, 88);
+                            if r < 0.12 {
+                                continue;
+                            }
+                            let (u, w) = (a.lerp(b, k as f32 / 6.0), a.lerp(b, (k + 1) as f32 / 6.0));
+                            let tip = v3((u + w) / 2.0 + out * 0.42, low - 0.44 - r * 0.12);
+                            let ink = if k % 2 == 0 { P::Carpet } else { P::Canvas };
+                            s.quad([lip(w, low - 0.17), lip(u, low - 0.17), tip, tip], ink, [0.8; 4]);
+                            s.quad([lip(u, low - 0.17), lip(w, low - 0.17), tip, tip], ink, [0.5; 4]);
+                        }
+                    } else {
+                        for k in 0..5 {
+                            let r = hash(x * 5 + k, y * 4 + side as i32, 89);
+                            let p = a.lerp(b, (k as f32 + r) / 5.0) + out * 0.40;
+                            s.model(&BlockModel::new().cone(P::Tile, [0.0, -0.12 - r * 0.16, 0.0], [0.07, 0.24 + r * 0.32, 0.07]).rotated([180.0, 0.0, 0.0]), Transform::from_translation(v3(p, low - 0.16)));
+                        }
+                    }
+                }
+            }
             if solid(t) && t != Tile::Hidden {
                 continue;
             }
@@ -206,7 +282,8 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
             } else if !deep {
                 let paint = match t {
                     Tile::Path => st.trim,
-                    Tile::Water => P::Slate,
+                    Tile::Water => if st.layout == Layout::Flesh { P::Flesh } else { P::Slate },
+                    _ if covered => if st.layout == Layout::Fair { P::Sand } else { P::Planks },
                     _ => st.floor,
                 };
                 s.quad(corners(base), paint, tints);
@@ -215,7 +292,7 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                 let level = if deep { -0.42 } else { -0.10 };
                 let q = corners(level);
                 for i in [0, 1, 2, 0, 2, 3] {
-                    water.corner(q[i], Vec3::Y, P::Teal, if deep { 0.35 } else { 0.8 });
+                    water.corner(q[i], Vec3::Y, match st.layout { Layout::Flesh => P::Carpet, Layout::Snow => P::Tile, _ => P::Teal }, if deep { 0.35 } else { 0.8 });
                 }
             }
             if st.ceiling {
@@ -270,6 +347,11 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                 if next == Tile::House && st.town {
                     continue;
                 }
+                if next == Tile::House && matches!(st.layout, Layout::Snow | Layout::Fair) {
+                    let tops = [a, b].map(|p| ridge(floor, st, (p / CELL).round().as_ivec2()));
+                    side_of_house(s, st, (a, b), out, tops, covered, (x, y, side as i32));
+                    continue;
+                }
                 wall(s, st, (a, b), out, base.min(0.0), (x, y, side as i32));
                 if next == Tile::Hidden {
                     // It is only a little too clean.
@@ -312,7 +394,9 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
             };
             let k = 0.92 + hash(x * 9 + i, y * 9 + j, side) * if st.rough > 0.3 { 0.22 } else { 0.08 };
             let (v0, v1) = (shade(j as f32 / rows as f32) * k, shade((j + 1) as f32 / rows as f32) * k);
-            s.quad([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], st.walls, [v0, v0, v1, v1]);
+            // Canvas is put up in strips.
+            let paint = if st.layout == Layout::Fair && !st.town && (x + y).rem_euclid(2) == 0 { P::Carpet } else { st.walls };
+            s.quad([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], paint, [v0, v0, v1, v1]);
         }
     }
     if foot < 0.0 {
@@ -439,6 +523,114 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
             }
         }
         Layout::Islands => {}
+        Layout::Snow => {
+            // Drifted up against what is left of a wood.
+            for k in 0..3 {
+                let u = -1.1 + k as f32 * 1.1 + (r(k) - 0.5) * 0.7;
+                if r(k + 10) < 0.55 {
+                    let (lean, tall) = (r(k + 2) - 0.5, 5.0 + r(k + 5) * 4.0);
+                    s.model(&m().segment(P::Wood, [u, 0.0, 0.0], [u + lean, tall, -0.6], 0.26 + r(k + 7) * 0.16).segment(P::Wood, [u + lean * 0.5, tall * 0.5, -0.3], [u + lean + 1.1, tall * 0.74, 0.3], 0.10).segment(P::Wood, [u + lean * 0.6, tall * 0.64, -0.4], [u + lean - 1.2, tall * 0.92, 0.2], 0.09), place(0.0));
+                }
+                s.model(&m().shard(P::Snow, [u, 0.10, 0.1], [1.2 + r(k + 4) * 0.7, 0.45 + r(k + 8) * 0.4, 0.9]), place(0.15));
+            }
+        }
+        Layout::Flesh => {
+            // What sticks out of it is sculpted.
+            let piece = if (x + y) % 2 == 0 { 0 } else if r(1) < 0.42 { 1 } else if r(1) < 0.66 { 2 } else { return };
+            let turn = Quat::from_rotation_z(if piece == 0 { (r(3) - 0.5) * 0.16 } else { (r(3) - 0.5) * 1.6 });
+            let at = if piece == 0 { Vec3::new(-1.3 + r(4) * 0.4, -0.1, 0.0) } else { Vec3::new((r(4) - 0.5) * 0.9, 1.1 + r(5) * 1.5, 0.0) };
+            s.pieces.push((super::beings::GROWN + piece, place(0.10) * Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(0.9 + r(6) * 0.25))));
+        }
+        Layout::Stacks => {
+            // Shelves, all the way up, and what was put on them.
+            let mut n = m().cube(P::Wood, [-1.45, st.high / 2.0, 0.14], [0.14, st.high, 0.36]).cube(P::Wood, [0.0, 0.12, 0.14], [w, 0.24, 0.40]).cube(P::Wood, [0.0, st.high - 0.2, 0.14], [w, 0.4, 0.44]);
+            for i in 0..5 {
+                let y = 0.95 + i as f32 * 0.78;
+                n = n.cube(P::Wood, [0.0, y, 0.14], [w, 0.07, 0.34]);
+                if i > 3 {
+                    continue;
+                }
+                let mut u = -1.30f32;
+                let mut k = 0;
+                while u < 1.25 {
+                    let (thick, tall) = (0.07 + r(60 + i * 12 + k) * 0.10, 0.42 + r(130 + i * 12 + k) * 0.26);
+                    if r(200 + i * 12 + k) < 0.62 {
+                        let ink = [P::Carpet, P::Navy, P::Wood, P::Rust, P::Shell, P::Sandstone][(r(260 + i * 12 + k) * 6.0) as usize % 6];
+                        n = n.cube(ink, [u + thick / 2.0, y - 0.74 + tall / 2.0, 0.18], [thick * 0.9, tall, 0.24]);
+                    }
+                    u += thick * 1.6 + 0.02;
+                    k += 1;
+                    if k > 11 {
+                        break;
+                    }
+                }
+            }
+            if r(2) < 0.12 {
+                // The ladder that goes along it.
+                n = n.segment(P::Planks, [0.3, 0.0, 0.95], [0.3, 4.6, 0.36], 0.07).segment(P::Planks, [0.9, 0.0, 0.95], [0.9, 4.6, 0.36], 0.07);
+                for i in 0..9 {
+                    let t = i as f32 / 9.0;
+                    n = n.cube(P::Planks, [0.6, 0.3 + t * 4.4, 0.92 - t * 0.56], [0.6, 0.05, 0.05]);
+                }
+            }
+            s.model(&n, place(0.0));
+        }
+        Layout::Fair => {
+            // Hoardings, and bills on them.
+            s.model(&m().cube(P::Wood, [-1.5, st.high / 2.0, 0.0], [0.16, st.high, 0.16]).cube(P::Wood, [0.0, 0.2, 0.0], [w, 0.4, 0.10]), place(0.05));
+            if r(1) < 0.30 {
+                let tilt = (r(2) - 0.5) * 14.0;
+                s.model(&m().cube(P::Cream, [0.0, 1.7, 0.0], [0.9, 1.25, 0.03]).rotated([0.0, 0.0, tilt]).cylinder(P::Dark, [0.0, 1.85, 0.02], [0.56, 0.03, 0.56]).rotated([90.0, 0.0, 0.0]).shard(P::Red, [-0.10, 1.92, 0.05], [0.07, 0.07, 0.03]).shard(P::Red, [0.10, 1.92, 0.05], [0.07, 0.07, 0.03]).cube(P::Bone, [0.0, 1.72, 0.05], [0.34, 0.06, 0.02]).cube(P::Carpet, [0.0, 1.28, 0.02], [0.7, 0.14, 0.02]), place(0.10));
+            }
+        }
+    }
+}
+
+/// The wall of something that stands in the open, seen from outside or from within.
+fn side_of_house(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, tops: [f32; 2], within: bool, (x, y, side): Place) {
+    let turn = Quat::from_rotation_y(f32::atan2(-(b - a).y, (b - a).x));
+    let place = |inward: f32| Transform::from_translation(v3((a + b) / 2.0 - out * inward, 0.0)).with_rotation(turn);
+    let r = |k: i32| hash(x * 5 + side, y * 7 + k, 12);
+    let fair = st.layout == Layout::Fair;
+    let cols = if fair { 5 } else { 1 };
+    for i in 0..cols {
+        let (u, w) = (i as f32 / cols as f32, (i + 1) as f32 / cols as f32);
+        let (p, q) = (a.lerp(b, u), a.lerp(b, w));
+        let (hp, hq) = (tops[0] + (tops[1] - tops[0]) * u + 0.03, tops[0] + (tops[1] - tops[0]) * w + 0.03);
+        let paint = if !fair { P::Wood } else if i % 2 == 0 { P::Carpet } else { P::Canvas };
+        let k = if within { 0.75 } else { 0.95 };
+        s.quad([v3(p, 0.0), v3(q, 0.0), v3(q, 1.0), v3(p, 1.0)], paint, [0.45, 0.45, k, k]);
+        s.quad([v3(p, 1.0), v3(q, 1.0), v3(q, hq), v3(p, hp)], paint, [k; 4]);
+    }
+    let m = BlockModel::new;
+    let w = CELL + 0.02;
+    if fair {
+        s.model(&m().segment(P::Concrete, [-1.5, 0.0, 0.0], [-1.5, 3.0, 0.0], 0.07), place(0.03));
+        if !within && r(1) < 0.4 {
+            // Pegged down.
+            s.model(&m().segment(P::Concrete, [0.6, 2.6, 0.1], [0.6, 0.0, 1.0], 0.035).cube(P::Wood, [0.6, 0.12, 1.0], [0.07, 0.3, 0.07]).rotated([20.0, 0.0, 0.0]), place(0.0));
+        }
+        return;
+    }
+    // Logs, one on another.
+    let mut n = m();
+    for i in 0..5 {
+        n = n.cylinder(P::Wood, [0.0, 0.30 + i as f32 * 0.62, 0.0], [0.30, w, 0.30]).rotated([0.0, 0.0, 90.0]);
+    }
+    if r(1) < 0.45 {
+        // Lit, and nobody has been in to light it.
+        let pane = if r(2) < 0.6 { P::Glow } else { P::Screen };
+        n = n.cube(pane, [0.0, 1.65, 0.12], [0.72, 0.72, 0.12]).cube(P::Planks, [0.0, 1.65, 0.19], [0.06, 0.78, 0.06]).cube(P::Planks, [0.0, 1.65, 0.19], [0.78, 0.06, 0.06]);
+        for (px, py, sx, sy) in [(0.0, 2.07, 1.0, 0.12), (0.0, 1.23, 1.0, 0.12), (-0.44, 1.65, 0.12, 0.8), (0.44, 1.65, 0.12, 0.8)] {
+            n = n.cube(P::Planks, [px, py, 0.18], [sx, sy, 0.10]);
+        }
+        if !within {
+            n = n.cube(P::Snow, [0.0, 1.32, 0.24], [0.9, 0.07, 0.18]);
+        }
+    }
+    s.model(&n, place(0.0));
+    if !within {
+        s.model(&m().shard(P::Snow, [r(4) - 0.5, 0.06, 0.1], [2.4, 0.5 + r(5) * 0.5, 0.8]), place(0.1));
     }
 }
 
@@ -478,6 +670,30 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
                 Layout::Foundry => m().cube(P::Brick, [0.0, h / 2.0, 0.0], [1.2, h, 1.2]).cube(P::Iron, [0.0, 0.3, 0.0], [1.45, 0.6, 1.45]).cube(P::Iron, [0.0, 2.6, 0.0], [1.32, 0.2, 1.32]).cube(P::Iron, [0.0, h - 0.3, 0.0], [1.6, 0.6, 1.6]),
                 Layout::Mirror => m().cylinder(P::Copper, [0.0, h / 2.0, 0.0], [0.95, h, 0.95]).cylinder(P::Gold, [0.0, 0.2, 0.0], [1.4, 0.4, 1.4]).cylinder(P::Gold, [0.0, 2.2, 0.0], [1.05, 0.14, 1.05]).cylinder(P::Gold, [0.0, h - 0.25, 0.0], [1.5, 0.5, 1.5]),
                 Layout::Islands => m().cube(P::Dark, [0.0, 1.6, 0.0], [0.9, 3.2 + r(1) * 2.0, 0.9]).rotated([r(2) * 8.0 - 4.0, r(3) * 90.0, r(4) * 8.0 - 4.0]).cube(P::Steel, [0.0, 0.2, 0.0], [1.3, 0.4, 1.3]),
+                Layout::Flesh => {
+                    s.pieces.push((super::beings::GROWN + 3, at * Transform::from_rotation(Quat::from_rotation_y(r(3) * 6.3)).with_scale(Vec3::new(0.9 + r(4) * 0.3, h / 4.4, 0.9 + r(5) * 0.3))));
+                    return;
+                }
+                Layout::Fair => {
+                    // A pole, and lights from it to the next.
+                    let mut n = m().cylinder(P::Wood, [0.0, 2.1, 0.0], [0.20, 4.2, 0.20]).cylinder(P::Carpet, [0.0, 1.0, 0.0], [0.23, 0.5, 0.23]).cylinder(P::Carpet, [0.0, 2.2, 0.0], [0.23, 0.5, 0.23]).shard(P::Gold, [0.0, 4.3, 0.0], [0.30, 0.30, 0.30]);
+                    for w in [IVec2::X, IVec2::Y] {
+                        if floor.tile(c + w * 4) != Tile::Pillar {
+                            continue;
+                        }
+                        let on = |k: i32| hash(c.x * 9 + k, c.y * 9 + w.x, 77);
+                        let at = |t: f32| Vec3::new(w.x as f32 * CELL * 4.0 * t, 4.1 - (t * std::f32::consts::PI).sin() * 0.9, w.y as f32 * CELL * 4.0 * t).to_array();
+                        for k in 0..9 {
+                            let (a, b) = (at(k as f32 / 9.0), at((k + 1) as f32 / 9.0));
+                            n = n.segment(P::Dark, a, b, 0.03);
+                            if k > 0 {
+                                let ink = if on(k) < 0.22 { P::Dark } else if on(k) < 0.45 { P::Red } else { P::Glow };
+                                n = n.shard(ink, [a[0], a[1] - 0.10, a[2]], [0.13, 0.17, 0.13]);
+                            }
+                        }
+                    }
+                    n
+                }
                 Layout::Rings => m().cube(P::Wood, [0.0, h / 2.0, 0.0], [0.7, h, 0.7]).cube(P::Iron, [0.0, 0.3, 0.0], [0.95, 0.6, 0.95]).cube(P::Iron, [0.0, 3.0, 0.0], [0.85, 0.2, 0.85]).segment(P::Wood, [0.0, h - 1.6, 0.0], [1.4, h, 0.0], 0.28).segment(P::Wood, [0.0, h - 1.6, 0.0], [-1.4, h, 0.0], 0.28),
                 _ => {
                     let (shaft, foot) = (if st.layout == Layout::Naves { P::Cream } else { st.trim }, if st.layout == Layout::Rooms { P::Rock } else { P::Tile });
@@ -487,6 +703,8 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
             s.model(&n, at);
         }
         Tile::Tree if st.town => {}
+        // The trees themselves are those of the town (`dress`).
+        Tile::Tree if st.layout == Layout::Snow => s.model(&m().shard(P::Snow, [0.0, 0.05, 0.0], [1.7, 0.6 + r(1) * 0.4, 1.7]), at),
         Tile::Tree => {
             // Trunks that go up out of the light.
             let k = 0.8 + r(1) * 0.5;
@@ -513,19 +731,26 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
         }
         Tile::Door | Tile::Locked | Tile::Gate | Tile::Open => {
             let turned = across(floor, c);
-            let h = st.high;
+            let house = roofed(floor, st, c);
+            let h = if house { ridge(floor, st, c) } else { st.high };
             let (post, lintel) = (match st.layout {
                 Layout::Naves => P::Tile,
                 Layout::Streets | Layout::Wood | Layout::Rings => P::Wood,
                 Layout::Mirror => P::Gold,
                 Layout::Foundry => P::Iron,
+                Layout::Snow | Layout::Stacks | Layout::Fair => P::Wood,
+                Layout::Flesh => P::Bone,
                 _ => P::Slate,
-            }, st.walls);
+            }, match st.layout {
+                Layout::Snow if house => P::Wood,
+                Layout::Stacks => P::Wood,
+                _ => st.walls,
+            });
             let mut n = m().cube(post, [-1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [0.0, DOOR_HIGH + 0.14, 0.0], [3.06, 0.34, 0.8]);
             // The wall goes on behind the frame, and into the rock on every side of it, however
             // far that wanders: nothing is seen between them.
             let into = 0.06 + st.rough;
-            let up = h + if st.ceiling { st.rough * 0.5 + 0.05 } else { 1.6 };
+            let up = if house { DOOR_HIGH + 0.55 } else { h } + if house { 0.0 } else if st.ceiling { st.rough * 0.5 + 0.05 } else { 1.6 };
             n = n.cube(lintel, [0.0, (up + DOOR_HIGH) / 2.0 + 0.12, 0.0], [3.0 + into * 2.0, up - DOOR_HIGH - 0.2, 0.5]);
             for side in [-1.0, 1.0] {
                 n = n.cube(lintel, [side * (1.4 + into / 2.0), DOOR_HIGH / 2.0 + 0.1, 0.0], [0.2 + into, DOOR_HIGH + 0.3, 0.5]);
@@ -613,7 +838,7 @@ pub fn build(
             // same every time one comes home, so they are only built once.
             if stage.homes.is_empty() {
                 for n in 0..=town::HOUSES.len() {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
                     match town::HOUSES.get(n) {
                         Some(h) => village::house(&mut s, &mut stage.home_lamps, *h, n as i32),
                         None => village::chapel(&mut s, &mut stage.home_lamps),
@@ -648,7 +873,7 @@ pub fn build(
             for e in stage.squares.remove(&(x, y)).unwrap_or_default() {
                 commands.entity(e).despawn();
             }
-            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
             let mut water = MeshBuilder::default();
             draw_square(&mut s, &mut water, floor, &stage.was, &st, x, y);
             let mut made = Vec::new();
@@ -656,6 +881,11 @@ pub fn build(
                 let skull = stage.skull.get_or_insert_with(|| super::beings::kept().bake(&mut meshes));
                 let e = commands.spawn(at).id();
                 skin.spawn(&mut commands, e, skull, &art);
+                made.push(e);
+            }
+            for (n, at) in s.pieces.drain(..) {
+                let e = commands.spawn(at).id();
+                skin.spawn(&mut commands, e, &stage.dressing[n], &art);
                 made.push(e);
             }
             if !s.lit.is_empty() {
@@ -672,7 +902,7 @@ pub fn build(
                 // Cobbles and grass, in smaller squares, and only underfoot.
                 const PART: i32 = SQUARE / 2;
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
                     for c in (0..PART * PART).map(|k| IVec2::new(x * SQUARE + i * PART + k % PART, y * SQUARE + j * PART + k / PART)) {
                         village::underfoot(&mut s, floor, c);
                     }
@@ -783,6 +1013,7 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
             Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
             Prop::Down => lamp(0.8, [0.4, 0.8, 0.9], 0.45, 6.0),
+            Prop::Aside(k) => lamp(1.2, REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp, 0.8, 7.0),
             Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
             Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
             Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
@@ -847,6 +1078,29 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
         stage.dressing = (0..DRESSING).map(|n| dressing(n).bake(meshes)).collect();
     }
     let seed = i32::from(floor.number) * 131;
+    let own = match st.layout {
+        Layout::Snow => Some(0),
+        Layout::Flesh => Some(2),
+        Layout::Stacks => Some(4),
+        Layout::Fair => Some(6),
+        _ => None,
+    }.map(|k| k + super::beings::ASIDE);
+    if st.layout == Layout::Snow {
+        if stage.trees.is_empty() {
+            stage.trees = (0..6).map(|n| village::tree(n).bake(meshes)).collect();
+        }
+        for c in (0..floor.w * floor.h).map(|i| IVec2::new(i % floor.w, i / floor.w)).filter(|c| floor.tile(*c) == Tile::Tree) {
+            let r = |k: i32| hash(c.x, c.y, 220 + k);
+            let e = commands.spawn(Transform::from_translation(v3(Floor::middle(c), -0.05)).with_rotation(Quat::from_rotation_y(r(1) * 6.3)).with_scale(Vec3::splat(0.95 + r(2) * 0.6))).id();
+            skin.spawn(commands, e, &stage.trees[(r(0) * 6.0) as usize % 6].clone(), art);
+            stage.all.push(e);
+        }
+    }
+    if st.layout == Layout::Fair {
+        for c in (0..floor.w * floor.h).map(|i| IVec2::new(i % floor.w, i / floor.w)).filter(|c| floor.tile(*c) == Tile::Pillar && (c.x + c.y) % 3 == 0) {
+            stage.lamps.push(Lamp { at: v3(Floor::middle(c), 3.6), color: if hash(c.x, c.y, 78) < 0.3 { [1.0, 0.30, 0.22] } else { [1.0, 0.66, 0.34] }, power: 0.5, reach: 9.0 });
+        }
+    }
     for y in 1..floor.h - 1 {
         for x in 1..floor.w - 1 {
             let c = IVec2::new(x, y);
@@ -855,9 +1109,11 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
             }
             let r = hash(x + seed, y, 41);
             let middle = (c.as_vec2() + 0.5) * CELL;
-            let wall = crate::sim::map::AROUND.into_iter().find(|w| matches!(floor.tile(c + *w), Tile::Rock));
+            let wall = crate::sim::map::AROUND.into_iter().find(|w| matches!(floor.tile(c + *w), Tile::Rock) || own.is_some() && floor.tile(c + *w) == Tile::House);
             let pick = (hash(x, y + seed, 43) * 97.0) as usize;
-            let (n, at, yaw) = if let Some(w) = wall.filter(|_| r < 0.085) {
+            let (n, at, yaw) = if let Some((own, w)) = own.zip(wall).filter(|_| r < 0.075) {
+                (own + pick % 2, v3(middle + w.as_vec2() * 0.75, 0.0), toward(-w.as_vec2()))
+            } else if let Some(w) = wall.filter(|_| r < if own.is_some() { 0.10 } else { 0.085 }) {
                 let ground = [0usize, 2, CANDLES, 4, 5, 8, 1, 2, CANDLES];
                 (ground[pick % ground.len()], v3(middle + w.as_vec2() * 1.02, 0.0), toward(-w.as_vec2()))
             } else if st.ceiling && r > 0.978 {
@@ -1083,7 +1339,7 @@ pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, pl
     }
     if let Ok((mut t, mut v)) = sky.single_mut() {
         t.translation = from;
-        let open = play.floor().is_some_and(|f| f.number != 0 && matches!(REGIONS[f.region].layout, Layout::Streets | Layout::Islands));
+        let open = play.floor().is_some_and(|f| f.number != 0 && matches!(REGIONS[f.region].layout, Layout::Streets | Layout::Islands | Layout::Snow | Layout::Fair));
         v.set_if_neq(if open { Visibility::Visible } else { Visibility::Hidden });
     }
 }

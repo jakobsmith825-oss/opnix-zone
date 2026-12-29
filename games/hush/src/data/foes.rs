@@ -132,6 +132,9 @@ pub enum Kind {
     Miremaw, FifthDelver, StrawKing,
     // Found later. New ones go last: saves count them by place.
     Handful, Veil, LateGuest, NotADeer, PouringTick, LongAunt, Organist, Spinster, Everyone, UnmadeBed, Piggyback,
+    // The places aside, their guardians, and two that go where they like.
+    RimeWalker, HarnessDog, Drifter, Molar, Swallowed, BellTongue, Blot, Reader, Bookworm, Tumbler, TwinCalf, BalloonMan,
+    NightNurse, SwallowedWord, KeeperOfNames, Ringmaster, TenthBell, Collector,
 }
 
 pub struct Facts {
@@ -172,7 +175,7 @@ const FOE: Facts = Facts {
 };
 const LORD: Facts = Facts { hits: 60.0, bite: 22.0, sturdy: 16.0, pace: 3.0, wide: 0.8, tall: 2.8, open: 1.0, ..FOE };
 
-static FACTS: [Facts; 64] = [
+static FACTS: [Facts; 82] = [
     Facts { name: "STRAW WARDEN", hits: 9999.0, bite: 0.0, pace: 0.0, sturdy: 6.0, moves: [&[m(R, 0.9, 2.2, 0.0, 1.0, &[]), m(D, 0.9, 2.2, 0.0, 1.0, &[]), m(R, 0.8, 2.2, 0.0, 1.0, &[(R, 0.6)])], &[], &[]], beaten: "IT WILL NOT MIND.", ..FOE },
     // Bone Crypt.
     Facts { name: "RATTLEBONE", hits: 3.5, weak: Element::Toll, able: &[Rises], beaten: "FINISH IT WITH THE LAST BLOW OF A STRING OR A HEAVY ONE, OR IT GETS UP AGAIN.", ..FOE },
@@ -298,6 +301,54 @@ static FACTS: [Facts; 64] = [
     Facts { name: "EVERYONE", body: Body::Robe, hits: 7.0, bite: 22.0, sturdy: 5.0, pace: 2.4, wide: 0.65, tall: 2.6, weak: Element::Light, able: &[Splits, Calls], moves: [&[m(R, 0.65, 2.8, 1.0, 0.7, &[(R, 0.45), (R, 0.45), (R, 0.45)]), m(D, 0.85, 3.0, 2.0, 1.0, &[]), m(T, 1.1, 4.2, 0.0, 1.0, &[])], &[], &[]], open: 1.2, beaten: "LET THEM ALL HAVE THEIR TURN. THERE ARE FOUR. THEN IT IS YOURS.", ..FOE },
     Facts { name: "UNMADE BED", body: Body::Crab, hits: 7.5, bite: 25.0, sturdy: 6.0, pace: 3.4, wide: 0.8, tall: 1.6, weak: Element::Fire, able: &[Hides, Roots], moves: [&[m(D, 0.75, 2.8, 2.8, 1.0, &[]), m(D, 0.75, 2.8, 2.0, 0.7, &[(D, 0.7)]), m(T, 1.0, 3.4, 0.0, 1.0, &[])], &[], &[]], open: 1.2, beaten: "THERE ARE NO BEDS DOWN HERE. THERE IS ONE. THIS IS NOT IT.", ..FOE },
     Facts { name: "PIGGYBACK", hits: 6.0, bite: 20.0, sturdy: 4.5, pace: 2.9, wide: 0.55, tall: 2.1, weak: Element::Light, able: &[Calls, Throws(Missile::Dust)], moves: [&[m(R, 0.7, 2.6, 0.8, 1.0, &[]), m(A, 0.6, 12.0, 0.0, 0.7, &[(R, 1.0)]), m(R, 0.6, 2.6, 0.8, 0.8, &[(R, 0.5), (D, 0.8)])], &[], &[]], open: 1.0, beaten: "ONE OF THEM IS TIRED. HE WOULD LIKE YOU TO HURRY UP.", ..FOE },
+    // Winterglass.
+    Facts { name: "RIME WALKER", hits: 5.6, bite: 21.0, sturdy: 5.0, pace: 1.7, wide: 0.5, tall: 1.95, weak: Element::Fire, able: &[Rises], moves: [&[m(R, 1.0, 2.5, 1.0, 1.1, &[]), m(D, 0.85, 2.4, 1.4, 0.9, &[]), m(R, 1.0, 2.5, 1.0, 0.8, &[(R, 0.42)])], &[], &[]], open: 1.1, beaten: "IT CREAKS, AND THEN FOR A LONG TIME NOTHING, AND THEN IT HITS. HEAVY BLOWS BREAK IT FOR GOOD.", ..FOE },
+    Facts { name: "HARNESS DOG", body: Body::Beast, hits: 3.6, bite: 15.0, pace: 5.4, wide: 0.5, tall: 1.15, weak: Element::Fire, able: &[Calls, Dodges], moves: [&[m(D, 0.55, 2.8, 3.6, 0.9, &[]), m(R, 0.42, 2.0, 1.2, 0.7, &[(R, 0.34), (R, 0.34)])], &[], &[]], beaten: "THEY STILL PULL TOGETHER. PUT ONE BETWEEN YOU AND THE OTHERS.", ..FOE },
+    Facts { name: "DRIFTER", body: Body::Crab, hits: 4.8, bite: 17.0, sturdy: 3.5, pace: 2.4, wide: 0.7, tall: 1.3, weak: Element::Fire, able: &[Hides, Dives, Roots], moves: [&[m(D, 0.7, 2.8, 1.0, 0.9, &[]), m(T, 0.95, 3.2, 0.0, 1.0, &[])], &[], &[]], open: 1.1, beaten: "SNOW DOES NOT PILE UP IN THE MIDDLE OF A PATH BY ITSELF.", ..FOE },
+    // The Throat.
+    Facts { name: "MOLAR", body: Body::Crab, hits: 6.4, bite: 24.0, sturdy: 6.0, pace: 2.1, wide: 0.7, tall: 1.35, weak: Element::Toll, able: &[Shelled], moves: [&[m(D, 0.8, 2.6, 2.4, 1.0, &[]), m(R, 0.7, 2.4, 0.8, 0.8, &[(R, 0.5), (D, 0.8)]), m(T, 1.0, 3.2, 0.0, 1.0, &[])], &[], &[]], open: 1.2, beaten: "IT IS ALL TOOTH FROM THE FRONT. FROM BEHIND IT IS ALL NERVE.", ..FOE },
+    Facts { name: "SWALLOWED", hits: 5.0, bite: 17.0, pace: 2.3, tall: 1.75, weak: Element::Fire, able: &[Bursts], moves: [&[m(D, 0.75, 2.2, 1.0, 0.9, &[]), m(R, 0.55, 2.1, 1.0, 0.8, &[(R, 0.6)])], &[], &[]], open: 1.0, beaten: "IT ONLY WANTS TO BE HELPED OUT OF THERE. IT GOES OFF WHEN IT IS.", ..FOE },
+    Facts { name: "BELL TONGUE", body: Body::Crab, hits: 4.4, bite: 18.0, sturdy: 3.0, pace: 2.9, wide: 0.5, tall: 1.5, weak: Element::Frost, able: &[Roots, Dodges], moves: [&[m(D, 0.8, 5.2, 0.0, 0.8, &[(R, 0.75)]), m(R, 0.6, 2.8, 1.0, 0.9, &[(R, 0.6)])], &[], &[]], open: 1.0, beaten: "IT DRAWS ALL THE WAY BACK BEFORE IT COMES. THE LONGER THE BACK, THE LONGER THE LICK.", ..FOE },
+    // The Stacks.
+    Facts { name: "BLOT", body: Body::Crab, hits: 1.8, bite: 10.0, sturdy: 1.0, pace: 4.6, wide: 0.35, tall: 0.75, weak: Element::Light, able: &[Splits], moves: [&[m(D, 0.5, 1.9, 2.0, 0.9, &[]), m(R, 0.42, 1.7, 1.0, 0.6, &[(R, 0.34)])], &[], &[]], beaten: "SPILL IT AND THERE ARE TWO. SPILL THEM SMALL ENOUGH AND THERE ARE NONE.", ..FOE },
+    Facts { name: "THE READER", hits: 5.4, bite: 22.0, sturdy: 4.0, pace: 3.2, wide: 0.45, tall: 2.6, weak: Element::Fire, able: &[Silent, Hides], moves: [&[m(R, 0.7, 3.2, 1.2, 0.9, &[(R, 0.7)]), m(D, 0.8, 3.6, 1.8, 1.0, &[])], &[], &[]], open: 1.1, beaten: "HE WILL NOT SAY WHEN. HE CLOSES THE BOOK FIRST.", ..FOE },
+    Facts { name: "BOOKWORM", body: Body::Beast, hits: 5.0, bite: 16.0, sturdy: 3.5, pace: 3.4, wide: 0.55, tall: 1.05, weak: Element::Fire, able: &[Dives, Throws(Missile::Dust)], moves: [&[m(D, 0.65, 2.6, 2.6, 1.0, &[]), m(A, 0.7, 12.0, 0.0, 0.7, &[]), m(R, 0.5, 2.1, 0.8, 0.7, &[(R, 0.4)])], &[], &[]], open: 1.0, beaten: "IT EATS ITS WAY UNDER THE BOARDS. STAND WHERE IT WENT DOWN AND IT CANNOT COME UP BEHIND YOU.", ..FOE },
+    // The Last Fair.
+    Facts { name: "TUMBLER", hits: 4.0, bite: 17.0, sturdy: 2.5, pace: 4.6, wide: 0.45, tall: 1.6, weak: Element::Toll, able: &[Dodges], moves: [&[m(R, 0.5, 2.3, 2.4, 0.7, &[(R, 0.36), (R, 0.72)]), m(D, 0.7, 2.8, 4.2, 1.0, &[])], &[], &[]], beaten: "HOP, HOP, AND LAND. THE LANDING IS THE ONE THAT IS LATE.", ..FOE },
+    Facts { name: "TWIN CALF", body: Body::Beast, hits: 6.6, bite: 21.0, sturdy: 5.0, pace: 3.8, wide: 0.7, tall: 1.45, weak: Element::Frost, moves: [&[m(D, 0.85, 3.0, 5.0, 1.1, &[]), m(R, 0.6, 2.4, 0.8, 0.8, &[(R, 0.36)]), m(R, 0.6, 2.4, 0.8, 0.7, &[(R, 0.36), (D, 0.9)])], &[], &[]], open: 1.1, beaten: "ONE HEAD BITES AND THEN THE OTHER DOES, BEFORE YOU HAVE BREATHED OUT. HOLD THE SHIELD UP FOR BOTH.", ..FOE },
+    Facts { name: "BALLOON SELLER", body: Body::Robe, hits: 4.2, bite: 14.0, pace: 2.2, tall: 2.2, weak: Element::Fire, able: &[Throws(Missile::Wisp), Shy(8.0), Calls, Blinks], moves: [&[m(A, 0.75, 16.0, 0.0, 0.8, &[(A, 0.45), (A, 0.45)]), m(T, 1.05, 3.6, 0.0, 0.9, &[])], &[], &[]], open: 1.1, beaten: "HE LETS THEM GO THREE AT A TIME. HE IS NOT HOLDING ANY AFTER THAT.", ..FOE },
+    // Their guardians.
+    Facts { name: "THE NIGHT NURSE", hits: 46.0, bite: 18.0, wide: 0.7, tall: 2.9, pace: 2.6, weak: Element::Fire, able: &[Throws(Missile::Salt), Rings(Kind::RimeWalker), Darkens], moves: [
+        &[m(R, 0.9, 3.4, 1.4, 1.0, &[]), m(A, 0.8, 18.0, 0.0, 0.6, &[(A, 0.35), (A, 0.35)]), m(D, 0.95, 3.6, 2.6, 1.1, &[])],
+        &[m(R, 0.85, 3.4, 1.4, 0.9, &[(R, 0.85)]), m(T, 1.15, 5.4, 0.0, 1.0, &[]), m(A, 0.75, 18.0, 0.0, 0.6, &[(A, 0.3), (A, 0.3), (A, 0.6)])],
+        &[m(R, 0.8, 3.4, 1.4, 0.8, &[(R, 0.8), (D, 0.6)]), m(T, 1.05, 5.4, 0.0, 0.9, &[(T, 1.0)]), m(D, 0.85, 3.6, 3.0, 1.0, &[])],
+    ], beaten: "SHE IS SLOW WITH COLD, AND EVERYTHING SHE DOES IS LATE. WAIT FOR HER. SHE WAITED LONG ENOUGH.", ..LORD },
+    Facts { name: "THE SWALLOWED WORD", body: Body::Crab, hits: 58.0, bite: 24.0, sturdy: 20.0, pace: 2.4, wide: 1.2, tall: 2.9, weak: Element::Frost, able: &[Roots, Dives, Throws(Missile::Note)], moves: [
+        &[m(D, 0.95, 5.6, 0.0, 0.8, &[(R, 0.8)]), m(R, 0.85, 3.8, 1.0, 1.0, &[]), m(T, 1.2, 5.6, 0.0, 1.0, &[])],
+        &[m(D, 0.9, 5.6, 0.0, 0.7, &[(D, 0.75)]), m(A, 0.8, 18.0, 0.0, 0.7, &[(A, 0.4), (A, 0.8)]), m(T, 1.1, 5.6, 0.0, 1.0, &[]), m(R, 0.8, 3.8, 1.0, 0.8, &[(R, 0.55)])],
+        &[m(D, 0.85, 5.6, 0.0, 0.7, &[(D, 0.7), (R, 0.6)]), m(T, 1.05, 5.6, 0.0, 0.9, &[(T, 0.95)]), m(A, 0.75, 18.0, 0.0, 0.6, &[(A, 0.35), (A, 0.35), (A, 0.7)])],
+    ], beaten: "IT IS TRYING TO SAY SOMETHING. IT TAKES A BREATH FIRST. THAT IS YOURS.", ..LORD },
+    Facts { name: "THE KEEPER OF NAMES", body: Body::Robe, hits: 52.0, tall: 3.5, pace: 2.8, weak: Element::Fire, able: &[Blinks, Throws(Missile::Note), Rings(Kind::Blot)], moves: [
+        &[m(R, 0.7, 3.6, 1.2, 0.9, &[(R, 0.6)]), m(A, 0.75, 20.0, 0.0, 0.7, &[(A, 0.45)]), m(D, 0.85, 3.8, 2.4, 1.0, &[])],
+        &[m(R, 0.65, 3.6, 1.2, 0.8, &[(R, 0.5), (R, 0.5)]), m(T, 1.1, 5.4, 0.0, 1.0, &[]), m(D, 0.8, 3.8, 2.4, 1.0, &[(D, 0.8)])],
+        &[m(R, 0.6, 3.6, 1.2, 0.7, &[(R, 0.42), (R, 0.42), (R, 0.42), (D, 0.8)]), m(A, 0.7, 20.0, 0.0, 0.6, &[(A, 0.35), (A, 0.35), (A, 0.7)]), m(T, 1.0, 5.4, 0.0, 0.9, &[(T, 0.95)])],
+    ], beaten: "SHE HAS FOUR ARMS AND USES THEM IN ORDER. COUNT AS SHE DOES: ONE, TWO, THREE, FOUR, AND TURN THE PAGE.", ..LORD },
+    Facts { name: "THE RINGMASTER", hits: 54.0, bite: 19.0, wide: 0.6, tall: 2.7, pace: 3.6, weak: Element::Toll, able: &[Rings(Kind::Tumbler), Dodges], moves: [
+        &[m(D, 0.75, 6.4, 0.0, 0.9, &[]), m(R, 0.65, 3.0, 1.6, 0.8, &[(R, 0.5)]), m(D, 0.75, 6.4, 0.0, 0.7, &[(D, 0.6)])],
+        &[m(D, 0.7, 6.4, 0.0, 0.7, &[(D, 0.65), (D, 0.65)]), m(R, 0.6, 3.0, 1.6, 0.8, &[(R, 0.42), (T, 1.0)]), m(D, 0.8, 3.4, 5.0, 1.1, &[])],
+        &[m(D, 0.7, 6.4, 0.0, 0.7, &[(D, 0.6), (D, 0.6), (D, 0.95)]), m(R, 0.55, 3.0, 1.6, 0.7, &[(R, 0.4), (R, 0.4), (D, 0.8)]), m(T, 1.0, 5.2, 0.0, 0.9, &[(T, 0.9)])],
+    ], beaten: "THE WHIP IS LONG AND THE ARM IS SHORT. BETWEEN CRACKS, BE UNDER HIS HAT.", ..LORD },
+    // Two that come looking.
+    Facts { name: "THE TENTH BELL", hits: 34.0, bite: 24.0, sturdy: 14.0, pace: 2.5, wide: 0.9, tall: 2.9, weak: Element::Frost, able: &[Shelled], moves: [
+        &[m(T, 1.1, 5.0, 0.0, 0.9, &[]), m(D, 0.9, 3.4, 3.4, 1.0, &[]), m(R, 0.85, 3.4, 1.0, 1.0, &[(R, 0.85)])],
+        &[m(T, 1.0, 5.0, 0.0, 0.8, &[(T, 1.0)]), m(R, 0.8, 3.4, 1.0, 0.8, &[(R, 0.8), (D, 0.7)])],
+        &[m(T, 1.0, 5.0, 0.0, 0.8, &[(T, 0.9), (T, 0.9)]), m(D, 0.8, 3.4, 3.4, 1.0, &[(D, 0.9)]), m(R, 0.75, 3.4, 1.0, 0.8, &[(R, 0.7)])],
+    ], beaten: "YOU CAN HEAR IT COMING FROM TWO ROOMS OFF. THE CRACK IS AT THE BACK. SO IS THE HAND.", ..LORD },
+    Facts { name: "THE COLLECTOR", hits: 32.0, bite: 21.0, sturdy: 12.0, pace: 3.7, wide: 0.6, tall: 2.5, weak: Element::Light, able: &[Copies, Blinks, Dodges], moves: [
+        &[m(R, 0.6, 2.9, 1.6, 0.8, &[(R, 0.45)]), m(D, 0.75, 3.2, 3.4, 1.0, &[]), m(R, 0.6, 2.9, 1.6, 0.7, &[(R, 0.42), (R, 0.75)])],
+        &[m(R, 0.55, 2.9, 1.6, 0.7, &[(R, 0.4), (D, 0.7)]), m(D, 0.7, 3.2, 3.4, 0.9, &[(D, 0.65)]), m(T, 1.0, 4.4, 0.0, 1.0, &[])],
+        &[m(R, 0.5, 2.9, 1.6, 0.7, &[(R, 0.38), (R, 0.38), (R, 0.75)]), m(D, 0.65, 3.2, 3.4, 0.9, &[(D, 0.6), (R, 0.6)]), m(T, 0.95, 4.4, 0.0, 1.0, &[])],
+    ], beaten: "IT WANTS THE HEAD, SO IT ALWAYS COMES IN HIGH. IT HAS ROOM ON THE BELT FOR ONE MORE.", ..LORD },
 ];
 
 impl Kind {
@@ -315,6 +366,7 @@ impl Kind {
             Kind::Choirless, Kind::Ferrywife, Kind::Hourwarden, Kind::LanternStag, Kind::Bellfounder, Kind::OtherHesk, Kind::Choirmother, Kind::Mae, Kind::FirstSleeper,
             Kind::Miremaw, Kind::FifthDelver, Kind::StrawKing,
             Kind::Handful, Kind::Veil, Kind::LateGuest, Kind::NotADeer, Kind::PouringTick, Kind::LongAunt, Kind::Organist, Kind::Spinster, Kind::Everyone, Kind::UnmadeBed, Kind::Piggyback,
+            Kind::RimeWalker, Kind::HarnessDog, Kind::Drifter, Kind::Molar, Kind::Swallowed, Kind::BellTongue, Kind::Blot, Kind::Reader, Kind::Bookworm, Kind::Tumbler, Kind::TwinCalf, Kind::BalloonMan, Kind::NightNurse, Kind::SwallowedWord, Kind::KeeperOfNames, Kind::Ringmaster, Kind::TenthBell, Kind::Collector,
         ];
         ALL.into_iter()
     }
@@ -325,7 +377,7 @@ impl Kind {
 
     /// One of those with a hall of its own.
     pub fn is_lord(self) -> bool {
-        (Kind::Choirless..=Kind::StrawKing).contains(&self)
+        (Kind::Choirless..=Kind::StrawKing).contains(&self) || (Kind::NightNurse..=Kind::Collector).contains(&self)
     }
 
     pub fn can(self, able: Able) -> bool {

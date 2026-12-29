@@ -76,6 +76,8 @@ pub struct Foe {
     /// One of the old ones, with a name of its own.
     pub great: bool,
     pub loot: u32,
+    /// It has no quarrel with anybody, until somebody has one with it.
+    pub tame: bool,
     pub blink: f32,
     /// Which delver it is after, and which one last hurt it.
     pub whom: u8,
@@ -96,7 +98,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, blink: 2.0, whom: 0, sore: 0, ended: None,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, blink: 2.0, whom: 0, sore: 0, ended: None,
             circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -375,6 +377,9 @@ impl Game {
             }
             return;
         }
+        if foe.tame {
+            return;
+        }
         if foe.kind.is_lord() {
             if gap < 11.0 && self.floor.sees(foe.at, hero) {
                 self.lord_wakes(i);
@@ -575,7 +580,7 @@ impl Game {
 
     /// How many may be striking at once here.
     fn at_once(&self) -> usize {
-        if self.floor.number >= 13 { 3 } else if self.floor.number >= 4 { 2 } else { 1 }
+        if self.depth() >= 13 { 3 } else if self.depth() >= 4 { 2 } else { 1 }
     }
 
     /// Whether it is its turn: a place among those striking, and a moment of its own.
@@ -779,6 +784,7 @@ impl Game {
 
     fn run_away(&mut self, i: usize, dt: f32) {
         let hero = self.body.at;
+        let heavy = self.strange() == Some(super::omen::Strange::Thief);
         let foe = &mut self.foes[i];
         let away = (foe.at - hero).normalize_or(Vec2::X);
         // Uphill on the field of steps: anywhere farther.
@@ -789,7 +795,7 @@ impl Game {
         foe.pace = wish * foe.kind.facts().pace * 1.15;
         foe.at = self.floor.slide(foe.at + foe.pace * dt, foe.wide(), false);
         foe.yaw = toward(foe.pace);
-        if foe.at.distance(hero) > 32.0 {
+        if foe.at.distance(hero) > if heavy { 58.0 } else { 32.0 } {
             foe.state = State::Dead { t: 9.0 };
             self.note("THE TAXMAN GOT AWAY.");
         }
@@ -893,6 +899,9 @@ impl Game {
         if reeling && self.sum.has(Perk::Reaper) {
             self.body.breath = self.body.max_breath;
         }
+        if reeling && self.sum.has(Perk::Encore) && !self.far {
+            self.body.life = (self.body.life + self.body.max_life / 6.0).min(self.body.max_life);
+        }
         if self.sum.has(Perk::Wildfire) && self.foes[i].burn > 0.0 {
             for j in self.near(at, 5.0) {
                 self.foes[j].burn += 5.0;
@@ -938,6 +947,7 @@ impl Game {
             self.teach(kind.facts().hits * 9.0 * (1.0 + 0.25 * (level - 1.0)));
         }
         self.felled(kind);
+        self.omen_felled();
         if kind.is_lord() {
             self.lord_falls(kind, at);
         }
@@ -946,7 +956,7 @@ impl Game {
     fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, stolen: u32) {
         let size = kind.facts().hits * if small { 0.3 } else { 1.0 };
         self.teach(size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * if kind.is_lord() { 1.6 } else { 1.0 });
-        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * self.sum.more(Perk::Gold)) as u32 + stolen * 3 / 2;
+        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * self.sum.more(Perk::Gold) * if self.strange() == Some(super::omen::Strange::RedHour) { 2.0 } else { 1.0 }) as u32 + stolen * 3 / 2;
         if gold > 0 && (kind.is_lord() || stolen > 0 || self.rng.chance(0.65)) {
             for _ in 0..if kind.is_lord() { 6 } else { 1 } {
                 self.drop_loot(at, Loot::Gold(gold.max(1) / if kind.is_lord() { 3 } else { 1 }));
@@ -1068,6 +1078,18 @@ fn lord_words(kind: Kind, part: usize) -> &'static str {
         (Kind::FirstSleeper, _) => "HUSH.",
         (Kind::Miremaw, 1) => "THE WATER RISES.",
         (Kind::Miremaw, _) => "MIREMAW IS HUNGRY.",
+        (Kind::NightNurse, 1) => "SHE PUTS ANOTHER ONE ON THE FIRE. THERE IS NO FIRE.",
+        (Kind::NightNurse, _) => "GO BACK TO SLEEP, SHE SAYS. IT IS ONLY SNOW.",
+        (Kind::SwallowedWord, 1) => "IT HAS ALMOST GOT IT OUT.",
+        (Kind::SwallowedWord, _) => "MAMA, IT SAYS.",
+        (Kind::KeeperOfNames, 1) => "SHE LOOKS YOU UP.",
+        (Kind::KeeperOfNames, _) => "SHE HAS FOUND THE PAGE WITH YOU ON IT. SHE TAKES OUT THE SMALL SCISSORS.",
+        (Kind::Ringmaster, 1) => "LADIES AND GENTLEMEN. THE FALLING ONES.",
+        (Kind::Ringmaster, _) => "HE LOOKS UP AT ONE EMPTY SEAT, AS HE HAS EVERY NIGHT, AND BOWS TO IT.",
+        (Kind::TenthBell, 1) => "THE CRACK RUNS A LITTLE FARTHER.",
+        (Kind::TenthBell, _) => "THE HAND INSIDE IT IS KNOCKING.",
+        (Kind::Collector, 1) => "IT CHANGES ITS HEAD.",
+        (Kind::Collector, _) => "IT TRIES YOURS ON, WITH ITS EYES.",
         (Kind::FifthDelver, 1) => "IT SMILES WHEN YOU DO. A LITTLE AFTER.",
         (Kind::FifthDelver, _) => "I REMEMBER THIS PART, IT SAYS.",
         (_, 1) => "FORTY YEARS OF STRAW GETS UP.",

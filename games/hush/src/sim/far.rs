@@ -124,6 +124,9 @@ pub struct Snap {
     pub keys: u8,
     pub dying: Option<f32>,
     pub lift: f32,
+    /// What is strange here, for how long, and how many have fallen on this floor.
+    pub odd: Option<(super::omen::Strange, f32)>,
+    pub felled: u32,
 }
 
 /// What a guest did to a foe.
@@ -318,6 +321,9 @@ impl Shown {
     fn onto(&self, body: &mut Body) {
         (body.at, body.pace, body.yaw, body.pitch) = (self.at, self.pace, self.yaw, self.pitch);
         (body.now, body.t, body.blocking) = (self.now, self.t, self.blocking);
+        if self.life < body.life - 0.5 {
+            body.since_hurt = 0.0;
+        }
         (body.life, body.max_life, body.unseen) = (self.life, self.max_life, self.unseen);
     }
 
@@ -889,7 +895,7 @@ impl Hosting {
         Snap {
             at: game.world, visit: self.visit, heard: s.heard, foes: game.foes.iter().filter(|f| f.at.distance(at) < SIGHT || f.kind.is_lord()).map(Seen::of).collect(),
             others: std::iter::once((game.me, Shown::of(&game.body, &game.save, game.down))).chain(game.others.iter().filter(|o| o.id != s.id).map(|o| (o.id, Shown::of(&o.body, &o.save, o.down)))).collect(),
-            lands: self.lands.clone(), lord: game.lord, keys: game.keys, dying: game.dying, lift: me.and_then(|o| o.down).map_or(0.0, |d| d.lift),
+            lands: self.lands.clone(), lord: game.lord, keys: game.keys, dying: game.dying, lift: me.and_then(|o| o.down).map_or(0.0, |d| d.lift), odd: game.strange_for(), felled: game.night.felled,
         }
     }
 
@@ -1172,6 +1178,7 @@ impl Guest {
         let k = b.map_or(0.0, |b| ((play - a.at) / (b.at - a.at)).clamp(0.0, 1.0) as f32);
         let since = (play - a.at).max(0.0) as f32;
         (game.lord, game.keys, game.dying) = (a.lord, a.keys, a.dying);
+        game.hear_strange(a.odd, a.felled);
         if let Some(down) = &mut game.down {
             down.lift = a.lift;
         }

@@ -48,16 +48,26 @@ pub enum Paint {
     Sandstone,
     /// Sandstone carved with glyphs.
     Glyph,
+    /// Snow by night: blue, and never quite white.
+    Snow,
+    /// The inside of something.
+    Flesh,
+    /// The backs of old books.
+    Spines,
+    /// Striped canvas, long faded.
+    Canvas,
+    /// Trodden, and wet.
+    Mud,
 }
 
 impl Paint {
-    pub const ALL: [Paint; 38] = [
+    pub const ALL: [Paint; 43] = [
         Paint::Dark, Paint::Metal, Paint::Gold, Paint::Wood, Paint::Teal, Paint::Coral, Paint::Purple,
         Paint::Shell, Paint::Bone, Paint::Steel, Paint::Rock, Paint::Leaf, Paint::LeafLight,
         Paint::Concrete, Paint::Rust, Paint::Sand, Paint::Iron, Paint::Copper,
         Paint::Glow, Paint::Spark, Paint::Red, Paint::Green, Paint::Blue, Paint::Violet, Paint::Aether, Paint::White,
         Paint::Screen, Paint::Planks, Paint::Tile, Paint::Carpet, Paint::Lino, Paint::Brick, Paint::Slate, Paint::Cream, Paint::Navy,
-        Paint::Mustard, Paint::Sandstone, Paint::Glyph,
+        Paint::Mustard, Paint::Sandstone, Paint::Glyph, Paint::Snow, Paint::Flesh, Paint::Spines, Paint::Canvas, Paint::Mud,
     ];
 
     /// sRGB colour as `0xRRGGBB`.
@@ -75,6 +85,7 @@ impl Paint {
             Paint::Planks => 0xb27a45, Paint::Tile => 0xb4cbd0, Paint::Carpet => 0x7a3149, Paint::Lino => 0x4f8a7c,
             Paint::Brick => 0x9a4636, Paint::Slate => 0x4a5562, Paint::Cream => 0xeee0c2, Paint::Navy => 0x2c3a63,
             Paint::Mustard => 0xd9a43a, Paint::Sandstone => 0xc9a46c, Paint::Glyph => 0xb8935e,
+            Paint::Snow => 0x9fb2c6, Paint::Flesh => 0x7e3a38, Paint::Spines => 0x6a4634, Paint::Canvas => 0x9a8468, Paint::Mud => 0x5c4e40,
         }
     }
 
@@ -101,7 +112,7 @@ impl Paint {
             Paint::Metal | Paint::Copper => S::Panel,
             Paint::Dark => S::Grime,
             Paint::Wood | Paint::Planks => S::Planks,
-            Paint::Sand => S::Ground,
+            Paint::Sand | Paint::Mud => S::Ground,
             Paint::Bone | Paint::Cream => S::Plaster,
             Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Gold | Paint::Mustard | Paint::Navy => S::Chipped,
             Paint::Tile => S::Tiles,
@@ -111,6 +122,10 @@ impl Paint {
             Paint::Rock | Paint::Slate => S::Stone,
             Paint::Sandstone => S::Sandstone,
             Paint::Glyph => S::Glyphs,
+            Paint::Snow => S::Sand,
+            Paint::Flesh => S::Corroded,
+            Paint::Spines => S::Planks,
+            Paint::Canvas => S::Fabric,
             _ => S::Plain,
         }
     }

@@ -3,6 +3,7 @@
 
 pub mod arms;
 pub mod charms;
+pub mod deeds;
 pub mod events;
 pub mod foes;
 pub mod gear;

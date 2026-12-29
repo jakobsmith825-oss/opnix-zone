@@ -1,6 +1,8 @@
 //! How each of them carries itself: the walk, the wait, the blow, the fall. Nothing here moves
 //! a joint; it says where the joints would like to be, and [`super::puppet`] gets them there.
 
+mod nerves;
+
 use super::puppet::{ARM, CHEST, HEAD, HEM, HEM2, HIPS, JAW, LEG, NECK, Pose, Puppet, TAIL, TAIL2, WAIST, smooth, stride};
 use super::fair::hash;
 use crate::{
@@ -25,17 +27,17 @@ enum Gait {
 
 fn gait(kind: Kind) -> Gait {
     match kind {
-        Kind::Ghoul | Kind::CinderImp | Kind::Mae => Gait::Creep,
-        Kind::Straw | Kind::Rattlebone | Kind::Drownling | Kind::BellowsMan | Kind::Sleepwalker | Kind::Ropejack | Kind::Clapper | Kind::Pallbearer | Kind::StrawKing | Kind::OtherHesk | Kind::Organist | Kind::Piggyback => Gait::Shamble,
-        Kind::LampEater | Kind::Taxman | Kind::SaltNun | Kind::PillarSaint | Kind::Ferrywife | Kind::Choirmother | Kind::Nothing | Kind::LongAunt => Gait::Glide,
-        Kind::Chimer | Kind::Choirling | Kind::Tongueless | Kind::Hushling | Kind::Mouldling | Kind::FirstSleeper | Kind::LateGuest | Kind::NotADeer | Kind::Everyone => Gait::Jerk,
+        Kind::Ghoul | Kind::CinderImp | Kind::Mae | Kind::Tumbler => Gait::Creep,
+        Kind::Straw | Kind::Rattlebone | Kind::Drownling | Kind::BellowsMan | Kind::Sleepwalker | Kind::Ropejack | Kind::Clapper | Kind::Pallbearer | Kind::StrawKing | Kind::OtherHesk | Kind::Organist | Kind::Piggyback | Kind::RimeWalker | Kind::Swallowed => Gait::Shamble,
+        Kind::LampEater | Kind::Taxman | Kind::SaltNun | Kind::PillarSaint | Kind::Ferrywife | Kind::Choirmother | Kind::Nothing | Kind::LongAunt | Kind::BalloonMan | Kind::NightNurse | Kind::KeeperOfNames => Gait::Glide,
+        Kind::Chimer | Kind::Choirling | Kind::Tongueless | Kind::Hushling | Kind::Mouldling | Kind::FirstSleeper | Kind::LateGuest | Kind::NotADeer | Kind::Everyone | Kind::Reader | Kind::Collector => Gait::Jerk,
         _ => Gait::Stride,
     }
 }
 
 /// These follow you with their eyes before they have, so to speak, noticed you.
 fn stares(kind: Kind) -> bool {
-    matches!(kind, Kind::Neighbour | Kind::Taxman | Kind::Tongueless | Kind::SaltNun | Kind::PillarSaint | Kind::Choirling | Kind::Mouldling | Kind::NotADeer | Kind::LongAunt | Kind::Piggyback)
+    matches!(kind, Kind::Neighbour | Kind::Taxman | Kind::Tongueless | Kind::SaltNun | Kind::PillarSaint | Kind::Choirling | Kind::Mouldling | Kind::NotADeer | Kind::LongAunt | Kind::Piggyback | Kind::Reader | Kind::BalloonMan | Kind::Tumbler)
 }
 
 /// What is remembered about a body from one frame to the next.
@@ -50,6 +52,14 @@ pub struct Mind {
     held: f32,
     cock: Vec3,
     next: f32,
+    was: f32,
+    gain: f32,
+    step: f32,
+    tired: f32,
+    breath: f32,
+    tic: nerves::Tic,
+    /// The last blow it began, to be left hanging in.
+    blow: Option<(Omen, usize)>,
 }
 
 pub struct Seen {
@@ -155,6 +165,10 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
         }
     }
 
+    if !foe.stone && foe.alive() && (!foe.hidden || body == Body::Chest) {
+        nerves::live(&mut p, foe, m, doll, s, now, pace, run);
+    }
+
     // Eyes on you.
     let to = s.hero - s.at;
     let far = to.length();
@@ -186,8 +200,9 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
             let swing = 0.12f32.min(long * 0.4);
             let back = smooth(t / (long - swing).max(0.05) * 1.25);
             let through = 1.0 - (left / swing).clamp(0.0, 1.0);
-            let which = (foe.next + blow) % 3;
+            let which = (foe.next + blow) % 5;
             let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
+            m.blow = Some((omen, which));
             strike(&mut p, body, omen, which, back, through * through);
             // Strung tight just before it comes.
             if left < 0.30 && left > swing {
@@ -204,7 +219,8 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
             // Spent: it hangs where the blow left it, and has to fetch itself back.
             let hang = smooth(t * 2.6);
             let mut q = p.clone();
-            strike(&mut q, body, Omen::Ring, foe.next % 3, 0.6, 1.0);
+            let (omen, which) = m.blow.unwrap_or((Omen::Ring, 0));
+            strike(&mut q, body, omen, which, 0.6, 1.0);
             p.blend(&q, hang * 0.75);
             let heave = (s.now * 5.2 + seed).sin();
             p.add(CHEST, heave * 0.06 - 0.05 * hang, 0.0, 0.0);
@@ -358,6 +374,22 @@ fn upright_pose(p: &mut Pose, foe: &Foe, how: Gait, m: &Mind, swing: f32, pace: 
             // Hands down, feeling for it.
             p.arm(0, 0.75 + sin * 0.55 * pace, 0.0, -0.20 - (now * 2.1).sin() * 0.05, 0.55 + cos.max(0.0) * 0.4 * pace, 0.35);
             p.arm(1, 0.75 - sin * 0.55 * pace, 0.0, 0.20 + (now * 1.9).sin() * 0.05, 0.55 + (-cos).max(0.0) * 0.4 * pace, 0.35);
+            // In a hurry it forgets that it ever stood up.
+            let k = smooth(run * 1.4);
+            if k > 0.0 {
+                let gallop = (a + 0.5).sin();
+                p.add(HIPS, (-0.46 + gallop * 0.12) * k, 0.0, 0.0);
+                p.add(WAIST, -gallop * 0.20 * k, 0.0, 0.0);
+                p.add(CHEST, gallop * 0.16 * k, 0.0, 0.0);
+                p.add(NECK, 0.30 * k, 0.0, 0.0);
+                for (i, late) in [(0, 0.0), (1, 0.7)] {
+                    p.turn[LEG[i]].x += 0.46 * k;
+                    let reach = (a - late).cos();
+                    p.turn[ARM[i]] = p.turn[ARM[i]].lerp(Vec3::new(1.55 + reach * 0.65, 0.0, if i == 0 { -0.16 } else { 0.16 }), k);
+                    p.turn[ARM[i] + 1] = p.turn[ARM[i] + 1].lerp(Vec3::new(0.25 + (-(a - late).sin()).max(0.0) * 0.9, 0.0, 0.0), k);
+                    p.turn[ARM[i] + 2] = p.turn[ARM[i] + 2].lerp(Vec3::new(0.35 - reach * 0.6, 0.0, 0.0), k);
+                }
+            }
             p.fast = 19.0;
         }
         Gait::Glide => {
@@ -419,8 +451,16 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
     let rest = p.clone();
     // Between how it stood, drawn back, and gone through.
     let mut to = |p: &mut Pose, j: usize, up: [f32; 3], down: [f32; 3]| {
-        let a = rest.turn[j].lerp(Vec3::from(up), back);
-        p.turn[j] = a.lerp(Vec3::from(down), through);
+        // It starts in the hips and is handed on: the hand is last away, and quickest.
+        let late = match j {
+            CHEST | NECK => 0.35,
+            HEAD | 6 | 9 => 0.65,
+            7 | 10 => 1.2,
+            8 | 11 => 1.9,
+            _ => 0.0,
+        };
+        let a = rest.turn[j].lerp(Vec3::from(up), back.powf(0.8 + late * 0.45));
+        p.turn[j] = a.lerp(Vec3::from(down), through.powf(0.6 + late));
     };
     match body {
         Body::Man | Body::Robe | Body::Child | Body::Hole => {
@@ -480,6 +520,31 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
                     to(p, l + 1, [0.70, 0.0, 0.0], [0.90, 0.0, 0.0]);
                     legs(&mut to, p, [0.55, 0.60, -0.20, 0.35], [0.75, 0.80, -0.55, 0.30]);
                 }
+                (_, 3) => {
+                    // Both arms as wide as they go, and then shut.
+                    to(p, HIPS, [0.10, 0.0, 0.0], [-0.16, 0.0, 0.0]);
+                    to(p, WAIST, [0.16, 0.0, 0.0], [-0.30, 0.0, 0.0]);
+                    to(p, CHEST, [0.30, 0.0, 0.0], [-0.34, 0.0, 0.0]);
+                    to(p, NECK, [-0.20, 0.0, 0.0], [0.35, 0.0, 0.0]);
+                    for (a, m) in [(l, -1.0), (r, 1.0)] {
+                        to(p, a, [1.10, 0.0, m * 1.25], [1.40, -m * 0.45, -m * 0.10]);
+                        to(p, a + 1, [0.70, 0.0, 0.0], [0.65, 0.0, 0.0]);
+                        to(p, a + 2, [-0.70, 0.0, 0.0], [0.75, 0.0, 0.0]);
+                    }
+                    legs(&mut to, p, [0.30, 0.45, -0.25, 0.45], [0.85, 0.80, -0.60, 0.30]);
+                }
+                (_, 4) => {
+                    // Low and to one side; then up through you with the back of the hand.
+                    to(p, HIPS, [-0.10, 0.50, 0.08], [0.04, -0.40, -0.04]);
+                    to(p, WAIST, [-0.30, 0.40, 0.14], [0.04, -0.34, -0.10]);
+                    to(p, CHEST, [-0.24, 0.62, 0.16], [0.14, -0.60, -0.16]);
+                    to(p, r, [0.35, 1.05, -0.15], [1.95, -0.65, 0.55]);
+                    to(p, r + 1, [1.35, 0.0, 0.0], [0.15, 0.0, 0.0]);
+                    to(p, r + 2, [0.55, 0.0, 0.0], [-0.55, 0.0, 0.0]);
+                    to(p, l, [0.30, 0.0, -0.60], [-0.35, 0.0, -0.80]);
+                    to(p, l + 1, [0.90, 0.0, 0.0], [0.70, 0.0, 0.0]);
+                    legs(&mut to, p, [0.75, 1.15, 0.05, 0.95], [0.40, 0.30, -0.45, 0.20]);
+                }
                 (_, k) => {
                     // Across: from the right, or back from the left.
                     let m = if k == 1 { 1.0 } else { -1.0 };
@@ -495,6 +560,39 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
                 }
             }
             p.plant = true;
+        }
+        Body::Beast | Body::Stag if which == 3 => {
+            // Up on its hind legs, and down with both feet.
+            to(p, HIPS, [0.85, 0.0, 0.0], [-0.20, 0.0, 0.0]);
+            to(p, WAIST, [0.25, 0.0, 0.0], [-0.12, 0.0, 0.0]);
+            to(p, CHEST, [0.22, 0.0, 0.0], [-0.12, 0.0, 0.0]);
+            to(p, NECK, [-0.55, 0.0, 0.0], [0.10, 0.0, 0.0]);
+            to(p, HEAD, [-0.25, 0.0, 0.0], [0.25, 0.0, 0.0]);
+            to(p, JAW, [-0.70, 0.0, 0.0], [-0.85, 0.0, 0.0]);
+            for (a, m) in [(ARM[0], 1.0), (ARM[1], -1.0)] {
+                to(p, a, [0.55 + m * 0.25, 0.0, 0.0], [0.60, 0.0, 0.0]);
+                to(p, a + 1, [-1.25 - m * 0.25, 0.0, 0.0], [-0.15, 0.0, 0.0]);
+                to(p, a + 2, [-0.40, 0.0, 0.0], [0.20, 0.0, 0.0]);
+            }
+            for l in LEG {
+                to(p, l, [-0.70, 0.0, 0.0], [0.35, 0.0, 0.0]);
+                to(p, l + 1, [0.30, 0.0, 0.0], [0.25, 0.0, 0.0]);
+                to(p, l + 2, [-0.45, 0.0, 0.0], [-0.45, 0.0, 0.0]);
+            }
+        }
+        Body::Beast | Body::Stag if which == 4 => {
+            // One foot, round from the side, and the whole front of it goes along.
+            let (a, b) = (ARM[1], ARM[0]);
+            to(p, HIPS, [0.05, -0.12, 0.10], [-0.06, 0.18, -0.10]);
+            to(p, WAIST, [0.10, -0.16, 0.12], [-0.05, 0.22, -0.12]);
+            to(p, CHEST, [0.16, -0.24, 0.20], [-0.02, 0.38, -0.22]);
+            to(p, NECK, [-0.10, 0.35, 0.0], [0.10, -0.25, 0.0]);
+            to(p, HEAD, [0.15, 0.20, -0.25], [0.0, -0.20, 0.25]);
+            to(p, JAW, [-0.45, 0.0, 0.0], [-0.70, 0.0, 0.0]);
+            to(p, a, [1.15, 0.0, 0.65], [1.30, 0.0, -0.60]);
+            to(p, a + 1, [-0.95, 0.0, 0.0], [-0.15, 0.0, 0.0]);
+            to(p, a + 2, [-0.50, 0.0, 0.0], [0.45, 0.0, 0.0]);
+            to(p, b, [-0.10, 0.0, -0.10], [-0.30, 0.0, -0.05]);
         }
         Body::Beast | Body::Stag => {
             // Down on its haunches, everything drawn in under it. Then at your throat.
@@ -529,6 +627,7 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
         Body::Crab => {
             for (a, m) in [(ARM[0], -1.0f32), (ARM[1], 1.0)] {
                 // One claw or both: it shows you which.
+                let which = which % 3;
                 let k = if which == 2 || (which == 0) == (m > 0.0) { 1.0 } else { 0.45 };
                 to(p, a, [0.95 * k, -0.45 * m * k, 0.0], [-0.30, 0.25 * m, 0.0]);
                 to(p, a + 1, [0.55 * k, 0.0, 0.0], [-0.10, 0.0, 0.0]);
@@ -584,10 +683,26 @@ fn fall(p: &mut Pose, foe: &Foe, body: Body, t: f32, seed: f32) {
             let over = smooth((t - 0.20) / 0.38);
             let limp = (t * 9.0).sin() * (-t * 4.0).exp();
             let way = (seed * 7.3).sin();
+            // Some of it has not been told yet.
+            let late = (t - 0.75).max(0.0);
+            let jump = if (seed * 3.1).sin() > -0.2 { (late * 38.0).sin() * (late * 7.0).min(1.0) * (-late * 5.0).exp() } else { 0.0 };
             p.leg(0, 0.55 * knees * (1.0 - over * 0.5), 1.75 * knees * (1.0 - over * 0.55), -0.18);
             p.leg(1, 0.30 * knees * (1.0 - over * 0.8), 1.55 * knees * (1.0 - over * 0.35), 0.22);
             p.plant = over < 0.98;
-            if way > -0.2 {
+            if way.abs() < 0.3 {
+                // Down where it stands, and then slowly over on its side.
+                let over = smooth((t - 0.42) / 0.55);
+                let m = if way > 0.0 { 1.0 } else { -1.0 };
+                p.leg(0, 1.05 * knees, 2.25 * knees, -0.12);
+                p.leg(1, 0.95 * knees, 2.20 * knees, 0.16);
+                p.set(WAIST, -0.30 * knees, 0.0, m * 0.16 * over);
+                p.set(CHEST, -0.42 * knees + limp * 0.2, 0.0, m * 0.20 * over);
+                p.set(NECK, -0.50 * knees, 0.0, m * 0.35 * knees);
+                p.set(HEAD, -0.40 * knees + limp * 0.3, 0.3 * m, m * 0.35 * knees);
+                p.arm(0, 0.25, 0.0, -0.12, 0.45, 0.6);
+                p.arm(1, 0.35, 0.0, 0.15, 0.65, 0.6);
+                p.tip = Vec2::new(-0.10 * over, m * 1.30 * over);
+            } else if way > 0.0 {
                 // On its face.
                 p.set(WAIST, -0.35 * knees * (1.0 - over), 0.15, 0.1);
                 p.set(CHEST, -0.40 * knees * (1.0 - over * 0.7) + limp * 0.2, 0.2 * way, 0.12);
@@ -606,6 +721,10 @@ fn fall(p: &mut Pose, foe: &Foe, body: Body, t: f32, seed: f32) {
                 p.arm(1, 0.7 - over * 0.5, 0.0, 0.75, 1.10, 0.6);
                 p.tip = Vec2::new(1.42 * over, 0.15 * over);
             }
+            p.turn[LEG[0] + 1].x -= jump * 0.5;
+            p.turn[ARM[1] + 1].x += jump * 0.7;
+            p.turn[ARM[1] + 2].x += jump * 0.9;
+            p.turn[HEAD].z += jump * 0.25;
             p.set(JAW, -0.62, 0.0, 0.0);
             p.shift.y = 0.05 * over;
         }

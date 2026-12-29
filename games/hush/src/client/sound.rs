@@ -113,11 +113,16 @@ fn anthem(kind: Kind) -> &'static Piece {
         Kind::FirstSleeper => &score::SLEEPER,
         Kind::Miremaw => &score::MIREMAW,
         Kind::FifthDelver => &score::FIFTH_DELVER,
+        Kind::NightNurse => &score::NURSE,
+        Kind::SwallowedWord => &score::WORD,
+        Kind::KeeperOfNames => &score::KEEPER,
+        Kind::Ringmaster => &score::RINGMASTER,
+        Kind::TenthBell | Kind::Collector => &score::HUNTED,
         _ => &score::STRAW_KING,
     }
 }
 
-const FLOORS: [&Piece; 9] = [&score::CRYPT, &score::DROWNED, &score::CLOCKS, &score::MOTHWOOD, &score::KILNS, &score::BELOW, &score::SALT, &score::TOWER, &score::HUSH];
+const FLOORS: [&Piece; 13] = [&score::CRYPT, &score::DROWNED, &score::CLOCKS, &score::MOTHWOOD, &score::KILNS, &score::BELOW, &score::SALT, &score::TOWER, &score::HUSH, &score::WINTER, &score::THROAT, &score::STACKS, &score::FAIR];
 
 /// How a thing sounds from here.
 struct Heard {
@@ -380,7 +385,10 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         } else if town {
             if g.save.deepest >= 12 && g.save.ending.is_none() { &score::HOME_LATE } else { &score::HOME }
         } else {
-            FLOORS[floor.region]
+            match g.strange() {
+                Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief) | None => FLOORS[floor.region],
+                Some(_) => &score::HUNTED,
+            }
         });
         // From the moment it is over until the next time down.
         e.over = town && g.save.ending.is_some() && (e.over || heart == 0.0 && g.pages.iter().any(|p| matches!(p.page, crate::sim::menu::Page::Credits)));

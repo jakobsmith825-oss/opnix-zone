@@ -22,6 +22,15 @@ const VERSION: u32 = 2;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
+
+/// What gold gets done once and for all: who by, what they call it, what it does, how often
+/// it can be had, and what the first costs. Each costs that much more than the last.
+pub const FAVOURS: [(Who, &str, &str, u8, u32); 4] = [
+    (Who::Merrin, "SEW ME ANOTHER POCKET", "ROOM FOR 8 MORE THINGS", 5, 120),
+    (Who::Olla, "PUT MORE IN IT", "TONICS HEAL 8% MORE", 6, 160),
+    (Who::Sister, "LIGHT ONE FOR ME", "4 MORE LIFE", 10, 140),
+    (Who::Vale, "SHOW ME THAT AGAIN", "A SKILL POINT", 8, 450),
+];
 pub const CHARMS_WORN: usize = 3;
 pub const SPELLS_READY: usize = 4;
 
@@ -97,6 +106,8 @@ pub struct Save {
     pub deeds: Vec<u8>,
     /// How often the shelves were filled again for gold.
     pub stocked: u32,
+    /// What the town has done for them for good, by [`FAVOURS`].
+    pub favours: Vec<u8>,
 }
 
 impl Save {
@@ -110,7 +121,7 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0,
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(),
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -257,8 +268,25 @@ impl Save {
         sum
     }
 
+    /// How often a favour was paid for.
+    pub fn favour(&self, which: usize) -> u8 {
+        self.favours.get(which).copied().unwrap_or(0)
+    }
+
+    /// What it costs the next time, if there is a next time.
+    pub fn favour_price(&self, which: usize) -> Option<u32> {
+        let (_, _, _, most, first) = FAVOURS[which];
+        let had = self.favour(which);
+        (had < most).then(|| first * (u32::from(had) + 1))
+    }
+
+    /// How much they can carry.
+    pub fn room(&self) -> usize {
+        PACK + 8 * usize::from(self.favour(0))
+    }
+
     pub fn max_life(&self, sum: &Sum) -> f32 {
-        let life = (60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(12) as f32;
+        let life = (4 * i32::from(self.favour(2)) + 60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(12) as f32;
         if sum.has(Perk::Glass) { (life * 0.65).floor() } else { life }
     }
 

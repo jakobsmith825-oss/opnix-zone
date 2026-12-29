@@ -11,7 +11,7 @@ use crate::data::{
     charms::CHARMS,
     events::{Cost, EVENTS},
     foes::Kind,
-    gear::{Held, Slot, Thing, Trait, Use, What},
+    gear::{self, Held, Slot, Thing, Trait, Use, What},
     magic::Spell,
     people::{CALLINGS, PEOPLES},
     perks::Perk,
@@ -50,12 +50,13 @@ pub enum Tab {
     Map,
     Foes,
     Stones,
+    Deeds,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 10] = [Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones];
+    pub const ALL: [Tab; 11] = [Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds];
     pub fn name(self) -> &'static str {
-        ["ARMS", "WORN", "CHARMS", "SUPPLIES", "SPELLS", "SKILLS", "QUESTS", "MAP", "FOES", "STONES"][self as usize]
+        ["ARMS", "WORN", "CHARMS", "SUPPLIES", "SPELLS", "SKILLS", "QUESTS", "MAP", "FOES", "STONES", "DEEDS"][self as usize]
     }
 }
 
@@ -65,6 +66,8 @@ pub enum Page {
     Talk(Who),
     Shop { who: Who, selling: bool },
     Forge,
+    /// The same thing with other traits.
+    Recast,
     Rope,
     Book(Tab),
     Event { event: u8, prop: usize },
@@ -262,7 +265,7 @@ impl Game {
         self.shelves.clear();
         let deep = self.save.deepest.max(1);
         let save = &self.save;
-        let mut rng = Rng::new(save.seed ^ u64::from(save.nights) * 977 ^ u64::from(deep) << 24);
+        let mut rng = Rng::new(save.seed ^ u64::from(save.nights) * 977 ^ u64::from(save.stocked) << 40 ^ u64::from(deep) << 24);
         let dear = |price: u32| (price as f32 * (1.0 + 0.10 * f32::from(deep.min(27) - 1))) as u32;
         let uses = |all: &[Use]| all.iter().map(|u| Goods { sold: Sold::Use(*u), price: dear(u.facts().2) }).collect::<Vec<_>>();
         let mut gear = Vec::new();
@@ -299,6 +302,8 @@ impl Game {
     /// Floors the rope goes to: the first of every region whose guardian before it is beaten.
     pub fn ropes(&self) -> Vec<u16> {
         let mut all: Vec<u16> = (0..=regions::BOTTOM).step_by(usize::from(regions::FLOORS)).filter(|f| *f == 0 || self.save.beaten.contains(f)).map(|f| f + 1).collect();
+        // The places aside, once their stairs have been found.
+        all.extend((0..regions::WAYS_ASIDE.len()).filter(|k| self.save.deeds.contains(&(100 + *k as u8))).map(regions::aside));
         // Past the bottom it goes down five at a time.
         all.extend((1..).map(|n| regions::BOTTOM + n * 5).take_while(|f| self.save.beaten.contains(f)).map(|f| f + 1));
         all
@@ -307,13 +312,72 @@ impl Game {
     /// What someone can do for you, beside talk.
     fn services(who: Who) -> &'static [(&'static str, Service)] {
         match who {
-            Who::Bram => &[("SEE WHAT HE HAS", Service::Buy), ("SELL", Service::Sell), ("PUT AN EDGE ON IT", Service::Forge)],
+            Who::Bram => &[("SEE WHAT HE HAS", Service::Buy), ("SELL", Service::Sell), ("PUT AN EDGE ON IT", Service::Forge), ("MAKE IT INTO SOMETHING ELSE", Service::Recast)],
             Who::Merrin => &[("SEE WHAT THERE IS", Service::Buy), ("GO DOWN THE ROPE", Service::Rope)],
             Who::Ness => &[("SEE WHAT'S BAKED", Service::Buy)],
             Who::Odd => &[("SEE WHAT'S UNDER THE BARREL", Service::Buy), ("SELL", Service::Sell)],
             Who::Olla => &[("ASK FOR A BED", Service::Sleep)],
             _ => &[],
         }
+    }
+
+    /// What anything costs that is priced by how deep they have been.
+    fn dear(&self, first: u32, more: u32) -> u32 {
+        first + more * u32::from(self.save.deepest.min(40))
+    }
+
+    /// What is paid for each time, and what is paid for once.
+    fn paid(&self, who: Who) -> Vec<(String, TalkPick, u32)> {
+        let mut out = Vec::new();
+        if matches!(who, Who::Bram | Who::Odd) {
+            let price = self.dear(40, 14) * (self.save.stocked + 1);
+            out.push((format!("WHAT ELSE IS THERE?  {price} GOLD"), TalkPick::Restock(price), price));
+        }
+        if who == Who::Odd {
+            let price = self.dear(70, 30);
+            out.push((format!("PUT A HAND IN THE BARREL  {price} GOLD"), TalkPick::Barrel(price), price));
+        }
+        for (i, (whose, call, does, ..)) in super::save::FAVOURS.iter().enumerate().filter(|(_, f)| f.0 == who) {
+            if let Some(price) = self.save.favour_price(i) {
+                out.push((format!("{call}: {does}.  {price} GOLD"), TalkPick::Favour(i), price));
+            }
+            let _ = whose;
+        }
+        out
+    }
+
+    fn recastable(&self) -> Vec<u32> {
+        self.forgeable().into_iter().filter(|id| self.save.thing(*id).is_some_and(|t| t.named.is_none())).collect()
+    }
+
+    fn recast_price(t: &Thing) -> u32 {
+        60 + 45 * u32::from(t.tier)
+    }
+
+    /// The same make of the same thing, and everything else about it is new.
+    fn recast(&mut self, id: u32) {
+        let Some(t) = self.save.thing(id) else { return };
+        let price = Self::recast_price(t);
+        if price > self.save.gold {
+            return;
+        }
+        let arms = matches!(t.what, What::Arm(_));
+        let many = (t.traits.len().max(1) + usize::from(self.rng.chance(0.22))).min(3);
+        let mut traits: Vec<gear::Trait> = Vec::new();
+        while traits.len() < many {
+            let new = gear::Trait(self.rng.below(gear::TRAITS.len()) as u8);
+            let fits = if arms { new.facts().on_arms } else { new.facts().on_worn };
+            if fits && !traits.contains(&new) {
+                traits.push(new);
+            }
+        }
+        if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+            t.traits = traits;
+        }
+        self.save.gold -= price;
+        self.sound(Snd::Perfect);
+        self.tally();
+        self.fx.push(Fx::Saved);
     }
 
     fn cards(&self, tab: Tab) -> Vec<u32> {
@@ -416,7 +480,10 @@ impl Game {
                 v.shape = Shape::Speech;
                 v.title = who.name().into();
                 v.text = open.said.chars().take((open.t * 52.0) as usize).collect();
-                v.rows = self.talk_rows(*who).into_iter().map(|(text, _)| row(text)).collect();
+                v.rows = self.talk_rows(*who).into_iter().map(|(text, pick)| {
+                    let price = match pick { TalkPick::Restock(p) | TalkPick::Barrel(p) => p, TalkPick::Favour(i) => save.favour_price(i).unwrap_or(0), _ => 0 };
+                    Row { off: price > save.gold, tone: if price > 0 { Tone::Gold } else { Tone::Plain }, ..row(text) }
+                }).collect();
             }
             Page::Shop { who, selling: false } => {
                 v.title = who.name().into();
@@ -462,6 +529,21 @@ impl Game {
                 }
                 v.hint = "(A) PAY HIM   (B) BACK".into();
             }
+            Page::Recast => {
+                v.title = "BRAM'S FIRE".into();
+                v.text = format!("{} GOLD", save.gold);
+                let all = self.recastable();
+                for t in all.iter().filter_map(|id| save.thing(*id)) {
+                    let price = Self::recast_price(t);
+                    v.rows.push(Row { right: price.to_string(), off: price > save.gold, ..thing_row(save, t) });
+                }
+                if let Some(t) = all.get(open.at).and_then(|id| save.thing(*id)) {
+                    v.detail = self.detail(t);
+                    v.detail.push((String::new(), Tone::Plain));
+                    v.detail.push(("IT KEEPS ITS MAKE AND ITS EDGE. EVERYTHING ELSE ABOUT IT COMES OUT NEW, AND NOW AND THEN THERE IS MORE OF IT.".into(), Tone::Gold));
+                }
+                v.hint = "(A) PAY HIM   (B) BACK".into();
+            }
             Page::Hold(id) => {
                 let Some(t) = save.thing(*id) else { return Some(v) };
                 v.title = t.name();
@@ -475,8 +557,8 @@ impl Game {
                 v.text = "THE ROPE GOES AS FAR AS THE LAST GUARDIAN YOU BEAT.".into();
                 for floor in self.ropes() {
                     let region = &REGIONS[regions::of(floor)];
-                    let name = if floor > regions::BOTTOM { "THE DEEP STAIR" } else { region.name };
-                    v.rows.push(Row { text: name.into(), right: format!("FLOOR {floor}"), ..Row::default() });
+                    let name = if floor > regions::BOTTOM && regions::is_aside(floor).is_none() { "THE DEEP STAIR" } else { region.name };
+                    v.rows.push(Row { text: name.into(), right: format!("FLOOR {}", regions::depth(floor)), ..Row::default() });
                 }
                 v.detail = self.ropes().get(open.at).map_or_else(Vec::new, |f| {
                     let region = regions::of(*f);
@@ -606,7 +688,7 @@ impl Game {
                 let all = self.cards(tab);
                 v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)).collect();
                 v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING YET.".into(), Tone::Dim)], |t| self.detail(t));
-                v.text = format!("{} OF {} CARRIED", save.pack.len(), super::save::PACK);
+                v.text = format!("{} OF {} CARRIED", save.pack.len(), save.room());
                 if tab == Tab::Arms {
                     v.text = format!("{}   {}", self.set_name(0), self.set_name(1));
                 }
@@ -692,7 +774,7 @@ impl Game {
                 }
             }
             Tab::Stones => {
-                let all = regions::COUNT * 3;
+                let all = REGIONS.len() * 3;
                 for i in 0..all {
                     let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
                     v.rows.push(if has { row(format!("{}, {}", REGIONS[i / 3].name, ["FIRST", "SECOND", "THIRD"][i % 3])) } else { Row { text: "?".into(), tone: Tone::Dim, ..Row::default() } });
@@ -701,6 +783,24 @@ impl Game {
                 let i = open.at.min(all - 1);
                 let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
                 v.detail = vec![if has { (REGIONS[i / 3].tablets[i % 3].into(), Tone::Plain) } else { ("ONE STANDS ON EVERY FLOOR.".into(), Tone::Dim) }];
+            }
+            Tab::Deeds => {
+                let all = &crate::data::deeds::DEEDS;
+                let has = |d: &crate::data::deeds::Deed| save.named_found.contains(&d.gives);
+                for d in all {
+                    v.rows.push(if has(d) { Row { tone: Tone::Rare(4), on: true, ..row(d.name()) } } else { Row { text: "?".into(), tone: Tone::Dim, ..Row::default() } });
+                }
+                v.text = format!("{} OF {}. EACH IS GOT ONE WAY, ONCE.", all.iter().filter(|d| has(d)).count(), all.len());
+                if let Some(d) = all.get(open.at) {
+                    v.detail = vec![(d.hint.into(), Tone::Plain)];
+                    if has(d) {
+                        let named = &gear::NAMED[usize::from(d.gives)];
+                        v.detail.push((String::new(), Tone::Plain));
+                        v.detail.push((named.name.into(), Tone::Rare(4)));
+                        v.detail.extend(named.perks.iter().map(|(p, n)| (p.text(*n), Tone::Good)));
+                        v.detail.push((named.tale.into(), Tone::Dim));
+                    }
+                }
             }
         }
     }
@@ -724,6 +824,7 @@ impl Game {
     fn talk_rows(&self, who: Who) -> Vec<(String, TalkPick)> {
         let mut rows: Vec<(String, TalkPick)> = self.offers(who).into_iter().map(|q| (format!("! {}", q.facts().name), TalkPick::Quest(q))).collect();
         rows.extend(Self::services(who).iter().map(|(t, s)| ((*t).to_string(), TalkPick::Service(*s))));
+        rows.extend(self.paid(who).into_iter().map(|(t, p, _)| (t, p)));
         rows.push(("TALK".into(), TalkPick::Talk));
         rows.push(("GOODBYE".into(), TalkPick::Leave));
         rows
@@ -845,6 +946,41 @@ impl Game {
                     TalkPick::Service(Service::Buy) => self.open(Page::Shop { who, selling: false }),
                     TalkPick::Service(Service::Sell) => self.open(Page::Shop { who, selling: true }),
                     TalkPick::Service(Service::Forge) => self.open(Page::Forge),
+                    TalkPick::Service(Service::Recast) => self.open(Page::Recast),
+                    TalkPick::Restock(price) => {
+                        self.save.gold -= price.min(self.save.gold);
+                        self.save.stocked += 1;
+                        self.restock();
+                        self.sound(Snd::Buy);
+                        self.told("THERE'S A BACK ROOM. THERE'S ALWAYS A BACK ROOM. HAVE A LOOK NOW.".into());
+                        return;
+                    }
+                    TalkPick::Barrel(price) => {
+                        self.save.gold -= price.min(self.save.gold);
+                        let deep = self.save.deepest.max(1);
+                        let (what, tier, traits, named) = self.save.roll(&mut self.rng.clone(), deep, 4);
+                        self.rng.unit();
+                        let id = self.save.gain(what, tier, traits, named);
+                        let name = self.save.thing(id).map_or(String::new(), Thing::name);
+                        self.sound(Snd::Find);
+                        self.told(format!("SOMETHING IN THERE TAKES YOUR HAND, AND PUTS A THING IN IT. IT IS: {name}."));
+                        self.fx.push(Fx::Saved);
+                        return;
+                    }
+                    TalkPick::Favour(i) => {
+                        let Some(price) = self.save.favour_price(i).filter(|p| *p <= self.save.gold) else { return };
+                        self.save.gold -= price;
+                        self.save.favours.resize(super::save::FAVOURS.len(), 0);
+                        self.save.favours[i] += 1;
+                        if i == 3 {
+                            self.save.points += 1;
+                        }
+                        self.tally();
+                        self.sound(Snd::Level);
+                        self.told(["THERE. MIND THE NEEDLE, IT'S STILL IN THERE SOMEWHERE.", "IT'LL TASTE WORSE. THAT'S HOW YOU KNOW.", "SHE LIGHTS A CANDLE, AND YOU STAND A LITTLE STRAIGHTER, AND NEITHER OF YOU LOOKS AT THE OTHER.", "AGAIN. AGAIN. NO. AGAIN. ...YES. LIKE THAT."][i].into());
+                        self.fx.push(Fx::Saved);
+                        return;
+                    }
                     TalkPick::Service(Service::Rope) => self.open(Page::Rope),
                     TalkPick::Service(Service::Sleep) => self.open(Page::Sleep),
                     TalkPick::Talk => {
@@ -888,6 +1024,11 @@ impl Game {
                         self.tally();
                         self.fx.push(Fx::Saved);
                     }
+                }
+            }
+            Page::Recast if !alt => {
+                if let Some(id) = self.recastable().get(at).copied() {
+                    self.recast(id);
                 }
             }
             Page::Rope if !alt => {
@@ -1188,11 +1329,15 @@ enum Service {
     Buy,
     Sell,
     Forge,
+    Recast,
     Rope,
     Sleep,
 }
 
 enum TalkPick {
+    Restock(u32),
+    Barrel(u32),
+    Favour(usize),
     Quest(Quest),
     Service(Service),
     Talk,

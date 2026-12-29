@@ -68,7 +68,7 @@ fn duel(kind: Kind, dodge: Option<f32>, floor: u16) -> (bool, f32, f32) {
     save.level = regions::level(floor) as u32;
     save.mae_met = true;
     for t in &mut save.pack {
-        t.tier = (floor / 3) as u8;
+        t.tier = (regions::depth(floor) / 3) as u8;
     }
     let sum = save.sum();
     save.life = save.max_life(&sum);
@@ -105,7 +105,7 @@ fn guardians_fall_to_those_who_dodge_and_not_to_those_who_do_not() {
     let all: Vec<(usize, Kind)> = regions::REGIONS.iter().map(|r| r.lord).enumerate().collect();
     std::thread::scope(|scope| {
         let runs: Vec<_> = all.iter().map(|(r, kind)| scope.spawn(move || {
-            let floor = 3 * (*r as u16 + 1);
+            let floor = regions::lords_floor(*r);
             (*kind, duel(*kind, Some(0.14), floor), duel(*kind, None, floor))
         })).collect();
         let mut won = 0;
@@ -115,7 +115,7 @@ fn guardians_fall_to_those_who_dodge_and_not_to_those_who_do_not() {
             assert!(!bad.0, "{kind:?} was beaten by someone who never dodged");
             won += u32::from(good.0);
         }
-        assert!(won >= 6, "only {won} of 9 can be beaten by dodging");
+        assert!(won >= 9, "only {won} of 13 can be beaten by dodging");
     });
 }
 

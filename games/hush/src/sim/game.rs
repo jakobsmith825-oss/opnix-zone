@@ -245,6 +245,9 @@ pub struct Game {
     pub crawl: f32,
     pub fx: Vec<Fx>,
     pub(super) riddle: super::riddle::Riddle,
+    /// What is strange about this floor, and how many had nothing of the kind.
+    pub(super) night: super::omen::Night,
+    pub(super) quiet: u32,
     pub pages: Vec<Open>,
     /// Steps from the delver to everywhere, kept up as they move.
     pub flow: Vec<u16>,
@@ -292,7 +295,7 @@ impl Game {
         let sum = save.sum();
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
-            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), pages: Vec::new(),
+            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
             flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
@@ -337,19 +340,22 @@ impl Game {
         self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
         self.settle();
         if number > 0 {
-            self.save.deepest = self.save.deepest.max(number);
+            if regions::is_aside(number).is_none() {
+                self.save.deepest = self.save.deepest.max(number);
+            }
             self.reached(number);
             let region = &REGIONS[self.floor.region];
-            let sub = if number > regions::BOTTOM {
+            let sub = if number > regions::BOTTOM && regions::is_aside(number).is_none() {
                 format!("THE DEEP STAIR, FLOOR {}", number - regions::BOTTOM)
             } else {
-                format!("FLOOR {} OF {}", (number - 1) % regions::FLOORS + 1, regions::FLOORS)
+                format!("FLOOR {} OF {}", regions::nth(number) + 1, regions::FLOORS)
             };
-            let about = if (number - 1) % regions::FLOORS == 0 && !region.about.is_empty() { format!("{sub}.  {}", region.about) } else { sub };
+            let about = if regions::nth(number) == 0 && !region.about.is_empty() { format!("{sub}.  {}", region.about) } else { sub };
             self.banner(region.name, about);
         } else {
             self.banner("LOWMARCH", "");
         }
+        self.foretell();
         self.fx.push(Fx::Enter);
     }
 
@@ -390,7 +396,7 @@ impl Game {
         if number < 2 || self.in_town() || number == super::world::BARN {
             return;
         }
-        for _ in 0..if number > 9 { 2 } else { 1 } {
+        for _ in 0..if self.depth() > 9 { 2 } else { 1 } {
             let fit: Vec<usize> = (0..self.foes.len()).filter(|i| {
                 let f = &self.foes[*i];
                 !f.kind.is_lord() && !f.great && !f.hidden && !f.stone && f.kind != Kind::Straw && !f.kind.can(Able::Bursts) && !f.kind.can(Able::Splits) && f.at.distance(self.floor.start) > 24.0
@@ -490,6 +496,7 @@ impl Game {
         self.foes_step(world);
         self.shots_step(world);
         self.fields_step(world);
+        self.omen_step(world);
         self.friend_step(STEP);
         self.drops_step(STEP);
         self.floor_step(STEP);

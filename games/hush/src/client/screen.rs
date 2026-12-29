@@ -541,6 +541,7 @@ fn prop_ink(p: Prop, used: bool) -> Option<(Ink, char)> {
         Prop::Spring if !used => (BLUE, 'S'),
         Prop::Tablet(..) => (DIM, 'T'),
         Prop::Down | Prop::Well | Prop::Hatch => (PALE, '>'),
+        Prop::Aside(_) => (VIOLET, '>'),
         Prop::Rope => (PALE, '<'),
         Prop::Event(_) if !used => (VIOLET, '?'),
         Prop::Key if !used => (AMBER, 'K'),

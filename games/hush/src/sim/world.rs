@@ -12,6 +12,7 @@ use super::{
 };
 use crate::data::{
     arms::Element,
+    deeds,
     charms, gear,
     events::{Cost, EVENTS, Gift},
     foes::{Kind, Missile},
@@ -24,8 +25,7 @@ use crate::data::{
 };
 use glam::{IVec2, Vec2};
 
-/// The hall under the barn.
-pub const BARN: u16 = 900;
+pub use regions::BARN;
 
 impl Prop {
     /// Nothing more to be done with it.
@@ -72,7 +72,8 @@ impl Game {
             Prop::Heartbell => "RING THE HEART-BELL".into(),
             Prop::Spring => "DRINK".into(),
             Prop::Tablet(..) | Prop::Grave => "READ".into(),
-            Prop::Down => "GO DOWN".into(),
+            Prop::Down => if regions::is_aside(self.floor.number).is_some() && self.floor.hall.is_some() { "BACK TO THE STAIR".into() } else { "GO DOWN".into() },
+            Prop::Aside(k) => format!("ANOTHER WAY DOWN: {}", REGIONS[(regions::COUNT + usize::from(k)) % REGIONS.len()].name),
             Prop::Rope => "CLIMB HOME".into(),
             Prop::Person(who) => format!("SPEAK WITH {}", who.name().split(',').next().unwrap_or("")),
             Prop::Event(e) => EVENTS[usize::from(e) % EVENTS.len()].name.into(),
@@ -210,6 +211,10 @@ impl Game {
                 self.sound_at(Snd::Knell, at);
                 self.fx.push(Fx::Wave { at, radius: 9.0, element: Element::Toll });
                 if self.save.bells.contains(&region) {
+                    self.night.rung += 1;
+                    if self.night.rung == 3 {
+                        self.deed(deeds::RUNG);
+                    }
                     return;
                 }
                 self.save.bells.push(region);
@@ -250,8 +255,11 @@ impl Game {
                     self.save.tablets.push((region, n));
                     let lesson = 30.0 * self.level();
                     self.teach(lesson);
+                    if self.save.tablets.len() >= 30 {
+                        self.deed(deeds::STONES);
+                    }
                 }
-                let text = REGIONS[usize::from(region) % regions::COUNT].tablets[usize::from(n) % 3];
+                let text = REGIONS[usize::from(region) % REGIONS.len()].tablets[usize::from(n) % 3];
                 self.say_text("CUT IN THE STONE", vec![text.into()], Then::Nothing);
             }
             Prop::Grave => {
@@ -262,9 +270,27 @@ impl Game {
                 self.say_text("A STONE", vec![words.into()], Then::Nothing);
             }
             Prop::Down => {
-                let next = self.floor.number + 1;
+                let next = regions::after(self.floor.number);
                 if !self.gathered(at, next) {
                     return;
+                }
+                self.sound(Snd::Accept);
+                self.fx.push(Fx::Saved);
+                let softly = self.night.felled == 0 && self.depth() > 3 && self.floor.hall.is_none() && self.floor.foes.len() > 6;
+                self.enter(next);
+                if softly {
+                    self.deed(deeds::SOFTLY);
+                }
+            }
+            Prop::Aside(k) => {
+                let next = regions::aside(usize::from(k));
+                if !self.gathered(at, next) {
+                    return;
+                }
+                // Found once, it is a stop on the rope.
+                let known = 100 + k;
+                if !self.save.deeds.contains(&known) {
+                    self.save.deeds.push(known);
                 }
                 self.sound(Snd::Accept);
                 self.fx.push(Fx::Saved);
@@ -347,7 +373,7 @@ impl Game {
 
     /// The floor, for sums: the barn counts as the middle of the stair.
     pub fn depth(&self) -> u16 {
-        if self.floor.number == BARN { 12 } else { self.floor.number.max(1) }
+        regions::depth(self.floor.number)
     }
 
     pub fn learn_spell(&mut self, spell: Spell) {
@@ -402,6 +428,7 @@ impl Game {
             (g.save.life, g.save.spirit) = (g.body.max_life, g.body.max_spirit);
             (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
             g.sound(Snd::Sleep);
+            g.save.stocked = 0;
             g.restock();
         });
         self.banner("", "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT.");
@@ -436,12 +463,15 @@ impl Game {
         };
         self.everyone(|g| {
             g.save.second_wind = true;
-            g.save.gold = if alone { 0 } else { g.save.gold - g.save.gold / 2 };
+            g.save.gold = if g.sum.has(Perk::Carried) { g.save.gold } else if alone { 0 } else { g.save.gold - g.save.gold / 2 };
             g.down = None;
             (g.body.life, g.body.spirit) = (g.body.max_life, g.body.max_spirit);
         });
         self.enter(0);
         self.everyone(Self::restock);
+        if self.save.falls >= 10 {
+            self.deed(deeds::CARRIED);
+        }
         self.fx.push(Fx::Saved);
         self.tell("", &[words], Then::Nothing);
     }
@@ -541,12 +571,13 @@ impl Game {
         self.fx.push(Fx::Changed);
         self.fx.push(Fx::Shake(1.0));
         self.crawl = 1.2;
+        self.how_it_fell(kind);
         let name = kind.facts().name;
         let number = self.floor.number;
         let first = match kind {
             Kind::Miremaw => !std::mem::replace(&mut self.save.mire_beaten, true),
             Kind::FifthDelver => !std::mem::replace(&mut self.save.fifth_beaten, true),
-            Kind::StrawKing => self.save.felled.iter().any(|(k, n)| *k == kind && *n == 1),
+            Kind::StrawKing | Kind::TenthBell | Kind::Collector => self.save.felled.iter().any(|(k, n)| *k == kind && *n == 1),
             _ if !self.save.beaten.contains(&number) => {
                 self.save.beaten.push(number);
                 true
@@ -700,7 +731,7 @@ impl Game {
                 Goal::Reach(n) => self.save.deepest >= n,
                 Goal::Fell(Kind::Hourwarden) => self.save.heartbell,
                 Goal::Fell(kind) => match REGIONS.iter().position(|r| r.lord == kind) {
-                    Some(r) => self.save.beaten.contains(&(regions::FLOORS * (r as u16 + 1))),
+                    Some(r) => self.save.beaten.contains(&regions::lords_floor(r)),
                     None => self.save.felled.iter().any(|(k, _)| *k == kind),
                 },
                 Goal::Talk(_) | Goal::Find(_) | Goal::Hunt(..) => false,
@@ -808,6 +839,9 @@ impl Game {
             Cost::Forever(n) => {
                 self.save.given += n as i32;
                 self.tally();
+                if self.save.given >= 12 {
+                    self.own_deed(deeds::GIVEN);
+                }
             }
         }
         self.pages.pop();
@@ -1120,7 +1154,7 @@ impl Game {
 
     /// A pack that is full lets go of its poorest thing, for what it is worth.
     fn thin_pack(&mut self) {
-        while self.save.pack.len() > super::save::PACK {
+        while self.save.pack.len() > self.save.room() {
             let poorest = self.save.pack.iter().filter(|t| !t.kept && t.rarity() < 4 && !self.save.is_on(t.id)).min_by_key(|t| t.price()).map(|t| (t.id, t.price() / 3, t.name()));
             let Some((id, price, name)) = poorest else { return };
             self.save.pack.retain(|t| t.id != id);

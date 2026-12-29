@@ -84,6 +84,8 @@ pub enum Set {
     Mouse, StickX, StickY, Dead, Invert, RunHolds, BlockHolds, Magnet, Rumble,
     // The fight.
     Hard, Window, Marks, Teach, Fright,
+    // Hands again.
+    Swing, Buttons, Sticks, Feel,
 }
 
 enum Kind {
@@ -112,7 +114,7 @@ const fn knob(set: Set, page: usize, id: &'static str, title: &'static str, kind
 }
 
 /// In the order of [`Set`].
-const KNOBS: [Knob; 34] = [
+const KNOBS: [Knob; 38] = [
     knob(Set::Pixels, 0, "pixels", "PIXELS", Kind::Pick(&["HUGE", "LARGE", "OLD", "FINE", "FINER", "ALL OF THEM"]), 3, "HOW LARGE EACH ONE IS. LARGER IS OLDER, AND FASTER TO DRAW."),
     knob(Set::Detail, 0, "detail", "DETAIL", Kind::Pick(&["AUTO", "LOW", "MEDIUM", "HIGH"]), 0, "HOW MUCH IS DRAWN. AUTO WATCHES HOW FAST YOUR MACHINE KEEPS UP."),
     knob(Set::Inks, 0, "inks", "OLD COLOURS", Kind::Level(0, 100, 10), 70, "HOW CLOSELY THE PICTURE KEEPS TO FORTY-SIX COLOURS, AS AN OLD CARD WOULD."),
@@ -147,6 +149,10 @@ const KNOBS: [Knob; 34] = [
     knob(Set::Marks, 4, "marks", "MARKS OVER HEADS", Kind::Flag, 1, "THE RING, THE DIAMOND, THE TRIANGLE AND THE DART. WITHOUT THEM YOU MUST WATCH THE HANDS."),
     knob(Set::Teach, 4, "teach", "LESSONS", Kind::Flag, 1, "A LINE ON WHAT TO PRESS, THE FIRST TIME IT WOULD HELP."),
     knob(Set::Fright, 4, "fright", "FRIGHTS", Kind::Pick(&["NONE SUDDEN", "SOME", "ALL OF THEM"]), 2, "THINGS THAT ARE NOT THERE, AND THINGS THAT ARE. NONE SUDDEN KEEPS THE DARK AND LEAVES OUT THE JUMPING."),
+    knob(Set::Swing, 3, "swing", "BLOWS FIND THEIR WAY", Kind::Level(0, 100, 10), 60, "ON A PAD, A STRIKE TURNS YOU A LITTLE TOWARDS WHAT IT WAS MEANT FOR."),
+    knob(Set::Buttons, 3, "buttons", "PAD: STRIKE WITH", Kind::Pick(&["TRIGGERS", "BUMPERS", "FACE BUTTONS"]), 0, "TRIGGERS: RIGHT STRIKES, LEFT BLOCKS. BUMPERS: THE SAME, ONE UP. FACE BUTTONS: FOR HANDS THAT LEARNED ON AN OLDER PAD. EVERY BUTTON CAN STILL BE CHANGED BY ITSELF."),
+    knob(Set::Sticks, 3, "sticks", "SWAP THE STICKS", Kind::Flag, 0, "WALK WITH THE RIGHT ONE, LOOK WITH THE LEFT."),
+    knob(Set::Feel, 3, "feel", "FEEL THEM COMING", Kind::Flag, 1, "THE PAD TICKS IN YOUR HAND JUST BEFORE A BLOW LANDS, AND BEATS WHEN THERE IS NOT MUCH LEFT OF YOU."),
 ];
 
 #[derive(Resource, Clone, Debug)]
@@ -244,6 +250,29 @@ impl Options {
         }
     }
 
+    /// Gives the pad's buttons to what they do in the arrangement that was picked.
+    fn arrange(&mut self) {
+        use GamepadButton as G;
+        for action in Do::all() {
+            if let Some(bind) = action.defaults()[1] {
+                self.binds.set(*action, bind);
+            }
+        }
+        let moved: &[(Do, G)] = match self.n(Set::Buttons) {
+            1 => &[(Do::Light, G::RightTrigger), (Do::Heavy, G::RightTrigger2), (Do::Block, G::LeftTrigger), (Do::Cast, G::LeftTrigger2)],
+            2 => &[(Do::Light, G::West), (Do::Heavy, G::North), (Do::Item, G::RightTrigger), (Do::Swap, G::RightTrigger2)],
+            _ => &[],
+        };
+        for (action, button) in moved {
+            self.binds.set(*action, Bind::Pad(*button));
+        }
+    }
+
+    /// The stick that walks, and the one that looks.
+    pub fn sticks(&self, d: &Devices) -> (Vec2, Vec2) {
+        if self.on(Set::Sticks) { (d.right, d.left) } else { (d.left, d.right) }
+    }
+
     /// Turns one setting one notch. What is only on or off, or has names, goes round.
     fn turn(&mut self, at: usize, way: i32) {
         let v = &mut self.now[at];
@@ -252,6 +281,9 @@ impl Options {
             Kind::Flag => 1 - *v,
             Kind::Pick(names) => (*v + way).rem_euclid(names.len() as i32),
         };
+        if KNOBS[at].set == Set::Buttons {
+            self.arrange();
+        }
     }
 
     fn says(&self, at: usize) -> String {
@@ -364,11 +396,12 @@ impl Panel {
         }
         if said.accept {
             if self.at == len - 1 {
-                if self.buttons() {
-                    o.binds = ActionMap::default();
-                }
                 for i in knobs {
                     o.now[i] = KNOBS[i].usual;
+                }
+                if self.buttons() {
+                    o.binds = ActionMap::default();
+                    o.arrange();
                 }
                 return true;
             }

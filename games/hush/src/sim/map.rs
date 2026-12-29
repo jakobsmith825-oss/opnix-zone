@@ -99,6 +99,8 @@ pub enum Prop {
     Chime(u8),
     /// A candle that does not stay lit.
     Taper,
+    /// A stair to one of the places off to the side.
+    Aside(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

@@ -496,6 +496,154 @@ pub static STRAW_KING: Piece = Piece {
     ], ..LORD
 };
 
+// ---- off to the side ---
+
+/// Three notes, and a great deal of snow between them.
+pub static WINTER: Piece = Piece {
+    name: "NO MORE WOOD", beat: 50.0, bar: 3, root: 41, mode: DORIAN, chords: &[(0, NINE), (0, NINE), (5, M), (5, M), (10, J), (3, J), (0, TWO), (0, M)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.24, 0.0, 0, "", Under(1)),
+        l(Glass, 0.0, ALL, 0.18, 0.4, 2, "", Pad(2)),
+        l(Box, 0.0, CALM, 0.24, -0.3, 3, "x..x", Tune(SONG, 8)),
+        l(Piano, 0.0, CALM, 0.22, 0.2, 1, ".xx.", Turn("0 - 2 1 - .")),
+        l(Breath, 0.0, ALL, 0.16, 0.5, 0, "", Stray(0.10)),
+        l(Wail, 0.0, ALL, 0.08, -0.7, 2, "", Stray(0.05)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 - - 0 - .")),
+        l(Heart, 0.6, ALL, 0.40, 0.0, 0, "", Beat("X . x")),
+        l(Shiver, 1.3, ALL, 0.22, -0.3, 2, "", Turn("0 1 2 1 2 3")),
+        l(Taiko, 1.3, ALL, 0.55, 0.0, 0, "", Beat("X . . x . x")),
+        l(Cello, 1.3, ALL, 0.30, 0.3, 1, "", Turn("0 - 1 2 - 1")),
+        l(Rise, 0.9, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// It breathes, and swallows on the fourth beat.
+pub static THROAT: Piece = Piece {
+    name: "WHAT WAS DONE WITH THEM", beat: 58.0, root: 30, mode: LOCRIAN, chords: &[(0, NEAR), (0, NEAR), (1, FIFTH), (0, HURT)],
+    lines: &[
+        l(Heart, 0.0, ALL, 0.44, 0.0, 0, "", Beat("X x . . X x . .")),
+        l(Drone, 0.0, ALL, 0.34, 0.0, 0, "", Under(1)),
+        l(Breath, 0.0, ALL, 0.30, 0.0, 0, "", Toll(2, 1)),
+        l(Men, 0.0, ALL, 0.14, -0.4, 0, ".x", Pad(2)),
+        l(Drip, 0.0, ALL, 0.18, 0.6, 0, "", Stray(0.28)),
+        l(Child, 0.0, CALM, 0.12, 0.3, 2, "...x", Tune("5 - 3 - | . . . . | 4 - 2 - | . . . .", 4)),
+        l(Saw, 0.6, ALL, 0.22, 0.0, 0, "", Turn("0 - - - - - 1 - 0 - - - - - - .")),
+        l(Taiko, 1.3, ALL, 0.60, 0.0, 0, "", Beat("X . . X . . X . X . . X . x X x")),
+        l(Shiver, 1.3, ALL, 0.24, 0.3, 2, "", Turn("0 1 0 1 2 1 0 1 0 1 0 1 3 2 1 0")),
+        l(Brass, 1.5, ALL, 0.26, 0.0, 0, "", Turn("0 - - - . . 1 - 0 - - - . . . .")),
+        l(Rise, 0.9, ALL, 0.24, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// Somebody turning pages, looking for one.
+pub static STACKS: Piece = Piece {
+    name: "IN ORDER", beat: 76.0, root: 40, mode: HARMONIC, chords: &[(0, M), (5, M), (7, SEV), (0, COLD), (8, J), (5, M), (11, DIM), (7, SEV)],
+    lines: &[
+        l(Tick, 0.0, ALL, 0.08, 0.5, 0, "", Beat("x . x .")),
+        l(Harp, 0.0, CALM, 0.22, -0.3, 1, "xx.x", Turn("0 1 2 3 . . 2 . 1 . . . . . . .")),
+        l(Reed, 0.0, CALM, 0.18, 0.3, 1, ".x.x", Tune("1 - - 2 | 3 - 2 1 | 7, - - - | 5, - - - | 6, - - 1 | 4 - 3 2 | 1 - 7, - | 1 - - -", 8)),
+        l(Drone, 0.0, ALL, 0.22, 0.0, 0, "", Under(1)),
+        l(Strings, 0.0, ALL, 0.10, 0.0, 1, "..xx", Pad(3)),
+        l(Breath, 0.0, ALL, 0.14, -0.6, 0, "", Stray(0.08)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 . . 0 . . 0 .")),
+        l(Stick, 0.7, ALL, 0.16, 0.6, 0, "", Beat(". . x . . x x .")),
+        l(Shiver, 1.3, ALL, 0.22, -0.3, 1, "", Turn("0 1 2 3 2 1 2 1 0 1 2 3 2 1 0 1")),
+        l(Taiko, 1.3, ALL, 0.54, 0.0, 0, "", Beat("X . . x . . X . X . . x . x x .")),
+        l(Organ, 1.5, ALL, 0.22, 0.0, 0, "", Pad(3)),
+        l(Rise, 0.9, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// Heard through a wall, by somebody in bed.
+pub static FAIR: Piece = Piece {
+    name: "ONCE A YEAR", beat: 92.0, bar: 3, root: 43, mode: HUNGARIAN, chords: &[(0, M), (0, M), (7, SEV), (7, SEV), (5, M), (0, M), (6, DIM), (7, SEV)],
+    lines: &[
+        l(Organ, 0.0, CALM, 0.20, 0.3, 2, "xx.x", Tune("5 - 5 | 3 4 5 | 7 - 6 | 5 - - | 4 5 4 | 3 - 1 | 4 3 2 | 5, - -", 8)),
+        l(Organ, 0.0, ALL, 0.12, -0.3, 1, "", Turn(". . 1 . 2 .")),
+        l(Bass, 0.0, ALL, 0.22, 0.0, 0, "", Turn("0 . . . . .")),
+        l(Box, 0.0, CALM, 0.16, -0.5, 3, "..x.", Tune(SONG, 8)),
+        l(Wail, 0.0, ALL, 0.08, 0.7, 1, "", Stray(0.05)),
+        l(Bell, 0.0, ALL, 0.10, 0.5, 1, "", Toll(8, 1)),
+        l(Heart, 0.6, ALL, 0.40, 0.0, 0, "", Beat("X . .")),
+        l(Viol, 0.7, ALL, 0.22, -0.2, 2, "", Turn("0 1 2 3 2 1")),
+        l(Taiko, 1.3, ALL, 0.55, 0.0, 0, "", Beat("X . x x . x")),
+        l(Stick, 1.3, ALL, 0.20, 0.6, 0, "", Beat("X x x X x x")),
+        l(Brass, 1.5, ALL, 0.24, 0.0, 0, "", Turn("0 - 1 - 0 .")),
+        l(Rise, 0.9, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static NURSE: Piece = Piece {
+    name: "FED THE FIRE AT FOUR", beat: 88.0, bar: 3, root: 41, mode: DORIAN, chords: &[(0, M), (5, M), (10, J), (0, M), (3, J), (5, M), (7, SUS), (0, NINE)],
+    lines: &[
+        l(Glass, 0.0, ALL, 0.26, 0.4, 2, "", Turn("0 1 2 3 2 1")),
+        l(Cello, 0.0, ALL, 0.36, -0.2, 0, "", Turn("0 - 1 0 - .")),
+        l(Taiko, 0.0, ALL, 0.58, 0.0, 0, "", Beat("X . . X . x")),
+        l(Breath, 0.0, ALL, 0.24, 0.0, 0, "", Toll(2, 1)),
+        l(Viol, 0.7, ALL, 0.28, 0.2, 2, "", Tune(SONG, 8)),
+        l(Shiver, 0.7, ALL, 0.22, -0.4, 1, "", Turn("0 1 2 1 0 1 2 3 2 1 2 1")),
+        l(Choir, 1.6, ALL, 0.30, 0.0, 2, "", Pad(3)),
+        l(Bell, 1.6, ALL, 0.24, 0.5, 1, "", Toll(2, 1)),
+        l(Rise, 0.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..LORD
+};
+pub static WORD: Piece = Piece {
+    name: "MAMA", beat: 72.0, root: 30, mode: LOCRIAN, chords: &[(0, FIFTH), (0, HURT), (1, FIFTH), (0, NEAR)],
+    lines: &[
+        l(Saw, 0.0, ALL, 0.32, 0.0, 0, "", Turn("0 - - 0 - - 1 - 0 - - 0 - - . .")),
+        l(Heart, 0.0, ALL, 0.50, 0.0, 0, "", Beat("X x . . X x . .")),
+        l(Taiko, 0.0, ALL, 0.62, 0.0, 0, "", Beat("X . . X . . X . X . . X . x . x")),
+        l(Child, 0.0, ALL, 0.26, 0.4, 2, "", Tune("5 - 3 - | . . . . | 4 - 2 - | . . . .", 4)),
+        l(Men, 0.7, ALL, 0.32, -0.2, 0, "", Pad(3)),
+        l(Shiver, 0.7, ALL, 0.24, 0.3, 2, "", Turn("0 1 0 1 2 1 0 1 0 1 0 1 3 2 1 0")),
+        l(Brass, 1.6, ALL, 0.32, 0.0, 0, "", Turn("0 - 1 - 0 - . . 2 - 1 - 0 - . .")),
+        l(Wail, 1.6, ALL, 0.22, -0.5, 2, "", Stray(0.3)),
+        l(Rise, 0.0, ALL, 0.24, 0.0, 0, "", Into(2)),
+    ], ..LORD
+};
+pub static KEEPER: Piece = Piece {
+    name: "ALL IN FAVOUR", beat: 128.0, root: 40, mode: HARMONIC, chords: &[(0, M), (0, M), (5, M), (7, SEV), (8, J), (5, M), (11, DIM), (7, SEV)],
+    lines: &[
+        l(Harp, 0.0, ALL, 0.30, 0.4, 1, "", Turn("0 1 2 3 2 1 0 1 2 3 2 1 0 1 2 1")),
+        l(Organ, 0.0, ALL, 0.24, -0.2, 1, "", Pad(3)),
+        l(Bass, 0.0, ALL, 0.36, 0.0, 0, "", Turn("0 . 0 . 0 . 0 0 0 . 0 . 0 . 0 .")),
+        l(Taiko, 0.0, ALL, 0.56, 0.0, 0, "", Beat("X . . x X . . . X . x . X . . x")),
+        l(Stick, 0.0, ALL, 0.22, 0.6, 0, "", Beat("x x X x x x X x")),
+        l(Viol, 0.7, ALL, 0.28, -0.3, 2, "", Tune("1 2 3 5 | 4 - 3 2 | 1 7, 1 2 | 7, - 5, - | 6 5 4 3 | 4 - 2 - | 7, 1 2 4 | 3 - 1 -", 8)),
+        l(Tick, 0.7, ALL, 0.18, 0.5, 0, "", Beat("X x X x")),
+        l(Brass, 1.6, ALL, 0.30, 0.0, 0, "", Turn("0 - . 0 . 0 1 - 0 - . . 2 - 1 -")),
+        l(Choir, 1.6, ALL, 0.26, 0.0, 2, "", Pad(3)),
+        l(Rise, 0.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..LORD
+};
+pub static RINGMASTER: Piece = Piece {
+    name: "THE FALLING ONES", beat: 168.0, bar: 3, root: 43, mode: HUNGARIAN, chords: &[(0, M), (0, M), (7, SEV), (7, SEV), (5, M), (0, M), (6, DIM), (7, SEV)],
+    lines: &[
+        l(Organ, 0.0, ALL, 0.30, 0.3, 2, "", Tune("5 - 5 | 3 4 5 | 7 - 6 | 5 - - | 4 5 4 | 3 - 1 | 4 3 2 | 5, - -", 8)),
+        l(Organ, 0.0, ALL, 0.18, -0.3, 1, "", Turn(". 1 2")),
+        l(Bass, 0.0, ALL, 0.36, 0.0, 0, "", Turn("0 . .")),
+        l(Taiko, 0.0, ALL, 0.56, 0.0, 0, "", Beat("X . .  X x x")),
+        l(Stick, 0.0, ALL, 0.24, 0.6, 0, "", Beat(". X X")),
+        l(Brass, 0.7, ALL, 0.30, 0.0, 0, "", Turn("0 - 1 2 - .")),
+        l(Viol, 0.7, ALL, 0.26, -0.4, 2, "", Turn("0 1 2 3 2 1")),
+        l(Shiver, 1.6, ALL, 0.28, 0.2, 2, "", Turn("0 1 2 3 2 1 3 2 1 0 1 2")),
+        l(Anvil, 1.6, ALL, 0.16, 0.5, 0, "", Beat("X . . . x x")),
+        l(Rise, 0.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..LORD
+};
+/// Something has come to find you.
+pub static HUNTED: Piece = Piece {
+    name: "ROOM FOR ONE MORE", beat: 110.0, root: 33, mode: PHRYGIAN, chords: &[(0, M), (0, M), (1, J), (0, HURT), (0, M), (8, J), (1, J), (0, FIFTH)],
+    lines: &[
+        l(Boom, 0.0, ALL, 0.46, 0.0, 0, "", Toll(1, 1)),
+        l(Saw, 0.0, ALL, 0.26, 0.0, 0, "", Turn("0 . 0 . 0 . 1 . 0 . 0 . 3 . 1 .")),
+        l(Taiko, 0.0, ALL, 0.60, 0.0, 0, "", Beat("X . x . X . x x X . x . X x X x")),
+        l(Bell, 0.0, ALL, 0.28, 0.5, 0, "", Toll(2, 1)),
+        l(Shiver, 0.0, ALL, 0.22, -0.4, 2, "", Turn("0 1 0 1 2 1 0 1 0 1 0 1 3 2 1 0")),
+        l(Men, 0.7, ALL, 0.30, 0.0, 0, "", Tune("1 - - - | 2 - 1 - | 1 - - - | 7, - - -", 4)),
+        l(Brass, 0.7, ALL, 0.32, 0.2, 0, "", Turn("0 - . . 0 - 1 - 0 - . . 3 - 1 -")),
+        l(Anvil, 1.6, ALL, 0.18, 0.6, 0, "", Beat("X . . x . . X .")),
+        l(Choir, 1.6, ALL, 0.28, 0.0, 2, "", Pad(3)),
+        l(Rise, 0.0, ALL, 0.22, 0.0, 0, "", Into(4)),
+    ], ..LORD
+};
+
 // ---- ends ---
 
 pub static FALLEN: Piece = Piece {
@@ -524,9 +672,9 @@ pub static SUNG: Piece = Piece {
 };
 
 #[cfg(test)]
-pub static EVERY: [&Piece; 26] = [
+pub static EVERY: [&Piece; 35] = [
     &TITLE, &HOME, &HOME_LATE, &CRYPT, &DROWNED, &CLOCKS, &MOTHWOOD, &KILNS, &BELOW, &SALT, &TOWER, &HUSH, &CHOIRLESS, &FERRYWIFE, &HOURWARDEN, &STAG, &BELLFOUNDER, &OTHER,
-    &CHOIRMOTHER, &MAE, &SLEEPER, &MIREMAW, &FIFTH_DELVER, &STRAW_KING, &FALLEN, &SUNG,
+    &CHOIRMOTHER, &MAE, &SLEEPER, &MIREMAW, &FIFTH_DELVER, &STRAW_KING, &WINTER, &THROAT, &STACKS, &FAIR, &NURSE, &WORD, &KEEPER, &RINGMASTER, &HUNTED, &FALLEN, &SUNG,
 ];
 
 // ---- playing it ---

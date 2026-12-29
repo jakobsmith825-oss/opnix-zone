@@ -100,6 +100,8 @@ pub struct Body {
     /// Blows landed in all, and the last foe to draw blood.
     pub landed: u32,
     pub grudge: Option<u32>,
+    /// Perfect blocks since the last guardian.
+    pub turned_aside: u32,
     pub still: f32,
     pub walked: f32,
     pub swapped: f32,
@@ -121,7 +123,7 @@ impl Body {
         Self {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, max_life, max_spirit, max_breath,
             now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
-            lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, still: 0.0, walked: 0.0,
+            lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
             swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, within: false, asked: [9.0; 6], light_for: 0.0,
         }
     }
@@ -681,6 +683,12 @@ impl Game {
         if self.sum.has(Perk::Blaze) && self.save.lamp {
             more *= 1.0 + 0.25 * self.save.oil.clamp(0.0, 1.0);
         }
+        if self.sum.has(Perk::Blackheart) && !(self.save.lamp && self.save.oil > 0.0) {
+            more *= 1.35;
+        }
+        if self.sum.has(Perk::Carrion) {
+            more *= 1.0 + 0.02 * self.night.felled.min(20) as f32;
+        }
         if self.sum.has(Perk::Kin) && self.others.iter().any(|o| o.down.is_none() && o.body.at.distance(b.at) < 12.0) {
             more *= self.sum.more(Perk::Kin);
         }
@@ -694,6 +702,7 @@ impl Game {
     fn land(&mut self, blow: &'static Blow, index: usize, heavy: bool) {
         self.body.since_blow = 0.0;
         let made = self.swing(index, heavy);
+        let before = self.body.landed;
         let weapon = made.weapon.facts();
         let of = |t: Option<&crate::data::gear::Thing>| t.map_or(0.0, |t| t.harm());
         let (main, off) = (of(self.save.arm()).max(1.0), of(self.save.other()) * 0.80 * self.sum.more(Perk::Offhand));
@@ -777,6 +786,19 @@ impl Game {
                 }
             }
             _ => {}
+        }
+        if heavy && self.sum.has(Perk::Ghostblow) {
+            let (at, way) = (self.body.at + self.body.ahead() * 0.9, self.body.ahead());
+            let shot = self.throw(at, way, false, Missile::Note, 15.0, hit.harm * 0.6, Element::Light);
+            (shot.pierce, shot.left) = (true, 1.1);
+        }
+        if self.sum.has(Perk::Thunder) && self.body.landed / 5 != before / 5 {
+            let at = self.body.at;
+            self.fx.push(Fx::Wave { at, radius: 5.5, element: Element::Light });
+            self.sound(Snd::Knell);
+            for i in self.near(at, 5.5) {
+                self.harm_foe(i, Hit { harm: hit.harm * 0.55, shake: hit.shake, element: Element::Light, by_hand: false, ..hit });
+            }
         }
         if heavy && self.sum.has(Perk::Quake) {
             self.fx.push(Fx::Wave { at: self.body.at, radius: 4.5, element: Element::None });
@@ -1099,7 +1121,7 @@ impl Game {
         self.save.uses[thing as usize] -= 1;
         let (at, way) = (self.body.at, self.body.ahead());
         match thing {
-            Use::Tonic => self.heal(0.45 * self.sum.more(Perk::Tonic)),
+            Use::Tonic => self.heal(0.45 * (self.sum.more(Perk::Tonic) + 0.08 * f32::from(self.save.favour(1)))),
             Use::Cordial => {
                 self.body.spirit = (self.body.spirit + self.body.max_spirit * 0.6).min(self.body.max_spirit);
                 self.sound(Snd::Ward);
@@ -1192,6 +1214,11 @@ impl Game {
             // Raising it again and again is not the same as raising it once.
             let perfect = self.body.block_for < PERFECT * self.rules.window * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
             if perfect {
+                let guardian = by.is_some_and(|i| self.lord == Some(self.foes[i].id));
+                self.body.turned_aside = if guardian { self.body.turned_aside + 1 } else if self.lord.is_none() { 0 } else { self.body.turned_aside };
+                if self.body.turned_aside == 6 {
+                    self.own_deed(crate::data::deeds::POLITE);
+                }
                 self.body.answer = ANSWER;
                 self.ready_flow();
                 if self.sum.has(Perk::Bash) {
@@ -1261,6 +1288,9 @@ impl Game {
         let mut harm = harm * self.rules.harm * (1.0 - self.sum.get(Perk::Armour) as f32 / 100.0).max(0.4);
         if self.sum.has(Perk::Glass) {
             harm *= 2.0;
+        }
+        if self.sum.has(Perk::Debt) {
+            harm *= 1.0 - (self.save.gold as f32 / 4000.0).min(1.0) * 0.25;
         }
         let warded = harm.min(self.body.ward);
         self.body.ward -= warded;
@@ -1393,6 +1423,9 @@ impl Game {
         if self.foes[i].kind == Kind::Straw {
             self.save.straw_hits += 1;
             self.foes[i].life = self.foes[i].max;
+            if self.save.straw_hits == 300 {
+                self.own_deed(crate::data::deeds::STRAW);
+            }
             if self.save.straw_hits == 100 {
                 self.note("SOMEWHERE BEHIND THE BARN, A HATCH COMES UNSTUCK.");
                 if self.away {
