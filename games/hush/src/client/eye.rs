@@ -19,10 +19,7 @@ use crate::{
     },
     sim::{Fx, hero::{self, Do}, map::{ahead, toward, turn}},
 };
-use bevy::{
-    core_pipeline::tonemapping::Tonemapping, pbr::NotShadowCaster, prelude::*,
-    render::camera::RenderTarget,
-};
+use bevy::{camera::RenderTarget, core_pipeline::tonemapping::Tonemapping, light::NotShadowCaster, prelude::*};
 use oz_client::{art::Art, retro::Retro};
 use oz_input::hands::{Devices, LookStick};
 use std::f32::consts::{PI, TAU};
@@ -201,11 +198,11 @@ pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let target = images.add(oz_client::view::target_image(640, 360));
     commands.insert_resource(Target(target.clone()));
     commands.insert_resource(oz_client::retro::Palette(&INKS));
-    commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 30.0, ..default() }.build(), Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
-    commands.insert_resource(AmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
+    commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadow_maps_enabled: false, ..default() }, bevy::light::CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 30.0, ..default() }.build(), Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
+    commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
     commands
         .spawn((
-            WorldEye, Camera3d::default(), Camera { target: RenderTarget::Image(target.into()), order: 0, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+            WorldEye, Camera3d::default(), Camera { order: 0, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() }, RenderTarget::Image(target.into()),
             Projection::Perspective(PerspectiveProjection { fov: 1.2, near: 0.03, far: 340.0, ..default() }), Msaa::Off, Tonemapping::Reinhard, Retro::default(),
             DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 30.0 }, ..default() }, Transform::default(),
         ))
@@ -297,7 +294,7 @@ pub fn stepped(play: Res<Play>, mut eye: ResMut<Eye>) {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn see(
-    time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<AmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
+    time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<GlobalAmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
     mut camera: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Retro), With<WorldEye>>,
     dread: Res<super::watchers::Dread>, mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
     mut hands: Query<&mut Visibility, With<Hands>>, mut sky: Query<&mut Camera, With<WorldEye>>, worth: Res<super::lod::Worth>,
@@ -324,7 +321,7 @@ pub fn see(
     eye.dark += (if lamp_on || town { 0.0 } else { 1.0 } - eye.dark) * (1.0 - (-dt * if lamp_on { 5.0 } else { 0.9 }).exp());
     ambient.brightness = if town { 300.0 } else { 190.0 * glow.sqrt() * (1.0 - eye.dark) + eye.dark * (430.0 + 62.0 * glow) };
     if let Ok(mut m) = moon.single_mut() {
-        m.shadows_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
+        m.shadow_maps_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
         m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets | Layout::Fair) { 260.0 } else if region.layout == Layout::Snow { 620.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
     }
     retro.enabled = f32::from(u8::from(o.on(Set::Inks) || o.on(Set::Dither)));
@@ -490,7 +487,7 @@ pub fn see(
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
         l.intensity = if lit { 1_600_000.0 * flick * low * near_wall } else { 60_000.0 + 330_000.0 * eye.dark };
         l.range = if lit { 25.0 } else { 19.0 };
-        l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
+        l.shadow_maps_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
     if let Ok(mut l) = glimmer.single_mut() {
         l.color = if lit || town { Color::srgb(1.0, 0.90, 0.78) } else { Color::srgb(0.6, 0.7, 1.0) };
@@ -737,7 +734,7 @@ pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth
     if picture.world != target.0 {
         picture.world = target.0.clone();
     }
-    if images.get(&target.0).is_some_and(|i| i.size() != size) && let Some(image) = images.get_mut(&target.0) {
+    if images.get(&target.0).is_some_and(|i| i.size() != size) && let Some(mut image) = images.get_mut(&target.0) {
         image.resize(bevy::render::render_resource::Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
     }
 }

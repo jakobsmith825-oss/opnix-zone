@@ -7,7 +7,15 @@
 //! [`ActEvent`] that the owning module handles.
 
 use crate::{ClientSet, fx::PlaySfx, input::Controls};
-use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*};
+use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*, ui::FocusPolicy};
+/// How the mouse and a node stand to one another.
+pub use bevy::ui::DeprecatedInteraction as Interaction;
+
+/// What can be clicked: nothing under it is.
+#[derive(Component, Clone, Copy, Default)]
+#[require(Node, FocusPolicy::Block, Interaction)]
+pub struct Button;
+
 use oz_sim::prelude::*;
 use oz_sim::state::LobbyAction;
 
@@ -228,7 +236,7 @@ pub struct Editing(pub Option<u32>);
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
 pub struct Focused(pub Option<Act>);
 
-#[derive(Event, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct ActEvent(pub Act);
 
 #[derive(Component)]
@@ -268,7 +276,7 @@ impl Plugin for UiKitPlugin {
             .init_resource::<FocusRequest>()
             .init_resource::<Editing>()
             .insert_resource(UiDirty(true))
-            .add_event::<ActEvent>()
+            .add_message::<ActEvent>()
             .add_systems(Update, (mark_dirty, interact).chain().in_set(UiInteract).in_set(ClientSet::Input).after(crate::input::ReadDevices));
     }
 }
@@ -351,7 +359,7 @@ pub fn panel(width: f32) -> impl Bundle {
             ..default()
         },
         BackgroundColor(PANEL),
-        BorderColor(BORDER),
+        BorderColor::all(BORDER),
     )
 }
 
@@ -364,7 +372,7 @@ pub fn column(gap: f32) -> impl Bundle {
 }
 
 pub fn label(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, color: Color) {
-    parent.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
+    parent.spawn((Text::new(text), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color)));
 }
 
 pub(crate) fn back_button(root: &mut ChildSpawnerCommands, order: &mut Order) {
@@ -374,7 +382,7 @@ pub(crate) fn back_button(root: &mut ChildSpawnerCommands, order: &mut Order) {
 }
 
 fn button_node(width: Val) -> impl Bundle {
-    (Button, Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(BUTTON), BorderColor(BORDER))
+    (Button, Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(BUTTON), BorderColor::all(BORDER))
 }
 
 /// A full-width button.
@@ -411,7 +419,7 @@ pub fn code_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
                 ..default()
             },
             BackgroundColor(BUTTON),
-            BorderColor(BORDER),
+            BorderColor::all(BORDER),
             Clickable { act, left: None, order: order.0 },
             GridPos(cell),
         ))
@@ -445,7 +453,7 @@ fn fill(button: &mut ChildSpawnerCommands, text: String, size: f32, color: Color
             .spawn((
                 Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(0.0)), border: UiRect::all(Val::Px(1.0)), justify_content: JustifyContent::Center, ..default() },
                 BackgroundColor(ARROW),
-                BorderColor(BORDER),
+                BorderColor::all(BORDER),
                 Interaction::default(),
                 bevy::ui::FocusPolicy::Pass,
                 StepArrow { forward },
@@ -499,7 +507,7 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
                 ..default()
             },
             BackgroundColor(ROW),
-            BorderColor(ROW_EDGE),
+            BorderColor::all(ROW_EDGE),
             Clickable { act, left: None, order: order.0 },
             FlatRow,
         ))
@@ -530,7 +538,7 @@ pub fn slim_at(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl 
         Button,
         Node { width, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() },
         BackgroundColor(BUTTON),
-        BorderColor(BORDER),
+        BorderColor::all(BORDER),
         Clickable { act, left, order: order.0 },
     ));
     if let Some(cell) = cell {
@@ -542,7 +550,7 @@ pub fn slim_at(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl 
 /// A greyed-out row that cannot be focused.
 pub fn disabled(parent: &mut ChildSpawnerCommands, text: impl Into<String>, width: Val) {
     parent
-        .spawn((Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor(Color::srgba(0.3, 0.4, 0.42, 0.35))))
+        .spawn((Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor::all(Color::srgba(0.3, 0.4, 0.42, 0.35))))
         .with_children(|row| label(row, text, 17.0, DIM));
 }
 
@@ -569,13 +577,13 @@ fn interact(
     screen: Option<Res<Screen>>,
     controls: Res<Controls>,
     mut focus: ResMut<Focus>,
-    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &GlobalTransform, Option<&GridPos>, Has<FlatRow>)>,
+    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &UiGlobalTransform, Option<&GridPos>, Has<FlatRow>)>,
     changed: Query<(Entity, &Interaction, &Clickable), Changed<Interaction>>,
     changed_arrows: Query<(&Interaction, &StepArrow, &ChildOf), Changed<Interaction>>,
     mut arrows: Query<(&Interaction, &StepArrow, &ChildOf, &mut BackgroundColor), Without<Clickable>>,
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
-    mut acts: EventWriter<ActEvent>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut acts: MessageWriter<ActEvent>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut focused: ResMut<Focused>,
     mut request: ResMut<FocusRequest>,
     mut editing: ResMut<Editing>,
@@ -704,7 +712,7 @@ fn interact(
                 })
                 .map(|(r, _)| *r)
         };
-        let centres: Vec<(usize, Vec2)> = buttons.iter().map(|(_, clickable, _, _, at, _, _)| (rank(clickable.order), at.translation().truncate())).collect();
+        let centres: Vec<(usize, Vec2)> = buttons.iter().map(|(_, clickable, _, _, at, _, _)| (rank(clickable.order), at.translation)).collect();
         let here = centres.iter().find(|(r, _)| *r == now).map_or(Vec2::ZERO, |(_, at)| *at);
         let others = || centres.iter().copied().filter(|(r, _)| *r != now);
         if nav.down {
@@ -759,7 +767,7 @@ fn interact(
         };
         if background.0 != fill {
             background.0 = fill;
-            border.0 = edge;
+            *border = BorderColor::all(edge);
         }
     }
 }
@@ -772,8 +780,8 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_event::<ActEvent>()
-            .add_event::<PlaySfx>()
+            .add_message::<ActEvent>()
+            .add_message::<PlaySfx>()
             .init_resource::<Controls>()
             .init_resource::<Focus>()
             .init_resource::<Focused>()
@@ -787,7 +795,7 @@ mod tests {
         app.world_mut().resource_mut::<Controls>().ui = nav;
         app.update();
         app.world_mut().resource_mut::<Controls>().ui = UiNav::default();
-        app.world_mut().resource_mut::<Events<ActEvent>>().drain().map(|e| e.0).collect()
+        app.world_mut().resource_mut::<Messages<ActEvent>>().drain().map(|e| e.0).collect()
     }
 
     #[test]
@@ -845,7 +853,7 @@ mod tests {
         let mut app = app();
         // Row 0: two buttons. Row 1: a value (team size) under the first.
         let mut spawn = |order: u32, act: Act, left: Option<Act>, cell: (i32, i32)| {
-            app.world_mut().spawn((Interaction::None, Clickable { act, left, order }, BackgroundColor(BUTTON), BorderColor(BORDER), GlobalTransform::default(), GridPos(IVec2::new(cell.0, cell.1))));
+            app.world_mut().spawn((Interaction::None, Clickable { act, left, order }, BackgroundColor(BUTTON), BorderColor::all(BORDER), UiGlobalTransform::default(), GridPos(IVec2::new(cell.0, cell.1))));
         };
         spawn(1, Act::Solo, None, (0, 0));
         spawn(2, Act::Host, None, (1, 0));

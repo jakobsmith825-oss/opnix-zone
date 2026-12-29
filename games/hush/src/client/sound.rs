@@ -14,11 +14,12 @@ use crate::{
     },
 };
 use bevy::{
-    audio::{AddAudioSource, Decodable, Source},
+    audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
     prelude::*,
 };
 use std::{
     collections::HashMap,
+    num::NonZero,
     sync::{Arc, Mutex, mpsc::{Sender, channel}},
     time::Duration,
 };
@@ -36,21 +37,20 @@ impl Iterator for Stream {
     }
 }
 impl Source for Stream {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
-    fn channels(&self) -> u16 {
-        2
+    fn channels(&self) -> ChannelCount {
+        const { NonZero::new(2).unwrap() }
     }
-    fn sample_rate(&self) -> u32 {
-        RATE
+    fn sample_rate(&self) -> SampleRate {
+        const { NonZero::new(RATE).unwrap() }
     }
     fn total_duration(&self) -> Option<Duration> {
         None
     }
 }
 impl Decodable for Live {
-    type DecoderItem = f32;
     type Decoder = Stream;
     fn decoder(&self) -> Stream {
         Stream(self.0.lock().ok().and_then(|mut m| m.take()))

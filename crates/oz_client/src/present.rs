@@ -13,45 +13,43 @@
 //! belongs to ([`over`] makes one), and what that camera draws is the sheet.
 
 use bevy::{
-    asset::{load_internal_asset, weak_handle},
-    core_pipeline::{core_2d::graph::{Core2d, Node2d}, fullscreen_vertex_shader::fullscreen_shader_vertex_state},
-    ecs::query::QueryItem,
+    asset::{embedded_asset, load_embedded_asset},
+    core_pipeline::{Core2d, FullscreenShader, upscaling::{ViewUpscalingPipeline, upscaling}},
+    ecs::schedule::{ScheduleBuildSettings, ScheduleLabel},
     prelude::*,
     render::{
-        Extract, Render, RenderApp, RenderSet,
-        camera::{CameraOutputMode, CameraRenderGraph},
+        Extract, Render, RenderApp, RenderStartup, RenderSystems,
+        camera::CameraRenderGraph,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_asset::RenderAssets,
-        render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, RenderSubGraph, ViewNode, ViewNodeRunner},
         render_resource::{binding_types::{texture_2d, uniform_buffer_sized}, *},
-        renderer::{RenderContext, RenderDevice, RenderQueue},
+        renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         texture::GpuImage,
         view::ViewTarget,
     },
 };
 use std::{num::NonZeroU64, ops::Range};
 
-const SHADER: Handle<Shader> = weak_handle!("5b0c2c1e-7a4d-4b8e-9d57-2f6a1e0c9b34");
+/// How many bytes `How` takes, in `present.wesl`.
 const HOW: u64 = 48;
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq, RenderSubGraph)]
+/// All that the eye which looks at the finished picture does.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, ScheduleLabel)]
 struct Show;
-#[derive(Clone, Debug, Hash, PartialEq, Eq, RenderLabel)]
-struct ShowAll;
-#[derive(Clone, Debug, Hash, PartialEq, Eq, RenderLabel)]
-struct ShowUnder;
 
 /// On a 2D camera whose picture is laid over the world, and which puts nothing on the screen by itself.
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
+#[extract_app(RenderApp)]
 pub struct Over;
 
 /// A camera for the UI, with the world under it.
 pub fn over(order: isize) -> impl Bundle {
-    (Over, Camera2d, Camera { order, output_mode: CameraOutputMode::Skip, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)
+    (Over, Camera2d, Camera { order, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)
 }
 
 /// The eye that looks at nothing but the finished picture.
 #[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(RenderApp)]
 struct Shown;
 
 /// Everything there is to show. All of it belongs to the game; this only puts it on the screen.
@@ -111,36 +109,39 @@ pub struct PresentOverPlugin;
 
 impl Plugin for PresentOverPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "present.wgsl", Shader::from_wgsl);
+        embedded_asset!(app, "present.wesl");
         app.init_resource::<Picture>();
         app.add_plugins(ExtractComponentPlugin::<Over>::default());
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
-        render.init_resource::<Laid>().add_systems(ExtractSchedule, take).add_systems(Render, send_over.in_set(RenderSet::PrepareResources));
-        render.add_render_graph_node::<ViewNodeRunner<UnderNode>>(Core2d, ShowUnder).add_render_graph_edge(Core2d, Node2d::Upscaling, ShowUnder);
-    }
-
-    fn finish(&self, app: &mut App) {
-        PresentPlugin.finish(app);
+        render.init_resource::<Laid>().add_systems(RenderStartup, make_press).add_systems(ExtractSchedule, take).add_systems(Render, send_over.in_set(RenderSystems::PrepareResources).run_if(resource_exists::<Press>));
+        render.add_systems(Render, leave_the_window_to_us.in_set(RenderSystems::PrepareBindGroups));
+        render.add_systems(Core2d, show_under.after(upscaling).run_if(resource_exists::<Press>));
     }
 }
 
 impl Plugin for PresentPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SHADER, "present.wgsl", Shader::from_wgsl);
+        embedded_asset!(app, "present.wesl");
         app.init_resource::<Picture>();
         app.add_plugins(ExtractComponentPlugin::<Shown>::default());
         app.add_systems(Startup, |mut commands: Commands| {
             commands.spawn((Shown, Camera { order: 1, clear_color: ClearColorConfig::None, ..default() }, CameraRenderGraph::new(Show), Projection::Orthographic(OrthographicProjection::default_2d()), Msaa::Off));
         });
         let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
-        render.init_resource::<Laid>().add_systems(ExtractSchedule, take).add_systems(Render, send.in_set(RenderSet::PrepareResources));
-        render.add_render_sub_graph(Show).add_render_graph_node::<ViewNodeRunner<ShowNode>>(Show, ShowAll);
+        render.init_resource::<Laid>().add_systems(RenderStartup, make_press).add_systems(ExtractSchedule, take).add_systems(Render, send.in_set(RenderSystems::PrepareResources).run_if(resource_exists::<Press>));
+        let mut all = Schedule::new(Show);
+        all.set_build_settings(ScheduleBuildSettings { auto_insert_apply_deferred: false, ..default() });
+        all.add_systems(show.run_if(resource_exists::<Press>));
+        render.add_schedule(all);
     }
+}
 
-    fn finish(&self, app: &mut App) {
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.init_resource::<Press>();
-        }
+/// Bevy would copy what the [`Over`] camera drew to the window, only for it to be painted over
+/// by [`show_under`]. Without this component it does not; the camera cannot be set to
+/// `CameraOutputMode::Skip`, because then nothing at all may reach the window through it.
+fn leave_the_window_to_us(mut commands: Commands, views: Query<Entity, (With<Over>, With<ViewUpscalingPipeline>)>) {
+    for view in &views {
+        commands.entity(view).remove::<ViewUpscalingPipeline>();
     }
 }
 
@@ -221,7 +222,7 @@ impl Laid {
     /// The press is made for the kind of screen there is.
     fn make_ready(&mut self, press: &Press, cache: &PipelineCache, view: Option<&ViewTarget>) {
         let Some(view) = view else { return };
-        let format = view.out_texture_format();
+        let Some(format) = view.out_texture_view_format() else { return };
         if self.pipeline.is_none_or(|p| p.0 != format) {
             self.pipeline = Some((format, cache.queue_render_pipeline(press.pipeline(format))));
         }
@@ -230,78 +231,55 @@ impl Laid {
 
 #[derive(Resource)]
 struct Press {
-    layout: BindGroupLayout,
+    layout: BindGroupLayoutDescriptor,
     how: Buffer,
+    shader: Handle<Shader>,
+    vertex: VertexState,
 }
 
-impl FromWorld for Press {
-    fn from_world(world: &mut World) -> Self {
-        let device = world.resource::<RenderDevice>();
-        let small = || texture_2d(TextureSampleType::Float { filterable: false });
-        let layout = device.create_bind_group_layout("present-layout", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (small(), small(), small(), uniform_buffer_sized(false, NonZeroU64::new(HOW)))));
-        let how = device.create_buffer(&BufferDescriptor { label: Some("present-how"), size: HOW, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
-        Self { layout, how }
-    }
+fn make_press(mut commands: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>, whole: Res<FullscreenShader>, mut laid: ResMut<Laid>) {
+    let small = || texture_2d(TextureSampleType::Float { filterable: false });
+    let layout = BindGroupLayoutDescriptor::new("present-layout", &BindGroupLayoutEntries::sequential(ShaderStages::FRAGMENT, (small(), small(), small(), uniform_buffer_sized(false, NonZeroU64::new(HOW)))));
+    let how = device.create_buffer(&BufferDescriptor { label: Some("present-how"), size: HOW, usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST, mapped_at_creation: false });
+    // A graphics card that was lost and came back has none of what it was given before.
+    *laid = Laid::default();
+    commands.insert_resource(Press { layout, how, shader: load_embedded_asset!(&*assets, "present.wesl"), vertex: whole.to_vertex_state() });
 }
 
 impl Press {
     fn pipeline(&self, format: TextureFormat) -> RenderPipelineDescriptor {
         RenderPipelineDescriptor {
-            label: Some("present".into()), layout: vec![self.layout.clone()], vertex: fullscreen_shader_vertex_state(),
-            fragment: Some(FragmentState { shader: SHADER, shader_defs: Vec::new(), entry_point: "fragment".into(), targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })] }),
-            primitive: PrimitiveState::default(), depth_stencil: None, multisample: MultisampleState::default(), push_constant_ranges: Vec::new(), zero_initialize_workgroup_memory: false,
+            label: Some("present".into()), layout: vec![self.layout.clone()], vertex: self.vertex.clone(),
+            fragment: Some(FragmentState { shader: self.shader.clone(), targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })], ..default() }), ..default()
         }
     }
-}
 
-#[derive(Default)]
-struct ShowNode;
-
-impl ViewNode for ShowNode {
-    type ViewQuery = (&'static ViewTarget, &'static Shown);
-
-    fn run(&self, _: &mut RenderGraphContext, ctx: &mut RenderContext, (target, _): QueryItem<Self::ViewQuery>, world: &World) -> Result<(), NodeRunError> {
-        let (press, laid, images) = (world.resource::<Press>(), world.resource::<Laid>(), world.resource::<RenderAssets<GpuImage>>());
-        let of = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id));
-        let pipeline = laid.pipeline.and_then(|(_, id)| world.resource::<PipelineCache>().get_render_pipeline(id));
-        let ready = (pipeline, of(laid.world), &laid.texture);
-        let bindings = if let (Some(_), Some(scene), Some((_, sheet, _))) = ready {
-            let inset = of(laid.inset).map_or(&scene.texture_view, |f| &f.texture_view);
-            Some(ctx.render_device().create_bind_group("present-bindings", &press.layout, &BindGroupEntries::sequential((&scene.texture_view, sheet, inset, press.how.as_entire_binding()))))
-        } else {
-            None
-        };
-        // Black until there is something to show.
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor { label: Some("present"), color_attachments: &[Some(target.out_texture_color_attachment(Some(LinearRgba::BLACK)))], depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None });
+    /// Lays the world, the sheet and the inset on the window: black until there is something to show.
+    fn print(&self, ctx: &mut RenderContext, cache: &PipelineCache, laid: &Laid, target: &ViewTarget, pictures: Option<[&TextureView; 3]>) {
+        let Some(window) = target.out_texture_color_attachment(Some(LinearRgba::BLACK)) else { return };
+        let bindings = pictures.map(|[world, sheet, inset]| ctx.render_device().create_bind_group("present-bindings", &cache.get_bind_group_layout(&self.layout), &BindGroupEntries::sequential((world, sheet, inset, self.how.as_entire_binding()))));
+        let pipeline = laid.pipeline.and_then(|(_, id)| cache.get_render_pipeline(id));
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor { label: Some("present"), color_attachments: &[Some(window)], ..default() });
         if let (Some(pipeline), Some(bindings)) = (pipeline, &bindings) {
             pass.set_render_pipeline(pipeline);
             pass.set_bind_group(0, bindings, &[]);
             pass.draw(0..3, 0..1);
         }
-        Ok(())
     }
 }
 
-#[derive(Default)]
-struct UnderNode;
+fn show(view: ViewQuery<&ViewTarget, With<Shown>>, press: Res<Press>, laid: Res<Laid>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, mut ctx: RenderContext) {
+    let of = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id)).map(|i| &i.texture_view);
+    let pictures = of(laid.world).zip(laid.texture.as_ref()).map(|(world, (_, sheet, _))| [world, sheet, of(laid.inset).unwrap_or(world)]);
+    press.print(&mut ctx, &cache, &laid, view.into_inner(), pictures);
+}
 
-impl ViewNode for UnderNode {
-    type ViewQuery = (&'static ViewTarget, &'static Over);
-
-    fn run(&self, _: &mut RenderGraphContext, ctx: &mut RenderContext, (target, _): QueryItem<Self::ViewQuery>, world: &World) -> Result<(), NodeRunError> {
-        let (press, laid, images) = (world.resource::<Press>(), world.resource::<Laid>(), world.resource::<RenderAssets<GpuImage>>());
-        let of = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id)).map(|i| &i.texture_view);
-        let sheet = target.main_texture_view();
-        let scene = of(laid.world).unwrap_or(sheet);
-        let bindings = ctx.render_device().create_bind_group("present-bindings", &press.layout, &BindGroupEntries::sequential((scene, sheet, of(laid.inset).unwrap_or(scene), press.how.as_entire_binding())));
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor { label: Some("present"), color_attachments: &[Some(target.out_texture_color_attachment(Some(LinearRgba::BLACK)))], depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None });
-        if let Some(pipeline) = laid.pipeline.and_then(|(_, id)| world.resource::<PipelineCache>().get_render_pipeline(id)) {
-            pass.set_render_pipeline(pipeline);
-            pass.set_bind_group(0, &bindings, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        Ok(())
-    }
+fn show_under(view: ViewQuery<&ViewTarget, With<Over>>, press: Res<Press>, laid: Res<Laid>, images: Res<RenderAssets<GpuImage>>, cache: Res<PipelineCache>, mut ctx: RenderContext) {
+    let of = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id)).map(|i| &i.texture_view);
+    let target = view.into_inner();
+    let sheet = target.main_texture_view();
+    let world = of(laid.world).unwrap_or(sheet);
+    press.print(&mut ctx, &cache, &laid, target, Some([world, sheet, of(laid.inset).unwrap_or(world)]));
 }
 
 #[cfg(test)]

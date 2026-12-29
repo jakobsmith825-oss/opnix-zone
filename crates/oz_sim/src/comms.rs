@@ -75,8 +75,8 @@ pub fn send_signals(
     statics: Res<Statics>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health)>,
     solids: Query<(&Transform, &Solid)>,
-    mut commands: EventReader<CommandEvent>,
-    mut effects: EventWriter<FxEvent>,
+    mut commands: MessageReader<CommandEvent>,
+    mut effects: MessageWriter<FxEvent>,
     mut signals: ResMut<TeamSignals>,
 ) {
     if state.over() || state.phase == Phase::Lobby {

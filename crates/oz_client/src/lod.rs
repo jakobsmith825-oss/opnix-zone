@@ -9,9 +9,11 @@
 //! put in its place. [`crate::pace`] says how generous to be.
 
 use bevy::{
+    camera::{primitives::Aabb, visibility::RenderLayers},
+    mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh},
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{RenderApp, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}, mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh}, primitives::Aabb, view::RenderLayers},
+    render::{RenderApp, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use std::sync::Arc;
@@ -155,7 +157,7 @@ pub fn choose(
     let (end, pixel) = (eye.end, eye.pixel);
     for (e, at, aabb, mut layers, fine, reach, skinned, most, closely) in &mut all {
         // A third of them each frame is often enough.
-        if !(e.index() + *turn).is_multiple_of(3) {
+        if !(e.index_u32() + *turn).is_multiple_of(3) {
             continue;
         }
         let m = at.affine();

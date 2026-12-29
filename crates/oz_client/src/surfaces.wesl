@@ -2,18 +2,18 @@
 // from the axis each face looks along, and from two where it lies between them.
 // The vertex's first UV picks the texture: x = array layer (0 = none), y = tiles per metre.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::view,
     pbr_bindings,
-}
-#import oz_client::lean::{Skin, Seen, painted}
+};
+import oz_client::lean::{Skin, Seen, painted};
 
-@group(2) @binding(100) var detail_maps: texture_2d_array<f32>;
-@group(2) @binding(101) var detail_sampler: sampler;
-@group(2) @binding(102) var normal_maps: texture_2d_array<f32>;
-@group(2) @binding(103) var normal_sampler: sampler;
-@group(2) @binding(104) var<uniform> strength: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var detail_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var detail_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var normal_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> strength: vec4<f32>;
 
 fn hash3(p: vec3<f32>) -> f32 {
     // Without a sine, which is dear, and not the same on every card.
@@ -72,14 +72,13 @@ fn face(axis: i32, layer: i32, p: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, n: ve
 fn fragment(in: VertexOutput) -> FragmentOutput {
     let it = &pbr_bindings::material;
     var skin = Skin((*it).base_color, (*it).emissive, (*it).reflectance, (*it).metallic, (*it).perceptual_roughness, (*it).flags);
-#ifdef VERTEX_COLORS
+    @if(VERTEX_COLORS)
     skin.color *= in.color;
-#endif
     skin.color.a = 1.0;
     let n = normalize(in.world_normal);
     var bumped = n;
 
-#ifdef VERTEX_UVS_A
+    @if(VERTEX_UVS_A) {
     let layer = i32(in.uv.x + 0.5);
     let wp = in.world_position.xyz;
     let p = wp * in.uv.y;
@@ -129,7 +128,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         skin.rough = mix(rough, 0.14, shine);
         skin.reflectance = mix(skin.reflectance, vec3<f32>(0.6), shine * 0.6);
     }
-#endif
+    }
 
     var out: FragmentOutput;
     out.color = painted(skin, Seen(in.position, in.world_position, n, bumped, in.instance_index));

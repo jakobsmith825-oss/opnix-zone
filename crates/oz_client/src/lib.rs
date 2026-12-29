@@ -83,6 +83,7 @@ pub mod typeface;
 pub mod ui;
 pub mod view;
 mod weapon_upgrades;
+pub mod warmup;
 pub mod wreck;
 pub mod zombies_hud;
 
@@ -164,7 +165,7 @@ impl Plugin for ClientPlugin {
             props::PropsPlugin,
             tactical::TacticalPlugin,
         ));
-        app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
+        app.add_plugins((warmup::WarmupPlugin, devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
         app.add_plugins(dizzy::DizzyPlugin);
         #[cfg(feature = "audio")]

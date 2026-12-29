@@ -29,7 +29,7 @@ fn shake_bushes(
     time: Res<Time>,
     mut bushes: Query<(&mut Bush, &mut Transform), Without<Player>>,
     players: Query<(&Transform, &Health, Option<&Mover>, Has<LocalPlayer>), With<Player>>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut last: Local<Vec<Vec3>>,
 ) {
     let dt = time.delta_secs().max(1e-4);

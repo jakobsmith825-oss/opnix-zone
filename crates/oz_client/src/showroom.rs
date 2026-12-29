@@ -17,15 +17,13 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
+    camera::RenderTarget,
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
     input::mouse::AccumulatedMouseMotion,
-    pbr::NotShadowCaster,
+    light::NotShadowCaster,
     prelude::*,
-    render::{
-        camera::RenderTarget,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 use oz_core::arsenal::{SLOT_COUNT, assemble};
@@ -100,7 +98,7 @@ impl Plugin for ShowroomPlugin {
 
 fn image(width: u32, height: u32) -> Image {
     let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::bevy_default(), RenderAssetUsages::default());
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     image.sampler = ImageSampler::nearest();
     image
@@ -111,7 +109,7 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
     commands.spawn((
         ShowCamera,
         Camera3d::default(),
-        Camera { target: RenderTarget::Image(target.clone().into()), order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.02, 0.03, 0.05)), ..default() },
+        Camera { order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.02, 0.03, 0.05)), ..default() }, RenderTarget::Image(target.clone().into()),
         Projection::Perspective(PerspectiveProjection { fov: 38f32.to_radians(), near: 0.05, far: 40.0, ..default() }),
         Msaa::Off,
         Tonemapping::Reinhard,
@@ -145,10 +143,10 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
         (Vec3::new(3.5, 2.5, 3.0), Color::srgb(0.55, 0.75, 1.0), 1_200_000.0),
         (Vec3::new(0.0, 3.5, -3.0), Color::srgb(0.4, 1.0, 0.9), 1_400_000.0),
     ] {
-        commands.spawn((PointLight { color, intensity, range: 18.0, shadows_enabled: false, ..default() }, Transform::from_translation(STAGE + at)));
+        commands.spawn((PointLight { color, intensity, range: 18.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(STAGE + at)));
     }
     commands.spawn((
-        SpotLight { color: Color::srgb(1.0, 0.95, 0.85), intensity: 3_000_000.0, range: 16.0, outer_angle: 0.6, inner_angle: 0.35, shadows_enabled: true, ..default() },
+        SpotLight { color: Color::srgb(1.0, 0.95, 0.85), intensity: 3_000_000.0, range: 16.0, outer_angle: 0.6, inner_angle: 0.35, shadow_maps_enabled: true, ..default() },
         Transform::from_translation(STAGE + Vec3::new(1.0, 6.0, 2.5)).looking_at(STAGE, Vec3::Y),
     ));
     commands.insert_resource(ShowTarget(target));
@@ -164,7 +162,7 @@ fn resize(settings: Res<Settings>, target: Res<ShowTarget>, windows: Query<&Wind
     let scale = show_scale(&settings);
     let wanted = UVec2::new(window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
     if images.get(&target.0).map(|i| i.size()) != Some(wanted)
-        && let Some(image) = images.get_mut(&target.0)
+        && let Some(mut image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width: wanted.x, height: wanted.y, depth_or_array_layers: 1 });
     }

@@ -3,7 +3,7 @@
 //!
 //! The static world is still vertex-coloured and merged into a few big meshes. Each vertex
 //! also carries its surface in its first UV channel (`x` = array layer, `y` = tiles per
-//! metre, see [`surface_uv`]); the shader (`surfaces.wgsl`) projects that layer onto the
+//! metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
 //! geometry in world space from all three axes and blends by the normal, so boxes, hulls
 //! and terrain need no unwrapping. The paint stays the colour, the texture adds the
 //! brickwork, the rust and the relief. Layer 0 is plain: no texture.
@@ -11,18 +11,17 @@
 #![allow(dead_code)] // The `AsBindGroup` derive emits helpers that are never called.
 
 use bevy::{
-    asset::{RenderAssetUsages, load_internal_asset, weak_handle},
+    asset::{RenderAssetUsages, embedded_asset},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
-    render::render_resource::{AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
+    shader::ShaderRef,
+    render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
 use oz_core::{
     model::Paint,
     texture::{SIZE, Surface, downsample, generate},
 };
-
-const SURFACES_SHADER: Handle<Shader> = weak_handle!("0f1e8f2a-4c1b-4d7e-9a36-7b2c5e9d1a44");
 
 /// The textured world material: the standard PBR material plus the surface arrays.
 pub type Textured = ExtendedMaterial<StandardMaterial, SurfaceMaps>;
@@ -43,7 +42,7 @@ pub struct SurfaceMaps {
 
 impl MaterialExtension for SurfaceMaps {
     fn fragment_shader() -> ShaderRef {
-        SURFACES_SHADER.into()
+        "embedded://oz_client/surfaces.wesl".into()
     }
 }
 
@@ -69,7 +68,7 @@ pub struct SurfacesPlugin;
 
 impl Plugin for SurfacesPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SURFACES_SHADER, "surfaces.wgsl", Shader::from_wgsl);
+        embedded_asset!(app, "surfaces.wesl");
         app.add_plugins(crate::lean::LeanPlugin);
         app.add_plugins(MaterialPlugin::<Textured>::default()).add_systems(PreStartup, setup_surfaces);
     }

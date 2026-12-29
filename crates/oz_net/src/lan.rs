@@ -131,7 +131,8 @@ pub fn open_port(port: u16) -> Arc<Mutex<PortStatus>> {
 #[cfg(feature = "upnp")]
 fn forward(port: u16) -> PortStatus {
     use igd_next::{PortMappingProtocol, SearchOptions, search_gateway};
-    let options = SearchOptions { timeout: Some(Duration::from_secs(3)), ..Default::default() };
+    let mut options = SearchOptions::default();
+    options.timeout = Some(Duration::from_secs(3));
     let gateway = match search_gateway(options) {
         Ok(gateway) => gateway,
         Err(_) => return PortStatus::Unavailable("NO UPNP ROUTER FOUND".into()),

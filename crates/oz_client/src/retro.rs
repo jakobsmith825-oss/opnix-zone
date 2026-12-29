@@ -6,32 +6,26 @@
 #![allow(dead_code)] // The `ShaderType` derive emits helper functions that are never called.
 
 use bevy::{
-    asset::{load_internal_asset, weak_handle},
-    core_pipeline::{
-        core_3d::graph::{Core3d, Node3d},
-        fullscreen_vertex_shader::fullscreen_shader_vertex_state,
-    },
-    ecs::query::QueryItem,
+    asset::{embedded_asset, load_embedded_asset},
+    core_pipeline::{Core3d, Core3dSystems, FullscreenShader, tonemapping::tonemapping},
+    platform::collections::HashMap,
     prelude::*,
     render::{
-        RenderApp,
-        extract_resource::{ExtractResource, ExtractResourcePlugin},
+        Render, RenderApp, RenderStartup, RenderSystems,
         extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin},
-        render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, ViewNode, ViewNodeRunner},
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_resource::{
             binding_types::{sampler, texture_2d, texture_3d, uniform_buffer},
             *,
         },
-        renderer::{RenderContext, RenderDevice, RenderQueue},
-        Render, RenderSet,
+        renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
         view::ViewTarget,
     },
 };
 
-const RETRO_SHADER: Handle<Shader> = weak_handle!("5c3b3c5e-8f2a-4f4e-9a57-0d1f6f1e7a21");
-
 /// Add to a 3D camera to enable the retro pass.
 #[derive(Component, Clone, Copy, ExtractComponent, ShaderType)]
+#[extract_app(RenderApp)]
 pub struct Retro {
     pub enabled: f32,
     pub levels: f32,
@@ -63,6 +57,7 @@ pub struct Retro {
 /// The only colours the picture may have (`0xRRGGBB`), while [`Retro::colours`] is not nothing.
 /// Dithered between, like an old card. One palette for all cameras.
 #[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(RenderApp)]
 pub struct Palette(pub &'static [u32]);
 
 /// How finely the nearest colours are looked up: this many steps each of red, green and blue.
@@ -78,21 +73,15 @@ pub struct RetroPlugin;
 
 impl Plugin for RetroPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, RETRO_SHADER, "retro.wgsl", Shader::from_wgsl);
+        embedded_asset!(app, "retro.wesl");
         app.init_resource::<Palette>().add_plugins(ExtractResourcePlugin::<Palette>::default());
         app.add_plugins((ExtractComponentPlugin::<Retro>::default(), UniformComponentPlugin::<Retro>::default()));
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .init_resource::<Nearest>()
-                .add_systems(Render, look_up.in_set(RenderSet::PrepareResources))
-                .add_render_graph_node::<ViewNodeRunner<RetroNode>>(Core3d, RetroLabel)
-                .add_render_graph_edges(Core3d, (Node3d::Tonemapping, RetroLabel, Node3d::EndMainPassPostProcessing));
-        }
-    }
-
-    fn finish(&self, app: &mut App) {
-        if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.init_resource::<RetroPipeline>();
+                .add_systems(RenderStartup, make_pipelines)
+                .add_systems(Render, (look_up.in_set(RenderSystems::PrepareResources), choose.in_set(RenderSystems::Prepare).run_if(resource_exists::<RetroPipeline>)))
+                .add_systems(Core3d, repaint.after(tonemapping).in_set(Core3dSystems::PostProcess).run_if(resource_exists::<RetroPipeline>));
         }
     }
 }
@@ -134,77 +123,58 @@ fn look_up(palette: Res<Palette>, device: Res<RenderDevice>, queue: Res<RenderQu
     to.0 = Some(texture.create_view(&TextureViewDescriptor::default()));
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct RetroLabel;
-
-#[derive(Default)]
-struct RetroNode;
-
 #[derive(Resource)]
 struct RetroPipeline {
-    layout: BindGroupLayout,
+    layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
-    id: CachedRenderPipelineId,
-    /// The same pass for an HDR camera (bloom on), whose target is a float texture.
-    hdr: CachedRenderPipelineId,
+    shader: Handle<Shader>,
+    vertex: VertexState,
+    /// One for each kind of picture there is to paint on: a screen's, or a brighter one's (bloom on).
+    kinds: HashMap<TextureFormat, CachedRenderPipelineId>,
 }
 
-impl FromWorld for RetroPipeline {
-    fn from_world(world: &mut World) -> Self {
-        let device = world.resource::<RenderDevice>();
-        let layout = device.create_bind_group_layout(
-            "retro-layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::FRAGMENT,
-                (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), uniform_buffer::<Retro>(true), texture_3d(TextureSampleType::Float { filterable: false })),
-            ),
-        );
-        let sampler = device.create_sampler(&SamplerDescriptor::default());
-        let queue = |world: &mut World, format: TextureFormat| world.resource_mut::<PipelineCache>().queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("retro".into()),
-            layout: vec![layout.clone()],
-            vertex: fullscreen_shader_vertex_state(),
-            fragment: Some(FragmentState {
-                shader: RETRO_SHADER,
-                shader_defs: vec![],
-                entry_point: "fragment".into(),
-                targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })],
-            }),
-            primitive: PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: MultisampleState::default(),
-            push_constant_ranges: vec![],
-            zero_initialize_workgroup_memory: false,
-        });
-        let id = queue(world, TextureFormat::bevy_default());
-        let hdr = queue(world, ViewTarget::TEXTURE_FORMAT_HDR);
-        Self { layout, sampler, id, hdr }
+fn make_pipelines(mut commands: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>, whole: Res<FullscreenShader>) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "retro-layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), uniform_buffer::<Retro>(true), texture_3d(TextureSampleType::Float { filterable: false })),
+        ),
+    );
+    let sampler = device.create_sampler(&SamplerDescriptor::default());
+    commands.insert_resource(RetroPipeline { layout, sampler, shader: load_embedded_asset!(&*assets, "retro.wesl"), vertex: whole.to_vertex_state(), kinds: default() });
+}
+
+fn choose(mut all: ResMut<RetroPipeline>, cache: Res<PipelineCache>, views: Query<&ViewTarget, With<DynamicUniformIndex<Retro>>>) {
+    for view in &views {
+        let format = view.main_texture_format();
+        if !all.kinds.contains_key(&format) {
+            let id = cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some("retro".into()),
+                layout: vec![all.layout.clone()],
+                vertex: all.vertex.clone(),
+                fragment: Some(FragmentState { shader: all.shader.clone(), targets: vec![Some(ColorTargetState { format, blend: None, write_mask: ColorWrites::ALL })], ..default() }),
+                ..default()
+            });
+            all.kinds.insert(format, id);
+        }
     }
 }
 
-impl ViewNode for RetroNode {
-    type ViewQuery = (&'static ViewTarget, &'static DynamicUniformIndex<Retro>);
-
-    fn run(&self, _: &mut RenderGraphContext, ctx: &mut RenderContext, (target, index): QueryItem<Self::ViewQuery>, world: &World) -> Result<(), NodeRunError> {
-        let data = world.resource::<RetroPipeline>();
-        let id = if target.is_hdr() { data.hdr } else { data.id };
-        let Some(pipeline) = world.resource::<PipelineCache>().get_render_pipeline(id) else { return Ok(()) };
-        let Some(uniform) = world.resource::<ComponentUniforms<Retro>>().uniforms().binding() else { return Ok(()) };
-        let Some(nearest) = &world.resource::<Nearest>().0 else { return Ok(()) };
-        let buffers = target.post_process_write();
-        let bindings = ctx.render_device().create_bind_group("retro-bindings", &data.layout, &BindGroupEntries::sequential((buffers.source, &data.sampler, uniform.clone(), nearest)));
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("retro-pass"),
-            color_attachments: &[Some(RenderPassColorAttachment { view: buffers.destination, resolve_target: None, ops: Operations::default() })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_render_pipeline(pipeline);
-        pass.set_bind_group(0, &bindings, &[index.index()]);
-        pass.draw(0..3, 0..1);
-        Ok(())
-    }
+fn repaint(view: ViewQuery<(&ViewTarget, &DynamicUniformIndex<Retro>)>, data: Res<RetroPipeline>, cache: Res<PipelineCache>, uniforms: Res<ComponentUniforms<Retro>>, nearest: Res<Nearest>, mut ctx: RenderContext) {
+    let (target, index) = view.into_inner();
+    let Some(pipeline) = data.kinds.get(&target.main_texture_format()).and_then(|id| cache.get_render_pipeline(*id)) else { return };
+    let (Some(uniform), Some(nearest)) = (uniforms.uniforms().binding(), &nearest.0) else { return };
+    let buffers = target.post_process_write();
+    let bindings = ctx.render_device().create_bind_group("retro-bindings", &cache.get_bind_group_layout(&data.layout), &BindGroupEntries::sequential((buffers.source, &data.sampler, uniform.clone(), nearest)));
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("retro-pass"),
+        color_attachments: &[Some(RenderPassColorAttachment { view: buffers.destination, depth_slice: None, resolve_target: None, ops: Operations::default() })],
+        ..default()
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &bindings, &[index.index()]);
+    pass.draw(0..3, 0..1);
 }
 
 #[cfg(test)]

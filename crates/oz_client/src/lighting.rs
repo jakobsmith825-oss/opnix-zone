@@ -48,7 +48,7 @@ pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::
                 level: 0.0,
                 shadows: false,
             },
-            PointLight { color: Color::srgb(r, g, b), intensity: 0.0, range: fixture.range, shadows_enabled: false, ..default() },
+            PointLight { color: Color::srgb(r, g, b), intensity: 0.0, range: fixture.range, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(fixture.at),
             Visibility::Hidden,
         ));
@@ -60,7 +60,7 @@ pub struct LightingPlugin;
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         // The menus run before any match (and its state, rules and map) exists.
-        let in_match = resource_exists::<MatchState>.and(resource_exists::<Rules>).and(resource_exists::<Statics>);
+        let in_match = resource_exists::<MatchState>.and_then(resource_exists::<Rules>).and_then(resource_exists::<Statics>);
         app.add_systems(Update, emitters)
             .add_systems(Update, (light_lamps, flashlight, wet_surfaces, grade_picture).in_set(ClientSet::Present).run_if(in_match));
     }
@@ -103,8 +103,8 @@ fn light_lamps(
             continue;
         }
         light.intensity = lamp.base * on * lamp.flicker.level(t, lamp.seed);
-        if light.shadows_enabled != lamp.shadows {
-            light.shadows_enabled = lamp.shadows;
+        if light.shadow_maps_enabled != lamp.shadows {
+            light.shadow_maps_enabled = lamp.shadows;
         }
     }
 }
@@ -115,6 +115,7 @@ pub(crate) fn occlusion() -> impl Bundle {
         bevy::pbr::ScreenSpaceAmbientOcclusion {
             quality_level: bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::Medium,
             constant_object_thickness: 0.4,
+            ..default()
         },
         bevy::core_pipeline::prepass::DepthPrepass,
         bevy::core_pipeline::prepass::NormalPrepass,
@@ -134,13 +135,13 @@ fn emitters(settings: Res<Settings>, art: Option<Res<crate::art::Art>>, mut mate
     *done = Some(settings.glow);
     let boost = if settings.glow { EMISSIVE } else { 1.0 };
     for (paint, handle) in art.glowing() {
-        if let Some(material) = materials.get_mut(handle) {
+        if let Some(mut material) = materials.get_mut(handle) {
             let [r, g, b] = paint.rgb();
             let c = Color::srgb(r, g, b).to_linear() * boost;
             material.base_color = Color::LinearRgba(LinearRgba { alpha: 1.0, ..c });
         }
     }
-    if let Some(material) = materials.get_mut(&art.unlit) {
+    if let Some(mut material) = materials.get_mut(&art.unlit) {
         material.base_color = Color::LinearRgba(LinearRgba::rgb(boost, boost, boost));
     }
 }
@@ -181,7 +182,7 @@ fn wet_surfaces(
     if *last == Some(wet) {
         return;
     }
-    if let Some(material) = materials.get_mut(&surfaces.material) {
+    if let Some(mut material) = materials.get_mut(&surfaces.material) {
         material.extension.strength.w = wet;
         *last = Some(wet);
     }

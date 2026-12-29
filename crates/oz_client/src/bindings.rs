@@ -268,7 +268,7 @@ fn capture(
     mut controls: ResMut<Controls>,
     mut dirty: ResMut<UiDirty>,
     screen: Res<Screen>,
-    buttons: Query<(&Interaction, &ui::Clickable)>,
+    buttons: Query<(&ui::Interaction, &ui::Clickable)>,
     pads: Query<&Gamepad>,
 ) {
     if *screen != Screen::Controls {
@@ -299,7 +299,7 @@ fn capture(
         return;
     }
     if mouse.just_pressed(MouseButton::Left)
-        && buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && button.act == Act::Back)
+        && buttons.iter().any(|(interaction, button)| *interaction == ui::Interaction::Pressed && button.act == Act::Back)
     {
         capture.action = None;
         return;
@@ -323,7 +323,7 @@ fn capture(
     }
 }
 
-fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Capture>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>) {
+fn binding_actions(mut events: MessageReader<ActEvent>, mut capture: ResMut<Capture>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>) {
     for ActEvent(act) in events.read() {
         match act {
             Act::Rebind(index) => {

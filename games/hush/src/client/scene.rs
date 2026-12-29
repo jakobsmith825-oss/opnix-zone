@@ -16,7 +16,7 @@ use crate::{
         town,
     },
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::mesh::skinning::SkinnedMeshInverseBindposes};
+use bevy::{light::{NotShadowCaster, NotShadowReceiver}, mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use oz_client::{
     art::{Art, Baked, MeshBuilder},
     surfaces::Surfaces,
@@ -906,7 +906,7 @@ pub fn build(
                 made.push(e);
             }
             if let Some(firm) = s.firm.take().filter(|f| !f.is_empty()) {
-                made.push(commands.spawn((Mesh3d(meshes.add(firm.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AsItIs, bevy::render::view::RenderLayers::layer(0))).id());
+                made.push(commands.spawn((Mesh3d(meshes.add(firm.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AsItIs, bevy::camera::visibility::RenderLayers::layer(0))).id());
             }
             for part in (!s.lit.is_empty()).then(|| s.lit.build_parts()).into_iter().flatten() {
                 made.push(commands.spawn((Mesh3d(meshes.add(part)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AtMost(if st.town { 4 } else { 3 }))).id());
@@ -1280,7 +1280,7 @@ pub const LIGHTS: usize = 10;
 
 pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, art: Res<Art>) {
     for i in 0..LIGHTS {
-        commands.spawn((Pool(i), PointLight { intensity: 0.0, shadows_enabled: false, radius: 0.1, ..default() }, Transform::from_xyz(0.0, -90.0, 0.0)));
+        commands.spawn((Pool(i), PointLight { intensity: 0.0, shadow_maps_enabled: false, radius: 0.1, ..default() }, Transform::from_xyz(0.0, -90.0, 0.0)));
     }
     // Stars, or what passes for them.
     let mut stars = MeshBuilder::default();
@@ -1295,7 +1295,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let moon = BlockModel::new().cylinder(P::Cream, [0.0; 3], [26.0, 0.2, 26.0]).rotated([90.0, 0.0, 0.0]);
     art.add_model(&mut stars, &mut MeshBuilder::default(), &moon, Transform::from_translation(Vec3::new(-0.45, 0.42, -0.78).normalize() * 296.0).looking_at(Vec3::ZERO, Vec3::Y));
     let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, fog_enabled: false, ..default() });
-    commands.spawn((Sky, super::lod::AsItIs, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
+    commands.spawn((Sky, super::lod::AsItIs, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::camera::visibility::NoFrustumCulling));
 }
 
 /// How high it is under the roof here.
@@ -1369,14 +1369,14 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
     if *done {
         return;
     }
-    let Some(material) = materials.get_mut(&surfaces.material) else { return };
+    let Some(mut material) = materials.get_mut(&surfaces.material) else { return };
     *done = true;
     material.extension.strength = Vec4::new(1.0, 0.20, 60.0, 0.55);
     // Nothing here has been clean for forty years.
     material.base.base_color = Color::srgb(0.80, 0.78, 0.76);
     // The joints between stones are so steep in there that a lamp beside a wall cannot reach
     // them: they came out as black strokes, here and there. No side is steeper than this.
-    if let Some(data) = images.get_mut(&material.extension.normal).and_then(|i| i.data.as_mut()) {
+    if let Some(mut image) = images.get_mut(&material.extension.normal) && let Some(data) = &mut image.data {
         for t in data.chunks_exact_mut(4) {
             let n = Vec3::new(f32::from(t[0]), f32::from(t[1]), f32::from(t[2])) / 127.5 - 1.0;
             let slope = n.truncate() / n.z.max(0.02);
@@ -1387,7 +1387,7 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
         }
     }
     for map in [&material.extension.detail, &material.extension.normal] {
-        if let Some(image) = images.get_mut(map) && let bevy::image::ImageSampler::Descriptor(s) = &mut image.sampler {
+        if let Some(mut image) = images.get_mut(map) && let bevy::image::ImageSampler::Descriptor(s) = &mut image.sampler {
             s.lod_min_clamp = 1.0;
             (s.mag_filter, s.min_filter, s.mipmap_filter) = (bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest);
         }

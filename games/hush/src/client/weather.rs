@@ -3,7 +3,13 @@
 
 use super::{Play, eye::Eye, fair::{hash, noise}, scene::{Stage, v3}, actors::Shines, options::{Options, Set}};
 use crate::{data::regions::{Layout, REGIONS}, sim::map::Tile};
-use bevy::{asset::RenderAssetUsages, pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::{mesh::PrimitiveTopology, render_resource::{Extent3d, TextureDimension, TextureFormat}}};
+use bevy::{
+    asset::RenderAssetUsages,
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::PrimitiveTopology,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
 
 #[derive(Component)]
 pub struct Halo(usize);
@@ -58,7 +64,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; at.len()]).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at);
     let (mesh, wet) = (meshes.add(mesh), materials.add(StandardMaterial { base_color: Color::srgba(0.55, 0.62, 0.68, 0.30), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, ..default() }));
     for i in 0..2 {
-        commands.spawn((Rain(i as f32), super::lod::AsItIs, Mesh3d(mesh.clone()), MeshMaterial3d(wet.clone()), Transform::default(), none(), bevy::render::view::NoFrustumCulling));
+        commands.spawn((Rain(i as f32), super::lod::AsItIs, Mesh3d(mesh.clone()), MeshMaterial3d(wet.clone()), Transform::default(), none(), bevy::camera::visibility::NoFrustumCulling));
     }
 }
 
@@ -76,7 +82,7 @@ pub fn blow(
         // A change is a trip to the graphics card, so one nobody could see is not made.
         let c = c.to_srgba();
         let c = Srgba::new(c.red, c.green, c.blue, (c.alpha * 96.0).round() / 96.0);
-        if materials.get(&h.0).is_some_and(|m| m.base_color.to_srgba() != c) && let Some(m) = materials.get_mut(&h.0) {
+        if materials.get(&h.0).is_some_and(|m| m.base_color.to_srgba() != c) && let Some(mut m) = materials.get_mut(&h.0) {
             m.base_color = Color::Srgba(c);
         }
     };

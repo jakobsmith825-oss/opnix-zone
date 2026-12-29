@@ -8,11 +8,7 @@ use super::{
     flesh::v,
 };
 use crate::data::{foes::Body, story::Who};
-use bevy::{
-    pbr::NotShadowCaster,
-    prelude::*,
-    render::{mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}, primitives::Aabb},
-};
+use bevy::{camera::primitives::Aabb, light::NotShadowCaster, mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}, prelude::*};
 use oz_client::art::Art;
 use std::f32::consts::PI;
 

@@ -8,15 +8,12 @@
 use crate::{ClientSet, lod::{self, Looked}, pace::Worth, present::{Picture, PresentOverPlugin}, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
     asset::RenderAssetUsages,
-    core_pipeline::{Skybox, tonemapping::Tonemapping},
+    camera::{RenderTarget, visibility::VisibilitySystems},
+    core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    light::{NotShadowCaster, NotShadowReceiver, Skybox},
     prelude::*,
-    render::{
-        camera::RenderTarget,
-        view::VisibilitySystems,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 use oz_core::arsenal::{Action, GunClass, ReloadStyle, SLOT_COUNT, SightLine, assemble_enhanced, resolve, sight_line};
@@ -38,8 +35,8 @@ pub(crate) fn energy_glow(def: &oz_core::arsenal::WeaponDef) -> Option<Paint> {
 
 /// Bloom for the world camera: only what is really bright (lamps, beams, screens, plasma,
 /// muzzle flashes) glows, softly, into the dark and the fog around it.
-pub(crate) fn glow() -> bevy::core_pipeline::bloom::Bloom {
-    use bevy::core_pipeline::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+pub(crate) fn glow() -> bevy::post_process::bloom::Bloom {
+    use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
     Bloom {
         intensity: 0.22,
         low_frequency_boost: 0.5,
@@ -196,7 +193,7 @@ impl Plugin for ViewPlugin {
             .add_plugins((PresentOverPlugin, lod::LodPlugin))
             .add_systems(Update, resize_target)
             .add_systems(Update, weigh.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)))
-            .add_systems(PostUpdate, (lod::make, lod::choose).chain().after(TransformSystem::TransformPropagate).before(VisibilitySystems::CheckVisibility).run_if(in_state(MatchPhase::Active)))
+            .add_systems(PostUpdate, (lod::make, lod::choose).chain().after(TransformSystems::Propagate).before(VisibilitySystems::CheckVisibility).run_if(in_state(MatchPhase::Active)))
             .add_systems(Update, (follow_player, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
@@ -258,7 +255,7 @@ fn camera_tour(
 /// A small texture a camera can draw to, shown again with hard-edged pixels.
 pub fn target_image(width: u32, height: u32) -> Image {
     let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::bevy_default(), RenderAssetUsages::default());
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     image.sampler = ImageSampler::nearest();
     image
@@ -295,7 +292,7 @@ fn resize_target(
     let (width, height) = (window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
     let current = images.get(&target.0).map(|image| image.size());
     if current != Some(UVec2::new(width, height))
-        && let Some(image) = images.get_mut(&target.0)
+        && let Some(mut image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width, height, depth_or_array_layers: 1 });
     }
@@ -311,7 +308,7 @@ fn weigh(
     eyes: Query<(&GlobalTransform, &Projection), With<WorldCamera>>,
     mut looked: ResMut<Looked>,
     mut worth: ResMut<Worth>,
-    mut sun: ResMut<bevy::pbr::DirectionalLightShadowMap>,
+    mut sun: ResMut<bevy::light::DirectionalLightShadowMap>,
 ) {
     let mut now = std::mem::take(&mut *worth.bypass_change_detection());
     now.screens(screens.iter());
@@ -348,13 +345,13 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
             MatchEntity,
             WorldCamera,
             Camera3d::default(),
-            Camera { target: RenderTarget::Image(target.0.clone().into()), order: 0, hdr: settings.glow, ..default() },
+            Camera { order: 0, ..default() }, RenderTarget::Image(target.0.clone().into()),
             Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: 600.0, ..default() }),
             Msaa::Off,
             Tonemapping::Reinhard,
             Retro { enabled: f32::from(u8::from(settings.dither)), ..default() },
             DistanceFog { color: Color::srgb(0.65, 0.68, 0.67), falloff: FogFalloff::Linear { start: 60.0, end: 230.0 }, ..default() },
-            Skybox { image: sky.day.clone(), brightness: 1000.0, ..default() },
+            Skybox { image: Some(sky.day.clone()), brightness: 1000.0, ..default() },
             Transform::from_xyz(0.0, 30.0, 0.0),
         ))
         .with_children(|camera| {
@@ -376,11 +373,11 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
                 NotShadowCaster,
                 NotShadowReceiver,
             ));
-            camera.spawn((MuzzleLight, PointLight { color: Color::srgb(1.0, 0.72, 0.3), intensity: 0.0, range: 9.0, shadows_enabled: false, ..default() }, Transform::from_xyz(0.2, -0.05, -1.0)));
+            camera.spawn((MuzzleLight, PointLight { color: Color::srgb(1.0, 0.72, 0.3), intensity: 0.0, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.2, -0.05, -1.0)));
             // Helmet lamp: fades in at night so the dark stays moody but playable.
             camera.spawn((
                 Flashlight,
-                SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 45.0, outer_angle: 0.5, inner_angle: 0.3, shadows_enabled: false, ..default() },
+                SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 45.0, outer_angle: 0.5, inner_angle: 0.3, shadow_maps_enabled: false, ..default() },
                 // Mounted ahead of the hands so it never washes out the viewmodel.
                 Transform::from_xyz(0.0, 0.1, -1.1),
             ));
@@ -446,7 +443,7 @@ fn follow_player(
     time: Res<Time>, killcam: Res<crate::killcam::KillCam>,
     content: Res<Content>,
     controls: Res<crate::input::Controls>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     mut lights: Query<&mut PointLight, With<MuzzleLight>>,
     mut view: ResMut<ViewState>,
     (players, subject): (Query<(&Transform, &PlayerInput, &Arsenal, &Mover, &Health, &Player, Has<LocalPlayer>)>, Res<ViewSubject>),
@@ -946,7 +943,7 @@ fn viewmodel(
     mut groups: Query<(&GunGroup, &mut Transform, &mut Visibility), (Without<GunRoot>, Without<MuzzleFlash>)>,
     mut flash: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>), (With<MuzzleFlash>, Without<GunRoot>, Without<GunGroup>)>,
     spectate: Res<crate::spectate::Spectate>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     (hands, mut arm, mut nade): (
         Res<crate::tactical::Hands>,
         Query<(&mut Transform, &mut Visibility), (With<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowGrenade>)>,
@@ -1125,14 +1122,14 @@ fn viewmodel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::camera::CameraProjection;
+    use bevy::camera::CameraProjection;
     use oz_core::arsenal::{WeaponDef, WeaponState, options, slot, standard_attachments};
 
     const SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
 
     /// Pixels from the screen centre at which a camera-space point is drawn.
     fn on_screen(point: Vec3, fov: f32) -> Vec2 {
-        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: 600.0 };
+        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: 600.0, ..default() };
         let clip = projection.get_clip_from_view() * point.extend(1.0);
         assert!(clip.w > 0.1, "{point} is behind the near plane");
         clip.truncate().truncate() / clip.w * SCREEN * 0.5

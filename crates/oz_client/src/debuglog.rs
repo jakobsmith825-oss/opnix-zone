@@ -97,7 +97,7 @@ pub fn log_layer(_app: &mut App) -> Option<BoxedLayer> {
             if target.starts_with("bevy_ecs::hierarchy") {
                 return false;
             }
-            let ours = target.starts_with("oz_") || target.starts_with("iron_town") || target.starts_with("ember_atoll");
+            let ours = target.starts_with("oz_") || target.starts_with("iron_town") || target.starts_with("hush");
             *meta.level() <= bevy::log::Level::WARN || (ours && *meta.level() <= bevy::log::Level::INFO)
         }),
     );
@@ -150,7 +150,7 @@ fn match_header(rules: Option<Res<Rules>>, role: Option<Res<NetRole>>, mut statu
     write(&format!("rules {rules:?}"));
 }
 
-fn events(time: Res<Time>, mut fx: EventReader<FxEvent>, players: Query<(&Player, &Transform)>, cam: Res<KillCam>, mut was_playing: Local<bool>) {
+fn events(time: Res<Time>, mut fx: MessageReader<FxEvent>, players: Query<(&Player, &Transform)>, cam: Res<KillCam>, mut was_playing: Local<bool>) {
     let now = time.elapsed_secs();
     let name = |id: u8| players.iter().find(|(p, _)| p.id == id).map_or(format!("#{id}"), |(p, _)| format!("{} (#{id})", p.name));
     let at = |id: u8| players.iter().find(|(p, _)| p.id == id).map(|(_, t)| t.translation);
@@ -290,7 +290,7 @@ fn mark_issue(
     commands.spawn((
         IssueNote(4.0),
         Text::new(format!("ISSUE #{n} MARKED - saved to {path}")),
-        TextFont { font_size: 16.0, ..default() },
+        TextFont { font_size: FontSize::Px(16.0), ..default() },
         TextColor(Color::srgb(1.0, 0.85, 0.3)),
         BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
         Node { position_type: PositionType::Absolute, top: Val::Px(12.0), left: Val::Px(12.0), padding: UiRect::all(Val::Px(6.0)), ..default() },

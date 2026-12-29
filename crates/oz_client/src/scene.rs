@@ -12,14 +12,11 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
-    core_pipeline::Skybox,
-    pbr::{CascadeShadowConfigBuilder, NotShadowCaster},
+    light::{CascadeShadowConfigBuilder, NotShadowCaster, Skybox},
+    mesh::PrimitiveTopology,
     platform::collections::HashMap,
     prelude::*,
-    render::{
-        mesh::PrimitiveTopology,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
 use oz_core::{
     model::Part,
@@ -292,12 +289,12 @@ fn build_scene(
         water: Vec3::from(look.water),
         water_material,
     });
-    commands.insert_resource(AmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
+    commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
     crate::lighting::spawn_lamps(&mut commands, &map.lights);
     commands.spawn((
         MatchEntity,
         Sun,
-        DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadows_enabled: settings.shadows, ..default() },
+        DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadow_maps_enabled: settings.shadows, ..default() },
         cascades(worth.level),
         Transform::from_xyz(-0.54, 0.6, -0.81).looking_at(Vec3::ZERO, Vec3::Y),
     ));
@@ -305,7 +302,7 @@ fn build_scene(
 
 /// Two short cascades: crisp shadows near the player, nothing wasted on the horizon. A slow
 /// machine has the near one only, a little longer.
-fn cascades(level: usize) -> bevy::pbr::CascadeShadowConfig {
+fn cascades(level: usize) -> bevy::light::CascadeShadowConfig {
     match level {
         0 => CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 28.0, first_cascade_far_bound: 28.0, ..default() }.build(),
         _ => CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 18.0, ..default() }.build(),
@@ -313,7 +310,7 @@ fn cascades(level: usize) -> bevy::pbr::CascadeShadowConfig {
 }
 
 /// The sun's shadows reach as far as this machine keeps up with.
-fn shadows_reach(worth: Res<crate::pace::Worth>, mut suns: Query<&mut bevy::pbr::CascadeShadowConfig, With<Sun>>, mut was: Local<Option<usize>>) {
+fn shadows_reach(worth: Res<crate::pace::Worth>, mut suns: Query<&mut bevy::light::CascadeShadowConfig, With<Sun>>, mut was: Local<Option<usize>>) {
     if *was != Some(worth.level) {
         *was = Some(worth.level);
         for mut sun in &mut suns {
@@ -328,7 +325,7 @@ fn day_night(
     rules: Res<Rules>,
     sky: Res<Sky>,
     settings: Res<Settings>,
-    mut ambient: ResMut<AmbientLight>,
+    mut ambient: ResMut<GlobalAmbientLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut suns: Query<&mut DirectionalLight, With<Sun>>,
     mut cameras: Query<(&mut Skybox, &mut DistanceFog), With<WorldCamera>>,
@@ -350,15 +347,15 @@ fn day_night(
     if let Ok(mut sun) = suns.single_mut() {
         sun.color = Color::srgb(rig.sun[0], rig.sun[1], rig.sun[2]);
         sun.illuminance = rig.sun_lux;
-        sun.shadows_enabled = settings.shadows && rig.sun_shadows;
+        sun.shadow_maps_enabled = settings.shadows && rig.sun_shadows;
     }
     ambient.color = Color::srgb(rig.ambient[0], rig.ambient[1], rig.ambient[2]);
     ambient.brightness = rig.ambient_brightness;
     if let Ok((mut skybox, mut fog)) = cameras.single_mut() {
         // Cross-fade through black: dim the day sky, swap, brighten the night sky.
         let image = if rig.night_sky { &sky.night } else { &sky.day };
-        if skybox.image != *image {
-            skybox.image = image.clone();
+        if skybox.image.as_ref() != Some(image) {
+            skybox.image = Some(image.clone());
         }
         skybox.brightness = rig.sky_brightness;
         let [r, g, b] = rig.fog;
@@ -370,7 +367,7 @@ fn day_night(
         fog.directional_light_color = Color::linear_rgb(r, g, b);
         fog.directional_light_exponent = 14.0;
     }
-    if let Some(material) = materials.get_mut(&sky.water_material) {
+    if let Some(mut material) = materials.get_mut(&sky.water_material) {
         let water = mix(Vec3::new(0.02, 0.06, 0.10), sky.water);
         material.base_color = Color::srgb(water.x, water.y, water.z);
     }

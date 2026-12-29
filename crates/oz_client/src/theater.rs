@@ -132,7 +132,7 @@ fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     timeline: Query<&RelativeCursorPosition, With<TimelineBar>>,
-    mut actions: EventReader<ActEvent>,
+    mut actions: MessageReader<ActEvent>,
     mut dirty: ResMut<UiDirty>,
     mut next: ResMut<NextState<MatchPhase>>,
 ) {
@@ -152,9 +152,9 @@ fn controls(
         .pressed(MouseButton::Left)
         .then(|| timeline.single().ok())
         .flatten()
-        .filter(|cursor| cursor.mouse_over())
+        .filter(|cursor| cursor.cursor_over())
         .and_then(|cursor| cursor.normalized)
-        .map(|cursor| first + cursor.x.clamp(0.0, 1.0) * (last - first));
+        .map(|cursor| first + (cursor.x + 0.5).clamp(0.0, 1.0) * (last - first));
     if let Some(at) = clicked {
         if (theater.time - at).abs() >= 0.001 {
             theater.jump = Some(at);
@@ -208,7 +208,7 @@ fn present(
     mut dirty: ResMut<UiDirty>,
     mut visuals: ResMut<Time<Virtual>>,
     mut commands: Commands,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut fighters: Query<Fighter, (Without<Projectile>, Without<Enemy>, Without<Pickup>)>,
     mut projectiles: Query<(&mut Projectile, &mut Transform), (Without<Player>, Without<Pickup>)>,
     mut enemies: Query<
@@ -641,10 +641,10 @@ pub(crate) fn build(
                 panel
                     .spawn((
                         TimelineBar,
-                        Interaction::None,
+                        ui::Interaction::None,
                         RelativeCursorPosition::default(),
                         BackgroundColor(Color::srgb(0.1, 0.14, 0.18)),
-                        BorderColor(ui::DIM),
+                        BorderColor::all(ui::DIM),
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Px(14.0),

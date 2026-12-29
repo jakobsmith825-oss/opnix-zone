@@ -403,8 +403,8 @@ impl Plugin for TypefacePlugin {
 
 /// Puts the typeface where Bevy looks for its default font.
 fn install(mut fonts: ResMut<Assets<Font>>) {
-    if let Ok(font) = Font::try_from_bytes(build()) {
-        fonts.insert(Handle::<Font>::default().id(), font);
+    if fonts.insert(Handle::<Font>::default().id(), Font::from_bytes(build())).is_err() {
+        warn!("the game's own typeface could not be put in place of the default one");
     }
 }
 
@@ -416,7 +416,7 @@ mod tests {
     fn the_typeface_is_a_valid_font() {
         let bytes = build();
         assert!(bytes.len() > 2000);
-        assert!(Font::try_from_bytes(bytes).is_ok());
+        assert!(ttf_parser::Face::parse(&bytes, 0).is_ok_and(|face| GLYPHS.iter().all(|(ch, _)| face.glyph_index(*ch).is_some())));
         // Every glyph is the same height on its grid.
         for (ch, rows) in GLYPHS {
             assert!(rows.len() == 7 || rows.len() == 8, "{ch} has {} rows", rows.len());

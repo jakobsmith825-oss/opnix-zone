@@ -65,20 +65,22 @@ pub struct Ntfy {
     pub base: String,
 }
 
+/// Asks with ring's sealing (the newer kind needs a C compiler for each system it is built for), and gives up on a board that is silent for `patience`.
+#[allow(deprecated)]
+fn caller(patience: Duration) -> ureq::Agent {
+    let sealing = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider())).build();
+    ureq::Agent::config_builder().tls_config(sealing).timeout_connect(Some(Duration::from_secs(8))).timeout_per_read(Some(patience)).build().into()
+}
+
 impl Board for Ntfy {
     fn post(&self, topic: &str, _: &str, message: &str) -> io::Result<()> {
-        ureq::post(&format!("{}/{topic}", self.base.trim_end_matches('/')))
-            .timeout(Duration::from_secs(8))
-            .send_string(message)
-            .map(|_| ())
-            .map_err(io::Error::other)
+        caller(Duration::from_secs(8)).post(format!("{}/{topic}", self.base.trim_end_matches('/'))).send(message).map(|_| ()).map_err(io::Error::other)
     }
 
     fn follow(&self, topic: &str, stop: &dyn Fn() -> bool, line: &mut dyn FnMut(String)) -> io::Result<()> {
         // One long-lived response. The server sends a blank line every 45 s to show it is alive.
-        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(8)).timeout_read(Duration::from_secs(100)).build();
         let url = format!("{}/{topic}/raw?since=6h", self.base.trim_end_matches('/'));
-        let body = agent.get(&url).call().map_err(io::Error::other)?.into_reader();
+        let body = caller(Duration::from_secs(100)).get(&url).call().map_err(io::Error::other)?.into_body().into_reader();
         for text in BufReader::new(body).lines() {
             if stop() {
                 return Ok(());

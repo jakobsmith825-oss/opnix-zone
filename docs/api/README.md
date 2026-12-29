@@ -1,0 +1,181 @@
+# Engine API
+
+Generated from the source by `cargo run -p api_docs`; do not edit by hand.
+Look here before writing anything: if the engine has it, use it. If it does not and another
+game could want it, add it to the engine (see `AGENTS.md`).
+
+## [`oz_client`](oz_client.md)
+
+`oz_client` - everything a player sees, hears and touches.
+
+* [`oz_client::actors`](oz_client.md#oz_clientactors): Visuals for simulated entities.
+* [`oz_client::ambient`](oz_client.md#oz_clientambient): The living parts of a map that are only for the eyes: grass, the fountain's spray, flags rippling on the rooftops, clouds drifting across the sky, and the weather - rain streaking past the camera, grey light for overcast days, thick fog.
+* [`oz_client::announcer`](oz_client.md#oz_clientannouncer): The announcer's voice, if this machine has one.
+* [`oz_client::art`](oz_client.md#oz_clientart): Turns block models into GPU meshes.
+* [`oz_client::audio`](oz_client.md#oz_clientaudio): Sound playback. Every sound is synthesised at startup by `oz_core::synth`.
+* [`oz_client::avatar`](oz_client.md#oz_clientavatar): Robot operators with television heads.
+* [`oz_client::avatar::face`](oz_client.md#oz_clientavatarface): Facial expressions, in the order they are baked.
+* [`oz_client::avatar::death`](oz_client.md#oz_clientavatardeath): The ways a robot can go down.
+* [`oz_client::bindings`](oz_client.md#oz_clientbindings): Remappable keyboard, mouse and gamepad controls.
+* [`oz_client::bushes`](oz_client.md#oz_clientbushes): Bushes: the one piece of cover you can walk into. They hide you, but they give you away: anyone moving through one makes it shake and rustle loudly enough to be heard across the street. (They stop no bullets.)
+* [`oz_client::career`](oz_client.md#oz_clientcareer): Career: levels, unlocks and rank, kept on this machine.
+* [`oz_client::chat`](oz_client.md#oz_clientchat): Text chat: press T, type, Enter to send, Esc to cancel. Messages travel as commands to the host, which relays them to everyone; the last few lines show in the lower left and fade after a while.
+* [`oz_client::clipboard`](oz_client.md#oz_clientclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
+* [`oz_client::cover`](oz_client.md#oz_clientcover): Snap-to-cover, in the style of the third-person cover shooters.
+* [`oz_client::debuglog`](oz_client.md#oz_clientdebuglog): A debug log the player can send back when something goes wrong.
+* [`oz_client::devshots`](oz_client.md#oz_clientdevshots): Developer test hooks driven by environment variables. None of this runs unless asked for.
+* [`oz_client::dizzy`](oz_client.md#oz_clientdizzy): Little things shared by every rig's animation: the ring of stars that spins over a head knocked silly by a flash, and the springs that rock a body when it is hit.
+* [`oz_client::extraction_hud`](oz_client.md#oz_clientextraction_hud): Extraction on screen: the round, district and contract in the corner, the city's alert meter, your bag (slots and value), your ability and its cooldown, the three pickups and where they stand, markers over the pads and the high-value target, and the helicopters themselves. Between rounds `shop_screen` draws the shop (or the run's summary) in place of the results.
+* [`oz_client::frametime`](oz_client.md#oz_clientframetime): `OPNIX_FRAMETIME=secs`: a developer's frame-cost probe. Once the match is live it counts frames for that many seconds (after a 3 s settle) and prints the mean and worst frame time and the number of meshes drawn in the world, for comparing art passes. `OPNIX_SIZE=3440x1440` opens the window at that size.
+* [`oz_client::fx`](oz_client.md#oz_clientfx): One-shot effects: tracers, beams, sparks, gibs and explosions.
+* [`oz_client::gunsmith`](oz_client.md#oz_clientgunsmith): The gunsmith: customise a weapon slot by slot while it turns on the showroom stage. Hovering (or focusing with a pad) any part previews it on the 3D model and in the stat bars before you commit; picking it sends an ordinary `EquipPart` command, so the host still validates and charges.
+* [`oz_client::hud`](oz_client.md#oz_clienthud): The heads-up display, drawn as shapes rather than sentences.
+* [`oz_client::input`](oz_client.md#oz_clientinput): Device input. Keyboard, mouse and gamepad all feed one [`Controls`] resource; nothing else in the client reads devices directly, so rebinding or adding a device only ever touches this file.
+* [`oz_client::use_action`](oz_client.md#oz_clientuse_action): Resolve the shared use button once, when the press begins.
+* [`oz_client::juice`](oz_client.md#oz_clientjuice): Feel-good feedback on top of the plain effects: medal banners for your kills (double kill, headshot, revenge, first blood...), killstreak fanfares and call-in announcements, a heartbeat when you are nearly dead, and a little punch of the view on every kill. Also sends the killstreak call-in controls and targeting overlay.
+* [`oz_client::killcam`](oz_client.md#oz_clientkillcam): Kill-cam: after you go down, watch how it happened.
+* [`oz_client::launch`](oz_client.md#oz_clientlaunch): Command-line shortcuts past the menu, shared by every game binary.
+* [`oz_client::lighting`](oz_client.md#oz_clientlighting): The renderer's side of [`oz_core::lighting`]: every map light is spawned from the map's data, flickers the way its fixture does, comes on at dusk if it is a street lamp, and is budgeted against the camera so only the lights that matter are lit (fading, never popping) and only the nearest key lights cast shadows.
+* [`oz_client::loadout`](oz_client.md#oz_clientloadout): The armory: five classes, each with two weapons and their attachments, a perk and a piece of gear, edited on one screen with the gun turning beside the lists.
+* [`oz_client::lobby`](oz_client.md#oz_clientlobby): The versus lobby and the scoreboard.
+* [`oz_client::lean`](oz_client.md#oz_clientlean): The light on everything, for as little as it can be had.
+* [`oz_client::lod`](oz_client.md#oz_clientlod): Drawing no more than can be seen.
+* [`oz_client::menu`](oz_client.md#oz_clientmenu): Front end: main menu, join screen, settings, pause and game over.
+* [`oz_client::naming`](oz_client.md#oz_clientnaming): Choosing your name.
+* [`oz_client::objectives`](oz_client.md#oz_clientobjectives): Objective modes on screen (see `oz_sim::objective`).
+* [`oz_client::particles`](oz_client.md#oz_clientparticles): Draws `oz_core::particles` and feeds it from the game.
+* [`oz_client::pace`](oz_client.md#oz_clientpace): How much a machine can be asked to draw, found out by watching it.
+* [`oz_client::profile`](oz_client.md#oz_clientprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
+* [`oz_client::predict`](oz_client.md#oz_clientpredict): Client-side shot prediction.
+* [`oz_client::present`](oz_client.md#oz_clientpresent): What is drawn small is shown large, in one go.
+* [`oz_client::qol`](oz_client.md#oz_clientqol): Small things that make the game easier to read:
+* [`oz_client::props`](oz_client.md#oz_clientprops): How the breakable parts of a map look: doors on their hinges, window glass, and street clutter - and what it looks like when they break. The simulation (`oz_sim::breakables`) decides what breaks; this module dresses the pieces and plays the moment they go.
+* [`oz_client::punch`](oz_client.md#oz_clientpunch): Combat punch: the loud, chunky layer of feedback on top of [`crate::fx`] and [`crate::juice`]. Everything here is client-side and cosmetic: it only reads `FxEvent`s and replicated components, so it works the same for the host, offline and online clients, and never touches the simulation.
+* [`oz_client::reconnect`](oz_client.md#oz_clientreconnect): Getting back into a match after the connection drops.
+* [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
+* [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
+* [`oz_client::settings`](oz_client.md#oz_clientsettings): Persistent player options, stored as `key=value` lines in the user's config folder.
+* [`oz_client::shop_ui`](oz_client.md#oz_clientshop_ui): The look every shop and upgrade menu shares: one window with a header band (what this is, a line under it, your money on the right), optional tabs, and a list of full-width rows, each reading name and what it does on the left, its level as pips, and the price on the right. No boxes inside boxes: rows are separated by hairlines and light up when focused.
+* [`oz_client::showroom`](oz_client.md#oz_clientshowroom): The showroom: a small lit stage, far above the world, that menus use as a backdrop. It shows your robot in the main menu, your squad in the lobby, your class in the loadout screen, a rotating gun in the gunsmith, and a lineup of every pose for model previews.
+* [`oz_client::spectate`](oz_client.md#oz_clientspectate): Spectator camera: watch other players over the shoulder.
+* [`oz_client::dread`](oz_client.md#oz_clientdread): Horde atmosphere: the things that make the dark feel occupied without getting in the way.
+* [`oz_client::stations`](oz_client.md#oz_clientstations): Walk-up stations and build placement.
+* [`oz_client::surfaces`](oz_client.md#oz_clientsurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
+* [`oz_client::theater`](oz_client.md#oz_clienttheater): Isolated, disk-backed presentation of an authoritative match archive.
+* [`oz_client::tactical`](oz_client.md#oz_clienttactical): Tactical HUD and hand state.
+* [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way.
+* [`oz_client::typeface`](oz_client.md#oz_clienttypeface): The game's own typeface, built in code like everything else.
+* [`oz_client::ui`](oz_client.md#oz_clientui): A tiny widget kit: panels, labels and buttons that work the same with a mouse, a keyboard or a gamepad.
+* [`oz_client::view`](oz_client.md#oz_clientview): The first-person view: cameras, the low-resolution render target and the viewmodel.
+* [`oz_client::warmup`](oz_client.md#oz_clientwarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.
+* [`oz_client::wreck`](oz_client.md#oz_clientwreck): Robots coming apart.
+* [`oz_client::zombies_hud`](oz_client.md#oz_clientzombies_hud): Horde mode on screen: the husks' shambling rigs, the map's furniture (chalk wall buys, perk machines, the salvage crate, the reforge, the generator, arc grates, relay beacons, doors and boards), power-ups, and the HUD - the round in the corner, everyone's points with +10 popups, perk badges, what Use would do here, and the down / revive bars.
+
+## [`oz_core`](oz_core.md)
+
+`oz_core` - engine-agnostic building blocks for Opnix Zone shooters.
+
+* [`oz_core::arsenal`](oz_core.md#oz_corearsenal): Weapons as kits of parts.
+* [`oz_core::arsenal::slot`](oz_core.md#oz_corearsenalslot): Slot indices.
+* [`oz_core::collide`](oz_core.md#oz_corecollide): Static collision: every wall, floor, stair and prop as an axis-aligned box, bucketed in a coarse grid so movement, line-of-sight and bullets only test the handful of boxes near them.
+* [`oz_core::content`](oz_core.md#oz_corecontent): Content definitions and the [`Catalog`] that a game hands to the engine.
+* [`oz_core::economy`](oz_core.md#oz_coreeconomy): Shared team stock and prices.
+* [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
+* [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
+* [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
+* [`oz_core::material`](oz_core.md#oz_corematerial): Surface properties shared by map collision and combat.
+* [`oz_core::model`](oz_core.md#oz_coremodel): Block models: every visual asset in the game is a list of painted primitives.
+* [`oz_core::noise`](oz_core.md#oz_corenoise): Seeded 2D value noise and fractal Brownian motion.
+* [`oz_core::rng`](oz_core.md#oz_corerng): Small, fast, deterministic RNG (splitmix64). Same seed, same world - on every machine.
+* [`oz_core::sights`](oz_core.md#oz_coresights): Checks a gun's sight picture as it is actually built, block by block.
+* [`oz_core::synth`](oz_core.md#oz_coresynth): Procedural sound effects. No audio files ship with the game.
+* [`oz_core::particles`](oz_core.md#oz_coreparticles): A small CPU particle system: data-driven emitters, a fixed-capacity pool, and nothing engine-specific, so it runs (and is tested) without a renderer. The client draws the pool as camera-facing quads in two batched meshes (glowing and plain); see `oz_client::particles`.
+* [`oz_core::particles::preset`](oz_core.md#oz_coreparticlespreset): Ready-made emitters.
+* [`oz_core::texture`](oz_core.md#oz_coretexture): Procedural surface textures: brick, concrete, corrugated sheet, tread plate, planks, sandstone blocks and the rest, generated in code like everything else (no image files).
+* [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
+* [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
+
+## [`oz_input`](oz_input.md)
+
+`oz_input` - controllers, keyboards and mice, handled the same way in every game.
+
+* [`oz_input::actions`](oz_input.md#oz_inputactions): A game's whole control scheme: for every action up to two keys (or mouse buttons) and a pad button, all rebindable, saved as text, and named for prompts.
+* [`oz_input::bind`](oz_input.md#oz_inputbind): Keyboard keys and mouse buttons as things a player can bind, name and save.
+* [`oz_input::device`](oz_input.md#oz_inputdevice): Which device the player is using right now, for prompts, the cursor and rumble.
+* [`oz_input::hands`](oz_input.md#oz_inputhands): All the devices, gathered once a frame into one resource. HUSH runs on this.
+* [`oz_input::hands::bind`](oz_input.md#oz_inputhandsbind): One physical button: a key, a mouse button or a pad button, with a name for the settings file and one for the screen.
+* [`oz_input::hands::device`](oz_input.md#oz_inputhandsdevice): Which device the player is using, and whose pad it is.
+* [`oz_input::hands::map`](oz_input.md#oz_inputhandsmap): What each button does, and letting the player change it.
+* [`oz_input::hands::nav`](oz_input.md#oz_inputhandsnav): Menu navigation: arrows, D-pad and left stick as one, one step a press, then repeating while held.
+* [`oz_input::hands::press`](oz_input.md#oz_inputhandspress): One button over time: remembered presses, taps and holds.
+* [`oz_input::hands::rumble`](oz_input.md#oz_inputhandsrumble): Pad rumble. Games ask for it by strength and length; the strongest going wins.
+* [`oz_input::hands::stick`](oz_input.md#oz_inputhandsstick): Turning a stick's raw position into something that feels right.
+* [`oz_input::nav`](oz_input.md#oz_inputnav): Moving through menus.
+* [`oz_input::pad`](oz_input.md#oz_inputpad): Gamepad buttons: their names on the pad in hand, and remapping.
+* [`oz_input::rumble`](oz_input.md#oz_inputrumble): Short rumble pulses.
+* [`oz_input::stick`](oz_input.md#oz_inputstick): Turning raw stick positions into something pleasant to steer with.
+
+## [`oz_net`](oz_net.md)
+
+`oz_net` - a small host/client message transport over UDP.
+
+* [`oz_net::lan`](oz_net.md#oz_netlan): Finding games and getting reachable without any cloud service.
+* [`oz_net::meet`](oz_net.md#oz_netmeet): Everything it takes for two players to find each other, in one place: a game opens a [`Lobby`] or an [`Attempt`], polls it every frame, and is handed a working connection.
+* [`oz_net::rendezvous`](oz_net.md#oz_netrendezvous): Message boards: a quick second way for a join code to find the other player.
+
+## [`oz_sim`](oz_sim.md)
+
+`oz_sim` - the authoritative, headless game simulation.
+
+* [`oz_sim::bots`](oz_sim.md#oz_simbots): AI-controlled players.
+* [`oz_sim::breakables`](oz_sim.md#oz_simbreakables): The parts of a map that change as you play: doors, glass and street clutter.
+* [`oz_sim::breakables::door`](oz_sim.md#oz_simbreakablesdoor): 
+* [`oz_sim::combat`](oz_sim.md#oz_simcombat): Hits, splash damage, projectiles, collision solids and the spatial grid.
+* [`oz_sim::comms`](oz_sim.md#oz_simcomms): Team communication. The authority chooses the marker position and audience.
+* [`oz_sim::enemy`](oz_sim.md#oz_simenemy): Catalog-driven enemy AI.
+* [`oz_sim::enemy::pose`](oz_sim.md#oz_simenemypose): Bits of [`Enemy::pose`]: what a husk is busy with, so every client animates it alike.
+* [`oz_sim::extraction`](oz_sim.md#oz_simextraction): Extraction: a squad of up to four (bots fill the empty seats) is set down by helicopter in a neon city held by patrolling hostiles (the terrorist hunt's sentries), scavenges it for valuables, and has to get out on one of the pickups to keep what it carries. What gets out is banked; between rounds the squad spends it on guns, upgrades, armour, a bigger bag and an ability, picks the next contract, and goes in again - to a new city, harder each time, for as long as the squad keeps getting out.
+* [`oz_sim::extraction::act`](oz_sim.md#oz_simextractionact): `PlayerCommand::Mode` codes for extraction. Shop items are [`shop`] codes below 200.
+* [`oz_sim::extraction::shop`](oz_sim.md#oz_simextractionshop): What the shop sells, as `Mode` codes.
+* [`oz_sim::extraction::ability`](oz_sim.md#oz_simextractionability): Abilities: one each, used with the killstreak key.
+* [`oz_sim::extraction::valuable`](oz_sim.md#oz_simextractionvaluable): What a pickup holds when it is a valuable (see [`Loot::Valuable`]).
+* [`oz_sim::extraction::contract`](oz_sim.md#oz_simextractioncontract): Contract modifiers (bits).
+* [`oz_sim::extraction::alert`](oz_sim.md#oz_simextractionalert): Alert levels.
+* [`oz_sim::extraction::zone`](oz_sim.md#oz_simextractionzone): Pickup timetable and states.
+* [`oz_sim::fire`](oz_sim.md#oz_simfire): Authoritative surface fires. Their position and lifetime travel with match state.
+* [`oz_sim::killstreak`](oz_sim.md#oz_simkillstreak): Killstreaks (versus modes).
+* [`oz_sim::killstreak::reward`](oz_sim.md#oz_simkillstreakreward): Reward ids (0 = none).
+* [`oz_sim::lagcomp`](oz_sim.md#oz_simlagcomp): Lag compensation.
+* [`oz_sim::loot`](oz_sim.md#oz_simloot): Scavenge: everyone spawns with a pistol and a spare magazine; everything else is found. Weapons (with whatever parts they come with), ammo, gear and armour lie around the town and come back a while after they are taken. Anyone who goes down drops their gun and some ammo, so the fighting keeps everyone supplied.
+* [`oz_sim::nav`](oz_sim.md#oz_simnav): Navigation for AI on every floor: a layered walkability grid built from the map and its static collision, A* search, and line-of-sight path smoothing.
+* [`oz_sim::net`](oz_sim.md#oz_simnet): Host/client replication.
+* [`oz_sim::objective`](oz_sim.md#oz_simobjective): Objective modes on top of the versus plumbing in [`crate::versus`].
+* [`oz_sim::objective::kind`](oz_sim.md#oz_simobjectivekind): Which objective mode is running ([`Objective::kind`]).
+* [`oz_sim::objective::bomb`](oz_sim.md#oz_simobjectivebomb): Where the bomb is ([`Objective::bomb`]).
+* [`oz_sim::objective::stage`](oz_sim.md#oz_simobjectivestage): Search and destroy round stages ([`Objective::stage`]).
+* [`oz_sim::orders`](oz_sim.md#oz_simorders): Validates and applies [`PlayerCommand`]s. Purchases, builds and upgrades all pass through here on the authority, so single-player and online play share one code path and clients can never grant themselves anything.
+* [`oz_sim::player`](oz_sim.md#oz_simplayer): Players: input, stances, first-person movement over terrain and buildings, health, burning and respawn.
+* [`oz_sim::player::buttons`](oz_sim.md#oz_simplayerbuttons): Bit flags for [`PlayerInput::buttons`].
+* [`oz_sim::player::stance`](oz_sim.md#oz_simplayerstance): How a body is holding itself. Stored in [`PlayerInput::stance`].
+* [`oz_sim::player::flags`](oz_sim.md#oz_simplayerflags): Presentation bits in [`Player::flags`], replicated so others see what you are doing.
+* [`oz_sim::player::part`](oz_sim.md#oz_simplayerpart): Where a hit landed.
+* [`oz_sim::player::limb`](oz_sim.md#oz_simplayerlimb): Bits of [`Player::lost`].
+* [`oz_sim::replay`](oz_sim.md#oz_simreplay): Bounded, versioned recordings taken from the authoritative simulation.
+* [`oz_sim::replay::archive`](oz_sim.md#oz_simreplayarchive): Stream an authoritative match to a replay file on a background writer.
+* [`oz_sim::revival`](oz_sim.md#oz_simrevival): Optional teammate revives for casual matches. The authority owns the timer, line-of-sight check and final score. Clients use the same crawl restrictions.
+* [`oz_sim::session`](oz_sim.md#oz_simsession): Starting and ending matches, and the registry of game modes.
+* [`oz_sim::spawning`](oz_sim.md#oz_simspawning): Safe, varied respawns for free-roaming team matches.
+* [`oz_sim::state`](oz_sim.md#oz_simstate): Shared match state, rules, commands and presentation events.
+* [`oz_sim::structures`](oz_sim.md#oz_simstructures): Player-built structures (turrets, drills, walls) and ore deposits.
+* [`oz_sim::versus`](oz_sim.md#oz_simversus): Team-versus plumbing any mode can switch on with `Rules::pvp`: a pre-match lobby, team balancing, bot backfill, the score limit, and returning to the lobby for a rematch. Also keeps [`MatchState::roster`] up to date for every mode, which is where names and scoreboards come from.
+* [`oz_sim::weapons`](oz_sim.md#oz_simweapons): Data-driven weapon firing for every player the authority knows about: humans, remote clients and bots alike.
+* [`oz_sim::zombies`](oz_sim.md#oz_simzombies): Horde: round-based co-op survival against husks - scrap robots that gather out in the dark and claw their way in through the barricaded windows (the only way in).
+* [`oz_sim::zombies::perk`](oz_sim.md#oz_simzombiesperk): Perks: ids, names and prices. The effects live in [`perk_effects`] and around the module.
+* [`oz_sim::zombies::act`](oz_sim.md#oz_simzombiesact): `PlayerCommand::Mode` codes the horde director understands.
+* [`oz_sim::zombies::kind`](oz_sim.md#oz_simzombieskind): Catalog enemy indices the horde mode expects.
+* [`oz_sim::zombies::special`](oz_sim.md#oz_simzombiesspecial): Special rounds: now and then from round 8, a round with a twist (never two in a row, never on a brute or boss round).
+* [`oz_sim::zombies::quest`](oz_sim.md#oz_simzombiesquest): The map's quest, after its curios are woken: a ritual at the altar, held against the horde, that blesses the squad.
+* [`oz_sim::zombies::drop`](oz_sim.md#oz_simzombiesdrop): Power-ups husks drop.
+* [`oz_sim::zombies::crate_phase`](oz_sim.md#oz_simzombiescrate_phase): Crate phases.
+* [`oz_sim::zombies::forge_phase`](oz_sim.md#oz_simzombiesforge_phase): Reforge phases.
+* [`oz_sim::prelude`](oz_sim.md#oz_simprelude): 

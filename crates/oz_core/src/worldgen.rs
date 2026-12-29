@@ -42,7 +42,7 @@ use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Biome {
-    EmberAtoll,
+    PalmAtoll,
     BlackwaterCaldera,
     FrostbiteStation,
     IronShoals,
@@ -66,12 +66,12 @@ pub struct BiomeLook {
 }
 
 impl Biome {
-    pub const ALL: [Biome; 5] = [Biome::EmberAtoll, Biome::BlackwaterCaldera, Biome::FrostbiteStation, Biome::IronShoals, Biome::SunkenReach];
+    pub const ALL: [Biome; 5] = [Biome::PalmAtoll, Biome::BlackwaterCaldera, Biome::FrostbiteStation, Biome::IronShoals, Biome::SunkenReach];
 
     pub fn look(self) -> BiomeLook {
         match self {
-            Biome::EmberAtoll => BiomeLook {
-                title: "EMBER ATOLL",
+            Biome::PalmAtoll => BiomeLook {
+                title: "PALM ATOLL",
                 blurb: "Warm-water defense perimeter and the first beacon site.",
                 sand: [0.89, 0.69, 0.43],
                 grass: [0.37, 0.62, 0.43],
@@ -384,7 +384,7 @@ impl WorldRecipe {
     pub fn horde(layout: Layout) -> Self {
         match layout {
             Layout::Blackfen => Self::preset(layout, Biome::SunkenReach, Weather::Fog),
-            Layout::Necropolis => Self::preset(layout, Biome::EmberAtoll, Weather::Clear),
+            Layout::Necropolis => Self::preset(layout, Biome::PalmAtoll, Weather::Clear),
             Layout::Hospital => Self::preset(layout, Biome::IronShoals, Weather::Fog),
             Layout::Isle => Self::preset(layout, Biome::BlackwaterCaldera, Weather::Fog),
             _ => Self::preset(Layout::CinderWorks, Biome::BlackwaterCaldera, Weather::Overcast),
@@ -2345,7 +2345,7 @@ mod tests {
     use super::*;
 
     fn world() -> World {
-        World::generate(WorldRecipe::archipelago(0x45eab1, Biome::EmberAtoll))
+        World::generate(WorldRecipe::archipelago(0x45eab1, Biome::PalmAtoll))
     }
 
     #[test]
@@ -2933,7 +2933,7 @@ mod tests {
     fn fixed_maps_are_fixed_and_playable() {
         for layout in Layout::VERSUS.into_iter().filter(|l| *l != Layout::Town) {
             let a = World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear));
-            let b = World::generate(WorldRecipe::preset(layout, Biome::EmberAtoll, Weather::Rain));
+            let b = World::generate(WorldRecipe::preset(layout, Biome::PalmAtoll, Weather::Rain));
             // The same streets whatever the biome or weather.
             assert_eq!(a.blocks.len(), b.blocks.len(), "{layout:?} changed with the biome");
             assert!(a.blocks.len() > 400, "{layout:?} is nearly empty");
@@ -3054,7 +3054,7 @@ mod tests {
         let n = w.chunks_per_side(32);
         let total: usize = (0..n).flat_map(|z| (0..n).map(move |x| (x, z))).map(|(x, z)| w.chunk(x, z, 32).positions.len()).sum();
         assert_eq!(total, (w.side - 1) * (w.side - 1) * 6);
-        assert_eq!(sky_cubemap(&Biome::EmberAtoll.look(), true, 8).len(), 8 * 8 * 6 * 4);
+        assert_eq!(sky_cubemap(&Biome::PalmAtoll.look(), true, 8).len(), 8 * 8 * 6 * 4);
     }
 
     /// Every map the placement audit covers: each town theme, the street-grid towns and the

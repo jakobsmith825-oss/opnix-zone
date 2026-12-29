@@ -10,7 +10,7 @@ use crate::{
     data::{arms::Path, foes::{Body, Omen}},
     sim::{Game, hero::Do, map::turn, party::Soul},
 };
-use bevy::{prelude::*, render::mesh::skinning::SkinnedMeshInverseBindposes};
+use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use oz_client::art::Art;
 use std::{collections::HashMap, f32::consts::{PI, TAU}, sync::{Arc, LazyLock, Mutex}};
 

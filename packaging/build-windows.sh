@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 TARGET=x86_64-pc-windows-gnu
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 mkdir -p dist
-for pair in iron_town:IronTown:iron_server ember_atoll:EmberAtoll:ember_server hush:Hush:; do
+for pair in iron_town:IronTown:iron_server hush:Hush:; do
   IFS=: read -r game name server <<< "$pair"
   if [ $# -gt 0 ] && [[ " $* " != *" $game "* ]]; then continue; fi
   cargo build --locked --release --target $TARGET -p "$game" --bins

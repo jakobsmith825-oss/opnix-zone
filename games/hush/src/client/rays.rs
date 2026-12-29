@@ -13,7 +13,7 @@ use crate::sim::map::{CELL, Floor, Prop, Tile};
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,
-    pbr::{LightProbe, irradiance_volume::IrradianceVolume},
+    light::{IrradianceVolume, LightProbe},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
@@ -384,13 +384,13 @@ pub fn fall(
             *t = place;
         } else {
             r.image = images.add(image(r.show.pop().unwrap_or_default()));
-            r.at = Some(commands.spawn((LightProbe, IrradianceVolume { voxels: r.image.clone(), intensity: 1.0, ..default() }, place)).id());
+            r.at = Some(commands.spawn((LightProbe::default(), IrradianceVolume { voxels: r.image.clone(), intensity: 1.0, ..default() }, place)).id());
         }
     }
     r.wait -= time.delta_secs();
     if r.wait <= 0.0 && let Some(next) = r.show.pop() {
         r.wait = PART;
-        images.insert(&r.image, image(next));
+        let _ = images.insert(&r.image, image(next));
     }
     // Every flame in the place breathes a little, together.
     if let Some((mut v, _)) = r.at.and_then(|e| volumes.get_mut(e).ok()) {

@@ -70,7 +70,7 @@ pub fn layer(app: &mut App) -> Option<BoxedLayer> {
     app.add_systems(Startup, move |mut all: ResMut<Schedules>| {
         for (label, schedule) in all.iter_mut() {
             if one.split(',').any(|o| format!("{label:?}") == o) {
-                schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+                schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
             }
         }
     });

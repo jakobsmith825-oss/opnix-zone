@@ -2,7 +2,7 @@
 //! knocked silly by a flash, and the springs that rock a body when it is hit.
 
 use crate::art::Baked;
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::model::{BlockModel, Paint};
 use std::f32::consts::TAU;
 
@@ -108,7 +108,7 @@ impl Plugin for DizzyPlugin {
     }
 }
 
-fn flash_test(time: Res<Time>, mut next: Local<f32>, camera: Query<&GlobalTransform, With<crate::view::WorldCamera>>, mut fx: EventWriter<oz_sim::prelude::FxEvent>) {
+fn flash_test(time: Res<Time>, mut next: Local<f32>, camera: Query<&GlobalTransform, With<crate::view::WorldCamera>>, mut fx: MessageWriter<oz_sim::prelude::FxEvent>) {
     let now = time.elapsed_secs();
     if *next == 0.0 {
         *next = now + 4.0;

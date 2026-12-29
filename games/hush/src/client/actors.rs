@@ -21,7 +21,12 @@ use crate::{
     sim::{Fx, Snd, game::Loot, foe::State, map::turn},
     sound::cues::{Stuff, stuff},
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, render::{mesh::skinning::SkinnedMeshInverseBindposes, view::NoFrustumCulling}};
+use bevy::{
+    camera::visibility::NoFrustumCulling,
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::skinning::SkinnedMeshInverseBindposes,
+    prelude::*,
+};
 use oz_client::art::{Art, Baked, MeshBuilder};
 use oz_core::{model::{BlockModel, Paint as P}, worldgen::srgb_to_linear, rng::Rng};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
@@ -783,7 +788,7 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
 
     let (right, up) = (eye.turn * Vec3::X, eye.turn * Vec3::Y);
     for (kind, mesh) in &holders {
-        let Some(mesh) = meshes.get_mut(&mesh.0) else { continue };
+        let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let (mut positions, mut colors) = (Vec::new(), Vec::new());
         if kind.0 {
             for (p, c) in &b.light {

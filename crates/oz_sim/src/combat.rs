@@ -25,7 +25,7 @@ impl Solid {
 
 /// Damage request. Everything that hurts an enemy goes through here so that
 /// rewards, mods and death effects live in exactly one place.
-#[derive(Event, Clone, Copy, Debug)]
+#[derive(Message, Clone, Copy, Debug)]
 pub struct Hit {
     pub target: Entity,
     pub amount: f32,
@@ -343,7 +343,7 @@ pub fn blast_players<F: bevy::ecs::query::QueryFilter>(
     statics: &oz_core::collide::StaticWorld,
     content: &Content,
     state: &mut MatchState,
-    fx: &mut EventWriter<FxEvent>,
+    fx: &mut MessageWriter<FxEvent>,
     players: &mut Query<(&Transform, &mut Health, &mut Player), F>,
     at: Vec3,
     radius: f32,
@@ -379,7 +379,7 @@ pub fn blast_damage(damage: f32, radius: f32, distance: f32) -> f32 {
 }
 
 /// Damages every enemy within `radius`, with linear falloff.
-pub fn splash(grid: &Grid, hits: &mut EventWriter<Hit>, at: Vec3, radius: f32, damage: f32, by: Option<u8>, skip: Option<Entity>) {
+pub fn splash(grid: &Grid, hits: &mut MessageWriter<Hit>, at: Vec3, radius: f32, damage: f32, by: Option<u8>, skip: Option<Entity>) {
     grid.for_each_near(at, radius, |item| {
         let d = (item.pos.distance(at) - item.radius).max(0.0);
         if d < radius && Some(item.entity) != skip {
@@ -403,8 +403,8 @@ pub fn fly_projectiles(
     mut structures: Query<(&Transform, &Solid, &mut Health), (With<Structure>, Without<Projectile>, Without<Player>)>,
     bots: Query<(Entity, &Transform, &crate::player::PlayerInput), (With<crate::bots::Bot>, Without<Projectile>)>,
     props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let core = map.ground(map.core.x, map.core.y) + Vec3::Y * 1.5;
@@ -561,8 +561,8 @@ pub fn run_mines(
     mut commands: Commands,
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     for (entity, transform, mut mine) in &mut mines {
@@ -611,17 +611,17 @@ pub fn spawn_projectile(commands: &mut Commands, ids: &mut crate::net::NetIds, a
 
 /// Applies queued hits: damage, mod effects, kills, rewards.
 pub fn resolve_hits(
-    mut events: EventReader<Hit>,
+    mut events: MessageReader<Hit>,
     grid: Res<Grid>,
     content: Res<Content>,
     mut state: ResMut<MatchState>,
     mut enemies: Query<(&Transform, &mut Enemy, &mut Health)>,
     mut commands: Commands,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut bonus_credits: Local<f32>,
 ) {
     let mut chained = Vec::new();
-    let mut apply = |hit: &Hit, state: &mut MatchState, chained: &mut Vec<Hit>, commands: &mut Commands, fx: &mut EventWriter<FxEvent>| {
+    let mut apply = |hit: &Hit, state: &mut MatchState, chained: &mut Vec<Hit>, commands: &mut Commands, fx: &mut MessageWriter<FxEvent>| {
         let Ok((transform, mut enemy, mut health)) = enemies.get_mut(hit.target) else { return };
         if !health.alive() {
             return;

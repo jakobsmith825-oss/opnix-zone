@@ -12,8 +12,10 @@ use super::{
 };
 use crate::{data::foes::Body, sim::save::Save};
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping, prelude::*,
-    render::{camera::RenderTarget, mesh::skinning::SkinnedMeshInverseBindposes, view::RenderLayers},
+    camera::{RenderTarget, visibility::RenderLayers},
+    core_pipeline::tonemapping::Tonemapping,
+    mesh::skinning::SkinnedMeshInverseBindposes,
+    prelude::*,
 };
 use oz_client::{art::Art, present::{Picture, fit}, retro::Retro};
 use oz_input::hands::{Bind, Devices};
@@ -58,12 +60,12 @@ pub fn set_up(mut commands: Commands, mut portrait: ResMut<Portrait>, mut images
     portrait.image = images.add(oz_client::view::target_image(120, 200));
     let layer = RenderLayers::layer(LAYER);
     commands.spawn((
-        PortraitEye, Camera3d::default(), Camera { target: RenderTarget::Image(portrait.image.clone().into()), order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.030, 0.027, 0.036)), ..default() },
+        PortraitEye, Camera3d::default(), Camera { order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.030, 0.027, 0.036)), ..default() }, RenderTarget::Image(portrait.image.clone().into()),
         Projection::Perspective(PerspectiveProjection { fov: 0.5, near: 0.05, far: 20.0, ..default() }), Msaa::Off, Tonemapping::Reinhard, Retro::default(), Transform::default(), layer.clone(),
     ));
     // Warm from one side, cold from behind, and enough in front to see by.
     for (at, color, power) in [(Vec3::new(-1.1, 2.1, -1.7), Color::srgb(1.0, 0.76, 0.50), 620_000.0), (Vec3::new(1.5, 2.2, 1.2), Color::srgb(0.45, 0.62, 1.0), 520_000.0), (Vec3::new(0.9, 1.3, -2.3), Color::srgb(0.86, 0.86, 1.0), 330_000.0)] {
-        commands.spawn((PointLight { intensity: power, color, range: 9.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(AT + at), layer.clone()));
+        commands.spawn((PointLight { intensity: power, color, range: 9.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(AT + at), layer.clone()));
     }
 }
 
@@ -99,7 +101,7 @@ pub fn sit(
         let mut doll = Puppet::new(&mut commands, &hide, &skin, &art);
         commands.entity(doll.root).insert((Visibility::Inherited, Transform::from_translation(AT).with_scale(Vec3::splat(doll.scale))));
         for (e, _) in &doll.skins {
-            commands.entity(*e).insert((Sitter, super::lod::AsItIs, RenderLayers::layer(LAYER), bevy::render::view::NoFrustumCulling, bevy::pbr::NotShadowCaster));
+            commands.entity(*e).insert((Sitter, super::lod::AsItIs, RenderLayers::layer(LAYER), bevy::camera::visibility::NoFrustumCulling, bevy::light::NotShadowCaster));
         }
         if let Some((_, old)) = p.doll.take() {
             doll.like(&old);
@@ -125,7 +127,7 @@ pub fn sit(
     camera.is_active = true;
     let each = fit(window.physical_size(), o.rows(), 0).0 as f32;
     let pixels = UVec2::new(((figure.at[2] * size) as f32 / each).ceil() as u32, ((figure.at[3] * size) as f32 / each).ceil() as u32).max(UVec2::splat(8));
-    if images.get(&p.image).is_some_and(|i| i.size() != pixels) && let Some(image) = images.get_mut(&p.image) {
+    if images.get(&p.image).is_some_and(|i| i.size() != pixels) && let Some(mut image) = images.get_mut(&p.image) {
         image.resize(bevy::render::render_resource::Extent3d { width: pixels.x, height: pixels.y, depth_or_array_layers: 1 });
     }
     if let Ok(world) = world.single() {

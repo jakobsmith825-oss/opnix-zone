@@ -37,7 +37,7 @@ pub use stick::{Curve, LookStick, shape};
 
 use bevy::{
     input::{
-        InputSystem,
+        InputSystems,
         gamepad::{AxisSettings, ButtonSettings, GamepadSettings},
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     },
@@ -144,8 +144,8 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Devices>()
             .init_resource::<Rumble>()
-            .add_event::<WindowFocused>()
-            .add_systems(PreUpdate, (tune_pads, gather).chain().in_set(GatherInput).after(InputSystem))
+            .add_message::<WindowFocused>()
+            .add_systems(PreUpdate, (tune_pads, gather).chain().in_set(GatherInput).after(InputSystems))
             .add_systems(Last, rumble::play);
     }
 }
@@ -236,7 +236,7 @@ fn gather(
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     pads: Query<(Entity, &Gamepad, Option<&Name>)>,
-    mut focus: EventReader<WindowFocused>,
+    mut focus: MessageReader<WindowFocused>,
     mut devices: ResMut<Devices>,
     mut memory: Local<Memory>,
 ) {

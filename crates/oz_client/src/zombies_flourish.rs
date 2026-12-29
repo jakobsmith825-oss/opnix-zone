@@ -4,7 +4,7 @@
 
 use super::piece;
 use crate::{art::Art, fx::PlaySfx};
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::synth::Sfx;
 use oz_sim::prelude::*;
 
@@ -43,7 +43,7 @@ pub(super) fn dress_flourishes(mut commands: Commands, map: Res<Map>, art: Res<A
                     range: 120.0,
                     outer_angle: 0.16,
                     inner_angle: 0.06,
-                    shadows_enabled: false,
+                    shadow_maps_enabled: false,
                     ..default()
                 },
                 Transform::default().looking_to(Vec3::new(0.0, -0.32, 1.0), Vec3::Y),
@@ -55,7 +55,7 @@ pub(super) fn dress_flourishes(mut commands: Commands, map: Res<Map>, art: Res<A
         commands.spawn((
             MatchEntity,
             Lightning,
-            DirectionalLight { color: Color::srgb(0.75, 0.82, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() },
+            DirectionalLight { color: Color::srgb(0.75, 0.82, 1.0), illuminance: 0.0, shadow_maps_enabled: false, ..default() },
             Transform::from_xyz(0.3, 1.0, 0.2).looking_at(Vec3::ZERO, Vec3::Y),
         ));
     }
@@ -69,7 +69,7 @@ pub(super) fn update_flourishes(
     map: Res<Map>,
     mut beacons: Query<&mut Transform, With<Beacon>>,
     mut storms: Query<&mut DirectionalLight, With<Lightning>>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut storm: Local<(f32, f32, u32)>,
 ) {
     if map.horde.is_none() {

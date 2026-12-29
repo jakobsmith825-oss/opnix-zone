@@ -7,16 +7,8 @@ use crate::{
     sim::{Game, map::{CELL, Prop, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
 };
 use bevy::{prelude::*, render::view::screenshot::Screenshot};
-use oz_client::devshots::save_ppm;
+use oz_client::{devshots::save_ppm, warmup::Warmup};
 use oz_input::hands::{Bind, Devices};
-
-pub fn window() -> (f32, f32) {
-    let ask = std::env::var("HUSH_SIZE").ok().and_then(|s| s.split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok())));
-    match ask {
-        Some((Some(w), Some(h))) => (w, h),
-        _ => (1280.0, 720.0),
-    }
-}
 
 fn scene() -> Option<String> {
     std::env::var("HUSH_SHOW").ok()
@@ -457,10 +449,14 @@ fn place(g: &mut Game) {
 }
 
 /// Pictures, and then out. `HUSH_FRAMES` may name several, for something that moves.
-pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<u32>, mut exit: EventWriter<AppExit>) {
+pub fn shoot(mut commands: Commands, play: Res<Play>, warmup: Res<Warmup>, mut t: Local<u32>, mut exit: MessageWriter<AppExit>) {
     let Ok(path) = std::env::var("HUSH_SHOT") else { return };
     // Counted in frames: each is a thirtieth of a second, however long it takes to draw.
     let frames: Vec<u32> = std::env::var("HUSH_FRAMES").unwrap_or_else(|_| "40".into()).split(',').filter_map(|n| n.parse().ok()).collect();
+    // Nothing is taken before there is something to see.
+    if frames.contains(&(*t + 1)) && !warmup.is_done() {
+        return;
+    }
     *t += 1;
     if let Some(n) = frames.iter().position(|f| f == &*t) {
         if let (Some(g), 0) = (&play.game, n) {
@@ -476,9 +472,9 @@ pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<u32>, mut exi
 
 /// `HUSH_BENCH=N` with `HUSH_SHOW`: how long N frames take once things have settled, what is
 /// in them, and then out.
-pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, &ViewVisibility)>, whose: Query<(&Mesh3d, &ViewVisibility, Option<&super::lod::AtMost>, Option<&super::lod::Reach>, Has<super::lod::AsItIs>)>, lights: Query<&PointLight>, works: Res<super::lod::Works>, worth: Res<super::lod::Worth>, mut n: Local<(u32, f32, Vec<f32>)>, mut exit: EventWriter<AppExit>) {
+pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, &ViewVisibility)>, whose: Query<(&Mesh3d, &ViewVisibility, Option<&super::lod::AtMost>, Option<&super::lod::Reach>, Has<super::lod::AsItIs>)>, lights: Query<&PointLight>, works: Res<super::lod::Works>, warmup: Res<Warmup>, worth: Res<super::lod::Worth>, mut n: Local<(u32, f32, Vec<f32>)>, mut exit: MessageWriter<AppExit>) {
     let Some(many) = std::env::var("HUSH_BENCH").ok().and_then(|n| n.parse::<u32>().ok()) else { return };
-    if n.0 < 12 || !works.busy() {
+    if warmup.is_done() && (n.0 < 12 || !works.busy()) {
         n.0 += 1;
     }
     if n.0 <= 18 {
@@ -511,7 +507,7 @@ pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh
         // What weighs most, by how large it is and how often it is there.
         let mut by: std::collections::HashMap<_, (usize, usize, Vec3)> = std::collections::HashMap::new();
         for (m, _) in all.iter().filter(|(_, v)| v.get()) {
-            let e = by.entry(m.0.id()).or_insert((0, tris(m), meshes.get(&m.0).and_then(|m| bevy::render::mesh::MeshAabb::compute_aabb(m)).map_or(Vec3::ZERO, |a| a.half_extents.into())));
+            let e = by.entry(m.0.id()).or_insert((0, tris(m), meshes.get(&m.0).and_then(|m| bevy::camera::primitives::MeshAabb::get_aabb(m)).map_or(Vec3::ZERO, |a| a.half_extents.into())));
             e.0 += 1;
         }
         let mut by: Vec<_> = by.into_values().collect();

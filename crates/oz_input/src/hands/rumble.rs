@@ -43,7 +43,7 @@ impl Rumble {
     }
 }
 
-pub(crate) fn play(time: Res<Time<Real>>, devices: Res<Devices>, mut rumble: ResMut<Rumble>, mut requests: EventWriter<GamepadRumbleRequest>) {
+pub(crate) fn play(time: Res<Time<Real>>, devices: Res<Devices>, mut rumble: ResMut<Rumble>, mut requests: MessageWriter<GamepadRumbleRequest>) {
     let Some((heavy, light, seconds)) = rumble.next(time.delta_secs()) else { return };
     let Some(gamepad) = devices.pad.filter(|_| devices.is_pad()) else { return };
     requests.write(GamepadRumbleRequest::Stop { gamepad });

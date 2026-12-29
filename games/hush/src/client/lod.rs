@@ -4,7 +4,7 @@
 pub use oz_client::{lod::*, pace::Worth};
 
 use super::{eye::{Eye, WorldEye}, options::{Options, Set}};
-use bevy::{pbr::{DirectionalLightShadowMap, PointLightShadowMap}, prelude::*};
+use bevy::{light::{DirectionalLightShadowMap, PointLightShadowMap}, prelude::*};
 
 /// What the options ask for, or the frame rate when they leave it to that.
 pub fn weigh(o: Res<Options>, time: Res<Time<Real>>, eye: Res<Eye>, fog: Query<&DistanceFog, With<WorldEye>>, mut looked: ResMut<Looked>, mut w: ResMut<Worth>, screens: Query<&bevy::window::Monitor>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>) {

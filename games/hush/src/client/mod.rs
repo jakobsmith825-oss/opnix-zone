@@ -42,10 +42,10 @@ use crate::sim::{
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::{CursorGrabMode, PresentMode, PrimaryWindow, WindowMode},
+    window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowMode},
 };
 use options::{Do, Options, Panel, Said, Set};
-use oz_client::{clipboard, art::ArtPlugin, present::PresentPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin};
+use oz_client::{clipboard, art::ArtPlugin, present::PresentPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin, warmup::WarmupPlugin};
 use oz_net::rendezvous::Boards;
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
 
@@ -253,7 +253,7 @@ pub fn run() {
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "HUSH".into(), resolution: dev::window().into(), present_mode: if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
+                    title: "HUSH".into(), resolution: oz_client::frametime::window_size().into(), present_mode: if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
                     mode: if o.on(Set::Full) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }, ..default()
                 }),
                 ..default()
@@ -261,7 +261,7 @@ pub fn run() {
             .set(ImagePlugin::default_nearest())
             .set(bevy::log::LogPlugin { custom_layer: profile, ..default() }),
     );
-    app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, lod::LodPlugin, InputPlugin));
+    app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, WarmupPlugin, lod::LodPlugin, InputPlugin));
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
@@ -399,7 +399,7 @@ struct Flick {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<screen::Sheet>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: EventReader<KeyboardInput>, mut play: ResMut<Play>, mut rumble: ResMut<Rumble>, mut flick: Local<Flick>) {
+fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<screen::Sheet>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: MessageReader<KeyboardInput>, mut play: ResMut<Play>, mut rumble: ResMut<Rumble>, mut flick: Local<Flick>) {
     let play = &mut *play;
     let dt = flick.even.tick(time.delta_secs().min(0.1));
     rumble.level = o.part(Set::Rumble);
@@ -637,16 +637,16 @@ fn go_on(play: &mut Play, dt: f32, mut ask: Input, page: &mut bool) -> Input {
 }
 
 /// The mouse belongs to the eyes in play, and to the page when there is one.
-fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
-    let Ok(mut w) = windows.single_mut() else { return };
+fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>) {
+    let Ok((mut w, mut cursor)) = windows.single_mut() else { return };
     let playing = play.game.as_ref().is_some_and(|g| !g.paused()) && !play.panel.open && w.focused;
     let grab = if playing { if cfg!(target_os = "linux") || cfg!(target_os = "macos") { CursorGrabMode::Locked } else { CursorGrabMode::Confined } } else { CursorGrabMode::None };
     let shown = !playing && !d.is_pad();
-    if w.cursor_options.grab_mode != grab {
-        w.cursor_options.grab_mode = grab;
+    if cursor.grab_mode != grab {
+        cursor.grab_mode = grab;
     }
-    if w.cursor_options.visible != shown {
-        w.cursor_options.visible = shown;
+    if cursor.visible != shown {
+        cursor.visible = shown;
     }
     if playing && grab == CursorGrabMode::Confined {
         let middle = Vec2::new(w.width(), w.height()) / 2.0;
@@ -664,7 +664,7 @@ fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<
     }
 }
 
-fn leave(mut play: ResMut<Play>, mut closing: EventReader<bevy::window::WindowCloseRequested>, mut exit: EventWriter<AppExit>) {
+fn leave(mut play: ResMut<Play>, mut closing: MessageReader<bevy::window::WindowCloseRequested>, mut exit: MessageWriter<AppExit>) {
     if closing.read().next().is_some() {
         // Friends are told, rather than left to wonder.
         play.go_home();

@@ -13,7 +13,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-iron_town ember_atoll hush}")
+GAMES=("${@:-iron_town hush}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 
@@ -25,7 +25,6 @@ fi
 for game in "${GAMES[@]}"; do
   case "$game" in
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
-    ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
     hush)        title="Hush";        name=Hush;       server="";           blurb="A dark first-person roguelike under a town that does not dream" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac

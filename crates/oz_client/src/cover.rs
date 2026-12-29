@@ -236,7 +236,7 @@ fn demo(
 
 /// `OPNIX_SHOTS=dir`: once the match is live, saves `OPNIX_SHOT_COUNT` screenshots (default 6)
 /// `OPNIX_SHOT_EVERY` seconds apart (default 0.4) after a 3 s settle, then quits.
-fn demo_photos(mut commands: Commands, time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut taken: Local<u32>, mut exit: EventWriter<AppExit>) {
+fn demo_photos(mut commands: Commands, time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut taken: Local<u32>, mut exit: MessageWriter<AppExit>) {
     let Ok(dir) = std::env::var("OPNIX_SHOTS") else { return };
     // Horde runs are played at night; the results (and extraction's shop) come after.
     if !matches!(state.phase, Phase::Live | Phase::Night | Phase::Won) {

@@ -36,7 +36,7 @@ use crate::{
     settings::Settings,
     view::{ViewState, WorldCamera},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -366,7 +366,7 @@ impl Kit<'_, '_, '_> {
         let (intensity, life) = (spec.intensity, spec.life);
         self.commands.spawn((
             MatchEntity,
-            PointLight { color, intensity, range: spec.range, shadows_enabled: false, ..default() },
+            PointLight { color, intensity, range: spec.range, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(at),
             Flare { life, initial: life, intensity, shiver: spec.flicker, flicker: self.rng.range(0.0, TAU) },
         ));
@@ -381,14 +381,14 @@ fn body_near(bodies: &[(u8, u8, Vec3, Quat)], at: Vec3, within: f32) -> Option<(
 #[allow(clippy::too_many_arguments)]
 fn react(
     time: Res<Time>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     mut commands: Commands,
     art: Res<Art>,
     mats: Option<Res<Mats>>,
     (settings, map, role, recent): (Res<Settings>, Res<Map>, Res<NetRole>, Res<crate::actors::RecentBolts>),
     (mut punch, mut popups): (ResMut<Punch>, ResMut<Popups>),
     mut view: ResMut<ViewState>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut flinches: ResMut<Flinches>,
     local: Query<&Player, With<LocalPlayer>>,
     bodies: Query<(&Player, &Transform, &Health)>,
@@ -1072,7 +1072,7 @@ fn spawn_overlay(mut commands: Commands) {
             MatchEntity,
             PopupText(i),
             Text::new(""),
-            TextFont { font_size: 18.0, ..default() },
+            TextFont { font_size: FontSize::Px(18.0), ..default() },
             TextColor(Color::WHITE),
             TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.8) },
             Node { position_type: PositionType::Absolute, ..default() },
@@ -1114,7 +1114,7 @@ fn spawn_overlay(mut commands: Commands) {
             root.spawn((
                 XpText,
                 Text::new("+100"),
-                TextFont { font_size: 22.0, ..default() },
+                TextFont { font_size: FontSize::Px(22.0), ..default() },
                 TextColor(Color::srgb(1.0, 0.85, 0.35)),
                 TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) },
                 Node { position_type: PositionType::Absolute, left: Val::Px(-6.0), top: Val::Px(38.0), ..default() },
@@ -1122,7 +1122,7 @@ fn spawn_overlay(mut commands: Commands) {
             root.spawn((
                 StreakText,
                 Text::new(""),
-                TextFont { font_size: 13.0, ..default() },
+                TextFont { font_size: FontSize::Px(13.0), ..default() },
                 TextColor(Color::srgb(1.0, 0.55, 0.4)),
                 TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) },
                 Node { position_type: PositionType::Absolute, left: Val::Px(-6.0), top: Val::Px(64.0), ..default() },
@@ -1188,7 +1188,7 @@ fn show_popups(
         let fade = (1.0 - ((p.age - life * 0.6) / (life * 0.4)).clamp(0.0, 1.0)).powf(1.5);
         color.0 = tint.with_alpha(fade);
         let size = (if p.kill || p.head { 22.0 } else { 17.0 } + (p.shown / 12.0).min(8.0)) * (1.0 + 0.6 * p.pop * p.pop);
-        font.font_size = size.round();
+        font.font_size = FontSize::Px(size.round());
         let x = (ndc.x + 1.0) * 50.0;
         let y = (1.0 - ndc.y) * 50.0;
         node.left = Val::Percent(x);
@@ -1294,7 +1294,7 @@ fn show_confirm(
 #[allow(clippy::too_many_arguments)]
 fn demo(
     time: Res<Time<Real>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     map: Res<Map>,
     role: Res<NetRole>,
     mut state: ResMut<MatchState>,
@@ -1432,7 +1432,7 @@ fn aftermath(
 
 /// Grenades and canisters clink each time they skip off the ground. Read from
 /// how the thrown thing moves on this machine, so it works online too.
-fn clinks(projectiles: Query<(Entity, &Transform, &Projectile)>, time: Res<Time>, mut sounds: EventWriter<PlaySfx>, mut last: Local<HashMap<Entity, (Vec3, f32)>>) {
+fn clinks(projectiles: Query<(Entity, &Transform, &Projectile)>, time: Res<Time>, mut sounds: MessageWriter<PlaySfx>, mut last: Local<HashMap<Entity, (Vec3, f32)>>) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;

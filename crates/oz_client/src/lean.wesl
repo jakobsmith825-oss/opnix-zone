@@ -2,46 +2,39 @@
 // shiny things, without what no game here has: glass, clear coats, brushed metal, light maps.
 // Nothing is asked of a light that does not reach, or of anything the fog has altogether.
 
-#define_import_path oz_client::lean
+import bevy_pbr::{
+    render::{
+        clustered_forward as clustering,
+        mesh_bindings::mesh,
+        mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+        mesh_view_bindings as view_bindings,
+        mesh_view_types,
+        pbr_ambient::ambient_light,
+        pbr_types,
+        shadows,
+    },
+};
 
-#import bevy_pbr::{
-    ambient::ambient_light,
-    clustered_forward as clustering,
-    mesh_bindings::mesh,
-    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_view_bindings as view_bindings,
-    mesh_view_types,
-    pbr_functions::{apply_fog, premultiply_alpha},
-    pbr_types,
-    shadows,
-}
-#ifdef IRRADIANCE_VOLUME
-#endif
-#ifdef TONEMAP_IN_SHADER
-#import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither}
-#import bevy_render::maths::powsafe
-#endif
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-#import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
-#import bevy_pbr::ssao_utils::ssao_multibounce
-#endif
+@if(DISTANCE_FOG) import bevy_pbr::render::pbr_functions::apply_fog;
+@if(PREMULTIPLY_ALPHA) import bevy_pbr::render::pbr_functions::premultiply_alpha;
+@if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::{tone_mapping, screen_space_dither};
+@if(TONEMAP_IN_SHADER) import bevy_render::maths::powsafe;
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION) import bevy_pbr::ssao::utils::ssao_multibounce;
 
 const FLAT: f32 = 0.31830989;
 
-#ifdef IRRADIANCE_VOLUME
 // The light worked out beforehand, where there is some. Not by way of the clusters, as Bevy goes:
-// it counts the volumes there without ever writing down which (0.16), and what is read instead is
-// some lamp's number, so the light came and went with how many lamps were lit.
+// there is never more than a volume or two, and to ask those is quicker than to look them up.
+@if(IRRADIANCE_VOLUME)
 fn baked(at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     for (var i = 0; i < view_bindings::light_probes.irradiance_volume_count; i = i + 1) {
         let it = &view_bindings::light_probes.irradiance_volumes[i];
         let within = (transpose((*it).light_from_world_transposed) * vec4<f32>(at, 1.0)).xyz;
         if (all(abs(within) <= vec3<f32>(0.5))) {
-#ifdef MULTIPLE_LIGHT_PROBES_IN_ARRAY
+            @if(MULTIPLE_LIGHT_PROBES_IN_ARRAY)
             let picture = view_bindings::irradiance_volumes[(*it).cubemap_index];
-#else
+            @if(!MULTIPLE_LIGHT_PROBES_IN_ARRAY)
             let picture = view_bindings::irradiance_volume;
-#endif
             let whole = vec3<f32>(textureDimensions(picture));
             let size = whole / vec3<f32>(1.0, 2.0, 3.0);
             let spot = clamp((within + 0.5) * size, vec3<f32>(0.5), size - 0.5) / whole;
@@ -55,7 +48,6 @@ fn baked(at: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     }
     return vec3<f32>(0.0);
 }
-#endif
 
 struct Skin {
     color: vec4<f32>,
@@ -116,12 +108,12 @@ fn lit(s: Skin, p: Seen, view_far: vec3<f32>) -> vec3<f32> {
     let shaded = (mesh[p.instance].flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
 
     var light = vec3<f32>(0.0);
-    let cluster = clustering::fragment_cluster_index(p.frag.xy, view_z, ortho);
+    let cluster = clustering::view_fragment_cluster_index(p.frag.xy, view_z, ortho);
     let range = clustering::unpack_clusterable_object_index_ranges(cluster);
     // Said with `if`s inside one another: some drivers never come out of a loop with `continue`s.
-    for (var i = range.first_point_light_index_offset; i < range.first_reflection_probe_index_offset; i = i + 1u) {
+    for (var i = range.first_point_light_index_offset; i < range.first_rect_light_index_offset; i = i + 1u) {
         let id = clustering::get_clusterable_object_id(i);
-        let it = &view_bindings::clusterable_objects.data[id];
+        let it = &view_bindings::clustered_lights.data[id];
         let to = (*it).position_radius.xyz - p.at.xyz;
         let far2 = max(dot(to, to), 0.0001);
         let reach = far2 * (*it).color_inverse_square_range.w;
@@ -143,9 +135,9 @@ fn lit(s: Skin, p: Seen, view_far: vec3<f32>) -> vec3<f32> {
             }
             if (k > 0.0 && shaded && ((*it).flags & mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
                 if (spot) {
-                    k *= shadows::fetch_spot_shadow(id, p.at, p.flat_n, (*it).shadow_map_near_z);
+                    k *= shadows::fetch_spot_shadow(id, p.at, p.flat_n, (*it).shadow_map_near_z, p.frag.xy);
                 } else {
-                    k *= shadows::fetch_point_shadow(id, p.at, p.flat_n);
+                    k *= shadows::fetch_point_shadow(id, p.at, p.flat_n, p.frag.xy);
                 }
             }
             light += one(l, n, v, nv5, a, dull, f0) * (*it).color_inverse_square_range.rgb * k;
@@ -158,19 +150,17 @@ fn lit(s: Skin, p: Seen, view_far: vec3<f32>) -> vec3<f32> {
         if (dot(n, l) > 0.0 && dot((*it).color.rgb, vec3<f32>(1.0)) > 0.0) {
             var k = 1.0;
             if (shaded && ((*it).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-                k = shadows::fetch_directional_shadow(i, p.at, p.flat_n, view_z);
+                k = shadows::fetch_directional_shadow(i, p.at, p.flat_n, view_z, p.frag.xy);
             }
             light += one(l, n, v, nv5, a, dull, f0) * (*it).color.rgb * k;
         }
     }
 
     var open = vec3<f32>(1.0);
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-    open = ssao_multibounce(textureLoad(screen_space_ambient_occlusion_texture, vec2<i32>(p.frag.xy), 0i).r, s.color.rgb);
-#endif
-#ifdef IRRADIANCE_VOLUME
+    @if(SCREEN_SPACE_AMBIENT_OCCLUSION)
+    open = ssao_multibounce(textureLoad(view_bindings::screen_space_ambient_occlusion_texture, vec2<i32>(p.frag.xy), 0i).r, s.color.rgb);
+    @if(IRRADIANCE_VOLUME)
     light += baked(p.at.xyz, n) * dull * open;
-#endif
     light += ambient_light(p.at, n, v, nv, dull, f0, s.rough, open);
 
     let glow = s.emissive.rgb * s.color.a * mix(1.0, view_bindings::view.exposure, s.emissive.a);
@@ -182,29 +172,28 @@ fn painted(s: Skin, p: Seen) -> vec4<f32> {
     let view_far = view_bindings::view.world_position.xyz - p.at.xyz;
     var out = s.color;
     var clear = true;
-#ifdef DISTANCE_FOG
+    @if(DISTANCE_FOG)
     let foggy = (s.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u;
+    @if(DISTANCE_FOG)
     let fog = &view_bindings::fog;
     // Nothing of it is left: only the colour of the fog.
+    @if(DISTANCE_FOG)
     clear = !(foggy && (*fog).mode == mesh_view_types::FOG_MODE_LINEAR && (*fog).base_color.a >= 1.0 && dot(view_far, view_far) >= (*fog).be.y * (*fog).be.y);
-#endif
     if (clear && (s.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u) {
         out = vec4<f32>(lit(s, p, view_far), out.a);
     }
-#ifdef DISTANCE_FOG
+    @if(DISTANCE_FOG)
     if (foggy) {
-        out = apply_fog(view_bindings::fog, out, p.at.xyz, view_bindings::view.world_position.xyz);
+        out = apply_fog(view_bindings::fog, out, p.at.xyz, view_bindings::view.world_position.xyz, p.frag.xy);
     }
-#endif
-#ifdef TONEMAP_IN_SHADER
-    out = tone_mapping(out, view_bindings::view.color_grading);
-#ifdef DEBAND_DITHER
-    let even = powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(p.frag.xy);
-    out = vec4<f32>(powsafe(even, 2.2), out.a);
-#endif
-#endif
-#ifdef PREMULTIPLY_ALPHA
+    @if(TONEMAP_IN_SHADER) {
+        out = tone_mapping(out, view_bindings::view.color_grading);
+        @if(DEBAND_DITHER) {
+            let even = powsafe(out.rgb, 1.0 / 2.2) + screen_space_dither(p.frag.xy);
+            out = vec4<f32>(powsafe(even, 2.2), out.a);
+        }
+    }
+    @if(PREMULTIPLY_ALPHA)
     out = premultiply_alpha(s.flags, out);
-#endif
     return out;
 }

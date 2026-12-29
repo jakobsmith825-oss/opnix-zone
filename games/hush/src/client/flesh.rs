@@ -5,7 +5,7 @@
 //! clay (blades, ribs, rags, rope) is drawn out by [`Shape`] itself.
 
 use super::fair::noise;
-use bevy::{asset::RenderAssetUsages, prelude::*, render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues}};
+use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology, VertexAttributeValues}, prelude::*};
 use oz_client::art::Baked;
 use oz_core::worldgen::srgb_to_linear;
 use std::f32::consts::TAU;
