@@ -67,6 +67,21 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     if s.frames < 4 || name == "title" {
         return;
     }
+    if name == "front" {
+        // The pages before a game: `front:0:FRIENDS`.
+        let f = &mut play.front;
+        f.code = ['K', '7', 'Q', '4', 'M', 'Z'].map(Some);
+        f.doors = vec![("ROWAN".into(), 2, String::new())];
+        f.word = "KNOCKING...".into();
+        f.page = match what.as_str() {
+            "FRIENDS" => super::FrontPage::Friends,
+            "DOOR" => super::FrontPage::Door,
+            "KNOCK" => super::FrontPage::Knocking,
+            "SHUT" => super::FrontPage::Shut,
+            _ => super::FrontPage::Title,
+        };
+        return;
+    }
     s.t += time.delta_secs();
     if !s.begun {
         s.begun = true;
@@ -86,6 +101,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             return;
         }
         play.begin(0, save);
+        play.front.with = super::Whose::Nobody;
         if name == "host" {
             play.open_door();
         }
@@ -96,6 +112,26 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             g.enter(floor);
         }
         pose(g, name, &what);
+        if name == "friends" {
+            // The three others, doing something each: `friends:4` or `friends:4:FIGHT`, `DOWN`, `WALK`.
+            place(g);
+            for (i, (who, w)) in [("TOBIAS", Weapon::Greatblade), ("ILSE", Weapon::Handbell), ("PERRIN", Weapon::Axe)].into_iter().enumerate() {
+                let mut save = veteran(floor);
+                save.name = who.into();
+                let id = save.gain(What::Arm(w), 1, Vec::new(), None);
+                save.wear(id);
+                let Some(seat) = g.join(save) else { continue };
+                let (at, yaw) = (g.body.at, g.body.yaw);
+                if let Some(o) = g.others.iter_mut().find(|o| o.id == seat) {
+                    o.far = true;
+                    let way = ahead(yaw + 0.42 * (1.0 - i as f32));
+                    (o.body.at, o.body.yaw) = (at + way * 2.7, toward(-way) + [0.5, 0.0, 2.6][i]);
+                    if what == "DOWN" && i == 1 {
+                        o.down = Some(crate::sim::party::Down { t: 3.0, lift: 0.7 });
+                    }
+                }
+            }
+        }
         let mut look = None;
         if name == "at" {
             // at:FLOOR:X/Y/DEGREES, in cells.
@@ -122,6 +158,22 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     if name == "gore" && let Some(g) = &play.game && let Some(f) = g.foes.iter().min_by(|a, b| a.at.distance(g.body.at).total_cmp(&b.at.distance(g.body.at))) {
         play.look = (toward(f.at - g.body.at), -0.25);
         (eye.yaw, eye.pitch) = play.look;
+    }
+    if matches!(name, "guest" | "host") && let Some(g) = &play.game && let Some(o) = g.others.first() {
+        // They look at each other.
+        let look = (toward(o.body.at - g.body.at), 0.0);
+        if s.frames % 60 == 0 {
+            info!("{} sees {} at {:.2} m; {} foes", g.save.name, o.save.name, o.body.at.distance(g.body.at), g.foes.len());
+        }
+        play.look = look;
+        (eye.yaw, eye.pitch) = look;
+    }
+    if name == "friends" && let Some(g) = &mut play.game {
+        // Each at a different place in what they do.
+        for (i, o) in g.others.iter_mut().enumerate().filter(|_| what == "FIGHT") {
+            let t = (s.t * 0.6 + i as f32 * 0.33) % 1.2;
+            (o.body.now, o.body.t) = (crate::sim::hero::Do::Strike { blow: i, heavy: false, landed: t > 0.2 }, t);
+        }
     }
     let press = |d: &mut Devices, held: &mut Vec<Bind>, bind: Bind| {
         d.press(bind);
@@ -161,6 +213,13 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         "talk" => g.open(Page::Talk(Who::Hesk)),
         "shop" => g.open(Page::Shop { who: Who::Bram, selling: false }),
         "pause" => g.open(Page::Pause),
+        "party" => {
+            g.door = crate::sim::game::Door { open: true, code: Some("K7Q-4MZ".into()), invite: true, word: String::new(), pings: vec![(1, 34)] };
+            let mut save = veteran(3);
+            save.name = "TOBIAS".into();
+            g.join(save);
+            g.open(Page::Party);
+        }
         "lord" => {
             // At the guardian's door, looking in.
             if let Some(i) = g.foes.iter().position(|f| f.kind.is_lord()) {

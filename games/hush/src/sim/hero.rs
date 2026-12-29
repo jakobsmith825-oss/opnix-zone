@@ -962,6 +962,7 @@ impl Game {
             // Their own machine says whether they got out of the way.
             return Taken::Dodged;
         }
+        let harm = harm * self.evened().1;
         let (safe, clean) = self.body.safe(&self.sum, self.rules.window);
         if safe {
             if clean && self.body.answer < ANSWER - 0.2 {
@@ -1093,12 +1094,13 @@ impl Game {
         if !self.foes[i].solid() {
             return 0.0;
         }
+        let even = self.evened().0;
         let foe = &mut self.foes[i];
         let to = (hit.from - foe.at).normalize_or_zero();
         let behind = foe.awake() && to.dot(ahead(foe.yaw)) < -0.25 || !foe.awake() && foe.kind != Kind::Straw;
         let reeling = matches!(foe.state, State::Reel { .. });
         let open = matches!(foe.state, State::Rest { .. });
-        let mut harm = hit.harm;
+        let mut harm = hit.harm * even;
         let mut shake = hit.shake;
         let mut great = false;
         if hit.element != Element::None && hit.element == facts.weak {

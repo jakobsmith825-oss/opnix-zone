@@ -1009,7 +1009,7 @@ fn title_page(s: &mut Sheet, v: &View, d: &Devices, now: f32) {
             }
         }
     }
-    let (x, y) = (44, h * 22 / 100);
+    let (x, y) = (44, h * 15 / 100);
     let mut at = x;
     for (i, c) in "HUSH".chars().enumerate() {
         // The last letter is not quite there.

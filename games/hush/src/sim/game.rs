@@ -8,12 +8,12 @@ use super::{
     hero::Body,
     map::{Floor, Prop, Tile, ahead, toward},
     menu::{Goods, MenuInput, Open, Page, Tab, Then},
-    save::Save,
+    save::{Save, usual_harm, usual_life},
     town,
 };
 use crate::data::{
     arms::{Element, Path},
-    foes::{Kind, Missile},
+    foes::{Able, Kind, Missile},
     magic::Spell,
     gear::{Trait, Use, What},
     perks::{Perk, Sum},
@@ -174,6 +174,15 @@ pub struct Friend {
     pub at: Vec2,
     pub left: f32,
     pub wait: f32,
+}
+
+/// How many more foes there are on a floor for each friend, and how much more life each has.
+const MORE_FOES: f32 = 0.22;
+
+fn party_life(kind: Kind, others: usize) -> f32 {
+    // The first friend makes the most difference: from then on somebody is always free to hit.
+    let (lord, rest) = [(1.0, 1.0), (2.3, 1.8), (3.2, 2.15), (3.9, 2.4)][others.min(3)];
+    if kind.is_lord() { lord } else { rest }
 }
 
 /// The way friends come in, as far as a page has to know.
@@ -350,8 +359,21 @@ impl Game {
         let level = self.level();
         let spawns = self.floor.foes.clone();
         self.foes.clear();
+        // There are more of them when there are more of you: here and there one has company.
+        let more = self.others.len() as f32 * MORE_FOES;
+        let mut owed = 0.0;
         for (kind, at) in spawns {
             self.add_foe(kind, at, level);
+            if kind.is_lord() || kind == Kind::Straw || kind.can(Able::Hides) || kind.can(Able::Stone) {
+                continue;
+            }
+            owed += more;
+            if owed >= 1.0 {
+                owed -= 1.0;
+                let beside = at + Vec2::from_angle(self.rng.range(0.0, 6.28)) * 1.4;
+                let beside = if self.floor.clear(at, beside, 0.4) { beside } else { at + Vec2::new(0.3, 0.2) };
+                self.add_foe(kind, beside, level);
+            }
         }
     }
 
@@ -362,11 +384,31 @@ impl Game {
         if kind.is_lord() || kind == Kind::Straw {
             foe.yaw = toward(self.floor.start - at);
         }
-        // There is more of it when there are more of you.
-        foe.max *= 1.0 + self.others.len() as f32 * if kind.is_lord() { 0.8 } else { 0.55 };
+        foe.max *= party_life(kind, self.others.len());
         foe.life = foe.max;
         self.foes.push(foe);
         id
+    }
+
+    /// Somebody came or went: what is still standing is as much as it should be for those
+    /// who are here now, and as hurt as it was.
+    pub(super) fn regauge(&mut self, before: usize) {
+        for foe in &mut self.foes {
+            let k = party_life(foe.kind, self.others.len()) / party_life(foe.kind, before);
+            (foe.life, foe.max) = (foe.life * k, foe.max * k);
+        }
+    }
+
+    /// A friend far above this place, or far below it, is brought nearer to it: how much of
+    /// their blows counts, and how much of what comes at them. The host sets the pace, and is
+    /// left as they are.
+    pub fn evened(&self) -> (f32, f32) {
+        if self.me == 0 || self.others.is_empty() || self.in_town() {
+            return (1.0, 1.0);
+        }
+        let (own, here) = (self.save.level as f32, self.level());
+        let as_if = own.clamp((here - 2.0).max(1.0), here + 4.0);
+        (usual_harm(as_if) / usual_harm(own), usual_life(own) / usual_life(as_if))
     }
 
     /// Writes what the body has left into the save.

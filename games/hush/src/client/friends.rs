@@ -144,9 +144,11 @@ pub fn walk(
             *t = Transform::from_translation(v3(f.at, 0.0)).with_rotation(Quat::from_rotation_y(f.yaw) * f.doll.lean()).with_scale(Vec3::splat(f.doll.scale));
         }
         if fit.lit {
+            // Two lamps side by side are not twice as bright to eyes that are used to one.
+            let gap = play.game.as_ref().map_or(9.0, |g| g.body.at.distance(f.at));
             let hand = f.at + front * 0.35 - Vec2::new(-front.y, front.x) * 0.25;
             let flicker = 1.0 + (now * 11.0 + f32::from(o.id)).sin() * 0.04 + (now * 6.3).sin() * 0.03;
-            shines.0.push(Lamp { at: v3(hand, if o.down.is_some() { 0.45 } else { 1.15 }), color: [1.0, 0.66, 0.32], power: 0.85 * flicker, reach: 11.0 });
+            shines.0.push(Lamp { at: v3(hand, if o.down.is_some() { 0.45 } else { 1.15 }), color: [1.0, 0.66, 0.32], power: 0.42 * flicker * (0.35 + 0.65 * smooth((gap - 1.0) / 4.0)), reach: 11.0 });
         }
         f.drip += dt;
         if f.drip > 0.12 {

@@ -548,7 +548,7 @@ impl Game {
                         ("THE STORY AND THE STAIR ARE THEIRS. YOUR OWN WAIT WHERE YOU LEFT THEM.".into(), Tone::Dim),
                     ]
                 } else if self.door.open {
-                    let mut all = vec![(self.door.code.clone().unwrap_or_else(|| "THIS HOUSE ONLY".into()), Tone::Gold), ("SAY THIS TO A FRIEND. THEY CHOOSE PLAY WITH FRIENDS, THEN JOIN, AND TYPE IT.".into(), Tone::Plain), ("ANYONE ON THE SAME HOME NETWORK SEES YOUR DOOR WITHOUT IT.".into(), Tone::Dim)];
+                    let mut all = vec![(self.door.code.clone().unwrap_or_else(|| "THIS HOUSE ONLY".into()), Tone::Gold), ("SAY THIS TO A FRIEND. THEY CHOOSE PLAY WITH FRIENDS, JOIN, AND TYPE IT.".into(), Tone::Plain), ("ANYONE ON THE SAME HOME NETWORK SEES YOUR DOOR WITHOUT IT.".into(), Tone::Dim)];
                     if self.door.invite {
                         all.push(("IF A CODE WILL NOT FIND YOU: COPY THE LONG INVITE AND SEND THEM THAT.".into(), Tone::Dim));
                     }
@@ -956,7 +956,7 @@ impl Game {
                 }
                 rows.push((row(if self.alone() { "SHUT THE DOOR" } else { "SHUT THE DOOR, AND ALL GO HOME" }), Some(DoorAsk::Shut)));
             } else {
-                rows.push((Row { tone: Tone::Gold, ..row("OPEN MY DOOR") }, Some(DoorAsk::Open)));
+                rows.push((Row { tone: Tone::Gold, right: "HOST".into(), ..row("OPEN MY DOOR") }, Some(DoorAsk::Open)));
             }
         }
         let mut all: Vec<(u8, &Save)> = std::iter::once((self.me, &self.save)).chain(self.others.iter().map(|o| (o.id, &o.save))).collect();
@@ -1242,7 +1242,7 @@ impl Front {
             }
             FrontPage::Friends => {
                 v.title = "NOBODY SHOULD GO DOWN ALONE".into();
-                v.rows = vec![row("OPEN MY DOOR"), row("KNOCK ON A FRIEND'S DOOR")];
+                v.rows = vec![Row { right: "HOST".into(), ..row("OPEN MY DOOR") }, Row { right: "JOIN".into(), ..row("KNOCK ON A FRIEND'S DOOR") }];
                 v.detail = if self.at == 0 {
                     vec![("YOUR NIGHT".into(), Tone::Gold), ("YOU GET A CODE. UP TO THREE FRIENDS TYPE IT AND COME IN, NOW OR LATER.".into(), Tone::Plain), ("IT IS YOUR STORY AND YOUR STAIR.".into(), Tone::Dim)]
                 } else {

@@ -218,10 +218,14 @@ impl Game {
         save.life = save.life.max(1.0);
         let sum = save.sum();
         let at = self.beside(id);
+        let before = self.others.len();
         let name = save.name.clone();
         let mut soul = Soul::stranger(id, save, sum, at);
-        (soul.body.yaw, soul.fx, soul.shared) = (self.body.yaw, vec![Fx::Enter], 1);
+        // The first thing they see is a face they know.
+        let yaw = if at.distance(self.body.at) > 0.3 { super::map::toward(self.body.at - at) } else { self.body.yaw };
+        (soul.body.yaw, soul.fx, soul.shared) = (yaw, vec![Fx::Enter], 1);
         self.others.push(soul);
+        self.regauge(before);
         self.with(id, |g| {
             g.restock();
             g.walk_flow();
@@ -238,6 +242,7 @@ impl Game {
         let n = self.others.iter().position(|o| o.id == id)?;
         self.with(id, Game::keep_body);
         let soul = self.others.remove(n);
+        self.regauge(self.others.len() + 1);
         self.drops.retain(|d| d.whose != id);
         let line = format!("{} WENT HOME.", soul.save.name);
         self.note(line.clone());
@@ -256,7 +261,11 @@ impl Game {
     }
     pub(super) fn around(&self, at: Vec2, yaw: f32, id: u8) -> Vec2 {
         let turn = [0.0, 1.57, -1.57, 3.14][usize::from(id) % 4];
-        [1.3, 0.8].into_iter().map(|far| at + ahead(yaw + turn) * far).find(|to| self.floor.tile_at(*to).walks()).unwrap_or(at)
+        // Any side of them will do that is really clear of the walls, and that one could walk to.
+        let sides = [0.0, 0.8, -0.8, 1.57, -1.57, 2.4, -2.4, 3.14];
+        let spots = sides.iter().flat_map(|more| [1.5f32, 1.0].map(|far| at + ahead(yaw + turn + more) * far));
+        let taken = |to: Vec2| self.floor.props.iter().any(|p| p.prop.bulk(p.used).is_some_and(|w| p.at.distance(to) < w + super::hero::WIDE));
+        spots.map(|to| (to, self.floor.slide(to, super::hero::WIDE + 0.15, false))).find(|(to, slid)| to.distance(*slid) < 0.02 && !taken(*slid) && self.floor.clear(at, *to, 0.3)).map_or(at, |(to, _)| to)
     }
 
     /// One sixtieth of a second for all of them. A page stops only whoever is reading it.
