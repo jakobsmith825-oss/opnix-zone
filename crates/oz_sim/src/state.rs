@@ -107,6 +107,10 @@ pub struct Rules {
     /// supplies to spend (see `war`). Set together with `domination`.
     #[serde(default)]
     pub battle: bool,
+    /// Only the host picks the custom game or forged map; otherwise any guest can bring one of
+    /// their own to the lobby.
+    #[serde(default)]
+    pub host_picks: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
@@ -343,8 +347,10 @@ pub enum PlayerCommand {
     War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
-    /// Host only: custom games and forged maps.
+    /// Custom games and forged maps. The host's, but for [`CustomOrder::Bring`].
     Custom(CustomOrder),
+    /// Give a custom game or a map to the others, or ask for theirs (see [`crate::share`]).
+    Share(crate::share::ShareOrder),
     /// Forge: build something.
     Forge(crate::forge::ForgeOrder),
 }
@@ -355,6 +361,9 @@ pub enum CustomOrder {
     Variant(crate::custom::Variant),
     /// In the lobby: play on this forged map (`None`: back to the game's own maps).
     Map(Option<oz_core::forge::ForgeMap>),
+    /// In any lobby: play this game, on this map, whichever of the two it has. Guests can too,
+    /// unless [`Rules::host_picks`].
+    Bring(crate::share::Creation),
     /// From the lobby into Forge, with the map that is picked.
     Edit,
     /// From Forge to the lobby, to play on what was built.
@@ -402,6 +411,8 @@ pub enum LobbyAction {
     ReturnToLobby,
     /// Host only: toggle teammate revives in a casual team match.
     TeamRevives,
+    /// Host only: may guests pick a custom game or a map of their own?
+    HostPicks,
     /// Local host only, in a casual lobby: switch between playing and observing.
     Observe,
 }

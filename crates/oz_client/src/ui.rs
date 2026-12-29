@@ -88,6 +88,10 @@ pub enum Screen {
     /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
     Games,
     RuleBook,
+    /// One game or map: play it, send it, keep it; and the list of what friends sent (see
+    /// `share_ui`).
+    Share,
+    Inbox,
 }
 
 /// What a forged map is being chosen for.
@@ -259,6 +263,7 @@ pub enum Act {
     Theater(crate::theater::TheaterAction),
     Forge(crate::forge::ForgeAct),
     Custom(crate::custom_ui::CustomAct),
+    Share(crate::share_ui::ShareAct),
 }
 
 impl Act {
