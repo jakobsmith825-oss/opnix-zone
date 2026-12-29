@@ -426,7 +426,7 @@ pub const TINTS: [(&str, [f32; 3]); 13] = [
 ];
 
 /// One thing in a level.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Piece {
     pub kind: Kind,
     pub skin: Skin,
@@ -476,7 +476,7 @@ impl Piece {
     }
 
     /// Everything within the limits [`Kind::params`] gives.
-    fn sane(mut self) -> Self {
+    pub fn sane(mut self) -> Self {
         let params = self.kind.params();
         for (i, slot) in self.p.iter_mut().enumerate() {
             *slot = params.get(i).map_or(0, |d| (*slot).clamp(d.min, d.max));
@@ -554,7 +554,7 @@ impl Default for Level {
     }
 }
 
-fn clean(text: &str, max: usize) -> String {
+pub fn clean(text: &str, max: usize) -> String {
     text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(max).collect::<String>().trim().to_string()
 }
 
@@ -662,6 +662,11 @@ impl Level {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::from_bytes_even_empty(bytes)?.checked()
+    }
+
+    /// One that is only being started may have nothing in it yet.
+    pub fn from_bytes_even_empty(bytes: &[u8]) -> Option<Self> {
         let mut at = 0;
         let mut byte = || {
             at += 1;
@@ -710,7 +715,8 @@ impl Level {
                 return None;
             }
         }
-        level.checked()
+        level.world = level.world.min(crate::campaign::WORLDS.len() as u8 - 1);
+        Some(level)
     }
 
     /// The level as text to paste to a friend.

@@ -28,6 +28,8 @@ pub struct Script {
     aerial: bool,
     /// Frames of mashing left, and the dice for it.
     monkey: (u32, u32),
+    /// The stretch the pilot was put on last, while it rolls all of them.
+    cruise: Option<u32>,
 }
 
 pub fn install(app: &mut App) {
@@ -36,7 +38,7 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1) })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1), cruise: None })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
         .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read_menu).before(bevy::ui::UiSystems::Focus))
         .add_systems(PostUpdate, above.before(TransformSystems::Propagate));
@@ -79,6 +81,16 @@ fn play(
     script.held.retain(|(_, left)| *left > 0);
     for key in up {
         keys.release(key);
+    }
+    if let Some(last) = script.cruise {
+        commands.queue(move |world: &mut World| {
+            let now = world.resource::<crate::endless::Trek>().stretch();
+            let going = world.resource::<crate::race::Run>().phase != crate::race::Phase::Count(999.0);
+            if now != last && going {
+                world.resource_mut::<Script>().cruise = Some(now);
+                crate::endless::autopilot(world);
+            }
+        });
     }
     if script.monkey.0 > 0 {
         script.monkey.0 -= 1;
@@ -263,6 +275,33 @@ fn play(
             script.wait = 1;
         }
         "aerial" => script.aerial = true,
+        // `room host`, `room join 127.0.0.1`, `room endless`, `room build`, `room race`, `room ready`, `room start`.
+        "room" => {
+            let (what, more) = (word(1).to_string(), word(2).to_string());
+            commands.queue(move |world: &mut World| {
+                let settings = world.resource::<crate::save::Settings>().clone();
+                let mut club = world.resource_mut::<crate::online::Club>();
+                match what.as_str() {
+                    "host" => club.host(&settings),
+                    "join" => club.join(&more),
+                    "endless" => club.pick_endless(crate::endless::Plan::new(&settings)),
+                    "site" => club.open_site(&crate::level::Level { name: more, ..campaign::all()[0].level.clone() }, None),
+                    "build" => club.build(),
+                    "race" => club.tell(crate::online::Up::RaceSite),
+                    "ready" => club.ready(),
+                    "start" => club.start(),
+                    "end" => club.end(),
+                    _ => {
+                        let level = world.resource::<crate::editor::Editor>().level.to_bytes();
+                        let sum = level.iter().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(*b as u32));
+                        let club = world.resource::<crate::online::Club>();
+                        let who: Vec<String> = club.room.members.iter().map(|m| format!("{} {}M{}{}", m.name, m.far, if m.racing { " racing" } else { "" }, if m.building { " building" } else { "" })).collect();
+                        eprintln!("ROOM {what}: {:?} round {} on {} with {who:?}, editor {} bytes sum {sum:x}, trouble {:?}", club.room.part, club.room.round, club.room.level, level.len(), club.trouble);
+                    }
+                }
+            });
+            script.wait = 2;
+        }
         "endless" => {
             let order = crate::endless::launch(&settings, Some(crate::endless::Plan { seed: 5, ..crate::endless::Plan::new(&settings) }));
             launch.write(order);
@@ -270,6 +309,11 @@ fn play(
         }
         // The pilot rolls whatever stretch it is on.
         "autopilot" => commands.queue(|world: &mut World| crate::endless::autopilot(world)),
+        // ...and every one after it.
+        "cruise" => {
+            script.cruise = Some(u32::MAX);
+            script.wait = 1;
+        }
         // The pilot rolls this player's marble in a race with others.
         "autoroom" => {
             let level = race.level.clone();

@@ -13,6 +13,7 @@ use crate::{
     save::{self, Profile, Settings},
     sound::{Fx, Speaker},
     stage::{Builder, Kit, Stage, model},
+    together::{Change, Hand},
     ui::{self, DIM, INK, cap, paint, text},
 };
 use bevy::{
@@ -523,6 +524,48 @@ impl Editor {
         true
     }
 
+    pub fn back(&mut self) -> bool {
+        self.step_back(false)
+    }
+
+    /// The level with what others did to it. It stays theirs when we undo our own.
+    pub fn merge(&mut self, level: Level, foreign: &[Change]) {
+        let chosen = self.chosen.and_then(|i| self.level.pieces.get(i)).map(|p| foreign.iter().fold(*p, |p, c| c.follow(p)));
+        self.chosen = chosen.and_then(|p| level.pieces.iter().position(|q| *q == p));
+        self.pointed = None;
+        if chosen.is_some() && self.chosen.is_none() {
+            // (Somebody took it away while we had hold of it.)
+            self.drag = Drag::No;
+        }
+        for snap in self.undo.iter_mut().chain(&mut self.redo) {
+            for c in foreign {
+                match c {
+                    Change::World(w) => snap.world = *w % 5,
+                    Change::Laws(laws) => laws.iter().enumerate().for_each(|(i, v)| snap.laws.set(i, *v)),
+                    _ => c.pieces(&mut snap.pieces),
+                }
+            }
+        }
+        self.level = level;
+        self.level.par = 0;
+        self.measure();
+        self.stale = true;
+        self.unsaved += 0.001;
+    }
+
+    /// Where we are and what we hold, for others to see.
+    pub fn pointing(&self) -> Hand {
+        let chosen = self.chosen.and_then(|i| self.level.pieces.get(i));
+        match chosen {
+            Some(p) => Hand { at: p.pos().into(), holds: Some((*p).into()) },
+            None if self.tool == Tool::Build => {
+                let p = self.placed()[0];
+                Hand { at: p.pos().into(), holds: Some(p.into()) }
+            }
+            None => Hand { at: (self.cursor.as_vec3() * 0.5).into(), holds: None },
+        }
+    }
+
     pub fn save(&mut self) -> bool {
         self.unsaved = 0.0;
         save::save_level(&self.file, &self.level)
@@ -786,9 +829,9 @@ pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<crate::studio::Studio>().init_resource::<Editor>()
+        app.init_resource::<crate::together::Together>().init_resource::<crate::studio::Studio>().init_resource::<Editor>()
             .add_message::<Edit>()
-            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, grid_lines, look_on, crate::studio::photograph, panel, whereabouts).chain().in_set(Editing).after(crate::race::Racing));
+            .add_systems(Update, (enter, come_back, edit, obey, crate::together::sync, show, preview, frames, grid_lines, look_on, crate::together::helpers, crate::studio::photograph, panel, whereabouts).chain().in_set(Editing).after(crate::race::Racing));
     }
 }
 
@@ -1651,6 +1694,7 @@ fn obey(
     mut pages: ResMut<Pages>,
     mut speaker: ResMut<Speaker>,
     mut scene: ResMut<Scene>,
+    mut club: ResMut<crate::online::Club>,
 ) {
     for order in std::mem::take(&mut editor.orders) {
         let ed = &mut *editor;
@@ -1705,8 +1749,13 @@ fn obey(
                 drop_hand(ed);
                 ed.save();
                 *scene = Scene::Menu;
-                pages.home(Page::Title);
-                pages.push(Page::Workshop(crate::menus::Aim::Solo));
+                if club.building {
+                    club.stop_building();
+                    pages.home(Page::Room);
+                } else {
+                    pages.home(Page::Title);
+                    pages.push(Page::Workshop(crate::menus::Aim::Solo));
+                }
             }
         }
     }

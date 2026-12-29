@@ -242,7 +242,7 @@ pub fn update(
             Bit::TipKey => (tip.map_or(String::new(), |t| t.0), Vec3::splat(0.01)),
             Bit::Tip => (tip.map_or(String::new(), |t| t.1.into()), INK),
             Bit::Fps => (if settings.show_fps && *seat == 0 { format!("{:.0} FPS", frames.0) } else { String::new() }, DIM.lerp(INK, 0.6)),
-            Bit::Clock if matches!(run.source, Source::Endless(_)) => (format!("{:.0} M", trek.far), if trek.best > 20.0 && trek.far > trek.best { accent } else { INK }),
+            Bit::Clock if matches!(run.source, Source::Endless(_)) || online && club.room.endless.is_some() => (format!("{:.0} M", trek.far), if trek.best > 20.0 && trek.far > trek.best { accent } else { INK }),
             Bit::Clock => {
                 let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
                 (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
@@ -250,6 +250,7 @@ pub fn update(
             Bit::Rank(n) => match club.order.get(*n as usize).filter(|_| online && settings.show_board && club.order.len() > 1) {
                 Some(r) => {
                     let end = match (r.time, r.gap) {
+                        _ if r.far.is_some() => format!("{} M{}", r.far.unwrap_or(0), if r.time.is_some() { "  OUT" } else { "" }),
                         (Some(0), _) => "OUT".into(),
                         (Some(ms), _) if *n == 0 => clock(ms),
                         (_, Some(gap)) if *n > 0 => format!("+{gap:.1}"),
@@ -265,6 +266,12 @@ pub fn update(
                 Some((said, _)) => (said.clone(), INK),
                 None => (String::new(), INK),
             },
+            Bit::Under if online && club.room.endless.is_some() && !club.done() => {
+                let falls = trek.falls_left().map(|n| format!("{n} FALL{} LEFT", if n == 1 { "" } else { "S" }));
+                let clock = club.room.last.map(|t| format!("{}:{:02}", t as u32 / 60, t as u32 % 60));
+                let hurry = club.room.last.is_some_and(|t| t < 15.0);
+                (if trek.waits { "THE NEXT STRETCH IS ON ITS WAY".into() } else { clock.into_iter().chain(falls).collect::<Vec<_>>().join("    ") }, if hurry { crate::race::BAD } else { DIM.lerp(INK, 0.5) })
+            }
             Bit::Under if online => match (club.room.last, club.room.cup) {
                 (Some(left), _) if club.room.members.iter().any(|m| m.racing && m.time.is_none()) => (format!("{:.0} SECONDS LEFT", left.ceil()), if left < 10.0 { crate::race::BAD } else { crate::race::GOLD }),
                 (_, cup) if cup > 0 => (format!("RACE {} OF {cup}", club.room.raced + 1), DIM.lerp(INK, 0.5)),
@@ -286,7 +293,7 @@ pub fn update(
                 _ => (String::new(), DIM),
             },
             Bit::Speed => (if settings.show_speed { format!("{:.0} {}", speed * [3.6, 2.237, 1.0][settings.units as usize % 3], ["KM/H", "MPH", "M/S"][settings.units as usize % 3]) } else { String::new() }, INK),
-            Bit::Gems if trek.behind().is_some() => {
+            Bit::Gems if trek.behind().is_some() && !(online && club.done()) => {
                 let gap = trek.behind().unwrap_or(0.0).max(0.0);
                 (format!("THE DARK: {gap:.0} M"), if gap < 15.0 { crate::race::BAD } else { INK })
             }

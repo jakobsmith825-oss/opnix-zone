@@ -199,6 +199,8 @@ pub struct Remote {
     pub age: f32,
     /// Checkpoints passed and gems taken, for the standings.
     pub progress: u32,
+    /// Which stretch of an endless run it is on.
+    pub stretch: u32,
 }
 
 impl Racer {

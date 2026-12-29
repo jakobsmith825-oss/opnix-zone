@@ -11,7 +11,7 @@ use crate::{
     look::look,
     marbles::{DESIGNS, TRAILS, Tailor, Wardrobe, Whirl},
     music,
-    online::{After, CUPS, Club, PHRASES, Part},
+    online::{After, CUPS, Club, LIMITS, PHRASES, Part},
     options::{self, SETTINGS},
     physics::clock,
     race::{BAD, GOLD, GOOD, Launch, Phase, Racer, Racing, Run, Scene, Source, medal_color},
@@ -37,6 +37,8 @@ pub enum Aim {
     Room,
     /// To take apart in the editor.
     Copy,
+    /// To take apart together with the room.
+    Build,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -56,7 +58,7 @@ pub enum Page {
     Title,
     Worlds(Aim),
     Levels(Aim, usize),
-    Endless,
+    Endless(Aim),
     /// The maps you earn.
     Bonus(Aim),
     /// The open ones.
@@ -78,6 +80,8 @@ pub enum Page {
     Versus,
     Online,
     Room,
+    /// What the room builds together.
+    Site,
     Standings,
     /// Getting friends in, and how the room is played (the host's).
     Invite,
@@ -100,6 +104,13 @@ pub enum Act {
     Run(bool),
     /// An endless run with nothing behind you and as many falls as you like.
     Fun,
+    /// The same two for everyone in the room.
+    Together(bool),
+    Limit,
+    /// Into the level the room builds; a new one; and racing it.
+    Build,
+    NewSite,
+    RaceSite,
     /// Marble powers in this room.
     Powers,
     Own(Aim, String),
@@ -402,7 +413,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.items = vec![
                 i("PLAY", Act::Continue).value(level_name(next)),
                 i("WORLDS", Act::Go(Page::Worlds(Aim::Solo))),
-                i("ENDLESS", Act::Go(Page::Endless)).value("HOW FAR?"),
+                i("ENDLESS", Act::Go(Page::Endless(Aim::Solo))).value("HOW FAR?"),
                 i("TOGETHER ON THIS SCREEN", Act::Go(Page::Versus)).value("2 TO 4"),
                 i("PLAY ONLINE", Act::Go(Page::Online)).value(if club.on() { "IN A ROOM" } else { "" }),
                 i("LEVEL EDITOR", Act::Go(Page::Workshop(Aim::Solo))),
@@ -420,20 +431,21 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.foot.pop();
         }
         Page::Worlds(aim) => {
-            v.title = match aim { Aim::Solo => "WORLDS", Aim::Copy => "COPY WHICH LEVEL?", _ => "CHOOSE A MAP" }.into();
+            v.title = match aim { Aim::Solo => "WORLDS", Aim::Copy => "COPY WHICH LEVEL?", Aim::Build => "START FROM WHICH?", _ => "CHOOSE A MAP" }.into();
             let t = profile.tally();
             v.items = WORLDS.iter().enumerate().map(|(w, info)| {
-                let open = profile.world_open(w) || matches!(aim, Aim::Versus | Aim::Room);
+                let open = profile.world_open(w) || matches!(aim, Aim::Versus | Aim::Room | Aim::Build);
                 let value = if open { format!("{} / {LEVELS_PER_WORLD}", t.worlds[w]) } else { format!("{} MEDAL POINTS", info.medals) };
                 i(info.name, if open { Act::Go(Page::Levels(*aim, w)) } else { Act::Nothing }).value(value).lock(!open).color(look(w as u8).ui)
             }).collect();
             v.items.push(i("PLAYGROUNDS", Act::Go(Page::Parks(*aim))).value("OPEN MAPS").color(GOOD));
             let earned = campaign::BONUS[..campaign::PARKS].iter().filter(|b| b.1.met(profile)).count();
             v.items.push(i("BONUS MAPS", Act::Go(Page::Bonus(*aim))).value(format!("{earned} / {} EARNED", campaign::PARKS)).color(GOLD));
-            if *aim != Aim::Copy {
+            if !matches!(aim, Aim::Copy | Aim::Build) {
                 v.items.push(i("YOUR OWN LEVELS", Act::Go(Page::Workshop(*aim))));
             }
             if *aim == Aim::Room {
+                v.items.push(i("ENDLESS", Act::Go(Page::Endless(Aim::Room))).value("WHO GETS FARTHEST?").color(GOLD));
                 v.items.push(i("ANY MAP", Act::AnyMap).value("SURPRISE US"));
             }
             if cursor == WORLDS.len() {
@@ -456,7 +468,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.foot.push((menu.tabs(), "OTHER WORLDS".into()));
             v.shape = Shape::Cards(2);
             v.items = (w * LEVELS_PER_WORLD..(w + 1) * LEVELS_PER_WORLD).map(|n| {
-                let open = profile.level_open(n) || matches!(aim, Aim::Versus | Aim::Room);
+                let open = profile.level_open(n) || matches!(aim, Aim::Versus | Aim::Room | Aim::Build);
                 let medal = profile.medal(n);
                 let best = profile.record(&save::key(&campaign::all()[n].level, true)).best;
                 let item = i(&level_name(n), if open { Act::Level(*aim, n) } else { Act::Nothing }).value(if !open { "LOCKED".into() } else if best > 0 { clock(best) } else { "NEW".into() }).lock(!open);
@@ -475,13 +487,19 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 vec![big("MARATHON", 26.0, INK), line("EVERY LEVEL OF THIS WORLD, ONE AFTER ANOTHER, ON ONE CLOCK. ALWAYS STANDARD HANDLING"), gap(), pair("YOUR BEST", if profile.marathons[*w] > 0 { clock(profile.marathons[*w]) } else { "-".into() }).color(GOLD)]
             };
         }
-        Page::Endless => {
+        Page::Endless(aim) => {
+            let room = *aim == Aim::Room;
             v.title = "ENDLESS".into();
-            v.sub = "MADE UP AS YOU GO. NOBODY HAS ROLLED IT BEFORE".into();
+            v.sub = if room { "THE SAME COURSE FOR EVERYONE. WHOEVER GETS FARTHEST WINS" } else { "MADE UP AS YOU GO. NOBODY HAS ROLLED IT BEFORE" }.into();
             let plan = crate::endless::Plan::new(settings);
             v.items = vec![i("GO", Act::Run(false)).color(GOOD), i("JUST FOR FUN", Act::Fun).value("NO DARK, NO LIMIT").color(GOLD)];
-            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings)).along(s.along(settings))));
-            v.items.push(handling(settings));
+            if room {
+                v.items = vec![i("ROLL THIS TOGETHER", Act::Together(false)).color(GOOD), i("JUST FOR FUN", Act::Together(true)).value("NO DARK, FALL ALL YOU LIKE").color(GOLD)];
+            }
+            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS && (!room || s.1.id != "run_seed")).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings)).along(s.along(settings))));
+            if !room {
+                v.items.push(handling(settings));
+            }
             let best = profile.far(&plan.key(crate::race::handling_of(settings)));
             v.side = vec![pair("YOUR BEST THIS WAY", if best > 0 { format!("{best} M") } else { "-".into() }).size(20.0).color(GOLD), line("EVERY MIX OF STYLE, DIFFICULTY, FALLS, CHASE AND RULES HAS ITS OWN").size(13.0).color(DIM.lerp(INK, 0.4)), gap()];
             if let Some(Act::Set(n)) = v.items.get(cursor).map(|i| i.act.clone()) {
@@ -506,7 +524,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.accent = if parks { GOOD } else { GOLD };
             v.shape = Shape::Cards(2);
             v.items = campaign::bonus().iter().zip(campaign::BONUS).enumerate().skip(maps.start).take(maps.len()).map(|(n, (entry, (_, need)))| {
-                let open = need.met(profile) || std::env::var_os("SLIPSTONE_UNLOCK").is_some() || matches!(aim, Aim::Versus | Aim::Room);
+                let open = need.met(profile) || std::env::var_os("SLIPSTONE_UNLOCK").is_some() || matches!(aim, Aim::Versus | Aim::Room | Aim::Build);
                 let best = profile.record(&save::key(&entry.level, true)).best;
                 let item = i(&entry.level.name, if open { Act::Extra(*aim, n) } else { Act::Nothing }).lock(!open);
                 let item = item.value(if !open { "LOCKED".into() } else if best > 0 { clock(best) } else { "NEW".into() });
@@ -686,6 +704,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
         Page::Tools => {
             v.title = "TOOLS".into();
             v.sub = format!("{}  {}", editor.level.name, editor.missing().unwrap_or("READY TO SHARE"));
+            let together = club.building;
             let o = |label: &str, order: Order| i(label, Act::Order(order));
             v.items = vec![
                 o("TEST DRIVE", Order::Test).value(if menu.device.is_pad() { format!("{} + {}", menu.prompt(settings, Do::Shelf), menu.prompt(settings, Do::Place)) } else { menu.prompt(settings, Do::Test) }),
@@ -703,6 +722,13 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 i("SETTINGS", Act::Go(Page::Settings(4))),
                 o("SAVE AND LEAVE", Order::Exit),
             ];
+            if together {
+                v.sub = format!("{}  WITH {}", editor.level.name, club.room.members.iter().filter(|m| m.building && m.id != club.me).map(|m| m.name.as_str()).collect::<Vec<_>>().join(", "));
+                let last = v.items.pop();
+                v.items.insert(2, i("RACE IT, EVERYONE", Act::RaceSite).color(GOLD));
+                v.items.insert(3, i("CHAT", Act::Go(Page::Quick)));
+                v.items.extend(last.map(|_| o("BACK TO THE ROOM", Order::Exit)));
+            }
         }
         Page::Rules => {
             v.title = "WORLD AND RULES".into();
@@ -788,6 +814,8 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             if club.hosting && !away {
                 v.items.push(i(if alone { "PRACTISE WHILE YOU WAIT" } else { "START NOW" }, Act::Go4));
             }
+            let builders: Vec<&str> = room.members.iter().filter(|m| m.building).map(|m| m.name.as_str()).collect();
+            v.items.push(i("BUILD A LEVEL TOGETHER", Act::Go(Page::Site)).value(if builders.is_empty() { String::new() } else { format!("{} IN THERE", builders.len()) }).color(Vec3::new(1.0, 0.82, 0.35)));
             v.items.extend([i("CHAT", Act::Go(Page::Quick)).value(if menu.device.is_pad() { String::new() } else { menu.prompt(settings, Do::Talk) }), i("MARBLES", Act::Go(Page::Garage(0, false))), i("INVITE FRIENDS", Act::Go(Page::Invite))]);
             if club.hosting {
                 v.items.push(i("RULES AND PLAYERS", Act::Go(Page::House)));
@@ -800,11 +828,13 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 v.side = vec![line("ROOM CODE").size(13.0).color(DIM.lerp(INK, 0.4)), big(oz_net::rendezvous::pretty_code(&room.code), 36.0, v.accent.lerp(INK, 0.4))];
             }
             // What everyone is waiting for.
-            let lazy: Vec<&str> = room.members.iter().filter(|m| !m.ready).map(|m| if m.id == club.me { "YOU" } else { m.name.as_str() }).collect();
+            let idle = room.members.iter().filter(|m| !m.building).count();
+            let lazy: Vec<&str> = room.members.iter().filter(|m| !m.ready && !m.building).map(|m| if m.id == club.me { "YOU" } else { m.name.as_str() }).collect();
             v.side.push(match room.starts {
                 _ if away => line("A RACE IS ON. YOU ARE IN THE NEXT ONE").color(GOLD),
                 Some(left) => big(format!("STARTS IN {:.0}", left.ceil()), 24.0, GOLD),
                 None if alone => line("NOBODY ELSE HERE YET. SEND FRIENDS THE CODE").color(GOLD),
+                None if idle < 2 => line("THE OTHERS ARE BUILDING. GO AND HELP, OR ASK THEM TO RACE").color(GOLD),
                 None if lazy.len() <= 3 => line(format!("WAITING FOR {}", lazy.join(", "))).color(GOLD),
                 None => line("STARTS WHEN EVERYONE IS READY").color(GOLD),
             });
@@ -821,7 +851,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.side.push(gap());
             v.side.push(pair("PLAYER", "POINTS   WINS   PING").size(12.0).color(DIM.lerp(INK, 0.4)));
             for m in &room.members {
-                let state = if m.racing && away { if m.time.is_some() { "HOME" } else { "RACING" } } else if m.ready { "READY" } else { "" };
+                let state = if m.racing && away { if m.time.is_some() { "HOME" } else { "RACING" } } else if m.building { "BUILDING" } else if m.ready { "READY" } else { "" };
                 let ping = if m.id == 0 { "HOST".into() } else if m.ping > 160 { format!("{} MS SLOW", m.ping) } else { format!("{} MS", m.ping) };
                 let me = if m.id == club.me { "> " } else { "" };
                 v.side.push(pair(format!("{me}{}  {state}", m.name), format!("{}   {}   {ping}", m.points, m.wins)).color(if m.ready { GOOD } else { DESIGNS[m.design as usize % DESIGNS.len()].color.lerp(INK, 0.35) }));
@@ -829,6 +859,30 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.side.push(gap());
             v.side.extend(room.talk.iter().map(|t| line(t.clone()).size(14.0).color(DIM.lerp(INK, 0.6))));
             v.foot.pop();
+        }
+        Page::Site => {
+            let room = &club.room;
+            v.title = "BUILD TOGETHER".into();
+            v.sub = "ONE LEVEL, EVERYONE AT WORK ON IT AT ONCE".into();
+            v.accent = look(room.world).ui;
+            if let Some((_, name)) = &room.site {
+                let names: Vec<&str> = room.members.iter().filter(|m| m.building).map(|m| m.name.as_str()).collect();
+                v.items.push(i(if names.is_empty() { "GO ON WITH" } else { "JOIN IN" }, Act::Build).value(name.clone()).color(GOOD));
+                if club.may_pick() {
+                    v.items.push(i("RACE IT, EVERYONE", Act::RaceSite).color(GOLD));
+                }
+                v.side.push(line(if names.is_empty() { "NOBODY IS IN THERE NOW".into() } else { format!("IN THERE: {}", names.join(", ")) }).color(GOLD));
+                v.side.push(gap());
+            }
+            let free = club.site_free();
+            let go = |act: Act| if free { act } else { Act::Nothing };
+            v.items.push(i("START A NEW LEVEL", go(Act::NewSite)).lock(!free));
+            v.items.push(i("START FROM ONE OF YOUR OWN", go(Act::Go(Page::Workshop(Aim::Build)))).lock(!free));
+            v.items.push(i("START FROM ANY MAP", go(Act::Go(Page::Worlds(Aim::Build)))).lock(!free));
+            v.side.extend([line("EVERYONE SEES WHAT THE OTHERS DO AS THEY DO IT. UNDO TAKES BACK ONLY WHAT YOU DID"), line("WHEN YOU LEAVE, YOU KEEP A COPY AMONG YOUR OWN LEVELS")]);
+            if !free {
+                v.side.push(line(if club.room.members.iter().any(|m| m.building) { "ANOTHER ONE CAN BE STARTED WHEN NOBODY IS BUILDING" } else { "THE HOST CHOOSES HERE" }).color(DIM.lerp(INK, 0.5)));
+            }
         }
         Page::Invite => {
             v.title = "INVITE FRIENDS".into();
@@ -852,12 +906,14 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 i("AFTER EACH RACE", Act::After).turns(room.after.title()),
                 i("CUP", Act::Cup).turns(if room.cup == 0 { "OFF".into() } else { format!("{} RACES", room.cup) }),
                 i("WHO PICKS THE MAP", Act::Open).turns(if room.open { "ANYONE" } else { "ONLY YOU" }),
+                i("ENDLESS RUNS LAST", Act::Limit).turns(if room.limit == 0 { "UNTIL ALL ARE OUT".into() } else { format!("{} MINUTES", room.limit) }),
                 i("MARBLE POWERS", Act::Powers).turns(if room.powers { "ON" } else { "OFF" }),
             ];
             v.items.extend(room.members.iter().filter(|m| m.id != 0).map(|m| i(&if pages.sure == Some(Act::Kick(m.id)) { format!("REALLY TAKE {} OUT", m.name) } else { format!("TAKE {} OUT", m.name) }, Act::Kick(m.id)).color(DESIGNS[m.design as usize % DESIGNS.len()].color)));
             v.side = vec![line(match v.items.get(cursor).map(|i| &i.act) {
                 Some(Act::After) => "CHOOSE AGAIN GOES BACK TO THE ROOM. THE OTHERS GO STRAIGHT ON TO ANOTHER RACE",
                 Some(Act::Cup) => "THE MOST POINTS AFTER THIS MANY RACES WINS. CHANGING IT STARTS THE POINTS AGAIN. FIRST GETS 10, THEN 7, 5, 4, 3, 2, 1, 1",
+                Some(Act::Limit) => "THEN IT IS OVER, AND WHOEVER GOT FARTHEST HAS WON",
                 Some(Act::Open) => "WHO MAY CHOOSE WHAT IS RACED NEXT",
                 Some(Act::Powers) => "ON: EVERY MARBLE ROLLS ITS OWN WAY. OFF: ALL ALIKE",
                 _ => "THEY CANNOT COME BACK UNTIL YOU OPEN THE ROOM AGAIN",
@@ -889,8 +945,8 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             let first = room.members.iter().filter_map(|m| m.time.filter(|t| *t > 0)).min().unwrap_or(0);
             for (place, n) in room.standings().into_iter().enumerate() {
                 let m = &room.members[n];
-                let time = match m.time { None => "STILL ROLLING".into(), Some(0) => "OUT".into(), Some(ms) if ms > first => format!("+{:.2}   {}", (ms - first) as f32 / 1000.0, clock(ms)), Some(ms) => clock(ms) };
-                v.side.push(pair(format!("{}.  {}", place + 1, m.name), time).size(20.0).color(if place == 0 && m.time.is_some_and(|t| t > 0) { GOLD } else { DESIGNS[m.design as usize % DESIGNS.len()].color.lerp(INK, 0.4) }));
+                let time = match m.time { _ if room.endless.is_some() => format!("{}{} M", if m.time.is_none() && !over { "ROLLING   " } else { "" }, m.far), None => "STILL ROLLING".into(), Some(0) => "OUT".into(), Some(ms) if ms > first => format!("+{:.2}   {}", (ms - first) as f32 / 1000.0, clock(ms)), Some(ms) => clock(ms) };
+                v.side.push(pair(format!("{}.  {}", place + 1, m.name), time).size(20.0).color(if place == 0 && (m.time.is_some_and(|t| t > 0) || room.endless.is_some()) { GOLD } else { DESIGNS[m.design as usize % DESIGNS.len()].color.lerp(INK, 0.4) }));
             }
             v.side.push(gap());
             let mut order: Vec<_> = room.members.iter().collect();
@@ -957,7 +1013,7 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
             return;
         };
         v.title = if o.best { "NEW BEST" } else if o.caught { "THE DARK HAS YOU" } else { "RUN OVER" }.into();
-        v.items = vec![i("ANOTHER COURSE", Act::Run(false)), i("THE SAME ONE AGAIN", Act::Run(true)), i("CHANGE THE RUN", Act::Go(Page::Endless)), i("LEAVE", Act::Leave)];
+        v.items = vec![i("ANOTHER COURSE", Act::Run(false)), i("THE SAME ONE AGAIN", Act::Run(true)), i("CHANGE THE RUN", Act::Go(Page::Endless(Aim::Solo))), i("LEAVE", Act::Leave)];
         let name = |list: &[&str], n: u8| list.get(n as usize).map_or(String::new(), ToString::to_string);
         v.side = vec![
             big(format!("{:.0} M", o.metres), 60.0, if o.best { GOLD } else { INK }),
@@ -1109,6 +1165,11 @@ fn open_level(desk: &mut Desk, aim: Aim, level: Level, number: Option<usize>, fi
             let room = if desk.club.room.part == Part::Results { Page::Standings } else { Page::Room };
             desk.pages.home(room);
         }
+        Aim::Build => {
+            // (One of our own stays the same file; of any other we start a copy.)
+            let level = if file.is_some() { level } else { Level { name: format!("{} 2", level.name), author: desk.settings.name.clone(), par: 0, ..level } };
+            desk.club.open_site(&level, file);
+        }
         Aim::Copy => {
             let level = Level { name: format!("{} 2", level.name), author: desk.settings.name.clone(), par: 0, ..level };
             desk.edit.write(Edit { file: save::new_file(), level });
@@ -1150,7 +1211,7 @@ fn leave(desk: &mut Desk) {
             desk.pages.push(Page::Mine(file));
         }
         Source::Versus => desk.pages.push(Page::Versus),
-        Source::Endless(_) => desk.pages.push(Page::Endless),
+        Source::Endless(_) => desk.pages.push(Page::Endless(Aim::Solo)),
         _ => {}
     }
 }
@@ -1159,7 +1220,7 @@ fn leave(desk: &mut Desk) {
 fn obey(desk: &mut Desk, act: Act, by: i32) {
     let own = |file: &str| save::own_levels().into_iter().find(|l| l.0 == file).map(|l| l.1);
     let turn = if by == 0 { 1 } else { by };
-    if by != 0 && !matches!(act, Act::Set(_) | Act::World | Act::Law(_) | Act::Rounds | Act::Cup | Act::After | Act::Open | Act::Powers) {
+    if by != 0 && !matches!(act, Act::Set(_) | Act::World | Act::Law(_) | Act::Rounds | Act::Cup | Act::After | Act::Open | Act::Powers | Act::Limit) {
         return;
     }
     if !matches!(act, Act::Nothing) {
@@ -1225,7 +1286,7 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
         Act::Level(aim, n) => open_level(desk, aim, campaign::all()[n].level.clone(), Some(n), None),
         Act::Own(aim, file) => {
             if let Some(level) = own(&file) {
-                if level.has(Kind::Start) && level.has(Kind::Goal) {
+                if aim == Aim::Build || level.has(Kind::Start) && level.has(Kind::Goal) {
                     open_level(desk, aim, level, None, Some(file));
                 } else {
                     desk.pages.say("IT NEEDS A START AND A GOAL FIRST");
@@ -1254,6 +1315,32 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
         Act::Fun => {
             (desk.settings.run_chase, desk.settings.run_falls) = (0, crate::endless::FALLS.len() as u8 - 1);
             obey(desk, Act::Run(false), 0)
+        }
+        Act::Together(fun) => {
+            if fun {
+                (desk.settings.run_chase, desk.settings.run_falls) = (0, crate::endless::FALLS.len() as u8 - 1);
+            }
+            desk.settings.save();
+            desk.club.pick_endless(crate::endless::Plan::new(&desk.settings));
+            let room = if desk.club.room.part == Part::Results { Page::Standings } else { Page::Room };
+            desk.pages.home(room);
+        }
+        Act::Limit => {
+            let at = LIMITS.iter().position(|c| *c == desk.club.room.limit).unwrap_or(0) as i32;
+            desk.club.set_limit(LIMITS[(at + turn).rem_euclid(LIMITS.len() as i32) as usize]);
+        }
+        Act::Build => desk.club.build(),
+        Act::NewSite => {
+            let level = Level { author: desk.settings.name.clone(), name: format!("LEVEL {}", save::own_levels().len() + 1), ..default() };
+            desk.club.open_site(&level, None);
+        }
+        Act::RaceSite => {
+            let level = &desk.editor.level;
+            if desk.club.building && !(level.has(Kind::Start) && level.has(Kind::Goal)) {
+                desk.pages.say("IT NEEDS A START AND A GOAL FIRST");
+            } else {
+                desk.club.tell(crate::online::Up::RaceSite);
+            }
         }
         Act::Run(same) => {
             let plan = match &desk.run.source {
@@ -1715,7 +1802,7 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: MessageReader<KeyboardInput>, 
             Page::HowTo(editor) => Some(Page::HowTo(!editor)),
             Page::Levels(aim, w) => {
                 let to = (w as i32 + step).rem_euclid(5) as usize;
-                let open = desk.profile.world_open(to) || matches!(aim, Aim::Versus | Aim::Room);
+                let open = desk.profile.world_open(to) || matches!(aim, Aim::Versus | Aim::Room | Aim::Build);
                 if !open {
                     desk.pages.say(format!("{} OPENS WITH {} MEDAL POINTS", WORLDS[to].name, WORLDS[to].medals));
                 }

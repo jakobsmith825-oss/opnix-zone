@@ -7,13 +7,15 @@
 use crate::{
     campaign::{self, LEVELS_PER_WORLD},
     controls::{Do, Hold},
-    level::Level,
+    endless::{self, Plan},
+    level::{Kind, Level},
     marbles::{DESIGNS, Tailor, Wardrobe},
     menus::{Page, Pages},
     race::{Launch, Phase, Racer, Remote, Rig, Run, Scene, Source, line_up},
     save::Settings,
     sound::{Fx, Speaker},
     stage::{Kit, Stage},
+    together::{self, Change, Hand},
 };
 use bevy::{prelude::*, camera::visibility::RenderLayers};
 use oz_net::{
@@ -30,7 +32,7 @@ use std::{
 
 const PORT: u16 = 27_660;
 /// Goes up when old and new games would not understand each other.
-const VERSION: u16 = 3;
+const VERSION: u16 = 4;
 pub const MOST: usize = 8;
 /// What the local network is asked for.
 const GAME: &str = " SLIPSTONE";
@@ -45,6 +47,8 @@ const LOST: Duration = Duration::from_secs(8);
 const GIVEN_UP: Duration = Duration::from_secs(14);
 /// Most are ready: the rest have this long.
 const HURRY: f32 = 20.0;
+/// Minutes an endless run may take in a room; 0 = until everyone is out.
+pub const LIMITS: [u8; 5] = [0, 2, 3, 5, 10];
 pub const CUPS: [u8; 5] = [0, 3, 5, 8, 12];
 const POINTS: [u32; 8] = [10, 7, 5, 4, 3, 2, 1, 1];
 pub const PHRASES: [&str; 12] = ["HELLO!", "NICE!", "GOOD RACE", "ONE MORE", "ANOTHER MAP?", "WAIT FOR ME", "BACK IN A MINUTE", "SO CLOSE", "HAHA", "OOPS", "READY UP!", "BYE!"];
@@ -65,6 +69,10 @@ pub struct Member {
     pub wins: u32,
     pub points: u32,
     pub ping: u16,
+    /// Metres of this endless run.
+    pub far: u32,
+    /// In the level that is being built together.
+    pub building: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -124,6 +132,11 @@ pub struct Room {
     pub starts: Option<f32>,
     /// Seconds the last ones have left to come home.
     pub last: Option<f32>,
+    /// No level but an endless run: whoever gets farthest wins.
+    pub endless: Option<Plan>,
+    pub limit: u8,
+    /// The level being built together: a number for it, and its name.
+    pub site: Option<(u32, String)>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -141,6 +154,18 @@ pub enum Up {
     /// Before Hello: who this is, should the line break and they come back.
     Token(u64),
     Chat(String),
+    /// Roll an endless run of this kind.
+    Endless(Plan),
+    /// How far an endless run went, when it is over.
+    Far { round: u32, metres: u32 },
+    /// A level to build together from here on.
+    Site(Vec<u8>),
+    /// In or out of it.
+    Build(bool),
+    Edit(Vec<Change>),
+    Hand(Hand),
+    /// Race what has been built, builders and all.
+    RaceSite,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -152,6 +177,11 @@ pub enum Down {
     /// Milliseconds until GO.
     Go { round: u32, ms: u32 },
     Spots(Vec<(u32, Spot)>),
+    /// A stretch of an endless run: its level and the points of the way.
+    Stretch { plan: Plan, n: u32, level: Vec<u8>, way: Vec<[f32; 3]> },
+    Site(Vec<u8>),
+    Edit { from: u32, changes: Vec<Change> },
+    Hands(Vec<(u32, Hand)>),
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
@@ -159,8 +189,10 @@ pub struct Spot {
     pub round: u32,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
+    /// Checkpoints and gems, or metres.
     pub progress: u32,
     pub cuts: u32,
+    pub stretch: u32,
 }
 
 /// Who hears it: one, or all.
@@ -206,11 +238,18 @@ pub struct Keeper {
     out_you_go: Vec<u32>,
     /// Someone chose what comes next while the result stood.
     picked: bool,
+    /// Stretches of this run made and sent so far.
+    given: u32,
+    /// The course chosen was raced already: an endless one is laid anew for the next round.
+    raced_it: bool,
+    site: Option<Level>,
+    hands: Vec<(u32, Hand)>,
 }
 
 impl Keeper {
     pub fn new(name: &str, design: u8, trail: u8) -> Self {
-        let mut k = Self { room: Room { open: true, powers: false, ..default() }, level: Level::default(), bytes: Vec::new(), out: Vec::new(), changed: true, spots: Vec::new(), first_home: None, told: 0.0, tokens: Vec::new(), gone: Vec::new(), banned: Vec::new(), out_you_go: Vec::new(), picked: false };
+        let mut k = Self { room: Room { open: true, powers: false, ..default() }, level: Level::default(), bytes: Vec::new(), out: Vec::new(), changed: true, spots: Vec::new(), first_home: None, told: 0.0, tokens: Vec::new(), gone: Vec::new(), banned: Vec::new(), out_you_go: Vec::new(), picked: false, given: 0, raced_it: false, site: None, hands: Vec::new() };
+        k.room.limit = 5;
         k.room.members.push(Member { id: 0, name: tidy(name), design, trail, ..default() });
         k.choose(campaign::all()[0].level.clone(), Some(0));
         k
@@ -229,11 +268,38 @@ impl Keeper {
     }
 
     fn choose(&mut self, level: Level, number: Option<u16>) {
+        self.room.endless = None;
         self.bytes = level.to_bytes();
         (self.room.level, self.room.world, self.room.number, self.room.par) = (level.name.clone(), level.world, number, level.par);
+        self.raced_it = false;
         self.level = level;
         self.out.push((None, Down::Level(self.bytes.clone())));
         self.changed = true;
+    }
+
+    /// The next endless course: new every time, but of the same kind.
+    fn lay(&mut self, plan: Plan) {
+        let plan = Plan { seed: oz_net::random_u64(), ..plan.sane() };
+        let first = endless::stretch(&plan, 0);
+        self.choose(first.entry.level.clone(), None);
+        self.room.endless = Some(plan);
+        self.room.level = format!("ENDLESS: {}", endless::STYLES[plan.style as usize]);
+        self.given = 0;
+        self.give(plan);
+    }
+
+    /// Sends stretches while there are ready ones: always two more than anyone has got to.
+    fn give(&mut self, plan: Plan) {
+        let ahead = self.spots.iter().filter(|s| s.1.round == self.room.round).map(|s| s.1.stretch).max().unwrap_or(0).min(self.given) + 2;
+        while self.given <= ahead && let Some(s) = endless::ready(&plan, self.given) {
+            let (level, way) = endless::pack(&s);
+            self.out.push((None, Down::Stretch { plan, n: self.given, level, way }));
+            self.given += 1;
+        }
+    }
+
+    fn may(&self, from: u32) -> bool {
+        (from == 0 || self.room.open) && matches!(self.room.part, Part::Gathering | Part::Results)
     }
 
     pub fn hear(&mut self, from: u32, up: Up) {
@@ -283,6 +349,70 @@ impl Keeper {
                 self.out.push((Some(from), Down::Welcome(from)));
                 self.out.push((Some(from), Down::Level(self.bytes.clone())));
             }
+            Up::Endless(plan) => {
+                if self.may(from) {
+                    let who = self.member(from).unwrap().name.clone();
+                    self.lay(plan);
+                    self.talk(format!("{who} CHOSE {}", self.room.level));
+                    self.picked = self.room.part == Part::Results;
+                    self.room.members.iter_mut().for_each(|m| m.ready = m.id == from && m.ready);
+                }
+            }
+            Up::Far { round, metres } => {
+                if round == self.room.round {
+                    let m = self.member(from).unwrap();
+                    m.far = m.far.max(metres);
+                }
+            }
+            Up::Site(bytes) => {
+                if (from == 0 || self.room.open) && !self.room.members.iter().any(|m| m.building)
+                    && let Some(level) = Level::from_bytes_even_empty(&bytes)
+                {
+                    let who = self.member(from).unwrap().name.clone();
+                    let id = self.room.site.as_ref().map_or(1, |s| s.0 + 1);
+                    self.room.site = Some((id, level.name.clone()));
+                    self.site = Some(level);
+                    self.talk(format!("{who} STARTED A LEVEL TO BUILD TOGETHER"));
+                }
+            }
+            Up::Build(on) => {
+                let Some(site) = &self.site else { return };
+                let bytes = site.to_bytes();
+                let m = self.member(from).unwrap();
+                let (new, who) = (on && !m.building, m.name.clone());
+                (m.building, m.ready) = (on, m.ready && !on);
+                self.hands.retain(|h| h.0 != from);
+                if on {
+                    self.out.push((Some(from), Down::Site(bytes)));
+                }
+                if new {
+                    self.talk(format!("{who} IS BUILDING"));
+                }
+            }
+            Up::Edit(changes) => {
+                if let Some(site) = self.site.as_mut().filter(|_| changes.len() <= 2 * crate::level::MAX_PIECES + 8) {
+                    together::apply(site, &changes);
+                    if let Some(s) = self.room.site.as_mut().filter(|s| s.1 != site.name) {
+                        s.1.clone_from(&site.name);
+                        self.changed = true;
+                    }
+                    for m in self.room.members.iter().filter(|m| m.building) {
+                        self.out.push((Some(m.id), Down::Edit { from, changes: changes.clone() }));
+                    }
+                }
+                return;
+            }
+            Up::Hand(hand) => {
+                self.hands.retain(|h| h.0 != from);
+                self.hands.push((from, hand));
+                return;
+            }
+            Up::RaceSite => {
+                if let Some(site) = self.site.clone().filter(|l| self.may(from) && l.has(Kind::Start) && l.has(Kind::Goal)) {
+                    self.choose(site, None);
+                    self.start_with(true);
+                }
+            }
             Up::Look { design, trail } => {
                 let m = self.member(from).unwrap();
                 (m.design, m.trail) = (design.min(DESIGNS.len() as u8 - 1), trail);
@@ -318,11 +448,16 @@ impl Keeper {
             }
             Up::Finished { round, ms } => {
                 if round == self.room.round && self.room.part == Part::Racing {
-                    let now = self.room.time;
+                    let (now, endless) = (self.room.time, self.room.endless.is_some());
                     let m = self.member(from).unwrap();
                     if m.racing && m.time.is_none() {
                         m.time = Some(ms.max(1));
                         let name = m.name.clone();
+                        if endless {
+                            let line = format!("{name} IS OUT AT {} M", m.far);
+                            self.talk(line);
+                            return;
+                        }
                         self.first_home.get_or_insert(now);
                         let first = self.room.members.iter().filter(|m| m.time.is_some_and(|t| t > 0)).count() == 1;
                         if first && self.room.members.iter().filter(|m| m.racing).count() > 2 {
@@ -359,6 +494,7 @@ impl Keeper {
         }
         self.tokens.retain(|t| t.0 != id);
         self.spots.retain(|s| s.0 != id);
+        self.hands.retain(|h| h.0 != id);
     }
 
     /// Out of the room, and not to come back.
@@ -398,18 +534,27 @@ impl Keeper {
         self.choose(all[n].level.clone(), Some(n as u16));
     }
 
+    /// Whoever is building goes on building.
     pub fn start(&mut self) {
+        self.start_with(false);
+    }
+
+    fn start_with(&mut self, builders: bool) {
         if matches!(self.room.part, Part::Gathering | Part::Results) {
             if self.room.champion.is_some() {
                 self.fresh_cup();
             }
             self.room.round += 1;
             (self.room.starts, self.room.last, self.picked) = (None, None, false);
+            if let Some(plan) = self.room.endless.filter(|_| self.raced_it) {
+                self.lay(plan);
+            }
+            self.raced_it = true;
             self.enter(Part::Loading);
             self.spots.clear();
             self.first_home = None;
             for m in &mut self.room.members {
-                (m.racing, m.loaded, m.time, m.ready) = (true, false, None, false);
+                (m.racing, m.loaded, m.time, m.ready, m.far) = (builders || !m.building, false, None, false, 0);
             }
         }
     }
@@ -426,11 +571,14 @@ impl Keeper {
         match room.part {
             Part::Gathering => {
                 // Everyone ready, and someone to race: off it goes.
-                if room.members.len() > 1 && room.members.iter().all(|m| m.ready) {
+                // (Two who are ready need not wait for the builders; one alone does.)
+                let idle = room.members.iter().filter(|m| !m.building).count();
+                let ready = room.members.iter().filter(|m| m.ready).count();
+                if idle > 1 && ready == idle {
                     self.start();
                     return;
                 }
-                let most = room.members.len() > 2 && room.members.iter().filter(|m| m.ready).count() * 2 > room.members.len();
+                let most = idle > 2 && ready * 2 > idle;
                 match &mut room.starts {
                     Some(left) if most => {
                         *left -= dt;
@@ -458,9 +606,13 @@ impl Keeper {
                 let racing = room.members.iter().any(|m| m.racing && m.time.is_none());
                 // (Long maps leave the last ones longer.)
                 let call = LAST_CALL.max(room.par as f32 / 1000.0).min(150.0);
-                room.last = self.first_home.map(|t| call - (room.time - t));
+                room.last = match room.endless {
+                    Some(_) => (room.limit > 0).then(|| room.limit as f32 * 60.0 - room.time),
+                    None => self.first_home.map(|t| call - (room.time - t)),
+                };
                 if !racing || room.last.is_some_and(|t| t < 0.0) {
                     self.room.last = None;
+                    self.end();
                     self.score();
                     self.enter(Part::Results);
                 }
@@ -470,11 +622,14 @@ impl Keeper {
                     for m in &mut room.members {
                         (m.racing, m.ready) = (false, false);
                     }
+                    let endless = room.endless.is_some();
                     match room.after {
                         After::Room => self.enter(Part::Gathering),
                         // (A cup is over: everyone looks up before the next one.)
                         _ if room.champion.is_some() => self.enter(Part::Gathering),
                         _ if self.picked => self.start(),
+                        // (There is no next level after an endless one, only another.)
+                        After::SameAgain | After::NextLevel if endless => self.start(),
                         After::SameAgain => self.start(),
                         After::AnyMap => {
                             self.choose_any();
@@ -489,17 +644,33 @@ impl Keeper {
                 }
             }
         }
+        if let Some(plan) = self.room.endless {
+            for (id, spot) in &self.spots {
+                if spot.round == self.room.round && let Some(m) = self.room.members.iter_mut().find(|m| m.id == *id) {
+                    m.far = m.far.max(spot.progress);
+                }
+            }
+            self.give(plan);
+        }
         self.told += dt;
         if std::mem::take(&mut self.changed) || self.told > 2.0 {
             self.told = 0.0;
-            self.out.insert(0, (None, Down::Room(self.room.clone())));
+            // (After the course, which must be there when the round begins, and before GO.)
+            let at = self.out.iter().position(|l| matches!(l.1, Down::Go { .. })).unwrap_or(self.out.len());
+            self.out.insert(at, (None, Down::Room(self.room.clone())));
         }
     }
 
     fn score(&mut self) {
         for (place, i) in self.room.standings().into_iter().enumerate() {
+            let endless = self.room.endless.is_some();
             let m = &mut self.room.members[i];
-            if let Some(ms) = m.time.filter(|t| *t > 0) {
+            if endless {
+                if m.far > 0 {
+                    m.points += POINTS[place.min(7)];
+                    m.wins += (place == 0) as u32;
+                }
+            } else if let Some(ms) = m.time.filter(|t| *t > 0) {
                 m.points += POINTS[place.min(7)];
                 m.wins += (place == 0) as u32;
                 m.best = if m.best == 0 { ms } else { m.best.min(ms) };
@@ -534,11 +705,18 @@ impl Room {
     /// Who raced this round, first home first; whoever gave up last.
     pub fn standings(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.members.len()).filter(|i| self.members[*i].racing).collect();
+        if self.endless.is_some() {
+            order.sort_by_key(|i| std::cmp::Reverse(self.members[*i].far));
+            return order;
+        }
         order.sort_by_key(|i| self.members[*i].time.filter(|t| *t > 0).unwrap_or(u32::MAX));
         order
     }
 
     pub fn number_text(&self) -> String {
+        if let Some(plan) = self.endless {
+            return plan.told();
+        }
         self.number.map_or("A LEVEL OF YOUR OWN".into(), |n| format!("{}  {}-{}", campaign::WORLDS[self.world as usize % 5].name, n as usize / LEVELS_PER_WORLD + 1, n as usize % LEVELS_PER_WORLD + 1))
     }
 }
@@ -571,6 +749,8 @@ pub struct Rank {
     pub time: Option<u32>,
     /// Seconds behind whoever leads, when that is known.
     pub gap: Option<f32>,
+    /// Metres of an endless run.
+    pub far: Option<u32>,
 }
 
 #[derive(Resource)]
@@ -611,6 +791,14 @@ pub struct Club {
     weigh: f32,
     /// Seconds since our own race was over.
     home: f32,
+    /// Building with the others, and what came for the editor.
+    pub building: bool,
+    pub mail: Vec<Down>,
+    /// Where our own copy of which shared level is kept.
+    pub site_file: Option<(u32, String)>,
+    /// The stretch of the endless run we see.
+    stretch: u32,
+    far: u32,
 }
 
 impl Default for Club {
@@ -643,6 +831,11 @@ impl Default for Club {
             along: Vec::new(),
             weigh: 0.0,
             home: 0.0,
+            building: false,
+            mail: Vec::new(),
+            site_file: None,
+            stretch: 0,
+            far: 0,
         }
     }
 }
@@ -689,7 +882,46 @@ impl Club {
 
     pub fn leave(&mut self) {
         // (Still the same player, should they come back.)
-        *self = Self { near: std::mem::take(&mut self.near), token: self.token, ..default() };
+        *self = Self { near: std::mem::take(&mut self.near), token: self.token, building: self.building, site_file: self.site_file.take(), ..default() };
+    }
+
+    /// The endless run this round is, once it has begun.
+    pub fn endless(&self) -> Option<Plan> {
+        self.room.endless.filter(|_| self.up == self.room.round && self.up > 0)
+    }
+
+    pub fn pick_endless(&mut self, plan: Plan) {
+        self.send(Up::Endless(plan));
+    }
+
+    pub fn tell(&self, up: Up) {
+        self.send(up);
+    }
+
+    /// A level for everyone to build at. `file`: where it was, if it is one of ours.
+    pub fn open_site(&mut self, level: &Level, file: Option<String>) {
+        self.send(Up::Site(level.to_bytes()));
+        self.site_file = file.map(|f| (0, f));
+        self.build();
+    }
+
+    pub fn build(&mut self) {
+        self.building = true;
+        self.send(Up::Build(true));
+    }
+
+    pub fn stop_building(&mut self) {
+        self.building = false;
+        self.send(Up::Build(false));
+    }
+
+    /// Another one may be started: nobody is at the one there is.
+    pub fn site_free(&self) -> bool {
+        (self.hosting || self.room.open) && !self.room.members.iter().any(|m| m.building)
+    }
+
+    pub fn set_limit(&mut self, minutes: u8) {
+        self.keeper(|k| k.room.limit = minutes);
     }
 
     pub fn look_around(&mut self) {
@@ -705,7 +937,7 @@ impl Club {
         match &mut *self.line.lock().unwrap() {
             Line::Host { keeper, .. } => keeper.hear(0, up),
             Line::Guest { attempt, .. } => {
-                if matches!(up, Up::Here(_)) { attempt.client.send_latest(&up) } else { attempt.client.send(&up) }
+                if matches!(up, Up::Here(_) | Up::Hand(_)) { attempt.client.send_latest(&up) } else { attempt.client.send(&up) }
             }
             Line::Off => {}
         }
@@ -839,7 +1071,7 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
                 beacon.poll(lobby.port(), &format!("{}'S ROOM", settings.name), &keeper.room.level, keeper.room.members.len() as u8);
             }
             for (to, down) in keeper.letters() {
-                if to.is_none() {
+                if to.is_none_or(|t| t == 0) {
                     inbox.push(down.clone());
                 }
                 for m in keeper.room.members.iter().filter(|m| m.id != 0 && to.is_none_or(|t| t == m.id)) {
@@ -861,6 +1093,13 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
                     let spots = Down::Spots(keeper.spots.clone());
                     lobby.host.broadcast_latest(&spots);
                     inbox.push(spots);
+                }
+                if keeper.hands.len() > 1 {
+                    let hands = Down::Hands(keeper.hands.clone());
+                    for m in keeper.room.members.iter().filter(|m| m.building && m.id != 0) {
+                        lobby.host.send_latest(m.id, &hands);
+                    }
+                    inbox.push(hands);
                 }
             }
             lobby.host.flush();
@@ -918,7 +1157,12 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
                     settings.last_room.clone_from(&club.target);
                     settings.save();
                 }
-                pages.home(Page::Room);
+                if club.building {
+                    // (Back after the line broke: on with it.)
+                    club.build();
+                } else {
+                    pages.home(Page::Room);
+                }
                 speaker.play(Fx::Accept);
             }
             Down::Sorry(why) => (lost, broke) = (Some(why), false),
@@ -934,6 +1178,12 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
                 club.feed.extend(room.talk[room.talk.len() - new..].iter().map(|t| (t.clone(), 0.0)));
                 club.said = Some(room.said);
                 club.room = room;
+            }
+            Down::Stretch { plan, n, level, way } => endless::receive(plan, n, &level, &way),
+            down @ (Down::Site(_) | Down::Edit { .. } | Down::Hands(_)) => {
+                if club.building {
+                    club.mail.push(down);
+                }
             }
             Down::Level(bytes) => {
                 if let Some(level) = Level::from_bytes(&bytes) {
@@ -951,7 +1201,9 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
                         if let Some(far) = racer.remote.as_mut().filter(|f| f.peer == *id) {
                             let (pos, vel) = (Vec3::from(spot.pos), Vec3::from(spot.vel));
                             if pos.is_finite() && vel.is_finite() {
-                                (far.pos, far.vel, far.age, far.progress) = (pos, vel, 0.0, spot.progress);
+                                // Somewhere else on an endless run: out of sight.
+                                let pos = if spot.stretch == club.stretch { pos } else { Vec3::NEG_Y * 5_000.0 };
+                                (far.pos, far.vel, far.age, far.progress, far.stretch) = (pos, vel, 0.0, spot.progress, spot.stretch);
                                 racer.run.cuts = spot.cuts;
                             }
                         }
@@ -1002,6 +1254,7 @@ pub fn follow(
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    trek: Res<endless::Trek>,
 ) {
     let club = &mut *club;
     let here = *scene == Scene::Race && run.source == Source::Online;
@@ -1028,12 +1281,15 @@ pub fn follow(
             club.order.clear();
             // Working out the house's run takes a moment; nobody waits for it.
             club.track = default();
-            let (track, level) = (club.track.clone(), club.level.clone());
-            std::thread::spawn(move || {
-                if let Some(run) = crate::race::house(&level) {
-                    *track.lock().unwrap() = run;
-                }
-            });
+            club.stretch = 0;
+            if club.room.endless.is_none() {
+                let (track, level) = (club.track.clone(), club.level.clone());
+                std::thread::spawn(move || {
+                    if let Some(run) = crate::race::house(&level) {
+                        *track.lock().unwrap() = run;
+                    }
+                });
+            }
             pages.close();
             launch.write(Launch { source: Source::Online, level: club.level.clone(), players: vec![Hold::Anything], from: None, again: false });
             return;
@@ -1044,8 +1300,15 @@ pub fn follow(
             }
         }
         Part::Gathering if !typing && (here || pages.at(&Page::Standings)) => {
-            *scene = Scene::Menu;
             run.source = Source::Demo;
+            if club.building {
+                // Back to work.
+                racers.iter().for_each(|(e, _)| commands.entity(e).despawn());
+                *scene = Scene::Edit;
+                pages.close();
+                return;
+            }
+            *scene = Scene::Menu;
             pages.home(Page::Room);
         }
         _ => {}
@@ -1053,6 +1316,8 @@ pub fn follow(
     if !here || club.up != round {
         return;
     }
+    let endless = club.room.endless.is_some();
+    (club.stretch, club.far) = if endless { (trek.stretch(), trek.far as u32) } else { (0, 0) };
     // Whoever left the room leaves the course.
     for (e, racer) in &racers {
         if racer.remote.as_ref().is_some_and(|f| !club.room.members.iter().any(|m| m.id == f.peer && m.racing)) {
@@ -1088,13 +1353,17 @@ pub fn follow(
         if let Some(far) = &mut racer.remote {
             far.age += time.delta_secs();
             let id = far.peer;
-            racer.run.finished = club.room.members.iter().find(|m| m.id == id).and_then(|m| m.time).filter(|t| *t > 0);
+            racer.run.finished = club.room.members.iter().find(|m| m.id == id).and_then(|m| m.time).filter(|t| *t > 0 && !endless);
             // They count when we ask which place we came in.
             if let Some(ms) = racer.run.finished && !run.places.iter().any(|p| p.0 == e) {
                 run.places.push((e, ms));
             }
         } else {
-            if let Some(ms) = racer.run.finished.filter(|_| club.finished != round) {
+            // (On an endless run every gate is a finish, and only the end is the end.)
+            if endless && trek.over.is_some() && club.finished != round {
+                club.send(Up::Far { round, metres: trek.far as u32 });
+            }
+            if let Some(ms) = racer.run.finished.filter(|_| club.finished != round && (!endless || trek.over.is_some())) {
                 club.finished = round;
                 club.send(Up::Finished { round, ms });
             }
@@ -1102,7 +1371,7 @@ pub fn follow(
             if *owed > 0.045 {
                 *owed = 0.0;
                 let me = &racer.run;
-                club.send(Up::Here(Spot { round, pos: me.pos.into(), vel: me.vel.into(), progress: me.splits.len() as u32 * 1000 + me.gems_taken() as u32 * 10, cuts: me.cuts }));
+                club.send(Up::Here(Spot { round, pos: me.pos.into(), vel: me.vel.into(), progress: if endless { trek.far as u32 } else { me.splits.len() as u32 * 1000 + me.gems_taken() as u32 * 10 }, cuts: me.cuts, stretch: club.stretch }));
             }
         }
     }
@@ -1140,19 +1409,22 @@ pub fn weigh_up(mut club: ResMut<Club>, mut run: ResMut<Run>, scene: Res<Scene>,
             club.along.push((id, at));
             // (Our own time is known here before it has been to the host and back.)
             let time = m.time.or(racer.run.finished);
+            let far = club.room.endless.map(|_| racer.remote.as_ref().map_or(club.far, |f| f.progress).max(m.far));
             let key = match time {
+                _ if far.is_some() => (1, 0, -(far.unwrap_or(0) as i64)),
                 Some(0) => (2, 0, 0),
                 Some(ms) => (0, ms, 0),
                 None if !track.is_empty() => (1, 0, -(at as i64)),
                 None => crate::hud::standing(racer),
             };
-            order.push((key, at, Rank { id, name: m.name.clone(), design: m.design, time, gap: None }));
+            order.push((key, at, Rank { id, name: m.name.clone(), design: m.design, time: if far.is_some() { m.time } else { time }, gap: None, far }));
         }
         order.sort_by_key(|o| (o.0, o.2.id));
         let lead = order.first().map(|o| (o.1, o.2.time));
         for (key, at, rank) in &mut order {
             rank.gap = match (lead, rank.time) {
-                (Some((_, Some(first))), Some(ms)) if ms > 0 && first > 0 => Some((ms - first) as f32 / 1000.0),
+                _ if rank.far.is_some() => None,
+                (Some((_, Some(first))), Some(ms)) if ms > 0 && first > 0 => Some(ms.saturating_sub(first) as f32 / 1000.0),
                 (Some((ahead, None)), None) if key.0 == 1 && !track.is_empty() => Some(ahead.saturating_sub(*at) as f32 * crate::pilot::TRACK_EVERY as f32 / crate::physics::HZ as f32),
                 _ => None,
             };
@@ -1340,6 +1612,84 @@ mod tests {
             ann.update();
             here(&ann) == 1
         });
+    }
+
+    #[test]
+    fn an_endless_round_is_won_by_whoever_gets_farthest() {
+        let mut k = Keeper::new("ANN", 0, 0);
+        k.hear(1, hello("BO"));
+        k.hear(1, Up::Endless(Plan { style: 200, grade: 0, falls: 1, chase: 1, look: 0, rules: 0, seed: 1 }));
+        assert!(k.room.level.starts_with("ENDLESS: "));
+        let mut seeds = Vec::new();
+        for round in 1..=2 {
+            k.letters();
+            k.start();
+            let plan = k.room.endless.unwrap();
+            seeds.push(plan.seed);
+            (0..2).for_each(|i| k.hear(i, Up::Loaded(round)));
+            k.tick(0.1);
+            assert_eq!(k.room.part, Part::Racing);
+            // The host rolls on; the course keeps ahead of whoever is first.
+            let spot = |progress, stretch| Spot { round, progress, stretch, ..default() };
+            k.hear(0, Up::Here(spot(310, 1)));
+            k.hear(1, Up::Here(spot(120, 0)));
+            let began = Instant::now();
+            while k.given < 4 {
+                k.tick(0.0);
+                std::thread::sleep(Duration::from_millis(5));
+                assert!(began.elapsed().as_secs() < 20);
+            }
+            k.hear(1, Up::Far { round, metres: 140 });
+            k.hear(1, Up::Finished { round, ms: 20_000 });
+            k.tick(100.0);
+            assert_eq!((k.room.part, k.room.last.map(|l| l < 201.0)), (Part::Racing, Some(true)), "being out first is not winning");
+            k.hear(0, Up::Far { round, metres: 333 });
+            k.hear(0, Up::Finished { round, ms: 90_000 });
+            k.tick(0.1);
+            assert_eq!((k.room.part, k.room.standings()), (Part::Results, vec![0, 1]));
+            assert_eq!((k.room.members[0].far, k.room.members[1].far, k.room.members[0].wins), (333, 140, round));
+            k.tick(RESULT + 0.1);
+        }
+        assert_ne!(seeds[0], seeds[1], "a new course every round");
+        k.room.limit = 2;
+        k.start();
+        (0..2).for_each(|i| k.hear(i, Up::Loaded(3)));
+        k.tick(0.1);
+        k.tick(121.0);
+        assert_eq!(k.room.part, Part::Results, "time is up");
+    }
+
+    #[test]
+    fn builders_build_on_while_the_others_race() {
+        let mut k = Keeper::new("ANN", 0, 0);
+        (1..4).for_each(|i| k.hear(i, hello(&format!("P{i}"))));
+        let level = Level { name: "OURS".into(), pieces: Vec::new(), ..default() };
+        k.hear(1, Up::Build(true));
+        assert!(!k.room.members[1].building, "nothing to build at yet");
+        k.hear(1, Up::Site(level.to_bytes()));
+        k.hear(1, Up::Build(true));
+        k.hear(2, Up::Build(true));
+        assert_eq!(k.letters().iter().filter(|l| matches!(l.1, Down::Site(_))).count(), 2);
+        k.hear(3, Up::Site(level.to_bytes()));
+        assert_eq!(k.room.site, Some((1, "OURS".into())), "not from under their hands");
+        let start = crate::level::Piece::new(Kind::Start, IVec3::ZERO);
+        k.hear(1, Up::Edit(vec![Change::Add(start.into()), Change::Name("BETTER".into())]));
+        assert_eq!(k.letters().iter().filter(|l| matches!(l.1, Down::Edit { from: 1, .. }) && matches!(l.0, Some(1 | 2))).count(), 2);
+        k.hear(0, Up::RaceSite);
+        assert_eq!(k.room.part, Part::Gathering, "it has no goal yet");
+        k.hear(0, Up::Ready(true));
+        k.hear(3, Up::Ready(true));
+        k.tick(0.1);
+        assert_eq!(k.room.members.iter().map(|m| m.racing).collect::<Vec<_>>(), [true, false, false, true]);
+        k.end();
+        k.enter(Part::Gathering);
+        k.hear(2, Up::Edit(vec![Change::Add(crate::level::Piece::new(Kind::Goal, IVec3::Z * -20).into())]));
+        k.hear(2, Up::RaceSite);
+        assert_eq!((k.room.part, k.room.level.as_str(), k.room.members.iter().all(|m| m.racing && m.building == (m.id == 1 || m.id == 2))), (Part::Loading, "BETTER", true));
+        k.gone(2);
+        k.hear(1, Up::Build(false));
+        k.hear(3, Up::Site(level.to_bytes()));
+        assert_eq!(k.room.site.as_ref().map(|s| s.0), Some(2));
     }
 
     #[test]

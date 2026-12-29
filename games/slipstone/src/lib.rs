@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod controls;
 pub mod editor;
 pub mod endless;
+pub mod together;
 pub mod twist;
 pub mod face;
 pub mod fx;
