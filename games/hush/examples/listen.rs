@@ -7,12 +7,7 @@ use hush::sim::Snd;
 use std::sync::{Arc, mpsc::channel};
 
 fn write(path: &str, s: &[f32]) {
-    std::fs::write(path, oz_core::synth::stereo_wav(s)).expect("somewhere to write");
-    // `stereo_wav` writes its own rate; this is ours.
-    let mut b = std::fs::read(path).expect("it was just written");
-    b[24..28].copy_from_slice(&RATE.to_le_bytes());
-    b[28..32].copy_from_slice(&(RATE * 4).to_le_bytes());
-    std::fs::write(path, b).expect("somewhere to write");
+    std::fs::write(path, oz_core::synth::stereo_wav(s, RATE)).expect("somewhere to write");
     let (peak, sum) = s.iter().fold((0.0f32, 0.0f64), |(p, q), x| (p.max(x.abs()), q + f64::from(x * x)));
     println!("{path}: {:.1} s, peak {peak:.2}, rms {:.3}", s.len() as f32 / 2.0 / RATE as f32, (sum / s.len().max(1) as f64).sqrt());
 }

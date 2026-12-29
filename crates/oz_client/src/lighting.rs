@@ -8,10 +8,10 @@ use bevy::prelude::*;
 use oz_core::lighting::{self, Flicker};
 use oz_sim::{prelude::*, session::Statics};
 
-/// Most map lights lit at once, at each level of detail.
-const LIVE: [usize; 3] = [14, 26, 40];
+/// Most map lights lit at once.
+const LIVE: usize = 40;
 /// Most map lights casting shadows at once.
-const SHADOWED: [usize; 3] = [0, 1, 2];
+const SHADOWED: usize = 2;
 /// How often the budget is reworked (seconds).
 const REBUDGET: f32 = 0.2;
 
@@ -31,12 +31,13 @@ pub(crate) struct Lamp {
     shadows: bool,
 }
 
-/// Spawns the map's lights (off; the budget lights them).
-pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::MapLight]) {
+/// Spawns the map's lights (off; the budget lights them), each with `tag`.
+pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::MapLight], tag: impl Bundle + Clone) {
     for (i, fixture) in lights.iter().enumerate() {
         let [r, g, b] = lighting::light_colour(fixture.paint);
         commands.spawn((
             MatchEntity,
+            tag.clone(),
             Lamp {
                 base: fixture.intensity,
                 range: fixture.range,
@@ -74,8 +75,11 @@ fn light_lamps(
     eyes: Query<&GlobalTransform, With<WorldCamera>>,
     mut lamps: Query<(&mut Lamp, &mut PointLight, &mut Visibility, &Transform)>,
     mut clock: Local<f32>,
-    worth: Res<crate::pace::Worth>,
+    stage: Res<crate::showroom::Stage>,
 ) {
+    // Behind a menu that shows the showroom the town's lamps are out: nobody sees them, and
+    // their shadows would still be drawn.
+    let resting = *stage != crate::showroom::Stage::Hidden;
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
     let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
@@ -85,7 +89,7 @@ fn light_lamps(
     if *clock <= 0.0 {
         *clock = REBUDGET;
         let wanted: Vec<_> = lamps.iter().map(|(lamp, _, _, at)| (at.translation, lamp.range, lamp.base * if lamp.key { 1.5 } else { 1.0 } * if lamp.dusk { dusk } else { 1.0 })).collect();
-        let picked = lighting::budget(&wanted, eye, LIVE[worth.level], if settings.shadows { SHADOWED[worth.level] } else { 0 });
+        let picked = lighting::budget(&wanted, eye, LIVE, if settings.shadows { SHADOWED } else { 0 });
         for ((mut lamp, ..), (level, shadows)) in lamps.iter_mut().zip(picked) {
             lamp.target = level;
             lamp.shadows = shadows && lamp.key;
@@ -95,7 +99,7 @@ fn light_lamps(
         let step = dt * 3.0;
         lamp.level += (lamp.target - lamp.level).clamp(-step, step);
         let on = lamp.level * if lamp.dusk { dusk } else { 1.0 };
-        let wanted = if on > 0.001 { Visibility::Inherited } else { Visibility::Hidden };
+        let wanted = if on > 0.001 && !resting { Visibility::Inherited } else { Visibility::Hidden };
         if *shown != wanted {
             *shown = wanted;
         }

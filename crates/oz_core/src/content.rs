@@ -1,12 +1,33 @@
 //! Content definitions and the [`Catalog`] that a game hands to the engine.
 //!
-//! The engine crates never hard-code a weapon or an enemy. A game
+//! The engine crates never hard-code a weapon, enemy or building. A game
 //! builds a `Catalog` and both the simulation and the client read from it.
 
 use crate::{
-    arsenal::{AttachmentTable, SLOT_COUNT, WeaponDef, carried_weight},
+    arsenal::{AttachmentTable, ModKind, SLOT_COUNT, WeaponDef, carried_weight},
+    economy::Cost,
     model::{BlockModel, Paint},
 };
+use glam::Vec3;
+
+/// How an enemy fights.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Brain {
+    /// Walks up and hits things.
+    Melee,
+    /// Keeps its distance and lobs projectiles.
+    Ranged { range: f32, shot_speed: f32 },
+    /// Hovers at `altitude` and strafes.
+    Flyer { altitude: f32, range: f32, shot_speed: f32 },
+}
+
+/// What an enemy goes for first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prefers {
+    Objective,
+    Players,
+    Structures,
+}
 
 #[derive(Clone, Debug)]
 pub struct EnemyDef {
@@ -17,8 +38,94 @@ pub struct EnemyDef {
     pub radius: f32,
     pub damage: f32,
     pub attack_interval: f32,
+    pub reward: u32,
+    /// Spawn budget cost; also gates how early the enemy can appear.
+    pub threat: u32,
+    pub first_wave: u32,
+    pub brain: Brain,
+    pub prefers: Prefers,
+    pub boss: bool,
     pub gibs: Paint,
     pub model: BlockModel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StructureKind {
+    Turret { range: f32, damage: f32, interval: f32 },
+    /// Extracts ore per second from the deposit it is built on.
+    Drill { rate: f32 },
+    Wall,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructureDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
+    pub hp: f32,
+    /// Collision half-extents.
+    pub half: Vec3,
+    pub kind: StructureKind,
+    pub model: BlockModel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpgradeEffect {
+    DrillRate,
+    MiningPower,
+    ObjectiveHull,
+    TurretDamage,
+    PlayerArmor,
+}
+
+#[derive(Clone, Debug)]
+pub struct UpgradeDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
+    pub max_level: u8,
+    pub effect: UpgradeEffect,
+    /// Added to the effect's multiplier for every level.
+    pub per_level: f32,
+}
+
+/// One tab in a station window. The client knows how to draw each kind from the catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StationPage {
+    Weapons,
+    Attachments,
+    Mods,
+    Build,
+    Upgrades,
+    Mission,
+}
+
+impl StationPage {
+    pub fn title(self) -> &'static str {
+        match self {
+            StationPage::Weapons => "WEAPONS", StationPage::Attachments => "ATTACHMENTS", StationPage::Mods => "MODS",
+            StationPage::Build => "BUILD", StationPage::Upgrades => "UPGRADES", StationPage::Mission => "MISSION",
+        }
+    }
+}
+
+/// A walk-up terminal: stand next to it, press interact, a window opens.
+#[derive(Clone, Debug)]
+pub struct StationDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub accent: Paint,
+    pub pages: Vec<StationPage>,
+    pub model: BlockModel,
+}
+
+/// A mode-specific button on a station's mission page (e.g. "call nightfall").
+/// Sent to the authority as `PlayerCommand::Mode(index)`; the mode's director applies it.
+#[derive(Clone, Debug)]
+pub struct ModeAction {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
 }
 
 /// Visual flavour of a simulated projectile.
@@ -47,20 +154,38 @@ pub enum ShotLook {
     /// A killstreak sentry gun on its tripod.
     Sentry = 12,
     FlashCanister = 13,
+    /// A shaped charge: made for armour.
+    Warhead = 14,
+    /// A missile that follows aircraft.
+    Missile = 15,
+    /// A killstreak attack helicopter.
+    Heli = 16,
+    /// The stealth bomber: a black flying wing.
+    Bomber = 17,
 }
 
 impl ShotLook {
     pub fn from_index(i: u8) -> Self {
-        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister][(i as usize).min(13)]
+        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister, ShotLook::Warhead, ShotLook::Missile, ShotLook::Heli, ShotLook::Bomber][(i as usize).min(17)]
     }
 
     pub fn paint(self) -> Paint {
-        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold][self as usize]
+        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold, Paint::Olive, Paint::White, Paint::Olive, Paint::Dark][self as usize]
+    }
+
+    /// How much more (or less) it does to a vehicle than to anything else.
+    pub fn against_vehicle(self, aloft: bool) -> f32 {
+        match (self, aloft) {
+            (ShotLook::Warhead, false) => 2.4,
+            (ShotLook::Warhead, true) => 1.8,
+            (ShotLook::Missile, true) => 1.5,
+            _ => 1.0,
+        }
     }
 
     /// Killstreak aircraft and what they drop: drawn as full models, not a dart.
     pub fn is_air(self) -> bool {
-        matches!(self, ShotLook::Drone | ShotLook::Jet | ShotLook::RadarPlane | ShotLook::Bomb | ShotLook::Shell | ShotLook::Sentry)
+        matches!(self, ShotLook::Drone | ShotLook::Jet | ShotLook::RadarPlane | ShotLook::Bomb | ShotLook::Shell | ShotLook::Sentry | ShotLook::Heli | ShotLook::Bomber)
     }
 
     /// Size of the projectile's mesh.
@@ -71,6 +196,8 @@ impl ShotLook {
             ShotLook::Canister | ShotLook::FlashCanister => [0.1, 0.1, 0.2],
             ShotLook::Mine => [0.22, 0.06, 0.22],
             ShotLook::Drone => [0.7, 0.16, 0.7],
+            ShotLook::Warhead => [0.15, 0.15, 0.62],
+            ShotLook::Missile => [0.09, 0.09, 0.95],
             _ => [0.16, 0.16, 0.34],
         }
     }
@@ -116,12 +243,36 @@ pub enum PerkEffect {
     /// Once a life a killing blow puts you down instead: crawl, fight on with your sidearm
     /// while your systems fail, and get back up if a teammate reaches you in time.
     SecondChance,
+    /// A kill gives this much health back at once.
+    KillHeal(f32),
+    /// Head hits do this much more.
+    Headhunter(f32),
+    /// Magazines hold this many times more (not launchers or doubles: see [`PerkEffect::magazine`]).
+    Magazine(f32),
+    /// The gun kicks this much less (a multiplier).
+    Recoil(f32),
+    /// Sentries, drones, attack helicopters and drone swarms do not see you.
+    ColdBlooded,
+    /// Rockets, grenades and mines do this much more damage.
+    Demolition(f32),
+    /// Drops a live grenade when killed.
+    Martyr,
+    /// Sentries last twice as long, field works go up twice as fast, friendly vehicles near you mend.
+    Engineer,
 }
 
 /// How far [`PerkEffect::Tracker`] hears enemies coming.
 pub const TRACKER_RANGE: f32 = 30.0;
 
 impl PerkEffect {
+    /// Rounds a magazine of `mag` holds with this perk.
+    pub fn magazine(self, mag: u16) -> u16 {
+        match self {
+            PerkEffect::Magazine(scale) if mag > 4 => (f32::from(mag) * scale).round() as u16,
+            _ => mag,
+        }
+    }
+
     /// Kilograms the perk adds to the load: armour plates are heavy.
     pub fn weight(self) -> f32 {
         match self {
@@ -179,9 +330,16 @@ pub struct GearDef {
 pub struct Catalog {
     pub weapons: Vec<WeaponDef>,
     pub attachments: AttachmentTable,
+    pub mods: Vec<ModKind>,
     pub enemies: Vec<EnemyDef>,
+    pub structures: Vec<StructureDef>,
+    pub upgrades: Vec<UpgradeDef>,
+    pub stations: Vec<StationDef>,
+    pub mode_actions: Vec<ModeAction>,
     pub perks: Vec<PerkDef>,
     pub gear: Vec<GearDef>,
+    /// Model shown for the objective / beacon core.
+    pub objective_model: BlockModel,
     /// Horde: the map's wonder weapon (catalog index), built from parts found about the map.
     pub wonder: Option<usize>,
 }
@@ -194,5 +352,10 @@ impl Catalog {
         let perk = self.perks.get(perk as usize).map_or(0.0, |p| p.effect.weight());
         let gear = self.gear.get(gear as usize).map_or(0.0, |g| g.weight * gear_count as f32);
         guns + perk + gear
+    }
+
+    /// Multiplier for an effect given the team's upgrade levels: `1 + sum(level * per_level)`.
+    pub fn bonus(&self, levels: &[u8], effect: UpgradeEffect) -> f32 {
+        1.0 + self.upgrades.iter().zip(levels).filter(|(u, _)| u.effect == effect).map(|(u, level)| u.per_level * *level as f32).sum::<f32>()
     }
 }

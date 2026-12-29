@@ -59,7 +59,7 @@ fn spawn(mut commands: Commands) {
                 height: Val::Px(52.0),
                 ..default()
             },
-            GlobalZIndex(-40),
+            GlobalZIndex(-39), // over the HUD, which is at -40
             Visibility::Hidden,
         ))
         .with_children(|doll| {
@@ -72,7 +72,7 @@ fn spawn(mut commands: Commands) {
         commands.spawn((
             MatchEntity,
             HitMark(i),
-            Node { position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0), border_radius: BorderRadius::all(Val::Px(5.0)), ..default() },
+            Node { border_radius: BorderRadius::all(Val::Px(5.0)), position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0), ..default() },
             BackgroundColor(Color::srgba(1.0, 0.15, 0.1, 0.0)),
             GlobalZIndex(-39),
             Visibility::Hidden,
@@ -97,12 +97,13 @@ fn shade(fraction: f32, lost: bool) -> Color {
 
 fn doll(
     screen: Res<Screen>,
+    rules: Res<Rules>,
     players: Query<(&Player, &Health), With<LocalPlayer>>,
     mut root: Query<&mut Visibility, With<DollRoot>>,
     mut parts: Query<(&Doll, &mut BackgroundColor)>,
 ) {
     let Ok((player, health)) = players.single() else { return };
-    let shown = matches!(*screen, Screen::None | Screen::Chat) && health.alive();
+    let shown = matches!(*screen, Screen::None | Screen::Chat) && health.alive() && !rules.forging;
     if let Ok(mut visibility) = root.single_mut() {
         let wanted = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {
@@ -226,7 +227,7 @@ fn aim_assist(
     // Chest heights of everyone worth aiming at.
     let mut targets: Vec<Vec3> = others
         .iter()
-        .filter(|(p, _, _, h)| rules.pvp() && h.alive() && p.team != me.team)
+        .filter(|(p, _, _, h)| rules.pvp && h.alive() && p.team != me.team)
         .map(|(_, t, i, _)| t.translation + Vec3::Y * (stance::eye(i.stance) - 0.35))
         .collect();
     targets.extend(enemies.iter().filter(|(_, h)| h.alive()).map(|(t, _)| t.translation + Vec3::Y * 1.1));

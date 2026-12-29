@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds one self-contained AppImage per game into dist/.
+# Builds self-contained AppImages into dist/: OpnixZone with every game in it, and one per game.
 #   packaging/build-appimage.sh            # all of them
+#   packaging/build-appimage.sh opnix_zone # just the one with every game
 #   packaging/build-appimage.sh iron_town  # just one
 # Needs: cargo, curl, mksquashfs (squashfs-tools) and the ALSA and udev
 # headers (libasound2-dev libudev-dev).
@@ -13,9 +14,10 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-iron_town hush}")
+GAMES=("${@:-opnix_zone iron_town slipstone hush}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
+BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
 
 RUNTIME=target/appimage/runtime-x86_64
 if [ ! -s "$RUNTIME" ]; then
@@ -24,7 +26,12 @@ fi
 
 for game in "${GAMES[@]}"; do
   case "$game" in
+    # (Servers: "AppImage iron_town server ...", which the program does itself.)
+    opnix_zone)  title="Opnix Zone";  name=OpnixZone;  server="";           blurb="Every Opnix Zone game in one program" ;;
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
+    # (No server: rooms are hosted from inside the game.)
+    slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
+    # (No server: whoever opens a game is one of its players.)
     hush)        title="Hush";        name=Hush;       server="";           blurb="A dark first-person roguelike under a town that does not dream" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
@@ -32,14 +39,13 @@ for game in "${GAMES[@]}"; do
     # Only the sonames of ALSA / udev / wayland are linked; the player's own copies load at run time.
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" \
       cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.31 -p "$game" --bins
-    bin=target/x86_64-unknown-linux-gnu/release
+    bin=$BUILT/x86_64-unknown-linux-gnu/release
   else
     cargo build --locked --release -p "$game" --bins
-    bin=target/release
+    bin=$BUILT/release
   fi
   dir="target/appimage/$name.AppDir"
   rm -rf "$dir"; mkdir -p "$dir/usr/bin"
-  # A game whose host is one of its players has no server of its own.
   cp "$bin/$game" ${server:+"$bin/$server"} "$dir/usr/bin/"
   strip "$dir/usr/bin/"* || true
   cp "packaging/$game.png" "$dir/$game.png"
@@ -54,11 +60,11 @@ Icon=$game
 Categories=Game;ActionGame;
 Terminal=false
 DESKTOP
-  # Runs the game; "AppImage server ..." runs the dedicated server instead.
+  # Runs the game; "AppImage server ..." runs the dedicated server instead, if it has one.
   cat > "$dir/AppRun" <<APPRUN
 #!/bin/sh
 here="\$(dirname "\$(readlink -f "\$0")")"
-${server:+if [ "\$1" = "server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi}
+if [ "\$1" = "server" ] && [ -n "$server" ]; then shift; exec "\$here/usr/bin/$server" "\$@"; fi
 exec "\$here/usr/bin/$game" "\$@"
 APPRUN
   chmod +x "$dir/AppRun"

@@ -14,7 +14,7 @@ use oz_core::arsenal::WeaponState;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 5;
 pub const SAMPLE_INTERVAL: f32 = 1.0 / 20.0;
 pub const HISTORY_SECONDS: f32 = 9.0;
 const MAX_EVENTS: usize = 4096;

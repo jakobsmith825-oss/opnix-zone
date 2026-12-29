@@ -2,13 +2,11 @@
 name = "iron_town"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 
 [features]
 default = ["audio"]
 audio = ["oz_client/audio"]
-profile = ["oz_client/profile"]
 
 [dependencies]
 oz_core.workspace = true

@@ -151,7 +151,7 @@ fn screen_stars(
     time: Res<Time>,
     view: Res<crate::view::ViewState>,
     me: Query<&oz_sim::prelude::Health, With<oz_sim::prelude::LocalPlayer>>,
-    mut stars: Query<(&ScreenStar, &mut Node, &mut Visibility, &mut Transform, &Children)>,
+    mut stars: Query<(&ScreenStar, &mut Node, &mut Visibility, &mut UiTransform, &Children)>,
     mut bars: Query<&mut BackgroundColor>,
 ) {
     let alive = me.single().is_ok_and(|h| h.alive());
@@ -169,10 +169,10 @@ fn screen_stars(
         let a = t * 2.4 + star.0 as f32 / 5.0 * TAU;
         node.left = Val::Percent(50.0 + a.cos() * 9.0);
         node.top = Val::Percent(16.0 + a.sin() * 3.5);
-        transform.rotation = Quat::from_rotation_z(t * 3.0 + star.0 as f32);
+        transform.rotation = Rot2::radians(t * 3.0 + star.0 as f32);
         // In front of the circle they are bigger and brighter.
         let near = 0.75 + 0.25 * a.sin();
-        transform.scale = Vec3::splat(near * dazed.clamp(0.0, 1.0));
+        transform.scale = Vec2::splat(near * dazed.clamp(0.0, 1.0));
         let alpha = (dazed * 1.2).clamp(0.0, 0.95) * near;
         for child in children.iter() {
             if let Ok(mut colour) = bars.get_mut(child) {

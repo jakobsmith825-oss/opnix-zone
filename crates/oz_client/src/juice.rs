@@ -11,6 +11,7 @@ use crate::{
     ui::{self, Screen},
     view::ViewState,
 };
+use crate::ui::Button;
 use bevy::{prelude::*, ui::RelativeCursorPosition};
 use oz_sim::{killstreak, prelude::*};
 use std::collections::VecDeque;
@@ -133,7 +134,7 @@ fn call_in(
     mouse: Res<ButtonInput<MouseButton>>,
     cursor: Query<&RelativeCursorPosition, With<TargetMap>>,
     map_texture: Query<&crate::tactical::MinimapImage>,
-    buttons: Query<(&ui::Interaction, &TargetButton), Changed<ui::Interaction>>,
+    buttons: Query<(&Interaction, &TargetButton), Changed<Interaction>>,
     spectate: Res<crate::spectate::Spectate>,
     mut target: ResMut<StreakTarget>,
     mut orders: MessageWriter<CommandEvent>,
@@ -154,10 +155,10 @@ fn call_in(
     if controls.killstreak {
         controls.weapon_slot = None;
     }
-    let limit = map.arena.min(map.recipe.half_extent.min(110.0) - 2.0);
+    let limit = map.arena.min(map.recipe.half_extent.min(if map.war.is_some() { f32::MAX } else { 110.0 }) - 2.0);
     if let Some(reward) = target.reward {
         let map_open = killstreak::uses_target_map(reward);
-        let clicked = |action| buttons.iter().any(|(interaction, button)| *interaction == ui::Interaction::Pressed && *button == action);
+        let clicked = |action| buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && *button == action);
         let confirm = controls.ui.accept || clicked(TargetButton::Deploy) || (controls.fire_pressed && (!map_open || controls.gamepad || !mouse.just_pressed(MouseButton::Left)));
         let cancel = clicked(TargetButton::Cancel) || controls.killstreak || controls.pause || controls.aim_pressed || controls.ui.back;
         target.block_trigger |= controls.fire;
@@ -171,12 +172,12 @@ fn call_in(
             let mouse_at = (!controls.gamepad && (controls.look != Vec2::ZERO || mouse.just_pressed(MouseButton::Left)))
                 .then(|| cursor.single().ok().zip(map_texture.single().ok()))
                 .flatten().and_then(|(cursor, texture)| {
-                    cursor.normalized.filter(|_| cursor.cursor_over()).map(|from_centre| from_centre * 2.0 * texture.extent)
+                    cursor.normalized.filter(|_| cursor.cursor_over()).map(|at| at * 2.0 * texture.extent)
                 });
             let change = if controls.gamepad { controls.look * 38.0 } else { Vec2::ZERO };
             target.point = mouse_at.unwrap_or(target.point + change + arrows * 3.0 + movement * (time.delta_secs() * 50.0))
                 .clamp(Vec2::splat(-limit), Vec2::splat(limit));
-            if reward == killstreak::reward::AIRSTRIKE {
+            if killstreak::is_line(reward) {
                 let step = i8::from(controls.ui.tab_next || clicked(TargetButton::Rotate(1)))
                     - i8::from(controls.ui.tab_prev || clicked(TargetButton::Rotate(-1)));
                 if step != 0 {
@@ -198,7 +199,7 @@ fn call_in(
             target.reward = None;
         }
         if confirm && !cancel {
-            let command = if reward == killstreak::reward::AIRSTRIKE {
+            let command = if killstreak::is_line(reward) {
                 PlayerCommand::TargetAirstrike { at: target.point, direction: target.direction }
             } else {
                 PlayerCommand::TargetStreak { reward, at: map_open.then_some(target.point) }
@@ -209,7 +210,7 @@ fn call_in(
         if let Some(reward) = killstreak::next(&player.rewards) {
             target.reward = Some(reward.id);
             target.point = killstreak::aim_point(&map, &statics, at, input).xz().clamp(Vec2::splat(-limit), Vec2::splat(limit));
-            target.direction = input.aim_dir().xz().normalize_or(Vec2::NEG_Y);
+            target.direction = killstreak::line_direction(reward.id, input.aim_dir().xz());
             target.block_trigger |= controls.fire;
             controls.fire = false;
             controls.fire_pressed = false;
@@ -224,7 +225,8 @@ fn spawn_target_overlay(mut commands: Commands) {
     commands.spawn((MatchEntity, TargetPlacement, Visibility::Hidden, GlobalZIndex(37),
         BorderColor::all(ui::ACCENT), BackgroundColor(Color::srgba(0.18, 0.8, 0.85, 0.22)),
         Node {
-            position_type: PositionType::Absolute, border_radius: BorderRadius::all(Val::Percent(50.0)), width: Val::Px(22.0), height: Val::Px(22.0),
+            border_radius: BorderRadius::all(Val::Percent(50.0)),
+            position_type: PositionType::Absolute, width: Val::Px(22.0), height: Val::Px(22.0),
             margin: UiRect { top: Val::Px(-11.0), left: Val::Px(-11.0), ..default() },
             border: UiRect::all(Val::Px(2.0)), ..default()
         }));
@@ -246,26 +248,26 @@ fn spawn_target_overlay(mut commands: Commands) {
         })).with_children(|panel| {
             panel.spawn((TargetLabel, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::TEXT)));
             panel.spawn((
-                TargetMap, ImageNode::default(), ui::Interaction::None, RelativeCursorPosition::default(),
+                TargetMap, ImageNode::default(), Interaction::None, RelativeCursorPosition::default(),
                 BackgroundColor(Color::srgb(0.04, 0.07, 0.09)),
                 Node { width: Val::VMin(52.0), height: Val::VMin(52.0), overflow: Overflow::clip(), ..default() },
             )).with_children(|map| {
                 for slot in 0..64 {
                     map.spawn((TargetContact(slot), BorderColor::all(Color::BLACK),
-                        BackgroundColor(ui::WARN), Node { position_type: PositionType::Absolute, border_radius: BorderRadius::all(Val::Percent(50.0)), display: Display::None,
+                        BackgroundColor(ui::WARN), Node { border_radius: BorderRadius::all(Val::Percent(50.0)), position_type: PositionType::Absolute, display: Display::None,
                             width: Val::Px(8.0), height: Val::Px(8.0), margin: UiRect { left: Val::Px(-4.0), top: Val::Px(-4.0), ..default() },
                             border: UiRect::all(Val::Px(1.0)), ..default() }));
                 }
-                for index in 0..killstreak::target_footprints(killstreak::reward::AIRSTRIKE).count() {
+                for index in 0..killstreak::MAX_FOOTPRINTS {
                     map.spawn((
                         TargetArea(index), BorderColor::all(ui::WARN),
                         BackgroundColor(Color::srgba(1.0, 0.45, 0.2, 0.12)),
-                        Node { position_type: PositionType::Absolute, border_radius: BorderRadius::all(Val::Percent(50.0)), border: UiRect::all(Val::Px(1.0)), ..default() },
+                        Node { border_radius: BorderRadius::all(Val::Percent(50.0)), position_type: PositionType::Absolute, border: UiRect::all(Val::Px(1.0)), ..default() },
                     ));
                 }
-                map.spawn((TargetOrigin, BackgroundColor(ui::ACCENT), BorderColor::all(Color::BLACK),
-                    Node {
-                        position_type: PositionType::Absolute, border_radius: BorderRadius::all(Val::Percent(50.0)), width: Val::Px(10.0), height: Val::Px(10.0),
+                map.spawn((TargetOrigin, BackgroundColor(ui::ACCENT), BorderColor::all(Color::BLACK), Node {
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
+                        position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0),
                         margin: UiRect { top: Val::Px(-5.0), left: Val::Px(-5.0), ..default() },
                         border: UiRect::all(Val::Px(2.0)), ..default()
                     }));
@@ -280,7 +282,7 @@ fn spawn_target_overlay(mut commands: Commands) {
             panel.spawn(ui::row(10.0)).with_children(|row| {
                 for (action, label) in [(TargetButton::Cancel, "CANCEL"), (TargetButton::Rotate(-1), "< ROTATE"), (TargetButton::Rotate(1), "ROTATE >"), (TargetButton::Deploy, "DEPLOY")] {
                     let color = if action == TargetButton::Deploy { ui::ACCENT } else { ui::TEXT };
-                    row.spawn((action, ui::Button, BorderColor::all(color), BackgroundColor(Color::srgb(0.12, 0.18, 0.24)),
+                    row.spawn((action, Button, BorderColor::all(color), BackgroundColor(Color::srgb(0.12, 0.18, 0.24)),
                         Node { padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), border: UiRect::all(Val::Px(1.0)), ..default() }))
                         .with_children(|button| ui::label(button, label, 15.0, color));
                 }
@@ -331,7 +333,7 @@ fn show_target_overlay(
     mut texts: Query<(&mut Text, Has<TargetAdvice>), Or<(With<TargetLabel>, With<TargetAdvice>)>>,
     mut map: Query<(&mut ImageNode, &mut Node), With<TargetMap>>,
     mut marks: Query<(&mut Node, Option<&TargetArea>, Has<TargetCenter>), (Without<TargetMap>, Or<(With<TargetArea>, With<TargetCenter>, With<TargetOrigin>)>)>,
-    mut buttons: Query<(&TargetButton, &ui::Interaction, &mut BackgroundColor, &mut Node), (Without<TargetMap>, Without<TargetArea>, Without<TargetCenter>, Without<TargetOrigin>)>,
+    mut buttons: Query<(&TargetButton, &Interaction, &mut BackgroundColor, &mut Node), (Without<TargetMap>, Without<TargetArea>, Without<TargetCenter>, Without<TargetOrigin>)>,
 ) {
     let Ok(mut visibility) = overlay.single_mut() else { return };
     let wanted = if target.reward.is_some() { Visibility::Inherited } else { Visibility::Hidden };
@@ -343,9 +345,10 @@ fn show_target_overlay(
     for (mut label, advice) in &mut texts {
         let text = if advice && map_open {
             let purpose = match reward {
-                killstreak::reward::AIRSTRIKE if controls.gamepad => format!("{} and {} rotate the marked flight path.", controls.menu_pad(GamepadButton::LeftTrigger), controls.menu_pad(GamepadButton::RightTrigger)),
-                killstreak::reward::AIRSTRIKE => "Rotate the flight path with the buttons or Page Up and Page Down.".into(),
+                line if killstreak::is_line(line) && controls.gamepad => format!("{} and {} rotate the marked line.", controls.menu_pad(GamepadButton::LeftTrigger), controls.menu_pad(GamepadButton::RightTrigger)),
+                line if killstreak::is_line(line) => "Rotate the line with the buttons or Page Up and Page Down.".into(),
                 killstreak::reward::DRONE_STRIKE => "The drone can follow an enemy near your mark.".into(),
+                killstreak::reward::HELICOPTER => "It circles this spot and shoots what it can see.".into(),
                 _ => "Shells land within the marked area.".into(),
             };
             let inputs = if controls.gamepad { format!("Stick to aim  ·  {} or {} to deploy  ·  {} to cancel", controls.menu_pad(GamepadButton::South), controls.pad(GamepadButton::RightTrigger2), controls.menu_pad(GamepadButton::East)) }
@@ -364,11 +367,11 @@ fn show_target_overlay(
         }
     }
     for (action, interaction, mut color, mut node) in &mut buttons {
-        let show = map_open && (!matches!(action, TargetButton::Rotate(_)) || reward == killstreak::reward::AIRSTRIKE);
+        let show = map_open && (!matches!(action, TargetButton::Rotate(_)) || killstreak::is_line(reward));
         node.display = if show { Display::Flex } else { Display::None };
         color.0 = match interaction {
-            ui::Interaction::Pressed => Color::srgb(0.16, 0.36, 0.38),
-            ui::Interaction::Hovered => Color::srgb(0.18, 0.27, 0.33),
+            Interaction::Pressed => Color::srgb(0.16, 0.36, 0.38),
+            Interaction::Hovered => Color::srgb(0.18, 0.27, 0.33),
             _ => Color::srgb(0.12, 0.18, 0.24),
         };
     }
@@ -502,7 +505,7 @@ fn medals(
                 if death.killer == Some(*victim) {
                     titles.push("REVENGE");
                 }
-                if first && rules.pvp() {
+                if first && rules.pvp {
                     titles.push("FIRST BLOOD");
                 }
                 let subtitle = format!("{}  +{}", name_of(*victim), 100 + 50 * titles.len());
@@ -553,11 +556,20 @@ fn medals(
                         killstreak::reward::SENTRY => "Sentry gun up.",
                         killstreak::reward::EMP => "E M P. Their radar is down.",
                         killstreak::reward::ADVANCED_UAV => "Advanced U A V online.",
+                        killstreak::reward::SMOKE => "Smoke going down.",
+                        killstreak::reward::MORTAR => "Mortars firing.",
+                        killstreak::reward::COUNTER_UAV => "Their radar is jammed.",
+                        killstreak::reward::ARMOR => "Heavy armor on.",
+                        killstreak::reward::NAPALM => "Napalm inbound.",
+                        killstreak::reward::STEALTH => "Stealth bomber inbound.",
+                        killstreak::reward::HELICOPTER => "Attack helicopter on station.",
+                        killstreak::reward::SWARM => "Drone swarm released.",
+                        killstreak::reward::NUKE => "Tactical nuke inbound. Ten seconds.",
                         _ => "Attack drone deployed.",
                     };
                     announce.write(Announce(line.into()));
-                } else {
-                    // What is coming, and what to do about it: aircraft can be shot down.
+                } else if *reward != killstreak::reward::STEALTH {
+                    // (Nobody is told about a stealth bomber.) What is coming, and what to do about it: aircraft can be shot down.
                     let (warning, advice, line) = match *reward {
                         killstreak::reward::UAV => ("ENEMY RADAR PLANE SPOTTED", "SHOOT IT DOWN TO GO DARK ON THEIR RADAR", "Enemy radar plane spotted."),
                         killstreak::reward::AIRSTRIKE => ("ENEMY BOMBER INBOUND", "SHOOT IT DOWN OR GET UNDER COVER", "Enemy bomber inbound."),
@@ -567,6 +579,14 @@ fn medals(
                         killstreak::reward::SENTRY => ("ENEMY SENTRY GUN", "FLANK IT OR SHOOT IT DOWN", "Enemy sentry gun deployed."),
                         killstreak::reward::EMP => ("EMP - SYSTEMS DOWN", "NO RADAR OR MAP FOR 20 SECONDS", "E M P. Our radar is down."),
                         killstreak::reward::ADVANCED_UAV => ("ENEMY ADVANCED UAV", "THEY SEE EVERYONE - TOO HIGH TO SHOOT EASILY", "Enemy advanced U A V overhead."),
+                        killstreak::reward::SMOKE => ("ENEMY SMOKE", "THEY ARE MOVING BEHIND IT", "Enemy smoke."),
+                        killstreak::reward::MORTAR => ("INCOMING MORTARS", "GET INDOORS", "Incoming mortars."),
+                        killstreak::reward::COUNTER_UAV => ("RADAR JAMMED", "SHOOT DOWN THEIR PLANE TO GET IT BACK", "Our radar is jammed."),
+                        killstreak::reward::ARMOR => ("ENEMY IN HEAVY ARMOR", "150 POINTS OF PLATE - SHOOT TOGETHER", "Enemy in heavy armor."),
+                        killstreak::reward::NAPALM => ("NAPALM INBOUND", "GET OUT OF THE OPEN AND STAY OUT OF THE FIRE", "Napalm inbound."),
+                        killstreak::reward::HELICOPTER => ("ENEMY ATTACK HELICOPTER", "GET INDOORS OR SHOOT IT DOWN", "Enemy attack helicopter."),
+                        killstreak::reward::SWARM => ("ENEMY DRONE SWARM", "GET UNDER A ROOF", "Enemy drone swarm. Get under a roof."),
+                        killstreak::reward::NUKE => ("ENEMY TACTICAL NUKE", "TEN SECONDS", "Enemy tactical nuke. Ten seconds."),
                         _ => ("ENEMY ATTACK DRONE", "SHOOT IT DOWN", "Enemy attack drone. Shoot it down."),
                     };
                     // The banner (and the announcer, if installed) is warning enough: no alarm tone,

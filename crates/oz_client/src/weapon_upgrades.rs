@@ -22,8 +22,8 @@ pub(crate) fn actions(
     let at_bench = prompt.0 == Some(Interact::Bench) && arsenal.owns(arsenal.current as usize);
     let at_press = prompt.0 == Some(Interact::Forge) && state.horde.power && zombies::is_upgraded(&content, arsenal.current as usize);
     // Developer photo switch: `OPNIX_FORCE_MENU=reforge` keeps this menu open anywhere.
-    let forced = std::env::var("OPNIX_FORCE_MENU").is_ok_and(|m| m == "reforge") && state.phase == Phase::Waves;
-    let available = forced || health.alive() && state.phase == Phase::Waves && !state.horde.is_down(player.id) && (at_bench || at_press);
+    let forced = std::env::var("OPNIX_FORCE_MENU").is_ok_and(|m| m == "reforge") && state.phase == Phase::Night;
+    let available = forced || health.alive() && state.phase == Phase::Night && !state.horde.is_down(player.id) && (at_bench || at_press);
     if forced && *screen == Screen::None {
         *screen = Screen::Reforge;
         dirty.0 = true;
@@ -128,8 +128,8 @@ pub(crate) fn mod_actions(
     mut last: Local<Option<(u32, u8, [Option<(oz_core::arsenal::ModKind, u8)>; oz_core::arsenal::MOD_SLOTS])>>,
 ) {
     let Ok((player, arsenal, health)) = players.single() else { return };
-    let forced = std::env::var("OPNIX_FORCE_MENU").is_ok_and(|m| m == "mods") && state.phase == Phase::Waves;
-    let available = forced || health.alive() && state.phase == Phase::Waves && !state.horde.is_down(player.id)
+    let forced = std::env::var("OPNIX_FORCE_MENU").is_ok_and(|m| m == "mods") && state.phase == Phase::Night;
+    let available = forced || health.alive() && state.phase == Phase::Night && !state.horde.is_down(player.id)
         && prompt.0 == Some(Interact::ModBench) && arsenal.owns(arsenal.current as usize);
     if forced && *screen == Screen::None {
         *screen = Screen::ModBench;

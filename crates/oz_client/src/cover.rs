@@ -239,7 +239,7 @@ fn demo(
 fn demo_photos(mut commands: Commands, time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut taken: Local<u32>, mut exit: MessageWriter<AppExit>) {
     let Ok(dir) = std::env::var("OPNIX_SHOTS") else { return };
     // Horde runs are played at night; the results (and extraction's shop) come after.
-    if !matches!(state.phase, Phase::Live | Phase::Waves | Phase::Won) {
+    if !matches!(state.phase, Phase::Live | Phase::Night | Phase::Won) {
         return;
     }
     let count = std::env::var("OPNIX_SHOT_COUNT").ok().and_then(|n| n.parse().ok()).unwrap_or(6u32);
@@ -254,7 +254,7 @@ fn demo_photos(mut commands: Commands, time: Res<Time>, state: Res<MatchState>, 
     }
     if *clock >= due {
         let path = format!("{dir}/shot{:02}.png", *taken);
-        commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(crate::capture::save_ppm(path));
+        commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(crate::devshots::save_ppm(path));
         *taken += 1;
     }
 }

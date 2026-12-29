@@ -66,6 +66,48 @@ pub enum Loot {
     Supply { team: u8, uses: u8 },
     /// Extraction: something worth credits, taking up bag slots (see `extraction::valuable`).
     Valuable { kind: u8, value: u16, slots: u8 },
+    /// Forged maps: full repair.
+    Health,
+    /// Forged maps: a while of double damage or speed (see `custom::boost`).
+    Boost { kind: u8, seconds: u8 },
+}
+
+/// What a pad on a forged map always holds, and how long it stays empty (0: for good).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Offer {
+    pub role: oz_core::forge::Role,
+    /// Which gun, or which gear.
+    pub value: u8,
+    pub every: f32,
+}
+
+/// How long a boost from a pad lasts, in seconds.
+pub const BOOST_SECONDS: u8 = 20;
+
+/// The guns a weapon pad can hold, in the order its setting steps through them.
+pub fn pad_guns(content: &Catalog) -> Vec<u8> {
+    content.weapons.iter().enumerate().filter(|(_, w)| w.frame.is_some()).map(|(i, _)| i as u8).collect()
+}
+
+impl Offer {
+    fn loot(&self, content: &Catalog) -> Option<Loot> {
+        use oz_core::forge::Role;
+        Some(match self.role {
+            Role::Weapon => {
+                let guns = pad_guns(content);
+                let index = *guns.get(self.value as usize % guns.len().max(1))?;
+                let def = content.weapons.get(index as usize)?;
+                Loot::Weapon { index, parts: def.defaults, ammo: def.mag, reserve: def.reserve.max(def.mag * 2) }
+            }
+            Role::Ammo => Loot::Ammo,
+            Role::Health => Loot::Health,
+            Role::Shield => Loot::Armor,
+            Role::Power => Loot::Boost { kind: crate::custom::boost::POWER, seconds: BOOST_SECONDS },
+            Role::Haste => Loot::Boost { kind: crate::custom::boost::HASTE, seconds: BOOST_SECONDS },
+            Role::Gear => Loot::Gear((self.value as usize % content.gear.len().max(1)) as u8),
+            _ => return None,
+        })
+    }
 }
 
 /// Something lying on the ground to take.
@@ -83,6 +125,8 @@ pub struct LootSpot {
     pub tier: Tier,
     pub wait: f32,
     pub stocked: Option<Entity>,
+    /// A pad on a forged map: always the same thing.
+    pub offer: Option<Offer>,
 }
 
 /// Marks a downed player whose gun has already been dropped.
@@ -102,7 +146,12 @@ pub const ARMORED: f32 = 150.0;
 
 /// Loot runs in scavenge, and in terrorist hunt (fallen hostiles drop their guns and ammo).
 pub fn scavenge(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|rules| rules.loot || rules.hunt())
+    rules.is_some_and(|rules| rules.loot || rules.hunt)
+}
+
+/// Is there anything to pick up: scavenged loot, or pads on a forged map?
+pub fn lying_about(rules: Option<Res<Rules>>) -> bool {
+    rules.is_some_and(|rules| rules.loot || rules.hunt || crate::custom::pads::gives(&rules))
 }
 
 /// Chance a gun at a spot of each tier is of each tier: (common, uncommon, rare).
@@ -222,7 +271,7 @@ pub fn place_spots(mut commands: Commands, map: Res<Map>, statics: Res<Statics>,
         }
     };
     for (at, tier) in loot_spots(&map, &statics, nav, &mut rng, SPOTS) {
-        commands.spawn((MatchEntity, LootSpot { at, tier, wait: rng.0.range(0.0, 2.0), stocked: None }));
+        commands.spawn((MatchEntity, LootSpot { at, tier, wait: rng.0.range(0.0, 2.0), stocked: None, offer: None }));
     }
 }
 
@@ -258,6 +307,7 @@ pub fn run_loot(
     mut players: Query<(Entity, &mut Player, &Transform, &mut PlayerInput, &mut Arsenal, &mut Health, Has<Dropped>), Without<Pickup>>,
     mut orders: MessageReader<CommandEvent>,
     mut fx: MessageWriter<FxEvent>,
+    rules: Res<Rules>,
 ) {
     let dt = sim_dt(&time);
     if state.phase == Phase::Lobby {
@@ -269,11 +319,15 @@ pub fn run_loot(
             continue;
         }
         if spot.stocked.take().is_some() {
-            spot.wait = RESTOCK;
+            spot.wait = match spot.offer {
+                Some(offer) if offer.every <= 0.0 => f32::MAX,
+                Some(offer) => offer.every,
+                None => RESTOCK,
+            };
         }
         spot.wait -= dt;
         if spot.wait <= 0.0 {
-            let loot = roll(&content.0, &mut rng.0, spot.tier);
+            let Some(loot) = spot.offer.map_or_else(|| Some(roll(&content.0, &mut rng.0, spot.tier)), |offer| offer.loot(&content)) else { continue };
             spot.stocked = Some(commands.spawn((MatchEntity, ids.next(), Pickup { loot, life: None }, Transform::from_translation(spot.at))).id());
         }
     }
@@ -297,7 +351,8 @@ pub fn run_loot(
             }
             continue;
         }
-        if dropped {
+        // (Where only pads give things, the fallen leave ammo now and then: see `drop_ammo`.)
+        if dropped || !(rules.loot || rules.hunt) {
             continue;
         }
         commands.entity(entity).insert(Dropped);
@@ -329,12 +384,27 @@ pub fn run_loot(
             let owned: Vec<usize> = (0..arsenal.weapons.len()).filter(|i| arsenal.owns(*i)).collect();
             let taken = match pickup.loot {
                 Loot::Ammo => take_ammo(&content, &mut arsenal).then(|| "AMMO".to_string()),
-                Loot::Armor => (health.max < ARMORED).then(|| {
-                    // Patched up to the base, with a fresh plate shield over it.
-                    health.max = ARMORED;
-                    health.hp = (health.hp.max(crate::player::BASE_HEALTH) + 50.0).min(ARMORED);
-                    "ARMOUR PLATES".to_string()
+                Loot::Armor => {
+                    let base = crate::custom::health(&rules, &state, player.id, player.team, crate::player::BASE_HEALTH);
+                    let armored = base * ARMORED / crate::player::BASE_HEALTH;
+                    (health.max < armored).then(|| {
+                        // Patched up to the base, with a fresh plate shield over it.
+                        health.max = armored;
+                        health.hp = (health.hp.max(base) + armored - base).min(armored);
+                        "ARMOUR PLATES".to_string()
+                    })
+                }
+                Loot::Health => (health.hp < health.max || player.lost != 0).then(|| {
+                    health.hp = health.max;
+                    player.lost = 0;
+                    player.limb_hp = [crate::player::LIMB_HP; 4];
+                    player.burn_time = 0.0;
+                    "FULL REPAIR".to_string()
                 }),
+                Loot::Boost { kind, seconds } => {
+                    crate::custom::play::give_boost(&mut state, player.id, kind, seconds as f32);
+                    Some(if kind == crate::custom::boost::POWER { "DOUBLE DAMAGE" } else { "OVERDRIVE" }.to_string())
+                }
                 Loot::Gear(index) => content.gear.get(index as usize).and_then(|gear| {
                     (player.gear != index || player.gear_left < gear.count).then(|| {
                         player.gear = index;
@@ -433,7 +503,7 @@ pub fn low_on_ammo(content: &Content, arsenal: &Arsenal) -> bool {
 
 /// Versus modes without loot: the fallen sometimes drop ammo.
 pub fn ammo_drops(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|rules| rules.pvp() && !rules.loot && !rules.hunt())
+    rules.is_some_and(|rules| rules.pvp && !rules.loot && !rules.hunt)
 }
 
 /// Chance someone killed drops an ammo box when their killer is not short of ammo.
@@ -528,6 +598,8 @@ pub fn encode(loot: &Loot) -> (u8, u8, u32) {
         Loot::Weapon { index, parts, .. } => (3, index, parts.iter().enumerate().fold(0u32, |bits, (i, p)| bits | ((*p as u32 & 7) << (i * 3)))),
         Loot::Supply { team, uses } => (4, team, uses as u32),
         Loot::Valuable { kind, value, slots } => (5, kind, value as u32 | (slots as u32) << 16),
+        Loot::Health => (6, 0, 0),
+        Loot::Boost { kind, seconds } => (7, kind, seconds as u32),
     }
 }
 
@@ -538,6 +610,8 @@ pub fn decode(sub: u8, aux: u8, packed: u32) -> Loot {
         2 => Loot::Gear(aux),
         4 => Loot::Supply { team: aux, uses: (packed & 0xff) as u8 },
         5 => Loot::Valuable { kind: aux, value: (packed & 0xffff) as u16, slots: (packed >> 16 & 0xff) as u8 },
+        6 => Loot::Health,
+        7 => Loot::Boost { kind: aux, seconds: packed as u8 },
         _ => Loot::Weapon { index: aux, parts: std::array::from_fn(|i| ((packed >> (i * 3)) & 7) as u8), ammo: 0, reserve: 0 },
     }
 }

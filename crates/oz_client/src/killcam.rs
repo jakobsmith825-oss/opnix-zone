@@ -11,6 +11,13 @@
 //! sent over the network: it replays what this machine already saw, so it works
 //! the same offline, hosting and joined.
 //!
+//! Vehicles are part of it. They go back in time themselves: while a replay runs, `rewind` puts
+//! every vehicle (and the record of who sits where) where it was, just for the drawing of the
+//! frame, and `put_back` returns them before the simulation sees them. So wheels, turrets,
+//! muzzle fire, engines and the camera behind or inside them all work as they do live. A kill by
+//! a gun that shoots by itself is seen from behind that gun; one that came out of the sky, from
+//! over the victim.
+//!
 //! It also keeps score of the match for the end screen: every kill is rated
 //! (headshots, multi-kills, long shots, streaks) and the best one is kept as a
 //! clip that plays behind the awards as the play of the match.
@@ -25,8 +32,14 @@ use crate::{
     view::ViewState,
 };
 use bevy::{light::NotShadowCaster, prelude::*};
-use oz_core::arsenal::SLOT_COUNT;
-use oz_sim::prelude::*;
+use oz_core::{arsenal::SLOT_COUNT, content::ShotLook};
+use oz_sim::{
+    combat::Projectile,
+    killstreak::Aircraft,
+    prelude::*,
+    war::vehicle::{EMPTY, Gun, Kind, SEATS, Vehicle, VehicleBody, chase},
+};
+use std::f32::consts::{PI, TAU};
 use std::collections::VecDeque;
 
 /// Seconds of history kept.
@@ -83,16 +96,84 @@ struct ShotRecord {
 struct KillRecord {
     t: f32,
     by: u8,
+    victim: u8,
+    blast: bool,
     head: bool,
+}
+
+/// A vehicle as it stood, with who was in it.
+#[derive(Clone, Copy)]
+struct Hull {
+    entity: Entity,
+    body: VehicleBody,
+    place: Transform,
+    seats: [u8; SEATS],
+    shots: [u8; 2],
+    loaded: f32,
+}
+
+/// Something in the air, or a sentry gun: what it was and where it was.
+#[derive(Clone, Copy)]
+struct Flyer {
+    entity: Entity,
+    look: ShotLook,
+    team: u8,
+    place: Transform,
+}
+
+/// The machines of a moment, noted less often than the people: they move more evenly.
+#[derive(Clone, Default)]
+struct Machinery {
+    t: f32,
+    hulls: Vec<Hull>,
+    flyers: Vec<Flyer>,
+}
+
+/// Seconds between two of those.
+const MACHINE_STEP: f32 = 1.0 / 30.0;
+
+/// Whose view a kill is shown from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Seen {
+    /// The killer's own eyes, or the seat they had in a vehicle.
+    Eyes,
+    /// Behind a gun of theirs that shot by itself (a sentry gun, a helicopter, a drone), and
+    /// where it stood.
+    Gun(Option<Entity>, Vec3),
+    /// Over the victim: it came from out of sight (shells, bombs).
+    Above,
+}
+
+/// Something of a replay that others show too (blasts, rounds landing).
+#[derive(Message, Clone)]
+pub struct Past(pub FxEvent);
+
+/// A robot standing in for a player, and the seat it is in: when it gets a new one it swings
+/// over there from where it was.
+struct Double {
+    id: u8,
+    entity: Entity,
+    seat: Option<(u16, usize)>,
+    from: Vec3,
+    moved: f32,
 }
 
 struct Replay {
     /// Recorded time now playing, and where it ends.
     clock: f32,
+    /// The time shown this frame: the camera and the vehicles were put there before `run`.
+    before: f32,
+    seen: Seen,
+    victim: u8,
+    /// The arrow over the victim.
+    arrow: Option<Entity>,
+    /// Which way an outside camera looks, and the stand-ins of things in flight.
+    along: Vec3,
+    flyers: Vec<(Entity, Entity)>,
     end: f32,
     death: f32,
     killer: u8,
-    ghosts: Vec<(u8, Entity)>,
+    ghosts: Vec<Double>,
     overlay: Entity,
     /// The play of the match, looping behind the end screen.
     finale: bool,
@@ -125,6 +206,9 @@ struct Clip {
     frames: Vec<Frame>,
     shots: Vec<ShotRecord>,
     kills: Vec<KillRecord>,
+    machines: Vec<Machinery>,
+    blasts: Vec<(f32, Vec3, f32)>,
+    victim: u8,
     death: f32,
     killer: u8,
     title: String,
@@ -135,6 +219,11 @@ pub struct KillCam {
     frames: VecDeque<Frame>,
     shots: VecDeque<ShotRecord>,
     kills: VecDeque<KillRecord>,
+    machines: VecDeque<Machinery>,
+    blasts: VecDeque<(f32, Vec3, f32)>,
+    /// The vehicles as they really are, while a replay has them where they were.
+    real: Vec<(Entity, VehicleBody, Transform)>,
+    real_war: Vec<Vehicle>,
     replay: Option<Replay>,
     /// Our own view as it was before a replay took the camera, put back after it.
     saved_view: Option<ViewState>,
@@ -146,7 +235,7 @@ pub struct KillCam {
     pub first_blood: Option<u8>,
     /// The best kill so far: its score, and the clip once the moment has passed.
     best_score: f32,
-    capture: Option<(f32, u8, String)>,
+    capture: Option<(f32, u8, u8, String)>,
     best: Option<Clip>,
     /// The replay is looking down a scope of this kind (0 = none): the HUD draws its glass.
     pub scope: u8,
@@ -169,9 +258,18 @@ pub struct Pov {
     pub parts: [u8; SLOT_COUNT],
     pub shots: u32,
     pub speed: f32,
+    /// The seat they had: vehicle, kind and seat.
+    pub ride: Option<(u16, Kind, usize)>,
+    /// Seen from outside instead: from where, and at what.
+    pub watch: Option<(Vec3, Vec3)>,
 }
 
 impl Pov {
+    /// Where they looked, as their controls had it.
+    pub fn look(&self) -> PlayerInput {
+        PlayerInput { yaw: self.yaw, pitch: self.pitch, stance: self.stance, buttons: if self.aiming { oz_sim::player::buttons::AIM } else { 0 }, ..default() }
+    }
+
     /// Stand-in components shaped like a live player, for the view code to read.
     pub fn stand_in(&self, base_arsenal: &Arsenal, base_player: &Player) -> (Transform, PlayerInput, Arsenal, oz_sim::player::Mover, Health, Player) {
         let mut arsenal = base_arsenal.clone();
@@ -195,6 +293,93 @@ impl Pov {
 }
 
 impl KillCam {
+    /// Should this cue be shown now? While a replay is on screen only its own shots and blasts are.
+    pub fn lets(&self, event: &FxEvent) -> bool {
+        self.replay.is_none() || !matches!(event, FxEvent::Shot { .. } | FxEvent::Explosion { .. })
+    }
+
+    /// The machines at recorded time `t`, blended between the notes around it.
+    fn machinery(&self, t: f32) -> Machinery {
+        let after = self.machines.partition_point(|m| m.t < t);
+        let (Some(a), b) = (after.checked_sub(1).and_then(|i| self.machines.get(i)).or(self.machines.front()), self.machines.get(after)) else { return default() };
+        let Some(b) = b else { return a.clone() };
+        let k = ((t - a.t) / (b.t - a.t).max(1e-4)).clamp(0.0, 1.0);
+        let blend = |a: Transform, b: Transform| {
+            if a.translation.distance(b.translation) > 12.0 {
+                return if k < 0.5 { a } else { b };
+            }
+            Transform { translation: a.translation.lerp(b.translation, k), rotation: a.rotation.slerp(b.rotation, k), scale: a.scale }
+        };
+        let hulls = a.hulls.iter().map(|h| {
+            let Some(n) = b.hulls.iter().find(|n| n.entity == h.entity) else { return *h };
+            let turn = |a: f32, b: f32| a + ((b - a + PI).rem_euclid(TAU) - PI) * k;
+            let mix = |a: f32, b: f32| a + (b - a) * k;
+            let mut body = if k < 0.5 { h.body } else { n.body };
+            (body.yaw, body.turret, body.pitch) = (turn(h.body.yaw, n.body.yaw), turn(h.body.turret, n.body.turret), mix(h.body.pitch, n.body.pitch));
+            (body.speed, body.power) = (mix(h.body.speed, n.body.speed), mix(h.body.power, n.body.power));
+            (body.vel, body.nose) = (h.body.vel.lerp(n.body.vel, k), h.body.nose.lerp(n.body.nose, k));
+            Hull { body, place: blend(h.place, n.place), ..if k < 0.5 { *h } else { *n } }
+        });
+        let flyers = a.flyers.iter().filter_map(|f| {
+            let Some(n) = b.flyers.iter().find(|n| n.entity == f.entity) else { return (k < 0.5).then_some(*f) };
+            Some(Flyer { place: blend(f.place, n.place), ..*f })
+        });
+        Machinery { t, hulls: hulls.collect(), flyers: flyers.collect() }
+    }
+
+    /// Where somebody sat at recorded time `t`.
+    fn seat_at(&self, id: u8, t: f32) -> Option<(u16, Kind, usize)> {
+        let at = self.machines.partition_point(|m| m.t <= t).saturating_sub(1);
+        self.machines.get(at)?.hulls.iter().find_map(|h| h.seats.iter().position(|s| *s == id).map(|seat| (h.body.id, h.body.kind, seat)))
+    }
+
+    /// What a death at `t` is best seen through.
+    fn seen(&self, killer: u8, victim: u8, t: f32, blast: bool) -> Seen {
+        let Some(v) = self.sample(victim, t - 0.05) else { return Seen::Eyes };
+        let chest = v.pos + Vec3::Y;
+        // The last round into them came from a gun that shoots by itself.
+        let gun = self.shots.iter().rev().find(|s| s.t > t - 0.35 && s.t <= t + 0.05 && s.by >= oz_sim::killstreak::DRONE_SHOOTER && s.to.distance(chest) < 1.6 && s.from.distance(s.to) > 2.5);
+        if let Some(shot) = gun.filter(|_| !blast) {
+            let own = self.machinery(shot.t).flyers.into_iter().filter(|f| f.look.is_air() && f.place.translation.distance(shot.from) < 4.5).min_by(|a, b| a.place.translation.distance(shot.from).total_cmp(&b.place.translation.distance(shot.from)));
+            return Seen::Gun(own.map(|f| f.entity), shot.from);
+        }
+        // A blast far from where the killer was looking: a shell, a bomb or a mine of theirs.
+        let Some(k) = self.sample(killer, t - 0.05) else { return Seen::Above };
+        let eye = k.pos + Vec3::Y * stance::eye(k.flags & flags::STANCE);
+        let off = |s: &Sample, eye: Vec3| (Quat::from_euler(EulerRot::YXZ, s.yaw, s.pitch, 0.0) * Vec3::NEG_Z).angle_between((chest - eye).normalize_or_zero());
+        let seat = self.seat_at(killer, t - 0.05);
+        let elsewhere = if eye.distance(chest) > 40.0 {
+            // From this far it was only them if they were aiming here with something in the last
+            // moments (a shell takes a while), or flying over with bombs.
+            let armed = seat.is_none_or(|(_, kind, seat)| kind.spec().seats[seat].gun != Gun::None);
+            let aimed = (0..9).filter_map(|i| self.sample(killer, t - 0.05 - i as f32 * 0.35)).any(|s| off(&s, s.pos + Vec3::Y * 1.6) < 0.2);
+            !(armed && (aimed || seat.is_some_and(|(_, kind, _)| kind.flies())))
+        } else {
+            !k.alive && seat.is_none() && off(&k, eye) > 0.7
+        };
+        if blast && elsewhere { Seen::Above } else { Seen::Eyes }
+    }
+
+    /// What did it, for the caption.
+    fn means(&self, content: &Content, killer: u8, seen: Seen, t: f32) -> String {
+        let gun = |s: Seen| match s {
+            Seen::Gun(entity, _) => match self.machinery(t - 0.1).flyers.iter().find(|f| Some(f.entity) == entity).map(|f| f.look) {
+                Some(ShotLook::Sentry) => "SENTRY GUN",
+                Some(ShotLook::Heli) => "ATTACK HELICOPTER",
+                Some(ShotLook::Drone) => "DRONE",
+                _ => "TURRET",
+            },
+            _ => "FROM ABOVE",
+        };
+        if seen != Seen::Eyes {
+            return gun(seen).to_string();
+        }
+        if let Some((_, kind, seat)) = self.seat_at(killer, t - 0.05).filter(|(_, kind, seat)| kind.spec().seats[*seat].gun != Gun::Own) {
+            return if kind.mobile() && kind.spec().seats[seat].name != kind.spec().name { format!("{}  -  {}", kind.spec().name, kind.spec().seats[seat].name) } else { kind.spec().name.to_string() };
+        }
+        self.sample(killer, t).and_then(|s| content.weapons.get(s.weapon as usize)).map_or(String::new(), |w| w.name.to_string())
+    }
+
     /// A replay is on screen.
     pub fn playing(&self) -> bool {
         self.replay.is_some()
@@ -313,9 +498,14 @@ pub struct KillCamPlugin;
 impl Plugin for KillCamPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<KillCam>()
+            .add_message::<Past>()
             .add_systems(OnEnter(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
+            // (Cut off in the middle of one, it must not go on holding the menus' input.)
+            .add_systems(OnExit(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
+            .add_systems(First, put_back)
+            .add_systems(Update, (record_machines, rewind.in_set(Rewind)).chain().in_set(ClientSet::Present).before(crate::view::FollowPlayer).run_if(in_state(MatchPhase::Active)))
             .add_systems(Update, bait.run_if(in_state(MatchPhase::Active)))
-            .add_systems(Update, (record, run).chain().in_set(ClientSet::Present).after(crate::spectate::Spectating).before(crate::avatar::AnimateRigs).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (record, run, replay_air).chain().in_set(ClientSet::Present).after(crate::spectate::Spectating).before(crate::avatar::AnimateRigs).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -330,7 +520,9 @@ fn record(
 ) {
     let now = time.elapsed_secs();
     let live = state.phase == Phase::Live;
-    if !live {
+    // The kill that wins it counts like any other, and is filmed to its end.
+    let last = *was_live && state.phase == Phase::Won;
+    if !live && !last {
         events.clear();
         *was_live = false;
         return;
@@ -346,14 +538,17 @@ fn record(
         cam.frames.clear();
         cam.shots.clear();
         cam.kills.clear();
+        cam.machines.clear();
+        cam.blasts.clear();
     }
     for event in events.read() {
         match event {
             FxEvent::Shot { by, sound, quiet, from, to, tracer, beam, .. } => {
                 cam.shots.push_back(ShotRecord { t: now, by: *by, sound: *sound, quiet: *quiet, from: *from, to: *to, tracer: *tracer, beam: *beam });
             }
+            FxEvent::Explosion { at, radius } => cam.blasts.push_back((now, *at, *radius)),
             FxEvent::Killed { victim, by, head, blast } if victim != by => {
-                cam.kills.push_back(KillRecord { t: now, by: *by, head: *head });
+                cam.kills.push_back(KillRecord { t: now, by: *by, victim: *victim, blast: *blast, head: *head });
                 let at = |id: u8| players.iter().find(|(p, ..)| p.id == id).map(|(_, t, ..)| t.translation);
                 let distance = at(*victim).zip(at(*by)).map_or(0.0, |(a, b)| a.distance(b));
                 if cam.first_blood.is_none() {
@@ -387,7 +582,7 @@ fn record(
                     } else {
                         "TAKEDOWN".to_string()
                     };
-                    cam.capture = Some((now, *by, title));
+                    cam.capture = Some((now, *by, *victim, title));
                 }
             }
             FxEvent::Killed { victim, .. } => {
@@ -419,7 +614,7 @@ fn record(
         .collect();
     cam.frames.push_back(Frame { t: now, bodies });
     // A great play just happened: once its moment has passed, keep it.
-    if let Some((death, killer, title)) = cam.capture.clone()
+    if let Some((death, killer, victim, title)) = cam.capture.clone()
         && now - death > FINALE_AFTER + 0.1
     {
         cam.capture = None;
@@ -427,13 +622,22 @@ fn record(
         let frames = cam.frames.iter().filter(|f| window(f.t)).cloned().collect();
         let shots = cam.shots.iter().filter(|s| window(s.t)).copied().collect();
         let kills = cam.kills.iter().filter(|k| window(k.t)).copied().collect();
-        cam.best = Some(Clip { frames, shots, kills, death, killer, title });
+        let machines = cam.machines.iter().filter(|m| window(m.t)).cloned().collect();
+        let blasts = cam.blasts.iter().filter(|b| window(b.0)).copied().collect();
+        cam.best = Some(Clip { frames, shots, kills, machines, blasts, victim, death, killer, title });
     }
+    *was_live = live || cam.capture.is_some();
     while cam.frames.front().is_some_and(|f| f.t < now - KEEP) {
         cam.frames.pop_front();
     }
     while cam.shots.front().is_some_and(|s| s.t < now - KEEP) {
         cam.shots.pop_front();
+    }
+    while cam.machines.front().is_some_and(|m| m.t < now - KEEP) {
+        cam.machines.pop_front();
+    }
+    while cam.blasts.front().is_some_and(|b| b.0 < now - KEEP) {
+        cam.blasts.pop_front();
     }
     while cam.kills.front().is_some_and(|k| k.t < now - KEEP) {
         cam.kills.pop_front();
@@ -463,8 +667,14 @@ fn finish(cam: &mut KillCam, view: &mut ViewState, commands: &mut Commands, robo
     let Some(replay) = cam.replay.take() else {
         return;
     };
-    for (_, entity) in replay.ghosts {
-        commands.entity(entity).despawn();
+    for double in &replay.ghosts {
+        commands.entity(double.entity).despawn();
+    }
+    for (_, stand_in) in &replay.flyers {
+        commands.entity(*stand_in).despawn();
+    }
+    if let Some(arrow) = replay.arrow {
+        commands.entity(arrow).despawn();
     }
     commands.entity(replay.overlay).despawn();
     cam.scope = 0;
@@ -476,6 +686,18 @@ fn finish(cam: &mut KillCam, view: &mut ViewState, commands: &mut Commands, robo
         if *visibility == Visibility::Hidden {
             *visibility = Visibility::Inherited;
         }
+    }
+}
+
+/// The present's smoke, fire and flying bits. A replay starts without them: what killed you would
+/// still be burning in front of the camera before it has happened.
+type Leftovers<'w, 's> = Query<'w, 's, Entity, Or<(With<crate::punch::Bit>, With<crate::punch::Flare>, With<crate::fx::Particle>)>>;
+
+/// The air as it was before.
+fn clear_air(commands: &mut Commands, sparks: &mut crate::particles::Sparks, leftovers: &Leftovers) {
+    sparks.0.live.clear();
+    for entity in leftovers {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -509,9 +731,14 @@ fn run(
     mut tracers: Query<(Entity, &mut ReplayTracer)>,
     mut furniture: Query<(&ReplayUi, &mut BackgroundColor), Without<FadeOut>>,
     mut fades: Query<(Entity, &mut FadeOut, &mut BackgroundColor), Without<ReplayUi>>,
+    (mut sparks, leftovers): (ResMut<crate::particles::Sparks>, Leftovers),
+    (hulls, mut past, map, statics, screen): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, MessageWriter<Past>, Res<Map>, Res<Statics>, Res<crate::ui::Screen>),
 ) {
+    // A menu that stops the clock ends the replay: it would hold that menu's input for good.
+    let menus = screen.is_settings() || matches!(*screen, crate::ui::Screen::Pause | crate::ui::Screen::Help);
     let now = time.elapsed_secs();
-    let dt = time.delta_secs().min(0.05);
+    // (In real time on a slow machine too, or the respawn would come before the shot does.)
+    let dt = time.delta_secs().min(0.25);
     for (entity, mut tracer) in &mut tracers {
         tracer.0 -= dt;
         if tracer.0 <= 0.0 {
@@ -549,24 +776,31 @@ fn run(
     // The match is won: the play of the match loops behind the end screen.
     if state.phase == Phase::Won
         && cam.replay.is_none()
+        && cam.capture.is_none()
         && let Some(clip) = cam.best.take()
     {
         let ghosts = spawn_ghosts(&mut commands, &art, &parts, &content, &mut guns, &mut meshes, &clip.frames, clip.death - FINALE_BEFORE, clip.death + FINALE_AFTER);
         let name = state.roster.iter().find(|r| r.id == clip.killer).map_or("?".to_string(), |r| r.name.clone());
-        let weapon = sample_in(&clip.frames, clip.killer, clip.death).and_then(|s| content.weapons.get(s.weapon as usize)).map_or("", |w| w.name);
-        let overlay = overlay(&mut commands, "PLAY OF THE MATCH", &format!("{name}  -  {}", clip.title), weapon, "");
         let start = clip.frames.first().map_or(clip.death, |f| f.t);
         cam.frames = clip.frames.iter().cloned().collect();
         cam.shots = clip.shots.iter().copied().collect();
         cam.kills = clip.kills.iter().copied().collect();
+        cam.machines = clip.machines.iter().cloned().collect();
+        cam.blasts = clip.blasts.iter().copied().collect();
+        let blast = clip.kills.iter().any(|k| k.victim == clip.victim && k.by == clip.killer && k.blast);
+        let seen = cam.seen(clip.killer, clip.victim, clip.death, blast);
+        let weapon = cam.means(&content, clip.killer, seen, clip.death);
+        let overlay = overlay(&mut commands, "PLAY OF THE MATCH", &format!("{name}  -  {}", clip.title), &weapon, "");
+        clear_air(&mut commands, &mut sparks, &leftovers);
         take_view(&mut cam, &mut view, clip.killer, start);
-        cam.replay = Some(Replay { clock: start, end: clip.death + FINALE_AFTER, death: clip.death, killer: clip.killer, ghosts, overlay, finale: true, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
+        cam.replay = Some(Replay { before: start, seen, victim: clip.victim, arrow: None, along: Vec3::ZERO, flyers: Vec::new(), clock: start, end: clip.death + FINALE_AFTER, death: clip.death, killer: clip.killer, ghosts, overlay, finale: true, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
         cam.best = Some(clip);
     }
 
     // Start once we know who did it.
     if let Some(died) = cam.pending
         && cam.replay.is_none()
+        && !menus
         && now - died >= DELAY
     {
         let killer = death.killer.filter(|k| *k != me.id);
@@ -574,6 +808,8 @@ fn run(
             cam.pending = None;
             let start = (died - BEFORE).max(cam.frames.front().map_or(died, |f| f.t));
             if cam.frames.iter().any(|f| f.t >= start && f.t <= died && f.bodies.iter().any(|b| b.id == killer)) {
+                let blast = cam.kills.iter().any(|k| k.victim == me.id && k.by == killer && k.blast && (k.t - died).abs() < 0.3);
+                let seen = cam.seen(killer, me.id, died, blast);
                 let frames: Vec<Frame> = cam.frames.iter().cloned().collect();
                 let ghosts = spawn_ghosts(&mut commands, &art, &parts, &content, &mut guns, &mut meshes, &frames, start, died + AFTER);
                 // How far off you the killer's recorded aim was when you went down (degrees).
@@ -584,21 +820,14 @@ fn run(
                     info!("kill cam: killer {killer} aim {off:.1} deg off the victim at {:.1} m", eye.distance(v.pos));
                 }
                 // A bright marker over your own stand-in, so you can see yourself in their sights.
-                if let Some((_, you)) = ghosts.iter().find(|(id, _)| *id == me.id) {
-                    commands.spawn((
-                        Mesh3d(art.primitive(Shape::Shard)),
-                        MeshMaterial3d(art.paint(Paint::Red)),
-                        Transform::from_xyz(0.0, 2.35, 0.0).with_scale(Vec3::new(0.18, 0.26, 0.18)),
-                        NotShadowCaster,
-                        ChildOf(*you),
-                    ));
-                }
+                let arrow = commands.spawn((MatchEntity, VictimArrow, Mesh3d(art.primitive(Shape::Shard)), MeshMaterial3d(art.paint(Paint::Red)), Transform::from_scale(Vec3::ZERO), NotShadowCaster)).id();
                 let name = state.roster.iter().find(|r| r.id == killer).map_or("?".to_string(), |r| r.name.clone());
-                let weapon = cam.sample(killer, died).and_then(|s| content.weapons.get(s.weapon as usize)).map_or("", |w| w.name);
+                let weapon = cam.means(&content, killer, seen, died);
                 let skip = if controls.gamepad { format!("({})", controls.pad(GamepadButton::South)) } else { settings.bindings.label(crate::bindings::Action::Jump) };
-                let overlay = overlay(&mut commands, "KILLCAM", &format!("KILLED BY  {name}"), weapon, &format!("[{skip}]  SKIP"));
+                let overlay = overlay(&mut commands, "KILLCAM", &format!("KILLED BY  {name}"), &weapon, &format!("[{skip}]  SKIP"));
+                clear_air(&mut commands, &mut sparks, &leftovers);
                 take_view(&mut cam, &mut view, killer, start);
-                cam.replay = Some(Replay { clock: start, end: died + AFTER, death: died, killer, ghosts, overlay, finale: false, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
+                cam.replay = Some(Replay { before: start, seen, victim: me.id, arrow: Some(arrow), along: Vec3::ZERO, flyers: Vec::new(), clock: start, end: died + AFTER, death: died, killer, ghosts, overlay, finale: false, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
             }
         } else if now - died > 1.6 {
             // Nobody to blame (a fall, our own grenade): no replay.
@@ -612,7 +841,7 @@ fn run(
     if replay.finale && replay.clock >= replay.end {
         // Round again.
         replay.clock = cam.frames.front().map_or(replay.death - FINALE_BEFORE, |f| f.t);
-    } else if !replay.finale && (replay.clock >= replay.end || (replay.shown > 0.2 && (controls.jump_pressed || controls.ui.accept))) {
+    } else if !replay.finale && (replay.clock >= replay.end || menus || (replay.shown > 0.2 && (controls.jump_pressed || controls.ui.accept))) {
         // Over, or skipped: back to our own eyes, through black, and the respawn comes.
         cam.replay = Some(replay);
         finish(&mut cam, &mut view, &mut commands, &mut robots);
@@ -630,6 +859,7 @@ fn run(
     // The play of the match slows down around the killing shot; a kill cam runs in real time.
     let slow = replay.finale && (replay.clock - replay.death).abs() < SLOW_SPAN;
     let before = replay.clock;
+    replay.before = before;
     replay.clock += dt * if slow { SLOW } else { 1.0 };
     replay.shown += dt;
     replay.hit = (replay.hit - dt).max(0.0);
@@ -640,34 +870,76 @@ fn run(
         }
     }
     let recording: &KillCam = &cam;
-    for (id, entity) in &replay.ghosts {
+    for double in &mut replay.ghosts {
+        let (id, entity) = (&double.id, &double.entity);
         let Ok((mut transform, mut pose, mut shown)) = ghosts.get_mut(*entity) else {
             continue;
         };
-        // Seen through the killer's eyes: their own body stays out of the shot.
-        let wanted = if *id == replay.killer { Visibility::Hidden } else { Visibility::Inherited };
+        let seat = recording.seat_at(*id, before);
+        // Seen through the killer's eyes: their own body stays out of the shot, unless we look
+        // at them from behind their vehicle. Whoever is behind armour is out of sight anyway.
+        let looking = *id == replay.killer && replay.seen == Seen::Eyes && !seat.is_some_and(|(_, kind, seat)| chase(kind, seat));
+        let wanted = if looking || seat.is_some_and(|(_, kind, seat)| kind.spec().seats[seat].shut) { Visibility::Hidden } else { Visibility::Inherited };
         if *shown != wanted {
             *shown = wanted;
         }
-        let Some(s) = recording.sample(*id, replay.clock) else {
+        // (The camera and the vehicles are at this moment too, and move on together next frame.)
+        let Some(s) = recording.sample(*id, before) else {
             continue;
         };
-        let earlier = recording.sample(*id, replay.clock - 0.08).unwrap_or(s);
+        let earlier = recording.sample(*id, before - 0.08).unwrap_or(s);
         transform.translation = s.pos;
         transform.rotation = Quat::from_rotation_y(s.yaw);
         let moved = (s.pos - earlier.pos).xz();
         let forward = Vec2::new(-s.yaw.sin(), -s.yaw.cos());
-        let speed = (moved.length() / 0.08).min(9.0) * if moved.dot(forward) < -0.01 { -1.0 } else { 1.0 };
-        pose.speed += (speed - pose.speed) * 0.3;
+        let going = if seat.is_some() { Vec2::ZERO } else { (moved / 0.08).clamp_length_max(9.0) };
+        pose.speed += (going.dot(forward) - pose.speed) * 0.3;
+        pose.strafe += (going.dot(Vec2::new(-forward.y, forward.x)) - pose.strafe) * 0.3;
+        pose.rise = (s.pos.y - earlier.pos.y) / 0.08;
+        pose.airborne = s.alive && seat.is_none() && (pose.rise > 3.2 || pose.rise < -4.5);
+        pose.turning = (s.yaw - earlier.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) / 0.08 - std::f32::consts::PI / 0.08;
         pose.stance = s.flags & flags::STANCE;
         pose.pitch = s.pitch;
         pose.aiming = s.flags & flags::AIMING != 0;
         pose.reloading = s.flags & flags::RELOADING != 0;
         pose.sprinting = s.flags & flags::SPRINTING != 0;
         pose.dead = !s.alive;
-        pose.shoulder = content.weapons.get(s.weapon as usize).is_some_and(|def| def.shoulder_fired());
+        let gun = content.weapons.get(s.weapon as usize);
+        pose.shoulder = gun.is_some_and(|def| def.shoulder_fired());
+        pose.reload_time = gun.map_or(0.0, |def| def.reload);
         let lean = flags::lean(s.flags) as f32;
         pose.lean += (lean - pose.lean) * 0.25;
+        // In a vehicle: sitting or standing in it, hands on what they work.
+        let ride = seat.filter(|_| s.alive);
+        pose.seated = ride.map_or(0, |(_, kind, seat)| if crate::war::board::sits(kind, seat) { 1 } else { 2 });
+        pose.sole = ride.and_then(|(_, kind, seat)| crate::war::board::sole(kind, seat));
+        pose.low = ride.is_some_and(|(_, kind, seat)| crate::war::board::low(kind, seat));
+        pose.unarmed = ride.is_some_and(|(_, kind, seat)| kind.spec().seats[seat].gun != Gun::Own);
+        let back = transform.rotation.inverse();
+        let hull = |id: u16| hulls.iter().find(|(b, ..)| b.id == id);
+        let crew = ride.and_then(|(id, _, seat)| hull(id).and_then(|(body, place, machine)| crate::war::crew(body, place, machine, seat, (s.yaw, s.pitch))));
+        if let Some((id, _, seat)) = ride
+            && let Some((body, place, _)) = hull(id)
+        {
+            transform.translation = body.seat(place, seat);
+        }
+        pose.frame = crew.as_ref().map(|c| back * c.frame);
+        pose.hands = crew.and_then(|c| c.hands).map(|hands| hands.map(|h| back * (h - transform.translation)));
+        // Into another place, or out: over there in an arc, not in one frame.
+        let now_in = ride.map(|(id, _, seat)| (id, seat));
+        if now_in != double.seat {
+            double.seat = now_in;
+            let gap = double.from - transform.translation;
+            (double.from, double.moved) = (gap, if s.alive && gap.length() < 7.0 { 0.0 } else { 1.0 });
+        }
+        if double.moved < 1.0 {
+            double.moved = (double.moved + dt / crate::war::CLIMB).min(1.0);
+            let k = double.moved;
+            pose.hop = back * (double.from * (1.0 - k * k * (3.0 - 2.0 * k))) + Vec3::Y * (k * PI).sin() * 0.45;
+        } else {
+            double.from = transform.translation;
+            pose.hop = Vec3::ZERO;
+        }
     }
 
     // The shots fired in this slice of the recording fly and sound again.
@@ -678,8 +950,9 @@ fn run(
             continue;
         }
         let dir = span / length;
-        let own = shot.by == replay.killer;
-        sounds.write(PlaySfx { volume: if shot.quiet { 0.3 } else { 1.0 }, ..PlaySfx::new(Sfx::Shot(shot.sound), (!own).then_some(shot.from)) });
+        let own = shot.by == replay.killer && replay.seen == Seen::Eyes && recording.seat_at(shot.by, shot.t).is_none_or(|(_, kind, seat)| kind.spec().seats[seat].gun == Gun::Own);
+        past.write(Past(FxEvent::Shot { by: shot.by, sound: shot.sound, from: shot.from, to: shot.to, beam: shot.beam, tracer: shot.tracer, quiet: shot.quiet, muzzle_flash: 0, local: false }));
+        sounds.write(PlaySfx::shot(shot.sound, shot.quiet, (!own).then_some(shot.from)));
         // The killer's rounds leave from the screen: they start a little ahead and thin, as
         // our own do, instead of a bar out of the middle of the view.
         let ahead = if own { (1.2f32).min(length * 0.5) } else { 0.0 };
@@ -701,7 +974,7 @@ fn run(
             NotShadowCaster,
         ));
         // Rounds landing on someone spark, ring off the plating and mark the killer's hit.
-        let struck = replay.ghosts.iter().any(|(id, _)| *id != shot.by && recording.sample(*id, shot.t).is_some_and(|b| b.alive && (b.pos + Vec3::Y).distance(shot.to) < 0.9));
+        let struck = replay.ghosts.iter().any(|d| d.id != shot.by && recording.sample(d.id, shot.t).is_some_and(|b| b.alive && (b.pos + Vec3::Y).distance(shot.to) < 0.9));
         if struck && !shot.beam {
             commands.spawn((
                 MatchEntity,
@@ -714,11 +987,19 @@ fn run(
             ));
             sounds.write(PlaySfx::new(Sfx::ImpactMetal, Some(shot.to)).quiet(0.7));
         }
-        if struck && own && !replay.hit_kill {
+        // (Their vehicle's gun, or the gun they put there, marks its hits like their own.)
+        let theirs = own || match replay.seen {
+            Seen::Gun(_, at) => shot.by >= oz_sim::killstreak::DRONE_SHOOTER && shot.from.distance(at) < 25.0,
+            _ => false,
+        };
+        if struck && theirs && !replay.hit_kill {
             replay.hit = 0.14;
             replay.hit_head = false;
             sounds.write(PlaySfx::ui(Sfx::HitTick).quiet(0.85));
         }
+    }
+    for blast in recording.blasts.iter().filter(|b| b.0 > before && b.0 <= replay.clock) {
+        past.write(Past(FxEvent::Explosion { at: blast.1, radius: blast.2 }));
     }
     for kill in recording.kills.iter().filter(|k| k.by == replay.killer && k.t > before && k.t <= replay.clock) {
         replay.hit = 0.35;
@@ -732,7 +1013,8 @@ fn run(
 
     // Through the killer's eyes: the normal first-person view (camera, hands, gun, aim,
     // scope, recoil) is drawn from the killer's recorded state, as they saw it (see `view`).
-    let pov = recording.sample(replay.killer, replay.clock).map(|killer| {
+    let watch = outside(recording, &mut replay, &map, &statics, dt);
+    let pov = recording.sample(replay.killer, replay.clock).or_else(|| recording.sample(replay.victim, replay.clock)).map(|killer| {
         let earlier = recording.sample(replay.killer, replay.clock - 0.1).unwrap_or(killer);
         let shots = recording.shots.iter().filter(|s| s.by == replay.killer && s.t <= replay.clock).count() as u32;
         Pov {
@@ -741,8 +1023,10 @@ fn run(
             pitch: killer.pitch,
             stance: killer.flags & flags::STANCE,
             lean: flags::lean(killer.flags),
-            aiming: killer.flags & flags::AIMING != 0,
+            aiming: killer.flags & flags::AIMING != 0 && watch.is_none(),
             reloading: killer.flags & flags::RELOADING != 0,
+            ride: recording.seat_at(replay.killer, replay.clock).filter(|_| watch.is_none() && killer.alive),
+            watch,
             weapon: killer.weapon,
             parts: killer.parts,
             shots,
@@ -752,6 +1036,8 @@ fn run(
     cam.scope = 0;
     cam.pov = pov;
 
+    // (A crosshair where a gun is aimed by eye; the ring of a heavy gun is the vehicle's own.)
+    let plain = replay.seen != Seen::Above && !pov.and_then(|p| p.ride).is_some_and(|(_, kind, seat)| kind.spec().seats[seat].gun == Gun::None);
     // Fades, the killer's crosshair (not down the sights) and their hit marker.
     let fade_in = 1.0 - (replay.shown / FADE_IN).clamp(0.0, 1.0);
     let fade_out = if replay.finale { 0.0 } else { ((replay.clock - (replay.end - FADE_OUT)) / FADE_OUT).clamp(0.0, 1.0) };
@@ -765,7 +1051,7 @@ fn run(
     for (part, mut color) in &mut furniture {
         let wanted = match part {
             ReplayUi::Curtain => Color::BLACK.with_alpha(fade_in.max(fade_out)),
-            ReplayUi::Tick if view.ads < 0.5 => Color::WHITE.with_alpha(0.75),
+            ReplayUi::Tick if view.ads < 0.5 && plain => Color::WHITE.with_alpha(0.75),
             ReplayUi::Tick => Color::NONE,
             ReplayUi::Mark if replay.hit > 0.0 => mark.with_alpha((replay.hit / 0.14).min(1.0).sqrt()),
             ReplayUi::Mark => Color::NONE,
@@ -777,14 +1063,186 @@ fn run(
     cam.replay = Some(replay);
 }
 
-/// Pose of one robot in a recording, at time `t` (nearest frame).
-fn sample_in(frames: &[Frame], id: u8, t: f32) -> Option<Sample> {
-    frames.iter().min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs())).and_then(|f| f.bodies.iter().find(|b| b.id == id).copied())
+/// The vehicles are where the replay has them after this.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Rewind;
+
+/// The arrow over the victim of a replay.
+#[derive(Component)]
+struct VictimArrow;
+
+/// Notes where every machine is, as it really is.
+#[allow(clippy::type_complexity)]
+fn record_machines(time: Res<Time>, state: Res<MatchState>, mut cam: ResMut<KillCam>, hulls: Query<(Entity, &VehicleBody, &Transform)>, flyers: Query<(Entity, &Transform, Option<&Projectile>, Option<&Aircraft>), (Or<(With<Projectile>, With<Aircraft>)>, Without<Ghost>)>) {
+    let now = time.elapsed_secs();
+    if state.phase != Phase::Live || cam.machines.back().is_some_and(|m| now - m.t < MACHINE_STEP && now >= m.t) {
+        return;
+    }
+    let hulls = hulls
+        .iter()
+        .map(|(entity, body, place)| {
+            let v = state.war.vehicle(body.id);
+            Hull { entity, body: *body, place: *place, seats: v.map_or([EMPTY; SEATS], |v| v.seats), shots: v.map_or([0; 2], |v| [v.shots, v.roof_shots]), loaded: v.map_or(1.0, |v| v.loaded) }
+        })
+        .collect();
+    let flyers = flyers
+        .iter()
+        .filter_map(|(entity, place, shot, craft)| Some(Flyer { entity, look: shot.map(|s| s.look).or(craft.map(|c| c.look))?, team: shot.map(|s| s.team).or(craft.map(|c| c.team))?, place: *place }))
+        .collect();
+    cam.machines.push_back(Machinery { t: now, hulls, flyers });
+}
+
+/// Puts the vehicles where they were at the moment on screen (see the top of this file).
+fn rewind(mut cam: ResMut<KillCam>, mut state: ResMut<MatchState>, mut hulls: Query<(&mut VehicleBody, &mut Transform)>) {
+    let Some(t) = cam.replay.as_ref().map(|r| r.clock) else { return };
+    let then = cam.machinery(t);
+    let war = &mut state.bypass_change_detection().war;
+    if cam.real_war.is_empty() {
+        cam.real_war = war.vehicles.clone();
+    }
+    for h in &then.hulls {
+        if let Ok((mut body, mut place)) = hulls.get_mut(h.entity) {
+            cam.real.push((h.entity, *body, *place));
+            (*body, *place) = (h.body, h.place);
+        }
+        if let Some(v) = war.vehicles.iter_mut().find(|v| v.id == h.body.id) {
+            (v.seats, v.shots, v.roof_shots, v.loaded) = (h.seats, h.shots[0], h.shots[1], h.loaded);
+            (v.pos, v.yaw, v.turret, v.pitch, v.hp) = (h.place.translation, h.body.yaw, h.body.turret, h.body.pitch, h.body.hp);
+            (v.speed, v.vel, v.nose, v.aloft, v.power) = (h.body.speed, h.body.vel, h.body.nose, h.body.aloft, h.body.power);
+        }
+    }
+}
+
+/// Before anything else of the next frame: every vehicle as it really is.
+fn put_back(mut cam: ResMut<KillCam>, state: Option<ResMut<MatchState>>, mut hulls: Query<(&mut VehicleBody, &mut Transform)>) {
+    for (entity, body, place) in std::mem::take(&mut cam.real) {
+        if let Ok((mut b, mut p)) = hulls.get_mut(entity) {
+            (*b, *p) = (body, place);
+        }
+    }
+    let war = std::mem::take(&mut cam.real_war);
+    if let Some(mut state) = state.filter(|_| !war.is_empty()) {
+        state.bypass_change_detection().war.vehicles = war;
+    }
+}
+
+/// Where an outside camera of a replay stands and what it looks at: behind the gun that did it,
+/// swinging round after the victim, or over the victim for what came from the sky.
+fn outside(cam: &KillCam, replay: &mut Replay, map: &GameMap, statics: &oz_core::collide::StaticWorld, dt: f32) -> Option<(Vec3, Vec3)> {
+    if replay.seen == Seen::Eyes {
+        return None;
+    }
+    let victim = cam.sample(replay.victim, replay.clock)?.pos + Vec3::Y;
+    // From `at`, as far that way as there is room.
+    let room = |at: Vec3, way: Vec3| {
+        let (dir, far) = (way.normalize_or(Vec3::Y), way.length());
+        let far = statics.raycast(at, dir, far + 0.4).map_or(far, |(d, _)| (d - 0.4).max(0.3)).min(far);
+        let eye = at + dir * (map.raycast(at, dir, far + 0.4) - 0.4).clamp(0.3, far);
+        Vec3::new(eye.x, eye.y.max(map.height(eye.x, eye.z) + 0.4), eye.z)
+    };
+    match replay.seen {
+        Seen::Gun(entity, stood) => {
+            let craft = cam.machinery(replay.clock).flyers.into_iter().find(|f| Some(f.entity) == entity);
+            let at = craft.map_or(stood, |f| f.place.translation);
+            let wanted = (victim - at).normalize_or(Vec3::NEG_Z);
+            replay.along = if replay.along == Vec3::ZERO { wanted } else { replay.along.lerp(wanted, 1.0 - (-dt * 7.0).exp()).normalize_or(wanted) };
+            let (back, up) = match craft.map(|f| f.look) {
+                Some(ShotLook::Heli) => (13.0, 3.4),
+                Some(ShotLook::Sentry) | None => (1.7, 0.95),
+                _ => (3.4, 1.0),
+            };
+            let flat = Vec3::new(replay.along.x, replay.along.y * 0.6, replay.along.z).normalize_or(wanted);
+            let eye = room(at + Vec3::Y * 0.4, -flat * back + Vec3::Y * up);
+            Some((eye, at + Vec3::Y * 0.3 + replay.along * at.distance(victim).max(6.0)))
+        }
+        _ => {
+            let turn = 0.6 + replay.shown * 0.12;
+            // (Far enough off that the smoke of it does not roll over the camera.)
+            Some((room(victim, Vec3::new(turn.sin() * 11.0, 5.5, turn.cos() * 11.0)), victim + Vec3::Y * 0.6))
+        }
+    }
+}
+
+/// Puts the camera of a replay seen from outside.
+pub(crate) fn watch_camera(cam: Res<KillCam>, settings: Res<crate::settings::Settings>, mut cameras: Query<(&mut Transform, &mut Projection), With<crate::view::WorldCamera>>) {
+    let Some((eye, at)) = cam.pov.filter(|_| cam.playing()).and_then(|p| p.watch) else { return };
+    let Ok((mut camera, mut lens)) = cameras.single_mut() else { return };
+    *camera = Transform::from_translation(eye).looking_at(at, Vec3::Y);
+    if let Projection::Perspective(lens) = &mut *lens {
+        lens.fov = crate::view::lens(settings.fov, lens.aspect_ratio);
+    }
+}
+
+/// Stand-ins for what was in the air (shells, rockets, grenades, helicopters) and the arrow over
+/// the victim; the live ones stay out of sight.
+#[allow(clippy::type_complexity)]
+fn replay_air(
+    mut commands: Commands,
+    mut cam: ResMut<KillCam>,
+    (art, mut meshes, mut models, mut sparks): (Res<Art>, ResMut<Assets<Mesh>>, ResMut<crate::actors::AirModels>, ResMut<crate::particles::Sparks>),
+    mut live: Query<&mut Visibility, (Or<(With<Projectile>, With<Aircraft>)>, Without<Ghost>)>,
+    mut places: Query<&mut Transform, (Or<(With<Ghost>, With<VictimArrow>)>, Without<crate::view::WorldCamera>)>,
+    camera: Query<&Transform, With<crate::view::WorldCamera>>,
+    mut hiding: Local<bool>,
+    time: Res<Time>,
+) {
+    let Some(mut replay) = cam.replay.take() else {
+        if std::mem::take(&mut *hiding) {
+            for mut visibility in &mut live {
+                visibility.set_if_neq(Visibility::Inherited);
+            }
+        }
+        return;
+    };
+    *hiding = true;
+    for mut visibility in &mut live {
+        visibility.set_if_neq(Visibility::Hidden);
+    }
+    let then = cam.machinery(replay.before);
+    replay.flyers.retain(|(was, stand_in)| {
+        let there = then.flyers.iter().any(|f| f.entity == *was);
+        if !there {
+            commands.entity(*stand_in).despawn();
+        }
+        there
+    });
+    for f in &then.flyers {
+        if let Some((_, stand_in)) = replay.flyers.iter().find(|(was, _)| *was == f.entity) {
+            if let Ok(mut place) = places.get_mut(*stand_in) {
+                let step = f.place.translation - place.translation;
+                *place = f.place;
+                if matches!(f.look, ShotLook::Rocket | ShotLook::Warhead | ShotLook::Missile) && step.length() > 0.05 {
+                    sparks.0.burst(&oz_core::particles::Emitter { count: (1, 2), ..oz_core::particles::preset::FLAME }, f.place.translation, -step.normalize(), 0.7, None);
+                    sparks.0.burst(&oz_core::particles::Emitter { count: (1, 1), life: (0.6, 1.2), ..oz_core::particles::preset::SMOKE }, f.place.translation, -step.normalize(), 0.35, None);
+                }
+            }
+            continue;
+        }
+        let stand_in = commands.spawn((MatchEntity, Ghost, f.place, Visibility::Inherited)).id();
+        if f.look.is_air() {
+            crate::actors::air_craft(&mut commands, &art, &mut meshes, &mut models, stand_in, f.look, f.team);
+        } else {
+            commands.spawn((Mesh3d(art.primitive(Shape::Shard)), MeshMaterial3d(art.paint(f.look.paint())), Transform::from_scale(Vec3::from_array(f.look.scale())), NotShadowCaster, ChildOf(stand_in)));
+        }
+        replay.flyers.push((f.entity, stand_in));
+    }
+    // The arrow: as big from across the valley as from across the street, and gone with them.
+    if let Some(mut place) = replay.arrow.and_then(|a| places.get_mut(a).ok())
+        && let Some(s) = cam.sample(replay.victim, replay.before)
+    {
+        let top = then.hulls.iter().find(|h| h.seats.contains(&replay.victim)).map_or(s.pos + Vec3::Y * 2.35, |h| h.place.translation + Vec3::Y * (h.body.kind.spec().half.y * 2.0 + 1.3));
+        let far = camera.single().map_or(10.0, |c| c.translation.distance(top));
+        let size = if s.alive { (far / 14.0).clamp(1.0, 14.0) } else { 0.0 };
+        place.translation = top + Vec3::Y * ((time.elapsed_secs() * 4.0).sin() * 0.08 * size + (size - 1.0) * 0.2);
+        place.rotation = Quat::from_rotation_y(time.elapsed_secs() * 2.0);
+        place.scale = Vec3::new(0.18, 0.26, 0.18) * size;
+    }
+    cam.replay = Some(replay);
 }
 
 /// Stand-ins for everyone seen in a stretch of recording.
 #[allow(clippy::too_many_arguments)]
-fn spawn_ghosts(commands: &mut Commands, art: &Art, parts: &RobotParts, content: &Content, guns: &mut GunCache, meshes: &mut Assets<Mesh>, frames: &[Frame], from: f32, to: f32) -> Vec<(u8, Entity)> {
+fn spawn_ghosts(commands: &mut Commands, art: &Art, parts: &RobotParts, content: &Content, guns: &mut GunCache, meshes: &mut Assets<Mesh>, frames: &[Frame], from: f32, to: f32) -> Vec<Double> {
     let mut ids: Vec<(u8, u8, u8, [u8; SLOT_COUNT])> = Vec::new();
     for frame in frames.iter().filter(|f| f.t >= from && f.t <= to) {
         for body in &frame.bodies {
@@ -800,7 +1258,7 @@ fn spawn_ghosts(commands: &mut Commands, art: &Art, parts: &RobotParts, content:
             let gun = guns.get(art, meshes, content, weapon, fitted);
             let rig = spawn_robot(commands, art, parts, root, team, gun.as_ref());
             commands.entity(root).insert((rig, Pose::default()));
-            (id, root)
+            Double { id, entity: root, seat: None, from: Vec3::splat(f32::MAX), moved: 1.0 }
         })
         .collect()
 }

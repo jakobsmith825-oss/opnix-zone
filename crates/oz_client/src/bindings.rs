@@ -44,10 +44,11 @@ pub enum Action {
     Suppressor,
     Flashlight,
     ScopeZoom,
+    Field,
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -72,6 +73,7 @@ impl Action {
         Action::Suppressor,
         Action::Flashlight,
         Action::ScopeZoom,
+        Action::Field,
     ];
 
     /// Shown on the controls screen.
@@ -93,6 +95,7 @@ impl Action {
             Action::Suppressor => "SUPPRESSOR ON / OFF",
             Action::Flashlight => "FLASHLIGHT",
             Action::ScopeZoom => "CYCLE SCOPE ZOOM",
+            Action::Field => "BUILD / BUY / MAP (BATTLEFIELD)",
             Action::Cover => "TAKE COVER",
             Action::Killstreak => "KILLSTREAK",
             Action::TeamComms => "TEAM PING / HOLD FOR COMMS",
@@ -123,6 +126,7 @@ impl Action {
             Action::Suppressor => "suppressor",
             Action::Flashlight => "flashlight",
             Action::ScopeZoom => "scope_zoom",
+            Action::Field => "field_menu",
             Action::Cover => "cover",
             Action::Killstreak => "killstreak",
             Action::TeamComms => "team_comms",
@@ -161,6 +165,7 @@ impl Action {
             Action::Flashlight => Bind::Key(K::KeyH),
             Action::TeamComms => Bind::Key(K::KeyN),
             Action::ScopeZoom => Bind::Key(K::KeyX),
+            Action::Field => Bind::Key(K::KeyB),
         }
     }
 }
@@ -246,7 +251,7 @@ pub const PAD_ROLES: [(GamepadButton, &str); 14] = [
     (GamepadButton::RightTrigger, "THROW GEAR"),
     (GamepadButton::LeftThumb, "SPRINT / STABILIZE"),
     (GamepadButton::RightThumb, "MELEE"),
-    (GamepadButton::DPadUp, "INSPECT WEAPON"),
+    (GamepadButton::DPadUp, "INSPECT / FIELD MENU"),
     (GamepadButton::DPadDown, "SUPPRESSOR / LIGHT"),
     (GamepadButton::DPadLeft, "TEAM PING / COMMS"),
     (GamepadButton::DPadRight, "KILLSTREAK"),
@@ -268,7 +273,7 @@ fn capture(
     mut controls: ResMut<Controls>,
     mut dirty: ResMut<UiDirty>,
     screen: Res<Screen>,
-    buttons: Query<(&ui::Interaction, &ui::Clickable)>,
+    buttons: Query<(&Interaction, &ui::Clickable)>,
     pads: Query<&Gamepad>,
 ) {
     if *screen != Screen::Controls {
@@ -299,7 +304,7 @@ fn capture(
         return;
     }
     if mouse.just_pressed(MouseButton::Left)
-        && buttons.iter().any(|(interaction, button)| *interaction == ui::Interaction::Pressed && button.act == Act::Back)
+        && buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && button.act == Act::Back)
     {
         capture.action = None;
         return;
@@ -369,17 +374,18 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
     let in_match = *phase.get() == MatchPhase::Active;
     let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
     root.with_children(|root| {
-        ui::title(root, "CONTROLS", 34.0);
+        ui::label(root, "KEY BINDINGS", 34.0, ui::TEXT);
+        ui::settings_tabs(root, controls.gamepad, &screen);
         root.spawn(ui::panel(700.0)).with_children(|panel| {
             panel.spawn(ui::row(8.0)).with_children(|tabs| {
                 ui::chip(tabs, order, "KEYBOARD AND MOUSE", Act::PadPage(false), !capture.pad_page, Val::Px(320.0));
                 ui::chip(tabs, order, "GAMEPAD", Act::PadPage(true), capture.pad_page, Val::Px(320.0));
             });
             if capture.pad_page {
-                panel.spawn(ui::row(8.0)).with_children(|grid| {
+                panel.spawn(ui::row(4.0)).with_children(|grid| {
                     for (index, (role, title)) in PAD_ROLES.iter().enumerate() {
                         let button = if capture.pad == Some(index) { "PRESS BUTTON".to_string() } else { controls.pad(*role) };
-                        ui::sized_button(grid, order, format!("{title:<20} {button}"), Act::RebindPad(index as u8), None, Val::Px(320.0));
+                        ui::key_row(grid, order, title, &button, Act::RebindPad(index as u8), capture.pad == Some(index), Val::Px(328.0));
                     }
                 });
                 let waiting = capture.pad.is_some();
@@ -390,17 +396,18 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
                 ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
                 return;
             }
-            panel.spawn(ui::row(8.0)).with_children(|grid| {
+            panel.spawn(ui::row(4.0)).with_children(|grid| {
                 for (index, action) in Action::ALL.iter().enumerate() {
                     let key = if capture.action == Some(*action) { "PRESS KEY".to_string() } else { settings.bindings.label(*action) };
-                    ui::sized_button(grid, order, format!("{:<20} {key}", action.title()), Act::Rebind(index as u8), None, Val::Px(320.0));
+                    ui::key_row(grid, order, action.title(), &key, Act::Rebind(index as u8), capture.action == Some(*action), Val::Px(328.0));
                 }
             });
             let hint = if capture.action.is_some() { "PRESS ANY KEY OR MOUSE BUTTON.  ESC CANCELS." } else { "CLICK AN ACTION, THEN PRESS ITS NEW KEY. A KEY IN USE SWAPS PLACES." };
             ui::label(panel, hint, 13.0, if capture.action.is_some() { ui::GOOD } else { ui::DIM });
-            ui::label(panel, "1-9 / SCROLL WEAPONS    ESC PAUSE", 13.0, ui::DIM);
+            ui::label(panel, "ALWAYS: 1-9 / WHEEL WEAPONS, ESC PAUSE, F1 HOW TO PLAY.", 13.0, ui::DIM);
             ui::sized_button(panel, order, "RESET TO DEFAULTS", Act::ResetBindings, None, Val::Px(320.0));
         });
+        ui::footer(root, controls.gamepad, &[]);
         ui::back_button(root, order);
     });
 }

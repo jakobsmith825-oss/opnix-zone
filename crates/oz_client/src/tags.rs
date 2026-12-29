@@ -54,7 +54,7 @@ fn place_tags(
             let head = transform.translation + Vec3::Y * (stance::eye(input.stance) + 0.55);
             let to = head - eye;
             let distance = to.length();
-            let friend = !rules.pvp() || player.team == me.team;
+            let friend = !rules.pvp || player.team == me.team;
             let aimed = to.normalize_or_zero().dot(forward) > 0.9985;
             let visible = || statics.raycast(eye, to / distance.max(1e-3), distance).is_none() && !smoke_between(smokes, eye, head);
             if friend && distance < TEAM_RANGE || !friend && aimed && distance < ENEMY_RANGE && visible() {

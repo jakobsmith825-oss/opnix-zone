@@ -1,5 +1,5 @@
-# Builds the downloadable games: an AppImage per game for Linux and an .exe
-# (plus a zip with the dedicated server) per game for Windows.
+# Builds the downloadable games: one program with every game in it, and each game by itself. An
+# AppImage of each for Linux, an .exe (plus a zip with the dedicated server) of each for Windows.
 # Run it from the Actions tab, or push a tag like v0.2.0 to also publish a
 # GitHub release with the files attached.
 name: Release builds
@@ -38,21 +38,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p iron_town -p hush --bins
+        run: cargo build --release -p opnix_zone -p iron_town -p slipstone -p hush --bins
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          foreach ($g in @(@("iron_town","IronTown","iron_server"))) {
+          foreach ($g in @(@("opnix_zone","OpnixZone",""), @("iron_town","IronTown","iron_server"), @("slipstone","Slipstone",""), @("hush","Hush",""))) {
             $stage = "target/zip/$($g[1])"
             New-Item -ItemType Directory -Force $stage | Out-Null
             Copy-Item "target/release/$($g[0]).exe" "dist/$($g[1]).exe"
             Copy-Item "target/release/$($g[0]).exe" "$stage/$($g[1]).exe"
-            Copy-Item "target/release/$($g[2]).exe" "$stage/$($g[1])-Server.exe"
+            if ($g[2]) { Copy-Item "target/release/$($g[2]).exe" "$stage/$($g[1])-Server.exe" }
             Compress-Archive -Force -Path $stage -DestinationPath "dist/$($g[1])-windows.zip"
           }
-          # A game whose host is one of its players has no server of its own.
-          Copy-Item "target/release/hush.exe" "dist/Hush.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-builds

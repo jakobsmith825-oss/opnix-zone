@@ -71,7 +71,7 @@ fn find_model() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("OPNIX_PIPER_MODEL").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(path);
     }
-    let dir = crate::files::config_dir()?.join("voice");
+    let dir = crate::settings::config_dir()?.join("voice");
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "onnx"))
 }
 

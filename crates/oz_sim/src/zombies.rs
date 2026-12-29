@@ -25,7 +25,7 @@
 use crate::{
     SimSet,
     bots::{Bot, FIRST_BOT_ID},
-    combat::{Grid, GridItem, Hit},
+    combat::{Grid, GridItem, Hit, Solid, clear_shot},
     nav::{Nav, NavScratch},
     net::NetIds,
     player::{AimRecoil, Arsenal, Health, LocalPlayer, Player, PlayerInput, ReloadMode, buttons, ground_under, stance},
@@ -37,7 +37,7 @@ use crate::{
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::collections::VecDeque;
 use oz_core::{
-    arsenal::{ModKind, WeaponState},
+    arsenal::{GunClass, ModKind, WeaponState},
     collide::{Aabb, StaticWorld},
     content::Catalog,
     kit::gun,
@@ -83,7 +83,7 @@ pub mod act {
     pub const READY: u8 = 43;
 }
 
-/// The mods the mod bench sells.
+/// The mods the mod bench sells (repair and scavenger belong to the other game).
 pub const HORDE_MODS: [ModKind; 9] = [ModKind::Heavy, ModKind::Capacitor, ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Split, ModKind::Blaze, ModKind::Drum, ModKind::Quickdraw];
 
 /// Points for the next level of a mod already at `level` (0: fitting it).
@@ -433,7 +433,7 @@ impl HordeState {
 
 /// Run condition: a horde match is on.
 pub fn horde(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|r| r.horde())
+    rules.is_some_and(|r| r.horde)
 }
 
 fn playing(state: Option<Res<MatchState>>) -> bool {
@@ -517,7 +517,6 @@ pub struct Husk {
     /// Stuck check: where it was, and when it was last checked.
     last: Vec3,
     check: f32,
-    stuck: u8,
     tear: f32,
     /// Damage soaked by the legs: enough and it goes down to its hands.
     legs: f32,
@@ -548,7 +547,20 @@ pub struct Husk {
     cast: f32,
     /// A juggernaut's slam on its way down: seconds until it lands.
     slam: f32,
+    /// The watchdog: where it was when it last got anywhere (or landed a blow), seconds since,
+    /// and how many times it has been helped along since its last blow.
+    anchor: Vec3,
+    pub idle: f32,
+    helped: u8,
 }
+
+/// Seconds a husk may get nowhere before it is helped: with a robot close by, it goes over
+/// whatever is between them; far off, it comes in again elsewhere. So no husk is ever stuck for
+/// good (a round always ends), and no corner of a map is out of their reach.
+pub const HUSK_LUNGE: f32 = 7.0;
+pub const HUSK_GIVE_UP: f32 = 13.0;
+/// The same for one outside, tearing at a window (others may be ahead of it).
+pub const HUSK_WAIT: f32 = 50.0;
 
 /// Highest thing a husk hauls itself up onto, above its feet (a little more than a robot
 /// can vault, so wherever a robot can climb, a husk can follow).
@@ -560,7 +572,7 @@ pub const HUSK_STEP: f32 = 0.65;
 
 impl Husk {
     fn new(phase: Phase2, speed: f32) -> Self {
-        Self { phase, speed, path: VecDeque::new(), repath: 0.0, target: None, retarget: 0.0, swipe: None, cooldown: 0.5, last: Vec3::ZERO, check: 4.0, stuck: 0, tear: 0.6, legs: 0.0, crawl: false, lane: 0.0, dodge: 0.0, dodge_side: 1.0, scale: None, pounce: None, ability: 2.0, frenzy: 0.0, wounds: [0.0; 4], stagger: 0.0, shove: Vec2::ZERO, daze: 0.0, cast: 0.0, slam: 0.0 }
+        Self { phase, speed, path: VecDeque::new(), repath: 0.0, target: None, retarget: 0.0, swipe: None, cooldown: 0.5, last: Vec3::ZERO, check: 4.0, tear: 0.6, legs: 0.0, crawl: false, lane: 0.0, dodge: 0.0, dodge_side: 1.0, scale: None, pounce: None, ability: 2.0, frenzy: 0.0, wounds: [0.0; 4], stagger: 0.0, shove: Vec2::ZERO, daze: 0.0, cast: 0.0, slam: 0.0, anchor: Vec3::ZERO, idle: 0.0, helped: 0 }
     }
 }
 
@@ -584,8 +596,23 @@ pub struct HordeBot {
     throw_wait: f32,
     /// Seconds spent at an errand's spot without it being usable from there.
     fumble: f32,
+    /// The husk it is shooting at: it finishes one before turning to the next.
+    mark: Option<Entity>,
+    /// Where it was last frame, seconds of trying to walk and getting nowhere, and which side
+    /// it steps round to.
+    last: Vec3,
+    stuck: f32,
+    side: f32,
     /// The rest (round number) it last bought a door in.
     door_round: u16,
+}
+
+/// A husk as the bots see it: where it stands, its body to shoot at, and what it is up to.
+struct Mark {
+    entity: Entity,
+    at: Vec3,
+    body: [(Vec3, f32); 3],
+    pose: u8,
 }
 
 /// Something for a bot squadmate to go and use: stand at `at`, look along `-face`, and press
@@ -725,7 +752,7 @@ impl Plugin for HordePlugin {
             .add_systems(Update, horde_commands.in_set(SimSet::Orders).after(crate::orders::process_commands).run_if(horde).run_if(playing))
             .add_systems(Update, hit_spheres.in_set(SimSet::Logic).after(combat::rebuild_grid).before(lagcomp::record_history).run_if(horde))
             .add_systems(Update, horde_bots.in_set(SimSet::Logic).after(bots::drive_bots).before(bots::hazards::evade).run_if(horde).run_if(playing))
-            .add_systems(Update, (rounds, survivors, husk_reactions, husk_brains).chain().in_set(SimSet::Logic).after(enemy::ailments).run_if(horde).run_if(playing))
+            .add_systems(Update, (rounds, survivors, husk_reactions, husk_brains).chain().in_set(SimSet::Logic).after(enemy::act).run_if(horde).run_if(playing))
             .add_systems(Update, perk_effects.in_set(SimSet::Logic).after(weapons::fire_weapons).run_if(horde))
             .add_systems(Update, score_hits.in_set(SimSet::Resolve).before(combat::resolve_hits).run_if(horde).run_if(authority))
             .add_systems(Update, curios.in_set(SimSet::Logic).after(weapons::fire_weapons).run_if(horde).run_if(playing).run_if(authority))
@@ -746,7 +773,7 @@ fn setup_horde(mut commands: Commands, role: Res<crate::state::NetRole>, map: Re
     }
     state.horde = HordeState { rest: FIRST_REST, planks: vec![PLANKS; layout.windows.len()], traps: vec![0.0; layout.traps.len()], crate_for: NOBODY, forge_for: NOBODY, ..default() };
     if state.phase != Phase::Lobby {
-        state.phase = Phase::Waves;
+        state.phase = Phase::Night;
     }
     state.daylight = NIGHT_LIGHT;
     commands.insert_resource(HordeNav::build(&map, layout, 0));
@@ -757,12 +784,12 @@ fn spawn_blocks(mut commands: Commands, map: Res<Map>) {
     let Some(layout) = map.horde.as_deref() else { return };
     for (i, door) in layout.doors.iter().enumerate() {
         let base = door.aabb.center - Vec3::Y * door.aabb.half.y;
-        commands.spawn((MatchEntity, DoorBlock(i), crate::combat::Solid { half: door.aabb.half }, Transform::from_translation(base)));
+        commands.spawn((MatchEntity, DoorBlock(i), crate::combat::Solid { half: door.aabb.half, yaw: door.aabb.yaw }, Transform::from_translation(base)));
     }
     for (i, window) in layout.windows.iter().enumerate() {
         let b = window.blocker();
         let base = b.center - Vec3::Y * b.half.y;
-        commands.spawn((MatchEntity, WindowBlock(i), crate::combat::Solid { half: b.half }, Transform::from_translation(base)));
+        commands.spawn((MatchEntity, WindowBlock(i), crate::combat::Solid { half: b.half, yaw: b.yaw }, Transform::from_translation(base)));
     }
 }
 
@@ -1962,7 +1989,7 @@ fn rounds(
                 s.ready = false;
             }
             let twist = h.special;
-            state.round = round as u32;
+            state.day = round as u32;
             fx.write(FxEvent::notice(match round {
                 r if horde.bosses > 0 => format!("ROUND {r} - THE JUGGERNAUT: SHOOT THE SCREEN, KEEP YOUR DISTANCE"),
                 r if twist != special::NONE => format!("ROUND {r} - {}: {}", special::NAMES[twist as usize], special::BLURBS[twist as usize]),
@@ -2115,10 +2142,10 @@ pub fn pick_spawn(layout: &HordeLayout, state: &HordeState, targets: &[Vec3], rn
 #[allow(clippy::too_many_arguments)]
 fn spawn_husk(commands: &mut Commands, ids: &mut NetIds, content: &Content, kind: u16, at: Vec3, phase: Phase2, hp: f32, speed: f32, rng: &mut SimRng) -> Entity {
     let def = &content.enemies[kind as usize];
-    let entity = crate::enemy::spawn_enemy(commands, ids, content, kind, at, hp / def.hp.max(1.0));
+    let entity = crate::enemy::spawn_enemy(commands, ids, content, kind, at, hp / def.hp.max(1.0), rng);
     // The engine's own enemy brain never thinks for a husk: it has its own.
     let lane = rng.0.range(-0.45, 0.45);
-    commands.entity(entity).insert((Enemy { kind, ..default() }, Husk { lane, ..Husk::new(phase, speed) }));
+    commands.entity(entity).insert((Enemy { kind, think: f32::MAX, ..default() }, Husk { lane, ..Husk::new(phase, speed) }));
     entity
 }
 
@@ -2136,6 +2163,8 @@ fn survivors(
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let dt = sim_dt(&time);
+    // Whoever has left for good is nobody's to pick up (and their seat is somebody else's).
+    state.horde.survivors.retain(|s| players.iter().any(|(p, ..)| p.id == s.id));
     for (player, ..) in &players {
         if state.horde.survivor(player.id).is_none() {
             state.horde.survivors.push(Survivor::new(player.id));
@@ -2159,7 +2188,7 @@ fn survivors(
             if health.alive() {
                 continue;
             }
-            crate::player::respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+            crate::player::respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             for (i, weapon) in arsenal.weapons.iter_mut().enumerate() {
                 *weapon = WeaponState::fresh(&content.weapons[i]);
             }
@@ -2303,9 +2332,9 @@ fn survivors(
     if anyone && everyone_down {
         state.phase = Phase::Lost;
         state.kills = state.horde.kills;
-        state.round = state.horde.round as u32;
+        state.day = state.horde.round as u32;
         fx.write(FxEvent::notice(format!("OVERRUN - YOU SURVIVED {} ROUNDS", state.horde.round.saturating_sub(1))));
-        fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
+        fx.write(FxEvent::Sound { sfx: Sfx::Dusk, at: None });
     }
 }
 
@@ -2472,7 +2501,7 @@ fn husk_brains(
     // Husks step up anything the nav grid calls a step (`HUSK_STEP`): anything lower than that
     // under their feet is a step, not a wall, or the paths it plans run them into the side of
     // a stair they could have taken.
-    let free = |p: Vec3| !statics.blocked(p.x, p.z, p.y + HUSK_STEP - oz_core::collide::STEP, 1.5 - (HUSK_STEP - oz_core::collide::STEP), 0.28) && !closed.iter().any(|b| door_in_the_way(b, p, 0.28)) && map.in_bounds(p.x, p.z);
+    let free = |p: Vec3| !statics.blocked(p.x, p.z, p.y + HUSK_STEP - oz_core::collide::STEP, 1.5 - (HUSK_STEP - oz_core::collide::STEP), 0.28) && !closed.iter().any(|b| door_in_the_way(b, p, 0.28)) && map.in_bounds(p.x, p.z) && !map.in_cliff(p);
     let mut searches = 4;
     let mut crawlers = Vec::new();
     for (entity, mut transform, mut enemy, mut husk, health) in &mut husks {
@@ -2481,7 +2510,68 @@ fn husk_brains(
         }
         let def = &content.enemies[enemy.kind as usize];
         let here = transform.translation;
+        // The watchdog.
+        let lost = !here.is_finite() || here.y < map.height(here.x, here.z).min(layout.ground) - 4.0 || !map.in_bounds(here.x, here.z);
+        if here.distance_squared(husk.anchor) > 2.2 * 2.2 || targets.is_empty() || husk.daze > 0.0 {
+            husk.anchor = here;
+            husk.idle = 0.0;
+        } else {
+            husk.idle += dt;
+        }
+        let near = targets.iter().map(|(_, at)| *at).min_by(|a, b| a.distance_squared(here).total_cmp(&b.distance_squared(here)));
+        // (Kept from a robot by the crowd round it, not by the map.)
+        let queueing = state.horde.left > 4 && near.is_some_and(|at| at.xz().distance(here.xz()) < 6.0 && nav.nav.line_clear(here, at));
+        let hunting = matches!(husk.phase, Phase2::Hunt) && husk.scale.is_none() && husk.pounce.is_none();
+        if lost || husk.idle > if hunting { HUSK_LUNGE } else { HUSK_WAIT } && !(hunting && queueing) {
+            // (Not through a shut door, unless coming in again elsewhere was no help.)
+            let goal = near.filter(|at| !lost && hunting && (husk.helped > 0 || !closed.iter().any(|d| {
+                let (from, way) = (here + Vec3::Y, *at - here);
+                d.ray(from, way.normalize_or(Vec3::X), way.length()).is_some()
+            })));
+            // Over whatever is in the way, right up to the robot.
+            let beside = goal.filter(|at| at.xz().distance(here.xz()) < 7.0 && (at.y - here.y).abs() < 5.0).map(|at| {
+                let back = (here - at).xz().normalize_or(Vec2::X);
+                (0..8).map(|k| {
+                    let turn = (k as f32 * 0.5).ceil() * std::f32::consts::FRAC_PI_4 * if k % 2 == 0 { 1.0 } else { -1.0 };
+                    let q = at.xz() + Vec2::from_angle(turn).rotate(back) * 0.95;
+                    Vec3::new(q.x, ground_under(&map, &statics, q.x, q.y, at.y + 0.3), q.y)
+                }).find(|q| (q.y - at.y).abs() < 1.1 && free(*q)).unwrap_or(at)
+            });
+            if let Some(to) = beside {
+                husk.scale = Some((here, to, here.y.max(to.y) + 0.6, 0.0));
+                husk.path.clear();
+                husk.idle = 0.0;
+                husk.anchor = to;
+                fx.write(FxEvent::Sound { sfx: Sfx::ImpactMetal, at: Some(here + Vec3::Y) });
+                continue;
+            }
+            if lost || !hunting || husk.idle > HUSK_GIVE_UP {
+                let targets_at: Vec<Vec3> = targets.iter().map(|(_, p)| *p).collect();
+                // Been round before and still got nowhere: onto a floor near its robot it can
+                // walk from.
+                let close = (husk.helped >= 2).then_some(near).flatten().and_then(|at| {
+                    (0..48).map(|k| at.xz() + Vec2::from_angle(k as f32 * 2.4) * (9.0 - k as f32 * 0.14)).map(|q| Vec3::new(q.x, ground_under(&map, &statics, q.x, q.y, at.y + 0.3), q.y)).find(|q| {
+                        (q.y - at.y).abs() < 1.5 && free(*q) && nav.nav.reaches(*q, at)
+                    })
+                });
+                let to = close.map(|at| (Phase2::Hunt, at)).or_else(|| pick_spawn(layout, &state.horde, &targets_at, &mut rng));
+                if let Some((phase, at)) = to {
+                    transform.translation = at;
+                    husk.phase = phase;
+                    husk.path.clear();
+                    husk.scale = None;
+                    husk.pounce = None;
+                    husk.swipe = None;
+                    husk.shove = Vec2::ZERO;
+                    husk.idle = 0.0;
+                    husk.anchor = at;
+                    husk.helped = husk.helped.saturating_add(1);
+                    continue;
+                }
+            }
+        }
         let slow = if enemy.slow > 0.0 { 0.5 } else { 1.0 };
+        enemy.think = f32::MAX;
         husk.stagger = (husk.stagger - dt).max(0.0);
         husk.daze = (husk.daze - dt).max(0.0);
         husk.cast = (husk.cast - dt).max(0.0);
@@ -2637,6 +2727,8 @@ fn husk_brains(
                     && health.alive() && !state.horde.is_down(player.id)
                     && swipe_reaches(here, goal, claw_height, reach + 0.45, &statics, &closed)
                 {
+                    husk.idle = 0.0;
+                    husk.helped = 0;
                     // Missing an arm (or both: just teeth) takes the weight out of it.
                     let damage = def.damage * (1.0 - 0.3 * (enemy.limbs & crate::player::limb::ARMS).count_ones() as f32);
                     health.hp -= damage;
@@ -2668,7 +2760,12 @@ fn husk_brains(
         };
         let to_goal = goal - here;
         let distance = to_goal.xz().length();
-        let sees = || clear_segment(here + Vec3::Y * 1.4, goal + Vec3::Y * 1.2, &statics, &closed);
+        // (Rock counts too: no spitting or screaming at a robot through a cliff.)
+        let sees = || {
+            let (from, to) = (here + Vec3::Y * 1.4, goal + Vec3::Y * 1.2);
+            let span = to - from;
+            clear_segment(from, to, &statics, &closed) && map.raycast(from, span.normalize_or(Vec3::NEG_Z), span.length()) >= span.length() - 0.1
+        };
         // Special moves: the leaper's pounce, the spitter's acid, the shrieker's scream.
         let mut hold = false;
         // Rocked back by a hit: no special move until it has its feet again.
@@ -2774,9 +2871,6 @@ fn husk_brains(
                 husk.repath = rng.0.range(1.2, 2.0);
                 husk.path = nav.hunt(here, goal).unwrap_or_default().into();
             }
-            // On to the next place on the way once this one is reached; or a little sooner, if
-            // the next can be walked to from here. Turning sooner than that ran them into the
-            // corner of the wall between the two, and there they stood.
             while let Some(p) = husk.path.front() {
                 let gap = p.xz().distance_squared(here.xz());
                 let cuts = || husk.path.get(1).is_none_or(|next| nav.nav.line_clear(here, *next));
@@ -2817,6 +2911,8 @@ fn husk_brains(
         });
         step += push.clamp_length_max(1.0) * 2.5;
         let delta = step * dt;
+        // (Along the foot of a cliff, when one is in the way.)
+        let delta = map.along_cliff(here.xz(), delta, here.y).unwrap_or(delta);
         let mut p = here;
         // Somehow inside something (shouldered in by the crowd, landed on an edge): step out
         // to the nearest clear spot rather than stand there jammed for good.
@@ -2828,6 +2924,12 @@ fn husk_brains(
                 p = out;
             }
         }
+        // Along a wall that stands at an angle, when one is in the way.
+        let lift = HUSK_STEP - oz_core::collide::STEP;
+        let ahead = Vec3::new(p.x + delta.x, p.y, p.z + delta.y);
+        let along = (!free(ahead)).then(|| statics.slide(p.xz(), delta, p.y + lift, 1.5 - lift, 0.28, &closed)).flatten().map(|s| Vec3::new(p.x + s.x, p.y, p.z + s.y)).filter(|q| free(*q));
+        let (start, delta) = (p, if along.is_some() { Vec2::ZERO } else { delta });
+        p = along.unwrap_or(start);
         let tryx = Vec3::new(p.x + delta.x, p.y, p.z);
         if free(tryx) {
             p = tryx;
@@ -2849,30 +2951,21 @@ fn husk_brains(
         transform.translation = p;
         face(&mut transform, if distance < 3.0 { to_goal.xz() } else { dir }, dt);
 
-        // Stuck: try a new path; still stuck with nobody close, climb back out somewhere else.
+        // Stuck: try a new path, round the other side. (Still stuck after that: the watchdog.)
         husk.check -= dt;
         if husk.check <= 0.0 {
             husk.check = 4.0;
             // (A spitter keeping its distance to lob acid is standing still on purpose.)
+            if hold {
+                husk.idle = 0.0;
+            }
             if husk.last.distance(p) < 0.6 && distance > 3.0 && !hold {
-                husk.stuck += 1;
                 husk.path.clear();
                 husk.repath = 0.0;
                 husk.dodge = 0.9;
                 husk.dodge_side = if rng.0.chance(0.5) { 1.0 } else { -1.0 };
-            } else {
-                husk.stuck = 0;
             }
             husk.last = p;
-            if husk.stuck >= 3 && distance > 12.0 {
-                let targets_at: Vec<Vec3> = targets.iter().map(|(_, p)| *p).collect();
-                if let Some((phase, at)) = pick_spawn(layout, &state.horde, &targets_at, &mut rng) {
-                    transform.translation = at;
-                    husk.phase = phase;
-                    husk.stuck = 0;
-                    husk.path.clear();
-                }
-            }
         }
     }
     // The juggernauts' health together, for everyone's boss bar.
@@ -2919,7 +3012,7 @@ fn husk_brains(
         let crawler = spawn_husk(&mut commands, &mut ids, &content, kind::CRAWLER, at, Phase2::Hunt, hp, 1.0, &mut rng);
         // An arm it lost before stays lost.
         let limbs = limbs & crate::player::limb::ARMS;
-        commands.entity(crawler).insert((Transform::from_translation(at).with_rotation(rotation), Enemy { kind: kind::CRAWLER, limbs, ..default() }));
+        commands.entity(crawler).insert((Transform::from_translation(at).with_rotation(rotation), Enemy { kind: kind::CRAWLER, think: f32::MAX, limbs, ..default() }));
         fx.write(FxEvent::Sound { sfx: Sfx::LimbOff, at: Some(at + Vec3::Y * 0.5) });
     }
 }
@@ -3254,8 +3347,8 @@ fn horde_drops_require_open_walkable_ground_connected_to_a_survivor() {
     assert!(layout.zones[0].contains(placed.xz()));
     assert!(nav.nav.walkable(placed - Vec3::Y * 0.9));
 
-    let (x0, x1, z0, z1) = layout.zones[1].rect;
-    let closed_zone = map.ground((x0 + x1) / 2.0, (z0 + z1) / 2.0);
+    let middle = layout.zones[1].point(0.5, 0.5);
+    let closed_zone = map.ground(middle.x, middle.y);
     assert!(drop_position(closed_zone, from, &map, layout, &statics, &mut nav, &state).is_none());
     let outside = Vec3::X * (map.recipe.half_extent + 10.0);
     assert!(drop_position(outside, from, &map, layout, &statics, &mut nav, &state).is_none());
@@ -3301,14 +3394,10 @@ fn perk_effects(time: Res<Time>, state: Res<MatchState>, mut players: Query<(&mu
         if s.has(perk::QUICKFIX) && arsenal.reload > 0.0 {
             arsenal.reload = (arsenal.reload - dt * 0.85).max(0.001);
         }
-        // Hair Trigger tops every gun up to capacitor 2 and heavy 1, never taking away mods
-        // bought at the mod bench.
-        if s.has(perk::HAIR_TRIGGER) {
-            for weapon in arsenal.weapons.iter_mut().filter(|w| w.owned) {
-                for (kind, floor) in [(ModKind::Capacitor, 2), (ModKind::Heavy, 1)] {
-                    while weapon.mod_level(kind) < floor && weapon.add_mod(kind) {}
-                }
-            }
+        // Hair Trigger works on every gun for as long as the perk is held, and takes no slots.
+        let hair = s.has(perk::HAIR_TRIGGER);
+        if arsenal.weapons.iter().any(|w| w.hair != hair) {
+            arsenal.weapons.iter_mut().for_each(|w| w.hair = hair);
         }
     }
 }
@@ -3327,18 +3416,35 @@ fn horde_bots(
     mut rng: ResMut<SimRng>,
     mut bots: Query<(&Player, &Transform, &mut PlayerInput, &mut Arsenal, &Health, &mut HordeBot, Option<&mut crate::combat::Stunned>), With<Bot>>,
     people: Query<(&Player, &Transform, &Health), Without<HordeBot>>,
-    husks: Query<(&Transform, &Enemy), With<Husk>>,
+    husks: Query<(Entity, &Transform, &Enemy), With<Husk>>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: MessageWriter<CommandEvent>,
 ) {
     let Some(mut nav) = nav else { return };
+    // Could a shot get from here to there? The same test the bullets take.
+    let clear = |a: Vec3, b: Vec3| clear_shot(&map, &statics, &solids, a, b) && !crate::combat::smoke_between(&smokes, a, b);
     let dt = sim_dt(&time);
     let now = time.elapsed_secs();
     let mut downed: Vec<(u8, Vec3)> = people.iter().chain(bots.iter().map(|(p, t, _, _, h, ..)| (p, t, h))).filter(|(p, _, h)| h.alive() && state.horde.is_down(p.id)).map(|(p, t, _)| (p.id, t.translation)).collect();
     let leader = people.iter().filter(|(p, _, h)| h.alive() && !state.horde.is_down(p.id)).map(|(_, t, _)| t.translation).next();
-    let enemies: Vec<(Vec3, u16)> = husks.iter().map(|(t, e)| (t.translation, e.kind)).collect();
-    // Where to shoot each (the middle of its body as it is now: crouched, crawling...), and
-    // what it is up to.
-    let marks: Vec<(Vec3, Vec3, u8)> = husks.iter().map(|(t, e)| (t.translation, body_spheres(e, t)[1].0, e.pose)).collect();
+    let enemies: Vec<(Vec3, u16)> = husks.iter().map(|(_, t, e)| (t.translation, e.kind)).collect();
+    // Where to shoot each (its body as it is now: crouched, crawling...), and what it is up to.
+    let marks: Vec<Mark> = husks.iter().map(|(entity, t, e)| Mark { entity, at: t.translation, body: body_spheres(e, t), pose: e.pose }).collect();
+    // Power-ups lying about: the closest bot goes for each.
+    let mut fetch: HashMap<u8, Vec3> = HashMap::new();
+    for drop in &state.horde.drops {
+        let closest = bots.iter()
+            .filter(|(p, _, _, _, h, ..)| h.alive() && !state.horde.is_down(p.id) && !fetch.contains_key(&p.id))
+            .map(|(p, t, ..)| (p.id, t.translation.distance(drop.at)))
+            .filter(|(_, d)| *d < 22.0 && *d < drop.ttl * 4.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        // A person right by it takes it themselves.
+        let theirs = people.iter().any(|(p, t, h)| h.alive() && !state.horde.is_down(p.id) && t.translation.distance(drop.at) < 5.0);
+        if let Some((id, _)) = closest.filter(|_| !theirs) {
+            fetch.insert(id, Vec3::new(drop.at.x, drop.at.y - 0.9, drop.at.z));
+        }
+    }
     downed.sort_unstable_by_key(|(id, _)| *id);
     let mut rescue = HashMap::new();
     for &(patient, at) in &downed {
@@ -3474,17 +3580,16 @@ fn horde_bots(
             brain.throw_wait = 1.0;
             let crowd = marks
                 .iter()
-                .filter(|(at, ..)| (7.0..18.0).contains(&at.distance(me)))
-                .map(|(at, ..)| {
-                    let near: Vec<Vec3> = marks.iter().map(|m| m.0).filter(|o| o.distance(*at) < 3.5).collect();
+                .filter(|m| (7.0..18.0).contains(&m.at.distance(me)))
+                .map(|m| {
+                    let near: Vec<Vec3> = marks.iter().map(|o| o.at).filter(|o| o.distance(m.at) < 3.5).collect();
                     (near.len(), near.iter().copied().sum::<Vec3>() / near.len() as f32)
                 })
                 .filter(|(count, _)| *count >= 4)
                 .max_by_key(|(count, _)| *count)
                 .map(|(_, centre)| centre)
                 .filter(|centre| {
-                    let to = *centre + Vec3::Y - eye;
-                    statics.raycast(eye, to.normalize_or(Vec3::NEG_Z), to.length()).is_none()
+                    clear(eye, *centre + Vec3::Y)
                         // Not with a teammate in the middle of them.
                         && !people.iter().any(|(_, t, h)| h.alive() && t.translation.distance(*centre) < 5.0)
                 });
@@ -3507,37 +3612,68 @@ fn horde_bots(
         }
         // Shoot the husk that matters most in sight: the nearest, but sooner one about to
         // pounce or whipped into a frenzy, and later one reeling blind from a flash.
-        let mut candidates: Vec<(f32, f32, Vec3)> = marks
+        // Only ones it really has a line to: through a wall, a cliff or a door nobody has
+        // opened, a husk is somebody else's problem until it comes round.
+        let reach = match content.weapons.get(input.weapon as usize).map(|d| d.class) {
+            Some(GunClass::Shotgun) => 16.0,
+            Some(GunClass::Rifle | GunClass::Sniper | GunClass::Lmg) => 40.0,
+            _ => 30.0,
+        };
+        let mut candidates: Vec<(f32, f32, &Mark)> = marks
             .iter()
-            .map(|(_, aim, pose)| {
+            .map(|m| {
+                let aim = m.body[1].0;
                 let d = aim.distance(eye);
-                let urgency = if pose & (pose::COIL | pose::LEAP | pose::FRENZY) != 0 { -4.0 } else { 0.0 } + if pose & pose::DAZED != 0 && d > 3.0 { 10.0 } else { 0.0 };
+                let urgency = if m.pose & (pose::COIL | pose::LEAP | pose::FRENZY) != 0 { -4.0 } else { 0.0 } + if m.pose & pose::DAZED != 0 && d > 3.0 { 10.0 } else { 0.0 };
                 // Watching someone's back: whatever is closing on a busy or downed teammate first.
-                let guarding = busy.iter().chain(downed.iter().map(|(_, at)| at)).any(|b| b.distance(*aim) < 7.0);
-                let urgency = urgency + if guarding { -6.0 } else { 0.0 };
-                (d + urgency, d, *aim)
+                let guarding = busy.iter().chain(downed.iter().map(|(_, at)| at)).any(|b| b.distance(aim) < 7.0);
+                let urgency = urgency + if guarding { -6.0 } else { 0.0 } + if brain.mark == Some(m.entity) { -3.0 } else { 0.0 };
+                (d + urgency, d, m)
             })
-            .filter(|(_, d, _)| *d < 28.0)
+            .filter(|(_, d, _)| *d < reach)
             .collect();
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let target = if brain.throw > 0.0 { None } else { candidates.into_iter().find(|(_, d, aim)| statics.raycast(eye, (*aim - eye) / d.max(1e-3), *d).is_none()).map(|(.., aim)| aim) };
+        // The head when there is time to take it (it pays, and later husks take a lot of
+        // chest shots), else the middle of the body - or whichever of the two is in the open.
+        let calm = candidates.first().is_none_or(|c| c.1 > 4.0) && candidates.iter().filter(|c| c.1 < 9.0).count() < 3;
+        let target = if brain.throw > 0.0 { None } else {
+            candidates.iter().take(16).find_map(|(_, d, m)| {
+                let (head, body) = (m.body[2].0, m.body[1].0);
+                let order = if calm && *d < 18.0 && m.pose & (pose::LEAP | pose::CRAWL) == 0 { [head, body] } else { [body, head] };
+                order.into_iter().find(|p| clear(eye, *p)).map(|p| (m.entity, p))
+            })
+        };
+        brain.mark = target.map(|(entity, _)| entity);
+        let target = target.map(|(_, aim)| aim);
         if let Some(aim) = target {
             let wobble = Vec2::new(rng.0.range(-1.0, 1.0), rng.0.range(-1.0, 1.0)) * 0.03;
             let drift = (wobble - brain.aim) * (dt * 2.0).min(1.0);
             brain.aim += drift;
-            let dir = (aim - eye).normalize_or(Vec3::NEG_Z);
+            let to = aim - eye;
+            let distance = to.length().max(1e-3);
+            let dir = to / distance;
             let yaw = f32::atan2(-dir.x, -dir.z) + brain.aim.x;
             let pitch = dir.y.clamp(-1.0, 1.0).asin() + brain.aim.y;
             let error = brain.look.steer(&mut input, yaw, pitch, 7.0, dt).abs();
-            let on = error.x < 0.12 && error.y < 0.10;
+            // On target: within a body's width of it, however far off it is, and with nothing
+            // in front of the muzzle on the way (a window frame the gun is still swinging past).
+            let slack = (0.45 / distance).clamp(0.03, 0.12);
+            let on = error.x < slack && error.y < slack
+                && crate::weapons::obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, me, &input), input.aim_dir(), distance) >= distance - 0.4;
             let auto = content.weapons.get(input.weapon as usize).is_some_and(|d| d.auto());
+            if distance > 12.0 && !enemies.iter().any(|(p, _)| p.distance(me) < 6.0) {
+                held |= buttons::AIM;
+            }
             brain.pulse = !brain.pulse;
             if on && (auto || brain.pulse) {
                 held |= buttons::FIRE;
             }
         }
         if let Some(w) = arsenal.state()
-            && w.ammo == 0
+            && (w.ammo == 0
+                // A lull: top the magazine up now rather than in the next wave's face.
+                || (target.is_none() && content.weapons.get(arsenal.current as usize).is_some_and(|d| w.ammo * 5 < d.mag * 3)
+                    && !enemies.iter().any(|(p, _)| p.distance(me) < 10.0)))
         {
             held |= buttons::RELOAD;
         }
@@ -3703,7 +3839,7 @@ fn horde_bots(
                         .filter(|(i, d)| !state.horde.door_open(*i) && zone_open(d.zones.0) != zone_open(d.zones.1) && points_now >= d.price + 2500)
                         .filter_map(|(i, d)| {
                             let c = d.aabb.center;
-                            let normal = if d.along_x { Vec2::Y } else { Vec2::X };
+                            let normal = d.normal();
                             // Stand on the open side, facing the door.
                             [normal, -normal].into_iter().find_map(|n| {
                                 let stand = c.xz() + n * 1.3;
@@ -3739,6 +3875,10 @@ fn horde_bots(
                     } else {
                         Some((at, 0.8))
                     }
+                }
+                // A power-up on the floor will not wait: run for it.
+                _ if fetch.get(&player.id).is_some_and(|at| available(*at) && !threat) => {
+                    fetch.get(&player.id).map(|at| (*at, 0.2))
                 }
                 _ if shop.is_some() => {
                     let (i, anchor, n, _) = shop.unwrap_or((0, me, Vec3::Z, 0.0));
@@ -3871,10 +4011,43 @@ fn horde_bots(
                     wish = (next - me).xz().normalize_or_zero();
                 }
             }
+            // Nothing to shoot and a way to go: run. (Bots used to amble after a sprinting squad.)
+            let ahead = brain.path.back().copied().unwrap_or(brain.goal);
+            if target.is_none() && brain.throw <= 0.0 && held & buttons::RELOAD == 0 && wish != Vec2::ZERO && ahead.distance(me) > 4.0 {
+                held |= buttons::SPRINT;
+            }
+            // Getting nowhere: hop whatever it is caught on, then step round it, then back off
+            // and find another way.
+            let moved = me.xz().distance(brain.last.xz()) / dt.max(1e-4);
+            brain.last = me;
+            if wish != Vec2::ZERO && moved < 0.6 {
+                let before = brain.stuck;
+                brain.stuck += dt;
+                if before <= 0.5 && brain.stuck > 0.5 {
+                    brain.side = if brain.side > 0.0 { -1.0 } else { 1.0 };
+                    brain.repath = 0.0;
+                }
+                if (0.5..crate::bots::UNSTICK_SIDESTEP).contains(&brain.stuck) {
+                    held |= buttons::JUMP;
+                }
+                if brain.stuck > crate::bots::UNSTICK_GIVE_UP {
+                    brain.unreachable = Some((brain.goal, now + 6.0));
+                    brain.path.clear();
+                    brain.stuck = 0.0;
+                }
+            } else {
+                brain.stuck = (brain.stuck - dt * 1.5).max(0.0);
+            }
+            let step = crate::bots::unstick(wish, brain.stuck, brain.side);
+            if step != wish {
+                wish = step;
+                held &= !buttons::SPRINT;
+            }
             // Back away while firing. Change sides when a wall or another husk cuts off the retreat.
             // Several closing in: start giving ground sooner.
             let pack = enemies.iter().filter(|(p, _)| p.distance(me) < 8.0).count();
-            let keep = if pack >= 3 { 6.5 } else { 4.5 };
+            // Badly hurt: more room still, until it has mended.
+            let keep = if pack >= 3 { 6.5 } else { 4.5 } + if health.fraction() < 0.45 { 2.5 } else { 0.0 };
             if let Some((p, _)) = enemies.iter().filter(|(p, _)| p.distance(me) < keep).min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me))) {
                 let away = (me - *p).xz().normalize_or(Vec2::X);
                 let urgency = if p.distance(me) < 2.2 { 1.5 } else { 0.8 };

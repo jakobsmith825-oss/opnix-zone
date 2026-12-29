@@ -442,6 +442,8 @@ pub struct UiNav {
     pub back: bool,
     pub tab_prev: bool,
     pub tab_next: bool,
+    /// Right mouse button: steps a value back, or leaves the screen.
+    pub alt: bool,
 }
 ```
 

@@ -142,13 +142,13 @@ pub fn spawn_breakables(mut commands: Commands, map: Res<Map>, mut state: ResMut
     }
     for (index, spec) in map.doors.iter().enumerate() {
         let (at, half) = door_pose(spec, false);
-        commands.spawn((MatchEntity, Door { index, hp: DOOR_HEALTH }, Solid { half }, Transform::from_translation(at)));
+        commands.spawn((MatchEntity, Door { index, hp: DOOR_HEALTH }, Solid::new(half), Transform::from_translation(at)));
     }
     for (index, spec) in map.windows.iter().enumerate() {
         commands.spawn((MatchEntity, Pane { index }, Transform::from_translation(spec.center)));
     }
     for (index, piece) in map.clutter.iter().enumerate() {
-        commands.spawn((MatchEntity, ClutterPiece { index, hp: piece.kind.health(), fuse: None }, Solid { half: piece.half() }, Transform::from_translation(piece.pos)));
+        commands.spawn((MatchEntity, ClutterPiece { index, hp: piece.kind.health(), fuse: None }, Solid::new(piece.half()), Transform::from_translation(piece.pos)));
     }
 }
 
@@ -182,7 +182,7 @@ pub fn sync_breakables(
                     Some(mut solid) if solid.half != half => solid.half = half,
                     Some(_) => {}
                     None => {
-                        commands.entity(entity).insert(Solid { half });
+                        commands.entity(entity).insert(Solid::new(half));
                     }
                 }
             }
@@ -270,7 +270,7 @@ pub fn break_things(
     mut pending: ResMut<Blasts>,
     mut doors: Query<(&mut Door, &Transform, &Solid), Without<ClutterPiece>>,
     mut clutter: Query<(&mut ClutterPiece, &Transform, &Solid), Without<Door>>,
-    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<Door>, Without<ClutterPiece>)>,
+    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Door>, Without<ClutterPiece>)>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
 ) {

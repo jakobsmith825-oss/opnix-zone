@@ -57,13 +57,20 @@ pub enum Surface {
     Sand,
     /// Speckled vinyl flooring, scuffed and polished.
     Lino,
+    /// Planed, varnished joinery: a fine grain, no gaps.
+    Grain,
+    /// Glazed enamel and porcelain.
+    Enamel,
+    /// Papered or painted walls: a faint stripe.
+    Paper,
 }
 
 impl Surface {
-    pub const ALL: [Surface; 21] = [
+    pub const ALL: [Surface; 24] = [
         Surface::Plain, Surface::Brick, Surface::Concrete, Surface::Corroded, Surface::Sheet, Surface::Tread, Surface::Panel,
         Surface::Grime, Surface::Planks, Surface::Ground, Surface::Plaster, Surface::Chipped, Surface::Tiles, Surface::Fabric,
         Surface::Foliage, Surface::Stone, Surface::Sandstone, Surface::Glyphs, Surface::Asphalt, Surface::Sand, Surface::Lino,
+        Surface::Grain, Surface::Enamel, Surface::Paper,
     ];
 
     /// Its layer in the texture array.
@@ -87,7 +94,7 @@ impl Surface {
             Surface::Plaster => 3.0,
             Surface::Chipped => 2.5,
             Surface::Tiles => 1.2,
-            Surface::Fabric => 0.8,
+            Surface::Fabric => 0.5,
             Surface::Foliage => 1.5,
             Surface::Stone => 3.0,
             Surface::Sandstone => 4.0,
@@ -95,6 +102,9 @@ impl Surface {
             Surface::Asphalt => 4.0,
             Surface::Sand => 6.0,
             Surface::Lino => 2.0,
+            Surface::Grain => 1.6,
+            Surface::Enamel => 2.0,
+            Surface::Paper => 1.6,
         }
     }
 
@@ -107,6 +117,8 @@ impl Surface {
             Surface::Tread | Surface::Panel | Surface::Tiles | Surface::Planks => 4.0,
             Surface::Sand => 2.5,
             Surface::Foliage => 3.0,
+            Surface::Enamel | Surface::Paper => 0.5,
+            Surface::Grain => 1.0,
             _ => 2.0,
         }
     }
@@ -307,7 +319,7 @@ fn texel(surface: Surface, u: f32, v: f32) -> (Vec3, f32) {
             let wear = smooth(0.5, 0.85, fbm(u, v, 4, 3, 131)) * 0.18;
             let stain = smooth(0.7, 0.75, fbm(u, v, 3, 4, 132)) * 0.25;
             let fuzz = (hash((u * 128.0) as i32, (v * 128.0) as i32, 133) - 0.5) * 0.08;
-            (grey(0.84 + weave * 0.22 - wear - stain + fuzz), 0.3 + weave * 0.5 - wear)
+            (grey(0.9 + weave * 0.13 - wear * 0.6 - stain * 0.35 + fuzz), 0.3 + weave * 0.5 - wear)
         }
         Surface::Foliage => {
             let n = fbm(u, v, 12, 4, 141);
@@ -358,6 +370,18 @@ fn texel(surface: Surface, u: f32, v: f32) -> (Vec3, f32) {
             let tone = 0.9 + ripple * 0.1 + (grain - 0.5) * 0.12 + drift * 0.12 - pebble * 0.25;
             (Vec3::new(1.02, 1.0, 0.96) * tone, ripple * 0.55 + drift * 0.2 + pebble * 0.3)
         }
+        Surface::Grain => {
+            let warp = fbm(u, v, 3, 3, 201);
+            let ring = ((v * 9.0 + warp * 5.0) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+            let fibre = fbm(u * 0.25, v, 48, 2, 202);
+            (grey(0.9 + ring * 0.09 + fibre * 0.12), 0.45 + ring * 0.1 + fibre * 0.1)
+        }
+        Surface::Enamel => (grey(0.98 + fbm(u, v, 3, 3, 211) * 0.04), 0.5),
+        Surface::Paper => {
+            let stripe = smooth(0.42, 0.5, (u * 8.0).fract()) * (1.0 - smooth(0.92, 1.0, (u * 8.0).fract()));
+            let fibre = hash((u * 128.0) as i32, (v * 128.0) as i32, 221) * 0.03;
+            (grey(0.97 + stripe * 0.045 + fibre - fbm(u, v, 2, 3, 222) * 0.05), 0.5 + stripe * 0.05)
+        }
         Surface::Lino => {
             // Large sheets with welded seams, speckle, scuffs and a worn lane.
             let seam = smooth(0.0, 0.006, edge(u, v * 0.5));
@@ -395,6 +419,9 @@ fn gloss(surface: Surface, u: f32, v: f32, height: f32) -> f32 {
         Surface::Ground => 0.55 * smooth(0.6, 0.85, fbm(u, v, 3, 3, 93)),
         Surface::Asphalt => 0.05 + 0.8 * puddles(u, v),
         Surface::Foliage => 0.3,
+        Surface::Grain => 0.32,
+        Surface::Enamel => 0.75,
+        Surface::Paper => 0.02,
         Surface::Concrete | Surface::Plaster | Surface::Fabric | Surface::Brick | Surface::Stone | Surface::Sandstone | Surface::Glyphs | Surface::Sand => 0.03,
     }
 }
@@ -526,7 +553,7 @@ mod tests {
             assert!(row_gap < 40.0, "{surface:?} shows a seam: {row_gap}");
         }
         assert_eq!(Surface::Plain.layer(), 0);
-        assert_eq!(Surface::Lino.layer() as usize, Surface::ALL.len() - 1);
+        assert_eq!(Surface::Paper.layer() as usize, Surface::ALL.len() - 1);
         // Glazed tiles and puddles shine; plaster does not.
         let shine = |s: Surface| generate(s).detail.iter().map(|p| p[3] as f32).sum::<f32>() / (SIZE * SIZE) as f32;
         assert!(shine(Surface::Tiles) > 80.0 && shine(Surface::Plaster) < 20.0 && shine(Surface::Asphalt) > shine(Surface::Concrete));

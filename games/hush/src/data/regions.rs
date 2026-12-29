@@ -194,7 +194,7 @@ pub static REGIONS: [Region; 13] = [
     Region {
         name: "THE LAST FAIR", about: "IT CAME ONCE A YEAR. SHE COULD HEAR IT FROM HER BED.", layout: Layout::Fair,
         foes: [Kind::Tumbler, Kind::TwinCalf, Kind::BalloonMan, Kind::Tumbler, Kind::Piggyback], lord: Kind::Ringmaster,
-        walls: Paint::Canvas, floor: Paint::Mud, roof: Paint::Dark, trim: Paint::Planks,
+        walls: Paint::Awning, floor: Paint::Mud, roof: Paint::Dark, trim: Paint::Planks,
         fog: [0.060, 0.032, 0.052], lamp: [1.0, 0.60, 0.34], sight: 44.0, glow: 1.6, height: None,
         tablets: [
             "ADMIT ONE. THE STUB IS STILL ON IT. SOMEBODY PROMISED, AND BOUGHT IT, AND THEN HAD TO KEEP IT IN A DRAWER.",

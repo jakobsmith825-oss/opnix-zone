@@ -103,7 +103,7 @@ impl Career {
     }
 
     fn path() -> Option<std::path::PathBuf> {
-        crate::files::config_dir().map(|dir| dir.join("career.txt"))
+        crate::settings::config_dir().map(|dir| dir.join("career.txt"))
     }
 
     pub fn load() -> Self {
@@ -187,7 +187,7 @@ fn earn(
     }
     // The end of a match.
     let phase = state.phase;
-    if *last_phase == Some(Phase::Live) && phase == Phase::Won && rules.pvp() {
+    if *last_phase == Some(Phase::Live) && phase == Phase::Won && rules.pvp {
         let won = state.winner == me.team;
         career.matches += 1;
         career.xp += XP_MATCH + if won { XP_WIN } else { 0 };

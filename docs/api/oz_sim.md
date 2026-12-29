@@ -18,8 +18,9 @@ Games compose a shooter out of these parts:
 * [`player`] - input, first-person movement, health and respawn.
 * [`weapons`] - data-driven firing: hitscan, projectiles, beams, mods.
 * [`combat`] - hits, splash, projectiles and the spatial grid.
-* [`enemy`] - the component every enemy of a horde has.
-* [`orders`] - whatever a player asks for is a validated [`state::PlayerCommand`].
+* [`enemy`] - catalog-driven AI (melee, ranged, flyers).
+* [`structures`] - turrets, walls, drills and ore deposits.
+* [`orders`] - every purchase / build / upgrade is a validated [`state::PlayerCommand`].
 * [`lagcomp`] - host-side rewind so remote players hit what they saw.
 * [`nav`] - walkability grid and A* pathfinding for AI.
 * [`versus`] - lobby, teams, bot backfill, scoring and rematches.
@@ -27,6 +28,8 @@ Games compose a shooter out of these parts:
 * [`net`] - host/client replication on top of `oz_net`.
 * [`session`] - starting and tearing down a match.
 * [`zombies`] - the horde mode: rounds of husks, points, perks, doors, downs and revives.
+* [`custom`] - custom games: twelve games, every rule on a dial, pads on forged maps.
+* [`forge`] - building maps together, live, flying or on foot.
 * [`extraction`] - loot a neon city and get out by helicopter, round after round.
 
 A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
@@ -35,9 +38,9 @@ A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
 pub enum SimSet {
     /// Receive network traffic.
     Receive,
-    /// Authority: process player commands (classes, parts, chat).
+    /// Authority: process player commands (purchases, builds).
     Orders,
-    /// Authority: mode directors, AI, weapons.
+    /// Authority: mode directors, AI, weapons, structures.
     Logic,
     /// Authority: apply hits, deaths, rewards.
     Resolve,
@@ -420,7 +423,12 @@ pub fn break_things(
     mut clutter: Query<(&mut ClutterPiece, &Transform, &Solid), Without<Door>>,
     mut players: Query<
         (&Transform, &mut Health, &mut Player),
-        (Without<crate::combat::Projectile>, Without<Door>, Without<ClutterPiece>),
+        (
+            Without<crate::combat::Projectile>,
+            Without<crate::structures::Structure>,
+            Without<Door>,
+            Without<ClutterPiece>,
+        ),
     >,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
@@ -466,11 +474,15 @@ Hits, splash damage, projectiles, collision solids and the spatial grid.
 ```rust
 pub struct Solid {
     pub half: Vec3,
+    /// Turned about the vertical (as [`Aabb::yaw`]): the shut doors of a map whose walls bend.
+    pub yaw: f32,
 }
 ```
 
-Axis-aligned collision box standing on the entity's origin (its base sits at `translation.y`).
+A collision box standing on the entity's origin (its base sits at `translation.y`).
 
+* `pub fn new(half: Vec3) -> Self` - One square to the world.
+* `pub fn aabb(&self, transform: &Transform) -> Aabb`
 * `pub fn center(&self, transform: &Transform) -> Vec3`
 
 ```rust
@@ -482,6 +494,8 @@ pub struct Hit {
     pub frost: f32,
     pub venom: f32,
     pub arc: f32,
+    pub scavenge: f32,
+    pub repair: f32,
 }
 ```
 
@@ -489,6 +503,20 @@ Damage request. Everything that hurts an enemy goes through here so that
 rewards, mods and death effects live in exactly one place.
 
 * `pub fn plain(target: Entity, amount: f32, by: Option<u8>) -> Self`
+
+```rust
+pub struct Burst {
+    pub at: Vec3,
+    pub radius: f32,
+    pub damage: f32,
+    /// Who set it off (255: nobody), and their team.
+    pub by: u8,
+    pub team: u8,
+    pub look: ShotLook,
+}
+```
+
+An explosion, for what is neither a player nor an enemy: field works and vehicles.
 
 ```rust
 pub struct GridItem {
@@ -540,6 +568,35 @@ pub fn ray_box(
 ```
 
 ```rust
+pub type Barriers = Or<
+    (
+        With<Structure>,
+        With<crate::breakables::Door>,
+        With<crate::breakables::ClutterPiece>,
+        With<crate::zombies::DoorBlock>,
+        With<crate::war::vehicle::VehicleBody>,
+    ),
+>;
+```
+
+Everything that stands in a bullet's way besides the map itself: structures, doors, loose
+props, and the doors of a horde map nobody has paid for. (Not the boards on its windows:
+there are gaps to shoot through.)
+
+```rust
+pub fn clear_shot<F: bevy::ecs::query::QueryFilter>(
+    map: &crate::session::Map,
+    statics: &oz_core::collide::StaticWorld,
+    solids: &Query<(&Transform, &Solid), F>,
+    a: Vec3,
+    b: Vec3,
+) -> bool
+```
+
+Could a shot from `a` reach `b`? Nothing solid in between: no wall, no rock, no shut door.
+Every bot, sentry and drone asks this before it takes someone for a target.
+
+```rust
 pub struct Projectile {
     pub velocity: Vec3,
     pub gravity: f32,
@@ -558,6 +615,8 @@ pub struct Projectile {
 
 A simulated shot: rockets from players, acid and bolts from enemies.
 
+* `pub fn stronger(mut self, scale: f32) -> Self` - The same shot with a blast `scale` times as strong.
+
 ```rust
 pub enum Impact {
     /// Damage on a direct hit, plus `splash` if set.
@@ -568,6 +627,8 @@ pub enum Impact {
     Flash { radius: f32, seconds: f32 },
     /// Becomes a proximity mine where it lands.
     Mine { damage: f32, radius: f32 },
+    /// Burning jelly: a pool of fire where it lands.
+    Burn { damage: f32, radius: f32, seconds: f32 },
 }
 ```
 
@@ -714,7 +775,14 @@ pub fn fly_projectiles(
     mut shots: Query<
         (Entity, &mut Transform, &mut Projectile, Has<crate::killstreak::GuidedMissile>),
     >,
-    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
+    mut players: Query<
+        (&Transform, &mut Health, &mut Player),
+        (Without<Projectile>, Without<Structure>),
+    >,
+    mut structures: Query<
+        (&Transform, &Solid, &mut Health),
+        (With<Structure>, Without<Projectile>, Without<Player>),
+    >,
     bots: Query<
         (Entity, &Transform, &crate::player::PlayerInput),
         (With<crate::bots::Bot>, Without<Projectile>),
@@ -722,13 +790,21 @@ pub fn fly_projectiles(
     props: Query<
         (&Transform, &Solid),
         (
-            Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>,
+            Or<
+                (
+                    With<crate::breakables::Door>,
+                    With<crate::breakables::ClutterPiece>,
+                    With<crate::zombies::DoorBlock>,
+                    With<crate::war::vehicle::VehicleBody>,
+                ),
+            >,
             Without<Projectile>,
+            Without<Structure>,
             Without<Player>,
         ),
     >,
     mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
+    (mut fx, mut bursts): (MessageWriter<FxEvent>, MessageWriter<Burst>),
 )
 ```
 
@@ -741,9 +817,12 @@ pub fn run_mines(
     mut state: ResMut<MatchState>,
     mut commands: Commands,
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
-    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
+    mut players: Query<
+        (&Transform, &mut Health, &mut Player),
+        (Without<Projectile>, Without<Structure>),
+    >,
     mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
+    (mut fx, mut bursts): (MessageWriter<FxEvent>, MessageWriter<Burst>),
 )
 ```
 
@@ -779,6 +858,7 @@ pub fn resolve_hits(
     mut enemies: Query<(&Transform, &mut Enemy, &mut Health)>,
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
+    mut bonus_credits: Local<f32>,
 )
 ```
 
@@ -825,14 +905,628 @@ pub fn send_signals(
 ```
 
 
+## `oz_sim::custom`
+
+Custom games: twelve games, every rule of them on a dial, and ready-made mixes.
+
+A [`Variant`] is one set of rules: a game and one setting for each [`Opt`]. The table
+[`OPTIONS`] says what each option is called, what it can be and which games it is for;
+menus, saved files and the rules themselves all read it, so a new option is one line there
+and one place that uses it. [`Law`] is the variant turned into numbers for the systems
+that need them every frame.
+
+The games themselves run in [`play`], what lies about on forged maps in [`pads`].
+
+```rust
+pub const NAME_MAX: usize = 20;
+```
+
+Longest name of a saved variant.
+
+```rust
+pub const SOLO: u8 = 3;
+```
+
+Free-for-all: everyone is a team of one, numbered from here (2 means a draw elsewhere).
+
+```rust
+pub enum Game {
+    TeamBattle,
+    FreeForAll,
+    Flag,
+    Hill,
+    Core,
+    Infection,
+    ArmsRace,
+    Titan,
+    LastStanding,
+    Race,
+    Domination,
+    Demolition,
+}
+```
+
+The games.
+
+* `pub const ALL: [Game; 12]`
+* `pub fn title(self) -> &'static str`
+* `pub fn blurb(self) -> &'static str`
+* `pub fn id(self) -> &'static str` - What a saved file calls it. Never changes.
+
+```rust
+pub enum Tab {
+    Match,
+    Players,
+    Weapons,
+    Objective,
+}
+```
+
+Where in the rules editor an option is found.
+
+* `pub const ALL: [Tab; 4]`
+* `pub fn title(self) -> &'static str`
+
+```rust
+pub enum Opt {
+    Score,
+    Time,
+    Rounds,
+    Teams,
+    Respawn,
+    Lives,
+    Friendly,
+    Streaks,
+    Health,
+    Regen,
+    Damage,
+    Vampire,
+    HeadsOnly,
+    Speed,
+    Gravity,
+    Jump,
+    Radar,
+    Loadout,
+    Ammo,
+    Gear,
+    MapGuns,
+    FlagHome,
+    FlagReturn,
+    CarrierSpeed,
+    CarrierGun,
+    HillMove,
+    FirstInfected,
+    InfectedSpeed,
+    InfectedHealth,
+    TitanHealth,
+    TitanDamage,
+    Setback,
+    Laps,
+}
+```
+
+Every rule that can be set. The order is the order in [`OPTIONS`].
+
+```rust
+pub struct OptDef {
+    pub opt: Opt,
+    /// What a saved file calls it. Never changes.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub help: &'static str,
+    pub tab: Tab,
+    /// What it can be: how it reads, and the number behind it.
+    pub values: &'static [(&'static str, f32)],
+    pub default: u8,
+    /// The games it means something in; empty for all.
+    pub games: &'static [Game],
+}
+```
+
+* `pub fn shown(&self, variant: &Variant) -> bool` - Does this option do anything in these rules?
+
+```rust
+pub struct Variant {
+    pub name: String,
+    pub game: Game,
+    // and private fields
+}
+```
+
+One custom game: which game it is and how every rule is set.
+
+* `pub fn of(game: Game) -> Self` - A game as it comes.
+* `pub fn sane(mut self) -> Self` - Puts anything read from a file or the network back in range.
+* `pub fn index(&self, opt: Opt) -> usize`
+* `pub fn label(&self, opt: Opt) -> &'static str`
+* `pub fn value(&self, opt: Opt) -> f32`
+* `pub fn is_on(&self, opt: Opt) -> bool`
+* `pub fn step(&mut self, opt: Opt, step: i8)` - Moves a rule along its values, going round at the ends.
+* `pub fn is_default(&self, opt: Opt) -> bool`
+* `pub fn solo(&self) -> bool` - Everyone against everyone.
+* `pub fn tallied(&self) -> bool` - Points belong to players rather than to two fixed teams.
+* `pub fn score_limit(&self) -> u32`
+* `pub fn time_limit(&self) -> f32`
+* `pub fn round_time(&self) -> f32` - Infection: how long the survivors have to last.
+* `pub fn apply(&self, rules: &mut Rules)` - Writes the variant into the rules every other system reads.
+* `pub fn weapons(&self) -> Weapons`
+* `pub fn law(&self) -> Law`
+* `pub fn changes(&self) -> Vec<String>` - The rules that differ from the game as it comes, for a line under its name.
+* `pub fn to_text(&self) -> String` - As text, one setting a line, by names that stay the same between versions.
+* `pub fn from_text(text: &str) -> Option<Self>` - Reads [`Self::to_text`]; what it does not know is left as it comes. `None` without a game.
+
+```rust
+pub enum Weapons {
+    Own,
+    Only(GunClass),
+    Hands,
+    Random,
+    Scavenge,
+    /// Arms race: the gun the player has got to.
+    Ladder,
+}
+```
+
+What everyone carries.
+
+```rust
+pub struct Law {
+    pub on: bool,
+    pub solo: bool,
+    /// A kill is a point for the team.
+    pub kills_score: bool,
+    /// 0: nobody can be hurt at all.
+    pub damage: f32,
+    pub heads_only: bool,
+    pub friendly: bool,
+    pub vampire: f32,
+    pub titan_damage: f32,
+}
+```
+
+What a hit does under these rules; kept in [`CustomState`] so whatever deals damage has it
+at hand. The default changes nothing.
+
+```rust
+pub fn presets() -> Vec<Variant>
+```
+
+Ready-made games, one for every mood.
+
+```rust
+pub struct Mark {
+    /// See [`mark`].
+    pub kind: u8,
+    /// Whose it is, or who holds it ([`crate::objective::NEUTRAL`] for nobody).
+    pub team: u8,
+    pub at: Vec3,
+    /// Where it belongs (a flag's or the core's stand).
+    pub home: Vec3,
+    pub state: u8,
+    pub holder: Option<u8>,
+    /// Hills: how far they reach. Dropped things: seconds until they go home.
+    pub size: f32,
+    /// Which way a gate faces.
+    pub yaw: f32,
+}
+```
+
+A place or a thing the game is about, for everyone to see.
+
+```rust
+pub struct Boost {
+    pub player: u8,
+    pub kind: u8,
+    pub left: f32,
+}
+```
+
+```rust
+pub struct Fallen {
+    pub victim: u8,
+    pub by: Option<u8>,
+    pub melee: bool,
+}
+```
+
+Someone went down: what the games score by. Authority only.
+
+```rust
+pub struct CustomState {
+    pub marks: Vec<Mark>,
+    /// Points by player (free for all and the like), arms race guns, race gates passed.
+    pub tally: Vec<(u8, u16)>,
+    /// 1-based; 0 before the first.
+    pub round: u8,
+    /// Seconds left in an infection round, until a hill moves, or until the next round.
+    pub timer: f32,
+    /// The round is decided and the next has not begun.
+    pub resting: bool,
+    pub wins: [u8; 2],
+    /// Last one standing: lives left by player.
+    pub lives: Vec<(u8, u8)>,
+    pub boosts: Vec<Boost>,
+    /// The titan.
+    pub titan: Option<u8>,
+    /// Who won, where a player does and not a team.
+    pub champion: Option<u8>,
+    /// The rules of a hit (every machine works it out from the rules).
+    pub law: Law,
+    pub fallen: Vec<Fallen>,
+    /// Repairs owed by [`Law::vampire`]: (player, how much).
+    pub owed: Vec<(u8, f32)>,
+    /// Guns in an arms race: whoever has made this many points is down to bare hands.
+    pub rungs: u16,
+    /// The hit being dealt right now is a melee strike.
+    pub melee: bool,
+}
+```
+
+The state of a custom game, sent with every snapshot.
+
+* `pub fn points(&self, player: u8) -> u16`
+* `pub fn boosted(&self, player: u8, kind: u8) -> bool`
+* `pub fn carrying(&self, player: u8) -> Option<&Mark>`
+* `pub fn leader(&self) -> Option<(u8, u16)>` - The best player so far, and by how much they lead. `None` when nobody has a point.
+
+```rust
+pub fn speed(rules: &Rules, state: &MatchState, player: u8, team: u8) -> f32
+```
+
+How fast a player moves under the rules, over what they would.
+
+```rust
+pub fn health(
+    rules: &Rules,
+    state: &MatchState,
+    player: u8,
+    team: u8,
+    base: f32,
+) -> f32
+```
+
+How much a player can take under the rules.
+
+```rust
+pub fn may_shoot(rules: &Rules, state: &MatchState, player: u8, team: u8) -> bool
+```
+
+May this player fire (their hands may be full)?
+
+```rust
+pub fn foes(state: &MatchState, team: u8, other: u8) -> bool
+```
+
+Is `other` someone a player on `team` can hurt?
+
+
+## `oz_sim::custom::pads`
+
+The objects of a forged map that do something: pads that throw, lift, speed up and move
+people about, pads that give things, and fields that kill.
+
+Moving is worked out by whichever machine moves the player (as all movement is), from the
+same list everywhere; giving and killing belong to the authority.
+
+```rust
+pub struct Pad {
+    pub role: Role,
+    pub at: Vec3,
+    pub forward: Vec3,
+    pub power: f32,
+    pub channel: u8,
+    /// Half its footprint, square to the world.
+    pub half: Vec2,
+}
+```
+
+Something on the map that acts on whoever is there.
+
+```rust
+pub struct Pads {
+    pub list: Vec<Pad>,
+    pub ladders: Vec<Ladder>,
+    // and private fields
+}
+```
+
+Every pad on the map, and (while building) its ladders, which the world does not know of.
+
+* `pub fn read(map: &ForgeMap, building: bool) -> Self`
+* `pub fn kills(&self, feet: Vec3) -> bool` - Is someone at `feet` in a kill field?
+* `pub fn act(&self, feet: Vec3, mover: &mut Mover, dt: f32) -> Option<(Vec3, f32)>` - Lets the pad under a player act on them. Returns where a teleporter took them, with the way they come out facing.
+
+```rust
+pub fn read_pads(mut commands: Commands, rules: Res<Rules>, pads: Option<Res<Pads>>)
+```
+
+Every machine: reads the pads whenever a match on another forged map starts. (While
+building, `forge` keeps them up to date instead.)
+
+```rust
+pub fn gives(rules: &Rules) -> bool
+```
+
+Do these rules have pads that give things?
+
+```rust
+pub fn place_offers(
+    mut commands: Commands,
+    rules: Res<Rules>,
+    statics: Res<Statics>,
+    state: Res<MatchState>,
+    spots: Query<(), With<LootSpot>>,
+)
+```
+
+Authority: puts a stock on every pad that gives something, once a match.
+
+```rust
+pub fn hear_pads(
+    time: Res<Time>,
+    pads: Option<Res<Pads>>,
+    players: Query<(&Player, &Transform, &Health)>,
+    mut fx: MessageWriter<FxEvent>,
+    mut heard: Local<Vec<(u8, f32)>>,
+)
+```
+
+Authority: everyone hears a pad go off, and it counts as noise nobody has to have made.
+
+
+## `oz_sim::custom::play`
+
+Runs the custom games: who is on which side, flags, hills, the core, infection, the
+titan, lives and rounds, arms race guns, race gates, and who has won.
+
+Everything here is the authority's; clients draw [`CustomState`]. Rounds and points are
+decided from [`Fallen`], which the one place that deals damage fills in.
+
+```rust
+pub const HILL_RADIUS: f32 = 5.0;
+```
+
+Hills reach this far, at an object's full size.
+
+```rust
+pub const GATE_HALF: f32 = 3.4;
+```
+
+Half the way between the posts of a race gate, at full size.
+
+```rust
+pub fn custom(rules: Option<Res<Rules>>) -> bool
+```
+
+```rust
+pub fn read_law(
+    rules: Res<Rules>,
+    content: Res<Content>,
+    mut state: ResMut<MatchState>,
+)
+```
+
+Every machine: keeps the rules of a hit next to the state that is hit with them.
+
+```rust
+pub fn seat_players(
+    rules: Res<Rules>,
+    state: Res<MatchState>,
+    mut players: Query<(&mut Player, Has<Bot>)>,
+    mut was_one: Local<bool>,
+)
+```
+
+Puts everyone on the side the picked game wants: a team each, one squad, or two teams.
+
+```rust
+pub struct Places { /* private fields */ }
+```
+
+Where things go on this map for this game: forged objects first, else good spots found
+the way the objective modes find theirs.
+
+```rust
+pub fn ladder(content: &Catalog) -> Vec<u8>
+```
+
+The guns of an arms race, in order: a couple of each kind, sidearms last. After the last
+one come bare hands.
+
+```rust
+pub fn equip(
+    rules: &Rules,
+    state: &MatchState,
+    content: &Catalog,
+    player: &mut Player,
+    arsenal: &mut Arsenal,
+)
+```
+
+Gives a player what the rules say they carry. Called on every new life and class.
+
+```rust
+pub fn spawn_spot(
+    rules: &Rules,
+    state: &MatchState,
+    map: &GameMap,
+    player: &Player,
+    enemies: &[Vec3],
+    friends: &[Vec3],
+) -> Option<Vec3>
+```
+
+Where a custom game brings a player back, unless anywhere will do (then `None`).
+
+```rust
+pub fn may_return(rules: &Rules, state: &MatchState, player: u8) -> bool
+```
+
+May a downed player come back yet?
+
+```rust
+pub struct Field<'w, 's> { /* private fields */ }
+```
+
+Everything needed to put people somewhere.
+
+```rust
+pub fn run_games(
+    time: Res<Time>,
+    mut field: Field,
+    mut state: ResMut<MatchState>,
+    mut players: Fighters,
+    mut fx: MessageWriter<FxEvent>,
+    mut places: Local<Places>,
+    mut second: Local<f32>,
+)
+```
+
+```rust
+pub fn on_hill(hill: &Mark, feet: Vec3) -> bool
+```
+
+Is someone at `feet` on the hill?
+
+```rust
+pub fn tend(
+    time: Res<Time>,
+    rules: Res<Rules>,
+    content: Res<Content>,
+    map: Res<Map>,
+    pads: Option<Res<super::pads::Pads>>,
+    mut state: ResMut<MatchState>,
+    mut players: Query<(&mut Player, &mut Health, &Transform, &mut Arsenal)>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Every frame of a match: spares that never run out, repairs owed, boosts running down, the
+radar as the rules want it, and what kills by being touched.
+
+```rust
+pub fn give_boost(state: &mut MatchState, player: u8, kind: u8, seconds: f32)
+```
+
+Gives a player a boost, or starts the one they have over.
+
+```rust
+pub fn hit_scale(
+    state: &MatchState,
+    attacker: Option<u8>,
+    victim: u8,
+    head: bool,
+    bullet: bool,
+) -> f32
+```
+
+How hard a player's hits count, and whether a hit counts at all.
+
+```rust
+pub struct Errand {
+    pub at: Vec3,
+    /// Close enough: hold here and look round.
+    pub near: f32,
+    /// Go right there, whatever the squad does.
+    pub straight: bool,
+}
+```
+
+Something for a bot to do for the game it is in.
+
+```rust
+pub fn errand(
+    rules: &Rules,
+    state: &MatchState,
+    me: &Player,
+    feet: Vec3,
+    enemies: &[Vec3],
+) -> Option<Errand>
+```
+
+What the game asks of a bot right now; `None` leaves it to hunt as in any match.
+
+
+## `oz_sim::custom::mark`
+
+What a [`Mark`] is.
+
+```rust
+pub const FLAG: u8 = 0;
+```
+
+```rust
+pub const HILL: u8 = 1;
+```
+
+```rust
+pub const CORE: u8 = 2;
+```
+
+```rust
+pub const GATE: u8 = 3;
+```
+
+```rust
+pub const HOME: u8 = 0;
+```
+
+Where a flag or the core is.
+
+```rust
+pub const CARRIED: u8 = 1;
+```
+
+```rust
+pub const DROPPED: u8 = 2;
+```
+
+```rust
+pub const CONTESTED: u8 = 3;
+```
+
+A hill more than one side stands on.
+
+
+## `oz_sim::custom::boost`
+
+Boosts from pads ([`Boost::kind`]).
+
+```rust
+pub const POWER: u8 = 0;
+```
+
+```rust
+pub const HASTE: u8 = 1;
+```
+
+
 ## `oz_sim::enemy`
 
-What the horde is made of: the component every enemy has, and putting one into the world.
-What they do is decided by the mode that brings them (see [`crate::zombies`]).
+Catalog-driven enemy AI.
+
+Thinking (target selection) is staggered so a horde never thinks on the
+same frame; acting (steering, attacking) is a tight per-frame loop that
+only touches the spatial grid.
+
+```rust
+pub enum Target {
+    None,
+    Objective,
+    Player(Entity),
+    Structure(Entity),
+}
+```
 
 ```rust
 pub struct Enemy {
     pub kind: u16,
+    pub target: Target,
+    pub target_pos: Vec3,
+    /// How close the surface of the target is considered "in reach".
+    pub target_radius: f32,
+    pub think: f32,
+    pub cooldown: f32,
     /// Seconds of slow remaining.
     pub slow: f32,
     pub venom: f32,
@@ -857,18 +1551,46 @@ pub fn spawn_enemy(
     kind: u16,
     at: Vec3,
     hp_scale: f32,
+    rng: &mut SimRng,
 ) -> Entity
 ```
 
 ```rust
-pub fn ailments(
+pub fn think(
     time: Res<Time>,
-    mut enemies: Query<(Entity, &mut Enemy)>,
-    mut hits: MessageWriter<Hit>,
+    map: Res<Map>,
+    content: Res<Content>,
+    state: Res<MatchState>,
+    mut enemies: Query<(&Transform, &mut Enemy)>,
+    players: Query<(Entity, &Transform, &Health), With<Player>>,
+    structures: Query<(Entity, &Transform, &crate::combat::Solid), With<Structure>>,
 )
 ```
 
-What frost and venom go on doing after the round that brought them.
+Picks targets. Each enemy re-thinks a few times per second.
+
+```rust
+pub fn act(
+    time: Res<Time>,
+    map: Res<Map>,
+    content: Res<Content>,
+    grid: Res<Grid>,
+    mut state: ResMut<MatchState>,
+    mut rng: ResMut<SimRng>,
+    mut ids: ResMut<NetIds>,
+    mut commands: Commands,
+    mut enemies: Query<
+        (Entity, &mut Transform, &mut Enemy),
+        (Without<Player>, Without<Structure>),
+    >,
+    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Structure>>,
+    mut structures: Query<&mut Health, (With<Structure>, Without<Player>)>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Steering, separation, status effects and attacks.
 
 
 ## `oz_sim::enemy::pose`
@@ -1229,6 +1951,12 @@ pub fn valuable_loot(kind: u8, worth: f32) -> Loot
 
 A valuable worth `worth` times its base.
 
+```rust
+pub const JET_LIFT: f32 = 12.5;
+```
+
+How hard a jump jet throws, m/s.
+
 
 ## `oz_sim::extraction::act`
 
@@ -1551,13 +2279,256 @@ pub struct Ignition {
 pub struct FirePatch {
     pub at: Vec3,
     pub seconds: f32,
+    /// How far from `at` it burns.
+    pub radius: f32,
     // and private fields
 }
 ```
 
+* `pub fn pool(at: Vec3, radius: f32, seconds: f32, damage: f32, owner: u8, team: u8) -> Self` - A pool of something that burns by itself (napalm), wherever it lies.
+
 ```rust
 pub fn ignite_player(player: &mut Player, damage: f32, seconds: f32, owner: u8)
 ```
+
+
+## `oz_sim::forge`
+
+Forge: building a map together, live.
+
+The map being built is [`Forged`]. It starts from `Rules::forge` and every machine holds
+the same copy: builders send [`ForgeOrder`]s, the authority checks and applies them, and
+what changed goes out as [`Change`]s (the whole map to whoever joins). Collision and pads
+follow at once, so a builder can walk about in what they just made.
+
+Builders fly as a WARDEN, a small drone nothing stops, or walk as their own robot to try
+the place out.
+
+```rust
+pub const FLY_SPEED: f32 = 11.0;
+```
+
+How fast a WARDEN flies, and with SPRINT held, in metres a second.
+
+```rust
+pub const FLY_FAST: f32 = 30.0;
+```
+
+```rust
+pub const GROUP_MAX: usize = 128;
+```
+
+Most objects one order may change (a whole group moved or copied at once).
+
+```rust
+pub enum ForgeOrder {
+    /// New objects (their ids are given out here).
+    Place(Vec<ForgeObject>),
+    /// Objects as they should now be, by id.
+    Change(Vec<ForgeObject>),
+    Remove(Vec<u16>),
+    /// Takes back, or does again, this builder's own last change.
+    Undo,
+    Redo,
+    /// Host: everything gone, or another map's objects in their place.
+    Clear,
+    Load(ForgeMap),
+    Rename(String),
+    /// Fly as a WARDEN, or walk.
+    Fly(bool),
+}
+```
+
+Something a builder asks for.
+
+```rust
+pub enum Change {
+    All(ForgeMap),
+    Set(Vec<ForgeObject>),
+    Gone(Vec<u16>),
+    Name(String),
+}
+```
+
+What every machine is told after an order went through.
+
+```rust
+pub struct Forged {
+    pub map: ForgeMap,
+    /// Goes up with every change; what draws and collides follows it.
+    pub version: u32,
+    // and private fields
+}
+```
+
+The map being built.
+
+* `pub fn new(map: ForgeMap, bare: StaticWorld) -> Self`
+* `pub fn statics(&self) -> StaticWorld` - Collision with everything in it.
+* `pub fn statics_without(&self, ids: &[u16]) -> StaticWorld` - Collision with everything but these objects (which a builder is moving).
+* `pub fn take(&mut self, change: Change)` - Takes a change as it came from the host (or from an order that passed).
+* `pub fn order(&mut self, by: u8, order: ForgeOrder) -> Result<(), &'static str>` - Carries out one order. `Err` says why not.
+
+```rust
+pub fn forging(rules: Option<Res<Rules>>) -> bool
+```
+
+```rust
+pub fn starting_map(rules: &Rules) -> ForgeMap
+```
+
+The empty map to start from when the rules bring none.
+
+```rust
+pub fn run_forge(
+    mut orders: MessageReader<CommandEvent>,
+    mut forged: ResMut<Forged>,
+    mut players: Query<(&mut Player, &mut Transform)>,
+    statics: Res<Statics>,
+    map: Res<Map>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: carries out the builders' orders.
+
+```rust
+pub fn follow_changes(
+    forged: Res<Forged>,
+    mut statics: ResMut<Statics>,
+    mut commands: Commands,
+    mut seen: Local<u32>,
+)
+```
+
+Every machine: collision and pads follow the map.
+
+```rust
+pub fn send_changes(mut forged: ResMut<Forged>, mut link: ResMut<NetLink>)
+```
+
+Authority: tells everyone what changed, and newcomers everything.
+
+```rust
+pub fn fly(at: Vec3, input: &PlayerInput, push: &mut Vec3, fast: bool, dt: f32) -> Vec3
+```
+
+Flies a WARDEN one frame: where it looks is where it goes, JUMP rises, crouching sinks,
+and it glides to a stop.
+
+
+## `oz_sim::forge::form`
+
+What a player is walking about as ([`Player::form`]).
+
+```rust
+pub const ROBOT: u8 = 0;
+```
+
+```rust
+pub const WARDEN: u8 = 1;
+```
+
+
+## `oz_sim::homing`
+
+Launchers that look for aircraft. Point one at something enemy in the sky and hold it there:
+once it has a lock the missile will go, and it follows. Pilots are told, and can throw
+flares: whatever is after them loses its way, and nothing can lock on until they are out.
+
+```rust
+pub const LOCK_SECONDS: f32 = 1.3;
+```
+
+Seconds on target for a lock, how far off, and how far from the middle of the view (more
+once it has begun).
+
+```rust
+pub const LOCK_REACH: f32 = 340.0;
+```
+
+```rust
+pub const MISSILE_SPEED: f32 = 150.0;
+```
+
+A missile gathers speed after it has left the tube, up to this; how sharply it turns.
+
+```rust
+pub const FLARE_WAIT: f32 = 18.0;
+```
+
+Seconds between two lots of flares, and how long one lot burns.
+
+```rust
+pub const FLARE_BURN: f32 = 3.0;
+```
+
+```rust
+pub enum Prey {
+    Vehicle(u16),
+    /// Killstreak aircraft, by net id.
+    Craft(u32),
+}
+```
+
+```rust
+pub struct Lock {
+    pub by: u8,
+    pub on: Prey,
+    /// Where that is, for whoever is not showing it (killstreak planes fly high).
+    pub at: Vec3,
+    /// 0..=1.
+    pub t: f32,
+}
+```
+
+Somebody is aiming a seeker at something. Sent with every snapshot: the shooter sees how far
+along it is, the pilot that it is happening.
+
+* `pub fn ready(&self) -> bool`
+
+```rust
+pub struct Seeker(pub Option<Prey>);
+```
+
+On a missile in the air: what it follows (nothing once it has been fooled).
+
+```rust
+pub fn seeks(def: &WeaponDef) -> bool
+```
+
+```rust
+pub fn aim_locks(
+    time: Res<Time>,
+    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    mut state: ResMut<MatchState>,
+    players: Query<(&Player, &Health, &Transform, &PlayerInput, &Arsenal)>,
+    bodies: Query<(&VehicleBody, &Transform), Without<Player>>,
+    craft: Query<(&NetId, &Aircraft, &Transform), Without<Player>>,
+    solids: Query<
+        (&Transform, &crate::combat::Solid),
+        (crate::combat::Barriers, Without<Player>, Without<VehicleBody>),
+    >,
+    smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
+    missiles: Query<&Seeker>,
+)
+```
+
+Authority: who is holding a seeker on what.
+
+```rust
+pub fn steer_seekers(
+    time: Res<Time>,
+    mut state: ResMut<MatchState>,
+    mut missiles: Query<(&mut Projectile, &Transform, &mut Seeker)>,
+    bodies: Query<(&VehicleBody, &Transform)>,
+    craft: Query<(&NetId, &Aircraft, &Transform)>,
+    pilots: Query<(&Player, &PlayerInput)>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: flares go out, missiles follow what they were sent after.
 
 
 ## `oz_sim::killstreak`
@@ -1568,15 +2539,24 @@ Each class picks up to three of these; kills without dying earn them:
 
 | Kills | Reward | What it does |
 |------:|--------|--------------|
+| 3 | Smoke screen | a wall of smoke across the spot you mark |
 | 3 | Recon UAV | 30 s of every enemy showing on your team's radar |
 | 4 | Supply drop | your whole team healed and rearmed, gear included |
+| 4 | Mortar team | six quick shells on one spot |
+| 4 | Counter UAV | the enemy's radar shows nothing for 30 s |
 | 5 | Airstrike | a jet drops a line of bombs where you are aiming |
 | 7 | Attack drone | launches a guided missile, then shoots enemies it can see |
 | 5 | Drone strike | a kamikaze drone dives on the enemy nearest where you aim |
+| 6 | Heavy armor | a 150-point plate shield on you |
 | 6 | Sentry gun | a turret set down in front of you that guards the spot for 45 s |
+| 7 | Napalm strike | a line of fire that burns for 12 s |
 | 8 | EMP | the enemy team's radar and minimap go dark for 20 s; their aircraft and sentries drop |
 | 9 | Artillery barrage | shells rain down around where you aim for several seconds |
+| 9 | Stealth bomber | a long line of 14 bombs, and the enemy is not warned |
+| 10 | Attack helicopter | circles where you mark for 35 s, shooting what it sees |
 | 10 | Advanced UAV | 40 s of every enemy on your radar - Ghosts too - from too high for most guns |
+| 11 | Drone swarm | six kamikaze drones, each after a different enemy |
+| 20 | Tactical nuke | ten seconds later every enemy is gone |
 
 The Hardline perk takes one kill off every streak.
 
@@ -1595,10 +2575,75 @@ pub struct StreakDef {
 ```
 
 ```rust
-pub const STREAKS: [StreakDef; 9];
+pub const STREAKS: [StreakDef; 18];
 ```
 
 Every reward, cheapest first.
+
+```rust
+pub enum Load {
+    Bombs,
+    /// Artillery: shells scattered around the mark over several seconds.
+    Shells,
+    /// A mortar's quick, close group.
+    Mortar,
+    Napalm,
+    /// The stealth bomber's long line.
+    Carpet,
+    /// Smoke canisters in a line.
+    Smoke,
+}
+```
+
+What a strike from the sky brings, and how it comes down.
+
+* `pub fn flown(self) -> bool` - Flown in by a jet that drops them in a line (otherwise fired from out of sight).
+
+```rust
+pub const NAPALM_SECONDS: f32 = 12.0;
+```
+
+```rust
+pub const JAM_SECONDS: f32 = 30.0;
+```
+
+```rust
+pub const ARMOR_PLATES: f32 = 150.0;
+```
+
+On top of everyone's health.
+
+```rust
+pub const HELI_SECONDS: f32 = 35.0;
+```
+
+```rust
+pub const HELI_HP: f32 = 620.0;
+```
+
+```rust
+pub const SWARM_SIZE: usize = 6;
+```
+
+```rust
+pub const NUKE_SECONDS: f32 = 10.0;
+```
+
+```rust
+pub const MAX_FOOTPRINTS: usize = 14;
+```
+
+The most circles [`target_footprints`] gives.
+
+```rust
+pub struct Nuke {
+    pub team: u8,
+    pub by: u8,
+    pub seconds: f32,
+}
+```
+
+The nuke on its way.
 
 ```rust
 pub const DEFAULT_STREAKS: [u8; 3] = [reward::UAV, reward::AIRSTRIKE, reward::DRONE];
@@ -1637,8 +2682,10 @@ pub fn earned_at(
     choices: &[u8; 3],
     progress: u16,
     hardline: bool,
-) -> Option<&'static StreakDef>
+) -> impl Iterator<Item = &'static StreakDef>
 ```
+
+What a kill earns: every chosen streak that takes just this many.
 
 ```rust
 pub fn next_reward(
@@ -1695,6 +2742,8 @@ pub struct Recon {
     pub angle: f32,
     /// The advanced UAV: flies higher, sees everyone (and shrugs off an EMP).
     pub advanced: bool,
+    /// The counter UAV: shows its side nothing, but blinds the other's radar.
+    pub jammer: bool,
 }
 ```
 
@@ -1753,6 +2802,18 @@ pub fn uses_target_map(reward: u8) -> bool
 ```
 
 ```rust
+pub fn is_line(reward: u8) -> bool
+```
+
+Does it come down in a line that can be turned on the target map?
+
+```rust
+pub fn line_direction(reward: u8, look: Vec2) -> Vec2
+```
+
+Which way a line runs for someone looking along `look`: smoke goes across, the rest away.
+
+```rust
 pub fn target_footprints(reward: u8) -> impl Iterator<Item = (f32, f32)>
 ```
 
@@ -1795,8 +2856,7 @@ pub struct Airstrike {
     pub timer: f32,
     pub flown: bool,
     pub dropped: u8,
-    /// Artillery: shells scattered around `at` over several seconds instead of a line of bombs.
-    pub barrage: bool,
+    pub load: Load,
 }
 ```
 
@@ -1808,6 +2868,8 @@ pub struct Drone {
     pub cooldown: f32,
     /// Where it circles, around the owner.
     pub orbit: f32,
+    /// An attack helicopter: the spot it circles (a drone circles its owner).
+    pub guard: Option<Vec3>,
     // and private fields
 }
 ```
@@ -1887,9 +2949,10 @@ pub fn use_streaks(
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
     mut players: Query<
-        (&mut Player, &Transform, &PlayerInput, &Health, Has<crate::bots::Bot>),
+        (&mut Player, &Transform, &PlayerInput, &mut Health, Has<crate::bots::Bot>),
     >,
     mut aircraft: Query<(&mut Aircraft, Option<&Recon>)>,
+    content: Res<Content>,
     mut fx: MessageWriter<FxEvent>,
 )
 ```
@@ -1899,6 +2962,7 @@ Authority: turns call-in commands into rewards.
 ```rust
 pub fn run_streaks(
     time: Res<Time>,
+    content: Res<Content>,
     map: Res<Map>,
     statics: Res<Statics>,
     mut state: ResMut<MatchState>,
@@ -1922,11 +2986,27 @@ pub fn run_streaks(
     >,
     mut players: Query<
         (&Transform, &mut Health, &mut Player, &PlayerInput),
-        (Without<crate::combat::Projectile>, Without<Drone>, Without<Sentry>),
+        (
+            Without<crate::combat::Projectile>,
+            Without<crate::structures::Structure>,
+            Without<Drone>,
+            Without<Sentry>,
+        ),
     >,
     smokes: Query<
         (&Transform, &SmokeCloud),
         (
+            Without<Player>,
+            Without<Drone>,
+            Without<Airstrike>,
+            Without<Recon>,
+            Without<Sentry>,
+        ),
+    >,
+    solids: Query<
+        (&Transform, &crate::combat::Solid),
+        (
+            crate::combat::Barriers,
             Without<Player>,
             Without<Drone>,
             Without<Airstrike>,
@@ -1949,6 +3029,19 @@ pub fn steer_strikes(
 ```
 
 Authority: steers drone strikes onto their targets (straight on once a target is gone).
+
+```rust
+pub fn martyrs(
+    content: Res<Content>,
+    rules: Res<Rules>,
+    mut fx: MessageReader<FxEvent>,
+    players: Query<(&Player, &Transform)>,
+    mut ids: ResMut<NetIds>,
+    mut commands: Commands,
+)
+```
+
+Authority: a Martyr lets go of a live grenade as they fall.
 
 ```rust
 pub fn steer(velocity: Vec3, to: Vec3, speed: f32, max_turn: f32) -> Vec3
@@ -2025,6 +3118,42 @@ pub const EMP: u8 = 8;
 
 ```rust
 pub const ADVANCED_UAV: u8 = 9;
+```
+
+```rust
+pub const SMOKE: u8 = 10;
+```
+
+```rust
+pub const MORTAR: u8 = 11;
+```
+
+```rust
+pub const COUNTER_UAV: u8 = 12;
+```
+
+```rust
+pub const ARMOR: u8 = 13;
+```
+
+```rust
+pub const NAPALM: u8 = 14;
+```
+
+```rust
+pub const STEALTH: u8 = 15;
+```
+
+```rust
+pub const HELICOPTER: u8 = 16;
+```
+
+```rust
+pub const SWARM: u8 = 17;
+```
+
+```rust
+pub const NUKE: u8 = 18;
 ```
 
 
@@ -2126,6 +3255,36 @@ pub fn blind_arm(
 Where a blind-firing player's gun arm sticks out.
 
 
+## `oz_sim::loader`
+
+Builds worlds off the main thread, so changing the map or the mode never freezes the
+screen: the lobby (or the results) stays up and running until the next world is ready.
+
+Only windowed clients ask for it ([`WorldLoader::background`]); dedicated servers and
+tests build in place, which keeps them deterministic frame by frame.
+
+```rust
+pub struct WorldLoader { /* private fields */ }
+```
+
+* `pub fn background() -> Self`
+* `pub fn loading(&mut self, recipe: &WorldRecipe) -> bool` - Is this world still being built? Starts it if nothing else is under way. Always false without background loading: the caller builds it itself.
+* `pub fn take_ways(&mut self, map: &Arc<GameMap>) -> (Option<StaticWorld>, Option<Nav>)` - The collision and the paths of this world, if they were worked out with it.
+* `pub fn take_roads(&mut self, map: &Arc<GameMap>) -> Option<Roads>`
+* `pub fn keep_nav(&mut self, map: &Arc<GameMap>, mut nav: Nav)` - The match is over; the next is quite likely on the same ground.
+* `pub fn take(&mut self, recipe: &WorldRecipe) -> Option<Arc<GameMap>>` - The finished world, if this is the one that was built.
+
+```rust
+pub fn build_ahead(
+    mut loader: ResMut<WorldLoader>,
+    rules: Res<Rules>,
+    state: Res<MatchState>,
+)
+```
+
+While the host is still choosing, the chosen map is already being built: START is instant.
+
+
 ## `oz_sim::loot`
 
 Scavenge: everyone spawns with a pistol and a spare magazine; everything else is
@@ -2170,10 +3329,37 @@ pub enum Loot {
     Supply { team: u8, uses: u8 },
     /// Extraction: something worth credits, taking up bag slots (see `extraction::valuable`).
     Valuable { kind: u8, value: u16, slots: u8 },
+    /// Forged maps: full repair.
+    Health,
+    /// Forged maps: a while of double damage or speed (see `custom::boost`).
+    Boost { kind: u8, seconds: u8 },
 }
 ```
 
 What a pickup gives.
+
+```rust
+pub struct Offer {
+    pub role: oz_core::forge::Role,
+    /// Which gun, or which gear.
+    pub value: u8,
+    pub every: f32,
+}
+```
+
+What a pad on a forged map always holds, and how long it stays empty (0: for good).
+
+```rust
+pub const BOOST_SECONDS: u8 = 20;
+```
+
+How long a boost from a pad lasts, in seconds.
+
+```rust
+pub fn pad_guns(content: &Catalog) -> Vec<u8>
+```
+
+The guns a weapon pad can hold, in the order its setting steps through them.
 
 ```rust
 pub struct Pickup {
@@ -2191,6 +3377,8 @@ pub struct LootSpot {
     pub tier: Tier,
     pub wait: f32,
     pub stocked: Option<Entity>,
+    /// A pad on a forged map: always the same thing.
+    pub offer: Option<Offer>,
 }
 ```
 
@@ -2213,6 +3401,12 @@ pub fn scavenge(rules: Option<Res<Rules>>) -> bool
 ```
 
 Loot runs in scavenge, and in terrorist hunt (fallen hostiles drop their guns and ammo).
+
+```rust
+pub fn lying_about(rules: Option<Res<Rules>>) -> bool
+```
+
+Is there anything to pick up: scavenged loot, or pads on a forged map?
 
 ```rust
 pub const GUN_ODDS: [[f32; 3]; 3];
@@ -2290,6 +3484,7 @@ pub fn run_loot(
     >,
     mut orders: MessageReader<CommandEvent>,
     mut fx: MessageWriter<FxEvent>,
+    rules: Res<Rules>,
 )
 ```
 
@@ -2386,6 +3581,7 @@ pub struct Nav { /* private fields */ }
 ```
 
 * `pub fn build(map: &GameMap, statics: &StaticWorld) -> Nav`
+* `pub fn shut_off(&mut self, works: Vec<oz_core::collide::Aabb>)` - Closes the ground these boxes stand on (and opens what the last lot did): walkers and waypoints go round them.
 * `pub fn reach_floors(&self, from: Vec3) -> ReachGrid` - For every column, every floor anyone standing at `from` can walk to there: the floors a crowd on foot can reach. Horde uses it to keep players off perches nothing could ever climb up to.
 * `pub fn walkable_cells(&self) -> usize`
 * `pub fn reaches(&self, from: Vec3, to: Vec3) -> bool` - Can someone standing at `from` walk (and climb ladders) to stand right at `to`: a surface under it within a step, and a way there? False for a roof with no way up, a pocket walled off, or a point in the air or inside something.
@@ -2402,6 +3598,7 @@ Every walkable floor reachable in each half-metre column (see [`Nav::reach_floor
 ground, and on maps with storeys, each floor above it.
 
 * `pub fn highest_near(&self, p: Vec2, radius: f32) -> f32` - The highest reachable floor within `radius` metres of `p` (`NEG_INFINITY` if none).
+* `pub fn any_near(&self, p: Vec2, radius: f32, low: f32, high: f32) -> bool` - Is there a reachable floor within `radius` metres of `p`, between heights `low` and `high`?
 * `pub fn highest_below(&self, p: Vec3, radius: f32) -> f32` - The highest reachable floor within `radius` metres of `p` that is no higher than `p` itself (`NEG_INFINITY` if none): the storey someone standing at `p` is on.
 
 ```rust
@@ -2431,7 +3628,9 @@ The model is deliberately simple and cheap:
   position - movement is owner-authoritative so it feels instant) plus
   [`PlayerCommand`]s for anything that changes shared state.
 * The host broadcasts quantised [`Snapshot`]s (17 bytes per entity) at
-  20 Hz, dropping to 10 Hz for very large battles.
+  20 Hz, dropping to 10 Hz for very large battles. Slow-changing entities
+  (structures, ore) only travel in periodic "full" snapshots or when the
+  set changes.
 * Every snapshot is stamped with the host's clock. Clients keep a
   [`ServerClock`] and play remote entities back [`INTERPOLATION`] seconds
   behind it from a small buffer, which is smooth even with jitter. Inputs
@@ -2442,11 +3641,11 @@ The model is deliberately simple and cheap:
 * One-shot effects travel as [`FxEvent`] batches, so clients replay the
   exact same tracers, explosions and sounds as the host.
 
-Clients spawn the same components the host has (`Enemy`, `Projectile`,
+Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 35;
+pub const PROTOCOL: u32 = 40;
 ```
 
 ```rust
@@ -2584,6 +3783,8 @@ pub enum S2C {
     LobbySeat { epoch: u32, seat: Seat, role: JoinRole },
     Observers { epoch: u32, names: Vec<String> },
     ObserverGear { epoch: u32, frame: ObserverGear },
+    /// Forge: something was built, changed or taken away.
+    Forge { epoch: u32, change: crate::forge::Change },
 }
 ```
 
@@ -2613,10 +3814,13 @@ pub struct EntState {
     pub limbs: u8,
     /// Players: bit 0 = flashlight on, upper bits = optic zoom step.
     pub extra: u8,
+    /// Players: their team, and what they are about as (`forge::form`).
+    pub team: u8,
+    pub form: u8,
 }
 ```
 
-18 bytes on the wire.
+21 bytes on the wire.
 
 ```rust
 pub struct Snapshot {
@@ -2624,6 +3828,8 @@ pub struct Snapshot {
     pub time: f32,
     /// Which relaunch of the match this belongs to (see [`S2C::Welcome`]).
     pub epoch: u32,
+    /// Full snapshots also carry static entities and prune ones that vanished.
+    pub full: bool,
     pub state: MatchState,
     pub entities: Vec<EntState>,
 }
@@ -2651,6 +3857,7 @@ pub struct Private {
     /// The latest authority move of this player ([`Warp`]): its number and where to.
     pub warp: u16,
     pub warp_at: Vec3,
+    pub form: u8,
 }
 ```
 
@@ -2675,7 +3882,7 @@ pub struct HostLink {
 }
 ```
 
-* `pub fn resend_soon(&mut self)` - Send a snapshot on the next frame.
+* `pub fn resend_soon(&mut self)` - Send a full snapshot on the next frame.
 * `pub fn router_status(&self) -> Option<PortStatus>`
 * `pub fn join_code(&self) -> Option<String>` - The code friends type to join, if this host is reachable that way.
 * `pub fn public_addr(&self) -> Option<std::net::SocketAddr>` - Our address as the internet sees it (from STUN).
@@ -2922,6 +4129,10 @@ pub fn host_send(
         Query<(&NetId, &crate::killstreak::Aircraft, &Transform)>,
         Query<(&NetId, &crate::loot::Pickup, &Transform)>,
     ),
+    structures: Query<(&NetId, &Structure, &Transform, &Health)>,
+    ores: Query<(&NetId, &OreNode, &Transform)>,
+    changed: Query<(), Or<(Added<Structure>, Added<OreNode>)>>,
+    mut removed: RemovedComponents<Structure>,
     mut fx: MessageReader<FxEvent>,
 )
 ```
@@ -2954,6 +4165,8 @@ pub fn client_receive(
             &mut Remote,
             Option<&mut Health>,
             Option<&mut Enemy>,
+            Option<&mut Structure>,
+            Option<&mut OreNode>,
             Option<&mut PlayerInput>,
             Option<&mut Player>,
         ),
@@ -2962,7 +4175,11 @@ pub fn client_receive(
     mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut pending: ResMut<PendingMatch>,
-    (map, mut observers): (Res<Map>, ResMut<ObserverList>),
+    (
+        map,
+        mut observers,
+        mut forged,
+    ): (Res<Map>, ResMut<ObserverList>, Option<ResMut<crate::forge::Forged>>),
 )
 ```
 
@@ -3046,7 +4263,7 @@ pub const NOBODY: u8 = 255;
 No player.
 
 ```rust
-pub const LETTERS: [&str; 3] = ["A", "B", "C"];
+pub const LETTERS: [&str; 7] = ["A", "B", "C", "D", "E", "F", "G"];
 ```
 
 ```rust
@@ -3125,12 +4342,15 @@ pub struct Point {
     pub progress: f32,
     /// Both teams are standing in it.
     pub contested: bool,
+    /// How far from its centre you can stand and still be taking it.
+    pub radius: f32,
 }
 ```
 
 A domination point or a bomb site.
 
 * `pub fn new(at: Vec3) -> Self`
+* `pub fn wide(at: Vec3) -> Self` - A Battlefield point: wide enough to fight over with a squad, slower to take.
 * `pub fn holds(&self, feet: Vec3) -> bool` - Is someone standing at `feet` inside the point?
 * `pub fn tick(&mut self, present: [usize; 2], dt: f32) -> Option<u8>` - One frame of capturing, given how many of each team stand in the point. Returns the team that just took it.
 
@@ -3213,6 +4433,19 @@ pub fn objective_mode(rules: Option<Res<Rules>>) -> bool
 ```
 
 Run condition: a versus match with an objective.
+
+```rust
+pub fn battle_is_over(points: usize, now: f32) -> Option<usize>
+```
+
+On the largest maps, where the two sides could go a long time without meeting: the point the
+battle is over just now. Half of each side's bots lean toward it, whoever has it.
+
+```rust
+pub fn drawn_to(i: usize, points: usize, who: u8, now: f32) -> f32
+```
+
+How much nearer (metres) that point seems to bot `who`.
 
 ```rust
 pub fn domination_points(
@@ -3360,17 +4593,32 @@ The round is decided: a short pause before the next one.
 
 ## `oz_sim::orders`
 
-Validates and applies [`PlayerCommand`]s. Whatever a player asks for
-passes through here on the authority, so single-player and online play
+Validates and applies [`PlayerCommand`]s. Purchases, builds and upgrades
+all pass through here on the authority, so single-player and online play
 share one code path and clients can never grant themselves anything.
+
+```rust
+pub const BUILD_REACH: f32 = 10.0;
+```
+
+```rust
+pub const DRILL_SNAP: f32 = 3.5;
+```
 
 ```rust
 pub fn process_commands(
     mut events: MessageReader<CommandEvent>,
     content: Res<Content>,
+    map: Res<Map>,
+    statics: Res<crate::session::Statics>,
     rules: Res<Rules>,
-    state: Res<MatchState>,
-    mut players: Query<(&mut Player, &mut Arsenal)>,
+    mut state: ResMut<MatchState>,
+    mut ids: ResMut<NetIds>,
+    mut commands: Commands,
+    mut players: Query<(&mut Player, &Transform, &mut Arsenal, &mut Health)>,
+    solids: Query<(Entity, &Transform, &Solid)>,
+    structures: Query<&Structure>,
+    ores: Query<(Entity, &Transform), With<OreNode>>,
     mut fx: MessageWriter<FxEvent>,
 )
 ```
@@ -3394,6 +4642,12 @@ pub const WALK_SPEED: f32 = 5.4;
 ```rust
 pub const SPRINT_SPEED: f32 = 8.2;
 ```
+
+```rust
+pub const CHUTE_FALL: f32 = 6.0;
+```
+
+How fast a parachute comes down, metres a second.
 
 ```rust
 pub const BODY_RADIUS: f32 = 0.3;
@@ -3447,6 +4701,12 @@ husk can claw up at or climb onto is fine; a perch above that (a truck cab, a st
 crates, a wall top) would leave the squad out of reach for good, so you slide off it.
 
 ```rust
+pub const CLAW: f32 = 1.1;
+```
+
+Horde: how far from a floor husks can walk to a robot may stand (a husk's claws reach that far).
+
+```rust
 pub struct Perches {
     pub reach: crate::nav::ReachGrid,
     /// The map's ground: anything up to [`PERCH`] above it is always fine.
@@ -3457,7 +4717,7 @@ pub struct Perches {
 Horde: where the husks can get to, for [`PERCH`].
 
 * `pub fn limit(&self, p: Vec3) -> f32` - The highest a robot may stand at `p`.
-* `pub fn allows(&self, p: Vec3) -> bool`
+* `pub fn allows(&self, p: Vec3) -> bool` - May a robot stand at `p`: no perch, and no nook out of every husk's reach either?
 * `pub fn way_down(&self, map: &GameMap, statics: &StaticWorld, feet: Vec3) -> Option<Vec2>` - The shortest way off a perch that is too high: a direction that walks off the edge (with nothing in the way at this height) down to somewhere allowed.
 
 ```rust
@@ -3555,6 +4815,8 @@ pub struct Player {
     pub melee_latch: bool,
     /// A reload press can start a reload or put a grenade pin back once.
     pub reload_held: bool,
+    /// What they are walking (or flying) about as: see [`crate::forge::form`].
+    pub form: u8,
 }
 ```
 
@@ -3631,6 +4893,29 @@ pub fn refill(catalog: &Catalog, player: &mut Player, arsenal: &mut Arsenal)
 ```
 
 Full magazines, full reserves and fresh gear, as on every spawn.
+
+```rust
+pub fn tuned(
+    catalog: &Catalog,
+    player: &Player,
+    def: &oz_core::arsenal::WeaponDef,
+    state: &oz_core::arsenal::WeaponState,
+) -> oz_core::arsenal::Resolved
+```
+
+A gun's numbers with its parts and what the player's perk does to them.
+
+```rust
+pub fn demolition(catalog: &Catalog, player: &Player) -> f32
+```
+
+How much harder this player's grenades and mines hit.
+
+```rust
+pub fn cold(catalog: &Catalog, player: &Player) -> bool
+```
+
+Unseen by anything that aims itself.
 
 ```rust
 pub fn gear_count(catalog: &Catalog, player: &Player) -> u8
@@ -3774,6 +5059,8 @@ pub fn cover_code(normal: Vec3) -> u8
 ```rust
 pub struct Mover {
     pub vertical: f32,
+    /// Coming down on a parachute.
+    pub chute: bool,
     pub grounded: bool,
     /// Horizontal speed last frame (for footsteps and view bob).
     pub speed: f32,
@@ -3789,6 +5076,18 @@ pub struct Mover {
     pub stance_age: f32,
     /// Seconds before the next jump is allowed (no bunny hopping).
     pub jump_cd: f32,
+    /// Speed a pad threw this body at (or a WARDEN is flying at); wears off.
+    pub push: Vec3,
+    /// Seconds before a teleporter takes this body again.
+    pub pad_rest: f32,
+    /// A teleporter turned this body to face this way; whoever steers it takes it from here.
+    pub turned: Option<f32>,
+    /// The last spot it stood with room round it, and how long it has been jammed since (see
+    /// [`Jam`]).
+    pub safe: Option<Vec3>,
+    pub jammed: f32,
+    pub safe_check: f32,
+    pub last_at: Vec3,
 }
 ```
 
@@ -3838,6 +5137,8 @@ pub struct Arsenal {
     pub weapons: Vec<WeaponState>,
     pub current: u8,
     pub cooldown: f32,
+    /// The gun last put away before it could fire again, and the seconds it still needs.
+    pub resting: (u8, f32),
     /// Seconds of reload remaining; 0 = not reloading.
     pub reload: f32,
     /// Total length of the reload in progress (for animation).
@@ -3930,6 +5231,7 @@ pub fn separate_robots(
     time: Res<Time>,
     map: Res<Map>,
     statics: Res<Statics>,
+    rules: Res<Rules>,
     mut robots: Query<
         (
             Entity,
@@ -3938,9 +5240,10 @@ pub fn separate_robots(
             Option<&Mover>,
             Has<crate::bots::Bot>,
             Has<LocalPlayer>,
+            &Player,
         ),
-        With<Player>,
     >,
+    state: Res<MatchState>,
     mut bodies: Local<Vec<(Entity, Vec3)>>,
 )
 ```
@@ -3962,6 +5265,8 @@ pub fn move_players(
     solids: Query<(&Transform, &Solid), Without<Player>>,
     state: Res<MatchState>,
     perches: Option<Res<Perches>>,
+    rules: Res<Rules>,
+    pads: Option<Res<crate::custom::pads::Pads>>,
 )
 ```
 
@@ -4006,6 +5311,7 @@ pub fn respawn(
     content: &Catalog,
     map: &GameMap,
     rules: &Rules,
+    state: &MatchState,
     player: &mut Player,
     health: &mut Health,
     transform: &mut Transform,
@@ -4068,7 +5374,7 @@ Everyone's health before armour and perks: what regeneration brings you back to 
 shield is spent.
 
 ```rust
-pub fn max_health(catalog: &Catalog, player: &Player) -> f32
+pub fn max_health(catalog: &Catalog, state: &MatchState, player: &Player) -> f32
 ```
 
 ```rust
@@ -4304,7 +5610,7 @@ Movement multiplier from missing legs.
 Bounded, versioned recordings taken from the authoritative simulation.
 
 ```rust
-pub const FORMAT_VERSION: u16 = 6;
+pub const FORMAT_VERSION: u16 = 5;
 ```
 
 ```rust
@@ -4398,7 +5704,7 @@ pub struct Recorder { /* private fields */ }
 Stream an authoritative match to a replay file on a background writer.
 
 ```rust
-pub const ARCHIVE_FORMAT_VERSION: u16 = 9;
+pub const ARCHIVE_FORMAT_VERSION: u16 = 8;
 ```
 
 Format 7: horde state gained boss rounds, special rounds and map quests. Older
@@ -4594,14 +5900,28 @@ The generated map for the current match.
 pub struct Statics(pub Arc<StaticWorld>);
 ```
 
-Every static collision box: architecture and
-props. Built identically on every machine from the map recipe.
+Every static collision box: architecture, props, stations, the objective
+and ore. Built identically on every machine from the map recipe.
+
+```rust
+pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
+```
+
+Station footprint, shared by collision and placement checks.
 
 ```rust
 pub struct MatchEntity;
 ```
 
 Everything that belongs to one match; despawned when it ends.
+
+```rust
+pub struct Station {
+    pub kind: u16,
+}
+```
+
+A walk-up terminal. `kind` indexes `Catalog::stations`.
 
 ```rust
 pub struct ModeDef {
@@ -4738,6 +6058,7 @@ pub fn relaunch(
     mut next: ResMut<NextState<MatchPhase>>,
     mut back: ResMut<crate::versus::LobbyReturn>,
     observer: Option<Res<LocalObserver>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 )
 ```
 
@@ -4770,6 +6091,7 @@ pub fn start_pending_match(
     mut next: ResMut<NextState<MatchPhase>>,
     current: Res<State<MatchPhase>>,
     previous: (Option<Res<Rules>>, Option<Res<Map>>),
+    mut loader: ResMut<crate::loader::WorldLoader>,
 )
 ```
 
@@ -4794,6 +6116,11 @@ pub fn cleanup_match(
     mut signals: ResMut<crate::comms::TeamSignals>,
     mut recording: ResMut<crate::replay::Recorder>,
     mut spawn_history: ResMut<crate::spawning::SpawnHistory>,
+    (
+        map,
+        nav,
+        mut loader,
+    ): (Option<Res<Map>>, Option<ResMut<Nav>>, ResMut<crate::loader::WorldLoader>),
 )
 ```
 
@@ -4833,10 +6160,10 @@ pub enum MatchPhase {
 
 ```rust
 pub enum Phase {
-    /// Nothing has begun yet.
-    Waiting,
-    /// Horde: the rounds are coming.
-    Waves,
+    /// Calm: build, mine, shop.
+    Day,
+    /// Under attack.
+    Night,
     Won,
     Lost,
     /// Versus: gathering in the lobby before a match.
@@ -4847,44 +6174,31 @@ pub enum Phase {
 ```
 
 ```rust
-pub enum Play {
-    /// Team against team; every one felled scores.
-    TeamFight,
-    /// Three points (A, B, C) to take and hold; held points score over time and kills score
-    /// nothing (see [`crate::objective`]).
-    Domination,
-    /// Rounds, one life each: attackers plant a bomb at site A or B and defenders stop them.
-    /// `score_limit` is rounds to win (see [`crate::objective`]).
-    Search,
-    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that do not respawn,
-    /// see and hear like sentries, and react to noise.
-    Hunt,
-    /// A hunt in a neon city where the squad loots and gets out on a helicopter, round after
-    /// round (see `extraction`).
-    Extraction,
-    /// Round-based co-op survival against husks (see `zombies`).
-    Horde,
-}
-```
-
-What a match is about.
-
-```rust
 pub struct Rules {
     /// Index into the registered [`crate::session::Modes`].
     pub mode: u8,
     pub recipe: WorldRecipe,
+    /// Length of the calm phase; 0 disables it (pure horde).
+    pub day_seconds: f32,
+    /// Hit points of the defended objective; 0 = no objective, only players can lose.
+    pub objective_hp: f32,
+    /// Spawn ore deposits and allow mining.
+    pub mining: bool,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    /// What every player starts with, as places in the catalog's list of weapons.
-    pub starter_weapons: Vec<u8>,
+    pub start_stock: Stock,
+    /// Bitmask of catalog weapons every player starts with.
+    pub starter_weapons: u32,
     pub respawn_seconds: f32,
-    /// What is being played for, and against whom.
-    pub play: Play,
+    /// Team-versus-team: players damage the other team, bots fill empty slots.
+    pub pvp: bool,
     /// Players per team in versus modes (humans first, bots for the rest).
     pub team_size: u8,
     /// Team score that wins a versus match.
     pub score_limit: u32,
+    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that
+    /// do not respawn, see and hear like sentries, and react to noise.
+    pub hunt: bool,
     /// Ranked playlist: wins and losses move each player's rank (kept on their own machine).
     pub ranked: bool,
     /// Scavenge: spawn with a pistol, find everything else on the map (see `loot`).
@@ -4896,34 +6210,55 @@ pub struct Rules {
     /// Versus map choice for a random town: 0 any theme, 1.. one `Theme` (see `versus::MAPS`).
     /// Fixed layouts are known from the recipe.
     pub map: u8,
+    /// Domination: three points (A, B, C) to take and hold; held points score over time.
+    /// Kills score nothing (see [`crate::objective`]).
+    pub domination: bool,
+    /// Search and destroy: rounds, one life each, attackers plant a bomb at site A or B and
+    /// defenders stop them; `score_limit` is rounds to win (see [`crate::objective`]).
+    pub bomb: bool,
+    /// Horde: round-based co-op survival against husks (see `zombies`).
+    pub horde: bool,
     /// Casual team matches can let teammates revive incapacitated players.
     pub team_revives: bool,
     /// Allow the shared lobby to switch between versus and Horde modes.
     pub lobby_all_modes: bool,
+    /// Extraction: a terrorist hunt in a neon city where the squad loots and gets out on a
+    /// helicopter, round after round (see `extraction`). Set together with `hunt`.
+    pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     pub run: crate::extraction::Run,
+    /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
+    /// its objects: see `net::host_send`.)
+    pub forge: Option<std::sync::Arc<oz_core::forge::ForgeMap>>,
+    /// Forge: everyone builds, nobody fights (see [`crate::forge`]).
+    pub forging: bool,
+    /// A custom game (see [`crate::custom`]).
+    pub custom: Option<crate::custom::Variant>,
 }
 ```
 
 Match configuration. Chosen in the menu, sent to joining clients verbatim.
 
-* `pub fn pvp(&self) -> bool` - Players can hurt the other team, and bots fill the empty places.
-* `pub fn domination(&self) -> bool`
-* `pub fn bomb(&self) -> bool`
-* `pub fn hunt(&self) -> bool` - A squad against a crowd that holds the map: extraction is one of those, too.
-* `pub fn extract(&self) -> bool`
-* `pub fn horde(&self) -> bool`
+* `pub fn takes_forge(&self) -> bool` - Can this mode be played on a forged map?
 
 ```rust
 pub struct MatchState {
     pub phase: Phase,
-    /// Which round of a horde it is, from 1.
-    pub round: u32,
-    /// Seconds left of the phase, or since it began.
+    /// 1-based day / wave counter.
+    pub day: u32,
+    /// Seconds left in the day, or seconds elapsed in the night.
     pub timer: f32,
     /// 1 = full daylight, 0 = deep night. Smoothed by the director; drives lighting.
     pub daylight: f32,
     pub enemies_left: u32,
+    pub objective_hp: f32,
+    pub objective_max: f32,
+    pub stock: Stock,
+    /// One level per `Catalog::upgrades` entry.
+    pub upgrades: Vec<u8>,
     pub kills: u32,
     /// Team scores in versus modes.
     pub scores: [u32; 2],
@@ -4946,6 +6281,10 @@ pub struct MatchState {
     pub sweep: [f32; 2],
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -4983,6 +6322,10 @@ pub struct MatchState {
     pub horde: crate::zombies::HordeState,
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     pub extract: crate::extraction::ExtractState,
+    /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
+    pub custom: crate::custom::CustomState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     pub credits: Vec<u8>,
     /// Reward kills count for the scoreboard, without awarding further streaks.
@@ -4995,6 +6338,7 @@ The replicated heart of a match. Small enough to send with every snapshot.
 * `pub fn selected_rules<'a>(&'a self, loaded: &'a Rules) -> &'a Rules`
 * `pub fn is_downed(&self, player: u8) -> bool`
 * `pub fn over(&self) -> bool`
+* `pub fn damage_objective(&mut self, amount: f32)`
 
 ```rust
 pub struct RosterEntry {
@@ -5031,11 +6375,16 @@ Gameplay randomness (authority only). Presentation uses its own RNG.
 
 ```rust
 pub enum PlayerCommand {
-    /// Fits an attachment.
+    BuyWeapon(u8),
+    BuyAmmo(u8),
+    /// Buys (if needed) and equips an attachment.
     EquipPart { weapon: u8, slot: u8, variant: u8 },
+    BuyMod { weapon: u8, kind: ModKind },
+    Build { kind: u16, x: f32, z: f32, yaw: f32 },
+    Upgrade(u8),
     /// Versus modes: choose weapons, perk and gear for the next spawn.
     Loadout(crate::player::Loadout),
-    /// Mode-specific action, interpreted by the mode's director.
+    /// Mode-specific action, interpreted by the mode's director (e.g. "call nightfall").
     Mode(u8),
     /// Versus lobby controls.
     Lobby(LobbyAction),
@@ -5069,12 +6418,31 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
+    /// Host only: custom games and forged maps.
+    Custom(CustomOrder),
+    /// Forge: build something.
+    Forge(crate::forge::ForgeOrder),
 }
 ```
 
 Everything a player can ask the authority to do. Validated in [`crate::orders`].
+
+```rust
+pub enum CustomOrder {
+    /// In the lobby: play these rules.
+    Variant(crate::custom::Variant),
+    /// In the lobby: play on this forged map (`None`: back to the game's own maps).
+    Map(Option<oz_core::forge::ForgeMap>),
+    /// From the lobby into Forge, with the map that is picked.
+    Edit,
+    /// From Forge to the lobby, to play on what was built.
+    Play,
+}
+```
 
 ```rust
 pub enum LobbyAction {
@@ -5148,6 +6516,8 @@ pub enum FxEvent {
     /// `victim` was taken down by `by` (a player id).
     /// `head`: finished with a headshot. `blast`: finished by an explosion.
     Killed { victim: u8, by: u8, head: bool, blast: bool },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak { player: u8, reward: u8 },
     /// Someone on `team` called in `reward`.
@@ -5166,7 +6536,9 @@ pub enum FxEvent {
     Chat { name: String, text: String },
     Explosion { at: Vec3, radius: f32 },
     EnemyDied { at: Vec3, kind: u16 },
+    StructureLost { at: Vec3 },
     Arc { from: Vec3, to: Vec3 },
+    Mined { at: Vec3, ore: u8 },
     /// `head`: the hit was a headshot (the marker says so).
     HitMarker { player: u8, kill: bool, head: bool },
     /// A robot lost a limb (see `player::limb`); `by` shot it off.
@@ -5191,6 +6563,59 @@ One-shot presentation cues. Emitted by the authority, replayed on every client.
 * `pub fn tell(player: u8, text: impl Into<String>) -> Self`
 
 
+## `oz_sim::structures`
+
+Player-built structures (turrets, drills, walls) and ore deposits.
+
+```rust
+pub struct Structure {
+    pub kind: u16,
+    pub cooldown: f32,
+    /// The deposit a drill is extracting from.
+    pub node: Option<Entity>,
+    /// Fractional ore not yet banked.
+    pub carry: f32,
+    /// Incremented per shot; replicated for client animation.
+    pub shots: u8,
+}
+```
+
+* `pub fn new(kind: u16, node: Option<Entity>) -> Self`
+
+```rust
+pub struct OreNode {
+    pub ore: Ore,
+    pub amount: f32,
+    pub max: f32,
+}
+```
+
+```rust
+pub fn oriented_half(half: Vec3, yaw: f32) -> Vec3
+```
+
+Collision box for a structure placed at `yaw`. Yaw snaps to quarter turns,
+so the box stays axis-aligned and only swaps its X/Z extents.
+
+```rust
+pub fn snap_yaw(yaw: f32) -> f32
+```
+
+```rust
+pub fn run_structures(
+    time: Res<Time>,
+    content: Res<Content>,
+    grid: Res<Grid>,
+    mut state: ResMut<MatchState>,
+    mut commands: Commands,
+    mut structures: Query<(Entity, &mut Transform, &mut Structure, &Health)>,
+    mut ores: Query<&mut OreNode>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+
 ## `oz_sim::versus`
 
 Team-versus plumbing any mode can switch on with `Rules::pvp`:
@@ -5211,7 +6636,7 @@ pub const WEATHER_MODES: [&str; 6];
 ```
 
 ```rust
-pub const SCORE_LIMITS: [u32; 10] = [0, 10, 15, 20, 25, 30, 40, 50, 75, 100];
+pub const SCORE_LIMITS: [u32; 16];
 ```
 
 Lobby setting steps. A score limit of 0 means none (a time limit or nothing ends the match).
@@ -5327,6 +6752,29 @@ pub const COOP_SQUAD: u8 = 4;
 Co-op modes in the lobby: at most this many in the squad.
 
 ```rust
+pub const BATTLE_MAP: u8 = 250;
+```
+
+Battlefield has set maps of its own ([`Layout::WAR`], from this number on); they are not
+among the versus [`MAPS`].
+
+```rust
+pub fn is_battle_map(choice: u8) -> bool
+```
+
+```rust
+pub const BATTLE_TEAM: u8 = 16;
+```
+
+Players a Battlefield team can have, and has by default.
+
+```rust
+pub fn seats(rules: &Rules) -> u8
+```
+
+Most players a team should have under these rules.
+
+```rust
 pub fn map_choice(rules: &Rules) -> u8
 ```
 
@@ -5387,6 +6835,12 @@ pub fn coop_mode(modes: &Modes, mode: u8) -> Option<&ModeDef>
 ```
 
 A playable co-op mode: picked in the lobby, it starts its own match when the host starts.
+
+```rust
+pub fn battle_mode(modes: &Modes, mode: u8) -> bool
+```
+
+Is this mode the Battlefield?
 
 ```rust
 pub fn one_squad(modes: &Modes, mode: u8) -> bool
@@ -5515,7 +6969,7 @@ pub fn update_roster(
     rules: Option<Res<Rules>>,
     mut state: ResMut<MatchState>,
     mut players: Query<
-        (&mut Player, &Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>),
+        (&mut Player, &mut Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>),
     >,
     mut fx: MessageWriter<FxEvent>,
 )
@@ -5572,12 +7026,14 @@ pub fn run_versus(
         mut relaunch,
         mut back,
         mut mode_settings,
+        forged,
     ): (
         Res<Modes>,
         ResMut<SimRng>,
         ResMut<Relaunch>,
         ResMut<LobbyReturn>,
         ResMut<LobbyModeSettings>,
+        Option<Res<crate::forge::Forged>>,
     ),
 )
 ```
@@ -5609,6 +7065,826 @@ one on the first versus mode), and when the match is lost (or won) everyone goes
 their own once the results have been up for [`COOP_RESULTS`] seconds.
 
 
+## `oz_sim::war`
+
+Battlefield: supplies, field works, garrisons and vehicles, on top of the five wide points
+of [`crate::objective`].
+
+* **Supplies** come from kills, captures and the ground your side holds, and are spent on
+  what you put up in the field and on kit (plates, launchers, strikes).
+* **Works** are sandbags, walls, wire, traps, crates, bunkers and garrisons. Anyone can put
+  them up almost anywhere; bullets chip them, blasts wreck them. A **garrison** is a tent the
+  team can come back at.
+* **Vehicles** ([`vehicle`]) wait at each headquarters, and come back when lost. A machine
+  gun nest or a field gun is a vehicle that never moves. Bots crew them ([`crew`]).
+
+Everything is in [`WarState`], sent with the rest of [`MatchState`]; every machine keeps the
+same collision from it ([`sync_works`], [`vehicle::sync_vehicles`]).
+
+```rust
+pub enum WorkKind {
+    Sandbags,
+    Wall,
+    Wire,
+    TankTrap,
+    Crate,
+    Nest,
+    FieldGun,
+    Bunker,
+    Garrison,
+}
+```
+
+Something that can be put up in the field.
+
+* `pub fn def(self) -> &'static WorkDef`
+
+```rust
+pub type Part = (Vec3, Vec3);
+```
+
+A solid box of a work: its middle (from the work's foot, before turning) and half extents.
+
+```rust
+pub struct WorkDef {
+    pub kind: WorkKind,
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: u16,
+    pub hp: f32,
+    /// Seconds to go up.
+    pub build: f32,
+    /// Half the ground it takes up (across, along).
+    pub foot: Vec2,
+    pub parts: &'static [Part],
+}
+```
+
+```rust
+pub const WORKS: [WorkDef; 9];
+```
+
+Every work, in menu order. A work faces -Z (the way its builder looked).
+
+```rust
+pub const TEAM_WORKS: usize = 28;
+```
+
+Works a team can have standing at once, and garrisons.
+
+```rust
+pub const TEAM_GARRISONS: usize = 3;
+```
+
+```rust
+pub const PLACE_AHEAD: f32 = 1.4;
+```
+
+How far in front of you a work goes up.
+
+```rust
+pub const CRATE_REACH: f32 = 7.0;
+```
+
+A supply crate looks after everyone this close.
+
+```rust
+pub struct Work {
+    pub id: u16,
+    pub kind: WorkKind,
+    pub team: u8,
+    pub owner: u8,
+    /// The middle of its foot.
+    pub at: Vec3,
+    /// 256 to the circle.
+    pub turn: u8,
+    /// 0..=255 of its health.
+    pub hp: u8,
+    /// 0..=255: how far up it is.
+    pub built: u8,
+}
+```
+
+* `pub fn yaw(&self) -> f32`
+* `pub fn boxes(&self) -> impl Iterator<Item = Aabb> + '_`
+* `pub fn ready(&self) -> bool`
+* `pub fn covers(&self, p: Vec3, margin: f32) -> bool` - Is a foot at `p` on the ground it covers?
+
+```rust
+pub fn boxes(kind: WorkKind, at: Vec3, yaw: f32) -> impl Iterator<Item = Aabb>
+```
+
+```rust
+pub struct WarState {
+    pub works: Vec<Work>,
+    pub vehicles: Vec<Vehicle>,
+    /// Supplies: (player, how many).
+    pub funds: Vec<(u8, u16)>,
+    /// Where players want to come back: (player, [`deploy`] choice).
+    pub deploy: Vec<(u8, u16)>,
+    /// Seekers being held on something, and what has a missile after it.
+    pub locks: Vec<crate::homing::Lock>,
+    pub hunted: Vec<crate::homing::Prey>,
+    /// Health and construction to the decimal, by work id (the authority's own).
+    pub exact: Vec<(u16, f32, f32)>,
+    // and private fields
+}
+```
+
+Everything about the battle that is not a point or a player. Sent with every snapshot.
+
+* `pub fn funds(&self, id: u8) -> u16`
+* `pub fn earn(&mut self, id: u8, amount: u16)`
+* `pub fn spend(&mut self, id: u8, amount: u16) -> bool`
+* `pub fn seat(&self, id: u8) -> Option<(&Vehicle, usize)>` - The vehicle and seat `id` is in.
+* `pub fn vehicle(&self, id: u16) -> Option<&Vehicle>`
+* `pub fn deploy_choice(&self, id: u8) -> u16`
+* `pub fn next_id(&mut self) -> u16`
+* `pub fn in_wire(&self, feet: Vec3) -> Option<&Work>` - Slowed by wire here?
+
+```rust
+pub const RAM: u8 = 254;
+```
+
+The "team" of a tank shouldering its way through something: anybody's works give way to it.
+
+```rust
+pub enum Kit {
+    Ammo,
+    Medkit,
+    Plates,
+    Repair,
+    Launcher,
+    AntiAir,
+    Recon,
+    Supply,
+    Sentry,
+    Artillery,
+    Airstrike,
+}
+```
+
+What supplies buy that is not a work.
+
+```rust
+pub struct KitDef {
+    pub kit: Kit,
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: u16,
+}
+```
+
+```rust
+pub const KITS: [KitDef; 11];
+```
+
+```rust
+pub enum WarOrder {
+    /// Put a work up at a spot, turned this way.
+    Build { kind: WorkKind, at: Vec3, turn: u8 },
+    Buy(Kit),
+    /// Get into this vehicle.
+    Enter(u16),
+    Leave,
+    /// Move to the next free seat.
+    Shift,
+    Deploy(u16),
+    /// Take down a work of your own team's that you put up, for half its price.
+    Salvage(u16),
+}
+```
+
+```rust
+pub const START_FUNDS: u16 = 100;
+```
+
+```rust
+pub const MOST_FUNDS: u16 = 999;
+```
+
+```rust
+pub fn site(
+    kind: WorkKind,
+    map: &GameMap,
+    statics: &StaticWorld,
+    war: &WarState,
+    team: u8,
+    at: Vec2,
+    near: f32,
+    yaw: f32,
+) -> Result<Vec3, &'static str>
+```
+
+Where a work would stand, or why it cannot: the same answer on the machine showing the ghost
+and on the host.
+
+```rust
+pub fn deploy_spot(
+    choice: u16,
+    map: &GameMap,
+    statics: &StaticWorld,
+    state: &MatchState,
+    team: u8,
+    id: u8,
+    enemies: &[Vec3],
+) -> Option<Vec3>
+```
+
+Where a deployment choice puts a player down, if it can be used right now.
+
+```rust
+pub fn deploy_choices(state: &MatchState, team: u8) -> Vec<u16>
+```
+
+Every choice a team could have now, best (nearest the fighting) first.
+
+```rust
+pub fn respawn_at(
+    map: &GameMap,
+    statics: &StaticWorld,
+    state: &MatchState,
+    team: u8,
+    id: u8,
+    enemies: &[Vec3],
+) -> Vec3
+```
+
+Where someone comes back: where they asked to, else as near the fighting as is safe.
+
+```rust
+pub fn battle(rules: Option<Res<Rules>>) -> bool
+```
+
+Run condition.
+
+```rust
+pub fn war_orders(
+    mut orders: MessageReader<CommandEvent>,
+    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    mut state: ResMut<MatchState>,
+    mut players: Query<
+        (
+            &mut Player,
+            &mut Health,
+            &Transform,
+            &mut Arsenal,
+            &mut crate::player::PlayerInput,
+            Has<crate::bots::Bot>,
+        ),
+    >,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: what players ask for.
+
+```rust
+pub fn run_war(
+    time: Res<Time>,
+    (map, content): (Res<Map>, Res<Content>),
+    mut state: ResMut<MatchState>,
+    mut traces: MessageReader<Trace>,
+    mut bursts: MessageReader<Burst>,
+    mut players: Query<
+        (&mut Player, &mut Health, &Transform, &mut Arsenal, &crate::player::PlayerInput),
+    >,
+    mut fx: MessageWriter<FxEvent>,
+    mut rested: Local<f32>,
+)
+```
+
+Authority: works go up, are shot to pieces and look after people; supplies come in.
+
+```rust
+pub struct Raised { /* private fields */ }
+```
+
+How many of the map's own boxes come before the works in [`Statics`].
+
+```rust
+pub fn sync_works(
+    state: Res<MatchState>,
+    mut statics: ResMut<Statics>,
+    nav: Option<ResMut<Nav>>,
+    mut raised: Local<Raised>,
+)
+```
+
+Every machine: the works are part of the solid world, for walking on, hiding behind and
+vaulting over like any wall; and (where there is one) of the bots' map of it.
+
+```rust
+pub fn crush(
+    state: Res<MatchState>,
+    mut blasts: ResMut<Blasts>,
+    mut since: Local<f32>,
+    time: Res<Time>,
+)
+```
+
+Keeps [`Blasts`] (what breaks doors and crates) told of tanks shouldering through things.
+
+
+## `oz_sim::war::air`
+
+Flying: helicopters and the jump jet.
+
+Everything flies towards where its pilot looks. A **helicopter** turns its nose there, goes
+forward, back and sideways with the movement keys, and up and down with its own two. The
+**jet** hovers like one while it is slow; past [`STALL`] its wings carry it and it goes
+where its nose points, climbing and diving with the view.
+
+Hitting something hurts by how hard; with nobody at the stick a helicopter comes down
+fast on its freewheeling rotor, and a jet falls. Runs on the host, and on the machine of a
+guest at the stick.
+
+```rust
+pub struct Air {
+    pub climb: f32,
+    /// Sideways, metres a second.
+    pub slide: f32,
+    /// Half the rotor or the wings, and how high up they are.
+    pub span: f32,
+    pub high: f32,
+    pub jet: bool,
+}
+```
+
+How something flies.
+
+```rust
+pub const CEILING: f32 = 115.0;
+```
+
+Nothing flies higher than this (above the water).
+
+```rust
+pub const STALL: f32 = 24.0;
+```
+
+Below this speed a jet hangs on its nozzles.
+
+```rust
+pub const CRUISE: f32 = 42.0;
+```
+
+What it cruises at with the throttle left alone.
+
+```rust
+pub struct Stick {
+    pub throttle: f32,
+    pub side: f32,
+    /// Up (above zero) or down.
+    pub lift: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+```
+
+What the pilot asks for. `None` in [`Vehicle::fly`]: nobody is at the stick.
+
+* `pub fn from_input(i: &crate::player::PlayerInput) -> Self`
+
+```rust
+pub fn fixed_aim(kind: Kind, yaw: f32, nose: Vec2, look: f32) -> (f32, f32)
+```
+
+Where a fixed gun points: with the nose, but a helicopter's are on mounts that follow the
+pilot's eyes some way up and down.
+
+```rust
+pub fn attitude(yaw: f32, nose: Vec2) -> Quat
+```
+
+How it sits in the air.
+
+```rust
+pub fn skyline(map: &GameMap, statics: &StaticWorld, p: Vec2) -> f32
+```
+
+The highest thing (land or built) within a few metres of `p`.
+
+
+## `oz_sim::war::crew`
+
+Bots in a battle: at the wheel, on the guns, putting up works, and going after armour.
+
+Runs after [`crate::bots::drive_bots`] and takes over the bots it has business with: whoever
+sits in a vehicle, whoever is walking to one, and whoever has a launcher and a tank to use
+it on. Everybody else is left to fight on foot.
+
+```rust
+pub struct Roads { /* private fields */ }
+```
+
+Where something as wide as a tank can go: a coarse grid, and which neighbours each cell can
+be driven to from.
+
+* `pub fn survey(map: &GameMap, statics: &StaticWorld) -> Self`
+* `pub fn route(&self, from: Vec2, to: Vec2, closed: &[(Vec2, f32)]) -> Option<Vec<Vec2>>` - The way from `from` to near `to`, going round `closed` (middle, radius).
+
+```rust
+pub struct Crews { /* private fields */ }
+```
+
+```rust
+pub fn crew_bots(
+    time: Res<Time>,
+    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    state: Res<MatchState>,
+    mut rng: ResMut<SimRng>,
+    bodies: Query<(Entity, &VehicleBody, &Transform), Without<Player>>,
+    mut players: Query<
+        (
+            Entity,
+            &Player,
+            &Health,
+            &Transform,
+            &mut PlayerInput,
+            &Arsenal,
+            Option<&mut Bot>,
+            &crate::player::Mover,
+        ),
+    >,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut crews: Local<Crews>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
+)
+```
+
+```rust
+pub fn exposed(state: &MatchState, id: u8) -> bool
+```
+
+Is this seat somewhere a bot (or anyone) can be shot at?
+
+
+## `oz_sim::war::vehicle`
+
+Vehicles: jeeps, tanks and troop carriers, and the guns that never move.
+
+The host drives them from their crews' ordinary [`PlayerInput`] (forward and back, steer,
+aim, fire); the whole set travels in [`super::WarState`]. Every machine keeps one
+[`VehicleBody`] entity per vehicle, moved smoothly and solid to everything else. The guest
+at the wheel runs the same driving code on its own copy and is eased towards the host's, so
+steering answers at once.
+
+```rust
+pub const EMPTY: u8 = 255;
+```
+
+Nobody in the seat.
+
+```rust
+pub const SEATS: usize = 8;
+```
+
+```rust
+pub enum Kind {
+    Jeep,
+    Tank,
+    Carrier,
+    Nest,
+    FieldGun,
+    /// A small open helicopter: a pilot with miniguns, three riding along.
+    Scout,
+    /// A gunship: rockets for the pilot, an autocannon under the chin for the gunner.
+    Gunship,
+    /// A big one: a gun at each door and five more seats.
+    Transport,
+    /// A jump jet.
+    Jet,
+}
+```
+
+* `pub fn spec(self) -> &'static Spec`
+* `pub fn flies(self) -> bool`
+* `pub fn second_gun(self) -> Option<usize>` - The seat of a second gun with its own mount: on a tank's roof, at the other door.
+* `pub fn arc(self, seat: usize) -> Option<(f32, f32)>` - How far a seat's gun swings: the middle (from straight ahead) and how far either way.
+* `pub fn mobile(self) -> bool`
+
+```rust
+pub enum Gun {
+    /// Nothing at all.
+    None,
+    /// The rider's own weapon.
+    Own,
+    MachineGun,
+    Autocannon,
+    /// A shell: damage, seconds to load.
+    Cannon(f32, f32),
+    /// Fixed to point where the nose does: miniguns, rockets by the dozen, a jet's cannon (and
+    /// its bombs, let go with the grenade key).
+    Minigun,
+    Rockets,
+    Strafe,
+}
+```
+
+What a seat fires.
+
+* `pub fn fixed(self) -> bool`
+* `pub fn magazine(self) -> Option<(u8, f32)>` - How many it fires before it has to be loaded again, and how long that takes.
+
+```rust
+pub struct Seat {
+    /// The sitter's feet, from the middle of the vehicle's foot (x right, -z ahead).
+    pub at: Vec3,
+    /// Behind armour: out of sight, and nothing small gets in.
+    pub shut: bool,
+    pub gun: Gun,
+    /// Where that gun's barrel ends, turned with it: (from the pivot) and the pivot itself.
+    pub muzzle: Vec3,
+    pub pivot: Vec3,
+    pub name: &'static str,
+}
+```
+
+```rust
+pub struct Spec {
+    pub name: &'static str,
+    pub half: Vec3,
+    pub hp: f32,
+    pub speed: f32,
+    pub reverse: f32,
+    pub accel: f32,
+    /// Radians a second at the wheel.
+    pub turn: f32,
+    /// Turns on the spot.
+    pub tracks: bool,
+    /// What gets through of a bullet.
+    pub armour: f32,
+    /// Which seat swings the turret, and how fast (radians a second).
+    pub turret: usize,
+    pub swing: f32,
+    /// Lowest and highest the gun points.
+    pub elevation: (f32, f32),
+    pub seats: &'static [Seat],
+    /// Seconds until a lost one is replaced.
+    pub replace: f32,
+    /// Supplies for destroying one.
+    pub bounty: u16,
+    /// For what flies.
+    pub air: Option<super::air::Air>,
+}
+```
+
+```rust
+pub struct Vehicle {
+    pub id: u16,
+    pub kind: Kind,
+    pub team: u8,
+    /// The middle of its foot, on the ground.
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub speed: f32,
+    /// Where its gun points: yaw (in the world) and pitch.
+    pub turret: f32,
+    pub pitch: f32,
+    /// Below zero: gone, waiting to be replaced. Zero: a burning wreck.
+    pub hp: f32,
+    pub seats: [u8; SEATS],
+    /// Shots its main gun has fired, for the recoil, and those of a second gun on the roof.
+    pub shots: u8,
+    pub roof_shots: u8,
+    /// The work it belongs to (a nest, a field gun); 0 for one that drives.
+    pub work: u16,
+    /// 0..=1: how ready the big gun is (or how much is left of what it fires by the dozen).
+    pub loaded: f32,
+    /// Flying: metres a second, nose up and roll, off the ground, how far the rotor has run up.
+    pub vel: Vec3,
+    pub nose: Vec2,
+    pub aloft: bool,
+    pub power: f32,
+    /// Seconds until it has flares again (see [`crate::homing`]).
+    pub flares: f32,
+    /// What flying into something has cost, not taken off yet.
+    pub crash: f32,
+    pub rounds: u8,
+    pub cooldown: [f32; SEATS],
+    /// Seconds with nobody in it, burning down, or since it was lost.
+    pub idle: f32,
+    pub burning: f32,
+    pub calm: f32,
+    /// Seconds more it counts as pushing at something: ahead (above zero) or behind (below).
+    pub ramming: f32,
+    /// How long it has been struggling to get away from `stood`, and the last two places it had
+    /// all the room it needed.
+    pub jam: f32,
+    pub stood: Vec3,
+    pub roomy: [Option<(Vec3, f32)>; 2],
+    pub fall: f32,
+    pub hurt_by: u8,
+    pub leaving: Vec<u8>,
+    pub home: Option<(Vec3, f32, u8)>,
+}
+```
+
+* `pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self`
+* `pub fn spec(&self) -> &'static Spec`
+* `pub fn forward(&self) -> Vec3`
+* `pub fn crewed(&self) -> bool`
+* `pub fn solid(&self) -> Aabb`
+* `pub fn reachable(&self, feet: Vec3) -> bool` - Close enough to climb in?
+* `pub fn free_seat(&self, from: usize) -> Option<usize>` - The next free seat from `from` on, going round.
+* `pub fn seat_beside(&self, feet: Vec3) -> Option<usize>` - The seat somebody standing at `feet` gets into: the wheel if nobody has it, else whatever is free nearest to them.
+* `pub fn drive(&mut self, map: &GameMap, statics: &StaticWorld, others: &[Aabb], throttle: f32, steer: f32, brake: bool, dt: f32)` - One step of driving. Runs on the host, and on the machine of the guest at the wheel.
+* `pub fn swing(&mut self, yaw: f32, pitch: f32, dt: f32)` - Swings the gun towards where its gunner looks.
+
+```rust
+pub fn ahead(yaw: f32) -> Vec3
+```
+
+```rust
+pub fn attitude(
+    map: &GameMap,
+    statics: &StaticWorld,
+    half: Vec3,
+    pos: Vec3,
+    yaw: f32,
+) -> Quat
+```
+
+How a vehicle standing at `pos` sits on the ground.
+
+```rust
+pub struct VehicleBody {
+    pub id: u16,
+    pub kind: Kind,
+    pub team: u8,
+    pub yaw: f32,
+    pub speed: f32,
+    pub turret: f32,
+    pub pitch: f32,
+    pub hp: f32,
+    pub vel: Vec3,
+    pub nose: Vec2,
+    pub aloft: bool,
+    pub power: f32,
+    // and private fields
+}
+```
+
+A vehicle as this machine shows it, and as things bump into it: exact on the host, smoothed
+on guests. The entity's [`Transform`] is the vehicle's foot and how it sits on the ground.
+
+* `pub fn seat(&self, transform: &Transform, seat: usize) -> Vec3`
+* `pub fn muzzle(&self, transform: &Transform, seat: usize, yaw: f32, pitch: f32) -> Vec3` - Where a seat's gun fires from, pointing along (yaw, pitch).
+
+```rust
+pub fn chase(kind: Kind, seat: usize) -> bool
+```
+
+Does this seat look at its vehicle from behind and above it?
+
+```rust
+pub fn viewpoint(
+    map: &GameMap,
+    statics: &StaticWorld,
+    body: &VehicleBody,
+    transform: &Transform,
+    seat: usize,
+    yaw: f32,
+    pitch: f32,
+) -> Vec3
+```
+
+Where a crew member looks from: over the vehicle from behind for those inside or at the
+wheel, else from their own eyes. Shared with the host, so that a shot goes where the
+crosshair was.
+
+```rust
+pub type Loose = Or<
+    (With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>),
+>;
+```
+
+Everything loose a vehicle bumps into.
+
+```rust
+pub fn drive_vehicles(
+    time: Res<Time>,
+    role: Res<NetRole>,
+    (map, statics): (Res<Map>, Res<Statics>),
+    mut state: ResMut<MatchState>,
+    mut commands: Commands,
+    mut bodies: Query<
+        (Entity, &mut VehicleBody, &mut Transform, &mut Solid),
+        Without<Player>,
+    >,
+    mut players: Query<
+        (
+            &mut Player,
+            &Health,
+            &mut Transform,
+            &mut PlayerInput,
+            Option<&mut Mover>,
+            Option<&mut Remote>,
+            Has<LocalPlayer>,
+            Has<crate::bots::Bot>,
+        ),
+    >,
+    loose: Query<(&Transform, &Solid), (Loose, Without<VehicleBody>, Without<Player>)>,
+)
+```
+
+Every machine: vehicles move, their bodies follow, and their crews go with them.
+
+```rust
+pub fn wear_vehicles(
+    time: Res<Time>,
+    (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
+    mut state: ResMut<MatchState>,
+    mut traces: MessageReader<Trace>,
+    (
+        mut bursts,
+        mut rams,
+    ): (ParamSet<(MessageReader<Burst>, MessageWriter<Burst>)>, Local<Vec<Burst>>),
+    mut players: Query<
+        (&Transform, &mut Health, &mut Player),
+        (Without<Projectile>, Without<crate::structures::Structure>),
+    >,
+    mut moves: Local<Vec<(u8, Vec3)>>,
+    mut fx: MessageWriter<FxEvent>,
+)
+```
+
+Authority: getting out, being shot at, blowing up, running people over, coming back.
+
+```rust
+pub fn set_down(
+    mut state: ResMut<MatchState>,
+    mut players: Query<(&mut Player, &mut Transform, Option<&mut Mover>)>,
+)
+```
+
+Puts down whoever just got out.
+
+```rust
+pub const BOMB_DROP: f32 = 14.0;
+```
+
+How fast a bomb picks up speed on its way down.
+
+```rust
+pub fn loft(far: f32) -> f32
+```
+
+How far to raise a shell to land `far` metres away.
+
+```rust
+pub fn fire_guns(
+    time: Res<Time>,
+    (map, statics): (Res<Map>, Res<Statics>),
+    history: Res<LagHistory>,
+    mut state: ResMut<MatchState>,
+    mut rng: ResMut<SimRng>,
+    (mut ids, mut commands): (ResMut<NetIds>, Commands),
+    bodies: Query<(&VehicleBody, &Transform), Without<Player>>,
+    mut players: Query<
+        (Entity, &mut Player, &mut Health, &Transform, &PlayerInput, Option<&ViewTime>),
+    >,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    mut noises: ResMut<crate::bots::Noises>,
+    (mut traces, mut fx): (MessageWriter<Trace>, MessageWriter<FxEvent>),
+)
+```
+
+Authority: mounted guns.
+
+
+## `oz_sim::war::deploy`
+
+Deployment choices.
+
+```rust
+pub const AUTO: u16 = 0;
+```
+
+```rust
+pub const HQ: u16 = 1;
+```
+
+```rust
+pub const POINT: u16 = 10;
+```
+
+Point `i` is `POINT + i`.
+
+```rust
+pub const GARRISON: u16 = 10_000;
+```
+
+Garrison (work id) and carrier (vehicle id).
+
+```rust
+pub const CARRIER: u16 = 20_000;
+```
+
+
 ## `oz_sim::weapons`
 
 Data-driven weapon firing for every player the authority knows about:
@@ -5618,7 +7894,7 @@ humans, remote clients and bots alike.
 pub fn beam_range(def: &WeaponDef) -> f32
 ```
 
-How far a beam weapon reaches.
+How far a beam weapon reaches: a mining tool's short beam, or a combat laser's range.
 
 ```rust
 pub fn shot_look(def: &WeaponDef) -> ShotLook
@@ -5772,10 +8048,8 @@ pub fn fire_weapons(
             Option<&crate::net::Remote>,
         ),
     >,
-    solids: Query<
-        (&Transform, &Solid),
-        Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>,
-    >,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<OreNode>)>,
+    mut ores: Query<(&Transform, &mut OreNode)>,
     (
         mut hits,
         mut traces,
@@ -5788,6 +8062,7 @@ pub fn fire_weapons(
         Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>,
     ),
     (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
+    mut ore_carry: Local<[f32; 3]>,
 )
 ```
 
@@ -5838,7 +8113,7 @@ ordinary replicated `Enemy` entities whose kind picks the model.
 pub const HORDE_MODS: [ModKind; 9];
 ```
 
-The mods the mod bench sells.
+The mods the mod bench sells (repair and scavenger belong to the other game).
 
 ```rust
 pub fn mod_price(level: u8) -> u32
@@ -6215,11 +8490,30 @@ pub struct Husk {
     pub frenzy: f32,
     /// Seconds reeling, blinded by a flash.
     pub daze: f32,
+    pub idle: f32,
     // and private fields
 }
 ```
 
 A husk's brain (authority only; clients see an `Enemy`).
+
+```rust
+pub const HUSK_LUNGE: f32 = 7.0;
+```
+
+Seconds a husk may get nowhere before it is helped: with a robot close by, it goes over
+whatever is between them; far off, it comes in again elsewhere. So no husk is ever stuck for
+good (a round always ends), and no corner of a map is out of their reach.
+
+```rust
+pub const HUSK_GIVE_UP: f32 = 13.0;
+```
+
+```rust
+pub const HUSK_WAIT: f32 = 50.0;
+```
+
+The same for one outside, tearing at a window (others may be ahead of it).
 
 ```rust
 pub const HUSK_CLIMB: f32 = 1.5;

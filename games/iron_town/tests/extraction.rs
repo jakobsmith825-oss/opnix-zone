@@ -203,7 +203,7 @@ fn back_in_the_lobby(app: &mut App) {
     run(app, 6.0, |_| {});
     assert_eq!(state(app).phase, Phase::Lobby, "the lobby waits for the host to start");
     let rules = app.world().resource::<Rules>();
-    assert!(rules.extract() && rules.run.round == 0, "a fresh run: {:?}", rules.run);
+    assert!(rules.extract && rules.run.round == 0, "a fresh run: {:?}", rules.run);
 }
 
 #[test]

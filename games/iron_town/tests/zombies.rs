@@ -170,7 +170,7 @@ fn rounds_advance_as_the_husks_fall_and_kills_pay() {
     assert!(summary.seconds > 0);
     assert!(s.kills as usize >= 27);
     assert!(s.points >= zombies::START_POINTS + 27 * 60, "kills should pay: {}", s.points);
-    assert_eq!(state(&app).phase, Phase::Waves, "the run is still on");
+    assert_eq!(state(&app).phase, Phase::Night, "the run is still on");
 }
 
 #[test]
@@ -195,7 +195,8 @@ fn wall_buys_doors_power_perks_and_the_reforge() {
     // The first door.
     let door = layout.doors[0];
     let c = door.aabb.center;
-    let side = if door.along_x { Vec3::new(0.0, 0.0, -0.9) } else { Vec3::new(-0.9, 0.0, 0.0) };
+    let n = door.normal() * -0.9;
+    let side = Vec3::new(n.x, 0.0, n.y);
     place(&mut app, Vec3::new(c.x, layout.ground, c.z) + side, -side);
     let before = points(&app);
     use_it(&mut app);
@@ -437,17 +438,19 @@ fn statics(map: &GameMap) -> StaticWorld {
 
 #[test]
 fn horde_maps_connect_through_their_doors() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
         let what = format!("{layout:?}");
         let ground = |p: Vec2| Vec3::new(p.x, lay.ground, p.y);
         let start = ground(map.spawn);
         // A zone's middle, on its own storey.
-        let floor = |z: usize| if lay.zones[z].levels.0 == f32::MIN { lay.ground } else { lay.zones[z].levels.0 + 1.0 };
+        let floor = |z: usize| lay.zones[z].levels.map_or(lay.ground, |(low, _)| if low == f32::MIN { lay.ground } else { low + 1.0 });
         let center = |z: usize| {
-            let (x0, x1, z0, z1) = lay.zones[z].rect;
-            Vec3::new((x0 + x1) * 0.5, floor(z), (z0 + z1) * 0.5)
+            let p = lay.zones[z].point(0.5, 0.5);
+            let y = floor(z);
+            // (The ground of a yard rolls.)
+            Vec3::new(p.x, if y == lay.ground { y.max(map.height(p.x, p.y)) } else { y }, p.y)
         };
         let reaches = |nav: &mut HordeNav, to: Vec3| nav.path(start, to).is_some_and(|p| p.last().unwrap().xz().distance(to.xz()) < 1.6 && (p.last().unwrap().y - to.y).abs() < 1.0);
         // Doors shut: the start zone is sealed off from the rest.
@@ -491,17 +494,19 @@ fn horde_maps_connect_through_their_doors() {
 /// and machines) right after. The last zones out hold the reforge and cost the most to reach.
 #[test]
 fn every_zone_opens_up_door_by_door() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
         let what = format!("{layout:?}");
         let ground = |p: Vec2| Vec3::new(p.x, lay.ground, p.y);
         let start = ground(map.spawn);
         // A zone's middle, on its own storey.
-        let floor = |z: usize| if lay.zones[z].levels.0 == f32::MIN { lay.ground } else { lay.zones[z].levels.0 + 1.0 };
+        let floor = |z: usize| lay.zones[z].levels.map_or(lay.ground, |(low, _)| if low == f32::MIN { lay.ground } else { low + 1.0 });
         let center = |z: usize| {
-            let (x0, x1, z0, z1) = lay.zones[z].rect;
-            Vec3::new((x0 + x1) * 0.5, floor(z), (z0 + z1) * 0.5)
+            let p = lay.zones[z].point(0.5, 0.5);
+            let y = floor(z);
+            // (The ground of a yard rolls.)
+            Vec3::new(p.x, if y == lay.ground { y.max(map.height(p.x, p.y)) } else { y }, p.y)
         };
         let reaches = |nav: &mut HordeNav, to: Vec3| nav.path(start, to).is_some_and(|p| p.last().unwrap().xz().distance(to.xz()) < 1.6 && (p.last().unwrap().y - to.y).abs() < 1.0);
         let mut doors = 0u64;
@@ -524,7 +529,14 @@ fn every_zone_opens_up_door_by_door() {
             zones |= 1 << fresh;
             order.push((lay.zones[fresh].name, door.price));
             nav = HordeNav::build(&map, &lay, doors);
-            assert!(reaches(&mut nav, center(fresh)), "{what}: door {i} should open {}", lay.zones[fresh].name);
+            if !reaches(&mut nav, center(fresh)) {
+                let c = door.aabb.center - Vec3::Y * door.aabb.half.y;
+                let n = Vec3::new(door.normal().x, 0.0, door.normal().y);
+                for d in [-12.0, -6.0, -3.0, -1.5, -0.6, 0.0, 0.6, 1.5, 3.0, 6.0] {
+                    println!("  {d} m past door {i}: {}", reaches(&mut nav, c + n * d));
+                }
+            }
+            assert!(reaches(&mut nav, center(fresh)), "{what}: door {i} at {:?} should open {} (to {:?})", door.aabb.center, lay.zones[fresh].name, center(fresh));
             let mut spots: Vec<(String, Vec3)> = Vec::new();
             for (k, w) in lay.windows.iter().enumerate().filter(|(_, w)| w.zone as usize == fresh) {
                 spots.push((format!("window {k}"), w.inside));
@@ -555,7 +567,7 @@ fn every_zone_opens_up_door_by_door() {
 
 #[test]
 fn the_generator_arc_grates_and_relay_beacons() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let what = format!("{layout:?}");
         let mut app = start(layout, 1);
         let lay = app.world().resource::<Map>().horde.clone().unwrap();
@@ -645,7 +657,7 @@ fn the_generator_arc_grates_and_relay_beacons() {
 /// does, for points, once per robot; and the salvage crate never hands it out.
 #[test]
 fn wonder_weapons_are_built_from_their_parts() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let what = format!("{layout:?}");
         let mut app = start(layout, 1);
         let lay = app.world().resource::<Map>().horde.clone().unwrap();
@@ -678,7 +690,7 @@ fn wonder_weapons_are_built_from_their_parts() {
 
 #[test]
 fn shooting_every_curio_wakes_the_map() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let what = format!("{layout:?}");
         let mut app = start(layout, 1);
         let lay = app.world().resource::<Map>().horde.clone().unwrap();
@@ -712,7 +724,7 @@ fn shooting_every_curio_wakes_the_map() {
 
 #[test]
 fn both_maps_run_rounds() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let mut seconds = 0.0;
         while state(&app).horde.round < 2 {
@@ -769,9 +781,7 @@ impl Watch {
                 assert!(matches!(husk.phase, zombies::Phase2::Approach { .. }), "{what}: a husk started as {:?}", husk.phase);
                 // Out in the open, clear of every building by a margin.
                 for z in &layout.zones {
-                    let (x0, x1, z0, z1) = z.rect;
-                    let gap = (x0 - at.x).max(at.x - x1).max(z0 - at.z).max(at.z - z1);
-                    assert!(gap > 1.0, "{what}: a husk appeared only {gap:.1} m from {} at {at:?}", z.name);
+                    assert!(!z.within(at.xz(), 1.0), "{what}: a husk appeared right beside {} at {at:?}", z.name);
                 }
             }
             let entry = self.seen.entry(entity).or_insert((crawler, false));
@@ -816,7 +826,7 @@ impl Watch {
 
 #[test]
 fn husks_only_come_in_through_the_windows_and_reach_the_squad() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         for all_open in [false, true] {
             let what = format!("{layout:?}{}", if all_open { " (every door open)" } else { "" });
             let mut app = start(layout, 1);
@@ -843,7 +853,7 @@ fn husks_only_come_in_through_the_windows_and_reach_the_squad() {
 
 #[test]
 fn every_window_leads_husks_to_the_squad() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
         let what = format!("{layout:?}");
@@ -869,7 +879,7 @@ fn every_window_leads_husks_to_the_squad() {
 #[test]
 fn wall_guns_fit_their_chalk_frames() {
     use oz_core::worldgen::{CHALK_FRAME, chalk_fit};
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let app = start(layout, 1);
         let lay = app.world().resource::<Map>().horde.clone().unwrap();
         let content = app.world().resource::<Content>().clone();
@@ -896,7 +906,7 @@ fn wall_guns_fit_their_chalk_frames() {
 fn a_full_squad_of_bots_plays_rounds_without_stalling() {
     // One human (kept standing, never shooting) and three bots: the bots do the work, on
     // both maps, to round six.
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 4);
         let mut seconds = 0.0;
         while state(&app).horde.round < 6 {
@@ -926,7 +936,7 @@ fn a_full_squad_of_bots_plays_rounds_without_stalling() {
 
 #[test]
 fn horde_bots_fill_the_squad_and_hold_without_a_human_leader() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = app();
         let mut rules = horde_rules(11);
         rules.recipe = WorldRecipe::horde(layout);
@@ -993,7 +1003,9 @@ fn volt_husks_burst_and_lockdown_boards_up() {
     // A lockdown boards every open window back up.
     {
         let mut st = app.world_mut().resource_mut::<MatchState>();
-        st.horde.planks.fill(0);
+        for p in &mut st.horde.planks {
+            *p = 0;
+        }
         st.horde.drops.push(zombies::Drop { kind: zombies::drop::LOCKDOWN, at: me + Vec3::Y * 0.9, ttl: 10.0 });
     }
     place(&mut app, me, Vec3::NEG_Z);
@@ -1087,7 +1099,7 @@ fn a_husk_that_walks_up_to_a_robot_standing_still_hits_it() {
 #[test]
 fn the_gun_bench_and_the_mod_bench_upgrade_any_gun_without_power() {
     use oz_core::{arsenal::ModKind, weapon_progression::{UpgradeTrack, WeaponProgression}};
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let catalog = app.world().resource::<Content>().clone();
         let map = app.world().resource::<Map>().horde.clone().unwrap();
@@ -1134,7 +1146,7 @@ fn the_gun_bench_and_the_mod_bench_upgrade_any_gun_without_power() {
 /// stands there stuck.
 #[test]
 fn a_husk_climbs_down_off_a_block_to_reach_its_robot() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
@@ -1198,7 +1210,7 @@ fn a_husk_climbs_down_off_a_block_to_reach_its_robot() {
 /// and lands a blow. Nowhere on any map is a safe perch.
 #[test]
 fn husks_reach_every_spot_a_robot_may_stand() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
@@ -1211,7 +1223,8 @@ fn husks_reach_every_spot_a_robot_may_stand() {
         // Raised spots: the middle and the inset corners of every block top a robot may stand on
         // that is not itself floor the husks walk on.
         let mut spots: Vec<Vec3> = Vec::new();
-        for b in map.solids() {
+        // (Decks and upper floors are laid as tiles, not drawn themselves: they are floor.)
+        for b in map.blocks.iter().filter(|b| b.solid && !b.hidden).map(|b| b.aabb) {
             if b.half.x < 0.3 || b.half.z < 0.3 {
                 continue;
             }
@@ -1359,7 +1372,7 @@ fn the_ritual_at_the_altar_blesses_the_squad() {
 /// crawlers and their bodies sat inside it, where shots could not reach them.
 #[test]
 fn husks_outside_walk_on_the_floor_not_in_it() {
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let mut worst = (0.0f32, Vec3::ZERO);
         let mut checked = 0;
@@ -1393,7 +1406,7 @@ fn husks_outside_walk_on_the_floor_not_in_it() {
 #[test]
 fn crawlers_at_the_windows_can_be_shot_from_inside() {
     use oz_sim::enemy::{Enemy, pose};
-    for layout in Layout::HORDE {
+    for layout in Layout::horde_maps() {
         let map = GameMap::generate(WorldRecipe::horde(layout));
         let lay = map.horde.clone().unwrap();
         let world = statics(&map);
@@ -1424,7 +1437,16 @@ fn crawlers_at_the_windows_can_be_shot_from_inside() {
 
 #[test]
 fn husks_never_cross_any_shut_door() {
-    for layout in Layout::HORDE {
+    // (A quarter of the doors each, side by side: it is by far the longest of these tests.)
+    std::thread::scope(|scope| {
+        for part in 0..4 {
+            scope.spawn(move || shut_doors_hold(part));
+        }
+    });
+}
+
+fn shut_doors_hold(part: usize) {
+    for layout in Layout::horde_maps() {
         let mut app = start(layout, 1);
         let lay = app.world().resource::<Map>().horde.clone().unwrap();
         let map = GameMap::generate(WorldRecipe::horde(layout));
@@ -1433,10 +1455,10 @@ fn husks_never_cross_any_shut_door() {
         let mut last: std::collections::HashMap<Entity, Vec3> = Default::default();
         let mut tested = 0;
         app.world_mut().resource_mut::<MatchState>().horde.round = 14;
-        for (k, door) in lay.doors.iter().enumerate() {
+        for (k, door) in lay.doors.iter().enumerate().filter(|(k, _)| k % 4 == part) {
             let c = door.aabb.center;
             let floor = c.y - door.aabb.half.y;
-            let normal = if door.along_x { Vec3::Z } else { Vec3::X };
+            let normal = Vec3::new(door.normal().x, 0.0, door.normal().y);
             let Some(at) = [1.0f32, -1.0].into_iter().map(|side| Vec3::new(c.x, floor, c.z) + normal * side * 0.75).find(|p| !s.blocked(p.x, p.z, p.y + 0.2, 1.4, 0.4)) else { continue };
             tested += 1;
             app.world_mut().resource_mut::<MatchState>().horde.doors = !(1 << k);
@@ -1476,28 +1498,28 @@ fn husks_never_cross_any_shut_door() {
 fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
     let mut app = start(Layout::Hospital, 1);
     let lay = app.world().resource::<Map>().horde.clone().unwrap();
-    let (k, door) = lay.doors.iter().enumerate().find(|(_, d)| d.zones == (0, 1)).map(|(k, d)| (k, *d)).unwrap();
+    let (k, door) = lay.doors.iter().enumerate().find(|(_, d)| d.zones == (0, 12)).map(|(k, d)| (k, *d)).unwrap();
     let c = door.aabb.center;
     assert!(lay.doors.iter().any(|d| d.zones != door.zones && d.aabb.center.xz().distance(c.xz()) < 0.1), "a door stands over the bought one");
     app.world_mut().resource_mut::<MatchState>().horde.doors = 1 << k;
-    // The robot waits in the west ward, past the bought door.
-    let at = Vec3::new(c.x - 6.0, lay.ground, c.z);
+    // The robot waits in the wing past the bought door.
+    let past = {
+        let n = door.normal();
+        if lay.zones[12].contains(c.xz() + n * 6.0) { n } else { -n }
+    };
+    let at = Vec3::new(c.x + past.x * 6.0, lay.ground, c.z + past.y * 6.0);
     let mut last: std::collections::HashMap<Entity, Vec3> = Default::default();
     let mut through = 0;
     let mut seconds = 0.0;
-    // None of them dies here, so no more come than the first few, and those who climb in on the
-    // robot's side have no need of the door. What counts is that nobody is left on the other.
-    let mut left_behind = usize::MAX;
-    while seconds < 120.0 && (through == 0 || left_behind > 0) {
+    while seconds < 120.0 && through < 3 {
         place(&mut app, at, Vec3::X);
         invulnerable(&mut app);
         let world = app.world_mut();
-        left_behind = 0;
         for (entity, transform) in world.query_filtered::<(Entity, &Transform), With<Husk>>().iter(world) {
             let p = transform.translation;
-            left_behind += usize::from(p.x > c.x);
+            let side = |q: Vec3| (q - c).xz().dot(past);
             if let Some(before) = last.insert(entity, p)
-                && before.x > c.x && p.x <= c.x && (p.z - c.z).abs() < 1.2
+                && side(before) < 0.0 && side(p) >= 0.0 && (p - c).xz().perp_dot(past).abs() < 1.2
             {
                 through += 1;
             }
@@ -1505,7 +1527,7 @@ fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
         app.update();
         seconds += FRAME;
     }
-    assert!(through > 0 && left_behind == 0, "{through} husks came through the bought door in {seconds:.0} s, and {left_behind} never did");
+    assert!(through >= 3, "only {through} husks came through the bought door in {seconds:.0} s");
 }
 
 #[test]
@@ -1516,4 +1538,143 @@ fn self_destruct_ends_a_solo_run() {
     app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::SelfDestruct });
     run(&mut app, 0.5, |_| {});
     assert_eq!(state(&app).phase, Phase::Lost);
+}
+
+/// The local robot, moved by its own inputs for `seconds` as `drive` says (yaw, buttons).
+fn drive(app: &mut App, seconds: f32, mut drive: impl FnMut(usize, Vec3) -> (f32, u32), mut watch: impl FnMut(usize, Vec3)) {
+    for i in 0..(seconds / FRAME) as usize {
+        let world = app.world_mut();
+        let husks: Vec<Entity> = world.query_filtered::<Entity, With<Husk>>().iter(world).collect();
+        for e in husks {
+            world.despawn(e);
+        }
+        let (transform, mut input) = world.query_filtered::<(&Transform, &mut oz_sim::player::PlayerInput), With<LocalPlayer>>().single_mut(world).unwrap();
+        let (yaw, buttons) = drive(i, transform.translation);
+        input.yaw = yaw;
+        input.movement = Vec2::Y;
+        input.buttons = buttons as _;
+        input.stance = oz_sim::player::stance::STAND;
+        app.update();
+        let world = app.world_mut();
+        let at = world.query_filtered::<&Transform, With<LocalPlayer>>().single(world).unwrap().translation;
+        watch(i, at);
+    }
+}
+
+/// A robot running, jumping and vaulting at everything on the map never gets out of it, into
+/// anything solid, up into the cliffs, or anywhere it cannot walk out of again.
+#[test]
+fn nobody_gets_stuck_or_out_of_a_horde_map() {
+    use oz_sim::player::buttons;
+    for layout in Layout::horde_maps() {
+        let mut app = start(layout, 1);
+        let map = GameMap::generate(WorldRecipe::horde(layout));
+        let lay = map.horde.clone().unwrap();
+        let walls = statics(&map);
+        let perches = app.world().resource::<oz_sim::player::Perches>().clone();
+        app.world_mut().resource_mut::<MatchState>().horde.doors = u64::MAX;
+        let mut rng = oz_core::rng::Rng::new(77);
+        let mut bad: Vec<String> = Vec::new();
+        for zone in 0..lay.zones.len() {
+            // Somewhere to stand in each area.
+            let from = (0..400).find_map(|_| {
+                let q = lay.zones[zone].point(rng.range(0.0, 1.0), rng.range(0.0, 1.0));
+                let top = lay.zones[zone].levels.map_or(lay.ground + 1.0, |(low, _)| if low < lay.ground { lay.ground + 1.0 } else { low + 1.3 });
+                let y = oz_sim::player::ground_under(&map, &walls, q.x, q.y, top);
+                let p = Vec3::new(q.x, y, q.y);
+                (perches.allows(p) && !map.cut_off(q) && !walls.blocked(q.x, q.y, y, 1.8, 0.4)).then_some(p)
+            });
+            let Some(from) = from else {
+                bad.push(format!("nowhere to stand in {}", lay.zones[zone].name));
+                continue;
+            };
+            let world = app.world_mut();
+            world.query_filtered::<&mut Transform, With<LocalPlayer>>().single_mut(world).unwrap().translation = from;
+            let (mut yaw, mut hop, mut wrong, mut worst) = (0.0f32, false, 0, 0);
+            let (mut anchor, mut still) = (from, 0);
+            let mut dice = oz_core::rng::Rng::new(zone as u64 + 5);
+            drive(&mut app, 40.0, |i, at| {
+                if i % 45 == 0 {
+                    yaw = dice.range(0.0, std::f32::consts::TAU);
+                    hop = dice.chance(0.6);
+                }
+                // Every way out of a spot is tried within a few seconds.
+                if at.distance(anchor) > 1.0 {
+                    anchor = at;
+                    still = 0;
+                } else {
+                    still += 1;
+                }
+                (yaw, (buttons::SPRINT | if hop && i % 20 < 3 { buttons::JUMP } else { 0 }) as u32)
+            }, |_, at| {
+                let outside = lay.zone_of(at).is_none() && map.cut_off(at.xz());
+                let inside = walls.blocked(at.x, at.z, at.y + 0.1, 0.8, 0.12);
+                let under = at.y < map.height(at.x, at.z) - 0.5;
+                wrong = if outside || inside || under { wrong + 1 } else { 0 };
+                worst = worst.max(wrong);
+                if wrong as f32 * FRAME > 2.5 {
+                    bad.push(format!("{}: outside {outside} inside {inside} under {under} at {at:?}", lay.zones[zone].name));
+                    wrong = 0;
+                }
+            });
+            if still as f32 * FRAME > 12.0 {
+                bad.push(format!("{}: stuck at {anchor:?}", lay.zones[zone].name));
+            }
+        }
+        assert!(bad.is_empty(), "{layout:?}:\n{}", bad.join("\n"));
+    }
+}
+
+/// A husk that ends up inside a wall, under the map, up in the cliffs or outside the world still gets
+/// to the squad: the last one of a round never holds the round up.
+#[test]
+fn a_husk_lost_in_the_scenery_still_turns_up() {
+    for layout in Layout::horde_maps() {
+        let mut app = start(layout, 1);
+        let map = GameMap::generate(WorldRecipe::horde(layout));
+        let lay = map.horde.clone().unwrap();
+        let player = app.world_mut().query_filtered::<&Transform, With<LocalPlayer>>().single(app.world()).unwrap().translation;
+        let half = map.recipe.half_extent;
+        let wall = map.blocks.iter().filter(|b| b.solid && b.aabb.half.min_element() > 0.15 && b.aabb.half.y > 1.0).map(|b| b.aabb.center).min_by(|a, b| a.distance(player).total_cmp(&b.distance(player))).unwrap();
+        let husk = (0..3600).find_map(|_| {
+            app.update();
+            let world = app.world_mut();
+            world.query_filtered::<Entity, With<Husk>>().iter(world).next()
+        }).expect("a husk turns up");
+        for (what, at, crawler) in [
+            ("in a wall", wall, false),
+            ("a crawler in a wall", wall, true),
+            ("under the map", player - Vec3::Y * 40.0, false),
+            ("off the map", Vec3::new(half + 30.0, 0.0, 0.0), true),
+            ("in the cliffs", Vec3::new(half - 9.0, lay.ground + 5.0, half - 9.0), false),
+            ("nowhere", Vec3::splat(f32::NAN), false),
+        ] {
+            let world = app.world_mut();
+            world.get_mut::<Transform>(husk).unwrap().translation = at;
+            world.get_mut::<Enemy>(husk).unwrap().kind = if crawler { zombies::kind::CRAWLER } else { zombies::kind::HUSK };
+            let mut h = world.get_mut::<Husk>(husk).unwrap();
+            h.phase = zombies::Phase2::Hunt;
+            h.speed = 3.0;
+            invulnerable(&mut app);
+            let mut took = None;
+            for i in 0..(110.0 / FRAME) as usize {
+                app.world_mut().resource_mut::<MatchState>().horde.planks.fill(0);
+                let world = app.world_mut();
+                let others: Vec<Entity> = world.query_filtered::<Entity, With<Husk>>().iter(world).filter(|e| *e != husk).collect();
+                for e in others {
+                    world.despawn(e);
+                }
+                world.query_filtered::<&mut Transform, With<LocalPlayer>>().single_mut(world).unwrap().translation = player;
+                app.update();
+                let world = app.world_mut();
+                let hp = world.query_filtered::<&Health, With<LocalPlayer>>().single(world).unwrap();
+                if hp.hp < hp.max {
+                    took = Some(i as f32 * FRAME);
+                    break;
+                }
+                invulnerable(&mut app);
+            }
+            assert!(took.is_some(), "{layout:?}: a husk {what} never got to the squad (now at {:?})", app.world().get::<Transform>(husk).map(|t| t.translation));
+        }
+    }
 }

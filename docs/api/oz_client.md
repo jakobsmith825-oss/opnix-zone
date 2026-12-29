@@ -24,6 +24,7 @@ same components, this crate does not care which side of the network it is on.
 * [`showroom`] - an off-screen stage behind menus, lobby and gunsmith.
 * [`objectives`] - domination flags, search and destroy's bomb, rounds and markers.
 * [`menu`], [`lobby`], [`naming`], [`loadout`], [`gunsmith`], [`stations`], [`hud`] - the screens.
+* [`war`] - the battlefield: vehicles, field works, building and deploying.
 * [`retro`] - the ordered-dither post-process.
 * [`audio`] - procedural sound playback.
 
@@ -108,20 +109,168 @@ pub struct AnnouncerPlugin;
 ```
 
 
+## `oz_client::art`
+
+Turns block models into GPU meshes.
+
+Performance is the point of this module. A model with thirty parts is
+*baked* into at most four meshes (lit body, unlit glow, and two leg
+groups), all vertex-coloured so the entire game shares two materials.
+Identical models share mesh handles, which lets the renderer batch a horde
+of a thousand enemies into a handful of instanced draw calls.
+
+```rust
+pub const COAT: f32 = -1.0;
+```
+
+Finishes that move with what they are on, unlike the textures of walls and floors (see
+`surfaces.wesl`): a camouflaged coat with scratches, the same with mud up its lower half, and
+plain wear.
+
+```rust
+pub const MUDDY_COAT: f32 = -2.0;
+```
+
+```rust
+pub const WORN: f32 = -3.0;
+```
+
+```rust
+pub const MUDDY: f32 = -4.0;
+```
+
+```rust
+pub const BURNT: f32 = -5.0;
+```
+
+```rust
+pub fn muddy(baked: &Baked, meshes: &mut Assets<Mesh>)
+```
+
+Mud on the lower half of a baked model (whose origin is on the ground).
+
+```rust
+pub struct MeshBuilder { /* private fields */ }
+```
+
+Accumulates painted primitives into one vertex-coloured mesh.
+
+* `pub fn is_empty(&self) -> bool`
+* `pub fn build(self) -> Mesh`
+* `pub fn build_fixed(self) -> Option<(Mesh, Aabb)>` - For something that stays where it is and as it is: only the GPU keeps the vertices, so the bounds come with it. None if there is nothing in it.
+
+```rust
+pub const NORMAL: MeshVertexAttribute;
+```
+
+Normals and colours in half the space (the shaders see the same numbers): a large map has
+many millions of vertices.
+
+```rust
+pub const COLOR: MeshVertexAttribute;
+```
+
+```rust
+pub fn small_normal(n: &[f32; 3]) -> [i16; 4]
+```
+
+```rust
+pub fn small_color(c: &[f32; 4]) -> [u16; 4]
+```
+
+```rust
+pub fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb>
+```
+
+```rust
+pub fn fixed_usage() -> RenderAssetUsages
+```
+
+Where the vertices of the fixed world are kept: on the GPU alone (or, for counting them,
+here as well).
+
+```rust
+pub const KEEP_FOR_BOUNDS: RenderAssetUsages = RenderAssetUsages::all();
+```
+
+Meshes that move about keep their vertex data on the CPU as well as the GPU. Bevy can only
+compute a mesh's bounding box (used for culling) while that data exists,
+and shared meshes are spawned long after they are built: without it,
+robots and props were culled while in plain view and flickered in and out.
+
+```rust
+pub fn linear(paint: Paint) -> [f32; 4]
+```
+
+```rust
+pub struct Baked {
+    pub lit: Option<Handle<Mesh>>,
+    pub unlit: Option<Handle<Mesh>>,
+    /// Leg parts, split by gait phase so each group swings as one entity.
+    pub legs: [Option<Handle<Mesh>>; 2],
+    pub extras: Vec<Part>,
+}
+```
+
+A model ready to spawn: shared mesh handles plus the few parts that animate on their own.
+
+```rust
+pub struct LegGroup(pub usize);
+```
+
+One half of an enemy's legs. Animated by `actors`.
+
+```rust
+pub struct AnimPart {
+    pub anim: Anim,
+    pub base: Transform,
+}
+```
+
+A part that animates on its own (spinning drill bit, pulsing core).
+
+```rust
+pub struct Art {
+    /// White materials: vertex colours carry all the colour.
+    pub lit: Handle<StandardMaterial>,
+    pub unlit: Handle<StandardMaterial>,
+    // and private fields
+}
+```
+
+* `pub fn glowing(&self) -> impl Iterator<Item = (Paint, &Handle<StandardMaterial>)>` - The self-lit paints' materials, with their paints.
+* `pub fn primitive(&self, shape: Shape) -> Handle<Mesh>`
+* `pub fn paint(&self, paint: Paint) -> Handle<StandardMaterial>` - Solid-colour material for stand-alone primitives (particles, tracers, animated parts).
+* `pub fn add_part(&self, builder: &mut MeshBuilder, part: &Part, offset: Transform)`
+* `pub fn add_box(&self, builder: &mut MeshBuilder, center: Vec3, half: Vec3, paint: Paint, skip: u8)` - An upright box without the faces nobody can see: bit `i` of `skip` leaves out face `i` (+x, -x, +y, -y, +z, -z).
+* `pub fn add_triangle(&self, builder: &mut MeshBuilder, [a, b, c, ]: [Vec3; 3], paint: Paint)` - One flat triangle, facing the way it winds (counter-clockwise from the front).
+* `pub fn add_hull(&self, builder: &mut MeshBuilder, hull: &Hull, offset: Transform)` - A fused solid: its convex hull, faceted.
+* `pub fn add_model(&self, lit: &mut MeshBuilder, unlit: &mut MeshBuilder, model: &BlockModel, offset: Transform)` - Merges a whole model (any paints) into lit and unlit builders at `offset`.
+* `pub fn bake(&self, model: &BlockModel, meshes: &mut Assets<Mesh>) -> Baked`
+* `pub fn bake_plain(&self, model: &BlockModel, least: f32, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>>` - The lit part of a model for seeing from afar: nothing thinner than `least` metres, and no edges taken off. None if nothing is left.
+* `pub fn spawn(&self, commands: &mut Commands, root: Entity, baked: &Baked)` - Attaches a baked model's meshes as children of `root`.
+
+```rust
+pub struct ArtPlugin;
+```
+
+
 ## `oz_client::audio`
 
-Sound playback. Every sound is synthesised at startup by `oz_core::synth`.
+Sound playback. Every sound is synthesised by `oz_core::synth`, on background threads while
+the game starts (what the menu needs first), so nobody waits for it.
 
-* **Spatial:** sounds with a position are panned between the ears and fade
-  with distance (full volume within ~12 m, inverse-square beyond).
-* **Acoustic space:** each positional sound picks a take rendered for where
-  it happens - open air, a room (short reverb) or far away (dull, with a
-  long tail). A wall between it and you muffles it further.
+* **Distance:** a sound with a position is panned between the ears, fades as far as it
+  carries ([`Sfx::carry`]: feet a dozen metres, guns across the valley), loses its edge on
+  the way, and takes its time: a blast 300 m off is seen before it is heard.
+* **Place:** a shot is only the shot; what comes back of it ([`Sfx::Tail`]) depends on
+  where you stand - a room, a street or open country. A wall in between muffles.
+* **Mix:** levels are made in the synthesiser. Blasts and gunfire push the surroundings
+  down for a moment, a flashbang or a near miss leaves the ears dull and ringing, and when
+  there is more going on than anyone could tell apart, the quietest is left out.
 * **Variety:** busy sounds have several takes plus a little random pitch.
-* **Ears:** a flashbang leaves everything muffled under a ringing tone.
-* **Ambience:** surf, wind, rain (thunder now and then), birds by day, a
-  machine drone at night - mixed by weather, time of day and whether you
-  are indoors.
+* **Ambience:** wind, rain (on the roof, when there is one), surf by the sea, birds by day,
+  a machine drone at night, the quiet of rooms - and music in the menus.
 * **Sound packs:** any sound can be replaced by recordings. Put WAV files
   in a `sounds` folder (next to the game, in the working directory, or in
   the settings folder) named after the sound - `shot_3.wav`, `step.wav`,
@@ -143,6 +292,12 @@ pub fn file_name(sfx: Sfx) -> String
 ```
 
 The file name a sound pack uses for a sound: `Shot(3)` -> `shot_3`, `StepWood` -> `step_wood`.
+
+```rust
+pub fn underfoot(map: &World, statics: &StaticWorld, feet: Vec3) -> Sfx
+```
+
+What a step on this spot sounds like.
 
 
 ## `oz_client::avatar`
@@ -176,6 +331,15 @@ pub struct RobotParts { /* private fields */ }
 pub struct Pose {
     /// Signed ground speed along the facing direction, m/s.
     pub speed: f32,
+    /// Ground speed sideways, m/s (right is positive).
+    pub strafe: f32,
+    /// Off the ground, and how fast it is rising or falling (m/s).
+    pub airborne: bool,
+    pub rise: f32,
+    /// How fast the body turns on the spot (radians a second, left is positive).
+    pub turning: f32,
+    /// How long the gun in its hands takes to reload, in seconds (0: unknown).
+    pub reload_time: f32,
     pub stance: u8,
     pub pitch: f32,
     pub aiming: bool,
@@ -194,12 +358,44 @@ pub struct Pose {
     pub blind: bool,
     /// Force a face (showroom); otherwise the face follows events.
     pub face: Option<usize>,
+    /// In a vehicle: 1 sitting in it, 2 standing at its gun; and both hands busy with it.
+    pub seated: u8,
+    pub unarmed: bool,
+    /// Where the boots of somebody sitting are, over their seat's foot.
+    pub sole: Option<f32>,
+    /// Under a roof too low for antennae (or on the way there).
+    pub low: bool,
+    /// Which way the vehicle or its gun turns the body, and where it wants the hands: both from
+    /// this robot's feet, facing where it looks.
+    pub frame: Option<Quat>,
+    pub hands: Option<[Vec3; 2]>,
+    /// How far the body still is from where it belongs, on its way into or out of a seat.
+    pub hop: Vec3,
+    /// On the way there hand over hand (with `frame` and `hands`): the soles, how far it leans
+    /// forward, and the hips from the body's origin.
+    pub climb: Option<Climb>,
+    /// Walking somewhere: which way the body faces, from where the player looks.
+    pub heading: Option<f32>,
+    /// The gun hangs on its back.
+    pub slung: bool,
     /// Holding a rocket tube: carried up on the shoulder instead of at the hip.
     pub shoulder: bool,
 }
 ```
 
 What a robot should be doing. Filled from gameplay for players, or set directly in the showroom.
+
+```rust
+pub struct Climb {
+    pub feet: [Vec3; 2],
+    pub lean: f32,
+    pub hips: Vec3,
+    /// How far the knees point out to the sides.
+    pub splay: f32,
+}
+```
+
+See [`Pose::climb`].
 
 ```rust
 pub struct Rig {
@@ -237,6 +433,16 @@ pub fn team_light(team: u8) -> Paint
 The glowing team colour: unlit, so it reads in shade, at dusk and at range.
 
 ```rust
+pub fn bake_robots(
+    mut commands: Commands,
+    art: Res<Art>,
+    mut meshes: ResMut<Assets<Mesh>>,
+)
+```
+
+Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
+
+```rust
 pub fn spawn_robot(
     commands: &mut Commands,
     art: &Art,
@@ -267,6 +473,7 @@ A robot's shoulder lamp: the beam other players see coming round a corner at nig
 ```rust
 pub fn animate_rigs(
     time: Res<Time>,
+    mut trace: Local<Option<bool>>,
     mut rigs: Query<(&mut Rig, &Pose)>,
     mut transforms: Query<&mut Transform, Without<Rig>>,
     mut visibility: Query<&mut Visibility, Without<Rig>>,
@@ -394,12 +601,13 @@ pub enum Action {
     Suppressor,
     Flashlight,
     ScopeZoom,
+    Field,
 }
 ```
 
 Everything a player can rebind.
 
-* `pub const ALL: [Action; 24]`
+* `pub const ALL: [Action; 25]`
 * `pub fn title(self) -> &'static str` - Shown on the controls screen.
 
 ```rust
@@ -574,6 +782,31 @@ pub struct ChatPlugin;
 ```
 
 
+## `oz_client::clipboard`
+
+The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no
+clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting
+finds nothing.
+
+```rust
+pub fn copy(text: &str) -> bool
+```
+
+Puts `text` on the clipboard; false if there is none.
+
+```rust
+pub fn paste() -> Option<String>
+```
+
+The clipboard's text, trimmed of whitespace and line breaks (`None` if empty or missing).
+
+```rust
+pub fn clean(text: &str) -> String
+```
+
+Pasted text on one line: no surrounding whitespace, inner line breaks dropped.
+
+
 ## `oz_client::cover`
 
 Snap-to-cover, in the style of the third-person cover shooters.
@@ -684,13 +917,38 @@ Developer test hooks driven by environment variables. None of this runs unless a
   `OPNIX_ADS_FIRE=1`: trigger held).
 * `OPNIX_SHATTER_CARS=secs`: (offline host) every car's windows shatter that many seconds
   into the live match, for photographing the glass going.
+* `OPNIX_SCRIPT="3 pad South; 4 shot a.png; 5 quit"`: plays the whole program with a made
+  controller, each command at its second (see [`script`]).
 * `OPNIX_DOWN_TEST=1`: (offline host, a mode with revives) the nearest other robot is
   brought 5 m in front of you, shot down at 4 s and finished off at 7 s, for checking that
   a robot already down dies where it lies.
+* `OPNIX_GARAGE=dir`: pictures of every vehicle from all round, taken in the menus, then quits.
+  (`OPNIX_GARAGE_KINDS=Tank,Jeep`; with a `!` it is burnt out, with a `1` on the other side.)
+* `OPNIX_CREW=30:20:4,...`: a camera beside whatever you ride in (yaw and lift in degrees, metres
+  off), a new one every four seconds.
+* `OPNIX_WAR=what,...`: (offline host, Battlefield) `rich`: supplies to spend; `works`: one of
+  every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
+  you start in one; `wreck`: the vehicle nearest you
+  is badly hurt after ten seconds; `burn`: another burns out; `pop`: a tank ahead of you is hit,
+  then blows up; `field`: your vehicle starts out in the open; `die`: you do; `drop`: you fall
+  from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
+  you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
+* `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
+  seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
+  second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
+* `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
+  speed.
 
 ```rust
 pub struct DevShotsPlugin;
 ```
+
+```rust
+pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>)
+```
+
+Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
+readability and is written as `.ppm` beside it.
 
 
 ## `oz_client::dizzy`
@@ -795,9 +1053,9 @@ Which page of the shop is open.
 ## `oz_client::frametime`
 
 `OPNIX_FRAMETIME=secs`: a developer's frame-cost probe. Once the match is live it counts
-frames for that many seconds (after a 3 s settle) and prints the mean and worst frame time
-and the number of meshes drawn in the world, for comparing art passes.
-`OPNIX_SIZE=3440x1440` opens the window at that size.
+frames for that many seconds (after a 3 s settle) and prints the mean, 95th percentile and
+worst frame time, the meshes in the world and how many of their triangles are drawn, for
+comparing art passes. With `OZ_TOUR` set the camera visits the same views every run.
 
 ```rust
 pub struct FrameTimePlugin;
@@ -861,6 +1119,7 @@ pub struct PlaySfx {
 Request to play a sound. Consumed by the audio module when it is enabled.
 
 * `pub fn new(sfx: Sfx, at: Option<Vec3>) -> Self`
+* `pub fn shot(kind: u8, quiet: bool, at: Option<Vec3>) -> Self` - A gun going off. (What has no powder in it has nothing for a suppressor to do, and is only fainter.)
 * `pub fn ui(sfx: Sfx) -> Self` - A non-positional interface sound.
 * `pub fn later(self, delay: f32) -> Self`
 * `pub fn quiet(self, volume: f32) -> Self`
@@ -876,7 +1135,7 @@ pub struct FxPlugin;
 The gunsmith: customise a weapon slot by slot while it turns on the
 showroom stage. Hovering (or focusing with a pad) any part previews it on
 the 3D model and in the stat bars before you commit; picking it sends an
-ordinary `EquipPart` command, so the host still validates.
+ordinary `EquipPart` command, so the host still validates and charges.
 
 ```rust
 pub const BARS: [&str; 8];
@@ -911,9 +1170,47 @@ pub fn build_gunsmith(
     screen: Res<Screen>,
     controls: Res<crate::input::Controls>,
     content: Option<Res<Content>>,
+    rules: Option<Res<Rules>>,
+    state: Option<Res<MatchState>>,
     players: Query<&Arsenal, With<LocalPlayer>>,
 )
 ```
+
+
+## `oz_client::help`
+
+HOW TO PLAY: what every key does, for whichever device is in your hands, and what the
+mode you are in wants from you. F1 opens and closes it from anywhere (menus or mid-match);
+it is also on the main menu and the pause menu. Keys are read from the player's own
+bindings, so it is never out of date.
+
+```rust
+pub struct HelpPlugin;
+```
+
+```rust
+pub struct HelpBack(pub Screen);
+```
+
+The screen HOW TO PLAY was opened from.
+
+```rust
+pub type Line = (Vec<String>, &'static str);
+```
+
+One line of help: the keys to press and what they do.
+
+```rust
+pub fn controls_help(binds: &Bindings, gamepad: bool) -> Vec<(&'static str, Vec<Line>)>
+```
+
+Every control, grouped, named for the device in use.
+
+```rust
+pub fn key_line(parent: &mut ChildSpawnerCommands, keys: &[String], what: &str)
+```
+
+`[KEY] [KEY]  WHAT IT DOES`
 
 
 ## `oz_client::hud`
@@ -932,6 +1229,7 @@ pub struct Notices(Vec<(String, f32)>);
 
 Messages shown mid-screen for a few seconds.
 
+* `pub fn text(&self) -> String`
 * `pub fn push(&mut self, text: String)`
 
 ```rust
@@ -950,6 +1248,17 @@ pub struct HandActions(pub Vec<(String, String)>);
 ```
 
 Context actions other systems offer this frame (vault, cook, stabilize, swap).
+
+
+## `oz_client::primer`
+
+The controls card: for the first moments of a match, the few keys (or pad buttons) that
+matter most, as small key caps down the left side. F2 turns it off for good (and back
+on), as does CONTROLS LIST in the HUD settings; F1 opens the full page any time.
+
+```rust
+pub struct PrimerPlugin;
+```
 
 
 ## `oz_client::input`
@@ -976,7 +1285,8 @@ or adding a device only ever touches this file.
 | Class / scores  | L / hold Tab            | D-pad down / hold Back      |
 | Chat / spectate | T / V                   | -                           |
 | Pause / back    | Esc                     | Start / B                   |
-| Menus           | arrows, Enter, mouse    | D-pad or stick, A, LB / RB for tabs |
+| Menus           | arrows or WASD, Enter or Space, Q / E for tabs, mouse (right button goes back) | D-pad or stick, A, B, LB / RB for tabs |
+| How to play     | F1                      | pause menu                  |
 
 Everything can be changed in SETTINGS > CONTROLS (see `bindings`). The table lists an Xbox
 pad as it comes; `oz_input` remaps buttons and names them for the pad in use.
@@ -1020,6 +1330,8 @@ pub struct Controls {
     /// Throw / use equipment (held).
     pub gear: bool,
     pub inspect: bool,
+    /// Open the field menu (Battlefield: build, buy, map).
+    pub field: bool,
     /// Open the loadout screen (versus modes).
     pub loadout: bool,
     /// Show the scoreboard (held).
@@ -1035,6 +1347,8 @@ pub struct Controls {
     pub weapon_step: i32,
     pub weapon_slot: Option<u8>,
     pub pause: bool,
+    /// What a builder in Forge presses (see `forge`); everything about guns is off meanwhile.
+    pub forge: crate::forge::ForgeKeys,
     pub ui: UiNav,
     /// The most recently used device, so prompts can show the right button names.
     pub gamepad: bool,
@@ -1091,6 +1405,7 @@ pub const GIVE_UP_SECONDS: f32 = 2.0;
 pub enum UseTarget {
     None,
     Door(usize),
+    Station(Entity),
     Horde(Interact),
     Reforge,
     ModBench,
@@ -1099,6 +1414,8 @@ pub enum UseTarget {
     Bomb,
     Supply(u32),
     Pickup(Entity),
+    Vehicle(u16),
+    GetOut,
 }
 ```
 
@@ -1120,8 +1437,10 @@ pub fn find(
     mates: Query<(&Player, &Transform), Without<LocalPlayer>>,
     items: Query<(Entity, &Transform, &Pickup, Option<&oz_sim::net::NetId>)>,
     door: Res<DoorPrompt>,
+    station: Res<Nearby>,
     horde: Option<Res<Prompt>>,
     content: Res<Content>,
+    placing: Res<crate::stations::Placement>,
     cam: Res<crate::killcam::KillCam>,
     map: Res<Map>,
     statics: Res<Statics>,
@@ -1176,9 +1495,22 @@ never cut short; Jump / (A) skips it and spawns at once. Nothing else is
 sent over the network: it replays what this machine already saw, so it works
 the same offline, hosting and joined.
 
+Vehicles are part of it. They go back in time themselves: while a replay runs, `rewind` puts
+every vehicle (and the record of who sits where) where it was, just for the drawing of the
+frame, and `put_back` returns them before the simulation sees them. So wheels, turrets,
+muzzle fire, engines and the camera behind or inside them all work as they do live. A kill by
+a gun that shoots by itself is seen from behind that gun; one that came out of the sky, from
+over the victim.
+
 It also keeps score of the match for the end screen: every kill is rated
 (headshots, multi-kills, long shots, streaks) and the best one is kept as a
 clip that plays behind the awards as the play of the match.
+
+```rust
+pub struct Past(pub FxEvent);
+```
+
+Something of a replay that others show too (blasts, rounds landing).
 
 ```rust
 pub struct Tally {
@@ -1211,6 +1543,7 @@ pub struct KillCam {
 }
 ```
 
+* `pub fn lets(&self, event: &FxEvent) -> bool` - Should this cue be shown now? While a replay is on screen only its own shots and blasts are.
 * `pub fn playing(&self) -> bool` - A replay is on screen.
 * `pub fn holds_input(&self) -> bool` - A kill cam (not the play of the match behind the results) is on screen: menus wait.
 * `pub fn holds_respawn(&self) -> bool` - We are down and a kill cam is coming or playing: the respawn should wait for it.
@@ -1233,16 +1566,27 @@ pub struct Pov {
     pub parts: [u8; SLOT_COUNT],
     pub shots: u32,
     pub speed: f32,
+    /// The seat they had: vehicle, kind and seat.
+    pub ride: Option<(u16, Kind, usize)>,
+    /// Seen from outside instead: from where, and at what.
+    pub watch: Option<(Vec3, Vec3)>,
 }
 ```
 
 One frame of someone's first-person view, from a recording.
 
+* `pub fn look(&self) -> PlayerInput` - Where they looked, as their controls had it.
 * `pub fn stand_in(&self, base_arsenal: &Arsenal, base_player: &Player) -> (Transform, PlayerInput, Arsenal, oz_sim::player::Mover, Health, Player)` - Stand-in components shaped like a live player, for the view code to read.
 
 ```rust
 pub struct KillCamPlugin;
 ```
+
+```rust
+pub struct Rewind;
+```
+
+The vehicles are where the replay has them after this.
 
 
 ## `oz_client::launch`
@@ -1254,7 +1598,11 @@ game                      open the main menu
 game --solo [--mode N]    jump straight into an offline match
 game --host [--mode N]    host a match on the default port
 game --join ADDRESS       join a host
+game --forge [NAME]       build a map: an empty one, or a saved or ready-made one
+game --custom NAME        a custom game (`"ARMS RACE"`, `"MOON SNIPERS"`, one of yours)
 ```
+(`--forge SHOWCASE` has one of every prop, to see them all.)
+`--forged NAME` plays the custom game on that forged map. `--host` works with both.
 `--seed N` fixes the map and `--teams N` sets the team size in versus modes.
 `--map NAME` picks a map by name (`CROSSROADS`, `SUBURBS`, `SMALLTOWN`, a horde map...)
 and `--size small|medium|large` the random town of that size.
@@ -1289,14 +1637,14 @@ The armory: five classes, each with two weapons and their attachments, a
 perk and a piece of gear, edited on one screen with the gun turning
 beside the lists.
 
-* **In the lobby** every class can be edited. Pick a class on the left,
-  a tab (primary, secondary, perk, gear) along the top - LB / RB or
-  PgUp / PgDn step through them - then a weapon from the list. The
-  attachment rows step through the parts that fit with left / right
-  (d-pad, stick or arrow keys), and the gun on the stage and the stat
-  bars update as you browse, before you commit. B / Esc backs out one
-  column at a time.
-* **During a match** the classes are locked: you can only choose which
+* **In the lobby** every class can be edited. The five classes are tabs along
+  the top (LB / RB, Q / E); below them is everything the class carries, one
+  card per slot. Guns are one list, with chips to show only one kind;
+  attachments are a card per slot that opens the list of parts that fit,
+  each with what it makes better and worse, or a whole build in one press.
+  The gun on the stage and the stat bars show whatever the cursor is on
+  before you commit. B / Esc / right click goes back a page.
+* **During a ranked match** the classes are locked: you can only choose which
   one to spawn with next (L / D-pad down opens the picker).
 
 Classes are saved in the settings file. The chosen class goes to the
@@ -1320,8 +1668,10 @@ pub struct Class {
     pub tab: u8,
     /// Which page of the armory is showing.
     pub page: Page,
-    /// The kind of gun being browsed (`GunClass` as a number).
+    /// The kind of gun being browsed (`GunClass` as a number), or [`ALL_KINDS`].
     pub kind: u8,
+    /// The attachment slot whose parts are listed.
+    pub slot: u8,
     // and private fields
 }
 ```
@@ -1332,17 +1682,25 @@ The player's five classes: which one they spawn with, and the armory's place.
 
 ```rust
 pub enum Page {
-    Classes,
+    /// Everything the class carries, one card per slot (or, when classes are locked, the
+    /// list of classes to spawn with).
     Class,
-    /// For a gun slot: pistols, SMGs, rifles... then the guns of that kind.
-    Kind,
+    /// What can go in a slot.
     Pick,
+    /// A gun's attachment slots.
     Parts,
+    /// The parts that fit one attachment slot.
+    Options,
 }
 ```
 
-The armory shows one thing at a time and drills down: pick a class, then one of its
-slots, then what goes in it, then (for a gun) its attachments. B / Esc goes back up.
+Where in the armory we are. B / Esc goes back up.
+
+```rust
+pub const BUILDS: [(&str, &str); 4];
+```
+
+Ready-made sets of attachments: name, what it is for.
 
 ```rust
 pub struct LoadoutInput;
@@ -1359,6 +1717,53 @@ pub fn class_load(content: &Content, loadout: &Loadout) -> (f32, f32)
 ```
 
 What a class carries in kilograms, and the movement speed that leaves (perks included).
+
+
+## `oz_client::lock`
+
+What a seeker shows and sounds like: brackets closing on an aircraft for whoever is aiming
+one, the warning for whoever is flying it, and the flares coming off.
+
+```rust
+pub struct LockPlugin;
+```
+
+
+## `oz_client::lod`
+
+Drawing less of what is far away.
+
+- [`Lod`]: a mesh with plainer versions of itself, each good for as long as what it leaves
+  out is smaller than about a pixel on this screen (so a scope brings everything back);
+- [`skip_specks`]: anything at all that would cover less than a pixel or so is not drawn.
+
+None of it can be seen, so it is the same for everyone, whatever their settings.
+
+```rust
+pub fn leniency() -> f32
+```
+
+Pixels a difference may cover before it matters. (`OPNIX_EXACT` draws everything exactly, to
+compare pictures.)
+
+```rust
+pub struct Lod {
+    pub levels: Vec<(f32, Handle<Mesh>)>,
+    pub now: usize,
+}
+```
+
+A mesh in several versions: what each leaves out or gets wrong (metres), exact one first.
+
+```rust
+pub fn pixels(camera: &Camera, lens: &PerspectiveProjection) -> f32
+```
+
+Pixels to a metre, one metre away.
+
+```rust
+pub struct LodPlugin;
+```
 
 
 ## `oz_client::lobby`
@@ -1426,6 +1831,18 @@ pub struct LobbyPlugin;
 ```
 
 ```rust
+pub fn side_color(team: u8) -> Color
+```
+
+The colour of a side: the two teams', or a player's own where everyone is alone.
+
+```rust
+pub fn copy_hint(copied: &Copied) -> (&'static str, Color)
+```
+
+What the click on the code did.
+
+```rust
 pub fn build_lobby(
     mut commands: Commands,
     dirty: Res<UiDirty>,
@@ -1470,6 +1887,7 @@ pub struct MenuState {
     pub layout: usize,
     pub threat: usize,
     pub team_size: u8,
+    pub status: String,
     // and private fields
 }
 ```
@@ -1506,14 +1924,38 @@ on the keyboard, or walk an on-screen keyboard with the d-pad and press (A) on e
 letter. DONE keeps it: the name is saved as the callsign and, in a match, sent to the
 host, which cleans it up, makes it unique and shows it to everyone.
 
+The same editor names forged maps and saved custom games (see [`Naming`]): whoever opens
+it for one of those picks the name up with [`NameEdit::finished`].
+
+```rust
+pub enum Naming {
+    Callsign,
+    Map,
+    Variant,
+}
+```
+
+What is being named.
+
 ```rust
 pub struct NameEdit {
     pub draft: String,
+    /// The map is saved as soon as it has a name.
+    pub save: bool,
     // and private fields
 }
 ```
 
 The name being written and the screen to go back to.
+
+* `pub fn begin(&mut self, what: Naming, now: &str, screen: &mut Screen)` - Opens the editor on `now`.
+* `pub fn finished(&mut self, what: Naming) -> Option<String>` - The name just given to a `what`, once.
+
+```rust
+pub struct NameActions;
+```
+
+Label for the system behind the editor's buttons.
 
 ```rust
 pub struct NamingPlugin;
@@ -1544,6 +1986,27 @@ Objective modes on screen (see `oz_sim::objective`).
 
 ```rust
 pub struct ObjectivesPlugin;
+```
+
+
+## `oz_client::pace`
+
+Keeps the game smooth on big screens: an ultrawide or 4K monitor has two to four times the
+pixels of an ordinary one, and every one of them is lit, shaded and glowed over. When frames
+come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more
+again once there is time for them.
+
+```rust
+pub struct Pace {
+    pub share: f32,
+    // and private fields
+}
+```
+
+The share of the wanted resolution the world is drawn at, each way.
+
+```rust
+pub struct PacePlugin;
 ```
 
 
@@ -1713,13 +2176,51 @@ pub struct ReconnectPlugin;
 ```
 
 
+## `oz_client::retro`
+
+Full-screen ordered colour quantisation, after tonemapping and before UI.
+
+The quantisation is the optional retro look (`Retro::enabled`); the colour grade,
+vignette and hit effects always apply.
+
+```rust
+pub struct Retro {
+    pub enabled: f32,
+    pub levels: f32,
+    pub strength: f32,
+    /// Colour fringing at the screen edges, 0..1 (a big hit or a blast nearby; see `punch`).
+    pub aberration: f32,
+    /// A coloured glow washing in from the screen edges (`edge_a` = strength).
+    pub edge_r: f32,
+    pub edge_g: f32,
+    pub edge_b: f32,
+    pub edge_a: f32,
+    /// The colour grade (see `oz_core::lighting::Grade`): shadow and highlight tints,
+    /// saturation, contrast, film grain, and the clock that moves the grain.
+    pub shadows: Vec3,
+    pub saturation: f32,
+    pub highlights: Vec3,
+    pub contrast: f32,
+    pub grain: f32,
+    pub time: f32,
+    pub _pad: Vec2,
+}
+```
+
+Add to a 3D camera to enable the retro pass.
+
+```rust
+pub struct RetroPlugin;
+```
+
+
 ## `oz_client::scene`
 
 The static world: terrain, sea, props, sky, and the day/night lighting.
 
 Everything here is built once per match from the map recipe. Terrain is
-split into chunks and props are merged into one mesh per 64 m region, so
-the whole island costs a few dozen draw calls and culls well.
+split into chunks and everything standing on it is merged into tiles (see
+`statics`), so the whole map costs few draw calls and culls well.
 
 ```rust
 pub struct Sky {
@@ -1751,15 +2252,27 @@ pub struct Settings {
     pub ads_sensitivity: f32,
     /// Horizontal-ish field of view in degrees.
     pub fov: f32,
+    /// Your own hands and arms on the gun, not just the gun.
+    pub view_arms: bool,
     /// Show frame rate and ping in the corner.
     pub net_stats: bool,
+    /// Show the controls at the start of a match (F2 in a match turns it on and off).
+    pub show_controls: bool,
     pub invert_y: bool,
-    /// Size of one rendered pixel on screen. Higher = chunkier and much cheaper to render.
+    /// Retro look: size of one rendered pixel on screen (1 = off, sharp).
     pub pixel_size: u32,
+    /// Share of the screen's resolution the world is drawn at, smoothly enlarged. Lower = faster.
+    pub render_scale: f32,
+    /// Smooth the stair-steps off edges (FXAA).
+    /// Draws the world with fewer pixels when frames come too slowly.
+    pub auto_resolution: bool,
+    pub antialias: bool,
+    /// The graphics were chosen (by the player, or for this machine on its first run).
+    pub graphics_chosen: bool,
     pub dither: bool,
-    /// How much is drawn: 0 follows the frame rate, 1 to 3 are low to high.
-    pub detail: u8,
     pub shadows: bool,
+    /// Corners and contact points darken (screen-space ambient occlusion).
+    pub occlusion: bool,
     /// Bloom: lamps, beams, screens and plasma glow into the air around them.
     pub glow: bool,
     pub camera_shake: f32,
@@ -1771,9 +2284,12 @@ pub struct Settings {
     pub effects_volume: f32,
     pub ambience_volume: f32,
     pub announcer_volume: f32,
+    pub music_volume: f32,
     pub quiet_mix: bool,
     pub sound_captions: bool,
-    /// Combat effects: full (hit-stop, big shakes, every particle) or reduced (calmer, cheaper).
+    /// A kill freezes the picture for an instant (off: aiming never skips a frame).
+    pub hit_stop: bool,
+    /// Combat effects: full (big shakes, every particle) or reduced (calmer, cheaper).
     pub full_effects: bool,
     /// Controller aim assist (slowdown over targets and a gentle pull while moving).
     pub aim_assist: bool,
@@ -1812,7 +2328,16 @@ pub struct Settings {
 * `pub fn load() -> Self`
 * `pub fn save(&self)`
 * `pub const RELOAD_MODES: [(ReloadMode, &'static str, &'static str); 3]`
+* `pub const GRAPHICS: [(&'static str, Graphics); 3]` - The graphics presets, cheapest first.
+* `pub fn graphics(&self) -> Option<usize>` - The preset these settings amount to, if any.
+* `pub fn set_graphics(&mut self, preset: usize)`
 * `pub const CROSSHAIRS: [(&'static str, Color); 4]`
+
+```rust
+pub struct Graphics { /* private fields */ }
+```
+
+What a graphics preset sets (see [`Settings::GRAPHICS`]).
 
 ```rust
 pub fn sanitize(text: &str, max: usize) -> String
@@ -1901,6 +2426,12 @@ pub fn row(parent: &mut ChildSpawnerCommands, order: &mut Order, item: Item)
 ```
 
 A list row.
+
+```rust
+pub fn slim_row(parent: &mut ChildSpawnerCommands, order: &mut Order, item: Item)
+```
+
+The same with little room for the price (a word, or nothing).
 
 ```rust
 pub fn note(parent: &mut ChildSpawnerCommands, text: impl Into<String>, color: Color)
@@ -2020,7 +2551,7 @@ Horde atmosphere: the things that make the dark feel occupied without getting in
 * **Distant sounds**: every so often, far off in the dark, a husk moans, metal creaks or
   something heavy drops. Quiet, spaced out, and never on top of you.
 
-The fog colour and depth for each horde map live in `scene::day_night`.
+The fog colour and depth for each horde map live in `oz_core::lighting::murk`.
 
 ```rust
 pub struct DreadPlugin;
@@ -2032,13 +2563,179 @@ pub fn air(layout: Layout) -> (Vec3, f32, Paint, bool)
 
 What each horde map's air carries: (mist tint, mist strength, mote paint, motes rise?).
 
+
+## `oz_client::statics`
+
+The static world as drawn: thousands of small pieces merged into meshes the GPU can
+skip. What is behind you, too far away to cover a pixel, or buried inside a wall costs
+nothing.
+
+Three savings, none of them visible:
+- pieces are merged per [`TILE`] rather than all together, so frustum culling works;
+- pieces are sorted by how thick they are ([`Tier`]), and a tile of thin ones (grass,
+  cables, trims) is hidden once it is narrower than a pixel. Zooming in brings it back;
+- the faces of a block that lie inside another block or under the ground are never built.
+
 ```rust
-pub fn fog(layout: Layout) -> (Vec3, f32, f32)
+pub enum Tier {
+    /// Walls, floors, furniture: always there.
+    Solid,
+    /// The same, but too long for a tile.
+    Long,
+    /// Posts, beams, sandbags; crates and kerbs: gone when very far away.
+    Medium,
+    Stout,
+    /// Doors, barrels, tables, chimneys.
+    Large,
+    /// Frames, rails, bottles: gone when far away.
+    Small,
+    /// Cables, trims, blades of grass: gone sooner, and too thin to cast a shadow.
+    Tiny,
+}
 ```
 
-Distance fog on each horde map: colour (linear RGB), and where it starts and goes solid.
-Close enough to hide the far walls and make windows loom, never so close it hides a husk
-in reach.
+How thick a piece is (its second longest side: a cable is as thin as it is wide).
+
+```rust
+pub struct Statics { /* private fields */ }
+```
+
+Collects the pieces of the static world, then spawns them.
+
+* `pub fn part(&mut self, part: &Part, transform: Transform)`
+* `pub fn model(&mut self, model: &BlockModel, transform: Transform)`
+* `pub fn roof(&mut self, roof: &Hull)`
+* `pub fn paving(&mut self, triangle: [Vec3; 3], paint: Paint)` - Road and painted ground: flat, so its thickness is its narrow side.
+* `pub fn blade(&mut self, foot: Vec3, lean: Quat, height: f32, paint: Paint)` - A blade of grass: three narrow sides leaning to a point. Blades come in tufts, which are seen from further than one blade would be.
+* `pub fn blocks(&mut self, map: &Map, drawn: &[Part])` - Every block of the map (as `drawn`: see `World::drawn_blocks`), minus the faces nobody can see.
+* `pub fn spawn<M: Material>(self, art: &Art, commands: &mut Commands, meshes: &mut Assets<Mesh>, lit: &Handle<M>, unlit: &Handle<StandardMaterial>)`
+
+```rust
+pub struct Detail { /* private fields */ }
+```
+
+A tile of thin pieces, drawn only while it is close enough to make out.
+
+```rust
+pub struct StaticsPlugin;
+```
+
+
+## `oz_client::stations`
+
+Walk-up stations and build placement.
+
+Stand next to a station, press interact, and a window opens. The window is
+generated from the catalog: each [`StationPage`] kind knows how to list
+its wares, and every button simply sends a `PlayerCommand` to the
+authority. Works identically offline, as host, and as a remote client.
+
+```rust
+pub struct Nearby(pub Option<(Entity, u16)>);
+```
+
+The station the local player can currently use, as (entity, kind).
+
+```rust
+pub struct Placement {
+    pub kind: Option<u16>,
+    /// Battlefield: a field work instead (see `war`), how far it is turned from where you look,
+    /// where it would go and why it cannot.
+    pub work: Option<oz_sim::war::WorkKind>,
+    pub spin: f32,
+    pub spot: Option<(Vec3, f32)>,
+    pub why: Option<&'static str>,
+    /// True for the frame placement was cancelled, so the same key does not also pause.
+    pub just_closed: bool,
+    // and private fields
+}
+```
+
+Build mode: a structure ghost follows the crosshair until placed or cancelled.
+
+* `pub fn active(&self) -> bool`
+
+```rust
+pub struct Bench { /* private fields */ }
+```
+
+Which weapon the attachment and mod pages are showing.
+
+```rust
+pub struct StationInput;
+```
+
+Label for station input; the gunsmith runs after it so one click is handled once.
+
+```rust
+pub struct StationsPlugin;
+```
+
+```rust
+pub fn build_station(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    controls: Res<Controls>,
+    content: Option<Res<Content>>,
+    state: Option<Res<MatchState>>,
+    mut bench: ResMut<Bench>,
+    players: Query<&Arsenal, With<LocalPlayer>>,
+)
+```
+
+
+## `oz_client::surfaces`
+
+Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays
+(colour detail and normals, with mipmaps) and drawn by one material.
+
+The static world is still vertex-coloured and merged into a few big meshes. Each vertex
+also carries its surface in its first UV channel (`x` = array layer, `y` = tiles per
+metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
+geometry in world space from all three axes and blends by the normal, so boxes, hulls
+and terrain need no unwrapping. The paint stays the colour, the texture adds the
+brickwork, the rust and the relief. Layer 0 is plain: no texture.
+
+```rust
+pub type Textured = ExtendedMaterial<StandardMaterial, SurfaceMaps>;
+```
+
+The textured world material: the standard PBR material plus the surface arrays.
+
+```rust
+pub struct SurfaceMaps {
+    pub detail: Handle<Image>,
+    pub normal: Handle<Image>,
+    /// x: how strongly the colour detail shows (0..1), y: relief strength, z: how far (m)
+    /// the detail stays at full strength before fading toward the plain paint.
+    pub strength: Vec4,
+}
+```
+
+```rust
+pub struct Surfaces {
+    pub material: Handle<Textured>,
+}
+```
+
+The world material, for anything static built from painted parts.
+
+```rust
+pub fn surface_uv(paint: Paint) -> [f32; 2]
+```
+
+UV that selects `paint`'s surface for a vertex (see the module docs).
+
+```rust
+pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2]
+```
+
+UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
+
+```rust
+pub struct SurfacesPlugin;
+```
 
 
 ## `oz_client::theater`
@@ -2154,12 +2851,6 @@ Buttons carry an [`Act`]; activating one (click, Enter, or A) emits an
 [`ActEvent`] that the owning module handles.
 
 ```rust
-pub struct Button;
-```
-
-What can be clicked: nothing under it is.
-
-```rust
 pub const TEXT: Color = Color::srgb(1.0, 0.92, 0.72);
 ```
 
@@ -2180,9 +2871,16 @@ pub const GOOD: Color = Color::srgb(0.55, 1.0, 0.65);
 ```
 
 ```rust
+pub struct Button;
+```
+
+Something to press.
+
+```rust
 pub enum Screen {
     Main,
-    HostSetup,
+    /// How to play (see `help`).
+    Help,
     Join,
     Settings,
     Display,
@@ -2195,9 +2893,12 @@ pub enum Screen {
     Controls,
     None,
     Pause,
+    Station { kind: u16, page: usize },
     Reforge,
     /// Horde: the mod bench (fit and level up mods on the gun in hand).
     ModBench,
+    /// Battlefield: build, buy, and the map to deploy from (see `war::menu`).
+    Field { page: usize },
     /// Versus class editor.
     Loadout,
     /// Versus pre-match lobby.
@@ -2213,14 +2914,39 @@ pub enum Screen {
     Theater,
     /// Choosing your name: type it, or pick letters with the pad (see `naming`).
     Name,
+    /// Forge's prop menu, the settings of what is looked at, and the map menu (see `forge`).
+    Props,
+    Tune,
+    Site,
+    /// Custom games, from the main menu: alone or online.
+    CustomSetup,
+    /// Forged maps to choose from.
+    Maps(MapsFor),
+    /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
+    Games,
+    RuleBook,
 }
 ```
 
 Which full-screen UI is open. `None` means "playing".
 
 ```rust
+pub enum MapsFor {
+    /// From the main menu: to start building.
+    Build,
+    /// In the lobby: to play on.
+    Play,
+    /// While building: to go on with another.
+    Swap,
+}
+```
+
+What a forged map is being chosen for.
+
+```rust
 pub enum Back {
     Loadout,
+    Station { kind: u16, page: usize },
 }
 ```
 
@@ -2232,18 +2958,26 @@ pub enum Setting {
     AdsSensitivity,
     Fov,
     NetStats,
+    ShowControls,
+    ViewArms,
     InvertY,
     PixelSize,
+    RenderScale,
+    AutoResolution,
+    Antialias,
     Dither,
     Shadows,
+    Occlusion,
+    HitStop,
+    Graphics,
     Glow,
-    Detail,
     Fullscreen,
     Vsync,
     Volume,
     EffectsVolume,
     AmbienceVolume,
     AnnouncerVolume,
+    MusicVolume,
     DynamicRange,
     SoundCaptions,
     Effects,
@@ -2285,6 +3019,8 @@ pub enum Act {
     Host,
     Signal(oz_sim::comms::Signal),
     Connect,
+    /// Battlefield: pick a field work to put up.
+    Raise(oz_sim::war::WorkKind),
     ConnectSpectator,
     Mode(i32),
     Biome(i32),
@@ -2301,6 +3037,7 @@ pub enum Act {
     /// Pause menu: destroy your own robot (stuck in the map).
     SelfDestruct,
     Order(PlayerCommand),
+    Place(u16),
     Page(usize),
     Weapon(i32),
     Class(u8, i32),
@@ -2313,8 +3050,14 @@ pub enum Act {
     ArmoryKind(u8),
     /// Put this weapon / perk / gear (catalog index) in the current tab's slot.
     ArmoryItem(u8),
-    /// Step the attachment in this slot of the current tab's weapon.
-    ArmoryPart(u8, i32),
+    /// Open the attachments of the primary (0) or the secondary (1).
+    ArmoryParts(u8),
+    /// Open the list of parts for this attachment slot.
+    ArmorySlot(u8),
+    /// Fit this part (slot, variant).
+    ArmoryFit(u8, u8),
+    /// Fit a whole ready-made build (see `loadout::BUILDS`).
+    ArmoryBuild(u8),
     OpenGunsmith(u8, Back),
     GunSlot(u8),
     Part(u8, u8),
@@ -2346,6 +3089,8 @@ pub enum Act {
     /// Join screen: fill the code / address field from the clipboard.
     Paste,
     Theater(crate::theater::TheaterAction),
+    Forge(crate::forge::ForgeAct),
+    Custom(crate::custom_ui::CustomAct),
 }
 ```
 
@@ -2388,6 +3133,12 @@ pub struct Clickable {
     // and private fields
 }
 ```
+
+```rust
+pub const SETTINGS_PAGES: [(&str, Screen); 7];
+```
+
+The pages of the settings, in tab order.
 
 ```rust
 pub struct ScreenRoot;
@@ -2469,10 +3220,49 @@ pub fn label(
 ```
 
 ```rust
-pub fn title(root: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32)
+pub fn pad_key(xbox: &'static str) -> &'static str
 ```
 
-The name of a page, on a plate of its own: what stands behind it may be bright.
+What an Xbox pad's button is called on the pad in hand. Anything else stays as it is.
+
+```rust
+pub fn keycap(parent: &mut ChildSpawnerCommands, key: &str, size: f32)
+```
+
+A key as it looks on the keyboard or pad, in a little cap.
+
+```rust
+pub fn footer(
+    root: &mut ChildSpawnerCommands,
+    gamepad: bool,
+    extra: &[(&'static str, &'static str, &'static str)],
+)
+```
+
+How to work this screen, along the bottom edge: key caps for the device in use.
+
+```rust
+pub fn footer_at(
+    root: &mut ChildSpawnerCommands,
+    gamepad: bool,
+    extra: &[(&'static str, &'static str, &'static str)],
+    right: bool,
+)
+```
+
+[`footer`], in the right corner where the left is taken.
+
+```rust
+pub fn explain_line(parent: &mut ChildSpawnerCommands)
+```
+
+An empty line that says what the focused button does (see [`Act::explain`]).
+
+```rust
+pub fn settings_tabs(root: &mut ChildSpawnerCommands, gamepad: bool, here: &Screen)
+```
+
+The settings' tab bar. Tabs are for the mouse, Q / E and LB / RB; they take no focus.
 
 ```rust
 pub fn button(
@@ -2555,6 +3345,12 @@ A row of a shop list: no box of its own, just a hairline under it, and the focus
 highlight across its whole width. `build` lays out what it shows.
 
 ```rust
+pub struct Primary;
+```
+
+The main button of a screen (see [`primary`]).
+
+```rust
 pub fn list_row(
     parent: &mut ChildSpawnerCommands,
     order: &mut Order,
@@ -2574,6 +3370,60 @@ pub fn flat_button(
 ```
 
 A button drawn like a list row (no box until focused), `width` wide.
+
+```rust
+pub fn map_button(
+    parent: &mut ChildSpawnerCommands,
+    left: Val,
+    top: Val,
+    word: &str,
+    color: Color,
+    chosen: bool,
+    act: Option<Act>,
+)
+```
+
+A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
+is a button for the mouse (the same choice is in a list for everyone else).
+
+```rust
+pub fn primary(
+    parent: &mut ChildSpawnerCommands,
+    order: &mut Order,
+    text: impl Into<String>,
+    act: Act,
+    width: Val,
+    cell: IVec2,
+)
+```
+
+The one button a screen is really for: larger, and lit even when the cursor is elsewhere.
+
+```rust
+pub fn key_row(
+    parent: &mut ChildSpawnerCommands,
+    order: &mut Order,
+    name: &str,
+    key: &str,
+    act: Act,
+    waiting: bool,
+    width: Val,
+)
+```
+
+An action and the key it is on, for the key bindings.
+
+```rust
+pub fn card(
+    parent: &mut ChildSpawnerCommands,
+    order: &mut Order,
+    act: Act,
+    width: Val,
+    build: impl FnOnce(&mut ChildSpawnerCommands),
+)
+```
+
+A boxed button that lays out its own content, as a column.
 
 ```rust
 pub fn grid_button(
@@ -2627,18 +3477,703 @@ pub fn disabled(parent: &mut ChildSpawnerCommands, text: impl Into<String>, widt
 A greyed-out row that cannot be focused.
 
 
+## `oz_client::custom_hud`
+
+Custom games while they are played: who is ahead, what the round is doing, what you carry,
+markers over flags, hills, the core, race gates and the titan, and those things themselves
+in the world. The rules behind it all are `oz_sim::custom`.
+
+```rust
+pub struct CustomHudPlugin;
+```
+
+```rust
+pub fn result(
+    state: &MatchState,
+    variant: Option<&Variant>,
+    me: Option<u8>,
+) -> (String, Color, String)
+```
+
+The results of a game players win by themselves: headline, colour, summary.
+
+
+## `oz_client::custom_ui`
+
+Custom games in the menus: picking a game (ready-made or saved) and the rules editor.
+Both read `oz_sim::custom::OPTIONS`, so a new rule shows up here by itself. They are opened
+from the lobby; the host changes the rules, guests read them.
+
+```rust
+pub enum CustomAct {
+    /// Play this ready-made game.
+    Preset(u8),
+    /// Play this saved one.
+    Saved(u16),
+    /// Delete it (asks once more).
+    Forget(u16),
+    /// Another game, with its rules as they come.
+    Game(i8),
+    Step(Opt, i8),
+    Tab(u8),
+    Reset,
+    Save,
+}
+```
+
+```rust
+pub struct Book {
+    pub tab: usize,
+    pub page: usize,
+    // and private fields
+}
+```
+
+Where the two screens are.
+
+```rust
+pub struct CustomUiPlugin;
+```
+
+```rust
+pub fn modes_at(modes: &Modes, forging: bool) -> Option<usize>
+```
+
+The game's custom mode, or its Forge.
+
+```rust
+pub fn changes(variant: &Variant, most: usize) -> String
+```
+
+The rules of a game in one line, the changed ones only.
+
+```rust
+pub fn build_games(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    book: Res<Book>,
+    library: Res<Library>,
+    controls: Res<Controls>,
+    rules: Option<Res<Rules>>,
+    state: Option<Res<MatchState>>,
+    focused: Res<ui::Focused>,
+    mut request: ResMut<FocusRequest>,
+)
+```
+
+```rust
+pub struct Info;
+```
+
+```rust
+pub struct InfoLine(u8);
+```
+
+```rust
+pub fn explain(
+    rules: Option<Res<Rules>>,
+    state: Option<Res<MatchState>>,
+    screen: Res<Screen>,
+    focused: Res<ui::Focused>,
+    library: Res<Library>,
+    mut lines: Query<(&InfoLine, &mut Text)>,
+)
+```
+
+What the thing under the cursor is: the game's rules, or what a rule does.
+
+```rust
+pub fn build_rules(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    book: Res<Book>,
+    role: Res<NetRole>,
+    controls: Res<Controls>,
+    rules: Option<Res<Rules>>,
+    state: Option<Res<MatchState>>,
+)
+```
+
+
+## `oz_client::forge`
+
+Forge on this machine: the builder's hands. What is looked at, held and marked, and what
+each button does with it; the map itself and everyone's changes are `oz_sim::forge`.
+
+| Does                  | Keyboard / mouse      | Gamepad           |
+|-----------------------|-----------------------|-------------------|
+| Fly                   | WASD, Space, C, Shift | stick, A, B, L3   |
+| Take / place          | fire                  | RT                |
+| Drop it / its settings| aim                   | LT                |
+| Props                 | use, or Tab           | X                 |
+| Copy                  | reload                | LB                |
+| Delete                | gear, or Delete       | RB                |
+| Turn                  | cover / melee (Q / E) | D-pad left, right |
+| Nearer / farther      | wheel                 | D-pad up, down    |
+| Mark for a group      | scope zoom            | Back              |
+| Undo / redo           | Z / Y                 | R3 / map menu     |
+| Walk / fly            | V                     | Y                 |
+| Map menu              | Esc                   | Start             |
+
+Drawing is in [`draw`], the flying body in [`warden`], the screens in [`menus`], the lines
+over the picture in [`overlay`], files in [`files`].
+
+```rust
+pub const SNAPS: [f32; 6] = [0.05, 0.25, 0.5, 1.0, 2.0, 4.0];
+```
+
+Grid steps, in metres.
+
+```rust
+pub const TURN_STEPS: [u8; 4] = [1, 2, 3, 6];
+```
+
+Turning steps, in [`TURNS`]ths of a circle.
+
+```rust
+pub enum ForgeAct {
+    /// Open this shelf of the prop menu.
+    Shelf(u8),
+    /// Take this prop in hand.
+    Pick(u16),
+    /// Change a setting of the object(s) at hand.
+    Tune(Knob, i8),
+    Copy,
+    Delete,
+    /// Where its settings were opened: take it to move it.
+    Move,
+    Unmark,
+    Snap(i8),
+    TurnStep(i8),
+    Undo,
+    Redo,
+    /// Remove everything (asks once more).
+    Clear,
+    Save,
+    Rename,
+    /// Try the map in a custom game.
+    Play,
+    /// Forge from the main menu: whether friends can join.
+    Online,
+    /// An empty map on this world (an index into `menus::BASES`).
+    New(u8),
+    /// Open the map at this place in the library.
+    Open(u16),
+    /// Delete it (asks once more).
+    Forget(u16),
+    /// The lobby: back to the maps that come with the game.
+    NoMap,
+    /// The lobby: work on the map (or a new one) in Forge.
+    Edit,
+}
+```
+
+What a menu or a settings row asks of the editor.
+
+```rust
+pub enum Knob {
+    Paint,
+    Size,
+    Turn,
+    Team,
+    Channel,
+    Gives,
+    Power,
+    Timer,
+    Side,
+    Height,
+    Depth,
+}
+```
+
+A setting of an object.
+
+```rust
+pub enum Sure {
+    Clear,
+    Forget(u16),
+    Replace,
+}
+```
+
+A press on something that cannot be taken back has to be made twice.
+
+```rust
+pub struct Editor {
+    /// What was placed last, with its settings: the next one starts like it.
+    pub brush: ForgeObject,
+    pub reach: f32,
+    pub fits: bool,
+    pub looked: Option<u16>,
+    pub marked: Vec<u16>,
+    pub snap: usize,
+    pub turn_step: usize,
+    pub shelf: usize,
+    /// The objects whose settings are open.
+    pub tuning: Vec<u16>,
+    pub sure: Option<Sure>,
+    /// Changed since it was last saved, and under which name that was.
+    pub unsaved: bool,
+    pub saved_as: Option<String>,
+    /// The main menu's choice: open to friends.
+    pub online: bool,
+    // and private fields
+}
+```
+
+* `pub fn idle(&self) -> bool`
+* `pub fn away(&self) -> Vec<u16>` - Objects not to be drawn where the map has them.
+* `pub fn ghosts(&self) -> Vec<ForgeObject>` - What is held, as it would stand if placed now.
+* `pub fn hold_new(&mut self, objects: Vec<ForgeObject>)` - New objects like these, held by the middle of their feet.
+* `pub fn hold_moving(&mut self)` - What is held is the map's own, on its way somewhere else.
+
+```rust
+pub struct ForgeKeys {
+    pub take: bool,
+    pub drop: bool,
+    pub props: bool,
+    pub copy: bool,
+    pub delete: bool,
+    pub turn: i8,
+    pub reach: i8,
+    pub mark: bool,
+    pub undo: bool,
+    pub redo: bool,
+    /// Walk, or fly again (also read while walking).
+    pub walk: bool,
+}
+```
+
+Buttons as the editor reads them; `input` fills these while a WARDEN is flown.
+
+```rust
+pub struct ForgePlugin;
+```
+
+```rust
+pub fn object_on(
+    objects: &[ForgeObject],
+    from: Vec3,
+    dir: Vec3,
+    max: f32,
+) -> Option<(f32, u16)>
+```
+
+The object a ray meets first, within `max`.
+
+```rust
+pub fn fresh(kind: u16) -> ForgeObject
+```
+
+The settings of a fresh prop from the menu: as it comes, but painted like nothing else.
+
+
+## `oz_client::forge::draw`
+
+Forged objects on screen: those that move, glow or do something while a map is played, all
+of them while it is being built, and what the builder holds, looks at and has marked.
+
+```rust
+pub struct Looks(HashMap<(u16, u8, u8), Baked>);
+```
+
+Baked models by (prop, paint, team where it shows).
+
+* `pub fn get(&mut self, art: &Art, meshes: &mut Assets<Mesh>, object: &ForgeObject) -> Option<&Baked>`
+
+```rust
+pub struct Placed;
+```
+
+One object of the map as it is drawn.
+
+```rust
+pub struct Drawn { /* private fields */ }
+```
+
+What is drawn for each object: its entity and how it was when drawn.
+
+```rust
+pub fn dress_map(
+    mut commands: Commands,
+    rules: Res<Rules>,
+    art: Res<Art>,
+    mut looks: ResMut<Looks>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut drawn: ResMut<Drawn>,
+)
+```
+
+The start of a match on a forged map: what does not stand still gets its own model.
+
+```rust
+pub struct BuiltLamp;
+```
+
+A light of an object being built with.
+
+```rust
+pub fn follow_map(
+    mut commands: Commands,
+    forged: Res<Forged>,
+    editor: Res<Editor>,
+    art: Res<Art>,
+    mut looks: ResMut<Looks>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut drawn: ResMut<Drawn>,
+    lamps: Query<Entity, With<BuiltLamp>>,
+    mut lit: Local<Vec<ForgeObject>>,
+    mut shown: Query<&mut Visibility, With<Placed>>,
+)
+```
+
+Draws the map being built: only what changed since the last time is made again.
+
+```rust
+pub struct Ghost(usize);
+```
+
+```rust
+pub struct Frame;
+```
+
+```rust
+pub struct Tints { /* private fields */ }
+```
+
+The see-through paints of what is held.
+
+```rust
+pub fn mix_tints(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+)
+```
+
+```rust
+pub fn ghosts(
+    time: Res<Time>,
+    mut commands: Commands,
+    editor: Res<Editor>,
+    art: Res<Art>,
+    tints: Res<Tints>,
+    mut looks: ResMut<Looks>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut roots: Query<(Entity, &Ghost, &mut Transform)>,
+    mut shown: Local<Option<(Vec<(u16, u8, u8)>, bool)>>,
+)
+```
+
+What the builder holds, drawn see-through where it would go.
+
+```rust
+pub fn frames(
+    mut commands: Commands,
+    editor: Res<Editor>,
+    forged: Res<Forged>,
+    art: Res<Art>,
+    tints: Res<Tints>,
+    old: Query<Entity, With<Frame>>,
+    mut shown: Local<Vec<(ForgeObject, bool)>>,
+)
+```
+
+Bars round what is looked at and what is marked.
+
+```rust
+pub struct Preview(u16);
+```
+
+```rust
+pub fn preview(
+    time: Res<Time>,
+    screen: Res<Screen>,
+    focused: Res<Focused>,
+    editor: Res<Editor>,
+    art: Res<Art>,
+    mut commands: Commands,
+    mut looks: ResMut<Looks>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Query<&Transform, (With<WorldCamera>, Without<Preview>)>,
+    mut shown: Query<(Entity, &Preview, &mut Transform)>,
+)
+```
+
+The prop under the cursor in the prop menu, turning in front of the camera.
+
+
+## `oz_client::forge::files`
+
+Maps and rule sets kept on this machine: one small text file each, in `forge/` and
+`variants/` inside the game's config folder, so they can be backed up or sent to a friend.
+
+```rust
+pub struct Library {
+    pub maps: Vec<Saved>,
+    pub variants: Vec<Variant>,
+}
+```
+
+Everything there is to choose from.
+
+* `pub fn read() -> Self`
+* `pub fn refresh(&mut self)` - Reads the folders again.
+* `pub fn has_map(&self, name: &str) -> bool` - Is there a saved map of this name (saving would replace it)?
+* `pub fn save_map(&mut self, map: &ForgeMap) -> io::Result<()>`
+* `pub fn delete_map(&mut self, name: &str)`
+* `pub fn save_variant(&mut self, variant: &Variant) -> io::Result<()>`
+* `pub fn delete_variant(&mut self, name: &str)`
+
+```rust
+pub struct Saved {
+    pub map: ForgeMap,
+    pub from: Source,
+}
+```
+
+A map that can be opened.
+
+```rust
+pub enum Source {
+    /// Kept by itself when the last session ended.
+    LastTime,
+    Mine,
+    /// Comes with the game.
+    Starter,
+}
+```
+
+```rust
+pub fn keep_last(map: &ForgeMap)
+```
+
+Keeps the map being built, whatever happens next.
+
+```rust
+pub fn keep_variant(variant: &Variant)
+```
+
+The rules last played with, for the next custom game from the main menu.
+
+```rust
+pub fn last_variant() -> Option<Variant>
+```
+
+
+## `oz_client::forge::menus`
+
+Forge's screens: the shelves of props, one object's settings, the map menu and the list of
+maps (which the main menu and the lobby open too).
+
+```rust
+pub fn bases() -> Vec<Layout>
+```
+
+The worlds a new map can start on: the empty ones, then every town and set map.
+
+```rust
+pub struct ListPage(pub usize);
+```
+
+The page of the map list that is open.
+
+```rust
+pub fn gives(object: &ForgeObject, content: &Content) -> String
+```
+
+```rust
+pub fn actions(
+    mut events: MessageReader<ActEvent>,
+    mut screen: ResMut<Screen>,
+    mut editor: ResMut<Editor>,
+    mut library: ResMut<Library>,
+    mut dirty: ResMut<UiDirty>,
+    mut notices: ResMut<Notices>,
+    mut naming: ResMut<NameEdit>,
+    (mut page, mut request): (ResMut<ListPage>, ResMut<FocusRequest>),
+    (
+        modes,
+        settings,
+        lobby_first,
+    ): (Res<Modes>, Res<Settings>, Option<Res<LobbyFirstMenu>>),
+    mut pending: ResMut<PendingMatch>,
+    mut menu: ResMut<MenuState>,
+    (forged, content): (Option<Res<Forged>>, Option<Res<Content>>),
+    local: Query<&Player, With<LocalPlayer>>,
+    observer: Option<Res<LocalObserver>>,
+    mut orders: MessageWriter<CommandEvent>,
+)
+```
+
+What every button on these screens does.
+
+```rust
+pub fn build_props(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    editor: Res<Editor>,
+    forged: Option<Res<Forged>>,
+    controls: Res<Controls>,
+    mut request: ResMut<FocusRequest>,
+)
+```
+
+```rust
+pub fn build_tune(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    mut screen: ResMut<Screen>,
+    editor: Res<Editor>,
+    forged: Option<Res<Forged>>,
+    content: Option<Res<Content>>,
+    controls: Res<Controls>,
+)
+```
+
+```rust
+pub fn build_site(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    editor: Res<Editor>,
+    forged: Option<Res<Forged>>,
+    state: Option<Res<MatchState>>,
+    link: Res<NetLink>,
+    controls: Res<Controls>,
+    copied: Res<crate::lobby::Copied>,
+)
+```
+
+```rust
+pub fn build_maps(
+    mut commands: Commands,
+    dirty: Res<UiDirty>,
+    screen: Res<Screen>,
+    editor: Res<Editor>,
+    library: Res<Library>,
+    page: Res<ListPage>,
+    controls: Res<Controls>,
+    menu: Res<MenuState>,
+    (rules, state): (Option<Res<Rules>>, Option<Res<MatchState>>),
+    phase: Res<State<MatchPhase>>,
+)
+```
+
+
+## `oz_client::forge::overlay`
+
+What a builder sees over the picture: the map's name and budget, what the buttons do right
+now, what is looked at, and what the game has to say.
+
+```rust
+pub enum Line {
+    Root,
+    Name,
+    Spent,
+    Fill,
+    /// Under the middle of the picture: what is looked at or held.
+    At,
+    Keys,
+    Notice,
+    /// Who else is building.
+    With,
+}
+```
+
+```rust
+pub fn spawn(mut commands: Commands)
+```
+
+```rust
+pub fn describe(object: &ForgeObject, content: &Content) -> String
+```
+
+What an object is and how it is set, in one line.
+
+```rust
+pub fn update(
+    screen: Res<Screen>,
+    forged: Res<Forged>,
+    editor: Res<Editor>,
+    controls: Res<Controls>,
+    settings: Res<Settings>,
+    content: Res<Content>,
+    state: Res<MatchState>,
+    (notices, link): (Res<Notices>, Res<NetLink>),
+    players: Query<&Player, With<LocalPlayer>>,
+    mut lines: Query<
+        (
+            &Line,
+            Option<&mut Text>,
+            Option<&mut TextColor>,
+            Option<&mut Node>,
+            Option<&mut Visibility>,
+        ),
+    >,
+)
+```
+
+
+## `oz_client::forge::warden`
+
+The WARDEN: the small flying drone a builder is in Forge. A one-eyed ball with a ring of
+lights round it, two fins and four thrusters that burn harder the faster it goes.
+
+```rust
+pub struct Parts(Vec<(Baked, Baked, Baked)>);
+```
+
+The parts for each colour.
+
+```rust
+pub fn bake(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>)
+```
+
+```rust
+pub struct Drone { /* private fields */ }
+```
+
+A drone in place of a robot's body.
+
+```rust
+pub fn dress(
+    time: Res<Time>,
+    mut commands: Commands,
+    art: Res<Art>,
+    parts: Res<Parts>,
+    players: Query<
+        (Entity, &Player, &Transform, &PlayerInput),
+        (With<Rig>, Without<Drone>),
+    >,
+    mut drones: Query<(Entity, &mut Drone, &mut Transform)>,
+    mut parts_at: Query<&mut Transform, (Without<Drone>, Without<Player>)>,
+)
+```
+
+Gives everyone who flies a drone's body, and takes it away when they walk.
+
+
 ## `oz_client::view`
 
-The first-person view: cameras, the low-resolution render target and the viewmodel.
+The first-person view: cameras, the world's render target and the viewmodel.
 
-The 3D world is rendered into a small texture (window size divided by the
-`pixel_size` setting) and shown large by [`crate::present`], under the UI. That
-is where both the chunky look and most of the frame rate come from: at
-pixel size 3 the GPU shades one ninth of the pixels.
+The 3D world is rendered into a texture of its own (see [`render_size`]) under the HUD:
+the window's size times the render scale, smoothed as it is enlarged, or, with retro
+pixels on, a fraction of it blown up with hard edges.
 
 ```rust
 pub const BASE_FOV: f32 = 70.0;
 ```
+
+```rust
+pub fn lens(degrees: f32, aspect: f32) -> f32
+```
+
+The lens (top to bottom, in radians) for a field of view set in degrees, on a screen
+`aspect` times as wide as it is high.
 
 ```rust
 pub struct WorldCamera;
@@ -2719,6 +4254,7 @@ pub struct ViewPlugin;
 ```rust
 pub fn spawn_camera(
     mut commands: Commands,
+    map: Res<Map>,
     target: Res<WorldTarget>,
     sky: Res<Sky>,
     art: Res<Art>,
@@ -2761,6 +4297,223 @@ Where the gun sits fully aimed, in camera space: its sight line (the rear notch 
 front post, or the optic's axis) along the camera's forward axis, so the post's tip, the
 dot or the lens centre is on the screen centre and the barrel runs straight away from
 the eye, with the rear sight `relief` metres ahead of it (see [`eye_relief`]).
+
+
+## `oz_client::war`
+
+The battlefield as a player sees it (see `oz_sim::war`): vehicles and field works in the
+world, the camera and controls of whoever crews one, and the screens to build, buy and
+deploy from.
+
+```rust
+pub struct Riding {
+    pub seat: Option<(u16, Kind, usize)>,
+    /// It is our own seat, not somebody's we are watching.
+    pub mine: bool,
+    /// Looking at the vehicle from behind.
+    pub chase: bool,
+    /// Hands on the wheel or a mounted gun: no gun of our own up.
+    pub crewing: bool,
+    // and private fields
+}
+```
+
+The seat the camera is in, if it is in one.
+
+* `pub fn leaving(&self) -> bool` - The camera has only just left where it was; or is still on its way to our own eyes.
+* `pub fn arriving(&self) -> bool`
+* `pub fn gun(&self) -> Option<Gun>`
+
+```rust
+pub struct WarPlugin;
+```
+
+```rust
+pub struct Garage { /* private fields */ }
+```
+
+Every vehicle's pieces, baked once per side (and once burnt out).
+
+```rust
+pub struct Machine { /* private fields */ }
+```
+
+The moving parts of a vehicle, and how they are moving.
+
+```rust
+pub fn assemble(
+    commands: &mut Commands,
+    art: &Art,
+    surfaces: &Surfaces,
+    meshes: &mut Assets<Mesh>,
+    garage: &mut Garage,
+    entity: Entity,
+    kind: Kind,
+    team: u8,
+    burnt: bool,
+) -> Machine
+```
+
+Puts a vehicle together under `entity`.
+
+
+## `oz_client::war::hud`
+
+The battlefield's own bits of the HUD: supplies, the vehicle you are in, where its gun
+really points, what you are about to build, and the key chips for all of it.
+
+```rust
+pub struct Chips {
+    pub list: Vec<(String, String)>,
+    pub only: bool,
+}
+```
+
+Key chips for the strip on the left; `only`: nothing else applies here.
+
+```rust
+pub struct WarHudPlugin;
+```
+
+
+## `oz_client::war::machines`
+
+What vehicles and mounted guns look like, piece by piece.
+
+A vehicle is a list of [`Piece`]s: the hull and what is bolted to it, and everything that
+moves on its own - wheels, track links, turret, gun, the barrel that slides in it, hatches,
+lamps, aerials. `war::move_parts` moves them. Everything is laid out in the space of what it is
+mounted on; for the hull that is the middle of its foot, ahead being -Z.
+
+```rust
+pub enum Mount {
+    Hull,
+    Turret,
+    /// What rises and falls with the big gun.
+    Gun,
+    /// The same for the gun on a tank's roof.
+    Roof,
+}
+```
+
+What a piece is mounted on, and so moves with.
+
+```rust
+pub enum Role {
+    Fixed,
+    Turret,
+    Gun,
+    Roof,
+    /// Slides back by this much of the recoil.
+    Barrel(f32),
+    /// Rolls as the ground goes by; `steer` of the lock turns it; `sprung`: it rides up and down.
+    Wheel { radius: f32, steer: f32, sprung: bool },
+    /// Track links sliding along (this far for one link) or round an end (this much).
+    Run(Vec3),
+    Arc(f32),
+    /// The driver's steering wheel (its axis is its own Y).
+    Steering,
+    /// Swings by `open` radians about its own X as somebody gets in or out of `seats` (a bit each).
+    Hatch { open: f32, seats: u8 },
+    /// Tips over about one of its long edges, `wide` out from the middle, away from whoever gets
+    /// into this seat.
+    Canopy { wide: f32, open: f32, seat: usize },
+    /// Swings down on this side for whoever climbs in there.
+    Ladder { side: f32, seat: usize },
+    /// Whips about as the vehicle moves.
+    Aerial,
+    /// On while someone drives, or while they brake.
+    HeadLamp,
+    /// On and off while the engine runs.
+    Beacon,
+    /// Goes round at `rate` radians a second with the engine up: about Y, or a tail's about X.
+    Rotor { rate: f32, tail: bool },
+    /// A jet's nozzle: down to hang on, back to fly.
+    Nozzle,
+    /// A leg that folds up by this much once it is flying.
+    Leg(f32),
+    /// Follows the stick.
+    Flap { roll: f32, pitch: f32 },
+    /// Fire behind it, at full power.
+    Flame,
+    BrakeLamp,
+}
+```
+
+How a piece moves on its mount.
+
+```rust
+pub struct Piece {
+    pub role: Role,
+    pub on: Mount,
+    pub at: Vec3,
+    pub rot: Quat,
+    pub model: BlockModel,
+}
+```
+
+```rust
+pub fn pieces(kind: Kind, team: u8) -> Vec<Piece>
+```
+
+Everything of one vehicle.
+
+```rust
+pub fn charred(mut model: BlockModel) -> BlockModel
+```
+
+Burnt out: the same shapes in soot and rust, tyres gone to the rims.
+
+```rust
+pub const STEERING: [f32; 3] = [-0.4, 1.09, -0.4];
+```
+
+The hub of the jeep's steering wheel, and its radius: where the driver's hands go.
+
+```rust
+pub const RAKE: f32 = 0.95;
+```
+
+...and how far back it leans.
+
+```rust
+pub const LINK: f32 = 0.17;
+```
+
+Metres of track to a link.
+
+
+## `oz_client::war::menu`
+
+The field menu: put works up, buy kit, and the battle map with everywhere you can deploy.
+It opens on its key in play, and on the map by itself while you are down.
+
+```rust
+pub const BUILD: usize = 0;
+```
+
+```rust
+pub const BUY: usize = 1;
+```
+
+```rust
+pub const MAP: usize = 2;
+```
+
+```rust
+pub struct WarMenuPlugin;
+```
+
+
+## `oz_client::war::models`
+
+What field works look like (vehicles and guns are in `machines`).
+
+```rust
+pub fn work(kind: WorkKind, team: u8) -> BlockModel
+```
+
+A finished work, facing -Z, standing on the origin.
 
 
 ## `oz_client::wreck`

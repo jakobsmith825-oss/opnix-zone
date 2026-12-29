@@ -13,7 +13,8 @@ use std::{
 };
 
 pub const DISCOVERY_PORT: u16 = 27_651;
-const ASK: &[u8] = b"OPNIX?1";
+/// What a [`Finder`] shouts, followed by the game it is looking for (nothing: Iron Town).
+const ASK: &str = "OPNIX?1";
 const ANSWER: &str = "OPNIX!1";
 
 /// A host advertised on the local network.
@@ -32,23 +33,29 @@ pub struct Found {
 pub struct Beacon {
     socket: UdpSocket,
     id: u64,
+    game: &'static str,
 }
 
 impl Beacon {
     /// Fails quietly (returns `None`) if another game on this machine already owns the port.
     pub fn bind() -> Option<Self> {
+        Self::bind_for("")
+    }
+
+    /// Only answers those looking for this game.
+    pub fn bind_for(game: &'static str) -> Option<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)).ok()?;
         socket.set_nonblocking(true).ok()?;
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         let id = (time ^ ((std::process::id() as u64) << 40)).wrapping_mul(0x9e37_79b9_7f4a_7c15).max(1);
-        Some(Self { socket, id })
+        Some(Self { socket, id, game })
     }
 
     /// Answers any pending queries with this game's details.
     pub fn poll(&self, game_port: u16, name: &str, mode: &str, players: u8) {
         let mut buffer = [0u8; 64];
         while let Ok((n, from)) = self.socket.recv_from(&mut buffer) {
-            if &buffer[..n] == ASK {
+            if buffer[..n] == *format!("{ASK}{}", self.game).as_bytes() {
                 let clean = |s: &str| s.replace('|', " ").chars().take(32).collect::<String>();
                 let reply = format!("{ANSWER}|{game_port}|{}|{}|{players}|{}", clean(name), clean(mode), self.id);
                 let _ = self.socket.send_to(reply.as_bytes(), from);
@@ -66,11 +73,15 @@ pub struct Finder {
 
 impl Finder {
     pub fn start() -> std::io::Result<Self> {
+        Self::start_for("")
+    }
+
+    pub fn start_for(game: &str) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", 0))?;
         socket.set_broadcast(true)?;
         socket.set_nonblocking(true)?;
         for target in [Ipv4Addr::BROADCAST, Ipv4Addr::LOCALHOST] {
-            let _ = socket.send_to(ASK, (target, DISCOVERY_PORT));
+            let _ = socket.send_to(format!("{ASK}{game}").as_bytes(), (target, DISCOVERY_PORT));
         }
         Ok(Self { socket, started: Instant::now(), found: Vec::new() })
     }

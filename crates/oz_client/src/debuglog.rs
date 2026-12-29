@@ -37,7 +37,7 @@ const HISTORY: f32 = 20.0;
 
 /// Where this run's log is written.
 pub fn log_path() -> Option<PathBuf> {
-    crate::files::config_dir().map(|dir| dir.join("debug.log"))
+    crate::settings::config_dir().map(|dir| dir.join("debug.log"))
 }
 
 fn open() {
@@ -97,7 +97,7 @@ pub fn log_layer(_app: &mut App) -> Option<BoxedLayer> {
             if target.starts_with("bevy_ecs::hierarchy") {
                 return false;
             }
-            let ours = target.starts_with("oz_") || target.starts_with("iron_town") || target.starts_with("hush");
+            let ours = target.starts_with("oz_") || target.starts_with("iron_town");
             *meta.level() <= bevy::log::Level::WARN || (ours && *meta.level() <= bevy::log::Level::INFO)
         }),
     );

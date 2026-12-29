@@ -3,11 +3,12 @@
 ## Modes
 
 Iron Town's versus modes (team deathmatch, scavenge, ranked, terrorist hunt,
-domination, search and destroy), Horde and Extraction are all playable. Ideas
-for more:
+domination, search and destroy), custom games, Forge and Horde are all playable. These
+co-op modes are planned:
 
 | Mode | Built from | Still needed |
 |------|-----------|--------------|
+| **Outbreak** - round-based undead survival | wave director, stations as wall buys, perks | door / barrier purchases, mystery crate, new enemy set |
 | **Conquest** - large maps, many players | teams, bots, chunked terrain | bigger map layouts, vehicles, squad spawning, interest-managed snapshots |
 | **Bastion** - tower defense | structures, turrets, wave director | fixed lanes, path following, tower upgrade trees |
 
@@ -23,6 +24,8 @@ for more:
   set piece checked for navigation, spawns, cover and the minimap.
 * **Cover:** keep the aim steady through entering, leaving, peeking and
   switching shoulders, and on irregular walls.
+* **Forge:** moving and switched objects (doors, platforms), sharing maps from
+  inside the game, and redo on a pad button of its own.
 * **Horde:** recovery for stuck or out-of-bounds enemies, perk machine
   presentation, shared purchases and a solo pause.
 * **Killstreaks:** a timing and balance audit of every reward, and missile
@@ -58,5 +61,6 @@ for more:
 
 ## Engine wishlist
 
-More weapon types (charge, melee), per-enemy hit flashes, and a newer Bevy
-release.
+More weapon types (charge, melee) and per-enemy hit flashes. The menus still use Bevy's
+`Interaction`, which Bevy 0.20 marks as on its way out: move them to `Hovered` and `Pressed`
+before the next Bevy update (`#![allow(deprecated)]` in `oz_client` and `slipstone` marks them).

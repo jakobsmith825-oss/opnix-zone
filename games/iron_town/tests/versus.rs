@@ -2,7 +2,7 @@
 
 use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use iron_town::{IronTownPlugin, deathmatch_rules};
-use oz_sim::{bots::{Noise, Noises}, breakables::Blasts, session::Relaunch};
+use oz_sim::{bots::{Noise, Noises}, breakables::{Blasts, door}, session::Relaunch};
 use oz_sim::{net, prelude::*};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,14 @@ fn teams(app: &mut App) -> [(usize, usize); 2] {
         if bot { out[player.team as usize].1 += 1 } else { out[player.team as usize].0 += 1 }
     }
     out
+}
+
+/// Every door shut and whole, every pane in its frame, every piece of clutter standing.
+fn assert_nothing_broken(state: &MatchState) {
+    assert!(!state.panes.is_empty() && !state.clutter.is_empty());
+    assert!(state.doors.iter().all(|d| *d != door::BROKEN), "a door is still broken");
+    assert!(state.panes.iter().all(|p| *p == 0), "a pane is still broken");
+    assert!(state.clutter.iter().all(|hp| *hp > 0), "clutter is still wrecked");
 }
 
 #[test]
@@ -371,7 +379,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     let world = app.world_mut();
     let strike = world.query::<&Airstrike>().single(world).unwrap();
     assert_eq!(strike.at.xz(), target);
-    assert!(strike.barrage);
+    assert_eq!(strike.load, oz_sim::killstreak::Load::Shells);
     assert_eq!(read(&mut app).2, [reward::ARTILLERY, 0, 0]);
 
     let world = app.world_mut();
@@ -385,7 +393,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     let direction = Vec2::new(0.8, -0.6);
     call(&mut app, direction);
     let world = app.world_mut();
-    let strike = world.query::<&Airstrike>().iter(world).find(|strike| !strike.barrage).unwrap();
+    let strike = world.query::<&Airstrike>().iter(world).find(|strike| strike.load == oz_sim::killstreak::Load::Bombs).unwrap();
     assert_eq!(strike.at.xz(), target);
     assert!(strike.dir.xz().distance(direction) < 0.0001);
     assert_eq!(read(&mut app).2, [0; 3]);
@@ -1352,6 +1360,17 @@ fn local_player(app: &mut App) -> (u8, String, u8) {
     (player.id, player.name.clone(), player.team)
 }
 
+/// Steps the lobby's mode until it shows mode `index`, whatever is on the list in between.
+fn pick_mode(app: &mut App, index: u8) {
+    for _ in 0..app.world().resource::<oz_sim::session::Modes>().0.len() {
+        if app.world().resource::<MatchState>().next_mode == index {
+            return;
+        }
+        step_mode(app, -1);
+    }
+    assert_eq!(app.world().resource::<MatchState>().next_mode, index, "stepping goes round every mode");
+}
+
 /// Steps the lobby's mode `steps` times (negative: backwards).
 fn step_mode(app: &mut App, steps: i32) {
     for _ in 0..steps.abs() {
@@ -1372,12 +1391,12 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
 
     // Terrorist hunt, back from team deathmatch: the same town, held by hostiles.
     // Horde (co-op, last in the list), extraction, search and destroy and domination sit between.
-    step_mode(&mut app, -5);
+    pick_mode(&mut app, 3);
     assert_eq!(app.world().resource::<MatchState>().next_mode, 3, "the pick shows at once");
     assert_eq!(rules_of(&app).mode, 0, "and applies once it settles");
     run_for(&mut app, 3.0);
     let hunt = rules_of(&app);
-    assert!(hunt.hunt() && hunt.mode == 3, "{hunt:?}");
+    assert!(hunt.hunt && hunt.mode == 3, "{hunt:?}");
     assert_eq!(hunt.recipe, town, "changing the mode keeps the map");
     assert_eq!(*app.world().resource::<State<MatchPhase>>().get(), MatchPhase::Active);
     assert_eq!(phase(&app), Phase::Lobby);
@@ -1397,11 +1416,11 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
     let tower = rules_of(&app);
     assert_eq!(tower.recipe.layout, Layout::OfficeTower);
     assert_eq!(app.world().resource::<Map>().recipe, tower.recipe, "the world is rebuilt from the new recipe");
-    assert!(tower.hunt(), "changing the map keeps the mode");
+    assert!(tower.hunt, "changing the map keeps the mode");
 
     // Back to team deathmatch in the suburbs (large): the hostiles are gone, bots fill two
     // teams again. Domination, search and destroy, horde and extraction sit between.
-    step_mode(&mut app, 5);
+    pick_mode(&mut app, 0);
     // A set map has no size to change: back to a random town first, then large, then a theme.
     lobby(&mut app, LobbyAction::MapSize(1));
     assert_eq!(oz_sim::versus::choice_layout(app.world().resource::<MatchState>().next_map), Layout::OfficeTower);
@@ -1411,7 +1430,7 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
     lobby(&mut app, LobbyAction::Map(1));
     run_for(&mut app, 3.0);
     let tdm = rules_of(&app);
-    assert!(!tdm.hunt() && tdm.mode == 0);
+    assert!(!tdm.hunt && tdm.mode == 0);
     assert_eq!(tdm.recipe.layout, Layout::Town);
     assert_eq!(Theme::from_seed(tdm.recipe.seed), Theme::Suburbs);
     let size = app.world().resource::<MatchState>().team_size as usize;
@@ -1505,7 +1524,7 @@ fn a_coop_mode_starts_from_the_lobby_and_comes_back_to_it() {
     lobby(&mut app, LobbyAction::Start);
     run_for(&mut app, 6.5);
     let horde = rules_of(&app);
-    assert!(horde.horde() && horde.mode == 6, "{horde:?}");
+    assert!(horde.horde && horde.mode == 6, "{horde:?}");
     assert_eq!(horde.recipe.layout, oz_core::worldgen::Layout::Blackfen);
     assert_eq!(horde.team_size, 4);
     assert_eq!(local_player(&mut app), (0, "TEST".to_string(), 0));
@@ -1524,10 +1543,10 @@ fn a_coop_mode_starts_from_the_lobby_and_comes_back_to_it() {
     // Again, and this time the squad is overrun: after the results everyone is back on their own.
     lobby(&mut app, LobbyAction::Start);
     run_for(&mut app, 6.5);
-    assert!(rules_of(&app).horde());
+    assert!(rules_of(&app).horde);
     app.world_mut().resource_mut::<MatchState>().phase = Phase::Lost;
     run_for(&mut app, 2.0);
-    assert!(rules_of(&app).horde(), "the results stay up for a while");
+    assert!(rules_of(&app).horde, "the results stay up for a while");
     assert!(app.world().resource::<MatchState>().back_in > 0.0);
     run_for(&mut app, oz_sim::versus::COOP_RESULTS);
     assert_eq!(phase(&app), Phase::Lobby);
@@ -1558,7 +1577,9 @@ fn the_host_ends_a_match_and_everyone_is_back_in_the_same_lobby() {
     assert_eq!(state.phase, Phase::Lobby, "straight back to the lobby");
     assert_eq!(rules_of(&app), lobby_rules, "with the same settings");
     assert_eq!(state.team_size, 3);
-    assert!(!std::sync::Arc::ptr_eq(&map_before, &app.world().resource::<Map>().0), "on a fresh copy of the map");
+    // The map itself never changes (what breaks lives in the match state), so it is kept.
+    assert!(std::sync::Arc::ptr_eq(&map_before, &app.world().resource::<Map>().0), "the same map again is not built twice");
+    assert_nothing_broken(&state);
     assert_eq!(teams(&mut app), [(1, 2), (0, 3)]);
     assert_eq!(local_player(&mut app), (0, "TEST".to_string(), 0));
 }
@@ -1600,17 +1621,17 @@ fn lobby_bots_follow_the_picked_mode_and_team_size() {
     let selected = |app: &App| app.world().resource::<MatchState>().selected_rules(app.world().resource::<Rules>()).clone();
 
     // Terrorist hunt: the hostiles show at once, though the world is only rebuilt at kickoff.
-    step_mode(&mut app, -5);
+    pick_mode(&mut app, 3);
     run_for(&mut app, 1.0);
     let hunt = selected(&app);
-    assert!(hunt.hunt(), "{hunt:?}");
+    assert!(hunt.hunt, "{hunt:?}");
     let squad = app.world().resource::<MatchState>().team_size;
     assert_eq!(teams(&mut app), [(1, squad as usize - 1), (0, oz_sim::versus::hunt_hostiles(&hunt, squad))]);
 
     // Back to a versus mode: the hostiles go and the other team is a team again.
     step_mode(&mut app, -2);
     run_for(&mut app, 1.0);
-    assert!(selected(&app).pvp() && !selected(&app).hunt());
+    assert!(selected(&app).pvp && !selected(&app).hunt);
     let size = app.world().resource::<MatchState>().team_size as usize;
     assert_eq!(teams(&mut app), [(1, size - 1), (0, size)]);
     lobby(&mut app, LobbyAction::TeamSize(-1));
@@ -1620,7 +1641,7 @@ fn lobby_bots_follow_the_picked_mode_and_team_size() {
     // Horde (co-op): one squad and nobody on the other side.
     step_mode(&mut app, -2);
     run_for(&mut app, 1.0);
-    assert!(!selected(&app).pvp(), "{:?}", selected(&app).mode);
+    assert!(!selected(&app).pvp, "{:?}", selected(&app).mode);
     let squad = app.world().resource::<MatchState>().team_size as usize;
     assert_eq!(teams(&mut app), [(1, squad - 1), (0, 0)]);
 }
@@ -1671,7 +1692,7 @@ fn a_timed_match_ends_on_the_clock_and_the_rematch_starts_clean() {
     assert_eq!(state.phase, Phase::Won, "the clock ends the match");
     let [teal, coral] = state.scores;
     assert_eq!(state.winner, if teal > coral { 0 } else if coral > teal { 1 } else { 2 });
-    // After the results everyone is back in the lobby, on a fresh copy of the same map.
+    // After the results everyone is back in the lobby, on the same map, whole again.
     run_for(&mut app, 16.0);
     let state = app.world().resource::<MatchState>().clone();
     assert_eq!(state.phase, Phase::Lobby);
@@ -1679,7 +1700,8 @@ fn a_timed_match_ends_on_the_clock_and_the_rematch_starts_clean() {
     assert!(state.roster.iter().all(|r| r.kills == 0 && r.deaths == 0), "{:?}", state.roster);
     assert_eq!(state.roster.len(), 4);
     let map_after = app.world().resource::<Map>().0.clone();
-    assert!(!std::sync::Arc::ptr_eq(&map_before, &map_after) && map_before.recipe == map_after.recipe);
+    assert!(std::sync::Arc::ptr_eq(&map_before, &map_after), "the same map again is not built twice");
+    assert_nothing_broken(&state);
     let world = app.world_mut();
     assert_eq!(world.query::<&Projectile>().iter(world).count(), 0, "nothing from the last match is left lying around");
     assert_eq!(world.query::<&Player>().iter(world).filter(|p| p.streak > 0 || p.kills > 0).count(), 0);
@@ -1997,7 +2019,7 @@ fn one_private_lobby_can_play_horde_and_return_to_versus() {
     let selected = |app: &App| app.world().resource::<MatchState>().selected_rules(app.world().resource::<Rules>()).clone();
     lobby(&mut host, LobbyAction::Mode(-1));
     pump(&mut host, &mut client, "both sides see the Horde choice", |host, client| {
-        selected(host).horde() && selected(client).horde() && phase(client) == Phase::Lobby && local_player(client).2 == 0
+        selected(host).horde && selected(client).horde && phase(client) == Phase::Lobby && local_player(client).2 == 0
     });
     assert_eq!(local_player(&mut client).0, guest);
     lobby(&mut host, LobbyAction::Map(1));
@@ -2015,7 +2037,7 @@ fn one_private_lobby_can_play_horde_and_return_to_versus() {
     assert!(matches!(host.world().resource::<NetLink>(), NetLink::Host(link) if link.epoch == epoch), "editing settings reloaded the lobby");
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the Horde match starts on both sides", |host, client| {
-        phase(host) == Phase::Waves && phase(client) == Phase::Waves
+        phase(host) == Phase::Night && phase(client) == Phase::Night
     });
     assert_eq!(rules_of(&host).recipe.layout, Layout::Blackfen);
     assert_eq!(rules_of(&client).recipe.layout, Layout::Blackfen);
@@ -2193,7 +2215,7 @@ fn names(app: &App) -> Vec<String> {
 fn together_in_the_lobby(host: &mut App, client: &mut App) -> bool {
     *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active
         && matches!(client.world().resource::<NetLink>(), NetLink::Client(_))
-        && rules_of(host).pvp()
+        && rules_of(host).pvp
         && rules_of(client) == rules_of(host)
         && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe
         && phase(host) == Phase::Lobby
@@ -2248,7 +2270,7 @@ fn host_and_guest_play_match_after_match_and_always_come_back_to_the_same_lobby(
     pump(&mut host, &mut client, "the pick settles", |host, _| host.world().resource::<MatchState>().change_in <= 0.0);
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the horde starts for both", |host, client| {
-        rules_of(host).horde() && rules_of(client) == rules_of(host) && *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active && count_players(client) == count_players(host)
+        rules_of(host).horde && rules_of(client) == rules_of(host) && *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active && count_players(client) == count_players(host)
     });
     assert_eq!(local_player(&mut client).2, 0);
     // The squad is overrun: after the results both are back in the lobby, horde still picked.
@@ -2277,12 +2299,12 @@ fn host_and_guest_play_match_after_match_and_always_come_back_to_the_same_lobby(
     assert_eq!(human_teams(&host), vec![(0, 0), (guest, 1)]);
 
     // And a fourth: a different mode again (terrorist hunt), started straight away.
-    step_mode(&mut host, -5);
-    pump(&mut host, &mut client, "both reload on the hunt", |host, client| rules_of(host).hunt() && together_in_the_lobby(host, client));
+    pick_mode(&mut host, 3);
+    pump(&mut host, &mut client, "both reload on the hunt", |host, client| rules_of(host).hunt && together_in_the_lobby(host, client));
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the hunt starts for both", |host, client| phase(host) == Phase::Live && phase(client) == Phase::Live);
     lobby(&mut host, LobbyAction::EndMatch);
-    pump(&mut host, &mut client, "and back once more", |host, client| rules_of(host).hunt() && together_in_the_lobby(host, client));
+    pump(&mut host, &mut client, "and back once more", |host, client| rules_of(host).hunt && together_in_the_lobby(host, client));
     assert!(matches!(client.world().resource::<NetLink>(), NetLink::Client(_)), "the guest was never dropped");
 }
 
@@ -2439,9 +2461,9 @@ fn host_and_guest_change_maps_modes_and_names_together() {
     // Terrorist hunt: everyone keeps their seat while the game reuses the same map.
     let host_map = host.world().resource::<Map>().0.clone();
     let client_map = client.world().resource::<Map>().0.clone();
-    step_mode(&mut host, -5);
+    pick_mode(&mut host, 3);
     pump(&mut host, &mut client, "both switch to the hunt", |host, client| {
-        rules_of(host).hunt() && rules_of(client) == rules_of(host) && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe && local_player(client).2 == 0
+        rules_of(host).hunt && rules_of(client) == rules_of(host) && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe && local_player(client).2 == 0
     });
     pump(&mut host, &mut client, "the guest sees the hostiles", |host, client| {
         let squad = host.world().resource::<MatchState>().team_size;
@@ -2668,6 +2690,193 @@ fn new_killstreaks_sentry_drone_strike_emp_and_advanced_uav_work() {
         }
     }
     assert!(hit, "the drone strike never reached the bot");
+}
+
+/// A live one on one with the bot held still at `at` (out in front of us) and both mortal
+/// only as far as the test wants; returns what became of it.
+fn call_on_pinned_bot(app: &mut App, id: u8, target: Option<Vec3>, seconds: f32, bot_perk: Option<u8>) -> (f32, u32) {
+    let deaths = |app: &mut App| app.world_mut().query_filtered::<&Player, With<Bot>>().single(app.world()).unwrap().deaths;
+    let before = deaths(app);
+    let world = app.world_mut();
+    world.query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(world).unwrap().rewards = [id, 0, 0];
+    {
+        let mut health = world.query_filtered::<&mut Health, With<Bot>>().single_mut(world).unwrap();
+        health.hp = health.max;
+    }
+    let command = match target {
+        Some(at) => PlayerCommand::TargetStreak { reward: id, at: Some(at.xz()) },
+        None => PlayerCommand::UseStreak,
+    };
+    world.write_message(CommandEvent { player: 0, command });
+    let mut least = f32::MAX;
+    for _ in 0..(seconds / FRAME) as usize {
+        let world = app.world_mut();
+        world.query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(world).unwrap().protect = 99.0;
+        let (mut transform, mut player, mut input, mut arsenal) = world.query_filtered::<(&mut Transform, &mut Player, &mut PlayerInput, &mut Arsenal), With<Bot>>().single_mut(world).unwrap();
+        if let Some(at) = target {
+            transform.translation = at;
+        }
+        player.protect = 0.0;
+        // (It would shoot the helicopter down.)
+        arsenal.cooldown = 1.0;
+        if let Some(perk) = bot_perk {
+            player.perk = perk;
+        }
+        input.movement = Vec2::ZERO;
+        app.update();
+        least = least.min(app.world_mut().query_filtered::<&Health, With<Bot>>().single(app.world()).unwrap().hp);
+    }
+    (least, u32::from(deaths(app) != before))
+}
+
+/// Somewhere near us with nothing overhead.
+fn open_ground(app: &mut App) -> Vec3 {
+    let me = app.world_mut().query_filtered::<&Transform, With<LocalPlayer>>().single(app.world()).unwrap().translation;
+    let (map, statics) = (app.world().resource::<oz_sim::session::Map>(), app.world().resource::<oz_sim::session::Statics>());
+    (0..400)
+        .map(|k| {
+            let (a, r) = (k as f32 * 2.399, 9.0 + k as f32 * 0.25);
+            map.ground(me.x + a.cos() * r, me.z + a.sin() * r)
+        })
+        .find(|p| {
+            (0..8).all(|k| {
+                let off = Vec3::new((k as f32 * 0.785).cos(), 0.0, (k as f32 * 0.785).sin()) * 3.0;
+                statics.raycast(*p + off + Vec3::Y * 0.3, Vec3::Y, 60.0).is_none() && statics.raycast(*p + Vec3::Y, off / 3.0, 3.0).is_none()
+            }) && p.x.abs().max(p.z.abs()) < 60.0
+        })
+        .expect("open ground")
+}
+
+#[test]
+fn strikes_that_come_down_hit_whoever_stands_there() {
+    use oz_sim::killstreak::{Load, is_line, reward, target_footprints, uses_target_map};
+    let mut app = live_match(21);
+    let at = open_ground(&mut app);
+    for (id, seconds) in [(reward::MORTAR, 5.0), (reward::STEALTH, 6.0), (reward::NAPALM, 9.0), (reward::SWARM, 5.0)] {
+        let (least, died) = call_on_pinned_bot(&mut app, id, uses_target_map(id).then_some(at), seconds, None);
+        assert!(least < 100.0 || died > 0, "{} did nothing", oz_sim::killstreak::name(id));
+        // Let them come back and the fire go out.
+        for _ in 0..(14.0 / FRAME) as usize {
+            app.update();
+        }
+        assert!(app.world().resource::<MatchState>().fires.is_empty(), "the fire never went out");
+    }
+    // Smoke hides, and hurts nobody.
+    let (least, died) = call_on_pinned_bot(&mut app, reward::SMOKE, Some(at), 3.0, None);
+    assert!(died == 0 && least > 99.0, "smoke hurts: {least}");
+    assert_eq!(app.world_mut().query::<&oz_sim::combat::SmokeCloud>().iter(app.world()).count(), 5);
+    assert!(is_line(reward::SMOKE) && is_line(reward::NAPALM) && !is_line(reward::MORTAR) && Load::Carpet.flown());
+    for s in oz_sim::killstreak::STREAKS.iter() {
+        assert_eq!(uses_target_map(s.id), target_footprints(s.id).count() > 0, "{}", s.name);
+        assert!(target_footprints(s.id).count() <= oz_sim::killstreak::MAX_FOOTPRINTS);
+    }
+}
+
+#[test]
+fn the_attack_helicopter_hunts_and_cold_blooded_hides_from_it() {
+    use oz_sim::killstreak::{Aircraft, reward};
+    let mut app = live_match(21);
+    let at = open_ground(&mut app);
+    let cold = perk_index(&app, "COLD BLOODED");
+    let (least, died) = call_on_pinned_bot(&mut app, reward::HELICOPTER, Some(at), 12.0, Some(cold));
+    assert!(died == 0 && least > 99.0, "it saw someone cold blooded");
+    let helis = |app: &mut App| app.world_mut().query::<(&Aircraft, &Transform)>().iter(app.world()).filter(|(a, _)| a.look == ShotLook::Heli).map(|(_, t)| t.translation).collect::<Vec<_>>();
+    let up = helis(&mut app);
+    assert!(up.len() == 1 && up[0].xz().distance(at.xz()) < 40.0 && up[0].y > at.y + 15.0, "{up:?} round {at}");
+    // Out of tricks: it is shot.
+    let (least, died) = call_on_pinned_bot(&mut app, 0, Some(at), 14.0, Some(0));
+    assert!(least < 100.0 || died > 0, "the helicopter never fired");
+    for _ in 0..(14.0 / FRAME) as usize {
+        app.update();
+    }
+    assert!(helis(&mut app).is_empty(), "it never went home");
+}
+
+#[test]
+fn armor_counter_uav_and_the_nuke_do_what_they_say() {
+    use oz_sim::killstreak::{ARMOR_PLATES, Recon, reward};
+    let mut app = live_match(21);
+    call_on_pinned_bot(&mut app, reward::ARMOR, None, 0.1, None);
+    let hp = app.world_mut().query_filtered::<&Health, With<LocalPlayer>>().single(app.world()).unwrap().hp;
+    assert_eq!(hp, oz_sim::player::BASE_HEALTH + ARMOR_PLATES);
+
+    call_on_pinned_bot(&mut app, reward::COUNTER_UAV, None, 0.1, None);
+    let jam = app.world().resource::<MatchState>().jam;
+    assert!(jam[1] > 25.0 && jam[0] == 0.0, "{jam:?}");
+    // Shot down, their radar is back.
+    for mut craft in app.world_mut().query_filtered::<&mut oz_sim::killstreak::Aircraft, With<Recon>>().iter_mut(app.world_mut()) {
+        craft.hp = 0.0;
+    }
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<MatchState>().jam[1], 0.0);
+
+    let score = app.world().resource::<MatchState>().scores[0];
+    let (_, died) = call_on_pinned_bot(&mut app, reward::NUKE, None, 9.0, None);
+    assert_eq!(died, 0, "it went off early");
+    assert!(app.world().resource::<MatchState>().nuke.is_some());
+    let (_, died) = call_on_pinned_bot(&mut app, 0, None, 2.0, None);
+    assert_eq!(died, 1, "someone lived through it");
+    let state = app.world().resource::<MatchState>();
+    assert!(state.nuke.is_none() && state.scores[0] == score + 1);
+}
+
+#[test]
+fn the_newest_perks_do_what_they_say() {
+    let mut app = live_match(8);
+    let content = app.world().resource::<oz_sim::session::Content>().clone();
+    let mut me = app.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(app.world()).unwrap().clone();
+    let mut with = |name: &str, gun: usize| {
+        let def = &content.weapons[gun];
+        let state = oz_core::arsenal::WeaponState { equipped: def.defaults, ..default() };
+        me.perk = 0;
+        let plain = oz_sim::player::tuned(&content, &me, def, &state);
+        me.perk = perk_index(&app, name);
+        (plain, oz_sim::player::tuned(&content, &me, def, &state))
+    };
+    let carbine = oz_core::kit::gun::CARBINE as usize;
+    let (plain, big) = with("EXTENDED MAGS", carbine);
+    assert_eq!((plain.mag, big.mag), (30, 42));
+    let (plain, firm) = with("FIRM GRIP", carbine);
+    assert!(firm.recoil < plain.recoil * 0.7 && firm.damage == plain.damage);
+    let launcher = content.weapons.iter().position(|w| w.warhead == oz_core::arsenal::Warhead::Shaped).unwrap();
+    let (plain, loud) = with("DEMOLITION", launcher);
+    assert!(loud.damage > plain.damage * 1.2 && loud.mag == plain.mag);
+    let (plain, same) = with("DEMOLITION", carbine);
+    assert_eq!(plain.damage, same.damage, "bullets are not explosives");
+
+    // Extended mags fill up: at the spawn, and on a reload.
+    let extended = perk_index(&app, "EXTENDED MAGS");
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: carbine as u8, secondary: 0, perk: extended, gear: 0, parts: None, streaks: [0; 3] }) });
+    app.update();
+    let ammo = |app: &mut App| app.world_mut().query_filtered::<&Arsenal, With<LocalPlayer>>().single(app.world()).unwrap().weapons[carbine].ammo;
+    assert_eq!(ammo(&mut app), 42);
+
+    // Adrenaline: a kill heals.
+    let adrenaline = perk_index(&app, "ADRENALINE");
+    let world = app.world_mut();
+    let (mut player, mut health) = world.query_filtered::<(&mut Player, &mut Health), With<LocalPlayer>>().single_mut(world).unwrap();
+    player.perk = adrenaline;
+    player.protect = 99.0;
+    health.hp = 20.0;
+    world.resource_mut::<MatchState>().credits.push(0);
+    app.update();
+    let hp = app.world_mut().query_filtered::<&Health, With<LocalPlayer>>().single(app.world()).unwrap().hp;
+    assert!((64.0..70.0).contains(&hp), "{hp}");
+
+    // Martyr: a live grenade where they fell.
+    let martyr = perk_index(&app, "MARTYR");
+    let world = app.world_mut();
+    let (mut bot, mut health) = world.query_filtered::<(&mut Player, &mut Health), With<Bot>>().single_mut(world).unwrap();
+    bot.perk = martyr;
+    bot.protect = 0.0;
+    health.hp = 1.0;
+    let id = bot.id;
+    world.write_message(FxEvent::Killed { victim: id, by: 0, head: false, blast: false });
+    app.update();
+    app.update();
+    let live = app.world_mut().query::<&oz_sim::combat::Projectile>().iter(app.world()).filter(|p| p.look == ShotLook::Grenade && p.owner == Some(id)).count();
+    assert_eq!(live, 1);
 }
 
 #[test]
@@ -2948,4 +3157,47 @@ fn a_grenade_at_their_feet_kills_and_the_blast_spares_the_shooter() {
     let left = shoot(&mut app, me, target, short, true, 100.0, None, 1.0);
     assert!(left <= 0.0, "a grenade 1.5 m away left the target on {left:.0}");
     assert!(app.world().get::<Health>(me).unwrap().hp > 99.0, "the shooter is out of the blast");
+}
+
+/// Two streaks that take as many kills both come.
+#[test]
+fn streaks_that_cost_the_same_are_both_earned() {
+    use oz_sim::killstreak::{STREAKS, earned_at};
+    for a in STREAKS.iter() {
+        for b in STREAKS.iter().filter(|b| b.id > a.id) {
+            let mut got = Vec::new();
+            for kills in 1..=a.kills.max(b.kills) {
+                got.extend(earned_at(&[a.id, b.id, 0], kills, false).map(|d| d.id));
+            }
+            got.sort();
+            let mut both = vec![a.id, b.id];
+            both.sort();
+            assert_eq!(got, both, "{} and {}", a.name, b.name);
+        }
+    }
+}
+
+/// Away with a slow gun and out again: it is ready no sooner.
+#[test]
+fn swapping_does_not_speed_up_a_slow_gun() {
+    let mut app = app();
+    start(&mut app, MatchSetup::offline(deathmatch_rules(8), "TEST"));
+    let slow = app.world().resource::<Content>().weapons.iter().position(|w| w.class == oz_core::arsenal::GunClass::Sniper).unwrap() as u8;
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: slow, secondary: 0, perk: 0, gear: 0, parts: None, streaks: [0; 3] }) });
+    lobby(&mut app, LobbyAction::Start);
+    run_for(&mut app, 6.5);
+    assert_eq!(phase(&app), Phase::Live);
+    let hold = |app: &mut App, weapon: u8, seconds: f32| {
+        app.world_mut().query_filtered::<&mut PlayerInput, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().weapon = weapon;
+        run_for(app, seconds);
+    };
+    hold(&mut app, slow, 1.0);
+    app.world_mut().query_filtered::<&mut Health, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().hp = 9000.0;
+    app.world_mut().query_filtered::<&mut Arsenal, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().cooldown = 3.0;
+    hold(&mut app, 0, 0.9);
+    let left = |app: &mut App| app.world_mut().query_filtered::<&Arsenal, With<LocalPlayer>>().single(app.world_mut()).unwrap().cooldown;
+    assert!(left(&mut app) < 0.1, "the sidearm waits for the rifle");
+    hold(&mut app, slow, 0.1);
+    let still = left(&mut app);
+    assert!((1.6..2.3).contains(&still), "ready again in {still}");
 }

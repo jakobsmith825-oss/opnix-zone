@@ -38,6 +38,12 @@ pub type PeerId = u32;
 ```
 
 ```rust
+pub fn random_u64() -> u64
+```
+
+A random 64-bit number from the clock and the address space; good enough for connection ids.
+
+```rust
 pub enum HostEvent<In> {
     Connected(PeerId),
     Disconnected(PeerId),
@@ -69,6 +75,7 @@ The listening side. `In` is what clients send, `Out` is what the host sends.
 * `pub fn broadcast_latest(&mut self, message: &Out)` - Serialises once and sends latest-only to every peer.
 * `pub fn flush(&mut self)` - Sends anything queued since the last poll right away.
 * `pub fn silent_for(&self, peer: PeerId) -> Option<Duration>` - How long since this peer last sent anything.
+* `pub fn silent(&self, limit: Duration) -> Vec<PeerId>` - Everyone not heard from for this long: crashed, asleep, or off the network. (Nobody is dropped for it by itself; that is for the game to say, with `kick`.)
 * `pub fn round_trip(&self, peer: PeerId) -> Option<Duration>` - Smoothed round trip to a peer.
 * `pub fn kick(&mut self, peer: PeerId)`
 
@@ -151,6 +158,7 @@ pub struct Beacon { /* private fields */ }
 Host side: replies to discovery broadcasts. Poll once per frame.
 
 * `pub fn bind() -> Option<Self>` - Fails quietly (returns `None`) if another game on this machine already owns the port.
+* `pub fn bind_for(game: &'static str) -> Option<Self>` - Only answers those looking for this game.
 * `pub fn poll(&self, game_port: u16, name: &str, mode: &str, players: u8)` - Answers any pending queries with this game's details.
 
 ```rust
@@ -163,6 +171,7 @@ pub struct Finder {
 Client side: broadcasts a query and gathers replies for a moment.
 
 * `pub fn start() -> std::io::Result<Self>`
+* `pub fn start_for(game: &str) -> std::io::Result<Self>`
 * `pub fn poll(&mut self) -> bool` - Reads replies. Returns false once the search window has closed.
 
 ```rust
@@ -229,6 +238,7 @@ pub struct Lobby<In, Out> {
 The hosting side.
 
 * `pub fn open(port: u16, boards: Option<Boards>) -> io::Result<Self>` - Opens a lobby on `port`, or on any free one if that is taken. `boards` = `None` skips the internet entirely (local play, tests).
+* `pub fn open_as(port: u16, boards: Option<Boards>, code: Option<&str>) -> io::Result<Self>` - The same under a code of before, so friends who have it find the way back.
 * `pub fn code(&self) -> Option<&str>` - The code friends type.
 * `pub fn port(&self) -> u16`
 * `pub fn invite(&self) -> Option<String>` - This lobby's addresses as text to paste to a friend: joining with it looks nothing up anywhere. `None` until the internet address is known.

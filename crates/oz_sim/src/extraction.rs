@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 /// Is this an extraction match?
 pub fn extraction(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|r| r.extract())
+    rules.is_some_and(|r| r.extract)
 }
 
 /// `PlayerCommand::Mode` codes for extraction. Shop items are [`shop`] codes below 200.
@@ -752,6 +752,9 @@ fn orders(
     }
 }
 
+/// How hard a jump jet throws, m/s.
+pub const JET_LIFT: f32 = 12.5;
+
 fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Transform, &mut Health, &mut Mover, Has<Bot>)>, fx: &mut MessageWriter<FxEvent>) {
     let Some(kit) = state.extract.run.kit(id).cloned() else { return };
     if kit.ability == ability::NONE || state.extract.is_out(id) || state.is_downed(id) {
@@ -786,7 +789,7 @@ fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Tr
         }
         ability::JUMP_JET => {
             if let Some((.., mut mover, _)) = players.iter_mut().find(|(p, ..)| p.id == id) {
-                mover.vertical = 12.5;
+                mover.vertical = JET_LIFT;
                 mover.grounded = false;
             }
             fx.write(FxEvent::Sound { sfx: Sfx::Jump, at: Some(me.0) });
@@ -980,7 +983,7 @@ fn director(
                     continue;
                 }
                 let Some(mut bot) = bot else { continue };
-                crate::player::respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+                crate::player::respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
                 health.max = hostile_health(round);
                 health.hp = health.max;
                 // From the side of the city away from the squad.
@@ -1143,7 +1146,7 @@ fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, pla
         state.winner = 1;
         state.timer = RUN_OVER;
         fx.write(FxEvent::notice(format!("RUN OVER - {} ROUNDS, ${} BANKED", x.run.round() - 1, x.run.banked)));
-        fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
+        fx.write(FxEvent::Sound { sfx: Sfx::Dusk, at: None });
         return;
     }
     state.winner = 0;

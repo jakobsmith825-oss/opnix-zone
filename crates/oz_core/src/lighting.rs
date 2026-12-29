@@ -134,7 +134,7 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
         Weather::Rain => (0.12, 0.5),
         Weather::Fog => (0.35, 0.28),
     };
-    let indoors = layout == Layout::SpaceStation;
+    let indoors = matches!(layout, Layout::SpaceStation | Layout::Hangar);
     // Moonlight is cold and dim, noon a warm low sun; the colours from the black body.
     let moon = Vec3::from(kelvin(9500.0)) * Vec3::new(0.62, 0.72, 1.0);
     let noon = Vec3::from(kelvin(4300.0));
@@ -150,6 +150,16 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     let mut fog = mix(Vec3::new(0.02, 0.035, 0.07), haze * (0.6 + 0.4 * sun_scale));
     let mut fog_start = (35.0 + 25.0 * day) * fog_scale;
     let mut fog_end = (120.0 + 110.0 * day) * fog_scale.max(0.4);
+    // The valley is meant to be seen across: the haze stands a good way further back.
+    if layout == Layout::Battlefield {
+        fog_start *= 2.4;
+        fog_end *= 1.9;
+    }
+    // The coast is three times as far across again, and jets fly over it.
+    if layout == Layout::BrokenCoast {
+        fog_start *= 4.6;
+        fog_end *= 4.4;
+    }
     let mut rig = Rig {
         sun: sun.to_array(),
         sun_lux,
@@ -175,6 +185,9 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
         rig.fog = fog.to_array();
         rig.fog_start = fog_start;
         rig.fog_end = fog_end;
+        // A bright moon: dark enough to be afraid of, never too dark to see where you are going.
+        rig.sun_lux *= 2.4 - 1.4 * day;
+        rig.ambient_brightness *= 2.3 - 1.3 * day;
         let moon = Vec3::from(murk.moon);
         rig.sun = moon.lerp(Vec3::from(rig.sun), day).to_array();
         rig.ambient = Vec3::from(murk.fill).lerp(Vec3::from(rig.ambient), day).to_array();
@@ -254,7 +267,7 @@ pub fn wetness(layout: Layout, weather: Weather) -> f32 {
     let place = match layout {
         Layout::Blackfen | Layout::Isle => 0.5,
         Layout::Hospital | Layout::CinderWorks => 0.2,
-        Layout::SpaceStation | Layout::OfficeTower | Layout::Necropolis => -1.0,
+        Layout::SpaceStation | Layout::Hangar | Layout::OfficeTower | Layout::Necropolis => -1.0,
         _ => 0.0,
     };
     (sky + place).clamp(0.0, 1.0)

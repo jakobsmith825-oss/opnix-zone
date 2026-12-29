@@ -1,7 +1,7 @@
 //! Shared match state, rules, commands and presentation events.
 
 use bevy::prelude::*;
-use oz_core::{model::Paint, rng::Rng, synth::Sfx, worldgen::WorldRecipe};
+use oz_core::{arsenal::ModKind, economy::Stock, model::Paint, rng::Rng, synth::Sfx, worldgen::WorldRecipe};
 use serde::{Deserialize, Serialize};
 
 /// Who owns the simulation on this machine.
@@ -25,11 +25,11 @@ pub enum MatchPhase {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
-    /// Nothing has begun yet.
+    /// Calm: build, mine, shop.
     #[default]
-    Waiting,
-    /// Horde: the rounds are coming.
-    Waves,
+    Day,
+    /// Under attack.
+    Night,
     Won,
     Lost,
     /// Versus: gathering in the lobby before a match.
@@ -38,45 +38,34 @@ pub enum Phase {
     Live,
 }
 
-/// What a match is about.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Play {
-    /// Team against team; every one felled scores.
-    #[default]
-    TeamFight,
-    /// Three points (A, B, C) to take and hold; held points score over time and kills score
-    /// nothing (see [`crate::objective`]).
-    Domination,
-    /// Rounds, one life each: attackers plant a bomb at site A or B and defenders stop them.
-    /// `score_limit` is rounds to win (see [`crate::objective`]).
-    Search,
-    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that do not respawn,
-    /// see and hear like sentries, and react to noise.
-    Hunt,
-    /// A hunt in a neon city where the squad loots and gets out on a helicopter, round after
-    /// round (see `extraction`).
-    Extraction,
-    /// Round-based co-op survival against husks (see `zombies`).
-    Horde,
-}
-
 /// Match configuration. Chosen in the menu, sent to joining clients verbatim.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rules {
     /// Index into the registered [`crate::session::Modes`].
     pub mode: u8,
     pub recipe: WorldRecipe,
+    /// Length of the calm phase; 0 disables it (pure horde).
+    pub day_seconds: f32,
+    /// Hit points of the defended objective; 0 = no objective, only players can lose.
+    pub objective_hp: f32,
+    /// Spawn ore deposits and allow mining.
+    pub mining: bool,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    /// What every player starts with, as places in the catalog's list of weapons.
-    pub starter_weapons: Vec<u8>,
+    pub start_stock: Stock,
+    /// Bitmask of catalog weapons every player starts with.
+    pub starter_weapons: u32,
     pub respawn_seconds: f32,
-    /// What is being played for, and against whom.
-    pub play: Play,
+    /// Team-versus-team: players damage the other team, bots fill empty slots.
+    pub pvp: bool,
     /// Players per team in versus modes (humans first, bots for the rest).
     pub team_size: u8,
     /// Team score that wins a versus match.
     pub score_limit: u32,
+    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that
+    /// do not respawn, see and hear like sentries, and react to noise.
+    #[serde(default)]
+    pub hunt: bool,
     /// Ranked playlist: wins and losses move each player's rank (kept on their own machine).
     #[serde(default)]
     pub ranked: bool,
@@ -93,37 +82,50 @@ pub struct Rules {
     /// Fixed layouts are known from the recipe.
     #[serde(default)]
     pub map: u8,
+    /// Domination: three points (A, B, C) to take and hold; held points score over time.
+    /// Kills score nothing (see [`crate::objective`]).
+    #[serde(default)]
+    pub domination: bool,
+    /// Search and destroy: rounds, one life each, attackers plant a bomb at site A or B and
+    /// defenders stop them; `score_limit` is rounds to win (see [`crate::objective`]).
+    #[serde(default)]
+    pub bomb: bool,
+    /// Horde: round-based co-op survival against husks (see `zombies`).
+    #[serde(default)]
+    pub horde: bool,
     /// Casual team matches can let teammates revive incapacitated players.
     #[serde(default)]
     pub team_revives: bool,
     /// Allow the shared lobby to switch between versus and Horde modes.
     #[serde(default)]
     pub lobby_all_modes: bool,
+    /// Extraction: a terrorist hunt in a neon city where the squad loots and gets out on a
+    /// helicopter, round after round (see `extraction`). Set together with `hunt`.
+    #[serde(default)]
+    pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    #[serde(default)]
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
+    /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
+    /// its objects: see `net::host_send`.)
+    #[serde(default)]
+    pub forge: Option<std::sync::Arc<oz_core::forge::ForgeMap>>,
+    /// Forge: everyone builds, nobody fights (see [`crate::forge`]).
+    #[serde(default)]
+    pub forging: bool,
+    /// A custom game (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: Option<crate::custom::Variant>,
 }
 
 impl Rules {
-    /// Players can hurt the other team, and bots fill the empty places.
-    pub fn pvp(&self) -> bool {
-        self.play != Play::Horde
-    }
-    pub fn domination(&self) -> bool {
-        self.play == Play::Domination
-    }
-    pub fn bomb(&self) -> bool {
-        self.play == Play::Search
-    }
-    /// A squad against a crowd that holds the map: extraction is one of those, too.
-    pub fn hunt(&self) -> bool {
-        matches!(self.play, Play::Hunt | Play::Extraction)
-    }
-    pub fn extract(&self) -> bool {
-        self.play == Play::Extraction
-    }
-    pub fn horde(&self) -> bool {
-        self.play == Play::Horde
+    /// Can this mode be played on a forged map?
+    pub fn takes_forge(&self) -> bool {
+        self.pvp && !self.battle && !self.hunt && !self.ranked && !self.extract
     }
 }
 
@@ -131,13 +133,18 @@ impl Rules {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MatchState {
     pub phase: Phase,
-    /// Which round of a horde it is, from 1.
-    pub round: u32,
-    /// Seconds left of the phase, or since it began.
+    /// 1-based day / wave counter.
+    pub day: u32,
+    /// Seconds left in the day, or seconds elapsed in the night.
     pub timer: f32,
     /// 1 = full daylight, 0 = deep night. Smoothed by the director; drives lighting.
     pub daylight: f32,
     pub enemies_left: u32,
+    pub objective_hp: f32,
+    pub objective_max: f32,
+    pub stock: Stock,
+    /// One level per `Catalog::upgrades` entry.
+    pub upgrades: Vec<u8>,
     pub kills: u32,
     /// Team scores in versus modes.
     pub scores: [u32; 2],
@@ -163,6 +170,12 @@ pub struct MatchState {
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     #[serde(default)]
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    #[serde(default)]
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    #[serde(default)]
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -209,6 +222,12 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: crate::custom::CustomState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    #[serde(default)]
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -256,6 +275,10 @@ impl MatchState {
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Won | Phase::Lost)
     }
+
+    pub fn damage_objective(&mut self, amount: f32) {
+        self.objective_hp = (self.objective_hp - amount).max(0.0);
+    }
 }
 
 /// Gameplay randomness (authority only). Presentation uses its own RNG.
@@ -265,15 +288,28 @@ pub struct SimRng(pub Rng);
 /// Everything a player can ask the authority to do. Validated in [`crate::orders`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PlayerCommand {
-    /// Fits an attachment.
+    BuyWeapon(u8),
+    BuyAmmo(u8),
+    /// Buys (if needed) and equips an attachment.
     EquipPart {
         weapon: u8,
         slot: u8,
         variant: u8,
     },
+    BuyMod {
+        weapon: u8,
+        kind: ModKind,
+    },
+    Build {
+        kind: u16,
+        x: f32,
+        z: f32,
+        yaw: f32,
+    },
+    Upgrade(u8),
     /// Versus modes: choose weapons, perk and gear for the next spawn.
     Loadout(crate::player::Loadout),
-    /// Mode-specific action, interpreted by the mode's director.
+    /// Mode-specific action, interpreted by the mode's director (e.g. "call nightfall").
     Mode(u8),
     /// Versus lobby controls.
     Lobby(LobbyAction),
@@ -303,8 +339,26 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
+    /// Host only: custom games and forged maps.
+    Custom(CustomOrder),
+    /// Forge: build something.
+    Forge(crate::forge::ForgeOrder),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CustomOrder {
+    /// In the lobby: play these rules.
+    Variant(crate::custom::Variant),
+    /// In the lobby: play on this forged map (`None`: back to the game's own maps).
+    Map(Option<oz_core::forge::ForgeMap>),
+    /// From the lobby into Forge, with the map that is picked.
+    Edit,
+    /// From Forge to the lobby, to play on what was built.
+    Play,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +437,8 @@ pub enum FxEvent {
         head: bool,
         blast: bool,
     },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak {
         player: u8,
@@ -434,9 +490,16 @@ pub enum FxEvent {
         at: Vec3,
         kind: u16,
     },
+    StructureLost {
+        at: Vec3,
+    },
     Arc {
         from: Vec3,
         to: Vec3,
+    },
+    Mined {
+        at: Vec3,
+        ore: u8,
     },
     /// `head`: the hit was a headshot (the marker says so).
     HitMarker {

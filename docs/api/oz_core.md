@@ -20,7 +20,10 @@ authoritative simulation, the client, and any future tooling.
 * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
 * [`kit`] - a ready-made arsenal games can reuse.
 * [`economy`] - shared stock and costs.
+* [`forge`] - maps players build: the prop catalogue and the map format.
 * [`synth`] - procedural sound effects.
+* [`ttf`] - fonts drawn in code.
+* [`launcher`] - how a game knows the launcher started it.
 * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
 
@@ -343,6 +346,7 @@ The shape of a gun. Attachments read these numbers to find their mounts.
 pub struct WeaponDef {
     pub name: &'static str,
     pub blurb: &'static str,
+    pub price: Cost,
     pub class: GunClass,
     pub caliber: Caliber,
     pub action: Action,
@@ -351,6 +355,8 @@ pub struct WeaponDef {
     /// Reserve ammo granted on purchase. Ignored when `infinite_reserve`.
     pub reserve: u16,
     pub infinite_reserve: bool,
+    /// Credits for one refill pack of `mag * 2` rounds.
+    pub ammo_price: u32,
     pub damage: f32,
     /// Seconds between shots (between rounds inside a burst).
     pub interval: f32,
@@ -365,6 +371,8 @@ pub struct WeaponDef {
     pub recoil: f32,
     pub mode: FireMode,
     pub ads_fov: f32,
+    /// Ore units per second when aimed at a deposit. 0 = cannot mine.
+    pub mining: f32,
     /// Index into the shot sound bank.
     pub sound: u8,
     /// Shape for modular guns. `None` uses `model` as-is (tools, oddities).
@@ -376,12 +384,25 @@ pub struct WeaponDef {
     pub length: f32,
     /// Bare weight in kilograms; attachments add to it (see [`carried_weight`]).
     pub weight: f32,
+    pub warhead: Warhead,
 }
 ```
 
 * `pub fn shoulder_fired(&self) -> bool` - A rocket tube: carried and fired from on top of the shoulder (a grenade launcher's lobbed rounds are fired from the hip like a rifle).
 * `pub fn auto(&self) -> bool`
 * `pub fn accepts(&self, classes: u16) -> bool` - Does this attachment (or ammo) fit this gun?
+
+```rust
+pub enum Warhead {
+    Plain,
+    /// A shaped charge: armour comes apart.
+    Shaped,
+    /// Follows aircraft, once it has a lock on one.
+    Seeker,
+}
+```
+
+What a launcher sends off.
 
 ```rust
 pub struct ZoomStep {
@@ -448,8 +469,7 @@ What one attachment does. Multipliers default to 1; `fov` overrides when non-zer
 pub struct Attachment {
     pub name: &'static str,
     pub blurb: &'static str,
-    /// How sought after it is. The better places to look hold the parts worth more.
-    pub worth: u32,
+    pub cost: u32,
     pub mods: StatMods,
     /// Classes that accept it (see [`only`] / [`except`]).
     pub classes: u16,
@@ -466,8 +486,7 @@ pub type AttachmentTable = Vec<Vec<Attachment>>;
 pub struct AmmoDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    /// How sought after it is. The better places to look hold the parts worth more.
-    pub worth: u32,
+    pub cost: u32,
     pub damage: f32,
     pub range: f32,
     pub spread: f32,
@@ -501,21 +520,23 @@ pub fn options(
 A slot's options for one weapon: (variant index, name, blurb, cost), only those that fit.
 
 ```rust
-pub fn part_fits(
+pub fn part_cost(
     def: &WeaponDef,
     table: &AttachmentTable,
     slot: usize,
     variant: usize,
-) -> bool
+) -> Option<u32>
 ```
 
-Whether a part can go on this gun at all.
+Price of a part, and whether it fits at all.
 
 ```rust
 pub enum ModKind {
     Arc,
     Frost,
     Venom,
+    Scavenger,
+    Repair,
     Heavy,
     Split,
     Capacitor,
@@ -528,10 +549,11 @@ pub enum ModKind {
 }
 ```
 
-* `pub const ALL: [ModKind; 9]`
+* `pub const ALL: [ModKind; 11]`
 * `pub fn name(self) -> &'static str`
 * `pub fn blurb(self) -> &'static str`
 * `pub fn paint(self) -> Paint`
+* `pub fn cost(self, level: u8) -> Cost` - Price of installing (level 0 -> 1) or upgrading to `level + 1`.
 
 ```rust
 pub const MOD_SLOTS: usize = 3;
@@ -548,14 +570,20 @@ pub struct WeaponState {
     pub reserve: u16,
     /// Fitted variant per slot.
     pub equipped: [u8; SLOT_COUNT],
+    /// Bitmask of purchased variants per slot (the standard part is always owned).
+    pub purchased: [u16; SLOT_COUNT],
     pub mods: [Option<(ModKind, u8)>; MOD_SLOTS],
     pub progression: Option<crate::weapon_progression::WeaponProgression>,
+    /// The horde's Hair Trigger: works as if it had at least two levels of capacitor and one of
+    /// heavy, whatever its mod slots hold.
+    pub hair: bool,
 }
 ```
 
 What one player owns and has fitted on one weapon.
 
 * `pub fn fresh(def: &WeaponDef) -> Self` - A not-yet-owned weapon with its default parts fitted.
+* `pub fn has_part(&self, slot: usize, variant: usize) -> bool`
 * `pub fn mod_level(&self, kind: ModKind) -> u8`
 * `pub fn add_mod(&mut self, kind: ModKind) -> bool` - Installs or upgrades a mod. Fails when maxed or when all slots hold other mods.
 
@@ -594,6 +622,10 @@ pub struct Resolved {
     pub frost: f32,
     /// Damage per second of poison applied per hit.
     pub venom: f32,
+    /// Bonus credits per hit.
+    pub scavenge: f32,
+    /// Objective repair per hit.
+    pub repair: f32,
     pub bracing: Bracing,
 }
 ```
@@ -730,8 +762,8 @@ pub fn mod_dressing(
 
 Every installed mod's hardware on the gun, more of it at each level, so a modded gun
 looks it: coils round the barrel (arc), frost fins (frost), venom canisters, scrap
-red armour plates and a shroud (heavy), a split muzzle
-(split), capacitor cells on the receiver (capacitor).
+magnets at the muzzle (scavenger), red armour plates and a shroud (heavy), a split muzzle
+(split), capacitor cells on the receiver (capacitor), a repair cross (repair).
 
 
 ## `oz_core::arsenal::slot`
@@ -819,18 +851,34 @@ How high a walker can step up without jumping (stairs, kerbs, low rubble).
 pub struct Aabb {
     pub center: Vec3,
     pub half: Vec3,
+    pub yaw: f32,
 }
 ```
 
+A box, upright, turned `yaw` radians about the vertical (0 for almost everything: walls
+and furniture on a street grid). `half` is along its own sides.
+
 * `pub fn new(center: Vec3, half: Vec3) -> Self`
 * `pub fn span(a: Vec3, b: Vec3) -> Self` - From two opposite corners, in any order.
+* `pub fn turned(self, yaw: f32) -> Self` - The same box turned by `yaw` about its own middle.
+* `pub fn reach(&self) -> Vec3` - Half its extent along the world's axes.
+* `pub fn closest(&self, p: Vec3) -> Vec3` - The point of the box nearest `p`.
 * `pub fn min(&self) -> Vec3`
 * `pub fn max(&self) -> Vec3`
 * `pub fn top(&self) -> f32`
 * `pub fn bottom(&self) -> f32`
+* `pub fn local(&self, x: f32, z: f32) -> Vec2` - (x, z) in the box's own frame, from its middle.
 * `pub fn face_normal(&self, contact: Vec3) -> Vec3` - Outward normal of the face at a ray's contact point.
 * `pub fn touches(&self, x: f32, z: f32, radius: f32) -> bool` - Does the footprint (XZ) come within `radius` of a point?
+* `pub fn side_normal(&self, x: f32, z: f32) -> Vec2` - Which way out of the footprint is nearest from (x, z): the normal of the side there.
 * `pub fn ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<(f32, f32)>` - Ray entry and exit distances, if the ray hits within `max`.
+* `pub fn overlaps(&self, other: &Aabb) -> bool` - Do two boxes overlap? (Exact for turned ones too.)
+
+```rust
+pub fn turned(v: Vec2, yaw: f32) -> Vec2
+```
+
+`(x, z)` turned by `yaw` the way a body turned by it is (as `Quat::from_rotation_y`).
 
 ```rust
 pub struct Ramp {
@@ -861,9 +909,11 @@ pub struct StaticWorld { /* private fields */ }
 * `pub fn boxes(&self) -> &[Aabb]`
 * `pub fn add(&mut self, aabb: Aabb)`
 * `pub fn add_surface(&mut self, aabb: Aabb, material: Material)`
+* `pub fn truncate(&mut self, len: usize)` - Takes away every box from number `len` on: what was put up since (field works, say).
 * `pub fn add_ramp(&mut self, ramp: Ramp)` - Adds a smooth slope to stand on (see [`Ramp`]), after the boxes it covers. A map has a few dozen at most, so they are not bucketed.
 * `pub fn near(&self, x: f32, z: f32, radius: f32, mut visit: impl FnMut(usize, &Aabb))` - Visits boxes whose cells overlap the circle (x, z, radius). A box may be visited more than once.
 * `pub fn blocked(&self, x: f32, z: f32, feet: f32, height: f32, radius: f32) -> bool` - Would a body (feet height, `height` tall, `radius` wide) overlap a box it cannot step onto?
+* `pub fn slide(&self, at: Vec2, step: Vec2, feet: f32, height: f32, radius: f32, others: &[Aabb]) -> Option<Vec2>` - A step (x, z) of a body that a wall standing at an angle is in the way of, turned to run along that wall. `None` when only square walls are near: those are slid along by moving one axis at a time.
 * `pub fn support(&self, x: f32, z: f32, feet: f32) -> f32` - Highest walkable top under (x, z) that is no more than a step above `feet`.
 * `pub fn support_within(&self, x: f32, z: f32, feet: f32, radius: f32) -> f32` - Like [`Self::support`], for a body `radius` wide: a robot whose body is over the edge of a ledge stands on it rather than sliding down into it. A ramp counts only under the body's centre, so a body on a slope stands on the slope, not up on its uphill side or on a neighbouring wing's roof edge. With the centre off every ramp, one still under the body holds it up like any other ledge: half over a gable end, it does not drop down beside the wall.
 * `pub fn roof_over(&self, x: f32, z: f32, feet: f32) -> Option<f32>` - If a body with its feet here is inside a pitched roof (in the steps under its slope, which hold nobody up), the height of the slope over it.
@@ -880,8 +930,31 @@ pub struct StaticWorld { /* private fields */ }
 
 Content definitions and the [`Catalog`] that a game hands to the engine.
 
-The engine crates never hard-code a weapon or an enemy. A game
+The engine crates never hard-code a weapon, enemy or building. A game
 builds a `Catalog` and both the simulation and the client read from it.
+
+```rust
+pub enum Brain {
+    /// Walks up and hits things.
+    Melee,
+    /// Keeps its distance and lobs projectiles.
+    Ranged { range: f32, shot_speed: f32 },
+    /// Hovers at `altitude` and strafes.
+    Flyer { altitude: f32, range: f32, shot_speed: f32 },
+}
+```
+
+How an enemy fights.
+
+```rust
+pub enum Prefers {
+    Objective,
+    Players,
+    Structures,
+}
+```
+
+What an enemy goes for first.
 
 ```rust
 pub struct EnemyDef {
@@ -892,10 +965,99 @@ pub struct EnemyDef {
     pub radius: f32,
     pub damage: f32,
     pub attack_interval: f32,
+    pub reward: u32,
+    /// Spawn budget cost; also gates how early the enemy can appear.
+    pub threat: u32,
+    pub first_wave: u32,
+    pub brain: Brain,
+    pub prefers: Prefers,
+    pub boss: bool,
     pub gibs: Paint,
     pub model: BlockModel,
 }
 ```
+
+```rust
+pub enum StructureKind {
+    Turret { range: f32, damage: f32, interval: f32 },
+    /// Extracts ore per second from the deposit it is built on.
+    Drill { rate: f32 },
+    Wall,
+}
+```
+
+```rust
+pub struct StructureDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
+    pub hp: f32,
+    /// Collision half-extents.
+    pub half: Vec3,
+    pub kind: StructureKind,
+    pub model: BlockModel,
+}
+```
+
+```rust
+pub enum UpgradeEffect {
+    DrillRate,
+    MiningPower,
+    ObjectiveHull,
+    TurretDamage,
+    PlayerArmor,
+}
+```
+
+```rust
+pub struct UpgradeDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
+    pub max_level: u8,
+    pub effect: UpgradeEffect,
+    /// Added to the effect's multiplier for every level.
+    pub per_level: f32,
+}
+```
+
+```rust
+pub enum StationPage {
+    Weapons,
+    Attachments,
+    Mods,
+    Build,
+    Upgrades,
+    Mission,
+}
+```
+
+One tab in a station window. The client knows how to draw each kind from the catalog.
+
+* `pub fn title(self) -> &'static str`
+
+```rust
+pub struct StationDef {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub accent: Paint,
+    pub pages: Vec<StationPage>,
+    pub model: BlockModel,
+}
+```
+
+A walk-up terminal: stand next to it, press interact, a window opens.
+
+```rust
+pub struct ModeAction {
+    pub name: &'static str,
+    pub blurb: &'static str,
+    pub cost: Cost,
+}
+```
+
+A mode-specific button on a station's mission page (e.g. "call nightfall").
+Sent to the authority as `PlayerCommand::Mode(index)`; the mode's director applies it.
 
 ```rust
 pub enum ShotLook {
@@ -922,6 +1084,14 @@ pub enum ShotLook {
     /// A killstreak sentry gun on its tripod.
     Sentry = 12,
     FlashCanister = 13,
+    /// A shaped charge: made for armour.
+    Warhead = 14,
+    /// A missile that follows aircraft.
+    Missile = 15,
+    /// A killstreak attack helicopter.
+    Heli = 16,
+    /// The stealth bomber: a black flying wing.
+    Bomber = 17,
 }
 ```
 
@@ -929,6 +1099,7 @@ Visual flavour of a simulated projectile.
 
 * `pub fn from_index(i: u8) -> Self`
 * `pub fn paint(self) -> Paint`
+* `pub fn against_vehicle(self, aloft: bool) -> f32` - How much more (or less) it does to a vehicle than to anything else.
 * `pub fn is_air(self) -> bool` - Killstreak aircraft and what they drop: drawn as full models, not a dart.
 * `pub fn scale(self) -> [f32; 3]` - Size of the projectile's mesh.
 * `pub fn is_grenade(self) -> bool`
@@ -968,11 +1139,28 @@ pub enum PerkEffect {
     /// Once a life a killing blow puts you down instead: crawl, fight on with your sidearm
     /// while your systems fail, and get back up if a teammate reaches you in time.
     SecondChance,
+    /// A kill gives this much health back at once.
+    KillHeal(f32),
+    /// Head hits do this much more.
+    Headhunter(f32),
+    /// Magazines hold this many times more (not launchers or doubles: see [`PerkEffect::magazine`]).
+    Magazine(f32),
+    /// The gun kicks this much less (a multiplier).
+    Recoil(f32),
+    /// Sentries, drones, attack helicopters and drone swarms do not see you.
+    ColdBlooded,
+    /// Rockets, grenades and mines do this much more damage.
+    Demolition(f32),
+    /// Drops a live grenade when killed.
+    Martyr,
+    /// Sentries last twice as long, field works go up twice as fast, friendly vehicles near you mend.
+    Engineer,
 }
 ```
 
 A passive bonus chosen with a loadout.
 
+* `pub fn magazine(self, mag: u16) -> u16` - Rounds a magazine of `mag` holds with this perk.
 * `pub fn weight(self) -> f32` - Kilograms the perk adds to the load: armour plates are heavy.
 
 ```rust
@@ -1028,15 +1216,519 @@ pub struct GearDef {
 pub struct Catalog {
     pub weapons: Vec<WeaponDef>,
     pub attachments: AttachmentTable,
+    pub mods: Vec<ModKind>,
     pub enemies: Vec<EnemyDef>,
+    pub structures: Vec<StructureDef>,
+    pub upgrades: Vec<UpgradeDef>,
+    pub stations: Vec<StationDef>,
+    pub mode_actions: Vec<ModeAction>,
     pub perks: Vec<PerkDef>,
     pub gear: Vec<GearDef>,
+    /// Model shown for the objective / beacon core.
+    pub objective_model: BlockModel,
     /// Horde: the map's wonder weapon (catalog index), built from parts found about the map.
     pub wonder: Option<usize>,
 }
 ```
 
 * `pub fn load(&self, guns: &[(usize, [u8; SLOT_COUNT])], perk: u8, gear: u8, gear_count: u8) -> f32` - Kilograms carried: guns (catalog index and fitted parts), the perk's armour and `gear_count` pieces of gear. Feeds [`crate::arsenal::load_speed`].
+* `pub fn bonus(&self, levels: &[u8], effect: UpgradeEffect) -> f32` - Multiplier for an effect given the team's upgrade levels: `1 + sum(level * per_level)`.
+
+
+## `oz_core::economy`
+
+Shared team stock and prices.
+
+```rust
+pub enum Ore {
+    Iron = 0,
+    Copper = 1,
+    Aether = 2,
+}
+```
+
+Ore types. Indexes into [`Stock::ore`] and [`Cost::ore`].
+
+* `pub const ALL: [Ore; 3]`
+* `pub fn name(self) -> &'static str`
+* `pub fn from_index(i: u8) -> Ore`
+
+```rust
+pub struct Cost {
+    pub credits: u32,
+    pub ore: [u32; 3],
+}
+```
+
+* `pub const FREE: Cost`
+* `pub const fn credits(credits: u32) -> Self`
+* `pub const fn new(credits: u32, iron: u32, copper: u32, aether: u32) -> Self`
+* `pub fn scaled(self, level: u32) -> Self` - Price after `level` previous purchases: +60% per level.
+* `pub fn label(&self) -> String` - Short label such as `$120 · 20 IRON`.
+
+```rust
+pub struct Stock {
+    pub credits: u32,
+    pub ore: [u32; 3],
+}
+```
+
+What the team owns. Shared between all players in co-op modes.
+
+* `pub fn can_afford(&self, cost: &Cost) -> bool`
+* `pub fn pay(&mut self, cost: &Cost) -> bool` - Deducts `cost` if affordable. Returns whether the purchase happened.
+* `pub fn add_ore(&mut self, ore: Ore, amount: u32)`
+
+
+## `oz_core::flush`
+
+Faces that lie in one plane. Two overlapping faces of different paint at the same depth
+flicker against each other as the camera moves (z-fighting): neither is in front.
+[`fights`] finds every such pair in a set of parts, and [`separate`] settles them, by
+growing the smaller piece (the plate on the casing, the cap on the barrel, the trim on
+the wall) just far enough that it is drawn in front.
+
+Everything drawn goes through here: guns, robots and props when they are baked, and a
+map's blocks, dressing and props together before they are merged into tiles.
+
+```rust
+pub const MODEL_GAP: f32 = 0.0004;
+```
+
+How far apart faces of a hand-held model are kept (metres): enough for the depth buffer
+at arm's length and across a street, too little to see.
+
+```rust
+pub const WORLD_GAP: f32 = 0.0012;
+```
+
+The same for a map, seen from much further away.
+
+```rust
+pub fn fights(parts: &[Part], gap: f32) -> Vec<(usize, usize)>
+```
+
+Every pair of parts with faces that would flicker against each other.
+
+```rust
+pub fn separate(parts: &mut [Part], gap: f32)
+```
+
+Moves faces that share a plane `gap` apart: the smaller of the two comes forward.
+
+```rust
+pub fn settled(model: &BlockModel) -> Vec<Part>
+```
+
+A model ready to be drawn: no two faces of different paint in one plane.
+
+
+## `oz_core::forge`
+
+Maps players build themselves: a catalogue of props ([`props`]), a map as a base world
+with a list of placed objects ([`ForgeMap`]), and how those objects collide and are drawn.
+
+Everything about an object is small whole numbers, so a map is cheap to send, compares
+exactly and is the same on every machine. An object turns in steps of 15 degrees; what it
+collides with stays axis-aligned boxes like the rest of the world (see [`crate::collide`]):
+at quarter turns they are exact, in between a box is cut into thin slices that follow it.
+
+```rust
+pub const MAX_OBJECTS: usize = 1500;
+```
+
+Most objects one map holds.
+
+```rust
+pub const BUDGET: u32 = 6000;
+```
+
+What a map may spend on objects (see [`Prop::cost`]).
+
+```rust
+pub const UNIT: f32 = 0.05;
+```
+
+Positions are whole steps of this many metres.
+
+```rust
+pub const TURNS: u8 = 24;
+```
+
+Turns in a full circle.
+
+```rust
+pub const QUARTER: u8 = TURNS / 4;
+```
+
+A quarter turn, in turns.
+
+```rust
+pub const CEILING: f32 = 70.0;
+```
+
+How high above the sea things may be built.
+
+```rust
+pub const SIZES: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+```
+
+The sizes an object comes in.
+
+```rust
+pub const FULL_SIZE: u8 = 3;
+```
+
+The index of full size in [`SIZES`].
+
+```rust
+pub const CHANNELS: u8 = 10;
+```
+
+Channels teleporters pair up on, and the most checkpoints in a race.
+
+```rust
+pub const NAME_MAX: usize = 20;
+```
+
+Longest map name.
+
+```rust
+pub const NEUTRAL: u8 = 2;
+```
+
+The team of an object that belongs to nobody.
+
+```rust
+pub const TIMERS: [f32; 8] = [10.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 0.0];
+```
+
+Seconds before a pad gives again, by its timer setting; 0 = once a round.
+
+```rust
+pub const POWERS: [f32; 6] = [0.6, 0.8, 1.0, 1.25, 1.6, 2.0];
+```
+
+How strong a jump pad, cannon or lift is, by its power setting.
+
+```rust
+pub enum Category {
+    Blocks,
+    Floors,
+    Walls,
+    Cover,
+    Nature,
+    Industry,
+    Town,
+    Alien,
+    Lights,
+    Gameplay,
+}
+```
+
+The menu's shelves.
+
+* `pub const ALL: [Category; 10]`
+* `pub fn title(self) -> &'static str`
+
+```rust
+pub enum Role {
+    Scenery,
+    /// Where a team starts and comes back (a neutral one is for anybody).
+    Spawn,
+    /// Where a team's flag stands and is brought home to.
+    Flag,
+    /// Ground to hold.
+    Hill,
+    /// Where the hot core appears.
+    Core,
+    /// A race gate; its channel is its place in the order.
+    Checkpoint,
+    /// Where a bomb may be planted.
+    BombSite,
+    /// Gives the weapon in its setting.
+    Weapon,
+    Ammo,
+    Health,
+    /// Extra armour.
+    Shield,
+    /// More damage for a while.
+    Power,
+    /// More speed for a while.
+    Haste,
+    Gear,
+    /// Throws whoever steps on it straight up.
+    JumpPad,
+    /// Throws whoever steps on it up and the way it points.
+    Cannon,
+    /// A column of air that carries up.
+    Lift,
+    /// Speeds along the way it points.
+    Booster,
+    /// Goes to the next one on the same channel.
+    Teleporter,
+    /// Destroys whoever enters.
+    Kill,
+}
+```
+
+What an object does besides standing there.
+
+* `pub fn has_team(self) -> bool` - Whether its team means anything.
+* `pub fn has_channel(self) -> bool` - Whether its channel pairs it up (teleporters) or orders it (race gates).
+* `pub fn has_timer(self) -> bool` - Whether it gives something and then needs a while.
+* `pub fn has_power(self) -> bool`
+
+```rust
+pub struct Slope {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub low: f32,
+    pub high: f32,
+    /// The way up, in quarter turns from -Z (as [`turned`] turns them).
+    pub up: u8,
+}
+```
+
+A slope to walk up, in the prop's own space: a rectangle rising from `low` to `high`
+toward one of its sides.
+
+```rust
+pub struct Lamp {
+    pub at: Vec3,
+    /// `None`: the colour the object is painted.
+    pub paint: Option<Paint>,
+    pub intensity: f32,
+    pub range: f32,
+    pub flicker: Flicker,
+    /// Burning: flames lick up from here.
+    pub flame: bool,
+}
+```
+
+A light a prop carries.
+
+```rust
+pub enum Fixture {
+    /// (bottom centre, width, height) of a doorway along the prop's X axis.
+    Door(Vec3, f32, f32),
+    /// The same for a window pane.
+    Window(Vec3, f32, f32),
+    /// (foot, height, out from the wall)
+    Ladder(Vec3, f32, Vec2),
+    Clutter(ClutterKind),
+}
+```
+
+Something in the shared world systems a prop turns into when the map is played.
+
+```rust
+pub struct Prop {
+    /// Never changes: saved maps name props by it.
+    pub id: &'static str,
+    pub name: &'static str,
+    pub category: Category,
+    pub cost: u8,
+    pub role: Role,
+    pub model: BlockModel,
+    /// Solid boxes in the prop's own space, with what they are made of.
+    pub boxes: Vec<(Aabb, Paint)>,
+    pub slopes: Vec<Slope>,
+    pub lamps: Vec<Lamp>,
+    pub fixtures: Vec<Fixture>,
+    /// The paint a repaint replaces.
+    pub main: Paint,
+    /// Turns only a quarter at a time (slopes, doors and the like need square corners).
+    pub square: bool,
+}
+```
+
+One entry of the catalogue.
+
+* `pub fn lively(&self) -> bool` - Does it move or glow by itself, so it is drawn on its own rather than merged in?
+* `pub fn bounds(&self) -> (Vec3, Vec3)` - The middle and half size of everything it is, in its own space.
+* `pub fn painted(&self, paint: u8) -> BlockModel` - The model with its main paint swapped for `paint` (0 = as it comes).
+
+```rust
+pub fn paint_of(setting: u8) -> Option<Paint>
+```
+
+The paint an object's paint setting means (0: the prop's own).
+
+```rust
+pub struct ForgeObject {
+    /// Unique in its map; it stays the same while the object is moved and changed.
+    pub id: u16,
+    /// Index into [`catalogue`].
+    pub kind: u16,
+    /// In steps of [`UNIT`].
+    pub at: [i16; 3],
+    /// Steps of a [`TURNS`]th of a circle, counter-clockwise from above.
+    pub turn: u8,
+    /// Index into [`SIZES`].
+    pub size: u8,
+    /// 0 = as it comes, else one more than an index into [`Paint::ALL`].
+    pub paint: u8,
+    /// 0 teal, 1 coral, [`NEUTRAL`].
+    pub team: u8,
+    /// Teleporter channel or race order.
+    pub channel: u8,
+    /// A weapon (weapon pads) or an index into [`POWERS`].
+    pub value: u8,
+    /// Index into [`TIMERS`].
+    pub timer: u8,
+}
+```
+
+One placed object.
+
+* `pub fn new(kind: u16, at: Vec3) -> Self`
+* `pub fn prop(&self) -> Option<&'static Prop>`
+* `pub fn position(&self) -> Vec3`
+* `pub fn place(&mut self, at: Vec3)`
+* `pub fn scale(&self) -> f32`
+* `pub fn yaw(&self) -> f32`
+* `pub fn rotation(&self) -> Quat`
+* `pub fn forward(&self) -> Vec3` - The way it points: -Z in its own space.
+* `pub fn out(&self, local: Vec3) -> Vec3` - A point in its own space, in the world.
+* `pub fn sane(mut self) -> Option<Self>` - Puts every setting back in range, so nothing read from a file or the network can point past the end of a list. `None` for a prop that does not exist.
+* `pub fn power(&self) -> f32`
+* `pub fn bounds(&self) -> (Vec3, Vec3)` - The box round it as it stands: (middle, half size), square to the world.
+* `pub fn shape(&self) -> Shape` - Everything solid about it, in the world.
+* `pub fn lights(&self) -> impl Iterator<Item = MapLight> + '_` - The lights it carries, in the world.
+* `pub fn ladders(&self) -> impl Iterator<Item = Ladder> + '_`
+
+```rust
+pub fn turned(p: Vec3, turn: u8) -> Vec3
+```
+
+Turns a point `turn` steps counter-clockwise (seen from above). Quarter turns are exact.
+
+```rust
+pub struct Shape {
+    pub boxes: Vec<(Aabb, Paint)>,
+    pub ramps: Vec<Ramp>,
+}
+```
+
+What an object adds to the world's collision.
+
+```rust
+pub struct ForgeMap {
+    pub name: String,
+    /// The world it is built on.
+    pub recipe: WorldRecipe,
+    pub objects: Vec<ForgeObject>,
+}
+```
+
+A player-made map.
+
+* `pub fn blank(name: &str, recipe: WorldRecipe) -> Self`
+* `pub fn spent(&self) -> u32` - What its objects cost together.
+* `pub fn has_room(&self, kind: u16) -> bool`
+* `pub fn free_id(&self) -> Option<u16>` - An id nothing in the map has. `None` once they have all been used up at once.
+* `pub fn get(&self, id: u16) -> Option<&ForgeObject>`
+* `pub fn get_mut(&mut self, id: u16) -> Option<&mut ForgeObject>`
+* `pub fn with_role(&self, role: Role) -> impl Iterator<Item = &ForgeObject>` - Objects with a job, in the order they were placed.
+* `pub fn sane(mut self) -> Self` - Makes anything read from a file or the network safe to use: unknown props, objects off the map and those over the budget are dropped, settings are put in range, ids made unique, and the world is one of the ones a map may be built on.
+* `pub fn add_solids(&self, statics: &mut StaticWorld)` - Adds every object's collision to a world's.
+* `pub fn build_into(&self, world: &mut World)` - Builds the map into the world generated from its recipe, so everything that reads a world - collision, navigation, drawing, doors, lights - finds it there. Objects that move or do something are left for the client to draw on their own ([`Prop::lively`]).
+* `pub fn advice(&self) -> Vec<String>` - What is missing before every game can be played well on it, worst first.
+
+```rust
+pub fn placed_part(part: &Part, object: &ForgeObject) -> Part
+```
+
+A part of a model as it stands in the world.
+
+```rust
+pub const CANVASES: [Layout; 3];
+```
+
+The empty worlds made for building.
+
+```rust
+pub fn is_canvas(layout: Layout) -> bool
+```
+
+```rust
+pub fn base_allowed(layout: Layout) -> bool
+```
+
+May a map be built on this layout?
+
+```rust
+pub fn canvas(layout: Layout) -> WorldRecipe
+```
+
+An empty world to build on.
+
+```rust
+pub fn clean_title(raw: &str) -> String
+```
+
+A map's name as it is kept: capitals, digits and a little punctuation.
+
+
+## `oz_core::forge::file`
+
+Forged maps as text files: one line per setting, then one line per object.
+
+Props and paints are written by name and everything unknown is skipped, so a map made with
+one version opens in the next, and a file someone sends you is safe to open whatever is
+in it (see [`ForgeMap::sane`]).
+
+```rust
+pub fn write(map: &ForgeMap) -> String
+```
+
+The map as text.
+
+```rust
+pub fn read(text: &str) -> Option<ForgeMap>
+```
+
+Reads [`write`]. `None` when it is not a map at all.
+
+```rust
+pub fn showcase() -> ForgeMap
+```
+
+Everything in the catalogue, side by side on an empty field: for looking the props over.
+
+
+## `oz_core::forge::props`
+
+The prop catalogue: everything that can be placed in Forge, made from primitives.
+
+One line of [`all`] is one prop. A prop's place in the list is what travels over the
+network and may change between versions; saved maps use its `id`, which must not.
+Models stand on y = 0, point toward -Z and are drawn exactly where they collide.
+
+```rust
+pub fn catalogue() -> &'static [Prop]
+```
+
+Every prop there is, in menu order.
+
+```rust
+pub fn prop(id: &str) -> Option<u16>
+```
+
+The place of the prop called `id` in [`catalogue`].
+
+
+## `oz_core::forge::starters`
+
+Maps to start from: played as they are, or opened in Forge and taken apart to see how a
+map with every kind of place in it is made.
+
+```rust
+pub fn starters() -> Vec<ForgeMap>
+```
+
+Every starter map.
 
 
 ## `oz_core::kit`
@@ -1483,6 +2175,46 @@ pub enum Paint {
     Sandstone,
     /// Sandstone carved with glyphs.
     Glyph,
+    /// Mid-brown joinery: tables, shelves, doors.
+    Oak,
+    /// Dark polished joinery.
+    Walnut,
+    /// Glazed white: baths, sinks, fridges.
+    Porcelain,
+    /// Oatmeal cloth: bedding, lampshades, curtains.
+    Linen,
+    /// Pale painted plaster: ceilings and walls.
+    Ivory,
+    /// Grey-green wallpaper.
+    Sage,
+    /// Dusty pink wallpaper.
+    Blush,
+    /// Pale blue wallpaper.
+    Haze,
+    /// Upholstery: deep blue-green, ochre and dusty rose cloth.
+    Petrol,
+    Ochre,
+    Rose,
+    /// Blued steel.
+    Gunmetal,
+    /// Matt black plastic.
+    Polymer,
+    /// Desert tan coating.
+    Tan,
+    /// Olive drab coating.
+    Olive,
+    /// Green armour coat, in woodland camouflage.
+    Armour,
+    /// The same in sand and brown.
+    ArmourSand,
+    /// What is left of armour after a fire: soot, ash and rust.
+    Burnt,
+    /// Tyres, track pads, hoses.
+    Rubber,
+    /// Tarpaulins, packs and seat covers.
+    Canvas,
+    /// Dark glass: periscopes, sights, lamps that are off.
+    Glass,
     /// Snow by night: blue, and never quite white.
     Snow,
     /// The inside of something.
@@ -1490,7 +2222,7 @@ pub enum Paint {
     /// The backs of old books.
     Spines,
     /// Striped canvas, long faded.
-    Canvas,
+    Awning,
     /// Trodden, and wet.
     Mud,
 }
@@ -1498,7 +2230,7 @@ pub enum Paint {
 
 Shared palette. Keeping colours here gives every game the same look by default.
 
-* `pub const ALL: [Paint; 43]`
+* `pub const ALL: [Paint; 64]`
 * `pub fn hex(self) -> u32` - sRGB colour as `0xRRGGBB`.
 * `pub fn rgb(self) -> [f32; 3]`
 * `pub fn contrast(self, other: Paint) -> f32` - How far apart two paints look: distance between their sRGB colours (0..=441).
@@ -1694,21 +2426,59 @@ Empty when the sights are right:
   that line or past the front post, out to the muzzle and beyond.
 
 
+## `oz_core::spread`
+
+Shares a big job out over the processor's cores.
+
+```rust
+pub fn spread<T: Send>(n: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T>
+```
+
+`make(0), make(1), ... make(n - 1)`, in that order, worked out on every core at once.
+
+
 ## `oz_core::synth`
 
 Procedural sound effects. No audio files ship with the game.
 
-[`render`] returns mono samples in `-1..1` at [`SAMPLE_RATE`]; [`wav`] wraps
-them in a WAV container so any audio backend can decode them.
+[`render_in`] makes a [`Clip`]; [`Clip::wav`] wraps it in a WAV container so any audio
+backend can decode it. The recipes are kept by what they are: [`guns`], [`foley`] (hands,
+feet and things), [`voices`], [`signals`] (what the game says), [`places`] (loops) and
+[`engines`], all made with the tools in [`kit`]. Each sound is then brought to the level
+[`Sfx::level`] gives it, which is where the mix is made.
 
 ```rust
-pub const SAMPLE_RATE: u32 = 22_050;
+pub fn size(kind: u8) -> u8
+```
+
+How big the answer to a gun is, 0..=3 (see [`tail`]).
+
+```rust
+pub fn powder(kind: u8) -> bool
+```
+
+Does it go off at all (or hum, or whoosh)?
+
+```rust
+pub fn loudness(samples: &[f32], rate: u32, channels: usize) -> f32
+```
+
+How loud it seems (dB): the loudest twentieth of a second, without what small speakers and
+ears let go of.
+
+```rust
+pub const SAMPLE_RATE: u32 = 44_100;
 ```
 
 ```rust
 pub enum Sfx {
     /// Weapon report; the index comes from `WeaponDef::sound`.
     Shot(u8),
+    /// The same with a suppressor on.
+    ShotQuiet(u8),
+    /// What the surroundings give back of a shot or a blast: a small gun's, a rifle's, a big
+    /// gun's, an explosion's (0..=3).
+    Tail(u8),
     Reload,
     DryFire,
     Hit,
@@ -1725,8 +2495,12 @@ pub enum Sfx {
     Mine,
     OreGet,
     Horn,
+    /// Won (or morning): brass, opening out.
     Dawn,
+    /// Lost: brass, going down.
+    Dusk,
     Alarm,
+    /// A step on grass or earth.
     Step,
     /// Heavy landing after a jump or fall.
     Land,
@@ -1748,10 +2522,16 @@ pub enum Sfx {
     Radar,
     /// Crouched or careful steps.
     StepSoft,
-    /// Sprinting steps.
+    /// What a sprint adds to a step: weight, and kit bouncing.
     StepHeavy,
-    /// Steps on wooden floors indoors.
+    /// Steps on boards.
     StepWood,
+    /// Steps on roads, paving and concrete.
+    StepStone,
+    /// Steps on plate and grating.
+    StepMetal,
+    /// Wading.
+    StepWater,
     /// Crawling while prone.
     Crawl,
     Jump,
@@ -1769,6 +2549,7 @@ pub enum Sfx {
     Whizz,
     ImpactDirt,
     ImpactConcrete,
+    ImpactWood,
     /// A round hitting a robot.
     ImpactMetal,
     Ricochet,
@@ -1789,12 +2570,19 @@ pub enum Sfx {
     Surf,
     NightDrone,
     Rain,
+    /// The same rain from under a roof.
+    RainRoof,
     Wind,
-    Birds,
+    /// The quiet of a room.
+    RoomTone,
+    /// The menu's music.
+    Theme,
     /// A rocket's motor (loop).
     RocketFly,
     /// A killstreak drone's rotors (loop).
     DroneBuzz,
+    /// A bird somewhere (one-shot).
+    Birds,
     /// A crisp metallic tick for each hit you land.
     HitTick,
     /// A heavy thunk and a bright chime: you got the kill.
@@ -1839,20 +2627,63 @@ pub enum Sfx {
     HuskScream,
     /// A husk's dying cry: a voice box winding down.
     HuskDeath,
+    /// A tank or field gun going off.
+    CannonShot,
+    /// The next shell rammed home and the breech shut.
+    Breech,
+    /// A heavy hatch or car door.
+    Hatch,
+    /// A seeker looking, one that has found something, and what a pilot hears of it.
+    SeekerTick,
+    SeekerLock,
+    LockWarning,
+    Flares,
+    /// Engines (loops, three takes: ticking over, working, flat out): a car's four cylinders, a
+    /// carrier's diesel, a tank's. See [`engines`].
+    EngineLight,
+    EngineDiesel,
+    EngineTank,
+    /// Track links slapping down one after another (loop).
+    Tracks,
+    /// Rotors (loops): a small one buzzing round, a big one beating the air; and a jet's roar.
+    RotorLight,
+    RotorHeavy,
+    JetEngine,
+    /// A parachute snapping open.
+    ChuteOpen,
+    /// An engine turned over until it catches: a car's, a big diesel's.
+    StartLight,
+    StartHeavy,
 }
 ```
 
 * `pub fn looping(self) -> bool`
-* `pub fn all() -> Vec<Sfx>` - Every sound effect.
+* `pub fn musical(self) -> bool` - A tune or a tone: always at its own pitch and level.
+* `pub fn footfall(self) -> bool` - Feet, whatever is under them.
+* `pub fn loud(self) -> bool` - Guns and bombs: what drowns out everything else.
+* `pub fn all() -> Vec<Sfx>` - Every sound effect, what is needed first at the front.
 * `pub fn variants(self) -> u32` - How many differently seeded takes to render, so repeats never sound identical.
-* `pub fn spatial_variants(self) -> bool` - Does where it is heard change the sound (rooms, distance)?
+* `pub fn takes(self, space: Space) -> u32` - And how many of them in `space`: further off they are harder to tell apart, and longer.
+* `pub fn spaces(self) -> &'static [Space]` - The places it is made for: where it is heard changes how it sounds.
+* `pub fn carry(self) -> f32` - How far it carries: metres to where it is down to about half. Feet stay close, guns are heard across the valley.
+* `pub fn level(self) -> f32` - How loud it is made ([`loudness`], dB). This is the mix: everything else only turns it down.
+
+```rust
+pub const GUNS: u8 = 20;
+```
+
+How many kinds of gunfire there are (see [`guns`]).
 
 ```rust
 pub enum Space {
-    /// Outdoors, nearby: the plain sound with a slap-back echo off the town.
+    /// Outdoors, nearby.
     Open,
-    /// Indoors: a short, boxy reverb.
+    /// Between houses.
+    Street,
+    /// Indoors.
     Room,
+    /// Across the street or behind a wall: the edge is gone and the echo has caught up.
+    Mid,
     /// Far away: dull, softer, with a long rolling tail.
     Far,
 }
@@ -1860,27 +2691,83 @@ pub enum Space {
 
 Where a sound is heard, which changes how it sounds.
 
-```rust
-pub fn render(sfx: Sfx) -> Vec<f32>
-```
+* `pub fn next_best(self) -> Option<Self>` - What to make do with when a sound is not made for this place.
 
 ```rust
-pub fn render_in(sfx: Sfx, take: u32, space: Space) -> Vec<f32>
+pub struct Clip {
+    pub samples: Vec<f32>,
+    pub rate: u32,
+    /// 2: left and right in turn.
+    pub channels: u16,
+}
 ```
 
-One take of a sound in a given space.
+A finished sound.
+
+* `pub fn wav(&self) -> Vec<u8>` - 16-bit WAV file bytes.
 
 ```rust
-pub fn wav(samples: &[f32]) -> Vec<u8>
+pub fn render_in(sfx: Sfx, take: u32, space: Space) -> Clip
 ```
 
-16-bit mono WAV file bytes.
+One take of a sound in a given place.
 
 ```rust
-pub fn stereo_wav(samples: &[f32]) -> Vec<u8>
+pub fn stereo_wav(samples: &[f32], rate: u32) -> Vec<u8>
 ```
 
-Wraps interleaved left and right samples in a WAV container.
+Left and right by turns, as a file that anything can play.
+
+
+## `oz_core::synth::engines`
+
+Engines, rotors, jets and tracks, modelled on how they make their noise.
+
+An engine is its cylinders: each lets go a pulse of hot gas once in two turns, a little
+differently every time, into the exhaust of its bank. The pipe sends part of every pulse back
+up and rings with it, the silencer and the hull take the edge off, and over that come the
+knock of the injection, the breath of the intake and the turbo. What makes an engine sound
+like *that* engine is what does not change with its speed (pipe, hull, knock), so one sound
+played faster and slower is never right: every engine is made at three speeds ([`Rig::rpm`]),
+and the game blends from one to the next.
+
+```rust
+pub const SAMPLE_RATE: u32 = 22_050;
+```
+
+(Nothing an engine does is up where a higher one would show.)
+
+```rust
+pub struct Rig {
+    /// Turns a minute of its three recordings: ticking over, working, flat out.
+    pub rpm: [f32; 3],
+    // and private fields
+}
+```
+
+What an engine is.
+
+* `pub fn blend(&self, rpm: f32) -> [(f32, f32); 3]` - How its recordings make up the sound at `rpm`: how fast each plays, and how loud.
+
+```rust
+pub fn rig(sfx: Sfx) -> Rig
+```
+
+The engine behind a sound.
+
+```rust
+pub struct Gearbox {
+    pub rpm: f32,
+    /// 0 coasting or idling, 1 pulling for all it is worth.
+    pub load: f32,
+    // and private fields
+}
+```
+
+The gears of something on wheels or tracks, and how fast its engine turns.
+
+* `pub fn new(rig: &Rig) -> Self`
+* `pub fn step(&mut self, rig: &Rig, gears: usize, k: f32, push: f32, turn: f32, dt: f32)` - `k`: how fast it goes, of what it can do; `push`: how hard it speeds up, 0..=1; `turn`: how hard it turns on its tracks.
 
 
 ## `oz_core::particles`
@@ -2126,12 +3013,18 @@ pub enum Surface {
     Sand,
     /// Speckled vinyl flooring, scuffed and polished.
     Lino,
+    /// Planed, varnished joinery: a fine grain, no gaps.
+    Grain,
+    /// Glazed enamel and porcelain.
+    Enamel,
+    /// Papered or painted walls: a faint stripe.
+    Paper,
 }
 ```
 
 A kind of finish. Layer 0 ([`Surface::Plain`]) means "no texture".
 
-* `pub const ALL: [Surface; 21]`
+* `pub const ALL: [Surface; 24]`
 * `pub fn layer(self) -> u32` - Its layer in the texture array.
 * `pub fn tile(self) -> f32` - Metres one tile of the texture covers.
 
@@ -2155,6 +3048,36 @@ pub fn downsample(src: &[[u8; 4]], size: usize, normals: bool) -> Vec<[u8; 4]>
 ```
 
 Halves a square RGBA image (box filter); normals are renormalised.
+
+
+## `oz_core::ttf`
+
+Writes TrueType fonts, so a game can draw its own lettering in code.
+
+```rust
+pub const EM: u16 = 1000;
+```
+
+Font units per em.
+
+```rust
+pub struct Glyph {
+    pub advance: u16,
+    /// Closed outlines in font units, y up from the baseline, each going clockwise.
+    /// They may overlap.
+    pub contours: Vec<Vec<(i16, i16)>>,
+}
+```
+
+One character's outline.
+
+* `pub fn from_rects(advance: u16, rects: &[(i16, i16, i16, i16)]) -> Self` - From rectangles (x0, y0, x1, y1).
+
+```rust
+pub fn build(family: &str, glyphs: &[Glyph], mut map: Vec<(u16, u16)>) -> Vec<u8>
+```
+
+A font file. `glyphs[0]` is what missing characters show; `map` is (character, glyph).
 
 
 ## `oz_core::weapon_progression`
@@ -2230,6 +3153,69 @@ pub struct Finding {
 One broken placement rule.
 
 ```rust
+pub struct Pose {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub yaw: f32,
+}
+```
+
+Where something drawn at `from` on the drawing board stands, and how far it is turned.
+
+* `pub fn world(&self, p: Vec2) -> Vec2`
+* `pub fn plan(&self, p: Vec2) -> Vec2`
+
+```rust
+pub struct Stroke {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub r: f32,
+    pub s: f32,
+}
+```
+
+A stroke of open ground from `a` to `b`, `r` to either side at `a` and `s` at `b` (a round
+clearing when they meet).
+
+* `pub fn distance(&self, p: Vec2) -> f32` - How far outside it `p` is (negative inside).
+
+```rust
+pub struct Land {
+    pub ground: f32,
+    /// How high the cliffs stand, and how thick the land is round everything cut into it.
+    pub cliff: f32,
+    pub thick: f32,
+    pub beyond: Beyond,
+    /// Raggedness of the edges, in metres.
+    pub rough: f32,
+    /// Open ground, and how high it rolls.
+    pub open: Vec<Stroke>,
+    pub humps: f32,
+    /// Where husks wait and walk in, behind the windows.
+    pub pockets: Vec<Stroke>,
+    pub shores: Vec<Shore>,
+    /// Footprints of buildings: (rectangle on the board, pose).
+    pub sites: Vec<((f32, f32, f32, f32), Pose)>,
+    /// Kept level: whatever stands in the open, (where, how far round it).
+    pub level: Vec<(Vec2, f32)>,
+    /// Crags and hills on top of the cliffs, (where, how far they spread, how high).
+    pub peaks: Vec<(Vec2, f32, f32)>,
+    /// Gullies through the cliffs under the bridges, (where, how high the ground may be).
+    pub gullies: Vec<(Stroke, f32)>,
+    /// Trodden paths.
+    pub trails: Vec<Stroke>,
+    /// Colours (sRGB): open ground, trodden paths, bare rock, what grows on top, the shore.
+    pub colors: [[f32; 3]; 5],
+}
+```
+
+The shape of a horde map's ground (see the module's notes).
+
+* `pub fn depth(&self, seed: u64, p: Vec2) -> f32` - How far into the rock `p` is: 0 or less on open ground.
+* `pub fn color(&self, depth: f32, p: Vec2, y: f32, up: f32, water: f32) -> [f32; 3]` - What the ground looks like at `p`, `y` up with its normal's upward part `up`.
+* `pub fn height(&self, seed: u64, water: f32, p: Vec2) -> f32`
+
+```rust
 pub struct Lane {
     pub a: Vec2,
     pub b: Vec2,
@@ -2276,23 +3262,25 @@ Window openings: sill and top above the floor, and width.
 ```rust
 pub struct HordeZone {
     pub name: &'static str,
-    /// (x0, x1, z0, z1).
-    pub rect: (f32, f32, f32, f32),
-    /// The heights it spans, (bottom, top): a storey of a building, or everything.
-    pub levels: (f32, f32),
+    /// Its rooms: rectangles, (x0, x1, z0, z1), each as it was drawn and how it stands.
+    pub rooms: Vec<((f32, f32, f32, f32), Pose)>,
+    /// Its open ground.
+    pub open: Vec<Stroke>,
+    /// The heights it spans, (bottom, top), when it is a storey of a building.
+    pub levels: Option<(f32, f32)>,
+    /// Long walls that its open ground stops at, (from, to, which way is out).
+    pub fronts: Vec<(Vec2, Vec2, Vec2)>,
 }
 ```
 
-A room (or yard) that opens as a whole. Zone 0 is where the squad starts.
+A place that opens as a whole: a building (or a storey of one), a yard, a clearing, a path.
+Zone 0 is where the squad starts.
 
+* `pub fn distance(&self, p: Vec2) -> f32` - How far outside this zone's floor plan `p` is (0 or less inside).
 * `pub fn contains(&self, p: Vec2) -> bool` - Is `p` over this zone's floor plan (at any height)?
+* `pub fn within(&self, p: Vec2, margin: f32) -> bool` - Is `p` over this zone or within `margin` of it?
+* `pub fn point(&self, across: f32, along: f32) -> Vec2` - The point a fraction (0..1) of the way across the zone, both ways (of its room, else across its open ground stroke by stroke, and along each).
 * `pub fn holds(&self, p: Vec3) -> bool` - Is `p` in this zone: over its floor plan, and on its storey?
-
-```rust
-pub const EVERY_LEVEL: (f32, f32) = (f32::MIN, f32::MAX);
-```
-
-A zone's `levels` when it is the only thing over its patch of ground.
 
 ```rust
 pub struct HordeDoor {
@@ -2309,11 +3297,15 @@ pub struct HordeDoor {
 
 A buyable door or pile of rubble between two zones.
 
+* `pub fn normal(&self) -> Vec2` - Straight through the doorway, one way.
+
 ```rust
 pub struct HordeWindow {
     /// Middle of the opening at floor level, in the middle of the wall.
     pub center: Vec3,
     pub along_x: bool,
+    /// How far the wall is turned from that.
+    pub yaw: f32,
     /// Unit vector out of the building (horizontal, x/z).
     pub out: Vec2,
     /// Where a husk stands inside once through, and outside while tearing at the boards.
@@ -2384,6 +3376,8 @@ pub struct HordeTrap {
     /// The switch panel.
     pub panel: HordeMachine,
     pub zone: u8,
+    /// The floor is turned this far about its middle.
+    pub yaw: f32,
 }
 ```
 
@@ -2436,7 +3430,7 @@ Everything the horde mode needs to know about a map besides its blocks.
 
 ```rust
 pub enum Biome {
-    PalmAtoll,
+    EmberAtoll,
     BlackwaterCaldera,
     FrostbiteStation,
     IronShoals,
@@ -2522,6 +3516,16 @@ pub enum Layout {
     /// can climb, landing pads for the pickups and an insertion point (see `themes`).
     /// Different every seed.
     Metropolis,
+    /// Iron Valley, the battlefield: one set map 600 m across (see `battlefield`).
+    Battlefield,
+    /// A battlefield six times the size, by the sea: a city, a harbour, towns and a railway.
+    BrokenCoast,
+    /// Forge: a flat square of grass with nothing on it but two bases.
+    ProvingField,
+    /// Forge: one enormous empty hall with a steel floor, walls and a roof.
+    Hangar,
+    /// Forge: a raft in the middle of deep water. Whoever falls in is gone.
+    OpenSea,
 }
 ```
 
@@ -2529,12 +3533,15 @@ Which generator builds the map.
 
 * `pub fn is_town(self) -> bool` - Built as a town (flat ground, streets, team bases).
 * `pub const HORDE: [Layout; 5]` - Horde (round survival) maps.
+* `pub const WAR: [Layout; 2]` - The Battlefield mode's maps.
+* `pub fn horde_maps() -> impl Iterator<Item = Self>` - Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
 * `pub fn is_horde(self) -> bool`
 * `pub const VERSUS: [Layout; 14]` - Versus map choices: the random town, then the fixed maps, then the smaller random towns.
 * `pub fn transport_size(self, size: MapSize) -> Option<Self>`
 * `pub fn is_grid_town(self) -> bool` - The random street-grid towns (a new town every seed, no theme).
 * `pub fn size(self) -> MapSize` - Which size class the map belongs to.
 * `pub fn title(self) -> &'static str`
+* `pub fn drowns(self) -> bool` - Deep water all round that nobody can wade: falling in is the end of you.
 * `pub fn is_indoor(self) -> bool` - Indoor maps: a roof over nearly all of the play area.
 
 ```rust
@@ -2591,6 +3598,8 @@ Everything needed to rebuild a map. This is what travels over the network.
 * `pub fn themed(seed: u64, biome: Biome, theme: Theme) -> Self` - The random town with a chosen theme: the first seed from `seed` on that rolls it.
 * `pub fn grid_town(layout: Layout, seed: u64, biome: Biome) -> Self` - A random street-grid town of the given layout ([`Layout::SmallTown`] or [`Layout::MediumTown`]): new streets every seed.
 * `pub fn arena(&self) -> f32` - Half the side of the square the fighting happens in (see [`World::arena`]).
+* `pub fn battlefield(biome: Biome, weather: Weather) -> Self` - The battlefield, always the same ground.
+* `pub fn war(layout: Layout, biome: Biome, weather: Weather) -> Self` - One of the [`Layout::WAR`] maps.
 * `pub fn horde(layout: Layout) -> Self` - A horde map with its own look: the foundry under a low night sky, the fen in fog.
 * `pub fn preset(layout: Layout, biome: Biome, weather: Weather) -> Self` - A fixed map: the same streets every time (its own seed), in any biome and weather.
 
@@ -2738,6 +3747,14 @@ pub struct Ladder {
 A ladder up an outside wall to a roof.
 
 ```rust
+pub struct Deposit {
+    pub pos: Vec3,
+    pub ore: Ore,
+    pub amount: f32,
+}
+```
+
+```rust
 pub struct MapLight {
     pub at: Vec3,
     pub paint: Paint,
@@ -2810,6 +3827,7 @@ pub struct World {
     /// flowers, lamps, signs: anything too thin or small to collide with or hide behind. Any
     /// primitive at any angle, merged into the static meshes like the blocks.
     pub dressing: Vec<Part>,
+    pub deposits: Vec<Deposit>,
     /// Offshore points around the home island where sea creatures surface.
     pub landings: Vec<Vec2>,
     /// Where the objective (beacon core, flag, payload...) sits.
@@ -2819,12 +3837,16 @@ pub struct World {
     pub pads: Vec<Vec2>,
     /// Spawn points per team for versus modes (empty on co-op maps).
     pub team_spawns: [Vec<Vec2>; 2],
+    /// Exact spots for team spawns that do not stand on the ground (player-built maps).
+    pub raised_spawns: Vec<Vec3>,
     pub lights: Vec<MapLight>,
     pub doors: Vec<DoorSpec>,
     pub windows: Vec<WindowSpec>,
     pub ladders: Vec<Ladder>,
     /// Horde maps: zones, buyable doors, barricaded windows, wall buys and machines.
     pub horde: Option<Box<HordeLayout>>,
+    /// The battlefield's objectives and vehicles.
+    pub war: Option<Box<battlefield::WarLayout>>,
     /// Tufts of grass (render only).
     pub grass: Vec<Vec3>,
     /// The top of the fountain's spout, if the map has one.
@@ -2853,11 +3875,15 @@ pub struct World {
     /// Half the side of the square the fighting happens in: bots sweep it, hostiles hold posts
     /// in it, loot lies in it.
     pub arena: f32,
+    /// Maps cut into the land (see `land`): its shape, how far into the rock each ground point
+    /// is, and how many cells at a time each square of ground is drawn in (0: one by one).
+    pub land: Option<Box<Land>>,
     // and private fields
 }
 ```
 
 * `pub fn generate(recipe: WorldRecipe) -> World`
+* `pub fn drawn(&self) -> &[Part]` - Everything of the map as it is drawn: a part per block, in order, then the dressing, with no two faces of different paint in one plane (see [`crate::flush`]). Worked out once; the background loader does it before the map is needed.
 * `pub fn lanes(&self) -> &[Lane]` - Every road, path and pavement laid on the map.
 * `pub fn on_lane(&self, p: Vec2, r: f32) -> bool` - Is a disc at `p` (radius `r`) on a road or path (pavements do not count)?
 * `pub fn height(&self, x: f32, z: f32) -> f32` - Ground height, interpolated exactly like the rendered triangles.
@@ -2873,6 +3899,7 @@ pub struct World {
 * `pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32) -> f32` - Distance along a ray until it dips below the terrain, or `max`.
 * `pub fn chunks_per_side(&self, chunk_cells: usize) -> usize` - Number of terrain chunks along one axis for a given chunk size (in cells).
 * `pub fn chunk(&self, cx: usize, cz: usize, chunk_cells: usize) -> TerrainChunk` - Flat-shaded, vertex-coloured triangles for one chunk of terrain.
+* `pub fn plain_chunk(&self, cx: usize, cz: usize, chunk_cells: usize, step: usize) -> (TerrainChunk, f32)` - The same in squares of `step` cells (which has to divide the chunk), for the distance, and how far it is off anywhere. With `step` cells to spare at the map's edge it falls back to single ones.
 
 ```rust
 pub const WATER_LEVEL: f32 = -0.35;
@@ -2940,5 +3967,115 @@ pub fn srgb_to_linear(c: f32) -> f32
 pub fn sky_cubemap(look: &BiomeLook, night: bool, size: u32) -> Vec<u8>
 ```
 
-RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order.
+RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order: a graded
+sky, a glowing sun or a moon and stars, and soft banks of cloud. The faces are painted on a
+thread each.
+
+
+## `oz_core::worldgen::battlefield`
+
+Iron Valley: the battlefield. One fixed map, 600 m across, made for big teams and vehicles.
+
+A river runs down the middle and splits round a hill with a ruined fort on it. The two
+headquarters are at the west and east ends of the main road, which crosses the river on two
+bridges and climbs over the hill through the fort. Four more objectives lie half way out:
+the farm and the village on the west side, the factory and the radio station on the east,
+each side's pair mirroring the other's (turn the map half round about its middle and the
+distances come out the same). Between them: trench lines, shell craters, wire, wrecks,
+watchtowers, a crashed transport in the north and an old abbey in the south. Steep hills
+close the valley in.
+
+The ground is worked out by [`Ground`], everything on it by [`World::battlefield`].
+
+```rust
+pub const HALF_EXTENT: f32 = 300.0;
+```
+
+```rust
+pub const ARENA: f32 = 272.0;
+```
+
+```rust
+pub const CELL: f32 = 1.25;
+```
+
+```rust
+pub const POINT_REACH: f32 = 14.0;
+```
+
+How near an objective's flag you must be to take it.
+
+```rust
+pub const POINTS: [(&str, Vec2); 5];
+```
+
+The objectives, A to E.
+
+```rust
+pub enum VehicleKind {
+    /// Four seats, a machine gun on a ring, quick.
+    Jeep,
+    /// A driver-gunner's cannon and a machine gunner; slow, armoured.
+    Tank,
+    /// A troop carrier: room for a squad behind armour, autocannon.
+    Carrier,
+    /// Helicopters: a small quick one, a gunship and a big one for a whole squad.
+    Scout,
+    Gunship,
+    Transport,
+    /// A jump jet.
+    Jet,
+}
+```
+
+What a vehicle parked on the map is.
+
+```rust
+pub struct VehiclePad {
+    pub kind: VehicleKind,
+    pub at: Vec2,
+    pub yaw: f32,
+    pub team: u8,
+}
+```
+
+```rust
+pub struct WarLayout {
+    /// Objectives in order (A..E): name and flag.
+    pub points: Vec<(&'static str, Vec2)>,
+    /// Where each team's vehicles stand.
+    pub pads: Vec<VehiclePad>,
+}
+```
+
+What a battle is fought over and with.
+
+
+## `oz_core::worldgen::battlefield::coast`
+
+The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
+
+The sea is to the north, mountains close in the other three sides. A lake in the south
+feeds two rivers, which run north either side of a city of skyscrapers and out past a
+harbour. West of them lie a farm and a suburb, east of them a railway yard and a factory,
+and the radio station looks down on all of it from a hill in the south. The two
+headquarters, each with a runway, face each other from the west and east ends of the main
+road. An old fort holds the isthmus between the city and the lake.
+
+The big places are whole maps of their own (see [`World::annex`]) or the set pieces of
+Iron Valley put down somewhere new ([`World::plot`]); the country between them is made here.
+
+```rust
+pub const HALF_EXTENT: f32 = 740.0;
+```
+
+```rust
+pub const ARENA: f32 = 700.0;
+```
+
+```rust
+pub const POINTS: [(&str, Vec2); 7];
+```
+
+The objectives, A to G.
 

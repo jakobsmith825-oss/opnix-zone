@@ -37,7 +37,6 @@ use oz_sim::{
     zombies::{SWIPE_IMPACT, kind},
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
-use oz_core::noise::smooth;
 
 /// The faces on a husk's screen.
 pub(super) mod face {
@@ -216,6 +215,10 @@ fn roll(a: f32) -> Quat {
 }
 fn twist(a: f32) -> Quat {
     Quat::from_rotation_y(a)
+}
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 fn hash(x: f32) -> f32 {
     ((x * 12.9898).sin() * 43758.547).fract().abs()
@@ -1783,7 +1786,7 @@ pub(super) fn gallery(
         spawned[slot] = now;
         let at = centre(slot);
         let facing = Quat::from_rotation_y(f32::atan2(forward.x, forward.z));
-        commands.spawn((MatchEntity, ids.next(), Gallery { slot, centre: at, born: now }, Enemy { kind, ..default() }, Health::full(1.0e6), Transform::from_translation(at).with_rotation(facing)));
+        commands.spawn((MatchEntity, ids.next(), Gallery { slot, centre: at, born: now }, Enemy { kind, think: f32::MAX, ..default() }, Health::full(1.0e6), Transform::from_translation(at).with_rotation(facing)));
     }
     for (entity, g, mut transform, mut enemy, mut health, rig) in &mut puppets {
         let show = slots.get(g.slot).map_or(0, |s| s.1);

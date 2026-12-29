@@ -159,7 +159,21 @@ pub fn sight_faults(def: &WeaponDef, equipped: &[u8; SLOT_COUNT], model: &BlockM
     if def.frame.is_none() {
         return faults;
     }
-    let line = sight_line(def, equipped);
+    let mut line = sight_line(def, equipped);
+    // Sights off to one side (a shoulder tube's) are judged as if the gun were moved over so
+    // that they are in the middle.
+    let aside = Vec3::X * line.rear.x;
+    line.rear -= aside;
+    line.aim -= aside;
+    let centred = |mut model: BlockModel| {
+        if aside != Vec3::ZERO {
+            model.parts.iter_mut().for_each(|p| p.pos -= aside);
+            model.hulls.iter_mut().flat_map(|h| h.points.iter_mut()).for_each(|p| *p -= aside);
+        }
+        model
+    };
+    let model = &centred(model.clone());
+    let assemble = |def: &WeaponDef, equipped: &[u8; SLOT_COUNT]| centred(assemble(def, equipped));
     let mut irons = *equipped;
     irons[slot::OPTIC] = 0;
     let bare = assemble(def, &irons);
@@ -195,7 +209,13 @@ pub fn sight_faults(def: &WeaponDef, equipped: &[u8; SLOT_COUNT], model: &BlockM
         } else {
             // A dot sits in the middle of its window, between the side posts and between the
             // base and the top bar.
-            let posts: Vec<&Part> = sights.iter().filter(|p| p.pos.x.abs() > 0.015 && p.size.y > p.size.x).collect();
+            // The posts are what flanks the dot at its own height; knobs and buttons lower
+            // down on the mount are not.
+            let flanks = |p: &Part| {
+                let ys: Vec<f32> = crate::model::part_points(p).into_iter().map(|q| q.y).collect();
+                ys.iter().any(|y| *y > mark.pos.y + 0.005) && ys.iter().any(|y| *y < mark.pos.y - 0.005)
+            };
+            let posts: Vec<&Part> = sights.iter().filter(|p| p.pos.x.abs() > 0.015 && flanks(p)).collect();
             let xs: f32 = posts.iter().map(|p| p.pos.x).sum();
             if posts.len() != 2 || xs.abs() > 1e-4 {
                 faults.push(format!("the dot's window posts are not either side of it: {posts:?}"));

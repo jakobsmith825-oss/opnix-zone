@@ -103,6 +103,11 @@ impl<In: DeserializeOwned, Out: Serialize> Lobby<In, Out> {
     /// Opens a lobby on `port`, or on any free one if that is taken. `boards` = `None` skips
     /// the internet entirely (local play, tests).
     pub fn open(port: u16, boards: Option<Boards>) -> io::Result<Self> {
+        Self::open_as(port, boards, None)
+    }
+
+    /// The same under a code of before, so friends who have it find the way back.
+    pub fn open_as(port: u16, boards: Option<Boards>, code: Option<&str>) -> io::Result<Self> {
         let Some(boards) = boards else {
             let host = Host::bind(("127.0.0.1", port)).or_else(|_| Host::bind("127.0.0.1:0"))?;
             let port = host.local_addr()?.port();
@@ -111,7 +116,7 @@ impl<In: DeserializeOwned, Out: Serialize> Lobby<In, Out> {
         let mut host = Host::bind(("0.0.0.0", port)).or_else(|_| Host::bind("0.0.0.0:0"))?;
         host.discover_public_address();
         let port = host.local_addr()?.port();
-        let code = new_code();
+        let code = code.and_then(normalize_code).unwrap_or_else(new_code);
         host.meet_by_code(&code);
         Ok(Self { host, router: Some(open_port(port)), rendezvous: Some(Rendezvous::host(boards, code)), port })
     }

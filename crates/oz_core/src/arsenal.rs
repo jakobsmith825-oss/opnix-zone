@@ -8,6 +8,7 @@
 //! struct and every attachment already fits it.
 
 use crate::{
+    economy::Cost,
     model::{Anim, BlockModel, Paint},
 };
 use glam::Vec3;
@@ -375,6 +376,7 @@ impl GunFrame {
 pub struct WeaponDef {
     pub name: &'static str,
     pub blurb: &'static str,
+    pub price: Cost,
     pub class: GunClass,
     pub caliber: Caliber,
     pub action: Action,
@@ -383,6 +385,8 @@ pub struct WeaponDef {
     /// Reserve ammo granted on purchase. Ignored when `infinite_reserve`.
     pub reserve: u16,
     pub infinite_reserve: bool,
+    /// Credits for one refill pack of `mag * 2` rounds.
+    pub ammo_price: u32,
     pub damage: f32,
     /// Seconds between shots (between rounds inside a burst).
     pub interval: f32,
@@ -397,6 +401,8 @@ pub struct WeaponDef {
     pub recoil: f32,
     pub mode: FireMode,
     pub ads_fov: f32,
+    /// Ore units per second when aimed at a deposit. 0 = cannot mine.
+    pub mining: f32,
     /// Index into the shot sound bank.
     pub sound: u8,
     /// Shape for modular guns. `None` uses `model` as-is (tools, oddities).
@@ -408,6 +414,18 @@ pub struct WeaponDef {
     pub length: f32,
     /// Bare weight in kilograms; attachments add to it (see [`carried_weight`]).
     pub weight: f32,
+    pub warhead: Warhead,
+}
+
+/// What a launcher sends off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Warhead {
+    #[default]
+    Plain,
+    /// A shaped charge: armour comes apart.
+    Shaped,
+    /// Follows aircraft, once it has a lock on one.
+    Seeker,
 }
 
 impl WeaponDef {
@@ -491,8 +509,7 @@ impl StatMods {
 pub struct Attachment {
     pub name: &'static str,
     pub blurb: &'static str,
-    /// How sought after it is. The better places to look hold the parts worth more.
-    pub worth: u32,
+    pub cost: u32,
     pub mods: StatMods,
     /// Classes that accept it (see [`only`] / [`except`]).
     pub classes: u16,
@@ -506,8 +523,7 @@ pub type AttachmentTable = Vec<Vec<Attachment>>;
 pub struct AmmoDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    /// How sought after it is. The better places to look hold the parts worth more.
-    pub worth: u32,
+    pub cost: u32,
     pub damage: f32,
     pub range: f32,
     pub spread: f32,
@@ -522,31 +538,31 @@ pub struct AmmoDef {
 }
 
 const STANDARD: AmmoDef = AmmoDef {
-    name: "STANDARD", blurb: "Reliable all-round rounds", worth: 0, damage: 1.0, range: 1.0, spread: 1.0, splash: 0.0, pellets: None, pierce: false,
+    name: "STANDARD", blurb: "Reliable all-round rounds", cost: 0, damage: 1.0, range: 1.0, spread: 1.0, splash: 0.0, pellets: None, pierce: false,
     burn: 0.0, tracer: Paint::Glow,
 };
-const HOLLOW: AmmoDef = AmmoDef { name: "HOLLOW POINT", blurb: "+20% damage, shorter range", worth: 70, damage: 1.2, range: 0.75, tracer: Paint::Spark, ..STANDARD };
-const PIERCING: AmmoDef = AmmoDef { name: "ARMOR PIERCING", blurb: "Punches through thin walls", worth: 90, damage: 0.95, pierce: true, tracer: Paint::Blue, ..STANDARD };
-const INCENDIARY: AmmoDef = AmmoDef { name: "INCENDIARY", blurb: "Sets targets burning", worth: 90, damage: 0.9, burn: 9.0, tracer: Paint::Red, ..STANDARD };
-const EXPLOSIVE: AmmoDef = AmmoDef { name: "EXPLOSIVE", blurb: "Small blast on impact", worth: 120, damage: 0.85, splash: 1.6, tracer: Paint::Glow, ..STANDARD };
+const HOLLOW: AmmoDef = AmmoDef { name: "HOLLOW POINT", blurb: "+20% damage, shorter range", cost: 70, damage: 1.2, range: 0.75, tracer: Paint::Spark, ..STANDARD };
+const PIERCING: AmmoDef = AmmoDef { name: "ARMOR PIERCING", blurb: "Punches through thin walls", cost: 90, damage: 0.95, pierce: true, tracer: Paint::Blue, ..STANDARD };
+const INCENDIARY: AmmoDef = AmmoDef { name: "INCENDIARY", blurb: "Sets targets burning", cost: 90, damage: 0.9, burn: 9.0, tracer: Paint::Red, ..STANDARD };
+const EXPLOSIVE: AmmoDef = AmmoDef { name: "EXPLOSIVE", blurb: "Small blast on impact", cost: 120, damage: 0.85, splash: 1.6, tracer: Paint::Glow, ..STANDARD };
 
 const PISTOL_AMMO: [AmmoDef; 4] = [AmmoDef { name: "FMJ", ..STANDARD }, HOLLOW, PIERCING, INCENDIARY];
 const RIFLE_AMMO: [AmmoDef; 5] = [AmmoDef { name: "FMJ", ..STANDARD }, HOLLOW, PIERCING, INCENDIARY, EXPLOSIVE];
 const MAGNUM_AMMO: [AmmoDef; 4] = [AmmoDef { name: "MATCH GRADE", blurb: "Flat and true", ..STANDARD }, PIERCING, INCENDIARY, EXPLOSIVE];
 const SHELL_AMMO: [AmmoDef; 4] = [
     AmmoDef { name: "BUCKSHOT", blurb: "A wide spray of pellets", ..STANDARD },
-    AmmoDef { name: "SLUG", blurb: "One heavy, accurate projectile", worth: 80, damage: 5.0, range: 2.2, spread: 0.15, pellets: Some(1), ..STANDARD },
-    AmmoDef { name: "DRAGON'S BREATH", blurb: "Burning pellets, short range", worth: 110, damage: 0.8, range: 0.7, burn: 7.0, tracer: Paint::Red, ..STANDARD },
-    AmmoDef { name: "FLECHETTE", blurb: "Darts that pierce cover", worth: 100, damage: 0.85, spread: 0.8, pierce: true, tracer: Paint::Blue, ..STANDARD },
+    AmmoDef { name: "SLUG", blurb: "One heavy, accurate projectile", cost: 80, damage: 5.0, range: 2.2, spread: 0.15, pellets: Some(1), ..STANDARD },
+    AmmoDef { name: "DRAGON'S BREATH", blurb: "Burning pellets, short range", cost: 110, damage: 0.8, range: 0.7, burn: 7.0, tracer: Paint::Red, ..STANDARD },
+    AmmoDef { name: "FLECHETTE", blurb: "Darts that pierce cover", cost: 100, damage: 0.85, spread: 0.8, pierce: true, tracer: Paint::Blue, ..STANDARD },
 ];
 const ROCKET_AMMO: [AmmoDef; 3] = [
     AmmoDef { name: "HIGH EXPLOSIVE", blurb: "The classic", ..STANDARD },
-    AmmoDef { name: "THERMOBARIC", blurb: "Bigger blast, less punch", worth: 140, damage: 0.8, splash: 1.4, ..STANDARD },
-    AmmoDef { name: "NAPALM", blurb: "Leaves everything burning", worth: 140, damage: 0.75, burn: 14.0, tracer: Paint::Red, ..STANDARD },
+    AmmoDef { name: "THERMOBARIC", blurb: "Bigger blast, less punch", cost: 140, damage: 0.8, splash: 1.4, ..STANDARD },
+    AmmoDef { name: "NAPALM", blurb: "Leaves everything burning", cost: 140, damage: 0.75, burn: 14.0, tracer: Paint::Red, ..STANDARD },
 ];
 const ENERGY_AMMO: [AmmoDef; 2] = [
     AmmoDef { name: "STANDARD CELL", blurb: "Clean discharge", tracer: Paint::Blue, ..STANDARD },
-    AmmoDef { name: "OVERCHARGE", blurb: "+30% damage, arcs through cover", worth: 150, damage: 1.3, pierce: true, tracer: Paint::Violet, ..STANDARD },
+    AmmoDef { name: "OVERCHARGE", blurb: "+30% damage, arcs through cover", cost: 150, damage: 1.3, pierce: true, tracer: Paint::Violet, ..STANDARD },
 ];
 const NO_AMMO: [AmmoDef; 1] = [STANDARD];
 
@@ -569,16 +585,16 @@ pub fn options(def: &WeaponDef, table: &AttachmentTable, slot: usize) -> Vec<(us
         return Vec::new();
     }
     if slot == slot::AMMO {
-        return ammo_for(def.caliber).iter().enumerate().map(|(i, a)| (i, a.name, a.blurb, a.worth)).collect();
+        return ammo_for(def.caliber).iter().enumerate().map(|(i, a)| (i, a.name, a.blurb, a.cost)).collect();
     }
     table.get(slot).map_or(Vec::new(), |variants| {
-        variants.iter().enumerate().filter(|(i, a)| *i == 0 || def.accepts(a.classes)).map(|(i, a)| (i, a.name, a.blurb, a.worth)).collect()
+        variants.iter().enumerate().filter(|(i, a)| *i == 0 || def.accepts(a.classes)).map(|(i, a)| (i, a.name, a.blurb, a.cost)).collect()
     })
 }
 
-/// Whether a part can go on this gun at all.
-pub fn part_fits(def: &WeaponDef, table: &AttachmentTable, slot: usize, variant: usize) -> bool {
-    options(def, table, slot).iter().any(|(i, ..)| *i == variant)
+/// Price of a part, and whether it fits at all.
+pub fn part_cost(def: &WeaponDef, table: &AttachmentTable, slot: usize, variant: usize) -> Option<u32> {
+    options(def, table, slot).into_iter().find(|(i, ..)| *i == variant).map(|(_, _, _, cost)| cost)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -586,6 +602,8 @@ pub enum ModKind {
     Arc,
     Frost,
     Venom,
+    Scavenger,
+    Repair,
     Heavy,
     Split,
     Capacitor,
@@ -601,15 +619,15 @@ pub const MOD_SLOTS: usize = 3;
 pub const MOD_MAX_LEVEL: u8 = 3;
 
 impl ModKind {
-    pub const ALL: [ModKind; 9] = [
-        ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Heavy, ModKind::Split, ModKind::Capacitor,
+    pub const ALL: [ModKind; 11] = [
+        ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Scavenger, ModKind::Repair, ModKind::Heavy, ModKind::Split, ModKind::Capacitor,
         ModKind::Blaze, ModKind::Drum, ModKind::Quickdraw,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            ModKind::Arc => "ARC", ModKind::Frost => "FROST", ModKind::Venom => "VENOM",
-            ModKind::Heavy => "HEAVY", ModKind::Split => "SPLIT", ModKind::Capacitor => "CAPACITOR",
+            ModKind::Arc => "ARC", ModKind::Frost => "FROST", ModKind::Venom => "VENOM", ModKind::Scavenger => "SCAVENGER",
+            ModKind::Repair => "REPAIR", ModKind::Heavy => "HEAVY", ModKind::Split => "SPLIT", ModKind::Capacitor => "CAPACITOR",
             ModKind::Blaze => "BLAZE", ModKind::Drum => "DRUM", ModKind::Quickdraw => "QUICKDRAW",
         }
     }
@@ -617,8 +635,8 @@ impl ModKind {
     pub fn blurb(self) -> &'static str {
         match self {
             ModKind::Arc => "Hits chain to a nearby target", ModKind::Frost => "Hits slow the target",
-            ModKind::Venom => "Hits deal damage over time",
-            ModKind::Heavy => "More damage per shot",
+            ModKind::Venom => "Hits deal damage over time", ModKind::Scavenger => "Hits pay bonus credits",
+            ModKind::Repair => "Hits repair the objective", ModKind::Heavy => "More damage per shot",
             ModKind::Split => "Impacts splash nearby targets", ModKind::Capacitor => "Faster rate of fire",
             ModKind::Blaze => "Hits set the target burning", ModKind::Drum => "Bigger magazine",
             ModKind::Quickdraw => "Faster reloads",
@@ -627,10 +645,15 @@ impl ModKind {
 
     pub fn paint(self) -> Paint {
         match self {
-            ModKind::Arc => Paint::Blue, ModKind::Frost => Paint::White, ModKind::Venom => Paint::Green,
-            ModKind::Heavy => Paint::Red, ModKind::Split => Paint::Spark, ModKind::Capacitor => Paint::Violet,
+            ModKind::Arc => Paint::Blue, ModKind::Frost => Paint::White, ModKind::Venom => Paint::Green, ModKind::Scavenger => Paint::Glow,
+            ModKind::Repair => Paint::Aether, ModKind::Heavy => Paint::Red, ModKind::Split => Paint::Spark, ModKind::Capacitor => Paint::Violet,
             ModKind::Blaze => Paint::Coral, ModKind::Drum => Paint::Gold, ModKind::Quickdraw => Paint::Teal,
         }
+    }
+
+    /// Price of installing (level 0 -> 1) or upgrading to `level + 1`.
+    pub fn cost(self, level: u8) -> Cost {
+        Cost::new(140, 0, 6, 4).scaled(level as u32)
     }
 }
 
@@ -642,15 +665,29 @@ pub struct WeaponState {
     pub reserve: u16,
     /// Fitted variant per slot.
     pub equipped: [u8; SLOT_COUNT],
+    /// Bitmask of purchased variants per slot (the standard part is always owned).
+    pub purchased: [u16; SLOT_COUNT],
     pub mods: [Option<(ModKind, u8)>; MOD_SLOTS],
     #[serde(default)]
     pub progression: Option<crate::weapon_progression::WeaponProgression>,
+    /// The horde's Hair Trigger: works as if it had at least two levels of capacitor and one of
+    /// heavy, whatever its mod slots hold.
+    #[serde(default)]
+    pub hair: bool,
 }
 
 impl WeaponState {
     /// A not-yet-owned weapon with its default parts fitted.
     pub fn fresh(def: &WeaponDef) -> Self {
-        WeaponState { equipped: def.defaults, ..default_state() }
+        let mut state = WeaponState { equipped: def.defaults, ..default_state() };
+        for (slot, variant) in def.defaults.iter().enumerate() {
+            state.purchased[slot] |= 1 << variant;
+        }
+        state
+    }
+
+    pub fn has_part(&self, slot: usize, variant: usize) -> bool {
+        variant == 0 || self.purchased.get(slot).is_some_and(|mask| mask & (1 << variant.min(15)) != 0)
     }
 
     pub fn mod_level(&self, kind: ModKind) -> u8 {
@@ -677,7 +714,7 @@ impl WeaponState {
 }
 
 fn default_state() -> WeaponState {
-    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None }
+    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], purchased: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None, hair: false }
 }
 
 /// Final numbers for one weapon after attachments, ammunition and mods.
@@ -716,6 +753,10 @@ pub struct Resolved {
     pub frost: f32,
     /// Damage per second of poison applied per hit.
     pub venom: f32,
+    /// Bonus credits per hit.
+    pub scavenge: f32,
+    /// Objective repair per hit.
+    pub repair: f32,
     pub bracing: Bracing,
 }
 
@@ -775,7 +816,14 @@ pub fn resolve(def: &WeaponDef, state: &WeaponState, table: &AttachmentTable) ->
         }
     }
     let ammo = ammo_for(def.caliber).get(state.equipped[slot::AMMO] as usize).copied().unwrap_or(STANDARD);
-    let level = |kind| state.mod_level(kind) as f32;
+    let level = |kind| {
+        let least = match kind {
+            ModKind::Capacitor if state.hair => 2,
+            ModKind::Heavy if state.hair => 1,
+            _ => 0,
+        };
+        state.mod_level(kind).max(least) as f32
+    };
     let progression = state.progression.unwrap_or_default();
     let upgraded = |track| progression.multiplier(track);
     Resolved {
@@ -805,6 +853,8 @@ pub fn resolve(def: &WeaponDef, state: &WeaponState, table: &AttachmentTable) ->
         arc: 0.3 * level(ModKind::Arc),
         frost: 0.9 * level(ModKind::Frost),
         venom: 5.0 * level(ModKind::Venom),
+        scavenge: 1.5 * level(ModKind::Scavenger),
+        repair: 0.8 * level(ModKind::Repair),
         bracing: m.bracing,
     }
 }
@@ -838,7 +888,7 @@ pub fn carried_weight(def: &WeaponDef, equipped: &[u8; SLOT_COUNT], table: &Atta
 pub fn standard_attachments() -> AttachmentTable {
     use GunClass::*;
     const B: StatMods = StatMods::NONE;
-    let part = |name, blurb, worth, mods, classes| Attachment { name, blurb, worth, mods, classes };
+    let part = |name, blurb, cost, mods, classes| Attachment { name, blurb, cost, mods, classes };
     // Long glass belongs on rifles (marksman rifles included) and sniper rifles.
     let long = only(&[Rifle, Sniper]);
     vec![
@@ -856,6 +906,7 @@ pub fn standard_attachments() -> AttachmentTable {
             }, long),
             part("COMPACT 4X", "Compact mid-range glass with a fine crosshair", 260, StatMods { fov: 28.0, spread: 0.84, handling: 0.84, scope: 2, weight: 0.95, ..B }, only(&[Rifle, Sniper, Lmg])),
             part("HYBRID 4X", "Magnified glass with a canted red dot for close work", 210, StatMods { fov: 30.0, spread: 0.84, hipfire: 0.9, handling: 0.88, scope: 1, weight: 0.65, ..B }, except(&[Pistol, Launcher])),
+            part("MICRO DOT", "Tiny open red dot. Quickest of all to the eye", 95, StatMods { fov: 62.0, handling: 1.1, spread: 0.97, weight: 0.06, ..B }, except(&[Launcher])),
         ],
         vec![
             part("NONE", "Bare muzzle", 0, B, GUNS),
@@ -865,6 +916,7 @@ pub fn standard_attachments() -> AttachmentTable {
             part("FLASH HIDER", "75% smaller flash. Normal report and radar.", 70, StatMods { muzzle_flash: 25, weight: 0.08, ..B }, except(&[Launcher])),
             part("HEAVY SUPPRESSOR", "Silent with full range, but long and heavy", 200, StatMods { quiet: true, recoil: 0.88, handling: 0.88, weight: 0.7, ..B }, only(&[Rifle, Sniper, Lmg])),
             part("CHOKE", "Squeezes the pellet spread for reach", 80, StatMods { spread: 0.7, range: 1.22, weight: 0.1, ..B }, only(&[Shotgun])),
+            part("LINEAR COMP", "Pushes the blast forward: smaller flash, softer kick", 120, StatMods { recoil: 0.86, muzzle_flash: 50, weight: 0.16, ..B }, except(&[Launcher, Shotgun])),
         ],
         vec![
             part("STANDARD BARREL", "Factory length", 0, B, GUNS),
@@ -882,6 +934,7 @@ pub fn standard_attachments() -> AttachmentTable {
             part("TACTICAL LASER", "Tight hip fire", 100, StatMods { hipfire: 0.65, weight: 0.1, ..B }, except(&[Launcher])),
             part("GRIP POD", "Light recoil control, braces while aiming from a crouch or cover", 140, StatMods { bracing: Bracing::GripPod, recoil: 0.95, handling: 0.93, weight: 0.35, ..B }, only(&[Rifle, Sniper, Lmg])),
             part("HAND STOP", "A light stop: a little control, quicker hands", 60, StatMods { recoil: 0.94, handling: 1.06, weight: 0.05, ..B }, except(&[Pistol, Launcher])),
+            part("LASER GRIP", "A stubby grip with a built-in laser: steadier and tighter from the hip", 150, StatMods { recoil: 0.88, hipfire: 0.78, handling: 0.95, weight: 0.25, ..B }, except(&[Pistol, Launcher])),
         ],
         vec![
             part("STANDARD MAG", "Factory capacity", 0, B, GUNS),
@@ -889,6 +942,7 @@ pub fn standard_attachments() -> AttachmentTable {
             part("DRUM MAG", "Double capacity, heavy", 180, StatMods { capacity: 2.0, reload: 1.35, recoil: 1.06, handling: 0.88, weight: 1.0, ..B }, only(&[Pistol, Smg, Rifle, Lmg])),
             part("FAST MAG", "Quick reloads, fewer rounds", 130, StatMods { capacity: 0.9, reload: 0.62, weight: 0.1, ..B }, GUNS),
             part("QUAD STACK", "+75% rounds in a fat box, slow to seat", 150, StatMods { capacity: 1.75, reload: 1.25, handling: 0.95, weight: 0.6, ..B }, only(&[Smg, Rifle])),
+            part("COUPLED MAGS", "Two magazines clamped together: flip and go", 140, StatMods { reload: 0.72, handling: 0.94, weight: 0.45, ..B }, only(&[Smg, Rifle])),
         ],
         vec![
             part("STANDARD STOCK", "Balanced", 0, B, GUNS),
@@ -956,7 +1010,7 @@ fn barrel_top(frame: &GunFrame, equipped: &[u8; SLOT_COUNT]) -> f32 {
         _ => 1.0,
     };
     let muzzle_clearance = match equipped[slot::MUZZLE] {
-        2 => 1.1,
+        2 | 7 => 1.1,
         5 => 1.35,
         _ => 1.0,
     };
@@ -980,7 +1034,7 @@ fn optic_lift(frame: &GunFrame, equipped: &[u8; SLOT_COUNT]) -> f32 {
 /// Grip to muzzle, including any muzzle device.
 pub fn muzzle_distance(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> f32 {
     let Some(frame) = def.frame else { return def.length };
-    let device = [0.0, 0.08, 0.26, 0.07, 0.1, 0.36, 0.06][(equipped[slot::MUZZLE] as usize).min(6)];
+    let device = [0.0, 0.08, 0.26, 0.07, 0.1, 0.36, 0.06, 0.11][(equipped[slot::MUZZLE] as usize).min(7)];
     frame.receiver * stretch(def.class) - BACK + barrel_length(&frame, def.class, equipped) + device
 }
 
@@ -993,7 +1047,7 @@ pub fn sight_height(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> f32 {
 /// along the gun from the optic's middle `BACK - receiver * 0.45`, and where its back end is
 /// along the gun): the reflex and holographic dots, and the centre of each scope's objective
 /// lens (its tube's axis). Must match [`assemble`]; a test checks it does.
-const OPTIC_MARK: [(f32, f32, f32); 9] = [
+const OPTIC_MARK: [(f32, f32, f32); 10] = [
     (0.0, 0.0, 0.0),
     (0.045, -0.024, 0.0),
     (0.039, -0.04, 0.045),
@@ -1003,6 +1057,7 @@ const OPTIC_MARK: [(f32, f32, f32); 9] = [
     (0.066, -0.372, 0.235),
     (0.058, -0.151, 0.112),
     (0.05, -0.085, 0.065),
+    (0.0278, -0.018, 0.0),
 ];
 
 /// A gun's sight picture in its model space (+Y up, -Z forward, origin at the grip).
@@ -1029,6 +1084,12 @@ pub fn sight_line(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> SightLine {
     let Some(f) = def.frame else {
         return SightLine { rear: Vec3::new(0.0, 0.19, 0.0), aim: Vec3::new(0.0, 0.19, -def.length.max(0.2)), optic: false };
     };
+    if def.shoulder_fired() {
+        let (x, y) = tube_sight(&f);
+        let optic = equipped[slot::OPTIC] > 0;
+        let (back, ahead) = if optic { (0.045, -0.04) } else { (0.0, -0.34) };
+        return SightLine { rear: Vec3::new(x, y, back), aim: Vec3::new(x, y, ahead), optic };
+    }
     let deck = deck_height(&f);
     let r = f.receiver * stretch(def.class);
     match equipped[slot::OPTIC] as usize {
@@ -1053,7 +1114,7 @@ pub fn sight_line(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> SightLine {
 /// and an emitter on top.
 pub fn assemble(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
     let model = assemble_frame(def, equipped);
-    if def.caliber == Caliber::Energy && def.frame.is_some() {
+    if def.caliber == Caliber::Energy && def.frame.is_some() && !def.shoulder_fired() {
         energy_dressing(model, def, equipped)
     } else {
         model
@@ -1154,8 +1215,149 @@ fn energy_dressing(mut m: BlockModel, def: &WeaponDef, equipped: &[u8; SLOT_COUN
     m
 }
 
+/// Where a shoulder tube's sights are: on a bracket to the left of the tube, over its top.
+fn tube_sight(f: &GunFrame) -> (f32, f32) {
+    (-f.bore * 0.5 - 0.03, f.height * 0.12 + f.bore * 0.5 + 0.055)
+}
+
+/// A shoulder-fired rocket tube: a long launch tube with a flared mouth and a venturi behind
+/// the shoulder, a warhead standing out of the front (it goes with the shot and comes back
+/// with the reload), a padded rest, a pistol grip with its trigger group, a second grip for
+/// the off hand, a carrying handle, and the sights on a bracket at the side.
+fn shoulder_tube(def: &WeaponDef, f: &GunFrame, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
+    let y0 = f.height * 0.12;
+    let bore = barrel_bore(f, equipped).min(f.bore * 1.12);
+    let radius = bore * 0.5;
+    let tip = BACK - f.receiver * stretch(def.class) - barrel_length(f, def.class, equipped);
+    let rear = 0.56;
+    let ring = |m: BlockModel, paint: Paint, z: f32, across: f32, long: f32| m.cylinder(paint, [0.0, y0, z], [across, long, across]).rotated([90.0, 0.0, 0.0]);
+    let mut m = BlockModel::new();
+    // The tube, its liner showing dark at both ends, and the reinforcing bands.
+    m = ring(m, f.body, (tip + rear) * 0.5, bore, rear - tip);
+    m = ring(m, f.furniture, tip + 0.04, bore * 1.24, 0.08);
+    m = ring(m, f.body, tip + 0.1, bore * 1.12, 0.05);
+    m = ring(m, Paint::Dark, tip - 0.001, bore * 1.02, 0.004);
+    m = ring(m, f.furniture, rear - 0.1, bore * 1.12, 0.05);
+    m = m.cone(f.furniture, [0.0, y0, rear], [bore * 1.62, 0.16, bore * 1.62]).rotated([-90.0, 0.0, 0.0]);
+    m = ring(m, f.furniture, rear + 0.085, bore * 1.62, 0.02);
+    m = ring(m, Paint::Dark, rear + 0.096, bore * 1.3, 0.004);
+    for (z, paint, long) in [(-0.17, f.furniture, 0.025), (-0.45, f.furniture, 0.025), (-0.62, f.accent, 0.018), (-0.65, f.accent, 0.018), (0.1, f.furniture, 0.025), (0.36, f.furniture, 0.03)] {
+        if z > tip + 0.12 {
+            m = ring(m, paint, z, bore * 1.07, long);
+        }
+    }
+    let away = |m: BlockModel| m.anim(Anim::Mag);
+    match def.warhead {
+        Warhead::Plain => {
+            // The rocket: a ribbed body and a pointed nose with a fuze.
+            m = ring(m, Paint::Olive, tip - 0.035, bore * 0.86, 0.07).anim(Anim::Mag);
+            m = ring(m, Paint::Mustard, tip - 0.045, bore * 0.88, 0.014).anim(Anim::Mag);
+            m = m.cone(Paint::Olive, [0.0, y0, tip - 0.14], [bore * 0.86, 0.14, bore * 0.86]).rotated([-90.0, 0.0, 0.0]).anim(Anim::Mag);
+            m = ring(m, Paint::Metal, tip - 0.195, bore * 0.2, 0.05).anim(Anim::Mag);
+        }
+        // The grenade: far wider than its tube, a long cone in front and a short one behind,
+        // on a stalk that goes down the barrel.
+        Warhead::Shaped => {
+            let wide = bore * 1.95;
+            m = away(ring(m, Paint::Metal, tip - 0.05, bore * 0.62, 0.1));
+            m = away(m.cone(f.accent, [0.0, y0, tip - 0.115], [wide, 0.09, wide]).rotated([90.0, 0.0, 0.0]));
+            m = away(ring(m, f.accent, tip - 0.185, wide, 0.05));
+            m = away(ring(m, Paint::Mustard, tip - 0.19, wide * 1.015, 0.014));
+            m = away(m.cone(f.accent, [0.0, y0, tip - 0.32], [wide, 0.22, wide]).rotated([-90.0, 0.0, 0.0]));
+            m = away(ring(m, Paint::Metal, tip - 0.4, bore * 0.4, 0.09));
+            m = away(m.cone(Paint::Dark, [0.0, y0, tip - 0.46], [bore * 0.4, 0.035, bore * 0.4]).rotated([-90.0, 0.0, 0.0]));
+            // Wood round the tube where a cheek and a hand would burn.
+            for z in [-0.2, 0.24] {
+                m = ring(m, Paint::Wood, z, bore * 1.3, 0.2);
+                m = ring(m, f.furniture, z - 0.105, bore * 1.36, 0.016);
+                m = ring(m, f.furniture, z + 0.105, bore * 1.36, 0.016);
+            }
+        }
+        // The missile looks out of its tube: a steel nose with a glass eye. Under the front, the
+        // coolant bottle and battery; on its right, clear of the sights, the folded aerial.
+        Warhead::Seeker => {
+            m = away(ring(m, Paint::White, tip - 0.02, bore * 0.8, 0.05));
+            m = away(m.cone(Paint::Metal, [0.0, y0, tip - 0.075], [bore * 0.8, 0.07, bore * 0.8]).rotated([-90.0, 0.0, 0.0]));
+            m = away(m.cylinder(Paint::Glow, [0.0, y0, tip - 0.105], [bore * 0.34, 0.022, bore * 0.34]).rotated([90.0, 0.0, 0.0]));
+            let under = y0 - radius;
+            m = m
+                .cylinder(Paint::Metal, [0.0, under - 0.05, tip + 0.2], [0.05, 0.1, 0.05])
+                .cylinder(Paint::Green, [0.0, under - 0.115, tip + 0.2], [0.075, 0.06, 0.075])
+                .cube(f.furniture, [0.0, under - 0.015, tip + 0.3], [0.06, 0.045, 0.16]);
+            m = m.cube(f.furniture, [radius + 0.014, y0, tip + 0.22], [0.035, 0.05, 0.12]);
+            for k in 0..4 {
+                m = m.cube(Paint::Dark, [radius + 0.072, y0, tip + 0.19 + k as f32 * 0.022], [0.085, 0.1, 0.006]);
+            }
+        }
+    }
+    // Padded shoulder rest and cheek pad.
+    let under = y0 - radius;
+    m = m
+        .cube(Paint::Polymer, [0.0, under - 0.012, 0.2], [bore * 0.8, 0.03, 0.2])
+        .plate(Paint::Polymer, 0.0, [under - 0.01, 0.29], [under - 0.075, 0.33], bore * 0.72, 0.03)
+        .cube(Paint::Polymer, [-radius - 0.004, y0 + 0.012, 0.13], [0.022, bore * 0.6, 0.15]);
+    if matches!(equipped[slot::STOCK], 2 | 3) {
+        m = m.cube(if equipped[slot::STOCK] == 2 { Paint::Rust } else { f.accent }, [0.0, under - 0.032, 0.2], [bore * 0.84, 0.014, 0.21]);
+    }
+    // Trigger group: housing, raked grip with grooves, guard and trigger.
+    let housing = under - 0.02;
+    m = m
+        .cube(f.furniture, [0.0, housing, -0.035], [0.056, 0.05, 0.2])
+        .plate(f.furniture, 0.0, [housing + 0.01, -0.13], [under + 0.004, -0.2], 0.05, 0.02)
+        .cube(Paint::Polymer, [0.0, housing - 0.09, 0.022], [0.044, 0.15, 0.058])
+        .rotated([-14.0, 0.0, 0.0])
+        .cube(Paint::Dark, [0.0, housing - 0.062, -0.062], [0.016, 0.008, 0.09])
+        .cube(Paint::Dark, [0.0, housing - 0.042, -0.108], [0.016, 0.045, 0.008])
+        .plate(Paint::Metal, 0.0, [housing - 0.022, -0.052], [housing - 0.05, -0.058], 0.009, 0.008)
+        .cube(Paint::Red, [0.0295, housing + 0.006, -0.07], [0.003, 0.012, 0.018]);
+    for k in 0..3 {
+        let y = housing - 0.06 - k as f32 * 0.03;
+        m = m.cube(Paint::Dark, [0.0, y, 0.015 + (housing - 0.06 - y) * 0.25], [0.047, 0.006, 0.06]).rotated([-14.0, 0.0, 0.0]);
+    }
+    // The off hand's grip on its clamp.
+    m = ring(m, f.furniture, -0.31, bore * 1.1, 0.06);
+    m = m
+        .cube(f.furniture, [0.0, under - 0.012, -0.31], [0.05, 0.03, 0.075])
+        .cube(Paint::Polymer, [0.0, under - 0.085, -0.306], [0.042, 0.13, 0.05])
+        .rotated([-5.0, 0.0, 0.0])
+        .cube(Paint::Dark, [0.0, under - 0.152, -0.3], [0.05, 0.012, 0.058]);
+    // Carrying handle along the top, and the firing battery on the right.
+    m = m
+        .cube(Paint::Polymer, [0.0, y0 + radius + 0.028, -0.5], [0.022, 0.018, 0.16])
+        .cube(f.furniture, [0.0, y0 + radius + 0.01, -0.43], [0.018, 0.035, 0.018])
+        .cube(f.furniture, [0.0, y0 + radius + 0.01, -0.57], [0.018, 0.035, 0.018])
+        .cube(f.furniture, [radius + 0.014, y0, -0.05], [0.034, 0.062, 0.15])
+        .cube(Paint::Dark, [radius + 0.032, y0, -0.05], [0.004, 0.046, 0.11])
+        .cube(Paint::Green, [radius + 0.035, y0 + 0.012, -0.012], [0.003, 0.008, 0.012]);
+    // Sights: a bracket off the side, then irons, or a boxed optic with its dot.
+    let (x, y) = tube_sight(f);
+    let base = y - 0.032;
+    m = m.cube(f.furniture, [x * 0.86, (y0 + radius * 0.7 + base) * 0.5, -0.02], [0.03, (base - y0 - radius * 0.7).abs() + 0.02, 0.09]);
+    if equipped[slot::OPTIC] == 0 {
+        m = m
+            .cube(f.furniture, [x, base + 0.006, -0.17], [0.024, 0.012, 0.37])
+            .cube(Paint::Dark, [x + 0.012, y - 0.01, 0.0], [0.008, 0.02, 0.014])
+            .cube(Paint::Dark, [x - 0.012, y - 0.01, 0.0], [0.008, 0.02, 0.014])
+            .cube(Paint::Green, [x + 0.012, y - 0.005, 0.0075], [0.004, 0.004, 0.002])
+            .cube(Paint::Green, [x - 0.012, y - 0.005, 0.0075], [0.004, 0.004, 0.002])
+            .cube(Paint::Dark, [x, y - 0.018, -0.34], [0.006, 0.026, 0.012])
+            .cube(Paint::Glow, [x, y - 0.003, -0.34], [0.006, 0.006, 0.01]);
+    } else {
+        m = m
+            .cube(Paint::Polymer, [x, base + 0.004, 0.0], [0.07, 0.014, 0.09])
+            .cube(Paint::Polymer, [x - 0.034, y, 0.0], [0.008, 0.056, 0.09])
+            .cube(Paint::Polymer, [x + 0.034, y, 0.0], [0.008, 0.056, 0.09])
+            .cube(Paint::Polymer, [x, y + 0.025, 0.0], [0.076, 0.008, 0.09])
+            .cube(Paint::Red, [x, y, -0.04], [0.003, 0.003, 0.002]);
+    }
+    m
+}
+
 fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
     let Some(f) = def.frame else { return def.model.clone() };
+    if def.shoulder_fired() {
+        return shoulder_tube(def, &f, equipped);
+    }
     let v = |s: usize| equipped[s] as usize;
     let (w, h, r) = (f.width, f.height, f.receiver * stretch(def.class));
     let (front, mid, top) = (BACK - r, BACK - r * 0.5, h * 0.5);
@@ -1417,6 +1619,14 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
         }
     }
 
+    // Without a handguard to hang from, a rail out of the receiver carries what is under the barrel.
+    if !f.handguard && def.action != Action::Pump && (v(slot::UNDER) != 0 || f.fore != Foregrip::None) {
+        let (y, back) = (yu + 0.012, front + 0.03);
+        m = m
+            .cube(f.body, [0.0, y, (back + zu - 0.03) * 0.5], [0.036, 0.032, (back - zu + 0.03).abs()])
+            .cube(Paint::Dark, [0.0, (y + bore_y) * 0.5, zu - 0.01], [0.022, (bore_y - y).abs(), 0.03]);
+    }
+
     // Built-in furniture under the barrel, unless a part replaces it.
     if v(slot::UNDER) == 0 {
         m = match f.fore {
@@ -1539,17 +1749,28 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
             m.cube(Paint::Dark, [0.0, bore_y + post_height * 0.5, zf], [0.007, post_height, 0.014])
                 .cube(Paint::Glow, [0.0, tip_y - mark_height * 0.5, zf], [0.006, mark_height, 0.012])
         }
+        // Reflex: a clamp mount, a hooded frame leaning into the wind, an emitter and a dial.
         1 => m
-            .cube(Paint::Dark, [0.0, yb + 0.01, z0], [0.05, 0.02, 0.07])
-            .cube(Paint::Dark, [0.026, yb + 0.045, z0 - 0.02], [0.008, 0.05, 0.012])
-            .cube(Paint::Dark, [-0.026, yb + 0.045, z0 - 0.02], [0.008, 0.05, 0.012])
-            .cube(Paint::Dark, [0.0, yb + 0.072, z0 - 0.02], [0.06, 0.008, 0.012])
+            .cube(Paint::Polymer, [0.0, yb + 0.009, z0], [0.05, 0.018, 0.074])
+            .cube(Paint::Gunmetal, [0.029, yb + 0.006, z0 + 0.018], [0.01, 0.012, 0.022])
+            .plate(Paint::Polymer, 0.026, [yb + 0.018, z0 + 0.012], [yb + 0.074, z0 - 0.022], 0.007, 0.014)
+            .plate(Paint::Polymer, -0.026, [yb + 0.018, z0 + 0.012], [yb + 0.074, z0 - 0.022], 0.007, 0.014)
+            .cube(Paint::Polymer, [0.0, yb + 0.075, z0 - 0.02], [0.059, 0.008, 0.022])
+            .cube(Paint::Gunmetal, [0.0, yb + 0.02, z0 + 0.026], [0.018, 0.012, 0.016])
+            .cylinder(Paint::Metal, [-0.031, yb + 0.014, z0 + 0.012], [0.016, 0.01, 0.016])
+            .rotated([0.0, 0.0, 90.0])
             .cube(Paint::Red, [0.0, yb + 0.045, z0 - 0.024], [0.0035, 0.0035, 0.002]),
+        // Holographic: a deep hooded window on a battery base with buttons down the side.
         2 => m
-            .cube(Paint::Dark, [0.0, yb + 0.006, z0], [0.075, 0.012, 0.09])
-            .cube(Paint::Dark, [0.034, yb + 0.037, z0], [0.008, 0.062, 0.09])
-            .cube(Paint::Dark, [-0.034, yb + 0.037, z0], [0.008, 0.062, 0.09])
-            .cube(Paint::Dark, [0.0, yb + 0.07, z0], [0.076, 0.008, 0.09])
+            .cube(Paint::Polymer, [0.0, yb + 0.006, z0], [0.072, 0.012, 0.094])
+            .cube(Paint::Gunmetal, [0.0, yb + 0.012, z0 + 0.024], [0.05, 0.004, 0.04])
+            .cube(Paint::Polymer, [0.034, yb + 0.037, z0 - 0.004], [0.008, 0.062, 0.082])
+            .cube(Paint::Polymer, [-0.034, yb + 0.037, z0 - 0.004], [0.008, 0.062, 0.082])
+            .cube(Paint::Polymer, [0.0, yb + 0.07, z0 - 0.004], [0.076, 0.008, 0.082])
+            .cube(Paint::Gunmetal, [0.0, yb + 0.076, z0 - 0.004], [0.052, 0.005, 0.05])
+            .cube(Paint::Metal, [-0.04, yb + 0.022, z0 + 0.02], [0.005, 0.009, 0.012])
+            .cube(Paint::Metal, [-0.04, yb + 0.022, z0 + 0.002], [0.005, 0.009, 0.012])
+            .cube(Paint::Gunmetal, [0.041, yb + 0.012, z0 - 0.02], [0.012, 0.016, 0.03])
             .cube(Paint::Red, [0.0, yb + 0.039, z0 - 0.04], [0.003, 0.003, 0.002]),
         3 => m
             .cube(Paint::Dark, [0.0, yb + 0.008, z0], [0.04, 0.016, 0.08])
@@ -1632,20 +1853,56 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
             .cube(Paint::Dark, [0.06, yb + 0.087, z0 + 0.012], [0.034, 0.03, 0.008])
             .rotated([0.0, 0.0, -45.0])
             .cube(Paint::Red, [0.059, yb + 0.087, z0 + 0.008], [0.005, 0.005, 0.003]),
+        // Micro dot: no bigger than a thumbnail, right down on the deck.
+        9 => m
+            .cube(Paint::Polymer, [0.0, yb + 0.005, z0], [0.034, 0.012, 0.05])
+            .cube(Paint::Gunmetal, [0.0, yb + 0.013, z0 + 0.016], [0.024, 0.006, 0.016])
+            .plate(Paint::Polymer, 0.018, [yb + 0.008, z0 - 0.006], [yb + 0.046, z0 - 0.018], 0.004, 0.008)
+            .plate(Paint::Polymer, -0.018, [yb + 0.008, z0 - 0.006], [yb + 0.046, z0 - 0.018], 0.004, 0.008)
+            .cube(Paint::Polymer, [0.0, yb + 0.047, z0 - 0.018], [0.04, 0.005, 0.009])
+            .cube(Paint::Red, [0.0, yb + 0.0278, z0 - 0.018], [0.003, 0.003, 0.002]),
         _ => m,
     };
 
+    // The bore: dark, at the very end of whatever is on the muzzle.
+    let mouth = tip - [0.0, 0.08, 0.26, 0.07, 0.1, 0.36, 0.06, 0.11][v(slot::MUZZLE).min(7)];
+    m = m.cylinder(Paint::Dark, [0.0, bore_y, mouth - 0.001], [bore * 0.62, 0.004, bore * 0.62]).rotated([90.0, 0.0, 0.0]);
+
     // Muzzle device.
     m = match v(slot::MUZZLE) {
-        1 => m
-            .cube(Paint::Dark, [0.0, bore_y, tip - 0.04], [bore * 1.7, bore * 1.7, 0.08])
-            .cube(Paint::Metal, [0.0, bore_y + bore * 0.86, tip - 0.04], [bore * 0.9, 0.006, 0.05]),
+        // Compensator: a round body with ports cut along its top.
+        1 => {
+            m = m
+                .cylinder(Paint::Gunmetal, [0.0, bore_y, tip - 0.04], [bore * 1.65, 0.08, bore * 1.65])
+                .rotated([90.0, 0.0, 0.0])
+                .cylinder(Paint::Metal, [0.0, bore_y, tip - 0.074], [bore * 1.72, 0.012, bore * 1.72])
+                .rotated([90.0, 0.0, 0.0]);
+            for i in 0..3 {
+                m = m.cube(Paint::Dark, [0.0, bore_y + bore * 0.62, tip - 0.018 - 0.018 * i as f32], [bore * 0.9, bore * 0.44, 0.008]);
+            }
+            m
+        }
         2 => m
             .cylinder(Paint::Dark, [0.0, bore_y, tip - 0.13], [bore * 2.1, 0.26, bore * 2.1])
             .rotated([90.0, 0.0, 0.0])
             .cylinder(Paint::Metal, [0.0, bore_y, tip - 0.02], [bore * 2.2, 0.015, bore * 2.2])
+            .rotated([90.0, 0.0, 0.0])
+            .cylinder(Paint::Gunmetal, [0.0, bore_y, tip - 0.055], [bore * 2.17, 0.022, bore * 2.17])
+            .rotated([90.0, 0.0, 0.0])
+            .cylinder(Paint::Gunmetal, [0.0, bore_y, tip - 0.235], [bore * 2.17, 0.03, bore * 2.17])
+            .rotated([90.0, 0.0, 0.0])
+            .cylinder(Paint::Metal, [0.0, bore_y, tip - 0.259], [bore * 1.1, 0.004, bore * 1.1])
             .rotated([90.0, 0.0, 0.0]),
-        3 => m.cube(Paint::Metal, [0.0, bore_y, tip - 0.035], [bore * 2.6, bore * 1.4, 0.07]).cube(Paint::Dark, [0.0, bore_y, tip - 0.035], [bore * 2.7, bore * 0.4, 0.02]),
+        // Muzzle brake: two big side chambers either side of a solid web.
+        3 => {
+            m = m.cube(Paint::Gunmetal, [0.0, bore_y, tip - 0.035], [bore * 1.7, bore * 1.35, 0.07]);
+            for k in [0.018, 0.05] {
+                m = m
+                    .cube(Paint::Metal, [0.0, bore_y, tip - k], [bore * 2.6, bore * 1.45, 0.013])
+                    .cube(Paint::Dark, [0.0, bore_y, tip - k - 0.0135], [bore * 2.1, bore * 0.8, 0.012]);
+            }
+            m
+        }
         4 => {
             // An open, slotted shroud. The grouped barrels share a wider collar.
             let span = if single { 1.8 } else { 2.8 } * bore;
@@ -1670,18 +1927,57 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
             .rotated([90.0, 0.0, 0.0])
             .cylinder(Paint::Gold, [0.0, bore_y, tip - 0.055], [bore * 1.4, 0.012, bore * 1.4])
             .rotated([90.0, 0.0, 0.0]),
+        // Linear comp: a plain can with a wide open mouth, ringed with vents.
+        7 => {
+            m = m
+                .cylinder(Paint::Gunmetal, [0.0, bore_y, tip - 0.055], [bore * 1.9, 0.11, bore * 1.9])
+                .rotated([90.0, 0.0, 0.0])
+                .cylinder(Paint::Metal, [0.0, bore_y, tip - 0.1], [bore * 1.98, 0.016, bore * 1.98])
+                .rotated([90.0, 0.0, 0.0])
+                .cylinder(Paint::Dark, [0.0, bore_y, tip - 0.109], [bore * 1.5, 0.004, bore * 1.5])
+                .rotated([90.0, 0.0, 0.0]);
+            for k in [0.035, 0.06] {
+                m = m.cube(Paint::Dark, [0.0, bore_y, tip - k], [bore * 1.94, bore * 0.34, 0.012]);
+            }
+            m
+        }
         _ => m,
     };
 
     // Underbarrel.
     m = match v(slot::UNDER) {
-        1 => m.cube(Paint::Dark, [0.0, yu - 0.07, zu], [0.045, 0.14, 0.05]).cube(Paint::Rust, [0.0, yu - 0.145, zu], [0.05, 0.012, 0.055]),
-        2 => m.cube(Paint::Dark, [0.0, yu - 0.03, zu + 0.02], [0.04, 0.045, 0.11]).rotated([-28.0, 0.0, 0.0]),
+        // Vertical grip: a clamp, a waisted handle with finger grooves, and a cap.
+        1 => {
+            m = m
+                .cube(Paint::Gunmetal, [0.0, yu - 0.008, zu], [0.05, 0.022, 0.066])
+                .cube(Paint::Polymer, [0.0, yu - 0.075, zu], [0.04, 0.13, 0.044])
+                .cube(Paint::Gunmetal, [0.0, yu - 0.145, zu], [0.046, 0.014, 0.05]);
+            for k in 0..2 {
+                m = m.cube(Paint::Dark, [0.0, yu - 0.055 - 0.04 * k as f32, zu], [0.043, 0.007, 0.047]);
+            }
+            m
+        }
+        // Angled grip: a long ramp for the palm with a stop at the front.
+        2 => m
+            .cube(Paint::Gunmetal, [0.0, yu - 0.006, zu], [0.046, 0.016, 0.15])
+            .plate(Paint::Polymer, 0.0, [yu - 0.014, zu + 0.066], [yu - 0.062, zu - 0.045], 0.04, 0.03)
+            .plate(Paint::Polymer, 0.0, [yu - 0.062, zu - 0.045], [yu - 0.012, zu - 0.075], 0.04, 0.022)
+            .plate(Paint::Dark, 0.0, [yu - 0.03, zu + 0.05], [yu - 0.066, zu - 0.03], 0.043, 0.008),
         3 => m
             .cube(Paint::Dark, [0.0, yu - 0.012, zu + 0.04], [0.05, 0.024, 0.04])
             .cube(Paint::Metal, [0.025, yu - 0.016, zu - 0.06], [0.014, 0.014, 0.2])
             .cube(Paint::Metal, [-0.025, yu - 0.016, zu - 0.06], [0.014, 0.014, 0.2]),
-        4 => m.cube(Paint::Dark, [0.0, yu - 0.025, zu], [0.04, 0.045, 0.1]).cube(Paint::Red, [0.0, yu - 0.025, zu - 0.051], [0.02, 0.02, 0.004]),
+        // Laser: a box with its lens, adjusters and a pressure switch on a cable.
+        4 => m
+            .cube(Paint::Gunmetal, [0.0, yu - 0.004, zu], [0.044, 0.014, 0.07])
+            .cube(Paint::Polymer, [0.0, yu - 0.028, zu], [0.042, 0.038, 0.1])
+            .cylinder(Paint::Gunmetal, [0.0, yu - 0.028, zu - 0.054], [0.026, 0.012, 0.026])
+            .rotated([90.0, 0.0, 0.0])
+            .cylinder(Paint::Red, [0.0, yu - 0.028, zu - 0.061], [0.014, 0.003, 0.014])
+            .rotated([90.0, 0.0, 0.0])
+            .cylinder(Paint::Metal, [0.022, yu - 0.022, zu - 0.02], [0.012, 0.006, 0.012])
+            .rotated([0.0, 0.0, 90.0])
+            .segment(Paint::Dark, [-0.018, yu - 0.02, zu + 0.05], [-0.024, yu - 0.004, zu + 0.12], 0.006),
         // A fat grip with its two legs folded along it.
         5 => m
             .cube(Paint::Dark, [0.0, yu - 0.075, zu], [0.05, 0.15, 0.055])
@@ -1689,6 +1985,16 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
             .cube(Paint::Metal, [-0.031, yu - 0.08, zu - 0.01], [0.01, 0.15, 0.014])
             .cube(Paint::Rust, [0.0, yu - 0.158, zu], [0.08, 0.014, 0.06]),
         6 => m.plate(Paint::Dark, 0.0, [yu, zu + 0.02], [yu - 0.03, zu - 0.005], 0.028, 0.02),
+        // Laser grip: a stubby handle with the lens in its front.
+        7 => m
+            .cube(Paint::Gunmetal, [0.0, yu - 0.008, zu], [0.05, 0.02, 0.08])
+            .cube(Paint::Polymer, [0.0, yu - 0.055, zu + 0.008], [0.04, 0.09, 0.046])
+            .rotated([-6.0, 0.0, 0.0])
+            .cube(Paint::Dark, [0.0, yu - 0.06, zu + 0.008], [0.043, 0.007, 0.049])
+            .rotated([-6.0, 0.0, 0.0])
+            .cube(Paint::Polymer, [0.0, yu - 0.03, zu - 0.034], [0.03, 0.026, 0.03])
+            .cylinder(Paint::Red, [0.0, yu - 0.03, zu - 0.051], [0.014, 0.003, 0.014])
+            .rotated([90.0, 0.0, 0.0]),
         _ => m,
     };
 
@@ -1835,6 +2141,19 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
         }
         MagShape::Internal => m.cube(Paint::Dark, [0.0, mag_top - 0.012, zm], [w * 0.7, 0.024 * size, r * 0.35 * size.min(1.4)]).anim(Anim::Mag),
     };
+
+    // Coupled magazines: a second one clamped alongside, upside up, ready to swap in.
+    if v(slot::MAGAZINE) == 5 {
+        let len = 0.15 * f.mag_len;
+        let x = w * 0.55 * 0.5 + 0.026;
+        m = m
+            .cube(Paint::Metal, [x, mag_top - len * 0.75, zm], [w * 0.5, len, 0.08])
+            .anim(Anim::Mag)
+            .cube(Paint::Gold, [x, mag_top - len * 0.25 + 0.006, zm - 0.008], [w * 0.2, 0.012, 0.05])
+            .anim(Anim::Mag)
+            .cube(Paint::Polymer, [x * 0.5, mag_top - len * 0.62, zm], [w * 0.55 + x + 0.012, 0.03, 0.094])
+            .anim(Anim::Mag);
+    }
 
     // A flared magazine well round the top of a detachable magazine.
     if matches!(shape, MagShape::Box | MagShape::Curved | MagShape::Drum) && !slide {
@@ -2062,8 +2381,8 @@ fn sight_room(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> f32 {
 
 /// Every installed mod's hardware on the gun, more of it at each level, so a modded gun
 /// looks it: coils round the barrel (arc), frost fins (frost), venom canisters, scrap
-/// red armour plates and a shroud (heavy), a split muzzle
-/// (split), capacitor cells on the receiver (capacitor).
+/// magnets at the muzzle (scavenger), red armour plates and a shroud (heavy), a split muzzle
+/// (split), capacitor cells on the receiver (capacitor), a repair cross (repair).
 pub fn mod_dressing(model: BlockModel, def: &WeaponDef, equipped: &[u8; SLOT_COUNT], mods: &[Option<(ModKind, u8)>; MOD_SLOTS]) -> BlockModel {
     let Some(f) = def.frame else { return model };
     let (w, h, r) = (f.width, f.height, f.receiver * stretch(def.class));
@@ -2107,6 +2426,19 @@ pub fn mod_dressing(model: BlockModel, def: &WeaponDef, equipped: &[u8; SLOT_COU
                     let (y, z) = (bore_y - h * 0.42 - 0.03, along(0.35));
                     m = m.cylinder(Paint::Dark, [x, y, z], [0.042, 0.13, 0.042]).rotated([90.0, 0.0, 0.0]);
                     m = m.cylinder(glow, [x, y, z], [0.046, 0.07, 0.046]).rotated([90.0, 0.0, 0.0]);
+                }
+            }
+            ModKind::Scavenger => {
+                // Magnet rings at the muzzle.
+                for i in 0..n {
+                    m = m.cylinder(Paint::Gold, [0.0, bore_y, tip + 0.02 + i as f32 * 0.035], [cap(bore * 1.4) * 2.0, 0.022, cap(bore * 1.4) * 2.0]).rotated([90.0, 0.0, 0.0]);
+                }
+            }
+            ModKind::Repair => {
+                for side in [-1.0f32, 1.0] {
+                    let x = side * (w * 0.5 + 0.006);
+                    m = m.cube(glow, [x, h * 0.05, BACK - r * 0.55], [0.006, 0.05 + 0.01 * n as f32, 0.016]);
+                    m = m.cube(glow, [x, h * 0.05, BACK - r * 0.55], [0.006, 0.016, 0.05 + 0.01 * n as f32]);
                 }
             }
             ModKind::Heavy => {
@@ -2217,10 +2549,10 @@ mod tests {
 
     fn rifle() -> WeaponDef {
         WeaponDef {
-            name: "TEST", blurb: "", class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto,
-            reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, damage: 10.0, interval: 0.1,
+            name: "TEST", blurb: "", price: Cost::FREE, class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto,
+            warhead: Warhead::Plain, reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, ammo_price: 10, damage: 10.0, interval: 0.1,
             reload: 1.0, pellets: 1, spread: 0.01, ads_spread: 0.35, range: 50.0, splash: 0.0, recoil: 1.0, mode: FireMode::Hitscan,
-            ads_fov: 55.0, sound: 0,
+            ads_fov: 55.0, mining: 0.0, sound: 0,
             frame: Some(GunFrame { mag: MagShape::Curved, ..GunFrame::RIFLE }),
             defaults: [0; SLOT_COUNT], model: BlockModel::new(), length: 0.6, weight: 3.5,
         }
@@ -2302,8 +2634,8 @@ mod tests {
         let all = options(&def, &table, slot::OPTIC).len();
         def.class = GunClass::Pistol;
         assert!(options(&def, &table, slot::OPTIC).len() < all, "pistols cannot mount sniper scopes");
-        assert!(!part_fits(&def, &table, slot::OPTIC, 4));
-        assert!(part_fits(&def, &table, slot::OPTIC, 1));
+        assert_eq!(part_cost(&def, &table, slot::OPTIC, 4), None);
+        assert_eq!(part_cost(&def, &table, slot::OPTIC, 1), Some(85));
         def.class = GunClass::Rifle;
         let plain = assemble(&def, &[0; SLOT_COUNT]);
         let kitted = assemble(&def, &[4, 2, 1, 1, 2, 2, 0]);

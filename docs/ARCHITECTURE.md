@@ -2,20 +2,48 @@
 
 ```
 crates/
-  oz_core     no Bevy              rules, shapes and numbers: chance, noise, collision, maps, models as data, bodies
-  oz_sound    no Bevy              instruments, songs, sound effects, the mixer
-  oz_input    Bevy input only      keyboard, mouse, controllers; names of buttons, rebinding, rumble
-  oz_net      no Bevy              finding each other by a code, and host/client messages (UDP, two lanes)
-  oz_engine   Bevy                 the window, the picture, creatures, words on the screen, sound out loud, tools for testing
-  oz_sim      Bevy ECS, headless   a shooter's authoritative simulation and replication
-  oz_client   Bevy                 the look and the menus of a shooter
+  oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
+  oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
+  oz_sound    pure Rust, no Bevy   instruments, songs, sound effects, the mixer
+  oz_engine   Bevy                 the picture, creatures, words on the screen, sound out loud, tools for testing
+  oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
+  oz_sim      Bevy ECS, headless   the authoritative simulation + replication
+  oz_client   Bevy render/UI       everything seen, heard and touched
 games/
-  iron_town   a tactical shooter, on all of it
-  hush        a first-person co-op roguelike, with its own simulation; needs neither oz_sim nor oz_client
+  iron_town    content + deathmatch director
+  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
+  hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net and oz_engine
+  opnix_zone   every game in one program, and the shelf to pick them from
+vendor/
+  bevy_winit   Bevy's own, plus handing the window from one app to the next
 ```
 
 Dependencies only point upward in that list. [`AGENTS.md`](../AGENTS.md) says where new code goes, and
 [`docs/api`](api/README.md) what each crate offers. The rest of this page is about the shooter half.
+
+## One program for all games
+
+`opnix_zone` links every game as a library and shows them all in **one window that never
+closes**. `oz_shell` is what they share:
+
+* **The window** (`frame`). When an app ends, the next one takes over its window and the event
+  loop. Bevy cannot do that, so `vendor/bevy_winit` is Bevy's own crate with a small addition
+  (its README says what and why).
+* **The curtain** (`curtain`). Games never write `AppExit`; they write `oz_shell::Leave::Home`.
+  The picture and the sound fade, a loading screen names where it goes, and it opens once the
+  shaders there are ready. Nothing can be pressed meanwhile.
+* **What is about the player** (`shared`): name, volume, fullscreen and vsync are one file,
+  `shared.txt`. Each game lays it over its own settings on loading and puts it back on saving.
+* `launched()` and `quit_label()`: whether there is a shelf to go back to, and what to call the
+  way out.
+
+The program without arguments (`keeper`) starts itself as the one with the window and waits. If
+a game crashes, it opens the shelf again, which says what stopped. `games.rs` is the list;
+everything else follows from it.
+
+An app that ends in here does not end the process: threads and sockets have to stop when what
+owns them is dropped, and a `static` keeps its value for the next time.
 
 ## The three rules
 
@@ -141,6 +169,37 @@ counts kills toward the score limit, and returns everyone to the lobby for a
 rematch. `MatchState::roster` carries names, teams, ready flags and K/D to
 every machine; it feeds the lobby, the scoreboard and remote players' names.
 
+## Custom games
+
+`oz_sim::custom` is one list, `OPTIONS`: each rule's name, help, values, default and the
+games it belongs to. A `Variant` is a game and a value for each rule; `Law` is that turned
+into numbers. The rules editor (`oz_client::custom_ui`), the saved files, the network and
+the systems all read the list, so **a new rule is one entry there and one place that uses
+it**. `custom::play` runs the games and `custom::pads` what a map's pads do.
+
+`Rules::custom` carries the variant to every machine. `MatchState::custom` is what the game
+is doing: marks (flags, hill, core, gates), points, rounds, lives, boosts. The client draws
+it from there (`custom_hud`); nothing about a game is worked out twice. In games without
+sides every player gets a team of their own from `custom::SOLO` up: never index an array
+of two with a team, use `lobby::side_color` and `avatar::look_of`.
+
+## Forge
+
+A `ForgeMap` (`oz_core::forge`) is a base world (a recipe) and a list of small objects: a prop
+from the catalogue (`forge/props.rs`), a place, a turn and settings. **A new prop is one entry
+in the catalogue**: its model, solids, price and shelf; the menu and the files find it. Props
+are saved by name, so the catalogue can be put in another order.
+
+`Rules::forge` holds the map, and every machine builds the same world from it. While building
+(`Rules::forging`) `oz_sim::forge::Forged` holds the live map: a `ForgeOrder` from a builder is
+checked by the host (budget, bounds), applied, kept for undo, and sent on; only the objects
+that changed are sent. The builder is a player in the form `form::WARDEN`, which flies and
+cannot be hurt. Building never pauses the clock, or orders would wait.
+
+On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
+with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
+strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
 ## Players as robots
 
 Every player and bot is drawn as a jointed robot with a CRT head
@@ -157,13 +216,14 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   Guns are assembled from their frame and fitted parts by `arsenal::assemble`.
 * **Maps** come from `oz_core::worldgen` (`Layout::Archipelago`, `Layout::Town`).
   A new generator only has to fill in the `World` struct.
-* **Sounds** come from `oz_core::synth`, rendered to WAV in memory at startup.
+* **Sounds** come from `oz_core::synth`, rendered to WAV in memory on
+  background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
 
 ## Drawing smoothly, at any size of screen
 
-These parts of `oz_client` keep a game quick on a weak machine and on a very
-wide screen. Both games use them.
+These parts of `oz_engine` keep a game quick on a weak machine and on a very
+wide screen. HUSH uses them. The shooter still has its own way of doing this in `oz_client`.
 
 * **`present`**: the world is drawn to a small image, and that image and what
   lies over it go on the screen in a single pass, so each screen pixel is
@@ -198,4 +258,4 @@ wide screen. Both games use them.
 
 To see where a frame goes, build a game with `--features profile` and run it with
 `OPNIX_PROFILE=5`: every five seconds it prints what each system and each pass
-on the graphics card took (`oz_client::profile`).
+on the graphics card took (`oz_engine::profile`).

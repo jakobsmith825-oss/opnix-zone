@@ -6,13 +6,15 @@ use crate::{
     net::{NetIds, NetLink},
     player::{Arsenal, Health, LocalPlayer, Mover, Player, PlayerInput, spawn_point},
     state::{MatchPhase, MatchState, NetRole, Phase, Rules, SimRng},
+    structures::OreNode,
     weapons::grant_weapon,
 };
 use bevy::prelude::*;
 use oz_core::{
     arsenal::WeaponState,
-    collide::StaticWorld,
+    collide::{Aabb, StaticWorld},
     content::Catalog,
+    material::Material,
     rng::Rng,
     worldgen::World as GameMap,
 };
@@ -26,14 +28,25 @@ pub struct Content(pub Arc<Catalog>);
 #[derive(Resource, Clone, Deref)]
 pub struct Map(pub Arc<GameMap>);
 
-/// Every static collision box: architecture and
-/// props. Built identically on every machine from the map recipe.
+/// Every static collision box: architecture, props, stations, the objective
+/// and ore. Built identically on every machine from the map recipe.
 #[derive(Resource, Clone, Deref)]
 pub struct Statics(pub Arc<StaticWorld>);
+
+/// Station footprint, shared by collision and placement checks.
+pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
+const CORE_HALF: Vec3 = Vec3::new(1.5, 0.45, 1.5);
+const ORE_HALF: Vec3 = Vec3::new(0.8, 0.7, 0.8);
 
 /// Everything that belongs to one match; despawned when it ends.
 #[derive(Component)]
 pub struct MatchEntity;
+
+/// A walk-up terminal. `kind` indexes `Catalog::stations`.
+#[derive(Component, Clone, Copy)]
+pub struct Station {
+    pub kind: u16,
+}
 
 /// A game mode as the engine sees it: a name, default rules, and content.
 /// Its behaviour comes from a director plugin that the game registers separately.
@@ -109,7 +122,7 @@ pub(crate) fn choose_local_role(
             PlayerCommand::Lobby(LobbyAction::Observe) if !ranked => {
                 if let Some(observer) = &observer {
                     let seat = &observer.0;
-                    let team = if rules.hunt() || !rules.pvp() { 0 } else { seat.team };
+                    let team = if rules.hunt || !rules.pvp { 0 } else { seat.team };
                     commands.spawn((player_bundle(&content, &rules, &map, seat.id, seat.name.clone(), team), LocalPlayer, ids.next()));
                     commands.remove_resource::<LocalObserver>();
                     break;
@@ -211,18 +224,23 @@ pub fn relaunch(
     mut next: ResMut<NextState<MatchPhase>>,
     mut back: ResMut<crate::versus::LobbyReturn>,
     observer: Option<Res<LocalObserver>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
+    // The next world is built first; until then everyone stays where they are.
+    if request.0.as_ref().is_some_and(|rules| rules.recipe != old.recipe && loader.loading(&rules.recipe)) {
+        return;
+    }
     let Some(rules) = request.0.take() else { return };
-    let countdown = if rules.extract() && rules.run.round > 1 {
+    let countdown = if rules.extract && rules.run.round > 1 {
         // The next round of an extraction run goes in by itself.
         4.0
-    } else if rules.pvp() && rules.lobby_all_modes && state.phase == Phase::Lobby {
+    } else if rules.pvp && !rules.forging && rules.lobby_all_modes && state.phase == Phase::Lobby {
         state.countdown
     } else {
         0.0
     };
     // Back from a co-op match to the lobby it started from: the same teams and the same pick.
-    let saved = if !old.pvp() && rules.pvp() { back.0.take().filter(|saved| saved.rules == rules) } else { None };
+    let saved = if !old.pvp && rules.pvp { back.0.take().filter(|saved| saved.rules == rules) } else { None };
     // (id, name, team, this machine's player)
     let mut humans: Vec<(u8, String, u8, bool)> = players.iter().filter(|(.., bot)| !bot).map(|(p, local, _)| (p.id, p.name.clone(), p.team, local)).collect();
     let mut link = std::mem::take(&mut *link);
@@ -242,11 +260,11 @@ pub fn relaunch(
         // Hunt and co-op put every human on the squad; leaving one deals them out to both teams
         // (or back to the teams they had in the lobby before a co-op match).
         let before = saved.as_ref().and_then(|saved| saved.teams.iter().find(|(id, _)| *id == human.0)).map(|(_, team)| *team);
-        human.2 = if rules.hunt() || !rules.pvp() {
+        human.2 = if rules.hunt || !rules.pvp {
             0
         } else if let Some(team) = before {
             team.min(1)
-        } else if old.hunt() || !old.pvp() {
+        } else if old.hunt || !old.pvp || human.2 >= crate::custom::SOLO {
             (index % 2) as u8
         } else {
             human.2.min(1)
@@ -273,8 +291,11 @@ pub fn relaunch(
 
 pub fn new_arsenal(catalog: &Catalog, rules: &Rules) -> Arsenal {
     let mut arsenal = Arsenal { weapons: catalog.weapons.iter().map(WeaponState::fresh).collect(), ..default() };
-    for index in &rules.starter_weapons {
-        grant_weapon(&mut arsenal, &catalog.weapons, usize::from(*index));
+    for index in 0..catalog.weapons.len() {
+        // Only the first 32 weapons can be starters (a catalog may hold more).
+        if 1u32.checked_shl(index as u32).is_some_and(|bit| rules.starter_weapons & bit != 0) {
+            grant_weapon(&mut arsenal, &catalog.weapons, index);
+        }
     }
     arsenal.current = (0..catalog.weapons.len()).find(|i| arsenal.owns(*i)).unwrap_or(0) as u8;
     arsenal
@@ -283,11 +304,12 @@ pub fn new_arsenal(catalog: &Catalog, rules: &Rules) -> Arsenal {
 /// The components every player entity has, on every machine.
 pub fn player_bundle(catalog: &Catalog, rules: &Rules, map: &GameMap, id: u8, name: String, team: u8) -> impl Bundle {
     let arsenal = new_arsenal(catalog, rules);
-    let team = if rules.pvp() { team.min(1) } else { 0 };
+    let team = if rules.pvp { team.min(1) } else { 0 };
     let mut player = Player::new(id, name, team);
     player.gear_left = catalog.gear.first().map_or(0, |gear| gear.count);
+    player.form = if rules.forging { crate::forge::form::WARDEN } else { crate::forge::form::ROBOT };
     // Start out facing the middle of the map rather than the sea.
-    let spawn = spawn_point(map, id, rules.pvp().then_some(team));
+    let spawn = spawn_point(map, id, rules.pvp.then_some(team));
     let to_center = map.core - spawn.xz();
     let yaw = f32::atan2(-to_center.x, -to_center.y);
     (
@@ -309,8 +331,18 @@ pub fn start_pending_match(
     mut next: ResMut<NextState<MatchPhase>>,
     current: Res<State<MatchPhase>>,
     previous: (Option<Res<Rules>>, Option<Res<Map>>),
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
     if *current.get() != MatchPhase::None {
+        return;
+    }
+    // The world stays the same from match to match unless the recipe changes.
+    // (A forged map is part of its world: another one, or none, needs the bare ground again.)
+    let same_ground = |rules: &Rules| {
+        previous.0.as_ref().zip(previous.1.as_ref()).is_some_and(|(old, map)| map.recipe == rules.recipe && old.forge == rules.forge && !old.forging && !rules.forging)
+    };
+    let reused = |rules: &Rules, relaunch: bool| previous.1.as_ref().filter(|_| relaunch && same_ground(rules)).map(|map| map.0.clone());
+    if pending.0.as_ref().is_some_and(|setup| reused(&setup.rules, setup.carry.is_some()).is_none() && loader.loading(&setup.rules.recipe)) {
         return;
     }
     let Some(mut setup) = pending.0.take() else { return };
@@ -323,25 +355,61 @@ pub fn start_pending_match(
         commands.insert_resource(crate::versus::LobbyModeSettings::default());
     }
     let catalog = Arc::new((mode.catalog)(&rules));
-    // A mode change can reuse the immutable world when the recipe stays the same.
-    // Collision and entities still use the new mode's catalog and rules.
-    let map = match previous {
-        (Some(old_rules), Some(old_map))
-            if setup.carry.is_some() && old_rules.mode != rules.mode && old_map.recipe == rules.recipe =>
-        {
-            old_map.0.clone()
+    // Collision and entities use the new mode's catalog and rules, whatever world it is.
+    let same = reused(&rules, setup.carry.is_some());
+    let kept = same.is_some();
+    let map = same
+        .or_else(|| loader.take(&rules.recipe))
+        .unwrap_or_else(|| Arc::new(GameMap::generate(rules.recipe)));
+    // (While building, the objects are kept apart: they change all the time.)
+    let map = match rules.forge.as_ref().filter(|_| !rules.forging && !kept) {
+        Some(forged) => {
+            let mut world = Arc::try_unwrap(map).unwrap_or_else(|shared| GameMap::generate(shared.recipe));
+            forged.build_into(&mut world);
+            Arc::new(world)
         }
-        _ => Arc::new(GameMap::generate(rules.recipe)),
+        None => map,
     };
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.
-    let statics = map.statics();
+    let (made, mut nav) = loader.take_ways(&map);
+    let mut statics = made.unwrap_or_else(|| map.statics());
+    let standing = |at: Vec3, half: Vec3| Aabb::new(at + Vec3::Y * half.y, half);
+    for (index, pad) in map.pads.iter().enumerate().take(catalog.stations.len()) {
+        let facing = Quat::from_rotation_y(f32::atan2(pad.x - map.core.x, pad.y - map.core.y));
+        let at = map.ground(pad.x, pad.y);
+        statics.add_surface(standing(at, STATION_HALF), Material::Armored);
+        commands.spawn((MatchEntity, Station { kind: index as u16 }, Transform::from_translation(at).with_rotation(facing)));
+    }
+    if rules.objective_hp > 0.0 {
+        statics.add_surface(standing(map.ground(map.core.x, map.core.y), CORE_HALF), Material::Armored);
+    }
+    if rules.mining {
+        for deposit in &map.deposits {
+            statics.add(standing(deposit.pos, ORE_HALF));
+        }
+    }
+    if rules.forging {
+        commands.insert_resource(crate::forge::Forged::new(crate::forge::starting_map(&rules), statics.clone()));
+    }
     // Bots need a navigation grid; only the authority runs them.
     if setup.role != NetRole::Client {
-        commands.insert_resource(Nav::build(&map, &statics));
+        // (Built along with the world, unless the mode has put things in the way.)
+        let furnished = !catalog.stations.is_empty() || rules.objective_hp > 0.0 || rules.mining;
+        commands.insert_resource(nav.take().filter(|_| !furnished).unwrap_or_else(|| Nav::build(&map, &statics)));
     }
 
+    if setup.role != NetRole::Client && rules.mining {
+        for deposit in &map.deposits {
+            commands.spawn((
+                MatchEntity,
+                ids.next(),
+                OreNode { ore: deposit.ore, amount: deposit.amount, max: deposit.amount },
+                Transform::from_translation(deposit.pos),
+            ));
+        }
+    }
     let carry = setup.carry.clone().unwrap_or_default();
     if let Some(id) = setup.local_player {
         if carry.observing && !rules.ranked {
@@ -357,7 +425,7 @@ pub fn start_pending_match(
     if setup.role != NetRole::Client {
         let now = time.elapsed_secs();
         for seat in &carry.seats {
-            let spawn = spawn_point(&map, seat.id, rules.pvp().then_some(seat.team));
+            let spawn = spawn_point(&map, seat.id, rules.pvp.then_some(seat.team));
             let mut guest = commands.spawn((player_bundle(&catalog, &rules, &map, seat.id, seat.name.clone(), seat.team), ids.next(), crate::net::remote_seat(now, spawn)));
             // A guest still connected rebuilds this world too; until they say so they are loading.
             if matches!(setup.link, NetLink::Host(ref host) if host.peers.values().any(|id| *id == seat.id)) {
@@ -371,16 +439,20 @@ pub fn start_pending_match(
     commands.insert_resource(crate::net::ObserverList::default());
 
     commands.insert_resource(MatchState {
-        phase: if rules.pvp() || (rules.horde() && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Waiting },
+        phase: if rules.forging { Phase::Live } else if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Day },
         team_revives: rules.team_revives && crate::revival::supported(&rules),
         team_size: rules.team_size,
         countdown: carry.countdown,
-        round: 1,
-        timer: 0.0,
+        day: 1,
+        timer: rules.day_seconds,
         daylight: 1.0,
+        objective_hp: rules.objective_hp,
+        objective_max: rules.objective_hp,
+        stock: rules.start_stock,
+        upgrades: vec![0; catalog.upgrades.len()],
         // The lobby's weather setting is for versus; co-op maps keep their own look.
         weather: match carry.weather_mode {
-            n @ 1..=4 if rules.pvp() => oz_core::worldgen::Weather::ALL[(n - 1) as usize],
+            n @ 1..=4 if rules.pvp => oz_core::worldgen::Weather::ALL[(n - 1) as usize],
             _ => rules.recipe.weather,
         },
         time_mode: carry.time_mode,
@@ -399,12 +471,12 @@ pub fn start_pending_match(
     commands.insert_resource(ids);
     commands.insert_resource(setup.role);
     commands.insert_resource(setup.link);
-    next.set(MatchPhase::Active);
+    next.set_if_different(MatchPhase::Active);
 }
 
 /// Ends the current match and returns to the idle state (menus).
 pub fn end_match(next: &mut NextState<MatchPhase>) {
-    next.set(MatchPhase::None);
+    next.set_if_different(MatchPhase::None);
 }
 
 pub fn cleanup_match(
@@ -421,6 +493,7 @@ pub fn cleanup_match(
     mut signals: ResMut<crate::comms::TeamSignals>,
     mut recording: ResMut<crate::replay::Recorder>,
     mut spawn_history: ResMut<crate::spawning::SpawnHistory>,
+    (map, nav, mut loader): (Option<Res<Map>>, Option<ResMut<Nav>>, ResMut<crate::loader::WorldLoader>),
 ) {
     for entity in &entities {
         commands.entity(entity).despawn();
@@ -436,8 +509,13 @@ pub fn cleanup_match(
     *signals = crate::comms::TeamSignals::default();
     *recording = crate::replay::Recorder::default();
     *spawn_history = crate::spawning::SpawnHistory::default();
+    if let (Some(map), Some(nav)) = (map, nav) {
+        loader.keep_nav(&map.0, std::mem::take(&mut *nav.into_inner()));
+    }
     commands.remove_resource::<Nav>();
     commands.remove_resource::<LocalObserver>();
+    commands.remove_resource::<crate::forge::Forged>();
+    commands.remove_resource::<crate::custom::pads::Pads>();
     commands.insert_resource(crate::lagcomp::LagHistory::default());
     commands.insert_resource(crate::net::ServerClock::default());
     commands.insert_resource(NetLink::None);

@@ -68,6 +68,16 @@ impl PlaySfx {
         Self { sfx, at, volume: 1.0, delay: 0.0, pitch: 1.0, shooter: None }
     }
 
+    /// A gun going off. (What has no powder in it has nothing for a suppressor to do, and is
+    /// only fainter.)
+    pub fn shot(kind: u8, quiet: bool, at: Option<Vec3>) -> Self {
+        match quiet {
+            true if oz_core::synth::powder(kind) => Self::new(Sfx::ShotQuiet(kind), at),
+            true => Self::new(Sfx::Shot(kind), at).quiet(0.3),
+            false => Self::new(Sfx::Shot(kind), at),
+        }
+    }
+
     /// A non-positional interface sound.
     pub fn ui(sfx: Sfx) -> Self {
         Self::new(sfx, None)
@@ -146,11 +156,11 @@ fn spawn_effects(
     mut view: ResMut<ViewState>,
     mut notices: ResMut<Notices>,
     mut sounds: MessageWriter<PlaySfx>,
-    local: Query<(&Player, Option<&Arsenal>), With<LocalPlayer>>,
+    (local, state): (Query<(&Player, Option<&Arsenal>), With<LocalPlayer>>, Res<MatchState>),
     particles: Query<(), With<Particle>>,
     cameras: Query<&Transform, With<WorldCamera>>,
     (role, mut death, statics, bodies, map, rules): (Res<NetRole>, ResMut<DeathInfo>, Res<Statics>, Query<(&Player, &Transform)>, Res<Map>, Res<oz_sim::prelude::Rules>),
-    (rigs, joints): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>),
+    (rigs, joints, cam, mut past): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>, Res<crate::killcam::KillCam>, MessageReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
     recent: Res<crate::actors::RecentBolts>,
 ) {
@@ -164,7 +174,7 @@ fn spawn_effects(
     let mut fx = Spawner { commands: &mut commands, art: &art, rng, budget: MAX_PARTICLES.saturating_sub(particles.iter().len()) };
     let mut hit = 0;
     let mut blasts_here: Vec<(Vec3, f32)> = Vec::new();
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0).filter(|e| matches!(e, FxEvent::Explosion { .. }))) {
         match event {
             FxEvent::Shot { by, local, .. } if *role == NetRole::Client && *by == me && !*local => {
                 // Our own shot, already shown when we predicted it.
@@ -311,7 +321,7 @@ fn spawn_effects(
                         }
                     }
                 }
-                sounds.write(PlaySfx { shooter: Some(*by), volume: if *quiet { 0.3 } else { 1.0 }, ..PlaySfx::new(Sfx::Shot(*sound), (*by != me).then_some(*from)) });
+                sounds.write(PlaySfx { shooter: Some(*by), ..PlaySfx::shot(*sound, *quiet, (*by != me).then_some(*from)) });
                 if !*beam {
                     // Where it lands: dirt, a wall, or a robot.
                     let ground = to.y - map.height(to.x, to.z) < 0.2;
@@ -325,7 +335,9 @@ fn spawn_effects(
                         (Sfx::ImpactMetal, 0.7)
                     } else if matches!(material, Some(Material::Metal | Material::Armored)) {
                         (Sfx::ImpactMetal, 0.55)
-                    } else if ground || matches!(material, Some(Material::Vegetation | Material::Wood)) {
+                    } else if matches!(material, Some(Material::Wood)) {
+                        (Sfx::ImpactWood, 0.6)
+                    } else if ground || matches!(material, Some(Material::Vegetation)) {
                         (Sfx::ImpactDirt, 0.5)
                     } else {
                         (Sfx::ImpactConcrete, 0.55)
@@ -438,11 +450,19 @@ fn spawn_effects(
                     let strength = (1.0 - distance / radius) * (0.3 + 0.7 * facing * facing);
                     // In horde the flashes are the squad's own, thrown at husks: a short glare
                     // and a moment of stars, not a whiteout that gets you eaten.
-                    let (strength, most) = if rules.horde() { (strength * 0.3, 1.2) } else { (strength, f32::MAX) };
+                    let (strength, most) = if rules.horde { (strength * 0.3, 1.2) } else { (strength, f32::MAX) };
                     view.blind = view.blind.max((seconds * strength + 0.3).min(most));
                     view.shake += 0.6;
                     // Ears ring; the deafness itself is in the mixer (see `audio`).
                     sounds.write(PlaySfx::new(Sfx::FlashRing, None).quiet((strength * 1.4).min(1.0)));
+                }
+            }
+            FxEvent::Nuke { .. } => {
+                // White, then a long roll of thunder.
+                view.blind = view.blind.max(1.6);
+                view.shake += 3.0;
+                for (k, sfx) in [Sfx::Explosion, Sfx::Thunder, Sfx::Explosion].into_iter().enumerate() {
+                    sounds.write(PlaySfx::new(sfx, None).later(k as f32 * 0.35));
                 }
             }
             FxEvent::Flyby { from, to } => {
@@ -456,7 +476,16 @@ fn spawn_effects(
                 fx.burst(*at, (8.0 * big) as usize, &[gibs, Paint::Dark, Paint::Glow], 4.0 + big, 0.14 * big, 0.7);
                 sounds.write(PlaySfx::new(Sfx::EnemyDeath, Some(*at)));
             }
+            FxEvent::StructureLost { at } => {
+                fx.burst(*at, 18, &[Paint::Metal, Paint::Dark, Paint::Glow], 6.0, 0.2, 0.9);
+                sounds.write(PlaySfx::new(Sfx::Explosion, Some(*at)));
+            }
             FxEvent::Arc { from, to } => fx.streak(*from, *to, 0.05, Paint::Blue, 0.09),
+            FxEvent::Mined { at, ore } => {
+                let paint = [Paint::Iron, Paint::Copper, Paint::Aether][(*ore as usize).min(2)];
+                fx.burst(*at, 3, &[paint, Paint::Spark], 2.5, 0.09, 0.5);
+                sounds.write(PlaySfx::new(Sfx::OreGet, Some(*at)));
+            }
             FxEvent::HitMarker { player, kill, head } if *player == me => {
                 view.hit = if *head { 0.22 } else { 0.14 };
                 view.kill = *kill;
@@ -476,6 +505,10 @@ fn spawn_effects(
                 sounds.write(PlaySfx::new(Sfx::Medal, None));
             }
             FxEvent::Hurt { player, strength } if *player == me => hit = hit.max(*strength),
+            FxEvent::Sound { sfx: Sfx::Dawn, at: None } if state.phase == Phase::Won && state.winner < 2 && state.roster.iter().any(|r| r.id == me && r.team != state.winner) => {
+                // The other side's victory.
+                sounds.write(PlaySfx::new(Sfx::Dusk, None));
+            }
             FxEvent::Sound { sfx, at } => {
                 sounds.write(PlaySfx::new(*sfx, *at));
             }
@@ -507,7 +540,7 @@ pub(crate) fn hit_weight(strength: u8) -> f32 {
 /// Now and then something out in the dark calls to the others.
 fn night_calls(time: Res<Time>, state: Res<MatchState>, enemies: Query<&Transform, With<Enemy>>, mut sounds: MessageWriter<PlaySfx>, mut wait: Local<f32>, mut pick: Local<u32>) {
     *wait -= time.delta_secs();
-    if *wait > 0.0 || state.phase != Phase::Waves {
+    if *wait > 0.0 || state.phase != Phase::Night {
         return;
     }
     *pick = pick.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -674,6 +707,7 @@ fn dress_fire(
     particles: Query<(), With<Particle>>,
     players: Query<(&Player, &Transform, Has<LocalPlayer>, &Health)>,
     cameras: Query<&Transform, With<WorldCamera>>,
+    mut sparks: ResMut<crate::particles::Sparks>,
     mut wait: Local<f32>,
     mut rng: Local<Option<Rng>>,
 ) {
@@ -692,16 +726,33 @@ fn dress_fire(
     });
     let rng = rng.get_or_insert_with(|| Rng::new(0xf1ae));
     let mut fx = Spawner { commands: &mut commands, art: &art, rng, budget: MAX_PARTICLES.saturating_sub(particles.iter().len()).min(44) };
-    for at in state.fires.iter().map(|fire| fire.at).chain(burning) {
+    // A pool of napalm burns all over: more flames, and bigger, the wider it is.
+    let pools = state.fires.iter().flat_map(|fire| (0..(fire.radius * 1.6) as u32).map(move |_| (fire.at, fire.radius)));
+    for (at, spread) in pools.chain(burning.map(|at| (at, 1.35))) {
         let distance = at.distance_squared(camera.translation);
         if distance > 70.0 * 70.0 || fx.budget == 0 {
             continue;
         }
-        let jitter = Vec3::new(fx.rng.range(-0.18, 0.18), 0.0, fx.rng.range(-0.18, 0.18));
+        let wide = if spread > 2.0 { spread * 0.75 } else { 0.18 };
+        let turn = fx.rng.range(0.0, std::f32::consts::TAU);
+        let jitter = Vec3::new(turn.cos(), 0.0, turn.sin()) * wide * fx.rng.range(0.0, 1.0).sqrt();
+        if spread > 2.0 {
+            // Tall licking flames under a rolling black smoke.
+            use oz_core::particles::{Emitter, preset};
+            let near = 1.0 - (jitter.length() / spread.max(0.1)).min(1.0);
+            let tall = Emitter { count: (2, 3), speed: (1.4, 3.4 + near * 2.0), life: (0.4, 0.95), size: (1.15, 0.25), spread: 0.45, ..preset::FLAME };
+            sparks.0.burst(&tall, at + jitter + Vec3::Y * 0.3, Vec3::Y, 1.0, None);
+            if fx.rng.chance(0.16) {
+                sparks.0.burst(&Emitter { count: (1, 1), speed: (1.6, 3.0), cone: 0.4, life: (1.4, 2.4), size: (0.9, 2.8), ..preset::SMOKE }, at + jitter + Vec3::Y * 1.8, Vec3::Y, 1.0, None);
+            }
+            if fx.rng.chance(0.6) {
+                continue;
+            }
+        }
         let size = Vec3::splat(fx.rng.range(0.18, 0.35));
         let paint = if fx.rng.chance(0.45) { Paint::Spark } else { Paint::Glow };
         fx.particle(Shape::Shard, paint, Transform::from_translation(at + jitter).with_scale(size), Particle { velocity: Vec3::Y * 1.8, gravity: 0.0, life: 0.38, initial: 0.38, size, grow: 0.0 });
-        if distance < 35.0 * 35.0 && fx.rng.chance(0.45) {
+        if spread <= 2.0 && distance < 35.0 * 35.0 && fx.rng.chance(0.45) {
             let size = Vec3::splat(0.23);
             fx.particle(Shape::Shard, Paint::Dark, Transform::from_translation(at + jitter + Vec3::Y * 0.38).with_scale(size), Particle { velocity: Vec3::Y * 1.2, gravity: 0.0, life: 1.2, initial: 1.2, size, grow: 1.7 });
         }

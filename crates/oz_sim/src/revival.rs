@@ -25,7 +25,7 @@ pub struct Downed {
 }
 
 pub fn supported(rules: &Rules) -> bool {
-    rules.extract() || rules.pvp() && !rules.bomb() && !rules.ranked && !rules.hunt()
+    rules.extract || rules.pvp && !rules.bomb && !rules.ranked && !rules.hunt
 }
 
 pub fn can_reach(map: &Map, statics: &Statics, solids: &Query<(&Transform, &Solid)>, feet: Vec3, patient: Vec3) -> bool {
@@ -122,6 +122,12 @@ pub fn tick(
             if let Some(s) = state.horde.survivor_mut(me.id) {
                 if s.down || injured { s.down = true; s.bleed = 0.0; s.self_revive = 0.0; }
             } else if injured {
+                // (Out of the seat first: inside armour nothing would come of it.)
+                for v in &mut state.war.vehicles {
+                    for seat in v.seats.iter_mut().filter(|s| **s == me.id) {
+                        *seat = crate::war::vehicle::EMPTY;
+                    }
+                }
                 let remaining = hp.hp;
                 damage_player(&mut hp, &mut me, remaining, None, &mut state, &mut effects);
             }

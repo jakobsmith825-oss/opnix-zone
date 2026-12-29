@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cross-compiles the Windows builds from Linux into dist/:
-#   packaging/build-windows.sh         # all of them
-#   packaging/build-windows.sh hush    # just one
-# Each game is one .exe; those with a dedicated server also get a zip with both.
+# OpnixZone.exe with every game in it; IronTown.exe, Slipstone.exe and Hush.exe; and a
+# zip of each, with its dedicated server if it has one.
+#   packaging/build-windows.sh            # every game
+#   packaging/build-windows.sh slipstone  # just one
 # Needs: rustup target add x86_64-pc-windows-gnu, and the MinGW-w64 compiler
 # (apt install gcc-mingw-w64-x86-64). On Windows itself, plain
 # `cargo build --release -p iron_town` gives the same exe.
@@ -11,19 +12,17 @@ cd "$(dirname "$0")/.."
 TARGET=x86_64-pc-windows-gnu
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 mkdir -p dist
-for pair in iron_town:IronTown:iron_server hush:Hush:; do
+for pair in opnix_zone:OpnixZone: iron_town:IronTown:iron_server slipstone:Slipstone: hush:Hush:; do
   IFS=: read -r game name server <<< "$pair"
   if [ $# -gt 0 ] && [[ " $* " != *" $game "* ]]; then continue; fi
-  cargo build --locked --release --target $TARGET -p "$game" --bins
+  cargo build --release --target $TARGET -p "$game" --bins
   out="target/$TARGET/release"
   x86_64-w64-mingw32-strip "$out/$game.exe" ${server:+"$out/$server.exe"} || true
   cp "$out/$game.exe" "dist/$name.exe"
-  # A game whose host is one of its players has no server of its own.
-  if [ -z "$server" ]; then echo "built dist/$name.exe"; continue; fi
   stage="target/windows-zip/$name"
   rm -rf "$stage"; mkdir -p "$stage"
   cp "$out/$game.exe" "$stage/$name.exe"
-  cp "$out/$server.exe" "$stage/$name-Server.exe"
+  if [ -n "$server" ]; then cp "$out/$server.exe" "$stage/$name-Server.exe"; fi
   (cd target/windows-zip && rm -f "../../dist/$name-windows.zip" && zip -qr "../../dist/$name-windows.zip" "$name")
   echo "built dist/$name.exe and dist/$name-windows.zip"
 done

@@ -641,7 +641,7 @@ pub(crate) fn build(
                 panel
                     .spawn((
                         TimelineBar,
-                        ui::Interaction::None,
+                        Interaction::None,
                         RelativeCursorPosition::default(),
                         BackgroundColor(Color::srgb(0.1, 0.14, 0.18)),
                         BorderColor::all(ui::DIM),

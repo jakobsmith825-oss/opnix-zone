@@ -2,34 +2,38 @@
 //! humans, remote clients and bots alike.
 
 use crate::{
-    combat::{Grid, Hit, Impact, Projectile, Solid, ray_box, ray_sphere, spawn_projectile, splash, throw},
+    combat::{Grid, Hit, Impact, Projectile, Solid, ray_sphere, spawn_projectile, splash, throw},
     lagcomp::{LagHistory, ViewTime},
     net::NetIds,
     player::{Arsenal, Health, Player, PlayerInput, ReloadMode, buttons, damage_player, perk, stance},
     session::{Content, Map, Statics},
     sim_dt,
     state::{FxEvent, MatchState, Phase, Rules, SimRng},
+    structures::OreNode,
 };
 use bevy::prelude::*;
 use oz_core::{
-    arsenal::{Action, FireMode, GunClass, ReloadStyle, Resolved, WeaponDef, WeaponState, falloff as range_falloff, pellet_offset, resolve},
+    arsenal::{Action, FireMode, GunClass, ReloadStyle, Resolved, Warhead, WeaponDef, WeaponState, falloff as range_falloff, pellet_offset, resolve},
     collide::{Aabb, StaticWorld},
-    content::{GearKind, PerkEffect, ShotLook},
+    content::{GearKind, PerkEffect, ShotLook, UpgradeEffect},
     synth::Sfx,
 };
 
 const SWAP_TIME: f32 = 0.3;
-/// Metres: no beam reaches further than this.
-const MAX_BEAM_RANGE: f32 = 60.0;
 
-/// How far a beam weapon reaches.
+/// How far a beam weapon reaches: a mining tool's short beam, or a combat laser's range.
 pub fn beam_range(def: &WeaponDef) -> f32 {
-    def.range.clamp(BEAM_RANGE, MAX_BEAM_RANGE)
+    if def.mining > 0.0 { BEAM_RANGE } else { def.range.clamp(BEAM_RANGE, 60.0) }
 }
 
 /// What a fired projectile looks like: energy weapons throw glowing orbs, the rest rockets.
 pub fn shot_look(def: &WeaponDef) -> ShotLook {
-    if def.caliber == oz_core::arsenal::Caliber::Energy { ShotLook::Bolt } else { ShotLook::Rocket }
+    match def.warhead {
+        Warhead::Shaped => ShotLook::Warhead,
+        Warhead::Seeker => ShotLook::Missile,
+        Warhead::Plain if def.caliber == oz_core::arsenal::Caliber::Energy => ShotLook::Bolt,
+        Warhead::Plain => ShotLook::Rocket,
+    }
 }
 const BEAM_RANGE: f32 = 7.5;
 const BURN_SECONDS: f32 = 3.0;
@@ -153,7 +157,7 @@ impl Body {
 pub fn obstruction<F: bevy::ecs::query::QueryFilter>(map: &Map, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), F>, origin: Vec3, dir: Vec3, range: f32) -> f32 {
     let mut best = statics.raycast(origin, dir, range).map_or(range, |(distance, _)| distance);
     for (transform, solid) in solids {
-        if let Some(d) = ray_box(origin, dir, solid.center(transform), solid.half, best) {
+        if let Some((d, _)) = solid.aabb(transform).ray(origin, dir, best) {
             best = best.min(d);
         }
     }
@@ -223,7 +227,7 @@ fn pellet_dir(look: Quat, spread: f32, i: u8, n: u8, spin: f32, rng: &mut SimRng
 
 fn hit_from(stats: &Resolved, target: Entity, amount: f32, player: u8) -> Hit {
     let venom = stats.venom + stats.burn;
-    Hit { target, amount, by: Some(player), frost: stats.frost, venom, arc: stats.arc }
+    Hit { target, amount, by: Some(player), frost: stats.frost, venom, arc: stats.arc, scavenge: stats.scavenge, repair: stats.repair }
 }
 
 /// Damage dealt to a player this frame.
@@ -239,11 +243,12 @@ struct Strike {
     pellets: u8,
     /// The weapon's class, for [`GunClass::lethal_headshot`].
     class: GunClass,
+    melee: bool,
 }
 
 impl Strike {
     fn plain(victim: Entity, damage: f32, attacker: usize, part: u8) -> Self {
-        Self { victim, damage, attacker, burn: 0.0, part, pellets: 1, class: GunClass::Tool }
+        Self { victim, damage, attacker, burn: 0.0, part, pellets: 1, class: GunClass::Tool, melee: false }
     }
 }
 
@@ -260,12 +265,14 @@ pub fn fire_weapons(
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
     mut players: Query<(Entity, &mut Player, &Transform, &PlayerInput, &mut Arsenal, &mut Health, Option<&ViewTime>, Option<&crate::player::Mover>, Option<&crate::net::Remote>)>,
-    solids: Query<(&Transform, &Solid), Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<OreNode>)>,
+    mut ores: Query<(&Transform, &mut OreNode)>,
     (mut hits, mut traces, mut noises, mut aircraft): (MessageWriter<Hit>, MessageWriter<crate::breakables::Trace>, ResMut<crate::bots::Noises>, Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>),
     (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
+    mut ore_carry: Local<[f32; 3]>,
 ) {
     let dt = sim_dt(&time);
-    let bodies: Vec<Body> = if rules.pvp() {
+    let bodies: Vec<Body> = if rules.pvp {
         players
             .iter()
             .filter(|(.., health, _, _, _)| health.alive())
@@ -289,19 +296,23 @@ pub fn fire_weapons(
     let mut struck: Vec<Strike> = Vec::new();
     // Ammo packs dropped this frame: (where, reach, team).
     let mut resupply: Vec<(Vec3, f32, u8)> = Vec::new();
-    let lobby = state.phase == Phase::Lobby;
+    // (Builders carry no guns.)
+    let lobby = state.phase == Phase::Lobby || rules.forging;
 
     let now = time.elapsed_secs();
     for (entity, mut player, transform, input, mut arsenal, mut health, view, mover, remote) in &mut players {
         // Plain reborrow so separate fields can be borrowed at once.
         let arsenal = &mut *arsenal;
         arsenal.cooldown = (arsenal.cooldown - dt).max(0.0);
+        arsenal.resting.1 = (arsenal.resting.1 - dt).max(0.0);
         let reload_held = input.held(buttons::RELOAD);
         let reload_pressed = reload_held && !player.reload_held;
         player.reload_held = reload_held;
         // Down, a sidearm still fires (see `revival::constrain_input`); nothing else does.
         let downed_unarmed = state.is_downed(player.id) && content.weapons.get(input.weapon as usize).is_none_or(|w| w.class != GunClass::Pistol);
-        if !health.alive() || downed_unarmed || state.over() || lobby {
+        // Hands on the wheel or on a mounted gun (see `war::vehicle::fire_guns`).
+        let crewing = state.war.seat(player.id).is_some_and(|(v, seat)| v.spec().seats[seat].gun != crate::war::vehicle::Gun::Own);
+        if !health.alive() || downed_unarmed || crewing || state.over() || lobby {
             // Killed with the pin out: the grenade drops at their feet and still goes off.
             if let Some(cooked) = player.cooking.take()
                 && !health.alive()
@@ -309,7 +320,7 @@ pub fn fire_weapons(
                 && let Some((_, shot)) = throw(&gear.kind, Vec3::NEG_Y)
             {
                 let life = if matches!(gear.kind, GearKind::Knife { .. }) { shot.life } else { (shot.life - cooked).max(0.05) };
-                let shot = Projectile { velocity: Vec3::new(0.0, 1.0, 0.0), owner: Some(player.id), team: player.team, life, ..shot };
+                let shot = Projectile { velocity: Vec3::new(0.0, 1.0, 0.0), owner: Some(player.id), team: player.team, life, ..shot }.stronger(crate::player::demolition(&content, &player));
                 spawn_projectile(&mut commands, &mut ids, transform.translation + Vec3::Y * 0.6, shot);
             }
             player.cooking = None;
@@ -331,7 +342,7 @@ pub fn fire_weapons(
             Some(hit) => hit,
             None => grid.raycast(origin, dir, max),
         };
-        let rewound: Option<Vec<Body>> = rewind_at.filter(|_| rules.pvp()).map(|at| {
+        let rewound: Option<Vec<Body>> = rewind_at.filter(|_| rules.pvp).map(|at| {
             bodies
                 .iter()
                 .filter_map(|b| match history.pose_at(at, b.entity) {
@@ -404,7 +415,7 @@ pub fn fire_weapons(
                     player.gear_left = player.gear_left.saturating_sub(1);
                     let life = if knife { shot.life } else { (shot.life - cooked).max(0.03) };
                     let (velocity, life) = if cooked_off { (Vec3::ZERO, 0.01) } else { (velocity, life) };
-                    let shot = Projectile { velocity, owner: Some(player.id), team: player.team, life, ..shot };
+                    let shot = Projectile { velocity, owner: Some(player.id), team: player.team, life, ..shot }.stronger(crate::player::demolition(&content, &player));
                     let out = obstruction(&map, &statics, &solids, eye, dir, 0.7);
                     spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), shot);
                     fx.write(FxEvent::Gear { by: player.id, stage: 1 });
@@ -438,7 +449,7 @@ pub fn fire_weapons(
             if let Some(me) = me {
                 let victim = targets
                     .iter()
-                    .filter(|body| body.team != player.team)
+                    .filter(|body| crate::custom::foes(&state, player.team, body.team) && body.id != player.id)
                     .filter_map(|body| {
                         let to = body.chest() - eye;
                         let distance = to.length();
@@ -447,7 +458,7 @@ pub fn fire_weapons(
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, victim)) = victim {
-                    struck.push(Strike::plain(victim, MELEE_DAMAGE, me, crate::player::part::TORSO));
+                    struck.push(Strike { melee: true, ..Strike::plain(victim, MELEE_DAMAGE, me, crate::player::part::TORSO) });
                     landed = true;
                 }
             }
@@ -462,8 +473,20 @@ pub fn fire_weapons(
             continue;
         }
 
+        // Custom games: both hands full, or nothing to shoot with. Melee is all there is.
+        if !crate::custom::may_shoot(&rules, &state, player.id, player.team) {
+            arsenal.trigger = input.held(buttons::FIRE);
+            arsenal.reload = 0.0;
+            continue;
+        }
+
         // Weapon swap (handling makes it quicker).
         if input.weapon != arsenal.current && arsenal.owns(input.weapon as usize) {
+            // Putting a slow gun away and drawing it again makes it no faster.
+            let rest = if arsenal.resting.0 == input.weapon { arsenal.resting.1 } else { 0.0 };
+            if arsenal.cooldown >= arsenal.resting.1 || rest > 0.0 {
+                arsenal.resting = (arsenal.current, arsenal.cooldown);
+            }
             arsenal.current = input.weapon;
             arsenal.reload = 0.0;
             arsenal.burst = 0;
@@ -472,18 +495,17 @@ pub fn fire_weapons(
                 Some(PerkEffect::Handling(scale)) => scale,
                 _ => 1.0,
             };
-            arsenal.cooldown = SWAP_TIME / (handling * quick).max(0.3);
+            arsenal.cooldown = (SWAP_TIME / (handling * quick).max(0.3)).max(rest);
         }
         let index = arsenal.current as usize;
         let Some(def) = content.weapons.get(index) else {
             continue;
         };
-        let mut stats = resolve(def, &arsenal.weapons[index], &content.attachments);
-        match perk(&content, &player) {
-            Some(PerkEffect::Reload(multiplier)) => stats.reload *= multiplier,
-            Some(PerkEffect::Spread(multiplier)) => stats.spread *= multiplier,
-            _ => {}
-        }
+        let mut stats = crate::player::tuned(&content, &player, def, &arsenal.weapons[index]);
+        let headhunter = match perk(&content, &player) {
+            Some(PerkEffect::Headhunter(scale)) => scale,
+            _ => 1.0,
+        };
         // Missing an arm: wild aim and slow, one-handed reloads.
         stats.spread *= crate::player::limb::aim_penalty(player.lost);
         if player.lost & crate::player::limb::ARMS != 0 {
@@ -525,6 +547,16 @@ pub fn fire_weapons(
             continue;
         }
         if !wants_fire || arsenal.cooldown > 0.0 {
+            continue;
+        }
+        // A seeker does not go without something to follow.
+        let prey = state.war.locks.iter().find(|l| l.by == player.id && l.ready()).map(|l| l.on);
+        if def.warhead == Warhead::Seeker && weapon.ammo > 0 && prey.is_none() {
+            if pulled {
+                arsenal.cooldown = 0.3;
+                fx.write(FxEvent::Sound { sfx: Sfx::DryFire, at: Some(transform.translation) });
+                fx.write(FxEvent::tell(player.id, "NO LOCK: AIM AT AN AIRCRAFT UNTIL IT BEEPS"));
+            }
             continue;
         }
         if uses_ammo && weapon.ammo == 0 {
@@ -593,7 +625,7 @@ pub fn fire_weapons(
         let player_hit = |dir: Vec3, reach: f32| {
             targets
                 .iter()
-                .filter(|body| body.team != player.team)
+                .filter(|body| crate::custom::foes(&state, player.team, body.team) && body.id != player.id)
                 .filter_map(|body| body.hit(eye, dir).filter(|(d, _)| *d <= reach).map(|(d, part)| (d, part, body.entity)))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
         };
@@ -609,12 +641,15 @@ pub fn fire_weapons(
                     look: shot_look(def),
                     owner: Some(player.id),
                     team: player.team,
-                    life: 6.0,
+                    life: if def.warhead == Warhead::Seeker { 8.0 } else { 6.0 },
                     effect: Impact::Blast,
                 };
                 // Never start past a wall the shooter is pressed against.
                 let out = obstruction(&map, &statics, &solids, eye, dir, 0.8);
-                spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), projectile);
+                let sent = spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), projectile);
+                if let Some(prey) = prey {
+                    commands.entity(sent).insert(crate::homing::Seeker(Some(prey)));
+                }
                 // The launch flash stops at a wall too.
                 let flash = obstruction(&map, &statics, &solids, eye, dir, from.distance(eye) + 1.5);
                 fx.write(shot(eye + dir * flash, false));
@@ -623,14 +658,32 @@ pub fn fire_weapons(
                 let dir = look * Vec3::NEG_Z;
                 let reach = obstruction(&map, &statics, &solids, eye, dir, beam_range(def));
                 let enemy = enemy_ray(eye, dir, reach);
+                let ore = ores
+                    .iter_mut()
+                    .filter(|(_, node)| node.amount > 0.0)
+                    .filter_map(|(t, node)| ray_sphere(eye, dir, t.translation + Vec3::Y * 0.6, 1.3).filter(|d| *d <= BEAM_RANGE).map(|d| (d, t.translation, node)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
                 let mut end = eye + dir * reach;
-                match enemy {
-                    Some((d, item)) => {
+                match (enemy, ore) {
+                    (Some((d, item)), ore) if ore.as_ref().is_none_or(|(od, ..)| d < *od) => {
                         end = eye + dir * d;
                         hits.write(hit_from(&stats, item.entity, stats.damage, player.id));
                         // Lightning and sun beams scorch the crowd round what they touch.
                         if stats.splash > 0.0 {
                             splash(&grid, &mut hits, end, stats.splash, stats.damage * 0.5, Some(player.id), Some(item.entity));
+                        }
+                    }
+                    (_, Some((d, at, mut node))) if def.mining > 0.0 => {
+                        end = eye + dir * d;
+                        let power = def.mining * content.bonus(&state.upgrades, UpgradeEffect::MiningPower);
+                        let mined = (power * stats.interval).min(node.amount);
+                        node.amount -= mined;
+                        let slot = node.ore as usize;
+                        ore_carry[slot] += mined;
+                        if ore_carry[slot] >= 1.0 {
+                            state.stock.add_ore(node.ore, ore_carry[slot] as u32);
+                            ore_carry[slot] = ore_carry[slot].fract();
+                            fx.write(FxEvent::Mined { at: at + Vec3::Y * 0.8, ore: node.ore as u8 });
                         }
                     }
                     _ => {
@@ -647,7 +700,7 @@ pub fn fire_weapons(
                 let spin = rng.0.range(0.0, std::f32::consts::TAU);
                 for pellet in 0..stats.pellets {
                     let dir = pellet_dir(look, spread, pellet, stats.pellets, spin, &mut rng);
-                    let boxes = solids.iter().map(|(transform, solid)| Aabb::new(solid.center(transform), solid.half));
+                    let boxes = solids.iter().map(|(transform, solid)| solid.aabb(transform));
                     let path = bullet_path(&map, &statics, boxes, eye, dir, MAX_RANGE, stats.pierce);
                     let mut reach = path.reach;
                     let falloff = |d: f32| path.damage_scale(d) * range_falloff(def.class, stats.range, d);
@@ -679,7 +732,8 @@ pub fn fire_weapons(
                             splash(&grid, &mut hits, end_at, stats.splash, stats.damage * 0.5, Some(player.id), Some(item.entity));
                         }
                     } else if let (Some((d, head, victim)), Some(me)) = (body, me) {
-                        struck.push(Strike { victim, damage: stats.damage * falloff(d), attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class });
+                        let more = if head == crate::player::part::HEAD { headhunter } else { 1.0 };
+                        struck.push(Strike { victim, damage: stats.damage * falloff(d) * more, attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class, melee: false });
                     } else {
                         if stats.splash > 0.0 && reach < MAX_RANGE {
                             splash(&grid, &mut hits, end, stats.splash, stats.damage * 0.5, Some(player.id), None);
@@ -690,10 +744,10 @@ pub fn fire_weapons(
                     }
                     // Explosive rounds also catch nearby players.
                     if stats.splash > 0.0
-                        && rules.pvp()
+                        && rules.pvp
                         && let Some(me) = me
                     {
-                        for body in targets.iter().filter(|b| b.team != player.team && Some(b.entity) != body.map(|h| h.2)) {
+                        for body in targets.iter().filter(|b| crate::custom::foes(&state, player.team, b.team) && b.id != player.id && Some(b.entity) != body.map(|h| h.2)) {
                             let distance = body.chest().distance(end_at);
                             if distance < stats.splash {
                                 struck.push(Strike::plain(body.entity, stats.damage * 0.4 * (1.0 - distance / stats.splash), me, crate::player::part::BLAST));
@@ -720,19 +774,23 @@ pub fn fire_weapons(
         }
     }
 
-    for Strike { victim, damage, attacker, burn, part, pellets, class } in struck {
+    for Strike { victim, damage, attacker, burn, part, pellets, class, melee } in struck {
         let attacker = &bodies[attacker];
         if let Ok((_, mut player, _, _, _, mut health, ..)) = players.get_mut(victim) {
             if burn > 0.0 && health.alive() && player.protect <= 0.0 && !state.is_downed(player.id) {
                 crate::fire::ignite_player(&mut player, burn, BURN_SECONDS, attacker.id);
             }
             // Limbs soak their share and can come off; the robot takes the rest scaled by where it was hit.
-            crate::player::wound_limb(&mut player, part, damage, attacker.id, &mut fx);
+            if player.protect <= 0.0 && crate::war::crew::exposed(&state, player.id) {
+                crate::player::wound_limb(&mut player, part, damage, attacker.id, &mut fx);
+            }
             player.last_hit = part;
             // Falloff is already in `damage` (range 0 leaves it alone): this adds the part,
             // the pellet cap on the head, and the sniper's lethal headshot.
             let amount = player_damage(class, damage, f32::MAX, 0.0, pellets, part, health.hp);
+            state.custom.melee = melee;
             damage_player(&mut health, &mut player, amount, Some((&attacker.name, attacker.team, attacker.id)), &mut state, &mut fx);
+            state.custom.melee = false;
             player.last_hit = crate::player::part::TORSO;
         }
     }
