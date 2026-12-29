@@ -64,7 +64,7 @@ pub fn all() -> Vec<Def> {
                 for q in io.notes.iter().filter(|q| q.on) {
                     match q.note as usize % 8 {
                         0 => { t = 0.0; hard = q.vel; long.0 = 0.3 }
-                        k => { d[k].hit(q.vel); if k == 3 { d[4].hush() } if k == 4 { open.0 = 1.0 } }
+                        k => { d[k].hit(q.vel); if k == 3 { d[4].hush() }; if k == 4 { open.0 = 1.0 } }
                     }
                     trig = 0.012 * sr;
                 }

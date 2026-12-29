@@ -34,7 +34,7 @@ const SIDES: [u32; 6] = [0xf2e6cc, 0x3a2a24, 0x35d6d0, 0xff7ac8, 0x8ee04e, 0xffa
 
 /// How big the picture on something is, in points.
 pub fn points(key: &str) -> Option<Vec2> {
-    match key { "computer" => Some(Vec2::new(computer::WIDE, computer::HIGH)), "games_table" => Some(Vec2::splat(TABLE)), "dartboard" => Some(DARTS), _ => None }
+    match key { "computer" => Some(Vec2::new(computer::WIDE, computer::HIGH)), "games_table" => Some(Vec2::splat(TABLE)), "dartboard" => Some(DARTS), "pinball" => Some(crate::arcade::PLAYFIELD), k if crate::arcade::is_arcade(k) => Some(crate::arcade::SCREEN), _ => None }
 }
 
 /// Where the picture hangs or lies, and how wide and high it is.
@@ -45,12 +45,17 @@ fn screen(studio: &Studio, id: Id) -> Option<(Transform, Vec2)> {
 }
 
 /// Where the eyes of somebody who sits there are.
-pub fn view(studio: &Studio, id: Id, fov: f32, aspect: f32) -> Option<(Vec3, Quat)> {
-    let (at, size) = screen(studio, id)?;
+pub fn view(studio: &Studio, id: Id, who: u8, fov: f32, aspect: f32) -> Option<(Vec3, Quat)> {
+    let (mut at, size) = screen(studio, id)?;
+    let thing = studio.things.get(&id)?;
+    // (Across from the first player.)
+    if thing.key == "arcade_table" && thing.shared.as_ref().is_some_and(|s| s.seat(who) == Some(1)) {
+        at.rotation *= Quat::from_rotation_z(TAU * 0.5);
+    }
     let k = (fov * 0.5).tan();
     let far = (size.y * 0.5 * 1.12 / k).max(size.x * 0.5 * 1.04 / (k * aspect));
-    Some(match studio.things.get(&id)?.key.as_str() {
-        "games_table" => {
+    Some(match thing.key.as_str() {
+        "games_table" | "arcade_table" | "pinball" => {
             let from = at.transform_point(Vec3::new(0.0, -0.44, 0.80) * (far / 0.8).max(1.0));
             (from, Transform::from_translation(from).looking_at(at.transform_point(Vec3::new(0.0, -0.035, 0.0)), Vec3::Y).rotation)
         }
@@ -670,7 +675,7 @@ pub fn play(time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, menu: Res<Men
         Hit::Suit(s) => t.eight.map(|n| Move::Card(n, s)),
         Hit::Pack => Some(Move::Draw),
         Hit::Roll => Some(Move::Roll),
-        Hit::Keep => Some(Move::Keep).filter(|_| g.pot > 0),
+        Hit::Keep => (g.pot > 0).then_some(Move::Keep),
         Hit::Throw(x, y) => {
             let left = g.points[g.turn as usize] - ring(x, y).0;
             session.notes.push(format!("{}{}", ring(x, y).1, if left < 0 { ": TOO MANY, THE TURN COUNTS FOR NOTHING" } else { "" }));
@@ -865,7 +870,7 @@ mod tests {
     #[test]
     fn everything_shared_can_be_seen_from_its_seat() {
         let mut s = starts::empty();
-        for (n, key) in ["computer", "games_table", "dartboard"].into_iter().enumerate() {
+        for (n, key) in ["computer", "games_table", "dartboard", "arcade", "arcade_duo", "arcade_table", "pinball"].into_iter().enumerate() {
             let item = find(key).unwrap();
             let id = n as u32 + 1;
             let y = if item.on == crate::things::On::Wall { 1.5 } else { 0.0 };
@@ -873,7 +878,7 @@ mod tests {
             assert!(s.things[&id].shared.is_some());
             let (at, size) = screen(&s, id).unwrap();
             for aspect in [1.25, 1.78] {
-                let (from, turn) = view(&s, id, 1.13, aspect).unwrap();
+                let (from, turn) = view(&s, id, 0, 1.13, aspect).unwrap();
                 for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
                     let p = turn.inverse() * (at.transform_point(Vec3::new(x * size.x, y * size.y, 0.0)) - from);
                     let k = (1.13f32 * 0.5).tan() * -p.z;

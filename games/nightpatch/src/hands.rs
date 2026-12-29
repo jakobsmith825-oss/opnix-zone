@@ -568,11 +568,15 @@ fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> b
             session.notes.push(format!("CHANNEL {}: {}", next as u8 + 1, TV_CHANNELS[next as usize % TV_CHANNELS.len()]));
             sound.fx(Fx::Click, Some(at.translation), 0.6);
         }
-        "arcade" => {
+        "arcade" | "arcade_duo" | "arcade_table" | "pinball" => {
+            if !session.may(1) {
+                session.notes.push("THE HOST ALLOWS LISTENING ONLY".into());
+                return true;
+            }
+            session.act(Op::At { id, say: crate::shared::Say::Sit(session.me) }, sound);
             me.arcade = Some(id);
             me.seat = None;
             sound.fx(Fx::Coin, Some(at.translation), 0.5);
-            session.notes.push("W A S D: FLY   SPACE: SHOOT   ESC: LEAVE".into());
         }
         "computer" | "games_table" | "dartboard" => crate::computer::sit(me, id, session, sound),
         "vending" | "popcorn" | "water" | "tea" => {
@@ -1151,7 +1155,7 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
     let carrying = matches!(me.grip, Grip::Carry(_));
     if me.arcade.is_some() {
         if tap(Escape) || tap(Tab) || tap(KeyE) {
-            me.arcade = None;
+            crate::arcade::leave(me, session, sound);
         }
         return;
     }
@@ -1454,7 +1458,7 @@ pub fn eyes(time: Res<Time>, me: Res<Me>, settings: Res<Settings>, session: Res<
                 // Down to a screen or a board, and up again.
                 let fov = settings.fov.to_radians();
                 let aspect = if let Projection::Perspective(p) = &*lens { p.aspect_ratio } else { 1.6 };
-                let seat = me.desk.and_then(|id| crate::together::view(&session.studio, id, fov, aspect));
+                let seat = me.desk.or(me.arcade).and_then(|id| crate::together::view(&session.studio, id, session.me, fov, aspect));
                 lean.0 = (lean.0 + time.delta_secs() * if seat.is_some() { 2.8 } else { -3.6 }).clamp(0.0, 1.0);
                 if let Some(s) = seat { (lean.1, lean.2) = s }
                 let k = lean.0 * lean.0 * (3.0 - 2.0 * lean.0);
@@ -1504,7 +1508,7 @@ pub fn others(mut commands: Commands, session: Res<Session>, me: Res<Me>, script
 /// Whether a key press is worth a line at the bottom of the screen: what is looked at, and what
 /// can be done with it.
 pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
-    if me.desk.is_some() {
+    if me.desk.or(me.arcade).is_some() {
         return None;
     }
     let studio = &session.studio;
@@ -1576,7 +1580,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
                 can.extend(["CLICK: TAKE IT", "E: WRITE ON IT"]);
             } else if matches!(item.key, "whiteboard" | "stand_music") {
                 can.push("E: WRITE");
-            } else if matches!(item.key, "arcade" | "football" | "pool") {
+            } else if matches!(item.key, "arcade" | "arcade_duo" | "arcade_table" | "pinball" | "football" | "pool") {
                 can.push("E: PLAY");
             } else if item.key == "computer" {
                 can.push("E: SIT DOWN AT IT");

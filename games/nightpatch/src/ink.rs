@@ -27,6 +27,8 @@ pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub px: Vec<Vec3>,
+    /// Where something was painted, for whoever wants to know.
+    pub touched: Option<Vec<[usize; 4]>>,
 }
 
 /// How letters stand to the point they are put at.
@@ -39,11 +41,15 @@ pub enum Side {
 
 impl Canvas {
     pub fn new(w: usize, h: usize, color: Vec3) -> Self {
-        Self { w, h, px: vec![color; w * h] }
+        Self { w, h, px: vec![color; w * h], touched: None }
     }
 
     /// Paints wherever `cover` says so (0 to 1) inside a box.
     pub fn paint(&mut self, from: Vec2, to: Vec2, color: Vec3, cover: impl Fn(Vec2) -> f32) {
+        if let Some(t) = &mut self.touched {
+            let end = |v: f32, m: usize| (v.max(0.0) as usize).min(m);
+            t.push([end(from.x.floor(), self.w), end(from.y.floor(), self.h), end(to.x.ceil(), self.w), end(to.y.ceil(), self.h)]);
+        }
         let x = from.x.floor().max(0.0) as usize..(to.x.ceil().max(0.0) as usize).min(self.w);
         for y in from.y.floor().max(0.0) as usize..(to.y.ceil().max(0.0) as usize).min(self.h) {
             for x in x.clone() {
@@ -56,7 +62,17 @@ impl Canvas {
         }
     }
 
-    /// A box with round corners round `mid`.
+    /// A box one can see through, evenly.
+    pub fn veil(&mut self, mid: Vec2, size: Vec2, round: f32, color: Vec3, alpha: f32) {
+        let half = size * 0.5;
+        self.paint(mid - half - 1.0, mid + half + 1.0, color, |p| {
+            let d = (p - mid).abs() - half + round;
+            (0.5 - (d.max(Vec2::ZERO).length() + d.max_element().min(0.0) - round)).min(1.0) * alpha
+        });
+    }
+
+    /// A box with round corners round `mid`. (With a small `alpha` only its edge is soft; for
+    /// something to see through there is [`Canvas::veil`].)
     pub fn slab(&mut self, mid: Vec2, size: Vec2, round: f32, color: Vec3, alpha: f32) {
         let half = size * 0.5;
         self.paint(mid - half - 1.0, mid + half + 1.0, color, |p| {

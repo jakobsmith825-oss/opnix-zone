@@ -102,6 +102,9 @@ pub fn outs(b: G, way: Way, more: bool, sharp: bool) -> Vec<Out> {
             G::DPadDown => vec![Key(KeyS)],
             G::DPadLeft => vec![Key(KeyA)],
             G::DPadRight => vec![Key(KeyD)],
+            // (Flippers.)
+            G::LeftTrigger | G::LeftTrigger2 => vec![Key(KeyA)],
+            G::RightTrigger => vec![Key(KeyD)],
             _ => vec![],
         },
         Way::Desk => match b {

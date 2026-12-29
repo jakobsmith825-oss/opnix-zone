@@ -132,7 +132,7 @@ pub enum Op {
 impl Op {
     /// Heard and gone: nothing to save, nothing to undo.
     pub fn fleeting(&self) -> bool {
-        matches!(self, Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Sit(_) | Say::Leave(_) | Say::Pass | Say::Play { .. }, .. })
+        matches!(self, Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Sit(_) | Say::Leave(_) | Say::Pass | Say::Play { .. } | Say::Frame(_) | Say::Hands { .. }, .. })
     }
 }
 

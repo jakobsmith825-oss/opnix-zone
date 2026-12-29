@@ -289,7 +289,7 @@ impl Session {
                         *self.waiting.entry((*id, *index)).or_insert(0) += 1;
                         self.take(&op, sound)
                     }
-                    Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_), .. } => self.take(&op, sound),
+                    Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } => self.take(&op, sound),
                     // The rest happens when the host says so.
                     _ => true,
                 }
@@ -727,7 +727,7 @@ impl Session {
                         None => {}
                     }
                 }
-                Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_), .. } if by == self.me => {}
+                Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } if by == self.me => {}
                 _ => drop(self.take(&op, sound)),
             },
             Down::No { knob } => match knob {

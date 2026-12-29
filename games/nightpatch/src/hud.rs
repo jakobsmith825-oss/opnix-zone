@@ -98,6 +98,10 @@ fn seat_help(key: &str, pad: bool, b: impl Fn(GamepadButton) -> &'static str) ->
     match (key, pad) {
         ("computer", false) => "CLICK: PUT, DRAG   RIGHT CLICK: WIPE   SPACE: PLAY   R: RECORD   1-8: TRACK   Z-M: PLAY NOTES   T: GO ON   CTRL + Z: TAKE BACK   F: MOUSE   ESC: GET UP".into(),
         ("computer", true) => format!("{}: PUT, DRAG   {}: WIPE   {}: PLAY   {}: RECORD   {} {}: TRACK   {}: GO ON   {}: TAKE BACK   {}: MOUSE   {}: GET UP", b(G::South), b(G::West), b(G::RightTrigger2), b(G::LeftThumb), b(G::LeftTrigger), b(G::RightTrigger), b(G::LeftTrigger2), b(G::RightThumb), b(G::North), b(G::East)),
+        ("pinball", false) => "A, D OR ARROWS: FLIPPERS   HOLD SPACE: PLUNGER   ESC: STEP BACK".into(),
+        ("pinball", true) => format!("{} {}: FLIPPERS   HOLD {}: PLUNGER   {}: STEP BACK", b(G::LeftTrigger), b(G::RightTrigger), b(G::South), b(G::East)),
+        ("arcade" | "arcade_duo" | "arcade_table", false) => "W A S D OR ARROWS: MOVE   SPACE: FIRE   ENTER: A SECOND PLAYER ON THE ARROW KEYS   ESC: STEP BACK".into(),
+        ("arcade" | "arcade_duo" | "arcade_table", true) => format!("STICK: MOVE   {}: FIRE   {}: STEP BACK", b(G::South), b(G::East)),
         ("dartboard", false) => "CLICK: THROW   YOUR HAND IS NEVER QUITE STILL   ESC: STEP BACK".into(),
         ("dartboard", true) => format!("{}: THROW   YOUR HAND IS NEVER QUITE STILL   {}: STEP BACK", b(G::South), b(G::East)),
         (_, false) => "CLICK: PLAY   RIGHT CLICK: NEVER MIND   ESC: GET UP".into(),
@@ -135,7 +139,7 @@ pub fn tell(
         let want = match part {
             Part::Name => look.as_ref().map_or(String::new(), |l| l.0.clone()),
             Part::Can => look.as_ref().filter(|_| quiet).map_or(String::new(), |l| pad.say(&l.1, !matches!(me.grip, Grip::None))),
-            Part::Seat => me.desk.and_then(|id| s.things.get(&id)).map_or(String::new(), |t| seat_help(&t.key, pad.device.is_pad(), |b| pad.label(b))),
+            Part::Seat => me.desk.or(me.arcade).and_then(|id| s.things.get(&id)).map_or(String::new(), |t| seat_help(&t.key, pad.device.is_pad(), |b| pad.label(b))),
             Part::HintKey(n) => pad.key(HINTS[*n].0),
             Part::Studio => s.name.clone(),
             Part::Beat => {
@@ -182,11 +186,11 @@ pub fn tell(
     let open = menu.busy() && menu.chatting().is_none();
     for (part, mut v) in &mut seen {
         let on = match part {
-            Part::Cross => !open && !me.free && me.desk.is_none() && !me.third,
+            Part::Cross => !open && !me.free && me.desk.or(me.arcade).is_none() && !me.third,
             Part::Tip => look.is_some(),
             Part::TypeBox => menu.chatting().is_some(),
-            Part::Corner | Part::People => !open && me.desk.is_none(),
-            Part::Hint(n) => settings.hints && !open && me.desk.is_none() && !(*n == 1 && pad.device.is_pad()),
+            Part::Corner | Part::People => !open && me.desk.or(me.arcade).is_none(),
+            Part::Hint(n) => settings.hints && !open && me.desk.or(me.arcade).is_none() && !(*n == 1 && pad.device.is_pad()),
             _ => continue,
         };
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });

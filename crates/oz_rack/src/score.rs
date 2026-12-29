@@ -24,7 +24,7 @@ pub const VOLTS: u16 = u16::MAX;
 /// Where a lane goes whose knob is not plugged in.
 pub const NOWHERE: u16 = u16::MAX - 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Tone {
     /// Ticks from the start of the pattern.
     pub at: u16,
@@ -35,7 +35,7 @@ pub struct Tone {
 }
 
 /// A knob moved by the song, a value for every step.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 pub struct Lane {
     pub knob: String,
     /// Which setting that is on what is plugged in; worked out anew whenever cables change.
@@ -45,7 +45,7 @@ pub struct Lane {
 }
 
 /// What one track plays in one pattern.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Part {
     pub notes: Vec<Tone>,
@@ -58,7 +58,7 @@ impl Part {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pattern {
     pub bars: u8,
@@ -71,15 +71,137 @@ impl Default for Pattern {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// A track, and what is done to its notes on their way out. Nothing in the patterns changes.
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Track {
     pub name: String,
     pub mute: bool,
+    /// While any track is solo, only those are heard.
+    pub solo: bool,
+    /// How hard, in percent.
+    pub level: u8,
+    /// Semitones up or down.
+    pub shift: i8,
+    /// How long notes are, in percent of what is written.
+    pub gate: u8,
+    /// Ticks late, or early.
+    pub late: i8,
+    /// 0 is a machine, 100 is a friend after midnight.
+    pub loose: u8,
+    /// How likely a note is played, in percent.
+    pub chance: u8,
+    /// Repeats that die away, and how many steps apart.
+    pub echo: u8,
+    pub gap: u8,
+    /// A held chord is broken up: see [`ARPS`].
+    pub arp: u8,
+    /// Which of [`RATES`].
+    pub rate: u8,
+    /// Over how many octaves.
+    pub span: u8,
+}
+
+impl Default for Track {
+    fn default() -> Self {
+        Self { name: String::new(), mute: false, solo: false, level: 100, shift: 0, gate: 100, late: 0, loose: 0, chance: 100, echo: 0, gap: 3, arp: 0, rate: 1, span: 1 }
+    }
+}
+
+pub const ARPS: [&str; 6] = ["OFF", "UP", "DOWN", "UP DOWN", "RANDOM", "CHORDS"];
+/// How fast a chord is broken up, in ticks.
+pub const RATES: [(&str, u32); 6] = [("1/8", 48), ("1/16", 24), ("1/32", 12), ("1/8T", 32), ("1/16T", 16), ("1/4", 96)];
+
+/// The same number for the same things, everywhere, 0 to 1.
+fn dice(a: u32, b: u32) -> f32 {
+    let mut h = a.wrapping_mul(0x9e37_79b1) ^ b.wrapping_mul(0x85eb_ca77);
+    h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+    h = (h ^ h >> 12).wrapping_mul(0x297a_2d39);
+    ((h ^ h >> 15) & 0xffff) as f32 / 65536.0
+}
+
+impl Track {
+    fn fixed(mut self) -> Self {
+        self.name = name(&self.name);
+        self.level = self.level.min(200);
+        self.shift = self.shift.clamp(-36, 36);
+        self.gate = self.gate.clamp(5, 250);
+        self.late = self.late.clamp(-12, 12);
+        (self.loose, self.chance) = (self.loose.min(100), self.chance.min(100));
+        (self.echo, self.gap) = (self.echo.min(6), self.gap.clamp(1, 16));
+        (self.arp, self.rate, self.span) = (self.arp % ARPS.len() as u8, self.rate % RATES.len() as u8, self.span.clamp(1, 4));
+        self
+    }
+
+    fn sent(&self, note: i32, vel: f32, long: f32) -> (u8, u8, u32) {
+        let long = (long * self.gate as f32 / 100.0).max(1.0) as u32;
+        ((note + self.shift as i32).clamp(0, 127) as u8, (vel * self.level as f32 / 100.0).round().clamp(0.0, 127.0) as u8, long)
+    }
+}
+
+impl Song {
+    /// Every note a track starts at this moment: which, how hard, for how many ticks.
+    pub fn starts(&self, track: usize, at: &At, mut start: impl FnMut(u8, u8, u32)) {
+        let (Some(pattern), Some(t)) = (self.patterns.get(at.pattern), self.tracks.get(track)) else { return };
+        let Some(part) = pattern.parts.get(track) else { return };
+        let quiet = at.mutes >> track & 1 == 1 || t.mute || !t.solo && self.tracks.iter().any(|t| t.solo);
+        if quiet || t.level == 0 {
+            return;
+        }
+        let all = pattern.bars.max(1) as i32 * BAR as i32;
+        let here = at.tick as i32;
+        let lucky = |n: u32| t.chance >= 100 || dice(n, at.turn as u32 + 77 * track as u32) * 100.0 < t.chance as f32;
+        if t.arp > 0 {
+            let rate = RATES[t.rate as usize % RATES.len()].1;
+            if !at.tick.is_multiple_of(rate) || !lucky(at.tick) {
+                return;
+            }
+            // What is held here, lowest first.
+            let mut held = [(0u8, 0u8); 16];
+            let mut n = 0;
+            for o in part.notes.iter().filter(|o| (o.at as u32..o.at as u32 + o.long as u32).contains(&at.tick)) {
+                if n < held.len() { held[n] = (o.note, o.vel); n += 1 }
+            }
+            if n == 0 {
+                return;
+            }
+            held[..n].sort_unstable();
+            let many = n * t.span as usize;
+            let k = (at.tick / rate) as usize;
+            let which = match t.arp {
+                1 => k % many,
+                2 => many - 1 - k % many,
+                3 => { let round = (many * 2).saturating_sub(2).max(1); let q = k % round; if q < many { q } else { round - q } }
+                4 => (dice(k as u32, at.turn as u32) * many as f32) as usize,
+                _ => many,
+            };
+            for q in 0..many {
+                if q == which || which == many && q < n {
+                    let (note, vel) = held[q % n];
+                    let (note, vel, long) = t.sent(note as i32 + 12 * (q / n) as i32, vel as f32, rate as f32 * 0.8);
+                    if vel > 0 { start(note, vel, long) }
+                }
+            }
+            return;
+        }
+        for n in &part.notes {
+            let r = n.at as u32 * 131 + n.note as u32;
+            let loose = t.loose as f32 / 100.0;
+            let first = self.swung(n.at) as i32 + t.late as i32 + ((dice(r, at.turn as u32) - 0.3) * loose * 10.0) as i32;
+            for e in 0..=t.echo as i32 {
+                if (first + e * t.gap as i32 * TICKS as i32).rem_euclid(all) != here || !lucky(r) {
+                    continue;
+                }
+                let vel = n.vel as f32 * 0.62f32.powi(e) * (1.0 - loose * 0.5 * dice(r + 9, at.turn as u32));
+                let (note, vel, long) = t.sent(n.note as i32, vel, n.long as f32);
+                if vel > 0 { start(note, vel, long) }
+            }
+        }
+    }
 }
 
 /// A stretch of the song.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Row {
     pub pattern: u8,
     /// How often; 0: over and over until somebody says go on.
@@ -89,7 +211,7 @@ pub struct Row {
 }
 
 /// Where the music has been sent.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cue {
     pub song: bool,
     /// The pattern, or the row of the song.
@@ -100,7 +222,7 @@ pub struct Cue {
     pub next: Option<(bool, u16, u32)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Song {
     pub tracks: Vec<Track>,
@@ -152,9 +274,7 @@ impl Song {
     pub fn fixed(mut self) -> Self {
         self.tracks.resize(TRACKS, Track::default());
         self.patterns.resize(PATTERNS, Pattern::default());
-        for t in &mut self.tracks {
-            t.name = name(&t.name);
-        }
+        self.tracks = self.tracks.into_iter().map(Track::fixed).collect();
         for p in &mut self.patterns {
             p.bars = p.bars.clamp(1, MOST_BARS);
             p.parts.resize(TRACKS, Part::default());
@@ -320,6 +440,29 @@ mod tests {
         for v in [0.0, 1.0, -0.1, 0.0312, f32::NAN, 8.0] {
             assert_eq!(Event::unpack(v), None, "{v}");
         }
+    }
+
+    #[test]
+    fn a_track_changes_what_it_sends() {
+        let mut s = Song::default();
+        let tone = |at: u32, note: u8| Tone { at: (at * TICKS) as u16, long: 96, note, vel: 100 };
+        s.patterns[0].parts[0].notes = vec![tone(0, 60), tone(0, 64), tone(0, 67), tone(8, 60)];
+        let all = |s: &Song| (0..BAR).flat_map(|t| { let mut v = vec![]; s.starts(0, &s.at(t).unwrap(), |n, h, l| v.push((t, n, h, l))); v }).collect::<Vec<_>>();
+        assert_eq!(all(&s).len(), 4);
+        s.tracks[0].shift = 12;
+        s.tracks[0].level = 50;
+        assert_eq!(all(&s)[0], (0, 72, 50, 96));
+        s.tracks[0] = Track { echo: 2, gap: 2, ..Track::default() };
+        assert_eq!(all(&s).len(), 12);
+        s.tracks[0] = Track { arp: 1, ..Track::default() };
+        assert_eq!(all(&s).iter().map(|n| (n.0 / TICKS as u64, n.1)).collect::<Vec<_>>(), [(0, 60), (1, 64), (2, 67), (3, 60), (8, 60), (9, 60), (10, 60), (11, 60)]);
+        s.tracks[0] = Track { late: -6, ..Track::default() };
+        assert_eq!(all(&s)[3].0, BAR - 6);
+        s.tracks[0] = Track { chance: 0, ..Track::default() };
+        assert!(all(&s).is_empty());
+        s.tracks[0] = Track::default();
+        s.tracks[1].solo = true;
+        assert!(all(&s).is_empty());
     }
 
     #[test]

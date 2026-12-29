@@ -542,6 +542,7 @@ pub fn big_room() -> Studio {
     s.put("bar_stool", [-1.0, 0.0, 3.15], 180.0);
     s.put("bar_stool", [-1.0, 0.0, 1.45], 0.0);
     s.put("dartboard", [-5.98, 1.62, 2.75], 90.0);
+    s.put("arcade_duo", [-5.5, 0.0, 4.1], 115.0);
 
     // Rooms and echoes, on the sends.
     s.plug(desk, hall, "AUX 1 > LEFT", VIOLET);

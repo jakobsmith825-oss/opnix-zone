@@ -7,6 +7,7 @@ pub mod app;
 pub mod arcade;
 pub mod booth;
 pub mod build;
+pub mod cabinet;
 pub mod clipboard;
 pub mod computer;
 pub mod hands;

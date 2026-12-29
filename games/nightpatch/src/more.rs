@@ -10,6 +10,9 @@ use crate::{
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+/// How much a pinball table slopes toward the player.
+const PINBALL_TILT: f32 = 0.11;
+
 /// Where things are that `show` puts a living picture on: its middle facing +Z, wide and high.
 pub fn screen_of(item: &Item) -> Option<(Transform, Vec2)> {
     let [w, h, d] = item.size;
@@ -19,7 +22,10 @@ pub fn screen_of(item: &Item) -> Option<(Transform, Vec2)> {
         // (Where it lands on the wall is worked out in `show::throw`.)
         "projector" => (at(v(0.0, 0.7, -2.0)), Vec2::new(1.6, 0.9)),
         "oldtv" => (at(v(-0.16, 0.285, 0.232)), Vec2::new(0.4, 0.31)),
-        "arcade" => (at(v(0.0, 1.21, 0.012)) * turn(Vec3::X, -0.22), Vec2::new(0.54, 0.44)),
+        "arcade" => (at(v(0.0, 1.21, 0.012)) * turn(Vec3::X, -0.22), Vec2::new(0.54, 0.432)),
+        "arcade_duo" => (at(v(0.0, 1.22, 0.012)) * turn(Vec3::X, -0.22), Vec2::new(0.7, 0.56)),
+        "arcade_table" => (at(v(0.0, h + 0.001, 0.0)) * turn(Vec3::X, -FRAC_PI_2), Vec2::new(0.55, 0.44)),
+        "pinball" => (at(v(0.0, 0.915, 0.13)) * turn(Vec3::X, -FRAC_PI_2 + PINBALL_TILT), Vec2::new(0.54, 1.026)),
         "dancefloor" => (at(v(0.0, h + 0.001, 0.0)) * turn(Vec3::X, -FRAC_PI_2), Vec2::new(w - 0.08, d - 0.08)),
         "clock_beat" => (at(v(0.0, 0.0, d * 0.5 + 0.026)), Vec2::new(w - 0.05, h - 0.05)),
         "whiteboard" => (at(v(0.0, 0.0, d + 0.001)), Vec2::new(w - 0.06, h - 0.06)),
@@ -76,6 +82,38 @@ pub fn build(s: &mut Shape, item: &Item, c: Vec3, g: Vec3) -> bool {
     let [w, h, d] = item.size;
     let (black, steel, brass, white) = (hex(BLACK), hex(STEEL), hex(BRASS), hex(0xefe9dc));
     match item.key {
+        "arcade_table" => {
+            s.slab(Wood, v(0.0, h - 0.13, 0.0), v(w, 0.24, d - 0.16), 0.02, c);
+            s.slab(Satin, v(0.0, h - 0.012, 0.0), v(w + 0.02, 0.022, d - 0.14), 0.01, black);
+            s.slab(Glow, v(0.0, h - 0.035, 0.0), v(w + 0.006, 0.008, d - 0.154), 0.0, hex(0x35d6d0) * 0.5);
+            s.slab(Metal, v(0.0, 0.23, 0.0), v(0.12, 0.46, 0.12), 0.01, black).slab(Metal, v(0.0, 0.015, 0.0), v(0.62, 0.03, 0.5), 0.012, black);
+            // A stick and two buttons at each long side.
+            for (z, back) in [(1.0, 0.0), (-1.0, PI)] {
+                let _ = z;
+                s.with(turn(Vec3::Y, back) * at(v(0.0, h - 0.1, d * 0.5 - 0.055)), |s| {
+                    s.slab(Satin, Vec3::ZERO, v(0.44, 0.04, 0.13), 0.01, black);
+                    s.stick(Metal, v(-0.12, 0.02, 0.01), v(-0.12, 0.07, 0.01), 0.005, steel).ball(Gloss, v(-0.12, 0.08, 0.01), Vec3::splat(0.032), hex(if back > 0.0 { 0xff9a3a } else { 0x2fe6ff }));
+                    for k in 0..2 { s.rod(Glow, v(0.06 + k as f32 * 0.06, 0.024, 0.01), 0.018, 0.012, hex([0xffe04a, 0xff4d3d][k]) * 0.5); }
+                });
+            }
+        }
+        "pinball" => {
+            for (x, z, tall) in [(-1.0, 1.0, 0.62), (1.0, 1.0, 0.62), (-1.0, -1.0, 0.72), (1.0, -1.0, 0.72)] {
+                s.slab(Metal, v(x * (w * 0.5 - 0.045), tall * 0.5, z * (d * 0.5 - 0.09) - 0.02), v(0.05, tall, 0.05), 0.006, steel);
+            }
+            s.with(at(v(0.0, 0.78, 0.08)) * turn(Vec3::X, PINBALL_TILT), |s| {
+                s.slab(Satin, v(0.0, 0.0, 0.0), v(w - 0.03, 0.24, d - 0.22), 0.01, c);
+                for x in [-1.0, 1.0] {
+                    s.slab(Metal, v(x * (w * 0.5 - 0.03), 0.145, 0.0), v(0.035, 0.05, d - 0.2), 0.008, steel);
+                    s.rod(Glow, v(x * (w * 0.5 - 0.012), 0.05, d * 0.5 - 0.24), 0.018, 0.02, hex(0xff4d3d) * 0.5);
+                    s.slab(Glow, v(x * (w * 0.5 - 0.0145), -0.03, 0.0), v(0.002, 0.012, d - 0.4), 0.0, hex(0xb07bff) * 0.6);
+                }
+                s.slab(Metal, v(0.0, 0.135, d * 0.5 - 0.115), v(w - 0.02, 0.06, 0.05), 0.012, steel);
+                s.with(at(v(w * 0.5 - 0.1, 0.02, d * 0.5 - 0.1)) * turn(Vec3::X, FRAC_PI_2), |s| { s.rod(Metal, v(0.0, 0.03, 0.0), 0.008, 0.07, steel); s.ball(Gloss, v(0.0, 0.075, 0.0), Vec3::splat(0.032), black); });
+            });
+            s.slab(Satin, v(0.0, 1.33, -d * 0.5 + 0.13), v(w, 0.66, 0.2), 0.012, c).slab(Satin, v(0.0, 1.0, -d * 0.5 + 0.13), v(w - 0.14, 0.12, 0.16), 0.006, black);
+            s.slab(Glow, v(0.0, 1.33, -d * 0.5 + 0.231), v(w - 0.05, 0.6, 0.002), 0.0, hex(0xffb84a) * 0.35);
+        }
         "games_table" => {
             s.slab(Wood, v(0.0, h - 0.025, 0.0), v(w, 0.05, d), 0.014, c * 1.2);
             s.slab(Wood, v(0.0, h - 0.09, 0.0), v(w - 0.1, 0.08, d - 0.1), 0.006, c);

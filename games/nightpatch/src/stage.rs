@@ -264,17 +264,28 @@ pub fn spawn(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, lo
         commands.spawn((Lamp(k), PointLight { color: LinearRgba::rgb(g.x, g.y, g.z).into(), intensity: k, range: 5.0 + item.light * 3.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(build::lamp_at(item)), ChildOf(root)));
     }
     crate::show::fit(commands, item, id, root, meshes, materials, images);
-    if item.key == "arcade" {
+    if let Some((name, paint, size, at)) = match item.key {
         // Its name, lit from behind.
-        let size = Vec2::new(item.size[0] - 0.1, 0.16);
+        "arcade" => Some(("NIGHT ARCADE", 0x2a1a6a, Vec2::new(item.size[0] - 0.1, 0.16), Vec3::new(0.0, 1.62, 0.269))),
+        "arcade_duo" => Some(("DOUBLE TROUBLE", 0x0e4a5a, Vec2::new(item.size[0] - 0.1, 0.16), Vec3::new(0.0, 1.62, 0.269))),
+        "pinball" => Some(("SILVER BALL", 0x3a1a6a, Vec2::new(item.size[0] - 0.07, 0.58), Vec3::new(0.0, 1.33, -item.size[2] * 0.5 + 0.234))),
+        _ => None,
+    } {
         let (mesh, material) = stage.pictures.entry(item.key).or_insert_with(|| {
-            let mut c = Canvas::new(464, 128, hex(0x2a1a6a));
-            for k in 0..9 { c.line(Vec2::new(0.0, 14.0 + k as f32 * 13.0), Vec2::new(464.0, 14.0 + k as f32 * 13.0), 3.0, hex(0xff2a9a), 0.25 + 0.07 * k as f32) }
-            c.text(Vec2::new(236.0, 70.0), "STATIC", 92.0, 420.0, Side::Middle, hex(0xff2a7a));
-            c.text(Vec2::new(231.0, 65.0), "STATIC", 92.0, 420.0, Side::Middle, hex(0xf2fdff));
+            let mut c = Canvas::new(464, (464.0 * size.y / size.x) as usize, hex(paint));
+            let mid = c.h as f32 * 0.5;
+            if c.h > 200 {
+                // A moon, and a ball that flies past it.
+                c.disc(Vec2::new(232.0, mid), mid * 0.86, hex(0xffb84a), 1.0);
+                c.disc(Vec2::new(300.0, mid - 26.0), mid * 0.74, hex(paint) * 0.8, 1.0);
+                for k in 0..9 { c.disc(Vec2::new(60.0 + k as f32 * 38.0, mid + 120.0 - k as f32 * 22.0), 5.0 + k as f32 * 2.6, Vec3::splat(0.75), 0.12 + k as f32 * 0.09) }
+            }
+            if c.h < 200 { for k in 0..9 { c.line(Vec2::new(0.0, 14.0 + k as f32 * 13.0), Vec2::new(464.0, 14.0 + k as f32 * 13.0), 3.0, hex(0xff2a9a), 0.25 + 0.07 * k as f32) } }
+            c.text(Vec2::new(236.0, mid + 4.0), name, 82.0, 420.0, Side::Middle, hex(0xff2a7a));
+            c.text(Vec2::new(231.0, mid), name, 82.0, 420.0, Side::Middle, hex(0xf2fdff));
             (meshes.add(Rectangle::from_size(size)), materials.add(StandardMaterial { base_color_texture: Some(images.add(c.image(false))), base_color: LinearRgba::rgb(1.4, 1.4, 1.4).into(), unlit: true, ..default() }))
         }).clone();
-        commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, 1.62, 0.269), NotShadowCaster, ChildOf(root)));
+        commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at), NotShadowCaster, ChildOf(root)));
     }
     if item.key.starts_with("poster_") {
         let (mesh, material) = stage.pictures.entry(item.key).or_insert_with(|| (meshes.add(Rectangle::new(item.size[0] - 0.03, item.size[1] - 0.03)), materials.add(StandardMaterial { base_color_texture: Some(images.add(poster(item.key).image(false))), perceptual_roughness: 0.7, ..default() }))).clone();

@@ -469,7 +469,7 @@ impl Game {
                     return;
                 }
                 self.pass_on();
-                if c % 13 == 0 {
+                if c.is_multiple_of(13) {
                     self.pass_on();
                 }
             }
@@ -743,7 +743,7 @@ mod tests {
         let mut g = Game::default();
         assert_eq!(g.moves().len(), 20);
         let sq = |s: &str| { let b = s.as_bytes(); (b[1] - b'1') * 8 + b[0] - b'a' };
-        let mut go = |g: &mut Game, m: &str| g.play(g.turn as usize, Move::Step { from: sq(&m[..2]), to: sq(&m[2..]) });
+        let go = |g: &mut Game, m: &str| g.play(g.turn as usize, Move::Step { from: sq(&m[..2]), to: sq(&m[2..]) });
         // Three leaps and a mate; and nobody moves twice or through others.
         assert!(!go(&mut g, "e2e5") && !go(&mut g, "a1a3") && !go(&mut g, "e7e5"));
         for m in ["f2f3", "e7e5", "g2g4", "d8h4"] { assert!(go(&mut g, m), "{m}") }

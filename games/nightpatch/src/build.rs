@@ -694,7 +694,7 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
                 s.slab(Matte, v(x, y, d * 0.5 + 0.004), v(0.05, 0.05, 0.006), 0.002, hex(t));
             }
         }
-        ("arcade", _) => {
+        ("arcade" | "arcade_duo", _) => {
             for x in [-1.0, 1.0] {
                 let x = x * (w * 0.5 - 0.012);
                 for (y, z, sy, sz) in [(0.45, 0.0, 0.9, 0.74), (1.1, -0.1, 0.5, 0.54), (1.53, -0.04, 0.44, 0.62)] {
@@ -705,9 +705,14 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
             s.slab(Satin, v(0.0, 0.42, -0.02), v(w - 0.05, 0.84, 0.66), 0.004, black);
             s.with(at(v(0.0, 0.9, 0.2)) * turn(Vec3::X, 0.18), |s| {
                 s.slab(Satin, Vec3::ZERO, v(w - 0.05, 0.05, 0.32), 0.008, hex(0x25272e));
-                s.stick(Metal, v(-0.17, 0.02, 0.0), v(-0.17, 0.09, 0.0), 0.006, steel).ball(Gloss, v(-0.17, 0.1, 0.0), Vec3::splat(0.042), hex(0xff3040));
-                for (k, t) in [0xffe04a, 0x35b6ff, 0xff4d3d, 0x67e84f].into_iter().enumerate() {
-                    s.rod(Glow, v(0.03 + (k % 3) as f32 * 0.075, 0.024, if k == 3 { 0.06 } else { -0.02 }), 0.02, 0.014, hex(t) * 0.5);
+                // One stick and three buttons for each of two players.
+                let wide = w * 0.25;
+                for (mid, ball) in [(-wide, 0x2fe6ff), (wide, 0xff9a3a)] {
+                    let x = mid - wide * 0.45;
+                    s.stick(Metal, v(x, 0.02, 0.02), v(x, 0.09, 0.02), 0.006, steel).ball(Gloss, v(x, 0.1, 0.02), Vec3::splat(0.04), hex(ball));
+                    for (k, t) in [0xffe04a, 0xff4d3d, 0x67e84f].into_iter().enumerate() {
+                        s.rod(Glow, v(mid + wide * (0.12 + k as f32 * 0.3), 0.024, 0.03 - (k % 2) as f32 * 0.035), 0.016, 0.014, hex(t) * 0.5);
+                    }
                 }
             });
             s.slab(Satin, v(0.0, 1.2, -0.2), v(w - 0.05, 0.62, 0.3), 0.004, black);

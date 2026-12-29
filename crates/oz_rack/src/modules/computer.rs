@@ -2,7 +2,7 @@
 //! knobs for everything that is plugged into it.
 
 use super::kit::*;
-use crate::score::{At, BAR, Event, NOWHERE, REST, TICKS, TRACKS, VOLTS};
+use crate::score::{BAR, Event, NOWHERE, REST, TICKS, TRACKS, VOLTS};
 
 const HANDS: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8"];
 /// Notes that sound at once, on all tracks together.
@@ -130,18 +130,14 @@ pub fn all() -> Vec<Def> {
                             }
                         }
                     }
-                    let Some(At { pattern, tick: here, mutes, .. }) = at else { continue };
-                    let Some(pattern) = song.patterns.get(pattern) else { continue };
-                    for (t, part) in pattern.parts.iter().enumerate().take(TRACKS) {
-                        if mutes >> t & 1 == 1 || song.tracks.get(t).is_some_and(|t| t.mute) {
+                    let Some(at) = at else { continue };
+                    let solo = song.tracks.iter().any(|t| t.solo);
+                    for t in 0..TRACKS {
+                        if at.mutes >> t & 1 == 1 || song.tracks.get(t).is_some_and(|t| t.mute || solo && !t.solo) {
                             p.end(|s| s.track as usize == t && s.off != NEVER);
                             continue;
                         }
-                        for n in &part.notes {
-                            if song.swung(n.at) == here {
-                                p.start(t, n.note, n.vel, tick + n.long as u64);
-                            }
-                        }
+                        song.starts(t, &at, |note, vel, long| p.start(t, note, vel, tick + long as u64));
                     }
                 }
                 p.last = Some(now);

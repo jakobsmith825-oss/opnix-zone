@@ -2,8 +2,11 @@
 //! and in which order, whose turn it is, and what is on the screen or the board. All of it is
 //! plain data that only [`Say`]s change, so everybody sees the same.
 
-use crate::tables::{Game, Move};
-use oz_rack::score::{BAR, FULL, Lane, MOST_LANES, MOST_NOTES, PATTERNS, Part, Pattern, REST, Row, STEPS, Song, TRACKS, Tone};
+use crate::{
+    cabinet::{Cab, Stage},
+    tables::{Game, Move},
+};
+use oz_rack::score::{BAR, FULL, Lane, MOST_LANES, MOST_NOTES, PATTERNS, Part, Pattern, REST, Row, STEPS, Song, TRACKS, Tone, Track};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,32 +22,47 @@ pub struct Shared {
 pub enum What {
     Song(Box<Song>, View),
     Game(Box<Game>),
+    /// An arcade machine, and what each player holds down.
+    Arcade(Box<Cab>, [u8; 2]),
 }
 
 /// What the computer's screen shows: the same for everybody who looks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct View {
+    /// 0: notes, 1: the song, 2: tracks.
+    pub tab: u8,
     pub track: u8,
     pub pattern: u8,
-    /// Which two bars.
+    /// How many bars are in sight, and which of these pages.
+    pub zoom: u8,
     pub page: u8,
     /// The lowest note in sight.
     pub low: u8,
+    /// Only notes of the scale.
+    pub fold: bool,
+    /// The other tracks shine through.
+    pub ghosts: bool,
     /// 0: how hard; from 1 on the knobs.
     pub lane: u8,
-    /// How long a new note is, in steps.
-    pub long: u8,
+    /// Pen, picker, rubber.
+    pub tool: u8,
+    /// The grid notes keep to: which of `computer::SNAPS`.
+    pub snap: u8,
+    /// What a new note is: how long in ticks, how hard, and which chord it brings along.
+    pub long: u16,
+    pub vel: u8,
+    pub chord: u8,
     pub row: u8,
     pub rec: bool,
-    /// The list of knobs is open, from this one on.
-    pub list: Option<u16>,
+    /// Which knobs of what is plugged in are in sight.
+    pub panel: u8,
     /// Where the pointer is, in thousandths.
     pub mouse: [u16; 2],
 }
 
 impl Default for View {
     fn default() -> Self {
-        Self { track: 0, pattern: 0, page: 0, low: 48, lane: 0, long: 1, row: 0, rec: false, list: None, mouse: [500, 500] }
+        Self { tab: 0, track: 0, pattern: 0, zoom: 2, page: 0, low: 48, fold: false, ghosts: true, lane: 0, tool: 0, snap: 2, long: 24, vel: 100, chord: 0, row: 0, rec: false, panel: 0, mouse: [500, 500] }
     }
 }
 
@@ -58,6 +76,10 @@ pub enum Say {
     Song(Edit),
     /// `seat`: which player moves.
     Play { seat: u8, go: Move },
+    /// How the game in an arcade machine stands, from whoever runs it: the first who came.
+    Frame(Box<Cab>),
+    /// What a player at an arcade machine holds down now.
+    Hands { seat: u8, bits: u8 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,7 +93,8 @@ pub enum Edit {
     Knob { pattern: u8, track: u8, knob: String, on: bool },
     Pattern { to: u8, pattern: Box<Pattern> },
     Bars { pattern: u8, bars: u8 },
-    Mute { track: u8, on: bool },
+    /// Its name, and everything done to it on the way out.
+    Track { track: u8, to: Track },
     Rows(Vec<Row>),
     Set { again: bool, swing: u8, key: u8, scale: u8 },
     Cue { song: bool, from: u16, bar: u32, now: u32 },
@@ -84,6 +107,8 @@ pub fn new(key: &str) -> Option<Box<Shared>> {
         "computer" => What::Song(Box::default(), View::default()),
         "games_table" => What::Game(Box::default()),
         "dartboard" => What::Game(Box::new(Game::darts())),
+        "pinball" => What::Arcade(Box::new(Cab::pinball()), [0; 2]),
+        k if crate::arcade::is_arcade(k) => What::Arcade(Box::default(), [0; 2]),
         _ => return None,
     };
     Some(Box::new(Shared { queue: vec![], what, rev: 0 }))
@@ -96,6 +121,7 @@ impl Shared {
         self.what = match (key, self.what) {
             ("computer", What::Song(s, v)) => What::Song(Box::new(s.fixed()), v.fixed()),
             ("games_table" | "dartboard", What::Game(g)) => What::Game(Box::new(g.fixed()?)),
+            (k, What::Arcade(c, h)) if crate::arcade::is_arcade(k) => What::Arcade(Box::new(c.fixed()?), h),
             _ => return new(key).map(|s| *s),
         };
         Some(self)
@@ -109,6 +135,10 @@ impl Shared {
         match &self.what { What::Game(g) => Some(g), _ => None }
     }
 
+    pub fn arcade(&self) -> Option<(&Cab, &[u8; 2])> {
+        match &self.what { What::Arcade(c, h) => Some((c, h)), _ => None }
+    }
+
     pub fn seat(&self, who: u8) -> Option<usize> {
         self.queue.iter().position(|w| *w == who)
     }
@@ -120,7 +150,8 @@ impl Shared {
             Say::Sit(w) => *w == who,
             Say::Leave(w) => *w == who || who == 0,
             Say::Pass => self.seat(who) == Some(0) || who == 0,
-            Say::View(_) | Say::Song(_) => self.seat(who) == Some(0),
+            Say::View(_) | Say::Song(_) | Say::Frame(_) => self.seat(who) == Some(0),
+            Say::Hands { seat, .. } => self.seat(who) == Some(*seat as usize),
             Say::Play { seat, go } => match go {
                 // (Another game, or the same again: anybody who sits there.)
                 Move::New { .. } => self.seat(who).is_some(),
@@ -139,6 +170,10 @@ impl Shared {
             (Say::Leave(who), _) => {
                 let n = self.queue.len();
                 self.queue.retain(|w| w != who);
+                if let What::Arcade(cab, hands) = &mut self.what {
+                    *hands = [0; 2];
+                    if self.queue.is_empty() { cab.stage = Stage::Choose }
+                }
                 n != self.queue.len()
             }
             (Say::Pass, What::Song(..)) if self.queue.len() > 1 => {
@@ -151,6 +186,18 @@ impl Shared {
             }
             (Say::Song(edit), What::Song(song, _)) => edit.apply(song),
             (Say::Play { seat, go }, What::Game(g)) => g.play(*seat as usize, *go),
+            (Say::Frame(new), What::Arcade(cab, _)) => match (**new).clone().fixed() {
+                // (A pinball table stays one.)
+                Some(new) if (new.game == crate::cabinet::Kind::Pinball) == (cab.game == crate::cabinet::Kind::Pinball) => {
+                    **cab = new;
+                    true
+                }
+                _ => false,
+            },
+            (Say::Hands { seat, bits }, What::Arcade(_, hands)) if *seat < 2 => {
+                hands[*seat as usize] = *bits;
+                true
+            }
             _ => false,
         };
         if done {
@@ -171,10 +218,13 @@ impl View {
     pub fn fixed(mut self) -> Self {
         self.track = self.track.min(TRACKS as u8 - 1);
         self.pattern = self.pattern.min(PATTERNS as u8 - 1);
-        self.page = self.page.min(3);
-        self.low = self.low.min(108);
+        self.zoom = if matches!(self.zoom, 1 | 2 | 4 | 8) { self.zoom } else { 2 };
+        self.page = self.page.min(8 / self.zoom - 1);
+        (self.tab, self.tool, self.snap, self.chord) = (self.tab.min(2), self.tool.min(2), self.snap.min(7), self.chord.min(7));
+        self.vel = self.vel.clamp(1, 127);
+        self.low = self.low.min(104);
         self.lane = self.lane.min(MOST_LANES as u8);
-        self.long = self.long.clamp(1, 64);
+        self.long = self.long.clamp(1, 1536);
         self.mouse = self.mouse.map(|m| m.min(1000));
         self
     }
@@ -242,7 +292,12 @@ impl Edit {
                 true
             }
             Edit::Bars { pattern, bars } => song.patterns.get_mut(*pattern as usize).map(|p| p.bars = (*bars).clamp(1, oz_rack::score::MOST_BARS)).is_some(),
-            Edit::Mute { track, on } => song.tracks.get_mut(*track as usize).map(|t| t.mute = *on).is_some(),
+            Edit::Track { track, to } => {
+                let Some(t) = song.tracks.get_mut(*track as usize) else { return false };
+                t.clone_from(to);
+                *song = std::mem::take(song).fixed();
+                true
+            }
             Edit::Rows(rows) => {
                 song.rows.clone_from(rows);
                 *song = std::mem::take(song).fixed();
@@ -268,7 +323,7 @@ impl Edit {
         Some(match self {
             Edit::Pattern { to, .. } => Edit::Pattern { to: *to, pattern: Box::new(song.patterns.get(*to as usize)?.clone()) },
             Edit::Bars { pattern, .. } => Edit::Bars { pattern: *pattern, bars: song.patterns.get(*pattern as usize)?.bars },
-            Edit::Mute { track, .. } => Edit::Mute { track: *track, on: song.tracks.get(*track as usize)?.mute },
+            Edit::Track { track, .. } => Edit::Track { track: *track, to: song.tracks.get(*track as usize)?.clone() },
             Edit::Rows(_) => Edit::Rows(song.rows.clone()),
             Edit::Set { .. } => Edit::Set { again: song.again, swing: song.swing, key: song.key, scale: song.scale },
             Edit::Cue { .. } => return None,

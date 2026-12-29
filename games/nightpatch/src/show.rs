@@ -50,6 +50,7 @@ pub struct Picture {
     /// What only changes when somebody does something, and what it was like when it was painted.
     base: Canvas,
     like: Like,
+    screen: computer::Screen,
     /// Shows the computer instead of its own picture.
     mirror: bool,
 }
@@ -58,7 +59,6 @@ pub struct Picture {
 enum Like {
     #[default]
     Nothing,
-    Computer(u32, Box<Info>),
     Game(u32, Box<Eyes>),
 }
 
@@ -159,7 +159,7 @@ pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, m
             let ahead = at * Transform::from_xyz(0.0, 0.0, if item.key == "dancefloor" { 0.5 } else { 0.35 });
             commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, if item.key == "projector" { Transform::from_xyz(0.0, 0.0, 0.5) } else { ahead }, ChildOf(if item.key == "projector" { screen } else { root }))).id()
         });
-        commands.entity(screen).insert(Picture { id, key: item.key, image, material, canvas, next: 0.0, said: None, glimmer, base: Canvas::new(1, 1, Vec3::ZERO), like: Like::Nothing, mirror: false });
+        commands.entity(screen).insert(Picture { id, key: item.key, image, material, canvas, next: 0.0, said: None, glimmer, base: Canvas::new(1, 1, Vec3::ZERO), like: Like::Nothing, screen: default(), mirror: false });
     }
     match item.key {
         "spot" | "laser" | "tubes" => {
@@ -313,7 +313,7 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         }
         let p = &mut *p;
         // (Not all in the same frame.)
-        p.next = now + if far < 5.0 { 0.045 } else { 0.09 } + 0.004 * (p.id % 5) as f32;
+        p.next = now + if me.desk == Some(p.id) || me.arcade == Some(p.id) { 0.015 } else if far < 5.0 { 0.045 } else { 0.09 } + 0.004 * (p.id % 5) as f32;
         let thing = session.studio.things.get(&p.id);
         let paper = matches!(p.key, "whiteboard" | "stand_music" | "tape");
         if matches!(p.key, "tv" | "oldtv" | "wallscreen" | "projector") {
@@ -333,20 +333,29 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         }
         let shared = thing.and_then(|t| t.shared.as_ref());
         if let Some((s, song, view)) = shared.and_then(|s| s.song().map(|(song, v)| (s, song, v))) {
-            let info = Info::of(&session, p.id, pad.device.is_pad());
-            let like = Like::Computer(s.rev, Box::new(info));
-            let same = p.like == like;
-            let Like::Computer(_, info) = &like else { continue };
-            if same && !info.moves() {
-                continue;
-            }
-            if !same {
+            let info = Info::of(&session, p.id, (me.desk == Some(p.id)).then_some(&*desk));
+            if p.base.w != p.canvas.w {
                 p.base = Canvas::new(p.canvas.w, p.canvas.h, Vec3::ZERO);
-                computer::paint(&mut p.base, song, &view, info);
             }
-            p.canvas.px.clone_from(&p.base.px);
-            computer::paint_now(&mut p.canvas, song, &view, info, sound.view.lock().map_or(0.0, |v| v.beat), now);
-            p.like = like;
+            let _ = s;
+            let beat = sound.view.lock().map_or(0.0, |v| v.beat);
+            let dirty = p.screen.paint(&mut p.base, &mut p.canvas, song, &view, &info, &computer::live(&session, &sound, p.id, beat, now));
+            // (Only what has changed: it is a big picture.)
+            if let Some(mut image) = images.get_mut(&p.image) && let Some(data) = image.data.as_mut() {
+                for d in dirty {
+                    for y in d[1]..d[3] {
+                        for x in d[0]..d[2] {
+                            let (c, at) = (p.canvas.px[y * p.canvas.w + x], (y * p.canvas.w + x) * 4);
+                            for k in 0..3 { data[at + k] = (c[k].clamp(0.0, 1.0).sqrt() * 255.0) as u8 }
+                        }
+                    }
+                }
+            }
+            materials.get_mut(&p.material).map(|m| m.into_inner());
+            if let Some(Ok(mut l)) = p.glimmer.map(|e| lights.get_mut(e)) {
+                (l.color, l.intensity) = (Color::linear_rgb(0.3, 0.42, 0.62), 1500.0);
+            }
+            continue;
         } else if let Some((s, g)) = shared.and_then(|s| Some((s, s.game()?))) {
             let Some(eyes) = tables.eyes(&session, p.id, &me, &desk) else { continue };
             let like = Like::Game(s.rev, Box::new(eyes));
@@ -359,7 +368,7 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
             p.like = like;
         }
         let words = thing.map_or(String::new(), |t| t.words.clone());
-        if shared.is_some() {
+        if shared.is_some_and(|s| s.arcade().is_none()) {
         } else if paper {
             if p.said.as_ref() == Some(&words) {
                 continue;
@@ -369,7 +378,7 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
             let (look, beat, per) = sound.view.lock().map_or((None, 0.0, false), |v| (sound.patch.slot(p.id).and_then(|s| v.looks.get(s)).map(|l| (l.leds[0], l.leds[1], l.leds[2], l.screen)), v.beat, session.studio.playing));
             let beat = if per { beat as f32 } else { now * 1.6 };
             match p.key {
-                "arcade" => if game.id == Some(p.id) { game.draw(&mut p.canvas) } else { crate::arcade::waiting(&mut p.canvas, now, &words, thing.is_none_or(|t| t.on)) },
+                k if crate::arcade::is_arcade(k) => game.draw(&mut p.canvas, p.id, &session, &me, pad.device.is_pad(), now),
                 "dancefloor" => tiles(&mut p.canvas, beat, thing.is_none_or(|t| t.on), thing.map_or(11, |t| t.color)),
                 "clock_beat" => counter(&mut p.canvas, beat, session.studio.bpm, session.studio.playing),
                 "laptop" => roll(&mut p.canvas, beat),
@@ -400,7 +409,7 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         if let Some(Ok(mut l)) = p.glimmer.map(|e| lights.get_mut(e)) {
             let c = sum / p.canvas.px.len() as f32;
             l.color = LinearRgba::rgb(c.x + 0.001, c.y + 0.001, c.z + 0.001).into();
-            l.intensity = 34_000.0 * match p.key { "wallscreen" | "projector" => 3.2, "tv" => 1.6, "arcade" => 0.5, "computer" => 0.35, "dancefloor" => 1.4, _ => 0.6 };
+            l.intensity = 34_000.0 * match p.key { "wallscreen" | "projector" => 3.2, "tv" => 1.6, "arcade" | "pinball" => 0.5, "arcade_duo" => 0.9, "arcade_table" => 0.4, "computer" => 0.35, "dancefloor" => 1.4, _ => 0.6 };
         }
     }
 }
