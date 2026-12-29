@@ -15,7 +15,7 @@ games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
   reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
-  hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net and oz_engine
+  hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net, oz_shell and oz_engine
   opnix_zone   every game in one program, and the shelf to pick them from
 vendor/
   bevy_winit   Bevy's own, plus handing the window from one app to the next
@@ -37,6 +37,8 @@ closes**. `oz_shell` is what they share:
   shaders there are ready. Nothing can be pressed meanwhile.
 * **What is about the player** (`shared`): name, volume, fullscreen and vsync are one file,
   `shared.txt`. Each game lays it over its own settings on loading and puts it back on saving.
+* A game on `oz_engine` has all of this from `start::EnginePlugin`; it only has to leave with
+  `Leave::Home`, and to put `oz_input`'s `GatherInput` after `oz_shell::Deaf`.
 * `launched()` and `quit_label()`: whether there is a shelf to go back to, and what to call the
   way out.
 

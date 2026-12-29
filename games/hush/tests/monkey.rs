@@ -145,7 +145,7 @@ fn play(seed: u64) {
             check(&game, &format!("game {seed}, floor {} (from {floor}), second {:.1}, page {:?}", game.floor.number, step as f32 * STEP, game.pages.last().map(|p| &p.page)));
         }
         // Down again: there is more to break there.
-        game.leave = false;
+        game.leave = None;
         if game.in_town() && !game.paused() && floor > 0 && step % 600 == 0 {
             game.enter(floors[rng.below(floors.len())]);
         }

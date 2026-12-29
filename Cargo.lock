@@ -2762,6 +2762,7 @@ dependencies = [
  "oz_engine",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "oz_sound",
  "serde",
  "serde_json",
@@ -3969,11 +3970,13 @@ name = "opnix_zone"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "hush",
  "iron_town",
  "ledge",
  "oz_arcade",
  "oz_client",
  "oz_core",
+ "oz_engine",
  "oz_input",
  "oz_shell",
  "oz_sim",
@@ -4063,6 +4066,7 @@ dependencies = [
  "bevy",
  "oz_core",
  "oz_input",
+ "oz_shell",
  "oz_sound",
  "ttf-parser",
 ]

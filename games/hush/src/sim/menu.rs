@@ -1462,10 +1462,10 @@ impl Game {
                     Pause::Mirror => self.open(Page::Mirror(0)),
                     Pause::Settings => self.settings = true,
                     Pause::Help => self.open(Page::Help),
-                    Pause::Leave => {
+                    Pause::Leave(to) => {
                         self.keep_body();
                         self.fx.push(Fx::Saved);
-                        self.leave = true;
+                        self.leave = Some(to);
                     }
                     Pause::Again => {
                         (self.place, self.kept) = (None, None);
@@ -1623,7 +1623,8 @@ impl Game {
         if self.save.ending.is_some() && self.me == 0 {
             rows.push((row("BEGIN AGAIN, AS STRONG AS YOU ARE"), Pause::Again));
         }
-        rows.push((row("SAVE AND LEAVE"), Pause::Leave));
+        rows.push((Row { right: "SAVES FIRST".into(), ..row("TO THE TITLE") }, Pause::Leave(Leave::Title)));
+        rows.push((Row { right: "SAVES FIRST".into(), ..row(oz_shell::quit_label()) }, Pause::Leave(Leave::Game)));
         rows
     }
 
@@ -1962,7 +1963,16 @@ enum Pause {
     Settings,
     Help,
     Again,
-    Leave,
+    Leave(Leave),
+}
+
+/// Where someone goes who leaves the evening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    /// To the title.
+    Title,
+    /// Out of the game: to the shelf with all of them, where there is one.
+    Game,
 }
 
 /// The rows of one side of the mirror.
@@ -2087,7 +2097,7 @@ impl Front {
         match self.page {
             FrontPage::Title => {
                 v.title = "HUSH".into();
-                v.rows = ["PLAY", "PLAY WITH FRIENDS", "HOW TO PLAY", "SETTINGS", "QUIT"].map(row).to_vec();
+                v.rows = ["PLAY", "PLAY WITH FRIENDS", "HOW TO PLAY", "SETTINGS", oz_shell::quit_label()].map(row).to_vec();
                 v.hint = "(A) CHOOSE".into();
             }
             FrontPage::Help => help(&mut v, self.at),

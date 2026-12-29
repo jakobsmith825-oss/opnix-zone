@@ -126,6 +126,7 @@ pub struct Shared {
 ```
 
 * `pub fn load() -> Self` - Before there was a shared file, each game kept its own: the first one found counts.
+* `pub fn kept() -> Option<Self>` - The same, or nothing where nothing was ever set.
 * `pub fn save(&self)`
 * `pub fn name_or(&self, own: &str, most: usize) -> String` - A game's own field for the name may be shorter (`most`) and starts out as `own`.
 * `pub fn rename(&mut self, name: &str, own: &str, most: usize)` - Takes a name back from such a field. One that was only cut short stays as long as it was.

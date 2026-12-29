@@ -157,7 +157,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::capture`](oz_engine.md#oz_enginecapture): Pictures and timings, for checking a game without somebody there to look. Nothing happens unless it is asked for:
 * [`oz_engine::clipboard`](oz_engine.md#oz_engineclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
 * [`oz_engine::eye`](oz_engine.md#oz_engineeye): A camera for the world that looks after itself. Spawn [`WorldEye`] and turn it as you like: its picture is made, kept the right size and shown by [`crate::present`]; how much detail there is follows what the machine can manage ([`crate::pace`]), and what cannot be seen from it is not drawn ([`crate::lod`]).
-* [`oz_engine::files`](oz_engine.md#oz_enginefiles): Where a game keeps what is the user's.
+* [`oz_engine::files`](oz_engine.md#oz_enginefiles): Where a game keeps what is the user's: a folder of its own in this one.
 * [`oz_engine::frugal`](oz_engine.md#oz_enginefrugal): What Bevy hands to the graphics card that these games are better off without.
 * [`oz_engine::lean`](oz_engine.md#oz_enginelean): The light on everything, for as little as it can be had.
 * [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
@@ -169,7 +169,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
 * [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
 * [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
-* [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with.
+* [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 * [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_engine::typeface`](oz_engine.md#oz_enginetypeface): The game's own typeface, built in code like everything else.
 * [`oz_engine::warmup`](oz_engine.md#oz_enginewarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.

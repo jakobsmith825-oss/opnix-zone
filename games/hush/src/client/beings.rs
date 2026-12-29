@@ -2616,19 +2616,29 @@ pub fn dressed_all() -> impl Iterator<Item = &'static Shape> {
 }
 
 /// Sculpts what walks below in the background, those met first, first. It keeps out of the
-/// way of the picture: one thread, and a breath between each.
-pub fn begin() {
-    std::thread::spawn(|| {
+/// way of the picture: one thread, and a breath between each. It stops when what this gives is
+/// dropped, which is when the game is left.
+pub fn begin() -> Arc<()> {
+    let here = Arc::new(());
+    let wanted = Arc::downgrade(&here);
+    std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(2));
         for n in 0..DRESSING {
+            if wanted.strong_count() == 0 {
+                return;
+            }
             dressed(n);
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
         for kind in Kind::all() {
+            if wanted.strong_count() == 0 {
+                return;
+            }
             made(kind);
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
     });
+    here
 }
 
 /// One of those on the shelves of the crypt.

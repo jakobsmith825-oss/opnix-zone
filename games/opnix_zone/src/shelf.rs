@@ -215,7 +215,7 @@ fn frame(time: Res<Time>, cursor: Res<Cursor>, windows: Query<&Window, With<Prim
         lens.fov = 2.0 * ((WIDE * 0.5).tan() * size.y / size.x).atan();
     }
     *lean += (place(cursor.game) * 0.04 - *lean) * (1.0 - (-time.delta_secs() * 4.0).exp());
-    let far = (APART * room() + 0.6) * 0.5 / (WIDE * 0.5).tan();
+    let far = (APART * room() + 1.6) * 0.5 / (WIDE * 0.5).tan();
     let now = time.elapsed_secs();
     let eye = Vec3::new(*lean * 2.0 + (now * 0.21).sin() * 0.25, far * 0.24 + (now * 0.17).sin() * 0.12, far * 0.97);
     *at = Transform::from_translation(eye).looking_at(Vec3::new(*lean, -0.55, 0.0), Vec3::Y);

@@ -2,6 +2,7 @@
 
 use crate::sim::menu::{Row, Shape, Tone, View};
 use bevy::prelude::*;
+use oz_shell::Shared;
 use oz_input::hands::{Action, ActionMap, Bind, Devices, map::Slot};
 use std::path::PathBuf;
 
@@ -214,6 +215,11 @@ impl Default for Options {
 /// Which arrangement of the pad the settings were written for.
 const LAYOUT: &str = "layout=2";
 
+/// With a folder of its own (`HUSH_HOME`) nothing of the player's other games is touched.
+fn kept_apart() -> bool {
+    std::env::var_os("HUSH_HOME").is_some()
+}
+
 /// Where delvers and settings live.
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("HUSH_HOME") {
@@ -254,10 +260,29 @@ impl Options {
 
     pub fn load() -> Self {
         let mut o = Self::default();
-        let Ok(text) = std::fs::read_to_string(Self::file()) else { return o };
-        o.read(&text);
-        o.binds.untangle();
+        if let Ok(text) = std::fs::read_to_string(Self::file()) {
+            o.read(&text);
+            o.binds.untangle();
+        }
+        if !kept_apart() && let Some(shared) = Shared::kept() {
+            o.take(&shared);
+        }
         o
+    }
+
+    fn set(&mut self, set: Set, to: i32) {
+        self.now[set as usize] = KNOBS[set as usize].kind.hold(to);
+    }
+
+    /// What the player set for every game counts here as well.
+    fn take(&mut self, shared: &Shared) {
+        self.set(Set::Volume, (shared.volume * 100.0).round() as i32);
+        self.set(Set::Full, i32::from(shared.fullscreen));
+        self.set(Set::Vsync, i32::from(shared.vsync));
+    }
+
+    fn give(&self, shared: &mut Shared) {
+        (shared.volume, shared.fullscreen, shared.vsync) = (self.part(Set::Volume), self.on(Set::Full), self.on(Set::Vsync));
     }
 
     fn read(&mut self, text: &str) {
@@ -294,6 +319,14 @@ impl Options {
         let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, self.write()));
         if let Err(error) = written {
             warn!("Could not keep the settings: {error}");
+        }
+        if !kept_apart() {
+            let was = Shared::load();
+            let mut shared = was.clone();
+            self.give(&mut shared);
+            if shared != was || Shared::kept().is_none() {
+                shared.save();
+            }
         }
     }
 
@@ -475,6 +508,17 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_set_for_every_game_counts_here() {
+        let mut o = Options::default();
+        let theirs = Shared { name: "ROWAN".into(), volume: 0.35, fullscreen: true, vsync: false };
+        o.take(&theirs);
+        assert_eq!((o.n(Set::Volume), o.on(Set::Full), o.on(Set::Vsync)), (35, true, false));
+        let mut back = Shared { name: "ROWAN".into(), ..Shared::default() };
+        o.give(&mut back);
+        assert_eq!(back, theirs);
+    }
 
     #[test]
     fn no_two_things_share_a_button() {

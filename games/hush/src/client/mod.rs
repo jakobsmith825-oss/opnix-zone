@@ -6,6 +6,7 @@ mod armour;
 mod beings;
 mod signs;
 mod book;
+pub mod cover;
 mod dev;
 mod eye;
 mod friends;
@@ -35,7 +36,7 @@ use crate::sim::{
     Fx, Game, Input, Snd,
     map::Floor,
     game::{Door as DoorSeen, DoorAsk, STEP},
-    menu::{Front, FrontDoes, FrontPage, MenuInput, With as Whose},
+    menu::{Front, FrontDoes, FrontPage, Leave, MenuInput, With as Whose},
     save::{SLOTS, Save},
     town,
 };
@@ -246,6 +247,7 @@ pub fn run() {
     let o = Options::load();
     let mut app = App::new();
     app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), ..EnginePlugin::new("HUSH") });
+    app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
     app.add_plugins((PresentPlugin, InputPlugin));
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
@@ -612,8 +614,9 @@ fn afterwards(play: &mut Play, o: &Options, rumble: &mut Rumble, dt: f32) {
             rumble.kick(0.34, 0.0, 0.09);
         }
     }
-    if left {
+    if let Some(to) = left {
         play.go_home();
+        play.quit = to == Leave::Game;
     } else if saved {
         play.keep();
     }
@@ -684,13 +687,13 @@ fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<
     }
 }
 
-fn leave(mut play: ResMut<Play>, mut closing: MessageReader<bevy::window::WindowCloseRequested>, mut exit: MessageWriter<AppExit>) {
+fn leave(mut play: ResMut<Play>, mut closing: MessageReader<bevy::window::WindowCloseRequested>, mut leaves: MessageWriter<oz_shell::Leave>) {
     if closing.read().next().is_some() {
         // Friends are told, rather than left to wonder.
         play.go_home();
     }
-    if play.quit {
-        exit.write(AppExit::Success);
+    if std::mem::take(&mut play.quit) {
+        leaves.write(oz_shell::Leave::Home);
     }
 }
 

@@ -320,14 +320,7 @@ pub struct EyePlugin;
 
 ## `oz_engine::files`
 
-Where a game keeps what is the user's.
-
-```rust
-pub fn config_dir() -> Option<PathBuf>
-```
-
-The engine's folder in the user's config directory. A game with files of its own puts them in
-a folder in it.
+Where a game keeps what is the user's: a folder of its own in this one.
 
 
 ## `oz_engine::frugal`
@@ -1008,11 +1001,12 @@ in when they are ready: there is no music for the first second or so.
 
 ## `oz_engine::start`
 
-What every game begins with.
+What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's
+own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 
 ```rust
 pub struct EnginePlugin {
-    /// What the window is called.
+    /// What the window is called when the game is started by itself.
     pub title: String,
     /// Waits for the screen, so that no picture is torn.
     pub vsync: bool,
@@ -1022,18 +1016,14 @@ pub struct EnginePlugin {
 }
 ```
 
-Bevy with the engine's own drawing on top of it, and a window. Add one of
+Bevy with the engine's own drawing on top of it, and a window: the shelf's, when it was picked there. Add one of
 [`crate::present::PresentPlugin`] and [`crate::present::PresentOverPlugin`] to it, and
 `oz_input`'s `InputPlugin`.
 
-* `pub fn new(title: impl Into<String>) -> Self`
+* `pub fn new(title: impl Into<String>) -> Self` - With the window as the player likes it in every game.
 
 ```rust
 pub fn present_mode(vsync: bool) -> PresentMode
-```
-
-```rust
-pub fn window_mode(fullscreen: bool) -> WindowMode
 ```
 
 

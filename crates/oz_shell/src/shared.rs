@@ -34,8 +34,13 @@ pub fn config_dir() -> Option<PathBuf> {
 impl Shared {
     /// Before there was a shared file, each game kept its own: the first one found counts.
     pub fn load() -> Self {
-        let Some(dir) = config_dir() else { return Self::default() };
-        ["shared.txt", "settings.txt", "slipstone/settings.txt"].iter().find_map(|file| fs::read_to_string(dir.join(file)).ok()).map_or_else(Self::default, |text| Self::parse(&text))
+        Self::kept().unwrap_or_default()
+    }
+
+    /// The same, or nothing where nothing was ever set.
+    pub fn kept() -> Option<Self> {
+        let dir = config_dir()?;
+        ["shared.txt", "settings.txt", "slipstone/settings.txt"].iter().find_map(|file| fs::read_to_string(dir.join(file)).ok()).map(|text| Self::parse(&text))
     }
 
     /// Anything missing or odd in the file keeps its default.

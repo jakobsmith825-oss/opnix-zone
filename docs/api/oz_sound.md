@@ -405,10 +405,12 @@ pub trait Cue: Copy + Eq + Hash + Send + Sync + 'static {
 The name of a sound: usually an enum of everything a game can make heard.
 
 ```rust
-pub struct Shelf<C> { /* private fields */ }
+pub struct Shelf<C>(Arc<Bench<C>>);
 ```
 
 Sounds, made by other hands when they are first wanted, and kept.
+
+The threads that make them stop when it is dropped.
 
 * `pub fn open(hands: usize) -> Arc<Self>` - With this many threads making them.
 * `pub fn want(&self, cues: &[C])` - Has these made, in this order.

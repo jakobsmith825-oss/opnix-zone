@@ -39,6 +39,10 @@ const DOOR: usize = usize::MAX;
 #[derive(Resource, Default)]
 pub struct Shines(pub Vec<Lamp>);
 
+/// While this is there, those met below are being sculpted in the background.
+#[derive(Resource)]
+struct Sculpting(#[allow(dead_code)] std::sync::Arc<()>);
+
 /// What everyone is made of: it takes the light with a dull, damp sheen.
 #[derive(Resource)]
 pub struct Flesh(pub Handle<StandardMaterial>);
@@ -736,7 +740,7 @@ impl Bits {
 pub struct BitMesh(bool);
 
 pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    beings::begin();
+    commands.insert_resource(Sculpting(beings::begin()));
     commands.insert_resource(Flesh(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.62, reflectance: 0.28, ..default() })));
     for light in [false, true] {
         let material = materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, alpha_mode: if light { AlphaMode::Add } else { AlphaMode::Opaque }, cull_mode: None, double_sided: true, ..default() });

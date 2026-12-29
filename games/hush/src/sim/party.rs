@@ -42,7 +42,7 @@ pub struct Soul {
     pub friend: Option<Friend>,
     pub down: Option<Down>,
     pub fx: Vec<Fx>,
-    pub leave: bool,
+    pub leave: Option<super::menu::Leave>,
     pub settings: bool,
     /// Played on another machine.
     pub far: bool,
@@ -55,7 +55,7 @@ impl Soul {
     pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
         Self {
             id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::You, hitstop: 0.0, friend: None, down: None,
-            fx: Vec::new(), shared: 0, leave: false, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
+            fx: Vec::new(), shared: 0, leave: None, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
         }
     }
 }
