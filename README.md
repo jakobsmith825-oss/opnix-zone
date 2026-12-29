@@ -781,6 +781,15 @@ teleporting, and that no shot reaches anyone through a wall. Run it long:
 SOAK_SECONDS=600 SOAK_SEEDS=1,2,3,4,5,6,7,8 cargo test --release -p iron_town --test soak -- --nocapture
 ```
 
+`games/iron_town/tests/duel_lab.rs` stages thousands of one-against-one fights
+on an empty floor and prints who wins with which gun, part, perk or gear at
+which distance. Run it before and after touching weapons (its header lists the
+other questions it answers):
+
+```bash
+DUEL=guns cargo test --release -p iron_town --test duel_lab -- --ignored --nocapture
+```
+
 `games/iron_town/tests/balance_probe.rs` leaves a squad of four bots alone
 on every horde map for ten minutes and prints how far they got, with kills,
 downs, limbs torn off and husks dazed, for checking balance changes:
