@@ -1238,7 +1238,7 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
         Act::Again => {
             let versus = desk.run.source == Source::Versus;
             let over = desk.run.scores.iter().any(|s| *s >= desk.run.rounds);
-            let players = if versus { desk.pages.crew.clone() } else { vec![Hold::Anything] };
+            let players = if versus && desk.pages.crew.len() > 1 { desk.pages.crew.clone() } else { vec![Hold::Anything; if versus { 2 } else { 1 }] };
             let (source, level) = (desk.run.source.clone(), desk.run.level.clone());
             let from = desk.run.from;
             desk.launch.write(Launch { source, level, players, from, again: versus && !over });

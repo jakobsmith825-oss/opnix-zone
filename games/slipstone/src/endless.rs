@@ -433,7 +433,7 @@ pub fn go(
         let best = profile.went(&plan.key(run.handling), trek.far as u32) && racer.pilot.is_none();
         trek.over = Some(Over { metres: trek.far, stretches: trek.n + 1, best, caught });
         racer.run.finished = Some(racer.run.ms());
-        racer.say(if caught { "THE DARK HAS YOU" } else { "RUN OVER" }, if best { GOOD } else { BAD }, 3.0);
+        racer.say(if best { "NEW BEST" } else if caught { "THE DARK HAS YOU" } else { "RUN OVER" }, if best { GOOD } else { BAD }, 3.0);
         speaker.play(if best { Fx::Record } else { Fx::Fall });
         run.phase = Phase::Done(0.0);
         profile.save();
