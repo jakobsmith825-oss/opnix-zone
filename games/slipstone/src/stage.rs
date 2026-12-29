@@ -119,6 +119,12 @@ pub struct Kit {
     pub torus: Handle<Mesh>,
     pub thin_torus: Handle<Mesh>,
     pub cylinder: Handle<Mesh>,
+    /// The same with fewer sides, for what is small.
+    twig: Handle<Mesh>,
+    ring: Handle<Mesh>,
+    thin_ring: Handle<Mesh>,
+    /// The leaves of a round tree one metre high.
+    pub crown: Handle<Mesh>,
     pub cone: Handle<Mesh>,
     pub gem: Handle<Mesh>,
     pub plane: Handle<Mesh>,
@@ -222,8 +228,12 @@ fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materi
         ball: meshes.add(Sphere::new(0.5).mesh().ico(4).unwrap()),
         rough_ball: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
         torus: meshes.add(Torus { minor_radius: 0.09, major_radius: 1.0 }.mesh().minor_resolution(12).major_resolution(48)),
-        thin_torus: meshes.add(Torus { minor_radius: 0.03, major_radius: 1.0 }.mesh().minor_resolution(8).major_resolution(48)),
+        thin_torus: meshes.add(Torus { minor_radius: 0.03, major_radius: 1.0 }.mesh().minor_resolution(6).major_resolution(48)),
+        ring: meshes.add(Torus { minor_radius: 0.09, major_radius: 1.0 }.mesh().minor_resolution(6).major_resolution(30)),
+        thin_ring: meshes.add(Torus { minor_radius: 0.03, major_radius: 1.0 }.mesh().minor_resolution(5).major_resolution(30)),
+        crown: meshes.add(crate::scenery::crown().mesh()),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(32)),
+        twig: meshes.add(Cylinder::new(0.5, 1.0).mesh().resolution(10)),
         cone: meshes.add(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(10)),
         gem: meshes.add(six_sided()),
         plane: meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(0.5))),
@@ -251,6 +261,11 @@ impl Kit {
                 m.normal_map_texture = grain.then(|| normal.clone());
             }
         }
+    }
+
+    /// Whether this is a surface that may have grain, which needs more to its mesh than others.
+    pub fn grained(&self, paint: &Handle<StandardMaterial>) -> bool {
+        self.built.iter().any(|((_, skin, _), h)| h == paint && *skin != Skin::Trim)
     }
 
     fn cached(&mut self, materials: &mut Assets<StandardMaterial>, key: String, make: impl FnOnce() -> StandardMaterial) -> Handle<StandardMaterial> {
@@ -384,6 +399,17 @@ pub struct Builder<'a, 'w, 's> {
 impl Builder<'_, '_, '_> {
     pub fn add(&mut self, mesh: &Handle<Mesh>, material: Handle<StandardMaterial>, at: Transform) -> Entity {
         let root = self.root;
+        // Nobody can count the sides of a small thing.
+        let (wide, kit) = (at.scale.x.abs().max(at.scale.z.abs()), &*self.kit);
+        let mesh = if *mesh == kit.cylinder && wide < 0.4 {
+            &kit.twig
+        } else if *mesh == kit.torus && wide < 2.6 {
+            &kit.ring
+        } else if *mesh == kit.thin_torus && wide < 2.6 {
+            &kit.thin_ring
+        } else {
+            mesh
+        };
         self.commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), at, ChildOf(root))).id()
     }
 
@@ -1266,7 +1292,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                 }
             });
             if s.wall > 0.0 {
-                let glass = b.veil(Vec3::new(0.6, 0.85, 1.0), 0.07);
+                let glass = b.veil(Vec3::new(0.6, 0.85, 1.0), 0.14);
                 let mesh = b.meshes.add(s.glass().mesh());
                 let e = b.add(&mesh, glass, at);
                 b.commands.entity(e).insert(NotShadowCaster);
