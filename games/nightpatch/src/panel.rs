@@ -154,7 +154,10 @@ pub fn pad_under(n: u8, u: f32, v: f32) -> u8 {
 fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
     let (w, h) = ((f.w * DOTS) as usize, (f.h * DOTS) as usize);
     let mut c = Canvas::new(w, h, st.ground);
-    let mut e = Canvas::new(w, h, Vec3::ZERO);
+    // (A light panel is lit from inside and its print stays dark; on a dark one the print shines.)
+    let bright = st.ground.element_sum() > st.ink.element_sum();
+    let mut e = Canvas::new(w, h, if bright { st.ground * 0.2 } else { Vec3::ZERO });
+    let shine = |color: Vec3| if bright { st.ink * 0.1 } else { color };
     let d = DOTS;
     let seed = def.key.bytes().fold(11, |a, b| (a * 33 + b as i32) & 0xff_ffff);
     if st.brushed {
@@ -209,7 +212,7 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
     }
     let both = |c: &mut Canvas, e: &mut Canvas, at: Vec2, words: &str, size: f32, room: f32, color: Vec3, k: f32| {
         c.text(at, words, size, room, Side::Middle, color);
-        e.text(at, words, size, room, Side::Middle, (color * 0.5 + st.accent * 0.5) * k);
+        e.text(at, words, size, room, Side::Middle, shine((color * 0.5 + st.accent * 0.5) * k));
     };
     if unit {
         // The name on the left, where the ear ends, underlined in its colour.
@@ -223,9 +226,9 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
         for (n, line) in lines.iter().enumerate() {
             let at = Vec2::new(left, y + (n as f32 - (lines.len() - 1) as f32 * 0.5) * size * 1.05);
             c.text(at, line, size, d * 3.0, Side::Left, st.ink);
-            e.text(at, line, size, d * 3.0, Side::Left, (st.ink * 0.4 + st.accent * 0.6) * 0.9);
+            e.text(at, line, size, d * 3.0, Side::Left, shine((st.ink * 0.5 + st.accent * 0.5) * 0.8));
         }
-        let y = y + size * (0.7 + 0.52 * (lines.len() - 1) as f32);
+        let y = y + size * (0.76 + 0.56 * (lines.len() - 1) as f32);
         c.slab(Vec2::new(left + d * 1.45, y), Vec2::new(d * 2.9, d * 0.045), 0.0, st.accent, 1.0);
         e.slab(Vec2::new(left + d * 1.45, y), Vec2::new(d * 2.9, d * 0.045), 0.0, st.accent, 0.9);
     }
@@ -262,7 +265,7 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
                     }
                     let from = k + dir * r;
                     c.line(from, from + dir * long, 2.0, st.ink, 0.85);
-                    e.line(from, from + dir * long, 2.0, st.accent, 0.5);
+                    e.line(from, from + dir * long, 2.0, shine(st.accent), 0.5);
                 }
                 if min < 0.0 && max > 0.0 {
                     c.disc(k - Vec2::Y * (r + 0.1 * d), 0.035 * d, st.accent, 1.0);
@@ -304,7 +307,7 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
                     e.ring(k, 0.4 * d, 0.05 * d, st.accent, 0.7);
                 }
                 c.text(low, name, 0.2 * d, (p.w - 0.06) * d, Side::Middle, color);
-                e.text(low, name, 0.2 * d, (p.w - 0.06) * d, Side::Middle, if out { st.accent * 0.5 } else { (st.ink * 0.5 + st.accent * 0.5) * 0.7 });
+                e.text(low, name, 0.2 * d, (p.w - 0.06) * d, Side::Middle, shine(if out && f.plate.is_some() { st.accent * 0.5 } else { (st.ink * 0.5 + st.accent * 0.5) * 0.7 }));
             }
             Ctl::Led(name, _) => {
                 if !name.is_empty() {
@@ -352,7 +355,7 @@ impl Plates {
             let f = if behind { oz_rack::face::back(def).unwrap_or_default() } else { face(def) };
             let mut st = style(def, color);
             if behind {
-                (st.ground, st.ink, st.brushed) = (hex(0x1d1f24), hex(0xe6e8ec), true);
+                (st.ground, st.ink, st.brushed) = (hex(0x5a5f68), hex(0xf4f5f7), true);
             }
             let (c, e) = print(def, &f, &st);
             let print = materials.add(StandardMaterial {

@@ -655,7 +655,7 @@ pub fn run(
     let (session, sound) = (&mut *session, &mut *sound);
     menu.ate = false;
     menu.thin = me.thin;
-    if settings.cables != me.thin.min(1) && me.thin < 2 {
+    if !session.moved_in && settings.cables != me.thin.min(1) && me.thin < 2 {
         settings.cables = me.thin;
         settings.save();
     }

@@ -501,6 +501,8 @@ pub fn big_room() -> Studio {
         s.paint(tape, [13, 6, 8, 7][n]);
         s.label(tape, words);
     }
+    s.on("lamp_desk", table, 1.08, -0.3, 200.0);
+    s.on("lamp_salt", table, -1.08, -0.3, 0.0);
     let round = s.put("table_low", [3.2, 0.0, 4.2], 180.0);
     s.on("boombox", round, 0.0, 0.0, 0.0);
     s.on("tape_case", round, -0.38, 0.0, 0.0);
@@ -543,6 +545,8 @@ pub fn big_room() -> Studio {
     s.put("lamp_arc", [-1.6, 0.0, 2.0], 40.0);
     s.put("lamp_floor", [5.5, 0.0, -3.4], 0.0);
     s.put("plant_palm", [-4.9, 0.0, -4.0], 0.0);
+    s.put("lamp_tube", [5.75, 0.0, -2.95], 0.0);
+    s.put("lamp_pendant", [3.6, 3.4, 0.6], 0.0);
     s.put("plant_split", [5.2, 0.0, 4.1], 0.0);
     s.put("guitars", [-5.6, 0.0, 0.6], 90.0);
     s.studio.playing = true;

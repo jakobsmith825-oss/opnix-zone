@@ -52,8 +52,8 @@ pub fn panel(item: &Item, h: f32) -> Option<Transform> {
         "amp_spin" => front(0.03),
         "guitar" | "bassguitar" => at(v(0.0, 0.4, 0.075)) * turn(Vec3::X, -0.22),
         "console" => at(v(0.0, 0.865, 0.02)) * turn(Vec3::X, -FRAC_PI_2 + 0.17),
-        "tapedelay" => at(v(0.0, high * 0.5 + half * 0.19_f32.sin() + 0.052, 0.0)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
-        "longloop" => at(v(0.0, 0.075 + half * 0.19_f32.sin(), 0.08)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
+        "tapedelay" => at(v(0.0, high * 0.5 + half * 0.19_f32.sin() + 0.076, 0.0)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
+        "longloop" => at(v(0.0, 0.09 + half * 0.19_f32.sin(), 0.08)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
         _ => return None,
     })
 }
