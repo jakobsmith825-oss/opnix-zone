@@ -30,6 +30,7 @@ Games compose a shooter out of these parts:
 * [`zombies`] - the horde mode: rounds of husks, points, perks, doors, downs and revives.
 * [`custom`] - custom games: twelve games, every rule on a dial, pads on forged maps.
 * [`forge`] - building maps together, live, flying or on foot.
+* [`share`] - giving custom games and maps to each other, in a lobby or as text.
 * [`extraction`] - loot a neon city and get out by helicopter, round after round.
 
 A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
@@ -3645,7 +3646,7 @@ Clients spawn the same components the host has (`Enemy`, `Structure`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 40;
+pub const PROTOCOL: u32 = 41;
 ```
 
 ```rust
@@ -3785,6 +3786,8 @@ pub enum S2C {
     ObserverGear { epoch: u32, frame: ObserverGear },
     /// Forge: something was built, changed or taken away.
     Forge { epoch: u32, change: crate::forge::Change },
+    /// A custom game or a map someone sent, or the one asked for.
+    Gift(crate::share::Gift),
 }
 ```
 
@@ -6125,6 +6128,95 @@ pub fn cleanup_match(
 ```
 
 
+## `oz_sim::share`
+
+Giving custom games and forged maps to each other.
+
+A [`Creation`] is a game's rules, a forged map, or both together. It travels three ways:
+picked in the lobby by anyone ([`crate::state::CustomOrder::Bring`]), sent to everyone
+there ([`ShareOrder::Send`]; whoever joins later gets it too), or as text ([`Creation::code`])
+through any chat, with nobody online. Every way in goes through [`Creation::sane`].
+
+```rust
+pub struct Creation {
+    pub game: Option<Variant>,
+    pub map: Option<ForgeMap>,
+}
+```
+
+Something a player made: rules, a map, or a game with its map.
+
+* `pub fn game(variant: Variant) -> Self`
+* `pub fn map(map: ForgeMap) -> Self`
+* `pub fn of(rules: &Rules) -> Self` - What is picked in a lobby or being played.
+* `pub fn is_empty(&self) -> bool`
+* `pub fn sane(self) -> Option<Self>` - Safe to use, whoever it came from. `None` when nothing is in it.
+* `pub fn title(&self) -> String`
+* `pub fn kind(&self) -> &'static str` - What it is, in a word or two.
+* `pub fn to_text(&self) -> String`
+* `pub fn from_text(text: &str) -> Option<Self>` - Reads [`Self::to_text`], or a file with only a map or only rules in it.
+* `pub fn code(&self) -> String` - As one word of text to paste into a chat.
+* `pub fn from_pasted(text: &str) -> Option<Self>` - Reads a code anywhere in what was pasted (line breaks and all), or the text of a file.
+
+```rust
+pub enum ShareOrder {
+    /// Give this to everyone here.
+    Send(Creation),
+    /// The game and map that are picked, to keep (guests only know the map's name until the
+    /// match loads).
+    Ask,
+}
+```
+
+What a player asks the host for.
+
+```rust
+pub struct Gift {
+    pub from: String,
+    pub what: Creation,
+    /// Asked for with [`ShareOrder::Ask`]: it goes onto the page that waits for it.
+    pub asked: bool,
+}
+```
+
+Something arrived for the player at this machine.
+
+```rust
+pub struct Shelf { /* private fields */ }
+```
+
+The host's copy of everything sent in this lobby. It stays with the connection, so it
+outlasts every change of map.
+
+```rust
+pub fn hand_round(
+    time: Res<Time<Real>>,
+    mut orders: MessageReader<CommandEvent>,
+    rules: Res<Rules>,
+    state: Res<MatchState>,
+    forged: Option<Res<crate::forge::Forged>>,
+    mut link: ResMut<NetLink>,
+    mut gifts: MessageWriter<Gift>,
+    mut fx: MessageWriter<FxEvent>,
+    mut last: Local<HashMap<u8, f32>>,
+)
+```
+
+Authority: hands gifts round, to newcomers too.
+
+```rust
+pub fn take_gifts(mut link: ResMut<NetLink>, mut gifts: MessageWriter<Gift>)
+```
+
+Guests: what came in from the host.
+
+```rust
+pub fn put_on(what: Creation, rules: &mut Rules)
+```
+
+The rules with this game, and on this map, if it brings one.
+
+
 ## `oz_sim::spawning`
 
 Safe, varied respawns for free-roaming team matches.
@@ -6228,6 +6320,9 @@ pub struct Rules {
     /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
     /// supplies to spend (see `war`). Set together with `domination`.
     pub battle: bool,
+    /// Only the host picks the custom game or forged map; otherwise any guest can bring one of
+    /// their own to the lobby.
+    pub host_picks: bool,
     /// Extraction: the run so far, carried from round to round.
     pub run: crate::extraction::Run,
     /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
@@ -6422,8 +6517,10 @@ pub enum PlayerCommand {
     War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
-    /// Host only: custom games and forged maps.
+    /// Custom games and forged maps. The host's, but for [`CustomOrder::Bring`].
     Custom(CustomOrder),
+    /// Give a custom game or a map to the others, or ask for theirs (see [`crate::share`]).
+    Share(crate::share::ShareOrder),
     /// Forge: build something.
     Forge(crate::forge::ForgeOrder),
 }
@@ -6437,6 +6534,9 @@ pub enum CustomOrder {
     Variant(crate::custom::Variant),
     /// In the lobby: play on this forged map (`None`: back to the game's own maps).
     Map(Option<oz_core::forge::ForgeMap>),
+    /// In any lobby: play this game, on this map, whichever of the two it has. Guests can too,
+    /// unless [`Rules::host_picks`].
+    Bring(crate::share::Creation),
     /// From the lobby into Forge, with the map that is picked.
     Edit,
     /// From Forge to the lobby, to play on what was built.
@@ -6485,6 +6585,8 @@ pub enum LobbyAction {
     ReturnToLobby,
     /// Host only: toggle teammate revives in a casual team match.
     TeamRevives,
+    /// Host only: may guests pick a custom game or a map of their own?
+    HostPicks,
     /// Local host only, in a casual lobby: switch between playing and observing.
     Observe,
 }

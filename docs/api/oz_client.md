@@ -750,6 +750,12 @@ pub fn paste() -> Option<String>
 The clipboard's text, trimmed of whitespace and line breaks (`None` if empty or missing).
 
 ```rust
+pub fn paste_all() -> Option<String>
+```
+
+The clipboard's text as it is, however long (a map's code may come with line breaks).
+
+```rust
 pub fn clean(text: &str) -> String
 ```
 
@@ -1179,6 +1185,7 @@ pub struct Notices(Vec<(String, f32)>);
 Messages shown mid-screen for a few seconds.
 
 * `pub fn text(&self) -> String`
+* `pub fn latest(&self) -> Option<&str>`
 * `pub fn push(&mut self, text: String)`
 
 ```rust
@@ -1804,7 +1811,11 @@ pub fn build_lobby(
     modes: Res<Modes>,
     players: Query<&Player, With<LocalPlayer>>,
     (observer, observers): (Option<Res<LocalObserver>>, Res<oz_sim::net::ObserverList>),
-    page: Res<LobbyPage>,
+    (
+        page,
+        sharing,
+        notices,
+    ): (Res<LobbyPage>, Res<crate::share_ui::Sharing>, Res<crate::hud::Notices>),
     copied: Res<Copied>,
 )
 ```
@@ -2290,6 +2301,52 @@ What a graphics preset sets (see [`Settings::GRAPHICS`]).
 
 ```rust
 pub fn sanitize(text: &str, max: usize) -> String
+```
+
+
+## `oz_client::share_ui`
+
+Playing, sending and keeping what players made: the page of one game or map (PLAY, SEND,
+COPY, KEEP, DELETE), the list of what friends sent, and codes from the clipboard. Every list
+of games and maps opens the same page with MORE.
+
+```rust
+pub enum ShareAct {
+    /// The page of a saved game, a map of the list, something sent, or what is picked now.
+    Game(u16),
+    Map(u16),
+    Sent(u16),
+    Picked,
+    /// Read a code from the clipboard.
+    Paste,
+    /// The list of what friends sent.
+    Inbox,
+    Play,
+    Send,
+    Copy,
+    Keep,
+    /// Asks once more.
+    Delete,
+}
+```
+
+```rust
+pub struct Sharing {
+    pub sent: Vec<Gift>,
+    /// How many of them were not looked at.
+    pub fresh: usize,
+    /// What the last press did, shown on the page and on the lists.
+    pub note: String,
+    // and private fields
+}
+```
+
+The page that is open, and what friends sent.
+
+* `pub fn inbox_label(&self) -> String` - The button to the list of gifts, on every screen that has one.
+
+```rust
+pub struct ShareUiPlugin;
 ```
 
 
@@ -2874,6 +2931,10 @@ pub enum Screen {
     /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
     Games,
     RuleBook,
+    /// One game or map: play it, send it, keep it; and the list of what friends sent (see
+    /// `share_ui`).
+    Share,
+    Inbox,
 }
 ```
 
@@ -3040,6 +3101,7 @@ pub enum Act {
     Theater(crate::theater::TheaterAction),
     Forge(crate::forge::ForgeAct),
     Custom(crate::custom_ui::CustomAct),
+    Share(crate::share_ui::ShareAct),
 }
 ```
 
@@ -3459,8 +3521,6 @@ pub enum CustomAct {
     Preset(u8),
     /// Play this saved one.
     Saved(u16),
-    /// Delete it (asks once more).
-    Forget(u16),
     /// Another game, with its rules as they come.
     Game(i8),
     Step(Opt, i8),
@@ -3474,7 +3534,6 @@ pub enum CustomAct {
 pub struct Book {
     pub tab: usize,
     pub page: usize,
-    // and private fields
 }
 ```
 
@@ -3499,6 +3558,8 @@ The rules of a game in one line, the changed ones only.
 ```rust
 pub fn build_games(
     mut commands: Commands,
+    sharing: Res<Sharing>,
+    role: Res<NetRole>,
     dirty: Res<UiDirty>,
     screen: Res<Screen>,
     book: Res<Book>,
@@ -3610,8 +3671,6 @@ pub enum ForgeAct {
     New(u8),
     /// Open the map at this place in the library.
     Open(u16),
-    /// Delete it (asks once more).
-    Forget(u16),
     /// The lobby: back to the maps that come with the game.
     NoMap,
     /// The lobby: work on the map (or a new one) in Forge.
@@ -3642,7 +3701,6 @@ A setting of an object.
 ```rust
 pub enum Sure {
     Clear,
-    Forget(u16),
     Replace,
 }
 ```
@@ -3861,7 +3919,8 @@ Maps and rule sets kept on this machine: one small text file each, in `forge/` a
 ```rust
 pub struct Library {
     pub maps: Vec<Saved>,
-    pub variants: Vec<Variant>,
+    /// Custom games: the rules, and the forged map they were saved with, if any.
+    pub games: Vec<Creation>,
 }
 ```
 
@@ -3872,8 +3931,10 @@ Everything there is to choose from.
 * `pub fn has_map(&self, name: &str) -> bool` - Is there a saved map of this name (saving would replace it)?
 * `pub fn save_map(&mut self, map: &ForgeMap) -> io::Result<()>`
 * `pub fn delete_map(&mut self, name: &str)`
-* `pub fn save_variant(&mut self, variant: &Variant) -> io::Result<()>`
-* `pub fn delete_variant(&mut self, name: &str)`
+* `pub fn save_game(&mut self, what: &Creation) -> io::Result<()>`
+* `pub fn has(&self, what: &Creation) -> bool` - Is exactly this saved already?
+* `pub fn keep(&mut self, what: &Creation) -> io::Result<String>` - Saves something a friend made, never over anything that is here: a taken name gets a number. A game's map goes to the maps too, to build on. Returns the name it has now.
+* `pub fn delete_game(&mut self, name: &str)`
 
 ```rust
 pub struct Saved {
@@ -3901,13 +3962,13 @@ pub fn keep_last(map: &ForgeMap)
 Keeps the map being built, whatever happens next.
 
 ```rust
-pub fn keep_variant(variant: &Variant)
+pub fn keep_game(what: &Creation)
 ```
 
-The rules last played with, for the next custom game from the main menu.
+The game last played, and its map, for the next custom game from the main menu.
 
 ```rust
-pub fn last_variant() -> Option<Variant>
+pub fn last_game() -> Option<Creation>
 ```
 
 
@@ -3992,7 +4053,7 @@ pub fn build_site(
     state: Option<Res<MatchState>>,
     link: Res<NetLink>,
     controls: Res<Controls>,
-    copied: Res<crate::lobby::Copied>,
+    (copied, sharing): (Res<crate::lobby::Copied>, Res<Sharing>),
 )
 ```
 
@@ -4003,7 +4064,8 @@ pub fn build_maps(
     screen: Res<Screen>,
     editor: Res<Editor>,
     library: Res<Library>,
-    page: Res<ListPage>,
+    (page, sharing, role): (Res<ListPage>, Res<Sharing>, Res<NetRole>),
+    (focused, mut request): (Res<ui::Focused>, ResMut<FocusRequest>),
     controls: Res<Controls>,
     menu: Res<MenuState>,
     (rules, state): (Option<Res<Rules>>, Option<Res<MatchState>>),

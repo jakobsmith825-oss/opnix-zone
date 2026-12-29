@@ -80,6 +80,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
 * [`oz_client::settings`](oz_client.md#oz_clientsettings): Persistent player options, stored as `key=value` lines in the user's config folder.
+* [`oz_client::share_ui`](oz_client.md#oz_clientshare_ui): Playing, sending and keeping what players made: the page of one game or map (PLAY, SEND, COPY, KEEP, DELETE), the list of what friends sent, and codes from the clipboard. Every list of games and maps opens the same page with MORE.
 * [`oz_client::shop_ui`](oz_client.md#oz_clientshop_ui): The look every shop and upgrade menu shares: one window with a header band (what this is, a line under it, your money on the right), optional tabs, and a list of full-width rows, each reading name and what it does on the left, its level as pips, and the price on the right. No boxes inside boxes: rows are separated by hairlines and light up when focused.
 * [`oz_client::showroom`](oz_client.md#oz_clientshowroom): The showroom: a small lit stage, far above the world, that menus use as a backdrop. It shows your robot in the main menu, your squad in the lobby, your class in the loadout screen, a rotating gun in the gunsmith, and a lineup of every pose for model previews.
 * [`oz_client::spectate`](oz_client.md#oz_clientspectate): Spectator camera: watch other players over the shoulder.
@@ -262,6 +263,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::replay::archive`](oz_sim.md#oz_simreplayarchive): Stream an authoritative match to a replay file on a background writer.
 * [`oz_sim::revival`](oz_sim.md#oz_simrevival): Optional teammate revives for casual matches. The authority owns the timer, line-of-sight check and final score. Clients use the same crawl restrictions.
 * [`oz_sim::session`](oz_sim.md#oz_simsession): Starting and ending matches, and the registry of game modes.
+* [`oz_sim::share`](oz_sim.md#oz_simshare): Giving custom games and forged maps to each other.
 * [`oz_sim::spawning`](oz_sim.md#oz_simspawning): Safe, varied respawns for free-roaming team matches.
 * [`oz_sim::state`](oz_sim.md#oz_simstate): Shared match state, rules, commands and presentation events.
 * [`oz_sim::structures`](oz_sim.md#oz_simstructures): Player-built structures (turrets, drills, walls) and ore deposits.
