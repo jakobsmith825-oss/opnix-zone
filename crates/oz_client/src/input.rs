@@ -80,6 +80,8 @@ pub struct Controls {
     /// Throw / use equipment (held).
     pub gear: bool,
     pub inspect: bool,
+    /// Open the field menu (Battlefield: build, buy, map).
+    pub field: bool,
     /// Open the loadout screen (versus modes).
     pub loadout: bool,
     /// Show the scoreboard (held).
@@ -198,6 +200,7 @@ fn read_devices(
     c.prone = hit(Action::Prone);
     c.gear = down(Action::Gear);
     c.inspect = hit(Action::Inspect);
+    c.field = hit(Action::Field);
     c.loadout = hit(Action::Loadout);
     c.scoreboard = down(Action::Scoreboard);
     c.chat = hit(Action::Chat);
@@ -286,6 +289,8 @@ fn read_devices(
         c.cover_held |= held(GamepadButton::LeftTrigger);
         c.melee |= hit(GamepadButton::RightThumb);
         c.killstreak |= hit(GamepadButton::DPadRight);
+        c.inspect |= hit(GamepadButton::DPadUp);
+        c.field |= hit(GamepadButton::DPadUp);
         c.comms_pressed |= hit(GamepadButton::DPadLeft);
         c.comms_held |= held(GamepadButton::DPadLeft);
         // D-pad down, Rainbow-style: tap to screw the suppressor on or off, hold for the flashlight.
@@ -482,7 +487,7 @@ fn drive_player(
     screen: Res<Screen>,
     settings: Res<Settings>,
     content: Res<Content>,
-    placing: Res<crate::stations::Placement>,
+    (placing, riding): (Res<crate::stations::Placement>, Res<crate::war::Riding>),
     (map, statics): (Res<Map>, Res<Statics>),
     mut steady: ResMut<Steady>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
@@ -623,7 +628,7 @@ fn drive_player(
     input.yaw = (input.yaw - look.x).rem_euclid(std::f32::consts::TAU);
     input.pitch = (input.pitch - look.y).clamp(-1.45, 1.45);
 
-    let building = placing.kind.is_some();
+    let building = placing.active();
     let mut held = 0;
     for (on, bit) in [
         (controls.fire && !building && !body.hold_fire, buttons::FIRE),
@@ -644,6 +649,9 @@ fn drive_player(
 
     // Weapon selection only ever lands on owned weapons.
     let before = input.weapon;
+    if building || riding.crewing && riding.mine {
+        return;
+    }
     let owned: Vec<u8> = (0..arsenal.weapons.len() as u8).filter(|i| arsenal.owns(*i as usize)).collect();
     if let Some(slot) = controls.weapon_slot.and_then(|slot| owned.get(slot as usize)) {
         input.weapon = *slot;

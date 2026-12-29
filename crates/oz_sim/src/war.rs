@@ -166,7 +166,7 @@ pub struct WarState {
     last_id: u16,
     /// Health and construction to the decimal, by work id (the authority's own).
     #[serde(skip)]
-    exact: Vec<(u16, f32, f32)>,
+    pub exact: Vec<(u16, f32, f32)>,
     /// Who has just got out, and where to.
     #[serde(skip)]
     pub(crate) exits: Vec<(u8, Vec3)>,
@@ -439,7 +439,7 @@ pub fn war_orders(
     mut orders: EventReader<CommandEvent>,
     (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
     mut state: ResMut<MatchState>,
-    mut players: Query<(&mut Player, &mut Health, &Transform, &mut Arsenal, &mut crate::player::PlayerInput)>,
+    mut players: Query<(&mut Player, &mut Health, &Transform, &mut Arsenal, &mut crate::player::PlayerInput, Has<crate::bots::Bot>)>,
     mut fx: EventWriter<FxEvent>,
 ) {
     for order in orders.read() {
@@ -453,7 +453,7 @@ pub fn war_orders(
             state.war.deploy.push((id, choice));
             continue;
         }
-        let Some((team, at, alive)) = players.iter().find(|(p, ..)| p.id == id).map(|(p, h, t, ..)| (p.team.min(1), t.translation, h.alive())) else { continue };
+        let Some((team, at, alive, bot)) = players.iter().find(|(p, ..)| p.id == id).map(|(p, h, t, _, _, bot)| (p.team.min(1), t.translation, h.alive(), bot)) else { continue };
         if !alive || state.is_downed(id) {
             continue;
         }
@@ -512,7 +512,7 @@ pub fn war_orders(
                     deny("NOT ENOUGH SUPPLIES");
                     continue;
                 }
-                let Some((mut player, mut health, _, mut arsenal, mut input)) = players.iter_mut().find(|(p, ..)| p.id == id) else { continue };
+                let Some((mut player, mut health, _, mut arsenal, mut input, _)) = players.iter_mut().find(|(p, ..)| p.id == id) else { continue };
                 use crate::killstreak::reward;
                 let strike = |r: u8, player: &mut Player| {
                     let free = player.rewards.contains(&0);
@@ -599,18 +599,20 @@ pub fn war_orders(
                     deny("ENEMIES ARE IN IT");
                     continue;
                 }
-                let Some(seat) = v.free_seat(0) else {
+                // (Bots man the guns before they ride along.)
+                let Some(seat) = (if bot { v.free_seat(0) } else { v.seat_beside(at) }) else {
                     deny("NO SEAT FREE");
                     continue;
                 };
                 v.seats[seat] = id;
                 v.team = team;
                 v.idle = 0.0;
-                fx.write(FxEvent::Sound { sfx: Sfx::DoorOpen, at: Some(v.pos + Vec3::Y) });
+                fx.write(FxEvent::Sound { sfx: if v.kind.mobile() { Sfx::Hatch } else { Sfx::Cloth }, at: Some(v.pos + Vec3::Y) });
             }
             WarOrder::Leave => {
                 if let Some(v) = state.war.vehicles.iter_mut().find(|v| v.seats.contains(&id)) {
                     v.leaving.push(id);
+                    fx.write(FxEvent::Sound { sfx: if v.kind.mobile() { Sfx::Hatch } else { Sfx::Cloth }, at: Some(v.pos + Vec3::Y) });
                 }
             }
             WarOrder::Shift => {

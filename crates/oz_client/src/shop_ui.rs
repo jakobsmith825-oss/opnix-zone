@@ -118,6 +118,11 @@ pub fn row(parent: &mut ChildSpawnerCommands, order: &mut Order, item: Item) {
     ui::list_row(parent, order, item.act.clone(), |row| item_cells(row, &item, 130.0));
 }
 
+/// The same with little room for the price (a word, or nothing).
+pub fn slim_row(parent: &mut ChildSpawnerCommands, order: &mut Order, item: Item) {
+    ui::list_row(parent, order, item.act.clone(), |row| item_cells(row, &item, 70.0));
+}
+
 /// A plain line of text under the list (a hint, a status).
 pub fn note(parent: &mut ChildSpawnerCommands, text: impl Into<String>, color: Color) {
     parent.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, Text::new(text), TextFont { font_size: 14.0, ..default() }, TextColor(color)));

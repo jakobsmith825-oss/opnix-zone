@@ -101,7 +101,7 @@ impl Plugin for MenuPlugin {
                     ui::clear_screen,
                     build_menu,
                     crate::stations::build_station,
-                    (crate::weapon_upgrades::build, crate::weapon_upgrades::build_mods),
+                    (crate::weapon_upgrades::build, crate::weapon_upgrades::build_mods, crate::war::menu::build),
                     crate::loadout::build_loadout,
                     crate::gunsmith::build_gunsmith,
                     crate::lobby::build_lobby,
@@ -247,7 +247,7 @@ fn type_text(mut keys: EventReader<KeyboardInput>, held: Res<ButtonInput<KeyCode
 }
 
 fn toggle_pause(controls: Res<Controls>, phase: Res<State<MatchPhase>>, placing: Res<Placement>, mut screen: ResMut<Screen>) {
-    if controls.pause && *phase.get() == MatchPhase::Active && *screen == Screen::None && placing.kind.is_none() && !placing.just_closed {
+    if controls.pause && *phase.get() == MatchPhase::Active && *screen == Screen::None && !placing.active() && !placing.just_closed {
         *screen = Screen::Pause;
     }
 }
@@ -349,7 +349,7 @@ fn menu_actions(
                 Screen::Lineup => *screen = menu.lineup_back.clone(),
                 Screen::Settings => *screen = menu.settings_back.clone(),
                 Screen::Controls | Screen::Aim | Screen::HudOptions | Screen::Display | Screen::Audio | Screen::Accessibility | Screen::WeaponHandling => *screen = Screen::Settings,
-                Screen::Pause | Screen::Chat | Screen::Comms | Screen::Reforge | Screen::ModBench => *screen = Screen::None,
+                Screen::Pause | Screen::Chat | Screen::Comms | Screen::Reforge | Screen::ModBench | Screen::Field { .. } => *screen = Screen::None,
                 Screen::GameOver => *screen = Screen::None,
                 _ => {}
             },
@@ -434,6 +434,7 @@ fn menu_actions(
                     Setting::Sensitivity => settings.sensitivity = (settings.sensitivity + 0.1 * step).clamp(0.2, 3.0),
                     Setting::AdsSensitivity => settings.ads_sensitivity = (settings.ads_sensitivity + 0.05 * step).clamp(0.2, 2.0),
                     Setting::Fov => settings.fov = (settings.fov + 5.0 * step).clamp(60.0, 100.0),
+                    Setting::ViewArms => settings.view_arms = !settings.view_arms,
                     Setting::ShowControls => settings.show_controls = !settings.show_controls,
                     Setting::NetStats => settings.net_stats = !settings.net_stats,
                     Setting::InvertY => settings.invert_y = !settings.invert_y,
@@ -745,6 +746,7 @@ fn build_menu(
                     (format!("MINIMAP SIZE  {}", ["SMALL", "MEDIUM", "LARGE"][settings.minimap_size as usize]), Setting::MinimapSize),
                     (format!("MINIMAP ZOOM  {}", ["1X", "1.5X", "2X"][settings.minimap_zoom as usize]), Setting::MinimapZoom),
                     (format!("MINIMAP TOP  {}", if settings.minimap_heading { "PLAYER HEADING" } else { "NORTH" }), Setting::MinimapHeading),
+                    (format!("ARMS IN VIEW  {}", on_off(settings.view_arms)), Setting::ViewArms),
                     (format!("CONTROLS LIST  {}", on_off(settings.show_controls)), Setting::ShowControls),
                     (format!("FPS / PING  {}", on_off(settings.net_stats)), Setting::NetStats),
                 ]),
@@ -965,7 +967,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Help => {}
+        Screen::None | Screen::Station { .. } | Screen::Field { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Help => {}
     }
 }
 

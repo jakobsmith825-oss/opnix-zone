@@ -269,11 +269,12 @@ fn seats_work() {
             let (at, pos) = (f.at(ME), f.v(id).pos);
             assert!(at.distance(pos) < 3.5, "sitting {} m off", at.distance(pos));
         }
-        // A friend takes the next seat; a shift skips it; an enemy is kept out.
+        // A friend takes the free seat nearest them; a shift skips it; an enemy is kept out.
         f.board(FRIEND, id);
-        assert_eq!(f.war().seat(FRIEND).unwrap().1, 1);
+        let theirs = f.war().seat(FRIEND).unwrap().1;
+        assert_ne!(theirs, 0);
         f.order(ME, WarOrder::Shift);
-        assert_eq!(f.war().seat(ME).unwrap().1, if n > 2 { 2 } else { 0 });
+        assert_eq!(f.war().seat(ME).unwrap().1, (1..=n).map(|k| k % n).find(|k| *k != theirs).unwrap());
         let beside = f.v(id).pos + Quat::from_rotation_y(f.v(id).yaw) * Vec3::X * (kind.spec().half.x + 0.8);
         f.put(FOE, beside);
         f.order(FOE, WarOrder::Enter(id));
@@ -535,6 +536,52 @@ fn guns_hit_what_they_point_at() {
         assert!(f.alive(FRIEND), "{kind:?}'s gun killed a friend");
         assert_eq!(f.get::<Health>(FRIEND).hp, 100.0, "{kind:?}'s gun hurt a friend");
         f.put(FRIEND, start + Vec3::new(30.0, 0.0, 30.0));
+    }
+    // The guns that stand still.
+    for kind in [Kind::Nest, Kind::FieldGun] {
+        f.order(ME, WarOrder::Leave);
+        f.step(0.3);
+        let id = {
+            let mut state = f.app.world_mut().resource_mut::<MatchState>();
+            let id = state.war.next_id();
+            state.war.vehicles.push(oz_sim::war::vehicle::Vehicle::new(id, kind, mine, start, 0.0));
+            id
+        };
+        f.step(0.2);
+        for other in [Kind::Jeep, Kind::Tank, Kind::Carrier] {
+            let other = f.vehicle(other, mine);
+            f.edit(other, |v| (v.pos, v.yaw) = v.home.map(|h| (h.0, h.1)).unwrap());
+        }
+        f.board(ME, id);
+        assert_eq!(f.war().seat(ME).map(|(v, s)| (v.id, s)), Some((id, 0)));
+        // (No further to the side than the range is clear.)
+        for a in [0.0, 0.07, -0.07] {
+            let there = f.map.ground(start.x + 40.0 * f32::sin(a), start.z - 40.0 * f32::cos(a));
+            while !f.alive(FOE) {
+                f.step(0.5);
+            }
+            f.put(FOE, there);
+            f.look(ME, there + Vec3::Y * if kind == Kind::Nest { 1.1 } else { 0.3 });
+            f.step(1.2);
+            f.input(ME, |i| i.buttons = buttons::FIRE);
+            let shots = f.v(id).shots;
+            let mut took = 0.0;
+            while f.alive(FOE) && took < 6.0 {
+                f.app.update();
+                took += FRAME;
+            }
+            f.input(ME, |i| i.buttons = 0);
+            let seat = f.at(ME);
+            if f.alive(FOE) {
+                f.input(ME, |i| i.buttons = buttons::FIRE);
+                let landed: Vec<Vec3> = f.bursts(3.0).iter().map(|b| b.at).collect();
+                f.input(ME, |i| i.buttons = 0);
+                eprintln!("foe {} turret {} pitch {} landed {landed:?}", f.at(FOE), f.v(id).turret, f.v(id).pitch);
+            }
+            assert!(!f.alive(FOE), "a {kind:?} did not kill at {a}: {} shots, from {seat}", f.v(id).shots - shots);
+            assert!((seat - start).dot(there - start) < 0.5, "a {kind:?}'s gunner stands in front of it");
+            f.step(3.0);
+        }
     }
     // Drivers fire nothing: neither the vehicle's gun nor their own.
     let jeep = f.vehicle(Kind::Jeep, mine);

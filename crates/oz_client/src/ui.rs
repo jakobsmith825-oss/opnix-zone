@@ -49,6 +49,10 @@ pub enum Screen {
     Reforge,
     /// Horde: the mod bench (fit and level up mods on the gun in hand).
     ModBench,
+    /// Battlefield: build, buy, and the map to deploy from (see `war::menu`).
+    Field {
+        page: usize,
+    },
     /// Versus class editor.
     Loadout,
     /// Versus pre-match lobby.
@@ -90,6 +94,7 @@ pub enum Setting {
     Fov,
     NetStats,
     ShowControls,
+    ViewArms,
     InvertY,
     PixelSize,
     RenderScale,
@@ -147,6 +152,8 @@ pub enum Act {
     Host,
     Signal(oz_sim::comms::Signal),
     Connect,
+    /// Battlefield: pick a field work to put up.
+    Raise(oz_sim::war::WorkKind),
     ConnectSpectator,
     Mode(i32),
     Biome(i32),
@@ -278,6 +285,7 @@ impl Setting {
             Setting::Crosshair => "COLOR OF THE CROSSHAIR.",
             Setting::MinimapSize | Setting::MinimapZoom => "THE MAP IN THE CORNER.",
             Setting::MinimapHeading => "THE MAP TURNS WITH YOU, OR KEEPS NORTH UP.",
+            Setting::ViewArms => "SHOWS YOUR HANDS AND ARMS HOLDING THE GUN, OR JUST THE GUN.",
             Setting::ShowControls => "THE KEYS, LISTED AT THE START OF A MATCH. F2 HIDES THEM IN PLAY.",
             Setting::NetStats => "FRAME RATE AND PING IN THE CORNER.",
             Setting::CameraShake | Setting::HeadBob => "TURN DOWN IF MOTION MAKES YOU UNWELL.",
@@ -380,7 +388,7 @@ fn mark_dirty(screen: Res<Screen>, controls: Res<Controls>, mut pad: Local<bool>
     if screen.is_changed() {
         dirty.0 = true;
         // Moving between pages of a station keeps the cursor; a new screen resets it.
-        let same_family = matches!((&*last, &*screen), (Some(Screen::Station { .. }), Screen::Station { .. }));
+        let same_family = matches!((&*last, &*screen), (Some(Screen::Station { .. }), Screen::Station { .. }) | (Some(Screen::Field { .. }), Screen::Field { .. }));
         if !same_family && last.as_ref() != Some(&*screen) {
             if *screen == Screen::Settings && let Some(previous) = last.as_ref().filter(|page| page.is_settings()) { request.0 = Some(Act::Go(previous.clone())); }
             // Back from a page: the cursor lands on the button that opened it.
@@ -713,6 +721,32 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
             FlatRow,
         ))
         .with_children(build);
+}
+
+/// A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
+/// is a button for the mouse (the same choice is in a list for everyone else).
+pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) {
+    let wide = 16.0 + 9.0 * word.len().saturating_sub(1) as f32;
+    let mut e = parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            top,
+            width: Val::Px(wide + 6.0),
+            height: Val::Px(22.0),
+            margin: UiRect::new(Val::Px(-wide * 0.5 - 3.0), Val::ZERO, Val::Px(-11.0), Val::ZERO),
+            border: UiRect::all(Val::Px(if chosen { 3.0 } else { 2.0 })),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(if chosen { color.with_alpha(0.55) } else { Color::srgba(0.02, 0.04, 0.06, 0.8) }),
+        BorderColor(if chosen { Color::WHITE } else { color }),
+    ));
+    e.with_children(|b| label(b, word, 13.0, if act.is_some() { Color::WHITE } else { DIM }));
+    if let Some(act) = act {
+        e.insert((Button, Clickable { act, left: None, order: NO_FOCUS }));
+    }
 }
 
 /// The one button a screen is really for: larger, and lit even when the cursor is elsewhere.

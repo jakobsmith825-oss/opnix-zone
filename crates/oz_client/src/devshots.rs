@@ -16,6 +16,14 @@
 //! * `OPNIX_DOWN_TEST=1`: (offline host, a mode with revives) the nearest other robot is
 //!   brought 5 m in front of you, shot down at 4 s and finished off at 7 s, for checking that
 //!   a robot already down dies where it lies.
+//! * `OPNIX_GARAGE=dir`: pictures of every vehicle from all round, taken in the menus, then quits.
+//!   (`OPNIX_GARAGE_KINDS=Tank,Jeep`; with a `!` it is burnt out, with a `1` on the other side.)
+//! * `OPNIX_CREW=30:20:4,...`: a camera beside whatever you ride in (yaw and lift in degrees, metres
+//!   off), a new one every four seconds.
+//! * `OPNIX_WAR=what,...`: (offline host, Battlefield) `rich`: supplies to spend; `works`: one of
+//!   every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
+//!   you start in one; `wreck`: the vehicle nearest you
+//!   is badly hurt after ten seconds; `burn`: another burns out; `die`: you do.
 
 use crate::{
     avatar::PlayerRobot,
@@ -45,6 +53,15 @@ impl Plugin for DevShotsPlugin {
         if std::env::var("OPNIX_UI_SHOT").is_ok() {
             app.add_systems(Update, ui_shot);
         }
+        if std::env::var("OPNIX_GARAGE").is_ok() {
+            app.add_systems(Update, garage);
+        }
+        if std::env::var("OPNIX_CREW").is_ok() {
+            app.add_systems(PostUpdate, crew_view.before(bevy::transform::TransformSystem::TransformPropagate).run_if(in_state(MatchPhase::Active)));
+        }
+        if std::env::var("OPNIX_WAR").is_ok() {
+            app.add_systems(Update, war_test.in_set(crate::ClientSet::Input).run_if(in_state(MatchPhase::Active)));
+        }
         if std::env::var("OPNIX_SHATTER_CARS").is_ok() {
             app.add_systems(Update, shatter_cars.run_if(in_state(MatchPhase::Active)));
         }
@@ -59,6 +76,50 @@ impl Plugin for DevShotsPlugin {
         }
         if std::env::var("OPNIX_KILLCAM_TEST").is_ok() {
             app.add_systems(Update, killcam_test.after(crate::avatar::AnimateRigs).run_if(in_state(MatchPhase::Active)));
+        }
+    }
+}
+
+fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&Player, &Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>) {
+    use oz_sim::war::{WORKS, Work, vehicle::ahead};
+    let Ok((me, at, input, mut health)) = me.single_mut() else { return };
+    if state.phase != Phase::Live {
+        return;
+    }
+    let was = *clock;
+    *clock += time.delta_secs();
+    let at_time = |t: f32| was < t && *clock >= t;
+    for what in std::env::var("OPNIX_WAR").unwrap_or_default().split(',') {
+        match what {
+            "rich" if at_time(0.3) => state.war.earn(me.id, 900),
+            "works" if at_time(0.4) => {
+                let (go, side) = (ahead(input.yaw), Quat::from_rotation_y(input.yaw) * Vec3::X);
+                for (i, def) in WORKS.iter().enumerate() {
+                    let p = at.translation + go * 11.0 + side * ((i as f32 - 4.0) * 6.0);
+                    let id = state.war.next_id();
+                    state.war.works.push(Work { id, kind: def.kind, team: me.team, owner: me.id, at: map.ground(p.x, p.z), turn: (input.yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * 256.0) as i32 as u8, hp: 255, built: 250 });
+                    state.war.exact.push((id, def.hp, 0.98));
+                }
+            }
+            "wreck" if at_time(10.0) => {
+                if let Some(v) = state.war.vehicles.iter_mut().filter(|v| v.hp > 0.0).min_by(|a, b| a.pos.distance(at.translation).total_cmp(&b.pos.distance(at.translation))) {
+                    v.hp *= 0.2;
+                }
+            }
+            "burn" if at_time(12.0) => {
+                if let Some(v) = state.war.vehicles.iter_mut().find(|v| v.hp > 0.0 && !v.seats.contains(&me.id)) {
+                    v.hp = 0.0;
+                }
+            }
+            "die" if at_time(6.0) => health.hp = 0.0,
+            "hurt" if at_time(14.0) => state.war.vehicles.iter_mut().filter(|v| v.team == me.team).for_each(|v| v.hp *= 0.3),
+            _ if what.starts_with(char::is_uppercase) && *clock > 1.5 && *clock < 4.0 && state.war.seat(me.id).is_none() => {
+                let (name, seat) = what.split_at(what.find(|c: char| c.is_ascii_digit()).unwrap_or(what.len()));
+                if let Some(v) = state.war.vehicles.iter_mut().find(|v| format!("{:?}", v.kind) == name && v.team == me.team) {
+                    v.seats[seat.parse().unwrap_or(0)] = me.id;
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -497,5 +558,96 @@ fn down_test(
             oz_sim::player::damage_player(&mut health, &mut player, amount, Some((&name, team, id)), &mut state, &mut fx);
             info!("down test at {at} s: downed {} alive {}", state.is_downed(player.id), health.alive());
         }
+    }
+}
+
+/// See `OPNIX_GARAGE`.
+#[allow(clippy::too_many_arguments)]
+fn garage(
+    mut commands: Commands,
+    (mut images, mut meshes, mut bench): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>, ResMut<crate::war::Garage>),
+    (art, surfaces): (Option<Res<crate::art::Art>>, Option<Res<crate::surfaces::Surfaces>>),
+    time: Res<Time>,
+    mut set: Local<Option<(Handle<Image>, Entity, usize, f32)>>,
+    mut exit: EventWriter<AppExit>,
+) {
+    use oz_sim::war::vehicle::Kind;
+    let (Ok(dir), Some(art), Some(surfaces)) = (std::env::var("OPNIX_GARAGE"), art, surfaces) else { return };
+    const VIEWS: [(f32, f32, f32); 6] = [(35.0, 16.0, 1.0), (145.0, 18.0, 1.0), (90.0, 5.0, 1.0), (0.0, 8.0, 1.0), (215.0, 50.0, 1.0), (62.0, 10.0, 0.55)];
+    let kinds = std::env::var("OPNIX_GARAGE_KINDS").unwrap_or("Jeep,Tank,Carrier,Nest,FieldGun".into());
+    let all = [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Nest, Kind::FieldGun];
+    let kinds: Vec<(Kind, u8, bool)> = kinds.split(',').filter_map(|n| Some((*all.iter().find(|k| n.starts_with(&format!("{k:?}")))?, u8::from(n.contains('1')), n.contains('!')))).collect();
+    let spot = |i: usize| Vec3::new(i as f32 * 60.0, 800.0, 0.0);
+    if set.is_none() {
+        let size = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
+        let mut target = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
+        target.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+        let handle = images.add(target);
+        for (i, (kind, team, burnt)) in kinds.iter().enumerate() {
+            let e = commands.spawn(Transform::from_translation(spot(i))).id();
+            crate::war::assemble(&mut commands, &art, &surfaces, &mut meshes, &mut bench, e, *kind, *team, *burnt);
+            commands.spawn((Mesh3d(art.primitive(oz_core::model::Shape::Cube)), MeshMaterial3d(art.paint(oz_core::model::Paint::Concrete)), Transform::from_translation(spot(i) - Vec3::Y * 0.5).with_scale(Vec3::new(40.0, 1.0, 40.0))));
+        }
+        commands.spawn((DirectionalLight { illuminance: 9000.0, shadows_enabled: true, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { maximum_distance: 40.0, ..default() }.build(), Transform::default().looking_to(Vec3::new(-0.6, -0.8, 0.35), Vec3::Y)));
+        let cam = commands
+            .spawn((
+                Camera3d::default(),
+                Camera { target: RenderTarget::Image(handle.clone().into()), order: -7, clear_color: ClearColorConfig::Custom(Color::srgb(0.62, 0.72, 0.82)), ..default() },
+                Projection::Perspective(PerspectiveProjection { fov: 34f32.to_radians(), near: 0.05, far: 300.0, ..default() }),
+                AmbientLight { brightness: 700.0, ..default() },
+                Msaa::Sample4,
+                bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+                Transform::default(),
+            ))
+            .id();
+        *set = Some((handle, cam, 0, 3.0));
+    }
+    let Some((image, cam, n, wait)) = set.as_mut() else { return };
+    let (which, view) = (*n / VIEWS.len(), VIEWS[*n % VIEWS.len()]);
+    let Some((kind, ..)) = kinds.get(which) else {
+        if *wait < -3.0 {
+            exit.write(AppExit::Success);
+        }
+        *wait -= time.delta_secs().min(0.1);
+        return;
+    };
+    let half = kind.spec().half;
+    let middle = spot(which) + Vec3::Y * half.y * 1.1;
+    let far = (half.x + half.z) * 3.1 * view.2 + 1.2;
+    let (yaw, lift) = (view.0.to_radians(), view.1.to_radians());
+    commands.entity(*cam).insert(Transform::from_translation(middle + Vec3::new(yaw.sin() * lift.cos(), lift.sin(), -yaw.cos() * lift.cos()) * far).looking_at(middle, Vec3::Y));
+    let was = *wait;
+    *wait -= time.delta_secs().min(0.1);
+    if was > 0.0 && *wait <= 0.0 {
+        commands.spawn(Screenshot::image(image.clone())).observe(save_ppm(format!("{dir}/g_{:02}.png", *n)));
+    }
+    if *wait < -0.15 {
+        *n += 1;
+        *wait = 0.3;
+    }
+}
+
+/// See `OPNIX_CREW`.
+fn crew_view(
+    time: Res<Time>,
+    riding: Res<crate::war::Riding>,
+    bodies: Query<(&oz_sim::war::vehicle::VehicleBody, &Transform), Without<crate::view::WorldCamera>>,
+    mut cameras: Query<&mut Transform, With<crate::view::WorldCamera>>,
+    mut me: Query<&mut Visibility, With<LocalPlayer>>,
+    mut since: Local<f32>,
+) {
+    let Some((body, place)) = riding.seat.and_then(|(id, ..)| bodies.iter().find(|(b, _)| b.id == id)) else { return };
+    let Ok(mut camera) = cameras.single_mut() else { return };
+    let views = std::env::var("OPNIX_CREW").unwrap_or_default();
+    let views: Vec<Vec<f32>> = views.split(',').map(|v| v.split(':').filter_map(|n| n.parse().ok()).collect()).filter(|v: &Vec<f32>| v.len() == 3).collect();
+    let Some(v) = views.get((*since / 4.0) as usize % views.len().max(1)) else { return };
+    *since += time.delta_secs().min(0.3);
+    let seat = riding.seat.map_or(0, |s| s.2);
+    let to = body.seat(place, seat) + Vec3::Y * 0.9;
+    let (yaw, lift) = (v[0].to_radians(), v[1].to_radians());
+    let off = Quat::from_rotation_y(body.yaw) * Vec3::new(yaw.sin() * lift.cos(), lift.sin(), -yaw.cos() * lift.cos()) * v[2];
+    *camera = Transform::from_translation(to + off).looking_at(to, Vec3::Y);
+    for mut shown in &mut me {
+        *shown = Visibility::Inherited;
     }
 }

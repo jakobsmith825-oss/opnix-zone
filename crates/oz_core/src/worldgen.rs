@@ -528,8 +528,10 @@ impl Block {
 /// end up in one plane again.
 pub fn draw_margin(thickness: f32, paint: Paint) -> f32 {
     const STEP: f32 = 0.0015;
+    // Paints blocks are built in; the vehicle paints after them never are, and must not shift these notches.
+    const NOTCHES: usize = 53;
     let by_thickness = 0.02 * (1.0 - (-0.04 / thickness.max(1e-3)).exp());
-    let notch = Paint::ALL.iter().position(|p| *p == paint).unwrap_or(0) as f32 * (STEP / Paint::ALL.len() as f32);
+    let notch = Paint::ALL.iter().position(|p| *p == paint).unwrap_or(0) as f32 % NOTCHES as f32 * (STEP / NOTCHES as f32);
     0.0005 + (by_thickness / STEP).round() * STEP + notch
 }
 

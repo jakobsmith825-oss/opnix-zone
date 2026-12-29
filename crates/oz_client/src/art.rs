@@ -60,6 +60,25 @@ const FACES: [(Vec3, [Vec3; 4]); 6] = [
     (Vec3::NEG_Z, [Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0)]),
 ];
 
+/// Finishes that move with what they are on, unlike the textures of walls and floors (see
+/// `surfaces.wgsl`): a camouflaged coat with scratches, the same with mud up its lower half, and
+/// plain wear.
+pub const COAT: f32 = -1.0;
+pub const MUDDY_COAT: f32 = -2.0;
+pub const WORN: f32 = -3.0;
+pub const MUDDY: f32 = -4.0;
+pub const BURNT: f32 = -5.0;
+
+/// Mud on the lower half of a baked model (whose origin is on the ground).
+pub fn muddy(baked: &Baked, meshes: &mut Assets<Mesh>) {
+    let Some(mesh) = baked.lit.as_ref().and_then(|m| meshes.get_mut(m)) else { return };
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for uv in uvs {
+            uv[0] = if uv[0] == COAT { MUDDY_COAT } else if uv[0] == BURNT { BURNT } else { MUDDY };
+        }
+    }
+}
+
 /// The UV of a part with an even finish: texture layer 0, and how polished it is (0..1, see
 /// `surfaces.wgsl`).
 fn finish_uv(paint: Paint) -> [f32; 2] {
@@ -69,6 +88,11 @@ fn finish_uv(paint: Paint) -> [f32; 2] {
         Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Porcelain | Paint::Mustard | Paint::Screen => 0.5,
         Paint::Walnut | Paint::Oak | Paint::Wood | Paint::Dark | Paint::Navy => 0.38,
         Paint::Polymer | Paint::Tan | Paint::Olive | Paint::Slate | Paint::Cream | Paint::Lino | Paint::Carpet => 0.28,
+        Paint::Glass => 0.9,
+        Paint::Armour | Paint::ArmourSand => return [COAT, 0.3],
+        Paint::Burnt => return [BURNT, 0.08],
+        Paint::Rubber => return [WORN, 0.12],
+        Paint::Canvas => return [WORN, 0.04],
         _ => 0.0,
     };
     [0.0, polish]

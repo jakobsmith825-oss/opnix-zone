@@ -606,7 +606,7 @@ fn update_text(
     rules: Res<Rules>,
     controls: Res<Controls>,
     nearby: Res<Nearby>,
-    placing: Res<Placement>,
+    (placing, riding, war_chips): (Res<Placement>, Res<crate::war::Riding>, Res<crate::war::hud::Chips>),
     screen: Res<Screen>,
     mut notices: ResMut<Notices>,
     spectate: Res<crate::spectate::Spectate>,
@@ -679,7 +679,7 @@ fn update_text(
         }
     } else if spectate.enabled {
         String::new()
-    } else if player.protect > 0.0 {
+    } else if player.protect > 0.0 && state.war.seat(player.id).is_none() {
         "SPAWN PROTECTED".to_string()
     } else if let Some(kind) = placing.kind {
         let name = content.structures.get(kind as usize).map_or("STRUCTURE", |s| s.name);
@@ -689,7 +689,7 @@ fn update_text(
     };
     // Things to do here, as key chips in the strip.
     let mut chips: Vec<(String, String)> = Vec::new();
-    if health.alive() && !spectate.enabled && placing.kind.is_none() {
+    if health.alive() && !spectate.enabled && !placing.active() && !war_chips.only {
         if let Some((_, open)) = door_prompt.0 {
             chips.push((use_key.clone(), format!("{} DOOR", if open { "CLOSE" } else { "OPEN" })));
         } else if let Some((_, kind)) = nearby.0 {
@@ -715,6 +715,9 @@ fn update_text(
         } else if cover.available && cover.wall.is_none() {
             chips.push((if controls.gamepad { controls.pad(GamepadButton::LeftTrigger) } else { key(Action::Cover) }, "TAKE COVER".into()));
         }
+    }
+    if health.alive() && !spectate.enabled {
+        chips.splice(0..0, war_chips.list.iter().cloned());
     }
     chips.truncate(STRIP_ROWS);
     if strip.0 != chips {
@@ -751,6 +754,8 @@ fn update_text(
         }
         let wanted = match kind {
             Num::Health => format!("{:.0}", health.hp.max(0.0)),
+            Num::Ammo | Num::Reserve | Num::WeaponStatus | Num::Carry | Num::Mods if riding.crewing => String::new(),
+            Num::Weapon if riding.crewing => mounted(riding.gun()).to_string(),
             Num::Ammo => weapon.map_or(String::new(), |(def, _)| if def.mag == 0 { String::new() } else { ammo.to_string() }),
             Num::Reserve => weapon.map_or(String::new(), |(def, owned)| {
                 if def.mag == 0 {
@@ -813,12 +818,23 @@ fn update_text(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// What a crew member has their hands on, by name.
+fn mounted(gun: Option<oz_sim::war::vehicle::Gun>) -> &'static str {
+    use oz_sim::war::vehicle::Gun;
+    match gun {
+        Some(Gun::MachineGun) => "HEAVY MACHINE GUN",
+        Some(Gun::Autocannon) => "AUTOCANNON",
+        Some(Gun::Cannon(..)) => "CANNON",
+        _ => "",
+    }
+}
+
 fn update_shapes(
     state: Res<MatchState>,
     content: Res<Content>,
     rules: Res<Rules>,
     view: Res<ViewState>,
-    (spectate, screen): (Res<crate::spectate::Spectate>, Res<crate::ui::Screen>),
+    (spectate, screen, riding): (Res<crate::spectate::Spectate>, Res<crate::ui::Screen>, Res<crate::war::Riding>),
     (prediction, role): (Res<crate::predict::Prediction>, Res<NetRole>),
     (players, subject): (Query<(&Health, &Arsenal, &Player, &Transform, &PlayerInput, &Mover, Has<LocalPlayer>)>, Res<crate::view::ViewSubject>),
     enemies: Query<&Transform, With<Enemy>>,
@@ -951,6 +967,17 @@ fn update_shapes(
     for enemy in &enemies {
         contact(enemy.translation, if settings.blue_gold_markers { GOLD } else { RED }, RADAR_RANGE, 5.0, true, Some(enemy.rotation.to_euler(EulerRot::YXZ).0));
     }
+    // Vehicles, and what your side has up that is worth finding. (An enemy's engine is heard
+    // from a good way off.)
+    for v in state.war.vehicles.iter().filter(|v| v.hp > 0.0 && v.kind.mobile() && !v.seats.contains(&me.id)) {
+        let friend = v.team == me.team;
+        if friend || uav || sweep || v.crewed() {
+            contact(v.pos, palette[usize::from(v.team.min(1))], if friend || uav || sweep { radar.range } else { 45.0 }, 9.0, false, None);
+        }
+    }
+    for w in state.war.works.iter().filter(|w| w.team == me.team && matches!(w.kind, oz_sim::war::WorkKind::Garrison | oz_sim::war::WorkKind::Crate)) {
+        contact(w.at, if w.kind == oz_sim::war::WorkKind::Garrison { ui::GOOD } else { AMBER }, radar.range, 6.0, false, None);
+    }
     // An enemy EMP: the radar shows nothing but drifting static.
     if rules.pvp && state.emp[team] > 0.0 {
         contacts.clear();
@@ -966,7 +993,8 @@ fn update_shapes(
     }
 
     let index = arsenal.current as usize;
-    let weapon = content.weapons.get(index).zip(arsenal.weapons.get(index));
+    // (At a wheel or a mounted gun, what is in the holster does not matter.)
+    let weapon = content.weapons.get(index).zip(arsenal.weapons.get(index)).filter(|_| !riding.crewing);
     let (mag, ammo) = weapon.map_or((0, 0), |(def, owned)| {
         let stats = resolve(def, owned, &content.attachments).with_support(input.brace_support(mover.speed, mover.grounded));
         let pending = if local && *role == NetRole::Client { prediction.pending } else { 0 };
@@ -991,7 +1019,7 @@ fn update_shapes(
     let owned: Vec<usize> = (0..arsenal.weapons.len()).filter(|i| arsenal.owns(*i)).collect();
     // The ticks sit on the real cone: hip fire is wide, moving blooms it, the sights close it.
     let aiming = input.held(buttons::AIM);
-    let cone = weapon.map_or(0.02, |(def, owned)| {
+    let cone = weapon.map_or(0.008, |(def, owned)| {
         let stats = resolve(def, owned, &content.attachments);
         let hip = match oz_sim::player::perk(&content, me) {
             Some(oz_core::content::PerkEffect::Hipfire(scale)) if !aiming => scale,
@@ -1004,7 +1032,7 @@ fn update_shapes(
     let cone = if aim.blind { (cone * oz_sim::weapons::BLIND_SPREAD).max(oz_sim::weapons::BLIND_MIN_SPREAD) } else { cone };
     let gap = 3.0 + (cone * aim.px_per_spread).min(220.0) + view.recoil * 9.0 + if view.hit > 0.0 { if view.head_hit || view.limb_hit > 0.0 { 7.0 } else { 3.0 } } else { 0.0 };
     // Over a player: the crosshair takes their team colour, so you never shoot a friend by mistake.
-    let show_cross = health.alive() && view.ads < 0.85 && !spectate.enabled;
+    let show_cross = health.alive() && view.ads < 0.85 && !spectate.enabled && riding.gun() != Some(oz_sim::war::vehicle::Gun::None);
     let under = (show_cross && view.hit <= 0.0 && rules.pvp && matches!(*screen, Screen::None | Screen::Chat)).then(|| {
         let eye = transform.translation + Vec3::Y * input.eye();
         let aim = input.aim_dir();
@@ -1063,7 +1091,7 @@ fn update_shapes(
                 }
             }
             Seg::Slot(i) => {
-                set(&mut node.display, if (i as usize) < owned.len() { Display::Flex } else { Display::None });
+                set(&mut node.display, if (i as usize) < owned.len() && !riding.crewing { Display::Flex } else { Display::None });
                 if owned.get(i as usize) == Some(&index) { AMBER } else { OFF }
             }
             Seg::Gear(i) => {

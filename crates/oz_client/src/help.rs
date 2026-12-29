@@ -81,6 +81,7 @@ pub fn controls_help(binds: &Bindings, gamepad: bool) -> Vec<(&'static str, Vec<
             key(&[A::Killstreak], "KILLSTREAK"),
             key(&[A::TeamComms], "PING  (HOLD: COMMS)"),
             key(&[A::Flashlight], "FLASHLIGHT"),
+            key(&[A::Field], "FIELD MENU  (BATTLEFIELD)"),
             key(&[A::Loadout], "CHANGE CLASS"),
             key(&[A::Scoreboard], "SCOREBOARD"),
             key(&[A::Chat], "CHAT"),

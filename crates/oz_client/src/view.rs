@@ -214,7 +214,7 @@ impl Plugin for ViewPlugin {
             .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
             .add_systems(Startup, setup_presentation)
             .add_systems(Update, resize_target)
-            .add_systems(Update, (follow_player, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (crate::war::note_seat, crate::war::follow_wheel.run_if(oz_sim::war::battle), follow_player, crate::war::ride_camera, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -1057,7 +1057,7 @@ fn viewmodel(
         Query<(&mut Transform, &mut Visibility), (With<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowGrenade>)>,
         Query<&mut Visibility, (With<ThrowGrenade>, Without<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>)>,
     ),
-    (statics, eyes, killcam, me): (Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>),
+    (settings, riding, statics, eyes, killcam, me): (Res<Settings>, Res<crate::war::Riding>, Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>),
 ) {
     // A kill cam replay holds the killer's gun, from the recording.
     let base = players.iter().find(|(.., local)| *local).zip(me.single().ok());
@@ -1109,7 +1109,7 @@ fn viewmodel(
     }
 
     // A magnified scope fills the view: hide the gun behind the overlay.
-    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 { Visibility::Inherited } else { Visibility::Hidden };
+    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !riding.crewing && !riding.chase { Visibility::Inherited } else { Visibility::Hidden };
     let t = time.elapsed_secs();
     let walking = view.stride;
 
@@ -1143,7 +1143,7 @@ fn viewmodel(
 
     // The off hand: up with a cooking grenade, a big overarm throw, or back down with the pin in.
     // The gun drops out of the way while the hand is busy; a melee shoves it forward, stock first.
-    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4;
+    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4 && !riding.crewing && !riding.chase;
     let throw_t = hands.since_throw / 0.45;
     let cancel_t = hands.since_cancel / 0.3;
     let (arm_pose, arm_shown, grenade_shown) = if !own {
@@ -1203,7 +1203,8 @@ fn viewmodel(
     let pose = gun_pose(&view, &sight_line(def, &state.equipped), &hold, aim);
     (transform.translation, transform.rotation) = (pose.translation, pose.rotation);
     // The hands: each forearm runs from the hand on the gun back to an elbow out of view.
-    let shown = *visibility;
+    // (Just the gun, unless the settings ask for arms.)
+    let shown = if settings.view_arms { *visibility } else { Visibility::Hidden };
     let action = view.holds[1] + slide;
     let right_grip = Vec3::new(0.0, -0.065, 0.035);
     let right_hand = if def.action == Action::Bolt && view.cycle > 0.0 { right_grip.lerp(action + Vec3::X * 0.05, bump(1.0 - view.cycle, 0.02, 0.95).sqrt()) } else { right_grip };
@@ -1244,7 +1245,7 @@ fn viewmodel(
         if flash_material.0 != paint {
             flash_material.0 = paint;
         }
-        let lit = view.flash > 0.0 && health.alive() && view.scoped < 0.5 && (!spectate.enabled || replay.is_some());
+        let lit = view.flash > 0.0 && health.alive() && !riding.crewing && view.scoped < 0.5 && (!spectate.enabled || replay.is_some());
         *flash_visibility = if lit { Visibility::Inherited } else { Visibility::Hidden };
         *flash_transform = muzzle_flash_pose(&transform, stats.length, view.flash, view.flash_strength, view.shot_count);
     }

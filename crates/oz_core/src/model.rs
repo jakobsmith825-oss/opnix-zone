@@ -78,10 +78,23 @@ pub enum Paint {
     Tan,
     /// Olive drab coating.
     Olive,
+    // Vehicles (lit). The coats get their camouflage, dust and scratches in the shader.
+    /// Green armour coat, in woodland camouflage.
+    Armour,
+    /// The same in sand and brown.
+    ArmourSand,
+    /// What is left of armour after a fire: soot, ash and rust.
+    Burnt,
+    /// Tyres, track pads, hoses.
+    Rubber,
+    /// Tarpaulins, packs and seat covers.
+    Canvas,
+    /// Dark glass: periscopes, sights, lamps that are off.
+    Glass,
 }
 
 impl Paint {
-    pub const ALL: [Paint; 53] = [
+    pub const ALL: [Paint; 59] = [
         Paint::Dark, Paint::Metal, Paint::Gold, Paint::Wood, Paint::Teal, Paint::Coral, Paint::Purple,
         Paint::Shell, Paint::Bone, Paint::Steel, Paint::Rock, Paint::Leaf, Paint::LeafLight,
         Paint::Concrete, Paint::Rust, Paint::Sand, Paint::Iron, Paint::Copper,
@@ -90,6 +103,7 @@ impl Paint {
         Paint::Mustard, Paint::Sandstone, Paint::Glyph, Paint::Oak, Paint::Walnut, Paint::Porcelain, Paint::Linen, Paint::Ivory,
         Paint::Sage, Paint::Blush, Paint::Haze, Paint::Petrol, Paint::Ochre, Paint::Rose,
         Paint::Gunmetal, Paint::Polymer, Paint::Tan, Paint::Olive,
+        Paint::Armour, Paint::ArmourSand, Paint::Burnt, Paint::Rubber, Paint::Canvas, Paint::Glass,
     ];
 
     /// sRGB colour as `0xRRGGBB`.
@@ -111,6 +125,7 @@ impl Paint {
             Paint::Sage => 0x9fb09a, Paint::Blush => 0xd3a998, Paint::Haze => 0x9db7c4,
             Paint::Petrol => 0x2f6a70, Paint::Ochre => 0xc79443, Paint::Rose => 0xb8655c,
             Paint::Gunmetal => 0x4a515c, Paint::Polymer => 0x2b2e35, Paint::Tan => 0xa88f68, Paint::Olive => 0x5f6847,
+            Paint::Armour => 0x6f7a50, Paint::ArmourSand => 0xb59a6c, Paint::Burnt => 0x35302d, Paint::Rubber => 0x2a2a2d, Paint::Canvas => 0x8b7e5e, Paint::Glass => 0x24424d,
         }
     }
 

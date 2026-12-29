@@ -148,6 +148,19 @@ pub enum Sfx {
     HuskScream,
     /// A husk's dying cry: a voice box winding down.
     HuskDeath,
+    // Vehicles.
+    /// A tank or field gun going off.
+    CannonShot,
+    /// The next shell rammed home and the breech shut.
+    Breech,
+    /// A heavy hatch or car door.
+    Hatch,
+    /// Engines (loops): a car's four cylinders, a carrier's diesel, a tank's.
+    EngineLight,
+    EngineDiesel,
+    EngineTank,
+    /// Track links slapping down one after another (loop).
+    Tracks,
 }
 
 /// Where a sound is heard, which changes how it sounds.
@@ -163,12 +176,12 @@ pub enum Space {
 
 impl Sfx {
     pub fn looping(self) -> bool {
-        matches!(self, Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz)
+        matches!(self, Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz | Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks)
     }
 
     /// Every sound effect.
     pub fn all() -> Vec<Sfx> {
-        let mut all: Vec<Sfx> = (0..9).map(Sfx::Shot).collect();
+        let mut all: Vec<Sfx> = (0..11).map(Sfx::Shot).collect();
         all.extend([
             Sfx::Reload,
             Sfx::DryFire,
@@ -253,6 +266,13 @@ impl Sfx {
             Sfx::HuskGrowl,
             Sfx::HuskScream,
             Sfx::HuskDeath,
+            Sfx::CannonShot,
+            Sfx::Breech,
+            Sfx::Hatch,
+            Sfx::EngineLight,
+            Sfx::EngineDiesel,
+            Sfx::EngineTank,
+            Sfx::Tracks,
         ]);
         all
     }
@@ -262,7 +282,7 @@ impl Sfx {
         match self {
             Sfx::Step | Sfx::StepSoft | Sfx::StepHeavy | Sfx::StepWood => 6,
             Sfx::Shot(_) | Sfx::Crawl | Sfx::ImpactDirt | Sfx::ImpactConcrete | Sfx::ImpactMetal | Sfx::Whizz | Sfx::Shell => 3,
-            Sfx::Explosion | Sfx::Ricochet | Sfx::Debris | Sfx::Thunder | Sfx::HitTick | Sfx::Rumble | Sfx::Crack | Sfx::BodyFall => 2,
+            Sfx::Explosion | Sfx::Ricochet | Sfx::Debris | Sfx::Thunder | Sfx::HitTick | Sfx::Rumble | Sfx::Crack | Sfx::BodyFall | Sfx::CannonShot | Sfx::Hatch => 2,
             Sfx::Clink | Sfx::Hurt | Sfx::BurnSizzle => 3,
             Sfx::Moan | Sfx::Creak | Sfx::Clang => 3,
             Sfx::Spit | Sfx::Shriek | Sfx::Dizzy => 2,
@@ -273,7 +293,7 @@ impl Sfx {
 
     /// Does where it is heard change the sound (rooms, distance)?
     pub fn spatial_variants(self) -> bool {
-        matches!(self, Sfx::Shot(_) | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Step | Sfx::StepHeavy | Sfx::StepWood | Sfx::EnemyShot | Sfx::Thunder | Sfx::DoorBreak | Sfx::Shatter | Sfx::Moan | Sfx::Creak | Sfx::Clang | Sfx::Shriek | Sfx::HuskGrowl | Sfx::HuskScream | Sfx::HuskDeath)
+        matches!(self, Sfx::Shot(_) | Sfx::CannonShot | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Step | Sfx::StepHeavy | Sfx::StepWood | Sfx::EnemyShot | Sfx::Thunder | Sfx::DoorBreak | Sfx::Shatter | Sfx::Moan | Sfx::Creak | Sfx::Clang | Sfx::Shriek | Sfx::HuskGrowl | Sfx::HuskScream | Sfx::HuskDeath)
     }
 }
 
@@ -562,6 +582,52 @@ fn modeled(sfx: Sfx, take: u32) -> Option<Vec<f32>> {
                 &mut rng,
             );
             grains(&mut out, &mut rng, 0.55, 0.03, 4, (1800.0, 3500.0), 0.35);
+        }
+        // A heavy machine gun: slow, deep and hard, a lot of metal moving.
+        Sfx::Shot(9) => gun(
+            Gun { crack: 0.8, blast_cut: 1500.0, blast_tau: 0.026, body_freq: 130.0, body_tau: 0.06, thump: 1.0, thump_tau: 0.07, tail: 0.3, tail_tau: 0.4, action: 0.45, gain: 1.0 },
+            &mut out,
+            &mut rng,
+        ),
+        // An autocannon: a bark with a clank behind it.
+        Sfx::Shot(10) => {
+            gun(
+                Gun { crack: 0.9, blast_cut: 1200.0, blast_tau: 0.04, body_freq: 105.0, body_tau: 0.09, thump: 1.1, thump_tau: 0.1, tail: 0.36, tail_tau: 0.55, action: 0.0, gain: 1.0 },
+                &mut out,
+                &mut rng,
+            );
+            burst(&mut out, &mut rng, 0.07, 0.001, 0.03, &[Biquad::bandpass(880.0 * tone, 9.0)], 1.6);
+            burst(&mut out, &mut rng, 0.075, 0.001, 0.05, &[Biquad::bandpass(1730.0 * tone, 14.0)], 1.2);
+        }
+        // A tank gun: a crack that slaps, a boom you feel, and the valley giving it back.
+        Sfx::CannonShot => {
+            burst(&mut out, &mut rng, 0.0, 0.0002, 0.006, &[Biquad::highpass(1800.0 * tone)], 1.1);
+            burst(&mut out, &mut rng, 0.0, 0.001, 0.09, &[Biquad::lowpass(1100.0 * tone), Biquad::highpass(50.0)], 1.9);
+            burst(&mut out, &mut rng, 0.004, 0.004, 0.22, &[Biquad::bandpass(95.0 * tone, 0.8)], 3.2);
+            thump(&mut out, 0.0, 74.0 * tone, 26.0, 0.3, 1.5);
+            burst(&mut out, &mut rng, 0.03, 0.06, 0.8, &[Biquad::lowpass(300.0), Biquad::highpass(35.0)], 2.2);
+            // Dust and gravel jumping off the ground, and the breech flying back.
+            grains(&mut out, &mut rng, 0.08, 0.5, 26, (1500.0, 5000.0), 0.12);
+            burst(&mut out, &mut rng, 0.16, 0.001, 0.05, &[Biquad::bandpass(540.0 * tone, 10.0)], 1.0);
+        }
+        Sfx::Breech => {
+            // The shell slid in, then the block slamming up.
+            burst(&mut out, &mut rng, 0.0, 0.05, 0.07, &[Biquad::bandpass(1300.0, 1.5)], 0.35);
+            for (at, k) in [(0.17, 0.7), (0.3, 1.0)] {
+                burst(&mut out, &mut rng, at, 0.0005, 0.02, &[Biquad::lowpass(900.0)], 1.2 * k);
+                burst(&mut out, &mut rng, at, 0.0005, 0.07, &[Biquad::bandpass(620.0 * k, 12.0)], 1.9 * k);
+                burst(&mut out, &mut rng, at, 0.0005, 0.05, &[Biquad::bandpass(1490.0 * k, 16.0)], 1.3 * k);
+                thump(&mut out, at, 120.0, 60.0, 0.05, 0.6 * k);
+            }
+        }
+        Sfx::Hatch => {
+            // A latch, a groan of hinges, then the weight of it coming to rest.
+            grains(&mut out, &mut rng, 0.0, 0.03, 4, (1500.0, 3200.0), 0.5);
+            burst(&mut out, &mut rng, 0.05, 0.08, 0.05, &[Biquad::bandpass(410.0 * tone, 14.0)], 0.9);
+            burst(&mut out, &mut rng, 0.27, 0.0006, 0.03, &[Biquad::lowpass(700.0)], 1.4);
+            burst(&mut out, &mut rng, 0.27, 0.0006, 0.11, &[Biquad::bandpass(330.0 * tone, 11.0)], 2.0);
+            burst(&mut out, &mut rng, 0.27, 0.0006, 0.07, &[Biquad::bandpass(910.0 * tone, 15.0)], 1.1);
+            thump(&mut out, 0.27, 105.0, 55.0, 0.06, 0.8);
         }
         // Rocket launcher: a thump of ignition and a tearing whoosh.
         Sfx::Shot(5) => {
@@ -977,8 +1043,9 @@ fn render_voices(sfx: Sfx, take: u32) -> Vec<f32> {
             }
         }
         Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz => return render_loop(sfx),
+        Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks => return render_motor(sfx),
         // Modelled in `modeled`.
-        Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle => {}
+        Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle | Sfx::CannonShot | Sfx::Breech | Sfx::Hatch => {}
     }
     // Gunshots get a chest thump and everything loud gets a slap-back echo, so
     // the island sounds like a place rather than a sample player.
@@ -1090,6 +1157,48 @@ fn render_loop(sfx: Sfx) -> Vec<f32> {
     }
     out.truncate(count - fade);
     out
+}
+
+/// An engine at an even speed (the game plays it faster or slower): every cylinder's bang rings
+/// the exhaust and the block. Bangs near the end ring on into the start, so it loops unheard.
+fn render_motor(sfx: Sfx) -> Vec<f32> {
+    let seconds = 4.0;
+    let count = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut rng = Rng::new(sfx_seed(sfx));
+    let mut out = vec![0.0f32; count];
+    // Bangs a second, what they ring (Hz, seconds, level), how much of each is hiss, and how
+    // unlike each other the cylinders are.
+    let (rate, rings, hiss, rough): (f32, &[(f32, f32, f32)], f32, f32) = match sfx {
+        Sfx::EngineLight => (46.0, &[(92.0, 0.022, 0.5), (184.0, 0.014, 0.35), (410.0, 0.007, 0.16)], 0.2, 0.25),
+        Sfx::EngineDiesel => (34.0, &[(68.0, 0.03, 0.6), (136.0, 0.018, 0.35), (620.0, 0.006, 0.22), (1450.0, 0.004, 0.12)], 0.28, 0.35),
+        Sfx::EngineTank => (30.0, &[(45.0, 0.045, 0.7), (90.0, 0.03, 0.45), (160.0, 0.02, 0.3), (480.0, 0.008, 0.14)], 0.32, 0.4),
+        // (Links, not cylinders.)
+        _ => (15.0, &[(310.0, 0.018, 0.24), (870.0, 0.016, 0.24), (1650.0, 0.012, 0.18), (2700.0, 0.008, 0.1)], 0.5, 0.55),
+    };
+    let cylinders: Vec<f32> = (0..if rate < 20.0 { 13 } else { 6 }).map(|_| 1.0 - rng.range(0.0, rough)).collect();
+    let bangs = (rate * seconds) as usize;
+    for n in 0..bangs {
+        let level = cylinders[n % cylinders.len()] * rng.range(0.88, 1.0);
+        let at = ((n as f32 + rng.range(-0.05, 0.05) * rough * 2.0) / rate * SAMPLE_RATE as f32).max(0.0) as usize;
+        let bend = rng.range(0.98, 1.02);
+        let mut low = 0.0;
+        for i in 0..(0.18 * SAMPLE_RATE as f32) as usize {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            let attack = (t / 0.0012).min(1.0);
+            low += (rng.range(-1.0, 1.0) - low) * 0.22;
+            let ring: f32 = rings.iter().map(|(hz, tau, gain)| (t * hz * bend * TAU).sin() * (-t / tau).exp() * gain).sum();
+            out[(at + i) % count] += attack * level * (ring + low * hiss * (-t / 0.02).exp());
+        }
+    }
+    if sfx == Sfx::EngineTank {
+        // The blower, whining on top.
+        for (i, x) in out.iter_mut().enumerate() {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            *x += (t * 720.0 * TAU).sin() * 0.02 + (t * 1080.0 * TAU).sin() * 0.012;
+        }
+    }
+    let peak = out.iter().fold(0.01f32, |m, x| m.max(x.abs()));
+    out.iter().map(|x| (x / peak * 1.5).tanh() * 0.85).collect()
 }
 
 /// 16-bit mono WAV file bytes.

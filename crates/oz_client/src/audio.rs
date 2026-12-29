@@ -34,7 +34,7 @@ const EAR_SPAN: f32 = 0.35;
 const AMBIENCE_LAYERS: [Sfx; 4] = [Sfx::Surf, Sfx::NightDrone, Sfx::Rain, Sfx::Wind];
 
 fn dynamic_gain(sound: Sfx, quiet: bool) -> f32 {
-    if quiet && matches!(sound, Sfx::Shot(_) | Sfx::EnemyShot | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Jet | Sfx::Thunder | Sfx::Alarm) {
+    if quiet && matches!(sound, Sfx::Shot(_) | Sfx::EnemyShot | Sfx::CannonShot | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Jet | Sfx::Thunder | Sfx::Alarm) {
         0.54
     } else {
         1.0
@@ -74,7 +74,8 @@ impl Plugin for AudioFxPlugin {
             .add_systems(Startup, setup)
             .configure_sets(Update, RecordAudio.in_set(ClientSet::Present).after(crate::view::FollowPlayer).after(crate::fx::GameSounds))
             .add_systems(Update, play.in_set(RecordAudio))
-            .add_systems(Update, (ambience, thunder, engines, engine_volume, listen));
+            .add_systems(Update, (ambience, thunder, engines, engine_volume, listen))
+            .add_systems(Update, motors.run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle));
     }
 }
 
@@ -347,10 +348,91 @@ fn engines(mut commands: Commands, bank: Res<SoundBank>, settings: Res<Settings>
     }
 }
 
-fn engine_volume(settings: Res<Settings>, mut loops: Query<&mut SpatialAudioSink, With<EngineLoop>>) {
+fn engine_volume(settings: Res<Settings>, mut loops: Query<&mut SpatialAudioSink, (With<EngineLoop>, Without<Motor>)>) {
     let gain = 0.5 * settings.volume * settings.effects_volume;
     for mut sink in &mut loops {
         sink.set_volume(Volume::Linear(gain));
+    }
+}
+
+/// One of the loops a running vehicle makes: its engine, or its tracks.
+#[derive(Component)]
+struct Motor {
+    vehicle: Entity,
+    tracks: bool,
+    revs: f32,
+    gain: f32,
+    speed: f32,
+}
+
+/// The nearest vehicles with somebody at the wheel run: revs climb through the gears with the
+/// speed and strain under load, tracks clatter as fast as they go round.
+#[allow(clippy::too_many_arguments)]
+fn motors(
+    mut commands: Commands,
+    time: Res<Time>,
+    (bank, settings, state): (Res<SoundBank>, Res<Settings>, Res<MatchState>),
+    view: Option<Res<crate::view::ViewState>>,
+    ears: Query<&Transform, With<WorldCamera>>,
+    vehicles: Query<(Entity, &oz_sim::war::vehicle::VehicleBody, &Transform), Without<WorldCamera>>,
+    mut loops: Query<(Entity, &mut Motor, Option<&mut SpatialAudioSink>)>,
+) {
+    use oz_sim::war::vehicle::{EMPTY, Kind};
+    const HEARD: f32 = 95.0;
+    const RUNNING: usize = 5;
+    let Ok(ears) = ears.single() else { return };
+    let dt = time.delta_secs().clamp(1e-3, 0.1);
+    let on = |body: &oz_sim::war::vehicle::VehicleBody| !state.paused && body.hp > 0.0 && body.kind.mobile() && state.war.vehicle(body.id).is_some_and(|v| v.seats[0] != EMPTY);
+    let mut near: Vec<(f32, Entity, Kind)> = vehicles.iter().filter(|(_, b, _)| on(b)).map(|(e, b, t)| (t.translation.distance(ears.translation), e, b.kind)).filter(|(far, ..)| *far < HEARD).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(RUNNING);
+    let deafened = view.map_or(0.0, |v| v.blind.min(1.0));
+    let loudness = settings.volume * settings.effects_volume * (1.0 - deafened * 0.85);
+    for (entity, mut motor, sink) in &mut loops {
+        let body = vehicles.get(motor.vehicle).ok().map(|(_, b, _)| b);
+        let running = near.iter().any(|(_, e, _)| *e == motor.vehicle);
+        let (speed, top) = body.map_or((0.0, 1.0), |b| (b.speed.abs(), b.kind.spec().speed));
+        let push = ((speed - motor.speed) / dt).clamp(0.0, 8.0) / 8.0;
+        motor.speed = speed;
+        let k = (speed / top).min(1.2);
+        let (revs, gain) = if motor.tracks {
+            (0.35 + 1.25 * k, 0.75 * (k * 2.2).min(1.0))
+        } else {
+            // Four gears, each pulling from low revs to high.
+            let gears = if body.is_some_and(|b| b.kind == Kind::Tank) { 3.0 } else { 4.0 };
+            let gear = (k * gears).min(gears - 0.01);
+            let pull = if k < 0.02 { 0.0 } else { 0.35 + 0.65 * gear.fract() };
+            (0.62 + 0.62 * pull + 0.12 * k + 0.16 * push, 0.42 + 0.3 * k + 0.35 * push)
+        };
+        motor.revs += (revs - motor.revs) * (1.0 - (-dt * 5.0).exp());
+        motor.gain += (if running { gain } else { 0.0 } - motor.gain) * (1.0 - (-dt * if running { 5.0 } else { 3.0 }).exp());
+        if body.is_none() || !running && motor.gain < 0.02 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if let Some(mut sink) = sink {
+            sink.set_speed(motor.revs.clamp(0.2, 2.5));
+            sink.set_volume(Volume::Linear(motor.gain * loudness * 0.8));
+        }
+    }
+    for (_, vehicle, kind) in near {
+        if loops.iter().any(|(_, m, _)| m.vehicle == vehicle) {
+            continue;
+        }
+        let engine = match kind {
+            Kind::Jeep => Sfx::EngineLight,
+            Kind::Tank => Sfx::EngineTank,
+            _ => Sfx::EngineDiesel,
+        };
+        for (sfx, tracks) in [(engine, false), (Sfx::Tracks, true)] {
+            if tracks && !kind.spec().tracks {
+                continue;
+            }
+            let Some(clip) = bank.clips.get(&(sfx, Space::Open)).and_then(|t| t.first()).cloned() else { continue };
+            // (Turning over slowly as it starts.)
+            let motor = Motor { vehicle, tracks, revs: 0.35, gain: 0.02, speed: 0.0 };
+            commands.spawn((EngineLoop, motor, AudioPlayer::new(clip), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)).with_spatial(true), Transform::from_xyz(0.0, 0.8, 0.0), ChildOf(vehicle)));
+        }
     }
 }
 

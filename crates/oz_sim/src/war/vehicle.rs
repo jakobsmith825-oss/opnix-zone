@@ -115,7 +115,7 @@ static SPECS: [Spec; 5] = [
         turret: 1, swing: 7.0, elevation: (-0.5, 0.9),
         seats: &[
             seat(-0.42, 0.42, -0.1, false, Gun::None, "DRIVER"),
-            gunner(Vec3::new(0.0, 0.72, 1.1), false, Gun::MachineGun, Vec3::new(0.0, 2.05, 0.95), Vec3::new(0.0, 0.05, -1.25), "GUNNER"),
+            gunner(Vec3::new(0.0, 0.72, 1.6), false, Gun::MachineGun, Vec3::new(0.0, 2.05, 0.95), Vec3::new(0.0, 0.05, -1.25), "GUNNER"),
             seat(0.42, 0.42, -0.1, false, Gun::Own, "PASSENGER"),
         ],
         replace: 25.0, bounty: 50,
@@ -145,13 +145,13 @@ static SPECS: [Spec; 5] = [
     Spec {
         name: "MACHINE GUN", half: Vec3::new(0.3, 0.45, 0.3), hp: 260.0, speed: 0.0, reverse: 0.0, accel: 0.0, turn: 0.0, tracks: false, armour: 0.12,
         turret: 0, swing: 7.0, elevation: (-0.45, 0.8),
-        seats: &[gunner(Vec3::new(0.0, 0.0, 0.75), false, Gun::MachineGun, Vec3::new(0.0, 1.32, -0.25), Vec3::new(0.0, 0.05, -1.25), "GUNNER")],
+        seats: &[gunner(Vec3::new(0.0, 0.0, 0.48), false, Gun::MachineGun, Vec3::new(0.0, 1.32, -0.25), Vec3::new(0.0, 0.05, -1.25), "GUNNER")],
         replace: 0.0, bounty: 20,
     },
     Spec {
         name: "FIELD GUN", half: Vec3::new(1.2, 0.7, 1.0), hp: 340.0, speed: 0.0, reverse: 0.0, accel: 0.0, turn: 0.0, tracks: false, armour: 0.12,
         turret: 0, swing: 0.9, elevation: (-0.18, 0.45),
-        seats: &[gunner(Vec3::new(0.55, 0.0, 1.7), false, Gun::Cannon(260.0, 2.8), Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.0, 0.0, -3.0), "GUNNER")],
+        seats: &[gunner(Vec3::new(-0.6, 0.0, 0.72), false, Gun::Cannon(260.0, 2.8), Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.0, 0.0, -3.0), "GUNNER")],
         replace: 0.0, bounty: 40,
     },
 ];
@@ -181,8 +181,9 @@ pub struct Vehicle {
     /// Below zero: gone, waiting to be replaced. Zero: a burning wreck.
     pub hp: f32,
     pub seats: [u8; SEATS],
-    /// Shells fired, for the recoil.
+    /// Shots its main gun has fired, for the recoil, and those of a second gun on the roof.
     pub shots: u8,
+    pub roof_shots: u8,
     /// The work it belongs to (a nest, a field gun); 0 for one that drives.
     pub work: u16,
     /// 0..=1: how ready the big gun is.
@@ -257,7 +258,7 @@ const STEP_UP: f32 = 0.6;
 impl Vehicle {
     pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self {
         Self {
-            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, work: 0, loaded: 1.0,
+            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0,
             cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)),
         }
     }
@@ -289,6 +290,17 @@ impl Vehicle {
     pub fn free_seat(&self, from: usize) -> Option<usize> {
         let n = self.spec().seats.len();
         (0..n).map(|k| (from + k) % n).find(|s| self.seats[*s] == EMPTY)
+    }
+
+    /// The seat somebody standing at `feet` gets into: the wheel if nobody has it, else whatever
+    /// is free nearest to them.
+    pub fn seat_beside(&self, feet: Vec3) -> Option<usize> {
+        if self.seats[0] == EMPTY {
+            return Some(0);
+        }
+        let from = turned(feet.xz() - self.pos.xz(), -self.yaw);
+        let seats = self.spec().seats;
+        (0..seats.len()).filter(|s| self.seats[*s] == EMPTY).min_by(|a, b| seats[*a].at.xz().distance(from).total_cmp(&seats[*b].at.xz().distance(from)))
     }
 
     fn circles(spec: &Spec) -> impl Iterator<Item = f32> {
@@ -460,7 +472,14 @@ pub struct VehicleBody {
 
 impl VehicleBody {
     pub fn seat(&self, transform: &Transform, seat: usize) -> Vec3 {
-        transform.transform_point(self.kind.spec().seats.get(seat).map_or(Vec3::ZERO, |s| s.at))
+        let Some(seat) = self.kind.spec().seats.get(seat) else { return transform.translation };
+        let mut at = seat.at;
+        if !seat.shut && matches!(seat.gun, Gun::MachineGun | Gun::Cannon(..)) {
+            // Standing behind a gun, and going round with it as it turns.
+            let round = seat.pivot.xz() + turned(seat.at.xz() - seat.pivot.xz(), self.turret - self.yaw);
+            (at.x, at.z) = (round.x, round.y);
+        }
+        transform.transform_point(at)
     }
 
     /// Where a seat's gun fires from, pointing along (yaw, pitch).
@@ -482,6 +501,14 @@ pub fn chase(kind: Kind, seat: usize) -> bool {
 /// crosshair was.
 pub fn viewpoint(map: &GameMap, statics: &StaticWorld, body: &VehicleBody, transform: &Transform, seat: usize, yaw: f32, pitch: f32) -> Vec3 {
     if !chase(body.kind, seat) {
+        // Behind the sights of a mounted machine gun, wherever it is swung.
+        if let Some(gun) = body.kind.spec().seats.get(seat).filter(|s| s.gun == Gun::MachineGun) {
+            return transform.transform_point(gun.pivot) + Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::new(0.0, 0.29, 0.66);
+        }
+        // Over the shield of a field gun.
+        if let Some(gun) = body.kind.spec().seats.get(seat).filter(|s| matches!(s.gun, Gun::Cannon(..))) {
+            return transform.transform_point(gun.pivot) + Quat::from_rotation_y(yaw) * Vec3::new(-0.3, 0.86, 0.95);
+        }
         return body.seat(transform, seat) + Vec3::Y * if body.kind == Kind::Jeep && seat != 1 { 1.25 } else { crate::player::EYE };
     }
     let spec = body.kind.spec();
@@ -663,7 +690,9 @@ fn step_out(map: &GameMap, statics: &StaticWorld, vehicles: &[Vehicle], v: &Vehi
     let half = v.spec().half;
     let side = if v.spec().seats[seat].at.x > 0.0 { 1.0 } else { -1.0 };
     let (x, z) = (half.x + 0.7, half.z + 0.7);
-    [(side * x, 0.0), (-side * x, 0.0), (side * x, half.z * 0.7), (-side * x, half.z * 0.7), (0.0, z), (side * x, -half.z * 0.7), (-side * x, -half.z * 0.7), (0.0, -z), (side * (x + 1.0), 0.0), (0.0, z + 1.5)]
+    // Down the ramp from the back of a carrier.
+    let first = if v.kind == Kind::Carrier && v.spec().seats[seat].at.z > 0.5 { (side * 0.5, z + 0.5) } else { (side * x, (v.spec().seats[seat].at.z).clamp(-half.z, half.z)) };
+    [first, (side * x, 0.0), (-side * x, 0.0), (side * x, half.z * 0.7), (-side * x, half.z * 0.7), (0.0, z), (side * x, -half.z * 0.7), (-side * x, -half.z * 0.7), (0.0, -z), (side * (x + 1.0), 0.0), (0.0, z + 1.5)]
         .into_iter()
         .map(|(x, z)| {
             let p = v.pos.xz() + turned(Vec2::new(x, z), v.yaw);
@@ -870,7 +899,8 @@ const SHELL_DROP: f32 = 7.0;
 const MACHINE_GUN: (f32, f32, f32) = (17.0, 0.095, 0.012);
 const AUTOCANNON: (f32, f32) = (34.0, 0.22);
 /// The sound of a mounted machine gun (an index of `WeaponDef::sound`).
-const MG_SOUND: u8 = 1;
+const MG_SOUND: u8 = 9;
+const AUTOCANNON_SOUND: u8 = 10;
 
 /// How far to raise a shell to land `far` metres away.
 pub fn loft(far: f32) -> f32 {
@@ -950,7 +980,7 @@ pub fn fire_guns(
                     let dir = (dir + Vec3::Y * loft((target - muzzle).length())).normalize();
                     let shot = Projectile { velocity: dir * SHELL_SPEED, gravity: SHELL_DROP, damage, splash: 5.5, look: ShotLook::Rocket, owner: Some(id), team, life: 6.0, effect: Impact::Blast };
                     spawn_projectile(&mut commands, &mut ids, muzzle, shot);
-                    fx.write(FxEvent::Sound { sfx: Sfx::Explosion, at: Some(muzzle) });
+                    fx.write(FxEvent::Sound { sfx: Sfx::CannonShot, at: Some(muzzle) });
                     fx.write(FxEvent::Shot { by: EMPTY, sound: MG_SOUND, from: muzzle, to: muzzle + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: true, muzzle_flash: 255, local: false });
                     noises.0.push(crate::bots::Noise { at: muzzle, radius: 120.0, team, shout: false });
                 }
@@ -960,13 +990,14 @@ pub fn fire_guns(
                     let dir = (dir + Vec3::new(rng.0.range(-0.008, 0.008), rng.0.range(-0.006, 0.006), rng.0.range(-0.008, 0.008))).normalize();
                     let shot = Projectile { velocity: dir * 150.0, gravity: 3.0, damage: AUTOCANNON.0, splash: 1.8, look: ShotLook::Bolt, owner: Some(id), team, life: 2.5, effect: Impact::Blast };
                     spawn_projectile(&mut commands, &mut ids, muzzle, shot);
-                    fx.write(FxEvent::Shot { by: EMPTY, sound: MG_SOUND, from: muzzle, to: muzzle + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: false, muzzle_flash: 200, local: false });
+                    fx.write(FxEvent::Shot { by: EMPTY, sound: AUTOCANNON_SOUND, from: muzzle, to: muzzle + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: false, muzzle_flash: 200, local: false });
                     noises.0.push(crate::bots::Noise { at: muzzle, radius: 70.0, team, shout: false });
                 }
                 _ => {
                     let (damage, interval, spread) = MACHINE_GUN;
                     v.cooldown[s] = interval;
-                    v.shots = v.shots.wrapping_add(1);
+                    let fired = if s == spec.turret { &mut v.shots } else { &mut v.roof_shots };
+                    *fired = fired.wrapping_add(1);
                     let jitter = Vec3::new(rng.0.range(-spread, spread), rng.0.range(-spread, spread), rng.0.range(-spread, spread));
                     let dir = (dir + jitter).normalize();
                     let mut reach = map.raycast(muzzle, dir, 260.0);

@@ -44,10 +44,11 @@ pub enum Action {
     Suppressor,
     Flashlight,
     ScopeZoom,
+    Field,
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Action::Forward,
         Action::Back,
         Action::Left,
@@ -72,6 +73,7 @@ impl Action {
         Action::Suppressor,
         Action::Flashlight,
         Action::ScopeZoom,
+        Action::Field,
     ];
 
     /// Shown on the controls screen.
@@ -93,6 +95,7 @@ impl Action {
             Action::Suppressor => "SUPPRESSOR ON / OFF",
             Action::Flashlight => "FLASHLIGHT",
             Action::ScopeZoom => "CYCLE SCOPE ZOOM",
+            Action::Field => "BUILD / BUY / MAP (BATTLEFIELD)",
             Action::Cover => "TAKE COVER",
             Action::Killstreak => "KILLSTREAK",
             Action::TeamComms => "TEAM PING / HOLD FOR COMMS",
@@ -123,6 +126,7 @@ impl Action {
             Action::Suppressor => "suppressor",
             Action::Flashlight => "flashlight",
             Action::ScopeZoom => "scope_zoom",
+            Action::Field => "field_menu",
             Action::Cover => "cover",
             Action::Killstreak => "killstreak",
             Action::TeamComms => "team_comms",
@@ -161,6 +165,7 @@ impl Action {
             Action::Flashlight => Bind::Key(K::KeyH),
             Action::TeamComms => Bind::Key(K::KeyN),
             Action::ScopeZoom => Bind::Key(K::KeyX),
+            Action::Field => Bind::Key(K::KeyB),
         }
     }
 }
@@ -246,7 +251,7 @@ pub const PAD_ROLES: [(GamepadButton, &str); 14] = [
     (GamepadButton::RightTrigger, "THROW GEAR"),
     (GamepadButton::LeftThumb, "SPRINT / STABILIZE"),
     (GamepadButton::RightThumb, "MELEE"),
-    (GamepadButton::DPadUp, "INSPECT WEAPON"),
+    (GamepadButton::DPadUp, "INSPECT / FIELD MENU"),
     (GamepadButton::DPadDown, "SUPPRESSOR / LIGHT"),
     (GamepadButton::DPadLeft, "TEAM PING / COMMS"),
     (GamepadButton::DPadRight, "KILLSTREAK"),

@@ -18,6 +18,7 @@
 //! * [`showroom`] - an off-screen stage behind menus, lobby and gunsmith.
 //! * [`objectives`] - domination flags, search and destroy's bomb, rounds and markers.
 //! * [`menu`], [`lobby`], [`naming`], [`loadout`], [`gunsmith`], [`stations`], [`hud`] - the screens.
+//! * [`war`] - the battlefield: vehicles, field works, building and deploying.
 //! * [`retro`] - the ordered-dither post-process.
 //! * [`audio`] - procedural sound playback.
 
@@ -79,6 +80,7 @@ pub mod tags;
 pub mod typeface;
 pub mod ui;
 pub mod view;
+pub mod war;
 mod weapon_upgrades;
 pub mod wreck;
 pub mod zombies_hud;
@@ -156,7 +158,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin));
+        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }
