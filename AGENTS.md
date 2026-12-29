@@ -73,7 +73,8 @@ scene of its own made from its real models, and so runs from the one `opnix_zone
 | Join codes, hole punching, LAN, transport | `crates/oz_net` |
 | Shooter simulation, bots, weapons, replay | `crates/oz_sim` |
 | Shooter rendering, HUD, menus, settings, audio | `crates/oz_client` |
-| A game that is not a shooter, start to finish | `games/slipstone` |
+| Everything a small game needs around its rules: rooms, menus, settings, HUD, drawing by asking, songs, scripts for pictures | `crates/oz_arcade` |
+| A game that is not a shooter, start to finish | `games/slipstone`; on `oz_arcade`: `games/ledge` |
 
 Dependencies point downward only: `games -> oz_client -> oz_sim -> oz_core / oz_net`. If a
 second game needs something, move it into a crate rather than copying it. Bevy's version stands
