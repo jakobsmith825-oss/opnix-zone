@@ -1,5 +1,9 @@
 # Making a game from the parts
 
+What every game must have (controller and mouse, lighting, sound and more) is in
+[AGENTS.md](../AGENTS.md). This page is about building a shooter from the shared parts; for any
+other kind of game start from `games/slipstone`.
+
 `games/iron_town/src/lib.rs` is the reference: a whole game in one file.
 
 ## 1. Describe your content
@@ -58,12 +62,22 @@ App::new()
 
 Menus, hosting, joining, HUD, stations, loadouts, bots and audio all work without further code.
 
-## 5. Test it headlessly
+Put this in a `pub fn run()` in the library (`client.rs`), with a `main.rs` that only calls it.
+
+## 5. Put it on the shelf
+
+Add the crate to `games/opnix_zone/Cargo.toml` and an entry to `GAMES` in
+`games/opnix_zone/src/games.rs`: its name, a line about it, its color, its `run`, its server if
+it has one, the sound of picking it, and a function that builds a little scene from its own
+models. The menu, the command line and the way back follow from that. Name it in the
+`packaging/` scripts too if it should also come as a download of its own.
+
+## 6. Test it headlessly
 
 Copy `games/iron_town/tests/versus.rs`: `MinimalPlugins + StatesPlugin + SimPlugin + YourPlugin`,
 a fixed timestep, and assertions on `MatchState`.
 
-## 6. Bevy comes from one place
+## 7. Bevy comes from one place
 
 Take Bevy with `bevy.workspace = true` (or `{ workspace = true, features = [...] }`), never with a
 version of your own. The version stands once, in the `Cargo.toml` at the top, so a new Bevy reaches

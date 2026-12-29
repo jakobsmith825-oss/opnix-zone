@@ -194,7 +194,7 @@ fn arrows(n: usize, thin: bool) -> Vec<u8> {
     out
 }
 
-fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
+pub fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     use bevy::render::render_resource::TextureFormat;
     let surfaces = Skin::ALL
         .into_iter()
