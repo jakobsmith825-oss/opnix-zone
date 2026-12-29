@@ -45,6 +45,7 @@ pub mod fx;
 pub mod gunsmith;
 pub mod help;
 pub mod hud;
+pub mod primer;
 pub mod input;
 pub mod use_action;
 pub mod juice;
@@ -134,7 +135,7 @@ impl Plugin for ClientPlugin {
             ui::UiKitPlugin,
             menu::MenuPlugin,
             stations::StationsPlugin,
-            hud::HudPlugin,
+            (hud::HudPlugin, primer::PrimerPlugin),
             loadout::LoadoutPlugin,
         ))
         .add_plugins((

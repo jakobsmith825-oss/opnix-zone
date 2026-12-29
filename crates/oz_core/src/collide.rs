@@ -8,28 +8,51 @@ use crate::material::Material;
 /// How high a walker can step up without jumping (stairs, kerbs, low rubble).
 pub const STEP: f32 = 0.45;
 
+/// A box, upright, turned `yaw` radians about the vertical (0 for almost everything: walls
+/// and furniture on a street grid). `half` is along its own sides.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aabb {
     pub center: Vec3,
     pub half: Vec3,
+    pub yaw: f32,
+}
+
+/// `(x, z)` turned by `yaw` the way a body turned by it is (as `Quat::from_rotation_y`).
+pub fn turned(v: Vec2, yaw: f32) -> Vec2 {
+    let (sin, cos) = yaw.sin_cos();
+    Vec2::new(v.x * cos + v.y * sin, v.y * cos - v.x * sin)
 }
 
 impl Aabb {
     pub fn new(center: Vec3, half: Vec3) -> Self {
-        Self { center, half }
+        Self { center, half, yaw: 0.0 }
     }
 
     /// From two opposite corners, in any order.
     pub fn span(a: Vec3, b: Vec3) -> Self {
-        Self { center: (a + b) * 0.5, half: (a - b).abs() * 0.5 }
+        Self { center: (a + b) * 0.5, half: (a - b).abs() * 0.5, yaw: 0.0 }
+    }
+
+    /// The same box turned by `yaw` about its own middle.
+    pub fn turned(self, yaw: f32) -> Self {
+        Self { yaw: self.yaw + yaw, ..self }
+    }
+
+    /// Half its extent along the world's axes.
+    pub fn reach(&self) -> Vec3 {
+        if self.yaw == 0.0 {
+            return self.half;
+        }
+        let (sin, cos) = (self.yaw.sin().abs(), self.yaw.cos().abs());
+        Vec3::new(self.half.x * cos + self.half.z * sin, self.half.y, self.half.x * sin + self.half.z * cos)
     }
 
     pub fn min(&self) -> Vec3 {
-        self.center - self.half
+        self.center - self.reach()
     }
 
     pub fn max(&self) -> Vec3 {
-        self.center + self.half
+        self.center + self.reach()
     }
 
     pub fn top(&self) -> f32 {
@@ -40,35 +63,63 @@ impl Aabb {
         self.center.y - self.half.y
     }
 
+    /// (x, z) in the box's own frame, from its middle.
+    pub fn local(&self, x: f32, z: f32) -> Vec2 {
+        let v = Vec2::new(x - self.center.x, z - self.center.z);
+        if self.yaw == 0.0 { v } else { turned(v, -self.yaw) }
+    }
+
+    fn local_dir(&self, v: Vec3) -> Vec3 {
+        if self.yaw == 0.0 {
+            return v;
+        }
+        let flat = turned(v.xz(), -self.yaw);
+        Vec3::new(flat.x, v.y, flat.y)
+    }
+
+    fn world_dir(&self, v: Vec3) -> Vec3 {
+        let flat = turned(v.xz(), self.yaw);
+        Vec3::new(flat.x, v.y, flat.y)
+    }
+
     /// Outward normal of the face at a ray's contact point.
     pub fn face_normal(&self, contact: Vec3) -> Vec3 {
-        let relative = (contact - self.center) / self.half.max(Vec3::splat(1e-3));
+        let relative = self.local_dir(contact - self.center) / self.half.max(Vec3::splat(1e-3));
         let magnitude = relative.abs();
         if magnitude.x >= magnitude.y && magnitude.x >= magnitude.z {
-            Vec3::X * relative.x.signum()
+            self.world_dir(Vec3::X * relative.x.signum())
         } else if magnitude.y >= magnitude.z {
             Vec3::Y * relative.y.signum()
         } else {
-            Vec3::Z * relative.z.signum()
+            self.world_dir(Vec3::Z * relative.z.signum())
         }
     }
 
     /// Does the footprint (XZ) come within `radius` of a point?
     pub fn touches(&self, x: f32, z: f32, radius: f32) -> bool {
-        (x - self.center.x).abs() < self.half.x + radius && (z - self.center.z).abs() < self.half.z + radius
+        let p = self.local(x, z);
+        p.x.abs() < self.half.x + radius && p.y.abs() < self.half.z + radius
+    }
+
+    /// Which way out of the footprint is nearest from (x, z): the normal of the side there.
+    pub fn side_normal(&self, x: f32, z: f32) -> Vec2 {
+        let p = self.local(x, z);
+        let n = if p.x.abs() - self.half.x > p.y.abs() - self.half.z { Vec2::new(p.x.signum(), 0.0) } else { Vec2::new(0.0, p.y.signum()) };
+        turned(n, self.yaw)
     }
 
     /// Ray entry and exit distances, if the ray hits within `max`.
     pub fn ray(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<(f32, f32)> {
+        let (origin, dir) = (self.local_dir(origin - self.center), self.local_dir(dir));
         let (mut lo, mut hi) = (0.0f32, max);
         for axis in 0..3 {
-            let (min, max) = (self.center[axis] - self.half[axis], self.center[axis] + self.half[axis]);
+            let half = self.half[axis];
             if dir[axis].abs() < 1e-6 {
-                if origin[axis] < min || origin[axis] > max {
+                if origin[axis].abs() > half {
                     return None;
                 }
             } else {
-                let (a, b) = ((min - origin[axis]) / dir[axis], (max - origin[axis]) / dir[axis]);
+                let (a, b) = ((-half - origin[axis]) / dir[axis], (half - origin[axis]) / dir[axis]);
                 lo = lo.max(a.min(b));
                 hi = hi.min(a.max(b));
                 if hi < lo {
@@ -77,6 +128,19 @@ impl Aabb {
             }
         }
         Some((lo, hi))
+    }
+
+    /// Do two boxes overlap? (Exact for turned ones too.)
+    pub fn overlaps(&self, other: &Aabb) -> bool {
+        if (self.center.y - other.center.y).abs() >= self.half.y + other.half.y {
+            return false;
+        }
+        let between = (other.center - self.center).xz();
+        [self.yaw, self.yaw + std::f32::consts::FRAC_PI_2, other.yaw, other.yaw + std::f32::consts::FRAC_PI_2].into_iter().all(|yaw| {
+            let axis = turned(Vec2::X, yaw);
+            let reach = |b: &Aabb| turned(Vec2::X, b.yaw).dot(axis).abs() * b.half.x + turned(Vec2::Y, b.yaw).dot(axis).abs() * b.half.z;
+            between.dot(axis).abs() < reach(self) + reach(other)
+        })
     }
 }
 
@@ -190,6 +254,37 @@ impl StaticWorld {
         hit
     }
 
+    /// A step (x, z) of a body that a wall standing at an angle is in the way of, turned to run
+    /// along that wall. `None` when only square walls are near: those are slid along by moving
+    /// one axis at a time.
+    ///
+    /// `others` are whatever else may be in the way besides the map (shut doors).
+    pub fn slide(&self, at: Vec2, step: Vec2, feet: f32, height: f32, radius: f32, others: &[Aabb]) -> Option<Vec2> {
+        let mut step = step;
+        // Where two walls meet at a shallow angle, along one and then along the other.
+        for turn in 0..3 {
+            let (x, z) = (at.x + step.x, at.y + step.y);
+            let mut most = 0.0;
+            let mut normal = Vec2::ZERO;
+            let mut visit = |b: &Aabb| {
+                if b.yaw != 0.0 && b.touches(x, z, radius) && b.bottom() < feet + height && b.top() > feet + STEP {
+                    let n = b.side_normal(at.x, at.y);
+                    let into = -step.dot(n);
+                    if into > most {
+                        (most, normal) = (into, n);
+                    }
+                }
+            };
+            self.near(x, z, radius, |_, b| visit(b));
+            others.iter().for_each(&mut visit);
+            if most <= 0.0 {
+                return (turn > 0).then_some(step);
+            }
+            step += normal * (most + 1e-4);
+        }
+        Some(step)
+    }
+
     /// Highest walkable top under (x, z) that is no more than a step above `feet`.
     pub fn support(&self, x: f32, z: f32, feet: f32) -> f32 {
         self.support_within(x, z, feet, 0.12)
@@ -245,8 +340,7 @@ impl StaticWorld {
         let mut hit = false;
         self.near(center.x, center.z, half.x.max(half.z), |_, b| {
             let skip = except.is_some_and(|p| b.center.xz().distance(Vec2::new(p.x, p.z)) < 0.6);
-            let apart = (0..3).any(|axis| (b.center[axis] - center[axis]).abs() >= b.half[axis] + half[axis]);
-            hit |= !skip && !apart;
+            hit |= !skip && b.overlaps(&Aabb::new(center, half));
         });
         hit
     }
@@ -343,6 +437,32 @@ mod tests {
         assert_eq!(w.support(0.0, 0.0, 0.0), f32::NEG_INFINITY);
         // Standing on top of the wall itself is possible once you are up there.
         assert!((w.support(4.1, 0.0, 3.0) - 3.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_turned_wall_blocks_stops_shots_and_is_slid_along() {
+        let mut w = StaticWorld::new(50.0);
+        let turn = 0.5f32;
+        w.add(Aabb::new(Vec3::new(5.0, 1.5, 0.0), Vec3::new(4.0, 1.5, 0.2)).turned(turn));
+        // Its far end lies where a mesh turned by the same yaw puts it.
+        let end = glam::Quat::from_rotation_y(turn) * Vec3::X * 3.8 + Vec3::X * 5.0;
+        assert!(w.blocked(end.x, end.z, 0.0, 1.7, 0.1));
+        assert!(!w.blocked(end.x, -end.z, 0.0, 1.7, 0.1), "and not mirrored");
+        let (d, i) = w.raycast(Vec3::new(5.0, 1.0, 10.0), Vec3::NEG_Z, 40.0).unwrap();
+        let normal = w.aabb(i).unwrap().face_normal(Vec3::new(5.0, 1.0, 10.0 - d));
+        assert!((d - (10.0 - 0.2 / turn.cos())).abs() < 1e-3, "{d}");
+        assert!((normal - glam::Quat::from_rotation_y(turn) * Vec3::Z).length() < 1e-4);
+        // Walking straight at it carries a body along it, not to a stop.
+        let mut at = Vec2::new(5.0, 2.0);
+        for _ in 0..500 {
+            let step = Vec2::new(0.0, -0.05);
+            let next = if w.blocked(at.x, at.y - 0.05, 0.0, 1.7, 0.3) { at + w.slide(at, step, 0.0, 1.7, 0.3, &[]).unwrap() } else { at + step };
+            assert!(!w.blocked(next.x, next.y, 0.0, 1.7, 0.29));
+            at = next;
+        }
+        assert!(at.y < -2.0, "slid round the end of it: {at}");
+        let a = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        assert!(a.overlaps(&Aabb::new(Vec3::X * 2.2, Vec3::ONE).turned(0.7)) && !a.overlaps(&Aabb::new(Vec3::X * 2.2, Vec3::ONE)));
     }
 
     #[test]

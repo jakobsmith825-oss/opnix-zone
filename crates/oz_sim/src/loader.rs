@@ -48,7 +48,10 @@ impl WorldLoader {
         let (sender, receiver) = mpsc::channel();
         let wanted = *recipe;
         let started = std::thread::Builder::new().name("world builder".into()).spawn(move || {
-            let _ = sender.send(GameMap::generate(wanted));
+            let world = GameMap::generate(wanted);
+            // The slow part of drawing it, too.
+            world.drawn();
+            let _ = sender.send(world);
         });
         if started.is_err() {
             return false;

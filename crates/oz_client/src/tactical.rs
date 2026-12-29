@@ -651,6 +651,51 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, 640);
     let pixels_per_meter = size as f32 / (extent * 2.0);
     let mut pixels = vec![0u8; size * size * 4];
+    // Ground cut out of cliffs: what is open is drawn, and the water round it.
+    if map.land.is_some() {
+        for v in 0..size {
+            for u in 0..size {
+                let p = Vec2::new((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
+                let color = if !map.cut_off(p) {
+                    if map.height(p.x, p.y) < map.water { [22, 52, 70, 220] } else { [48, 58, 58, 230] }
+                } else if map.rock(p) < 1.6 {
+                    [118, 126, 116, 235]
+                } else {
+                    continue;
+                };
+                let i = (v * size + u) * 4;
+                pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+    }
+    // Blocks may stand at an angle: every pixel of their extent whose middle is in them.
+    let turned = |b: &oz_core::collide::Aabb, pixels: &mut [u8], color: [u8; 4]| {
+        let (sin, cos) = b.yaw.sin_cos();
+        let reach = b.half.x.max(b.half.z) * std::f32::consts::SQRT_2;
+        let to = |v: f32| (((v + extent) * pixels_per_meter).floor().max(0.0) as usize).min(size - 1);
+        let slack = 0.5 / pixels_per_meter;
+        for v in to(b.center.z - reach)..=to(b.center.z + reach) {
+            for u in to(b.center.x - reach)..=to(b.center.x + reach) {
+                let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent - b.center.x, (v as f32 + 0.5) / pixels_per_meter - extent - b.center.z);
+                if (x * cos - z * sin).abs() <= b.half.x + slack && (x * sin + z * cos).abs() <= b.half.z + slack {
+                    let i = (v * size + u) * 4;
+                    pixels[i..i + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    };
+    const SHADES: [[u8; 4]; 3] = [[40, 54, 60, 235], [92, 108, 98, 230], [150, 172, 172, 255]];
+    let shade = |b: &oz_core::collide::Aabb| {
+        let rise = b.top() - map.height(b.center.x, b.center.z);
+        if b.half.x > 1.5 && b.half.z > 1.5 && rise < 0.5 { Some(0) } else if rise > 1.6 { Some(2) } else if rise > 0.5 { Some(1) } else { None }
+    };
+    for layer in 0..3 {
+        for b in map.blocks.iter().filter(|b| b.solid && b.aabb.yaw != 0.0).map(|b| &b.aabb) {
+            if shade(b) == Some(layer) {
+                turned(b, &mut pixels, SHADES[layer]);
+            }
+        }
+    }
     let mut fill = |x0: f32, z0: f32, x1: f32, z1: f32, color: [u8; 4]| {
         let to = |v: f32| (((v + extent) * pixels_per_meter).floor().max(0.0) as usize).min(size - 1);
         for v in to(z0)..=to(z1) {
@@ -662,17 +707,9 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     };
     // Floors first (foundations and slabs), then low cover, then anything tall on top.
     let mut layers: [Vec<(f32, f32, f32, f32)>; 3] = Default::default();
-    for block in map.blocks.iter().filter(|b| b.solid) {
-        let b = block.aabb;
-        let ground = map.height(b.center.x, b.center.z);
-        let rise = b.top() - ground;
-        let rect = (b.center.x - b.half.x, b.center.z - b.half.z, b.center.x + b.half.x, b.center.z + b.half.z);
-        if b.half.x > 1.5 && b.half.z > 1.5 && rise < 0.5 {
-            layers[0].push(rect);
-        } else if rise > 1.6 {
-            layers[2].push(rect);
-        } else if rise > 0.5 {
-            layers[1].push(rect);
+    for b in map.blocks.iter().filter(|b| b.solid && b.aabb.yaw == 0.0).map(|b| &b.aabb) {
+        if let Some(layer) = shade(b) {
+            layers[layer].push((b.center.x - b.half.x, b.center.z - b.half.z, b.center.x + b.half.x, b.center.z + b.half.z));
         }
     }
     for prop in &map.props {
@@ -684,7 +721,7 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
         let (c, h) = (clutter.pos, clutter.half());
         layers[1].push((c.x - h.x, c.z - h.z, c.x + h.x, c.z + h.z));
     }
-    for (layer, color) in layers.iter().zip([[40, 54, 60, 235], [92, 108, 98, 230], [150, 172, 172, 255]]) {
+    for (layer, color) in layers.iter().zip(SHADES) {
         for &(x0, z0, x1, z1) in layer {
             fill(x0, z0, x1, z1, color);
         }

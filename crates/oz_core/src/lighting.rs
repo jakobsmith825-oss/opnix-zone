@@ -175,6 +175,9 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
         rig.fog = fog.to_array();
         rig.fog_start = fog_start;
         rig.fog_end = fog_end;
+        // A bright moon: dark enough to be afraid of, never too dark to see where you are going.
+        rig.sun_lux *= 2.4 - 1.4 * day;
+        rig.ambient_brightness *= 2.3 - 1.3 * day;
         let moon = Vec3::from(murk.moon);
         rig.sun = moon.lerp(Vec3::from(rig.sun), day).to_array();
         rig.ambient = Vec3::from(murk.fill).lerp(Vec3::from(rig.ambient), day).to_array();

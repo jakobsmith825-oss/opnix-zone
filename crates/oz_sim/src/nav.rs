@@ -76,6 +76,11 @@ impl ReachGrid {
         self.columns_near(p, radius).filter_map(|f| f.last().copied()).fold(f32::NEG_INFINITY, f32::max)
     }
 
+    /// Is there a reachable floor within `radius` metres of `p`, between heights `low` and `high`?
+    pub fn any_near(&self, p: Vec2, radius: f32, low: f32, high: f32) -> bool {
+        self.columns_near(p, radius).flatten().any(|y| (low..=high).contains(y))
+    }
+
     /// The highest reachable floor within `radius` metres of `p` that is no higher than `p`
     /// itself (`NEG_INFINITY` if none): the storey someone standing at `p` is on.
     pub fn highest_below(&self, p: Vec3, radius: f32) -> f32 {
@@ -123,6 +128,9 @@ impl Nav {
                 if !map.in_bounds(p.x, p.y) {
                     continue;
                 }
+                // Nobody gets up into the cliffs, nor stands with a shoulder in them.
+                // (A bridge over them is another matter.)
+                let cliff = map.cut_off(p);
                 let terrain = map.height(p.x, p.y);
                 let wade_limit = map.water - oz_core::worldgen::WADE_DEPTH;
                 heights.clear();
@@ -130,6 +138,9 @@ impl Nav {
                     heights.push(terrain);
                 }
                 heights.extend(statics.tops_at(p.x, p.y).into_iter().filter(|top| *top >= wade_limit && *top > terrain - 0.05));
+                if cliff {
+                    heights.retain(|h| *h > terrain + 1.5);
+                }
                 heights.sort_by(f32::total_cmp);
                 // Surfaces closer together than a step are one surface: you stand on the higher.
                 let mut merged: Vec<f32> = Vec::new();

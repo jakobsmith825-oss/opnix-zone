@@ -69,10 +69,19 @@ pub enum Paint {
     Petrol,
     Ochre,
     Rose,
+    // Weapon finishes (lit).
+    /// Blued steel.
+    Gunmetal,
+    /// Matt black plastic.
+    Polymer,
+    /// Desert tan coating.
+    Tan,
+    /// Olive drab coating.
+    Olive,
 }
 
 impl Paint {
-    pub const ALL: [Paint; 49] = [
+    pub const ALL: [Paint; 53] = [
         Paint::Dark, Paint::Metal, Paint::Gold, Paint::Wood, Paint::Teal, Paint::Coral, Paint::Purple,
         Paint::Shell, Paint::Bone, Paint::Steel, Paint::Rock, Paint::Leaf, Paint::LeafLight,
         Paint::Concrete, Paint::Rust, Paint::Sand, Paint::Iron, Paint::Copper,
@@ -80,6 +89,7 @@ impl Paint {
         Paint::Screen, Paint::Planks, Paint::Tile, Paint::Carpet, Paint::Lino, Paint::Brick, Paint::Slate, Paint::Cream, Paint::Navy,
         Paint::Mustard, Paint::Sandstone, Paint::Glyph, Paint::Oak, Paint::Walnut, Paint::Porcelain, Paint::Linen, Paint::Ivory,
         Paint::Sage, Paint::Blush, Paint::Haze, Paint::Petrol, Paint::Ochre, Paint::Rose,
+        Paint::Gunmetal, Paint::Polymer, Paint::Tan, Paint::Olive,
     ];
 
     /// sRGB colour as `0xRRGGBB`.
@@ -100,6 +110,7 @@ impl Paint {
             Paint::Oak => 0xa8764a, Paint::Walnut => 0x5e4033, Paint::Porcelain => 0xe9eeec, Paint::Linen => 0xd8cfbb, Paint::Ivory => 0xe9dfc9,
             Paint::Sage => 0x9fb09a, Paint::Blush => 0xd3a998, Paint::Haze => 0x9db7c4,
             Paint::Petrol => 0x2f6a70, Paint::Ochre => 0xc79443, Paint::Rose => 0xb8655c,
+            Paint::Gunmetal => 0x4a515c, Paint::Polymer => 0x2b2e35, Paint::Tan => 0xa88f68, Paint::Olive => 0x5f6847,
         }
     }
 

@@ -254,6 +254,26 @@ fn rebuild(
         root
     };
 
+    // `OZ_GAIT=speed,strafe,stance,flags,yaw` shows seven moments of one movement side by side
+    // instead (flags: a aim, r reload, s sprint, j jump, f fall, d dead).
+    if let Some(gait) = std::env::var("OZ_GAIT").ok().filter(|_| *stage != Stage::Hidden) {
+        let part: Vec<&str> = gait.split(',').collect();
+        let number = |i: usize| part.get(i).and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.0);
+        let on = |flag: char| part.get(3).is_some_and(|flags| flags.contains(flag));
+        let pose = Pose {
+            speed: number(0), strafe: number(1), stance: number(2) as u8, face: Some(face::SMILE),
+            aiming: on('a'), reloading: on('r'), sprinting: on('s'), airborne: on('j') || on('f'), rise: if on('f') { -6.0 } else { 3.0 }, dead: on('d'), ..default()
+        };
+        let gun = gun_for(None, &mut meshes);
+        for i in 0..7 {
+            let root = commands.spawn((Subject, Transform::from_translation(STAGE + Vec3::new(-3.2 + i as f32 * 1.1, 0.11, 0.0)).with_rotation(Quat::from_rotation_y(number(4))), Visibility::Inherited)).id();
+            let rig = spawn_robot(&mut commands, &art, &parts, root, (i % 2) as u8, Some(&gun)).at(i as f32 / 7.0);
+            commands.entity(root).insert((rig, pose));
+        }
+        *camera = Transform::from_translation(STAGE + Vec3::new(-1.8, 1.3, 10.6)).looking_at(STAGE + Vec3::new(-1.8, 0.9, 0.0), Vec3::Y);
+        return;
+    }
+
     match &*stage {
         Stage::Hidden => {}
         Stage::Operator { team, weapon } => {
@@ -264,13 +284,15 @@ fn rebuild(
         }
         Stage::Squad { team, count } => {
             let gun = gun_for(None, &mut meshes);
-            let slots = [0.0, -1.3, 1.3, -2.6, 2.6, -3.9];
+            let slots = [0.0, 1.3, -1.3, 2.6, 3.9, -2.6];
             for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate().skip(staying) {
                 let pose = Pose { stance: if i % 3 == 2 { stance::CROUCH } else { stance::STAND }, ..default() };
                 let root = robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
                 commands.entity(root).insert(Place(i));
             }
-            *camera = Transform::from_translation(STAGE + Vec3::new(0.0, 1.5, 7.4)).looking_at(STAGE + Vec3::new(0.0, 0.95, 0.0), Vec3::Y);
+            // The squad stands in the right of the picture, clear of the menu on the left and
+            // under the teams at the top.
+            *camera = Transform::from_translation(STAGE + Vec3::new(-1.75, 1.75, 7.8)).looking_at(STAGE + Vec3::new(-1.75, 1.35, 0.0), Vec3::Y);
         }
         Stage::Gun { weapon, parts: equipped } => {
             let model = content.and_then(|c| c.weapons.get(*weapon as usize)).map_or_else(BlockModel::new, |def| assemble(def, equipped));
@@ -287,7 +309,7 @@ fn rebuild(
             let (center, size) = bounds(&model);
             // Big guns fill the right of the screen; small ones are enlarged only so far, so a
             // pistol still reads as a pistol.
-            let scale = (1.45 / size.z.max(size.y).max(0.3)).min(2.4);
+            let scale = (1.22 / size.z.max(size.y).max(0.3)).min(2.2);
             let baked = art.bake(&model, &mut meshes);
             // The camera (see `spin`) keeps it in the right-hand part of the screen, clear of
             // the panels on the left, and closes in as you zoom.
@@ -318,12 +340,12 @@ fn rebuild(
 /// Where the armory gun turns.
 const ARMORY_PIVOT: Vec3 = Vec3::new(0.0, 3001.2, 0.0);
 
-/// The armory camera at a zoom (0 whole gun .. 1 close up): the gun stays a third of the
-/// screen right of centre, in the space the panels leave.
+/// The armory camera at a zoom (0 whole gun .. 1 close up): the gun sits right of centre
+/// and above the middle, in the space the panels leave.
 fn armory_camera(zoom: f32) -> Transform {
     let distance = 2.5 + (1.0 - 2.5) * zoom.clamp(0.0, 1.0);
-    let side = 0.31 * distance;
-    Transform::from_translation(ARMORY_PIVOT + Vec3::new(-side, 0.12 * distance, distance)).looking_at(ARMORY_PIVOT + Vec3::new(-side, 0.0, 0.0), Vec3::Y)
+    let (side, down) = (0.27 * distance, 0.085 * distance);
+    Transform::from_translation(ARMORY_PIVOT + Vec3::new(-side, 0.1 * distance - down, distance)).looking_at(ARMORY_PIVOT + Vec3::new(-side, -down, 0.0), Vec3::Y)
 }
 
 /// Turns the subject: slowly on its own, or by dragging / the right stick. In the armory
@@ -350,7 +372,7 @@ fn spin(
     let gun = matches!(*stage, Stage::Gun { .. } | Stage::Armory { .. });
     let armory = matches!(*stage, Stage::Armory { .. });
     // In the armory the right of the screen is the gun's: drag or scroll there to handle it.
-    let over_gun = cursor.is_some_and(|x| x > 0.69);
+    let over_gun = cursor.is_some_and(|x| x > 0.46);
     turn.handled += dt;
     if mouse.pressed(MouseButton::Left) && ((armory && over_gun) || (gun && centre_drag)) {
         turn.yaw += motion.delta.x * 0.01;

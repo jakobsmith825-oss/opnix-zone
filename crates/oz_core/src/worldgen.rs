@@ -16,6 +16,7 @@
 //! `office`, `station` and `mountain` (the big fixed maps).
 
 mod audit;
+mod land;
 mod city;
 mod details;
 mod interiors;
@@ -30,9 +31,10 @@ mod transport;
 mod zombie_maps;
 
 pub use audit::Finding;
+pub use land::{Land, Pose, Stroke};
 pub use paving::Lane;
 pub use themes::Theme;
-pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id, EVERY_LEVEL};
+pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id};
 use interiors::Lining;
 use shapes::{Furnish, Plan, Roof};
 
@@ -232,6 +234,12 @@ impl Layout {
     /// Horde (round survival) maps.
     pub const HORDE: [Layout; 5] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle];
 
+    /// Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
+    pub fn horde_maps() -> impl Iterator<Item = Self> {
+        let only = std::env::var("OZ_MAP").ok();
+        Self::HORDE.into_iter().filter(move |l| only.as_ref().is_none_or(|name| format!("{l:?}") == *name))
+    }
+
     pub fn is_horde(self) -> bool {
         matches!(self, Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle)
     }
@@ -375,8 +383,7 @@ impl WorldRecipe {
             Layout::SpaceStation => 86.0,
             Layout::Shipyard | Layout::TrainStation => 74.0,
             Layout::ShipyardSmall | Layout::TrainStationSmall => 60.0,
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => 70.0,
-            Layout::Isle => 100.0,
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => 110.0,
             _ => 112.0,
         }
     }
@@ -418,15 +425,14 @@ impl WorldRecipe {
             Layout::Shipyard | Layout::TrainStation => (94.0, 80.0),
             Layout::ShipyardSmall | Layout::TrainStationSmall => (80.0, 66.0),
             Layout::ShipyardLarge | Layout::TrainStationLarge => (144.0, 120.0),
-            // The horde maps' compounds sit off centre; room round them for the husks' lanes.
-            Layout::CinderWorks => (96.0, 80.0),
-            Layout::Blackfen => (80.0, 70.0),
-            Layout::Necropolis => (92.0, 80.0),
-            Layout::Hospital => (92.0, 80.0),
-            Layout::Isle => (124.0, 100.0),
+            // The horde maps are cut into the land, with cliffs and coast all round them.
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => (126.0, 110.0),
+            Layout::Isle => (138.0, 110.0),
             _ => (150.0, 128.0),
         };
-        Self { layout, weather, half_extent, main_radius, ..Self::town(seed, biome) }
+        // Fine ground where it is carved close round the paths and buildings.
+        let cell = if layout.is_horde() { 0.75 } else { 2.0 };
+        Self { layout, weather, half_extent, main_radius, cell, ..Self::town(seed, biome) }
     }
 }
 
@@ -500,7 +506,7 @@ impl Block {
     /// flush on a wall or floor always shows in front of it instead of flickering against
     /// it. Collision uses [`Block::aabb`].
     pub fn drawn(&self) -> Aabb {
-        Aabb::new(self.aabb.center, self.aabb.half + Vec3::splat(draw_margin(self.aabb.half.min_element() * 2.0, self.paint)))
+        Aabb { half: self.aabb.half + Vec3::splat(draw_margin(self.aabb.half.min_element() * 2.0, self.paint)), ..self.aabb }
     }
 }
 
@@ -719,6 +725,8 @@ impl Area {
 
 pub struct World {
     pub recipe: WorldRecipe,
+    /// What [`World::drawn`] worked out.
+    drawn: std::sync::OnceLock<Vec<Part>>,
     pub water: f32,
     pub islands: Vec<Island>,
     pub props: Vec<Prop>,
@@ -803,6 +811,11 @@ pub struct World {
     street_spots: Vec<Vec2>,
     side: usize,
     heights: Vec<f32>,
+    /// Maps cut into the land (see `land`): its shape, how far into the rock each ground point
+    /// is, and which squares of distant ground are drawn as one.
+    pub land: Option<Box<Land>>,
+    rock: Vec<f32>,
+    coarse: Vec<bool>,
 }
 
 pub const WATER_LEVEL: f32 = -0.35;
@@ -843,6 +856,7 @@ impl World {
 
         let side = (2.0 * recipe.half_extent / recipe.cell).round() as usize + 1;
         let mut world = World {
+            drawn: Default::default(),
             recipe,
             water: WATER_LEVEL,
             islands,
@@ -860,6 +874,9 @@ impl World {
             lights: Vec::new(),
             side,
             heights: Vec::new(),
+            land: None,
+            rock: Vec::new(),
+            coarse: Vec::new(),
             doors: Vec::new(),
             windows: Vec::new(),
             ladders: Vec::new(),
@@ -980,7 +997,7 @@ impl World {
             Layout::Mountainside => return self.mountain_height(x, z),
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return self.horde_height(x, z),
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return zombie_maps::ground(self.recipe.layout),
             _ => {}
         }
         let mut best = SEABED + 0.25 * noise::fbm(seed ^ 0xbed, x * 0.03, z * 0.03, 2);
@@ -1015,6 +1032,26 @@ impl World {
         best
     }
 
+    /// Everything of the map as it is drawn: a part per block, in order, then the dressing,
+    /// with no two faces of different paint in one plane (see [`crate::flush`]). Worked out
+    /// once; the background loader does it before the map is needed.
+    pub fn drawn(&self) -> &[Part] {
+        self.drawn.get_or_init(|| {
+            let mut parts: Vec<Part> = self.drawn_blocks().chain(self.dressing.iter().copied()).collect();
+            crate::flush::separate(&mut parts, crate::flush::WORLD_GAP);
+            parts
+        })
+    }
+
+    /// Every block as the box drawn for it, in order. (Hidden ones are there as specks, so
+    /// the order holds and nothing makes way for them.)
+    fn drawn_blocks(&self) -> impl Iterator<Item = Part> + '_ {
+        self.blocks.iter().map(|b| {
+            let drawn = b.drawn();
+            Part { shape: crate::model::Shape::Cube, paint: b.paint, pos: drawn.center, size: if b.hidden { Vec3::ZERO } else { drawn.half * 2.0 }, rot: if drawn.yaw == 0.0 { glam::Quat::IDENTITY } else { glam::Quat::from_rotation_y(drawn.yaw) }, anim: crate::model::Anim::None }
+        })
+    }
+
     /// Every road, path and pavement laid on the map.
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
@@ -1032,12 +1069,17 @@ impl World {
 
     /// Ground height, interpolated exactly like the rendered triangles.
     pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.lerp(&self.heights, x, z)
+    }
+
+    /// A value kept at every ground point, at (x, z).
+    fn lerp(&self, values: &[f32], x: f32, z: f32) -> f32 {
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
         let max = (self.side - 2) as f32;
         let (gx, gz) = (((x + half) / cell).clamp(0.0, max + 0.9999), ((z + half) / cell).clamp(0.0, max + 0.9999));
         let (ix, iz) = (gx.floor() as usize, gz.floor() as usize);
         let (u, v) = (gx - ix as f32, gz - iz as f32);
-        let at = |dx: usize, dz: usize| self.heights[(iz + dz) * self.side + ix + dx];
+        let at = |dx: usize, dz: usize| values[(iz + dz) * self.side + ix + dx];
         let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
         if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
     }
@@ -2276,12 +2318,24 @@ impl World {
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
         for iz in cz * chunk_cells..((cz + 1) * chunk_cells).min(self.side - 1) {
             for ix in cx * chunk_cells..((cx + 1) * chunk_cells).min(self.side - 1) {
-                let p = |dx: usize, dz: usize| Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half);
+                // (Distant ground: one square in place of sixteen cells, drawn from its corner.)
+                let coarse = !self.coarse.is_empty() && {
+                    let (blocks, bx, bz) = ((self.side - 1) / land::COARSE, ix / land::COARSE, iz / land::COARSE);
+                    bx < blocks && bz < blocks && self.coarse[bz * blocks + bx]
+                };
+                if coarse && (ix % land::COARSE != 0 || iz % land::COARSE != 0) {
+                    continue;
+                }
+                let k = if coarse { land::COARSE } else { 1 };
+                let p = |dx: usize, dz: usize| { let (dx, dz) = (dx * k, dz * k); Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half) };
                 let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
                 for [a, b, c] in [[a, c, b], [b, c, d]] {
                     let normal = (b - a).cross(c - a).normalize();
                     let y = (a.y + b.y + c.y) / 3.0;
-                    let base = if y < low {
+                    let base = if let Some(land) = &self.land {
+                        let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
+                        land.color(self.rock(mid), mid, y, normal.y, self.water)
+                    } else if y < low {
                         sand
                     } else if y > top || normal.y < 0.82 {
                         high

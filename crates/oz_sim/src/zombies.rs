@@ -517,7 +517,6 @@ pub struct Husk {
     /// Stuck check: where it was, and when it was last checked.
     last: Vec3,
     check: f32,
-    stuck: u8,
     tear: f32,
     /// Damage soaked by the legs: enough and it goes down to its hands.
     legs: f32,
@@ -548,7 +547,20 @@ pub struct Husk {
     cast: f32,
     /// A juggernaut's slam on its way down: seconds until it lands.
     slam: f32,
+    /// The watchdog: where it was when it last got anywhere (or landed a blow), seconds since,
+    /// and how many times it has been helped along since its last blow.
+    anchor: Vec3,
+    pub idle: f32,
+    helped: u8,
 }
+
+/// Seconds a husk may get nowhere before it is helped: with a robot close by, it goes over
+/// whatever is between them; far off, it comes in again elsewhere. So no husk is ever stuck for
+/// good (a round always ends), and no corner of a map is out of their reach.
+pub const HUSK_LUNGE: f32 = 7.0;
+pub const HUSK_GIVE_UP: f32 = 13.0;
+/// The same for one outside, tearing at a window (others may be ahead of it).
+pub const HUSK_WAIT: f32 = 50.0;
 
 /// Highest thing a husk hauls itself up onto, above its feet (a little more than a robot
 /// can vault, so wherever a robot can climb, a husk can follow).
@@ -560,7 +572,7 @@ pub const HUSK_STEP: f32 = 0.65;
 
 impl Husk {
     fn new(phase: Phase2, speed: f32) -> Self {
-        Self { phase, speed, path: VecDeque::new(), repath: 0.0, target: None, retarget: 0.0, swipe: None, cooldown: 0.5, last: Vec3::ZERO, check: 4.0, stuck: 0, tear: 0.6, legs: 0.0, crawl: false, lane: 0.0, dodge: 0.0, dodge_side: 1.0, scale: None, pounce: None, ability: 2.0, frenzy: 0.0, wounds: [0.0; 4], stagger: 0.0, shove: Vec2::ZERO, daze: 0.0, cast: 0.0, slam: 0.0 }
+        Self { phase, speed, path: VecDeque::new(), repath: 0.0, target: None, retarget: 0.0, swipe: None, cooldown: 0.5, last: Vec3::ZERO, check: 4.0, tear: 0.6, legs: 0.0, crawl: false, lane: 0.0, dodge: 0.0, dodge_side: 1.0, scale: None, pounce: None, ability: 2.0, frenzy: 0.0, wounds: [0.0; 4], stagger: 0.0, shove: Vec2::ZERO, daze: 0.0, cast: 0.0, slam: 0.0, anchor: Vec3::ZERO, idle: 0.0, helped: 0 }
     }
 }
 
@@ -757,12 +769,12 @@ fn spawn_blocks(mut commands: Commands, map: Res<Map>) {
     let Some(layout) = map.horde.as_deref() else { return };
     for (i, door) in layout.doors.iter().enumerate() {
         let base = door.aabb.center - Vec3::Y * door.aabb.half.y;
-        commands.spawn((MatchEntity, DoorBlock(i), crate::combat::Solid { half: door.aabb.half }, Transform::from_translation(base)));
+        commands.spawn((MatchEntity, DoorBlock(i), crate::combat::Solid { half: door.aabb.half, yaw: door.aabb.yaw }, Transform::from_translation(base)));
     }
     for (i, window) in layout.windows.iter().enumerate() {
         let b = window.blocker();
         let base = b.center - Vec3::Y * b.half.y;
-        commands.spawn((MatchEntity, WindowBlock(i), crate::combat::Solid { half: b.half }, Transform::from_translation(base)));
+        commands.spawn((MatchEntity, WindowBlock(i), crate::combat::Solid { half: b.half, yaw: b.yaw }, Transform::from_translation(base)));
     }
 }
 
@@ -2472,7 +2484,7 @@ fn husk_brains(
     // Husks step up anything the nav grid calls a step (`HUSK_STEP`): anything lower than that
     // under their feet is a step, not a wall, or the paths it plans run them into the side of
     // a stair they could have taken.
-    let free = |p: Vec3| !statics.blocked(p.x, p.z, p.y + HUSK_STEP - oz_core::collide::STEP, 1.5 - (HUSK_STEP - oz_core::collide::STEP), 0.28) && !closed.iter().any(|b| door_in_the_way(b, p, 0.28)) && map.in_bounds(p.x, p.z);
+    let free = |p: Vec3| !statics.blocked(p.x, p.z, p.y + HUSK_STEP - oz_core::collide::STEP, 1.5 - (HUSK_STEP - oz_core::collide::STEP), 0.28) && !closed.iter().any(|b| door_in_the_way(b, p, 0.28)) && map.in_bounds(p.x, p.z) && !map.in_cliff(p);
     let mut searches = 4;
     let mut crawlers = Vec::new();
     for (entity, mut transform, mut enemy, mut husk, health) in &mut husks {
@@ -2481,6 +2493,66 @@ fn husk_brains(
         }
         let def = &content.enemies[enemy.kind as usize];
         let here = transform.translation;
+        // The watchdog.
+        let lost = !here.is_finite() || here.y < map.height(here.x, here.z).min(layout.ground) - 4.0 || !map.in_bounds(here.x, here.z);
+        if here.distance_squared(husk.anchor) > 2.2 * 2.2 || targets.is_empty() || husk.daze > 0.0 {
+            husk.anchor = here;
+            husk.idle = 0.0;
+        } else {
+            husk.idle += dt;
+        }
+        let near = targets.iter().map(|(_, at)| *at).min_by(|a, b| a.distance_squared(here).total_cmp(&b.distance_squared(here)));
+        // (Kept from a robot by the crowd round it, not by the map.)
+        let queueing = state.horde.left > 4 && near.is_some_and(|at| at.xz().distance(here.xz()) < 6.0 && nav.nav.line_clear(here, at));
+        let hunting = matches!(husk.phase, Phase2::Hunt) && husk.scale.is_none() && husk.pounce.is_none();
+        if lost || husk.idle > if hunting { HUSK_LUNGE } else { HUSK_WAIT } && !(hunting && queueing) {
+            // (Not through a shut door, unless coming in again elsewhere was no help.)
+            let goal = near.filter(|at| !lost && hunting && (husk.helped > 0 || !closed.iter().any(|d| {
+                let (from, way) = (here + Vec3::Y, *at - here);
+                d.ray(from, way.normalize_or(Vec3::X), way.length()).is_some()
+            })));
+            // Over whatever is in the way, right up to the robot.
+            let beside = goal.filter(|at| at.xz().distance(here.xz()) < 7.0 && (at.y - here.y).abs() < 5.0).map(|at| {
+                let back = (here - at).xz().normalize_or(Vec2::X);
+                (0..8).map(|k| {
+                    let turn = (k as f32 * 0.5).ceil() * std::f32::consts::FRAC_PI_4 * if k % 2 == 0 { 1.0 } else { -1.0 };
+                    let q = at.xz() + Vec2::from_angle(turn).rotate(back) * 0.95;
+                    Vec3::new(q.x, ground_under(&map, &statics, q.x, q.y, at.y + 0.3), q.y)
+                }).find(|q| (q.y - at.y).abs() < 1.1 && free(*q)).unwrap_or(at)
+            });
+            if let Some(to) = beside {
+                husk.scale = Some((here, to, here.y.max(to.y) + 0.6, 0.0));
+                husk.path.clear();
+                husk.idle = 0.0;
+                husk.anchor = to;
+                fx.write(FxEvent::Sound { sfx: Sfx::ImpactMetal, at: Some(here + Vec3::Y) });
+                continue;
+            }
+            if lost || !hunting || husk.idle > HUSK_GIVE_UP {
+                let targets_at: Vec<Vec3> = targets.iter().map(|(_, p)| *p).collect();
+                // Been round before and still got nowhere: onto a floor near its robot it can
+                // walk from.
+                let close = (husk.helped >= 2).then_some(near).flatten().and_then(|at| {
+                    (0..48).map(|k| at.xz() + Vec2::from_angle(k as f32 * 2.4) * (9.0 - k as f32 * 0.14)).map(|q| Vec3::new(q.x, ground_under(&map, &statics, q.x, q.y, at.y + 0.3), q.y)).find(|q| {
+                        (q.y - at.y).abs() < 1.5 && free(*q) && nav.nav.reaches(*q, at)
+                    })
+                });
+                let to = close.map(|at| (Phase2::Hunt, at)).or_else(|| pick_spawn(layout, &state.horde, &targets_at, &mut rng));
+                if let Some((phase, at)) = to {
+                    transform.translation = at;
+                    husk.phase = phase;
+                    husk.path.clear();
+                    husk.scale = None;
+                    husk.pounce = None;
+                    husk.swipe = None;
+                    husk.shove = Vec2::ZERO;
+                    husk.idle = 0.0;
+                    husk.anchor = at;
+                    husk.helped = husk.helped.saturating_add(1);
+                    continue;
+                }
+            }
+        }
         let slow = if enemy.slow > 0.0 { 0.5 } else { 1.0 };
         enemy.think = f32::MAX;
         husk.stagger = (husk.stagger - dt).max(0.0);
@@ -2638,6 +2710,8 @@ fn husk_brains(
                     && health.alive() && !state.horde.is_down(player.id)
                     && swipe_reaches(here, goal, claw_height, reach + 0.45, &statics, &closed)
                 {
+                    husk.idle = 0.0;
+                    husk.helped = 0;
                     // Missing an arm (or both: just teeth) takes the weight out of it.
                     let damage = def.damage * (1.0 - 0.3 * (enemy.limbs & crate::player::limb::ARMS).count_ones() as f32);
                     health.hp -= damage;
@@ -2809,6 +2883,8 @@ fn husk_brains(
         });
         step += push.clamp_length_max(1.0) * 2.5;
         let delta = step * dt;
+        // (Along the foot of a cliff, when one is in the way.)
+        let delta = map.along_cliff(here.xz(), delta, here.y).unwrap_or(delta);
         let mut p = here;
         // Somehow inside something (shouldered in by the crowd, landed on an edge): step out
         // to the nearest clear spot rather than stand there jammed for good.
@@ -2820,6 +2896,12 @@ fn husk_brains(
                 p = out;
             }
         }
+        // Along a wall that stands at an angle, when one is in the way.
+        let lift = HUSK_STEP - oz_core::collide::STEP;
+        let ahead = Vec3::new(p.x + delta.x, p.y, p.z + delta.y);
+        let along = (!free(ahead)).then(|| statics.slide(p.xz(), delta, p.y + lift, 1.5 - lift, 0.28, &closed)).flatten().map(|s| Vec3::new(p.x + s.x, p.y, p.z + s.y)).filter(|q| free(*q));
+        let (start, delta) = (p, if along.is_some() { Vec2::ZERO } else { delta });
+        p = along.unwrap_or(start);
         let tryx = Vec3::new(p.x + delta.x, p.y, p.z);
         if free(tryx) {
             p = tryx;
@@ -2841,30 +2923,21 @@ fn husk_brains(
         transform.translation = p;
         face(&mut transform, if distance < 3.0 { to_goal.xz() } else { dir }, dt);
 
-        // Stuck: try a new path; still stuck with nobody close, climb back out somewhere else.
+        // Stuck: try a new path, round the other side. (Still stuck after that: the watchdog.)
         husk.check -= dt;
         if husk.check <= 0.0 {
             husk.check = 4.0;
             // (A spitter keeping its distance to lob acid is standing still on purpose.)
+            if hold {
+                husk.idle = 0.0;
+            }
             if husk.last.distance(p) < 0.6 && distance > 3.0 && !hold {
-                husk.stuck += 1;
                 husk.path.clear();
                 husk.repath = 0.0;
                 husk.dodge = 0.9;
                 husk.dodge_side = if rng.0.chance(0.5) { 1.0 } else { -1.0 };
-            } else {
-                husk.stuck = 0;
             }
             husk.last = p;
-            if husk.stuck >= 3 && distance > 12.0 {
-                let targets_at: Vec<Vec3> = targets.iter().map(|(_, p)| *p).collect();
-                if let Some((phase, at)) = pick_spawn(layout, &state.horde, &targets_at, &mut rng) {
-                    transform.translation = at;
-                    husk.phase = phase;
-                    husk.stuck = 0;
-                    husk.path.clear();
-                }
-            }
         }
     }
     // The juggernauts' health together, for everyone's boss bar.
@@ -3241,8 +3314,8 @@ fn horde_drops_require_open_walkable_ground_connected_to_a_survivor() {
     assert!(layout.zones[0].contains(placed.xz()));
     assert!(nav.nav.walkable(placed - Vec3::Y * 0.9));
 
-    let (x0, x1, z0, z1) = layout.zones[1].rect;
-    let closed_zone = map.ground((x0 + x1) / 2.0, (z0 + z1) / 2.0);
+    let middle = layout.zones[1].point(0.5, 0.5);
+    let closed_zone = map.ground(middle.x, middle.y);
     assert!(drop_position(closed_zone, from, &map, layout, &statics, &mut nav, &state).is_none());
     let outside = Vec3::X * (map.recipe.half_extent + 10.0);
     assert!(drop_position(outside, from, &map, layout, &statics, &mut nav, &state).is_none());
@@ -3690,7 +3763,7 @@ fn horde_bots(
                         .filter(|(i, d)| !state.horde.door_open(*i) && zone_open(d.zones.0) != zone_open(d.zones.1) && points_now >= d.price + 2500)
                         .filter_map(|(i, d)| {
                             let c = d.aabb.center;
-                            let normal = if d.along_x { Vec2::Y } else { Vec2::X };
+                            let normal = d.normal();
                             // Stand on the open side, facing the door.
                             [normal, -normal].into_iter().find_map(|n| {
                                 let stand = c.xz() + n * 1.3;

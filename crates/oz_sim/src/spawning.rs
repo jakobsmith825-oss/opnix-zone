@@ -101,6 +101,7 @@ pub(crate) fn position(
         let at = nav.center(rng.0.below(nav.walkable_cells()));
         if at.x.abs().max(at.z.abs()) > extent || in_enemy_base(map, team, at)
             || !map.allows_spawn(at, height) || !nav.reaches(home, at)
+            || map.in_cliff(at)
             || !can_stand(map, statics, solids, at.x, at.z, at.y, height)
             || state.fires.iter().any(|fire| fire.at.distance_squared(at) < 4.0 * 4.0)
         {

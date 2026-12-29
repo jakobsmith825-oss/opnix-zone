@@ -225,18 +225,23 @@ fn build_scene(
         }
         // Boxy props stay axis-aligned so they match their collision boxes.
         let yaw = if matches!(prop.kind, PropKind::Palm | PropKind::Rock | PropKind::Lamp) { prop.yaw } else { 0.0 };
-        statics.model(&art, &prop_model(prop), Transform::from_translation(prop.pos).with_rotation(Quat::from_rotation_y(yaw)));
+        let turn = Quat::from_rotation_y(yaw);
+        for part in oz_core::flush::settled(&prop_model(prop)) {
+            statics.part(&art, &part, Transform::from_translation(prop.pos).with_rotation(turn));
+        }
     }
     // Every wall, floor, stair and trim, drawn a hair larger than it collides (thin pieces
-    // more), so flush trims never flicker.
-    statics.blocks(&art, &map);
+    // more), and the dressing on them, with any faces that still share a plane
+    // moved apart, so nothing laid flush ever flickers.
+    let (blocks, dressing) = map.drawn().split_at(map.blocks.len());
+    statics.blocks(&art, &map, blocks);
     // Sloped roofs, caps and curved shells, with collision supplied by the map.
     for roof in &map.roofs {
         statics.roof(&art, roof);
     }
     // Dressing: trims, frames, cushions, wires and flowers.
-    for part in &map.dressing {
-        statics.part(&art, &crate::art::seated(part), Transform::IDENTITY);
+    for part in dressing {
+        statics.part(&art, part, Transform::IDENTITY);
     }
     // Roads, pavements and painted ground, lying on the terrain.
     for (paint, triangle) in &map.paving {
@@ -303,7 +308,7 @@ fn day_night(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut suns: Query<(&mut DirectionalLight, &mut Visibility), With<Sun>>,
     mut cameras: Query<(&mut Skybox, &mut DistanceFog), With<WorldCamera>>,
-    mut last: Local<(f32, Option<oz_core::worldgen::Weather>)>,
+    mut last: Local<Option<(f32, oz_core::worldgen::Weather, oz_core::worldgen::Layout)>>,
     lamp: Res<crate::tactical::Lamp>,
     stage: Res<crate::showroom::Stage>,
 ) {
@@ -311,17 +316,15 @@ fn day_night(
     if let Ok((_, mut shown)) = suns.single_mut() {
         shown.set_if_neq(if *stage == crate::showroom::Stage::Hidden { Visibility::Inherited } else { Visibility::Hidden });
     }
-    let last = &mut *last;
-    let last = (&mut last.0, &mut last.1);
     let day = state.daylight.clamp(0.0, 1.0);
-    if (day - *last.0).abs() < 0.002 && *last.1 == Some(state.weather) && !settings.is_changed() && !sky.is_added() && !lamp.is_changed() {
+    let layout = rules.recipe.layout;
+    let settled = last.is_some_and(|(was, weather, map)| (day - was).abs() < 0.002 && weather == state.weather && map == layout);
+    if settled && !settings.is_changed() && !sky.is_added() && !sky.is_changed() && !lamp.is_changed() {
         return;
     }
-    *last.0 = day;
-    *last.1 = Some(state.weather);
+    *last = Some((day, state.weather, layout));
     let mix = |night: Vec3, noon: Vec3| night.lerp(noon, day);
     // The sky light comes from the core lighting rig: sun or moon, fill, fog and sky.
-    let layout = rules.recipe.layout;
     let rig = oz_core::lighting::rig(layout, day, state.weather, sky.fog.to_array());
     if let Ok((mut sun, _)) = suns.single_mut() {
         sun.color = Color::srgb(rig.sun[0], rig.sun[1], rig.sun[2]);

@@ -377,9 +377,28 @@ fn pose_cam(
     }
 }
 
-/// `OPNIX_ADS=weapon[:parts]`: aim down the sights of the given gun, kitted as asked.
-fn hold_sights(mut controls: ResMut<crate::input::Controls>, mut players: Query<(&mut PlayerInput, &mut Arsenal), With<LocalPlayer>>, mut pulse: Local<u32>) {
-    let Ok(spec) = std::env::var("OPNIX_ADS") else { return };
+/// `OPNIX_ADS=weapon[:parts]`: aim down the sights of the given gun, kitted as asked. Several,
+/// split by `;`, are shown in turn once the match is live, `OPNIX_ADS_SECS` (3) each, and
+/// announced in the log (`ADS n`).
+#[allow(clippy::too_many_arguments)]
+fn hold_sights(
+    time: Res<Time<Real>>,
+    state: Res<MatchState>,
+    mut shown: Local<(f32, usize)>,
+    mut controls: ResMut<crate::input::Controls>, mut players: Query<(&mut PlayerInput, &mut Arsenal), With<LocalPlayer>>, mut pulse: Local<u32>,
+) {
+    let Ok(list) = std::env::var("OPNIX_ADS") else { return };
+    let guns: Vec<&str> = list.split(';').collect();
+    let secs = std::env::var("OPNIX_ADS_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(3.0f32);
+    if state.phase == Phase::Live {
+        shown.0 += time.delta_secs();
+        let turn = (shown.0 / secs) as usize + 1;
+        if turn != shown.1 {
+            shown.1 = turn;
+            eprintln!("ADS {}", turn - 1);
+        }
+    }
+    let spec = guns[shown.1.saturating_sub(1) % guns.len()];
     let Ok((mut input, mut arsenal)) = players.single_mut() else { return };
     let mut halves = spec.splitn(2, ':');
     let Some(weapon) = halves.next().and_then(|w| w.trim().parse::<usize>().ok()) else { return };

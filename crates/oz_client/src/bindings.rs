@@ -453,10 +453,10 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
         ui::label(root, "KEY BINDINGS", 34.0, ui::TEXT);
         ui::settings_tabs(root, controls.gamepad, &screen);
         root.spawn(ui::panel(700.0)).with_children(|panel| {
-            panel.spawn(ui::row(8.0)).with_children(|grid| {
+            panel.spawn(ui::row(4.0)).with_children(|grid| {
                 for (index, action) in Action::ALL.iter().enumerate() {
                     let key = if capture.action == Some(*action) { "PRESS KEY".to_string() } else { settings.bindings.label(*action) };
-                    ui::sized_button(grid, order, format!("{:<20} {key}", action.title()), Act::Rebind(index as u8), None, Val::Px(320.0));
+                    ui::key_row(grid, order, action.title(), &key, Act::Rebind(index as u8), capture.action == Some(*action), Val::Px(328.0));
                 }
             });
             let hint = if capture.action.is_some() { "PRESS ANY KEY OR MOUSE BUTTON.  ESC CANCELS." } else { "CLICK AN ACTION, THEN PRESS ITS NEW KEY. A KEY IN USE SWAPS PLACES." };

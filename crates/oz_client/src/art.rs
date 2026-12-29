@@ -60,6 +60,20 @@ const FACES: [(Vec3, [Vec3; 4]); 6] = [
     (Vec3::NEG_Z, [Vec3::new(1.0, -1.0, -1.0), Vec3::new(-1.0, -1.0, -1.0), Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 1.0, -1.0)]),
 ];
 
+/// The UV of a part with an even finish: texture layer 0, and how polished it is (0..1, see
+/// `surfaces.wgsl`).
+fn finish_uv(paint: Paint) -> [f32; 2] {
+    let polish = match paint {
+        Paint::Metal | Paint::Gold | Paint::Copper | Paint::Iron => 0.75,
+        Paint::Gunmetal | Paint::Steel => 0.6,
+        Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Porcelain | Paint::Mustard | Paint::Screen => 0.5,
+        Paint::Walnut | Paint::Oak | Paint::Wood | Paint::Dark | Paint::Navy => 0.38,
+        Paint::Polymer | Paint::Tan | Paint::Olive | Paint::Slate | Paint::Cream | Paint::Lino | Paint::Carpet => 0.28,
+        _ => 0.0,
+    };
+    [0.0, polish]
+}
+
 /// Accumulates painted primitives into one vertex-coloured mesh.
 #[derive(Default)]
 pub struct MeshBuilder {
@@ -98,22 +112,6 @@ impl MeshBuilder {
 /// and shared meshes are spawned long after they are built: without it,
 /// robots and props were culled while in plain view and flickered in and out.
 pub const KEEP_FOR_BOUNDS: RenderAssetUsages = RenderAssetUsages::all();
-
-/// A model's box grown a fraction of a millimetre, the thinner the more (never more than
-/// a third of its thickness), so a plate or stripe laid flush on a casing is drawn just in
-/// front of it instead of flickering against it. The model-sized cousin of
-/// [`oz_core::worldgen::draw_margin`].
-pub fn seated(part: &Part) -> Part {
-    if part.shape != Shape::Cube {
-        return *part;
-    }
-    let thin = part.size.min_element().max(1e-4);
-    // Thickness sets the step; the paint picks a notch within it, so two parts of different
-    // colour laid in one plane never fight over it either.
-    let notch = Paint::ALL.iter().position(|p| *p == part.paint).unwrap_or(0) as f32 * 0.00004;
-    let margin = ((0.000015 / thin).clamp(0.0001, 0.0015) + notch).min(thin * 0.3);
-    Part { size: part.size + Vec3::splat(margin * 2.0), ..*part }
-}
 
 pub fn linear(paint: Paint) -> [f32; 4] {
     let [r, g, b] = paint.rgb().map(srgb_to_linear);
@@ -181,6 +179,68 @@ impl Art {
         builder.indices.extend(template.indices.iter().map(|i| base + i));
     }
 
+    /// A part of a model that moves about (a gun, a robot, a door): boxes get their edges
+    /// taken off, so they catch the light, and the finish is even instead of a texture laid
+    /// in world space, which would slide over them as they move.
+    fn add_fine(&self, builder: &mut MeshBuilder, part: &Part) {
+        let first = builder.uvs.len();
+        let thin = part.size.min_element();
+        if part.shape == Shape::Cube && thin > 0.007 {
+            let half = part.size * 0.5;
+            let cut = (thin * 0.16).clamp(0.0012, 0.022);
+            let color = linear(part.paint);
+            let at = |p: Vec3| part.pos + part.rot * p;
+            let mut face = |corners: &[Vec3], out: Vec3| {
+                let base = builder.positions.len() as u32;
+                let normal = part.rot * out.normalize_or_zero();
+                // Wound to face outward, whichever way the corners came.
+                let flip = (corners[1] - corners[0]).cross(corners[2] - corners[0]).dot(out) < 0.0;
+                for p in corners {
+                    builder.vertex(at(*p), normal, color, [0.0, 0.0]);
+                }
+                for i in 1..corners.len() as u32 - 1 {
+                    builder.indices.extend(if flip { [base, base + i + 1, base + i] } else { [base, base + i, base + i + 1] });
+                }
+            };
+            for (normal, corners) in &FACES {
+                let inset = Vec3::ONE - normal.abs();
+                let quad = corners.map(|c| c * (half - inset * cut));
+                face(&quad, *normal);
+            }
+            // The twelve edges, then the eight corners.
+            for axis in 0..3 {
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                    let point = |end: f32, on_u: bool| {
+                        let mut p = Vec3::ZERO;
+                        p[axis] = end * (half[axis] - cut);
+                        p[u] = a * (half[u] - if on_u { 0.0 } else { cut });
+                        p[v] = b * (half[v] - if on_u { cut } else { 0.0 });
+                        p
+                    };
+                    let mut out = Vec3::ZERO;
+                    (out[u], out[v]) = (a, b);
+                    face(&[point(-1.0, true), point(1.0, true), point(1.0, false), point(-1.0, false)], out);
+                }
+            }
+            for corner in 0..8 {
+                let sign = Vec3::new(if corner & 1 == 0 { 1.0 } else { -1.0 }, if corner & 2 == 0 { 1.0 } else { -1.0 }, if corner & 4 == 0 { 1.0 } else { -1.0 });
+                let inner = half - Vec3::splat(cut);
+                face(&[sign * inner.with_x(half.x), sign * inner.with_y(half.y), sign * inner.with_z(half.z)], sign);
+            }
+        } else {
+            self.add_part(builder, part, Transform::IDENTITY);
+        }
+        let finish = finish_uv(part.paint);
+        builder.uvs[first..].fill(finish);
+    }
+
+    fn add_fine_hull(&self, builder: &mut MeshBuilder, hull: &Hull) {
+        let first = builder.uvs.len();
+        self.add_hull(builder, hull, Transform::IDENTITY);
+        builder.uvs[first..].fill(finish_uv(hull.paint));
+    }
+
     /// An upright box without the faces nobody can see: bit `i` of `skip` leaves out face `i`
     /// (+x, -x, +y, -y, +z, -z).
     pub fn add_box(&self, builder: &mut MeshBuilder, center: Vec3, half: Vec3, paint: Paint, skip: u8) {
@@ -232,8 +292,8 @@ impl Art {
 
     /// Merges a whole model (any paints) into lit and unlit builders at `offset`.
     pub fn add_model(&self, lit: &mut MeshBuilder, unlit: &mut MeshBuilder, model: &BlockModel, offset: Transform) {
-        for part in &model.parts {
-            self.add_part(if part.paint.unlit() { &mut *unlit } else { &mut *lit }, &seated(part), offset);
+        for part in &oz_core::flush::settled(model) {
+            self.add_part(if part.paint.unlit() { &mut *unlit } else { &mut *lit }, part, offset);
         }
         for hull in &model.hulls {
             self.add_hull(if hull.paint.unlit() { &mut *unlit } else { &mut *lit }, hull, offset);
@@ -244,17 +304,17 @@ impl Art {
         let (mut lit, mut unlit) = (MeshBuilder::default(), MeshBuilder::default());
         let mut legs = [MeshBuilder::default(), MeshBuilder::default()];
         let mut extras = Vec::new();
-        for part in &model.parts {
+        for part in &oz_core::flush::settled(model) {
             match part.anim {
-                Anim::None | Anim::Mag | Anim::Slide => self.add_part(if part.paint.unlit() { &mut unlit } else { &mut lit }, &seated(part), Transform::IDENTITY),
-                Anim::Leg { phase } => self.add_part(&mut legs[(phase.fract() >= 0.5) as usize], &seated(part), Transform::IDENTITY),
+                Anim::None | Anim::Mag | Anim::Slide => self.add_fine(if part.paint.unlit() { &mut unlit } else { &mut lit }, part),
+                Anim::Leg { phase } => self.add_fine(&mut legs[(phase.fract() >= 0.5) as usize], part),
                 _ => extras.push(*part),
             }
         }
         for hull in &model.hulls {
             match hull.anim {
-                Anim::Leg { phase } => self.add_hull(&mut legs[(phase.fract() >= 0.5) as usize], hull, Transform::IDENTITY),
-                _ => self.add_hull(if hull.paint.unlit() { &mut unlit } else { &mut lit }, hull, Transform::IDENTITY),
+                Anim::Leg { phase } => self.add_fine_hull(&mut legs[(phase.fract() >= 0.5) as usize], hull),
+                _ => self.add_fine_hull(if hull.paint.unlit() { &mut unlit } else { &mut lit }, hull),
             }
         }
         let mut finish = |builder: MeshBuilder| (!builder.is_empty()).then(|| meshes.add(builder.build()));
@@ -296,8 +356,8 @@ fn setup_art(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mater
     let shapes = [
         (Shape::Cube, Cuboid::default().mesh().build(), false),
         (Shape::Shard, Sphere::new(1.0).mesh().ico(0).expect("valid subdivision"), true),
-        (Shape::Cylinder, Cylinder::new(0.5, 1.0).mesh().resolution(10).build(), false),
-        (Shape::Cone, Cone { radius: 0.5, height: 1.0 }.mesh().resolution(8).build(), true),
+        (Shape::Cylinder, Cylinder::new(0.5, 1.0).mesh().resolution(12).build(), false),
+        (Shape::Cone, Cone { radius: 0.5, height: 1.0 }.mesh().resolution(12).build(), true),
     ];
     let mut templates = HashMap::default();
     let mut primitives = HashMap::default();

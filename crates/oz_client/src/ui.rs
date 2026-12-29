@@ -89,6 +89,7 @@ pub enum Setting {
     AdsSensitivity,
     Fov,
     NetStats,
+    ShowControls,
     InvertY,
     PixelSize,
     RenderScale,
@@ -178,8 +179,14 @@ pub enum Act {
     ArmoryKind(u8),
     /// Put this weapon / perk / gear (catalog index) in the current tab's slot.
     ArmoryItem(u8),
-    /// Step the attachment in this slot of the current tab's weapon.
-    ArmoryPart(u8, i32),
+    /// Open the attachments of the primary (0) or the secondary (1).
+    ArmoryParts(u8),
+    /// Open the list of parts for this attachment slot.
+    ArmorySlot(u8),
+    /// Fit this part (slot, variant).
+    ArmoryFit(u8, u8),
+    /// Fit a whole ready-made build (see `loadout::BUILDS`).
+    ArmoryBuild(u8),
     // Gunsmith.
     OpenGunsmith(u8, Back),
     GunSlot(u8),
@@ -266,6 +273,7 @@ impl Setting {
             Setting::Crosshair => "COLOR OF THE CROSSHAIR.",
             Setting::MinimapSize | Setting::MinimapZoom => "THE MAP IN THE CORNER.",
             Setting::MinimapHeading => "THE MAP TURNS WITH YOU, OR KEEPS NORTH UP.",
+            Setting::ShowControls => "THE KEYS, LISTED AT THE START OF A MATCH. F2 HIDES THEM IN PLAY.",
             Setting::NetStats => "FRAME RATE AND PING IN THE CORNER.",
             Setting::CameraShake | Setting::HeadBob => "TURN DOWN IF MOTION MAKES YOU UNWELL.",
             Setting::DarkFlashbangs => "FLASHBANGS TURN THE SCREEN BLACK INSTEAD OF WHITE.",
@@ -647,6 +655,12 @@ pub fn chip(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl Int
 /// highlight across its whole width. `build` lays out what it shows.
 #[derive(Component)]
 pub struct FlatRow;
+
+/// The main button of a screen (see [`primary`]).
+#[derive(Component)]
+pub struct Primary;
+const PRIMARY: Color = Color::srgb(0.10, 0.36, 0.26);
+const PRIMARY_FOCUS: Color = Color::srgb(0.16, 0.56, 0.38);
 const ROW: Color = Color::srgba(0.0, 0.0, 0.0, 0.0);
 const ROW_EDGE: Color = Color::srgba(0.30, 0.40, 0.42, 0.25);
 
@@ -672,6 +686,56 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
             BorderColor(ROW_EDGE),
             Clickable { act, left: None, order: order.0 },
             FlatRow,
+        ))
+        .with_children(build);
+}
+
+/// The one button a screen is really for: larger, and lit even when the cursor is elsewhere.
+pub fn primary(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl Into<String>, act: Act, width: Val, cell: IVec2) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node { width, padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)), border: UiRect::left(Val::Px(6.0)), align_items: AlignItems::Center, ..default() },
+            BackgroundColor(PRIMARY),
+            BorderColor(GOOD),
+            Clickable { act, left: None, order: order.0 },
+            GridPos(cell),
+            Primary,
+        ))
+        .with_children(|button| label(button, text, 23.0, Color::WHITE));
+}
+
+/// An action and the key it is on, for the key bindings.
+pub fn key_row(parent: &mut ChildSpawnerCommands, order: &mut Order, name: &str, key: &str, act: Act, waiting: bool, width: Val) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node { width, padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, ..default() },
+            BackgroundColor(BUTTON),
+            BorderColor(BORDER),
+            Clickable { act, left: None, order: order.0 },
+        ))
+        .with_children(|row| {
+            label(row, name, 15.0, if waiting { GOOD } else { TEXT });
+            keycap(row, key, 14.0);
+        });
+}
+
+/// A boxed button that lays out its own content, as a column.
+pub fn card(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Act, width: Val, build: impl FnOnce(&mut ChildSpawnerCommands)) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node {
+                width, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)),
+                flex_direction: FlexDirection::Column, row_gap: Val::Px(1.0), flex_shrink: 0.0, ..default()
+            },
+            BackgroundColor(BUTTON),
+            BorderColor(BORDER),
+            Clickable { act, left: None, order: order.0 },
         ))
         .with_children(build);
 }
@@ -739,7 +803,7 @@ fn interact(
     screen: Option<Res<Screen>>,
     controls: Res<Controls>,
     mut focus: ResMut<Focus>,
-    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &GlobalTransform, Option<&GridPos>, Has<FlatRow>)>,
+    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &GlobalTransform, Option<&GridPos>, Has<FlatRow>, Has<Primary>)>,
     changed: Query<(Entity, &Interaction, &Clickable), Changed<Interaction>>,
     changed_arrows: Query<(&Interaction, &StepArrow, &ChildOf), Changed<Interaction>>,
     mut arrows: Query<(&Interaction, &StepArrow, &ChildOf, &mut BackgroundColor), Without<Clickable>>,
@@ -881,7 +945,7 @@ fn interact(
     } else {
         // Moving: along a row / between rows of a grid when the buttons are laid out on one,
         // otherwise toward the nearest button on screen in that direction.
-        let cells: Vec<(usize, IVec2)> = buttons.iter().filter_map(|(_, clickable, _, _, _, cell, _)| cell.map(|c| (rank(clickable.order), c.0))).collect();
+        let cells: Vec<(usize, IVec2)> = buttons.iter().filter_map(|(_, clickable, _, _, _, cell, ..)| cell.map(|c| (rank(clickable.order), c.0))).collect();
         let here_cell = cells.iter().find(|(r, _)| *r == now).map(|(_, c)| *c);
         let step = |dir: IVec2| -> Option<usize> {
             let here = here_cell?;
@@ -896,7 +960,7 @@ fn interact(
                 })
                 .map(|(r, _)| *r)
         };
-        let centres: Vec<(usize, Vec2)> = buttons.iter().filter(|(_, clickable, ..)| clickable.order != NO_FOCUS).map(|(_, clickable, _, _, at, _, _)| (rank(clickable.order), at.translation().truncate())).collect();
+        let centres: Vec<(usize, Vec2)> = buttons.iter().filter(|(_, clickable, ..)| clickable.order != NO_FOCUS).map(|(_, clickable, _, _, at, ..)| (rank(clickable.order), at.translation().truncate())).collect();
         let here = centres.iter().find(|(r, _)| *r == now).map_or(Vec2::ZERO, |(_, at)| *at);
         let others = || centres.iter().copied().filter(|(r, _)| *r != now);
         if nav.down {
@@ -943,13 +1007,15 @@ fn interact(
         focused.0 = current;
     }
 
-    for (_, clickable, mut background, mut border, _, _, flat) in &mut buttons {
+    for (_, clickable, mut background, mut border, _, _, flat, primary) in &mut buttons {
         if clickable.order == NO_FOCUS {
             continue;
         }
         let focused = clickable.order == orders[now];
         let (fill, edge) = if editing.0 == Some(clickable.order) {
             (BUTTON_EDIT, GOOD)
+        } else if primary {
+            if focused { (PRIMARY_FOCUS, BORDER_FOCUS) } else { (PRIMARY, GOOD) }
         } else if focused {
             (BUTTON_FOCUS, BORDER_FOCUS)
         } else if flat {

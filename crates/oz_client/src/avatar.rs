@@ -20,6 +20,16 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const HIP: f32 = 0.92;
 const THIGH: f32 = 0.42;
+/// Knee to ankle, and ankle to the sole of the foot.
+const CALF: f32 = 0.4;
+const ANKLE: f32 = 0.08;
+/// Shoulder to elbow and elbow to palm.
+const UPPER_ARM: f32 = 0.34;
+const FOREARM: f32 = 0.36;
+/// The shoulders, seen from the aiming joint (right; mirrored for the left).
+const SHOULDER_JOINT: Vec3 = Vec3::new(0.27, 0.02, 0.0);
+/// Where the off hand holds a long gun, from the aiming joint.
+const SUPPORT: Vec3 = Vec3::new(0.06, -0.1, -0.58);
 const NECK: f32 = 0.56;
 const SHOULDER: f32 = 0.44;
 /// Where the gun's grip sits relative to the shoulder line.
@@ -52,10 +62,18 @@ pub(crate) struct RobotMeshes {
     pub(crate) hips: Baked,
     pub(crate) thigh: Baked,
     pub(crate) shin: Baked,
+    /// The shin again in two pieces, bending at the ankle.
+    calf: Baked,
+    foot: Baked,
     pub(crate) torso: Baked,
     pub(crate) head: Baked,
     /// Left and right arm, separately so either can be shot off.
     pub(crate) arms: [Baked; 2],
+    /// The same arm in two pieces, bending at the elbow.
+    upper_arm: Baked,
+    forearm: Baked,
+    /// The magazine in the off hand during a reload.
+    magazine: Baked,
     pub(crate) faces: Vec<Baked>,
     pub(crate) star: Baked,
 }
@@ -70,6 +88,15 @@ pub struct RobotParts {
 pub struct Pose {
     /// Signed ground speed along the facing direction, m/s.
     pub speed: f32,
+    /// Ground speed sideways, m/s (right is positive).
+    pub strafe: f32,
+    /// Off the ground, and how fast it is rising or falling (m/s).
+    pub airborne: bool,
+    pub rise: f32,
+    /// How fast the body turns on the spot (radians a second, left is positive).
+    pub turning: f32,
+    /// How long the gun in its hands takes to reload, in seconds (0: unknown).
+    pub reload_time: f32,
     pub stance: u8,
     pub pitch: f32,
     pub aiming: bool,
@@ -99,6 +126,10 @@ pub struct Rig {
     pub(crate) hips: Entity,
     pub(crate) thighs: [Entity; 2],
     pub(crate) shins: [Entity; 2],
+    feet: [Entity; 2],
+    /// Upper arm and forearm (left, right), under each arm's joint.
+    limbs: [[Entity; 2]; 2],
+    magazine: Entity,
     pub(crate) torso: Entity,
     pub(crate) head: Entity,
     pub(crate) aim: Entity,
@@ -119,6 +150,7 @@ pub struct Rig {
     flinch: f32,
     pub(crate) last_hp: f32,
     pub(crate) last_pos: Vec3,
+    last_yaw: f32,
     /// The weapon (index, parts) currently in its hands.
     pub(crate) held: Option<(u8, [u8; SLOT_COUNT], u8, Mods)>,
     /// Smoothed stance weights (0..1) and how much it is moving: everything blends.
@@ -154,18 +186,38 @@ pub struct Rig {
     pub(crate) spin: f32,
     pub(crate) throw_t: f32,
     pub(crate) melee_t: f32,
+    /// Ground velocity (x right, y back) as the body feels it: smoothed, and how hard it is
+    /// speeding up or slowing down, for leaning into it.
+    drift: Vec2,
+    lean_into: [Spring; 2],
+    /// How far the hips turn into the way it walks, and how far the feet still trail a turn
+    /// on the spot.
+    hip_yaw: f32,
+    trail: f32,
+    shuffling: bool,
+    /// 0..1: off the ground, sprinting, aiming; and seconds since the gun was drawn.
+    air: f32,
+    sprint: f32,
+    aim_k: f32,
+    drawn: f32,
+    was_airborne: bool,
+    fell: f32,
+    /// Where the off hand holds this gun, from the aiming joint.
+    support: Vec3,
+    /// A little offset in time so a line of robots does not breathe as one.
+    beat: f32,
 }
 
 /// A damped spring for procedural motion.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Spring {
-    value: f32,
-    velocity: f32,
+    pub(crate) value: f32,
+    pub(crate) velocity: f32,
 }
 
 impl Spring {
     /// `stiffness` sets the speed, `damping` below 1 overshoots a little.
-    fn update(&mut self, target: f32, stiffness: f32, damping: f32, dt: f32) -> f32 {
+    pub(crate) fn update(&mut self, target: f32, stiffness: f32, damping: f32, dt: f32) -> f32 {
         let c = 2.0 * stiffness.sqrt() * damping;
         // A few small steps keep stiff springs stable at low frame rates.
         let steps = 4;
@@ -344,6 +396,36 @@ fn thigh_model(team: Paint) -> BlockModel {
     BlockModel::new().cube(team, [0.0, -THIGH * 0.5, 0.0], [0.16, THIGH, 0.18]).cube(Paint::Steel, [0.0, -THIGH + 0.02, -0.095], [0.13, 0.1, 0.03])
 }
 
+fn calf_model(light: Paint) -> BlockModel {
+    BlockModel::new()
+        .cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.38, 0.16])
+        .cube(Paint::Steel, [0.0, -0.03, -0.075], [0.12, 0.09, 0.03])
+        .cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006])
+}
+
+/// A boot, hinged at the ankle.
+fn foot_model() -> BlockModel {
+    BlockModel::new()
+        .cube(Paint::Dark, [0.0, 0.0, 0.0], [0.11, 0.08, 0.12])
+        .cube(Paint::Steel, [0.0, -0.045, -0.02], [0.17, 0.07, 0.21])
+        .cube(Paint::Steel, [0.0, -0.055, -0.155], [0.16, 0.05, 0.08])
+}
+
+/// Limb pieces hang down from their joint.
+fn upper_arm_model(team: Paint, light: Paint) -> BlockModel {
+    BlockModel::new()
+        .cube(team, [0.0, -UPPER_ARM * 0.5, 0.0], [0.105, UPPER_ARM + 0.02, 0.105])
+        .shard(light, [0.0, -UPPER_ARM, 0.0], [0.075, 0.075, 0.075])
+}
+
+fn forearm_model(light: Paint) -> BlockModel {
+    BlockModel::new()
+        .cube(Paint::Dark, [0.0, -FOREARM * 0.5, 0.0], [0.085, FOREARM - 0.04, 0.085])
+        .cube(Paint::Steel, [0.0, -FOREARM * 0.62, 0.0], [0.096, 0.1, 0.096])
+        .cube(light, [0.0, -FOREARM * 0.62, 0.0], [0.1, 0.018, 0.1])
+        .cube(Paint::Dark, [0.0, -FOREARM, 0.0], [0.09, 0.09, 0.09])
+}
+
 fn shin_model(light: Paint) -> BlockModel {
     BlockModel::new().cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.4, 0.16]).cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006]).cube(Paint::Steel, [0.0, -0.44, -0.05], [0.17, 0.08, 0.29])
 }
@@ -357,6 +439,11 @@ fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<
                 hips: art.bake(&BlockModel::new().cube(Paint::Dark, [0.0, 0.0, 0.0], [0.36, 0.16, 0.22]).cube(light, [0.0, 0.0, -0.112], [0.3, 0.03, 0.006]), &mut meshes),
                 thigh: art.bake(&thigh_model(paint), &mut meshes),
                 shin: art.bake(&shin_model(light), &mut meshes),
+                calf: art.bake(&calf_model(light), &mut meshes),
+                foot: art.bake(&foot_model(), &mut meshes),
+                upper_arm: art.bake(&upper_arm_model(paint, light), &mut meshes),
+                forearm: art.bake(&forearm_model(light), &mut meshes),
+                magazine: art.bake(&BlockModel::new().cube(Paint::Dark, [0.0, 0.05, -0.02], [0.035, 0.17, 0.07]).cube(Paint::Gold, [0.0, 0.14, -0.02], [0.022, 0.015, 0.05]), &mut meshes),
                 torso: art.bake(&torso_model(paint, light), &mut meshes),
                 head: art.bake(&head_model(paint, light), &mut meshes),
                 arms: [art.bake(&arm_model(paint, light, false), &mut meshes), art.bake(&arm_model(paint, light, true), &mut meshes)],
@@ -400,9 +487,11 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
     let hips = joint(commands, art, body, Vec3::Y * HIP, Some(&m.hips));
     let mut thighs = [Entity::PLACEHOLDER; 2];
     let mut shins = [Entity::PLACEHOLDER; 2];
+    let mut feet = [Entity::PLACEHOLDER; 2];
     for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
         thighs[i] = joint(commands, art, hips, Vec3::new(0.12 * side, -0.02, 0.0), Some(&m.thigh));
-        shins[i] = joint(commands, art, thighs[i], Vec3::new(0.0, -THIGH, 0.0), Some(&m.shin));
+        shins[i] = joint(commands, art, thighs[i], Vec3::new(0.0, -THIGH, 0.0), Some(&m.calf));
+        feet[i] = joint(commands, art, shins[i], Vec3::new(0.0, -CALF, 0.0), Some(&m.foot));
     }
     let torso = joint(commands, art, hips, Vec3::Y * 0.06, Some(&m.torso));
     let head = joint(commands, art, torso, Vec3::Y * NECK, Some(&m.head));
@@ -413,13 +502,19 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
     });
     let stars = crate::dizzy::spawn_stars(commands, art, &m.star, head, 0.5);
     let aim = joint(commands, art, torso, Vec3::Y * SHOULDER, None);
-    let arms = [joint(commands, art, aim, Vec3::ZERO, Some(&m.arms[0])), joint(commands, art, aim, Vec3::ZERO, Some(&m.arms[1]))];
+    let arms = [joint(commands, art, aim, Vec3::ZERO, None), joint(commands, art, aim, Vec3::ZERO, None)];
+    let limbs = arms.map(|arm| [joint(commands, art, arm, Vec3::ZERO, Some(&m.upper_arm)), joint(commands, art, arm, Vec3::ZERO, Some(&m.forearm))]);
+    let magazine = joint(commands, art, limbs[0][1], Vec3::new(0.0, -FOREARM - 0.05, 0.0), Some(&m.magazine));
+    commands.entity(magazine).insert(Visibility::Hidden);
     let gun_root = joint(commands, art, aim, GRIP, gun);
     Rig {
         body,
         hips,
         thighs,
         shins,
+        feet,
+        limbs,
+        magazine,
         torso,
         head,
         aim,
@@ -438,6 +533,7 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
         flinch: 0.0,
         last_hp: 0.0,
         last_pos: Vec3::NAN,
+        last_yaw: f32::NAN,
         held: None,
         crouch: 0.0,
         prone: 0.0,
@@ -454,6 +550,19 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
         cook: false,
         throw_t: 9.0,
         melee_t: 9.0,
+        drift: Vec2::ZERO,
+        lean_into: [Spring::default(); 2],
+        hip_yaw: 0.0,
+        trail: 0.0,
+        shuffling: false,
+        air: 0.0,
+        sprint: 0.0,
+        aim_k: 0.0,
+        drawn: 10.0,
+        was_airborne: false,
+        fell: 0.0,
+        support: SUPPORT,
+        beat: (root.index() % 17) as f32 * 0.61,
         turn: 0.0,
         spin: 0.0,
         climb: 0.0,
@@ -614,7 +723,19 @@ pub(crate) fn equip_rig(
     if rig.held == wanted {
         return;
     }
+    // A new gun in the hands is brought up; the first one is just there.
+    if rig.held.is_some_and(|(was, ..)| was != weapon) {
+        rig.drawn = 0.0;
+    }
     rig.held = wanted;
+    // A pistol is held in both hands; short guns closer in than long ones.
+    use oz_core::arsenal::GunClass;
+    rig.support = match content.weapons.get(weapon as usize).map(|def| def.class) {
+        Some(GunClass::Pistol) => GRIP + Vec3::new(-0.05, -0.03, 0.0),
+        Some(GunClass::Launcher) if content.weapons[weapon as usize].shoulder_fired() => GRIP + Vec3::new(0.0, -0.11, -0.3),
+        Some(GunClass::Smg) => SUPPORT + Vec3::Z * 0.1,
+        _ => SUPPORT,
+    };
     commands.entity(rig.gun).despawn_related::<Children>();
     if let Some(baked) = cache.enhanced(art, meshes, content, weapon, parts, appearance, mods) {
         for (mesh, material, _) in meshes_of(art, &baked) {
@@ -636,7 +757,7 @@ fn pose_players(
         let footfalls = (rig.phase / PI).floor() as i32;
         if footfalls != rig.steps {
             rig.steps = footfalls;
-            if !local && health.alive() && pose.speed.abs() > 0.8 {
+            if !local && health.alive() && !pose.airborne && Vec2::new(pose.speed, pose.strafe).length() > 0.8 {
                 // Loud enough to place: sprinters carry far, crouch-walkers barely at all.
                 let (sfx, volume) = match pose.stance {
                     stance::PRONE => (Sfx::Crawl, 0.5),
@@ -660,9 +781,24 @@ fn pose_players(
         pose.climb_rate += (rising.max(0.0) - pose.climb_rate) * (1.0 - (-dt * 8.0).exp());
         let forward = transform.rotation * Vec3::NEG_Z;
         let speed = moved.xz().length() / dt;
-        let along = if moved.xz().dot(forward.xz()) < -0.01 { -1.0 } else { 1.0 };
-        // Smooth jittery network movement into a steady gait.
-        pose.speed += (speed.min(9.0) * along - pose.speed) * (1.0 - (-dt * 10.0).exp());
+        // Smooth jittery network movement into a steady gait, forwards and sideways.
+        let going = if speed > 0.05 { moved.xz() / dt * (speed.min(9.0) / speed) } else { Vec2::ZERO };
+        let right = Vec2::new(-forward.z, forward.x);
+        let steady = 1.0 - (-dt * 12.0).exp();
+        pose.speed += (going.dot(forward.xz()) - pose.speed) * steady;
+        pose.strafe += (going.dot(right) - pose.strafe) * steady;
+        // In the air: known for our own body, seen from the rise and fall of the others
+        // (stairs and slopes go up and down with the ground covered; a jump does not).
+        pose.rise += (rising.clamp(-20.0, 20.0) - pose.rise) * (1.0 - (-dt * 20.0).exp());
+        pose.airborne = health.alive() && !pose.climbing && match mover.filter(|_| local) {
+            Some(mover) => !mover.grounded,
+            None if pose.airborne => pose.rise.abs() > 0.4,
+            None => pose.rise > 3.2 || pose.rise < -4.5,
+        };
+        let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+        let turned = if rig.last_yaw.is_finite() { (yaw - rig.last_yaw + PI).rem_euclid(TAU) - PI } else { 0.0 };
+        rig.last_yaw = yaw;
+        pose.turning = turned / dt;
         pose.stance = input.stance.max(player.flags & flags::STANCE);
         pose.pitch = input.pitch;
         pose.aiming = player.flags & flags::AIMING != 0;
@@ -672,10 +808,11 @@ fn pose_players(
         let lean = if input.lean != 0 { input.lean } else { flags::lean(player.flags) };
         let lean = if pose.stance == stance::PRONE || pose.dead { 0.0 } else { lean as f32 };
         pose.lean += (lean - pose.lean) * (1.0 - (-dt * 12.0).exp());
-        let facing = transform.rotation.to_euler(EulerRot::YXZ).0;
-        pose.cover = oz_sim::player::cover_yaw(input.cover).filter(|_| !pose.dead).map(|yaw| (yaw - facing + PI).rem_euclid(TAU) - PI);
+        pose.cover = oz_sim::player::cover_yaw(input.cover).filter(|_| !pose.dead).map(|wall| (wall - yaw + PI).rem_euclid(TAU) - PI);
         pose.blind = input.held(oz_sim::player::buttons::BLIND) && !pose.dead;
-        pose.shoulder = content.weapons.get(input.weapon as usize).is_some_and(|def| def.shoulder_fired());
+        let gun = content.weapons.get(input.weapon as usize);
+        pose.shoulder = gun.is_some_and(|def| def.shoulder_fired());
+        pose.reload_time = gun.map_or(0.0, |def| def.reload);
         if health.hp < rig.last_hp - 0.5 {
             rig.hurt = 0.6;
         }
@@ -745,13 +882,22 @@ fn set(transforms: &mut Query<&mut Transform, Without<Rig>>, entity: Entity, tra
     }
 }
 
+impl Rig {
+    /// Starts it part of the way (0..1) through its stride and reload (developer pictures).
+    pub(crate) fn at(mut self, share: f32) -> Self {
+        self.phase = share * TAU;
+        self.reload_t = share * 2.0;
+        self
+    }
+}
+
 /// Drives every joint from the pose.
 ///
 /// Everything is procedural: stance changes blend through weights that ease
 /// in, the hips ride a spring so crouching and popping up have weight, gait
 /// cycles scale with speed, the reload is a sequence of offsets driven by a
 /// timer, and recoil is an impulse on a bouncy spring.
-pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut transforms: Query<&mut Transform, Without<Rig>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
+pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Query<(&mut Rig, &Pose)>, mut transforms: Query<&mut Transform, Without<Rig>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
     let dt = time.delta_secs().min(0.05);
     let elapsed = time.elapsed_secs();
     let blend = 1.0 - (-dt * 22.0).exp();
@@ -763,15 +909,24 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
     for (mut rig, pose) in &mut rigs {
         // Into a death the joints ease over from wherever they were, not snap.
         let blend = if pose.dead && rig.dead_for < 0.3 { 1.0 - (-dt * (8.0 + 50.0 * rig.dead_for)).exp() } else { blend };
-        // Gait: long, unhurried strides - one full cycle (two steps) per ~3.3 m when upright,
-        // shorter for a crouch-walk and a crawl - running backwards when retreating.
-        let k = (pose.speed.abs() / WALK).min(1.6);
-        let cadence = match pose.stance {
-            stance::PRONE => 3.6,
-            stance::CROUCH => 2.6,
-            _ => 1.9,
+        // Gait: the feet go where the body goes, forwards, backwards and sideways. One full
+        // cycle (two steps) covers more ground the faster it moves.
+        let velocity = Vec2::new(pose.strafe, -pose.speed);
+        let ground_speed = velocity.length();
+        let k = (ground_speed / WALK).min(1.6);
+        let cycle = match pose.stance {
+            stance::PRONE => 1.3,
+            stance::CROUCH => 0.75 + 0.24 * ground_speed,
+            _ => 0.85 + 0.31 * ground_speed,
         };
-        rig.phase += pose.speed * dt * cadence;
+        // Turning on the spot shuffles the feet round after the body instead of spinning them.
+        let still = 1.0 - (ground_speed / 0.8).min(1.0);
+        rig.trail = (rig.trail - pose.turning * dt).clamp(-1.1, 1.1);
+        let catch_up = if rig.trail.abs() > 0.45 || rig.shuffling { 7.0 } else { 0.0 };
+        rig.shuffling = still > 0.0 && (rig.trail.abs() > 0.45 || (rig.shuffling && rig.trail.abs() > 0.05));
+        rig.trail *= (-dt * (catch_up + 14.0 * (1.0 - still))).exp();
+        rig.phase += (ground_speed / cycle * TAU + if rig.shuffling { 9.0 } else { 0.0 }) * dt;
+        rig.drawn += dt;
         rig.throw_t += dt;
         rig.melee_t += dt;
         rig.climb += ((pose.climbing as u8 as f32) - rig.climb) * (1.0 - (-dt * 10.0).exp());
@@ -835,41 +990,97 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
         let hunker_target = if pose.cover.is_some() && pose.stance == stance::CROUCH && !pose.aiming && !pose.dead { 1.0 } else { 0.0 };
         rig.hunker = towards(rig.hunker, hunker_target, 9.0);
         let hunker = rig.hunker * c;
+        // How the body carries its speed: it leans into a start, back against a stop, and
+        // over into a turn, on a spring that settles.
+        let before = rig.drift;
+        rig.drift += (velocity - before) * (1.0 - (-dt * 9.0).exp());
+        let push = (velocity - before).clamp_length_max(4.0) * (1.0 - pr) * (1.0 - rig.climb);
+        let lean_fwd = rig.lean_into[0].update(-velocity.y * 0.012 - push.y * 0.05, 90.0, 0.6, dt);
+        let lean_side = rig.lean_into[1].update(velocity.x * 0.018 + push.x * 0.05, 90.0, 0.6, dt);
+        // The hips turn part of the way into the direction of travel (walking backwards they
+        // turn the other way), and the chest turns back to keep the gun on the target.
+        let heading = if ground_speed > 0.4 {
+            let angle = (-velocity.x).atan2(-velocity.y);
+            if angle.abs() > 1.75 { angle - PI * angle.signum() } else { angle }
+        } else {
+            0.0
+        };
+        let hip_goal = heading.clamp(-1.2, 1.2) * 0.62 * (1.0 - pr) * (ground_speed / 1.5).min(1.0);
+        rig.hip_yaw = towards(rig.hip_yaw, hip_goal, 9.0);
+        rig.sprint = towards(rig.sprint, (pose.sprinting && !pose.aiming && !pose.dead) as u8 as f32, 8.0);
+        rig.aim_k = towards(rig.aim_k, pose.aiming as u8 as f32, 14.0);
+        rig.air = towards(rig.air, pose.airborne as u8 as f32, if pose.airborne { 12.0 } else { 16.0 });
+        if pose.airborne {
+            rig.fell = rig.fell.min(pose.rise);
+        } else {
+            // Landing: the legs take it, the deeper the harder it comes down.
+            if rig.was_airborne {
+                rig.hip.velocity += (rig.fell * 0.42).max(-4.5);
+            }
+            rig.fell = 0.0;
+        }
+        rig.was_airborne = pose.airborne;
+        let breath = (elapsed * 1.7 + rig.beat).sin();
+        let shift = (elapsed * 0.43 + rig.beat * 2.0).sin() * (1.0 - moving) * st * (1.0 - rig.aim_k);
+
         // Hips: standing bobs with the stride; crouch-walking stays low and level; kneeling is lowest.
-        let swing = p.sin();
-        let stand_hip = HIP - p.cos().abs() * 0.05 * k;
+        let run = (k * 1.1).min(1.0);
+        // Highest as one leg passes under the body, lowest just after each footfall.
+        let bounce = -(2.0 * p - 0.7).cos();
+        let stand_hip = HIP - 0.018 - 0.055 * run - 0.05 * rig.sprint + bounce * (0.012 + 0.022 * run) * moving + breath * 0.004 * (1.0 - moving);
         let crouch_hip = 0.5 + 0.06 * moving - p.cos().abs() * 0.02 * k - 0.18 * rig.hunker;
         let hip_target = st * stand_hip + c * crouch_hip + pr * HIP;
         let hip_y = rig.hip.update(hip_target, 260.0, 0.62, dt);
-        set(&mut transforms, rig.hips, Vec3::Y * hip_y, Quat::IDENTITY, 1.0);
+        let sway = -p.sin() * 0.022 * moving * (1.0 - pr) + shift * 0.025;
+        let pelvis = Quat::from_rotation_y(rig.hip_yaw + rig.trail * st - p.cos() * 0.13 * run * (st + 0.6 * c)) * Quat::from_rotation_z(-p.sin() * 0.035 * moving * st - shift * 0.03);
+        set(&mut transforms, rig.hips, Vec3::new(sway, hip_y, 0.0), pelvis, 1.0);
 
+        // Feet: planted while they carry the body, then lifted through to the next step.
+        let way = if ground_speed > 0.05 { velocity / ground_speed } else { Vec2::NEG_Y };
+        let legs_yaw = Quat::from_rotation_y(rig.hip_yaw + rig.trail * st);
         for side in 0..2 {
             let sign = if side == 0 { 1.0 } else { -1.0 };
-            let s = swing * sign;
-            let lift = if side == 0 { (p - 1.2).sin() } else { (p - 1.2 + PI).sin() }.max(0.0);
-            // Standing walk / run: a long reach forward, the trailing knee folding high.
-            let stand = (s * (0.78 * k).min(0.95), -lift * (1.05 * k).min(1.25));
-            // Crouch-walk: knees well bent, short quick steps; blends into a kneel when still.
-            let crouch_walk = (0.85 + s * 0.42, -1.35 - lift * 0.55);
+            let out = -sign;
+            let hip_joint = Vec3::new(-0.12 * sign, -0.02, 0.0);
+            let foot = footfall(p / TAU + side as f32 * 0.5, ground_speed, cycle);
+            let shuffle = if rig.shuffling { (p + side as f32 * PI).sin().max(0.0) * 0.07 } else { 0.0 };
+            // Standing square with the off foot forward, narrower at a run.
+            let stance_at = legs_yaw * Vec3::new(out * (0.135 - 0.055 * run), 0.0, if side == 0 { -0.09 } else { 0.1 } * (1.0 - moving));
+            let step = Vec3::new(way.x, 0.0, way.y) * foot.along * moving;
+            let ankle = stance_at + step + Vec3::Y * (ANKLE + foot.lift * moving + shuffle);
+            // In the air: one knee tucked, the other leg trailing, both reaching down to land.
+            let reach_down = (-pose.rise * 0.16).clamp(0.0, 1.0);
+            let tucked = Vec3::new(out * 0.12, if side == 0 { 0.4 } else { 0.24 }, if side == 0 { -0.2 } else { 0.24 });
+            let landing = Vec3::new(out * 0.16, 0.14, if side == 0 { -0.12 } else { 0.06 });
+            let ankle = ankle.lerp(tucked.lerp(landing, reach_down), rig.air);
+            let pitch = foot.pitch * moving * (1.0 - rig.air) - 0.5 * rig.air * (1.0 - reach_down);
+            // From the body's frame into the pelvis's.
+            let local = pelvis.inverse() * (ankle - Vec3::new(sway, hip_y, 0.0)) - hip_joint;
+            let walk = leg(local, pelvis.inverse() * legs_yaw * Quat::from_rotation_y(-out * 0.16 * (1.0 - moving)) * rot(pitch));
             // Kneeling: worked out from the hip height so the front foot is flat on the
             // ground and the back knee rests on it (no sinking into the floor).
             let kneel = kneel_leg(rig.hip.value, side == 0);
-            let crouch = (kneel.0 + (crouch_walk.0 - kneel.0) * moving, kneel.1 + (crouch_walk.1 - kneel.1) * moving);
-            // Prone: legs out straight with a slow crawl.
-            let prone = (s * 0.15 * k.min(1.0), -lift * 0.3 * k.min(1.0));
-            let thigh = st * stand.0 + c * crouch.0 + pr * prone.0;
-            let shin = st * stand.1 + c * crouch.1 + pr * prone.1;
+            let kneel = [rot(kneel.0), rot(kneel.1), rot(if side == 0 { -kneel.0 - kneel.1 } else { -0.9 })];
+            // Prone: legs out straight and a little apart; crawling, a knee is drawn up and
+            // out to the side and pushes off.
+            let push = (p + side as f32 * PI).sin().max(0.0) * k.mul_add(2.5, 0.0).min(1.0);
+            let prone = [Quat::from_rotation_z(out * (0.1 + 0.55 * push)) * rot(0.45 * push), rot(-1.1 * push), rot(-1.1)];
             // On a ladder: knees come up one after the other, in time with the hands.
-            let step = (rig.climb_phase + side as f32 * PI).sin();
-            let (thigh, shin) = (thigh + (0.75 + 0.55 * step - thigh) * rig.climb, shin + (-1.0 - 0.5 * step.max(0.0) - shin) * rig.climb);
-            set(&mut transforms, rig.thighs[side], Vec3::new(-0.12 * sign, -0.02, 0.0), rot(thigh), blend);
-            set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), rot(shin), blend);
+            let up = (rig.climb_phase + side as f32 * PI).sin();
+            let ladder = [rot(0.75 + 0.55 * up), rot(-1.0 - 0.5 * up.max(0.0)), rot(0.25)];
+            let kneeling = c * (1.0 - moving) * (1.0 - rig.air);
+            let pose_leg = |i: usize| walk[i].slerp(kneel[i], kneeling).slerp(prone[i], pr).slerp(ladder[i], rig.climb);
+            let quick = 1.0 - (-dt * 40.0).exp();
+            set(&mut transforms, rig.thighs[side], hip_joint, pose_leg(0), quick);
+            set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), pose_leg(1), quick);
+            set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), pose_leg(2), quick);
         }
 
         // Reload: tip the gun in, drop the magazine, slap a fresh one home, bring it back up.
+        let reload_time = if pose.reload_time > 0.1 { pose.reload_time } else { 2.0 };
         if pose.reloading {
             rig.reload_t += dt;
-            if rig.reload_t > 0.75 && !rig.slapped {
+            if rig.reload_t > 0.68 * reload_time && !rig.slapped {
                 rig.slapped = true;
                 rig.kick.velocity -= 5.0;
             }
@@ -879,38 +1090,49 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
         }
         rig.reload = towards(rig.reload, pose.reloading as u8 as f32, 9.0);
         let r = rig.reload;
-        let fumble = if pose.reloading { (rig.reload_t * 9.0).sin() * 0.04 * ease((rig.reload_t - 0.2) / 0.2) * (1.0 - ease((rig.reload_t - 0.7) / 0.1)) } else { 0.0 };
+        // How far through it is; shells go in one after another, each its own little reload.
+        let reload_p = (rig.reload_t / reload_time).fract();
+        let fumble = r * (0.02 * (reload_p * 21.0).sin() * hump(reload_p, 0.1, 0.62) + 0.035 * hump(reload_p, 0.62, 0.76));
         let kick = rig.kick.update(0.0, 420.0, 0.35, dt);
 
         // Upper body: lean into the run, peek out of cover, aim where the player looks.
         let prone = pr > 0.5 && !pose.dead;
-        let torso_lean = st * (-0.1 * k - if pose.sprinting { 0.18 } else { 0.0 }) + c * (-0.24 - 0.1 * moving) - 0.45 * hunker;
+        let torso_lean = st * (-0.035 - 0.05 * k - 0.16 * rig.sprint - 0.05 * rig.aim_k) + c * (-0.24 - 0.1 * moving) - 0.45 * hunker - lean_fwd * (1.0 - pr) - 0.12 * rig.air + breath * 0.008 * (1.0 - moving);
         // Leaning out to aim rolls the whole torso; blind fire (leaning without aiming) keeps
         // the body in and only pushes the gun round the corner.
         // Blind fire over the top leans a little away from the raised arm, head tucked down.
         rig.blind = towards(rig.blind, over_top as u8 as f32, 14.0);
         let b = rig.blind;
-        if pose.cover.is_some() && std::env::var("OPNIX_POSE_TRACE").is_ok() {
+        if pose.cover.is_some() && *trace.get_or_insert_with(|| std::env::var_os("OPNIX_POSE_TRACE").is_some()) {
             info!("pose trace: blind {} lean {:.2} over_top {over_top} b {b:.2} turn {:.2} aiming {} stance {} cover {:?}", pose.blind, pose.lean, rig.turn, pose.aiming, pose.stance, pose.cover);
         }
-        let roll = Quat::from_rotation_z(-pose.lean * if pose.aiming { 0.3 } else { 0.06 } + 0.12 * b);
-        let twist = Quat::from_rotation_y(swing * 0.08 * k.min(1.0) * st);
+        let roll = Quat::from_rotation_z(-pose.lean * (0.06 + 0.24 * rig.aim_k) + 0.12 * b - lean_side * (1.0 - pr));
+        // The chest turns against the hips with each stride, more at a sprint.
+        let twist = Quat::from_rotation_y((p.cos() * (0.07 + 0.13 * rig.sprint) * run * (1.0 - 0.7 * rig.aim_k) + rig.hip_yaw * 0.25) * (1.0 - pr) - 0.12 * st * (1.0 - rig.sprint));
         let impact = rig.flinch * (1.0 - 0.75 * pr);
-        set(&mut transforms, rig.torso, Vec3::Y * 0.06 + Vec3::Z * 0.04 * impact, roll * rot(torso_lean + 0.22 * impact) * twist, blend);
-        let carry = if pose.sprinting && !pose.aiming { -0.75 } else { 0.0 } - 0.5 * r;
+        let torso_rot = roll * rot(torso_lean) * twist;
+        // Never in time with the shot that hit it: the chest is knocked back on top.
+        set(&mut transforms, rig.torso, Vec3::Y * 0.06 + Vec3::Z * 0.04 * impact, pelvis.inverse() * roll * rot(torso_lean + 0.22 * impact) * twist, blend);
+        // Changing guns: the old one is already gone, the new one comes up from below.
+        let stow = 1.0 - ease(rig.drawn / 0.42);
+        let slung = rig.sprint * (1.0 - r);
+        let carry = -0.42 * slung - 0.32 * r - 1.0 * stow - 0.12 * rig.air + breath * 0.006 * (1.0 - moving);
         let correction = pr * FRAC_PI_2 - (1.0 - pr) * torso_lean;
         let aim_pitch = if pose.dead { -0.9 } else { (pose.pitch + carry).clamp(-1.3, 1.3) + correction + kick * 0.12 };
         let aim_pitch = aim_pitch + (-1.35 - aim_pitch) * rig.climb;
-        let tilt = Quat::from_rotation_z(0.45 * r + fumble * 2.0);
+        // Running flat out the gun is carried across the chest and swings with the strides.
+        let across = Quat::from_rotation_y(0.85 * slung + p.cos() * 0.1 * slung);
+        let tilt = across * Quat::from_rotation_z(0.38 * r + fumble * 2.0 - 0.25 * slung + 0.2 * stow);
         let melee = if rig.melee_t < 0.42 { (rig.melee_t / 0.42 * PI).sin() } else { 0.0 };
         let aim_at = Vec3::Y * SHOULDER
-            + if pose.aiming { Vec3::new(-0.04, 0.03, -0.04) } else { Vec3::new(pose.lean * 0.4, 0.0, 0.0) } * (1.0 - b)
+            + Vec3::new(pose.lean * 0.4, 0.0, 0.0).lerp(Vec3::new(-0.04, 0.03, -0.04), rig.aim_k) * (1.0 - b)
+            + Vec3::new(p.cos() * 0.03, -0.03 + (2.0 * p).sin().abs() * 0.025, 0.05) * slung
+            + Vec3::new(0.0, (2.0 * p - 0.4).cos() * 0.008 * run, 0.0)
             + Vec3::new(0.0, 0.05, -0.3) * melee
             + Vec3::new(0.0, -0.05 * r + fumble, 0.07 * kick.max(0.0) - 0.03 * kick.min(0.0));
         // Firing blind the gun arm swings round to point exactly where the player looks, over
         // the top or round the edge, while the body stays turned to the wall: undo the body's
         // turn and the torso's hunch, then aim with the look itself.
-        let torso_rot = roll * rot(torso_lean) * twist;
         let body_frame = Quat::from_rotation_y(rig.turn) * torso_rot;
         let look = rot(pose.pitch.clamp(-1.2, 1.2));
         // Over the top: the right arm swings up from its shoulder and back over the wall, angled
@@ -929,7 +1151,10 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
         } else if pose.blind {
             (aim_at, body_frame.inverse() * look)
         } else {
-            (aim_at, rot(aim_pitch + 0.4 * melee) * Quat::from_rotation_y(0.5 * melee) * tilt)
+            // Level and on target whatever the chest is doing (the correction already took the
+            // chest's lean out of the pitch; this takes the twist out).
+            let steady = Quat::IDENTITY.slerp(twist.inverse(), (1.0 - pr) * (1.0 - rig.climb));
+            (aim_at, steady * rot(aim_pitch + 0.4 * melee) * Quat::from_rotation_y(0.5 * melee) * tilt)
         };
         set(&mut transforms, rig.aim, aim_at, aim_rot, if prone { blend } else { 1.0 - (-dt * 30.0).exp() });
         let wrist = if over_top { rot(-raise) } else { Quat::IDENTITY };
@@ -945,6 +1170,7 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
         } else {
             Quat::IDENTITY
         };
+        let throwing = rig.cook || rig.throw_t < 0.45;
         // On a ladder both hands reach up rung over rung; the gun hangs on its sling.
         let reach = |side: f32| rot(2.5 + 0.45 * (rig.climb_phase + side * PI).sin());
         let arm = arm.slerp(reach(0.0), rig.climb);
@@ -952,20 +1178,43 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
         // its side, and stays at the shoulder while the gun arm goes up.
         let braced = pose.blind && !pose.dead && !rig.cook && rig.throw_t >= 0.45;
         let arm = if braced { (body_frame * aim_rot).inverse() * Quat::from_rotation_y(rig.turn) * Quat::from_rotation_y(-0.35) * rot(-0.6) } else { arm };
-        // Moved with the gun arm's joint: put back at the left shoulder.
-        let arm_at = if braced { aim_rot.inverse() * (Vec3::Y * SHOULDER - aim_at) } else { Vec3::ZERO };
+        // Arms swing from the shoulder; braced, back at the left shoulder while the gun is away.
+        let left = SHOULDER_JOINT * Vec3::new(-1.0, 1.0, 1.0);
+        let arm_at = if braced { aim_rot.inverse() * (Vec3::Y * SHOULDER - aim_at) } else { left - arm * left };
         set(&mut transforms, rig.arms[0], arm_at, arm, blend);
-        if rig.climb > 0.01 {
-            set(&mut transforms, rig.arms[1], Vec3::ZERO, Quat::IDENTITY.slerp(reach(1.0), rig.climb), blend);
+        let right = Quat::IDENTITY.slerp(reach(1.0), rig.climb);
+        set(&mut transforms, rig.arms[1], SHOULDER_JOINT - right * SHOULDER_JOINT, right, blend);
+        // The hands: the right one stays on the grip; the left holds the gun up, and in a
+        // reload goes down to the magazine, away with it, and back up with a fresh one.
+        let held = grip - GRIP;
+        let grip_hand = grip + Vec3::Z * 0.03;
+        let (off_hand, magazine) = if throwing || rig.climb > 0.5 || braced {
+            (Vec3::new(-0.2, -0.06, -0.55), false)
         } else {
-            set(&mut transforms, rig.arms[1], Vec3::ZERO, Quat::IDENTITY, blend);
+            let (hand, magazine) = if pose.reloading { reload_hand(rig.support, reload_p) } else { (rig.support, false) };
+            (hand + held, magazine)
+        };
+        for (side, hand) in [off_hand, grip_hand].into_iter().enumerate() {
+            let out = side as f32 * 2.0 - 1.0;
+            let shoulder = SHOULDER_JOINT * Vec3::new(out, 1.0, 1.0);
+            let [(at_upper, upper), (at_fore, fore)] = arm_joints(shoulder, hand, Vec3::new(out * 0.55, -1.0, 0.25));
+            let follow = 1.0 - (-dt * 26.0).exp();
+            set(&mut transforms, rig.limbs[side][0], at_upper, upper, follow);
+            set(&mut transforms, rig.limbs[side][1], at_fore, fore, follow);
+        }
+        if let Ok(mut v) = visibility.get_mut(rig.magazine) {
+            v.set_if_neq(if magazine && pose.reloading { Visibility::Inherited } else { Visibility::Hidden });
         }
         // The head follows the aim, and glances down at the gun while reloading.
         let head_pitch = if pose.dead { 0.0 } else { pose.pitch * 0.8 + correction - 0.35 * r - 0.5 * hunker };
+        // The head stays level and on the target while the chest twists and leans under it, and
+        // looks about a little with nothing to do.
+        let look_about = (elapsed * 0.31 + rig.beat).sin() * (elapsed * 0.83 + rig.beat).sin() * 0.3 * (1.0 - moving) * (1.0 - rig.aim_k) * st;
+        let level = twist.inverse() * Quat::from_rotation_z(lean_side * 0.7 * (1.0 - pr)) * Quat::from_rotation_y(look_about * (rig.angry <= 0.0) as u8 as f32);
         // Seeing stars: the head lolls round in slow circles.
         let woozy = rig.dazed.min(1.0);
         let lolly = Quat::from_rotation_z((elapsed * 3.4).sin() * 0.28 * woozy) * rot((elapsed * 3.4).cos() * 0.18 * woozy);
-        set(&mut transforms, rig.head, Vec3::Y * NECK, rot(head_pitch) * lolly, blend);
+        set(&mut transforms, rig.head, Vec3::Y * NECK, level * rot(head_pitch) * lolly, blend);
         crate::dizzy::spin_stars(rig.stars, rig.dazed, elapsed, &mut transforms, &mut visibility);
         // A dying robot's joints go limp and follow the fall instead.
         if let Some(d) = &dying {
@@ -974,7 +1223,10 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
                 let sign = if side == 0 { 1.0 } else { -1.0 };
                 set(&mut transforms, rig.thighs[side], Vec3::new(-0.12 * sign, -0.02, 0.0), rot(d.legs[side].0), blend);
                 set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), rot(d.legs[side].1), blend);
-                set(&mut transforms, rig.arms[side], Vec3::ZERO, d.arms[side], blend);
+                set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), rot(-0.35), blend);
+                // Limp arms hang from their shoulders.
+                let shoulder = SHOULDER_JOINT * Vec3::new(-sign, 1.0, 1.0);
+                set(&mut transforms, rig.arms[side], shoulder - d.arms[side] * shoulder, d.arms[side], blend);
             }
             set(&mut transforms, rig.torso, Vec3::Y * 0.06, d.torso, blend);
             set(&mut transforms, rig.head, Vec3::Y * NECK, d.head, blend);
@@ -1003,6 +1255,89 @@ pub fn animate_rigs(time: Res<Time>, mut rigs: Query<(&mut Rig, &Pose)>, mut tra
             }
         }
     }
+}
+
+/// Where one foot is in its stride.
+struct Footfall {
+    /// Ahead of (positive) or behind the hips along the way it moves, in metres.
+    along: f32,
+    lift: f32,
+    /// Toe up is positive.
+    pitch: f32,
+}
+
+/// One foot `phase` cycles into its stride (it lands at 0), at this speed, a full cycle
+/// covering `cycle` metres: on the ground it moves back exactly as fast as the body moves
+/// on, so it does not slide; then it swings through, higher and later the faster it goes.
+fn footfall(phase: f32, speed: f32, cycle: f32) -> Footfall {
+    let t = phase.rem_euclid(1.0);
+    let duty = (0.62 - 0.055 * speed).clamp(0.3, 0.62);
+    let stride = duty * cycle;
+    // A runner lands nearly under the body and pushes off well behind it.
+    let (front, back) = (stride * (0.5 - 0.02 * speed), -stride * (0.5 + 0.02 * speed));
+    let smooth = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    if t < duty {
+        let u = t / duty;
+        // The heel comes up as the foot falls behind: the ankle rises over the toes.
+        let heel = smooth((u - 0.55) / 0.45);
+        Footfall { along: front + (back - front) * u, lift: 0.1 * heel, pitch: 0.22 * (1.0 - smooth(u / 0.18)) - 0.75 * heel }
+    } else {
+        let u = (t - duty) / (1.0 - duty);
+        let height = 0.05 + 0.055 * speed.min(7.0);
+        let arc = (PI * u.powf(0.75)).sin();
+        Footfall { along: back + (front - back) * smooth(u), lift: 0.1 * (1.0 - smooth(u / 0.5)) + height * arc, pitch: -0.75 * (1.0 - smooth(u / 0.6)) + 0.22 * smooth((u - 0.5) / 0.5) }
+    }
+}
+
+/// The bend of a two-part limb: angles off the straight line at its root and at its joint.
+fn bend(a: f32, b: f32, reach: f32) -> (f32, f32) {
+    let d = reach.clamp((a - b).abs() + 0.02, a + b - 2e-3);
+    let root = ((a * a + d * d - b * b) / (2.0 * a * d)).clamp(-1.0, 1.0).acos();
+    let joint = PI - ((a * a + b * b - d * d) / (2.0 * a * b)).clamp(-1.0, 1.0).acos();
+    (root, joint)
+}
+
+/// Thigh, shin and foot rotations that put the ankle at `ankle` (from the hip joint) with the
+/// knee forward and the foot turned to `foot`.
+fn leg(ankle: Vec3, foot: Quat) -> [Quat; 3] {
+    let (root, joint) = bend(THIGH, CALF, ankle.length());
+    // Forwards and backwards first, then out to the side: the knee keeps facing ahead.
+    let side = (ankle.x / ankle.length().max(0.05)).clamp(-0.9, 0.9).asin();
+    let ahead = (-ankle.z).atan2(-ankle.y);
+    let thigh = Quat::from_rotation_x(ahead) * Quat::from_rotation_z(side) * Quat::from_rotation_x(root);
+    let shin = Quat::from_rotation_x(-joint);
+    [thigh, shin, (thigh * shin).inverse() * foot]
+}
+
+/// Upper arm and forearm, placed so the palm is at `hand` with the elbow toward `elbow`.
+fn arm_joints(shoulder: Vec3, hand: Vec3, elbow: Vec3) -> [(Vec3, Quat); 2] {
+    let to = hand - shoulder;
+    let line = to.normalize_or(Vec3::NEG_Z);
+    let (root, _) = bend(UPPER_ARM, FOREARM, to.length());
+    let away = (elbow - line * elbow.dot(line)).normalize_or(Vec3::NEG_Y);
+    let joint = shoulder + (line * root.cos() + away * root.sin()) * UPPER_ARM;
+    let hang = |dir: Vec3| Quat::from_rotation_arc(Vec3::NEG_Y, dir.normalize_or(Vec3::NEG_Y));
+    [(shoulder, hang(joint - shoulder)), (joint, hang(hand - joint))]
+}
+
+/// 0, up to 1 and back to 0 over `[a, b]`.
+fn hump(t: f32, a: f32, b: f32) -> f32 {
+    if t <= a || t >= b { 0.0 } else { ((t - a) / (b - a) * PI).sin() }
+}
+
+/// The off hand `t` (0..1) through a reload, from the aiming joint, and whether it carries
+/// the fresh magazine.
+fn reload_hand(support: Vec3, t: f32) -> (Vec3, bool) {
+    let magazine = GRIP + Vec3::new(-0.01, -0.17, -0.12);
+    let pouch = Vec3::new(-0.2, -0.46, -0.12);
+    let bolt = GRIP + Vec3::new(-0.05, 0.09, -0.02);
+    let keys = [(0.0, support), (0.1, magazine), (0.16, magazine), (0.34, pouch), (0.44, pouch), (0.6, magazine - Vec3::Y * 0.09), (0.68, magazine), (0.74, magazine), (0.84, bolt), (0.9, bolt + Vec3::Z * 0.09), (1.0, support)];
+    let i = keys.iter().rposition(|key| key.0 <= t).unwrap_or(0).min(keys.len() - 2);
+    let u = ((t - keys[i].0) / (keys[i + 1].0 - keys[i].0)).clamp(0.0, 1.0);
+    (keys[i].1.lerp(keys[i + 1].1, u * u * (3.0 - 2.0 * u)), t > 0.4 && t < 0.68)
 }
 
 /// The ways a robot can go down.
@@ -1189,3 +1524,59 @@ fn kneel_leg(hip: f32, front: bool) -> (f32, f32) {
 }
 
 const WALK: f32 = 5.4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Joint positions of a posed leg: knee, ankle, sole.
+    fn chain(q: [Quat; 3]) -> [Vec3; 3] {
+        let knee = q[0] * Vec3::NEG_Y * THIGH;
+        let ankle = knee + q[0] * q[1] * Vec3::NEG_Y * CALF;
+        [knee, ankle, ankle + q[0] * q[1] * q[2] * Vec3::NEG_Y * ANKLE]
+    }
+
+    #[test]
+    fn a_leg_puts_its_foot_where_it_is_told_with_the_knee_in_front() {
+        for (x, y, z) in [(0.0, -0.7, 0.0), (0.1, -0.6, -0.35), (-0.15, -0.65, 0.4), (0.3, -0.5, 0.1), (0.0, -0.45, -0.2)] {
+            let target = Vec3::new(x, y, z);
+            let [knee, ankle, sole] = chain(leg(target, Quat::IDENTITY));
+            assert!(ankle.distance(target) < 1e-3, "{target}: {ankle}");
+            assert!(sole.distance(target - Vec3::Y * ANKLE) < 1e-3, "the foot is flat");
+            assert!(knee.z < target.z * THIGH / (THIGH + CALF) + 1e-3, "{target}: the knee bends forward, {knee}");
+        }
+    }
+
+    #[test]
+    fn an_arm_reaches_the_gun() {
+        for hand in [SUPPORT, GRIP, Vec3::new(-0.2, -0.46, -0.12)] {
+            for out in [-1.0, 1.0] {
+                let shoulder = SHOULDER_JOINT * Vec3::new(out, 1.0, 1.0);
+                let [(at, upper), (elbow, fore)] = arm_joints(shoulder, hand, Vec3::NEG_Y);
+                assert!((at + upper * Vec3::NEG_Y * UPPER_ARM).distance(elbow) < 1e-3);
+                assert!((elbow + fore * Vec3::NEG_Y * FOREARM).distance(hand) < 0.03, "{hand} from {shoulder}");
+            }
+        }
+    }
+
+    /// While a foot carries the body it stays where it was put down.
+    #[test]
+    fn planted_feet_do_not_slide_and_strides_join_up() {
+        for speed in [1.0f32, 2.5, 4.0, 5.4, 7.0] {
+            let cycle = 0.85 + 0.31 * speed;
+            let duty = (0.62 - 0.055 * speed).clamp(0.3, 0.62);
+            let mut last = footfall(0.0, speed, cycle);
+            for i in 1..=400 {
+                let t = i as f32 / 400.0;
+                let now = footfall(t, speed, cycle);
+                if t < duty {
+                    // Metres the body went on since, less the metres the foot went back.
+                    let slid = (now.along - last.along) + cycle / 400.0;
+                    assert!(slid.abs() < 1e-4, "at {speed} m/s the planted foot slides {slid}");
+                }
+                assert!((now.along - last.along).abs() < 0.03 && (now.lift - last.lift).abs() < 0.03 && (now.pitch - last.pitch).abs() < 0.08, "a jump at {t}, {speed} m/s");
+                last = now;
+            }
+        }
+    }
+}

@@ -657,15 +657,21 @@ fn run(
         transform.rotation = Quat::from_rotation_y(s.yaw);
         let moved = (s.pos - earlier.pos).xz();
         let forward = Vec2::new(-s.yaw.sin(), -s.yaw.cos());
-        let speed = (moved.length() / 0.08).min(9.0) * if moved.dot(forward) < -0.01 { -1.0 } else { 1.0 };
-        pose.speed += (speed - pose.speed) * 0.3;
+        let going = (moved / 0.08).clamp_length_max(9.0);
+        pose.speed += (going.dot(forward) - pose.speed) * 0.3;
+        pose.strafe += (going.dot(Vec2::new(-forward.y, forward.x)) - pose.strafe) * 0.3;
+        pose.rise = (s.pos.y - earlier.pos.y) / 0.08;
+        pose.airborne = s.alive && (pose.rise > 3.2 || pose.rise < -4.5);
+        pose.turning = (s.yaw - earlier.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) / 0.08 - std::f32::consts::PI / 0.08;
         pose.stance = s.flags & flags::STANCE;
         pose.pitch = s.pitch;
         pose.aiming = s.flags & flags::AIMING != 0;
         pose.reloading = s.flags & flags::RELOADING != 0;
         pose.sprinting = s.flags & flags::SPRINTING != 0;
         pose.dead = !s.alive;
-        pose.shoulder = content.weapons.get(s.weapon as usize).is_some_and(|def| def.shoulder_fired());
+        let gun = content.weapons.get(s.weapon as usize);
+        pose.shoulder = gun.is_some_and(|def| def.shoulder_fired());
+        pose.reload_time = gun.map_or(0.0, |def| def.reload);
         let lean = flags::lean(s.flags) as f32;
         pose.lean += (lean - pose.lean) * 0.25;
     }

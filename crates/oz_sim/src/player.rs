@@ -139,6 +139,9 @@ pub fn shot_origin(statics: &StaticWorld, feet: Vec3, input: &PlayerInput) -> Ve
 /// crates, a wall top) would leave the squad out of reach for good, so you slide off it.
 pub const PERCH: f32 = 1.3;
 
+/// Horde: how far from a floor husks can walk to a robot may stand (a husk's claws reach that far).
+pub const CLAW: f32 = 1.1;
+
 /// Horde: where the husks can get to, for [`PERCH`].
 #[derive(Resource, Clone)]
 pub struct Perches {
@@ -153,8 +156,9 @@ impl Perches {
         self.reach.highest_below(p, 0.75).max(self.ground) + PERCH
     }
 
+    /// May a robot stand at `p`: no perch, and no nook out of every husk's reach either?
     pub fn allows(&self, p: Vec3) -> bool {
-        p.y <= self.limit(p) + 0.02
+        p.y <= self.limit(p) + 0.02 && self.reach.any_near(p.xz(), CLAW, p.y - PERCH - 0.02, p.y + 1.0)
     }
 
     /// The shortest way off a perch that is too high: a direction that walks off the edge
@@ -813,6 +817,24 @@ pub struct Mover {
     pub stance_age: f32,
     /// Seconds before the next jump is allowed (no bunny hopping).
     pub jump_cd: f32,
+    /// The last spot it stood with room round it, and how long it has been jammed since (see
+    /// [`Jam`]).
+    pub safe: Option<Vec3>,
+    pub jammed: f32,
+    pub safe_check: f32,
+    pub last_at: Vec3,
+}
+
+/// Ways a body ends up where it should not be, and how long each is put up with before it is
+/// put back where it last stood with room round it. Nothing should ever get in these fixes; if
+/// something does, it must not end anybody's run.
+struct Jam;
+
+impl Jam {
+    /// Inside something solid, up in the cliffs, off the map or out of the husks' reach.
+    const WEDGED: f32 = 1.5;
+    /// Trying to walk with nowhere at all to go.
+    const BOXED_IN: f32 = 3.0;
 }
 
 /// Seconds a stance must hold before it can change again.
@@ -954,8 +976,8 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
         return false;
     }
     solids.iter().all(|(transform, solid)| {
-        let p = solid.center(transform);
-        !(feet + height > p.y - solid.half.y && feet + oz_core::collide::STEP < p.y + solid.half.y && (x - p.x).abs() < solid.half.x + BODY_RADIUS && (z - p.z).abs() < solid.half.z + BODY_RADIUS)
+        let b = solid.aabb(transform);
+        !(feet + height > b.bottom() && feet + oz_core::collide::STEP < b.top() && b.touches(x, z, BODY_RADIUS))
     })
 }
 
@@ -965,7 +987,8 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
 pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, feet: Vec3, height: f32) -> Option<Vec3> {
     let mut candidates: Vec<Vec3> = Vec::new();
     for (transform, solid) in solids.iter() {
-        if !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
+        // (A turned one is a shut horde door: it never swings onto anybody.)
+        if solid.yaw != 0.0 || !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
             continue;
         }
         let c = solid.center(transform);
@@ -1100,7 +1123,7 @@ pub fn move_players(
     // Horde: a vault may only land in an area that is open (no hopping the fence out of the
     // map, or past a door nobody has paid for).
     let open = map.horde.as_ref().map(|layout| (layout, layout.open_zones(state.horde.doors)));
-    let allowed = |to: Vec3| open.is_none_or(|(layout, open)| layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
+    let allowed = |to: Vec3| open.is_none_or(|(layout, open)| !map.in_cliff(to) && layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
     for (mut transform, mut input, mut mover, health, player, arsenal) in &mut players {
         // Legless robots crawl; one leg short, they cannot stand.
         if player.lost & limb::LEGS == limb::LEGS {
@@ -1149,6 +1172,40 @@ pub fn move_players(
                 input.stance = stance::STAND;
             }
             continue;
+        }
+        // Whatever went wrong, nobody stays stuck: back to where there was last room to stand.
+        {
+            let at = transform.translation;
+            let height = stance::height(input.stance);
+            let low = stance::height(stance::CROUCH);
+            let room = |r: f32, height: f32| (0..8).filter(|k| {
+                let q = at.xz() + Vec2::from_angle(*k as f32 * std::f32::consts::FRAC_PI_4) * r;
+                can_stand(&map, &statics, &solids, q.x, q.y, at.y, height) && !map.cliff_stops(at.xz(), q, at.y)
+            }).count();
+            let gone = !at.is_finite() || at.y < map.height(at.x, at.z).min(map.water - WADE_DEPTH) - 2.0;
+            let wedged = gone
+                || !map.in_bounds(at.x, at.z)
+                || statics.blocked(at.x, at.z, at.y + 0.05, low - 0.1, 0.18)
+                || (mover.grounded && (map.in_cliff(at) || perches.is_some_and(|p| !p.allows(at))))
+                || (!mover.grounded && !mover.climbing && at.distance_squared(mover.last_at) < 1e-8);
+            let boxed = !wedged && input.movement.length() > 0.3 && room(0.35, low) == 0;
+            mover.last_at = at;
+            mover.jammed = if wedged || boxed { mover.jammed + dt } else { 0.0 };
+            mover.safe_check -= dt;
+            if gone || mover.jammed > if wedged { Jam::WEDGED } else { Jam::BOXED_IN } {
+                let spawn = Vec3::new(map.spawn.x, map.height(map.spawn.x, map.spawn.y), map.spawn.y);
+                transform.translation = mover.safe.unwrap_or(spawn);
+                mover.vertical = 0.0;
+                mover.jammed = 0.0;
+                mover.vault = None;
+                continue;
+            }
+            if mover.jammed == 0.0 && mover.grounded && mover.safe_check <= 0.0 {
+                mover.safe_check = 0.4;
+                if room(0.6, height) >= 6 && can_stand(&map, &statics, &solids, at.x, at.z, at.y, stance::height(stance::STAND)) {
+                    mover.safe = Some(at);
+                }
+            }
         }
         // Never stuck inside a pitched roof: nothing in there holds a body up or lets it out,
         // so anyone who got in is put back on top.
@@ -1207,7 +1264,28 @@ pub fn move_players(
 
         let mut pos = transform.translation;
         let before = pos;
-        // Axis-separated so the player slides along walls.
+        // Along the foot of a cliff...
+        let step = match map.along_cliff(pos.xz(), step.xz(), pos.y) {
+            Some(along) => Vec3::new(along.x, 0.0, along.y),
+            None => step,
+        };
+        let can_stand = |map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, x: f32, z: f32, feet: f32, height: f32| {
+            !map.cliff_stops(before.xz(), Vec2::new(x, z), feet) && can_stand(map, statics, solids, x, z, feet, height)
+        };
+        // Along a wall that stands at an angle...
+        let mut slid = false;
+        if !can_stand(&map, &statics, &solids, pos.x + step.x, pos.z + step.z, pos.y, height) {
+            let near: Vec<_> = solids.iter().filter(|(_, s)| s.yaw != 0.0).map(|(t, s)| s.aabb(t)).filter(|b| b.touches(pos.x, pos.z, 1.5)).collect();
+            if let Some(along) = statics.slide(pos.xz(), step.xz(), pos.y, height, BODY_RADIUS, &near)
+                && can_stand(&map, &statics, &solids, pos.x + along.x, pos.z + along.y, pos.y, height)
+            {
+                pos.x += along.x;
+                pos.z += along.y;
+                slid = true;
+            }
+        }
+        // ...and axis-separated so the player slides along square ones.
+        let step = if slid { Vec3::ZERO } else { step };
         if can_stand(&map, &statics, &solids, pos.x + step.x, pos.z, pos.y, height) {
             pos.x += step.x;
         }

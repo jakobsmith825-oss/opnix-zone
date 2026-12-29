@@ -1594,7 +1594,7 @@ pub fn client_receive(
                             };
                             let mut structure = Structure::new(e.sub as u16, None);
                             structure.shots = e.aux;
-                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid { half: crate::structures::oriented_half(def.half, yaw) })).id()
+                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid::new(crate::structures::oriented_half(def.half, yaw)))).id()
                         }
                         kind::PICKUP => {
                             let packed = e.hp as u32 | (e.limbs as u32) << 8 | (e.flags as u32) << 16;

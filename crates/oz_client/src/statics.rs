@@ -120,10 +120,17 @@ impl Statics {
         }
     }
 
-    /// Every block of the map, minus the faces nobody can see.
-    pub fn blocks(&mut self, art: &Art, map: &Map) {
-        let blocks: Vec<&Block> = map.blocks.iter().filter(|b| !b.hidden).collect();
-        let boxes: Vec<Aabb> = blocks.iter().map(|b| b.drawn()).collect();
+    /// Every block of the map (as `drawn`: see `World::drawn_blocks`), minus the faces nobody
+    /// can see.
+    pub fn blocks(&mut self, art: &Art, map: &Map, drawn: &[Part]) {
+        let (blocks, boxes): (Vec<&Block>, Vec<Aabb>) =
+            map.blocks.iter().zip(drawn).filter(|(b, _)| !b.hidden).map(|(b, part)| (b, Aabb::new(part.pos, part.size * 0.5))).unzip();
+        // (Turned ones are drawn as parts; for the rest they hide nothing.)
+        let (turned, square): (Vec<_>, Vec<_>) = blocks.iter().copied().zip(boxes).zip(map.blocks.iter().zip(drawn).filter(|(b, _)| !b.hidden).map(|(_, p)| p)).partition(|((b, _), _)| b.aabb.yaw != 0.0);
+        for (_, part) in turned {
+            self.part(art, part, Transform::IDENTITY);
+        }
+        let (blocks, boxes): (Vec<&Block>, Vec<Aabb>) = square.into_iter().map(|(pair, _)| pair).unzip();
         let hidden = hidden_faces(&boxes, |x, z| map.height(x, z));
         for ((block, drawn), skip) in blocks.iter().zip(&boxes).zip(hidden) {
             if skip != 0b11_1111 {

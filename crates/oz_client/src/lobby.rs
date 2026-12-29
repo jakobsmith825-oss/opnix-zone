@@ -332,6 +332,12 @@ impl List<'_> {
         self.at += 1;
     }
 
+    /// What the lobby is for: start, or ready up.
+    fn primary(&mut self, list: &mut ChildSpawnerCommands, text: String, act: Act) {
+        ui::primary(list, self.order, text, act, Val::Px(WIDTH), IVec2::new(0, self.at));
+        self.at += 1;
+    }
+
     /// A setting only the host changes: A to edit, left / right to step it.
     fn value(&mut self, list: &mut ChildSpawnerCommands, name: &str, shown: String, step: fn(i8) -> LobbyAction) {
         if self.host {
@@ -387,8 +393,8 @@ pub fn build_lobby(
         return;
     };
     let watching = observer.is_some();
-    let Some((me, name)) = players.single().ok().map(|player| (player.id, &player.name))
-        .or_else(|| observer.as_ref().map(|observer| (observer.0.id, &observer.0.name))) else { return };
+    let Some(me) = players.single().ok().map(|player| player.id)
+        .or_else(|| observer.as_ref().map(|observer| observer.0.id)) else { return };
     use oz_sim::versus::{choice_size, coop_map_title, coop_mode, is_random_map, map_choice, map_title, random_maps_of_size, skill_name, theme_title};
     let host = *role != NetRole::Client;
     let rules = state.selected_rules(&rules);
@@ -405,7 +411,6 @@ pub fn build_lobby(
     let score = if rules.score_limit == 0 { "NONE".to_string() } else { rules.score_limit.to_string() };
     let bots = if rules.no_bots { "OFF - HUMANS ONLY" } else { "FILL EMPTY SLOTS" };
     let skill = skill_name(rules.difficulty);
-    let my_name = state.roster.iter().find(|r| r.id == me).map_or(name, |r| &r.name);
 
     ui::root(&mut commands, 0.0).with_children(|root| {
         // Top left: what the match is.
@@ -496,6 +501,20 @@ pub fn build_lobby(
                     return;
                 }
                 let n = rules.team_size;
+                let ready = state.roster.iter().any(|r| r.id == me && r.ready);
+                // Only the host starts, and not while a guest is still loading in.
+                let loading = state.roster.iter().filter(|r| r.loading).count();
+                let first = if host {
+                    let start = if coop.is_some() { "START" } else { "START MATCH" };
+                    (if loading > 0 { format!("{start}  (WAITING FOR {loading} TO LOAD)") } else { start.to_string() }, LobbyAction::Start)
+                } else {
+                    ((if ready { "NOT READY" } else { "READY UP" }).to_string(), LobbyAction::ToggleReady)
+                };
+                if host && watching && rules.no_bots && state.roster.iter().all(|entry| entry.bot) {
+                    ui::label(list, "ENABLE BOTS OR INVITE A PLAYER", 16.0, ui::WARN);
+                } else if host || !watching {
+                    rows.primary(list, first.0, Act::Lobby(first.1));
+                }
                 heading(list, "GAME");
                 rows.value(list, "MODE", mode_name(state.next_mode).to_string(), LobbyAction::Mode);
                 if let Some(def) = coop {
@@ -532,20 +551,6 @@ pub fn build_lobby(
                     rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
                 }
                 heading(list, "YOU");
-                let ready = state.roster.iter().any(|r| r.id == me && r.ready);
-                // Only the host starts, and not while a guest is still loading in.
-                let loading = state.roster.iter().filter(|r| r.loading).count();
-                let first = if host {
-                    let start = if coop.is_some() { "START" } else { "START MATCH" };
-                    (if loading > 0 { format!("{start}  (WAITING FOR {loading} TO LOAD)") } else { start.to_string() }, LobbyAction::Start)
-                } else {
-                    ((if ready { "NOT READY" } else { "READY UP" }).to_string(), LobbyAction::ToggleReady)
-                };
-                if host && watching && rules.no_bots && state.roster.iter().all(|entry| entry.bot) {
-                    ui::label(list, "ENABLE BOTS OR INVITE A PLAYER", 16.0, ui::WARN);
-                } else if host || !watching {
-                    rows.item(list, first.0, Act::Lobby(first.1));
-                }
                 if !watching {
                     rows.item(list, "ARMORY".to_string(), Act::Go(Screen::Loadout));
                     if !rules.hunt && coop.is_none() {
@@ -557,7 +562,6 @@ pub fn build_lobby(
                     rows.item(list, action.to_string(), Act::Lobby(LobbyAction::Observe));
                 }
                 rows.item(list, "PERSONAL SETTINGS".to_string(), Act::Go(Screen::Settings));
-                rows.item(list, format!("{:<13}{my_name}", "NAME"), Act::EditName);
                 rows.item(list, if host { "CLOSE LOBBY" } else { "DISCONNECT" }.to_string(), Act::Leave);
             });
             if let NetLink::Host(host) = &*link {

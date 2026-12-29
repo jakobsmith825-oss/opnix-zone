@@ -236,7 +236,7 @@ fn dress_map(mut commands: Commands, map: Res<Map>, content: Res<Content>, art: 
     for (i, trap) in layout.traps.iter().enumerate() {
         let (x0, x1, z0, z1) = trap.floor;
         let y = layout.ground + 0.04;
-        let root = commands.spawn((MatchEntity, Transform::from_xyz((x0 + x1) * 0.5, y, (z0 + z1) * 0.5), Visibility::Inherited)).id();
+        let root = commands.spawn((MatchEntity, Transform::from_xyz((x0 + x1) * 0.5, y, (z0 + z1) * 0.5).with_rotation(Quat::from_rotation_y(trap.yaw)), Visibility::Inherited)).id();
         let (w, d) = (x1 - x0, z1 - z0);
         let along_x = w >= d;
         let (long, short) = if along_x { (w, d) } else { (d, w) };
@@ -317,7 +317,7 @@ fn dress_map(mut commands: Commands, map: Res<Map>, content: Res<Content>, art: 
     for (i, door) in layout.doors.iter().enumerate() {
         let c = door.aabb.center;
         let h = door.aabb.half;
-        let root = commands.spawn((MatchEntity, DoorLook(i), Transform::from_translation(c), Visibility::Inherited)).id();
+        let root = commands.spawn((MatchEntity, DoorLook(i), Transform::from_translation(c).with_rotation(Quat::from_rotation_y(door.aabb.yaw)), Visibility::Inherited)).id();
         if door.debris {
             let mut k = 0;
             for (dx, dy, s) in [(-0.7, -1.0, 0.9), (0.6, -1.05, 0.8), (0.0, -0.5, 0.9), (-0.5, 0.1, 0.6), (0.5, 0.0, 0.7), (0.0, 0.7, 0.6)] {

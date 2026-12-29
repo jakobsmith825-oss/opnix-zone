@@ -13,6 +13,8 @@ pub struct Settings {
     pub fov: f32,
     /// Show frame rate and ping in the corner.
     pub net_stats: bool,
+    /// Show the controls at the start of a match (F2 in a match turns it on and off).
+    pub show_controls: bool,
     pub invert_y: bool,
     /// Retro look: size of one rendered pixel on screen (1 = off, sharp).
     pub pixel_size: u32,
@@ -96,6 +98,7 @@ impl Default for Settings {
             ads_sensitivity: 0.8,
             fov: 75.0,
             net_stats: false,
+            show_controls: true,
             invert_y: false,
             pixel_size: 1,
             render_scale: 1.0,
@@ -178,6 +181,7 @@ impl Settings {
                 "ads_sensitivity" => s.ads_sensitivity = number.unwrap_or(0.8).clamp(0.2, 2.0),
                 "fov" => s.fov = number.unwrap_or(75.0).clamp(60.0, 100.0),
                 "net_stats" => s.net_stats = flag,
+                "show_controls" => s.show_controls = flag,
                 "pixel_size" => s.pixel_size = number.unwrap_or(1.0).clamp(1.0, 6.0) as u32,
                 "render_scale" => s.render_scale = number.unwrap_or(1.0).clamp(0.5, 1.0),
                 "antialias" => s.antialias = flag,
@@ -255,11 +259,12 @@ impl Settings {
     pub fn save(&self) {
         let Some(path) = path() else { return };
         let text = format!(
-            "sensitivity={}\nads_sensitivity={}\nfov={}\nnet_stats={}\ninvert_y={}\npixel_size={}\ndither={}\nshadows={}\nfullscreen={}\nvsync={}\nvolume={}\ncallsign={}\nlast_address={}\n",
+            "sensitivity={}\nads_sensitivity={}\nfov={}\nnet_stats={}\nshow_controls={}\ninvert_y={}\npixel_size={}\ndither={}\nshadows={}\nfullscreen={}\nvsync={}\nvolume={}\ncallsign={}\nlast_address={}\n",
             self.sensitivity,
             self.ads_sensitivity,
             self.fov,
             self.net_stats,
+            self.show_controls,
             self.invert_y,
             self.pixel_size,
             self.dither,

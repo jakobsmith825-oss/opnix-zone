@@ -366,25 +366,28 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
             number(panel, Num::Perk, 12.0, ui::ACCENT);
         });
 
-        // Bottom right: weapon slots, the round counter, and one pip per round.
-        hud.spawn(framed(at(Node { right: Val::Px(20.0), bottom: Val::Px(20.0), ..column(5.0, AlignItems::End) }))).with_children(|panel| {
-            number(panel, Num::Carry, 11.0, ui::DIM);
-            number(panel, Num::Weapon, 13.0, ui::DIM);
-            number(panel, Num::Mods, 12.0, ui::ACCENT);
+        // Bottom right: the round counter, one pip per round, and what is in the hands. No
+        // panel behind it: that is where the gun is.
+        hud.spawn(at(Node { right: Val::Px(24.0), bottom: Val::Px(20.0), ..column(3.0, AlignItems::End) })).with_children(|panel| {
+            number(panel, Num::WeaponStatus, 13.0, ui::ACCENT);
             panel.spawn(Node { align_items: AlignItems::End, column_gap: Val::Px(8.0), ..default() }).with_children(|count| {
                 number(count, Num::Ammo, 34.0, ui::TEXT);
-                number(count, Num::Reserve, 16.0, ui::DIM);
+                number(count, Num::Reserve, 16.0, ui::TEXT);
             });
-            number(panel, Num::WeaponStatus, 13.0, ui::ACCENT);
-            panel.spawn(Node { width: Val::Px(AMMO_PIPS as f32 * 6.0 * HUD_SIZE), column_gap: Val::Px(2.0), ..default() }).with_children(|pips| {
+            panel.spawn(Node { width: Val::Px(AMMO_PIPS as f32 * 4.0 * HUD_SIZE), column_gap: Val::Px(1.0), ..default() }).with_children(|pips| {
                 for i in 0..AMMO_PIPS {
-                    pips.spawn((Seg::Ammo(i), block(4.0, 11.0, OFF)));
+                    pips.spawn((Seg::Ammo(i), block(3.0, 6.0, OFF)));
                 }
             });
-            panel.spawn(row(3.0)).with_children(|slots| {
-                for i in 0..SLOTS {
-                    slots.spawn((Seg::Slot(i), Node { width: Val::Px(20.0 * HUD_SIZE), height: Val::Px(7.0 * HUD_SIZE), ..default() }, BackgroundColor(OFF)));
-                }
+            number(panel, Num::Weapon, 13.0, ui::TEXT);
+            number(panel, Num::Mods, 11.0, ui::ACCENT);
+            panel.spawn(row(8.0)).with_children(|line| {
+                number(line, Num::Carry, 10.0, ui::DIM);
+                line.spawn(row(3.0)).with_children(|slots| {
+                    for i in 0..SLOTS {
+                        slots.spawn((Seg::Slot(i), Node { width: Val::Px(14.0 * HUD_SIZE), height: Val::Px(4.0 * HUD_SIZE), ..default() }, BackgroundColor(OFF)));
+                    }
+                });
             });
         });
 
@@ -615,7 +618,6 @@ fn update_text(
     mut texts: Query<(&Num, &mut Text, &mut TextColor, Option<&mut BackgroundColor>)>,
     mut root: Query<&mut Visibility, With<HudRoot>>,
     (hand_actions, mut strip, killcam): (Res<HandActions>, ResMut<StripActions>, Res<crate::killcam::KillCam>),
-    mut shown_for: Local<f32>,
 ) {
     let dt = time.delta_secs();
     notices.0.retain_mut(|(_, ttl)| {
@@ -632,7 +634,6 @@ fn update_text(
     let Some((health, arsenal, player, input, mover, local)) = pick else {
         return;
     };
-    *shown_for = if state.is_added() { 0.0 } else { *shown_for + dt };
     let index = arsenal.current as usize;
     let weapon = content.weapons.get(index).zip(arsenal.weapons.get(index));
     let pending = if local && *role == NetRole::Client { prediction.pending } else { 0 };
@@ -715,30 +716,6 @@ fn update_text(
     if strip.0 != chips {
         strip.0 = chips;
     }
-    // Controls are shown while a match is young, then get out of the way.
-    let help = if rules.pvp {
-        format!(
-            "{} FIRE   {} AIM   {} RELOAD   {} COVER   HOLD {} COOK GEAR   {} MELEE   {} CLASS   {} SPRINT   ESC PAUSE",
-            key(Action::Fire),
-            key(Action::Aim),
-            key(Action::Reload),
-            key(Action::Cover),
-            key(Action::Gear),
-            key(Action::Melee),
-            key(Action::Loadout),
-            key(Action::Sprint)
-        )
-    } else {
-        format!(
-            "{} FIRE   {} AIM   {} RELOAD   {} USE   {} COVER   1-8 WEAPON   {} SPRINT   ESC PAUSE",
-            key(Action::Fire),
-            key(Action::Aim),
-            key(Action::Reload),
-            key(Action::Interact),
-            key(Action::Cover),
-            key(Action::Sprint)
-        )
-    };
     let watching = if controls.gamepad {
         format!("SPECTATING  {}    D-PAD LEFT / RIGHT SWITCH    Y CAMERA    START PAUSE", spectate.name)
     } else if spectate.observing {
@@ -748,12 +725,8 @@ fn update_text(
     };
     let hint = if spectate.enabled {
         watching.as_str()
-    } else if *shown_for > 30.0 {
-        ""
-    } else if controls.gamepad {
-        "STICKS MOVE / LOOK    RT FIRE    LT AIM    X RELOAD / USE    A JUMP / VAULT    B CROUCH (HOLD PRONE)    LB COVER    HOLD RB COOK GEAR    R3 MELEE    Y WEAPON    START PAUSE"
     } else {
-        help.as_str()
+        ""
     };
 
     for (kind, mut text, mut color, backdrop) in &mut texts {
@@ -788,7 +761,11 @@ fn update_text(
             Num::WeaponStatus => weapon_status.clone(),
             Num::Carry => {
                 let others: Vec<&str> = (0..arsenal.weapons.len()).filter(|i| *i != index && arsenal.owns(*i)).filter_map(|i| content.weapons.get(i)).filter(|w| w.frame.is_some()).map(|w| w.name).collect();
-                if others.is_empty() { String::new() } else { format!("ALSO  {}", others.join("  /  ")) }
+                match others.as_slice() {
+                    [] => String::new(),
+                    [one] => (*one).to_string(),
+                    many => format!("+ {} MORE", many.len()),
+                }
             }
             Num::Mods => weapon.map_or(String::new(), |(_, w)| {
                 let level = w.progression.map_or(0, |p| p.total());

@@ -189,7 +189,7 @@ pub fn process_commands(
                     ids.next(),
                     Structure::new(kind, node),
                     Health::full(def.hp),
-                    Solid { half },
+                    Solid::new(half),
                     Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)),
                 ));
                 fx.write(FxEvent::Sound { sfx: Sfx::Build, at: Some(at) });

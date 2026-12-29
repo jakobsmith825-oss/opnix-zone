@@ -9,15 +9,26 @@ use crate::{
     structures::Structure,
 };
 use bevy::prelude::*;
-use oz_core::{content::ShotLook, synth::Sfx};
+use oz_core::{collide::Aabb, content::ShotLook, synth::Sfx};
 
-/// Axis-aligned collision box standing on the entity's origin (its base sits at `translation.y`).
+/// A collision box standing on the entity's origin (its base sits at `translation.y`).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Solid {
     pub half: Vec3,
+    /// Turned about the vertical (as [`Aabb::yaw`]): the shut doors of a map whose walls bend.
+    pub yaw: f32,
 }
 
 impl Solid {
+    /// One square to the world.
+    pub fn new(half: Vec3) -> Self {
+        Self { half, yaw: 0.0 }
+    }
+
+    pub fn aabb(&self, transform: &Transform) -> Aabb {
+        Aabb { center: self.center(transform), half: self.half, yaw: self.yaw }
+    }
+
     pub fn center(&self, transform: &Transform) -> Vec3 {
         transform.translation + Vec3::Y * self.half.y
     }
@@ -241,6 +252,17 @@ pub fn bounce_step(map: &oz_core::worldgen::World, statics: &oz_core::collide::S
             to = hit + normal * RADIUS;
         }
     }
+    // Off a cliff as off a wall.
+    if map.cliff_stops(at.xz(), to.xz(), to.y + 1.2) {
+        let out = map.out_of_rock(to.xz());
+        let out = Vec3::new(out.x, 0.0, out.y);
+        let into = shot.velocity.dot(out);
+        if into < 0.0 {
+            shot.velocity -= out * into * 1.45;
+            shot.velocity *= 0.6;
+        }
+        to = Vec3::new(at.x, to.y, at.z);
+    }
     // The ground (terrain, or a floor or roof under it).
     let ground = map.height(to.x, to.z).max(statics.support(to.x, to.z, to.y + 0.3)) + RADIUS;
     if to.y <= ground {
@@ -435,7 +457,7 @@ pub fn fly_projectiles(
             wall = d;
         }
         for (transform, solid) in &props {
-            if let Some(d) = ray_box(from, dir, solid.center(transform), solid.half, wall) {
+            if let Some((d, _)) = solid.aabb(transform).ray(from, dir, wall) {
                 wall = wall.min(d);
             }
         }
@@ -494,7 +516,7 @@ pub fn fly_projectiles(
             }
             if impact.is_none() {
                 for (target, solid, mut health) in &mut structures {
-                    if ray_box(from, dir, solid.center(target), solid.half, length).is_some() {
+                    if solid.aabb(target).ray(from, dir, length).is_some() {
                         health.hp -= shot.damage;
                         impact = Some(to);
                         break;

@@ -434,6 +434,7 @@ fn menu_actions(
                     Setting::Sensitivity => settings.sensitivity = (settings.sensitivity + 0.1 * step).clamp(0.2, 3.0),
                     Setting::AdsSensitivity => settings.ads_sensitivity = (settings.ads_sensitivity + 0.05 * step).clamp(0.2, 2.0),
                     Setting::Fov => settings.fov = (settings.fov + 5.0 * step).clamp(60.0, 100.0),
+                    Setting::ShowControls => settings.show_controls = !settings.show_controls,
                     Setting::NetStats => settings.net_stats = !settings.net_stats,
                     Setting::InvertY => settings.invert_y = !settings.invert_y,
                     Setting::PixelSize => settings.pixel_size = (settings.pixel_size as i32 + step as i32 - 1).rem_euclid(6) as u32 + 1,
@@ -744,6 +745,7 @@ fn build_menu(
                     (format!("MINIMAP SIZE  {}", ["SMALL", "MEDIUM", "LARGE"][settings.minimap_size as usize]), Setting::MinimapSize),
                     (format!("MINIMAP ZOOM  {}", ["1X", "1.5X", "2X"][settings.minimap_zoom as usize]), Setting::MinimapZoom),
                     (format!("MINIMAP TOP  {}", if settings.minimap_heading { "PLAYER HEADING" } else { "NORTH" }), Setting::MinimapHeading),
+                    (format!("CONTROLS LIST  {}", on_off(settings.show_controls)), Setting::ShowControls),
                     (format!("FPS / PING  {}", on_off(settings.net_stats)), Setting::NetStats),
                 ]),
                 Screen::Accessibility => ("ACCESSIBILITY", vec![

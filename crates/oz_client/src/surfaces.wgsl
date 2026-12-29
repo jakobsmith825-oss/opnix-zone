@@ -120,6 +120,18 @@ fn fragment(
         let shine = clamp(max(gloss * k, wet * 0.9), 0.0, 1.0);
         pbr_input.material.perceptual_roughness = mix(rough, 0.14, shine);
         pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.6), shine * 0.6);
+    } else if (in.uv.y > 0.01) {
+        // An even, polished finish (guns, robots, cars): smooth enough to catch the lights,
+        // with a soft sheen along edges turned away from the eye, like a sky reflected.
+        let polish = in.uv.y;
+        let n = normalize(in.world_normal);
+        let to_eye = normalize(view.world_position - in.world_position.xyz);
+        let glance = pow(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 3.0);
+        let sky = 0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        let base = pbr_input.material.base_color.rgb;
+        pbr_input.material.base_color = vec4<f32>(base * (1.0 + 0.12 * polish * n.y) + vec3<f32>(0.75, 0.85, 1.0) * glance * sky * polish * 0.28, pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(0.9, 0.24, polish);
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.85), polish);
     }
 #endif
 
