@@ -267,7 +267,7 @@ impl Play {
         self.mix = (self.mix + dt * crate::net::FRAMES).min(1.0);
     }
 
-    fn blend(&self) -> Snap {
+    pub fn blend(&self) -> Snap {
         let mut s = self.now.clone();
         let mix = |a: &[Pose], b: &mut [Pose]| for (a, b) in a.iter().zip(b) { *b = lerp(*a, *b, self.mix) };
         for (a, b) in self.before.bodies.iter().zip(&mut s.bodies) { mix(a, b) }

@@ -4,6 +4,7 @@
 
 mod art;
 mod bench;
+mod drive;
 mod font;
 mod game;
 mod net;
@@ -24,6 +25,6 @@ fn main() {
             primary_window: Some(Window { title: "Gapworks".into(), resolution: WindowResolution::new(1600.0, 900.0), ..default() }),
             ..default()
         }))
-        .add_plugins((scene::plugin, shots::plugin))
+        .add_plugins((scene::plugin, shots::plugin, drive::plugin))
         .run();
 }
