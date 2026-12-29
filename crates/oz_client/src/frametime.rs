@@ -3,7 +3,7 @@
 //! worst frame time, the meshes in the world and how many of their triangles are drawn, for
 //! comparing art passes. With `OZ_TOUR` set the camera visits the same views every run.
 
-use bevy::{prelude::*, render::view::ViewVisibility};
+use bevy::{prelude::*, render::view::{ViewVisibility, VisibleEntities}};
 use oz_sim::prelude::*;
 
 pub struct FrameTimePlugin;
@@ -41,7 +41,8 @@ struct Probe {
 /// What a mesh is part of, for the breakdown.
 type Belongs<'w, 's> = Query<'w, 's, (Option<&'static ChildOf>, Has<oz_sim::war::vehicle::VehicleBody>, Has<Player>, Option<&'static crate::statics::Tier>, Has<crate::bushes::Bush>, Option<&'static Name>)>;
 
-fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(Entity, &Mesh3d, &ViewVisibility)>, belongs: Belongs, assets: Res<Assets<Mesh>>, mut probe: Local<Probe>) {
+#[allow(clippy::too_many_arguments)]
+fn probe(views: Query<&VisibleEntities, With<crate::view::WorldCamera>>, time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(Entity, &Mesh3d, &ViewVisibility)>, belongs: Belongs, assets: Res<Assets<Mesh>>, mut probe: Local<Probe>) {
     let Some(state) = state else { return };
     if probe.done || !matches!(state.phase, Phase::Live | Phase::Night) {
         return;
@@ -65,9 +66,16 @@ fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(E
             "FRAMETIME frames {count} mean {:.1} ms p95 {:.1} ms worst {:.1} ms meshes {} triangles {}k drawn {}k",
             mean * 1000.0, at(0.95), at(1.0), meshes.iter().count(), total / 1000, probe.drawn / count as u64 / 1000
         );
-        // Who they belong to: meshes and triangles, all and drawn.
+        let bytes: usize = assets.iter().map(|(_, m)| m.count_vertices() * m.get_vertex_size() as usize + m.indices().map_or(0, |i| i.len() * 4)).sum();
+        eprintln!("  mesh assets: {} holding {} MB, {}k vertices", assets.len(), bytes >> 20, assets.iter().map(|(_, m)| m.count_vertices()).sum::<usize>() / 1000);
+        for seen in &views {
+            eprintln!("  seen by the camera: {}", seen.entities.values().map(|v| v.len()).sum::<usize>());
+        }
+        // Who they belong to: meshes and triangles, all and what is left for the camera to draw.
+        let left: bevy::platform::collections::HashSet<Entity> = views.iter().flat_map(|v| v.entities.values().flatten().copied()).collect();
+        let mut loose = std::collections::BTreeMap::<String, (u64, u64)>::new();
         let mut kinds = std::collections::BTreeMap::<String, [u64; 4]>::new();
-        for (entity, mesh, seen) in &meshes {
+        for (entity, mesh, _) in &meshes {
             let (mut at, mut kind) = (entity, String::from("other"));
             while let Ok((parent, vehicle, player, tier, bush, name)) = belongs.get(at) {
                 if vehicle || player || bush || tier.is_some() || name.is_some() {
@@ -78,14 +86,24 @@ fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(E
                 at = parent.parent();
             }
             let n = triangles(mesh);
+            let kind_is_other = kind == "other";
             let sums = kinds.entry(kind).or_default();
             (sums[0], sums[1]) = (sums[0] + 1, sums[1] + n / 100);
-            if seen.get() {
+            if kind_is_other && left.contains(&entity) {
+                let slot = loose.entry(format!("{:?}", mesh.0.id())).or_default();
+                (slot.0, slot.1) = (slot.0 + 1, slot.1 + n);
+            }
+            if left.contains(&entity) {
                 (sums[2], sums[3]) = (sums[2] + 1, sums[3] + n / 100);
             }
         }
         for (kind, [all, k, drawn, dk]) in kinds {
             eprintln!("  {kind:18} {all:5} meshes {:5}k triangles, drawn {drawn:5} {:5}k", k / 10, dk / 10);
+        }
+        let mut loose: Vec<_> = loose.into_iter().collect();
+        loose.sort_by_key(|(_, (_, n))| std::cmp::Reverse(*n));
+        for (id, (count, n)) in loose.iter().take(8) {
+            eprintln!("  other: {count:5} of {id}, {n} triangles");
         }
         probe.done = true;
     }

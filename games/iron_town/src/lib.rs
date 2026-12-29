@@ -225,7 +225,7 @@ pub fn domination_rules(seed: u64) -> Rules {
     Rules { domination: true, team_size: 4, score_limit: 200, ..deathmatch_rules(seed) }
 }
 
-/// Battlefield: two armies, one very large set map, five points, field works and vehicles
+/// Battlefield: two armies, one very large set map (a choice of them), five points or more, field works and vehicles
 /// (see `oz_sim::war`).
 pub fn battlefield_rules(seed: u64) -> Rules {
     Rules {
@@ -289,7 +289,7 @@ impl Plugin for IronTownPlugin {
             },
             ModeDef {
                 name: "BATTLEFIELD",
-                blurb: "Two armies, one huge valley. Take and hold five points, earn supplies for everything you do, and spend them on sandbags, bunkers, garrisons to spawn at, tanks and field perks. First to 600 wins.",
+                blurb: "Two armies, one huge map. Take and hold its points, earn supplies for everything you do, and spend them on sandbags, bunkers, garrisons to spawn at, tanks and field perks. First to 600 wins.",
                 playable: true,
                 rules: battlefield_rules,
                 catalog,

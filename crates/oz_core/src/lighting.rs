@@ -155,6 +155,11 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
         fog_start *= 2.4;
         fog_end *= 1.9;
     }
+    // The coast is three times as far across again, and jets fly over it.
+    if layout == Layout::BrokenCoast {
+        fog_start *= 4.6;
+        fog_end *= 4.4;
+    }
     let mut rig = Rig {
         sun: sun.to_array(),
         sun_lux,

@@ -11,7 +11,10 @@ use bevy::{
     pbr::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
-    render::mesh::{Indices, MeshBuilder as _, PrimitiveTopology},
+    render::{
+        mesh::{Indices, MeshBuilder as _, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues, VertexFormat},
+        primitives::Aabb,
+    },
 };
 use oz_core::{
     model::{Anim, BlockModel, Hull, Paint, Part, Shape, convex_hull},
@@ -117,10 +120,19 @@ impl MeshBuilder {
     pub fn build(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, KEEP_FOR_BOUNDS)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+            .with_inserted_attribute(NORMAL, VertexAttributeValues::Snorm16x4(self.normals.iter().map(small_normal).collect()))
+            .with_inserted_attribute(COLOR, VertexAttributeValues::Unorm16x4(self.colors.iter().map(small_color).collect()))
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
             .with_inserted_indices(Indices::U32(self.indices))
+    }
+
+    /// For something that stays where it is and as it is: only the GPU keeps the vertices, so
+    /// the bounds come with it. None if there is nothing in it.
+    pub fn build_fixed(self) -> Option<(Mesh, Aabb)> {
+        let bounds = bounds_of(&self.positions)?;
+        let mut mesh = self.build();
+        mesh.asset_usage = fixed_usage();
+        Some((mesh, bounds))
     }
 
     fn vertex(&mut self, position: Vec3, normal: Vec3, color: [f32; 4], uv: [f32; 2]) {
@@ -131,7 +143,31 @@ impl MeshBuilder {
     }
 }
 
-/// Meshes keep their vertex data on the CPU as well as the GPU. Bevy can only
+/// Normals and colours in half the space (the shaders see the same numbers): a large map has
+/// many millions of vertices.
+pub const NORMAL: MeshVertexAttribute = MeshVertexAttribute::new("Vertex_Normal", 1, VertexFormat::Snorm16x4);
+pub const COLOR: MeshVertexAttribute = MeshVertexAttribute::new("Vertex_Color", 5, VertexFormat::Unorm16x4);
+
+pub fn small_normal(n: &[f32; 3]) -> [i16; 4] {
+    let s = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+    [s(n[0]), s(n[1]), s(n[2]), 0]
+}
+
+pub fn small_color(c: &[f32; 4]) -> [u16; 4] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 65535.0).round() as u16)
+}
+
+pub fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb> {
+    Aabb::enclosing(positions.iter().map(|p| Vec3::from(*p)))
+}
+
+/// Where the vertices of the fixed world are kept: on the GPU alone (or, for counting them,
+/// here as well).
+pub fn fixed_usage() -> RenderAssetUsages {
+    if std::env::var("OPNIX_FRAMETIME").is_ok() { KEEP_FOR_BOUNDS } else { RenderAssetUsages::RENDER_WORLD }
+}
+
+/// Meshes that move about keep their vertex data on the CPU as well as the GPU. Bevy can only
 /// compute a mesh's bounding box (used for culling) while that data exists,
 /// and shared meshes are spawned long after they are built: without it,
 /// robots and props were culled while in plain view and flickered in and out.

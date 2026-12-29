@@ -9,7 +9,7 @@
 
 use crate::model::{BlockModel, Part, Shape};
 use glam::Vec3;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// How far apart faces of a hand-held model are kept (metres): enough for the depth buffer
 /// at arm's length and across a street, too little to see.
@@ -67,12 +67,13 @@ fn overlap(a: &Face, b: &Face) -> bool {
 }
 
 /// Pairs of overlapping faces, of different paint and facing the same way, whose planes are
-/// closer than `gap`.
-fn clashes(parts: &[Part], gap: f32) -> Vec<(Face, Face)> {
+/// closer than `gap`. With `moved`, only the pairs one of those parts is in.
+fn clashes(parts: &[Part], gap: f32, moved: Option<&[bool]>) -> Vec<(Face, Face)> {
     let mut faces = Vec::with_capacity(parts.len() * 6);
     for (i, part) in parts.iter().enumerate() {
         faces_of(i, part, &mut faces);
     }
+    let stirred = |f: &Face| moved.is_none_or(|m| m[f.part as usize]);
     // Only faces turned the same way at nearly the same depth can meet: sort them into bins
     // two gaps deep, and big sets by place too.
     let deep = gap * 2.0;
@@ -80,14 +81,20 @@ fn clashes(parts: &[Part], gap: f32) -> Vec<(Face, Face)> {
         let n = (f.normal * 256.0).round();
         (n.x as i32, n.y as i32, n.z as i32)
     };
-    let mut bins: HashMap<((i32, i32, i32), i64), Vec<u32>> = HashMap::with_capacity(faces.len());
+    let bin = |f: &Face| (key(f), (f.depth / deep).floor() as i64);
+    // Where a moved part has a face, or could meet one.
+    let near: Option<HashSet<((i32, i32, i32), i64)>> = moved.map(|_| faces.iter().filter(|f| stirred(f)).flat_map(|f| { let (n, d) = bin(f); [(n, d - 1), (n, d), (n, d + 1)] }).collect());
+    let mut bins: HashMap<((i32, i32, i32), i64), Vec<u32>> = HashMap::with_capacity(if moved.is_some() { 0 } else { faces.len() });
     for (i, f) in faces.iter().enumerate() {
-        bins.entry((key(f), (f.depth / deep).floor() as i64)).or_default().push(i as u32);
+        let at = bin(f);
+        if near.as_ref().is_none_or(|n| n.contains(&at)) {
+            bins.entry(at).or_default().push(i as u32);
+        }
     }
-    let mut out = Vec::new();
-    let mut check = |a: u32, b: u32| {
+    let check = |out: &mut Vec<(Face, Face)>, a: u32, b: u32| {
         let (a, b) = (&faces[a as usize], &faces[b as usize]);
         if a.part != b.part
+            && (stirred(a) || stirred(b))
             && parts[a.part as usize].paint != parts[b.part as usize].paint
             && (a.depth - b.depth).abs() < gap * 0.98
             && overlap(a, b)
@@ -97,7 +104,7 @@ fn clashes(parts: &[Part], gap: f32) -> Vec<(Face, Face)> {
     };
     let mut order: Vec<_> = bins.keys().copied().collect();
     order.sort_unstable();
-    for (n, d) in order {
+    let sweep = |out: &mut Vec<(Face, Face)>, (n, d): ((i32, i32, i32), i64)| {
         let mut here: Vec<(f32, f32, u32, bool)> = Vec::new();
         for (bin, mine) in [(d, true), (d + 1, false)] {
             for i in bins.get(&(n, bin)).into_iter().flatten() {
@@ -113,24 +120,52 @@ fn clashes(parts: &[Part], gap: f32) -> Vec<(Face, Face)> {
         for (k, a) in here.iter().enumerate() {
             for b in here[k + 1..].iter().take_while(|b| b.0 < a.1) {
                 if a.3 || b.3 {
-                    check(a.2, b.2);
+                    check(out, a.2, b.2);
                 }
             }
         }
+    };
+    // Small sets on the spot; a map's on every core, in the same order either way.
+    let hands = if order.len() > 20_000 || parts.len() > 20_000 && moved.is_none() { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
+    if hands == 1 {
+        let mut out = Vec::new();
+        order.into_iter().for_each(|at| sweep(&mut out, at));
+        return out;
     }
-    out
+    // Neighbouring planes cost alike (all the ground is in a few of them), so they are dealt
+    // out in small hands rather than one long run each.
+    let deals: Vec<&[_]> = order.chunks(64).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut found: Vec<(usize, Vec<(Face, Face)>)> = std::thread::scope(|s| {
+        let work = || {
+            let mut mine = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(deal) = deals.get(i) else { return mine };
+                let mut out = Vec::new();
+                deal.iter().for_each(|at| sweep(&mut out, *at));
+                mine.push((i, out));
+            }
+        };
+        let threads: Vec<_> = (0..hands).map(|_| s.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("no sweep panics")).collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    found.into_iter().flat_map(|(_, out)| out).collect()
 }
 
 /// Every pair of parts with faces that would flicker against each other.
 pub fn fights(parts: &[Part], gap: f32) -> Vec<(usize, usize)> {
-    clashes(parts, gap).into_iter().map(|(a, b)| (a.part as usize, b.part as usize)).collect()
+    clashes(parts, gap, None).into_iter().map(|(a, b)| (a.part as usize, b.part as usize)).collect()
 }
 
 /// Moves faces that share a plane `gap` apart: the smaller of the two comes forward.
 pub fn separate(parts: &mut [Part], gap: f32) {
     // A stack of plates settles one layer at a time.
+    // After the first round only what moved can have come into a new plane.
+    let mut moved: Option<Vec<bool>> = None;
     for _ in 0..24 {
-        let mut found = clashes(parts, gap);
+        let mut found = clashes(parts, gap, moved.as_deref());
         if found.is_empty() {
             return;
         }
@@ -148,11 +183,14 @@ pub fn separate(parts: &mut [Part], gap: f32) {
             let slot = wanted.entry((over.part, over.axis, over.out > 0.0)).or_insert((0.0, *over));
             slot.0 = slot.0.max(step);
         }
+        let mut stirred = vec![false; parts.len()];
         for (step, face) in wanted.into_values() {
+            stirred[face.part as usize] = true;
             let part = &mut parts[face.part as usize];
             part.pos += face.normal * step * 0.5;
             part.size[face.axis as usize] += step;
         }
+        moved = Some(stirred);
     }
 }
 
@@ -213,6 +251,7 @@ mod tests {
         maps.extend(Layout::HORDE.into_iter().map(WorldRecipe::horde));
         maps.push(WorldRecipe::metropolis(5, Weather::Clear));
         maps.extend((1..5).map(|seed| WorldRecipe::town(seed, Biome::IronShoals)));
+        maps.extend(Layout::WAR.into_iter().map(|l| WorldRecipe::war(l, Biome::IronShoals, Weather::Clear)));
         for recipe in maps {
             let layout = recipe.layout;
             let world = World::generate(recipe);

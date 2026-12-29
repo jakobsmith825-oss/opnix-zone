@@ -56,7 +56,7 @@ pub mod stage {
 pub const NEUTRAL: u8 = 2;
 /// No player.
 pub const NOBODY: u8 = 255;
-pub const LETTERS: [&str; 5] = ["A", "B", "C", "D", "E"];
+pub const LETTERS: [&str; 7] = ["A", "B", "C", "D", "E", "F", "G"];
 pub const TEAM_NAMES: [&str; 2] = ["TEAL", "CORAL"];
 
 /// Domination: how far from a point's centre you can stand and still be taking it.
@@ -387,6 +387,19 @@ fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut N
     candidates.first().map_or_else(|| map.ground(want.x, want.y), |(_, p)| *p)
 }
 
+/// On the largest maps, where the two sides could go a long time without meeting: the point the
+/// battle is over just now. Half of each side's bots lean toward it, whoever has it.
+pub fn battle_is_over(points: usize, now: f32) -> Option<usize> {
+    const EACH: f32 = 110.0;
+    // (Not in order: next door one after the other would be a queue.)
+    (points > 5).then(|| ((now / EACH) as usize * 3 + 3) % points)
+}
+
+/// How much nearer (metres) that point seems to bot `who`.
+pub fn drawn_to(i: usize, points: usize, who: u8, now: f32) -> f32 {
+    if who % 2 == 0 && battle_is_over(points, now) == Some(i) { 320.0 } else { 0.0 }
+}
+
 /// Domination's three points: A on team 0's side, B in the middle, C on team 1's side.
 pub fn domination_points(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut NavScratch) -> Vec<Vec3> {
     let [a, b] = ends(map);
@@ -520,7 +533,7 @@ pub fn run_objectives(
                 }
                 for (index, team) in taken {
                     let name = map.war.as_ref().and_then(|w| w.points.get(index)).map_or(String::new(), |(name, _)| format!(" - {name}"));
-                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], LETTERS[index.min(4)])));
+                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], LETTERS[index.min(6)])));
                     fx.write(FxEvent::Sound { sfx: Sfx::Streak, at: None });
                 }
                 state.obj.tally += dt;

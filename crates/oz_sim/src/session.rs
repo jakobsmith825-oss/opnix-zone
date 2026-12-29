@@ -360,7 +360,8 @@ pub fn start_pending_match(
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.
-    let mut statics = map.statics();
+    let (made, mut nav) = loader.take_ways(&map);
+    let mut statics = made.unwrap_or_else(|| map.statics());
     let standing = |at: Vec3, half: Vec3| Aabb::new(at + Vec3::Y * half.y, half);
     for (index, pad) in map.pads.iter().enumerate().take(catalog.stations.len()) {
         let facing = Quat::from_rotation_y(f32::atan2(pad.x - map.core.x, pad.y - map.core.y));
@@ -378,7 +379,9 @@ pub fn start_pending_match(
     }
     // Bots need a navigation grid; only the authority runs them.
     if setup.role != NetRole::Client {
-        commands.insert_resource(Nav::build(&map, &statics));
+        // (Built along with the world, unless the mode has put things in the way.)
+        let furnished = !catalog.stations.is_empty() || rules.objective_hp > 0.0 || rules.mining;
+        commands.insert_resource(nav.take().filter(|_| !furnished).unwrap_or_else(|| Nav::build(&map, &statics)));
     }
 
     if setup.role != NetRole::Client && rules.mining {
@@ -474,6 +477,7 @@ pub fn cleanup_match(
     mut signals: ResMut<crate::comms::TeamSignals>,
     mut recording: ResMut<crate::replay::Recorder>,
     mut spawn_history: ResMut<crate::spawning::SpawnHistory>,
+    (map, nav, mut loader): (Option<Res<Map>>, Option<ResMut<Nav>>, ResMut<crate::loader::WorldLoader>),
 ) {
     for entity in &entities {
         commands.entity(entity).despawn();
@@ -489,6 +493,9 @@ pub fn cleanup_match(
     *signals = crate::comms::TeamSignals::default();
     *recording = crate::replay::Recorder::default();
     *spawn_history = crate::spawning::SpawnHistory::default();
+    if let (Some(map), Some(nav)) = (map, nav) {
+        loader.keep_nav(&map.0, std::mem::take(&mut *nav.into_inner()));
+    }
     commands.remove_resource::<Nav>();
     commands.remove_resource::<LocalObserver>();
     commands.insert_resource(crate::lagcomp::LagHistory::default());

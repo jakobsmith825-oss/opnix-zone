@@ -652,7 +652,7 @@ const MAP_RES: f32 = 2.0;
 fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let extent = map.recipe.half_extent.max(1.0);
-    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, if map.war.is_some() { 1200 } else { 640 });
+    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, if map.war.is_some() { 1800 } else { 640 });
     let pixels_per_meter = size as f32 / (extent * 2.0);
     let mut pixels = vec![0u8; size * size * 4];
     // Ground cut out of cliffs: what is open is drawn, and the water round it.
@@ -675,7 +675,8 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     // Open country: the lie of the land (slopes shaded, lit from the north-west), the river and
     // the roads.
     if map.land.is_none() && (map.war.is_some() || !map.paving.is_empty()) {
-        for v in 0..size {
+        let rows = oz_core::spread::spread(size, |v| {
+            let mut row = Vec::with_capacity(size * 4);
             for u in 0..size {
                 let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
                 let y = map.height(x, z);
@@ -687,10 +688,11 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
                     let c = |base: f32| (base + slope + high).clamp(10.0, 200.0) as u8;
                     [c(50.0), c(62.0), c(50.0), 235]
                 };
-                let i = (v * size + u) * 4;
-                pixels[i..i + 4].copy_from_slice(&color);
+                row.extend(color);
             }
-        }
+            row
+        });
+        pixels = rows.concat();
         for (paint, corners) in &map.paving {
             let color = if matches!(paint, Paint::Dark | Paint::Slate | Paint::Concrete) { [122, 122, 116, 245] } else { [134, 118, 86, 245] };
             let [a, b, c] = corners.map(|p| (p.xz() + extent) * pixels_per_meter);

@@ -23,9 +23,9 @@ use oz_sim::{
     prelude::*,
 };
 
-/// World markers: up to five points (Battlefield), or two sites and the bomb.
-const MARKERS: u8 = 5;
-const FLAGS: u8 = 5;
+/// World markers: up to seven points (Battlefield), or two sites and the bomb.
+const MARKERS: u8 = 7;
+const FLAGS: u8 = 7;
 const PIPS: u8 = 6;
 const NEUTRAL_COLOR: Color = Color::srgb(0.82, 0.84, 0.86);
 const OFF: Color = Color::srgba(0.10, 0.14, 0.17, 0.75);
@@ -180,12 +180,12 @@ fn wide(point: &oz_sim::objective::Point) -> bool {
     point.radius > POINT_RADIUS
 }
 
-fn place(index: usize) -> &'static str {
-    oz_core::worldgen::battlefield::POINTS.get(index).map_or("", |(name, _)| name)
+fn place(map: &oz_core::worldgen::World, index: usize) -> &'static str {
+    map.war.as_ref().and_then(|w| w.points.get(index)).map_or("", |(name, _)| name)
 }
 
 /// What the objective looks like from where the local player stands.
-fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
+fn marks(map: &oz_core::worldgen::World, state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
     let obj = &state.obj;
     let mut out = Vec::new();
     let blink = (now * 4.0).fract() < 0.5;
@@ -194,7 +194,7 @@ fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
         kind::DOMINATION => {
             for (i, point) in obj.points.iter().enumerate() {
                 let color = if point.contested && blink { ui::WARN } else { team_color(point.owner) };
-                out.push(Mark { at: point.at + Vec3::Y * if wide(point) { 12.5 } else { 3.4 }, letter: LETTERS[i.min(4)].into(), color, line: if wide(point) { format!("{}  {}", place(i), distance(point.at)) } else { distance(point.at) } });
+                out.push(Mark { at: point.at + Vec3::Y * if wide(point) { 12.5 } else { 3.4 }, letter: LETTERS[i.min(6)].into(), color, line: if wide(point) { format!("{}  {}", place(map, i), distance(point.at)) } else { distance(point.at) } });
             }
         }
         kind::BOMB if !obj.points.is_empty() => {
@@ -208,7 +208,7 @@ fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
                 } else {
                     (team_color(me.team), "DEFEND")
                 };
-                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: LETTERS[i.min(4)].into(), color, line: format!("{word}  {}", distance(site.at)) });
+                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: LETTERS[i.min(6)].into(), color, line: format!("{word}  {}", distance(site.at)) });
             }
             // The bomb: attackers always know where it is; everyone sees a planted one.
             let show = match obj.bomb {
@@ -233,7 +233,7 @@ fn panels(
     time: Res<Time>,
     state: Res<MatchState>,
     rules: Res<Rules>,
-    screen: Res<Screen>,
+    (screen, map): (Res<Screen>, Res<Map>),
     controls: Res<Controls>,
     settings: Res<Settings>,
     local: Query<(&Player, &Transform, &Health), With<LocalPlayer>>,
@@ -269,7 +269,7 @@ fn panels(
         && obj.kind == kind::DOMINATION
         && let Some((i, point)) = obj.points.iter().enumerate().find(|(_, p)| p.holds(feet))
     {
-        let letter = if wide(point) { format!("{}  {}", LETTERS[i.min(4)], place(i)) } else { LETTERS[i.min(4)].to_string() };
+        let letter = if wide(point) { format!("{}  {}", LETTERS[i.min(6)], place(&map, i)) } else { LETTERS[i.min(6)].to_string() };
         if point.contested {
             meter = Some((format!("{letter} CONTESTED"), point.progress, ui::WARN));
         } else if point.taking != NEUTRAL && point.progress > 0.0 {
@@ -363,7 +363,7 @@ fn panels(
     }
     for (part, mut text, mut color) in &mut texts {
         let (wanted, tint) = match *part {
-            Part::FlagLetter(i) => (LETTERS[(i as usize).min(4)].to_string(), Color::WHITE),
+            Part::FlagLetter(i) => (LETTERS[(i as usize).min(6)].to_string(), Color::WHITE),
             Part::Clock => (clock.clone(), clock_color),
             Part::Status => (status.clone(), status_color),
             Part::MeterText => (meter.as_ref().map_or(String::new(), |m| m.0.clone()), ui::TEXT),
@@ -379,6 +379,7 @@ fn panels(
 #[allow(clippy::too_many_arguments)]
 fn markers(
     time: Res<Time>,
+    map: Res<Map>,
     state: Res<MatchState>,
     screen: Res<Screen>,
     camera: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
@@ -388,11 +389,20 @@ fn markers(
 ) {
     let (Ok((camera, view)), Ok((me, transform))) = (camera.single(), local.single()) else { return };
     let showing = matches!(*screen, Screen::None | Screen::Chat) && matches!(state.phase, Phase::Live | Phase::Lobby);
-    let list = if showing { marks(&state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let list = if showing { marks(&map, &state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let spots: Vec<Option<Vec2>> = list.iter().map(|m| marker_position(camera, view, m.at)).collect();
+    // Where two would write over each other, only the nearer one keeps its words.
+    let away = |i: usize| list[i].at.distance_squared(transform.translation);
+    let crowded: Vec<bool> = (0..list.len())
+        .map(|i| (0..list.len()).any(|j| {
+            let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 0.13 && (a.y - b.y).abs() < 0.09;
+            j != i && away(j) < away(i) && spots[i].zip(spots[j]).is_some_and(|(a, b)| near(a, b))
+        }))
+        .collect();
     for (part, mut node, border, visibility) in &mut nodes {
         match *part {
             Part::Marker(i) => {
-                let spot = list.get(i as usize).and_then(|m| marker_position(camera, view, m.at));
+                let spot = spots.get(i as usize).copied().flatten();
                 if let Some(mut visibility) = visibility {
                     set(&mut *visibility, if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
                 }
@@ -412,7 +422,7 @@ fn markers(
     for (part, mut text, mut color) in &mut texts {
         let (wanted, tint) = match *part {
             Part::MarkerLetter(i) => list.get(i as usize).map_or((String::new(), Color::WHITE), |m| (m.letter.clone(), m.color)),
-            Part::MarkerText(i) => list.get(i as usize).map_or((String::new(), ui::TEXT), |m| (m.line.clone(), ui::TEXT)),
+            Part::MarkerText(i) => list.get(i as usize).filter(|_| !crowded[i as usize]).map_or((String::new(), ui::TEXT), |m| (m.line.clone(), ui::TEXT)),
             _ => continue,
         };
         set(&mut text.0, wanted);
@@ -469,7 +479,7 @@ fn minimap_icons(
         }
         return;
     }
-    let list = if state.obj.kind != kind::NONE { marks(&state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let list = if state.obj.kind != kind::NONE { marks(&map, &state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
     let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, map.war.is_some());
     let upright = Quat::from_rotation_z(-radar.rotation);
     for (part, mut node, mut border, mut visibility, mut pose) in &mut icons {

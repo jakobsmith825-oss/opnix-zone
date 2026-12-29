@@ -24,7 +24,7 @@ const STRAIGHT: u32 = 10;
 const DIAGONAL: u32 = 14;
 const MAX_EXPANDED: usize = 150_000;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Nav {
     half: f32,
     side: usize,
@@ -140,46 +140,64 @@ impl Nav {
     pub fn build(map: &GameMap, statics: &StaticWorld) -> Nav {
         let half = map.recipe.half_extent - 4.0;
         let side = (2.0 * half / CELL) as usize;
-        let mut start = Vec::with_capacity(side * side + 1);
-        let mut floor = Vec::new();
-        let mut column = Vec::new();
-        let mut heights: Vec<f32> = Vec::new();
-        for z in 0..side {
-            for x in 0..side {
-                start.push(floor.len() as u32);
-                let p = Vec2::new(-half + (x as f32 + 0.5) * CELL, -half + (z as f32 + 0.5) * CELL);
-                if !map.in_bounds(p.x, p.y) {
-                    continue;
-                }
-                // Nobody gets up into the cliffs, nor stands with a shoulder in them.
-                // (A bridge over them is another matter.)
-                let cliff = map.cut_off(p);
-                let terrain = map.height(p.x, p.y);
-                let wade_limit = map.water - oz_core::worldgen::WADE_DEPTH;
-                heights.clear();
-                if terrain >= wade_limit {
-                    heights.push(terrain);
-                }
-                heights.extend(statics.tops_at(p.x, p.y).into_iter().filter(|top| *top >= wade_limit && *top > terrain - 0.05));
-                if cliff {
-                    heights.retain(|h| *h > terrain + 1.5);
-                }
-                heights.sort_by(f32::total_cmp);
-                // Surfaces closer together than a step are one surface: you stand on the higher.
-                let mut merged: Vec<f32> = Vec::new();
-                for h in heights.iter().copied() {
-                    match merged.last_mut() {
-                        Some(last) if h - *last < oz_core::collide::STEP => *last = h,
-                        _ => merged.push(h),
+        // Rows of the map at a time; a big map's are shared out over the cores.
+        let survey = |rows: std::ops::Range<usize>| {
+            let mut start = Vec::with_capacity(rows.len() * side + 1);
+            let mut floor: Vec<f32> = Vec::new();
+            let mut column = Vec::new();
+            let mut heights: Vec<f32> = Vec::new();
+            for z in rows {
+                for x in 0..side {
+                    start.push(floor.len() as u32);
+                    let p = Vec2::new(-half + (x as f32 + 0.5) * CELL, -half + (z as f32 + 0.5) * CELL);
+                    if !map.in_bounds(p.x, p.y) {
+                        continue;
                     }
-                }
-                for h in merged {
-                    if !statics.blocked(p.x, p.y, h, HEADROOM, CLEARANCE) {
-                        floor.push(h);
-                        column.push((z * side + x) as u32);
+                    // Nobody gets up into the cliffs, nor stands with a shoulder in them.
+                    // (A bridge over them is another matter.)
+                    let cliff = map.cut_off(p);
+                    let terrain = map.height(p.x, p.y);
+                    let wade_limit = map.water - oz_core::worldgen::WADE_DEPTH;
+                    heights.clear();
+                    if terrain >= wade_limit {
+                        heights.push(terrain);
+                    }
+                    heights.extend(statics.tops_at(p.x, p.y).into_iter().filter(|top| *top >= wade_limit && *top > terrain - 0.05));
+                    if cliff {
+                        heights.retain(|h| *h > terrain + 1.5);
+                    }
+                    heights.sort_by(f32::total_cmp);
+                    // Surfaces closer together than a step are one surface: you stand on the higher.
+                    let mut merged: Vec<f32> = Vec::new();
+                    for h in heights.iter().copied() {
+                        match merged.last_mut() {
+                            Some(last) if h - *last < oz_core::collide::STEP => *last = h,
+                            _ => merged.push(h),
+                        }
+                    }
+                    for h in merged {
+                        if !statics.blocked(p.x, p.y, h, HEADROOM, CLEARANCE) {
+                            floor.push(h);
+                            column.push((z * side + x) as u32);
+                        }
                     }
                 }
             }
+            (start, floor, column)
+        };
+        let hands = if side > 600 { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
+        let band = side.div_ceil(hands).max(1);
+        let bands: Vec<_> = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..hands).map(|k| s.spawn(move || survey((k * band).min(side)..((k + 1) * band).min(side)))).collect();
+            threads.into_iter().map(|t| t.join().expect("no survey panics")).collect()
+        });
+        let mut start = Vec::with_capacity(side * side + 1);
+        let (mut floor, mut column) = (Vec::new(), Vec::new());
+        for (starts, floors, columns) in bands {
+            let base = floor.len() as u32;
+            start.extend(starts.into_iter().map(|s: u32| s + base));
+            floor.extend(floors);
+            column.extend(columns);
         }
         start.push(floor.len() as u32);
         let mut nav = Nav { half, side, start, floor, column, links: Vec::new(), region: Vec::new(), linked: Vec::new(), reach: Default::default(), web: None, shut: Vec::new(), works: Vec::new() };
@@ -737,12 +755,21 @@ mod tests {
     use super::*;
     use oz_core::{
         collide::Aabb,
-        worldgen::{Biome, WorldRecipe},
+        worldgen::{Biome, Layout, WorldRecipe},
     };
 
     #[test]
     fn crosses_a_whole_battlefield_quickly() {
-        let map = GameMap::generate(WorldRecipe::battlefield(Biome::IronShoals, oz_core::worldgen::Weather::Clear));
+        cross(Layout::Battlefield);
+    }
+
+    #[test]
+    fn crosses_the_whole_coast_quickly() {
+        cross(Layout::BrokenCoast);
+    }
+
+    fn cross(layout: Layout) {
+        let map = GameMap::generate(WorldRecipe::war(layout, Biome::IronShoals, oz_core::worldgen::Weather::Clear));
         let mut statics = StaticWorld::new(map.recipe.half_extent);
         for aabb in map.solids() {
             statics.add(aabb);

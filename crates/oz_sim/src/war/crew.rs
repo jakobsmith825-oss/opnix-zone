@@ -54,9 +54,8 @@ impl Roads {
         let at = |i: usize| Vec2::new(-half + ((i % side) as f32 + 0.5) * CELL, -half + ((i / side) as f32 + 0.5) * CELL);
         let ground = |p: Vec2| deck(map, statics, p);
         let free = |p: Vec2| clear_of(map, statics, p, WIDE);
-        let open: Vec<bool> = (0..side * side).map(|i| free(at(i))).collect();
-        let links = (0..side * side)
-            .map(|i| {
+        let open: Vec<bool> = oz_core::spread::spread(side * side, |i| free(at(i)));
+        let links = oz_core::spread::spread(side * side, |i| {
                 let mut bits = 0;
                 for (k, (dx, dz)) in AROUND.iter().enumerate() {
                     let (x, z) = ((i % side) as i32 + dx, (i / side) as i32 + dz);
@@ -75,8 +74,7 @@ impl Roads {
                     }
                 }
                 bits
-            })
-            .collect();
+            });
         let mut paved = vec![false; side * side];
         for (_, t) in &map.paving {
             let c = (t[0] + t[1] + t[2]) / 3.0;
@@ -224,12 +222,13 @@ pub fn crew_bots(
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: EventWriter<CommandEvent>,
     mut crews: Local<Crews>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
     let dt = sim_dt(&time);
     let now = time.elapsed_secs();
     let key = std::sync::Arc::as_ptr(&map.0) as u64;
     if crews.roads.as_ref().is_none_or(|(k, _)| *k != key) {
-        *crews = Crews { roads: Some((key, Roads::survey(&map, &statics))), ..default() };
+        *crews = Crews { roads: Some((key, loader.take_roads(&map.0).unwrap_or_else(|| Roads::survey(&map, &statics)))), ..default() };
     }
     if state.phase != Phase::Live {
         crews.pilots.clear();
@@ -422,7 +421,7 @@ pub fn crew_bots(
             if v.kind != Kind::Tank {
                 errand.on = None;
             }
-            drive((&map, &statics), v, me, &mut input, pilot, roads, &state, &mut rng, engaged, dt);
+            drive((&map, &statics), v, me, &mut input, pilot, roads, &state, &mut rng, engaged, now, dt);
             let arrived = goal.is_some_and(|g| g.at.xz().distance(v.pos.xz()) < g.radius + 6.0);
             if v.kind == Kind::Jeep && arrived && v.speed.abs() < 3.0 || pilot.fails > 4 {
                 pilots.remove(&v.id);
@@ -585,7 +584,7 @@ fn plan_work(id: u8, team: u8, feet: Vec3, map: &GameMap, statics: &StaticWorld,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drive((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, me: &Player, input: &mut PlayerInput, pilot: &mut Pilot, roads: &Roads, state: &MatchState, rng: &mut SimRng, engaged: bool, dt: f32) {
+fn drive((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, me: &Player, input: &mut PlayerInput, pilot: &mut Pilot, roads: &Roads, state: &MatchState, rng: &mut SimRng, engaged: bool, now: f32, dt: f32) {
     let points = &state.obj.points;
     pilot.waited += dt;
     // A few seconds for others to climb in.
@@ -602,7 +601,7 @@ fn drive((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, me: &Player, inp
             let p = &points[i];
             let far = p.at.xz().distance(v.pos.xz());
             // Each vehicle leans its own way, so they do not all go to one place.
-            far + if (v.id as usize + i).is_multiple_of(3) { 0.0 } else { 40.0 } + if p.owner == me.team && !p.contested { 500.0 } else { 0.0 }
+            far - crate::objective::drawn_to(i, points.len(), v.id as u8, now) + if (v.id as usize + i).is_multiple_of(3) { 0.0 } else { 40.0 } + if p.owner == me.team && !p.contested { 500.0 } else { 0.0 }
         };
         if pilot.goal.is_none_or(|g| taken(g) && points.iter().any(|p| p.owner != me.team)) {
             pilot.goal = (0..points.len()).min_by(|a, b| score(*a).total_cmp(&score(*b)));
@@ -706,10 +705,14 @@ pub fn exposed(state: &MatchState, id: u8) -> bool {
 mod tests {
     use super::*;
     use crate::{player::ground_under, war::vehicle};
-    use oz_core::worldgen::{Biome, Weather, WorldRecipe};
+    use oz_core::worldgen::{Biome, Layout, Weather, WorldRecipe};
 
     fn field() -> (GameMap, StaticWorld) {
-        let map = GameMap::generate(WorldRecipe::battlefield(Biome::IronShoals, Weather::Clear));
+        ground_of(Layout::Battlefield)
+    }
+
+    fn ground_of(layout: Layout) -> (GameMap, StaticWorld) {
+        let map = GameMap::generate(WorldRecipe::war(layout, Biome::IronShoals, Weather::Clear));
         let statics = map.statics();
         (map, statics)
     }
@@ -754,7 +757,16 @@ mod tests {
     /// route by the bots' own driver really arrives.
     #[test]
     fn vehicles_reach_every_objective() {
-        let (map, statics) = field();
+        drive_everywhere(Layout::Battlefield, 110.0);
+    }
+
+    #[test]
+    fn vehicles_reach_every_objective_on_the_coast() {
+        drive_everywhere(Layout::BrokenCoast, 240.0);
+    }
+
+    fn drive_everywhere(layout: Layout, patience: f32) {
+        let (map, statics) = ground_of(layout);
         let begun = std::time::Instant::now();
         let roads = Roads::survey(&map, &statics);
         eprintln!("surveyed in {:?}, {} cells", begun.elapsed(), roads.links.iter().filter(|l| **l != 0).count());
@@ -768,15 +780,16 @@ mod tests {
         let mut state = MatchState::default();
         state.obj.points = war.points.iter().map(|(_, p)| crate::objective::Point::wide(map.ground(p.x, p.y))).collect();
         let mut rng = SimRng(oz_core::rng::Rng::new(5));
-        for (n, pad) in war.pads.iter().enumerate() {
+        let mut stuck = Vec::new();
+        for (n, pad) in war.pads.iter().enumerate().filter(|(_, p)| !Kind::from(p.kind).flies()) {
             for goal in 0..war.points.len() {
                 let mut v = Vehicle::new(n as u16 + 1, pad.kind.into(), pad.team, map.ground(pad.at.x, pad.at.y), pad.yaw);
                 let me = Player::new(200, "T", pad.team);
                 let mut pilot = Pilot { goal: Some(goal), waited: 99.0, ..default() };
                 let mut t = 0.0;
-                while t < 110.0 {
+                while t < patience {
                     let mut input = PlayerInput::default();
-                    drive((&map, &statics), &v, &me, &mut input, &mut pilot, &roads, &state, &mut rng, false, 1.0 / 30.0);
+                    drive((&map, &statics), &v, &me, &mut input, &mut pilot, &roads, &state, &mut rng, false, t, 1.0 / 30.0);
                     v.drive(&map, &statics, &[], input.movement.y, input.movement.x, input.held(buttons::JUMP), 1.0 / 30.0);
                     pilot.goal = Some(goal);
                     if std::env::var("DRIVE_DEBUG").is_ok() && t < 25.0 && (t * 30.0) as i32 % 15 == 0 {
@@ -791,10 +804,15 @@ mod tests {
                 }
                 let left = v.pos.xz().distance(war.points[goal].1);
                 eprintln!("{:?} {} -> {}: {left:.0} m off after {t:.0} s, {} stops", v.kind, pad.at, war.points[goal].0, pilot.fails);
-                assert!(left < 26.0, "{:?} from {} never got to {} (stuck at {})", v.kind, pad.at, war.points[goal].0, v.pos);
+                if left >= 26.0 {
+                    let near: Vec<_> = statics.boxes().iter().filter(|b| b.touches(v.pos.x, v.pos.z, 4.5) && b.top() > v.pos.y + 0.25 && b.bottom() < v.pos.y + 2.0).map(|b| (b.center, b.half)).take(6).collect();
+                    eprintln!("yaw {:.2}, next {:?}, near {near:?}", v.yaw, pilot.path.get(pilot.next));
+                    stuck.push(format!("{:?} from {} never got to {} (stuck at {})", v.kind, pad.at, war.points[goal].0, v.pos));
+                }
                 let _ = ground_under(&map, &statics, v.pos.x, v.pos.z, v.pos.y);
             }
         }
         let _ = vehicle::SEATS;
+        assert!(stuck.is_empty(), "{stuck:#?}");
     }
 }

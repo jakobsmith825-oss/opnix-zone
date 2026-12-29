@@ -1201,7 +1201,20 @@ fn launchers_answer_armour_and_aircraft() {
 /// falls out of the world; and it runs well inside its frame.
 #[test]
 fn bots_fight_a_whole_battle() {
-    let mut f = Field::with(battlefield_rules(3), false);
+    battle_between_bots(battlefield_rules(3), 150.0);
+}
+
+/// The same on the largest map there is, which takes longer to cross.
+#[test]
+fn bots_fight_a_whole_battle_on_the_coast() {
+    let mut rules = battlefield_rules(3);
+    rules.recipe = oz_core::worldgen::WorldRecipe::war(oz_core::worldgen::Layout::BrokenCoast, rules.recipe.biome, rules.recipe.weather);
+    rules.team_size = 16;
+    battle_between_bots(rules, 240.0);
+}
+
+fn battle_between_bots(rules: Rules, long: f32) {
+    let mut f = Field::with(rules, false);
     // (Another battle on the same ground.)
     if let Some(seed) = std::env::var("BATTLE_SEED").ok().and_then(|s| s.parse().ok()) {
         f.app.insert_resource(oz_sim::state::SimRng(Rng::new(seed)));
@@ -1209,12 +1222,12 @@ fn bots_fight_a_whole_battle() {
     let (mut rides, mut works, mut shots, mut wrecks) = (std::collections::HashSet::new(), std::collections::HashSet::new(), 0u32, 0);
     let mut hung = std::collections::HashMap::<u8, f32>::new();
     let (mut flown, mut bailed) = (std::collections::BTreeMap::<String, f32>::new(), 0);
-    let (mut owners, mut changes) = (vec![255u8; 5], 0);
+    let (mut owners, mut changes) = (vec![255u8; f.map.war.as_ref().unwrap().points.len()], 0);
     let mut last: std::collections::HashMap<u16, (u8, bool, Vec3)> = default();
     let mut driven = 0.0;
     let mut idle: std::collections::HashMap<u8, (Vec3, f32)> = default();
     let (mut worst_idle, mut clock) = ((0.0f32, String::new()), std::time::Instant::now());
-    let seconds = std::env::var("BATTLE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(150.0f32);
+    let seconds = std::env::var("BATTLE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(long);
     let mut slowest = Duration::ZERO;
     let mut spent = Duration::ZERO;
     let frames = (seconds / FRAME) as usize;

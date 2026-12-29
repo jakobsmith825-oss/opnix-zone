@@ -193,33 +193,42 @@ fn build_scene(
     // (A very large map takes bigger ones.)
     let cells = if map.war.is_some() { CHUNK_CELLS * 2 } else { CHUNK_CELLS };
     let chunks = map.chunks_per_side(cells);
-    for cz in 0..chunks {
-        for cx in 0..chunks {
-            let chunk = map.chunk(cx, cz, cells);
-            if chunk.positions.is_empty() {
+    let layout = rules.recipe.layout;
+    let built = oz_core::spread::spread(chunks * chunks, |i| {
+        let (cx, cz) = (i % chunks, i / chunks);
+        // Plainer versions for the distance; all hang a hem over their edges, so none of
+        // them leaves a gap beside another.
+        let (mut levels, mut bounds, mut flat) = (Vec::new(), None, false);
+        for step in [1, 2, 4, 8, 16].into_iter().filter(|step| cells / step >= 2) {
+            let (mut chunk, off) = if step == 1 { (map.chunk(cx, cz, cells), 0.0) } else { map.plain_chunk(cx, cz, cells, step) };
+            if step == 1 {
+                // Level ground shades nothing but itself.
+                let box_of = crate::art::bounds_of(&chunk.positions)?;
+                flat = box_of.half_extents.y < 0.5;
+                hem(&mut chunk);
+                bounds = crate::art::bounds_of(&chunk.positions);
+            } else {
+                hem(&mut chunk);
+            }
+            // (Where the land is drawn in big squares anyway, the next level may be no plainer.)
+            if levels.last().is_some_and(|(_, _, n)| *n == chunk.positions.len()) {
                 continue;
             }
-            // Level ground shades nothing but itself.
-            let (low, high) = chunk.positions.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p[1]), high.max(p[1])));
-            let flat = high - low < 1.0;
-            // Plainer versions for the distance; all hang a hem over their edges, so none of
-            // them leaves a gap beside another.
-            let mut levels = Vec::new();
-            for step in [1, 2, 4, 8].into_iter().take(if cells % 8 == 0 { 4 } else { 1 }) {
-                let (mut chunk, off) = if step == 1 { (map.chunk(cx, cz, cells), 0.0) } else { map.plain_chunk(cx, cz, cells, step) };
-                hem(&mut chunk);
-                let uvs = vec![crate::surfaces::ground_uv(rules.recipe.layout); chunk.positions.len()];
-                let mesh = Mesh::new(PrimitiveTopology::TriangleList, crate::art::KEEP_FOR_BOUNDS)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, chunk.normals)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, chunk.colors)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-                levels.push((off, meshes.add(mesh)));
-            }
-            let mut ground = commands.spawn((MatchEntity, Name::new("ground"), Mesh3d(levels[0].1.clone()), crate::lod::Lod { levels, now: 0 }, MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
-            if flat {
-                ground.insert(NotShadowCaster);
-            }
+            let n = chunk.positions.len();
+            let mesh = Mesh::new(PrimitiveTopology::TriangleList, crate::art::fixed_usage())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
+                .with_inserted_attribute(crate::art::NORMAL, bevy::render::mesh::VertexAttributeValues::Snorm16x4(chunk.normals.iter().map(crate::art::small_normal).collect()))
+                .with_inserted_attribute(crate::art::COLOR, bevy::render::mesh::VertexAttributeValues::Unorm16x4(chunk.colors.iter().map(crate::art::small_color).collect()))
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![crate::surfaces::ground_uv(layout); n]);
+            levels.push((off, mesh, n));
+        }
+        Some((levels, bounds?, flat))
+    });
+    for (levels, bounds, flat) in built.into_iter().flatten() {
+        let levels: Vec<_> = levels.into_iter().map(|(off, mesh, _)| (off, meshes.add(mesh))).collect();
+        let mut ground = commands.spawn((MatchEntity, Name::new("ground"), Mesh3d(levels[0].1.clone()), crate::lod::Lod { levels, now: 0 }, bounds, MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+        if flat {
+            ground.insert(NotShadowCaster);
         }
     }
 
@@ -238,11 +247,22 @@ fn build_scene(
     let mut statics = Statics::default();
     // Bushes stand on their own so they can shake when someone pushes through (see `bushes`).
     // They come in a few shapes, shared, so a hedge draws as one batch.
-    let mut bushes: HashMap<i32, Baked> = HashMap::default();
+    // (Far off the flowers go, and further off all but the main clump.)
+    let mut bushes: HashMap<i32, (Baked, crate::lod::Lod)> = HashMap::default();
     for prop in &map.props {
         if matches!(prop.kind, PropKind::Bush) {
             let shape = ((prop.yaw * 100.0) as i32).rem_euclid(BUSH_SHAPES);
-            let baked = bushes.entry(shape).or_insert_with(|| art.bake(&prop_model(&Prop { yaw: shape as f32 * 0.77, scale: 1.0, ..*prop }), &mut meshes));
+            let (baked, lod) = bushes.entry(shape).or_insert_with(|| {
+                let whole = prop_model(&Prop { yaw: shape as f32 * 0.77, scale: 1.0, ..*prop });
+                let mut bake = |clumps: usize| {
+                    let mut model = whole.clone();
+                    model.parts.truncate(clumps);
+                    art.bake(&model, &mut meshes)
+                };
+                let (all, leaves, clump) = (bake(usize::MAX), bake(3), bake(1));
+                let levels = [(0.0, &all), (0.1, &leaves), (0.42, &clump)].into_iter().filter_map(|(off, b)| Some((off, b.lit.clone()?))).collect();
+                (all, crate::lod::Lod { levels, now: 0 })
+            });
             let entity = commands
                 .spawn((
                     MatchEntity,
@@ -251,37 +271,39 @@ fn build_scene(
                     Visibility::Inherited,
                 ))
                 .id();
-            art.spawn(&mut commands, entity, baked);
+            if let Some(mesh) = &baked.lit {
+                commands.spawn((Mesh3d(mesh.clone()), lod.clone(), MeshMaterial3d(art.lit.clone()), ChildOf(entity)));
+            }
             continue;
         }
         // Boxy props stay axis-aligned so they match their collision boxes.
         let yaw = if matches!(prop.kind, PropKind::Palm | PropKind::Rock | PropKind::Lamp) { prop.yaw } else { 0.0 };
         let turn = Quat::from_rotation_y(yaw);
         for part in oz_core::flush::settled(&prop_model(prop)) {
-            statics.part(&art, &part, Transform::from_translation(prop.pos).with_rotation(turn));
+            statics.part(&part, Transform::from_translation(prop.pos).with_rotation(turn));
         }
     }
     // Every wall, floor, stair and trim, drawn a hair larger than it collides (thin pieces
     // more), and the dressing on them, with any faces that still share a plane
     // moved apart, so nothing laid flush ever flickers.
     let (blocks, dressing) = map.drawn().split_at(map.blocks.len());
-    statics.blocks(&art, &map, blocks);
+    statics.blocks(&map, blocks);
     // Sloped roofs, caps and curved shells, with collision supplied by the map.
     for roof in &map.roofs {
-        statics.roof(&art, roof);
+        statics.roof(roof);
     }
     // Dressing: trims, frames, cushions, wires and flowers.
     for part in dressing {
-        statics.part(&art, part, Transform::IDENTITY);
+        statics.part(part, Transform::IDENTITY);
     }
     // Roads, pavements and painted ground, lying on the terrain.
     for (paint, triangle) in &map.paving {
-        statics.paving(&art, *triangle, *paint);
+        statics.paving(*triangle, *paint);
     }
     // Foam streaks on the water give the sea some life for free.
     let mut rng = Rng::new(rules.recipe.seed ^ 0xf0a);
     let mut foam = MeshBuilder::default();
-    for i in 0..if map.war.is_some() { 3000 } else { 260 } {
+    for i in 0..if map.recipe.half_extent > 500.0 { 9000 } else if map.war.is_some() { 3000 } else { 260 } {
         let (x, z) = (rng.range(-1.0, 1.0) * rules.recipe.half_extent, rng.range(-1.0, 1.0) * rules.recipe.half_extent);
         if map.height(x, z) > map.water - 0.1 {
             continue;
@@ -299,7 +321,7 @@ fn build_scene(
     if !foam.is_empty() {
         commands.spawn((MatchEntity, Name::new("foam"), Mesh3d(meshes.add(foam.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
     }
-    statics.spawn(&mut commands, &mut meshes, &surfaces.material, &art.unlit);
+    statics.spawn(&art, &mut commands, &mut meshes, &surfaces.material, &art.unlit);
 
     // The objective.
     if rules.objective_hp > 0.0 {

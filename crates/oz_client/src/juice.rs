@@ -154,7 +154,7 @@ fn call_in(
     if controls.killstreak {
         controls.weapon_slot = None;
     }
-    let limit = map.arena.min(map.recipe.half_extent.min(110.0) - 2.0);
+    let limit = map.arena.min(map.recipe.half_extent.min(if map.war.is_some() { f32::MAX } else { 110.0 }) - 2.0);
     if let Some(reward) = target.reward {
         let map_open = killstreak::uses_target_map(reward);
         let clicked = |action| buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && *button == action);

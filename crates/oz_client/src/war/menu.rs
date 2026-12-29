@@ -12,7 +12,6 @@ use crate::{
     ui::{self, Act, ActEvent, Order, Screen, UiDirty},
 };
 use bevy::prelude::*;
-use oz_core::worldgen::battlefield::POINTS;
 use oz_sim::{
     objective::LETTERS,
     prelude::*,
@@ -56,6 +55,7 @@ impl Plugin for WarMenuPlugin {
 /// What a deployment choice is called, and where it is.
 fn place(state: &MatchState, map: &Map, team: u8, choice: u16) -> Option<(String, String, Vec2)> {
     let base = |team: u8| oz_sim::player::base_centre(map, team);
+    let name = |i: usize| map.war.as_ref().and_then(|w| w.points.get(i)).map_or("", |p| p.0);
     Some(match choice {
         deploy::AUTO => ("AS NEAR THE FIGHTING AS IS SAFE".into(), "Picked for you each time".into(), base(team)?),
         deploy::HQ => ("HEADQUARTERS".into(), "Always open. The motor pool is here".into(), base(team)?),
@@ -65,14 +65,14 @@ fn place(state: &MatchState, map: &Map, team: u8, choice: u16) -> Option<(String
         }
         c if c >= deploy::GARRISON => {
             let w = state.war.works.iter().find(|w| w.id == c - deploy::GARRISON)?;
-            let near = state.obj.points.iter().enumerate().min_by(|(_, a), (_, b)| a.at.distance(w.at).total_cmp(&b.at.distance(w.at))).and_then(|(i, _)| POINTS.get(i)).map_or("", |p| p.0);
+            let near = state.obj.points.iter().enumerate().min_by(|(_, a), (_, b)| a.at.distance(w.at).total_cmp(&b.at.distance(w.at))).map_or("", |(i, _)| name(i));
             let by = state.roster.iter().find(|r| r.id == w.owner).map_or("", |r| r.name.as_str());
             (format!("GARRISON BY {near}"), format!("Put up by {by}"), w.at.xz())
         }
         c => {
             let i = (c - deploy::POINT) as usize;
             let p = state.obj.points.get(i)?;
-            (format!("{}  {}", LETTERS[i.min(4)], POINTS.get(i).map_or("", |p| p.0)), "A point your side holds".into(), p.at.xz())
+            (format!("{}  {}", LETTERS[i.min(6)], name(i)), "A point your side holds".into(), p.at.xz())
         }
     })
 }
@@ -182,7 +182,7 @@ pub(crate) fn build(
     let mut order = Order::default();
     let order = &mut order;
     let subtitle = if health.alive() { "SUPPLIES COME IN FOR KILLS, CAPTURES, WRECKED ARMOUR AND EVERY POINT YOUR SIDE HOLDS" } else { "PICK WHERE YOU COME BACK" };
-    let width = if page == MAP { 1010.0 } else { 860.0 };
+    let width = if page == BUILD { 860.0 } else { 1010.0 };
     shop_ui::window(&mut commands, width, "FIELD ORDERS", subtitle, &wallet, |body| {
         shop_ui::tabs(body, order, &PAGES, page, Act::Page);
         match page {
@@ -195,9 +195,16 @@ pub(crate) fn build(
                 shop_ui::note(body, format!("PICK ONE, THEN PLACE IT WHERE YOU LOOK. [{turn}] TURNS IT. ENEMY FIRE WEARS WORKS DOWN; EXPLOSIVES DO IT FASTER."), ui::DIM);
             }
             BUY => {
-                for def in &KITS {
-                    shop_ui::row(body, order, Item::new(def.name, Price::cost(u32::from(def.cost), "SUP", u32::from(funds)), Act::Order(PlayerCommand::War(WarOrder::Buy(def.kit)))).detail(def.blurb));
-                }
+                // Side by side: in one column they would run off a small screen.
+                body.spawn(Node { column_gap: Val::Px(18.0), ..default() }).with_children(|split| {
+                    for half in KITS.chunks(KITS.len().div_ceil(2)) {
+                        split.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, flex_basis: Val::Px(0.0), row_gap: Val::Px(2.0), ..default() }).with_children(|list| {
+                            for def in half {
+                                shop_ui::row(list, order, Item::new(def.name, Price::cost(u32::from(def.cost), "SUP", u32::from(funds)), Act::Order(PlayerCommand::War(WarOrder::Buy(def.kit)))).detail(def.blurb));
+                            }
+                        });
+                    }
+                });
                 let call = if controls.gamepad { controls.pad(GamepadButton::DPadRight) } else { settings.bindings.label(crate::bindings::Action::Killstreak) };
                 shop_ui::note(body, format!("[{call}] CALLS IN A UAV, DROP, SENTRY OR STRIKE ONCE YOU HAVE BOUGHT IT."), ui::DIM);
             }
@@ -235,7 +242,7 @@ pub(crate) fn build(
                             for (i, p) in state.obj.points.iter().enumerate() {
                                 let c = deploy::POINT + i as u16;
                                 let color = if p.owner < 2 { TEAM_COLORS[p.owner as usize] } else { Color::srgb(0.82, 0.84, 0.86) };
-                                flag(p.at.xz(), LETTERS[i.min(4)], color, choices.contains(&c).then_some(c));
+                                flag(p.at.xz(), LETTERS[i.min(6)], color, choices.contains(&c).then_some(c));
                             }
                             for side in 0..2u8 {
                                 if let Some(p) = oz_sim::player::base_centre(&map, side) {

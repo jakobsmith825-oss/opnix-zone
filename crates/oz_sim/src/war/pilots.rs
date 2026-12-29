@@ -32,7 +32,9 @@ pub(super) fn landing(map: &GameMap, statics: &StaticWorld, p: Vec2, span: f32) 
 
 /// The highest thing on the way.
 fn way_ahead(map: &GameMap, statics: &StaticWorld, from: Vec3, going: Vec3, secs: f32) -> f32 {
-    (0..=5).map(|k| skyline(map, statics, from.xz() + going.xz() * secs * k as f32 / 5.0)).fold(f32::MIN, f32::max)
+    // (No further apart than a tower block is wide.)
+    let n = ((going.xz().length() * secs / 11.0).ceil() as usize).clamp(5, 24);
+    (0..=n).map(|k| skyline(map, statics, from.xz() + going.xz() * secs * k as f32 / n as f32)).fold(f32::MIN, f32::max)
 }
 
 /// Works the stick of an aircraft. `on`: what the pilot's guns are being pointed at (their
@@ -57,7 +59,7 @@ pub(super) fn fly((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, team: u
     if pilot.think <= 0.0 {
         pilot.think = rng.0.range(4.0, 7.0);
         if pilot.goal.is_none_or(|g| ours(g) && (0..points.len()).any(|i| !ours(i))) {
-            let score = |i: usize| points[i].at.xz().distance(v.pos.xz()) + if (v.id as usize + i).is_multiple_of(3) { 0.0 } else { 50.0 } + if ours(i) { 500.0 } else { 0.0 };
+            let score = |i: usize| points[i].at.xz().distance(v.pos.xz()) - crate::objective::drawn_to(i, points.len(), v.id as u8, now) + if (v.id as usize + i).is_multiple_of(3) { 0.0 } else { 50.0 } + if ours(i) { 500.0 } else { 0.0 };
             pilot.goal = (0..points.len()).min_by(|a, b| score(*a).total_cmp(&score(*b)));
             pilot.spot = None;
         }
@@ -157,7 +159,12 @@ fn run((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, input: &mut Player
         input.yaw = (input.yaw + wrap(yaw - input.yaw).clamp(-step, step)).rem_euclid(TAU);
         input.pitch += (pitch - input.pitch).clamp(-step, step);
     };
-    let clear = here.y - way_ahead(map, statics, here, v.vel, 1.6);
+    // What is ahead, and what will be once it has come round to where it is going: a turn
+    // over a city has towers inside it.
+    let bound = if pilot.away { pilot.spot.unwrap_or(goal) } else { on.unwrap_or(goal) };
+    let toward = (bound - here).with_y(0.0).normalize_or_zero() * v.speed;
+    let round = (toward + v.vel).normalize_or(v.vel.normalize_or_zero()) * v.speed;
+    let clear = here.y - [(v.vel, 2.8), (toward, 2.0), (round, 2.0)].into_iter().map(|(way, secs)| way_ahead(map, statics, here, way, secs)).fold(f32::MIN, f32::max);
     if v.speed < STALL {
         // Straight up off the pad, then away.
         look(v.yaw, 0.12);

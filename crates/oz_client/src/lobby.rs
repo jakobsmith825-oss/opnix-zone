@@ -198,13 +198,13 @@ fn refresh_lobby(
     }
 }
 
-fn card(parent: &mut ChildSpawnerCommands, entry: &RosterEntry, me: u8, show_score: bool) {
+fn card(parent: &mut ChildSpawnerCommands, entry: &RosterEntry, me: u8, show_score: bool, slim: bool) {
     let team = (entry.team as usize).min(1);
     parent
         .spawn((
             Node {
                 width: Val::Percent(100.0),
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
+                padding: UiRect::axes(Val::Px(10.0), Val::Px(if slim { 3.0 } else { 7.0 })),
                 column_gap: Val::Px(10.0),
                 align_items: AlignItems::Center,
                 border: UiRect::left(Val::Px(5.0)),
@@ -276,6 +276,11 @@ fn roster_panel(parent: &mut ChildSpawnerCommands, team: u8, title: &str, state:
             node.width = Val::Px(width);
         }
     }
+    // An army's list has to fit the screen as well as a squad's.
+    let slim = (0..2).any(|side| state.roster.iter().filter(|r| r.team == side).count() > 10);
+    if slim {
+        node.row_gap = Val::Px(2.0);
+    }
     parent.spawn((node, BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.8)))).with_children(|column| {
         column.spawn(ui::row(10.0)).with_children(|head| {
             head.spawn((Node { width: Val::Px(14.0), height: Val::Px(14.0), ..default() }, BackgroundColor(TEAM_COLORS[team as usize])));
@@ -289,7 +294,7 @@ fn roster_panel(parent: &mut ChildSpawnerCommands, team: u8, title: &str, state:
             entries.sort_by_key(|r| std::cmp::Reverse(r.kills));
         }
         for entry in entries {
-            card(column, entry, me, show_score);
+            card(column, entry, me, show_score, slim);
         }
     });
 }
@@ -303,7 +308,7 @@ fn place(rules: &Rules) -> String {
     match rules.recipe.layout {
         Layout::Town => format!("{} {}", rules.recipe.biome.look().title, Theme::from_seed(rules.recipe.seed).title()),
         Layout::SmallTown | Layout::MediumTown => format!("{} {}", rules.recipe.biome.look().title, rules.recipe.layout.title()),
-        Layout::Battlefield => Layout::Battlefield.title().to_string(),
+        layout @ (Layout::Battlefield | Layout::BrokenCoast) => layout.title().to_string(),
         Layout::Archipelago => rules.recipe.biome.look().title.to_string(),
         layout => format!("{} {}", layout.title(), rules.recipe.biome.look().title),
     }
@@ -529,8 +534,9 @@ pub fn build_lobby(
                     fixed(list, "MAP", "NEON CITY  (NEW EVERY ROUND)".to_string());
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
-                } else if rules.battle || state.next_map == oz_sim::versus::BATTLE_MAP {
-                    fixed(list, "MAP", format!("{}  -  VERY LARGE", next_map_name));
+                } else if rules.battle || oz_sim::versus::is_battle_map(state.next_map) {
+                    let vast = oz_sim::versus::choice_layout(state.next_map) == oz_core::worldgen::Layout::BrokenCoast;
+                    rows.value(list, "MAP", format!("{}  -  {}", next_map_name, if vast { "ENORMOUS" } else { "VERY LARGE" }), LobbyAction::Map);
                     rows.value(list, "TEAMS", format!("{n} V {n}"), LobbyAction::TeamSize);
                     rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
                 } else {
@@ -584,7 +590,13 @@ pub fn build_lobby(
                 ui::label(bottom, note, 14.0, ui::TEXT);
             } else if let Some(mode) = modes.0.get(state.next_mode as usize) {
                 ui::label(bottom, mode.blurb, 14.0, ui::TEXT);
-                let map = if coop.is_some() || state.next_map == oz_sim::versus::BATTLE_MAP {
+                let map = if oz_sim::versus::is_battle_map(state.next_map) && coop.is_none() {
+                    if oz_sim::versus::choice_layout(state.next_map) == oz_core::worldgen::Layout::BrokenCoast {
+                        "NEARLY A MILE ACROSS, SEVEN POINTS: A CITY, A HARBOUR, A RAILWAY AND THE HILLS BETWEEN. BRING A VEHICLE."
+                    } else {
+                        "600 METRES ACROSS, FIVE POINTS: TRENCHES, FARMS AND A FORT ON THE RIVER."
+                    }
+                } else if coop.is_some() {
                     "A SET MAP BUILT FOR THIS MODE."
                 } else if !is_random_map(state.next_map) {
                     "SET MAP: HAND-BUILT, THE SAME STREETS EVERY MATCH."

@@ -8,8 +8,8 @@ use std::fmt::Write;
 fn dump_map() {
     let Ok(path) = std::env::var("OZ_MAP_DUMP") else { return };
     let name = std::env::var("OZ_MAP").unwrap_or_else(|_| "Mountainside".into());
-    let layout = Layout::HORDE.into_iter().chain([Layout::Mountainside, Layout::Crossroads, Layout::Dockyard, Layout::Shipyard, Layout::TrainStation, Layout::Battlefield]).find(|l| format!("{l:?}") == name).expect("no such layout");
-    let w = World::generate(if layout.is_horde() { WorldRecipe::horde(layout) } else if layout == Layout::Battlefield { WorldRecipe::battlefield(Biome::IronShoals, Weather::Clear) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) });
+    let layout = Layout::HORDE.into_iter().chain([Layout::Mountainside, Layout::Crossroads, Layout::Dockyard, Layout::Shipyard, Layout::TrainStation, Layout::Battlefield, Layout::BrokenCoast]).find(|l| format!("{l:?}") == name).expect("no such layout");
+    let w = World::generate(if layout.is_horde() { WorldRecipe::horde(layout) } else if Layout::WAR.contains(&layout) { WorldRecipe::war(layout, Biome::IronShoals, Weather::Clear) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) });
     let mut out = String::new();
     for (paint, t) in &w.paving {
         let _ = writeln!(out, "pave {:?} {} {} {} {} {} {}", paint, t[0].x, t[0].z, t[1].x, t[1].z, t[2].x, t[2].z);
@@ -50,7 +50,7 @@ fn dump_map() {
             let _ = writeln!(out, "machine {} {} {} {}", m.pos.x, m.pos.z, m.facing.x, m.facing.y);
         }
     }
-    let n = 160;
+    let n = std::env::var("OZ_MAP_FINE").ok().and_then(|n| n.parse().ok()).unwrap_or(160);
     for i in 0..n * n {
         let at = |k: usize| (k as f32 / (n - 1) as f32 * 2.0 - 1.0) * w.recipe.half_extent;
         let _ = writeln!(out, "h {}", w.height(at(i % n), at(i / n)));

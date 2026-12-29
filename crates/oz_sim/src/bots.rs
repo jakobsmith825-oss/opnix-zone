@@ -691,7 +691,11 @@ impl Bot {
 
 /// First player id used by bots; humans stay below it.
 pub const FIRST_BOT_ID: u8 = 200;
-const NAMES: [&str; 12] = ["VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN"];
+/// (As many as two full armies, so nobody in a battle shares one.)
+const NAMES: [&str; 32] = [
+    "VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN", "ROOK", "SABLE", "TANGO", "PIKE", "COBALT", "JUNO", "HAWK", "ASH", "MACK", "ORION", "PEPPER", "QUILL", "RUST",
+    "SPARK", "TALON", "UMBRA", "VOLT", "WASP", "YETI", "ZINC",
+];
 
 /// Spawns a bot on `team` with a random class and random attachments.
 pub fn spawn_bot(commands: &mut Commands, ids: &mut NetIds, content: &Content, rules: &Rules, map: &Map, rng: &mut SimRng, id: u8, team: u8) -> Entity {
@@ -1169,11 +1173,12 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
         let (index, defend) = match keep {
             Some(o) => (o.0 as usize, o.1),
             None => {
-                let nearest_ours = ours.iter().copied().min_by(|a, b| distance(points[*a].at).total_cmp(&distance(points[*b].at)));
                 let claimed = |i: usize| claims.get(i).copied().unwrap_or(0) as f32;
+                let distance = |i: usize| distance(points[i].at) - crate::objective::drawn_to(i, points.len(), me.id, now);
+                let nearest_ours = ours.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
                 // Split the team: a point others are already going for counts as further off.
-                let attack = theirs.iter().copied().min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
-                let second = theirs.iter().copied().filter(|i| Some(*i) != attack).min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
+                let attack = theirs.iter().copied().min_by(|a, b| (distance(*a) + claimed(*a) * 28.0).total_cmp(&(distance(*b) + claimed(*b) * 28.0)));
+                let second = theirs.iter().copied().filter(|i| Some(*i) != attack).min_by(|a, b| (distance(*a) + claimed(*a) * 28.0).total_cmp(&(distance(*b) + claimed(*b) * 28.0)));
                 let choice = match (bot.role, threatened, nearest_ours) {
                     // A point being taken: go and hold it, unless two are on it already.
                     (_, Some(i), _) if claimed(i) < 2.0 && rng.0.chance(0.75) => (i, true),
@@ -1184,7 +1189,7 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
                     _ if attack.is_some() => (attack.unwrap_or(0), false),
                     _ => {
                         // Everything held: defend the least guarded.
-                        let i = ours.iter().copied().min_by(|a, b| (claimed(*a) * 30.0 + distance(points[*a].at)).total_cmp(&(claimed(*b) * 30.0 + distance(points[*b].at)))).unwrap_or(0);
+                        let i = ours.iter().copied().min_by(|a, b| (claimed(*a) * 30.0 + distance(*a)).total_cmp(&(claimed(*b) * 30.0 + distance(*b)))).unwrap_or(0);
                         (i, true)
                     }
                 };

@@ -203,6 +203,8 @@ pub enum Layout {
     Metropolis,
     /// Iron Valley, the battlefield: one set map 600 m across (see `battlefield`).
     Battlefield,
+    /// A battlefield six times the size, by the sea: a city, a harbour, towns and a railway.
+    BrokenCoast,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -236,6 +238,9 @@ impl Layout {
 
     /// Horde (round survival) maps.
     pub const HORDE: [Layout; 5] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle];
+
+    /// The Battlefield mode's maps.
+    pub const WAR: [Layout; 2] = [Layout::Battlefield, Layout::BrokenCoast];
 
     /// Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
     pub fn horde_maps() -> impl Iterator<Item = Self> {
@@ -273,7 +278,7 @@ impl Layout {
         match self {
             Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
-            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield => MapSize::Large,
+            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast => MapSize::Large,
         }
     }
 
@@ -293,6 +298,7 @@ impl Layout {
             Layout::Isle => "WRAITHWATER ISLE",
             Layout::Metropolis => "NEON CITY",
             Layout::Battlefield => "IRON VALLEY",
+            Layout::BrokenCoast => "BROKEN COAST",
             Layout::SmallTown => "SMALL TOWN",
             Layout::MediumTown => "MEDIUM TOWN",
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => "SHIPYARD",
@@ -382,6 +388,7 @@ impl WorldRecipe {
         match self.layout {
             Layout::Archipelago => self.main_radius,
             Layout::Battlefield => battlefield::ARENA,
+            Layout::BrokenCoast => battlefield::coast::ARENA,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
             Layout::OfficeTower => 72.0,
@@ -396,6 +403,15 @@ impl WorldRecipe {
     /// The battlefield, always the same ground.
     pub fn battlefield(biome: Biome, weather: Weather) -> Self {
         Self { half_extent: battlefield::HALF_EXTENT, main_radius: battlefield::ARENA, cell: battlefield::CELL, ..Self::preset(Layout::Battlefield, biome, weather) }
+    }
+
+    /// One of the [`Layout::WAR`] maps.
+    pub fn war(layout: Layout, biome: Biome, weather: Weather) -> Self {
+        if layout == Layout::BrokenCoast {
+            use battlefield::coast;
+            return Self { half_extent: coast::HALF_EXTENT, main_radius: coast::ARENA, cell: battlefield::CELL, ..Self::preset(layout, biome, weather) };
+        }
+        Self::battlefield(biome, weather)
     }
 
     /// A horde map with its own look: the foundry under a low night sky, the fen in fog.
@@ -418,6 +434,7 @@ impl WorldRecipe {
             Layout::SpaceStation => 0x57A7_1000,
             Layout::Mountainside => 0x3077_7A15,
             Layout::Battlefield => 0xBA77_1E00,
+            Layout::BrokenCoast => 0xC0A5_7000,
             Layout::CinderWorks => 0xC1D3_0005,
             Layout::Blackfen => 0xB1AC_F3E0,
             Layout::Necropolis => 0xD05C_FA11,
@@ -827,10 +844,10 @@ pub struct World {
     side: usize,
     heights: Vec<f32>,
     /// Maps cut into the land (see `land`): its shape, how far into the rock each ground point
-    /// is, and which squares of distant ground are drawn as one.
+    /// is, and how many cells at a time each square of ground is drawn in (0: one by one).
     pub land: Option<Box<Land>>,
     rock: Vec<f32>,
-    coarse: Vec<bool>,
+    coarse: Vec<u8>,
 }
 
 pub const WATER_LEVEL: f32 = -0.35;
@@ -870,71 +887,28 @@ impl World {
         }
 
         let side = (2.0 * recipe.half_extent / recipe.cell).round() as usize + 1;
-        let mut world = World {
-            drawn: Default::default(),
-            recipe,
-            water: WATER_LEVEL,
-            islands,
-            props: Vec::new(),
-            blocks: Vec::new(),
-            roofs: Vec::new(),
-            ramps: Vec::new(),
-            deposits: Vec::new(),
-            landings: Vec::new(),
-            core: Vec2::ZERO,
-            spawn: Vec2::new(0.0, 6.0),
-            pads: Vec::new(),
-            team_spawns: [Vec::new(), Vec::new()],
-            spawn_volumes: Vec::new(),
-            lights: Vec::new(),
-            side,
-            heights: Vec::new(),
-            land: None,
-            rock: Vec::new(),
-            coarse: Vec::new(),
-            doors: Vec::new(),
-            windows: Vec::new(),
-            ladders: Vec::new(),
-            horde: None,
-            war: None,
-            grass: Vec::new(),
-            fountain: None,
-            flames: Vec::new(),
-            flags: Vec::new(),
-            clutter: Vec::new(),
-            waypoints: Vec::new(),
-            theme: match recipe.layout {
-                Layout::Town => Some(Theme::from_seed(recipe.seed)),
-                Layout::Metropolis => Some(Theme::Metropolis),
-                _ => None,
-            },
-            landing_zones: Vec::new(),
-            areas: Vec::new(),
-            street_items: Vec::new(),
-            arena: recipe.arena(),
-            style: shapes::Style::default(),
-            roads: Vec::new(),
-            lanes: Vec::new(),
-            painted: 0,
-            thresholds: Vec::new(),
-            paving: Vec::new(),
-            flats: Vec::new(),
-            furniture: Vec::new(),
-            furniture_dressing: Vec::new(),
-            rooms: Vec::new(),
-            dressing: Vec::new(),
-            street_spots: Vec::new(),
-        };
+        let mut world = World { islands, side, ..World::bare(recipe) };
         if let Some(theme) = world.theme {
             world.style = theme.style();
             world.flats = world.plan_flats();
         }
-        world.heights = (0..side * side)
-            .map(|i| {
-                let (ix, iz) = (i % side, i / side);
-                world.raw_height(ix as f32 * recipe.cell - recipe.half_extent, iz as f32 * recipe.cell - recipe.half_extent)
+        let row = |iz: usize| {
+            let world = &world;
+            (0..side).map(move |ix| world.raw_height(ix as f32 * recipe.cell - recipe.half_extent, iz as f32 * recipe.cell - recipe.half_extent))
+        };
+        world.heights = if side > 700 {
+            // A very large map: a few rows each to as many hands as there are.
+            let hands = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
+            let share = side.div_ceil(hands);
+            std::thread::scope(|scope| {
+                let parts: Vec<_> = (0..hands).map(|h| scope.spawn(move || (h * share..((h + 1) * share).min(side)).flat_map(row).collect::<Vec<f32>>())).collect();
+                parts.into_iter().flat_map(|p| p.join().expect("surveyor")).collect()
             })
-            .collect();
+        } else {
+            (0..side).flat_map(row).collect()
+        };
+        // Whole towns set down in the country (built apart, put in once the rest is done).
+        let towns = if recipe.layout == Layout::BrokenCoast { world.settle_towns() } else { Vec::new() };
 
         match recipe.layout {
             Layout::Archipelago => {
@@ -971,7 +945,179 @@ impl World {
             }
         }
         world.settle_lights(&mut rng.fork());
+        for (town, at, reach) in towns {
+            world.annex(town, at, reach);
+        }
         world
+    }
+
+    /// Nothing at all, not even ground.
+    fn bare(recipe: WorldRecipe) -> World {
+        World {
+            drawn: Default::default(),
+            recipe,
+            water: WATER_LEVEL,
+            islands: Vec::new(),
+            props: Vec::new(),
+            blocks: Vec::new(),
+            roofs: Vec::new(),
+            ramps: Vec::new(),
+            deposits: Vec::new(),
+            landings: Vec::new(),
+            core: Vec2::ZERO,
+            spawn: Vec2::new(0.0, 6.0),
+            pads: Vec::new(),
+            team_spawns: [Vec::new(), Vec::new()],
+            spawn_volumes: Vec::new(),
+            lights: Vec::new(),
+            side: 0,
+            heights: Vec::new(),
+            land: None,
+            rock: Vec::new(),
+            coarse: Vec::new(),
+            doors: Vec::new(),
+            windows: Vec::new(),
+            ladders: Vec::new(),
+            horde: None,
+            war: None,
+            grass: Vec::new(),
+            fountain: None,
+            flames: Vec::new(),
+            flags: Vec::new(),
+            clutter: Vec::new(),
+            waypoints: Vec::new(),
+            theme: match recipe.layout {
+                Layout::Town => Some(Theme::from_seed(recipe.seed)),
+                Layout::Metropolis => Some(Theme::Metropolis),
+                _ => None,
+            },
+            landing_zones: Vec::new(),
+            areas: Vec::new(),
+            street_items: Vec::new(),
+            arena: recipe.arena(),
+            style: shapes::Style::default(),
+            roads: Vec::new(),
+            lanes: Vec::new(),
+            painted: 0,
+            thresholds: Vec::new(),
+            paving: Vec::new(),
+            flats: Vec::new(),
+            furniture: Vec::new(),
+            furniture_dressing: Vec::new(),
+            rooms: Vec::new(),
+            dressing: Vec::new(),
+            street_spots: Vec::new(),
+        }
+    }
+
+    /// Puts everything within `reach` of another map's middle into this one, its middle at `by`.
+    /// (The ground under it has to be the same already.)
+    fn annex(&mut self, mut other: World, by: Vec2, reach: f32) {
+        let d = Vec3::new(by.x, 0.0, by.y);
+        let inside = |p: Vec3| p.x.abs() < reach && p.z.abs() < reach;
+        let (blocks, dressing) = (self.blocks.len(), self.dressing.len());
+        let shift = |b: Aabb| Aabb { center: b.center + d, ..b };
+        // (Kept whole when furniture has still to be found again by its place in the list.)
+        let whole = reach == f32::INFINITY;
+        self.blocks.extend(other.blocks.iter().filter(|b| whole || inside(b.aabb.center)).map(|b| Block { aabb: shift(b.aabb), ..*b }));
+        self.dressing.extend(other.dressing.drain(..).filter(|p| whole || inside(p.pos)).map(|p| Part { pos: p.pos + d, ..p }));
+        if whole {
+            self.furniture.extend(other.furniture.iter().map(|r| r.start + blocks..r.end + blocks));
+            self.furniture_dressing.extend(other.furniture_dressing.iter().map(|r| r.start + dressing..r.end + dressing));
+        }
+        self.props.extend(other.props.iter().filter(|p| inside(p.pos)).map(|p| Prop { pos: p.pos + d, ..*p }));
+        self.roofs.extend(other.roofs.drain(..).filter(|h| h.points.iter().all(|p| inside(*p))).map(|mut h| {
+            h.points.iter_mut().for_each(|p| *p += d);
+            h
+        }));
+        self.ramps.extend(other.ramps.drain(..).map(|mut r| {
+            r.min += by;
+            r.max += by;
+            r.planes.iter_mut().for_each(|p| p.z -= p.x * by.x + p.y * by.y);
+            r
+        }));
+        self.paving.extend(other.paving.iter().filter(|(_, t)| t.iter().all(|p| inside(*p))).map(|(paint, t)| (*paint, t.map(|p| p + d))));
+        self.lights.extend(other.lights.iter().filter(|l| inside(l.at)).map(|l| MapLight { at: l.at + d, ..*l }));
+        self.doors.extend(other.doors.iter().map(|x| DoorSpec { center: x.center + d, ..*x }));
+        self.ladders.extend(other.ladders.iter().map(|l| Ladder { foot: l.foot + d, ..*l }));
+        self.grass.extend(other.grass.iter().filter(|p| inside(**p)).map(|p| *p + d));
+        self.flames.extend(other.flames.iter().map(|p| *p + d));
+        self.flags.extend(other.flags.iter().map(|p| *p + d));
+        if self.fountain.is_none() {
+            self.fountain = other.fountain.map(|p| p + d);
+        }
+        self.waypoints.extend(other.waypoints.iter().filter(|p| inside(**p)).map(|p| *p + d));
+        // A parked car keeps its own windows.
+        let mut moved = std::collections::HashMap::new();
+        for (i, c) in other.clutter.iter().enumerate().filter(|(_, c)| inside(c.pos)) {
+            moved.insert(i as u16, self.clutter.len() as u16);
+            self.clutter.push(Clutter { pos: c.pos + d, ..*c });
+        }
+        self.windows.extend(other.windows.iter().filter_map(|w| {
+            let vehicle = match w.vehicle {
+                Some(i) => Some(*moved.get(&i)?),
+                None => None,
+            };
+            Some(WindowSpec { center: w.center + d, vehicle, ..*w })
+        }));
+        self.areas.extend(other.areas.iter().map(|a| Area { lo: a.lo + by, hi: a.hi + by, kind: a.kind }));
+        self.street_items.extend(other.street_items.iter().filter(|i| i.1.abs().max_element() < reach).map(|(kind, p, r)| (*kind, *p + by, *r)));
+        self.thresholds.extend(other.thresholds.iter().map(|(p, open)| (*p + d, *open)));
+        self.rooms.append(&mut other.rooms);
+        self.roads.extend(other.roads.iter().map(|(a, b, w)| (*a + by, *b + by, *w)));
+        self.lanes.extend(other.lanes.iter().map(|l| paving::Lane { a: l.a + by, b: l.b + by, ..*l }));
+        if let (Some(war), Some(more)) = (&mut self.war, other.war.take()) {
+            war.pads.extend(more.pads.into_iter().map(|p| battlefield::VehiclePad { at: p.at + by, ..p }));
+            war.points.extend(more.points.into_iter().map(|(name, p)| (name, p + by)));
+        }
+        if whole {
+            for (mine, theirs) in self.team_spawns.iter_mut().zip(&other.team_spawns) {
+                mine.extend(theirs.iter().map(|p| *p + by));
+            }
+        }
+    }
+
+    /// An empty stretch of this map's ground to build one thing on, with `at` as its middle.
+    fn plot(&self, layout: Layout, at: Vec2, half: f32) -> World {
+        let recipe = WorldRecipe { layout, half_extent: half, ..self.recipe };
+        let side = (2.0 * half / recipe.cell).round() as usize + 1;
+        let heights = (0..side * side).map(|i| self.height((i % side) as f32 * recipe.cell - half + at.x, (i / side) as f32 * recipe.cell - half + at.y)).collect();
+        World { recipe, side, heights, arena: half, war: self.war.as_ref().map(|_| Default::default()), roads: self.roads.iter().map(|(a, b, w)| (*a - at, *b - at, *w)).collect(), ..World::bare(recipe) }
+    }
+
+    /// Draws the open country in bigger squares where nothing is lost by it (`plain` says how
+    /// many cells at a time a spot may be drawn in), and levels it to just what is drawn.
+    fn simplify(&mut self, plain: impl Fn(Vec2) -> u8) {
+        const N: usize = land::COARSE;
+        let (cell, half, side) = (self.recipe.cell, self.recipe.half_extent, self.side);
+        let blocks = (side - 1) / N;
+        self.coarse = vec![1; blocks * blocks];
+        for step in [4usize, 2] {
+            for (bx, bz) in (0..blocks * blocks).map(|i| (i % blocks, i / blocks)) {
+                let at = |dx: usize, dz: usize| Vec2::new((bx * N + dx) as f32 * cell - half, (bz * N + dz) as f32 * cell - half);
+                let least = [(0, 0), (N, 0), (0, N), (N, N), (N / 2, N / 2)].into_iter().map(|(x, z)| plain(at(x, z))).min().unwrap_or(1);
+                if self.coarse[bz * blocks + bx] != 1 || (least as usize) < step {
+                    continue;
+                }
+                let level = |heights: &[f32], dx: usize, dz: usize| {
+                    let (qx, qz) = ((dx / step).min(N / step - 1) * step, (dz / step).min(N / step - 1) * step);
+                    let h = |x: usize, z: usize| heights[(bz * N + z) * side + bx * N + x];
+                    let (a, b, c, d) = (h(qx, qz), h(qx + step, qz), h(qx, qz + step), h(qx + step, qz + step));
+                    let (u, v) = ((dx - qx) as f32 / step as f32, (dz - qz) as f32 / step as f32);
+                    if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
+                };
+                let spots = || (0..=N).flat_map(|dz| (0..=N).map(move |dx| (dx, dz)));
+                let off = spots().map(|(dx, dz)| (level(&self.heights, dx, dz) - self.heights[(bz * N + dz) * side + bx * N + dx]).abs()).fold(0.0, f32::max);
+                if off > 0.012 * (step * step) as f32 * if least == 8 { 9.0 } else { 1.0 } {
+                    continue;
+                }
+                self.coarse[bz * blocks + bx] = step as u8;
+                for (dx, dz) in spots() {
+                    let y = level(&self.heights, dx, dz);
+                    self.heights[(bz * N + dz) * side + bx * N + dx] = y;
+                }
+            }
+        }
     }
 
     /// Gives every light its behaviour: the steady ones take the map's mood, a few street
@@ -1011,7 +1157,7 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
-            Layout::Battlefield => return battlefield::height(x, z),
+            layout @ (Layout::Battlefield | Layout::BrokenCoast) => return battlefield::height(layout, x, z),
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
             Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return zombie_maps::ground(self.recipe.layout),
@@ -1256,6 +1402,7 @@ impl World {
             Layout::SpaceStation => return self.space_station(rng),
             Layout::Mountainside => return self.mountainside(rng),
             Layout::Battlefield => return self.battlefield(rng),
+            Layout::BrokenCoast => return self.broken_coast(rng),
             Layout::CinderWorks => return self.cinder_works(rng),
             Layout::Blackfen => return self.blackfen(rng),
             Layout::Necropolis => return self.necropolis(rng),
@@ -2366,12 +2513,10 @@ impl World {
         for iz in cz * chunk_cells..((cz + 1) * chunk_cells).min(self.side - 1) {
             for ix in cx * chunk_cells..((cx + 1) * chunk_cells).min(self.side - 1) {
                 // (Distant ground: one square in place of sixteen cells, drawn from its corner.)
-                let coarse = !self.coarse.is_empty() && {
-                    let (blocks, bx, bz) = ((self.side - 1) / land::COARSE, ix / land::COARSE, iz / land::COARSE);
-                    bx < blocks && bz < blocks && self.coarse[bz * blocks + bx]
-                };
+                let (blocks, bx, bz) = ((self.side - 1) / land::COARSE, ix / land::COARSE, iz / land::COARSE);
+                let coarse = if bx < blocks && bz < blocks { self.coarse.get(bz * blocks + bx).map_or(1, |k| *k as usize) } else { 1 };
                 let fits = |n: usize| ix / n * n + n < self.side && iz / n * n + n < self.side;
-                let k = if coarse { land::COARSE.max(step) } else { step };
+                let k = coarse.max(step);
                 let k = if fits(k) { k } else { 1 };
                 if ix % k != 0 || iz % k != 0 {
                     continue;
@@ -2385,7 +2530,7 @@ impl World {
                         let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
                         land.color(self.rock(mid), mid, y, normal.y, self.water)
                     } else if self.war.is_some() {
-                        battlefield::color(Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0, y, normal.y, self.water)
+                        battlefield::color(self.recipe.layout, Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0, y, normal.y, self.water)
                     } else if y < low {
                         sand
                     } else if y > top || normal.y < 0.82 {

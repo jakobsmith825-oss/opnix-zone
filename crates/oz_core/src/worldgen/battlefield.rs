@@ -12,12 +12,14 @@
 //! The ground is worked out by [`Ground`], everything on it by [`World::battlefield`].
 
 use super::{
-    Area, AreaKind, COVER_HEIGHT, Clutter, ClutterKind, DOOR_WIDTH, MapLight, Prop, PropKind, World,
+    Area, AreaKind, COVER_HEIGHT, Layout, Clutter, ClutterKind, DOOR_WIDTH, MapLight, Prop, PropKind, World,
     shapes::{Furnish, Plan, Roof},
 };
 use crate::{collide::Aabb, model::{Hull, Paint, Shape}, noise, rng::Rng};
 use glam::{Quat, Vec2, Vec3};
 use std::{f32::consts::{FRAC_PI_2, TAU}, sync::OnceLock};
+
+pub mod coast;
 
 pub const HALF_EXTENT: f32 = 300.0;
 pub const ARENA: f32 = 272.0;
@@ -93,13 +95,88 @@ struct Crater {
     depth: f32,
 }
 
-/// The shape of the land, worked out once.
+/// The shape of one battlefield's land, worked out once.
 struct Ground {
+    seed: u64,
     sites: Vec<Site>,
     trenches: Vec<Vec<Vec2>>,
     craters: Vec<Crater>,
-    /// Dirt tracks winding between the outlying places.
-    tracks: Vec<Vec<Vec2>>,
+    /// Which stretches of trench and track, and which craters, are anywhere near a spot.
+    trench_near: Near,
+    track_near: Near,
+    crater_near: Near,
+    /// Distance from the middle of the nearest water.
+    river: fn(Vec2) -> f32,
+    /// Paved, cindered or bare yards: their colour, and how much of it shows.
+    yard: fn(Vec2) -> Option<([f32; 3], f32)>,
+    /// Whether the river's banks lie back where the land is high (1), or are all alike (0).
+    gentle: f32,
+    /// The lie of the land before anything is dug into it.
+    base: fn(Vec2) -> f32,
+    /// How fought-over the turf is, 0 to 1.
+    front: fn(Vec2) -> f32,
+    /// How bare the steep slopes are, 0 to 1.
+    bare: fn(Vec2) -> f32,
+    fields: &'static [Strip],
+    /// Towns with ground and greenery of their own: middle, how far they reach, and more.
+    towns: &'static [(Vec2, f32, f32)],
+    /// Metalled roads that go where the land lets them, cut and banked into it.
+    lanes: Vec<Lane>,
+    lane_near: Near,
+    /// Which lane each piece in `lane_near` is of, and which stretch of it.
+    lane_piece: Vec<(u16, u16)>,
+}
+
+/// A winding road: its middle line, how high it runs at each point of it, and how wide it is.
+struct Lane {
+    line: Vec<Vec2>,
+    level: Vec<f32>,
+    width: f32,
+}
+
+/// What lies within [`Near::REACH`] of each square of the map, so that asking about one spot
+/// does not go through everything there is.
+#[derive(Default)]
+struct Near {
+    side: usize,
+    half: f32,
+    /// Indices of the pieces, and what they are: from, to.
+    squares: Vec<Vec<u32>>,
+    pieces: Vec<(Vec2, Vec2)>,
+}
+
+impl Near {
+    const SQUARE: f32 = 16.0;
+    const REACH: f32 = 10.0;
+
+    fn new(half: f32, pieces: Vec<(Vec2, Vec2)>) -> Self {
+        let side = (2.0 * half / Self::SQUARE).ceil() as usize + 1;
+        let mut squares = vec![Vec::new(); side * side];
+        for (i, (a, b)) in pieces.iter().enumerate() {
+            let cell = |v: f32| (((v + half) / Self::SQUARE).max(0.0) as usize).min(side - 1);
+            let (lo, hi) = (a.min(*b) - Self::REACH, a.max(*b) + Self::REACH);
+            for z in cell(lo.y)..=cell(hi.y) {
+                for x in cell(lo.x)..=cell(hi.x) {
+                    squares[z * side + x].push(i as u32);
+                }
+            }
+        }
+        Self { side, half, squares, pieces }
+    }
+
+    fn along(half: f32, lines: &[Vec<Vec2>]) -> Self {
+        Self::new(half, lines.iter().flat_map(|l| l.windows(2)).map(|w| (w[0], w[1])).collect())
+    }
+
+    fn at(&self, p: Vec2) -> &[u32] {
+        let cell = |v: f32| (((v + self.half) / Self::SQUARE).max(0.0) as usize).min(self.side.max(1) - 1);
+        self.squares.get(cell(p.y) * self.side + cell(p.x)).map_or(&[], |v| v)
+    }
+
+    /// Distance to the nearest piece, if any is within reach ([`f32::MAX`] otherwise).
+    fn distance(&self, p: Vec2) -> f32 {
+        self.at(p).iter().map(|i| segment(p, self.pieces[*i as usize].0, self.pieces[*i as usize].1)).fold(f32::MAX, f32::min)
+    }
 }
 
 /// The river's middle line at `z` (it runs north to south), and how far each arm stands off it.
@@ -142,6 +219,28 @@ fn roads() -> Vec<(Vec2, Vec2, f32)> {
         ]);
     }
     out
+}
+
+/// The valley before anything is dug into it.
+fn valley(p: Vec2) -> f32 {
+    let (x, z) = (p.x, p.y);
+    let mut h = 2.9 + 2.4 * noise::fbm(SEED, x * 0.011, z * 0.011, 3) + 0.35 * noise::fbm(SEED ^ 1, x * 0.05, z * 0.05, 2);
+    // Rolling country away from the middle: a rise on each flank, and hills in the corners.
+    for s in [-1.0, 1.0f32] {
+        for (c, r, up) in [((-128.0, -4.0), 34.0, 2.6), ((-70.0, -62.0), 26.0, 3.4), ((-196.0, 60.0), 36.0, 5.0), ((-60.0, 205.0), 40.0, 7.0), ((-120.0, -215.0), 42.0, 8.0)] {
+            h += up * (-(p.distance_squared(Vec2::new(c.0, c.1) * s)) / (r * r)).exp();
+        }
+    }
+    // The valley's sides.
+    let rim = x.abs().max(z.abs()) + 5.0 * noise::fbm(SEED ^ 2, x * 0.03, z * 0.03, 2);
+    let out = (rim - (ARENA - 6.0)).max(0.0);
+    h += out * 1.15 * (1.0 + 0.5 * noise::value(SEED ^ 3, x * 0.06, z * 0.06));
+    h
+}
+
+/// No man's land: worn thin between the lines.
+fn valley_front(p: Vec2) -> f32 {
+    smooth((100.0 - p.x.abs()) / 40.0) * smooth((175.0 - p.y.abs()) / 60.0)
 }
 
 fn ground() -> &'static Ground {
@@ -243,38 +342,99 @@ impl Ground {
         let tracks: Vec<Vec<Vec2>> = [1.0, -1.0].iter().flat_map(|s| west.iter().map(move |line| (line, *s))).map(|(line, s)| curve(line, s)).collect();
         let on_track = |p: Vec2, r: f32| tracks.iter().any(|t| t.windows(2).any(|w| segment(p, w[0], w[1]) < r));
         craters.retain(|c| !on_track(c.at, c.r + 1.5));
-        Self { sites, trenches, craters, tracks }
+        Self { seed: SEED, river: river_distance, base: valley, front: valley_front, bare: |p| smooth((p.x.abs().max(p.y.abs()) - 255.0) / 12.0), fields: &FIELDS, ..Self::laid(HALF_EXTENT, sites, trenches, craters, tracks) }
     }
 
+    /// With everything where it can be found again.
+    fn laid(half: f32, sites: Vec<Site>, trenches: Vec<Vec<Vec2>>, craters: Vec<Crater>, tracks: Vec<Vec<Vec2>>) -> Self {
+        Self {
+            seed: SEED,
+            trench_near: Near::along(half, &trenches),
+            track_near: Near::along(half, &tracks),
+            crater_near: Near::new(half, craters.iter().map(|c| (c.at, c.at)).collect()),
+            sites,
+            trenches,
+            craters,
+            river: |_| f32::MAX,
+            gentle: 0.0,
+            yard: |_| None,
+            base: |_| 3.0,
+            front: |_| 0.0,
+            bare: |_| 1.0,
+            fields: &[],
+            towns: &[],
+            lanes: Vec::new(),
+            lane_near: Near::default(),
+            lane_piece: Vec::new(),
+        }
+    }
+
+    /// Distance to the nearest trench, when it is within ten metres.
     fn trench(&self, p: Vec2) -> f32 {
-        self.trenches.iter().flat_map(|line| line.windows(2)).map(|w| segment(p, w[0], w[1])).fold(f32::MAX, f32::min)
+        self.trench_near.distance(p)
+    }
+
+    /// The nearest winding road, if there is one close by: how far off, how high, how wide.
+    fn lane(&self, p: Vec2) -> Option<(f32, f32, f32)> {
+        let mut best: Option<(f32, f32, f32)> = None;
+        // The nearest bit of each road here: how far off its edge is, and how high it runs.
+        let mut each: [(u16, f32, f32); 4] = [(u16::MAX, f32::MAX, 0.0); 4];
+        for i in self.lane_near.at(p) {
+            let (k, n) = self.lane_piece[*i as usize];
+            let (lane, n) = (&self.lanes[k as usize], n as usize);
+            let (a, b) = (lane.line[n], lane.line[n + 1]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let d = p.distance(a.lerp(b, t));
+            let (edge, level) = (d - lane.width * 0.5, mix(lane.level[n], lane.level[n + 1], t));
+            if let Some(slot) = each.iter_mut().find(|e| e.0 == k || e.0 == u16::MAX)
+                && edge < slot.1
+            {
+                *slot = (k, edge, level);
+            }
+            if best.is_none_or(|b| d - lane.width * 0.5 < b.0 - b.2 * 0.5) {
+                best = Some((d, level, lane.width));
+            }
+        }
+        // Where roads come together the ground goes from the one's height to the other's by degrees.
+        if each[1].0 != u16::MAX {
+            let pull = |edge: f32| (8.5 - edge).max(0.02).powi(2);
+            let (sum, all) = each.iter().filter(|e| e.0 != u16::MAX).fold((0.0, 0.0), |(s, a), e| (s + e.2 * pull(e.1), a + pull(e.1)));
+            best = best.map(|(d, _, width)| (d, sum / all, width));
+        }
+        best
+    }
+
+    fn craters(&self, p: Vec2) -> impl Iterator<Item = &Crater> {
+        self.crater_near.at(p).iter().map(|i| &self.craters[*i as usize])
+    }
+
+    fn in_field(&self, p: Vec2) -> bool {
+        self.fields.iter().any(|f| p.x > f.0.0 && p.x < f.1.0 && p.y > f.0.1 && p.y < f.1.1)
     }
 
     fn height(&self, p: Vec2) -> f32 {
         let (x, z) = (p.x, p.y);
-        let mut h = 2.9 + 2.4 * noise::fbm(SEED, x * 0.011, z * 0.011, 3) + 0.35 * noise::fbm(SEED ^ 1, x * 0.05, z * 0.05, 2);
-        // Rolling country away from the middle: a rise on each flank, and hills in the corners.
-        for s in [-1.0, 1.0f32] {
-            for (c, r, up) in [((-128.0, -4.0), 34.0, 2.6), ((-70.0, -62.0), 26.0, 3.4), ((-196.0, 60.0), 36.0, 5.0), ((-60.0, 205.0), 40.0, 7.0), ((-120.0, -215.0), 42.0, 8.0)] {
-                h += up * (-(p.distance_squared(Vec2::new(c.0, c.1) * s)) / (r * r)).exp();
-            }
-        }
-        // The valley's sides.
-        let rim = x.abs().max(z.abs()) + 5.0 * noise::fbm(SEED ^ 2, x * 0.03, z * 0.03, 2);
-        let out = (rim - (ARENA - 6.0)).max(0.0);
-        h += out * 1.15 * (1.0 + 0.5 * noise::value(SEED ^ 3, x * 0.06, z * 0.06));
+        let mut h = (self.base)(p);
         for Site(c, half, level, margin) in &self.sites {
             let d = ((p - *c).abs() - *half).max(Vec2::ZERO).length();
             if d < *margin {
-                h = mix(*level + 0.05 * noise::value(SEED ^ 4, x * 0.2, z * 0.2), h, smooth(d / margin));
+                h = mix(*level + 0.05 * noise::value(self.seed ^ 4, x * 0.2, z * 0.2), h, smooth(d / margin));
             }
         }
-        // Banks and bed.
-        let bank = river_distance(p);
-        if bank < 13.0 {
-            h = mix(-0.85, h, smooth((bank - 3.5) / 9.5));
+        // Roads, level from side to side.
+        if let Some((d, level, width)) = self.lane(p) {
+            h = mix(level, h, smooth((d - width * 0.5 - 0.9) / 7.0));
         }
-        for c in &self.craters {
+        // Banks and bed.
+        let bank = (self.river)(p);
+        if bank < 30.0 {
+            // In high country the banks lie back far enough to climb out up (but for where a
+            // road comes down to its bridge).
+            let open = self.lane(p).map_or(1.0, |(d, _, width)| smooth((d - width * 0.5 - 1.5) / 6.0));
+            let run = 9.5 + ((h + 0.85) * 3.0 - 9.5).clamp(0.0, 17.0) * open * self.gentle;
+            h = mix(-0.85, h, smooth((bank - 3.5) / run));
+        }
+        for c in self.craters(p) {
             let d = p.distance(c.at) / c.r;
             if d < 1.5 {
                 h += if d < 1.0 { -c.depth * (1.0 - d * d) } else { 0.0 } + 0.28 * c.depth * (1.0 - ((d - 1.05) / 0.45).abs()).max(0.0);
@@ -290,32 +450,37 @@ impl Ground {
     }
 
     fn track(&self, p: Vec2) -> f32 {
-        self.tracks.iter().filter(|t| t.chunks(4).any(|c| c[0].distance_squared(p) < 3600.0)).flat_map(|t| t.windows(2)).map(|w| segment(p, w[0], w[1])).fold(f32::MAX, f32::min)
+        self.track_near.distance(p)
     }
 
     /// How churned up the ground is, 0 (turf) to 1 (mud).
     fn mud(&self, p: Vec2) -> f32 {
         let trench = 1.0 - smooth((self.trench(p) - 2.4) / 2.6);
-        let crater = self.craters.iter().map(|c| 1.0 - smooth((p.distance(c.at) / c.r - 0.8) / 0.8)).fold(0.0, f32::max);
-        // No man's land: worn thin between the lines, patchily.
-        let front = smooth((100.0 - p.x.abs()) / 40.0) * smooth((175.0 - p.y.abs()) / 60.0);
-        let worn = front * smooth((noise::fbm(SEED ^ 9, p.x * 0.035, p.y * 0.035, 3) + 0.12) * 2.6) * 0.8;
+        let crater = self.craters(p).map(|c| 1.0 - smooth((p.distance(c.at) / c.r - 0.8) / 0.8)).fold(0.0, f32::max);
+        // Worn thin between the lines, patchily.
+        let front = (self.front)(p);
+        let worn = front * smooth((noise::fbm(self.seed ^ 9, p.x * 0.035, p.y * 0.035, 3) + 0.12) * 2.6) * 0.8;
         trench.max(crater).max(worn)
     }
 }
 
-pub(super) fn height(x: f32, z: f32) -> f32 {
-    ground().height(Vec2::new(x, z))
+/// The ground of a battlefield layout.
+fn land(layout: Layout) -> &'static Ground {
+    if layout == Layout::BrokenCoast { coast::ground() } else { ground() }
+}
+
+pub(super) fn height(layout: Layout, x: f32, z: f32) -> f32 {
+    land(layout).height(Vec2::new(x, z))
 }
 
 /// The ground's colour (sRGB) at `p`, `y` up, on a slope of normal `up`.
-pub(super) fn color(p: Vec2, y: f32, up: f32, water: f32) -> [f32; 3] {
-    let g = ground();
+pub(super) fn color(layout: Layout, p: Vec2, y: f32, up: f32, water: f32) -> [f32; 3] {
+    let g = land(layout);
     let v = |r: f32, g: f32, b: f32| Vec3::new(r, g, b);
-    let blotch = noise::fbm(SEED ^ 5, p.x * 0.02, p.y * 0.02, 3);
+    let blotch = noise::fbm(g.seed ^ 5, p.x * 0.02, p.y * 0.02, 3);
     let mut c = v(0.33, 0.44, 0.22).lerp(v(0.50, 0.50, 0.27), smooth(blotch * 1.4 + 0.45));
     // Ploughland and stubble round the farm, in strips.
-    for (lo, hi, along_x, a, b) in FIELDS {
+    for (lo, hi, along_x, a, b) in g.fields.iter().copied() {
         if p.x > lo.0 && p.x < hi.0 && p.y > lo.1 && p.y < hi.1 {
             let u = if along_x { p.y } else { p.x };
             c = if (u / 1.25).rem_euclid(2.0) < 1.0 { Vec3::from(a) } else { Vec3::from(b) };
@@ -328,11 +493,16 @@ pub(super) fn color(p: Vec2, y: f32, up: f32, water: f32) -> [f32; 3] {
         let rut = 1.0 - smooth(((track - 1.1).abs() - 0.45) / 0.7);
         c = c.lerp(v(0.47, 0.39, 0.27), rut.max(0.45 * (1.0 - smooth((track - 1.6) / 1.2))));
     }
+    if let Some((yard, much)) = (g.yard)(p) {
+        // Hard standing worn into the grass at its edges, with weeds through it here and there.
+        let grain = noise::value(g.seed ^ 12, p.x * 0.9, p.y * 0.9) * 0.05;
+        let worn = smooth(noise::fbm(g.seed ^ 11, p.x * 0.06, p.y * 0.06, 3) * 1.6 + 0.9);
+        c = c.lerp(Vec3::from(yard) + grain, much * worn);
+    }
     if y < water + 0.7 {
         c = c.lerp(v(0.52, 0.47, 0.36), smooth((water + 0.7 - y) / 0.6));
     }
-    let rim = p.x.abs().max(p.y.abs());
-    let rock = smooth((0.80 - up) / 0.14) * smooth((rim - 255.0) / 12.0);
+    let rock = smooth((0.80 - up) / 0.14) * (g.bare)(p);
     c.lerp(v(0.45, 0.44, 0.42), rock).to_array()
 }
 
@@ -898,7 +1068,21 @@ impl World {
     fn trench_works(&mut self, rng: &mut Rng, s: f32) {
         let half = ground().trenches.len() / 2;
         let lines: Vec<Vec<Vec2>> = ground().trenches.iter().skip(if s > 0.0 { 0 } else { half }).take(half).cloned().collect();
+        self.dress_trenches(rng, &lines, s, |k| (k < 2 || k >= 4, k < 2));
+        for (x, z, open) in [(-124.0, -64.0, 2), (-124.0, 64.0, 2)] {
+            self.pillbox(Vec2::new(x + 10.0, z + if z < 0.0 { -3.0 } else { 2.0 }) * s, if s > 0.0 { open } else { 1 });
+        }
+        // The support line's dugouts: roofed shelters of logs and earth.
+        for z in [-25.0, 18.0] {
+            self.dugout(Vec2::new(-147.0, z) * s, s);
+        }
+    }
+
+    /// Boards, revetments, sandbags and wire along trenches facing east (`s` 1) or west (-1).
+    /// `with` says whether the k-th has sandbags along its lip, and wire out in front.
+    fn dress_trenches(&mut self, rng: &mut Rng, lines: &[Vec<Vec2>], s: f32, with: impl Fn(usize) -> (bool, bool)) {
         for (k, line) in lines.iter().enumerate() {
+            let (bags, wire) = with(k);
             for w in line.windows(2) {
                 let (a, b) = (w[0], w[1]);
                 let length = a.distance(b);
@@ -928,7 +1112,7 @@ impl World {
                 }
                 // Sandbags along the lip facing the enemy (and here and there behind).
                 let front = if (side.x * s) > 0.0 { side } else { -side };
-                if k < 2 || k >= 4 {
+                if bags {
                     let mut t = 1.5;
                     while t < length - 2.0 {
                         if rng.chance(0.62) {
@@ -939,17 +1123,10 @@ impl World {
                     }
                 }
                 // Wire, well out in front of the fire trench.
-                if k < 2 {
+                if wire {
                     self.barbed(a + dir * 1.0 + front * 13.0, b - dir * 3.5 + front * 13.0);
                 }
             }
-        }
-        for (x, z, open) in [(-124.0, -64.0, 2), (-124.0, 64.0, 2)] {
-            self.pillbox(Vec2::new(x + 10.0, z + if z < 0.0 { -3.0 } else { 2.0 }) * s, if s > 0.0 { open } else { 1 });
-        }
-        // The support line's dugouts: roofed shelters of logs and earth.
-        for z in [-25.0, 18.0] {
-            self.dugout(Vec2::new(-147.0, z) * s, s);
         }
     }
 
@@ -995,7 +1172,7 @@ impl World {
         let mut last: Option<Vec3> = None;
         for i in 0..=n {
             let p = a.lerp(b, i as f32 / n as f32);
-            if self.near_road(p, 1.5) || river_distance(p) < 8.0 || self.occupied(p, 0.4) {
+            if self.near_road(p, 1.5) || (land(self.recipe.layout).river)(p) < 8.0 || self.occupied(p, 0.4) {
                 last = None;
                 continue;
             }
@@ -1331,10 +1508,12 @@ impl World {
 
     /// Open ground with nothing on it, off the roads, out of the river, trenches and sites.
     fn clear_ground(&self, p: Vec2, margin: f32) -> bool {
-        river_distance(p) > 10.0
+        let g = land(self.recipe.layout);
+        (g.river)(p) > 10.0
+            && !g.towns.iter().any(|t| (p - t.0).abs().max_element() < t.1 + margin)
             && !self.near_road(p, margin + 0.6)
-            && ground().trench(p) > 3.4 + margin
-            && ground().track(p) > 1.4 + margin
+            && g.trench(p) > 3.4 + margin
+            && g.track(p) > 1.4 + margin
             && !self.in_area(p, margin + 1.0)
             && !self.occupied(p, margin)
     }
@@ -1342,7 +1521,7 @@ impl World {
     /// Woods in the corners and along the flanks, hedgerows, scrub and grass.
     fn valley_green(&mut self, rng: &mut Rng) {
         let wood = |p: Vec2| noise::fbm(SEED ^ 0x77, p.x * 0.014, p.y * 0.014, 2) + smooth((p.length() - 170.0) / 90.0) * 0.55 - if p.x.abs() < 105.0 && p.y.abs() < 175.0 { 0.55 } else { 0.0 };
-        let field = |p: Vec2| FIELDS.iter().any(|f| p.x > f.0.0 && p.x < f.1.0 && p.y > f.0.1 && p.y < f.1.1);
+        let field = |p: Vec2| ground().in_field(p);
         let base = |p: Vec2| p.x.abs() > 212.0 && (-46.0..108.0).contains(&(-p.x.signum() * p.y));
         let mut trees: Vec<Vec2> = Vec::new();
         for _ in 0..9000 {

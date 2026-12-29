@@ -543,7 +543,7 @@ fn move_parts(
     let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
     for (body, place, mut m) in &mut machines {
         let far = eye.distance(place.translation);
-        if far > 420.0 {
+        if far > if body.kind.flies() { 900.0 } else { 420.0 } {
             continue;
         }
         let spec = body.kind.spec();

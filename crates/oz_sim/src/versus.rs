@@ -42,8 +42,8 @@ pub const MAPS: u8 = 1 + Theme::ALL.len() as u8 + (Layout::VERSUS.len() - 1) as 
 
 /// The layout a map choice builds.
 pub fn choice_layout(choice: u8) -> Layout {
-    if choice == BATTLE_MAP {
-        return Layout::Battlefield;
+    if is_battle_map(choice) {
+        return Layout::WAR[((choice - BATTLE_MAP) as usize).min(Layout::WAR.len() - 1)];
     }
     let themes = Theme::ALL.len() as u8;
     if choice <= themes { Layout::Town } else { Layout::VERSUS[((choice - themes) as usize).min(Layout::VERSUS.len() - 1)] }
@@ -124,8 +124,13 @@ pub fn team_cap(size: MapSize) -> u8 {
 /// Co-op modes in the lobby: at most this many in the squad.
 pub const COOP_SQUAD: u8 = 4;
 
-/// Battlefield has one set map of its own; it is not among the versus [`MAPS`].
+/// Battlefield has set maps of its own ([`Layout::WAR`], from this number on); they are not
+/// among the versus [`MAPS`].
 pub const BATTLE_MAP: u8 = 250;
+
+pub fn is_battle_map(choice: u8) -> bool {
+    choice >= BATTLE_MAP
+}
 /// Players a Battlefield team can have, and has by default.
 pub const BATTLE_TEAM: u8 = 16;
 
@@ -137,7 +142,7 @@ pub fn seats(rules: &Rules) -> u8 {
 /// Which of the [`MAPS`] these rules play.
 pub fn map_choice(rules: &Rules) -> u8 {
     if rules.battle {
-        return BATTLE_MAP;
+        return BATTLE_MAP + Layout::WAR.iter().position(|l| *l == rules.recipe.layout).unwrap_or(0) as u8;
     }
     if rules.horde {
         return MAPS + Layout::HORDE.iter().position(|layout| *layout == rules.recipe.layout).unwrap_or(0) as u8;
@@ -150,8 +155,8 @@ pub fn map_choice(rules: &Rules) -> u8 {
 }
 
 pub fn map_title(choice: u8) -> &'static str {
-    if choice == BATTLE_MAP {
-        return Layout::Battlefield.title();
+    if is_battle_map(choice) {
+        return choice_layout(choice).title();
     }
     if choice >= MAPS {
         return Layout::HORDE.get((choice - MAPS) as usize).unwrap_or(&Layout::CinderWorks).title();
@@ -167,6 +172,9 @@ pub fn map_title(choice: u8) -> &'static str {
 /// The world for a map choice. Towns roll their streets from `seed`; fixed maps only take
 /// their weather from it.
 pub fn map_recipe(choice: u8, seed: u64, biome: Biome) -> WorldRecipe {
+    if is_battle_map(choice) {
+        return WorldRecipe::war(choice_layout(choice), Biome::IronShoals, Weather::Clear);
+    }
     if choice >= MAPS {
         let layout = Layout::HORDE.get((choice - MAPS) as usize).copied().unwrap_or(Layout::CinderWorks);
         return WorldRecipe::horde(layout);
@@ -316,6 +324,9 @@ pub fn rules_for_mode(modes: &Modes, mode: u8, current: &Rules, humans: [usize; 
     let def = modes.0.get(mode as usize).filter(|m| m.playable)?;
     let mut rules = (def.rules)(current.recipe.seed);
     rules.mode = mode;
+    if rules.battle && current.battle {
+        rules.recipe = current.recipe;
+    }
     if current.pvp && rules.pvp && !rules.extract && !current.extract && !rules.battle && !current.battle {
         rules.recipe = current.recipe;
         rules.map = current.map;
@@ -681,11 +692,11 @@ pub fn run_versus(
                         (true, true) => state.next_map = coop_mode(&modes, state.next_mode).map_or(0, |def| state.next_map % coop_maps(def)),
                         _ => {}
                     }
-                    // Battlefield brings its own map; past it, the lobby's map is back.
+                    // Battlefield brings its own maps; past it, the lobby's map is back.
                     if battle_mode(&modes, state.next_mode) {
-                        state.next_map = BATTLE_MAP;
-                    } else if state.next_map == BATTLE_MAP {
-                        state.next_map = Some(map_choice(&rules)).filter(|map| *map != BATTLE_MAP).unwrap_or(0);
+                        state.next_map = Some(map_choice(&rules)).filter(|map| is_battle_map(*map)).unwrap_or(BATTLE_MAP);
+                    } else if is_battle_map(state.next_map) {
+                        state.next_map = Some(map_choice(&rules)).filter(|map| !is_battle_map(*map)).unwrap_or(0);
                     }
                     let coop_now = coop_mode(&modes, state.next_mode).is_some();
                     if coop_now {
@@ -709,8 +720,11 @@ pub fn run_versus(
                     state.change_in = SETTLE;
                 }
             }
-            LobbyAction::Map(step) if host && !battle_mode(&modes, state.next_mode) && state.phase == Phase::Lobby && state.countdown <= 0.0 => {
-                if let Some(def) = coop_mode(&modes, state.next_mode) {
+            LobbyAction::Map(step) if host && state.phase == Phase::Lobby && state.countdown <= 0.0 => {
+                if battle_mode(&modes, state.next_mode) {
+                    let maps = Layout::WAR.len() as i32;
+                    state.next_map = BATTLE_MAP + (state.next_map.saturating_sub(BATTLE_MAP) as i32 + step as i32).rem_euclid(maps) as u8;
+                } else if let Some(def) = coop_mode(&modes, state.next_mode) {
                     state.next_map = (state.next_map as i32 + step as i32).rem_euclid(coop_maps(def) as i32) as u8;
                 } else {
                     // Through the maps of the same kind: the large town's themes, or the set maps.
@@ -790,6 +804,14 @@ pub fn run_versus(
             } else {
                 Some(base.clone())
             };
+            if let Some(next) = next.as_mut().filter(|next| next.battle) {
+                let was = next.recipe.layout;
+                next.recipe = map_recipe(state.next_map.max(BATTLE_MAP), next.recipe.seed, next.recipe.biome);
+                // The larger the ground, the larger the armies.
+                if next.recipe.layout != was {
+                    next.team_size = if next.recipe.layout == Layout::BrokenCoast { BATTLE_TEAM } else { next.team_size.min(BATTLE_TEAM - 4) }.max(humans_needed(next, humans));
+                }
+            }
             if let Some(next) = &mut next
                 && !next.battle
                 && (state.next_map != map_choice(next) || state.reroll)

@@ -530,9 +530,14 @@ The fixed maps:
     vault (a cluster of loot that trips an alarm when you raid it).
   * **Endless**: every round hostiles get tougher, more numerous and better
     shots, and prices rise a little, while your kit carries over.
-* **Battlefield** - two big teams (bots fill them) on one very large map of its
-  own: a village, a farm, a fort, a factory and a radio station to hold, with
-  trenches, a river, roads and an airfield in between.
+* **Battlefield** - two big teams (bots fill them) on very large maps of its own.
+  * **Iron Valley** (600 m across): a village, a farm, a fort, a factory and a
+    radio station to hold, with trenches, a river, roads and an airfield in
+    between.
+  * **Broken Coast** (1.5 km across, six times the ground, up to 16 a side):
+    seven points among a city of towers, a harbour, a railway yard, a suburb,
+    a farm, a factory and a hilltop, with two rivers to bridge between them.
+    Take a vehicle, or better still an aircraft.
   * **Deploy** from headquarters, any point your team holds, a garrison
     somebody built or a troop carrier.
   * **Supplies** come in with time, faster the more points you hold, and for

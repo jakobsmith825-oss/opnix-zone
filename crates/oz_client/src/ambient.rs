@@ -63,10 +63,10 @@ fn dress_world(mut commands: Commands, map: Res<Map>, rules: Res<Rules>, art: Re
             let height = rng.range(0.18, 0.42);
             let at = *tuft + Vec3::new(rng.range(-0.2, 0.2), -0.02, rng.range(-0.2, 0.2));
             let paint = if rng.chance(0.5) { Paint::Leaf } else { Paint::LeafLight };
-            grass.blade(&art, at, lean, height, paint);
+            grass.blade(at, lean, height, paint);
         }
     }
-    grass.spawn(&mut commands, &mut meshes, &art.lit, &art.unlit);
+    grass.spawn(&art, &mut commands, &mut meshes, &art.lit, &art.unlit);
 
     // Flags on their poles.
     for (i, top) in map.flags.iter().enumerate() {
@@ -82,11 +82,11 @@ fn dress_world(mut commands: Commands, map: Res<Map>, rules: Res<Rules>, art: Re
     // grey deck that rolls in when the weather turns. None over the horde maps: their night sky
     // is its own (see `dread`). A few shapes, shared, so they draw together.
     if map.horde.is_none() {
-        let shapes: Vec<_> = (0..5).map(|_| meshes.add(cloud_bank(&mut rng))).collect();
+        let shapes: Vec<_> = (0..5).map(|_| cloud_bank(&mut rng).map(|m| meshes.add(m))).collect();
         let [fair, grey] = [Color::srgb(0.95, 0.94, 0.92), Color::srgb(0.5, 0.54, 0.58)].map(|color| {
             materials.add(StandardMaterial { base_color: color, emissive: color.to_linear() * 0.25, perceptual_roughness: 1.0, reflectance: 0.0, ..default() })
         });
-        let (count, spread) = if map.war.is_some() { (90, 420.0) } else { (44, CLOUD_SPREAD) };
+        let (count, spread) = if map.recipe.half_extent > 500.0 { (260, 900.0) } else if map.war.is_some() { (90, 420.0) } else { (44, CLOUD_SPREAD) };
         for i in 0..count {
             let heavy = i % 11 >= 4;
             let at = Vec3::new(rng.range(-spread, spread), rng.range(74.0, 100.0), rng.range(-spread, spread));
@@ -94,7 +94,8 @@ fn dress_world(mut commands: Commands, map: Res<Map>, rules: Res<Rules>, art: Re
             commands.spawn((
                 MatchEntity,
                 Cloud { speed: rng.range(1.5, 3.5), heavy, spread },
-                Mesh3d(shapes[i % shapes.len()].clone()),
+                Mesh3d(shapes[i % shapes.len()][0].clone()),
+                crate::lod::Lod { levels: shapes[i % shapes.len()].iter().cloned().enumerate().map(|(k, m)| (k as f32 * PLAINER * size.max_element(), m)).collect(), now: 0 },
                 MeshMaterial3d(if heavy { grey.clone() } else { fair.clone() }),
                 Transform::from_translation(at).with_scale(size),
                 NotShadowCaster,
@@ -114,12 +115,23 @@ fn dress_world(mut commands: Commands, map: Res<Map>, rules: Res<Rules>, art: Re
 }
 
 /// A bank of cloud: flattened balls crowded along a flat-bottomed line, unit sized.
-fn cloud_bank(rng: &mut Rng) -> Mesh {
-    let mut bank: Option<Mesh> = None;
-    for i in 0..7 {
+/// Smooth, and with half the facets for when it is far away (see [`PLAINER`]).
+fn cloud_bank(rng: &mut Rng) -> [Mesh; 2] {
+    let puffs: Vec<[f32; 4]> = (0..7).map(|i| {
         let along = (i as f32 - 3.0) / 3.0;
         let r = (0.42 - 0.22 * along.abs()) * rng.range(0.85, 1.15);
-        let puff = Sphere::new(1.0).mesh().ico(2).expect("a coarse ball").scaled_by(Vec3::new(r, r * 1.5, r * 1.3)).translated_by(Vec3::new(along * 0.75, r * 0.7, rng.range(-0.3, 0.3)));
+        [along, r, r * 1.5, rng.range(-0.3, 0.3)]
+    }).collect();
+    [2, 1].map(|facets| bank_of(&puffs, facets))
+}
+
+/// How far the plainer cloud's surface is from the smooth one's, for one a metre across.
+const PLAINER: f32 = 0.028;
+
+fn bank_of(puffs: &[[f32; 4]], facets: u32) -> Mesh {
+    let mut bank: Option<Mesh> = None;
+    for &[along, r, tall, back] in puffs {
+        let puff = Sphere::new(1.0).mesh().ico(facets).expect("a coarse ball").scaled_by(Vec3::new(r, tall, r * 1.3)).translated_by(Vec3::new(along * 0.75, r * 0.7, back));
         match &mut bank {
             Some(bank) => bank.merge(&puff).expect("the same kind of mesh"),
             None => bank = Some(puff),
@@ -139,14 +151,10 @@ struct Shelter {
 
 impl Shelter {
     fn over(map: &oz_core::worldgen::World) -> Self {
-        let half = map.blocks.iter().fold(20.0f32, |h, b| h.max(b.aabb.min().x.abs()).max(b.aabb.max().x.abs()).max(b.aabb.min().z.abs()).max(b.aabb.max().z.abs())).min(400.0) + 1.0;
+        let half = map.blocks.iter().fold(20.0f32, |h, b| h.max(b.aabb.min().x.abs()).max(b.aabb.max().x.abs()).max(b.aabb.min().z.abs()).max(b.aabb.max().z.abs())).min(760.0) + 1.0;
         let side = (half * 2.0).ceil() as usize;
-        let mut shelter = Self { half, side, tops: vec![f32::MIN; side * side] };
-        for z in 0..side {
-            for x in 0..side {
-                shelter.tops[z * side + x] = map.height(x as f32 + 0.5 - half, z as f32 + 0.5 - half).max(map.water);
-            }
-        }
+        let rows = oz_core::spread::spread(side, |z| (0..side).map(|x| map.height(x as f32 + 0.5 - half, z as f32 + 0.5 - half).max(map.water)).collect::<Vec<_>>());
+        let mut shelter = Self { half, side, tops: rows.concat() };
         for block in &map.blocks {
             shelter.cover(block.aabb.min(), block.aabb.max());
         }

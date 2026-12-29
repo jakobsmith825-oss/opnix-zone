@@ -184,6 +184,8 @@ pub struct StaticWorld {
     /// Under a ramp: not stood on (see [`Ramp`]).
     covered: Vec<bool>,
     ramps: Vec<Ramp>,
+    /// Which ramps are over each cell.
+    ramp_cells: Vec<Vec<u32>>,
     materials: Vec<Material>,
     cell: f32,
     half: f32,
@@ -195,7 +197,7 @@ impl StaticWorld {
     pub fn new(half_extent: f32) -> Self {
         let cell = 4.0;
         let side = (2.0 * half_extent / cell).ceil() as usize + 1;
-        Self { boxes: Vec::new(), covered: Vec::new(), ramps: Vec::new(), materials: Vec::new(), cell, half: half_extent, side, cells: vec![Vec::new(); side * side] }
+        Self { boxes: Vec::new(), covered: Vec::new(), ramps: Vec::new(), ramp_cells: vec![Vec::new(); side * side], materials: Vec::new(), cell, half: half_extent, side, cells: vec![Vec::new(); side * side] }
     }
 
     fn coord(&self, v: f32) -> usize {
@@ -249,12 +251,25 @@ impl StaticWorld {
     /// Adds a smooth slope to stand on (see [`Ramp`]), after the boxes it covers. A map
     /// has a few dozen at most, so they are not bucketed.
     pub fn add_ramp(&mut self, ramp: Ramp) {
-        for (b, covered) in self.boxes.iter().zip(&mut self.covered) {
-            let (lo, hi) = (b.min(), b.max());
-            let inside = lo.x >= ramp.min.x - 0.01 && hi.x <= ramp.max.x + 0.01 && lo.z >= ramp.min.y - 0.01 && hi.z <= ramp.max.y + 0.01;
-            *covered |= inside && b.top() >= ramp.bottom - 0.01 && b.top() <= ramp.top + 0.01;
+        for cz in self.coord(ramp.min.y)..=self.coord(ramp.max.y) {
+            for cx in self.coord(ramp.min.x)..=self.coord(ramp.max.x) {
+                let cell = cz * self.side + cx;
+                self.ramp_cells[cell].push(self.ramps.len() as u32);
+                for &i in &self.cells[cell] {
+                    let b = &self.boxes[i as usize];
+                    let (lo, hi) = (b.min(), b.max());
+                    let inside = lo.x >= ramp.min.x - 0.01 && hi.x <= ramp.max.x + 0.01 && lo.z >= ramp.min.y - 0.01 && hi.z <= ramp.max.y + 0.01;
+                    self.covered[i as usize] |= inside && b.top() >= ramp.bottom - 0.01 && b.top() <= ramp.top + 0.01;
+                }
+            }
         }
         self.ramps.push(ramp);
+    }
+
+    /// The ramps whose cells overlap the circle (one may come up more than once).
+    fn ramps_near(&self, x: f32, z: f32, radius: f32) -> impl Iterator<Item = &Ramp> {
+        let (xs, zs) = (self.coord(x - radius)..=self.coord(x + radius), self.coord(z - radius)..=self.coord(z + radius));
+        zs.flat_map(move |cz| xs.clone().flat_map(move |cx| &self.ramp_cells[cz * self.side + cx])).map(|i| &self.ramps[*i as usize])
     }
 
     /// Visits boxes whose cells overlap the circle (x, z, radius). A box may be visited more than once.
@@ -326,9 +341,9 @@ impl StaticWorld {
                 best = best.max(b.top());
             }
         });
-        let on_ramp = self.ramps.iter().any(|r| r.touches(x, z, 0.02));
+        let on_ramp = self.ramps_near(x, z, 0.02).any(|r| r.touches(x, z, 0.02));
         let reach = if on_ramp { 0.02 } else { radius };
-        for ramp in self.ramps.iter().filter(|r| r.touches(x, z, reach)) {
+        for ramp in self.ramps_near(x, z, reach).filter(|r| r.touches(x, z, reach)) {
             let h = ramp.height(x, z);
             if h <= feet + STEP {
                 best = best.max(h);
@@ -341,7 +356,7 @@ impl StaticWorld {
     /// which hold nobody up), the height of the slope over it.
     pub fn roof_over(&self, x: f32, z: f32, feet: f32) -> Option<f32> {
         let over = |r: &&Ramp| r.touches(x, z, 0.0) && feet > r.bottom + 0.05 && feet + STEP < r.height(x, z);
-        let top = self.ramps.iter().filter(over).map(|r| r.height(x, z)).reduce(f32::max)?;
+        let top = self.ramps_near(x, z, 0.0).filter(over).map(|r| r.height(x, z)).reduce(f32::max)?;
         let mut inside = false;
         self.near(x, z, 0.1, |i, b| inside |= self.covered[i] && b.touches(x, z, 0.1) && b.bottom() < feet + 0.5 && b.top() > feet + 0.05);
         inside.then_some(top)

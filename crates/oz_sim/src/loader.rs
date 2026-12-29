@@ -8,12 +8,33 @@ use crate::state::{MatchState, Rules};
 use bevy::prelude::*;
 use oz_core::worldgen::{World as GameMap, WorldRecipe};
 use std::sync::{Arc, Mutex, mpsc};
+use crate::{nav::Nav, war::crew::Roads};
+use oz_core::collide::StaticWorld;
 
 #[derive(Resource, Default)]
 pub struct WorldLoader {
     enabled: bool,
-    job: Option<(WorldRecipe, Mutex<mpsc::Receiver<GameMap>>)>,
+    job: Option<(WorldRecipe, Mutex<mpsc::Receiver<(Arc<GameMap>, Option<Ways>)>>)>,
     ready: Option<(WorldRecipe, Arc<GameMap>)>,
+    /// For the last world built, or left.
+    ways: Option<(Arc<GameMap>, Ways)>,
+}
+
+/// How to get about a world: worked out along with it, as on the largest maps that takes
+/// longer than the world itself.
+struct Ways {
+    statics: Option<StaticWorld>,
+    nav: Option<Nav>,
+    roads: Option<Roads>,
+}
+
+impl Ways {
+    fn of(map: &GameMap) -> Self {
+        let statics = map.statics();
+        let nav = Nav::build(map, &statics);
+        let roads = map.war.is_some().then(|| Roads::survey(map, &statics));
+        Self { statics: Some(statics), nav: Some(nav), roads }
+    }
 }
 
 impl WorldLoader {
@@ -30,8 +51,9 @@ impl WorldLoader {
         if let Some((built, receiver)) = &self.job {
             let result = receiver.lock().expect("one reader").try_recv();
             match result {
-                Ok(world) => {
-                    self.ready = Some((*built, Arc::new(world)));
+                Ok((world, ways)) => {
+                    self.ways = ways.map(|ways| (world.clone(), ways));
+                    self.ready = Some((*built, world));
                     self.job = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => return true,
@@ -45,13 +67,16 @@ impl WorldLoader {
                 return false;
             }
         }
+        self.ways = None;
         let (sender, receiver) = mpsc::channel();
         let wanted = *recipe;
         let started = std::thread::Builder::new().name("world builder".into()).spawn(move || {
             let world = GameMap::generate(wanted);
             // The slow part of drawing it, too.
             world.drawn();
-            let _ = sender.send(world);
+            // Only the maps in the open: indoors the bots' ways depend on the mode's furniture.
+            let ways = world.war.is_some().then(|| Ways::of(&world));
+            let _ = sender.send((Arc::new(world), ways));
         });
         if started.is_err() {
             return false;
@@ -62,6 +87,26 @@ impl WorldLoader {
 
     fn has(&self, recipe: &WorldRecipe) -> bool {
         self.ready.as_ref().is_some_and(|(built, _)| built == recipe)
+    }
+
+    /// The collision and the paths of this world, if they were worked out with it.
+    pub fn take_ways(&mut self, map: &Arc<GameMap>) -> (Option<StaticWorld>, Option<Nav>) {
+        match &mut self.ways {
+            Some((of, ways)) if Arc::ptr_eq(of, map) => (ways.statics.take(), ways.nav.take()),
+            _ => (None, None),
+        }
+    }
+
+    pub fn take_roads(&mut self, map: &Arc<GameMap>) -> Option<Roads> {
+        self.ways.as_mut().filter(|(of, _)| Arc::ptr_eq(of, map)).and_then(|(_, ways)| ways.roads.take())
+    }
+
+    /// The match is over; the next is quite likely on the same ground.
+    pub fn keep_nav(&mut self, map: &Arc<GameMap>, mut nav: Nav) {
+        if self.enabled && map.war.is_some() {
+            nav.shut_off(Vec::new());
+            self.ways = Some((map.clone(), Ways { statics: None, nav: Some(nav), roads: None }));
+        }
     }
 
     /// The finished world, if this is the one that was built.

@@ -282,16 +282,22 @@ pub fn skyline(map: &GameMap, statics: &StaticWorld, p: Vec2) -> f32 {
 mod tests {
     use super::*;
     use crate::war::{crew::Pilot, pilots};
-    use oz_core::worldgen::{Biome, Weather, WorldRecipe};
-    use std::sync::OnceLock;
+    use oz_core::worldgen::{Biome, Layout, Weather, WorldRecipe};
+    use std::{cell::Cell, sync::OnceLock};
 
     const DT: f32 = 1.0 / 30.0;
     const FLYERS: [Kind; 4] = [Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet];
 
+    thread_local! {
+        /// Which of [`Layout::WAR`] this test flies over.
+        static OVER: Cell<usize> = const { Cell::new(0) };
+    }
+
     fn field() -> &'static (GameMap, StaticWorld) {
-        static FIELD: OnceLock<(GameMap, StaticWorld)> = OnceLock::new();
-        FIELD.get_or_init(|| {
-            let map = GameMap::generate(WorldRecipe::battlefield(Biome::IronShoals, Weather::Clear));
+        static FIELDS: [OnceLock<(GameMap, StaticWorld)>; Layout::WAR.len()] = [const { OnceLock::new() }; Layout::WAR.len()];
+        let over = OVER.get();
+        FIELDS[over].get_or_init(|| {
+            let map = GameMap::generate(WorldRecipe::war(Layout::WAR[over], Biome::IronShoals, Weather::Clear));
             let statics = map.statics();
             (map, statics)
         })
@@ -426,6 +432,16 @@ mod tests {
     /// things.
     #[test]
     fn bots_can_fly() {
+        fly_everywhere(75.0);
+    }
+
+    #[test]
+    fn bots_can_fly_over_the_coast() {
+        OVER.set(1);
+        fly_everywhere(130.0);
+    }
+
+    fn fly_everywhere(secs: f32) {
         let (map, statics) = field();
         let war = map.war.as_ref().unwrap();
         let mut worst = String::new();
@@ -445,12 +461,15 @@ mod tests {
                     (pilot.goal, pilot.waited) = (Some(goal), 99.0);
                     let mut input = crate::player::PlayerInput { yaw: v.yaw, ..default() };
                     let (mut near, mut hurt, mut runs, mut was_near, mut down) = (f32::MAX, 0.0, 0, false, false);
-                    for n in 0..(75.0 / DT) as usize {
+                    for n in 0..(secs / DT) as usize {
                         pilot.think = 9.0;
                         input.buttons = 0;
                         input.movement = Vec2::ZERO;
                         pilots::fly((map, statics), &v, team, &mut input, &mut pilot, &state, &mut rng, None, n as f32 * DT, DT);
                         v.fly(map, statics, &[], Some(Stick::from_input(&input)), DT);
+                        if v.crash > 0.0 && std::env::var("FLY_DEBUG").is_ok() {
+                            eprintln!("  {kind:?} hits at {:.0} going {:.0}, t {:.1}, away {}, spot {:?}", v.pos, v.vel, n as f32 * DT, pilot.away, pilot.spot);
+                        }
                         hurt += std::mem::take(&mut v.crash);
                         let d = v.pos.xz().distance(at.xz());
                         near = near.min(d);

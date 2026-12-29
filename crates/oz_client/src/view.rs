@@ -23,6 +23,8 @@ use oz_sim::prelude::*;
 use std::f32::consts::PI;
 
 pub const BASE_FOV: f32 = 70.0;
+/// Nothing past here is drawn (the haze has it by then; the biggest map sees further).
+const FAR: f32 = 600.0;
 
 /// The widest anything is seen, side to side, in degrees. Past this the edges of a very wide
 /// screen are only smears, and all of it has to be drawn.
@@ -390,7 +392,7 @@ fn middle(model: &BlockModel) -> Vec3 {
 }
 
 /// Spawned by `scene` once the sky exists.
-pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<Sky>, art: Res<Art>, settings: Res<Settings>, mut view: ResMut<ViewState>, mut meshes: ResMut<Assets<Mesh>>) {
+pub fn spawn_camera(mut commands: Commands, map: Res<Map>, target: Res<WorldTarget>, sky: Res<Sky>, art: Res<Art>, settings: Res<Settings>, mut view: ResMut<ViewState>, mut meshes: ResMut<Assets<Mesh>>) {
     *view = ViewState::default();
     // A robot forearm and hand, and a grenade to put in it.
     let arm = art.bake(
@@ -409,7 +411,7 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
             WorldCamera,
             Camera3d::default(),
             Camera { target: RenderTarget::Image(target.0.clone().into()), order: 0, hdr: settings.glow, ..default() },
-            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: 600.0, ..default() }),
+            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.half_extent > 500.0 { FAR * 2.6 } else { FAR }, ..default() }),
             Msaa::Off,
             Tonemapping::Reinhard,
             Retro { enabled: f32::from(u8::from(settings.dither)), ..default() },
@@ -1295,7 +1297,7 @@ mod tests {
 
     /// Pixels from the screen centre at which a camera-space point is drawn.
     fn on_screen(point: Vec3, fov: f32) -> Vec2 {
-        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: 600.0 };
+        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: FAR };
         let clip = projection.get_clip_from_view() * point.extend(1.0);
         assert!(clip.w > 0.1, "{point} is behind the near plane");
         clip.truncate().truncate() / clip.w * SCREEN * 0.5

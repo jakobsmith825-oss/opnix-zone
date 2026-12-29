@@ -2,15 +2,16 @@
 //! Anyone can join with the normal client (`iron_town --join ADDRESS`).
 //!
 //! ```text
-//! iron_server [--teams N] [--score N] [--port PORT] [--seed SEED] [--lobby SECONDS]
+//! iron_server [--battlefield [--map "BROKEN COAST"]] [--teams N] [--score N] [--port PORT] [--seed SEED] [--lobby SECONDS]
 //! ```
 //! With no host player in the room, the server starts each match itself after
 //! `--lobby` seconds (default 20), giving people time to join and pick a class.
 
 use bevy::{app::ScheduleRunnerPlugin, prelude::*};
-use crate::{IronTownPlugin, deathmatch_rules};
+use crate::{IronTownPlugin, battlefield_rules, deathmatch_rules};
+use oz_core::worldgen::{Layout, WorldRecipe};
 use oz_net::DEFAULT_PORT;
-use oz_sim::{net, prelude::*};
+use oz_sim::{net, prelude::*, versus};
 use std::time::Duration;
 
 #[derive(Resource)]
@@ -21,8 +22,17 @@ pub fn run(configure: impl FnOnce(&mut App, ScheduleRunnerPlugin)) {
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     let number = |flag: &str| value(flag).and_then(|v| v.parse::<u64>().ok());
     let port = number("--port").map_or(DEFAULT_PORT, |p| p as u16);
-    let mut rules = deathmatch_rules(number("--seed").unwrap_or(0x1205));
-    rules.team_size = number("--teams").map_or(4, |t| t.clamp(1, 6) as u8);
+    let seed = number("--seed").unwrap_or(0x1205);
+    let mut rules = if args.iter().any(|a| a == "--battlefield") { battlefield_rules(seed) } else { deathmatch_rules(seed) };
+    if rules.battle && let Some(name) = value("--map") {
+        let squash = |m: &str| m.replace([' ', '-', '_'], "").to_ascii_uppercase();
+        let Some(layout) = Layout::WAR.into_iter().find(|l| squash(l.title()) == squash(&name)) else {
+            eprintln!("no battlefield map called {name}: there are {}", Layout::WAR.map(|l| l.title()).join(", "));
+            return;
+        };
+        rules.recipe = WorldRecipe::war(layout, rules.recipe.biome, rules.recipe.weather);
+    }
+    rules.team_size = number("--teams").map_or(rules.team_size, |t| t.clamp(1, versus::seats(&rules) as u64) as u8);
     rules.score_limit = number("--score").map_or(rules.score_limit, |s| s as u32);
     let wait = number("--lobby").map_or(20.0, |s| s as f32);
 

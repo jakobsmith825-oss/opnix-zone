@@ -385,7 +385,7 @@ impl World {
         // Far from anywhere a player goes, squares of [`COARSE`] cells are drawn as one: level
         // them to just that.
         let blocks = (side - 1) / COARSE;
-        self.coarse = vec![false; blocks * blocks];
+        self.coarse = vec![1; blocks * blocks];
         for bz in 0..blocks {
             for bx in 0..blocks {
                 let point = |dx: usize, dz: usize| (bz * COARSE + dz) * side + bx * COARSE + dx;
@@ -393,7 +393,7 @@ impl World {
                 if corners.iter().any(|c| self.rock[*c] < 12.0) {
                     continue;
                 }
-                self.coarse[bz * blocks + bx] = true;
+                self.coarse[bz * blocks + bx] = COARSE as u8;
                 let [a, b, c, d] = corners.map(|i| self.heights[i]);
                 for dz in 0..=COARSE {
                     for dx in 0..=COARSE {

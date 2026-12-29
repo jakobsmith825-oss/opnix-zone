@@ -68,7 +68,7 @@ impl Tier {
 
 #[derive(Default)]
 struct Tile {
-    mesh: MeshBuilder,
+    pieces: Vec<Piece>,
     /// Thickness of the thickest piece in it.
     thickness: f32,
 }
@@ -79,39 +79,58 @@ pub struct Statics {
     tiles: HashMap<(Tier, bool, i32, i32), Tile>,
 }
 
+/// Something to be merged into a tile. (Sorted into tiles first, then built a tile to a core.)
+enum Piece {
+    Part(Part, Transform),
+    Roof(Hull),
+    Flat([Vec3; 3], Paint),
+    Box(Vec3, Vec3, Paint, u8),
+}
+
+impl Piece {
+    fn build(&self, art: &Art, mesh: &mut MeshBuilder) {
+        match self {
+            Self::Part(part, at) => art.add_part(mesh, part, *at),
+            Self::Roof(hull) => art.add_hull(mesh, hull, Transform::IDENTITY),
+            Self::Flat(corners, paint) => art.add_triangle(mesh, *corners, *paint),
+            Self::Box(center, half, paint, skip) => art.add_box(mesh, *center, *half, *paint, *skip),
+        }
+    }
+}
+
 impl Statics {
-    fn tile(&mut self, at: Vec3, size: Vec3, unlit: bool) -> &mut MeshBuilder {
+    fn tile(&mut self, at: Vec3, size: Vec3, unlit: bool) -> &mut Vec<Piece> {
         let (tier, thickness) = Tier::of(size);
         let side = tier.side();
         let tile = self.tiles.entry((tier, unlit, (at.x / side).floor() as i32, (at.z / side).floor() as i32)).or_default();
         tile.thickness = tile.thickness.max(thickness);
-        &mut tile.mesh
+        &mut tile.pieces
     }
 
-    pub fn part(&mut self, art: &Art, part: &Part, transform: Transform) {
-        art.add_part(self.tile(transform.transform_point(part.pos), part.size, part.paint.unlit()), part, transform);
+    pub fn part(&mut self, part: &Part, transform: Transform) {
+        self.tile(transform.transform_point(part.pos), part.size, part.paint.unlit()).push(Piece::Part(*part, transform));
     }
 
-    pub fn model(&mut self, art: &Art, model: &BlockModel, transform: Transform) {
+    pub fn model(&mut self, model: &BlockModel, transform: Transform) {
         for part in &model.parts {
-            self.part(art, part, transform);
+            self.part(part, transform);
         }
     }
 
-    pub fn roof(&mut self, art: &Art, roof: &Hull) {
+    pub fn roof(&mut self, roof: &Hull) {
         let (low, high) = roof.points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
-        art.add_hull(self.tile((low + high) * 0.5, high - low, roof.paint.unlit()), roof, Transform::IDENTITY);
+        self.tile((low + high) * 0.5, high - low, roof.paint.unlit()).push(Piece::Roof(roof.clone()));
     }
 
     /// Road and painted ground: flat, so its thickness is its narrow side.
-    pub fn paving(&mut self, art: &Art, triangle: [Vec3; 3], paint: Paint) {
+    pub fn paving(&mut self, triangle: [Vec3; 3], paint: Paint) {
         let at = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
-        art.add_triangle(self.tile(at, Vec3::new(1.0, 0.0, 1.0), paint.unlit()), triangle, paint);
+        self.tile(at, Vec3::new(1.0, 0.0, 1.0), paint.unlit()).push(Piece::Flat(triangle, paint));
     }
 
     /// A blade of grass: three narrow sides leaning to a point. Blades come in tufts, which are
     /// seen from further than one blade would be.
-    pub fn blade(&mut self, art: &Art, foot: Vec3, lean: Quat, height: f32, paint: Paint) {
+    pub fn blade(&mut self, foot: Vec3, lean: Quat, height: f32, paint: Paint) {
         const WIDTH: f32 = 0.034;
         const TUFT: f32 = 0.07;
         let tip = foot + lean * Vec3::Y * height;
@@ -119,37 +138,41 @@ impl Statics {
             let (sin, cos) = (n as f32 * std::f32::consts::TAU / 3.0).sin_cos();
             foot + lean * Vec3::new(sin * WIDTH, 0.0, cos * WIDTH)
         };
-        let mesh = self.tile(foot, Vec3::new(TUFT, height, TUFT), false);
+        let tile = self.tile(foot, Vec3::new(TUFT, height, TUFT), false);
         for n in 0..3 {
-            art.add_triangle(mesh, [corner(n), corner(n + 1), tip], paint);
+            tile.push(Piece::Flat([corner(n), corner(n + 1), tip], paint));
         }
     }
 
     /// Every block of the map (as `drawn`: see `World::drawn_blocks`), minus the faces nobody
     /// can see.
-    pub fn blocks(&mut self, art: &Art, map: &Map, drawn: &[Part]) {
+    pub fn blocks(&mut self, map: &Map, drawn: &[Part]) {
         let (blocks, boxes): (Vec<&Block>, Vec<Aabb>) =
             map.blocks.iter().zip(drawn).filter(|(b, _)| !b.hidden).map(|(b, part)| (b, Aabb::new(part.pos, part.size * 0.5))).unzip();
         // (Turned ones are drawn as parts; for the rest they hide nothing.)
         let (turned, square): (Vec<_>, Vec<_>) = blocks.iter().copied().zip(boxes).zip(map.blocks.iter().zip(drawn).filter(|(b, _)| !b.hidden).map(|(_, p)| p)).partition(|((b, _), _)| b.aabb.yaw != 0.0);
         for (_, part) in turned {
-            self.part(art, part, Transform::IDENTITY);
+            self.part(part, Transform::IDENTITY);
         }
         let (blocks, boxes): (Vec<&Block>, Vec<Aabb>) = square.into_iter().map(|(pair, _)| pair).unzip();
         let hidden = hidden_faces(&boxes, |x, z| map.height(x, z));
         for ((block, drawn), skip) in blocks.iter().zip(&boxes).zip(hidden) {
             if skip != 0b11_1111 {
-                art.add_box(self.tile(drawn.center, drawn.half * 2.0, block.paint.unlit()), drawn.center, drawn.half, block.paint, skip);
+                self.tile(drawn.center, drawn.half * 2.0, block.paint.unlit()).push(Piece::Box(drawn.center, drawn.half, block.paint, skip));
             }
         }
     }
 
-    pub fn spawn<M: Material>(self, commands: &mut Commands, meshes: &mut Assets<Mesh>, lit: &Handle<M>, unlit: &Handle<StandardMaterial>) {
-        for ((tier, glows, ..), tile) in self.tiles {
-            if tile.mesh.is_empty() {
-                continue;
-            }
-            let mut entity = commands.spawn((MatchEntity, tier, Mesh3d(meshes.add(tile.mesh.build())), Transform::IDENTITY));
+    pub fn spawn<M: Material>(self, art: &Art, commands: &mut Commands, meshes: &mut Assets<Mesh>, lit: &Handle<M>, unlit: &Handle<StandardMaterial>) {
+        let tiles: Vec<_> = self.tiles.into_iter().collect();
+        let built = oz_core::spread::spread(tiles.len(), |i| {
+            let mut mesh = MeshBuilder::default();
+            tiles[i].1.pieces.iter().for_each(|piece| piece.build(art, &mut mesh));
+            mesh.build_fixed()
+        });
+        for (((tier, glows, ..), tile), built) in tiles.into_iter().zip(built) {
+            let Some((mesh, bounds)) = built else { continue };
+            let mut entity = commands.spawn((MatchEntity, tier, Mesh3d(meshes.add(mesh)), bounds, Transform::IDENTITY));
             if glows {
                 entity.insert(MeshMaterial3d(unlit.clone()));
             } else {
