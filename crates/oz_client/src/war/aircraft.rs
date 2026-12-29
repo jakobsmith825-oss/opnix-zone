@@ -184,8 +184,26 @@ pub(super) fn gunship(team: u8) -> Vec<Piece> {
         }
         m.tube(skin, [-w * 0.8, top, z[1]], [w * 0.8, top, z[1]], 0.05).tube(skin, [-w * 0.8, top, z[2]], [w * 0.8, top, z[2]], 0.05).tube(skin, [-w, low, z[0]], [w, low, z[0]], 0.05)
     };
-    m = glass(m, [-2.35, -1.85, -1.1, -0.75], 1.52, 2.02, 0.44);
-    m = glass(m, [-1.0, -0.62, 0.2, 0.62], 1.92, 2.48, 0.46);
+    // Each cockpit has its own canopy; under it a dark tub, the back of a seat, a panel.
+    let canopies = [glass(BlockModel::new(), [-1.0, -0.62, 0.2, 0.62], 1.92, 2.48, 0.46), glass(BlockModel::new(), [-2.35, -1.85, -1.1, -0.75], 1.52, 2.02, 0.44)];
+    for (y, z, long) in [(1.925, -0.16, 1.2), (1.525, -1.5, 1.2)] {
+        m = m
+            .cube(Paint::Dark, [0.0, y - 0.03, z], [0.78, 0.06, long])
+            .cube(dark, [0.0, y + 0.13, z + 0.4], [0.4, 0.3, 0.09])
+            .cube(Paint::Olive, [0.0, y + 0.32, z + 0.42], [0.22, 0.12, 0.08])
+            .slant(dark, [0.0, y + 0.08, z - long * 0.42], [0.5, 0.18, 0.12], [24.0, 0.0, 0.0])
+            .slant(Paint::Screen, [0.0, y + 0.1, z - long * 0.42 + 0.066], [0.36, 0.1, 0.01], [24.0, 0.0, 0.0]);
+        for s in [-1.0f32, 1.0] {
+            m = m.cube(skin, [s * 0.42, y - 0.02, z], [0.07, 0.1, long]);
+        }
+    }
+    // Steps up its sides, and rails to hold on to.
+    for s in [-1.0f32, 1.0] {
+        for (x, y, z) in [(0.6, 0.7, -0.33), (0.6, 1.28, -0.07), (0.54, 0.62, -1.63)] {
+            m = m.cube(steel, [s * x, y - 0.02, z], [0.24, 0.035, 0.24]).cube(dark, [s * (x - 0.06), y - 0.09, z], [0.1, 0.1, 0.05]);
+        }
+        m = m.tube(steel, [s * 0.5, 1.84, -0.7], [s * 0.5, 1.84, 0.3], 0.03);
+    }
     // Sights in a ball on the nose.
     m = m
         .cylinder(steel, [0.0, 1.38, -2.72], [0.44, 0.2, 0.44])
@@ -249,7 +267,10 @@ pub(super) fn gunship(team: u8) -> Vec<Piece> {
     out.push(piece(Role::Fixed, Mount::Hull, [0.0, 1.74, 3.0], t));
     out.push(piece(Role::Rotor { rate: 24.0, tail: false }, Mount::Hull, [0.0, 3.5, 0.0], rotor(4, 5.5, 0.32, false)));
     out.push(piece(Role::Rotor { rate: 46.0, tail: true }, Mount::Hull, [0.28, 3.24, 6.6], rotor(4, 0.95, 0.15, true)));
-    // The lids of both cockpits lift.
+    // The lids of both cockpits tip over.
+    for (seat, (lid, (y, z, wide))) in canopies.into_iter().zip([(1.92, -0.19, 0.46), (1.52, -1.55, 0.44)]).enumerate() {
+        out.push(piece(Role::Canopy { wide, open: 1.65, seat }, Mount::Hull, [0.0, y, z], super::machines::from(lid, Vec3::new(0.0, y, z))));
+    }
     // The gun under the chin.
     let pivot = Kind::Gunship.spec().seats[1].pivot.to_array();
     out.push(piece(Role::Turret, Mount::Hull, pivot, BlockModel::new().cylinder(steel, [0.0, 0.12, 0.0], [0.42, 0.16, 0.42]).cube(dark, [0.15, -0.02, 0.0], [0.06, 0.22, 0.26]).cube(dark, [-0.15, -0.02, 0.0], [0.06, 0.22, 0.26])));
@@ -325,7 +346,7 @@ pub(super) fn transport(team: u8) -> Vec<Piece> {
             .tube(skin, [s * 1.2, 1.56, -2.72], [s * 1.0, 2.52, -2.28], 0.07)
             .tube(dark, [s * 0.2, 1.52, -3.44], [s * 0.6, 1.8, -3.16], 0.025)
             .roundel(team, Vec3::new(s * 1.19, 1.6, 3.0), Vec3::new(s, 0.0, 0.52), 0.6)
-            .figures("12", Vec3::new(s * 1.265, 1.16, -2.2), Vec3::NEG_Z * s, Vec3::Y, 0.36)
+            .hull_points(Paint::Dark, &[[s * 1.1, 0.76, -2.78], [s * 1.1, 0.76, -2.04], [s * 1.262, 1.3, -2.78], [s * 1.262, 1.3, -2.04], [s * 1.06, 2.3, -2.36], [s * 1.06, 2.3, -2.04], [s * 1.24, 1.6, -2.74], [s * 1.24, 1.6, -2.04]])
             .slab(mark(team), s * 1.28, s * 1.31, &[[0.52, -1.7], [0.7, -1.7], [0.7, 1.66], [0.52, 1.66]]);
         // Seats in the cabin's middle, back to back, for whoever is not in the doorway.
         for z in [0.25, 1.05] {
@@ -336,6 +357,24 @@ pub(super) fn transport(team: u8) -> Vec<Piece> {
     m = m.cube(Paint::Canvas, [0.0, 1.5, 0.62], [0.06, 0.7, 1.5]).tube(dark, [0.0, 0.62, -3.8], [0.0, 0.5, -4.3], 0.05).cube(mark(team), [0.0, 2.83, -1.62], [1.1, 0.02, 0.24]);
     let _ = spec;
     let mut out = vec![piece(Role::Fixed, Mount::Hull, [0.0; 3], m)];
+    // The pilots' doors, hinged at the front; behind each it is dark.
+    for (s, seats) in [(-1.0f32, 0b1), (1.0, 0b1000_0000)] {
+        let hinge = Vec3::new(s * 1.2, 0.0, -2.86);
+        let door = BlockModel::new()
+            .hull_points(skin, &[[s * 1.23, 0.72, -2.86], [s * 1.25, 0.72, -1.98], [s * 1.285, 1.3, -2.86], [s * 1.33, 1.3, -1.98], [s * 1.25, 1.62, -2.8], [s * 1.28, 1.7, -1.98], [s * 1.17, 0.72, -2.86], [s * 1.19, 0.72, -1.98], [s * 1.2, 1.6, -2.8], [s * 1.22, 1.68, -1.98]])
+            .hull_points(Paint::Glass, &[[s * 1.25, 1.64, -2.76], [s * 1.28, 1.72, -2.02], [s * 1.06, 2.36, -2.34], [s * 1.12, 2.4, -2.02], [s * 1.22, 1.64, -2.76], [s * 1.25, 1.7, -2.02], [s * 1.03, 2.35, -2.34], [s * 1.09, 2.39, -2.02]])
+            .tube(skin, [s * 1.255, 1.64, -2.78], [s * 1.07, 2.42, -2.34], 0.055)
+            .tube(skin, [s * 1.285, 1.7, -1.99], [s * 1.12, 2.44, -1.99], 0.055)
+            .tube(skin, [s * 1.07, 2.41, -2.36], [s * 1.12, 2.43, -1.98], 0.055)
+            .tube(skin, [s * 1.255, 1.64, -2.78], [s * 1.285, 1.7, -1.99], 0.055)
+            .slant(Paint::Iron, [s * 1.33, 1.42, -2.12], [0.04, 0.05, 0.18], [0.0; 3])
+            .figures("12", Vec3::new(s * 1.31, 1.12, -2.42), Vec3::NEG_Z * s, Vec3::Y, 0.36);
+        let mut hung = piece(Role::Hatch { open: 1.75, seats }, Mount::Hull, hinge.to_array(), super::machines::from(door, hinge));
+        // (Hatches turn about their own X: stood on end.)
+        hung.rot = Quat::from_rotation_z(s * PI * 0.5);
+        super::machines::turn(&mut hung.model, hung.rot.inverse());
+        out.push(hung);
+    }
     let mut t = body(BlockModel::new(), skin, 0.7, &[[-0.15, 0.0, 0.42, 0.5], [1.4, 0.1, 0.27, 0.34], [3.5, 0.24, 0.18, 0.24], [3.9, 0.3, 0.14, 0.24]]);
     t = wing(t, skin, &[[0.0, 0.24, 2.9], [0.0, 0.24, 3.95], [0.0, 2.1, 4.75], [0.0, 2.1, 4.15]], Vec3::X, 0.18);
     t = wing(t, skin, &[[-1.7, 0.34, 3.35], [-1.7, 0.34, 3.85], [1.7, 0.34, 3.85], [1.7, 0.34, 3.2]], Vec3::Y, 0.08);
@@ -358,14 +397,21 @@ pub(super) fn jet(team: u8) -> Vec<Piece> {
     let mut m = BlockModel::new();
     m = body(m, skin, 0.8, &[[-4.98, 1.06, 0.05, 0.05], [-4.5, 1.08, 0.2, 0.19], [-3.6, 1.16, 0.38, 0.38], [-2.4, 1.28, 0.5, 0.52], [-1.2, 1.34, 0.56, 0.56], [1.4, 1.34, 0.58, 0.54], [3.2, 1.42, 0.42, 0.42], [4.6, 1.52, 0.28, 0.27], [4.98, 1.56, 0.12, 0.14]]);
     // Canopy: one bubble in its frame.
-    m = body(m, Paint::Glass, 0.85, &[[-3.5, 1.44, 0.16, 0.1], [-3.1, 1.54, 0.34, 0.3], [-2.5, 1.62, 0.38, 0.4], [-1.9, 1.64, 0.36, 0.34], [-1.55, 1.6, 0.26, 0.24]]);
+    let mut canopy = body(BlockModel::new(), Paint::Glass, 0.85, &[[-3.5, 1.52, 0.16, 0.05], [-3.1, 1.64, 0.34, 0.2], [-2.5, 1.72, 0.38, 0.3], [-1.9, 1.72, 0.36, 0.26], [-1.55, 1.66, 0.26, 0.18]]);
+    // Under it a dark tub with a seat that throws you out, and a panel full of dials.
+    m = m
+        .cube(Paint::Dark, [0.0, 1.62, -2.5], [0.6, 0.05, 1.5])
+        .slant(dark, [0.0, 1.74, -2.06], [0.36, 0.34, 0.1], [-12.0, 0.0, 0.0])
+        .slant(Paint::Red, [0.0, 1.86, -2.12], [0.3, 0.06, 0.05], [-12.0, 0.0, 0.0])
+        .slant(dark, [0.0, 1.66, -3.08], [0.4, 0.16, 0.1], [24.0, 0.0, 0.0])
+        .slant(Paint::Screen, [0.0, 1.68, -3.02], [0.28, 0.09, 0.02], [24.0, 0.0, 0.0]);
     m = body(m, skin, 0.8, &[[-1.62, 1.6, 0.32, 0.3], [-0.6, 1.62, 0.42, 0.34], [1.6, 1.62, 0.34, 0.26], [3.4, 1.62, 0.16, 0.16]]);
     m = m.tube(dark, [0.0, 1.06, -4.96], [0.0, 1.06, -5.4], 0.03).cube(dark, [0.0, 1.98, -1.35], [0.03, 0.18, 0.3]);
     for k in 0..7 {
         // The canopy's hoop.
         let (a, b) = (k as f32 / 7.0 * PI, (k + 1) as f32 / 7.0 * PI);
         let at = |a: f32| [a.cos() * 0.375, 1.6 + a.sin() * 0.385, -2.72];
-        m = m.tube(skin, at(a), at(b), 0.045);
+        canopy = canopy.tube(skin, at(a), at(b), 0.045);
     }
     for s in [-1.0f32, 1.0] {
         // Big round intakes, and the shoulders the lift air goes through.
@@ -442,6 +488,20 @@ pub(super) fn jet(team: u8) -> Vec<Piece> {
         }
     }
     out.push(piece(Role::Flame, Mount::Hull, [0.0, 1.12, 1.58], flame));
+    // The canopy lifts from the front, about its back edge.
+    out.push(piece(Role::Hatch { open: 0.95, seats: 0b1 }, Mount::Hull, [0.0, 1.62, -1.6], super::machines::from(canopy, Vec3::new(0.0, 1.62, -1.6))));
+    // A ladder folds down on the side the pilot climbs.
+    for s in [-1.0f32, 1.0] {
+        let mut ladder = BlockModel::new();
+        for z in [-0.17, 0.17] {
+            ladder = ladder.tube(steel, [0.0, 0.0, z], [s * 0.14, -1.36, z], 0.035).tube(steel, [0.0, 0.0, z], [-s * 0.16, 0.1, z], 0.035);
+        }
+        for k in 0..5 {
+            let y = -0.14 - k as f32 * 0.27;
+            ladder = ladder.tube(Paint::Iron, [-s * y * 0.1, y, -0.17], [-s * y * 0.1, y, 0.17], 0.032);
+        }
+        out.push(piece(Role::Ladder { side: s, seat: 0 }, Mount::Hull, [s * 0.52, 1.58, -2.72], ladder));
+    }
     lights(&mut out, 4.33, 1.34, 1.36, [0.0, 0.76, 0.6]);
     out
 }

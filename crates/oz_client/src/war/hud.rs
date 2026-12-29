@@ -168,7 +168,7 @@ fn chips(
         let seat = me.single().ok().and_then(|at| v.seat_beside(at.translation)).unwrap_or(0);
         let what = match (v.kind.mobile(), seat) {
             (false, _) => format!("TAKE THE {}", spec.name),
-            (true, 0) => format!("DRIVE THE {}", spec.name),
+            (true, 0) => format!("{} THE {}", if spec.air.is_some() { "FLY" } else { "DRIVE" }, spec.name),
             (true, s) => format!("GET IN: {}", spec.seats[s].name),
         };
         list.push((key(Action::Interact, GamepadButton::West), what));

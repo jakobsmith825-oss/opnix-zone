@@ -23,7 +23,10 @@
 //! * `OPNIX_WAR=what,...`: (offline host, Battlefield) `rich`: supplies to spend; `works`: one of
 //!   every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
 //!   you start in one; `wreck`: the vehicle nearest you
-//!   is badly hurt after ten seconds; `burn`: another burns out; `die`: you do.
+//!   is badly hurt after ten seconds; `burn`: another burns out; `die`: you do; `drop`: you fall
+//!   from high up (`OPNIX_CREW` looks at you under your parachute too).
+//! * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
+//!   speed.
 
 use crate::{
     avatar::PlayerRobot,
@@ -83,9 +86,9 @@ impl Plugin for DevShotsPlugin {
     }
 }
 
-fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&Player, &Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>) {
+fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>) {
     use oz_sim::war::{WORKS, Work, vehicle::ahead};
-    let Ok((me, at, input, mut health)) = me.single_mut() else { return };
+    let Ok((me, mut at, input, mut health)) = me.single_mut() else { return };
     if state.phase != Phase::Live {
         return;
     }
@@ -128,6 +131,8 @@ fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut m
                     }
                 }
             }
+            // High up, with nothing under your feet.
+            "drop" if at_time(1.6) => at.translation.y += 130.0,
             "die" if at_time(6.0) => health.hp = 0.0,
             "hurt" if at_time(14.0) => state.war.vehicles.iter_mut().filter(|v| v.team == me.team).for_each(|v| v.hp *= 0.3),
             _ if what.starts_with(char::is_uppercase) && *clock > 1.5 && *clock < 4.0 && state.war.seat(me.id).is_none() => {
@@ -789,18 +794,20 @@ fn crew_view(
     bodies: Query<(&oz_sim::war::vehicle::VehicleBody, &Transform), Without<crate::view::WorldCamera>>,
     mut cameras: Query<&mut Transform, With<crate::view::WorldCamera>>,
     mut me: Query<&mut Visibility, With<LocalPlayer>>,
+    jumper: Query<(&Transform, &crate::avatar::Rig), (With<LocalPlayer>, Without<crate::view::WorldCamera>)>,
     mut since: Local<f32>,
 ) {
-    let Some((body, place)) = riding.seat.and_then(|(id, ..)| bodies.iter().find(|(b, _)| b.id == id)) else { return };
+    let seated = riding.seat.and_then(|(id, seat, ..)| bodies.iter().find(|(b, _)| b.id == id).map(|(b, t)| (b, t, seat)));
+    // (Or beside you, under a parachute.)
+    let hanging = jumper.single().ok().filter(|(_, rig)| rig.chute > 0.0);
+    let Some((yaw, to)) = seated.map(|(b, t, _)| (b.yaw, b.seat(t, riding.seat.map_or(0, |s| s.2)) + Vec3::Y * 0.9)).or(hanging.map(|(t, _)| (t.rotation.to_euler(EulerRot::YXZ).0, t.translation + Vec3::Y * 2.6))) else { return };
     let Ok(mut camera) = cameras.single_mut() else { return };
     let views = std::env::var("OPNIX_CREW").unwrap_or_default();
     let views: Vec<Vec<f32>> = views.split(',').map(|v| v.split(':').filter_map(|n| n.parse().ok()).collect()).filter(|v: &Vec<f32>| v.len() == 3).collect();
     let Some(v) = views.get((*since / 4.0) as usize % views.len().max(1)) else { return };
     *since += time.delta_secs().min(0.3);
-    let seat = riding.seat.map_or(0, |s| s.2);
-    let to = body.seat(place, seat) + Vec3::Y * 0.9;
-    let (yaw, lift) = (v[0].to_radians(), v[1].to_radians());
-    let off = Quat::from_rotation_y(body.yaw) * Vec3::new(yaw.sin() * lift.cos(), lift.sin(), -yaw.cos() * lift.cos()) * v[2];
+    let (round, lift) = (v[0].to_radians(), v[1].to_radians());
+    let off = Quat::from_rotation_y(yaw) * Vec3::new(round.sin() * lift.cos(), lift.sin(), -round.cos() * lift.cos()) * v[2];
     *camera = Transform::from_translation(to + off).looking_at(to, Vec3::Y);
     for mut shown in &mut me {
         *shown = Visibility::Inherited;

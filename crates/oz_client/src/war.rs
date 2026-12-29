@@ -4,6 +4,8 @@
 
 pub mod hud;
 mod aircraft;
+pub(crate) mod board;
+mod chute;
 pub mod machines;
 pub mod menu;
 pub mod models;
@@ -53,11 +55,13 @@ pub struct Riding {
     eye: Vec3,
     lag: Vec3,
     moved: f32,
+    bow: Vec3,
     was: Option<(u16, Kind, usize)>,
 }
 
-/// Seconds a camera (and a body) takes to climb into or out of a vehicle.
+/// Seconds a body takes to get from one seat of a vehicle to another, and a camera into one.
 pub(crate) const CLIMB: f32 = 0.6;
+const SETTLE: f32 = 0.85;
 
 /// How a crew member holds themselves: turned with the vehicle or the gun, hands on it. In the
 /// world.
@@ -111,6 +115,15 @@ fn hold(body: &VehicleBody, seat: usize, yaw: f32) -> f32 {
 }
 
 impl Riding {
+    /// The camera has only just left where it was; or is still on its way to our own eyes.
+    pub fn leaving(&self) -> bool {
+        self.moved < 0.22
+    }
+
+    pub fn arriving(&self) -> bool {
+        self.seat.is_none() && self.lag != Vec3::ZERO && self.moved < SETTLE * 0.7
+    }
+
     pub fn gun(&self) -> Option<Gun> {
         self.seat.map(|(_, kind, seat)| kind.spec().seats[seat].gun)
     }
@@ -135,7 +148,7 @@ impl Plugin for WarPlugin {
                     .run_if(oz_sim::war::battle),
             )
             .add_systems(Update, reloading.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
-            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
+            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look, chute::fly).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
             .add_plugins((hud::WarHudPlugin, menu::WarMenuPlugin));
     }
 }
@@ -174,12 +187,20 @@ pub(crate) fn ride_camera(
         let to = camera.translation;
         if riding.was != riding.seat {
             let gap = riding.eye - to;
-            (riding.lag, riding.moved) = if gap.length() < 16.0 { (gap, 0.0) } else { (Vec3::ZERO, CLIMB) };
+            (riding.lag, riding.moved) = if gap.length() < 16.0 { (gap, 0.0) } else { (Vec3::ZERO, SETTLE) };
+            // Round the outside of it and over, not through it.
+            riding.bow = riding.seat.or(riding.was).and_then(|(id, ..)| bodies.iter().find(|(b, _)| b.id == id)).filter(|_| riding.lag != Vec3::ZERO).map_or(Vec3::ZERO, |(b, at)| {
+                let between = to + gap * 0.5 - at.translation;
+                let aside = at.rotation * Vec3::X;
+                let side = if between.dot(aside) < 0.0 { -1.0 } else { 1.0 };
+                aside * side * (b.kind.spec().half.x * 0.6 + 0.4) + Vec3::Y * 0.6
+            });
             riding.was = riding.seat;
         }
         riding.moved += dt;
-        let k = (riding.moved / CLIMB).min(1.0);
-        camera.translation = to + riding.lag * (1.0 - k * k * (3.0 - 2.0 * k));
+        let k = (riding.moved / SETTLE).min(1.0);
+        let k = k * k * k * (k * (6.0 * k - 15.0) + 10.0);
+        camera.translation = to + riding.lag * (1.0 - k) + riding.bow * (4.0 * k * (1.0 - k));
         riding.eye = camera.translation;
     };
     let Some((id, _, seat)) = riding.seat else {
@@ -203,7 +224,8 @@ pub(crate) fn ride_camera(
         // The sights belong to the gun we are not holding.
         (view.ads, view.scoped) = (0.0, 0.0);
         if let Projection::Perspective(lens) = &mut *projection {
-            let fast = (body.speed.abs() / 18.0).min(1.0) * 6.0;
+            // (The faster, the wider; in the air more than on wheels.)
+            let fast = if body.kind.spec().air.is_some() { (body.speed.abs() / 60.0).min(1.0) * 14.0 } else { (body.speed.abs() / 18.0).min(1.0) * 6.0 };
             let narrow = crate::view::lens(settings.fov, lens.aspect_ratio) / settings.fov.to_radians();
             lens.fov = ((settings.fov + fast) * (1.0 - 0.52 * riding.zoom)).to_radians() * narrow;
         }
@@ -373,9 +395,10 @@ pub struct Machine {
     squat: crate::dizzy::Jolt,
     lean: crate::dizzy::Jolt,
     whip: [crate::dizzy::Jolt; 2],
-    /// Who sat where, and how long each seat's hatch has to stay open.
+    /// Who sat where, how long each seat's hatch has to stay open, and which side they climb.
     seats: [u8; oz_sim::war::vehicle::SEATS],
     hatch: [f32; oz_sim::war::vehicle::SEATS],
+    side: [f32; oz_sim::war::vehicle::SEATS],
     braking: f32,
     dust: f32,
     smoke: f32,
@@ -421,7 +444,7 @@ pub fn assemble(commands: &mut Commands, art: &Art, surfaces: &Surfaces, meshes:
         commands.entity(e).insert(shown);
         moving.push(Moving { entity: e, role: p.role, on: p.on, at: p.at, rot: p.rot, way: 0.0 });
     }
-    Machine { look: (team, burnt), root, moving, rolled: [0.0; 2], steer: 0.0, recoil: 0.0, shots: 0, roof_recoil: 0.0, roof_shots: 0, loaded: 1.0, yaw: 0.0, speed: 0.0, spin: [0.0; 2], hang: 1.0, fold: 0.0, wash: 0.0, squat: default(), lean: default(), whip: default(), seats: [EMPTY; oz_sim::war::vehicle::SEATS], hatch: [0.0; oz_sim::war::vehicle::SEATS], braking: 0.0, dust: 0.0, smoke: 0.0, puff: 0.0 }
+    Machine { look: (team, burnt), root, moving, rolled: [0.0; 2], steer: 0.0, recoil: 0.0, shots: 0, roof_recoil: 0.0, roof_shots: 0, loaded: 1.0, yaw: 0.0, speed: 0.0, spin: [0.0; 2], hang: 1.0, fold: 0.0, wash: 0.0, squat: default(), lean: default(), whip: default(), seats: [EMPTY; oz_sim::war::vehicle::SEATS], hatch: [0.0; oz_sim::war::vehicle::SEATS], side: [-1.0; oz_sim::war::vehicle::SEATS], braking: 0.0, dust: 0.0, smoke: 0.0, puff: 0.0 }
 }
 
 fn dress_vehicles(mut commands: Commands, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut garage: ResMut<Garage>, state: Res<MatchState>, bodies: Query<(Entity, &VehicleBody, Option<&Machine>)>) {
@@ -472,6 +495,7 @@ fn move_parts(
     mut machines: Query<(&VehicleBody, &Transform, &mut Machine)>,
     (mut parts, mut lamps): (Query<&mut Transform, (Without<VehicleBody>, Without<WorldCamera>)>, Query<&mut Visibility>),
     camera: Query<&Transform, (With<WorldCamera>, Without<VehicleBody>)>,
+    climbers: Query<&crate::avatar::Rig>,
     mut sparks: ResMut<Sparks>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -519,9 +543,15 @@ fn move_parts(
             for seat in 0..m.seats.len() {
                 if v.seats[seat] != m.seats[seat] {
                     m.seats[seat] = v.seats[seat];
-                    m.hatch[seat] = 1.3;
+                    m.hatch[seat] = 0.3;
                 }
                 m.hatch[seat] = (m.hatch[seat] - dt).max(0.0);
+            }
+            for board in climbers.iter().filter_map(|rig| rig.board.as_ref()).filter(|b| b.vehicle == body.id) {
+                m.side[board.seat] = board.side();
+                if board.open(spec.seats[board.seat].shut) {
+                    m.hatch[board.seat] = m.hatch[board.seat].max(0.05);
+                }
             }
         }
         // The big gun points truly, however the hull sits; the turret turns under it.
@@ -590,7 +620,7 @@ fn move_parts(
             fly_parts(&mut m, body, place, &air, (&map, &statics), &mut sparks.0, t, dt, far);
         }
         let turned_by = Vec2::new(body.nose.x, body.nose.y);
-        let Machine { moving, rolled, steer, recoil, roof_recoil, hatch, braking, spin, hang, fold, .. } = &mut *m;
+        let Machine { moving, rolled, steer, recoil, roof_recoil, hatch, side, braking, spin, hang, fold, .. } = &mut *m;
         for part in moving.iter_mut() {
             let rest = Transform::from_translation(part.at).with_rotation(part.rot);
             let to = match part.role {
@@ -629,6 +659,24 @@ fn move_parts(
                     part.way = (part.way + (wanted - part.way).signum() * dt * 2.6).clamp(0.0, 1.0).min(if wanted == 0.0 && part.way < dt * 2.6 { 0.0 } else { 1.0 });
                     let k = part.way * part.way * (3.0 - 2.0 * part.way);
                     rest.with_rotation(part.rot * Quat::from_rotation_x(open * k))
+                }
+                Role::Canopy { wide, open, seat } => {
+                    let wanted = f32::from(u8::from(hatch[seat] > 0.0));
+                    part.way += (wanted - part.way).clamp(-dt * 2.4, dt * 2.4);
+                    let k = part.way * part.way * (3.0 - 2.0 * part.way);
+                    // It tips over away from whoever climbs in.
+                    let hinge = Vec3::X * -side[seat] * wide;
+                    let turn = Quat::from_rotation_z(open * side[seat] * k);
+                    Transform::from_translation(part.at + hinge - turn * hinge).with_rotation(turn)
+                }
+                Role::Ladder { side: on, seat } => {
+                    let wanted = f32::from(u8::from(hatch[seat] > 0.0 && side[seat] == on));
+                    part.way += (wanted - part.way).clamp(-dt * 3.5, dt * 5.0);
+                    if let Ok(mut shown) = lamps.get_mut(part.entity) {
+                        shown.set_if_neq(if part.way > 0.0 { Visibility::Inherited } else { Visibility::Hidden });
+                    }
+                    // Folded up against the side, then swung down.
+                    rest.with_rotation(Quat::from_rotation_z(on * 2.2 * (1.0 - part.way))).with_scale(Vec3::splat(0.4 + 0.6 * part.way))
                 }
                 Role::Rotor { rate, tail } => {
                     let a = (spin[usize::from(tail)] * rate).rem_euclid(TAU);

@@ -1139,7 +1139,7 @@ fn viewmodel(
     }
 
     // A magnified scope fills the view: hide the gun behind the overlay.
-    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !riding.crewing && !riding.chase { Visibility::Inherited } else { Visibility::Hidden };
+    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
     let t = time.elapsed_secs();
     let walking = view.stride;
 
@@ -1173,7 +1173,7 @@ fn viewmodel(
 
     // The off hand: up with a cooking grenade, a big overarm throw, or back down with the pin in.
     // The gun drops out of the way while the hand is busy; a melee shoves it forward, stock first.
-    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4 && !riding.crewing && !riding.chase;
+    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4 && !riding.crewing && !riding.chase && !riding.arriving();
     let throw_t = hands.since_throw / 0.45;
     let cancel_t = hands.since_cancel / 0.3;
     let (arm_pose, arm_shown, grenade_shown) = if !own {

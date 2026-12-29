@@ -39,6 +39,11 @@ pub enum Role {
     Steering,
     /// Swings by `open` radians about its own X as somebody gets in or out of `seats` (a bit each).
     Hatch { open: f32, seats: u8 },
+    /// Tips over about one of its long edges, `wide` out from the middle, away from whoever gets
+    /// into this seat.
+    Canopy { wide: f32, open: f32, seat: usize },
+    /// Swings down on this side for whoever climbs in there.
+    Ladder { side: f32, seat: usize },
     /// Whips about as the vehicle moves.
     Aerial,
     /// On while someone drives, or while they brake.
@@ -64,6 +69,19 @@ pub struct Piece {
     pub at: Vec3,
     pub rot: Quat,
     pub model: BlockModel,
+}
+
+/// Turns a model about its middle.
+pub(super) fn turn(m: &mut BlockModel, by: Quat) {
+    m.parts.iter_mut().for_each(|p| (p.pos, p.rot) = (by * p.pos, by * p.rot));
+    m.hulls.iter_mut().for_each(|h| h.points.iter_mut().for_each(|p| *p = by * *p));
+}
+
+/// Shifts a model, so that what was at `by` is in the middle.
+pub(super) fn from(mut m: BlockModel, by: Vec3) -> BlockModel {
+    m.parts.iter_mut().for_each(|p| p.pos -= by);
+    m.hulls.iter_mut().for_each(|h| h.points.iter_mut().for_each(|p| *p -= by));
+    m
 }
 
 pub(super) fn piece(role: Role, on: Mount, at: [f32; 3], model: BlockModel) -> Piece {

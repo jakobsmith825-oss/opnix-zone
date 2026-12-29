@@ -378,13 +378,14 @@ fn motors(
     mut loops: Query<(Entity, &mut Motor, Option<&mut SpatialAudioSink>)>,
 ) {
     use oz_sim::war::vehicle::{EMPTY, Kind};
-    const HEARD: f32 = 95.0;
-    const RUNNING: usize = 5;
+    // (What flies is heard from much further off.)
+    let heard = |kind: Kind| if kind.spec().air.is_some() { 320.0 } else { 95.0 };
+    const RUNNING: usize = 6;
     let Ok(ears) = ears.single() else { return };
     let dt = time.delta_secs().clamp(1e-3, 0.1);
-    let on = |body: &oz_sim::war::vehicle::VehicleBody| !state.paused && body.hp > 0.0 && body.kind.mobile() && state.war.vehicle(body.id).is_some_and(|v| v.seats[0] != EMPTY);
-    let mut near: Vec<(f32, Entity, Kind)> = vehicles.iter().filter(|(_, b, _)| on(b)).map(|(e, b, t)| (t.translation.distance(ears.translation), e, b.kind)).filter(|(far, ..)| *far < HEARD).collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let on = |body: &oz_sim::war::vehicle::VehicleBody| !state.paused && body.hp > 0.0 && body.kind.mobile() && (body.power > 0.03 || state.war.vehicle(body.id).is_some_and(|v| v.seats[0] != EMPTY));
+    let mut near: Vec<(f32, Entity, Kind)> = vehicles.iter().filter(|(_, b, _)| on(b)).map(|(e, b, t)| (t.translation.distance(ears.translation), e, b.kind)).filter(|(far, _, kind)| *far < heard(*kind)).collect();
+    near.sort_by(|a, b| (a.0 / heard(a.2)).total_cmp(&(b.0 / heard(b.2))));
     near.truncate(RUNNING);
     let deafened = view.map_or(0.0, |v| v.blind.min(1.0));
     let loudness = settings.volume * settings.effects_volume * (1.0 - deafened * 0.85);
@@ -395,7 +396,14 @@ fn motors(
         let push = ((speed - motor.speed) / dt).clamp(0.0, 8.0) / 8.0;
         motor.speed = speed;
         let k = (speed / top).min(1.2);
-        let (revs, gain) = if motor.tracks {
+        let (revs, gain) = if let Some((b, at)) = vehicles.get(motor.vehicle).ok().filter(|(_, b, _)| b.kind.spec().air.is_some()).map(|(_, b, t)| (b, t.translation)) {
+            // Rotors wind up; and what comes towards you sounds higher than what goes away.
+            let towards = b.vel.dot((ears.translation - at).normalize_or_zero()) / 340.0;
+            let pitch = 1.0 / (1.0 - towards.clamp(-0.3, 0.3));
+            let work = (b.vel.y.max(0.0) * 0.02).min(0.12);
+            let jet = b.kind == Kind::Jet;
+            ((0.35 + 0.65 * b.power + if jet { 0.35 * k } else { 0.06 * k } + work) * pitch, b.power * (if jet { 0.7 + 0.7 * k } else { 0.8 + 0.2 * k + work * 2.0 }) * 1.7)
+        } else if motor.tracks {
             (0.35 + 1.25 * k, 0.75 * (k * 2.2).min(1.0))
         } else {
             // Four gears, each pulling from low revs to high.
@@ -422,6 +430,9 @@ fn motors(
         let engine = match kind {
             Kind::Jeep => Sfx::EngineLight,
             Kind::Tank => Sfx::EngineTank,
+            Kind::Scout => Sfx::RotorLight,
+            Kind::Gunship | Kind::Transport => Sfx::RotorHeavy,
+            Kind::Jet => Sfx::JetEngine,
             _ => Sfx::EngineDiesel,
         };
         for (sfx, tracks) in [(engine, false), (Sfx::Tracks, true)] {

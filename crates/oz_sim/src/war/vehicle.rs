@@ -644,7 +644,8 @@ pub fn viewpoint(map: &GameMap, statics: &StaticWorld, body: &VehicleBody, trans
     let spec = body.kind.spec();
     let pivot = transform.translation + Vec3::Y * (spec.half.y * 2.0 + 1.5);
     let back = Quat::from_euler(EulerRot::YXZ, yaw, pitch.clamp(-1.1, 0.6), 0.0) * Vec3::new(0.0, 0.06, 1.0).normalize();
-    let far = spec.half.z * 2.0 + if spec.air.is_some() { 5.0 } else { 2.4 };
+    // (Further back the faster it flies.)
+    let far = spec.half.z * 2.0 + if spec.air.is_some() { 5.0 + 3.0 * (body.speed.abs() / 60.0).min(1.0) } else { 2.4 };
     let clear = statics.raycast(pivot, back, far + 0.4).map_or(far, |(d, _)| (d - 0.4).max(0.5)).min(far);
     let clear = (map.raycast(pivot, back, clear + 0.4) - 0.4).clamp(0.5, clear);
     let at = pivot + back * clear;

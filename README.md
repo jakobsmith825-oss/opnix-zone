@@ -530,6 +530,26 @@ The fixed maps:
     vault (a cluster of loot that trips an alarm when you raid it).
   * **Endless**: every round hostiles get tougher, more numerous and better
     shots, and prices rise a little, while your kit carries over.
+* **Battlefield** - two big teams (bots fill them) on one very large map of its
+  own: a village, a farm, a fort, a factory and a radio station to hold, with
+  trenches, a river, roads and an airfield in between.
+  * **Deploy** from headquarters, any point your team holds, a garrison
+    somebody built or a troop carrier.
+  * **Supplies** come in with time, faster the more points you hold, and for
+    kills, captures and wrecked vehicles. The field menu (B) spends them.
+  * **Field works**: sandbags (20), barbed wire (25), tank traps (30), a wall
+    with a firing slit (40), a supply crate (60), a machine gun nest (80), a
+    bunker (130), a garrison (150) and an anti-tank gun (160). With the
+    Engineer perk yours go up twice as fast. Everything can be shot to
+    pieces.
+  * **Support**: ammo, repairs, armour plates, an RPG, a lock-on anti-air
+    launcher, a recon UAV, supply drops, sentries, artillery and airstrikes.
+  * **Vehicles**: jeep, tank, eight-wheeled carrier, scout, attack and
+    transport helicopters, and a jump jet, each with seats for a crew. F gets
+    in and out, C moves to the next free seat, and E throws out flares.
+    Everybody climbs in by hand and foot: over a jeep's side, up a tank's
+    flank and down its hatch, up a carrier's ramp, up a jet's ladder.
+  * **Jump out** of anything high up and a parachute opens.
 
 ## Textures
 
@@ -631,6 +651,10 @@ joint eases toward them, so one state flows into the next.
   stagger back); one already down dies where it lies instead of standing up
   first. A flashbang leaves robots with spiral eyes, a lolling head and
   stars.
+
+* **Getting into vehicles**: hands and feet go from hold to hold on the
+  vehicle itself, wherever it stands or drives (`war/board.rs`); hatches,
+  canopies, doors and ladders open for whoever is on their way.
 
 * **Hits** knock husks the way the shot was going. Husk strides are timed
   to their speed so feet don't skate; crawlers and limpers scrape along the

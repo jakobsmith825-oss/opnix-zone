@@ -122,20 +122,45 @@ pub struct Pose {
     /// this robot's feet, facing where it looks.
     pub frame: Option<Quat>,
     pub hands: Option<[Vec3; 2]>,
-    /// How far it still has to climb into (or out of) its seat.
+    /// How far the body still is from where it belongs, on its way into or out of a seat.
     pub hop: Vec3,
+    /// On the way there hand over hand (with `frame` and `hands`): the soles, how far it leans
+    /// forward, and the hips from the body's origin.
+    pub climb: Option<Climb>,
+    /// Walking somewhere: which way the body faces, from where the player looks.
+    pub heading: Option<f32>,
+    /// The gun hangs on its back.
+    pub slung: bool,
     /// Holding a rocket tube: carried up on the shoulder instead of at the hip.
     pub shoulder: bool,
+}
+
+/// See [`Pose::climb`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Climb {
+    pub feet: [Vec3; 2],
+    pub lean: f32,
+    pub hips: Vec3,
 }
 
 /// Joint handles and animation state for one robot.
 #[derive(Component)]
 pub struct Rig {
-    /// Climbing in or out of a vehicle: where from, for how long, how high, and the seat it was in.
+    /// Going from seat to seat: where from, and for how long; and the seat it is in.
     hop: Vec3,
-    pub(crate) hopping: f32,
-    hop_up: f32,
+    hopping: f32,
     ride: Option<(u16, usize)>,
+    /// On the way into a vehicle or out of it.
+    pub(crate) board: Option<crate::war::board::Boarding>,
+    /// How long it has hung under a parachute (0: not at all), and has been falling like one.
+    pub(crate) chute: f32,
+    /// The last foothold heard.
+    heard: usize,
+    fallen: f32,
+    /// Where it stood before it was last moved a long way at once, and how long ago that was.
+    stood: (Vec3, f32),
+    /// How long its body has gone with a vehicle.
+    crewed: f32,
     pub(crate) body: Entity,
     pub(crate) hips: Entity,
     pub(crate) thighs: [Entity; 2],
@@ -524,8 +549,13 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
     Rig {
         hop: Vec3::ZERO,
         hopping: 9.0,
-        hop_up: 0.0,
         ride: None,
+        board: None,
+        chute: 0.0,
+        heard: 0,
+        fallen: 0.0,
+        stood: (Vec3::ZERO, 9.0),
+        crewed: 0.0,
         body,
         hips,
         thighs,
@@ -642,10 +672,10 @@ fn hide_viewer_body(
     for (entity, mut visibility, player, rig, local) in &mut robots {
         let inside = match subject.0 {
             Some(watched) => watched == entity && !riding.chase,
-            None => local && view.third < 0.4 && !riding.chase,
+            None => local && (view.third < 0.4 && !riding.chase || riding.leaving() && riding.seat.is_some()),
         };
         // Crews behind armour are not on show at all, once they have climbed in.
-        let inside = inside || rig.hopping > crate::war::CLIMB * 0.85 && state.war.seat(player.id).is_some_and(|(v, seat)| v.spec().seats[seat].shut);
+        let inside = inside || rig.board.is_none() && state.war.seat(player.id).is_some_and(|(v, seat)| rig.ride == Some((v.id, seat)) && v.spec().seats[seat].shut);
         let wanted = if inside { Visibility::Hidden } else { Visibility::Inherited };
         if *visibility != wanted {
             *visibility = wanted;
@@ -771,7 +801,9 @@ fn pose_players(
     map: Res<Map>,
     (state, content): (Res<MatchState>, Res<oz_sim::session::Content>),
     machines: Query<(&oz_sim::war::vehicle::VehicleBody, &Transform, Option<&crate::war::Machine>), Without<PlayerRobot>>,
+    mut slow: Local<Option<f32>>,
 ) {
+    let slow = *slow.get_or_insert_with(|| std::env::var("OPNIX_BOARD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0));
     let dt = time.delta_secs().max(1e-4);
     for (mut rig, mut pose, transform, player, input, health, local, mover) in &mut robots {
         // Everyone else's feet are heard where they fall: listen for people coming.
@@ -805,7 +837,7 @@ fn pose_players(
         // Smooth jittery network movement into a steady gait, forwards and sideways.
         let ride = state.war.seat(player.id).map(|(v, seat)| (v.kind, seat, v.spec().seats[seat].gun)).filter(|_| health.alive());
         pose.seated = match ride {
-            Some((oz_sim::war::vehicle::Kind::Jeep, 0 | 2, _) | (oz_sim::war::vehicle::Kind::Scout, ..) | (oz_sim::war::vehicle::Kind::Transport, 3..=6, _)) => 1,
+            Some((kind, seat, _)) if crate::war::board::sits(kind, seat) => 1,
             Some(_) => 2,
             None => 0,
         };
@@ -813,24 +845,41 @@ fn pose_players(
         // Climbing in and out: the body goes there from where it was, up over the side.
         let sat = state.war.seat(player.id).filter(|_| health.alive()).map(|(v, seat)| (v.id, seat));
         let world_from = transform.rotation;
-        if sat != rig.ride {
-            let shut = |ride: Option<(u16, usize)>| ride.and_then(|(id, seat)| state.war.vehicle(id).map(|v| (v.spec().seats[seat].shut, v.kind))).filter(|s| s.0).map(|s| s.1);
-            rig.hop_up = match shut(sat).or(shut(rig.ride)) {
-                Some(oz_sim::war::vehicle::Kind::Tank) => 2.3,
-                Some(_) => 0.5,
-                None => 0.45,
-            };
-            rig.ride = sat;
-            (rig.hop, rig.hopping) = (Vec3::ZERO, if health.alive() { 0.0 } else { 9.0 });
+        rig.stood.1 += dt;
+        if moved.length() > 0.6 {
+            rig.stood = (transform.translation - moved, 0.0);
         }
-        // (The seat may be known a moment before or after the body is moved there.)
+        let hull = |id: u16| machines.iter().find(|(b, ..)| b.id == id);
+        if sat != rig.ride {
+            let (from, alive) = (std::mem::replace(&mut rig.ride, sat), health.alive());
+            // (The seat may be known a moment before or after the body is moved there.)
+            let before = if rig.stood.1 < 0.25 { rig.stood.0 } else { transform.translation - moved };
+            rig.board = match (from, sat) {
+                (None, Some((id, seat))) => Some((id, seat, before, true)),
+                (Some((id, seat)), None) => Some((id, seat, transform.translation, false)),
+                _ => None,
+            }
+            .filter(|_| alive)
+            .and_then(|(id, seat, feet, into)| {
+                let (body, place, _) = hull(id)?;
+                // (Nobody climbs out of anything in the air: they jump.)
+                let grounded = !body.aloft || place.translation.y - map.height(place.translation.x, place.translation.z) < 2.0;
+                let mut feet = place.compute_affine().inverse().transform_point3(feet);
+                if slow != 1.0 && feet.length() > 12.0 {
+                    // (Developer pictures: put straight into it from the other side of the map.)
+                    feet = Vec3::new(-body.kind.spec().half.x - 1.3, 0.0, 1.0);
+                }
+                (body.hp > 0.0 && grounded && feet.length() < 12.0).then(|| crate::war::board::Boarding::new(id, body.kind, seat, body.turret - body.yaw, feet, into))
+            });
+            (rig.hop, rig.hopping) = (Vec3::ZERO, if alive && rig.board.is_none() { 0.0 } else { 9.0 });
+        }
         let first = rig.hopping == 0.0;
         rig.hopping += dt.min(0.05);
         if (first || rig.hopping < 0.25 && moved.length() > 0.6) && moved.length() < 9.0 {
             rig.hop -= moved;
         }
         let k = (rig.hopping / crate::war::CLIMB).min(1.0);
-        pose.hop = world_from.inverse() * (rig.hop * (1.0 - k * k * (3.0 - 2.0 * k))) + Vec3::Y * (k * PI).sin() * rig.hop_up * f32::from(u8::from(rig.hop != Vec3::ZERO));
+        pose.hop = world_from.inverse() * (rig.hop * (1.0 - k * k * (3.0 - 2.0 * k))) + Vec3::Y * (k * PI).sin() * 0.45 * f32::from(u8::from(rig.hop != Vec3::ZERO));
         let crew = sat.and_then(|(id, seat)| machines.iter().find(|(b, ..)| b.id == id).and_then(|(body, place, machine)| crate::war::crew(body, place, machine, seat, (input.yaw, input.pitch))));
         pose.frame = crew.as_ref().map(|c| world_from.inverse() * c.frame);
         pose.hands = crew.and_then(|c| c.hands).map(|hands| hands.map(|h| world_from.inverse() * (h - transform.translation)));
@@ -848,6 +897,14 @@ fn pose_players(
             None => pose.rise > 3.2 || pose.rise < -4.5,
         };
         pose.airborne |= rig.hopping < crate::war::CLIMB * 0.8;
+        // Under a parachute: known for our own body, seen from how steadily the others come down.
+        let steady_fall = pose.rise < -4.2 && pose.rise > -8.4 && transform.translation.y - map.height(transform.translation.x, transform.translation.z) > 1.2;
+        rig.fallen = if pose.airborne && steady_fall { rig.fallen + dt } else { 0.0 };
+        let hanging = health.alive() && ride.is_none() && rig.board.is_none() && !state.war.vehicles.is_empty() && match mover.filter(|_| local) {
+            Some(mover) => mover.chute,
+            None => rig.fallen > if rig.chute > 0.0 { 0.0 } else { 0.4 },
+        };
+        rig.chute = if hanging { rig.chute + dt } else { 0.0 };
         let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
         let turned = if rig.last_yaw.is_finite() { (yaw - rig.last_yaw + PI).rem_euclid(TAU) - PI } else { 0.0 };
         rig.last_yaw = yaw;
@@ -863,6 +920,65 @@ fn pose_players(
         pose.lean += (lean - pose.lean) * (1.0 - (-dt * 12.0).exp());
         pose.cover = oz_sim::player::cover_yaw(input.cover).filter(|_| !pose.dead).map(|wall| (wall - yaw + PI).rem_euclid(TAU) - PI);
         pose.blind = input.held(oz_sim::player::buttons::BLIND) && !pose.dead;
+        (pose.climb, pose.heading, pose.slung) = (None, None, false);
+        if let Some(board) = &mut rig.board {
+            board.t += dt.min(0.05) * slow;
+        }
+        let mut boot = None;
+        let going = rig.board.as_ref().filter(|_| health.alive()).and_then(|b| hull(b.vehicle).map(|(body, place, _)| (b, body.kind.spec().seats[b.seat].shut, body, place)));
+        let going = going.filter(|(b, shut, body, _)| body.hp > 0.0 && b.t < b.secs(*shut));
+        if let Some((board, shut, body, place)) = going {
+            let here = transform.translation;
+            let back = world_from.inverse();
+            match board.stage(shut) {
+                crate::war::board::Stage::Walk(at, way) => {
+                    let way = place.rotation * way;
+                    pose.hop = back * (place.transform_point(at) - here);
+                    (pose.frame, pose.hands, pose.seated, pose.unarmed) = (None, None, 0, false);
+                    (pose.speed, pose.strafe, pose.pitch, pose.sprinting, pose.aiming) = (way.length(), 0.0, 0.0, way.length() > 5.5, false);
+                    if way.length() > 0.1 {
+                        pose.heading = Some(((-way.x).atan2(-way.z) - yaw + PI).rem_euclid(TAU) - PI);
+                    }
+                }
+                crate::war::board::Stage::Climb(hold, share) => {
+                    let turn = place.rotation * Quat::from_rotation_y(hold.yaw);
+                    let sat = if crate::war::board::sits(body.kind, board.seat) { crate::war::board::SAT } else { crate::war::board::STOOD };
+                    let hips = crate::war::board::STOOD.lerp(sat, share);
+                    let from_here = |p: Vec3| back * (place.transform_point(p) - here);
+                    pose.hop = from_here(hold.hips) - back * turn * hips;
+                    pose.frame = Some(back * turn);
+                    pose.hands = Some(hold.hands.map(from_here));
+                    pose.climb = Some(Climb { feet: hold.feet.map(from_here), lean: hold.lean, hips });
+                    (pose.speed, pose.strafe, pose.unarmed, pose.slung, pose.airborne) = (0.0, 0.0, false, true, false);
+                    // Boots on steel, hold after hold.
+                    boot = Some((hold.step, place.transform_point(hold.hips)));
+                }
+                crate::war::board::Stage::Off(beside, left) => pose.hop = back * ((place.transform_point(beside) - here) * left),
+            }
+        } else if slow != 1.0 && local && let Some((id, seat)) = sat {
+            // (Developer pictures: in and out, over and over.)
+            let into = rig.board.as_ref().is_some_and(|b| !b.into);
+            rig.board = hull(id).map(|(body, ..)| crate::war::board::Boarding::new(id, body.kind, seat, body.turret - body.yaw, Vec3::new(-body.kind.spec().half.x - 1.3, 0.0, 1.0), into));
+        } else {
+            if rig.board.take().is_some_and(|b| b.into && hull(b.vehicle).is_some_and(|(body, ..)| body.kind.spec().seats[b.seat].shut)) {
+                // The hatch comes down behind them.
+                sounds.write(crate::fx::PlaySfx::new(Sfx::Hatch, Some(transform.translation + Vec3::Y)).quiet(0.7));
+            }
+        }
+        if let Some((step, at)) = boot && rig.heard != step {
+            rig.heard = step;
+            sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, Some(at)).quiet(0.8));
+        }
+        if rig.chute > 0.0 && !pose.aiming && !pose.reloading && rig.angry <= 0.0 {
+            // Hands up on the risers, legs swinging.
+            let t = rig.chute;
+            let swing = (t * 1.5).sin() * 0.1;
+            pose.frame = Some(Quat::from_rotation_z(swing * 0.7) * Quat::from_rotation_x((t * 1.1).cos() * 0.05));
+            pose.hands = Some([Vec3::new(-0.25, 2.0, -0.1), Vec3::new(0.25, 2.0, -0.1)]);
+            let foot = |side: f32| Vec3::new(side * 0.12 - swing, 0.1 + 0.05 * side * (t * 2.3).sin(), 0.12 + 0.12 * (t * 2.3 + side).sin());
+            pose.climb = Some(Climb { feet: [foot(-1.0), foot(1.0)], lean: -0.08, hips: crate::war::board::STOOD });
+            (pose.slung, pose.airborne, pose.seated) = (true, false, 2);
+        }
         let gun = content.weapons.get(input.weapon as usize);
         pose.shoulder = gun.is_some_and(|def| def.shoulder_fired());
         pose.reload_time = gun.map_or(0.0, |def| def.reload);
@@ -1024,7 +1140,7 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
             // In cover only going to the sights turns the body out; shooting blind (or having
             // just shot) leaves the back to the wall.
             Some(turn) if !pose.aiming || pose.blind => turn,
-            _ => 0.0,
+            _ => pose.heading.unwrap_or(0.0),
         };
         // Half a turn either way is the same distance: keep going the way it already is, so
         // popping up to aim over a wall never flips back and forth or spins right round.
@@ -1035,9 +1151,17 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
         rig.spin = if gap.abs() > 0.05 { gap } else { 0.0 };
         rig.turn += gap * (1.0 - (-dt * 10.0).exp());
         rig.turn = (rig.turn + PI).rem_euclid(TAU) - PI;
-        let body_rot = pose.frame.filter(|_| dying.is_none()).unwrap_or(Quat::from_rotation_y(rig.turn) * body_rot);
+        // With a vehicle, or a hand and a foot on it already: eased into, then exactly.
+        rig.crewed = if pose.frame.is_some() && dying.is_none() { rig.crewed + dt } else { 0.0 };
+        let crewed = ease(rig.crewed / 0.18);
+        let own = Quat::from_rotation_y(rig.turn) * body_rot;
+        let body_rot = pose.frame.filter(|_| dying.is_none()).map_or(own, |frame| own.slerp(frame, crewed));
+        if let Some(frame) = pose.frame.filter(|_| pose.climb.is_some()) {
+            // (So that it steps off facing the way it climbed.)
+            rig.turn = if crewed < 1.0 { rig.turn } else { let f = frame * Vec3::NEG_Z; (-f.x).atan2(-f.z) };
+        }
         let body_at = body_at + pose.hop;
-        set(&mut transforms, rig.body, body_at, body_rot, blend);
+        set(&mut transforms, rig.body, body_at, body_rot, if pose.climb.is_some() || pose.heading.is_some() { 1.0 } else { blend });
 
         // Hunkered down behind cover: lower and folded over, so the head stays under the top
         // of a waist-high wall (the hit spheres in `weapons` drop the same way).
@@ -1214,6 +1338,8 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
         let wrist = if over_top { rot(-raise) } else { Quat::IDENTITY };
         // A rocket tube rides up on the shoulder; nothing else does.
         let grip = if pose.shoulder && !over_top && !pose.dead { SHOULDER_GRIP } else { GRIP };
+        // Both hands needed: it hangs across the back.
+        let (grip, wrist) = if pose.slung { (Vec3::new(0.16, -0.12, 0.24), Quat::from_rotation_z(0.6) * rot(FRAC_PI_2)) } else { (grip, wrist) };
         set(&mut transforms, rig.gun, grip, wrist, 1.0 - (-dt * 30.0).exp());
         // The left arm: wound back over the shoulder while a grenade cooks, then an overarm throw.
         let arm = if rig.cook {
@@ -1274,9 +1400,24 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
         // the player does, and the hands are on the wheel or the grips.
         if let Some(frame) = pose.frame.filter(|_| dying.is_none()) {
             let sitting = pose.seated == 1;
-            let (hips_at, hips_rot) = if sitting { (Vec3::new(0.0, 0.44, 0.06), Quat::IDENTITY) } else { (Vec3::new(0.0, hip_y, 0.0), Quat::IDENTITY) };
-            set(&mut transforms, rig.hips, hips_at, hips_rot, 1.0);
-            if sitting {
+            let hips_at = match pose.climb {
+                Some(climb) => climb.hips,
+                None if sitting => crate::war::board::SAT,
+                None => Vec3::new(0.0, hip_y, 0.0),
+            };
+            set(&mut transforms, rig.hips, hips_at, Quat::IDENTITY, crewed);
+            if let Some(climb) = pose.climb {
+                // Feet on what they stand on, knees where that leaves them.
+                let back = (Transform::from_translation(pose.hop).with_rotation(frame) * Transform::from_translation(hips_at)).compute_affine().inverse();
+                for side in 0..2 {
+                    let joint = Vec3::new(if side == 0 { -0.12 } else { 0.12 }, -0.02, 0.0);
+                    let sole = back.transform_point3(climb.feet[side]) + Vec3::Y * ANKLE;
+                    let [thigh, shin, foot] = leg(sole - joint, Quat::IDENTITY);
+                    set(&mut transforms, rig.thighs[side], joint, thigh, crewed);
+                    set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), shin, crewed);
+                    set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), foot, crewed);
+                }
+            } else if sitting {
                 // Knees up and feet flat on the floor.
                 for side in 0..2 {
                     let sign = if side == 0 { 1.0 } else { -1.0 };
@@ -1287,29 +1428,33 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
             }
             let look = frame.inverse() * rot(pose.pitch * 0.8);
             let chest = match pose.hands {
+                _ if let Some(climb) = pose.climb => rot(-climb.lean),
                 // Shoulders behind the gun and shaken by it; relaxed at the wheel.
                 Some(_) if sitting => rot(-0.06 + breath * 0.01),
                 Some(_) => rot(-0.2 + 0.05 * kick),
                 // Their own gun: the chest turns right round to aim it.
                 None => frame.inverse() * torso_rot,
             };
-            set(&mut transforms, rig.torso, Vec3::Y * 0.06, chest, 1.0);
-            let to_head = if pose.hands.is_some() { Quat::IDENTITY.rotate_towards(chest.inverse() * look, 1.35) } else { rot(pose.pitch * 0.8 - torso_lean) };
-            set(&mut transforms, rig.head, Vec3::Y * NECK, to_head, 1.0);
+            set(&mut transforms, rig.torso, Vec3::Y * 0.06, chest, crewed);
+            let to_head = if let Some(climb) = pose.climb {
+                // Eyes on where they are going.
+                rot(climb.lean * 0.7)
+            } else if pose.hands.is_some() { Quat::IDENTITY.rotate_towards(chest.inverse() * look, 1.35) } else { rot(pose.pitch * 0.8 - torso_lean) };
+            set(&mut transforms, rig.head, Vec3::Y * NECK, to_head, crewed);
             if let Some(hands) = pose.hands {
-                set(&mut transforms, rig.aim, Vec3::Y * SHOULDER, Quat::IDENTITY, 1.0);
+                set(&mut transforms, rig.aim, Vec3::Y * SHOULDER, Quat::IDENTITY, crewed);
                 let chain = Transform::from_translation(pose.hop).with_rotation(frame) * Transform::from_translation(hips_at) * Transform::from_translation(Vec3::Y * 0.06).with_rotation(chest) * Transform::from_translation(Vec3::Y * SHOULDER);
                 let back = chain.compute_affine().inverse();
-                // Reaching for it on the way in.
+                // Reaching for it on the way over.
                 let reach = ease(rig.hopping / crate::war::CLIMB);
                 for (side, hand) in hands.into_iter().enumerate() {
                     let out = side as f32 * 2.0 - 1.0;
-                    set(&mut transforms, rig.arms[side], Vec3::ZERO, Quat::IDENTITY, 1.0);
+                    set(&mut transforms, rig.arms[side], Vec3::ZERO, Quat::IDENTITY, crewed);
                     let hand = Vec3::new(out * 0.3, -0.35, -0.2).lerp(back.transform_point3(hand), reach);
                     let shoulder = SHOULDER_JOINT * Vec3::new(out, 1.0, 1.0);
                     let [(at_upper, upper), (at_fore, fore)] = arm_joints(shoulder, hand, Vec3::new(out * 0.8, -1.0, 0.3));
-                    set(&mut transforms, rig.limbs[side][0], at_upper, upper, 1.0);
-                    set(&mut transforms, rig.limbs[side][1], at_fore, fore, 1.0);
+                    set(&mut transforms, rig.limbs[side][0], at_upper, upper, crewed);
+                    set(&mut transforms, rig.limbs[side][1], at_fore, fore, crewed);
                 }
             }
         }
