@@ -18,7 +18,7 @@ use crate::settings::Settings;
 use bevy::prelude::*;
 use oz_net::{DEFAULT_PORT, normalize_address};
 use oz_core::worldgen::MapSize;
-use oz_sim::{net, prelude::*, versus};
+use oz_sim::{net, prelude::*, share::Creation, versus};
 
 /// Add as a `Startup` system.
 pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res<Settings>, mut pending: ResMut<PendingMatch>) {
@@ -45,8 +45,8 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
             }
         }
         if let Some(name) = value("--custom") {
-            match oz_sim::custom::presets().iter().chain(&library.variants).find(|v| squeeze(&v.name) == squeeze(&name)) {
-                Some(variant) => variant.apply(&mut rules),
+            match oz_sim::custom::presets().iter().map(|v| Creation::game(v.clone())).chain(library.games.iter().cloned()).find(|c| c.game.as_ref().is_some_and(|v| squeeze(&v.name) == squeeze(&name))) {
+                Some(game) => oz_sim::share::put_on(game, &mut rules),
                 None => error!("no custom game called {name}"),
             }
         }

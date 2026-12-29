@@ -542,3 +542,137 @@ fn the_lobby_goes_in_and_out_of_custom_games() {
     assert!(selected(&app).forge.is_none());
     assert!(!oz_core::forge::is_canvas(selected(&app).recipe.layout));
 }
+
+/// Friends in one lobby: a guest's own game on their own map is picked and played, another map
+/// is sent to everyone and to who joins later, and the host can keep the picking to themselves.
+#[test]
+fn guests_bring_and_send_what_they_made() {
+    use oz_sim::share::{Creation, Gift, ShareOrder};
+    #[derive(Resource, Default)]
+    struct Got(Vec<Gift>);
+    let listening = || {
+        let mut app = app();
+        app.init_resource::<Got>().add_systems(Last, |mut new: MessageReader<Gift>, mut got: ResMut<Got>| got.0.extend(new.read().cloned()));
+        app
+    };
+    let mut host = listening();
+    let rules = Rules { lobby_all_modes: true, team_size: 2, ..deathmatch_rules(4) };
+    start(&mut host, net::host_setup(rules, "HOST", "127.0.0.1:0", false).unwrap());
+    let NetLink::Host(link) = host.world().resource::<NetLink>() else { panic!("not hosting") };
+    let addr = link.host.local_addr().unwrap().to_string();
+    let join = |name: &str| {
+        let mut guest = listening();
+        net::join(&mut guest.world_mut().commands(), &addr, name);
+        guest.world_mut().flush();
+        guest
+    };
+    let until = |apps: &mut [&mut App], what: &str, done: &dyn Fn(&[&mut App]) -> bool| {
+        let from = Instant::now();
+        while !done(apps) {
+            apps.iter_mut().for_each(|a| a.update());
+            std::thread::sleep(Duration::from_millis(2));
+            assert!(from.elapsed() < Duration::from_secs(20), "timed out: {what}");
+        }
+    };
+    let inside = |a: &App| a.world().resource::<State<MatchPhase>>().get() == &MatchPhase::Active;
+    let picked = |a: &App| a.world().resource::<MatchState>().selected_rules(a.world().resource::<Rules>()).clone();
+    let id = |a: &mut App| a.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(a.world()).unwrap().id;
+    let mut sam = join("SAM");
+    until(&mut [&mut host, &mut sam], "SAM joins", &|a| inside(a[1]));
+    let sam_id = id(&mut sam);
+    let say = |a: &mut App, player: u8, command: PlayerCommand| {
+        a.world_mut().write_message(CommandEvent { player, command });
+    };
+
+    // From team deathmatch straight to SAM's own game, on SAM's own map.
+    let mut game = variant(Game::FreeForAll, &[(Opt::Gravity, "50%")]);
+    game.name = "MOON FIGHT".into();
+    let mut big = yard();
+    for i in 0..6 {
+        big.objects.extend((0..100).map(|k| ForgeObject { id: 1000 + i * 100 + k, ..object("block_1x1x1", Vec3::new(k as f32 * 0.5 - 25.0, 0.0, 30.0 + i as f32)) }));
+    }
+    let made = Creation { game: Some(game.clone()), map: Some(big) }.sane().unwrap();
+    say(&mut sam, sam_id, PlayerCommand::Custom(CustomOrder::Bring(made.clone())));
+    until(&mut [&mut host, &mut sam], "it is picked", &|a| picked(a[0]).custom.as_ref() == Some(&game) && picked(a[1]).custom.as_ref() == Some(&game));
+    assert_eq!(picked(&host).forge.as_deref(), made.map.as_ref(), "all of the map got to the host");
+    // The guest who picked nothing can have it whole, before the match loads it.
+    say(&mut sam, sam_id, PlayerCommand::Share(ShareOrder::Ask));
+    until(&mut [&mut host, &mut sam], "asked for", &|a| a[1].world().resource::<Got>().0.iter().any(|g| g.asked && g.what == made));
+
+    // A map for everyone here; the sender does not get it back.
+    let sent = Creation::map(yard()).sane().unwrap();
+    until(&mut [&mut host, &mut sam], "a moment", &{ let from = Instant::now(); move |_| from.elapsed() > Duration::from_millis(2100) });
+    say(&mut sam, sam_id, PlayerCommand::Share(ShareOrder::Send(sent.clone())));
+    until(&mut [&mut host, &mut sam], "the host gets it", &|a| a[0].world().resource::<Got>().0.iter().any(|g| g.what == sent && g.from == "SAM"));
+    // Someone who comes later gets it too.
+    let mut kim = join("KIM");
+    until(&mut [&mut host, &mut sam, &mut kim], "KIM gets it", &|a| a[2].world().resource::<Got>().0.iter().any(|g| g.what == sent && g.from == "SAM"));
+    assert!(!sam.world().resource::<Got>().0.iter().any(|g| g.what == sent), "not back to the sender");
+    let kim_id = id(&mut kim);
+
+    // Only the host picks now.
+    say(&mut host, 0, PlayerCommand::Lobby(LobbyAction::HostPicks));
+    until(&mut [&mut host, &mut sam, &mut kim], "the lock", &|a| picked(a[2]).host_picks);
+    say(&mut kim, kim_id, PlayerCommand::Custom(CustomOrder::Bring(Creation::game(Variant::of(Game::Race)))));
+    until(&mut [&mut host, &mut sam, &mut kim], "a while", &{ let from = Instant::now(); move |_| from.elapsed() > Duration::from_millis(400) });
+    assert_eq!(picked(&host).custom.as_ref(), Some(&game), "a guest got past the lock");
+
+    // And it plays, the same world for everyone.
+    say(&mut host, 0, PlayerCommand::Lobby(LobbyAction::Start));
+    until(&mut [&mut host, &mut sam, &mut kim], "the match", &|a| a.iter().all(|a| inside(a) && a.world().resource::<MatchState>().phase == Phase::Live && a.world().resource::<Rules>().forge.as_deref() == made.map.as_ref()));
+    let blocks = [&host, &sam, &kim].map(|a| a.world().resource::<Map>().blocks.len());
+    assert!(blocks.iter().all(|b| *b == blocks[0] && *b >= 600), "{blocks:?}");
+}
+
+/// A ranked match is what it is: no guest brings rules or a map of their own.
+#[test]
+fn guests_bring_nothing_to_a_ranked_match() {
+    use oz_sim::share::Creation;
+    let mut app = app();
+    start(&mut app, MatchSetup::offline(Rules { ranked: true, lobby_all_modes: true, team_size: 2, ..deathmatch_rules(4) }, "HOST"));
+    for what in [Creation::game(Variant::of(Game::Titan)), Creation::map(yard())] {
+        app.world_mut().write_message(CommandEvent { player: 1, command: PlayerCommand::Custom(CustomOrder::Bring(what)) });
+        run(&mut app, 0.2);
+        let rules = state(&app).selected_rules(app.world().resource::<Rules>());
+        assert!(rules.custom.is_none() && rules.forge.is_none());
+    }
+}
+
+/// Built alone, played with friends later: from any mode a saved game brings its map along, a
+/// map alone keeps the mode, and picking one of the game's own maps puts it away again.
+#[test]
+fn a_saved_game_brings_its_map_to_any_lobby() {
+    use oz_sim::share::Creation;
+    let mut app = app();
+    start(&mut app, MatchSetup::offline(Rules { lobby_all_modes: true, team_size: 2, ..deathmatch_rules(4) }, "HOST"));
+    let selected = |app: &App| state(app).selected_rules(app.world().resource::<Rules>()).clone();
+    let modes = app.world().resource::<Modes>().0.len();
+    let made = Creation { game: Some(variant(Game::Hill, &[(Opt::Score, "25")])), map: Some(yard()) }.sane().unwrap();
+    for steps in 0..modes {
+        order(&mut app, PlayerCommand::Custom(CustomOrder::Bring(Creation::map(yard()))));
+        run(&mut app, 0.2);
+        let before = selected(&app);
+        assert!(before.forge.is_some() && (before.takes_forge() || before.custom.is_some()), "a map alone, {steps}");
+        order(&mut app, PlayerCommand::Custom(CustomOrder::Bring(made.clone())));
+        run(&mut app, 0.2);
+        let now = selected(&app);
+        assert_eq!((now.custom, now.forge.as_deref()), (made.game.clone(), made.map.as_ref()), "from mode {steps}");
+        assert_eq!(state(&app).next_mode, now.mode);
+        order(&mut app, PlayerCommand::Lobby(LobbyAction::Map(1)));
+        for _ in 0..=steps {
+            order(&mut app, PlayerCommand::Lobby(LobbyAction::Mode(1)));
+            run(&mut app, 0.1);
+        }
+        assert!(selected(&app).forge.is_none());
+    }
+    order(&mut app, PlayerCommand::Custom(CustomOrder::Bring(made.clone())));
+    run(&mut app, 0.2);
+    order(&mut app, PlayerCommand::Lobby(LobbyAction::Start));
+    // (The world is built on a thread of its own: give it real time.)
+    let from = Instant::now();
+    while state(&app).phase != Phase::Live || app.world().resource::<Rules>().forge.as_deref() != made.map.as_ref() {
+        app.update();
+        std::thread::sleep(Duration::from_millis(1));
+        assert!(from.elapsed() < Duration::from_secs(20), "{:?} {:?} {}", state(&app).phase, state(&app).countdown, app.world().resource::<Rules>().forge.is_some());
+    }
+}

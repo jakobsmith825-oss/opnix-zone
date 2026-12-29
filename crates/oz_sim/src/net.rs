@@ -45,7 +45,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 40;
+pub const PROTOCOL: u32 = 41;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -288,6 +288,8 @@ pub enum S2C {
     ObserverGear { epoch: u32, frame: ObserverGear },
     /// Forge: something was built, changed or taken away.
     Forge { epoch: u32, change: crate::forge::Change },
+    /// A custom game or a map someone sent, or the one asked for.
+    Gift(crate::share::Gift),
 }
 
 /// One watched fighter's equipment at a snapshot timestamp.
@@ -482,6 +484,8 @@ pub struct HostLink {
     pub grace: f32,
     /// Relaunches so far (see [`S2C::Relaunch`]).
     pub epoch: u32,
+    /// Custom games and maps sent round here.
+    pub(crate) shelf: crate::share::Shelf,
 }
 
 /// How long a dropped guest's robot stays in the match by default.
@@ -558,6 +562,21 @@ impl HostLink {
         self.host.send(peer, &S2C::Forge { epoch: self.epoch, change });
     }
 
+    /// The guest (playing or watching) with this player id. `None`: the host's own.
+    pub(crate) fn peer_of(&self, id: u8) -> Option<PeerId> {
+        self.peers.iter().find(|(_, seat)| **seat == id).map(|(peer, _)| *peer).or_else(|| self.observers.iter().find(|(_, seat)| seat.id == id).map(|(peer, _)| *peer))
+    }
+
+    /// The name of someone who only watches (players are in the roster).
+    pub(crate) fn name_of(&self, id: u8) -> Option<String> {
+        self.observers.values().find(|seat| seat.id == id).map(|seat| seat.name.clone())
+    }
+
+    /// A map is large: it goes its own way, so nobody's game stutters for it.
+    pub(crate) fn send_gift(&mut self, peer: PeerId, gift: crate::share::Gift) {
+        self.host.send_bulk(peer, &S2C::Gift(gift));
+    }
+
     /// Send a full snapshot on the next frame.
     pub fn resend_soon(&mut self) {
         self.send_timer = 0.0;
@@ -618,6 +637,8 @@ pub struct ClientLink {
     deferred: Vec<ClientEvent<S2C>>,
     watched: Option<u8>,
     observer_gear: VecDeque<ObserverGear>,
+    /// Custom games and maps that came in and are not handed on yet.
+    pub(crate) gifts: Vec<crate::share::Gift>,
 }
 
 impl ClientLink {
@@ -699,6 +720,7 @@ pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str,
         orphans: Vec::new(),
         grace: ORPHAN_GRACE,
         epoch: 0,
+        shelf: Default::default(),
     });
     Ok(MatchSetup { rules, role: NetRole::Host, link, player_name: player_name.into(), local_player: (!dedicated).then_some(0), local_team: 0, carry: None })
 }
@@ -873,6 +895,7 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
                 warp: 0,
                 deferred: events.collect(),
                 watched: None,
+                gifts: Vec::new(),
                 observer_gear: VecDeque::new(),
             });
             pending.0 = Some(MatchSetup {
@@ -1121,6 +1144,9 @@ pub fn host_receive(
                             link.peers.insert(peer, seat.id);
                             link.host.send(peer, &S2C::LobbySeat { seat, role: JoinRole::Player, epoch: link.epoch });
                             switched.push(peer);
+                        }
+                        C2S::Command { epoch, command: command @ (PlayerCommand::Share(_) | PlayerCommand::Custom(_)) } if epoch == link.epoch => {
+                            orders.write(CommandEvent { player: seat.id, command });
                         }
                         C2S::Command { epoch, command: PlayerCommand::Rename(name) } if epoch == link.epoch => {
                             let name = crate::versus::clean_name(&name);
@@ -1692,6 +1718,7 @@ pub fn client_receive(
                     forged.take(change);
                 }
             }
+            ClientEvent::Message(S2C::Gift(gift)) => link.gifts.push(gift),
             ClientEvent::Message(S2C::Fx { epoch, effects }) if epoch == link.epoch => {
                 fx.write_batch(effects);
             }
@@ -1738,7 +1765,13 @@ pub fn client_send(time: Res<Time>, real: Res<Time<Real>>, clock: Res<ServerCloc
         return;
     };
     for order in orders.read() {
-        link.client.send(&C2S::Command { epoch: link.epoch, command: order.command.clone() });
+        let message = C2S::Command { epoch: link.epoch, command: order.command.clone() };
+        // (A whole map would hold up everything behind it.)
+        if matches!(order.command, PlayerCommand::Share(_) | PlayerCommand::Custom(_)) {
+            link.client.send_bulk(&message);
+        } else {
+            link.client.send(&message);
+        }
     }
     let now = time.elapsed_secs();
     link.ping_timer -= real.delta_secs().min(0.25);

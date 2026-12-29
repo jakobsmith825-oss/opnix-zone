@@ -256,7 +256,7 @@ pub fn process_commands(
                     Some("LOADOUT APPLIES ON YOUR NEXT SPAWN".to_string())
                 }
             }
-            PlayerCommand::Lobby(_) | PlayerCommand::Custom(_) | PlayerCommand::Forge(_) => continue,
+            PlayerCommand::Lobby(_) | PlayerCommand::Custom(_) | PlayerCommand::Share(_) | PlayerCommand::Forge(_) => continue,
             PlayerCommand::Chat(text) => {
                 let text: String = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect::<String>().trim().to_uppercase();
                 if !text.is_empty() {
