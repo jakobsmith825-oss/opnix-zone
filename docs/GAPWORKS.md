@@ -182,6 +182,7 @@ writes them as wav files to listen to.
 | Undo, redo | Ctrl Z, Ctrl Y | D-pad left, right |
 | Copy, duplicate | Ctrl C / V, Ctrl D | buttons |
 | Mirror sides, mirror ends | M, Shift M | Back button; button |
+| Mirror line through a part; by half studs | H; buttons | buttons |
 | Fill the missing side | N | button |
 | Another one, as far on as the last | E | button |
 | Ready pieces and your own | K | button |
@@ -204,7 +205,10 @@ ghost. F12 opens the dev panel.
 
 `bench.rs` holds all of this without a pixel, so tests drive it. Mirroring asks
 `Build::mirrored_gain` how a wire has to pull on the twin: both sides drive the
-same way, a steering channel turns. Ready pieces are in `pieces.rs`.
+same way, a steering channel turns. The mirror stands in the middle of the machine,
+not of the mat (`Bench::middle`: the plane most parts have a twin across), and the
+first part on an empty mat is the middle. A twin is joined as its original is; one that
+would touch nothing is not placed. Ready pieces are in `pieces.rs`.
 
 **Blueprints** are saved machines. `save::share` squeezes one into a code
 (`GAPWORKS2:` and signs no chat makes bold), 300 to 600 letters long for most; `unshare`
