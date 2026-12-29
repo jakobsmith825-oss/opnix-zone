@@ -1,5 +1,6 @@
 //! What a level is made of. Machines drive towards +x; y is up; one unit is one stud.
 
+use crate::{build::Build, part::{Family, PartDef}};
 use glam::{Quat, Vec3, vec3};
 use std::borrow::Cow;
 
@@ -288,6 +289,48 @@ pub struct Button {
     pub size: f32,
     /// Stays on once pressed.
     pub latch: bool,
+    /// Which way it faces: up from the floor, down from a ceiling, sideways out of a wall.
+    pub way: Vec3,
+    /// A target: only a shot switches it.
+    pub shot: bool,
+    /// Counts for nothing unless that one is on at the same time.
+    pub with: Option<usize>,
+}
+
+impl Button {
+    /// An ordinary plate in the floor.
+    pub const PLATE: Self = Self { at: Vec3::ZERO, size: 7.0, latch: true, way: Vec3::Y, shot: false, with: None };
+
+    /// Whether something at `p` presses it.
+    pub fn holds(&self, p: Vec3) -> bool {
+        let d = p - self.at;
+        let up = d.dot(self.way);
+        let aside = (d - self.way * up).abs().max_element();
+        aside < self.size * 0.5 + 0.3 && up > -0.5 && up < if self.way.y > 0.9 { 4.0 } else { 1.7 }
+    }
+}
+
+/// What may not be used, or not so much of it: the rules of a puzzle.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limit {
+    pub families: &'static [Family],
+    pub parts: &'static [&'static str],
+    /// This many parts at most; 0 = as many as you like.
+    pub most: usize,
+    /// The rule in words.
+    pub say: &'static str,
+}
+
+impl Limit {
+    pub fn allows(&self, d: &PartDef) -> bool {
+        !self.families.contains(&d.family) && !self.parts.contains(&d.id)
+    }
+
+    /// Why a machine may not start here.
+    pub fn refuses(&self, build: &Build) -> Option<String> {
+        if let Some(p) = build.parts.iter().find(|p| !self.allows(p.def())) { return Some(format!("{} Take off: {}.", self.say, p.def().name)) }
+        (self.most > 0 && build.parts.len() > self.most).then(|| format!("At most {} parts here, and this has {}.", self.most, build.parts.len()))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -349,6 +392,9 @@ pub struct Level {
     pub hill: f32,
     /// Seconds a contest takes.
     pub bell: f32,
+    pub limit: Limit,
+    /// Blocks that hang from above: no legs under them.
+    pub hung: Vec<usize>,
 }
 
 impl Level {
@@ -357,7 +403,7 @@ impl Level {
             name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), checks: Vec::new(), coins: Vec::new(), rooms: Vec::new(), gravity: 1.0,
             blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
             start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0), ring: 0.0,
-            sport: Sport::Cross, road: Road::default(), boosts: Vec::new(), nets: Vec::new(), hill: 0.0, bell: 90.0,
+            sport: Sport::Cross, road: Road::default(), boosts: Vec::new(), nets: Vec::new(), hill: 0.0, bell: 90.0, limit: Limit::default(), hung: Vec::new(),
         }
     }
 

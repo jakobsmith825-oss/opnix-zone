@@ -639,7 +639,7 @@ fn levels_winners(level: u8, homemade: Option<usize>) -> Vec<(u8, Design, Style)
 }
 
 pub fn parts_level(room: &Room) -> u8 {
-    if room.rules.all_parts || room.rules.kind.sport() != Sport::Cross || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { levels::means(room.level).max(6) }
+    if room.rules.all_parts || room.rules.kind.sport() != Sport::Cross || room.level == 0 || room.level == HOMEMADE || crate::game::is_puzzle(room.level as usize) { u8::MAX } else { levels::means(room.level).max(6) }
 }
 
 pub enum Link {

@@ -6,6 +6,7 @@
 
 pub mod arenas;
 pub mod fields;
+pub mod puzzles;
 pub mod tracks;
 pub mod custom;
 mod journeys;
@@ -65,6 +66,7 @@ pub fn number(n: usize) -> &'static Level {
     if let Some(l) = n.checked_sub(arenas::FIRST).and_then(|i| arenas::all().get(i)) { return l }
     if let Some(l) = n.checked_sub(tracks::FIRST).and_then(|i| tracks::all().get(i)) { return l }
     if let Some(l) = n.checked_sub(fields::FIRST).and_then(|i| fields::all().get(i)) { return l }
+    if let Some(l) = n.checked_sub(puzzles::FIRST).and_then(|i| puzzles::all().get(i)) { return l }
     n.checked_sub(1).and_then(|i| ALL.get(i)).unwrap_or(&YARD)
 }
 
@@ -243,7 +245,7 @@ fn make() -> Vec<Level> {
         {
             let mut m = lounge("Doorbell", "The gate opens when somebody stands on the plate.", "Drive over the plate. It stays pressed.").slab(0.0, 80.0, 0.0, 1.6, G::Carpet, 0x8a5a66)
                 .block(Block::span(vec3(30.0, 0.0, -WIDE), vec3(32.0, 14.0, -9.0), G::Wood, WALNUT)).block(Block::span(vec3(30.0, 0.0, 9.0), vec3(32.0, 14.0, WIDE), G::Wood, WALNUT));
-            m.0.buttons.push(Button { at: vec3(14.0, 0.2, 0.0), size: 7.0, latch: true });
+            m.0.buttons.push(Button { at: vec3(14.0, 0.2, 0.0), size: 7.0, latch: true, ..Button::PLATE });
             m.0.movers.push(Mover { block: Block::span(vec3(30.5, 0.05, -9.0), vec3(31.5, 11.0, 9.0), G::Wood, RED), by: vec3(0.0, 10.5, 0.0), time: 1.6, button: Some(0), spin: Vec3::ZERO, swing: Vec3::ZERO });
             m.goal(42.0, 78.0, 0.0).par(15, 5.0)
         },
@@ -347,7 +349,7 @@ fn make() -> Vec<Level> {
         {
             let mut m = shop("The Whole Bench", "A gap, a step, a slope, a gate and a landing. Everything you know.", "Nothing new here. That is what makes it hard.")
                 .table(10.0, 40.0, 0.0, G::Wood, OAK).slab(24.0, 40.0, 1.4, 1.4, G::Paper, RED).ramp(39.9, 1.4, 20.0, 9.0, G::Metal, CHROME).cabinet(59.8, 110.0, 10.4, G::Concrete, STONE, DARK);
-            m.0.buttons.push(Button { at: vec3(66.0, 10.6, 0.0), size: 7.0, latch: true });
+            m.0.buttons.push(Button { at: vec3(66.0, 10.6, 0.0), size: 7.0, latch: true, ..Button::PLATE });
             m.0.movers.push(Mover { block: Block::span(vec3(80.0, 10.5, -WIDE), vec3(81.0, 22.0, WIDE), G::Metal, YELLOW), by: vec3(0.0, 11.0, 0.0), time: 1.2, button: Some(0), spin: Vec3::ZERO, swing: Vec3::ZERO });
             m.goal(90.0, 108.0, 10.4).par(19, 12.0)
         },

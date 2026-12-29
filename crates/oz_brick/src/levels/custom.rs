@@ -282,7 +282,7 @@ impl Piece {
             Kind::Press => turning(Block { at: solid.at + Vec3::Y * 1.2, ..solid }, Vec3::Y * 11.0, self.dial, None, Vec3::ZERO),
             Kind::Gate => {
                 turning(Block { at: solid.at + Vec3::Y * 0.1, ..solid }, Vec3::Y * (sy + 1.0), 1.3, Some(l.buttons.len()), Vec3::ZERO);
-                l.buttons.push(Button { at: at + vec3(-self.dial, 0.2, 0.0), size: 7.0, latch: true });
+                l.buttons.push(Button { at: at + vec3(-self.dial, 0.2, 0.0), size: 7.0, latch: true, ..Button::PLATE });
             }
             Kind::Fan => {
                 // Turning it turns the wind; the stretch it blows over stays where it is.

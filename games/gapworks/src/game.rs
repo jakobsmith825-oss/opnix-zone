@@ -5,12 +5,13 @@ use crate::{
     bench::{Bench, Note, Tool},
     net::{Match, Online, Phase, Say},
     maker::{Make, Maker, OWN, next_place},
-    play::{Play, Trace, may_start},
+    play::{Pilot, Play, Trace, may_start},
     save::{self, Kind as RowKind, Settings, Story},
     tutor,
 };
 use bevy::prelude::Resource;
 use bevy::math::Vec3;
+use oz_brick::levels::puzzles;
 use oz_brick::{
     build::{Build, Finish, PartId, Source},
     catalog::def,
@@ -52,6 +53,8 @@ pub enum Screen {
     Games,
     /// Who came where.
     Standings,
+    /// Levels with a rule or an obstacle of their own.
+    Puzzles,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +62,10 @@ pub enum Mode {
     Story,
     Creative,
     Online,
+}
+
+pub fn is_puzzle(level: usize) -> bool {
+    level.checked_sub(puzzles::FIRST).is_some_and(|i| i < puzzles::all().len())
 }
 
 /// What the typed text is for.
@@ -286,6 +293,7 @@ pub struct Game {
     pub stories: Vec<Option<Story>>,
     pub current: Option<usize>,
     pub creative: Bench,
+    pub puzzles: std::collections::BTreeMap<String, save::Puzzle>,
     pub bench: Bench,
     pub garage: Vec<Build>,
     pub level: usize,
@@ -369,6 +377,7 @@ impl Game {
         Self {
             sport: Sport::Laps, ride: 1, quick: false, wrong: 0.0, stood: Default::default(),
             screens: vec![Screen::Title], mode: Mode::Story, settings, stories: (0..save::SLOTS).map(save::load_story).collect(), current: None,
+            puzzles: save::load_puzzles(),
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
             fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, lying: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
@@ -479,11 +488,30 @@ impl Game {
             }
         }
         if self.mode == Mode::Creative {
-            self.creative.build = self.bench.build.clone();
-            save::save_creative(&self.creative.build);
+            if is_puzzle(self.level) {
+                self.puzzles.entry(levels::number(self.level).name.to_string()).or_default().build = Some(self.bench.build.clone());
+                save::save_puzzles(&self.puzzles);
+            } else {
+                self.creative.build = self.bench.build.clone();
+                save::save_creative(&self.creative.build);
+            }
         }
         self.saved = self.bench.version;
         self.since_save = 0.0;
+    }
+
+    /// Another level in creative mode. Every puzzle has a workbench of its own, so what stands
+    /// on the bench is put away and fetched where one begins or ends.
+    fn move_to(&mut self, n: usize) {
+        if n == self.level { return }
+        let swap = self.mode == Mode::Creative && (is_puzzle(n) || is_puzzle(self.level));
+        if swap { self.save() }
+        self.level = n;
+        self.tries = 0;
+        if swap {
+            let mine = if is_puzzle(n) { self.puzzles.get(levels::number(n).name.as_ref()).and_then(|p| p.build.clone()) } else { Some(self.creative.build.clone()).filter(|b| !b.parts.is_empty()) };
+            self.open_bench(mine.unwrap_or_else(|| Bench::default().build));
+        }
     }
 
     /// Parts with `unlock` up to this are in the drawers.
@@ -534,8 +562,21 @@ impl Game {
                 self.result = None;
                 self.quick = false;
                 if self.bench.build.receiver().is_none() && self.ride == 0 { self.ride = 1 }
-                if !levels::places(self.sport).contains(&self.level) { self.level = levels::places(self.sport)[0] }
+                if !levels::places(self.sport).contains(&self.level) { self.move_to(levels::places(self.sport)[0]) }
                 self.jump(&[Screen::Games]);
+            }
+            Act::Go(Screen::Puzzles) => {
+                self.sound(Snd::Press);
+                if self.mode != Mode::Creative { self.act(Act::Creative) }
+                self.trying = false;
+                self.play = None;
+                self.result = None;
+                if !is_puzzle(self.level) {
+                    // The first one not solved yet.
+                    let next = puzzles::all().iter().position(|l| self.puzzles.get(l.name.as_ref()).is_none_or(|p| p.stars == 0)).unwrap_or(0);
+                    self.move_to(puzzles::FIRST + next);
+                }
+                self.jump(&[Screen::Puzzles]);
             }
             Act::Go(s) => { self.sound(Snd::Press); self.go(s) }
             Act::Back => { self.sound(Snd::Back); self.back() }
@@ -584,13 +625,13 @@ impl Game {
                     return self.say("Finish the level before it first");
                 }
                 self.sound(Snd::Press);
-                self.level = n;
+                self.move_to(n);
                 self.tries = 0;
             }
             Act::Begin => {
                 self.sound(Snd::Press);
                 self.play = None;
-                if self.mode == Mode::Creative { self.jump(&[Screen::Bench]) } else { self.jump(&[Screen::Story, Screen::Bench]) }
+                if is_puzzle(self.level) { self.jump(&[Screen::Puzzles, Screen::Bench]) } else if self.mode == Mode::Creative { self.jump(&[Screen::Bench]) } else { self.jump(&[Screen::Story, Screen::Bench]) }
             }
             // ---------------------------------------------------------------- bench
             Act::Tool(t) => { self.sound(Snd::Press); self.bench.use_tool(t); self.palette = matches!(t, Tool::Paint | Tool::Sticker); }
@@ -598,7 +639,7 @@ impl Game {
             Act::Part(k) => {
                 if !self.bench.owns(def(k)) {
                     self.sound(Snd::Refuse);
-                    return self.say(format!("Finish level {} to get this", def(k).unlock));
+                    return self.say(if self.bench.limit.allows(def(k)) { format!("Finish level {} to get this", def(k).unlock) } else { self.bench.limit.say.to_string() });
                 }
                 self.sound(Snd::Press);
                 self.recent.retain(|r| *r != k);
@@ -679,6 +720,14 @@ impl Game {
             Act::Next => {
                 if self.trying { return self.act(Act::ToBench) }
                 if self.level == OWN { (self.play, self.result, self.tries, self.level) = (None, None, 0, 0); self.sound(Snd::Press); return self.jump(&[Screen::Makers]) }
+                if is_puzzle(self.level) {
+                    let n = puzzles::all().len();
+                    let at = self.level - puzzles::FIRST;
+                    // On to the next one that is not solved.
+                    let next = (1..=n).map(|k| (at + k) % n).find(|k| self.puzzles.get(puzzles::all()[*k].name.as_ref()).is_none_or(|p| p.stars == 0)).unwrap_or((at + 1) % n);
+                    self.move_to(puzzles::FIRST + next);
+                    return self.act(Act::Go(Screen::Puzzles));
+                }
                 self.play = None;
                 self.result = None;
                 self.tries = 0;
@@ -690,6 +739,13 @@ impl Game {
                 self.show_new();
             }
             Act::Camera => { self.camera = (self.camera + 1) % save::CAMERAS.len() as u8; self.sound(Snd::Press); self.say(format!("Camera: {}", save::CAMERAS[self.camera as usize])) }
+            Act::Watch if is_puzzle(self.level) => {
+                let answers: Vec<_> = puzzles::answers().into_iter().filter(|a| a.puzzle + puzzles::FIRST == self.level).collect();
+                let a = &answers[self.tries as usize % answers.len()];
+                self.tries += 1;
+                self.sound(Snd::Press);
+                self.start((a.build)(), Some(Pilot::Answer(a.drive)));
+            }
             Act::Watch => {
                 let own = self.winner.filter(|_| self.level == OWN);
                 let winners: Vec<_> = oz_brick::proven::all().into_iter().enumerate().filter(|(i, w)| if self.level == OWN { own == Some(*i) } else { w.0 as usize == self.level }).map(|w| w.1).collect();
@@ -697,7 +753,7 @@ impl Game {
                 let (n, d, s) = winners[self.tries as usize % winners.len()].clone();
                 self.tries += 1;
                 self.sound(Snd::Press);
-                self.start(d.build(n), Some((d, s)));
+                self.start(d.build(n), Some(Pilot::Proven(d, s)));
             }
             Act::TakeWinner => {
                 let Some(p) = &self.play else { return };
@@ -1155,16 +1211,16 @@ impl Game {
         self.save();
         self.sound(Snd::Go);
         self.start(b, None);
-        if self.settings.tips && self.tries >= 3 && self.mode == Mode::Story && self.tries.is_multiple_of(3) {
+        if self.settings.tips && self.tries >= 3 && (self.mode == Mode::Story || is_puzzle(self.level)) && self.tries.is_multiple_of(3) {
             self.say(format!("Tip: {}", self.here().tip));
         }
     }
 
-    fn start(&mut self, b: Build, pilot: Option<(oz_brick::designs::Design, oz_brick::designs::Style)>) {
+    fn start(&mut self, b: Build, pilot: Option<Pilot>) {
         self.start_on(self.level, b, pilot);
     }
 
-    fn start_on(&mut self, level: usize, b: Build, pilot: Option<(oz_brick::designs::Design, oz_brick::designs::Style)>) {
+    fn start_on(&mut self, level: usize, b: Build, pilot: Option<Pilot>) {
         self.plays += 1;
         let mut p = match &self.course {
             Some(l) if level == OWN => Play::on(self.plays, OWN, self.stage, l.clone(), vec![(b, 0.0)], 0, false),
@@ -1220,7 +1276,7 @@ impl Game {
         p.pilot = pilot;
         self.play = Some(p);
         self.result = None;
-        let base: &[Screen] = match self.mode { Mode::Story => &[Screen::Story, Screen::Bench, Screen::Drive], Mode::Creative if self.quick => &[Screen::Games, Screen::Drive], Mode::Creative => &[Screen::Bench, Screen::Drive], Mode::Online => &[Screen::Room, Screen::Bench, Screen::Drive] };
+        let base: &[Screen] = match self.mode { Mode::Story => &[Screen::Story, Screen::Bench, Screen::Drive], Mode::Creative if is_puzzle(self.level) => &[Screen::Puzzles, Screen::Bench, Screen::Drive], Mode::Creative if self.quick => &[Screen::Games, Screen::Drive], Mode::Creative => &[Screen::Bench, Screen::Drive], Mode::Online => &[Screen::Room, Screen::Bench, Screen::Drive] };
         if self.trying { self.jump(&[Screen::Makers, Screen::Maker, Screen::Drive]) } else { self.jump(base) }
     }
 
@@ -1251,7 +1307,7 @@ impl Game {
             self.best.insert(number, p.trace(time));
         }
         let mut better = false;
-        let before = self.slot().map(|s| s.record(number).time).filter(|t| *t > 0.0).or(self.last_best);
+        let before = self.slot().map(|s| s.record(number).time).filter(|t| *t > 0.0).or(self.puzzles.get(level.name.as_ref()).map(|p| p.time).filter(|t| *t > 0.0 && is_puzzle(number))).or(self.last_best);
         if !watched && self.mode == Mode::Story && number > 0 {
             let before = self.slot().map_or(0, Story::cleared);
             let tries = std::mem::take(&mut self.tries);
@@ -1266,6 +1322,14 @@ impl Game {
             if self.lesson.is_some() && number == 1 { self.act(Act::SkipLesson) }
             self.save();
         }
+        if !watched && is_puzzle(number) && self.mode == Mode::Creative {
+            self.tries = 0;
+            let p = self.puzzles.entry(level.name.to_string()).or_default();
+            better = p.stars > 0 && time < p.time;
+            if p.stars == 0 || time < p.time { (p.time, p.parts) = (time, parts as u32) }
+            p.stars = p.stars.max(stars);
+            save::save_puzzles(&self.puzzles);
+        }
         if number == OWN && !watched {
             // Its maker (or anybody here) has done it.
             let name = level.name.to_string();
@@ -1279,6 +1343,8 @@ impl Game {
     /// Once a frame.
     pub fn tick(&mut self, dt: f32, pad: Pad) {
         self.clock += dt;
+        let limit = self.here().limit;
+        if self.bench.limit != limit { self.bench.limit = limit; self.version += 1 }
         self.since_slide += dt;
         self.pad = pad;
         self.shake = (self.shake - dt * 2.5).max(0.0);
@@ -1487,7 +1553,7 @@ impl Game {
             let mut b = d.build(n);
             dress(&mut b, self.plays);
             let mut p = Play::new(self.plays, n as usize, vec![(b, 0.0)], 0, false);
-            p.pilot = Some((d, s));
+            p.pilot = Some(Pilot::Proven(d, s));
             self.demo = Some(p);
         }
         if let Some(d) = &mut self.demo { d.advance(dt, Pad::default()); d.events.clear() }
@@ -1641,7 +1707,7 @@ impl Game {
             Dev::Step => if let Some(p) = &mut self.play { p.paused = true; p.nudge += 1 },
             Dev::Hop => if let Some(s) = self.play.as_mut().and_then(|p| p.sim.as_mut()) && !s.machines.is_empty() { s.nudge(0, Vec3::Y * 12.0) },
             Dev::Skip => if let Some(s) = self.play.as_mut().and_then(|p| p.sim.as_mut()) && !s.machines.is_empty() { s.teleport(0, Vec3::new(8.0, 1.0, 0.0)) },
-            Dev::Autopilot => if let Some(p) = &mut self.play && let Some(w) = oz_brick::proven::all().into_iter().find(|w| w.0 as usize == p.level.max(1)) { p.pilot = if p.pilot.is_some() { None } else { Some((w.1, w.2)) } },
+            Dev::Autopilot => if let Some(p) = &mut self.play && let Some(w) = oz_brick::proven::all().into_iter().find(|w| w.0 as usize == p.level.max(1)) { p.pilot = if p.pilot.is_some() { None } else { Some(Pilot::Proven(w.1, w.2)) } },
             Dev::LoadWinner(i) => if self.building() {
                 let all: Vec<_> = oz_brick::proven::all().into_iter().filter(|w| w.0 as usize == self.level.max(1)).collect();
                 if let Some((n, d, _)) = all.get(i as usize) {
@@ -1765,6 +1831,50 @@ mod tests {
         wait(&mut g, 20.0, Pad::default());
         assert!(g.result.as_ref().is_some_and(|r| r.watched));
         assert_eq!(g.slot().unwrap().stars(), 0);
+    }
+
+    #[test]
+    fn puzzles_have_benches_rules_and_stars_of_their_own() {
+        let mut g = game();
+        g.act(Act::Creative);
+        g.act(Act::Starter);
+        let car = g.bench.build.parts.len();
+        g.act(Act::Go(Screen::Puzzles));
+        assert_eq!((g.screen(), g.level), (Screen::Puzzles, puzzles::FIRST));
+        g.act(Act::Begin);
+        assert!(g.building() && g.bench.build.parts.is_empty(), "a bench of its own");
+        g.tick(0.016, Pad::default());
+        g.act(Act::Part(kind("wheel_m")));
+        assert_ne!(g.bench.part, kind("wheel_m"), "no wheels here");
+        g.act(Act::Starter);
+        g.act(Act::Test);
+        assert!(!g.driving(), "nor by the back door");
+        for a in puzzles::answers().iter().take(2) {
+            g.bench.load((a.build)());
+            g.act(Act::Test);
+            assert!(g.driving());
+            for _ in 0..60 * 20 {
+                if g.result.is_some() { break }
+                let p = g.play.as_ref().unwrap();
+                let pad = if p.now.time < 0.33 { Pad::default() } else { (a.drive)(p.sim.as_ref().unwrap(), 0) };
+                g.tick(1.0 / 60.0, pad);
+            }
+            assert!(g.result.as_ref().is_some_and(|r| !r.watched && r.stars > 0), "{}", a.name);
+            g.act(Act::ToBench);
+        }
+        assert!(g.puzzles["On Foot"].stars > 0);
+        g.act(Act::Test);
+        g.act(Act::Go(Screen::Puzzles));
+        g.act(Act::Level(puzzles::FIRST + 1));
+        g.act(Act::Watch);
+        wait(&mut g, 12.0, Pad::default());
+        assert!(g.result.as_ref().is_some_and(|r| r.watched) && !g.puzzles.get("Pocket Money").is_some_and(|p| p.stars > 0), "watching is not solving");
+        g.act(Act::TakeWinner);
+        g.act(Act::Creative);
+        assert_eq!(g.bench.build.parts.len(), car, "the creative machine is still there");
+        g.tick(0.016, Pad::default());
+        g.act(Act::Part(kind("wheel_m")));
+        assert_eq!(g.bench.part, kind("wheel_m"));
     }
 
     #[test]

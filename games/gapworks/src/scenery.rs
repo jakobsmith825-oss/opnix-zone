@@ -1494,7 +1494,11 @@ impl Set {
     fn hold_up(&mut self, level: &Level) {
         let floor = ground(level.place);
         let kept = self.bits.len();
-        let flat: Vec<_> = level.blocks.iter().filter(|b| b.rot == Quat::IDENTITY && b.form == oz_brick::level::Form::Box && b.size.z > 20.0 && b.size.y < 10.0 && b.size.x > 5.0).collect();
+        for b in level.hung.iter().filter_map(|i| level.blocks.get(*i)) {
+            let (half, top) = (b.size * 0.5 - 0.8, b.at.y + b.size.y * 0.5);
+            for x in [-half.x, half.x] { for z in [-half.z, half.z] { self.stick(vec3(b.at.x + x, top, b.at.z + z), vec3(b.at.x + x, top + 70.0, b.at.z + z), 0.3, Ground::Metal, STEEL); } }
+        }
+        let flat: Vec<_> = level.blocks.iter().enumerate().filter(|(i, _)| !level.hung.contains(i)).map(|(_, b)| b).filter(|b| b.rot == Quat::IDENTITY && b.form == oz_brick::level::Form::Box && b.size.z > 20.0 && b.size.y < 10.0 && b.size.x > 5.0).collect();
         let (ground, colour) = if mood(level.place).indoors { (Ground::Wood, WALNUT) } else { (Ground::Wood, 0x8a6444) };
         for b in &flat {
             let (x0, x1, low) = (b.at.x - b.size.x * 0.5, b.at.x + b.size.x * 0.5, b.at.y - b.size.y * 0.5);
@@ -1652,7 +1656,7 @@ mod tests {
     #[test]
     fn nothing_stands_in_the_lane() {
         let mut bad = Vec::new();
-        for (i, level) in oz_brick::levels::all().iter().chain(oz_brick::levels::arenas::all()).chain(oz_brick::levels::tracks::all()).chain(oz_brick::levels::fields::all()).enumerate() {
+        for (i, level) in oz_brick::levels::all().iter().chain(oz_brick::levels::arenas::all()).chain(oz_brick::levels::tracks::all()).chain(oz_brick::levels::fields::all()).chain(oz_brick::levels::puzzles::all()).enumerate() {
             let floor = ground(level.place);
             // An arena is as wide as its widest piece, a track as far as its floor goes.
             let edge = |way: Vec3| level.blocks.iter().map(|b| (b.at * way).element_sum().abs() + ((b.rot * Vec3::X * b.size.x * way).element_sum().abs() + (b.rot * Vec3::Z * b.size.z * way).element_sum().abs()) * 0.5).fold(0.0, f32::max);
@@ -1749,6 +1753,23 @@ mod tests {
         sim.run(3.0);
         let moved = sim.prop_poses().zip(&was).skip(own).filter(|(a, b)| a.at.distance(b.at) > 0.5).count();
         assert!(moved > 0 && moved < 15, "{moved} moved");
+    }
+
+    #[test]
+    fn puzzles_can_be_solved_in_the_room() {
+        use oz_brick::levels::puzzles;
+        let mut lost = Vec::new();
+        for a in puzzles::answers() {
+            let mut sim = solid(puzzles::FIRST + a.puzzle);
+            let m = sim.add_machine((a.build)(), 0.0);
+            for i in 0..60 * 60 {
+                if sim.machines[m].finished.is_some() || sim.machines[m].fell { break }
+                sim.machines[m].pad = if i < 20 { Default::default() } else { (a.drive)(&sim, m) };
+                sim.step();
+            }
+            if sim.machines[m].finished.is_none() { lost.push(format!("{}: {} at {:.0?}", sim.level.name, a.name, sim.receiver_at(m))) }
+        }
+        assert!(lost.is_empty(), "{lost:#?}");
     }
 
     /// A solid room changes nothing for a machine that stays on the course.

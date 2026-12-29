@@ -115,7 +115,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             for x in [10.0, 42.0] {
                 q.node(Node { border_radius: BorderRadius::top(px(4.0)), position_type: PositionType::Absolute, left: px(x), top: px(-7.0), width: px(22.0), height: px(8.0), ..default() }, BackgroundColor(YELLOW), |_| {});
             }
-            q.text(if play.level == crate::maker::OWN { "★".to_string() } else if battle { "vs".to_string() } else if let Some(b) = contest { (b.place(play.me) + 1).to_string() } else { play.level.to_string() }, 38.0, INK);
+            q.text(if play.level == crate::maker::OWN { "★".to_string() } else if crate::game::is_puzzle(play.level) { "?".to_string() } else if battle { "vs".to_string() } else if let Some(b) = contest { (b.place(play.me) + 1).to_string() } else { play.level.to_string() }, 38.0, INK);
         });
         p.plate(padded(column(3.0), 18.0, 10.0), PLATE, |q| {
             q.text(level.name.clone(), 28.0, INK);

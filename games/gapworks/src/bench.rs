@@ -122,6 +122,8 @@ pub struct Bench {
     pub version: u64,
     /// Parts the player owns: unlock level up to this.
     pub owned: u8,
+    /// What the level does not allow.
+    pub limit: oz_brick::level::Limit,
 }
 
 impl Default for Bench {
@@ -129,7 +131,7 @@ impl Default for Bench {
         Self {
             build: Build { name: "My machine".into(), ..Build::default() }, undo: Vec::new(), redo: Vec::new(), tool: Tool::Build, part: kind("beam8"), spin: Orient(0), colour: [0xd8, 0x3a, 0x2f], brush: false,
             material: None, finish: Finish::Gloss, picture: 0, picture_turn: 0, selected: Vec::new(), hand: None, lifted: None, clipboard: None, first: None, channel: 0, mirror: false,
-            auto_turn: true, keep_part: true, drawer: Family::Beams, hover: None, ghost: Vec::new(), version: 1, owned: 0,
+            auto_turn: true, keep_part: true, drawer: Family::Beams, hover: None, ghost: Vec::new(), version: 1, owned: 0, limit: Default::default(),
         }
     }
 }
@@ -151,7 +153,7 @@ impl Bench {
     }
 
     pub fn owns(&self, d: &PartDef) -> bool {
-        d.unlock <= self.owned
+        d.unlock <= self.owned && self.limit.allows(d)
     }
 
     fn checkpoint(&mut self) {
@@ -388,7 +390,7 @@ impl Bench {
         match self.tool {
             Tool::Build => {
                 if self.ghost.is_empty() { return Note::Refused("Point at the mat or at a part") }
-                if !self.owns(def(self.part)) { return Note::Refused("Not unlocked yet") }
+                if !self.owns(def(self.part)) { return Note::Refused(if self.limit.allows(def(self.part)) { "Not unlocked yet" } else { "Not allowed in this puzzle" }) }
                 if !self.ghost[0].1 { return Note::Refused("It does not fit there") }
                 self.checkpoint();
                 let onto = on;

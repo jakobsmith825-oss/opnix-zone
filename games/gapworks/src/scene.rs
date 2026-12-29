@@ -261,6 +261,18 @@ pub struct Coin(usize);
 #[derive(Component)]
 pub struct Banner(usize, bool);
 
+/// The lit part of a button, off (false) or on (true).
+#[derive(Component)]
+pub struct Lamp(usize, bool);
+
+pub fn lamps(game: Option<Res<crate::game::Game>>, mut lamps: Query<(&Lamp, &mut Visibility)>) {
+    let now = game.as_ref().filter(|g| !g.making()).and_then(|g| g.play.as_ref().or(g.demo.as_ref()));
+    for (l, mut seen) in &mut lamps {
+        let on = now.is_some_and(|p| p.now.pressed.get(l.0) == Some(&true));
+        seen.set_if_neq(if on == l.1 { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
 pub fn marks(game: Option<Res<crate::game::Game>>, time: Res<Time>, mut coins: Query<(&Coin, &mut Transform, &mut Visibility), Without<Banner>>, mut banners: Query<(&Banner, &mut Visibility), Without<Coin>>) {
     // There is no game while pictures are taken.
     let now = game.as_ref().filter(|g| !g.making()).and_then(|g| g.play.as_ref().or(g.demo.as_ref()));
@@ -300,8 +312,15 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
         }
     }
     for x in &level.buttons {
-        still.of(Ground::Metal, 0x50565e, 0.0, false).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
-        still.of(Ground::Plastic, 0xff5a3c, 0.6, false).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
+        // Plates lie, switches stand on walls; what is shot at is a round target.
+        let turn = Quat::from_rotation_arc(Vec3::Y, x.way);
+        let flat = |up: f32| Transform::from_translation(x.at + x.way * up).with_rotation(turn);
+        still.of(Ground::Metal, 0x50565e, 0.0, false).at(flat(-0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
+        if x.shot {
+            for (k, c) in [0xf4f2ec, 0xe8453a, 0xf4f2ec].into_iter().enumerate() {
+                still.of(Ground::Paper, c, 0.1, false).at(Transform::from_translation(x.at + x.way * (k as f32 * 0.05)).with_rotation(Quat::from_rotation_arc(Vec3::X, x.way))).disc(x.size * (0.5 - k as f32 * 0.13), 0.2);
+            }
+        }
     }
     for x in &level.checks {
         // Two posts; the banner between them comes in two colours.
@@ -331,6 +350,15 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
             for k in 0..(x.wide / 2.6) as i32 { s.at(Transform::from_xyz(0.0, 1.9, -x.wide * 0.46 + k as f32 * 2.6).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.55, 0.5); }
             let look = kit.surface(b, Ground::Plastic, if on { 0x3fae4c } else { 0xe8b83c }, if on { 0.5 } else { 0.0 });
             made.push(commands.spawn((Stage, Banner(i, on), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(look), Transform::from_translation(x.at + Vec3::Y * 23.0), if on { Visibility::Hidden } else { Visibility::Inherited })).id());
+        }
+    }
+    // The part of a button that lights up: red while off, green once on.
+    for (i, x) in level.buttons.iter().enumerate() {
+        for on in [false, true] {
+            let mut s = Shape::new();
+            if x.shot { s.at(Transform::IDENTITY).disc(x.size * 0.12, 0.36) } else { s.at(Transform::from_rotation(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2))).block(vec3(x.size, if on { 0.1 } else { 0.24 }, x.size), 0.04) };
+            let look = kit.surface(b, Ground::Plastic, if on { 0x4cd964 } else { 0xff5a3c }, if on { 1.6 } else { 0.7 });
+            made.push(commands.spawn((Stage, Lamp(i, on), Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(look), Transform::from_translation(x.at + x.way * if x.shot { 0.1 } else { 0.0 }).with_rotation(Quat::from_rotation_arc(Vec3::X, x.way)), if on { Visibility::Hidden } else { Visibility::Inherited })).id());
         }
     }
     if !level.coins.is_empty() {
@@ -606,7 +634,7 @@ impl Ready {
 pub fn plugin(app: &mut App) {
     use bevy::render::{Render, RenderApp, render_resource::PipelineCache};
     let ready = Ready::default();
-    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, (drift, marks, come_off.after(crate::drive::drive)));
+    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, (drift, marks, lamps, come_off.after(crate::drive::drive)));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(ready).add_systems(Render, |cache: Res<PipelineCache>, ready: Res<Ready>| {
             let busy = cache.waiting_pipelines().next().is_some();

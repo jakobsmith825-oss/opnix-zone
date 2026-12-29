@@ -26,7 +26,7 @@ impl Make {
 
     pub(super) fn gate(mut self, plate: f32, at: f32, y: f32, colour: u32) -> Self {
         let button = self.0.buttons.len();
-        self.0.buttons.push(Button { at: vec3(plate, y + 0.2, 0.0), size: 7.0, latch: true });
+        self.0.buttons.push(Button { at: vec3(plate, y + 0.2, 0.0), size: 7.0, latch: true, ..Button::PLATE });
         self.0.movers.push(Mover { block: Block::span(vec3(at, y + 0.1, -WIDE), vec3(at + 1.0, y + 11.0, WIDE), Ground::Metal, colour), by: vec3(0.0, 11.0, 0.0), time: 1.3, button: Some(button), spin: Vec3::ZERO, swing: Vec3::ZERO });
         self
     }

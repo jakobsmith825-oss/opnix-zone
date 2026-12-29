@@ -53,6 +53,19 @@ fn moment(n: usize) -> (Vec<oz_brick::build::Build>, Snap) {
         return (builds, Snap { focus: vec![levels::number(n).start], ..Snap::of(&sim) });
     }
     let level = levels::number(n);
+    if let Some(a) = n.checked_sub(levels::puzzles::FIRST).and_then(|i| levels::puzzles::answers().into_iter().find(|a| a.puzzle == i)) {
+        // GAPWORKS_AT: seconds into the attempt.
+        let seconds = std::env::var("GAPWORKS_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0_f32);
+        let mut build = (a.build)();
+        crate::game::dress(&mut build, n as u64 * 7 + 3);
+        let mut sim = Sim::new(level.clone());
+        let m = sim.add_machine(build.clone(), 0.0);
+        while sim.time < seconds {
+            sim.machines[m].pad = if sim.time < 0.33 { default() } else { (a.drive)(&sim, m) };
+            sim.step();
+        }
+        return (vec![build], Snap::of(&sim));
+    }
     let (_, design, style) = proven::all().into_iter().rfind(|w| w.0 as usize == n).expect("a winner");
     let mut build = design.build(n as u8);
     crate::game::dress(&mut build, n as u64 * 7 + 3);

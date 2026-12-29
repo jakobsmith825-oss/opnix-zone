@@ -344,6 +344,30 @@ pub fn erase_build(name: &str) {
 
 /// A build as text to paste to a friend.
 /// The machine last on the bench outside the story.
+/// How far a puzzle has got: the stars, the best run, and what stands on its bench.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Puzzle {
+    pub stars: u8,
+    pub time: f32,
+    pub parts: u32,
+    pub build: Option<Build>,
+}
+
+/// By the name of the puzzle.
+pub fn load_puzzles() -> BTreeMap<String, Puzzle> {
+    let mut all: BTreeMap<String, Puzzle> = dir().and_then(|d| read(d.join("puzzles.json"))).unwrap_or_default();
+    for p in all.values_mut() {
+        p.stars = p.stars.min(3);
+        if p.build.as_ref().is_some_and(|b| !sound(b)) { p.build = None }
+    }
+    all
+}
+
+pub fn save_puzzles(all: &BTreeMap<String, Puzzle>) {
+    if let Some(d) = dir() { write(d.join("puzzles.json"), all); }
+}
+
 pub fn load_creative() -> Option<Build> {
     read::<Build>(dir()?.join("creative.json")).filter(sound)
 }

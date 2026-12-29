@@ -145,7 +145,7 @@ impl Trip {
 
     fn gate(mut self, colour: u32) -> Self {
         let (x, y, n) = (self.x, self.y, self.l.buttons.len());
-        self.l.buttons.push(Button { at: vec3(x + 8.0, y + 0.2, 0.0), size: 7.0, latch: true });
+        self.l.buttons.push(Button { at: vec3(x + 8.0, y + 0.2, 0.0), size: 7.0, latch: true, ..Button::PLATE });
         self.road(34.0).mover(Block::span(vec3(x + 26.0, y + 0.1, -WIDE), vec3(x + 27.0, y + 11.0, WIDE), Ground::Metal, colour), Vec3::Y * 11.5, 1.2, Some(n), Vec3::ZERO, Vec3::ZERO)
     }
 

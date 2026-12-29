@@ -313,6 +313,20 @@ impl Trace {
     }
 }
 
+/// Who drives when a machine that is known to work is shown.
+#[derive(Clone)]
+pub enum Pilot {
+    Proven(Design, Style),
+    /// The answer to a puzzle.
+    Answer(fn(&Sim, usize) -> Pad),
+}
+
+impl Pilot {
+    pub fn pad(&self, sim: &Sim, m: usize) -> Pad {
+        match self { Self::Proven(d, s) => d.pad(*s, sim, m), Self::Answer(f) => f(sim, m) }
+    }
+}
+
 pub struct Play {
     /// Changes when the scene has to be built again.
     pub id: u64,
@@ -347,7 +361,7 @@ pub struct Play {
     pub sim: Option<Sim>,
     left_over: f32,
     /// Someone from the prover's table at the wheel.
-    pub pilot: Option<(Design, Style)>,
+    pub pilot: Option<Pilot>,
     pub events: Vec<Event>,
     pub paused: bool,
     /// Dev mode: advance this many ticks while paused.
@@ -467,7 +481,7 @@ impl Play {
             let begun = std::time::Instant::now();
             if let Some(m) = sim.machines.get(self.me) {
                 // The mat holds it for a moment, so autopilots do not start mid-air.
-                let auto = self.pilot.as_ref().filter(|_| m.build.receiver().is_some()).map(|(d, s)| if self.ticks < 20 { Pad::default() } else { d.pad(*s, sim, self.me) });
+                let auto = self.pilot.as_ref().filter(|_| m.build.receiver().is_some()).map(|d| if self.ticks < 20 { Pad::default() } else { d.pad(sim, self.me) });
                 sim.machines[self.me].pad = auto.unwrap_or(pad);
             }
             for (m, trigger) in &self.robots {
@@ -565,6 +579,7 @@ pub fn may_start(build: &Build, level: &Level) -> Result<(), String> {
     if let Some(p) = build.problems().into_iter().find(|p| p.serious && !p.text.contains("no button")) {
         return Err(p.text);
     }
+    if let Some(why) = level.limit.refuses(build) { return Err(why) }
     let room = level.room;
     let (lo, hi) = build.bounds().unwrap_or_default();
     let size = (hi - lo).as_vec3() + 1.0;
@@ -588,7 +603,7 @@ mod tests {
     fn frames_carry_a_run_faithfully() {
         let (level, design, style) = &oz_brick::proven::all()[0];
         let mut p = Play::new(1, *level as usize, vec![(design.build(*level), 0.0)], 0, false);
-        p.pilot = Some((design.clone(), *style));
+        p.pilot = Some(Pilot::Proven(design.clone(), *style));
         for _ in 0..60 {
             p.advance(1.0 / 60.0, Pad::default());
         }
@@ -607,7 +622,7 @@ mod tests {
     fn autopilot_wins_and_leaves_a_trace() {
         let (level, design, style) = oz_brick::proven::all().remove(0);
         let mut p = Play::new(1, level as usize, vec![(design.build(level), 0.0)], 0, false);
-        p.pilot = Some((design, style));
+        p.pilot = Some(Pilot::Proven(design, style));
         for _ in 0..60 * 40 {
             p.advance(1.0 / 60.0, Pad::default());
             if p.now.finished[0].is_some() { break }

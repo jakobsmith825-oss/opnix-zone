@@ -372,7 +372,8 @@ impl Sim {
         }
         for b in &sim.level.buttons {
             // The plate itself is just a low bump.
-            let c = ColliderBuilder::cuboid(b.size * 0.5, 0.1, b.size * 0.5).translation(v(b.at - Vec3::Y * 0.1)).friction(0.9).friction_combine_rule(CoefficientCombineRule::Multiply).collision_groups(everything);
+            let turn = Quat::from_rotation_arc(Vec3::Y, b.way);
+            let c = ColliderBuilder::cuboid(b.size * 0.5, 0.1, b.size * 0.5).position(RPose::from_parts(v(b.at - b.way * 0.1), q(turn))).friction(0.9).friction_combine_rule(CoefficientCombineRule::Multiply).collision_groups(everything);
             sim.world.insert_collider(c, None);
         }
         for p in &sim.level.props {
@@ -672,7 +673,7 @@ impl Sim {
         m.charge = if need > have { have / need } else { 1.0 };
         for i in 0..m.build.parts.len() {
             self.act(&mut m, i, belts);
-            if self.fight.is_some() { self.strike(&mut m, index, i); }
+            self.strike(&mut m, index, i);
         }
         self.machines[index] = m;
     }
@@ -1011,7 +1012,7 @@ impl Sim {
             let step = SUB / m.time.max(0.1);
             let along = match m.button {
                 Some(b) => {
-                    let on = self.pressed.get(b).copied().unwrap_or(false);
+                    let on = self.pressed.get(b).copied().unwrap_or(false) && self.level.buttons[b].with.is_none_or(|w| self.pressed.get(w).copied().unwrap_or(false));
                     *phase = (*phase + if on { step } else { -step }).clamp(0.0, 1.0);
                     *phase
                 }
@@ -1041,13 +1042,25 @@ impl Sim {
     fn judge(&mut self) {
         if self.fight.is_some() { return self.count_out() }
         if self.contest.is_some() { return self.referee() }
+        let shots: Vec<Vec3> = self.events.iter().filter_map(|e| if let Event::Shot { to, hit: true, .. } = e { Some(*to) } else { None }).collect();
+        let was = self.pressed.clone();
         for b in 0..self.level.buttons.len() {
             let button = self.level.buttons[b];
-            let half = button.size * 0.5 + 0.3;
-            let on = |p: Vec3| (p.x - button.at.x).abs() < half && (p.z - button.at.z).abs() < half && p.y > button.at.y - 0.5 && p.y < button.at.y + 4.0;
-            let pressed = self.pressed[b] && button.latch
-                || self.props[..self.level.props.len()].iter().any(|h| on(self.pose(*h).at))
-                || self.machines.iter().any(|m| m.build.parts.iter().enumerate().any(|(i, p)| on(self.pose(m.handles[m.body_of[i][0]]).point(p.centre()))));
+            // Two that belong together stay on once both were on.
+            let kept = was[b] && button.latch && (button.shot || button.with.is_none_or(|w| was[w]));
+            let pressed = kept || if button.shot { shots.iter().any(|p| button.holds(*p)) } else {
+                self.props[..self.level.props.len()].iter().any(|h| button.holds(self.pose(*h).at))
+                    || if button.with.is_none() && button.way.y > 0.9 {
+                        self.machines.iter().any(|m| m.build.parts.iter().enumerate().any(|(i, p)| button.holds(self.pose(m.handles[m.body_of[i][0]]).point(p.centre()))))
+                    // Reaching out counts: here every stud of a part, wherever it has swung to.
+                    } else { self.machines.iter().any(|m| {
+                        let near = |at: Vec3| at.distance_squared(button.at) < 40.0 * 40.0;
+                        m.handles.iter().any(|h| near(self.pose(*h).point(m.build.centre_guess()))) && m.build.parts.iter().enumerate().any(|(i, p)| p.cells().any(|(c, node)| {
+                            let body = m.body_of[i].get(node as usize).copied().unwrap_or(m.body_of[i][0]);
+                            button.holds(self.pose(m.handles[body]).point(c.as_vec3()))
+                        }))
+                    }) }
+            };
             if pressed != self.pressed[b] {
                 self.pressed[b] = pressed;
                 self.events.push(Event::Button { index: b, down: pressed });

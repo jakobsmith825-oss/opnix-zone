@@ -15,6 +15,7 @@ use crate::{
     ui::*,
 };
 use bevy::{input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
+use crate::game::is_puzzle;
 use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, level::Sport, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
 
 #[derive(Component)]
@@ -102,7 +103,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Puzzles for odd machines", Act::Go(Screen::Puzzles), PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -202,7 +203,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
                         let tint = if mine { Color::WHITE } else { Color::srgba(0.25, 0.25, 0.3, 0.35) };
                         p.button(Act::Part(k), Node { flex_direction: FlexDirection::Column, width: px(81.0), height: px(92.0), overflow: Overflow::clip(), flex_shrink: 0.0, ..default() }, if b.part == k && b.tool == Tool::Build { YELLOW } else { DIM }, |p| {
                             p.node(Node { width: px(58.0), height: px(58.0), ..default() }, ImageNode::new(icon).with_color(tint), |_| {});
-                            p.c.spawn((Text::new(if mine { def(k).name.to_string() } else { format!("Level {}", def(k).unlock) }), TextFont::from_font_size(12.0), TextColor(if mine { INK } else { SOFT }), TextLayout::justify(Justify::Center), Node { max_width: px(77.0), ..default() }));
+                            p.c.spawn((Text::new(if mine { def(k).name.to_string() } else if b.limit.allows(def(k)) { format!("Level {}", def(k).unlock) } else { "Not here".to_string() }), TextFont::from_font_size(12.0), TextColor(if mine { INK } else { SOFT }), TextLayout::justify(Justify::Center), Node { max_width: px(77.0), ..default() }));
                         });
                     }
                 });
@@ -219,6 +220,13 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
             let keys: &[(&[&str], &str)] = if pad_used { &[(&["A"], "Place"), (&["LB", "RB"], "Turn"), (&["X"], "Remove"), (&["Y"], "Test"), (&["B"], "Back")] } else { &[(&["R", "T", "Y"], "Turn"), (&["Del"], "Remove"), (&["G"], "Pick up"), (&["Right drag"], "Look"), (&["Wheel"], "Zoom")] };
             for (caps, what) in keys { p.hint(caps, what); }
         });
+        if !b.limit.say.is_empty() {
+            let over = b.limit.most > 0 && b.build.parts.len() > b.limit.most;
+            p.plate(padded(column(2.0), 16.0, 9.0), YELLOW, |p| {
+                p.text(b.limit.say, 18.0, INK);
+                if b.limit.most > 0 { p.text(format!("{} of {} used", b.build.parts.len(), b.limit.most), 16.0, if over { RED } else { INK }); }
+            });
+        }
         let problems = if g.settings.problems && !b.build.parts.is_empty() { b.build.problems() } else { Vec::new() };
         if !problems.is_empty() {
             p.plate(padded(column(4.0), 14.0, 9.0), PLATE, |p| for q in problems.iter().take(3) {
@@ -232,10 +240,11 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         p.plate(padded(row(8.0), 10.0, 8.0), PLATE, |p| {
             let all = levels::all().len();
             let arena = g.here().ring > 0.0;
-            let own = g.level == OWN || arena || g.mode == Mode::Online;
+            let puzzle = is_puzzle(g.level);
+            let own = g.level == OWN || arena || puzzle || g.mode == Mode::Online;
             if g.mode != Mode::Story && !own { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
             let say = if own { g.here().name.to_string() } else if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
-            p.button(if g.mode == Mode::Online { Act::None } else { Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }) }, Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
+            p.button(if g.mode == Mode::Online { Act::None } else { Act::Go(if g.mode == Mode::Story { Screen::Story } else if puzzle { Screen::Puzzles } else { Screen::Levels }) }, Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
                 p.text(say, 19.0, INK);
                 p.text(g.here().place.name(), 14.0, SOFT);
             });
@@ -404,6 +413,12 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                         places(&mut p, *s, picked, 262.0);
                     }
                     if battle { return }
+                    if online {
+                        p.text("Puzzles: with rules of their own", 17.0, SOFT);
+                        for pair in (0..levels::puzzles::all().len()).collect::<Vec<_>>().chunks(2) {
+                            p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for i in pair { puzzle(p, *i, picked, 0, 262.0) });
+                        }
+                    }
                     p.text("Big journeys: long, with checkpoints", 17.0, SOFT);
                     for (i, pair) in levels::all()[levels::STORY..].chunks(2).enumerate() {
                         p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
@@ -436,7 +451,8 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 p.node(Node { width: px(330.0), ..column(12.0) }, (), |p| {
                     if online {
                         p.lines(g.online.as_ref().map_or(String::new(), |o| lobby::level_name(&o.room.rules, o.room.homemade.as_deref())), 27.0, INK, 330.0);
-                        if (1..=levels::all().len()).contains(&picked) || battle && picked > 0 { p.lines(level.blurb.clone(), 17.0, INK, 330.0) }
+                        if (1..=levels::all().len()).contains(&picked) || is_puzzle(picked) || battle && picked > 0 { p.lines(level.blurb.clone(), 17.0, INK, 330.0) }
+                        if !level.limit.say.is_empty() { p.lines(level.limit.say, 17.0, RED, 330.0) }
                         if !battle || picked > 0 { big(p, Act::Back, "Play this one", GREEN); }
                         if battle { p.press(Act::Surprise, "A surprise, every round another", DIM); return }
                         return lobby::homemade(p, l);
@@ -456,6 +472,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             });
         }
         Screen::Games => games(p, l),
+        Screen::Puzzles => puzzles(p, l),
         Screen::Standings => standings(p, l),
         Screen::Garage => {
             title(p, "Garage");
@@ -490,7 +507,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 return big(p, Act::Ask("Leave the room?", Box::new(Act::Leave)), "Leave the room", DIM);
             }
             if driving { big(p, Act::Afresh, "From the start", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
-            if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else if g.play.as_ref().is_some_and(|p| p.course.sport != Sport::Cross) { big(p, Act::Go(Screen::Games), "Other games", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
+            if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else if g.play.as_ref().is_some_and(|p| p.course.sport != Sport::Cross) { big(p, Act::Go(Screen::Games), "Other games", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else if is_puzzle(g.level) { Screen::Puzzles } else { Screen::Levels }), if is_puzzle(g.level) { "Other puzzles" } else { "Choose a level" }, DIM); }
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
             big(p, Act::Go(Screen::Settings), "Settings", DIM);
             big(p, Act::Go(Screen::Title), "Main menu", DIM);
@@ -514,7 +531,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 }
                 if r.coins.1 > 0 { p.text(format!("{} of {} gold studs{}", r.coins.0, r.coins.1, if r.coins.0 == r.coins.1 { ", all of them!" } else { "" }), 19.0, if r.coins.0 == r.coins.1 { GOLD } else { SOFT }); }
                 let own = g.level == OWN;
-                if !r.watched || g.trying { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
+                if !r.watched || g.trying { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else if is_puzzle(g.level) { "Next puzzle" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
                 big(p, Act::Afresh, "Again", DIM);
                 if !g.trying { big(p, Act::ToBench, "Back to the workbench", DIM); }
             });
@@ -646,6 +663,41 @@ fn choice(p: &mut Pen, name: &str, value: String, less: Act, more: Act) {
             p.press(less, "←", DIM);
             p.node(Node { width: px(150.0), justify_content: JustifyContent::Center, ..default() }, (), |p| { p.text(value, 18.0, INK); });
             p.press(more, "→", DIM);
+        });
+    });
+}
+
+/// One puzzle to pick, with the stars it has.
+fn puzzle(p: &mut Pen, i: usize, picked: usize, stars: u8, wide: f32) {
+    let (l, n) = (&levels::puzzles::all()[i], levels::puzzles::FIRST + i);
+    p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(wide), height: px(74.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| {
+        p.text(format!("{}.  {}", i + 1, l.name), 18.0, INK);
+        p.text(if l.limit.say.is_empty() { l.place.name() } else { l.limit.say }, 13.0, SOFT);
+        if stars > 0 { p.text("★".repeat(stars as usize), 13.0, GOLD); }
+    });
+}
+
+fn puzzles(p: &mut Pen, l: &mut Look) {
+    let g = l.g;
+    let got = |i: usize| g.puzzles.get(levels::puzzles::all()[i].name.as_ref()).cloned().unwrap_or_default();
+    title(p, "Puzzles");
+    let n = levels::puzzles::all().len();
+    p.text(format!("Every part is yours, but an ordinary car will not do. {} of {n} solved.", (0..n).filter(|i| got(*i).stars > 0).count()), 18.0, SOFT);
+    p.node(Node { column_gap: px(26.0), ..default() }, (), |p| {
+        p.node(column(8.0), (), |p| for line in (0..n).collect::<Vec<_>>().chunks(2) {
+            p.row(8.0, |p| for i in line { puzzle(p, *i, g.level, got(*i).stars, 270.0) });
+        });
+        let level = g.here();
+        let mine = got(g.level.saturating_sub(levels::puzzles::FIRST).min(n - 1));
+        p.node(Node { width: px(370.0), ..column(12.0) }, (), |p| {
+            p.lines(level.name.clone(), 30.0, INK, 370.0);
+            p.lines(level.blurb.clone(), 20.0, INK, 370.0);
+            if !level.limit.say.is_empty() { p.plate(padded(column(2.0), 14.0, 8.0), YELLOW, |p| { p.text("The rule", 14.0, INK); p.lines(level.limit.say, 19.0, INK, 330.0); }); }
+            if g.settings.tips { p.lines(format!("Hint: {}", level.tip), 17.0, SOFT, 370.0) }
+            p.text(format!("★ solve it\n★ {} parts or fewer\n★ under {:.0} seconds", level.par_parts, level.par_time), 18.0, SOFT);
+            if mine.stars > 0 { p.text(format!("Your best: {:.1} s, {} parts", mine.time, mine.parts), 18.0, GREEN); }
+            big(p, Act::Begin, "To the workbench", GREEN);
+            p.press(Act::Watch, "I give up: show me an answer", DIM);
         });
     });
 }

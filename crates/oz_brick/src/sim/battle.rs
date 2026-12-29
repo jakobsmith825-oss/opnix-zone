@@ -192,11 +192,10 @@ impl Sim {
         let own = &m.handles;
         let foreign = |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|b| !own.contains(&b));
         let look = |reach: f32| self.world.cast_ray(&Ray::new(v(from), v(dir)), reach, true, QueryFilter::default().predicate(&foreign));
-        let Some(fight) = &mut self.fight else { return };
         m.states[i].at -= DT;
         let ready = m.states[i].at <= 0.0;
         match device {
-            Device::Torch { heat, reach } if input > 0.05 => if let Some((c, far)) = look(reach) && let Some(to) = fight.owner.get(&c) {
+            Device::Torch { heat, reach } if input > 0.05 => if let Some((c, far)) = look(reach) && let Some(fight) = &mut self.fight && let Some(to) = fight.owner.get(&c) {
                 fight.blows.push(Blow { to: *to, by: Some(index), hurt: heat * input * DT * (1.3 - far / reach), at: from + dir * far });
             },
             Device::Cannon { force, reach, reload } if input > 0.5 && ready => {
@@ -206,7 +205,7 @@ impl Sim {
                 self.events.push(Event::Shot { from, to, hit: hit.is_some() });
                 self.world.bodies[body].apply_impulse_at_point(v(-dir * force * 0.8), v(from), true);
                 if let Some((c, _)) = hit {
-                    if let Some(whom) = fight.owner.get(&c) { fight.blows.push(Blow { to: *whom, by: Some(index), hurt: force, at: to }) }
+                    if let Some(fight) = &mut self.fight && let Some(whom) = fight.owner.get(&c) { fight.blows.push(Blow { to: *whom, by: Some(index), hurt: force, at: to }) }
                     if let Some(b) = self.world.colliders[c].parent().filter(|b| self.world.bodies[*b].is_dynamic()) {
                         self.world.bodies[b].apply_impulse_at_point(v(dir * force * 0.8), v(to), true);
                     }
@@ -216,7 +215,7 @@ impl Sim {
                 let hit = look(reach);
                 m.states[i].at = 8.0;
                 self.events.push(Event::Zap { from, to: from + dir * hit.map_or(reach, |h| h.1) });
-                if let Some(whom) = hit.and_then(|h| fight.owner.get(&h.0)) && let Some(w) = self.machines.get_mut(whom.0) { w.wounds.stun = time }
+                if let Some(whom) = hit.and_then(|h| self.fight.as_ref()?.owner.get(&h.0).copied()) && let Some(w) = self.machines.get_mut(whom.0) { w.wounds.stun = time }
             }
             Device::Mender { rate } if input > 0.05 => {
                 let w = &mut m.wounds;
