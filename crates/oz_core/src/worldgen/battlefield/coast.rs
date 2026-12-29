@@ -524,7 +524,7 @@ impl World {
                 return 8;
             }
             let dug = g.trench(p) < 9.0 || g.track(p) < 5.0 || g.craters(p).any(|c| c.at.distance(p) < c.r * 1.5 + 3.0) || river_bank(p) || g.lane(p).is_some_and(|(d, _, w)| d < w * 0.5 + 9.0) || g.sites.iter().any(|s| ((p - s.0).abs() - s.1).max_element() < 4.0);
-            if dug { 1 } else { 4 }
+            if dug { 1 } else { 2 }
         });
         towns.into_iter().zip(TOWNS).map(|(town, (at, reach, _))| (town, at, reach)).collect()
     }
