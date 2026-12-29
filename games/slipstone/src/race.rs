@@ -44,6 +44,8 @@ pub enum Source {
     Own(String),
     /// A map that was earned.
     Bonus(usize),
+    /// As far as you can get.
+    Endless(crate::endless::Plan),
     /// Straight from the editor.
     Test,
     /// Several players at this screen.
@@ -115,6 +117,8 @@ pub struct Run {
     pub places: Vec<(Entity, u32)>,
     /// Seconds not yet stepped.
     pub owed: f32,
+    /// Seconds of slow motion left. (The clock counts steps, so no time is won or lost.)
+    pub slow: f32,
     /// Tests start from here instead of the start.
     pub from: Option<(Vec3, u8)>,
 }
@@ -136,6 +140,7 @@ impl Default for Run {
             rounds: 3,
             places: Vec::new(),
             owed: 0.0,
+            slow: 0.0,
             from: None,
         }
     }
@@ -143,7 +148,7 @@ impl Default for Run {
 
 impl Run {
     pub fn solo(&self) -> bool {
-        matches!(self.source, Source::Campaign(_) | Source::Marathon { .. } | Source::Own(_) | Source::Bonus(_) | Source::Test)
+        matches!(self.source, Source::Campaign(_) | Source::Marathon { .. } | Source::Own(_) | Source::Bonus(_) | Source::Endless(_) | Source::Test)
     }
 
     /// One of the game's own levels: records go by its name.
@@ -169,7 +174,17 @@ pub struct Racer {
     pub remote: Option<Remote>,
     /// Buttons held since a menu closed, not for the marble.
     held: bool,
-    events: Vec<Happened>,
+    pub events: Vec<Happened>,
+    /// Seconds off the ground, and how fast it was coming down.
+    air: f32,
+    drop: f32,
+    /// Gems in quick succession, and how long the next may take.
+    chain: (u32, f32),
+    /// A tint over the picture, dying away.
+    pub flash: (Vec3, f32),
+    skid: f32,
+    /// When it may next be heard braking.
+    creak: f32,
 }
 
 /// Another player's marble, as last heard.
@@ -184,6 +199,12 @@ pub struct Remote {
 }
 
 impl Racer {
+    pub fn flash(&mut self, color: Vec3, k: f32) {
+        if k > self.flash.1 {
+            self.flash = (color, k);
+        }
+    }
+
     pub fn new(course: &Course, seat: Option<usize>, hold: Hold, name: &str, design: u8, trail: u8) -> Self {
         let run = Runner::new(course);
         Self {
@@ -200,6 +221,12 @@ impl Racer {
             remote: None,
             held: true,
             events: Vec::new(),
+            air: 0.0,
+            drop: 0.0,
+            chain: (0, 0.0),
+            flash: (Vec3::ZERO, 0.0),
+            skid: 0.0,
+            creak: 0.0,
         }
     }
 
@@ -230,6 +257,16 @@ pub struct Rig {
     sweep: Vec2,
     /// Still to turn, after a camera button.
     owed: f32,
+    /// A push of the view outward, dying away.
+    punch: f32,
+    lean: f32,
+    dip: f32,
+}
+
+impl Rig {
+    pub fn kick(&mut self, k: f32) {
+        self.punch = self.punch.max(k);
+    }
 }
 
 /// Put racers on a level.
@@ -250,8 +287,9 @@ impl Plugin for RacePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Run>()
             .init_resource::<Scene>()
+            .init_resource::<crate::endless::Trek>()
             .add_event::<Launch>()
-            .add_systems(Update, (launch, steer, tick, react, haunt, follow, seats).chain().in_set(Racing));
+            .add_systems(Update, (launch, steer, tick, crate::endless::go, react, haunt, follow, seats, crate::endless::dark).chain().in_set(Racing));
     }
 }
 
@@ -310,6 +348,7 @@ fn launch(
     let handling = match order.source {
         Source::Demo | Source::Marathon { .. } | Source::Test => 0,
         Source::Online => club.room.powers as u8,
+        _ if order.players.len() == 1 => handling_of(&settings),
         _ => settings.handling,
     };
     let nature = |design: u8| match handling {
@@ -317,8 +356,6 @@ fn launch(
         2 => Nature::own_feel(&settings),
         _ => PLAIN,
     };
-    // A marble that rolls like the standard one is the standard one.
-    let handling = if order.players.len() == 1 && nature(settings.marbles[0]) == (Nature { role: nature(settings.marbles[0]).role, about: nature(settings.marbles[0]).about, ..PLAIN }) { 0 } else { handling };
     let mut key = save::key(&order.level, order.source.official());
     match handling {
         1 => key = save::powered(&key),
@@ -372,6 +409,16 @@ fn launch(
             run.ghosts.push(Ghost { track, body });
         }
     }
+}
+
+/// The handling a run alone counts as. A marble that rolls like the standard one is the standard one.
+pub fn handling_of(settings: &Settings) -> u8 {
+    let nature = match settings.handling {
+        1 => crate::natures::nature(settings.marbles[0]),
+        2 => Nature::own_feel(settings),
+        _ => return 0,
+    };
+    if nature == (Nature { role: nature.role, about: nature.about, ..PLAIN }) { 0 } else { settings.handling }
 }
 
 /// The run that set the platinum time.
@@ -496,9 +543,10 @@ fn steer(
         if racer.run.finished.is_some() {
             continue;
         }
-        if (play.restart || settings.hardcore && racer.run.falls > 0 && racer.run.finished.is_none()) && !several {
+        if (play.restart || settings.hardcore && !matches!(run.source, Source::Endless(_)) && racer.run.falls > 0 && racer.run.finished.is_none()) && !several {
             // From the top, at once: in a marathon only this level's time is lost.
-            again.write(Launch { source: run.source.clone(), level: run.level.clone(), players: players.clone(), from: run.from, again: true });
+            let level = if let Source::Endless(plan) = &run.source { crate::endless::stretch(plan, 0).entry.level.clone() } else { run.level.clone() };
+            again.write(Launch { source: run.source.clone(), level, players: players.clone(), from: run.from, again: true });
             speaker.play_as(Fx::Back, 0.7, 1.4);
             return;
         }
@@ -541,6 +589,13 @@ fn tick(
         Phase::Done(t) => *t += dt,
         Phase::Going => {}
     }
+    // A held breath after a great hit; only alone, where nobody is waiting.
+    let dt = if run.slow > 0.0 && run.solo() && scene_is_race(&scene) {
+        run.slow -= dt;
+        dt * 0.22
+    } else {
+        dt
+    };
     run.owed = (run.owed + dt).min(0.12);
     let course = stage.course.clone();
     while run.owed >= DT {
@@ -588,6 +643,10 @@ fn tick(
         stage.world.advance();
     }
     stage.time = (stage.world.time() - DT + run.owed).max(0.0);
+}
+
+fn scene_is_race(scene: &Scene) -> bool {
+    *scene == Scene::Race
 }
 
 /// Turns what happened into sound, sparks, words and results.
@@ -655,6 +714,48 @@ fn react(
         let color = racer.color();
         let mut shake = 0.0f32;
         let mut buzz = (0.0f32, 0.0f32);
+        let juice = if live { settings.juice } else { 0.0 };
+        let (mut kick, mut dip) = (0.0f32, 0.0f32);
+        racer.flash.1 = (racer.flash.1 - dt * 2.6).max(0.0);
+        racer.chain.1 -= dt;
+        if racer.chain.1 <= 0.0 {
+            racer.chain.0 = 0;
+        }
+        if racer.run.on_ground {
+            // Coming down: dust, a dip of the view, and a word for a long flight.
+            if racer.air > 0.35 && racer.run.finished.is_none() {
+                let k = (racer.drop / 20.0).clamp(0.0, 1.0);
+                sparks.dust(pos - racer.run.normal * 0.45, racer.run.normal, 5 + (k * 14.0) as usize, 2.0 + k * 4.0);
+                dip = k;
+                if live {
+                    speaker.play_as(Fx::Land, 0.25 + k * 0.7, 1.15 - k * 0.3);
+                }
+                if racer.air > 1.5 && racer.shout.is_none() {
+                    racer.say(format!("{:.1} S IN THE AIR", racer.air), accent, 1.1);
+                }
+            }
+            racer.air = 0.0;
+            racer.drop = 0.0;
+            // Turning hard against its own speed throws up dust.
+            let push = Vec3::new(racer.drive.dir.x, 0.0, racer.drive.dir.y);
+            let against = -push.dot(racer.run.vel) / speed.max(1.0);
+            if against > 0.5 && speed > 9.0 && live && racer.creak < now {
+                racer.creak = now + 0.28;
+                speaker.play_as(Fx::Skid, 0.25 + (speed / 60.0).min(0.35), 0.9 + (now * 17.0).sin() * 0.12);
+            }
+            racer.skid += if speed > 7.0 && against > 0.3 && live { dt * 34.0 * settings.juice } else { 0.0 };
+            while racer.skid >= 1.0 {
+                racer.skid -= 1.0;
+                sparks.dust(pos - racer.run.normal * 0.45, racer.run.normal, 1, 2.5);
+            }
+        } else {
+            racer.air += dt;
+            racer.drop = -racer.run.vel.y;
+        }
+        // Air rushing past.
+        if live && racer.seat == Some(0) && speed > 17.0 && run.slow <= 0.0 {
+            sparks.rush(pos, racer.run.vel, ((speed - 17.0) / 16.0).min(1.0) * juice, dt);
+        }
         for event in std::mem::take(&mut racer.events) {
             let volume = if live { 1.0 } else { 0.0 };
             let mut play = |fx, v: f32, p: f32| speaker.play_as(fx, v * volume, p);
@@ -666,7 +767,14 @@ fn react(
                 }
                 Happened::Knock(hard, normal) => {
                     let k = (hard / 18.0).clamp(0.0, 1.0);
-                    play(Fx::Knock, 0.15 + k * 0.85, 1.15 - k * 0.35 + (now * 91.0).sin() * 0.05);
+                    let what = match racer.run.skin {
+                        Skin::Wood => Fx::KnockWood,
+                        Skin::Metal => Fx::KnockMetal,
+                        Skin::Grass | Skin::Sand | Skin::Bouncy | Skin::Grip => Fx::KnockSoft,
+                        Skin::Glass | Skin::Ice => Fx::KnockGlass,
+                        _ => Fx::Knock,
+                    };
+                    play(what, 0.15 + k * 0.85, 1.15 - k * 0.35 + (now * 91.0).sin() * 0.05);
                     if hard > 6.0 {
                         sparks.burst(pos - normal * 0.5, color, (k * 22.0) as usize, 3.0 + k * 6.0);
                         shake = shake.max(k * 0.6);
@@ -675,9 +783,14 @@ fn react(
                 }
                 Happened::Gem(i) => {
                     let n = racer.run.gems_taken();
-                    play(Fx::Gem, 0.8, 1.0 + 0.06 * (n as f32 - 1.0).min(12.0));
-                    sparks.burst(course.level.pieces[i].pos() + Vec3::Y * 0.8, accent, 24, 5.0);
-                    racer.say(format!("GEM {n} OF {}", course.gems), accent, 1.2);
+                    racer.chain = (racer.chain.0 + 1, 2.2);
+                    let chain = racer.chain.0;
+                    // Up a scale for as long as they keep coming.
+                    const SCALE: [i32; 8] = [0, 2, 4, 7, 9, 12, 14, 16];
+                    play(Fx::Gem, 0.8, 2f32.powf(SCALE[(chain as usize - 1).min(7)] as f32 / 12.0));
+                    kick = 0.2;
+                    sparks.burst(course.level.pieces[i].pos() + Vec3::Y * 0.8, accent, 20 + 6 * chain.min(6) as usize, 5.0);
+                    racer.say(if chain > 2 { format!("{chain} IN A ROW") } else { format!("GEM {n} OF {}", course.gems) }, accent, 1.2);
                     buzz = (0.25, 0.08);
                 }
                 Happened::AllGems => {
@@ -687,6 +800,8 @@ fn react(
                 Happened::Check { piece, ms } => {
                     play(Fx::Check, 0.8, 1.0);
                     sparks.ring(course.level.pieces[piece].pos() + Vec3::Y, GOOD, 30);
+                    racer.flash(GOOD, 0.35);
+                    kick = 0.45;
                     let nth = racer.run.splits.len();
                     match run.record.splits.get(nth.wrapping_sub(1)).filter(|_| run.solo() && settings.show_splits) {
                         Some(best) => {
@@ -703,6 +818,11 @@ fn react(
                     for i in 0..5 {
                         sparks.confetti(pos + Vec3::new((i as f32 - 2.0) * 1.2, 2.0, 0.0), 26);
                     }
+                    sparks.ring(pos, GOLD, 40);
+                    racer.flash(Vec3::ONE, 0.8);
+                    if live && !matches!(run.source, Source::Endless(_)) {
+                        run.slow = 0.55 * settings.juice;
+                    }
                     shake = 0.3;
                     buzz = (0.8, 0.35);
                     run.places.push((entity, ms));
@@ -715,11 +835,13 @@ fn react(
                     if live {
                         profile.falls += 1;
                     }
+                    racer.flash(BAD, 0.6);
                     buzz = (0.5, 0.22);
                 }
                 Happened::Boost => {
                     play(Fx::Boost, 0.75, 1.0);
                     sparks.burst(pos, accent, 18, 7.0);
+                    kick = 1.0;
                     shake = 0.25;
                     buzz = (0.6, 0.18);
                 }
@@ -737,6 +859,8 @@ fn react(
                     play(Fx::Cannon, 1.0, 1.0);
                     sparks.puff(pos, Vec3::splat(0.75), 26, 8.0);
                     sparks.burst(pos, Vec3::new(1.0, 0.5, 0.1), 30, 12.0);
+                    kick = 1.2;
+                    racer.flash(Vec3::new(1.0, 0.6, 0.2), 0.5);
                     shake = 0.9;
                     buzz = (1.0, 0.3);
                 }
@@ -785,6 +909,11 @@ fn react(
                     for k in 0..4 {
                         sparks.burst(at + Vec3::new((k as f32 - 1.5) * 0.8, 0.6, 0.0), Vec3::new(0.65, 0.95, 1.0), 22, 11.0);
                     }
+                    if live {
+                        run.slow = 0.16 * settings.juice;
+                    }
+                    kick = 0.8;
+                    racer.flash(Vec3::new(0.7, 0.95, 1.0), 0.5);
                     shake = 0.9;
                     buzz = (1.0, 0.25);
                 }
@@ -792,6 +921,10 @@ fn react(
                     play(Fx::Stomp, 1.0, 1.0);
                     sparks.ring(pos - Vec3::Y * 0.4, Vec3::new(1.0, 0.3, 0.2), 40);
                     sparks.puff(pos, Vec3::splat(0.8), 22, 7.0);
+                    if live {
+                        run.slow = 0.10 * settings.juice;
+                    }
+                    dip = 1.0;
                     shake = 1.0;
                     buzz = (1.0, 0.3);
                 }
@@ -818,6 +951,8 @@ fn react(
             for mut rig in &mut rigs {
                 if rig.seat == seat {
                     rig.shake = rig.shake.max(shake * settings.shake);
+                    rig.kick(kick * juice);
+                    rig.dip = rig.dip.max(dip * juice);
                 }
             }
             if let Some(taken) = stage.taken.get_mut(seat) {
@@ -963,6 +1098,12 @@ fn follow(
                 rig.pitch = 0.42;
             }
         }
+        // Leans into a turn, a little.
+        let bend = racer.drive.dir.perp_dot(Vec2::new(flat.x, flat.z).normalize_or_zero());
+        let lean = if me.on_ground && settings.juice > 0.0 { bend * (speed / 24.0).min(1.0) * 0.032 * settings.juice } else { 0.0 };
+        rig.lean += (lean - rig.lean) * (1.0 - (-dt * 5.0).exp());
+        rig.punch *= (-dt * 3.2).exp();
+        rig.dip *= (-dt * 7.0).exp();
         rig.idle += dt;
         let demo = racer.pilot.is_some();
         // Swing round behind the way it rolls, unless the player is looking or it is mid-loop.
@@ -1003,12 +1144,12 @@ fn follow(
         rig.shake = (rig.shake - dt * 1.8).max(0.0);
         let s = rig.shake * rig.shake * 0.35;
         let jolt = Vec3::new((now * 61.0).sin(), (now * 73.0).cos(), (now * 47.0).sin()) * s;
-        at.translation = eye + back * rig.reach + jolt;
-        at.rotation = turn * Quat::from_rotation_z((now * 53.0).sin() * s * 0.12);
+        at.translation = eye + back * rig.reach + jolt - Vec3::Y * rig.dip * 0.22;
+        at.rotation = turn * Quat::from_rotation_z((now * 53.0).sin() * s * 0.12 + rig.lean);
         if let Projection::Perspective(lens) = &mut *lens {
             let want = settings.fov + ((speed - 12.0) * 0.75).clamp(0.0, 16.0);
             rig.fov = if rig.fov == 0.0 { want } else { rig.fov + (want - rig.fov) * (1.0 - (-dt * 5.0).exp()) };
-            lens.fov = ((rig.fov.to_radians() * 0.5).tan() * 0.62).atan() * 2.0;
+            lens.fov = (((rig.fov + rig.punch * 11.0).to_radians() * 0.5).tan() * 0.62).atan() * 2.0;
         }
     }
 }
@@ -1071,7 +1212,7 @@ fn spawn_camera(commands: &mut Commands, seat: usize) {
         Tonemapping::AcesFitted,
         ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },
         RenderLayers::from_layers(&[0, seat + 1]),
-        Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0, sweep: Vec2::ZERO, owed: 0.0 },
+        Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0, sweep: Vec2::ZERO, owed: 0.0, punch: 0.0, lean: 0.0, dip: 0.0 },
         Transform::from_xyz(0.0, 4.0, 9.0),
     ));
 }

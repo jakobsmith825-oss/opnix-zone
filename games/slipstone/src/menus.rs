@@ -10,6 +10,7 @@ use crate::{
     level::{Kind, Laws, Level},
     look::look,
     marbles::{DESIGNS, TRAILS, Tailor, Wardrobe, Whirl},
+    music,
     online::{After, Club, PHRASES, Part},
     options::{self, SETTINGS},
     physics::clock,
@@ -53,6 +54,7 @@ pub enum Page {
     Title,
     Worlds(Aim),
     Levels(Aim, usize),
+    Endless,
     /// The maps you earn.
     Bonus(Aim),
     Results,
@@ -85,6 +87,8 @@ pub enum Act {
     Continue,
     Level(Aim, usize),
     Extra(Aim, usize),
+    /// A run as set, or the last one once more.
+    Run(bool),
     /// Marble powers in this room.
     Powers,
     Own(Aim, String),
@@ -213,7 +217,7 @@ impl Plugin for MenuPlugin {
         app.insert_resource(pages)
             .init_resource::<Club>()
             .add_systems(Update, (crate::online::listen, crate::online::follow).chain().before(Racing))
-            .add_systems(Update, (after_race, act, demo, stand, song, draw).chain().after(crate::editor::Editing));
+            .add_systems(Update, (after_race, act, demo, stand, song, draw, ui::slide).chain().after(crate::editor::Editing));
     }
 }
 
@@ -225,6 +229,7 @@ struct Desk<'w> {
     profile: ResMut<'w, Profile>,
     club: ResMut<'w, Club>,
     run: ResMut<'w, Run>,
+    trek: Res<'w, crate::endless::Trek>,
     scene: ResMut<'w, Scene>,
     editor: ResMut<'w, Editor>,
     menu: Res<'w, Menu>,
@@ -355,6 +360,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.items = vec![
                 i("PLAY", Act::Continue).value(level_name(next)),
                 i("WORLDS", Act::Go(Page::Worlds(Aim::Solo))),
+                i("ENDLESS", Act::Go(Page::Endless)).value("HOW FAR?"),
                 i("TOGETHER ON THIS SCREEN", Act::Go(Page::Versus)).value("2 TO 4"),
                 i("PLAY ONLINE", Act::Go(Page::Online)).value(if club.on() { "IN A ROOM" } else { "" }),
                 i("LEVEL EDITOR", Act::Go(Page::Workshop(Aim::Solo))),
@@ -416,6 +422,29 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             } else {
                 vec![big("MARATHON", 26.0, INK), line("EVERY LEVEL OF THIS WORLD, ONE AFTER ANOTHER, ON ONE CLOCK. ALWAYS STANDARD HANDLING"), gap(), pair("YOUR BEST", if profile.marathons[*w] > 0 { clock(profile.marathons[*w]) } else { "-".into() }).color(GOLD)]
             };
+        }
+        Page::Endless => {
+            v.title = "ENDLESS".into();
+            v.sub = "MADE UP AS YOU GO. NOBODY HAS ROLLED IT BEFORE".into();
+            let plan = crate::endless::Plan::new(settings);
+            v.items = vec![i("GO", Act::Run(false)).color(GOOD)];
+            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings))));
+            v.items.push(handling(settings));
+            let best = profile.far(&plan.key(crate::race::handling_of(settings)));
+            v.side = vec![pair("YOUR BEST THIS WAY", if best > 0 { format!("{best} M") } else { "-".into() }).size(20.0).color(GOLD), line("EVERY MIX OF STYLE, DIFFICULTY, FALLS, CHASE AND RULES HAS ITS OWN").size(13.0).color(DIM.lerp(INK, 0.4)), gap()];
+            if let Some(Act::Set(n)) = v.items.get(cursor).map(|i| i.act.clone()) {
+                v.side.extend([big(SETTINGS[n].title, 22.0, accent.lerp(INK, 0.4)), line(SETTINGS[n].about)]);
+            }
+            let mut top: Vec<_> = profile.runs.iter().collect();
+            top.sort_by_key(|r| std::cmp::Reverse(*r.1));
+            if !top.is_empty() {
+                v.side.extend([gap(), line("YOUR LONGEST").size(13.0).color(DIM.lerp(INK, 0.3))]);
+            }
+            for (key, metres) in top.into_iter().take(4) {
+                let n: Vec<usize> = key.split('-').filter_map(|w| w.parse().ok()).collect();
+                let name = |list: &[&str], at: usize| n.get(at).and_then(|n| list.get(*n)).map_or(String::new(), ToString::to_string);
+                v.side.push(pair(format!("{}, {}", name(&crate::endless::STYLES, 0), name(&crate::endless::GRADES, 1)), format!("{metres} M")));
+            }
         }
         Page::Bonus(aim) => {
             v.title = "BONUS MAPS".into();
@@ -772,6 +801,26 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
         v.side.extend(racers.iter().filter_map(|r| Some(pair(r.0.clone(), format!("{} WON", run.scores[r.3?])))));
         return;
     }
+    if let Source::Endless(plan) = run.source {
+        let Some(o) = &desk.trek.over else {
+            v.title = "RUN OVER".into();
+            v.items = vec![i("AGAIN", Act::Again), i("LEAVE", Act::Leave)];
+            return;
+        };
+        v.title = if o.best { "NEW BEST" } else if o.caught { "THE DARK HAS YOU" } else { "RUN OVER" }.into();
+        v.items = vec![i("ANOTHER COURSE", Act::Run(false)), i("THE SAME ONE AGAIN", Act::Run(true)), i("CHANGE THE RUN", Act::Go(Page::Endless)), i("LEAVE", Act::Leave)];
+        let name = |list: &[&str], n: u8| list.get(n as usize).map_or(String::new(), ToString::to_string);
+        v.side = vec![
+            big(format!("{:.0} M", o.metres), 60.0, if o.best { GOLD } else { INK }),
+            pair("YOUR BEST THIS WAY", format!("{} M", profile.far(&plan.key(run.handling)))).size(20.0),
+            pair("STRETCHES", o.stretches.to_string()),
+            pair("TIME", clock(racers.first().and_then(|r| r.2).unwrap_or(0))),
+            gap(),
+            pair("STYLE", name(&crate::endless::STYLES, plan.style)),
+            pair("DIFFICULTY", name(&crate::endless::GRADES, plan.grade)),
+        ];
+        return;
+    }
     let Some(o) = &run.outcome else {
         v.title = "FINISHED".into();
         v.items = vec![i("AGAIN", Act::Again), i("LEAVE", Act::Leave)];
@@ -920,6 +969,7 @@ fn leave(desk: &mut Desk) {
             desk.pages.push(Page::Mine(file));
         }
         Source::Versus => desk.pages.push(Page::Versus),
+        Source::Endless(_) => desk.pages.push(Page::Endless),
         _ => {}
     }
 }
@@ -1002,6 +1052,7 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             desk.launch.write(Launch { source: Source::Marathon { world, at: 0, sum: 0 }, level: campaign::all()[world * LEVELS_PER_WORLD].level.clone(), players: vec![Hold::Anything], from: None, again: false });
             desk.pages.close();
         }
+        Act::Again if matches!(desk.run.source, Source::Endless(_)) => obey(desk, Act::Run(true), 0),
         Act::Again => {
             let versus = desk.run.source == Source::Versus;
             let over = desk.run.scores.iter().any(|s| *s >= desk.run.rounds);
@@ -1014,6 +1065,15 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             if let Source::Campaign(n) = desk.run.source {
                 open_level(desk, Aim::Solo, campaign::all()[n + 1].level.clone(), Some(n + 1), None);
             }
+        }
+        Act::Run(same) => {
+            let plan = match &desk.run.source {
+                Source::Endless(plan) if same => Some(*plan),
+                _ => None,
+            };
+            let order = crate::endless::launch(&desk.settings, plan);
+            desk.launch.write(order);
+            desk.pages.close();
         }
         Act::Leave => leave(desk),
         Act::Set(n) => {
@@ -1476,23 +1536,46 @@ fn stand(
 }
 
 /// Which song plays, and how loud.
-fn song(mut speaker: ResMut<Speaker>, scene: Res<Scene>, run: Res<Run>, editor: Res<Editor>, pages: Res<Pages>, club: Res<Club>, settings: Res<Settings>, windows: Query<&Window>) {
-    let song = match *scene {
-        Scene::Menu => if club.on() { club.room.world as usize % 5 + 1 } else { 0 },
-        Scene::Race => run.level.world as usize % 5 + 1,
-        Scene::Edit => editor.level.world as usize % 5 + 1,
+fn song(mut speaker: ResMut<Speaker>, scene: Res<Scene>, run: Res<Run>, editor: Res<Editor>, pages: Res<Pages>, club: Res<Club>, settings: Res<Settings>, windows: Query<&Window>, time: Res<Time<Real>>, mut deal: Local<(usize, usize)>) {
+    let turn = |level: &Level| level.name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    let place = |level: &Level| level.world % 5 + 1;
+    let song = match (*scene, &run.source) {
+        (Scene::Menu, _) if club.on() => music::of(club.room.world % 5 + 1, club.room.round as usize),
+        (Scene::Menu, _) => 0,
+        // The levels of a world take turns.
+        (Scene::Race, Source::Campaign(n)) => music::of(place(&run.level), n % LEVELS_PER_WORLD),
+        (Scene::Race, Source::Marathon { at, .. }) => music::of(place(&run.level), at / 3),
+        (Scene::Race, Source::Endless(plan)) => music::of(6, plan.seed as usize),
+        (Scene::Race, _) => music::of(place(&run.level), turn(&run.level)),
+        (Scene::Edit, _) => music::of(place(&editor.level), 1),
     };
+    // Shuffled: another one for every other place, and after a few minutes.
+    let song = match settings.song {
+        0 => song,
+        1 => {
+            if deal.1 != song || speaker.since > 240.0 {
+                *deal = ((deal.0 + 5 + (time.elapsed_secs() * 60.0) as usize % (music::COUNT - 6)) % music::COUNT, song);
+            }
+            deal.0
+        }
+        n => (n as usize - 2).min(music::COUNT - 1),
+    };
+    speaker.since += time.delta_secs();
     let hush = *scene == Scene::Edit || (*scene == Scene::Race && pages.open());
     let away = settings.quiet_away && windows.iter().all(|w| !w.focused);
+    if speaker.song != song {
+        speaker.since = 0.0;
+    }
     if (speaker.song, speaker.hush, speaker.away) != (song, hush, away) {
         (speaker.song, speaker.hush, speaker.away) = (song, hush, away);
     }
 }
 
-fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity, With<Sheet>>, overlay: Query<Entity, With<ui::Overlay>>, racers: Query<&Racer>, mut last: Local<String>) {
+fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity, With<Sheet>>, overlay: Query<Entity, With<ui::Overlay>>, racers: Query<&Racer>, mut last: Local<String>, mut place: Local<Option<Page>>, slides: Query<&ui::Slide>) {
     let Some((page, cursor)) = desk.pages.stack.last() else {
         if !last.is_empty() {
             last.clear();
+            *place = None;
             old.iter().for_each(|e| commands.entity(e).despawn());
         }
         return;
@@ -1506,5 +1589,8 @@ fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity
     let Some(camera) = overlay.iter().next() else { return };
     *last = key;
     old.iter().for_each(|e| commands.entity(e).despawn());
-    ui::draw(&mut commands, &faces, &shown, cursor, camera);
+    // Moving about on a page keeps it where it is; another page slides in.
+    let new = if place.as_ref() == Some(page) { slides.iter().next().map_or(0.0, |s| s.0) } else { desk.settings.juice.min(1.0) };
+    *place = Some(page.clone());
+    ui::draw(&mut commands, &faces, &shown, cursor, camera, new);
 }

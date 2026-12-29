@@ -3,6 +3,7 @@ pub mod campaign;
 pub mod clipboard;
 pub mod controls;
 pub mod editor;
+pub mod endless;
 pub mod face;
 pub mod fx;
 pub mod geometry;

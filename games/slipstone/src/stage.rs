@@ -141,7 +141,8 @@ impl Plugin for StagePlugin {
             .init_resource::<Sprung>()
             .insert_resource(Stage::new(&Level::default()))
             .add_systems(PreStartup, make_kit)
-            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate));
+            // (What is new must be there before the engine looks for new things to draw, or it stumbles over them.)
+            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
     }
 }
 

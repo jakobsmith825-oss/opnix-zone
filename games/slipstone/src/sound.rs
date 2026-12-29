@@ -50,11 +50,27 @@ pub enum Fx {
     Knob,
     Smash,
     Stomp,
+    /// Coming down from a height.
+    Land,
+    KnockWood,
+    KnockMetal,
+    KnockSoft,
+    KnockGlass,
+    /// Something is right behind you.
+    Heart,
+    /// Turning hard.
+    Skid,
+    /// Through the gate into the next stretch.
+    Stretch,
+    /// A round number of metres.
+    Mark,
+    Record,
 }
 
-const ALL: [Fx; 34] = [
+const ALL: [Fx; 44] = [
     Fx::Jump, Fx::Knock, Fx::Gem, Fx::AllGems, Fx::Check, Fx::Finish, Fx::Fall, Fx::Boost, Fx::Spring, Fx::Cannon, Fx::Zap, Fx::Bumper, Fx::Took, Fx::Used, Fx::Switch, Fx::Warp,
     Fx::Relic, Fx::Clock, Fx::Locked, Fx::Count, Fx::Go, Fx::Medal, Fx::Unlock, Fx::Crack, Fx::Move, Fx::Accept, Fx::Back, Fx::Deny, Fx::Place, Fx::Erase, Fx::Turn, Fx::Knob, Fx::Smash, Fx::Stomp,
+    Fx::Land, Fx::KnockWood, Fx::KnockMetal, Fx::KnockSoft, Fx::KnockGlass, Fx::Heart, Fx::Skid, Fx::Stretch, Fx::Mark, Fx::Record,
 ];
 
 struct Mix {
@@ -106,6 +122,54 @@ impl Mix {
     }
 }
 
+/// Where a sound happens: the first echoes off what is near, then a short tail, wider than it began.
+fn space(dry: &[f32], wet: f32, tail: f32) -> Vec<f32> {
+    let n = dry.len() + (tail * RATE as f32) as usize;
+    let early = [(311usize, 0.42, -0.8), (557, 0.34, 0.7), (839, 0.26, -0.4), (1_153, 0.20, 0.5)];
+    let sizes = [1_123usize, 1_289, 1_433, 1_609];
+    let mut lines = sizes.map(|n| vec![0.0f32; n]);
+    let (mut at, mut low) = ([0usize; 4], [0.0f32; 4]);
+    let feed = 10f32.powf(-3.0 * 1_360.0 / RATE as f32 / tail.max(0.05));
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let x = |back: usize| i.checked_sub(back).and_then(|i| dry.get(i)).copied().unwrap_or(0.0);
+        let (mut l, mut r) = (x(0), x(0));
+        for (back, k, pan) in early {
+            let v = x(back) * k * wet;
+            l += v * (0.5 - pan * 0.5);
+            r += v * (0.5 + pan * 0.5);
+        }
+        let mut taps = [0.0; 4];
+        for j in 0..4 {
+            low[j] += (lines[j][at[j]] - low[j]) * 0.45;
+            taps[j] = low[j];
+        }
+        let sum = taps.iter().sum::<f32>() * 0.5;
+        for j in 0..4 {
+            lines[j][at[j]] = x(0) * 0.4 + (taps[j] - sum) * feed;
+            at[j] = (at[j] + 1) % sizes[j];
+        }
+        l += (taps[0] - taps[2]) * wet;
+        r += (taps[1] - taps[3]) * wet;
+        let end = ((n - i) as f32 / (RATE as f32 * 0.03)).min(1.0);
+        // Loud ones lean into it instead of breaking.
+        out.extend([l, r].map(|v| (v * 1.15).tanh() * 0.92 * end));
+    }
+    out
+}
+
+/// How big a place each sound is heard in: how much of it comes back, and for how long.
+fn place(fx: Fx) -> (f32, f32) {
+    match fx {
+        Fx::Move | Fx::Knob | Fx::Turn | Fx::Erase | Fx::Place | Fx::Deny | Fx::Locked => (0.10, 0.12),
+        Fx::Accept | Fx::Back | Fx::Count | Fx::Skid | Fx::KnockSoft | Fx::Heart => (0.18, 0.25),
+        Fx::Gem | Fx::Check | Fx::Mark | Fx::Clock | Fx::Took => (0.45, 0.9),
+        Fx::AllGems | Fx::Relic | Fx::Finish | Fx::Unlock | Fx::Medal | Fx::Record | Fx::Stretch | Fx::Warp | Fx::Go => (0.55, 1.5),
+        Fx::Cannon | Fx::Smash | Fx::Stomp | Fx::Crack => (0.50, 1.2),
+        _ => (0.32, 0.5),
+    }
+}
+
 const C5: f32 = 523.25;
 
 fn semis(n: f32) -> f32 {
@@ -115,6 +179,7 @@ fn semis(n: f32) -> f32 {
 fn render(fx: Fx) -> Vec<f32> {
     let mut m = Mix::new(match fx {
         Fx::Finish | Fx::Unlock | Fx::Relic | Fx::Cannon | Fx::AllGems => 2.2,
+        Fx::Record | Fx::Stretch => 1.8,
         Fx::Fall | Fx::Warp | Fx::Boost | Fx::Medal | Fx::Check | Fx::Gem | Fx::Clock | Fx::Bumper => 1.1,
         _ => 0.45,
     });
@@ -128,10 +193,64 @@ fn render(fx: Fx) -> Vec<f32> {
             m.strike(0.0, 0.5, &[(118.0, 1.0, 26.0), (1_730.0, 0.42, 46.0), (2_980.0, 0.32, 58.0), (4_610.0, 0.20, 80.0), (640.0, 0.4, 40.0)]);
             m.sweep(0.0, |t| 0.5 * (-t * 160.0).exp(), |_| 2_600.0, 0.7);
         }
+        Fx::KnockWood => {
+            m.strike(0.0, 0.55, &[(196.0, 1.0, 30.0), (527.0, 0.55, 42.0), (1_038.0, 0.30, 60.0), (1_690.0, 0.14, 85.0)]);
+            m.sweep(0.0, |t| 0.35 * (-t * 190.0).exp(), |_| 1_500.0, 0.8);
+        }
+        Fx::KnockMetal => {
+            m.strike(0.0, 0.34, &[(163.0, 1.0, 14.0), (449.0, 0.7, 9.0), (1_237.0, 0.55, 10.0), (2_421.0, 0.38, 12.0), (3_998.0, 0.24, 15.0), (5_970.0, 0.14, 21.0)]);
+            m.sweep(0.0, |t| 0.4 * (-t * 220.0).exp(), |_| 4_200.0, 0.6);
+        }
+        Fx::KnockSoft => {
+            m.strike(0.0, 0.7, &[(84.0, 1.0, 24.0), (141.0, 0.4, 34.0)]);
+            m.sweep(0.0, |t| 0.45 * (-t * 55.0).exp(), |_| 480.0, 0.9);
+        }
+        Fx::KnockGlass => {
+            m.strike(0.0, 0.34, &[(140.0, 0.6, 30.0), (1_870.0, 0.8, 11.0), (3_120.0, 0.5, 14.0), (5_230.0, 0.3, 19.0), (7_410.0, 0.15, 26.0)]);
+            m.sweep(0.0, |t| 0.3 * (-t * 260.0).exp(), |_| 6_000.0, 0.6);
+        }
+        Fx::Land => {
+            m.each(0.0, |t, _| (TAU * (52.0 * t + 2.4 * (1.0 - (-t * 26.0).exp()))).sin() * 0.9 * (-t * 15.0).exp());
+            m.sweep(0.0, |t| 0.5 * (-t * 32.0).exp(), |t| 1_300.0 * (-t * 20.0).exp() + 220.0, 0.8);
+            // Grit thrown up, coming down.
+            m.sweep(0.03, |t| 0.14 * (t * 40.0).min(1.0) * (-t * 13.0).exp(), |_| 3_400.0, 0.7);
+        }
+        Fx::Heart => {
+            for (at, k) in [(0.0, 1.0), (0.17, 0.7)] {
+                m.each(at, |t, _| (TAU * (40.0 * t + 1.6 * (1.0 - (-t * 30.0).exp()))).sin() * 0.95 * k * (t * 300.0).min(1.0) * (-t * 17.0).exp());
+            }
+        }
+        Fx::Skid => {
+            m.sweep(0.0, |t| 0.40 * (t * 30.0).min(1.0) * (-t * 9.0).exp() * (0.7 + 0.3 * (TAU * 33.0 * t).sin()), |t| 1_500.0 - 1_400.0 * t, 0.35);
+        }
+        Fx::Stretch => {
+            m.sweep(0.0, |t| 0.6 * (t * 5.0).min(1.0) * (-t * 2.6).exp(), |t| 350.0 + 6_500.0 * (1.0 - (-t * 3.0).exp()), 0.35);
+            for (i, n) in [-12.0, 0.0, 7.0, 14.0, 19.0].into_iter().enumerate() {
+                m.bell(0.05 + i as f32 * 0.05, semis(n), 0.17, 2.2);
+            }
+            m.strike(0.0, 0.5, &[(58.0, 1.0, 6.0)]);
+        }
+        Fx::Mark => {
+            m.bell(0.0, semis(7.0), 0.22, 8.0);
+            m.bell(0.07, semis(12.0), 0.24, 6.0);
+        }
+        Fx::Record => {
+            for (i, n) in [0.0, 4.0, 7.0, 12.0, 11.0, 14.0, 19.0].into_iter().enumerate() {
+                let at = [0.0, 0.08, 0.16, 0.24, 0.42, 0.42, 0.50][i];
+                m.bell(at, semis(n), 0.19, 2.6);
+                m.each(at, |t, _| ((semis(n - 12.0) * t).fract() * 2.0 - 1.0) * 0.05 * (t * 50.0).min(1.0) * (-t * 3.4).exp());
+            }
+            m.strike(0.42, 0.6, &[(65.0, 1.0, 5.0)]);
+            m.sweep(0.42, |t| 0.18 * (-t * 3.5).exp(), |_| 7_500.0, 0.9);
+        }
+        // Two notes of glass, a sparkle over them and a touch of weight below.
         Fx::Gem => {
-            m.bell(0.0, semis(12.0), 0.32, 7.0);
-            m.bell(0.06, semis(19.0), 0.26, 6.0);
-            m.bell(0.0, semis(24.0), 0.10, 9.0);
+            m.bell(0.0, semis(12.0), 0.30, 6.0);
+            m.bell(0.055, semis(19.0), 0.26, 5.0);
+            m.bell(0.0, semis(24.0), 0.09, 9.0);
+            m.bell(0.11, semis(31.0), 0.07, 7.0);
+            m.sweep(0.0, |t| 0.10 * (-t * 16.0).exp(), |t| 6_000.0 + 3_000.0 * t, 0.3);
+            m.strike(0.0, 0.16, &[(semis(-12.0), 1.0, 22.0)]);
         }
         Fx::AllGems => [0.0, 4.0, 7.0, 11.0, 14.0, 19.0].iter().enumerate().for_each(|(i, n)| m.bell(i as f32 * 0.07, semis(12.0 + n), 0.22, 3.0)),
         Fx::Check => {
@@ -256,7 +375,9 @@ fn render(fx: Fx) -> Vec<f32> {
     m.out
 }
 
-/// Sounds under a rolling marble, looping: stone, ice, and the wind of speed.
+const HUMS: usize = 6;
+
+/// Sounds under a rolling marble, looping: stone, ice, the wind of speed, wood, metal, and soft ground.
 fn rolling(kind: usize) -> Vec<f32> {
     let seconds = 3.0;
     let n = (seconds * RATE as f32) as usize;
@@ -269,6 +390,22 @@ fn rolling(kind: usize) -> Vec<f32> {
         1 => {
             m.sweep(0.0, |_| 0.22, |t| 3_600.0 + 700.0 * (TAU * 2.0 * t).sin(), 0.22);
             m.sweep(0.0, |_| 0.35, |_| 420.0, 0.6);
+        }
+        3 => {
+            // Hollow, with the joints of the boards going by.
+            m.sweep(0.0, |t| 0.75 * (0.8 + 0.2 * (TAU * 5.0 * t).sin()), |_| 235.0, 0.35);
+            for i in 0..23 {
+                m.strike(i as f32 * 0.163, 0.13, &[(210.0, 1.0, 40.0), (560.0, 0.5, 60.0)]);
+            }
+        }
+        4 => {
+            m.sweep(0.0, |_| 0.45, |_| 210.0, 0.5);
+            m.sweep(0.0, |t| 0.20 * (0.8 + 0.2 * (TAU * 9.0 * t).sin()), |_| 1_240.0, 0.06);
+            m.sweep(0.0, |_| 0.10, |_| 2_430.0, 0.05);
+        }
+        5 => {
+            m.sweep(0.0, |_| 0.55, |_| 130.0, 0.8);
+            m.sweep(0.0, |t| 0.16 * (0.6 + 0.4 * (TAU * 4.0 * t).sin() * (TAU * 7.0 * t).sin()), |_| 2_600.0, 0.9);
         }
         _ => m.sweep(0.0, |t| 0.6 + 0.2 * (TAU * t).sin(), |t| 520.0 + 130.0 * (TAU * 2.0 * t / 3.0).sin(), 0.4),
     }
@@ -287,6 +424,8 @@ pub struct Speaker {
     pub wind: f32,
     /// Which song, and how much of its drive to let in (0..1).
     pub song: usize,
+    /// Seconds since it changed.
+    pub since: f32,
     pub drive: f32,
     /// Quieter under menus.
     pub hush: bool,
@@ -349,11 +488,11 @@ struct Jukebox {
 #[cfg(feature = "audio")]
 fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     let made: Vec<(Fx, Vec<u8>)> = std::thread::scope(|scope| {
-        let hands: Vec<_> = ALL.chunks(8).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, wav(&render(*fx), 1))).collect::<Vec<_>>())).collect();
+        let hands: Vec<_> = ALL.chunks(11).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, wav(&space(&render(*fx), place(*fx).0, place(*fx).1), 2))).collect::<Vec<_>>())).collect();
         hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
     commands.insert_resource(Bank(made.into_iter().map(|(fx, bytes)| (fx, sources.add(AudioSource { bytes: bytes.into() }))).collect()));
-    for i in 0..3 {
+    for i in 0..HUMS {
         commands.spawn((Hum(i), AudioPlayer::new(sources.add(AudioSource { bytes: wav(&rolling(i), 1).into() })), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))));
     }
 }
@@ -371,11 +510,19 @@ fn play(mut commands: Commands, bank: Res<Bank>, mut speaker: ResMut<Speaker>, s
 }
 
 #[cfg(feature = "audio")]
-fn hum(speaker: Res<Speaker>, settings: Res<Settings>, time: Res<Time<Real>>, mut hums: Query<(&Hum, &mut AudioSink)>, mut now: Local<[f32; 3]>) {
+fn hum(speaker: Res<Speaker>, settings: Res<Settings>, time: Res<Time<Real>>, mut hums: Query<(&Hum, &mut AudioSink)>, mut now: Local<[f32; HUMS]>) {
     let (speed, skin) = speaker.roll.unwrap_or((0.0, Skin::Track));
     let k = (speed / 26.0).clamp(0.0, 1.3);
-    let ice = skin == Skin::Ice;
-    let want = [if ice { 0.15 * k } else { 0.75 * k }, if ice { 0.8 * k } else { 0.0 }, (speaker.wind / 34.0).clamp(0.0, 1.0).powi(2) * 0.8];
+    let ground = match skin {
+        Skin::Ice | Skin::Glass => 1,
+        Skin::Wood => 3,
+        Skin::Metal => 4,
+        Skin::Grass | Skin::Sand | Skin::Grip | Skin::Bouncy => 5,
+        _ => 0,
+    };
+    let mut want = [0.0; HUMS];
+    want[ground] = 0.75 * k;
+    want[2] = (speaker.wind / 34.0).clamp(0.0, 1.0).powi(2) * 0.8;
     for (hum, mut sink) in &mut hums {
         let level = &mut now[hum.0];
         *level += (want[hum.0] - *level) * (time.delta_secs() * 14.0).min(1.0);
@@ -404,6 +551,13 @@ fn jukebox(
         box_.making = None;
     }
     let want = speaker.song;
+    // Two songs at most are kept: they are big, and a weak machine has little room.
+    if box_.songs.len() > 2 {
+        let old: Vec<usize> = box_.songs.keys().copied().filter(|s| *s != want && !playing.iter().any(|(_, p, _)| p.song == *s)).collect();
+        for song in old {
+            box_.songs.remove(&song);
+        }
+    }
     if !box_.songs.contains_key(&want) && box_.making.is_none() && settings.music > 0.0 {
         box_.making = Some((want, AsyncComputeTaskPool::get().spawn(async move { music::render(want).map(|s| wav(&s, 2)) })));
     }
@@ -440,8 +594,15 @@ mod tests {
             let s = render(fx);
             let peak = s.iter().fold(0.0f32, |p, v| p.max(v.abs()));
             assert!(s.iter().all(|v| v.is_finite()) && peak > 0.05, "{fx:?} peaks at {peak}");
+            let (wet, tail) = place(fx);
+            let heard = space(&s, wet, tail);
+            let end = heard[heard.len() - 200..].iter().fold(0.0f32, |p, v| p.max(v.abs()));
+            assert!(heard.iter().all(|v| v.is_finite() && v.abs() < 1.0) && end < 0.02, "{fx:?} does not die away: {end}");
+            if let Some(dir) = std::env::var_os("SONGS") {
+                std::fs::write(std::path::Path::new(&dir).join(format!("fx-{fx:?}.wav")), wav(&heard, 2)).unwrap();
+            }
         }
-        for i in 0..3 {
+        for i in 0..HUMS {
             let s = rolling(i);
             let peak = s.iter().fold(0.0f32, |p, v| p.max(v.abs()));
             assert!(s.iter().all(|v| v.is_finite()) && (0.05..4.0).contains(&peak), "hum {i} peaks at {peak}");

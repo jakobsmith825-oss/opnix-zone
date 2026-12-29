@@ -41,6 +41,9 @@ pub struct Settings {
     pub name: String,
     pub sound: f32,
     pub music: f32,
+    /// 0 the level's own, 1 shuffled, from 2 on that one always.
+    pub song: u8,
+    pub show_song: bool,
     pub rumble: f32,
     pub camera_speed: f32,
     /// 0 = the camera never turns by itself.
@@ -70,6 +73,16 @@ pub struct Settings {
     pub feel_stop: f32,
     pub feel_air: f32,
     pub feel_grip: f32,
+    /// Endless runs, as in [`crate::endless`].
+    pub run_style: u8,
+    pub run_grade: u8,
+    pub run_falls: u8,
+    pub run_chase: u8,
+    pub run_look: u8,
+    pub run_rules: u8,
+    pub run_seed: u8,
+    /// Hits, leans and slow moments of the camera.
+    pub juice: f32,
     pub outline: f32,
     pub marble_light: bool,
     pub landing_ring: bool,
@@ -121,6 +134,8 @@ impl Default for Settings {
             name: "PLAYER".into(),
             sound: 0.8,
             music: 0.6,
+            song: 0,
+            show_song: true,
             rumble: 0.7,
             camera_speed: 1.0,
             camera_assist: 0.7,
@@ -144,6 +159,14 @@ impl Default for Settings {
             feel_stop: 1.0,
             feel_air: 1.0,
             feel_grip: 1.0,
+            run_style: 0,
+            run_grade: 1,
+            run_falls: 1,
+            run_chase: 1,
+            run_look: 0,
+            run_rules: 0,
+            run_seed: 0,
+            juice: 1.0,
             outline: 0.3,
             marble_light: true,
             landing_ring: true,
@@ -263,6 +286,8 @@ pub struct Tally {
 pub struct Profile {
     pub records: HashMap<String, Record>,
     pub marathons: [u32; 5],
+    /// Metres reached on endless runs, by the kind of run.
+    pub runs: HashMap<String, u32>,
     pub falls: u32,
     pub metres: f64,
     pub wins: u32,
@@ -312,6 +337,9 @@ impl Profile {
                 "marathons" => p.marathons.iter_mut().zip(1..).for_each(|(m, i)| *m = n(i)),
                 "falls" => p.falls = n(1),
                 "metres" => p.metres = words.get(1).and_then(|w| w.parse().ok()).unwrap_or(0.0),
+                "run" if words.len() == 3 => {
+                    p.runs.insert(words[1].into(), n(2));
+                }
                 "wins" => p.wins = n(1),
                 "built" => p.built = n(1),
                 "seen" => p.seen = words[1..].iter().map(ToString::to_string).collect(),
@@ -324,6 +352,11 @@ impl Profile {
     fn text(&self) -> String {
         let list = |v: &[u32]| if v.is_empty() { "-".into() } else { v.iter().map(ToString::to_string).collect::<Vec<_>>().join(",") };
         let mut out = format!("falls {}\nmetres {}\nwins {}\nbuilt {}\nmarathons {}\nseen {}\n", self.falls, self.metres, self.wins, self.built, self.marathons.map(|m| m.to_string()).join(" "), self.seen.join(" "));
+        let mut runs: Vec<_> = self.runs.iter().collect();
+        runs.sort();
+        for (key, metres) in runs {
+            out += &format!("run {key} {metres}\n");
+        }
         let mut keys: Vec<_> = self.records.iter().collect();
         keys.sort_by_key(|k| k.0.clone());
         for (key, r) in keys {
@@ -336,6 +369,18 @@ impl Profile {
         if let Some(home) = home() {
             write(&home.join("profile.txt"), self.text().as_bytes());
         }
+    }
+
+    pub fn far(&self, key: &str) -> u32 {
+        self.runs.get(key).copied().unwrap_or(0)
+    }
+
+    /// Enters an endless run; true if it is the longest of its kind.
+    pub fn went(&mut self, key: &str, metres: u32) -> bool {
+        let best = self.runs.entry(key.into()).or_default();
+        let new = metres > *best;
+        *best = metres.max(*best);
+        new
     }
 
     pub fn record(&self, key: &str) -> Record {
@@ -491,6 +536,7 @@ mod tests {
         assert!(p.enter(&k, first.par, vec![800], true));
         assert!(!p.enter(&k, first.par + 5, vec![1], false));
         p.metres = 12.5;
+        assert!(p.went("0-1", 300) && !p.went("0-1", 200));
         p.seen = vec!["m3".into()];
         assert_eq!(p.record(&k).best, first.par);
         assert_eq!(p.medal(0), Some(Medal::Platinum));

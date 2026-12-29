@@ -28,6 +28,8 @@ enum Look {
     Paper,
     Ring,
     Bubble,
+    /// A line of air, still in the world and drawn out along the way.
+    Streak,
 }
 
 #[derive(Clone, Copy)]
@@ -46,11 +48,12 @@ struct Bit {
 pub struct Sparks {
     queue: Vec<Bit>,
     rng: Rng,
+    owed: f32,
 }
 
 impl Default for Sparks {
     fn default() -> Self {
-        Self { queue: Vec::new(), rng: Rng::new(4) }
+        Self { queue: Vec::new(), rng: Rng::new(4), owed: 0.0 }
     }
 }
 
@@ -75,6 +78,29 @@ impl Sparks {
             let way = self.way();
             let bit = Bit { look: Look::Smoke, pos, vel: way * Vec3::new(1.0, 0.35, 1.0) * speed * self.rng.range(0.3, 1.0), color, size: self.rng.range(0.15, 0.40), life: self.rng.range(0.35, 0.8), fall: -0.6 };
             self.queue.push(bit);
+        }
+    }
+
+    /// Kicked up off a floor and out along it.
+    pub fn dust(&mut self, pos: Vec3, up: Vec3, count: usize, speed: f32) {
+        for _ in 0..count {
+            let way = self.way().reject_from(up).normalize_or(Vec3::X);
+            let bit = Bit { look: Look::Smoke, pos, vel: (way + up * 0.3) * speed * self.rng.range(0.5, 1.0), color: Vec3::splat(0.9), size: self.rng.range(0.10, 0.26), life: self.rng.range(0.3, 0.6), fall: -0.4 };
+            self.queue.push(bit);
+        }
+    }
+
+    /// Lines of air ahead of something fast, well clear of the way itself.
+    pub fn rush(&mut self, pos: Vec3, vel: Vec3, k: f32, dt: f32) {
+        self.owed += k * 42.0 * dt;
+        let way = vel.normalize_or(Vec3::NEG_Z);
+        while self.owed >= 1.0 {
+            self.owed -= 1.0;
+            let out = self.way().reject_from(way).normalize_or(Vec3::Y);
+            let out = Vec3::new(out.x, out.y.abs() * 0.8, out.z) * self.rng.range(3.2, 6.0);
+            let ahead = self.rng.range(8.0, 20.0);
+            // (Its fall is its length: it does not fall.)
+            self.queue.push(Bit { look: Look::Streak, pos: pos + way * ahead + out, vel: way * 0.01, color: Vec3::ONE, size: 0.018, life: 0.5, fall: 1.2 + k * 2.6 });
         }
     }
 
@@ -118,6 +144,7 @@ fn hatch(mut commands: Commands, picture: Res<crate::picture::Picture>, mut spar
             Look::Smoke => (kit.rough_ball.clone(), kit.veil(&mut materials, shade, 0.22)),
             Look::Paper => (kit.cube.clone(), kit.glow(&mut materials, shade, 0.9)),
             Look::Ring => (kit.thin_torus.clone(), kit.glow(&mut materials, shade, 3.0)),
+            Look::Streak => (kit.crumb.clone(), kit.veil(&mut materials, shade, 0.35)),
             Look::Bubble => (kit.rough_ball.clone(), kit.veil(&mut materials, shade, 0.3)),
         };
         let spin = Vec3::new(sparks.rng.range(-9.0, 9.0), sparks.rng.range(-9.0, 9.0), sparks.rng.range(-9.0, 9.0));
@@ -134,7 +161,7 @@ fn drift(mut commands: Commands, time: Res<Time>, mut bits: Query<(Entity, &mut 
             commands.entity(e).despawn();
             continue;
         }
-        let fall = p.bit.fall;
+        let fall = if p.bit.look == Look::Streak { 0.0 } else { p.bit.fall };
         p.bit.vel.y -= fall * dt;
         let drag = if matches!(p.bit.look, Look::Paper | Look::Smoke | Look::Bubble) { 2.2 } else { 0.6 };
         p.bit.vel *= 1.0 - drag * dt;
@@ -146,6 +173,11 @@ fn drift(mut commands: Commands, time: Res<Time>, mut bits: Query<(Entity, &mut 
                 at.rotation = Quat::from_rotation_arc(Vec3::Y, p.bit.vel.normalize_or(Vec3::Y));
                 let s = size * (1.0 - k);
                 Vec3::new(s, s * (1.0 + p.bit.vel.length() * 0.35), s)
+            }
+            Look::Streak => {
+                at.rotation = Quat::from_rotation_arc(Vec3::Y, p.bit.vel.normalize_or(Vec3::Y));
+                let s = size * (k * 6.0).min(1.0) * (1.0 - k);
+                Vec3::new(s, p.bit.fall, s)
             }
             Look::Smoke => Vec3::splat(size * (0.6 + 2.0 * k) * (1.0 - k)),
             Look::Bubble => Vec3::splat(size * (0.6 + 0.4 * k) * ((1.0 - k) * 8.0).min(1.0)),

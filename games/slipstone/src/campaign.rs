@@ -33,20 +33,20 @@ pub struct Entry {
 }
 
 /// Lays a course. Lengths are in half metres, like the pieces.
-struct Track {
+pub struct Track {
     pieces: Vec<Piece>,
     route: Vec<Way>,
-    at: IVec3,
-    rot: u8,
+    pub at: IVec3,
+    pub rot: u8,
     width: i32,
-    skin: Skin,
+    pub skin: Skin,
     speed: f32,
     name: &'static str,
     hint: &'static str,
 }
 
 impl Track {
-    fn new(name: &'static str, hint: &'static str) -> Self {
+    pub fn new(name: &'static str, hint: &'static str) -> Self {
         let mut t = Self { pieces: Vec::new(), route: Vec::new(), at: IVec3::ZERO, rot: 0, width: 10, skin: Skin::Track, speed: 16.0, name, hint };
         t.put(Kind::Start, [0, 0, 0], &[]);
         let mut pad = t.put(Kind::Box, [0, 0, 0], &[12, 1, 12]);
@@ -58,11 +58,11 @@ impl Track {
     }
 
     /// A grid point from the cursor: right, up, ahead.
-    fn spot(&self, [side, up, ahead]: [i32; 3]) -> IVec3 {
+    pub fn spot(&self, [side, up, ahead]: [i32; 3]) -> IVec3 {
         self.at + geometry::spin(IVec3::new(side, up, -ahead), self.rot)
     }
 
-    fn put(&mut self, kind: Kind, off: [i32; 3], p: &[i32]) -> Piece {
+    pub fn put(&mut self, kind: Kind, off: [i32; 3], p: &[i32]) -> Piece {
         let mut piece = Piece { rot: self.rot, skin: self.skin, ..Piece::new(kind, self.spot(off)) };
         for (slot, n) in piece.p.iter_mut().zip(p) {
             *slot = *n as i16;
@@ -71,28 +71,28 @@ impl Track {
         piece
     }
 
-    fn last(&self) -> usize {
+    pub fn last(&self) -> usize {
         self.pieces.len() - 1
     }
 
-    fn skinned(&mut self, skin: Skin, lay: impl FnOnce(&mut Self)) -> &mut Self {
+    pub fn skinned(&mut self, skin: Skin, lay: impl FnOnce(&mut Self)) -> &mut Self {
         let before = std::mem::replace(&mut self.skin, skin);
         lay(self);
         self.skin = before;
         self
     }
 
-    fn way(&mut self, act: Act) {
+    pub fn way(&mut self, act: Act) {
         self.way_at([0, 0, 0], act);
     }
 
-    fn way_at(&mut self, off: [i32; 3], act: Act) -> &mut Self {
+    pub fn way_at(&mut self, off: [i32; 3], act: Act) -> &mut Self {
         let at = self.spot(off).as_vec3() * 0.5;
         self.route.push(Way { at, speed: self.speed, act });
         self
     }
 
-    fn act(&mut self, act: Act) -> &mut Self {
+    pub fn act(&mut self, act: Act) -> &mut Self {
         if let Some(last) = self.route.last_mut() {
             last.act = act;
         }
@@ -100,7 +100,7 @@ impl Track {
     }
 
     /// From here on, how fast the route is taken.
-    fn pace(&mut self, speed: f32) -> &mut Self {
+    pub fn pace(&mut self, speed: f32) -> &mut Self {
         self.speed = speed;
         if let Some(last) = self.route.last_mut() {
             last.speed = speed;
@@ -108,12 +108,12 @@ impl Track {
         self
     }
 
-    fn wide(&mut self, width: i32) -> &mut Self {
+    pub fn wide(&mut self, width: i32) -> &mut Self {
         self.width = width;
         self
     }
 
-    fn flat(&mut self, length: i32) -> &mut Self {
+    pub fn flat(&mut self, length: i32) -> &mut Self {
         let width = self.width;
         // Pieces sit on half metres, so an odd length would leave a gap.
         let length = length / 2 * 2;
@@ -124,7 +124,7 @@ impl Track {
     }
 
     /// Kerbs along the last `flat`.
-    fn walls(&mut self, length: i32) -> &mut Self {
+    pub fn walls(&mut self, length: i32) -> &mut Self {
         let side = self.width / 2;
         self.skinned(Skin::Wall, |t| {
             for s in [-1, 1] {
@@ -133,7 +133,7 @@ impl Track {
         })
     }
 
-    fn slope(&mut self, kind: Kind, rise: i32, length: i32) -> &mut Self {
+    pub fn slope(&mut self, kind: Kind, rise: i32, length: i32) -> &mut Self {
         let width = self.width;
         self.put(kind, [0, 0, 0], &[width, rise, length]);
         self.at = self.spot([0, rise, length]);
@@ -141,16 +141,16 @@ impl Track {
         self
     }
 
-    fn hill(&mut self, rise: i32, length: i32) -> &mut Self {
+    pub fn hill(&mut self, rise: i32, length: i32) -> &mut Self {
         self.slope(Kind::Hill, rise, length)
     }
 
-    fn ramp(&mut self, rise: i32, length: i32) -> &mut Self {
+    pub fn ramp(&mut self, rise: i32, length: i32) -> &mut Self {
         self.slope(Kind::Ramp, rise, length)
     }
 
     /// A quarter turn: `side` 1 is right, -1 left.
-    fn bend(&mut self, side: i32, radius: i32, bank: i32, rise: i32) -> &mut Self {
+    pub fn bend(&mut self, side: i32, radius: i32, bank: i32, rise: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Bend, [0, 0, 0], &[radius, width, bank, rise, (side > 0) as i32]);
         let from = self.at;
@@ -166,16 +166,16 @@ impl Track {
         self
     }
 
-    fn right(&mut self, radius: i32, bank: i32) -> &mut Self {
+    pub fn right(&mut self, radius: i32, bank: i32) -> &mut Self {
         self.bend(1, radius, bank, 0)
     }
 
-    fn left(&mut self, radius: i32, bank: i32) -> &mut Self {
+    pub fn left(&mut self, radius: i32, bank: i32) -> &mut Self {
         self.bend(-1, radius, bank, 0)
     }
 
     /// Empty space to jump across (or to drop over: `up` below zero).
-    fn gap(&mut self, length: i32, up: i32) -> &mut Self {
+    pub fn gap(&mut self, length: i32, up: i32) -> &mut Self {
         self.way_at([0, 0, -2], Act::Jump);
         let n = self.route.len();
         self.route.swap(n - 1, n - 2);
@@ -186,7 +186,7 @@ impl Track {
     }
 
     /// A gap the speed carries you over.
-    fn fly(&mut self, length: i32, up: i32) -> &mut Self {
+    pub fn fly(&mut self, length: i32, up: i32) -> &mut Self {
         self.runway();
         self.at = self.spot([0, up, length]);
         self.way_at([0, 0, 3], Act::Fly);
@@ -194,14 +194,14 @@ impl Track {
     }
 
     /// No slowing down for the last point.
-    fn fast(&mut self, speed: f32) {
+    pub fn fast(&mut self, speed: f32) {
         if let Some(last) = self.route.last_mut() {
             last.speed = speed;
         }
     }
 
     /// Flat out for the last two points.
-    fn runway(&mut self) {
+    pub fn runway(&mut self) {
         self.fast(40.0);
         if let Some(way) = self.route.iter_mut().nth_back(1) {
             way.speed = 40.0;
@@ -209,20 +209,20 @@ impl Track {
     }
 
     /// Stop a little short of the edge we are at, until `act` says go.
-    fn halt(&mut self, act: Act) {
+    pub fn halt(&mut self, act: Act) {
         let at = self.spot([0, 0, -4]).as_vec3() * 0.5;
         if let Some(last) = self.route.last_mut() {
             *last = Way { at, speed: 6.0, act };
         }
     }
 
-    fn boost(&mut self, back: i32, speed: i32) -> &mut Self {
+    pub fn boost(&mut self, back: i32, speed: i32) -> &mut Self {
         self.put(Kind::Boost, [0, 0, -back], &[self.width - 4, 6, speed]);
         self.fast(speed as f32);
         self
     }
 
-    fn looped(&mut self, radius: i32, side: i32) -> &mut Self {
+    pub fn looped(&mut self, radius: i32, side: i32) -> &mut Self {
         let shift = side * (self.width + 2);
         self.runway();
         self.put(Kind::Loop, [0, 0, 0], &[radius, self.width, shift]);
@@ -234,7 +234,7 @@ impl Track {
     }
 
     /// A long turn, `quarters` quarter turns of it, climbing or dropping all the way.
-    fn spiral(&mut self, side: i32, radius: i32, bank: i32, rise: i32, quarters: i32) -> &mut Self {
+    pub fn spiral(&mut self, side: i32, radius: i32, bank: i32, rise: i32, quarters: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Spiral, [0, 0, 0], &[radius, width, bank, rise, (side > 0) as i32, quarters]);
         let piece = *self.pieces.last().unwrap();
@@ -252,7 +252,7 @@ impl Track {
         self
     }
 
-    fn wave(&mut self, length: i32, rise: i32, high: i32, bumps: i32) -> &mut Self {
+    pub fn wave(&mut self, length: i32, rise: i32, high: i32, bumps: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Wave, [0, 0, 0], &[width, rise, length, high, bumps]);
         self.at = self.spot([0, rise, length]);
@@ -260,7 +260,7 @@ impl Track {
         self
     }
 
-    fn tube(&mut self, radius: i32, length: i32, rise: i32) -> &mut Self {
+    pub fn tube(&mut self, radius: i32, length: i32, rise: i32) -> &mut Self {
         self.put(Kind::Tube, [0, 0, 0], &[radius, length, rise]);
         self.at = self.spot([0, rise, length]);
         self.way(Act::Roll);
@@ -268,7 +268,7 @@ impl Track {
     }
 
     /// Wait at the last point for `kind`, `ahead` of it, then go through to `beyond`.
-    fn dodge(&mut self, kind: Kind, ahead: i32, p: &[i32], beyond: i32) -> &mut Self {
+    pub fn dodge(&mut self, kind: Kind, ahead: i32, p: &[i32], beyond: i32) -> &mut Self {
         self.put(kind, [0, 0, ahead], p);
         let piece = self.last();
         self.halt(if kind == Kind::Laser { Act::Dark(piece) } else { Act::Pass(piece) });
@@ -279,36 +279,36 @@ impl Track {
     }
 
     /// A cannon at the end of the last floor that lands you `ahead` and `up`.
-    fn cannon(&mut self, power: i32, angle: i32, ahead: i32, up: i32) -> &mut Self {
+    pub fn cannon(&mut self, power: i32, angle: i32, ahead: i32, up: i32) -> &mut Self {
         self.put(Kind::Cannon, [0, 0, -3], &[power, angle]);
         self.at = self.spot([0, up, ahead]);
         self.way_at([0, 0, 4], Act::Fly);
         self
     }
 
-    fn check(&mut self) -> &mut Self {
+    pub fn check(&mut self) -> &mut Self {
         self.put(Kind::Check, [0, 0, -4], &[self.width]);
         self
     }
 
-    fn gem(&mut self, off: [i32; 3]) -> &mut Self {
+    pub fn gem(&mut self, off: [i32; 3]) -> &mut Self {
         self.put(Kind::Gem, off, &[]);
         self
     }
 
-    fn relic(&mut self, off: [i32; 3]) -> &mut Self {
+    pub fn relic(&mut self, off: [i32; 3]) -> &mut Self {
         self.put(Kind::Relic, off, &[]);
         self
     }
 
-    fn clock(&mut self, off: [i32; 3], tenths: i32) -> &mut Self {
+    pub fn clock(&mut self, off: [i32; 3], tenths: i32) -> &mut Self {
         self.put(Kind::Clock, off, &[tenths]);
         self
     }
 
     /// A platform that slides from here to a place `ahead` (its near edge to its far edge),
     /// boarded and ridden.
-    fn ferry(&mut self, travel: i32, up: i32, tenths: i32) -> &mut Self {
+    pub fn ferry(&mut self, travel: i32, up: i32, tenths: i32) -> &mut Self {
         let size = 10;
         self.put(Kind::Mover, [0, 0, size / 2 + 1], &[size, size, 0, up, travel, tenths, 0]);
         let piece = self.last();
@@ -322,7 +322,7 @@ impl Track {
     }
 
     /// A round floor with turning arms, crossed straight over the edge of the hub.
-    fn pinwheel(&mut self, radius: i32, tenths: i32, arms: i32) -> &mut Self {
+    pub fn pinwheel(&mut self, radius: i32, tenths: i32, arms: i32) -> &mut Self {
         self.put(Kind::Disc, [0, 0, radius - 1], &[radius, 1]);
         self.put(Kind::Spinner, [0, 0, radius - 1], &[radius - 2, tenths, arms, 0]);
         let piece = self.last();
@@ -337,7 +337,7 @@ impl Track {
     }
 
     /// Right round and upside down; `side` is the way it twists.
-    fn corkscrew(&mut self, radius: i32, length: i32, side: i32) -> &mut Self {
+    pub fn corkscrew(&mut self, radius: i32, length: i32, side: i32) -> &mut Self {
         self.runway();
         self.put(Kind::Corkscrew, [0, 0, 0], &[radius, 7, length, (side > 0) as i32]);
         self.at = geometry::exit(self.pieces.last().unwrap()).0;
@@ -347,7 +347,7 @@ impl Track {
     }
 
     /// Thin rails instead of a floor.
-    fn rails(&mut self, length: i32, rise: i32) -> &mut Self {
+    pub fn rails(&mut self, length: i32, rise: i32) -> &mut Self {
         self.put(Kind::Rails, [0, 0, 0], &[length, rise, 0]);
         self.at = self.spot([0, rise, length]);
         self.way(Act::Roll);
@@ -355,7 +355,7 @@ impl Track {
     }
 
     /// A platform that takes you `up` once you are on it.
-    fn lift(&mut self, up: i32, tenths: i32) -> &mut Self {
+    pub fn lift(&mut self, up: i32, tenths: i32) -> &mut Self {
         let size = 10;
         self.put(Kind::Lift, [0, 0, size / 2 + 1], &[size, size, up, tenths, 12, 0]);
         let piece = self.last();
@@ -369,7 +369,7 @@ impl Track {
     }
 
     /// A trampoline across a hole, on to a floor `up` higher.
-    fn bounce(&mut self, power: i32, ahead: i32, up: i32, speed: f32) -> &mut Self {
+    pub fn bounce(&mut self, power: i32, ahead: i32, up: i32, speed: f32) -> &mut Self {
         let width = self.width;
         self.fast(speed);
         self.put(Kind::Trampoline, [0, 0, 5], &[width, 10, power]);
@@ -382,7 +382,7 @@ impl Track {
     }
 
     /// A wave of tiles for a floor.
-    fn piano(&mut self, length: i32, high: i32, tenths: i32) -> &mut Self {
+    pub fn piano(&mut self, length: i32, high: i32, tenths: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Piano, [0, 0, 0], &[width, length, length / 5, high, tenths]);
         self.at = self.spot([0, 0, length]);
@@ -391,7 +391,7 @@ impl Track {
     }
 
     /// Logs side by side across the way, turning with you or against you.
-    fn logs(&mut self, count: i32, speed: i32) -> &mut Self {
+    pub fn logs(&mut self, count: i32, speed: i32) -> &mut Self {
         let width = self.width;
         self.fast(12.0);
         for i in 0..count {
@@ -403,24 +403,24 @@ impl Track {
     }
 
     /// Glass across the last floor that only speed breaks.
-    fn glass(&mut self, back: i32, speed: i32) -> &mut Self {
+    pub fn glass(&mut self, back: i32, speed: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Smash, [0, 0, -back], &[width, 8, speed, 0]);
         self
     }
 
-    fn key(&mut self, off: [i32; 3], color: i32) -> &mut Self {
+    pub fn key(&mut self, off: [i32; 3], color: i32) -> &mut Self {
         self.put(Kind::Key, off, &[color]);
         self
     }
 
-    fn door(&mut self, back: i32, color: i32) -> &mut Self {
+    pub fn door(&mut self, back: i32, color: i32) -> &mut Self {
         let width = self.width;
         self.put(Kind::Door, [0, 0, -back], &[width, 7, color]);
         self
     }
 
-    fn goal(&mut self) -> &mut Self {
+    pub fn goal(&mut self) -> &mut Self {
         self.wide(14);
         self.skinned(Skin::Accent, |t| {
             t.flat(16);
@@ -429,7 +429,7 @@ impl Track {
         self
     }
 
-    fn build(&mut self, world: u8) -> Entry {
+    pub fn build(&mut self, world: u8) -> Entry {
         // Past the line, so the pilot does not slow for it.
         self.way_at([0, 0, 10], Act::Fly);
         let level = Level { name: self.name.into(), author: "OPNIX".into(), world, hint: self.hint.into(), par: 0, laws: Default::default(), pieces: std::mem::take(&mut self.pieces) };

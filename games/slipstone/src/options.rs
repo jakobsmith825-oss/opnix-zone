@@ -1,6 +1,6 @@
 //! Every setting there is, in one table: the settings screen, saving and loading all read it.
 
-use crate::save::Settings;
+use crate::{endless, save::Settings};
 
 pub enum Shape {
     /// Lowest, highest, step.
@@ -19,6 +19,9 @@ pub struct Setting {
     pub get: fn(&Settings) -> f32,
     pub set: fn(&mut Settings, f32),
 }
+
+/// Settings with a page of their own.
+pub const ENDLESS: usize = 90;
 
 pub const TABS: [&str; 7] = ["PLAY", "PICTURE", "SCREEN", "SOUND", "CAMERA", "CONTROLLER", "MOUSE AND KEYS"];
 
@@ -52,6 +55,14 @@ pub static SETTINGS: &[Setting] = &[
     switch!(0, "TIPS WHILE PLAYING", show_tips, "SHOWS WHICH BUTTON DOES WHAT UNTIL YOU HAVE USED IT"),
     switch!(0, "FALLING STARTS OVER", hardcore, "A FALL PUTS YOU BACK AT THE START, CLOCK AND ALL. FOR SPEEDRUNS"),
     pick!(0, "BUTTON GUIDE IN THE EDITOR", edit_guide, &["OFF", "SHORT", "EVERYTHING"], "SHOWS WHAT EVERY BUTTON DOES WHILE YOU BUILD"),
+    // ---- Endless runs
+    pick!(ENDLESS, "STYLE", run_style, &endless::STYLES, "WHAT THE WAY IS MADE OF"),
+    pick!(ENDLESS, "DIFFICULTY", run_grade, &endless::GRADES, "HOW NARROW, HOW FAR APART, AND HOW SOON IT GETS WORSE"),
+    pick!(ENDLESS, "FALLS ALLOWED", run_falls, &endless::FALLS, "THE RUN IS OVER WITH THE LAST ONE"),
+    pick!(ENDLESS, "CHASED BY", run_chase, &endless::CHASES, "SOMETHING COMES UP BEHIND YOU. DO NOT STOP"),
+    pick!(ENDLESS, "WORLD", run_look, &endless::LOOKS, "THE LOOK OF IT; A NEW ONE AFTER EVERY GATE, OR ALWAYS THE SAME"),
+    pick!(ENDLESS, "RULES", run_rules, &endless::RULES, "HOW THINGS FALL AND ROLL"),
+    pick!(ENDLESS, "THE COURSE", run_seed, &endless::SEEDS, "TODAY'S COURSE IS THE SAME FOR EVERYONE IN THE WORLD UNTIL MIDNIGHT, UTC"),
     // ---- Picture
     switch!(1, "KEEP IT SMOOTH", auto_detail, "WHEN THE COMPUTER CANNOT KEEP UP, DETAIL GOES DOWN BY ITSELF UNTIL IT CAN"),
     pick!(1, "QUALITY", quality, &["LOWEST", "LOW", "MEDIUM", "HIGH"], "LOWEST IS FOR VERY OLD COMPUTERS: NO SHADOWS, GLOW OR LAMPS"),
@@ -77,6 +88,8 @@ pub static SETTINGS: &[Setting] = &[
     // ---- Sound
     slide!(3, "SOUND EFFECTS", sound, 0.0, 1.0, 0.1, "BUMPS, GEMS, SPRINGS AND THE REST"),
     slide!(3, "MUSIC", music, 0.0, 1.0, 0.1, "IT DRIVES HARDER THE FASTER YOU GO"),
+    pick!(3, "SONG", song, &crate::music::NAMES, "EVERY WORLD HAS SONGS OF ITS OWN. OR PICK ONE TO HEAR ALWAYS, OR LET THEM COME IN ANY ORDER"),
+    switch!(3, "NAME OF THE SONG", show_song, "SHOWN FOR A MOMENT WHEN A NEW ONE STARTS"),
     slide!(3, "ROLLING AND WIND", rolling, 0.0, 1.0, 0.1, "HEARING YOUR SPEED HELPS"),
     switch!(3, "QUIET WHEN AWAY", quiet_away, "SILENT WHILE ANOTHER WINDOW IS IN FRONT"),
     // ---- Camera
@@ -88,6 +101,7 @@ pub static SETTINGS: &[Setting] = &[
     slide!(4, "FIELD OF VIEW", fov, 50.0, 110.0, 5.0, "WIDER FEELS FASTER"),
     pick!(4, "CAMERA BUTTONS", swing, &["TURN WHILE HELD", "AN EIGHTH EACH", "A QUARTER EACH"], "THE SHOULDER BUTTONS (Z AND X ON A KEYBOARD) TURN THE CAMERA LEFT AND RIGHT"),
     slide!(4, "CAMERA BUTTON SPEED", swing_speed, 0.3, 2.5, 0.1, "HOW FAST THOSE BUTTONS TURN IT"),
+    slide!(4, "JUICE", juice, 0.0, 1.5, 0.25, "THE VIEW LEANS, KICKS AND FLASHES, AIR RUSHES PAST, AND GREAT HITS HOLD THEIR BREATH. ZERO KEEPS IT ALL STILL"),
     slide!(4, "SCREEN SHAKE", shake, 0.0, 1.0, 0.1, "ZERO TURNS IT OFF"),
     // ---- Controller
     slide!(5, "CAMERA LEFT AND RIGHT SPEED", look_x, 0.1, 3.0, 0.1, "HOW FAST THE CAMERA STICK TURNS YOU SIDEWAYS"),

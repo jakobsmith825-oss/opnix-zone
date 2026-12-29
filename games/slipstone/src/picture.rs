@@ -377,7 +377,7 @@ impl Plugin for PicturePlugin {
             .init_resource::<Pace>()
             .init_resource::<Small>()
             .add_systems(PreUpdate, (keep_up, decide, shrink).chain())
-            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystem::TransformPropagate));
+            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
     }
 }
 

@@ -207,13 +207,27 @@ pub fn cap(row: &mut ChildSpawnerCommands, faces: &Faces, button: &str, what: &s
 
 const SHOWN: usize = 11;
 
-pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, camera: Entity) {
+/// A new page slides in.
+#[derive(Component)]
+pub struct Slide(pub f32);
+
+pub fn slide(mut pages: Query<(&mut Slide, &mut Node)>, time: Res<Time<Real>>) {
+    for (mut s, mut node) in &mut pages {
+        if s.0 > 0.0 {
+            s.0 = (s.0 - time.delta_secs() * 6.0).max(0.0);
+            node.left = Val::Px(-70.0 * s.0 * s.0);
+        }
+    }
+}
+
+pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, camera: Entity, new: f32) {
     let a = view.accent;
     commands
         .spawn((
             Sheet,
+            Slide(new),
             UiTargetCamera(camera),
-            Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(56.0), Val::Px(34.0)), ..default() },
+            Node { width: Val::Percent(100.0), height: Val::Percent(100.0), left: Val::Px(-70.0 * new * new), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(56.0), Val::Px(34.0)), ..default() },
             BackgroundColor(paint(Vec3::new(0.0, 0.004, 0.012), if view.clear { 0.0 } else { 0.42 })),
         ))
         .with_children(|page| {

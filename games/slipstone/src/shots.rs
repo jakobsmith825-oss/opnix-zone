@@ -135,6 +135,14 @@ fn play(
             launch.write(Launch { source, level, players: vec![Hold::Anything; count], from: None, again: false });
             script.wait = 3;
         }
+        // `endless`: a run as the settings have it.
+        "endless" => {
+            let order = crate::endless::launch(&settings, Some(crate::endless::Plan { seed: 5, ..crate::endless::Plan::new(&settings) }));
+            launch.write(order);
+            script.wait = 3;
+        }
+        // The pilot rolls whatever stretch it is on.
+        "autopilot" => commands.queue(|world: &mut World| crate::endless::autopilot(world)),
         "pilot" => {
             for mut racer in &mut racers {
                 let name = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();

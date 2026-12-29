@@ -1,0 +1,530 @@
+//! Runs without an end. The course comes in stretches, made up as you go and each finished by
+//! the pilot before you see it; the gate at the end of one leads into the next, a little harder.
+
+use crate::{
+    campaign::{Entry, Track},
+    level::{Kind, Laws, Skin},
+    physics::{Course, Event as Happened, Runner},
+    pilot::Way,
+    race::{BAD, GOLD, GOOD, Launch, Phase, Racer, Rig, Run, Scene, Source},
+    save::{Profile, Settings},
+    sound::{Fx, Speaker},
+    stage::{Kit, Stage},
+};
+use bevy::{pbr::NotShadowCaster, prelude::*};
+use oz_core::rng::Rng;
+use std::{
+    f32::consts::FRAC_PI_2,
+    sync::{Arc, Mutex},
+};
+
+pub const STYLES: [&str; 6] = ["A BIT OF ALL", "SPEEDWAY", "SKY HOPS", "ICE RIVER", "MACHINE ROW", "ROLLER COASTER"];
+pub const GRADES: [&str; 4] = ["EASY", "NORMAL", "HARD", "INSANE"];
+pub const FALLS: [&str; 4] = ["ONE", "THREE", "FIVE", "ANY NUMBER"];
+pub const CHASES: [&str; 3] = ["NOBODY", "THE DARK", "THE FAST DARK"];
+pub const LOOKS: [&str; 6] = ["CHANGES", "SKY GARDENS", "NEON HARBOR", "GLASSWIND", "CINDERWORKS", "FAR ORBIT"];
+pub const RULES: [&str; 4] = ["NORMAL", "MOON GRAVITY", "TURBO", "BOUNCY"];
+pub const SEEDS: [&str; 2] = ["NEW EVERY TIME", "TODAY'S, THE SAME FOR ALL"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub style: u8,
+    pub grade: u8,
+    pub falls: u8,
+    pub chase: u8,
+    pub look: u8,
+    pub rules: u8,
+    pub seed: u64,
+}
+
+impl Plan {
+    pub fn new(s: &Settings) -> Self {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let seed = if s.run_seed == 1 { now.as_secs() / 86_400 } else { now.as_nanos() as u64 | 1 << 60 };
+        Self { style: s.run_style, grade: s.run_grade, falls: s.run_falls, chase: s.run_chase, look: s.run_look, rules: s.run_rules, seed }
+    }
+
+    /// What a distance is compared with: only the same kind of run.
+    pub fn key(&self, handling: u8) -> String {
+        format!("{}-{}-{}-{}-{}-{handling}", self.style, self.grade, self.falls, self.chase, self.rules)
+    }
+
+    pub fn most_falls(&self) -> Option<u32> {
+        [Some(1), Some(3), Some(5), None][self.falls as usize % 4]
+    }
+
+    fn laws(&self) -> Laws {
+        let [gravity, speed, jump, bounce] = [[100, 100, 100, 100], [45, 100, 90, 100], [100, 140, 100, 100], [100, 100, 110, 200]][self.rules as usize % 4];
+        Laws { gravity, speed, jump, bounce }
+    }
+}
+
+pub struct Stretch {
+    pub entry: Entry,
+    /// Metres along the way at each point of the route.
+    along: Vec<f32>,
+}
+
+impl Stretch {
+    fn new(entry: Entry) -> Self {
+        let mut sum = 0.0;
+        let mut last = entry.level.start().0;
+        let along = entry
+            .route
+            .iter()
+            .map(|w| {
+                sum += w.at.distance(last);
+                last = w.at;
+                sum
+            })
+            .collect();
+        Self { entry, along }
+    }
+
+    pub fn length(&self) -> f32 {
+        self.along.last().copied().unwrap_or(1.0)
+    }
+
+    /// How far along `at` is, looking a little ahead of and behind point `near`.
+    fn progress(&self, at: Vec3, near: &mut usize) -> f32 {
+        let route = &self.entry.route;
+        let mut best = (f32::MAX, 0.0, *near);
+        for i in near.saturating_sub(4)..(*near + 10).min(route.len().saturating_sub(1)) {
+            let (a, b) = (route[i].at, route[i + 1].at);
+            let k = ((at - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
+            let gap = a.lerp(b, k).distance(at);
+            if gap < best.0 {
+                best = (gap, self.along[i] + (self.along[i + 1] - self.along[i]) * k, i);
+            }
+        }
+        *near = best.2;
+        best.1
+    }
+
+    /// The place `metres` along, and the way it leads.
+    fn place(&self, metres: f32) -> (Vec3, Vec3) {
+        let route: &[Way] = &self.entry.route;
+        let i = self.along.partition_point(|m| *m < metres).clamp(1, route.len() - 1);
+        let (a, b) = (route[i - 1].at, route[i].at);
+        let k = (metres - self.along[i - 1]) / (self.along[i] - self.along[i - 1]).max(0.01);
+        (a.lerp(b, k.clamp(-3.0, 1.0)), (b - a).normalize_or(Vec3::NEG_Z))
+    }
+}
+
+type Made = Vec<(Plan, u32, Arc<Stretch>)>;
+static MADE: Mutex<Made> = Mutex::new(Vec::new());
+
+/// The nth stretch of a run; the same plan always gives the same.
+pub fn stretch(plan: &Plan, n: u32) -> Arc<Stretch> {
+    let find = || MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|m| m.0 == *plan && m.1 == n).map(|m| m.2.clone());
+    if let Some(had) = find() {
+        return had;
+    }
+    let made = Arc::new(Stretch::new(make(plan, n)));
+    let mut all = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() > 6 {
+        // (The first one stays: starting over needs it.)
+        let old = all.iter().position(|m| m.1 != 0 || m.0 != *plan).unwrap_or(0);
+        all.remove(old);
+    }
+    all.push((*plan, n, made.clone()));
+    made
+}
+
+fn make(plan: &Plan, n: u32) -> Entry {
+    // (Falls and chase do not change the course: the same day's run is the same for everyone.)
+    let seed = (plan.seed ^ (plan.style as u64) << 20 ^ (plan.grade as u64) << 24 ^ (plan.rules as u64) << 28).wrapping_add((n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = Rng::new(seed);
+    let hard = (plan.grade as f32 * 0.24 + n as f32 * (0.05 + plan.grade as f32 * 0.02)).min(1.15);
+    let world = if plan.look == 0 { ((plan.seed % 5) as u32 + n) as u8 % 5 } else { plan.look - 1 };
+    for tries in 0..60 {
+        // Tamer each time it turned out not to be possible.
+        let mut entry = lay(&mut rng, plan, hard * (1.0 - tries as f32 * 0.02).max(0.2), 7 + (n as usize).min(4), world);
+        entry.level.laws = plan.laws();
+        let course = Course::new(&entry.level);
+        if let Some((drove, _)) = crate::pilot::best(&course, &entry.route)
+            && drove.falls == 0
+        {
+            return entry;
+        }
+    }
+    let mut plain = lay(&mut rng, &Plan { style: 9, rules: 0, ..*plan }, 0.0, 6, world);
+    plain.level.laws = plan.laws();
+    plain
+}
+
+fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry {
+    let mut t = Track::new("ENDLESS", "How far can you get?");
+    // Even numbers from easy to hard, give or take.
+    let pick = |rng: &mut Rng, easy: f32, tough: f32| -> i32 {
+        let k = (hard + rng.range(-0.15, 0.15)).clamp(0.0, 1.2);
+        ((easy + (tough - easy) * k) * 0.5).round() as i32 * 2
+    };
+    let width = pick(rng, 14.0, 8.0).max(6);
+    t.wide(width);
+    if plan.style == 3 {
+        t.skin = Skin::Ice;
+    }
+    if plan.rules == 2 {
+        t.pace(18.0);
+    }
+    t.flat(40);
+    let mut last = 99;
+    for part in 0..parts {
+        // Bends lead back to straight ahead, so the way never crosses itself.
+        let side = match t.rot {
+            1 => 1,
+            3 => -1,
+            _ => if rng.chance(0.5) { 1 } else { -1 },
+        };
+        let straight = t.rot == 0;
+        let choices: &[u8] = match plan.style {
+            0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+            1 => &[0, 0, 1, 4, 5, 6, 9, 16],
+            2 => &[0, 2, 2, 3, 3, 10, 11],
+            3 => &[0, 0, 1, 7, 8, 17],
+            4 => &[0, 12, 13, 14, 15, 18],
+            5 => &[1, 5, 7, 8, 9, 9, 16],
+            _ => &[0, 1],
+        };
+        let mut what = choices[rng.below(choices.len())];
+        for _ in 0..6 {
+            if what != last {
+                break;
+            }
+            what = choices[rng.below(choices.len())];
+        }
+        // Back to straight ahead before long.
+        if !straight && what != 0 && rng.chance(0.6) {
+            what = 0;
+        }
+        last = what;
+        let bank = pick(rng, 34.0, 28.0);
+        match what {
+            0 => { let (r, drop) = (pick(rng, 34.0, 22.0), pick(rng, 0.0, 10.0)); t.bend(side, r, bank, -drop.max(0)).flat(16); }
+            1 => { let d = pick(rng, 8.0, 24.0); t.hill(-d, d * 2 + 14).flat(18); }
+            2 => { let l = pick(rng, 8.0, 18.0); t.flat(16).gap(l, 0).flat(28); }
+            3 => {
+                // Stones across the sky.
+                let (l, size) = (pick(rng, 6.0, 12.0), pick(rng, 18.0, 12.0));
+                t.flat(12).pace(11.0);
+                for _ in 0..3 {
+                    t.gap(l, 0).flat(size);
+                }
+                t.pace(16.0).gap(l, -2).flat(26);
+            }
+            4 => { let s = pick(rng, 28.0, 36.0); t.flat(12).boost(6, s).flat(36).bend(side, 44, 42, -4).flat(18); }
+            5 => { let r = pick(rng, 8.0, 10.0); t.flat(14).boost(8, 32).flat(14).looped(r, side).flat(28); }
+            6 => { let l = pick(rng, 26.0, 40.0); t.flat(12).boost(8, 30).ramp(6, 14).fly(l, -10).wide(width.max(14)).flat(50).wide(width); }
+            7 => { let h = pick(rng, 2.0, 4.0); t.wave(48, -8, h.max(2), 3).flat(18); }
+            8 => { t.flat(8).tube(8, 46, -8).flat(20); }
+            9 => { let r = pick(rng, 30.0, 24.0); t.spiral(side, r, 34, -(r + 4), 4).flat(20); }
+            10 => { let up = pick(rng, 4.0, 10.0); t.flat(14).bounce(16, 14, up, 10.0).flat(28); }
+            11 => {
+                // A floor that does not wait.
+                t.flat(10);
+                for _ in 0..pick(rng, 3.0, 6.0) {
+                    t.put(Kind::Crumble, [0, 0, 4], &[8, 8, 4]);
+                    t.at = t.spot([0, 0, 8]);
+                }
+                t.way_at([0, 0, 0], crate::pilot::Act::Roll);
+                t.flat(20);
+            }
+            12 => { let s = pick(rng, 50.0, 36.0); t.flat(14).ferry(18, 0, s).flat(20); }
+            13 => { let s = pick(rng, 56.0, 40.0); t.flat(14).pinwheel(18, s, if hard > 0.7 { 3 } else { 2 }).flat(18); }
+            14 => { t.flat(12).piano(40, 2, 40).flat(18); }
+            15 => { t.flat(12).logs(5, 5).flat(20); }
+            16 => { t.flat(12).boost(6, 34).flat(12).corkscrew(8, 50, side).flat(24); }
+            17 => { let r = pick(rng, 28.0, 22.0); t.bend(side, r, bank, -4).flat(8).bend(-side, r, bank, -4).flat(18); }
+            _ => { t.flat(16).dodge(Kind::Hammer, 8, &[width + 4, 4, 65, pick(rng, 34.0, 26.0), 0], 16).flat(20); }
+        }
+        if part % 2 == 1 {
+            t.check();
+        }
+    }
+    while t.rot != 0 {
+        let side = if t.rot == 3 { -1 } else { 1 };
+        t.bend(side, 30, 34, 0).flat(12);
+    }
+    t.flat(16).goal();
+    t.build(world)
+}
+
+// ---- Running it ---------------------------------------------------------------------------
+
+/// The run going on.
+#[derive(Resource, Default)]
+pub struct Trek {
+    plan: Option<Plan>,
+    now: Option<Arc<Stretch>>,
+    n: u32,
+    /// Metres of the stretches before.
+    before: f32,
+    near: usize,
+    here: f32,
+    pub far: f32,
+    /// Where the dark is, along this stretch.
+    dark: f32,
+    falls: u32,
+    waited: f32,
+    beat: f32,
+    pub over: Option<Over>,
+    /// Best before this run.
+    pub best: f32,
+    said: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Over {
+    pub metres: f32,
+    pub stretches: u32,
+    pub best: bool,
+    pub caught: bool,
+}
+
+impl Trek {
+    pub fn falls_left(&self) -> Option<u32> {
+        self.plan?.most_falls().map(|m| m.saturating_sub(self.falls))
+    }
+
+    /// Metres between the marble and the dark.
+    pub fn behind(&self) -> Option<f32> {
+        (self.plan?.chase > 0).then_some(self.here - self.dark)
+    }
+}
+
+/// The wall of dark, where there is one.
+#[derive(Component)]
+pub struct Dark;
+
+/// How long the dark waits before it sets off.
+const HEAD_START: f32 = 3.0;
+
+#[allow(clippy::too_many_arguments)]
+pub fn go(
+    time: Res<Time>,
+    mut trek: ResMut<Trek>,
+    mut run: ResMut<Run>,
+    mut stage: ResMut<Stage>,
+    mut racers: Query<&mut Racer>,
+    mut profile: ResMut<Profile>,
+    mut speaker: ResMut<Speaker>,
+    mut sparks: ResMut<crate::fx::Sparks>,
+    mut rigs: Query<&mut Rig>,
+    scene: Res<Scene>,
+) {
+    let Source::Endless(plan) = run.source else {
+        if trek.plan.is_some() {
+            *trek = Trek::default();
+        }
+        return;
+    };
+    let Some(mut racer) = racers.iter_mut().next() else { return };
+    if *scene != Scene::Race {
+        return;
+    }
+    // A fresh start.
+    if trek.plan != Some(plan) || run.phase == Phase::Ready && trek.waited != 0.0 || trek.over.is_some() && run.phase == Phase::Ready {
+        *trek = Trek { plan: Some(plan), now: Some(stretch(&plan, 0)), dark: -16.0, best: profile.far(&plan.key(run.handling)) as f32, ..default() };
+        ahead(plan, 1);
+    }
+    let Some(now) = trek.now.clone() else { return };
+    if run.phase != Phase::Going || run.paused {
+        return;
+    }
+    let dt = time.delta_secs().min(0.1);
+    trek.waited += dt;
+    let mut near = trek.near;
+    trek.here = now.progress(racer.run.pos, &mut near);
+    trek.near = near;
+    trek.far = trek.far.max(trek.before + trek.here);
+    // Through the gate and straight on.
+    if racer.run.finished.is_some() {
+        racer.events.retain(|e| !matches!(e, Happened::Finish { .. }));
+        let next = stretch(&plan, trek.n + 1);
+        ahead(plan, trek.n + 2);
+        let gap = trek.here - trek.dark;
+        trek.before += now.length();
+        trek.n += 1;
+        trek.near = 0;
+        trek.here = 0.0;
+        trek.dark = -gap.min(60.0);
+        stage.show(&next.entry.level, 1, false);
+        run.level = next.entry.level.clone();
+        let old = racer.run.clone();
+        let speed = old.vel.xz().length().clamp(8.0, 26.0);
+        let mut me = Runner::new(&stage.course);
+        let way = Quat::from_rotation_y(me.facing as f32 * FRAC_PI_2) * Vec3::NEG_Z;
+        me.vel = way * speed;
+        (me.ticks, me.falls, me.cuts, me.nature, me.own_wait, me.power, me.rot) = (old.ticks, old.falls, old.cuts + 1, old.nature, old.own_wait, old.power, old.rot);
+        racer.was = (me.pos, me.rot);
+        racer.run = me;
+        racer.say(format!("STRETCH {}", trek.n + 1), GOLD, 1.8);
+        speaker.play(Fx::Stretch);
+        racer.flash(GOLD, 0.6);
+        sparks.ring(racer.run.pos, GOLD, 40);
+        for mut rig in &mut rigs {
+            rig.kick(1.0);
+        }
+        trek.now = Some(next);
+        return;
+    }
+    // A round number, every so often; and the moment the old best is passed.
+    let hundred = (trek.far / 100.0) as u32;
+    if trek.best > 20.0 && trek.far > trek.best && trek.said != u32::MAX {
+        trek.said = u32::MAX;
+        racer.say("NEW BEST!", GOLD, 2.0);
+        speaker.play(Fx::Record);
+        let pos = racer.run.pos;
+        sparks.confetti(pos + Vec3::Y, 40);
+    } else if trek.said != u32::MAX && hundred > trek.said {
+        trek.said = hundred;
+        racer.say(format!("{} M", hundred * 100), Vec3::ONE, 1.2);
+        speaker.play_as(Fx::Mark, 0.7, 1.0 + (hundred % 10) as f32 * 0.05);
+        racer.flash(Vec3::ONE, 0.25);
+    }
+    if racer.run.falls > trek.falls {
+        trek.falls = racer.run.falls;
+        let mut near = near.saturating_sub(12);
+        // Back at a gate behind: look for it from the start of the stretch.
+        let mut best = f32::MAX;
+        for (i, w) in now.entry.route.iter().enumerate() {
+            let gap = w.at.distance(racer.run.pos);
+            if gap < best {
+                (best, near) = (gap, i.saturating_sub(1));
+            }
+        }
+        trek.here = now.progress(racer.run.pos, &mut near);
+        trek.near = near;
+        trek.dark = trek.dark.min(trek.here - 24.0);
+        match trek.falls_left() {
+            Some(1) => racer.say("LAST ONE", BAD, 1.8),
+            Some(n) if n > 0 => racer.say(format!("{n} FALLS LEFT"), BAD, 1.8),
+            _ => {}
+        }
+    }
+    let mut caught = false;
+    if plan.chase > 0 && trek.waited > HEAD_START {
+        let pace = [0.0, 6.5, 10.0][plan.chase as usize % 3] * (1.0 + plan.grade as f32 * 0.08 + trek.n as f32 * 0.06);
+        // Never so far behind that it is forgotten.
+        trek.dark = (trek.dark + pace * dt).max(trek.here - 70.0);
+        caught = trek.dark > trek.here;
+        // A heart beating faster the nearer it is.
+        let gap = trek.here - trek.dark;
+        trek.beat -= dt;
+        if gap < 26.0 && trek.beat <= 0.0 && !caught {
+            trek.beat = 0.42 + gap.max(0.0) * 0.022;
+            speaker.play_as(Fx::Heart, 1.0 - gap.max(0.0) / 40.0, 1.0);
+        }
+    }
+    if caught || trek.falls_left() == Some(0) {
+        let best = profile.went(&plan.key(run.handling), trek.far as u32) && racer.pilot.is_none();
+        trek.over = Some(Over { metres: trek.far, stretches: trek.n + 1, best, caught });
+        racer.run.finished = Some(racer.run.ms());
+        racer.say(if caught { "THE DARK HAS YOU" } else { "RUN OVER" }, if best { GOOD } else { BAD }, 3.0);
+        speaker.play(if best { Fx::Record } else { Fx::Fall });
+        run.phase = Phase::Done(0.0);
+        profile.save();
+    }
+}
+
+/// Makes a stretch while the one before is being rolled.
+fn ahead(plan: Plan, n: u32) {
+    std::thread::spawn(move || stretch(&plan, n));
+}
+
+pub fn dark(
+    mut commands: Commands,
+    trek: Res<Trek>,
+    run: Res<Run>,
+    time: Res<Time>,
+    mut kit: ResMut<Kit>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut walls: Query<(Entity, &mut Transform), With<Dark>>,
+) {
+    let place = match (run.source.clone(), trek.now.as_ref(), trek.plan) {
+        (Source::Endless(_), Some(now), Some(plan)) if plan.chase > 0 && matches!(run.phase, Phase::Going | Phase::Done(_)) => Some(now.place(trek.dark)),
+        _ => None,
+    };
+    let Some((at, way)) = place else {
+        walls.iter().for_each(|w| commands.entity(w.0).despawn());
+        return;
+    };
+    let t = time.elapsed_secs();
+    let pose = Transform::from_translation(at + Vec3::Y * 1.5).looking_to(way, Vec3::Y).with_scale(Vec3::splat(1.0 + (t * 5.0).sin() * 0.03));
+    if let Some((_, mut had)) = walls.iter_mut().next() {
+        *had = pose;
+        return;
+    }
+    let night = kit.cached_public(&mut materials, "the dark", || StandardMaterial { base_color: Color::linear_rgba(0.01, 0.0, 0.02, 0.93), alpha_mode: AlphaMode::Blend, unlit: true, double_sided: true, cull_mode: None, fog_enabled: false, ..default() });
+    let edge = kit.glow(&mut materials, Vec3::new(1.0, 0.05, 0.35), 7.0);
+    let (disc, torus) = (kit.disc.clone(), kit.thin_torus.clone());
+    commands.spawn((Dark, pose, Visibility::default())).with_children(|c| {
+        for i in 0..4 {
+            let k = i as f32;
+            c.spawn((Mesh3d(disc.clone()), MeshMaterial3d(night.clone()), Transform::from_xyz(0.0, 0.0, k * 1.6).with_scale(Vec3::splat(22.0 - k * 1.5)), NotShadowCaster));
+        }
+        for i in 0..3 {
+            let k = i as f32;
+            c.spawn((
+                Mesh3d(torus.clone()),
+                MeshMaterial3d(edge.clone()),
+                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)).with_scale(Vec3::new(11.0 - k * 3.4, 3.0, 11.0 - k * 3.4)),
+                crate::marbles::Whirl(Vec3::new(0.3 - k * 0.3, 1.0, 0.2), 1.4 - k * 1.1),
+                NotShadowCaster,
+            ));
+        }
+    });
+}
+
+/// Lets the pilot roll, for pictures and checks.
+pub fn autopilot(world: &mut World) {
+    let Some(now) = world.resource::<Trek>().now.clone() else { return };
+    // (Kept for good: a handful of stretches, only ever in a script.)
+    let now: &'static Stretch = Box::leak(Box::new(Stretch::new(Entry { level: now.entry.level.clone(), route: now.entry.route.clone() })));
+    let nerve = crate::pilot::best(&Course::new(&now.entry.level), &now.entry.route).map_or(1.0, |b| b.1);
+    let mut racers = world.query::<&mut Racer>();
+    for mut racer in racers.iter_mut(world) {
+        racer.pilot = Some(crate::pilot::Pilot::new(&now.entry.route, nerve));
+    }
+    let mut run = world.resource_mut::<Run>();
+    if run.phase == Phase::Ready {
+        run.phase = Phase::Going;
+    }
+}
+
+/// Starts a run as the settings have it.
+pub fn launch(settings: &Settings, plan: Option<Plan>) -> Launch {
+    let plan = plan.unwrap_or_else(|| Plan::new(settings));
+    Launch { source: Source::Endless(plan), level: stretch(&plan, 0).entry.level.clone(), players: vec![crate::controls::Hold::Anything], from: None, again: false }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stretches_are_long_repeat_exactly_and_can_be_finished() {
+        let mut plain = 0;
+        for style in 0..6 {
+            for (grade, n) in [(0, 0), (1, 2), (3, 6)] {
+                let plan = Plan { style, grade, falls: 1, chase: 0, look: 0, rules: (style + grade) % 4, seed: 77 + style as u64 };
+                let began = std::time::Instant::now();
+                let s = Stretch::new(make(&plan, n));
+                println!("{} {} {n}: {:.0} m, {} pieces, {:?}", STYLES[style as usize], GRADES[grade as usize], s.length(), s.entry.level.pieces.len(), began.elapsed());
+                assert!(s.length() > 90.0);
+                plain += (s.entry.level.pieces.len() < 14 && style != 1) as u32;
+                assert_eq!(s.entry.level, make(&plan, n).level);
+                let course = Course::new(&s.entry.level);
+                assert!(crate::pilot::best(&course, &s.entry.route).is_some_and(|(d, _)| d.falls == 0));
+                // Along the way the metres only grow.
+                let mut near = 0;
+                assert!(s.progress(s.entry.route[0].at, &mut near) < 40.0);
+                let half = s.place(s.length() * 0.5).0;
+                let mut near = s.entry.route.iter().position(|w| w.at.distance(half) < 60.0).unwrap_or(0);
+                assert!(s.progress(half, &mut near) > 20.0);
+            }
+        }
+        assert!(plain < 4, "{plain} were made plain");
+    }
+}

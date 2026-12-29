@@ -26,6 +26,8 @@ pub enum Bit {
     Gems,
     Power,
     Shout,
+    Flash,
+    Song,
     Count,
     Hint,
     Place,
@@ -93,6 +95,7 @@ pub fn show(
         commands
             .spawn((Hud(seat), UiTargetCamera(overlay), GlobalZIndex(-10), node))
             .with_children(|page| {
+                page.spawn((Part(Bit::Flash, seat), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(Color::NONE)));
                 let middle = |top: Val| Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top, justify_content: JustifyContent::Center, ..default() };
                 page.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::FlexStart, ..middle(Val::Px(16.0)) }).with_children(|c| {
                     c.spawn((Part(Bit::Clock, seat), text(&faces, "0:00.000", 46.0, INK, true), shade));
@@ -114,6 +117,9 @@ pub fn show(
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(12.0), ..default() }).with_children(|c| {
                     c.spawn((Part(Bit::Fps, seat), text(&faces, "", 14.0, INK, false), shade));
                 });
+                page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), bottom: Val::Px(20.0), ..default() }).with_children(|c| {
+                    c.spawn((Part(Bit::Song, seat), text(&faces, "", 16.0, INK, false), shade));
+                });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
                     c.spawn((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
                     c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 32.0, INK, true), shade));
@@ -128,7 +134,7 @@ pub fn show(
 }
 
 pub fn update(
-    run: Res<Run>,
+    (run, trek, speaker): (Res<Run>, Res<crate::endless::Trek>, Res<crate::sound::Speaker>),
     stage: Res<Stage>,
     menu: Res<Menu>,
     settings: Res<Settings>,
@@ -150,6 +156,18 @@ pub fn update(
         let Some(racer) = racers.iter().find(|r| r.seat == Some(*seat)) else { continue };
         let me = &racer.run;
         let speed = me.vel.length();
+        if *bit == Bit::Flash {
+            if let Some(mut fill) = fill {
+                // Red creeps in with the dark behind.
+                let near = trek.behind().filter(|_| run.phase == Phase::Going).map_or(0.0, |m| (1.0 - m / 22.0).clamp(0.0, 1.0));
+                let (tint, k) = if near > racer.flash.1 { (crate::race::BAD, near * (0.7 + 0.3 * (stage.time * 9.0).sin())) } else { racer.flash };
+                let to = paint(tint, (k * k * 0.26 * settings.juice.min(1.0) * 64.0).round() / 64.0);
+                if fill.0 != to {
+                    fill.0 = to;
+                }
+            }
+            continue;
+        }
         if *bit == Bit::SpeedBar {
             let k = (speed / 40.0).min(1.0);
             node.width = Val::Percent((k * 100.0).round());
@@ -167,14 +185,27 @@ pub fn update(
                 }
                 continue;
             }
+            Bit::Flash | Bit::SpeedBar => continue,
+            // What is playing, for a moment after it starts.
+            Bit::Song => {
+                let since = speaker.since;
+                let on = settings.music > 0.0 && settings.show_song && *seat == 0 && since < 6.0;
+                (if on { format!("MUSIC: {}", crate::music::name(speaker.song)) } else { String::new() }, accent.lerp(INK, 0.5) * (6.0 - since).clamp(0.0, 1.0))
+            }
             Bit::TipKey => (tip.map_or(String::new(), |t| t.0), Vec3::splat(0.01)),
             Bit::Tip => (tip.map_or(String::new(), |t| t.1.into()), INK),
             Bit::Fps => (if settings.show_fps && *seat == 0 { format!("{:.0} FPS", frames.0) } else { String::new() }, DIM.lerp(INK, 0.6)),
+            Bit::Clock if matches!(run.source, Source::Endless(_)) => (format!("{:.0} M", trek.far), if trek.best > 20.0 && trek.far > trek.best { accent } else { INK }),
             Bit::Clock => {
                 let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
                 (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
             }
             Bit::Under => match (&run.source, run.solo()) {
+                (Source::Endless(_), _) => {
+                    let best = if trek.best > 0.0 { format!("BEST {:.0} M", trek.best) } else { String::new() };
+                    let left = trek.falls_left().map_or(String::new(), |n| format!("{n} FALL{} LEFT", if n == 1 { "" } else { "S" }));
+                    ([best, left].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("    "), DIM.lerp(INK, 0.5))
+                }
                 (Source::Marathon { at, .. }, _) => (format!("LEVEL {} OF {}", at + 1, crate::campaign::LEVELS_PER_WORLD), DIM.lerp(INK, 0.5)),
                 // The next medal still within reach, so there is always something to chase.
                 (_, true) if run.handling == 2 => ("MY OWN HANDLING".into(), DIM.lerp(INK, 0.5)),
@@ -185,6 +216,10 @@ pub fn update(
                 _ => (String::new(), DIM),
             },
             Bit::Speed => (if settings.show_speed { format!("{:.0} {}", speed * [3.6, 2.237, 1.0][settings.units as usize % 3], ["KM/H", "MPH", "M/S"][settings.units as usize % 3]) } else { String::new() }, INK),
+            Bit::Gems if trek.behind().is_some() => {
+                let gap = trek.behind().unwrap_or(0.0).max(0.0);
+                (format!("THE DARK: {gap:.0} M"), if gap < 15.0 { crate::race::BAD } else { INK })
+            }
             Bit::Gems => {
                 let n = stage.course.gems;
                 (if n > 0 { format!("GEMS {} / {n}", me.gems_taken()) } else { String::new() }, if me.gems_taken() == n { crate::race::GOOD } else { accent.lerp(INK, 0.3) })
@@ -219,7 +254,6 @@ pub fn update(
                     (format!("{}  {}{wins}", racer.name, ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"][(place - 1).min(7)]), racer.color().lerp(INK, 0.4))
                 }
             }
-            Bit::SpeedBar => continue,
         };
         let (Some(mut words), Some(mut color)) = (words, color) else { continue };
         if words.0 != text {
