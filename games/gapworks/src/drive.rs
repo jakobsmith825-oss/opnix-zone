@@ -37,6 +37,8 @@ pub struct View {
     set: Option<Set>,
     /// How much of its distance the camera keeps, with furniture in the way.
     room: f32,
+    /// How much higher it looks from, to see over that furniture.
+    lift: f32,
     /// Where the pointer is, when the stick moves it.
     pointer: Vec2,
 }
@@ -59,7 +61,7 @@ pub fn plugin(app: &mut App) {
     let mut game = Game::new(save::load_settings());
     game.dev = std::env::var_os("GAPWORKS_DEV").is_some();
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
-        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, set: None, room: 1.0, pointer: Vec2::ZERO })
+        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO })
         .add_systems(Startup, crate::font::install)
         .add_systems(PreUpdate, stick_pointer.after(InputSystem).before(UiSystem::Focus))
         .add_systems(Update, (press, keys, point, drive, dress_set, table::draw, look, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
@@ -325,18 +327,23 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         o.focus += vec3(6.0, 1.0, 0.0);
         if title { (o.yaw, o.pitch, o.far) = (-0.6 + (game.clock * 0.07).sin() * 0.3, 0.3, 58.0); o.focus.x -= 10.0; }
     }
-    let out = vec3(o.yaw.sin() * o.pitch.cos(), o.pitch.sin(), o.yaw.cos() * o.pitch.cos());
-    // Down among the furniture something may stand in the way: come closer then.
-    let sim = if title { None } else { game.play.as_ref().and_then(|p| p.sim.as_ref()) };
-    let mut room = 1.0_f32;
-    if let Some(sim) = sim && !table && o.focus.y < sim.level.floor {
+    // Down among the furniture something may stand in the way: look from higher up, and only
+    // come closer when that does not help either.
+    let from = |pitch: f32| vec3(o.yaw.sin() * pitch.cos(), pitch.sin(), o.yaw.cos() * pitch.cos());
+    let (mut room, mut lift) = (1.0_f32, 0.0_f32);
+    let sim = if title || table { None } else { game.play.as_ref().and_then(|p| p.sim.as_ref()) };
+    if let Some(sim) = sim.filter(|s| o.focus.y < s.level.floor) {
         // Three looks side by side, so that a chair leg counts before it is right in front.
         let side = vec3(o.yaw.cos(), 0.0, -o.yaw.sin()) * 1.5;
-        for s in [-1.0, 0.0, 1.0] { room = room.min(sim.sight(o.focus + vec3(-6.0, 1.0, 0.0), o.focus + side * s + out * o.far)) }
-        room = (room * 0.94).max(14.0 / o.far);
+        let clear = |lift: f32| [-1.0, 0.0, 1.0].into_iter().map(|s| sim.sight(o.focus + vec3(-6.0, 1.0, 0.0), o.focus + side * s + from((o.pitch + lift).min(1.45)) * o.far)).fold(1.0_f32, f32::min);
+        let best = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].into_iter().map(|l| (clear(l), l)).reduce(|a, b| if b.0 > a.0 + 0.05 { b } else { a }).unwrap_or((1.0, 0.0));
+        room = if best.0 > 0.98 { 1.0 } else { (best.0 * 0.94).max(26.0 / o.far) }.min(1.0);
+        lift = best.1;
     }
-    v.room += (room.min(1.0) - v.room) * (1.0 - (-dt * if room < v.room { 14.0 } else { 2.5 }).exp());
+    v.room += (room - v.room) * (1.0 - (-dt * if room < v.room { 10.0 } else { 2.5 }).exp());
+    v.lift += (lift - v.lift) * (1.0 - (-dt * 5.0).exp());
     if !table { o.far *= v.room }
+    let out = from(if table { o.pitch } else { (o.pitch + v.lift).min(1.45) });
     for (mut at, dof) in &mut eye {
         *at = Transform::from_translation(o.focus + out * o.far).looking_at(o.focus, Vec3::Y);
         if let Some(mut d) = dof { d.focal_distance = o.far }
