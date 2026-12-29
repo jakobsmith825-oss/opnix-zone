@@ -1,8 +1,10 @@
-//! Message boards: a quick second way for a join code to find the other player.
+//! Join codes, and message boards of one's own as a second way for them to work.
 //!
-//! Codes do not depend on this. The main road is [`crate::dht`], which no one owns; boards
-//! usually answer a few seconds sooner, and cover networks that block it. If every board
-//! closed tomorrow codes would still work, and `OPNIX_BOARD=none` plays without them today.
+//! **No board outside is used unless you name one.** Within one house a board of our own does
+//! ([`crate::house`]); everywhere else codes work through [`crate::dht`], which no one owns,
+//! so nothing here depends on a service that could close, cost money or run into a limit. Who
+//! runs an [ntfy](https://ntfy.sh) or MQTT server of their own can list it in `OPNIX_BOARD`:
+//! boards answer a few seconds sooner and cover networks that block the DHT.
 //!
 //! A host gets a short code like `K7Q4MZ`. Host and joiner both post where
 //! they can be reached (LAN address, the public address STUN reported, a
@@ -13,9 +15,7 @@
 //! game traffic goes directly between players.
 //!
 //! **Several boards at once.** Both sides use every board in the list, and one
-//! that works is enough, so no single free service has to stay up for codes to
-//! work: <https://ntfy.sh> plus two public MQTT brokers, each run by somebody
-//! else. `OPNIX_BOARD` replaces the list (see [`Boards::public`]).
+//! that works is enough (see [`Boards::chosen`]).
 //!
 //! **Light on the boards.** Nothing polls. Each side holds one connection per
 //! board that the board pushes messages down, posts only when an address
@@ -39,14 +39,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const DEFAULT_BOARDS: [&str; 3] = ["https://ntfy.sh", "mqtt://broker.hivemq.com:1883", "mqtt://broker.emqx.io:1883"];
 /// Unambiguous characters (no 0/O, 1/I/L).
 const ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LEN: usize = 6;
 /// A host's post is refreshed this often, well inside the boards' message lifetime.
 const REFRESH: Duration = Duration::from_secs(3 * 3600);
 /// When a joiner repeats its post, in case the host was not listening yet.
-const JOINER_REPEATS: [u64; 2] = [8, 18];
+const JOINER_REPEATS: [u64; 3] = [2, 8, 18];
 
 /// A public message board.
 pub trait Board: Send + Sync + 'static {
@@ -163,15 +162,12 @@ impl From<Arc<dyn Board>> for Boards {
 }
 
 impl Boards {
-    /// [`DEFAULT_BOARDS`], or the comma-separated `OPNIX_BOARD` list if it is set
-    /// (`https://ntfy.example.org,mqtt://broker.example.org:1883`), or no boards at all for `none`.
-    pub fn public() -> Self {
-        let list = std::env::var("OPNIX_BOARD").ok();
-        if list.as_deref() == Some("none") {
-            return Self(Vec::new());
-        }
-        let own = list.map(|list| Self::parse(&list)).filter(|b| !b.0.is_empty());
-        own.unwrap_or_else(|| Self::parse(&DEFAULT_BOARDS.join(",")))
+    /// The local network ([`crate::house`]), and the comma-separated `OPNIX_BOARD` list if it is
+    /// set (`https://ntfy.example.org,mqtt://broker.example.org:1883`). Nothing outside
+    /// unless you name it.
+    pub fn chosen() -> Self {
+        let own = std::env::var("OPNIX_BOARD").ok().filter(|list| list != "none").map_or_else(Vec::new, |list| Self::parse(&list).0);
+        Self([Arc::new(crate::house::House::default()) as Arc<dyn Board>].into_iter().chain(own).collect())
     }
 
     pub fn parse(list: &str) -> Self {

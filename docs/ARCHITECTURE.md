@@ -12,6 +12,8 @@ games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
   opnix_zone   every game in one program, and the shelf to pick them from
+tools/
+  sluice       rooms for sharing files; on the shelf like a game (its README says how it works)
 vendor/
   bevy_winit   Bevy's own, plus handing the window from one app to the next
 ```
@@ -110,8 +112,11 @@ Listen-server model: the host owns the simulation and also plays.
 lane (fragmented, never resent, stale messages dropped). Players find
 each other under a join code through `oz_net::dht`, the BitTorrent DHT, which
 nobody runs; it also reports the socket's internet address.
-`oz_net::rendezvous` (encrypted posts on public boards) and `oz_net::stun` are
-optional quicker second ways to learn the same things. `Host::punch` then opens
+In one house `oz_net::house` finds the other side without any of that, and `oz_net::doorway`
+watches the ways in for whoever holds the socket (Sluice does, QUIC and all). No company's
+service is used by default: `oz_net::rendezvous` (encrypted posts on message boards) and
+`oz_net::stun` do nothing until someone names a board or server of their own in `OPNIX_BOARD`
+or `OPNIX_STUN`. `Host::punch` then opens
 the host's router toward the joiner. New games should use `oz_net::meet`:
 `Lobby::open` and `Attempt::join` do all of this behind one `poll` each, and
 `Lobby::invite` gives an address to paste that looks nothing up anywhere.

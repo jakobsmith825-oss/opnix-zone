@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "games/*"]
+members = ["crates/*", "games/*", "tools/*"]
 exclude = ["vendor"]
 
 [workspace.package]

@@ -50,6 +50,8 @@ pub struct Dht {
     refreshed: Instant,
     peers: HashSet<SocketAddr>,
     fresh: Vec<SocketAddr>,
+    /// Whether to leave our address there, or only to ask.
+    announce: bool,
     /// Our address as other nodes see it.
     pub public: Option<SocketAddr>,
     remember: Option<PathBuf>,
@@ -72,6 +74,14 @@ impl Dht {
         Self::new(start, remember)
     }
 
+    /// Meets nobody and leaves nothing behind: only finds out our own address, which every
+    /// answer mentions.
+    pub fn mirror() -> Self {
+        let mut dht = Self::meet(&format!("{:x}", super::random_u64()));
+        dht.announce = false;
+        dht
+    }
+
     fn new(start: Start, remember: Option<PathBuf>) -> Self {
         let mut id = [0u8; 20];
         for chunk in id.chunks_mut(8) {
@@ -80,7 +90,7 @@ impl Dht {
         }
         let now = Instant::now();
         Self {
-            start, target: [0; 20], id, nodes: Vec::new(), next: now, began: now, announced: None, refreshed: now,
+            start, target: [0; 20], id, nodes: Vec::new(), next: now, began: now, announce: true, announced: None, refreshed: now,
             peers: HashSet::new(), fresh: Vec::new(), public: None, remember,
         }
     }
@@ -136,7 +146,7 @@ impl Dht {
             return;
         }
         // The nearest nodes are known: leave our address with them...
-        if self.announced.is_none_or(|at| now - at > Duration::from_secs(8 * 60)) {
+        if self.announce && self.announced.is_none_or(|at| now - at > Duration::from_secs(8 * 60)) {
             self.announced = Some(now);
             let port = socket.local_addr().map_or(0, |a| a.port());
             for node in self.nodes.iter().filter(|n| !n.token.is_empty()).take(CLOSEST) {

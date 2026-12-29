@@ -14,7 +14,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-opnix_zone iron_town slipstone}")
+GAMES=("${@:-opnix_zone iron_town slipstone sluice}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
@@ -25,14 +25,17 @@ if [ ! -s "$RUNTIME" ]; then
 fi
 
 for game in "${GAMES[@]}"; do
+  kind="Game;ActionGame;"
   case "$game" in
     # (Servers: "AppImage iron_town server ...", which the program does itself.)
     opnix_zone)  title="Opnix Zone";  name=OpnixZone;  server="";           blurb="Every Opnix Zone game in one program" ;;
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
     # (No server: rooms are hosted from inside the game.)
     slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
+    sluice)      title="Sluice";      name=Sluice;     server="";           blurb="Share files with friends, straight from computer to computer" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
+  if [ "$game" = sluice ]; then kind="Network;FileTransfer;"; fi
   if command -v cargo-zigbuild >/dev/null; then
     # Only the sonames of ALSA / udev / wayland are linked; the player's own copies load at run time.
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" \
@@ -55,7 +58,7 @@ Name=$title
 Comment=$blurb
 Exec=$game
 Icon=$game
-Categories=Game;ActionGame;
+Categories=$kind
 Terminal=false
 DESKTOP
   # Runs the game; "AppImage server ..." runs the dedicated server instead, if it has one.

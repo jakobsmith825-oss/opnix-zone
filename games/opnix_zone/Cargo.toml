@@ -6,11 +6,12 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-audio = ["iron_town/audio", "slipstone/audio", "oz_client/audio"]
+audio = ["iron_town/audio", "slipstone/audio", "sluice/audio", "oz_client/audio"]
 
 [dependencies]
 iron_town = { path = "../iron_town", default-features = false }
 slipstone = { path = "../slipstone", default-features = false }
+sluice = { path = "../../tools/sluice", default-features = false }
 oz_core.workspace = true
 oz_input.workspace = true
 oz_shell.workspace = true

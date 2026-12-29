@@ -80,6 +80,22 @@ fn note(id: &str) {
     }
 }
 
+/// A Windows program without a console of its own prints nowhere, not even when started from
+/// one. Before anything is printed this borrows the caller's, if there is one.
+pub fn console() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        const PARENT: u32 = u32::MAX;
+        // SAFETY: takes a plain number and touches no memory of ours; without a console it fails
+        // and changes nothing.
+        unsafe { AttachConsole(PARENT) };
+    }
+}
+
 pub fn mode(fullscreen: bool) -> WindowMode {
     if fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }
 }
