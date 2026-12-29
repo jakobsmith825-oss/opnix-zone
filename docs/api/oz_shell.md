@@ -90,6 +90,13 @@ Set for the program with the window: a file that holds the game being played, so
 started it can tell what stopped.
 
 ```rust
+pub fn console()
+```
+
+A Windows program without a console of its own prints nowhere, not even when started from
+one. Before anything is printed this borrows the caller's, if there is one.
+
+```rust
 pub fn mode(fullscreen: bool) -> WindowMode
 ```
 

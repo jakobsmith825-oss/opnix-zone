@@ -108,7 +108,7 @@ impl Play {
     }
 
     fn open_door(&mut self) {
-        match Door::open(Some(Boards::public())) {
+        match Door::open(Some(Boards::chosen())) {
             Ok(door) => self.door = Some(door),
             Err(error) => {
                 warn!("Could not open the door: {error}");
@@ -126,7 +126,7 @@ impl Play {
             }
             self.front.slots[slot] = Some(save.clone());
         }
-        match Visit::knock(to, save, Boards::public()) {
+        match Visit::knock(to, save, Boards::chosen()) {
             Ok(visit) => self.visit = Some(visit),
             Err(_) => self.front.shut("THERE IS NO SUCH DOOR.".into()),
         }

@@ -288,7 +288,7 @@ impl Room {
     /// `local`: only this computer (tests).
     pub fn open(&mut self, settings: &mut Settings, local: bool) -> bool {
         self.line = Line::Alone;
-        let boards = (!local).then(Boards::public);
+        let boards = (!local).then(Boards::chosen);
         match Lobby::open_as(game().port, boards, Some(&settings.room_code).filter(|c| !c.is_empty()).map(|c| c.as_str())) {
             Ok(lobby) => {
                 if let Some(code) = lobby.code() {
@@ -311,7 +311,7 @@ impl Room {
         self.known = false;
         self.token = settings.token;
         self.target = target.trim().into();
-        match Attempt::join(&self.target, Boards::public()) {
+        match Attempt::join(&self.target, Boards::chosen()) {
             Ok(attempt) => {
                 self.line = Line::Joining(Box::new(attempt));
                 settings.last_room = self.target.clone();
@@ -466,7 +466,7 @@ impl Room {
                 self.note = Some("THE ROOM IS GONE".into());
             } else if self.retry <= 0.0 {
                 self.retry = 10.0;
-                if let Ok(a) = Attempt::join(&self.target, Boards::public()) {
+                if let Ok(a) = Attempt::join(&self.target, Boards::chosen()) {
                     self.line = Line::Joining(Box::new(a));
                 }
             }

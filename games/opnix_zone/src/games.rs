@@ -112,6 +112,17 @@ pub const GAMES: &[Game] = &[
         scene: hush,
         call: hush::client::cover::call,
     },
+    Game {
+        id: "sluice",
+        title: "SLUICE",
+        blurb: "Not a game: a room for sharing files with friends, straight from computer to computer.",
+        players: "SEND A CODE, DROP IN FILES, CHAT",
+        accent: [0.20, 0.80, 1.0],
+        play: sluice::run,
+        serve: None,
+        scene: sluice,
+        call: || sluice::sound::clip(sluice::sound::Fx::Done),
+    },
 ];
 
 fn serve_iron_town() {
@@ -256,6 +267,40 @@ fn hush(props: &mut Props, root: Entity) {
     props.lamp(root, Vec3::new(-2.1, 1.1, 1.3), Vec3::new(1.0, 0.50, 0.20), 260_000.0);
     props.lamp(root, Vec3::new(-0.45, 1.15, -0.45), Vec3::new(0.35, 0.95, 0.65), 160_000.0);
     props.embers(root, 10, Vec3::new(1.0, 0.45, 0.12));
+}
+
+/// A gate across a channel, lifted a little, with parcels coming through on the water.
+fn sluice(props: &mut Props, root: Entity) {
+    let mut gate = BlockModel::new()
+        .cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9])
+        // The channel, and the water in it.
+        .cube(Paint::Slate, [-1.35, 0.4, 0.0], [0.5, 0.65, 4.6])
+        .cube(Paint::Slate, [1.35, 0.4, 0.0], [0.5, 0.65, 4.6])
+        .cube(Paint::Cream, [-1.35, 0.75, 0.0], [0.56, 0.07, 4.66])
+        .cube(Paint::Cream, [1.35, 0.75, 0.0], [0.56, 0.07, 4.66])
+        .cube(Paint::Teal, [0.0, 0.26, 0.0], [2.2, 0.32, 4.5])
+        // The gate in its frame.
+        .cube(Paint::Iron, [-1.3, 1.75, -0.5], [0.26, 2.1, 0.34])
+        .cube(Paint::Iron, [1.3, 1.75, -0.5], [0.26, 2.1, 0.34])
+        .cube(Paint::Iron, [0.0, 2.85, -0.5], [3.1, 0.24, 0.44])
+        .cube(Paint::Wood, [0.0, 1.85, -0.5], [2.34, 1.0, 0.14])
+        .cube(Paint::Rust, [0.0, 1.5, -0.41], [2.34, 0.1, 0.06])
+        .cube(Paint::Rust, [0.0, 2.2, -0.41], [2.34, 0.1, 0.06])
+        .cylinder(Paint::Metal, [0.0, 2.75, -0.5], [0.12, 1.0, 0.12])
+        .cube(Paint::Aether, [0.0, 1.33, -0.4], [2.3, 0.05, 0.05]);
+    // Light runs along with the water.
+    for (x, z, long) in [(-0.7, 0.9, 1.1), (0.1, 1.5, 0.8), (0.75, 0.4, 1.3), (-0.2, -1.4, 0.9), (0.6, -1.7, 0.6)] {
+        gate = gate.cube(Paint::Aether, [x, 0.425, z], [0.05, 0.012, long]);
+    }
+    props.model(root, &gate, Transform::IDENTITY);
+    let parcel = |paint| BlockModel::new().cube(paint, [0.0; 3], [0.62, 0.46, 0.62]).cube(Paint::Cream, [0.0; 3], [0.13, 0.475, 0.635]).cube(Paint::Cream, [0.0; 3], [0.635, 0.475, 0.13]);
+    for (paint, x, z, turn, speed) in [(Paint::Coral, -0.45, 1.5, 0.35, 1.1), (Paint::Mustard, 0.5, 0.65, -0.25, 1.4), (Paint::Violet, -0.1, -1.5, 0.6, 1.25)] {
+        let base = 0.6;
+        let parcel = props.model(root, &parcel(paint), Transform::from_xyz(x, base, z).with_rotation(Quat::from_rotation_y(turn)));
+        props.commands.entity(parcel).insert(Motion::Bob { base, by: 0.05, speed });
+    }
+    props.lamp(root, Vec3::new(0.0, 1.0, 0.6), Vec3::new(0.35, 0.85, 1.0), 90_000.0);
+    props.lamp(root, Vec3::new(1.3, 2.4, 1.0), Vec3::new(1.0, 0.75, 0.45), 40_000.0);
 }
 
 #[cfg(test)]

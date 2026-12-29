@@ -18,12 +18,14 @@
 //!   Used for snapshots and pings, where only the newest state matters.
 //!
 //! UDP is what makes playing over the internet without a server or VPN
-//! possible: both sides learn their public address from a STUN server
-//! ([`Host::discover_public_address`]), swap addresses through a public
-//! phone book nobody owns (`dht`; message boards too, [`rendezvous`]), and fire packets at each other
+//! possible: both sides learn their public address from a public
+//! phone book nobody owns (`dht`, [`Host::discover_public_address`]), swap addresses through
+//! the same (message boards of one's own too, [`rendezvous`]), and fire packets at each other
 //! ([`Host::punch`]) so both routers let the other side in.
 
 mod dht;
+pub mod doorway;
+mod house;
 pub mod lan;
 pub mod meet;
 mod mqtt;
@@ -119,12 +121,18 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A random 64-bit number from the clock and the address space; good enough for connection ids.
+/// A random 64-bit number nobody can guess: join codes and connection ids are made from these.
 pub fn random_u64() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-    hasher.finish().max(1)
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0; 8];
+    if SystemRandom::new().fill(&mut bytes).is_err() {
+        // (A system without randomness; the hasher's own is all that is left.)
+        use std::hash::{BuildHasher, Hasher};
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        bytes = hasher.finish().to_le_bytes();
+    }
+    u64::from_le_bytes(bytes).max(1)
 }
 
 struct Sent {
@@ -493,17 +501,18 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
         self.peers.len()
     }
 
-    /// Asks public STUN servers what this socket looks like from the internet.
     /// Meets the other side under a join code through the DHT, which nobody runs (see `dht`).
     pub fn meet_by_code(&mut self, code: &str) {
         self.dht = Some(Dht::meet(code));
     }
 
+    /// Finds out what this socket looks like from the internet, without any company's server.
     pub fn discover_public_address(&mut self) {
         self.stun.get_or_insert_with(Stun::start);
+        self.dht.get_or_insert_with(Dht::mirror);
     }
 
-    /// This host's address as the internet sees it, once STUN has answered.
+    /// This host's address as the internet sees it, once somebody has said so.
     pub fn public_addr(&self) -> Option<SocketAddr> {
         self.stun.as_ref().and_then(|stun| stun.public).or(self.dht.as_ref().and_then(|dht| dht.public))
     }
@@ -766,8 +775,10 @@ impl<In: DeserializeOwned, Out: Serialize> Client<In, Out> {
         self.dht = Some(Dht::meet(code));
     }
 
+    /// Finds out what this socket looks like from the internet, without any company's server.
     pub fn discover_public_address(&mut self) {
         self.stun.get_or_insert_with(Stun::start);
+        self.dht.get_or_insert_with(Dht::mirror);
     }
 
     pub fn public_addr(&self) -> Option<SocketAddr> {

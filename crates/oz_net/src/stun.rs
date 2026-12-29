@@ -3,6 +3,10 @@
 //! The request goes out of the game socket itself, so the answer is the exact
 //! public address and port the router mapped for it - the one a friend's
 //! packets must be aimed at.
+//!
+//! **Nobody is asked unless told to.** Such servers belong to companies. The DHT says the same
+//! thing (see `dht`), so this is only for those who have a server of their own, listed in
+//! `OPNIX_STUN` (`host:port`, parted by commas).
 
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket},
@@ -10,7 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SERVERS: [&str; 4] = ["stun.l.google.com:19302", "stun.cloudflare.com:3478", "stun1.l.google.com:19302", "stun.nextcloud.com:3478"];
+/// Lists STUN servers to ask as well. None unless set.
+const LIST: &str = "OPNIX_STUN";
 const COOKIE: u32 = 0x2112_A442;
 const ATTEMPTS: u32 = 8;
 
@@ -26,9 +31,10 @@ pub struct Stun {
 impl Stun {
     pub fn start() -> Self {
         let servers = Arc::new(Mutex::new(Vec::new()));
+        let list = std::env::var(LIST).unwrap_or_default();
         let shared = servers.clone();
         std::thread::spawn(move || {
-            let found: Vec<SocketAddr> = SERVERS.iter().filter_map(|s| s.to_socket_addrs().ok()).flatten().filter(|a| a.is_ipv4()).collect();
+            let found: Vec<SocketAddr> = list.split(',').map(str::trim).filter(|s| !s.is_empty()).filter_map(|s| s.to_socket_addrs().ok()).flatten().filter(|a| a.is_ipv4()).collect();
             if let Ok(mut slot) = shared.lock() {
                 *slot = found;
             }

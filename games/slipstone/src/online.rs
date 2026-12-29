@@ -853,7 +853,7 @@ impl Club {
     pub fn host(&mut self, settings: &Settings) {
         self.leave();
         // `SLIPSTONE_LOCAL` keeps off the internet (tests, screenshots).
-        let boards = std::env::var_os("SLIPSTONE_LOCAL").is_none().then(Boards::public);
+        let boards = std::env::var_os("SLIPSTONE_LOCAL").is_none().then(Boards::chosen);
         match Lobby::open_as(PORT, boards, Some(&settings.room_code)) {
             Ok(lobby) => {
                 let keeper = Keeper::new(&settings.name, settings.marbles[0], settings.trails[0]);
@@ -871,7 +871,7 @@ impl Club {
         // An address without a port means this game's own.
         let target = target.trim();
         let target = if target.contains('.') && !target.contains(':') { format!("{target}:{PORT}") } else { target.into() };
-        match Attempt::join(&target, Boards::public()) {
+        match Attempt::join(&target, Boards::chosen()) {
             Ok(attempt) => {
                 *self.line.lock().unwrap() = Line::Guest { attempt: Box::new(attempt), said_hello: false };
                 self.target = target;

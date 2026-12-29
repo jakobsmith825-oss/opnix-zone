@@ -363,7 +363,7 @@ impl Session {
 
     /// Opens the door: friends can come in.
     pub fn host(&mut self, code: &str, local: bool) {
-        let boards = (!local).then(Boards::public);
+        let boards = (!local).then(Boards::chosen);
         match Lobby::open_as(PORT, boards, (!code.is_empty()).then_some(code)) {
             Ok(lobby) => {
                 self.code = lobby.code().map(String::from);
@@ -385,7 +385,7 @@ impl Session {
 
     pub fn join(&mut self, target: &str) {
         self.shut("THE HOST CLOSED THE STUDIO");
-        match Attempt::join(target, Boards::public()) {
+        match Attempt::join(target, Boards::chosen()) {
             Ok(attempt) => {
                 *self.line.get() = Line::Guest(Box::new(Visiting { attempt, target: target.into(), said_hello: false, inside: false, again: 0 }));
                 self.standing = Standing::Joining("LOOKING FOR THE STUDIO".into());
@@ -682,7 +682,7 @@ impl Session {
         if lost {
             // The line broke. Knock again, a few times, from the same spot.
             v.again += 1;
-            match (v.again < 4).then(|| Attempt::join(&v.target, Boards::public())) {
+            match (v.again < 4).then(|| Attempt::join(&v.target, Boards::chosen())) {
                 Some(Ok(attempt)) => {
                     (v.attempt, v.said_hello, v.inside) = (attempt, false, false);
                     self.standing = Standing::Joining("THE LINE BROKE, COMING BACK".into());
