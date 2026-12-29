@@ -529,14 +529,18 @@ impl Game {
     }
 
     /// A guardian is down: how was it done?
-    pub(super) fn how_it_fell(&mut self, kind: Kind) {
+    pub(super) fn how_it_fell(&mut self) {
         let long = self.night.fight.max(3.0);
         self.deed_if(deeds::UNTOUCHED, |g| g.down.is_none() && g.body.since_hurt > long);
         self.deed_if(deeds::BLIND, |g| g.down.is_none() && !(g.save.lamp && g.save.oil > 0.0));
         self.deed_if(deeds::THREAD, |g| g.down.is_none() && g.body.life < g.body.max_life * 0.12);
         self.everyone(|g| g.body.turned_aside = 0);
+    }
+
+    /// Whether that was the last of those who wait aside.
+    pub(super) fn all_corners(&mut self) {
         let aside = |k: usize| self.save.beaten.contains(&regions::lords_floor(regions::COUNT + k));
-        if (0..regions::WAYS_ASIDE.len()).all(aside) && !matches!(kind, Kind::StrawKing) {
+        if (0..regions::WAYS_ASIDE.len()).all(aside) {
             self.deed(deeds::CORNERS);
         }
     }
@@ -625,7 +629,8 @@ mod tests {
             }
             let mut game = deep(8, seed);
             game.befall(Strange::Blackout);
-            run(&mut game, DARK + 2.0, |g| g.body.since_hurt = 99.0);
+            // (Blows that find the delver hold the clock a little.)
+            run(&mut game, DARK + 8.0, |g| g.body.since_hurt = 99.0);
             assert!(game.strange().is_none() && has(&game, deeds::BLACKOUT));
         }
     }

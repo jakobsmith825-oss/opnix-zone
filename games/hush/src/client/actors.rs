@@ -94,7 +94,7 @@ const RARE: [[f32; 3]; 5] = [[0.75, 0.72, 0.66], [0.40, 0.85, 0.42], [0.36, 0.62
 
 #[allow(clippy::too_many_arguments)]
 pub fn act(
-    mut commands: Commands, time: Res<Time>, play: Res<Play>, mut cast: ResMut<Cast>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands, time: Res<Time>, (play, o): (Res<Play>, Res<super::options::Options>), mut cast: ResMut<Cast>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
     skin: Res<Flesh>, mut shines: ResMut<Shines>, mut bits: ResMut<Bits>, mut at: Query<&mut Transform>, mut seen: Query<&mut Visibility>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>, mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>,
 ) {
     let cast = &mut *cast;
@@ -103,7 +103,7 @@ pub fn act(
         for a in cast.foes.drain() {
             commands.entity(a.1.doll.root).despawn();
         }
-        for e in cast.shots.drain().chain(cast.drops.drain()).map(|(_, e)| e).chain(cast.friend.take()) {
+        for e in cast.shots.drain().chain(cast.drops.drain()).map(|(_, e)| e).chain(cast.friend.take()).chain(cast.left.drain().map(|(_, e)| e)) {
             commands.entity(e).despawn();
         }
         return;
@@ -143,7 +143,7 @@ pub fn act(
             continue;
         }
         let jump = foe.at.distance(a.at) > 2.5;
-        let k = if jump { 1.0 } else { 1.0 - (-34.0 * dt).exp() };
+        let k = if jump { 1.0 } else { 1.0 - (-70.0 * dt).exp() };
         let before = a.at;
         let to = a.glide.to(foe.at, play.steps, play.between);
         a.at = a.at.lerp(if jump { foe.at } else { to }, k);
@@ -168,7 +168,7 @@ pub fn act(
             t.rotation = Quat::from_rotation_y(a.yaw) * a.doll.lean();
             t.scale = Vec3::splat(a.doll.scale * foe.size());
         }
-        let flash = foe.struck < 0.07 && foe.alive();
+        let flash = foe.struck < 0.07 && foe.alive() && o.on(super::options::Set::Flash);
         if flash != a.white {
             a.white = flash;
             for (e, lit) in &a.doll.skins {
@@ -221,7 +221,8 @@ pub fn act(
         here
     });
     for s in &game.shots {
-        let over = play.between * crate::sim::game::STEP;
+        // On past where the last step left it, as fast as the world went then.
+        let over = play.between * game.flowing;
         let spot = v3(s.at + s.way * over, s.high + s.rise * over);
         if let Some(e) = cast.shots.get(&s.id) {
             if let Ok(mut t) = at.get_mut(*e) {
@@ -233,7 +234,9 @@ pub fn act(
             let hot = rgb(if s.missile == Missile::Coal { Element::Fire } else { s.element });
             if s.missile != Missile::Arrow || s.element != Element::None {
                 shines.0.push(Lamp { at: spot, color: hot, power: 0.35, reach: 5.5 });
-                bits.push(Bit { at: spot, pace: Vec3::ZERO, life: 0.28, size: 0.07, color: hot, ..Bit::default() });
+                for _ in 0..ticks(now, dt, 60.0) {
+                    bits.push_air(Bit { at: spot, pace: Vec3::ZERO, life: 0.28, size: 0.07, color: hot, ..Bit::default() });
+                }
             }
         } else {
             let baked = cast.baked.entry(format!("{:?}{:?}", s.missile, s.element)).or_insert_with(|| {
@@ -385,13 +388,13 @@ pub fn act(
         bits.ring(v3(f.at, 0.06), f.radius, 0.10, c, 0.6 * k);
         shines.0.push(Lamp { at: v3(f.at, 0.9), color: c, power: 0.7 * k, reach: f.radius * 2.6 + 2.0 });
         let n = (now * 60.0) as i32;
-        for j in 0..2 {
+        for j in 0..ticks(now, dt, 120.0) as i32 {
             let (a, r) = (hash3(n, i as i32, j) * TAU, hash3(n, i as i32, j + 7).sqrt() * f.radius);
             let spot = v3(f.at + Vec2::from_angle(a) * r, 0.1);
             if f.element == Element::Fire {
                 bits.ember(spot);
             } else {
-                bits.push(Bit { at: spot, pace: Vec3::Y * 0.8, life: 0.9, size: 0.06, color: c, fall: -0.3, ..Bit::default() });
+                bits.push_air(Bit { at: spot, pace: Vec3::Y * 0.8, life: 0.9, size: 0.06, color: c, fall: -0.3, ..Bit::default() });
             }
         }
     }
@@ -549,6 +552,14 @@ fn looks(loot: &Loot) -> (String, Shape) {
 
 // ---- bits --------------------------------------------------------------------------------
 
+/// Bits in the air at once, at most.
+const MOST_BITS: usize = 900;
+
+/// How many times something that happens so many times a second fell in this frame.
+pub fn ticks(now: f32, dt: f32, a_second: f32) -> u32 {
+    ((now * a_second).floor() - ((now - dt) * a_second).floor()).clamp(0.0, 20.0) as u32
+}
+
 #[derive(Clone, Copy)]
 pub struct Bit {
     pub at: Vec3,
@@ -630,7 +641,13 @@ impl Bits {
     }
 
     pub fn push(&mut self, bit: Bit) {
-        if self.all.len() < 900 {
+        if self.all.len() < MOST_BITS {
+            self.all.push(bit);
+        }
+    }
+    /// One that only hangs about: there is always room left for what a blow throws off.
+    pub fn push_air(&mut self, bit: Bit) {
+        if self.all.len() < MOST_BITS - 300 {
             self.all.push(bit);
         }
     }
@@ -726,7 +743,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
 pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bits>, mut shines: ResMut<Shines>, o: Res<super::options::Options>, holders: Query<(&BitMesh, &Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
     let b = &mut *bits;
     let dt = time.delta_secs();
-    let blood = o.on(super::options::Set::Blood);
+    let (blood, bright) = (o.on(super::options::Set::Blood), if o.on(super::options::Set::Flash) { 1.0 } else { 0.15 });
     let here = |at: Vec2| play.game.as_ref().and_then(|g| g.foes.iter().filter(|f| f.at.distance_squared(at) < 1.0).min_by(|a, b| a.at.distance_squared(at).total_cmp(&b.at.distance_squared(at)))).map(|f| (stuff(f.kind), f.tall()));
     let cut = eye.turn * eye.slash.extend(-0.5);
     for fx in &play.fx {
@@ -739,11 +756,11 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 // Where the two of them met.
                 let spot = at.map_or(eye.at + eye.turn * Vec3::new(-0.05, -0.12, -0.75), |at| v3(at, 1.3));
                 b.spill(spot, eye.turn * Vec3::new(0.0, 0.3, 0.6), Stuff::Metal, if *s == Snd::Perfect { 30 } else { 12 }, false);
-                shines.0.push(Lamp { at: spot, color: [1.0, 0.75, 0.4], power: if *s == Snd::Perfect { 1.8 } else { 0.7 }, reach: 5.0 });
+                shines.0.push(Lamp { at: spot, color: [1.0, 0.75, 0.4], power: bright * if *s == Snd::Perfect { 1.8 } else { 0.7 }, reach: 5.0 });
             }
             Fx::Chips { at, high, element, many, from } => b.chips(v3(*at, *high), *from, *element, *many),
             Fx::Harm { at, high, great, element, .. } => {
-                shines.0.push(Lamp { at: v3(*at, high * 0.7), color: rgb(*element), power: if *great { 1.6 } else { 0.7 }, reach: 5.0 });
+                shines.0.push(Lamp { at: v3(*at, high * 0.7), color: rgb(*element), power: bright * if *great { 1.6 } else { 0.7 }, reach: 5.0 });
                 let c = rgb(*element);
                 let spot = v3(*at, high * 0.62);
                 let to = (eye.at - spot).normalize_or_zero();
@@ -765,7 +782,9 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                     let a = i as f32 * 2.4;
                     b.touch(does, spot + Vec3::new(a.cos() * 0.28, (a * 1.7).sin() * 0.34, a.sin() * 0.28), 1.3);
                 }
-                b.stars.push(Star { at: spot + to * 0.45, along: cut.normalize_or(Vec3::X), size, color: c, age: 0.0 });
+                if bright >= 1.0 {
+                    b.stars.push(Star { at: spot + to * 0.45, along: cut.normalize_or(Vec3::X), size, color: c, age: 0.0 });
+                }
             }
             Fx::Wave { at, radius, element } => b.waves.push(Wave { at: v3(*at, 0.08), radius: *radius, color: rgb(*element), age: 0.0 }),
             Fx::Enter => {

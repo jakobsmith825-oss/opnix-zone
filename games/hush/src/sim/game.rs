@@ -99,7 +99,7 @@ pub enum Fx {
     /// The hands began a blow: which way, how long until it lands, and until it is over.
     Swing(Path, f32, f32),
     /// Harm done: where, how much, whether it was a great one.
-    Harm { at: Vec2, high: f32, amount: f32, great: bool, element: Element },
+    Harm { at: Vec2, high: f32, amount: f32, great: bool, element: Element, mine: bool },
     /// Bits flying off something.
     Chips { at: Vec2, high: f32, element: Element, many: u8, from: Vec2 },
     /// A ring running out along the floor.
@@ -146,6 +146,11 @@ pub struct Shot {
     pub hit: [u32; 6],
     /// Loosed by a spell (rather than a bow).
     pub spell: bool,
+    /// Drawn hard, and the last of its string.
+    pub heavy: bool,
+    pub last: bool,
+    /// The foe that threw it.
+    pub by: Option<u32>,
 }
 
 /// How high the eyes are, and the hand that looses things.
@@ -315,6 +320,8 @@ pub struct Game {
     pub(super) shared: usize,
     /// The world's own clock: it runs slower while everything crawls.
     pub world: f64,
+    /// Seconds of it that went by in the last step: nought while it holds its breath.
+    pub flowing: f32,
     /// Whoever is in hand is played on another machine, which alone says what befalls
     /// their body ([`super::far`]).
     pub far: bool,
@@ -346,7 +353,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -391,6 +398,9 @@ impl Game {
             (self.place, self.kept) = (None, None);
         }
         self.everyone(Self::keep_body);
+        if number > 0 {
+            self.everyone(|g| g.body.rose = None);
+        }
         self.stow();
         self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
         self.unstow();
@@ -554,6 +564,7 @@ impl Game {
     /// One sixtieth of a second.
     pub fn step(&mut self, input: &Input) {
         self.trade_step();
+        self.flowing = 0.0;
         if !self.others.is_empty() {
             return self.step_party(input);
         }
@@ -573,19 +584,24 @@ impl Game {
         }
         if self.hitstop > 0.0 {
             self.hitstop -= STEP;
+            self.body.late = self.body.late.then(*input);
             return;
         }
+        let input = &std::mem::take(&mut self.body.late).then(*input);
         // After a clean dodge everything crawls but you.
         let crawling = self.crawl > 0.0;
         self.crawl -= STEP;
         self.time += STEP;
         self.hero_step(input, if crawling { STEP * 0.8 } else { STEP });
         let world = if crawling { STEP * 0.25 } else { STEP };
+        self.flowing = world;
         self.world += f64::from(world);
         self.foes_step(world);
+        self.ask_what_becomes();
         self.shots_step(world);
         self.fields_step(world);
         self.omen_step(world);
+        self.riddle_step();
         self.friend_step(STEP);
         self.drops_step(STEP);
         self.floor_step(STEP);
@@ -636,7 +652,7 @@ impl Game {
 
     pub fn throw(&mut self, at: Vec2, way: Vec2, theirs: bool, missile: Missile, speed: f32, harm: f32, element: Element) -> &mut Shot {
         let id = self.id();
-        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, high: 1.25, rise: 0.0, harm, shake: 0.8, element, theirs, whose: self.me, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
+        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, high: 1.25, rise: 0.0, harm, shake: 0.8, element, theirs, whose: self.me, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false, heavy: false, last: false, by: None });
         self.shots.last_mut().expect("it was just pushed")
     }
 
@@ -656,9 +672,13 @@ impl Game {
 
     pub fn drop_loot(&mut self, at: Vec2, loot: Loot) {
         // Everyone finds the same, and none of it is anyone else's.
-        for whose in self.ids() {
-            self.drop_for(whose, at, loot.clone());
-        }
+        self.everyone(|g| {
+            let loot = match &loot {
+                Loot::Gold(gold) => Loot::Gold((*gold as f32 * g.sum.more(Perk::Gold)) as u32),
+                other => other.clone(),
+            };
+            g.drop_for(g.me, at, loot);
+        });
     }
 
     /// Whether nothing would come of handing anything to them just now: the line is down, and

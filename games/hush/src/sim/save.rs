@@ -31,6 +31,8 @@ pub const FAVOURS: [(Who, &str, &str, u8, u32); 4] = [
     (Who::Sister, "LIGHT ONE FOR ME", "4 MORE LIFE", 10, 140),
     (Who::Vale, "SHOW ME THAT AGAIN", "A SKILL POINT", 8, 450),
 ];
+/// The share of life that is left to those with a heart of glass.
+const GLASS_LIFE: f32 = 2.0 / 3.0;
 pub const CHARMS_WORN: usize = 3;
 pub const SPELLS_READY: usize = 4;
 
@@ -289,7 +291,7 @@ impl Save {
 
     pub fn max_life(&self, sum: &Sum) -> f32 {
         let life = (4 * i32::from(self.favour(2)) + 60 + 5 * self.level as i32 + sum.get(Perk::Life) - self.given).max(12) as f32;
-        if sum.has(Perk::Glass) { (life * 0.65).floor() } else { life }
+        if sum.has(Perk::Glass) { (life * GLASS_LIFE).floor() } else { life }
     }
 
     pub fn max_spirit(&self, sum: &Sum) -> f32 {
@@ -470,18 +472,20 @@ impl Save {
         }
         save.uses.resize(Use::ALL.len(), 0);
         save.skills.resize(SKILLS.len(), 0);
+        // One thing nobody has heard of is no reason to lose the rest.
+        save.pack.retain(is_known);
         save.is_whole().then_some(save)
     }
 
     /// Lists the rules walk by place must be as long as the tables, and what is named must
     /// be there: a save can come from another machine.
     pub fn is_whole(&self) -> bool {
-        let thing = |t: &Thing| match t.what {
-            What::Charm(c) => usize::from(c) < crate::data::charms::CHARMS.len(),
-            _ => true,
-        };
-        self.skills.len() == SKILLS.len() && self.uses.len() == Use::ALL.len() && self.level > 0 && self.life.is_finite() && self.spirit.is_finite() && self.oil.is_finite() && self.pack.iter().all(thing)
+        self.skills.len() == SKILLS.len() && self.uses.len() == Use::ALL.len() && self.level > 0 && self.life.is_finite() && self.spirit.is_finite() && self.oil.is_finite() && self.pack.iter().all(is_known)
     }
+}
+
+fn is_known(t: &Thing) -> bool {
+    !matches!(t.what, What::Charm(c) if usize::from(c) >= crate::data::charms::CHARMS.len())
 }
 
 /// What a plain hit does to a foe, and all the life one has, at a level: what foes are

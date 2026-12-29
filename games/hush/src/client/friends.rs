@@ -95,11 +95,14 @@ pub fn walk(
                     friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, bank: Vec2::ZERO, hurt: 9.0, drip: 0.0 });
                 }
             }
+            // What nobody wears any more is put away.
+            let Friends { here, hides, .. } = &mut *friends;
+            hides.retain(|fit, _| here.values().any(|f| f.fit == *fit));
             continue;
         }
         let Some(f) = friends.here.get_mut(&o.id) else { continue };
         let jump = o.body.at.distance(f.at) > 3.0;
-        let k = if jump { 1.0 } else { 1.0 - (-30.0 * dt).exp() };
+        let k = if jump { 1.0 } else { 1.0 - (-50.0 * dt).exp() };
         let before = f.at;
         let to = f.glide.to(o.body.at, play.steps, play.between);
         f.at = f.at.lerp(if jump { o.body.at } else { to }, k);
@@ -265,7 +268,7 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
         }
         Do::Dodge { way } => {
             // Low, and the way they are going.
-            let low = (b.t / 0.32 * PI).clamp(0.0, PI).sin();
+            let low = (b.t / crate::sim::hero::DODGE * PI).clamp(0.0, PI).sin();
             let turned = Vec2::new(way.dot(Vec2::new(f.yaw.cos(), -f.yaw.sin())), way.dot(Vec2::new(-f.yaw.sin(), -f.yaw.cos())));
             p.leg(0, 0.35 + low * 0.7, 0.5 + low * 1.0, -0.15 - turned.x.min(0.0).abs() * 0.4);
             p.leg(1, 0.15 + low * 0.4, 0.5 + low * 1.1, 0.15 + turned.x.max(0.0) * 0.4);

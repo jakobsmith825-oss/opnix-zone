@@ -27,6 +27,9 @@ use glam::{IVec2, Vec2};
 
 pub use regions::BARN;
 
+/// Metres within which [`Perk::Halo`] burns.
+const HALO: f32 = 3.0;
+
 impl Prop {
     /// Nothing more to be done with it.
     pub fn quiet(self, used: bool) -> bool {
@@ -184,7 +187,7 @@ impl Game {
                 self.sound_at(Snd::Chest, at);
                 self.fx.push(Fx::Chips { at, high: 0.7, element: Element::Light, many: if rich { 24 } else { 10 }, from: Vec2::ZERO });
                 let level = self.level();
-                let gold = (self.rng.range(14.0, 26.0) * (0.7 + level * 0.3) * if rich { 2.6 } else { 1.0 } * self.sum.more(Perk::Gold)) as u32;
+                let gold = (self.rng.range(14.0, 26.0) * (0.7 + level * 0.3) * if rich { 2.6 } else { 1.0 }) as u32;
                 self.drop_loot(at, Loot::Gold(gold));
                 if rich || self.rng.chance(0.62) {
                     self.drop_find(at, if rich { 4 } else { 1 });
@@ -231,6 +234,10 @@ impl Game {
                 });
                 self.banner(format!("{n} OF NINE"), "A SMALL BELL. A SMALL NOTE. YOU FEEL YOU HAVE KNOWN IT ALL YOUR LIFE. ONE SKILL POINT.");
                 self.check_errands();
+            }
+            Prop::Heartbell | Prop::Down if self.is_guarded() => {
+                self.sound(Snd::Deny);
+                self.note("NOT WHILE ITS GUARDIAN STANDS.");
             }
             Prop::Heartbell => {
                 self.use_up(i);
@@ -292,9 +299,11 @@ impl Game {
                 }
                 // Found once, Merrin's rope goes to it.
                 let known = 100 + k;
-                if !self.save.deeds.contains(&known) {
-                    self.save.deeds.push(known);
-                }
+                self.everyone(|g| {
+                    if !g.save.deeds.contains(&known) {
+                        g.save.deeds.push(known);
+                    }
+                });
                 self.sound(Snd::Accept);
                 self.fx.push(Fx::Saved);
                 self.enter(next);
@@ -406,6 +415,8 @@ impl Game {
             floor.props.push(Placed { prop: Prop::Lamp, at: Floor::middle(IVec2::new(x, y + 1)), yaw: 0.0, used: false });
         }
         floor.props.push(Placed { prop: Prop::Up, at: Floor::middle(IVec2::new(7, 15)), yaw: 0.0, used: false });
+        // What was put down in the town stays there.
+        self.stow();
         self.floor = floor;
         self.settle();
         self.banner("UNDER THE BARN", "WHERE THE OLD STRAW GOES.");
@@ -436,6 +447,8 @@ impl Game {
             g.sound(Snd::Sleep);
             g.save.stocked = 0;
             g.restock();
+            // Nobody buys off a shelf that has been filled again under their hand.
+            g.pages.retain(|p| !matches!(p.page, Page::Shop { .. }));
         });
         self.banner("", if self.kept.is_some() { "YOU SLEEP. THERE IS NOTHING IN IT. THE STAIR MOVES ABOUT, BUT NOT WHERE YOU LEFT A LAMP ON IT." } else { "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT." });
         self.fx.push(Fx::Saved);
@@ -522,8 +535,9 @@ impl Game {
     }
 
     pub fn end_mae(&mut self, spared: bool) {
+        let Some(i) = self.foes.iter().position(|f| f.kind == Kind::Mae && f.alive()) else { return };
         self.save.mae_spared = spared;
-        if let Some(i) = self.foes.iter().position(|f| f.kind == Kind::Mae) {
+        {
             let at = self.foes[i].at;
             self.foes[i].state = super::foe::State::Dead { t: 0.0 };
             self.foes[i].life = 0.0;
@@ -582,7 +596,7 @@ impl Game {
         self.fx.push(Fx::Changed);
         self.fx.push(Fx::Shake(1.0));
         self.crawl = 1.6;
-        self.how_it_fell(kind);
+        self.how_it_fell();
         let name = kind.facts().name;
         let number = self.floor.number;
         let first = match kind {
@@ -600,6 +614,7 @@ impl Game {
                 g.save.points += 1;
                 g.save.stock(Use::Tonic, 2);
             });
+            self.all_corners();
             "GONE QUIET. ONE SKILL POINT, AND ITS THINGS ARE YOURS."
         } else {
             "GONE QUIET AGAIN."
@@ -682,6 +697,9 @@ impl Game {
 
     /// Rook, Vex or Orin hears what they needed to.
     pub fn free(&mut self, who: Who) {
+        if self.save.freed.contains(&who) {
+            return;
+        }
         self.save.freed.push(who);
         self.floor.props.retain(|p| p.prop != Prop::Person(who));
         self.fx.push(Fx::Changed);
@@ -834,6 +852,11 @@ impl Game {
     pub fn pick_event(&mut self, event: u8, prop: usize, pick: usize) {
         let facts = &EVENTS[usize::from(event) % EVENTS.len()];
         let Some(pick) = facts.picks.get(pick) else { return };
+        if self.floor.props.get(prop).is_some_and(|p| p.used) {
+            self.pages.pop();
+            self.sound(Snd::Deny);
+            return self.note("SOMEBODY WAS THERE BEFORE YOU.");
+        }
         if !self.can_pay(pick.cost) {
             self.sound(Snd::Deny);
             return;
@@ -991,7 +1014,8 @@ impl Game {
                     return true;
                 }
                 let from = s.at - s.way * 0.1;
-                match self.take_blow(None, s.harm, false, from, true) {
+                let by = s.by.and_then(|id| self.foes.iter().position(|f| f.id == id));
+                match self.take_blow(by, s.harm, false, from, true) {
                     // It goes past.
                     Taken::Dodged | Taken::Clean => {
                         s.at += s.way.normalize_or_zero() * 1.3;
@@ -1024,8 +1048,12 @@ impl Game {
                 if s.hit.contains(&id) {
                     continue;
                 }
-                let hit = Hit { harm: s.harm, shake: s.shake, element: s.element, from: s.at - s.way * 0.1, by_hand: !s.spell, heavy: false, last: false };
+                let hit = Hit { harm: s.harm, shake: s.shake, element: s.element, from: s.at - s.way * 0.1, by_hand: !s.spell, heavy: s.heavy, last: s.last };
+                let before = self.body.landed;
                 self.harm_foe(i, hit);
+                if hit.by_hand {
+                    self.blow_echoes(hit, &[i], before);
+                }
                 if s.blast > 0.0 {
                     self.shot_ends(s, s.at);
                     return false;
@@ -1184,7 +1212,14 @@ impl Game {
         if self.in_town() {
             return;
         }
-        if self.save.lamp && self.save.oil > 0.0 {
+        if self.save.lamp && self.save.oil > 0.0 && self.sum.has(Perk::Halo) {
+            for i in self.near_in_sight(self.body.at, HALO) {
+                if self.foes[i].awake() && !self.foes[i].practice() {
+                    self.foes[i].burn = self.foes[i].burn.max(0.5);
+                }
+            }
+        }
+        if self.save.lamp && self.save.oil > 0.0 && !self.keeps_light() {
             let before = self.save.oil;
             self.save.oil = (before - dt / (900.0 * self.sum.more(Perk::Oil))).max(0.0);
             if before > 0.12 && self.save.oil <= 0.12 {
@@ -1232,6 +1267,29 @@ impl Game {
                     }
                 }
             }
+        }
+    }
+
+    /// The guardian of this floor is still on its feet.
+    fn is_guarded(&self) -> bool {
+        self.floor.hall.is_some() && self.foes.iter().any(|f| f.kind.is_lord() && f.alive())
+    }
+
+    /// In a guardian's hall some lamps do not go down.
+    pub(super) fn keeps_light(&self) -> bool {
+        self.lord.is_some() && self.sum.has(Perk::Lastlight)
+    }
+
+    /// Two of them ask what is to become of them. Whoever was reading that and was struck
+    /// down is asked again.
+    pub(super) fn ask_what_becomes(&mut self) {
+        if self.me != 0 || self.down.is_some() || !self.pages.is_empty() || self.dying.is_some() {
+            return;
+        }
+        match self.foes.iter().find(|f| f.yields()).map(|f| f.kind) {
+            Some(Kind::Mae) => self.open(Page::MaeChoice),
+            Some(_) => self.open(Page::EndChoice),
+            None => {}
         }
     }
 

@@ -211,6 +211,12 @@ impl Floor {
         at
     }
 
+    /// Walks a way that may be longer than a wall is thick, and never through one.
+    pub fn go(&self, from: Vec2, way: Vec2, radius: f32, flies: bool) -> Vec2 {
+        let steps = (way.length() / (radius * 0.8).max(0.1)).ceil().clamp(1.0, 40.0);
+        (0..steps as u32).fold(from, |at, _| self.slide(at + way / steps, radius, flies))
+    }
+
     /// Whether nothing stands between two places.
     pub fn sees(&self, from: Vec2, to: Vec2) -> bool {
         let span = to - from;

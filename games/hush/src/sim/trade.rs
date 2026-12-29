@@ -69,6 +69,11 @@ impl Game {
     }
 
     pub(super) fn sit_down(&mut self, to: u8) {
+        if self.trade_of(to).is_some_and(|(_, with)| with.who != self.me) {
+            let name = self.name_of(to).to_string();
+            self.sound(Snd::Deny);
+            return self.note(format!("{name} IS TRADING WITH SOMEBODY ELSE."));
+        }
         self.sitting = Some(Sitting { me: self.me, to, set: false, things: Vec::new(), gold: 0, lines: 0 });
         self.open(Page::Trade(to));
         self.trade_says(TradeSay::Ask(to));
@@ -153,7 +158,12 @@ impl Game {
                 sides.iter_mut().for_each(|s| s.agreed = false);
             }
             TradeSay::Agree(yes, turn) => {
-                sides[n].agreed = yes && turn == sides[1 - n].turn;
+                // Not while one of them cannot be heard: what is handed over could be lost.
+                let quiet = sides.iter().any(|s| self.hushed.contains(&s.who));
+                sides[n].agreed = yes && turn == sides[1 - n].turn && !quiet;
+                if yes && quiet {
+                    return self.note("THE LINE IS QUIET. WAIT A MOMENT.");
+                }
                 if sides.iter().all(|s| s.agreed && s.here) {
                     self.shake_on(i);
                 }

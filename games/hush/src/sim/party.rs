@@ -23,6 +23,8 @@ pub const LIFT_REACH: f32 = 2.1;
 /// The stair waits for everyone who stands within this, and for so long.
 const GATHER: f32 = 9.0;
 const PATIENCE: f32 = 10.0;
+/// Metres from the middle of a guardian's hall that are surely still in it.
+const HALL: f32 = 12.0;
 
 /// A delver who is not in hand.
 #[derive(Clone, Debug)]
@@ -77,6 +79,15 @@ pub struct Call {
 }
 
 impl Fx {
+    /// As whoever stood by sees it.
+    pub(super) fn of_another(&self) -> Self {
+        let mut fx = self.clone();
+        if let Fx::Harm { mine, .. } = &mut fx {
+            *mine = false;
+        }
+        fx
+    }
+
     /// Whether everyone gets it, or only the one it happened to.
     pub(super) fn is_shared(&self) -> bool {
         match self {
@@ -131,7 +142,7 @@ impl Game {
             for fx in &self.fx[from..] {
                 let seen = match fx {
                     Fx::Sound(sound, None) if overheard(*sound) => Fx::Sound(*sound, Some(at)),
-                    fx if fx.is_shared() => fx.clone(),
+                    fx if fx.is_shared() => fx.of_another(),
                     _ => continue,
                 };
                 for o in &mut self.others {
@@ -301,8 +312,10 @@ impl Game {
         }
         self.crawl -= STEP;
         let world = if self.crawl > 0.0 { STEP * 0.45 } else { STEP };
+        self.flowing = world;
         self.world += f64::from(world);
         self.foes_step(world);
+        self.ask_what_becomes();
         self.shots_step(world);
         self.fields_step(world);
         self.omen_step(world);
@@ -318,7 +331,7 @@ impl Game {
                 self.call = None;
             }
         }
-        if self.bodies().all(|(_, _, up)| !up) {
+        if self.bodies().all(|(_, _, up)| !up) && !self.somebody_will_rise() {
             self.everyone(|g| g.pages.clear());
             self.fall();
         }
@@ -347,14 +360,26 @@ impl Game {
             }
             if self.hitstop > 0.0 {
                 self.hitstop -= STEP;
+                self.body.late = self.body.late.then(*input);
                 return;
             }
+            let input = &std::mem::take(&mut self.body.late).then(*input);
             self.lifting(input);
             self.hero_step(input, STEP);
         }
         self.friend_step(STEP);
-        self.drops_step(STEP);
+        // Nothing comes into a pack that is being looked through: the rows would move.
+        if !self.paused() {
+            self.drops_step(STEP);
+        }
         self.floor_step(STEP);
+    }
+
+    /// Whether one of the fallen has yet to get up by themselves, as they can once a floor.
+    fn somebody_will_rise(&mut self) -> bool {
+        let mut will = false;
+        self.everyone(|g| will |= g.down.is_some() && g.sum.has(Perk::Unbroken) && g.body.rose != Some(g.floor.number));
+        will
     }
 
     pub(super) fn go_down(&mut self) {
@@ -429,7 +454,7 @@ impl Game {
         }
         let near = self.bodies().filter(|(id, _, up)| *up && (*id == self.me || !self.hushed.contains(id))).filter(|(_, b, _)| b.at.distance(at) < GATHER).count();
         let up = self.bodies().filter(|(id, _, up)| *up && (*id == self.me || !self.hushed.contains(id))).count();
-        let waited = self.call.as_ref().is_some_and(|c| c.to == to && c.at.distance(at) < 1.0 && c.t > PATIENCE);
+        let waited = self.call.as_ref().is_some_and(|c| c.to == to && c.t > PATIENCE);
         if near == up || waited {
             self.call = None;
             return true;
@@ -445,17 +470,25 @@ impl Game {
     }
 
     /// Nobody is shut out of a guardian's hall.
-    pub(super) fn draw_in(&mut self, middle: Vec2) {
-        let (at, yaw) = (self.body.at, self.body.yaw);
-        let far = self.body.at.distance(middle);
-        for n in 0..self.others.len() {
-            let to = self.around(at, yaw, self.others[n].id);
-            let o = &mut self.others[n];
-            if o.body.at.distance(middle) > far.max(11.0) + 1.0 {
-                (o.body.at, o.flow_from) = (to, IVec2::MIN);
-                o.fx.push(Fx::Note("A DOOR SHUTS SOMEWHERE. YOU ARE ON THE INSIDE OF IT.".into()));
-                o.shared = o.fx.len();
-            }
+    /// Its gate has just shut: whoever cannot walk to where `lord` stands is
+    /// stood in the hall, as far from it as there is room.
+    pub(super) fn draw_in(&mut self, lord: Vec2, middle: Vec2) {
+        let within = self.floor.distances(Floor::cell(lord), super::map::Tile::walks);
+        let inside = |at: Vec2| self.floor.index(Floor::cell(at)).is_some_and(|i| within[i] != u16::MAX);
+        let out: Vec<u8> = self.bodies().filter(|(_, b, _)| !inside(b.at)).map(|(id, ..)| id).collect();
+        if out.is_empty() {
+            return;
+        }
+        let bare = |at: Vec2| !self.floor.props.iter().any(|p| p.prop.bulk(p.used).is_some_and(|w| p.at.distance(at) < w + 1.0));
+        let to = (0..self.floor.tiles.len()).map(|i| Floor::middle(IVec2::new(i as i32 % self.floor.w, i as i32 / self.floor.w)))
+            .filter(|at| inside(*at) && at.distance(middle) < HALL && bare(*at)).max_by(|a, b| a.distance(lord).total_cmp(&b.distance(lord))).unwrap_or(middle);
+        let yaw = super::map::toward(lord - to);
+        for id in out {
+            let to = if id == self.me { to } else { self.around(to, yaw, id) };
+            self.with(id, |g| {
+                (g.body.at, g.body.yaw, g.flow_from) = (to, yaw, IVec2::MIN);
+                g.note("A DOOR SHUTS BEHIND YOU. YOU ARE ON THE INSIDE OF IT.");
+            });
         }
     }
 
@@ -489,7 +522,9 @@ impl Game {
         self.everyone(|g| {
             let down = g.down.take().is_some();
             let at = if g.me == me { start } else { g.around(start, yaw, g.me) };
+            let rose = g.body.rose;
             g.body = Body::new(&g.save, &g.sum, at, yaw);
+            g.body.rose = rose;
             if down {
                 g.body.life = g.body.life.max(g.body.max_life * 0.3);
             }

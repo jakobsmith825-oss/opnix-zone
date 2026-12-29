@@ -213,6 +213,7 @@ pub struct Gift {
     pub uses: Vec<(u8, i16)>,
     pub spells: Vec<Spell>,
     pub things: Vec<(What, u8, Vec<Trait>, Option<u8>, u8)>,
+    pub deeds: Vec<u8>,
     pub felled: Vec<(Kind, u32)>,
     pub life: f32,
     pub spirit: f32,
@@ -468,6 +469,7 @@ impl Gift {
             g.second_wind = (b.second_wind != a.second_wind).then_some(b.second_wind);
             g.uses = (0..b.uses.len()).filter(|i| b.uses[*i] != a.uses[*i]).map(|i| (i as u8, i16::from(b.uses[i]) - i16::from(a.uses[i]))).collect();
             g.spells = b.spells.iter().filter(|s| !a.spells.contains(s)).copied().collect();
+            g.deeds = b.deeds.iter().filter(|d| !a.deeds.contains(d)).copied().collect();
             g.things = b.pack.iter().filter(|t| t.id >= a.next_id).map(|t| (t.what, t.tier, t.traits.clone(), t.named, t.plus)).collect();
             g.felled = b.felled.iter().map(|(k, n)| (*k, n - a.felled.iter().find(|(j, _)| j == k).map_or(0, |(_, m)| *m).min(*n))).filter(|(_, n)| *n > 0).collect();
         }
@@ -533,6 +535,13 @@ impl Hosting {
         let id = game.join(save)?;
         if self.seats.is_empty() {
             self.learn_floor(game);
+            // What flies and burns already is told of below, and only there.
+            self.shots = game.shots.iter().map(|s| s.id).collect();
+            for i in 0..game.fields.len() {
+                if game.fields[i].id == 0 {
+                    game.fields[i].id = game.id();
+                }
+            }
         }
         let soul = game.others.iter_mut().find(|o| o.id == id)?;
         soul.far = true;
@@ -546,6 +555,9 @@ impl Hosting {
         }
         for field in &game.fields {
             self.seats[n].out.push(Happen::Field(*field));
+        }
+        if game.call.is_some() {
+            self.seats[n].out.push(Happen::Call(game.call.clone()));
         }
         Some(id)
     }
@@ -565,6 +577,16 @@ impl Hosting {
         self.props.clone_from(&game.floor.props);
         self.seen.clone_from(&game.seen);
         self.left = game.floor.left.len();
+    }
+
+    /// What was given or taken in the step in which the floor changed. Where they stand and how
+    /// they are is told with the floor itself.
+    fn settle_up(&mut self, game: &Game, n: usize) {
+        let s = &mut self.seats[n];
+        let Some(o) = game.others.iter().find(|o| o.id == s.id) else { return };
+        if let Some(gift) = Gift::between(&s.known, o) {
+            s.out.push(Happen::Gift(Box::new(Gift { life: 0.0, spirit: 0.0, pace: Vec2::ZERO, lock: None, ..gift })));
+        }
     }
 
     fn show_floor(&mut self, game: &mut Game, n: usize) {
@@ -705,6 +727,8 @@ impl Hosting {
             }
             Want::Pick { page, at, alt } => {
                 let open = match page {
+                    // The row may have moved since they saw it: only what is asked of the host.
+                    Page::Talk(who) => game.is_quest(who, at),
                     Page::Event { prop, .. } => game.floor.props.get(prop).is_some_and(|p| !p.used),
                     Page::MaeChoice | Page::EndChoice | Page::Pause => false,
                     _ => true,
@@ -726,7 +750,7 @@ impl Hosting {
             Want::Trade(say) => game.with(id, |g| g.trade_said(say)),
             Want::Give(to, loot) => {
                 // Whoever it was for has gone: it goes back to the one who gave it.
-                let to = if game.ids().contains(&to) { to } else { id };
+                let to = if game.ids().contains(&to) && !game.hushed.contains(&to) { to } else { id };
                 let at = game.bodies().find(|(who, ..)| *who == to).map(|(_, b, _)| b.at);
                 if let Some(at) = at {
                     game.with(id, |g| g.hand_over(to, at, loot));
@@ -845,6 +869,7 @@ impl Hosting {
             self.learn_floor(game);
             self.shots.clear();
             for n in 0..self.seats.len() {
+                self.settle_up(game, n);
                 self.show_floor(game, n);
             }
         } else {
@@ -1152,6 +1177,17 @@ impl Guest {
         }
     }
 
+    /// The visit is over: what is still on its way to their pack, or out of it, is seen to.
+    pub fn settle_up(&mut self, game: &mut Game) {
+        for (_, all) in std::mem::take(&mut self.later) {
+            for what in all {
+                if matches!(what, Happen::Drop(_) | Happen::Gift(_) | Happen::Settled(..)) {
+                    self.happens(game, what, 0.0);
+                }
+            }
+        }
+    }
+
     pub fn said(&mut self) -> Vec<(Up, bool)> {
         std::mem::take(&mut self.out)
     }
@@ -1167,6 +1203,7 @@ impl Guest {
         // The world holds its breath with one's own hands, and slows with one's own dodge.
         let pace = if game.hitstop > 0.0 { 0.0 } else if game.crawl > 0.0 { 0.45 } else { 1.0 };
         let on = self.clock.step(now, f64::from(STEP), pace) as f32;
+        game.flowing = on;
         while self.later.front().is_some_and(|(at, _)| !self.ready || *at <= self.clock.play) {
             let Some((at, all)) = self.later.pop_front() else { break };
             for what in all {
@@ -1218,7 +1255,7 @@ impl Guest {
             Fx::Sound(Snd::Kill | Snd::Urn | Snd::Secret | Snd::Snare | Snd::Door | Snd::Bell, _) => None,
             Fx::Sound(sound, None) if super::party::overheard(*sound) => Some(Fx::Sound(*sound, Some(at))),
             Fx::Enter | Fx::Changed | Fx::Saved => None,
-            fx => fx.is_shared().then(|| fx.clone()),
+            fx => fx.is_shared().then(|| fx.of_another()),
         }).collect();
         if !heard.is_empty() {
             game.wants.push(Want::Fx(heard));
@@ -1484,9 +1521,14 @@ impl Guest {
             Happen::Gift(gift) => take_gift(game, &gift),
             Happen::Tale(mut tale) => {
                 let stale = (game.save.nights, game.save.seed) != (tale.nights, tale.seed);
+                let slept = tale.nights > game.save.nights && tale.falls == game.save.falls;
                 game.save.trade_tale(&mut tale);
                 if stale {
+                    if slept {
+                        game.save.stocked = 0;
+                    }
                     game.restock();
+                    game.pages.retain(|p| !matches!(p.page, Page::Shop { .. }));
                 }
             }
             Happen::Look(id, None) => {
@@ -1553,6 +1595,11 @@ fn take_gift(game: &mut Game, g: &Gift) {
         let id = s.gain(*what, *tier, traits.clone(), *named);
         if let Some(t) = s.pack.iter_mut().find(|t| t.id == id) {
             t.plus = *plus;
+        }
+    }
+    for deed in &g.deeds {
+        if !s.deeds.contains(deed) {
+            s.deeds.push(*deed);
         }
     }
     for (kind, n) in &g.felled {

@@ -108,6 +108,10 @@ struct Knob {
     about: &'static str,
 }
 
+/// What [`Set::RunHolds`] can be, besides nought: held.
+pub const RUN_ONCE: i32 = 1;
+pub const RUN_ONCE_ON_PAD: i32 = 2;
+
 const PAGES: [&str; 5] = ["PICTURE", "SCREEN", "SOUND", "HANDS", "THE FIGHT"];
 const ROWS: [u32; 6] = [240, 300, 360, 480, 720, 0];
 
@@ -122,7 +126,7 @@ const KNOBS: [Knob; 38] = [
     knob(Set::Inks, 0, "inks", "OLD COLOURS", Kind::Level(0, 100, 10), 70, "HOW CLOSELY THE PICTURE KEEPS TO FORTY-SIX COLOURS, AS AN OLD CARD WOULD."),
     knob(Set::Dither, 0, "speckle", "SPECKLE", Kind::Level(0, 100, 10), 40, "THE DOTS BETWEEN ONE COLOUR AND THE NEXT."),
     knob(Set::Bright, 0, "bright", "BRIGHTNESS", Kind::Level(50, 170, 5), 100, "TURN IT UP UNTIL YOU CAN JUST SEE THE CORNERS. NO FARTHER."),
-    knob(Set::View, 0, "view", "WIDTH OF VIEW", Kind::Level(60, 110, 2), 78, "IN DEGREES, ACROSS A WIDE SCREEN."),
+    knob(Set::View, 0, "width", "WIDTH OF VIEW", Kind::Level(60, 120, 2), 84, "IN DEGREES, ACROSS A WIDE SCREEN."),
     knob(Set::Shadows, 0, "shadows", "LAMP SHADOWS", Kind::Flag, 1, "THE LAMP IN YOUR HAND THROWS THEM. TURN IT OFF ON A SLOW MACHINE."),
     knob(Set::Full, 0, "full", "WHOLE SCREEN", Kind::Flag, 0, ""),
     knob(Set::Vsync, 0, "vsync", "WAIT FOR THE SCREEN", Kind::Flag, 1, "STOPS THE PICTURE TEARING. OFF ANSWERS THE HAND A LITTLE SOONER."),
@@ -142,7 +146,7 @@ const KNOBS: [Knob; 38] = [
     knob(Set::StickY, 3, "stick_up", "STICK SPEED, UP", Kind::Level(5, 200, 5), 40, ""),
     knob(Set::Dead, 3, "deadzone", "STICK DEAD ZONE", Kind::Level(2, 40, 2), 14, "TURN IT UP IF THE VIEW DRIFTS WITH NOBODY TOUCHING IT."),
     knob(Set::Invert, 3, "invert", "UP IS DOWN", Kind::Flag, 0, "FOR THOSE WHO LEARNED IT THE OTHER WAY ROUND."),
-    knob(Set::RunHolds, 3, "run", "RUN", Kind::Pick(&["HOLD", "PRESS ONCE"]), 0, "WHETHER THE BUTTON MUST BE HELD."),
+    knob(Set::RunHolds, 3, "running", "RUN", Kind::Pick(&["HOLD", "PRESS ONCE", "ONCE ON A PAD"]), RUN_ONCE_ON_PAD, "WHETHER THE BUTTON MUST BE HELD. PRESSED ONCE, YOU RUN UNTIL YOU STOP WALKING."),
     knob(Set::BlockHolds, 3, "block", "BLOCK", Kind::Pick(&["HOLD", "PRESS ONCE"]), 0, "WHETHER THE BUTTON MUST BE HELD."),
     knob(Set::Magnet, 3, "magnet", "AIM HELP ON A PAD", Kind::Level(0, 100, 10), 50, "THE VIEW SLOWS AS IT CROSSES SOMETHING THAT WANTS YOU DEAD."),
     knob(Set::Rumble, 3, "rumble", "RUMBLE", Kind::Level(0, 100, 10), 100, ""),
@@ -171,21 +175,25 @@ pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
         return text.into();
     }
     let pad = d.is_pad();
-    let mut said = text.replace("{walk}", if pad { "LEFT STICK" } else { "W A S D" }).replace("{look}", if pad { "RIGHT STICK" } else { "THE MOUSE" });
+    let (walk, look) = if !pad {
+        ([Do::North, Do::West, Do::South, Do::East].iter().map(|a| o.binds.prompt(d, *a)).collect::<Vec<_>>().join(" "), "THE MOUSE")
+    } else if o.on(Set::Sticks) {
+        ("RIGHT STICK".into(), "LEFT STICK")
+    } else {
+        ("LEFT STICK".into(), "RIGHT STICK")
+    };
+    let mut said = text.replace("{walk}", &walk).replace("{look}", look);
     for a in Do::all() {
         let slot = format!("{{{}}}", a.id());
         if said.contains(&slot) {
             let mut name = o.binds.prompt(d, *a);
-            if name == "?" && *a == Do::Pause {
-                // Its key cannot be given to anything else, and so has no name of its own.
-                name = "ESC".into();
-            }
             // There is no button for these on a pad: they are had another way.
-            if name == "-" && pad && *a == Do::Map {
+            let none = pad && o.binds.get(*a, Slot::Pad).is_none();
+            if none && *a == Do::Map {
                 name = format!("{}, THEN THE MAP,", o.binds.prompt(d, Do::Pack));
-            } else if name == "-" && pad && *a == Do::Say {
+            } else if none && *a == Do::Say {
                 name = format!("{0} {0}", o.binds.prompt(d, Do::Act));
-            } else if name == "-" && pad && *a == Do::Ping {
+            } else if none && *a == Do::Ping {
                 name = o.binds.prompt(d, Do::Act);
             }
             said = said.replace(&slot, &name);
@@ -381,8 +389,7 @@ impl Panel {
             rows.push(Row { text: "PUT THEM ALL BACK".into(), ..Row::default() });
             return View {
                 shape: Shape::List, tabs, tab: self.tab, rows, at: self.at,
-                detail: vec![if self.waiting { ("PRESS WHAT IT SHOULD BE. ESCAPE LEAVES IT AS IT IS.".into(), Tone::Gold) } else { ("KEYS AND THE PAD ARE KEPT APART: PRESS EITHER AND THAT ONE CHANGES. IF SOMETHING ELSE HAD IT, THE TWO TRADE.".into(), Tone::Dim) }],
-                hint: "(LB)(RB) PAGE   (A) CHANGE   (B) BACK".into(), ..View::default()
+                hint: if self.waiting { "PRESS WHAT IT SHOULD BE, KEY OR PAD. ESCAPE LEAVES IT AS IT IS." } else { "(LB)(RB) PAGE   (A) CHANGE   (B) BACK" }.into(), ..View::default()
             };
         }
         let knobs = self.knobs();
@@ -403,8 +410,13 @@ impl Panel {
                 return false;
             }
             if let Some(bind) = d.first_hit(false).or_else(|| d.first_hit(true)) {
-                o.binds.set(Do::all()[self.at], bind);
                 self.waiting = false;
+                let action = Do::all()[self.at];
+                // The key that opens this page stays where it is, or there would be no way back.
+                if action == Do::Pause && !bind.is_pad() {
+                    return false;
+                }
+                o.binds.set(action, bind);
                 return true;
             }
             return false;
@@ -444,7 +456,12 @@ impl Panel {
             if self.buttons() {
                 self.waiting = true;
             } else {
-                o.turn(knobs[self.at], 1);
+                // A mouse can only press: from the top it goes round to the bottom.
+                let i = knobs[self.at];
+                match KNOBS[i].kind {
+                    Kind::Level(low, high, _) if o.now[i] == high => o.now[i] = low,
+                    _ => o.turn(i, 1),
+                }
                 return true;
             }
         }
@@ -491,7 +508,7 @@ mod tests {
         old.read("layout=2\npad.cast=PAD_LT");
         old.binds.untangle();
         assert_eq!((old.binds.get(Do::Block, Slot::Pad), old.binds.get(Do::Cast, Slot::Pad)), (p(GamepadButton::LeftTrigger2), p(GamepadButton::LeftTrigger)));
-        back.read("pixels=99\nview=-4\nshake=what");
+        back.read("pixels=99\nwidth=-4\nshake=what");
         assert_eq!((back.n(Set::Pixels), back.n(Set::View), back.n(Set::Shake)), (5, 60, o.n(Set::Shake)));
         for i in 0..KNOBS.len() {
             for _ in 0..60 {

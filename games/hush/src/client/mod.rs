@@ -41,10 +41,10 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
-use options::{Do, Options, Panel, Said, Set};
+use options::{RUN_ONCE, RUN_ONCE_ON_PAD, Do, Options, Panel, Said, Set};
 use oz_engine::{clipboard, present::PresentPlugin, start::{EnginePlugin, present_mode, window_mode}};
 use oz_net::rendezvous::Boards;
-use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
+use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, nav::Repeat, shape};
 
 /// The evening, or the title before it.
 #[derive(Resource)]
@@ -129,11 +129,12 @@ impl Play {
     /// Back to the title, however it came to that.
     fn go_home(&mut self) {
         // What a guest found and had not picked up yet comes with them.
-        if self.visit.is_some() && let Some(game) = &mut self.game {
+        if let (Some(visit), Some(game)) = (&mut self.visit, &mut self.game) {
+            visit.settle_up(game);
             game.gather_up();
         }
         self.keep();
-        (self.game, self.door, self.visit) = (None, None, None);
+        (self.game, self.door, self.visit, self.panel.open) = (None, None, None, false);
         let dir = options::home();
         let old = std::mem::replace(&mut self.front, Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i))));
         (self.front.slot, self.front.last, self.front.code) = (old.slot, old.last, old.code);
@@ -254,14 +255,12 @@ pub fn run() {
 }
 
 /// What the buttons say to a page.
-fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, cursor: Option<Vec2>, moved: bool, tab: usize) -> MenuInput {
+fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, letters: Option<Direction>, cursor: Option<Vec2>, moved: bool, tab: usize) -> MenuInput {
     let key = |k| d.hit(Bind::Key(k));
     let pad = |b| d.hit(Bind::Pad(b));
     let mut m = MenuInput::default();
-    m.step = d.nav.step.or_else(|| {
-        // Letters walk through pages too, for those whose hand is already there.
-        [(KeyCode::KeyW, Direction::Up), (KeyCode::KeyS, Direction::Down), (KeyCode::KeyA, Direction::Left), (KeyCode::KeyD, Direction::Right)].into_iter().find(|(k, _)| key(*k)).map(|(_, w)| w)
-    }).map(|w| match w {
+    // Letters walk through pages too, for those whose hand is already there.
+    m.step = d.nav.step.or(letters).map(|w| match w {
         Direction::Up => (0, -1),
         Direction::Down => (0, 1),
         Direction::Left => (-1, 0),
@@ -371,7 +370,20 @@ struct Flick {
     hush: f32,
     /// Since a pad last pointed: twice at once is something to say.
     twice: f32,
+    letters: Repeat,
+    /// Until the lock may be swept to the next one again.
+    swept: f32,
+    /// The window was the one in front, and seconds since it came back.
+    front: bool,
+    back: f32,
 }
+
+/// Seconds after the window comes back in which a click is only that.
+const COMES_BACK: f32 = 0.25;
+/// Seconds between one sweep of the lock and the next.
+const SWEEP_WAIT: f32 = 0.25;
+/// Metres within which nobody has time for words.
+const NO_TIME: f32 = 9.0;
 
 #[allow(clippy::too_many_arguments)]
 fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<screen::Sheet>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: MessageReader<KeyboardInput>, mut play: ResMut<Play>, mut rumble: ResMut<Rumble>, mut flick: Local<Flick>) {
@@ -383,6 +395,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     play.black = (play.black - dt * 1.6).max(0.0);
     let cursor = windows.single().ok().and_then(|w| w.physical_cursor_position()).filter(|_| !d.is_pad());
     let moved = d.mouse.length() > 0.5;
+    let letters = flick.letters.letters(&d, time.delta_secs());
+    let front = windows.single().is_ok_and(|w| w.focused);
+    let went = flick.front && !front;
+    flick.back = if front && !flick.front { 0.0 } else { flick.back + dt };
+    flick.front = front;
+    let comes_back = flick.back < COMES_BACK;
     let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
 
     play.listen();
@@ -398,11 +416,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         return;
     }
     if play.panel.open {
-        let m = to_page(&d, &o, &sheet, cursor, moved, play.panel.tab + 1);
+        let m = to_page(&d, &o, &sheet, letters, cursor, moved, play.panel.tab + 1);
         let waited = play.panel.is_waiting();
         let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point };
-        let o = &mut *o;
-        if play.panel.step(said, o, &d) {
+        // Only what is changed is a change.
+        if play.panel.step(said, o.bypass_change_detection(), &d) {
+            o.set_changed();
             o.save();
             play.fx.push(Fx::Sound(Snd::Move, None));
         } else if m.step.is_some() {
@@ -416,6 +435,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
             if play.door.is_some() || play.visit.is_some() {
                 go_on(play, dt, Input { yaw: play.look.0, pitch: play.look.1, ..Input::default() }, &mut false);
                 play.between = play.owed / STEP;
+                afterwards(play, &o, &mut rumble, dt);
             }
         }
         return;
@@ -432,7 +452,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
                 _ => {}
             }
         }
-        let mut m = to_page(&d, &o, &sheet, cursor, moved, 0);
+        let tab = play.front.view().tabs_open();
+        let mut m = to_page(&d, &o, &sheet, letters, cursor, moved, tab);
         if matches!(play.front.page, FrontPage::Name | FrontPage::Door) {
             // Letters are letters here.
             m.back = d.hit(Bind::Key(KeyCode::Escape)) || d.hit(Bind::Pad(GamepadButton::East));
@@ -483,11 +504,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     };
 
     let mut new = to_body(&d, &o);
-    if o.on(Set::RunHolds) {
+    if o.n(Set::RunHolds) == RUN_ONCE || o.n(Set::RunHolds) == RUN_ONCE_ON_PAD && d.is_pad() {
         flick.run = (flick.run != o.binds.hit(&d, Do::Sprint)) && new.walk.length() > 0.3;
         new.sprint = flick.run;
     }
-    if o.on(Set::BlockHolds) {
+    // (Not while the same button does something to a page.)
+    if o.on(Set::BlockHolds) && !game.paused() {
         flick.block = (flick.block != o.binds.hit(&d, Do::Block)) && !new.light && !new.heavy && !new.dodge;
         new.block = flick.block;
     }
@@ -497,7 +519,8 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     let free = d.is_pad() && new.act && !game.paused() && game.prompt().is_none() && game.fallen_near().is_none() && game.hurt_near().is_none();
     flick.twice += dt;
     if free {
-        new.say |= flick.twice < 0.4;
+        let busy = game.foes.iter().any(|f| f.alive() && f.awake() && !f.practice() && f.at.distance(game.body.at) < NO_TIME);
+        new.say |= flick.twice < 0.4 && !busy;
         flick.twice = 0.0;
     }
     new.ping |= free && !new.say;
@@ -512,26 +535,35 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         flick.mouse = (flick.mouse + d.mouse.x) * (-8.0 * dt).exp();
         if x.abs() > 0.6 && !flick.away {
             (new.lock_step, flick.away) = (x.signum() as i32, true);
-        } else if flick.mouse.abs() > 260.0 {
-            (new.lock_step, flick.mouse) = (flick.mouse.signum() as i32, 0.0);
+        } else if flick.mouse.abs() > 260.0 && flick.swept <= 0.0 {
+            (new.lock_step, flick.mouse, flick.swept) = (flick.mouse.signum() as i32, 0.0, SWEEP_WAIT);
         }
+        flick.swept -= dt;
         if x.abs() < 0.3 {
             flick.away = false;
         }
     } else {
         flick.mouse = 0.0;
     }
-    let tab = game.view().filter(|v| !v.tabs.is_empty()).map_or(0, |v| v.tab + 1);
-    new.menu = to_page(&d, &o, &sheet, cursor, moved, tab);
+    let tab = game.view().map_or(0, |v| v.tabs_open());
+    new.menu = to_page(&d, &o, &sheet, letters, cursor, moved, tab);
+    if comes_back {
+        // The click that brought the window back was meant for the window.
+        (new.light, new.heavy, new.lock, new.menu.click) = (false, false, false, false);
+    }
+    // Alone, nothing goes on behind somebody's back.
+    new.pause |= went && game.alone() && !game.paused() && game.dying.is_none();
+    let used = new.act && !game.paused() && game.prompt().is_some();
+    let pointed = new.ping;
     let mut ask = play.ask.then(new);
     (ask.yaw, ask.pitch) = play.look;
     ask = go_on(play, dt, ask, &mut flick.page);
     play.ask = ask;
     play.between = play.owed / STEP;
-    play.mind_door();
     let Some(game) = &mut play.game else { return };
-    let (o, had) = (&mut *o, play.lessons.shown().is_some_and(|l| l.3));
-    if play.lessons.step(game, o, new.act && game.prompt().is_some(), new.ping, dt) {
+    let had = play.lessons.shown().is_some_and(|l| l.3);
+    if play.lessons.step(game, o.bypass_change_detection(), used, pointed, dt) {
+        o.set_changed();
         o.save();
     }
     if !had && play.lessons.shown().is_some_and(|l| l.3) {
@@ -541,6 +573,14 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         game.settings = false;
         play.panel.show();
     }
+    afterwards(play, &o, &mut rumble, dt);
+}
+
+/// What follows from the steps that were just made: what is felt in the hand, what is
+/// written down, and whether it is over.
+fn afterwards(play: &mut Play, o: &Options, rumble: &mut Rumble, dt: f32) {
+    play.mind_door();
+    let Some(game) = &mut play.game else { return };
     // Whatever happens to the machine or the line, not much is lost.
     play.kept += dt;
     let due = play.kept > 60.0 && game.dying.is_none();

@@ -339,6 +339,7 @@ What a menu should do this frame.
 pub struct Repeat { /* private fields */ }
 ```
 
+* `pub fn letters(&mut self, d: &Devices, dt: f32) -> Option<Direction>` - The same walk with W, A, S and D. Needs a `Repeat` of its own.
 * `pub fn step(&mut self, d: &Devices, dt: f32) -> Nav`
 
 

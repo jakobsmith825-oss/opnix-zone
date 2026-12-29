@@ -381,10 +381,15 @@ fn the_fallen_are_got_up_and_when_all_fall_all_are_carried_home() {
         t.step(&Input::default(), &help);
     }
     assert!(t.host.down.is_none(), "the guest cannot get the host up");
+    t.game.save.gold = 400;
+    t.wait(1.0);
     (t.host.body.life, t.game.body.life) = (0.0, 0.0);
     t.wait(5.0);
+    assert!(t.game.save.gold < 400, "a fall costs a guest something too");
     assert!(t.host.in_town() && t.game.in_town() && t.game.down.is_none() && t.game.body.life > 10.0);
     assert!(t.game.paused(), "someone says how they got there");
+    // What the fall cost is the same on both sides.
+    t.agree();
 }
 
 #[test]
@@ -460,9 +465,12 @@ fn friends_give_point_and_go_to_each_other() {
         t.step(&accept, &still);
         t.step(&accept, &still);
         t.host.pages.clear();
+        // It waits on the floor while they are still in their pack.
+        t.wait(1.0);
+        assert_eq!(t.game.save.gold, 70);
+        t.game.pages.clear();
         t.wait(3.0);
         assert_eq!((t.game.save.gold, t.host.save.gold), (120, gold));
-        t.game.pages.clear();
         t.agree();
         // Both see what either points at.
         t.heard.clear();

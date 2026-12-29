@@ -44,7 +44,17 @@ const WAYS: [(Direction, KeyCode, GamepadButton); 4] = [
     (Direction::Right, KeyCode::ArrowRight, GamepadButton::DPadRight),
 ];
 
+/// The letters under the left hand, for pages where nothing is written.
+const LETTERS: [(Direction, KeyCode); 4] = [(Direction::Up, KeyCode::KeyW), (Direction::Down, KeyCode::KeyS), (Direction::Left, KeyCode::KeyA), (Direction::Right, KeyCode::KeyD)];
+
 impl Repeat {
+    /// The same walk with W, A, S and D. Needs a `Repeat` of its own.
+    pub fn letters(&mut self, d: &Devices, dt: f32) -> Option<Direction> {
+        let find = |on: &dyn Fn(Bind) -> bool| LETTERS.iter().find(|(_, key)| on(Bind::Key(*key))).map(|w| w.0);
+        let fresh = find(&|b| d.hit(b));
+        self.walk(fresh.or_else(|| find(&|b| d.down(b))), fresh.is_some(), dt)
+    }
+
     pub fn step(&mut self, d: &Devices, dt: f32) -> Nav {
         // A fresh press wins over whatever is held already.
         let fresh = WAYS.iter().find(|(_, key, pad)| d.hit(Bind::Key(*key)) || d.hit(Bind::Pad(*pad))).map(|w| w.0);

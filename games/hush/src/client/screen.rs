@@ -27,6 +27,8 @@ pub struct Sheet {
     c: Canvas,
     /// A page lies over nearly all of the world.
     pub covers: bool,
+    /// Seconds since a blow of one's own found something, and whether it was a great one.
+    found: (f32, bool),
     pub size: i32,
     /// What can be pointed at: where, and which it is.
     pub spots: Vec<([i32; 4], usize)>,
@@ -94,7 +96,7 @@ fn tone(t: Tone) -> Ink {
 pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, eye: Res<Eye>, mut sheet: ResMut<Sheet>, windows: Query<&Window>, mut picture: ResMut<Picture>) {
     let Ok(window) = windows.single() else { return };
     let (w, h) = (window.physical_width().max(16) as i32, window.physical_height().max(16) as i32);
-    let size = ((h as f32 / [450.0, 360.0, 300.0, 240.0][o.n(Set::Words) as usize]).round() as i32).max(1);
+    let size = ((h as f32 / [450.0, 360.0, 300.0, 240.0][o.n(Set::Words) as usize]).round() as i32).min(w / NARROWEST).max(1);
     let s = &mut *sheet;
     s.size = size;
     s.c.fit(w / size, h / size);
@@ -102,6 +104,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     s.tabs.clear();
     s.figure = None;
     s.covers = false;
+    s.found.0 += time.delta_secs();
     s.own = play.game.as_ref().map(|g| super::beings::Outfit::of(&g.save, g.me)).or_else(|| play.front.figure().as_ref().map(super::portrait::of));
     let dt = time.delta_secs();
     hear(s, &play, dt);
@@ -211,7 +214,10 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
                 s.pings.retain(|p| p.who != *who);
                 s.pings.push(Pointed { who: *who, at: *at, high: *high, word: word.clone(), age: 0.0 });
             }
-            Fx::Harm { at, high, amount, great, element } => {
+            Fx::Harm { at, high, amount, great, element, mine } => {
+                if *mine {
+                    s.found = (0.0, *great);
+                }
                 let side = if s.numbers.len().is_multiple_of(2) { 1.0 } else { -1.0 };
                 s.numbers.push(Number { at: v3(*at, *high), text: format!("{:.0}", amount.max(1.0)), ink: if *great { AMBER } else { icons::of_element(*element) }, great: *great, age: 0.0, side });
             }
@@ -373,6 +379,17 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
     if game.body.lock.is_none() {
         s.c.rect(cx, cy, 1, 1, fade(PALE, 0.7));
     }
+    // It answers when a blow of one's own has found something.
+    let (age, great) = s.found;
+    if age < FOUND {
+        let k = age / FOUND;
+        let (ink, out) = (fade(if great { AMBER } else { PALE }, 1.0 - k), 3 + (k * 3.0) as i32 + i32::from(great));
+        for (x, y) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            for i in 0..if great { 4 } else { 3 } {
+                s.c.rect(cx + x * (out + i), cy + y * (out + i), 1, 1, ink);
+            }
+        }
+    }
 }
 
 /// Each at the table has a colour: the one their scarf is.
@@ -522,7 +539,9 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         icons::draw(c, rx - 5, ry - 26, 1, crate::sim::menu::icon_of(o));
     }
 
-    small_map(s, game, now);
+    if o.on(Set::Compass) {
+        small_map(s, game, now);
+    }
     let c = &mut s.c;
     let gold = format!("{} GOLD", game.save.gold);
     c.bold(w - 12 - width(&gold), 84, 1, AMBER, &gold);
@@ -780,6 +799,14 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
 
 // ---- pages -------------------------------------------------------------------------------
 
+/// Sheet pixels across, at the least: larger letters than that leave no room for words.
+const NARROWEST: i32 = 380;
+/// A sheet narrower than this has one column, with this much of it kept for what is said of a row.
+const SIDE_BY_SIDE: i32 = 560;
+const UNDER: i32 = 64;
+/// Seconds the middle of the view shows that a blow found something.
+const FOUND: f32 = 0.16;
+
 fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, title: bool) {
     let (w, h) = (s.c.w, s.c.h);
     if title {
@@ -795,6 +822,7 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
         }
         Shape::Map => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.88));
+            s.covers = true;
             head(s, v);
             if let Some(game) = game {
                 big_map(s, game, now);
@@ -802,16 +830,19 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
         }
         Shape::Grid(n) => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.92));
+            s.covers = true;
             head(s, v);
             grid(s, v, n);
         }
         Shape::Mirror => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.93));
+            s.covers = true;
             head(s, v);
             mirror(s, v);
         }
         Shape::List => {
             s.c.rect(0, 0, w, h, fade(BLACK, if game.is_none() { 0.62 } else { 0.90 }));
+            s.covers = game.is_some();
             head(s, v);
             list(s, v);
         }
@@ -914,9 +945,12 @@ fn list(s: &mut Sheet, v: &View) {
     let w = if v.figure && s.c.w >= 440 { stand(s, false, (s.c.w / 4).clamp(108, 180)) } else { s.c.w };
     let h = s.c.h;
     let top = 52;
-    let many = ((h - top - 34) / 15).max(1) as usize;
     let both = !v.detail.is_empty();
-    let wide = if both { (w - 52) * 48 / 100 } else { (w - 52).min(340) };
+    // On a narrow sheet what is said of a row goes under the rows, not beside them.
+    let under = both && w < SIDE_BY_SIDE;
+    let foot = if under { UNDER } else { 0 };
+    let many = ((h - top - 34 - foot) / 15).max(1) as usize;
+    let wide = if both && !under { (w - 52) * 48 / 100 } else { (w - 52).min(340) };
     let from = scroll(s.from, v.at, v.rows.len(), many);
     s.from = from;
     for (i, r) in v.rows.iter().enumerate().skip(from).take(many) {
@@ -930,7 +964,11 @@ fn list(s: &mut Sheet, v: &View) {
         s.c.rect(26 + wide + 3, top - 3, 1, tall, LINE);
         s.c.rect(26 + wide + 2, top - 3 + (tall - part) * from as i32 / (v.rows.len() - many).max(1) as i32, 3, part, DIM);
     }
-    if both {
+    if under {
+        let y = h - 30 - foot;
+        s.c.rect(26, y - 6, w - 52, 1, LINE);
+        details(&mut s.c, 34, y, w - 68, v);
+    } else if both {
         let x = if v.rows.is_empty() { 34 } else { 26 + wide + 22 };
         details(&mut s.c, x, top, w - 26 - x, v);
     }

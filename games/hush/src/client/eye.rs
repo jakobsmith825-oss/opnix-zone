@@ -70,6 +70,8 @@ pub struct Eye {
     pub hour: f32,
     /// Down on hands and knees, 0..1.
     low: f32,
+    /// How far into water the feet are, 0..1.
+    wade: f32,
     punch: f32,
     sway: Vec2,
     /// Which way it looked a frame ago: yaw, pitch.
@@ -86,6 +88,11 @@ pub struct Eye {
     /// How used to the dark the eyes are, 0 to 1.
     dark: f32,
 }
+
+/// `fov` is measured side to side on a window of this shape.
+const WIDE_SCREEN: f32 = 16.0 / 9.0;
+/// How far into a dodge the head is lowest.
+const DODGE_PEAK: f32 = 0.35;
 
 #[derive(Component)]
 pub struct WorldEye;
@@ -394,7 +401,7 @@ pub fn see(
                 eye.knock += *way * 0.06;
             }
             Fx::Bleed(k) => eye.bleed = eye.bleed.max(*k),
-            Fx::Harm { great, .. } => {
+            Fx::Harm { great, mine: true, .. } => {
                 eye.punch = eye.punch.max(if *great { 0.05 } else { 0.018 });
                 if matches!(b.now, Do::Strike { .. }) && game.weapon() != Weapon::Bow {
                     // A blade that meets something slows, and the arm behind it feels that.
@@ -421,7 +428,11 @@ pub fn see(
 
     let at = eye.before.lerp(eye.after, play.between);
     let speed = b.pace.length();
-    if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !game.paused() {
+    // The rules are kept sixty times a second; what is seen of them is drawn between.
+    let held = game.hitstop > 0.0 || game.paused();
+    let between = |t: f32| if held { t } else { (t + (play.between - 1.0) * crate::sim::game::STEP).max(0.0) };
+    let done = between(b.t);
+    if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !held {
         eye.walked += speed * dt;
     }
     let running = speed > crate::sim::hero::WALK * 1.15 && matches!(b.now, Do::Stand) && !b.blocking;
@@ -435,18 +446,20 @@ pub fn see(
     let mut roll = -(step).sin() * 0.0035 * gait;
     let side = ahead(b.yaw).perp();
     let mut lean = -b.pace.dot(side) * 0.0045;
-    let mut dip = 0.0;
+    let (mut dip, mut rush) = (0.0, 0.0);
     if let Do::Dodge { way } = b.now {
-        let k = (b.t / crate::sim::hero::DODGE * PI).sin().max(0.0);
-        high -= 0.34 * k;
-        lean -= way.dot(side) * 0.10 * k;
+        // Quick away, and slower to settle.
+        let k = done / crate::sim::hero::DODGE;
+        let k = if k < DODGE_PEAK { (k / DODGE_PEAK * PI / 2.0).sin() } else { ((k - DODGE_PEAK) / (1.0 - DODGE_PEAK) * PI / 2.0).cos().max(0.0) };
+        high -= 0.28 * k;
+        lean -= way.dot(side) * 0.07 * k;
+        rush = k * 3.0;
         dip = -way.dot(ahead(b.yaw)) * 0.05 * k;
     }
     eye.lean += (lean - eye.lean) * (1.0 - (-12.0 * dt).exp());
     roll += eye.lean;
-    if floor.tile_at(at) == crate::sim::map::Tile::Water {
-        high -= 0.22;
-    }
+    eye.wade += (f32::from(u8::from(floor.tile_at(at) == crate::sim::map::Tile::Water)) - eye.wade) * (1.0 - (-8.0 * dt).exp());
+    high -= 0.22 * eye.wade;
     let mut pitch = eye.pitch + dip;
     // One arrives by the stair: the last few steps of it, and then the floor.
     if play.fx.contains(&Fx::Enter) {
@@ -465,7 +478,7 @@ pub fn see(
         roll += (steps * PI).sin() * 0.012;
     }
     if let Some(t) = game.dying {
-        let k = smooth(t / 1.4);
+        let k = smooth(between(t) / 1.4);
         high += (0.28 - high) * k;
         roll += 1.1 * k;
         pitch += 0.4 * k;
@@ -474,16 +487,16 @@ pub fn see(
     let quake = Vec3::new(n(61.0), n(53.0), n(47.0)) * eye.shake.min(1.4) * 0.045 * shake;
     let level = Quat::from_rotation_y(eye.yaw);
     eye.at = v3(at, high) + down + level * (bob + quake);
-    eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - (eye.knock.x * 0.4 + eye.carry.x) * shake + quake.x * 0.4, pitch - (eye.knock.y * 0.5 - eye.carry.y) * shake + quake.y * 0.5, roll + (eye.knock.x * 0.5 - eye.carry.x * 0.8) * shake);
+    eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - (eye.knock.x * 0.55 + eye.carry.x) * shake + quake.x * 0.4, pitch - (eye.knock.y * 0.65 - eye.carry.y) * shake + quake.y * 0.5, roll + (eye.knock.x * 0.5 - eye.carry.x * 0.8) * shake);
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
-    let wide = (o.n(Set::View) as f32 + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + crate::data::lords::SHOUT) / 0.12)))).to_radians();
+    let wide = (o.n(Set::View) as f32 + rush + 5.0 * ((speed - hero::WALK) / (hero::RUN - hero::WALK)).clamp(0.0, 1.0) - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + crate::data::lords::SHOUT) / 0.12)))).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
     if eye.fov < 0.3 {
         eye.fov = wide;
     }
     if let Projection::Perspective(p) = &mut *projection {
         // `fov` is measured side to side on a 16:9 window.
-        p.fov = 2.0 * ((eye.fov / 2.0).tan() / 1.6).atan();
+        p.fov = eye.vertical();
     }
     // Red at the edges when hurt; gold while there is an answer to give.
     let low = (1.0 - b.life / b.max_life * 3.2).clamp(0.0, 1.0) * (0.55 + 0.2 * (now * 4.0).sin());
@@ -541,12 +554,12 @@ pub fn see(
         let both = !made.off && game.hands() == hero::Hands::Two && (made.last || heavy);
         let arc = |t: f32| if made.off { swing(by, facts.path, t, wind, rest_for).mirror() } else { swing(by, facts.path, t, wind, rest_for) };
         if made.off {
-            other = Some(arc(b.t));
+            other = Some(arc(done));
         } else {
-            hand = arc(b.t);
+            hand = arc(done);
             quick = 90.0;
             if both && let Some(What::Arm(o)) = game.other_hand() {
-                other = Some(swing(o, facts.path, (b.t - 0.04).max(0.0), wind, rest_for).mirror());
+                other = Some(swing(o, facts.path, (done - 0.04).max(0.0), wind, rest_for).mirror());
             }
         }
         let [mut back, _, mut end] = blow(facts.path, by);
@@ -561,15 +574,15 @@ pub fn see(
             eye.landed = true;
             eye.carry += eye.slash * if heavy { 0.018 } else { 0.008 };
         }
-        cutting = b.t > wind * 0.58 && b.t < wind + 0.12 && facts.path != Path::Shot;
+        cutting = done > wind * 0.58 && done < wind + 0.12 && facts.path != Path::Shot;
         if facts.path == Path::Spin {
-            spun = smooth((b.t - wind * 0.4) / 0.3) * (1.0 - smooth((b.t - wind - 0.12) / 0.2)) * 0.05;
+            spun = smooth((done - wind * 0.4) / 0.3) * (1.0 - smooth((done - wind - 0.12) / 0.2)) * 0.05;
         }
-        if cutting && eye.last_t < b.t {
+        if cutting && eye.last_t < done {
             // Many places for each frame, or a fast blade would leave a broken line.
             let long = eye.long;
             for i in 1..=8 {
-                let t = eye.last_t.max(wind * 0.58) + (b.t - eye.last_t.max(wind * 0.58)) * i as f32 / 8.0;
+                let t = eye.last_t.max(wind * 0.58) + (done - eye.last_t.max(wind * 0.58)) * i as f32 / 8.0;
                 let p = arc(t);
                 let out = |z: f32| eye.at + eye.turn * ((p.at + p.quat() * Vec3::new(0.0, 0.0, -z)) * HANDS);
                 bits.trail.push((out(long), out(long * 0.45), 0.0));
@@ -780,6 +793,6 @@ pub fn on_sheet(eye: &Eye, aspect: f32, vertical: f32, at: Vec3) -> Option<Vec2>
 impl Eye {
     /// The angle of view from top to bottom.
     pub fn vertical(&self) -> f32 {
-        2.0 * ((self.fov / 2.0).tan() / 1.6).atan()
+        2.0 * ((self.fov / 2.0).tan() / WIDE_SCREEN).atan()
     }
 }

@@ -39,7 +39,7 @@ use bevy::{
     input::{
         InputSystems,
         gamepad::{AxisSettings, ButtonSettings, GamepadSettings},
-        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     },
     platform::collections::HashSet,
     prelude::*,
@@ -99,7 +99,8 @@ impl Devices {
 
     /// The first thing pressed this frame on keyboard or mouse, or on a pad: for rebinding.
     pub fn first_hit(&self, pad: bool) -> Option<Bind> {
-        self.hit.iter().copied().find(|bind| bind.is_pad() == pad)
+        // One without a name could not be written down.
+        self.hit.iter().copied().find(|bind| bind.is_pad() == pad && bind.name() != "?")
     }
 
     pub fn anything_down(&self) -> bool {
@@ -165,12 +166,16 @@ fn tune_pads(mut pads: Query<&mut GamepadSettings, Added<GamepadSettings>>) {
 
 #[derive(Default)]
 struct Memory {
+    /// What the wheel has turned that is not yet a notch.
+    wheel: f32,
     nav: nav::Repeat,
     who: device::Watch,
     muted: HashSet<Bind>,
     echo: Echo,
 }
 
+/// Pixels a trackpad says for what a wheel would call one notch.
+const PIXELS_A_NOTCH: f32 = 40.0;
 /// Seconds after a pad button in which a key or a click is taken for the same finger.
 const SAME_FINGER: f32 = 0.15;
 /// Frames a key or a click waits, while a pad is in hand, to see whether a pad button follows.
@@ -295,7 +300,14 @@ fn gather(
     // The same goes for a stick that also moves the pointer, or turns the wheel.
     let still = d.device == Device::Pad && now.stick;
     d.mouse = if still { Vec2::ZERO } else { motion.delta };
-    d.scroll = if still { 0.0 } else if scroll.delta.y > 0.0 { 1.0 } else if scroll.delta.y < 0.0 { -1.0 } else { 0.0 };
+    // A fine wheel, or two fingers on a pad, say many small things: only whole notches count.
+    let turned = scroll.delta.y / if scroll.unit == MouseScrollUnit::Pixel { PIXELS_A_NOTCH } else { 1.0 };
+    if still || memory.wheel * turned < 0.0 {
+        memory.wheel = 0.0;
+    }
+    memory.wheel += if still { 0.0 } else { turned };
+    d.scroll = memory.wheel.trunc();
+    memory.wheel -= d.scroll;
     if let Some((entity, family)) = pad_used {
         d.pad = Some(entity);
         d.family = family;

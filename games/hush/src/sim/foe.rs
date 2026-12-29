@@ -15,6 +15,7 @@ use crate::data::{
     gear::Use,
     lords,
     perks::Perk,
+    regions,
 };
 use glam::Vec2;
 
@@ -56,6 +57,8 @@ const LOOKS_YOU_OVER: f32 = 0.9;
 const CATCH_BREATH: f32 = 0.8;
 /// How near a delver may be for a guardian to walk up to them, while it shows itself.
 const AT_ARMS_LENGTH: f32 = 6.0;
+/// Seconds one who has yielded waits for an answer: as long as it takes.
+const YIELDS: f32 = 9999.0;
 
 /// What the old ones are called, before what they are.
 const OLD_NAMES: [&str; 14] = ["GRANDFATHER", "THE PATIENT", "OLD", "THE FED", "MOTHER", "THE ELDEST", "THE LAUGHING", "KIND", "THE WRONG", "POOR", "THE LISTENING", "DEAR", "THE SECOND", "UNCLE"];
@@ -132,6 +135,14 @@ impl Foe {
     /// Can be hit and bumped into.
     pub fn solid(&self) -> bool {
         !matches!(self.state, State::Dead { .. } | State::Under { .. } | State::Rise { .. })
+    }
+    /// It is made of straw, and stands there to be hit.
+    pub fn practice(&self) -> bool {
+        self.kind == Kind::Straw && !self.risen
+    }
+    /// It has had enough, and waits to hear what becomes of it.
+    pub fn yields(&self) -> bool {
+        matches!(self.state, State::Reel { t } if t > YIELDS * 0.5)
     }
     /// Is there to be looked at and aimed for.
     pub fn shows(&self) -> bool {
@@ -256,13 +267,14 @@ impl Game {
         foe.fence -= dt;
         foe.stance_wait += dt;
         if foe.stance_wait > 2.5 {
-            foe.stance = (foe.stance + foe.kind.facts().sturdy * 0.6 * dt).min(foe.kind.facts().sturdy);
+            foe.stance = (foe.stance + foe.sturdy() * 0.6 * dt).min(foe.sturdy());
         }
         // Shoves slide out.
-        let push = foe.shove * dt * 3.0;
+        // (Straw is tied to its post.)
+        let push = if foe.practice() { Vec2::ZERO } else { foe.shove * dt * 3.0 };
         foe.shove *= (1.0 - dt * 6.0).max(0.0);
         let (wide, flies) = (foe.wide(), foe.flies());
-        foe.at = self.floor.slide(foe.at + push, wide.min(1.2), flies);
+        foe.at = self.floor.go(foe.at, push, wide.min(1.2), flies);
 
         match self.foes[i].state {
             State::Idle => self.foe_idles(i, dt),
@@ -289,7 +301,7 @@ impl Game {
                     if !rolling && gap < step.length() && step.dot(hero - foe.at) > 0.0 {
                         step = step.normalize_or_zero() * (gap + 0.05).max(0.0);
                     }
-                    foe.at = self.floor.slide(foe.at + step, foe.wide().min(1.2), foe.flies());
+                    foe.at = self.floor.go(foe.at, step, foe.wide().min(1.2), foe.flies());
                 }
                 if t >= long {
                     self.foe_lands(i, mv, blow);
@@ -314,7 +326,7 @@ impl Game {
                     };
                 } else {
                     if matches!(foe.state, State::Reel { .. }) {
-                        foe.stance = foe.kind.facts().sturdy;
+                        foe.stance = foe.sturdy();
                         foe.toll = 0.0;
                     }
                     foe.state = State::Hunt;
@@ -331,7 +343,7 @@ impl Game {
                     foe.state = State::Hunt;
                     foe.life = foe.max * 0.5;
                     foe.risen = true;
-                    foe.stance = foe.kind.facts().sturdy;
+                    foe.stance = foe.sturdy();
                     let at = foe.at;
                     self.sound_at(Snd::Wake, at);
                 }
@@ -382,16 +394,21 @@ impl Game {
             let at = foe.at;
             self.sound_at(Snd::Knell, at);
             self.fx.push(Fx::Wave { at, radius: 2.5, element: Element::Toll });
-            if self.sum.has(Perk::Knellborn) {
-                for j in self.near(at, 6.0) {
-                    if j != i {
-                        self.foes[j].toll += 4.0;
+            // It rings for whoever set it ringing.
+            let sore = self.foes[i].sore;
+            self.with(sore, |g| {
+                if g.sum.has(Perk::Knellborn) {
+                    for j in g.near(at, 6.0) {
+                        if j != i {
+                            g.foes[j].toll += 4.0;
+                        }
                     }
                 }
-            }
+            });
             self.foe_shaken(i);
         }
         let foe = &mut self.foes[i];
+        let (sore, reeling) = (foe.sore, matches!(foe.state, State::Reel { .. }));
         let mut harm = 0.0;
         if foe.burn > 0.0 {
             harm += unit * 0.11 * dt * if foe.kind.facts().weak == Element::Fire { 1.8 } else { 1.0 };
@@ -399,11 +416,11 @@ impl Game {
         if foe.bleed > 0.0 {
             harm += unit * 0.035 * foe.bleed.min(6.0) * dt;
         }
-        if harm > 0.0 && foe.kind != Kind::Straw {
+        if harm > 0.0 && !foe.practice() && !foe.yields() {
             foe.life -= harm;
             foe.tick += dt;
             if foe.life <= 0.0 {
-                self.foe_dies(i, false, false);
+                self.with(sore, |g| g.foe_dies(i, false, reeling));
             }
         }
     }
@@ -412,7 +429,7 @@ impl Game {
         let hero = self.body.at;
         let foe = &self.foes[i];
         let gap = foe.at.distance(hero);
-        if foe.kind == Kind::Straw {
+        if foe.practice() {
             if gap < 3.4 {
                 self.foes[i].state = State::Hunt;
                 self.foes[i].wait = 1.2;
@@ -493,7 +510,8 @@ impl Game {
         }
     }
 
-    fn lord_wakes(&mut self, i: usize) {
+    /// A guardian has seen somebody.
+    pub fn lord_wakes(&mut self, i: usize) {
         let at = self.foes[i].at;
         if self.foes[i].kind == Kind::Mae && !self.save.mae_met {
             self.save.mae_met = true;
@@ -502,8 +520,8 @@ impl Game {
         self.make_entrance(i);
         // The door of the hall shuts, if this is whose hall it is.
         if let Some((middle, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
-            self.draw_in(middle);
             self.floor.set(gate, Tile::Gate);
+            self.draw_in(at, middle);
             self.fx.push(Fx::Changed);
             self.sound_at(Snd::Gate, Floor::middle(gate));
         }
@@ -548,7 +566,7 @@ impl Game {
             if walking.contains(&t) && to.length() > AT_ARMS_LENGTH && e.walks > 0.0 {
                 foe.pace = to.normalize_or_zero() * e.walks / (walking.end - walking.start);
                 let (step, wide, flies) = (foe.pace * dt, foe.wide().min(1.2), foe.flies());
-                foe.at = self.floor.slide(foe.at + step, wide, flies);
+                foe.at = self.floor.go(foe.at, step, wide, flies);
             }
             if (was..t).contains(&shout) {
                 let (at, element) = (self.foes[i].at, e.element());
@@ -610,7 +628,7 @@ impl Game {
         let to = hero - at;
         let gap = to.length() - self.foes[i].wide() - WIDE;
         let sees = gap < 26.0 && self.floor.sees(at, hero);
-        if kind == Kind::Straw && gap > 3.0 {
+        if self.foes[i].practice() && gap > 3.0 {
             self.foes[i].state = State::Idle;
             return;
         }
@@ -702,7 +720,7 @@ impl Game {
         let speed = facts.pace * fed * if waiting && gap < 6.0 { 0.62 } else { 1.0 };
         foe.pace += (wish * speed - foe.pace) * (1.0 - (-8.0 * dt).exp());
         let before = foe.at;
-        foe.at = self.floor.slide(foe.at + foe.pace * dt, foe.wide().min(1.2), foe.flies());
+        foe.at = self.floor.go(foe.at, foe.pace * dt, foe.wide().min(1.2), foe.flies());
         if wish.length() > 0.3 && foe.at.distance(before) < speed * dt * 0.2 {
             foe.circle = -foe.circle;
         }
@@ -785,7 +803,8 @@ impl Game {
                 // One that flies past where you are going, now and then, is fair: it leads a little.
                 let lead = self.body.pace * (to.length() / speed) * if blow % 2 == 1 { 0.55 } else { 0.0 };
                 let from = at + ahead(yaw) * (self.foes[i].wide() + 0.2);
-                self.throw(from, way + lead, true, missile, speed, harm, element);
+                let id = self.foes[i].id;
+                self.throw(from, way + lead, true, missile, speed, harm, element).by = Some(id);
                 self.sound_at(Snd::Throw, at);
                 return;
             }
@@ -826,12 +845,14 @@ impl Game {
             Omen::Diamond => gap < mv.reach * 0.8 && (off < 0.62 || gap < -0.05),
             _ => gap < mv.reach * 0.8 + 0.3 && (off < 0.95 || gap < -0.05),
         };
-        if !reaches || kind != Kind::Straw && self.body.unseen > 0.0 && gap > 1.5 {
+        let practice = foe.practice();
+        // Nothing reaches through a wall or a shut door.
+        if !reaches || !self.floor.sees(at, hero) || !practice && self.body.unseen > 0.0 && gap > 1.5 {
             return;
         }
         let through = matches!(omen, Omen::Diamond | Omen::Triangle);
         let taken = self.take_blow(Some(i), harm, through, at, false);
-        if kind == Kind::Straw {
+        if practice {
             let said = match taken {
                 Taken::Clean => "CLEAN. NOW ANSWER IT.",
                 Taken::Perfect => "PERFECT. NOW ANSWER IT.",
@@ -844,19 +865,21 @@ impl Game {
             self.body.life = self.body.life.max(1.0);
             return;
         }
-        if taken == Taken::Perfect && !self.foes[i].kind.is_lord() {
-            self.foes[i].state = State::Rest { t: 1.15 };
-            self.foe_shaken(i);
-        }
-        if taken == Taken::Perfect && self.foes[i].kind.is_lord() {
+        // (What was given back may have been the end of it.)
+        if taken == Taken::Perfect && self.foes[i].solid() {
+            if !self.foes[i].kind.is_lord() {
+                self.foes[i].state = State::Rest { t: 1.15 };
+            }
             self.foe_shaken(i);
         }
         if taken == Taken::Hit {
             self.foes[i].smug += 1;
             if kind.can(Able::Douses) {
-                self.save.oil = (self.save.oil - 0.12).max(0.0);
+                if !self.keeps_light() {
+                    self.save.oil = (self.save.oil - 0.12).max(0.0);
+                    self.sound(Snd::LampOut);
+                }
                 self.foes[i].loot = 1;
-                self.sound(Snd::LampOut);
             }
             if kind.can(Able::Roots) && omen == Omen::Diamond && !self.sum.has(Perk::Unheld) {
                 self.body.rooted = 0.7;
@@ -930,7 +953,7 @@ impl Game {
         let next = super::map::AROUND.iter().map(|a| here + *a).max_by_key(|c| value(*c)).filter(|c| value(*c) > value(here));
         let wish = next.map_or(away, |c| (Floor::middle(c) - foe.at).normalize_or_zero());
         foe.pace = wish * foe.kind.facts().pace * 1.15;
-        foe.at = self.floor.slide(foe.at + foe.pace * dt, foe.wide(), false);
+        foe.at = self.floor.go(foe.at, foe.pace * dt, foe.wide(), false);
         foe.yaw = toward(foe.pace);
         if foe.at.distance(hero) > if heavy { 58.0 } else { 32.0 } {
             foe.state = State::Dead { t: 9.0 };
@@ -983,7 +1006,11 @@ impl Game {
 
     pub fn foe_dies(&mut self, i: usize, finished: bool, reeling: bool) {
         let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
-        if !self.foes[i].alive() || kind == Kind::Straw {
+        if !self.foes[i].alive() || self.foes[i].practice() {
+            return;
+        }
+        if self.foes[i].yields() {
+            self.foes[i].life = 1.0;
             return;
         }
         if self.away {
@@ -1012,9 +1039,11 @@ impl Game {
             return;
         }
         // Two of them do not end with the last blow.
-        if kind == Kind::Mae || kind == Kind::FirstSleeper {
+        // (Far below, where the stair repeats itself, they are only what is left of them.)
+        if matches!(kind, Kind::Mae | Kind::FirstSleeper) && self.floor.number <= regions::BOTTOM {
             self.foes[i].life = 1.0;
-            self.foes[i].state = State::Reel { t: 9999.0 };
+            self.foes[i].state = State::Reel { t: YIELDS };
+            (self.foes[i].burn, self.foes[i].bleed) = (0.0, 0.0);
             self.shots.clear();
             self.lord_yields(kind);
             return;
@@ -1079,7 +1108,7 @@ impl Game {
                 if let Some(foe) = self.foes.iter_mut().find(|f| f.id == id) {
                     (foe.small, foe.state, foe.wait) = (true, State::Flinch { t: 0.5 }, 0.8);
                     foe.max *= 0.4;
-                    foe.life = foe.max;
+                    (foe.life, foe.stance) = (foe.max, foe.sturdy());
                 }
             }
         }
@@ -1106,7 +1135,7 @@ impl Game {
     fn foe_leaves(&mut self, kind: Kind, at: Vec2, level: f32, small: bool, stolen: u32) {
         let size = kind.facts().hits * if small { 0.3 } else { 1.0 };
         self.teach(size * 4.0 * (1.0 + 0.25 * (level - 1.0)) * if kind.is_lord() { 1.6 } else { 1.0 });
-        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * self.sum.more(Perk::Gold) * if self.strange() == Some(super::omen::Strange::RedHour) { 2.0 } else { 1.0 }) as u32 + stolen * 3 / 2;
+        let gold = (size * (0.8 + level * 0.32) * self.rng.range(0.7, 1.3) * if self.strange() == Some(super::omen::Strange::RedHour) { 2.0 } else { 1.0 }) as u32 + stolen * 3 / 2;
         if gold > 0 && (kind.is_lord() || stolen > 0 || self.rng.chance(0.65)) {
             for _ in 0..if kind.is_lord() { 6 } else { 1 } {
                 self.drop_loot(at, Loot::Gold(gold.max(1) / if kind.is_lord() { 3 } else { 1 }));
@@ -1145,7 +1174,7 @@ impl Game {
                     let push = gap.normalize_or(Vec2::X) * (least - gap.length()) * 0.5;
                     let (wi, wj) = (self.foes[i].wide().min(1.2), self.foes[j].wide().min(1.2));
                     let (fi, fj) = (self.foes[i].flies(), self.foes[j].flies());
-                    self.foes[i].at = self.floor.slide(self.foes[i].at + push, wi, fi);
+                    self.foes[i].at = self.floor.go(self.foes[i].at, push, wi, fi);
                     if self.foes[j].kind != Kind::Straw && !self.foes[j].hidden {
                         self.foes[j].at = self.floor.slide(self.foes[j].at - push, wj, fj);
                     }
@@ -1170,7 +1199,7 @@ impl Game {
         let foe = &mut self.foes[i];
         (foe.part, foe.next, foe.state, foe.wait) = (part, 0, State::Show { act: Act::Turn, t: 0.0, long: lords::TURN }, 0.5);
         foe.cracked = false;
-        foe.stance = foe.kind.facts().sturdy;
+        foe.stance = foe.sturdy();
         self.sound_at(Snd::LordPart, at);
         self.fx.push(Fx::Wave { at, radius: 7.0, element: kind.facts().weak });
         self.fx.push(Fx::Shake(0.8));
@@ -1197,11 +1226,13 @@ impl Game {
                         }
                     }
                 }
-                Able::Darkens if part == 2 && !self.sum.has(Perk::Lastlight) => {
-                    self.save.lamp = false;
-                    self.sound(Snd::LampOut);
-                    self.note("SOMETHING PINCHED YOUR LAMP OUT. LIGHT IT AGAIN.");
-                }
+                Able::Darkens if part == 2 => self.everyone(|g| {
+                    if !g.sum.has(Perk::Lastlight) {
+                        g.save.lamp = false;
+                        g.sound(Snd::LampOut);
+                        g.note("SOMETHING PINCHED YOUR LAMP OUT. LIGHT IT AGAIN.");
+                    }
+                }),
                 _ => {}
             }
         }

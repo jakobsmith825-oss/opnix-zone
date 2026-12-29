@@ -176,6 +176,15 @@ pub const KEYS: &[(KeyCode, &str)] = &[
     (KeyCode::Numpad7, "NUM7"),
     (KeyCode::Numpad8, "NUM8"),
     (KeyCode::Numpad9, "NUM9"),
+    (KeyCode::NumpadAdd, "NUM+"),
+    (KeyCode::NumpadSubtract, "NUM-"),
+    (KeyCode::NumpadMultiply, "NUM*"),
+    (KeyCode::NumpadDivide, "NUM/"),
+    (KeyCode::NumpadDecimal, "NUM."),
+    (KeyCode::NumpadEnter, "NUMENTER"),
+    // The one beside the left shift on European keyboards.
+    (KeyCode::IntlBackslash, "<>"),
+    (KeyCode::Escape, "ESC"),
 ];
 
 #[cfg(test)]

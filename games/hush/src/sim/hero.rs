@@ -20,6 +20,11 @@ use glam::Vec2;
 
 pub const WALK: f32 = 4.5;
 pub const RUN: f32 = 6.9;
+/// Metres round a heavy blow that [`Perk::Quake`] shakes, and round a hit that [`Perk::Thunder`] burns.
+const QUAKE: f32 = 4.5;
+const THUNDER: f32 = 5.5;
+/// Seconds of standing still that make the next blow a [`Perk::Stillness`] one.
+const POISE: f32 = 0.6;
 /// Of breath, each second of running.
 const RUN_BREATH: f32 = 5.0;
 /// Across the shoulders.
@@ -114,6 +119,10 @@ pub struct Body {
     /// Seconds left to land a switch blow in, and until there can be another.
     pub flow: f32,
     pub flow_wait: f32,
+    /// What was pressed while a blow held everything still, for as soon as it lets go.
+    pub(super) late: Input,
+    /// They stood quite still before this blow.
+    poised: bool,
     /// This blow is one, and what its wind-up is multiplied by.
     pub turned: bool,
     pub quick: f32,
@@ -128,7 +137,7 @@ impl Body {
         let (max_life, max_spirit, max_breath) = (save.max_life(sum), save.max_spirit(sum), save.max_breath(sum));
         Self {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, winded: false, rose: None, max_life, max_spirit, max_breath,
-            now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
+            late: Input::default(), poised: false, now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
             swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, within: false, asked: [9.0; 6], light_for: 0.0,
         }
@@ -401,11 +410,15 @@ impl Game {
             heal += b.max_life * 0.004 * dt;
         }
         b.life = (b.life + heal).min(b.max_life);
-        if b.burning > 0.0 {
+        let burning = b.burning > 0.0;
+        if burning {
             b.life -= b.max_life * 0.035 * dt;
         }
         // A ward wears thin by itself.
         b.ward = (b.ward - 0.8 * dt).max(0.0);
+        if burning {
+            self.not_yet();
+        }
     }
 
     /// The lock: on the foe nearest the middle of the view, off again if it dies or hides.
@@ -560,6 +573,8 @@ impl Game {
         }
         let dodging = matches!(self.body.now, Do::Dodge { .. });
         self.body.turned = turned;
+        // The step into the blow is not moving about.
+        self.body.poised = self.body.still > POISE;
         self.body.quick = if turned { 0.62 } else if dodging { 0.78 } else { 1.0 };
         if turned {
             (self.body.flow, self.body.flow_wait) = (0.0, FLOW_WAIT);
@@ -647,7 +662,7 @@ impl Game {
                 }
             }
         }
-        self.body.at = self.floor.slide(to, WIDE, false);
+        self.body.at = self.floor.go(from, to - from, WIDE, false);
         let moved = self.body.at.distance(from);
         self.body.still = if moved < 0.004 { self.body.still + dt } else { 0.0 };
         if !dodging {
@@ -691,7 +706,6 @@ impl Game {
         (base + self.sum.get(Perk::Guard) as f32 / 100.0 * if self.has_shield() { 1.0 } else { 0.5 }).min(0.96)
     }
 
-    /// Everything that makes a hand's blow harder, before who it lands on.
     /// Friends on their feet and near enough to count.
     pub fn company(&self) -> impl Iterator<Item = &super::party::Soul> {
         self.others.iter().filter(|o| o.down.is_none() && o.body.at.distance(self.body.at) < 12.0)
@@ -702,6 +716,7 @@ impl Game {
         self.company().map(|o| o.sum.get(perk)).sum()
     }
 
+    /// Everything that makes a hand's blow harder, before who it lands on.
     pub fn might(&self) -> f32 {
         let b = &self.body;
         let mut more = self.sum.more(Perk::Might);
@@ -760,7 +775,7 @@ impl Game {
             shake: weapon.shake * blow.harm.max(1.0) * self.sum.more(Perk::Shake) * if heavy { 1.3 } else { 1.0 } * match self.hands() { Hands::Both => 1.2, _ => 1.0 } * if turned { 1.4 } else { 1.0 },
             element: weapon.element, from: self.body.at, by_hand: true, heavy, last,
         };
-        if self.sum.has(Perk::Stillness) && self.body.still > 0.6 {
+        if self.sum.has(Perk::Stillness) && self.body.poised {
             hit.harm *= 1.6;
         }
         let way = self.body.ahead();
@@ -774,7 +789,10 @@ impl Game {
                 shot.shake = hit.shake;
                 shot.pierce = blow.special == Special::Pierce;
                 shot.blast = if blow.special == Special::Ring { 2.6 } else { 0.0 };
-                shot.left = 1.6;
+                (shot.left, shot.heavy, shot.last) = (1.6, heavy, last);
+            }
+            if heavy {
+                self.blow_shakes(hit, &[]);
             }
             if last {
                 self.string_done(harm);
@@ -783,7 +801,7 @@ impl Game {
         }
         let round = matches!(blow.special, Special::Round | Special::Ground | Special::Ring);
         let reach = weapon.reach + if blow.special == Special::Ground { 0.6 } else { 0.0 } + if blow.special == Special::Pierce { 1.2 } else { 0.0 };
-        let mut struck = self.strike_near(reach, if round { 180.0 } else { weapon.arc }, hit);
+        let struck = self.strike_near(reach, if round { 180.0 } else { weapon.arc }, hit);
         // The world is made of things too.
         self.break_near(reach, way);
         match blow.special {
@@ -823,41 +841,55 @@ impl Game {
             }
             _ => {}
         }
-        if heavy && self.sum.has(Perk::Ghostblow) {
+        if heavy {
+            self.blow_shakes(hit, &struck);
+        }
+        self.blow_echoes(hit, &struck, before);
+        if last {
+            self.string_done(harm);
+        }
+        if !struck.is_empty() {
+            self.fx.push(Fx::Shake(if heavy || last { 0.28 } else { 0.12 }));
+            self.fx.push(Fx::Rumble(if heavy || last { 0.7 } else { 0.35 }, 0.4, if heavy { 0.14 } else { 0.07 }));
+        }
+    }
+
+    /// What a heavy blow does beyond what it hits.
+    fn blow_shakes(&mut self, hit: Hit, struck: &[usize]) {
+        if self.sum.has(Perk::Ghostblow) {
             let aim = self.aim(16.0, 0.08);
             let shot = self.loose(aim, 0.0, Missile::Note, 15.0, hit.harm * 0.6, Element::Light);
             (shot.pierce, shot.left) = (true, 1.1);
         }
-        if self.sum.has(Perk::Thunder) && self.body.landed / 5 != before / 5 {
-            let at = self.body.at;
-            self.fx.push(Fx::Wave { at, radius: 5.5, element: Element::Light });
-            self.sound(Snd::Knell);
-            for i in self.near(at, 5.5) {
-                self.harm_foe(i, Hit { harm: hit.harm * 0.55, shake: hit.shake, element: Element::Light, by_hand: false, ..hit });
-            }
-        }
-        if heavy && self.sum.has(Perk::Quake) {
-            self.fx.push(Fx::Wave { at: self.body.at, radius: 4.5, element: Element::None });
+        if self.sum.has(Perk::Quake) {
+            self.fx.push(Fx::Wave { at: self.body.at, radius: QUAKE, element: Element::None });
             let quake = Hit { harm: hit.harm * 0.35, shake: hit.shake * 0.7, by_hand: false, ..hit };
-            for i in self.near(self.body.at, 4.5) {
+            for i in self.near_in_sight(self.body.at, QUAKE) {
                 if !struck.contains(&i) {
                     self.harm_foe(i, quake);
                 }
             }
         }
-        if last {
-            self.string_done(harm);
-            if self.sum.has(Perk::Echo) && !struck.is_empty() {
-                struck.retain(|i| self.foes[*i].alive());
-                for i in struck.clone() {
-                    self.harm_foe(i, Hit { harm: hit.harm * 0.6, by_hand: false, ..hit });
-                }
-                self.sound(Snd::Bell);
+    }
+
+    /// What a blow or an arrow does once more, when it has found somebody. `before` is how many
+    /// had landed until then.
+    pub(super) fn blow_echoes(&mut self, hit: Hit, struck: &[usize], before: u32) {
+        if self.sum.has(Perk::Thunder) && self.body.landed / 5 != before / 5 {
+            let at = struck.first().map_or(self.body.at, |i| self.foes[*i].at.lerp(self.body.at, 0.5));
+            self.fx.push(Fx::Wave { at, radius: THUNDER, element: Element::Light });
+            self.sound(Snd::Knell);
+            for i in self.near_in_sight(at, THUNDER) {
+                self.harm_foe(i, Hit { harm: hit.harm * 0.55, element: Element::Light, by_hand: false, ..hit });
             }
         }
-        if !struck.is_empty() {
-            self.fx.push(Fx::Shake(if heavy || last { 0.28 } else { 0.12 }));
-            self.fx.push(Fx::Rumble(if heavy || last { 0.7 } else { 0.35 }, 0.4, if heavy { 0.14 } else { 0.07 }));
+        if hit.last && self.sum.has(Perk::Echo) && !struck.is_empty() {
+            for i in struck {
+                if self.foes[*i].alive() {
+                    self.harm_foe(*i, Hit { harm: hit.harm * 0.6, by_hand: false, ..hit });
+                }
+            }
+            self.sound(Snd::Bell);
         }
     }
 
@@ -876,6 +908,13 @@ impl Game {
     /// Foes standing near a place.
     pub fn near(&self, at: Vec2, radius: f32) -> Vec<usize> {
         (0..self.foes.len()).filter(|i| self.foes[*i].solid() && self.foes[*i].at.distance(at) < radius + self.foes[*i].wide()).collect()
+    }
+
+    /// Those of them that nothing stands before.
+    pub fn near_in_sight(&self, at: Vec2, radius: f32) -> Vec<usize> {
+        let mut all = self.near(at, radius);
+        all.retain(|i| self.floor.sees(at, self.foes[*i].at));
+        all
     }
 
     /// Hits everything in reach and within so many degrees of ahead; says which.
@@ -994,7 +1033,7 @@ impl Game {
                 self.fx.push(Fx::Wave { at, radius, element: facts.element });
                 self.fx.push(Fx::Shake(0.3));
                 let harm = self.spell_harm(harm);
-                for i in self.near(at, radius) {
+                for i in self.near_in_sight(at, radius) {
                     self.harm_foe(i, Hit { shake: 4.0, ..hit(harm) });
                     let foe = &mut self.foes[i];
                     foe.toll += if facts.element == Element::Toll { 7.0 } else { 0.0 };
@@ -1278,9 +1317,6 @@ impl Game {
             return Taken::Dodged;
         }
         let facing = (from - self.body.at).normalize_or(self.body.ahead()).dot(self.body.ahead()) > 0.25;
-        if let Some(i) = by {
-            self.body.grudge = Some(self.foes[i].id);
-        }
         if self.body.blocking && facing && !through {
             // Raising it again and again is not the same as raising it once.
             let perfect = self.body.block_for < PERFECT * self.rules.window * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
@@ -1316,6 +1352,7 @@ impl Game {
                 }
                 return Taken::Perfect;
             }
+            self.body.grudge = by.map(|i| self.foes[i].id).or(self.body.grudge);
             let stopped = self.guards();
             let cost = (9.0 + 34.0 * harm / self.body.max_life) * self.sum.less(Perk::Bulwark);
             self.body.breath -= cost;
@@ -1334,6 +1371,7 @@ impl Game {
             self.wound(harm * (1.0 - stopped), from, false);
             return Taken::Blocked;
         }
+        self.body.grudge = by.map(|i| self.foes[i].id).or(self.body.grudge);
         self.hurt(harm, from);
         Taken::Hit
     }
@@ -1346,7 +1384,7 @@ impl Game {
             self.body.begin(Do::Stagger { long: 0.16 + share.min(0.4) * 0.6 });
         }
         self.body.pace += (self.body.at - from).normalize_or_zero() * (2.0 + share * 14.0).min(8.0);
-        self.hitstop = self.hitstop.max(0.05);
+        self.hitstop = self.hitstop.max((0.05 + share * 0.2).min(0.12));
         self.sound(Snd::Hurt);
         self.fx.push(Fx::Rumble(0.9, 0.6, 0.2));
     }
@@ -1379,6 +1417,11 @@ impl Game {
         let away = (self.body.at - from).normalize_or_zero();
         let side = self.body.ahead().perp();
         self.fx.push(Fx::Knock(Vec2::new(away.dot(side), away.dot(self.body.ahead())) * (0.4 + share * 2.0)));
+        self.not_yet();
+    }
+
+    /// Whatever has just taken the last of their life, once it does not.
+    fn not_yet(&mut self) {
         if self.body.life <= 0.0 && self.sum.has(Perk::SecondWind) && self.save.second_wind {
             self.save.second_wind = false;
             self.body.life = 1.0;
@@ -1399,7 +1442,7 @@ impl Game {
         let even = self.evened().0;
         let foe = &mut self.foes[i];
         let to = (hit.from - foe.at).normalize_or_zero();
-        let behind = foe.awake() && to.dot(ahead(foe.yaw)) < -0.25 || !foe.awake() && foe.kind != Kind::Straw;
+        let behind = foe.awake() && to.dot(ahead(foe.yaw)) < -0.25 || !foe.awake() && !foe.practice();
         let reeling = matches!(foe.state, State::Reel { .. });
         let open = matches!(foe.state, State::Rest { .. } | State::Show { act: Act::Taunt, .. });
         let aloof = foe.hurried();
@@ -1489,7 +1532,7 @@ impl Game {
             foe.shove += -to * (0.8 + shake * 0.5) / foe.weight();
         }
         let (foe_at, tall) = (foe.at, foe.tall());
-        self.fx.push(Fx::Harm { at: foe_at, high: tall, amount: harm, great, element: hit.element });
+        self.fx.push(Fx::Harm { at: foe_at, high: tall, amount: harm, great, element: hit.element, mine: true });
         self.fx.push(Fx::Chips { at: foe_at, high: tall * 0.6, element: hit.element, many: if great { 14 } else { 7 }, from: -to });
         self.sound_at(if great || hit.heavy { Snd::BigHit } else { Snd::Hit }, foe_at);
         if hit.by_hand {
@@ -1501,7 +1544,7 @@ impl Game {
             let leech = element(Perk::Leech);
             self.body.life = (self.body.life + leech).min(self.body.max_life);
         }
-        if self.foes[i].kind == Kind::Straw {
+        if self.foes[i].practice() {
             self.save.straw_hits += 1;
             self.foes[i].life = self.foes[i].max;
             if self.save.straw_hits == 300 {

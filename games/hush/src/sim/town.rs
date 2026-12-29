@@ -6,7 +6,7 @@ use super::{
     map::{Floor, Placed, Prop, Tile, toward},
     save::Save,
 };
-use crate::data::story::{Act, Ending, Who};
+use crate::data::{quests::Goal, story::{Act, Ending, Who}};
 use glam::{IVec2, Vec2};
 
 const W: i32 = 64;
@@ -65,7 +65,8 @@ pub fn people(save: &Save) -> Vec<(Who, bool)> {
     if matches!(act, Act::Borrowed | Act::Quiet) {
         for (who, awake) in &mut all {
             if matches!(who, Who::Gravekeeper | Who::Sister) || *who == Who::Fisher && act == Act::Quiet {
-                *awake = false;
+                // Not before they have heard how it went.
+                *awake = save.errands.iter().any(|e| !e.done && (e.quest.facts().giver == *who || save.step_of(e.quest).is_some_and(|s| s.goal == Goal::Talk(*who))));
             }
         }
     }

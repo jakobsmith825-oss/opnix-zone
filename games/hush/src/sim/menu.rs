@@ -125,6 +125,8 @@ pub struct Open {
     /// What the person last said.
     pub said: String,
     pub turn: usize,
+    /// What the row of the page of friends does that is chosen: rows come and go above it.
+    pub on: Option<DoorAsk>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +238,13 @@ pub struct View {
     pub hint: String,
 }
 
+impl View {
+    /// Which tab is open, counted from one; nought if it has none.
+    pub fn tabs_open(&self) -> usize {
+        if self.tabs.is_empty() { 0 } else { self.tab + 1 }
+    }
+}
+
 impl Game {
     /// Which page of the book is open.
     pub fn book(&self) -> Option<Tab> {
@@ -323,7 +332,7 @@ impl Game {
             Page::Book(Tab::Skills) => skills::first(CALLINGS[usize::from(self.save.calling) % 6].branch),
             _ => 0,
         };
-        let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0 };
+        let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0, on: None };
         if let Page::Talk(who) = open.page {
             open.said = self.small_talk(who, 0);
         }
@@ -503,6 +512,9 @@ impl Game {
         match put {
             Put::Agree if !alt => {
                 let Some((agreed, turn, true)) = trade else { return self.sound(Snd::Deny) };
+                if self.is_quiet(Some(to)) {
+                    return;
+                }
                 self.sound(Snd::Accept);
                 return self.trade_says(super::trade::TradeSay::Agree(!agreed, turn));
             }
@@ -520,6 +532,11 @@ impl Game {
         }
         self.sound(Snd::Move);
         self.put_up();
+    }
+
+    /// Whether that row of their talk is a quest, and not theirs to buy.
+    pub(super) fn is_quest(&self, who: Who, at: usize) -> bool {
+        matches!(self.talk_rows(who).get(at), Some((_, TalkPick::Quest(_))))
     }
 
     /// What can be handed on: what the forge has touched stays with whoever had it done.
@@ -814,6 +831,9 @@ impl Game {
                 for (row, _) in self.party_rows() {
                     v.rows.push(row);
                 }
+                if open.turn > 0 && let Some(row) = v.rows.get_mut(open.at) {
+                    (row.right, row.tone) = ("AGAIN, TO BE SURE".into(), Tone::Bad);
+                }
                 v.detail = if self.away {
                     vec![
                         ("SOMEBODY ELSE'S NIGHT".into(), Tone::Gold), ("WHAT YOU FIND, LEARN AND EARN IS YOURS, AND COMES HOME WITH YOU.".into(), Tone::Plain),
@@ -1052,6 +1072,9 @@ impl Game {
             }
             return;
         }
+        if page == Page::Party {
+            self.keep_row();
+        }
         let Some(view) = self.view() else { return };
         let len = view.rows.len().max(view.nodes.len());
         let mut at = view.at;
@@ -1084,8 +1107,13 @@ impl Game {
             && let Some(id) = self.cards(tab).get(view.at).copied() && let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
             t.fresh = false;
         }
+        let on = if page == Page::Party { self.party_rows().get(at).and_then(|r| r.1) } else { None };
         if let Some(open) = self.pages.last_mut() {
-            open.at = at;
+            // Another row: what was half asked for is not any more.
+            if open.at != at && page == Page::Party {
+                open.turn = 0;
+            }
+            (open.at, open.on) = (at, on);
         }
         let tab = if let Page::Book(tab) = page { Some(tab) } else { None };
         if let Some(tab) = tab.filter(|_| input.tab != 0) {
@@ -1338,6 +1366,11 @@ impl Game {
                     self.sound(Snd::Accept);
                     return self.sit_down(id);
                 }
+                // Nobody is sent home by one press.
+                if let Some(DoorAsk::SendHome(_)) = ask && let Some(open) = self.pages.last_mut() && open.turn == 0 {
+                    open.turn = 1;
+                    return self.sound(Snd::Deny);
+                }
                 if let Some(DoorAsk::Give(id)) = ask {
                     self.sound(Snd::Accept);
                     return self.open(Page::Give(id));
@@ -1502,6 +1535,17 @@ impl Game {
             }
         }
         rows
+    }
+
+    /// The choice stays on what it was on when somebody comes or goes.
+    fn keep_row(&mut self) {
+        let Some(on) = self.pages.last().and_then(|o| o.on) else { return };
+        let rows = self.party_rows();
+        let Some(open) = self.pages.last_mut() else { return };
+        if rows.get(open.at).is_none_or(|r| r.1 != Some(on)) {
+            open.turn = 0;
+            open.at = rows.iter().position(|r| r.1 == Some(on)).unwrap_or(0);
+        }
     }
 
     /// Which friend a row of the page of friends is about.
