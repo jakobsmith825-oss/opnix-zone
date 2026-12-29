@@ -199,7 +199,7 @@ pub(super) fn gunship(team: u8) -> Vec<Piece> {
     }
     // Steps up its sides, and rails to hold on to.
     for s in [-1.0f32, 1.0] {
-        for (x, y, z) in [(0.6, 0.7, -0.33), (0.6, 1.28, -0.07), (0.54, 0.62, -1.63)] {
+        for (x, y, z) in [(0.6, 0.7, -0.33), (0.6, 1.28, -0.07), (0.6, 0.98, -0.98), (0.54, 0.62, -1.63)] {
             m = m.cube(steel, [s * x, y - 0.02, z], [0.24, 0.035, 0.24]).cube(dark, [s * (x - 0.06), y - 0.09, z], [0.1, 0.1, 0.05]);
         }
         m = m.tube(steel, [s * 0.5, 1.84, -0.7], [s * 0.5, 1.84, 0.3], 0.03);

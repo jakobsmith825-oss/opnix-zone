@@ -670,6 +670,10 @@ pub struct WeaponState {
     pub mods: [Option<(ModKind, u8)>; MOD_SLOTS],
     #[serde(default)]
     pub progression: Option<crate::weapon_progression::WeaponProgression>,
+    /// The horde's Hair Trigger: works as if it had at least two levels of capacitor and one of
+    /// heavy, whatever its mod slots hold.
+    #[serde(default)]
+    pub hair: bool,
 }
 
 impl WeaponState {
@@ -710,7 +714,7 @@ impl WeaponState {
 }
 
 fn default_state() -> WeaponState {
-    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], purchased: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None }
+    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], purchased: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None, hair: false }
 }
 
 /// Final numbers for one weapon after attachments, ammunition and mods.
@@ -812,7 +816,14 @@ pub fn resolve(def: &WeaponDef, state: &WeaponState, table: &AttachmentTable) ->
         }
     }
     let ammo = ammo_for(def.caliber).get(state.equipped[slot::AMMO] as usize).copied().unwrap_or(STANDARD);
-    let level = |kind| state.mod_level(kind) as f32;
+    let level = |kind| {
+        let least = match kind {
+            ModKind::Capacitor if state.hair => 2,
+            ModKind::Heavy if state.hair => 1,
+            _ => 0,
+        };
+        state.mod_level(kind).max(least) as f32
+    };
     let progression = state.progression.unwrap_or_default();
     let upgraded = |track| progression.multiplier(track);
     Resolved {

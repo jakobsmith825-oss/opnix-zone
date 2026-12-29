@@ -668,6 +668,13 @@ pub fn run_war(
         bursts.clear();
         return;
     }
+    // Whoever has left takes nothing up again in somebody else's name.
+    let here: Vec<u8> = players.iter().map(|(p, ..)| p.id).collect();
+    state.war.funds.retain(|(id, _)| here.contains(id));
+    state.war.deploy.retain(|(id, _)| here.contains(id));
+    for work in state.war.works.iter_mut().filter(|w| w.owner != vehicle::EMPTY && !here.contains(&w.owner)) {
+        work.owner = vehicle::EMPTY;
+    }
     for (player, ..) in &players {
         if !state.war.funds.iter().any(|(p, _)| *p == player.id) {
             state.war.funds.push((player.id, START_FUNDS));
@@ -705,11 +712,14 @@ pub fn run_war(
     // Coming down.
     let mut lost: Vec<(u16, u8)> = Vec::new();
     for t in traces.read() {
+        // (Nor with a stray bullet; it still stops there.)
+        let side = state.roster.iter().find(|r| r.id == t.by).map(|r| r.team);
         let hit = state.war.works.iter().flat_map(|w| w.boxes().map(|b| (w.id, b)))
             .filter_map(|(id, b)| b.ray(t.origin, t.dir, t.reach + 0.3).map(|(d, _)| (d, id)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((d, id)) = hit
             && d > t.reach - 0.6
+            && state.war.works.iter().any(|w| w.id == id && Some(w.team) != side)
             && state.war.wreck(id, t.damage * CHIP)
         {
             lost.push((id, t.by));
@@ -720,6 +730,10 @@ pub fn run_war(
             let work = state.war.works[i];
             // Nobody wrecks their own side's works with a stray grenade.
             if work.team == b.team {
+                continue;
+            }
+            // Nor drives over one of their own guns with somebody at it.
+            if b.team == RAM && state.war.vehicles.iter().any(|v| v.work == work.id && v.crewed()) && state.roster.iter().any(|r| r.id == b.by && r.team == work.team) {
                 continue;
             }
             let gap = work.boxes().map(|x| (x.closest(b.at) - b.at).length()).fold(work.at.distance(b.at) - 1.0, f32::min).max(0.0);
@@ -739,6 +753,9 @@ pub fn run_war(
         fx.write(FxEvent::Sound { sfx: Sfx::Debris, at: Some(work.at) });
         // Its gun goes with it.
         for v in state.war.vehicles.iter_mut().filter(|v| v.work == id) {
+            if v.hp > 0.0 && by != vehicle::EMPTY {
+                v.hurt_by = by;
+            }
             v.hp = 0.0;
         }
         let from = state.roster.iter().find(|r| r.id == by).map(|r| r.team);

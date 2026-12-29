@@ -320,7 +320,7 @@ fn load(mut class: ResMut<Class>, settings: Res<Settings>, (content, catalog): (
 }
 
 fn toggle(controls: Res<Controls>, rules: Res<Rules>, state: Res<MatchState>, mut screen: ResMut<Screen>, mut request: ResMut<FocusRequest>, mut class: ResMut<Class>) {
-    if controls.loadout && rules.pvp && *screen == Screen::None && state.phase == Phase::Live {
+    if controls.loadout && rules.pvp && !rules.extract && *screen == Screen::None && state.phase == Phase::Live {
         *screen = Screen::Loadout;
         request.0 = Some(Act::ClassPick(class.active as u8));
     }

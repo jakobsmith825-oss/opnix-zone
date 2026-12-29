@@ -428,6 +428,7 @@ impl Steady {
 struct Body {
     stance: u8,
     hold_fire: bool,
+    hold_jump: bool,
     sway_time: f32,
     sway: Vec2,
     /// How long the crouch button has been down, and whether this press already acted.
@@ -512,7 +513,7 @@ fn drive_player(
     // A new match (or a rejoin) is a new body: nothing carries over - not a crouch, not a held trigger.
     if *whose != Some(entity) {
         *whose = Some(entity);
-        *body = Body { hold_fire: true, crouch_was: controls.crouch_held, ..default() };
+        *body = Body { hold_fire: true, hold_jump: true, crouch_was: controls.crouch_held, ..default() };
         *steady = Steady::default();
         input.stance = stance::STAND;
         input.lean = 0;
@@ -530,6 +531,7 @@ fn drive_player(
         input.interact = false;
         // The click that closes a menu must not also fire the gun.
         body.hold_fire = true;
+        body.hold_jump = true;
         body.crouch_was = controls.crouch_held;
         if !health.alive() {
             body.stance = stance::STAND;
@@ -541,6 +543,9 @@ fn drive_player(
     if !controls.fire {
         body.hold_fire = false;
     }
+    if !controls.jump {
+        body.hold_jump = false;
+    }
     let dt = time.delta_secs();
 
     stance_from_buttons(&mut body, controls.crouch_held, controls.prone, dt);
@@ -549,7 +554,7 @@ fn drive_player(
         body.stance = stance::STAND;
     }
     // Jump from low: vault whatever is in front if there is something, else stand up.
-    let mut jump = controls.jump && body.stance == stance::STAND;
+    let mut jump = controls.jump && !body.hold_jump && body.stance == stance::STAND;
     if controls.jump_pressed && body.stance != stance::STAND && mover.vault.is_none() {
         let wish = Quat::from_rotation_y(input.yaw) * Vec3::new(controls.movement.x, 0.0, -controls.movement.y);
         let dir = if wish.length() > 0.2 { wish } else { Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z };

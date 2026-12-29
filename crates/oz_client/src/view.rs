@@ -493,7 +493,7 @@ fn dress_held_gear(
     held.0 = Some(look);
     commands.entity(root).despawn_related::<Children>();
     let pose = Transform::from_xyz(0.0, 0.021, -0.04).with_scale(Vec3::splat(0.27));
-    let model = commands.spawn((pose, ChildOf(root))).id();
+    let model = commands.spawn((pose, Visibility::Inherited, ChildOf(root))).id();
     art.spawn(&mut commands, model, models.get(look, &art, &mut meshes));
 }
 

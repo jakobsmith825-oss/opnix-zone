@@ -70,6 +70,7 @@ pub(crate) struct RobotMeshes {
     foot: Baked,
     pub(crate) torso: Baked,
     pub(crate) head: Baked,
+    aerial: Baked,
     /// Left and right arm, separately so either can be shot off.
     pub(crate) arms: [Baked; 2],
     /// The same arm in two pieces, bending at the elbow.
@@ -121,6 +122,10 @@ pub struct Pose {
     /// In a vehicle: 1 sitting in it, 2 standing at its gun; and both hands busy with it.
     pub seated: u8,
     pub unarmed: bool,
+    /// Where the boots of somebody sitting are, over their seat's foot.
+    pub sole: Option<f32>,
+    /// Under a roof too low for antennae (or on the way there).
+    pub low: bool,
     /// Which way the vehicle or its gun turns the body, and where it wants the hands: both from
     /// this robot's feet, facing where it looks.
     pub frame: Option<Quat>,
@@ -154,7 +159,7 @@ pub struct Rig {
     /// Going from seat to seat: where from, and for how long; and the seat it is in.
     hop: Vec3,
     hopping: f32,
-    ride: Option<(u16, usize)>,
+    pub(crate) ride: Option<(u16, usize)>,
     /// On the way into a vehicle or out of it.
     pub(crate) board: Option<crate::war::board::Boarding>,
     /// How long it has hung under a parachute (0: not at all), and has been falling like one.
@@ -178,6 +183,7 @@ pub struct Rig {
     magazine: Entity,
     pub(crate) torso: Entity,
     pub(crate) head: Entity,
+    aerial: Entity,
     pub(crate) aim: Entity,
     pub(crate) arms: [Entity; 2],
     pub(crate) gun: Entity,
@@ -402,18 +408,23 @@ fn head_model(team: Paint, light: Paint) -> BlockModel {
         .rotated([90.0, 0.0, 0.0])
         .cylinder(Paint::Gold, [0.165, 0.15, -0.12], [0.025, 0.02, 0.025])
         .rotated([90.0, 0.0, 0.0])
-        // Rabbit-ear antennae.
-        .segment(Paint::Metal, [-0.05, 0.31, 0.0], [-0.16, 0.5, 0.02], 0.014)
-        .segment(Paint::Metal, [0.05, 0.31, 0.0], [0.15, 0.53, 0.02], 0.014)
-        .shard(light, [-0.16, 0.5, 0.02], [0.035, 0.035, 0.035])
-        .shard(light, [0.15, 0.53, 0.02], [0.035, 0.035, 0.035])
         .cube(Paint::Dark, [0.0, 0.315, 0.0], [0.12, 0.02, 0.08])
         // Team light bars down both sides of the set.
         .cube(light, [0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
         .cube(light, [-0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
-        // A team marker floating over the head, readable across the map.
-        .shard(light, [0.0, 0.66, 0.0], [0.035, 0.045, 0.035])
 }
+
+/// Rabbit-ear antennae, and a team marker floating over the head, readable across the map: from
+/// where they stand on the head, for they slide in under a low roof.
+fn aerial_model(light: Paint) -> BlockModel {
+    BlockModel::new()
+        .segment(Paint::Metal, [-0.05, 0.0, 0.0], [-0.16, 0.19, 0.02], 0.014)
+        .segment(Paint::Metal, [0.05, 0.0, 0.0], [0.15, 0.22, 0.02], 0.014)
+        .shard(light, [-0.16, 0.19, 0.02], [0.035, 0.035, 0.035])
+        .shard(light, [0.15, 0.22, 0.02], [0.035, 0.035, 0.035])
+        .shard(light, [0.0, 0.35, 0.0], [0.035, 0.045, 0.035])
+}
+const AERIAL: Vec3 = Vec3::new(0.0, 0.31, 0.0);
 
 fn torso_model(team: Paint, light: Paint) -> BlockModel {
     BlockModel::new()
@@ -492,6 +503,7 @@ fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<
                 magazine: art.bake(&BlockModel::new().cube(Paint::Dark, [0.0, 0.05, -0.02], [0.035, 0.17, 0.07]).cube(Paint::Gold, [0.0, 0.14, -0.02], [0.022, 0.015, 0.05]), &mut meshes),
                 torso: art.bake(&torso_model(paint, light), &mut meshes),
                 head: art.bake(&head_model(paint, light), &mut meshes),
+                aerial: art.bake(&aerial_model(light), &mut meshes),
                 arms: [art.bake(&arm_model(paint, light, false), &mut meshes), art.bake(&arm_model(paint, light, true), &mut meshes)],
                 faces: (0..face::COUNT).map(|f| art.bake(&face_model(f), &mut meshes)).collect(),
                 star: art.bake(&crate::dizzy::star_model(), &mut meshes),
@@ -541,6 +553,7 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
     }
     let torso = joint(commands, art, hips, Vec3::Y * 0.06, Some(&m.torso));
     let head = joint(commands, art, torso, Vec3::Y * NECK, Some(&m.head));
+    let aerial = joint(commands, art, head, AERIAL, Some(&m.aerial));
     let faces: [Entity; face::COUNT] = std::array::from_fn(|f| {
         let entity = joint(commands, art, head, Vec3::ZERO, Some(&m.faces[f]));
         commands.entity(entity).insert(if f == face::SMILE { Visibility::Inherited } else { Visibility::Hidden });
@@ -556,6 +569,7 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
     Rig {
         hop: Vec3::ZERO,
         hopping: 9.0,
+        aerial,
         ride: None,
         board: None,
         chute: 0.0,
@@ -859,7 +873,9 @@ fn pose_players(
             Some(_) => 2,
             None => 0,
         };
+        pose.sole = ride.and_then(|(kind, seat, _)| crate::war::board::sole(kind, seat));
         pose.unarmed = ride.is_some_and(|(.., gun)| gun != oz_sim::war::vehicle::Gun::Own);
+        pose.low = ride.is_some_and(|(kind, seat, _)| crate::war::board::low(kind, seat));
         // Climbing in and out: the body goes there from where it was, up over the side.
         let sat = state.war.seat(player.id).filter(|_| health.alive()).map(|(v, seat)| (v.id, seat));
         let world_from = transform.rotation;
@@ -893,16 +909,16 @@ fn pose_players(
                     rig.bail = (0.0, Quat::from_rotation_y(body.yaw) * Vec3::NEG_Z * body.speed.signum());
                     return None;
                 }
-                if let Some(back) = midway.filter(|b| !b.shift && (b.vehicle, b.seat, b.into) == (id, seat, !into)).filter(|_| body.hp > 0.0).and_then(|b| b.back(body.kind.spec().seats[seat].shut, feet)) {
+                if let Some(back) = midway.clone().filter(|b| !b.shift && (b.vehicle, b.seat, b.into) == (id, seat, !into)).filter(|_| body.hp > 0.0).and_then(|b| b.back(body.kind.spec().seats[seat].shut, feet)) {
                     return Some(back);
                 }
-                (body.hp > 0.0 && grounded && feet.length() < 12.0).then(|| crate::war::board::Boarding::new(id, body.kind, seat, body.turret - body.yaw, feet, into))
+                (body.hp > 0.0 && grounded && feet.length() < 12.0).then(|| crate::war::board::Boarding::new(id, body.kind, seat, body.turret - body.yaw, feet, into)).map(|new| if let Some(b) = midway.as_ref().filter(|_| !into) { new.from_midway(b) } else { new })
             });
             // From seat to seat: hand over hand, where there is anything to see of it.
             if let (Some((id, a)), Some((to, b)), true) = (from, sat, alive)
                 && id == to
             {
-                rig.board = hull(id).and_then(|(body, ..)| crate::war::board::Boarding::shift(id, body.kind, a, b));
+                rig.board = hull(id).and_then(|(body, ..)| crate::war::board::Boarding::shift(id, body.kind, a, b, body.turret - body.yaw)).map(|new| if let Some(b) = &midway { new.from_midway(b) } else { new });
             }
             (rig.hop, rig.hopping) = (Vec3::ZERO, if alive && rig.board.is_none() { 0.0 } else { 9.0 });
         }
@@ -1466,6 +1482,16 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
                     set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), shin, crewed);
                     set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), foot, crewed);
                 }
+            } else if let Some(sole) = pose.sole.filter(|_| sitting) {
+                // Boots on the floor of the cab.
+                for side in 0..2 {
+                    let joint = Vec3::new(if side == 0 { -0.12 } else { 0.12 }, -0.02, 0.0);
+                    let at = Vec3::new(if side == 0 { -0.14 } else { 0.14 }, sole + ANKLE, -0.46) - hips_at;
+                    let [thigh, shin, foot] = splayed(at - joint, 0.0);
+                    set(&mut transforms, rig.thighs[side], joint, thigh, crewed);
+                    set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), shin, crewed);
+                    set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), foot, crewed);
+                }
             } else if sitting {
                 // Knees up and feet flat on the floor.
                 for side in 0..2 {
@@ -1505,6 +1531,13 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
                     set(&mut transforms, rig.limbs[side][0], at_upper, upper, crewed);
                     set(&mut transforms, rig.limbs[side][1], at_fore, fore, crewed);
                 }
+            }
+        }
+        if let Ok(mut aerial) = transforms.get_mut(rig.aerial) {
+            let long = if pose.low { 0.12 } else { 1.0 };
+            if aerial.scale.y != long {
+                let near = aerial.scale.y + (long - aerial.scale.y) * (1.0 - (-dt * if pose.low { 11.0 } else { 4.0 }).exp());
+                aerial.scale = Vec3::new(1.0, if (near - long).abs() < 0.01 { long } else { near }, 1.0);
             }
         }
         if let Ok(mut v) = visibility.get_mut(rig.gun) {

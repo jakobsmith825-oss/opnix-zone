@@ -500,6 +500,8 @@ impl Plugin for KillCamPlugin {
         app.init_resource::<KillCam>()
             .add_event::<Past>()
             .add_systems(OnEnter(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
+            // (Cut off in the middle of one, it must not go on holding the menus' input.)
+            .add_systems(OnExit(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
             .add_systems(First, put_back)
             .add_systems(Update, (record_machines, rewind.in_set(Rewind)).chain().in_set(ClientSet::Present).before(crate::view::FollowPlayer).run_if(in_state(MatchPhase::Active)))
             .add_systems(Update, bait.run_if(in_state(MatchPhase::Active)))
@@ -518,7 +520,9 @@ fn record(
 ) {
     let now = time.elapsed_secs();
     let live = state.phase == Phase::Live;
-    if !live {
+    // The kill that wins it counts like any other, and is filmed to its end.
+    let last = *was_live && state.phase == Phase::Won;
+    if !live && !last {
         events.clear();
         *was_live = false;
         return;
@@ -622,6 +626,7 @@ fn record(
         let blasts = cam.blasts.iter().filter(|b| window(b.0)).copied().collect();
         cam.best = Some(Clip { frames, shots, kills, machines, blasts, victim, death, killer, title });
     }
+    *was_live = live || cam.capture.is_some();
     while cam.frames.front().is_some_and(|f| f.t < now - KEEP) {
         cam.frames.pop_front();
     }
@@ -727,8 +732,10 @@ fn run(
     mut furniture: Query<(&ReplayUi, &mut BackgroundColor), Without<FadeOut>>,
     mut fades: Query<(Entity, &mut FadeOut, &mut BackgroundColor), Without<ReplayUi>>,
     (mut sparks, leftovers): (ResMut<crate::particles::Sparks>, Leftovers),
-    (hulls, mut past, map, statics): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, EventWriter<Past>, Res<Map>, Res<Statics>),
+    (hulls, mut past, map, statics, screen): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, EventWriter<Past>, Res<Map>, Res<Statics>, Res<crate::ui::Screen>),
 ) {
+    // A menu that stops the clock ends the replay: it would hold that menu's input for good.
+    let menus = screen.is_settings() || matches!(*screen, crate::ui::Screen::Pause | crate::ui::Screen::Help);
     let now = time.elapsed_secs();
     // (In real time on a slow machine too, or the respawn would come before the shot does.)
     let dt = time.delta_secs().min(0.25);
@@ -769,6 +776,7 @@ fn run(
     // The match is won: the play of the match loops behind the end screen.
     if state.phase == Phase::Won
         && cam.replay.is_none()
+        && cam.capture.is_none()
         && let Some(clip) = cam.best.take()
     {
         let ghosts = spawn_ghosts(&mut commands, &art, &parts, &content, &mut guns, &mut meshes, &clip.frames, clip.death - FINALE_BEFORE, clip.death + FINALE_AFTER);
@@ -792,6 +800,7 @@ fn run(
     // Start once we know who did it.
     if let Some(died) = cam.pending
         && cam.replay.is_none()
+        && !menus
         && now - died >= DELAY
     {
         let killer = death.killer.filter(|k| *k != me.id);
@@ -832,7 +841,7 @@ fn run(
     if replay.finale && replay.clock >= replay.end {
         // Round again.
         replay.clock = cam.frames.front().map_or(replay.death - FINALE_BEFORE, |f| f.t);
-    } else if !replay.finale && (replay.clock >= replay.end || (replay.shown > 0.2 && (controls.jump_pressed || controls.ui.accept))) {
+    } else if !replay.finale && (replay.clock >= replay.end || menus || (replay.shown > 0.2 && (controls.jump_pressed || controls.ui.accept))) {
         // Over, or skipped: back to our own eyes, through black, and the respawn comes.
         cam.replay = Some(replay);
         finish(&mut cam, &mut view, &mut commands, &mut robots);
@@ -903,6 +912,8 @@ fn run(
         // In a vehicle: sitting or standing in it, hands on what they work.
         let ride = seat.filter(|_| s.alive);
         pose.seated = ride.map_or(0, |(_, kind, seat)| if crate::war::board::sits(kind, seat) { 1 } else { 2 });
+        pose.sole = ride.and_then(|(_, kind, seat)| crate::war::board::sole(kind, seat));
+        pose.low = ride.is_some_and(|(_, kind, seat)| crate::war::board::low(kind, seat));
         pose.unarmed = ride.is_some_and(|(_, kind, seat)| kind.spec().seats[seat].gun != Gun::Own);
         let back = transform.rotation.inverse();
         let hull = |id: u16| hulls.iter().find(|(b, ..)| b.id == id);

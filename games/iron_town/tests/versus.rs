@@ -3158,3 +3158,46 @@ fn a_grenade_at_their_feet_kills_and_the_blast_spares_the_shooter() {
     assert!(left <= 0.0, "a grenade 1.5 m away left the target on {left:.0}");
     assert!(app.world().get::<Health>(me).unwrap().hp > 99.0, "the shooter is out of the blast");
 }
+
+/// Two streaks that take as many kills both come.
+#[test]
+fn streaks_that_cost_the_same_are_both_earned() {
+    use oz_sim::killstreak::{STREAKS, earned_at};
+    for a in STREAKS.iter() {
+        for b in STREAKS.iter().filter(|b| b.id > a.id) {
+            let mut got = Vec::new();
+            for kills in 1..=a.kills.max(b.kills) {
+                got.extend(earned_at(&[a.id, b.id, 0], kills, false).map(|d| d.id));
+            }
+            got.sort();
+            let mut both = vec![a.id, b.id];
+            both.sort();
+            assert_eq!(got, both, "{} and {}", a.name, b.name);
+        }
+    }
+}
+
+/// Away with a slow gun and out again: it is ready no sooner.
+#[test]
+fn swapping_does_not_speed_up_a_slow_gun() {
+    let mut app = app();
+    start(&mut app, MatchSetup::offline(deathmatch_rules(8), "TEST"));
+    let slow = app.world().resource::<Content>().weapons.iter().position(|w| w.class == oz_core::arsenal::GunClass::Sniper).unwrap() as u8;
+    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: slow, secondary: 0, perk: 0, gear: 0, parts: None, streaks: [0; 3] }) });
+    lobby(&mut app, LobbyAction::Start);
+    run_for(&mut app, 6.5);
+    assert_eq!(phase(&app), Phase::Live);
+    let hold = |app: &mut App, weapon: u8, seconds: f32| {
+        app.world_mut().query_filtered::<&mut PlayerInput, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().weapon = weapon;
+        run_for(app, seconds);
+    };
+    hold(&mut app, slow, 1.0);
+    app.world_mut().query_filtered::<&mut Health, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().hp = 9000.0;
+    app.world_mut().query_filtered::<&mut Arsenal, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().cooldown = 3.0;
+    hold(&mut app, 0, 0.9);
+    let left = |app: &mut App| app.world_mut().query_filtered::<&Arsenal, With<LocalPlayer>>().single(app.world_mut()).unwrap().cooldown;
+    assert!(left(&mut app) < 0.1, "the sidearm waits for the rifle");
+    hold(&mut app, slow, 0.1);
+    let still = left(&mut app);
+    assert!((1.6..2.3).contains(&still), "ready again in {still}");
+}

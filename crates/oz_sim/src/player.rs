@@ -956,6 +956,8 @@ pub struct Arsenal {
     pub weapons: Vec<WeaponState>,
     pub current: u8,
     pub cooldown: f32,
+    /// The gun last put away before it could fire again, and the seconds it still needs.
+    pub resting: (u8, f32),
     /// Seconds of reload remaining; 0 = not reloading.
     pub reload: f32,
     /// Total length of the reload in progress (for animation).
@@ -1496,12 +1498,18 @@ pub fn vitals(
                 continue;
             }
             // The other team's base is off limits: no camping where people spawn.
-            if rules.pvp && !rules.hunt && !rules.bomb && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
+            if rules.pvp && !rules.hunt && !rules.bomb && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) && transform.translation.y < map.height(transform.translation.x, transform.translation.z) + 14.0 {
                 if player.trespass == 0.0 {
                     fx.write(FxEvent::tell(player.id, "RESTRICTED AREA - LEAVE THE ENEMY BASE"));
                 }
                 player.trespass += dt;
-                if player.trespass > 2.0 {
+                let inside = state.war.vehicles.iter().position(|v| v.seats.iter().enumerate().any(|(s, who)| *who == player.id && v.spec().seats[s].shut));
+                if let Some(i) = inside.filter(|_| player.trespass > 2.0) {
+                    // Armour is no way round it: that wears away instead.
+                    let v = &mut state.war.vehicles[i];
+                    v.hp -= v.spec().hp * 0.15 * dt;
+                    v.calm = 0.0;
+                } else if player.trespass > 2.0 {
                     damage_player(&mut health, &mut player, 40.0 * dt, None, &mut state, &mut fx);
                 }
             } else {

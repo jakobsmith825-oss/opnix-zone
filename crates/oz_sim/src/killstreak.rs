@@ -190,10 +190,10 @@ fn cycle_length(choices: &[u8; 3], hardline: bool) -> u16 {
     choices.iter().filter_map(|id| def(*id)).map(|reward| kills_needed(reward, hardline)).max().unwrap_or(1)
 }
 
-pub fn earned_at(choices: &[u8; 3], progress: u16, hardline: bool) -> Option<&'static StreakDef> {
-    let cycle = cycle_length(choices, hardline);
-    let step = progress.checked_sub(1)? % cycle + 1;
-    STREAKS.iter().find(|reward| choices.contains(&reward.id) && kills_needed(reward, hardline) == step)
+/// What a kill earns: every chosen streak that takes just this many.
+pub fn earned_at(choices: &[u8; 3], progress: u16, hardline: bool) -> impl Iterator<Item = &'static StreakDef> {
+    let step = progress.checked_sub(1).map_or(0, |p| p % cycle_length(choices, hardline) + 1);
+    STREAKS.iter().filter(move |reward| step > 0 && choices.contains(&reward.id) && kills_needed(reward, hardline) == step)
 }
 
 pub fn next_reward(choices: &[u8; 3], progress: u16, hardline: bool) -> Option<(&'static StreakDef, u16)> {

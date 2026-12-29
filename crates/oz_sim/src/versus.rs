@@ -459,7 +459,8 @@ pub fn update_roster(
                 player.streak = player.streak.saturating_add(1);
                 if earns_reward && let Some(progress) = player.streak_progress.checked_add(1) {
                     player.streak_progress = progress;
-                    if let Some(def) = crate::killstreak::earned_at(&player.streaks, progress, crate::killstreak::hardline(&content, &player)) {
+                    let (streaks, hardline) = (player.streaks, crate::killstreak::hardline(&content, &player));
+                    for def in crate::killstreak::earned_at(&streaks, progress, hardline) {
                         crate::killstreak::push(&mut player.rewards, def.id);
                         fx.write(FxEvent::Streak { player: id, reward: def.id });
                     }

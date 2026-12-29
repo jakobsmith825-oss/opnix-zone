@@ -841,6 +841,15 @@ pub fn drive_vehicles(
     }
 }
 
+/// Nothing between the middle of a vehicle and somebody standing at `p` (the far side of a wall
+/// is no place to get out).
+fn way_clear(statics: &StaticWorld, v: &Vehicle, p: Vec3) -> bool {
+    let from = v.pos + Vec3::Y * v.spec().half.y.max(1.1);
+    let way = p + Vec3::Y * 1.2 - from;
+    let far = way.length();
+    statics.raycast(from, way / far.max(1e-3), far).is_none()
+}
+
 /// Somewhere to stand beside a vehicle.
 fn step_out(map: &GameMap, statics: &StaticWorld, vehicles: &[Vehicle], v: &Vehicle, seat: usize) -> Vec3 {
     let half = v.spec().half;
@@ -848,8 +857,12 @@ fn step_out(map: &GameMap, statics: &StaticWorld, vehicles: &[Vehicle], v: &Vehi
     // Out of something flying: clear of it, into the air (a parachute does the rest).
     if v.aloft() && v.pos.y > ground_under(map, statics, v.pos.x, v.pos.z, v.pos.y) + 2.0 {
         let edge = map.recipe.half_extent - 4.0;
-        let out = v.pos + Quat::from_rotation_y(v.yaw) * Vec3::new(side * (half.x + 1.3), 0.0, 0.0) - Vec3::Y * 0.8;
-        return out.clamp(Vec3::new(-edge, f32::MIN, -edge), Vec3::new(edge, f32::MAX, edge));
+        let beside = |x: f32, y: f32, z: f32| (v.pos + Quat::from_rotation_y(v.yaw) * Vec3::new(x, y, z)).clamp(Vec3::new(-edge, f32::MIN, -edge), Vec3::new(edge, f32::MAX, edge));
+        let (x, z) = (half.x + 1.3, half.z + 1.3);
+        return [beside(side * x, -0.8, 0.0), beside(-side * x, -0.8, 0.0), beside(0.0, -2.2, 0.0), beside(0.0, -0.8, z), beside(0.0, -0.8, -z)]
+            .into_iter()
+            .find(|p| !statics.blocked(p.x, p.z, p.y, 1.8, 0.4) && way_clear(statics, v, *p))
+            .unwrap_or(beside(0.0, half.y * 2.0 + 0.3, 0.0));
     }
     let (x, z) = (half.x + 0.7, half.z + 0.7);
     // Down the ramp from the back of a carrier.
@@ -860,7 +873,7 @@ fn step_out(map: &GameMap, statics: &StaticWorld, vehicles: &[Vehicle], v: &Vehi
             let p = v.pos.xz() + turned(Vec2::new(x, z), v.yaw);
             Vec3::new(p.x, ground_under(map, statics, p.x, p.y, v.pos.y + 1.0), p.y)
         })
-        .find(|p| map.in_bounds(p.x, p.z) && !statics.blocked(p.x, p.z, p.y + 0.05, 1.6, 0.35) && (p.y - v.pos.y).abs() < 2.0 && !vehicles.iter().any(|o| o.id != v.id && o.hp >= 0.0 && o.solid().touches(p.x, p.z, 0.35)))
+        .find(|p| map.in_bounds(p.x, p.z) && !statics.blocked(p.x, p.z, p.y + 0.05, 1.6, 0.35) && (p.y - v.pos.y).abs() < 2.0 && way_clear(statics, v, *p) && !vehicles.iter().any(|o| o.id != v.id && o.hp >= 0.0 && o.solid().touches(p.x, p.z, 0.35)))
         .unwrap_or(v.pos + Vec3::Y * (half.y * 2.0 + 0.1))
 }
 
@@ -980,9 +993,11 @@ pub fn wear_vehicles(
             booms.push((v.pos, v.team, v.hurt_by, i as u8));
             continue;
         }
-        v.idle = if v.aloft { 0.0 } else { v.idle + dt };
+        // (Wherever it is: one caught up on something must not hang there for good.)
+        v.idle += dt;
         if v.hp == 0.0 && v.idle > 14.0 {
             v.hp = -1.0;
+            (v.aloft, v.vel) = (false, Vec3::ZERO);
         }
         if v.hp < 0.0
             && v.kind.mobile()

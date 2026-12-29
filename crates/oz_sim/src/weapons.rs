@@ -302,6 +302,7 @@ pub fn fire_weapons(
         // Plain reborrow so separate fields can be borrowed at once.
         let arsenal = &mut *arsenal;
         arsenal.cooldown = (arsenal.cooldown - dt).max(0.0);
+        arsenal.resting.1 = (arsenal.resting.1 - dt).max(0.0);
         let reload_held = input.held(buttons::RELOAD);
         let reload_pressed = reload_held && !player.reload_held;
         player.reload_held = reload_held;
@@ -472,6 +473,11 @@ pub fn fire_weapons(
 
         // Weapon swap (handling makes it quicker).
         if input.weapon != arsenal.current && arsenal.owns(input.weapon as usize) {
+            // Putting a slow gun away and drawing it again makes it no faster.
+            let rest = if arsenal.resting.0 == input.weapon { arsenal.resting.1 } else { 0.0 };
+            if arsenal.cooldown >= arsenal.resting.1 || rest > 0.0 {
+                arsenal.resting = (arsenal.current, arsenal.cooldown);
+            }
             arsenal.current = input.weapon;
             arsenal.reload = 0.0;
             arsenal.burst = 0;
@@ -480,7 +486,7 @@ pub fn fire_weapons(
                 Some(PerkEffect::Handling(scale)) => scale,
                 _ => 1.0,
             };
-            arsenal.cooldown = SWAP_TIME / (handling * quick).max(0.3);
+            arsenal.cooldown = (SWAP_TIME / (handling * quick).max(0.3)).max(rest);
         }
         let index = arsenal.current as usize;
         let Some(def) = content.weapons.get(index) else {
@@ -766,7 +772,9 @@ pub fn fire_weapons(
                 crate::fire::ignite_player(&mut player, burn, BURN_SECONDS, attacker.id);
             }
             // Limbs soak their share and can come off; the robot takes the rest scaled by where it was hit.
-            crate::player::wound_limb(&mut player, part, damage, attacker.id, &mut fx);
+            if player.protect <= 0.0 && crate::war::crew::exposed(&state, player.id) {
+                crate::player::wound_limb(&mut player, part, damage, attacker.id, &mut fx);
+            }
             player.last_hit = part;
             // Falloff is already in `damage` (range 0 leaves it alone): this adds the part,
             // the pellet cap on the head, and the sniper's lethal headshot.

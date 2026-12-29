@@ -335,6 +335,11 @@ fn getting_out_is_never_into_a_wall() {
         if let Err(e) = stands(&mut f, ME) {
             bad.push(format!("{:?} at {at} yaw {yaw:.2}: {e}", f.v(id).kind));
         }
+        // Nor on the far side of one.
+        let (from, to) = (f.v(id).pos + Vec3::Y * half.y.max(1.1), f.at(ME) + Vec3::Y * 1.2);
+        if statics.raycast(from, (to - from).normalize(), from.distance(to)).is_some() {
+            bad.push(format!("{:?} at {at} yaw {yaw:.2}: through a wall to {to}", f.v(id).kind));
+        }
         tried += 1;
     }
     assert!(bad.is_empty(), "{} of {tried} exits are bad:\n{}", bad.len(), bad.join("\n"));
@@ -1309,4 +1314,125 @@ fn battle_between_bots(rules: Rules, long: f32) {
     assert!(works.len() >= 5, "nobody digs in: {}", works.len());
     assert!(worst_idle.0 < 60.0, "stood about for {:.0} s: {}", worst_idle.0, worst_idle.1);
     let _ = (Gun::None, wrecks);
+}
+
+/// Shot down against a building: it comes down all the same, and is replaced in the end.
+#[test]
+fn wrecks_do_not_hang_on_walls() {
+    let mut f = Field::new();
+    let id = f.vehicle(Kind::Scout, f.team(ME));
+    let statics = f.map.statics();
+    let points: Vec<Vec3> = f.state().obj.points.iter().map(|p| p.at).collect();
+    let mut rng = Rng::new(4);
+    let mut tried = 0;
+    while tried < 6 {
+        // Its body beside something four metres up or more, its rotor over the top of it.
+        let p = points[rng.below(points.len())].xz() + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(4.0, 50.0);
+        let ground = f.map.height(p.x, p.y);
+        let beside = !statics.blocked(p.x, p.y, ground + 0.3, 12.0, 1.6) && statics.blocked(p.x, p.y, ground + 4.5, 0.5, 2.6);
+        if !beside {
+            continue;
+        }
+        tried += 1;
+        f.edit(id, |v| (v.pos, v.hp, v.burning, v.aloft, v.idle, v.power, v.vel) = (Vec3::new(p.x, ground + 9.0, p.y), 0.0, 1.0, true, 0.0, 0.5, Vec3::ZERO));
+        f.step(6.0);
+        let v = f.v(id).clone();
+        assert!(!v.aloft, "a wreck hangs at {} over {ground}", v.pos);
+        f.step(9.0);
+        assert!(f.v(id).hp < 0.0, "a wreck lies at {} for good", v.pos);
+    }
+}
+
+/// Behind armour a blast takes nobody's leg off; out in the open it does.
+#[test]
+fn armour_keeps_its_crew_whole() {
+    let mut f = Field::new();
+    let (mine, theirs) = (f.team(ME), f.team(FOE));
+    let there = f.range(4.0, 20.0);
+    let id = f.vehicle(Kind::Tank, mine);
+    f.park(id, there, 0.0);
+    f.board(ME, id);
+    f.put(FRIEND, there + Vec3::new(4.0, 0.0, 2.5));
+    f.with_mut::<Health>(FRIEND, |h| *h = Health::full(500.0));
+    let at = there + Vec3::new(3.0, 0.6, 0.0);
+    f.app.world_mut().send_event(Burst { at, radius: 7.0, damage: 330.0, by: FOE, team: theirs, look: oz_sim::prelude::ShotLook::Shell });
+    f.step(0.2);
+    assert_eq!(f.get::<Player>(ME).lost, 0, "a leg gone inside a tank");
+    assert!(f.alive(ME) && f.v(id).hp > 0.0);
+}
+
+/// Puts one up on the first open, level ground there is, with a clear view of it from -z.
+fn built(f: &mut Field, who: u8, kind: WorkKind) -> (u16, Vec3) {
+    let statics = f.map.statics();
+    for i in 0..90 * 90 {
+        let at = f.map.ground(-225.0 + (i % 90) as f32 * 5.0, -200.0 + (i / 90) as f32 * 4.6);
+        if statics.blocked(at.x, at.z, at.y + 0.4, 2.0, 5.0) || statics.raycast(at + Vec3::Y * 0.8, Vec3::NEG_Z, 14.0).is_some() {
+            continue;
+        }
+        f.put(who, at + Vec3::Z * 3.5);
+        if let Ok(id) = build(f, who, kind, at, 0.0) {
+            f.step(war::WORKS.iter().find(|w| w.kind == kind).unwrap().build + 0.5);
+            return (id, at);
+        }
+    }
+    panic!("nowhere for a {kind:?}");
+}
+
+/// Nobody shoots their own side's works down, and the other side's bring in what they should.
+#[test]
+fn bullets_spare_their_own_works() {
+    let mut f = Field::new();
+    let (work, there) = built(&mut f, ME, WorkKind::Nest);
+    f.step(0.3);
+    let shoot = |f: &mut Field, by: u8| {
+        for _ in 0..60 {
+            let b = f.war().works.iter().find(|w| w.id == work).and_then(|w| w.boxes().next());
+            let Some(b) = b else { return };
+            let middle = b.closest(there + Vec3::Y * 0.4);
+            let origin = middle + Vec3::new(0.0, 0.2, -12.0);
+            let to = middle - origin;
+            f.app.world_mut().send_event(Trace { by, origin, dir: to.normalize(), reach: b.ray(origin, to.normalize(), 30.0).map_or(to.length(), |(d, _)| d), damage: 60.0 });
+            f.step(FRAME);
+        }
+    };
+    shoot(&mut f, FRIEND);
+    assert!(f.war().works.iter().any(|w| w.id == work), "shot down by its own side");
+    let gun = f.war().vehicles.iter().find(|v| v.work == work).unwrap().id;
+    f.board(ME, gun);
+    let (kills, funds) = (f.get::<Player>(FOE).kills, f.war().funds(FOE));
+    shoot(&mut f, FOE);
+    f.step(0.3);
+    assert!(!f.war().works.iter().any(|w| w.id == work), "it stood up to everything");
+    assert!(!f.alive(ME) && f.get::<Player>(FOE).kills == kills + 1 && f.war().funds(FOE) > funds, "nothing for the gunner");
+}
+
+/// Armour is no way to camp in the other side's base, and no way to be stuck for good.
+#[test]
+fn armour_is_no_way_round_the_rules() {
+    let mut f = Field::new();
+    let (mine, theirs) = (f.team(ME), f.team(FOE));
+    let id = f.vehicle(Kind::Tank, mine);
+    f.board(ME, id);
+    let c = oz_sim::player::base_centre(&f.map, theirs).unwrap();
+    let there = f.map.ground(c.x, c.y);
+    f.park(id, there, 0.0);
+    f.step(4.0);
+    assert!(f.v(id).hp < f.v(id).spec().hp * 0.95, "a tank sits in the enemy base unhurt");
+    f.app.world_mut().send_event(CommandEvent { player: ME, command: PlayerCommand::SelfDestruct });
+    f.step(0.2);
+    assert!(!f.alive(ME) && f.war().seat(ME).is_none(), "no way out of a tank");
+}
+
+/// A seat somebody else had starts afresh.
+#[test]
+fn nothing_is_inherited_from_somebody_who_left() {
+    let mut f = Field::new();
+    let (work, _) = built(&mut f, FRIEND, WorkKind::Sandbags);
+    let (gone, team) = (f.entity(FRIEND), f.team(FRIEND));
+    f.app.world_mut().despawn(gone);
+    f.step(0.1);
+    f.add(FRIEND, team);
+    f.step(0.1);
+    assert_eq!(f.war().funds(FRIEND), oz_sim::war::START_FUNDS);
+    assert_ne!(f.war().works.iter().find(|w| w.id == work).unwrap().owner, FRIEND);
 }

@@ -2163,6 +2163,8 @@ fn survivors(
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let dt = sim_dt(&time);
+    // Whoever has left for good is nobody's to pick up (and their seat is somebody else's).
+    state.horde.survivors.retain(|s| players.iter().any(|(p, ..)| p.id == s.id));
     for (player, ..) in &players {
         if state.horde.survivor(player.id).is_none() {
             state.horde.survivors.push(Survivor::new(player.id));
@@ -3381,14 +3383,10 @@ fn perk_effects(time: Res<Time>, state: Res<MatchState>, mut players: Query<(&mu
         if s.has(perk::QUICKFIX) && arsenal.reload > 0.0 {
             arsenal.reload = (arsenal.reload - dt * 0.85).max(0.001);
         }
-        // Hair Trigger tops every gun up to capacitor 2 and heavy 1, never taking away mods
-        // bought at the mod bench.
-        if s.has(perk::HAIR_TRIGGER) {
-            for weapon in arsenal.weapons.iter_mut().filter(|w| w.owned) {
-                for (kind, floor) in [(ModKind::Capacitor, 2), (ModKind::Heavy, 1)] {
-                    while weapon.mod_level(kind) < floor && weapon.add_mod(kind) {}
-                }
-            }
+        // Hair Trigger works on every gun for as long as the perk is held, and takes no slots.
+        let hair = s.has(perk::HAIR_TRIGGER);
+        if arsenal.weapons.iter().any(|w| w.hair != hair) {
+            arsenal.weapons.iter_mut().for_each(|w| w.hair = hair);
         }
     }
 }

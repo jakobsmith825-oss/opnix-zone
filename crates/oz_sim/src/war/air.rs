@@ -79,7 +79,8 @@ impl Vehicle {
         let along = [-reach, 0.0, reach].map(|z| p.xz() + turned(Vec2::new(0.0, z), self.yaw));
         let feet = p.y + 0.25;
         let tall = half.y * 2.0 - 0.3;
-        let wing = air.span * 0.8;
+        // (A wreck's rotor breaks off on what it touches, instead of holding it up.)
+        let wing = if self.hp > 0.0 { air.span * 0.8 } else { half.x * 0.5 };
         along.iter().any(|q| statics.blocked(q.x, q.y, feet, tall, half.x * 0.9) || others.iter().any(|b| b.touches(q.x, q.y, half.x) && b.bottom() < feet + tall && b.top() > feet))
             || statics.blocked(p.x, p.z, p.y + air.high - 0.25, 0.5, wing)
             || others.iter().any(|b| b.touches(p.x, p.z, wing) && b.bottom() < p.y + air.high + 0.25 && b.top() > p.y + air.high - 0.25)

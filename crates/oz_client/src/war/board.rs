@@ -45,6 +45,8 @@ pub(crate) struct Boarding {
     from: Option<Vec3>,
     /// From one seat to another, all of it aboard.
     pub shift: bool,
+    /// Moving over by way of the hatches, out of this seat's.
+    hatches: Option<usize>,
 }
 
 /// Where that has got them.
@@ -102,15 +104,52 @@ fn climb(z: f32, out: f32, footholds: &[[f32; 2]], hole: Vec3, wide: f32, yaw: f
         under = [x, top];
         foot = 1 - foot;
     }
-    // Over the hole, legs in, then down with the hands on its rim.
-    let turn = Quat::from_rotation_y((IN + yaw) * 0.5);
-    let around = |x: f32, y: f32| hole + turn * v(x, y, 0.0);
-    way.push(Hold { step: 0, secs: 0.42, hips: hole + turn * v(0.0, 0.28, 0.1), yaw: (IN + yaw) * 0.5, lean: if top > 2.2 { 0.05 } else { 0.3 }, feet: [around(-0.1, -0.22), around(0.1, -0.18)], hands: [around(-wide, 0.1), around(wide, 0.1)], splay: 0.5 });
+    way.extend(sink(hole, wide, IN, yaw));
+    way
+}
+
+/// The same into a cockpit, which is only so deep: they sit down in it with their legs out ahead.
+fn settle(hole: Vec3, wide: f32, from: f32, yaw: f32, depth: f32) -> [Hold; 3] {
+    let [over, low, deep] = sink(hole, wide, from, yaw);
     let turn = Quat::from_rotation_y(yaw);
     let around = |x: f32, y: f32, z: f32| hole + turn * v(x, y, z);
-    way.push(Hold { step: 0, secs: 0.3, hips: around(0.0, -0.3, 0.0), yaw, lean: 0.05, feet: [around(-0.1, -1.1, -0.05), around(0.1, -1.1, -0.05)], hands: [around(-wide, 0.04, 0.0), around(wide, 0.04, 0.0)], splay: 0.15 });
-    way.push(Hold { step: 0, secs: 0.24, hips: around(0.0, -1.0, 0.0), yaw, lean: 0.0, feet: [around(-0.1, -1.7, -0.2), around(0.1, -1.7, -0.2)], hands: [around(-0.2, -0.3, -0.2), around(0.2, -0.3, -0.2)], splay: 0.0 });
+    [
+        Hold { feet: over.feet.map(|f| f.with_y(f.y.max(hole.y - depth))), ..over },
+        Hold { hips: around(0.0, (0.76 - depth).clamp(-0.3, 0.02), 0.06), lean: 0.12, feet: [around(-0.12, -depth, -0.24), around(0.12, -depth, -0.24)], splay: 0.2, ..low },
+        Hold { secs: 0.3, hips: around(0.0, -0.55, 0.1), lean: -0.05, feet: [around(-0.12, -depth, -0.46), around(0.12, -depth, -0.46)], hands: [around(-0.2, -0.22, -0.32), around(0.2, -0.22, -0.32)], ..deep },
+    ]
+}
+
+/// How deep a cockpit is, from its rim to the floor.
+fn depth(kind: Kind, seat: usize) -> f32 {
+    match (kind, seat) {
+        (Kind::Gunship, 0) => 1.14,
+        (Kind::Gunship, _) => 0.72,
+        _ => 0.78,
+    }
+}
+
+/// The way out over the side of one, and into it: a climb with somewhere to sit at the end of it.
+fn cockpit(mut way: Vec<Hold>, kind: Kind, seat: usize, hole: Vec3, wide: f32) -> Vec<Hold> {
+    way.truncate(way.len() - 3);
+    way.extend(settle(hole, wide, IN, 0.0, depth(kind, seat)));
     way
+}
+
+/// Over a hole of this radius, coming from where `from` faces, legs in, then down facing `yaw`
+/// with the hands on its rim.
+fn sink(hole: Vec3, wide: f32, from: f32, yaw: f32) -> [Hold; 3] {
+    let half = from + ((yaw - from + PI).rem_euclid(TAU) - PI) * 0.5;
+    let turn = Quat::from_rotation_y(half);
+    let around = |x: f32, y: f32| hole + turn * v(x, y, 0.0);
+    let over = Hold { step: 0, secs: 0.42, hips: hole + turn * v(0.0, 0.28, 0.1), yaw: half, lean: if hole.y > 2.2 { 0.05 } else { 0.3 }, feet: [around(-0.1, -0.22), around(0.1, -0.18)], hands: [around(-wide, 0.1), around(wide, 0.1)], splay: 0.5 };
+    let turn = Quat::from_rotation_y(yaw);
+    let around = |x: f32, y: f32, z: f32| hole + turn * v(x, y, z);
+    [
+        over,
+        Hold { step: 0, secs: 0.3, hips: around(0.0, -0.3, 0.0), yaw, lean: 0.05, feet: [around(-0.1, -1.1, -0.05), around(0.1, -1.1, -0.05)], hands: [around(-wide, 0.04, 0.0), around(wide, 0.04, 0.0)], splay: 0.15 },
+        Hold { step: 0, secs: 0.24, hips: around(0.0, -1.0, 0.0), yaw, lean: 0.0, feet: [around(-0.1, -1.7, -0.2), around(0.1, -1.7, -0.2)], hands: [around(-0.2, -0.3, -0.2), around(0.2, -0.3, -0.2)], splay: 0.0 },
+    ]
 }
 
 /// Turned round beside a bench or a doorway's edge on the left, and sat back onto it.
@@ -212,9 +251,9 @@ fn way(kind: Kind, seat: usize, side: f32, ring: f32) -> Vec<Hold> {
                 Hold { secs: 0.26, hips: v(-0.5, 1.28, -2.42), yaw: 0.0, lean: 0.05, feet: [v(-0.62, 0.88, -2.95), v(-0.38, 0.88, -2.95)], hands: [v(-0.7, 1.4, -2.8), v(-0.4, 1.4, -2.85)], ..start },
             ]
         }
-        (Kind::Gunship, 0) => climb(-0.2, -1.35, &[[-0.66, 0.7], [-0.62, 1.28], [-0.44, 1.92]], v(0.0, 1.92, -0.12), 0.34, 0.0),
-        (Kind::Gunship, _) => climb(-1.5, -1.3, &[[-0.6, 0.62], [-0.44, 1.52]], v(0.0, 1.52, -1.45), 0.34, 0.0),
-        (Kind::Jet, _) => climb(-2.72, -1.35, &[[-0.62, 0.46], [-0.6, 0.98], [-0.36, 1.62]], v(0.0, 1.62, -2.6), 0.3, 0.0),
+        (Kind::Gunship, 0) => cockpit(climb(-0.2, -1.35, &[[-0.66, 0.7], [-0.62, 1.28], [-0.44, 1.92]], v(0.0, 1.92, -0.12), 0.34, 0.0), kind, seat, v(0.0, 1.92, -0.12), 0.34),
+        (Kind::Gunship, _) => cockpit(climb(-1.5, -1.3, &[[-0.6, 0.62], [-0.44, 1.52]], v(0.0, 1.52, -1.45), 0.34, 0.0), kind, seat, v(0.0, 1.52, -1.45), 0.34),
+        (Kind::Jet, _) => cockpit(climb(-2.72, -1.35, &[[-0.62, 0.46], [-0.6, 0.98], [-0.36, 1.62]], v(0.0, 1.62, -2.6), 0.3, 0.0), kind, seat, v(0.0, 1.62, -2.6), 0.3),
         // Guns on the ground: you just step up to them.
         (Kind::Nest | Kind::FieldGun, _) => Vec::new(),
     }
@@ -243,7 +282,7 @@ fn stoop(spots: &[(Vec3, f32)], mut feet: [Vec3; 2], tall: f32, lean: f32) -> Ve
 
 /// From one seat to another without getting out, from sat in the one to sat in the other. The
 /// first moment is where it starts. (None: out of sight all the way.)
-fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
+fn across(kind: Kind, a: usize, b: usize, ring: f32) -> Option<Vec<Hold>> {
     let seats = kind.spec().seats;
     let blank = stand(Vec3::ZERO, 0.0);
     let sat = |seat: usize| {
@@ -261,7 +300,62 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
         }
         way
     };
+    // Out of one hatch (after a moment for it to open), over what is between, down the other.
+    let hatches = |out: [Hold; 3], between: &[Hold], down: [Hold; 3]| {
+        let [over, low, deep] = out;
+        let mut way = vec![deep, Hold { secs: 0.16, ..deep }, Hold { secs: 0.24, ..low }, Hold { secs: 0.3, ..over }];
+        way.extend_from_slice(between);
+        way.extend(down);
+        way
+    };
+    let on_turret = |x: f32, y: f32, z: f32| Quat::from_rotation_y(ring) * v(x, y, z) + seats[kind.spec().turret].pivot.with_y(0.0);
+    let facing = |from: Vec3, to: Vec3| (from.x - to.x).atan2(from.z - to.z);
     let way = match kind {
+        // A big step over the turret's roof.
+        Kind::Tank => {
+            let hole = |seat: usize| if seat == 0 { on_turret(-0.45, 2.44, 0.35) } else { on_turret(0.38, 2.57, 0.79) };
+            let (from, to) = (hole(a), hole(b));
+            let yaw = facing(from, to);
+            let turn = Quat::from_rotation_y(yaw);
+            let middle = from.lerp(to, 0.5).with_y(2.46);
+            let foot = |side: f32, ahead: f32| middle + turn * v(side * 0.15, 0.0, ahead);
+            let rim = |side: f32| to + turn * v(side * 0.26, 0.05, 0.12);
+            let step = Hold { step: 0, secs: 0.36, hips: middle + v(0.0, 0.7, 0.0), yaw, lean: 0.55, feet: [foot(-1.0, 0.08), foot(1.0, -0.06)], hands: [rim(-1.0), rim(1.0)], splay: 0.9 };
+            hatches(sink(from, 0.3, yaw, 0.0), &[step], sink(to, 0.3, yaw, 0.0))
+        }
+        // Back along the roof and up on the turret.
+        Kind::Carrier if a.max(b) == 1 => {
+            if a == 1 {
+                return Some(backwards(across(kind, b, a, ring)?));
+            }
+            let (from, to) = (v(seats[0].at.x.signum() * 0.58, 2.04, -0.98), on_turret(0.16, 2.72, 0.2));
+            let (near, roof) = (v(-0.86, 2.04, -0.42), v(-0.88, 2.04, 0.44));
+            let yaw = facing(roof, to);
+            let turn = Quat::from_rotation_y(yaw);
+            let edge = to + turn * v(0.0, 0.0, 0.46);
+            let rim = |side: f32| to + turn * v(side * 0.26, 0.05, 0.16);
+            let along = facing(near, roof);
+            let steps = [
+                Hold { step: 0, secs: 0.32, hips: near + v(0.0, 0.78, 0.0), yaw: along, lean: 0.4, feet: [near + v(0.1, 0.0, -0.16), near + v(-0.1, 0.0, 0.16)], hands: [near + v(0.3, 0.6, 0.45), near + v(-0.24, 0.6, 0.45)], splay: 0.4 },
+                Hold { step: 0, secs: 0.32, hips: roof + v(0.04, 0.8, -0.04), yaw: along + ((yaw - along + PI).rem_euclid(TAU) - PI) * 0.7, lean: 0.4, feet: [roof + v(0.1, 0.0, -0.14), roof + v(0.02, 0.0, 0.14)], hands: [rim(-1.0).lerp(roof + v(0.5, 0.8, 0.0), 0.4), rim(1.0).lerp(roof + v(0.5, 0.8, 0.0), 0.4)], splay: 0.6 },
+                Hold { step: 0, secs: 0.32, hips: roof.lerp(edge, 0.44).with_y(3.02), yaw, lean: 0.55, feet: [edge + turn * v(-0.1, 0.0, 0.0), roof + v(0.1, 0.0, 0.1)], hands: [rim(-1.0), rim(1.0)], splay: 0.9 },
+            ];
+            hatches(sink(from, 0.3, facing(from, near), 0.0), &steps, sink(to, 0.28, yaw, 0.0))
+        }
+        // Out over the side, a step along it by the rail, and in again.
+        Kind::Gunship => {
+            if a == 1 {
+                return Some(backwards(across(kind, b, a, ring)?));
+            }
+            let (from, to) = (v(0.0, 1.92, -0.12), v(0.0, 1.52, -1.45));
+            let side = Hold { step: 0, secs: 0.32, hips: v(-0.94, 2.06, -0.2), yaw: IN, lean: 0.45, feet: [v(-0.62, 1.28, -0.07), v(-0.44, 1.92, -0.3)], hands: [v(-0.46, 1.95, 0.04), v(-0.46, 1.95, -0.44)], splay: 1.5 };
+            let steps = [
+                side,
+                Hold { hips: v(-0.99, 1.76, -0.56), lean: 0.3, feet: [v(-0.62, 1.28, -0.16), v(-0.62, 0.98, -0.94)], hands: [v(-0.5, 1.86, -0.26), v(-0.5, 1.86, -0.66)], splay: 1.25, ..side },
+                Hold { hips: v(-0.86, 1.68, -1.26), lean: 0.42, feet: [v(-0.62, 0.98, -0.98), v(-0.44, 1.52, -1.5)], hands: [v(-0.44, 1.58, -1.14), v(-0.44, 1.58, -1.7)], splay: 1.5, ..side },
+            ];
+            hatches(settle(from, 0.34, IN, 0.0, depth(kind, 0)), &steps, settle(to, 0.34, IN, 0.0, depth(kind, 1)))
+        }
         Kind::Jeep => match (a, b) {
             // Up, and over sideways, holding on to the windscreen.
             (0, 2) => {
@@ -274,7 +368,7 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
                     Hold { secs: 0.32, ..to },
                 ]
             }
-            (2, 0) => return Some(backwards(across(kind, 0, 2)?)),
+            (2, 0) => return Some(backwards(across(kind, 0, 2, ring)?)),
             // Up on the seat, a leg over its back, and down in the bed behind the gun.
             (0, 1) => {
                 let (from, to) = (sat(0), sat(1));
@@ -288,9 +382,9 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
                     Hold { secs: 0.3, yaw: 0.0, ..to },
                 ]
             }
-            (1, 0) => return Some(backwards(across(kind, 0, 1)?)),
-            (2, 1) => return Some(across(kind, 0, 1)?.into_iter().map(mirror).collect()),
-            (1, 2) => return Some(across(kind, 1, 0)?.into_iter().map(mirror).collect()),
+            (1, 0) => return Some(backwards(across(kind, 0, 1, ring)?)),
+            (2, 1) => return Some(across(kind, 0, 1, ring)?.into_iter().map(mirror).collect()),
+            (1, 2) => return Some(across(kind, 1, 0, ring)?.into_iter().map(mirror).collect()),
             _ => return None,
         },
         Kind::Scout => match (a, b) {
@@ -304,7 +398,7 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
                     Hold { secs: 0.3, ..to },
                 ]
             }
-            (1, 0) => return Some(backwards(across(kind, 0, 1)?)),
+            (1, 0) => return Some(backwards(across(kind, 0, 1, ring)?)),
             // Out of the doorway and along the side to the bench.
             (2, 0) => {
                 let from = sat(2);
@@ -319,17 +413,17 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
                 path.push(Hold { secs: 0.26, ..sat(0) });
                 path
             }
-            (0, 2) => return Some(backwards(across(kind, 2, 0)?)),
-            (3, 1) => return Some(across(kind, 2, 0)?.into_iter().map(mirror).collect()),
-            (1, 3) => return Some(across(kind, 0, 2)?.into_iter().map(mirror).collect()),
+            (0, 2) => return Some(backwards(across(kind, 2, 0, ring)?)),
+            (3, 1) => return Some(across(kind, 2, 0, ring)?.into_iter().map(mirror).collect()),
+            (1, 3) => return Some(across(kind, 0, 2, ring)?.into_iter().map(mirror).collect()),
             // The long way: through the cabin.
             _ => {
                 let (near, far) = if a == 2 { (0, 1) } else if a == 3 { (1, 0) } else if a == 0 { (1, 1) } else { (0, 0) };
-                let mut path = across(kind, a, near)?;
+                let mut path = across(kind, a, near, ring)?;
                 for (from, to) in [(near, far), (far, b)] {
                     if from != to {
                         path.pop();
-                        path.extend(across(kind, from, to)?.into_iter().skip(1));
+                        path.extend(across(kind, from, to, ring)?.into_iter().skip(1));
                     }
                 }
                 path
@@ -339,11 +433,12 @@ fn across(kind: Kind, a: usize, b: usize) -> Option<Vec<Hold>> {
         Kind::Transport => {
             const FLOOR: f32 = 0.76;
             let cockpit = |seat: usize| matches!(seat, 0 | 7);
+            // (Behind the windscreen nobody sees them change over.)
             if cockpit(a) && cockpit(b) {
                 return None;
             }
             if cockpit(b) {
-                return Some(backwards(across(kind, b, a)?));
+                return Some(backwards(across(kind, b, a, ring)?));
             }
             let inner = |seat: usize| {
                 let at = seats[seat].at;
@@ -441,14 +536,35 @@ impl Boarding {
         // The last stretch before the climb begins is short; right round it takes a run.
         let walking = if into { (far / 4.6).min(0.35 + far / 9.0).min(1.15) } else { 0.3 };
         let climbing = way.iter().map(|h| h.secs).sum::<f32>() / if into { 1.0 } else { 1.25 };
-        Self { vehicle, seat, into, t: 0.0, walk, walking, way, climbing, from: None, shift: false }
+        Self { vehicle, seat, into, t: 0.0, walk, walking, way, climbing, from: None, shift: false, hatches: None }
     }
 
     /// Moving over to another seat of the same vehicle; nothing to see where it is all inside.
-    pub fn shift(vehicle: u16, kind: Kind, a: usize, b: usize) -> Option<Self> {
-        let way = across(kind, a, b)?;
+    pub fn shift(vehicle: u16, kind: Kind, a: usize, b: usize, ring: f32) -> Option<Self> {
+        let way = across(kind, a, b, ring)?;
         let climbing = way.iter().skip(1).map(|h| h.secs).sum::<f32>();
-        Some(Self { vehicle, seat: b, into: true, t: 0.0, walk: Vec::new(), walking: 0.0, way, climbing, from: None, shift: true })
+        Some(Self { vehicle, seat: b, into: true, t: 0.0, walk: Vec::new(), walking: 0.0, way, climbing, from: None, shift: true, hatches: matches!(kind, Kind::Tank | Kind::Carrier | Kind::Gunship).then_some(a) })
+    }
+
+    /// Moving over (or getting out) begins while still on the way from one seat to another: from
+    /// just where they are, not from the seat they never reached.
+    pub fn from_midway(mut self, before: &Self) -> Self {
+        if !before.shift || before.vehicle != self.vehicle || before.t >= before.climbing {
+            return self;
+        }
+        let now = before.at(before.t);
+        if self.shift && self.hatches.is_some() && self.hatches == Some(before.seat) && before.hatches == Some(self.seat) {
+            // Straight back again: the same way, from as far along it.
+            let off = |t: f32| self.at(t).hips.distance(now.hips);
+            let count = (self.climbing * 60.0) as usize;
+            self.t = (0..=count).map(|k| k as f32 / 60.0).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0.0);
+            return self;
+        }
+        let end = if self.into { self.way.first_mut() } else { self.way.last_mut() };
+        if let Some(end) = end {
+            *end = Hold { secs: end.secs, ..now };
+        }
+        self
     }
 
     /// Changed their mind halfway: back the way they came, from just where they are.
@@ -519,8 +635,13 @@ impl Boarding {
     /// Does its hatch (its canopy, its ramp) have to be open now?
     pub fn open(&self, shut: bool) -> bool {
         if self.shift {
-            false
+            self.hatches.is_some() && self.t > self.climbing - 1.5 && self.t < self.climbing - 0.1
         } else if self.into { self.t > self.walking - 0.3 && self.t < self.secs(shut) - 0.1 } else { self.t < self.wait(shut) + self.climbing - 0.3 }
+    }
+
+    /// Whose hatch they are climbing out of, on their way to another.
+    pub fn leaves_open(&self) -> Option<usize> {
+        self.hatches.filter(|_| self.t < 1.1)
     }
 
     pub fn stage(&self, shut: bool) -> Stage {
@@ -587,10 +708,26 @@ fn seated(kind: Kind, seat: usize, last: Hold) -> Hold {
     let yaw = facing.to_euler(EulerRot::YXZ).0;
     let sat = |x: f32, y: f32, z: f32| spec.at + facing * v(x, y, z);
     if sits(kind, seat) {
-        Hold { step: 0, secs: 0.26, hips: sat(SAT.x, SAT.y, SAT.z), yaw, lean: 0.05, feet: [sat(-0.14, -0.05, -0.46), sat(0.14, -0.05, -0.46)], hands: [sat(-0.24, 0.72, -0.42), sat(0.24, 0.72, -0.42)], splay: 0.0 }
+        let under = sole(kind, seat).unwrap_or(-0.05);
+        Hold { step: 0, secs: 0.26, hips: sat(SAT.x, SAT.y, SAT.z), yaw, lean: 0.05, feet: [sat(-0.14, under, -0.46), sat(0.14, under, -0.46)], hands: [sat(-0.24, 0.72, -0.42), sat(0.24, 0.72, -0.42)], splay: 0.0 }
     } else {
         Hold { step: 0, secs: 0.26, hips: sat(0.0, TALL, 0.0), yaw, lean: 0.2, feet: [sat(-0.13, 0.0, -0.05), sat(0.13, 0.0, 0.07)], hands: last.hands, splay: 0.0 }
     }
+}
+
+/// How far over (or under) the seat's own foot their boots are when they sit in it: on the floor
+/// of a cab; on the skid or in the air from a bench.
+pub(crate) fn sole(kind: Kind, seat: usize) -> Option<f32> {
+    match (kind, seat) {
+        (Kind::Jeep, 0 | 2) => Some(0.15),
+        (Kind::Scout, 0 | 1) => Some(0.04),
+        _ => None,
+    }
+}
+
+/// Under a roof with no room for a robot's antennae.
+pub(crate) fn low(kind: Kind, seat: usize) -> bool {
+    matches!((kind, seat), (Kind::Scout, 0 | 1) | (Kind::Transport, _))
 }
 
 /// Hips of somebody sitting, from their feet.
@@ -622,7 +759,7 @@ mod tests {
                     }
                 }
                 for to in (0..kind.spec().seats.len()).filter(|to| *to != seat) {
-                    if let Some(b) = Boarding::shift(1, kind, seat, to) {
+                    if let Some(b) = Boarding::shift(1, kind, seat, to, ring) {
                         look(kind, to, kind.spec().seats[to].shut, &b);
                     }
                 }
@@ -734,22 +871,29 @@ mod tests {
             let solids = &solid[ALL.iter().position(|k| *k == kind).expect("known")];
             // The way in: round the hatch, down to the bottom; or the doorway.
             let hole = |x: f32, z: f32, wide: f32, rim: f32| (v(x - wide, 0.4, z - wide), v(x + wide, rim + 0.4, z + wide));
-            let holes: Vec<(Vec3, Vec3)> = match (kind, seat) {
+            let holes = |seat: usize| -> Vec<(Vec3, Vec3)> { match (kind, seat) {
                 (Kind::Tank, 0) => vec![hole(-0.45, 0.35, 0.42, 2.44)],
                 (Kind::Tank, _) => vec![hole(0.38, 0.79, 0.42, 2.57)],
                 (Kind::Carrier, 0) => vec![hole(-0.58, -0.98, 0.42, 2.04), hole(0.58, -0.98, 0.42, 2.04)],
                 (Kind::Carrier, 1) => vec![hole(0.16, 0.2, 0.42, 2.72)],
-                (Kind::Gunship, 0) => vec![(v(-0.46, 0.6, -0.95), v(0.46, 3.0, 0.5))],
-                (Kind::Gunship, _) => vec![(v(-0.46, 0.4, -2.0), v(0.46, 3.0, -0.95))],
-                (Kind::Jet, _) => vec![(v(-0.42, 0.4, -3.3), v(0.42, 3.0, -2.0))],
+                (Kind::Gunship, 0) => vec![(v(-0.46, 0.72, -0.95), v(0.46, 3.0, 0.5))],
+                (Kind::Gunship, _) => vec![(v(-0.46, 0.76, -2.0), v(0.46, 3.0, -0.95))],
+                (Kind::Jet, _) => vec![(v(-0.42, 0.8, -3.3), v(0.42, 3.0, -2.0))],
                 (Kind::Carrier, _) => vec![(v(-0.75, 0.6, 1.4), v(0.75, 1.72, 3.2))],
                 (Kind::Transport, 0 | 7) => vec![(v(-1.5, 0.72, -2.9), v(1.5, 2.4, -1.9))],
                 _ => Vec::new(),
-            };
+            } };
+            let holes: Vec<(Vec3, Vec3)> = [seat].into_iter().chain(b.hatches).flat_map(holes).collect();
             let mut b = b.clone();
             let mut worst: HashMap<(usize, usize), (f32, f32, Vec3, Vec3)> = default();
             while b.t < b.secs(shut) {
                 if let Stage::Climb(h, _) = b.stage(shut) {
+                    // Boots stay on the floor of a cockpit, not out through the belly.
+                    if matches!(kind, Kind::Gunship | Kind::Jet) && let Some((lo, _)) = holes.iter().find(|(lo, hi)| h.hips.cmpge(*lo).all() && h.hips.cmple(*hi).all()) {
+                        for f in h.feet.iter().filter(|f| f.x.abs() < 0.45 && f.y < lo.y - 0.001) {
+                            bad.push(format!("{kind:?} {seat}: a boot under the floor at {f:.2}"));
+                        }
+                    }
                     let (deep, part, at, what) = sunk(&h, solids, &holes);
                     let slot = worst.entry((h.step, part)).or_insert((f32::MIN, 0.0, at, what));
                     if deep > slot.0 {
@@ -767,6 +911,31 @@ mod tests {
         bad.sort();
         bad.dedup();
         assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+    }
+
+    /// Another seat, or out, before they have reached the first: on from just where they are.
+    #[test]
+    fn they_can_move_on_from_halfway() {
+        for kind in ALL {
+            let seats = 0..kind.spec().seats.len();
+            for (a, b) in seats.clone().flat_map(|a| seats.clone().map(move |b| (a, b))).filter(|(a, b)| a != b) {
+                let Some(one) = Boarding::shift(1, kind, a, b, 0.0) else { continue };
+                for part in [0.1, 0.4, 0.75, 0.95] {
+                    let mut one = one.clone();
+                    one.t = one.climbing * part;
+                    let was = one.at(one.t).hips;
+                    for c in seats.clone().filter(|c| *c != b) {
+                        let Some(next) = Boarding::shift(1, kind, b, c, 0.0) else { continue };
+                        let Stage::Climb(now, _) = next.from_midway(&one).stage(false) else { panic!("not climbing") };
+                        assert!(now.hips.distance(was) < 0.25, "{kind:?} {a} to {b} at {part}, on to {c}: {was} to {}", now.hips);
+                    }
+                    let mut out = Boarding::new(1, kind, b, 0.0, v(-3.0, 0.0, 0.0), false).from_midway(&one);
+                    out.t = out.wait(kind.spec().seats[b].shut);
+                    let Stage::Climb(now, _) = out.stage(kind.spec().seats[b].shut) else { panic!("not climbing") };
+                    assert!(now.hips.distance(was) < 0.05, "{kind:?} {a} to {b} at {part}, out: {was} to {}", now.hips);
+                }
+            }
+        }
     }
 
     /// Nobody walks through the vehicle to get to its other side.

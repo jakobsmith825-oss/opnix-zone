@@ -231,14 +231,24 @@ pub fn process_commands(
                 if !rules.pvp {
                     continue;
                 }
+                // Where kit is bought between rounds, what a class carries is not to be had.
+                if rules.extract && state.phase != crate::state::Phase::Lobby {
+                    deny(&mut fx, "BUY YOUR KIT BETWEEN ROUNDS");
+                    continue;
+                }
                 let valid = |index: u8| (index as usize) < content.weapons.len();
                 if !valid(loadout.primary) || !valid(loadout.secondary) || loadout.primary == loadout.secondary {
                     deny(&mut fx, "INVALID LOADOUT");
                     continue;
                 }
                 // In the lobby and on fresh spawns the class swaps at once; otherwise it applies on the next life.
-                if player.life < 10.0 || state.phase == crate::state::Phase::Lobby {
+                // (Where it is found instead, only the next life takes anything of it: never the guns.)
+                if player.life < 10.0 && !rules.loot || state.phase == crate::state::Phase::Lobby {
+                    // (What has been thrown this life stays thrown.)
+                    let count = |p: &Player| crate::player::gear_count(&content, p);
+                    let used = if state.phase == crate::state::Phase::Lobby { 0 } else { count(&player).saturating_sub(player.gear_left) };
                     crate::player::apply_loadout(&content, &mut player, &mut arsenal, loadout);
+                    player.gear_left = player.gear_left.saturating_sub(used);
                     None
                 } else {
                     player.loadout = Some(loadout);

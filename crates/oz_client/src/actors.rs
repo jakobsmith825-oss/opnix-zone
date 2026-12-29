@@ -387,7 +387,7 @@ pub(crate) fn air_craft(commands: &mut Commands, art: &Art, meshes: &mut Assets<
             art.bake(&m, meshes)
         }).clone();
         let up = Quat::from_rotation_arc(Vec3::Y, axis);
-        let rotor = commands.spawn((Rotor, Transform::from_translation(at).with_rotation(up), ChildOf(entity))).id();
+        let rotor = commands.spawn((Rotor, Transform::from_translation(at).with_rotation(up), Visibility::Inherited, ChildOf(entity))).id();
         art.spawn(commands, rotor, &blades);
     }
 }
@@ -454,7 +454,7 @@ fn attach(
                 GearAppearance::Knife => Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
                 _ => Transform::from_xyz(0.0, -0.2, 0.0),
             };
-            let model = commands.spawn((pose, ChildOf(entity))).id();
+            let model = commands.spawn((pose, Visibility::Inherited, ChildOf(entity))).id();
             if gear == GearAppearance::Knife {
                 commands.entity(model).insert(SpinningKnife);
             }

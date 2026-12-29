@@ -213,7 +213,7 @@ pub(crate) fn ride_camera(
             // From one seat we look out of to another: where our head goes, round what is between.
             riding.over = match (riding.was, riding.seat) {
                 (Some((id, kind, a)), Some((to, _, b))) if id == to && !chase(kind, a) && !chase(kind, b) => {
-                    bodies.iter().find(|(b, _)| b.id == id).and_then(|(_, at)| Some((board::Boarding::shift(id, kind, a, b)?, at.compute_affine().inverse().transform_point3(riding.eye))))
+                    bodies.iter().find(|(b, _)| b.id == id).and_then(|(body, at)| Some((board::Boarding::shift(id, kind, a, b, body.turret - body.yaw)?, at.compute_affine().inverse().transform_point3(riding.eye))))
                 }
                 _ => None,
             };
@@ -454,8 +454,8 @@ const POP: f32 = 2.5;
 #[allow(clippy::too_many_arguments)]
 pub fn assemble(commands: &mut Commands, art: &Art, surfaces: &Surfaces, meshes: &mut Assets<Mesh>, garage: &mut Garage, entity: Entity, kind: Kind, team: u8, burnt: bool) -> Machine {
     let pieces = garage.vehicle(art, meshes, kind, team, burnt);
-    let root = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(entity))).id();
     commands.entity(entity).insert(Visibility::Inherited);
+    let root = commands.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(entity))).id();
     let mut moving: Vec<Moving> = Vec::with_capacity(pieces.len());
     // The mounts first: the turret on the hull, the gun beside it, the roof gun on the turret.
     let order = |r: &Role| match r {
@@ -475,7 +475,7 @@ pub fn assemble(commands: &mut Commands, art: &Art, surfaces: &Surfaces, meshes:
             Mount::Roof => parent(Role::Roof),
         };
         let shown = if matches!(p.role, Role::HeadLamp | Role::BrakeLamp | Role::Beacon | Role::Flame) { Visibility::Hidden } else { Visibility::Inherited };
-        let e = commands.spawn((Transform::from_translation(p.at).with_rotation(p.rot), ChildOf(mount))).id();
+        let e = commands.spawn((Transform::from_translation(p.at).with_rotation(p.rot), Visibility::Inherited, ChildOf(mount))).id();
         // (The surfaces' material, for the camouflage, scratches and mud.)
         if let Some(mesh) = &p.baked.lit {
             let mut lit = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(surfaces.material.clone()), ChildOf(e)));
@@ -647,6 +647,10 @@ fn move_parts(
                 m.side[board.seat] = board.side();
                 if board.open(spec.seats[board.seat].shut) {
                     m.hatch[board.seat] = m.hatch[board.seat].max(0.05);
+                }
+                if let Some(seat) = board.leaves_open() {
+                    m.side[seat] = board.side();
+                    m.hatch[seat] = m.hatch[seat].max(0.05);
                 }
             }
         }

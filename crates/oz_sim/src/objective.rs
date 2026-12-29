@@ -542,7 +542,8 @@ pub fn run_objectives(
                     for point in &state.obj.points {
                         if point.owner < 2 {
                             let score = &mut state.scores[point.owner as usize];
-                            *score = (*score + 1).min(rules.score_limit.max(1));
+                            // (No limit is no limit.)
+                            *score = if rules.score_limit > 0 { (*score + 1).min(rules.score_limit) } else { score.saturating_add(1) };
                         }
                     }
                 }
@@ -565,7 +566,8 @@ pub fn run_objectives(
                 // Half time: swap sides once half the rounds a match can take have been played.
                 let played = state.scores[0] + state.scores[1];
                 let mut attackers = state.obj.attackers;
-                if state.obj.round > 0 && played == rules.score_limit.saturating_sub(1).max(1) {
+                let half = if rules.score_limit > 0 { played == rules.score_limit.saturating_sub(1).max(1) } else { played % 6 == 0 };
+                if state.obj.round > 0 && half {
                     attackers = 1 - attackers.min(1);
                     fx.write(FxEvent::notice("HALF TIME  -  SWITCHING SIDES"));
                 }
@@ -587,6 +589,8 @@ pub fn run_objectives(
                     last_winner: state.obj.last_winner,
                     ..default()
                 };
+                // (Nobody carries last round's wounds into this one.)
+                state.downed.clear();
                 let snapshot = state.clone();
                 for (mut player, mut health, mut transform, mut arsenal, mut input) in &mut players {
                     respawn(&content, &map, &rules, &snapshot, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);

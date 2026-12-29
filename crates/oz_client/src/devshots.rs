@@ -27,6 +27,9 @@
 //!   then blows up; `field`: your vehicle starts out in the open; `die`: you do; `drop`: you fall
 //!   from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
 //!   you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
+//! * `OPNIX_FILM=dir`: (offline host, Battlefield) films somebody getting into and out of every
+//!   seat of every vehicle, and from seat to seat, as `dir/<vehicle><seat>/<frame>.ppm` at 30 frames a
+//!   second (however long each takes to draw), then quits. (`OPNIX_FILM_ONLY=Tank0,Jeep0-2`)
 //! * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
 //!   speed.
 
@@ -66,6 +69,11 @@ impl Plugin for DevShotsPlugin {
         }
         if std::env::var("OPNIX_CREW").is_ok() {
             app.add_systems(PostUpdate, crew_view.before(bevy::transform::TransformSystem::TransformPropagate).run_if(in_state(MatchPhase::Active)));
+        }
+        if std::env::var("OPNIX_FILM").is_ok() {
+            app.init_resource::<Film>()
+                .add_systems(Update, film_act.in_set(crate::ClientSet::Input).after(crate::input::DrivePlayer).run_if(in_state(MatchPhase::Active)))
+                .add_systems(PostUpdate, film_shoot.before(bevy::transform::TransformSystem::TransformPropagate).before(bevy::render::view::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_WAR").is_ok() {
             app.add_systems(Update, war_test.in_set(crate::ClientSet::Input).run_if(in_state(MatchPhase::Active)));
@@ -880,5 +888,223 @@ fn crew_view(
     *camera = Transform::from_translation(to + off).looking_at(to, Vec3::Y);
     for mut shown in &mut me {
         *shown = Visibility::Inherited;
+    }
+}
+
+/// One way into one vehicle: the seat, which side it is got into from, where the camera is (degrees
+/// round from its nose, degrees up, metres off), what it looks at (from the vehicle) and the seat
+/// they move over to, if that is what is filmed.
+type Scene = (oz_sim::war::vehicle::Kind, usize, Vec3, [f32; 3], Vec3, Option<usize>);
+
+fn scene_name((kind, seat, .., to): &Scene) -> String {
+    to.map_or(format!("{kind:?}{seat}"), |to| format!("{kind:?}{seat}-{to}"))
+}
+
+fn scenes() -> Vec<Scene> {
+    use oz_sim::war::vehicle::Kind::*;
+    let v = Vec3::new;
+    let ways = vec![
+        (Jeep, 0, v(-3.4, 0.0, 0.5), [-58.0, 14.0, 5.6], v(-0.7, 0.9, 0.2)),
+        (Jeep, 1, v(-3.2, 0.0, -0.8), [-122.0, 14.0, 6.0], v(-0.7, 1.1, 1.0)),
+        (Jeep, 2, v(3.4, 0.0, 0.5), [58.0, 14.0, 5.6], v(0.7, 0.9, 0.2)),
+        (Tank, 0, v(-4.2, 0.0, 1.0), [-62.0, 16.0, 8.4], v(-1.0, 1.6, 0.2)),
+        (Tank, 1, v(4.2, 0.0, 1.0), [118.0, 20.0, 8.4], v(1.0, 1.7, 0.4)),
+        (Carrier, 0, v(-4.0, 0.0, 0.2), [-56.0, 16.0, 7.6], v(-0.8, 1.4, -0.8)),
+        (Carrier, 1, v(-3.8, 0.0, -1.6), [-112.0, 20.0, 8.0], v(-0.8, 1.7, 0.4)),
+        (Carrier, 2, v(-1.2, 0.0, 6.8), [-146.0, 14.0, 6.6], v(-0.4, 1.0, 4.0)),
+        (Scout, 0, v(-3.4, 0.0, 0.2), [-56.0, 10.0, 5.6], v(-0.7, 1.1, -0.5)),
+        (Scout, 2, v(-3.2, 0.0, -1.2), [-118.0, 12.0, 5.4], v(-0.9, 1.0, 0.2)),
+        (Gunship, 0, v(-3.6, 0.0, 0.6), [-60.0, 14.0, 6.8], v(-0.5, 1.5, -0.4)),
+        (Gunship, 1, v(-3.6, 0.0, -0.8), [-48.0, 14.0, 6.4], v(-0.5, 1.2, -1.5)),
+        (Transport, 0, v(-4.2, 0.0, -1.6), [-52.0, 12.0, 6.8], v(-1.0, 1.4, -2.2)),
+        (Transport, 1, v(-4.0, 0.0, -2.6), [-100.0, 12.0, 6.8], v(-1.0, 1.4, -0.5)),
+        (Transport, 3, v(-4.0, 0.0, -1.6), [-112.0, 12.0, 6.4], v(-1.1, 1.2, 0.4)),
+        (Jet, 0, v(-3.6, 0.0, -1.8), [-52.0, 14.0, 6.6], v(-0.5, 1.2, -2.4)),
+    ];
+    let other = |(kind, _, from, [round, lift, far], look): (_, usize, Vec3, [f32; 3], Vec3), seat: usize| (kind, seat, from * v(-1.0, 1.0, 1.0), [-round, lift, far], look * v(-1.0, 1.0, 1.0));
+    let find = |kind, seat| *ways.iter().find(|w| w.0 == kind && w.1 == seat).expect("a way in");
+    let mut all = ways.clone();
+    // The seats on the other side, and further along.
+    let back = |w: (_, usize, Vec3, [f32; 3], Vec3), seat: usize| (w.0, seat, w.2, w.3, w.4);
+    all.extend([other(find(Carrier, 2), 3), back(find(Carrier, 2), 4), other(find(Carrier, 2), 5), other(find(Scout, 0), 1), other(find(Scout, 2), 3)]);
+    all.extend([other(find(Transport, 1), 2), other(find(Transport, 3), 4), back(find(Transport, 3), 5), other(find(Transport, 3), 6), other(find(Transport, 0), 7)]);
+    let mut all: Vec<Scene> = all.into_iter().map(|(kind, seat, from, view, look)| (kind, seat, from, view, look, None)).collect();
+    let over = |kind, a: usize, b: usize, view: [f32; 3], look: Vec3| (kind, a, Vec3::ZERO, view, look, Some(b));
+    all.extend([
+        over(Jeep, 0, 1, [-62.0, 22.0, 5.2], v(-0.1, 1.2, 0.6)),
+        over(Jeep, 0, 2, [-28.0, 24.0, 4.8], v(0.0, 1.0, 0.0)),
+        over(Jeep, 2, 1, [62.0, 22.0, 5.2], v(0.1, 1.2, 0.6)),
+        over(Tank, 0, 1, [-70.0, 28.0, 6.6], v(0.0, 2.5, 0.5)),
+        over(Carrier, 0, 1, [-72.0, 26.0, 6.4], v(-0.3, 2.3, -0.3)),
+        over(Scout, 0, 1, [-28.0, 12.0, 4.8], v(0.0, 1.2, -0.7)),
+        over(Scout, 0, 2, [-80.0, 12.0, 4.8], v(-0.7, 1.0, -0.2)),
+        over(Scout, 2, 3, [-50.0, 14.0, 5.4], v(-0.3, 1.1, -0.3)),
+        over(Gunship, 0, 1, [-72.0, 7.0, 5.8], v(-0.3, 1.7, -0.8)),
+        over(Transport, 0, 1, [-104.0, 12.0, 5.2], v(-0.4, 1.5, -1.4)),
+        over(Transport, 1, 2, [-100.0, 12.0, 5.2], v(0.0, 1.4, -0.8)),
+        over(Transport, 3, 4, [-100.0, 12.0, 5.2], v(0.0, 1.4, -0.1)),
+    ]);
+    let only = std::env::var("OPNIX_FILM_ONLY").unwrap_or_default();
+    all.into_iter().filter(|scene| only.is_empty() || only.split(',').any(|o| o == scene_name(scene))).collect()
+}
+
+/// See `OPNIX_FILM`.
+#[derive(Resource, Default)]
+struct Film {
+    scenes: Vec<Scene>,
+    now: usize,
+    /// 0 setting up, 1 about to get in, 2 getting in and sitting, 3 getting out and standing.
+    act: u8,
+    /// Seconds in this act, and since anything last moved in it.
+    clock: f32,
+    still: f32,
+    frame: usize,
+    stage: Option<(Vec3, u16)>,
+}
+
+/// Which way a vehicle faces to be filmed: so that the camera, wherever it is round it, has the sun
+/// at its back.
+fn posed(round: f32) -> f32 {
+    (round + 108.0).to_radians()
+}
+
+/// The flattest open ground near here.
+fn open_ground(map: &Map, statics: &Statics, near: Vec3) -> Vec3 {
+    let mut best = (f32::MAX, near);
+    for i in 0..60 * 60 {
+        let p = near + Vec3::new((i % 60) as f32 - 30.0, 0.0, (i / 60) as f32 - 30.0) * 5.0;
+        let (mut lo, mut hi, mut clear) = (f32::MAX, f32::MIN, map.in_bounds(p.x, p.z));
+        for k in 0..60 {
+            let q = p + Quat::from_rotation_y(k as f32 * 2.4) * Vec3::Z * (k as f32 * 0.17);
+            let y = map.height(q.x, q.z);
+            (lo, hi) = (lo.min(y), hi.max(y));
+            clear &= y > map.water + 0.5 && !statics.blocked(q.x, q.z, y + 0.1, 5.0, 0.6);
+        }
+        let score = hi - lo + p.distance(near) * 0.002;
+        if clear && score < best.0 {
+            best = (score, p.with_y(map.height(p.x, p.z)));
+        }
+    }
+    best.1
+}
+
+fn film_act(
+    time: Res<Time>, map: Res<Map>, statics: Res<Statics>, mut film: ResMut<Film>, mut state: ResMut<MatchState>,
+    mut me: Query<(&mut Player, &mut Transform, &mut PlayerInput, &crate::avatar::Rig), With<LocalPlayer>>,
+    mut commands: Commands, mut exit: EventWriter<AppExit>,
+) {
+    use oz_sim::war::vehicle::EMPTY;
+    let Ok((mut me, mut at, mut input, rig)) = me.single_mut() else { return };
+    if state.phase != Phase::Live {
+        return;
+    }
+    if film.scenes.is_empty() {
+        film.scenes = scenes();
+        commands.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 30.0)));
+        let spot = open_ground(&map, &statics, at.translation);
+        info!("filming at {spot}");
+        film.stage = Some((spot, 0));
+    }
+    me.protect = 9.0;
+    let (Some((spot, _)), Some((kind, seat, from, [round, ..], _, over))) = (film.stage, film.scenes.get(film.now).copied()) else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    film.clock += time.delta_secs();
+    let my = me.id;
+    let Some(i) = state.war.vehicles.iter().position(|v| v.kind == kind && v.team == me.team && v.hp > 0.0) else {
+        warn!("no {kind:?} to film");
+        film.now += 1;
+        return;
+    };
+    let yaw = posed(round);
+    let turn = Quat::from_rotation_y(yaw);
+    *input = PlayerInput { yaw: yaw + if from.z > 5.0 { 0.0 } else { from.x.signum() * std::f32::consts::FRAC_PI_2 }, weapon: input.weapon, ..default() };
+    if film.act >= 2 || over.is_some() {
+        input.yaw = yaw;
+    }
+    let next = |film: &mut Film| (film.act, film.clock, film.still) = (film.act + 1, 0.0, 0.0);
+    film.still = if rig.board.is_some() { 0.0 } else { film.still + time.delta_secs() };
+    match film.act {
+        0 => {
+            // Everything else out of the way, this one on its mark.
+            let behind = turn * Quat::from_rotation_y(-round.to_radians()) * Vec3::NEG_Z;
+            for (n, v) in state.war.vehicles.iter_mut().enumerate() {
+                v.seats = [EMPTY; oz_sim::war::vehicle::SEATS];
+                if v.kind.mobile() && v.pos.distance(spot) < 60.0 {
+                    let p = spot + behind * (30.0 + n as f32 * 9.0);
+                    v.pos = map.ground(p.x, p.z);
+                }
+            }
+            let v = &mut state.war.vehicles[i];
+            (v.pos, v.yaw, v.turret, v.pitch) = (spot, yaw, yaw, 0.0);
+            at.translation = map.ground((spot + turn * from).x, (spot + turn * from).z);
+            film.frame = 0;
+            if over.is_some() {
+                v.seats[seat] = my;
+            }
+            if film.clock > 1.4 && film.still > 0.3 {
+                next(&mut film);
+            }
+        }
+        1 if film.clock > 0.4 => {
+            let v = &mut state.war.vehicles[i];
+            v.seats[seat] = EMPTY;
+            v.seats[over.unwrap_or(seat)] = my;
+            next(&mut film);
+        }
+        2 if film.clock > 0.5 && film.still > 0.8 => {
+            let v = &mut state.war.vehicles[i];
+            if let Some(to) = over {
+                // And back.
+                (v.seats[to], v.seats[seat]) = (EMPTY, my);
+                next(&mut film);
+                return;
+            }
+            v.seats[seat] = EMPTY;
+            let half = v.spec().half;
+            let out = if from.z > 5.0 { Vec3::new(-0.5, 0.0, half.z + 1.2) } else { Vec3::new(from.x.signum() * (half.x + 0.7), 0.0, v.spec().seats[seat].at.z.clamp(-half.z, half.z)) };
+            let out = spot + turn * out;
+            at.translation = map.ground(out.x, out.z);
+            next(&mut film);
+        }
+        3 if film.clock > 0.5 && film.still > 0.7 => {
+            info!("filmed {}: {} frames", scene_name(&film.scenes[film.now]), film.frame);
+            (film.now, film.act, film.clock) = (film.now + 1, 0, 0.0);
+        }
+        _ => {}
+    }
+}
+
+fn film_shoot(
+    mut film: ResMut<Film>, target: Res<crate::view::WorldTarget>, mut commands: Commands,
+    mut cameras: Query<(&mut Transform, &mut Projection, &Children), With<crate::view::WorldCamera>>,
+    mut me: Query<(&mut Visibility, &crate::avatar::Rig), With<LocalPlayer>>,
+    mut held: Query<&mut Visibility, Without<LocalPlayer>>,
+) {
+    let (Some((spot, _)), Some(scene @ (kind, _, _, [round, lift, far], look, _))) = (film.stage, film.scenes.get(film.now).copied()) else { return };
+    let (Ok((mut camera, mut lens, children)), Ok((mut shown, rig))) = (cameras.single_mut(), me.single_mut()) else { return };
+    let turn = Quat::from_rotation_y(posed(round));
+    let (round, lift) = (round.to_radians(), lift.to_radians());
+    let to = spot + turn * look;
+    *camera = Transform::from_translation(to + turn * Vec3::new(round.sin() * lift.cos(), lift.sin(), -round.cos() * lift.cos()) * far).looking_at(to, Vec3::Y);
+    if let Projection::Perspective(lens) = &mut *lens {
+        lens.fov = 50f32.to_radians();
+    }
+    // No hands or gun of the one who is filming.
+    for child in children.iter() {
+        if let Ok(mut held) = held.get_mut(child) {
+            *held = Visibility::Hidden;
+        }
+    }
+    let away = rig.board.is_none() && rig.ride.is_some_and(|(_, seat)| kind.spec().seats[seat].shut);
+    *shown = if away { Visibility::Hidden } else { Visibility::Inherited };
+    if film.act > 0 {
+        if let Ok(dir) = std::env::var("OPNIX_FILM") {
+            let dir = format!("{dir}/{}", scene_name(&scene));
+            let _ = std::fs::create_dir_all(&dir);
+            commands.spawn(Screenshot::image(target.0.clone())).observe(save_ppm(format!("{dir}/{:04}.ppm", film.frame)));
+        }
+        film.frame += 1;
     }
 }

@@ -271,10 +271,13 @@ fn watch_match(
     }
     let active = *phase.get() == MatchPhase::Active;
     let lost = active && state.as_ref().is_some_and(|state| state.over());
-    if lost && !*shown && *screen == Screen::None {
+    // (With some other menu open at the end, as soon as that is closed.)
+    if !lost {
+        *shown = false;
+    } else if !*shown && matches!(*screen, Screen::None | Screen::GameOver) {
         *screen = Screen::GameOver;
+        *shown = true;
     }
-    *shown = lost;
     let now = state.as_ref().filter(|_| active).map(|state| state.phase);
     match now {
         // Versus: the lobby is home between matches.
@@ -331,7 +334,7 @@ fn menu_actions(
                     Screen::Settings => menu.settings_back = screen.clone(),
                     Screen::Help => help_back.0 = screen.clone(),
                     // CHANGE KEYS on the help screen: back from the settings returns to where help was opened.
-                    Screen::Controls if *screen == Screen::Help => menu.settings_back = help_back.0.clone(),
+                    Screen::Controls if *screen == Screen::Help && !help_back.0.is_settings() => menu.settings_back = help_back.0.clone(),
                     Screen::Lineup => menu.lineup_back = screen.clone(),
                     _ => {}
                 }
@@ -838,7 +841,7 @@ fn build_menu(
                 ui::label(root, "PAUSED", 34.0, ui::TEXT);
                 root.spawn(ui::panel(420.0)).with_children(|panel| {
                     ui::button(panel, order, "BACK TO MATCH", Act::Back);
-                    if versus {
+                    if versus && !rules.as_deref().is_some_and(|r| r.extract) {
                         ui::button(panel, order, "CHANGE CLASS", Act::Go(Screen::Loadout));
                     }
                     if rules.as_deref().is_none_or(|rules| !rules.ranked) {

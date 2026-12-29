@@ -752,6 +752,9 @@ fn orders(
     }
 }
 
+/// How hard a jump jet throws, m/s.
+pub const JET_LIFT: f32 = 12.5;
+
 fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Transform, &mut Health, &mut Mover, Has<Bot>)>, fx: &mut EventWriter<FxEvent>) {
     let Some(kit) = state.extract.run.kit(id).cloned() else { return };
     if kit.ability == ability::NONE || state.extract.is_out(id) || state.is_downed(id) {
@@ -786,7 +789,7 @@ fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Tr
         }
         ability::JUMP_JET => {
             if let Some((.., mut mover, _)) = players.iter_mut().find(|(p, ..)| p.id == id) {
-                mover.vertical = 12.5;
+                mover.vertical = JET_LIFT;
                 mover.grounded = false;
             }
             fx.write(FxEvent::Sound { sfx: Sfx::Jump, at: Some(me.0) });
