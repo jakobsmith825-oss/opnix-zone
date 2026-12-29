@@ -30,10 +30,11 @@ impl Plugin for PrimerPlugin {
     }
 }
 
-fn lines(gamepad: bool, settings: &Settings) -> Vec<(String, &'static str)> {
+fn lines(controls: &Controls, settings: &Settings) -> Vec<(String, &'static str)> {
     let key = |action| settings.bindings.label(action);
-    if gamepad {
-        return [("LT", "AIM"), ("X", "RELOAD / USE"), ("L3", "SPRINT"), ("B", "CROUCH"), ("LB", "TAKE COVER"), ("RB", "THROW GEAR"), ("START", "ALL CONTROLS")].map(|(k, what)| (k.to_string(), what)).to_vec();
+    if controls.gamepad {
+        use GamepadButton as B;
+        return [(B::LeftTrigger2, "AIM"), (B::West, "RELOAD / USE"), (B::LeftThumb, "SPRINT"), (B::East, "CROUCH"), (B::LeftTrigger, "TAKE COVER"), (B::RightTrigger, "THROW GEAR"), (B::Start, "ALL CONTROLS")].map(|(button, what)| (controls.pad(button), what)).to_vec();
     }
     vec![
         (key(Action::Aim), "AIM"),
@@ -77,7 +78,7 @@ fn show(
         primer.built = None;
         return;
     }
-    let wanted = (controls.gamepad, lines(controls.gamepad, &settings));
+    let wanted = (controls.gamepad, lines(&controls, &settings));
     if primer.built.as_ref() != Some(&wanted) || cards.is_empty() {
         for card in &cards {
             commands.entity(card).despawn();

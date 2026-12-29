@@ -515,7 +515,7 @@ fn update(
     if show_streaks {
         // Newest on top: that is the one the button calls in.
         let stack: Vec<u8> = player.rewards.iter().rev().copied().filter(|r| *r != 0).collect();
-        let call = if controls.gamepad { "D-PAD >".to_string() } else { key(Action::Killstreak) };
+        let call = if controls.gamepad { controls.pad(GamepadButton::DPadRight) } else { key(Action::Killstreak) };
         for (slot, children, mut background, mut border) in &mut slots {
             let entry = stack.get(slot.0).copied();
             let line = match entry {
@@ -562,19 +562,19 @@ fn update(
 
     // The meter under the crosshair: just the gauge and a word. What the buttons do goes in
     // the strip bottom left, and a vault shows as a chevron over the ledge itself.
-    let pin_key = if controls.gamepad { "X".to_string() } else { key(Action::Reload) };
+    let pin_key = if controls.gamepad { controls.pad(GamepadButton::West) } else { key(Action::Reload) };
     let mut offered: Vec<(String, String)> = Vec::new();
     let mut over = None;
     let (shown, fraction, color, line) = if let Some(cooked) = hands.cooking.filter(|_| playing) {
         let left = (hands.fuse - cooked).max(0.0);
         let fraction = if hands.live { left / hands.fuse.max(0.01) } else { 1.0 };
         let color = if hands.live && left < 0.6 { ui::WARN } else { Color::srgb(1.0, 0.8, 0.35) };
-        let gear_key = if controls.gamepad { "RB".to_string() } else { key(Action::Gear) };
+        let gear_key = if controls.gamepad { controls.pad(GamepadButton::RightTrigger) } else { key(Action::Gear) };
         offered.push((gear_key, "RELEASE TO THROW".into()));
         offered.push((pin_key, if hands.live { "PIN BACK".into() } else { "PUT AWAY".into() }));
         (true, fraction, color, if hands.live { format!("{left:.1}") } else { String::new() })
     } else if view.scoped > 0.5 && playing {
-        let stab = if controls.gamepad { "L3".to_string() } else { key(Action::Sprint) };
+        let stab = if controls.gamepad { controls.pad(GamepadButton::LeftThumb) } else { key(Action::Sprint) };
         if steady.left > 0.0 {
             (true, steady.left / steady.total.max(0.01), ui::GOOD, "STEADY".to_string())
         } else if steady.cooldown > 0.0 {
@@ -594,13 +594,13 @@ fn update(
             {
                 let at = transform.translation + flat * (d + 0.1);
                 over = Some(Vec3::new(at.x, top, at.z));
-                offered.push((if controls.gamepad { "A".to_string() } else { key(Action::Jump) }, "VAULT".into()));
+                offered.push((if controls.gamepad { controls.pad(GamepadButton::South) } else { key(Action::Jump) }, "VAULT".into()));
             }
         }
         (false, 0.0, ui::TEXT, String::new())
     };
     if playing && state.missile_guidance.contains(&player.id) {
-        offered.push((if controls.gamepad { "LT".to_string() } else { key(Action::Aim) }, "AIM TO GUIDE DRONE MISSILE".into()));
+        offered.push((if controls.gamepad { controls.pad(GamepadButton::LeftTrigger2) } else { key(Action::Aim) }, "AIM TO GUIDE DRONE MISSILE".into()));
     }
     if actions.0 != offered {
         actions.0 = offered;
@@ -1115,7 +1115,7 @@ fn supply_prompt(
         _ => None,
     });
     if let Some(uses) = near {
-        let key = if controls.gamepad { "X".to_string() } else { settings.bindings.label(Action::Interact) };
+        let key = if controls.gamepad { controls.pad(GamepadButton::West) } else { settings.bindings.label(Action::Interact) };
         actions.0.insert(0, (key, format!("RESUPPLY  ({uses} LEFT)")));
     }
 }
@@ -1194,7 +1194,7 @@ fn loot_prompt(
     if controls.interact && matches!(controls.use_target, crate::use_action::UseTarget::Pickup(_)) {
         orders.write(CommandEvent { player: me.id, command: PlayerCommand::Pickup });
     }
-    let key = if controls.gamepad { "X".to_string() } else { settings.bindings.label(Action::Interact) };
+    let key = if controls.gamepad { controls.pad(GamepadButton::West) } else { settings.bindings.label(Action::Interact) };
     actions.0.insert(0, (key, format!("SWAP FOR {name}")));
 }
 

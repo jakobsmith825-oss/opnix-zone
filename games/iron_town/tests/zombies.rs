@@ -1498,12 +1498,16 @@ fn shut_doors_hold(part: usize) {
 fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
     let mut app = start(Layout::Hospital, 1);
     let lay = app.world().resource::<Map>().horde.clone().unwrap();
-    let (k, door) = lay.doors.iter().enumerate().find(|(_, d)| d.zones == (0, 1)).map(|(k, d)| (k, *d)).unwrap();
+    let (k, door) = lay.doors.iter().enumerate().find(|(_, d)| d.zones == (0, 12)).map(|(k, d)| (k, *d)).unwrap();
     let c = door.aabb.center;
     assert!(lay.doors.iter().any(|d| d.zones != door.zones && d.aabb.center.xz().distance(c.xz()) < 0.1), "a door stands over the bought one");
     app.world_mut().resource_mut::<MatchState>().horde.doors = 1 << k;
-    // The robot waits in the west ward, past the bought door.
-    let at = Vec3::new(c.x - 6.0, lay.ground, c.z);
+    // The robot waits in the wing past the bought door.
+    let past = {
+        let n = door.normal();
+        if lay.zones[12].contains(c.xz() + n * 6.0) { n } else { -n }
+    };
+    let at = Vec3::new(c.x + past.x * 6.0, lay.ground, c.z + past.y * 6.0);
     let mut last: std::collections::HashMap<Entity, Vec3> = Default::default();
     let mut through = 0;
     let mut seconds = 0.0;
@@ -1513,8 +1517,9 @@ fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
         let world = app.world_mut();
         for (entity, transform) in world.query_filtered::<(Entity, &Transform), With<Husk>>().iter(world) {
             let p = transform.translation;
+            let side = |q: Vec3| (q - c).xz().dot(past);
             if let Some(before) = last.insert(entity, p)
-                && before.x > c.x && p.x <= c.x && (p.z - c.z).abs() < 1.2
+                && side(before) < 0.0 && side(p) >= 0.0 && (p - c).xz().perp_dot(past).abs() < 1.2
             {
                 through += 1;
             }

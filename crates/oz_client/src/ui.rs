@@ -209,6 +209,11 @@ pub enum Act {
     /// Wait for a new key for this action (index into `bindings::Action::ALL`).
     Rebind(u8),
     ResetBindings,
+    /// Controls screen: switch between keys and gamepad buttons.
+    PadPage(bool),
+    /// Wait for a new gamepad button for this job (index into `bindings::PAD_ROLES`).
+    RebindPad(u8),
+    SwapSticks,
     /// Try the host we lost again.
     Reconnect,
     /// Lobby: copy the join code to the clipboard.
@@ -472,7 +477,27 @@ pub fn label(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f
     parent.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
 }
 
-/// A key as it looks on the keyboard (or a pad button).
+/// Whose names the pad in hand prints on its buttons (kept by `input::read_devices`).
+pub(crate) static PAD_FAMILY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// What an Xbox pad's button is called on the pad in hand. Anything else stays as it is.
+pub fn pad_key(xbox: &'static str) -> &'static str {
+    use oz_input::pad::Family;
+    let family = [Family::Xbox, Family::PlayStation, Family::Nintendo][PAD_FAMILY.load(std::sync::atomic::Ordering::Relaxed).min(2) as usize];
+    let button = match xbox {
+        "A" => GamepadButton::South,
+        "B" => GamepadButton::East,
+        "X" => GamepadButton::West,
+        "Y" => GamepadButton::North,
+        "LB" => GamepadButton::LeftTrigger,
+        "RB" => GamepadButton::RightTrigger,
+        "START" => GamepadButton::Start,
+        other => return other,
+    };
+    family.label(button)
+}
+
+/// A key as it looks on the keyboard or pad, in a little cap.
 pub fn keycap(parent: &mut ChildSpawnerCommands, key: &str, size: f32) {
     parent
         .spawn((
@@ -484,12 +509,12 @@ pub fn keycap(parent: &mut ChildSpawnerCommands, key: &str, size: f32) {
 }
 
 /// How to work this screen, along the bottom edge: key caps for the device in use.
-pub fn footer(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&str, &str, &str)]) {
+pub fn footer(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&'static str, &'static str, &'static str)]) {
     footer_at(root, gamepad, extra, false);
 }
 
 /// [`footer`], in the right corner where the left is taken.
-pub fn footer_at(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&str, &str, &str)], right: bool) {
+pub fn footer_at(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&'static str, &'static str, &'static str)], right: bool) {
     let (left, right) = if right { (Val::Auto, Val::Px(24.0)) } else { (Val::Percent(5.0), Val::Auto) };
     let common = [("ARROWS", "D-PAD", "MOVE"), ("ENTER", "A", "SELECT"), ("ESC", "B", "BACK")];
     root.spawn((
@@ -501,7 +526,7 @@ pub fn footer_at(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&str,
             if gamepad && button.is_empty() {
                 continue;
             }
-            keycap(bar, if gamepad { button } else { key }, 13.0);
+            keycap(bar, if gamepad { pad_key(button) } else { key }, 13.0);
             bar.spawn(Node { margin: UiRect::right(Val::Px(12.0)), ..default() }).with_children(|cell| label(cell, *what, 13.0, TEXT));
         }
         if !gamepad {
@@ -529,7 +554,7 @@ fn explain(focused: Res<Focused>, settings: Option<Res<crate::settings::Settings
 /// The settings' tab bar. Tabs are for the mouse, Q / E and LB / RB; they take no focus.
 pub fn settings_tabs(root: &mut ChildSpawnerCommands, gamepad: bool, here: &Screen) {
     root.spawn(Node { column_gap: Val::Px(4.0), align_items: AlignItems::Center, ..default() }).with_children(|bar| {
-        keycap(bar, if gamepad { "LB" } else { "Q" }, 13.0);
+        keycap(bar, if gamepad { pad_key("LB") } else { "Q" }, 13.0);
         for (name, page) in SETTINGS_PAGES {
             let open = page == *here;
             bar.spawn((
@@ -541,7 +566,7 @@ pub fn settings_tabs(root: &mut ChildSpawnerCommands, gamepad: bool, here: &Scre
             ))
             .with_children(|tab| label(tab, name, 14.0, if open { TEXT } else { DIM }));
         }
-        keycap(bar, if gamepad { "RB" } else { "E" }, 13.0);
+        keycap(bar, if gamepad { pad_key("RB") } else { "E" }, 13.0);
     });
 }
 

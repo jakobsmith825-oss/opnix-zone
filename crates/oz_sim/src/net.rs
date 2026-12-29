@@ -34,8 +34,8 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use oz_core::{content::ShotLook, economy::Ore};
 use oz_net::{
     Client, ClientEvent, Host, HostEvent, PeerId,
-    lan::{Beacon, PortStatus, local_ip, open_port},
-    rendezvous::{self, Board, Ntfy, Rendezvous},
+    lan::{Beacon, PortStatus, open_port},
+    rendezvous::{self, Boards, Rendezvous},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -564,15 +564,7 @@ impl HostLink {
         {
             out.push(bound);
         }
-        if let Some(ip) = local_ip() {
-            out.push(std::net::SocketAddr::new(ip, self.port));
-        }
-        if let Some(public) = self.host.public_addr() {
-            out.push(public);
-        }
-        if let Some(PortStatus::Open(ip)) = self.router_status() {
-            out.push(std::net::SocketAddr::new(ip, self.port));
-        }
+        out.extend(oz_net::meet::candidates(self.port, self.host.public_addr(), self.host.v6_addr(), self.router_status().as_ref()));
         out.dedup();
         out
     }
@@ -650,19 +642,22 @@ pub fn host_setup(rules: Rules, player_name: impl Into<String>, addr: &str, dedi
     host_setup_with(rules, player_name, addr, dedicated, board)
 }
 
-/// The public board join codes go through: ntfy.sh, or `OPNIX_BOARD` if set.
-pub fn default_board() -> Arc<dyn Board> {
-    let base = std::env::var("OPNIX_BOARD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| rendezvous::DEFAULT_BOARD.to_string());
-    Arc::new(Ntfy { base })
+/// The public boards join codes go through (see [`Boards::public`]).
+pub fn default_board() -> Boards {
+    Boards::public()
 }
 
 /// Like [`host_setup`], with an explicit board for join codes (`None` = no code).
-pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str, dedicated: bool, board: Option<Arc<dyn Board>>) -> std::io::Result<MatchSetup> {
+pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str, dedicated: bool, board: Option<impl Into<Boards>>) -> std::io::Result<MatchSetup> {
     let mut host = Host::bind(addr)?;
     let bound = host.local_addr()?;
     let public = !bound.ip().is_loopback();
     if public {
         host.discover_public_address();
+    }
+    let code = rendezvous::new_code();
+    if public && board.is_some() {
+        host.meet_by_code(&code);
     }
     let link = NetLink::Host(HostLink {
         host,
@@ -675,7 +670,7 @@ pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str,
         beacon: if public { Beacon::bind() } else { None },
         router: public.then(|| open_port(bound.port())),
         tokens: HashMap::default(),
-        rendezvous: board.map(|board| Rendezvous::host(board, rendezvous::new_code())),
+        rendezvous: board.map(|board| Rendezvous::host(board, code)),
         rendezvous_timer: 0.0,
         departed: Vec::new(),
         orphans: Vec::new(),
@@ -694,6 +689,8 @@ pub struct Joining {
     waited: f32,
     /// Joining by code: the board conversation that finds the host.
     rendezvous: Option<Rendezvous>,
+    /// Our own router, asked to let the host in: helps when the host's is a difficult one.
+    router: Option<Arc<Mutex<PortStatus>>>,
 }
 
 /// Set when a client loses its host unexpectedly: where to reconnect.
@@ -734,7 +731,7 @@ pub fn join_as_role(commands: &mut Commands, addr: &str, name: impl Into<String>
     match Client::connect(addr) {
         Ok(mut client) => {
             client.send(&role.hello(name.into(), token));
-            commands.insert_resource(Joining { client: Some(client), address: addr.to_string(), token, waited: 0.0, rendezvous: None });
+            commands.insert_resource(Joining { client: Some(client), address: addr.to_string(), token, waited: 0.0, rendezvous: None, router: None });
             commands.insert_resource(JoinStatus::Connecting);
         }
         Err(error) => commands.insert_resource(JoinStatus::Failed(format!("COULD NOT CONNECT: {error}"))),
@@ -751,11 +748,11 @@ pub fn join_code_role(commands: &mut Commands, code: &str, name: impl Into<Strin
     join_code_with_role(commands, code, name, token, role, default_board());
 }
 
-pub fn join_code_with(commands: &mut Commands, code: &str, name: impl Into<String>, token: u64, board: Arc<dyn Board>) {
+pub fn join_code_with(commands: &mut Commands, code: &str, name: impl Into<String>, token: u64, board: impl Into<Boards>) {
     join_code_with_role(commands, code, name, token, JoinRole::Player, board);
 }
 
-pub fn join_code_with_role(commands: &mut Commands, code: &str, name: impl Into<String>, token: u64, role: JoinRole, board: Arc<dyn Board>) {
+pub fn join_code_with_role(commands: &mut Commands, code: &str, name: impl Into<String>, token: u64, role: JoinRole, board: impl Into<Boards>) {
     let Some(code) = rendezvous::normalize_code(code) else {
         commands.insert_resource(JoinStatus::Failed("THAT IS NOT A JOIN CODE".into()));
         return;
@@ -763,10 +760,12 @@ pub fn join_code_with_role(commands: &mut Commands, code: &str, name: impl Into<
     match Client::open() {
         Ok(mut client) => {
             client.discover_public_address();
+            client.meet_by_code(&code);
             // Queued now, sent the moment the host answers.
             client.send(&role.hello(name.into(), token));
+            let router = Some(open_port(client.local_port()));
             let rendezvous = Rendezvous::join(board, code.clone());
-            commands.insert_resource(Joining { client: Some(client), address: code, token, waited: 0.0, rendezvous: Some(rendezvous) });
+            commands.insert_resource(Joining { client: Some(client), address: code, token, waited: 0.0, rendezvous: Some(rendezvous), router });
             commands.insert_resource(JoinStatus::Finding("LOOKING UP THE CODE...".into()));
         }
         Err(error) => commands.insert_resource(JoinStatus::Failed(format!("COULD NOT OPEN A SOCKET: {error}"))),
@@ -780,24 +779,17 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
     // Joining by code: keep the board told where we are, and try wherever the host says it is.
     let joining = &mut *joining;
     if let (Some(rendezvous), Some(client)) = (&joining.rendezvous, &mut joining.client) {
-        let mut ours = Vec::new();
-        if let Some(ip) = local_ip() {
-            ours.push(std::net::SocketAddr::new(ip, client.local_port()));
-        }
         // Give STUN a moment so the first post already carries the public address.
-        if let Some(public) = client.public_addr() {
-            ours.push(public);
-        }
+        let router = joining.router.as_ref().and_then(|status| status.lock().ok().map(|s| s.clone()));
+        let ours = oz_net::meet::candidates(client.local_port(), client.public_addr(), client.v6_addr(), router.as_ref());
         if client.public_addr().is_some() || joining.waited > 2.0 {
             rendezvous.set_ours(ours);
         }
         client.add_candidates(&rendezvous.host_addrs());
         let status = if client.is_established() {
             None
-        } else if rendezvous.found_host() {
+        } else if client.has_candidates() {
             Some("FOUND THE HOST - CONNECTING...".to_string())
-        } else if let Some(trouble) = rendezvous.trouble() {
-            Some(format!("CANNOT REACH THE CODE BOARD ({})", trouble.chars().take(40).collect::<String>().to_uppercase()))
         } else {
             Some("LOOKING UP THE CODE...".to_string())
         };
@@ -823,10 +815,10 @@ pub fn poll_joining(time: Res<Time>, joining: Option<ResMut<Joining>>, mut pendi
             ClientEvent::Message(_) => {}
         }
     }
-    let limit = if joining.rendezvous.is_some() { 30.0 } else { 8.0 };
+    let limit = if joining.rendezvous.is_some() { 60.0 } else { 8.0 };
     if joining.waited > limit && outcome.is_none() {
         outcome = Some(Err(match &joining.rendezvous {
-            Some(r) if !r.found_host() => "NO GAME WITH THAT CODE (OR THE CODE BOARD IS UNREACHABLE)".into(),
+            Some(_) if joining.client.as_ref().is_none_or(|client| !client.has_candidates()) => "NO GAME WITH THAT CODE".into(),
             Some(_) => "FOUND THE HOST BUT COULD NOT GET THROUGH ITS ROUTER".into(),
             None => "HOST DID NOT ANSWER".into(),
         }));

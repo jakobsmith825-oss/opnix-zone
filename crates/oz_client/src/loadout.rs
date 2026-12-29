@@ -801,13 +801,13 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
             top.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).with_children(|tabs| {
                 let turns_classes = page == Page::Class && edit;
                 if turns_classes {
-                    ui::keycap(tabs, if pad { "LB" } else { "Q" }, 13.0);
+                    ui::keycap(tabs, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
                 }
                 for (i, name) in CLASS_NAMES.iter().enumerate() {
                     ui::slim(tabs, order, format!("{}  {name}", i + 1), Act::ClassPick(i as u8), None, i == class.active, Val::Auto);
                 }
                 if turns_classes {
-                    ui::keycap(tabs, if pad { "RB" } else { "E" }, 13.0);
+                    ui::keycap(tabs, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
                 }
             });
         });
@@ -848,12 +848,12 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
                     heading(panel, format!("CHOOSE A {}", TABS[class.tab as usize]));
                     // Chips to show one kind of gun only.
                     panel.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), align_items: AlignItems::Center, margin: UiRect::bottom(Val::Px(4.0)), flex_shrink: 0.0, ..default() }).with_children(|chips| {
-                        ui::keycap(chips, if pad { "LB" } else { "Q" }, 13.0);
+                        ui::keycap(chips, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
                         ui::slim(chips, order, "ALL", Act::ArmoryKind(ALL_KINDS), None, class.kind == ALL_KINDS, Val::Auto);
                         for kind in kinds_for(content, class.tab) {
                             ui::slim(chips, order, kind_name(kind), Act::ArmoryKind(kind), None, class.kind == kind, Val::Auto);
                         }
-                        ui::keycap(chips, if pad { "RB" } else { "E" }, 13.0);
+                        ui::keycap(chips, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
                     });
                     let other = if class.tab == 0 { c.secondary } else { c.primary };
                     for kind in kinds_for(content, class.tab).filter(|k| class.kind == ALL_KINDS || class.kind == *k) {
@@ -929,9 +929,9 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
                     if let Some(def) = held_def {
                         let s = class.slot as usize;
                         panel.spawn(Node { column_gap: Val::Px(8.0), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|line| {
-                            ui::keycap(line, if pad { "LB" } else { "Q" }, 13.0);
+                            ui::keycap(line, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
                             ui::label(line, format!("{}  -  {}", def.name, SLOTS[s]), 17.0, ui::ACCENT);
-                            ui::keycap(line, if pad { "RB" } else { "E" }, 13.0);
+                            ui::keycap(line, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
                         });
                         for (rank, (i, name, blurb, _)) in options(def, &content.attachments, s).into_iter().enumerate() {
                             let on = parts[s] as usize == i;
@@ -1003,9 +1003,9 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
                 Page::Options => "SLOT",
                 _ => "",
             };
-            let mut keys = vec![(if pad { "A" } else { "ENTER / CLICK" }, accept), (if pad { "B" } else { "ESC / RIGHT CLICK" }, "BACK")];
+            let mut keys = vec![(if pad { ui::pad_key("A") } else { "ENTER / CLICK" }, accept), (if pad { ui::pad_key("B") } else { "ESC / RIGHT CLICK" }, "BACK")];
             if !tabs.is_empty() {
-                keys.push((if pad { "LB RB" } else { "Q E" }, tabs));
+                keys.push((if pad { "BUMPERS" } else { "Q E" }, tabs));
             }
             keys.push(if pad { ("RIGHT STICK", "TURN") } else { ("DRAG", "TURN") });
             keys.push(if pad { ("LT RT", "ZOOM") } else { ("WHEEL", "ZOOM") });

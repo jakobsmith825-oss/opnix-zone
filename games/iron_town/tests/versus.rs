@@ -111,13 +111,13 @@ fn an_observing_host_keeps_guests_in_their_private_lobby() {
 
 #[test]
 fn private_code_spectators_watch_together_and_switch_seats_only_in_the_lobby() {
-    use oz_net::rendezvous::MemoryBoard;
+    use oz_net::rendezvous::{Board, MemoryBoard};
     use std::sync::Arc;
 
     let (mut host, mut guest, mut other) = (app(), app(), app());
     let mut rules = deathmatch_rules(85);
     rules.team_size = 2;
-    let board = Arc::new(MemoryBoard::default());
+    let board: Arc<dyn Board> = Arc::new(MemoryBoard::default());
     start(&mut host, net::host_setup_with(rules, "HOST", "127.0.0.1:0", false, Some(board.clone())).unwrap());
     lobby(&mut host, LobbyAction::Observe);
     let NetLink::Host(link) = host.world().resource::<NetLink>() else { panic!("missing host connection") };

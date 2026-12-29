@@ -115,7 +115,7 @@ pub enum PortStatus {
     Unavailable(String),
 }
 
-/// Asks the router to forward `port` (TCP) to this machine, in a background thread.
+/// Asks the router to forward `port` (UDP) to this machine, in a background thread.
 pub fn open_port(port: u16) -> Arc<Mutex<PortStatus>> {
     let status = Arc::new(Mutex::new(PortStatus::Trying));
     let shared = status.clone();

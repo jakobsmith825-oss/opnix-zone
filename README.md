@@ -44,23 +44,26 @@ The online lobby shows a join code like `K7Q-4MZ`. Friends choose **Join Lobby**
 and enter the code. Horde currently starts when the host opens the match, and
 players can join it in progress. Ember Atoll uses **Host Game** and **Join Game**.
 
-* **Over the internet:** the code is all anyone needs. Behind the scenes both
-  games ask a public STUN server what their internet address is, swap
-  addresses through a free public message board (ntfy.sh) under that code,
-  and then send packets straight at each other. That "hole punching" opens
-  both home routers, so no ports have to be forwarded and nobody needs
-  Hamachi or another VPN. Game traffic goes directly between players; the
-  board only ever sees addresses. The host also asks the router for a UPnP
-  port (UDP 27650) as a second way in.
+* **Over the internet:** the code is all anyone needs, and no company's service
+  has to be running for it to work. Both games leave their address under the
+  code in the BitTorrent DHT, a phone book kept by millions of ordinary
+  computers that nobody owns, then send packets straight at each other. That
+  "hole punching" opens both home routers, so no ports have to be forwarded and
+  nobody needs Hamachi or another VPN. Game traffic goes directly between
+  players. The game also asks the router for a UPnP port (UDP 27650), and uses
+  IPv6 where there is any.
+* **A quicker second way:** a few free public message boards usually answer some
+  seconds sooner, so codes are posted there as well, encrypted. They are
+  optional: `OPNIX_BOARD=none` plays without them, and codes keep working if
+  they all close.
 * **Same network (LAN):** use the host's lobby code or direct address in Iron
   Town. Ember Atoll also lists games on the local network.
 * **By address:** the Join field also takes an IP (or `ip:port`).
 
 Hole punching works with almost every home router. It cannot get through
 "symmetric" NATs (some mobile hotspots and office networks); if both players
-are on one of those, someone needs a forwarded UDP port or a VPN. To use your
-own ntfy-compatible board instead of ntfy.sh, set `OPNIX_BOARD` (for example
-`OPNIX_BOARD=https://ntfy.example.org`).
+are on one of those, someone needs a forwarded UDP port or a VPN. To use a board of
+your own, set `OPNIX_BOARD` (for example `OPNIX_BOARD=https://ntfy.example.org`).
 
 What makes it play well online:
 

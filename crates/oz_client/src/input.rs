@@ -23,12 +23,14 @@
 //! | Menus           | arrows or WASD, Enter or Space, Q / E for tabs, mouse (right button goes back) | D-pad or stick, A, B, LB / RB for tabs |
 //! | How to play     | F1                      | pause menu                  |
 //!
-//! Keyboard and mouse keys can be changed in SETTINGS > CONTROLS (see `bindings`).
+//! Everything can be changed in SETTINGS > CONTROLS (see `bindings`). The table lists an Xbox
+//! pad as it comes; `oz_input` remaps buttons and names them for the pad in use.
 
 use crate::{ClientSet, bindings::Action, settings::Settings, ui::Screen};
+use oz_input::{device::{self, Device}, nav::Repeater, pad::{Family, Names}, rumble, stick::deadzone as stick_with};
 use bevy::{
     input::{
-        gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
+        gamepad::GamepadRumbleRequest,
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     },
     prelude::*,
@@ -37,84 +39,7 @@ use bevy::{
 use oz_core::arsenal::resolve;
 use oz_sim::prelude::*;
 
-/// Menu navigation, valid for exactly one frame.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UiNav {
-    pub up: bool,
-    pub down: bool,
-    pub left: bool,
-    pub right: bool,
-    pub accept: bool,
-    pub back: bool,
-    pub tab_prev: bool,
-    pub tab_next: bool,
-    /// Right mouse button: steps a value back, or leaves the screen.
-    pub alt: bool,
-}
-
-/// A held direction repeats: once at first, then steadily after a short wait.
-#[derive(Default)]
-struct Repeat {
-    held: Option<Direction>,
-    clock: f32,
-}
-
-impl Repeat {
-    const WAIT: f32 = 0.38;
-    const EVERY: f32 = 0.085;
-
-    fn step(&mut self, held: Option<Direction>, dt: f32) -> Option<Direction> {
-        if held.is_none() || held != self.held {
-            (self.held, self.clock) = (held, Self::WAIT);
-            return None;
-        }
-        self.clock -= dt;
-        if self.clock > 0.0 {
-            return None;
-        }
-        self.clock = Self::EVERY;
-        held
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-#[derive(Default)]
-struct PadNavigation {
-    held: Option<Direction>,
-}
-
-impl PadNavigation {
-    const DIRECTIONS: [Direction; 4] = [Direction::Up, Direction::Down, Direction::Left, Direction::Right];
-
-    fn step(&mut self, dpad: [bool; 4], stick: Vec2) -> Option<Direction> {
-        let digital = dpad.into_iter().position(|pressed| pressed).map(|index| Self::DIRECTIONS[index]);
-        let strength = stick.abs().max_element();
-        if digital.is_none() && strength <= 0.35 { self.held = None; }
-        let direction = digital.or_else(|| {
-            (strength >= 0.62).then(|| {
-                if stick.y.abs() >= stick.x.abs() {
-                    if stick.y > 0.0 { Direction::Up } else { Direction::Down }
-                } else if stick.x < 0.0 {
-                    Direction::Left
-                } else {
-                    Direction::Right
-                }
-            })
-        });
-        let next = direction?;
-        if self.held == Some(next) { return None; }
-        if digital.is_none() && self.held.is_some() && (stick.x.abs() - stick.y.abs()).abs() < 0.12 { return None; }
-        self.held = Some(next);
-        Some(next)
-    }
-}
+pub use oz_input::nav::UiNav;
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Controls {
@@ -174,6 +99,20 @@ pub struct Controls {
     /// The most recently used device, so prompts can show the right button names.
     pub gamepad: bool,
     gamepad_entity: Option<Entity>,
+    pad_names: Names,
+}
+
+impl Controls {
+    /// What the button doing the job of `role` is called on the pad in the player's hands,
+    /// remapping included. Prompts always go through this.
+    pub fn pad(&self, role: GamepadButton) -> String {
+        self.pad_names.label(role).into()
+    }
+
+    /// The same for menus, which no remapping touches.
+    pub fn menu_pad(&self, button: GamepadButton) -> &'static str {
+        self.pad_names.family.label(button)
+    }
 }
 
 /// Label for the system that fills [`Controls`]; UI systems run after it.
@@ -194,19 +133,8 @@ impl Plugin for InputPlugin {
             .add_systems(Update, crate::use_action::find.before(ReadDevices).in_set(ClientSet::Input).run_if(in_state(MatchPhase::Active)))
             .init_resource::<Steady>()
             .add_systems(Update, (read_devices.in_set(ReadDevices), grab_cursor, drive_player.in_set(DrivePlayer).run_if(in_state(MatchPhase::Active))).chain().in_set(ClientSet::Input))
-            .add_systems(Update, rumble.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, shake_pad.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
-}
-
-fn stick_with(value: Vec2, deadzone: f32) -> Vec2 {
-    let length = value.length();
-    if length < deadzone { Vec2::ZERO } else { value / length * ((length - deadzone) / (1.0 - deadzone)).min(1.0) }
-}
-
-#[allow(dead_code)]
-fn stick(value: Vec2) -> Vec2 {
-    let length = value.length();
-    if length < 0.18 { Vec2::ZERO } else { value / length * ((length - 0.18) / 0.82).min(1.0) }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -217,18 +145,20 @@ fn read_devices(
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
-    gamepads: Query<(Entity, &Gamepad)>,
+    gamepads: Query<(Entity, &Gamepad, Option<&Name>)>,
     screen: Res<Screen>,
     content: Option<Res<Content>>,
     local: Query<(&Health, &Arsenal), With<LocalPlayer>>,
     mut controls: ResMut<Controls>,
-    (mut pad_nav, mut repeat): (Local<PadNavigation>, Local<Repeat>),
+    mut pad_nav: Local<Repeater>,
     mut dpad_down: Local<f32>,
     mut aiming_latch: Local<bool>,
     (mut pad_x, mut key_use, context): (Local<crate::use_action::UsePress>, Local<crate::use_action::UsePress>, Res<crate::use_action::UseContext>),
 ) {
     let was_gamepad = controls.gamepad;
-    let mut c = Controls { gamepad: was_gamepad, gamepad_entity: controls.gamepad_entity, ..default() };
+    let mut c = Controls { gamepad: was_gamepad, gamepad_entity: controls.gamepad_entity, pad_names: controls.pad_names, ..default() };
+    let remap = settings.pad;
+    c.pad_names.remap = remap;
     let tap = |code| keys.just_pressed(code);
 
     // Keyboard and mouse, through the player's bindings.
@@ -238,7 +168,7 @@ fn read_devices(
     c.movement = Vec2::new((down(Action::Right) as i8 - down(Action::Left) as i8) as f32, (down(Action::Forward) as i8 - down(Action::Back) as i8) as f32);
     let physically_aiming = down(Action::Aim);
     if settings.toggle_aim && *screen == Screen::None && local.single().is_ok_and(|(health, _)| health.alive()) {
-        if hit(Action::Aim) || gamepads.iter().any(|(_, pad)| pad.just_pressed(GamepadButton::LeftTrigger2)) {
+        if hit(Action::Aim) || gamepads.iter().any(|(_, pad, _)| remap.just_pressed(pad, GamepadButton::LeftTrigger2)) {
             *aiming_latch = !*aiming_latch;
         }
     } else {
@@ -302,26 +232,34 @@ fn read_devices(
         tab_next: either(KeyCode::PageDown, KeyCode::KeyE) || tap(KeyCode::Tab) && !shift,
         alt: in_menu && mouse.just_pressed(MouseButton::Right),
     };
-    if keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some() || motion.delta != Vec2::ZERO {
-        c.gamepad = false;
+    // Which device is in hand (a drifting stick or a nudged mouse does not count).
+    let touched = gamepads.iter().find(|(_, pad, _)| device::pad_touched(pad));
+    let before = match (was_gamepad, c.gamepad_entity) {
+        (true, Some(pad)) => Device::Pad(pad),
+        _ => Device::Keyboard,
+    };
+    let now = before.update(device::keyboard_touched(&keys, &mouse, motion.delta), touched.map(|(entity, ..)| entity));
+    c.gamepad = now.is_pad();
+    if let (Device::Pad(entity), Some((_, pad, name))) = (now, touched) {
+        c.gamepad_entity = Some(entity);
+        c.pad_names.family = Family::of(pad, name.map(Name::as_str));
+        crate::ui::PAD_FAMILY.store(c.pad_names.family as u8, std::sync::atomic::Ordering::Relaxed);
     }
 
     // Gamepads: every connected pad contributes.
     let mut dpad = [false; 4];
     let mut nav_stick = Vec2::ZERO;
     let (mut x_held, mut x_pressed) = (false, false);
-    for (entity, pad) in &gamepads {
+    for (_, pad, _) in &gamepads {
         // Movement starts at the lightest touch; the look stick keeps a small deadzone
         // against drift.
         let raw_stick = pad.left_stick();
-        let left = stick_with(raw_stick, settings.move_deadzone);
-        let right = stick_with(pad.right_stick(), settings.look_deadzone);
-        let held = |button| pad.pressed(button);
-        let hit = |button| pad.just_pressed(button);
-        if left != Vec2::ZERO || right != Vec2::ZERO || pad.get_just_pressed().next().is_some() {
-            c.gamepad = true;
-            c.gamepad_entity = Some(entity);
-        }
+        let (move_stick, look_stick) = remap.sticks(pad);
+        let left = stick_with(move_stick, settings.move_deadzone);
+        let right = stick_with(look_stick, settings.look_deadzone);
+        // Gameplay goes through the player's remapping; menus (below) read the pad as it is.
+        let held = |button| remap.pressed(pad, button);
+        let hit = |button| remap.just_pressed(pad, button);
         if left.length() > c.movement.length() {
             c.movement = left;
         }
@@ -372,15 +310,15 @@ fn read_devices(
 
         // Combine the devices before latching. A neutral pad must not reset a held direction.
         for (active, button) in dpad.iter_mut().zip([GamepadButton::DPadUp, GamepadButton::DPadDown, GamepadButton::DPadLeft, GamepadButton::DPadRight]) {
-            *active |= held(button) || hit(button);
+            *active |= pad.pressed(button) || pad.just_pressed(button);
         }
         if raw_stick.abs().max_element() > nav_stick.abs().max_element() {
             nav_stick = raw_stick;
         }
-        c.ui.accept |= hit(GamepadButton::South);
-        c.ui.back |= hit(GamepadButton::East) || hit(GamepadButton::Start);
-        c.ui.tab_prev |= hit(GamepadButton::LeftTrigger);
-        c.ui.tab_next |= hit(GamepadButton::RightTrigger);
+        c.ui.accept |= pad.just_pressed(GamepadButton::South);
+        c.ui.back |= pad.just_pressed(GamepadButton::East) || pad.just_pressed(GamepadButton::Start);
+        c.ui.tab_prev |= pad.just_pressed(GamepadButton::LeftTrigger);
+        c.ui.tab_next |= pad.just_pressed(GamepadButton::RightTrigger);
     }
     let zoom_available = x_pressed && c.aim && *screen == Screen::None && content.as_ref().is_some_and(|content| {
         local.single().is_ok_and(|(health, arsenal)| {
@@ -390,26 +328,16 @@ fn read_devices(
     });
     key_use.route(down(Action::Interact), hit(Action::Interact), &context, false, false, time.delta_secs(), &mut c);
     pad_x.route(x_held, x_pressed, &context, true, zoom_available, time.delta_secs(), &mut c);
-    if let Some(direction) = pad_nav.step(dpad, nav_stick) {
-        c.ui.up = direction == Direction::Up;
-        c.ui.down = direction == Direction::Down;
-        c.ui.left = direction == Direction::Left;
-        c.ui.right = direction == Direction::Right;
-    }
-    if in_menu {
-        let key = |code, letter| keys.pressed(code) || letters && keys.pressed(letter);
-        let held = [(KeyCode::ArrowUp, KeyCode::KeyW), (KeyCode::ArrowDown, KeyCode::KeyS), (KeyCode::ArrowLeft, KeyCode::KeyA), (KeyCode::ArrowRight, KeyCode::KeyD)]
-            .into_iter()
-            .position(|(code, letter)| key(code, letter))
-            .map(|i| PadNavigation::DIRECTIONS[i])
-            .or(pad_nav.held);
-        match repeat.step(held, time.delta_secs()) {
-            Some(Direction::Up) => c.ui.up = true,
-            Some(Direction::Down) => c.ui.down = true,
-            Some(Direction::Left) => c.ui.left = true,
-            Some(Direction::Right) => c.ui.right = true,
-            None => {}
-        }
+    // Held arrow keys (and WASD, in the menus) repeat just like the D-pad.
+    let held = |code, letter| in_menu && keys.pressed(code) || letters && keys.pressed(letter);
+    let steps = [
+        dpad[0] || held(KeyCode::ArrowUp, KeyCode::KeyW),
+        dpad[1] || held(KeyCode::ArrowDown, KeyCode::KeyS),
+        dpad[2] || held(KeyCode::ArrowLeft, KeyCode::KeyA),
+        dpad[3] || held(KeyCode::ArrowRight, KeyCode::KeyD),
+    ];
+    if let Some(direction) = pad_nav.step(steps, nav_stick, time.delta_secs()) {
+        c.ui.press(direction);
     }
     c.movement = c.movement.clamp_length_max(1.0);
     if settings.invert_y {
@@ -418,7 +346,7 @@ fn read_devices(
     *controls = c;
 }
 
-fn rumble(
+fn shake_pad(
     controls: Res<Controls>,
     settings: Res<Settings>,
     time: Res<Time<Real>>,
@@ -446,12 +374,7 @@ fn rumble(
     let now = time.elapsed_secs();
     if strength > 0.0 && now - *last_at >= 0.055 {
         *last_at = now;
-        let level = strength * settings.vibration;
-        requests.write(GamepadRumbleRequest::Add {
-            gamepad,
-            intensity: GamepadRumbleIntensity { strong_motor: level, weak_motor: level * 0.7 },
-            duration: std::time::Duration::from_millis(if strength > 0.4 { 115 } else { 50 }),
-        });
+        rumble::pulse(&mut requests, gamepad, strength, settings.vibration, if strength > 0.4 { 0.115 } else { 0.05 });
     }
 }
 
