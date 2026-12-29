@@ -1,7 +1,7 @@
 //! Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what
 //! they show; how it looks, scrolls and answers the mouse is all here.
 
-use crate::{face::Faces, look};
+use crate::{face::Faces, sky};
 use bevy::{prelude::*, ui::RelativeCursorPosition, render::{camera::CameraOutputMode, render_resource::BlendState, view::RenderLayers}};
 
 pub const INK: Vec3 = Vec3::ONE;
@@ -28,7 +28,7 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item<A> {
     pub label: String,
     /// On the right of a list row (between arrows if left and right change it), or small on a card.
@@ -75,7 +75,7 @@ impl<A> Item<A> {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub text: String,
     /// Sits at the right edge of the same line.
@@ -118,7 +118,7 @@ impl Line {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct View<A> {
     pub title: String,
     pub sub: String,
@@ -209,7 +209,7 @@ pub fn scale(windows: Query<&Window>, mut scale: ResMut<UiScale>) {
 }
 
 pub fn paint(v: Vec3, a: f32) -> Color {
-    look::color(v).with_alpha(a)
+    sky::color(v).with_alpha(a)
 }
 
 pub fn text(faces: &Faces, words: impl Into<String>, size: f32, color: Vec3, loud: bool) -> impl Bundle {
@@ -266,7 +266,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             // Heading.
             page.spawn(Node { flex_direction: FlexDirection::Column, height: Val::Px(if view.logo { 150.0 } else if view.big_sub { 104.0 } else { 78.0 }), ..default() }).with_children(|head| {
                 if view.logo {
-                    head.spawn((text(faces, "SLIPSTONE", 92.0, INK, true), TextShadow { offset: Vec2::new(5.0, 5.0), color: paint(a * 0.55, 1.0) }));
+                    head.spawn((text(faces, view.title.clone(), 92.0, INK, true), TextShadow { offset: Vec2::new(5.0, 5.0), color: paint(a * 0.55, 1.0) }));
                     head.spawn((Node { width: Val::Px(560.0), height: Val::Px(6.0), margin: UiRect::vertical(Val::Px(4.0)), ..default() }, BackgroundColor(paint(a, 1.0))));
                 } else {
                     head.spawn((text(faces, view.title.clone(), 44.0, INK, true), TextShadow { offset: Vec2::new(3.0, 3.0), color: paint(a * 0.55, 1.0) }));

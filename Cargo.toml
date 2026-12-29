@@ -14,6 +14,7 @@ oz_net = { path = "crates/oz_net" }
 oz_input = { path = "crates/oz_input" }
 oz_sim = { path = "crates/oz_sim" }
 oz_client = { path = "crates/oz_client" }
+oz_arcade = { path = "crates/oz_arcade", default-features = false }
 glam = { version = "0.29", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"

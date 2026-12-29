@@ -3454,6 +3454,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oz_arcade"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "bevy",
+ "bincode",
+ "oz_core",
+ "oz_input",
+ "oz_net",
+ "serde",
+]
+
+[[package]]
 name = "oz_client"
 version = "0.1.0"
 dependencies = [
@@ -3873,6 +3886,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reflex"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+ "serde",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4193,9 +4218,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "slipstone"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "bevy",
  "bincode",
+ "oz_arcade",
  "oz_core",
  "oz_input",
  "oz_net",

@@ -1,4 +1,4 @@
-//! Slipstone's lettering: strokes on a small grid, thickened and leaned over in code.
+//! The lettering of the arcade games: strokes on a small grid, thickened and leaned over in code.
 
 use bevy::prelude::*;
 use oz_core::ttf::{self, Glyph};
@@ -116,7 +116,7 @@ pub struct Faces {
 pub fn install(app: &mut App) {
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
     let mut add = |bytes: Vec<u8>| Font::try_from_bytes(bytes).map(|f| fonts.add(f)).unwrap_or_default();
-    let faces = Faces { text: add(build("Slipstone", 84.0, 0.0)), loud: add(build("Slipstone Loud", 142.0, 0.2)) };
+    let faces = Faces { text: add(build("Arcade", 84.0, 0.0)), loud: add(build("Arcade Loud", 142.0, 0.2)) };
     app.insert_resource(faces);
 }
 

@@ -6,9 +6,10 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-audio = ["bevy/bevy_audio", "bevy/wav"]
+audio = ["bevy/bevy_audio", "bevy/wav", "oz_arcade/audio"]
 
 [dependencies]
+oz_arcade.workspace = true
 oz_core.workspace = true
 oz_net.workspace = true
 oz_input.workspace = true
@@ -19,7 +20,6 @@ bevy = { workspace = true, features = [
   "bevy_winit", "bevy_window", "bevy_gilrs", "bevy_text", "bevy_ui", "default_font",
   "x11", "wayland",
 ] }
-arboard = { version = "3.4", default-features = false, features = ["wayland-data-control"] }
 
 [lints]
 workspace = true

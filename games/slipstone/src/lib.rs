@@ -1,10 +1,12 @@
+//! Slipstone: a marble, a clock and a way down.
+
+pub use oz_arcade::{clipboard, face, ui};
+
 pub mod app;
 pub mod campaign;
-pub mod clipboard;
 pub mod controls;
 pub mod editor;
 pub mod endless;
-pub mod face;
 pub mod fx;
 pub mod geometry;
 pub mod hud;
@@ -26,4 +28,3 @@ pub mod shots;
 pub mod sound;
 pub mod stage;
 pub mod studio;
-pub mod ui;
