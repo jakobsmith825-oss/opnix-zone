@@ -1,0 +1,218 @@
+//! What a level is made of. Machines drive towards +x; y is up; one unit is one stud.
+
+use glam::{Quat, Vec3, vec3};
+
+/// Where a level takes place: sets the scenery, light and music.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Bedroom,
+    Kitchen,
+    Garage,
+    LivingRoom,
+    Mall,
+    Backyard,
+    Playground,
+    Workshop,
+}
+
+impl Place {
+    pub const ALL: [Place; 8] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop];
+    pub fn name(self) -> &'static str {
+        match self {
+            Place::Bedroom => "Bedroom Desks",
+            Place::Kitchen => "Kitchen Counter",
+            Place::Garage => "Garage",
+            Place::LivingRoom => "Living Room",
+            Place::Mall => "Mall After Hours",
+            Place::Backyard => "Backyard",
+            Place::Playground => "Playground",
+            Place::Workshop => "Night Workshop",
+        }
+    }
+}
+
+/// What a surface is, for grip, looks and sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ground {
+    Wood,
+    Carpet,
+    Tile,
+    Metal,
+    Concrete,
+    Grass,
+    Dirt,
+    /// Wet, waxed or frozen.
+    Slippery,
+    Fabric,
+    Paper,
+    Rubber,
+    Plaster,
+    Plastic,
+    Glass,
+    Sand,
+    Brick,
+    Stone,
+}
+
+impl Ground {
+    /// Multiplied with the friction of what touches it.
+    pub fn friction(self) -> f32 {
+        match self {
+            Ground::Wood | Ground::Plaster | Ground::Paper | Ground::Plastic => 0.8,
+            Ground::Carpet | Ground::Fabric => 1.05,
+            Ground::Tile | Ground::Metal => 0.7,
+            Ground::Glass => 0.6,
+            Ground::Concrete | Ground::Brick | Ground::Stone => 0.95,
+            Ground::Grass => 0.75,
+            Ground::Dirt => 0.7,
+            Ground::Sand => 0.65,
+            Ground::Slippery => 0.2,
+            Ground::Rubber => 1.2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Form {
+    Box,
+    /// Upright; diameter = size.x, height = size.y.
+    Drum,
+    Ball,
+    /// Full height at +x, nothing at -x: something to drive up.
+    Ramp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub at: Vec3,
+    pub size: Vec3,
+    pub rot: Quat,
+    pub form: Form,
+    pub ground: Ground,
+    pub colour: u32,
+    /// Scenery only: nothing touches it.
+    pub ghost: bool,
+    /// A conveyor: carries what stands on it along x (studs a second).
+    pub flow: f32,
+}
+
+impl Block {
+    /// A box given by its lowest and highest corners.
+    pub fn span(lo: Vec3, hi: Vec3, ground: Ground, colour: u32) -> Self {
+        Self { at: (lo + hi) * 0.5, size: hi - lo, rot: Quat::IDENTITY, form: Form::Box, ground, colour, ghost: false, flow: 0.0 }
+    }
+
+    pub fn turned(mut self, rot: Quat) -> Self {
+        self.rot = rot;
+        self
+    }
+
+    pub fn form(mut self, form: Form) -> Self {
+        self.form = form;
+        self
+    }
+
+    pub fn flowing(mut self, speed: f32) -> Self {
+        self.flow = speed;
+        self
+    }
+
+    pub fn ghost(mut self) -> Self {
+        self.ghost = true;
+        self
+    }
+}
+
+/// A loose thing.
+#[derive(Clone, Copy, Debug)]
+pub struct Prop {
+    pub block: Block,
+    pub density: f32,
+    /// Has to reach the flag as well.
+    pub cargo: bool,
+}
+
+/// A pin holding a prop to another prop, or to the world.
+#[derive(Clone, Copy, Debug)]
+pub struct Pin {
+    pub a: Option<usize>,
+    pub b: usize,
+    pub at: Vec3,
+    pub axis: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Mover {
+    pub block: Block,
+    /// How far it goes from where it starts.
+    pub by: Vec3,
+    /// Seconds one way.
+    pub time: f32,
+    /// Moves while this button is down; None = back and forth for ever.
+    pub button: Option<usize>,
+}
+
+/// A plate that is on while something heavy enough stands on it.
+#[derive(Clone, Copy, Debug)]
+pub struct Button {
+    /// Middle of the top of the plate.
+    pub at: Vec3,
+    pub size: f32,
+    /// Stays on once pressed.
+    pub latch: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Zone {
+    pub lo: Vec3,
+    pub hi: Vec3,
+}
+
+impl Zone {
+    pub fn new(lo: [f32; 3], hi: [f32; 3]) -> Self {
+        Self { lo: Vec3::from_array(lo), hi: Vec3::from_array(hi) }
+    }
+    pub fn holds(&self, p: Vec3) -> bool {
+        p.cmpge(self.lo).all() && p.cmple(self.hi).all()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Level {
+    pub name: &'static str,
+    pub place: Place,
+    pub blurb: &'static str,
+    /// Shown after a few failures.
+    pub tip: &'static str,
+    pub blocks: Vec<Block>,
+    pub props: Vec<Prop>,
+    pub pins: Vec<Pin>,
+    pub movers: Vec<Mover>,
+    pub buttons: Vec<Button>,
+    pub water: Vec<Zone>,
+    /// Middle of the starting mat, on its surface.
+    pub start: Vec3,
+    pub goal: Zone,
+    /// Fall below this and the run is over.
+    pub floor: f32,
+    /// Second star: this many parts or fewer.
+    pub par_parts: usize,
+    /// Third star: this fast or faster.
+    pub par_time: f32,
+    /// Largest machine that may start (studs).
+    pub room: Vec3,
+}
+
+impl Level {
+    pub fn new(name: &'static str, place: Place, blurb: &'static str, tip: &'static str) -> Self {
+        Self {
+            name, place, blurb, tip,
+            blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
+            start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0),
+        }
+    }
+
+    pub fn stars(&self, time: f32, parts: usize) -> u8 {
+        1 + (parts <= self.par_parts) as u8 + (time <= self.par_time) as u8
+    }
+}

@@ -1,0 +1,20 @@
+//! `oz_brick` - brick contraptions with real physics, and nothing about how they are drawn.
+//!
+//! * [`grid`] - cells and the 24 orientations.
+//! * [`part`], [`catalog`] - what parts are, and every part there is.
+//! * [`build`] - a contraption: placing, linking, wiring, what moves with what.
+//! * [`control`] - the in-game controller and its channels.
+//! * [`level`], [`levels`] - obstacle courses as data.
+//! * [`sim`] - all of it running: rigid bodies, drivetrains, ropes, power, water, triggers.
+//! * [`designs`], [`proven`] - reference machines and the drivers that prove each level can be won.
+
+pub mod build;
+pub mod catalog;
+pub mod control;
+pub mod designs;
+pub mod grid;
+pub mod level;
+pub mod levels;
+pub mod part;
+pub mod proven;
+pub mod sim;

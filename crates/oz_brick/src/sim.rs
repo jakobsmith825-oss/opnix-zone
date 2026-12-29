@@ -1,0 +1,1054 @@
+//! Machines running in a level: rigid bodies, drivetrains, ropes, power, wind, water, triggers.
+//!
+//! One [`Sim`] is the whole truth of a run. It is stepped at a fixed rate and given the same
+//! inputs it always does the same thing, which is what lets tests prove a level can be won.
+//!
+//! Gears and belts are not teeth and rubber rubbing together (no engine does that well at toy
+//! scale). Each is an equation between turning speeds, solved with impulses between physics
+//! steps, so torque really is multiplied and really does push back on the frame.
+
+use crate::{
+    build::{Build, PartId, RopeKind, Source, collide_mass, part_mass},
+    control::{CHANNELS, Memory, Pad},
+    grid::Orient,
+    level::{Block, Form, Ground, Level},
+    part::*,
+};
+use glam::{IVec3, Quat, Vec3, vec3};
+use rapier3d::prelude::{
+    ActiveHooks, CoefficientCombineRule, Collider, ColliderBuilder, ColliderHandle, ContactModificationContext, GenericJointBuilder, Group, ImpulseJointHandle, InteractionGroups,
+    InteractionTestMode, JointAxesMask, JointAxis, MassProperties, MotorModel, PhysicsHooks, PhysicsWorld, Pose as RPose, QueryFilter, Ray, RigidBodyBuilder, RigidBodyHandle,
+    Rotation, SharedShape, SpringCoefficients, Vector,
+};
+use std::collections::HashMap;
+
+/// Studs per second squared: brisk, like something small.
+pub const GRAVITY: f32 = 50.0;
+/// Mass of a stud cube of water.
+pub const WATER: f32 = 0.32;
+/// Ticks a second; each is [`SUBSTEPS`] physics steps.
+pub const RATE: f32 = 60.0;
+const SUBSTEPS: usize = 4;
+const DT: f32 = 1.0 / RATE;
+const SUB: f32 = DT / SUBSTEPS as f32;
+/// Seconds the receiver must stay at the flag.
+pub const HOLD: f32 = 0.6;
+
+fn v(a: Vec3) -> Vector {
+    Vector::new(a.x, a.y, a.z)
+}
+fn g(a: Vector) -> Vec3 {
+    vec3(a.x, a.y, a.z)
+}
+fn q(a: Quat) -> Rotation {
+    Rotation::from_xyzw(a.x, a.y, a.z, a.w)
+}
+fn gq(a: &Rotation) -> Quat {
+    Quat::from_xyzw(a.x, a.y, a.z, a.w)
+}
+
+/// Position and rotation of a rigid body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub at: Vec3,
+    pub rot: Quat,
+}
+
+impl Pose {
+    pub const IDENTITY: Pose = Pose { at: Vec3::ZERO, rot: Quat::IDENTITY };
+    pub fn point(&self, local: Vec3) -> Vec3 {
+        self.at + self.rot * local
+    }
+}
+
+/// Things worth a sound or a spark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    Hit { at: Vec3, force: f32, ground: Option<Ground> },
+    Splash { at: Vec3 },
+    Button { index: usize, down: bool },
+    Finished { machine: usize },
+    Fell { machine: usize },
+    Grapple { at: Vec3, hit: bool },
+    Rocket { at: Vec3 },
+    Kick { at: Vec3 },
+}
+
+/// One `factor * (turning speed of body relative to carrier about axis)` in a drivetrain equation.
+struct Term {
+    body: usize,
+    carrier: Option<usize>,
+    /// In build space (all bodies share it).
+    axis: Vec3,
+    factor: f32,
+}
+
+struct Coupling {
+    terms: Vec<Term>,
+    /// Belts slip above this torque at unit factor.
+    limit: f32,
+    error: f32,
+    spent: f32,
+}
+
+/// A device's memory.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeviceState {
+    /// What it was told, after power loss, -1 to 1.
+    pub input: f32,
+    /// What it says (sensors and gates).
+    pub output: f32,
+    /// Servo angle or piston reach being asked for; fuel used; timer phase.
+    pub at: f32,
+    was_on: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Body(usize, Vec3),
+    Other(RigidBodyHandle, Vec3),
+    World(Vec3),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RopeState {
+    a: End,
+    b: End,
+    length: f32,
+    kind: RopeKind,
+    /// Winches (part index) reeling it.
+    winch: [Option<usize>; 2],
+    /// Fired by this grapple.
+    grapple: Option<usize>,
+    pub tension: f32,
+}
+
+/// A rope as drawn: its two ends, its length and how hard it pulls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RopeView {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub length: f32,
+    pub bungee: bool,
+}
+
+pub struct Machine {
+    pub build: Build,
+    pub pad: Pad,
+    /// Where build space started in the world.
+    pub spawn: Pose,
+    pub finished: Option<f32>,
+    pub fell: bool,
+    pub states: Vec<DeviceState>,
+    /// Body of each half of each part.
+    pub body_of: Vec<Vec<usize>>,
+    handles: Vec<RigidBodyHandle>,
+    joints: HashMap<(usize, usize), ImpulseJointHandle>,
+    couplings: Vec<Coupling>,
+    ropes: Vec<RopeState>,
+    memory: [Memory; CHANNELS],
+    channels: [f32; CHANNELS],
+    treads: Vec<(usize, Vec<ColliderHandle>)>,
+    receiver: Option<usize>,
+    hold: f32,
+    /// Share of the power asked for that the batteries can give.
+    pub charge: f32,
+    /// Volume and surface of water-relevant cells: (body, point, volume).
+    wet: Vec<(usize, Vec3, f32)>,
+    splashed: bool,
+}
+
+pub struct Sim {
+    world: PhysicsWorld,
+    pub level: Level,
+    pub machines: Vec<Machine>,
+    pub time: f32,
+    pub events: Vec<Event>,
+    pub pressed: Vec<bool>,
+    props: Vec<RigidBodyHandle>,
+    movers: Vec<(RigidBodyHandle, f32)>,
+    /// Conveyor belts in the level.
+    flows: Vec<(ColliderHandle, f32)>,
+    ground_of: HashMap<ColliderHandle, Ground>,
+    speeds: HashMap<RigidBodyHandle, Vec3>,
+    /// Machines pass through each other (races side by side) or bump.
+    bump: bool,
+}
+
+#[derive(Default)]
+struct Belts(HashMap<ColliderHandle, (Vector, f32)>);
+
+impl PhysicsHooks for Belts {
+    fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {
+        for (handle, sign) in [(context.collider1, 1.0), (context.collider2, -1.0)] {
+            let Some((side, speed)) = self.0.get(&handle).copied() else { continue };
+            let Some(rigid) = context.rigid_mut() else { return };
+            // The belt runs around `side`; the normal points out of collider 1.
+            let out = *rigid.normal * sign;
+            let along = out.cross(side) * speed * sign;
+            for c in rigid.solver_contacts.iter_mut() {
+                c.tangent_velocity = along;
+            }
+        }
+    }
+}
+
+const STEEL: u128 = 1;
+
+fn groups(member: u32, meets: u32) -> InteractionGroups {
+    InteractionGroups::new(Group::from_bits_truncate(member), Group::from_bits_truncate(meets), InteractionTestMode::And)
+}
+
+fn block_shape(b: &Block) -> SharedShape {
+    let h = b.size * 0.5;
+    match b.form {
+        Form::Box => SharedShape::cuboid(h.x, h.y, h.z),
+        Form::Drum => SharedShape::cylinder(h.y, h.x),
+        Form::Ball => SharedShape::ball(h.x),
+        Form::Ramp => {
+            let p = [[-1., -1., -1.], [-1., -1., 1.], [1., -1., -1.], [1., -1., 1.], [1., 1., -1.], [1., 1., 1.]].map(|c: [f32; 3]| v(h * Vec3::from_array(c)));
+            SharedShape::convex_hull(&p).expect("a ramp is a solid")
+        }
+    }
+}
+
+fn block_collider(b: &Block) -> ColliderBuilder {
+    ColliderBuilder::new(block_shape(b)).friction(b.ground.friction()).friction_combine_rule(CoefficientCombineRule::Multiply)
+        .restitution(if b.ground == Ground::Rubber { 0.6 } else { 0.1 }).user_data(if b.ground == Ground::Metal { STEEL } else { 0 })
+}
+
+fn solid_shape(s: Solid) -> SharedShape {
+    // A hair smaller than the cell, so loose neighbours do not scrape.
+    const GAP: f32 = 0.03;
+    match s {
+        Solid::Block(size) => {
+            let h = size * 0.5 - GAP;
+            SharedShape::round_cuboid(h.x - 0.05, h.y - 0.05, h.z - 0.05, 0.05)
+        }
+        Solid::Disc(r, w) => {
+            let e = 0.08_f32.min(r * 0.3).min(w * 0.25);
+            SharedShape::round_cylinder(w * 0.5 - e, r - e, e)
+        }
+        Solid::Ball(r) => SharedShape::ball(r),
+        Solid::Ramp(size) => {
+            let h = size * 0.5 - GAP;
+            let p = [[-1., -1., -1.], [-1., -1., 1.], [1., -1., -1.], [1., -1., 1.], [-1., 1., -1.], [-1., 1., 1.]].map(|c: [f32; 3]| v(h * Vec3::from_array(c)));
+            SharedShape::convex_hull(&p).expect("a ramp is a solid")
+        }
+    }
+}
+
+fn solid_volume(s: Solid) -> f32 {
+    match s {
+        Solid::Block(s) => s.x * s.y * s.z,
+        Solid::Ramp(s) => s.x * s.y * s.z * 0.5,
+        Solid::Disc(r, w) => std::f32::consts::PI * r * r * w,
+        Solid::Ball(r) => 4.19 * r * r * r,
+    }
+}
+
+impl Sim {
+    pub fn new(level: Level) -> Self {
+        let mut world = PhysicsWorld { gravity: Vector::new(0.0, -GRAVITY, 0.0), ..PhysicsWorld::default() };
+        let p = &mut world.integration_parameters;
+        p.dt = SUB;
+        p.length_unit = 3.0;
+        p.num_solver_iterations = 4;
+        let mut sim = Self {
+            world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], props: Vec::new(), movers: Vec::new(), flows: Vec::new(),
+            ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, level,
+        };
+        let everything = groups(1, u32::MAX);
+        for b in sim.level.blocks.iter().filter(|b| !b.ghost) {
+            let mut c = block_collider(b).translation(v(b.at)).rotation(q(b.rot).to_scaled_axis()).collision_groups(everything);
+            if b.flow != 0.0 {
+                c = c.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
+            }
+            let h = sim.world.insert_collider(c, None);
+            if b.flow != 0.0 {
+                sim.flows.push((h, b.flow));
+            }
+            sim.ground_of.insert(h, b.ground);
+        }
+        for b in &sim.level.buttons {
+            // The plate itself is just a low bump.
+            let c = ColliderBuilder::cuboid(b.size * 0.5, 0.1, b.size * 0.5).translation(v(b.at - Vec3::Y * 0.1)).friction(0.9).friction_combine_rule(CoefficientCombineRule::Multiply).collision_groups(everything);
+            sim.world.insert_collider(c, None);
+        }
+        for p in &sim.level.props {
+            let b = &p.block;
+            let body = sim.world.insert_body(RigidBodyBuilder::dynamic().translation(v(b.at)).rotation(q(b.rot).to_scaled_axis()).ccd_enabled(false));
+            let h = sim.world.insert_collider(block_collider(b).density(p.density).collision_groups(everything), Some(body));
+            sim.ground_of.insert(h, b.ground);
+            sim.props.push(body);
+        }
+        for pin in &sim.level.pins {
+            let anchor = match pin.a {
+                Some(a) => sim.props[a],
+                None => sim.world.insert_body(RigidBodyBuilder::fixed()),
+            };
+            let other = sim.props[pin.b];
+            let local = |h: RigidBodyHandle, sim: &Self| {
+                let pose = sim.pose(h);
+                (pose.rot.inverse() * (pin.at - pose.at), pose.rot.inverse() * pin.axis)
+            };
+            let ((pa, xa), (pb, xb)) = (local(anchor, &sim), local(other, &sim));
+            let joint = GenericJointBuilder::new(JointAxesMask::LOCKED_REVOLUTE_AXES).local_axis1(v(xa)).local_axis2(v(xb)).local_anchor1(v(pa)).local_anchor2(v(pb)).contacts_enabled(false);
+            sim.world.insert_impulse_joint(anchor, other, joint.build());
+        }
+        for m in &sim.level.movers {
+            let b = &m.block;
+            let body = sim.world.insert_body(RigidBodyBuilder::kinematic_position_based().translation(v(b.at)).rotation(q(b.rot).to_scaled_axis()));
+            let h = sim.world.insert_collider(block_collider(b).collision_groups(everything), Some(body));
+            sim.ground_of.insert(h, b.ground);
+            sim.movers.push((body, 0.0));
+        }
+        sim
+    }
+
+    /// Whether machines added from now on bump into each other.
+    pub fn set_bump(&mut self, bump: bool) {
+        self.bump = bump;
+    }
+
+    fn pose(&self, h: RigidBodyHandle) -> Pose {
+        let p = self.world.bodies[h].position();
+        Pose { at: g(p.translation), rot: gq(&p.rotation) }
+    }
+
+    /// Where a build starts: centred on the start mat, standing on it, turned by nothing.
+    pub fn spawn_pose(level: &Level, build: &Build, lane: f32) -> Pose {
+        let (lo, hi) = build.bounds().unwrap_or((IVec3::ZERO, IVec3::ZERO));
+        let mid = (lo + hi).as_vec3() * 0.5;
+        Pose { at: level.start + vec3(-mid.x, 0.05 - build.floor(), lane - mid.z), rot: Quat::IDENTITY }
+    }
+
+    /// Puts a machine on the start mat, `lane` studs to the side. Returns its number.
+    pub fn add_machine(&mut self, build: Build, lane: f32) -> usize {
+        let spawn = Self::spawn_pose(&self.level, &build, lane);
+        let index = self.machines.len();
+        let member = 2u32 << (index % 24);
+        let collide = groups(member, if self.bump { u32::MAX } else { 1 | member });
+        let skeleton = build.skeleton();
+        let mut handles = Vec::with_capacity(skeleton.bodies);
+        // Spinning halves get a little extra inertia: it keeps geared shafts calm.
+        let mut armature: Vec<Option<Vec3>> = vec![None; skeleton.bodies];
+        for (i, j) in &skeleton.joints {
+            let p = &build.parts[*i];
+            let d = &p.def().joints[*j];
+            if matches!(d.kind, JointKind::Spin { .. } | JointKind::Universal) {
+                armature[skeleton.body[*i][d.b as usize]] = Some(p.point(d.at));
+            }
+        }
+        for b in 0..skeleton.bodies {
+            let mut body = RigidBodyBuilder::dynamic().translation(v(spawn.at)).rotation(q(spawn.rot).to_scaled_axis()).can_sleep(false).allow_fast_rotation(true).additional_solver_iterations(4);
+            if let Some(at) = armature[b] {
+                body = body.additional_mass_properties(MassProperties::new(v(at), 0.05, Vector::new(0.8, 0.8, 0.8)));
+            }
+            handles.push(self.world.insert_body(body));
+        }
+        let mut treads = Vec::new();
+        let mut wet = Vec::new();
+        for (i, p) in build.parts.iter().enumerate() {
+            let d = p.def();
+            let stuff = p.material.stuff();
+            let steel = p.material == Material::Steel || matches!(p.def().family, Family::Weights) && p.def().density.is_some_and(|d| d > 2.0);
+            let mut belt = Vec::new();
+            for c in &d.collide {
+                let mut col = ColliderBuilder::new(solid_shape(c.solid)).position(RPose::from_parts(v(p.point(c.at)), q(collide_turn(p.orient(), c.solid))))
+                    .mass(collide_mass(p, c)).friction(c.friction.unwrap_or(stuff.friction)).friction_combine_rule(CoefficientCombineRule::Multiply)
+                    .restitution(if c.friction.is_some() { 0.2 } else { stuff.bounce }).collision_groups(collide).user_data(if steel { STEEL } else { 0 });
+                if matches!(d.device, Some(Device::Tread { .. })) {
+                    col = col.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS);
+                }
+                let h = self.world.insert_collider(col, Some(handles[skeleton.body[i][c.node as usize]]));
+                belt.push(h);
+            }
+            if matches!(d.device, Some(Device::Tread { .. })) {
+                treads.push((i, belt));
+            }
+            let volume: f32 = d.collide.iter().map(|c| solid_volume(c.solid)).sum::<f32>() * 0.95 / d.cells.len() as f32;
+            wet.extend(p.cells().map(|(c, n)| (skeleton.body[i][n as usize], c.as_vec3(), volume)));
+        }
+        let mut joints = HashMap::new();
+        for (i, j) in &skeleton.joints {
+            let p = &build.parts[*i];
+            let d = &p.def().joints[*j];
+            let (a, b) = (handles[skeleton.body[*i][d.a as usize]], handles[skeleton.body[*i][d.b as usize]]);
+            let (at, axis) = (v(p.point(d.at)), v(p.orient().applyf(d.axis)));
+            // Softer than Rapier's own setting, which throws heavy wheels off light frames.
+            let base = |locked: JointAxesMask| GenericJointBuilder::new(locked).local_axis1(axis).local_axis2(axis).local_anchor1(at).local_anchor2(at).contacts_enabled(false).softness(SpringCoefficients::new(60.0, 1.0));
+            let joint = match d.kind {
+                JointKind::Spin { drag } => {
+                    let j = base(JointAxesMask::LOCKED_REVOLUTE_AXES);
+                    if drag > 0.0 { j.motor_model(JointAxis::AngX, MotorModel::ForceBased).motor_velocity(JointAxis::AngX, 0.0, 50.0 * drag).motor_max_force(JointAxis::AngX, drag) } else { j }
+                }
+                JointKind::Swing { min, max } => base(JointAxesMask::LOCKED_REVOLUTE_AXES).limits(JointAxis::AngX, [min, max]),
+                JointKind::Slide { min, max } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max]),
+                JointKind::Shock { min, max, stiffness, damping } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max])
+                    .motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, stiffness, damping),
+                JointKind::Ball => base(JointAxesMask::LOCKED_SPHERICAL_AXES),
+                JointKind::Universal => base(JointAxesMask::LOCKED_SPHERICAL_AXES | JointAxesMask::ANG_X),
+            };
+            joints.insert((*i, *j), self.world.insert_impulse_joint(a, b, joint.build()));
+        }
+        let couplings = couplings(&build, &skeleton.body);
+        let end = |id: PartId| {
+            let i = build.index(id)?;
+            let p = &build.parts[i];
+            Some((i, End::Body(skeleton.body[i][0], p.point(p.def().tie?))))
+        };
+        let ropes = build.ropes.iter().filter_map(|r| {
+            let ((i, a), (j, b)) = (end(r.a)?, end(r.b)?);
+            let far = match (a, b) { (End::Body(_, a), End::Body(_, b)) => a.distance(b), _ => 0.0 };
+            let winch = [i, j].map(|k| matches!(build.parts[k].def().device, Some(Device::Winch { .. })).then_some(k));
+            let length = if r.kind == RopeKind::Bungee { far * 0.85 } else { far };
+            Some(RopeState { a, b, length: (length + r.slack).max(0.3), kind: r.kind, winch, grapple: None, tension: 0.0 })
+        }).collect();
+        let receiver = build.parts.iter().position(|p| p.def().device == Some(Device::Receiver));
+        self.machines.push(Machine {
+            states: vec![DeviceState::default(); build.parts.len()],
+            pad: Pad::default(), spawn, finished: None, fell: false, body_of: skeleton.body, handles, joints, couplings, ropes,
+            memory: Default::default(), channels: [0.0; CHANNELS], treads, receiver, hold: 0.0, charge: 1.0, wet, splashed: false, build,
+        });
+        index
+    }
+
+    pub fn remove_all_machines(&mut self) {
+        for m in self.machines.drain(..) {
+            for h in m.handles {
+                self.speeds.remove(&h);
+                self.world.remove_body_with_colliders(h, true);
+            }
+        }
+    }
+
+    /// One tick (1/60 s).
+    pub fn step(&mut self) {
+        self.time += DT;
+        let mut belts = Belts::default();
+        // The top of a conveyor moves the way a track's underside does not.
+        belts.0.extend(self.flows.iter().map(|(h, speed)| (*h, (Vector::new(0.0, 0.0, 1.0), -speed))));
+        for m in 0..self.machines.len() {
+            self.think(m, &mut belts);
+        }
+        for _ in 0..SUBSTEPS {
+            self.push_movers();
+            for m in 0..self.machines.len() {
+                self.forces(m);
+            }
+            self.float_props();
+            self.world.step_with_events(&belts, &());
+            for m in 0..self.machines.len() {
+                drivetrain(&mut self.world, &mut self.machines[m]);
+            }
+        }
+        self.listen();
+        self.judge();
+    }
+
+    /// Runs until `seconds` have passed.
+    pub fn run(&mut self, seconds: f32) {
+        for _ in 0..(seconds * RATE).round() as usize {
+            self.step();
+        }
+    }
+
+    // ------------------------------------------------------------ signals and devices
+
+    fn think(&mut self, index: usize, belts: &mut Belts) {
+        let mut m = std::mem::replace(&mut self.machines[index], Machine::empty());
+        let live = m.receiver.is_some();
+        for c in 0..CHANNELS {
+            if let Some(channel) = m.build.channels.get(c) {
+                m.channels[c] = if live { m.memory[c].step(channel, &m.pad, DT) } else { 0.0 };
+            }
+        }
+        // Sensors see the world, then gates see last tick's signals.
+        for i in 0..m.build.parts.len() {
+            let p = &m.build.parts[i];
+            let Some(device) = p.def().device else { continue };
+            let read = |source: Source| match source {
+                Source::Channel(c) => m.channels.get(c as usize).copied().unwrap_or(0.0),
+                Source::Part(id) => m.build.index(id).map_or(0.0, |k| m.states[k].output),
+            };
+            let inputs: Vec<f32> = m.build.wires.iter().filter(|w| w.to == p.id).map(|w| read(w.from) * w.gain).collect();
+            let sum = inputs.iter().sum::<f32>().clamp(-1.0, 1.0);
+            let most = inputs.iter().fold(0.0_f32, |a, b| if b.abs() > a.abs() { *b } else { a });
+            let look = |reach: f32| {
+                let pose = self.pose(m.handles[m.body_of[i][0]]);
+                let (from, dir) = (pose.point(p.point(vec3(0.5, 0.0, 0.0))), pose.rot * p.orient().applyf(Vec3::X));
+                let own = &m.handles;
+                let foreign = |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|b| !own.contains(&b));
+                self.world.cast_ray(&Ray::new(v(from), v(dir)), reach, true, QueryFilter::default().predicate(&foreign)).map(|(_, d)| d)
+            };
+            let output = match device {
+                Device::Bumper => look(0.35).is_some() as u8 as f32,
+                Device::Eye { .. } => look(p.tune).is_some() as u8 as f32,
+                Device::Tilt => {
+                    let nose = self.pose(m.handles[m.body_of[i][0]]).rot * Vec3::X;
+                    (nose.y.asin() / std::f32::consts::FRAC_PI_4).clamp(-1.0, 1.0)
+                }
+                Device::Timer => ((self.time / p.tune.max(0.1)).fract() < 0.5) as u8 as f32,
+                Device::And => if inputs.is_empty() { 0.0 } else { inputs.iter().copied().fold(1.0, |a: f32, b| if b.abs() < a.abs() { b } else { a }) },
+                Device::Or => most,
+                Device::Not => 1.0 - most.abs().min(1.0),
+                _ => 0.0,
+            };
+            m.states[i].output = output;
+            m.states[i].input = sum;
+        }
+        // Everyone shares the batteries.
+        let (mut need, mut have) = (0.0, 0.0);
+        for (p, s) in m.build.parts.iter().zip(&m.states) {
+            if let Some(d) = p.def().device {
+                need += d.draw() * s.input.abs() * if matches!(d.tuning(), Some(("Power", ..))) { p.tune } else { 1.0 };
+                have += d.supply();
+            }
+        }
+        m.charge = if need > have { have / need } else { 1.0 };
+        for i in 0..m.build.parts.len() {
+            self.act(&mut m, i, belts);
+        }
+        self.machines[index] = m;
+    }
+
+    fn act(&mut self, m: &mut Machine, i: usize, belts: &mut Belts) {
+        let p = &m.build.parts[i];
+        let Some(device) = p.def().device else { return };
+        let charge = m.charge;
+        let input = m.states[i].input;
+        let body = m.handles[m.body_of[i][0]];
+        let mut motor = |axis: JointAxis, set: &dyn Fn(&mut rapier3d::prelude::GenericJoint)| {
+            if let Some(j) = m.joints.get(&(i, 0)).and_then(|h| self.world.impulse_joints.get_mut(*h, true)) {
+                j.data.set_motor_model(axis, MotorModel::ForceBased);
+                set(&mut j.data);
+            }
+        };
+        match device {
+            Device::Motor { torque, speed } => {
+                let torque = torque * charge.max(0.05) * p.tune.max(0.1);
+                // Full torque up to three quarters of top speed; at rest it is a brake.
+                let stiff = if input.abs() < 0.02 { torque / speed * 40.0 } else { torque / speed * 4.0 };
+                motor(JointAxis::AngX, &|j| {
+                    j.set_motor_velocity(JointAxis::AngX, input * speed * charge.sqrt() * p.tune.max(0.1), stiff);
+                    j.set_motor_max_force(JointAxis::AngX, torque);
+                });
+            }
+            Device::Servo { torque, speed, .. } => {
+                let want = input * p.tune.to_radians();
+                let s = &mut m.states[i];
+                s.at += (want - s.at).clamp(-speed * charge * DT, speed * charge * DT);
+                let at = s.at;
+                motor(JointAxis::AngX, &|j| {
+                    j.set_motor_position(JointAxis::AngX, at, torque * 9.0, torque * 0.35);
+                    j.set_motor_max_force(JointAxis::AngX, torque);
+                });
+            }
+            Device::Piston { force, travel, speed, kicks } => {
+                let want = if kicks { input.max(0.0) } else { input.max(0.0).max((input < 0.0) as u8 as f32 * 0.0) } * travel;
+                let s = &mut m.states[i];
+                let rate = if kicks && want < s.at { 3.0 } else { speed };
+                s.at += (want - s.at).clamp(-rate * charge * DT, rate * charge * DT);
+                let at = s.at;
+                if kicks && input > 0.5 && !s.was_on {
+                    self.events.push(Event::Kick { at: g(self.world.bodies[body].center_of_mass()) });
+                }
+                s.was_on = input > 0.5;
+                motor(JointAxis::LinX, &|j| {
+                    j.set_motor_position(JointAxis::LinX, at, force * 14.0, force * 0.5);
+                    j.set_motor_max_force(JointAxis::LinX, force);
+                });
+            }
+            Device::Tread { speed, .. } => {
+                let s = &mut m.states[i];
+                let want = input * speed * charge * p.tune.max(0.1);
+                s.at += (want - s.at).clamp(-30.0 * DT, 30.0 * DT);
+                let side = self.pose(body).rot * p.orient().applyf(Vec3::Z);
+                for (k, colliders) in &m.treads {
+                    if *k == i {
+                        belts.0.extend(colliders.iter().map(|c| (*c, (v(side), s.at))));
+                    }
+                }
+            }
+            Device::Rocket { burn, .. } => {
+                let s = &mut m.states[i];
+                if input > 0.5 && s.at == 0.0 {
+                    self.events.push(Event::Rocket { at: g(self.world.bodies[body].center_of_mass()) });
+                }
+                if (input > 0.5 || s.at > 0.0) && s.at < burn {
+                    s.at += DT;
+                    s.output = 1.0;
+                }
+            }
+            Device::Grapple { reach, .. } => {
+                let have = m.ropes.iter().position(|r| r.grapple == Some(i));
+                let fire = input > 0.5 && !m.states[i].was_on;
+                m.states[i].was_on = input > 0.5;
+                match have {
+                    Some(k) if input < -0.5 => { m.ropes.remove(k); }
+                    None if fire => {
+                        let pose = self.pose(body);
+                        let (from, dir) = (pose.point(p.point(vec3(1.6, 0.0, 0.0))), pose.rot * p.orient().applyf(Vec3::X));
+                        let own = &m.handles;
+                        let foreign = |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|b| !own.contains(&b));
+                        let hit = self.world.cast_ray(&Ray::new(v(from), v(dir)), reach, true, QueryFilter::default().predicate(&foreign));
+                        let at = from + dir * hit.map_or(reach, |h| h.1);
+                        self.events.push(Event::Grapple { at, hit: hit.is_some() });
+                        if let Some((c, far)) = hit {
+                            let end = match self.world.colliders[c].parent() {
+                                Some(b) => { let pose = self.pose(b); End::Other(b, pose.rot.inverse() * (at - pose.at)) }
+                                None => End::World(at),
+                            };
+                            let tie = p.point(p.def().tie.unwrap_or(Vec3::ZERO));
+                            m.ropes.push(RopeState { a: End::Body(m.body_of[i][0], tie), b: end, length: far + 0.2, kind: RopeKind::Rope, winch: [Some(i), None], grapple: Some(i), tension: 0.0 });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&self, m: &Machine, end: End) -> (Vec3, Option<RigidBodyHandle>) {
+        match end {
+            End::Body(b, local) => (self.pose(m.handles[b]).point(local), Some(m.handles[b])),
+            End::Other(b, local) => (self.pose(b).point(local), Some(b)),
+            End::World(at) => (at, None),
+        }
+    }
+
+    fn push(&mut self, body: RigidBodyHandle, force: Vec3, at: Vec3) {
+        self.world.bodies[body].apply_impulse_at_point(v(force * SUB), v(at), true);
+    }
+
+    fn speed_at(&self, body: Option<RigidBodyHandle>, at: Vec3) -> Vec3 {
+        body.map_or(Vec3::ZERO, |b| g(self.world.bodies[b].velocity_at_point(v(at))))
+    }
+
+    /// Everything that is a plain push: ropes, fans, magnets, water, wind.
+    fn forces(&mut self, index: usize) {
+        let mut m = std::mem::replace(&mut self.machines[index], Machine::empty());
+        for r in 0..m.ropes.len() {
+            let rope = m.ropes[r];
+            let ((a, ba), (b, bb)) = (self.end(&m, rope.a), self.end(&m, rope.b));
+            let mut length = rope.length;
+            for i in rope.winch.into_iter().flatten() {
+                let (force, speed) = match m.build.parts[i].def().device {
+                    Some(Device::Winch { force, speed }) => (force * m.build.parts[i].tune, speed),
+                    Some(Device::Grapple { force, speed, .. }) => (force, speed),
+                    _ => continue,
+                };
+                let input = m.states[i].input;
+                // It stalls when the load is too much, but never lets go.
+                if input > 0.02 && rope.tension < force * m.charge {
+                    length -= input * speed * m.charge * SUB;
+                } else if input < -0.02 && rope.grapple.is_none() {
+                    length -= input * speed * SUB;
+                }
+            }
+            length = length.max(0.4);
+            let line = b - a;
+            let far = line.length().max(1e-4);
+            let dir = line / far;
+            let apart = (self.speed_at(bb, b) - self.speed_at(ba, a)).dot(dir);
+            let (k, c) = if rope.kind == RopeKind::Bungee { (140.0, 4.0) } else { (3500.0, 70.0) };
+            let stretch = far - length;
+            let tension = if stretch > 0.0 { (k * stretch + c * apart).clamp(0.0, 9000.0) } else { 0.0 };
+            if tension > 0.0 {
+                if let Some(h) = ba { self.push(h, dir * tension, a); }
+                if let Some(h) = bb { self.push(h, -dir * tension, b); }
+            }
+            m.ropes[r].length = length;
+            m.ropes[r].tension = tension;
+        }
+        for i in 0..m.build.parts.len() {
+            let p = &m.build.parts[i];
+            let d = p.def();
+            if d.device.is_none() && d.lift == 0.0 && d.sail == 0.0 {
+                continue;
+            }
+            let body = m.handles[m.body_of[i][0]];
+            let pose = self.pose(body);
+            let front = pose.rot * p.orient().applyf(Vec3::X);
+            let centre = pose.point(p.centre());
+            let input = m.states[i].input * m.charge;
+            if d.lift > 0.0 {
+                self.push(body, Vec3::Y * d.lift, pose.point(p.point(vec3(0.0, 2.0, 0.0))));
+            }
+            if d.sail > 0.0 {
+                let n = pose.rot * p.orient().applyf(Vec3::Y);
+                let vel = self.speed_at(Some(body), centre);
+                let push = (-0.25 * d.sail * vel.length() * vel.dot(n)).clamp(-3000.0, 3000.0);
+                self.push(body, n * push, centre);
+            }
+            match d.device {
+                Some(Device::Fan { force, water }) if input != 0.0 => {
+                    let wet = self.level.water.iter().any(|w| w.holds(centre));
+                    if wet == water {
+                        self.push(body, front * force * input * p.tune, centre);
+                    }
+                }
+                Some(Device::Rocket { force, burn }) if m.states[i].at > 0.0 && m.states[i].at < burn => self.push(body, front * force, centre),
+                Some(Device::Magnet { force, reach }) if input > 0.05 => self.stick(&m, body, pose.point(p.point(vec3(0.5, 0.0, 0.0))), force * input, reach, true),
+                Some(Device::Sticky { force }) if input > 0.05 => self.stick(&m, body, pose.point(p.point(vec3(0.5, 0.0, 0.0))), force * input, 0.4, false),
+                Some(Device::Gyro { torque }) => {
+                    let spin = g(self.world.bodies[body].angvel());
+                    let up = pose.rot * Vec3::Y;
+                    let t = up.cross(Vec3::Y) * torque * 2.5 - vec3(spin.x, 0.0, spin.z) * torque * 0.25;
+                    let t = t.clamp_length_max(torque);
+                    self.world.bodies[body].apply_torque_impulse(v(t * SUB), true);
+                }
+                _ => {}
+            }
+        }
+        if !self.level.water.is_empty() {
+            let mut touching = false;
+            for (b, local, volume) in &m.wet {
+                let h = m.handles[*b];
+                let at = self.pose(h).point(*local);
+                if let Some(push) = self.buoyancy(h, at, *volume) {
+                    touching = true;
+                    self.push(h, push, at);
+                }
+            }
+            if touching && !m.splashed {
+                let at = self.pose(m.handles[0]).point(m.build.centre_guess());
+                self.events.push(Event::Splash { at });
+            }
+            m.splashed = touching;
+        }
+        self.machines[index] = m;
+    }
+
+    /// Pulls a gripping face towards the nearest surface it can hold.
+    fn stick(&mut self, m: &Machine, body: RigidBodyHandle, face: Vec3, force: f32, reach: f32, steel_only: bool) {
+        let own = &m.handles;
+        let ok = |_: ColliderHandle, c: &Collider| c.parent().is_none_or(|b| !own.contains(&b)) && (!steel_only || c.user_data & STEEL != 0);
+        let Some((c, near)) = self.world.project_point(v(face), reach, true, QueryFilter::default().predicate(&ok)) else { return };
+        let other = self.world.colliders[c].parent();
+        let to = g(near.point) - face;
+        let far = to.length();
+        let normal = if far > 0.02 { to / far } else { return };
+        let pull = normal * force * (1.0 - far / (reach * 1.1)).max(0.0);
+        self.push(body, pull, face);
+        // A held face does not slide either.
+        if far < 0.3 {
+            let slip = self.speed_at(Some(body), face) - self.speed_at(other, face);
+            let side = slip - normal * slip.dot(normal);
+            self.push(body, (-side * force * 0.25).clamp_length_max(force), face);
+        }
+        if let Some(o) = other.filter(|o| self.world.bodies[*o].is_dynamic()) {
+            self.push(o, -pull, face);
+        }
+    }
+
+    fn buoyancy(&self, body: RigidBodyHandle, at: Vec3, volume: f32) -> Option<Vec3> {
+        let w = self.level.water.iter().find(|w| w.holds(at - Vec3::Y * 0.5))?;
+        let under = (w.hi.y - at.y + 0.5).clamp(0.0, 1.0);
+        let vel = self.speed_at(Some(body), at);
+        Some((Vec3::Y * GRAVITY * WATER - vel * (0.35 + 0.05 * vel.length())) * volume * under)
+    }
+
+    fn float_props(&mut self) {
+        if self.level.water.is_empty() {
+            return;
+        }
+        for i in 0..self.props.len() {
+            let (h, b) = (self.props[i], self.level.props[i].block);
+            let pose = self.pose(h);
+            let quarter = b.size * vec3(0.3, 0.0, 0.3);
+            for s in [vec3(1., 0., 1.), vec3(-1., 0., 1.), vec3(1., 0., -1.), vec3(-1., 0., -1.)] {
+                let at = pose.point(quarter * s);
+                if let Some(push) = self.buoyancy(h, at, b.size.x * b.size.y * b.size.z * 0.25) {
+                    self.push(h, push, at);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ the level
+
+    fn push_movers(&mut self) {
+        for (i, (h, phase)) in self.movers.iter_mut().enumerate() {
+            let m = &self.level.movers[i];
+            let step = SUB / m.time.max(0.1);
+            let along = match m.button {
+                Some(b) => {
+                    let on = self.pressed.get(b).copied().unwrap_or(false);
+                    *phase = (*phase + if on { step } else { -step }).clamp(0.0, 1.0);
+                    *phase
+                }
+                None => {
+                    *phase = (*phase + step * 0.5).fract();
+                    0.5 - 0.5 * (*phase * std::f32::consts::TAU).cos()
+                }
+            };
+            let to = m.block.at + m.by * along;
+            self.world.bodies[*h].set_next_kinematic_translation(v(to));
+        }
+    }
+
+    fn judge(&mut self) {
+        for b in 0..self.level.buttons.len() {
+            let button = self.level.buttons[b];
+            let half = button.size * 0.5 + 0.3;
+            let on = |p: Vec3| (p.x - button.at.x).abs() < half && (p.z - button.at.z).abs() < half && p.y > button.at.y - 0.5 && p.y < button.at.y + 4.0;
+            let pressed = self.pressed[b] && button.latch
+                || self.props.iter().any(|h| on(self.pose(*h).at))
+                || self.machines.iter().any(|m| m.build.parts.iter().enumerate().any(|(i, p)| on(self.pose(m.handles[m.body_of[i][0]]).point(p.centre()))));
+            if pressed != self.pressed[b] {
+                self.pressed[b] = pressed;
+                self.events.push(Event::Button { index: b, down: pressed });
+            }
+        }
+        let cargo_home = self.level.props.iter().zip(&self.props).filter(|(p, _)| p.cargo).all(|(_, h)| self.level.goal.holds(self.pose(*h).at));
+        for i in 0..self.machines.len() {
+            let Some(at) = self.receiver_at(i) else { continue };
+            let m = &mut self.machines[i];
+            if m.finished.is_some() {
+                continue;
+            }
+            if at.y < self.level.floor && !m.fell {
+                m.fell = true;
+                self.events.push(Event::Fell { machine: i });
+            }
+            if self.level.goal.holds(at) && cargo_home && !m.fell {
+                m.hold += DT;
+                if m.hold >= HOLD {
+                    m.finished = Some(self.time);
+                    self.events.push(Event::Finished { machine: i });
+                }
+            } else {
+                m.hold = 0.0;
+            }
+        }
+    }
+
+    /// Bumps, from sudden changes of speed.
+    fn listen(&mut self) {
+        for m in &self.machines {
+            for h in &m.handles {
+                let body = &self.world.bodies[*h];
+                let now = g(body.linvel());
+                let was = self.speeds.insert(*h, now).unwrap_or(now);
+                let jolt = (now - was + Vec3::Y * GRAVITY * DT).length() - 2.5;
+                if jolt > 0.0 && self.events.len() < 24 {
+                    let at = g(body.center_of_mass());
+                    let near = self.world.project_point(v(at), 6.0, true, QueryFilter::only_fixed());
+                    let ground = near.and_then(|(c, _)| self.ground_of.get(&c).copied());
+                    self.events.push(Event::Hit { at, force: jolt * body.mass().min(40.0), ground });
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ looking in
+
+    /// Middle of the receiver: what counts as "the machine is here".
+    pub fn receiver_at(&self, machine: usize) -> Option<Vec3> {
+        let m = &self.machines[machine];
+        let i = m.receiver?;
+        Some(self.pose(m.handles[m.body_of[i][0]]).point(m.build.parts[i].centre()))
+    }
+
+    pub fn body_poses(&self, machine: usize) -> impl Iterator<Item = Pose> + '_ {
+        self.machines[machine].handles.iter().map(|h| self.pose(*h))
+    }
+
+    pub fn prop_poses(&self) -> impl Iterator<Item = Pose> + '_ {
+        self.props.iter().map(|h| self.pose(*h))
+    }
+
+    pub fn mover_poses(&self) -> impl Iterator<Item = Pose> + '_ {
+        self.movers.iter().map(|m| self.pose(m.0))
+    }
+
+    pub fn rope_views(&self, machine: usize) -> impl Iterator<Item = RopeView> + '_ {
+        let m = &self.machines[machine];
+        m.ropes.iter().map(|r| RopeView { a: self.end(m, r.a).0, b: self.end(m, r.b).0, length: r.length, bungee: r.kind == RopeKind::Bungee })
+    }
+
+    /// How fast and which way the receiver is going.
+    pub fn velocity(&self, machine: usize) -> Vec3 {
+        let m = &self.machines[machine];
+        m.receiver.map_or(Vec3::ZERO, |i| g(self.world.bodies[m.handles[m.body_of[i][0]]].linvel()))
+    }
+
+    /// Turning speed of a part's joint (for sounds and tests).
+    pub fn joint_speed(&self, machine: usize, part: PartId, joint: usize) -> f32 {
+        let m = &self.machines[machine];
+        let Some(i) = m.build.index(part) else { return 0.0 };
+        let p = &m.build.parts[i];
+        let d = &p.def().joints[joint];
+        let (a, b) = (m.handles[m.body_of[i][d.a as usize]], m.handles[m.body_of[i][d.b as usize]]);
+        let axis = self.pose(a).rot * p.orient().applyf(d.axis);
+        (g(self.world.bodies[b].angvel()) - g(self.world.bodies[a].angvel())).dot(axis)
+    }
+
+    /// World position of a point given in a part's half.
+    pub fn point_on(&self, machine: usize, part: PartId, node: Node, local: Vec3) -> Vec3 {
+        let m = &self.machines[machine];
+        let i = m.build.index(part).unwrap_or(0);
+        self.pose(m.handles[m.body_of[i][node as usize]]).point(m.build.parts[i].point(local))
+    }
+
+    /// Dev tools: shove a machine.
+    pub fn nudge(&mut self, machine: usize, by: Vec3) {
+        for h in self.machines[machine].handles.clone() {
+            let mass = self.world.bodies[h].mass();
+            self.world.bodies[h].apply_impulse(v(by * mass), true);
+        }
+    }
+
+    /// Dev tools: carry a machine somewhere, stopped.
+    pub fn teleport(&mut self, machine: usize, by: Vec3) {
+        for h in self.machines[machine].handles.clone() {
+            let b = &mut self.world.bodies[h];
+            let to = b.translation() + v(by);
+            b.set_translation(to, true);
+            b.set_linvel(Vector::ZERO, true);
+            b.set_angvel(Vector::ZERO, true);
+        }
+    }
+
+    pub fn is_finite(&self) -> bool {
+        self.world.rigid_bodies().all(|(_, b)| b.translation().is_finite() && b.linvel().is_finite())
+    }
+}
+
+impl Machine {
+    fn empty() -> Self {
+        Self {
+            build: Build::default(), pad: Pad::default(), spawn: Pose::IDENTITY, finished: None, fell: false, states: Vec::new(), body_of: Vec::new(), handles: Vec::new(), joints: HashMap::new(),
+            couplings: Vec::new(), ropes: Vec::new(), memory: Default::default(), channels: [0.0; CHANNELS], treads: Vec::new(), receiver: None, hold: 0.0, charge: 1.0, wet: Vec::new(), splashed: false,
+        }
+    }
+
+    pub fn mass(&self) -> f32 {
+        self.build.parts.iter().map(part_mass).sum()
+    }
+
+    pub fn channel(&self, c: usize) -> f32 {
+        self.channels[c]
+    }
+}
+
+impl Build {
+    fn centre_guess(&self) -> Vec3 {
+        self.bounds().map_or(Vec3::ZERO, |(a, b)| (a + b).as_vec3() * 0.5)
+    }
+}
+
+/// Rapier's cylinders stand along y; ours lie along x.
+fn collide_turn(o: Orient, s: Solid) -> Quat {
+    match s {
+        Solid::Disc(..) => o.quat() * Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2),
+        _ => o.quat(),
+    }
+}
+
+/// Every gear mesh, belt and gearbox as equations.
+fn couplings(build: &Build, body_of: &[Vec<usize>]) -> Vec<Coupling> {
+    // What a wheel turns against: the other side of a shaft joint on its own axis.
+    let carrier = |part: usize| {
+        let p = &build.parts[part];
+        let (body, axis) = (body_of[part][0], p.orient().apply(IVec3::X).as_vec3());
+        build.parts.iter().enumerate().find_map(|(i, q)| q.def().joints.iter().find_map(|d| {
+            let (a, b) = (body_of[i][d.a as usize], body_of[i][d.b as usize]);
+            if a == b || !matches!(d.kind, JointKind::Spin { .. } | JointKind::Swing { .. }) {
+                return None;
+            }
+            let other = if a == body { b } else if b == body { a } else { return None };
+            let line = q.orient().applyf(d.axis);
+            let off = q.point(d.at) - p.at.as_vec3();
+            (line.dot(axis).abs() > 0.99 && (off - axis * off.dot(axis)).length() < 0.05).then_some(other)
+        }))
+    };
+    let mut out = Vec::new();
+    let mut pair = |i: usize, j: usize, sign: f32, limit: f32| {
+        let (p, q) = (&build.parts[i], &build.parts[j]);
+        let r = |d: &PartDef| match d.rim { Some(Rim::Gear(r) | Rim::Pulley(r)) => r, None => 1.0 };
+        let axis = p.orient().applyf(Vec3::X);
+        let (ca, cb) = (carrier(i), carrier(j));
+        let (ba, bb) = (body_of[i][0], body_of[j][0]);
+        if ba == bb {
+            return;
+        }
+        // A wheel fixed to the frame is itself the frame for the other one.
+        let (ca, cb) = (ca.or(cb), cb.or(ca));
+        out.push(Coupling { terms: vec![Term { body: ba, carrier: ca, axis, factor: r(p.def()) }, Term { body: bb, carrier: cb, axis, factor: r(q.def()) * sign }], limit, error: 0.0, spent: 0.0 });
+    };
+    for (i, j) in build.meshes() {
+        pair(i, j, 1.0, f32::INFINITY);
+    }
+    for b in &build.belts {
+        if let (Some(i), Some(j)) = (build.index(b.a), build.index(b.b)) {
+            pair(i, j, -1.0, 900.0);
+        }
+    }
+    for (i, p) in build.parts.iter().enumerate() {
+        for gearing in &p.def().gearing {
+            let terms = gearing.0.iter().map(|(j, factor)| {
+                let d = &p.def().joints[*j];
+                Term { body: body_of[i][d.b as usize], carrier: Some(body_of[i][d.a as usize]), axis: p.orient().applyf(d.axis), factor: *factor }
+            }).filter(|t| Some(t.body) != t.carrier).collect();
+            out.push(Coupling { terms, limit: f32::INFINITY, error: 0.0, spent: 0.0 });
+        }
+    }
+    out
+}
+
+/// Solves the drivetrain equations by trading spin between the bodies in them.
+fn drivetrain(world: &mut PhysicsWorld, m: &mut Machine) {
+    if m.couplings.is_empty() {
+        return;
+    }
+    struct Row {
+        push: Vec<(RigidBodyHandle, Vector, Vector)>,
+        mass: f32,
+    }
+    let rows: Vec<Row> = m.couplings.iter().map(|c| {
+        let mut push: Vec<(usize, Vec3)> = Vec::new();
+        let mut add = |b: usize, j: Vec3| match push.iter_mut().find(|p| p.0 == b) {
+            Some(p) => p.1 += j,
+            None => push.push((b, j)),
+        };
+        for t in &c.terms {
+            let frame = t.carrier.unwrap_or(t.body);
+            let axis = gq(world.bodies[m.handles[frame]].rotation()) * t.axis * t.factor;
+            add(t.body, axis);
+            if let Some(k) = t.carrier {
+                add(k, -axis);
+            }
+        }
+        let push: Vec<_> = push.into_iter().map(|(b, j)| {
+            let h = m.handles[b];
+            (h, v(j), world.bodies[h].mass_properties().effective_world_inv_inertia * v(j))
+        }).collect();
+        let k: f32 = push.iter().map(|(_, j, i)| j.dot(*i)).sum();
+        Row { mass: if k > 1e-9 { 1.0 / k } else { 0.0 }, push }
+    }).collect();
+    let speed = |world: &PhysicsWorld, row: &Row| row.push.iter().map(|(h, j, _)| world.bodies[*h].angvel().dot(*j)).sum::<f32>();
+    for (c, row) in m.couplings.iter_mut().zip(&rows) {
+        c.error = (c.error + speed(world, row) * SUB).clamp(-0.3, 0.3);
+        if c.limit.is_finite() {
+            c.error *= 0.98;
+        }
+        c.spent = 0.0;
+    }
+    for _ in 0..8 {
+        for (c, row) in m.couplings.iter_mut().zip(&rows) {
+            let want = -(speed(world, row) + c.error * 0.15 / SUB) * row.mass;
+            let total = (c.spent + want).clamp(-c.limit * SUB, c.limit * SUB);
+            let now = total - c.spent;
+            c.spent = total;
+            for (h, _, i) in &row.push {
+                let b = &mut world.bodies[*h];
+                let w = b.angvel() + *i * now;
+                b.set_angvel(w, true);
+            }
+        }
+    }
+}
