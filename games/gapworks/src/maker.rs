@@ -2,7 +2,7 @@
 //! the reference machines whether a level can be won.
 
 use bevy::math::{Quat, Vec3, vec3};
-use oz_brick::{level::{Ground, Place}, levels::custom::{Check, Kind, MOST, Piece, Plan, Win}};
+use oz_brick::{level::{Ground, Place}, levels::custom::{Check, FAR, Kind, MOST, Piece, Plan, Win}};
 use std::sync::{Arc, atomic::Ordering};
 
 /// The number of a level that is not one of the story's.
@@ -39,7 +39,18 @@ pub enum Make {
     Check,
     Stop,
     Test,
+    /// From the last checkpoint before what is picked, or before where one is looking.
+    TestHere,
     Bench,
+    /// Moves a piece and everything behind it.
+    Push(i32),
+    /// Puts another stretch of road in front of the flag.
+    Extend,
+    /// A whole new course of this size.
+    Roll(usize),
+    Hard(i32),
+    /// Looks at the start (0), a checkpoint, or the flag (the last).
+    Visit(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,11 +81,18 @@ pub struct Maker {
     /// How far the best of them came when nobody won.
     pub reach: f32,
     pub saved: bool,
+    /// How hard made-up stretches are, 0 to 4.
+    pub hard: u8,
+    /// Where the camera should go.
+    pub visit: Option<f32>,
+    /// Where it looks.
+    pub looking: f32,
+    dice: u64,
 }
 
 impl Default for Maker {
     fn default() -> Self {
-        Self { plan: Plan::default(), picked: None, hand: None, ghost: None, hover: None, level: 0.0, grip: None, undo: Vec::new(), redo: Vec::new(), version: 1, check: None, report: None, reach: 0.0, saved: true }
+        Self { plan: Plan::default(), picked: None, hand: None, ghost: None, hover: None, level: 0.0, grip: None, undo: Vec::new(), redo: Vec::new(), version: 1, check: None, report: None, reach: 0.0, saved: true, hard: 1, visit: None, looking: 0.0, dice: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_millis() as u64) }
     }
 }
 
@@ -102,7 +120,7 @@ impl Maker {
     pub fn open(&mut self, mut plan: Plan) {
         self.halt();
         plan.tidy();
-        *self = Self { plan, version: self.version + 1, ..Self::default() };
+        *self = Self { plan, version: self.version + 1, hard: self.hard, ..Self::default() };
     }
 
     pub fn piece(&self) -> Option<&Piece> {
@@ -198,7 +216,7 @@ impl Maker {
     /// The nearest piece under the pointer and where it was hit.
     fn under(&self, from: Vec3, dir: Vec3) -> Option<(usize, Vec3)> {
         // Wind is mostly air: anything inside it goes first.
-        let hits = |fans: bool| self.plan.pieces.iter().enumerate().filter(move |(_, p)| (p.kind == Kind::Fan) == fans).filter_map(|(i, p)| Some((i, strike(p, from, dir)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+        let hits = |fans: bool| self.plan.pieces.iter().enumerate().filter(move |(_, p)| p.airy() == fans).filter_map(|(i, p)| Some((i, strike(p, from, dir)?))).min_by(|a, b| a.1.total_cmp(&b.1));
         hits(false).or_else(|| hits(true)).map(|(i, t)| (i, from + dir * t))
     }
 
@@ -300,6 +318,54 @@ impl Maker {
 
     pub fn holding(&self) -> bool {
         self.grip.is_some_and(|g| g.moved)
+    }
+
+    /// Moves the picked piece and all that comes after it along the course.
+    pub fn push(&mut self, by: f32) -> bool {
+        let Some(from) = self.piece().map(|p| p.at[0] - 0.01) else { return false };
+        let last = self.plan.pieces.iter().map(|p| p.at[0]).fold(0.0, f32::max);
+        if last + by > FAR { return false }
+        self.change(|p| for q in p.pieces.iter_mut().filter(|q| q.at[0] >= from) { q.at[0] += by });
+        true
+    }
+
+    fn roll(&mut self) -> u64 {
+        self.dice = self.dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.dice >> 20
+    }
+
+    /// One more stretch before the flag; every third ends with a checkpoint.
+    pub fn extend(&mut self) -> bool {
+        let (seed, hard) = (self.roll(), self.hard as f32 / 4.0);
+        let since = self.plan.pieces.iter().filter(|p| p.kind == Kind::Check).map(|p| p.at[0]).fold(0.0, f32::max);
+        let mut plan = self.plan.clone();
+        if !plan.extend(hard, seed, self.plan.pieces[0].at[0] - since > 130.0) { return false }
+        self.change(|p| *p = plan);
+        self.picked = None;
+        self.visit = Some(self.plan.pieces[0].at[0] - 40.0);
+        true
+    }
+
+    pub fn invent(&mut self, size: usize) {
+        let (seed, hard, was) = (self.roll(), self.hard as f32 / 4.0, self.plan.clone());
+        self.change(|p| *p = Plan { name: was.name, by: was.by, ..Plan::rolled(size, hard, was.place, seed) });
+        (self.picked, self.hover, self.ghost, self.hand) = (None, None, None, None);
+        self.visit = Some(8.0);
+    }
+
+    /// Places worth going to: the start, every checkpoint, the flag.
+    pub fn stops(&self) -> Vec<f32> {
+        let mut all: Vec<f32> = self.plan.pieces.iter().filter(|p| p.kind == Kind::Check).map(|p| p.at[0]).collect();
+        all.sort_by(f32::total_cmp);
+        all.insert(0, 0.0);
+        all.push(self.plan.pieces[0].at[0]);
+        all
+    }
+
+    /// How many checkpoints are behind what is picked, or behind where the camera looks.
+    pub fn behind(&self) -> usize {
+        let x = self.piece().map_or(self.looking, |p| p.at[0]) + 1.0;
+        self.plan.pieces.iter().filter(|p| p.kind == Kind::Check && p.at[0] <= x).count()
     }
 
     /// Down (or up) onto whatever is below the picked piece.
@@ -437,6 +503,26 @@ mod tests {
         assert_eq!(m.plan.pieces[0].at[0] - m.plan.pieces[0].size[0] * 0.5, 24.0);
         m.undo();
         assert_eq!(m.plan, Plan::default());
+    }
+
+    #[test]
+    fn long_courses_are_easy_to_make() {
+        let mut m = Maker::default();
+        for _ in 0..12 { assert!(m.extend()) }
+        assert!(m.plan.problem().is_none() && m.stops().len() >= 5, "{:?} {:?}", m.plan.problem(), m.stops());
+        assert!(m.plan.pieces[0].at[0] > 300.0);
+        // Room in the middle: what is before stays, what is after goes along.
+        let at = |m: &Maker| m.plan.pieces.iter().map(|p| p.at[0]).collect::<Vec<_>>();
+        m.picked = Some(m.plan.pieces.len() / 2);
+        let (was, from) = (at(&m), m.piece().unwrap().at[0]);
+        assert!(m.push(10.0));
+        assert!(was.iter().zip(at(&m)).all(|(a, b)| (b - a - if *a >= from - 0.01 { 10.0 } else { 0.0 }).abs() < 0.01));
+        assert!(m.undo() && at(&m) == was);
+        (m.picked, m.looking) = (None, m.stops()[2] + 5.0);
+        assert_eq!(m.behind(), 2);
+        m.invent(3);
+        assert!(m.plan.pieces[0].at[0] > 700.0 && m.plan.name == "My Level");
+        assert!(m.undo() && at(&m) == was, "a surprise can be taken back");
     }
 
     #[test]

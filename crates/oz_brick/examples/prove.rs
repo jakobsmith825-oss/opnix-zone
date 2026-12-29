@@ -9,7 +9,7 @@ use oz_brick::{
 use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
 
 fn candidates(level: u8) -> Vec<Design> {
-    let have = |id: &str| def(find(id).unwrap()).unlock < level;
+    let have = |id: &str| def(find(id).unwrap()).unlock < levels::means(level);
     let mut out = Vec::new();
     let mut seed = 0x9E37_79B9_u32 ^ level as u32;
     let mut roll = |n: usize| { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as usize % n };
@@ -71,26 +71,33 @@ fn main() {
                     let styles: &[Style] = if level.movers.iter().any(|m| m.button.is_none()) { &[Style::Patient(0.5), Style::Patient(1.0)] } else { &[Style::Steady(1.0), Style::Steady(0.4)] };
                     for style in styles {
                         tried += 1;
-                        let mut sim = Sim::new(level.clone());
-                        let m = sim.add_machine(b.clone(), 0.0);
-                        let (mut reach, mut since) = (f32::MIN, 0);
-                        let patience = if matches!(style, Style::Patient(_)) { 15.0 } else { 3.0 };
-                        for t in 0..(45.0 * RATE) as usize {
-                            sim.machines[m].pad = if t < 20 { Default::default() } else { d.pad(*style, &sim, m) };
-                            sim.step();
-                            sim.events.clear();
-                            let x = sim.receiver_at(m).unwrap().x;
-                            if x > reach + 0.5 { reach = x; since = t; }
-                            if sim.machines[m].finished.is_some() || sim.machines[m].fell || (t - since) as f32 > patience * RATE { break; }
-                        }
+                        let run = |aside: f32| {
+                            let mut sim = Sim::new(level.clone());
+                            let m = sim.add_machine(b.clone(), aside);
+                            let (mut reach, mut since) = (f32::MIN, 0);
+                            let patience = if matches!(style, Style::Patient(_)) { 15.0 } else { 3.0 };
+                            for t in 0..((45.0 + level.length() * 0.25) * RATE) as usize {
+                                sim.machines[m].pad = if t < 20 { Default::default() } else { d.pad(*style, &sim, m) };
+                                sim.step();
+                                sim.events.clear();
+                                let x = sim.receiver_at(m).unwrap().x;
+                                if x > reach + 0.5 { reach = x; since = t; }
+                                if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 || (t - since) as f32 > patience * RATE { break; }
+                            }
+                            (reach, sim.machines[m].finished)
+                        };
+                        let (reach, won) = run(0.0);
                         if reach > best.0 { best = (reach, d.name()); }
-                        if let Some(t) = sim.machines[m].finished {
+                        // A long way leaves much to luck: it has to work from a little to the side too.
+                        if n > levels::STORY && won.is_some() && run(0.3).1.is_none() { continue }
+                        if let Some(t) = won {
                             wins.push((d.name(), t, b.parts.len(), format!("{style:?} {d:?}")));
+                            if n > levels::STORY { eprintln!("{n} {} {t:.1}", d.name()) }
                             if wins.len() >= 4 { break 'all; }
                             break;
                         }
                     }
-                    if start.elapsed().as_secs() > 25 { break; }
+                    if start.elapsed().as_secs() > if n > levels::STORY { 900 } else { 25 } { break; }
                 }
                 let mut text = format!("{n:2} {:20} goal {:5.1} tried {tried:3} best {:6.1} ({})  par {} parts {}s\n", level.name, level.goal.lo.x, best.0, best.1, level.par_parts, level.par_time);
                 for w in &wins { text += &format!("      WIN {:38} {:5.1}s {:3} parts  {}\n", w.0, w.1, w.2, w.3); }

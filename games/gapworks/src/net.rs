@@ -14,7 +14,7 @@ pub const PORT: u16 = 27_690;
 /// Frames a second from the host.
 pub const FRAMES: f32 = 20.0;
 pub const MOST: usize = 8;
-const VERSION: u16 = 3;
+const VERSION: u16 = 4;
 /// `Rules::level` and `Room::level` for a level the host made.
 pub const HOMEMADE: u8 = 255;
 /// Robots have numbers from here on.
@@ -150,6 +150,8 @@ pub enum Say {
     Cheer(u8),
     Chat(String),
     Paint(u8),
+    /// Stuck, or on its roof: back to the last checkpoint.
+    Rescue,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -333,6 +335,10 @@ impl Party {
                 if let Some(p) = self.player(from) { p.paint = c }
                 self.changed = true;
             },
+            Say::Rescue => {
+                let m = self.room.players.iter().find(|p| p.id == from).and_then(|p| p.machine);
+                if let (Some(m), Phase::Drive, Some(sim)) = (m, self.room.phase, self.arena.as_mut().and_then(|a| a.sim.as_mut())) && (m as usize) < sim.machines.len() { sim.rescue(m as usize) }
+            }
             Say::Cheer(c) => self.out.push((None, Tell::Cheer(from, c % CHEERS.len() as u8))),
         }
     }
@@ -375,7 +381,7 @@ impl Party {
         self.builds.clear();
         self.pads.clear();
         self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let count = levels::all().len() as u64;
+        let count = levels::STORY as u64;
         // Surprises climb: early rounds early levels.
         let spread = (count / self.room.rules.rounds.max(1) as u64).max(1);
         let arenas = arenas::all().len() as u64;
@@ -383,7 +389,7 @@ impl Party {
             // One arena after the other, from the chosen one or from anywhere.
             let from = if self.room.rules.level == 0 { if self.room.round == 1 { self.seed >> 33 } else { self.room.level as u64 - arenas::FIRST as u64 + 5 } } else { self.room.rules.level as u64 - arenas::FIRST as u64 + self.room.round as u64 - 1 };
             (arenas::FIRST as u64 + from % arenas) as u8
-        } else if self.room.rules.level == HOMEMADE { HOMEMADE } else if self.room.rules.level == 0 { ((self.room.round as u64 - 1) * spread + (self.seed >> 33) % spread + 1).min(count) as u8 } else { (self.room.rules.level as u64 + self.room.round as u64 - 2).min(count - 1) as u8 + 1 };
+        } else if self.room.rules.level == HOMEMADE { HOMEMADE } else if self.room.rules.level == 0 { ((self.room.round as u64 - 1) * spread + (self.seed >> 33) % spread + 1).min(count) as u8 } else { (self.room.rules.level as u64 + self.room.round as u64 - 2).min(if self.room.rules.level as usize > levels::STORY { levels::all().len() as u64 } else { count } - 1) as u8 + 1 };
         self.phase(Phase::Build, self.room.rules.build_time as f32);
         for p in &mut self.room.players { (p.gained, p.time, p.reach, p.machine) = (0, None, 0.0, None); (p.lasted, p.dealt, p.kills, p.left) = (0.0, 0, 0, 0); }
         self.robots_build();
@@ -439,13 +445,19 @@ impl Party {
             _ => Play::new(self.runs, self.room.level as usize, start, usize::MAX, bump),
         });
         self.starts = self.arena.iter().flat_map(|a| a.now.focus.iter().map(|f| f.x)).collect();
-        self.phase(Phase::Drive, self.room.rules.drive_time as f32 + COUNTDOWN);
+        self.phase(Phase::Drive, self.drive_time() + COUNTDOWN);
+    }
+
+    /// A long course needs longer, whatever the rules say.
+    fn drive_time(&self) -> f32 {
+        (self.room.rules.drive_time as f32).max(if self.room.rules.kind == Match::Battle { 0.0 } else { self.course().length() * 0.3 })
     }
 
     fn drive(&mut self, dt: f32) {
+        let time = self.drive_time();
         let Some(arena) = &mut self.arena else { return self.phase(Phase::Score, 1.0) };
         // Machines stand still until "go", so everybody's clock starts together.
-        let gone = self.room.rules.drive_time as f32 - self.room.left;
+        let gone = time - self.room.left;
         if gone > 0.0 {
             if let Some(sim) = &mut arena.sim {
                 for p in &self.room.players {
@@ -544,7 +556,7 @@ fn levels_winners(level: u8, homemade: Option<usize>) -> Vec<(u8, Design, Style)
 }
 
 pub fn parts_level(room: &Room) -> u8 {
-    if room.rules.all_parts || room.rules.kind == Match::Battle || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { room.level.max(6) }
+    if room.rules.all_parts || room.rules.kind == Match::Battle || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { levels::means(room.level).max(6) }
 }
 
 pub enum Link {

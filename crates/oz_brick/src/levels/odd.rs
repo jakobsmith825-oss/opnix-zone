@@ -25,7 +25,7 @@ impl Make {
 
     /// Something that turns for ever about its middle.
     fn turning(mut self, block: Block, spin: Vec3) -> Self {
-        self.0.movers.push(Mover { block, by: Vec3::ZERO, time: 1.0, button: None, spin });
+        self.0.movers.push(Mover { block, by: Vec3::ZERO, time: 1.0, button: None, spin, swing: Vec3::ZERO });
         self
     }
 

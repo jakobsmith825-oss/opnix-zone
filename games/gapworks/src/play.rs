@@ -40,6 +40,10 @@ pub struct Snap {
     pub idle: Vec<f32>,
     pub out: Vec<Option<Out>>,
     pub halves: Vec<Halves>,
+    /// By machine: checkpoints passed and gold studs picked up; and which of those are gone.
+    pub checks: Vec<u8>,
+    pub coins: Vec<u8>,
+    pub taken: Vec<bool>,
 }
 
 /// (part, half, body)
@@ -66,11 +70,14 @@ impl Snap {
             idle: if s.is_battle() { s.machines.iter().map(|m| m.wounds.idle).collect() } else { Vec::new() },
             out: s.machines.iter().map(|m| m.wounds.out.map(|o| o.1)).collect(),
             halves: n.map(|m| s.scattered(m)).collect(),
+            checks: s.machines.iter().map(|m| m.check as u8).collect(),
+            coins: s.machines.iter().map(|m| m.coins.min(255) as u8).collect(),
+            taken: s.taken.clone(),
         }
     }
 }
 
-/// A snap squeezed for the network: a sixty-fourth of a stud is close enough to look right.
+/// A snap squeezed for the network: a forty-eighth of a stud is close enough to look right.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
     pub time: f32,
@@ -90,6 +97,9 @@ pub struct Frame {
     idle: Vec<u8>,
     out: Vec<u8>,
     halves: Vec<Halves>,
+    checks: Vec<u8>,
+    coins: Vec<u8>,
+    taken: Vec<bool>,
     pub events: Vec<Noise>,
 }
 
@@ -103,11 +113,15 @@ pub struct Noise {
     pub to: [i16; 3],
 }
 
+/// Courses run a long way along x, but only one way: counting from out here, all of the
+/// longest fits.
+const MIDWAY: Vec3 = Vec3::new(540.0, 0.0, 0.0);
+
 fn point(v: Vec3) -> [i16; 3] {
-    v.to_array().map(|c| (c * 64.0).round() as i16)
+    (v - MIDWAY).to_array().map(|c| (c * 48.0).round() as i16)
 }
 fn unpoint(v: [i16; 3]) -> Vec3 {
-    Vec3::from_array(v.map(|c| c as f32 / 64.0))
+    Vec3::from_array(v.map(|c| c as f32 / 48.0)) + MIDWAY
 }
 fn pose(p: &Pose) -> [i16; 7] {
     let (a, q) = (point(p.at), p.rot.to_array().map(|c| (c * 32767.0) as i16));
@@ -137,6 +151,9 @@ impl Frame {
             idle: s.idle.iter().map(|v| (v * 10.0).min(250.0) as u8).collect(),
             out: s.out.iter().map(|o| match o { None => 0, Some(Out::Broken) => 1, Some(Out::Gone) => 2, Some(Out::Still) => 3 }).collect(),
             halves: s.halves.clone(),
+            checks: s.checks.clone(),
+            coins: s.coins.clone(),
+            taken: s.taken.clone(),
             events: {
                 // When there is too much going on, scraping goes first.
                 let mut all: Vec<Noise> = events.iter().filter_map(noise).collect();
@@ -172,6 +189,9 @@ impl Frame {
             idle: self.idle.iter().map(|v| *v as f32 / 10.0).collect(),
             out: self.out.iter().map(|v| match v { 1 => Some(Out::Broken), 2 => Some(Out::Gone), 3 => Some(Out::Still), _ => None }).collect(),
             halves: self.halves.clone(),
+            checks: self.checks.clone(),
+            coins: self.coins.clone(),
+            taken: self.taken.clone(),
         }
     }
 }
@@ -190,6 +210,9 @@ fn noise(e: &Event) -> Option<Noise> {
         Event::Out { at, machine } => (8, *at, *machine as f32),
         Event::Shot { from, to, hit } => { end = *to; (9, *from, *hit as u8 as f32) }
         Event::Zap { from, to } => { end = *to; (10, *from, 1.0) }
+        Event::Check { at, machine } => (11, *at, *machine as f32),
+        Event::Rescue { at, machine } => (12, *at, *machine as f32),
+        Event::Coin { at, machine } => (13, *at, *machine as f32),
         _ => return None,
     };
     Some(Noise { kind, at: point(at), force: force.min(255.0) as u8, to: point(end) })
@@ -209,6 +232,9 @@ impl Noise {
             8 => Event::Out { machine: self.force as usize, at },
             9 => Event::Shot { from: at, to: unpoint(self.to), hit: self.force > 0 },
             10 => Event::Zap { from: at, to: unpoint(self.to) },
+            11 => Event::Check { machine: self.force as usize, at },
+            12 => Event::Rescue { machine: self.force as usize, at },
+            13 => Event::Coin { machine: self.force as usize, at },
             _ => Event::Button { index: 0, down: self.force > 0 },
         }
     }
@@ -275,6 +301,8 @@ pub struct Play {
     ticks: usize,
     /// Seconds since it was over.
     pub over: f32,
+    /// Did not begin on the mat, so arriving proves nothing.
+    pub late: bool,
     /// How long the last tick took to work out, in milliseconds.
     pub cost: f32,
 }
@@ -296,8 +324,17 @@ impl Play {
         let whole: Vec<Vec<Vec<usize>>> = sim.machines.iter().map(|m| m.body_of.clone()).collect();
         Self {
             id, level, course, stage, body_of: whole.clone(), whole, grouped: Vec::new(), breaks: 0, hold: 0.0, slow: 0.0, rest: 0.0, robots: Vec::new(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
-            pilot: None, events: Vec::new(), paused: false, nudge: 0, trace: Vec::new(), ticks: 0, over: 0.0, cost: 0.0,
+            pilot: None, events: Vec::new(), paused: false, nudge: 0, trace: Vec::new(), ticks: 0, over: 0.0, late: false, cost: 0.0,
         }
+    }
+
+    /// Begins at a checkpoint instead of on the mat.
+    pub fn skip_to(&mut self, check: usize) {
+        let Some(sim) = &mut self.sim else { return };
+        sim.skip_to(self.me, check);
+        self.now = Snap::of(sim);
+        self.before = self.now.clone();
+        self.late = check > 0;
     }
 
     /// Someone else simulates; we only watch and send our controller.

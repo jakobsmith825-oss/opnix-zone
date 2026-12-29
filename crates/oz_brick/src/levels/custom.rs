@@ -29,6 +29,18 @@ pub enum Kind {
     Cargo,
     /// Where the flag stands. Every plan has exactly one.
     Finish,
+    /// Falling off after it brings a machine back here.
+    Check,
+    Coin,
+    Steps,
+    Bumps,
+    Rubble,
+    Seesaw,
+    Sweeper,
+    Hammer,
+    Tunnel,
+    /// From here on it is another room.
+    Door,
 }
 
 /// A number the player can change besides place and size.
@@ -60,16 +72,16 @@ pub struct Spec {
 const FULL: f32 = WIDE * 2.0;
 
 impl Kind {
-    pub const ALL: [Kind; 20] = [Kind::Table, Kind::Cabinet, Kind::Board, Kind::Ramp, Kind::Bridge, Kind::Log, Kind::Rock, Kind::Pool, Kind::Belt, Kind::Roller, Kind::Turntable, Kind::Lift, Kind::Press, Kind::Gate, Kind::Fan, Kind::Crate, Kind::Ball, Kind::Skittle, Kind::Cargo, Kind::Finish];
+    pub const ALL: [Kind; 30] = [Kind::Table, Kind::Cabinet, Kind::Board, Kind::Ramp, Kind::Bridge, Kind::Log, Kind::Rock, Kind::Pool, Kind::Belt, Kind::Roller, Kind::Turntable, Kind::Lift, Kind::Press, Kind::Gate, Kind::Fan, Kind::Crate, Kind::Ball, Kind::Skittle, Kind::Cargo, Kind::Check, Kind::Coin, Kind::Steps, Kind::Bumps, Kind::Rubble, Kind::Tunnel, Kind::Seesaw, Kind::Sweeper, Kind::Hammer, Kind::Door, Kind::Finish];
 
     pub fn spec(self) -> Spec {
         use Ground as G;
-        let base = Spec { name: "", blurb: "", size: [24.0, 1.6, FULL], least: [2.0, 0.4, 2.0], most: [120.0, 30.0, 40.0], sizes: ["Length", "Height", "Width"], dial: None, turns: false, top: false, ground: G::Wood, colour: OAK };
+        let base = Spec { name: "", blurb: "", size: [24.0, 1.6, FULL], least: [2.0, 0.4, 2.0], most: [160.0, 30.0, 80.0], sizes: ["Length", "Height", "Width"], dial: None, turns: false, top: false, ground: G::Wood, colour: OAK };
         let dial = |name, lo, hi, step, at| Some((Dial { name, lo, hi, step }, at));
         match self {
             Kind::Table => Spec { name: "Table", blurb: "A top on four legs.", least: [8.0, 1.6, 8.0], sizes: ["Length", "", "Width"], top: true, ..base },
             Kind::Cabinet => Spec { name: "Block", blurb: "Solid all the way to the floor.", sizes: ["Length", "", "Width"], top: true, colour: PINE, ..base },
-            Kind::Board => Spec { name: "Board", blurb: "Hangs where you put it. Make it tall for a wall, thin for a step.", sizes: ["Length", "Thickness", "Width"], most: [120.0, 20.0, 40.0], top: true, turns: true, colour: PINE, ..base },
+            Kind::Board => Spec { name: "Board", blurb: "Hangs where you put it. Make it tall for a wall, thin for a step.", sizes: ["Length", "Thickness", "Width"], most: [160.0, 20.0, 80.0], top: true, turns: true, colour: PINE, ..base },
             Kind::Ramp => Spec { name: "Ramp", blurb: "Something to drive up. Turn it round to drive down.", size: [16.0, 5.0, FULL], turns: true, colour: YELLOW, ..base },
             Kind::Log => Spec { name: "Log", blurb: "A round bump across the way.", size: [4.0, 1.2, FULL], least: [1.0, 0.2, 4.0], most: [40.0, 12.0, 40.0], sizes: ["Across", "Sticks out", "Width"], colour: WALNUT, ..base },
             Kind::Rock => Spec { name: "Rock", blurb: "Half buried. Does not move.", size: [7.0, 2.0, 7.0], least: [2.0, 0.4, 2.0], most: [24.0, 12.0, 24.0], sizes: ["Across", "Sticks out", ""], ground: G::Stone, colour: STONE, ..base },
@@ -86,7 +98,17 @@ impl Kind {
             Kind::Ball => Spec { name: "Ball", blurb: "Loose, and it rolls.", size: [3.0, 3.0, 3.0], least: [0.8, 0.8, 0.8], most: [16.0, 16.0, 16.0], sizes: ["Across", "", ""], dial: dial("Weight", 0.05, 1.5, 0.05, 0.1), ground: G::Rubber, colour: RED, ..base },
             Kind::Skittle => Spec { name: "Skittle", blurb: "A loose round post, standing up.", size: [1.6, 6.0, 1.6], least: [0.6, 1.0, 0.6], most: [12.0, 20.0, 12.0], sizes: ["Across", "Height", ""], dial: dial("Weight", 0.05, 1.5, 0.05, 0.15), ground: G::Plastic, colour: WHITE, ..base },
             Kind::Cargo => Spec { name: "Cargo", blurb: "Has to reach the flag as well. Push it, carry it or tow it.", size: [3.0, 3.0, 3.0], least: [1.0, 1.0, 1.0], most: [8.0, 8.0, 12.0], dial: dial("Weight", 0.05, 1.5, 0.05, 0.1), ground: G::Paper, colour: 0xf0c040, ..base },
-            Kind::Finish => Spec { name: "Finish", blurb: "Where the flag is. There is always one.", size: [40.0, 1.2, FULL], least: [16.0, 1.2, 12.0], most: [80.0, 1.2, 40.0], sizes: ["Length", "", "Width"], top: true, colour: OAK, ..base },
+            Kind::Check => Spec { name: "Checkpoint", blurb: "Who falls off after it comes back here. Needs a level stretch of road, sixteen studs each way.", size: [2.0, 24.0, FULL], least: [2.0, 24.0, 10.0], most: [2.0, 24.0, 80.0], sizes: ["", "", "Width"], ground: G::Plastic, colour: GREEN, ..base },
+            Kind::Coin => Spec { name: "Gold stud", blurb: "To pick up on the way. Nobody has to.", size: [2.6, 2.6, 2.6], least: [2.6; 3], most: [2.6; 3], sizes: [""; 3], ground: G::Metal, colour: 0xffc21e, ..base },
+            Kind::Steps => Spec { name: "Stairs", blurb: "Up in steps. Turn it round to go down.", size: [24.0, 4.0, FULL], least: [4.0, 0.5, 4.0], dial: dial("Steps", 2.0, 12.0, 1.0, 4.0), turns: true, ground: G::Stone, colour: STONE, ..base },
+            Kind::Bumps => Spec { name: "Bumps", blurb: "Round bars across the way, one after another.", size: [24.0, 0.8, FULL], least: [4.0, 0.2, 4.0], most: [120.0, 5.0, 80.0], sizes: ["Length", "Sticks out", "Width"], dial: dial("How many", 2.0, 20.0, 1.0, 5.0), colour: BLUE, ground: G::Plastic, ..base },
+            Kind::Rubble => Spec { name: "Rubble", blurb: "Stones all over the place. None of them moves.", size: [28.0, 1.0, FULL], least: [6.0, 0.3, 6.0], most: [120.0, 5.0, 80.0], sizes: ["Length", "Sticks out", "Width"], dial: dial("How many", 3.0, 40.0, 1.0, 10.0), ground: G::Stone, colour: STONE, ..base },
+            Kind::Seesaw => Spec { name: "Seesaw", blurb: "A board that tips over its middle when you drive across.", size: [36.0, 1.0, 20.0], least: [10.0, 0.6, 6.0], most: [70.0, 3.0, 40.0], sizes: ["Length", "Thickness", "Width"], dial: dial("Weight", 0.05, 1.5, 0.05, 0.4), top: true, colour: RED, ..base },
+            Kind::Sweeper => Spec { name: "Sweeper", blurb: "A bar that goes round and round and pushes along what it meets.", size: [24.0, 2.0, 24.0], least: [6.0, 0.6, 6.0], most: [60.0, 6.0, 60.0], sizes: ["Across", "Height", ""], dial: dial("Turns", -4.0, 4.0, 0.2, 1.0), ground: G::Rubber, colour: RED, ..base },
+            Kind::Hammer => Spec { name: "Hammer", blurb: "A ball on a pole, swinging across. Go when it is out of the way.", size: [6.0, 6.0, 6.0], least: [2.0; 3], most: [14.0; 3], sizes: ["Across", "", ""], dial: dial("Seconds", 1.6, 10.0, 0.2, 3.4), ground: G::Metal, colour: DARK, ..base },
+            Kind::Tunnel => Spec { name: "Tunnel", blurb: "Two walls and a roof. Mind your head.", size: [30.0, 9.0, FULL], least: [4.0, 3.0, 8.0], most: [160.0, 24.0, 80.0], sizes: ["Length", "Room inside", "Width"], turns: true, ground: G::Brick, colour: 0xa8553f, ..base },
+            Kind::Door => Spec { name: "Doorway", blurb: "From here on it is another room. Only from one indoor place to another, and rooms need two hundred studs.", size: [2.0, 40.0, FULL], least: [2.0, 40.0, FULL], most: [2.0, 40.0, FULL], sizes: [""; 3], dial: dial("Room", 0.0, (Place::ALL.len() - 1) as f32, 1.0, 1.0), colour: WHITE, ..base },
+            Kind::Finish => Spec { name: "Finish", blurb: "Where the flag is. There is always one.", size: [40.0, 1.2, FULL], least: [16.0, 1.2, 12.0], most: [80.0, 1.2, 80.0], sizes: ["Length", "", "Width"], top: true, colour: OAK, ..base },
         }
     }
 }
@@ -123,12 +145,12 @@ impl Piece {
             self.size[i] = within(self.size[i], s.least[i], s.most[i], s.size[i]);
         }
         // Round things have one measure.
-        if matches!(self.kind, Kind::Rock | Kind::Turntable | Kind::Ball | Kind::Skittle) { self.size[2] = self.size[0] }
-        if matches!(self.kind, Kind::Ball | Kind::Roller) { self.size[1] = self.size[0] }
+        if matches!(self.kind, Kind::Rock | Kind::Turntable | Kind::Ball | Kind::Skittle | Kind::Sweeper | Kind::Hammer) { self.size[2] = self.size[0] }
+        if matches!(self.kind, Kind::Ball | Kind::Roller | Kind::Hammer) { self.size[1] = self.size[0] }
         // More than half out of the ground and it would hang in the air.
         if matches!(self.kind, Kind::Log | Kind::Rock) { self.size[1] = self.size[1].min(self.size[0]) }
         if self.kind == Kind::Bridge { self.size[0] = (self.size[0] / 3.2).round() * 3.2 }
-        self.at = [within(self.at[0], -40.0, 400.0, 20.0), within(self.at[1], -12.0, 40.0, 0.0), within(self.at[2], -20.0, 20.0, 0.0)];
+        self.at = [within(self.at[0], -40.0, FAR, 20.0), within(self.at[1], -12.0, 40.0, 0.0), within(self.at[2], -ASIDE, ASIDE, 0.0)];
         if self.kind == Kind::Finish { self.at[0] = self.at[0].max(self.size[0] * 0.5 + 4.0) }
         self.turn = if s.turns { self.turn.rem_euclid(360) } else { 0 };
         self.dial = s.dial.map_or(0.0, |(d, at)| within(self.dial, d.lo, d.hi, at));
@@ -142,10 +164,16 @@ impl Piece {
             Kind::Lift => (-1.0, 0.0),
             Kind::Pool => (-3.0, 0.6),
             Kind::Table | Kind::Belt => (-1.6, 0.0),
+            Kind::Coin => (0.8, 3.4),
             k if k.spec().top => (-y, 0.0),
             _ => (0.0, y),
         };
         (vec3(-h.x, lo, -h.z), vec3(h.x, hi, h.z))
+    }
+
+    /// Mostly air: what is in it is meant before it is.
+    pub fn airy(&self) -> bool {
+        matches!(self.kind, Kind::Fan | Kind::Check | Kind::Door | Kind::Tunnel | Kind::Hammer)
     }
 
     pub fn middle(&self) -> Vec3 {
@@ -169,7 +197,7 @@ impl Piece {
         let solid = Block::span(at + lo, at + hi, self.ground, self.colour);
         let round = |mid: Vec3, across: f32, long: f32, form: Form, rot: Quat| Block { at: mid, size: vec3(across, long, across), rot, form, ..solid };
         let side = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-        let mut turning = |block: Block, by: Vec3, time: f32, button: Option<usize>, spin: Vec3| l.movers.push(Mover { block, by, time, button, spin });
+        let mut turning = |block: Block, by: Vec3, time: f32, button: Option<usize>, spin: Vec3| l.movers.push(Mover { block, by, time, button, spin, swing: Vec3::ZERO });
         match self.kind {
             Kind::Table | Kind::Cabinet | Kind::Finish => {
                 l.blocks.push(solid);
@@ -185,6 +213,45 @@ impl Piece {
                 if self.kind == Kind::Finish {
                     l.goal = Zone::new([at.x - sx * 0.5 + (sx * 0.25).min(10.0), at.y - 0.5, at.z - sz * 0.5], [at.x + sx * 0.5 - 2.0, at.y + 24.0, at.z + sz * 0.5]);
                 }
+            }
+            Kind::Check => l.checks.push(crate::level::Check { at, wide: sz }),
+            Kind::Coin => l.coins.push(at + Vec3::Y * 2.1),
+            Kind::Door => l.rooms.push((at.x, Place::ALL[(self.dial.max(0.0) as usize).min(Place::ALL.len() - 1)])),
+            Kind::Steps => {
+                let n = self.dial.max(1.0) as usize;
+                let (deep, high) = (sx / n as f32, sy / n as f32);
+                for i in 0..n {
+                    // Each reaches to the far end, so that nothing shows through.
+                    let (x, h) = (i as f32 * deep - sx * 0.5, (i + 1) as f32 * high);
+                    l.blocks.push(Block { at: at + rot * vec3((x + sx * 0.5) * 0.5, h - high * 0.5, 0.0), size: vec3(sx * 0.5 - x, high, sz), rot, ..solid });
+                }
+            }
+            Kind::Bumps => {
+                let n = self.dial.max(1.0) as usize;
+                let across = (sy * 2.6).clamp(1.0, (sx / n as f32).max(sy * 2.0));
+                for i in 0..n { l.blocks.push(round(at + vec3((i as f32 + 0.5) / n as f32 * sx - sx * 0.5, sy - across * 0.5, 0.0), across, sz, Form::Drum, side)) }
+            }
+            Kind::Rubble => for i in 0..self.dial.max(1.0) as usize {
+                // Spread evenly without a pattern showing.
+                let (p, q, h) = ((i as f32 * 0.618 + 0.3).fract(), (i as f32 * 0.755 + 0.5).fract(), 0.6 + 0.4 * ((i * 7) % 5) as f32 / 4.0);
+                let across = sy * (3.4 + (i % 3) as f32 * 0.9);
+                l.blocks.push(round(at + vec3((p - 0.5) * (sx - 3.0), sy * h - across * 0.5, (q - 0.5) * (sz - 3.0)), across, across, Form::Ball, Quat::IDENTITY));
+            },
+            Kind::Seesaw => {
+                l.pins.push(Pin { a: None, b: l.props.len(), at: at - Vec3::Y * sy * 0.5, axis: Vec3::Z });
+                l.props.push(Prop { block: solid, density: self.dial, cargo: false });
+                l.blocks.push(round(at - Vec3::Y * (sy + 1.3), 2.4, sz, Form::Drum, side));
+                l.blocks.push(Block::span(vec3(at.x - 1.0, BELOW, at.z - sz * 0.4), vec3(at.x + 1.0, at.y - sy - 1.3, at.z + sz * 0.4), self.ground, darker(self.colour)));
+            }
+            Kind::Sweeper => {
+                turning(Block { at: at + Vec3::Y * (sy * 0.5 + 0.4), size: vec3(sx, sy, 1.6), ..solid }, Vec3::ZERO, 1.0, None, vec3(0.0, self.dial, 0.0));
+                l.blocks.push(round(at + Vec3::Y * (sy * 0.5 + 0.4), 2.6, sy + 1.6, Form::Drum, Quat::IDENTITY));
+            }
+            Kind::Hammer => l.movers.push(Mover { block: Block { at: at + Vec3::Y * (sx * 0.5 + 0.8), ..round(at, sx, sx, Form::Ball, Quat::IDENTITY) }, by: Vec3::ZERO, time: self.dial, button: None, spin: Vec3::X * 0.8, swing: Vec3::Y * 24.0 }),
+            Kind::Tunnel => {
+                let bit = |mid: Vec3, size: Vec3| Block { at: at + rot * mid, size, rot, ..solid };
+                l.blocks.push(bit(vec3(0.0, sy + 0.8, 0.0), vec3(sx, 1.6, sz)));
+                for z in [-1.0, 1.0] { l.blocks.push(bit(vec3(0.0, sy * 0.5, z * (sz * 0.5 - 0.6)), vec3(sx, sy, 1.2))) }
             }
             Kind::Board => l.blocks.push(solid.turned(rot)),
             Kind::Ramp => l.blocks.push(solid.turned(rot).form(Form::Ramp)),
@@ -240,7 +307,10 @@ fn slope(a: Vec3, b: Vec3, wide: f32, ground: Ground, colour: u32) -> Block {
     Block { at: (a + b) * 0.5 - rot * Vec3::Y * 0.6, size: vec3(d.length() + 0.1, 1.2, wide), rot, ..Block::span(Vec3::ZERO, Vec3::ONE, ground, colour) }
 }
 
-pub const MOST: usize = 150;
+pub const MOST: usize = 400;
+/// How far along and to either side pieces can be put.
+pub const FAR: f32 = 1100.0;
+pub const ASIDE: f32 = 40.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
@@ -300,6 +370,8 @@ impl Plan {
         l.gravity = self.gravity as f32 / 100.0;
         (l.par_parts, l.par_time) = (self.par_parts, self.par_time);
         for p in &self.pieces { p.make(&mut l) }
+        l.checks.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+        l.rooms.sort_by(|a, b| a.0.total_cmp(&b.0));
         let deep = self.pieces.iter().filter(|p| p.kind != Kind::Pool).map(|p| p.at[1]).fold(0.0, f32::min);
         l.floor = deep - 14.0;
         l
@@ -307,12 +379,129 @@ impl Plan {
 
     /// Why this cannot be played as it is.
     pub fn problem(&self) -> Option<String> {
-        self.pieces.iter().filter(|p| p.kind != Kind::Fan).find(|p| {
+        // Put back in the air, a machine would only fall again.
+        if let Some(c) = self.pieces.iter().filter(|p| p.kind == Kind::Check).find(|c| [-13.0, 0.0, 13.0].iter().any(|d| {
+            let x = c.at[0] + d;
+            !(c.at[1].abs() < 0.3 && x < 0.0) && !self.pieces.iter().any(|p| p.kind.spec().top && (p.at[1] - c.at[1]).abs() < 0.3 && (p.at[0] - x).abs() <= p.size[0] * 0.5 + 0.01)
+        })) { return Some(format!("The checkpoint at {:.0} needs more level road under it", c.at[0])) }
+        self.pieces.iter().filter(|p| !matches!(p.kind, Kind::Fan | Kind::Check | Kind::Coin | Kind::Door)).find(|p| {
             let (lo, hi) = p.reach();
             let half = glam::Mat3::from_quat(p.rot()).abs() * ((hi - lo) * 0.5);
             let mid = p.middle() + (lo + hi) * 0.5;
             mid.x - half.x < -1.0 && mid.x + half.x > -36.0 && mid.y + half.y > 0.15 && mid.y - half.y < 20.0 && (mid.z.abs() - half.z) < WIDE
         }).map(|p| format!("{} is on the starting mat", p.kind.spec().name))
+    }
+}
+
+/// How long a course the generator makes, in stretches.
+pub const SIZES: [(&str, usize); 4] = [("Small", 4), ("Medium", 9), ("Big", 18), ("Huge", 34)];
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 40) as f32 / (1u64 << 24) as f32
+    }
+    fn between(&mut self, a: f32, b: f32) -> f32 { a + (b - a) * self.roll() }
+    fn of<T: Copy>(&mut self, all: &[T]) -> T { all[(self.roll() * all.len() as f32) as usize % all.len()] }
+}
+
+/// What a road is made of in a place, and what lies about there.
+fn paving(place: Place) -> [(Ground, u32); 3] {
+    use Ground as G;
+    match place {
+        Place::Kitchen | Place::Bathroom => [(G::Tile, WHITE), (G::Tile, 0xa9d8c8), (G::Wood, PINE)],
+        Place::Garage | Place::Workshop | Place::Site => [(G::Concrete, STONE), (G::Metal, STEEL), (G::Wood, OAK)],
+        Place::Backyard | Place::FrontYard | Place::Playground => [(G::Grass, GRASS), (G::Dirt, DIRT), (G::Stone, STONE)],
+        Place::Beach => [(G::Sand, SAND), (G::Wood, PINE), (G::Stone, STONE)],
+        Place::Winter => [(G::Fabric, 0xf2f6fa), (G::Wood, WALNUT), (G::Fabric, 0xdfe8f0)],
+        Place::Moon => [(G::Dirt, 0xb4b4bc), (G::Metal, CHROME), (G::Stone, 0x8e8e96)],
+        Place::Mall | Place::Museum => [(G::Tile, 0xd8d3c8), (G::Stone, 0xe4dfd6), (G::Rubber, DARK)],
+        Place::LivingRoom | Place::Party | Place::Floor => [(G::Carpet, 0x8a5a66), (G::Wood, OAK), (G::Fabric, 0x5c7f9e)],
+        _ => [(G::Wood, OAK), (G::Wood, PINE), (G::Paper, BLUE)],
+    }
+}
+
+impl Plan {
+    /// A course nobody has seen before. `hard` goes from 0 to 1.
+    pub fn rolled(size: usize, hard: f32, place: Place, seed: u64) -> Self {
+        let mut p = Plan { name: format!("Surprise {}", seed % 1000), place, ..Plan::default() };
+        // Not every place has its own weight.
+        if place == Place::Moon { p.gravity = 40 }
+        p.pieces[0].at[0] = p.pieces[0].size[0] * 0.5;
+        p.pieces.push(Piece { size: [16.0, 1.2, FULL], ground: paving(place)[0].0, colour: paving(place)[0].1, ..Piece::new(Kind::Cabinet, vec3(8.0, 0.0, 0.0)) });
+        p.pieces[0].at[0] = 36.0;
+        for i in 0..SIZES[size.min(3)].1 { if !p.extend(hard, seed.wrapping_add(i as u64 * 7919), i % 4 == 3) { break } }
+        (p.par_parts, p.par_time) = (24, (p.pieces[0].at[0] / 14.0).ceil());
+        p.tidy();
+        p
+    }
+
+    /// Puts one more stretch in front of the flag, with a checkpoint after it if asked. False
+    /// when there is no more room.
+    pub fn extend(&mut self, hard: f32, seed: u64, check: bool) -> bool {
+        let mut d = Dice(seed ^ 0x9e37_79b9_7f4a_7c15);
+        for _ in 0..3 { d.roll(); }
+        let flag = self.pieces[0];
+        let (mut x, mut y) = (flag.at[0] - flag.size[0] * 0.5, flag.at[1]);
+        if x > FAR - 180.0 || self.pieces.len() + 24 > MOST { return false }
+        let pave = paving(self.place);
+        let (ground, colour) = d.of(&pave);
+        let mut new: Vec<Piece> = Vec::new();
+        let hard = hard.clamp(0.0, 1.0);
+        let road = |new: &mut Vec<Piece>, x: &mut f32, y: f32, len: f32| {
+            new.push(Piece { size: [len, 1.2, FULL], ground, colour, ..Piece::new(Kind::Table, vec3(*x + len * 0.5, y, 0.0)) });
+            *x += len;
+        };
+        let put = |k: Kind, x: f32, y: f32| Piece::new(k, vec3(x, y, 0.0));
+        let begun = x;
+        // The road never climbs out of reach, nor sinks to the floor.
+        let low = matches!(self.place, Place::Lake | Place::FrontYard | Place::Floor);
+        let (top, bottom) = (16.0, if low { -4.0 } else { -10.0 });
+        match (d.roll() * 15.0) as usize {
+            0 => { road(&mut new, &mut x, y, 40.0); new.push(Piece { size: [28.0, d.between(0.4, 0.7 + hard * 0.7), FULL], ..put(Kind::Rubble, x - 20.0, y) }) }
+            1 => { road(&mut new, &mut x, y, 36.0); let n = d.between(3.0, 6.9).floor(); new.push(Piece { size: [24.0, d.between(0.3, 0.6 + hard * 0.7), FULL], dial: n, colour: d.of(&[RED, BLUE, YELLOW, GREEN]), ..put(Kind::Bumps, x - 18.0, y) }) }
+            2 | 3 => { x += (d.between(3.0, 5.0 + hard * 5.0) * if self.gravity < 60 { 1.4 } else { 1.0 }).round(); y = (y - d.between(0.0, 3.0).round()).max(bottom); road(&mut new, &mut x, y, 34.0) }
+            4 | 5 if y < top => {
+                let (run, rise) = (24.0, d.between(3.0, 5.0 + hard * 5.0).round());
+                new.push(Piece { size: [run, rise, FULL], ground, ..put(Kind::Ramp, x + run * 0.5, y) });
+                x += run; y += rise;
+                road(&mut new, &mut x, y, 24.0);
+            }
+            4..=6 => {
+                let (run, drop) = (26.0, d.between(3.0, 7.0).round().min(y - bottom).max(1.0));
+                y -= drop;
+                new.push(Piece { size: [run, drop, FULL], ground, turn: 180, ..put(Kind::Ramp, x + run * 0.5, y) });
+                x += run;
+                road(&mut new, &mut x, y, 24.0);
+            }
+            7 if y < top => {
+                let (n, high) = (d.between(3.0, 5.9).floor(), d.between(0.5, 0.8 + hard * 0.5));
+                let run = n * 9.0;
+                new.push(Piece { size: [run, n * high, FULL], dial: n, ..put(Kind::Steps, x + run * 0.5, y) });
+                x += run; y += n * high;
+                road(&mut new, &mut x, y, 26.0);
+            }
+            7 | 8 => { let n = d.between(5.0, 9.9).floor() * 3.2; new.push(Piece { size: [n, 0.6, 18.0], ..put(Kind::Bridge, x + n * 0.5, y) }); x += n; road(&mut new, &mut x, y, 24.0) }
+            9 => { new.push(Piece { size: [28.0, 1.6, FULL], dial: d.of(&[-6.0, -4.0, 7.0, 10.0]), ..put(Kind::Belt, x + 14.0, y) }); x += 28.0; road(&mut new, &mut x, y, 20.0) }
+            10 => { road(&mut new, &mut x, y, 44.0); new.push(put(Kind::Gate, x - 16.0, y)) }
+            11 => { road(&mut new, &mut x, y, 34.0); new.push(if hard > 0.4 && d.roll() > 0.5 { put(Kind::Hammer, x - 17.0, y) } else { Piece { size: [3.0, 6.0, 20.0], ..put(Kind::Press, x - 17.0, y) } }) }
+            12 => { road(&mut new, &mut x, y, 40.0); new.push(Piece { size: [28.0, 10.0, FULL], ..put(Kind::Tunnel, x - 20.0, y) }) }
+            13 => { road(&mut new, &mut x, y, 40.0); let ice = new.len() - 1; (new[ice].ground, new[ice].colour) = (Ground::Slippery, 0xcfe8f4); if d.roll() < hard { new.push(Piece { dial: 14.0, turn: d.of(&[0, 180]), ..put(Kind::Fan, x - 20.0, y) }) } }
+            _ => {
+                road(&mut new, &mut x, y, 38.0);
+                for i in 0..6 { let s = d.between(1.0, 1.6 + hard); let at = vec3(x - 30.0 + i as f32 * 4.4, y, d.between(-10.0, 10.0)); new.push(Piece { size: [s; 3], dial: 0.1, colour: d.of(&[RED, BLUE, YELLOW, GREEN]), ..Piece::new(Kind::Crate, at) }) }
+            }
+        }
+        // Something to look out for, on the road or a little above it.
+        if d.roll() < 0.7 { new.push(Piece::new(Kind::Coin, vec3(d.between(begun + 6.0, x - 6.0), y.max(flag.at[1]), d.of(&[-8.0, 0.0, 0.0, 8.0])))) }
+        if check { road(&mut new, &mut x, y, 36.0); new.push(put(Kind::Check, x - 18.0, y)) }
+        self.pieces.extend(new);
+        let flag = &mut self.pieces[0];
+        (flag.at[0], flag.at[1]) = (x + flag.size[0] * 0.5, y);
+        self.pieces.iter_mut().for_each(Piece::tidy);
+        true
     }
 }
 
@@ -362,6 +551,7 @@ impl Check {
         order.sort_by_key(|i| match all[*i].1 { Design::Boat { .. } => 0, Design::Rover(_) => 2, _ => 1 });
         order.truncate(60);
         self.of.store(order.len(), Ordering::Relaxed);
+        let long = level.length().max(0.0);
         let next = AtomicUsize::new(0);
         std::thread::scope(|s| for _ in 0..3 {
             s.spawn(|| while let Some(i) = order.get(next.fetch_add(1, Ordering::Relaxed)).copied() {
@@ -375,14 +565,14 @@ impl Check {
                 let m = sim.add_machine(build, 0.0);
                 let (mut far, mut since) = (f32::MIN, 0);
                 let patience = if busy { 14.0 } else { 4.0 };
-                for t in 0..(60.0 * RATE) as usize {
+                for t in 0..((60.0 + long * 0.25) * RATE) as usize {
                     if self.stop.load(Ordering::Relaxed) { return }
                     sim.machines[m].pad = if t < 20 { Default::default() } else { design.pad(style, &sim, m) };
                     sim.step();
                     sim.events.clear();
                     let x = sim.receiver_at(m).map_or(f32::MIN, |p| p.x);
                     if x > far + 0.5 { (far, since) = (x, t) }
-                    if sim.machines[m].finished.is_some() || sim.machines[m].fell || (t - since) as f32 > patience * RATE { break }
+                    if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 || (t - since) as f32 > patience * RATE { break }
                 }
                 let part = ((far - level.start.x) / (level.goal.lo.x - level.start.x)).clamp(0.0, 1.0);
                 if let Ok(mut r) = self.reach.lock() { *r = r.max(part) }
@@ -437,6 +627,7 @@ mod tests {
                     Kind::Table | Kind::Cabinet | Kind::Board | Kind::Bridge | Kind::Pool | Kind::Belt | Kind::Roller | Kind::Turntable => plan(vec3(end + 20.0, 0.0, 0.0), &[it]),
                     Kind::Lift => { it.at[0] += 0.6; plan(vec3(end + 21.2, 10.0, 0.0), &[it]) }
                     Kind::Ramp => plan(vec3(end + 20.0, it.size[1], 0.0), &[it]),
+                    Kind::Seesaw => { it.size = [30.0, 1.0, 20.0]; it.at[0] = 15.5; plan(vec3(51.0, 0.0, 0.0), &[it]) }
                     // In the way: on a floor.
                     _ => { it.at[0] = 24.0; if k == Kind::Cargo { it.dial = 0.05 } plan(vec3(64.0, 0.0, 0.0), &[flat(0.0, 44.0), it]) }
                 };
@@ -462,6 +653,47 @@ mod tests {
         let mut sim = Sim::new(p.level());
         sim.run(0.2);
         assert!(sim.is_finite());
+    }
+
+    /// Made-up courses are sound, and the easy ones are nearly all winnable.
+    #[test]
+    fn surprises_can_be_won() {
+        let lost: Vec<String> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (0..12u64).map(|i| s.spawn(move || {
+                let (size, hard) = ([0, 1, 2][i as usize % 3], (i % 4) as f32 / 3.0);
+                let p = Plan::rolled(size, hard, Place::ALL[i as usize * 3 % Place::ALL.len()], 1000 + i * 31);
+                assert_eq!(p.problem(), None, "{i}");
+                assert!(p.pieces.iter().filter(|p| p.kind == Kind::Check).count() >= size, "{i}");
+                check(&p).is_empty().then(|| format!("{i}: size {size}, {hard:.1} hard, {:.0} long", p.level().length()))
+            })).collect();
+            jobs.into_iter().filter_map(|j| j.join().unwrap()).collect()
+        });
+        println!("{lost:?}");
+        assert!(lost.len() <= 4, "{lost:?}");
+        let huge = Plan::rolled(3, 0.5, Place::Mall, 5);
+        assert!(huge.level().length() > 700.0 && huge.pieces.len() < MOST, "{}", huge.level().length());
+    }
+
+    #[test]
+    fn a_checkpoint_needs_a_road() {
+        let c = |x: f32| Piece::new(Kind::Check, vec3(x, 0.0, 0.0));
+        let road = |a: f32, z: f32| Piece { size: [z - a, 1.2, FULL], ..Piece::new(Kind::Board, vec3((a + z) * 0.5, 0.0, 0.0)) };
+        assert!(plan(vec3(120.0, 0.0, 0.0), &[road(0.0, 40.0), c(35.0)]).problem().unwrap().contains("checkpoint"));
+        let good = plan(vec3(120.0, 0.0, 0.0), &[road(0.0, 40.0), road(40.0, 90.0), c(38.0)]);
+        assert_eq!(good.problem(), None);
+        // Off the far end of the road: back it comes, and it can try again.
+        let mut sim = Sim::new(good.level());
+        let m = sim.add_machine(crate::designs::Design::Rover(crate::designs::Rover { len: 12, axles: vec![(1, "wheel_m", Some("motor")), (10, "wheel_m", Some("motor"))], receiver: 8, weights: vec![], batteries: 1 }).build(20), 0.0);
+        let mut seen = 0;
+        for t in 0..60 * 40 {
+            if t > 20 { sim.machines[m].pad = crate::designs::pilot(&sim, m, 1.0) }
+            sim.step();
+            seen += sim.events.iter().filter(|e| matches!(e, crate::sim::Event::Check { .. })).count();
+            sim.events.clear();
+            if sim.machines[m].rescues == 2 { break }
+        }
+        assert_eq!((seen, sim.machines[m].check, sim.machines[m].rescues, sim.machines[m].fell), (1, 1, 2, false));
+        assert!((sim.receiver_at(m).unwrap().x - 38.0).abs() < 8.0 && sim.is_finite());
     }
 
     #[test]

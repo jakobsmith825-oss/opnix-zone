@@ -143,6 +143,8 @@ pub enum Act {
     // Runs
     Test,
     Retry,
+    /// From the starting mat, checkpoints or not.
+    Afresh,
     ToBench,
     Next,
     Camera,
@@ -231,6 +233,7 @@ pub enum Snd {
     Win,
     Fall,
     Star(u8),
+    Coin,
     Unlock,
     Count,
     Go,
@@ -245,6 +248,8 @@ pub struct Result {
     pub before: Option<f32>,
     pub shown: f32,
     pub watched: bool,
+    /// Gold studs found, and how many there are.
+    pub coins: (usize, usize),
 }
 
 /// A word that jumps out of the fight at `at`.
@@ -604,6 +609,13 @@ impl Game {
             // ---------------------------------------------------------------- runs
             Act::Test => self.test(false),
             Act::Retry => {
+                if let Some(o) = self.online.as_mut().filter(|_| self.mode == Mode::Online && self.play.as_ref().is_some_and(Play::is_remote)) { self.sounds.push((Snd::Back, None)); return o.say(Say::Rescue) }
+                if self.play.as_ref().is_some_and(Play::is_remote) || self.mode == Mode::Online && !self.testing() { return }
+                // On a long course only as far back as the last checkpoint; `Afresh` goes to the mat.
+                if self.mend() { return }
+                self.act(Act::Afresh)
+            }
+            Act::Afresh => {
                 if self.play.as_ref().is_some_and(Play::is_remote) || self.mode == Mode::Online && !self.testing() { return }
                 let watched = self.play.as_ref().and_then(|p| p.pilot.clone());
                 let build = self.play.as_ref().map(|p| p.builds[p.me].clone());
@@ -624,7 +636,9 @@ impl Game {
                 self.play = None;
                 self.result = None;
                 self.tries = 0;
-                self.level = (self.level + 1).min(levels::all().len());
+                // A journey was a detour: back to where the story is.
+                let story = self.slot().map(|s| s.cleared() as usize + 1).filter(|_| self.mode == Mode::Story && self.level > levels::STORY);
+                self.level = story.unwrap_or(self.level + 1).min(levels::all().len());
                 self.sound(Snd::Press);
                 if self.mode == Mode::Story { self.jump(&[Screen::Story]) } else { self.jump(&[Screen::Bench]) }
                 self.show_new();
@@ -879,9 +893,15 @@ impl Game {
                 self.maker.ask();
             }
             Make::Stop => { self.sound(Snd::Back); self.maker.halt() }
-            Make::Test | Make::Bench => {
+            Make::Push(by) => { let ok = self.maker.push(by as f32 * 2.0); self.sound(if ok { Snd::Hover } else { Snd::Refuse }) }
+            Make::Extend => if self.maker.extend() { self.sound(Snd::Place) } else { refuse(self, "No room for more") },
+            Make::Roll(size) => { self.maker.invent(size); self.sound(Snd::Unlock); self.say("Undo brings back what was there"); self.maker.ask() }
+            Make::Hard(by) => { let m = &mut self.maker; m.hard = (m.hard as i32 + by).clamp(0, 4) as u8; m.version += 1; self.sound(Snd::Hover) }
+            Make::Visit(i) => { let stops = self.maker.stops(); self.maker.visit = stops.get(i).copied(); self.sound(Snd::Press) }
+            Make::Test | Make::TestHere | Make::Bench => {
                 let plan = self.maker.plan.clone();
                 if let Some(why) = plan.problem() { return refuse(self, &why) }
+                let skip = if m == Make::TestHere { self.maker.behind() } else { 0 };
                 self.maker.cancel();
                 if m == Make::Bench {
                     self.make(Make::Save);
@@ -909,6 +929,7 @@ impl Game {
                 self.say(format!("Driving \"{}\". Esc goes back to the editor.", build.name));
                 self.sound(Snd::Go);
                 self.start(build, None);
+                if skip > 0 && let Some(p) = &mut self.play { p.skip_to(skip) }
             }
         }
     }
@@ -1074,6 +1095,14 @@ impl Game {
         if self.trying { self.jump(&[Screen::Makers, Screen::Maker, Screen::Drive]) } else { self.jump(base) }
     }
 
+    /// Back to the last checkpoint, if there is one behind us. Watched runs start over.
+    fn mend(&mut self) -> bool {
+        let Some(p) = self.play.as_mut().filter(|p| p.pilot.is_none() && p.now.checks.get(p.me).is_some_and(|c| *c > 0) && p.now.finished[p.me].is_none()) else { return false };
+        let me = p.me;
+        if let Some(s) = &mut p.sim { s.rescue(me) }
+        true
+    }
+
     fn show_new(&mut self) {
         if !self.fresh.is_empty() { self.go(Screen::NewParts); self.sound(Snd::Unlock) }
     }
@@ -1083,7 +1112,9 @@ impl Game {
         let Some(time) = p.now.finished[p.me] else { return };
         let level = p.course.clone();
         let parts = p.builds[p.me].parts.len();
-        let watched = p.pilot.is_some();
+        // Starting half-way is for trying things out.
+        let watched = p.pilot.is_some() || p.late;
+        let coins = (p.now.coins.get(p.me).copied().unwrap_or(0) as usize, level.coins.len());
         let stars = level.stars(time, parts);
         let number = p.level;
         self.last_best = self.best.get(&number).map(|b| b.time);
@@ -1101,6 +1132,7 @@ impl Game {
                 let now = s.cleared();
                 self.fresh = oz_brick::catalog::all().iter().enumerate().filter(|(_, d)| d.unlock > before && d.unlock <= now).map(|(i, _)| i as u16).collect();
                 self.bench.owned = now;
+                if now > before && now % 10 == 0 && let Some(l) = levels::all().get(levels::STORY + now as usize / 10 - 1) { self.say(format!("A big journey is open: {}", l.name)) }
             }
             if self.lesson.is_some() && number == 1 { self.act(Act::SkipLesson) }
             self.save();
@@ -1112,7 +1144,7 @@ impl Game {
             if let Some(p) = self.plans.iter_mut().find(|p| p.name == name && !p.won) { p.won = true; save::save_plan(p) }
         }
         self.sound(Snd::Win);
-        self.result = Some(Result { stars, time, parts, better, before, shown: 0.0, watched });
+        self.result = Some(Result { stars, time, parts, better, before, shown: 0.0, watched, coins });
     }
 
     /// Once a frame.
@@ -1180,6 +1212,7 @@ impl Game {
         let me = p.focus(p.me.min(p.builds.len().saturating_sub(1)));
         let (mine, battle) = (p.me, p.is_battle());
         let mut gone = Vec::new();
+        let mut back = 0;
         let pop = |pops: &mut Vec<Pop>, at: Vec3, say: &'static str, big: f32, colour: u32| {
             // One word at a time in one spot.
             if battle && pops.len() < 7 && !pops.iter().any(|q| q.age < 0.35 && q.at.distance(at) < 6.0 && q.big >= big) {
@@ -1218,10 +1251,23 @@ impl Game {
                 }
                 Event::Shot { from, to, .. } => (Snd::Shot(to), from),
                 Event::Zap { from, to } => (Snd::Zap(to), from),
+                Event::Check { at, machine } => {
+                    if machine == mine { self.pops.push(Pop { at: at + Vec3::Y * 9.0, say: "Checkpoint!", big: 1.5, colour: 0x5fd06a, age: 0.0, life: 1.6, lean: 0.0 }) }
+                    (Snd::Star(2), at)
+                }
+                Event::Rescue { at, machine } => {
+                    if machine == mine { self.pops.push(Pop { at: at + Vec3::Y * 9.0, say: "Try again!", big: 1.1, colour: 0xffffff, age: 0.0, life: 1.2, lean: 0.0 }); back += 1 }
+                    (Snd::Fall, at)
+                }
+                Event::Coin { at, machine } => {
+                    if machine == mine { self.pops.push(Pop { at: at + Vec3::Y * 2.5, say: "+1", big: 0.9, colour: 0xffcc22, age: 0.0, life: 0.8, lean: 0.0 }) }
+                    (Snd::Coin, at)
+                }
                 _ => continue,
             };
             if self.sounds.len() < 24 { self.sounds.push((s, Some(at))) }
         }
+        if back > 0 && let Some(s) = self.slot_mut() { s.falls += back }
         for m in gone.into_iter().filter(|m| *m != mine) {
             let name = self.online.as_ref().and_then(|o| o.room.players.iter().find(|q| q.machine.map(|k| k as usize) == Some(m)).map(|q| q.name.clone())).or_else(|| self.play.as_ref().and_then(|p| p.builds.get(m)).map(|b| b.name.clone()));
             if let Some(n) = name { self.say(format!("{n} is out!")) }

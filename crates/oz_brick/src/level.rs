@@ -193,6 +193,26 @@ pub struct Mover {
     pub button: Option<usize>,
     /// Turns about its middle as well (radians a second).
     pub spin: Vec3,
+    /// Hangs from a point this far from its middle and swings there, `time` seconds to and fro;
+    /// `spin` is then how far it swings either way. Zero = does not hang.
+    pub swing: Vec3,
+}
+
+/// A place to start again from after falling off. The machine is put down with its middle here,
+/// so there has to be room for one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Check {
+    /// On the surface, in the middle of the way.
+    pub at: Vec3,
+    /// How wide the arch is that has to be driven through.
+    pub wide: f32,
+}
+
+impl Check {
+    pub fn holds(&self, p: Vec3) -> bool {
+        let d = p - self.at;
+        (-2.0..12.0).contains(&d.x) && d.z.abs() < self.wide * 0.5 && (-2.0..24.0).contains(&d.y)
+    }
 }
 
 /// Moving air. Things in it are carried along at up to this speed.
@@ -241,6 +261,12 @@ pub struct Level {
     pub buttons: Vec<Button>,
     pub water: Vec<Zone>,
     pub winds: Vec<Wind>,
+    /// In the order they come.
+    pub checks: Vec<Check>,
+    /// Gold studs to pick up on the way. Nobody has to.
+    pub coins: Vec<Vec3>,
+    /// Where another room begins, and which; before the first it is `place`.
+    pub rooms: Vec<(f32, Place)>,
     /// Compared with an ordinary room.
     pub gravity: f32,
     /// Middle of the starting mat, on its surface.
@@ -261,10 +287,15 @@ pub struct Level {
 impl Level {
     pub fn new(name: impl Into<Cow<'static, str>>, place: Place, blurb: impl Into<Cow<'static, str>>, tip: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), gravity: 1.0,
+            name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), checks: Vec::new(), coins: Vec::new(), rooms: Vec::new(), gravity: 1.0,
             blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
             start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0), ring: 0.0,
         }
+    }
+
+    /// From the starting mat to the flag, in studs.
+    pub fn length(&self) -> f32 {
+        self.goal.lo.x - self.start.x
     }
 
     pub fn stars(&self, time: f32, parts: usize) -> u8 {

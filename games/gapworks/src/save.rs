@@ -234,7 +234,8 @@ impl Story {
 
     /// Highest level finished: parts with `unlock` up to this are owned.
     pub fn cleared(&self) -> u8 {
-        self.levels.iter().rposition(|r| r.stars > 0).map_or(0, |i| i as u8 + 1)
+        // The journeys hand nothing out.
+        self.levels.iter().take(oz_brick::levels::STORY).rposition(|r| r.stars > 0).map_or(0, |i| i as u8 + 1)
     }
 
     pub fn stars(&self) -> u32 {
@@ -242,7 +243,7 @@ impl Story {
     }
 
     pub fn open(&self, level: usize) -> bool {
-        level <= self.cleared() as usize + 1
+        level <= 1 || oz_brick::levels::after(level) <= self.cleared() as usize
     }
 
     /// Files a finished run. Returns true if anything got better.

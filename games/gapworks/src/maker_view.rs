@@ -3,12 +3,12 @@
 
 use crate::{
     art, drive::View, game::{Act, Field, Game, Screen},
-    maker::{Make, OWN},
+    maker::Make,
     panels::{Look, Put, Tab, rolling},
     scene::{self, Bench, Kit, Stage}, scenery, shapes::Shape, ui::*,
 };
 use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, window::PrimaryWindow};
-use oz_brick::{level::Ground, levels::custom::{Kind, Piece}};
+use oz_brick::{level::{Ground, Place}, levels::custom::{Kind, Piece, SIZES}};
 use std::sync::atomic::Ordering;
 
 /// Belongs to the course being edited, and goes when it changes.
@@ -30,6 +30,26 @@ pub fn icon(k: Kind) -> Image {
             blades.at(Transform::from_translation(r * Vec3::Y * 3.0).with_rotation(r * Quat::from_rotation_y(0.5))).block(vec3(0.3, 5.2, 2.4), 0.05);
         }
         pile = vec![(ring, [0.7, 0.74, 0.8], false), (blades, [0.06, 0.28, 0.58], false)];
+    }
+    // What the scene draws itself has no block of its own.
+    let grey = [0.7, 0.74, 0.8];
+    match k {
+        Kind::Check => {
+            let (mut posts, mut banner) = (Shape::new(), Shape::new());
+            for z in [-6.0, 6.0] { posts.at(Transform::from_xyz(0.0, 6.0, z)).block(vec3(1.0, 12.0, 1.0), 0.1); }
+            banner.at(Transform::from_xyz(0.0, 11.0, 0.0)).block(vec3(0.8, 3.0, 12.0), 0.1);
+            pile = vec![(posts, grey, false), (banner, [0.1, 0.55, 0.15], false)];
+        }
+        Kind::Coin => { let mut s = Shape::new(); s.at(Transform::from_rotation(Quat::from_rotation_y(-0.6))).disc(1.25, 0.5).disc(0.8, 0.8); pile = vec![(s, [1.0, 0.55, 0.03], false)] }
+        Kind::Door => {
+            let (mut wall, mut hole) = (Shape::new(), Shape::new());
+            for z in [-5.0, 5.0] { wall.at(Transform::from_xyz(0.0, 6.0, z)).block(vec3(1.6, 12.0, 4.0), 0.1); }
+            wall.at(Transform::from_xyz(0.0, 13.0, 0.0)).block(vec3(1.6, 3.0, 14.0), 0.1);
+            hole.at(Transform::from_xyz(0.0, 0.3, 0.0)).block(vec3(7.0, 0.6, 6.0), 0.1);
+            pile = vec![(wall, [0.8, 0.78, 0.7], false), (hole, [0.75, 0.3, 0.1], false)];
+        }
+        Kind::Hammer => { let mut s = Shape::new(); s.at(Transform::from_xyz(0.0, 12.0, 0.0)).block(vec3(0.6, 14.0, 0.6), 0.1); pile.push((s, grey, false)) }
+        _ => {}
     }
     art::picture(96, art::icon(&pile, 96, art::FRONT))
 }
@@ -65,7 +85,8 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, mut kit: R
     let shown = m.shown();
     for e in &old { commands.entity(e).despawn() }
     let level = shown.level();
-    let set = scenery::around(&level, OWN as u32);
+    // What stands around it changes too seldom to be worked out for every move.
+    let set = scenery::supports(&level);
     for e in scene::course(&mut commands, &mut kit, &mut b, &level, &set) { commands.entity(e).insert(Made); }
     let mut around = |p: &Piece, c: Color| {
         let (mesh, at) = frame(p);
@@ -110,7 +131,7 @@ pub fn shortcut(game: &Game, keys: &ButtonInput<KeyCode>, pad: impl Fn(GamepadBu
     let picked = game.maker.picked.is_some();
     let find = |list: &[(bool, Make)]| list.iter().find(|x| x.0).map(|x| Act::Make(x.1));
     if hit(KeyCode::KeyF) || pad(GamepadButton::RightThumb) { return Some(Act::Focus) }
-    find(&[(hit(KeyCode::Space) || hit(KeyCode::F5) || pad(GamepadButton::North), Make::Test), (pad(GamepadButton::Select), Make::Undo)]).or_else(|| if !picked { None } else {
+    find(&[(shift && (hit(KeyCode::Space) || hit(KeyCode::F5)), Make::TestHere), (hit(KeyCode::Space) || hit(KeyCode::F5) || pad(GamepadButton::North), Make::Test), (hit(KeyCode::Home), Make::Visit(0)), (hit(KeyCode::KeyN) && !picked, Make::Extend), (pad(GamepadButton::Select), Make::Undo)]).or_else(|| if !picked { None } else {
         find(&[
             (hit(KeyCode::Delete) || hit(KeyCode::Backspace) || hit(KeyCode::KeyX) || pad(GamepadButton::West), Make::Delete),
             (hit(KeyCode::KeyR) || pad(GamepadButton::RightTrigger), Make::Turn(if shift { -1 } else { 1 })), (pad(GamepadButton::LeftTrigger), Make::Turn(-1)),
@@ -155,9 +176,20 @@ pub fn panels(put: &mut Put, l: &mut Look, sticks: bool) {
             p.press(Act::Make(Make::Undo), "Undo", if m.can_undo() { DIM } else { NONE });
             p.press(Act::Make(Make::Redo), "Redo", if m.can_redo() { DIM } else { NONE });
             p.press(Act::Make(Make::Bench), "Build for it", DIM);
+            if m.behind() > 0 { p.press(Act::Make(Make::TestHere), &format!("From checkpoint {}", m.behind()), GREEN); }
             p.press(Act::Make(Make::Test), "Test drive", GREEN);
         });
     });
+    // Getting about on a long course.
+    let stops = m.stops();
+    if stops.len() > 2 || stops[1] > 130.0 {
+        put(Node { width: Val::Percent(100.0), bottom: px(76.0), justify_content: JustifyContent::Center, ..default() }, 1, &mut |p| {
+            p.plate(padded(row(5.0), 10.0, 7.0), PLATE, |p| {
+                p.text("Go to", 15.0, SOFT);
+                for i in 0..stops.len() { p.press(Act::Make(Make::Visit(i)), &if i == 0 { "Start".to_string() } else if i + 1 == stops.len() { "Flag".to_string() } else { i.to_string() }, DIM); }
+            });
+        });
+    }
     // Pieces to take.
     put(Node { left: px(18.0), top: px(96.0), bottom: px(96.0), ..default() }, 1, &mut |p| {
         p.plate(padded(column(8.0), 10.0, 10.0), PLATE, |p| {
@@ -208,9 +240,10 @@ fn one(p: &mut Pen, piece: &Piece) {
     dial(p, "Up / down", number(piece.at[1]), Act::Make(Make::Move(1, -1)), Act::Make(Make::Move(1, 1)));
     dial(p, "Along", number(piece.at[0]), Act::Make(Make::Move(0, -1)), Act::Make(Make::Move(0, 1)));
     dial(p, "Across", number(piece.at[2]), Act::Make(Make::Move(2, -1)), Act::Make(Make::Move(2, 1)));
+    if piece.kind != Kind::Finish { dial(p, "With all behind it", String::new(), Act::Make(Make::Push(-1)), Act::Make(Make::Push(1))) }
     if s.turns { dial(p, "Turned", format!("{}°", piece.turn), Act::Make(Make::Turn(-1)), Act::Make(Make::Turn(1))) }
-    if let Some((d, _)) = s.dial { dial(p, d.name, number(piece.dial), Act::Make(Make::Dial(-1)), Act::Make(Make::Dial(1))) }
-    if piece.kind != Kind::Fan {
+    if let Some((d, _)) = s.dial { dial(p, d.name, if piece.kind == Kind::Door { Place::ALL[piece.dial as usize % Place::ALL.len()].name().into() } else { number(piece.dial) }, Act::Make(Make::Dial(-1)), Act::Make(Make::Dial(1))) }
+    if !matches!(piece.kind, Kind::Fan | Kind::Check | Kind::Coin | Kind::Door) {
         p.text("Surface", 15.0, SOFT);
         p.node(wrap(3.0), (), |p| for g in Ground::ALL {
             p.button(Act::Make(Make::Ground(g)), Node { padding: pad(7.0, 4.0), ..default() }, lit(piece.ground == g), |p| { p.text(g.name().split(' ').next().unwrap_or(""), 13.0, INK); });
@@ -258,7 +291,11 @@ fn whole(p: &mut Pen, g: &Game) {
         None if m.plan.won => p.lines("Won since the last change.", 18.0, GREEN, 298.0),
         None => p.lines("Nobody has won it yet.", 18.0, SOFT, 298.0),
     }
-    p.press(Act::Make(Make::Check), "Can it be won?", YELLOW);
+    p.row(6.0, |p| { p.press(Act::Make(Make::Check), "Can it be won?", YELLOW); p.press(Act::Make(Make::Extend), "Add a stretch", GREEN); });
+    p.node(Node { width: Val::Percent(100.0), height: px(1.0), ..default() }, BackgroundColor(DIM), |_| {});
+    p.text("Or make me one", 15.0, SOFT);
+    p.row(4.0, |p| for (i, (name, _)) in SIZES.iter().enumerate() { p.press(Act::Make(Make::Roll(i)), *name, DIM); });
+    dial(p, "How hard", ["Easy", "Fair", "Tricky", "Hard", "Mean"][m.hard as usize % 5].into(), Act::Make(Make::Hard(-1)), Act::Make(Make::Hard(1)));
 }
 
 /// The list of the player's own levels.
@@ -272,7 +309,7 @@ pub fn shelf(p: &mut Pen, l: &mut Look) {
             p.node(Node { flex_shrink: 0.0, ..row(8.0) }, (), |p| {
                 p.node(Node { width: px(420.0), ..column(1.0) }, (), |p| {
                     p.text(q.name.as_str(), 20.0, INK);
-                    p.text(format!("{}, {} pieces{}", q.place.name(), q.pieces.len(), if q.won { ", can be won" } else { "" }), 14.0, SOFT);
+                    p.text(format!("{}, {:.0} studs, {} pieces{}", q.place.name(), q.pieces[0].at[0] + 19.0, q.pieces.len(), if q.won { ", can be won" } else { "" }), 14.0, SOFT);
                 });
                 p.press(Act::Make(Make::Play(i)), "Play", YELLOW);
                 p.press(Act::Make(Make::Open(i)), "Change", DIM);

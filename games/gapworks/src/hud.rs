@@ -62,13 +62,14 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     // Seconds left to move, once it gets serious.
     let still = play.now.idle.get(play.me).filter(|i| battle && !fell && done.is_none() && **i > PATIENCE * 0.45).map(|i| (PATIENCE - i).ceil().max(0.0) as i32);
     let outs = if battle { format!("{:?} {still:?}", play.now.out) } else { String::new() };
-    let now = format!("{} {} {} {fell} {done:?} {state:?} {} {outs}", play.id, v.help, v.pad, play.paused);
+    let now = format!("{} {} {} {fell} {done:?} {state:?} {} {outs} {:?} {:?}", play.id, v.help, v.pad, play.paused, play.now.checks.get(play.me), play.now.coins.get(play.me));
     if now == *was { return }
     *was = now;
     for e in &old { commands.entity(e).despawn() }
     let level = &*play.course;
     let build = &play.builds[play.me];
     let parts = build.parts.len();
+    let passed = play.now.checks.get(play.me).map_or(0, |c| *c as usize);
     let mut put = |node: Node, inside: &mut dyn FnMut(&mut Pen)| {
         commands.spawn((Hud, Node { position_type: PositionType::Absolute, ..node })).with_children(|c| inside(&mut Pen { c }));
     };
@@ -87,12 +88,18 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     });
     // The clock and how far there is to go.
     put(Node { width: Val::Percent(100.0), top: px(20.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
-        p.plate(Node { align_items: AlignItems::Center, width: px(230.0), ..padded(column(6.0), 20.0, 8.0) }, PLATE, |q| {
+        p.plate(Node { align_items: AlignItems::Center, width: px(if level.checks.is_empty() { 230.0 } else { 380.0 }), ..padded(column(6.0), 20.0, 8.0) }, PLATE, |q| {
             q.text("0.0", 38.0, INK).insert(Live::Clock);
             if battle { return health(q, play.me, 190.0, 16.0) }
             q.node(Node { width: Val::Percent(100.0), height: px(10.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| {
                 q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), BorderRadius::MAX, Live::Way));
+                // Where the checkpoints are on the way.
+                for (i, c) in level.checks.iter().enumerate() {
+                    let far = (c.at.x - level.start.x) / level.length().max(1.0) * 100.0;
+                    q.node(Node { position_type: PositionType::Absolute, left: Val::Percent(far), top: px(-3.0), width: px(6.0), height: px(16.0), margin: UiRect::left(px(-3.0)), ..default() }, (BackgroundColor(if i < passed { GREEN } else { YELLOW }), BorderRadius::all(px(2.0))), |_| {});
+                }
             });
+            if !level.coins.is_empty() { q.row(6.0, |q| { q.node(Node { width: px(15.0), height: px(15.0), ..default() }, (BackgroundColor(GOLD), BorderRadius::MAX), |_| {}); q.text(format!("{} / {}", play.now.coins.get(play.me).copied().unwrap_or(0), level.coins.len()), 17.0, INK); }); }
         });
     });
     // The three stars.
@@ -163,7 +170,8 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             }
         });
     });
-    let brief: &[(&[&str], &str)] = if race.is_some() { &[(&["1-6"], "Cheer"), (&["Enter"], "Talk"), (&["Esc"], "Menu")] } else if v.pad { &[(&["Back"], "Restart"), (&["D-pad ↓"], "Workbench"), (&["Start"], "Menu")] } else { &[(&["R"], "Restart"), (&["Tab"], "Workbench"), (&["H"], "More")] };
+    let again = if race.is_some() || passed > 0 && !auto { "Back to checkpoint" } else { "Restart" };
+    let brief: &[(&[&str], &str)] = if race.is_some() && !battle { &[(&[if v.pad { "Back" } else { "R" }], again), (&["1-6"], "Cheer"), (&["Enter"], "Talk"), (&["Esc"], "Menu")] } else if race.is_some() { &[(&["1-6"], "Cheer"), (&["Enter"], "Talk"), (&["Esc"], "Menu")] } else if v.pad { &[(&["Back"], again), (&["D-pad ↓"], "Workbench"), (&["Start"], "Menu")] } else { &[(&["R"], again), (&["Tab"], "Workbench"), (&["H"], "More")] };
     let more: &[(&[&str], &str)] = &[(&["C"], "Camera"), (&["Drag"], "Look around"), (&["Wheel"], "Zoom"), (&["Esc"], "Menu"), (&["F2"], "Faster picture"), (&["F11"], "Full screen")];
     put(Node { right: px(22.0), bottom: px(22.0), ..default() }, &mut |p| {
         p.plate(padded(column(8.0), 14.0, 10.0), PLATE, |q| {

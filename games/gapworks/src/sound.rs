@@ -75,6 +75,7 @@ fn voice(s: Snd) -> (Clip, f32, f32, bool) {
         Snd::Win => (Clip::Win, 0.8, 1.0, false),
         Snd::Fall => (Clip::Fall, 0.5, 1.0, false),
         Snd::Star(n) => (Clip::Bell, 0.7, [1.0, 1.26, 1.5][(n.max(1) as usize - 1).min(2)], false),
+        Snd::Coin => (Clip::Bell, 0.5, 2.0, false),
         Snd::Unlock => (Clip::Unlock, 0.7, 1.0, false),
         Snd::Count => (Clip::Beep, 0.6, 1.0, false),
         Snd::Go => (Clip::Go, 0.5, 1.0, false),

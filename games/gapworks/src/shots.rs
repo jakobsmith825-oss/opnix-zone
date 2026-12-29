@@ -47,8 +47,10 @@ fn moment(n: usize) -> (Vec<oz_brick::build::Build>, Snap) {
     crate::game::dress(&mut build, n as u64 * 7 + 3);
     let mut sim = Sim::new(level.clone());
     let m = sim.add_machine(build.clone(), 0.0);
-    for t in 0..60 * 40 {
-        if sim.receiver_at(m).is_some_and(|p| p.x > level.goal.lo.x * 0.22) { break }
+    // GAPWORKS_AT: how far along, 0 to 1.
+    let part = std::env::var("GAPWORKS_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.22_f32);
+    for t in 0..60 * 200 {
+        if sim.receiver_at(m).is_some_and(|p| p.x > level.goal.lo.x * part) { break }
         sim.machines[m].pad = if t < 20 { default() } else { design.pad(style, &sim, m) };
         sim.step();
     }

@@ -158,7 +158,7 @@ pub fn attempt(level: &Level, build: &Build, limit: f32, mut drive: impl FnMut(&
         if let Some(time) = sim.machines[m].finished {
             return Outcome { time: Some(time), reach };
         }
-        if sim.machines[m].fell {
+        if sim.machines[m].fell || sim.machines[m].rescues > 0 {
             break;
         }
     }
@@ -203,6 +203,7 @@ impl Design {
     }
 
     pub fn build(&self, level: u8) -> Build {
+        let level = crate::levels::means(level);
         match self {
             Design::Rover(r) => r.build(level),
             Design::Crawler { long, weights } => {
@@ -288,7 +289,7 @@ impl Design {
 
     /// Parts of the design that the story has not handed out at `level`.
     pub fn legal(&self, level: u8) -> bool {
-        self.build(level).parts.iter().all(|p| p.def().unlock < level)
+        self.build(level).parts.iter().all(|p| p.def().unlock < crate::levels::means(level))
     }
 
     pub fn pad(&self, style: Style, sim: &Sim, m: usize) -> Pad {
@@ -316,6 +317,13 @@ fn clear_ahead(sim: &Sim, m: usize) -> bool {
     for (mover, now) in sim.level.movers.iter().zip(sim.mover_poses()) {
         let (x0, x1) = (now.at.x - mover.block.size.x * 0.5, now.at.x + mover.block.size.x * 0.5);
         let (under, over) = (now.at.y - mover.block.size.y * 0.5, now.at.y + mover.block.size.y * 0.5);
+        if mover.swing != glam::Vec3::ZERO {
+            // A hammer: go when it is well to one side and still on its way out.
+            let (side, was) = (now.at.z - mover.block.at.z, (sim.time * std::f32::consts::TAU / mover.time).cos());
+            let out = side.abs() > 4.0 && (side > 0.0) == (was * mover.spin.x * mover.swing.y < 0.0);
+            if nose > x0 - 3.0 && nose < x0 + 0.5 && !out { return false }
+            continue;
+        }
         if mover.block.size.x > 12.0 {
             // A platform: board when level, ride until it is level with the far side.
             let ground = sim.level.start.y;

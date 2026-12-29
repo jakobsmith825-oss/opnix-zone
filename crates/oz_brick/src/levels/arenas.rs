@@ -58,7 +58,7 @@ impl Ring {
     }
 
     fn mover(mut self, block: Block, by: Vec3, time: f32, spin: Vec3) -> Self {
-        self.0.movers.push(Mover { block, by, time, button: None, spin });
+        self.0.movers.push(Mover { block, by, time, button: None, spin, swing: Vec3::ZERO });
         self
     }
 

@@ -1,10 +1,12 @@
-//! The hundred levels of the story, twenty places of five. The first forty are here.
+//! The hundred levels of the story, twenty places of five, and ten big journeys after them. The
+//! first forty are here.
 //!
 //! Every one is won by at least two different reference machines using only parts unlocked by
 //! then: see `tests/winnable.rs`.
 
 pub mod arenas;
 pub mod custom;
+mod journeys;
 mod low;
 mod more;
 mod odd;
@@ -23,6 +25,20 @@ pub fn all() -> &'static [Level] {
 /// Parts available when playing story level `number` (1-based).
 pub fn unlocked(number: u8) -> impl Iterator<Item = u16> {
     crate::catalog::all().iter().enumerate().filter(move |(_, p)| p.unlock < number.max(1)).map(|(i, _)| i as u16)
+}
+
+/// Levels that hand out parts. Those after them are the journeys: long, with checkpoints.
+pub const STORY: usize = 100;
+
+/// Which story level one has to have finished before this one opens.
+pub fn after(number: usize) -> usize {
+    if (STORY + 1..=ALL.len()).contains(&number) { (number - STORY) * 10 } else { number.saturating_sub(1) }
+}
+
+/// The story level whose parts are there when this one is played. Journeys open on the way, so
+/// they have to be winnable with less than their number suggests.
+pub fn means(number: u8) -> u8 {
+    if (101..=110).contains(&number) { (number - 100) * 10 + 1 } else { number }
 }
 
 static YARD: LazyLock<Level> = LazyLock::new(test_yard);
@@ -214,12 +230,12 @@ fn make() -> Vec<Level> {
             let mut m = lounge("Doorbell", "The gate opens when somebody stands on the plate.", "Drive over the plate. It stays pressed.").slab(0.0, 80.0, 0.0, 1.6, G::Carpet, 0x8a5a66)
                 .block(Block::span(vec3(30.0, 0.0, -WIDE), vec3(32.0, 14.0, -9.0), G::Wood, WALNUT)).block(Block::span(vec3(30.0, 0.0, 9.0), vec3(32.0, 14.0, WIDE), G::Wood, WALNUT));
             m.0.buttons.push(Button { at: vec3(14.0, 0.2, 0.0), size: 7.0, latch: true });
-            m.0.movers.push(Mover { block: Block::span(vec3(30.5, 0.05, -9.0), vec3(31.5, 11.0, 9.0), G::Wood, RED), by: vec3(0.0, 10.5, 0.0), time: 1.6, button: Some(0), spin: Vec3::ZERO });
+            m.0.movers.push(Mover { block: Block::span(vec3(30.5, 0.05, -9.0), vec3(31.5, 11.0, 9.0), G::Wood, RED), by: vec3(0.0, 10.5, 0.0), time: 1.6, button: Some(0), spin: Vec3::ZERO, swing: Vec3::ZERO });
             m.goal(42.0, 78.0, 0.0).par(15, 5.0)
         },
         {
             let mut m = lounge("Dumb Waiter", "A tray goes up and down between the sideboard and the shelf.", "Wait at the edge. Drive on when it is level, off when it is at the top.");
-            m.0.movers.push(Mover { block: Block::span(vec3(0.6, -1.0, -WIDE), vec3(33.4, -0.0, WIDE), G::Metal, CHROME), by: vec3(0.0, 12.0, 0.0), time: 5.0, button: None, spin: Vec3::ZERO });
+            m.0.movers.push(Mover { block: Block::span(vec3(0.6, -1.0, -WIDE), vec3(33.4, -0.0, WIDE), G::Metal, CHROME), by: vec3(0.0, 12.0, 0.0), time: 5.0, button: None, spin: Vec3::ZERO, swing: Vec3::ZERO });
             m.cabinet(34.0, 72.0, 12.0, G::Wood, PINE, WALNUT).goal(46.0, 70.0, 12.0).par(10, 23.0)
         },
         // ---------------------------------------------------------------- 21-25 mall
@@ -305,7 +321,7 @@ fn make() -> Vec<Level> {
             let mut m = shop("Stamping Press", "Three presses, up and down for ever.", "Watch the rhythm. Go when it lifts, stop when it falls.").slab(0.0, 90.0, 0.0, 1.6, G::Metal, STEEL);
             for i in 0..3 {
                 let x = 10.0 + i as f32 * 17.0;
-                m.0.movers.push(Mover { block: Block::span(vec3(x, 1.2, -10.0), vec3(x + 3.0, 7.0, 10.0), G::Metal, [RED, YELLOW, BLUE][i]), by: vec3(0.0, 11.0, 0.0), time: 2.2 + i as f32 * 0.3, button: None, spin: Vec3::ZERO });
+                m.0.movers.push(Mover { block: Block::span(vec3(x, 1.2, -10.0), vec3(x + 3.0, 7.0, 10.0), G::Metal, [RED, YELLOW, BLUE][i]), by: vec3(0.0, 11.0, 0.0), time: 2.2 + i as f32 * 0.3, button: None, spin: Vec3::ZERO, swing: Vec3::ZERO });
             }
             m.goal(60.0, 88.0, 0.0).par(8, 14.5)
         },
@@ -318,13 +334,14 @@ fn make() -> Vec<Level> {
             let mut m = shop("The Whole Bench", "A gap, a step, a slope, a gate and a landing. Everything you know.", "Nothing new here. That is what makes it hard.")
                 .table(10.0, 40.0, 0.0, G::Wood, OAK).slab(24.0, 40.0, 1.4, 1.4, G::Paper, RED).ramp(39.9, 1.4, 20.0, 9.0, G::Metal, CHROME).cabinet(59.8, 110.0, 10.4, G::Concrete, STONE, DARK);
             m.0.buttons.push(Button { at: vec3(66.0, 10.6, 0.0), size: 7.0, latch: true });
-            m.0.movers.push(Mover { block: Block::span(vec3(80.0, 10.5, -WIDE), vec3(81.0, 22.0, WIDE), G::Metal, YELLOW), by: vec3(0.0, 11.0, 0.0), time: 1.2, button: Some(0), spin: Vec3::ZERO });
+            m.0.movers.push(Mover { block: Block::span(vec3(80.0, 10.5, -WIDE), vec3(81.0, 22.0, WIDE), G::Metal, YELLOW), by: vec3(0.0, 11.0, 0.0), time: 1.2, button: Some(0), spin: Vec3::ZERO, swing: Vec3::ZERO });
             m.goal(90.0, 108.0, 10.4).par(19, 12.0)
         },
     ];
     all.extend(more::make());
     all.extend(odd::make());
     all.extend(low::make());
+    all.extend(journeys::make());
     // A lip-free start: every level begins on the same mat.
     for l in &mut all {
         l.start.x = -19.0;
@@ -338,11 +355,29 @@ mod tests {
 
     #[test]
     fn levels_five_to_a_place() {
-        assert_eq!(all().len(), 100);
-        for (i, l) in all().iter().enumerate() {
+        assert_eq!(all().len(), STORY + 10);
+        for (i, l) in all()[..STORY].iter().enumerate() {
             assert_eq!(l.place, Place::ALL[i / 5], "{}", l.name);
             assert!(l.goal.lo.x > l.start.x + 20.0 && !l.tip.is_empty());
             assert!(l.blocks.iter().all(|b| b.size.min_element() > 0.0), "{}", l.name);
+        }
+    }
+
+    #[test]
+    fn journeys_are_long_and_can_be_put_back_on() {
+        let mut last = 0.0;
+        for (i, l) in all().iter().enumerate().skip(STORY) {
+            println!("{} {:.0}", l.name, l.length());
+            assert!(l.length() > last && l.length() > 280.0 && l.goal.hi.x < 1200.0, "{} is {:.0} long", l.name, l.length());
+            last = l.length() * 0.9;
+            assert!(l.checks.len() >= 3 && l.coins.len() >= 5 && after(i + 1) == (i - STORY + 1) * 10, "{}", l.name);
+            // Every machine that may start fits on the road at every checkpoint, and nothing stands there.
+            for c in &l.checks {
+                let half = l.room.x * 0.5 + 1.0;
+                let road = l.blocks.iter().find(|b| (b.at.y + b.size.y * 0.5 - c.at.y).abs() < 1e-3 && b.at.x - b.size.x * 0.5 <= c.at.x - half && b.at.x + b.size.x * 0.5 >= c.at.x + half);
+                assert!(road.is_some_and(|b| b.rot == Quat::IDENTITY), "{}: no road at {}", l.name, c.at);
+            }
+            assert!(l.rooms.windows(2).all(|w| w[1].0 - w[0].0 > 180.0), "{}: rooms too small {:?}", l.name, l.rooms);
         }
     }
 

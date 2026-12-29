@@ -409,7 +409,20 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                         }
                         if battle { return }
                     }
-                    for (i, place) in levels::all().chunks(5).enumerate() {
+                    p.text("Big journeys: long, with checkpoints", 17.0, SOFT);
+                    for (i, pair) in levels::all()[levels::STORY..].chunks(2).enumerate() {
+                        p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
+                            let n = levels::STORY + i * 2 + k + 1;
+                            let open = g.mode != Mode::Story || g.slot().is_some_and(|s| s.open(n));
+                            let stars = g.slot().map_or(0, |s| s.record(n).stars) as usize;
+                            p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(262.0), height: px(54.0), ..default() }, if picked == n { YELLOW } else if open { DIM } else { NONE }, |p| {
+                                p.text(a.name.clone(), 17.0, if open { INK } else { SOFT });
+                                p.text(if !open { format!("after level {}", levels::after(n)) } else { format!("{}{:.0} studs", if stars > 0 { "★".repeat(stars) + "  " } else { String::new() }, a.length()) }, 13.0, if stars > 0 { GOLD } else { SOFT });
+                            });
+                        });
+                    }
+                    p.text("The story", 17.0, SOFT);
+                    for (i, place) in levels::all()[..levels::STORY].chunks(5).enumerate() {
                         p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| {
                             p.text(place[0].place.name(), 17.0, INK).insert(Node { width: px(170.0), ..default() });
                             for k in 0..place.len() {
@@ -472,12 +485,12 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             let making = g.screens.contains(&Screen::Maker);
             big(p, Act::Back, "Carry on", YELLOW);
             if g.mode == Mode::Online {
-                if driving && g.testing() { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM) }
+                if driving && g.testing() { big(p, Act::Afresh, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM) }
                 big(p, Act::Go(Screen::Garage), "Garage", DIM);
                 big(p, Act::Go(Screen::Settings), "Settings", DIM);
                 return big(p, Act::Ask("Leave the room?", Box::new(Act::Leave)), "Leave the room", DIM);
             }
-            if driving { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
+            if driving { big(p, Act::Afresh, "From the start", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
             if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
             big(p, Act::Go(Screen::Settings), "Settings", DIM);
@@ -500,9 +513,10 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                     if r.parts > l.par_parts { p.text(format!("{} part{} fewer for another star", r.parts - l.par_parts, if r.parts - l.par_parts == 1 { "" } else { "s" }), 17.0, SOFT); }
                     if r.time > l.par_time { p.text(format!("{:.1} seconds quicker for another star", r.time - l.par_time + 0.05), 17.0, SOFT); }
                 }
+                if r.coins.1 > 0 { p.text(format!("{} of {} gold studs{}", r.coins.0, r.coins.1, if r.coins.0 == r.coins.1 { ", all of them!" } else { "" }), 19.0, if r.coins.0 == r.coins.1 { GOLD } else { SOFT }); }
                 let own = g.level == OWN;
-                if !r.watched { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
-                big(p, Act::Retry, "Again", DIM);
+                if !r.watched || g.trying { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
+                big(p, Act::Afresh, "Again", DIM);
                 if !g.trying { big(p, Act::ToBench, "Back to the workbench", DIM); }
             });
         }

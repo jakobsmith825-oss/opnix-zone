@@ -12,12 +12,12 @@ fn check(from: u8, to: u8) {
         let level = &levels::all()[n as usize - 1];
         let build = design.build(n);
         for p in &build.parts {
-            assert!(p.def().unlock < n, "level {n}: {} uses {}, which is not unlocked yet", design.name(), p.def().id);
+            assert!(p.def().unlock < levels::means(n), "level {n}: {} uses {}, which is not unlocked yet", design.name(), p.def().id);
         }
         assert!(build.problems().iter().all(|p| !p.serious), "level {n}: {:?}", build.problems());
         let (lo, hi) = build.bounds().unwrap();
         assert!((hi - lo + 1).as_vec3().cmple(level.room).all(), "level {n}: too big to start");
-        let out = attempt(level, &build, 45.0, |sim| design.pad(style, sim, 0));
+        let out = attempt(level, &build, 45.0 + level.length() * if n as usize > levels::STORY { 0.25 } else { 0.0 }, |sim| design.pad(style, sim, 0));
         let time = out.time.unwrap_or_else(|| panic!("level {n} {}: {} got to {} of {}", level.name, design.name(), out.reach, level.goal.lo.x));
         let mut used: Vec<&str> = build.parts.iter().map(|p| p.def().id).collect();
         used.sort_unstable();
@@ -35,7 +35,8 @@ fn check(from: u8, to: u8) {
 }
 
 macro_rules! places { ($($name:ident $from:literal $to:literal)*) => { $(#[test] fn $name() { check($from, $to); })* } }
-places! { bedroom 1 5 kitchen 6 10 garage 11 15 living_room 16 20 mall 21 25 backyard 26 30 playground 31 35 workshop 36 40 bathroom 41 45 classroom 46 50 beach 51 55 winter 56 60 site 61 65 museum 66 70 party 71 75 attic 76 80 moon 81 85 lake 86 90 front_yard 91 95 floor 96 100 }
+places! { bedroom 1 5 kitchen 6 10 garage 11 15 living_room 16 20 mall 21 25 backyard 26 30 playground 31 35 workshop 36 40 bathroom 41 45 classroom 46 50 beach 51 55 winter 56 60 site 61 65 museum 66 70 party 71 75 attic 76 80 moon 81 85 lake 86 90 front_yard 91 95 floor 96 100
+    house_tour 101 101 long_shift 102 102 shopping 103 103 garden 104 104 inspection 105 105 first_bell 106 106 ice_road 107 107 moonwalk 108 108 across_the_lake 109 109 grand_tour 110 110 }
 
 /// A box with no wheels must not win anything.
 #[test]

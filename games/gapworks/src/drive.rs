@@ -181,6 +181,7 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
         if hit(KeyCode::KeyC) && !on_key(&game, "C") || pad(GamepadButton::RightThumb) { return game.act(Act::Camera) }
         if game.play.as_ref().is_some_and(|p| p.is_remote()) {
             if hit(KeyCode::Tab) || pad(GamepadButton::DPadRight) && !taken(&game, Ctl::DRight) { game.act(Act::Spectate) }
+            if hit(KeyCode::KeyR) && !on_key(&game, "R") || pad(GamepadButton::Select) { game.act(Act::Retry) }
             if hit(KeyCode::KeyH) { v.help = !v.help }
             return;
         }
@@ -307,7 +308,7 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
     let want = if making {
         // The room is only put up again once the hand is off the piece that made it longer.
         let busy = game.maker.holding() || game.maker.ghost.is_some();
-        match v.set { Some(s @ Set::Maker(..)) if busy => s, _ => Set::Maker(game.maker.plan.place, (scenery::ends(&game.maker.plan.level()).1 / 20.0).ceil() as i32) }
+        match v.set { Some(s @ Set::Maker(..)) if busy => s, _ => Set::Maker(game.maker.plan.place, scenery::rooms(&game.maker.plan.level()).iter().fold(0_i32, |h, (_, z, p)| h.wrapping_mul(131).wrapping_add((z / 20.0).ceil() as i32 * 32 + *p as i32))) }
     } else { run.map_or(Set::Table, |p| Set::Level(p.stage, p.id)) };
     let s = &game.settings;
     let lens = format!("{} {} {} {} {} {} {}", s.quality, s.bloom, s.contact_shadows, s.miniature, s.smoothing, s.fov, v.pretty);
@@ -474,8 +475,13 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         o.pitch = o.pitch.clamp(0.05, 1.5);
         o.far = o.far.clamp(15.0, 300.0);
         if std::mem::take(&mut game.focus) && let Some(p) = game.maker.piece() { o.focus = p.middle() }
+        if let Some(x) = game.maker.visit.take() { o.focus = vec3(x, game.maker.plan.pieces.iter().filter(|p| (p.at[0] - x).abs() < 20.0).map(|p| p.at[1]).fold(0.0, f32::max), 0.0) }
         let end = game.maker.plan.pieces.iter().map(|p| p.at[0]).fold(0.0, f32::max);
-        o.focus = o.focus.clamp(vec3(-45.0, -14.0, -20.0), vec3(end + 40.0, 45.0, 20.0));
+        o.focus = o.focus.clamp(vec3(-45.0, -14.0, -40.0), vec3(end + 40.0, 45.0, 40.0));
+        // Only when it matters, so that the panels are not laid out for nothing.
+        let was = game.maker.behind();
+        game.bypass_change_detection().maker.looking = o.focus.x;
+        if game.maker.behind() != was { game.maker.version += 1 }
         v.make = o;
     } else {
         o.pitch = o.pitch.clamp(0.05, 1.4);

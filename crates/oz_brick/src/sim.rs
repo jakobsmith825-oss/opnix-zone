@@ -72,6 +72,11 @@ pub enum Event {
     Button { index: usize, down: bool },
     Finished { machine: usize },
     Fell { machine: usize },
+    /// Drove through a checkpoint for the first time.
+    Check { machine: usize, at: Vec3 },
+    /// Was put back at its last checkpoint.
+    Rescue { machine: usize, at: Vec3 },
+    Coin { machine: usize, at: Vec3 },
     Grapple { at: Vec3, hit: bool },
     Rocket { at: Vec3 },
     Kick { at: Vec3 },
@@ -154,6 +159,10 @@ pub struct Machine {
     pub spawn: Pose,
     pub finished: Option<f32>,
     pub fell: bool,
+    /// Checkpoints passed, times it was put back, and gold studs picked up.
+    pub check: usize,
+    pub rescues: u32,
+    pub coins: u32,
     pub states: Vec<DeviceState>,
     /// Body of each half of each part.
     pub body_of: Vec<Vec<usize>>,
@@ -167,6 +176,8 @@ pub struct Machine {
     pub live: Vec<bool>,
     couplings: Vec<Coupling>,
     ropes: Vec<RopeState>,
+    /// As they were tied.
+    tied: Vec<RopeState>,
     memory: [Memory; CHANNELS],
     channels: [f32; CHANNELS],
     treads: Vec<(usize, Vec<ColliderHandle>)>,
@@ -188,6 +199,9 @@ pub struct Thing {
     pub rot: Quat,
     pub ground: Ground,
 }
+
+/// A gold stud is picked up when the middle of a part comes this close.
+const COIN: f32 = 3.2;
 
 /// As heavy as a loose thing gets: even a chair can be knocked over.
 const LOOSE_MASS: f32 = 14.0;
@@ -233,6 +247,8 @@ pub struct Sim {
     pub time: f32,
     pub events: Vec<Event>,
     pub pressed: Vec<bool>,
+    /// Which gold studs are gone.
+    pub taken: Vec<bool>,
     /// The level's own first, then whatever stands loose around it.
     props: Vec<RigidBodyHandle>,
     /// Loose things around the level that something has touched.
@@ -329,7 +345,7 @@ impl Sim {
         p.length_unit = 3.0;
         p.num_solver_iterations = 4;
         let mut sim = Self {
-            world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], props: Vec::new(), stirred: Vec::new(), movers: Vec::new(), flows: Vec::new(),
+            world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], taken: vec![false; level.coins.len()], props: Vec::new(), stirred: Vec::new(), movers: Vec::new(), flows: Vec::new(),
             ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, fight: None, level,
         };
         let everything = groups(1, u32::MAX);
@@ -496,7 +512,7 @@ impl Sim {
             let p = &build.parts[i];
             Some((i, End::Body(skeleton.body[i][0], p.point(p.def().tie?))))
         };
-        let ropes = build.ropes.iter().filter_map(|r| {
+        let ropes: Vec<RopeState> = build.ropes.iter().filter_map(|r| {
             let ((i, a), (j, b)) = (end(r.a)?, end(r.b)?);
             let far = match (a, b) { (End::Body(_, a), End::Body(_, b)) => a.distance(b), _ => 0.0 };
             let winch = [i, j].map(|k| matches!(build.parts[k].def().device, Some(Device::Winch { .. })).then_some(k));
@@ -507,7 +523,7 @@ impl Sim {
         self.machines.push(Machine {
             states: vec![DeviceState::default(); build.parts.len()],
             released: Vec::new(), live: vec![true; build.parts.len()], wounds: battle::Wounds::new(&build, spawn), shells,
-            pad: Pad::default(), spawn, finished: None, fell: false, body_of: skeleton.body, handles, joints, couplings, ropes,
+            pad: Pad::default(), spawn, finished: None, fell: false, check: 0, rescues: 0, coins: 0, body_of: skeleton.body, handles, joints, couplings, tied: ropes.clone(), ropes,
             memory: Default::default(), channels: [0.0; CHANNELS], treads, receiver, hold: 0.0, charge: 1.0, wet, splashed: false, build,
         });
         index
@@ -986,6 +1002,14 @@ impl Sim {
                     0.5 - 0.5 * (*phase * std::f32::consts::TAU).cos()
                 }
             };
+            if m.swing != Vec3::ZERO {
+                *round += SUB;
+                let turn = Quat::from_scaled_axis(m.spin * (*round * std::f32::consts::TAU / m.time.max(0.1)).sin());
+                let body = &mut self.world.bodies[*h];
+                body.set_next_kinematic_translation(v(m.block.at + m.swing - turn * m.swing));
+                body.set_next_kinematic_rotation(q(turn * m.block.rot));
+                continue;
+            }
             let to = m.block.at + m.by * along;
             self.world.bodies[*h].set_next_kinematic_translation(v(to));
             if m.spin != Vec3::ZERO {
@@ -1011,6 +1035,7 @@ impl Sim {
             }
         }
         let cargo_home = self.level.props.iter().zip(&self.props).filter(|(p, _)| p.cargo).all(|(_, h)| self.level.goal.holds(self.pose(*h).at));
+        let mut lost = Vec::new();
         for i in 0..self.machines.len() {
             let Some(at) = self.receiver_at(i) else { continue };
             let m = &mut self.machines[i];
@@ -1018,8 +1043,26 @@ impl Sim {
                 continue;
             }
             if at.y < self.level.floor && !m.fell {
+                if !self.level.checks.is_empty() { lost.push(i); continue }
                 m.fell = true;
                 self.events.push(Event::Fell { machine: i });
+            }
+            if let Some(k) = (m.check..self.level.checks.len()).rev().find(|k| self.level.checks[*k].holds(at)) {
+                m.check = k + 1;
+                self.events.push(Event::Check { machine: i, at });
+            }
+            for (coin, taken) in self.level.coins.iter().zip(&mut self.taken).filter(|(c, taken)| !**taken && c.distance_squared(at) < 45.0 * 45.0) {
+                // Any part of the machine will do.
+                let mine = m.build.parts.iter().enumerate().any(|(k, p)| {
+                    let body = &self.world.bodies[m.handles[m.body_of[k][0]]];
+                    let c = Pose { at: g(body.translation()), rot: gq(body.rotation()) }.point(p.centre());
+                    c.distance_squared(*coin) < COIN * COIN
+                });
+                if mine {
+                    *taken = true;
+                    m.coins += 1;
+                    self.events.push(Event::Coin { machine: i, at: *coin });
+                }
             }
             if self.level.goal.holds(at) && cargo_home && !m.fell {
                 m.hold += DT;
@@ -1030,6 +1073,70 @@ impl Sim {
             } else {
                 m.hold = 0.0;
             }
+        }
+        for m in lost { self.rescue(m) }
+        self.mind_the_cargo();
+    }
+
+    /// On a course with checkpoints cargo comes back as well.
+    fn mind_the_cargo(&mut self) {
+        if self.level.checks.is_empty() { return }
+        let on = self.machines.iter().map(|m| m.check).max().unwrap_or(0);
+        for i in 0..self.level.props.len() {
+            let p = &self.level.props[i];
+            if !p.cargo || self.pose(self.props[i]).at.y > self.level.floor { continue }
+            // In front of where the machine is put down.
+            let to = on.checked_sub(1).map_or(p.block.at, |k| self.level.checks[k].at + vec3(self.level.room.x * 0.5 + p.block.size.x, p.block.size.y * 0.5 + 0.05, 0.0));
+            let rot = p.block.rot;
+            self.put_down(self.props[i], Pose { at: to, rot });
+        }
+    }
+
+    fn put_down(&mut self, h: RigidBodyHandle, to: Pose) {
+        let b = &mut self.world.bodies[h];
+        b.set_translation(v(to.at), true);
+        b.set_rotation(q(to.rot), true);
+        b.set_linvel(Vector::ZERO, true);
+        b.set_angvel(Vector::ZERO, true);
+        self.speeds.insert(h, Vec3::ZERO);
+    }
+
+    /// Puts a machine back in one piece where it last drove through a checkpoint, or on the
+    /// mat. The clock runs on.
+    pub fn rescue(&mut self, machine: usize) {
+        if self.fight.is_some() { return }
+        let m = &mut self.machines[machine];
+        if m.finished.is_some() || m.fell { return }
+        m.rescues += 1;
+        self.place(machine);
+        let at = self.receiver_at(machine).unwrap_or(self.level.start);
+        self.events.push(Event::Rescue { machine, at });
+    }
+
+    /// Starts from a checkpoint (1 = the first) instead of from the mat.
+    pub fn skip_to(&mut self, machine: usize, check: usize) {
+        self.machines[machine].check = check.min(self.level.checks.len());
+        self.place(machine);
+    }
+
+    /// Everything as it was built, on the mat of its last checkpoint.
+    fn place(&mut self, machine: usize) {
+        let m = &mut self.machines[machine];
+        let by = m.check.checked_sub(1).map_or(Vec3::ZERO, |k| self.level.checks[k].at - self.level.start);
+        let to = Pose { at: m.spawn.at + by, rot: m.spawn.rot };
+        m.states.fill(DeviceState::default());
+        (m.memory, m.channels, m.hold, m.splashed) = (Default::default(), [0.0; CHANNELS], 0.0, false);
+        m.ropes.clone_from(&m.tied);
+        for c in &mut m.couplings { (c.error, c.spent) = (0.0, 0.0) }
+        let (gone, handles) = (std::mem::take(&mut m.released), m.handles.clone());
+        for h in handles { self.put_down(h, to) }
+        // What was let go on purpose is held again.
+        for (i, j) in gone {
+            let m = &mut self.machines[machine];
+            let d = &m.build.parts[i].def().joints[j];
+            let (a, b) = (m.handles[m.body_of[i][d.a as usize]], m.handles[m.body_of[i][d.b as usize]]);
+            let joint = self.world.insert_impulse_joint(a, b, joint_of(&m.build, i, j).build());
+            m.joints.insert((i, j), joint);
         }
     }
 
@@ -1128,7 +1235,7 @@ impl Sim {
 impl Machine {
     fn empty() -> Self {
         Self {
-            build: Build::default(), pad: Pad::default(), spawn: Pose::IDENTITY, finished: None, fell: false, states: Vec::new(), body_of: Vec::new(), handles: Vec::new(), joints: HashMap::new(), released: Vec::new(), shells: Vec::new(), live: Vec::new(), wounds: Default::default(),
+            build: Build::default(), pad: Pad::default(), spawn: Pose::IDENTITY, finished: None, fell: false, check: 0, rescues: 0, coins: 0, tied: Vec::new(), states: Vec::new(), body_of: Vec::new(), handles: Vec::new(), joints: HashMap::new(), released: Vec::new(), shells: Vec::new(), live: Vec::new(), wounds: Default::default(),
             couplings: Vec::new(), ropes: Vec::new(), memory: Default::default(), channels: [0.0; CHANNELS], treads: Vec::new(), receiver: None, hold: 0.0, charge: 1.0, wet: Vec::new(), splashed: false,
         }
     }

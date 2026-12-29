@@ -42,6 +42,10 @@ pub struct Set {
     /// Lamps: where, colour, brightness, reach.
     pub lamps: Vec<(Vec3, u32, f32, f32)>,
     seed: u32,
+    /// Another room follows on the left or the right: no wall there, and the room ends here.
+    open: [Option<f32>; 2],
+    /// Only what fills the space between here and there: the ground, fences and hills are up.
+    fill: Option<(f32, f32)>,
 }
 
 /// Light and air of a place.
@@ -200,13 +204,22 @@ impl Set {
     /// Floor, three walls with skirting, and a far wall behind the camera.
     fn room(&mut self, x0: f32, x1: f32, back: f32, high: f32, floor: (Ground, u32), wall: (Ground, u32), trim: u32) {
         let kept = self.bits.len();
+        let [left, right] = self.open;
+        let (x0, x1) = (left.unwrap_or(x0), right.unwrap_or(x1));
         self.span([x0, FLOOR - 3.0, back], [x1, FLOOR, 190.0], floor.0, floor.1);
         self.span([x0, FLOOR, back - 3.0], [x1, high, back], wall.0, wall.1);
-        self.span([x0 - 3.0, FLOOR, back], [x0, high, 190.0], wall.0, wall.1);
-        self.span([x1, FLOOR, back], [x1 + 3.0, high, 190.0], wall.0, wall.1);
+        if left.is_none() { self.span([x0 - 3.0, FLOOR, back], [x0, high, 190.0], wall.0, wall.1); }
+        if right.is_some() {
+            // A doorway wide enough for the course and for whoever is watching.
+            self.span([x1 - 2.0, FLOOR, back - 2.0], [x1 + 2.0, high, -44.0], wall.0, wall.1);
+            self.span([x1 - 2.6, FLOOR, -44.0], [x1 + 2.6, high, -40.0], Ground::Wood, trim);
+            self.span([x1 - 2.0, high - 16.0, -40.0], [x1 + 2.0, high, 190.0], wall.0, wall.1);
+        } else {
+            self.span([x1, FLOOR, back], [x1 + 3.0, high, 190.0], wall.0, wall.1);
+        }
         self.span([x0, FLOOR, 190.0], [x1, high, 193.0], wall.0, wall.1);
         self.span([x0, FLOOR, back], [x1, FLOOR + 7.0, back + 1.2], Ground::Wood, trim);
-        self.span([x1 - 1.2, FLOOR, back], [x1, FLOOR + 7.0, 190.0], Ground::Wood, trim);
+        if right.is_none() { self.span([x1 - 1.2, FLOOR, back], [x1, FLOOR + 7.0, 190.0], Ground::Wood, trim); }
         self.span([x0, high - 4.0, back], [x1, high, back + 2.0], Ground::Wood, trim);
         self.shell = self.bits.split_off(kept);
     }
@@ -502,6 +515,7 @@ impl Set {
     // -------------------------------------------------------------------- outdoors
 
     fn tree(&mut self, at: Vec3, high: f32, leaves: &[u32]) {
+        if self.away(at.x) { return }
         let r = high * 0.055;
         self.can(at, r, high * 0.6, Ground::Wood, BARK);
         for i in 0..4 {
@@ -519,6 +533,7 @@ impl Set {
     }
 
     fn fir(&mut self, at: Vec3, high: f32, snow: bool) {
+        if self.away(at.x) { return }
         self.can(at, high * 0.04, high * 0.2, Ground::Wood, BARK);
         for i in 0..5 {
             let t = i as f32 / 5.0;
@@ -530,6 +545,7 @@ impl Set {
     }
 
     fn bush(&mut self, at: Vec3, r: f32, colour: u32) {
+        if self.away(at.x) { return }
         for i in 0..6 {
             let a = i as f32 * 1.1 + at.x;
             self.ball(at + vec3(a.cos() * r * 0.8, r * (0.4 + 0.15 * (i % 3) as f32), a.sin() * r * 0.5), r * 0.72, Ground::Grass, colour);
@@ -537,6 +553,7 @@ impl Set {
     }
 
     fn fence(&mut self, x0: f32, x1: f32, z: f32, high: f32, colour: u32) {
+        if self.fill.is_some() { return }
         let mut x = x0;
         while x < x1 {
             let h = high + self.between(-0.6, 0.6);
@@ -550,6 +567,7 @@ impl Set {
     }
 
     fn house(&mut self, x0: f32, x1: f32, z: f32, wall: (Ground, u32), roof: u32) {
+        if self.fill.is_some() { return }
         let high = FLOOR + 170.0;
         self.span([x0, FLOOR, z - 90.0], [x1, high, z], wall.0, wall.1);
         self.span([x0 - 8.0, high, z - 98.0], [x1 + 8.0, high + 6.0, z + 10.0], Ground::Wood, WHITE);
@@ -565,6 +583,7 @@ impl Set {
     }
 
     fn grass(&mut self, x0: f32, x1: f32, ground: Ground, colour: u32) {
+        if self.fill.is_some() { return }
         self.span([x0, FLOOR - 4.0, -900.0], [x1, FLOOR, 700.0], ground, colour);
     }
 
@@ -590,6 +609,7 @@ impl Set {
     }
 
     fn cloud(&mut self, at: Vec3, s: f32) {
+        if self.away(at.x) { return }
         for i in 0..7 {
             let t = i as f32 / 6.0 - 0.5;
             let b = self.ball(at + vec3(t * s * 3.6, (0.25 - t * t) * s * 1.6, ((i * 3) % 4) as f32 * s * 0.18), s * (0.95 - t.abs()), Ground::Paper, 0xffffff);
@@ -638,9 +658,85 @@ pub fn ends(level: &Level) -> (f32, f32) {
     xs.fold((-37.0, level.goal.hi.x), |(a, z), (lo, hi)| (a.min(lo), z.max(hi)))
 }
 
+/// Places that can be next door to each other.
+pub fn joins(a: Place, b: Place) -> bool {
+    [a, b].into_iter().all(|p| mood(p).indoors && ground(p) == FLOOR)
+}
+
+/// How long a room is that is furnished from one end to the other.
+const ROOM: f32 = 290.0;
+
+/// The rooms a course runs through: from where to where, and what each is.
+pub fn rooms(level: &Level) -> Vec<(f32, f32, Place)> {
+    let (a, z) = ends(level);
+    let (x0, x1) = (a - 75.0, z + 85.0);
+    let mut all = vec![(x0, x1, level.place)];
+    if level.ring > 0.0 { return all }
+    for (x, place) in &level.rooms {
+        let last = all.last_mut().unwrap();
+        // Too small to turn round in, or no door between the two.
+        if x - last.0 < 200.0 || x1 - x < 200.0 || !joins(level.place, *place) { continue }
+        last.1 = *x;
+        all.push((*x, x1, *place));
+    }
+    all.into_iter().flat_map(|(a, z, place)| {
+        let n = if z - a < 345.0 { 1.0 } else { ((z - a) / ROOM).round().max(2.0) };
+        (0..n as usize).map(move |i| { let w = (z - a) / n; (a + i as f32 * w, a + (i + 1) as f32 * w, place) })
+    }).collect()
+}
+
+/// Everything around a level. A long one goes through several rooms, or past several yards.
 pub fn around(level: &Level, seed: u32) -> Set {
+    let rooms = rooms(level);
+    let start = |k: usize| Set { seed: seed.wrapping_add(k as u32 * 977).wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995, ..Set::default() };
+    let mut s = if rooms.len() == 1 { furnish(level, start(0)) } else {
+        let indoors = mood(level.place).indoors;
+        let mut whole = if indoors { Set::default() } else { furnish(level, start(0)) };
+        for (k, (a, z, place)) in rooms.iter().enumerate() {
+            // Outdoors the first and the last stretch are there already.
+            if !indoors && (k == 0 || k + 1 == rooms.len()) { continue }
+            let mut one = Level::new("", *place, "", "");
+            one.goal.hi.x = z - a - 197.0;
+            let mut set = start(k);
+            // Counted from where a room of its own begins.
+            let (x0, x1) = (-112.0, z - a - 112.0);
+            if indoors { set.open = [(k > 0).then_some(x0), (k + 1 < rooms.len()).then_some(x1)] } else { set.fill = Some((x0, x1)) }
+            let mut set = furnish(&one, set);
+            let by = Vec3::X * (a + 112.0);
+            if !indoors { set.bits.retain(|b| b.at.x > x0 && b.at.x < x1 && b.at.z.abs() < 270.0 && b.prim.long() < 120.0) }
+            set.loose.retain(|t| { let x = middle(t).x; x > x0 && x < x1 });
+            for b in set.bits.iter_mut().chain(&mut set.shell).chain(set.loose.iter_mut().flatten()) { b.at += by }
+            for l in &mut set.lamps { l.0 += by }
+            whole.bits.append(&mut set.bits);
+            whole.shell.append(&mut set.shell);
+            whole.loose.append(&mut set.loose);
+            whole.lamps.append(&mut set.lamps);
+        }
+        whole
+    };
+    s.settle(level);
+    s.hold_up(level);
+    s
+}
+
+/// Only what holds the course up.
+pub fn supports(level: &Level) -> Set {
+    let mut s = Set::default();
+    s.hold_up(level);
+    s
+}
+
+/// How long a thing is, roughly.
+trait Long { fn long(&self) -> f32; }
+impl Long for Prim {
+    fn long(&self) -> f32 {
+        match self { Prim::Block(s) | Prim::Ramp(s) => s.max_element(), Prim::Ball(r) => r * 2.0, Prim::Disc(r, w) => w.max(r * 2.0), Prim::Cone(r, l) => l.max(r * 2.0), _ => 0.0 }
+    }
+}
+
+/// One place with everything that belongs there.
+fn furnish(level: &Level, mut s: Set) -> Set {
     use Ground as G;
-    let mut s = Set { seed: seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995, ..Set::default() };
     let (a, z) = ends(level);
     let (x0, x1) = (a - 75.0, z + 85.0);
     let v = vec3;
@@ -1131,11 +1227,13 @@ pub fn around(level: &Level, seed: u32) -> Set {
             // The bed, and banks all round it. The water itself belongs to the level.
             s.span([x0 - 900.0, FLOOR - 4.0, -1100.0], [x1 + 1000.0, FLOOR, 800.0], G::Plastic, 0x2c8f9c);
             let bank = 0x74a64c;
-            s.span([-1300.0, FLOOR, -1100.0], [1500.0, FLOOR + 14.0, -300.0], G::Grass, bank);
-            s.span([-1300.0, FLOOR, -302.0], [1500.0, FLOOR + 11.0, -292.0], G::Sand, 0xd9c48c);
-            s.span([-1300.0, FLOOR, 260.0], [1500.0, FLOOR + 14.0, 800.0], G::Grass, bank);
+            // The far shore keeps its distance, however long the way over.
+            let far = (z + 300.0).max(560.0);
+            s.span([-1300.0, FLOOR, -1100.0], [far + 940.0, FLOOR + 14.0, -300.0], G::Grass, bank);
+            s.span([-1300.0, FLOOR, -302.0], [far + 940.0, FLOOR + 11.0, -292.0], G::Sand, 0xd9c48c);
+            s.span([-1300.0, FLOOR, 260.0], [far + 940.0, FLOOR + 14.0, 800.0], G::Grass, bank);
             s.span([-1300.0, FLOOR, -300.0], [-420.0, FLOOR + 14.0, 260.0], G::Grass, bank);
-            s.span([560.0, FLOOR, -300.0], [1500.0, FLOOR + 14.0, 260.0], G::Grass, bank);
+            s.span([far, FLOOR, -300.0], [far + 940.0, FLOOR + 14.0, 260.0], G::Grass, bank);
             let top = FLOOR + 9.5;
             // Reeds and rushes, in clumps on both sides.
             for i in 0..26 {
@@ -1346,14 +1444,18 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.span([-70.0, FLOOR, 22.0], [x1 - 30.0, FLOOR + 0.8, 62.0], G::Carpet, 0x8a2a36);
         }
     }
-    s.settle(level);
-    s.hold_up(level);
     s
 }
 
 impl Set {
+    /// Not on this stretch: something as a whole is there or is not.
+    fn away(&self, x: f32) -> bool {
+        self.fill.is_some_and(|(a, z)| x < a || x > z)
+    }
+
     /// Trees and low hills past the far end, so that the lawn does not run on for ever.
     fn horizon(&mut self, x: f32, leaves: &[u32], hill: u32) {
+        if self.fill.is_some() { return }
         for i in 0..6 {
             let r = self.between(230.0, 330.0);
             self.ball(vec3(x + 480.0, FLOOR - r * 0.68, -420.0 + i as f32 * 190.0), r, Ground::Grass, hill);
@@ -1372,8 +1474,8 @@ impl Set {
     /// than the lane the room was furnished around.
     fn settle(&mut self, level: &Level) {
         let up = Vec3::Y * (ground(level.place) - FLOOR);
-        let wide = level.blocks.iter().map(|b| b.at.z.abs() + b.size.z.max(b.size.x) * 0.5).fold(0.0, f32::max);
-        let out = if level.ring > 0.0 { (wide + 5.0 - CLEAR).max(0.0) } else { 0.0 };
+        let wide = level.blocks.iter().map(|b| b.at.z.abs() + if level.ring > 0.0 { b.size.z.max(b.size.x) } else { (b.rot * Vec3::X * b.size.x).z.abs() + (b.rot * Vec3::Z * b.size.z).z.abs() } * 0.5).fold(0.0, f32::max);
+        let out = if level.ring > 0.0 || wide > 22.0 { (wide + 5.0 - CLEAR).max(0.0) } else { 0.0 };
         let aside = |z: f32| if z < 0.0 { -out } else { out };
         // Floors and walls get longer instead, so that no gap opens.
         let shift = |b: &mut Bit, by: f32| match &mut b.prim {
@@ -1424,6 +1526,7 @@ impl Set {
     }
 
     fn car(&mut self, at: Vec3, s: f32, colour: u32) {
+        if self.away(at.x) { return }
         let v = |x: f32, y: f32, z: f32| at + vec3(x, y, z) * s;
         self.put(Prim::Block(vec3(112.0, 20.0, 48.0) * s), v(0.0, 24.0, 0.0), Ground::Metal, colour);
         self.put(Prim::Block(vec3(116.0, 7.0, 46.0) * s), v(0.0, 13.0, 0.0), Ground::Metal, DARK);
@@ -1480,6 +1583,7 @@ impl Set {
     }
 
     fn coconut(&mut self, at: Vec3, high: f32) {
+        if self.away(at.x) { return }
         let p = |i: usize| { let t = i as f32 / 9.0; at + vec3(t * t * high * 0.18, t * high, 0.0) };
         for i in 0..9 { self.stick(p(i), p(i + 1) + Vec3::Y * 1.5, high * (0.036 - i as f32 * 0.0018), Ground::Wood, if i % 2 == 0 { 0x9a7650 } else { 0x8a6844 }); }
         let top = p(9);
@@ -1555,7 +1659,7 @@ mod tests {
             let (near, end) = if level.ring > 0.0 { (-wide, wide) } else { ends(level) };
             let set = around(level, i as u32);
             assert!(set.bits.len() + set.loose.len() > 80, "{} is bare: {}", level.name, set.bits.len());
-            assert!(set.bits.len() < 1500 && set.lamps.len() <= 16, "{} is too much: {} bits, {} lamps", level.name, set.bits.len(), set.lamps.len());
+            assert!(set.bits.len() < 1500 * rooms(level).len() && set.lamps.len() <= 16 * rooms(level).len(), "{} is too much: {} bits, {} lamps", level.name, set.bits.len(), set.lamps.len());
             let (a, z) = (near, end);
             for b in set.bits.iter().chain(set.loose.iter().flatten()) {
                 assert!(b.at.is_finite() && b.rot.is_normalized() && reach(b.prim).min_element() > 0.0, "{}: {b:?}", level.name);
@@ -1655,12 +1759,12 @@ mod tests {
                 for (n, d, style) in oz_brick::proven::all().into_iter().skip(k).step_by(4) {
                     let mut sim = solid(n as usize);
                     let m = sim.add_machine(d.build(n), 0.0);
-                    for i in 0..60 * 45 {
-                        if sim.machines[m].finished.is_some() || sim.machines[m].fell { break }
+                    for i in 0..(60.0 * (45.0 + if n as usize > oz_brick::levels::STORY { sim.level.length() * 0.25 } else { 0.0 })) as usize {
+                        if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 { break }
                         sim.machines[m].pad = if i < 20 { Default::default() } else { d.pad(style, &sim, m) };
                         sim.step();
                     }
-                    if sim.machines[m].finished.is_none() { lost.push(format!("level {n}: {}", d.name())) }
+                    if sim.machines[m].finished.is_none() { lost.push(format!("level {n}: {} gave up at {:.0?} after {:.0} s", d.name(), sim.receiver_at(m), sim.time)) }
                 }
                 lost
             })).collect();

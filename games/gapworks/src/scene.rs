@@ -251,6 +251,26 @@ pub fn drift(time: Res<Time>, mut all: Query<(&Drift, &mut Transform), Without<W
     for (w, mut at) in &mut fans { at.rotate_local_x(w.0 * time.delta_secs()) }
 }
 
+/// A gold stud on the course: gone once it is taken.
+#[derive(Component)]
+pub struct Coin(usize);
+
+/// The banner of a checkpoint before (false) or after (true) it is passed.
+#[derive(Component)]
+pub struct Banner(usize, bool);
+
+pub fn marks(game: Option<Res<crate::game::Game>>, time: Res<Time>, mut coins: Query<(&Coin, &mut Transform, &mut Visibility), Without<Banner>>, mut banners: Query<(&Banner, &mut Visibility), Without<Coin>>) {
+    // There is no game while pictures are taken.
+    let now = game.as_ref().filter(|g| !g.making()).and_then(|g| g.play.as_ref().or(g.demo.as_ref()));
+    let show = |yes: bool| if yes { Visibility::Inherited } else { Visibility::Hidden };
+    for (c, mut at, mut seen) in &mut coins {
+        at.rotation = Quat::from_rotation_y(time.elapsed_secs() * 2.4 + c.0 as f32);
+        seen.set_if_neq(show(now.is_none_or(|p| p.now.taken.get(c.0) != Some(&true))));
+    }
+    let passed = now.and_then(|p| p.now.checks.get(p.me)).map_or(0, |c| *c as usize);
+    for (b, mut seen) in &mut banners { seen.set_if_neq(show((b.0 < passed) == b.1)); }
+}
+
 /// The course itself, with what holds it up. Returns what was made, so that a level being
 /// edited can be put up again without its surroundings.
 pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, set: &scenery::Set) -> Vec<Entity> {
@@ -281,15 +301,53 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
         still.of(Ground::Metal, 0x50565e, 0.0, false).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
         still.of(Ground::Plastic, 0xff5a3c, 0.6, false).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
     }
+    for x in &level.checks {
+        // Two posts; the banner between them comes in two colours.
+        for z in [-0.5, 0.5] {
+            let foot = x.at + Vec3::Z * x.wide * z * 0.96;
+            still.of(Ground::Metal, 0xd8dde2, 0.0, false).at(Transform::from_translation(foot + Vec3::Y * 12.5).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.5, 25.0);
+            still.of(Ground::Plastic, 0x33383f, 0.0, false).at(Transform::from_translation(foot + Vec3::Y * 0.3)).block(vec3(3.0, 0.6, 3.0), 0.15);
+        }
+        for i in 0..(x.wide / 2.0) as i32 { still.of(Ground::Paper, if i % 2 == 0 { 0xffffff } else { 0x5fd06a }, 0.0, false).at(Transform::from_translation(x.at + vec3(0.0, 0.03, 1.0 - x.wide * 0.5 + i as f32 * 2.0))).block(vec3(1.2, 0.08, 2.0), 0.01); }
+    }
     let mut made = still.spawn(commands, kit, b);
+    for (i, x) in level.checks.iter().enumerate() {
+        for on in [false, true] {
+            let mut s = Shape::new();
+            s.at(Transform::IDENTITY).block(vec3(0.5, 3.4, x.wide * 0.96), 0.1);
+            // Studs along the top: it is a brick after all.
+            for k in 0..(x.wide / 2.6) as i32 { s.at(Transform::from_xyz(0.0, 1.9, -x.wide * 0.46 + k as f32 * 2.6).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.55, 0.5); }
+            let look = kit.surface(b, Ground::Plastic, if on { 0x3fae4c } else { 0xe8b83c }, if on { 0.5 } else { 0.0 });
+            made.push(commands.spawn((Stage, Banner(i, on), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(look), Transform::from_translation(x.at + Vec3::Y * 23.0), if on { Visibility::Hidden } else { Visibility::Inherited })).id());
+        }
+    }
+    if !level.coins.is_empty() {
+        let mut s = Shape::new();
+        s.at(Transform::IDENTITY).disc(1.25, 0.5);
+        s.at(Transform::IDENTITY).disc(0.8, 0.8);
+        let (mesh, look) = (b.meshes.add(s.mesh()), kit.surface(b, Ground::Metal, 0xffc21e, 0.7));
+        for (i, at) in level.coins.iter().enumerate() { made.push(commands.spawn((Stage, Coin(i), Mesh3d(mesh.clone()), MeshMaterial3d(look.clone()), Transform::from_translation(*at), Visibility::Inherited)).id()); }
+    }
     for (i, block) in level.props.iter().map(|p| &p.block).chain(level.movers.iter().map(|m| &m.block)).enumerate() {
         let mut s = Shape::new();
         block_mesh(&mut s, block, Transform::IDENTITY);
         let what = if i < level.props.len() { Moves::Prop(i) } else { Moves::Mover(i - level.props.len()) };
         let root = commands.spawn((Stage, what, Transform::from_translation(block.at).with_rotation(block.rot), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, block.ground, block.colour, 0.0)))).id();
         made.push(root);
+        // What swings hangs on something.
+        if let Some(m) = i.checked_sub(level.props.len()).map(|i| &level.movers[i]).filter(|m| m.swing != Vec3::ZERO) {
+            let mut s = Shape::new();
+            let far = m.swing.length();
+            s.at(Transform::from_translation(m.swing * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::X, m.swing / far))).disc(0.3, far);
+            commands.spawn((Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, Ground::Metal, 0x4a4e56, 0.0)), ChildOf(root)));
+            let mut s = Shape::new();
+            let (top, wide) = (block.at + m.swing, 15.5);
+            s.at(Transform::from_translation(top + Vec3::Y * 0.6)).block(vec3(1.6, 1.6, wide * 2.0), 0.1);
+            for z in [-wide, wide] { s.at(Transform::from_translation(vec3(top.x, top.y - far * 0.5 - 2.0, z))).block(vec3(1.6, far + 6.0, 1.6), 0.1); }
+            made.push(commands.spawn((Stage, Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, Ground::Wood, 0x7a4e32, 0.0)), Transform::IDENTITY)).id());
+        }
         // Something plain and round does not show that it turns, so it gets stripes.
-        let Some(m) = i.checked_sub(level.props.len()).map(|i| &level.movers[i]).filter(|m| m.spin != Vec3::ZERO) else { continue };
+        let Some(m) = i.checked_sub(level.props.len()).map(|i| &level.movers[i]).filter(|m| m.spin != Vec3::ZERO && m.swing == Vec3::ZERO) else { continue };
         let mut s = Shape::new();
         let (r, long) = (block.size.x * 0.5, block.size.y);
         for k in 0..6 {
@@ -468,7 +526,7 @@ impl Ready {
 pub fn plugin(app: &mut App) {
     use bevy::render::{Render, RenderApp, render_resource::PipelineCache};
     let ready = Ready::default();
-    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, (drift, come_off.after(crate::drive::drive)));
+    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, (drift, marks, come_off.after(crate::drive::drive)));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(ready).add_systems(Render, |cache: Res<PipelineCache>, ready: Res<Ready>| {
             let busy = cache.waiting_pipelines().next().is_some();
