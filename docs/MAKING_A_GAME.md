@@ -64,6 +64,10 @@ Menus, hosting, joining, HUD, stations, loadouts, bots and audio all work withou
 
 Put this in a `pub fn run()` in the library (`client.rs`), with a `main.rs` that only calls it.
 
+A game without `ClientPlugin` starts from `oz_shell::frame::plugins(oz_shell::window("Title"), default())`
+and `oz_shell::ShellPlugin` instead of `DefaultPlugins`, leaves with `oz_shell::Leave::Home`, and
+takes name, volume and window from `oz_shell::Shared` (see `slipstone::app` and `slipstone::save`).
+
 ## 5. Put it on the shelf
 
 Add the crate to `games/opnix_zone/Cargo.toml` and an entry to `GAMES` in

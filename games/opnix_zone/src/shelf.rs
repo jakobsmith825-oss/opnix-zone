@@ -2,8 +2,7 @@
 
 use crate::{
     games::GAMES,
-    keeper,
-    keeping::{LOUDEST, Settings},
+    keeping::Settings,
     menu::{Cursor, EXTRAS, Extra, Hand, Happened, Item, Leaving, MenuPlugin},
     props::{Lamp, Props, PropsPlugin, Stocked},
 };
@@ -12,25 +11,27 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     input::gamepad::GamepadButton,
     light::ShadowFilteringMethod,
+    log::LogPlugin,
     post_process::bloom::Bloom,
     prelude::*,
-    render::{Render, RenderApp, render_resource::PipelineCache},
-    window::{CursorOptions, PresentMode, PrimaryWindow, WindowMode},
+    window::{CursorOptions, PrimaryWindow},
 };
-use oz_client::typeface::TypefacePlugin;
+use oz_shell::{Leave, Place, ShellPlugin, typeface::TypefacePlugin};
 use slipstone::look;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU32, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 /// Metres from one scene to the next.
 const APART: f32 = 7.0;
+
+/// How many games the shelf has room for: with few of them there are free places at its ends
+/// rather than scenes so close that they reach into the title.
+fn room() -> f32 {
+    GAMES.len().max(3) as f32
+}
+
 /// How wide the camera sees, in radians. The height follows from the window, so every game is in
 /// view on any screen.
 const WIDE: f32 = 0.60;
-/// Seconds from picking to being gone; long enough to hear what was picked.
-const FAREWELL: f32 = 0.85;
 /// Text sizes are for a window this big, and grow and shrink with it.
 const DRAWN_FOR: Vec2 = Vec2::new(1280.0, 720.0);
 /// How bright a scene is that is not the chosen one.
@@ -43,40 +44,37 @@ const DIM: Color = Color::srgb(0.62, 0.66, 0.76);
 const WARN: Color = Color::srgb(1.0, 0.72, 0.35);
 const PANEL: Color = Color::srgba(0.015, 0.018, 0.035, 0.78);
 
-pub fn run(stopped: Option<usize>) -> i32 {
-    let settings = Settings::load();
-    let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window { title: "Opnix Zone".into(), name: Some("opnix-zone".into()), resolution: (1280, 720).into(), mode: mode(&settings), present_mode: PresentMode::AutoVsync, ..default() }),
-        ..default()
-    }))
-    .add_plugins((TypefacePlugin, PropsPlugin, MenuPlugin))
-    .insert_resource(ClearColor(Color::linear_rgb(0.004, 0.005, 0.012)))
-    .insert_resource(GlobalAmbientLight::NONE)
-    .insert_resource(Cursor::at(stopped.unwrap_or(settings.last)))
-    .insert_resource(settings)
-    .insert_resource(Notice(stopped.map(|game| format!("{} STOPPED UNEXPECTEDLY. YOU CAN START IT AGAIN.", GAMES[game].title))))
-    .add_systems(Startup, ((build, floor).after(Stocked), write, reflect))
-    .add_systems(Update, (light_up, frame, reflected, window, arrive, (paint, hints, leave).after(crate::menu::choose)));
-    let shaders = Shaders::default();
-    if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.insert_resource(shaders.clone()).add_systems(Render, |cache: Res<PipelineCache>, shaders: Res<Shaders>| {
-            let waiting = cache.waiting_pipelines().next().is_some();
-            shaders.0.store(if waiting { 0 } else { shaders.0.load(Ordering::Relaxed).saturating_add(1) }, Ordering::Relaxed);
-        });
-    }
-    app.insert_resource(shaders);
-    #[cfg(feature = "audio")]
-    app.add_plugins(crate::sound::SoundPlugin);
-    match app.run() {
-        AppExit::Success => 0,
-        AppExit::Error(code) => code.get() as i32,
-    }
+/// The game that stopped by itself, to be told about once.
+static STOPPED: Mutex<Option<usize>> = Mutex::new(None);
+
+/// The shelf as a place to come back to.
+const HOME: Place = Place { id: "", title: "OPNIX ZONE", accent: [0.45, 0.88, 0.95], run: shelf };
+
+/// Opens the window on the shelf. Every game picked there plays in the same window.
+pub fn run(stopped: Option<usize>) {
+    *STOPPED.lock().unwrap_or_else(|e| e.into_inner()) = stopped;
+    oz_shell::frame::open_at(HOME);
+    shelf();
 }
 
-/// For how many frames no shader has been waited for.
-#[derive(Resource, Clone, Default)]
-struct Shaders(Arc<AtomicU32>);
+fn shelf() {
+    let stopped = STOPPED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let settings = Settings::load();
+    let mut app = App::new();
+    // (The shooters' log, since the log can only be set up once.)
+    app.add_plugins(oz_shell::frame::plugins(oz_shell::window("Opnix Zone"), LogPlugin { custom_layer: oz_client::debuglog::log_layer, ..default() }))
+        .add_plugins((ShellPlugin, TypefacePlugin, PropsPlugin, MenuPlugin))
+        .insert_resource(ClearColor(Color::linear_rgb(0.004, 0.005, 0.012)))
+        .insert_resource(GlobalAmbientLight::NONE)
+        .insert_resource(Cursor::at(stopped.unwrap_or(settings.last)))
+        .insert_resource(settings)
+        .insert_resource(Notice(stopped.map(|game| format!("{} STOPPED UNEXPECTEDLY. YOU CAN START IT AGAIN.", GAMES[game].title))))
+        .add_systems(Startup, ((build, floor).after(Stocked), write, reflect))
+        .add_systems(Update, (light_up, frame, reflected, window, (paint, hints, leave).after(crate::menu::choose)));
+    #[cfg(feature = "audio")]
+    app.add_plugins(crate::sound::SoundPlugin);
+    app.run();
+}
 
 #[derive(Resource)]
 struct Notice(Option<String>);
@@ -137,7 +135,7 @@ fn floor(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
         Tonemapping::AcesFitted,
         ShadowFilteringMethod::Gaussian,
         Bloom { intensity: 0.18, ..Bloom::NATURAL },
-        DistanceFog { color: Color::linear_rgb(0.006, 0.008, 0.020), falloff: FogFalloff::Linear { start: APART * GAMES.len() as f32 * 1.4, end: APART * GAMES.len() as f32 * 4.0 }, ..default() },
+        DistanceFog { color: Color::linear_rgb(0.006, 0.008, 0.020), falloff: FogFalloff::Linear { start: APART * room() * 1.4, end: APART * room() * 4.0 }, ..default() },
         Projection::Perspective(PerspectiveProjection::default()),
         Transform::default(),
     ));
@@ -217,21 +215,18 @@ fn frame(time: Res<Time>, cursor: Res<Cursor>, windows: Query<&Window, With<Prim
         lens.fov = 2.0 * ((WIDE * 0.5).tan() * size.y / size.x).atan();
     }
     *lean += (place(cursor.game) * 0.04 - *lean) * (1.0 - (-time.delta_secs() * 4.0).exp());
-    let far = (APART * GAMES.len() as f32 + 0.6) * 0.5 / (WIDE * 0.5).tan();
+    let far = (APART * room() + 0.6) * 0.5 / (WIDE * 0.5).tan();
     let now = time.elapsed_secs();
     let eye = Vec3::new(*lean * 2.0 + (now * 0.21).sin() * 0.25, far * 0.24 + (now * 0.17).sin() * 0.12, far * 0.97);
     *at = Transform::from_translation(eye).looking_at(Vec3::new(*lean, -0.55, 0.0), Vec3::Y);
 }
 
-fn mode(settings: &Settings) -> WindowMode {
-    if settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }
-}
-
 /// Fullscreen as set, and no mouse pointer while a controller is in hand.
 fn window(settings: Res<Settings>, hand: Res<Hand>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>) {
     let Ok((mut window, mut pointer)) = windows.single_mut() else { return };
-    if settings.is_changed() && window.mode != mode(&settings) {
-        window.mode = mode(&settings);
+    let mode = oz_shell::frame::mode(settings.shared.fullscreen);
+    if settings.is_changed() && window.mode != mode {
+        window.mode = mode;
     }
     if pointer.visible == hand.device.is_pad() {
         pointer.visible = !hand.device.is_pad();
@@ -253,21 +248,11 @@ enum Words {
 #[derive(Component)]
 struct Underline(Item);
 
-/// Black over everything, for a moment on the way in and on the way out.
-#[derive(Component)]
-struct Curtain;
-
-/// Black over the scenes but under the words, until the scenes can be drawn.
-#[derive(Component)]
-struct Veil;
-
 fn words(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
     (Text::new(text), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextLayout::justify(Justify::Center))
 }
 
 fn write(mut commands: Commands, notice: Res<Notice>) {
-    let cover = || (Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() }, BackgroundColor(Color::BLACK));
-    commands.spawn((Veil, cover(), GlobalZIndex(-10)));
     commands.spawn(Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, ..default() }).with_children(|page| {
         page.spawn(Node { width: percent(100), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(px(26)), row_gap: px(10), ..default() }).with_children(|top| {
             top.spawn(words("OPNIX ZONE", 40.0, INK));
@@ -276,7 +261,7 @@ fn write(mut commands: Commands, notice: Res<Notice>) {
             }
         });
         // A column for each game: the whole of it, scene and all, belongs to the mouse.
-        page.spawn(Node { width: percent(100), flex_grow: 1.0, ..default() }).with_children(|row| {
+        page.spawn(Node { width: percent(100.0 * GAMES.len() as f32 / room()), align_self: AlignSelf::Center, flex_grow: 1.0, ..default() }).with_children(|row| {
             for (game, info) in GAMES.iter().enumerate() {
                 row.spawn((Item::Game(game), Node { flex_grow: 1.0, flex_basis: px(0), height: percent(100), flex_direction: FlexDirection::Column, justify_content: JustifyContent::FlexEnd, align_items: AlignItems::Center, row_gap: px(8), padding: UiRect::bottom(px(16)), ..default() })).with_children(|column| {
                     column.spawn((Words::Title(game), words(info.title, 30.0, DIM)));
@@ -298,7 +283,6 @@ fn write(mut commands: Commands, notice: Res<Notice>) {
             foot.spawn((Words::Hints, words("", 15.0, DIM), Node { margin: UiRect::top(px(4)), ..default() }));
         });
     });
-    commands.spawn((Curtain, cover(), GlobalZIndex(10)));
 }
 
 fn paint(cursor: Res<Cursor>, settings: Res<Settings>, mut texts: Query<(&Words, &mut Text, &mut TextColor)>, mut lines: Query<(&Underline, &mut BackgroundColor)>) {
@@ -313,9 +297,9 @@ fn paint(cursor: Res<Cursor>, settings: Res<Settings>, mut texts: Query<(&Words,
             Words::Players => (text.0, color.0) = (game.players.into(), accent(cursor.game)),
             Words::Extra(extra) => {
                 text.0 = match extra {
-                    Extra::Volume if settings.volume == 0 => "SOUND  OFF".into(),
-                    Extra::Volume => format!("SOUND  {}%", settings.volume as u32 * 100 / LOUDEST as u32),
-                    Extra::Fullscreen => format!("FULLSCREEN  {}", if settings.fullscreen { "ON" } else { "OFF" }),
+                    Extra::Volume if settings.shared.volume <= 0.0 => "SOUND  OFF".into(),
+                    Extra::Volume => format!("SOUND  {}%", (settings.shared.volume * 100.0).round()),
+                    Extra::Fullscreen => format!("FULLSCREEN  {}", if settings.shared.fullscreen { "ON" } else { "OFF" }),
                     Extra::Quit => "QUIT".into(),
                 };
                 color.0 = if cursor.on == Item::Extra(extra) { INK } else { DIM };
@@ -344,34 +328,19 @@ fn hints(hand: Res<Hand>, mut texts: Query<(&Words, &mut Text)>) {
     }
 }
 
-/// The scenes come out of the dark once all of them can be drawn, so none pops in later.
-fn arrive(time: Res<Time<Real>>, shaders: Res<Shaders>, mut veils: Query<&mut BackgroundColor, With<Veil>>, mut lifted: Local<f32>) {
-    // Frames without waiting that count as ready, and seconds after which it opens regardless.
-    const READY: u32 = 8;
-    const PATIENCE: f32 = 8.0;
-    if *lifted >= 1.0 || shaders.0.load(Ordering::Relaxed) < READY && time.elapsed_secs() < PATIENCE {
+/// Off to what was picked. The curtain does the rest.
+fn leave(leaving: Res<Leaving>, mut leave: MessageWriter<Leave>) {
+    if !leaving.is_changed() {
         return;
     }
-    *lifted = (*lifted + time.delta_secs().min(0.05) / 0.8).min(1.0);
-    for mut veil in &mut veils {
-        veil.0 = Color::BLACK.with_alpha(1.0 - *lifted);
-    }
-}
-
-/// Into the dark, and then gone.
-fn leave(time: Res<Time<Real>>, leaving: Res<Leaving>, mut curtains: Query<&mut BackgroundColor, With<Curtain>>, mut gone: Local<f32>, mut exit: MessageWriter<AppExit>) {
-    let mut dark = 1.0 - (time.elapsed_secs() / 0.3).min(1.0);
-    if let Some(why) = leaving.0 {
-        *gone += time.delta_secs() / FAREWELL;
-        dark = dark.max((*gone * 1.3).min(1.0));
-        if *gone >= 1.0 {
-            exit.write(match why {
-                Happened::Picked(game) => AppExit::from_code(keeper::code_for(game)),
-                _ => AppExit::Success,
-            });
+    match leaving.0 {
+        Some(Happened::Picked(game)) => {
+            let game = &GAMES[game];
+            leave.write(Leave::To(Place { id: game.id, title: game.title, accent: game.accent, run: game.play }));
         }
-    }
-    for mut curtain in &mut curtains {
-        curtain.0 = Color::BLACK.with_alpha(dark);
+        Some(_) => {
+            leave.write(Leave::Quit);
+        }
+        None => {}
     }
 }

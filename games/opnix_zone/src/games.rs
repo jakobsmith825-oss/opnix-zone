@@ -35,17 +35,6 @@ pub struct Game {
 
 pub const GAMES: &[Game] = &[
     Game {
-        id: "ember_atoll",
-        title: "EMBER ATOLL",
-        blurb: "Mine the islands by day. Hold the beacon against the sea by night.",
-        players: "SOLO OR CO-OP ONLINE",
-        accent: [1.0, 0.55, 0.22],
-        play: ember_atoll::client::run,
-        serve: Some(ember_atoll::server::run),
-        scene: ember_atoll,
-        call: || synth::wav(&synth::render(Sfx::Horn)),
-    },
-    Game {
         id: "iron_town",
         title: "IRON TOWN",
         blurb: "Robot firefights in a town of real buildings: versus, horde and extraction.",
@@ -74,42 +63,6 @@ fn serve_iron_town() {
     iron_town::server::run(|app, runner| {
         app.add_plugins((MinimalPlugins.set(runner), LogPlugin::default(), StatesPlugin));
     });
-}
-
-/// The beacon on its island at dusk, a turret beside it and something crawling out of the sea.
-fn ember_atoll(props: &mut Props, root: Entity) {
-    let catalog = ember_atoll::content::catalog(&ember_atoll::frontier_rules(1));
-    let sea = props.materials.add(StandardMaterial { base_color: Color::linear_rgb(0.01, 0.10, 0.13), perceptual_roughness: 0.12, reflectance: 0.7, ..default() });
-    let disc = props.meshes.add(Cylinder::new(2.95, 0.16).mesh().resolution(64));
-    props.commands.spawn((Mesh3d(disc), MeshMaterial3d(sea), Transform::from_xyz(0.0, 0.08, 0.0), ChildOf(root)));
-
-    let mut island = BlockModel::new()
-        .shard(Paint::Sand, [0.0, 0.02, 0.0], [2.3, 0.42, 1.9])
-        .shard(Paint::Sand, [0.9, 0.0, 0.6], [1.5, 0.34, 1.2])
-        .shard(Paint::Rock, [-1.55, 0.2, -0.5], [0.75, 0.75, 0.7])
-        .shard(Paint::Rock, [-1.1, 0.15, -1.15], [0.6, 1.0, 0.55])
-        .shard(Paint::Slate, [1.7, 0.1, -0.75], [0.5, 0.6, 0.5])
-        .shard(Paint::Aether, [-1.75, 0.75, -0.15], [0.12, 0.3, 0.12])
-        .shard(Paint::Aether, [-1.5, 0.8, 0.02], [0.09, 0.22, 0.09]);
-    for (x, z, tall) in [(-0.95, -0.75, 1.9), (1.25, -0.9, 1.6)] {
-        island = island.segment(Paint::Wood, [x, 0.2, z], [x + 0.25, tall, z], 0.12);
-        for k in 0..6 {
-            let a = k as f32 / 6.0 * TAU;
-            island = island.segment(Paint::LeafLight, [x + 0.25, tall, z], [x + 0.25 + a.cos() * 0.62, tall - 0.18, z + a.sin() * 0.62], 0.09);
-        }
-    }
-    props.model(root, &island, Transform::IDENTITY);
-    props.model(root, &catalog.objective_model, Transform::from_xyz(0.0, 0.36, 0.0).with_scale(Vec3::splat(0.62)));
-    if let Some(turret) = catalog.structures.first() {
-        props.model(root, &turret.model, Transform::from_xyz(1.35, 0.26, 0.55).with_scale(Vec3::splat(0.55)).with_rotation(Quat::from_rotation_y(PI - 0.5)));
-    }
-    if let Some(crawler) = catalog.enemies.get(1) {
-        let at = Transform::from_xyz(-1.45, 0.12, 1.45).with_scale(Vec3::splat(0.5)).with_rotation(Quat::from_rotation_y(PI + 0.55));
-        let body = props.model(root, &crawler.model, at);
-        props.commands.entity(body).insert(Motion::Bob { base: at.translation.y, by: 0.05, speed: 1.7 });
-    }
-    props.lamp(root, Vec3::new(0.0, 1.7, 0.5), Vec3::new(0.35, 0.75, 1.0), 90_000.0);
-    props.embers(root, 26, Vec3::new(1.0, 0.42, 0.10));
 }
 
 /// Two robots holding a street corner at night, under a lamp.

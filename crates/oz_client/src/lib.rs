@@ -76,14 +76,13 @@ pub mod surfaces;
 pub mod theater;
 pub mod tactical;
 pub mod tags;
-pub mod typeface;
 pub mod ui;
 pub mod view;
 mod weapon_upgrades;
 pub mod wreck;
 pub mod zombies_hud;
 
-use bevy::{prelude::*, window::PresentMode};
+use bevy::prelude::*;
 
 /// Client-side frame ordering, all of it after the simulation has run.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -102,19 +101,9 @@ impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let settings = settings::Settings::load();
         app.add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: self.title.clone(),
-                        resolution: (1280, 720).into(),
-                        present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(ImagePlugin::default_nearest())
-                .set(bevy::log::LogPlugin { custom_layer: debuglog::log_layer, ..default() }),
-        );
+            oz_shell::frame::plugins(oz_shell::window(&self.title), bevy::log::LogPlugin { custom_layer: debuglog::log_layer, ..default() }).set(ImagePlugin::default_nearest()),
+        )
+        .add_plugins((oz_shell::ShellPlugin, oz_shell::typeface::TypefacePlugin));
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))
         .configure_sets(Update, ClientSet::Input.before(oz_sim::SimSet::Receive))
@@ -153,7 +142,7 @@ impl Plugin for ClientPlugin {
             tactical::TacticalPlugin,
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
-        app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
+        app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
         app.add_plugins(dizzy::DizzyPlugin);
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));

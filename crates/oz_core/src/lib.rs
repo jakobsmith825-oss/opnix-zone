@@ -25,7 +25,6 @@ pub mod collide;
 pub mod content;
 pub mod economy;
 pub mod kit;
-pub mod launcher;
 pub mod lighting;
 pub mod material;
 pub mod model;

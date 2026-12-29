@@ -14,10 +14,9 @@ use crate::{
     ui::{self, Act, ActEvent, Field, Order, Screen, Setting, UiDirty},
 };
 use bevy::{
-    app::AppExit,
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
+    window::{PresentMode, PrimaryWindow},
 };
 use oz_net::{DEFAULT_PORT, normalize_address};
 use oz_sim::{
@@ -303,7 +302,7 @@ fn menu_actions(
     mut pending: ResMut<PendingMatch>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
+    mut exit: MessageWriter<oz_shell::Leave>,
     mut spectate: ResMut<crate::spectate::Spectate>,
     lobby_first: Option<Res<LobbyFirstMenu>>,
     local: Query<&Player, With<LocalPlayer>>,
@@ -461,7 +460,7 @@ fn menu_actions(
                 *screen = Screen::None;
             }
             Act::Quit => {
-                exit.write(AppExit::Success);
+                exit.write(oz_shell::Leave::Home);
             }
             _ => continue,
         }
@@ -486,7 +485,7 @@ fn apply_settings(
         scale.0 = settings.ui_scale;
     }
     if let Ok(mut window) = windows.single_mut() {
-        let mode = if settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        let mode = oz_shell::frame::mode(settings.fullscreen);
         if window.mode != mode {
             window.mode = mode;
         }
@@ -552,7 +551,7 @@ fn build_menu(
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "HOST LOBBY", Act::Go(Screen::HostSetup));
                     ui::button(panel, order, "JOIN LOBBY", Act::Go(Screen::Join));
-                    ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
+                    ui::button(panel, order, oz_shell::quit_label(), Act::Quit);
                     if let Some(status) = reconnect.status() {
                         ui::label(panel, status, 14.0, ui::ACCENT);
                     } else if let JoinStatus::Failed(why) = &*join {
@@ -582,9 +581,7 @@ fn build_menu(
             let lobby = has_lobby(&modes);
             ui::root_left(&mut commands, 0.0).with_children(|root| {
                 ui::label(root, title.0.clone(), 44.0, ui::TEXT);
-                ui::label(root, "A MODULAR, FULLY PROCEDURAL SHOOTER", 15.0, ui::ACCENT);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
-                    ui::label(panel, "PLAY", 14.0, ui::ACCENT);
                     ui::button(panel, order, "PLAY SOLO", Act::Solo);
                     ui::button(panel, order, format!("HOST GAME   (PORT {DEFAULT_PORT})"), Act::Host);
                     ui::button(panel, order, "JOIN GAME", Act::Go(Screen::Join));
@@ -597,7 +594,7 @@ fn build_menu(
                     ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
                     ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
                     ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
-                    ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
+                    ui::button(panel, order, oz_shell::quit_label(), Act::Quit);
                     if !menu.status.is_empty() {
                         ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
                     } else if let Some(status) = reconnect.status() {
@@ -798,6 +795,9 @@ fn build_menu(
                         ui::button(panel, order, "END MATCH - EVERYONE TO THE LOBBY", Act::Lobby(LobbyAction::EndMatch));
                     } else {
                         ui::button(panel, order, "DISCONNECT", Act::Leave);
+                    }
+                    if oz_shell::launched() {
+                        ui::button(panel, order, oz_shell::quit_label(), Act::Quit);
                     }
                     ui::label(panel, net, 13.0, ui::DIM);
                 });
