@@ -223,7 +223,7 @@ fn reflex(props: &mut Props, root: Entity) {
     props.commands.entity(keeper).insert(Motion::Bob { base: 1.9, by: 0.14, speed: 1.4 });
     let ring = props.drawn(root, |e| reflex::scene::shards_portrait(e, 2.1), Transform::from_xyz(0.0, 1.3, 0.0).with_rotation(Quat::from_rotation_z(0.2)));
     props.commands.entity(ring).insert(Motion::Turn(Vec3::Y, 0.8));
-    props.lamp(root, Vec3::new(0.0, 2.0, 1.8), Vec3::new(1.0, 0.75, 0.35), 70_000.0);
+    props.lamp(root, Vec3::new(0.0, 2.6, 2.4), Vec3::new(1.0, 0.80, 0.50), 160_000.0);
     props.lamp(root, Vec3::new(0.0, 1.9, -1.8), Vec3::new(1.0, 0.55, 0.20), 70_000.0);
 }
 
@@ -235,7 +235,7 @@ fn ledge(props: &mut Props, root: Entity) {
     let robot = props.drawn(root, ledge::scene::robot_portrait, Transform::from_xyz(0.1, 2.25, 0.75).with_rotation(Quat::from_rotation_y(-PI * 0.5 - 0.35)).with_scale(Vec3::splat(0.8)));
     props.commands.entity(robot).insert(Motion::Bob { base: 2.2, by: 0.16, speed: 1.9 });
     props.lamp(root, Vec3::new(0.0, 0.7, 1.6), Vec3::new(1.0, 0.55, 0.30), 60_000.0);
-    props.lamp(root, Vec3::new(-0.2, 3.2, 2.2), Vec3::new(1.0, 0.80, 0.60), 60_000.0);
+    props.lamp(root, Vec3::new(-0.2, 3.4, 2.4), Vec3::new(1.0, 0.80, 0.60), 200_000.0);
 }
 
 /// A LARK over the rocks with one of them behind it, and the star.
@@ -246,14 +246,14 @@ fn starbreak(props: &mut Props, root: Entity) {
         rocks = rocks.shard(if k % 2 == 0 { Paint::Slate } else { Paint::Rock }, [x, 0.15, z], [0.9, tall * 1.6, 0.8]);
     }
     props.model(root, &rocks, Transform::IDENTITY);
-    let star = props.model(root, &BlockModel::new().shard(Paint::Glow, [0.0; 3], [1.3, 1.3, 1.3]).rotated([20.0, 30.0, 0.0]).shard(Paint::Glow, [0.0; 3], [1.3, 1.3, 1.3]).rotated([50.0, 70.0, 20.0]), Transform::from_xyz(1.5, 3.0, -1.7));
+    let star = props.model(root, &BlockModel::new().shard(Paint::Glow, [0.0; 3], [0.8, 0.8, 0.8]).rotated([20.0, 30.0, 0.0]).shard(Paint::Glow, [0.0; 3], [0.8, 0.8, 0.8]).rotated([50.0, 70.0, 20.0]), Transform::from_xyz(1.7, 2.7, -1.7));
     props.commands.entity(star).insert(Motion::Turn(Vec3::Y, 0.3));
-    let ship = props.drawn(root, starbreak::scene::portrait, Transform::from_xyz(-0.3, 1.7, 0.5).with_rotation(Quat::from_euler(EulerRot::YXZ, PI - 0.7, 0.14, 0.3)).with_scale(Vec3::splat(0.75)));
+    let ship = props.drawn(root, starbreak::scene::portrait, Transform::from_xyz(-0.3, 1.7, 0.5).with_rotation(Quat::from_euler(EulerRot::YXZ, PI - 0.7, 0.3, 0.3)).with_scale(Vec3::splat(0.95)));
     props.commands.entity(ship).insert(Motion::Bob { base: 1.7, by: 0.12, speed: 1.3 });
     let foe = props.drawn(root, starbreak::scene::foe_portrait, Transform::from_xyz(-1.7, 2.9, -1.3).with_rotation(Quat::from_rotation_y(-0.5)).with_scale(Vec3::splat(0.45)));
     props.commands.entity(foe).insert(Motion::Bob { base: 2.9, by: 0.2, speed: 0.9 });
     props.lamp(root, Vec3::new(1.2, 2.6, -0.4), Vec3::new(1.0, 0.70, 0.30), 120_000.0);
-    props.lamp(root, Vec3::new(-0.6, 0.9, 1.6), Vec3::new(0.35, 0.80, 1.0), 60_000.0);
+    props.lamp(root, Vec3::new(-0.6, 3.0, 2.4), Vec3::new(0.75, 0.90, 1.0), 260_000.0);
 }
 
 #[cfg(test)]
