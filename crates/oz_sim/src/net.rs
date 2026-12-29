@@ -42,7 +42,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 34;
+pub const PROTOCOL: u32 = 35;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -505,7 +505,7 @@ pub fn announce_relaunch(host: &mut HostLink, rules: &Rules, teams: &[(u8, u8)])
         host.host.send(peer, &S2C::Relaunch { rules: rules.clone(), team, role: JoinRole::Player, epoch: host.epoch });
     }
     for (&peer, seat) in &mut host.observers {
-        if rules.hunt || !rules.pvp {
+        if rules.hunt() || !rules.pvp() {
             seat.team = 0;
         }
         host.host.send(peer, &S2C::Relaunch { rules: rules.clone(), team: seat.team, role: JoinRole::Spectator, epoch: host.epoch });
@@ -521,7 +521,7 @@ pub(crate) fn seat_ranked_guests(host: &mut HostLink) -> impl Iterator<Item = Se
 }
 
 pub fn spectators_allowed(rules: &Rules) -> bool {
-    !rules.ranked && (rules.pvp || rules.horde && rules.lobby_all_modes)
+    !rules.ranked && (rules.pvp() || rules.horde() && rules.lobby_all_modes)
 }
 
 impl HostLink {
@@ -1015,9 +1015,9 @@ pub fn host_receive(
                 let name = crate::versus::unique_name(&name, &taken);
                 let team = match &back {
                     // (Unless the lobby has switched to a hunt since: then everyone is on the squad.)
-                    Some(seat) if selected.pvp && !selected.hunt => seat.team,
+                    Some(seat) if selected.pvp() && !selected.hunt() => seat.team,
                     // Terrorist hunt: every human is on the squad.
-                    _ if selected.hunt || !selected.pvp => 0,
+                    _ if selected.hunt() || !selected.pvp() => 0,
                     _ => crate::versus::team_for_newcomer(everyone.iter().map(|(p, bot)| (p.team, bot)).chain(players.iter().map(|(_, p, ..)| (p.team, false)))),
                 };
                 let seat = Seat { id, name: name.clone(), team };
@@ -1032,9 +1032,9 @@ pub fn host_receive(
                     continue;
                 }
                 let bundle = player_bundle(&content, &rules, &map, id, name.clone(), team);
-                let spawn = crate::player::spawn_point(&map, id, rules.pvp.then_some(team));
+                let spawn = crate::player::spawn_point(&map, id, rules.pvp().then_some(team));
                 let entity = commands.spawn((bundle, ids.next(), remote_seat(now, spawn))).id();
-                if team != 0 && !rules.pvp {
+                if team != 0 && !rules.pvp() {
                     commands.entity(entity).queue(move |mut entity: EntityWorldMut| {
                         if let Some(mut player) = entity.get_mut::<Player>() {
                             player.team = team;
@@ -1068,7 +1068,7 @@ pub fn host_receive(
                             if epoch == link.epoch && may_switch && !switched.contains(&peer) =>
                         {
                             let seat = seat.clone();
-                            let spawn = crate::player::spawn_point(&map, seat.id, rules.pvp.then_some(seat.team));
+                            let spawn = crate::player::spawn_point(&map, seat.id, rules.pvp().then_some(seat.team));
                             commands.spawn((player_bundle(&content, &rules, &map, seat.id, seat.name.clone(), seat.team), ids.next(), remote_seat(now, spawn)));
                             link.observers.remove(&peer);
                             link.observer_targets.remove(&peer);
@@ -1303,7 +1303,7 @@ pub fn host_send(
     link.host.broadcast_latest(&S2C::Snapshot(Snapshot { time: stamp, epoch: link.epoch, state: state.clone(), entities }));
 
     if state.phase != Phase::Lobby && spectators_allowed(&rules) {
-        let team_only = rules.horde || rules.bomb && state.phase == Phase::Live;
+        let team_only = rules.horde() || rules.bomb() && state.phase == Phase::Live;
         for (&peer, &id) in &link.observer_targets {
             let Some(seat) = link.observers.get(&peer) else { continue };
             let Some((_, player, _, health, arsenal, input, mover, _)) = players.iter().find(|(_, player, ..)| player.id == id && (!team_only || player.team == seat.team)) else { continue };

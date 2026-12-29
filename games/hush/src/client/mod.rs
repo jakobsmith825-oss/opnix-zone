@@ -263,14 +263,14 @@ pub fn run() {
 fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, letters: Option<Direction>, cursor: Option<Vec2>, moved: bool, tab: usize) -> MenuInput {
     let key = |k| d.hit(Bind::Key(k));
     let pad = |b| d.hit(Bind::Pad(b));
-    let mut m = MenuInput::default();
     // Letters walk through pages too, for those whose hand is already there.
-    m.step = d.nav.step.or(letters).map(|w| match w {
+    let step = d.nav.step.or(letters).map(|w| match w {
         Direction::Up => (0, -1),
         Direction::Down => (0, 1),
         Direction::Left => (-1, 0),
         Direction::Right => (1, 0),
     });
+    let mut m = MenuInput { step, ..default() };
     if m.step.is_none() && d.scroll != 0.0 {
         m.step = Some((0, if d.scroll > 0.0 { -1 } else { 1 }));
     }

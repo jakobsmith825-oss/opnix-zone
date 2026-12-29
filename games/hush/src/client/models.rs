@@ -98,7 +98,7 @@ pub fn prop(prop: Prop, town: bool) -> Thing {
                 let a = i as f32 / 14.0 * TAU;
                 for (y, off) in [(0.36, 0.0), (0.66, 0.22), (0.92, 0.0)] {
                     let a = a + off;
-                    w = w.cube(if (i + (y * 10.0) as usize) % 3 == 0 { P::Slate } else { P::Rock }, [a.cos() * 1.40, y, a.sin() * 1.40], [0.64, 0.29, 0.34]).rotated([0.0, 90.0 - a.to_degrees(), 0.0]);
+                    w = w.cube(if (i + (y * 10.0) as usize).is_multiple_of(3) { P::Slate } else { P::Rock }, [a.cos() * 1.40, y, a.sin() * 1.40], [0.64, 0.29, 0.34]).rotated([0.0, 90.0 - a.to_degrees(), 0.0]);
                 }
             }
             w = w.cube(P::Wood, [-1.45, 1.7, 0.0], [0.20, 2.2, 0.20]).cube(P::Wood, [1.45, 1.7, 0.0], [0.20, 2.2, 0.20]).cylinder(P::Wood, [0.0, 2.3, 0.0], [0.22, 2.9, 0.22]).rotated([0.0, 0.0, 90.0]).cylinder(P::Concrete, [0.0, 2.3, 0.0], [0.36, 1.0, 0.36]).rotated([0.0, 0.0, 90.0]).segment(P::Concrete, [0.0, 2.2, -0.15], [0.0, 0.6, -0.15], 0.05);

@@ -128,7 +128,7 @@ fn initialize_host_setup(modes: Res<Modes>, mut menu: ResMut<MenuState>, mut set
 /// you were in its menus (the armory, your name, settings).
 fn enter_match(mut screen: ResMut<Screen>, relaunched: Res<Relaunched>, rules: Option<Res<Rules>>, mut dirty: ResMut<UiDirty>, focused: Res<ui::Focused>, mut request: ResMut<ui::FocusRequest>) {
     // A co-op match started from the lobby drops everyone into it.
-    let coop = rules.is_some_and(|rules| !rules.pvp);
+    let coop = rules.is_some_and(|rules| !rules.pvp());
     if !relaunched.0 || coop {
         *screen = Screen::None;
     } else if !screen.is_settings() && !matches!(*screen, Screen::Loadout | Screen::Gunsmith { .. } | Screen::Name) {
@@ -175,7 +175,7 @@ fn make_rules(modes: &Modes, menu: &MenuState) -> Option<Rules> {
     if rules.recipe.layout.is_town() && layout != oz_core::worldgen::Layout::Town {
         rules.recipe = oz_core::worldgen::WorldRecipe::preset(layout, rules.recipe.biome, rules.recipe.weather);
     }
-    if rules.horde {
+    if rules.horde() {
         // Horde maps keep their own look; the layout stepper picks the map, the squad its size.
         rules.recipe = oz_core::worldgen::WorldRecipe::horde(oz_core::worldgen::Layout::HORDE[menu.layout % oz_core::worldgen::Layout::HORDE.len()]);
         rules.team_size = menu.team_size;
@@ -185,7 +185,7 @@ fn make_rules(modes: &Modes, menu: &MenuState) -> Option<Rules> {
     if menu.weather > 0 {
         rules.recipe.weather = oz_core::worldgen::Weather::ALL[(menu.weather - 1) % oz_core::worldgen::Weather::ALL.len()];
     }
-    if rules.pvp {
+    if rules.pvp() {
         rules.team_size = menu.team_size;
     }
     rules.difficulty *= THREATS[menu.threat % THREATS.len()].1;
@@ -337,7 +337,7 @@ fn menu_actions(
             },
             Act::Mode(step) => {
                 menu.mode = cycle(menu.mode, *step, modes.0.len());
-                if modes.0.get(menu.mode).is_some_and(|mode| (mode.rules)(0).horde) {
+                if modes.0.get(menu.mode).is_some_and(|mode| (mode.rules)(0).horde()) {
                     menu.team_size = menu.team_size.min(4);
                 }
             }
@@ -346,7 +346,7 @@ fn menu_actions(
             Act::Layout(step) => menu.layout = cycle(menu.layout, *step, oz_core::worldgen::Layout::VERSUS.len()),
             Act::Difficulty(step) => menu.threat = cycle(menu.threat, *step, THREATS.len()),
             Act::TeamSize(step) => {
-                let max = if modes.0.get(menu.mode).is_some_and(|mode| (mode.rules)(0).pvp) { 6 } else { 4 };
+                let max = if modes.0.get(menu.mode).is_some_and(|mode| (mode.rules)(0).pvp()) { 6 } else { 4 };
                 menu.team_size = cycle(menu.team_size as usize - 1, *step, max) as u8 + 1;
             }
             Act::Solo | Act::Host => {
@@ -790,7 +790,7 @@ fn build_menu(
             let versus = state.as_deref().is_some_and(|s| matches!(s.phase, Phase::Live | Phase::Lobby | Phase::Won));
             // The host ends a match for everyone: back to the same lobby.
             let host = !matches!(&*link, NetLink::Client(_));
-            let end_versus = host && rules.as_deref().is_some_and(|r| r.pvp) && state.as_deref().is_some_and(|s| matches!(s.phase, Phase::Live | Phase::Won));
+            let end_versus = host && rules.as_deref().is_some_and(|r| r.pvp()) && state.as_deref().is_some_and(|s| matches!(s.phase, Phase::Live | Phase::Won));
             let back_to_lobby = can_go_back_to_lobby(&modes, rules.as_deref(), &link);
             ui::root(&mut commands, 0.6).with_children(|root| {
                 ui::label(root, "PAUSED", 34.0, ui::TEXT);
@@ -815,7 +815,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::GameOver if rules.as_deref().is_some_and(|r| r.extract) && state.as_deref().is_some_and(|s| s.extract.started) => {
+        Screen::GameOver if rules.as_deref().is_some_and(|r| r.extract()) && state.as_deref().is_some_and(|s| s.extract.started) => {
             let state = state.as_deref().expect("extraction");
             let host = !matches!(&*link, NetLink::Client(_));
             let me = local.single().ok().map(|p| p.id);
@@ -824,7 +824,7 @@ fn build_menu(
             }
         }
         Screen::GameOver => {
-            let hunt = rules.as_deref().is_some_and(|r| r.hunt);
+            let hunt = rules.as_deref().is_some_and(|r| r.hunt());
             let (headline, tint, summary) = match state.as_deref() {
                 Some(state) if state.phase == Phase::Won && hunt => {
                     let kills: u16 = state.roster.iter().filter(|r| r.team == 0).map(|r| r.kills).sum();
@@ -837,7 +837,7 @@ fn build_menu(
                 Some(state) if state.phase == Phase::Won && state.winner < 2 && !state.roster.is_empty() => {
                     (format!("TEAM {} WINS", if state.winner == 0 { "TEAL" } else { "CORAL" }), ui::GOOD, format!("TEAL {}   |   CORAL {}", state.scores[0], state.scores[1]))
                 }
-                Some(state) if rules.as_deref().is_some_and(|r| r.horde) => {
+                Some(state) if rules.as_deref().is_some_and(|r| r.horde()) => {
                     let (headline, summary) = crate::zombies_hud::game_over(state);
                     (headline, ui::WARN, summary)
                 }
@@ -888,7 +888,7 @@ fn build_menu(
                     ui::label(root, headline, 40.0, tint);
                     ui::label(root, summary, 18.0, ui::TEXT);
                     // A co-op match from the lobby goes back to it too (see `versus::back_to_lobby`).
-                    let coop_lobby = rules.as_deref().is_some_and(|r| !r.pvp) && has_lobby(&modes);
+                    let coop_lobby = rules.as_deref().is_some_and(|r| !r.pvp()) && has_lobby(&modes);
                     if versus || coop_lobby {
                         let seconds = state.as_deref().map_or(0.0, |s| if versus { s.timer } else { s.back_in }.max(0.0)).ceil();
                         ui::label(root, format!("EVERYONE GOES BACK TO THE LOBBY IN {seconds}"), 15.0, ui::DIM);
@@ -984,7 +984,7 @@ fn search_lan(mut commands: Commands, search: Option<ResMut<Search>>, mut menu: 
 
 /// The host (or a solo player) of a co-op match can take everyone back to the lobby.
 fn can_go_back_to_lobby(modes: &Modes, rules: Option<&Rules>, link: &NetLink) -> bool {
-    rules.is_some_and(|r| !r.pvp) && has_lobby(modes) && !matches!(link, NetLink::Client(_))
+    rules.is_some_and(|r| !r.pvp()) && has_lobby(modes) && !matches!(link, NetLink::Client(_))
 }
 
 /// The main menu's GAME section, only for games with no lobby (no versus mode): the mode,
@@ -998,7 +998,7 @@ fn game_section(panel: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, order: &
     ui::label(panel, Biome::ALL[menu.biome].look().blurb, 14.0, ui::DIM);
     let weather = if menu.weather == 0 { "RANDOM".to_string() } else { Weather::ALL[(menu.weather - 1) % Weather::ALL.len()].name().to_string() };
     ui::stepper(panel, order, format!("WEATHER  <  {weather}  >"), Act::Weather(-1), Act::Weather(1));
-    if mode.playable && (mode.rules)(0).horde {
+    if mode.playable && (mode.rules)(0).horde() {
         let layout = Layout::HORDE[menu.layout % Layout::HORDE.len()];
         ui::stepper(panel, order, format!("LAYOUT   <  {}  >", layout.title()), Act::Layout(-1), Act::Layout(1));
         ui::stepper(panel, order, format!("SQUAD    <  {}  >", menu.team_size), Act::TeamSize(-1), Act::TeamSize(1));

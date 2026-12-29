@@ -136,7 +136,7 @@ fn lobby_actions(
 
 /// The host's lobby choices (mode, map) are kept for the next PLAY SOLO or HOST GAME.
 fn remember_lobby(rules: Res<Rules>, role: Res<NetRole>, mut settings: ResMut<crate::settings::Settings>) {
-    if !rules.is_changed() || *role == NetRole::Client || !rules.pvp {
+    if !rules.is_changed() || *role == NetRole::Client || !rules.pvp() {
         return;
     }
     let map = oz_sim::versus::map_choice(&rules);
@@ -246,8 +246,8 @@ fn card(parent: &mut ChildSpawnerCommands, entry: &RosterEntry, me: u8, show_sco
 }
 
 fn team_title(rules: &Rules, team: u8, attackers: u8) -> &'static str {
-    if rules.horde || rules.hunt { "SQUAD" }
-    else if rules.bomb { if team == attackers { "ATTACKERS" } else { "DEFENDERS" } }
+    if rules.horde() || rules.hunt() { "SQUAD" }
+    else if rules.bomb() { if team == attackers { "ATTACKERS" } else { "DEFENDERS" } }
     else { TEAM_NAMES[usize::from(team.min(1))] }
 }
 
@@ -297,7 +297,7 @@ fn roster_panel(parent: &mut ChildSpawnerCommands, team: u8, title: &str, state:
 /// Where the match is played, as the lobby names it.
 fn place(rules: &Rules) -> String {
     use oz_core::worldgen::{Layout, Theme};
-    if rules.extract {
+    if rules.extract() {
         return "NEON CITY".to_string();
     }
     match rules.recipe.layout {
@@ -427,17 +427,17 @@ pub fn build_lobby(
             }
             ui::label(top, mode_name(state.next_mode), 36.0, ui::TEXT);
             let limits = match (rules.score_limit, rules.time_limit > 0.0) {
-                _ if rules.horde => format!("CO-OP   |   SQUAD OF {n}"),
-                _ if rules.extract => format!("SQUAD OF {n}   |   ENDLESS ROUNDS   |   3 PICKUPS"),
-                _ if rules.hunt => format!("SQUAD OF {n}   |   {} HOSTILES   |   {} LIVES", oz_sim::versus::hunt_hostiles(rules, n), oz_sim::versus::HUNT_LIVES),
-                _ if rules.bomb => format!("{n} V {n}   |   FIRST TO {} ROUNDS", rules.score_limit),
-                _ if rules.domination => format!("{n} V {n}   |   FIRST TO {} POINTS", rules.score_limit),
+                _ if rules.horde() => format!("CO-OP   |   SQUAD OF {n}"),
+                _ if rules.extract() => format!("SQUAD OF {n}   |   ENDLESS ROUNDS   |   3 PICKUPS"),
+                _ if rules.hunt() => format!("SQUAD OF {n}   |   {} HOSTILES   |   {} LIVES", oz_sim::versus::hunt_hostiles(rules, n), oz_sim::versus::HUNT_LIVES),
+                _ if rules.bomb() => format!("{n} V {n}   |   FIRST TO {} ROUNDS", rules.score_limit),
+                _ if rules.domination() => format!("{n} V {n}   |   FIRST TO {} POINTS", rules.score_limit),
                 (0, false) => format!("{n} V {n}   |   NO LIMIT"),
                 (0, true) => format!("{n} V {n}   |   {}", minutes(rules.time_limit)),
                 (limit, false) => format!("{n} V {n}   |   FIRST TO {limit}"),
                 (limit, true) => format!("{n} V {n}   |   FIRST TO {limit} IN {}", minutes(rules.time_limit)),
             };
-            let timed = if rules.hunt && rules.time_limit > 0.0 { format!("   |   {}", minutes(rules.time_limit)) } else { String::new() };
+            let timed = if rules.hunt() && rules.time_limit > 0.0 { format!("   |   {}", minutes(rules.time_limit)) } else { String::new() };
             ui::label(top, format!("{}   |   {limits}{timed}", place(rules)), 15.0, ui::ACCENT);
         });
         root.spawn(Node {
@@ -459,9 +459,9 @@ pub fn build_lobby(
                 if host { "CO-OP: START TAKES EVERYONE IN. THE LOBBY WAITS FOR YOU.".to_string() } else { "CO-OP: WAITING FOR THE HOST TO START".to_string() }
             } else if page.0 == 1 {
                 if host { "MATCH SETTINGS".to_string() } else { "MATCH SETTINGS  (THE HOST CHANGES THESE)".to_string() }
-            } else if rules.extract && host {
+            } else if rules.extract() && host {
                 "LOOT THE CITY, GET TO A PICKUP TOGETHER, SHOP, GO AGAIN. STAY QUIET: THE ALERT CLIMBS.".to_string()
-            } else if rules.hunt && host {
+            } else if rules.hunt() && host {
                 "CLEAR THE TOWN. HOSTILES HOLD IT AND LISTEN FOR YOU: STAY QUIET, USE SUPPRESSORS.".to_string()
             } else if host {
                 "START WHEN YOU ARE READY.".to_string()
@@ -476,15 +476,15 @@ pub fn build_lobby(
                 let mut rows = List { order: &mut order, at: 0, host };
                 if page.0 == 1 {
                     // Only the settings this mode uses.
-                    let size = if rules.hunt { format!("{n}") } else { format!("{n} V {n}") };
-                    rows.value(list, if rules.hunt { "SQUAD" } else { "TEAMS" }, size, LobbyAction::TeamSize);
-                    if !rules.hunt {
-                        rows.value(list, if rules.bomb { "ROUNDS TO WIN" } else { "SCORE LIMIT" }, score, LobbyAction::ScoreLimit);
+                    let size = if rules.hunt() { format!("{n}") } else { format!("{n} V {n}") };
+                    rows.value(list, if rules.hunt() { "SQUAD" } else { "TEAMS" }, size, LobbyAction::TeamSize);
+                    if !rules.hunt() {
+                        rows.value(list, if rules.bomb() { "ROUNDS TO WIN" } else { "SCORE LIMIT" }, score, LobbyAction::ScoreLimit);
                     }
                     rows.value(list, "TIME LIMIT", minutes(rules.time_limit), LobbyAction::TimeLimit);
-                    rows.value(list, if rules.hunt { "SQUAD BOTS" } else { "BOTS" }, bots.to_string(), |_| LobbyAction::Bots);
+                    rows.value(list, if rules.hunt() { "SQUAD BOTS" } else { "BOTS" }, bots.to_string(), |_| LobbyAction::Bots);
                     rows.value(list, "BOT SKILL", skill.to_string(), LobbyAction::BotSkill);
-                    if !rules.bomb {
+                    if !rules.bomb() {
                         rows.value(list, "RESPAWN", format!("{} S", rules.respawn_seconds), LobbyAction::Respawn);
                     }
                     rows.value(list, "TIME OF DAY", time.to_string(), LobbyAction::TimeOfDay);
@@ -500,11 +500,11 @@ pub fn build_lobby(
                 rows.value(list, "MODE", mode_name(state.next_mode).to_string(), LobbyAction::Mode);
                 if let Some(def) = coop {
                     // Co-op modes play on their own set maps.
-                    fixed(list, "MAP TYPE", if (def.rules)(0).horde { "SET MAP  (HORDE MAPS)".to_string() } else { "SET MAP".to_string() });
+                    fixed(list, "MAP TYPE", if (def.rules)(0).horde() { "SET MAP  (HORDE MAPS)".to_string() } else { "SET MAP".to_string() });
                     rows.value(list, "MAP", next_map_name.to_string(), LobbyAction::Map);
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.value(list, "THREAT", skill.to_string(), LobbyAction::BotSkill);
-                } else if rules.extract {
+                } else if rules.extract() {
                     // Every round is a fresh Neon City.
                     fixed(list, "MAP", "NEON CITY  (NEW EVERY ROUND)".to_string());
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
@@ -528,7 +528,7 @@ pub fn build_lobby(
                             rows.value(list, "MAP", format!("{}  -  {}", next_map_name, size.title()), LobbyAction::Map);
                         }
                     }
-                    rows.value(list, if rules.hunt { "SQUAD" } else { "TEAMS" }, if rules.hunt { format!("{n}") } else { format!("{n} V {n}") }, LobbyAction::TeamSize);
+                    rows.value(list, if rules.hunt() { "SQUAD" } else { "TEAMS" }, if rules.hunt() { format!("{n}") } else { format!("{n} V {n}") }, LobbyAction::TeamSize);
                     rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
                 }
                 heading(list, "YOU");
@@ -548,7 +548,7 @@ pub fn build_lobby(
                 }
                 if !watching {
                     rows.item(list, "ARMORY".to_string(), Act::Go(Screen::Loadout));
-                    if !rules.hunt && coop.is_none() {
+                    if !rules.hunt() && coop.is_none() {
                         rows.item(list, "SWITCH TEAM".to_string(), Act::Lobby(LobbyAction::SwitchTeam));
                     }
                 }
@@ -561,7 +561,7 @@ pub fn build_lobby(
                 rows.item(list, if host { "CLOSE LOBBY" } else { "DISCONNECT" }.to_string(), Act::Leave);
             });
             if page.0 == 1 {
-                let note = if rules.hunt { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT, AND HOW MANY HOSTILES HOLD THE TOWN." } else { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT." };
+                let note = if rules.hunt() { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT, AND HOW MANY HOSTILES HOLD THE TOWN." } else { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT." };
                 ui::label(bottom, note, 13.0, ui::DIM);
             } else if let Some(mode) = modes.0.get(state.next_mode as usize) {
                 ui::label(bottom, mode.blurb, 13.0, ui::DIM);
@@ -606,7 +606,7 @@ pub fn build_lobby(
                 ui::code_button(right, &mut order, Act::CopyCode, "LOBBY CODE", &spaced_code(&code), hint, tint, Val::Px(612.0), IVec2::new(0, -1));
             }
             right.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Start, ..default() }).with_children(|teams| {
-                let one_team = rules.hunt || rules.horde || coop.is_some();
+                let one_team = rules.hunt() || rules.horde() || coop.is_some();
                 roster_panel(teams, 0, if one_team { "SQUAD" } else { team_title(rules, 0, state.obj.attackers) }, &state, me, false, None, if one_team { 612.0 } else { 300.0 });
                 if !one_team {
                     roster_panel(teams, 1, team_title(rules, 1, state.obj.attackers), &state, me, false, None, 300.0);
@@ -631,7 +631,7 @@ fn scoreboard(
     existing: Query<Entity, With<Scoreboard>>,
     mut shown: Local<Option<(Vec<RosterEntry>, [u32; 2])>>,
 ) {
-    let visible = rules.pvp && ((controls.scoreboard && *screen == Screen::None) || (*screen == Screen::GameOver && state.phase == Phase::Won && !rules.extract));
+    let visible = rules.pvp() && ((controls.scoreboard && *screen == Screen::None) || (*screen == Screen::GameOver && state.phase == Phase::Won && !rules.extract()));
     if !visible {
         if shown.take().is_some() {
             for entity in &existing {
@@ -654,14 +654,14 @@ fn scoreboard(
             // The results panel has the left: both teams stack on the right.
             root.spawn(Node { position_type: PositionType::Absolute, top: Val::Px(110.0), right: Val::Px(24.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(12.0), ..default() }).with_children(|teams| {
                 roster_panel(teams, 0, team_title(&rules, 0, state.obj.attackers), &state, me, true, None, 340.0);
-                if !rules.hunt {
+                if !rules.hunt() {
                     roster_panel(teams, 1, team_title(&rules, 1, state.obj.attackers), &state, me, true, None, 340.0);
                 }
             });
             return;
         }
         roster_column(root, 0, team_title(&rules, 0, state.obj.attackers), &state, me, true, true);
-        if !rules.hunt {
+        if !rules.hunt() {
             roster_column(root, 1, team_title(&rules, 1, state.obj.attackers), &state, me, true, false);
         }
     });

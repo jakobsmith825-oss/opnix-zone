@@ -36,7 +36,7 @@ pub fn find(
     else if !state.downed.is_empty() && let Some((mate, _)) = mates.iter().filter(|(mate, at)| mate.team == player.team
         && state.is_downed(mate.id) && oz_sim::revival::can_reach(&map, &statics, &solids, feet, at.translation))
         .min_by(|(a, at), (b, bt)| feet.distance_squared(at.translation).total_cmp(&feet.distance_squared(bt.translation)).then(a.id.cmp(&b.id))) { UseTarget::Revive(mate.id) }
-    else if rules.horde && let Some(action) = horde.and_then(|prompt| prompt.0) {
+    else if rules.horde() && let Some(action) = horde.and_then(|prompt| prompt.0) {
         match action {
             Interact::Forge if oz_sim::zombies::is_upgraded(&content, arsenal.current as usize) => UseTarget::Reforge,
             Interact::Bench => UseTarget::Reforge,
@@ -48,7 +48,7 @@ pub fn find(
         || (obj.bomb == objective::bomb::PLANTED && player.team != obj.attackers && feet.distance(obj.bomb_at) < objective::DEFUSE_REACH)) { UseTarget::Bomb }
     else if let Some((index, _)) = door.0 { UseTarget::Door(index) }
     else {
-        let full = (rules.loot || rules.hunt) && arsenal.weapons.iter().filter(|w| w.owned).count() >= 2;
+        let full = (rules.loot || rules.hunt()) && arsenal.weapons.iter().filter(|w| w.owned).count() >= 2;
         items.iter().filter_map(|(item, at, pickup, net)| {
             let delta = at.translation - feet;
             let target = match pickup.loot {

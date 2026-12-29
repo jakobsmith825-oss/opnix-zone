@@ -270,7 +270,7 @@ pub fn is_lords(floor: u16) -> bool {
     if is_aside(floor).is_some() {
         return nth(floor) + 1 == FLOORS;
     }
-    if floor <= BOTTOM { floor % FLOORS == 0 } else { (floor - BOTTOM) % 5 == 0 }
+    if floor <= BOTTOM { floor.is_multiple_of(FLOORS) } else { (floor - BOTTOM).is_multiple_of(5) }
 }
 
 /// How strong things are on it: the level a delver should be.

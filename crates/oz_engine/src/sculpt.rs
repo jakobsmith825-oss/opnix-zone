@@ -84,7 +84,7 @@ impl Skin {
         self.held.extend(other.places().map(|(_, h)| h));
         // Turned inside out, it must be wound the other way.
         if by.scale.x * by.scale.y * by.scale.z < 0.0 {
-            self.index.extend(other.index.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).map(|i| i + from));
+            self.index.extend(other.index.as_chunks::<3>().0.iter().flat_map(|t| [t[0], t[2], t[1]]).map(|i| i + from));
         } else {
             self.index.extend(other.index.iter().map(|i| i + from));
         }
@@ -264,7 +264,7 @@ impl Shape {
             for k in 0..4 {
                 let n = (k + 1) % 4;
                 // Bright only where it is whetted; the flat of it is stained.
-                let ink = |p: Vec3, k: usize| worn(if k % 2 == 0 { stain.dim(1.5) } else { stain.dim(0.62) }, p, seed);
+                let ink = |p: Vec3, k: usize| worn(if k.is_multiple_of(2) { stain.dim(1.5) } else { stain.dim(0.62) }, p, seed);
                 let (p, q, r, s) = (a[k], a[n], b[k], b[n]);
                 self.lit.face([p, r, q], [ink(p, k), ink(r, k), ink(q, n)]);
                 self.lit.face([q, r, s], [ink(q, n), ink(r, k), ink(s, n)]);
@@ -288,7 +288,7 @@ impl Shape {
         let middle = line.iter().sum::<Vec3>() / line.len() as f32;
         let place = |i: usize, j: usize| {
             let p = line[i];
-            let long = 1.0 - tear * (0.5 + 0.5 * noise(v(i as f32 * 0.9, seed, 0.0))).powf(1.4) - if i % 3 == 0 { tear * 0.25 } else { 0.0 };
+            let long = 1.0 - tear * (0.5 + 0.5 * noise(v(i as f32 * 0.9, seed, 0.0))).powf(1.4) - if i.is_multiple_of(3) { tear * 0.25 } else { 0.0 };
             let t = j as f32 / ROWS as f32 * long;
             let out = (p - middle).with_y(0.0).normalize_or(Vec3::Z);
             let fold = noise(v(i as f32 * 0.55, seed * 2.0, t * 1.4)) * 0.07 * t * drop.length();
@@ -342,7 +342,7 @@ impl Shape {
         let last = (fine.len() - 1) as f32;
         let place = |n: usize, j: usize| {
             let p = fine[n];
-            let gone = fall.tear * (0.5 + 0.5 * noise(v(n as f32 * 0.9, seed, 0.0))).powf(1.4) + if n % 3 == 0 { fall.tear * 0.25 } else { 0.0 };
+            let gone = fall.tear * (0.5 + 0.5 * noise(v(n as f32 * 0.9, seed, 0.0))).powf(1.4) + if n.is_multiple_of(3) { fall.tear * 0.25 } else { 0.0 };
             let t = j as f32 / ROWS as f32 * (1.0 - gone).max(0.05);
             let along = n as f32 / last;
             let fold = (along * FOLDS * std::f32::consts::TAU).sin() * DEEP * t.sqrt();
@@ -696,7 +696,7 @@ mod tests {
         for p in &s.lit.at {
             assert!((Vec3::from(*p).length() - 0.2).abs() < 0.015, "{p:?}");
         }
-        for t in s.lit.index.chunks_exact(3) {
+        for t in s.lit.index.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(s.lit.at[t[i] as usize]));
             assert!((b - a).cross(c - a).dot(a + b + c) >= -1e-9, "wound inward at {a}");
         }
@@ -706,7 +706,7 @@ mod tests {
     fn a_tube_faces_outward() {
         let mut s = Shape::default();
         s.tube(&[(Vec3::ZERO, 0.1), (Vec3::Y, 0.1)], 6, Stain(0xffffff, 0.0));
-        for t in s.lit.index.chunks_exact(3).take(12) {
+        for t in s.lit.index.as_chunks::<3>().0.iter().take(12) {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(s.lit.at[t[i] as usize]));
             assert!((b - a).cross(c - a).dot((a + b + c).with_y(0.0)) > 0.0);
         }

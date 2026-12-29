@@ -37,13 +37,12 @@ impl Bot {
             input.light = gap < reach && open && game.body.breath > 12.0 && matches!(game.body.now, Do::Stand | Do::Strike { landed: true, .. });
             if let Some(dodge) = self.dodge {
                 for f in &game.foes {
-                    if let Some((omen, _, left)) = f.omen() {
-                        if left < dodge && omen != Omen::Dart && f.at.distance(at) < 6.0 {
+                    if let Some((omen, _, left)) = f.omen()
+                        && left < dodge && omen != Omen::Dart && f.at.distance(at) < 6.0 {
                             input.dodge = true;
                             input.light = false;
                             walk = Vec2::new(0.6, -0.8);
                         }
-                    }
                 }
             }
             if game.body.life < game.body.max_life * 0.35 {

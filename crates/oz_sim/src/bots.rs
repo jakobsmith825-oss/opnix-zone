@@ -1317,7 +1317,7 @@ pub(crate) fn drive_bots(
 ) {
     // Horde squadmates have their own input controller. Advancing both
     // controllers in one tick makes their aim and navigation fight each other.
-    if rules.horde {
+    if rules.horde() {
         noises.0.clear();
         shots.clear();
         return;
@@ -1347,7 +1347,7 @@ pub(crate) fn drive_bots(
     for (entity, bot, player, transform, input, health, ..) in &players {
         let at = transform.translation;
         player_spots[usize::from(player.id)] = Some((player.team, at));
-        if !health.alive() || rules.extract && state.extract.hidden(player.id) {
+        if !health.alive() || rules.extract() && state.extract.hidden(player.id) {
             continue;
         }
         fighters.push((entity, player.team, at, input.stance));
@@ -1653,7 +1653,7 @@ pub(crate) fn drive_bots(
                 distance < 2.5 || (distance < range && to.xz().normalize_or_zero().dot(facing_dir) > cone)
             };
             // Hunt: the squad's base is off limits to hostiles.
-            let safe = |at: Vec3| sentry && rules.hunt && at.xz().distance(crate::versus::hunt_base(&map)) < crate::versus::HUNT_SAFE;
+            let safe = |at: Vec3| sentry && rules.hunt() && at.xz().distance(crate::versus::hunt_base(&map)) < crate::versus::HUNT_SAFE;
             // Scavenging with only a sidearm: no long-range duels it cannot win - a real gun first.
             let sidearm_only = best_gun(&content, arsenal).is_none_or(|b| gun_value(content.weapons[b as usize].class) < 1.5);
             let pistol_reach = if !rules.loot || !sidearm_only {
@@ -1731,7 +1731,7 @@ pub(crate) fn drive_bots(
             // Loot worth the walk: always in scavenge; elsewhere when short of ammo or close by.
             // Never while carrying or working the bomb.
             let leader = humans.iter().filter(|(t, _)| *t == me.team).map(|(_, at)| *at).min_by(|a, b| a.distance(feet).total_cmp(&b.distance(feet)));
-            let squad = rules.hunt && me.team == 0;
+            let squad = rules.hunt() && me.team == 0;
             let carrying = obj.kind == crate::objective::kind::BOMB && obj.bomb == crate::objective::bomb::CARRIED && obj.carrier == me.id;
             bot.swap_wait -= 0.3;
             // Loot it has been trying to reach for a long while is out of reach: leave it be.
@@ -1816,7 +1816,7 @@ pub(crate) fn drive_bots(
                     bot.gear_wait = rng.0.range(9.0, 15.0);
                 }
             }
-            if bot.sentry && rules.hunt && feet.xz().distance(crate::versus::hunt_base(&map)) < crate::versus::HUNT_SAFE + 2.0 {
+            if bot.sentry && rules.hunt() && feet.xz().distance(crate::versus::hunt_base(&map)) < crate::versus::HUNT_SAFE + 2.0 {
                 // Strayed into the squad's base: back to the post.
                 bot.heard = None;
                 bot.target = None;
@@ -1875,7 +1875,7 @@ pub(crate) fn drive_bots(
                     bot.path.clear();
                     bot.stuck = 0.0;
                 }
-            } else if rules.hunt && me.team == 0 && bot.target.is_none() {
+            } else if rules.hunt() && me.team == 0 && bot.target.is_none() {
                 // Squadmates stay with the humans (or make for the pickup).
                 if let Some(rally) = bot.rally {
                     if rally.distance(feet) > 2.0 && (bot.goal.distance(rally) > 2.0 || bot.path.is_empty()) {

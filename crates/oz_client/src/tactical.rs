@@ -499,7 +499,7 @@ fn update(
     };
 
     // Killstreaks.
-    let show_streaks = rules.pvp && playing && state.phase == Phase::Live;
+    let show_streaks = rules.pvp() && playing && state.phase == Phase::Live;
     if let Ok(mut visibility) = panel.single_mut() {
         let wanted = if show_streaks { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {
@@ -623,10 +623,10 @@ fn update(
     if let Ok(mut text) = hunt_text.single_mut() {
         let live = matches!(state.phase, Phase::Live);
         let mut parts = Vec::new();
-        if rules.hunt && live {
+        if rules.hunt() && live {
             parts.push(format!("HOSTILES  {}      SQUAD LIVES  {}", state.hostiles, state.lives));
         }
-        if rules.pvp && live && rules.time_limit > 0.0 {
+        if rules.pvp() && live && rules.time_limit > 0.0 {
             let left = state.time_left.max(0.0).ceil() as u32;
             parts.push(format!("TIME  {}:{:02}", left / 60, left % 60));
         }
@@ -747,7 +747,7 @@ fn minimap(
         crate::hud::set(&mut frame.height, Val::Px(radar.size));
     }
     // An enemy EMP blanks the map under the radar too.
-    let jammed = rules.pvp && state.emp[(player.team as usize).min(1)] > 0.0;
+    let jammed = rules.pvp() && state.emp[(player.team as usize).min(1)] > 0.0;
     let shown = if jammed { Display::None } else { Display::Flex };
     let scale = radar.pixels_per_meter();
     crate::hud::set(&mut pivot_pose.rotation, Rot2::radians(radar.rotation));
@@ -1136,7 +1136,7 @@ fn loot_prompt(
 ) {
     use oz_sim::loot::Loot;
     let Ok((me, transform, arsenal, health)) = players.single() else { return };
-    if !(rules.loot || rules.hunt) || !health.alive() || *screen != Screen::None {
+    if !(rules.loot || rules.hunt()) || !health.alive() || *screen != Screen::None {
         return;
     }
     let owned = (0..arsenal.weapons.len()).filter(|i| arsenal.owns(*i)).count();

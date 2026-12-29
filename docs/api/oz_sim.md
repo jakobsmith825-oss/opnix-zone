@@ -2446,7 +2446,7 @@ Clients spawn the same components the host has (`Enemy`, `Projectile`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 34;
+pub const PROTOCOL: u32 = 35;
 ```
 
 ```rust
@@ -4304,7 +4304,7 @@ Movement multiplier from missing legs.
 Bounded, versioned recordings taken from the authoritative simulation.
 
 ```rust
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 ```
 
 ```rust
@@ -4398,7 +4398,7 @@ pub struct Recorder { /* private fields */ }
 Stream an authoritative match to a replay file on a background writer.
 
 ```rust
-pub const ARCHIVE_FORMAT_VERSION: u16 = 8;
+pub const ARCHIVE_FORMAT_VERSION: u16 = 9;
 ```
 
 Format 7: horde state gained boss rounds, special rounds and map quests. Older
@@ -4847,24 +4847,44 @@ pub enum Phase {
 ```
 
 ```rust
+pub enum Play {
+    /// Team against team; every one felled scores.
+    TeamFight,
+    /// Three points (A, B, C) to take and hold; held points score over time and kills score
+    /// nothing (see [`crate::objective`]).
+    Domination,
+    /// Rounds, one life each: attackers plant a bomb at site A or B and defenders stop them.
+    /// `score_limit` is rounds to win (see [`crate::objective`]).
+    Search,
+    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that do not respawn,
+    /// see and hear like sentries, and react to noise.
+    Hunt,
+    /// A hunt in a neon city where the squad loots and gets out on a helicopter, round after
+    /// round (see `extraction`).
+    Extraction,
+    /// Round-based co-op survival against husks (see `zombies`).
+    Horde,
+}
+```
+
+What a match is about.
+
+```rust
 pub struct Rules {
     /// Index into the registered [`crate::session::Modes`].
     pub mode: u8,
     pub recipe: WorldRecipe,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    /// Bitmask of catalog weapons every player starts with.
-    pub starter_weapons: u32,
+    /// What every player starts with, as places in the catalog's list of weapons.
+    pub starter_weapons: Vec<u8>,
     pub respawn_seconds: f32,
-    /// Team-versus-team: players damage the other team, bots fill empty slots.
-    pub pvp: bool,
+    /// What is being played for, and against whom.
+    pub play: Play,
     /// Players per team in versus modes (humans first, bots for the rest).
     pub team_size: u8,
     /// Team score that wins a versus match.
     pub score_limit: u32,
-    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that
-    /// do not respawn, see and hear like sentries, and react to noise.
-    pub hunt: bool,
     /// Ranked playlist: wins and losses move each player's rank (kept on their own machine).
     pub ranked: bool,
     /// Scavenge: spawn with a pistol, find everything else on the map (see `loot`).
@@ -4876,27 +4896,23 @@ pub struct Rules {
     /// Versus map choice for a random town: 0 any theme, 1.. one `Theme` (see `versus::MAPS`).
     /// Fixed layouts are known from the recipe.
     pub map: u8,
-    /// Domination: three points (A, B, C) to take and hold; held points score over time.
-    /// Kills score nothing (see [`crate::objective`]).
-    pub domination: bool,
-    /// Search and destroy: rounds, one life each, attackers plant a bomb at site A or B and
-    /// defenders stop them; `score_limit` is rounds to win (see [`crate::objective`]).
-    pub bomb: bool,
-    /// Horde: round-based co-op survival against husks (see `zombies`).
-    pub horde: bool,
     /// Casual team matches can let teammates revive incapacitated players.
     pub team_revives: bool,
     /// Allow the shared lobby to switch between versus and Horde modes.
     pub lobby_all_modes: bool,
-    /// Extraction: a terrorist hunt in a neon city where the squad loots and gets out on a
-    /// helicopter, round after round (see `extraction`). Set together with `hunt`.
-    pub extract: bool,
     /// Extraction: the run so far, carried from round to round.
     pub run: crate::extraction::Run,
 }
 ```
 
 Match configuration. Chosen in the menu, sent to joining clients verbatim.
+
+* `pub fn pvp(&self) -> bool` - Players can hurt the other team, and bots fill the empty places.
+* `pub fn domination(&self) -> bool`
+* `pub fn bomb(&self) -> bool`
+* `pub fn hunt(&self) -> bool` - A squad against a crowd that holds the map: extraction is one of those, too.
+* `pub fn extract(&self) -> bool`
+* `pub fn horde(&self) -> bool`
 
 ```rust
 pub struct MatchState {

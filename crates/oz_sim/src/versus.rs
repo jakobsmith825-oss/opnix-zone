@@ -123,7 +123,7 @@ pub const COOP_SQUAD: u8 = 4;
 
 /// Which of the [`MAPS`] these rules play.
 pub fn map_choice(rules: &Rules) -> u8 {
-    if rules.horde {
+    if rules.horde() {
         return MAPS + Layout::HORDE.iter().position(|layout| *layout == rules.recipe.layout).unwrap_or(0) as u8;
     }
     let themes = Theme::ALL.len() as u8;
@@ -218,7 +218,7 @@ pub fn unique_name(name: &str, taken: &[&str]) -> String {
 
 /// The versus modes: the ones that play out in a lobby.
 pub fn versus_modes(modes: &Modes) -> Vec<u8> {
-    modes.0.iter().enumerate().filter(|(_, m)| m.playable && (m.rules)(0).pvp).map(|(i, _)| i as u8).collect()
+    modes.0.iter().enumerate().filter(|(_, m)| m.playable && (m.rules)(0).pvp()).map(|(i, _)| i as u8).collect()
 }
 
 /// Every mode the lobby offers: the versus modes, then the co-op ones (which start straight
@@ -227,31 +227,31 @@ pub fn versus_modes(modes: &Modes) -> Vec<u8> {
 pub fn lobby_modes(modes: &Modes) -> Vec<u8> {
     let mut list = versus_modes(modes);
     if !list.is_empty() {
-        list.extend(modes.0.iter().enumerate().filter(|(_, m)| m.playable && !(m.rules)(0).pvp).map(|(i, _)| i as u8));
+        list.extend(modes.0.iter().enumerate().filter(|(_, m)| m.playable && !(m.rules)(0).pvp()).map(|(i, _)| i as u8));
     }
     list
 }
 
 /// A playable co-op mode: picked in the lobby, it starts its own match when the host starts.
 pub fn coop_mode(modes: &Modes, mode: u8) -> Option<&ModeDef> {
-    modes.0.get(mode as usize).filter(|m| m.playable && !(m.rules)(0).pvp)
+    modes.0.get(mode as usize).filter(|m| m.playable && !(m.rules)(0).pvp())
 }
 
 /// Every human plays on one squad in this mode: co-op, or a terrorist hunt.
 pub fn one_squad(modes: &Modes, mode: u8) -> bool {
     modes.0.get(mode as usize).is_some_and(|m| {
         let rules = (m.rules)(0);
-        !rules.pvp || rules.hunt
+        !rules.pvp() || rules.hunt()
     })
 }
 
 /// How many maps a co-op mode offers: its horde maps, or a biome for its islands.
 pub fn coop_maps(def: &ModeDef) -> u8 {
-    if (def.rules)(0).horde { Layout::HORDE.len() as u8 } else { Biome::ALL.len() as u8 }
+    if (def.rules)(0).horde() { Layout::HORDE.len() as u8 } else { Biome::ALL.len() as u8 }
 }
 
 pub fn coop_map_title(def: &ModeDef, choice: u8) -> &'static str {
-    if (def.rules)(0).horde { Layout::HORDE[choice as usize % Layout::HORDE.len()].title() } else { Biome::ALL[choice as usize % Biome::ALL.len()].look().title }
+    if (def.rules)(0).horde() { Layout::HORDE[choice as usize % Layout::HORDE.len()].title() } else { Biome::ALL[choice as usize % Biome::ALL.len()].look().title }
 }
 
 /// The rules a co-op pick starts: the mode's own, on the chosen map, with the lobby's squad
@@ -260,7 +260,7 @@ pub fn coop_rules(modes: &Modes, mode: u8, map: u8, squad: u8, threat: f32, seed
     let def = coop_mode(modes, mode)?;
     let mut rules = (def.rules)(seed);
     rules.mode = mode;
-    if rules.horde {
+    if rules.horde() {
         rules.recipe = WorldRecipe::horde(Layout::HORDE[map as usize % Layout::HORDE.len()]);
         rules.team_size = squad.clamp(1, COOP_SQUAD);
     } else {
@@ -292,7 +292,7 @@ pub fn rules_for_mode(modes: &Modes, mode: u8, current: &Rules, humans: [usize; 
     let def = modes.0.get(mode as usize).filter(|m| m.playable)?;
     let mut rules = (def.rules)(current.recipe.seed);
     rules.mode = mode;
-    if current.pvp && rules.pvp && !rules.extract && !current.extract {
+    if current.pvp() && rules.pvp() && !rules.extract() && !current.extract() {
         rules.recipe = current.recipe;
         rules.map = current.map;
     }
@@ -306,7 +306,7 @@ pub fn rules_for_mode(modes: &Modes, mode: u8, current: &Rules, humans: [usize; 
 
 /// Seats a team needs so every human here keeps one.
 fn humans_needed(rules: &Rules, humans: [usize; 2]) -> u8 {
-    let needed = if rules.hunt { humans[0] + humans[1] } else { humans[0].max(humans[1]) };
+    let needed = if rules.hunt() { humans[0] + humans[1] } else { humans[0].max(humans[1]) };
     needed.min(MAX_TEAM as usize) as u8
 }
 
@@ -343,8 +343,8 @@ impl LobbyModeSettings {
 /// maps get fewer (the indoor ones stack their floors, so they keep the full count).
 pub fn hunt_hostiles(rules: &Rules, squad: u8) -> usize {
     let room = if rules.recipe.layout.is_indoor() { 1.0 } else { (rules.recipe.arena() / 112.0).clamp(0.5, 1.0) };
-    let city = if rules.extract { crate::extraction::hostile_scale(rules) } else { 1.0 };
-    ((14.0 + 6.0 * squad as f32) * rules.difficulty * room * city).round().clamp(8.0, if rules.extract { 64.0 } else { 50.0 }) as usize
+    let city = if rules.extract() { crate::extraction::hostile_scale(rules) } else { 1.0 };
+    ((14.0 + 6.0 * squad as f32) * rules.difficulty * room * city).round().clamp(8.0, if rules.extract() { 64.0 } else { 50.0 }) as usize
 }
 
 /// Terrorist hunt: the squad's base is a safe zone this wide (metres from its first
@@ -403,7 +403,7 @@ pub fn hunt_post(map: &crate::session::Map, statics: &oz_core::collide::StaticWo
 }
 
 pub fn versus(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|rules| rules.pvp)
+    rules.is_some_and(|rules| rules.pvp())
 }
 
 /// Authority: rebuilds the roster and hands out kill credits. Runs in every mode.
@@ -414,7 +414,7 @@ pub fn update_roster(
     mut players: Query<(&mut Player, &Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>)>,
     mut fx: MessageWriter<FxEvent>,
 ) {
-    let pvp = rules.is_some_and(|r| r.pvp);
+    let pvp = rules.is_some_and(|r| r.pvp());
     let player_kills = std::mem::take(&mut state.credits).into_iter().map(|id| (id, true));
     let support_kills = std::mem::take(&mut state.support_credits).into_iter().map(|id| (id, false));
     for (id, earns_reward) in player_kills.chain(support_kills) {
@@ -499,10 +499,10 @@ pub fn fill_teams(
     for team in 0..2u8 {
         let members: Vec<_> = players.iter().filter(|(_, player, _)| player.team == team).collect();
         let humans = members.iter().filter(|(.., bot)| !bot).count();
-        let wanted = if !selected.pvp && team == 1 {
+        let wanted = if !selected.pvp() && team == 1 {
             // Co-op: one squad, nobody on the other side.
             humans
-        } else if selected.hunt && team == 1 {
+        } else if selected.hunt() && team == 1 {
             hunt_hostiles(selected, squad)
         } else if selected.no_bots {
             humans
@@ -513,7 +513,7 @@ pub fn fill_teams(
             if let Some(id) = (FIRST_BOT_ID..=254).find(|id| !taken.contains(id)) {
                 taken.push(id);
                 let bot = spawn_bot(&mut commands, &mut ids, &content, &rules, &map, &mut rng, id, team);
-                if rules.hunt && selected.hunt && team == 1 {
+                if rules.hunt() && selected.hunt() && team == 1 {
                     // A hostile at its own post: most guard a room indoors, the rest patrol.
                     let guard = (id % 5) < HUNT_GUARDS_OF_FIVE;
                     let post = hunt_post(&map, &statics, &mut rng, guard);
@@ -560,7 +560,7 @@ pub fn run_versus(
     let planning = rules.lobby_all_modes && state.phase == Phase::Lobby;
     let mut selected = state.selected_rules(&rules).clone();
     // Time of day: fixed, or a cycle that runs through the match.
-    if !rules.horde {
+    if !rules.horde() {
         state.clock += dt;
         state.daylight = match state.time_mode {
             0 => 1.0,
@@ -596,24 +596,24 @@ pub fn run_versus(
                     fx.write(FxEvent::tell(0, format!("WAITING FOR {} TO LOAD IN", loading.join(", "))));
                 }
             }
-            LobbyAction::ReturnToLobby if host && (matches!(state.phase, Phase::Live | Phase::Won) || (rules.horde && matches!(state.phase, Phase::Waves | Phase::Lost))) => {
+            LobbyAction::ReturnToLobby if host && (matches!(state.phase, Phase::Live | Phase::Won) || (rules.horde() && matches!(state.phase, Phase::Waves | Phase::Lost))) => {
                 relaunch.0 = Some(lobby_rules(&rules));
             }
             LobbyAction::TeamRevives if host && state.phase == Phase::Lobby && crate::revival::supported(&selected) => {
                 selected.team_revives = !selected.team_revives;
                 state.team_revives = selected.team_revives;
             }
-            LobbyAction::SwitchTeam if state.phase == Phase::Lobby && selected.pvp => {
+            LobbyAction::SwitchTeam if state.phase == Phase::Lobby && selected.pvp() => {
                 let humans_on = |team: u8, players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>| {
                     players.iter().filter(|(p, .., bot)| p.team == team && bot.is_none()).count()
                 };
-                if let Some(current) = players.iter().find(|(p, ..)| p.id == order.player).map(|(p, ..)| p.team).filter(|_| !selected.hunt) {
+                if let Some(current) = players.iter().find(|(p, ..)| p.id == order.player).map(|(p, ..)| p.team).filter(|_| !selected.hunt()) {
                     let other = 1 - current.min(1);
                     if humans_on(other, &players) < state.team_size as usize
                         && let Some((mut player, _, mut transform, ..)) = players.iter_mut().find(|(p, ..)| p.id == order.player)
                     {
                         player.team = other;
-                        if rules.pvp {
+                        if rules.pvp() {
                             transform.translation = crate::player::spawn_point(&map, player.id, Some(other));
                         }
                     }
@@ -746,7 +746,7 @@ pub fn run_versus(
         } else if state.change_in <= 0.0 {
             state.change_in = 0.0;
             let humans = humans_now(&players);
-            let base = if selected.pvp { &selected } else { &*rules };
+            let base = if selected.pvp() { &selected } else { &*rules };
             let mut next = if state.next_mode != base.mode {
                 rules_for_mode(&modes, state.next_mode, base, humans).map(|mut next| {
                     mode_settings.restore(&mut next, humans);
@@ -789,7 +789,7 @@ pub fn run_versus(
         state.lobby_rules = (selected != *rules).then_some(selected.clone());
     }
     match state.phase {
-        Phase::Lobby if rules.hunt && state.countdown <= 0.0 => {
+        Phase::Lobby if rules.hunt() && state.countdown <= 0.0 => {
             state.hostiles = players.iter().filter(|(p, ..)| p.team == 1).count() as u16;
             state.lives = HUNT_LIVES;
         }
@@ -806,7 +806,7 @@ pub fn run_versus(
                 // A co-op pick: its own match starts, and the lobby waits for everyone to come back.
                 state.countdown = 0.0;
                 let seed = rng.0.next_u64();
-                let coop = if planning && !selected.pvp && selected.mode == state.next_mode {
+                let coop = if planning && !selected.pvp() && selected.mode == state.next_mode {
                     Some(selected.clone())
                 } else {
                     coop_rules(&modes, state.next_mode, state.next_map, state.team_size, selected.difficulty, seed)
@@ -825,7 +825,7 @@ pub fn run_versus(
                     state.lobby_rules = None;
                 }
                 state.countdown = 0.0;
-                state.phase = if rules.horde { Phase::Waves } else { Phase::Live };
+                state.phase = if rules.horde() { Phase::Waves } else { Phase::Live };
                 state.scores = [0, 0];
                 state.kills = 0;
                 state.clock = 0.0;
@@ -842,16 +842,16 @@ pub fn run_versus(
                         transform.translation = bot.post;
                     }
                 }
-                let message = if rules.horde { "SURVIVE THE HORDE" } else if rules.extract { "LOOT THE CITY - GET TO A PICKUP" } else if rules.hunt { "CLEAR THE MAP" } else { "FIGHT" };
+                let message = if rules.horde() { "SURVIVE THE HORDE" } else if rules.extract() { "LOOT THE CITY - GET TO A PICKUP" } else if rules.hunt() { "CLEAR THE MAP" } else { "FIGHT" };
                 fx.write(FxEvent::notice(message));
                 fx.write(FxEvent::Sound { sfx: Sfx::Horn, at: None });
             }
         }
-        Phase::Live if rules.extract => {
+        Phase::Live if rules.extract() => {
             // Extraction runs its own round (see `extraction`).
             state.hostiles = players.iter().filter(|(p, h, ..)| p.team == 1 && h.alive()).count() as u16;
         }
-        Phase::Live if rules.hunt => {
+        Phase::Live if rules.hunt() => {
             let hostiles = players.iter().filter(|(p, h, ..)| p.team == 1 && h.alive()).count();
             let posted = players.iter().filter(|(p, ..)| p.team == 1).count();
             let squad_up = players.iter().any(|(p, h, ..)| p.team == 0 && h.alive());
@@ -929,7 +929,7 @@ pub fn run_versus(
                 }
             }
         }
-        Phase::Won if rules.extract => {}
+        Phase::Won if rules.extract() => {}
         Phase::Won => {
             state.timer -= dt;
             if state.timer <= 0.0 && relaunch.0.is_none() {
@@ -964,7 +964,7 @@ pub fn back_to_lobby(
     back: Res<LobbyReturn>,
     mut armed: Local<bool>,
 ) {
-    if rules.pvp || versus_modes(&modes).is_empty() {
+    if rules.pvp() || versus_modes(&modes).is_empty() {
         orders.clear();
         return;
     }

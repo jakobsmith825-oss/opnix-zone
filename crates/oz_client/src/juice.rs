@@ -502,7 +502,7 @@ fn medals(
                 if death.killer == Some(*victim) {
                     titles.push("REVENGE");
                 }
-                if first && rules.pvp {
+                if first && rules.pvp() {
                     titles.push("FIRST BLOOD");
                 }
                 let subtitle = format!("{}  +{}", name_of(*victim), 100 + 50 * titles.len());

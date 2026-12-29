@@ -111,7 +111,7 @@ impl Dig {
             let a = self.rng.below(rooms.len());
             let mut near: Vec<usize> = (0..rooms.len()).filter(|b| *b != a).collect();
             near.sort_by_key(|b| (middle(&rooms[*b]) - middle(&rooms[a])).abs().element_sum());
-            let pick = self.rng.below(near.len().min(4).max(1));
+            let pick = self.rng.below(near.len().clamp(1, 4));
             if let Some(b) = near.get(pick) {
                 self.way(middle(&rooms[a]), middle(&rooms[*b]), wide, tile);
             }

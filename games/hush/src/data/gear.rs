@@ -469,7 +469,15 @@ impl Thing {
         if let Some(named) = self.named {
             all.extend_from_slice(NAMED[usize::from(named) % NAMED.len()].perks);
         }
-        all
+        // What it does twice over is said once.
+        let mut sums: Vec<(super::perks::Perk, i32)> = Vec::with_capacity(all.len());
+        for (perk, amount) in all {
+            match sums.iter_mut().find(|(p, _)| *p == perk) {
+                Some((_, sum)) => *sum += amount,
+                None => sums.push((perk, amount)),
+            }
+        }
+        sums
     }
 
     pub fn price(&self) -> u32 {

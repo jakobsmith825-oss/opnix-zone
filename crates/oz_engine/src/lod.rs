@@ -260,7 +260,7 @@ pub fn joined(mesh: &Mesh) -> Mesh {
 pub fn split(mesh: &Mesh, most: usize, least: f32) -> Vec<Mesh> {
     let Some(V::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return vec![mesh.clone()] };
     let all = corners(mesh);
-    let mut heaps: Vec<Vec<([u32; 3], Vec3)>> = vec![all.chunks_exact(3).map(|t| {
+    let mut heaps: Vec<Vec<([u32; 3], Vec3)>> = vec![all.as_chunks::<3>().0.iter().map(|t| {
         let t = [t[0], t[1], t[2]];
         (t, t.iter().map(|i| Vec3::from(at[*i as usize])).sum::<Vec3>() / 3.0)
     }).collect()];
@@ -335,7 +335,7 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
         let own = h.at / h.many;
         if flat { meet.get(&(Vec3::from(at[h.like]) / cell).floor().as_ivec3().to_array()).map_or(own, |m| m.0 / m.1) } else { own }
     }).collect();
-    for t in index.chunks_exact(3) {
+    for t in index.as_chunks::<3>().0 {
         let [a, b, c] = [to[t[0] as usize], to[t[1] as usize], to[t[2] as usize]];
         if a == b || b == c || a == c {
             continue;

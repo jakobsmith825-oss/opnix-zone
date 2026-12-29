@@ -226,7 +226,7 @@ fn aim_assist(
     // Chest heights of everyone worth aiming at.
     let mut targets: Vec<Vec3> = others
         .iter()
-        .filter(|(p, _, _, h)| rules.pvp && h.alive() && p.team != me.team)
+        .filter(|(p, _, _, h)| rules.pvp() && h.alive() && p.team != me.team)
         .map(|(_, t, i, _)| t.translation + Vec3::Y * (stance::eye(i.stance) - 0.35))
         .collect();
     targets.extend(enemies.iter().filter(|(_, h)| h.alive()).map(|(t, _)| t.translation + Vec3::Y * 1.1));

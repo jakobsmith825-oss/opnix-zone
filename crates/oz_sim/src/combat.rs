@@ -450,7 +450,7 @@ pub fn fly_projectiles(
                     splash(&grid, &mut hits, to, shot.splash, shot.damage * 0.7, shot.owner, None);
                 }
             }
-            if rules.pvp {
+            if rules.pvp() {
                 // Direct hit, or caught in the blast when it lands.
                 let name = state.roster.iter().find(|r| r.id == owner).map_or(String::new(), |r| r.name.clone());
                 let direct = players.iter()
@@ -511,7 +511,7 @@ pub fn fly_projectiles(
                 fx.write(FxEvent::Flash { at, radius, seconds });
                 // Bots facing the blast with a clear line are stunned; people get blinded on their own screens.
                 // (Not in horde, where every bot is on the thrower's side.)
-                for (bot, transform, input) in bots.iter().filter(|_| !rules.horde) {
+                for (bot, transform, input) in bots.iter().filter(|_| !rules.horde()) {
                     let eye = transform.translation + Vec3::Y * input.eye();
                     let to_blast = at - eye;
                     let distance = to_blast.length();

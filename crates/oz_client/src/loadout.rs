@@ -202,7 +202,7 @@ impl Plugin for LoadoutPlugin {
 
 fn prepare_catalog(state: Res<MatchState>, loaded: Res<Rules>, modes: Res<Modes>, mut catalog: ResMut<ArmoryCatalog>) {
     let selected = state.selected_rules(&loaded);
-    let mode = (selected.pvp && selected.mode != loaded.mode).then_some(selected.mode);
+    let mode = (selected.pvp() && selected.mode != loaded.mode).then_some(selected.mode);
     if catalog.0.as_ref().map(|(mode, _)| *mode) != mode {
         catalog.0 = mode.and_then(|mode| {
             let definition = modes.0.get(mode as usize)?;
@@ -221,7 +221,7 @@ fn load(mut class: ResMut<Class>, settings: Res<Settings>, (content, catalog): (
             }
         }
     }
-    if state.selected_rules(&rules).pvp && (content.is_changed() || catalog.is_changed() || career.is_changed() || class.slots.iter().any(|s| s.parts.is_none())) {
+    if state.selected_rules(&rules).pvp() && (content.is_changed() || catalog.is_changed() || career.is_changed() || class.slots.iter().any(|s| s.parts.is_none())) {
         // Valid for this catalog. (Unlocks only bind in ranked: see `send`.)
         for slot in class.slots.iter_mut() {
             normalize(slot, catalog.content(&content));
@@ -230,7 +230,7 @@ fn load(mut class: ResMut<Class>, settings: Res<Settings>, (content, catalog): (
 }
 
 fn toggle(controls: Res<Controls>, rules: Res<Rules>, state: Res<MatchState>, mut screen: ResMut<Screen>, mut request: ResMut<FocusRequest>, mut class: ResMut<Class>) {
-    if controls.loadout && rules.pvp && *screen == Screen::None && state.phase == Phase::Live {
+    if controls.loadout && rules.pvp() && *screen == Screen::None && state.phase == Phase::Live {
         *screen = Screen::Loadout;
         request.0 = Some(Act::ClassPick(class.active as u8));
     }
@@ -264,7 +264,7 @@ fn armory_actions(
         return;
     }
     let rules = state.selected_rules(&rules);
-    if !rules.pvp {
+    if !rules.pvp() {
         class.page = Page::Classes;
         *screen = Screen::Lobby;
         return;
@@ -473,7 +473,7 @@ fn send_class(
     let Ok((entity, player)) = players.single() else {
         return;
     };
-    if !rules.pvp || state.phase != Phase::Lobby || class.slots.iter().any(|s| s.parts.is_none()) {
+    if !rules.pvp() || state.phase != Phase::Lobby || class.slots.iter().any(|s| s.parts.is_none()) {
         return;
     }
     let mut loadout = class.current();
@@ -501,7 +501,7 @@ fn hold_primary(class: Res<Class>, rules: Res<Rules>, mut players: Query<(&Healt
         }
         return;
     }
-    if rules.pvp && (respawned || !arsenal.owns(input.weapon as usize)) && arsenal.owns(primary as usize) {
+    if rules.pvp() && (respawned || !arsenal.owns(input.weapon as usize)) && arsenal.owns(primary as usize) {
         input.weapon = primary;
     }
 }

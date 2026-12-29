@@ -433,7 +433,7 @@ impl HordeState {
 
 /// Run condition: a horde match is on.
 pub fn horde(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|r| r.horde)
+    rules.is_some_and(|r| r.horde())
 }
 
 fn playing(state: Option<Res<MatchState>>) -> bool {

@@ -38,6 +38,28 @@ pub enum Phase {
     Live,
 }
 
+/// What a match is about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Play {
+    /// Team against team; every one felled scores.
+    #[default]
+    TeamFight,
+    /// Three points (A, B, C) to take and hold; held points score over time and kills score
+    /// nothing (see [`crate::objective`]).
+    Domination,
+    /// Rounds, one life each: attackers plant a bomb at site A or B and defenders stop them.
+    /// `score_limit` is rounds to win (see [`crate::objective`]).
+    Search,
+    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that do not respawn,
+    /// see and hear like sentries, and react to noise.
+    Hunt,
+    /// A hunt in a neon city where the squad loots and gets out on a helicopter, round after
+    /// round (see `extraction`).
+    Extraction,
+    /// Round-based co-op survival against husks (see `zombies`).
+    Horde,
+}
+
 /// Match configuration. Chosen in the menu, sent to joining clients verbatim.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rules {
@@ -46,19 +68,15 @@ pub struct Rules {
     pub recipe: WorldRecipe,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    /// Bitmask of catalog weapons every player starts with.
-    pub starter_weapons: u32,
+    /// What every player starts with, as places in the catalog's list of weapons.
+    pub starter_weapons: Vec<u8>,
     pub respawn_seconds: f32,
-    /// Team-versus-team: players damage the other team, bots fill empty slots.
-    pub pvp: bool,
+    /// What is being played for, and against whom.
+    pub play: Play,
     /// Players per team in versus modes (humans first, bots for the rest).
     pub team_size: u8,
     /// Team score that wins a versus match.
     pub score_limit: u32,
-    /// Terrorist hunt: team 0 clears a map held by a crowd of team-1 bots that
-    /// do not respawn, see and hear like sentries, and react to noise.
-    #[serde(default)]
-    pub hunt: bool,
     /// Ranked playlist: wins and losses move each player's rank (kept on their own machine).
     #[serde(default)]
     pub ranked: bool,
@@ -75,30 +93,38 @@ pub struct Rules {
     /// Fixed layouts are known from the recipe.
     #[serde(default)]
     pub map: u8,
-    /// Domination: three points (A, B, C) to take and hold; held points score over time.
-    /// Kills score nothing (see [`crate::objective`]).
-    #[serde(default)]
-    pub domination: bool,
-    /// Search and destroy: rounds, one life each, attackers plant a bomb at site A or B and
-    /// defenders stop them; `score_limit` is rounds to win (see [`crate::objective`]).
-    #[serde(default)]
-    pub bomb: bool,
-    /// Horde: round-based co-op survival against husks (see `zombies`).
-    #[serde(default)]
-    pub horde: bool,
     /// Casual team matches can let teammates revive incapacitated players.
     #[serde(default)]
     pub team_revives: bool,
     /// Allow the shared lobby to switch between versus and Horde modes.
     #[serde(default)]
     pub lobby_all_modes: bool,
-    /// Extraction: a terrorist hunt in a neon city where the squad loots and gets out on a
-    /// helicopter, round after round (see `extraction`). Set together with `hunt`.
-    #[serde(default)]
-    pub extract: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
+}
+
+impl Rules {
+    /// Players can hurt the other team, and bots fill the empty places.
+    pub fn pvp(&self) -> bool {
+        self.play != Play::Horde
+    }
+    pub fn domination(&self) -> bool {
+        self.play == Play::Domination
+    }
+    pub fn bomb(&self) -> bool {
+        self.play == Play::Search
+    }
+    /// A squad against a crowd that holds the map: extraction is one of those, too.
+    pub fn hunt(&self) -> bool {
+        matches!(self.play, Play::Hunt | Play::Extraction)
+    }
+    pub fn extract(&self) -> bool {
+        self.play == Play::Extraction
+    }
+    pub fn horde(&self) -> bool {
+        self.play == Play::Horde
+    }
 }
 
 /// The replicated heart of a match. Small enough to send with every snapshot.

@@ -105,7 +105,7 @@ fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, 
         // What weighs most, by how large it is and how often it is there.
         let mut by: std::collections::HashMap<_, (usize, usize, Vec3)> = std::collections::HashMap::new();
         for (m, _) in all.iter().filter(|(_, v)| v.get()) {
-            let e = by.entry(m.0.id()).or_insert((0, tris(m), meshes.get(&m.0).and_then(|m| bevy::camera::primitives::MeshAabb::get_aabb(m)).map_or(Vec3::ZERO, |a| a.half_extents.into())));
+            let e = by.entry(m.0.id()).or_insert((0, tris(m), meshes.get(&m.0).and_then(bevy::camera::primitives::MeshAabb::get_aabb).map_or(Vec3::ZERO, |a| a.half_extents.into())));
             e.0 += 1;
         }
         let mut by: Vec<_> = by.into_values().collect();

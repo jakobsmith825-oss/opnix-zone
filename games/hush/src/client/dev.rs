@@ -223,7 +223,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     if matches!(name, "guest" | "host") && let Some(g) = &play.game && let Some(o) = g.others.first() {
         // They look at each other.
         let look = (toward(o.body.at - g.body.at), 0.0);
-        if s.frames % 60 == 0 {
+        if s.frames.is_multiple_of(60) {
             info!("{} sees {} at {:.2} m; {} foes", g.save.name, o.save.name, o.body.at.distance(g.body.at), g.foes.len());
         }
         play.look = look;
@@ -457,7 +457,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                     g.make_entrance(i);
                 }
                 // `HUSH_SHOW=lord:3:TURN`: past the entrance, and at something else.
-                let act = match &*what {
+                let act = match what {
                     "TURN" => Some((Act::Turn, crate::data::lords::TURN)),
                     "TAUNT" => Some((Act::Taunt, crate::data::lords::TAUNT)),
                     _ => None,

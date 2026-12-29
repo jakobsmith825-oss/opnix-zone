@@ -993,9 +993,7 @@ fn volt_husks_burst_and_lockdown_boards_up() {
     // A lockdown boards every open window back up.
     {
         let mut st = app.world_mut().resource_mut::<MatchState>();
-        for p in &mut st.horde.planks {
-            *p = 0;
-        }
+        st.horde.planks.fill(0);
         st.horde.drops.push(zombies::Drop { kind: zombies::drop::LOCKDOWN, at: me + Vec3::Y * 0.9, ttl: 10.0 });
     }
     place(&mut app, me, Vec3::NEG_Z);

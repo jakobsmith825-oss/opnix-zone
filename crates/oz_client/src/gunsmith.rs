@@ -68,8 +68,8 @@ pub fn bars(stats: &Resolved) -> [f32; 8] {
 /// Weapons the gunsmith can switch between from here.
 fn bench(content: &Content, arsenal: &Arsenal, rules: &Rules, class: &Class, from: Back) -> Vec<u8> {
     match from {
-        Back::Loadout if rules.pvp => vec![class.current().primary, class.current().secondary],
-        _ => (0..content.weapons.len() as u8).filter(|i| content.weapons[*i as usize].frame.is_some() && (rules.pvp || arsenal.owns(*i as usize))).collect(),
+        Back::Loadout if rules.pvp() => vec![class.current().primary, class.current().secondary],
+        _ => (0..content.weapons.len() as u8).filter(|i| content.weapons[*i as usize].frame.is_some() && (rules.pvp() || arsenal.owns(*i as usize))).collect(),
     }
 }
 

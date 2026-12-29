@@ -274,7 +274,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
         State::Rise { t } => rise(&mut p, upright, t, seed),
         State::Show { act, t, long } => show::shows(&mut p, foe, act, t, long, s.now + seed),
         State::Idle if foe.kind.is_lord() => show::waits(&mut p, foe, s.now + seed),
-        State::Dead { t } => if !show::dies(&mut p, foe, t, s.now) {
+        State::Dead { t } if !show::dies(&mut p, foe, t, s.now) => {
             fall(&mut p, foe, body, fallen(foe, t), seed);
         },
         _ => {}

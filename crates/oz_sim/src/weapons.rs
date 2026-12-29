@@ -265,7 +265,7 @@ pub fn fire_weapons(
     (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
 ) {
     let dt = sim_dt(&time);
-    let bodies: Vec<Body> = if rules.pvp {
+    let bodies: Vec<Body> = if rules.pvp() {
         players
             .iter()
             .filter(|(.., health, _, _, _)| health.alive())
@@ -331,7 +331,7 @@ pub fn fire_weapons(
             Some(hit) => hit,
             None => grid.raycast(origin, dir, max),
         };
-        let rewound: Option<Vec<Body>> = rewind_at.filter(|_| rules.pvp).map(|at| {
+        let rewound: Option<Vec<Body>> = rewind_at.filter(|_| rules.pvp()).map(|at| {
             bodies
                 .iter()
                 .filter_map(|b| match history.pose_at(at, b.entity) {
@@ -690,7 +690,7 @@ pub fn fire_weapons(
                     }
                     // Explosive rounds also catch nearby players.
                     if stats.splash > 0.0
-                        && rules.pvp
+                        && rules.pvp()
                         && let Some(me) = me
                     {
                         for body in targets.iter().filter(|b| b.team != player.team && Some(b.entity) != body.map(|h| h.2)) {

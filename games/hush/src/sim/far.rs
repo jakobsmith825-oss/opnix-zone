@@ -978,7 +978,7 @@ impl Hosting {
                 out.push((s.id, Word::Happen(game.world, std::mem::take(&mut s.out)), false));
             }
         }
-        if self.step % EVERY == 0 {
+        if self.step.is_multiple_of(EVERY) {
             for s in &self.seats {
                 out.push((s.id, Word::Snap(self.snap(game, s)), true));
             }
@@ -1033,7 +1033,7 @@ impl Hosting {
             }
         }
         // The map is everyone's.
-        if self.step % 90 == 0 && self.seen != game.seen {
+        if self.step.is_multiple_of(90) && self.seen != game.seen {
             self.seen.clone_from(&game.seen);
             self.tell_all(&Happen::Seen(pack(&self.seen)));
         }
@@ -1473,7 +1473,7 @@ impl Guest {
         if !game.wants.is_empty() {
             self.out.push((Up::Want(self.visit, shown, std::mem::take(&mut game.wants)), false));
         }
-        if self.step % EVERY == 0 {
+        if self.step.is_multiple_of(EVERY) {
             self.out.push((Up::Me(Me { step: self.step, placed: self.placed, act_held, shown }), true));
         }
     }

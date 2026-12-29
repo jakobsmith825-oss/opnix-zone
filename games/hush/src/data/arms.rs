@@ -204,7 +204,7 @@ static FACTS: [Facts; 18] = [
         name: "STAFF", about: "THROWS LITTLE LIGHTS, AND EVERY THIRD ONE BREAKS OPEN. SPELLS LIKE IT.",
         harm: 7.0, shake: 0.7, breath: 6.0, wind: 0.17, rest: 0.26, reach: 20.0, arc: 5.0, shot: 17.0, element: Element::Light, two_hands: true,
         string: &[blow(Shot), blow(Shot), blow(Shot).harm(1.7).wind(1.6).rest(1.6).does(Special::Ring)],
-        heavy: blow(Slam).harm(2.2).wind(2.4).rest(1.6).does(Special::Wave), ..PLAIN
+        heavy: blow(Slam).harm(2.2).wind(2.4).rest(1.6).does(Special::Wave)
     },
     Facts {
         name: "HAND BELL", about: "LITTLE HARM AND A GREAT DEAL OF NOISE. WHAT HEARS IT CANNOT KEEP ITS FEET.",

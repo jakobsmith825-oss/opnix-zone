@@ -321,7 +321,7 @@ pub fn check(piece: &'static Piece) {
         }
         if let Plays::Turn(s) | Plays::Beat(s) = l.plays {
             let n = s.split_whitespace().count() as u32;
-            assert!(n % bar == 0 || bar % n == 0 || (2 * n) % bar == 0, "{name}: {n} in a bar of {bar}");
+            assert!(n.is_multiple_of(bar) || bar % n == 0 || (2 * n).is_multiple_of(bar), "{name}: {n} in a bar of {bar}");
             assert!(s.split_whitespace().all(|w| w.len() == 1), "{name}: {s}");
         }
     }

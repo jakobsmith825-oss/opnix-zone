@@ -365,7 +365,7 @@ fn behaviour(rules: Rules, human: bool, seconds: f32) -> Behaviour {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin, SimPlugin, IronTownPlugin));
     app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(FRAME)));
-    let horde = rules.horde;
+    let horde = rules.horde();
     let setup = MatchSetup::offline(rules, "SOAK");
     let setup = if human { setup } else { MatchSetup { local_player: None, ..setup } };
     app.world_mut().resource_mut::<PendingMatch>().0 = Some(setup);

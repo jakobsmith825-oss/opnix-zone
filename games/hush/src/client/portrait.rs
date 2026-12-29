@@ -129,7 +129,7 @@ pub fn sit(
     let pixels = UVec2::new(((figure.at[2] * size) as f32 / each).ceil() as u32, ((figure.at[3] * size) as f32 / each).ceil() as u32).max(UVec2::splat(8));
     oz_engine::present::resize(&mut images, &p.image, pixels);
     if let Ok(world) = world.single() {
-        *retro = world.clone();
+        *retro = *world;
         (retro.shadows, retro.highlights) = (Vec3::ONE, Vec3::ONE);
         // However badly the evening is going, it is not going badly in the mirror.
         (retro.edge_a, retro.aberration) = (0.0, 0.0);

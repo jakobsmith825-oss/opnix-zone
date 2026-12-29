@@ -233,7 +233,7 @@ fn panels(
     let obj = &state.obj;
     let Ok((me, transform, health)) = local.single() else { return };
     let feet = transform.translation;
-    let shown = matches!(*screen, Screen::None | Screen::Chat) && rules.pvp;
+    let shown = matches!(*screen, Screen::None | Screen::Chat) && rules.pvp();
     let now = time.elapsed_secs();
     let blink = (now * 4.0).fract() < 0.5;
     let dom = shown && obj.kind == kind::DOMINATION && !obj.points.is_empty() && matches!(state.phase, Phase::Lobby | Phase::Live | Phase::Won);

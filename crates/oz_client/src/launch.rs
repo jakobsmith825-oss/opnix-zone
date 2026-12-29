@@ -28,7 +28,7 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
         let mut rules = (mode.rules)(seed);
         rules.mode = index as u8;
         if let Some(layout) = value("--map").and_then(|m| oz_core::worldgen::Layout::HORDE.into_iter().find(|l| l.title().replace(' ', "").eq_ignore_ascii_case(&m.replace(' ', ""))))
-            && rules.horde
+            && rules.horde()
         {
             rules.recipe = oz_core::worldgen::WorldRecipe::horde(layout);
         }
@@ -39,7 +39,7 @@ pub fn launch_from_args(mut commands: Commands, modes: Res<Modes>, settings: Res
             .or_else(|| value("--size").and_then(|s| MapSize::ALL.into_iter().find(|size| size.title().eq_ignore_ascii_case(&s))).map(|size| versus::maps_of_size(size)[0]));
         if let Some(choice) = choice
             && rules.recipe.layout.is_town()
-            && !rules.horde
+            && !rules.horde()
         {
             rules.recipe = versus::map_recipe(choice, seed, rules.recipe.biome);
             rules.map = if choice <= oz_core::worldgen::Theme::ALL.len() as u8 { choice } else { 0 };

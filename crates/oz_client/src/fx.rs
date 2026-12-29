@@ -438,7 +438,7 @@ fn spawn_effects(
                     let strength = (1.0 - distance / radius) * (0.3 + 0.7 * facing * facing);
                     // In horde the flashes are the squad's own, thrown at husks: a short glare
                     // and a moment of stars, not a whiteout that gets you eaten.
-                    let (strength, most) = if rules.horde { (strength * 0.3, 1.2) } else { (strength, f32::MAX) };
+                    let (strength, most) = if rules.horde() { (strength * 0.3, 1.2) } else { (strength, f32::MAX) };
                     view.blind = view.blind.max((seconds * strength + 0.3).min(most));
                     view.shake += 0.6;
                     // Ears ring; the deafness itself is in the mixer (see `audio`).

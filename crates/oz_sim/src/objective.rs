@@ -315,7 +315,7 @@ impl Objective {
 
 /// Run condition: a versus match with an objective.
 pub fn objective_mode(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|r| r.pvp && (r.domination || r.bomb))
+    rules.is_some_and(|r| r.pvp() && (r.domination() || r.bomb()))
 }
 
 /// The two ends of the map: each team's base (or the map's spawn, pushed apart).
@@ -473,8 +473,8 @@ pub fn run_objectives(
     if placed.key != key {
         let nav = nav.as_deref();
         placed.key = key;
-        placed.domination = if rules.domination { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
-        if rules.bomb {
+        placed.domination = if rules.domination() { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
+        if rules.bomb() {
             placed.sites = [bomb_sites(&map, &statics, nav, &mut scratch, 0), bomb_sites(&map, &statics, nav, &mut scratch, 1)];
             placed.home = [bomb_home(&map, &statics, nav, &mut scratch, 0), bomb_home(&map, &statics, nav, &mut scratch, 1)];
         }
@@ -487,7 +487,7 @@ pub fn run_objectives(
         state.obj.alive[team] = agents.iter().filter(|a| a.alive && a.team as usize == team).count() as u8;
     }
 
-    if rules.domination {
+    if rules.domination() {
         state.obj.kind = kind::DOMINATION;
         match state.phase {
             Phase::Lobby => {

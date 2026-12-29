@@ -102,7 +102,7 @@ pub const ARMORED: f32 = 150.0;
 
 /// Loot runs in scavenge, and in terrorist hunt (fallen hostiles drop their guns and ammo).
 pub fn scavenge(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|rules| rules.loot || rules.hunt)
+    rules.is_some_and(|rules| rules.loot || rules.hunt())
 }
 
 /// Chance a gun at a spot of each tier is of each tier: (common, uncommon, rare).
@@ -433,7 +433,7 @@ pub fn low_on_ammo(content: &Content, arsenal: &Arsenal) -> bool {
 
 /// Versus modes without loot: the fallen sometimes drop ammo.
 pub fn ammo_drops(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|rules| rules.pvp && !rules.loot && !rules.hunt)
+    rules.is_some_and(|rules| rules.pvp() && !rules.loot && !rules.hunt())
 }
 
 /// Chance someone killed drops an ammo box when their killer is not short of ammo.

@@ -425,7 +425,7 @@ pub fn use_streaks(
         let Some((mut player, transform, input, health, bot)) = players.iter_mut().find(|(p, ..)| p.id == order.player) else {
             continue;
         };
-        let Some(def) = next(&player.rewards).filter(|_| rules.pvp && health.alive() && !state.is_downed(player.id) && state.phase == Phase::Live) else {
+        let Some(def) = next(&player.rewards).filter(|_| rules.pvp() && health.alive() && !state.is_downed(player.id) && state.phase == Phase::Live) else {
             fx.write(FxEvent::Cue { to: order.player, sfx: Sfx::UiDeny });
             continue;
         };

@@ -158,7 +158,7 @@ fn draw(cue: Cue, take: u32) -> Vec<i16> {
     let mut d = Dice::new(seed);
     let j = |d: &mut Dice, by: f32| 1.0 + d.both() * by;
     match cue {
-        Cue::Bed(b) => return bed(b, seed),
+        Cue::Bed(b) => bed(b, seed),
         Cue::Struck(s, great) => struck(s, great, seed, &mut d),
         Cue::Foe(v, act) => foe(v, act, seed, &mut d),
         Cue::Far(f) => far(f, seed, &mut d),

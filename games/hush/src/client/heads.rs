@@ -287,7 +287,7 @@ fn eyes(s: &mut Shape, l: &Look) {
             let line: Vec<_> = (0..=6).map(|i| {
                 let t = i as f32 / 3.0 - 1.0;
                 let (a, b) = (t * 1.02, up * (1.0 - t * t) + 0.02);
-                (at + v(x * a.sin() * b.cos(), b.sin() - x * 0.0 + 0.10 * t * f32::from(u8::from(t > 0.0)) * -1.0, -a.cos() * b.cos()) * 0.0126 * big, thick * (1.0 - 0.55 * t.abs().powi(2)))
+                (at + v(x * a.sin() * b.cos(), b.sin() - x * 0.0 + -(0.10 * t * f32::from(u8::from(t > 0.0))), -a.cos() * b.cos()) * 0.0126 * big, thick * (1.0 - 0.55 * t.abs().powi(2)))
             }).collect();
             s.tube(&line, 5, ink);
         };

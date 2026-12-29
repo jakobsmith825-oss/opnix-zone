@@ -53,7 +53,7 @@ impl SpawnHistory {
 }
 
 pub(crate) fn arena_respawns(rules: &Rules) -> bool {
-    rules.pvp && !rules.bomb && !rules.domination && !rules.hunt
+    rules.pvp() && !rules.bomb() && !rules.domination() && !rules.hunt()
 }
 
 pub(crate) fn mark_blasts(

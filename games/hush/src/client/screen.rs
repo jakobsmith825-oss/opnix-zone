@@ -987,8 +987,14 @@ fn parts(s: &mut Sheet, v: &View) {
         s.tabs.push(([x, 6, each - 4, 20], if on { v.tab } else { pages.start }));
     }
     s.c.rect(26, 24, w - 52, 1, LINE);
-    s.c.right(w - 26, 31, 1, DIM, &v.text);
-    let Some((_, pages)) = v.parts.iter().find(|p| p.1.contains(&v.tab)).filter(|p| p.1.len() > 1) else { return };
+    let pages = v.parts.iter().find(|p| p.1.contains(&v.tab)).map_or(0..0, |p| if p.1.len() > 1 { p.1.clone() } else { 0..0 });
+    // What does not fit beside the names of the pages is left out from the end.
+    let room = w - 56 - pages.clone().map(|i| width(v.tabs[i]) + 14).sum::<i32>();
+    let mut said = v.text.as_str();
+    while !said.is_empty() && width(said) > room {
+        said = said.rsplit_once("   ").map_or("", |cut| cut.0).trim_end();
+    }
+    s.c.right(w - 26, 31, 1, DIM, said);
     let mut x = 30;
     for i in pages.clone() {
         let (name, on) = (v.tabs[i], i == v.tab);
@@ -1364,7 +1370,7 @@ fn title_page(s: &mut Sheet, v: &View, d: &Devices, now: f32) {
         if on {
             s.c.rect(x - 12, y + 1, 5, 5, AMBER);
         }
-        s.c.text(x, y, if on { 2 } else { 2 }, if on { PALE } else { DIM }, &r.text);
+        s.c.text(x, y, 2, if on { PALE } else { DIM }, &r.text);
         s.spots.push(([x - 14, y - 3, 180, apart], i));
     }
     let hint = d.family_hint(&v.hint);

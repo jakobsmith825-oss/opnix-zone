@@ -109,7 +109,7 @@ pub(crate) fn choose_local_role(
             PlayerCommand::Lobby(LobbyAction::Observe) if !ranked => {
                 if let Some(observer) = &observer {
                     let seat = &observer.0;
-                    let team = if rules.hunt || !rules.pvp { 0 } else { seat.team };
+                    let team = if rules.hunt() || !rules.pvp() { 0 } else { seat.team };
                     commands.spawn((player_bundle(&content, &rules, &map, seat.id, seat.name.clone(), team), LocalPlayer, ids.next()));
                     commands.remove_resource::<LocalObserver>();
                     break;
@@ -213,16 +213,16 @@ pub fn relaunch(
     observer: Option<Res<LocalObserver>>,
 ) {
     let Some(rules) = request.0.take() else { return };
-    let countdown = if rules.extract && rules.run.round > 1 {
+    let countdown = if rules.extract() && rules.run.round > 1 {
         // The next round of an extraction run goes in by itself.
         4.0
-    } else if rules.pvp && rules.lobby_all_modes && state.phase == Phase::Lobby {
+    } else if rules.pvp() && rules.lobby_all_modes && state.phase == Phase::Lobby {
         state.countdown
     } else {
         0.0
     };
     // Back from a co-op match to the lobby it started from: the same teams and the same pick.
-    let saved = if !old.pvp && rules.pvp { back.0.take().filter(|saved| saved.rules == rules) } else { None };
+    let saved = if !old.pvp() && rules.pvp() { back.0.take().filter(|saved| saved.rules == rules) } else { None };
     // (id, name, team, this machine's player)
     let mut humans: Vec<(u8, String, u8, bool)> = players.iter().filter(|(.., bot)| !bot).map(|(p, local, _)| (p.id, p.name.clone(), p.team, local)).collect();
     let mut link = std::mem::take(&mut *link);
@@ -242,11 +242,11 @@ pub fn relaunch(
         // Hunt and co-op put every human on the squad; leaving one deals them out to both teams
         // (or back to the teams they had in the lobby before a co-op match).
         let before = saved.as_ref().and_then(|saved| saved.teams.iter().find(|(id, _)| *id == human.0)).map(|(_, team)| *team);
-        human.2 = if rules.hunt || !rules.pvp {
+        human.2 = if rules.hunt() || !rules.pvp() {
             0
         } else if let Some(team) = before {
             team.min(1)
-        } else if old.hunt || !old.pvp {
+        } else if old.hunt() || !old.pvp() {
             (index % 2) as u8
         } else {
             human.2.min(1)
@@ -273,11 +273,8 @@ pub fn relaunch(
 
 pub fn new_arsenal(catalog: &Catalog, rules: &Rules) -> Arsenal {
     let mut arsenal = Arsenal { weapons: catalog.weapons.iter().map(WeaponState::fresh).collect(), ..default() };
-    for index in 0..catalog.weapons.len() {
-        // Only the first 32 weapons can be starters (a catalog may hold more).
-        if 1u32.checked_shl(index as u32).is_some_and(|bit| rules.starter_weapons & bit != 0) {
-            grant_weapon(&mut arsenal, &catalog.weapons, index);
-        }
+    for index in &rules.starter_weapons {
+        grant_weapon(&mut arsenal, &catalog.weapons, usize::from(*index));
     }
     arsenal.current = (0..catalog.weapons.len()).find(|i| arsenal.owns(*i)).unwrap_or(0) as u8;
     arsenal
@@ -286,11 +283,11 @@ pub fn new_arsenal(catalog: &Catalog, rules: &Rules) -> Arsenal {
 /// The components every player entity has, on every machine.
 pub fn player_bundle(catalog: &Catalog, rules: &Rules, map: &GameMap, id: u8, name: String, team: u8) -> impl Bundle {
     let arsenal = new_arsenal(catalog, rules);
-    let team = if rules.pvp { team.min(1) } else { 0 };
+    let team = if rules.pvp() { team.min(1) } else { 0 };
     let mut player = Player::new(id, name, team);
     player.gear_left = catalog.gear.first().map_or(0, |gear| gear.count);
     // Start out facing the middle of the map rather than the sea.
-    let spawn = spawn_point(map, id, rules.pvp.then_some(team));
+    let spawn = spawn_point(map, id, rules.pvp().then_some(team));
     let to_center = map.core - spawn.xz();
     let yaw = f32::atan2(-to_center.x, -to_center.y);
     (
@@ -360,7 +357,7 @@ pub fn start_pending_match(
     if setup.role != NetRole::Client {
         let now = time.elapsed_secs();
         for seat in &carry.seats {
-            let spawn = spawn_point(&map, seat.id, rules.pvp.then_some(seat.team));
+            let spawn = spawn_point(&map, seat.id, rules.pvp().then_some(seat.team));
             let mut guest = commands.spawn((player_bundle(&catalog, &rules, &map, seat.id, seat.name.clone(), seat.team), ids.next(), crate::net::remote_seat(now, spawn)));
             // A guest still connected rebuilds this world too; until they say so they are loading.
             if matches!(setup.link, NetLink::Host(ref host) if host.peers.values().any(|id| *id == seat.id)) {
@@ -374,7 +371,7 @@ pub fn start_pending_match(
     commands.insert_resource(crate::net::ObserverList::default());
 
     commands.insert_resource(MatchState {
-        phase: if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Waiting },
+        phase: if rules.pvp() || (rules.horde() && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Waiting },
         team_revives: rules.team_revives && crate::revival::supported(&rules),
         team_size: rules.team_size,
         countdown: carry.countdown,
@@ -383,7 +380,7 @@ pub fn start_pending_match(
         daylight: 1.0,
         // The lobby's weather setting is for versus; co-op maps keep their own look.
         weather: match carry.weather_mode {
-            n @ 1..=4 if rules.pvp => oz_core::worldgen::Weather::ALL[(n - 1) as usize],
+            n @ 1..=4 if rules.pvp() => oz_core::worldgen::Weather::ALL[(n - 1) as usize],
             _ => rules.recipe.weather,
         },
         time_mode: carry.time_mode,

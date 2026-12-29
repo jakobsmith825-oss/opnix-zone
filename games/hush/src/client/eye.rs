@@ -25,6 +25,8 @@ use std::f32::consts::{PI, TAU};
 use oz_core::noise::smooth;
 use oz_engine::sculpt::Shape;
 
+/// How near the mist comes to the eye.
+const MIST_BEGINS_METRES: f32 = 3.0;
 /// The hands are drawn this small and this near, so that no wall can cut them.
 const HANDS: f32 = 0.30;
 /// Seconds the last of the stair takes, on the way in; how far off it is at most; and how much
@@ -406,7 +408,7 @@ pub fn see(
         // Under the open sky the mist goes all the way up.
         c.clear_color = ClearColorConfig::Custom(if town || region.layout == Layout::Snow { Color::srgb(dark[0], dark[1], dark[2]) } else { Color::BLACK });
     }
-    fog.falloff = FogFalloff::Linear { start: if town { 3.0 } else { 3.0 }, end: sight };
+    fog.falloff = FogFalloff::Linear { start: MIST_BEGINS_METRES, end: sight };
     let tint = Vec3::from(dark).normalize_or(Vec3::ONE);
     ambient.color = Color::srgb(0.45 + tint.x * 0.55, 0.45 + tint.y * 0.55, 0.45 + tint.z * 0.55);
     // The eyes get used to the dark: without the lamp there is less to see, and never nothing.
@@ -889,7 +891,7 @@ pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth
     // Under a page there is next to nothing of the world to see, and it is drawn seldom.
     *turn = turn.wrapping_add(1);
     if let Ok(mut camera) = world.single_mut() {
-        let active = !sheet.covers || *turn % 5 == 0;
+        let active = !sheet.covers || (*turn).is_multiple_of(5);
         if camera.is_active != active {
             camera.is_active = active;
         }

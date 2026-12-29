@@ -1377,7 +1377,7 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
     assert_eq!(rules_of(&app).mode, 0, "and applies once it settles");
     run_for(&mut app, 3.0);
     let hunt = rules_of(&app);
-    assert!(hunt.hunt && hunt.mode == 3, "{hunt:?}");
+    assert!(hunt.hunt() && hunt.mode == 3, "{hunt:?}");
     assert_eq!(hunt.recipe, town, "changing the mode keeps the map");
     assert_eq!(*app.world().resource::<State<MatchPhase>>().get(), MatchPhase::Active);
     assert_eq!(phase(&app), Phase::Lobby);
@@ -1397,7 +1397,7 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
     let tower = rules_of(&app);
     assert_eq!(tower.recipe.layout, Layout::OfficeTower);
     assert_eq!(app.world().resource::<Map>().recipe, tower.recipe, "the world is rebuilt from the new recipe");
-    assert!(tower.hunt, "changing the map keeps the mode");
+    assert!(tower.hunt(), "changing the map keeps the mode");
 
     // Back to team deathmatch in the suburbs (large): the hostiles are gone, bots fill two
     // teams again. Domination, search and destroy, horde and extraction sit between.
@@ -1411,7 +1411,7 @@ fn the_host_switches_mode_and_map_from_the_lobby() {
     lobby(&mut app, LobbyAction::Map(1));
     run_for(&mut app, 3.0);
     let tdm = rules_of(&app);
-    assert!(!tdm.hunt && tdm.mode == 0);
+    assert!(!tdm.hunt() && tdm.mode == 0);
     assert_eq!(tdm.recipe.layout, Layout::Town);
     assert_eq!(Theme::from_seed(tdm.recipe.seed), Theme::Suburbs);
     let size = app.world().resource::<MatchState>().team_size as usize;
@@ -1505,7 +1505,7 @@ fn a_coop_mode_starts_from_the_lobby_and_comes_back_to_it() {
     lobby(&mut app, LobbyAction::Start);
     run_for(&mut app, 6.5);
     let horde = rules_of(&app);
-    assert!(horde.horde && horde.mode == 6, "{horde:?}");
+    assert!(horde.horde() && horde.mode == 6, "{horde:?}");
     assert_eq!(horde.recipe.layout, oz_core::worldgen::Layout::Blackfen);
     assert_eq!(horde.team_size, 4);
     assert_eq!(local_player(&mut app), (0, "TEST".to_string(), 0));
@@ -1524,10 +1524,10 @@ fn a_coop_mode_starts_from_the_lobby_and_comes_back_to_it() {
     // Again, and this time the squad is overrun: after the results everyone is back on their own.
     lobby(&mut app, LobbyAction::Start);
     run_for(&mut app, 6.5);
-    assert!(rules_of(&app).horde);
+    assert!(rules_of(&app).horde());
     app.world_mut().resource_mut::<MatchState>().phase = Phase::Lost;
     run_for(&mut app, 2.0);
-    assert!(rules_of(&app).horde, "the results stay up for a while");
+    assert!(rules_of(&app).horde(), "the results stay up for a while");
     assert!(app.world().resource::<MatchState>().back_in > 0.0);
     run_for(&mut app, oz_sim::versus::COOP_RESULTS);
     assert_eq!(phase(&app), Phase::Lobby);
@@ -1603,14 +1603,14 @@ fn lobby_bots_follow_the_picked_mode_and_team_size() {
     step_mode(&mut app, -5);
     run_for(&mut app, 1.0);
     let hunt = selected(&app);
-    assert!(hunt.hunt, "{hunt:?}");
+    assert!(hunt.hunt(), "{hunt:?}");
     let squad = app.world().resource::<MatchState>().team_size;
     assert_eq!(teams(&mut app), [(1, squad as usize - 1), (0, oz_sim::versus::hunt_hostiles(&hunt, squad))]);
 
     // Back to a versus mode: the hostiles go and the other team is a team again.
     step_mode(&mut app, -2);
     run_for(&mut app, 1.0);
-    assert!(selected(&app).pvp && !selected(&app).hunt);
+    assert!(selected(&app).pvp() && !selected(&app).hunt());
     let size = app.world().resource::<MatchState>().team_size as usize;
     assert_eq!(teams(&mut app), [(1, size - 1), (0, size)]);
     lobby(&mut app, LobbyAction::TeamSize(-1));
@@ -1620,7 +1620,7 @@ fn lobby_bots_follow_the_picked_mode_and_team_size() {
     // Horde (co-op): one squad and nobody on the other side.
     step_mode(&mut app, -2);
     run_for(&mut app, 1.0);
-    assert!(!selected(&app).pvp, "{:?}", selected(&app).mode);
+    assert!(!selected(&app).pvp(), "{:?}", selected(&app).mode);
     let squad = app.world().resource::<MatchState>().team_size as usize;
     assert_eq!(teams(&mut app), [(1, squad - 1), (0, 0)]);
 }
@@ -1997,7 +1997,7 @@ fn one_private_lobby_can_play_horde_and_return_to_versus() {
     let selected = |app: &App| app.world().resource::<MatchState>().selected_rules(app.world().resource::<Rules>()).clone();
     lobby(&mut host, LobbyAction::Mode(-1));
     pump(&mut host, &mut client, "both sides see the Horde choice", |host, client| {
-        selected(host).horde && selected(client).horde && phase(client) == Phase::Lobby && local_player(client).2 == 0
+        selected(host).horde() && selected(client).horde() && phase(client) == Phase::Lobby && local_player(client).2 == 0
     });
     assert_eq!(local_player(&mut client).0, guest);
     lobby(&mut host, LobbyAction::Map(1));
@@ -2193,7 +2193,7 @@ fn names(app: &App) -> Vec<String> {
 fn together_in_the_lobby(host: &mut App, client: &mut App) -> bool {
     *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active
         && matches!(client.world().resource::<NetLink>(), NetLink::Client(_))
-        && rules_of(host).pvp
+        && rules_of(host).pvp()
         && rules_of(client) == rules_of(host)
         && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe
         && phase(host) == Phase::Lobby
@@ -2248,7 +2248,7 @@ fn host_and_guest_play_match_after_match_and_always_come_back_to_the_same_lobby(
     pump(&mut host, &mut client, "the pick settles", |host, _| host.world().resource::<MatchState>().change_in <= 0.0);
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the horde starts for both", |host, client| {
-        rules_of(host).horde && rules_of(client) == rules_of(host) && *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active && count_players(client) == count_players(host)
+        rules_of(host).horde() && rules_of(client) == rules_of(host) && *client.world().resource::<State<MatchPhase>>().get() == MatchPhase::Active && count_players(client) == count_players(host)
     });
     assert_eq!(local_player(&mut client).2, 0);
     // The squad is overrun: after the results both are back in the lobby, horde still picked.
@@ -2278,11 +2278,11 @@ fn host_and_guest_play_match_after_match_and_always_come_back_to_the_same_lobby(
 
     // And a fourth: a different mode again (terrorist hunt), started straight away.
     step_mode(&mut host, -5);
-    pump(&mut host, &mut client, "both reload on the hunt", |host, client| rules_of(host).hunt && together_in_the_lobby(host, client));
+    pump(&mut host, &mut client, "both reload on the hunt", |host, client| rules_of(host).hunt() && together_in_the_lobby(host, client));
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the hunt starts for both", |host, client| phase(host) == Phase::Live && phase(client) == Phase::Live);
     lobby(&mut host, LobbyAction::EndMatch);
-    pump(&mut host, &mut client, "and back once more", |host, client| rules_of(host).hunt && together_in_the_lobby(host, client));
+    pump(&mut host, &mut client, "and back once more", |host, client| rules_of(host).hunt() && together_in_the_lobby(host, client));
     assert!(matches!(client.world().resource::<NetLink>(), NetLink::Client(_)), "the guest was never dropped");
 }
 
@@ -2441,7 +2441,7 @@ fn host_and_guest_change_maps_modes_and_names_together() {
     let client_map = client.world().resource::<Map>().0.clone();
     step_mode(&mut host, -5);
     pump(&mut host, &mut client, "both switch to the hunt", |host, client| {
-        rules_of(host).hunt && rules_of(client) == rules_of(host) && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe && local_player(client).2 == 0
+        rules_of(host).hunt() && rules_of(client) == rules_of(host) && client.world().resource::<Map>().recipe == host.world().resource::<Map>().recipe && local_player(client).2 == 0
     });
     pump(&mut host, &mut client, "the guest sees the hostiles", |host, client| {
         let squad = host.world().resource::<MatchState>().team_size;

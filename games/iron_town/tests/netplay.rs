@@ -117,7 +117,7 @@ impl Game {
         let mut game = Self { host, guest: app(), _lag: lag };
         game.connect_as(TOKEN, guest_name);
         // Co-op runs start straight away; versus goes through the lobby.
-        if !game.host.world().resource::<Rules>().pvp {
+        if !game.host.world().resource::<Rules>().pvp() {
             game.run(0.5);
             return game;
         }
@@ -240,7 +240,7 @@ fn die_and_respawn(game: &mut Game, id: u8, k: usize) {
         assert!(started.elapsed() < Duration::from_secs(8), "player {id} never respawned");
     }
     let spawn = game.host.world().get::<Transform>(on_host).unwrap().translation;
-    let hunt = game.host.world().resource::<Rules>().hunt;
+    let hunt = game.host.world().resource::<Rules>().hunt();
     assert!(spawn.distance(fell) > 12.0, "player {id} respawned near where they fell");
     if hunt {
         assert!(at_base(spawn), "the hunt squad must respawn at its base");

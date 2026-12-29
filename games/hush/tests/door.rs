@@ -12,7 +12,7 @@ use oz_net::rendezvous::Boards;
 use std::time::{Duration, Instant};
 
 fn delver(name: &str, level: u32) -> Save {
-    let mut save = Save::new(name.into(), 0, 0, 7);
+    let mut save = Save::new(name, 0, 0, 7);
     save.level = level;
     save
 }

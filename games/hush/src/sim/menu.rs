@@ -424,7 +424,7 @@ impl Game {
         self.shelves.clear();
         let deep = self.save.deepest.max(1);
         let save = &self.save;
-        let mut rng = Rng::new(save.seed ^ u64::from(save.nights) * 977 ^ u64::from(save.stocked) << 40 ^ u64::from(deep) << 24);
+        let mut rng = Rng::new(save.seed ^ (u64::from(save.nights) * 977) ^ u64::from(save.stocked) << 40 ^ u64::from(deep) << 24);
         let dear = |price: u32| (price as f32 * (1.0 + 0.10 * f32::from(deep.min(27) - 1))) as u32;
         let uses = |all: &[Use]| all.iter().map(|u| Goods { sold: Sold::Use(*u), price: dear(u.facts().2) }).collect::<Vec<_>>();
         let mut gear = Vec::new();
@@ -1378,15 +1378,14 @@ impl Game {
             Page::Forge if !alt => {
                 let Some(id) = self.forgeable().get(at).copied() else { return };
                 let gold = self.save.gold;
-                if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
-                    if let Some(price) = Self::forge_price(t).filter(|p| *p <= gold) {
+                if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id)
+                    && let Some(price) = Self::forge_price(t).filter(|p| *p <= gold) {
                         t.plus += 1;
                         self.save.gold -= price;
                         self.sound(Snd::Perfect);
                         self.tally();
                         self.fx.push(Fx::Saved);
                     }
-                }
             }
             Page::Recast if !alt => {
                 if let Some(id) = self.recastable().get(at).copied() {
@@ -1652,10 +1651,10 @@ impl Game {
             let sends = !self.away && id != 0;
             rows.push((Row { text: if sends { format!("{}: SEND HOME", save.name) } else { save.name.clone() }, right, tone: Tone::Good, ..Row::default() }, sends.then_some(DoorAsk::SendHome(id))));
             if id != self.me {
-                rows.push((row(&format!("   GO TO {}", save.name)), Some(DoorAsk::GoTo(id))));
+                rows.push((row(format!("   GO TO {}", save.name)), Some(DoorAsk::GoTo(id))));
                 let asked = self.asked() == Some(id);
                 rows.push((Row { right: if asked { "WAITING FOR YOU".into() } else { String::new() }, tone: if asked { Tone::Gold } else { Tone::Plain }, ..row(format!("   TRADE WITH {}", save.name)) }, Some(DoorAsk::Trade(id))));
-                rows.push((row(&format!("   GIVE {} SOMETHING", save.name)), Some(DoorAsk::Give(id))));
+                rows.push((row(format!("   GIVE {} SOMETHING", save.name)), Some(DoorAsk::Give(id))));
             }
         }
         rows

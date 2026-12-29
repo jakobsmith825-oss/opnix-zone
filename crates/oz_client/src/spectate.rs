@@ -126,7 +126,7 @@ fn follow(
     // Search and destroy: out for the round, so watch a teammate who is still in it.
     let my_team = local.single().map_or_else(|_| observer.as_ref().map_or(0, |observer| observer.0.team), |(_, player)| player.team);
     // Horde: down until the next round, so watch the squad (and flick between them).
-    let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB && state.phase == Phase::Live) || rules.horde;
+    let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB && state.phase == Phase::Live) || rules.horde();
     let team_watch = (dead || observer.is_some()) && (one_life || rules.ranked);
     let watchable = |p: &Player| !team_watch || p.team == my_team;
     if !dead {

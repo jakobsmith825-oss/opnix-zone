@@ -124,7 +124,7 @@ fn hint_of(c: &mut Canvas, place: Place, (x, y): (i32, i32)) {
         Place::Ready => "",
     };
     let word: String = word.chars().take(6).collect();
-    c.centred(x, y - 3, 1, LINE, &word);
+    c.centred(x - 1, y - 3, 1, LINE, &word);
 }
 
 /// Three things side by side, and all that each does; one under the other if there is no room.
@@ -182,6 +182,9 @@ pub fn branch_ink(b: Branch) -> Ink {
     }
 }
 
+/// A sheet as wide as this has room for a branch and what is said of it side by side.
+const BESIDE_FROM: i32 = 380;
+
 /// The branches in a row along the top, and the one that is looked at growing under them.
 pub fn tree(s: &mut Sheet, v: &View, now: f32) {
     let (w, h) = (s.c.w, s.c.h);
@@ -195,8 +198,9 @@ pub fn tree(s: &mut Sheet, v: &View, now: f32) {
         let spent: i32 = own.iter().map(|n| i32::from(n.rank)).sum();
         s.c.plate(x, TOP - 4, wide - 4, 24, if on { LIT } else { DEEP }, if on { ink } else { LINE });
         s.c.text(x + 6, TOP, 1, if on || spent > 0 { ink } else { DIM }, branch.name());
-        if spent > 0 {
-            s.c.right(x + wide - 9, TOP, 1, PALE, &spent.to_string());
+        let count = spent.to_string();
+        if spent > 0 && width(branch.name()) + width(&count) < wide - 18 {
+            s.c.right(x + wide - 9, TOP, 1, PALE, &count);
         }
         let all: i32 = own.iter().map(|n| i32::from(n.ranks)).sum::<i32>().max(1);
         s.c.rect(x + 6, TOP + 13, wide - 16, 2, LINE);
@@ -207,7 +211,7 @@ pub fn tree(s: &mut Sheet, v: &View, now: f32) {
     }
 
     // What is chosen stands beside the branch; under it, where there is no room.
-    let beside = w >= 440;
+    let beside = w >= BESIDE_FROM;
     let (field, text_x) = if beside { (w * 58 / 100, w * 58 / 100 + 14) } else { (w - 26, 36) };
     let top = TOP + 34;
     let floor = h - FOOT - 34 - if beside { 0 } else { 92 };

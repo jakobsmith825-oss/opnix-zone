@@ -129,7 +129,7 @@ fn play(seed: u64) {
         mine.act &= !game.prompt().is_some_and(|(_, words)| words.contains("UP")) || rng.chance(0.05);
         mine.pause &= step % 4 == 0;
         // Half of them know where they are going, or nothing much would ever be met.
-        if seed % 2 == 0 && !game.paused() && let Some(to) = game.floor.find(|p| if step % 2400 < 1200 { p == Prop::Down } else { matches!(p, Prop::Chest { .. } | Prop::Event(_)) }).map(|i| game.floor.props[i].at) {
+        if seed.is_multiple_of(2) && !game.paused() && let Some(to) = game.floor.find(|p| if step % 2400 < 1200 { p == Prop::Down } else { matches!(p, Prop::Chest { .. } | Prop::Event(_)) }).map(|i| game.floor.props[i].at) {
             let led = bot.ask(&mut game, to, true);
             mine = Input { walk: led.walk, yaw: led.yaw, act: led.act || mine.act, light: led.light || mine.light, ..mine };
         }
@@ -150,7 +150,7 @@ fn play(seed: u64) {
             game.enter(floors[rng.below(floors.len())]);
         }
         // Most are nursed along, so that what is awake stays after them.
-        if seed % 3 > 0 && step % 120 == 0 {
+        if !seed.is_multiple_of(3) && step % 120 == 0 {
             game.everyone(|g| g.body.life = g.body.max_life);
         }
     }

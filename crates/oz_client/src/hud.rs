@@ -619,8 +619,8 @@ fn update_text(
         if controls.gamepad { (controls.pad(GamepadButton::West), controls.pad(GamepadButton::RightTrigger2)) } else { (key(Action::Interact), key(Action::Fire)) };
     let killer = death.killer.and_then(|id| state.roster.iter().find(|r| r.id == id)).map(|r| r.name.clone());
     // Search and destroy, and a hunt with no lives left: dead is out.
-    let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB || rules.hunt && state.lives == 0) && state.phase == Phase::Live;
-    let prompt = if !health.alive() && rules.horde {
+    let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB || rules.hunt() && state.lives == 0) && state.phase == Phase::Live;
+    let prompt = if !health.alive() && rules.horde() {
         if spectate.name.is_empty() { String::new() } else { format!("DOWN  -  WATCHING {}  -  [{fire_key}] NEXT", spectate.name) }
     } else if !health.alive() && one_life {
         if spectate.name.is_empty() { "ELIMINATED  -  OUT UNTIL THE NEXT ROUND".to_string() } else { format!("ELIMINATED  -  WATCHING {}  -  [{fire_key}] NEXT", spectate.name) }
@@ -668,7 +668,7 @@ fn update_text(
         strip.0 = chips;
     }
     // Controls are shown while a match is young    // Controls are shown while a match is young, then get out of the way.
-    let help = if rules.pvp {
+    let help = if rules.pvp() {
         format!(
             "{} FIRE   {} AIM   {} RELOAD   {} COVER   HOLD {} COOK GEAR   {} MELEE   {} CLASS   {} SPRINT   ESC PAUSE",
             key(Action::Fire),
@@ -763,7 +763,7 @@ fn update_text(
                 parts.join("  /  ")
             }),
             Num::Gear => content.gear.get(player.gear as usize).map_or(String::new(), |g| format!("{} x{}", g.name, player.gear_left)),
-            Num::Perk => if rules.horde {
+            Num::Perk => if rules.horde() {
                 state.horde.survivor(player.id).map_or(String::new(), |s| {
                     let held: Vec<&str> = (0..oz_sim::zombies::perk::COUNT as u8).filter(|p| s.has(*p)).map(|p| oz_sim::zombies::perk::NAMES[p as usize]).collect();
                     held.join("  /  ")
@@ -840,7 +840,7 @@ fn update_shapes(
     let reload = arsenal.reload_progress();
     for (zone, mut node) in &mut zones {
         let on = match zone {
-            Zone::Versus => rules.pvp,
+            Zone::Versus => rules.pvp(),
             Zone::Reload => reload.is_some() && health.alive(),
         };
         set(&mut node.display, if on { Display::Flex } else { Display::None });
@@ -899,7 +899,7 @@ fn update_shapes(
             } else {
                 16.0
             };
-            let downed = friend && (state.is_downed(player.id) || rules.horde && state.horde.is_down(player.id));
+            let downed = friend && (state.is_downed(player.id) || rules.horde() && state.horde.is_down(player.id));
             let color = if downed {
                 if settings.blue_gold_markers { Color::WHITE } else { AMBER }
             } else {
@@ -912,7 +912,7 @@ fn update_shapes(
         contact(enemy.translation, if settings.blue_gold_markers { GOLD } else { RED }, RADAR_RANGE, 5.0, true);
     }
     // An enemy EMP: the radar shows nothing but drifting static.
-    if rules.pvp && state.emp[team] > 0.0 {
+    if rules.pvp() && state.emp[team] > 0.0 {
         contacts.clear();
         let t = state.emp[team] * 7.0;
         for k in 0..7 {
@@ -963,7 +963,7 @@ fn update_shapes(
     let gap = 3.0 + (cone * aim.px_per_spread).min(220.0) + view.recoil * 9.0 + if view.hit > 0.0 { if view.head_hit || view.limb_hit > 0.0 { 7.0 } else { 3.0 } } else { 0.0 };
     // Over a player: the crosshair takes their team colour, so you never shoot a friend by mistake.
     let show_cross = health.alive() && view.ads < 0.85 && !spectate.enabled;
-    let under = (show_cross && view.hit <= 0.0 && rules.pvp && matches!(*screen, Screen::None | Screen::Chat)).then(|| {
+    let under = (show_cross && view.hit <= 0.0 && rules.pvp() && matches!(*screen, Screen::None | Screen::Chat)).then(|| {
         let eye = transform.translation + Vec3::Y * input.eye();
         let aim = input.aim_dir();
         others.iter().filter(|(_, _, h)| h.alive())
@@ -984,10 +984,10 @@ fn update_shapes(
         }
     } else {
         match under {
-            Some(team) if rules.pvp && settings.blue_gold_markers => palette[usize::from(team.min(1))],
+            Some(team) if rules.pvp() && settings.blue_gold_markers => palette[usize::from(team.min(1))],
             // Green never means "shoot": friends are green whichever team you are on.
-            Some(team) if rules.pvp && team == me.team => ui::GOOD,
-            Some(_) if rules.pvp => RED,
+            Some(team) if rules.pvp() && team == me.team => ui::GOOD,
+            Some(_) if rules.pvp() => RED,
             _ => crate::settings::Settings::CROSSHAIRS[settings.crosshair as usize].1,
         }
     };

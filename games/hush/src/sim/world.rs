@@ -808,16 +808,14 @@ impl Game {
     pub(super) fn felled(&mut self, kind: Kind) {
         let mut full = Vec::new();
         for errand in self.save.errands.iter_mut().filter(|e| !e.done) {
-            if let Some(step) = errand.quest.facts().steps.get(usize::from(errand.step)) {
-                if let Goal::Hunt(what, many) = step.goal {
-                    if what == kind {
+            if let Some(step) = errand.quest.facts().steps.get(usize::from(errand.step))
+                && let Goal::Hunt(what, many) = step.goal
+                    && what == kind {
                         errand.count += 1;
                         if errand.count >= many {
                             full.push(errand.quest);
                         }
                     }
-                }
-            }
         }
         for quest in full {
             self.advance(quest);

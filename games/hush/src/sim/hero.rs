@@ -287,7 +287,7 @@ impl Save {
         let last = n + 1 == self.string_len();
         match self.other_hand() {
             Some(What::Arm(other)) if !w.two_hands => {
-                if n % 2 == 0 {
+                if n.is_multiple_of(2) {
                     return Swing { blow: &w.string[n / 2], weapon, off: false, last };
                 }
                 // Its own finisher is never the other hand's to use.

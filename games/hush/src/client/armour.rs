@@ -1055,7 +1055,7 @@ pub fn chest(s: &mut Shape, kind: Chest, i: &Inks) {
                 let y = 1.390 - n as f32 * 0.050;
                 let w = 0.196 - (n as f32 - 1.5).powi(2) * 0.0024;
                 for x in SIDES {
-                    let rib: Vec<_> = (0..=9).map(|k| { let a = PI * 0.96 - k as f32 / 9.0 * PI * 0.90; (v(x * a.sin() * w, y - k as f32 * -0.004 - (k as f32 / 9.0).powi(2) * 0.030, a.cos() * -1.0 * w * 0.88 * -1.0), 0.0118 - k as f32 * 0.0003) }).collect();
+                    let rib: Vec<_> = (0..=9).map(|k| { let a = PI * 0.96 - k as f32 / 9.0 * PI * 0.90; (v(x * a.sin() * w, y - k as f32 * -0.004 - (k as f32 / 9.0).powi(2) * 0.030, -(-a.cos() * w * 0.88)), 0.0118 - k as f32 * 0.0003) }).collect();
                     s.tube(&rib, 6, i.metal.dim(0.9 + (n % 2) as f32 * 0.2));
                 }
             }

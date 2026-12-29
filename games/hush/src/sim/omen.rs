@@ -359,14 +359,13 @@ impl Game {
                 }
             }
             Strange::Blackout => {
-                if due(8.5) && t < DARK - 6.0 {
-                    if let Some(at) = self.some_way_off(4, 8) {
+                if due(8.5) && t < DARK - 6.0
+                    && let Some(at) = self.some_way_off(4, 8) {
                         let kind = self.local();
                         let id = self.send(kind, at);
                         self.night.who.push(id);
                         self.sound_at(Snd::Wake, at);
                     }
-                }
                 if t > DARK {
                     self.sound(Snd::Secret);
                     self.banner("", "ONE LAMP. THEN ANOTHER. IT IS OVER, AND YOU ARE STILL HERE.");
@@ -410,15 +409,14 @@ impl Game {
                 }
             }
             Strange::RedHour => {
-                if due(9.0) && t < RED - 12.0 {
-                    if let Some(at) = self.some_way_off(6, 12) {
+                if due(9.0) && t < RED - 12.0
+                    && let Some(at) = self.some_way_off(6, 12) {
                         let kind = self.local();
                         self.send(kind, at);
                         if let Some(f) = self.foes.last_mut() {
                             f.harm *= 1.25;
                         }
                     }
-                }
                 if t > RED {
                     for f in &mut self.foes {
                         f.harm /= 1.25;
@@ -442,11 +440,10 @@ impl Game {
                             self.sound_at(Snd::Gold, at);
                         }
                         // One cannot run for ever with that on one's back.
-                        if t > 20.0 {
-                            if let Some(f) = self.foes.iter_mut().find(|f| f.id == id) {
+                        if t > 20.0
+                            && let Some(f) = self.foes.iter_mut().find(|f| f.id == id) {
                                 f.slow = (0.6, 0.5);
                             }
-                        }
                     }
                     Some(f) if f.life <= 0.0 => {
                         let at = f.at;
@@ -537,12 +534,11 @@ impl Game {
                 self.sound_at(Snd::Wake, lead);
                 self.note("ONE OF THEM HAS TURNED ITS HEAD. YOUR LAMP.");
             }
-            if self.night.seen > 3.4 {
-                if let Some(f) = self.foes.iter_mut().find(|f| ids.contains(&f.id)) {
+            if self.night.seen > 3.4
+                && let Some(f) = self.foes.iter_mut().find(|f| ids.contains(&f.id)) {
                     f.tame = false;
                     f.wake();
                 }
-            }
         } else if near {
             self.night.n = 1;
         }

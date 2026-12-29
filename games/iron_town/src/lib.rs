@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 use oz_core::kit::gun;
-use oz_sim::prelude::*;
+use oz_sim::{prelude::*, state::Play};
 
 pub mod zombies;
 pub mod server;
@@ -110,24 +110,19 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
         recipe: WorldRecipe::town(seed, Biome::IronShoals),
         difficulty: 1.0,
         // Pistol and carbine until the player picks a class.
-        starter_weapons: (1 << oz_core::kit::gun::PISTOL) | (1 << oz_core::kit::gun::CARBINE),
+        starter_weapons: [oz_core::kit::gun::PISTOL, oz_core::kit::gun::CARBINE].map(|gun| gun as u8).to_vec(),
         // Long enough to watch the kill-cam replay of how you went down.
         respawn_seconds: 5.5,
-        pvp: true,
+        play: Play::TeamFight,
         team_size: 2,
         score_limit: 25,
-        hunt: false,
         ranked: false,
         loot: false,
         time_limit: 0.0,
         no_bots: false,
         map: 0,
-        domination: false,
-        bomb: false,
-        horde: false,
         team_revives: true,
         lobby_all_modes: false,
-        extract: false,
         run: Default::default(),
     }
 }
@@ -136,7 +131,7 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
 /// held by a crowd of hostiles that hold posts, patrol, and come running at noise.
 /// Hostiles never respawn; the squad shares a few lives.
 pub fn hunt_rules(seed: u64) -> Rules {
-    Rules { team_revives: false, hunt: true, team_size: 1, score_limit: 0, ..deathmatch_rules(seed) }
+    Rules { team_revives: false, play: Play::Hunt, team_size: 1, score_limit: 0, ..deathmatch_rules(seed) }
 }
 
 /// Extraction: the squad (bots for any empty seats) drops into a neon city held by patrolling
@@ -145,8 +140,7 @@ pub fn hunt_rules(seed: u64) -> Rules {
 pub fn extraction_rules(seed: u64) -> Rules {
     Rules {
         team_revives: true,
-        hunt: true,
-        extract: true,
+        play: Play::Extraction,
         team_size: 4,
         score_limit: 0,
         recipe: oz_core::worldgen::WorldRecipe::metropolis(seed, oz_core::worldgen::Weather::from_seed(seed)),
@@ -167,12 +161,12 @@ pub fn scavenge_rules(seed: u64) -> Rules {
 /// Domination: three points around town; every point a team holds scores over time.
 /// Kills score nothing - the points do.
 pub fn domination_rules(seed: u64) -> Rules {
-    Rules { domination: true, team_size: 4, score_limit: 200, ..deathmatch_rules(seed) }
+    Rules { play: Play::Domination, team_size: 4, score_limit: 200, ..deathmatch_rules(seed) }
 }
 
 /// Search and destroy: one life a round, attackers plant, defenders defuse. First to four rounds.
 pub fn search_rules(seed: u64) -> Rules {
-    Rules { team_revives: false, bomb: true, team_size: 4, score_limit: 4, ..deathmatch_rules(seed) }
+    Rules { team_revives: false, play: Play::Search, team_size: 4, score_limit: 4, ..deathmatch_rules(seed) }
 }
 
 pub struct IronTownPlugin;

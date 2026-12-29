@@ -40,5 +40,5 @@ fn draw_directly(mut support: ResMut<GpuPreprocessingSupport>) {
 
 /// Bevy's meshes, as [`crate::start::EnginePlugin`] adds them.
 pub fn meshes() -> PbrPlugin {
-    PbrPlugin { use_gpu_instance_buffer_builder: std::env::var_os("GI").is_none(), ..default() }
+    PbrPlugin::default()
 }

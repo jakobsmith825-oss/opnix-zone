@@ -60,9 +60,9 @@ fn play(many: usize, floor: u16, dodge: Option<f32>, seed: u64, set: impl Fn(&mu
             asks.push((id, ask));
         }
         for (id, ask) in &asks[1..] {
-            game.others.iter_mut().find(|o| o.id == *id).expect("seated").input = ask.clone();
+            game.others.iter_mut().find(|o| o.id == *id).expect("seated").input = *ask;
         }
-        let first = asks[0].1.clone();
+        let first = asks[0].1;
         game.step(&first);
         for (id, body, up) in game.bodies() {
             let share = body.life / body.max_life;

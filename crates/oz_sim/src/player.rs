@@ -1357,7 +1357,7 @@ pub fn vitals(
                 continue;
             }
             // The other team's base is off limits: no camping where people spawn.
-            if rules.pvp && !rules.hunt && !rules.bomb && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
+            if rules.pvp() && !rules.hunt() && !rules.bomb() && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
                 if player.trespass == 0.0 {
                     fx.write(FxEvent::tell(player.id, "RESTRICTED AREA - LEAVE THE ENEMY BASE"));
                 }
@@ -1384,7 +1384,7 @@ pub fn vitals(
             // Health over the base is a shield (armour, plates): once it is shot through, it is
             // gone for this life and regeneration only brings you back to the base. (Horde's
             // perks are part of you and refill.)
-            if !rules.horde && health.max > BASE_HEALTH && health.hp < BASE_HEALTH {
+            if !rules.horde() && health.max > BASE_HEALTH && health.hp < BASE_HEALTH {
                 health.max = BASE_HEALTH;
             }
             let (delay, rate) = regen(&content, &player);
@@ -1400,22 +1400,22 @@ pub fn vitals(
             }
             // A robot hitting the floor carries: anyone nearby comes to look.
             noises.0.push(crate::bots::Noise { at: transform.translation, radius: 12.0, team: player.team, shout: false });
-            if rules.hunt && player.team == 0 && state.phase == Phase::Live {
+            if rules.hunt() && player.team == 0 && state.phase == Phase::Live {
                 state.lives = state.lives.saturating_sub(1);
             }
-            if !rules.pvp {
+            if !rules.pvp() {
                 fx.write(FxEvent::notice(format!("{} IS DOWN", player.name)));
                 fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
             }
             continue;
         }
         // Terrorist hunt: hostiles stay down, and the squad only has so many lives.
-        if rules.hunt && state.phase == Phase::Live && (player.team == 1 || state.lives == 0) {
+        if rules.hunt() && state.phase == Phase::Live && (player.team == 1 || state.lives == 0) {
             player.respawn = player.respawn.max(0.5);
             continue;
         }
         // Search and destroy: one life per round; the next round brings everyone back.
-        if rules.bomb && state.phase == Phase::Live {
+        if rules.bomb() && state.phase == Phase::Live {
             player.respawn = player.respawn.max(0.5);
             continue;
         }
@@ -1428,19 +1428,19 @@ pub fn vitals(
         }
         if player.respawn <= 0.0 && !state.over() {
             respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
-            if rules.pvp {
+            if rules.pvp() {
                 if arena_spawns {
                     transform.translation = crate::spawning::position(&map, &statics, &nav, &solids, player.team, &fighters, &state, &mut spawn_history, now, &mut rng);
                     fighters.push(crate::spawning::Fighter { team: player.team, at: transform.translation, firing: false });
                     player.protect = 1.15;
                 } else {
                     let enemies: Vec<Vec3> = fighters.iter().filter(|fighter| fighter.team != player.team).map(|fighter| fighter.at).collect();
-                    transform.translation = if rules.domination {
+                    transform.translation = if rules.domination() {
                         crate::objective::domination_spawn(&map, &statics, player.team, player.id, &state.obj.points, &enemies)
                     } else {
                         safest_spawn(&map, player.team, &enemies)
                     };
-                    player.protect = if rules.hunt { 5.0 } else { 2.5 };
+                    player.protect = if rules.hunt() { 5.0 } else { 2.5 };
                 }
             }
         }
@@ -1470,7 +1470,7 @@ pub fn respawn(
     player.lost = 0;
     if let Some(loadout) = player.loadout.take() {
         apply_loadout(content, player, arsenal, loadout);
-    } else if rules.pvp {
+    } else if rules.pvp() {
         refill(content, player, arsenal);
     }
     if rules.loot {
@@ -1478,7 +1478,7 @@ pub fn respawn(
     }
     health.max = max_health(content, player);
     health.hp = health.max;
-    transform.translation = spawn_point(map, player.id, rules.pvp.then_some(player.team));
+    transform.translation = spawn_point(map, player.id, rules.pvp().then_some(player.team));
     input.stance = stance::STAND;
 }
 

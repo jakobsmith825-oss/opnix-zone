@@ -1428,7 +1428,7 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
     // The joints between stones are so steep in there that a lamp beside a wall cannot reach
     // them: they came out as black strokes, here and there. No side is steeper than this.
     if let Some(mut image) = images.get_mut(&material.extension.normal) && let Some(data) = &mut image.data {
-        for t in data.chunks_exact_mut(4) {
+        for t in data.as_chunks_mut::<4>().0 {
             let n = Vec3::new(f32::from(t[0]), f32::from(t[1]), f32::from(t[2])) / 127.5 - 1.0;
             let slope = n.truncate() / n.z.max(0.02);
             let n = slope.clamp_length_max(STEEP).extend(1.0).normalize();

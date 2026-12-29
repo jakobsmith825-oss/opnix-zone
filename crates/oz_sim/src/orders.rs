@@ -51,7 +51,7 @@ pub fn process_commands(
                     .find(|(i, ..)| *i == v)
                     .map_or("PART", |(_, name, ..)| name);
                 // Classes take any weapon; elsewhere only what they have.
-                if w >= arsenal.weapons.len() || (!arsenal.owns(w) && !rules.pvp) {
+                if w >= arsenal.weapons.len() || (!arsenal.owns(w) && !rules.pvp()) {
                     deny(&mut fx, "WEAPON NOT OWNED");
                     continue;
                 }
@@ -72,7 +72,7 @@ pub fn process_commands(
             PlayerCommand::Loadout(loadout) => {
                 // Co-op modes have no classes: a class sent from the lobby as the match switched
                 // over (online, the guest can still be a step behind) is simply not needed.
-                if !rules.pvp {
+                if !rules.pvp() {
                     continue;
                 }
                 let valid = |index: u8| (index as usize) < content.weapons.len();

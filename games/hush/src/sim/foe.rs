@@ -149,7 +149,7 @@ impl Foe {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
             fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
-            smug: 0, circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
+            smug: 0, circle: if id.is_multiple_of(2) { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
 
@@ -768,8 +768,8 @@ impl Game {
 
         // Going under, or through the dark, to come up closer.
         let can_go = kind.can(Able::Dives) && self.foes[i].blink <= 0.0 || kind.can(Able::Blinks) && self.foes[i].blink <= 0.0;
-        if can_go && sees && (gap > 4.5 || kind.is_lord()) && gap < 16.0 && self.foes[i].wait > -2.0 {
-            if let Some(to) = self.beside_hero(i) {
+        if can_go && sees && (gap > 4.5 || kind.is_lord()) && gap < 16.0 && self.foes[i].wait > -2.0
+            && let Some(to) = self.beside_hero(i) {
                 let foe = &mut self.foes[i];
                 foe.blink = if kind.is_lord() { 7.0 - foe.part as f32 } else { 6.0 };
                 foe.state = State::Under { t: if kind.can(Able::Dives) { 0.95 } else { 0.6 }, to };
@@ -778,7 +778,6 @@ impl Game {
                 self.fx.push(Fx::Chips { at, high: 0.8, element: Element::Light, many: 10, from: Vec2::ZERO });
                 return;
             }
-        }
 
         // Walking: straight if there is nothing between, else the way round.
         let depth = self.depth();

@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 
 /// Is this an extraction match?
 pub fn extraction(rules: Option<Res<Rules>>) -> bool {
-    rules.is_some_and(|r| r.extract)
+    rules.is_some_and(|r| r.extract())
 }
 
 /// `PlayerCommand::Mode` codes for extraction. Shop items are [`shop`] codes below 200.
