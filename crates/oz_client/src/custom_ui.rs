@@ -8,17 +8,19 @@ use crate::{
     hud::Notices,
     input::Controls,
     naming::{NameEdit, Naming},
+    share_ui::{ShareAct, Sharing},
     ui::{self, Act, ActEvent, FocusRequest, Order, Screen, UiDirty},
 };
 use bevy::prelude::*;
 use oz_sim::{
     custom::{Game, OPTIONS, Opt, Tab, Variant, presets},
     prelude::*,
+    share::Creation,
     state::CustomOrder,
 };
 
 /// Saved games shown on one page.
-const SAVED: usize = 9;
+const SAVED: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CustomAct {
@@ -26,8 +28,6 @@ pub enum CustomAct {
     Preset(u8),
     /// Play this saved one.
     Saved(u16),
-    /// Delete it (asks once more).
-    Forget(u16),
     /// Another game, with its rules as they come.
     Game(i8),
     Step(Opt, i8),
@@ -41,7 +41,6 @@ pub enum CustomAct {
 pub struct Book {
     pub tab: usize,
     pub page: usize,
-    sure: Option<u16>,
 }
 
 pub struct CustomUiPlugin;
@@ -65,7 +64,7 @@ pub fn modes_at(modes: &Modes, forging: bool) -> Option<usize> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn actions(
+pub(crate) fn actions(
     mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut book: ResMut<Book>,
@@ -81,9 +80,10 @@ fn actions(
 ) {
     let Some(me) = local.single().ok().map(|p| p.id).or_else(|| observer.as_ref().map(|o| o.0.id)) else { return };
     let host = *role != NetRole::Client;
-    let current = state.selected_rules(&rules).custom.clone();
+    let picked = state.selected_rules(&rules);
+    let current = picked.custom.clone();
+    let mut bring = Vec::new();
     let mut set = |variant: Variant| {
-        crate::forge::files::keep_variant(&variant);
         orders.write(CommandEvent { player: me, command: PlayerCommand::Custom(CustomOrder::Variant(variant)) });
     };
     if let Some(name) = naming.finished(Naming::Variant)
@@ -91,8 +91,10 @@ fn actions(
     {
         let mut named = current.clone();
         named.name.clone_from(&name);
-        notices.push(match library.save_variant(&named) {
-            Ok(()) => format!("SAVED AS {name}"),
+        // The forged map it is played on belongs to it: it comes back with the rules.
+        let whole = Creation { game: Some(named.clone()), ..Creation::of(picked) };
+        notices.push(match library.save_game(&whole) {
+            Ok(()) => format!("SAVED AS {}", whole.title()),
             Err(error) => format!("COULD NOT SAVE: {error}").to_uppercase(),
         });
         set(named);
@@ -103,7 +105,6 @@ fn actions(
             Act::Back if matches!(*screen, Screen::Games | Screen::RuleBook) => {
                 request.0 = Some(Act::Go(screen.clone()));
                 *screen = Screen::Lobby;
-                book.sure = None;
             }
             Act::Go(Screen::Games) => {
                 library.refresh();
@@ -114,33 +115,25 @@ fn actions(
                 request.0 = Some(Act::Custom(CustomAct::Tab(book.tab as u8)));
             }
             Act::Tab(step) if *screen == Screen::Games => {
-                let pages = library.variants.len().div_ceil(SAVED).max(1);
+                let pages = library.games.len().div_ceil(SAVED).max(1);
                 book.page = (book.page as i32 + step).rem_euclid(pages as i32) as usize;
             }
             Act::Custom(CustomAct::Tab(tab)) => book.tab = *tab as usize % Tab::ALL.len(),
+            // Anyone may pick, unless the host keeps that to themselves (and then says so).
+            Act::Custom(act @ (CustomAct::Preset(_) | CustomAct::Saved(_))) => {
+                let what = match act {
+                    CustomAct::Preset(i) => presets().get(*i as usize).cloned().map(Creation::game),
+                    CustomAct::Saved(i) => library.games.get(*i as usize).cloned(),
+                    _ => None,
+                };
+                if let Some(what) = what {
+                    bring.push(what);
+                    request.0 = Some(Act::Go(Screen::Games));
+                    *screen = Screen::Lobby;
+                }
+            }
             Act::Custom(act) if host => {
-                let sure = book.sure.take();
                 match act {
-                    CustomAct::Preset(i) => {
-                        if let Some(variant) = presets().get(*i as usize) {
-                            set(variant.clone());
-                            request.0 = Some(Act::Go(Screen::Games));
-                            *screen = Screen::Lobby;
-                        }
-                    }
-                    CustomAct::Saved(i) => {
-                        if let Some(variant) = library.variants.get(*i as usize) {
-                            set(variant.clone());
-                            request.0 = Some(Act::Go(Screen::Games));
-                            *screen = Screen::Lobby;
-                        }
-                    }
-                    CustomAct::Forget(i) if sure == Some(*i) => {
-                        if let Some(name) = library.variants.get(*i as usize).map(|v| v.name.clone()) {
-                            library.delete_variant(&name);
-                        }
-                    }
-                    CustomAct::Forget(i) => book.sure = Some(*i),
                     CustomAct::Game(step) => {
                         let at = Game::ALL.iter().position(|g| current.as_ref().is_some_and(|c| c.game == *g)).unwrap_or(0) as i32;
                         set(Variant::of(Game::ALL[(at + *step as i32).rem_euclid(Game::ALL.len() as i32) as usize]));
@@ -160,12 +153,15 @@ fn actions(
                         let name = current.as_ref().map_or("", |c| &c.name);
                         naming.begin(Naming::Variant, name, &mut screen);
                     }
-                    CustomAct::Tab(_) => {}
+                    CustomAct::Tab(_) | CustomAct::Preset(_) | CustomAct::Saved(_) => {}
                 }
             }
             _ => continue,
         }
         dirty.0 = true;
+    }
+    for what in bring {
+        orders.write(CommandEvent { player: me, command: PlayerCommand::Custom(CustomOrder::Bring(what)) });
     }
 }
 
@@ -219,11 +215,13 @@ fn heading() -> Node {
     Node { position_type: PositionType::Absolute, top: Val::Px(14.0), left: Val::Px(24.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() }
 }
 
-pub fn build_games(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Screen>, book: Res<Book>, library: Res<Library>, controls: Res<Controls>, rules: Option<Res<Rules>>, state: Option<Res<MatchState>>, focused: Res<ui::Focused>, mut request: ResMut<FocusRequest>) {
+#[allow(clippy::too_many_arguments)]
+pub fn build_games(mut commands: Commands, sharing: Res<Sharing>, role: Res<NetRole>, dirty: Res<UiDirty>, screen: Res<Screen>, book: Res<Book>, library: Res<Library>, controls: Res<Controls>, rules: Option<Res<Rules>>, state: Option<Res<MatchState>>, focused: Res<ui::Focused>, mut request: ResMut<FocusRequest>) {
     let (Screen::Games, true, Some(rules), Some(state)) = (&*screen, dirty.0, rules, state) else { return };
     let current = state.selected_rules(&rules).custom.clone().unwrap_or_default();
+    let locked = *role == NetRole::Client && state.selected_rules(&rules).host_picks;
     let presets = presets();
-    if request.0.is_none() && !matches!(focused.0, Some(Act::Custom(_))) {
+    if request.0.is_none() && !matches!(focused.0, Some(Act::Custom(_) | Act::Share(_))) {
         request.0 = presets.iter().position(|p| *p == current).map(|i| Act::Custom(CustomAct::Preset(i as u8)));
     }
     let mut order = Order::default();
@@ -231,7 +229,12 @@ pub fn build_games(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Scre
     ui::root(&mut commands, 0.55).with_children(|root| {
         root.spawn(heading()).with_children(|top| {
             ui::label(top, "CUSTOM GAMES", 30.0, ui::TEXT);
-            ui::label(top, "PICK ONE, THEN CHANGE ANY RULE OF IT WITH RULES IN THE LOBBY.", 14.0, ui::ACCENT);
+            let note = match (*role == NetRole::Client, locked) {
+                (true, true) => "THE HOST PICKS HERE. SEND THEM ONE OF YOURS WITH MORE.",
+                (true, false) => "PICK ONE AND EVERYONE HERE PLAYS IT. YOURS TOO.",
+                _ => "PICK ONE, THEN CHANGE ANY RULE OF IT WITH RULES IN THE LOBBY.",
+            };
+            ui::label(top, note, 14.0, if locked { ui::WARN } else { ui::ACCENT });
         });
         root.spawn(column(Some(24.0), None, 84.0, 800.0)).with_children(|list| {
             ui::label(list, "READY-MADE", 14.0, ui::ACCENT);
@@ -249,25 +252,38 @@ pub fn build_games(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Scre
             info.spawn((InfoLine(1), Text::new(""), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ui::ACCENT)));
         });
         root.spawn(column(None, Some(24.0), 84.0, 410.0)).with_children(|list| {
-            let pages = library.variants.len().div_ceil(SAVED).max(1);
+            let pages = library.games.len().div_ceil(SAVED).max(1);
             let page = book.page.min(pages - 1);
             ui::label(list, "YOURS", 14.0, ui::ACCENT);
-            if library.variants.is_empty() {
-                ui::label(list, "NONE YET: CHANGE THE RULES OF A GAME AND SAVE IT.", 14.0, ui::DIM);
+            if library.games.is_empty() {
+                ui::label(list, "NONE YET: CHANGE THE RULES OF A GAME AND SAVE IT, OR PASTE A FRIEND'S CODE.", 14.0, ui::DIM);
             }
-            for (i, variant) in library.variants.iter().enumerate().skip(page * SAVED).take(SAVED) {
+            for (i, saved) in library.games.iter().enumerate().skip(page * SAVED).take(SAVED) {
+                let Some(variant) = &saved.game else { continue };
+                let name = if saved.map.is_some() { format!("{} + MAP", variant.name) } else { variant.name.clone() };
                 let row = (i - page * SAVED) as i32;
                 list.spawn(Node { column_gap: Val::Px(6.0), ..default() }).with_children(|line| {
-                    ui::slim_at(line, order, variant.name.clone(), Act::Custom(CustomAct::Saved(i as u16)), None, *variant == current, Val::Px(276.0), Some(IVec2::new(3, row)));
-                    let sure = book.sure == Some(i as u16);
-                    ui::slim_at(line, order, if sure { "SURE?" } else { "DELETE" }, Act::Custom(CustomAct::Forget(i as u16)), None, false, Val::Px(100.0), Some(IVec2::new(4, row)));
+                    ui::slim_at(line, order, name, Act::Custom(CustomAct::Saved(i as u16)), None, *variant == current, Val::Px(276.0), Some(IVec2::new(3, row)));
+                    ui::slim_at(line, order, "MORE", Act::Share(ShareAct::Game(i as u16)), None, false, Val::Px(100.0), Some(IVec2::new(4, row)));
                 });
             }
-            let row = SAVED as i32;
+            // (No gaps in the grid: down from a short list has to lead here, not over to the left.)
+            let mut row = library.games.len().saturating_sub(page * SAVED).min(SAVED) as i32;
             if pages > 1 {
                 ui::slim_at(list, order, format!("PAGE   <  {} OF {pages}  >", page + 1), Act::Tab(1), Some(Act::Tab(-1)), false, Val::Percent(100.0), Some(IVec2::new(3, row)));
+                row += 1;
             }
-            ui::slim_at(list, order, "BACK", Act::Back, None, false, Val::Percent(100.0), Some(IVec2::new(3, row + 1)));
+            let mut item = |text: String, act: Act, row: i32| ui::slim_at(list, order, text, act, None, false, Val::Percent(100.0), Some(IVec2::new(3, row)));
+            item(sharing.inbox_label(), Act::Share(ShareAct::Inbox), row);
+            item("PASTE A CODE".into(), Act::Share(ShareAct::Paste), row + 1);
+            let picked = state.selected_rules(&rules);
+            if picked.custom.is_some() || picked.forge.is_some() {
+                item("KEEP OR SHARE WHAT IS PICKED".into(), Act::Share(ShareAct::Picked), row + 2);
+            }
+            item("BACK".into(), Act::Back, row + 3);
+            if !sharing.note.is_empty() {
+                ui::label(list, sharing.note.clone(), 13.0, ui::WARN);
+            }
         });
         root.spawn(Node { position_type: PositionType::Absolute, bottom: Val::Px(10.0), left: Val::Px(24.0), ..default() }).with_children(|line| {
             let hint = if controls.gamepad { format!("({}) PLAY IT    ({}) BACK", controls.menu_pad(GamepadButton::South), controls.menu_pad(GamepadButton::East)) } else { "CLICK OR ENTER: PLAY IT    ESC OR RIGHT CLICK: BACK".into() };
@@ -290,13 +306,19 @@ pub fn explain(rules: Option<Res<Rules>>, state: Option<Res<MatchState>>, screen
     let say = |variant: &Variant| (format!("{}   -   {}", variant.game.title(), variant.game.blurb()), changes(variant, 7));
     let (first, second) = match &focused.0 {
         Some(Act::Custom(CustomAct::Preset(i))) => presets().get(*i as usize).map(say).unwrap_or_default(),
-        Some(Act::Custom(CustomAct::Saved(i) | CustomAct::Forget(i))) => library.variants.get(*i as usize).map(say).unwrap_or_default(),
+        Some(Act::Custom(CustomAct::Saved(i)) | Act::Share(ShareAct::Game(i))) => library.games.get(*i as usize).and_then(|c| Some((c.game.as_ref()?, c.map.as_ref()))).map(|(game, map)| {
+            let (first, second) = say(game);
+            (first, map.map_or(second.clone(), |m| format!("ON THE FORGED MAP {}   {second}", m.name)))
+        }).unwrap_or_default(),
+        Some(Act::Share(ShareAct::Paste)) => ("COPIED A FRIEND'S CODE FROM A CHAT? THIS OPENS THE GAME OR MAP IN IT.".into(), String::new()),
+        Some(Act::Share(ShareAct::Inbox)) => ("GAMES AND MAPS THE OTHERS SENT YOU.".into(), String::new()),
+        Some(Act::Share(ShareAct::Picked)) => ("SAVE A COPY OF THE GAME AND MAP IN THE LOBBY NOW, OR COPY THEM AS A CODE.".into(), String::new()),
         Some(Act::Custom(CustomAct::Step(opt, _))) => {
             let def = &OPTIONS[*opt as usize];
             (def.help.to_uppercase(), format!("{}   AS IT COMES: {}", def.name, def.values[def.default as usize].0))
         }
         Some(Act::Custom(CustomAct::Reset)) => ("EVERY RULE BACK TO HOW THE GAME COMES.".into(), String::new()),
-        Some(Act::Custom(CustomAct::Save)) => ("KEEP THESE RULES UNDER A NAME, TO PLAY THEM AGAIN.".into(), String::new()),
+        Some(Act::Custom(CustomAct::Save)) => ("KEEP THESE RULES UNDER A NAME, TO PLAY THEM AGAIN.".into(), "A FORGED MAP THAT IS PICKED IS SAVED WITH THEM.".to_string()),
         _ => rules.zip(state).and_then(|(rules, state)| state.selected_rules(&rules).custom.as_ref().map(|v| (v.game.blurb().to_string(), "GREEN: CHANGED FROM HOW THE GAME COMES.".to_string()))).unwrap_or_default(),
     };
     for (line, mut text) in &mut lines {

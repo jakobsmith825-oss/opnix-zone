@@ -478,6 +478,7 @@ pub fn horde_rules(_seed: u64) -> Rules {
         run: Default::default(),
         forge: None,
         forging: false,
+        host_picks: false,
         custom: None,
         time_limit: 0.0,
         no_bots: false,
