@@ -49,7 +49,13 @@ pub struct Settings {
     pub fov: f32,
     pub shake: f32,
     /// 0 low, 1 medium, 2 high.
+    /// 0 lowest to 3 high.
     pub quality: u8,
+    /// The 3D picture's size against the window's.
+    pub sharpness: f32,
+    /// Give up detail when it does not run smoothly, and how many steps so far.
+    pub auto_detail: bool,
+    pub slack: u8,
     pub fullscreen: bool,
     pub vsync: bool,
     pub ghost: bool,
@@ -57,7 +63,13 @@ pub struct Settings {
     pub show_splits: bool,
     pub show_tips: bool,
     pub hardcore: bool,
-    pub brakes: bool,
+    /// 0: every marble alike, for times that compare. 1: each its own nature. 2: as set below.
+    pub handling: u8,
+    pub feel_weight: f32,
+    pub feel_push: f32,
+    pub feel_stop: f32,
+    pub feel_air: f32,
+    pub feel_grip: f32,
     pub outline: f32,
     pub marble_light: bool,
     pub landing_ring: bool,
@@ -115,7 +127,10 @@ impl Default for Settings {
             camera_distance: 1.0,
             fov: 75.0,
             shake: 1.0,
-            quality: 2,
+            quality: 3,
+            sharpness: 1.0,
+            auto_detail: true,
+            slack: 0,
             fullscreen: false,
             vsync: true,
             ghost: true,
@@ -123,7 +138,12 @@ impl Default for Settings {
             show_splits: true,
             show_tips: true,
             hardcore: false,
-            brakes: false,
+            handling: 0,
+            feel_weight: 1.0,
+            feel_push: 1.0,
+            feel_stop: 1.0,
+            feel_air: 1.0,
+            feel_grip: 1.0,
             outline: 0.3,
             marble_light: true,
             landing_ring: true,
@@ -146,7 +166,7 @@ impl Default for Settings {
             look_y: 1.0,
             swap_x: false,
             swap_y: false,
-            look_smooth: 0.3,
+            look_smooth: 0.0,
             look_deadzone: 0.12,
             look_curve: 0.35,
             swap_sticks: false,
@@ -154,7 +174,7 @@ impl Default for Settings {
             mouse_swap_y: false,
             swing: 0,
             swing_speed: 1.0,
-            follow_after: 1.2,
+            follow_after: 0.9,
             levels_out: true,
             edit_guide: 2,
             marbles: [0, 1, 2, 1],
@@ -167,8 +187,12 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
+        Self::read(&home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default())
+    }
+
+    fn read(text: &str) -> Self {
         let mut s = Self::default();
-        let text = home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default();
+        let mut version = 1;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let four = || {
@@ -177,13 +201,29 @@ impl Settings {
                 out
             };
             match key {
+                "version" => version = value.parse().unwrap_or(1),
                 "name" => s.name = value.chars().filter(char::is_ascii_graphic).take(12).collect(),
+                "slack" => s.slack = value.parse().unwrap_or(0),
                 "marbles" => s.marbles = four(),
                 "trails" => s.trails = four(),
                 _ => match SETTINGS.iter().find(|o| o.id == key) {
                     Some(o) => o.load(&mut s, value),
                     None => s.controls.load_line(key, value),
                 },
+            }
+        }
+        if version < 2 && !text.is_empty() {
+            // One build had a slower, softer camera to begin with, and the stick's speed apart
+            // from the mouse's. What was never touched goes back to how it felt before.
+            // (A lower quality has been put below the others since.)
+            if text.contains("\nquality=") {
+                s.quality += 1;
+            }
+            let plain = Self::default();
+            if (s.look_smooth - 0.3).abs() < 0.01 { s.look_smooth = plain.look_smooth }
+            if (s.follow_after - 1.2).abs() < 0.01 { s.follow_after = plain.follow_after }
+            for speed in [&mut s.look_x, &mut s.look_y] {
+                if *speed == 1.0 { *speed = s.camera_speed }
             }
         }
         s
@@ -193,7 +233,7 @@ impl Settings {
         let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
         let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
-        let text = format!("name={}\n{knobs}marbles={}\ntrails={}\n{}", self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
+        let text = format!("version=2\nslack={}\nname={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
         write(&path, text.as_bytes());
     }
 }
@@ -241,6 +281,16 @@ pub fn key(level: &Level, campaign: bool) -> String {
     let bare = Level { par: 0, author: String::new(), ..level.clone() };
     let hash = bare.to_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
     format!("own-{hash:016x}")
+}
+
+/// Where the times of marbles with powers go: they are not the plain ones' to beat.
+pub fn powered(key: &str) -> String {
+    format!("pow-{key}")
+}
+
+/// And of marbles set up by the player: no medals there.
+pub fn felt(key: &str) -> String {
+    format!("feel-{key}")
 }
 
 impl Profile {
@@ -293,21 +343,27 @@ impl Profile {
     }
 
     pub fn medal(&self, index: usize) -> Option<Medal> {
-        let level = &campaign::all()[index].level;
-        let best = self.records.get(&key(level, true))?.best;
-        if best == 0 { None } else { Medal::earned(best, level.par) }
+        self.medal_of(&campaign::all()[index].level)
+    }
+
+    /// The better of plain and with powers, which stop at gold.
+    pub fn medal_of(&self, level: &Level) -> Option<Medal> {
+        let k = key(level, true);
+        let earned = |k: &str| self.records.get(k).filter(|r| r.best > 0).and_then(|r| Medal::earned(r.best, level.par));
+        earned(&k).max(earned(&powered(&k)).map(|m| m.min(Medal::Gold)))
     }
 
     pub fn tally(&self) -> Tally {
         let mut t = Tally::default();
         for (i, entry) in campaign::all().iter().enumerate() {
-            let Some(r) = self.records.get(&key(&entry.level, true)) else { continue };
-            t.relics += r.relic as u32;
-            if r.best == 0 {
+            let k = key(&entry.level, true);
+            let both = [self.records.get(&k), self.records.get(&powered(&k)), self.records.get(&felt(&k))];
+            t.relics += both.iter().flatten().any(|r| r.relic) as u32;
+            if both.iter().flatten().all(|r| r.best == 0) {
                 continue;
             }
             t.worlds[i / LEVELS_PER_WORLD] += 1;
-            if let Some(medal) = Medal::earned(r.best, entry.level.par) {
+            if let Some(medal) = self.medal_of(&entry.level) {
                 t.medals += medal as u32 + 1;
                 t.golds += (medal >= Medal::Gold) as u32;
                 t.platinums += (medal == Medal::Platinum) as u32;
@@ -402,6 +458,29 @@ pub fn delete_level(file: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_camera_comes_back_but_what_was_chosen_stays() {
+        let old = Settings::read("camera_speed=1.5\nlook_x=1\nlook_y=0.6\nlook_smooth=0.3\nfollow_after=1.2\n");
+        assert_eq!((old.look_x, old.look_y, old.look_smooth, old.follow_after), (1.5, 0.6, 0.0, 0.9));
+        let new = Settings::read("version=2\nlook_smooth=0.3\nlook_x=1\ncamera_speed=1.5\n");
+        assert_eq!((new.look_smooth, new.look_x), (0.3, 1.0));
+        // Untouched sliders are the standard marble.
+        assert!(crate::natures::Nature::own_feel(&new).plain());
+    }
+
+    #[test]
+    fn only_the_standard_marble_earns_everything() {
+        let par = campaign::all()[0].level.par;
+        let k = key(&campaign::all()[0].level, true);
+        let medal = |key: &str| {
+            let mut p = Profile::default();
+            p.enter(key, par, Vec::new(), false);
+            assert_eq!(p.tally().worlds[0], 1);
+            p.medal(0)
+        };
+        assert_eq!((medal(&k), medal(&powered(&k)), medal(&felt(&k))), (Some(Medal::Platinum), Some(Medal::Gold), None));
+    }
 
     #[test]
     fn profiles_survive_and_best_times_only_get_better() {

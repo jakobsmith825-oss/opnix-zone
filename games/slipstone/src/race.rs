@@ -1,6 +1,7 @@
 //! Running a level: racers, the clock, ghosts, medals and the camera that follows it all.
 
 use crate::{
+    natures::{Nature, PLAIN},
     campaign::{self, Medal},
     controls::{Hold, Inputs, Play},
     fx::Sparks,
@@ -41,6 +42,8 @@ pub enum Source {
     Marathon { world: usize, at: usize, sum: u32 },
     /// A level of yours, by file.
     Own(String),
+    /// A map that was earned.
+    Bonus(usize),
     /// Straight from the editor.
     Test,
     /// Several players at this screen.
@@ -57,6 +60,12 @@ pub enum Phase {
     Going,
     /// Seconds since it was over.
     Done(f32),
+}
+
+impl Source {
+    pub fn official(&self) -> bool {
+        matches!(self, Source::Campaign(_) | Source::Marathon { .. } | Source::Bonus(_))
+    }
 }
 
 pub struct Ghost {
@@ -91,6 +100,8 @@ pub struct Run {
     pub source: Source,
     pub level: Level,
     pub key: String,
+    /// As in the settings: 0 standard, 1 marble powers, 2 the player's own.
+    pub handling: u8,
     pub phase: Phase,
     pub paused: bool,
     pub record: Record,
@@ -114,6 +125,7 @@ impl Default for Run {
             source: Source::Demo,
             level: Level::default(),
             key: String::new(),
+            handling: 0,
             phase: Phase::Ready,
             paused: false,
             record: Record::default(),
@@ -131,7 +143,12 @@ impl Default for Run {
 
 impl Run {
     pub fn solo(&self) -> bool {
-        matches!(self.source, Source::Campaign(_) | Source::Marathon { .. } | Source::Own(_) | Source::Test)
+        matches!(self.source, Source::Campaign(_) | Source::Marathon { .. } | Source::Own(_) | Source::Bonus(_) | Source::Test)
+    }
+
+    /// One of the game's own levels: records go by its name.
+    pub fn official(&self) -> bool {
+        self.source.official()
     }
 }
 
@@ -267,6 +284,7 @@ fn launch(
     mut sprung: ResMut<Sprung>,
     settings: Res<Settings>,
     profile: Res<Profile>,
+    club: Res<crate::online::Club>,
     old: Query<Entity, With<Racer>>,
 ) {
     let Some(order) = launches.read().last().cloned() else { return };
@@ -288,10 +306,27 @@ fn launch(
     } else {
         stage.show(&order.level, order.players.len().max(1), false);
     }
-    let campaign = matches!(order.source, Source::Campaign(_) | Source::Marathon { .. });
-    let key = save::key(&order.level, campaign);
+    // Marathons and an author's own time are standard; a room decides for everyone in it.
+    let handling = match order.source {
+        Source::Demo | Source::Marathon { .. } | Source::Test => 0,
+        Source::Online => club.room.powers as u8,
+        _ => settings.handling,
+    };
+    let nature = |design: u8| match handling {
+        1 => crate::natures::nature(design),
+        2 => Nature::own_feel(&settings),
+        _ => PLAIN,
+    };
+    // A marble that rolls like the standard one is the standard one.
+    let handling = if order.players.len() == 1 && nature(settings.marbles[0]) == (Nature { role: nature(settings.marbles[0]).role, about: nature(settings.marbles[0]).about, ..PLAIN }) { 0 } else { handling };
+    let mut key = save::key(&order.level, order.source.official());
+    match handling {
+        1 => key = save::powered(&key),
+        2 => key = save::felt(&key),
+        _ => {}
+    }
     let scores = if order.again { run.scores } else { [0; MAX_SEATS] };
-    *run = Run { source: order.source.clone(), key, scores, rounds: run.rounds, from: order.from, ..default() };
+    *run = Run { source: order.source.clone(), key, handling, scores, rounds: run.rounds, from: order.from, ..default() };
     run.record = profile.record(&run.key);
     run.level = order.level;
     let several = matches!(run.source, Source::Versus | Source::Online);
@@ -305,6 +340,7 @@ fn launch(
         let (design, trail) = (settings.marbles[seat % 4], settings.trails[seat % 4]);
         let name = if several && order.players.len() > 1 { format!("PLAYER {}", seat + 1) } else { settings.name.clone() };
         let mut racer = Racer::new(&stage.course, Some(seat), *hold, &name, design, trail);
+        racer.run.nature = nature(design);
         line_up(&mut racer, seat, order.players.len());
         if let Some((at, facing)) = run.from {
             (racer.run.pos, racer.run.facing) = (at + Vec3::Y, facing);
@@ -347,7 +383,7 @@ fn house(index: usize) -> Option<Vec<Vec3>> {
 }
 
 pub fn demo_pilot(level: &Level) -> Option<Pilot<'static>> {
-    let entry = campaign::all().iter().find(|e| e.level.name == level.name)?;
+    let entry = campaign::all().iter().chain(campaign::bonus()).find(|e| e.level.name == level.name)?;
     Some(Pilot::new(&entry.route, 0.9))
 }
 
@@ -404,7 +440,7 @@ fn steer(
             racer.held = play.jump || play.power;
             (play.jump, play.power) = (false, false);
         }
-        learn(&mut profile, &play, racer.run.power.is_some(), time.delta_secs(), &mut taught);
+        learn(&mut profile, &play, racer.run.power.is_some() || racer.run.nature.own.is_some(), time.delta_secs(), &mut taught);
         let mut yaw = 0.0;
         for mut rig in &mut rigs {
             if rig.seat == seat {
@@ -452,7 +488,6 @@ fn steer(
             continue;
         }
         let push = Quat::from_rotation_y(yaw) * Vec3::new(play.roll.x, 0.0, -play.roll.y);
-        racer.run.brakes = settings.brakes;
         racer.drive = Drive { dir: Vec2::new(push.x, push.z), jump: play.jump, power: play.power };
         let moving = play.roll.length() > 0.1 || play.jump;
         if run.phase == Phase::Ready && moving {
@@ -825,7 +860,9 @@ fn react(
         for (_, mut racer, _) in &mut racers {
             if racer.run.finished.is_some() || racer.run.falls > 2 {
                 let level = &course.level;
+                let nature = racer.run.nature;
                 racer.run = Runner::new(&course);
+                racer.run.nature = nature;
                 racer.was = (racer.run.pos, racer.run.rot);
                 racer.pilot = demo_pilot(level);
             }
@@ -851,8 +888,10 @@ fn finish(run: &mut Run, profile: &mut Profile, racer: &mut Racer, seat: usize, 
     }
     // Test drives of the editor are entered too: that is how a level gets its author's time.
     let before = run.record.best;
-    let had = (before > 0).then(|| Medal::earned(before, run.level.par)).flatten();
-    let medal = Medal::earned(ms, run.level.par);
+    let (handling, par) = (run.handling, run.level.par);
+    let earned = |ms: u32| Medal::with(ms, par, handling);
+    let had = (before > 0).then(|| earned(before)).flatten();
+    let medal = earned(ms);
     let splits = racer.run.splits.iter().map(|(_, ms)| *ms).collect();
     let best = racer.pilot.is_none() && run.source != Source::Test && profile.enter(&run.key, ms, splits, racer.run.relic);
     if best {
@@ -980,7 +1019,7 @@ fn seats(
     racers: Query<&Racer>,
     mut rigs: Query<(Entity, &Rig, &mut Camera)>,
     windows: Query<&Window>,
-    settings: Res<Settings>,
+    picture: Res<crate::picture::Picture>,
     scene: Res<Scene>,
 ) {
     let count = if *scene == Scene::Edit { 1 } else { racers.iter().filter_map(|r| r.seat).max().map_or(1, |m| m + 1) };
@@ -992,11 +1031,13 @@ fn seats(
     }
     for seat in 0..count {
         if have == 0 || !rigs.iter().any(|(_, r, _)| r.seat == seat) {
-            spawn_camera(&mut commands, seat, &settings);
+            spawn_camera(&mut commands, seat);
         }
     }
     let Ok(window) = windows.single() else { return };
-    let whole = window.physical_size();
+    // (The cameras may be drawing something smaller than the window.)
+    let scale = if picture.scale < 0.99 { picture.scale } else { 1.0 };
+    let whole = (window.physical_size().as_vec2() * scale).as_uvec2();
     if whole.x < 8 || whole.y < 8 {
         return;
     }
@@ -1022,7 +1063,7 @@ fn seats(
     }
 }
 
-fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
+fn spawn_camera(commands: &mut Commands, seat: usize) {
     commands.spawn((
         Camera3d::default(),
         Camera { hdr: true, order: seat as isize, ..default() },
@@ -1031,7 +1072,6 @@ fn spawn_camera(commands: &mut Commands, seat: usize, settings: &Settings) {
         ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },
         RenderLayers::from_layers(&[0, seat + 1]),
         Rig { seat, yaw: 0.0, pitch: 0.42, idle: 9.0, focus: Vec3::ZERO, reach: 0.0, cuts: None, shake: 0.0, fov: 0.0, up: 0.0, sweep: Vec2::ZERO, owed: 0.0 },
-        if settings.quality == 0 { Msaa::Off } else { Msaa::Sample4 },
         Transform::from_xyz(0.0, 4.0, 9.0),
     ));
 }

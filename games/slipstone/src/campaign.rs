@@ -3,7 +3,8 @@
 
 use crate::{
     geometry,
-    level::{Kind, Level, Piece, Skin},
+    level::{Kind, Laws, Level, Piece, Skin},
+    marbles::Need,
     pilot::{Act, Way},
 };
 use bevy::prelude::*;
@@ -1217,7 +1218,7 @@ fn comet_tail() -> Entry {
 
 /// Best time of the pilot in every level, in milliseconds: the platinum time. Printed by
 /// `cargo test -p slipstone --test campaign -- --nocapture`; a test keeps them honest.
-const TIMES: [u32; 50] = [8567, 13873, 11430, 10979, 16347, 15366, 15250, 12972, 13450, 15230, 10011, 21053, 18956, 13684, 13025, 11984, 21015, 23898, 17686, 25419, 10397, 16723, 11371, 8036, 10566, 12544, 10594, 15227, 17373, 18959, 15420, 11157, 14786, 10911, 23796, 25068, 11409, 18343, 18715, 25072, 11148, 14590, 18255, 13521, 23656, 14332, 17958, 24877, 24094, 32575];
+const TIMES: [u32; 50] = [8567, 13873, 11430, 10979, 16347, 15366, 15250, 12972, 13450, 15230, 10011, 21053, 18956, 13684, 14773, 11984, 21015, 23898, 17686, 25419, 10397, 16723, 12096, 8036, 10566, 12544, 10594, 15227, 17373, 18959, 15420, 11157, 14786, 10911, 23796, 25068, 11409, 18343, 18715, 25072, 11148, 14590, 18255, 13521, 23656, 14332, 17958, 24877, 24094, 32575];
 
 /// Every campaign level, in order.
 pub fn all() -> &'static [Entry] {
@@ -1240,6 +1241,146 @@ pub fn all() -> &'static [Entry] {
             })
             .collect()
     })
+}
+
+/// Maps that are earned like marbles, with rules of their own, and what each takes.
+pub const BONUS: [(u32, Need); 10] = [
+    (29583, Need::Medals(8)),
+    (13529, Need::Falls(10)),
+    (15685, Need::World(0)),
+    (16073, Need::Relics(4)),
+    (29959, Need::Built(1)),
+    (23175, Need::Golds(5)),
+    (20912, Need::World(2)),
+    (22961, Need::Marathons(1)),
+    (11865, Need::Relics(14)),
+    (26651, Need::Medals(90)),
+];
+
+pub fn bonus() -> &'static [Entry] {
+    static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let build: [fn() -> Entry; 10] = [small_step, bumper_crop, big_dipper, down_the_drain, copycat, loop_the_loop, slip_and_slide, cannon_circus, rebound, escape_speed];
+        build
+            .iter()
+            .zip(BONUS)
+            .map(|(build, (par, _))| {
+                let mut entry = build();
+                entry.level.par = par;
+                entry
+            })
+            .collect()
+    })
+}
+
+fn ruled(mut entry: Entry, gravity: i16, speed: i16, jump: i16, bounce: i16) -> Entry {
+    entry.level.laws = Laws { gravity, speed, jump, bounce };
+    entry
+}
+
+fn small_step() -> Entry {
+    let mut t = Track::new("SMALL STEP", "The whole map is on the moon. Jump early, land late.");
+    t.wide(16).flat(26).pace(13.0).gap(38, 2).flat(30).check().gap(36, -4).flat(30).right(20, 20).flat(24).check().gap(34, 4).flat(30).gap(36, -10).wide(20).flat(40).goal();
+    ruled(t.build(4), 26, 100, 90, 100)
+}
+
+fn bumper_crop() -> Entry {
+    let mut t = Track::new("BUMPER CROP", "They are not in your way. They are the way.");
+    t.wide(26).flat(20).flat(70).walls(70);
+    for row in 0..6 {
+        for i in 0..3 {
+            let shift = if row % 2 == 0 { 0 } else { 4 };
+            t.put(Kind::Bumper, [(i - 1) * 8 + shift, 0, -62 + row * 10], &[2, 20]);
+        }
+    }
+    let n = t.route.len();
+    t.route.truncate(n - 1);
+    t.speed = 10.0;
+    for row in 0..6 {
+        t.way_at([if row % 2 == 0 { 4 } else { 0 }, 0, -62 + row * 10], Act::Roll);
+    }
+    t.speed = 16.0;
+    t.way(Act::Roll);
+    t.wide(12).check().hill(-12, 30).flat(16).bend(1, 24, 34, -8).wide(24).flat(50).walls(50);
+    for (x, z) in [(-6, -40), (6, -40), (-6, -24), (6, -24), (-6, -8), (6, -8)] {
+        t.put(Kind::Bumper, [x, 0, z], &[4, 26]);
+    }
+    t.wide(12).flat(16).goal();
+    ruled(t.build(1), 100, 110, 100, 160)
+}
+
+fn big_dipper() -> Entry {
+    let mut t = Track::new("BIG DIPPER", "One hill. It is a big one.");
+    t.wide(14).flat(16).hill(-60, 80).flat(20).hill(24, 60).flat(8).hill(-30, 60).flat(20).check().bend(1, 34, 46, -6).hill(-24, 50).flat(24).relic([0, 9, -8]).ramp(6, 16).fly(50, -16).wide(20).flat(90).goal();
+    ruled(t.build(0), 100, 140, 100, 100)
+}
+
+fn down_the_drain() -> Entry {
+    let mut t = Track::new("DOWN THE DRAIN", "Round and round and down. Four times.");
+    t.pace(10.0).flat(24);
+    for n in 0..4 {
+        t.put(Kind::Funnel, [0, 0, 16], &[16, 10, 4]);
+        t.speed = 6.0;
+        t.way_at([0, -10, 16], Act::Roll);
+        t.at = t.spot([0, -20, 6]);
+        t.wide(20).flat(28).wide(10);
+        t.speed = 10.0;
+        t.flat(14);
+        if n < 3 {
+            t.check().right(20, 24).flat(12);
+        }
+    }
+    t.goal();
+    ruled(t.build(2), 100, 100, 100, 60)
+}
+
+fn copycat() -> Entry {
+    let mut t = Track::new("BUILDER'S YARD", "One of everything that moves. Take notes.");
+    t.flat(24).lift(14, 22).flat(20).check().piano(40, 2, 38).flat(16).logs(6, 6).flat(16).check().right(20, 26).flat(20).ferry(20, 4, 46).flat(20).pinwheel(18, 44, 2).flat(16).check();
+    t.bounce(16, 14, 6, 11.0).wide(16).flat(26).wide(10).left(20, 26).flat(24).dodge(Kind::Hammer, 8, &[14, 4, 65, 28, 0], 16).flat(26).goal().build(3)
+}
+
+fn loop_the_loop() -> Entry {
+    let mut t = Track::new("LOOP THE LOOP", "And again. And again. And again.");
+    t.flat(20);
+    for n in 0..6 {
+        t.flat(14).boost(8, 33).looped(9 + n % 3, if n % 2 == 0 { 1 } else { -1 }).flat(16);
+        if n == 2 {
+            t.check().bend(1, 30, 42, -10).bend(1, 30, 42, -10).flat(16);
+        }
+    }
+    t.goal().build(1)
+}
+
+fn slip_and_slide() -> Entry {
+    let mut t = Track::new("SLIP AND SLIDE", "Everything is ice. Everything.");
+    t.wide(16).flat(12);
+    t.skinned(Skin::Ice, |t| {
+        t.pace(12.0).hill(-6, 30).bend(1, 34, 40, -4).flat(20).bend(-1, 34, 40, -4).flat(20).check();
+        t.tube(8, 50, -8).flat(24).check().wave(50, -6, 2, 3).flat(20).tube(8, 40, -10).flat(30);
+    });
+    t.goal().build(2)
+}
+
+fn cannon_circus() -> Entry {
+    let mut t = Track::new("CANNON CIRCUS", "Your feet hardly touch the ground.");
+    t.flat(24);
+    t.pace(10.0).cannon(24, 45, 48, 0).wide(18).flat(46).check().wide(10).flat(24).cannon(30, 68, 50, 24).wide(20).flat(44).check().wide(10).flat(24).cannon(34, 34, 66, 0).wide(22).flat(80).check();
+    t.wide(10).flat(24).cannon(24, 45, 48, 0).wide(20).flat(70).goal().build(4)
+}
+
+fn rebound() -> Entry {
+    let mut t = Track::new("REBOUND", "Rubber, all of it. Land gently or not at all.");
+    t.wide(16).flat(22).bounce(16, 14, 8, 10.0).flat(28).bounce(18, 14, 12, 10.0).flat(28).check().right(24, 20).flat(16).bounce(20, 14, 16, 10.0).wide(20).flat(30).check().wide(12);
+    t.boost(6, 30).ramp(6, 14).fly(46, -30).wide(24).flat(70).goal();
+    ruled(t.build(0), 100, 100, 110, 140)
+}
+
+fn escape_speed() -> Entry {
+    let mut t = Track::new("ESCAPE SPEED", "No top speed. No excuses.");
+    t.wide(12).flat(20).boost(6, 44).flat(60).corkscrew(9, 60, 1).flat(50).check().boost(8, 46).looped(14, -1).flat(40).hill(-20, 70).flat(40).bend(1, 40, 50, 0).bend(1, 40, 50, 0).flat(30).check();
+    t.boost(6, 48).flat(50).corkscrew(9, 60, -1).flat(40).boost(8, 48).looped(15, 1).flat(40).ramp(7, 18).fly(70, -20).wide(24).flat(120).goal();
+    ruled(t.build(4), 100, 170, 100, 100)
 }
 
 /// Neither runs into itself nor comes back too close under or over an earlier stretch.
@@ -1320,6 +1461,15 @@ impl Medal {
         // Rounded to a tenth: easier to remember, easier to chase.
         let ms = par as u64 * [220, 150, 115, 100][self as usize] / 100;
         if self == Medal::Platinum { ms as u32 } else { (ms / 100 * 100) as u32 }
+    }
+
+    /// What a time is worth with this handling: all of them only for the standard marble.
+    pub fn with(ms: u32, par: u32, handling: u8) -> Option<Medal> {
+        match handling {
+            0 => Self::earned(ms, par),
+            1 => Self::earned(ms, par).map(|m| m.min(Medal::Gold)),
+            _ => None,
+        }
     }
 
     pub fn earned(ms: u32, par: u32) -> Option<Medal> {

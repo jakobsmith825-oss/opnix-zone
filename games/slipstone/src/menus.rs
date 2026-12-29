@@ -53,6 +53,8 @@ pub enum Page {
     Title,
     Worlds(Aim),
     Levels(Aim, usize),
+    /// The maps you earn.
+    Bonus(Aim),
     Results,
     Pause,
     /// Whose, and trails instead of marbles.
@@ -82,6 +84,9 @@ pub enum Act {
     Quit,
     Continue,
     Level(Aim, usize),
+    Extra(Aim, usize),
+    /// Marble powers in this room.
+    Powers,
     Own(Aim, String),
     Marathon(usize),
     Again,
@@ -238,12 +243,20 @@ fn next_level(profile: &Profile) -> usize {
     short(Some(Medal::Bronze)).or_else(|| short(Some(Medal::Gold))).or_else(|| short(Some(Medal::Platinum))).unwrap_or(0)
 }
 
+/// How marbles roll, right where a level is picked.
+fn handling(settings: &Settings) -> Item<Act> {
+    let n = SETTINGS.iter().position(|s| s.id == "handling").unwrap_or(0);
+    Item::new("HANDLING", Act::Set(n)).turns(SETTINGS[n].shown(settings)).color(GOLD)
+}
+
 /// The unlock closest to being won.
 fn next_prize(profile: &Profile) -> Option<(String, String, f32)> {
     let marbles = DESIGNS.iter().map(|d| (d.name, d.need, "MARBLE"));
     let trails = TRAILS.iter().map(|t| (t.name, t.need, "TRAIL"));
+    let maps = campaign::BONUS.iter().zip(campaign::bonus()).map(|(b, e)| (e.level.name.as_str(), b.1, "MAP"));
     marbles
         .chain(trails)
+        .chain(maps)
         .filter(|p| !p.1.met(profile))
         .map(|(name, need, what)| {
             let (have, want) = need.progress(profile);
@@ -308,6 +321,14 @@ fn level_side(profile: &Profile, level: &Level, campaign: bool, accent: Vec3) ->
         out.push(gap());
     }
     out.push(pair("YOUR BEST", if r.best > 0 { clock(r.best) } else { "-".into() }).color(GOLD));
+    let with = profile.record(&save::powered(&save::key(level, campaign))).best;
+    if with > 0 {
+        out.push(pair("WITH MARBLE POWERS", clock(with)).color(accent.lerp(INK, 0.3)));
+    }
+    let mine = profile.record(&save::felt(&save::key(level, campaign))).best;
+    if mine > 0 {
+        out.push(pair("WITH MY OWN HANDLING", clock(mine)).color(accent.lerp(INK, 0.3)));
+    }
     for (i, ms) in r.top.iter().enumerate().skip(1) {
         out.push(pair(format!("  {}.", i + 1), clock(*ms)).size(14.0).color(DIM.lerp(INK, 0.4)));
     }
@@ -358,6 +379,8 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 let value = if open { format!("{} / {LEVELS_PER_WORLD}", t.worlds[w]) } else { format!("{} MEDAL POINTS", info.medals) };
                 i(info.name, if open { Act::Go(Page::Levels(*aim, w)) } else { Act::Nothing }).value(value).lock(!open).color(look(w as u8).ui)
             }).collect();
+            let earned = campaign::BONUS.iter().filter(|b| b.1.met(profile)).count();
+            v.items.push(i("BONUS MAPS", Act::Go(Page::Bonus(*aim))).value(format!("{earned} / {} EARNED", campaign::BONUS.len())).color(GOLD));
             if *aim != Aim::Copy {
                 v.items.push(i("YOUR OWN LEVELS", Act::Go(Page::Workshop(*aim))));
             }
@@ -385,11 +408,37 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 let open = profile.tally().worlds[*w] as usize == LEVELS_PER_WORLD || std::env::var_os("SLIPSTONE_UNLOCK").is_some();
                 v.items.push(i("MARATHON", if open { Act::Marathon(*w) } else { Act::Nothing }).value(if open { "ALL IN A ROW" } else { "FINISH THEM ALL FIRST" }).lock(!open));
             }
+            if matches!(aim, Aim::Solo | Aim::Versus) {
+                v.items.push(handling(settings));
+            }
             v.side = if cursor < LEVELS_PER_WORLD {
                 level_side(profile, &campaign::all()[w * LEVELS_PER_WORLD + cursor].level, true, v.accent)
             } else {
-                vec![big("MARATHON", 26.0, INK), line("EVERY LEVEL OF THIS WORLD, ONE AFTER ANOTHER, ON ONE CLOCK"), gap(), pair("YOUR BEST", if profile.marathons[*w] > 0 { clock(profile.marathons[*w]) } else { "-".into() }).color(GOLD)]
+                vec![big("MARATHON", 26.0, INK), line("EVERY LEVEL OF THIS WORLD, ONE AFTER ANOTHER, ON ONE CLOCK. ALWAYS STANDARD HANDLING"), gap(), pair("YOUR BEST", if profile.marathons[*w] > 0 { clock(profile.marathons[*w]) } else { "-".into() }).color(GOLD)]
             };
+        }
+        Page::Bonus(aim) => {
+            v.title = "BONUS MAPS".into();
+            v.sub = "STRANGE RULES, JUST FOR FUN. EARN THEM ALL".into();
+            v.accent = GOLD;
+            v.shape = Shape::Cards(2);
+            v.items = campaign::bonus().iter().zip(campaign::BONUS).enumerate().map(|(n, (entry, (_, need)))| {
+                let open = need.met(profile) || std::env::var_os("SLIPSTONE_UNLOCK").is_some() || matches!(aim, Aim::Versus | Aim::Room);
+                let best = profile.record(&save::key(&entry.level, true)).best;
+                let item = i(&entry.level.name, if open { Act::Extra(*aim, n) } else { Act::Nothing }).lock(!open);
+                let item = item.value(if !open { "LOCKED".into() } else if best > 0 { clock(best) } else { "NEW".into() });
+                if let Some(m) = profile.medal_of(&entry.level) { item.color(medal_color(m)) } else { item.color(look(entry.level.world).ui) }
+            }).collect();
+            if matches!(aim, Aim::Solo | Aim::Versus) {
+                v.items.push(handling(settings));
+            }
+            if let Some((entry, (_, need))) = campaign::bonus().iter().zip(campaign::BONUS).nth(cursor) {
+                v.side = level_side(profile, &entry.level, true, look(entry.level.world).ui);
+                if !need.met(profile) {
+                    let (have, want) = need.progress(profile);
+                    v.side.extend([gap(), line(need.text()).color(GOLD), bar(have as f32 / want.max(1) as f32, GOLD), pair("", format!("{have} / {want}"))]);
+                }
+            }
         }
         Page::Results => results(&mut v, desk, racers),
         Page::Pause => {
@@ -403,7 +452,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             }
             v.items.extend([i("HOW TO PLAY", Act::Go(Page::HowTo(false))), i("SETTINGS", Act::Go(Page::Settings(0)))]);
             v.items.push(if run.source == Source::Online { i("LEAVE THE ROOM", Act::LeaveRoom) } else { i("LEAVE", Act::Leave) });
-            v.side = level_side(profile, &run.level, matches!(run.source, Source::Campaign(_) | Source::Marathon { .. }), accent);
+            v.side = level_side(profile, &run.level, run.official(), accent);
         }
         Page::Garage(seat, trails) => {
             v.title = if *trails { "TRAILS" } else { "MARBLES" }.into();
@@ -432,6 +481,20 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 v.side = vec![big(name, 32.0, INK), line(need.text()).color(if need.met(profile) { GOOD } else { GOLD })];
                 if !need.met(profile) {
                     v.side.extend([bar(have as f32 / want.max(1) as f32, accent), pair("", format!("{have} / {want}"))]);
+                }
+                if !*trails {
+                    // What it is like to roll.
+                    let nature = crate::natures::nature(cursor.min(DESIGNS.len() - 1) as u8);
+                    v.side.extend([gap(), big(nature.role, 20.0, accent.lerp(INK, 0.4)), line(nature.about)]);
+                    if let Some((power, wait)) = nature.own {
+                        v.side.push(pair(format!("OWN POWER: {}", power.title()), format!("EVERY {wait:.0} SEC")).color(GOLD));
+                    }
+                    for two in nature.traits().chunks(2) {
+                        v.side.push(pair(two[0].clone(), two.get(1).cloned().unwrap_or_default()).size(14.0).color(DESIGNS[cursor.min(DESIGNS.len() - 1)].color.lerp(INK, 0.5)));
+                    }
+                    if settings.handling != 1 {
+                        v.side.push(line("COUNTS WHEN HANDLING IS SET TO MARBLE POWERS").size(13.0).color(GOLD));
+                    }
                 }
             }
         }
@@ -623,6 +686,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                     i(if alone { "PRACTISE WHILE YOU WAIT" } else { "START NOW" }, Act::Go4),
                     i("AFTER EACH RACE", Act::After).turns(room.after.title()),
                     i("WHO PICKS THE MAP", Act::Open).turns(if room.open { "ANYONE" } else { "ONLY YOU" }),
+                    i("MARBLE POWERS", Act::Powers).turns(if room.powers { "ON" } else { "OFF" }),
                     i("COPY CODE", Act::CopyRoom),
                 ]);
                 if club.invite.is_some() {
@@ -737,7 +801,10 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
         } else {
             v.side.push(line(format!("{} BEHIND YOUR BEST", clock(o.ms.saturating_sub(o.before)))).color(DIM.lerp(INK, 0.5)));
         }
-        if let Some(next) = Medal::ALL.into_iter().find(|m| m.time(run.level.par) < o.ms) {
+        if run.handling > 0 {
+            v.side.push(line(if run.handling == 1 { "WITH MARBLE POWERS. PLATINUM NEEDS STANDARD HANDLING" } else { "WITH YOUR OWN HANDLING. MEDALS NEED THE STANDARD" }).size(13.0).color(DIM.lerp(INK, 0.4)));
+        }
+        if let Some(next) = Medal::ALL.into_iter().find(|m| m.time(run.level.par) < o.ms && Medal::with(m.time(run.level.par), run.level.par, run.handling) == Some(*m)) {
             v.side.push(pair(format!("{} AT {}", next.title(), clock(next.time(run.level.par))), format!("-{}", clock(o.ms - next.time(run.level.par)))).color(medal_color(next)));
         }
         if o.relic {
@@ -788,7 +855,8 @@ fn after_race(mut desk: Desk) {
     let profile = &mut *desk.profile;
     let marbles = DESIGNS.iter().enumerate().map(|(n, d)| (format!("m{n}"), d.need, format!("{} MARBLE", d.name)));
     let trails = TRAILS.iter().enumerate().map(|(n, t)| (format!("t{n}"), t.need, format!("{} TRAIL", t.name)));
-    for (id, need, name) in marbles.chain(trails).collect::<Vec<_>>() {
+    let maps = campaign::BONUS.iter().zip(campaign::bonus()).enumerate().map(|(n, (b, e))| (format!("b{n}"), b.1, format!("{} MAP", e.level.name)));
+    for (id, need, name) in marbles.chain(trails).chain(maps).collect::<Vec<_>>() {
         if need.met(profile) && !profile.seen.contains(&id) {
             profile.seen.push(id);
             if need != crate::marbles::Need::Free {
@@ -841,6 +909,12 @@ fn leave(desk: &mut Desk) {
             desk.pages.push(Page::Levels(Aim::Solo, n / LEVELS_PER_WORLD));
             desk.pages.stack.last_mut().unwrap().1 = n % LEVELS_PER_WORLD;
         }
+        Source::Bonus(n) => {
+            desk.pages.push(Page::Worlds(Aim::Solo));
+            desk.pages.stack.last_mut().unwrap().1 = WORLDS.len();
+            desk.pages.push(Page::Bonus(Aim::Solo));
+            desk.pages.stack.last_mut().unwrap().1 = n;
+        }
         Source::Own(file) => {
             desk.pages.push(Page::Workshop(Aim::Solo));
             desk.pages.push(Page::Mine(file));
@@ -854,7 +928,7 @@ fn leave(desk: &mut Desk) {
 fn obey(desk: &mut Desk, act: Act, by: i32) {
     let own = |file: &str| save::own_levels().into_iter().find(|l| l.0 == file).map(|l| l.1);
     let turn = if by == 0 { 1 } else { by };
-    if by != 0 && !matches!(act, Act::Set(_) | Act::World | Act::Law(_) | Act::Rounds | Act::Say | Act::After | Act::Open) {
+    if by != 0 && !matches!(act, Act::Set(_) | Act::World | Act::Law(_) | Act::Rounds | Act::Say | Act::After | Act::Open | Act::Powers) {
         return;
     }
     if !matches!(act, Act::Nothing) {
@@ -904,6 +978,15 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             if first {
                 desk.pages.home(Page::HowTo(false));
             }
+        }
+        Act::Extra(Aim::Solo, n) => {
+            desk.launch.write(Launch { source: Source::Bonus(n), level: campaign::bonus()[n].level.clone(), players: vec![Hold::Anything], from: None, again: false });
+            desk.pages.close();
+        }
+        Act::Extra(aim, n) => open_level(desk, aim, campaign::bonus()[n].level.clone(), None, None),
+        Act::Powers => {
+            let powers = !desk.club.room.powers;
+            desk.club.set_powers(powers);
         }
         Act::Level(aim, n) => open_level(desk, aim, campaign::all()[n].level.clone(), Some(n), None),
         Act::Own(aim, file) => {

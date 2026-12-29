@@ -40,14 +40,22 @@ macro_rules! pick {
 
 pub static SETTINGS: &[Setting] = &[
     // ---- Play
+    pick!(0, "HANDLING", handling, &["STANDARD", "MARBLE POWERS", "MY OWN"], "STANDARD: THE SAME FOR EVERYONE, FOR FAIR TIMES AND EVERY MEDAL. MARBLE POWERS: UP TO GOLD. MY OWN: THE SLIDERS BELOW, NO MEDALS"),
+    slide!(0, "MY OWN: WEIGHT", feel_weight, 0.5, 1.6, 0.05, "LIGHTER FLOATS AND JUMPS HIGHER, HEAVIER STAYS DOWN. NEEDS HANDLING ON MY OWN"),
+    slide!(0, "MY OWN: STEERING", feel_push, 0.5, 2.0, 0.1, "HOW QUICKLY IT SPEEDS UP, TURNS AND BRAKES. NEEDS HANDLING ON MY OWN"),
+    slide!(0, "MY OWN: STOPPING", feel_stop, 0.0, 5.0, 0.25, "HOW QUICKLY IT STOPS WHEN YOU LET GO. NEEDS HANDLING ON MY OWN"),
+    slide!(0, "MY OWN: STEERING IN THE AIR", feel_air, 0.0, 3.0, 0.1, "HOW FAR YOU CAN BEND A JUMP. NEEDS HANDLING ON MY OWN"),
+    slide!(0, "MY OWN: GRIP", feel_grip, 0.3, 2.0, 0.1, "LESS SLIDES, MORE HOLDS THE ROAD. NEEDS HANDLING ON MY OWN"),
     switch!(0, "RACE YOUR GHOST", ghost, "YOUR BEST RUN ROLLS ALONG BESIDE YOU"),
     switch!(0, "RACE THE HOUSE", house_ghost, "A GHOST OF THE RUN THAT SET THE PLATINUM TIME"),
     switch!(0, "SPLITS", show_splits, "AT EACH CHECKPOINT, HOW FAR AHEAD OR BEHIND YOUR BEST YOU ARE"),
     switch!(0, "TIPS WHILE PLAYING", show_tips, "SHOWS WHICH BUTTON DOES WHAT UNTIL YOU HAVE USED IT"),
     switch!(0, "FALLING STARTS OVER", hardcore, "A FALL PUTS YOU BACK AT THE START, CLOCK AND ALL. FOR SPEEDRUNS"),
-    switch!(0, "ASSIST: STRONG BRAKES", brakes, "LET GO AND THE MARBLE STOPS QUICKLY. TIMES STILL COUNT"),
     pick!(0, "BUTTON GUIDE IN THE EDITOR", edit_guide, &["OFF", "SHORT", "EVERYTHING"], "SHOWS WHAT EVERY BUTTON DOES WHILE YOU BUILD"),
     // ---- Picture
+    switch!(1, "KEEP IT SMOOTH", auto_detail, "WHEN THE COMPUTER CANNOT KEEP UP, DETAIL GOES DOWN BY ITSELF UNTIL IT CAN"),
+    pick!(1, "QUALITY", quality, &["LOWEST", "LOW", "MEDIUM", "HIGH"], "LOWEST IS FOR VERY OLD COMPUTERS: NO SHADOWS, GLOW OR LAMPS"),
+    slide!(1, "SHARPNESS", sharpness, 0.4, 1.0, 0.1, "LOWER DRAWS THE 3D PICTURE SMALLER: THE BIGGEST HELP FOR A WEAK GRAPHICS CHIP. TEXT STAYS SHARP"),
     slide!(1, "MARBLE OUTLINE", outline, 0.0, 1.0, 0.1, "A LINE ROUND THE MARBLE SO IT STANDS OUT. ZERO TURNS IT OFF"),
     switch!(1, "MARBLE LIGHT", marble_light, "THE MARBLE LIGHTS THE TRACK AROUND IT"),
     switch!(1, "LANDING RING", landing_ring, "IN THE AIR, A RING SHOWS WHERE YOU WILL COME DOWN"),
@@ -58,7 +66,6 @@ pub static SETTINGS: &[Setting] = &[
     slide!(1, "SPARKS", particles, 0.0, 1.0, 0.25, "SPARKS, DUST AND CONFETTI. FEWER IS FASTER"),
     switch!(1, "WEATHER", weather, "PETALS, RAIN, SNOW AND EMBERS IN THE AIR"),
     switch!(1, "SHADOWS", shadows, "TURN OFF ON SLOW COMPUTERS"),
-    pick!(1, "QUALITY", quality, &["LOW", "MEDIUM", "HIGH"], "SMOOTH EDGES, GLOW AND HOW MUCH IS IN THE AIR"),
     // ---- Screen
     switch!(2, "FULLSCREEN", fullscreen, "FILL THE WHOLE SCREEN"),
     switch!(2, "WAIT FOR SCREEN", vsync, "NO TEARING. OFF: A LITTLE QUICKER TO ANSWER"),
@@ -166,7 +173,8 @@ mod tests {
             let mut s = Settings::default();
             o.step(&mut s, -1);
             o.step(&mut s, -1);
-            if matches!(o.shape, Shape::Switch) {
+            // (Two flips cancel out, and what starts lowest can only go up.)
+            if (o.get)(&s) == (o.get)(&fresh) {
                 o.step(&mut s, 1);
             }
             assert_ne!((o.get)(&s), (o.get)(&fresh), "{} does nothing", o.id);

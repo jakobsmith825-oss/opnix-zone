@@ -111,6 +111,9 @@ pub struct Skies {
 /// Meshes and materials everything shares.
 #[derive(Resource)]
 pub struct Kit {
+    /// For sparks and snow, too small to be round.
+    pub crumb: Handle<Mesh>,
+    grain: bool,
     pub cube: Handle<Mesh>,
     pub ball: Handle<Mesh>,
     pub rough_ball: Handle<Mesh>,
@@ -216,7 +219,7 @@ fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materi
     let (arrows, belt) = (pad(false, Vec3::new(9.0, 3.6, 0.5)), pad(true, Vec3::new(0.7, 0.75, 0.9)));
     commands.insert_resource(Kit {
         cube: meshes.add(Cuboid::from_length(1.0)),
-        ball: meshes.add(Sphere::new(0.5).mesh().ico(5).unwrap()),
+        ball: meshes.add(Sphere::new(0.5).mesh().ico(4).unwrap()),
         rough_ball: meshes.add(Sphere::new(0.5).mesh().ico(2).unwrap()),
         torus: meshes.add(Torus { minor_radius: 0.09, major_radius: 1.0 }.mesh().minor_resolution(12).major_resolution(48)),
         thin_torus: meshes.add(Torus { minor_radius: 0.03, major_radius: 1.0 }.mesh().minor_resolution(8).major_resolution(48)),
@@ -232,10 +235,24 @@ fn make_kit(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materi
         cache: HashMap::new(),
         built: HashMap::new(),
         soft,
+        grain: true,
+        crumb: meshes.add(Sphere::new(0.5).mesh().ico(1).unwrap()),
     });
 }
 
 impl Kit {
+    /// With or without the fine relief of surfaces.
+    pub fn set_grain(&mut self, materials: &mut Assets<StandardMaterial>, grain: bool) {
+        if std::mem::replace(&mut self.grain, grain) == grain {
+            return;
+        }
+        for ((_, skin, _), handle) in &self.built {
+            if let (Some([_, normal, _]), Some(m), false) = (self.surfaces.get(skin), materials.get_mut(handle), *skin == Skin::Trim) {
+                m.normal_map_texture = grain.then(|| normal.clone());
+            }
+        }
+    }
+
     fn cached(&mut self, materials: &mut Assets<StandardMaterial>, key: String, make: impl FnOnce() -> StandardMaterial) -> Handle<StandardMaterial> {
         self.cache.entry(key).or_insert_with(|| materials.add(make())).clone()
     }
@@ -273,7 +290,7 @@ impl Kit {
     /// What a surface is drawn with in a world.
     pub fn surface(&mut self, materials: &mut Assets<StandardMaterial>, world: u8, skin: Skin, tint: u8) -> Handle<StandardMaterial> {
         let l = look(world);
-        let surfaces = &self.surfaces;
+        let (surfaces, grain) = (&self.surfaces, self.grain);
         self.built
             .entry((world, skin, tint))
             .or_insert_with(|| {
@@ -327,7 +344,7 @@ impl Kit {
                     alpha_mode: if clear { AlphaMode::Blend } else { AlphaMode::Opaque },
                     emissive_texture: (skin == Skin::Neon).then(|| map.clone()),
                     base_color_texture: Some(map.clone()),
-                    normal_map_texture: Some(normal.clone()),
+                    normal_map_texture: grain.then(|| normal.clone()),
                     metallic_roughness_texture: Some(rough.clone()),
                     metallic: metal,
                     perceptual_roughness: r,
@@ -539,7 +556,7 @@ fn move_models(stage: Res<Stage>, models: Query<&Model>, mut parts: Query<(&Part
         let boxes = m.boxes(&CourseWorld::default(), time);
         if let Some((_, pose)) = boxes.get(*n).or(boxes.first()) {
             *at = *pose;
-            *seen = Visibility::Inherited;
+            seen.set_if_neq(Visibility::Inherited);
         }
     }
 }
@@ -766,11 +783,11 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
                 _ => Vec3::new(0.2, 0.4, 1.0),
             };
             if p.kind == Kind::Magnet {
-                let (torus, thin, ball) = (b.kit.torus.clone(), b.kit.thin_torus.clone(), b.kit.ball.clone());
+                let (torus, thin) = (b.kit.torus.clone(), b.kit.thin_torus.clone());
                 let glow = b.glow(c, 5.0);
                 let hub = b.holder(at * put(0.0, 0.8, 0.0));
                 b.within(hub, |b| {
-                    b.add(&ball, glow.clone(), size(0.7, 0.7, 0.7));
+                    b.add(&b.kit.rough_ball.clone(), glow.clone(), size(0.7, 0.7, 0.7));
                     for i in 0..3 {
                         let e = b.add(&torus, glow.clone(), size(0.6, 0.6, 0.6));
                         b.commands.entity(e).insert(Alive::Turn(Vec3::new((i as f32 * 2.1).sin(), 0.4, (i as f32 * 2.1).cos()).normalize(), 1.4 + i as f32 * 0.6));
@@ -793,12 +810,11 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
                 }
                 let mote = b.veil(c, 0.8);
                 let way = Vec3::Y * h * if p.kind == Kind::Gravity && p.p[3] < 100 { 1.0 } else { -1.0 };
-                let ball = b.kit.rough_ball.clone();
                 for i in 0..20 {
                     let f = |n: u32| look::noise(Vec3::new(i as f32 * 3.7 + 0.5, n as f32 * 9.1, index as f32 + 0.5), 4) - 0.5;
                     let holder = b.holder(at * put(f(1) * w * 1.4, if way.y < 0.0 { h } else { 0.0 }, f(2) * l * 1.4));
                     b.within(holder, |b| {
-                        let e = b.add(&ball, mote.clone(), size(0.09, 0.09, 0.09));
+                        let e = b.add(&b.kit.crumb.clone(), mote.clone(), size(0.09, 0.09, 0.09));
                         b.commands.entity(e).insert((Alive::Drift(i as f32 / 20.0, way * 0.98), NotShadowCaster));
                     });
                 }
@@ -806,12 +822,12 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
         }
         Kind::Laser => {
             let (w, h) = (p.m(0) * 0.5, 0.35 + p.m(1));
-            let (cube, cylinder, ball) = (b.kit.cube.clone(), b.kit.cylinder.clone(), b.kit.ball.clone());
+            let (cube, cylinder) = (b.kit.cube.clone(), b.kit.cylinder.clone());
             let dark = b.paint(Vec3::new(0.10, 0.10, 0.12), 0.8, 0.4);
             let red = b.glow(Vec3::new(1.0, 0.06, 0.10), 14.0);
             for s in [-1.0, 1.0] {
                 b.add(&cube, dark.clone(), at * put(s * (w + 0.2), h * 0.5, 0.0) * size(0.3, h + 0.35, 0.4));
-                b.add(&ball, red.clone(), at * put(s * (w + 0.04), h, 0.0) * size(0.22, 0.22, 0.22));
+                b.add(&b.kit.rough_ball.clone(), red.clone(), at * put(s * (w + 0.04), h, 0.0) * size(0.22, 0.22, 0.22));
             }
             let e = b.add(&cylinder, red, at * put(0.0, h, 0.0) * Transform::from_rotation(Quat::from_rotation_z(FRAC_PI_2)) * size(0.09, w * 2.0, 0.09));
             b.commands.entity(e).insert((Alive::Beam(index), NotShadowCaster));
@@ -940,7 +956,7 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
                     // Blink: two halves apart. Stomp: an arrow down. Climb: a hook. Jet: a flame.
                     3 => {
                         for s in [-1.0, 1.0] {
-                            b.add(&ball, glow.clone(), put(s * 0.24, 0.0, 0.0) * size(0.24, 0.46, 0.24));
+                            b.add(&b.kit.rough_ball.clone(), glow.clone(), put(s * 0.24, 0.0, 0.0) * size(0.24, 0.46, 0.24));
                         }
                         b.add(&cube, glow, size(0.5, 0.04, 0.04));
                     }
@@ -984,9 +1000,9 @@ pub fn dress(b: &mut Builder, p: &Piece, index: usize, stage: &Stage, lights: &m
             let c = Vec3::from(TINTS[(p.p[0] + 1).min(12) as usize].1);
             let c = if p.p[0] == 0 { Vec3::new(1.0, 0.86, 0.66) } else { c };
             let h = p.m(3);
-            let (ball, cylinder) = (b.kit.ball.clone(), b.kit.cylinder.clone());
+            let cylinder = b.kit.cylinder.clone();
             let glow = b.glow(c, 10.0);
-            b.add(&ball, glow, at * put(0.0, h, 0.0) * size(0.45, 0.45, 0.45));
+            b.add(&b.kit.rough_ball.clone(), glow, at * put(0.0, h, 0.0) * size(0.45, 0.45, 0.45));
             if h > 0.6 {
                 let dark = b.paint(Vec3::new(0.08, 0.08, 0.10), 0.8, 0.4);
                 b.add(&cylinder, dark.clone(), at * put(0.0, h * 0.5, 0.0) * size(0.12, h, 0.12));
@@ -1051,7 +1067,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                 let e = b.add(&cube, rail.clone(), at * put(x * w * 0.5, rise * 0.5, z * d * 0.5) * size(0.08, rise.abs() + 0.5, 0.08));
                 b.commands.entity(e).insert(NotShadowCaster);
                 for y in [-0.5, rise] {
-                    b.add(&ball, glow.clone(), at * put(x * w * 0.5, y, z * d * 0.5) * size(0.22, 0.22, 0.22));
+                    b.add(&b.kit.rough_ball.clone(), glow.clone(), at * put(x * w * 0.5, y, z * d * 0.5) * size(0.22, 0.22, 0.22));
                 }
             }
         }
@@ -1091,7 +1107,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                     let foot = Vec3::new(x * (w * 0.5 - 0.08), -rope, z * (d * 0.5 - 0.08));
                     b.add(&cylinder, cord.clone(), Transform::from_translation(foot * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::NEG_Y, foot.normalize())) * size(0.09, foot.length(), 0.09));
                 }
-                b.add(&ball, glow, size(0.7, 0.7, 0.7));
+                b.add(&b.kit.rough_ball.clone(), glow, size(0.7, 0.7, 0.7));
             });
             b.add(&cube, dark.clone(), at * put(0.0, rope + 0.35, 0.0) * if p.p[6] == 1 { size(0.3, 0.3, d + 3.0) } else { size(w + 3.0, 0.3, 0.3) });
         }
@@ -1135,7 +1151,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                     b.add(&mesh, skin, Transform::default());
                     for s in [-1.0, 1.0] {
                         for k in 0..6 {
-                            b.add(&ball, glow.clone(), Transform::from_rotation(Quat::from_rotation_y(k as f32 / 6.0 * TAU)) * put(r * 0.75, s * long * 0.5, 0.0) * size(0.2, 0.08, 0.2));
+                            b.add(&b.kit.rough_ball.clone(), glow.clone(), Transform::from_rotation(Quat::from_rotation_y(k as f32 / 6.0 * TAU)) * put(r * 0.75, s * long * 0.5, 0.0) * size(0.2, 0.08, 0.2));
                         }
                     }
                 });
@@ -1305,7 +1321,7 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
             });
             for s in [-1.0, 1.0] {
                 b.add(&cube, dark.clone(), at * put(s * (w * 0.5 + 0.2), h * 0.5, 0.0) * size(0.4, h + 0.4, 0.7));
-                b.add(&ball, glow.clone(), at * put(s * (w * 0.5 + 0.2), h + 0.35, 0.0) * size(0.45, 0.45, 0.45));
+                b.add(&b.kit.rough_ball.clone(), glow.clone(), at * put(s * (w * 0.5 + 0.2), h + 0.35, 0.0) * size(0.45, 0.45, 0.45));
             }
             b.light(at * put(0.0, h * 0.5, 0.8).translation, c, 60_000.0, 9.0);
         }
@@ -1355,7 +1371,7 @@ fn move_parts(stage: Res<Stage>, mut parts: Query<(&Part, &mut Transform, &mut V
         match boxes.get(*n) {
             Some((_, pose)) => {
                 *at = pose.with_scale(Vec3::splat(size.max(0.001)));
-                *seen = Visibility::Inherited;
+                seen.set_if_neq(Visibility::Inherited);
             }
             None => *seen = Visibility::Hidden,
         }
@@ -1383,19 +1399,19 @@ fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: 
             Alive::Pulse(phase) => at.translation += Vec3::Y * (now * 3.0 + phase).sin() * dt * 0.06,
             Alive::Gem(index, seat) => {
                 float(&mut at, index);
-                *seen = show(!stage.taken.get(seat).is_some_and(|t| t.gems.get(index) == Some(&true)));
+                seen.set_if_neq(show(!stage.taken.get(seat).is_some_and(|t| t.gems.get(index) == Some(&true))));
             }
             Alive::Relic(index, seat) => {
                 float(&mut at, index);
-                *seen = show(!stage.taken.get(seat).is_some_and(|t| t.relic));
+                seen.set_if_neq(show(!stage.taken.get(seat).is_some_and(|t| t.relic)));
             }
             Alive::Clock(index, seat) => {
                 float(&mut at, index);
-                *seen = show(!stage.taken.get(seat).is_some_and(|t| t.clocks.contains(&index)));
+                seen.set_if_neq(show(!stage.taken.get(seat).is_some_and(|t| t.clocks.contains(&index))));
             }
             Alive::Power(index) => {
                 float(&mut at, index);
-                *seen = show(stage.world.there(index, POWER_BACK));
+                seen.set_if_neq(show(stage.world.there(index, POWER_BACK)));
             }
             Alive::Beam(index) => *seen = show(level.pieces.get(index).is_some_and(|p| laser_on(p, stage.time))),
             Alive::Switch(n) => {
@@ -1404,11 +1420,11 @@ fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: 
             }
             Alive::Check(index) => {
                 let passed = stage.taken.iter().all(|t| t.check == Some(index)) && !stage.taken.is_empty();
-                *seen = show(!passed);
+                seen.set_if_neq(show(!passed));
             }
             Alive::Goal => {
                 let locked = stage.course.gems > 0 && !stage.taken.iter().any(|t| t.gems.iter().filter(|g| **g).count() == stage.course.gems);
-                *seen = show(!locked || (now * 2.0).fract() < 0.5);
+                seen.set_if_neq(show(!locked || (now * 2.0).fract() < 0.5));
             }
             Alive::Spring(index) => {
                 let t = sprung.0.get(&index).map_or(9.0, |t| now - t);
@@ -1432,14 +1448,14 @@ fn animate(stage: Res<Stage>, time: Res<Time>, sprung: Res<Sprung>, mut things: 
             Alive::Key(index, seat) => {
                 float(&mut at, index);
                 let bit = level.pieces.get(index).map_or(0, |p| p.p[0]);
-                *seen = show(stage.taken.get(seat).is_none_or(|t| t.keys >> bit & 1 == 0));
+                seen.set_if_neq(show(stage.taken.get(seat).is_none_or(|t| t.keys >> bit & 1 == 0)));
             }
             Alive::Drift(phase, way) => {
                 let k = (now * 0.42 + phase).fract();
                 at.translation = way * k;
                 let fade = (k * 5.0).min((1.0 - k) * 4.0).clamp(0.01, 1.0);
                 let _ = fade;
-                *seen = show(k > 0.03 && k < 0.97);
+                seen.set_if_neq(show(k > 0.03 && k < 0.97));
             }
         }
     }

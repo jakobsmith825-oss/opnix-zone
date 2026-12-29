@@ -5,7 +5,6 @@
 use crate::{
     campaign,
     controls::Hold,
-    level::Level,
     race::{Launch, Racer, Source, demo_pilot},
     save::Settings,
 };
@@ -19,18 +18,21 @@ use oz_input::bind::KEYS;
 use std::{collections::VecDeque, path::PathBuf, time::Duration};
 
 #[derive(Resource)]
-struct Script {
+pub struct Script {
     steps: VecDeque<Vec<String>>,
     wait: u32,
     held: Vec<(KeyCode, u32)>,
     dir: PathBuf,
+    bench: Option<(String, u32, std::time::Instant)>,
 }
 
 pub fn install(app: &mut App) {
     let Ok(script) = std::env::var("SLIPSTONE_SCRIPT") else { return };
     let steps = script.split(';').map(|s| s.split_whitespace().map(String::from).collect::<Vec<_>>()).filter(|s| !s.is_empty()).collect();
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir })
+    // (Nobody is looking at the window, but the frames still have to come.)
+    app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
         .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu));
 }
@@ -61,6 +63,9 @@ fn play(
     if script.wait > 0 {
         script.wait -= 1;
         return;
+    }
+    if let Some((name, frames, since)) = script.bench.take() {
+        eprintln!("BENCH {name}: {:.1} ms a frame", since.elapsed().as_secs_f32() * 1000.0 / frames as f32);
     }
     let Some(step) = script.steps.pop_front() else {
         exit.write(AppExit::Success);
@@ -119,15 +124,20 @@ fn play(
         }
         // `level 7`, with a pilot at the wheel; `level 7 2` for two of them.
         "level" => {
-            let index = number(1) as usize % campaign::all().len();
+            // (The bonus maps come after the campaign's.)
+            let index = number(1) as usize;
             let count = (number(2) as usize).max(1);
-            let level: Level = campaign::all()[index].level.clone();
-            launch.write(Launch { source: Source::Campaign(index), level, players: vec![Hold::Anything; count], from: None, again: false });
+            let (source, level) = match index.checked_sub(campaign::all().len()) {
+                Some(n) => (Source::Bonus(n), campaign::bonus()[n].level.clone()),
+                None => (Source::Campaign(index), campaign::all()[index].level.clone()),
+            };
+            let source = if count > 1 { Source::Versus } else { source };
+            launch.write(Launch { source, level, players: vec![Hold::Anything; count], from: None, again: false });
             script.wait = 3;
         }
         "pilot" => {
             for mut racer in &mut racers {
-                let name = campaign::all()[number(1) as usize % campaign::all().len()].level.clone();
+                let name = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();
                 racer.pilot = demo_pilot(&name);
                 let nerve = 0.9 + racer.seat.unwrap_or(0) as f32 * 0.1;
                 if let Some(pilot) = &mut racer.pilot {
@@ -176,6 +186,53 @@ fn play(
         "marble" => {
             settings.marbles[number(1) as usize % 4] = number(2) as u8;
             settings.trails[number(1) as usize % 4] = number(3) as u8;
+        }
+        // `set shadows 0`: any setting, by its name in the file.
+        "set" => match crate::options::SETTINGS.iter().find(|o| o.id == word(1)) {
+            Some(o) => o.load(&mut settings, word(2)),
+            None => error!("no setting called {}", word(1)),
+        },
+        // `bench name 60`: how long that many frames really take. The first ones do not count.
+        "bench" => {
+            let (name, frames) = (word(1).to_string(), number(2).max(2.0) as u32);
+            script.bench = Some((name, frames, std::time::Instant::now()));
+            script.wait = frames;
+        }
+        // `blank 3`: without the 3D picture, `blank 2` without what is drawn over it, to see what each costs.
+        "blank" => {
+            let what = word(1).to_string();
+            commands.queue(move |world: &mut World| {
+                let mut cameras = world.query::<(&mut Camera, Has<Camera3d>)>();
+                for (mut camera, solid) in cameras.iter_mut(world) {
+                    if solid == (what == "3") {
+                        camera.is_active = false;
+                    }
+                }
+            });
+        }
+        // `count name`: what there is to draw, and which meshes weigh most.
+        "count" => {
+            let name = word(1).to_string();
+            commands.queue(move |world: &mut World| {
+                let mut things = world.query::<(&Mesh3d, &ViewVisibility)>();
+                let meshes = world.resource::<Assets<Mesh>>();
+                let (mut all, mut seen, mut tris, mut by) = (0, 0, 0, std::collections::HashMap::<_, (usize, usize)>::new());
+                for (mesh, visible) in things.iter(world) {
+                    all += 1;
+                    if !visible.get() {
+                        continue;
+                    }
+                    let n = meshes.get(&mesh.0).map_or(0, |m| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3);
+                    (seen, tris) = (seen + 1, tris + n);
+                    let e = by.entry(mesh.0.id()).or_default();
+                    *e = (n, e.1 + 1);
+                }
+                let mut by: Vec<_> = by.into_values().collect();
+                by.sort_by_key(|b| std::cmp::Reverse(b.0 * b.1));
+                by.truncate(6);
+                eprintln!("BENCH {name}: {all} things, {seen} in view, {tris} triangles, most in (each, times) {by:?}");
+            });
+            script.wait = 1;
         }
         "shot" => {
             // (A plain bitmap: the game itself never needs a picture format.)

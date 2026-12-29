@@ -234,7 +234,7 @@ impl Inputs<'_, '_> {
     /// The camera stick, as fast and the way round the player wants it: right, up.
     pub fn turning(&self, hold: Hold, settings: &Settings) -> Vec2 {
         let way = |swapped: bool| if swapped { -1.0 } else { 1.0 };
-        self.stick(hold, true, settings) * Vec2::new(3.0 * settings.look_x * way(settings.swap_x), 1.8 * settings.look_y * way(settings.swap_y))
+        self.stick(hold, true, settings) * Vec2::new(3.4 * settings.look_x * way(settings.swap_x), 2.2 * settings.look_y * way(settings.swap_y))
     }
 
     pub fn play(&self, hold: Hold, settings: &Settings, dt: f32) -> Play {

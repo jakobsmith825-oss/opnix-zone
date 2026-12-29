@@ -106,19 +106,19 @@ struct Particle {
 
 const MOST: usize = 520;
 
-fn hatch(mut commands: Commands, settings: Res<Settings>, mut sparks: ResMut<Sparks>, mut kit: ResMut<Kit>, mut materials: ResMut<Assets<StandardMaterial>>, live: Query<(), With<Particle>>) {
-    let room = ((MOST as f32 * settings.particles) as usize).saturating_sub(live.iter().count());
-    let keep = (settings.particles * 4.0) as usize;
+fn hatch(mut commands: Commands, picture: Res<crate::picture::Picture>, mut sparks: ResMut<Sparks>, mut kit: ResMut<Kit>, mut materials: ResMut<Assets<StandardMaterial>>, live: Query<(), With<Particle>>) {
+    let room = ((MOST as f32 * picture.sparks) as usize).saturating_sub(live.iter().count());
+    let keep = (picture.sparks * 4.0).ceil() as usize;
     let bits: Vec<Bit> = sparks.queue.drain(..).enumerate().filter(|(i, _)| i % 4 < keep).map(|(_, b)| b).take(room).collect();
     for bit in bits {
         // A few shades, not a material for every spark.
         let shade = (bit.color * 8.0).round() / 8.0;
         let (mesh, material) = match bit.look {
-            Look::Spark => (kit.ball.clone(), kit.glow(&mut materials, shade, 5.0)),
+            Look::Spark => (kit.crumb.clone(), kit.glow(&mut materials, shade, 5.0)),
             Look::Smoke => (kit.rough_ball.clone(), kit.veil(&mut materials, shade, 0.22)),
             Look::Paper => (kit.cube.clone(), kit.glow(&mut materials, shade, 0.9)),
             Look::Ring => (kit.thin_torus.clone(), kit.glow(&mut materials, shade, 3.0)),
-            Look::Bubble => (kit.ball.clone(), kit.veil(&mut materials, shade, 0.3)),
+            Look::Bubble => (kit.rough_ball.clone(), kit.veil(&mut materials, shade, 0.3)),
         };
         let spin = Vec3::new(sparks.rng.range(-9.0, 9.0), sparks.rng.range(-9.0, 9.0), sparks.rng.range(-9.0, 9.0));
         commands.spawn((Particle { bit, age: 0.0, spin }, Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(bit.pos).with_scale(Vec3::splat(0.001)), NotShadowCaster, NotShadowReceiver));
@@ -328,14 +328,14 @@ fn empty() -> Mesh {
 struct Fleck(Vec3, f32);
 
 #[derive(Resource, Default)]
-struct Weather(Option<u8>);
+struct Weather(Option<(u8, usize)>);
 
 /// Petals, rain, snow, embers or stardust in a box that travels with the camera.
 fn weather(
     mut commands: Commands,
     mut now: ResMut<Weather>,
     stage: Res<Stage>,
-    settings: Res<Settings>,
+    picture: Res<crate::picture::Picture>,
     time: Res<Time>,
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -344,13 +344,13 @@ fn weather(
 ) {
     let world = stage.course.level.world;
     // (World 9 is no weather at all.)
-    let want = if settings.weather { world } else { 9 };
-    if now.0 != Some(want) {
-        now.0 = Some(want);
+    let want = if picture.flecks > 0 { world } else { 9 };
+    if now.0 != Some((want, picture.flecks)) {
+        now.0 = Some((want, picture.flecks));
         for (e, ..) in &flecks {
             commands.entity(e).despawn();
         }
-        let count = if want == 9 { 0 } else { [40, 100, 220][settings.quality as usize % 3] };
+        let count = if want == 9 { 0 } else { picture.flecks };
         let mut rng = Rng::new(7);
         let paint: [Handle<StandardMaterial>; 2] = match world {
             0 => [kit.glow(&mut materials, Vec3::new(1.0, 0.65, 0.75), 0.8), kit.glow(&mut materials, Vec3::new(1.0, 0.95, 0.8), 0.8)],
@@ -361,7 +361,7 @@ fn weather(
         };
         for i in 0..count {
             let home = Vec3::new(rng.unit(), rng.unit(), rng.unit());
-            let mesh = if world == 0 { kit.cube.clone() } else { kit.ball.clone() };
+            let mesh = if world == 0 { kit.cube.clone() } else { kit.crumb.clone() };
             commands.spawn((Fleck(home, rng.unit()), Mesh3d(mesh), MeshMaterial3d(paint[i % 2].clone()), Transform::from_scale(Vec3::splat(0.001)), NotShadowCaster, NotShadowReceiver));
         }
         return;

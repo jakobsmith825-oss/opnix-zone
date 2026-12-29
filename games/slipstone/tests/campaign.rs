@@ -7,7 +7,7 @@ fn every_level_can_be_finished_and_the_times_are_right() {
     let only = std::env::var("LEVEL").ok();
     let mut wrong = Vec::new();
     let mut times = Vec::new();
-    for (i, entry) in campaign::all().iter().enumerate() {
+    for (i, entry) in campaign::all().iter().chain(campaign::bonus()).enumerate() {
         if only.as_ref().is_some_and(|o| !entry.level.name.contains(o.as_str())) {
             continue;
         }

@@ -81,6 +81,8 @@ const CELL: f32 = 4.0;
 pub struct Course {
     pub level: Level,
     tris: Vec<Tri>,
+    /// The scenery, worked out when a marble first rolls.
+    lumps: std::sync::OnceLock<Vec<crate::scenery::Lump>>,
     grid: HashMap<IVec3, Vec<u32>>,
     pub moving: Vec<Moving>,
     /// Indices into `level.pieces`.
@@ -193,6 +195,9 @@ pub struct Runner {
     pub check: Option<usize>,
     /// (checkpoint piece, milliseconds)
     pub splits: Vec<(usize, u32)>,
+    /// What this marble is like, and the seconds until its own power is back.
+    pub nature: crate::natures::Nature,
+    pub own_wait: f32,
     pub power: Option<Power>,
     pub feather: f32,
     /// Seconds of climbing and of thrust left.
@@ -205,8 +210,6 @@ pub struct Runner {
     lean: Vec3,
     /// On something that moves.
     riding: bool,
-    /// Letting go stops it quickly (a setting).
-    pub brakes: bool,
     pub finished: Option<u32>,
     pub falls: u32,
     warp_wait: u32,
@@ -230,6 +233,7 @@ impl Course {
         let mut course = Self {
             level: level.clone(),
             tris: Vec::new(),
+            lumps: Default::default(),
             grid: HashMap::new(),
             moving: Vec::new(),
             triggers: Vec::new(),
@@ -255,6 +259,21 @@ impl Course {
                 }
                 Kind::Start | Kind::Decor | Kind::Light => {}
                 kind if !kind.solid() => {
+                    if matches!(kind, Kind::Check | Kind::Goal) {
+                        // The frame of a gate is as solid as it looks.
+                        let (w, h) = (piece.m(0) * 0.5, if kind == Kind::Goal { 3.6 } else { 2.7 });
+                        let mut frame = geometry::Patch::new(Skin::Metal);
+                        for side in [-1.0, 1.0] {
+                            frame.cuboid(Vec3::new(side * (w + 0.12), h * 0.5, 0.0), Vec3::new(0.175, h * 0.5, 0.225));
+                        }
+                        frame.cuboid(Vec3::new(0.0, h, 0.0), Vec3::new(w + 0.3, 0.2, 0.25));
+                        let at = piece.transform();
+                        for t in frame.indices.chunks(3) {
+                            let p = [t[0], t[1], t[2]].map(|i| at.transform_point(frame.positions[i as usize]));
+                            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize();
+                            course.add(Tri { p, n: [n; 3], face: n, skin: Skin::Metal, run: Run::of(piece) });
+                        }
+                    }
                     course.gems += (kind == Kind::Gem) as usize;
                     course.triggers.push(index);
                 }
@@ -316,6 +335,24 @@ impl Course {
                 out.push(Contact { depth: RADIUS - height, normal, velocity: tri.run.at(near), skin: tri.skin, moving: None });
             } else if height > 0.0 {
                 out.push(Contact { depth: RADIUS - distance, normal: gap / distance, velocity: tri.run.at(near), skin: tri.skin, moving: None });
+            }
+        }
+        for lump in self.lumps.get_or_init(|| crate::scenery::lumps(self)) {
+            if at.cmplt(lump.low - RADIUS).any() || at.cmpgt(lump.high + RADIUS).any() {
+                continue;
+            }
+            for (p, face, skin) in &lump.tris {
+                let height = (at - p[0]).dot(*face);
+                if !(-0.25..RADIUS).contains(&height) {
+                    continue;
+                }
+                let (near, _, inside) = closest(at, p);
+                let gap = at - near;
+                let distance = gap.length();
+                if distance < RADIUS && (inside || height > 0.0) {
+                    let (normal, depth) = if inside || distance < 1e-4 { (*face, RADIUS - height) } else { (gap / distance, RADIUS - distance) };
+                    out.push(Contact { depth, normal, velocity: Vec3::ZERO, skin: *skin, moving: None });
+                }
             }
         }
         let time = world.time();
@@ -700,6 +737,8 @@ impl Runner {
             check: None,
             splits: Vec::new(),
             power: None,
+            nature: crate::natures::PLAIN,
+            own_wait: 0.0,
             feather: 0.0,
             climb: 0.0,
             jet: 0.0,
@@ -707,7 +746,6 @@ impl Runner {
             keys: 0,
             lean: Vec3::ZERO,
             riding: false,
-            brakes: false,
             finished: None,
             falls: 0,
             warp_wait: 0,
@@ -757,11 +795,11 @@ impl Runner {
         if grounded {
             self.since_ground = 0;
             let axis = if push > 0.01 { self.normal.cross(self.along(dir)).normalize_or_zero() } else { Vec3::ZERO };
-            let slick = self.skin.feel().0 < 0.5;
+            let slick = !self.nature.sure && self.skin.feel().0 < 0.5;
             // Turn the ball toward the spin that would roll it that way at full speed. Rolling
             // faster than that already is left alone: speed earned is kept.
             let laws = course.level.laws;
-            let want = axis * push * ROLL_SPEED * laws.speed as f32 * 0.01 / RADIUS;
+            let want = axis * push * ROLL_SPEED * laws.speed as f32 * 0.01 * self.nature.top / RADIUS;
             let now = self.spin - self.normal * self.spin.dot(self.normal);
             let mut change = want - now;
             let ahead = change.dot(axis);
@@ -769,7 +807,7 @@ impl Runner {
                 change -= axis * ahead;
             }
             let brakes = push > 0.01 && now.dot(axis) < 0.0;
-            let force = if push < 0.01 { if self.riding || self.brakes { 14.0 } else { 3.0 } } else if brakes { ROLL_FORCE * 1.35 } else { ROLL_FORCE } * if slick { 1.6 } else { 1.0 };
+            let force = if push < 0.01 { if self.riding { 14.0f32.max(3.0 * self.nature.stop) } else { 3.0 * self.nature.stop } } else if brakes { ROLL_FORCE * 1.35 } else { ROLL_FORCE } * if slick { 1.6 } else { 1.0 } * if push < 0.01 { 1.0 } else { self.nature.push };
             // (3.5 = a solid ball's 1 + 2/5 over 2/5.)
             self.spin += change.clamp_length_max(force * 3.5 / RADIUS * DT);
             // Spinning on the spot like a top dies away.
@@ -780,11 +818,11 @@ impl Runner {
                 let along = dir / push;
                 let speed = self.vel.dot(along);
                 let room = (ROLL_SPEED - speed).max(0.0);
-                self.vel += along * (AIR_FORCE * push * DT).min(room);
+                self.vel += along * (AIR_FORCE * self.nature.air * push * DT).min(room);
                 // Steering against the way it flies always works.
                 let flat = Vec3::new(self.vel.x, 0.0, self.vel.z);
                 let aside = flat - along * flat.dot(along);
-                self.vel -= aside.clamp_length_max(AIR_FORCE * 0.5 * push * DT);
+                self.vel -= aside.clamp_length_max(AIR_FORCE * self.nature.air * 0.5 * push * DT);
             }
         }
         // Jumping: a press just before landing or just after an edge still counts.
@@ -797,7 +835,7 @@ impl Runner {
             // Off slopes and walls mostly upward, a little away from them.
             let n = if self.normal.y < -0.5 { self.normal } else { (self.normal + Vec3::Y).normalize_or(Vec3::Y) };
             let into = self.vel.dot(n).min(0.0);
-            let jump = JUMP * course.level.laws.jump as f32 * 0.01;
+            let jump = JUMP * course.level.laws.jump as f32 * 0.01 * self.nature.jump;
             self.vel += n * (jump - into);
             if n.y > 0.9 {
                 self.vel.y = self.vel.y.max(jump);
@@ -808,6 +846,7 @@ impl Runner {
             self.use_power(course, world, dir, events);
         }
         self.held_power = drive.power;
+        self.own_wait = (self.own_wait - DT).max(0.0);
         self.feather = (self.feather - DT).max(0.0);
         self.climb = (self.climb - DT).max(0.0);
         self.lean = dir;
@@ -829,7 +868,7 @@ impl Runner {
         // Move in steps short enough that nothing is ever jumped over.
         let steps = ((self.vel.length() * DT / (RADIUS * 0.3)).ceil() as u32).clamp(1, 8);
         let dt = DT / steps as f32;
-        let gravity = GRAVITY * self.weight * if self.feather > 0.0 && self.vel.y < 0.0 { 0.22 } else if self.feather > 0.0 { 0.6 } else { 1.0 };
+        let gravity = GRAVITY * self.weight * self.nature.weight * if self.feather > 0.0 && self.vel.y < 0.0 { 0.22 } else if self.feather > 0.0 { 0.6 } else { 1.0 };
         let mut contacts = Vec::new();
         self.on_ground = false;
         let mut hardest = (0.0f32, Vec3::ZERO);
@@ -852,6 +891,7 @@ impl Runner {
         }
         self.pickups(course, world, before, events);
         let sky = course.floor + course.reach * 2.0 + 150.0;
+        self.zapped &= !self.nature.proof;
         if self.pos.y < course.floor || self.pos.y > sky || self.zapped || !self.pos.is_finite() {
             if std::mem::take(&mut self.zapped) {
                 events.push(Event::Zapped);
@@ -879,7 +919,7 @@ impl Runner {
         let n = hit.normal;
         if let Some(m) = hit.moving.map(|i| &course.moving[i]) {
             let hard = -self.vel.dot(n);
-            if m.piece.kind == Kind::Smash && (hard >= m.piece.p[2] as f32 || self.stomping && n.y > 0.5) {
+            if m.piece.kind == Kind::Smash && (hard >= m.piece.p[2] as f32 * self.nature.smash || self.stomping && n.y > 0.5) {
                 // Straight through, hardly slowed.
                 world.touched.insert(m.index, world.tick);
                 self.vel *= 0.94;
@@ -914,7 +954,8 @@ impl Runner {
             }
         }
         let (friction, bounce) = hit.skin.feel();
-        let bounce = (bounce * course.level.laws.bounce as f32 * 0.01).min(1.1);
+        let bounce = ((bounce + self.nature.bounce) * course.level.laws.bounce as f32 * 0.01).min(if self.nature.bounce > 0.0 { bounce.max(0.85) } else { 1.1 });
+        let friction = if self.nature.sure { friction.max(1.0) } else { friction } * self.nature.grip;
         let into = (self.vel - hit.velocity).dot(n);
         let mut press = 0.0;
         if into < 0.0 {
@@ -950,7 +991,15 @@ impl Runner {
     }
 
     fn use_power(&mut self, course: &Course, world: &World, dir: Vec3, events: &mut Vec<Event>) {
-        let Some(power) = self.power.take() else { return };
+        let power = match (self.power.take(), self.nature.own) {
+            (Some(p), _) => p,
+            // Its own, if it has come back.
+            (None, Some((p, wait))) if self.own_wait <= 0.0 => {
+                self.own_wait = wait;
+                p
+            }
+            _ => return,
+        };
         match power {
             Power::Surge => {
                 let flat = Vec3::new(self.vel.x, 0.0, self.vel.z);
@@ -1108,7 +1157,7 @@ impl Runner {
                 local.x.abs() < p.m(0) * 0.5 + 0.2 && local.z.abs() < 0.7 && (-0.3..4.0).contains(&local.y)
             };
             match p.kind {
-                Kind::Gem if near && !self.gems[index] => {
+                Kind::Gem if self.pos.distance_squared(centre) < (1.15 * self.nature.reach).powi(2) && !self.gems[index] => {
                     self.gems[index] = true;
                     events.push(Event::Gem(index));
                     if self.gems_taken() == course.gems {
@@ -1126,8 +1175,9 @@ impl Runner {
                 }
                 Kind::Clock if near && !self.clocks.contains(&index) => {
                     self.clocks.push(index);
-                    self.bonus += p.p[0] as u32 * 100;
-                    events.push(Event::Clock(p.p[0] as u32 * 100));
+                    let off = (p.p[0] as f32 * 100.0 * self.nature.clocks) as u32;
+                    self.bonus += off;
+                    events.push(Event::Clock(off));
                 }
                 Kind::Power if near && world.there(index, POWER_BACK) => {
                     let power = Power::from(p.p[0]);
@@ -1368,6 +1418,66 @@ mod tests {
             assert!(r.falls == 0 && r.pos.z < exit.z as f32 * 0.5 - 1.9 && (r.pos.y - exit.y as f32 * 0.5) < 2.5, "{kind:?} {p:?}: at {} after {} falls", r.pos, r.falls);
             assert!(kind != Kind::Corkscrew || top > 6.0, "over the top: {top}");
             println!("{kind:?} {p:?} leaves at {}", r.vel);
+        }
+    }
+
+    #[test]
+    fn gates_and_scenery_are_solid_and_the_same_every_time() {
+        // Into the post of a checkpoint, and through the middle of it.
+        let gate = |x: f32| {
+            let c = course(vec![piece(Kind::Box, [0, 0, 0], &[40, 1, 80]), piece(Kind::Check, [0, 0, 0], &[10])]);
+            let (mut r, mut w) = (at(&c, [x, RADIUS, 6.0], [0.0; 3]), World::default());
+            run(&c, &mut r, &mut w, 2.0, AHEAD);
+            r.pos.z
+        };
+        assert!(gate(0.0) < -3.0 && gate(2.62) > 0.0, "{} {}", gate(0.0), gate(2.62));
+        for world in 0..5 {
+            let c = Course::new(&Level { world, pieces: vec![piece(Kind::Box, [0, 0, 0], &[40, 1, 80])], ..default() });
+            let (a, b) = (crate::scenery::lumps(&c), crate::scenery::lumps(&c));
+            assert!(a.len() > 5, "world {world}: {}", a.len());
+            assert!(a.iter().zip(&b).all(|(a, b)| a.low == b.low && a.tris.len() == b.tris.len()));
+            // Dropped from above onto each of them, something holds it up.
+            let mut held = 0;
+            for lump in &a {
+                let mid = (lump.low + lump.high) * 0.5;
+                let (mut r, mut w) = (at(&c, [mid.x, lump.high.y + 1.0, mid.z], [0.0; 3]), World::default());
+                let mut events = Vec::new();
+                for _ in 0..HZ * 3 {
+                    r.step(&c, &mut w, Drive::default(), &mut events);
+                    w.advance();
+                    held += (r.on_ground && r.pos.y > c.floor) as u32;
+                }
+            }
+            assert!(held > a.len() as u32 * 20, "world {world}: {held}");
+        }
+    }
+
+    #[test]
+    fn marbles_differ_and_their_own_powers_come_back() {
+        use crate::natures::{NATURES, Nature, PLAIN};
+        let far = |nature: Nature, drive: Drive| {
+            let c = course(vec![piece(Kind::Box, [0, 0, 0], &[80, 1, 80])]);
+            let (mut r, mut w) = (at(&c, [0.0, RADIUS, 18.0], [0.0; 3]), World::default());
+            r.nature = nature;
+            run(&c, &mut r, &mut w, 1.4, drive);
+            r
+        };
+        assert!(far(Nature { push: 1.5, ..PLAIN }, AHEAD).pos.z < far(PLAIN, AHEAD).pos.z - 1.0);
+        // Every own power works, then rests, then works again.
+        for nature in NATURES.iter().filter(|n| n.own.is_some()) {
+            let c = course(vec![piece(Kind::Box, [0, 0, 0], &[80, 1, 80])]);
+            let (mut r, mut w) = (at(&c, [0.0, RADIUS, 0.0], [0.0; 3]), World::default());
+            r.nature = *nature;
+            let mut used = 0;
+            let press = Drive { power: true, ..default() };
+            let mut events = Vec::new();
+            for tick in 0..((nature.own.unwrap().1 * 1.2 + 1.0) * HZ as f32) as u32 {
+                r.pos = Vec3::new(0.0, r.pos.y, 0.0);
+                r.step(&c, &mut w, if tick % 20 < 10 { press } else { Drive::default() }, &mut events);
+                w.advance();
+            }
+            used += events.iter().filter(|e| matches!(e, Event::Used(_))).count();
+            assert_eq!(used, 2, "{}", nature.role);
         }
     }
 

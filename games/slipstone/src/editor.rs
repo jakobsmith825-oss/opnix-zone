@@ -778,7 +778,7 @@ fn edit(
     }
     if hover.is_none() && inputs.motion.delta != Vec2::ZERO && !dragging
         && let (Ok(window), Some((camera, at))) = (windows.single(), cameras.iter().next())
-        && let Some(ray) = window.cursor_position().and_then(|p| camera.viewport_to_world(at, p).ok())
+        && let Some(ray) = window.cursor_position().and_then(|p| camera.viewport_to_world(at, p * camera.logical_target_size()? / window.size()).ok())
     {
         ed.pointed = ed.aimed(ray.origin, *ray.direction);
         let y = ed.cursor.y as f32 * 0.5;

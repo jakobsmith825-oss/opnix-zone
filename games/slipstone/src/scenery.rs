@@ -16,7 +16,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 pub const STYLES: [&str; 10] = ["TREE", "PINE", "ROCK", "CRYSTAL", "PILLAR", "FLAG", "MUSHROOM", "ARROW SIGN", "TOWER", "PLANET"];
 
 /// A ball knocked out of shape, with hard faces.
-fn boulder(seed: u32, rough: f32, squash: Vec3, detail: u32) -> Mesh {
+fn boulder(seed: u32, rough: f32, squash: Vec3, detail: u32) -> Patch {
     let ball = Sphere::new(1.0).mesh().ico(detail).unwrap();
     let mut patch = Patch::new(Skin::Wall);
     if let (Some(VertexAttributeValues::Float32x3(points)), Some(indices)) = (ball.attribute(Mesh::ATTRIBUTE_POSITION), ball.indices()) {
@@ -37,11 +37,11 @@ fn boulder(seed: u32, rough: f32, squash: Vec3, detail: u32) -> Mesh {
             patch.indices.extend([first, first + 1, first + 2]);
         }
     }
-    patch.mesh()
+    patch
 }
 
 /// A floating island: turf on top, rock hanging below.
-fn island(seed: u32) -> [Mesh; 2] {
+fn island(seed: u32) -> [Patch; 2] {
     const N: usize = 28;
     let edge = |i: usize| {
         let a = (i % N) as f32 / N as f32 * TAU;
@@ -84,7 +84,7 @@ fn island(seed: u32) -> [Mesh; 2] {
             }
         }
     }
-    [top.mesh(), under.mesh()]
+    [top, under]
 }
 
 /// Lit windows of a dark building.
@@ -112,21 +112,209 @@ fn windows(seed: u32) -> [Image; 2] {
     [look::with_mips(wall, N, TextureFormat::Rgba8UnormSrgb), look::with_mips(glow, N, TextureFormat::Rgba8UnormSrgb)]
 }
 
+// ---- What stands where --------------------------------------------------------------------
+
+/// The big things around a course. Solid, all but the farthest: whoever reaches one may use it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Form {
+    Island(usize),
+    Tower(Vec3),
+    Berg(usize),
+    Drift(usize),
+    Spike,
+    Crag(usize),
+    Chimney,
+    Asteroid(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Thing {
+    pub form: Form,
+    pub at: Transform,
+    /// Too far for any marble, so it may turn.
+    pub far: bool,
+}
+
+/// Its surface at size one, for drawing and for rolling on alike.
+fn form(form: Form) -> Vec<Patch> {
+    match form {
+        Form::Island(i) => island(i as u32 * 13 + 1).into(),
+        Form::Tower(size) => {
+            let mut p = Patch::new(Skin::Wall);
+            p.cuboid(Vec3::ZERO, size * 0.5);
+            p.uvs.iter_mut().for_each(|uv| *uv *= 0.16);
+            vec![p]
+        }
+        Form::Berg(i) | Form::Drift(i) => vec![boulder(i as u32 * 5 + 40, 0.55, Vec3::ONE, 3)],
+        Form::Spike => {
+            let mut p = Patch::new(Skin::Wall);
+            let round = |i: usize| (i as f32 / 10.0 * TAU).sin_cos();
+            for i in 0..10 {
+                let ((s, c), (t, d)) = (round(i), round(i + 1));
+                let [a, b, top] = [Vec3::new(c, -1.0, s) * 0.5, Vec3::new(d, -1.0, t) * 0.5, Vec3::Y * 0.5];
+                let first = p.positions.len() as u32;
+                let n = (top - a).cross(b - a).normalize();
+                for v in [a, top, b] {
+                    p.positions.push(v);
+                    p.normals.push(n);
+                    p.uvs.push(Vec2::ZERO);
+                }
+                p.indices.extend([first, first + 1, first + 2]);
+            }
+            vec![p]
+        }
+        Form::Crag(i) => vec![boulder(i as u32 * 5 + 60, 0.7, Vec3::ONE, 3)],
+        Form::Chimney => {
+            let mut p = Patch::new(Skin::Wall);
+            crate::geometry::round(&mut p, &[(1.0, -0.5, Vec2::X), (1.0, 0.5, Vec2::X)], Some(0.5));
+            vec![p]
+        }
+        Form::Asteroid(i) => vec![boulder(i as u32 * 5 + 80, 0.6, Vec3::new(1.0, 0.75, 0.85), 4)],
+    }
+}
+
+/// Always the same for the same course, so everyone racing on it bumps into the same things.
+pub fn things(course: &Course, clear: bool) -> Vec<Thing> {
+    let world = course.level.world;
+    let (floor, mid, reach) = (course.floor, course.centre.y, course.reach.clamp(25.0, 160.0));
+    let mut s = Scatter::new(world as u64 * 77 + 5, course, clear);
+    let mut out = Vec::new();
+    let turned = |s: &mut Scatter| Quat::from_rotation_y(s.rng.range(0.0, TAU));
+    match world {
+        0 => {
+            for i in 0..34 {
+                let far = i % 3 == 0;
+                let r = s.rng.range(4.0, 13.0) * if far { 2.4 } else { 1.0 };
+                let Some(at) = s.spot(reach * 0.2, reach + if far { 210.0 } else { 80.0 }, r * 1.2 + 6.0) else { continue };
+                let at = at.with_y(mid + s.rng.range(-26.0, 14.0));
+                out.push(Thing { form: Form::Island(i % 4), at: Transform::from_translation(at).with_rotation(turned(&mut s)).with_scale(Vec3::new(r, r * 0.9, r)), far });
+            }
+        }
+        1 => {
+            for i in 0..150 {
+                let far = i % 3 > 0;
+                let (w, d) = (s.rng.range(8.0, 20.0), s.rng.range(8.0, 20.0));
+                let Some(at) = s.spot(reach * 0.4, reach + if far { 300.0 } else { 110.0 }, w.max(d) * 0.75 + 8.0) else { continue };
+                let h = (mid - floor + 10.0) + s.rng.range(-14.0, 26.0) + if far { s.rng.range(0.0, 55.0) } else { 0.0 };
+                out.push(Thing { form: Form::Tower(Vec3::new(w, h, d)), at: Transform::from_translation(at.with_y(floor - 10.0 + h * 0.5)), far });
+            }
+        }
+        2 => {
+            for i in 0..44 {
+                let far = i % 2 == 0;
+                let r = s.rng.range(4.0, 10.0) * if far { 2.6 } else { 1.0 };
+                let Some(at) = s.spot(reach * 0.4, reach + if far { 230.0 } else { 70.0 }, r * 1.7 + 6.0) else { continue };
+                let h = (mid - floor) + s.rng.range(4.0, 26.0) + if far { 28.0 } else { 0.0 };
+                let round = turned(&mut s) * Quat::from_rotation_z(s.rng.range(-0.12, 0.12));
+                out.push(Thing { form: Form::Berg(i % 4), at: Transform::from_translation(at.with_y(floor - 14.0)).with_rotation(round).with_scale(Vec3::new(r, h + 14.0, r)), far });
+                out.push(Thing { form: Form::Drift((i + 1) % 4), at: Transform::from_translation(at.with_y(floor - 12.0)).with_rotation(round).with_scale(Vec3::new(r * 1.7, 9.0, r * 1.7)), far });
+                if !far {
+                    for _ in 0..3 {
+                        let lean = turned(&mut s) * Quat::from_rotation_z(s.rng.range(0.15, 0.5));
+                        out.push(Thing { form: Form::Spike, at: Transform::from_translation(at.with_y(floor - 5.0)).with_rotation(lean) * put(0.0, h * 0.3, 0.0) * size(r * 0.7, h * 0.7, r * 0.7), far });
+                    }
+                }
+            }
+        }
+        3 => {
+            for i in 0..34 {
+                let r = s.rng.range(5.0, 16.0);
+                let Some(at) = s.spot(reach * 0.4, reach + 170.0, r * 1.2 + 6.0) else { continue };
+                let h = s.rng.range(10.0, 34.0);
+                out.push(Thing { form: Form::Crag(i % 4), at: Transform::from_translation(at.with_y(floor - 14.0)).with_rotation(turned(&mut s)).with_scale(Vec3::new(r, h, r)), far: false });
+            }
+            for _ in 0..26 {
+                let r = s.rng.range(2.0, 5.0);
+                let Some(at) = s.spot(reach * 0.4, reach + 120.0, r + 7.0) else { continue };
+                let h = (mid - floor) + s.rng.range(10.0, 40.0);
+                out.push(Thing { form: Form::Chimney, at: Transform::from_translation(at.with_y(floor - 12.0 + h * 0.5)).with_scale(Vec3::new(r, h, r)), far: false });
+            }
+        }
+        _ => {
+            for i in 0..80 {
+                let r = s.rng.range(1.2, 7.0) * if i % 4 == 0 { 2.5 } else { 1.0 };
+                let Some(at) = s.spot(reach * 0.2, reach + 230.0, r * 1.3 + 6.0) else { continue };
+                let at = at.with_y(mid + s.rng.range(-50.0, 50.0));
+                let far = at.distance(course.centre) > course.reach + 70.0;
+                out.push(Thing { form: Form::Asteroid(i % 5), at: Transform::from_translation(at).with_rotation(turned(&mut s)).with_scale(Vec3::splat(r)), far });
+            }
+        }
+    }
+    out
+}
+
+/// One of the things, in triangles where it stands.
+pub struct Lump {
+    pub low: Vec3,
+    pub high: Vec3,
+    /// Corners, the way out, what it is like to roll on.
+    pub tris: Vec<([Vec3; 3], Vec3, Skin)>,
+}
+
+pub fn lumps(course: &Course) -> Vec<Lump> {
+    let mut forms: Vec<(Form, Vec<Patch>)> = Vec::new();
+    let near = course.reach + 130.0;
+    things(course, false)
+        .into_iter()
+        .filter(|t| t.at.translation.xz().distance(course.centre.xz()) - t.at.scale.max_element() < near)
+        .filter(|t| !(t.far && matches!(t.form, Form::Asteroid(_))))
+        .map(|t| {
+            if !forms.iter().any(|f| f.0 == t.form) {
+                forms.push((t.form, form(t.form)));
+            }
+            let patches = &forms.iter().find(|f| f.0 == t.form).unwrap().1;
+            let (mut low, mut high, mut tris) = (Vec3::INFINITY, Vec3::NEG_INFINITY, Vec::new());
+            for (n, patch) in patches.iter().enumerate() {
+                let skin = match t.form {
+                    Form::Island(_) if n == 0 => Skin::Grass,
+                    Form::Tower(_) | Form::Chimney => Skin::Metal,
+                    Form::Berg(_) | Form::Spike => Skin::Ice,
+                    _ => Skin::Stone,
+                };
+                for i in patch.indices.chunks_exact(3) {
+                    let p = [i[0], i[1], i[2]].map(|i| t.at.transform_point(patch.positions[i as usize]));
+                    let face = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+                    if face != Vec3::ZERO {
+                        p.iter().for_each(|p| (low, high) = (low.min(*p), high.max(*p)));
+                        tris.push((p, face, skin));
+                    }
+                }
+            }
+            Lump { low, high, tris }
+        })
+        .collect()
+}
+
 struct Scatter<'a> {
     rng: Rng,
     course: &'a Course,
+    /// What the course covers, seen from above.
+    taken: Vec<(Vec2, Vec2)>,
     /// Keep well clear, so nothing is in the way of building.
     clear: bool,
 }
 
-impl Scatter<'_> {
+impl<'a> Scatter<'a> {
+    fn new(seed: u64, course: &'a Course, clear: bool) -> Self {
+        let taken = course
+            .level
+            .pieces
+            .iter()
+            .map(|p| {
+                let (c, h) = crate::geometry::bounds(p);
+                (c.xz(), h.xz())
+            })
+            .collect();
+        Self { rng: Rng::new(seed), course, taken, clear }
+    }
+
     /// Somewhere at least `gap` metres away from the course (seen from above).
     fn spot(&mut self, near: f32, far: f32, gap: f32) -> Option<Vec3> {
         let (near, far, gap) = if self.clear { (near + 95.0, far + 110.0, gap + 70.0) } else { (near, far, gap) };
         for _ in 0..12 {
             let (a, r) = (self.rng.range(0.0, TAU), self.rng.range(near, far));
             let at = self.course.centre + Vec3::new(a.cos() * r, 0.0, a.sin() * r);
-            if self.course.level.pieces.iter().all(|p| p.pos().with_y(0.0).distance(at.with_y(0.0)) > gap) {
+            if self.taken.iter().all(|(c, h)| ((at.xz() - c).abs() - h).max(Vec2::ZERO).length() > gap) {
                 return Some(at);
             }
         }
@@ -138,22 +326,26 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
     let world = course.level.world;
     let l = look(world);
     let (floor, mid, reach) = (course.floor, course.centre.y, course.reach.clamp(25.0, 160.0));
-    let mut s = Scatter { rng: Rng::new(world as u64 * 77 + 5), course, clear };
+    // (What is only to look at has its own luck, so it can change without moving what is solid.)
+    let mut s = Scatter::new(world as u64 * 31 + 9, course, clear);
+    let all = things(course, clear);
+    let mut made: Vec<(Form, Vec<Handle<Mesh>>)> = Vec::new();
+    let mut shape = |b: &mut Builder, f: Form| {
+        if !made.iter().any(|m| m.0 == f) {
+            made.push((f, form(f).into_iter().map(|p| b.meshes.add(p.mesh())).collect()));
+        }
+        made.iter().find(|m| m.0 == f).unwrap().1.clone()
+    };
     let (cube, cylinder, ball, cone, torus) = (b.kit.cube.clone(), b.kit.cylinder.clone(), b.kit.ball.clone(), b.kit.cone.clone(), b.kit.torus.clone());
     match world {
         0 => {
-            let shapes: Vec<[Handle<Mesh>; 2]> = (0..4).map(|i| island(i * 13 + 1).map(|m| b.meshes.add(m))).collect();
             let grass = b.kit.paint(b.materials, Vec3::new(0.16, 0.42, 0.10), 0.0, 0.95);
             let rock = b.kit.paint(b.materials, Vec3::new(0.34, 0.27, 0.22), 0.0, 0.95);
-            for i in 0..34 {
-                let far = i % 3 == 0;
-                let r = s.rng.range(4.0, 13.0) * if far { 2.4 } else { 1.0 };
-                let Some(at) = s.spot(reach * 0.2, reach + if far { 210.0 } else { 80.0 }, r + 9.0) else { continue };
-                let at = at.with_y(mid + s.rng.range(-26.0, 14.0));
-                let [top, under] = shapes[i % 4].clone();
-                let turned = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(s.rng.range(0.0, TAU))).with_scale(Vec3::new(r, r * 0.9, r));
-                b.add(&top, grass.clone(), turned);
-                b.add(&under, rock.clone(), turned);
+            for t in &all {
+                let (at, r, far) = (t.at.translation, t.at.scale.x, t.far);
+                let m = shape(b, t.form);
+                b.add(&m[0], grass.clone(), t.at);
+                b.add(&m[1], rock.clone(), t.at);
                 for _ in 0..(r * 0.5) as i32 {
                     let (a, d) = (s.rng.range(0.0, TAU), s.rng.range(0.1, 0.62) * r);
                     let tree = Transform::from_translation(at + Vec3::new(a.cos() * d, r * 0.10, a.sin() * d));
@@ -163,7 +355,7 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
             }
             // Cloud banks.
             let white = b.kit.cached_public(b.materials, "cloud", || StandardMaterial { base_color: Color::linear_rgb(0.95, 0.97, 1.0), emissive: LinearRgba::rgb(0.16, 0.19, 0.24), perceptual_roughness: 1.0, reflectance: 0.0, ..default() });
-            let puff = b.meshes.add(boulder(5, 0.12, Vec3::ONE, 3));
+            let puff = b.meshes.add(boulder(5, 0.12, Vec3::ONE, 3).mesh());
             for _ in 0..26 {
                 let Some(at) = s.spot(reach * 0.3, reach + 240.0, 22.0) else { continue };
                 let at = at.with_y(floor - s.rng.range(4.0, 26.0));
@@ -185,17 +377,11 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
                 })
                 .collect();
             let neon: Vec<_> = [Vec3::new(0.05, 0.85, 1.0), Vec3::new(1.0, 0.1, 0.6), Vec3::new(0.6, 0.2, 1.0), Vec3::new(1.0, 0.45, 0.05)].into_iter().map(|c| b.glow(c, 9.0)).collect();
-            for i in 0..150 {
-                let far = i % 3 > 0;
-                let (w, d) = (s.rng.range(8.0, 20.0), s.rng.range(8.0, 20.0));
-                let Some(at) = s.spot(reach * 0.4, reach + if far { 300.0 } else { 110.0 }, w.max(d) * 0.75 + 11.0) else { continue };
-                let h = (mid - floor + 10.0) + s.rng.range(-14.0, 26.0) + if far { s.rng.range(0.0, 55.0) } else { 0.0 };
-                let base = floor - 10.0;
-                let mut p = Patch::new(Skin::Wall);
-                p.cuboid(Vec3::ZERO, Vec3::new(w, h, d) * 0.5);
-                p.uvs.iter_mut().for_each(|uv| *uv *= 0.16);
-                let mesh = b.meshes.add(p.mesh());
-                b.add(&mesh, faces[i % 3].clone(), Transform::from_translation(at.with_y(base + h * 0.5)));
+            for (i, t) in all.iter().enumerate() {
+                let Form::Tower(Vec3 { x: w, y: h, z: d }) = t.form else { continue };
+                let (at, base) = (t.at.translation, floor - 10.0);
+                let mesh = b.meshes.add(form(t.form).remove(0).mesh());
+                b.add(&mesh, faces[i % 3].clone(), t.at);
                 let n = neon[s.rng.below(4)].clone();
                 match s.rng.below(4) {
                     0 => {
@@ -230,48 +416,27 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
         2 => {
             let ice = b.kit.cached_public(b.materials, "glacier", || StandardMaterial { base_color: Color::linear_rgb(0.42, 0.66, 0.86), perceptual_roughness: 0.22, reflectance: 0.8, emissive: LinearRgba::rgb(0.01, 0.03, 0.05), ..default() });
             let snow = b.kit.paint(b.materials, Vec3::new(0.86, 0.91, 0.97), 0.0, 0.9);
-            let shapes: Vec<_> = (0..4).map(|i| b.meshes.add(boulder(i * 5 + 40, 0.55, Vec3::ONE, 3))).collect();
-            for i in 0..44 {
-                let far = i % 2 == 0;
-                let r = s.rng.range(4.0, 10.0) * if far { 2.6 } else { 1.0 };
-                let Some(at) = s.spot(reach * 0.4, reach + if far { 230.0 } else { 70.0 }, r + 10.0) else { continue };
-                let h = (mid - floor) + s.rng.range(4.0, 26.0) + if far { 28.0 } else { 0.0 };
-                let turned = Quat::from_rotation_y(s.rng.range(0.0, TAU)) * Quat::from_rotation_z(s.rng.range(-0.12, 0.12));
-                b.add(&shapes[i % 4], ice.clone(), Transform::from_translation(at.with_y(floor - 14.0)).with_rotation(turned).with_scale(Vec3::new(r, h + 14.0, r)));
-                b.add(&shapes[(i + 1) % 4], snow.clone(), Transform::from_translation(at.with_y(floor - 12.0)).with_rotation(turned).with_scale(Vec3::new(r * 1.7, 9.0, r * 1.7)));
-                if !far {
-                    for _ in 0..3 {
-                        let lean = Quat::from_rotation_y(s.rng.range(0.0, TAU)) * Quat::from_rotation_z(s.rng.range(0.15, 0.5));
-                        b.add(&cone, ice.clone(), Transform::from_translation(at.with_y(floor - 5.0)).with_rotation(lean) * put(0.0, h * 0.3, 0.0) * size(r * 0.7, h * 0.7, r * 0.7));
-                    }
-                }
+            for t in &all {
+                let m = shape(b, t.form);
+                b.add(&m[0], if matches!(t.form, Form::Drift(_)) { snow.clone() } else { ice.clone() }, t.at);
             }
         }
         3 => {
             let rock = b.kit.paint(b.materials, Vec3::new(0.055, 0.045, 0.045), 0.1, 0.85);
             let iron = b.kit.surface(b.materials, 3, Skin::Wall, 0);
             let hot = b.glow(Vec3::new(1.0, 0.28, 0.04), 10.0);
-            let shapes: Vec<_> = (0..4).map(|i| b.meshes.add(boulder(i * 5 + 60, 0.7, Vec3::ONE, 3))).collect();
-            for i in 0..34 {
-                let r = s.rng.range(5.0, 16.0);
-                let Some(at) = s.spot(reach * 0.4, reach + 170.0, r + 10.0) else { continue };
-                let h = s.rng.range(10.0, 34.0);
-                b.add(&shapes[i % 4], rock.clone(), Transform::from_translation(at.with_y(floor - 14.0)).with_rotation(Quat::from_rotation_y(s.rng.range(0.0, TAU))).with_scale(Vec3::new(r, h, r)));
-            }
-            let pipe = {
-                let mut p = Patch::new(Skin::Wall);
-                crate::geometry::round(&mut p, &[(1.0, -0.5, Vec2::X), (1.0, 0.5, Vec2::X)], Some(0.5));
-                b.meshes.add(p.mesh())
-            };
-            for i in 0..26 {
-                let r = s.rng.range(2.0, 5.0);
-                let Some(at) = s.spot(reach * 0.4, reach + 120.0, r + 9.0) else { continue };
-                let h = (mid - floor) + s.rng.range(10.0, 40.0);
-                b.add(&pipe, iron.clone(), Transform::from_translation(at.with_y(floor - 12.0 + h * 0.5)).with_scale(Vec3::new(r, h, r)));
-                b.add(&torus, hot.clone(), Transform::from_translation(at.with_y(floor - 12.2 + h)).with_scale(Vec3::new(r, r * 0.8, r)));
+            for (i, t) in all.iter().enumerate() {
+                let m = shape(b, t.form);
+                if t.form != Form::Chimney {
+                    b.add(&m[0], rock.clone(), t.at);
+                    continue;
+                }
+                b.add(&m[0], iron.clone(), t.at);
+                let (at, r, h) = (t.at.translation, t.at.scale.x, t.at.scale.y);
+                b.add(&torus, hot.clone(), Transform::from_translation(at + Vec3::Y * (h * 0.5 - 0.2)).with_scale(Vec3::new(r, r * 0.8, r)));
                 if i % 2 == 0 {
-                    let y = floor - 12.0 + h * s.rng.range(0.5, 0.8);
-                    b.add(&torus, hot.clone(), Transform::from_translation(at.with_y(y)).with_scale(Vec3::new(r * 1.02, r * 0.4, r * 1.02)));
+                    let y = h * s.rng.range(0.0, 0.3);
+                    b.add(&torus, hot.clone(), Transform::from_translation(at + Vec3::Y * y).with_scale(Vec3::new(r * 1.02, r * 0.4, r * 1.02)));
                 }
             }
             for _ in 0..10 {
@@ -280,16 +445,15 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
             }
         }
         _ => {
-            let shapes: Vec<_> = (0..5).map(|i| b.meshes.add(boulder(i * 5 + 80, 0.6, Vec3::new(1.0, 0.75, 0.85), 4))).collect();
             let rock = b.kit.paint(b.materials, Vec3::new(0.13, 0.11, 0.15), 0.1, 0.95);
             let crystal = b.glow(Vec3::new(0.55, 0.25, 1.0), 2.5);
-            for i in 0..80 {
-                let r = s.rng.range(1.2, 7.0) * if i % 4 == 0 { 2.5 } else { 1.0 };
-                let Some(at) = s.spot(reach * 0.2, reach + 230.0, r + 9.0) else { continue };
-                let at = at.with_y(mid + s.rng.range(-50.0, 50.0));
-                let holder = b.holder(Transform::from_translation(at));
-                b.commands.entity(holder).insert(Alive::Turn(Vec3::new(s.rng.range(-1.0, 1.0), 1.0, s.rng.range(-1.0, 1.0)).normalize(), s.rng.range(50.0, 160.0)));
-                let mesh = shapes[i % 5].clone();
+            for (i, t) in all.iter().enumerate() {
+                let r = t.at.scale.x;
+                let holder = b.holder(Transform { scale: Vec3::ONE, ..t.at });
+                if t.far {
+                    b.commands.entity(holder).insert(Alive::Turn(Vec3::new(s.rng.range(-1.0, 1.0), 1.0, s.rng.range(-1.0, 1.0)).normalize(), s.rng.range(50.0, 160.0)));
+                }
+                let mesh = shape(b, t.form).remove(0);
                 b.within(holder, |b| {
                     b.add(&mesh, rock.clone(), Transform::from_scale(Vec3::splat(r)));
                     if i % 3 == 0 {
@@ -352,7 +516,7 @@ pub fn decor(b: &mut Builder, p: &Piece) {
         0 => round_tree(b, at, h, (p.at.x + p.at.z).unsigned_abs() as usize),
         1 => pine(b, at, h),
         2 => {
-            let mesh = b.meshes.add(boulder((p.at.x * 7 + p.at.z) as u32, 0.6, Vec3::new(1.0, 0.8, 0.9), 3));
+            let mesh = b.meshes.add(boulder((p.at.x * 7 + p.at.z) as u32, 0.6, Vec3::new(1.0, 0.8, 0.9), 3).mesh());
             let m = b.paint(paint(Vec3::new(0.36, 0.33, 0.32)), 0.0, 0.9);
             b.add(&mesh, m, at * put(0.0, h * 0.3, 0.0) * size(h * 0.5, h * 0.5, h * 0.5));
         }
@@ -413,7 +577,7 @@ pub fn decor(b: &mut Builder, p: &Piece) {
             b.add(&cylinder, glow, at * put(0.0, h * 1.08, 0.0) * size(0.08, h * 0.16, 0.08));
         }
         _ => {
-            let mesh = b.meshes.add(boulder((p.at.x + 3) as u32, 0.08, Vec3::ONE, 4));
+            let mesh = b.meshes.add(boulder((p.at.x + 3) as u32, 0.08, Vec3::ONE, 4).mesh());
             let c = paint(Vec3::new(0.9, 0.45, 0.25));
             let (m, ring) = (b.paint(c, 0.0, 0.7), b.glow(c, 0.6));
             let hub = b.holder(at * put(0.0, h, 0.0));

@@ -27,7 +27,7 @@ use std::sync::Mutex;
 
 const PORT: u16 = 27_660;
 /// Goes up when old and new games would not understand each other.
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 pub const MOST: usize = 8;
 /// What the local network is asked for.
 const GAME: &str = " SLIPSTONE";
@@ -92,6 +92,8 @@ pub struct Room {
     pub par: u32,
     /// Anyone may choose the map, not only the host.
     pub open: bool,
+    /// Marbles have their own natures.
+    pub powers: bool,
     pub after: After,
     /// Seconds in this part.
     pub time: f32,
@@ -155,7 +157,7 @@ pub struct Keeper {
 
 impl Keeper {
     pub fn new(name: &str, design: u8, trail: u8) -> Self {
-        let mut k = Self { room: Room { open: true, ..default() }, level: Level::default(), bytes: Vec::new(), out: Vec::new(), changed: true, spots: Vec::new(), first_home: None, told: 0.0 };
+        let mut k = Self { room: Room { open: true, powers: false, ..default() }, level: Level::default(), bytes: Vec::new(), out: Vec::new(), changed: true, spots: Vec::new(), first_home: None, told: 0.0 };
         k.room.members.push(Member { id: 0, name: tidy(name), design, trail, ..default() });
         k.choose(campaign::all()[0].level.clone(), Some(0));
         k
@@ -532,6 +534,10 @@ impl Club {
 
     pub fn set_open(&mut self, open: bool) {
         self.keeper(|k| k.room.open = open);
+    }
+
+    pub fn set_powers(&mut self, powers: bool) {
+        self.keeper(|k| k.room.powers = powers);
     }
 
     pub fn set_after(&mut self, after: After) {

@@ -61,26 +61,37 @@ pub fn show(
     mut commands: Commands,
     scene: Res<Scene>,
     faces: Res<Faces>,
-    rigs: Query<(Entity, &Rig)>,
-    huds: Query<(Entity, &Hud, &UiTargetCamera)>,
+    rigs: Query<(&Rig, &Camera)>,
+    overlay: Query<Entity, With<crate::ui::Overlay>>,
+    mut huds: Query<(Entity, &Hud, &mut Node)>,
 ) {
     let on = *scene == Scene::Race;
-    for (e, hud, camera) in &huds {
-        if !on || !rigs.iter().any(|(c, r)| c == camera.0 && r.seat == hud.0) {
+    for (e, hud, _) in &huds {
+        if !on || !rigs.iter().any(|(r, _)| r.seat == hud.0) {
             commands.entity(e).despawn();
         }
     }
-    if !on {
-        return;
-    }
-    for (camera, rig) in &rigs {
+    let (true, Ok(overlay)) = (on, overlay.single()) else { return };
+    for (rig, camera) in &rigs {
         let seat = rig.seat;
-        if huds.iter().any(|(_, h, c)| h.0 == seat && c.0 == camera) {
+        // Over that seat's part of the screen, but always as sharp as the window.
+        let place = match (&camera.viewport, camera.physical_target_size()) {
+            (Some(v), Some(whole)) => {
+                let k = 100.0 / whole.as_vec2();
+                (v.physical_position.as_vec2() * k, v.physical_size.as_vec2() * k)
+            }
+            _ => (Vec2::ZERO, Vec2::splat(100.0)),
+        };
+        let node = Node { left: Val::Percent(place.0.x), top: Val::Percent(place.0.y), width: Val::Percent(place.1.x), height: Val::Percent(place.1.y), position_type: PositionType::Absolute, ..default() };
+        if let Some((_, _, mut now)) = huds.iter_mut().find(|h| h.1.0 == seat) {
+            if *now != node {
+                *now = node;
+            }
             continue;
         }
         let shade = TextShadow { offset: Vec2::splat(2.5), color: paint(Vec3::ZERO, 0.75) };
         commands
-            .spawn((Hud(seat), UiTargetCamera(camera), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() }))
+            .spawn((Hud(seat), UiTargetCamera(overlay), GlobalZIndex(-10), node))
             .with_children(|page| {
                 let middle = |top: Val| Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top, justify_content: JustifyContent::Center, ..default() };
                 page.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::FlexStart, ..middle(Val::Px(16.0)) }).with_children(|c| {
@@ -166,7 +177,8 @@ pub fn update(
             Bit::Under => match (&run.source, run.solo()) {
                 (Source::Marathon { at, .. }, _) => (format!("LEVEL {} OF {}", at + 1, crate::campaign::LEVELS_PER_WORLD), DIM.lerp(INK, 0.5)),
                 // The next medal still within reach, so there is always something to chase.
-                (_, true) if run.level.par > 0 && settings.show_medals => match Medal::ALL.into_iter().rev().find(|m| m.time(run.level.par) >= me.ms()) {
+                (_, true) if run.handling == 2 => ("MY OWN HANDLING".into(), DIM.lerp(INK, 0.5)),
+                (_, true) if run.level.par > 0 && settings.show_medals => match Medal::ALL.into_iter().rev().find(|m| m.time(run.level.par) >= me.ms() && Medal::with(m.time(run.level.par), run.level.par, run.handling) == Some(*m)) {
                     Some(m) => (format!("{} {}", m.title(), clock(m.time(run.level.par))), medal_color(m)),
                     None => ("NO MEDAL".into(), DIM),
                 },
@@ -177,7 +189,12 @@ pub fn update(
                 let n = stage.course.gems;
                 (if n > 0 { format!("GEMS {} / {n}", me.gems_taken()) } else { String::new() }, if me.gems_taken() == n { crate::race::GOOD } else { accent.lerp(INK, 0.3) })
             }
-            Bit::Power => (me.power.map_or(String::new(), |p| format!("{}  {}", menu.prompt(&settings, Do::Power), p.title())), accent.lerp(INK, 0.4)),
+            Bit::Power => match (me.power, me.nature.own) {
+                (Some(p), _) => (format!("{}  {}", menu.prompt(&settings, Do::Power), p.title()), accent.lerp(INK, 0.4)),
+                (_, Some((p, _))) if me.own_wait <= 0.0 => (format!("{}  {}", menu.prompt(&settings, Do::Power), p.title()), racer.color().lerp(INK, 0.4)),
+                (_, Some((p, _))) => (format!("{} IN {:.0}", p.title(), me.own_wait.ceil()), DIM.lerp(INK, 0.3)),
+                _ => (String::new(), INK),
+            },
             Bit::Shout => racer.shout.as_ref().map_or((String::new(), INK), |s| (s.text.clone(), s.color)),
             Bit::Count => match run.phase {
                 Phase::Count(t) if t > 60.0 => ("...".into(), INK),
@@ -238,8 +255,8 @@ fn tip(profile: &Profile, me: &crate::physics::Runner, phase: Phase, menu: &Menu
         Some((if pad { "LEFT STICK".into() } else { [Do::Forward, Do::Left, Do::Back, Do::Right].map(on).join(" ") }, "ROLL"))
     } else if new("did-look") {
         Some((if pad { "RIGHT STICK" } else { "MOUSE" }.into(), "LOOK AROUND"))
-    } else if new("did-power") && me.power.is_some() {
-        Some((on(Do::Power), "USE THE POWER YOU PICKED UP"))
+    } else if new("did-power") && (me.power.is_some() || me.nature.own.is_some()) {
+        Some((on(Do::Power), if me.power.is_some() { "USE THE POWER YOU PICKED UP" } else { "USE YOUR MARBLE'S OWN POWER" }))
     } else if new("did-jump") {
         Some((on(Do::Jump), "JUMP"))
     } else if new("did-restart") && me.ticks > 900 {
