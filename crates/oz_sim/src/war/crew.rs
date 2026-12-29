@@ -402,7 +402,7 @@ pub fn crew_bots(
             }
             if v.kind.flies() {
                 // Nobody wants a lift: back to the war on foot.
-                if v.kind == Kind::Transport && !v.aloft && pilot.waited > 12.0 && v.seats.iter().filter(|s| **s != EMPTY).count() == 1 {
+                if v.kind == Kind::Transport && !v.aloft && pilot.waited > 12.0 && !v.seats.iter().zip(spec.seats).any(|(s, seat)| *s != EMPTY && seat.gun == Gun::Own) {
                     pilots.remove(&v.id);
                     errand.since = now + 60.0;
                     order(me.id, WarOrder::Leave);

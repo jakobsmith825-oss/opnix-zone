@@ -1339,6 +1339,8 @@ pub fn move_players(
             mover.grounded = false;
             mover.jump_cd = 0.9;
         }
+        // (However it came to stand: over a ledge, up a ladder.)
+        mover.chute &= !mover.grounded;
         // Standing on the lip of a ledge counts as standing on it.
         let ground = if mover.grounded { ground.max(statics.support_within(pos.x, pos.z, pos.y, BODY_RADIUS * 0.9)) } else { ground };
         if mover.grounded && pos.y - ground < oz_core::collide::STEP {

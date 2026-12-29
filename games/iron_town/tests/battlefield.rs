@@ -1112,6 +1112,7 @@ fn bots_fight_a_whole_battle() {
         f.app.insert_resource(oz_sim::state::SimRng(Rng::new(seed)));
     }
     let (mut rides, mut works, mut shots, mut wrecks) = (std::collections::HashSet::new(), std::collections::HashSet::new(), 0u32, 0);
+    let mut hung = std::collections::HashMap::<u8, f32>::new();
     let (mut flown, mut bailed) = (std::collections::BTreeMap::<String, f32>::new(), 0);
     let (mut owners, mut changes) = (vec![255u8; 5], 0);
     let mut last: std::collections::HashMap<u16, (u8, bool, Vec3)> = default();
@@ -1136,7 +1137,12 @@ fn bots_fight_a_whole_battle() {
         }
         {
             let world = f.app.world_mut();
-            bailed += world.query::<&Mover>().iter(world).filter(|m| m.chute).count();
+            for (p, h, t, m) in world.query::<(&Player, &Health, &Transform, &Mover)>().iter(world) {
+                let long = hung.entry(p.id).or_insert(0.0f32);
+                *long = if m.chute && h.alive() { *long + FRAME } else { 0.0 };
+                bailed += usize::from(*long > 0.0);
+                assert!(*long < 25.0, "{} hangs under a parachute at {} {:?} seat {:?}", p.name, t.translation, m.vertical, state.war.seat(p.id).map(|(v, s)| (v.kind, s)));
+            }
         }
         for v in &state.war.vehicles {
             if v.aloft && v.hp > 0.0 {
@@ -1163,7 +1169,9 @@ fn bots_fight_a_whole_battle() {
             let world = f.app.world_mut();
             for (p, h, t) in world.query::<(&Player, &Health, &Transform)>().iter(world) {
                 let at = t.translation;
-                assert!(at.is_finite() && map.in_bounds(at.x, at.z) && at.y > map.height(at.x, at.z) - 2.5, "{} is out of the world at {at}", p.name);
+                // (A jet turns round outside.)
+                let inside = map.in_bounds(at.x, at.z) || state.war.seat(p.id).is_some_and(|(v, _)| v.aloft);
+                assert!(at.is_finite() && inside && at.y > map.height(at.x, at.z) - 2.5, "{} is out of the world at {at}", p.name);
                 let entry = idle.entry(p.id).or_insert((at, 0.0));
                 let holding = state.obj.points.iter().any(|q| q.at.distance(at) < q.radius + 12.0) || state.war.seat(p.id).is_some_and(|(v, _)| !v.kind.mobile());
                 if entry.0.distance(at) > 2.0 || !h.alive() || holding {

@@ -821,6 +821,7 @@ pub fn drive_vehicles(
             mover.speed = 0.0;
             mover.vertical = 0.0;
             mover.grounded = true;
+            mover.chute = false;
             mover.vault = None;
             mover.climbing = false;
             mover.last = at;
