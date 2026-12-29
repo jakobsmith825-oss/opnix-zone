@@ -146,6 +146,9 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             }
             look = Some((g.body.yaw, 0.0));
         }
+        if name == "box" {
+            look = Some((g.body.yaw, 0.0));
+        }
         let fx = std::mem::take(&mut g.fx);
         play.later = fx;
         if let Some(look) = look {
@@ -154,6 +157,10 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         }
         play.black = 0.0;
         play.still = name == "row";
+    }
+    if name == "box" {
+        play.look.1 = match what.as_str() { "BELL" => 0.0, "CANDLE" => -0.45, _ => -0.68 };
+        eye.pitch = play.look.1;
     }
     if name == "gore" && let Some(g) = &play.game && let Some(f) = g.foes.iter().min_by(|a, b| a.at.distance(g.body.at).total_cmp(&b.at.distance(g.body.at))) {
         play.look = (toward(f.at - g.body.at), -0.25);
@@ -235,10 +242,13 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         "box" => {
             // Before a riddle's box, or one of its bells or candles.
             let want = |p: Prop| match what { "BELL" => matches!(p, Prop::Chime(_)), "CANDLE" => p == Prop::Taper, _ => matches!(p, Prop::Casket(_)) };
+            while g.floor.find(want).is_none() && g.floor.number < 26 {
+                g.enter(g.floor.number + 1);
+            }
             if let Some(i) = g.floor.find(want) {
                 let p = g.floor.props[i];
-                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927)).find(|w| g.floor.clear(p.at, p.at + *w * 1.9, 0.4)).unwrap_or(Vec2::Y);
-                (g.body.at, g.body.yaw, g.body.pitch) = (p.at + way * 1.9, toward(-way), -0.25);
+                let way = std::iter::once(ahead(p.yaw)).chain((0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927))).find(|w| g.floor.clear(p.at, p.at + *w * 1.7, 0.4)).unwrap_or(Vec2::Y);
+                (g.body.at, g.body.yaw) = (p.at + way * 1.7, toward(-way));
                 g.foes.retain(|f| f.at.distance(p.at) > 14.0);
                 if what == "CANDLE" {
                     g.floor.props[i].used = true;

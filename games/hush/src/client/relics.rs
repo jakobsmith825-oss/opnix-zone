@@ -175,7 +175,7 @@ pub fn relic(prop: Prop, town: bool) -> Option<Relic> {
             // A small hand, holding it up.
             s = super::beings::holder();
             let mut f = Shape::default();
-            f.flame(v(0.0, 1.17 - 3.0, 0.0), 0.15);
+            f.flame(v(0.0, 0.955 - 3.0, 0.0), 0.13);
             moving = Some((Vec3::ZERO, f));
         }
         Prop::Lever => {

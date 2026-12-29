@@ -2512,12 +2512,31 @@ pub fn kept() -> Shape {
     skull(OLD, Mouth::Open(0.012)).moved(Transform::from_xyz(0.0, 0.02, 0.0))
 }
 
-/// Two hands that hold a lid down, about its hinge.
+/// Two arms come up behind a box and over its lid, and the fingers hold the edge. About the
+/// hinge of the lid.
 pub fn holding() -> Shape {
     with(Shape::default(), |s| {
-        for x in [-1.0f32, 1.0] {
-            let one = bone_arm(OLD, 0.075);
-            s.join(&one, Transform::from_xyz(x * 0.20, 0.33, 0.12).with_rotation(Quat::from_rotation_y(x * 0.20) * ex(1.18)).with_scale(v(x * 0.92, 0.92, 0.92)));
+        for side in [-1.0f32, 1.0] {
+            let x = side * 0.17;
+            let (root, elbow, wrist) = (v(side * 0.30, -0.42, 0.16), v(side * 0.27, 0.40, 0.10), v(x, 0.212, -0.33));
+            s.tube(&[(root, 0.026), (root.lerp(elbow, 0.12), 0.017), (root.lerp(elbow, 0.9), 0.016), (elbow, 0.028)], 6, OLD);
+            for o in [-1.0f32, 1.0] {
+                let across = v(o * 0.014, 0.0, 0.0);
+                s.tube(&[(elbow + across, 0.015), (elbow.lerp(wrist, 0.5) + across * 1.5, 0.0095), (wrist + across, 0.013)], 5, OLD);
+            }
+            s.tube(&[(wrist + v(0.0, 0.004, 0.02), 0.018), (wrist + v(0.0, 0.0, -0.02), 0.020)], 6, OLD);
+            for i in 0..4 {
+                let f = i as f32 - 1.5;
+                let long = [0.0, 0.028, 0.022, -0.012][i];
+                s.tube(&[
+                    (wrist + v(f * 0.014, 0.0, -0.02), 0.0085),
+                    (v(x + f * 0.034, 0.172, -0.455), 0.0115),
+                    (v(x + f * 0.042, 0.112, -0.545), 0.0095),
+                    (v(x + f * 0.043, 0.035 - long, -0.580), 0.0090),
+                    (v(x + f * 0.042, -0.030 - long, -0.572), 0.0022),
+                ], 5, OLD);
+            }
+            s.tube(&[(wrist + v(-side * 0.020, 0.0, -0.01), 0.0095), (v(x - side * 0.085, 0.188, -0.40), 0.0105), (v(x - side * 0.115, 0.165, -0.47), 0.0030)], 5, OLD);
         }
     })
 }
@@ -2530,12 +2549,25 @@ pub fn holder() -> Shape {
             let a = i as f32 * 1.05;
             c.ball(v(a.cos() * 0.15, 0.0, a.sin() * 0.14), v(0.10, 0.055, 0.09), STONE.dim(0.8));
         }
+        c.ball(v(0.0, 0.0, 0.03), v(0.13, 0.06, 0.12), STONE.dim(0.7));
         c.fire(0.026, s);
-        s.join(&arm(CORPSE, None, 1.05, 0.075, true), Transform::from_xyz(0.0, 0.33, 0.13).with_rotation(ex(PI - 0.22)).with_scale(Vec3::splat(1.18)));
-        candle(s, v(0.0, 1.03, 0.0), 0.13, false);
-        for i in 0..5 {
-            let a = i as f32 * 1.3;
-            s.tube(&[(v(a.cos() * 0.012, 1.10, a.sin() * 0.012), 0.010), (v(a.cos() * 0.030, 1.00, a.sin() * 0.030), 0.006)], 4, WAX);
+        let mut c = Clay::new(0.018, 0.0020);
+        c.bone(v(0.02, -0.04, 0.10), v(0.0, 0.64, 0.050), 0.050, 0.027, CORPSE).ball(v(0.012, 0.24, 0.085), v(0.056, 0.13, 0.052), CORPSE).egg(v(0.0, 0.725, 0.046), v(0.043, 0.062, 0.022), Quat::IDENTITY, CORPSE);
+        c.fire(0.014, s);
+        let mut c = Clay::new(0.004, 0.0010);
+        for i in 0..4 {
+            let y = 0.690 + i as f32 * 0.0255;
+            c.bone(v(0.034, y, 0.040), v(0.050, y + 0.004, -0.004), 0.0125, 0.0115, CORPSE).bone(v(0.050, y + 0.004, -0.004), v(0.018, y, -0.046), 0.0112, 0.0100, CORPSE).bone(v(0.018, y, -0.046), v(-0.020, y - 0.004, -0.042), 0.0100, 0.0075, CORPSE);
+        }
+        c.bone(v(-0.034, 0.700, 0.040), v(-0.052, 0.745, 0.000), 0.0145, 0.0125, CORPSE).bone(v(-0.052, 0.745, 0.000), v(-0.022, 0.790, -0.040), 0.0120, 0.0085, CORPSE);
+        c.fire(0.0085, s);
+        s.tube(&[(v(0.0, 0.655, 0.0), 0.030), (v(0.0, 0.92, 0.0), 0.029), (v(0.003, 0.945, 0.0), 0.022), (v(0.0, 0.936, 0.0), 0.006)], 8, WAX);
+        s.tube(&[(v(0.0, 0.93, 0.0), 0.004), (v(0.004, 0.965, 0.0), 0.003)], 4, VOID);
+        // It has run down over the fingers.
+        for i in 0..7 {
+            let a = i as f32 * 0.9;
+            let long = 0.07 + 0.05 * ((i * 5) % 4) as f32;
+            s.tube(&[(v(a.cos() * 0.028, 0.935, a.sin() * 0.028), 0.007), (v(a.cos() * 0.033, 0.935 - long * 0.6, a.sin() * 0.033), 0.0065), (v(a.cos() * 0.036, 0.935 - long, a.sin() * 0.036), 0.009)], 4, WAX);
         }
     })
 }
