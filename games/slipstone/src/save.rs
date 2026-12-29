@@ -27,6 +27,14 @@ pub fn home() -> Option<PathBuf> {
         .map(|dir| dir.join("opnix-zone").join("slipstone"))
 }
 
+/// Letters in a name.
+const NAME: usize = 12;
+
+/// Name, volume and window are the same in every game, but not in a folder set apart for a test.
+fn shares() -> bool {
+    std::env::var_os("SLIPSTONE_HOME").is_none()
+}
+
 fn write(path: &Path, bytes: &[u8]) -> bool {
     let part = path.with_extension("part");
     let done = path.parent().is_none_or(|dir| fs::create_dir_all(dir).is_ok()) && fs::write(&part, bytes).is_ok() && fs::rename(&part, path).is_ok();
@@ -42,6 +50,8 @@ pub struct Settings {
     /// The code of the room opened here, kept so friends can use it again, and the last one joined.
     pub room_code: String,
     pub last_room: String,
+    /// Over everything, and the same in every game.
+    pub volume: f32,
     pub sound: f32,
     pub music: f32,
     /// 0 the level's own, 1 shuffled, from 2 on that one always.
@@ -142,6 +152,7 @@ impl Default for Settings {
             name: "PLAYER".into(),
             room_code: String::new(),
             last_room: String::new(),
+            volume: 0.8,
             sound: 0.8,
             music: 0.6,
             song: 0,
@@ -236,7 +247,13 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::read(&home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default())
+        let mut s = Self::read(&home().and_then(|h| fs::read_to_string(h.join("settings.txt")).ok()).unwrap_or_default());
+        if shares() {
+            let shared = oz_shell::Shared::load();
+            s.name = shared.name_or(&Self::default().name, NAME);
+            (s.volume, s.fullscreen, s.vsync) = (shared.volume, shared.fullscreen, shared.vsync);
+        }
+        s
     }
 
     fn read(text: &str) -> Self {
@@ -251,7 +268,7 @@ impl Settings {
             };
             match key {
                 "version" => version = value.parse().unwrap_or(1),
-                "name" => s.name = value.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(12).collect(),
+                "name" => s.name = value.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(NAME).collect(),
                 "room_code" => s.room_code = value.trim().into(),
                 "last_room" => s.last_room = value.trim().into(),
                 "slack" => s.slack = value.parse().unwrap_or(0),
@@ -294,6 +311,12 @@ impl Settings {
 
     pub fn save(&self) {
         let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
+        if shares() {
+            let mut shared = oz_shell::Shared::load();
+            shared.rename(&self.name, &Self::default().name, NAME);
+            (shared.volume, shared.fullscreen, shared.vsync) = (self.volume, self.fullscreen, self.vsync);
+            shared.save();
+        }
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
         let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
         let text = format!("version=3\nslack={}\nname={}\nroom_code={}\nlast_room={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, self.room_code, self.last_room, four(&self.marbles), four(&self.trails), self.controls.save_lines());
