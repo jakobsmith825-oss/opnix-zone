@@ -106,7 +106,7 @@ fn follow(
         }
     } else if spectate.observing || rules.ranked && alive {
         spectate.enabled = false;
-    } else if can_switch && keys.just_pressed(KeyCode::KeyV) {
+    } else if can_switch && !rules.forging && keys.just_pressed(KeyCode::KeyV) {
         spectate.enabled = !spectate.enabled;
         spectate.hold = 0.0;
         spectate.position = None;

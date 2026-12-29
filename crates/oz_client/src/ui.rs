@@ -72,6 +72,26 @@ pub enum Screen {
     Theater,
     /// Choosing your name: type it, or pick letters with the pad (see `naming`).
     Name,
+    /// Forge's prop menu, the settings of what is looked at, and the map menu (see `forge`).
+    Props,
+    Tune,
+    Site,
+    /// Forged maps to choose from.
+    Maps(MapsFor),
+    /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
+    Games,
+    RuleBook,
+}
+
+/// What a forged map is being chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapsFor {
+    /// From the main menu: to start building.
+    Build,
+    /// In the lobby: to play on.
+    Play,
+    /// While building: to go on with another.
+    Swap,
 }
 
 impl Screen {
@@ -213,6 +233,10 @@ pub enum Act {
     /// Join screen: fill the code / address field from the clipboard.
     Paste,
     Theater(crate::theater::TheaterAction),
+    /// The main menu: custom games, by way of the lobby.
+    CustomGames,
+    Forge(crate::forge::ForgeAct),
+    Custom(crate::custom_ui::CustomAct),
 }
 
 /// Ask for focus to land on the button with this action once it exists (screens use

@@ -1006,6 +1006,11 @@ fn custom_order(wish: &CustomOrder, modes: &Modes, rules: &Rules, state: &mut Ma
             state.reroll = true;
             state.change_in = SETTLE;
         }
+        // Forge: another map (or an empty one), with the world it is built on.
+        CustomOrder::Map(Some(map)) if rules.forging => {
+            let map = map.clone().sane();
+            return Some(Rules { recipe: map.recipe, forge: Some(std::sync::Arc::new(map)), ..rules.clone() });
+        }
         CustomOrder::Edit if lobby => {
             let at = mode(true)?;
             let mut next = (modes.0[at].rules)(selected.recipe.seed);

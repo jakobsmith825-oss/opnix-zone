@@ -508,7 +508,7 @@ fn update(
     };
 
     // Killstreaks.
-    let show_streaks = rules.pvp && playing && state.phase == Phase::Live;
+    let show_streaks = rules.pvp && !rules.forging && playing && state.phase == Phase::Live;
     if let Ok(mut visibility) = panel.single_mut() {
         let wanted = if show_streaks { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {

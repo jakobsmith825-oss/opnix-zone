@@ -162,3 +162,45 @@ fn the_canvases_are_flat_empty_and_playable() {
         }
     }
 }
+
+#[test]
+fn maps_go_through_a_file_unchanged() {
+    for map in starters::starters().into_iter().chain([file::showcase().sane()]) {
+        let text = file::write(&map);
+        let back = file::read(&text).expect("a map");
+        assert_eq!(back.name, map.name);
+        assert_eq!(back.recipe, map.recipe);
+        let strip = |m: &ForgeMap| m.objects.iter().map(|o| ForgeObject { id: 0, ..*o }).collect::<Vec<_>>();
+        assert_eq!(strip(&back), strip(&map), "{}", map.name);
+    }
+}
+
+#[test]
+fn damaged_map_files_open_as_far_as_they_go() {
+    assert!(file::read("").is_none());
+    assert!(file::read("GIF89a").is_none());
+    let map = file::read("opnix forge map 1\nname = <<my map>>\nworld = NOWHERE\nblock_1x1x1 20 0 20\nno_such_prop 1 1 1\nblock_1x1x1 x y z\nblock_2x2x2 32000 0 0\nblock_1x1x1 40 0 40 99 99 Gold 9 99 99 99\n").expect("a map");
+    assert_eq!((map.name.as_str(), map.objects.len()), ("MY MAP", 2));
+    assert_eq!(map, map.clone().sane());
+}
+
+#[test]
+fn starter_maps_have_a_place_for_every_game() {
+    for map in starters::starters() {
+        assert!(map.advice().is_empty(), "{}: {:?}", map.name, map.advice());
+        assert!(map.objects.len() > 40 && map.spent() < BUDGET / 2, "{}: {}", map.name, map.objects.len());
+        for role in [Role::Spawn, Role::Flag, Role::Hill, Role::Core] {
+            assert!(map.with_role(role).count() > 0, "{}: no {role:?}", map.name);
+        }
+        // Nobody starts inside something, or over nothing.
+        let mut world = crate::worldgen::World::generate(map.recipe);
+        map.build_into(&mut world);
+        let statics = world.statics();
+        for spawn in map.with_role(Role::Spawn) {
+            let at = spawn.position();
+            assert!(!statics.blocked(at.x, at.z, at.y + 0.3, 1.8, 0.35), "{}: a spawn at {at} is blocked", map.name);
+            let floor = statics.support(at.x, at.z, at.y + 0.4).max(world.height(at.x, at.z));
+            assert!((floor - at.y).abs() < 0.4, "{}: a spawn at {at} hangs over {floor}", map.name);
+        }
+    }
+}

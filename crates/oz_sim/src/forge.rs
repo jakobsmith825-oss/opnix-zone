@@ -99,6 +99,14 @@ impl Forged {
         statics
     }
 
+    /// Collision with everything but these objects (which a builder is moving).
+    pub fn statics_without(&self, ids: &[u16]) -> StaticWorld {
+        let mut statics = self.bare.clone();
+        let rest = ForgeMap { objects: self.map.objects.iter().filter(|o| !ids.contains(&o.id)).copied().collect(), ..self.map.clone() };
+        rest.add_solids(&mut statics);
+        statics
+    }
+
     /// Takes a change as it came from the host (or from an order that passed).
     pub fn take(&mut self, change: Change) {
         self.version = self.version.wrapping_add(1);

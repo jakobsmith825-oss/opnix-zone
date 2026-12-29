@@ -78,6 +78,9 @@ pub mod tactical;
 pub mod tags;
 pub mod typeface;
 pub mod ui;
+pub mod custom_hud;
+pub mod custom_ui;
+pub mod forge;
 pub mod view;
 mod weapon_upgrades;
 pub mod wreck;
@@ -154,7 +157,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins(dizzy::DizzyPlugin);
+        app.add_plugins((dizzy::DizzyPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, custom_hud::CustomHudPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }

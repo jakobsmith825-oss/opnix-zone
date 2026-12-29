@@ -42,9 +42,11 @@ pub struct MenuState {
     pub layout: usize,
     pub threat: usize,
     pub team_size: u8,
+    /// The lobby about to be opened starts on the custom game mode.
+    pub custom: bool,
     editing: Option<Field>,
     replace_address_on_type: bool,
-    status: String,
+    pub status: String,
     settings_back: Screen,
     lineup_back: Screen,
     /// Games answering on the local network, and the search in progress.
@@ -59,7 +61,7 @@ struct Search(oz_net::lan::Finder);
 impl Default for MenuState {
     fn default() -> Self {
         Self {
-            mode: 0, biome: 0, weather: 0, layout: 0, threat: 1, team_size: 2,
+            mode: 0, biome: 0, weather: 0, layout: 0, threat: 1, team_size: 2, custom: false,
             editing: None, replace_address_on_type: false, status: String::new(), settings_back: Screen::Main, lineup_back: Screen::Main,
             found: Vec::new(), searching: false,
         }
@@ -105,6 +107,8 @@ impl Plugin for MenuPlugin {
                     crate::gunsmith::build_gunsmith,
                     crate::lobby::build_lobby,
                     crate::naming::build_name,
+                    (crate::custom_ui::build_games, crate::custom_ui::build_rules, crate::custom_ui::explain),
+                    (crate::forge::menus::build_props, crate::forge::menus::build_tune, crate::forge::menus::build_site, crate::forge::menus::build_maps),
                     crate::bindings::build_controls,
                     crate::theater::build,
                     ui::finish_rebuild,
@@ -130,10 +134,11 @@ fn initialize_host_setup(modes: Res<Modes>, mut menu: ResMut<MenuState>, mut set
 /// you were in its menus (the armory, your name, settings).
 fn enter_match(mut screen: ResMut<Screen>, relaunched: Res<Relaunched>, rules: Option<Res<Rules>>, mut dirty: ResMut<UiDirty>, focused: Res<ui::Focused>, mut request: ResMut<ui::FocusRequest>) {
     // A co-op match started from the lobby drops everyone into it.
-    let coop = rules.is_some_and(|rules| !rules.pvp);
-    if !relaunched.0 || coop {
+    let coop = rules.as_ref().is_some_and(|rules| !rules.pvp);
+    let forging = rules.is_some_and(|rules| rules.forging);
+    if !relaunched.0 || coop || forging {
         *screen = Screen::None;
-    } else if !screen.is_settings() && !matches!(*screen, Screen::Loadout | Screen::Gunsmith { .. } | Screen::Name) {
+    } else if !screen.is_settings() && !matches!(*screen, Screen::Loadout | Screen::Gunsmith { .. } | Screen::Name | Screen::Games | Screen::RuleBook | Screen::Maps(_)) {
         *screen = Screen::Lobby;
         // The rows may shift (a hunt has no SWITCH TEAM); keep the cursor on the same one.
         request.0 = focused.0.clone();
@@ -141,7 +146,7 @@ fn enter_match(mut screen: ResMut<Screen>, relaunched: Res<Relaunched>, rules: O
     dirty.0 = true;
 }
 
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64)
 }
 
@@ -152,10 +157,11 @@ fn has_lobby(modes: &Modes) -> bool {
 
 /// PLAY SOLO and HOST GAME open a lobby: on the mode and map this player last hosted, or
 /// the first versus mode on the default map.
-fn lobby_rules(modes: &Modes, settings: &Settings) -> Option<Rules> {
+fn lobby_rules(modes: &Modes, settings: &Settings, custom: bool) -> Option<Rules> {
     use oz_sim::versus::{MAPS, map_recipe, map_size, team_cap, versus_modes};
     let choices = versus_modes(modes);
-    let mode = choices.iter().copied().find(|m| *m == settings.lobby_mode).or_else(|| choices.first().copied())?;
+    let own = crate::custom_ui::modes_at(modes, false).filter(|_| custom).map(|m| m as u8);
+    let mode = own.or_else(|| choices.iter().copied().find(|m| *m == settings.lobby_mode)).or_else(|| choices.first().copied())?;
     let seed = seed();
     let mut rules = (modes.0[mode as usize].rules)(seed);
     rules.mode = mode;
@@ -163,6 +169,11 @@ fn lobby_rules(modes: &Modes, settings: &Settings) -> Option<Rules> {
         rules.recipe = map_recipe(settings.lobby_map, seed, rules.recipe.biome);
         rules.map = if settings.lobby_map <= oz_core::worldgen::Theme::ALL.len() as u8 { settings.lobby_map } else { 0 };
         rules.team_size = rules.team_size.min(team_cap(map_size(&rules)));
+    }
+    if rules.custom.is_some()
+        && let Some(last) = crate::forge::files::last_variant()
+    {
+        last.apply(&mut rules);
     }
     Some(rules)
 }
@@ -233,9 +244,10 @@ fn type_text(mut keys: MessageReader<KeyboardInput>, held: Res<ButtonInput<KeyCo
     }
 }
 
-fn toggle_pause(controls: Res<Controls>, phase: Res<State<MatchPhase>>, placing: Res<Placement>, mut screen: ResMut<Screen>) {
+fn toggle_pause(rules: Option<Res<Rules>>, controls: Res<Controls>, phase: Res<State<MatchPhase>>, placing: Res<Placement>, mut screen: ResMut<Screen>) {
     if controls.pause && *phase.get() == MatchPhase::Active && *screen == Screen::None && placing.kind.is_none() && !placing.just_closed {
-        *screen = Screen::Pause;
+        // Building has a menu of its own (and never stops the clock).
+        *screen = if rules.is_some_and(|rules| rules.forging) { Screen::Site } else { Screen::Pause };
     }
 }
 
@@ -317,6 +329,7 @@ fn menu_actions(
                     Screen::Join if lobby_first.is_none() => start_search(&mut commands, &mut menu),
                     Screen::Settings => menu.settings_back = screen.clone(),
                     Screen::Lineup => menu.lineup_back = screen.clone(),
+                    Screen::HostSetup => menu.custom = false,
                     _ => {}
                 }
                 *screen = target.clone();
@@ -352,7 +365,7 @@ fn menu_actions(
                 menu.team_size = cycle(menu.team_size as usize - 1, *step, max) as u8 + 1;
             }
             Act::Solo | Act::Host => {
-                let rules = if has_lobby(&modes) { lobby_rules(&modes, &settings) } else { make_rules(&modes, &menu) };
+                let rules = if has_lobby(&modes) { lobby_rules(&modes, &settings, menu.custom) } else { make_rules(&modes, &menu) };
                 let Some(mut rules) = rules else {
                     menu.status = "THAT MODE IS PLANNED BUT NOT PLAYABLE YET".into();
                     dirty.0 = true;
@@ -367,6 +380,11 @@ fn menu_actions(
                         Err(error) => menu.status = format!("COULD NOT HOST ON PORT {DEFAULT_PORT}: {error}"),
                     }
                 }
+            }
+            Act::CustomGames => {
+                menu.custom = true;
+                menu.status.clear();
+                *screen = Screen::HostSetup;
             }
             Act::FindGames => start_search(&mut commands, &mut menu),
             Act::JoinFound(index) => {
@@ -552,6 +570,12 @@ fn build_menu(
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "HOST LOBBY", Act::Go(Screen::HostSetup));
                     ui::button(panel, order, "JOIN LOBBY", Act::Go(Screen::Join));
+                    if crate::custom_ui::modes_at(&modes, false).is_some() {
+                        ui::button(panel, order, "CUSTOM GAMES", Act::CustomGames);
+                    }
+                    if crate::custom_ui::modes_at(&modes, true).is_some() {
+                        ui::button(panel, order, "FORGE", Act::Go(Screen::Maps(ui::MapsFor::Build)));
+                    }
                     ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
                     if let Some(status) = reconnect.status() {
                         ui::label(panel, status, 14.0, ui::ACCENT);
@@ -563,7 +587,7 @@ fn build_menu(
         }
         Screen::HostSetup => {
             ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, "HOST LOBBY", 44.0, ui::TEXT);
+                ui::label(root, if menu.custom { "CUSTOM GAMES" } else { "HOST LOBBY" }, 44.0, ui::TEXT);
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "OPEN ONLINE LOBBY", Act::Host);
                     ui::button(panel, order, "OPEN OFFLINE LOBBY", Act::Solo);
@@ -822,6 +846,7 @@ fn build_menu(
                         ("MISSION FAILED".to_string(), ui::WARN, format!("{kills} HOSTILES DOWN   |   {} STILL STANDING", state.hostiles))
                     }
                 }
+                Some(state) if state.phase == Phase::Won && rules.as_deref().and_then(|r| r.custom.as_ref()).is_some_and(|v| v.tallied()) => crate::custom_hud::result(state, rules.as_deref(), local.single().ok().map(|p| p.id)),
                 Some(state) if state.phase == Phase::Won && state.winner < 2 && !state.roster.is_empty() => {
                     (format!("TEAM {} WINS", if state.winner == 0 { "TEAL" } else { "CORAL" }), ui::GOOD, format!("TEAL {}   |   CORAL {}", state.scores[0], state.scores[1]))
                 }
@@ -915,7 +940,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater => {}
+        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater | Screen::Props | Screen::Tune | Screen::Site | Screen::Maps(_) | Screen::Games | Screen::RuleBook => {}
     }
 }
 
@@ -928,11 +953,13 @@ fn choose_stage(screen: Res<Screen>, phase: Res<State<MatchPhase>>, state: Optio
     let wanted = match &*screen {
         // The gunsmith drives the stage itself (it previews parts).
         Screen::Gunsmith { .. } => return,
-        Screen::Main | Screen::HostSetup | Screen::Join => Stage::Operator { team: 2, weapon: None },
+        Screen::Main | Screen::HostSetup | Screen::Join | Screen::Maps(ui::MapsFor::Build) => Stage::Operator { team: 2, weapon: None },
         screen if screen.is_settings() && !in_match => Stage::Operator { team: 2, weapon: None },
         Screen::Lineup => Stage::Lineup,
-        Screen::Lobby => {
-            let count = state.as_ref().map_or(1, |s| s.roster.iter().filter(|r| r.team == team).count().max(1) as u8);
+        // (The screens opened from the lobby keep it behind them.)
+        Screen::Lobby | Screen::Games | Screen::RuleBook | Screen::Maps(ui::MapsFor::Play) => {
+            // Where everyone is alone, everyone who plays.
+            let count = state.as_ref().map_or(1, |s| s.roster.iter().filter(|r| r.team == team || team >= oz_sim::custom::SOLO).count().max(1) as u8);
             Stage::Squad { team, count }
         }
         // The armory drives the stage itself (it previews what is under the cursor).

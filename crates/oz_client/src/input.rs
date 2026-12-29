@@ -94,6 +94,8 @@ pub struct Controls {
     pub weapon_step: i32,
     pub weapon_slot: Option<u8>,
     pub pause: bool,
+    /// What a builder in Forge presses (see `forge`); everything about guns is off meanwhile.
+    pub forge: crate::forge::ForgeKeys,
     pub ui: UiNav,
     /// The most recently used device, so prompts can show the right button names.
     pub gamepad: bool,
@@ -147,12 +149,12 @@ fn read_devices(
     gamepads: Query<(Entity, &Gamepad, Option<&Name>)>,
     screen: Res<Screen>,
     content: Option<Res<Content>>,
-    local: Query<(&Health, &Arsenal), With<LocalPlayer>>,
+    (local, builder, rules): (Query<(&Health, &Arsenal), With<LocalPlayer>>, Query<&Player, With<LocalPlayer>>, Option<Res<Rules>>),
     mut controls: ResMut<Controls>,
     mut pad_nav: Local<Repeater>,
     mut dpad_down: Local<f32>,
     mut aiming_latch: Local<bool>,
-    (mut pad_x, mut key_use, context): (Local<crate::use_action::UsePress>, Local<crate::use_action::UsePress>, Res<crate::use_action::UseContext>),
+    (mut pad_x, mut key_use, context, mut slide): (Local<crate::use_action::UsePress>, Local<crate::use_action::UsePress>, Res<crate::use_action::UseContext>, Local<f32>),
 ) {
     let was_gamepad = controls.gamepad;
     let mut c = Controls { gamepad: was_gamepad, gamepad_entity: controls.gamepad_entity, pad_names: controls.pad_names, ..default() };
@@ -175,6 +177,20 @@ fn read_devices(
     }
     let mouse_aiming = if settings.toggle_aim { *aiming_latch } else { physically_aiming };
     let ads_scale = if mouse_aiming { settings.ads_sensitivity } else { 1.0 };
+    let forging = rules.is_some_and(|rules| rules.forging) && *screen == Screen::None;
+    let mut forge = crate::forge::ForgeKeys {
+        take: hit(Action::Fire),
+        drop: hit(Action::Aim),
+        props: hit(Action::Interact) || tap(KeyCode::Tab),
+        copy: hit(Action::Reload),
+        delete: hit(Action::Gear) || tap(KeyCode::Delete),
+        turn: hit(Action::Melee) as i8 - hit(Action::Cover) as i8,
+        reach: (scroll.delta.y > 0.0) as i8 - (scroll.delta.y < 0.0) as i8,
+        mark: hit(Action::ScopeZoom),
+        undo: tap(KeyCode::KeyZ),
+        redo: tap(KeyCode::KeyY),
+        walk: tap(KeyCode::KeyV),
+    };
     c.look = motion.delta * 0.0022 * settings.sensitivity * ads_scale;
     c.fire = down(Action::Fire);
     c.fire_pressed = hit(Action::Fire);
@@ -293,6 +309,21 @@ fn read_devices(
             }
             *dpad_down = 0.0;
         }
+        forge.take |= hit(GamepadButton::RightTrigger2);
+        forge.drop |= hit(GamepadButton::LeftTrigger2);
+        forge.props |= hit(GamepadButton::West);
+        forge.copy |= hit(GamepadButton::LeftTrigger);
+        forge.delete |= hit(GamepadButton::RightTrigger);
+        forge.turn += hit(GamepadButton::DPadRight) as i8 - hit(GamepadButton::DPadLeft) as i8;
+        forge.mark |= hit(GamepadButton::Select);
+        forge.undo |= hit(GamepadButton::RightThumb);
+        forge.walk |= hit(GamepadButton::North);
+        // Held, the object keeps coming (or going).
+        *slide = if held(GamepadButton::DPadUp) || held(GamepadButton::DPadDown) { *slide + time.delta_secs() } else { SLIDE_EVERY };
+        if *slide >= SLIDE_EVERY && (held(GamepadButton::DPadUp) || held(GamepadButton::DPadDown)) {
+            *slide = 0.0;
+            forge.reach += held(GamepadButton::DPadUp) as i8 - held(GamepadButton::DPadDown) as i8;
+        }
         c.scoreboard |= held(GamepadButton::Select);
         c.pause |= hit(GamepadButton::Start);
         c.weapon_step += hit(GamepadButton::North) as i32;
@@ -326,6 +357,33 @@ fn read_devices(
     if settings.invert_y {
         c.look.y = -c.look.y;
     }
+    if forging {
+        // The same buttons mean other things: only what moves you, talks or opens a menu stays.
+        let flying = builder.single().is_ok_and(|p| p.form == oz_sim::forge::form::WARDEN);
+        c = Controls {
+            movement: c.movement,
+            look: c.look,
+            jump: c.jump,
+            jump_pressed: c.jump_pressed,
+            sprint: c.sprint,
+            sprint_pressed: c.sprint_pressed,
+            crouch_held: c.crouch_held,
+            crouch: c.crouch,
+            prone: c.prone && !flying,
+            interact: c.interact && !flying,
+            interact_held: c.interact_held && !flying,
+            use_target: if flying { default() } else { c.use_target },
+            flashlight: hit(Action::Flashlight),
+            chat: c.chat,
+            pause: c.pause,
+            ui: c.ui,
+            gamepad: c.gamepad,
+            gamepad_entity: c.gamepad_entity,
+            pad_names: c.pad_names,
+            forge: if flying { forge } else { crate::forge::ForgeKeys { walk: forge.walk, ..default() } },
+            ..default()
+        };
+    }
     *controls = c;
 }
 
@@ -352,6 +410,9 @@ fn shake_pad(
         FxEvent::Hurt { player: victim, strength } if *victim == player.id => crate::fx::hit_weight(*strength) * 0.65,
         FxEvent::Shot { by, local, .. } if *by == player.id && (*role != NetRole::Client || *local) => 0.22,
         FxEvent::Explosion { at, radius } => (1.0 - transform.translation.distance(*at) / (radius * 4.0).max(1.0)).clamp(0.0, 1.0) * 0.8,
+        // Placing something in Forge, passing a gate, moving up a gun, a game won.
+        FxEvent::Cue { to, .. } if *to == player.id => 0.3,
+        FxEvent::Sound { sfx: oz_core::synth::Sfx::Dawn, at: None } => 0.5,
         _ => 0.0,
     }).fold(0.0f32, f32::max);
     let now = time.elapsed_secs();
@@ -377,6 +438,9 @@ fn grab_cursor(
         cursor.visible = !playing;
     }
 }
+
+/// Seconds between steps of a held object while D-pad up or down is held.
+const SLIDE_EVERY: f32 = 0.09;
 
 /// Seconds the crouch button must be held to go prone (or, from prone, stand).
 const HOLD_FOR_PRONE: f32 = 0.32;
@@ -457,6 +521,12 @@ fn stance_from_buttons(body: &mut Body, held: bool, prone_pressed: bool, dt: f32
     }
 }
 
+/// Which way a forged spawn point or race gate at `at` faces.
+fn start_facing(map: &oz_core::forge::ForgeMap, at: Vec3) -> Option<f32> {
+    use oz_core::forge::Role;
+    [Role::Spawn, Role::Checkpoint].into_iter().flat_map(|role| map.with_role(role)).find(|o| o.position().distance(at) < 0.7).map(|o| o.yaw())
+}
+
 /// Turns [`Controls`] into the local player's [`PlayerInput`].
 #[allow(clippy::too_many_arguments)]
 fn drive_player(
@@ -469,14 +539,27 @@ fn drive_player(
     (map, statics): (Res<Map>, Res<Statics>),
     mut steady: ResMut<Steady>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
-    (role, prediction): (Res<NetRole>, Res<crate::predict::Prediction>),
-    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &Mover), With<LocalPlayer>>,
+    (role, prediction, rules): (Res<NetRole>, Res<crate::predict::Prediction>, Res<Rules>),
+    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &mut Mover, &Player), With<LocalPlayer>>,
     mut body: Local<Body>,
-    mut whose: Local<Option<Entity>>,
+    (mut whose, mut stood): (Local<Option<Entity>>, Local<Vec3>),
 ) {
-    let Ok((entity, transform, mut input, arsenal, health, mover)) = players.single_mut() else {
+    let Ok((entity, transform, mut input, arsenal, health, mut mover, player)) = players.single_mut() else {
         return;
     };
+    // Something on the map turned us round (a teleporter): the view goes along.
+    if mover.turned.is_some()
+        && let Some(yaw) = mover.turned.take()
+    {
+        input.yaw = yaw;
+    } else if transform.translation.distance(*stood) > 3.0
+        && let Some(yaw) = rules.forge.as_ref().and_then(|map| start_facing(map, transform.translation))
+    {
+        // Put on one of a forged map's starts: looking the way its maker turned it.
+        input.yaw = yaw;
+        input.pitch = 0.0;
+    }
+    *stood = transform.translation;
     // Down with a kill cam coming or playing: the host holds our respawn until it is over.
     let watching = !health.alive() && killcam.holds_respawn();
     if input.watching != watching {
@@ -538,6 +621,11 @@ fn drive_player(
     }
     if mover.vault.is_some() {
         body.stance = stance::STAND;
+    }
+    if player.form == oz_sim::forge::form::WARDEN {
+        // Flying: jump rises, crouch sinks, both for as long as they are held.
+        body.stance = if controls.crouch_held { stance::CROUCH } else { stance::STAND };
+        jump = controls.jump;
     }
     input.stance = body.stance;
 

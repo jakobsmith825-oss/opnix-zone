@@ -6,7 +6,9 @@
 //! collides with stays axis-aligned boxes like the rest of the world (see [`crate::collide`]):
 //! at quarter turns they are exact, in between a box is cut into thin slices that follow it.
 
+pub mod file;
 pub mod props;
+pub mod starters;
 
 use crate::{
     collide::{Aabb, Ramp, StaticWorld},
@@ -101,7 +103,7 @@ pub enum Role {
     Checkpoint,
     /// Where a bomb may be planted.
     BombSite,
-    /// Gives the weapon in its setting (0: a different one every time).
+    /// Gives the weapon in its setting.
     Weapon,
     Ammo,
     Health,

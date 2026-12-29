@@ -256,7 +256,7 @@ fn rebuild(
             let slots = [0.0, -1.3, 1.3, -2.6, 2.6, -3.9];
             for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate() {
                 let pose = Pose { stance: if i % 3 == 2 { stance::CROUCH } else { stance::STAND }, ..default() };
-                robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, if *team < oz_sim::custom::SOLO { *team } else { *team + i as u8 }, &gun, pose, i as f32 * 1.7);
             }
             *camera = Transform::from_translation(STAGE + Vec3::new(0.0, 1.5, 7.4)).looking_at(STAGE + Vec3::new(0.0, 0.95, 0.0), Vec3::Y);
         }
