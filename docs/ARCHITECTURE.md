@@ -79,10 +79,14 @@ Listen-server model: the host owns the simulation and also plays.
 
 `oz_net` hides the wire: one UDP socket per side with a reliable ordered lane
 (segments, cumulative + selective acks, RTT-based resends) and a latest-only
-lane (fragmented, never resent, stale messages dropped). `oz_net::stun` asks
-public STUN servers for the socket's internet address and
-`oz_net::rendezvous` swaps addresses under a join code on a public ntfy
-board, after which `Host::punch` opens the host's router toward the joiner.
+lane (fragmented, never resent, stale messages dropped). Players find
+each other under a join code through `oz_net::dht`, the BitTorrent DHT, which
+nobody runs; it also reports the socket's internet address.
+`oz_net::rendezvous` (encrypted posts on public boards) and `oz_net::stun` are
+optional quicker second ways to learn the same things. `Host::punch` then opens
+the host's router toward the joiner. New games should use `oz_net::meet`:
+`Lobby::open` and `Attempt::join` do all of this behind one `poll` each, and
+`Lobby::invite` gives an address to paste that looks nothing up anywhere.
 Gameplay code never sees any of it.
 
 ## Collision and movement
