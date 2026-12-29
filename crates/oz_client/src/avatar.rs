@@ -805,7 +805,7 @@ fn pose_players(
         // Smooth jittery network movement into a steady gait, forwards and sideways.
         let ride = state.war.seat(player.id).map(|(v, seat)| (v.kind, seat, v.spec().seats[seat].gun)).filter(|_| health.alive());
         pose.seated = match ride {
-            Some((oz_sim::war::vehicle::Kind::Jeep, 0 | 2, _)) => 1,
+            Some((oz_sim::war::vehicle::Kind::Jeep, 0 | 2, _) | (oz_sim::war::vehicle::Kind::Scout, ..) | (oz_sim::war::vehicle::Kind::Transport, 3..=6, _)) => 1,
             Some(_) => 2,
             None => 0,
         };
@@ -831,7 +831,7 @@ fn pose_players(
         }
         let k = (rig.hopping / crate::war::CLIMB).min(1.0);
         pose.hop = world_from.inverse() * (rig.hop * (1.0 - k * k * (3.0 - 2.0 * k))) + Vec3::Y * (k * PI).sin() * rig.hop_up * f32::from(u8::from(rig.hop != Vec3::ZERO));
-        let crew = sat.and_then(|(id, seat)| machines.iter().find(|(b, ..)| b.id == id).and_then(|(body, place, machine)| crate::war::crew(body, place, machine, seat)));
+        let crew = sat.and_then(|(id, seat)| machines.iter().find(|(b, ..)| b.id == id).and_then(|(body, place, machine)| crate::war::crew(body, place, machine, seat, (input.yaw, input.pitch))));
         pose.frame = crew.as_ref().map(|c| world_from.inverse() * c.frame);
         pose.hands = crew.and_then(|c| c.hands).map(|hands| hands.map(|h| world_from.inverse() * (h - transform.translation)));
         let going = if ride.is_some() { Vec2::ZERO } else if speed > 0.05 { moved.xz() / dt * (speed.min(9.0) / speed) } else { Vec2::ZERO };

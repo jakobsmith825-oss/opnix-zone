@@ -54,10 +54,12 @@ pub mod killcam;
 pub mod launch;
 pub mod lighting;
 pub mod loadout;
+pub mod lod;
 pub mod lobby;
 pub mod menu;
 pub mod naming;
 pub mod objectives;
+pub mod pace;
 pub mod particles;
 pub mod predict;
 pub mod qol;
@@ -119,6 +121,15 @@ impl Plugin for ClientPlugin {
                 .set(ImagePlugin::default_nearest())
                 .set(bevy::log::LogPlugin { custom_layer: debuglog::log_layer, ..default() }),
         );
+        // Hundreds of tiny systems: handing each to another thread costs more than running it.
+        if std::env::var("OPNIX_THREADS").is_err() {
+            use bevy::ecs::schedule::ExecutorKind::SingleThreaded;
+            app.edit_schedule(First, |s| { s.set_executor_kind(SingleThreaded); });
+            app.edit_schedule(PreUpdate, |s| { s.set_executor_kind(SingleThreaded); });
+            app.edit_schedule(Update, |s| { s.set_executor_kind(SingleThreaded); });
+            app.edit_schedule(PostUpdate, |s| { s.set_executor_kind(SingleThreaded); });
+            app.edit_schedule(Last, |s| { s.set_executor_kind(SingleThreaded); });
+        }
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))
         .configure_sets(Update, ClientSet::Input.before(oz_sim::SimSet::Receive))
@@ -130,8 +141,8 @@ impl Plugin for ClientPlugin {
             reconnect::ReconnectPlugin,
             cover::CoverPlugin,
             (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
-            view::ViewPlugin,
-            (scene::ScenePlugin, statics::StaticsPlugin, lighting::LightingPlugin),
+            (view::ViewPlugin, pace::PacePlugin),
+            (scene::ScenePlugin, statics::StaticsPlugin, lod::LodPlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
             fx::FxPlugin,
             ui::UiKitPlugin,

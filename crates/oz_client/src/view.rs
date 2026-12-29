@@ -23,6 +23,19 @@ use oz_sim::prelude::*;
 use std::f32::consts::PI;
 
 pub const BASE_FOV: f32 = 70.0;
+
+/// The widest anything is seen, side to side, in degrees. Past this the edges of a very wide
+/// screen are only smears, and all of it has to be drawn.
+const WIDEST: f32 = 124.0;
+
+/// The lens (top to bottom, in radians) for a field of view set in degrees, on a screen
+/// `aspect` times as wide as it is high.
+pub fn lens(degrees: f32, aspect: f32) -> f32 {
+    let most = 2.0 * ((WIDEST * 0.5).to_radians().tan() / aspect.max(0.1)).atan();
+    let wide = 2.0 * ((degrees * 0.5).to_radians().tan() * aspect).atan();
+    // A setting beyond that on an ordinary screen is wanted.
+    if aspect > 1.9 && wide > WIDEST.to_radians() { most.max((degrees * 0.72).to_radians()) } else { degrees.to_radians() }
+}
 pub(crate) const GUN_POS: Vec3 = Vec3::new(0.21, -0.19, -0.50);
 /// Where a rocket tube rests: up on the right shoulder, its rear just beside the cheek.
 const SHOULDER_POS: Vec3 = Vec3::new(0.27, -0.1, -0.24);
@@ -293,14 +306,17 @@ fn setup_presentation(mut commands: Commands, mut images: ResMut<Assets<Image>>)
     commands.insert_resource(WorldTarget(handle));
 }
 
+use bevy::core_pipeline::contrast_adaptive_sharpening::ContrastAdaptiveSharpening as Sharpen;
+
 /// Keeps the render target at window size / pixel size.
 fn resize_target(
-    settings: Res<Settings>,
+    (settings, pace): (Res<Settings>, Res<crate::pace::Pace>),
     target: Res<WorldTarget>,
     phase: Res<State<MatchPhase>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
     mut view: Query<&mut Visibility, With<WorldImage>>,
+    (mut commands, cameras): (Commands, Query<(Entity, Option<&Sharpen>), With<WorldCamera>>),
 ) {
     if let Ok(mut visibility) = view.single_mut() {
         let wanted = if *phase.get() == MatchPhase::Active { Visibility::Visible } else { Visibility::Hidden };
@@ -309,7 +325,19 @@ fn resize_target(
         }
     }
     let Ok(window) = windows.single() else { return };
-    let UVec2 { x: width, y: height } = render_size(&settings, window, settings.pixel_size);
+    let UVec2 { x: width, y: height } = (render_size(&settings, window, settings.pixel_size).as_vec2() * pace.share).round().as_uvec2().max(UVec2::splat(16));
+    // Fewer pixels, brought back up crisply.
+    let share = width as f32 / window.physical_width().max(1) as f32;
+    let wanted = if settings.pixel_size == 1 { ((1.0 - share) * 1.6).clamp(0.0, 0.6) } else { 0.0 };
+    for (entity, sharp) in &cameras {
+        if sharp.map_or(0.0, |s| s.sharpening_strength) != wanted {
+            if wanted > 0.01 {
+                commands.entity(entity).insert(Sharpen { enabled: true, sharpening_strength: wanted, denoise: false });
+            } else {
+                commands.entity(entity).remove::<Sharpen>();
+            }
+        }
+    }
     let current = images.get(&target.0).map(|image| image.size());
     if current != Some(UVec2::new(width, height))
         && let Some(image) = images.get_mut(&target.0)
@@ -651,7 +679,9 @@ fn follow_player(
     if let Projection::Perspective(perspective) = &mut *projection {
         let base = settings.fov;
         let ads_fov = ads_fov * base / BASE_FOV;
-        perspective.fov = (base + (ads_fov - base) * view.ads + 5.0 * view.sprint * (1.0 - view.ads) + view.kick * 0.9 - view.punch * 4.0).to_radians();
+        // (All of it narrows alike, so a scope still magnifies as much as it says.)
+        let narrow = lens(base, perspective.aspect_ratio) / base.to_radians();
+        perspective.fov = (base + (ads_fov - base) * view.ads + 5.0 * view.sprint * (1.0 - view.ads) + view.kick * 0.9 - view.punch * 4.0).to_radians() * narrow;
     }
 
     let bob = Vec3::new(0.0, (view.bob * 2.0).sin() * 0.03 * view.stride * (1.0 - view.ads), 0.0) * settings.head_bob;

@@ -43,6 +43,18 @@ pub enum Role {
     Aerial,
     /// On while someone drives, or while they brake.
     HeadLamp,
+    /// On and off while the engine runs.
+    Beacon,
+    /// Goes round at `rate` radians a second with the engine up: about Y, or a tail's about X.
+    Rotor { rate: f32, tail: bool },
+    /// A jet's nozzle: down to hang on, back to fly.
+    Nozzle,
+    /// A leg that folds up by this much once it is flying.
+    Leg(f32),
+    /// Follows the stick.
+    Flap { roll: f32, pitch: f32 },
+    /// Fire behind it, at full power.
+    Flame,
     BrakeLamp,
 }
 
@@ -54,16 +66,16 @@ pub struct Piece {
     pub model: BlockModel,
 }
 
-fn piece(role: Role, on: Mount, at: [f32; 3], model: BlockModel) -> Piece {
+pub(super) fn piece(role: Role, on: Mount, at: [f32; 3], model: BlockModel) -> Piece {
     Piece { role, on, at: at.into(), rot: Quat::IDENTITY, model }
 }
 
 /// The side's colour, for bands and roundels; and the coat its vehicles wear.
-fn mark(team: u8) -> Paint {
+pub(super) fn mark(team: u8) -> Paint {
     crate::avatar::team_paint(team)
 }
 
-fn coat(team: u8) -> Paint {
+pub(super) fn coat(team: u8) -> Paint {
     if team == 1 { Paint::ArmourSand } else { Paint::Armour }
 }
 
@@ -75,6 +87,10 @@ pub fn pieces(kind: Kind, team: u8) -> Vec<Piece> {
         Kind::Carrier => carrier(team),
         Kind::Nest => nest(),
         Kind::FieldGun => field_gun(team),
+        Kind::Scout => super::aircraft::scout(team),
+        Kind::Gunship => super::aircraft::gunship(team),
+        Kind::Transport => super::aircraft::transport(team),
+        Kind::Jet => super::aircraft::jet(team),
     }
 }
 
@@ -94,7 +110,7 @@ pub fn charred(mut model: BlockModel) -> BlockModel {
 // Shapes.
 
 /// Ways to lay parts down that a vehicle needs over and over.
-trait Shop: Sized {
+pub(super) trait Shop: Sized {
     /// A round bar from `a` to `b`.
     fn tube(self, paint: Paint, a: [f32; 3], b: [f32; 3], wide: f32) -> Self;
     /// A round bar along X, Z.
@@ -223,7 +239,7 @@ impl Shop for BlockModel {
 }
 
 /// An aerial on its spring, standing at the origin.
-fn aerial(tall: f32) -> BlockModel {
+pub(super) fn aerial(tall: f32) -> BlockModel {
     BlockModel::new()
         .cylinder(Paint::Rubber, [0.0, 0.05, 0.0], [0.07, 0.1, 0.07])
         .cylinder(Paint::Iron, [0.0, 0.15, 0.0], [0.045, 0.12, 0.045])
@@ -452,7 +468,7 @@ pub const RAKE: f32 = 0.95;
 // Heavy machine guns.
 
 /// A heavy machine gun on its cradle, trunnions at the origin: what tilts, and what kicks in it.
-fn machine_gun(role: Role, on: Mount, at: Vec3) -> Vec<Piece> {
+pub(super) fn machine_gun(role: Role, on: Mount, at: Vec3) -> Vec<Piece> {
     let steel = Paint::Gunmetal;
     let mount = if role == Role::Roof { Mount::Roof } else { Mount::Gun };
     let mut cradle = BlockModel::new()
@@ -1130,12 +1146,14 @@ mod tests {
 
     #[test]
     fn vehicles_fill_their_boxes() {
-        for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier] {
+        for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet] {
             // The hull, not the barrel sticking out in front.
             let hull: Vec<Vec3> = pieces(kind, 0).iter().filter(|p| p.role == Role::Fixed && p.on == Mount::Hull && p.at == Vec3::ZERO).flat_map(|p| p.model.parts.iter().flat_map(oz_core::model::part_points).chain(p.model.hulls.iter().flat_map(|h| h.points.clone())).collect::<Vec<_>>()).collect();
             let (lo, hi) = hull.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
             let half = kind.spec().half;
-            for (drawn, solid) in [((hi.x - lo.x) * 0.5, half.x), ((hi.z - lo.z) * 0.5, half.z)] {
+            // (Wings are not solid: you can walk under them.)
+            let wide = if matches!(kind, Kind::Jet | Kind::Gunship) { half.x } else { (hi.x - lo.x) * 0.5 };
+            for (drawn, solid) in [(wide, half.x), ((hi.z - lo.z) * 0.5, half.z)] {
                 assert!((drawn - solid).abs() < 0.3, "{kind:?}: drawn {drawn:.2}, solid {solid:.2}");
             }
             let all = assembled(kind, 1);
@@ -1161,7 +1179,7 @@ mod tests {
 
     #[test]
     fn everything_turns_to_soot() {
-        for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier] {
+        for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet] {
             for p in pieces(kind, 0) {
                 assert!(charred(p.model).parts.iter().all(|p| !p.paint.unlit()));
             }

@@ -25,10 +25,12 @@ use oz_core::{
     worldgen::{World as GameMap, battlefield::VehicleKind},
 };
 use serde::{Deserialize, Serialize};
+use std::f32::consts::FRAC_PI_2;
+use super::air::{Air, Stick, attitude as bank, fixed_aim};
 
 /// Nobody in the seat.
 pub const EMPTY: u8 = 255;
-pub const SEATS: usize = 6;
+pub const SEATS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
@@ -38,6 +40,14 @@ pub enum Kind {
     Carrier,
     Nest,
     FieldGun,
+    /// A small open helicopter: a pilot with miniguns, three riding along.
+    Scout,
+    /// A gunship: rockets for the pilot, an autocannon under the chin for the gunner.
+    Gunship,
+    /// A big one: a gun at each door and five more seats.
+    Transport,
+    /// A jump jet.
+    Jet,
 }
 
 impl From<VehicleKind> for Kind {
@@ -46,6 +56,10 @@ impl From<VehicleKind> for Kind {
             VehicleKind::Jeep => Kind::Jeep,
             VehicleKind::Tank => Kind::Tank,
             VehicleKind::Carrier => Kind::Carrier,
+            VehicleKind::Scout => Kind::Scout,
+            VehicleKind::Gunship => Kind::Gunship,
+            VehicleKind::Transport => Kind::Transport,
+            VehicleKind::Jet => Kind::Jet,
         }
     }
 }
@@ -61,6 +75,27 @@ pub enum Gun {
     Autocannon,
     /// A shell: damage, seconds to load.
     Cannon(f32, f32),
+    /// Fixed to point where the nose does: miniguns, rockets by the dozen, a jet's cannon (and
+    /// its bombs, let go with the grenade key).
+    Minigun,
+    Rockets,
+    Strafe,
+}
+
+impl Gun {
+    pub fn fixed(self) -> bool {
+        matches!(self, Gun::Minigun | Gun::Rockets | Gun::Strafe)
+    }
+
+    /// How many it fires before it has to be loaded again, and how long that takes.
+    pub fn magazine(self) -> Option<(u8, f32)> {
+        match self {
+            Gun::Rockets => Some((14, 6.0)),
+            // (The bombs.)
+            Gun::Strafe => Some((2, 9.0)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,6 +134,8 @@ pub struct Spec {
     pub replace: f32,
     /// Supplies for destroying one.
     pub bounty: u16,
+    /// For what flies.
+    pub air: Option<super::air::Air>,
 }
 
 const fn seat(x: f32, y: f32, z: f32, shut: bool, gun: Gun, name: &'static str) -> Seat {
@@ -109,7 +146,7 @@ const fn gunner(at: Vec3, shut: bool, gun: Gun, pivot: Vec3, muzzle: Vec3, name:
     Seat { at, shut, gun, muzzle, pivot, name }
 }
 
-static SPECS: [Spec; 5] = [
+static SPECS: [Spec; 9] = [
     Spec {
         name: "JEEP", half: Vec3::new(1.0, 0.55, 2.0), hp: 320.0, speed: 18.0, reverse: 6.0, accel: 9.0, turn: 1.7, tracks: false, armour: 0.25,
         turret: 1, swing: 7.0, elevation: (-0.5, 0.9),
@@ -118,7 +155,7 @@ static SPECS: [Spec; 5] = [
             gunner(Vec3::new(0.0, 0.72, 1.6), false, Gun::MachineGun, Vec3::new(0.0, 2.05, 0.95), Vec3::new(0.0, 0.05, -1.25), "GUNNER"),
             seat(0.42, 0.42, -0.1, false, Gun::Own, "PASSENGER"),
         ],
-        replace: 25.0, bounty: 50,
+        replace: 25.0, bounty: 50, air: None,
     },
     Spec {
         name: "TANK", half: Vec3::new(1.65, 1.0, 3.1), hp: 620.0, speed: 9.5, reverse: 5.0, accel: 4.5, turn: 0.95, tracks: true, armour: 0.0,
@@ -127,7 +164,7 @@ static SPECS: [Spec; 5] = [
             gunner(Vec3::new(0.0, 0.3, 0.2), true, Gun::Cannon(330.0, 3.4), Vec3::new(0.0, 2.1, 0.1), Vec3::new(0.0, 0.0, -4.6), "COMMANDER"),
             gunner(Vec3::new(0.5, 0.4, 0.8), true, Gun::MachineGun, Vec3::new(0.55, 2.95, 0.5), Vec3::new(0.0, 0.0, -1.2), "MACHINE GUNNER"),
         ],
-        replace: 80.0, bounty: 120,
+        replace: 80.0, bounty: 120, air: None,
     },
     Spec {
         name: "TROOP CARRIER", half: Vec3::new(1.45, 1.05, 3.0), hp: 460.0, speed: 14.0, reverse: 5.0, accel: 6.0, turn: 1.15, tracks: false, armour: 0.05,
@@ -140,19 +177,64 @@ static SPECS: [Spec; 5] = [
             seat(-0.7, 0.4, 1.9, true, Gun::None, "PASSENGER"),
             seat(0.7, 0.4, 1.9, true, Gun::None, "PASSENGER"),
         ],
-        replace: 50.0, bounty: 80,
+        replace: 50.0, bounty: 80, air: None,
     },
     Spec {
         name: "MACHINE GUN", half: Vec3::new(0.3, 0.45, 0.3), hp: 260.0, speed: 0.0, reverse: 0.0, accel: 0.0, turn: 0.0, tracks: false, armour: 0.12,
         turret: 0, swing: 7.0, elevation: (-0.45, 0.8),
         seats: &[gunner(Vec3::new(0.0, 0.0, 0.48), false, Gun::MachineGun, Vec3::new(0.0, 1.32, -0.25), Vec3::new(0.0, 0.05, -1.25), "GUNNER")],
-        replace: 0.0, bounty: 20,
+        replace: 0.0, bounty: 20, air: None,
     },
     Spec {
         name: "FIELD GUN", half: Vec3::new(1.2, 0.7, 1.0), hp: 340.0, speed: 0.0, reverse: 0.0, accel: 0.0, turn: 0.0, tracks: false, armour: 0.12,
         turret: 0, swing: 0.9, elevation: (-0.18, 0.45),
         seats: &[gunner(Vec3::new(-0.6, 0.0, 0.72), false, Gun::Cannon(260.0, 2.8), Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.0, 0.0, -3.0), "GUNNER")],
-        replace: 0.0, bounty: 40,
+        replace: 0.0, bounty: 40, air: None,
+    },
+    Spec {
+        name: "SCOUT HELICOPTER", half: Vec3::new(0.95, 1.05, 2.0), hp: 300.0, speed: 33.0, reverse: 14.0, accel: 13.0, turn: 1.9, tracks: false, armour: 0.3,
+        turret: 0, swing: 9.0, elevation: (-0.9, 0.6),
+        seats: &[
+            gunner(Vec3::new(-0.34, 0.54, -0.75), false, Gun::Minigun, Vec3::new(0.0, 0.45, 0.0), Vec3::new(0.0, 0.0, -2.2), "PILOT"),
+            seat(0.34, 0.54, -0.75, false, Gun::Own, "CO-PILOT"),
+            seat(-0.92, 0.2, 0.3, false, Gun::Own, "LEFT BENCH"),
+            seat(0.92, 0.2, 0.3, false, Gun::Own, "RIGHT BENCH"),
+        ],
+        replace: 45.0, bounty: 80,
+        air: Some(Air { climb: 11.0, slide: 15.0, span: 4.2, high: 2.65, jet: false }),
+    },
+    Spec {
+        name: "ATTACK HELICOPTER", half: Vec3::new(0.95, 1.35, 3.0), hp: 520.0, speed: 27.0, reverse: 11.0, accel: 9.5, turn: 1.45, tracks: false, armour: 0.12,
+        turret: 1, swing: 3.6, elevation: (-1.1, 0.25),
+        seats: &[
+            gunner(Vec3::new(0.0, 0.9, 0.1), true, Gun::Rockets, Vec3::new(0.0, 1.2, -0.2), Vec3::new(0.0, 0.0, -3.4), "PILOT"),
+            gunner(Vec3::new(0.0, 0.6, -1.3), true, Gun::Autocannon, Vec3::new(0.0, 0.62, -2.35), Vec3::new(0.0, 0.0, -1.35), "GUNNER"),
+        ],
+        replace: 75.0, bounty: 120,
+        air: Some(Air { climb: 9.0, slide: 12.0, span: 5.6, high: 3.45, jet: false }),
+    },
+    Spec {
+        name: "TRANSPORT HELICOPTER", half: Vec3::new(1.35, 1.4, 3.9), hp: 640.0, speed: 26.0, reverse: 9.0, accel: 7.5, turn: 1.1, tracks: false, armour: 0.12,
+        turret: 1, swing: 7.0, elevation: (-1.1, 0.5),
+        seats: &[
+            seat(-0.5, 0.85, -2.5, true, Gun::None, "PILOT"),
+            gunner(Vec3::new(-0.72, 0.75, -1.05), false, Gun::MachineGun, Vec3::new(-1.38, 1.75, -1.05), Vec3::new(0.0, 0.05, -1.25), "LEFT GUNNER"),
+            gunner(Vec3::new(0.72, 0.75, -1.05), false, Gun::MachineGun, Vec3::new(1.38, 1.75, -1.05), Vec3::new(0.0, 0.05, -1.25), "RIGHT GUNNER"),
+            seat(-0.98, 0.34, 0.25, false, Gun::Own, "LEFT DOOR"),
+            seat(0.98, 0.34, 0.25, false, Gun::Own, "RIGHT DOOR"),
+            seat(-0.98, 0.34, 1.05, false, Gun::Own, "LEFT DOOR"),
+            seat(0.98, 0.34, 1.05, false, Gun::Own, "RIGHT DOOR"),
+            seat(0.5, 0.85, -2.5, true, Gun::None, "CO-PILOT"),
+        ],
+        replace: 70.0, bounty: 110,
+        air: Some(Air { climb: 9.0, slide: 10.0, span: 6.6, high: 3.75, jet: false }),
+    },
+    Spec {
+        name: "JET", half: Vec3::new(1.1, 1.1, 5.0), hp: 420.0, speed: 72.0, reverse: 0.0, accel: 17.0, turn: 1.2, tracks: false, armour: 0.2,
+        turret: 0, swing: 9.0, elevation: (-1.1, 0.9),
+        seats: &[gunner(Vec3::new(0.0, 1.0, -2.6), true, Gun::Strafe, Vec3::new(0.0, 1.1, -1.0), Vec3::new(0.0, 0.0, -4.8), "PILOT")],
+        replace: 80.0, bounty: 140,
+        air: Some(Air { climb: 9.0, slide: 9.0, span: 4.4, high: 1.35, jet: true }),
     },
 ];
 
@@ -161,8 +243,31 @@ impl Kind {
         &SPECS[self as usize]
     }
 
+    pub fn flies(self) -> bool {
+        self.spec().air.is_some()
+    }
+
+    /// The seat of a second gun with its own mount: on a tank's roof, at the other door.
+    pub fn second_gun(self) -> Option<usize> {
+        match self {
+            Kind::Tank => Some(1),
+            Kind::Transport => Some(2),
+            _ => None,
+        }
+    }
+
+    /// How far a seat's gun swings: the middle (from straight ahead) and how far either way.
+    pub fn arc(self, seat: usize) -> Option<(f32, f32)> {
+        match (self, seat) {
+            (Kind::Transport, 1) => Some((FRAC_PI_2, 1.15)),
+            (Kind::Transport, 2) => Some((-FRAC_PI_2, 1.15)),
+            (Kind::Gunship, 1) => Some((0.0, 1.9)),
+            _ => None,
+        }
+    }
+
     pub fn mobile(self) -> bool {
-        matches!(self, Kind::Jeep | Kind::Tank | Kind::Carrier)
+        !matches!(self, Kind::Nest | Kind::FieldGun)
     }
 }
 
@@ -186,8 +291,18 @@ pub struct Vehicle {
     pub roof_shots: u8,
     /// The work it belongs to (a nest, a field gun); 0 for one that drives.
     pub work: u16,
-    /// 0..=1: how ready the big gun is.
+    /// 0..=1: how ready the big gun is (or how much is left of what it fires by the dozen).
     pub loaded: f32,
+    /// Flying: metres a second, nose up and roll, off the ground, how far the rotor has run up.
+    pub vel: Vec3,
+    pub nose: Vec2,
+    pub aloft: bool,
+    pub power: f32,
+    /// What flying into something has cost, not taken off yet.
+    #[serde(skip)]
+    pub crash: f32,
+    #[serde(skip)]
+    pub rounds: u8,
     #[serde(skip)]
     pub cooldown: [f32; SEATS],
     /// Seconds with nobody in it, burning down, or since it was lost.
@@ -222,7 +337,7 @@ pub fn ahead(yaw: f32) -> Vec3 {
     Vec3::new(-yaw.sin(), 0.0, -yaw.cos())
 }
 
-fn wrap(angle: f32) -> f32 {
+pub(super) fn wrap(angle: f32) -> f32 {
     (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
@@ -258,7 +373,7 @@ const STEP_UP: f32 = 0.6;
 impl Vehicle {
     pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self {
         Self {
-            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0,
+            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0, vel: Vec3::ZERO, nose: Vec2::ZERO, aloft: false, power: 0.0, crash: 0.0, rounds: kind.spec().seats[0].gun.magazine().map_or(0, |m| m.0),
             cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)),
         }
     }
@@ -447,7 +562,16 @@ impl Vehicle {
     pub fn swing(&mut self, yaw: f32, pitch: f32, dt: f32) {
         let spec = self.spec();
         let step = spec.swing * dt;
-        self.turret = (self.turret + wrap(yaw - self.turret).clamp(-step, step)).rem_euclid(std::f32::consts::TAU);
+        let yaw = match self.kind.arc(spec.turret) {
+            // (Round the front, never through the tail.)
+            Some((middle, reach)) => {
+                let have = wrap(self.turret - self.yaw - middle).clamp(-reach, reach);
+                self.turret = self.yaw + middle + have;
+                self.turret + wrap(yaw - self.yaw - middle).clamp(-reach, reach) - have
+            }
+            None => self.turret + wrap(yaw - self.turret),
+        };
+        self.turret = (self.turret + (yaw - self.turret).clamp(-step, step)).rem_euclid(std::f32::consts::TAU);
         let pitch = pitch.clamp(spec.elevation.0, spec.elevation.1);
         self.pitch += (pitch - self.pitch).clamp(-step, step);
     }
@@ -465,6 +589,10 @@ pub struct VehicleBody {
     pub turret: f32,
     pub pitch: f32,
     pub hp: f32,
+    pub vel: Vec3,
+    pub nose: Vec2,
+    pub aloft: bool,
+    pub power: f32,
     /// Guests: seconds since the host's word on it changed.
     age: f32,
     said: (Vec3, f32),
@@ -474,7 +602,7 @@ impl VehicleBody {
     pub fn seat(&self, transform: &Transform, seat: usize) -> Vec3 {
         let Some(seat) = self.kind.spec().seats.get(seat) else { return transform.translation };
         let mut at = seat.at;
-        if !seat.shut && matches!(seat.gun, Gun::MachineGun | Gun::Cannon(..)) {
+        if !seat.shut && matches!(seat.gun, Gun::MachineGun | Gun::Cannon(..)) && !self.kind.flies() {
             // Standing behind a gun, and going round with it as it turns.
             let round = seat.pivot.xz() + turned(seat.at.xz() - seat.pivot.xz(), self.turret - self.yaw);
             (at.x, at.z) = (round.x, round.y);
@@ -509,12 +637,12 @@ pub fn viewpoint(map: &GameMap, statics: &StaticWorld, body: &VehicleBody, trans
         if let Some(gun) = body.kind.spec().seats.get(seat).filter(|s| matches!(s.gun, Gun::Cannon(..))) {
             return transform.transform_point(gun.pivot) + Quat::from_rotation_y(yaw) * Vec3::new(-0.3, 0.86, 0.95);
         }
-        return body.seat(transform, seat) + Vec3::Y * if body.kind == Kind::Jeep && seat != 1 { 1.25 } else { crate::player::EYE };
+        return body.seat(transform, seat) + Vec3::Y * if body.kind.mobile() && body.kind.spec().seats[seat].gun == Gun::Own { 1.25 } else { crate::player::EYE };
     }
     let spec = body.kind.spec();
     let pivot = transform.translation + Vec3::Y * (spec.half.y * 2.0 + 1.5);
     let back = Quat::from_euler(EulerRot::YXZ, yaw, pitch.clamp(-1.1, 0.6), 0.0) * Vec3::new(0.0, 0.06, 1.0).normalize();
-    let far = spec.half.z * 2.0 + 2.4;
+    let far = spec.half.z * 2.0 + if spec.air.is_some() { 5.0 } else { 2.4 };
     let clear = statics.raycast(pivot, back, far + 0.4).map_or(far, |(d, _)| (d - 0.4).max(0.5)).min(far);
     let clear = (map.raycast(pivot, back, clear + 0.4) - 0.4).clamp(0.5, clear);
     let at = pivot + back * clear;
@@ -541,7 +669,7 @@ pub fn drive_vehicles(
     let state = state.bypass_change_detection();
     let inputs: Vec<(u8, PlayerInput, bool)> = players.iter().map(|(p, h, _, i, _, _, local, _)| (p.id, if h.alive() { *i } else { PlayerInput { yaw: i.yaw, ..default() } }, local)).collect();
     let input = |id: u8| inputs.iter().find(|(p, ..)| *p == id).map(|(_, i, local)| (i, *local));
-    let moving: Vec<usize> = (0..state.war.vehicles.len()).filter(|i| state.war.vehicles[*i].hp > 0.0).collect();
+    let moving: Vec<usize> = (0..state.war.vehicles.len()).filter(|i| state.war.vehicles[*i].hp > 0.0 || state.war.vehicles[*i].hp == 0.0 && state.war.vehicles[*i].aloft).collect();
     let around = |vehicles: &[Vehicle], i: usize| -> Vec<Aabb> {
         let me = &vehicles[i];
         let reach = me.spec().half.z + 4.0;
@@ -551,17 +679,25 @@ pub fn drive_vehicles(
     };
     if host && !state.paused {
         for i in moving {
-            let others = if state.war.vehicles[i].kind.mobile() && (state.war.vehicles[i].seats[0] != EMPTY || state.war.vehicles[i].speed != 0.0) { around(&state.war.vehicles, i) } else { Vec::new() };
+            let others = if state.war.vehicles[i].kind.mobile() && (state.war.vehicles[i].aloft || state.war.vehicles[i].seats[0] != EMPTY || state.war.vehicles[i].speed != 0.0) { around(&state.war.vehicles, i) } else { Vec::new() };
             let v = &mut state.war.vehicles[i];
             let driver = input(v.seats[0]).map(|(i, _)| *i);
-            if v.kind.mobile() && (driver.is_some() || v.speed.abs() > 0.05 || v.fall > 0.0) {
+            if v.kind.flies() {
+                if driver.is_some() || v.aloft || v.power > 0.0 {
+                    v.fly(&map, &statics, &others, driver.as_ref().map(Stick::from_input), dt);
+                }
+                // (Its fixed guns point where it does.)
+                if v.spec().turret == 0 {
+                    (v.turret, v.pitch) = (v.yaw, v.nose.x);
+                }
+            } else if v.kind.mobile() && (driver.is_some() || v.speed.abs() > 0.05 || v.fall > 0.0) {
                 let (throttle, steer, brake) = driver.map_or((0.0, 0.0, true), |i| (i.movement.y, i.movement.x, i.held(buttons::JUMP)));
                 v.drive(&map, &statics, &others, throttle, steer, brake, dt);
                 if driver.is_none() && v.speed.abs() < 0.1 {
                     v.speed = 0.0;
                 }
             }
-            if let Some((gunner, _)) = input(v.seats[v.spec().turret]) {
+            if let Some((gunner, _)) = input(v.seats[v.spec().turret]).filter(|_| !v.spec().seats[v.spec().turret].gun.fixed()) {
                 v.swing(gunner.yaw, gunner.pitch, dt);
             }
         }
@@ -578,31 +714,44 @@ pub fn drive_vehicles(
         let v = &state.war.vehicles[i];
         body.hp = v.hp;
         body.team = v.team;
+        body.aloft = v.aloft;
         if host {
             (body.yaw, body.speed, body.turret, body.pitch) = (v.yaw, v.speed, v.turret, v.pitch);
+            (body.vel, body.nose, body.power) = (v.vel, v.nose, v.power);
             transform.translation = v.pos;
         } else {
             body.age = if body.said == (v.pos, v.yaw) { body.age + dt } else { 0.0 };
             body.said = (v.pos, v.yaw);
             // Where it is by now, at the speed it had.
-            let target = v.pos + v.forward() * v.speed * (body.age + 0.05).min(0.3);
+            let going = if v.kind.flies() { v.vel } else { v.forward() * v.speed };
+            let target = v.pos + going * (body.age + 0.05).min(0.3);
             let mine = input(v.seats[0]).filter(|(_, local)| *local && v.kind.mobile());
             let ease = if let Some((wheel, _)) = mine {
                 let mut copy = Vehicle { pos: transform.translation, yaw: body.yaw, speed: body.speed, turret: body.turret, pitch: body.pitch, ..v.clone() };
-                copy.drive(&map, &statics, &around(&state.war.vehicles, i), wheel.movement.y, wheel.movement.x, wheel.held(buttons::JUMP), dt);
+                let near = around(&state.war.vehicles, i);
+                if v.kind.flies() {
+                    (copy.vel, copy.nose) = (body.vel, body.nose);
+                    copy.fly(&map, &statics, &near, Some(Stick::from_input(wheel)), dt);
+                    (body.vel, body.nose, body.power) = (copy.vel, copy.nose, copy.power);
+                } else {
+                    copy.drive(&map, &statics, &near, wheel.movement.y, wheel.movement.x, wheel.held(buttons::JUMP), dt);
+                }
                 (transform.translation, body.yaw, body.speed) = (copy.pos, copy.yaw, copy.speed);
                 2.2
             } else {
                 body.speed = v.speed;
+                (body.vel, body.power) = (v.vel, v.power);
+                body.nose = body.nose.lerp(v.nose, 1.0 - (-dt * 10.0).exp());
                 12.0
             };
-            let k = if transform.translation.distance(target) > 7.0 { 1.0 } else { 1.0 - (-dt * ease).exp() };
+            let k = if transform.translation.distance(target) > if v.kind == Kind::Jet { 30.0 } else { 7.0 } { 1.0 } else { 1.0 - (-dt * ease).exp() };
             transform.translation = transform.translation.lerp(target, k);
             body.yaw += wrap(v.yaw - body.yaw) * k;
             // The gun this machine points answers at once too.
             match input(v.seats[v.spec().turret]).filter(|(_, local)| *local) {
+                Some(_) if v.spec().seats[v.spec().turret].gun.fixed() => (body.turret, body.pitch) = (body.yaw, body.nose.x),
                 Some((gunner, _)) => {
-                    let mut copy = Vehicle { turret: body.turret, pitch: body.pitch, ..v.clone() };
+                    let mut copy = Vehicle { yaw: body.yaw, turret: body.turret, pitch: body.pitch, ..v.clone() };
                     copy.swing(gunner.yaw, gunner.pitch, dt);
                     (body.turret, body.pitch) = (copy.turret, copy.pitch);
                 }
@@ -613,8 +762,11 @@ pub fn drive_vehicles(
                 }
             }
         }
-        let sits = attitude(&map, &statics, v.spec().half, transform.translation, body.yaw);
-        transform.rotation = if v.kind.mobile() { transform.rotation.slerp(sits, 1.0 - (-dt * 10.0).exp()) } else { Quat::from_rotation_y(body.yaw) };
+        let sits = if body.aloft { bank(body.yaw, body.nose) } else { attitude(&map, &statics, v.spec().half, transform.translation, body.yaw) };
+        transform.rotation = if body.aloft {
+            // (Already smooth; just the moment of leaving or touching the ground is eased.)
+            transform.rotation.slerp(sits, 1.0 - (-dt * 22.0).exp())
+        } else if v.kind.mobile() { transform.rotation.slerp(sits, 1.0 - (-dt * 10.0).exp()) } else { Quat::from_rotation_y(body.yaw) };
         // (Yaw exactly: only the tilt is eased.)
         if v.kind.mobile() {
             let have = transform.rotation.to_euler(EulerRot::YXZ);
@@ -628,7 +780,7 @@ pub fn drive_vehicles(
         let sits = attitude(&map, &statics, v.spec().half, v.pos, v.yaw);
         commands.spawn((
             MatchEntity,
-            VehicleBody { id: v.id, kind: v.kind, team: v.team, yaw: v.yaw, speed: v.speed, turret: v.turret, pitch: v.pitch, hp: v.hp, age: 0.0, said: (v.pos, v.yaw) },
+            VehicleBody { id: v.id, kind: v.kind, team: v.team, yaw: v.yaw, speed: v.speed, turret: v.turret, pitch: v.pitch, hp: v.hp, vel: v.vel, nose: v.nose, aloft: v.aloft, power: v.power, age: 0.0, said: (v.pos, v.yaw) },
             Solid { half: v.spec().half, yaw: v.yaw },
             Transform::from_translation(v.pos).with_rotation(sits),
         ));
@@ -689,6 +841,12 @@ pub fn drive_vehicles(
 fn step_out(map: &GameMap, statics: &StaticWorld, vehicles: &[Vehicle], v: &Vehicle, seat: usize) -> Vec3 {
     let half = v.spec().half;
     let side = if v.spec().seats[seat].at.x > 0.0 { 1.0 } else { -1.0 };
+    // Out of something flying: clear of it, into the air (a parachute does the rest).
+    if v.aloft() && v.pos.y > ground_under(map, statics, v.pos.x, v.pos.z, v.pos.y) + 2.0 {
+        let edge = map.recipe.half_extent - 4.0;
+        let out = v.pos + Quat::from_rotation_y(v.yaw) * Vec3::new(side * (half.x + 1.3), 0.0, 0.0) - Vec3::Y * 0.8;
+        return out.clamp(Vec3::new(-edge, f32::MIN, -edge), Vec3::new(edge, f32::MAX, edge));
+    }
     let (x, z) = (half.x + 0.7, half.z + 0.7);
     // Down the ramp from the back of a carrier.
     let first = if v.kind == Kind::Carrier && v.spec().seats[seat].at.z > 0.5 { (side * 0.5, z + 0.5) } else { (side * x, (v.spec().seats[seat].at.z).clamp(-half.z, half.z)) };
@@ -770,12 +928,25 @@ pub fn wear_vehicles(
     // Mending, burning, going up, being replaced.
     let crates: Vec<(Vec3, u8)> = state.war.works.iter().filter(|w| w.kind == super::WorkKind::Crate && w.ready()).map(|w| (w.at, w.team)).collect();
     let mut booms: Vec<(Vec3, u8, u8, u8)> = Vec::new();
+    let mut downed: Vec<(Vec3, u8)> = Vec::new();
     for i in 0..state.war.vehicles.len() {
         let v = &mut state.war.vehicles[i];
         let spec = v.spec();
         v.calm += dt;
+        let crash = std::mem::take(&mut v.crash);
+        if v.hp > 0.0 && crash > 0.0 {
+            // (Whoever shot at it just before gets the credit for a crash.)
+            if v.calm > 9.0 {
+                v.hurt_by = EMPTY;
+            }
+            v.hp -= crash;
+            v.calm = 0.0;
+        } else if v.hp == 0.0 && v.burning > 0.0 && crash > 0.0 {
+            // A wreck out of the sky.
+            downed.push((v.pos, v.team));
+        }
         if v.burning == 0.0 {
-            let tended = crates.iter().any(|(at, team)| *team == v.team && at.distance(v.pos) < super::CRATE_REACH + 4.0) || crate::player::base_centre(&map, v.team).is_some_and(|c| c.distance(v.pos.xz()) < 26.0);
+            let tended = crates.iter().any(|(at, team)| *team == v.team && at.distance(v.pos) < super::CRATE_REACH + 4.0) || crate::player::base_centre(&map, v.team).is_some_and(|c| c.distance(v.pos.xz()) < 26.0) || v.home.is_some_and(|h| h.0.distance(v.pos) < 14.0);
             if v.hp <= 0.0 {
                 // Gone, and about to go up.
             } else if tended && v.calm > 3.0 && v.hp < spec.hp {
@@ -799,10 +970,11 @@ pub fn wear_vehicles(
             v.burning = 1.0;
             v.speed = 0.0;
             v.idle = 0.0;
+            v.power = 0.0;
             booms.push((v.pos, v.team, v.hurt_by, i as u8));
             continue;
         }
-        v.idle += dt;
+        v.idle = if v.aloft { 0.0 } else { v.idle + dt };
         if v.hp == 0.0 && v.idle > 14.0 {
             v.hp = -1.0;
         }
@@ -817,6 +989,10 @@ pub fn wear_vehicles(
                 *v = Vehicle::new(v.id, v.kind, team, home, yaw);
             }
         }
+    }
+    for (at, team) in downed {
+        fx.write(FxEvent::Explosion { at: at + Vec3::Y, radius: 8.0 });
+        blast_players(&statics, &content, state, &mut fx, &mut players, at + Vec3::Y, 6.0, 110.0, team, EMPTY, None, false);
     }
     for (at, team, by, i) in booms {
         let v = &state.war.vehicles[i as usize];
@@ -896,11 +1072,15 @@ pub fn set_down(mut state: ResMut<MatchState>, mut players: Query<(&mut Player, 
 
 const SHELL_SPEED: f32 = 95.0;
 const SHELL_DROP: f32 = 7.0;
+/// How fast a bomb picks up speed on its way down.
+pub const BOMB_DROP: f32 = 14.0;
 const MACHINE_GUN: (f32, f32, f32) = (17.0, 0.095, 0.012);
+const MINIGUN: (f32, f32, f32) = (12.0, 0.055, 0.017);
 const AUTOCANNON: (f32, f32) = (34.0, 0.22);
 /// The sound of a mounted machine gun (an index of `WeaponDef::sound`).
 const MG_SOUND: u8 = 9;
 const AUTOCANNON_SOUND: u8 = 10;
+const ROCKET_SOUND: u8 = 11;
 
 /// How far to raise a shell to land `far` metres away.
 pub fn loft(far: f32) -> f32 {
@@ -933,6 +1113,14 @@ pub fn fire_guns(
         for c in &mut v.cooldown {
             *c = (*c - dt).max(0.0);
         }
+        if let Some((full, load)) = spec.seats[0].gun.magazine() {
+            // By the dozen: the bar is what is left, then how far the loading has got.
+            const LOADER: usize = SEATS - 1;
+            if v.rounds == 0 && v.cooldown[LOADER] == 0.0 {
+                v.rounds = full;
+            }
+            v.loaded = if v.rounds > 0 { f32::from(v.rounds) / f32::from(full) } else { 1.0 - v.cooldown[LOADER] / load };
+        }
         if let Some((s, Gun::Cannon(_, load))) = spec.seats.iter().enumerate().find_map(|(s, seat)| matches!(seat.gun, Gun::Cannon(..)).then_some((s, seat.gun))) {
             v.loaded = 1.0 - v.cooldown[s] / load;
         }
@@ -945,10 +1133,39 @@ pub fn fire_guns(
                 continue;
             }
             let Some((_, player, _, _, input, view)) = players.iter().find(|(_, p, ..)| p.id == v.seats[s]) else { continue };
+            let (id, team) = (player.id, player.team);
+            // Loading up before it is empty.
+            if input.held(buttons::RELOAD)
+                && let Some((full, load)) = seat.gun.magazine()
+                && v.rounds > 0
+                && v.rounds < full
+            {
+                v.cooldown[SEATS - 1] = load * (1.0 - 0.6 * f32::from(v.rounds) / f32::from(full));
+                v.rounds = 0;
+            }
+            // Bombs away.
+            if seat.gun == Gun::Strafe && input.held(buttons::GEAR) && v.rounds > 0 && v.aloft && v.cooldown[SEATS - 2] == 0.0 {
+                v.rounds -= 1;
+                v.cooldown[SEATS - 2] = 0.35;
+                if v.rounds == 0 {
+                    v.cooldown[SEATS - 1] = seat.gun.magazine().map_or(0.0, |m| m.1);
+                }
+                let side = if v.rounds % 2 == 0 { 1.0 } else { -1.0 };
+                let at = place.transform_point(Vec3::new(side * 1.6, -0.6, 0.4));
+                let bomb = Projectile { velocity: v.vel, gravity: BOMB_DROP, damage: 420.0, splash: 9.0, look: ShotLook::Bomb, owner: Some(id), team, life: 12.0, effect: Impact::Blast };
+                spawn_projectile(&mut commands, &mut ids, at, bomb);
+                fx.write(FxEvent::Sound { sfx: Sfx::Hatch, at: Some(at) });
+            }
             if !input.held(buttons::FIRE) {
                 continue;
             }
-            let (id, team) = (player.id, player.team);
+            // Not through its own bodywork.
+            if v.kind.arc(s).is_some_and(|(middle, reach)| s != spec.turret && wrap(input.yaw - v.yaw - middle).abs() > reach + 0.05) {
+                continue;
+            }
+            if seat.gun == Gun::Rockets && v.rounds == 0 || seat.gun.fixed() && !v.aloft && v.power < 0.5 {
+                continue;
+            }
             // What the crosshair is on, then from the barrel towards it.
             let from = viewpoint(&map, &statics, body, place, s, input.yaw, input.pitch);
             let look = input.aim_dir();
@@ -967,12 +1184,13 @@ pub fn fire_guns(
             }
             let target = from + look * (skip + far);
             // The big guns point where they have got to, not where they are wanted.
-            let slow = s == spec.turret && matches!(seat.gun, Gun::Cannon(..) | Gun::Autocannon);
-            let (yaw, pitch) = if slow { (body.turret, body.pitch) } else { (input.yaw, input.pitch) };
+            let slow = s == spec.turret && matches!(seat.gun, Gun::Cannon(..) | Gun::Autocannon) || seat.gun.fixed();
+            let (yaw, pitch) = if seat.gun.fixed() { fixed_aim(v.kind, body.yaw, body.nose, input.pitch) } else if slow { (body.turret, body.pitch) } else { (input.yaw, input.pitch) };
             let muzzle = body.muzzle(place, s, yaw, pitch);
             let to = (target - muzzle).normalize_or(look);
             let along = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z;
-            let dir = if slow && along.angle_between(to) > 0.12 { along } else { to };
+            // (Fixed guns are harmonised on the crosshair, as far as they give.)
+            let dir = if slow && along.angle_between(to) > if seat.gun.fixed() { 0.24 } else { 0.12 } { along } else { to };
             match seat.gun {
                 Gun::Cannon(damage, load) => {
                     v.cooldown[s] = load;
@@ -984,6 +1202,33 @@ pub fn fire_guns(
                     fx.write(FxEvent::Shot { by: EMPTY, sound: MG_SOUND, from: muzzle, to: muzzle + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: true, muzzle_flash: 255, local: false });
                     noises.0.push(crate::bots::Noise { at: muzzle, radius: 120.0, team, shout: false });
                 }
+                Gun::Rockets => {
+                    v.cooldown[s] = 0.17;
+                    v.shots = v.shots.wrapping_add(1);
+                    v.rounds -= 1;
+                    if v.rounds == 0 {
+                        v.cooldown[SEATS - 1] = seat.gun.magazine().map_or(0.0, |m| m.1);
+                    }
+                    // From one pod and then the other.
+                    let side = if v.shots % 2 == 0 { 1.0 } else { -1.0 };
+                    let from = muzzle + place.rotation * Vec3::new(side * 1.55, -0.1, 0.9);
+                    let dir = (target - from).normalize_or(dir);
+                    let dir = if along.angle_between(dir) > 0.26 { along } else { dir };
+                    let dir = (dir + Vec3::new(rng.0.range(-0.012, 0.012), rng.0.range(-0.01, 0.01), rng.0.range(-0.012, 0.012))).normalize();
+                    let shot = Projectile { velocity: dir * 105.0 + v.vel * 0.5, gravity: 1.5, damage: 95.0, splash: 4.2, look: ShotLook::Rocket, owner: Some(id), team, life: 4.0, effect: Impact::Blast };
+                    spawn_projectile(&mut commands, &mut ids, from, shot);
+                    fx.write(FxEvent::Shot { by: EMPTY, sound: ROCKET_SOUND, from, to: from + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: false, muzzle_flash: 200, local: false });
+                    noises.0.push(crate::bots::Noise { at: from, radius: 90.0, team, shout: false });
+                }
+                Gun::Strafe => {
+                    v.cooldown[s] = 0.075;
+                    v.shots = v.shots.wrapping_add(1);
+                    let dir = (dir + Vec3::new(rng.0.range(-0.009, 0.009), rng.0.range(-0.009, 0.009), rng.0.range(-0.009, 0.009))).normalize();
+                    let shot = Projectile { velocity: dir * 260.0, gravity: 2.0, damage: 30.0, splash: 1.6, look: ShotLook::Bolt, owner: Some(id), team, life: 1.6, effect: Impact::Blast };
+                    spawn_projectile(&mut commands, &mut ids, muzzle, shot);
+                    fx.write(FxEvent::Shot { by: EMPTY, sound: AUTOCANNON_SOUND, from: muzzle, to: muzzle + dir * 2.0, beam: false, tracer: Paint::Gold, quiet: false, muzzle_flash: 200, local: false });
+                    noises.0.push(crate::bots::Noise { at: muzzle, radius: 90.0, team, shout: false });
+                }
                 Gun::Autocannon => {
                     v.cooldown[s] = AUTOCANNON.1;
                     v.shots = v.shots.wrapping_add(1);
@@ -994,13 +1239,16 @@ pub fn fire_guns(
                     noises.0.push(crate::bots::Noise { at: muzzle, radius: 70.0, team, shout: false });
                 }
                 _ => {
-                    let (damage, interval, spread) = MACHINE_GUN;
+                    let (damage, interval, spread) = if seat.gun == Gun::Minigun { MINIGUN } else { MACHINE_GUN };
+                    // Miniguns: one on each side, turn about.
+                    let muzzle = if seat.gun == Gun::Minigun { muzzle + place.rotation * Vec3::X * if v.shots % 2 == 0 { 0.95 } else { -0.95 } } else { muzzle };
+                    let dir = if seat.gun == Gun::Minigun && dir != along { (target - muzzle).normalize_or(dir) } else { dir };
                     v.cooldown[s] = interval;
                     let fired = if s == spec.turret { &mut v.shots } else { &mut v.roof_shots };
                     *fired = fired.wrapping_add(1);
                     let jitter = Vec3::new(rng.0.range(-spread, spread), rng.0.range(-spread, spread), rng.0.range(-spread, spread));
                     let dir = (dir + jitter).normalize();
-                    let mut reach = map.raycast(muzzle, dir, 260.0);
+                    let mut reach = map.raycast(muzzle, dir, 320.0);
                     reach = statics.raycast(muzzle, dir, reach).map_or(reach, |(d, _)| d);
                     for (t, solid) in &solids {
                         // (Its own bodywork is under the barrel, not in the way.)

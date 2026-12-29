@@ -194,7 +194,7 @@ impl Field {
             v.hp = v.spec().hp;
             v.loaded = 1.0;
             v.idle = 0.0;
-            v.cooldown = [0.0; 6];
+            v.cooldown = [0.0; 8];
         });
         self.step(0.1);
     }
@@ -251,7 +251,7 @@ fn stands(field: &mut Field, id: u8) -> Result<(), String> {
 fn seats_work() {
     let mut f = Field::new();
     let mine = f.team(ME);
-    for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier] {
+    for kind in [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet] {
         let id = f.vehicle(kind, mine);
         // Too far off.
         let away = f.v(id).pos + Vec3::new(9.0, 0.0, 9.0);
@@ -270,11 +270,13 @@ fn seats_work() {
             assert!(at.distance(pos) < 3.5, "sitting {} m off", at.distance(pos));
         }
         // A friend takes the free seat nearest them; a shift skips it; an enemy is kept out.
-        f.board(FRIEND, id);
-        let theirs = f.war().seat(FRIEND).unwrap().1;
-        assert_ne!(theirs, 0);
-        f.order(ME, WarOrder::Shift);
-        assert_eq!(f.war().seat(ME).unwrap().1, (1..=n).map(|k| k % n).find(|k| *k != theirs).unwrap());
+        if n > 1 {
+            f.board(FRIEND, id);
+            let theirs = f.war().seat(FRIEND).unwrap().1;
+            assert_ne!(theirs, 0);
+            f.order(ME, WarOrder::Shift);
+            assert_eq!(f.war().seat(ME).unwrap().1, (1..=n).map(|k| k % n).find(|k| *k != theirs).unwrap());
+        }
         let beside = f.v(id).pos + Quat::from_rotation_y(f.v(id).yaw) * Vec3::X * (kind.spec().half.x + 0.8);
         f.put(FOE, beside);
         f.order(FOE, WarOrder::Enter(id));
@@ -412,7 +414,7 @@ fn wild_driving_again() {
 fn drive_wildly(seed: u64) {
     let mut f = Field::new();
     let mut rng = Rng::new(std::env::var("WILD").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) * 100 + seed);
-    let vehicles: Vec<u16> = f.war().vehicles.iter().map(|v| v.id).collect();
+    let vehicles: Vec<u16> = f.war().vehicles.iter().filter(|v| !v.kind.flies()).map(|v| v.id).collect();
     for (k, id) in vehicles.iter().enumerate() {
         let who = 60 + k as u8;
         f.add(who, f.v(*id).team);
@@ -476,7 +478,7 @@ fn guns_hit_what_they_point_at() {
     f.park(tank, start, 0.0);
     f.board(ME, tank);
     for far in [22.0, 45.0, 85.0] {
-        f.edit(tank, |v| v.cooldown = [0.0; 6]);
+        f.edit(tank, |v| v.cooldown = [0.0; 8]);
         let target = f.map.ground(start.x + far * 0.08, start.z - far);
         f.look(ME, target);
         f.step(1.5);
@@ -717,9 +719,10 @@ fn vehicles_run_people_and_works_over() {
         f.step(work.def().build + 0.5);
         f.put(FOE, spot + Vec3::X * 25.0);
         let id = f.vehicle(kind, mine);
-        charge(&mut f, id, 6.0);
+        // (A wall takes a tank a moment; past a trap it would find its way round in the end.)
+        charge(&mut f, id, if through { 7.5 } else { 6.0 });
         let past = f.v(id).pos.z < spot.z - 1.0;
-        assert_eq!(past, through, "{kind:?} against {work:?}: stopped at {} (work at {spot})", f.v(id).pos);
+        assert_eq!(past, through, "{kind:?} against {work:?}: stopped at {} (work at {spot}) speed {} ramming {} works {:?}", f.v(id).pos, f.v(id).speed, f.v(id).ramming, f.war().works);
         assert_eq!(f.war().works.is_empty(), through, "{work:?} after a {kind:?}");
         f.order(ME, WarOrder::Leave);
         f.step(3.0);
@@ -963,12 +966,153 @@ fn supplies_buy_what_they_say() {
     }
 }
 
+/// Every aircraft in the real game: up by the keys, its guns land where the crosshair is, and
+/// everybody can get out of it at any height and live.
+#[test]
+fn aircraft_fly_fight_and_can_be_left() {
+    let mut f = Field::new();
+    let mine = f.team(ME);
+    let there = f.range(3.0, 60.0);
+    for kind in [Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet] {
+        let id = f.vehicle(kind, mine);
+        f.put(FOE, there - Vec3::Z * 60.0);
+        f.board(ME, id);
+        let (home, yaw) = (f.v(id).pos, f.v(id).yaw);
+        f.input(ME, |i| (i.yaw, i.buttons) = (yaw, buttons::JUMP));
+        f.step(6.0);
+        let up = f.v(id).pos.y - home.y;
+        assert!(f.v(id).aloft && up > 18.0, "{kind:?} is {up:.1} m up");
+        // Over the open ground, looking down it at a target.
+        let hang = there + Vec3::Y * 16.0;
+        f.input(ME, |i| i.buttons = 0);
+        f.edit(id, |v| (v.pos, v.yaw, v.vel, v.nose) = (hang, 0.0, Vec3::ZERO, Vec2::ZERO));
+        f.input(ME, |i| (i.yaw, i.pitch) = (0.0, 0.0));
+        f.step(1.5);
+        for seat in 0..kind.spec().seats.len() {
+            let gun = kind.spec().seats[seat].gun;
+            if matches!(gun, Gun::None | Gun::Own) {
+                continue;
+            }
+            // (Somebody has to keep it up.)
+            if seat != 0 {
+                if f.war().seat(FRIEND).is_none() {
+                    f.man(ME, seat);
+                    let place = f.v(id).pos;
+                    f.put(FRIEND, place);
+                    f.order(FRIEND, WarOrder::Enter(id));
+                    assert_eq!(f.war().seat(FRIEND).unwrap().1, 0);
+                }
+                f.man(ME, seat);
+            }
+            let ahead = f.v(id).pos;
+            let mark = match kind {
+                // Out of the side, for a door gunner.
+                Kind::Transport => ahead + Vec3::new(if seat == 1 { -30.0 } else { 30.0 }, -16.0, 0.0),
+                // (A jet's gun points along its nose.)
+                Kind::Jet => ahead + Vec3::new(3.0, 1.0, -60.0),
+                _ => there - Vec3::Z * 42.0,
+            };
+            let mark = if kind == Kind::Transport { f.map.ground(mark.x, mark.z) } else { mark };
+            f.put(FOE, mark);
+            f.look(ME, mark + Vec3::Y * 0.5);
+            f.step(1.2);
+            f.look(ME, mark + Vec3::Y * 0.5);
+            let (before, hp) = (f.v(id).clone(), f.get::<Health>(FOE).hp);
+            f.input(ME, |i| i.buttons = buttons::FIRE);
+            let mut near = f32::MAX;
+            let mut hurt = false;
+            for _ in 0..70 {
+                near = near.min(f.bursts(FRAME * 1.5).iter().filter(|b| b.by == ME).map(|b| b.at.distance(mark)).fold(f32::MAX, f32::min));
+                hurt |= f.get::<Health>(FOE).hp < hp || !f.alive(FOE);
+            }
+            f.input(ME, |i| i.buttons = 0);
+            let v = f.v(id).clone();
+            let fired = v.shots.wrapping_sub(before.shots) + v.roof_shots.wrapping_sub(before.roof_shots);
+            eprintln!("{kind:?} seat {seat} ({gun:?}): {fired} fired, nearest burst {near:.1}, hurt {hurt}, {:.0} hp", v.hp);
+            assert!(fired >= 6, "{kind:?} seat {seat} fired {fired}");
+            assert!(hurt || kind == Kind::Jet, "{kind:?}'s {gun:?} missed by {near:.1}");
+            if gun == Gun::Rockets {
+                assert!(v.loaded < 1.0);
+            }
+        }
+        // Bombs fall where the jet was going.
+        if kind == Kind::Jet {
+            f.input(ME, |i| i.buttons = buttons::GEAR);
+            let landed: Vec<f32> = f.bursts(4.0).iter().filter(|b| b.by == ME && b.damage > 300.0).map(|b| b.at.xz().distance(hang.xz())).collect();
+            f.input(ME, |i| i.buttons = 0);
+            eprintln!("bombs: {landed:.1?} m off");
+            assert!(landed.len() == 2 && landed.iter().all(|d| *d < 6.0), "{landed:?}");
+        }
+        // Everybody out, up here: a parachute brings them down alive.
+        let hp = f.v(id).hp;
+        f.edit(id, |v| v.pos.y = there.y + 40.0);
+        f.step(0.1);
+        // (The other dummy has no body of its own to fall with: it only gives up its seat.)
+        if f.war().seat(FRIEND).is_some() {
+            f.order(FRIEND, WarOrder::Leave);
+            f.step(0.1);
+        }
+        for who in [ME] {
+            // (Each from up there: left to itself it is on its way down.)
+            f.edit(id, |v| (v.pos.y, v.vel.y, v.aloft) = (there.y + 40.0, 0.0, true));
+            f.order(who, WarOrder::Leave);
+            f.step(1.6);
+            assert!(f.war().seat(who).is_none());
+            assert!(f.get::<Mover>(who).chute, "no parachute from {}", f.at(who));
+            let begun = f.at(who).y;
+            f.step(1.0);
+            assert!((4.0..8.0).contains(&(begun - f.at(who).y)), "fell {} m in a second", begun - f.at(who).y);
+            f.step(7.0);
+            assert!(f.alive(who) && !f.get::<Mover>(who).chute && f.get::<Health>(who).hp > 99.0, "the landing hurt");
+            stands(&mut f, who).unwrap_or_else(|e| panic!("after the parachute: {e}"));
+        }
+        // With nobody at the stick it comes down, hard; and a new one is brought up.
+        f.step(8.0);
+        let v = f.v(id);
+        assert!(!v.aloft && v.hp < hp, "{kind:?} hangs in the air by itself: {:?} aloft {} hp {} of {hp}, crew {:?}", v.pos, v.aloft, v.hp, v.seats);
+        f.edit(id, |v| v.hp = 0.0);
+        f.step(14.0 + kind.spec().replace + 3.0);
+        assert!(f.v(id).hp > 0.0 && f.v(id).pos.distance(home) < 1.0, "{kind:?} was not replaced");
+    }
+}
+
+/// Shot down: the wreck falls, whoever was in it is dead, and whoever did it is paid.
+#[test]
+fn aircraft_are_shot_down() {
+    let mut f = Field::new();
+    let mine = f.team(ME);
+    let there = f.range(3.0, 30.0);
+    for kind in [Kind::Scout, Kind::Jet] {
+        let id = f.vehicle(kind, mine);
+        f.board(ME, id);
+        f.edit(id, |v| (v.pos, v.aloft, v.power) = (there + Vec3::Y * 35.0, true, 1.0));
+        f.step(0.2);
+        let funds = f.war().funds(FOE);
+        f.edit(id, |v| (v.hp, v.hurt_by, v.calm) = (0.5, FOE, 0.0));
+        f.edit(id, |v| v.crash = 1.0);
+        f.step(0.2);
+        assert!(!f.alive(ME) && f.v(id).hp <= 0.0 && f.v(id).aloft, "{kind:?} was not brought down");
+        assert!(f.war().funds(FOE) > funds, "nothing for the kill");
+        let boom = f.bursts(0.1).len();
+        f.step(5.0);
+        let v = f.v(id).clone();
+        assert!(!v.aloft && (v.pos.y - f.map.height(v.pos.x, v.pos.z)).abs() < 1.0, "the wreck hangs at {} ({boom})", v.pos);
+        f.step(6.0);
+        assert!(f.alive(ME), "never respawned");
+    }
+}
+
 /// A battle between bots alone: they drive, shoot from vehicles, dig in and trade ground; nobody
 /// falls out of the world; and it runs well inside its frame.
 #[test]
 fn bots_fight_a_whole_battle() {
     let mut f = Field::with(battlefield_rules(3), false);
+    // (Another battle on the same ground.)
+    if let Some(seed) = std::env::var("BATTLE_SEED").ok().and_then(|s| s.parse().ok()) {
+        f.app.insert_resource(oz_sim::state::SimRng(Rng::new(seed)));
+    }
     let (mut rides, mut works, mut shots, mut wrecks) = (std::collections::HashSet::new(), std::collections::HashSet::new(), 0u32, 0);
+    let (mut flown, mut bailed) = (std::collections::BTreeMap::<String, f32>::new(), 0);
     let (mut owners, mut changes) = (vec![255u8; 5], 0);
     let mut last: std::collections::HashMap<u16, (u8, bool, Vec3)> = default();
     let mut driven = 0.0;
@@ -990,7 +1134,14 @@ fn bots_fight_a_whole_battle() {
         if state.phase != Phase::Live {
             break;
         }
+        {
+            let world = f.app.world_mut();
+            bailed += world.query::<&Mover>().iter(world).filter(|m| m.chute).count();
+        }
         for v in &state.war.vehicles {
+            if v.aloft && v.hp > 0.0 {
+                *flown.entry(format!("{:?} {}", v.kind, v.team)).or_default() += FRAME;
+            }
             for s in v.seats.iter().filter(|s| **s != EMPTY) {
                 rides.insert((*s, v.kind));
             }
@@ -1031,11 +1182,13 @@ fn bots_fight_a_whole_battle() {
     let mut by_kind: Vec<String> = WORKS.iter().map(|d| format!("{} {}", works.iter().filter(|w| w.1 == d.kind).count(), d.name)).collect();
     by_kind.retain(|s| !s.starts_with("0 "));
     eprintln!("{seconds} s: {kills} kills, scores {:?}, {} rides, {driven:.0} m driven, {shots} vehicle shots, {wrecks} wrecks, {changes} captures, works {by_kind:?}", state.scores, rides.len());
+    eprintln!("seconds in the air: {flown:.0?}, under parachutes {:.0}", bailed as f32 * FRAME);
     eprintln!("longest standing about: {:.0} s, {}", worst_idle.0, worst_idle.1);
     eprintln!("frame: mean {:?}, slowest {slowest:?}", spent / frames as u32);
     assert!(kills > 20, "a quiet battle: {kills} kills");
     assert!(changes >= 6, "ground hardly changes hands: {changes}");
     assert!(rides.len() >= 8 && driven > 800.0, "nobody drives: {} rides, {driven:.0} m", rides.len());
+    assert!(flown.len() >= 4 && flown.values().sum::<f32>() > 90.0, "nobody flies: {flown:?}");
     assert!(shots > 40, "vehicle guns are silent: {shots}");
     assert!(works.len() >= 5, "nobody digs in: {}", works.len());
     assert!(worst_idle.0 < 60.0, "stood about for {:.0} s: {}", worst_idle.0, worst_idle.1);

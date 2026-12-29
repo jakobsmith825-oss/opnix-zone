@@ -38,7 +38,10 @@ struct Probe {
     done: bool,
 }
 
-fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(&Mesh3d, &ViewVisibility)>, assets: Res<Assets<Mesh>>, mut probe: Local<Probe>) {
+/// What a mesh is part of, for the breakdown.
+type Belongs<'w, 's> = Query<'w, 's, (Option<&'static ChildOf>, Has<oz_sim::war::vehicle::VehicleBody>, Has<Player>, Option<&'static crate::statics::Tier>, Has<crate::bushes::Bush>, Option<&'static Name>)>;
+
+fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(Entity, &Mesh3d, &ViewVisibility)>, belongs: Belongs, assets: Res<Assets<Mesh>>, mut probe: Local<Probe>) {
     let Some(state) = state else { return };
     if probe.done || !matches!(state.phase, Phase::Live | Phase::Night) {
         return;
@@ -51,17 +54,39 @@ fn probe(time: Res<Time<Real>>, state: Option<Res<MatchState>>, meshes: Query<(&
     }
     let triangles = |mesh: &Mesh3d| assets.get(&mesh.0).map_or(0, |m| m.indices().map_or(m.count_vertices(), |i| i.len()) as u64 / 3);
     probe.frames.push(dt);
-    probe.drawn += meshes.iter().filter(|(_, seen)| seen.get()).map(|(mesh, ..)| triangles(mesh)).sum::<u64>();
+    probe.drawn += meshes.iter().filter(|(.., seen)| seen.get()).map(|(_, mesh, _)| triangles(mesh)).sum::<u64>();
     if probe.clock >= 3.0 + span {
         let count = probe.frames.len();
         let mean = probe.frames.iter().sum::<f32>() / count as f32;
         probe.frames.sort_by(f32::total_cmp);
         let at = |f: f32| probe.frames[((count - 1) as f32 * f) as usize] * 1000.0;
-        let total: u64 = meshes.iter().map(|(mesh, ..)| triangles(mesh)).sum();
+        let total: u64 = meshes.iter().map(|(_, mesh, _)| triangles(mesh)).sum();
         eprintln!(
             "FRAMETIME frames {count} mean {:.1} ms p95 {:.1} ms worst {:.1} ms meshes {} triangles {}k drawn {}k",
             mean * 1000.0, at(0.95), at(1.0), meshes.iter().count(), total / 1000, probe.drawn / count as u64 / 1000
         );
+        // Who they belong to: meshes and triangles, all and drawn.
+        let mut kinds = std::collections::BTreeMap::<String, [u64; 4]>::new();
+        for (entity, mesh, seen) in &meshes {
+            let (mut at, mut kind) = (entity, String::from("other"));
+            while let Ok((parent, vehicle, player, tier, bush, name)) = belongs.get(at) {
+                if vehicle || player || bush || tier.is_some() || name.is_some() {
+                    kind = if vehicle { "vehicles".into() } else if player { "players".into() } else if bush { "bushes".into() } else if let Some(name) = name { name.to_string() } else { format!("statics {:?}", tier.unwrap()) };
+                    break;
+                }
+                let Some(parent) = parent else { break };
+                at = parent.parent();
+            }
+            let n = triangles(mesh);
+            let sums = kinds.entry(kind).or_default();
+            (sums[0], sums[1]) = (sums[0] + 1, sums[1] + n / 100);
+            if seen.get() {
+                (sums[2], sums[3]) = (sums[2] + 1, sums[3] + n / 100);
+            }
+        }
+        for (kind, [all, k, drawn, dk]) in kinds {
+            eprintln!("  {kind:18} {all:5} meshes {:5}k triangles, drawn {drawn:5} {:5}k", k / 10, dk / 10);
+        }
         probe.done = true;
     }
 }

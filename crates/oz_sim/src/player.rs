@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 pub const EYE: f32 = 1.68;
 pub const WALK_SPEED: f32 = 5.4;
 pub const SPRINT_SPEED: f32 = 8.2;
+/// How fast a parachute comes down, metres a second.
+pub const CHUTE_FALL: f32 = 6.0;
 const JUMP_SPEED: f32 = 6.2;
 const GRAVITY: f32 = 15.0;
 pub const BODY_RADIUS: f32 = 0.3;
@@ -806,6 +808,8 @@ impl PlayerInput {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Mover {
     pub vertical: f32,
+    /// Coming down on a parachute.
+    pub chute: bool,
     pub grounded: bool,
     /// Horizontal speed last frame (for footsteps and view bob).
     pub speed: f32,
@@ -1122,8 +1126,10 @@ pub fn move_players(
     solids: Query<(&Transform, &Solid), Without<Player>>,
     state: Res<MatchState>,
     perches: Option<Res<Perches>>,
+    rules: Option<Res<Rules>>,
 ) {
     let dt = sim_dt(&time);
+    let battle = rules.is_some_and(|r| r.battle);
     let perches = perches.as_deref().filter(|_| map.horde.is_some());
     // Horde: a vault may only land in an area that is open (no hopping the fence out of the
     // map, or past a door nobody has paid for).
@@ -1345,6 +1351,13 @@ pub fn move_players(
             }
         } else {
             mover.vertical -= GRAVITY * dt;
+            // On a battlefield a long fall ends under a parachute.
+            if battle {
+                mover.chute |= mover.vertical < -7.5 && pos.y - ground > 7.0;
+                if mover.chute {
+                    mover.vertical += GRAVITY * dt + (-CHUTE_FALL - mover.vertical) * (1.0 - (-dt * 3.5).exp());
+                }
+            }
             pos.y += mover.vertical * dt;
             mover.grounded = false;
             // Bump heads on ceilings.
@@ -1359,6 +1372,7 @@ pub fn move_players(
             let landing = ground_under(&map, &statics, pos.x, pos.z, from).max(statics.support_within(pos.x, pos.z, from, BODY_RADIUS * 0.9));
             if pos.y <= landing {
                 pos.y = landing;
+                mover.chute = false;
                 mover.vertical = 0.0;
                 mover.grounded = true;
             }

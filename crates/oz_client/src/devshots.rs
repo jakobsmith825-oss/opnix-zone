@@ -573,19 +573,27 @@ fn garage(
 ) {
     use oz_sim::war::vehicle::Kind;
     let (Ok(dir), Some(art), Some(surfaces)) = (std::env::var("OPNIX_GARAGE"), art, surfaces) else { return };
-    const VIEWS: [(f32, f32, f32); 6] = [(35.0, 16.0, 1.0), (145.0, 18.0, 1.0), (90.0, 5.0, 1.0), (0.0, 8.0, 1.0), (215.0, 50.0, 1.0), (62.0, 10.0, 0.55)];
+    const ROUND: [(f32, f32, f32); 6] = [(35.0, 16.0, 1.0), (145.0, 18.0, 1.0), (90.0, 5.0, 1.0), (0.0, 8.0, 1.0), (215.0, 50.0, 1.0), (62.0, 10.0, 0.55)];
+    // For a poster: one view, without a floor, on black and on white (their difference is what
+    // the vehicle covers).
+    const POSTER: [(f32, f32, f32); 2] = [(42.0, 11.0, 1.0); 2];
+    let poster = std::env::var("OPNIX_GARAGE_POSTER").is_ok();
+    let views: &[(f32, f32, f32)] = if poster { &POSTER } else { &ROUND };
     let kinds = std::env::var("OPNIX_GARAGE_KINDS").unwrap_or("Jeep,Tank,Carrier,Nest,FieldGun".into());
-    let all = [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Nest, Kind::FieldGun];
+    let all = [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Nest, Kind::FieldGun, Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet];
     let kinds: Vec<(Kind, u8, bool)> = kinds.split(',').filter_map(|n| Some((*all.iter().find(|k| n.starts_with(&format!("{k:?}")))?, u8::from(n.contains('1')), n.contains('!')))).collect();
     let spot = |i: usize| Vec3::new(i as f32 * 60.0, 800.0, 0.0);
     if set.is_none() {
-        let size = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
+        let size = Extent3d { width: if poster { 2560 } else { 1280 }, height: if poster { 1440 } else { 720 }, depth_or_array_layers: 1 };
         let mut target = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
         target.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
         let handle = images.add(target);
         for (i, (kind, team, burnt)) in kinds.iter().enumerate() {
             let e = commands.spawn(Transform::from_translation(spot(i))).id();
             crate::war::assemble(&mut commands, &art, &surfaces, &mut meshes, &mut bench, e, *kind, *team, *burnt);
+            if poster {
+                continue;
+            }
             commands.spawn((Mesh3d(art.primitive(oz_core::model::Shape::Cube)), MeshMaterial3d(art.paint(oz_core::model::Paint::Concrete)), Transform::from_translation(spot(i) - Vec3::Y * 0.5).with_scale(Vec3::new(40.0, 1.0, 40.0))));
         }
         commands.spawn((DirectionalLight { illuminance: 9000.0, shadows_enabled: true, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { maximum_distance: 40.0, ..default() }.build(), Transform::default().looking_to(Vec3::new(-0.6, -0.8, 0.35), Vec3::Y)));
@@ -603,7 +611,7 @@ fn garage(
         *set = Some((handle, cam, 0, 3.0));
     }
     let Some((image, cam, n, wait)) = set.as_mut() else { return };
-    let (which, view) = (*n / VIEWS.len(), VIEWS[*n % VIEWS.len()]);
+    let (which, view) = (*n / views.len(), views[*n % views.len()]);
     let Some((kind, ..)) = kinds.get(which) else {
         if *wait < -3.0 {
             exit.write(AppExit::Success);
@@ -613,9 +621,13 @@ fn garage(
     };
     let half = kind.spec().half;
     let middle = spot(which) + Vec3::Y * half.y * 1.1;
-    let far = (half.x + half.z) * 3.1 * view.2 + 1.2;
+    let far = (half.x + half.z) * if kind.flies() { 4.3 } else { 3.1 } * view.2 + 1.2;
     let (yaw, lift) = (view.0.to_radians(), view.1.to_radians());
     commands.entity(*cam).insert(Transform::from_translation(middle + Vec3::new(yaw.sin() * lift.cos(), lift.sin(), -yaw.cos() * lift.cos()) * far).looking_at(middle, Vec3::Y));
+    if poster {
+        let back = if *n % 2 == 0 { Color::BLACK } else { Color::WHITE };
+        commands.entity(*cam).entry::<Camera>().and_modify(move |mut c| c.clear_color = ClearColorConfig::Custom(back));
+    }
     let was = *wait;
     *wait -= time.delta_secs().min(0.1);
     if was > 0.0 && *wait <= 0.0 {

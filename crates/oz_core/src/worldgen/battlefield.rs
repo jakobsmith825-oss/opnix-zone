@@ -44,6 +44,12 @@ pub enum VehicleKind {
     Tank,
     /// A troop carrier: room for a squad behind armour, autocannon.
     Carrier,
+    /// Helicopters: a small quick one, a gunship and a big one for a whole squad.
+    Scout,
+    Gunship,
+    Transport,
+    /// A jump jet.
+    Jet,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +119,10 @@ fn river_distance(p: Vec2) -> f32 {
 }
 
 /// The roads: (from, to, width).
+/// The middle of an airfield, out from the middle of the map and along from headquarters.
+const AIR_X: f32 = 245.0;
+const AIR_Z: f32 = 74.0;
+
 fn roads() -> Vec<(Vec2, Vec2, f32)> {
     let v = Vec2::new;
     let mut out = Vec::new();
@@ -154,6 +164,8 @@ impl Ground {
         ];
         for s in [-1.0, 1.0f32] {
             sites.push(Site(v(s * BASE_X, 0.0), v(24.0, 40.0), 4.2, 22.0));
+            // The airfield beside it.
+            sites.push(Site(v(s * AIR_X, s * -AIR_Z), v(25.0, 27.0), 4.2, 20.0));
             // Where the bridges land.
             sites.push(Site(v(s * 82.0, 0.0), v(7.0, 6.0), DECK, 16.0));
             sites.push(Site(v(s * 45.0, 0.0), v(4.0, 6.0), DECK, 7.0));
@@ -352,6 +364,7 @@ impl World {
         for s in SIDES {
             self.war_bridges(s);
             self.headquarters(rng, s);
+            self.airfield(rng, s);
             self.trench_works(rng, s);
             self.gun_pit(Vec2::new(-196.0, -48.0) * s);
             self.watchtower(rng, Vec2::new(-62.0, -64.0) * s, 3);
@@ -429,6 +442,77 @@ impl World {
         for (x, z) in [(236.0, 14.0), (236.0, -13.0), (236.0, 21.5), (236.0, -21.0)] {
             let q = p(x, z);
             self.ground_paint(q.x - 4.6, q.x + 4.6, q.y - 2.9, q.y + 2.9, Paint::Concrete);
+        }
+    }
+
+    /// Beside headquarters: a marked pad for each helicopter, one for the jet, a control hut,
+    /// fuel, a windsock and lamps round the edge.
+    fn airfield(&mut self, rng: &mut Rng, s: f32) {
+        let team = if s > 0.0 { 0 } else { 1 };
+        let p = |x: f32, z: f32| Vec2::new(-x, z) * s;
+        let c = p(AIR_X, AIR_Z);
+        self.areas.push(Area { lo: c - Vec2::new(23.0, 27.0), hi: c + Vec2::new(23.0, 27.0), kind: AreaKind::Base });
+        self.ground_paint(c.x - 21.0, c.x + 21.0, c.y - 25.0, c.y + 25.0, Paint::Slate);
+        let yaw = if s > 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 };
+        let pads = [(VehicleKind::Scout, 236.0, 54.5, 5.2), (VehicleKind::Gunship, 236.0, 71.0, 6.6), (VehicleKind::Transport, 236.0, 90.0, 7.8), (VehicleKind::Jet, 256.0, 71.0, 6.6)];
+        for (kind, x, z, half) in pads {
+            let q = p(x, z);
+            self.war.as_mut().expect("the battlefield has one").pads.push(VehiclePad { kind, at: q, yaw, team: team as u8 });
+            self.ground_paint(q.x - half, q.x + half, q.y - half, q.y + half, Paint::Concrete);
+            // The markings lie just over whatever is painted under them.
+            let y = self.height(q.x, q.y) + 0.035;
+            let mut line = |a: Vec2, b: Vec2, paint: Paint| {
+                let (lo, hi) = (a.min(b), a.max(b));
+                self.trim(Vec3::new(q.x + lo.x, y - 0.01, q.y + lo.y), Vec3::new(q.x + hi.x, y, q.y + hi.y), paint);
+            };
+            let e = half - 0.5;
+            for k in [-1.0, 1.0f32] {
+                line(Vec2::new(-e, k * e - 0.12), Vec2::new(e, k * e + 0.12), Paint::Mustard);
+                line(Vec2::new(k * e - 0.12, 0.13 - e), Vec2::new(k * e + 0.12, e - 0.13), Paint::Mustard);
+                if kind == VehicleKind::Jet {
+                    // A line to line it up on.
+                    line(Vec2::new(k * 1.6, -0.14), Vec2::new(k * (e - 0.4), 0.14), Paint::Cream);
+                } else {
+                    line(Vec2::new(-half * 0.4, k * half * 0.26 - 0.22), Vec2::new(half * 0.4, k * half * 0.26 + 0.22), Paint::Cream);
+                }
+            }
+            if kind != VehicleKind::Jet {
+                line(Vec2::new(-0.22, 0.225 - half * 0.26), Vec2::new(0.22, half * 0.26 - 0.225), Paint::Cream);
+            }
+            // Lamps at the corners.
+            for (a, b) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0f32)] {
+                let at = Vec3::new(q.x + a * e, y, q.y + b * e);
+                self.trim_at(at + Vec3::Y * 0.05, Vec3::new(0.12, 0.06, 0.12), Paint::Dark);
+                self.trim_at(at + Vec3::Y * 0.13, Vec3::splat(0.05), Paint::Green);
+            }
+        }
+        // The control hut, its aerial and a windsock.
+        let hut = p(262.0, 91.0);
+        let mut plan = Plan { walls: Some(Paint::Concrete), trim: Some(Paint::Olive), roof: Roof::Flat, furnish: Furnish::Plain, random_doors: false, floor_paint: Paint::Slate, ..Plan::default() };
+        plan.doors[if s > 0.0 { 2 } else { 1 }] = Some((hut.y, DOOR_WIDTH));
+        self.building_plan(rng, hut, Vec2::new(3.6, 4.2), 1, &plan);
+        self.army_tent(p(261.0, 55.0), Paint::Olive);
+        let mast = self.at(p(252.0, 97.5));
+        self.pole(mast, 6.5, Paint::Metal);
+        for k in 0..4 {
+            let (a, b) = (k as f32 * 0.55, (k + 1) as f32 * 0.55 - 0.02);
+            let top = mast + Vec3::Y * 6.2;
+            let way = Vec3::new(0.8, -0.18, 0.55).normalize();
+            self.trim_bar(top + way * (0.12 + a), top + way * (0.12 + b), 0.5 - k as f32 * 0.08, if k % 2 == 0 { Paint::Coral } else { Paint::Cream });
+        }
+        // Fuel, behind sandbags, and what else an airfield has standing about.
+        for i in 0..3 {
+            let at = self.at(p(263.5, 72.0 + i as f32 * 2.6));
+            self.solid(Aabb::new(at + Vec3::Y * 0.75, Vec3::new(1.7, 0.75, 0.95)), if i == 1 { Paint::Tan } else { Paint::Olive });
+            self.trim_at(at + Vec3::Y * 1.56, Vec3::new(0.25, 0.06, 0.25), Paint::Dark);
+        }
+        self.sandbag_wall(p(224.0, 58.0), p(224.0, 68.0));
+        self.sandbag_wall(p(224.0, 76.0), p(224.0, 86.0));
+        for (x, z) in [(247.0, 98.0), (262.0, 63.0)] {
+            self.clutter.push(Clutter { kind: ClutterKind::Crates, pos: self.at(p(x, z)), turned: false });
+        }
+        for (x, z) in [(226.0, 50.0), (226.0, 98.0), (265.0, 98.0)] {
+            self.floodlight(p(x, z), 7.0);
         }
     }
 
@@ -1259,7 +1343,7 @@ impl World {
     fn valley_green(&mut self, rng: &mut Rng) {
         let wood = |p: Vec2| noise::fbm(SEED ^ 0x77, p.x * 0.014, p.y * 0.014, 2) + smooth((p.length() - 170.0) / 90.0) * 0.55 - if p.x.abs() < 105.0 && p.y.abs() < 175.0 { 0.55 } else { 0.0 };
         let field = |p: Vec2| FIELDS.iter().any(|f| p.x > f.0.0 && p.x < f.1.0 && p.y > f.0.1 && p.y < f.1.1);
-        let base = |p: Vec2| p.x.abs() > 215.0 && p.y.abs() < 46.0;
+        let base = |p: Vec2| p.x.abs() > 212.0 && (-46.0..108.0).contains(&(-p.x.signum() * p.y));
         let mut trees: Vec<Vec2> = Vec::new();
         for _ in 0..9000 {
             if trees.len() >= 620 {

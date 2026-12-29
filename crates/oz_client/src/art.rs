@@ -346,6 +346,25 @@ impl Art {
         Baked { lit: finish(lit), unlit: finish(unlit), legs: [finish(a), finish(b)], extras }
     }
 
+    /// The lit part of a model for seeing from afar: nothing thinner than `least` metres, and
+    /// no edges taken off. None if nothing is left.
+    pub fn bake_plain(&self, model: &BlockModel, least: f32, meshes: &mut Assets<Mesh>) -> Option<Handle<Mesh>> {
+        let mut lit = MeshBuilder::default();
+        let middling = |s: Vec3| s.x + s.y + s.z - s.max_element() - s.min_element();
+        for part in oz_core::flush::settled(model).iter().filter(|p| !p.paint.unlit() && middling(p.size) >= least) {
+            let first = lit.uvs.len();
+            self.add_part(&mut lit, part, Transform::IDENTITY);
+            lit.uvs[first..].fill(finish_uv(part.paint));
+        }
+        for hull in model.hulls.iter().filter(|h| !h.paint.unlit()) {
+            let (low, high) = hull.points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(l, h), p| (l.min(*p), h.max(*p)));
+            if middling(high - low) >= least {
+                self.add_fine_hull(&mut lit, hull);
+            }
+        }
+        (!lit.is_empty()).then(|| meshes.add(lit.build()))
+    }
+
     /// Attaches a baked model's meshes as children of `root`.
     pub fn spawn(&self, commands: &mut Commands, root: Entity, baked: &Baked) {
         commands.entity(root).insert(Visibility::Inherited).with_children(|parent| {

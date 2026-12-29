@@ -154,6 +154,27 @@ fn prop_model(prop: &Prop) -> BlockModel {
     }
 }
 
+/// Walls hanging down from the outer edges of a piece of ground.
+fn hem(chunk: &mut oz_core::worldgen::TerrainChunk) {
+    const DEEP: f32 = 1.2;
+    let (low, high) = chunk.positions.iter().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(l, h), p| (l.min(Vec2::new(p[0], p[2])), h.max(Vec2::new(p[0], p[2]))));
+    for i in (0..chunk.positions.len()).step_by(3) {
+        for (j, k) in [(0, 1), (1, 2), (2, 0)] {
+            let (a, b) = (Vec3::from(chunk.positions[i + j]), Vec3::from(chunk.positions[i + k]));
+            let on = |v: f32, w: f32, edge: f32| (v - edge).abs() < 0.01 && (w - edge).abs() < 0.01;
+            if on(a.x, b.x, low.x) || on(a.x, b.x, high.x) || on(a.z, b.z, low.y) || on(a.z, b.z, high.y) {
+                let (c, d) = (a - Vec3::Y * DEEP, b - Vec3::Y * DEEP);
+                let (normal, color) = (chunk.normals[i], chunk.colors[i]);
+                for p in [b, a, c, b, c, d] {
+                    chunk.positions.push(p.to_array());
+                    chunk.normals.push(normal);
+                    chunk.colors.push(color);
+                }
+            }
+        }
+    }
+}
+
 fn build_scene(
     mut commands: Commands,
     map: Res<Map>,
@@ -181,13 +202,21 @@ fn build_scene(
             // Level ground shades nothing but itself.
             let (low, high) = chunk.positions.iter().fold((f32::MAX, f32::MIN), |(low, high), p| (low.min(p[1]), high.max(p[1])));
             let flat = high - low < 1.0;
-            let uvs = vec![crate::surfaces::ground_uv(rules.recipe.layout); chunk.positions.len()];
-            let mesh = Mesh::new(PrimitiveTopology::TriangleList, crate::art::KEEP_FOR_BOUNDS)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, chunk.normals)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, chunk.colors)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-            let mut ground = commands.spawn((MatchEntity, Mesh3d(meshes.add(mesh)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+            // Plainer versions for the distance; all hang a hem over their edges, so none of
+            // them leaves a gap beside another.
+            let mut levels = Vec::new();
+            for step in [1, 2, 4, 8].into_iter().take(if cells % 8 == 0 { 4 } else { 1 }) {
+                let (mut chunk, off) = if step == 1 { (map.chunk(cx, cz, cells), 0.0) } else { map.plain_chunk(cx, cz, cells, step) };
+                hem(&mut chunk);
+                let uvs = vec![crate::surfaces::ground_uv(rules.recipe.layout); chunk.positions.len()];
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, crate::art::KEEP_FOR_BOUNDS)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, chunk.positions)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, chunk.normals)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, chunk.colors)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+                levels.push((off, meshes.add(mesh)));
+            }
+            let mut ground = commands.spawn((MatchEntity, Name::new("ground"), Mesh3d(levels[0].1.clone()), crate::lod::Lod { levels, now: 0 }, MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
             if flat {
                 ground.insert(NotShadowCaster);
             }
@@ -268,7 +297,7 @@ fn build_scene(
         art.add_part(&mut foam, &part, Transform::IDENTITY);
     }
     if !foam.is_empty() {
-        commands.spawn((MatchEntity, Mesh3d(meshes.add(foam.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
+        commands.spawn((MatchEntity, Name::new("foam"), Mesh3d(meshes.add(foam.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
     }
     statics.spawn(&mut commands, &mut meshes, &surfaces.material, &art.unlit);
 

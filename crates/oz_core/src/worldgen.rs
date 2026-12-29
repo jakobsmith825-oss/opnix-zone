@@ -2328,6 +2328,35 @@ impl World {
 
     /// Flat-shaded, vertex-coloured triangles for one chunk of terrain.
     pub fn chunk(&self, cx: usize, cz: usize, chunk_cells: usize) -> TerrainChunk {
+        self.chunk_in(cx, cz, chunk_cells, 1)
+    }
+
+    /// The same in squares of `step` cells (which has to divide the chunk), for the distance,
+    /// and how far it is off anywhere. With `step` cells to spare at the map's edge it falls
+    /// back to single ones.
+    pub fn plain_chunk(&self, cx: usize, cz: usize, chunk_cells: usize, step: usize) -> (TerrainChunk, f32) {
+        let mut off = 0.0f32;
+        let last = self.side - 1;
+        for iz in (cz * chunk_cells..((cz + 1) * chunk_cells).min(last)).step_by(step) {
+            for ix in (cx * chunk_cells..((cx + 1) * chunk_cells).min(last)).step_by(step) {
+                if ix + step > last || iz + step > last {
+                    continue;
+                }
+                let h = |dx: usize, dz: usize| self.heights[(iz + dz) * self.side + ix + dx];
+                let (a, b, c, d) = (h(0, 0), h(step, 0), h(0, step), h(step, step));
+                for dz in 0..=step {
+                    for dx in 0..=step {
+                        let (u, v) = (dx as f32 / step as f32, dz as f32 / step as f32);
+                        let flat = if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) };
+                        off = off.max((flat - h(dx, dz)).abs());
+                    }
+                }
+            }
+        }
+        (self.chunk_in(cx, cz, chunk_cells, step), off)
+    }
+
+    fn chunk_in(&self, cx: usize, cz: usize, chunk_cells: usize, step: usize) -> TerrainChunk {
         let (sand, grass, high) = self.ground_colors();
         // Where the bare rock starts: on the mountain the terraces stay green.
         let (low, top) = if self.recipe.layout == Layout::Mountainside { (0.74, 34.0) } else { (0.74, 3.3) };
@@ -2341,10 +2370,12 @@ impl World {
                     let (blocks, bx, bz) = ((self.side - 1) / land::COARSE, ix / land::COARSE, iz / land::COARSE);
                     bx < blocks && bz < blocks && self.coarse[bz * blocks + bx]
                 };
-                if coarse && (ix % land::COARSE != 0 || iz % land::COARSE != 0) {
+                let fits = |n: usize| ix / n * n + n < self.side && iz / n * n + n < self.side;
+                let k = if coarse { land::COARSE.max(step) } else { step };
+                let k = if fits(k) { k } else { 1 };
+                if ix % k != 0 || iz % k != 0 {
                     continue;
                 }
-                let k = if coarse { land::COARSE } else { 1 };
                 let p = |dx: usize, dz: usize| { let (dx, dz) = (dx * k, dz * k); Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half) };
                 let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
                 for [a, b, c] in [[a, c, b], [b, c, d]] {

@@ -12,7 +12,9 @@
 //! Everything is in [`WarState`], sent with the rest of [`MatchState`]; every machine keeps the
 //! same collision from it ([`sync_works`], [`vehicle::sync_vehicles`]).
 
+pub mod air;
 pub mod crew;
+mod pilots;
 pub mod vehicle;
 
 use crate::{
@@ -389,7 +391,7 @@ pub fn deploy_spot(choice: u16, map: &GameMap, statics: &StaticWorld, state: &Ma
         deploy::HQ => Some(crate::player::clear_spawn(map, team, id, enemies, &[])),
         c if c >= deploy::CARRIER => {
             let v = state.war.vehicle(c - deploy::CARRIER)?;
-            (v.team == team && v.kind == vehicle::Kind::Carrier && v.hp > 0.0 && clear(v.pos, OVERRUN)).then(|| round(v.pos, 4.4, v.yaw)).flatten()
+            (v.team == team && v.carries() && clear(v.pos, OVERRUN)).then(|| round(v.pos, 4.4, v.yaw)).flatten()
         }
         c if c >= deploy::GARRISON => {
             let w = state.war.works.iter().find(|w| w.id == c - deploy::GARRISON)?;
@@ -411,7 +413,7 @@ pub fn deploy_choices(state: &MatchState, team: u8) -> Vec<u16> {
     let far = |at: Vec3| front.iter().map(|f| f.distance(at)).fold(f32::MAX, f32::min);
     out.extend(state.obj.points.iter().enumerate().filter(|(_, p)| p.owner == team && !p.contested).map(|(i, p)| (far(p.at), deploy::POINT + i as u16)));
     out.extend(state.war.works.iter().filter(|w| w.team == team && w.kind == WorkKind::Garrison && w.ready()).map(|w| (far(w.at), deploy::GARRISON + w.id)));
-    out.extend(state.war.vehicles.iter().filter(|v| v.team == team && v.kind == vehicle::Kind::Carrier && v.hp > 0.0 && v.crewed()).map(|v| (far(v.pos), deploy::CARRIER + v.id)));
+    out.extend(state.war.vehicles.iter().filter(|v| v.team == team && v.carries() && v.crewed()).map(|v| (far(v.pos), deploy::CARRIER + v.id)));
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.into_iter().map(|(_, c)| c).chain([deploy::HQ]).collect()
 }

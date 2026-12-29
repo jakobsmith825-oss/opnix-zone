@@ -15,7 +15,7 @@ use crate::{
 use bevy::prelude::*;
 use oz_sim::{
     prelude::*,
-    war::vehicle::{EMPTY, Gun, VehicleBody},
+    war::vehicle::{EMPTY, Gun, SEATS, VehicleBody},
 };
 
 const BACK: Color = Color::srgba(0.02, 0.04, 0.06, 0.62);
@@ -23,7 +23,6 @@ const EDGE: Color = Color::srgba(0.30, 0.40, 0.42, 0.8);
 const OFF: Color = Color::srgba(0.45, 0.88, 0.95, 0.14);
 const GOLD: Color = Color::srgb(1.0, 0.80, 0.36);
 const BAR: f32 = 236.0;
-const SEATS: usize = 6;
 
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Bit {
@@ -137,15 +136,23 @@ fn chips(
         match gun {
             Gun::None | Gun::Own => {}
             _ => {
-                list.push((key(Action::Fire, GamepadButton::RightTrigger2), "FIRE".into()));
+                list.push((key(Action::Fire, GamepadButton::RightTrigger2), if gun == Gun::Rockets { "ROCKETS" } else { "FIRE" }.into()));
                 // (Four lines fit: a driver needs the brake more.)
-                if seat != 0 || !kind.mobile() {
+                if (seat != 0 || !kind.mobile()) && !gun.fixed() {
                     list.push((key(Action::Aim, GamepadButton::LeftTrigger2), "ZOOM".into()));
                 }
             }
         }
-        list.push((key(Action::Interact, GamepadButton::West), if kind.mobile() { "GET OUT" } else { "LET GO" }.into()));
-        if kind.mobile() && seat == 0 {
+        if gun == Gun::Strafe {
+            list.push((key(Action::Gear, GamepadButton::RightTrigger), "BOMBS".into()));
+        }
+        if kind.flies() && seat == 0 {
+            list.push((key(Action::Jump, GamepadButton::South), "UP".into()));
+            list.push((key(Action::Sprint, GamepadButton::LeftThumb), "DOWN".into()));
+        }
+        let up = state.war.vehicle(id).is_some_and(|v| v.aloft);
+        list.push((key(Action::Interact, GamepadButton::West), if up { "BAIL OUT" } else if kind.mobile() { "GET OUT" } else { "LET GO" }.into()));
+        if kind.mobile() && !kind.flies() && seat == 0 {
             list.push((key(Action::Jump, GamepadButton::South), "BRAKE".into()));
         }
         if state.war.vehicle(id).is_some_and(|v| v.free_seat(seat + 1).is_some()) {
@@ -169,7 +176,7 @@ fn chips(
 #[allow(clippy::too_many_arguments)]
 fn update(
     time: Res<Time>,
-    state: Res<MatchState>,
+    (state, map): (Res<MatchState>, Res<Map>),
     (screen, controls, settings, riding, placing, killcam): (Res<Screen>, Res<Controls>, Res<Settings>, Res<Riding>, Res<Placement>, Res<crate::killcam::KillCam>),
     me: Query<(&Player, &Health), With<LocalPlayer>>,
     mut nodes: Query<(&Bit, &mut Node, Option<&mut BackgroundColor>, Option<&mut BorderColor>, Option<&mut Visibility>), Without<Text>>,
@@ -189,7 +196,7 @@ fn update(
     }
     *left = (*left - time.delta_secs()).max(0.0);
     let ride = riding.seat.and_then(|(id, _, seat)| state.war.vehicle(id).map(|v| (v, seat)));
-    let big = ride.is_some_and(|(v, _)| v.spec().seats.iter().any(|s| matches!(s.gun, Gun::Cannon(..))));
+    let big = ride.is_some_and(|(v, _)| v.spec().seats.iter().any(|s| matches!(s.gun, Gun::Cannon(..)) || s.gun.magazine().is_some()));
     for (bit, mut node, back, edge, shown) in &mut nodes {
         let on = match bit {
             Bit::Supplies => Some(playing && health.alive()),
@@ -231,6 +238,11 @@ fn update(
                 if *left > 0.0 { format!("{sum:+}") } else { String::new() }
             }
             Bit::MenuKey => format!("[{field}] BUILD, BUY, MAP"),
+            // (Flying: how high and how fast instead of the seat's name.)
+            Bit::Name if ride.is_some_and(|(v, _)| v.aloft) => ride.map_or(String::new(), |(v, _)| {
+                let up = v.pos.y - map.height(v.pos.x, v.pos.z).max(map.water);
+                format!("{}   {:.0} KM/H   {:.0} M UP", v.spec().name, v.vel.length() * 3.6, up.max(0.0))
+            }),
             Bit::Name => ride.map_or(String::new(), |(v, seat)| if v.kind.mobile() { format!("{}  -  {}", v.spec().name, v.spec().seats[seat].name) } else { v.spec().name.to_string() }),
             Bit::LoadWord => ride.filter(|_| big).map_or(String::new(), |(v, _)| if v.loaded >= 1.0 { "READY" } else { "LOADING" }.into()),
             Bit::Plan => placing.work.filter(|_| playing).map_or(String::new(), |kind| format!("{}   {} SUPPLIES", kind.def().name, kind.def().cost)),
@@ -247,17 +259,19 @@ fn gunsight(
     screen: Res<Screen>,
     (map, statics): (Res<Map>, Res<Statics>),
     bodies: Query<(&VehicleBody, &Transform)>,
+    look: Query<&PlayerInput, With<LocalPlayer>>,
     camera: Query<(&Camera, &Transform), With<WorldCamera>>,
     mut ring: Query<(&Bit, &mut Node, &mut Visibility)>,
 ) {
     let Ok((camera, eye)) = camera.single() else { return };
     let spot = riding
         .seat
-        .filter(|(_, kind, seat)| *screen == Screen::None && kind.spec().turret == *seat && matches!(kind.spec().seats[*seat].gun, Gun::Cannon(..) | Gun::Autocannon))
+        .filter(|(_, kind, seat)| *screen == Screen::None && (kind.spec().seats[*seat].gun.fixed() || kind.spec().turret == *seat && matches!(kind.spec().seats[*seat].gun, Gun::Cannon(..) | Gun::Autocannon)))
         .and_then(|(id, _, seat)| {
             let (body, place) = bodies.iter().find(|(b, _)| b.id == id)?;
-            let muzzle = body.muzzle(place, seat, body.turret, body.pitch);
-            let along = Quat::from_euler(EulerRot::YXZ, body.turret, body.pitch, 0.0) * Vec3::NEG_Z;
+            let (yaw, pitch) = if body.kind.spec().seats[seat].gun.fixed() { oz_sim::war::air::fixed_aim(body.kind, body.yaw, body.nose, look.single().map_or(0.0, |i| i.pitch)) } else { (body.turret, body.pitch) };
+            let muzzle = body.muzzle(place, seat, yaw, pitch);
+            let along = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z;
             let far = map.raycast(muzzle, along, 400.0);
             let far = statics.raycast(muzzle, along, far).map_or(far, |(d, _)| d);
             // (The camera has only just moved: its own transform, not last frame's.)

@@ -23,6 +23,8 @@ pub struct Settings {
     /// Share of the screen's resolution the world is drawn at, smoothly enlarged. Lower = faster.
     pub render_scale: f32,
     /// Smooth the stair-steps off edges (FXAA).
+    /// Draws the world with fewer pixels when frames come too slowly.
+    pub auto_resolution: bool,
     pub antialias: bool,
     /// The graphics were chosen (by the player, or for this machine on its first run).
     pub graphics_chosen: bool,
@@ -107,6 +109,7 @@ impl Default for Settings {
             invert_y: false,
             pixel_size: 1,
             render_scale: 1.0,
+            auto_resolution: true,
             antialias: true,
             graphics_chosen: false,
             dither: false,
@@ -192,6 +195,7 @@ impl Settings {
                 "pixel_size" => s.pixel_size = number.unwrap_or(1.0).clamp(1.0, 6.0) as u32,
                 "render_scale" => s.render_scale = number.unwrap_or(1.0).clamp(0.5, 1.0),
                 "antialias" => s.antialias = flag,
+                "auto_resolution" => s.auto_resolution = flag,
                 "graphics_chosen" => s.graphics_chosen = flag,
                 "look" => look = number.unwrap_or(0.0) as u32,
                 "dither" => s.dither = flag,
@@ -297,7 +301,7 @@ impl Settings {
             "move_deadzone={}\nlook_deadzone={}\ntoggle_aim={}\nvibration={}\nui_scale={}\nreduced_debris={}\ncrosshair={}\n",
             self.move_deadzone, self.look_deadzone, self.toggle_aim, self.vibration, self.ui_scale, self.reduced_debris, self.crosshair,
         );
-        let text = text + &format!("view_arms={}\n", self.view_arms);
+        let text = text + &format!("view_arms={}\nauto_resolution={}\n", self.view_arms, self.auto_resolution);
         let text = text + &format!("token={}\n", self.token) + &self.bindings.save_lines() + &self.pad.save_lines();
         let text = text + &format!("reload_mode={}\nauto_swap={}\n", Self::RELOAD_MODES[self.reload_mode as usize].1, self.auto_swap);
         let text = text + &self.classes.iter().map(|c| format!("class={c}\n")).collect::<String>();

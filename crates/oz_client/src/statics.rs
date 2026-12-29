@@ -24,16 +24,18 @@ use oz_sim::prelude::*;
 const TILE: f32 = 32.0;
 /// Pieces longer than this would stretch their tile's bounds: they are tiled among themselves.
 const LONG: f32 = 24.0;
-/// A tile of detail is hidden once its thickest piece covers less than this many pixels.
-const MIN_PIXELS: f32 = 0.35;
-
 /// How thick a piece is (its second longest side: a cable is as thin as it is wide).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Tier {
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tier {
     /// Walls, floors, furniture: always there.
     Solid,
     /// The same, but too long for a tile.
     Long,
+    /// Posts, beams, sandbags; crates and kerbs: gone when very far away.
+    Medium,
+    Stout,
+    /// Doors, barrels, tables, chimneys.
+    Large,
     /// Frames, rails, bottles: gone when far away.
     Small,
     /// Cables, trims, blades of grass: gone sooner, and too thin to cast a shadow.
@@ -47,6 +49,9 @@ impl Tier {
             t if t < 0.08 => Tier::Tiny,
             t if t < 0.2 => Tier::Small,
             _ if size.max_element() > LONG => Tier::Long,
+            t if t < 0.4 => Tier::Medium,
+            t if t < 0.75 => Tier::Stout,
+            t if t < 1.5 => Tier::Large,
             _ => Tier::Solid,
         };
         (tier, thickness)
@@ -144,7 +149,7 @@ impl Statics {
             if tile.mesh.is_empty() {
                 continue;
             }
-            let mut entity = commands.spawn((MatchEntity, Mesh3d(meshes.add(tile.mesh.build())), Transform::IDENTITY));
+            let mut entity = commands.spawn((MatchEntity, tier, Mesh3d(meshes.add(tile.mesh.build())), Transform::IDENTITY));
             if glows {
                 entity.insert(MeshMaterial3d(unlit.clone()));
             } else {
@@ -153,7 +158,7 @@ impl Statics {
             if glows || tier == Tier::Tiny {
                 entity.insert(NotShadowCaster);
             }
-            if matches!(tier, Tier::Small | Tier::Tiny) {
+            if !matches!(tier, Tier::Solid | Tier::Long) {
                 entity.insert(Detail { thickness: tile.thickness });
             }
         }
@@ -221,20 +226,21 @@ impl Plugin for StaticsPlugin {
     }
 }
 
-/// How far away something `thickness` metres thick still covers [`MIN_PIXELS`].
-fn detail_range(thickness: f32, fov: f32, height: f32) -> f32 {
-    thickness * height / (2.0 * (fov * 0.5).tan() * MIN_PIXELS)
+/// How far away something `thickness` metres thick still covers `least` pixels.
+fn detail_range(thickness: f32, fov: f32, height: f32, least: f32) -> f32 {
+    thickness * height / (2.0 * (fov * 0.5).tan() * least)
 }
 
 fn cull_detail(cameras: Query<(&Camera, &Transform, &Projection), With<WorldCamera>>, mut tiles: Query<(&Detail, &bevy::render::primitives::Aabb, &mut Visibility)>) {
     let Ok((camera, eye, Projection::Perspective(lens))) = cameras.single() else { return };
     let height = camera.physical_target_size().map_or(720.0, |s| s.y as f32);
+    let least = crate::lod::leniency() * 0.7;
     for (detail, bounds, mut visibility) in &mut tiles {
         let gap = (Vec3::from(bounds.center) - eye.translation).abs() - Vec3::from(bounds.half_extents);
         let distance = gap.max(Vec3::ZERO).length();
         // A little slack, so a tile at the edge does not flicker as you sway.
         let slack = if *visibility == Visibility::Hidden { 1.0 } else { 1.05 };
-        let wanted = if distance < detail_range(detail.thickness, lens.fov, height) * slack { Visibility::Inherited } else { Visibility::Hidden };
+        let wanted = if distance < detail_range(detail.thickness, lens.fov, height, least) * slack { Visibility::Inherited } else { Visibility::Hidden };
         visibility.set_if_neq(wanted);
     }
 }
@@ -265,7 +271,7 @@ mod tests {
 
     #[test]
     fn detail_shows_through_a_scope() {
-        let (hip, scope) = (detail_range(0.035, 75f32.to_radians(), 1080.0), detail_range(0.035, 15f32.to_radians(), 1080.0));
+        let (hip, scope) = (detail_range(0.035, 75f32.to_radians(), 1080.0, 0.35), detail_range(0.035, 15f32.to_radians(), 1080.0, 0.35));
         assert!(hip > 25.0 && scope > hip * 4.0, "{hip} {scope}");
     }
 

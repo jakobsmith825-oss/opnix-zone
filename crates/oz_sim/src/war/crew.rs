@@ -150,16 +150,19 @@ impl Roads {
 
 /// How one vehicle's bot driver is getting on.
 #[derive(Default)]
-struct Pilot {
-    goal: Option<usize>,
+pub(super) struct Pilot {
+    pub goal: Option<usize>,
     path: Vec<Vec2>,
     next: usize,
-    think: f32,
+    pub think: f32,
     stuck: f32,
     reverse: f32,
     fails: u8,
     /// Seconds waited for company.
-    waited: f32,
+    pub waited: f32,
+    /// Flying: where to set down or turn round, and whether a jet is on its way out.
+    pub spot: Option<Vec3>,
+    pub away: bool,
 }
 
 /// What a bot in a battle is up to besides fighting on foot.
@@ -167,6 +170,8 @@ struct Pilot {
 struct Errand {
     /// Walking to this vehicle.
     ride: Option<u16>,
+    /// The way there, if it is some way off.
+    way: Vec<Vec2>,
     since: f32,
     /// When it may next think of building, or of a gun nest.
     build_at: f32,
@@ -183,11 +188,11 @@ pub struct Crews {
     errands: HashMap<u8, Errand>,
 }
 
-fn wrap(a: f32) -> f32 {
+pub(super) fn wrap(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
-fn yaw_pitch(dir: Vec3) -> (f32, f32) {
+pub(super) fn yaw_pitch(dir: Vec3) -> (f32, f32) {
     ((-dir.x).atan2(-dir.z), dir.y.clamp(-1.0, 1.0).asin())
 }
 
@@ -197,6 +202,9 @@ struct Foe {
     team: u8,
     /// A vehicle's size, or `None` for somebody on foot.
     armour: Option<f32>,
+    /// Bullets do nothing to it.
+    hard: bool,
+    air: bool,
     entity: Entity,
 }
 
@@ -231,11 +239,11 @@ pub fn crew_bots(
     let mut foes: Vec<Foe> = players
         .iter()
         .filter(|(_, p, h, ..)| h.alive() && !state.is_downed(p.id) && !sheltered(p.id))
-        .map(|(entity, p, _, t, input, _, _, mover)| Foe { at: t.translation + Vec3::Y * (input.eye() - 0.45), velocity: ahead(input.yaw) * mover.speed * input.movement.y.signum(), team: p.team, armour: None, entity })
+        .map(|(entity, p, _, t, input, _, _, mover)| Foe { at: t.translation + Vec3::Y * (input.eye() - 0.45), velocity: ahead(input.yaw) * mover.speed * input.movement.y.signum(), team: p.team, armour: None, hard: false, air: false, entity })
         .collect();
     foes.extend(bodies.iter().filter_map(|(entity, b, t)| {
         let v = war.vehicle(b.id).filter(|v| v.hp > 0.0 && v.crewed())?;
-        Some(Foe { at: t.translation + Vec3::Y * v.spec().half.y * 1.1, velocity: v.forward() * v.speed, team: v.team, armour: Some(v.spec().half.z), entity })
+        Some(Foe { at: t.translation + Vec3::Y * v.spec().half.y * 1.1, velocity: if v.aloft { v.vel } else { v.forward() * v.speed }, team: v.team, armour: Some(v.spec().half.z), hard: v.spec().armour < 0.05, air: v.aloft, entity })
     }));
     let sees = |from: Vec3, foe: &Foe| {
         // (Up to the side of a vehicle, not its middle.)
@@ -244,6 +252,8 @@ pub fn crew_bots(
         clear_shot(&map, &statics, &solids, from, foe.at - to.normalize_or_zero() * short) && !crate::combat::smoke_between(&smokes, from, foe.at)
     };
     let bots: Vec<u8> = players.iter().filter(|(.., bot, _)| bot.is_some()).map(|(_, p, ..)| p.id).collect();
+    let people: Vec<(u8, Vec3)> = players.iter().filter(|(_, p, .., bot, _)| bot.is_none() && war.seat(p.id).is_none()).map(|(_, p, _, t, ..)| (p.team.min(1), t.translation)).collect();
+    let mut walking: Vec<u16> = errands.values().filter_map(|e| e.ride).collect();
     let mut order = |player: u8, order: WarOrder| {
         orders.write(CommandEvent { player, command: PlayerCommand::War(order) });
     };
@@ -272,24 +282,39 @@ pub fn crew_bots(
             let Some((_, body, place)) = bodies.iter().find(|(_, b, _)| b.id == v.id) else { continue };
             // The gun.
             let mut engaged = false;
+            let mut on = None;
             if !matches!(gun, Gun::None | Gun::Own) {
                 let from = viewpoint(&map, &statics, body, place, seat, input.yaw, input.pitch);
                 let muzzle = body.muzzle(place, seat, body.turret, body.pitch);
                 let cannon = matches!(gun, Gun::Cannon(..));
-                let reach = if cannon { 150.0 } else { 95.0 };
+                let reach = match gun {
+                    Gun::Cannon(..) | Gun::Rockets => 150.0,
+                    Gun::Strafe => 230.0,
+                    Gun::Minigun => 115.0,
+                    _ => 95.0,
+                };
+                let heavy = cannon || gun == Gun::Rockets;
                 let mut near: Vec<(f32, &Foe)> = foes
                     .iter()
-                    .filter(|f| f.team != me.team && f.at.distance(muzzle) < reach)
+                    .filter(|f| f.team != me.team && f.at.distance(muzzle) < reach * if f.air { 1.35 } else { 1.0 } && !(cannon && f.air))
                     .map(|f| {
                         // Shells for armour first; bullets not for a tank at all.
-                        let worth = match (cannon, f.armour) {
+                        let worth = match (heavy, f.armour) {
                             (true, Some(_)) => 0.4,
                             (true, None) => 1.0,
-                            (false, Some(r)) if r > 3.05 && gun == Gun::MachineGun => 9.0,
+                            (false, Some(_)) if f.hard && matches!(gun, Gun::MachineGun | Gun::Minigun) => 9.0,
                             (false, Some(_)) => 0.8,
                             (false, None) => 1.0,
                         };
-                        (f.at.distance(muzzle) * worth * if errand.on == Some(f.entity) { 0.6 } else { 1.0 }, f)
+                        // Guns that point where the nose does: what is ahead, and not right below.
+                        let bother = if gun.fixed() {
+                            let (yaw, pitch) = yaw_pitch((f.at - muzzle).normalize_or_zero());
+                            let steep = if v.kind == Kind::Jet { 0.4 } else { 0.55 };
+                            (1.0 + wrap(yaw - body.yaw).abs() * 0.9) * if pitch < -steep { 20.0 } else { 1.0 }
+                        } else {
+                            1.0
+                        };
+                        (f.at.distance(muzzle) * worth * bother * if errand.on == Some(f.entity) { 0.6 } else { 1.0 }, f)
                     })
                     .filter(|(d, _)| *d < reach * 2.0)
                     .collect();
@@ -302,7 +327,13 @@ pub fn crew_bots(
                     }
                     errand.steady += dt;
                     let far = foe.at.distance(muzzle);
-                    let flight = if cannon { far / 95.0 } else if gun == Gun::Autocannon { far / 150.0 } else { 0.0 };
+                    let flight = match gun {
+                        Gun::Cannon(..) => far / 95.0,
+                        Gun::Rockets => far / 105.0,
+                        Gun::Autocannon => far / 150.0,
+                        Gun::Strafe => far / 260.0,
+                        _ => 0.0,
+                    };
                     let wobble = (0.05 / (1.0 + errand.steady * 1.4)) * far.min(60.0) * 0.35;
                     let sway = Vec3::new((now * 1.9 + me.id as f32).sin(), (now * 1.3 + me.id as f32 * 2.0).sin() * 0.5, (now * 1.6 + me.id as f32 * 3.0).cos()) * wobble;
                     // At their feet with a shell: the blast does the rest.
@@ -312,16 +343,23 @@ pub fn crew_bots(
                     let step = 2.6 * dt;
                     input.yaw = (input.yaw + wrap(yaw - input.yaw).clamp(-step, step)).rem_euclid(TAU);
                     input.pitch += (pitch - input.pitch).clamp(-step, step);
-                    let slow = matches!(gun, Gun::Cannon(..) | Gun::Autocannon);
-                    let along = Quat::from_euler(EulerRot::YXZ, if slow { body.turret } else { input.yaw }, if slow { body.pitch } else { input.pitch }, 0.0) * Vec3::NEG_Z;
+                    let (yaw, pitch) = match gun {
+                        Gun::Cannon(..) | Gun::Autocannon => (body.turret, body.pitch),
+                        g if g.fixed() => super::air::fixed_aim(v.kind, body.yaw, body.nose, input.pitch),
+                        _ => (input.yaw, input.pitch),
+                    };
+                    let along = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z;
                     let off = along.angle_between((aim + Vec3::Y * (loft(far).sin() * 0.0) - muzzle).normalize_or_zero());
-                    if off < if cannon { 0.05 } else { 0.10 } && errand.steady > if cannon { 0.8 } else { 0.35 } {
+                    on = Some(aim);
+                    if off < if cannon { 0.05 } else if gun.fixed() { 0.16 } else { 0.10 } && errand.steady > if cannon { 0.8 } else { 0.35 } {
                         input.buttons |= buttons::FIRE;
                     }
+                } else if gun.fixed() {
+                    errand.on = None;
                 } else {
                     errand.on = None;
                     // Along the road, or back and forth from behind a nest.
-                    let yaw = if v.kind.mobile() { v.yaw } else { v.yaw + (now * 0.5 + me.id as f32).sin() * 0.7 };
+                    let yaw = if v.kind.mobile() { v.yaw + v.kind.arc(seat).map_or(0.0, |(middle, _)| middle) } else { v.yaw + (now * 0.5 + me.id as f32).sin() * 0.7 };
                     let step = 1.2 * dt;
                     input.yaw = (input.yaw + wrap(yaw - input.yaw).clamp(-step, step)).rem_euclid(TAU);
                     input.pitch += (0.0 - input.pitch).clamp(-step, step);
@@ -352,12 +390,25 @@ pub fn crew_bots(
             let pilot = pilots.entry(v.id).or_default();
             let goal = pilot.goal.and_then(|g| state.obj.points.get(g));
             if seat != 0 {
-                let there = goal.is_some_and(|g| g.at.xz().distance(v.pos.xz()) < g.radius + 14.0);
+                // (With a person driving: anywhere there is something to take, once it stops.)
+                let near = |g: &crate::objective::Point, more: f32| g.at.xz().distance(v.pos.xz()) < g.radius + more;
+                let there = !v.aloft && if driver_bot { goal.is_some_and(|g| near(g, if v.kind.flies() { 50.0 } else { 14.0 })) } else { v.speed.abs() < 0.6 && state.obj.points.iter().any(|g| g.owner != team && near(g, 25.0)) };
                 let gunning = !matches!(gun, Gun::None | Gun::Own);
-                if there && driver_bot && !gunning && v.speed.abs() < 5.0 || v.speed.abs() < 0.6 && errand.alone > 40.0 && !gunning {
+                if there && !gunning && v.speed.abs() < 5.0 || v.speed.abs() < 0.6 && !v.aloft && errand.alone > 40.0 && !gunning {
                     errand.alone = 0.0;
                     order(me.id, WarOrder::Leave);
                 }
+                continue;
+            }
+            if v.kind.flies() {
+                // Nobody wants a lift: back to the war on foot.
+                if v.kind == Kind::Transport && !v.aloft && pilot.waited > 12.0 && v.seats.iter().filter(|s| **s != EMPTY).count() == 1 {
+                    pilots.remove(&v.id);
+                    errand.since = now + 60.0;
+                    order(me.id, WarOrder::Leave);
+                    continue;
+                }
+                super::pilots::fly((&map, &statics), v, team, &mut input, pilot, &state, &mut rng, on, now, dt);
                 continue;
             }
             if v.kind != Kind::Tank {
@@ -412,16 +463,36 @@ pub fn crew_bots(
                 .vehicles
                 .iter()
                 .filter(|v| v.hp > v.spec().hp * 0.3 && (v.team == team || !v.crewed()) && expected(v) < v.spec().seats.len())
-                .filter(|v| if v.kind.mobile() { farthest > 85.0 && farthest < f32::MAX && v.speed.abs() < 1.5 && v.pos.distance(feet) < 34.0 } else { v.team == team && !v.crewed() && v.pos.distance(feet) < 14.0 && now > errand.build_at })
-                .min_by(|a, b| a.pos.distance(feet).total_cmp(&b.pos.distance(feet)));
+                .filter(|v| {
+                    let far = v.pos.distance(feet);
+                    if v.kind.flies() {
+                        // People first: whoever is about may want to fly it themselves.
+                        let kept = !v.crewed() && people.iter().any(|(p, at)| *p == team && at.distance(v.pos) < 100.0);
+                        let going = walking.iter().filter(|w| **w == v.id).count();
+                        !v.aloft && far < 120.0 && !kept && farthest < f32::MAX && going + expected(v) < v.spec().seats.len()
+                    } else if v.kind.mobile() {
+                        farthest > 85.0 && farthest < f32::MAX && v.speed.abs() < 1.5 && far < 34.0
+                    } else {
+                        v.team == team && !v.crewed() && far < 14.0 && now > errand.build_at
+                    }
+                })
+                // (The ones with teeth are worth a longer walk.)
+                .map(|v| (v, v.pos.distance(feet) - match v.kind { Kind::Gunship => 45.0, Kind::Jet => 40.0, _ => 0.0 }))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(v, _)| v);
             errand.ride = ride.map(|v| v.id);
-            if errand.ride.is_some() {
+            errand.way.clear();
+            if let Some(v) = ride {
+                walking.push(v.id);
+                if v.pos.distance(feet) > 20.0 {
+                    errand.way = roads.route(feet.xz(), v.pos.xz(), &[]).unwrap_or_default();
+                }
                 errand.steady = now;
             }
         }
         if let Some(v) = errand.ride.and_then(|id| war.vehicle(id)) {
             let full = v.free_seat(0).is_none() || v.crewed() && v.team != team || v.hp <= 0.0;
-            if full || v.pos.distance(feet) > 45.0 || v.speed.abs() > 3.0 || now - errand.steady > 12.0 {
+            if full || v.aloft || v.pos.distance(feet) > if v.kind.flies() { 140.0 } else { 45.0 } || v.speed.abs() > 3.0 || now - errand.steady > if v.kind.flies() { 28.0 } else { 12.0 } {
                 errand.ride = None;
                 errand.since = now + 4.0;
             } else if v.reachable(feet) {
@@ -430,7 +501,10 @@ pub fn crew_bots(
                 errand.alone = 0.0;
                 errand.since = now + 3.0;
             } else {
-                let to = v.pos - feet;
+                while errand.way.first().is_some_and(|p| p.distance(feet.xz()) < 2.6) || !errand.way.is_empty() && v.pos.distance(feet) < 9.0 {
+                    errand.way.remove(0);
+                }
+                let to = errand.way.first().map_or(v.pos, |p| Vec3::new(p.x, feet.y, p.y)) - feet;
                 let (yaw, _) = yaw_pitch(to.normalize_or_zero());
                 input.yaw = (input.yaw + wrap(yaw - input.yaw).clamp(-6.0 * dt, 6.0 * dt)).rem_euclid(TAU);
                 let ahead = Quat::from_rotation_y(-input.yaw) * to.normalize_or_zero();

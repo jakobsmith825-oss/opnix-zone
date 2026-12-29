@@ -1574,6 +1574,14 @@ pub(crate) fn drive_bots(
             bot.recoil = crate::player::AimRecoil::default();
             continue;
         }
+        // At a wheel or a mounted gun: that is [`crate::war::crew`]'s business, view and all.
+        if state.war.seat(me.id).is_some_and(|(v, s)| v.spec().seats[s].gun != crate::war::vehicle::Gun::Own) {
+            (bot.target, bot.cover, bot.camp_spot) = (None, None, None);
+            bot.look = BotLook::default();
+            bot.recoil = crate::player::AimRecoil::default();
+            bot.engaged_until = 0.0;
+            continue;
+        }
         let feet = transform.translation;
         let eye = feet + Vec3::Y * input.eye();
         let moved = feet.distance(bot.last) / dt.max(1e-4);
