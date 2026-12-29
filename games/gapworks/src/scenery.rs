@@ -81,6 +81,9 @@ pub fn mood(place: Place) -> Mood {
         Place::Site => Mood { sun: 0xffdcae, lux: 12000.0, towards: vec3(0.8, -0.8, -0.45), sky: 0xa4c0da, side: 0xe0ccb0, below: 0x8a7050, fill: 560.0, air: 0xd8c8b0, ..open },
         Place::Party => Mood { sun: 0xffe0c8, lux: 9500.0, sky: 0xfff0f4, side: 0xf0d4dc, below: 0xa88890, fill: 560.0, air: 0xe8c4cc, ..room },
         Place::Attic => Mood { sun: 0xb8c4ff, lux: 3200.0, towards: vec3(0.7, -0.9, -0.4), sky: 0x5a5c84, side: 0x4a4050, below: 0x2c2220, fill: 430.0, air: 0x282434, far: 700.0, ..room },
+        Place::Lake => Mood { sun: 0xffe8c0, lux: 14000.0, towards: vec3(0.6, -0.85, -0.5), sky: 0x8cc0ee, side: 0xd4e6ea, below: 0x6a8a7c, fill: 660.0, air: 0xb8d8e8, ..open },
+        Place::FrontYard => Mood { sun: 0xffeccc, lux: 14500.0, towards: vec3(-0.45, -0.9, -0.55), ..open },
+        Place::Floor => Mood { sun: 0xffd8a4, lux: 9500.0, towards: vec3(0.7, -0.85, -0.45), sky: 0xfff0dc, side: 0xd4c4b0, below: 0x8a6a4c, fill: 500.0, air: 0xb49c84, ..room },
         Place::Moon => Mood { sun: 0xffffff, lux: 15000.0, towards: vec3(0.9, -0.7, -0.4), sky: 0x20243c, side: 0x34364c, below: 0x585860, fill: 360.0, air: 0x06070f, far: 1600.0, ..open },
         Place::Museum => Mood { sun: 0xa8c0ff, lux: 2600.0, sky: 0x4a5680, side: 0x3a3a50, below: 0x2a2420, fill: 430.0, air: 0x1a1c2c, far: 900.0, ..room },
     }
@@ -126,8 +129,9 @@ impl Set {
     pub fn solidify(&self, sim: &mut Sim) {
         let goal = sim.level.goal;
         let pole = Thing { prim: Prim::Disc(0.35, 24.0), at: flag_pole(goal.lo) + Vec3::Y * 12.0, rot: UP, ground: Ground::Metal };
+        let pole = (sim.level.ring == 0.0).then_some(pole);
         let still = self.bits.iter().chain(&self.supports).chain(&self.shell).filter(|b| b.solid).map(|b| thing(b, Vec3::ZERO));
-        sim.surround(still.chain([pole]), self.loose.iter().map(|bits| {
+        sim.surround(still.chain(pole), self.loose.iter().map(|bits| {
             let at = middle(bits);
             (Pose { at, rot: Quat::IDENTITY }, bits.iter().map(|b| thing(b, at)).collect())
         }));
@@ -621,8 +625,15 @@ pub fn fans(level: &Level) -> Vec<(Vec3, Vec3)> {
     out
 }
 
+/// Where the ground of a place is. Some are seen from close to it.
+pub fn ground(place: Place) -> f32 {
+    match place { Place::Lake => -12.0, Place::FrontYard | Place::Floor => -10.0, _ => FLOOR }
+}
+
 /// How far the level reaches.
 pub fn ends(level: &Level) -> (f32, f32) {
+    // Rooms are furnished for something longer than an arena.
+    if level.ring > 0.0 { return (-37.0, 92.0) }
     let xs = level.blocks.iter().map(|b| (b.at.x - b.size.x * 0.5, b.at.x + b.size.x * 0.5));
     xs.fold((-37.0, level.goal.hi.x), |(a, z), (lo, hi)| (a.min(lo), z.max(hi)))
 }
@@ -1116,6 +1127,153 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.picture(4.0, 20.0, -80.0, 28.0, 36.0, BRASS);
             for x in [-20.0, 90.0] { s.pendant(v(x, 84.0, 4.0), 120.0, DARK, 0xffb868); }
         }
+        Place::Lake => {
+            // The bed, and banks all round it. The water itself belongs to the level.
+            s.span([x0 - 900.0, FLOOR - 4.0, -1100.0], [x1 + 1000.0, FLOOR, 800.0], G::Plastic, 0x2c8f9c);
+            let bank = 0x74a64c;
+            s.span([-1300.0, FLOOR, -1100.0], [1500.0, FLOOR + 14.0, -300.0], G::Grass, bank);
+            s.span([-1300.0, FLOOR, -302.0], [1500.0, FLOOR + 11.0, -292.0], G::Sand, 0xd9c48c);
+            s.span([-1300.0, FLOOR, 260.0], [1500.0, FLOOR + 14.0, 800.0], G::Grass, bank);
+            s.span([-1300.0, FLOOR, -300.0], [-420.0, FLOOR + 14.0, 260.0], G::Grass, bank);
+            s.span([560.0, FLOOR, -300.0], [1500.0, FLOOR + 14.0, 260.0], G::Grass, bank);
+            let top = FLOOR + 9.5;
+            // Reeds and rushes, in clumps on both sides.
+            for i in 0..26 {
+                let (x, zz) = (s.between(x0 - 60.0, x1 + 90.0), if i % 3 == 0 { s.between(30.0, 90.0) } else { s.between(-190.0, -34.0) });
+                for k in 0..7 {
+                    let (dx, dz, h) = (s.between(-7.0, 7.0), s.between(-5.0, 5.0), s.between(20.0, 44.0));
+                    let (p, q) = (v(x + dx, FLOOR, zz + dz), v(x + dx * 1.35, FLOOR + h, zz + dz * 1.2));
+                    let c = s.pick(&[0x7a9a44, 0x5f8a3c, 0x93a852]);
+                    s.stick(p, q, 0.45, G::Grass, c);
+                    if k % 3 == 0 { s.stick(q, q + v(0.4, 6.5, 0.0), 1.1, G::Wood, 0x6b4426); }
+                }
+            }
+            // Lily pads, some of them in flower.
+            for i in 0..34 {
+                let (x, zz, r) = (s.between(x0 - 20.0, x1 + 40.0), if i % 2 == 0 { s.between(26.0, 100.0) } else { s.between(-120.0, -28.0) }, s.between(4.0, 8.5));
+                let c = s.pick(&[0x4e8a3c, 0x5f9a44, 0x3f7a40]);
+                s.can(v(x, top - 0.1, zz), r, 0.35, G::Grass, c);
+                if i % 4 == 0 { for k in 0..7 { let t = k as f32 * PI * 2.0 / 7.0; let b = s.put(Prim::Cone(1.1, 3.6), v(x + t.cos() * 0.8, top + 0.6, zz + t.sin() * 0.8), G::Paper, [0xf6b8d0, 0xffffff][i / 4 % 2]); b.rot = Quat::from_rotation_arc(Vec3::X, v(t.cos() * 0.8, 1.0, t.sin() * 0.8).normalize()); } s.ball(v(x, top + 1.6, zz), 1.0, G::Paper, YELLOW); }
+            }
+            // A family of ducks, a rowing boat, a float, somebody's fishing rod.
+            s.duck(v(26.0, top - 2.0, -44.0), 1.5);
+            for i in 0..4 { s.duck(v(8.0 - i as f32 * 11.0, top - 1.0, -46.0 - (i % 2) as f32 * 4.0), 0.7); }
+            s.duck(v(84.0, top - 2.0, 52.0), 1.3);
+            let b = v(104.0, top, -96.0);
+            s.put(Prim::Block(v(74.0, 3.0, 26.0)), b - Vec3::Y * 1.0, G::Wood, 0x7a5232);
+            for e in [-13.0, 13.0] { let p = s.put(Prim::Block(v(76.0, 12.0, 2.0)), b + v(0.0, 5.0, e), G::Wood, 0xd8e4e8); p.rot = Quat::from_rotation_x(e.signum() * 0.22); let p = s.put(Prim::Block(v(77.0, 1.6, 2.6)), b + v(0.0, 11.0, e * 1.1), G::Wood, RED); p.rot = Quat::from_rotation_x(e.signum() * 0.22); }
+            for (x, w) in [(-38.0, 0.0), (38.0, 0.0)] { s.span([b.x + x - 1.5, b.y - 1.0, b.z - 13.0 + w], [b.x + x + 1.5, b.y + 12.0, b.z + 13.0], G::Wood, 0xd8e4e8); }
+            for x in [-16.0, 14.0] { s.span([b.x + x - 4.0, b.y + 7.0, b.z - 14.0], [b.x + x + 4.0, b.y + 8.4, b.z + 14.0], G::Wood, PINE); }
+            s.stick(b + v(-4.0, 11.0, 10.0), b + v(18.0, 1.0, 46.0), 0.9, G::Wood, PINE);
+            // A jetty of its own with a boat house, and posts to tie things to.
+            s.span([-84.0, top + 7.0, -290.0], [-52.0, top + 9.0, -66.0], G::Wood, 0x9a7650);
+            for i in 0..8 { for x in [-83.0, -53.0] { s.can(v(x, FLOOR, -70.0 - i as f32 * 28.0), 2.0, 26.0, G::Wood, 0x6e5236); } }
+            for i in 0..24 { s.span([-85.0, top + 9.0, -68.0 - i as f32 * 9.0], [-51.0, top + 9.8, -60.6 - i as f32 * 9.0], G::Wood, [0xa8845c, 0x9a7650, 0xb08c62][i % 3]); }
+            s.house(-190.0, -20.0, -330.0, (G::Wood, 0xa84a3c), 0x4a4a50);
+            for (x, zz, h) in [(40.0, -350.0, 230.0), (130.0, -420.0, 260.0), (230.0, -340.0, 210.0), (330.0, -400.0, 270.0), (-300.0, -380.0, 250.0), (430.0, -350.0, 220.0), (-420.0, -330.0, 210.0), (600.0, -160.0, 240.0), (620.0, 40.0, 210.0)] { s.tree(v(x, FLOOR + 14.0, zz), h, &[LEAF, 0x5f9a44, 0x76ac50, 0x3f7a40]); }
+            for i in 0..14 { let (r, x) = (s.between(6.0, 15.0), s.between(-420.0, 560.0)); s.ball(v(x, FLOOR + 9.0, -296.0 + (i % 3) as f32 * 5.0), r, G::Stone, 0x8d9094); }
+            for i in 0..12 { let (r, x, zz) = (s.between(3.0, 8.0), s.between(x0, x1), if i % 2 == 0 { s.between(26.0, 70.0) } else { s.between(-80.0, -28.0) }); s.ball(v(x, FLOOR + r * 0.5, zz), r, G::Stone, [0x7d8084, 0x8c8a80][i % 2]); }
+            for i in 0..7 { let r = s.between(240.0, 380.0); s.ball(v(-700.0 + i as f32 * 280.0, FLOOR - r * 0.5, -960.0), r, G::Grass, [0x5f8a52, 0x6f9a5c][i % 2]); }
+            for i in 0..5 { s.cloud(v(-260.0 + i as f32 * 190.0, 320.0 + (i % 2) as f32 * 60.0, -800.0), 56.0); }
+        }
+        Place::FrontYard => {
+            s.grass(x0 - 600.0, x1 + 700.0, G::Grass, 0x6fae46);
+            // The house, its door and steps, and the path that goes there.
+            s.house(-150.0, 230.0, -190.0, (G::Wood, 0xe6dcc0), 0x5a6474);
+            s.span([4.0, FLOOR, -190.0], [76.0, FLOOR + 12.0, -152.0], G::Stone, 0xb0aaa0);
+            s.span([12.0, FLOOR, -152.0], [68.0, FLOOR + 6.0, -138.0], G::Stone, 0xb8b2a8);
+            s.span([18.0, FLOOR + 12.0, -191.0], [62.0, FLOOR + 110.0, -187.0], G::Wood, 0x2f6a5c);
+            s.span([24.0, FLOOR + 72.0, -188.0], [56.0, FLOOR + 102.0, -186.0], G::Glass, 0xffe4a8).glow = 1.2;
+            s.ball(v(56.0, FLOOR + 58.0, -185.0), 2.4, G::Metal, BRASS);
+            for x in [6.0, 74.0] { s.can(v(x, FLOOR + 12.0, -156.0), 3.0, 116.0, G::Wood, WHITE); }
+            s.span([-4.0, FLOOR + 128.0, -192.0], [84.0, FLOOR + 134.0, -148.0], G::Wood, 0x5a6474);
+            for i in 0..6 { let zz = -132.0 + i as f32 * 18.0; s.span([20.0 + (i % 2) as f32 * 3.0, FLOOR, zz], [60.0, FLOOR + 0.8, zz + 14.5], G::Stone, [0xb4a898, 0xa89c8c][i % 2]); }
+            // Flower beds under the windows.
+            for x in [-120.0, 100.0] {
+                s.span([x, FLOOR, -186.0], [x + 88.0, FLOOR + 5.0, -166.0], G::Dirt, 0x5a4030);
+                for i in 0..11 { let (q, c) = (v(x + 5.0 + i as f32 * 7.8, FLOOR + 5.0, -176.0 + (i % 3) as f32 * 5.0 - 5.0), [RED, YELLOW, PINK, PURPLE, 0xffffff][i % 5]); s.stick(q, q + Vec3::Y * 13.0, 0.5, G::Grass, LEAF); for k in 0..6 { let t = k as f32 * PI / 3.0; s.ball(q + v(t.cos() * 2.6, 13.6, t.sin() * 2.6), 1.8, G::Paper, c); } s.ball(q + Vec3::Y * 14.4, 1.7, G::Paper, 0xf6d860); }
+            }
+            // A white fence with a letter box, and the car in the drive.
+            s.fence(x0 - 60.0, x1 + 140.0, 118.0, 46.0, 0xf2f0ea);
+            s.span([x1 + 6.0, FLOOR, -190.0], [x1 + 110.0, FLOOR + 1.0, 140.0], G::Concrete, 0x9a9a9c);
+            s.car(v(x1 + 58.0, FLOOR + 1.0, -90.0), 2.2, BLUE);
+            let m = v(-64.0, FLOOR, 72.0);
+            s.can(m, 1.8, 40.0, G::Wood, WHITE);
+            s.put(Prim::Block(v(22.0, 9.0, 11.0)), m + Vec3::Y * 44.0, G::Metal, RED);
+            s.stick(m + v(-11.0, 48.5, 0.0), m + v(11.0, 48.5, 0.0), 5.5, G::Metal, RED);
+            s.span([m.x + 5.0, m.y + 46.0, m.z + 5.6], [m.x + 6.0, m.y + 62.0, m.z + 6.4], G::Metal, YELLOW);
+            // A gnome, a flamingo, a sprinkler, the hose, a ball and a skateboard.
+            let q = v(-20.0, FLOOR, -40.0);
+            s.loose(|s| { s.can(q, 5.4, 9.0, G::Plaster, BLUE); s.ball(q + Vec3::Y * 9.0, 5.4, G::Plaster, BLUE); s.ball(q + Vec3::Y * 15.0, 4.0, G::Plaster, 0xf0c8a0); s.cone(q + v(0.0, 7.0, 3.0), 3.6, 8.0, G::Plaster, WHITE).rot = Quat::from_rotation_z(-FRAC_PI_2); s.cone(q + Vec3::Y * 17.0, 4.4, 12.0, G::Plaster, RED); s.ball(q + v(0.0, 14.6, 4.0), 1.0, G::Plaster, 0xe8a888); });
+            let f = v(88.0, FLOOR, -52.0);
+            for e in [-1.5, 1.5] { s.stick(f + v(0.0, 0.0, e), f + v(0.0, 24.0, e), 0.4, G::Metal, STEEL); }
+            s.put(Prim::Ball(8.0), f + Vec3::Y * 29.0, G::Plastic, PINK);
+            s.cone(f + v(-6.0, 30.0, 0.0), 5.0, 12.0, G::Plastic, PINK).rot = Quat::from_rotation_z(2.7);
+            for i in 0..8 { let p = |i: usize| { let t = i as f32 / 8.0; f + v(7.0 + (t * PI).sin() * 6.0, 31.0 + t * 24.0, 0.0) }; s.stick(p(i), p(i + 1), 1.4, G::Plastic, PINK); }
+            s.ball(f + v(7.5, 56.0, 0.0), 2.8, G::Plastic, PINK);
+            s.cone(f + v(9.5, 56.0, 0.0), 1.3, 5.0, G::Plastic, DARK).rot = Quat::from_rotation_z(-0.7);
+            let w = v(52.0, FLOOR, -42.0);
+            s.stick(w + v(-9.0, 1.0, 0.0), w + v(9.0, 1.0, 0.0), 1.2, G::Plastic, YELLOW);
+            s.can(w, 1.2, 9.0, G::Metal, STEEL);
+            for i in 0..16 { let t = i as f32 * PI / 8.0; for k in 1..5 { let d = k as f32 * 4.5; let b = s.ball(w + v(t.cos() * d, 9.0 + d * 0.9 - d * d * 0.05, t.sin() * d * 0.8), 0.5, G::Glass, 0xd8f0ff); (b.solid, b.glow) = (false, 0.3); } }
+            for i in 0..22 { let p = |i: usize| { let t = i as f32 * 0.5; v(8.0 + t.cos() * (20.0 - i as f32 * 0.5), FLOOR + 1.0 + i as f32 * 0.12, 52.0 + t.sin() * (17.0 - i as f32 * 0.4)) }; s.stick(p(i), p(i + 1), 1.0, G::Rubber, 0x3f9a50); }
+            s.loose(|s| { let c = v(70.0, FLOOR + 12.0, 46.0); s.ball(c, 12.0, G::Rubber, ORANGE); for t in [0.0, FRAC_PI_2] { s.put(Prim::Disc(12.1, 0.7), c, G::Rubber, DARK).rot = Quat::from_rotation_y(t); } });
+            s.loose(|s| { let c = v(110.0, FLOOR + 5.0, 50.0); s.put(Prim::Block(v(50.0, 1.4, 13.0)), c, G::Wood, TEAL); for (x, e) in [(-17.0, -5.0), (17.0, -5.0), (-17.0, 5.0), (17.0, 5.0)] { s.put(Prim::Disc(2.6, 2.2), c + v(x, -2.3, e), G::Plastic, YELLOW).rot = Quat::from_rotation_y(FRAC_PI_2); } });
+            s.tree(v(-96.0, FLOOR, -80.0), 200.0, &[LEAF, 0x5f9a44, 0x76ac50]);
+            s.tree(v(x1 + 170.0, FLOOR, -150.0), 230.0, &[0xb8803a, 0xc99a34, 0xa85a34]);
+            s.tufts(44, x0, x1 + 30.0, &[0xffffff, YELLOW, PINK]);
+            for i in 0..8 { let c = s.pick(&[LEAF, 0x3e7a3a]); s.bush(v(x0 - 40.0, FLOOR, -150.0 + i as f32 * 34.0), 16.0, c); }
+            // Over the road.
+            s.span([x0 - 700.0, FLOOR, 180.0], [x1 + 800.0, FLOOR + 0.6, 330.0], G::Concrete, 0x55585e);
+            s.house(-330.0, -190.0, -260.0, (G::Brick, 0xb8705a), 0x4a3a38);
+            s.horizon(x1 + 190.0, &[LEAF, 0x5f9a44, 0x76ac50], 0x86b860);
+            for i in 0..4 { s.cloud(v(-160.0 + i as f32 * 170.0, 330.0 + (i % 2) as f32 * 50.0, -640.0), 52.0); }
+        }
+        Place::Floor => {
+            s.room(x0 - 30.0, x1 + 30.0, -128.0, 150.0, (G::Wood, 0xb07c4c), (G::Plaster, 0x9cb4a4), CREAM);
+            s.window(-10.0, 0.0, -128.0, 64.0, 86.0, 0xffeccc, 3.0);
+            s.curtains(-10.0, 0.0, -128.0, 64.0, 90.0, 0xd8803c);
+            s.sofa(116.0, -92.0, 130.0, 0x3f6f78, ORANGE);
+            s.picture(96.0, 46.0, -128.0, 40.0, 30.0, WALNUT);
+            s.picture(146.0, 50.0, -128.0, 28.0, 34.0, BRASS);
+            s.shelves(-104.0, -54.0, -128.0, 78.0, 6, OAK);
+            // Woven into the floor, so that it does not lift what comes down on it.
+            s.span([-60.0, FLOOR - 1.0, -70.0], [130.0, FLOOR + 0.06, 84.0], G::Carpet, 0xe0c890);
+            s.span([-55.0, FLOOR - 1.0, -65.0], [125.0, FLOOR + 0.12, 79.0], G::Carpet, 0x5a7f9e);
+            // From down here the furniture is mostly legs.
+            s.table([-20.0, 40.0], [70.0, 92.0], FLOOR + 38.0, G::Wood, WALNUT);
+            s.mug(v(4.0, FLOOR + 38.0, 60.0), RED);
+            s.stack(v(40.0, FLOOR + 38.0, 66.0), 3);
+            s.chair(98.0, 58.0, 2.5, OAK, G::Wood);
+            s.palm(v(38.0, FLOOR, -112.0), 92.0);
+            s.pendant(v(40.0, 92.0, -20.0), 150.0, BRASS, 0xffd8a0);
+            // The dog, asleep with one ear up.
+            let d = v(-44.0, FLOOR + 1.0, -44.0);
+            for (x, r) in [(-9.0, 9.5), (0.0, 10.0), (9.0, 9.0)] { s.ball(d + v(x, r * 0.85, 0.0), r, G::Fabric, 0xb07840); }
+            s.ball(d + v(20.0, 8.0, 5.0), 7.0, G::Fabric, 0xb88450);
+            s.ball(d + v(27.0, 5.6, 7.0), 4.2, G::Fabric, 0xe8d0a8);
+            s.ball(d + v(31.0, 6.6, 7.6), 1.5, G::Rubber, DARK);
+            for (e, y) in [(-4.0, 13.0), (9.0, 15.0)] { s.put(Prim::Block(v(5.0, 7.0, 2.0)), d + v(18.0, y, 2.0 + e * 0.8), G::Fabric, 0x7a4c28).rot = Quat::from_rotation_z(0.4); }
+            for (x, e) in [(14.0, 12.0), (-10.0, 13.0)] { s.stick(d + v(x, 2.6, 4.0), d + v(x + 12.0, 2.6, e), 2.6, G::Fabric, 0xb07840); }
+            for i in 0..5 { let p = |i: usize| d + v(-17.0 - i as f32 * 3.4, 4.0 + (i as f32 * 0.8).sin() * 2.0, -4.0 + i as f32 * 2.0); s.stick(p(i), p(i + 1), 1.8, G::Fabric, 0xb07840); }
+            // Toys: big blocks, a railway in a ring, marbles, a drum, a shape tower, slippers.
+            s.blocks(v(20.0, FLOOR + 1.0, -56.0), 10, 8.0);
+            s.blocks(v(84.0, FLOOR + 1.0, 34.0), 7, 7.0);
+            let r = v(66.0, FLOOR + 1.0, -48.0);
+            for i in 0..36 { let t = i as f32 * PI / 18.0; let c = r + v(t.cos() * 26.0, 0.5, t.sin() * 18.0); s.put(Prim::Block(v(8.0, 1.0, 2.0)), c, G::Wood, 0x7a5232).rot = Quat::from_rotation_y(-t); }
+            for k in [23.6, 28.4] { for i in 0..36 { let p = |i: usize| { let t = i as f32 * PI / 18.0; r + v(t.cos() * k, 1.5, t.sin() * (k - 8.0)) }; s.stick(p(i), p(i + 1), 0.5, G::Metal, STEEL); } }
+            let l = r + v(0.0, 2.0, 18.0);
+            s.loose(|s| { s.put(Prim::Block(v(17.0, 5.0, 7.0)), l + Vec3::Y * 4.0, G::Metal, RED); s.stick(l + v(-2.0, 9.0, 0.0), l + v(8.0, 9.0, 0.0), 3.2, G::Metal, GREEN); s.put(Prim::Block(v(6.0, 9.0, 7.4)), l + v(-5.5, 10.0, 0.0), G::Metal, RED); s.put(Prim::Block(v(8.0, 1.2, 9.0)), l + v(-5.5, 15.0, 0.0), G::Metal, YELLOW); s.can(l + v(6.0, 11.0, 0.0), 1.3, 5.0, G::Metal, DARK); for x in [-5.0, 1.0, 6.0] { for e in [-3.8, 3.8] { s.put(Prim::Disc(2.2, 1.0), l + v(x, 1.6, e), G::Metal, DARK).rot = Quat::from_rotation_y(FRAC_PI_2); } } });
+            for i in 0..14 { let (x, zz, k) = (s.between(-40.0, 110.0), if i % 2 == 0 { s.between(20.0, 38.0) } else { s.between(-70.0, -24.0) }, s.between(1.3, 2.6)); let c = s.pick(&BRIGHTS); s.loose(|s| { s.ball(v(x, FLOOR + 1.0 + k, zz), k, G::Glass, c); }); }
+            for (i, w) in [12.0, 10.0, 8.0, 6.0, 4.0].into_iter().enumerate() { s.can(v(-74.0, FLOOR + 1.0 + i as f32 * 4.2, 28.0), w, 4.0, G::Plastic, BRIGHTS[i]); }
+            for e in [0.0, 17.0] { let p = v(-86.0 + e, FLOOR, -20.0 - e * 0.4); s.put(Prim::Block(v(13.0, 2.4, 30.0)), p + Vec3::Y * 1.2, G::Fabric, 0x7a3a5a); s.ball(p + v(0.0, 3.0, 8.0), 7.2, G::Fabric, 0x9a4a72); }
+            // A television with the game still on.
+            s.cupboard([148.0, FLOOR, -60.0], [168.0, FLOOR + 26.0, 30.0], 1, WALNUT, BRASS);
+            s.span([157.0, FLOOR + 30.0, -54.0], [160.0, FLOOR + 82.0, 24.0], G::Plastic, DARK);
+            s.span([156.4, FLOOR + 32.0, -52.0], [157.2, FLOOR + 80.0, 22.0], G::Glass, 0x3f8ad0).glow = 1.4;
+            for i in 0..5 { s.span([156.2, FLOOR + 32.0, -46.0 + i as f32 * 14.0], [157.0, FLOOR + 40.0 + (i * 7 % 4) as f32 * 7.0, -36.0 + i as f32 * 14.0], G::Glass, BRIGHTS[(i + 2) % 8]).glow = 1.4; }
+            s.door(x1 - 10.0, -128.0, 0xe8dcc6);
+        }
         Place::Moon => {
             s.span([x0 - 900.0, FLOOR - 4.0, -1100.0], [x1 + 1000.0, FLOOR, 700.0], G::Dirt, 0xa8a8b0);
             // Craters: a ring of rubble around a dark patch.
@@ -1186,6 +1344,7 @@ pub fn around(level: &Level, seed: u32) -> Set {
             s.span([-70.0, FLOOR, 22.0], [x1 - 30.0, FLOOR + 0.8, 62.0], G::Carpet, 0x8a2a36);
         }
     }
+    s.settle(level);
     s.hold_up(level);
     s
 }
@@ -1207,8 +1366,29 @@ impl Set {
         }
     }
 
+    /// Moves everything to where the ground is here, and away from an arena, which is wider
+    /// than the lane the room was furnished around.
+    fn settle(&mut self, level: &Level) {
+        let up = Vec3::Y * (ground(level.place) - FLOOR);
+        let wide = level.blocks.iter().map(|b| b.at.z.abs() + b.size.z.max(b.size.x) * 0.5).fold(0.0, f32::max);
+        let out = if level.ring > 0.0 { (wide + 5.0 - CLEAR).max(0.0) } else { 0.0 };
+        let aside = |z: f32| if z < 0.0 { -out } else { out };
+        // Floors and walls get longer instead, so that no gap opens.
+        let shift = |b: &mut Bit, by: f32| match &mut b.prim {
+            Prim::Block(s) if b.rot == Quat::IDENTITY && s.z > 70.0 => s.z += out * 2.0,
+            _ => b.at.z += by,
+        };
+        for b in self.bits.iter_mut().chain(&mut self.shell) { b.at += up; let by = aside(b.at.z); shift(b, by) }
+        for l in &mut self.lamps { l.0 += up + Vec3::Z * aside(l.0.z) }
+        for thing in &mut self.loose {
+            let by = up + Vec3::Z * aside(middle(thing).z);
+            for b in thing { b.at += by }
+        }
+    }
+
     /// Trestles under every long flat piece that has nothing below it.
     fn hold_up(&mut self, level: &Level) {
+        let floor = ground(level.place);
         let kept = self.bits.len();
         let flat: Vec<_> = level.blocks.iter().filter(|b| b.rot == Quat::IDENTITY && b.form == oz_brick::level::Form::Box && b.size.z > 20.0 && b.size.y < 10.0 && b.size.x > 5.0).collect();
         let (ground, colour) = if mood(level.place).indoors { (Ground::Wood, WALNUT) } else { (Ground::Wood, 0x8a6444) };
@@ -1221,12 +1401,12 @@ impl Set {
                     let (lo, hi) = (o.at - o.size * 0.5, o.at + o.size * 0.5);
                     o.rot == Quat::IDENTITY && (x - o.at.x).abs() < o.size.x * 0.5 + 3.5 && lo.y < low - 0.2 && hi.y <= low + 0.3
                 });
-                if under || low < FLOOR + 8.0 { continue }
+                if under || low < floor + 8.0 { continue }
                 for z in [-10.5, 10.5] {
-                    self.span([x - 1.3, FLOOR, z - 1.3], [x + 1.3, low, z + 1.3], ground, colour);
+                    self.span([x - 1.3, floor, z - 1.3], [x + 1.3, low, z + 1.3], ground, colour);
                 }
                 self.span([x - 1.0, low - 2.6, -12.0], [x + 1.0, low, 12.0], ground, colour);
-                self.stick(vec3(x, FLOOR + 6.0, -10.5), vec3(x, low - 4.0, 10.5), 0.8, ground, colour);
+                self.stick(vec3(x, floor + 6.0, -10.5), vec3(x, low - 4.0, 10.5), 0.8, ground, colour);
             }
         }
         for (at, away) in fans(level) {
@@ -1235,8 +1415,8 @@ impl Set {
             self.put(Prim::Tyre(FAN, 1.6, 0), at, Ground::Metal, 0xdfe5ea).rot = turn;
             self.put(Prim::Disc(1.0, 2.2), at - away * 0.4, Ground::Metal, DARK).rot = turn;
             for k in 0..4 { self.put(Prim::Block(vec3(0.2, FAN * 2.0, 0.2)), at - away * 0.9, Ground::Metal, STEEL).rot = turn * Quat::from_rotation_x(k as f32 * FRAC_PI_4); }
-            self.stick(vec3(at.x, FLOOR, at.z), at - Vec3::Y * FAN, 0.8, Ground::Metal, DARK);
-            self.can(vec3(at.x, FLOOR, at.z), 5.0, 1.2, Ground::Metal, DARK);
+            self.stick(vec3(at.x, floor, at.z), at - Vec3::Y * FAN, 0.8, Ground::Metal, DARK);
+            self.can(vec3(at.x, floor, at.z), 5.0, 1.2, Ground::Metal, DARK);
         }
         self.supports = self.bits.split_off(kept);
     }
@@ -1366,11 +1546,15 @@ mod tests {
     #[test]
     fn nothing_stands_in_the_lane() {
         let mut bad = Vec::new();
-        for (i, level) in oz_brick::levels::all().iter().enumerate() {
+        for (i, level) in oz_brick::levels::all().iter().chain(oz_brick::levels::arenas::all()).enumerate() {
+            let floor = ground(level.place);
+            // An arena is as wide as its widest piece.
+            let wide = if level.ring > 0.0 { level.ring / 0.68 + 1.0 } else { CLEAR };
+            let (near, end) = if level.ring > 0.0 { (-wide, wide) } else { ends(level) };
             let set = around(level, i as u32);
             assert!(set.bits.len() + set.loose.len() > 80, "{} is bare: {}", level.name, set.bits.len());
             assert!(set.bits.len() < 1500 && set.lamps.len() <= 16, "{} is too much: {} bits, {} lamps", level.name, set.bits.len(), set.lamps.len());
-            let (a, z) = ends(level);
+            let (a, z) = (near, end);
             for b in set.bits.iter().chain(set.loose.iter().flatten()) {
                 assert!(b.at.is_finite() && b.rot.is_normalized() && reach(b.prim).min_element() > 0.0, "{}: {b:?}", level.name);
                 // Long slanted things a stretch at a time: their box is mostly air.
@@ -1381,7 +1565,7 @@ mod tests {
                     let at = b.at + b.rot * Vec3::X * (part * (2 * k + 1 - long) as f32);
                     let half = bevy::math::Mat3::from_quat(b.rot).abs() * vec3(part, half.y, half.z);
                     let (lo, hi) = (at - half, at + half);
-                    hi.z < -CLEAR || lo.z > CLEAR || hi.x < a - 4.0 || lo.x > z + 4.0 || lo.y > 60.0 || hi.y < FLOOR + 3.0
+                    hi.z < -wide || lo.z > wide || hi.x < a - 4.0 || lo.x > z + 4.0 || lo.y > 60.0 || hi.y < floor + 3.0
                 });
                 if !clear { bad.push(format!("{}: {:?} at {} is in the way", level.name, b.prim, b.at)) }
             }
@@ -1412,6 +1596,7 @@ mod tests {
                 let mut bad = Vec::new();
                 for n in (1..=oz_brick::levels::all().len()).skip(k).step_by(4) {
                     let (a, z) = ends(oz_brick::levels::number(n));
+                    let floor = ground(oz_brick::levels::number(n).place);
                     let mut sim = solid(n);
                     sim.set_bump(false);
                     let build = oz_brick::proven::all()[0].1.build(1);
@@ -1427,12 +1612,12 @@ mod tests {
                         for m in 0..sim.machines.len() {
                             for p in &build.parts {
                                 let at = sim.point_on(m, p.id, 0, Vec3::ZERO);
-                                if !at.is_finite() || at.y < FLOOR { bad.push(format!("level {n}: {} went through to {at}", from[m])); break }
+                                if !at.is_finite() || at.y < floor { bad.push(format!("level {n}: {} went through to {at}", from[m])); break }
                             }
                         }
                         if !bad.is_empty() { return bad }
                     }
-                    if let Some(p) = sim.prop_poses().skip(sim.level.props.len()).find(|p| !p.at.is_finite() || p.at.y < FLOOR - 2.0) { bad.push(format!("level {n}: a loose thing fell through at {}", p.at)) }
+                    if let Some(p) = sim.prop_poses().skip(sim.level.props.len()).find(|p| !p.at.is_finite() || p.at.y < floor - 2.0) { bad.push(format!("level {n}: a loose thing fell through at {}", p.at)) }
                 }
                 bad
             })).collect();

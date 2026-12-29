@@ -87,7 +87,7 @@ fn make() -> Vec<Level> {
     use Place as P;
     use std::f32::consts::{FRAC_PI_2, PI};
     let mut all = vec![
-        Ring::new("Living-Room Floor", P::Floor, "On the carpet, fenced in with building blocks. A good place for a first fight.", 26.0, LOW)
+        Ring::new("Rumble on the Rug", P::Floor, "On the carpet, fenced in with building blocks. A good place for a first fight.", 26.0, LOW)
             .floor(1.0, G::Carpet, 0x5a7f9e).block([-9.0, 0.0, -9.0], [9.0, 0.12, 9.0], G::Carpet, 0xe0c890).wall(3.2, G::Plastic, [RED, YELLOW]),
         Ring::new("Kitchen Table", P::Kitchen, "No wall at all. The floor is a long way down.", 25.0, 0.0)
             .floor(1.8, G::Wood, PINE).block([-24.0, 0.0, -24.0], [24.0, 0.1, -20.5], G::Fabric, RED).block([-24.0, 0.0, 20.5], [24.0, 0.1, 24.0], G::Fabric, RED)

@@ -84,3 +84,46 @@ pub fn draw(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transfor
         commands.spawn((Tag(i), node, BackgroundColor(*c), BorderRadius::all(px(7.0)))).with_children(|c| { c.spawn((Text::new(say.as_str()), TextFont::from_font_size(16.0), TextColor(Color::WHITE))); });
     }
 }
+
+#[derive(Component)]
+pub struct Shout(usize);
+#[derive(Component)]
+pub struct Red;
+
+/// The words of a fight, and the red edge when a part of yours comes off.
+pub fn shouts(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transform), (With<Camera3d>, Without<Shout>)>, scale: Res<UiScale>, mut old: Query<(Entity, &Shout, &mut Node, &mut Transform, &mut Text, &mut TextColor, &mut TextFont, &mut TextShadow)>, mut red: Query<&mut BorderColor, With<Red>>) {
+    let shown = g.driving() && !g.settings.calm;
+    let hurt = if shown { g.hurt } else { 0.0 };
+    match red.single_mut() {
+        Ok(mut c) => { c.set_if_neq(BorderColor(RED.with_alpha(hurt * 0.55))); }
+        Err(_) => { commands.spawn((Red, GlobalZIndex(-1), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), border: UiRect::all(px(16.0)), ..default() }, BorderColor(Color::NONE))); }
+    }
+    let Ok((camera, from)) = eye.single() else { return };
+    let from = &GlobalTransform::from(*from);
+    let mut have = 0;
+    for (e, n, mut node, mut turn, mut text, mut colour, mut font, mut shade) in &mut old {
+        have = have.max(n.0 + 1);
+        let pop = g.pops.get(n.0).filter(|_| shown);
+        let Some((p, at)) = pop.and_then(|p| camera.world_to_viewport(from, p.at + Vec3::Y * p.age * 3.0).ok().map(|at| (p, at / scale.0))) else {
+            if pop.is_none() { commands.entity(e).despawn() } else { node.display = Display::None }
+            continue;
+        };
+        // Too big at first, then the right size, then gone.
+        let t = p.age / 0.12;
+        let grow = if t < 1.0 { t * 1.35 } else { 1.0 + 0.35 * (1.0 - t).exp() } * ((p.life - p.age) / 0.2).clamp(0.0, 1.0);
+        let c = Color::srgb_u8((p.colour >> 16) as u8, (p.colour >> 8) as u8, p.colour as u8);
+        (node.display, node.left, node.top) = (Display::Flex, px(at.x - 160.0), px(at.y));
+        turn.scale = Vec3::splat(grow.max(0.01));
+        turn.rotation = Quat::from_rotation_z(p.lean);
+        if text.0 != p.say { text.0 = p.say.into() }
+        colour.set_if_neq(TextColor(c));
+        let size = 44.0 * p.big;
+        if font.font_size != size { font.font_size = size }
+        shade.offset = Vec2::splat(2.0 + p.big * 1.6);
+    }
+    if shown {
+        for i in have..g.pops.len() {
+            commands.spawn((Shout(i), Text::new(""), TextFont::from_font_size(32.0), TextColor(Color::WHITE), TextShadow { offset: Vec2::splat(3.0), color: INK }, TextLayout::new_with_justify(JustifyText::Center), Node { position_type: PositionType::Absolute, display: Display::None, width: px(320.0), ..default() }));
+        }
+    }
+}

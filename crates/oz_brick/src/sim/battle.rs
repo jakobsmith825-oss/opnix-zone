@@ -11,7 +11,7 @@ const LEAN: f32 = 9.0;
 /// Damage per unit of push above that.
 const BLOW: f32 = 0.3;
 /// Share of every blow that shakes the receiver as well, wherever it is.
-const SHAKE: f32 = 0.12;
+const SHAKE: f32 = 0.21;
 /// Damage per unit of push and stud a second of slipping, for a cutting edge.
 const SAW: f32 = 0.0028;
 
@@ -68,7 +68,7 @@ pub fn toughness(p: &crate::build::Part) -> f32 {
         match p.material { Material::Plastic => 1.0, Material::Wood => 0.8, Material::Steel => 2.2, Material::Rubber => 1.4, Material::Foam => 0.45, Material::Glide => 0.9 }
     };
     // Big things are tougher, but not in proportion.
-    (30.0 + 14.0 * (d.cells.len() as f32).powf(0.6)) * stuff * d.tough
+    (13.0 + 6.0 * (d.cells.len() as f32).powf(0.6)) * stuff * d.tough
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -240,7 +240,7 @@ impl Sim {
                 if w.left[i] <= 0.0 { w.broken[i] = true; off.push((b.to.0, i, b.at)) }
             }
             let counts = w.out.is_none() && live;
-            if let Some(by) = b.by { w.last = Some(by); if counts { self.machines[by].wounds.dealt += hurt } }
+            if let Some(by) = b.by { w.last = Some(by); if counts { let w = &mut self.machines[by].wounds; w.dealt += hurt; if hurt > 0.4 { w.idle = (w.idle - 0.25).max(0.0) } } }
         }
         for m in 0..self.machines.len() {
             if !off.iter().any(|o| o.0 == m) { continue }
@@ -250,8 +250,11 @@ impl Sim {
                 let h = self.machines[m].handles[self.machines[m].body_of[*i][0]];
                 let away = (*at - middle).normalize_or(Vec3::X) * vec3(1.0, 0.0, 1.0);
                 let b = &mut self.world.bodies[h];
-                let kick = (away * 5.0 + Vec3::Y * 9.0) * b.mass();
+                let kick = (away * 9.0 + Vec3::Y * 12.0) * b.mass();
                 b.apply_impulse_at_point(v(kick), v(*at), true);
+                // It goes over and over, one way or the other.
+                let spin = g(b.angvel()) + Vec3::new(away.z, 0.35, -away.x) * if i % 2 == 0 { 9.0 } else { -9.0 };
+                b.set_angvel(v(spin), true);
                 self.events.push(Event::Break { machine: m, at: *at });
             }
         }
@@ -352,6 +355,22 @@ impl Sim {
         self.machines[index] = m;
     }
 
+    /// The end of a machine whose receiver broke: a good share of it flies apart.
+    fn burst(&mut self, m: usize, at: Vec3) {
+        let w = &mut self.machines[m].wounds;
+        for (i, b) in w.broken.iter_mut().enumerate() { *b |= i % 3 == 1 }
+        self.come_apart(m);
+        for (k, h) in self.machines[m].handles.iter().enumerate() {
+            let b = &mut self.world.bodies[*h];
+            let turn = k as f32 * 2.4;
+            let away = ((g(b.center_of_mass()) - at) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::new(turn.cos(), 0.0, turn.sin()));
+            // Light bits go far, the heavy frame only hops.
+            let far = (3.0 / b.mass().max(0.2)).clamp(0.25, 1.0);
+            b.set_linvel(v(g(b.linvel()) + (away * 13.0 + Vec3::Y * 17.0) * far), true);
+            b.set_angvel(v(g(b.angvel()) + Vec3::new(away.z, turn.sin() * 0.5, -away.x) * 10.0 * far), true);
+        }
+    }
+
     /// Takes a part off at once.
     pub fn break_off(&mut self, machine: usize, part: usize) {
         if !std::mem::replace(&mut self.machines[machine].wounds.broken[part], true) { self.come_apart(machine) }
@@ -360,6 +379,7 @@ impl Sim {
     /// Who is still in it.
     pub(super) fn count_out(&mut self) {
         let mut standing = Vec::new();
+        let mut bursting = Vec::new();
         for i in 0..self.machines.len() {
             let Some(at) = self.receiver_at(i) else { continue };
             let m = &self.machines[i];
@@ -377,7 +397,9 @@ impl Sim {
             let last = w.last;
             if let Some(k) = last.filter(|k| *k != i) { self.machines[k].wounds.kills += 1 }
             self.events.push(Event::Out { machine: i, at });
+            if why != Out::Gone { bursting.push((i, at)) }
         }
+        for (i, at) in bursting { self.burst(i, at) }
         let (n, time) = (self.machines.len(), self.time);
         if let Some(f) = &mut self.fight && f.over.is_none() && standing.len() <= 1 && n > 1 {
             f.over = Some(Ending { time, winner: standing.first().copied() });

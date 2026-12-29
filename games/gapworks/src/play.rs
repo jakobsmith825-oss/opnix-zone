@@ -7,9 +7,10 @@ use oz_brick::{
     build::Build,
     control::Pad,
     designs::{Design, Style},
+    fighters::{self, Trigger},
     level::Level,
     levels,
-    sim::{Event, Pose, RATE, RopeView, Sim},
+    sim::{Event, Out, Pose, RATE, RopeView, Sim},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -33,7 +34,16 @@ pub struct Snap {
     pub focus: Vec<Vec3>,
     pub speed: Vec<f32>,
     pub charge: Vec<f32>,
+    /// In a battle: what is left of each machine (0 to 1), how long it has not moved, why it is
+    /// out, and which halves of its parts are in other bodies than at the start.
+    pub health: Vec<f32>,
+    pub idle: Vec<f32>,
+    pub out: Vec<Option<Out>>,
+    pub halves: Vec<Halves>,
 }
+
+/// (part, half, body)
+pub type Halves = Vec<(u16, u8, u16)>;
 
 impl Snap {
     pub fn of(s: &Sim) -> Self {
@@ -47,11 +57,15 @@ impl Snap {
             ropes: n.clone().map(|m| s.rope_views(m).collect()).collect(),
             inputs: s.machines.iter().map(|m| m.states.iter().map(|d| if d.output != 0.0 { d.output } else { d.input }).collect()).collect(),
             pressed: s.pressed.clone(),
-            finished: s.machines.iter().map(|m| m.finished).collect(),
-            fell: s.machines.iter().map(|m| m.fell).collect(),
+            finished: s.machines.iter().enumerate().map(|(i, m)| m.finished.or(s.ending().filter(|e| e.winner == Some(i)).map(|e| e.time))).collect(),
+            fell: s.machines.iter().map(|m| m.fell || m.wounds.out.is_some()).collect(),
             focus: n.clone().map(|m| s.receiver_at(m).unwrap_or(s.level.start)).collect(),
-            speed: n.map(|m| s.velocity(m).length()).collect(),
+            speed: n.clone().map(|m| s.velocity(m).length()).collect(),
             charge: s.machines.iter().map(|m| m.charge).collect(),
+            health: if s.is_battle() { n.clone().map(|m| s.health(m)).collect() } else { Vec::new() },
+            idle: if s.is_battle() { s.machines.iter().map(|m| m.wounds.idle).collect() } else { Vec::new() },
+            out: s.machines.iter().map(|m| m.wounds.out.map(|o| o.1)).collect(),
+            halves: n.map(|m| s.scattered(m)).collect(),
         }
     }
 }
@@ -72,6 +86,10 @@ pub struct Frame {
     focus: Vec<[i16; 3]>,
     speed: Vec<u8>,
     charge: Vec<u8>,
+    health: Vec<u8>,
+    idle: Vec<u8>,
+    out: Vec<u8>,
+    halves: Vec<Halves>,
     pub events: Vec<Noise>,
 }
 
@@ -81,6 +99,8 @@ pub struct Noise {
     pub kind: u8,
     pub at: [i16; 3],
     pub force: u8,
+    /// Where it went, if it went anywhere.
+    pub to: [i16; 3],
 }
 
 fn point(v: Vec3) -> [i16; 3] {
@@ -113,7 +133,17 @@ impl Frame {
             focus: s.focus.iter().map(|f| point(*f)).collect(),
             speed: s.speed.iter().map(|v| (v * 4.0) as u8).collect(),
             charge: s.charge.iter().map(|v| (v * 100.0) as u8).collect(),
-            events: events.iter().filter_map(noise).take(12).collect(),
+            health: s.health.iter().map(|v| (v * 250.0).ceil() as u8).collect(),
+            idle: s.idle.iter().map(|v| (v * 10.0).min(250.0) as u8).collect(),
+            out: s.out.iter().map(|o| match o { None => 0, Some(Out::Broken) => 1, Some(Out::Gone) => 2, Some(Out::Still) => 3 }).collect(),
+            halves: s.halves.clone(),
+            events: {
+                // When there is too much going on, scraping goes first.
+                let mut all: Vec<Noise> = events.iter().filter_map(noise).collect();
+                all.sort_by_key(|n| matches!(n.kind, 0 | 6));
+                all.truncate(16);
+                all
+            },
         }
     }
 
@@ -138,11 +168,16 @@ impl Frame {
             focus: self.focus.iter().map(|f| unpoint(*f)).collect(),
             speed: self.speed.iter().map(|v| *v as f32 / 4.0).collect(),
             charge: self.charge.iter().map(|v| *v as f32 / 100.0).collect(),
+            health: self.health.iter().map(|v| *v as f32 / 250.0).collect(),
+            idle: self.idle.iter().map(|v| *v as f32 / 10.0).collect(),
+            out: self.out.iter().map(|v| match v { 1 => Some(Out::Broken), 2 => Some(Out::Gone), 3 => Some(Out::Still), _ => None }).collect(),
+            halves: self.halves.clone(),
         }
     }
 }
 
 fn noise(e: &Event) -> Option<Noise> {
+    let mut end = Vec3::ZERO;
     let (kind, at, force) = match e {
         Event::Hit { at, force, .. } if *force > 3.0 => (0, *at, *force),
         Event::Splash { at } => (1, *at, 1.0),
@@ -150,9 +185,14 @@ fn noise(e: &Event) -> Option<Noise> {
         Event::Rocket { at } => (3, *at, 1.0),
         Event::Kick { at } => (4, *at, 1.0),
         Event::Button { down, .. } => (5, Vec3::ZERO, *down as u8 as f32),
+        Event::Spark { at, force } => (6, *at, *force),
+        Event::Break { at, machine } => (7, *at, *machine as f32),
+        Event::Out { at, machine } => (8, *at, *machine as f32),
+        Event::Shot { from, to, hit } => { end = *to; (9, *from, *hit as u8 as f32) }
+        Event::Zap { from, to } => { end = *to; (10, *from, 1.0) }
         _ => return None,
     };
-    Some(Noise { kind, at: point(at), force: force.min(255.0) as u8 })
+    Some(Noise { kind, at: point(at), force: force.min(255.0) as u8, to: point(end) })
 }
 
 impl Noise {
@@ -164,6 +204,11 @@ impl Noise {
             2 => Event::Grapple { at, hit: true },
             3 => Event::Rocket { at },
             4 => Event::Kick { at },
+            6 => Event::Spark { at, force: self.force as f32 },
+            7 => Event::Break { machine: self.force as usize, at },
+            8 => Event::Out { machine: self.force as usize, at },
+            9 => Event::Shot { from: at, to: unpoint(self.to), hit: self.force > 0 },
+            10 => Event::Zap { from: at, to: unpoint(self.to) },
             _ => Event::Button { index: 0, down: self.force > 0 },
         }
     }
@@ -200,6 +245,19 @@ pub struct Play {
     pub stage: usize,
     pub builds: Vec<Build>,
     pub body_of: Vec<Vec<Vec<usize>>>,
+    /// The same before anything broke.
+    whole: Vec<Vec<Vec<usize>>>,
+    /// What `body_of` was last made from.
+    grouped: Vec<Halves>,
+    /// Goes up when parts come off.
+    pub breaks: u32,
+    /// Real seconds of standing still and of slow motion that are left, and how long until
+    /// the next break may stop everything again.
+    hold: f32,
+    slow: f32,
+    rest: f32,
+    /// Machines that drive themselves in a battle, and when they use their weapon.
+    pub robots: Vec<(usize, Trigger)>,
     pub me: usize,
     pub before: Snap,
     pub now: Snap,
@@ -228,14 +286,16 @@ impl Play {
 
     pub fn on(id: u64, level: usize, stage: usize, course: Arc<Level>, builds: Vec<(Build, f32)>, me: usize, bump: bool) -> Self {
         let mut sim = Sim::new((*course).clone());
-        sim.set_bump(bump);
+        let battle = course.ring > 0.0;
+        if battle { sim.allow_battle() } else { sim.set_bump(bump) }
         crate::scenery::around(&course, stage as u32).solidify(&mut sim);
-        for (b, lane) in &builds {
-            sim.add_machine(b.clone(), *lane);
+        for (i, (b, lane)) in builds.iter().enumerate() {
+            if battle { sim.add_fighter(b.clone(), i, builds.len().max(2)); } else { sim.add_machine(b.clone(), *lane); }
         }
         let now = Snap::of(&sim);
+        let whole: Vec<Vec<Vec<usize>>> = sim.machines.iter().map(|m| m.body_of.clone()).collect();
         Self {
-            id, level, course, stage, body_of: sim.machines.iter().map(|m| m.body_of.clone()).collect(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
+            id, level, course, stage, body_of: whole.clone(), whole, grouped: Vec::new(), breaks: 0, hold: 0.0, slow: 0.0, rest: 0.0, robots: Vec::new(), builds: builds.into_iter().map(|b| b.0).collect(), me, before: now.clone(), now, mix: 1.0, sim: Some(sim), left_over: 0.0,
             pilot: None, events: Vec::new(), paused: false, nudge: 0, trace: Vec::new(), ticks: 0, over: 0.0, cost: 0.0,
         }
     }
@@ -253,6 +313,23 @@ impl Play {
         p
     }
 
+    pub fn is_battle(&self) -> bool {
+        self.course.ring > 0.0
+    }
+
+    /// Parts that came off belong to other bodies from now on.
+    fn regroup(&mut self) {
+        self.grouped.resize(self.now.halves.len(), Halves::new());
+        for (m, halves) in self.now.halves.iter().enumerate() {
+            if self.grouped[m] == *halves { continue }
+            self.grouped[m].clone_from(halves);
+            let (Some(at), Some(whole)) = (self.body_of.get_mut(m), self.whole.get(m)) else { continue };
+            at.clone_from(whole);
+            for (part, half, body) in halves { if let Some(b) = at.get_mut(*part as usize).and_then(|p| p.get_mut(*half as usize)) { *b = *body as usize } }
+            self.breaks += 1;
+        }
+    }
+
     pub fn is_remote(&self) -> bool {
         self.sim.is_none()
     }
@@ -263,6 +340,10 @@ impl Play {
         if self.over > 0.0 || self.now.fell.get(self.me) == Some(&true) || self.now.finished.get(self.me).is_some_and(Option::is_some) {
             self.over += dt;
         }
+        // Everything holds its breath when something breaks, and goes slowly when somebody is out.
+        let pace = if self.hold > 0.0 { 0.06 } else if self.slow > 0.0 { 0.28 } else { 1.0 };
+        if !self.paused { (self.hold, self.slow) = ((self.hold - dt).max(0.0), (self.slow - dt).max(0.0)) }
+        let dt = dt * pace;
         let steps = if self.paused { std::mem::take(&mut self.nudge) } else {
             self.left_over = (self.left_over + dt).min(0.1);
             let n = (self.left_over * RATE) as usize;
@@ -276,7 +357,18 @@ impl Play {
                 let auto = self.pilot.as_ref().filter(|_| m.build.receiver().is_some()).map(|(d, s)| if self.ticks < 20 { Pad::default() } else { d.pad(*s, sim, self.me) });
                 sim.machines[self.me].pad = auto.unwrap_or(pad);
             }
+            for (m, trigger) in &self.robots {
+                if *m < sim.machines.len() { sim.machines[*m].pad = if self.ticks < 40 { Pad::default() } else { fighters::hunt(sim, *m, *trigger) } }
+            }
             sim.step();
+            for e in &sim.events {
+                match e {
+                    Event::Break { .. } if self.rest <= 0.0 => (self.hold, self.rest) = (0.07, 0.9),
+                    Event::Out { .. } => self.slow = 1.3,
+                    _ => {}
+                }
+            }
+            self.rest -= 1.0 / RATE;
             self.events.append(&mut sim.events);
             self.before = std::mem::replace(&mut self.now, Snap::of(sim));
             if self.ticks.is_multiple_of(EVERY) && self.trace.len() < 60 * 60 * 5 / EVERY {
@@ -286,6 +378,7 @@ impl Play {
             self.cost = self.cost * 0.95 + begun.elapsed().as_secs_f32() * 1000.0 * 0.05;
         }
         self.mix = if self.paused { 1.0 } else { self.left_over * RATE };
+        self.regroup();
     }
 
     /// A frame from the host.
@@ -297,6 +390,7 @@ impl Play {
         self.before = self.blend();
         self.now = frame.snap(&self.before);
         self.mix = 0.0;
+        self.regroup();
         self.events.extend(frame.events.iter().map(|n| n.event()));
     }
 
@@ -403,5 +497,26 @@ mod tests {
         }
         assert!(p.now.finished[0].is_some());
         assert!(p.trace.len() > 10);
+    }
+
+    #[test]
+    fn a_battle_looks_the_same_from_afar() {
+        let arena = oz_brick::levels::arenas::FIRST;
+        let builds: Vec<Build> = [0, 5].map(|i| fighters::ALL[i].build()).into();
+        let mut p = Play::new(1, arena, builds.iter().map(|b| (b.clone(), 0.0)).collect(), usize::MAX, true);
+        p.robots = vec![(0, Trigger::Always), (1, Trigger::Always)];
+        let mut far = Play::remote(2, arena, builds, 0);
+        for _ in 0..60 * 40 {
+            p.advance(1.0 / 60.0, Pad::default());
+            let bytes = Frame::of(&p.now, &std::mem::take(&mut p.events));
+            far.receive(&bytes);
+            assert_eq!(far.body_of, p.body_of);
+            if p.breaks > 3 { break }
+        }
+        assert!(p.breaks > 0 && far.breaks > 0, "nothing came off");
+        for _ in 0..30 { far.glide(1.0 / 60.0) }
+        let last = p.body_of[0].iter().flatten().max().copied().unwrap();
+        assert!(far.body(0, last).at.distance(p.now.bodies[0][last].at) < 0.05);
+        assert!((far.now.health[1] - p.now.health[1]).abs() < 0.02 && p.now.health.iter().any(|h| *h < 1.0));
     }
 }

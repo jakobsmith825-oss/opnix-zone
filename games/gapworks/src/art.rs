@@ -257,7 +257,7 @@ pub fn part_icon(kind: u16) -> Image {
     let mut pile = Vec::new();
     let d = oz_brick::catalog::def(kind);
     // Wheels and gears are drawn face on.
-    let turn = if matches!(d.family, oz_brick::part::Family::Wheels | oz_brick::part::Family::Drive) && !d.id.starts_with("tread") { oz_brick::designs::along_z(true) } else { oz_brick::grid::Orient(0) };
+    let turn = if d.id.starts_with("saw_") || matches!(d.family, oz_brick::part::Family::Wheels | oz_brick::part::Family::Drive) && !d.id.starts_with("tread") { oz_brick::designs::along_z(true) } else { oz_brick::grid::Orient(0) };
     part_pile(&Part::new(kind, IVec3::ZERO, turn), &mut pile);
     picture(96, icon(&pile, 96, FRONT))
 }

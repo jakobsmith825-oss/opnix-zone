@@ -187,8 +187,45 @@ fn borer() -> Build {
     b
 }
 
+fn puncher() -> Build {
+    let mut b = body(10, "wheel_tank", 2);
+    b.add("brick23", [10, 0, -1], O);
+    for z in [-1, 1] { b.add("spike", [12, 0, z], O); }
+    let g = b.add("glove", [10, 1, 0], O);
+    b.wire(AUX, g, 1.0);
+    b.add("plate14", [9, 1, -2], O);
+    roof(&mut b, 1, 8);
+    b
+}
+
+fn lumberjack() -> Build {
+    let mut b = body(10, "wheel_tank", 3);
+    b.add("beam5", [9, 1, -2], facing(IVec3::Z));
+    // Two arms with the blades out in front of the wheels, one on either side.
+    for z in [-2, 1] {
+        let a = b.add("saw_arm", [13, 1, z], facing(IVec3::Z));
+        b.wire(AUX, a, 1.0);
+    }
+    roof(&mut b, 1, 6);
+    b
+}
+
+fn popper() -> Build {
+    let mut b = body(12, "wheel_tank", 2);
+    wedge(&mut b, 12);
+    b.add("beam3", [10, 1, -1], facing(IVec3::Z));
+    let g = b.add("gatling", [11, 1, 0], O);
+    b.wire(AUX, g, 1.0);
+    for z in [-1, 1] {
+        let c = b.add("popgun", [11, 1, z], O);
+        b.wire(AUX, c, 1.0);
+    }
+    roof(&mut b, 1, 9);
+    b
+}
+
 /// Every ready-made robot.
-pub static ALL: [Fighter; 9] = [
+pub static ALL: [Fighter; 12] = [
     Fighter { name: "Rammer", blurb: "Three spikes on a lump of steel. Drives at people.", build: rammer, trigger: Trigger::Always },
     Fighter { name: "Twister", blurb: "Winds up a heavy bar and touches you with it once.", build: twister, trigger: Trigger::Always },
     Fighter { name: "Tipper", blurb: "Gets under you and throws you over.", build: tipper, trigger: Trigger::Near(9.0) },
@@ -198,6 +235,9 @@ pub static ALL: [Fighter; 9] = [
     Fighter { name: "Roaster", blurb: "Lets you drive up its nose, and lights the grill.", build: roaster, trigger: Trigger::Near(12.0) },
     Fighter { name: "Gunner", blurb: "Three cannons. Keeps its distance if you let it.", build: gunner, trigger: Trigger::Near(45.0) },
     Fighter { name: "Borer", blurb: "Three drills on tracks. Slow, and hard to stop.", build: borer, trigger: Trigger::Near(14.0) },
+    Fighter { name: "Puncher", blurb: "A boxing glove on a spring, and two spikes for when you come close.", build: puncher, trigger: Trigger::Near(10.0) },
+    Fighter { name: "Lumberjack", blurb: "A saw on either side of the nose.", build: lumberjack, trigger: Trigger::Always },
+    Fighter { name: "Popper", blurb: "Peas and corks, and it never lets go of the trigger.", build: popper, trigger: Trigger::Near(40.0) },
 ];
 
 /// Turns towards the nearest machine still in it, drives there and uses the weapon.
@@ -285,7 +325,7 @@ mod tests {
     fn every_arena_is_playable() {
         std::thread::scope(|s| for (i, l) in arenas::all().iter().enumerate() {
             s.spawn(move || {
-                let sim = duel(l, &[i % 9, (i + 2) % 9, (i + 4) % 9, (i + 7) % 9], 20.0);
+                let sim = duel(l, &[i % ALL.len(), (i + 2) % ALL.len(), (i + 4) % ALL.len(), (i + 9) % ALL.len()], 20.0);
                 assert!(sim.is_finite(), "{}", l.name);
                 assert!(sim.machines.iter().map(|m| m.wounds.dealt).sum::<f32>() > 50.0, "{}: nobody met", l.name);
                 assert!(sim.machines.iter().filter(|m| m.wounds.out.is_some_and(|o| o.0 < 1.5)).count() == 0, "{}: out before it began", l.name);
@@ -341,5 +381,18 @@ mod tests {
             sim.step();
         }
         assert!(sim.machines.iter().all(|m| !m.wounds.broken.contains(&true)));
+    }
+
+    /// Whoever loses their receiver flies apart, stays finite, and the other one wins.
+    #[test]
+    fn a_knock_out_scatters_the_loser() {
+        let mut sim = duel(crate::levels::number(201), &[4, 0], 0.5);
+        let r = sim.machines[0].receiver.unwrap();
+        sim.break_off(0, r);
+        let before = sim.machines[0].handles.len();
+        for _ in 0..90 { sim.step() }
+        assert!(sim.machines[0].handles.len() >= before + 4, "{} then {}", before, sim.machines[0].handles.len());
+        assert_eq!(sim.ending().and_then(|e| e.winner), Some(1));
+        assert!(sim.body_poses(0).all(|p| p.at.is_finite() && p.at.length() < 400.0));
     }
 }

@@ -279,6 +279,7 @@ impl Bench {
     /// Wheels, motors and the like sit with their shaft where you point.
     fn has_axis(d: &PartDef) -> bool {
         matches!(d.family, Family::Wheels | Family::Drive | Family::Motors | Family::Joints) && !d.id.starts_with("tread")
+            || ["saw_", "spin_", "motor_"].iter().any(|b| d.id.starts_with(b))
     }
 
     fn base_turn(&self, d: &PartDef, dir: IVec3) -> Orient {

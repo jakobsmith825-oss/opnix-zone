@@ -142,7 +142,7 @@ fn strings(build: &Build, wires: bool) -> Vec<(Ground, u32, f32, Shape)> {
 }
 
 /// Stickers on a part, as children of `parent` in the frame `at`.
-pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part: &Part, at: Transform, parent: Entity) {
+pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part: &Part, half: crate::scene::Half, at: Transform, parent: Entity) {
     let card = tints.card.get_or_insert_with(|| b.meshes.add(Rectangle::new(0.86, 0.86))).clone();
     for s in &part.stickers {
         let look = tints.stickers.entry(s.picture).or_insert_with(|| {
@@ -152,7 +152,7 @@ pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part:
         let out = s.dir.as_vec3();
         let up = if s.dir.y == 0 { Vec3::Y } else { Vec3::X };
         let turn = Quat::from_mat3(&Mat3::from_cols(up.cross(out), up, out)) * Quat::from_rotation_z(s.turn as f32 * std::f32::consts::FRAC_PI_2);
-        commands.spawn((Mesh3d(card.clone()), MeshMaterial3d(look), at * Transform::from_translation(s.cell.as_vec3() + out * 0.505).with_rotation(turn), NotShadowCaster, ChildOf(parent)));
+        commands.spawn((Mesh3d(card.clone()), MeshMaterial3d(look), at * Transform::from_translation(s.cell.as_vec3() + out * 0.505).with_rotation(turn), NotShadowCaster, half, ChildOf(parent)));
     }
 }
 
@@ -188,7 +188,7 @@ pub fn draw(
                     commands.spawn((Mesh3d(mesh), MeshMaterial3d(look), seat(p), ChildOf(root)));
                 }
             }
-            stickers(&mut commands, &mut b, &mut tints, p, seat(p), root);
+            stickers(&mut commands, &mut b, &mut tints, p, crate::scene::Half(usize::MAX, 0, 0), seat(p), root);
         }
         if balance && bench.build.parts.len() > 1 {
             // Where the weight is: a plumb line through it down to a target on the mat.
@@ -240,7 +240,7 @@ pub fn draw(
 pub fn emblem(f: Family) -> &'static str {
     match f {
         Family::Beams => "beam4", Family::Plates => "brick22", Family::Wheels => "wheel_m", Family::Drive => "gear24", Family::Motors => "motor",
-        Family::Joints => "shock", Family::Ropes => "winch", Family::Control => "receiver", Family::Weights => "wing", Family::Show => "duck",
+        Family::Joints => "shock", Family::Ropes => "winch", Family::Control => "receiver", Family::Weights => "wing", Family::Show => "duck", Family::Weapons => "saw_l", Family::Armour => "shield",
     }
 }
 

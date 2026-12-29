@@ -59,6 +59,17 @@ fn swinger(id: &'static str, name: &'static str, blurb: &'static str, unlock: u8
     p.joint(0, 1, vec3(0.3, 0.0, 0.0), Vec3::Z, JointKind::Swing { min: -2.2, max: 2.2 }).device(device).weighs(0.4)
 }
 
+/// The cells of something round, `r` wide, that turns on the front of `p`.
+fn round(mut p: PartDef, r: f32) -> PartDef {
+    let reach = (r - 0.5).ceil() as i32;
+    for y in -reach..=reach {
+        for z in -reach..=reach {
+            if vec3(0.0, (y.abs() as f32 - 0.5).max(0.0), (z.abs() as f32 - 0.5).max(0.0)).length() < r - 0.15 { p = p.cell(ivec3(1, y, z), 1) }
+        }
+    }
+    p
+}
+
 pub fn make() -> Vec<PartDef> {
     use Device as D;
     use JointKind as J;
@@ -156,6 +167,105 @@ pub fn make() -> Vec<PartDef> {
             .device(D::Cannon { force: 120.0, reach: 80.0, reload: 4.0 }).weighs(0.7).tough(2.4),
         gadget("jammer", "Jammer", "A bolt that switches their power off for two seconds. Eight seconds to load.", Family::Weapons, 45, PURPLE).look(0, Prim::Coil(0.32, 0.8), v(0.6, 0.0, 0.0), Tint::Metal).turned(Quat::from_rotation_z(-FRAC_PI_2)).look(0, Prim::Ball(0.22), v(1.05, 0.0, 0.0), Tint::Glow(0xa080ff))
             .device(D::Jammer { reach: 9.0, time: 2.0 }).tough(2.0),
+
+        gadget("popgun", "Popgun", "Tiny, light and quick: two corks a second. Put on a few.", Family::Weapons, 12, ORANGE).look(0, Prim::Disc(0.2, 0.9), v(0.6, 0.0, 0.0), Tint::Dark).look(0, Prim::Tyre(0.28, 0.2, 0), v(1.0, 0.0, 0.0), Tint::Metal).look(0, Prim::Block(v(0.3, 0.3, 0.3)), v(-0.2, 0.6, 0.0), Tint::Metal)
+            .device(D::Cannon { force: 9.0, reach: 40.0, reload: 0.5 }).tough(1.6),
+        new("cannon_twin", "Twin Cannon", "Two barrels, one trigger.", Family::Weapons, 49, GREEN).solid(o, i(1, 0, 1), 0, 0.9).face(i(1, 0, 0), IVec3::X, None).face(i(1, 0, 1), IVec3::X, None).look(0, Prim::Block(v(1.2, 0.98, 1.98)), v(-0.1, 0.0, 0.5), Tint::Main)
+            .look(0, Prim::Disc(0.32, 1.5), v(1.1, 0.0, 0.0), Tint::Dark).look(0, Prim::Disc(0.32, 1.5), v(1.1, 0.0, 1.0), Tint::Dark).look(0, Prim::Tyre(0.42, 0.26, 0), v(1.75, 0.0, 0.0), Tint::Metal).look(0, Prim::Tyre(0.42, 0.26, 0), v(1.75, 0.0, 1.0), Tint::Metal)
+            .device(D::Cannon { force: 48.0, reach: 60.0, reload: 1.8 }).weighs(0.5).tough(2.0),
+        new("blunderbuss", "Blunderbuss", "A mouthful of gravel. Only works when you can smell them.", Family::Weapons, 57, [150, 92, 48]).solid(o, i(2, 0, 0), 0, 0.9).face(i(2, 0, 0), IVec3::X, None).look(0, Prim::Block(v(1.6, 0.98, 0.9)), v(0.1, 0.0, 0.0), Tint::Main)
+            .look(0, Prim::Disc(0.3, 1.6), v(1.4, 0.1, 0.0), Tint::Hex(0xc99a3c)).look(0, Prim::Cone(0.62, 1.1), v(2.75, 0.1, 0.0), Tint::Hex(0xc99a3c)).turned(Quat::from_rotation_y(PI)).look(0, Prim::Disc(0.5, 0.08), v(2.72, 0.1, 0.0), Tint::Dark)
+            .device(D::Cannon { force: 85.0, reach: 9.0, reload: 2.4 }).weighs(0.6).tough(2.2),
+        {
+            let mut p = new("gatling", "Pea Shooter", "Six barrels and a big bag of peas. Never stops.", Family::Weapons, 74, NIGHT).solid(o, i(2, 0, 0), 0, 0.9).face(i(2, 0, 0), IVec3::X, None).look(0, Prim::Block(v(1.5, 0.98, 0.98)), v(0.25, 0.0, 0.0), Tint::Main).look(0, Prim::Ball(0.5), v(0.2, 0.6, 0.0), Tint::Hex(0x58b050));
+            for k in 0..6 { let t = k as f32 * PI / 3.0; p = p.look(0, Prim::Disc(0.12, 2.0), v(1.9, t.cos() * 0.3, t.sin() * 0.3), Tint::Metal) }
+            p.look(0, Prim::Disc(0.46, 0.2), v(2.5, 0.0, 0.0), Tint::Dark).device(D::Cannon { force: 6.0, reach: 45.0, reload: 0.2 }).weighs(0.6).tough(2.0)
+        },
+
+        // ---------------------------------------------------------------- saws with a motor of their own
+        {
+            let mut p = new("saw_arm", "Saw Arm", "A saw on an arm, motor and all. Wire it, and that is it.", Family::Weapons, 21, ORANGE).solid(o, i(0, 0, 3), 0, 0.8).face(o, IVec3::X, None).face(i(0, 0, 1), IVec3::X, None)
+                .look(0, Prim::Block(v(0.8, 0.8, 3.9)), v(0.0, 0.0, 1.5), Tint::Main).look(0, Prim::Disc(0.62, 0.98), v(0.0, 0.0, 0.0), Tint::Dark).look(0, Prim::Block(v(0.98, 0.98, 1.0)), v(0.0, 0.0, 3.0), Tint::Dark);
+            p.symmetric = 1;
+            round(p, 1.5).joint(0, 1, v(0.5, 0.0, 0.0), Vec3::X, J::Spin { drag: 0.0 }).hit(1, Solid::Disc(1.5, 0.5), v(1.0, 0.0, 0.0), 0.7).grip(0.35)
+                .look(1, Prim::Gear(1.36, 0.24, 24), v(1.0, 0.0, 0.0), Tint::Metal).look(1, Prim::Disc(0.8, 0.32), v(1.0, 0.0, 0.0), Tint::Main).look(1, Prim::Disc(0.24, 1.0), v(0.9, 0.0, 0.0), Tint::Dark)
+                .device(D::Motor { torque: 240.0, speed: 34.0 }).weighs(0.5).hurts(2.0, 4.0).tough(2.6)
+        },
+        {
+            let p = new("mower", "Mower Deck", "A motor with a long bar. Tip it over and it cuts grass, ankles and axles.", Family::Weapons, 47, RED).solid(i(0, -1, -1), i(0, 1, 1), 0, 0.7).face(o, IVec3::X, None)
+                .look(0, Prim::Disc(1.45, 0.8), v(-0.05, 0.0, 0.0), Tint::Main).look(0, Prim::Disc(0.7, 0.98), Vec3::ZERO, Tint::Dark);
+            round(p, 2.5).joint(0, 1, v(0.5, 0.0, 0.0), Vec3::X, J::Spin { drag: 0.0 }).hit(1, Solid::Block(v(0.6, 4.9, 0.8)), v(1.0, 0.0, 0.0), 1.0).grip(0.4)
+                .look(1, Prim::Block(v(0.3, 4.9, 0.8)), v(1.0, 0.0, 0.0), Tint::Metal).look(1, Prim::Block(v(0.5, 0.7, 0.9)), v(1.0, 2.1, 0.0), Tint::Hex(0xe8b83c)).look(1, Prim::Block(v(0.5, 0.7, 0.9)), v(1.0, -2.1, 0.0), Tint::Hex(0xe8b83c)).look(1, Prim::Disc(0.4, 0.9), v(0.95, 0.0, 0.0), Tint::Dark)
+                .device(D::Motor { torque: 520.0, speed: 26.0 }).weighs(0.6).hurts(3.0, 1.4).tough(3.0)
+        },
+
+        // ---------------------------------------------------------------- things that push
+        {
+            let mut p = piston("pusher", "Pusher", "A plate on a piston. Out of the arena with you.", 16, 3, 3.0, 5200.0, 13.0, false);
+            for y in -1..=1 { for z in -1..=1 { if (y, z) != (0, 0) { p = p.cell(i(3, y, z), 1) } } }
+            p.family = Family::Weapons;
+            p.hit(1, Solid::Block(v(0.6, 2.9, 2.9)), v(3.15, 0.0, 0.0), 0.8).look(1, Prim::Block(v(0.5, 2.9, 2.9)), v(3.2, 0.0, 0.0), Tint::Main).look(1, Prim::Block(v(0.54, 0.4, 2.94)), v(3.2, 0.9, 0.0), Tint::Hex(0xe8b83c)).look(1, Prim::Block(v(0.54, 0.4, 2.94)), v(3.2, -0.9, 0.0), Tint::Hex(0xe8b83c)).hurts(1.6, 0.0).tough(3.2)
+        },
+        {
+            let mut p = piston("glove", "Boxing Glove", "On a spring. Knock, knock.", 28, 2, 3.4, 5600.0, 46.0, true);
+            for y in 0..=1 { for z in -1..=1 { if (y, z) != (0, 0) { p = p.cell(i(2, y, z), 1) } } }
+            p.family = Family::Weapons;
+            p.hit(1, Solid::Ball(1.05), v(2.9, 0.2, 0.0), 1.0).look(1, Prim::Ball(1.05), v(2.9, 0.2, 0.0), Tint::Main).look(1, Prim::Ball(0.5), v(2.8, 0.4, 0.95), Tint::Main).look(1, Prim::Disc(0.66, 0.5), v(1.95, 0.05, 0.0), Tint::Hex(0xf4f2ec)).hurts(2.2, 0.0).tough(3.4)
+        },
+        {
+            let mut p = piston("harpoon", "Stabber", "A spike that shoots out three studs and comes back for more.", 41, 3, 3.0, 5000.0, 44.0, true);
+            p.family = Family::Weapons;
+            p.cell(i(4, 0, 0), 1).hit(1, Solid::Block(v(1.9, 0.44, 0.44)), v(4.0, 0.0, 0.0), 1.0).look(1, Prim::Cone(0.44, 1.8), v(3.4, 0.0, 0.0), Tint::Metal).hurts(4.2, 0.6).tough(3.0)
+        },
+        {
+            let mut p = piston("shover", "Wall Shover", "Seven studs wide and very sure of itself.", 64, 4, 4.0, 14000.0, 8.0, false);
+            for z in -3..=3 { for y in 0..=1 { if (y, z) != (0, 0) { p = p.cell(i(4, y, z), 1) } } }
+            p.family = Family::Weapons;
+            p = p.hit(1, Solid::Block(v(0.8, 1.9, 6.9)), v(4.1, 0.5, 0.0), 0.7).look(1, Prim::Block(v(0.6, 1.9, 6.9)), v(4.15, 0.5, 0.0), Tint::Main);
+            for z in 0..4 { p = p.look(1, Prim::Block(v(0.64, 1.92, 0.5)), v(4.16, 0.5, z as f32 * 1.8 - 2.7), Tint::Hex(0xe8b83c)) }
+            p.hurts(1.6, 0.0).tough(3.6)
+        },
+
+        // ---------------------------------------------------------------- things that throw
+        {
+            // Faces the front with the spoon behind it, so that it comes over the top.
+            let mut p = swinger("catapult", "Catapult", "A spoon on a strong arm. Whatever lies in it goes for a flight.", 30, 5, D::Servo { torque: 5200.0, range: 1.9, speed: 19.0 });
+            for z in [-1, 1] { for x in 4..=5 { p = p.cell(i(x, 0, z), 1) } }
+            p.hit(1, Solid::Block(v(3.0, 0.4, 0.5)), v(2.0, -0.2, 0.0), 1.0).hit(1, Solid::Block(v(2.0, 0.3, 2.8)), v(4.5, -0.3, 0.0), 0.8).hit(1, Solid::Block(v(0.3, 0.7, 2.8)), v(5.4, 0.1, 0.0), 0.8)
+                .look(1, Prim::Block(v(3.4, 0.4, 0.5)), v(2.1, -0.2, 0.0), Tint::Hex(0x9a6a3c)).look(1, Prim::Block(v(2.0, 0.3, 2.8)), v(4.5, -0.3, 0.0), Tint::Main).look(1, Prim::Block(v(0.3, 0.7, 2.8)), v(5.35, 0.1, 0.0), Tint::Main)
+                .look(1, Prim::Block(v(2.0, 0.6, 0.24)), v(4.5, 0.0, 1.3), Tint::Shade).look(1, Prim::Block(v(2.0, 0.6, 0.24)), v(4.5, 0.0, -1.3), Tint::Shade).hurts(1.4, 0.0).tough(2.6)
+        },
+        {
+            let mut p = swinger("pitchfork", "Pitchfork", "Low prongs that slide under, then toss.", 39, 5, D::Servo { torque: 9000.0, range: 1.25, speed: 15.0 });
+            for z in -2..=2 { if z != 0 { p = p.cell(i(2, 0, z), 1) } }
+            for z in [-2, 0, 2] { for x in 2..=5 { p = p.cell(i(x, -1, z), 1) } p = p.hit(1, Solid::Block(v(3.6, 0.3, 0.4)), v(3.8, -1.05, z as f32), 1.0).grip(0.4).look(1, Prim::Cone(0.24, 3.8), v(1.9, -1.05, z as f32), Tint::Metal).look(1, Prim::Block(v(0.4, 1.0, 0.4)), v(2.0, -0.6, z as f32), Tint::Shade) }
+            p.hit(1, Solid::Block(v(0.6, 0.6, 4.6)), v(2.0, 0.0, 0.0), 0.8).look(1, Prim::Block(v(0.6, 0.6, 4.7)), v(2.0, 0.0, 0.0), Tint::Main).look(1, Prim::Block(v(1.4, 0.44, 0.5)), v(1.1, 0.0, 0.0), Tint::Dark).hurts(2.4, 0.4).tough(3.2)
+        },
+        {
+            let mut p = swinger("stinger", "Scorpion Tail", "Comes down from above with a point on it.", 62, 4, D::Servo { torque: 3600.0, range: 1.9, speed: 18.0 });
+            for k in 0..4 { p = p.look(1, Prim::Ball(0.52 - k as f32 * 0.05), v(1.0 + k as f32 * 0.85, 0.0, 0.0), if k % 2 == 0 { Tint::Main } else { Tint::Dark }) }
+            p.cell(i(4, -1, 0), 1).hit(1, Solid::Block(v(3.4, 0.6, 0.6)), v(2.3, 0.0, 0.0), 1.0).hit(1, Solid::Block(v(0.5, 1.5, 0.5)), v(4.0, -0.8, 0.0), 1.6)
+                .look(1, Prim::Cone(0.42, 1.8), v(4.0, 0.2, 0.0), Tint::Metal).turned(Quat::from_rotation_z(-FRAC_PI_2)).hurts(4.6, 0.6).tough(2.8)
+        },
+
+        // ---------------------------------------------------------------- more points
+        {
+            let mut p = new("spike_mat", "Spiked Plate", "For the roof. Nobody flips you twice.", Family::Weapons, 18, IRON).solid(o, i(1, 0, 1), 0, 0.8);
+            for x in 0..2 { for z in 0..2 { p = p.face(i(x, 0, z), IVec3::Y, None).look(0, Prim::Cone(0.36, 0.9), v(x as f32, 0.2, z as f32), Tint::Metal).turned(UP) } }
+            p.hit(0, Solid::Block(v(1.2, 0.6, 1.2)), v(0.5, 0.7, 0.5), 0.3).look(0, Prim::Block(v(1.98, 0.7, 1.98)), v(0.5, -0.14, 0.5), Tint::Main).weighs(0.5).hurts(2.6, 0.6).tough(3.0)
+        },
+        {
+            let mut p = new("horns", "Bull Horns", "Lower your head and charge.", Family::Weapons, 35, [150, 92, 48]).solid(o, i(0, 0, 3), 0, 1.0).cell(i(1, 0, 0), 0).cell(i(1, 0, 3), 0).cell(i(2, 0, 0), 0).cell(i(2, 0, 3), 0);
+            for (z, t) in [(0.0, -0.2), (3.0, 0.2)] { p = p.face(i(0, 0, z as i32), IVec3::X, None).hit(0, Solid::Block(v(2.2, 0.5, 0.5)), v(1.5, 0.1, z), 1.0).look(0, Prim::Cone(0.42, 2.6), v(0.3, 0.0, z - t), Tint::Hex(0xf0e6cc)).turned(Quat::from_rotation_y(-t * 0.5) * Quat::from_rotation_z(0.1)) }
+            p.look(0, Prim::Block(v(0.9, 0.98, 3.98)), v(0.0, 0.0, 1.5), Tint::Main).look(0, Prim::Ball(0.16), v(0.46, 0.2, 1.0), Tint::Glow(0xff4030)).look(0, Prim::Ball(0.16), v(0.46, 0.2, 2.0), Tint::Glow(0xff4030)).weighs(0.8).hurts(3.4, 0.6).tough(3.2)
+        },
+        new("hub_spike", "Hub Spike", "Goes on the end of an axle, outside the wheel. Ask any chariot.", Family::Weapons, 26, IRON).cell(o, 0).cell(i(1, 0, 0), 0).socket(o, &[IVec3::NEG_X], 0).hit(0, Solid::Disc(0.4, 1.0), Vec3::ZERO, 1.0).grip(0.4).hit(0, Solid::Disc(0.22, 1.2), v(1.1, 0.0, 0.0), 1.0).grip(0.4)
+            .look(0, Prim::Gear(0.52, 0.4, 8), v(-0.28, 0.0, 0.0), Tint::Main).look(0, Prim::Cone(0.4, 1.8), v(-0.1, 0.0, 0.0), Tint::Metal).weighs(0.7).hurts(3.0, 5.0).tough(3.0),
+        {
+            let mut p = new("urchin", "Sea Urchin", "Spikes on every side. Build with it carefully.", Family::Weapons, 53, PURPLE).cell(o, 0).socket(o, &crate::grid::DIRS, 0).hit(0, Solid::Ball(0.8), Vec3::ZERO, 1.0).look(0, Prim::Ball(0.52), Vec3::ZERO, Tint::Main);
+            for k in 0..14 { let y = 1.0 - (k as f32 + 0.5) / 7.0; let t = k as f32 * 2.4; let d = v(t.cos() * (1.0 - y * y).sqrt(), y, t.sin() * (1.0 - y * y).sqrt()); p = p.look(0, Prim::Cone(0.16, 0.6), d * 0.4, Tint::Metal).turned(along(d)) }
+            p.weighs(1.0).hurts(3.2, 1.0).tough(3.4)
+        },
 
         // ---------------------------------------------------------------- armour
         plate("plate22", "Armour 2x2", "Three times as tough as a brick, and heavier.", 5, 2, 2),

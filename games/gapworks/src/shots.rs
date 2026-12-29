@@ -33,7 +33,14 @@ pub fn plugin(app: &mut App) {
 }
 
 /// The first recorded winner, part of the way.
-fn moment(n: usize) -> (oz_brick::build::Build, Snap) {
+fn moment(n: usize) -> (Vec<oz_brick::build::Build>, Snap) {
+    if levels::number(n).ring > 0.0 {
+        // Four of the ready-made robots, about to meet.
+        let sim = oz_brick::fighters::duel(levels::number(n), &[n % 12, (n + 1) % 12, (n + 3) % 12, (n + 9) % 12], 1.4);
+        let mut builds: Vec<oz_brick::build::Build> = sim.machines.iter().map(|m| m.build.clone()).collect();
+        for (i, b) in builds.iter_mut().enumerate() { crate::game::dress(b, i as u64) }
+        return (builds, Snap { focus: vec![levels::number(n).start], ..Snap::of(&sim) });
+    }
     let level = levels::number(n);
     let (_, design, style) = proven::all().into_iter().rfind(|w| w.0 as usize == n).expect("a winner");
     let mut build = design.build(n as u8);
@@ -45,7 +52,7 @@ fn moment(n: usize) -> (oz_brick::build::Build, Snap) {
         sim.machines[m].pad = if t < 20 { default() } else { design.pad(style, &sim, m) };
         sim.step();
     }
-    (build, Snap::of(&sim))
+    (vec![build], Snap::of(&sim))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -62,9 +69,9 @@ fn shoot(
     if album.wait == 0 {
         for e in &old { commands.entity(e).despawn() }
         let level = levels::number(n);
-        let (build, snap) = moment(n);
+        let (builds, snap) = moment(n);
         scene::stage(&mut commands, &mut kit, &mut b, level, n as u32);
-        let _ = scene::machine(&mut commands, &mut kit, &mut b, &build, 0);
+        for (i, build) in builds.iter().enumerate() { scene::machine(&mut commands, &mut kit, &mut b, build, i); }
         let focus = snap.focus[0];
         let at = focus + album.from;
         let look = focus + vec3(12.0, 0.0, -8.0);

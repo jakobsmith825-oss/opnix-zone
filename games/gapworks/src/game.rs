@@ -16,7 +16,8 @@ use oz_brick::{
     catalog::def,
     control::{CHANNELS, Channel, Ctl, Mode as ChannelMode, Pad},
     level::Level,
-    levels::{self, custom::{Kind, Plan}},
+    fighters,
+    levels::{self, arenas, custom::{Kind, Plan}},
     part::{Family, Material},
     sim::Event,
 };
@@ -185,6 +186,10 @@ pub enum Act {
     CopyCode,
     /// Race robots, without the internet.
     Robots,
+    /// Fight them.
+    Battle,
+    /// A ready-made robot on the bench.
+    Fighter(usize),
     Robot,
     Kick(u64),
     /// The host puts up one of their own levels.
@@ -218,6 +223,11 @@ pub enum Snd {
     Hook,
     Rocket,
     Kick,
+    Spark(f32),
+    Break,
+    Out,
+    Shot(Vec3),
+    Zap(Vec3),
     Win,
     Fall,
     Star(u8),
@@ -236,6 +246,9 @@ pub struct Result {
     pub shown: f32,
     pub watched: bool,
 }
+
+/// A word that jumps out of the fight at `at`.
+pub struct Pop { pub at: Vec3, pub say: &'static str, pub big: f32, pub colour: u32, pub age: f32, pub life: f32, pub lean: f32 }
 
 #[derive(Resource)]
 pub struct Game {
@@ -288,6 +301,9 @@ pub struct Game {
     pub dev: bool,
     pub dev_panel: bool,
     pub shake: f32,
+    /// Words that jump out of a fight, and how red the edges are after being hurt.
+    pub pops: Vec<Pop>,
+    pub hurt: f32,
     pub focus: bool,
     pub camera: u8,
     pub pad: Pad,
@@ -315,7 +331,7 @@ impl Game {
             screens: vec![Screen::Title], mode: Mode::Story, settings, stories: (0..save::SLOTS).map(save::load_story).collect(), current: None,
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
-            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
+            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
             online_level: 0, countdown: 0, clip: String::new(), last_best: None, heard: 0, recent: Vec::new(), watching: None,
         }
     }
@@ -721,6 +737,23 @@ impl Game {
                 Ok(o) => self.enter_room(o),
                 Err(e) => self.say(e),
             },
+            Act::Battle => match Online::practice(&self.settings, 3) {
+                Ok(mut o) => { if let Some(p) = o.party() { p.set_rules(|r| (r.kind, r.rounds) = (Match::Battle, 3)) } self.enter_room(o) }
+                Err(e) => self.say(e),
+            },
+            Act::Fighter(i) => {
+                let Some(f) = fighters::ALL.get(i) else { return };
+                let b = f.build();
+                if let Some(p) = b.parts.iter().find(|p| !self.bench.owns(p.def())) {
+                    self.sound(Snd::Refuse);
+                    return self.say(format!("It uses a part you do not have here yet: {}", p.def().name));
+                }
+                self.sound(Snd::Place);
+                self.bench.load(b);
+                self.bench.centre();
+                self.act(Act::ToBench);
+                self.say(format!("{} is on the mat. Make it yours! Undo brings back what was there.", f.name));
+            }
             Act::Robot => { let ok = self.online.as_mut().and_then(Online::party).is_some_and(|p| p.add_robot()); self.sound(if ok { Snd::Place } else { Snd::Refuse }) }
             Act::Kick(id) => { self.sound(Snd::Remove); if let Some(o) = &mut self.online { o.kick(id) } }
             Act::Homemade(i) => {
@@ -1017,6 +1050,16 @@ impl Game {
         self.plays += 1;
         let mut p = match &self.course {
             Some(l) if level == OWN => Play::on(self.plays, OWN, self.stage, l.clone(), vec![(b, 0.0)], 0, false),
+            _ if levels::number(level).ring > 0.0 => {
+                // Somebody to try it on; a different one every time.
+                let k = (self.tries as usize + 1) % fighters::ALL.len();
+                let mut other = fighters::ALL[k].build();
+                dress(&mut other, self.plays);
+                let mut p = Play::new(self.plays, level, vec![(b, 0.0), (other, 0.0)], 0, true);
+                p.robots = vec![(1, fighters::ALL[k].trigger)];
+                self.say(format!("Against {}. {}", fighters::ALL[k].name, fighters::ALL[k].blurb));
+                p
+            }
             _ => Play::new(self.plays, level, vec![(b, 0.0)], 0, false),
         };
         if pilot.is_none() {
@@ -1076,6 +1119,9 @@ impl Game {
         self.since_slide += dt;
         self.pad = pad;
         self.shake = (self.shake - dt * 2.5).max(0.0);
+        self.hurt = (self.hurt - dt * 1.8).max(0.0);
+        for p in &mut self.pops { p.age += dt }
+        self.pops.retain(|p| p.age < p.life);
         let shown = self.toasts.len();
         self.toasts.iter_mut().for_each(|t| t.1 -= dt);
         self.toasts.retain(|t| t.1 > 0.0);
@@ -1104,8 +1150,13 @@ impl Game {
         let Some(p) = &self.play else { return };
         if self.driving() && !p.is_remote() && p.me < p.builds.len() {
             let (over, fell, done) = (p.over, p.now.fell[p.me], p.now.finished[p.me].is_some());
-            if done && self.result.is_none() { self.finish() }
-            if done && over > 1.1 { self.go(Screen::Results) }
+            if p.is_battle() {
+                if done && over <= dt * 1.5 { self.sound(Snd::Win); self.say("You win!") }
+                if done && over > 5.0 { self.act(Act::Retry) }
+            } else {
+                if done && self.result.is_none() { self.finish() }
+                if done && over > 1.1 { self.go(Screen::Results) }
+            }
             if fell && over > 0.0 && over <= dt * 1.5 {
                 self.sound(Snd::Fall);
                 if let Some(s) = self.slot_mut() { s.falls += 1 }
@@ -1125,6 +1176,15 @@ impl Game {
     fn hear(&mut self) {
         let Some(p) = &mut self.play else { return };
         let me = p.focus(p.me.min(p.builds.len().saturating_sub(1)));
+        let (mine, battle) = (p.me, p.is_battle());
+        let mut gone = Vec::new();
+        let pop = |pops: &mut Vec<Pop>, at: Vec3, say: &'static str, big: f32, colour: u32| {
+            // One word at a time in one spot.
+            if battle && pops.len() < 7 && !pops.iter().any(|q| q.age < 0.35 && q.at.distance(at) < 6.0 && q.big >= big) {
+                pops.push(Pop { at: at + Vec3::Y * 6.5, say, big, colour, age: 0.0, life: if big > 1.3 { 1.5 } else { 0.8 }, lean: ((at.x * 7.3 + at.z * 3.1).sin()) * 0.22 })
+            }
+        };
+        let words = |at: Vec3, all: &[&'static str]| all[(at.x * 13.7 + at.z * 5.3).abs() as usize % all.len()];
         for e in std::mem::take(&mut p.events) {
             let (s, at) = match e {
                 Event::Hit { at, force, .. } if force > 1.5 => {
@@ -1136,9 +1196,33 @@ impl Game {
                 Event::Grapple { at, .. } => (Snd::Hook, at),
                 Event::Rocket { at } => (Snd::Rocket, at),
                 Event::Kick { at } => (Snd::Kick, at),
+                Event::Spark { at, force } => {
+                    if force > 14.0 {
+                        pop(&mut self.pops, at, words(at, &["Wham!", "Clang!", "Bonk!", "Pow!"]), 0.8, 0xffffff);
+                        if at.distance(me) < 14.0 { self.shake = (self.shake + 0.3).min(1.0) }
+                    }
+                    (Snd::Spark(force), at)
+                }
+                Event::Break { at, machine } => {
+                    pop(&mut self.pops, at, words(at, &["Crunch!", "Snap!", "Crack!", "Rip!", "Smash!"]), 1.1, if machine == mine { 0xff6a50 } else { 0xffcc22 });
+                    if machine == mine { self.hurt = 1.0 }
+                    if at.distance(me) < 16.0 { self.shake = (self.shake + 0.5).min(1.0) }
+                    (Snd::Break, at)
+                }
+                Event::Out { at, machine } => {
+                    self.shake = 1.0;
+                    if battle { pop(&mut self.pops, at, if machine == mine { "Ouch!" } else { "Knock-out!" }, 1.9, 0xff8a28); gone.push(machine) }
+                    (Snd::Out, at)
+                }
+                Event::Shot { from, to, .. } => (Snd::Shot(to), from),
+                Event::Zap { from, to } => (Snd::Zap(to), from),
                 _ => continue,
             };
             if self.sounds.len() < 24 { self.sounds.push((s, Some(at))) }
+        }
+        for m in gone.into_iter().filter(|m| *m != mine) {
+            let name = self.online.as_ref().and_then(|o| o.room.players.iter().find(|q| q.machine.map(|k| k as usize) == Some(m)).map(|q| q.name.clone())).or_else(|| self.play.as_ref().and_then(|p| p.builds.get(m)).map(|b| b.name.clone()));
+            if let Some(n) = name { self.say(format!("{n} is out!")) }
         }
     }
 
@@ -1178,7 +1262,12 @@ impl Game {
         let Some(p) = self.online.as_mut().and_then(Online::party) else { return };
         let step = |v: u16, by: i32, size: i32, lo: i32, hi: i32| (v as i32 + by * size).clamp(lo, hi) as u16;
         p.set_rules(|r| match which {
-            0 => { let i = Match::ALL.iter().position(|m| *m == r.kind).unwrap_or(0) as i32; r.kind = Match::ALL[(i + by).rem_euclid(3) as usize] }
+            0 => { let i = Match::ALL.iter().position(|m| *m == r.kind).unwrap_or(0) as i32; r.kind = Match::ALL[(i + by).rem_euclid(Match::ALL.len() as i32) as usize] }
+            1 if r.kind == Match::Battle => {
+                let n = arenas::all().len() as i32 + 1;
+                let at = (if r.level == 0 { 0 } else { r.level as i32 - arenas::FIRST as i32 + 1 } + by).rem_euclid(n);
+                r.level = if at == 0 { 0 } else { (arenas::FIRST as i32 + at - 1) as u8 };
+            }
             1 => r.level = (if r.level == crate::net::HOMEMADE { 0 } else { r.level as i32 } + by).rem_euclid(levels::all().len() as i32 + 1) as u8,
             2 => r.rounds = step(r.rounds as u16, by, 1, 1, 20) as u8,
             3 => r.build_time = step(r.build_time, by, 30, 30, 1200),
@@ -1263,7 +1352,8 @@ impl Game {
                     let owned = self.owned();
                     self.open_bench(if keep.parts.iter().all(|p| p.def().unlock <= owned) { keep } else { Bench::default().build });
                     self.jump(&[Screen::Room, Screen::Bench]);
-                    self.say(format!("Round {}: {}", round.1, self.here().name));
+                    let bare = self.here().ring > 0.0 && self.bench.build.parts.is_empty();
+                    self.say(format!("Round {}: {}{}", round.1, self.here().name, if bare { ". Ready-made robots are in the Garage" } else { "" }));
                     self.sound(Snd::Go);
                 }
                 Phase::Drive => { self.countdown = -1; self.jump(&[Screen::Room, Screen::Drive]) }

@@ -31,7 +31,9 @@ const WATER: usize = 1;
 const FIRE: usize = 2;
 const SMOKE: usize = 3;
 /// From here on: paper of many colours.
-const PAPER: usize = 4;
+const SPARK: usize = 4;
+const BOLT: usize = 5;
+const PAPER: usize = 6;
 const MOST: usize = 400;
 
 impl FromWorld for Dust {
@@ -42,6 +44,7 @@ impl FromWorld for Dust {
         let mut looks = vec![
             m.add(soft(Color::srgba(0.86, 0.80, 0.70, 0.55))), m.add(StandardMaterial { perceptual_roughness: 0.1, ..soft(Color::srgba(0.75, 0.92, 1.0, 0.75)) }),
             m.add(StandardMaterial { emissive: LinearRgba::rgb(9.0, 3.4, 0.6), ..soft(Color::srgb(1.0, 0.6, 0.15)) }), m.add(soft(Color::srgba(0.8, 0.8, 0.82, 0.35))),
+            m.add(StandardMaterial { emissive: LinearRgba::rgb(14.0, 9.0, 2.6), ..soft(Color::srgb(1.0, 0.9, 0.5)) }), m.add(StandardMaterial { emissive: LinearRgba::rgb(5.0, 4.0, 16.0), ..soft(Color::srgb(0.8, 0.8, 1.0)) }),
         ];
         for c in [0xe2_3b_2e, 0xf5_c5_2a, 0x1f_7a_c8, 0x2f_9e_58, 0xf0_7c_1e, 0xe9_5a_9c, 0xff_ff_ff_u32] { looks.push(m.add(StandardMaterial { base_color: crate::scene::hex(c).into(), perceptual_roughness: 0.5, cull_mode: None, ..default() })) }
         Self { rng: Rng::new(5), cube, looks, since: 0.0 }
@@ -50,7 +53,7 @@ impl FromWorld for Dust {
 
 pub fn plugin(app: &mut App) {
     if crate::shots::wanted().is_some() { return }
-    app.init_resource::<Dust>().add_systems(Update, (warm, spray, fly, strings).chain().after(crate::drive::drive));
+    app.init_resource::<Dust>().add_event::<Glare>().add_systems(Update, (warm, spray, glare, fly, strings).chain().after(crate::drive::drive));
 }
 
 /// One speck of everything while the curtain is down, so that nothing is drawn for the first
@@ -66,7 +69,7 @@ fn warm(mut commands: Commands, d: Res<Dust>, v: Res<crate::drive::View>, eye: Q
 }
 
 /// Turns what was heard into something to see, before the speakers take it.
-pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time: Res<Time>, there: Query<(), With<Bit>>) {
+pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time: Res<Time>, there: Query<(), With<Bit>>, mut flashes: EventWriter<Glare>) {
     let d = &mut *d;
     let calm = game.settings.calm;
     let mut room = MOST.saturating_sub(there.iter().count());
@@ -86,12 +89,39 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
         }
     };
     let Some(p) = game.play.as_ref().filter(|_| matches!(game.screen(), Screen::Drive | Screen::Results)) else { return };
+    let mut lit: Vec<(Vec3, f32)> = Vec::new();
+    let mut flash = |at: Vec3, bright: f32| if !calm { lit.push((at, bright)) };
     for (s, at) in &game.sounds {
         match (s, at) {
             (Snd::Hit(f), Some(at)) if *f > 14.0 => toss(d, ((f * 0.2) as usize).min(14), DUST, *at, Vec3::Y * 2.0, 4.0, 0.34, 0.6, 6.0, 3.0),
             (Snd::Splash, Some(at)) => toss(d, 34, WATER, *at, Vec3::Y * 13.0, 7.0, 0.34, 0.9, 38.0, 0.2),
             (Snd::Kick, Some(at)) => toss(d, 10, SMOKE, *at, Vec3::ZERO, 8.0, 0.6, 0.5, 0.0, 4.0),
             (Snd::Hook, Some(at)) => toss(d, 6, FIRE, *at, Vec3::Y * 3.0, 6.0, 0.14, 0.4, 30.0, 0.0),
+            (Snd::Spark(f), Some(at)) => toss(d, ((f * 0.5) as usize).clamp(2, 9), SPARK, *at, Vec3::Y * 5.0, 13.0, 0.17, 0.35, 34.0, 0.5),
+            (Snd::Break, Some(at)) => {
+                flash(*at, 9e5);
+                toss(d, 20, SPARK, *at, Vec3::Y * 9.0, 20.0, 0.26, 0.7, 34.0, 0.4);
+                toss(d, 10, SMOKE, *at, Vec3::Y * 3.0, 5.0, 0.9, 0.8, -3.0, 2.0);
+                // Studs and splinters.
+                toss(d, 14, PAPER, *at, Vec3::Y * 11.0, 13.0, 0.42, 1.3, 32.0, 0.2);
+            }
+            (Snd::Out, Some(at)) => {
+                flash(*at, 4e6);
+                toss(d, 34, FIRE, *at, Vec3::Y * 9.0, 17.0, 1.1, 0.6, 0.0, 2.6);
+                toss(d, 24, SMOKE, *at, Vec3::Y * 9.0, 8.0, 1.8, 1.7, -5.0, 1.4);
+                toss(d, 30, PAPER, *at, Vec3::Y * 20.0, 17.0, 0.5, 1.7, 32.0, 0.2);
+                // A ring that runs out over the ground.
+                for k in 0..30 { let t = k as f32 * std::f32::consts::TAU / 30.0; toss(d, 1, SPARK, *at, vec3(t.cos(), 0.04, t.sin()) * 34.0, 0.6, 0.4, 0.45, 0.0, 1.5) }
+            }
+            (Snd::Shot(to) | Snd::Zap(to), Some(at)) => {
+                let bolt = matches!(s, Snd::Zap(_));
+                flash(*at, 5e5);
+                let n = (at.distance(*to) / 0.9).ceil().min(60.0);
+                for k in 0..n as usize { let p = at.lerp(*to, k as f32 / n); let off = if bolt { vec3(0.0, (k as f32 * 2.3).sin(), (k as f32 * 3.1).cos()) * 0.45 } else { Vec3::ZERO }; toss(d, 1, if bolt { BOLT } else { SPARK }, p + off, Vec3::ZERO, 0.0, if bolt { 0.36 } else { 0.22 }, if bolt { 0.4 } else { 0.16 }, 0.0, 0.0) }
+                if !bolt { let far = at.distance(*to); toss(d, 1, DUST, *at, (*to - *at) / (far / 170.0).max(0.05), 0.0, 0.9, (far / 170.0).max(0.05), 0.0, 0.0) }
+                toss(d, 5, SMOKE, *at, (*to - *at).normalize_or_zero() * 8.0, 3.0, 0.6, 0.5, -2.0, 3.0);
+            }
+            (Snd::Win, _) if p.is_battle() => toss(d, 120, PAPER, p.focus(p.me) + Vec3::Y * 4.0, Vec3::Y * 24.0, 15.0, 0.5, 2.8, 22.0, 1.3),
             (Snd::Win, _) => {
                 let goal = (p.course.goal.lo + p.course.goal.hi) * 0.5;
                 for z in [-9.0, 9.0] { toss(d, 90, PAPER, vec3(goal.x, p.course.goal.lo.y + 1.0, goal.z + z), vec3(0.0, 26.0, -z * 0.7), 9.0, 0.5, 2.8, 22.0, 1.3) }
@@ -99,19 +129,24 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
             _ => {}
         }
     }
+    for (at, bright) in lit.into_iter().take(3) { flashes.write(Glare(at, bright)); }
     // Rockets and fans that are on blow all the time.
     d.since += time.delta_secs();
     if d.since < 0.03 || p.paused { return }
     // As thick on a slow computer: what a long frame missed is already on its way.
     let puffs = ((d.since / 0.03) as usize).min(8);
     d.since = 0.0;
+    for (m, health) in p.now.health.iter().enumerate() {
+        if *health < 0.45 && d.rng.range(0.0, 1.0) > *health * 1.6 { toss(d, 1, SMOKE, p.focus(m) + Vec3::Y * 1.5, Vec3::Y * 7.0, 2.0, if *health <= 0.0 { 1.5 } else { 0.9 }, 1.3, -3.0, 1.0) }
+    }
     for (m, b) in p.builds.iter().enumerate() {
         for (i, part) in b.parts.iter().enumerate() {
-            let fire = match part.def().device { Some(Device::Rocket { .. }) => true, Some(Device::Fan { water: true, .. }) => false, _ => continue };
+            let fire = match part.def().device { Some(Device::Rocket { .. } | Device::Torch { .. }) => true, Some(Device::Fan { water: true, .. }) => false, _ => continue };
             let push = p.now.inputs.get(m).and_then(|v| v.get(i)).copied().unwrap_or(0.0);
             if push.abs() < 0.1 { continue }
             let Some(body) = p.body_of.get(m).and_then(|b| b.get(i)).map(|b| p.body(m, b[0])) else { continue };
-            let back = body.rot * part.orient().applyf(Vec3::NEG_X) * push.signum();
+            let torch = matches!(part.def().device, Some(Device::Torch { .. }));
+            let back = body.rot * part.orient().applyf(if torch { Vec3::X } else { Vec3::NEG_X }) * push.signum();
             let at = body.at + body.rot * part.centre() + back * 1.2;
             if fire {
                 for k in 0..puffs {
@@ -122,6 +157,23 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
             }
             else if p.course.water.iter().any(|w| at.cmpge(w.lo).all() && at.cmple(w.hi + Vec3::Y).all()) { toss(d, puffs, WATER, at, back * 8.0 + Vec3::Y * 5.0, 3.0, 0.28, 0.5, 30.0, 0.5) }
         }
+    }
+}
+
+/// A short, bright light at a place.
+#[derive(Event)]
+pub struct Glare(Vec3, f32);
+#[derive(Component)]
+struct Lit(f32, f32);
+
+fn glare(mut commands: Commands, time: Res<Time>, mut new: EventReader<Glare>, mut old: Query<(Entity, &mut Lit, &mut PointLight)>) {
+    for (e, mut l, mut light) in &mut old {
+        l.0 -= time.delta_secs() * 5.0;
+        if l.0 <= 0.0 { commands.entity(e).despawn(); continue }
+        light.intensity = l.1 * l.0 * l.0;
+    }
+    for g in new.read() {
+        commands.spawn((Stage, Lit(1.0, g.1), PointLight { color: Color::srgb(1.0, 0.75, 0.4), intensity: g.1, range: 60.0, ..default() }, Transform::from_translation(g.0 + Vec3::Y * 3.0)));
     }
 }
 

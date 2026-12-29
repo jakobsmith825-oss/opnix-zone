@@ -85,7 +85,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, (crate::font::install, tags::setup))
         .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystem).before(UiSystem::Focus))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
-        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
+        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
 }
 
 fn ctrl(k: &ButtonInput<KeyCode>) -> bool {
@@ -328,7 +328,7 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
         for (i, build) in p.builds.iter().enumerate() {
             for (part, body) in scene::machine(commands, kit, b, build, i) {
                 let q = &build.parts[part];
-                table::stickers(commands, b, tints, q, Transform::from_translation(q.at.as_vec3()).with_rotation(q.orient().quat()), body);
+                table::stickers(commands, b, tints, q, scene::Half(i, part, 0), Transform::from_translation(q.at.as_vec3()).with_rotation(q.orient().quat()), body);
             }
         }
         if s.ghost && !p.is_remote() && p.pilot.is_none() && let Some(best) = game.best.get(&p.level) { scene::ghost(commands, kit, b, best) }
@@ -490,7 +490,7 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         }
         if let Some(p) = run.filter(|_| way == 4) {
             // Stands still and sees it all.
-            let (a, b) = (p.course.start, p.course.goal.lo);
+            let (a, b) = if p.is_battle() { let out = Vec3::X * p.course.ring * 1.6; (p.course.start - out, p.course.start + out) } else { (p.course.start, p.course.goal.lo) };
             o.focus = o.focus.lerp((a + b) * 0.5, 1.0 - (-4.0 * dt).exp());
             if p.now.time < 0.1 { o.far = ((b.x - a.x).abs() * 0.95 + 45.0).min(140.0) }
         } else if let Some(p) = run {

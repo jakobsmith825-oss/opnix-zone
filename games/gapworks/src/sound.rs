@@ -67,6 +67,11 @@ fn voice(s: Snd) -> (Clip, f32, f32, bool) {
         Snd::Hook => (Clip::Hook, 0.7, 1.0, false),
         Snd::Rocket => (Clip::Rocket, 0.8, 1.0, false),
         Snd::Kick => (Clip::Punch, 0.9, 1.0, false),
+        Snd::Spark(f) => (Clip::Grind, (f / 26.0).clamp(0.12, 0.6), 1.2 - (f / 120.0).min(0.3), false),
+        Snd::Break => (Clip::Shatter, 1.0, 1.0, false),
+        Snd::Out => (Clip::Boom, 1.0, 1.0, false),
+        Snd::Shot(_) => (Clip::Shot, 0.8, 1.0, false),
+        Snd::Zap(_) => (Clip::Zap, 0.8, 1.0, false),
         Snd::Win => (Clip::Win, 0.8, 1.0, false),
         Snd::Fall => (Clip::Fall, 0.5, 1.0, false),
         Snd::Star(n) => (Clip::Bell, 0.7, [1.0, 1.26, 1.5][(n.max(1) as usize - 1).min(2)], false),
@@ -129,6 +134,7 @@ fn motor(mut commands: Commands, game: Res<Game>, time: Res<Time>, speakers: Res
 fn wanted(game: &Game) -> Song {
     if game.mode == Mode::Online && game.screens.contains(&Screen::Room) && !matches!(game.screen(), Screen::Bench) { return Song::Party }
     if let Some(p) = game.play.as_ref().filter(|_| game.screens.contains(&Screen::Drive)) {
+        if p.is_battle() { return Song::Battle }
         return if matches!(p.course.place, Place::Garage | Place::Workshop | Place::Museum | Place::Attic | Place::Moon | Place::Winter) { Song::Dusk } else { Song::Sunny };
     }
     if game.screens.contains(&Screen::Bench) || game.screens.contains(&Screen::Maker) { Song::Bench } else { Song::Title }

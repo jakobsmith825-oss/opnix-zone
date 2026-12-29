@@ -4,7 +4,18 @@
 use crate::{drive::View, game::{Game, Screen}, ui::*};
 use crate::{lobby, net::Phase};
 use bevy::prelude::*;
-use oz_brick::{build::Source, control::Ctl};
+use oz_brick::{build::Source, control::Ctl, sim::{Out, PATIENCE}};
+
+/// A bar showing what is left of machine `m`.
+fn health(q: &mut Pen, m: usize, wide: f32, high: f32) {
+    q.node(Node { width: px(wide), height: px(high), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| {
+        q.c.spawn((Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), BorderRadius::MAX, Live::Health(m)));
+    });
+}
+
+fn why(o: Option<Out>) -> &'static str {
+    match o { Some(Out::Broken) => "broken", Some(Out::Gone) => "thrown out", Some(Out::Still) => "counted out", None => "out" }
+}
 
 #[derive(Component)]
 pub struct Hud;
@@ -19,6 +30,8 @@ pub enum Live {
     Cap(Vec<Ctl>),
     /// How far somebody in the round has got.
     Racer(usize),
+    /// What is left of a machine in a battle.
+    Health(usize),
 }
 
 /// Short enough for a keycap.
@@ -45,7 +58,11 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     let race = g.online.as_ref().filter(|o| o.room.phase == Phase::Drive);
     let count = race.map_or(0, |_| g.countdown.clamp(-1, 9));
     let state = race.map(|_| (play.me, count, play.now.finished.clone(), play.now.fell.clone(), play.now.time < 0.8));
-    let now = format!("{} {} {} {fell} {done:?} {state:?} {}", play.id, v.help, v.pad, play.paused);
+    let battle = play.is_battle();
+    // Seconds left to move, once it gets serious.
+    let still = play.now.idle.get(play.me).filter(|i| battle && !fell && done.is_none() && **i > PATIENCE * 0.45).map(|i| (PATIENCE - i).ceil().max(0.0) as i32);
+    let outs = if battle { format!("{:?} {still:?}", play.now.out) } else { String::new() };
+    let now = format!("{} {} {} {fell} {done:?} {state:?} {} {outs}", play.id, v.help, v.pad, play.paused);
     if now == *was { return }
     *was = now;
     for e in &old { commands.entity(e).despawn() }
@@ -61,7 +78,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             for x in [10.0, 42.0] {
                 q.node(Node { position_type: PositionType::Absolute, left: px(x), top: px(-7.0), width: px(22.0), height: px(8.0), ..default() }, (BackgroundColor(YELLOW), BorderRadius::top(px(4.0))), |_| {});
             }
-            q.text(if play.level == crate::maker::OWN { "★".to_string() } else { play.level.to_string() }, 38.0, INK);
+            q.text(if play.level == crate::maker::OWN { "★".to_string() } else if battle { "vs".to_string() } else { play.level.to_string() }, 38.0, INK);
         });
         p.plate(padded(column(3.0), 18.0, 10.0), PLATE, |q| {
             q.text(level.name.clone(), 28.0, INK);
@@ -72,6 +89,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     put(Node { width: Val::Percent(100.0), top: px(20.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
         p.plate(Node { align_items: AlignItems::Center, width: px(230.0), ..padded(column(6.0), 20.0, 8.0) }, PLATE, |q| {
             q.text("0.0", 38.0, INK).insert(Live::Clock);
+            if battle { return health(q, play.me, 190.0, 16.0) }
             q.node(Node { width: Val::Percent(100.0), height: px(10.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| {
                 q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), BorderRadius::MAX, Live::Way));
             });
@@ -87,6 +105,10 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
                 q.row(9.0, |q| {
                     lobby::brick(q, lobby::paint(player.paint), 22.0);
                     q.text(player.name.as_str(), 17.0, INK).insert(Node { width: px(112.0), ..default() });
+                    if battle {
+                        if play.now.fell.get(m) == Some(&true) { q.text(why(play.now.out.get(m).copied().flatten()), 17.0, RED).insert(Node { width: px(110.0), ..default() }); } else { health(q, m, 110.0, 12.0) }
+                        return;
+                    }
                     if let Some(t) = play.now.finished.get(m).copied().flatten() { q.text(format!("✓ {t:.1}"), 18.0, GREEN).insert(Node { width: px(110.0), ..default() }); }
                     else if play.now.fell.get(m) == Some(&true) { q.text("fell", 17.0, RED).insert(Node { width: px(110.0), ..default() }); }
                     else { q.node(Node { width: px(110.0), height: px(9.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| { q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(lobby::paint(player.paint)), BorderRadius::MAX, Live::Racer(m))); }); }
@@ -108,6 +130,15 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     }
     put(Node { right: px(22.0), top: px(20.0), ..default() }, &mut |p| {
         if race.is_some() { return }
+        if battle {
+            p.plate(padded(column(8.0), 16.0, 12.0), PLATE, |q| for m in (0..play.builds.len()).filter(|m| *m != play.me) {
+                q.row(9.0, |q| {
+                    q.text(play.builds[m].name.as_str(), 18.0, INK).insert(Node { min_width: px(90.0), ..default() });
+                    if play.now.fell[m] { q.text(why(play.now.out.get(m).copied().flatten()), 17.0, RED); } else { health(q, m, 150.0, 12.0) }
+                });
+            });
+            return;
+        }
         p.plate(padded(column(6.0), 18.0, 12.0), PLATE, |q| for (what, won) in &stars {
             q.row(10.0, |q| {
                 q.text(if *won { "★" } else { "☆" }, 22.0, if *won { GOLD } else { SOFT });
@@ -140,14 +171,25 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             q.row(4.0, |q| for (caps, what) in brief { q.hint(caps, what) });
         });
     });
+    if let Some(s) = still {
+        put(Node { width: Val::Percent(100.0), top: Val::Percent(24.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
+            p.plate(padded(column(4.0), 34.0, 14.0), YELLOW, |q| { q.text(format!("Keep moving!  {s}"), 30.0, INK); });
+        });
+    }
+    if battle && let Some(m) = done.is_none().then(|| play.now.finished.iter().position(Option::is_some)).flatten().or(done.map(|_| play.me)) {
+        let name = race.and_then(|o| o.room.players.iter().find(|p| p.machine.map(|k| k as usize) == Some(m))).map_or(play.builds[m].name.clone(), |p| p.name.clone());
+        put(Node { width: Val::Percent(100.0), top: Val::Percent(38.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
+            p.plate(padded(column(4.0), 44.0, 18.0), GREEN, |q| { q.text(format!("{name} is the last one standing!"), 34.0, Color::WHITE); });
+        });
+    }
     if fell && done.is_none() {
         put(Node { width: Val::Percent(100.0), top: Val::Percent(27.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
-            p.plate(padded(column(8.0), 40.0, 18.0), PLATE, |q| { q.text("Down it goes!", 34.0, RED); });
+            p.plate(padded(column(8.0), 40.0, 18.0), PLATE, |q| { let say = if !battle { "Down it goes!" } else { match play.now.out.get(play.me).copied().flatten() { Some(Out::Broken) => "Broken!", Some(Out::Still) => "Counted out", _ => "Thrown out!" } }; q.text(say, 34.0, RED); });
         });
     }
 }
 
-pub fn tick(g: Res<Game>, mut live: Query<(&Live, Option<&mut Text>, &mut Node, Option<&mut BackgroundColor>)>) {
+pub fn tick(g: Res<Game>, time: Res<Time>, mut live: Query<(&Live, Option<&mut Text>, &mut Node, Option<&mut BackgroundColor>)>) {
     let Some(play) = &g.play else { return };
     let level = &*play.course;
     let pad = play.sim.as_ref().and_then(|s| s.machines.get(play.me)).map(|m| m.pad).unwrap_or(g.pad);
@@ -167,6 +209,14 @@ pub fn tick(g: Res<Game>, mut live: Query<(&Live, Option<&mut Text>, &mut Node, 
                 let from = level.start.x;
                 let way = play.now.focus.get(*m).map_or(0.0, |f| ((f.x - from) / (level.goal.lo.x - from)).clamp(0.0, 1.0));
                 node.width = Val::Percent((way * 200.0).round() / 2.0);
+            }
+            Live::Health(m) => {
+                let h = play.now.health.get(*m).copied().unwrap_or(1.0);
+                // What is lost shines white for a moment while it runs out.
+                let (was, now) = (if let Val::Percent(w) = node.width { w } else { 100.0 }, (h * 200.0).round() / 2.0);
+                let shown = (was - time.delta_secs() * 45.0).max(now);
+                if shown != was { node.width = Val::Percent(shown) }
+                if let Some(mut c) = colour { c.set_if_neq(BackgroundColor(if shown > now + 1.0 { Color::WHITE } else if h > 0.6 { GREEN } else if h > 0.3 { YELLOW } else { RED })); }
             }
             Live::Cap(controls) => {
                 let on = controls.iter().any(|c| pad.get(*c) > 0.1);

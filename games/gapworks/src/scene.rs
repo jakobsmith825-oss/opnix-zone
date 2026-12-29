@@ -42,6 +42,10 @@ pub enum Moves {
     Ghost(usize),
 }
 
+/// Half of a part of a machine: which machine, part and half. In a battle it can come off.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Half(pub usize, pub usize, pub usize);
+
 pub struct Bench<'a> {
     pub meshes: &'a mut Assets<Mesh>,
     pub materials: &'a mut Assets<StandardMaterial>,
@@ -257,7 +261,7 @@ pub fn course(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Lev
     for x in &set.supports { still.bit(x, false) }
     let (lo, hi) = (level.goal.lo, level.goal.hi);
     // The workbench is a place too, but nothing finishes there.
-    if hi.x > lo.x {
+    if hi.x > lo.x && level.ring == 0.0 {
         // The finish: a chequered band and a flag.
         let n = ((hi.z - lo.z) / 2.0).floor() as i32;
         for i in 0..n {
@@ -399,7 +403,7 @@ pub fn machine(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, build: &Bu
         for node in 0..part.def().nodes {
             for (s, mesh) in kit.part(b, part.kind, node) {
                 let look = kit.skin(b, s, part.colour, part.material, part.finish);
-                commands.spawn((Mesh3d(mesh), MeshMaterial3d(look), at, ChildOf(bodies[skeleton.body[p][node as usize]])));
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(look), at, Half(number, p, node as usize), ChildOf(bodies[skeleton.body[p][node as usize]])));
             }
         }
     }
@@ -416,6 +420,23 @@ pub fn ghost(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, best: &crate
         for node in 0..part.def().nodes {
             for (_, mesh) in kit.part(b, part.kind, node) { commands.spawn((Mesh3d(mesh), MeshMaterial3d(look.clone()), seat, NotShadowCaster, NotShadowReceiver, ChildOf(bodies[at[node as usize]]))); }
         }
+    }
+}
+
+/// Hands parts that came off to the bodies they belong to now.
+pub fn come_off(mut commands: Commands, game: Option<Res<crate::game::Game>>, mut seen: Local<(u64, u32)>, bodies: Query<(Entity, &Moves)>, halves: Query<(Entity, &Half, &ChildOf)>) {
+    let Some(p) = game.as_ref().and_then(|g| g.play.as_ref()) else { return };
+    let now = (p.id, p.breaks);
+    if now == *seen { return }
+    if p.breaks == 0 { *seen = now; return }
+    let mut at: HashMap<(usize, usize), Entity> = bodies.iter().filter_map(|(e, m)| if let Moves::Body(m, i) = m { Some(((*m, *i), e)) } else { None }).collect();
+    // The scene is not up yet.
+    if at.is_empty() { return }
+    *seen = now;
+    for (e, h, parent) in &halves {
+        let Some(body) = p.body_of.get(h.0).and_then(|m| m.get(h.1)).and_then(|q| q.get(h.2)) else { continue };
+        let to = *at.entry((h.0, *body)).or_insert_with(|| commands.spawn((Stage, Moves::Body(h.0, *body), place(&p.body(h.0, *body)), Visibility::default())).id());
+        if parent.parent() != to { commands.entity(e).insert(ChildOf(to)); }
     }
 }
 
@@ -447,7 +468,7 @@ impl Ready {
 pub fn plugin(app: &mut App) {
     use bevy::render::{Render, RenderApp, render_resource::PipelineCache};
     let ready = Ready::default();
-    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, drift);
+    app.insert_resource(ready.clone()).init_resource::<Kit>().add_systems(Update, (drift, come_off.after(crate::drive::drive)));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render.insert_resource(ready).add_systems(Render, |cache: Res<PipelineCache>, ready: Res<Ready>| {
             let busy = cache.waiting_pipelines().next().is_some();

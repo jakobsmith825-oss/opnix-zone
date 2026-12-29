@@ -68,7 +68,9 @@ bricks, beams, plates and slopes | wheels, treads, skis, casters | axles,
 gears, pulleys, differential, worm drive | motors, servos, pistons, winches,
 fans, rockets | hinges, ball joints, sliders, shocks | ropes, hooks, magnets,
 grapples, sticky pads | receiver, batteries, sensors, logic | weights,
-balloons, floats | seats, lights, stickers and other show parts.
+balloons, floats | weapons: saws, drums, hammers, axes, flippers, jaws, spikes,
+rams, torches, cannons | armour: plates, wedges, bumpers, shields, cages,
+menders | seats, lights, stickers and other show parts.
 
 Structure and wheels can be made of **plastic, wood, steel, rubber, foam or
 glide**: weight, grip, bounce and float are all real physics numbers. Every
@@ -76,8 +78,9 @@ piece can have its own colour, finish and stickers.
 
 ## Levels
 
-Eighty-five levels in furnished places five levels long, from the bedroom
-desks to the party table, the attic and the moon. The set (`scenery.rs`) never
+A hundred levels in twenty furnished places five levels long, from the bedroom
+desks to the party table, the moon, the lake, the front yard and the
+living-room floor. The set (`scenery.rs`) never
 reaches into the driving lane, and it is solid: a machine that falls lands on
 what is there. Obstacles: gaps, steps, steep and slippery slopes, low ceilings,
 rubble, swinging bridges, moving lifts, fans and wind, conveyors, buttons and
@@ -100,7 +103,17 @@ played by a whole room at once: the host's own level is sent to everyone.
 
 ## Modes
 
-Story, Creative (everything unlocked, any level), and Play together.
+Story, Creative (everything unlocked, any level), Battle robots, and Play
+together.
+
+**Battles** (`oz_brick::sim::battle`). Two to eight machines in an arena, and the
+last one standing wins. How hard two parts meet, and how fast a blade turns,
+decides the damage; every part can take so much, then it breaks off together
+with whatever only it held on. A machine is out when its receiver breaks, when it
+leaves the arena, or when it has not moved for twelve seconds. There are twelve
+arenas, twelve ready-made robots (`fighters.rs`) to fight or to take apart, and
+all parts are unlocked. Battles run alone against robots or in online rooms.
+`cargo run --release -p oz_brick --example arena` prints a tournament.
 
 A room has eight seats. The host picks the game, level (or a surprise), rounds,
 times and rules; robots can fill seats, so it can be played alone too. Everyone

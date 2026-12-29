@@ -102,7 +102,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Battle robots", Act::Battle, PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -177,8 +177,8 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         p.plate(Node { column_gap: px(8.0), padding: pad(8.0, 8.0), ..default() }, PLATE, |p| {
             p.node(column(3.0), (), |p| for f in Family::ALL {
                 let icon = l.icons.part(l.images, kind(emblem(f)));
-                p.button(Act::Drawer(f), Node { flex_direction: FlexDirection::Column, width: px(86.0), height: px(64.0), ..default() }, if b.drawer == f && g.find.is_empty() { YELLOW } else { NONE }, |p| {
-                    p.node(Node { width: px(40.0), height: px(40.0), ..default() }, ImageNode::new(icon), |_| {});
+                p.button(Act::Drawer(f), Node { flex_direction: FlexDirection::Column, width: px(86.0), height: px(55.0), ..default() }, if b.drawer == f && g.find.is_empty() { YELLOW } else { NONE }, |p| {
+                    p.node(Node { width: px(33.0), height: px(33.0), ..default() }, ImageNode::new(icon), |_| {});
                     p.text(f.name(), 13.0, INK);
                 });
             });
@@ -231,7 +231,8 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         }
         p.plate(padded(row(8.0), 10.0, 8.0), PLATE, |p| {
             let all = levels::all().len();
-            let own = g.level == OWN || g.mode == Mode::Online;
+            let arena = g.here().ring > 0.0;
+            let own = g.level == OWN || arena || g.mode == Mode::Online;
             if g.mode != Mode::Story && !own { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
             let say = if own { g.here().name.to_string() } else if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
             p.button(if g.mode == Mode::Online { Act::None } else { Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }) }, Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
@@ -393,10 +394,21 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             title(p, if s == Screen::Story { "Where to?" } else { "Levels" });
             let online = g.mode == Mode::Online;
             let picked = if online { g.online.as_ref().map_or(0, |o| o.room.rules.level as usize) } else { g.level };
+            let battle = online && g.online.as_ref().is_some_and(|o| o.room.rules.kind == crate::net::Match::Battle);
             p.node(Node { column_gap: px(24.0), ..default() }, (), |p| {
                 let down = l.icons.down.get(&(1, 0)).copied().unwrap_or(0.0);
                 p.c.spawn((rolling(1, Node { width: px(560.0), height: px(560.0), ..column(8.0) }, down), Tab(0))).with_children(|c| {
                     let mut p = Pen { c };
+                    if battle || g.mode == Mode::Creative {
+                        p.text(if battle { "Where to fight" } else { "Arenas, with somebody to fight" }, 17.0, SOFT);
+                        for (i, pair) in levels::arenas::all().chunks(2).enumerate() {
+                            p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
+                                let n = levels::arenas::FIRST + i * 2 + k;
+                                p.button(Act::Level(n), Node { width: px(262.0), height: px(46.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| { p.text(a.name.clone(), 18.0, INK); });
+                            });
+                        }
+                        if battle { return }
+                    }
                     for (i, place) in levels::all().chunks(5).enumerate() {
                         p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| {
                             p.text(place[0].place.name(), 17.0, INK).insert(Node { width: px(170.0), ..default() });
@@ -416,13 +428,18 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 p.node(Node { width: px(330.0), ..column(12.0) }, (), |p| {
                     if online {
                         p.lines(g.online.as_ref().map_or(String::new(), |o| lobby::level_name(&o.room.rules, o.room.homemade.as_deref())), 27.0, INK, 330.0);
-                        if (1..=levels::all().len()).contains(&picked) { p.lines(level.blurb.clone(), 17.0, INK, 330.0) }
-                        big(p, Act::Back, "Play this one", GREEN);
+                        if (1..=levels::all().len()).contains(&picked) || battle && picked > 0 { p.lines(level.blurb.clone(), 17.0, INK, 330.0) }
+                        if !battle || picked > 0 { big(p, Act::Back, "Play this one", GREEN); }
+                        if battle { p.press(Act::Surprise, "A surprise, every round another", DIM); return }
                         return lobby::homemade(p, l);
                     }
-                    p.lines(if g.level == OWN { level.name.to_string() } else { format!("{}. {}", g.level, level.name) }, 27.0, INK, 330.0);
+                    p.lines(if g.level == OWN || level.ring > 0.0 { level.name.to_string() } else { format!("{}. {}", g.level, level.name) }, 27.0, INK, 330.0);
                     p.text(level.place.name(), 17.0, SOFT);
                     p.lines(level.blurb.clone(), 19.0, INK, 330.0);
+                    if level.ring > 0.0 {
+                        p.lines(level.tip.clone(), 18.0, SOFT, 330.0);
+                        return big(p, Act::Begin, "To the workbench", GREEN);
+                    }
                     p.text(format!("★ reach the flag\n★ {} parts or fewer\n★ under {:.0} seconds", level.par_parts, level.par_time), 18.0, SOFT);
                     if let Some(r) = g.slot().map(|s| s.record(g.level)).filter(|r| r.stars > 0) { p.text(format!("Your best: {:.1} s, {} parts", r.time, r.parts), 18.0, GREEN); }
                     big(p, Act::Begin, "To the workbench", GREEN);
@@ -445,6 +462,8 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                     });
                 }
             });
+            p.text("Ready-made robots, to fight with or to take apart", 17.0, SOFT);
+            p.node(Node { max_width: px(640.0), ..wrap(6.0) }, (), |p| for (i, f) in oz_brick::fighters::ALL.iter().enumerate() { p.press(Act::Fighter(i), f.name, DIM); });
             p.row(8.0, |p| { p.press(Act::Type(Field::SaveAs), "Save this one as...", DIM); p.press(Act::Import, "Paste a shared machine", DIM); });
         }
         Screen::Pause => {

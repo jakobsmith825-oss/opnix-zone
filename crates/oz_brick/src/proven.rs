@@ -318,7 +318,6 @@ pub fn all() -> Vec<(u8, Design, Style)> {
         (96, Design::Rover(Rover { len: 8, axles: vec![(1, "slick", Some("motor")), (6, "slick", Some("motor"))], receiver: 5, weights: vec![7, 7], batteries: 1 }), Style::Steady(1.0)),
         (96, Design::Crawler { long: false, weights: 0 }, Style::Steady(1.0)),
         (96, Design::Rover(Rover { len: 24, axles: vec![(2, "spiked_l", Some("motor_fast")), (8, "spiked_l", Some("motor_fast")), (14, "spiked_l", Some("motor_fast")), (21, "spiked_l", Some("motor_fast"))], receiver: 21, weights: vec![23, 23], batteries: 1 }), Style::Steady(1.0)),
-        (96, Design::Crawler { long: true, weights: 1 }, Style::Steady(1.0)),
         (97, Design::Rover(Rover { len: 32, axles: vec![(3, "spiked_xl", Some("motor_fast")), (11, "spiked_xl", Some("motor_fast")), (19, "spiked_xl", Some("motor_fast")), (28, "spiked_xl", Some("motor_fast"))], receiver: 29, weights: vec![], batteries: 1 }), Style::Steady(1.0)),
         (97, Design::Rover(Rover { len: 10, axles: vec![(1, "wheel_m", Some("motor_fast")), (4, "wheel_m", Some("motor_fast")), (8, "wheel_m", Some("motor_fast"))], receiver: 8, weights: vec![], batteries: 1 }), Style::Steady(1.0)),
         (97, Design::Geared { len: 12, wheel: "wheel_m" }, Style::Steady(1.0)),

@@ -41,7 +41,7 @@ fn clock(s: f32) -> String {
 pub fn entry(p: &mut Pen, l: &mut Look) {
     let g = l.g;
     let s = &g.settings;
-    p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, width: px(860.0), ..default() }, (), |p| { p.text("Play together", 32.0, INK); p.press(Act::Back, "Back", DIM); });
+    p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, width: px(1010.0), ..default() }, (), |p| { p.text("Play together", 32.0, INK); p.press(Act::Back, "Back", DIM); });
     p.node(Node { align_items: AlignItems::Center, ..row(12.0) }, (), |p| {
         brick(p, paint(s.paint), 46.0);
         p.press(Act::Type(Field::PlayerName), &s.name, Color::WHITE);
@@ -52,17 +52,18 @@ pub fn entry(p: &mut Pen, l: &mut Look) {
     line(p);
     let tile = |p: &mut Pen, act: Act, word: &str, blurb: &str, colour: Color| {
         let ink = if colour == GREEN { Color::WHITE } else { INK };
-        p.button(act, Node { flex_direction: FlexDirection::Column, row_gap: px(8.0), width: px(276.0), height: px(150.0), padding: pad(18.0, 10.0), ..default() }, colour, |p| {
+        p.button(act, Node { flex_direction: FlexDirection::Column, row_gap: px(8.0), width: px(240.0), height: px(150.0), padding: pad(14.0, 10.0), ..default() }, colour, |p| {
             p.text(word, 25.0, ink);
-            p.c.spawn((Text::new(blurb), TextFont::from_font_size(16.0), TextColor(ink), TextLayout::new_with_justify(JustifyText::Center), Node { max_width: px(240.0), ..default() }));
+            p.c.spawn((Text::new(blurb), TextFont::from_font_size(16.0), TextColor(ink), TextLayout::new_with_justify(JustifyText::Center), Node { max_width: px(212.0), ..default() }));
         });
     };
     p.node(Node { column_gap: px(16.0), ..default() }, (), |p| {
         tile(p, Act::Host, "Open a room", "You get a code to give to friends. Up to eight can play.", GREEN);
         tile(p, Act::Join, "Join a room", "Type or paste the code a friend gave you.", YELLOW);
+        tile(p, Act::Battle, "Battle robots", "Build a machine that breaks theirs. No internet needed.", YELLOW);
         tile(p, Act::Robots, "Race robots", "Three robots build and drive against you. No internet needed.", DIM);
     });
-    p.node(Node { width: px(860.0), justify_content: JustifyContent::SpaceBetween, ..row(10.0) }, (), |p| {
+    p.node(Node { width: px(1010.0), justify_content: JustifyContent::SpaceBetween, ..row(10.0) }, (), |p| {
         if s.last_room.is_empty() { p.text("Everyone builds against the clock, then all drive at once.", 17.0, SOFT); }
         else { p.press(Act::Rejoin, &format!("Back into the last room ({})", s.last_room.chars().take(18).collect::<String>()), DIM); }
         let i = crate::save::rows().iter().position(|r| r.name.starts_with("Lobbies")).unwrap_or(0);
@@ -155,17 +156,20 @@ fn seat(p: &mut Pen, q: &Player, me: bool, host: bool) {
 
 /// Name of the level the rules point at.
 pub fn level_name(r: &Rules, homemade: Option<&str>) -> String {
-    match r.level { 0 => "A surprise".into(), HOMEMADE => homemade.unwrap_or("Homemade").into(), n => format!("{n}. {}", levels::number(n as usize).name) }
+    match r.level { 0 => "A surprise".into(), HOMEMADE => homemade.unwrap_or("Homemade").into(), n if n as usize >= levels::arenas::FIRST => levels::number(n as usize).name.to_string(), n => format!("{n}. {}", levels::number(n as usize).name) }
 }
 
 fn rules(p: &mut Pen, g: &Game, host: bool) {
     let Some(o) = &g.online else { return };
     let r = &o.room.rules;
     let yes = |b: bool| if b { "Yes" } else { "No" }.to_string();
-    let rows: [(u8, &str, String); 7] = [
+    let battle = r.kind == Match::Battle;
+    let mut rows = vec![
         (0, "Game", r.kind.name().into()), (1, "Level", level_name(r, o.room.homemade.as_deref())), (2, "Rounds", r.rounds.to_string()), (3, "Time to build", clock(r.build_time as f32)),
-        (4, "Time to drive", clock(r.drive_time as f32)), (5, "Every part allowed", yes(r.all_parts || r.level == HOMEMADE)), (6, "Machines can bump", yes(r.bump || r.kind == Match::Together)),
+        (4, if battle { "Time to fight" } else { "Time to drive" }, clock(r.drive_time as f32)), (5, "Every part allowed", yes(r.all_parts || r.level == HOMEMADE)), (6, "Machines can bump", yes(r.bump || r.kind == Match::Together)),
     ];
+    // In a battle they always do, and nothing is held back.
+    if battle { rows.truncate(5) }
     for (i, name, value) in rows {
         p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, height: px(38.0), ..default() }, (), |p| {
             p.text(name, 18.0, INK);
@@ -196,7 +200,8 @@ fn talk(p: &mut Pen, l: &mut Look, high: f32) {
     p.press(Act::Type(Field::Chat), "Say something  (Enter)", Color::WHITE);
 }
 
-fn result(q: &Player) -> String {
+fn result(q: &Player, battle: bool) -> String {
+    if battle { return if q.machine.is_none() { "sat it out".into() } else if q.left > 0 { format!("{}% left, {} damage", q.left, q.dealt) } else { format!("lasted {:.0} s, {} damage", q.lasted, q.dealt) } }
     match (q.time, q.machine) { (Some(t), _) => format!("{t:.1} s"), (None, Some(_)) => format!("got {:.0} studs", q.reach.max(0.0)), _ => "sat it out".into() }
 }
 
@@ -205,10 +210,14 @@ fn score(p: &mut Pen, l: &mut Look) {
     let Some(o) = &g.online else { return };
     let room = &o.room;
     let mut round: Vec<&Player> = room.players.iter().collect();
-    round.sort_by(|a, b| b.gained.cmp(&a.gained).then(b.reach.total_cmp(&a.reach)));
+    let battle = room.rules.kind == Match::Battle;
+    round.sort_by(|a, b| (battle && b.time.is_some()).cmp(&(battle && a.time.is_some())).then(b.gained.cmp(&a.gained)).then(b.reach.total_cmp(&a.reach)));
     let head = match (room.rules.kind, room.won, round.first()) {
         (Match::Together, true, _) => "Everybody is across!".to_string(),
         (Match::Together, false, _) => "Not everybody made it".into(),
+        (Match::Battle, _, Some(q)) if q.time.is_some() => format!("{} is the last one standing!", q.name),
+        (Match::Battle, _, Some(q)) if q.left > 0 => format!("Time! {} is in the best shape", q.name),
+        (Match::Battle, ..) => "Nobody is left".into(),
         (_, _, Some(q)) if q.time.is_some() => format!("{} wins the round!", q.name),
         _ => "Nobody made it across".into(),
     };
@@ -224,7 +233,8 @@ fn score(p: &mut Pen, l: &mut Look) {
                 p.text(q.name.as_str(), 21.0, INK);
             });
             p.row(26.0, |p| {
-                p.text(result(q), 18.0, if q.time.is_some() { GREEN } else { SOFT });
+                if q.kills > 0 { p.text(if q.kills == 1 { "1 knockout".to_string() } else { format!("{} knockouts", q.kills) }, 18.0, RED); }
+                p.text(result(q, battle), 18.0, if q.time.is_some() { GREEN } else { SOFT });
                 if q.parts > 0 && q.machine.is_some() { p.text(format!("{} parts", q.parts), 18.0, SOFT); }
                 p.text(format!("+{}", q.gained), 22.0, if q.gained > 0 { GREEN } else { SOFT }).insert(Node { width: px(46.0), ..default() });
                 p.text(format!("{}", q.score), 26.0, INK).insert(Node { width: px(46.0), ..default() });

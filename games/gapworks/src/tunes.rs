@@ -8,15 +8,15 @@ pub const RATE: f32 = 32_000.0;
 /// What the speakers can play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Clip {
-    Tick, Press, Back, Refuse, Snap, Pop, Ratchet, Spray, Wire, Knock, Crash, Splash, Clunk, Hook, Rocket, Punch, Win, Fall, Bell, Unlock, Beep, Go,
+    Tick, Press, Back, Refuse, Snap, Pop, Ratchet, Spray, Wire, Knock, Crash, Splash, Clunk, Hook, Rocket, Punch, Win, Fall, Bell, Unlock, Beep, Go, Grind, Shatter, Boom, Shot, Zap,
     /// Goes round and round; played faster and slower.
     Motor,
 }
 
 impl Clip {
-    pub const ALL: [Clip; 23] = [
+    pub const ALL: [Clip; 28] = [
         Clip::Tick, Clip::Press, Clip::Back, Clip::Refuse, Clip::Snap, Clip::Pop, Clip::Ratchet, Clip::Spray, Clip::Wire, Clip::Knock, Clip::Crash, Clip::Splash, Clip::Clunk, Clip::Hook, Clip::Rocket,
-        Clip::Punch, Clip::Win, Clip::Fall, Clip::Bell, Clip::Unlock, Clip::Beep, Clip::Go, Clip::Motor,
+        Clip::Punch, Clip::Win, Clip::Fall, Clip::Bell, Clip::Unlock, Clip::Beep, Clip::Go, Clip::Motor, Clip::Grind, Clip::Shatter, Clip::Boom, Clip::Shot, Clip::Zap,
     ];
 }
 
@@ -30,10 +30,12 @@ pub enum Song {
     /// Driving somewhere dim: garage, attic, moon.
     Dusk,
     Party,
+    /// Machines breaking each other.
+    Battle,
 }
 
 impl Song {
-    pub const ALL: [Song; 5] = [Song::Title, Song::Bench, Song::Sunny, Song::Dusk, Song::Party];
+    pub const ALL: [Song; 6] = [Song::Title, Song::Bench, Song::Sunny, Song::Dusk, Song::Party, Song::Battle];
 }
 
 struct Tape(Vec<f32>);
@@ -93,7 +95,7 @@ impl Tape {
 }
 
 pub fn clip(c: Clip) -> Vec<f32> {
-    let mut t = Tape::new(match c { Clip::Win => 2.6, Clip::Unlock => 1.8, Clip::Rocket => 1.3, Clip::Splash | Clip::Bell => 0.9, Clip::Fall | Clip::Go => 0.6, Clip::Crash => 0.5, Clip::Motor => 1.0, _ => 0.3 });
+    let mut t = Tape::new(match c { Clip::Win => 2.6, Clip::Unlock => 1.8, Clip::Rocket => 1.3, Clip::Splash | Clip::Bell => 0.9, Clip::Fall | Clip::Go => 0.6, Clip::Crash => 0.5, Clip::Motor => 1.0, Clip::Boom => 1.4, Clip::Shatter => 0.8, Clip::Shot | Clip::Zap => 0.45, _ => 0.3 });
     let slide = |from: f32, to: f32, long: f32| move |t: f32| { let k = (to / from).ln() / long; (from * ((k * t).exp() - 1.0) / k * TAU).sin() };
     match c {
         Clip::Tick => { t.click(0.0, 2600.0, 0.35, 1); }
@@ -128,6 +130,15 @@ pub fn clip(c: Clip) -> Vec<f32> {
         Clip::Unlock => for (i, n) in [0, 7, 12, 14, 19, 24].into_iter().enumerate() { t.bell(i as f32 * 0.07, note(n), 0.6, 1.2); },
         Clip::Beep => { t.add(0.0, 0.16, |x| (x * 523.25 * TAU).sin() * (x * 400.0).min(1.0) * (1.0 - x / 0.16)); }
         Clip::Go => { t.add(0.0, 0.5, |x| ((x * 1046.5 * TAU).sin() + 0.3 * (x * 2093.0 * TAU).sin()) * (x * 400.0).min(1.0) * (1.0 - x / 0.5) * 0.8); }
+        // Steel on steel: high noise that flickers.
+        Clip::Grind => { t.hiss(0.0, 0.26, 30, |t| 4200.0 - 3000.0 * t, |t| (t * 200.0).min(1.0) * (-t / 0.09).exp() * (0.6 + 0.4 * (t * 90.0 * TAU).sin())).add(0.0, 0.22, |x| ((x * 1740.0 * TAU).sin() + 0.6 * (x * 2630.0 * TAU).sin()) * (-x / 0.05).exp() * 0.3); }
+        Clip::Shatter => {
+            t.add(0.0, 0.3, |x| slide(260.0, 70.0, 0.2)(x) * (-x / 0.06).exp()).hiss(0.0, 0.3, 31, |t| 3200.0 - 5000.0 * t, |t| (-t / 0.05).exp() * 0.8);
+            for i in 0..11 { t.click(0.04 + (i as f32 * 0.05) + (i * i % 5) as f32 * 0.011, 1100.0 + (i * 467 % 1300) as f32, 0.7 - i as f32 * 0.055, 32 + i); }
+        }
+        Clip::Boom => { t.add(0.0, 1.2, |x| slide(110.0, 28.0, 0.7)(x.min(0.7)) * (-x / 0.28).exp() * 1.2).hiss(0.0, 1.3, 45, |t| 300.0 + 1500.0 * (-t * 5.0).exp(), |t| (t * 200.0).min(1.0) * (-t / 0.3).exp()); }
+        Clip::Shot => { t.add(0.0, 0.25, |x| slide(420.0, 80.0, 0.12)(x.min(0.12)) * (-x / 0.05).exp()).hiss(0.0, 0.2, 46, |_| 3000.0, |t| (-t / 0.018).exp()); }
+        Clip::Zap => { t.add(0.0, 0.4, |x| { let f = 900.0 + 500.0 * (x * 37.0 * TAU).sin(); ((x * f * TAU).sin() + 0.5 * (x * f * 2.02 * TAU).sin()) * (x * 300.0).min(1.0) * (1.0 - x / 0.4) * 0.6 }).hiss(0.0, 0.35, 47, |_| 4500.0, |t| (1.0 - t / 0.35) * 0.4 * (0.5 + 0.5 * (t * 60.0 * TAU).sin())); }
         Clip::Motor => {
             // Whole numbers of turns in one second, so it joins up with itself.
             for (f, a) in [(88.0, 0.5), (176.0, 0.34), (264.0, 0.2), (440.0, 0.16), (616.0, 0.10), (1232.0, 0.05)] { t.add(0.0, 1.0, |x| (x * f * TAU + (x * 8.0 * TAU).sin() * 0.25).sin() * a * (1.0 + 0.25 * (x * 22.0 * TAU).sin())); }
@@ -163,6 +174,7 @@ fn score(s: Song) -> Score {
         Song::Sunny => Score { bpm: 122.0, key: 7, chords: [0, 3, 4, 3, 0, 5, 3, 4], minor: false, beat: 1.0, busy: 0.5, seed: 37 },
         Song::Dusk => Score { bpm: 104.0, key: -3, chords: [0, 5, 2, 6, 0, 3, 5, 4], minor: true, beat: 0.7, busy: 0.35, seed: 51 },
         Song::Party => Score { bpm: 128.0, key: 2, chords: [0, 4, 5, 3, 3, 0, 1, 4], minor: false, beat: 1.0, busy: 0.6, seed: 67 },
+        Song::Battle => Score { bpm: 138.0, key: -5, chords: [0, 0, 5, 6, 0, 3, 5, 6], minor: true, beat: 1.0, busy: 0.65, seed: 83 },
     }
 }
 
