@@ -684,7 +684,10 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
                 let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
                 let y = map.height(x, z);
                 let color = if y < map.water {
-                    [30, 74, 98, 235]
+                    // (Paler over the shallows: where the island ends.)
+                    let deep = ((map.water - y) / 5.0).clamp(0.0, 1.0);
+                    let c = |shallow: f32, open: f32| (shallow + (open - shallow) * deep.sqrt()) as u8;
+                    [c(48.0, 18.0), c(110.0, 48.0), c(128.0, 70.0), 235]
                 } else {
                     let slope = (y - map.height(x - 1.5, z - 1.5)).clamp(-1.6, 1.6) * 16.0;
                     let high = (y * 1.1).clamp(-6.0, 34.0);

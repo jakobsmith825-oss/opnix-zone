@@ -35,7 +35,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 `oz_client` - everything a player sees, hears and touches.
 
 * [`oz_client::actors`](oz_client.md#oz_clientactors): Visuals for simulated entities.
-* [`oz_client::ambient`](oz_client.md#oz_clientambient): The living parts of a map that are only for the eyes: grass, the fountain's spray, flags rippling on the rooftops, clouds drifting across the sky, and the weather - rain streaking past the camera, grey light for overcast days, thick fog.
+* [`oz_client::ambient`](oz_client.md#oz_clientambient): The living parts of a map that are only for the eyes: grass, the fountain's spray, flags rippling on the rooftops, and the weather - rain streaking past the camera, grey light for overcast days, thick fog. (The clouds are in `sky`.)
 * [`oz_client::announcer`](oz_client.md#oz_clientannouncer): The announcer's voice, if this machine has one.
 * [`oz_client::art`](oz_client.md#oz_clientart): Turns block models into GPU meshes.
 * [`oz_client::audio`](oz_client.md#oz_clientaudio): Sound playback. Every sound is synthesised by `oz_core::synth`, on background threads while the game starts (what the menu needs first), so nobody waits for it.
@@ -79,6 +79,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::reconnect`](oz_client.md#oz_clientreconnect): Getting back into a match after the connection drops.
 * [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
+* [`oz_client::sky`](oz_client.md#oz_clientsky): The sky of the open maps and the sea round every map: what they are drawn with (`sky.wesl`) and how both follow the hour and the weather.
 * [`oz_client::settings`](oz_client.md#oz_clientsettings): Persistent player options, stored as `key=value` lines in the user's config folder.
 * [`oz_client::share_ui`](oz_client.md#oz_clientshare_ui): Playing, sending and keeping what players made: the page of one game or map (PLAY, SEND, COPY, KEEP, DELETE), the list of what friends sent, and codes from the clipboard. Every list of games and maps opens the same page with MORE.
 * [`oz_client::shop_ui`](oz_client.md#oz_clientshop_ui): The look every shop and upgrade menu shares: one window with a header band (what this is, a line under it, your money on the right), optional tabs, and a list of full-width rows, each reading name and what it does on the left, its level as pips, and the price on the right. No boxes inside boxes: rows are separated by hairlines and light up when focused.
@@ -143,7 +144,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::ttf`](oz_core.md#oz_corettf): Writes TrueType fonts, so a game can draw its own lettering in code.
 * [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
-* [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, 600 m across, made for big teams and vehicles.
+* [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 * [`oz_core::worldgen::battlefield::coast`](oz_core.md#oz_coreworldgenbattlefieldcoast): The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
 
 ## [`oz_engine`](oz_engine.md)

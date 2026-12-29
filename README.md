@@ -560,10 +560,13 @@ The fixed maps:
     vault (a cluster of loot that trips an alarm when you raid it).
   * **Endless**: every round hostiles get tougher, more numerous and better
     shots, and prices rise a little, while your kit carries over.
-* **Battlefield** - two big teams (bots fill them) on very large maps of its own.
+* **Battlefield** - two big teams (bots fill them) on very large
+  islands of its own. The sea is the edge of the map: beaches, bluffs, capes
+  and islets, no walls. Tanks and jeeps stop in the surf, soldiers can swim,
+  and the current brings back whoever comes down far out.
   * **Iron Valley** (600 m across): a village, a farm, a fort, a factory and a
-    radio station to hold, with trenches, a river, roads and an airfield in
-    between.
+    radio station to hold, with trenches, a river that runs down to the sea,
+    roads and an airfield in between.
   * **Broken Coast** (1.5 km across, six times the ground, up to 16 a side):
     seven points among a city of towers, a harbour, a railway yard, a suburb,
     a farm, a factory and a hilltop, with two rivers to bridge between them.
@@ -856,6 +859,15 @@ teleporting, and that no shot reaches anyone through a wall. Run it long:
 
 ```bash
 SOAK_SECONDS=600 SOAK_SEEDS=1,2,3,4,5,6,7,8 cargo test --release -p iron_town --test soak -- --nocapture
+```
+
+`games/iron_town/tests/duel_lab.rs` stages thousands of one-against-one fights
+on an empty floor and prints who wins with which gun, part, perk or gear at
+which distance. Run it before and after touching weapons (its header lists the
+other questions it answers):
+
+```bash
+DUEL=guns cargo test --release -p iron_town --test duel_lab -- --ignored --nocapture
 ```
 
 `games/iron_town/tests/balance_probe.rs` leaves a squad of four bots alone

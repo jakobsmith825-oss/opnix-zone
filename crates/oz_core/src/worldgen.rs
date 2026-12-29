@@ -891,6 +891,8 @@ pub const DOOR_KEEP_SIDE: f32 = 0.35;
 pub const STOREY: f32 = 3.2;
 /// How deep a player may wade before the sea pushes back.
 pub const WADE_DEPTH: f32 = 0.65;
+/// How deep a swimmer hangs in the water.
+pub const SWIM_DEPTH: f32 = 1.15;
 const SEABED: f32 = -1.4;
 const BASE_RADIUS: f32 = 15.0;
 /// The street grid's lot pitch: a lot and half a street either side.
@@ -1341,6 +1343,27 @@ impl World {
         self.in_bounds(feet.x, feet.z) && (self.spawn_volumes.is_empty() || self.spawn_volumes.iter().any(|volume| {
             feet.cmpge(volume.min() - Vec3::Y * 0.02).all() && (feet + Vec3::Y * headroom).cmple(volume.max()).all()
         }))
+    }
+
+    /// Which way the nearest shore lies from out in deep water, as the bed of it rises.
+    pub fn ashore(&self, p: Vec2) -> Vec2 {
+        const FAR: f32 = 5.0;
+        let bed = |d: Vec2| self.height(p.x + d.x, p.y + d.y);
+        let rise = Vec2::new(bed(Vec2::X * FAR) - bed(Vec2::NEG_X * FAR), bed(Vec2::Y * FAR) - bed(Vec2::NEG_Y * FAR));
+        if rise.length() > 0.12 { rise.normalize() } else { -p.normalize_or_zero() }
+    }
+
+    /// How much of the open sea's surf reaches the water here: none up a river or on a lake,
+    /// little over a harbour's wide shallows.
+    pub fn surf(&self, x: f32, z: f32) -> f32 {
+        let p = Vec2::new(x, z);
+        match self.recipe.layout {
+            l if self.war.is_some() => battlefield::surf(l, p),
+            // An atoll's lagoon only laps at its beaches.
+            Layout::Archipelago => 0.8,
+            // Brooks and ponds, and then the sea round the island.
+            _ => ((p.length() - self.recipe.main_radius + 12.0) / 10.0).clamp(0.0, 1.0),
+        }
     }
 
     pub fn in_bounds(&self, x: f32, z: f32) -> bool {
@@ -2534,6 +2557,11 @@ impl World {
                 }
             }
         }
+        // (Where turf, sand and rock meet a plainer version shows long before its shape does.)
+        let middle = |c: usize| (c * chunk_cells + chunk_cells / 2) as f32 * self.recipe.cell - self.recipe.half_extent;
+        if self.war.is_some() && battlefield::near_shore(self.recipe.layout, Vec2::new(middle(cx), middle(cz))) {
+            off = off.max(0.04 * step as f32);
+        }
         (self.chunk_in(cx, cz, chunk_cells, step), off)
     }
 
@@ -2564,7 +2592,11 @@ impl World {
                         let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
                         land.color(self.rock(mid), mid, y, normal.y, self.water)
                     } else if self.war.is_some() {
-                        battlefield::color(self.recipe.layout, Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0, y, normal.y, self.water)
+                        // (A big square drawn from afar is what all of it comes to, not the one
+                        // furrow or wheel rut in its middle.)
+                        let mid = (a + b + c) / 3.0;
+                        let of = |p: Vec3| Vec3::from(battlefield::color(self.recipe.layout, Vec2::new(p.x, p.z), y + (p.y - mid.y), normal.y, self.water));
+                        if k == 1 { of(mid).to_array() } else { ((of(mid) + [a, b, c].map(|p| of(mid.lerp(p, 0.62))).iter().sum::<Vec3>()) / 4.0).to_array() }
                     } else if y < low {
                         sand
                     } else if y > top || normal.y < 0.82 {
@@ -2572,7 +2604,7 @@ impl World {
                     } else {
                         grass
                     };
-                    let shade = rng.range(0.88, 1.10) * if y < self.water { 0.72 } else { 1.0 };
+                    let shade = (1.0 + rng.range(-0.12, 0.10) / k as f32) * if y < self.water { 0.72 } else { 1.0 };
                     let linear = base.map(|ch| srgb_to_linear((ch * shade).clamp(0.0, 1.0)));
                     for point in [a, b, c] {
                         out.positions.push(point.to_array());

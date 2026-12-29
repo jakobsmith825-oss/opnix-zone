@@ -4045,6 +4045,8 @@ pub struct World {
 * `pub fn ground(&self, x: f32, z: f32) -> Vec3`
 * `pub fn spawn_feet(&self, at: Vec2) -> Vec3`
 * `pub fn allows_spawn(&self, feet: Vec3, headroom: f32) -> bool`
+* `pub fn ashore(&self, p: Vec2) -> Vec2` - Which way the nearest shore lies from out in deep water, as the bed of it rises.
+* `pub fn surf(&self, x: f32, z: f32) -> f32` - How much of the open sea's surf reaches the water here: none up a river or on a lake, little over a harbour's wide shallows.
 * `pub fn in_bounds(&self, x: f32, z: f32) -> bool`
 * `pub fn walkable(&self, x: f32, z: f32) -> bool` - Can a walking character stand here? (Sea creatures ignore this.)
 * `pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32) -> f32` - Distance along a ray until it dips below the terrain, or `max`.
@@ -4105,6 +4107,12 @@ pub const WADE_DEPTH: f32 = 0.65;
 How deep a player may wade before the sea pushes back.
 
 ```rust
+pub const SWIM_DEPTH: f32 = 1.15;
+```
+
+How deep a swimmer hangs in the water.
+
+```rust
 pub const MEDIUM_TOWN_SCALE: f32 = 1.5;
 ```
 
@@ -4125,7 +4133,7 @@ thread each.
 
 ## `oz_core::worldgen::battlefield`
 
-Iron Valley: the battlefield. One fixed map, 600 m across, made for big teams and vehicles.
+Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 
 A river runs down the middle and splits round a hill with a ruined fort on it. The two
 headquarters are at the west and east ends of the main road, which crosses the river on two
@@ -4133,13 +4141,13 @@ bridges and climbs over the hill through the fort. Four more objectives lie half
 the farm and the village on the west side, the factory and the radio station on the east,
 each side's pair mirroring the other's (turn the map half round about its middle and the
 distances come out the same). Between them: trench lines, shell craters, wire, wrecks,
-watchtowers, a crashed transport in the north and an old abbey in the south. Steep hills
-close the valley in.
+watchtowers, a crashed transport in the north and an old abbey in the south. It is an
+island: beaches, bluffs, rocks and the open sea are where it ends (see [`shore`]).
 
 The ground is worked out by [`Ground`], everything on it by [`World::battlefield`].
 
 ```rust
-pub const HALF_EXTENT: f32 = 300.0;
+pub const HALF_EXTENT: f32 = 400.0;
 ```
 
 ```rust
@@ -4206,7 +4214,8 @@ What a battle is fought over and with.
 
 The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
 
-The sea is to the north, mountains close in the other three sides. A lake in the south
+It is an island (see [`super::shore`]): long shallows to the north, beaches and high bluffs on
+the other three sides. A lake in the south
 feeds two rivers, which run north either side of a city of skyscrapers and out past a
 harbour. West of them lie a farm and a suburb, east of them a railway yard and a factory,
 and the radio station looks down on all of it from a hill in the south. The two
@@ -4217,7 +4226,7 @@ The big places are whole maps of their own (see [`World::annex`]) or the set pie
 Iron Valley put down somewhere new ([`World::plot`]); the country between them is made here.
 
 ```rust
-pub const HALF_EXTENT: f32 = 740.0;
+pub const HALF_EXTENT: f32 = 880.0;
 ```
 
 ```rust

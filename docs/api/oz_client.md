@@ -77,10 +77,9 @@ pub struct ActorsPlugin;
 
 ## `oz_client::ambient`
 
-The living parts of a map that are only for the eyes: grass, the
-fountain's spray, flags rippling on the rooftops, clouds drifting across
-the sky, and the weather - rain streaking past the camera, grey light for
-overcast days, thick fog.
+The living parts of a map that are only for the eyes: grass, the fountain's spray, flags
+rippling on the rooftops, and the weather - rain streaking past the camera, grey light for
+overcast days, thick fog. (The clouds are in `sky`.)
 
 ```rust
 pub struct AmbientPlugin;
@@ -881,6 +880,10 @@ Developer test hooks driven by environment variables. None of this runs unless a
   (`OPNIX_GARAGE_KINDS=Tank,Jeep`; with a `!` it is burnt out, with a `1` on the other side.)
 * `OPNIX_CREW=30:20:4,...`: a camera beside whatever you ride in (yaw and lift in degrees, metres
   off), a new one every four seconds.
+* `OPNIX_EYE=0:90:200:180:-10,...`: a free camera (x, height, z in metres; yaw and pitch in
+  degrees), five seconds at each; the picture just before it moves on is kept as
+  `$OPNIX_EYE_DIR/eye<n>.ppm`. For looking at a map and its sky from the air.
+* `OPNIX_HOUR=n`: (offline host) the lobby's time of day setting, by number.
 * `OPNIX_WAR=what,...`: (offline host, Battlefield) `rich`: supplies to spend; `works`: one of
   every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
   you start in one; `wreck`: the vehicle nearest you
@@ -2199,6 +2202,67 @@ pub struct BuildScene;
 ```
 
 Label for building the static world at match start.
+
+
+## `oz_client::sky`
+
+The sky of the open maps and the sea round every map: what they are drawn with (`sky.wesl`)
+and how both follow the hour and the weather.
+
+The sky is one triangle behind everything. Its clouds are cut out of a noise picture at a
+height above the ground, so they pass overhead when you fly and never run out; below the
+horizon it draws the sea on to where the haze takes it. The horde maps keep their own painted
+night sky (see `scene` and `dread`), but the sea is this one there too.
+
+```rust
+pub const CLOUD_HEIGHT: f32 = 430.0;
+```
+
+How high the clouds' undersides hang: above everything that flies.
+
+```rust
+pub struct Heavens {
+    pub zenith: Vec4,
+    pub horizon: Vec4,
+    pub water: Vec4,
+    pub light: Vec4,
+    pub shade: Vec4,
+    pub sun: Vec4,
+}
+```
+
+What the shader needs to know (see `Heavens` in `sky.wesl`).
+
+```rust
+pub struct Firmament { /* private fields */ }
+```
+
+The two materials of the map being played.
+
+```rust
+pub struct SkyPlugin;
+```
+
+```rust
+pub struct Heights<'w> { /* private fields */ }
+```
+
+Puts the sea in, and over an open map the sky.
+
+* `pub fn build(&mut self, commands: &mut Commands, map: &GameMap, slab: Handle<Mesh>, meshes: &mut Assets<Mesh>, images: &mut Assets<Image>)`
+* `pub fn paint(&mut self, firmament: &Firmament, heavens: Heavens)` - The hour or the weather has changed.
+
+```rust
+pub fn heavens(
+    look: &oz_core::worldgen::BiomeLook,
+    map: &GameMap,
+    day: f32,
+    grey: f32,
+    sun: Vec3,
+) -> Heavens
+```
+
+The colours of a map's sky and sea at `day` (0 night, 1 noon), `grey` weather (0 clear, 1 rain).
 
 
 ## `oz_client::settings`
