@@ -5508,6 +5508,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bincode",
+ "glam 0.33.12",
  "oz_arcade",
  "oz_core",
  "oz_input",

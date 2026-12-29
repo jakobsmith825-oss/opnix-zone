@@ -1292,7 +1292,7 @@ fn comet_tail() -> Entry {
 
 /// Best time of the pilot in every level, in milliseconds: the platinum time. Printed by
 /// `cargo test -p slipstone --test campaign -- --nocapture`; a test keeps them honest.
-const TIMES: [u32; 50] = [8567, 13873, 11430, 10979, 16347, 15366, 15250, 12972, 13450, 15230, 10011, 21053, 18956, 13684, 14773, 11984, 21015, 23898, 17686, 25419, 10397, 16723, 12096, 8036, 10566, 12544, 10594, 15227, 17373, 18959, 15420, 11157, 14786, 10911, 23796, 25068, 11409, 18343, 18715, 25072, 11148, 14590, 18255, 13521, 23656, 14332, 17958, 24877, 24094, 32575];
+const TIMES: [u32; 50] = [8567, 14205, 11430, 10979, 16347, 15388, 15193, 13048, 13365, 15256, 10011, 21053, 18956, 13684, 14773, 11984, 21086, 23568, 17517, 25407, 10397, 16723, 11974, 8036, 10566, 12544, 10594, 15227, 16207, 23475, 15420, 11157, 14786, 10911, 24084, 25068, 11409, 18336, 19382, 25096, 11148, 14590, 18255, 13521, 24009, 14332, 17958, 22276, 24166, 31950];
 
 /// Every campaign level, in order.
 pub fn all() -> &'static [Entry] {
@@ -1323,20 +1323,20 @@ pub const PARKS: usize = 10;
 
 pub const BONUS: [(u32, Need); 20] = [
     (29583, Need::Medals(8)),
-    (13529, Need::Falls(10)),
-    (15685, Need::World(0)),
-    (16073, Need::Relics(4)),
-    (29959, Need::Built(1)),
-    (23175, Need::Golds(5)),
-    (20912, Need::World(2)),
+    (13531, Need::Falls(10)),
+    (15777, Need::World(0)),
+    (15864, Need::Relics(4)),
+    (31376, Need::Built(1)),
+    (24635, Need::Golds(5)),
+    (20900, Need::World(2)),
     (22961, Need::Marathons(1)),
     (11865, Need::Relics(14)),
-    (26651, Need::Medals(90)),
-    (28347, Need::Free),
-    (21146, Need::Free),
+    (28336, Need::Medals(90)),
+    (28480, Need::Free),
+    (20949, Need::Free),
     (56188, Need::Free),
-    (36841, Need::Free),
-    (26908, Need::Free),
+    (36854, Need::Free),
+    (26868, Need::Free),
     (21113, Need::Free),
     (32144, Need::Free),
     (40945, Need::Free),
