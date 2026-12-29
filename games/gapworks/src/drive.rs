@@ -2,16 +2,17 @@
 //! and controller mean on each screen. Decisions are all `Game::act`.
 
 use crate::{
-    game::{Act, Game, Mode, Screen},
+    game::{Act, Dev, Field, Game, Mode, Screen},
     bench::Tool,
-    hud, maker::OWN, maker_view, panels, save, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots, table, ui,
+    hud, lobby, maker::OWN, maker_view, panels, save::{self, Settings}, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots, table, tags, ui,
 };
 use bevy::{
     app::AppExit,
     core_pipeline::dof::DepthOfField,
-    input::{InputSystem, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
+    input::{InputSystem, gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest}, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
+    pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
-    ui::UiSystem,
+    ui::{CalculatedClip, UiSystem},
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
 };
 use oz_brick::{control::{Ctl, Pad}, level::Place};
@@ -42,6 +43,16 @@ pub struct View {
     lift: f32,
     /// Where the pointer is, when the stick moves it.
     pointer: Vec2,
+    /// How much of the curtain is still up, for how long it has been, and what it says.
+    pub cover: f32,
+    waited: f32,
+    pub scene: String,
+    /// The camera way of looking that `drive` was last set for.
+    way: u8,
+    /// Which way the machine points, for riding along.
+    nose: Vec3,
+    /// The settings the camera was made with.
+    lens: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -70,10 +81,11 @@ pub fn plugin(app: &mut App) {
     let mut game = Game::new(save::load_settings());
     game.dev = std::env::var_os("GAPWORKS_DEV").is_some();
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
-        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO })
-        .add_systems(Startup, crate::font::install)
-        .add_systems(PreUpdate, stick_pointer.after(InputSystem).before(UiSystem::Focus))
-        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
+        .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, lens: String::new() })
+        .add_systems(Startup, (crate::font::install, tags::setup))
+        .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystem).before(UiSystem::Focus))
+        .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
+        .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
 }
 
 fn ctrl(k: &ButtonInput<KeyCode>) -> bool {
@@ -121,6 +133,7 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
     if game.quit { exit.write(AppExit::Success); }
     if hit(KeyCode::F11) { game.settings.fullscreen = !game.settings.fullscreen }
+    if hit(KeyCode::F12) { return game.act(Act::Dev(Dev::Panel)) }
     if hit(KeyCode::F2) { v.pretty = !v.pretty; v.set = None }
     let want = if game.settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
     if window.mode != want { window.mode = want }
@@ -158,7 +171,19 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     typed.clear();
     if hit(KeyCode::Escape) || pad(GamepadButton::East) && !game.driving() || pad(GamepadButton::Start) { return game.act(Act::Back) }
     if hit(KeyCode::F1) { return game.act(Act::Help) }
+    if game.mode == Mode::Online && game.online.is_some() {
+        // Words and cheers, unless the bench wants the key.
+        if hit(KeyCode::Enter) { return game.act(Act::Type(Field::Chat)) }
+        const CHEER: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+        if !game.building() && let Some(i) = CHEER.iter().position(|k| hit(*k)) { return game.act(Act::Cheer(i as u8)) }
+    }
     if game.driving() {
+        if hit(KeyCode::KeyC) && !on_key(&game, "C") || pad(GamepadButton::RightThumb) { return game.act(Act::Camera) }
+        if game.play.as_ref().is_some_and(|p| p.is_remote()) {
+            if hit(KeyCode::Tab) || pad(GamepadButton::DPadRight) && !taken(&game, Ctl::DRight) { game.act(Act::Spectate) }
+            if hit(KeyCode::KeyH) { v.help = !v.help }
+            return;
+        }
         if hit(KeyCode::KeyR) || pad(GamepadButton::Select) { game.act(Act::Retry) }
         if hit(KeyCode::Tab) || pad(GamepadButton::DPadDown) && !taken(&game, Ctl::DDown) { game.act(Act::ToBench) }
         if hit(KeyCode::KeyH) { v.help = !v.help }
@@ -176,11 +201,13 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let back = if shift { -1 } else { 1 };
     if ctrl(&keys) {
-        for (k, act) in [(KeyCode::KeyZ, if shift { Act::Redo } else { Act::Undo }), (KeyCode::KeyY, Act::Redo), (KeyCode::KeyC, Act::Copy), (KeyCode::KeyV, Act::Paste), (KeyCode::KeyD, Act::Duplicate), (KeyCode::KeyA, Act::SelectAll), (KeyCode::KeyS, Act::Save)] {
+        for (k, act) in [(KeyCode::KeyZ, if shift { Act::Redo } else { Act::Undo }), (KeyCode::KeyY, Act::Redo), (KeyCode::KeyC, Act::Copy), (KeyCode::KeyV, Act::Paste), (KeyCode::KeyD, Act::Duplicate), (KeyCode::KeyA, Act::SelectAll), (KeyCode::KeyS, Act::Save), (KeyCode::KeyF, Act::Type(Field::FindPart))] {
             if hit(k) { return game.act(act) }
         }
         return;
     }
+    // The part under the pointer, colour and all, into the hand.
+    if hit(KeyCode::KeyQ) { return game.click(false, true) }
     const DIGITS: [KeyCode; 10] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9, KeyCode::Digit0];
     if let Some(i) = DIGITS.iter().position(|k| hit(*k)) { return game.act(Act::Tool(Tool::ALL[i])) }
     for (k, act) in [
@@ -201,12 +228,17 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     }
 }
 
+/// Whether the machine being driven listens to this key.
+fn on_key(game: &Game, key: &str) -> bool {
+    Ctl::ALL.into_iter().any(|c| game.settings.key(c) == key && taken(game, c))
+}
+
 fn taken(game: &Game, c: Ctl) -> bool {
     game.play.as_ref().is_some_and(|p| p.builds[p.me].channels.iter().any(|ch| ch.plus.contains(&c) || ch.minus.contains(&c)))
 }
 
 /// The pointer on the workbench: hover, and the main button.
-fn point(mut game: ResMut<Game>, mut last: Local<Option<crate::bench::Hit>>, window: Single<&Window, With<PrimaryWindow>>, eye: Query<(&Camera, &GlobalTransform), With<Camera3d>>, panels: Query<&Interaction>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>) {
+fn point(mut game: ResMut<Game>, mut last: Local<Option<crate::bench::Hit>>, mut line: Local<Option<i32>>, window: Single<&Window, With<PrimaryWindow>>, eye: Query<(&Camera, &GlobalTransform), With<Camera3d>>, panels: Query<&Interaction>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>) {
     if !game.building() { return }
     let blocked = panels.iter().any(|i| *i != Interaction::None);
     let ray = window.cursor_position().filter(|_| !blocked).and_then(|c| { let (camera, at) = eye.iter().next()?; camera.viewport_to_world(at, c).ok() });
@@ -216,13 +248,18 @@ fn point(mut game: ResMut<Game>, mut last: Local<Option<crate::bench::Hit>>, win
     if !blocked && mouse.just_pressed(MouseButton::Left) {
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+        *line = game.bench.ghost.first().map(|g| g.0.at.y);
         game.click(shift, alt);
         game.bench.point(hit);
+    } else if !mouse.pressed(MouseButton::Left) { *line = None }
+    else if game.settings.drag_place && stale && game.bench.tool == Tool::Build && game.bench.hand.is_none() && !game.bench.ghost.is_empty() {
+        // Drawing a line of parts, all as high as the first.
+        if game.bench.ghost.iter().all(|g| g.1) && game.bench.ghost.first().map(|g| g.0.at.y) == *line { game.click(false, false); game.bench.point(hit) }
     }
 }
 
 /// Time passes; the controller, real or keyboard, goes to the machine.
-fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut moving: Query<(&Moves, &mut Transform)>) {
+pub fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut moving: Query<(&Moves, &mut Transform)>, ids: Query<Entity, With<Gamepad>>, mut rumble: EventWriter<GamepadRumbleRequest>) {
     let mut pad = Pad::default();
     if game.driving() {
         let mut more = |c: Ctl, v: f32| if v > pad.get(c) { pad.set(c, v.min(1.0)) };
@@ -239,11 +276,23 @@ fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>
             }
         }
     }
+    let shook = game.shake;
     game.tick(time.delta_secs(), pad);
-    // Nobody plays the sounds yet.
-    game.sounds.clear();
+    if game.shake > shook + 0.05 && game.settings.vibration > 0.0 {
+        let hard = (game.shake * game.settings.vibration).clamp(0.0, 1.0);
+        for gamepad in &ids { rumble.write(GamepadRumbleRequest::Add { gamepad, duration: std::time::Duration::from_millis(160), intensity: GamepadRumbleIntensity { strong_motor: hard, weak_motor: hard * 0.6 } }); }
+    }
+    if cfg!(not(feature = "audio")) { game.sounds.clear() }
     let run = if on_title(&game) { game.demo.as_ref() } else { game.play.as_ref() };
-    if let Some(p) = run { scene::follow(&p.blend(), &mut moving) }
+    let Some(p) = run else { return };
+    scene::follow(&p.blend(), &mut moving);
+    let Some(best) = game.best.get(&p.level) else { return };
+    // Too close, and it would only be in the way.
+    let near = best.body(0, p.now.time).is_none_or(|b| b.at.distance(p.body(p.me, 0).at) < 3.5) || p.now.time > best.time;
+    for (m, mut at) in &mut moving {
+        let Moves::Ghost(i) = m else { continue };
+        *at = match best.body(*i, p.now.time) { Some(b) if !near => scene::place(&b), _ => Transform::from_scale(Vec3::ZERO) };
+    }
 }
 
 fn on_title(game: &Game) -> bool {
@@ -252,7 +301,7 @@ fn on_title(game: &Game) -> bool {
 
 /// Puts up the set that belongs to the screen, and takes the old one down.
 #[allow(clippy::too_many_arguments)]
-fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut kit: ResMut<Kit>, mut tints: ResMut<table::Tints>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, old: Query<Entity, With<Stage>>, runs: Query<(Entity, &Moves)>) {
+fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut kit: ResMut<Kit>, mut tints: ResMut<table::Tints>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, old: Query<Entity, With<Stage>>, runs: Query<(Entity, &Moves)>, tied: Query<Entity, With<crate::fx::Line>>, eyes: Query<Entity, With<Camera3d>>) {
     let run = if on_title(&game) { game.demo.as_ref() } else { game.play.as_ref() };
     let making = run.is_none() && game.screens.contains(&Screen::Maker);
     let want = if making {
@@ -260,17 +309,43 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
         let busy = game.maker.holding() || game.maker.ghost.is_some();
         match v.set { Some(s @ Set::Maker(..)) if busy => s, _ => Set::Maker(game.maker.plan.place, (scenery::ends(&game.maker.plan.level()).1 / 20.0).ceil() as i32) }
     } else { run.map_or(Set::Table, |p| Set::Level(p.stage, p.id)) };
-    if v.set == Some(want) { return }
-    let was = v.set.replace(want);
+    let s = &game.settings;
+    let lens = format!("{} {} {} {} {} {} {}", s.quality, s.bloom, s.contact_shadows, s.miniature, s.smoothing, s.fov, v.pretty);
     let mut b = Bench { meshes: &mut meshes, materials: &mut materials, images: &mut images };
+    if v.set == Some(want) {
+        if v.lens != lens {
+            // Only the camera is different.
+            v.lens = lens;
+            for e in &eyes { commands.entity(e).despawn() }
+            let place = match (want, run) { (Set::Maker(place, _), _) => place, (Set::Level(..), Some(p)) => p.course.place, _ => Place::Bedroom };
+            lens_up(&mut commands, &mut b, s, v.pretty, place, matches!(want, Set::Table | Set::Maker(..)));
+        }
+        return;
+    }
+    v.lens = lens;
+    let was = v.set.replace(want);
+    let put_up = |commands: &mut Commands, kit: &mut Kit, b: &mut Bench, tints: &mut table::Tints, p: &crate::play::Play| {
+        for (i, build) in p.builds.iter().enumerate() {
+            for (part, body) in scene::machine(commands, kit, b, build, i) {
+                let q = &build.parts[part];
+                table::stickers(commands, b, tints, q, Transform::from_translation(q.at.as_vec3()).with_rotation(q.orient().quat()), body);
+            }
+        }
+        if s.ghost && !p.is_remote() && p.pilot.is_none() && let Some(best) = game.best.get(&p.level) { scene::ghost(commands, kit, b, best) }
+    };
     if let (Some(Set::Level(a, _)), Set::Level(c, _), Some(p)) = (was, want, run) && a == c {
         // Another go on the same level: only the machine is new.
-        for (e, m) in &runs { if matches!(m, Moves::Body(..)) { commands.entity(e).despawn() } }
-        for (i, build) in p.builds.iter().enumerate() { scene::machine(&mut commands, &mut kit, &mut b, build, i) }
+        for (e, m) in &runs { if matches!(m, Moves::Body(..) | Moves::Ghost(_)) { commands.entity(e).despawn() } }
+        for e in &tied { commands.entity(e).despawn() }
+        put_up(&mut commands, &mut kit, &mut b, &mut tints, p);
         v.drive.focus = p.now.focus[p.me];
         return;
     }
     for e in &old { commands.entity(e).despawn() }
+    if !matches!((was, want), (Some(Set::Maker(..)), Set::Maker(..))) {
+        (v.cover, v.waited) = (1.0, 0.0);
+        v.scene = match (want, run) { (Set::Level(..), Some(_)) if was.is_none() || on_title(&game) => "Gapworks".into(), (Set::Level(..), Some(p)) => p.course.name.to_string(), (Set::Maker(..), _) => "Level editor".into(), _ => "Workbench".into() };
+    }
     let place = match (want, run) {
         (Set::Maker(place, _), _) => {
             let level = game.maker.plan.level();
@@ -280,25 +355,77 @@ fn dress_set(mut commands: Commands, game: Res<Game>, mut v: ResMut<View>, mut k
         (Set::Level(n, _), Some(p)) => {
             let level = &*p.course;
             scene::stage(&mut commands, &mut kit, &mut b, level, n as u32);
-            for (i, build) in p.builds.iter().enumerate() { scene::machine(&mut commands, &mut kit, &mut b, build, i) }
+            put_up(&mut commands, &mut kit, &mut b, &mut tints, p);
             v.drive.focus = p.now.focus[p.me];
             level.place
         }
         _ => { table::set(&mut commands, &mut kit, &mut b, &mut tints); Place::Bedroom }
     };
-    let s = &game.settings;
-    let soft = if want == Set::Table || making { 0.12 } else { s.miniature };
-    let eye = scene::eye(&mut b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft, shade: s.quality > 1 }, 40.0);
+    lens_up(&mut commands, &mut b, s, v.pretty, place, want == Set::Table || making);
+}
+
+fn lens_up(commands: &mut Commands, b: &mut Bench, s: &Settings, pretty: bool, place: Place, working: bool) {
+    let soft = if working { s.miniature.min(0.12) } else { s.miniature };
+    let eye = scene::eye(b, &scenery::mood(place), Quality { bloom: if s.bloom { 1.0 } else { 0.0 }, miniature: soft, shade: s.quality > 1 }, 40.0);
     let camera = commands.spawn((Stage, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: s.fov.to_radians(), near: 0.5, far: 5000.0, ..default() }), Transform::default(), eye)).id();
-    if !v.pretty || s.quality == 0 {
-        commands.entity(camera).remove::<(DepthOfField, bevy::pbr::ScreenSpaceAmbientOcclusion)>().insert(Msaa::Sample4);
-    } else if !s.contact_shadows {
-        commands.entity(camera).remove::<bevy::pbr::ScreenSpaceAmbientOcclusion>();
+    let best = s.smoothing == 2;
+    if !pretty || s.quality == 0 { commands.entity(camera).remove::<(DepthOfField, ScreenSpaceAmbientOcclusion)>().insert(Msaa::Sample4); }
+    else if best { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>().insert(Msaa::Sample4); }
+    else if !s.contact_shadows { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>(); }
+    if s.smoothing == 1 && pretty { commands.entity(camera).insert(bevy::core_pipeline::fxaa::Fxaa::default()); }
+}
+
+/// Picture settings that can change without a new camera.
+fn picture(game: Res<Game>, mut lights: Query<&mut DirectionalLight>, mut eyes: Query<(Entity, Option<&mut bevy::render::view::ColorGrading>), With<Camera3d>>, mut commands: Commands) {
+    let bright = game.settings.brightness.max(0.1).log2() * 1.6;
+    for mut l in &mut lights { if l.shadows_enabled != game.settings.shadows { l.shadows_enabled = game.settings.shadows } }
+    for (e, grade) in &mut eyes {
+        match grade {
+            Some(mut g) => if g.global.exposure != bright { g.global.exposure = bright },
+            None => { commands.entity(e).insert(bevy::render::view::ColorGrading::default()); }
+        }
     }
 }
 
-fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>, pads: Query<&Gamepad>, panels: Query<&Interaction>, mut eye: Query<(&mut Transform, Option<&mut DepthOfField>), With<Camera3d>>) {
+/// With solid menus every button gets an edge.
+fn outlines(mut commands: Commands, game: Res<Game>, fresh: Query<Entity, Added<ui::Does>>) {
+    if game.settings.contrast { for e in &fresh { commands.entity(e).insert(Outline::new(ui::px(2.0), ui::px(0.0), ui::INK)); } }
+}
+
+/// In menus the D-pad and arrow keys jump from button to button; Enter presses.
+fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &GlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
+    if game.building() || game.driving() || game.making() || game.listen.is_some() || game.bind.is_some() { return }
+    let typing = game.screen() == Screen::Typing;
+    let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
+    let key = |k: KeyCode| !typing && keys.just_pressed(k);
+    if !typing && !matches!(game.screen(), Screen::Results | Screen::Room) {
+        if key(KeyCode::Enter) { mouse.press(MouseButton::Left) }
+        if keys.just_released(KeyCode::Enter) { mouse.release(MouseButton::Left) }
+    }
+    let way = vec2((pad(GamepadButton::DPadRight) || key(KeyCode::ArrowRight)) as i32 as f32 - (pad(GamepadButton::DPadLeft) || key(KeyCode::ArrowLeft)) as i32 as f32, (pad(GamepadButton::DPadDown) || key(KeyCode::ArrowDown)) as i32 as f32 - (pad(GamepadButton::DPadUp) || key(KeyCode::ArrowUp)) as i32 as f32);
+    if way == Vec2::ZERO { return }
+    let from = window.physical_cursor_position().unwrap_or(window.physical_size().as_vec2() * vec2(0.5, 0.1));
+    let spots: Vec<Vec2> = all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.clip.contains(at.translation().truncate()))).map(|(_, at, ..)| at.translation().truncate()).collect();
+    if let Some(p) = next_spot(from, way, &spots) {
+        let p = p / window.scale_factor();
+        v.pointer = p;
+        window.set_cursor_position(Some(p));
+    }
+}
+
+/// The nearest spot that way; what lies straight ahead counts as nearer.
+fn next_spot(from: Vec2, way: Vec2, spots: &[Vec2]) -> Option<Vec2> {
+    let cost = |p: &Vec2| { let d = *p - from; let on = d.dot(way); (on > 6.0).then(|| on + (d - way * on).length() * 2.5) };
+    spots.iter().filter_map(|p| cost(p).map(|c| (c, *p))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+}
+
+fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>, pads: Query<&Gamepad>, panels: Query<&Interaction>, ready: Res<scene::Ready>, mut eye: Query<(&mut Transform, Option<&mut DepthOfField>), With<Camera3d>>) {
     let dt = time.delta_secs();
+    if v.cover > 0.0 {
+        // Long enough for the new set to ask for its shaders, and never for ever.
+        v.waited += dt;
+        if v.waited > 0.25 && ready.calm() > 3 || v.waited > 8.0 { v.cover = (v.cover - dt.min(0.05) * 3.5).max(0.0) }
+    }
     let table = v.set == Some(Set::Table);
     let make = v.making();
     let blocked = panels.iter().any(|i| *i != Interaction::None);
@@ -356,7 +483,17 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
         // Behind the scenery on the far side there is nothing to see.
         o.yaw = o.yaw.clamp(-1.9, 1.5);
         let run = if title { game.demo.as_ref() } else { game.play.as_ref() };
-        if let Some(p) = run {
+        let way = if title { 0 } else { game.camera };
+        if v.way != way {
+            v.way = way;
+            (o.yaw, o.pitch, o.far) = [(-0.75, 0.38, 62.0), (0.0, 0.14, 62.0), (-0.3, 1.15, 78.0), (-0.75, 0.38, 62.0), (-0.3, 0.5, 90.0)][way as usize % 5];
+        }
+        if let Some(p) = run.filter(|_| way == 4) {
+            // Stands still and sees it all.
+            let (a, b) = (p.course.start, p.course.goal.lo);
+            o.focus = o.focus.lerp((a + b) * 0.5, 1.0 - (-4.0 * dt).exp());
+            if p.now.time < 0.1 { o.far = ((b.x - a.x).abs() * 0.95 + 45.0).min(140.0) }
+        } else if let Some(p) = run {
             let want = p.focus(p.me).max(vec3(-60.0, -43.0, -60.0));
             o.focus = o.focus.lerp(want, 1.0 - (-(12.0 - 9.0 * s.cam_ease) * dt).exp());
         }
@@ -381,9 +518,22 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
     v.room += (room - v.room) * (1.0 - (-dt * if room < v.room { 10.0 } else { 2.5 }).exp());
     v.lift += (lift - v.lift) * (1.0 - (-dt * 5.0).exp());
     if !table && !make { o.far *= v.room }
+    let shake = if s.calm || table || make { Vec3::ZERO } else { let t = time.elapsed_secs(); vec3((t * 71.0).sin(), (t * 57.0).sin(), (t * 63.0).cos()) * (game.shake * game.shake * s.shake * 1.6) };
+    if let Some(p) = game.play.as_ref().filter(|p| !title && !table && !make && game.camera == 3 && p.now.fell.get(p.me) != Some(&true)) {
+        // Riding along: just behind and above the receiver, looking where it points.
+        let body = p.builds[p.me].parts.iter().position(|q| q.def().device == Some(oz_brick::part::Device::Receiver)).map_or(0, |i| p.body_of[p.me][i][0]);
+        let nose = (p.body(p.me, body).rot * Vec3::X * vec3(1.0, 0.6, 1.0)).normalize_or(Vec3::X);
+        v.nose = v.nose.lerp(nose, 1.0 - (-8.0 * dt).exp()).normalize_or(Vec3::X);
+        let at = p.focus(p.me) - v.nose * 5.0 * s.cam_distance + Vec3::Y * 4.2;
+        for (mut t, dof) in &mut eye {
+            *t = Transform::from_translation(at + shake).looking_at(at + v.nose * 20.0 - Vec3::Y * 3.5, Vec3::Y);
+            if let Some(mut d) = dof { d.focal_distance = 16.0 }
+        }
+        return;
+    }
     let out = from(if table || make { o.pitch } else { (o.pitch + v.lift).min(1.45) });
     for (mut at, dof) in &mut eye {
-        *at = Transform::from_translation(o.focus + out * o.far).looking_at(o.focus, Vec3::Y);
+        *at = Transform::from_translation(o.focus + out * o.far + shake).looking_at(o.focus, Vec3::Y);
         if let Some(mut d) = dof { d.focal_distance = o.far }
     }
 }
@@ -395,4 +545,20 @@ fn window(game: Res<Game>, mut window: Single<&mut Window, With<PrimaryWindow>>,
     let sync = if game.settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
     if window.present_mode != sync { window.present_mode = sync }
     let _ = Mode::Story;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_find_the_next_button() {
+        let grid: Vec<Vec2> = (0..12).map(|i| vec2((i % 3) as f32 * 100.0, (i / 3) as f32 * 50.0)).collect();
+        assert_eq!(next_spot(grid[4], Vec2::X, &grid), Some(grid[5]));
+        assert_eq!(next_spot(grid[4], Vec2::Y, &grid), Some(grid[7]));
+        assert_eq!(next_spot(grid[4], Vec2::NEG_Y, &grid), Some(grid[1]));
+        assert_eq!(next_spot(grid[5], Vec2::X, &grid), None, "nothing further right");
+        // From between things, straight ahead beats a little nearer but far aside.
+        assert_eq!(next_spot(vec2(100.0, -40.0), Vec2::Y, &grid), Some(grid[1]));
+    }
 }

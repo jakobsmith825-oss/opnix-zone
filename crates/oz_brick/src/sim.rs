@@ -178,7 +178,7 @@ impl Thing {
             Prim::Ramp(s) => s.x * s.y * s.z * 0.5,
             Prim::Ball(r) => 4.19 * r * r * r,
             Prim::Cone(r, l) => 1.05 * r * r * l,
-            Prim::Disc(r, w) | Prim::Tyre(r, w, _) | Prim::Gear(r, w, _) | Prim::Pulley(r, w) | Prim::Coil(r, w) => 3.14 * r * r * w,
+            Prim::Disc(r, w) | Prim::Tyre(r, w, _) | Prim::Gear(r, w, _) | Prim::Pulley(r, w) | Prim::Coil(r, w) => std::f32::consts::PI * r * r * w,
             Prim::Holed(_) | Prim::Studs(..) => 0.0,
         }
     }

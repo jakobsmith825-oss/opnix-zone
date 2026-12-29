@@ -62,7 +62,7 @@ slider (reach), differential > two axles, grapple > winch (climb).
   sources too, so a machine can react without the driver.
 * **Batteries** set how much power is shared: overload them and all sags.
 
-## Parts, by family (150+)
+## Parts, by family (223)
 
 bricks, beams, plates and slopes | wheels, treads, skis, casters | axles,
 gears, pulleys, differential, worm drive | motors, servos, pistons, winches,
@@ -76,12 +76,12 @@ piece can have its own colour, finish and stickers.
 
 ## Levels
 
-Fourteen places of five levels: bedroom desks, kitchen, garage, living room,
-mall, backyard, playground, night workshop, bathroom, classroom, beach, snow
-day, building site, museum at night. Each stands in a furnished set
-(`scenery.rs`) that never reaches into the driving lane. Obstacles: gaps, steps, steep and
-slippery slopes, low ceilings, rubble, swinging bridges, moving lifts,
-buttons and doors, cargo, water, walls.
+Eighty-five levels in furnished places five levels long, from the bedroom
+desks to the party table, the attic and the moon. The set (`scenery.rs`) never
+reaches into the driving lane, and it is solid: a machine that falls lands on
+what is there. Obstacles: gaps, steps, steep and slippery slopes, low ceilings,
+rubble, swinging bridges, moving lifts, fans and wind, conveyors, buttons and
+doors, cargo, water, walls.
 
 Three stars: finish; finish light (part count); finish fast.
 
@@ -91,12 +91,30 @@ the story has unlocked by then, builds, wires and drives real machines through
 the real simulation, and must reach the flag. At least two different
 machines must win each level, so there is never one right answer.
 
+## Making levels
+
+"Make your own levels" opens an editor with the same mouse and controller moves
+as the workbench. "Can it be won?" sends reference machines over the level in
+the real simulation. A level is shared as text through the clipboard, or
+played by a whole room at once: the host's own level is sent to everyone.
+
 ## Modes
 
-Story, Creative (everything unlocked, any level), Multiplayer rounds. Rounds:
-everyone gets the same level and parts, a build timer, then all machines drive
-together in one world on the host. Points by finishing order or distance.
+Story, Creative (everything unlocked, any level), and Play together.
+
+A room has eight seats. The host picks the game, level (or a surprise), rounds,
+times and rules; robots can fill seats, so it can be played alone too. Everyone
+gets the same level and parts and a build timer, then all machines drive in one
+world on the host, starting together on "Go". A score table follows each round
+and a final table the match. Players can talk, send quick cheers, watch others
+once they are over, and rejoin the last room.
 Co-op: the team wins when everyone is across, so machines can tow each other.
+
+## Sound
+
+No sound files: `tunes.rs` makes every effect and song when the game starts and
+`sound.rs` plays them. `GAPWORKS_TUNES=folder cargo test -p gapworks songs`
+writes them as wav files to listen to.
 
 ## Editor controls
 
@@ -109,10 +127,17 @@ Co-op: the team wins when everyone is across, so machines can tow each other.
 | Delete | X, Delete | B |
 | Undo, redo | Ctrl Z, Ctrl Y | D-pad left, right |
 | Copy, duplicate, mirror | Ctrl C / V, Ctrl D, M | tool wheel |
+| Copy the part under the pointer | Q | |
+| Find a part | Ctrl F | |
+| Row of parts | drag while placing | |
 | Test drive | Space / F5 | Start menu / Y |
 
 A controller moves a real pointer, so nothing is mouse only. In menus the
-D-pad also steps between buttons.
+D-pad and the arrow keys also step between buttons.
+
+Driving: R restarts, C changes the camera (chase, side on, high, on board,
+fixed), Tab goes back to the bench. Your best run drives along as a glass
+ghost. F12 opens the dev panel.
 
 ## Order of work
 

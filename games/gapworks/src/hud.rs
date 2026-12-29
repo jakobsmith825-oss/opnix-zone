@@ -2,6 +2,7 @@
 //! those controls the machine is wired to.
 
 use crate::{drive::View, game::{Game, Screen}, ui::*};
+use crate::{lobby, net::Phase};
 use bevy::prelude::*;
 use oz_brick::{build::Source, control::Ctl};
 
@@ -16,6 +17,8 @@ pub enum Live {
     Way,
     /// A keycap that lights while its control is pushed.
     Cap(Vec<Ctl>),
+    /// How far somebody in the round has got.
+    Racer(usize),
 }
 
 /// Short enough for a keycap.
@@ -39,7 +42,10 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     let fell = play.now.fell[play.me];
     let done = play.now.finished[play.me];
     let auto = play.pilot.is_some();
-    let now = format!("{} {} {} {fell} {done:?}", play.id, v.help, v.pad);
+    let race = g.online.as_ref().filter(|o| o.room.phase == Phase::Drive);
+    let count = race.map_or(0, |_| g.countdown.clamp(-1, 9));
+    let state = race.map(|_| (play.me, count, play.now.finished.clone(), play.now.fell.clone(), play.now.time < 0.8));
+    let now = format!("{} {} {} {fell} {done:?} {state:?} {}", play.id, v.help, v.pad, play.paused);
     if now == *was { return }
     *was = now;
     for e in &old { commands.entity(e).despawn() }
@@ -73,7 +79,35 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     });
     // The three stars.
     let stars = [("Reach the flag".to_string(), done.is_some()), (format!("{} parts or fewer", level.par_parts), done.is_some() && parts <= level.par_parts), (format!("Under {:.0} seconds", level.par_time), done.is_some_and(|t| t <= level.par_time))];
+    if let Some(o) = race {
+        // In a round it is the others that count.
+        put(Node { right: px(22.0), top: px(20.0), ..default() }, &mut |p| {
+            p.plate(padded(column(8.0), 16.0, 12.0), PLATE, |q| for player in o.room.players.iter() {
+                let Some(m) = player.machine.map(|m| m as usize) else { continue };
+                q.row(9.0, |q| {
+                    lobby::brick(q, lobby::paint(player.paint), 22.0);
+                    q.text(player.name.as_str(), 17.0, INK).insert(Node { width: px(112.0), ..default() });
+                    if let Some(t) = play.now.finished.get(m).copied().flatten() { q.text(format!("✓ {t:.1}"), 18.0, GREEN).insert(Node { width: px(110.0), ..default() }); }
+                    else if play.now.fell.get(m) == Some(&true) { q.text("fell", 17.0, RED).insert(Node { width: px(110.0), ..default() }); }
+                    else { q.node(Node { width: px(110.0), height: px(9.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| { q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(lobby::paint(player.paint)), BorderRadius::MAX, Live::Racer(m))); }); }
+                });
+            });
+        });
+        if count > 0 || count == 0 && play.now.time < 0.8 {
+            put(Node { width: Val::Percent(100.0), top: Val::Percent(30.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
+                p.plate(padded(column(0.0), 50.0, 14.0), if count == 0 { GREEN } else { YELLOW }, |q| { q.text(if count == 0 { "Go!".to_string() } else { count.to_string() }, 90.0, if count == 0 { Color::WHITE } else { INK }); });
+            });
+        }
+        let mine = o.mine().and_then(|p| p.machine).map(|m| m as usize);
+        if mine != Some(play.me) {
+            let who = o.room.players.iter().find(|p| p.machine.map(|m| m as usize) == Some(play.me)).map_or("", |p| p.name.as_str());
+            put(Node { width: Val::Percent(100.0), bottom: px(90.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
+                p.plate(padded(row(10.0), 18.0, 8.0), PLATE, |q| { q.text(format!("Watching {who}"), 19.0, INK); q.cap(if v.pad { "D-pad →" } else { "Tab" }); q.text("next", 17.0, SOFT); });
+            });
+        }
+    }
     put(Node { right: px(22.0), top: px(20.0), ..default() }, &mut |p| {
+        if race.is_some() { return }
         p.plate(padded(column(6.0), 18.0, 12.0), PLATE, |q| for (what, won) in &stars {
             q.row(10.0, |q| {
                 q.text(if *won { "★" } else { "☆" }, 22.0, if *won { GOLD } else { SOFT });
@@ -98,8 +132,8 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
             }
         });
     });
-    let brief: &[(&[&str], &str)] = if v.pad { &[(&["Back"], "Restart"), (&["D-pad ↓"], "Workbench"), (&["Start"], "Menu")] } else { &[(&["R"], "Restart"), (&["Tab"], "Workbench"), (&["H"], "More")] };
-    let more: &[(&[&str], &str)] = &[(&["Drag"], "Look around"), (&["Wheel"], "Zoom"), (&["Esc"], "Menu"), (&["F2"], "Faster picture"), (&["F11"], "Full screen")];
+    let brief: &[(&[&str], &str)] = if race.is_some() { &[(&["1-6"], "Cheer"), (&["Enter"], "Talk"), (&["Esc"], "Menu")] } else if v.pad { &[(&["Back"], "Restart"), (&["D-pad ↓"], "Workbench"), (&["Start"], "Menu")] } else { &[(&["R"], "Restart"), (&["Tab"], "Workbench"), (&["H"], "More")] };
+    let more: &[(&[&str], &str)] = &[(&["C"], "Camera"), (&["Drag"], "Look around"), (&["Wheel"], "Zoom"), (&["Esc"], "Menu"), (&["F2"], "Faster picture"), (&["F11"], "Full screen")];
     put(Node { right: px(22.0), bottom: px(22.0), ..default() }, &mut |p| {
         p.plate(padded(column(8.0), 14.0, 10.0), PLATE, |q| {
             if v.help { for (caps, what) in more { q.hint(caps, what) } }
@@ -127,6 +161,11 @@ pub fn tick(g: Res<Game>, mut live: Query<(&Live, Option<&mut Text>, &mut Node, 
             Live::Way => {
                 let from = level.start.x;
                 let way = if done.is_some() { 1.0 } else { ((play.now.focus[play.me].x - from) / (level.goal.lo.x - from)).clamp(0.0, 1.0) };
+                node.width = Val::Percent((way * 200.0).round() / 2.0);
+            }
+            Live::Racer(m) => {
+                let from = level.start.x;
+                let way = play.now.focus.get(*m).map_or(0.0, |f| ((f.x - from) / (level.goal.lo.x - from)).clamp(0.0, 1.0));
                 node.width = Val::Percent((way * 200.0).round() / 2.0);
             }
             Live::Cap(controls) => {

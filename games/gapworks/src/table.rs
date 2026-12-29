@@ -25,6 +25,10 @@ pub struct Ghost;
 #[derive(Component)]
 pub struct Mat;
 
+/// The lines on it.
+#[derive(Component)]
+pub struct Lines;
+
 #[derive(Resource, Default)]
 pub struct Tints {
     good: Handle<StandardMaterial>,
@@ -32,7 +36,7 @@ pub struct Tints {
     chosen: Handle<StandardMaterial>,
     under: Handle<StandardMaterial>,
     stickers: HashMap<u8, Handle<StandardMaterial>>,
-    card: Handle<Mesh>,
+    card: Option<Handle<Mesh>>,
 }
 
 /// One colour for each channel, the same everywhere they are shown.
@@ -56,11 +60,10 @@ pub fn set(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, tints: &mut Ti
     tints.bad = glass(b, Color::srgba(1.0, 0.18, 0.12, 0.55), 0.5);
     tints.chosen = glass(b, Color::srgba(1.0, 0.82, 0.15, 0.45), 0.9);
     tints.under = glass(b, Color::srgba(1.0, 1.0, 1.0, 0.22), 0.35);
-    tints.card = b.meshes.add(Rectangle::new(0.86, 0.86).mesh().build().with_generated_tangents().expect("a rectangle"));
     // The mat: dark green, a line every stud and a stronger one every four, and an arrow for "forward".
     let root = commands.spawn((Stage, Mat, Transform::default(), Visibility::default())).id();
     let half = MAT.as_vec3() + 0.5;
-    let mut piece = |shape: Shape, ground: Ground, colour: u32| { commands.spawn((Mesh3d(b.meshes.add(shape.textured_mesh())), MeshMaterial3d(kit.surface(b, ground, colour, 0.0)), NotShadowCaster, ChildOf(root))); };
+    let mut piece = |shape: Shape, ground: Ground, colour: u32| -> Entity { commands.spawn((Mesh3d(b.meshes.add(shape.textured_mesh())), MeshMaterial3d(kit.surface(b, ground, colour, 0.0)), NotShadowCaster, ChildOf(root))).id() };
     let mut s = Shape::new();
     s.at(Transform::from_xyz(0.0, -0.85, 0.0)).block(vec3(half.x * 2.0 + 2.0, 0.7, half.z * 2.0 + 2.0), 0.15);
     piece(s, Ground::Rubber, 0x2f6e58);
@@ -68,13 +71,13 @@ pub fn set(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, tints: &mut Ti
     let mut line = |at: Vec3, size: Vec3, strong: bool| { (if strong { &mut bold } else { &mut fine }).at(Transform::from_translation(at)).block(size, 0.002); };
     for x in -MAT.x..=MAT.x + 1 { line(vec3(x as f32 - 0.5, -0.5, 0.0), vec3(0.05, 0.015, half.z * 2.0), x.rem_euclid(4) == 0) }
     for z in -MAT.z..=MAT.z + 1 { line(vec3(0.0, -0.5, z as f32 - 0.5), vec3(half.x * 2.0, 0.015, 0.05), z.rem_euclid(4) == 0) }
-    piece(fine, Ground::Paper, 0x3f8069);
-    piece(bold, Ground::Paper, 0x7ab39b);
+    let grid = [piece(fine, Ground::Paper, 0x3f8069), piece(bold, Ground::Paper, 0x7ab39b)];
     let mut arrow = Shape::new();
     for (at, size, turn) in [(vec3(20.0, 0.0, 0.0), vec3(5.0, 0.02, 0.5), 0.0), (vec3(21.7, 0.0, 0.75), vec3(2.6, 0.02, 0.5), 0.7), (vec3(21.7, 0.0, -0.75), vec3(2.6, 0.02, 0.5), -0.7)] {
         arrow.at(Transform::from_translation(at - Vec3::Y * 0.485).with_rotation(Quat::from_rotation_y(turn))).block(size, 0.002);
     }
     piece(arrow, Ground::Paper, 0xf2d23c);
+    for e in grid { commands.entity(e).insert(Lines); }
 }
 
 fn seat(p: &Part) -> Transform {
@@ -140,6 +143,7 @@ fn strings(build: &Build, wires: bool) -> Vec<(Ground, u32, f32, Shape)> {
 
 /// Stickers on a part, as children of `parent` in the frame `at`.
 pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part: &Part, at: Transform, parent: Entity) {
+    let card = tints.card.get_or_insert_with(|| b.meshes.add(Rectangle::new(0.86, 0.86))).clone();
     for s in &part.stickers {
         let look = tints.stickers.entry(s.picture).or_insert_with(|| {
             let image = b.images.add(art::sticker(s.picture));
@@ -148,7 +152,7 @@ pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part:
         let out = s.dir.as_vec3();
         let up = if s.dir.y == 0 { Vec3::Y } else { Vec3::X };
         let turn = Quat::from_mat3(&Mat3::from_cols(up.cross(out), up, out)) * Quat::from_rotation_z(s.turn as f32 * std::f32::consts::FRAC_PI_2);
-        commands.spawn((Mesh3d(tints.card.clone()), MeshMaterial3d(look), at * Transform::from_translation(s.cell.as_vec3() + out * 0.505).with_rotation(turn), NotShadowCaster, ChildOf(parent)));
+        commands.spawn((Mesh3d(card.clone()), MeshMaterial3d(look), at * Transform::from_translation(s.cell.as_vec3() + out * 0.505).with_rotation(turn), NotShadowCaster, ChildOf(parent)));
     }
 }
 
@@ -157,21 +161,24 @@ pub fn stickers(commands: &mut Commands, b: &mut Bench, tints: &mut Tints, part:
 pub struct Shown {
     build: u64,
     wires: bool,
+    balance: bool,
     ghost: String,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands, game: Res<Game>, mut kit: ResMut<Kit>, mut tints: ResMut<Tints>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>,
-    models: Query<Entity, With<Model>>, ghosts: Query<Entity, With<Ghost>>, mut mat: Query<&mut Transform, With<Mat>>, mut was: Local<Shown>, fresh: Query<(), Added<Mat>>,
+    models: Query<Entity, With<Model>>, ghosts: Query<Entity, With<Ghost>>, mut mat: Query<&mut Transform, With<Mat>>, mut was: Local<Shown>, fresh: Query<(), Added<Mat>>, mut lines: Query<&mut Visibility, With<Lines>>,
 ) {
     if mat.is_empty() { return }
     let bench = &game.bench;
+    for mut v in &mut lines { v.set_if_neq(if game.settings.grid { Visibility::Inherited } else { Visibility::Hidden }); }
     let mut b = Bench { meshes: &mut meshes, materials: &mut materials, images: &mut images };
     let wires = game.settings.wires_always || matches!(bench.tool, Tool::Wire | Tool::Select);
     if !fresh.is_empty() { *was = Shown::default() }
-    if (was.build, was.wires) != (bench.version, wires) || models.is_empty() {
-        (was.build, was.wires) = (bench.version, wires);
+    let balance = game.settings.balance;
+    if (was.build, was.wires, was.balance) != (bench.version, wires, balance) || models.is_empty() {
+        (was.build, was.wires, was.balance) = (bench.version, wires, balance);
         for e in &models { commands.entity(e).despawn() }
         let root = commands.spawn((Model, Stage, Transform::default(), Visibility::default())).id();
         for p in &bench.build.parts {
@@ -182,6 +189,16 @@ pub fn draw(
                 }
             }
             stickers(&mut commands, &mut b, &mut tints, p, seat(p), root);
+        }
+        if balance && bench.build.parts.len() > 1 {
+            // Where the weight is: a plumb line through it down to a target on the mat.
+            let (at, low) = (bench.build.balance(), bench.level() as f32 - 0.47);
+            let top = bench.build.bounds().map_or(at.y, |(_, hi)| hi.y as f32) + 1.6;
+            let mut s = Shape::new();
+            s.at(Transform::from_translation(vec3(at.x, (top + low) * 0.5, at.z)).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.035, top - low);
+            s.at(Transform::from_translation(vec3(at.x, top, at.z))).ball(0.22);
+            for r in [0.75, 0.4] { s.at(Transform::from_translation(vec3(at.x, low + 0.02 - r * 0.02, at.z)).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(r, 0.02); }
+            commands.spawn((Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(kit.surface(&mut b, Ground::Plastic, 0xffd21f, 0.5)), NotShadowCaster, ChildOf(root)));
         }
         for (g, c, glow, s) in strings(&bench.build, wires) {
             if s.is_empty() { continue }

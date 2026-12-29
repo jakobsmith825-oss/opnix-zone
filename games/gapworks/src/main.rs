@@ -6,8 +6,10 @@ mod art;
 mod bench;
 mod drive;
 mod font;
+mod fx;
 mod game;
 mod hud;
+mod lobby;
 mod maker;
 mod maker_view;
 mod net;
@@ -18,8 +20,12 @@ mod scene;
 mod scenery;
 mod shapes;
 mod shots;
+#[cfg(feature = "audio")]
+mod sound;
 mod table;
+mod tags;
 mod textures;
+mod tunes;
 mod tutor;
 mod ui;
 
@@ -31,6 +37,6 @@ fn main() {
             primary_window: Some(Window { title: "Gapworks".into(), resolution: WindowResolution::new(1600.0, 900.0), ..default() }),
             ..default()
         }))
-        .add_plugins((scene::plugin, shots::plugin, drive::plugin))
+        .add_plugins((scene::plugin, shots::plugin, drive::plugin, fx::plugin, #[cfg(feature = "audio")] sound::plugin))
         .run();
 }

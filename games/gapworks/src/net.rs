@@ -5,15 +5,21 @@
 //! matches over the loopback without a window.
 
 use crate::{play::{Frame, Play}, save::{Settings, sound}};
-use oz_brick::{build::Build, control::Pad, levels};
+use oz_brick::{build::Build, control::Pad, designs::{Design, Style}, level::Level, levels::{self, custom::Plan}};
 use oz_net::{ClientEvent, HostEvent, meet::{Attempt, Lobby, Progress}, rendezvous::Boards};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 pub const PORT: u16 = 27_690;
 /// Frames a second from the host.
 pub const FRAMES: f32 = 20.0;
 pub const MOST: usize = 8;
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
+/// `Rules::level` and `Room::level` for a level the host made.
+pub const HOMEMADE: u8 = 255;
+/// Robots have numbers from here on.
+pub const ROBOTS: u64 = 1 << 40;
+const NAMES: [&str; 10] = ["Rusty", "Bolt", "Sprocket", "Clank", "Pixel", "Widget", "Turbo", "Noodle", "Gizmo", "Pebble"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
@@ -56,7 +62,7 @@ impl Match {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rules {
     pub kind: Match,
-    /// Levels of the rounds; 0 = a surprise.
+    /// Levels of the rounds; 0 = a surprise, `HOMEMADE` = the host's own.
     pub level: u8,
     pub rounds: u8,
     pub build_time: u16,
@@ -86,6 +92,16 @@ pub struct Player {
     pub parts: u16,
     /// Which machine in the arena is theirs.
     pub machine: Option<u8>,
+    /// Milliseconds there and back to the host.
+    pub ping: u16,
+    /// Rounds won so far.
+    pub wins: u8,
+}
+
+impl Player {
+    pub fn robot(&self) -> bool {
+        self.id >= ROBOTS
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -97,6 +113,22 @@ pub struct Room {
     pub left: f32,
     pub players: Vec<Player>,
     pub won: bool,
+    /// Name of the host's own level, if that is what is played.
+    pub homemade: Option<String>,
+}
+
+impl Room {
+    /// Best first.
+    pub fn table(&self) -> Vec<&Player> {
+        let mut t: Vec<&Player> = self.players.iter().collect();
+        t.sort_by(|a, b| b.score.cmp(&a.score).then(b.wins.cmp(&a.wins)).then(a.id.cmp(&b.id)));
+        t
+    }
+
+    /// People who still have to say they are ready.
+    pub fn waiting(&self) -> usize {
+        self.players.iter().filter(|p| !p.ready && !p.robot()).count()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,6 +139,8 @@ pub enum Say {
     Draft(Build),
     Pad([u8; 20]),
     Cheer(u8),
+    Chat(String),
+    Paint(u8),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,6 +151,9 @@ pub enum Tell {
     Machines(Vec<Build>),
     Frame(Frame),
     Cheer(u64, u8),
+    Chat(u64, String),
+    /// The host's own level, before it is played.
+    Course(Plan),
 }
 
 pub const CHEERS: [&str; 6] = ["Nice!", "Oops", "Wait for me", "Ready?", "How?!", "Good game"];
@@ -135,6 +172,16 @@ pub struct Party {
     runs: u64,
     /// Where each receiver began.
     starts: Vec<f32>,
+    homemade: Option<(Plan, Arc<Level>)>,
+    robots: Vec<Robot>,
+    made: u64,
+}
+
+struct Robot {
+    id: u64,
+    plan: Option<(Design, Style)>,
+    /// Seconds it takes to wake up after "go".
+    sleepy: f32,
 }
 
 /// The host's own number.
@@ -142,14 +189,19 @@ pub const HOST: u64 = 0;
 
 impl Party {
     pub fn new(name: &str, paint: u8, seed: u64) -> Self {
-        let mut p = Self { room: Room::default(), builds: Vec::new(), pads: Vec::new(), arena: None, out: Vec::new(), seed, changed: true, since_frame: 0.0, since_room: 0.0, runs: 1, starts: Vec::new() };
+        let mut p = Self { room: Room::default(), builds: Vec::new(), pads: Vec::new(), arena: None, out: Vec::new(), seed, changed: true, since_frame: 0.0, since_room: 0.0, runs: 1, starts: Vec::new(), homemade: None, robots: Vec::new(), made: 0 };
         p.join(HOST, name, paint);
         p
     }
 
     fn join(&mut self, id: u64, name: &str, paint: u8) {
-        let name = oz_client::settings::sanitize(name, 16);
-        self.room.players.push(Player { id, name: if name.trim().is_empty() { format!("Player {}", self.room.players.len() + 1) } else { name }, paint: paint % 8, ready: false, score: 0, gained: 0, time: None, reach: 0.0, parts: 0, machine: None });
+        let mut name = oz_client::settings::sanitize(name, 16).trim().to_string();
+        // Two friends who never chose a name can still be told apart.
+        if self.room.players.iter().any(|p| p.name == name) { name = (2..).map(|n| format!("{name} {n}")).find(|n| !self.room.players.iter().any(|p| p.name == *n)).unwrap_or_default() }
+        // Colours nobody has yet come first.
+        let taken = |c: u8| self.room.players.iter().any(|p| p.paint == c);
+        let paint = (0..8).map(|k| (paint + k) % 8).find(|c| !taken(*c)).unwrap_or(paint % 8);
+        self.room.players.push(Player { id, name: if name.is_empty() { format!("Player {}", self.room.players.len() + 1) } else { name }, paint, ready: id >= ROBOTS, score: 0, gained: 0, time: None, reach: 0.0, parts: 0, machine: None, ping: 0, wins: 0 });
         self.changed = true;
     }
 
@@ -160,12 +212,62 @@ impl Party {
     pub fn leave(&mut self, id: u64) {
         self.room.players.retain(|p| p.id != id);
         self.builds.retain(|b| b.0 != id);
+        self.robots.retain(|r| r.id != id);
         self.changed = true;
+    }
+
+    /// A robot takes a seat. It builds machines known to win and drives them itself.
+    pub fn add_robot(&mut self) -> bool {
+        if self.room.players.len() >= MOST || self.room.phase != Phase::Lobby { return false }
+        self.made += 1;
+        let id = ROBOTS + self.made;
+        let start = (self.seed >> 7) as usize;
+        let name = (0..NAMES.len()).map(|i| NAMES[(start + i) % NAMES.len()]).find(|n| !self.room.players.iter().any(|p| p.name == **n)).unwrap_or("Robot");
+        self.join(id, name, (self.made * 3) as u8);
+        self.robots.push(Robot { id, plan: None, sleepy: 0.4 });
+        true
+    }
+
+    /// Makes one of the host's own levels the one that is played.
+    pub fn set_homemade(&mut self, mut plan: Plan) {
+        if self.room.phase != Phase::Lobby { return }
+        plan.tidy();
+        self.room.homemade = Some(plan.name.clone());
+        self.room.rules.level = HOMEMADE;
+        self.out.push((None, Tell::Course(plan.clone())));
+        self.homemade = Some((plan.clone(), Arc::new(plan.level())));
+        self.changed = true;
+    }
+
+    fn course(&self) -> &Level {
+        match &self.homemade { Some((_, l)) if self.room.level == HOMEMADE => l, _ => levels::number(self.room.level as usize) }
+    }
+
+    fn roll(&mut self) -> usize {
+        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.seed >> 33) as usize
+    }
+
+    /// Every robot builds something that has been seen to win here, if the parts allow it.
+    fn robots_build(&mut self) {
+        let all = levels_winners(self.room.level, self.homemade.as_ref().and_then(|h| h.0.winner));
+        for i in 0..self.robots.len() {
+            let (id, from) = (self.robots[i].id, self.roll());
+            self.robots[i].sleepy = 0.35 + (from % 100) as f32 * 0.012;
+            self.robots[i].plan = None;
+            for k in 0..all.len() {
+                let (n, d, s) = &all[(from / 100 + k) % all.len()];
+                let mut b = d.build(*n);
+                crate::game::dress(&mut b, id);
+                if self.hand_in(id, b) { self.robots[i].plan = Some((d.clone(), *s)); break }
+            }
+        }
     }
 
     pub fn set_rules(&mut self, change: impl FnOnce(&mut Rules)) {
         if self.room.phase == Phase::Lobby {
             change(&mut self.room.rules);
+            if self.room.rules.level != HOMEMADE { self.room.homemade = None }
             self.changed = true;
         }
     }
@@ -178,6 +280,7 @@ impl Party {
                 if why.is_empty() {
                     self.join(from, &name, paint);
                     self.out.push((Some(from), Tell::Welcome(from)));
+                    if let Some((p, _)) = &self.homemade { self.out.push((Some(from), Tell::Course(p.clone()))) }
                     if let Some(a) = &self.arena { self.out.push((Some(from), Tell::Machines(a.builds.clone()))) }
                 } else {
                     self.out.push((Some(from), Tell::Refused(why.into())));
@@ -195,6 +298,14 @@ impl Party {
                 Some(q) => q.1 = Pad::unpack(p),
                 None => self.pads.push((from, Pad::unpack(p))),
             },
+            Say::Chat(text) => {
+                let text = oz_client::settings::sanitize(&text, 120);
+                if !text.trim().is_empty() { self.out.push((None, Tell::Chat(from, text.trim().into()))) }
+            }
+            Say::Paint(c) => if self.room.phase == Phase::Lobby && !self.room.players.iter().any(|p| p.paint == c) && c < 8 {
+                if let Some(p) = self.player(from) { p.paint = c }
+                self.changed = true;
+            },
             Say::Cheer(c) => self.out.push((None, Tell::Cheer(from, c % CHEERS.len() as u8))),
         }
     }
@@ -202,7 +313,7 @@ impl Party {
     /// Only machines that could have been built here are let in.
     fn hand_in(&mut self, from: u64, b: Build) -> bool {
         let owned = self.parts_level();
-        let fair = self.room.phase == Phase::Build && sound(&b) && b.parts.iter().all(|p| p.def().unlock < owned) && crate::play::may_start(&b, levels::number(self.room.level as usize)).is_ok();
+        let fair = self.room.phase == Phase::Build && sound(&b) && b.parts.iter().all(|p| p.def().unlock < owned) && crate::play::may_start(&b, self.course()).is_ok();
         if fair {
             self.builds.retain(|x| x.0 != from);
             self.builds.push((from, b));
@@ -218,7 +329,7 @@ impl Party {
     /// Host presses start (lobby), or everyone goes on.
     pub fn start(&mut self) {
         if matches!(self.room.phase, Phase::Lobby | Phase::Final) {
-            for p in &mut self.room.players { p.score = 0 }
+            for p in &mut self.room.players { (p.score, p.wins) = (0, 0) }
             self.room.round = 0;
             self.next_round();
         }
@@ -227,7 +338,7 @@ impl Party {
     pub fn to_lobby(&mut self) {
         self.room.phase = Phase::Lobby;
         self.arena = None;
-        for p in &mut self.room.players { p.ready = false; }
+        for p in &mut self.room.players { p.ready = p.robot() }
         self.changed = true;
     }
 
@@ -240,14 +351,15 @@ impl Party {
         let count = levels::all().len() as u64;
         // Surprises climb: early rounds early levels.
         let spread = (count / self.room.rules.rounds.max(1) as u64).max(1);
-        self.room.level = if self.room.rules.level == 0 { ((self.room.round as u64 - 1) * spread + (self.seed >> 33) % spread + 1).min(count) as u8 } else { (self.room.rules.level as u64 + self.room.round as u64 - 2).min(count - 1) as u8 + 1 };
+        self.room.level = if self.room.rules.level == HOMEMADE { HOMEMADE } else if self.room.rules.level == 0 { ((self.room.round as u64 - 1) * spread + (self.seed >> 33) % spread + 1).min(count) as u8 } else { (self.room.rules.level as u64 + self.room.round as u64 - 2).min(count - 1) as u8 + 1 };
         self.phase(Phase::Build, self.room.rules.build_time as f32);
         for p in &mut self.room.players { (p.gained, p.time, p.reach, p.machine) = (0, None, 0.0, None); }
+        self.robots_build();
     }
 
     fn phase(&mut self, phase: Phase, time: f32) {
         (self.room.phase, self.room.left) = (phase, time);
-        for p in &mut self.room.players { p.ready = false; }
+        for p in &mut self.room.players { p.ready = p.robot() }
         self.changed = true;
     }
 
@@ -278,8 +390,10 @@ impl Party {
     fn line_up(&mut self) {
         let bump = self.room.rules.bump || self.room.rules.kind == Match::Together;
         let n = self.builds.len();
-        // Up to three abreast; without bumping, everyone may share the middle.
-        let lane = |i: usize| if bump { ((i % 3) as f32 - (n.min(3) - 1) as f32 * 0.5) * 8.0 } else { (i as f32 - (n - 1) as f32 * 0.5) * 1.5 };
+        // Nobody built anything: on to the next one.
+        if n == 0 { return self.score() }
+        // Up to three abreast; without bumping they stand closer, so all can be seen.
+        let lane = |i: usize| if bump { ((i % 3) as f32 - (n.min(3) - 1) as f32 * 0.5) * 8.0 } else { (i as f32 - (n - 1) as f32 * 0.5) * (12.0 / (n - 1).max(1) as f32).min(5.0) };
         let start: Vec<(Build, f32)> = self.builds.iter().enumerate().map(|(i, b)| (b.1.clone(), lane(i))).collect();
         for (i, (id, b)) in self.builds.clone().iter().enumerate() {
             if let Some(p) = self.player(*id) { (p.machine, p.parts) = (Some(i as u8), b.parts.len() as u16) }
@@ -287,25 +401,36 @@ impl Party {
         self.out.push((None, Tell::Machines(start.iter().map(|b| b.0.clone()).collect())));
         self.runs += 1;
         // The machines beyond the third wait their turn behind; without room they pass through each other.
-        self.arena = Some(Play::new(self.runs, self.room.level as usize, start, usize::MAX, bump && n <= 3));
+        let bump = bump && n <= 3;
+        self.arena = Some(match &self.homemade {
+            Some((_, l)) if self.room.level == HOMEMADE => Play::on(self.runs, crate::maker::OWN, crate::maker::OWN, l.clone(), start, usize::MAX, bump),
+            _ => Play::new(self.runs, self.room.level as usize, start, usize::MAX, bump),
+        });
         self.starts = self.arena.iter().flat_map(|a| a.now.focus.iter().map(|f| f.x)).collect();
         self.phase(Phase::Drive, self.room.rules.drive_time as f32 + COUNTDOWN);
     }
 
     fn drive(&mut self, dt: f32) {
         let Some(arena) = &mut self.arena else { return self.phase(Phase::Score, 1.0) };
-        let go = self.room.left < self.room.rules.drive_time as f32;
-        if let Some(sim) = &mut arena.sim {
-            for p in &self.room.players {
-                let Some(m) = p.machine.and_then(|m| sim.machines.get_mut(m as usize)) else { continue };
-                m.pad = if go { self.pads.iter().find(|q| q.0 == p.id).map_or(Pad::default(), |q| q.1) } else { Pad::default() };
+        // Machines stand still until "go", so everybody's clock starts together.
+        let gone = self.room.rules.drive_time as f32 - self.room.left;
+        if gone > 0.0 {
+            if let Some(sim) = &mut arena.sim {
+                for p in &self.room.players {
+                    let Some(m) = p.machine.map(|m| m as usize).filter(|m| *m < sim.machines.len()) else { continue };
+                    let robot = self.robots.iter().find(|r| r.id == p.id);
+                    sim.machines[m].pad = match robot {
+                        Some(r) => r.plan.as_ref().filter(|_| gone > r.sleepy && arena.now.finished[m].is_none()).map_or(Pad::default(), |(d, s)| d.pad(*s, sim, m)),
+                        None => self.pads.iter().find(|q| q.0 == p.id).map_or(Pad::default(), |q| q.1),
+                    };
+                }
             }
+            arena.advance(dt, Pad::default());
         }
-        arena.advance(dt, Pad::default());
         self.since_frame += dt;
         if self.since_frame >= 1.0 / FRAMES {
             self.since_frame %= 1.0 / FRAMES;
-            self.out.push((None, Tell::Frame(Frame::of(&arena.now, &arena.events))));
+            self.out.push((None, Tell::Frame(Frame::of(&arena.now, &std::mem::take(&mut arena.events)))));
         }
         for p in &mut self.room.players {
             let Some(m) = p.machine.map(|m| m as usize) else { continue };
@@ -328,7 +453,7 @@ impl Party {
         self.room.won = racers > 0 && players.iter().all(|p| p.machine.is_none() || p.time.is_some());
         if kind == Match::Together {
             let gain = if self.room.won { 10 } else { 0 };
-            for p in players.iter_mut() { p.gained = gain; p.score += gain; }
+            for p in players.iter_mut() { p.gained = gain; p.score += gain; p.wins += (gain > 0) as u8; }
         } else {
             // Those who arrived come first, then by distance.
             let mut order: Vec<usize> = (0..players.len()).filter(|i| players[*i].machine.is_some()).collect();
@@ -342,6 +467,7 @@ impl Party {
                 let p = &mut players[i];
                 p.gained = if p.time.is_some() { [10, 7, 5, 4, 3, 2, 2, 2][place.min(7)] } else { u16::from(p.reach > 5.0) };
                 p.score += p.gained;
+                p.wins += (place == 0 && p.time.is_some()) as u8;
             }
         }
         self.phase(Phase::Score, 12.0);
@@ -350,8 +476,18 @@ impl Party {
 
 pub const COUNTDOWN: f32 = 3.0;
 
+/// Machines seen to win a level, with the level they were made for.
+fn levels_winners(level: u8, homemade: Option<usize>) -> Vec<(u8, Design, Style)> {
+    let all = oz_brick::proven::all();
+    if level == HOMEMADE {
+        // On an unknown road: what won it before, or a few all-rounders.
+        return match homemade.and_then(|w| all.get(w)) { Some(w) => vec![w.clone()], None => all.iter().filter(|w| [5, 9, 14].contains(&w.0)).cloned().collect() };
+    }
+    all.into_iter().filter(|w| w.0 == level).collect()
+}
+
 pub fn parts_level(room: &Room) -> u8 {
-    if room.rules.all_parts || room.level == 0 { u8::MAX } else { room.level.max(6) }
+    if room.rules.all_parts || room.level == 0 || room.level == HOMEMADE { u8::MAX } else { room.level.max(6) }
 }
 
 pub enum Link {
@@ -365,7 +501,12 @@ pub struct Online {
     pub room: Room,
     pub me: u64,
     pub trouble: Option<String>,
-    pub cheers: Vec<(String, String, f32)>,
+    /// Who said what, their colour, and how long ago.
+    pub talk: Vec<(String, u8, String, f32)>,
+    /// Grows with every new line.
+    pub said: usize,
+    pub course: Option<Plan>,
+    since_ping: f32,
     /// Set when machines are on the mat and a scene is wanted.
     pub machines: Option<Vec<Build>>,
     pub frames: Vec<Frame>,
@@ -385,12 +526,33 @@ impl Online {
     fn with(lobby: Lobby<Say, Tell>, s: &Settings) -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
         let party = Party::new(&s.name, s.paint, seed);
-        Self { room: party.room.clone(), link: Link::Host(Box::new(lobby), Box::new(party)), me: HOST, trouble: None, cheers: Vec::new(), machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 }
+        Self { room: party.room.clone(), link: Link::Host(Box::new(lobby), Box::new(party)), me: HOST, trouble: None, talk: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 }
+    }
+
+    /// A room on this computer only, with robots to race.
+    pub fn practice(s: &Settings, robots: usize) -> Result<Self, String> {
+        let lobby = Lobby::open(0, None).map_err(|e| format!("Could not open a room: {e}"))?;
+        let mut o = Self::with(lobby, s);
+        if let Some(p) = o.party() { for _ in 0..robots { p.add_robot(); } }
+        Ok(o)
+    }
+
+    /// The host sends somebody away.
+    pub fn kick(&mut self, id: u64) {
+        let Link::Host(lobby, party) = &mut self.link else { return };
+        if id == HOST { return }
+        if let Some(i) = self.peers.iter().position(|p| p.0 == id) {
+            let peer = self.peers.remove(i).1;
+            lobby.host.send(peer, &Tell::Refused("The host took you out of the room".into()));
+            lobby.host.flush();
+            lobby.host.kick(peer);
+        }
+        party.leave(id);
     }
 
     pub fn join(target: &str) -> Result<Self, String> {
         let attempt = Attempt::join(target.trim(), Boards::public()).map_err(|e| format!("That did not work: {e}"))?;
-        Ok(Self { link: Link::Guest(Box::new(attempt), false), room: Room::default(), me: u64::MAX, trouble: None, cheers: Vec::new(), machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 })
+        Ok(Self { link: Link::Guest(Box::new(attempt), false), room: Room::default(), me: u64::MAX, trouble: None, talk: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 })
     }
 
     pub fn is_host(&self) -> bool {
@@ -440,8 +602,15 @@ impl Online {
             self.since_draft = 0.0;
             self.say(Say::Draft(b.clone()));
         }
-        self.cheers.iter_mut().for_each(|c| c.2 -= dt);
-        self.cheers.retain(|c| c.2 > 0.0);
+        self.talk.iter_mut().for_each(|c| c.3 += dt);
+        self.since_ping += dt;
+        if self.since_ping > 2.0 && let Link::Host(lobby, party) = &mut self.link {
+            self.since_ping = 0.0;
+            for (id, peer) in &self.peers {
+                if let (Some(t), Some(p)) = (lobby.host.round_trip(*peer), party.room.players.iter_mut().find(|p| p.id == *id)) { p.ping = t.as_millis().min(9999) as u16 }
+            }
+            party.changed = true;
+        }
         let mut heard = Vec::new();
         match &mut self.link {
             Link::Host(lobby, party) => {
@@ -485,15 +654,35 @@ impl Online {
             match t {
                 Tell::Welcome(id) => self.me = id,
                 Tell::Refused(why) => self.trouble = Some(why),
-                Tell::Room(r) => self.room = r,
+                Tell::Room(r) => {
+                    // Comings and goings are news; everybody works them out for themselves.
+                    if !self.room.players.is_empty() {
+                        let old = std::mem::take(&mut self.room.players);
+                        for p in &r.players { if !p.robot() && !old.iter().any(|o| o.id == p.id) { self.line(String::new(), p.paint, format!("{} sits down", p.name)) } }
+                        for o in &old { if !o.robot() && !r.players.iter().any(|p| p.id == o.id) { self.line(String::new(), o.paint, format!("{} has left", o.name)) } }
+                    }
+                    self.room = r;
+                }
+                Tell::Course(mut p) => { p.tidy(); self.course = Some(p) }
+                Tell::Chat(who, text) => { let (name, paint) = self.who(who); self.line(name, paint, text) }
                 Tell::Machines(m) => if m.iter().all(sound) { self.machines = Some(m) },
                 Tell::Frame(f) => self.frames.push(f),
                 Tell::Cheer(who, what) => {
-                    let name = self.room.players.iter().find(|p| p.id == who).map_or(String::new(), |p| p.name.clone());
-                    self.cheers.push((name, CHEERS[what as usize % CHEERS.len()].into(), 3.0));
+                    let (name, paint) = self.who(who);
+                    self.line(name, paint, CHEERS[what as usize % CHEERS.len()].into());
                 }
             }
         }
+    }
+
+    fn who(&self, id: u64) -> (String, u8) {
+        self.room.players.iter().find(|p| p.id == id).map_or((String::new(), 0), |p| (p.name.clone(), p.paint))
+    }
+
+    fn line(&mut self, who: String, paint: u8, what: String) {
+        self.talk.push((who, paint, what, 0.0));
+        self.said += 1;
+        if self.talk.len() > 30 { self.talk.remove(0); }
     }
 
     fn status_text(&self) -> String {
@@ -550,6 +739,52 @@ mod tests {
         assert!(frames > 20, "{frames} frames");
         let score = |n: &str| guest.room.players.iter().find(|p| p.name == n).unwrap().score;
         assert!(score("Bo") == 10 && score("Ann") == 0, "Bo {} Ann {}", score("Bo"), score("Ann"));
+    }
+
+    #[test]
+    fn robots_build_drive_and_win_without_help() {
+        let mut o = Online::practice(&settings("Ann"), 3).unwrap();
+        let s = settings("Ann");
+        let p = o.party().unwrap();
+        p.set_rules(|r| { r.level = 3; r.rounds = 1; r.build_time = 30; r.drive_time = 40 });
+        assert_eq!(p.room.players.len(), 4);
+        p.start();
+        assert_eq!(p.builds.len(), 3, "each has built something");
+        o.say(Say::Ready(Some(oz_brick::proven::all()[0].1.build(1))));
+        for _ in 0..60 * 60 { o.update(1.0 / 60.0, Pad::default(), None, &s); if o.room.phase == Phase::Score { break } }
+        assert_eq!(o.room.phase, Phase::Score);
+        assert!(o.room.players.iter().filter(|p| p.robot() && p.time.is_some()).count() >= 2, "{:?}", o.room.players);
+        let first = o.room.table()[0];
+        assert!(first.robot() && first.score == 10 && first.wins == 1);
+        // Nobody who watched needs to press anything for them.
+        assert_eq!(o.room.waiting(), 1);
+    }
+
+    #[test]
+    fn a_homemade_level_travels_to_guests_and_is_raced() {
+        let mut host = Online::with(Lobby::open(0, None).unwrap(), &settings("Ann"));
+        let mut guest = Online::join(&host.code().unwrap()).unwrap();
+        let (a, b) = (settings("Ann"), settings("Ann"));
+        host.party().unwrap().set_homemade(Plan { name: "Round the houses".into(), ..Plan::default() });
+        for i in 0..4000 {
+            host.update(0.02, Pad::default(), None, &a);
+            guest.update(0.02, Pad::default(), None, &b);
+            if i == 1500 { guest.say(Say::Chat("hello there".into())); host.party().unwrap().start(); }
+            if host.room.phase == Phase::Drive { break }
+            if i > 1500 && host.room.phase == Phase::Build { for o in [&mut host, &mut guest] { if o.mine().is_some_and(|p| !p.ready) { o.say(Say::Ready(Some(oz_brick::proven::all()[0].1.build(1)))) } } }
+            std::thread::sleep(std::time::Duration::from_micros(300));
+        }
+        assert_eq!((host.room.phase, host.room.level), (Phase::Drive, HOMEMADE));
+        assert_eq!(guest.course.as_ref().map(|p| p.name.as_str()), Some("Round the houses"));
+        assert_eq!(guest.mine().unwrap().name, "Ann 2", "the same name twice gets a number");
+        assert_ne!(guest.room.players[0].paint, guest.room.players[1].paint);
+        assert!(host.talk.iter().any(|t| t.0 == "Ann 2" && t.2 == "hello there"));
+        // The host may send people away.
+        let id = guest.me;
+        host.kick(id);
+        for _ in 0..100 { host.update(0.02, Pad::default(), None, &a); guest.update(0.02, Pad::default(), None, &b); std::thread::sleep(std::time::Duration::from_millis(1)) }
+        assert_eq!(host.room.players.len(), 1);
+        assert!(guest.trouble.is_some());
     }
 
     #[test]

@@ -66,6 +66,9 @@ pub struct Settings {
     pub name: String,
     pub paint: u8,
     pub public_lobby: bool,
+    /// Code of the room last joined, and the story last played.
+    pub last_room: String,
+    pub last_story: u8,
 }
 
 impl Default for Settings {
@@ -78,7 +81,7 @@ impl Default for Settings {
             grid: true, balance: true, auto_turn: true, drag_place: false, keep_part: true, wires_always: false, problems: true,
             camera: 0, cam_distance: 1.0, cam_ease: 0.5, shake: 0.5, game_speed: 1.0, auto_reset: true, tips: true, show_pad: true, ghost: true,
             ui_scale: 1.0, contrast: false, calm: false, wire_marks: true,
-            name: "Builder".into(), paint: 0, public_lobby: true,
+            name: "Builder".into(), paint: 0, public_lobby: true, last_room: String::new(), last_story: 0,
         }
     }
 }
@@ -160,7 +163,7 @@ pub fn rows() -> Vec<Row> {
         r(6, "Calm mode", "No shake, no flashes, fewer moving bits.", Toggle(|s| &mut s.calm)),
         r(6, "Numbers on wires", "Tell channels apart without colour.", Toggle(|s| &mut s.wire_marks)),
         r(7, "Your colour", "Flag and name in multiplayer.", Pick(|s| &mut s.paint, &["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink"])),
-        r(7, "Lobbies open to the internet", "Friends join with a code. Off: this network only.", Toggle(|s| &mut s.public_lobby)),
+        r(7, "Lobbies open to the internet", "Friends join with a code. Off: rooms stay on this computer.", Toggle(|s| &mut s.public_lobby)),
     ]
 }
 

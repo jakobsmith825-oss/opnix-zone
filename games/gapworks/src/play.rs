@@ -181,6 +181,16 @@ pub struct Trace {
 
 pub const EVERY: usize = 4;
 
+impl Trace {
+    /// Where one of its bodies was at this time.
+    pub fn body(&self, i: usize, time: f32) -> Option<Pose> {
+        let k = (time * RATE / EVERY as f32).max(0.0);
+        let at = (k as usize).min(self.poses.len().checked_sub(1)?);
+        let (a, b) = (self.poses[at].get(i)?, self.poses[(at + 1).min(self.poses.len() - 1)].get(i)?);
+        Some(lerp(*a, *b, k.fract()))
+    }
+}
+
 pub struct Play {
     /// Changes when the scene has to be built again.
     pub id: u64,
@@ -233,6 +243,12 @@ impl Play {
     /// Someone else simulates; we only watch and send our controller.
     pub fn remote(id: u64, level: usize, builds: Vec<Build>, me: usize) -> Self {
         let mut p = Self::new(id, level, builds.into_iter().map(|b| (b, 0.0)).collect(), me, false);
+        p.sim = None;
+        p
+    }
+
+    pub fn remote_on(id: u64, level: usize, stage: usize, course: Arc<Level>, builds: Vec<Build>, me: usize) -> Self {
+        let mut p = Self::on(id, level, stage, course, builds.into_iter().map(|b| (b, 0.0)).collect(), me, false);
         p.sim = None;
         p
     }

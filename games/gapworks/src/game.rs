@@ -64,6 +64,7 @@ pub enum Field {
     JoinCode,
     FindPart,
     LevelName,
+    Chat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -182,6 +183,20 @@ pub enum Act {
     Cheer(u8),
     Leave,
     CopyCode,
+    /// Race robots, without the internet.
+    Robots,
+    Robot,
+    Kick(u64),
+    /// The host puts up one of their own levels.
+    Homemade(usize),
+    Surprise,
+    Paint(u8),
+    ToLobby,
+    /// Look at the next machine, once yours is done.
+    Spectate,
+    Rejoin,
+    /// Straight on with the last story.
+    Continue,
     Make(Make),
     Dev(Dev),
 }
@@ -216,6 +231,8 @@ pub struct Result {
     pub time: f32,
     pub parts: usize,
     pub better: bool,
+    /// The best time before this one, and whether this beat it.
+    pub before: Option<f32>,
     pub shown: f32,
     pub watched: bool,
 }
@@ -283,6 +300,12 @@ pub struct Game {
     online_level: usize,
     pub countdown: i32,
     clip: String,
+    /// Parts picked lately, newest first.
+    last_best: Option<f32>,
+    heard: usize,
+    pub recent: Vec<u16>,
+    /// Whose machine is watched in a round, when not one's own.
+    pub watching: Option<usize>,
 }
 
 impl Game {
@@ -293,7 +316,7 @@ impl Game {
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
             fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
-            online_level: 0, countdown: 0, clip: String::new(),
+            online_level: 0, countdown: 0, clip: String::new(), last_best: None, heard: 0, recent: Vec::new(), watching: None,
         }
     }
 
@@ -329,7 +352,9 @@ impl Game {
 
     pub fn say(&mut self, text: impl Into<String>) {
         let text = text.into();
-        self.toasts.retain(|t| t.0 != text);
+        // A setting stepped through says only where it is now.
+        let head = text.split_once(": ").map(|t| t.0.to_string());
+        self.toasts.retain(|t| t.0 != text && head.as_ref().is_none_or(|h| t.0.split_once(": ").is_none_or(|t| t.0 != h)));
         self.toasts.push((text, 4.0));
         if self.toasts.len() > 4 { self.toasts.remove(0); }
         self.version += 1;
@@ -458,6 +483,7 @@ impl Game {
                 self.trying = false;
                 self.sound(Snd::Press);
                 self.current = Some(i);
+                if self.settings.last_story != i as u8 { self.settings.last_story = i as u8; save::save_settings(&self.settings) }
                 self.mode = Mode::Story;
                 let new = self.stories[i].is_none();
                 let story = self.stories[i].get_or_insert_with(Story::default).clone();
@@ -480,6 +506,10 @@ impl Game {
                 let last = std::mem::take(&mut self.creative.build);
                 self.open_bench(if last.parts.is_empty() { Bench::default().build } else { last });
                 self.jump(&[Screen::Bench]);
+            }
+            Act::Level(n) if self.mode == Mode::Online => {
+                self.sound(Snd::Press);
+                if let Some(p) = self.online.as_mut().and_then(Online::party) { p.set_rules(|r| r.level = n as u8) }
             }
             Act::Level(n) => {
                 if self.mode == Mode::Story && !self.slot().is_some_and(|s| s.open(n)) && !self.dev {
@@ -504,6 +534,9 @@ impl Game {
                     return self.say(format!("Finish level {} to get this", def(k).unlock));
                 }
                 self.sound(Snd::Press);
+                self.recent.retain(|r| *r != k);
+                self.recent.insert(0, k);
+                self.recent.truncate(6);
                 self.bench.pick(k);
                 self.bench.drawer = def(k).family;
             }
@@ -647,7 +680,7 @@ impl Game {
                     Field::BuildName | Field::SaveAs => self.bench.build.name.clone(),
                     Field::PlayerName => self.settings.name.clone(),
                     Field::ChannelName(c) => self.bench.build.channels[c as usize].name.clone(),
-                    Field::JoinCode => String::new(),
+                    Field::JoinCode | Field::Chat => String::new(),
                     Field::FindPart => self.find.clone(),
                     Field::LevelName => self.maker.plan.name.clone(),
                 };
@@ -684,6 +717,36 @@ impl Game {
                 Ok(o) => { self.enter_room(o) }
                 Err(e) => self.say(e),
             },
+            Act::Robots => match Online::practice(&self.settings, 3) {
+                Ok(o) => self.enter_room(o),
+                Err(e) => self.say(e),
+            },
+            Act::Robot => { let ok = self.online.as_mut().and_then(Online::party).is_some_and(|p| p.add_robot()); self.sound(if ok { Snd::Place } else { Snd::Refuse }) }
+            Act::Kick(id) => { self.sound(Snd::Remove); if let Some(o) = &mut self.online { o.kick(id) } }
+            Act::Homemade(i) => {
+                let Some(p) = self.plans.get(i).cloned() else { return };
+                if let Some(why) = p.problem() { self.sound(Snd::Refuse); return self.say(why) }
+                self.sound(Snd::Press);
+                if let Some(o) = self.online.as_mut().and_then(Online::party) { o.set_homemade(p) }
+            }
+            Act::Surprise => { self.sound(Snd::Press); if let Some(p) = self.online.as_mut().and_then(Online::party) { p.set_rules(|r| r.level = 0) } }
+            Act::Paint(c) => {
+                self.sound(Snd::Paint);
+                self.settings.paint = c;
+                save::save_settings(&self.settings);
+                if let Some(o) = &mut self.online { o.say(Say::Paint(c)) }
+            }
+            Act::ToLobby => { self.sound(Snd::Back); if let Some(p) = self.online.as_mut().and_then(Online::party) { p.to_lobby() } }
+            Act::Spectate => if let Some(p) = &self.play && self.online.is_some() && !p.builds.is_empty() {
+                let n = p.builds.len();
+                self.watching = Some((p.me.min(n - 1) + 1) % n);
+                self.sound(Snd::Press);
+            },
+            Act::Rejoin => { let code = self.settings.last_room.clone(); if !code.is_empty() { self.join(&code) } }
+            Act::Continue => {
+                let last = (0..self.stories.len()).filter(|i| self.stories[*i].is_some()).max_by_key(|i| (*i == self.settings.last_story as usize, self.stories[*i].as_ref().map_or(0, |s| s.seconds as u32)));
+                if let Some(i) = last { self.act(Act::Slot(i)) }
+            }
             Act::Join => self.act(Act::Type(Field::JoinCode)),
             Act::Leave => { self.online = None; self.play = None; self.mode = Mode::Creative; self.sound(Snd::Back); self.jump(&[Screen::Online]) }
             Act::Rule(which, by) => { self.sound(Snd::Press); self.rule(which, by) }
@@ -815,6 +878,18 @@ impl Game {
         }
     }
 
+    fn join(&mut self, code: &str) {
+        match Online::join(code) {
+            Ok(o) => {
+                // Remembered for coming back after a lost connection.
+                self.settings.last_room = code.trim().chars().take(200).collect();
+                save::save_settings(&self.settings);
+                self.enter_room(o)
+            }
+            Err(e) => self.say(e),
+        }
+    }
+
     fn enter_room(&mut self, o: Online) {
         self.save();
         self.sound(Snd::Press);
@@ -839,12 +914,8 @@ impl Game {
         self.sound(Snd::Press);
         let clean = text.trim().to_string();
         match self.field {
-            Field::JoinCode => if !clean.is_empty() {
-                match Online::join(&clean) {
-                    Ok(o) => self.enter_room(o),
-                    Err(e) => self.say(e),
-                }
-            },
+            Field::JoinCode => if !clean.is_empty() { self.join(&clean) },
+            Field::Chat => if !clean.is_empty() && let Some(o) = &mut self.online { o.say(Say::Chat(clean)) },
             Field::FindPart => { self.find = clean.to_lowercase(); if self.bench.tool != Tool::Build { self.bench.use_tool(Tool::Build) } }
             _ if clean.is_empty() => {}
             Field::LevelName => {
@@ -970,10 +1041,12 @@ impl Game {
         let watched = p.pilot.is_some();
         let stars = level.stars(time, parts);
         let number = p.level;
+        self.last_best = self.best.get(&number).map(|b| b.time);
         if !watched && self.best.get(&number).is_none_or(|b| time < b.time) {
             self.best.insert(number, p.trace(time));
         }
         let mut better = false;
+        let before = self.slot().map(|s| s.record(number).time).filter(|t| *t > 0.0).or(self.last_best);
         if !watched && self.mode == Mode::Story && number > 0 {
             let before = self.slot().map_or(0, Story::cleared);
             let tries = std::mem::take(&mut self.tries);
@@ -994,7 +1067,7 @@ impl Game {
             if let Some(p) = self.plans.iter_mut().find(|p| p.name == name && !p.won) { p.won = true; save::save_plan(p) }
         }
         self.sound(Snd::Win);
-        self.result = Some(Result { stars, time, parts, better, shown: 0.0, watched });
+        self.result = Some(Result { stars, time, parts, better, before, shown: 0.0, watched });
     }
 
     /// Once a frame.
@@ -1106,7 +1179,7 @@ impl Game {
         let step = |v: u16, by: i32, size: i32, lo: i32, hi: i32| (v as i32 + by * size).clamp(lo, hi) as u16;
         p.set_rules(|r| match which {
             0 => { let i = Match::ALL.iter().position(|m| *m == r.kind).unwrap_or(0) as i32; r.kind = Match::ALL[(i + by).rem_euclid(3) as usize] }
-            1 => r.level = (r.level as i32 + by).rem_euclid(levels::all().len() as i32 + 1) as u8,
+            1 => r.level = (if r.level == crate::net::HOMEMADE { 0 } else { r.level as i32 } + by).rem_euclid(levels::all().len() as i32 + 1) as u8,
             2 => r.rounds = step(r.rounds as u16, by, 1, 1, 20) as u8,
             3 => r.build_time = step(r.build_time, by, 30, 30, 1200),
             4 => r.drive_time = step(r.drive_time, by, 10, 20, 300),
@@ -1130,11 +1203,18 @@ impl Game {
     fn tick_online(&mut self, dt: f32, pad: Pad) {
         let Some(mut o) = self.online.take() else { return };
         let before = (o.room.phase, o.room.round);
-        let old = o.room.clone();
+        let mut old = o.room.clone();
         let mine = o.mine().is_some_and(|p| p.ready);
         let draft = (!mine && may_start(&self.bench.build, self.here()).is_ok()).then_some(&self.bench.build);
         o.update(dt, pad, draft, &self.settings);
-        if o.room != old { self.version += 1 }
+        // The seconds going by are drawn on their own.
+        old.left = o.room.left;
+        if o.room.phase != Phase::Lobby { for (a, b) in old.players.iter_mut().zip(&o.room.players) { a.ping = b.ping } }
+        if o.room != old || o.said != self.heard { self.version += 1; if o.said != self.heard && o.talk.last().is_some_and(|t| t.0 != self.settings.name) { self.sound(Snd::Hover) } self.heard = o.said }
+        if let Some(p) = o.course.take() {
+            self.stage += 1;
+            self.course = Some(Arc::new(p.level()));
+        }
         if let Some(t) = o.trouble.take() {
             self.play = None;
             self.mode = Mode::Creative;
@@ -1142,15 +1222,31 @@ impl Game {
             return self.say(t);
         }
         let phase = o.room.phase;
-        self.level = if phase == Phase::Lobby { self.level } else { o.room.level as usize };
-        let me = o.mine().and_then(|p| p.machine).map_or(usize::MAX, |m| m as usize);
+        self.level = if phase == Phase::Lobby { self.level } else if o.room.level == crate::net::HOMEMADE { OWN } else { o.room.level as usize };
+        // Without a machine in this round there is still somebody to watch.
+        let mine = o.mine().and_then(|p| p.machine).map(|m| m as usize);
+        if self.watching.is_none() && let Some(p) = self.play.as_ref().filter(|p| p.is_remote()) && mine.is_none_or(|m| p.now.finished.get(m).is_some_and(Option::is_some) || p.now.fell.get(m) == Some(&true)) && phase == Phase::Drive && p.now.finished.get(p.me).is_none_or(|f| f.is_some_and(|t| p.now.time > t + 3.0)) {
+            // Yours is in (or down): after a moment, whoever is still going.
+            self.watching = (0..p.builds.len()).find(|m| p.now.finished[*m].is_none() && !p.now.fell[*m]);
+        }
+        let me = self.watching.or(mine).unwrap_or(0);
         if let Some(machines) = o.machines.take() {
             self.plays += 1;
-            self.play = Some(Play::remote(self.plays, o.room.level as usize, machines, me));
+            self.watching = None;
+            let me = mine.unwrap_or(0);
+            self.play = (!machines.is_empty()).then(|| match &self.course {
+                Some(l) if self.level == OWN => Play::remote_on(self.plays, OWN, self.stage, l.clone(), machines, me),
+                _ => Play::remote(self.plays, self.level, machines, me),
+            });
         }
         if let Some(p) = &mut self.play && p.is_remote() {
-            p.me = me;
+            p.me = me.min(p.builds.len().saturating_sub(1));
+            let was = p.now.finished.clone();
             for f in o.frames.drain(..) { p.receive(&f) }
+            // Yours is a triumph, the others' a bell.
+            for (m, t) in p.now.finished.iter().enumerate() {
+                if t.is_some() && was.get(m).is_some_and(Option::is_none) { self.sounds.push((if Some(m) == mine { Snd::Win } else { Snd::Star(1) }, None)) }
+            }
         }
         o.frames.clear();
         let round = (phase, o.room.round);
@@ -1159,18 +1255,19 @@ impl Game {
         self.online = Some(o);
         if round != before {
             match phase {
-                Phase::Lobby | Phase::Final => { self.play = None; self.jump(&[Screen::Online, Screen::Room]) }
+                Phase::Lobby | Phase::Final => { if phase == Phase::Final { self.sound(Snd::Win) } else { self.play = None } self.jump(&[Screen::Online, Screen::Room]) }
                 Phase::Build => {
                     self.play = None;
+                    self.watching = None;
                     let keep = self.bench.build.clone();
                     let owned = self.owned();
                     self.open_bench(if keep.parts.iter().all(|p| p.def().unlock <= owned) { keep } else { Bench::default().build });
                     self.jump(&[Screen::Room, Screen::Bench]);
-                    self.say(format!("Round {}: {}", round.1, levels::number(self.level).name));
+                    self.say(format!("Round {}: {}", round.1, self.here().name));
                     self.sound(Snd::Go);
                 }
-                Phase::Drive => self.jump(&[Screen::Room, Screen::Drive]),
-                Phase::Score => { self.jump(&[Screen::Room]); self.sound(Snd::Win) }
+                Phase::Drive => { self.countdown = -1; self.jump(&[Screen::Room, Screen::Drive]) }
+                Phase::Score => { self.jump(&[Screen::Room]); self.sound(Snd::Star(3)) }
             }
         }
         if phase == Phase::Drive {
@@ -1201,7 +1298,7 @@ impl Game {
             Dev::Hop => if let Some(s) = self.play.as_mut().and_then(|p| p.sim.as_mut()) && !s.machines.is_empty() { s.nudge(0, Vec3::Y * 12.0) },
             Dev::Skip => if let Some(s) = self.play.as_mut().and_then(|p| p.sim.as_mut()) && !s.machines.is_empty() { s.teleport(0, Vec3::new(8.0, 1.0, 0.0)) },
             Dev::Autopilot => if let Some(p) = &mut self.play && let Some(w) = oz_brick::proven::all().into_iter().find(|w| w.0 as usize == p.level.max(1)) { p.pilot = if p.pilot.is_some() { None } else { Some((w.1, w.2)) } },
-            Dev::LoadWinner(i) => {
+            Dev::LoadWinner(i) => if self.building() {
                 let all: Vec<_> = oz_brick::proven::all().into_iter().filter(|w| w.0 as usize == self.level.max(1)).collect();
                 if let Some((n, d, _)) = all.get(i as usize) {
                     self.bench.owned = u8::MAX;
@@ -1393,6 +1490,44 @@ mod tests {
         assert_eq!(g.stories[0].as_ref().unwrap().bench.as_ref(), Some(&mine));
         g.act(Act::Creative);
         assert!(g.bench.build.parts.is_empty(), "nor does it turn up in creative");
+    }
+
+    #[test]
+    fn a_whole_match_against_robots() {
+        let mut g = game();
+        g.act(Act::Go(Screen::Online));
+        g.act(Act::Robots);
+        wait(&mut g, 0.2, Pad::default());
+        assert_eq!((g.screen(), g.online.as_ref().unwrap().room.players.len()), (Screen::Room, 4));
+        g.act(Act::Go(Screen::Levels));
+        g.act(Act::Level(1));
+        g.act(Act::Back);
+        for _ in 0..4 { g.act(Act::Rule(2, -1)) }
+        g.act(Act::StartMatch);
+        wait(&mut g, 0.2, Pad::default());
+        assert!(g.building() && g.level == 1, "{:?}", g.screens);
+        g.act(Act::Starter);
+        g.bench.change(tests_wire);
+        // Trying it out first does not hand it in.
+        g.act(Act::Test);
+        wait(&mut g, 1.0, Pad::default());
+        assert!(g.driving());
+        g.act(Act::ToBench);
+        g.act(Act::Ready);
+        wait(&mut g, 0.3, Pad::default());
+        assert!(g.driving() && g.play.as_ref().unwrap().is_remote(), "{:?}", g.screens);
+        for _ in 0..70 { if g.online.as_ref().unwrap().room.phase != Phase::Drive { break } wait(&mut g, 1.0, Pad::default().with(Ctl::LUp, 1.0)) }
+        let room = &g.online.as_ref().unwrap().room;
+        assert_eq!((g.screen(), room.phase), (Screen::Room, Phase::Score));
+        assert!(room.players.iter().any(|p| !p.robot() && p.time.is_some()), "{:?}", room.players);
+        g.act(Act::Ready);
+        wait(&mut g, 0.3, Pad::default());
+        assert_eq!(g.online.as_ref().unwrap().room.phase, Phase::Final);
+        g.act(Act::ToLobby);
+        wait(&mut g, 0.2, Pad::default());
+        g.act(Act::Back);
+        g.act(Act::Yes);
+        assert!(g.online.is_none() && g.screen() == Screen::Online);
     }
 
     #[test]

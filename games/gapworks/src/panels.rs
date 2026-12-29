@@ -5,7 +5,8 @@ use crate::{
     art,
     bench::Tool,
     drive::View,
-    game::{Act, Field, Game, Mode, Screen, Slide},
+    game::{Act, Dev, Field, Game, Mode, Screen, Slide},
+    lobby,
     maker::OWN,
     maker_view,
     save::{self, Kind},
@@ -71,7 +72,8 @@ pub fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
 pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query<Entity, With<Panel>>, mut icons: ResMut<Icons>, mut images: ResMut<Assets<Image>>, mut was: Local<String>) {
     let g = &*game;
     let shown = g.result.as_ref().map_or(0, |r| (r.shown * 2.5) as u32);
-    let key = format!("{} {} {} {} {} {shown} {:?} {} {}", g.version, g.bench.version, view.pad, view.help, g.text, g.screen(), if g.making() { g.maker.version } else { 0 }, g.maker.check.as_ref().map_or(0, |c| c.tried.load(std::sync::atomic::Ordering::Relaxed)));
+    let murmurs = g.online.as_ref().map_or(0, |o| o.talk.iter().filter(|t| t.3 < 6.0).count());
+    let key = format!("{murmurs} {} {} {} {} {} {shown} {:?} {} {}", g.version, g.bench.version, view.pad, view.help, g.text, g.screen(), if g.making() { g.maker.version } else { 0 }, g.maker.check.as_ref().map_or(0, |c| c.tried.load(std::sync::atomic::Ordering::Relaxed)));
     if key == *was { return }
     *was = key;
     for e in &old { commands.entity(e).despawn() }
@@ -82,11 +84,11 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
     let full = |shade: bool| Node { width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: if shade { UiRect::ZERO } else { UiRect::top(px(120.0)) }, ..default() };
     match g.screen() {
         Screen::Maker => maker_view::panels(&mut put, &mut l, view.pad),
-        Screen::Bench => bench(&mut put, &mut l, view.pad),
-        Screen::Drive => {}
+        Screen::Bench => { bench(&mut put, &mut l, view.pad); lobby::building(&mut put, &mut l); lobby::murmur(&mut put, &mut l, 200.0) }
+        Screen::Drive => lobby::murmur(&mut put, &mut l, 150.0),
         Screen::Title => {
-            put(Node { left: px(60.0), top: Val::Percent(20.0), ..default() }, 2, &mut |p| {
-                p.node(column(12.0), (), |p| {
+            put(Node { left: px(60.0), top: Val::Percent(14.0), ..default() }, 2, &mut |p| {
+                p.node(column(10.0), (), |p| {
                     p.node(Node { column_gap: px(6.0), margin: UiRect::bottom(px(14.0)), ..default() }, (), |p| for (i, c) in "GAPWORKS".chars().enumerate() {
                         let colour = [RED, Color::srgb(0.16, 0.42, 0.78), YELLOW, GREEN][i % 4];
                         p.plate(Node { width: px(68.0), height: px(78.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, colour, |p| {
@@ -94,8 +96,14 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                             p.text(c, 50.0, if i % 4 == 2 { INK } else { Color::WHITE });
                         });
                     });
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), YELLOW), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
-                        p.button(act, Node { width: px(420.0), height: px(58.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
+                    let story = g.stories.iter().flatten().max_by_key(|s| s.seconds as u32);
+                    let last = g.stories.get(g.settings.last_story as usize).and_then(|s| s.as_ref()).or(story);
+                    if let Some(s) = last {
+                        let n = (s.cleared() as usize + 1).min(levels::all().len());
+                        p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
+                    }
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                        p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
             });
@@ -115,6 +123,15 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                     if let Some(a) = &step.show { p.press(a.clone(), "Show me", PLATE); }
                     p.press(Act::SkipLesson, "Skip lessons", NONE);
                 });
+            });
+        });
+    }
+    if g.dev && g.dev_panel {
+        put(Node { right: px(18.0), top: Val::Percent(40.0), ..default() }, 8, &mut |p| {
+            p.plate(padded(column(5.0), 12.0, 10.0), INK, |p| {
+                p.text("Dev mode (F12)", 17.0, YELLOW);
+                if let Some(q) = &g.play { p.text(format!("{:.2} ms a tick, {:.1} s", q.cost, q.now.time), 15.0, Color::WHITE); }
+                p.node(Node { max_width: px(250.0), ..wrap(5.0) }, (), |p| for (word, d) in [("Unlock parts", Dev::Unlock), ("Win level", Dev::WinLevel), ("All stars", Dev::Stars), ("Pause", Dev::Pause), ("One tick", Dev::Step), ("Hop", Dev::Hop), ("Skip ahead", Dev::Skip), ("Autopilot", Dev::Autopilot), ("Winner 1", Dev::LoadWinner(0)), ("Winner 2", Dev::LoadWinner(1)), ("Winner 3", Dev::LoadWinner(2))] { p.press(Act::Dev(d), word, DIM); });
             });
         });
     }
@@ -167,6 +184,12 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
             });
             p.node(column(8.0), (), |p| {
                 p.press(Act::Type(Field::FindPart), &if g.find.is_empty() { "Find a part...".to_string() } else { format!("\"{}\"  (clear with a tab)", g.find) }, DIM);
+                if !g.recent.is_empty() && g.find.is_empty() {
+                    p.row(3.0, |p| for k in &g.recent {
+                        let icon = l.icons.part(l.images, *k);
+                        p.button(Act::Part(*k), Node { width: px(39.0), height: px(39.0), ..default() }, if b.part == *k && b.tool == Tool::Build { YELLOW } else { DIM }, |p| { p.node(Node { width: px(34.0), height: px(34.0), ..default() }, ImageNode::new(icon), |_| {}); });
+                    });
+                }
                 let mut list: Vec<u16> = (0..catalog::all().len() as u16).filter(|k| if g.find.is_empty() { def(*k).family == b.drawer } else { def(*k).name.to_lowercase().contains(&g.find) || def(*k).blurb.to_lowercase().contains(&g.find) }).collect();
                 list.sort_by_key(|k| (!b.owns(def(*k)), def(*k).unlock));
                 let id = if g.find.is_empty() { Family::ALL.iter().position(|f| *f == b.drawer).unwrap_or(0) as u8 } else { 99 };
@@ -208,10 +231,10 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         }
         p.plate(padded(row(8.0), 10.0, 8.0), PLATE, |p| {
             let all = levels::all().len();
-            let own = g.level == OWN;
+            let own = g.level == OWN || g.mode == Mode::Online;
             if g.mode != Mode::Story && !own { p.press(Act::Level((g.level + all) % (all + 1)), "←", DIM); }
             let say = if own { g.here().name.to_string() } else if g.level == 0 { "Test Yard".to_string() } else { format!("{}.  {}", g.level, levels::number(g.level).name) };
-            p.button(Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
+            p.button(if g.mode == Mode::Online { Act::None } else { Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }) }, Node { flex_direction: FlexDirection::Column, width: px(230.0), ..default() }, NONE, |p| {
                 p.text(say, 19.0, INK);
                 p.text(g.here().place.name(), 14.0, SOFT);
             });
@@ -326,7 +349,8 @@ fn channels(p: &mut Pen, g: &Game, sticks: bool) {
         }
         p.node(padded(column(5.0), 8.0, 7.0), (BackgroundColor(if b.channel == n { Color::srgb(1.0, 0.93, 0.66) } else { DIM }), BorderRadius::all(px(8.0))), |p| {
             p.button(Act::Channel(n), Node { justify_content: JustifyContent::FlexStart, column_gap: px(8.0), ..default() }, NONE, |p| {
-                p.node(Node { width: px(18.0), height: px(18.0), ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |_| {});
+                let marks = g.settings.wire_marks;
+                p.node(Node { width: px(22.0), height: px(22.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |p| if marks { p.text((i + 1).to_string(), 14.0, Color::WHITE); });
                 p.text(c.name.as_str(), 18.0, INK);
                 p.lines(if used.is_empty() { "nothing wired".to_string() } else { used.clone() }, 14.0, SOFT, 170.0);
             });
@@ -367,6 +391,8 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
         }
         Screen::Story | Screen::Levels => {
             title(p, if s == Screen::Story { "Where to?" } else { "Levels" });
+            let online = g.mode == Mode::Online;
+            let picked = if online { g.online.as_ref().map_or(0, |o| o.room.rules.level as usize) } else { g.level };
             p.node(Node { column_gap: px(24.0), ..default() }, (), |p| {
                 let down = l.icons.down.get(&(1, 0)).copied().unwrap_or(0.0);
                 p.c.spawn((rolling(1, Node { width: px(560.0), height: px(560.0), ..column(8.0) }, down), Tab(0))).with_children(|c| {
@@ -378,7 +404,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                                 let n = i * 5 + k + 1;
                                 let open = g.mode != Mode::Story || g.slot().is_some_and(|s| s.open(n));
                                 let stars = g.slot().map_or(0, |s| s.record(n).stars);
-                                p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(66.0), height: px(52.0), ..default() }, if g.level == n { YELLOW } else if open { DIM } else { NONE }, |p| {
+                                p.button(Act::Level(n), Node { flex_direction: FlexDirection::Column, width: px(66.0), height: px(52.0), ..default() }, if picked == n { YELLOW } else if open { DIM } else { NONE }, |p| {
                                     p.text(n.to_string(), 20.0, if open { INK } else { SOFT });
                                     if stars > 0 { p.text("★".repeat(stars as usize), 13.0, GOLD); }
                                 });
@@ -386,12 +412,19 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                         });
                     }
                 });
-                let level = g.here();
+                let level = if online { levels::number(if picked == crate::net::HOMEMADE as usize { 0 } else { picked }) } else { g.here() };
                 p.node(Node { width: px(330.0), ..column(12.0) }, (), |p| {
+                    if online {
+                        p.lines(g.online.as_ref().map_or(String::new(), |o| lobby::level_name(&o.room.rules, o.room.homemade.as_deref())), 27.0, INK, 330.0);
+                        if (1..=levels::all().len()).contains(&picked) { p.lines(level.blurb.clone(), 17.0, INK, 330.0) }
+                        big(p, Act::Back, "Play this one", GREEN);
+                        return lobby::homemade(p, l);
+                    }
                     p.lines(if g.level == OWN { level.name.to_string() } else { format!("{}. {}", g.level, level.name) }, 27.0, INK, 330.0);
                     p.text(level.place.name(), 17.0, SOFT);
                     p.lines(level.blurb.clone(), 19.0, INK, 330.0);
                     p.text(format!("★ reach the flag\n★ {} parts or fewer\n★ under {:.0} seconds", level.par_parts, level.par_time), 18.0, SOFT);
+                    if let Some(r) = g.slot().map(|s| s.record(g.level)).filter(|r| r.stars > 0) { p.text(format!("Your best: {:.1} s, {} parts", r.time, r.parts), 18.0, GREEN); }
                     big(p, Act::Begin, "To the workbench", GREEN);
                     p.press(Act::Watch, "Watch one way to do it", DIM);
                 });
@@ -419,6 +452,12 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             let driving = g.play.is_some();
             let making = g.screens.contains(&Screen::Maker);
             big(p, Act::Back, "Carry on", YELLOW);
+            if g.mode == Mode::Online {
+                if driving && g.testing() { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM) }
+                big(p, Act::Go(Screen::Garage), "Garage", DIM);
+                big(p, Act::Go(Screen::Settings), "Settings", DIM);
+                return big(p, Act::Ask("Leave the room?", Box::new(Act::Leave)), "Leave the room", DIM);
+            }
             if driving { big(p, Act::Retry, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM); } else if !making { big(p, Act::Starter, "Give me a rolling frame", DIM); }
             if making { big(p, Act::Go(Screen::Makers), "My levels", DIM); } else { big(p, Act::Go(if g.mode == Mode::Story { Screen::Story } else { Screen::Levels }), "Choose a level", DIM); }
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
@@ -432,6 +471,16 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 p.text(format!("{}{}", "★".repeat(n), "☆".repeat(3 - n)), 60.0, GOLD);
                 p.text(if r.watched { "That is one way to do it" } else { "You made it!" }, 32.0, INK);
                 p.text(format!("{:.1} seconds, {} parts", r.time, r.parts), 21.0, SOFT);
+                if let Some(b) = r.before.filter(|_| !r.watched) {
+                    let d = r.time - b;
+                    p.text(if d < -0.04 { format!("New best, by {:.1} seconds!", -d) } else if d > 0.04 { format!("{d:.1} seconds behind your best") } else { "Exactly your best time".into() }, 19.0, if d < -0.04 { GREEN } else { SOFT });
+                }
+                // What stands between this run and three stars.
+                if !r.watched && r.stars < 3 {
+                    let l = g.here();
+                    if r.parts > l.par_parts { p.text(format!("{} parts fewer for another star", r.parts - l.par_parts), 17.0, SOFT); }
+                    if r.time > l.par_time { p.text(format!("{:.1} seconds quicker for another star", r.time - l.par_time + 0.05), 17.0, SOFT); }
+                }
                 let own = g.level == OWN;
                 if !r.watched { big(p, Act::Next, if g.trying { "Back to the editor" } else if own { "Back to my levels" } else { "Next level" }, GREEN); } else { big(p, Act::TakeWinner, "Take it to my workbench", YELLOW); }
                 big(p, Act::Retry, "Again", DIM);
@@ -453,7 +502,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             p.row(12.0, |p| { p.press(Act::Yes, "Yes", YELLOW); p.press(Act::Back, "No", DIM); });
         }
         Screen::Typing => {
-            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level" };
+            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level", Field::Chat => "Say to everyone" };
             title(p, what);
             p.node(Node { width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, (BackgroundColor(Color::WHITE), BorderRadius::all(px(8.0))), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
             for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {
@@ -506,6 +555,8 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                 });
             });
         }
+        Screen::Online => lobby::entry(p, l),
+        Screen::Room => lobby::room(p, l),
         Screen::Makers => { title(p, "Your levels"); maker_view::shelf(p, l) }
         _ => title(p, "Not here yet"),
     }
@@ -516,11 +567,14 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
 pub struct Tab(pub u8);
 
 /// The wheel moves the list under the pointer.
-pub fn roll(mut lists: Query<(&Roll, &Tab, &Interaction, &mut ScrollPosition, &ComputedNode)>, wheel: Res<AccumulatedMouseScroll>, mut icons: ResMut<Icons>) {
+/// The right stick moves the longest one there is.
+pub fn roll(game: Res<Game>, time: Res<Time>, pads: Query<&Gamepad>, mut lists: Query<(&Roll, &Tab, &Interaction, &mut ScrollPosition, &ComputedNode)>, wheel: Res<AccumulatedMouseScroll>, mut icons: ResMut<Icons>) {
     let notches = wheel.delta.y / if wheel.unit == bevy::input::mouse::MouseScrollUnit::Pixel { 60.0 } else { 1.0 };
-    if notches == 0.0 { return }
+    let stick = if game.building() || game.making() { 0.0 } else { pads.iter().map(|g| g.right_stick().y).filter(|y| y.abs() > 0.2).sum::<f32>() * 12.0 * time.delta_secs() };
+    if notches == 0.0 && stick == 0.0 { return }
     for (r, tab, i, mut at, size) in &mut lists {
-        if *i == Interaction::None { continue }
+        if *i == Interaction::None && stick == 0.0 { continue }
+        let notches = notches + stick;
         let most = ((size.content_size().y - size.size().y) * size.inverse_scale_factor()).max(0.0);
         at.offset_y = (at.offset_y - notches * 70.0).clamp(0.0, most);
         icons.down.insert((r.0, tab.0), at.offset_y);

@@ -1,0 +1,176 @@
+//! What flies about for a moment: dust, splashes, flames and confetti. Also the ropes and belts
+//! of a driving machine, which are stretched into place every frame.
+
+use crate::{game::{Game, Screen, Snd}, play::Play, scene::{Kit, Moves, Stage}, shapes::Shape};
+use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*};
+use oz_brick::{level::Ground, part::{Device, Rim}, sim::Pose};
+use oz_core::rng::Rng;
+
+#[derive(Component)]
+pub struct Bit {
+    fly: Vec3,
+    turn: Vec3,
+    left: f32,
+    life: f32,
+    size: f32,
+    /// Studs a second, every second.
+    fall: f32,
+    drag: f32,
+}
+
+#[derive(Resource)]
+pub struct Dust {
+    rng: Rng,
+    cube: Handle<Mesh>,
+    looks: Vec<Handle<StandardMaterial>>,
+    since: f32,
+}
+
+const DUST: usize = 0;
+const WATER: usize = 1;
+const FIRE: usize = 2;
+const SMOKE: usize = 3;
+/// From here on: paper of many colours.
+const PAPER: usize = 4;
+const MOST: usize = 400;
+
+impl FromWorld for Dust {
+    fn from_world(w: &mut World) -> Self {
+        let cube = w.resource_mut::<Assets<Mesh>>().add(Cuboid::from_length(1.0));
+        let mut m = w.resource_mut::<Assets<StandardMaterial>>();
+        let soft = |c: Color| StandardMaterial { base_color: c, alpha_mode: AlphaMode::Blend, perceptual_roughness: 1.0, ..default() };
+        let mut looks = vec![
+            m.add(soft(Color::srgba(0.86, 0.80, 0.70, 0.55))), m.add(StandardMaterial { perceptual_roughness: 0.1, ..soft(Color::srgba(0.75, 0.92, 1.0, 0.75)) }),
+            m.add(StandardMaterial { emissive: LinearRgba::rgb(9.0, 3.4, 0.6), ..soft(Color::srgb(1.0, 0.6, 0.15)) }), m.add(soft(Color::srgba(0.8, 0.8, 0.82, 0.35))),
+        ];
+        for c in [0xe2_3b_2e, 0xf5_c5_2a, 0x1f_7a_c8, 0x2f_9e_58, 0xf0_7c_1e, 0xe9_5a_9c, 0xff_ff_ff_u32] { looks.push(m.add(StandardMaterial { base_color: crate::scene::hex(c).into(), perceptual_roughness: 0.5, cull_mode: None, ..default() })) }
+        Self { rng: Rng::new(5), cube, looks, since: 0.0 }
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    if crate::shots::wanted().is_some() { return }
+    app.init_resource::<Dust>().add_systems(Update, (spray, fly, strings).chain().after(crate::drive::drive));
+}
+
+/// Turns what was heard into something to see, before the speakers take it.
+pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time: Res<Time>, there: Query<(), With<Bit>>) {
+    let d = &mut *d;
+    let calm = game.settings.calm;
+    let mut room = MOST.saturating_sub(there.iter().count());
+    let mut toss = |d: &mut Dust, n: usize, look: usize, at: Vec3, push: Vec3, spread: f32, size: f32, life: f32, fall: f32, drag: f32| {
+        let n = if calm { n / 3 } else { n }.min(room);
+        room -= n;
+        for _ in 0..n {
+            let r = &mut d.rng;
+            let way = vec3(r.range(-1.0, 1.0), r.range(-0.3, 1.0), r.range(-1.0, 1.0)) * spread;
+            let look = if look == PAPER { PAPER + r.below(7) } else { look };
+            let life = life * r.range(0.6, 1.2);
+            let size = size * r.range(0.6, 1.3);
+            commands.spawn((
+                Stage, Bit { fly: push + way, turn: vec3(r.range(-6.0, 6.0), r.range(-6.0, 6.0), r.range(-6.0, 6.0)), left: life, life, size, fall, drag },
+                Mesh3d(d.cube.clone()), MeshMaterial3d(d.looks[look].clone()), Transform::from_translation(at + way * 0.05).with_scale(Vec3::ZERO), NotShadowCaster, NotShadowReceiver,
+            ));
+        }
+    };
+    let Some(p) = game.play.as_ref().filter(|_| matches!(game.screen(), Screen::Drive | Screen::Results)) else { return };
+    for (s, at) in &game.sounds {
+        match (s, at) {
+            (Snd::Hit(f), Some(at)) if *f > 14.0 => toss(d, ((f * 0.2) as usize).min(14), DUST, *at, Vec3::Y * 2.0, 4.0, 0.34, 0.6, 6.0, 3.0),
+            (Snd::Splash, Some(at)) => toss(d, 34, WATER, *at, Vec3::Y * 13.0, 7.0, 0.34, 0.9, 38.0, 0.2),
+            (Snd::Kick, Some(at)) => toss(d, 10, SMOKE, *at, Vec3::ZERO, 8.0, 0.6, 0.5, 0.0, 4.0),
+            (Snd::Hook, Some(at)) => toss(d, 6, FIRE, *at, Vec3::Y * 3.0, 6.0, 0.14, 0.4, 30.0, 0.0),
+            (Snd::Win, _) => {
+                let goal = (p.course.goal.lo + p.course.goal.hi) * 0.5;
+                for z in [-9.0, 9.0] { toss(d, 90, PAPER, vec3(goal.x, p.course.goal.lo.y + 1.0, goal.z + z), vec3(0.0, 26.0, -z * 0.7), 9.0, 0.5, 2.8, 22.0, 1.3) }
+            }
+            _ => {}
+        }
+    }
+    // Rockets and fans that are on blow all the time.
+    d.since += time.delta_secs();
+    if d.since < 0.03 || p.paused { return }
+    d.since = 0.0;
+    for (m, b) in p.builds.iter().enumerate() {
+        for (i, part) in b.parts.iter().enumerate() {
+            let fire = match part.def().device { Some(Device::Rocket { .. }) => true, Some(Device::Fan { water: true, .. }) => false, _ => continue };
+            let push = p.now.inputs.get(m).and_then(|v| v.get(i)).copied().unwrap_or(0.0);
+            if push.abs() < 0.1 { continue }
+            let Some(body) = p.body_of.get(m).and_then(|b| b.get(i)).map(|b| p.body(m, b[0])) else { continue };
+            let back = body.rot * part.orient().applyf(Vec3::NEG_X) * push.signum();
+            let at = body.at + body.rot * part.centre() + back * 1.2;
+            if fire { toss(d, 3, FIRE, at, back * 16.0, 2.5, 0.42, 0.25, 0.0, 2.0); toss(d, 1, SMOKE, at + back, back * 9.0 + Vec3::Y * 2.0, 2.0, 0.7, 0.9, -2.0, 1.5); }
+            else if p.course.water.iter().any(|w| at.cmpge(w.lo).all() && at.cmple(w.hi + Vec3::Y).all()) { toss(d, 1, WATER, at, back * 8.0 + Vec3::Y * 5.0, 3.0, 0.28, 0.5, 30.0, 0.5) }
+        }
+    }
+}
+
+fn fly(mut commands: Commands, time: Res<Time>, mut bits: Query<(Entity, &mut Bit, &mut Transform)>) {
+    let dt = time.delta_secs().min(0.05);
+    for (e, mut b, mut at) in &mut bits {
+        b.left -= dt;
+        if b.left <= 0.0 { commands.entity(e).despawn(); continue }
+        let (fall, drag) = (b.fall, b.drag);
+        b.fly.y -= fall * dt;
+        b.fly *= (-drag * dt).exp();
+        at.translation += b.fly * dt;
+        at.rotate(Quat::from_scaled_axis(b.turn * dt));
+        let k = (b.left / b.life).min((b.life - b.left) * 14.0).clamp(0.0, 1.0);
+        let thin = if b.life > 1.5 { 0.12 } else { 1.0 };
+        at.scale = vec3(b.size, b.size * thin, b.size) * k.sqrt();
+    }
+}
+
+/// A stretch of rope or belt: which machine, and which of its lines.
+#[derive(Component)]
+pub struct Line(usize);
+
+/// Ends of everything that is tied, now.
+fn lines(p: &Play) -> Vec<(Vec3, Vec3, f32, u32)> {
+    let mut out = Vec::new();
+    let (was, now, mix) = (&p.before, &p.now, p.mix);
+    for (m, ropes) in now.ropes.iter().enumerate() {
+        for (i, r) in ropes.iter().enumerate() {
+            let old = was.ropes.get(m).and_then(|o| o.get(i)).unwrap_or(r);
+            let (a, b) = (old.a.lerp(r.a, mix), old.b.lerp(r.b, mix));
+            let colour = if r.bungee { 0xe0563c } else { 0xe8d9b0 };
+            // A slack rope hangs down in the middle.
+            let spare = (r.length - a.distance(b)).max(0.0);
+            let sag = (spare * a.distance(b) * 0.3).sqrt().min(5.0);
+            let at = |t: f32| a.lerp(b, t) - Vec3::Y * sag * 4.0 * t * (1.0 - t);
+            let n = 6;
+            for k in 0..n { out.push((at(k as f32 / n as f32), at((k + 1) as f32 / n as f32), 0.12, colour)) }
+        }
+        let Some(b) = p.builds.get(m) else { continue };
+        for t in &b.belts {
+            let (Some(i), Some(j)) = (b.index(t.a), b.index(t.b)) else { continue };
+            let r = |i: usize| match b.parts[i].def().rim { Some(Rim::Pulley(r) | Rim::Gear(r)) => r, _ => 0.5 };
+            let seat = |i: usize| -> Option<(Vec3, Pose)> { let body = p.body(m, *p.body_of.get(m)?.get(i)?.first()?); Some((body.at + body.rot * b.parts[i].at.as_vec3(), body)) };
+            let (Some((pa, body)), Some((pb, _))) = (seat(i), seat(j)) else { continue };
+            // The pulley itself goes round, but its shaft always points the same way.
+            let axis = body.rot * b.parts[i].orient().applyf(Vec3::X);
+            let up = axis.cross((pb - pa).normalize_or_zero()).normalize_or_zero();
+            for side in [1.0, -1.0] { out.push((pa + up * r(i) * side, pb + up * r(j) * side, 0.13, 0x2a2c30)) }
+        }
+    }
+    out
+}
+
+fn strings(mut commands: Commands, game: Res<Game>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, mut old: Query<(Entity, &Line, &mut Transform, &mut Visibility)>, mut stick: Local<Option<Handle<Mesh>>>, set: Query<(), With<Moves>>) {
+    let all = if set.is_empty() { Vec::new() } else { game.play.as_ref().map(lines).unwrap_or_default() };
+    let seat = |a: Vec3, b: Vec3, r: f32| Transform::from_translation((a + b) * 0.5).with_rotation(Quat::from_rotation_arc(Vec3::X, (b - a).normalize_or(Vec3::X))).with_scale(vec3(a.distance(b) + r, r * 2.0, r * 2.0));
+    let mut have = 0;
+    for (e, l, mut at, mut see) in &mut old {
+        have = have.max(l.0 + 1);
+        match all.get(l.0) {
+            Some((a, b, r, _)) => { *at = seat(*a, *b, *r); see.set_if_neq(Visibility::Inherited); }
+            None if all.is_empty() => commands.entity(e).despawn(),
+            None => { see.set_if_neq(Visibility::Hidden); }
+        }
+    }
+    for (i, (a, b, r, colour)) in all.iter().enumerate().skip(have) {
+        let mesh = stick.get_or_insert_with(|| { let mut s = Shape::new(); s.at(Transform::IDENTITY).disc(0.5, 1.0); meshes.add(s.textured_mesh()) }).clone();
+        let look = kit.surface(&mut crate::scene::Bench { meshes: &mut meshes, materials: &mut materials, images: &mut images }, if *colour == 0x2a2c30 { Ground::Rubber } else { Ground::Fabric }, *colour, 0.0);
+        commands.spawn((Stage, Line(i), Mesh3d(mesh), MeshMaterial3d(look), seat(*a, *b, *r)));
+    }
+}

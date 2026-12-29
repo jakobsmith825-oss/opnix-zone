@@ -38,6 +38,8 @@ pub enum Moves {
     Body(usize, usize),
     Prop(usize),
     Mover(usize),
+    /// A body of the best run so far, to race against.
+    Ghost(usize),
 }
 
 pub struct Bench<'a> {
@@ -389,7 +391,7 @@ pub fn eye(b: &mut Bench, mood: &Mood, q: Quality, distance: f32) -> impl Bundle
 }
 
 /// Spawns a machine: one entity for each body, with the part halves that belong to it inside.
-pub fn machine(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, build: &Build, number: usize) {
+pub fn machine(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, build: &Build, number: usize) -> Vec<(usize, Entity)> {
     let skeleton = build.skeleton();
     let bodies: Vec<Entity> = (0..skeleton.bodies).map(|i| commands.spawn((Stage, Moves::Body(number, i), Transform::default(), Visibility::default())).id()).collect();
     for (p, part) in build.parts.iter().enumerate() {
@@ -401,6 +403,20 @@ pub fn machine(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, build: &Bu
             }
         }
     }
+    build.parts.iter().enumerate().filter(|(_, p)| !p.stickers.is_empty()).map(|(i, _)| (i, bodies[skeleton.body[i][0]])).collect()
+}
+
+/// The best run so far, as if made of thin glass.
+pub fn ghost(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, best: &crate::play::Trace) {
+    let look = b.materials.add(StandardMaterial { base_color: Color::srgba(0.75, 0.9, 1.0, 0.20), alpha_mode: AlphaMode::Blend, perceptual_roughness: 0.3, ..default() });
+    let n = best.body_of.iter().flatten().max().map_or(0, |m| m + 1);
+    let bodies: Vec<Entity> = (0..n).map(|i| commands.spawn((Stage, Moves::Ghost(i), Transform::from_scale(Vec3::ZERO), Visibility::default())).id()).collect();
+    for (part, at) in best.build.parts.iter().zip(&best.body_of) {
+        let seat = Transform::from_translation(part.at.as_vec3()).with_rotation(part.orient().quat());
+        for node in 0..part.def().nodes {
+            for (_, mesh) in kit.part(b, part.kind, node) { commands.spawn((Mesh3d(mesh), MeshMaterial3d(look.clone()), seat, NotShadowCaster, NotShadowReceiver, ChildOf(bodies[at[node as usize]]))); }
+        }
+    }
 }
 
 /// Puts everything that moves where the snap says.
@@ -410,6 +426,7 @@ pub fn follow(snap: &Snap, moving: &mut Query<(&Moves, &mut Transform)>) {
             Moves::Body(m, i) => snap.bodies.get(m).and_then(|m| m.get(i)),
             Moves::Prop(i) => snap.props.get(i),
             Moves::Mover(i) => snap.movers.get(i),
+            Moves::Ghost(_) => None,
         };
         if let Some(p) = pose { *at = place(p) }
     }

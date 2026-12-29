@@ -64,7 +64,7 @@ fn shoot(
         let level = levels::number(n);
         let (build, snap) = moment(n);
         scene::stage(&mut commands, &mut kit, &mut b, level, n as u32);
-        scene::machine(&mut commands, &mut kit, &mut b, &build, 0);
+        let _ = scene::machine(&mut commands, &mut kit, &mut b, &build, 0);
         let focus = snap.focus[0];
         let at = focus + album.from;
         let look = focus + vec3(12.0, 0.0, -8.0);
