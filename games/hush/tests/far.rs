@@ -148,13 +148,16 @@ impl Table {
         for (word, latest) in self.guest.said() {
             self.up.put(now, self.wire, &mut self.rng, &word, latest);
         }
-        let entered = self.game.fx.contains(&Fx::Enter);
+        // A guardian's doors take everyone in with them, and say so.
+        let entered = self.game.fx.iter().any(|f| matches!(f, Fx::Enter) || matches!(f, Fx::Note(n) if n.contains("ON THE INSIDE OF IT")));
         self.heard.append(&mut self.game.fx);
         if !entered {
             if self.game.body.at.distance(from) > 0.22 && std::env::var_os("SAY").is_some() {
                 println!("moved {:.3} doing {:?}, near {:?}", self.game.body.at.distance(from), self.game.body.now, self.game.foes.iter().map(|f| (f.kind, f.at.distance(from), f.at.distance(self.game.body.at), f.state)).min_by(|a, b| a.1.total_cmp(&b.1)));
             }
-            self.pulled = self.pulled.max(self.game.body.at.distance(from));
+            // A long lunge is their own doing.
+            let own = if matches!(self.game.body.now, hush::sim::hero::Do::Strike { .. }) { (self.game.body.pace.length() * STEP - 0.2).max(0.0) } else { 0.0 };
+            self.pulled = self.pulled.max(self.game.body.at.distance(from) - own);
         }
         let mut was = Vec::new();
         for f in &self.game.foes {

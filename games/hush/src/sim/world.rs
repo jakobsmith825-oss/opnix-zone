@@ -32,7 +32,7 @@ impl Prop {
     pub fn quiet(self, used: bool) -> bool {
         match self {
             Prop::Snare(_) | Prop::Lamp | Prop::Bones | Prop::Stall | Prop::Key | Prop::Barrel | Prop::Urn => true,
-            Prop::Tablet(..) | Prop::Person(_) | Prop::Grave | Prop::Bell(_) => false,
+            Prop::Tablet(..) | Prop::Person(_) | Prop::Grave | Prop::Bell(_) | Prop::Chime(_) => false,
             _ => used,
         }
     }
@@ -40,7 +40,9 @@ impl Prop {
     /// How wide it is to whoever walks into it.
     pub fn bulk(self, used: bool) -> Option<f32> {
         Some(match self {
-            Prop::Chest { .. } => 0.45,
+            Prop::Chest { .. } | Prop::Casket(_) => 0.45,
+            Prop::Chime(_) => 0.22,
+            Prop::Taper => 0.2,
             Prop::Urn | Prop::Barrel if used => return None,
             Prop::Urn => 0.25,
             Prop::Barrel => 0.38,
@@ -61,6 +63,9 @@ impl Game {
         let p = self.floor.props[i];
         match p.prop {
             Prop::Chest { .. } => "OPEN".into(),
+            Prop::Casket(_) => "A BOX, HELD SHUT".into(),
+            Prop::Chime(n) => ["RING THE LOW BELL", "RING THE MIDDLE BELL", "RING THE HIGH BELL"][usize::from(n) % 3].into(),
+            Prop::Taper => "LIGHT IT".into(),
             Prop::Lever => "PULL".into(),
             Prop::Bell(_) if p.used => "LISTEN".into(),
             Prop::Bell(_) => "RING".into(),
@@ -89,6 +94,7 @@ impl Game {
             let reads = |p: Prop| matches!(p, Prop::Board | Prop::Grave | Prop::SmallBed | Prop::Well | Prop::Event(_) | Prop::Bed);
             match target {
                 Target::Prop(i) if reads(self.floor.props[i].prop) => return self.act_prop(i),
+                Target::Tile(cell) if self.floor.tile(cell) == Tile::Open && self.in_the_way(cell) => {}
                 Target::Tile(cell) if matches!(self.floor.tile(cell), Tile::Door | Tile::Open) => self.wants.push(Want::Door(cell, self.floor.tile(cell) == Tile::Door)),
                 Target::Tile(cell) if self.floor.tile(cell) == Tile::Hidden => {}
                 _ => return self.wants.push(Want::Act(target)),
@@ -111,6 +117,8 @@ impl Game {
                 self.floor.set(cell, Tile::Open);
                 self.sound_at(Snd::Door, at);
             }
+            // Nobody has a door shut on them: they would be thrown out of it.
+            Tile::Open if self.in_the_way(cell) => return self.sound(Snd::Deny),
             Tile::Open => {
                 self.floor.set(cell, Tile::Door);
                 self.sound_at(Snd::Door, at);
@@ -126,6 +134,14 @@ impl Game {
         }
         self.flow_from = IVec2::MIN;
         self.fx.push(Fx::Changed);
+    }
+
+    /// Whether someone is in a doorway, or about to be: friends are seen a little late, so
+    /// they are given more room.
+    fn in_the_way(&self, cell: IVec2) -> bool {
+        let low = cell.as_vec2() * super::map::CELL;
+        let gap = |at: Vec2| at.distance(at.clamp(low, low + super::map::CELL));
+        gap(self.body.at) < 0.1 || self.others.iter().any(|o| gap(o.body.at) < 1.3) || self.foes.iter().any(|f| f.solid() && gap(f.at) < f.wide())
     }
 
     pub(super) fn open_hidden(&mut self, cell: IVec2) {
@@ -153,6 +169,12 @@ impl Game {
     fn act_prop(&mut self, i: usize) {
         let Placed { prop, at, .. } = self.floor.props[i];
         match prop {
+            Prop::Casket(n) => {
+                self.sound(Snd::Talk);
+                self.say_text("A BOX", super::riddle::verse(n), Then::Nothing);
+            }
+            Prop::Chime(note) => self.ring_chime(i, note),
+            Prop::Taper => self.light_taper(i),
             Prop::Chest { rich } => {
                 self.use_up(i);
                 self.sound_at(Snd::Chest, at);
@@ -279,6 +301,20 @@ impl Game {
             Prop::SmallBed => self.say_text("", vec!["A SMALL BED, MADE UP WITH CLEAN SHEETS. THE LAMP BESIDE IT HAS BEEN LEFT ON FOR FORTY YEARS.".into()], Then::Nothing),
             _ => {}
         }
+    }
+
+    /// What was in a box nobody has got open before: always a charm or a thing with a name,
+    /// if there is one they have not got.
+    pub(super) fn open_casket(&mut self, i: usize) {
+        self.use_up(i);
+        let at = self.floor.props[i].at;
+        self.sound_at(Snd::Chest, at);
+        self.fx.push(Fx::Chips { at, high: 0.8, element: Element::Light, many: 34, from: Vec2::ZERO });
+        let gold = (30.0 * (0.7 + self.level() * 0.3)) as u32;
+        self.drop_loot(at, Loot::Gold(gold));
+        self.drop_find(at, 12);
+        self.drop_find(at, 5);
+        self.drop_book(at);
     }
 
     pub fn break_urn(&mut self, i: usize) {
@@ -809,8 +845,8 @@ impl Game {
                 let near = at.lerp(self.body.at, 0.5);
                 let region = regions::of(self.depth()) as u8 + 1;
                 let depth = self.depth();
-                let new_named: Vec<u8> = (0..24u8).filter(|n| super::save::Save::named(*n).from.is_some_and(|r| r <= region + 1) && !self.save.named_found.contains(n)).collect();
-                let new_charm: Vec<u8> = (0..20u8).filter(|c| charms::CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region + 1) && !self.save.pack.iter().any(|t| t.what == What::Charm(*c))).collect();
+                let new_named: Vec<u8> = (0..gear::NAMED.len() as u8).filter(|n| super::save::Save::named(*n).from.is_some_and(|r| r <= region + 1) && !self.save.named_found.contains(n)).collect();
+                let new_charm: Vec<u8> = (0..charms::CHARMS.len() as u8).filter(|c| charms::CHARMS[usize::from(*c)].from.is_some_and(|r| r <= region + 1) && !self.save.pack.iter().any(|t| t.what == What::Charm(*c))).collect();
                 let loot = match gift {
                     Gift::Named => self.rng.pick(&new_named).map(|n| Loot::Thing(super::save::Save::named(*n).what, (depth / 3) as u8, Vec::new(), Some(*n))),
                     Gift::Charm => self.rng.pick(&new_charm).map(|c| Loot::Thing(What::Charm(*c), 0, Vec::new(), None)),

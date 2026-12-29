@@ -60,16 +60,16 @@ pub fn voice(kind: Kind) -> (Voice, f32) {
     use Kind::*;
     let v = match kind {
         Rattlebone | BoneArcher | Choirless => Voice::Bone,
-        Ghoul | Drownling | Sleepwalker | Mouldling | EelWisp | Ferrywife | Miremaw => Voice::Wet,
-        CogHound | BrassSentry | Hourwarden | Clapper | SparkMite | Lamplighter => Voice::Brass,
-        Bramblewolf | LanternStag | Rootsnare | HungryChest => Voice::Beast,
-        Choirling | FirstSleeper => Voice::Child,
+        Ghoul | Drownling | Sleepwalker | Mouldling | EelWisp | Ferrywife | Miremaw | Handful | Veil => Voice::Wet,
+        CogHound | BrassSentry | Hourwarden | Clapper | SparkMite | Lamplighter | LateGuest => Voice::Brass,
+        Bramblewolf | LanternStag | Rootsnare | HungryChest | NotADeer | UnmadeBed => Voice::Beast,
+        Choirling | FirstSleeper | Piggyback => Voice::Child,
         GraveMoth | DustNurse | Hymnal => Voice::Moth,
         Shellguard | Stillstone | Gargoyle | PillarSaint => Voice::Stone,
-        SlagHulk | CinderImp | BellowsMan | Bellfounder | Candlewight => Voice::Fire,
-        Hushling | Nothing | LateShadow => Voice::Shade,
+        SlagHulk | CinderImp | BellowsMan | Bellfounder | Candlewight | PouringTick => Voice::Fire,
+        Hushling | Nothing | LateShadow | Everyone => Voice::Shade,
         Straw | StrawKing => Voice::Straw,
-        LampEater | Chimer | Taxman | SaltNun | Tongueless | Choirmother => Voice::Robe,
+        LampEater | Chimer | Taxman | SaltNun | Tongueless | Choirmother | LongAunt | Spinster => Voice::Robe,
         _ => Voice::Man,
     };
     // Large things speak lower.
@@ -751,6 +751,8 @@ fn snd(s: Snd, seed: u32, d: &mut Dice) -> Vec<i16> {
         Talk => { let mut at = 0.0; for _ in 0..4 { let (f, long) = (d.range(105.0, 150.0), d.range(0.07, 0.13)); let m = [AH, OH, EH, UR, OO][(d.unit() * 4.99) as usize]; throat(&mut t, at, long, &[(0.0, f), (long, f * 0.92)], &[(0.0, m), (long, UR)], 1.05, 0.12, 0.4, 0.7); at += long + 0.02; } t.low(2400.0); peak = 0.34; }
         Lamp => { t.grains(0.0, 0.05, 6, (2000.0, 6000.0), (0.001, 0.004), 1.0).whoosh(0.06, 0.5, (300.0, 900.0, 300.0), 0.8, 0.2, 0.9); peak = 0.45; }
         LampOut => { t.whoosh(0.0, 0.5, (1500.0, 700.0, 200.0), 1.0, 0.08, 1.0).growl(0.1, 1.2, (62.0, 41.0), (300.0, 90.0), 0.01, (0.1, 0.9), 0.8); peak = 0.7; }
+        // The same bell, larger and smaller: see `client::sound`.
+        LowBell | MidBell | HighBell => {}
         Draft => { t.whoosh(0.0, 1.3, (300.0, 900.0, 400.0), 4.0, 0.5, 1.0); peak = 0.4; }
     }
     t.done(peak)

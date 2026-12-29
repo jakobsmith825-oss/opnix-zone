@@ -120,6 +120,8 @@ pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
             w = w.cube(P::Wood, [-1.45, 1.7, 0.0], [0.20, 2.2, 0.20]).cube(P::Wood, [1.45, 1.7, 0.0], [0.20, 2.2, 0.20]).cylinder(P::Wood, [0.0, 2.3, 0.0], [0.22, 2.9, 0.22]).rotated([0.0, 0.0, 90.0]).cylinder(P::Concrete, [0.0, 2.3, 0.0], [0.36, 1.0, 0.36]).rotated([0.0, 0.0, 90.0]).segment(P::Concrete, [0.0, 2.2, -0.15], [0.0, 0.6, -0.15], 0.05);
             still(w.cube(P::Slate, [0.0, 3.05, -0.62], [3.6, 0.10, 1.5]).rotated([28.0, 0.0, 0.0]).cube(P::Slate, [0.0, 3.05, 0.62], [3.6, 0.10, 1.5]).rotated([-28.0, 0.0, 0.0]))
         }
+        // Sculpted: see [`super::relics`].
+        Prop::Casket(_) | Prop::Chime(_) | Prop::Taper => still(m),
         Prop::Hatch => still(m.cube(P::Wood, [0.0, 0.06, 0.0], [1.5, 0.12, 1.5]).cube(P::Iron, [0.0, 0.13, -0.4], [1.4, 0.03, 0.12]).cube(P::Iron, [0.0, 0.13, 0.4], [1.4, 0.03, 0.12]).cylinder(P::Iron, [0.45, 0.15, 0.0], [0.22, 0.04, 0.22])),
         Prop::Stall => {
             let mut s = m.cube(P::Planks, [0.0, 0.86, 0.0], [1.8, 0.08, 0.90]).cube(P::Wood, [0.0, 0.42, 0.40], [1.7, 0.80, 0.05]);

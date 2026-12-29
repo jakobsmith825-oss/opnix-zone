@@ -8,6 +8,7 @@ pub mod game;
 pub mod hero;
 pub mod map;
 pub mod party;
+pub mod riddle;
 pub mod menu;
 pub mod save;
 pub mod town;

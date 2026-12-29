@@ -30,7 +30,7 @@ pub struct Region {
     pub name: &'static str,
     pub about: &'static str,
     pub layout: Layout,
-    pub foes: [Kind; 4],
+    pub foes: [Kind; 5],
     pub lord: Kind,
     /// Walls, floor, ceiling, and what stands about.
     pub walls: Paint,
@@ -52,7 +52,7 @@ pub struct Region {
 pub static REGIONS: [Region; 9] = [
     Region {
         name: "BONE CRYPT", about: "WHERE THE RINGERS ARE KEPT.", layout: Layout::Rooms,
-        foes: [Kind::Rattlebone, Kind::BoneArcher, Kind::GraveMoth, Kind::Ghoul], lord: Kind::Choirless,
+        foes: [Kind::Rattlebone, Kind::BoneArcher, Kind::GraveMoth, Kind::Ghoul, Kind::Handful], lord: Kind::Choirless,
         walls: Paint::Rock, floor: Paint::Slate, roof: Paint::Dark, trim: Paint::Bone,
         fog: [0.030, 0.034, 0.045], lamp: [1.0, 0.72, 0.42], sight: 30.0, glow: 1.0, height: Some(3.4),
         tablets: [
@@ -63,7 +63,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "DROWNED HALLS", about: "THE WATER CAME IN ONE NIGHT. IT WAS LET IN.", layout: Layout::Halls,
-        foes: [Kind::Drownling, Kind::EelWisp, Kind::Shellguard, Kind::LampEater], lord: Kind::Ferrywife,
+        foes: [Kind::Drownling, Kind::EelWisp, Kind::Shellguard, Kind::LampEater, Kind::Veil], lord: Kind::Ferrywife,
         walls: Paint::Slate, floor: Paint::Tile, roof: Paint::Dark, trim: Paint::Shell,
         fog: [0.016, 0.045, 0.052], lamp: [0.62, 0.95, 0.88], sight: 36.0, glow: 1.2, height: Some(5.2),
         tablets: [
@@ -74,7 +74,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "VAULT OF STOPPED CLOCKS", about: "EVERY ONE OF THEM STOPPED AT THE SAME MINUTE, BUT ONE.", layout: Layout::Mirror,
-        foes: [Kind::CogHound, Kind::BrassSentry, Kind::SparkMite, Kind::Chimer], lord: Kind::Hourwarden,
+        foes: [Kind::CogHound, Kind::BrassSentry, Kind::SparkMite, Kind::Chimer, Kind::LateGuest], lord: Kind::Hourwarden,
         walls: Paint::Copper, floor: Paint::Metal, roof: Paint::Dark, trim: Paint::Gold,
         fog: [0.060, 0.042, 0.022], lamp: [1.0, 0.80, 0.45], sight: 36.0, glow: 1.2, height: Some(5.0),
         tablets: [
@@ -85,7 +85,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "MOTHWOOD", about: "A WOOD, UNDER THE GROUND, UNDER A SKY THAT IS NOT ONE.", layout: Layout::Wood,
-        foes: [Kind::Bramblewolf, Kind::DustNurse, Kind::OwlKnight, Kind::Rootsnare], lord: Kind::LanternStag,
+        foes: [Kind::Bramblewolf, Kind::DustNurse, Kind::OwlKnight, Kind::Rootsnare, Kind::NotADeer], lord: Kind::LanternStag,
         walls: Paint::Leaf, floor: Paint::Shell, roof: Paint::Dark, trim: Paint::Wood,
         fog: [0.022, 0.040, 0.050], lamp: [0.70, 1.0, 0.72], sight: 38.0, glow: 1.5, height: None,
         tablets: [
@@ -96,7 +96,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "THE KILNS", about: "WHERE THE BELLS WERE POURED. STILL WARM.", layout: Layout::Foundry,
-        foes: [Kind::SlagHulk, Kind::CinderImp, Kind::BellowsMan, Kind::Mouldling], lord: Kind::Bellfounder,
+        foes: [Kind::SlagHulk, Kind::CinderImp, Kind::BellowsMan, Kind::Mouldling, Kind::PouringTick], lord: Kind::Bellfounder,
         walls: Paint::Brick, floor: Paint::Iron, roof: Paint::Dark, trim: Paint::Rust,
         fog: [0.075, 0.026, 0.014], lamp: [1.0, 0.45, 0.20], sight: 34.0, glow: 1.2, height: Some(5.6),
         tablets: [
@@ -107,7 +107,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "LOWMARCH BELOW", about: "YOU KNOW THIS STREET.", layout: Layout::Streets,
-        foes: [Kind::Sleepwalker, Kind::Neighbour, Kind::Taxman, Kind::Lamplighter], lord: Kind::OtherHesk,
+        foes: [Kind::Sleepwalker, Kind::Neighbour, Kind::Taxman, Kind::Lamplighter, Kind::LongAunt], lord: Kind::OtherHesk,
         walls: Paint::Cream, floor: Paint::Rock, roof: Paint::Wood, trim: Paint::Wood,
         fog: [0.036, 0.034, 0.060], lamp: [1.0, 0.82, 0.52], sight: 40.0, glow: 1.5, height: None,
         tablets: [
@@ -118,7 +118,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "SALT CHOIR", about: "THEY SANG SO LONG THEY SET.", layout: Layout::Naves,
-        foes: [Kind::SaltNun, Kind::Hymnal, Kind::Choirling, Kind::PillarSaint], lord: Kind::Choirmother,
+        foes: [Kind::SaltNun, Kind::Hymnal, Kind::Choirling, Kind::PillarSaint, Kind::Organist], lord: Kind::Choirmother,
         walls: Paint::Cream, floor: Paint::Tile, roof: Paint::Cream, trim: Paint::Tile,
         fog: [0.150, 0.155, 0.170], lamp: [0.90, 0.95, 1.0], sight: 42.0, glow: 2.4, height: Some(7.5),
         tablets: [
@@ -129,7 +129,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "UNRUNG TOWER", about: "A TOWER, UPSIDE DOWN. YOU ARE CLIMBING.", layout: Layout::Rings,
-        foes: [Kind::Ropejack, Kind::Gargoyle, Kind::Clapper, Kind::Tongueless], lord: Kind::Mae,
+        foes: [Kind::Ropejack, Kind::Gargoyle, Kind::Clapper, Kind::Tongueless, Kind::Spinster], lord: Kind::Mae,
         walls: Paint::Steel, floor: Paint::Planks, roof: Paint::Dark, trim: Paint::Iron,
         fog: [0.020, 0.020, 0.032], lamp: [0.80, 0.74, 1.0], sight: 40.0, glow: 1.1, height: Some(6.5),
         tablets: [
@@ -140,7 +140,7 @@ pub static REGIONS: [Region; 9] = [
     },
     Region {
         name: "THE HUSH", about: "", layout: Layout::Islands,
-        foes: [Kind::Hushling, Kind::Nothing, Kind::LateShadow, Kind::Hushling], lord: Kind::FirstSleeper,
+        foes: [Kind::Hushling, Kind::Nothing, Kind::LateShadow, Kind::Hushling, Kind::Everyone], lord: Kind::FirstSleeper,
         walls: Paint::Dark, floor: Paint::Slate, roof: Paint::Dark, trim: Paint::Steel,
         fog: [0.006, 0.006, 0.010], lamp: [0.75, 0.80, 1.0], sight: 46.0, glow: 1.0, height: None,
         tablets: [
@@ -173,4 +173,4 @@ pub fn level(floor: u16) -> f32 {
 }
 
 /// Things that go through any wall.
-pub const WANDERERS: [Kind; 5] = [Kind::Pallbearer, Kind::Candlewight, Kind::HollowSquire, Kind::Stillstone, Kind::HungryChest];
+pub const WANDERERS: [Kind; 7] = [Kind::Pallbearer, Kind::Candlewight, Kind::HollowSquire, Kind::Stillstone, Kind::HungryChest, Kind::UnmadeBed, Kind::Piggyback];

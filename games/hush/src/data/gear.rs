@@ -53,7 +53,7 @@ const fn t(name: &'static str, on_arms: bool, on_worn: bool, perks: Perks) -> Tr
     TraitFacts { name, on_arms, on_worn, perks }
 }
 
-pub static TRAITS: [TraitFacts; 18] = [
+pub static TRAITS: [TraitFacts; 27] = [
     t("KEEN", true, false, &[(Might, 12)]),
     t("QUICK", true, false, &[(Haste, 10)]),
     t("HEAVY", true, false, &[(Shake, 25), (Heavy, 15)]),
@@ -72,6 +72,15 @@ pub static TRAITS: [TraitFacts; 18] = [
     t("THORNED", false, true, &[(Thorns, 40)]),
     t("BRIGHT", false, true, &[(Lore, 10)]),
     t("LISTENING", false, true, &[(Parry, 12), (Clean, 8)]),
+    t("HUNGRY", true, false, &[(Feast, 4)]),
+    t("SIDELONG", true, true, &[(Backstab, 20)]),
+    t("GRUDGING", true, false, &[(Grudge, 15)]),
+    t("CROWDED", true, true, &[(Kin, 10)]),
+    t("LEADEN", true, false, &[(Heavy, 18), (Shake, 6)]),
+    t("SCHOLAR'S", false, true, &[(Thrift, 10)]),
+    t("QUICK-TONGUED", false, true, &[(Quicktongue, 15)]),
+    t("GRAVE", false, true, &[(Marrow, 5)]),
+    t("HEALER'S", false, true, &[(Tonic, 25), (Mending, 2)]),
 ];
 
 impl Trait {
@@ -126,7 +135,7 @@ pub mod given {
     pub const MAES_KNIFE: u8 = 29;
 }
 
-pub static NAMED: [Named; 30] = [
+pub static NAMED: [Named; 54] = [
     n("SEXTON'S APOLOGY", Arm(Weapon::Mace), Some(1), &[(Shake, 40), (Feast, 5)], "SCRATCHED ON THE HAFT, SMALL: SORRY. SORRY. SORRY."),
     n("THE LONG GOODBYE", Arm(Weapon::Spear), Some(1), &[(Might, 14), (Bleed, 4)], "ROOK'S BROTHER CARRIED IT DOWN. ROOK CARRIED IT HALF WAY BACK."),
     n("HER OTHER SHOE", Worn(Slot::Boots), Some(1), &[(Nimble, 25), (Burst, 1)], "ONE BOOT. IT FITS EITHER FOOT. NOBODY COMES LOOKING."),
@@ -157,6 +166,31 @@ pub static NAMED: [Named; 30] = [
     n("STRAW CROWN", Worn(Slot::Cap), None, &[(Might, 15), (Haste, 10), (Clean, 25), (Parry, 25)], "ITCHES. AS IT SHOULD."),
     n("WHAT YOU WERE", Arm(Weapon::Sword), None, &[(Might, 25), (Leech, 2), (Rhythm, 1)], "YOUR OWN SWORD, FROM THE LAST TIME. YOU LEFT IT IN SOMEONE."),
     n("MAE'S KNIFE", Arm(Weapon::Dagger), None, &[(Might, 20), (Riposte, 60), (Clean, 30), (Longshadow, 1)], "FOR CUTTING TONGUES OUT OF BELLS, AND BREAD. MOSTLY BREAD."),
+    // Found later: the story's own six stay where they are.
+    n("THE LAST NAIL", Arm(Weapon::Dagger), Some(1), &[(Execute, 35), (Marrow, 6)], "IT IS LONGER THAN THE LID IS THICK."),
+    n("BORROWED HANDS", Worn(Slot::Gloves), Some(1), &[(Haste, 14), (Kin, 15)], "THEY FIT. THEY HOLD EACH OTHER WHEN YOU TAKE THEM OFF."),
+    n("CHILD-CARRIER", Worn(Slot::Coat), Some(1), &[(Shoulder, 1), (Breath, 20), (Life, 15)], "MADE WIDE ACROSS THE BACK. SOMEONE HAS EMBROIDERED ONE SMALL HANDPRINT."),
+    n("THE BATHER'S CAP", Worn(Slot::Cap), Some(2), &[(Chill, 3), (Mending, 5)], "STILL WET. IT WAS WET WHEN IT WAS KNITTED."),
+    n("ANCHOR", Arm(Weapon::Greatblade), Some(2), &[(Shake, 45), (Undertow, 1), (Stride, -6)], "TAKE IT DOWN WITH YOU. THAT IS WHAT IT IS FOR."),
+    n("NET MENDER", Arm(Weapon::Spear), Some(2), &[(Bleed, 5), (Ease, 20)], "SHE CAUGHT ONE OF THEM ONCE. IT ASKED FOR HER BY NAME."),
+    n("NINE O'CLOCK", Arm(Weapon::Mace), Some(3), &[(Ninth, 1), (Might, 8)], "COUNT."),
+    n("THE LONG HAND", Arm(Weapon::Sword), Some(3), &[(Haste, 12), (Riposte, 35)], "THE SHORT ONE IS IN THE WARDEN."),
+    n("GLASS EYES", Worn(Slot::Cap), Some(3), &[(Clean, 25), (Find, 1)], "A PAIR. THEY LOOK AT DIFFERENT THINGS."),
+    n("ANSWERS TO DEER", Worn(Slot::Boots), Some(4), &[(Stride, 14), (Softfoot, 1)], "THERE ARE TOES IN THE HOOVES."),
+    n("SPLINTERBARK", Arm(Weapon::Bow), Some(4), &[(Bleed, 5), (Haste, 15)], "IT GREW IN THIS SHAPE. IT WAS WAITING FOR A STRING."),
+    n("LAMP OF THE LOST", Arm(Weapon::Lantern), Some(4), &[(Blaze, 1), (Oil, 50), (Halo, 1)], "SHE LEFT IT ON FOR THEM. IT IS STILL ON."),
+    n("TWICE-POURED", Arm(Weapon::Axe), Some(5), &[(Burn, 4), (Echo, 1)], "THE FIRST TIME IT WAS A CRADLE."),
+    n("APRON OF ASH", Worn(Slot::Coat), Some(5), &[(Armour, 10), (Wildfire, 1), (Life, 10)], "THE POCKETS ARE FULL OF BUTTONS. THEY ARE NOT ALL MELTED."),
+    n("AUNT'S BEST GLOVES", Worn(Slot::Gloves), Some(6), &[(Quicktongue, 25), (Lore, 15)], "TO THE ELBOW. TO THE SECOND ELBOW."),
+    n("TABLE KNIFE", Arm(Weapon::Dagger), Some(6), &[(Leech, 2), (Feast, 6)], "SIX PLACES LAID. FIVE CHAIRS."),
+    n("BEDPOST", Arm(Weapon::Mace), Some(6), &[(Might, 16), (Stillness, 1)], "NIGHTS, SCRATCHED IN FIVES. IT GOES ALL THE WAY ROUND."),
+    n("OPEN DIAPASON", Arm(Weapon::Handbell), Some(7), &[(Toll, 6), (Knellborn, 1)], "THE LOWEST PIPE. YOU HEAR IT IN YOUR TEETH."),
+    n("SALT-STIFF VEIL", Worn(Slot::Cap), Some(7), &[(Lore, 20), (Spirit, 12)], "LIFT IT AND YOU WILL SEE WHY SHE DID NOT."),
+    n("NINE HANGINGS", Arm(Weapon::Scythe), Some(8), &[(Reaper, 1), (Might, 14), (Bleed, 3)], "THE HANDLE IS ALL ROPE. SOME OF IT IS WARM."),
+    n("LET GO", Worn(Slot::Boots), Some(8), &[(Nimble, 30), (Longshadow, 1)], "THEY WERE FOUND AT THE BOTTOM, SIDE BY SIDE, VERY NEAT."),
+    n("GRUDGE", Arm(Weapon::Hooks), Some(8), &[(Grudge, 45), (Haste, 10)], "IT REMEMBERS SO YOU CAN GET ON WITH YOUR LIFE."),
+    n("EVERYONE'S COAT", Worn(Slot::Coat), Some(9), &[(Kin, 25), (Life, 25), (Marrow, 8)], "THERE IS ROOM. THERE IS ALWAYS ROOM."),
+    n("NIGHT LIGHT", Arm(Weapon::Lantern), Some(9), &[(Blaze, 1), (Lastlight, 1), (Might, 18)], "A SMALL ONE, WITH A RABBIT ON IT. NOTHING HERE WILL GO NEAR IT."),
 ];
 
 impl Thing {
@@ -262,6 +296,6 @@ mod tests {
         assert_eq!(name(given::STRAW_CROWN), "STRAW CROWN");
         assert_eq!(name(given::WHAT_YOU_WERE), "WHAT YOU WERE");
         assert_eq!(name(given::MAES_KNIFE), "MAE'S KNIFE");
-        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == (i >= 24)));
+        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == (24..30).contains(&i)));
     }
 }

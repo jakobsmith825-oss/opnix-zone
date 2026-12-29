@@ -17,6 +17,8 @@ pub enum Work {
     Heal(f32),
     /// Heals this much over ten seconds.
     Balm(f32),
+    /// Heals this share of life, one's own and every friend's near.
+    Share(f32),
     /// Takes this much harm away before life is touched.
     Ward(f32),
     /// Harm drawn from the foe ahead, and the share of it that becomes life.
@@ -59,7 +61,7 @@ const fn spell(name: &'static str, cost: f32, say: f32, element: Element, from: 
 
 use Element as E;
 
-pub static SPELLS: [Facts; 24] = [
+pub static SPELLS: [Facts; 34] = [
     spell("EMBER", 4.0, 0.26, E::Fire, 0, Work::Bolt { harm: 18.0, count: 1, speed: 19.0, blast: 0.0, pierce: false }, "A COAL FROM NO FIRE. IT KEEPS BURNING WHERE IT LANDS."),
     spell("MEND", 8.0, 0.60, E::None, 0, Work::Heal(0.34), "WHAT WAS CUT REMEMBERS BEING WHOLE."),
     spell("FROST", 5.0, 0.34, E::Frost, 0, Work::Cone { harm: 14.0, reach: 6.0, arc: 38.0 }, "A BREATH OF THE SEVENTH WINTER. THEY SLOW, AND SO DO THEIR BLOWS."),
@@ -84,6 +86,17 @@ pub static SPELLS: [Facts; 24] = [
     spell("TONGUELESS WORD", 12.0, 0.40, E::Toll, 8, Work::Chain { harm: 30.0, leaps: 6 }, "SAID ONCE. HEARD NINE TIMES."),
     spell("LULLABY", 14.0, 0.80, E::None, 9, Work::Slow { share: 0.2, secs: 6.0 }, "SHE SINGS IT TO HERSELF. NOBODY ELSE WILL."),
     spell("LAST CANDLE", 5.0, 0.40, E::Light, 1, Work::Sight, "HELD UP IN THE DARK, IT SHOWS WHERE THE DARK STOPS."),
+    // Found later.
+    spell("GRAVE HANDS", 8.0, 0.45, E::Toll, 1, Work::Field { harm: 6.0, radius: 3.8, secs: 10.0 }, "THE FLOOR REMEMBERS HOW TO HOLD."),
+    spell("HOLD MY HAND", 11.0, 0.55, E::None, 1, Work::Share(0.26), "NOBODY GOES DOWN ALONE. YOU HEAL, AND SO DO THOSE BESIDE YOU."),
+    spell("HOARFROST", 9.0, 0.40, E::Frost, 2, Work::Nova { harm: 20.0, radius: 6.0, shove: 0.4 }, "IT GROWS OUTWARD FROM WHERE YOU STOPPED BREATHING."),
+    spell("BLEED THE CANDLE", 10.0, 0.45, E::Blood, 3, Work::Drain { harm: 40.0, share: 0.35 }, "SOMEBODY'S LIGHT GOES DOWN. YOURS GOES UP."),
+    spell("ANTLERS", 9.0, 0.38, E::None, 4, Work::Cone { harm: 30.0, reach: 5.0, arc: 52.0 }, "FOR ONE MOMENT YOU HAVE THEM. DO NOT TOUCH YOUR HEAD."),
+    spell("COALS FOR SUPPER", 10.0, 0.42, E::Fire, 5, Work::Bolt { harm: 11.0, count: 7, speed: 17.0, blast: 0.0, pierce: false }, "A HANDFUL. A MOUTHFUL."),
+    spell("BORROWED SKIN", 12.0, 0.50, E::None, 6, Work::Ward(70.0), "IT IS A LITTLE BIG ON YOU. IT WAS A LITTLE BIG ON THEM."),
+    spell("TABLE KNIVES", 9.0, 0.30, E::None, 6, Work::Bolt { harm: 16.0, count: 3, speed: 31.0, blast: 0.0, pierce: true }, "FORKS ON THE LEFT."),
+    spell("DROWN", 14.0, 0.60, E::Frost, 8, Work::Field { harm: 17.0, radius: 4.6, secs: 8.0 }, "WATER WITH NO ROOM ROUND IT."),
+    spell("CALL THEM IN", 20.0, 0.90, E::Toll, 9, Work::Nova { harm: 62.0, radius: 10.0, shove: 4.0 }, "SUPPER, SAID ONCE, FROM A LIT DOOR, TO EVERYTHING THAT EVER PLAYED OUT TOO LATE."),
 ];
 
 impl Spell {

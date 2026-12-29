@@ -146,6 +146,38 @@ pub fn relic(prop: Prop, town: bool) -> Option<Relic> {
             }
             s.flame(v(0.0, tall + 0.09, 0.0), 0.26).flame(v(0.06, tall + 0.08, 0.03), 0.17).flame(v(-0.05, tall + 0.08, -0.04), 0.14);
         }
+        Prop::Casket(_) => {
+            let (still, joint) = relic(Prop::Chest { rich: true }, town)?;
+            s = still;
+            moving = joint.map(|(at, mut lid)| {
+                lid.join(&super::beings::holding(), Transform::IDENTITY);
+                (at, lid)
+            });
+        }
+        Prop::Chime(n) => {
+            // The lower it is the larger it is.
+            let k = [0.34f32, 0.24, 0.155][usize::from(n) % 3];
+            let mut c = Clay::new(0.03, 0.010);
+            c.lathe(Vec3::ZERO, &[(0.0, 0.26), (0.08, 0.22), (0.14, 0.10)], 1.0, STONE);
+            c.fire(0.024, &mut s);
+            s.tube(&[(v(0.0, 0.10, 0.10), 0.040), (v(0.01, 0.80, 0.11), 0.034), (v(-0.01, 1.52, 0.10), 0.030), (v(0.0, 1.62, -0.02), 0.028), (v(0.0, 1.60, -0.20), 0.018)], 6, HAFT);
+            for i in 0..=n {
+                hoop(&mut s, v(0.0, 0.92 + f32::from(i) * 0.09, 0.11), 0.0, 0.046, BRONZE);
+            }
+            let mut b = Shape::default();
+            b.chain(Vec3::ZERO, v(0.0, -0.12, 0.0), 0.0, IRON);
+            b.join(&bell(k, TARNISH), Transform::from_xyz(0.0, -0.10, 0.0));
+            b.tube(&[(v(0.0, -0.10 - k * 0.6, 0.0), 0.014), (v(0.0, -0.10 - k * 1.15, 0.0), 0.022), (v(0.0, -0.10 - k * 1.25, 0.0), 0.006)], 5, IRON);
+            b.tube(&[(v(0.0, -0.10 - k * 1.2, 0.0), 0.007), (v(0.02, -0.30 - k * 1.2, 0.0), 0.007)], 4, LEATHER);
+            moving = Some((v(0.0, 1.60, -0.16), b));
+        }
+        Prop::Taper => {
+            // A small hand, holding it up.
+            s = super::beings::holder();
+            let mut f = Shape::default();
+            f.flame(v(0.0, 1.17 - 3.0, 0.0), 0.15);
+            moving = Some((Vec3::ZERO, f));
+        }
         Prop::Lever => {
             let mut c = Clay::new(0.015, 0.006);
             c.slab(v(0.0, 0.38, 0.0), v(0.20, 0.40, 0.15), 0.02, Quat::IDENTITY, STONE).slab(v(0.0, 0.80, 0.0), v(0.035, 0.09, 0.20), 0.004, Quat::IDENTITY, VOID).cut();

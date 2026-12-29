@@ -524,7 +524,7 @@ pub fn see(
                 let out = if said { 1.0 } else { 0.0 };
                 p = p.to(pose(-0.20, -0.14 + 0.05 * out, -0.62 - 0.22 * out, -8.0, 40.0, 0.0), k);
                 let c = rgb(spell.facts().element);
-                let c = if matches!(spell.facts().work, Work::Heal(_) | Work::Balm(_)) { [0.5, 1.0, 0.55] } else { c };
+                let c = if matches!(spell.facts().work, Work::Heal(_) | Work::Share(_) | Work::Balm(_)) { [0.5, 1.0, 0.55] } else { c };
                 let spot = eye.at + eye.turn * ((p.at + Vec3::new(0.0, 0.12, -0.04)) * HANDS);
                 bits.push(super::actors::Bit { at: spot, pace: Vec3::Y * 0.10, life: 0.12, size: 0.020, color: c, ..default() });
             }

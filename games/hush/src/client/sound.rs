@@ -165,7 +165,7 @@ impl Ears {
     fn foe(&mut self, foe: &Foe, act: Act, h: &Heard, gain: f32, wait: f32) {
         let (v, high) = voice(foe.kind);
         let bus = if matches!(act, Act::Lurk | Act::Step) { Bus::Dark } else { Bus::Near };
-        self.play(Cue::Foe(v, act), h, gain, high * if foe.small { 1.25 } else { 1.0 }, wait, bus);
+        self.play(Cue::Foe(v, act), h, gain, high * if foe.small { 1.25 } else if foe.great { 0.8 } else { 1.0 }, wait, bus);
     }
 }
 
@@ -262,6 +262,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                         let slow = game.as_ref().map_or(0.17, |g| g.weapon().facts().wind);
                         e.play(Cue::Snd(*s), &NEAR, 0.75, (0.18 / slow).powf(0.45).clamp(0.7, 1.35), if *s == Snd::BigSwing { 0.05 } else { 0.0 }, Bus::Near);
                     }
+                    Snd::LowBell | Snd::MidBell | Snd::HighBell => e.play(Cue::Snd(Snd::Bell), &h, 1.0, match s { Snd::LowBell => 0.55, Snd::MidBell => 0.92, _ => 1.55 }, 0.0, Bus::Near),
                     Snd::Move | Snd::Accept | Snd::Back | Snd::Deny | Snd::Buy | Snd::Talk | Snd::Learn => e.play(Cue::Snd(*s), &Heard { wet: 0.05, ..NEAR }, 0.8, 1.0, 0.0, Bus::Page),
                     _ => {
                         match s {

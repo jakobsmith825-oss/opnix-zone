@@ -87,6 +87,10 @@ pub fn act(
 ) {
     let cast = &mut *cast;
     shines.0.clear();
+    if let Some(floor) = play.floor() {
+        let lit = floor.props.iter().filter(|p| p.used && p.prop == crate::sim::map::Prop::Taper);
+        shines.0.extend(lit.map(|p| Lamp { at: v3(p.at, 1.35), color: [1.0, 0.66, 0.30], power: 0.75, reach: 8.0 }));
+    }
     let Some(game) = &play.game else {
         for a in cast.foes.drain() {
             commands.entity(a.1.doll.root).despawn();
@@ -152,7 +156,7 @@ pub fn act(
         if let Ok(mut t) = at.get_mut(a.doll.root) {
             t.translation = v3(a.at, -manner::gone(foe)) + Vec3::new(jolt, 0.0, -jolt);
             t.rotation = Quat::from_rotation_y(a.yaw) * a.doll.lean();
-            t.scale = Vec3::splat(a.doll.scale * if foe.small { 0.65 } else { 1.0 });
+            t.scale = Vec3::splat(a.doll.scale * foe.size());
         }
         let flash = foe.struck < 0.07 && foe.alive();
         if flash != a.white {
@@ -181,6 +185,10 @@ pub fn act(
             if foe.kind == Kind::LateShadow || foe.kind.facts().body == Body::Hole {
                 bits.push(Bit { at: around, pace: Vec3::Y * 0.7, life: 0.7, size: 0.10, color: [0.008, 0.008, 0.02], fall: -0.4, ..Bit::default() });
             }
+        }
+        if foe.great && foe.alive() && !foe.hidden {
+            // The old ones carry a little of somebody else's light.
+            shines.0.push(Lamp { at: v3(a.at, foe.tall() * 0.75), color: [1.0, 0.16, 0.10], power: 0.34, reach: 4.5 });
         }
         if foe.burn > 0.0 {
             shines.0.push(Lamp { at: v3(a.at, 1.4), color: [1.0, 0.5, 0.2], power: 0.5, reach: 6.0 });

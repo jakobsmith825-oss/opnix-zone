@@ -93,6 +93,12 @@ pub enum Prop {
     Bones,
     /// The small bed at the bottom.
     SmallBed,
+    /// A box that opens to those who do what the verse on it says ([`super::riddle`]).
+    Casket(u8),
+    /// A bell on a post: low, middle or high.
+    Chime(u8),
+    /// A candle that does not stay lit.
+    Taper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

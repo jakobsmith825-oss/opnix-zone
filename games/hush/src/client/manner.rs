@@ -26,16 +26,16 @@ enum Gait {
 fn gait(kind: Kind) -> Gait {
     match kind {
         Kind::Ghoul | Kind::CinderImp | Kind::Mae => Gait::Creep,
-        Kind::Straw | Kind::Rattlebone | Kind::Drownling | Kind::BellowsMan | Kind::Sleepwalker | Kind::Ropejack | Kind::Clapper | Kind::Pallbearer | Kind::StrawKing | Kind::OtherHesk => Gait::Shamble,
-        Kind::LampEater | Kind::Taxman | Kind::SaltNun | Kind::PillarSaint | Kind::Ferrywife | Kind::Choirmother | Kind::Nothing => Gait::Glide,
-        Kind::Chimer | Kind::Choirling | Kind::Tongueless | Kind::Hushling | Kind::Mouldling | Kind::FirstSleeper => Gait::Jerk,
+        Kind::Straw | Kind::Rattlebone | Kind::Drownling | Kind::BellowsMan | Kind::Sleepwalker | Kind::Ropejack | Kind::Clapper | Kind::Pallbearer | Kind::StrawKing | Kind::OtherHesk | Kind::Organist | Kind::Piggyback => Gait::Shamble,
+        Kind::LampEater | Kind::Taxman | Kind::SaltNun | Kind::PillarSaint | Kind::Ferrywife | Kind::Choirmother | Kind::Nothing | Kind::LongAunt => Gait::Glide,
+        Kind::Chimer | Kind::Choirling | Kind::Tongueless | Kind::Hushling | Kind::Mouldling | Kind::FirstSleeper | Kind::LateGuest | Kind::NotADeer | Kind::Everyone => Gait::Jerk,
         _ => Gait::Stride,
     }
 }
 
 /// These follow you with their eyes before they have, so to speak, noticed you.
 fn stares(kind: Kind) -> bool {
-    matches!(kind, Kind::Neighbour | Kind::Taxman | Kind::Tongueless | Kind::SaltNun | Kind::PillarSaint | Kind::Choirling | Kind::Mouldling)
+    matches!(kind, Kind::Neighbour | Kind::Taxman | Kind::Tongueless | Kind::SaltNun | Kind::PillarSaint | Kind::Choirling | Kind::Mouldling | Kind::NotADeer | Kind::LongAunt | Kind::Piggyback)
 }
 
 /// What is remembered about a body from one frame to the next.

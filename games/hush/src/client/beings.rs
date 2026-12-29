@@ -138,6 +138,11 @@ fn sewn(s: &mut Shape, y: f32, wide: f32, z: f32, many: i32) {
 
 /// A face with the life gone out of it. `gone`: how far it has sunk.
 fn face(skin: Stain, mouth: Mouth, gone: f32) -> Shape {
+    face_of(skin, mouth, gone, 0.0085)
+}
+
+/// The same, in larger or smaller grains: those there are many of need no pores.
+fn face_of(skin: Stain, mouth: Mouth, gone: f32, grain: f32) -> Shape {
     let s = &mut Shape::default();
     let mut c = Clay::new(0.022, 0.0011 + gone * 0.0012);
     c.ball(v(0.0, 0.150, 0.014), v(0.074, 0.088, 0.094), skin).ball(v(0.0, 0.078, -0.036), v(0.051, 0.078, 0.052), skin);
@@ -161,7 +166,7 @@ fn face(skin: Stain, mouth: Mouth, gone: f32) -> Shape {
             c.bone(v(-0.022, 0.044, -0.094), v(0.022, 0.044, -0.094), 0.0042, 0.0042, VOID).cut();
         }
     }
-    c.fire(0.0085, s);
+    c.fire(grain, s);
     match mouth {
         Mouth::Sewn => sewn(s, 0.044, 0.030, -0.092, 7),
         Mouth::Wired => wired(s, 0.044, 0.030, -0.096),
@@ -973,6 +978,337 @@ fn child(skin: Stain, gown: Stain, head: Shape, tear: f32) -> [Limb; 6] {
 fn anatomy(kind: Kind) -> [Limb; 6] {
     use Mouth::{Open, Sewn, Shut, Wired};
     match kind {
+        Kind::Handful => {
+            // Nobody knows whose they were. They have learned to go about together.
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.05, 0.006);
+            c.ball(v(0.0, 0.58, 0.04), v(0.25, 0.20, 0.27), CORPSE.dim(0.7));
+            for i in 0..9 {
+                let a = i as f32 * 2.399;
+                c.bone(v(a.cos() * 0.20, 0.50 + (i % 3) as f32 * 0.09, 0.04 + a.sin() * 0.22), v((a + 1.5).cos() * 0.19, 0.62 + (i % 2) as f32 * 0.08, 0.04 + (a + 1.5).sin() * 0.20), 0.052, 0.040, if i % 3 == 0 { DROWNED } else { CORPSE });
+            }
+            c.fire(0.0175, &mut t);
+            // The ones on top are only looking for something to hold.
+            for i in 0..9 {
+                let a = i as f32 * 2.399 + 0.4;
+                let r = 0.05 + i as f32 * 0.020;
+                let one = arm(if i % 4 == 1 { GREY } else { CORPSE }, None, 0.86, 0.085, false);
+                let turn = Quat::from_rotation_y(-a) * zed(-0.25 - r * 2.4) * ex(PI);
+                t.join(&one, Transform::from_xyz(a.cos() * r, 0.62, 0.04 + a.sin() * r).with_rotation(turn).with_scale(Vec3::splat(0.62 + (i % 3) as f32 * 0.10)));
+            }
+            // In the palm at the front there is an eye.
+            t.join(&arm(CORPSE, None, 1.0, 0.09, false), Transform::from_xyz(0.0, 0.56, -0.10).with_rotation(ex(2.35)).with_scale(Vec3::splat(0.8)));
+            t.ember(v(0.0, 0.80, -0.50), 0.020, COLD);
+            t.skirt(v(0.0, 0.56, 0.04), 0.26, 0.28, v(0.0, -0.16, 0.0), 0.05, 0.9, SHROUD.dim(0.7));
+            let side = |m: f32| with(Shape::default(), |s| {
+                for i in 0..4 {
+                    let z = -0.24 + i as f32 * 0.17;
+                    let one = arm(if i % 2 == 0 { CORPSE } else { GREY }, None, 0.95, 0.10, false);
+                    s.join(&one, Transform::from_xyz(0.0, 0.05, z).with_rotation(Quat::from_rotation_y(m * (0.5 - i as f32 * 0.65)) * zed(m * 0.78)).with_scale(v(0.86, 0.86, 0.86)));
+                }
+            });
+            [limb(Vec3::ZERO, t), Limb::default(), Limb::default(), Limb::default(), limb(v(-0.18, 0.44, 0.02), side(-1.0)), limb(v(0.18, 0.44, 0.02), side(1.0))]
+        }
+        Kind::Veil => {
+            // A nightgown, and the water it drowned in. It still has her in it.
+            let gown = Stain(0x4c_5a_58, 0.34);
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.03, 0.004);
+            c.lathe(v(0.0, 1.20, 0.0), &[(0.0, 0.300), (0.05, 0.290), (0.18, 0.235), (0.30, 0.140), (0.36, 0.040)], 0.95, gown).lathe(v(0.0, 1.16, 0.0), &[(0.0, 0.275), (0.20, 0.200), (0.30, 0.090)], 0.95, VOID).cut();
+            c.soft(0.015).ball(v(0.0, 1.31, -0.24), v(0.125, 0.125, 0.16), VOID).cut();
+            c.fire(0.0155, &mut t);
+            t.join(&face(DROWNED.dim(1.25), Open(0.055), 0.6), Transform::from_xyz(0.0, 1.20, -0.155).with_rotation(ex(0.05)));
+            t.skirt(v(0.0, 1.24, 0.0), 0.300, 0.285, v(0.0, -0.34, 0.0), 0.10, 0.9, gown);
+            t.skirt(v(0.0, 1.38, 0.0), 0.225, 0.215, v(0.0, -0.22, 0.0), 0.10, 0.7, gown.dim(0.75));
+            for i in 0..18 {
+                let a = i as f32 * 2.399;
+                let r = 0.05 + (i % 6) as f32 * 0.036;
+                let long = 0.55 + ((i * 7) % 5) as f32 * 0.11;
+                let p = |k: f32| v(a.cos() * r * (1.0 + k * 0.5) + (k * 5.0 + a).sin() * 0.035, 1.22 - long * k, a.sin() * r * (1.0 + k * 0.5) + (k * 4.0 + a).cos() * 0.035);
+                let path: Vec<_> = (0..=6).map(|k| { let k = k as f32 / 6.0; (p(k), 0.011 * (1.0 - k) + 0.0015) }).collect();
+                t.tube(&path, 4, if i % 3 == 0 { WEED } else { HAIR });
+            }
+            t.join(&arm(DROWNED, None, 0.8, 0.10, false), Transform::from_xyz(-0.09, 1.16, 0.02).with_scale(Vec3::splat(0.85)));
+            t.join(&arm(DROWNED, None, 0.8, 0.10, false), Transform::from_xyz(0.09, 1.14, 0.0).with_scale(v(-0.85, 0.85, 0.85)));
+            stare(&mut t, 1.312, -0.235, 0.030, 0.0055, COLD);
+            let fin = |m: f32| with(Shape::default(), |s| {
+                for i in 0..3 {
+                    s.tube(&[(Vec3::ZERO, 0.010), (v(m * 0.17, -0.02 - i as f32 * 0.07, 0.04), 0.007), (v(m * (0.34 - i as f32 * 0.04), -0.20 - i as f32 * 0.15, 0.10), 0.0012)], 4, WEED);
+                }
+                s.rag(&[v(m * 0.02, 0.0, 0.0), v(m * 0.17, -0.02, 0.04), v(m * 0.32, -0.18, 0.10)], v(m * -0.05, -0.30, 0.05), 0.8, gown.dim(0.8));
+            });
+            [limb(Vec3::ZERO, t), Limb::default(), limb(v(-0.24, 1.26, 0.0), fin(-1.0)), limb(v(0.24, 1.26, 0.0), fin(1.0)), Limb::default(), Limb::default()]
+        }
+        Kind::LateGuest => {
+            // A long clock with somebody shut in it. The legs came through the bottom.
+            let oak = Stain(0x32_20_16, 0.40);
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.006, 0.0025);
+            c.slab(v(0.0, 1.12, 0.0), v(0.195, 0.34, 0.135), 0.014, Quat::IDENTITY, oak).slab(v(0.0, 0.79, 0.0), v(0.225, 0.055, 0.165), 0.012, Quat::IDENTITY, oak.dim(0.8)).slab(v(0.0, 1.45, 0.0), v(0.225, 0.030, 0.165), 0.010, Quat::IDENTITY, oak.dim(1.25));
+            c.soft(0.004).slab(v(0.0, 1.13, -0.13), v(0.125, 0.255, 0.085), 0.012, Quat::IDENTITY, VOID).cut();
+            c.fire(0.0165, &mut t);
+            // Through the glass: ribs, and a pendulum made of the wrong thing.
+            for i in 0..5 {
+                let y = 1.32 - i as f32 * 0.062;
+                for x in [-1.0f32, 1.0] {
+                    t.bow(v(x * 0.012, y, -0.060), v(x * 0.130, y - 0.012, -0.10), v(x * 0.030, y - 0.040, -0.140), 0.0085, 0.006, OLD);
+                }
+            }
+            t.tube(&[(v(0.0, 1.36, -0.09), 0.006), (v(0.012, 0.99, -0.11), 0.006)], 4, BRONZE);
+            t.join(&skull(OLD, Shut), Transform::from_xyz(0.014, 0.885, -0.10).with_scale(Vec3::splat(0.55)));
+            for x in [-1.0f32, 1.0] {
+                t.tube(&[(v(x * 0.135, 0.875, -0.140), 0.010), (v(x * 0.135, 1.385, -0.140), 0.010)], 5, BRONZE);
+                t.tube(&[(v(x * 0.205, 0.83, -0.145), 0.016), (v(x * 0.205, 1.43, -0.145), 0.013)], 6, oak.dim(1.3));
+            }
+            t.rag(&[v(-0.15, 0.75, -0.13), v(0.0, 0.75, -0.15), v(0.15, 0.75, -0.13)], v(0.0, -0.24, 0.0), 0.8, SHROUD.dim(0.7));
+            let head = with(Shape::default(), |s| {
+                let mut c = Clay::new(0.006, 0.002);
+                c.slab(v(0.0, 0.115, 0.0), v(0.170, 0.165, 0.110), 0.02, Quat::IDENTITY, oak).ball(v(0.0, 0.285, 0.0), v(0.110, 0.075, 0.085), oak.dim(1.2));
+                c.soft(0.004).egg(v(0.0, 0.125, -0.118), v(0.130, 0.130, 0.030), Quat::IDENTITY, VOID).cut();
+                c.fire(0.0125, s);
+                let mut c = Clay::new(0.004, 0.0015);
+                c.egg(v(0.0, 0.125, -0.100), v(0.124, 0.124, 0.014), Quat::IDENTITY, BONE.dim(0.62));
+                c.fire(0.0110, s);
+                for i in 0..12 {
+                    let a = i as f32 / 12.0 * TAU;
+                    let p = v(a.sin() * 0.100, 0.125 + a.cos() * 0.100, -0.118);
+                    s.tube(&[(p, 0.0055), (p + v(a.sin() * 0.014, a.cos() * 0.014, 0.004), 0.0045)], 4, IRON);
+                }
+                // Nine minutes to. Both hands are fingers.
+                s.tube(&[(v(0.0, 0.125, -0.121), 0.0085), (v(-0.036, 0.158, -0.125), 0.0075), (v(-0.070, 0.190, -0.121), 0.002)], 5, CORPSE);
+                s.tube(&[(v(0.0, 0.125, -0.123), 0.0075), (v(0.004, 0.165, -0.127), 0.0070), (v(-0.002, 0.196, -0.122), 0.002)], 5, CORPSE);
+                stare(s, 0.150, -0.119, 0.046, 0.0060, DULL);
+                sewn(s, 0.065, 0.040, -0.119, 7);
+            });
+            Man::new(t, head, arm(CORPSE, None, 0.92, 0.10, false), leg(CORPSE, None, 0.92)).wide(0.225).parts()
+        }
+        Kind::NotADeer => {
+            // From far off, at dusk, you would say it was a deer. Then it stood up.
+            let fell = Stain(0x36_2a_20, 0.50);
+            let t = with(torso(fell, -0.1, 0.22), |s| {
+                for i in 0..14 {
+                    let k = i as f32 / 13.0;
+                    let at = v(0.0, 0.98 + k * 0.50, 0.125 - 0.22 * k + (k * PI).sin() * 0.02);
+                    for x in [-1.0f32, 1.0] {
+                        s.tube(&[(at + v(x * 0.015, 0.0, 0.0), 0.007), (at + v(x * 0.045, -0.05, 0.050), 0.001)], 3, fell.dim(0.6));
+                    }
+                }
+                s.rag(&[v(-0.10, 0.99, 0.10), v(0.0, 1.0, 0.13), v(0.10, 0.99, 0.10)], v(0.0, -0.40, 0.05), 0.9, fell.dim(0.7));
+                s.skirt(v(0.0, 0.93, 0.0), 0.142, 0.110, v(0.0, -0.22, 0.02), 0.03, 0.9, fell.dim(0.6));
+                s.rag(&[v(-0.05, 1.43, -0.30), v(0.05, 1.43, -0.30)], v(0.0, -0.30, 0.03), 0.8, DRIED);
+            });
+            let head = with(hound(fell, OLD, 0.15, false).moved(Transform::from_xyz(0.0, 0.05, 0.0).with_rotation(ex(-0.35))), |s| {
+                // Its eyes are at the front. A deer's are not.
+                for x in [-1.0f32, 1.0] {
+                    s.ember(v(x * 0.034, 0.105, -0.108), 0.0062, 0xc8_b8_90);
+                    s.tube(&[(v(x * 0.035, 0.115, 0.0), 0.017), (v(x * 0.10, 0.26, 0.05), 0.013), (v(x * 0.24, 0.40, 0.02), 0.010), (v(x * 0.27, 0.58, -0.06), 0.0015)], 6, BONE.dim(0.55));
+                    for (k, y, z) in [(0.13f32, 0.30f32, -0.10f32), (0.21, 0.375, -0.14), (0.245, 0.45, 0.13)] {
+                        s.tube(&[(v(x * k, y, 0.04), 0.009), (v(x * (k + 0.05), y + 0.13, z), 0.001)], 5, BONE.dim(0.6));
+                    }
+                }
+                // Somebody has hung things in them.
+                s.tube(&[(v(0.18, 0.34, 0.03), 0.004), (v(0.18, 0.20, 0.03), 0.004)], 3, ROPE);
+                s.join(&bell(0.05, BRONZE), Transform::from_xyz(0.18, 0.20, 0.03));
+                s.rag(&[v(-0.16, 0.33, 0.03), v(-0.20, 0.36, 0.03)], v(0.02, -0.24, 0.0), 0.7, SHROUD);
+            });
+            let a = arm(fell, None, 0.92, 0.13, false).moved(Transform::from_scale(v(1.0, 1.24, 1.24)));
+            Man::new(t, head, a, leg(fell, None, 0.95)).lean(0.22).parts()
+        }
+        Kind::PouringTick => {
+            let clay = Stain(0x30_24_1f, 0.52);
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.04, 0.008);
+            // It has been drinking from the crucible, and it is nearly full.
+            c.ball(v(0.0, 0.66, 0.16), v(0.40, 0.34, 0.44), clay).ball(v(0.0, 0.52, -0.30), v(0.17, 0.12, 0.17), BURNT);
+            c.soft(0.02);
+            for i in 0..6 {
+                let a = i as f32 / 6.0 * PI - FRAC_PI_2;
+                c.bone(v(a.sin() * 0.14, 0.99 - a.sin().abs() * 0.06, -0.12), v(a.sin() * 0.38, 0.72 - a.sin().abs() * 0.10, 0.48), 0.020, 0.012, clay.dim(1.3));
+            }
+            c.soft(0.012).egg(v(0.0, 0.50, -0.47), v(0.060, 0.045, 0.08), Quat::IDENTITY, VOID).cut();
+            c.fire(0.0215, &mut t);
+            cracks(&mut t, v(0.0, 0.66, 0.16), v(0.405, 0.345, 0.445), 13, 0.020);
+            for i in 0..8 {
+                let a = i as f32 / 8.0 * TAU;
+                t.tube(&[(v(a.cos() * 0.055, 0.50 + a.sin() * 0.042, -0.45), 0.012), (v(a.cos() * 0.022, 0.50 + a.sin() * 0.016, -0.53), 0.001)], 4, IRON);
+            }
+            t.ember(v(0.0, 0.50, -0.42), 0.030, HOT);
+            stare(&mut t, 0.60, -0.42, 0.075, 0.012, HOT);
+            // Drips.
+            for i in 0..5 {
+                let x = -0.20 + i as f32 * 0.10;
+                t.tube(&[(v(x, 0.38, 0.10 + (i % 2) as f32 * 0.12), 0.018), (v(x, 0.27 - (i % 3) as f32 * 0.05, 0.10 + (i % 2) as f32 * 0.12), 0.003)], 5, BURNT);
+            }
+            crab(BURNT.dim(1.2), t, None)
+        }
+        Kind::LongAunt => {
+            // She has had to fold herself up to come indoors.
+            let silk = Stain(0x24_1e_2a, 0.36);
+            let head = with(face(Stain(0x80_78_6c, 0.36), Sewn, 1.0), |s| {
+                hair(s, 0.04, 0.0, Stain(0x4e_4a_48, 0.4));
+                let mut c = Clay::new(0.012, 0.002);
+                c.ball(v(0.0, 0.265, 0.050), v(0.060, 0.055, 0.060), Stain(0x4e_4a_48, 0.4)).lathe(v(0.0, 0.205, 0.0), &[(0.0, 0.150), (0.010, 0.150), (0.022, 0.080), (0.045, 0.070)], 0.9, silk);
+                c.fire(0.0120, s);
+                s.tube(&[(v(-0.12, 0.30, 0.07), 0.0035), (v(0.13, 0.25, 0.04), 0.0035)], 4, IRON);
+                // A little net veil, for best.
+                s.rag(&[v(-0.075, 0.205, -0.085), v(0.0, 0.205, -0.115), v(0.075, 0.205, -0.085)], v(0.0, -0.085, -0.012), 0.2, silk.dim(0.8));
+                stare(s, 0.108, -0.096, 0.030, 0.0045, 0xb0_a8_90);
+            });
+            let t = with(robes(silk, 0.4), |s| {
+                let mut c = Clay::new(0.012, 0.002);
+                c.lathe(v(0.0, 1.60, -0.02), &[(0.0, 0.115), (0.04, 0.075), (0.12, 0.066)], 1.0, LINEN.dim(0.8));
+                c.fire(0.0125, s);
+                for i in 0..9 {
+                    let a = PI + (i as f32 - 4.0) * 0.30;
+                    let p = v(a.sin() * 0.115, 1.545 - (i as f32 - 4.0).abs() * -0.012 - 0.04, a.cos() * 0.130 - 0.02);
+                    s.join(&with(Shape::default(), |s| { s.tube(&[(v(0.0, 0.012, 0.0), 0.009), (v(0.0, -0.014, 0.0), 0.007)], 5, BONE); }), Transform::from_translation(p));
+                }
+                s.rag(&[v(0.19, 1.60, -0.03), v(0.12, 1.63, 0.10), v(-0.12, 1.63, 0.10), v(-0.19, 1.60, -0.03)], v(0.0, -0.66, 0.05), 0.5, Stain(0x3a_28_26, 0.5));
+            });
+            // Far too much arm.
+            let a = wide_sleeve(silk, Stain(0x7a_72_66, 0.36), 0.20).moved(Transform::from_scale(v(0.92, 1.42, 1.20)));
+            Robed::new(t, head, a).parts()
+        }
+        Kind::Organist => {
+            // He was asked to play until somebody told him to stop.
+            let t = with(torso(SALT, 0.3, 0.16), |s| {
+                s.skirt(v(0.0, 1.02, 0.0), 0.165, 0.130, v(0.0, -0.62, 0.0), 0.04, 0.7, BLACK);
+                for i in 0..9 {
+                    let k = i as f32 - 4.0;
+                    let tall = 0.46 + (4.0 - k.abs()) * 0.125 + (i % 2) as f32 * 0.05;
+                    let base = v(k * 0.052, 1.02 + k.abs() * 0.030, 0.155 - k.abs() * 0.010);
+                    let up = v(k * 0.040, 1.0, 0.16).normalize();
+                    let r = 0.0275 - (k.abs()) * 0.0014;
+                    s.tube(&[(base, 0.008), (base + up * 0.07, r), (base + up * tall, r), (base + up * (tall + 0.012), r * 1.18), (base + up * (tall - 0.02), r * 0.72)], 8, if i % 2 == 0 { STEEL.dim(0.75) } else { BRONZE.dim(0.8) });
+                    let lip = base + up * 0.12 - v(0.0, 0.0, r);
+                    s.tube(&[(lip - v(0.012, 0.0, 0.0), 0.005), (lip + v(0.012, 0.0, 0.0), 0.005)], 4, VOID);
+                }
+                for i in 0..3 {
+                    let y = 1.12 + i as f32 * 0.13;
+                    s.tube(&[(v(-0.21, y, 0.135), 0.013), (v(0.0, y, 0.185), 0.013), (v(0.21, y, 0.135), 0.013)], 5, IRON);
+                }
+                // The bellows are where the lungs were.
+                for i in 0..4 {
+                    let y = 1.02 + i as f32 * 0.036;
+                    s.tube(&[(v(-0.10, y, -0.10), 0.017), (v(0.0, y, -0.125), 0.017), (v(0.10, y, -0.10), 0.017)], 5, LEATHER);
+                }
+            });
+            let head = with(face(SALT, Open(0.062), 0.8), |s| {
+                hair(s, 0.10, 0.3, Stain(0x5e_5c_5a, 0.4));
+                s.tube(&[(v(0.0, 0.030, -0.085), 0.013), (v(0.0, -0.02, -0.115), 0.012), (v(0.0, -0.12, -0.105), 0.014)], 6, BRONZE);
+            });
+            let a = arm(SALT, Some(BLACK), 0.95, 0.15, false).moved(Transform::from_scale(v(1.0, 1.08, 1.08)));
+            Man::new(t, head, a, leg(SALT, Some(BLACK), 1.0)).lean(0.16).parts()
+        }
+        Kind::Spinster => {
+            // Eight ropes, and a ringer who let go of none of them.
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.03, 0.005);
+            c.egg(v(0.0, 0.72, 0.22), v(0.24, 0.24, 0.32), ex(-0.25), ROPE.dim(0.75)).ball(v(0.0, 0.62, -0.12), v(0.155, 0.12, 0.17), ROPE.dim(0.6));
+            c.fire(0.0190, &mut t);
+            for i in 0..11 {
+                let k = i as f32 / 10.0;
+                let z = -0.06 + k * 0.54;
+                let r = 0.245 * (1.0 - ((z - 0.22) / 0.36).powi(2)).max(0.05).sqrt();
+                let ring: Vec<_> = (0..=14).map(|j| { let a = j as f32 / 14.0 * TAU; (v(a.cos() * r * 1.03, 0.72 + (z - 0.22) * 0.25 + a.sin() * r, z + a.sin() * 0.05), 0.0135) }).collect();
+                t.tube(&ring, 4, if i % 3 == 1 { ROPE.dim(0.7) } else { ROPE });
+            }
+            // Bound up in the middle of it, and still trying to say so.
+            t.join(&face(CORPSE, Wired, 0.9), Transform::from_xyz(0.0, 0.80, -0.34).with_rotation(ex(-0.25) * zed(PI)).with_scale(Vec3::splat(1.15)));
+            t.join(&with(Shape::default(), |s| hair(s, 0.42, 0.2, HAIR)), Transform::from_xyz(0.0, 0.62, -0.30).with_scale(Vec3::splat(1.1)));
+            for x in [-1.0f32, 1.0] {
+                for (k, y) in [(0.055f32, 0.66f32), (0.105, 0.70), (0.030, 0.735)] {
+                    t.ember(v(x * k, y - 0.045, -0.375), 0.0075, DULL);
+                }
+                t.join(&arm(CORPSE, None, 0.72, 0.10, false), Transform::from_xyz(x * 0.10, 0.60, -0.20).with_rotation(ex(0.95) * zed(x * 0.25)).with_scale(v(x * 0.7, 0.7, 0.7)));
+            }
+            t.join(&bell(0.17, VERDIGRIS), Transform::from_xyz(0.0, 0.56, 0.46));
+            crab(ROPE.dim(0.7), t, None)
+        }
+        Kind::Everyone => {
+            // All of them, and they are cold, and there is only the one coat.
+            let ink = Stain(0x10_0e_15, 0.4);
+            let t = with(robes(ink, 0.9), |s| {
+                for i in 0..13 {
+                    let a = i as f32 * 2.399;
+                    let y = 0.42 + i as f32 * 0.088;
+                    let (w, d) = if y < 0.9 { (0.225, 0.180) } else { (0.170, 0.135) };
+                    let turn = Quat::from_rotation_y(PI + FRAC_PI_2 - a);
+                    let mouth = [Open(0.050), Sewn, Open(0.030), Shut][i % 4];
+                    let k = 0.74 + (i % 3) as f32 * 0.13;
+                    s.join(&face_of(if i % 2 == 0 { GREY.dim(0.8) } else { CORPSE.dim(0.62) }, mouth, 0.7, 0.0140), Transform::from_xyz(a.cos() * (w - 0.055), y, a.sin() * (d - 0.055)).with_rotation(turn * ex(-0.10) * zed((i as f32 * 1.7).sin() * 0.45)).with_scale(Vec3::splat(k)));
+                }
+                for i in 0..5 {
+                    let a = i as f32 * 1.26 + 0.3;
+                    s.join(&arm(GREY.dim(0.7), None, 0.7, 0.10, false), Transform::from_xyz(a.cos() * 0.15, 0.72 + (i % 3) as f32 * 0.24, a.sin() * 0.12).with_rotation(Quat::from_rotation_y(-a - FRAC_PI_2) * ex(1.0)).with_scale(Vec3::splat(0.66)));
+                }
+            });
+            let head = with(Shape::default(), |s| {
+                for (x, y, z, yaw, k) in [(-0.062f32, 0.0f32, -0.01f32, 0.45f32, 0.92f32), (0.066, 0.015, 0.0, -0.5, 0.88), (0.0, 0.11, 0.01, 0.0, 0.95), (0.0, 0.0, 0.06, PI, 0.9)] {
+                    s.join(&face_of(GREY.dim(0.75), if y > 0.1 { Open(0.06) } else { Sewn }, 0.8, 0.0115), Transform::from_xyz(x, y, z).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(k)));
+                }
+                s.ember(v(-0.030, 0.216, -0.080), 0.0045, 0xb0_b8_c4);
+                s.ember(v(0.030, 0.216, -0.080), 0.0045, 0xb0_b8_c4);
+                s.skirt(v(0.0, 0.05, 0.02), 0.13, 0.12, v(0.0, -0.20, 0.0), 0.05, 0.7, ink);
+            });
+            Robed::new(t, head, wide_sleeve(ink, GREY.dim(0.8), 0.15)).parts()
+        }
+        Kind::UnmadeBed => {
+            // Somebody small slept here. Something large has been keeping it warm.
+            let (wood, sheet) = (Stain(0x2e_1f_17, 0.42), LINEN.dim(0.72));
+            let mut t = Shape::default();
+            let mut c = Clay::new(0.010, 0.004);
+            c.slab(v(0.0, 0.50, 0.02), v(0.36, 0.055, 0.60), 0.02, Quat::IDENTITY, wood).slab(v(0.0, 0.74, 0.62), v(0.38, 0.30, 0.028), 0.015, ex(-0.06), wood).slab(v(0.0, 0.58, -0.58), v(0.38, 0.13, 0.026), 0.015, Quat::IDENTITY, wood);
+            c.fire(0.0230, &mut t);
+            let mut c = Clay::new(0.05, 0.010);
+            c.slab(v(0.0, 0.62, 0.03), v(0.31, 0.055, 0.54), 0.05, Quat::IDENTITY, sheet).ball(v(0.02, 0.74, 0.46), v(0.22, 0.075, 0.12), LINEN.dim(0.9)).ball(v(-0.03, 0.71, 0.06), v(0.15, 0.10, 0.28), sheet);
+            // The split down the middle of it goes all the way in.
+            c.soft(0.02).egg(v(0.0, 0.72, -0.28), v(0.20, 0.12, 0.24), Quat::IDENTITY, GUM).cut();
+            c.fire(0.0210, &mut t);
+            for i in 0..13 {
+                let a = i as f32 / 12.0 * PI;
+                for (far, up) in [(1.0f32, 1.0f32), (-1.0, 1.0)] {
+                    let p = v(a.cos() * 0.185, 0.675, -0.28 + far * a.sin() * 0.215);
+                    t.tube(&[(p, 0.0135), (p + v(-a.cos() * 0.045, 0.050 * up + (i % 3) as f32 * 0.012, -far * a.sin() * 0.055), 0.001)], 4, BONE);
+                }
+            }
+            t.ember(v(0.0, 0.62, -0.26), 0.016, DULL);
+            for (x, z) in [(-0.36f32, 0.62f32), (0.36, 0.62), (-0.36, -0.58), (0.36, -0.58)] {
+                let top = if z > 0.0 { 1.10 } else { 0.76 };
+                t.tube(&[(v(x, 0.40, z), 0.028), (v(x, top, z), 0.024), (v(x, top + 0.035, z), 0.036), (v(x, top + 0.075, z), 0.006)], 6, wood.dim(1.3));
+            }
+            for x in [-1.0f32, 1.0] {
+                t.rag(&[v(x * 0.33, 0.66, -0.50), v(x * 0.36, 0.67, -0.10), v(x * 0.35, 0.67, 0.35)], v(x * 0.05, -0.40, 0.0), 0.7, sheet.dim(0.9));
+            }
+            t.rag(&[v(-0.25, 0.66, -0.60), v(0.0, 0.67, -0.62), v(0.25, 0.66, -0.60)], v(0.0, -0.44, -0.04), 0.6, DRIED.dim(0.8));
+            let side = |m: f32| with(Shape::default(), |s| {
+                for i in 0..4 {
+                    let z = -0.24 + i as f32 * 0.17;
+                    s.join(&arm(CORPSE.dim(0.85), None, 0.9, 0.11, false), Transform::from_xyz(0.0, 0.05, z * 1.5).with_rotation(Quat::from_rotation_y(m * (0.4 - i as f32 * 0.5)) * zed(m * 0.62)).with_scale(Vec3::splat(0.82)));
+                }
+            });
+            [limb(Vec3::ZERO, t), Limb::default(), Limb::default(), Limb::default(), limb(v(-0.26, 0.44, 0.02), side(-1.0)), limb(v(0.26, 0.44, 0.02), side(1.0))]
+        }
+        Kind::Piggyback => {
+            // One of them walks. The other one says where.
+            let rag = Stain(0x3c_34_2c, 0.5);
+            let t = with(coat(rag, 0.34, 0.8, 0.20), |s| {
+                let small = child(Stain(0x78_70_66, 0.36), LINEN.dim(0.65), Shape::default(), 0.8);
+                s.join(&small[TRUNK].shape, Transform::from_xyz(0.02, 0.76, 0.12).with_rotation(ex(-0.30)));
+                let grin = with(face(Stain(0x7c_74_6a, 0.34), Open(0.075), 0.3), |s| {
+                    hair(s, 0.07, 0.0, HAIR);
+                    stare(s, 0.108, -0.092, 0.029, 0.0060, 0xc8_b8_90);
+                });
+                s.join(&grin, Transform::from_xyz(0.055, 1.685, -0.075).with_rotation(ex(-0.20) * zed(-0.35)));
+                for x in [-1.0f32, 1.0] {
+                    // Its arms go round his neck, and its legs go round his waist.
+                    s.tube(&[(v(x * 0.11, 1.60, 0.06), 0.026), (v(x * 0.19, 1.50, -0.12), 0.021), (v(x * 0.06, 1.41, -0.28), 0.016), (v(x * -0.03, 1.40, -0.29), 0.012)], 6, Stain(0x70_68_5e, 0.38));
+                    s.tube(&[(v(x * 0.09, 1.14, 0.14), 0.032), (v(x * 0.21, 1.08, -0.02), 0.026), (v(x * 0.08, 1.00, -0.19), 0.018), (v(x * -0.02, 0.98, -0.20), 0.014)], 6, Stain(0x70_68_5e, 0.38));
+                }
+            });
+            let head = with(sack(SHROUD.dim(0.85)).moved(Transform::from_rotation(ex(-0.40))), |_| ());
+            Man::new(t, head, arm(CORPSE, Some(rag), 1.05, 0.08, false), leg(CORPSE, Some(ASH), 1.05)).lean(0.20).arm(Weapon::Axe).parts()
+        }
         Kind::Straw => {
             let t = with(coat(Stain(0x4e_42_2e, 0.5), 0.30, 0.6, 0.0), |s| {
                 for i in 0..22 {
@@ -2174,6 +2510,34 @@ pub fn begin() {
 /// One of those on the shelves of the crypt.
 pub fn kept() -> Shape {
     skull(OLD, Mouth::Open(0.012)).moved(Transform::from_xyz(0.0, 0.02, 0.0))
+}
+
+/// Two hands that hold a lid down, about its hinge.
+pub fn holding() -> Shape {
+    with(Shape::default(), |s| {
+        for x in [-1.0f32, 1.0] {
+            let one = bone_arm(OLD, 0.075);
+            s.join(&one, Transform::from_xyz(x * 0.20, 0.33, 0.12).with_rotation(Quat::from_rotation_y(x * 0.20) * ex(1.18)).with_scale(v(x * 0.92, 0.92, 0.92)));
+        }
+    })
+}
+
+/// A hand come up out of the floor with the stub of a candle in it.
+pub fn holder() -> Shape {
+    with(Shape::default(), |s| {
+        let mut c = Clay::new(0.04, 0.012);
+        for i in 0..6 {
+            let a = i as f32 * 1.05;
+            c.ball(v(a.cos() * 0.15, 0.0, a.sin() * 0.14), v(0.10, 0.055, 0.09), STONE.dim(0.8));
+        }
+        c.fire(0.026, s);
+        s.join(&arm(CORPSE, None, 1.05, 0.075, true), Transform::from_xyz(0.0, 0.33, 0.13).with_rotation(ex(PI - 0.22)).with_scale(Vec3::splat(1.18)));
+        candle(s, v(0.0, 1.03, 0.0), 0.13, false);
+        for i in 0..5 {
+            let a = i as f32 * 1.3;
+            s.tube(&[(v(a.cos() * 0.012, 1.10, a.sin() * 0.012), 0.010), (v(a.cos() * 0.030, 1.00, a.sin() * 0.030), 0.006)], 4, WAX);
+        }
+    })
 }
 
 /// Loose skulls and bones, for a floor nobody sweeps.

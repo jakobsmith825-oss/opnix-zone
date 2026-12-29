@@ -21,7 +21,7 @@ pub mod given {
     pub const RIBBON: u8 = 23;
 }
 
-pub static CHARMS: [Charm; 24] = [
+pub static CHARMS: [Charm; 36] = [
     c("MILK TOOTH", Some(1), &[(Life, 15), (Mending, 2)], "SMALL. NOT YOURS. WARM."),
     c("SOMEBODY'S THUMB", Some(1), &[(Parry, 25)], "IT POINTS AT WHATEVER IS ABOUT TO HAPPEN."),
     c("BONE WHISTLE", Some(1), &[(Riposte, 30)], "NO SOUND COMES OUT. SOMETHING STILL ANSWERS."),
@@ -46,4 +46,17 @@ pub static CHARMS: [Charm; 24] = [
     c("BABY'S BELL", None, &[(Toll, 5), (Mending, 5)], "IT IS THE ONLY BELL IN LOWMARCH THAT NEVER TOOK ANYTHING."),
     c("WHITE KING", None, &[(Rhythm, 1), (Clean, 15), (Parry, 15)], "VEX TIPPED IT OVER FOR YOU. GENTLY."),
     c("BLUE RIBBON", None, &[(Life, 25), (Spirit, 8), (Lastlight, 1)], "HESK DOES NOT KNOW WHOSE IT WAS. HESK HAS KEPT IT FORTY YEARS."),
+    // Found later.
+    c("CROOKED FINGER", Some(1), &[(Grudge, 25)], "IT HAS SOMEONE IN MIND."),
+    c("TWO SPOONS", Some(1), &[(Kin, 18), (Shoulder, 1)], "ONE INSIDE THE OTHER. THEY WERE FOUND LIKE THAT."),
+    c("PEARL OF BATHWATER", Some(2), &[(Spirit, 12), (Chill, 2)], "DO NOT HOLD IT TO THE LIGHT. SHE WILL THINK IT IS MORNING."),
+    c("ESCAPEMENT", Some(3), &[(Ninth, 1)], "TICK. TICK. TICK. TICK. TICK. TICK. TICK. TICK."),
+    c("SOMETHING'S VELVET", Some(4), &[(Stride, 10), (Clean, 12)], "SHED IN SPRING. THERE IS NO SPRING HERE."),
+    c("A CUP OF BRONZE", Some(5), &[(Marrow, 10), (Might, 6)], "STILL LIQUID. IT DOES NOT BURN YOU. YOU WISH IT WOULD."),
+    c("HAT PIN", Some(6), &[(Execute, 25), (Bleed, 2)], "SHE WAS NEVER ONCE FRIGHTENED ON A TRAIN."),
+    c("PAPER CROWN", Some(6), &[(Lesson, 30), (Armour, -5)], "IT IS SOMEBODY'S BIRTHDAY. IT HAS BEEN FOR SOME TIME."),
+    c("STOPPED PIPE", Some(7), &[(Quicktongue, 20), (Twin, 1), (Spirit, -5)], "PUT YOUR THUMB OVER THE END AND FEEL IT TRY."),
+    c("SLIPKNOT", Some(8), &[(Unheld, 1), (Nimble, 15)], "THE ONE THAT WAS TIED WRONG. ON PURPOSE."),
+    c("EVERYONE'S TEETH", Some(9), &[(Leech, 2), (Feast, 5), (Tonic, -30)], "THEY FIT TOGETHER. THAT IS THE WORST THING ABOUT THEM."),
+    c("BEDTIME CANDLE", Some(9), &[(Blaze, 1), (Oil, 40)], "ONE MORE PAGE."),
 ];

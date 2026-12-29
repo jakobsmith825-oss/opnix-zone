@@ -1118,6 +1118,7 @@ fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
         Work::Cone { harm: h, reach, .. } => format!("{} TO ALL AHEAD WITHIN {reach:.0} M", harm(h)),
         Work::Chain { harm: h, leaps } => format!("{}, LEAPS {leaps} TIMES", harm(h)),
         Work::Heal(p) => format!("HEALS {:.0}% OF ALL LIFE", p * 100.0),
+        Work::Share(p) => format!("HEALS {:.0}% OF ALL LIFE, YOURS AND EVERY FRIEND'S NEAR", p * 100.0),
         Work::Balm(p) => format!("HEALS {:.0}% OF ALL LIFE OVER TEN SECONDS", p * 100.0),
         Work::Ward(h) => format!("STOPS {:.0} HARM", game.spell_harm(h)),
         Work::Drain { harm: h, share } => format!("{}, {:.0}% OF IT YOURS", harm(h), share * 100.0),

@@ -28,6 +28,8 @@ const REMEMBER: f32 = 0.22;
 pub const DODGE: f32 = 0.42;
 pub const SAFE: f32 = 0.27;
 pub const CLEAN: f32 = 0.15;
+/// How far a shared spell carries, in metres.
+const SHARED: f32 = 11.0;
 /// A block raised this short a time before the blow is a perfect one.
 pub const PERFECT: f32 = 0.17;
 /// Seconds a clean dodge or a perfect block leaves to answer in.
@@ -89,6 +91,9 @@ pub struct Body {
     pub bread: f32,
     pub burning: f32,
     pub rhythm: u32,
+    /// Blows landed in all, and the last foe to draw blood.
+    pub landed: u32,
+    pub grudge: Option<u32>,
     pub still: f32,
     pub walked: f32,
     pub swapped: f32,
@@ -104,7 +109,7 @@ impl Body {
         Self {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, max_life, max_spirit, max_breath,
             now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
-            lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, still: 0.0, walked: 0.0,
+            lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, still: 0.0, walked: 0.0,
             swapped: 9.0, within: false, asked: [9.0; 6], light_for: 0.0,
         }
     }
@@ -535,6 +540,12 @@ impl Game {
         if self.sum.has(Perk::Glass) {
             more *= 2.0;
         }
+        if self.sum.has(Perk::Blaze) && self.save.lamp {
+            more *= 1.0 + 0.25 * self.save.oil.clamp(0.0, 1.0);
+        }
+        if self.sum.has(Perk::Kin) && self.others.iter().any(|o| o.down.is_none() && o.body.at.distance(b.at) < 12.0) {
+            more *= self.sum.more(Perk::Kin);
+        }
         if self.sum.has(Perk::Rhythm) {
             more *= 1.0 + 0.03 * b.rhythm.min(10) as f32;
         }
@@ -797,6 +808,16 @@ impl Game {
                 }
             }
             Work::Heal(share) => self.heal(share),
+            Work::Share(share) => {
+                self.heal(share);
+                if self.away {
+                    self.wants.push(Want::Share(share));
+                } else {
+                    self.heal_near(share);
+                }
+                let at = self.body.at;
+                self.fx.push(Fx::Wave { at, radius: SHARED, element: Element::Light });
+            }
             Work::Balm(share) => self.body.balm = (self.body.max_life * share / 10.0, 10.0),
             Work::Ward(harm) => {
                 self.body.ward = self.spell_harm(harm);
@@ -869,6 +890,16 @@ impl Game {
         self.body.life = (self.body.life + self.body.max_life * share).min(self.body.max_life);
         self.body.burning = 0.0;
         self.sound(Snd::Heal);
+    }
+
+    /// Heals every friend who stands near, but not the one in hand.
+    pub(super) fn heal_near(&mut self, share: f32) {
+        let (me, at) = (self.me, self.body.at);
+        self.everyone(|g| {
+            if g.me != me && g.down.is_none() && g.body.at.distance(at) < SHARED {
+                g.heal(share);
+            }
+        });
     }
 
     fn use_ready(&mut self) {
@@ -997,6 +1028,9 @@ impl Game {
             return Taken::Dodged;
         }
         let facing = (from - self.body.at).normalize_or(self.body.ahead()).dot(self.body.ahead()) > 0.25;
+        if let Some(i) = by {
+            self.body.grudge = Some(self.foes[i].id);
+        }
         if self.body.blocking && facing && !through {
             // Raising it again and again is not the same as raising it once.
             let perfect = self.body.block_for < PERFECT * self.rules.window * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
@@ -1124,6 +1158,17 @@ impl Game {
         } else if open {
             harm *= 1.2;
         }
+        if self.body.grudge == Some(foe.id) {
+            harm *= self.sum.more(Perk::Grudge);
+        }
+        if hit.by_hand && self.sum.has(Perk::Ninth) && self.body.landed % 9 == 8 {
+            harm *= 3.0;
+            foe.toll += 3.0;
+            great = true;
+            let at = foe.at;
+            self.fx.push(Fx::Wave { at, radius: 1.8, element: Element::Toll });
+            self.fx.push(Fx::Sound(Snd::Bell, Some(at)));
+        }
         if foe.kind == Kind::Stillstone && foe.stone {
             harm *= 0.1;
         }
@@ -1176,6 +1221,7 @@ impl Game {
             let weight = (self.weapon().facts().wind / 0.17).sqrt().clamp(0.85, 1.35);
             self.hitstop = self.hitstop.max(weight * if great { 0.11 } else if hit.heavy || hit.last { 0.085 } else { 0.045 });
             self.body.rhythm += 1;
+            self.body.landed += 1;
             let leech = element(Perk::Leech);
             self.body.life = (self.body.life + leech).min(self.body.max_life);
         }

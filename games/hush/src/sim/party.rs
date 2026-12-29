@@ -11,7 +11,7 @@ use super::{
     menu::{Goods, Open, Page, Tab, Then},
     save::Save,
 };
-use crate::data::{perks::Sum, story::Who};
+use crate::data::{perks::{Perk, Sum}, story::Who};
 use glam::{IVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -296,6 +296,7 @@ impl Game {
         self.foes_step(world);
         self.shots_step(world);
         self.fields_step(world);
+        self.riddle_step();
         self.everyone(|g| {
             if g.body.life <= 0.0 && g.down.is_none() && !g.far {
                 g.go_down();
@@ -387,9 +388,10 @@ impl Game {
 
     fn lifting(&mut self, input: &Input) {
         let Some((id, _)) = self.fallen_near().filter(|_| input.act_held && matches!(self.body.now, Do::Stand)) else { return };
+        let quick = self.sum.has(Perk::Shoulder);
         if let Some(Down { lift, .. }) = self.others.iter_mut().find(|o| o.id == id).and_then(|o| o.down.as_mut()) {
             // The half is what slips away meanwhile.
-            *lift += STEP * 1.5;
+            *lift += STEP * if quick { 2.5 } else { 1.5 };
         }
     }
 

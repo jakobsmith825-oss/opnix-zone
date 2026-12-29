@@ -232,6 +232,27 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 g.lord = Some(g.foes[i].id);
             }
         }
+        "box" => {
+            // Before a riddle's box, or one of its bells or candles.
+            let want = |p: Prop| match what { "BELL" => matches!(p, Prop::Chime(_)), "CANDLE" => p == Prop::Taper, _ => matches!(p, Prop::Casket(_)) };
+            if let Some(i) = g.floor.find(want) {
+                let p = g.floor.props[i];
+                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927)).find(|w| g.floor.clear(p.at, p.at + *w * 1.9, 0.4)).unwrap_or(Vec2::Y);
+                (g.body.at, g.body.yaw, g.body.pitch) = (p.at + way * 1.9, toward(-way), -0.25);
+                g.foes.retain(|f| f.at.distance(p.at) > 14.0);
+                if what == "CANDLE" {
+                    g.floor.props[i].used = true;
+                }
+            }
+        }
+        "great" => {
+            place(g);
+            if let Some(mut f) = g.foes.iter().find(|f| f.great).cloned() {
+                (f.at, f.yaw) = (g.body.at + ahead(g.body.yaw) * 3.8, g.body.yaw + std::f32::consts::PI);
+                f.wake();
+                g.foes = vec![f];
+            }
+        }
         "row" => {
             // Several, side by side and still: `row:floor:GHOUL+DROWNLING`.
             place(g);

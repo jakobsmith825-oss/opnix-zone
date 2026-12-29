@@ -666,6 +666,10 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
             hand.put(Prop::Quest(errand.quest), c, 0.0);
         }
     }
+    // A riddle, on most floors: a box held shut, and what lets go of it, not far off.
+    if number > 1 && !lords && dig.rng.chance(0.75) {
+        riddle(&mut dig, &mut hand, &open, &spot, &face);
+    }
     let area = open.len();
     let some = |per: usize| (area / per).max(1);
     let scatter = |dig: &mut Dig, hand: &mut Hand, many: usize, wall: bool, low: f32, prop: &mut dyn FnMut(&mut Rng) -> Prop| {
@@ -714,7 +718,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
             continue;
         }
         // The first floor holds back the worst of them.
-        let known = if number == 1 { 2 } else { 4 };
+        let known = if number == 1 { 2 } else { region.foes.len() };
         let main = region.foes[dig.rng.below(known)];
         for i in 0..many {
             let kind = if i == 0 || dig.rng.chance(0.5) { main } else { region.foes[dig.rng.below(known)] };
@@ -742,6 +746,36 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         number, region: region_at, w: dig.w, h: dig.h, props: hand.props, foes,
         start: Floor::middle(start), start_yaw: toward(look.as_vec2()), hall, tiles: dig.tiles,
     })
+}
+
+type Spot<'a> = dyn Fn(&mut Dig, &Hand, f32, f32, bool) -> Option<IVec2> + 'a;
+
+fn riddle(dig: &mut Dig, hand: &mut Hand, open: &[IVec2], spot: &Spot, face: &dyn Fn(&Dig, IVec2) -> f32) {
+    use super::riddle::{CANDLES, CASKETS, TAPERS};
+    let Some(c) = spot(dig, hand, 0.2, 0.9, true) else { return };
+    let which = if dig.rng.chance(0.5) { CANDLES } else { dig.rng.below(usize::from(CASKETS - 1)) as u8 };
+    // Close enough by foot to have them all alight together, far enough to be a walk.
+    let steps = steps(dig, c);
+    let mut near: Vec<IVec2> = Vec::new();
+    for low in [6, 4, 2] {
+        for _ in 0..300 {
+            let o = open[dig.rng.below(open.len())];
+            let d = level(dig, &steps, o);
+            let alone = near.iter().chain(&hand.taken).chain([&c]).all(|t| (*t - o).abs().max_element() > 2);
+            if near.len() < TAPERS && d >= low && d <= 13 && alone && roomy(dig, o) {
+                near.push(o);
+            }
+        }
+    }
+    if near.len() < TAPERS {
+        return;
+    }
+    let yaw = face(dig, c);
+    hand.put(Prop::Casket(which), c, yaw);
+    for (i, o) in near.into_iter().enumerate() {
+        let yaw = face(dig, o);
+        hand.put(if which == CANDLES { Prop::Taper } else { Prop::Chime(i as u8) }, o, yaw);
+    }
 }
 
 fn away(from: IVec2, middle: IVec2) -> IVec2 {

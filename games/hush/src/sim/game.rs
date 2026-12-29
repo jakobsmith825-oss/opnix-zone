@@ -59,6 +59,7 @@ pub enum Snd {
     Step, WetStep, Dodge, Clean, Swing, BigSwing, Loose, Hit, BigHit, Reel, Kill, Block, Perfect, GuardBreak, Hurt, Tired,
     Wind, Now, Grab, Slam, Throw, Bell, Knell, Fire, Frost, Light, Heal, Ward, Blink, Drink, Gold, Find, Chest, Urn, Door, Gate, Locked, Secret,
     Lever, Spring, Snare, Water, Wake, FoeDie, LordWake, LordPart, LordDie, Level, Learn, Move, Accept, Back, Buy, Deny, Sleep, Fall, Talk, Lamp, LampOut, Draft,
+    LowBell, MidBell, HighBell,
 }
 
 impl Input {
@@ -241,6 +242,7 @@ pub struct Game {
     pub hitstop: f32,
     pub crawl: f32,
     pub fx: Vec<Fx>,
+    pub(super) riddle: super::riddle::Riddle,
     pub pages: Vec<Open>,
     /// Steps from the delver to everywhere, kept up as they move.
     pub flow: Vec<u16>,
@@ -288,7 +290,7 @@ impl Game {
         let sum = save.sum();
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
-            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), pages: Vec::new(),
+            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), pages: Vec::new(),
             flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
@@ -353,6 +355,7 @@ impl Game {
     pub(super) fn settle(&mut self) {
         (self.shots, self.fields, self.drops) = (Vec::new(), Vec::new(), Vec::new());
         (self.keys, self.lord, self.crawl) = (0, None, 0.0);
+        self.riddle = Default::default();
         self.seen = vec![self.in_town(); self.floor.tiles.len()];
         self.stand_all();
         self.drafts.clear();
@@ -374,6 +377,28 @@ impl Game {
                 let beside = if self.floor.clear(at, beside, 0.4) { beside } else { at + Vec2::new(0.3, 0.2) };
                 self.add_foe(kind, beside, level);
             }
+        }
+        self.raise_great();
+    }
+
+    /// Here and there one has been down here longer than the rest. It is larger and harder,
+    /// it has a name, and it has always kept something.
+    fn raise_great(&mut self) {
+        let number = self.floor.number;
+        if number < 2 || self.in_town() || number == super::world::BARN {
+            return;
+        }
+        for _ in 0..if number > 9 { 2 } else { 1 } {
+            let fit: Vec<usize> = (0..self.foes.len()).filter(|i| {
+                let f = &self.foes[*i];
+                !f.kind.is_lord() && !f.great && !f.hidden && !f.stone && f.kind != Kind::Straw && !f.kind.can(Able::Bursts) && !f.kind.can(Able::Splits) && f.at.distance(self.floor.start) > 24.0
+            }).collect();
+            let Some(i) = self.rng.pick(&fit).copied() else { return };
+            let foe = &mut self.foes[i];
+            foe.great = true;
+            foe.max *= 2.3;
+            (foe.life, foe.stance) = (foe.max, foe.sturdy());
+            foe.harm *= 1.15;
         }
     }
 

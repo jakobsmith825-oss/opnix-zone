@@ -160,6 +160,8 @@ pub enum Want {
     Home,
     Hatch,
     Crawl(f32),
+    /// A spell of theirs heals whoever is near them.
+    Share(f32),
     Gone(u32),
     Shot(Shot),
     Field(Field),
@@ -360,7 +362,7 @@ impl Seen {
             id: f.id, kind: f.kind, at: small(f.at), yaw: (super::map::turn(0.0, f.yaw) * 10_000.0) as i16, life: f.life, max: f.max, stance: (f.stance / f.sturdy().max(0.01) * 255.0).clamp(0.0, 255.0) as u8,
             state: 0, mv: 0, blow: 0, t: 0, long: 0, to: None, part: f.part as u8, next: f.next as u8, whom: f.whom, marks: 0,
         };
-        for (i, on) in [f.cracked, f.stone, f.hidden, f.risen, f.small, f.burn > 0.0, f.chill > 0.0, f.bleed > 0.0, f.loot > 0, f.chill > 1.0, f.slow.1 > 0.0, f.toll > 0.0].into_iter().enumerate() {
+        for (i, on) in [f.cracked, f.stone, f.hidden, f.risen, f.small, f.burn > 0.0, f.chill > 0.0, f.bleed > 0.0, f.loot > 0, f.chill > 1.0, f.slow.1 > 0.0, f.toll > 0.0, f.great].into_iter().enumerate() {
             s.marks |= u16::from(on) << i;
         }
         (s.state, s.t) = match f.state {
@@ -621,6 +623,10 @@ impl Hosting {
                 if open && now == Tile::Door || !open && now == Tile::Open {
                     game.with(id, |g| g.act_on(Target::Tile(cell)));
                 }
+                // Somebody was in the way. Theirs is put back as it is here.
+                if !open && game.floor.tile(cell) == Tile::Open {
+                    self.seats[n].out.push(Happen::Tile(cell, Tile::Open));
+                }
             }
             Want::Found(cell) => {
                 knew = true;
@@ -632,6 +638,11 @@ impl Hosting {
                 knew = true;
                 if game.floor.props.get(i).is_some_and(|p| !p.used && matches!(p.prop, super::map::Prop::Urn | super::map::Prop::Barrel)) {
                     game.with(id, |g| g.break_urn(i));
+                }
+            }
+            Want::Share(share) => {
+                if share.is_finite() {
+                    game.with(id, |g| g.heal_near(share.clamp(0.0, 0.5)));
                 }
             }
             Want::Key(i) => {
@@ -1228,7 +1239,7 @@ impl Guest {
                 foe.pace = Vec2::ZERO;
             }
             (foe.life, foe.max, foe.stance, foe.state) = (life.max(if matches!(state, State::Dead { .. }) { 0.0 } else { 1.0 }), s.max, stance.max(0.0), state);
-            (foe.cracked, foe.stone, foe.hidden, foe.risen, foe.small) = (s.mark(0), s.mark(1), s.mark(2), s.mark(3), s.mark(4));
+            (foe.cracked, foe.stone, foe.hidden, foe.risen, foe.small, foe.great) = (s.mark(0), s.mark(1), s.mark(2), s.mark(3), s.mark(4), s.mark(12));
             (foe.burn, foe.chill, foe.bleed, foe.toll, foe.loot) = (burn, chill, bleed, f32::from(u8::from(s.mark(11))), u32::from(s.mark(8)));
             foe.slow = if s.mark(10) { (0.5, 1.0) } else { (1.0, 0.0) };
             foe.fence -= STEP;

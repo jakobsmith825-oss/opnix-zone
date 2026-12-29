@@ -10,6 +10,7 @@ use super::{
 use crate::{
     data::regions::{Layout, REGIONS},
     sim::{
+        Snd,
         Fx,
         map::{AROUND, CELL, Floor, Prop, Tile, toward, turn},
         town,
@@ -688,6 +689,14 @@ pub fn build(
             r.0 = 6.0;
         }
     }
+    // Those that can be rung again and again swing each time.
+    for fx in &play.fx {
+        let Fx::Sound(Snd::LowBell | Snd::MidBell | Snd::HighBell, Some(at)) = fx else { continue };
+        let near = stage.props.iter().zip(&floor.props).find(|(_, p)| matches!(p.prop, Prop::Chime(_)) && p.at.distance(*at) < 0.5);
+        if let Some(((e, _), _)) = near && let Ok(mut r) = rung.get_mut(*e) {
+            r.0 = 6.0;
+        }
+    }
 }
 
 fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Art) {
@@ -748,6 +757,7 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
             Prop::Down => lamp(0.8, [0.4, 0.8, 0.9], 0.45, 6.0),
             Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
+            Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
             Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
             Prop::Bed | Prop::SmallBed => lamp(1.1, [1.0, 0.65, 0.3], 0.5, 6.0),
             _ => {}
@@ -782,7 +792,9 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             commands.entity(root).add_child(e);
             let hinge = |turn: f32| Hinge { axis: Vec3::X, turn, slide: Vec3::ZERO, base: joint, on: f32::from(u8::from(p.used)), to: f32::from(u8::from(p.used)), speed: 6.0 };
             match p.prop {
-                Prop::Chest { .. } => { commands.entity(e).insert(hinge(1.9)); }
+                Prop::Chest { .. } | Prop::Casket(_) => { commands.entity(e).insert(hinge(1.9)); }
+                // The flame waits under the floor.
+                Prop::Taper => { commands.entity(e).insert(Hinge { slide: Vec3::Y * 3.0, speed: 30.0, ..hinge(0.0) }); }
                 Prop::Lever => { commands.entity(e).insert(hinge(1.5)); }
                 _ => { commands.entity(e).insert(Rung(0.0)); }
             }
@@ -898,6 +910,7 @@ fn kind_of(p: Prop) -> Prop {
         Prop::Tablet(..) => Prop::Tablet(0, 0),
         Prop::Event(_) => Prop::Event(0),
         Prop::Bell(_) => Prop::Bell(0),
+        Prop::Casket(_) => Prop::Casket(0),
         Prop::Quest(_) => Prop::Quest(Quest::ALL[0]),
         p => p,
     }

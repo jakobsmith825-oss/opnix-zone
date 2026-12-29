@@ -36,6 +36,9 @@ pub enum State {
     Dead { t: f32 },
 }
 
+/// What the old ones are called, before what they are.
+const OLD_NAMES: [&str; 14] = ["GRANDFATHER", "THE PATIENT", "OLD", "THE FED", "MOTHER", "THE ELDEST", "THE LAUGHING", "KIND", "THE WRONG", "POOR", "THE LISTENING", "DEAR", "THE SECOND", "UNCLE"];
+
 #[derive(Clone, Debug)]
 pub struct Foe {
     pub id: u32,
@@ -70,6 +73,8 @@ pub struct Foe {
     pub hidden: bool,
     pub risen: bool,
     pub small: bool,
+    /// One of the old ones, with a name of its own.
+    pub great: bool,
     pub loot: u32,
     pub blink: f32,
     /// Which delver it is after, and which one last hurt it.
@@ -91,7 +96,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0, whom: 0, sore: 0, ended: None,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, blink: 2.0, whom: 0, sore: 0, ended: None,
             circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -111,16 +116,30 @@ impl Foe {
         !matches!(self.state, State::Idle)
     }
     pub fn wide(&self) -> f32 {
-        self.kind.facts().wide * if self.small { 0.7 } else { 1.0 }
+        self.kind.facts().wide * if self.small { 0.7 } else if self.great { 1.18 } else { 1.0 }
     }
     pub fn tall(&self) -> f32 {
-        self.kind.facts().tall * if self.small { 0.65 } else { 1.0 }
+        self.kind.facts().tall * self.size()
+    }
+    /// How large it is beside others of its kind.
+    pub fn size(&self) -> f32 {
+        if self.small { 0.65 } else if self.great { 1.28 } else { 1.0 }
+    }
+    /// What it is called.
+    pub fn name(&self) -> String {
+        let kind = self.kind.facts().name;
+        if self.great {
+            let kind = kind.strip_prefix("THE ").unwrap_or(kind);
+            format!("{} {kind}", OLD_NAMES[self.id as usize % OLD_NAMES.len()])
+        } else {
+            kind.into()
+        }
     }
     pub fn weight(&self) -> f32 {
         if self.kind.is_lord() { 6.0 } else { (self.wide() / 0.45).powi(2).clamp(0.5, 4.0) }
     }
     pub fn sturdy(&self) -> f32 {
-        self.kind.facts().sturdy * if self.small { 0.5 } else { 1.0 }
+        self.kind.facts().sturdy * if self.small { 0.5 } else if self.great { 1.7 } else { 1.0 }
     }
     pub fn flies(&self) -> bool {
         self.kind.can(Able::Flies)
@@ -811,6 +830,14 @@ impl Game {
         }
     }
 
+    /// What a kill puts round whoever made it.
+    fn wards(&mut self) {
+        let marrow = self.sum.get(Perk::Marrow) as f32;
+        if marrow > 0.0 && !self.far {
+            self.body.ward = (self.body.ward + marrow).min(marrow * 3.0).max(self.body.ward);
+        }
+    }
+
     pub fn foe_dies(&mut self, i: usize, finished: bool, reeling: bool) {
         let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
         if !self.foes[i].alive() || kind == Kind::Straw {
@@ -822,6 +849,8 @@ impl Game {
             foe.ended = Some((finished, reeling));
             let rises = kind.can(Able::Rises) && !foe.risen && !finished;
             if !rises && !kind.is_lord() {
+                self.wards();
+                let foe = &mut self.foes[i];
                 (foe.life, foe.state, foe.pace) = (0.0, State::Dead { t: 0.0 }, Vec2::ZERO);
                 let high = foe.tall() * 0.6;
                 self.hitstop = self.hitstop.max(if finished { 0.13 } else { 0.08 });
@@ -860,6 +889,7 @@ impl Game {
         let (feast, sip) = (self.sum.get(Perk::Feast) as f32, self.sum.get(Perk::Sip) as f32);
         self.body.life = (self.body.life + feast).min(self.body.max_life);
         self.body.spirit = (self.body.spirit + sip + 0.5).min(self.body.max_spirit);
+        self.wards();
         if reeling && self.sum.has(Perk::Reaper) {
             self.body.breath = self.body.max_breath;
         }
@@ -897,6 +927,16 @@ impl Game {
         let small = self.foes[i].small;
         let stolen = if kind.can(Able::Steals) { self.foes[i].loot } else { 0 };
         self.foe_leaves(kind, at, level, small, stolen);
+        if self.foes[i].great {
+            let name = self.foes[i].name();
+            self.banner("", format!("{name} IS DEAD. IT HAD BEEN KEEPING SOMETHING."));
+            self.sound_at(Snd::Secret, at);
+            self.drop_find(at, 7);
+            self.drop_find(at, 2);
+            let gold = (kind.facts().hits * (3.0 + level)) as u32;
+            self.drop_loot(at, Loot::Gold(gold));
+            self.teach(kind.facts().hits * 9.0 * (1.0 + 0.25 * (level - 1.0)));
+        }
         self.felled(kind);
         if kind.is_lord() {
             self.lord_falls(kind, at);

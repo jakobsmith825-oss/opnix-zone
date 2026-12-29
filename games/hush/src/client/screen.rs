@@ -194,11 +194,15 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
                 }
             }
         }
-        if !lord && sees && (foe.life < foe.max || locked) && foe.at.distance(game.body.at) < 15.0 && let Some((x, y)) = place(head) {
+        if !lord && sees && (foe.life < foe.max || locked || foe.great && foe.awake()) && foe.at.distance(game.body.at) < 15.0 && let Some((x, y)) = place(head) {
             let (x, y) = (x as i32, y as i32 + 2);
-            s.c.bar(x - 14, y, 28, 2, foe.life / foe.max, RED);
+            let half = if foe.great { 24 } else { 14 };
+            if foe.great {
+                s.c.centred(x, y - 10, 1, AMBER, &foe.name());
+            }
+            s.c.bar(x - half, y, half * 2, 2, foe.life / foe.max, RED);
             if foe.sturdy() > 1.5 {
-                s.c.rect(x - 14, y + 3, (28.0 * foe.stance / foe.sturdy()) as i32, 1, AMBER);
+                s.c.rect(x - half, y + 3, ((half * 2) as f32 * foe.stance / foe.sturdy()) as i32, 1, AMBER);
             }
         }
         if locked && let Some((x, y)) = place(v3(foe.at, foe.tall() * 0.62)) {
@@ -519,6 +523,9 @@ fn prop_ink(p: Prop, used: bool) -> Option<(Ink, char)> {
     Some(match p {
         Prop::Chest { .. } if !used => (AMBER, 'C'),
         Prop::Lever if !used => (GREEN, 'L'),
+        Prop::Casket(_) if !used => (VIOLET, 'C'),
+        Prop::Chime(_) => (AMBER, 'b'),
+        Prop::Taper => (if used { AMBER } else { DIM }, 'i'),
         Prop::Bell(_) | Prop::Heartbell => (AMBER, 'B'),
         Prop::Spring if !used => (BLUE, 'S'),
         Prop::Tablet(..) => (DIM, 'T'),
