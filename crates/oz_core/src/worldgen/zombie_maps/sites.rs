@@ -439,10 +439,7 @@ impl World {
                     }
                 }
             }
-            let Some((value, way)) = best else { continue };
-            if value < -0.5 && std::env::var_os("OZ_NOTES").is_some() {
-                eprintln!("{}: window {i} of {} at {start} is cramped ({value:.1})", lay.name, zones[w.zone as usize].name);
-            }
+            let Some((_, way)) = best else { continue };
             let end = start + way;
             land.pockets.push(Stroke { a: start - w.out * 0.4, b: end, r: RAVINE, s: RAVINE });
             w.spawn = Vec3::new(end.x, lay.ground, end.y);

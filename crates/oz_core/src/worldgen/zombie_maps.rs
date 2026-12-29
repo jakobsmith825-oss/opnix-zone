@@ -10,11 +10,12 @@
 //!   pad; round it sit a reed-choked boardwalk, a greenhouse lab, a specimen lab of glowing
 //!   tanks, a pump house and a cold store; beyond them a pipe tunnel, a long glass gallery,
 //!   a hangar, the reed yard and the observatory, whose upper deck holds the reforge.
-//! * **Duskfall Pyramid** - a temple compound in the desert at dusk, round a stepped pyramid
+//! * **Duskfall Pyramid** - a burial valley in the desert at dusk, its canyons winding round a stepped pyramid
 //!   with a passage through its base and the reforge on its summit.
 //!
-//! All are rings of zones, so there is always a way round: a squad can lead husks in a loop
-//! instead of backing into a dead end.
+//! Each is a set of separate buildings, at angles of their own, joined by winding paths cut
+//! through the land (see `sites` and [`super::land`]). There is always a way round: a squad can
+//! lead husks in a loop instead of backing into a dead end.
 //!
 //! Besides the geometry, each map fills in a [`HordeLayout`]: the zones and the doors
 //! between them, barricaded windows (the only way husks get in) and where husks gather outside them, chalk
