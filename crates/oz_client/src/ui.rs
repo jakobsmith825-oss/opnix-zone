@@ -33,7 +33,8 @@ pub struct Button;
 pub enum Screen {
     #[default]
     Main,
-    HostSetup,
+    /// How to play (see `help`).
+    Help,
     Join,
     Settings,
     Display,
@@ -53,6 +54,10 @@ pub enum Screen {
     Reforge,
     /// Horde: the mod bench (fit and level up mods on the gun in hand).
     ModBench,
+    /// Battlefield: build, buy, and the map to deploy from (see `war::menu`).
+    Field {
+        page: usize,
+    },
     /// Versus class editor.
     Loadout,
     /// Versus pre-match lobby.
@@ -76,6 +81,8 @@ pub enum Screen {
     Props,
     Tune,
     Site,
+    /// Custom games, from the main menu: alone or online.
+    CustomSetup,
     /// Forged maps to choose from.
     Maps(MapsFor),
     /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
@@ -113,10 +120,18 @@ pub enum Setting {
     AdsSensitivity,
     Fov,
     NetStats,
+    ShowControls,
+    ViewArms,
     InvertY,
     PixelSize,
+    RenderScale,
+    AutoResolution,
+    Antialias,
     Dither,
     Shadows,
+    Occlusion,
+    HitStop,
+    Graphics,
     Glow,
     Fullscreen,
     Vsync,
@@ -124,6 +139,7 @@ pub enum Setting {
     EffectsVolume,
     AmbienceVolume,
     AnnouncerVolume,
+    MusicVolume,
     DynamicRange,
     SoundCaptions,
     Effects,
@@ -165,6 +181,8 @@ pub enum Act {
     Host,
     Signal(oz_sim::comms::Signal),
     Connect,
+    /// Battlefield: pick a field work to put up.
+    Raise(oz_sim::war::WorkKind),
     ConnectSpectator,
     Mode(i32),
     Biome(i32),
@@ -197,8 +215,14 @@ pub enum Act {
     ArmoryKind(u8),
     /// Put this weapon / perk / gear (catalog index) in the current tab's slot.
     ArmoryItem(u8),
-    /// Step the attachment in this slot of the current tab's weapon.
-    ArmoryPart(u8, i32),
+    /// Open the attachments of the primary (0) or the secondary (1).
+    ArmoryParts(u8),
+    /// Open the list of parts for this attachment slot.
+    ArmorySlot(u8),
+    /// Fit this part (slot, variant).
+    ArmoryFit(u8, u8),
+    /// Fit a whole ready-made build (see `loadout::BUILDS`).
+    ArmoryBuild(u8),
     // Gunsmith.
     OpenGunsmith(u8, Back),
     GunSlot(u8),
@@ -233,10 +257,80 @@ pub enum Act {
     /// Join screen: fill the code / address field from the clipboard.
     Paste,
     Theater(crate::theater::TheaterAction),
-    /// The main menu: custom games, by way of the lobby.
-    CustomGames,
     Forge(crate::forge::ForgeAct),
     Custom(crate::custom_ui::CustomAct),
+}
+
+impl Act {
+    /// One line on what this does, shown under the menu while it has focus.
+    fn explain(&self) -> &'static str {
+        match self {
+            Act::Solo => "PLAY OFFLINE WITH BOTS. PICK THE MODE AND MAP IN THE LOBBY.",
+            Act::Host => "OPEN A LOBBY YOUR FRIENDS CAN JOIN WITH A CODE.",
+            Act::Go(Screen::Join) => "JOIN A FRIEND'S LOBBY WITH THEIR CODE.",
+            Act::Go(Screen::CustomSetup) => "FLAGS, HILLS, INFECTION, RACES AND MORE, WITH RULES YOU CHANGE.",
+            Act::Go(Screen::Maps(MapsFor::Build)) => "BUILD YOUR OWN MAP, FLYING, ALONE OR WITH FRIENDS.",
+            Act::Go(Screen::Help) => "CONTROLS AND TIPS. F1 OPENS THIS ANY TIME.",
+            Act::Go(Screen::Settings) => "GRAPHICS, MOUSE, KEYS, SOUND, HUD.",
+            Act::Go(Screen::Lineup) => "LOOK AT THE ROBOTS UP CLOSE.",
+            Act::Go(Screen::Display) => "GRAPHICS QUALITY, FIELD OF VIEW, FULLSCREEN.",
+            Act::Go(Screen::Aim) => "MOUSE AND STICK SPEED, AIM ASSIST, RUMBLE.",
+            Act::Go(Screen::Controls) => "CHANGE ANY KEY OR MOUSE BUTTON.",
+            Act::Go(Screen::Audio) => "VOLUMES.",
+            Act::Go(Screen::HudOptions) => "INTERFACE SIZE, MINIMAP, CROSSHAIR, FPS COUNTER.",
+            Act::Go(Screen::WeaponHandling) => "WHEN TO RELOAD AND SWAP WEAPONS BY THEMSELVES.",
+            Act::Go(Screen::Accessibility) => "CAMERA SHAKE, FLASHES, CAPTIONS.",
+            Act::EditName => "THE NAME OTHER PLAYERS SEE.",
+            Act::Quit => "CLOSE THE GAME.",
+            Act::Set(setting, _) => setting.explain(),
+            _ => " ",
+        }
+    }
+}
+
+impl Setting {
+    fn explain(self) -> &'static str {
+        match self {
+            Setting::Graphics => "GAME FEELS SLOW? TRY LOW OR MEDIUM FIRST.",
+            Setting::PixelSize => "RETRO LOOK: DRAWS THE WORLD IN BIG SQUARE PIXELS.",
+            Setting::RenderScale => "LOWER RUNS FASTER AND LOOKS SOFTER. TEXT STAYS SHARP.",
+            Setting::AutoResolution => "DRAWS THE WORLD A LITTLE SOFTER WHENEVER FRAMES COME TOO SLOWLY. BEST LEFT ON FOR ULTRAWIDE AND 4K.",
+            Setting::Antialias => "SMOOTHS JAGGED EDGES. NEARLY FREE.",
+            Setting::Dither => "THE GRAINY, LIMITED-COLOR LOOK.",
+            Setting::Shadows => "SHADOWS FROM THE SUN AND LAMPS. COSTS THE MOST SPEED.",
+            Setting::Occlusion => "SOFT DARKENING IN CORNERS. SLOW ON LAPTOPS.",
+            Setting::Glow => "LAMPS AND EXPLOSIONS GLOW INTO THE AIR.",
+            Setting::Effects => "HOW MANY SPARKS, SHELLS AND DEBRIS FLY AROUND.",
+            Setting::HitStop => "THE PICTURE HOLDS FOR AN INSTANT ON A KILL.",
+            Setting::Vsync => "ON: NO TEARING. OFF: LOWEST MOUSE DELAY.",
+            Setting::Fov => "HOW WIDE YOU SEE. WIDER SHOWS MORE, SMALLER.",
+            Setting::Fullscreen => "FILL THE SCREEN OR PLAY IN A WINDOW.",
+            Setting::Sensitivity => "HOW FAR YOU TURN FOR EACH MOVE OF THE MOUSE OR STICK.",
+            Setting::AdsSensitivity => "THE SAME WHILE AIMING, AS A SHARE OF LOOK SENSITIVITY.",
+            Setting::InvertY => "PUSH FORWARD TO LOOK DOWN.",
+            Setting::AimAssist => "SLOWS THE STICK OVER ENEMIES. NEVER AFFECTS THE MOUSE.",
+            Setting::AimCurve => "DYNAMIC IS FINER NEAR THE CENTER.",
+            Setting::MoveDeadzone | Setting::LookDeadzone => "RAISE THIS IF YOU DRIFT WITH THE STICK AT REST.",
+            Setting::AimToggle => "HOLD THE AIM BUTTON, OR PRESS IT ONCE.",
+            Setting::Vibration => "CONTROLLER RUMBLE STRENGTH.",
+            Setting::UiScale => "SIZE OF MENUS AND THE HUD.",
+            Setting::HudInset => "PULLS THE HUD IN FROM THE SCREEN EDGES.",
+            Setting::MarkerPalette => "BLUE / GOLD IS EASIER TO TELL APART FOR COLOR-BLIND PLAYERS.",
+            Setting::Crosshair => "COLOR OF THE CROSSHAIR.",
+            Setting::MinimapSize | Setting::MinimapZoom => "THE MAP IN THE CORNER.",
+            Setting::MinimapHeading => "THE MAP TURNS WITH YOU, OR KEEPS NORTH UP.",
+            Setting::ViewArms => "SHOWS YOUR HANDS AND ARMS HOLDING THE GUN, OR JUST THE GUN.",
+            Setting::ShowControls => "THE KEYS, LISTED AT THE START OF A MATCH. F2 HIDES THEM IN PLAY.",
+            Setting::NetStats => "FRAME RATE AND PING IN THE CORNER.",
+            Setting::CameraShake | Setting::HeadBob => "TURN DOWN IF MOTION MAKES YOU UNWELL.",
+            Setting::DarkFlashbangs => "FLASHBANGS TURN THE SCREEN BLACK INSTEAD OF WHITE.",
+            Setting::SoundCaptions => "SHOWS IMPORTANT SOUNDS AND WHERE THEY CAME FROM.",
+            Setting::ReducedDebris => "FEWER LOOSE ROBOT PARTS.",
+            Setting::MusicVolume => "MUSIC PLAYS IN THE MENUS AND THE LOBBY, NEVER IN A FIGHT.",
+            Setting::DynamicRange => "NIGHT EVENS OUT LOUD AND QUIET SOUNDS.",
+            _ => " ",
+        }
+    }
 }
 
 /// Ask for focus to land on the button with this action once it exists (screens use
@@ -259,6 +353,9 @@ pub struct Focused(pub Option<Act>);
 #[derive(Message, Clone, Debug)]
 pub struct ActEvent(pub Act);
 
+/// The order of a button that only the mouse reaches.
+const NO_FOCUS: u32 = u32::MAX;
+
 #[derive(Component)]
 pub struct Clickable {
     pub act: Act,
@@ -266,6 +363,21 @@ pub struct Clickable {
     pub left: Option<Act>,
     order: u32,
 }
+
+/// The line under a menu that explains whatever has focus.
+#[derive(Component)]
+struct Explain;
+
+/// The pages of the settings, in tab order.
+pub const SETTINGS_PAGES: [(&str, Screen); 7] = [
+    ("DISPLAY", Screen::Display),
+    ("AIM", Screen::Aim),
+    ("KEYS", Screen::Controls),
+    ("AUDIO", Screen::Audio),
+    ("HUD", Screen::HudOptions),
+    ("WEAPONS", Screen::WeaponHandling),
+    ("ACCESS", Screen::Accessibility),
+];
 
 #[derive(Component)]
 pub struct ScreenRoot;
@@ -297,17 +409,30 @@ impl Plugin for UiKitPlugin {
             .init_resource::<Editing>()
             .insert_resource(UiDirty(true))
             .add_message::<ActEvent>()
+            .add_systems(Update, explain.in_set(ClientSet::Present).after(crate::menu::BuildScreens))
             .add_systems(Update, (mark_dirty, interact).chain().in_set(UiInteract).in_set(ClientSet::Input).after(crate::input::ReadDevices));
     }
 }
 
-fn mark_dirty(screen: Res<Screen>, mut request: ResMut<FocusRequest>, mut dirty: ResMut<UiDirty>, mut focus: ResMut<Focus>, mut editing: ResMut<Editing>, mut last: Local<Option<Screen>>) {
+fn mark_dirty(screen: Res<Screen>, controls: Res<Controls>, mut pad: Local<bool>, mut request: ResMut<FocusRequest>, mut dirty: ResMut<UiDirty>, mut focus: ResMut<Focus>, mut editing: ResMut<Editing>, mut last: Local<Option<Screen>>) {
+    // Picking up the other device renames every key on screen.
+    if *pad != controls.gamepad {
+        *pad = controls.gamepad;
+        dirty.0 |= *screen != Screen::None;
+    }
     if screen.is_changed() {
         dirty.0 = true;
         // Moving between pages of a station keeps the cursor; a new screen resets it.
-        let same_family = matches!((&*last, &*screen), (Some(Screen::Station { .. }), Screen::Station { .. }));
+        let same_family = matches!((&*last, &*screen), (Some(Screen::Station { .. }), Screen::Station { .. }) | (Some(Screen::Field { .. }), Screen::Field { .. }));
         if !same_family && last.as_ref() != Some(&*screen) {
             if *screen == Screen::Settings && let Some(previous) = last.as_ref().filter(|page| page.is_settings()) { request.0 = Some(Act::Go(previous.clone())); }
+            // Back from a page: the cursor lands on the button that opened it.
+            if matches!(*screen, Screen::Main | Screen::Pause | Screen::Lobby)
+                && let Some(previous) = last.as_ref().filter(|page| matches!(page, Screen::Join | Screen::Settings | Screen::Help | Screen::Lineup | Screen::Loadout))
+                && !(*screen != Screen::Main && matches!(previous, Screen::Join | Screen::Lineup) || *screen == Screen::Lobby && *previous == Screen::Help)
+            {
+                request.0 = Some(Act::Go(previous.clone()));
+            }
             focus.0 = 0;
             editing.0 = None;
         }
@@ -393,6 +518,99 @@ pub fn column(gap: f32) -> impl Bundle {
 
 pub fn label(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, color: Color) {
     parent.spawn((Text::new(text), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color)));
+}
+
+/// Whose names the pad in hand prints on its buttons (kept by `input::read_devices`).
+pub(crate) static PAD_FAMILY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// What an Xbox pad's button is called on the pad in hand. Anything else stays as it is.
+pub fn pad_key(xbox: &'static str) -> &'static str {
+    use oz_input::pad::Family;
+    let family = [Family::Xbox, Family::PlayStation, Family::Nintendo][PAD_FAMILY.load(std::sync::atomic::Ordering::Relaxed).min(2) as usize];
+    let button = match xbox {
+        "A" => GamepadButton::South,
+        "B" => GamepadButton::East,
+        "X" => GamepadButton::West,
+        "Y" => GamepadButton::North,
+        "LB" => GamepadButton::LeftTrigger,
+        "RB" => GamepadButton::RightTrigger,
+        "START" => GamepadButton::Start,
+        other => return other,
+    };
+    family.label(button)
+}
+
+/// A key as it looks on the keyboard or pad, in a little cap.
+pub fn keycap(parent: &mut ChildSpawnerCommands, key: &str, size: f32) {
+    parent
+        .spawn((
+            Node { padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)), border: UiRect { bottom: Val::Px(3.0), ..UiRect::all(Val::Px(1.0)) }, justify_content: JustifyContent::Center, ..default() },
+            BackgroundColor(Color::srgba(0.12, 0.17, 0.2, 0.95)),
+            BorderColor::all(Color::srgb(0.48, 0.58, 0.58)),
+        ))
+        .with_children(|cap| label(cap, key, size, Color::WHITE));
+}
+
+/// How to work this screen, along the bottom edge: key caps for the device in use.
+pub fn footer(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&'static str, &'static str, &'static str)]) {
+    footer_at(root, gamepad, extra, false);
+}
+
+/// [`footer`], in the right corner where the left is taken.
+pub fn footer_at(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&'static str, &'static str, &'static str)], right: bool) {
+    let (left, right) = if right { (Val::Auto, Val::Px(24.0)) } else { (Val::Percent(5.0), Val::Auto) };
+    let common = [("ARROWS", "D-PAD", "MOVE"), ("ENTER", "A", "SELECT"), ("ESC", "B", "BACK")];
+    root.spawn((
+        Node { position_type: PositionType::Absolute, left, right, bottom: Val::Px(14.0), padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.8)),
+    ))
+    .with_children(|bar| {
+        for (key, button, what) in common.iter().chain(extra) {
+            if gamepad && button.is_empty() {
+                continue;
+            }
+            keycap(bar, if gamepad { pad_key(button) } else { key }, 13.0);
+            bar.spawn(Node { margin: UiRect::right(Val::Px(12.0)), ..default() }).with_children(|cell| label(cell, *what, 13.0, TEXT));
+        }
+        if !gamepad {
+            label(bar, "OR USE THE MOUSE", 13.0, DIM);
+        }
+    });
+}
+
+/// An empty line that says what the focused button does (see [`Act::explain`]).
+pub fn explain_line(parent: &mut ChildSpawnerCommands) {
+    parent.spawn((Explain, Text::new(" "), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ACCENT), Node { min_height: Val::Px(36.0), margin: UiRect::top(Val::Px(4.0)), ..default() }));
+}
+
+fn explain(focused: Res<Focused>, settings: Option<Res<crate::settings::Settings>>, mut lines: Query<(Ref<Explain>, &mut Text)>) {
+    for (line, mut text) in &mut lines {
+        if focused.is_changed() || line.is_added() || settings.as_ref().is_some_and(|s| s.is_changed()) {
+            let wanted = focused.0.as_ref().map_or(" ", Act::explain);
+            if text.0 != wanted {
+                text.0 = wanted.into();
+            }
+        }
+    }
+}
+
+/// The settings' tab bar. Tabs are for the mouse, Q / E and LB / RB; they take no focus.
+pub fn settings_tabs(root: &mut ChildSpawnerCommands, gamepad: bool, here: &Screen) {
+    root.spawn(Node { column_gap: Val::Px(4.0), align_items: AlignItems::Center, ..default() }).with_children(|bar| {
+        keycap(bar, if gamepad { pad_key("LB") } else { "Q" }, 13.0);
+        for (name, page) in SETTINGS_PAGES {
+            let open = page == *here;
+            bar.spawn((
+                Button,
+                Node { padding: UiRect::axes(Val::Px(11.0), Val::Px(6.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
+                BackgroundColor(if open { BUTTON_FOCUS } else { BUTTON }),
+                BorderColor::all(if open { BORDER_FOCUS } else { BORDER }),
+                Clickable { act: Act::Go(page), left: None, order: NO_FOCUS },
+            ))
+            .with_children(|tab| label(tab, name, 14.0, if open { TEXT } else { DIM }));
+        }
+        keycap(bar, if gamepad { pad_key("RB") } else { "E" }, 13.0);
+    });
 }
 
 pub(crate) fn back_button(root: &mut ChildSpawnerCommands, order: &mut Order) {
@@ -505,6 +723,12 @@ pub fn chip(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl Int
 /// highlight across its whole width. `build` lays out what it shows.
 #[derive(Component)]
 pub struct FlatRow;
+
+/// The main button of a screen (see [`primary`]).
+#[derive(Component)]
+pub struct Primary;
+const PRIMARY: Color = Color::srgb(0.10, 0.36, 0.26);
+const PRIMARY_FOCUS: Color = Color::srgb(0.16, 0.56, 0.38);
 const ROW: Color = Color::srgba(0.0, 0.0, 0.0, 0.0);
 const ROW_EDGE: Color = Color::srgba(0.30, 0.40, 0.42, 0.25);
 
@@ -530,6 +754,82 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
             BorderColor::all(ROW_EDGE),
             Clickable { act, left: None, order: order.0 },
             FlatRow,
+        ))
+        .with_children(build);
+}
+
+/// A place on a map, centred on (`left`, `top`): a small box with a word in it. With an action it
+/// is a button for the mouse (the same choice is in a list for everyone else).
+pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: &str, color: Color, chosen: bool, act: Option<Act>) {
+    let wide = 16.0 + 9.0 * word.len().saturating_sub(1) as f32;
+    let mut e = parent.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left,
+            top,
+            width: Val::Px(wide + 6.0),
+            height: Val::Px(22.0),
+            margin: UiRect::new(Val::Px(-wide * 0.5 - 3.0), Val::ZERO, Val::Px(-11.0), Val::ZERO),
+            border: UiRect::all(Val::Px(if chosen { 3.0 } else { 2.0 })),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(if chosen { color.with_alpha(0.55) } else { Color::srgba(0.02, 0.04, 0.06, 0.8) }),
+        BorderColor::all(if chosen { Color::WHITE } else { color }),
+    ));
+    e.with_children(|b| label(b, word, 13.0, if act.is_some() { Color::WHITE } else { DIM }));
+    if let Some(act) = act {
+        e.insert((Button, Clickable { act, left: None, order: NO_FOCUS }));
+    }
+}
+
+/// The one button a screen is really for: larger, and lit even when the cursor is elsewhere.
+pub fn primary(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl Into<String>, act: Act, width: Val, cell: IVec2) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node { width, padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)), border: UiRect::left(Val::Px(6.0)), align_items: AlignItems::Center, ..default() },
+            BackgroundColor(PRIMARY),
+            BorderColor::all(GOOD),
+            Clickable { act, left: None, order: order.0 },
+            GridPos(cell),
+            Primary,
+        ))
+        .with_children(|button| label(button, text, 23.0, Color::WHITE));
+}
+
+/// An action and the key it is on, for the key bindings.
+pub fn key_row(parent: &mut ChildSpawnerCommands, order: &mut Order, name: &str, key: &str, act: Act, waiting: bool, width: Val) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node { width, padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, ..default() },
+            BackgroundColor(BUTTON),
+            BorderColor::all(BORDER),
+            Clickable { act, left: None, order: order.0 },
+        ))
+        .with_children(|row| {
+            label(row, name, 15.0, if waiting { GOOD } else { TEXT });
+            keycap(row, key, 14.0);
+        });
+}
+
+/// A boxed button that lays out its own content, as a column.
+pub fn card(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Act, width: Val, build: impl FnOnce(&mut ChildSpawnerCommands)) {
+    order.0 += 1;
+    parent
+        .spawn((
+            Button,
+            Node {
+                width, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)),
+                flex_direction: FlexDirection::Column, row_gap: Val::Px(1.0), flex_shrink: 0.0, ..default()
+            },
+            BackgroundColor(BUTTON),
+            BorderColor::all(BORDER),
+            Clickable { act, left: None, order: order.0 },
         ))
         .with_children(build);
 }
@@ -597,7 +897,7 @@ fn interact(
     screen: Option<Res<Screen>>,
     controls: Res<Controls>,
     mut focus: ResMut<Focus>,
-    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &UiGlobalTransform, Option<&GridPos>, Has<FlatRow>)>,
+    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &UiGlobalTransform, Option<&GridPos>, Has<FlatRow>, Has<Primary>)>,
     changed: Query<(Entity, &Interaction, &Clickable), Changed<Interaction>>,
     changed_arrows: Query<(&Interaction, &StepArrow, &ChildOf), Changed<Interaction>>,
     mut arrows: Query<(&Interaction, &StepArrow, &ChildOf, &mut BackgroundColor), Without<Clickable>>,
@@ -607,13 +907,13 @@ fn interact(
     mut focused: ResMut<Focused>,
     mut request: ResMut<FocusRequest>,
     mut editing: ResMut<Editing>,
-    killcam: Option<Res<crate::killcam::KillCam>>,
+    (killcam, motion): (Option<Res<crate::killcam::KillCam>>, Option<Res<bevy::input::mouse::AccumulatedMouseMotion>>),
 ) {
     // A kill cam owns the screen; the play of the match behind the results screen does not.
     if killcam.is_some_and(|cam| cam.holds_input()) {
         return;
     }
-    let mut orders: Vec<u32> = buttons.iter().map(|(_, clickable, ..)| clickable.order).collect();
+    let mut orders: Vec<u32> = buttons.iter().map(|(_, clickable, ..)| clickable.order).filter(|order| *order != NO_FOCUS).collect();
     if orders.is_empty() {
         if focused.0.is_some() {
             focused.0 = None;
@@ -650,13 +950,35 @@ fn interact(
 
     for (entity, interaction, clickable) in &changed {
         match interaction {
-            Interaction::Hovered if !controls.gamepad => now = rank(clickable.order),
             Interaction::Pressed if clicked_arrow.is_none_or(|(parent, _)| parent != entity) => {
-                now = rank(clickable.order);
+                if clickable.order != NO_FOCUS {
+                    now = rank(clickable.order);
+                }
                 acts.write(ActEvent(clickable.act.clone()));
                 fired = true;
             }
             _ => {}
+        }
+    }
+    let hovered = buttons.iter().find(|(interaction, clickable, ..)| **interaction == Interaction::Hovered && clickable.order != NO_FOCUS).map(|(_, clickable, ..)| (clickable.order, clickable.left.clone()));
+    // Focus follows the mouse only while it moves: a screen redrawn under a resting mouse
+    // must not take the cursor away from the keyboard.
+    if let Some((order, _)) = &hovered
+        && motion.is_none_or(|m| m.delta != Vec2::ZERO)
+        && !controls.gamepad
+    {
+        now = rank(*order);
+    }
+    // The right button steps the value under the mouse back, and goes back anywhere else.
+    let mut alt_back = false;
+    if controls.ui.alt {
+        match &hovered {
+            Some((order, Some(left))) => {
+                now = rank(*order);
+                acts.write(ActEvent(left.clone()));
+                fired = true;
+            }
+            _ => alt_back = true,
         }
     }
     // The mouse wheel over a value button steps it (up: forward, down: back).
@@ -717,7 +1039,7 @@ fn interact(
     } else {
         // Moving: along a row / between rows of a grid when the buttons are laid out on one,
         // otherwise toward the nearest button on screen in that direction.
-        let cells: Vec<(usize, IVec2)> = buttons.iter().filter_map(|(_, clickable, _, _, _, cell, _)| cell.map(|c| (rank(clickable.order), c.0))).collect();
+        let cells: Vec<(usize, IVec2)> = buttons.iter().filter_map(|(_, clickable, _, _, _, cell, ..)| cell.map(|c| (rank(clickable.order), c.0))).collect();
         let here_cell = cells.iter().find(|(r, _)| *r == now).map(|(_, c)| *c);
         let step = |dir: IVec2| -> Option<usize> {
             let here = here_cell?;
@@ -733,7 +1055,7 @@ fn interact(
                 })
                 .map(|(r, _)| *r)
         };
-        let centres: Vec<(usize, Vec2)> = buttons.iter().map(|(_, clickable, _, _, at, _, _)| (rank(clickable.order), at.translation)).collect();
+        let centres: Vec<(usize, Vec2)> = buttons.iter().filter(|(_, clickable, ..)| clickable.order != NO_FOCUS).map(|(_, clickable, _, _, at, ..)| (rank(clickable.order), at.translation)).collect();
         let here = centres.iter().find(|(r, _)| *r == now).map_or(Vec2::ZERO, |(_, at)| *at);
         let others = || centres.iter().copied().filter(|(r, _)| *r != now);
         if nav.down {
@@ -742,7 +1064,12 @@ fn interact(
             now = step(IVec2::NEG_Y).or_else(|| neighbour(here, Vec2::NEG_Y, others())).unwrap_or((now + orders.len() - 1) % orders.len());
         } else if nav.left || nav.right {
             let (dir, flat) = if nav.right { (IVec2::X, Vec2::X) } else { (IVec2::NEG_X, Vec2::NEG_X) };
-            if let Some(next) = step(dir).or_else(|| neighbour(here, flat, others())) {
+            // On a value with nothing beside it, left and right change it straight away.
+            let beside = here_cell.is_some_and(|here| cells.iter().any(|(r, c)| *r != now && c.y == here.y && (c.x - here.x) * dir.x > 0));
+            if let Some((_, clickable, ..)) = focused_button.filter(|_| stepper && !beside) {
+                acts.write(ActEvent(if nav.right { clickable.act.clone() } else { clickable.left.clone().unwrap_or(clickable.act.clone()) }));
+                fired = true;
+            } else if let Some(next) = step(dir).or_else(|| neighbour(here, flat, others())) {
                 now = next;
             }
         } else if nav.accept
@@ -758,7 +1085,7 @@ fn interact(
             }
         }
     }
-    if nav.back && !swallow_back {
+    if (nav.back || alt_back) && !swallow_back {
         acts.write(ActEvent(Act::Back));
     }
     if nav.tab_prev || nav.tab_next {
@@ -775,10 +1102,15 @@ fn interact(
         focused.0 = current;
     }
 
-    for (_, clickable, mut background, mut border, _, _, flat) in &mut buttons {
+    for (_, clickable, mut background, mut border, _, _, flat, primary) in &mut buttons {
+        if clickable.order == NO_FOCUS {
+            continue;
+        }
         let focused = clickable.order == orders[now];
         let (fill, edge) = if editing.0 == Some(clickable.order) {
             (BUTTON_EDIT, GOOD)
+        } else if primary {
+            if focused { (PRIMARY_FOCUS, BORDER_FOCUS) } else { (PRIMARY, GOOD) }
         } else if focused {
             (BUTTON_FOCUS, BORDER_FOCUS)
         } else if flat {
@@ -869,6 +1201,37 @@ mod tests {
         assert_eq!(app.world().resource::<Focused>().0, Some(Act::Host));
     }
 
+    /// A mouse resting on a button must not pull the cursor back to it, and the right button
+    /// steps a value back or leaves.
+    #[test]
+    fn a_resting_mouse_leaves_the_keyboard_alone() {
+        use bevy::input::mouse::AccumulatedMouseMotion;
+        let mut app = app();
+        app.init_resource::<AccumulatedMouseMotion>();
+        let mut order = Order::default();
+        app.world_mut().commands().spawn(Node::default()).with_children(|panel| {
+            button(panel, &mut order, "HOST", Act::Host);
+            stepper(panel, &mut order, "TEAM SIZE 2", Act::TeamSize(-1), Act::TeamSize(1));
+        });
+        app.update();
+        let hover = |app: &mut App, order: u32| {
+            for (mut interaction, clickable) in app.world_mut().query::<(&mut Interaction, &Clickable)>().iter_mut(app.world_mut()) {
+                *interaction = if clickable.order == order { Interaction::Hovered } else { Interaction::None };
+            }
+        };
+        hover(&mut app, 1);
+        press(&mut app, UiNav { down: true, ..default() });
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::TeamSize(1)));
+        app.update();
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::TeamSize(1)));
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ONE;
+        app.update();
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::Host));
+        assert_eq!(press(&mut app, UiNav { alt: true, ..default() }), vec![Act::Back]);
+        hover(&mut app, 2);
+        assert_eq!(press(&mut app, UiNav { alt: true, ..default() }), vec![Act::TeamSize(-1)]);
+    }
+
     #[test]
     fn the_dpad_walks_the_grid_and_values_edit_on_a() {
         let mut app = app();
@@ -892,11 +1255,11 @@ mod tests {
         assert!(press(&mut app, UiNav { accept: true, ..default() }).is_empty());
         assert_eq!(press(&mut app, UiNav { right: true, ..default() }), vec![Act::TeamSize(1)]);
         assert_eq!(press(&mut app, UiNav { left: true, ..default() }), vec![Act::TeamSize(-1)]);
-        // ...B ends editing without leaving the screen, and then right just moves on.
+        // ...and B ends editing without leaving the screen.
         assert!(press(&mut app, UiNav { back: true, ..default() }).is_empty());
-        assert!(press(&mut app, UiNav { right: true, ..default() }).is_empty());
-        assert_eq!(focused(&app), Some(Act::Host));
-        press(&mut app, UiNav { down: true, ..default() });
+        // With nothing beside it, left and right change it without the A.
+        assert_eq!(press(&mut app, UiNav { right: true, ..default() }), vec![Act::TeamSize(1)]);
+        assert_eq!(focused(&app), Some(Act::TeamSize(1)));
         press(&mut app, UiNav { up: true, ..default() });
         assert_eq!(focused(&app), Some(Act::Solo));
     }

@@ -14,13 +14,14 @@
 //! Husks crawl up out of the sea onto the beaches and climb in through the windows and the
 //! Widow's gunports.
 
-use super::{Cut, DOORWAY, HordeLayout, HordeZone, T, perk_id};
+use super::sites::{Bridge, Sides};
+use super::{Cut, DOORWAY, HordeLayout, Land, Pose, Stroke, T, perk_id};
 use crate::{
-    collide::Aabb,
+    collide::{turned, Aabb},
     kit::gun,
     model::Paint,
     rng::Rng,
-    worldgen::{MapLight, Prop, PropKind, World},
+    worldgen::{land::{Beyond, Shore}, MapLight, Prop, PropKind, World},
 };
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -37,159 +38,300 @@ impl World {
         let g = ISLE_GROUND;
         let f2 = g + UP;
         let mut lay = HordeLayout { name: "WRAITHWATER ISLE", ground: g, ..Default::default() };
-        use Cut::{Door, Window};
+        use Cut::{Door, Pass, Window};
         let v = Vec2::new;
-        let every = super::EVERY_LEVEL;
-        let below = (f32::MIN, g + 3.0);
-        let above = (g + 3.0, f32::MAX);
-        lay.zones = vec![
-            HordeZone { name: "LANDING BEACH", rect: (-14.0, 14.0, -56.0, -28.0), levels: every },
-            HordeZone { name: "FISHERS' ROW", rect: (-42.0, -14.0, -56.0, -28.0), levels: every },
-            HordeZone { name: "SMUGGLERS' DOCK", rect: (14.0, 42.0, -56.0, -28.0), levels: every },
-            HordeZone { name: "SALT CELLARS", rect: (-70.0, -42.0, -56.0, -28.0), levels: every },
-            HordeZone { name: "THE WIDOW'S HOLD", rect: (42.0, 70.0, -56.0, 0.0), levels: below },
-            HordeZone { name: "THE WIDOW'S DECK", rect: (42.0, 70.0, -56.0, 0.0), levels: above },
-            HordeZone { name: "THE DROWNED LANTERN", rect: (-14.0, 14.0, -28.0, 0.0), levels: every },
-            HordeZone { name: "GALLOWS SQUARE", rect: (-42.0, -14.0, -28.0, 0.0), levels: every },
-            HordeZone { name: "ROPEWALK", rect: (-70.0, -42.0, -28.0, 0.0), levels: every },
-            HordeZone { name: "SHIPWRIGHT'S YARD", rect: (14.0, 42.0, -28.0, 0.0), levels: every },
-            HordeZone { name: "CHAPEL OF THE DROWNED", rect: (-14.0, 14.0, 0.0, 28.0), levels: every },
-            HordeZone { name: "PIRATES' GRAVEYARD", rect: (-42.0, -14.0, 0.0, 28.0), levels: every },
-            HordeZone { name: "MANGROVE BOG", rect: (-70.0, -42.0, 0.0, 56.0), levels: every },
-            HordeZone { name: "GOVERNOR'S MANOR", rect: (14.0, 42.0, 0.0, 28.0), levels: below },
-            HordeZone { name: "GOVERNOR'S STUDY", rect: (14.0, 42.0, 0.0, 28.0), levels: (g + 3.0, g + 7.0) },
-            HordeZone { name: "BLACKWALL FORT", rect: (42.0, 70.0, 0.0, 56.0), levels: every },
-            HordeZone { name: "LIGHTHOUSE POINT", rect: (-14.0, 14.0, 28.0, 56.0), levels: every },
-            HordeZone { name: "SKULL CAVERN", rect: (-42.0, -14.0, 28.0, 56.0), levels: every },
-            HordeZone { name: "WRECKERS' COVE", rect: (14.0, 42.0, 28.0, 56.0), levels: every },
-        ];
-
-        let floors = [
-            Paint::Sand, Paint::Planks, Paint::Planks, Paint::Slate, Paint::Planks, Paint::Planks, Paint::Planks, Paint::Slate, Paint::Planks, Paint::Sand,
-            Paint::Slate, Paint::Leaf, Paint::Shell, Paint::Carpet, Paint::Carpet, Paint::Concrete, Paint::Rock, Paint::Rock, Paint::Sand,
-        ];
-        for (i, (zone, paint)) in lay.zones.clone().iter().zip(floors).enumerate() {
-            let (x0, x1, z0, z1) = zone.rect;
-            let y = if matches!(i, 5 | 14) { f2 } else { g };
-            self.flat(x0, x1, z0, z1, y + 0.002, paint);
-        }
-
-        // The sea walls round the town: rough stone, windows onto the beaches all round.
-        let sea = Paint::Rock;
-        self.zline(&mut lay, v(-70.0, -56.0), v(42.0, -56.0), WALL, &[Window(-62.0, 3, -1.0), Window(-50.0, 3, -1.0), Window(-36.0, 1, -1.0), Window(-22.0, 1, -1.0), Window(-9.0, 0, -1.0), Window(0.0, 0, -1.0), Window(9.0, 0, -1.0), Window(20.0, 2, -1.0), Window(34.0, 2, -1.0)], sea);
-        self.zline(&mut lay, v(-70.0, 56.0), v(42.0, 56.0), WALL + 1.0, &[Window(-62.0, 12, 1.0), Window(-50.0, 12, 1.0), Window(-36.0, 17, 1.0), Window(-22.0, 17, 1.0), Window(-10.0, 16, 1.0), Window(-4.0, 16, 1.0), Window(12.0, 16, 1.0), Window(20.0, 18, 1.0), Window(34.0, 18, 1.0)], sea);
-        self.zline(&mut lay, v(-70.0, -56.0), v(-70.0, 56.0), WALL, &[Window(-42.0, 3, -1.0), Window(-20.0, 8, -1.0), Window(-8.0, 8, -1.0), Window(8.0, 12, -1.0), Window(20.0, 12, -1.0), Window(48.0, 12, -1.0)], sea);
-
-        // The Widow: her hull is the wall on three sides of the hold, gunports for windows,
-        // and her bulwarks stand a man's chest above her deck.
-        let hull = Paint::Wood;
-        let bulwark = UP + 1.2;
-        self.zline(&mut lay, v(70.0, -56.0), v(70.0, 0.0), bulwark, &[Window(-48.0, 4, 1.0), Window(-36.0, 4, 1.0), Window(-24.0, 4, 1.0), Window(-12.0, 4, 1.0)], hull);
-        self.zline(&mut lay, v(42.0, -56.0), v(70.0, -56.0), bulwark, &[Window(50.0, 4, -1.0)], hull);
-        self.zline(&mut lay, v(42.0, -56.0), v(42.0, 0.0), bulwark, &[Door(-42.0, 2.4), Door(-14.0, 2.4)], hull);
-        // Her stern against the fort: solid below the deck, a door onto the rampart above.
-        self.zline(&mut lay, v(42.0, 0.0), v(70.0, 0.0), UP, &[], Paint::Rock);
-        self.on_floor(&mut lay, f2, |w, lay| w.zline(lay, v(42.0, 0.0), v(70.0, 0.0), 3.2, &[Door(64.0, 2.4)], hull));
-
-        // Blackwall Fort's curtain walls: tall dressed stone, windows onto the shingle.
-        let fort = Paint::Concrete;
-        self.zline(&mut lay, v(70.0, 0.0), v(70.0, 56.0), 7.0, &[Window(10.0, 15, 1.0), Window(22.0, 15, 1.0), Window(34.0, 15, 1.0)], fort);
-        self.zline(&mut lay, v(42.0, 56.0), v(70.0, 56.0), 7.0, &[Window(48.0, 15, 1.0), Window(56.0, 15, 1.0)], fort);
-
-        // The town's own walls between the yards: timber palisades, brick, and the cavern's rock.
+        let below = Some((f32::MIN, g + 3.0));
+        let above = Some((g + 3.0, f32::MAX));
+        lay.zones = Self::zones(&[
+            ("LANDING BEACH", None),
+            ("FISHERS' ROW", None),
+            ("SMUGGLERS' DOCK", None),
+            ("SALT CELLARS", None),
+            ("THE WIDOW'S HOLD", below),
+            ("THE WIDOW'S DECK", above),
+            ("THE DROWNED LANTERN", None),
+            ("GALLOWS SQUARE", None),
+            ("ROPEWALK", None),
+            ("SHIPWRIGHT'S YARD", None),
+            ("CHAPEL OF THE DROWNED", None),
+            ("PIRATES' GRAVEYARD", None),
+            ("MANGROVE BOG", None),
+            ("GOVERNOR'S MANOR", below),
+            ("GOVERNOR'S STUDY", Some((g + 3.0, g + 7.0))),
+            ("BLACKWALL FORT", None),
+            ("LIGHTHOUSE POINT", None),
+            ("SKULL CAVERN", None),
+            ("WRECKERS' COVE", None),
+        ]);
+        self.land = Some(Box::new(Land {
+            ground: g,
+            cliff: 5.0,
+            thick: 15.0,
+            beyond: Beyond::Sea,
+            rough: 1.1,
+            humps: 0.5,
+            colors: [[0.52, 0.47, 0.33], [0.66, 0.57, 0.40], [0.27, 0.27, 0.29], [0.20, 0.29, 0.17], [0.70, 0.62, 0.45]],
+            // The hill the skull is carved in, the manor's hill, the crag over the chapel.
+            peaks: vec![(v(-48.0, 62.0), 27.0, 9.0), (v(8.0, 28.0), 20.0, 5.0), (v(-24.0, -10.0), 16.0, 4.0), (v(-108.0, -20.0), 24.0, 7.0), (v(60.0, 40.0), 22.0, 5.0)],
+            ..Default::default()
+        }));
         let pal = Paint::Wood;
         let brick = Paint::Brick;
-        self.zline(&mut lay, v(-42.0, -56.0), v(-42.0, 0.0), WALL, &[Door(-42.0, 2.4), Door(-14.0, 2.4)], brick);
-        self.zline(&mut lay, v(-42.0, 0.0), v(-42.0, 28.0), WALL, &[Door(14.0, 2.4)], pal);
-        self.zline(&mut lay, v(-42.0, 28.0), v(-42.0, 56.0), WALL + 1.0, &[Door(42.0, 2.4)], Paint::Rock);
-        self.zline(&mut lay, v(-14.0, -56.0), v(-14.0, -28.0), WALL, &[Door(-42.0, 2.4)], pal);
-        self.zline(&mut lay, v(-14.0, -28.0), v(-14.0, 0.0), WALL, &[Door(-14.0, 2.4)], brick);
-        self.zline(&mut lay, v(-14.0, 0.0), v(-14.0, 28.0), WALL, &[Door(14.0, 2.4)], Paint::Slate);
-        self.zline(&mut lay, v(-14.0, 28.0), v(-14.0, 56.0), WALL + 1.0, &[Door(42.0, 2.4)], Paint::Rock);
-        self.zline(&mut lay, v(14.0, -56.0), v(14.0, -28.0), WALL, &[Door(-42.0, 2.4)], pal);
-        self.zline(&mut lay, v(14.0, -28.0), v(14.0, 0.0), WALL, &[Door(-14.0, 2.4)], brick);
-        self.zline(&mut lay, v(14.0, 28.0), v(14.0, 56.0), WALL, &[Door(42.0, 2.4)], pal);
-        self.zline(&mut lay, v(-70.0, -28.0), v(-42.0, -28.0), WALL, &[Door(-56.0, 2.4)], brick);
-        self.zline(&mut lay, v(-42.0, -28.0), v(-14.0, -28.0), WALL, &[Door(-28.0, 2.4)], pal);
-        self.zline(&mut lay, v(-14.0, -28.0), v(14.0, -28.0), WALL, &[Door(0.0, 2.4)], brick);
-        self.zline(&mut lay, v(14.0, -28.0), v(42.0, -28.0), WALL, &[Door(28.0, 2.4)], pal);
-        self.zline(&mut lay, v(-70.0, 0.0), v(-42.0, 0.0), WALL, &[Door(-56.0, 2.4)], brick);
-        self.zline(&mut lay, v(-42.0, 0.0), v(-14.0, 0.0), WALL, &[Door(-28.0, 2.4)], Paint::Slate);
-        self.zline(&mut lay, v(-14.0, 0.0), v(14.0, 0.0), WALL, &[Door(0.0, 2.4)], brick);
-        self.zline(&mut lay, v(-42.0, 28.0), v(-14.0, 28.0), WALL + 1.0, &[Door(-28.0, 2.4)], Paint::Rock);
-        self.zline(&mut lay, v(-14.0, 28.0), v(14.0, 28.0), WALL, &[Door(6.0, 2.4)], Paint::Slate);
-        self.zline(&mut lay, v(42.0, 28.0), v(42.0, 56.0), 7.0, &[Door(42.0, 2.4)], fort);
+        let rock = Paint::Rock;
 
-        // The governor's manor: two storeys under a slate roof.
-        let manor = Paint::Cream;
-        let roof_y = 8.6;
-        self.zline(&mut lay, v(14.0, 0.0), v(14.0, 28.0), roof_y, &[Door(14.0, 2.4)], manor);
-        self.zline(&mut lay, v(14.0, 0.0), v(42.0, 0.0), roof_y, &[Door(28.0, 2.4)], manor);
-        self.zline(&mut lay, v(14.0, 28.0), v(42.0, 28.0), roof_y, &[Door(28.0, 2.4)], manor);
-        self.zline(&mut lay, v(42.0, 0.0), v(42.0, 28.0), UP, &[], fort);
-        self.on_floor(&mut lay, f2, |w, lay| w.zline(lay, v(42.0, 0.0), v(42.0, 28.0), roof_y - UP, &[Door(14.0, 2.4)], manor));
-
-        let doors = [
-            (v(-14.0, -42.0), false, (0, 1), 750, false, g),
-            (v(14.0, -42.0), false, (0, 2), 750, true, g),
-            (v(0.0, -28.0), true, (0, 6), 1000, false, g),
-            (v(-42.0, -42.0), false, (1, 3), 1000, true, g),
-            (v(-28.0, -28.0), true, (1, 7), 1000, false, g),
-            (v(28.0, -28.0), true, (2, 9), 1000, false, g),
-            (v(42.0, -42.0), false, (2, 4), 1250, true, g),
-            (v(42.0, -14.0), false, (9, 4), 1250, false, g),
-            (v(-56.0, -28.0), true, (3, 8), 1000, false, g),
-            (v(-14.0, -14.0), false, (6, 7), 1000, false, g),
-            (v(14.0, -14.0), false, (6, 9), 1000, true, g),
-            (v(-42.0, -14.0), false, (7, 8), 1000, false, g),
-            (v(-56.0, 0.0), true, (8, 12), 1250, true, g),
-            (v(-28.0, 0.0), true, (7, 11), 1250, false, g),
-            (v(0.0, 0.0), true, (6, 10), 1250, false, g),
-            (v(28.0, 0.0), true, (9, 13), 1250, false, g),
-            (v(-42.0, 14.0), false, (11, 12), 1250, true, g),
-            (v(-14.0, 14.0), false, (10, 11), 1250, false, g),
-            (v(14.0, 14.0), false, (10, 13), 1250, false, g),
-            (v(43.4, -36.0), true, (4, 5), 1500, false, g),
-            (v(40.6, 4.0), true, (13, 14), 1500, false, g),
-            (v(6.0, 28.0), true, (10, 16), 1500, false, g),
-            (v(-28.0, 28.0), true, (11, 17), 1500, true, g),
-            (v(-42.0, 42.0), false, (12, 17), 1500, false, g),
-            (v(-14.0, 42.0), false, (16, 17), 1500, true, g),
-            (v(14.0, 42.0), false, (16, 18), 1500, false, g),
-            (v(28.0, 28.0), true, (13, 18), 1500, false, g),
-            (v(42.0, 42.0), false, (18, 15), 3000, true, g),
-            (v(64.0, 0.0), true, (5, 15), 3000, false, f2),
-            (v(42.0, 14.0), false, (14, 15), 3000, false, f2),
-        ];
-        for (at, along_x, zones, price, debris, floor) in doors {
-            self.on_floor(&mut lay, floor, |w, lay| w.buy_door(lay, at, along_x, 2.4, zones, price, debris));
-        }
-
-        self.isle_beach(&mut lay, rng);
-        self.isle_fishers(&mut lay, rng);
-        self.isle_dock(&mut lay, rng);
+        // ---- The buildings, each at its own angle on its own patch of ground.
+        // Cellars: a long low salt store under the western cliffs.
+        let cellars = Pose { from: v(-56.0, -42.0), to: v(-92.0, -44.0), yaw: 0.3 };
+        let rect = (-70.0, -42.0, -56.0, -28.0);
+        let m = self.mark(&lay);
+        self.flat(-70.0, -42.0, -56.0, -28.0, g + 0.002, Paint::Slate);
+        self.walls(&mut lay, rect, WALL, Sides { south: &[Window(-62.0, 3, 0.0), Window(-50.0, 3, 0.0)], west: &[Window(-42.0, 3, 0.0)], north: &[Pass(-56.0, 2.4)], east: &[Door(-42.0, 2.4)], ..Default::default() }, brick);
+        self.buy_door(&mut lay, v(-42.0, -42.0), false, 2.4, (1, 3), 1000, true);
         self.isle_cellars(&mut lay);
-        self.isle_widow(&mut lay, f2);
-        self.isle_tavern(&mut lay);
-        self.isle_gallows(&mut lay);
-        self.isle_ropewalk(&mut lay);
-        self.isle_yard(&mut lay);
-        self.isle_chapel(&mut lay);
-        self.isle_graveyard(&mut lay, rng);
-        self.isle_bog(&mut lay, rng);
-        self.isle_manor(&mut lay, f2, roof_y);
-        self.isle_fort(&mut lay, f2);
-        self.isle_lighthouse(&mut lay);
-        self.isle_cavern(&mut lay, rng);
-        self.isle_cove(&mut lay);
-        self.isle_shores(rng);
+        self.erect(&mut lay, m, &[3], rect, cellars);
 
-        self.spawn = Vec2::new(0.0, -44.0);
-        self.waypoints_over(g, (-12.0, 12.0, -54.0, -30.0), 5.0);
+        // The tavern, where the village lanes meet.
+        let tavern = Pose { from: v(0.0, -14.0), to: v(6.0, -40.0), yaw: 0.25 };
+        let rect = (-14.0, 14.0, -28.0, 0.0);
+        let m = self.mark(&lay);
+        self.flat(-14.0, 14.0, -28.0, 0.0, g + 0.002, Paint::Planks);
+        self.walls(&mut lay, rect, WALL, Sides { south: &[Door(0.0, 2.4), Window(6.0, 6, 0.0)], north: &[Pass(0.0, 2.4)], west: &[Door(-14.0, 2.4), Window(-4.5, 6, 0.0)], east: &[Door(-14.0, 2.4)], ..Default::default() }, brick);
+        for (at, along_x, zones, price, debris) in [(v(0.0, -28.0), true, (0, 6), 1000, false), (v(-14.0, -14.0), false, (6, 7), 1000, false), (v(14.0, -14.0), false, (6, 9), 1000, true)] {
+            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        }
+        self.isle_tavern(&mut lay);
+        self.erect(&mut lay, m, &[6], rect, tavern);
+
+        // The ropewalk out west, on the way to the bog.
+        let ropewalk = Pose { from: v(-56.0, -14.0), to: v(-84.0, -2.0), yaw: -0.2 };
+        let rect = (-70.0, -42.0, -28.0, 0.0);
+        let m = self.mark(&lay);
+        self.flat(-70.0, -42.0, -28.0, 0.0, g + 0.002, Paint::Planks);
+        self.walls(&mut lay, rect, WALL, Sides { south: &[Door(-56.0, 2.4)], north: &[Door(-56.0, 2.4)], west: &[Window(-20.0, 8, 0.0), Window(-8.0, 8, 0.0)], east: &[Door(-14.0, 2.4)], ..Default::default() }, pal);
+        for (at, along_x, zones, price, debris) in [(v(-56.0, -28.0), true, (3, 8), 1000, false), (v(-42.0, -14.0), false, (7, 8), 1000, false), (v(-56.0, 0.0), true, (8, 12), 1250, true)] {
+            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        }
+        self.isle_ropewalk(&mut lay);
+        self.erect(&mut lay, m, &[8], rect, ropewalk);
+
+        // The roofless chapel on its knoll in the middle of the island.
+        let chapel = Pose { from: v(0.0, 14.0), to: v(-4.0, 4.0), yaw: -0.35 };
+        let rect = (-14.0, 14.0, 0.0, 28.0);
+        let m = self.mark(&lay);
+        self.flat(-14.0, 14.0, 0.0, 28.0, g + 0.002, Paint::Slate);
+        self.walls(&mut lay, rect, WALL, Sides { south: &[Door(0.0, 2.4), Window(-9.0, 10, 0.0)], north: &[Pass(6.0, 2.4), Window(-10.5, 10, 0.0)], west: &[Door(14.0, 2.4)], east: &[Pass(14.0, 2.4), Window(21.0, 10, 0.0)], ..Default::default() }, Paint::Slate);
+        for (at, along_x, zones, price, debris) in [(v(0.0, 0.0), true, (6, 10), 1250, false), (v(-14.0, 14.0), false, (10, 11), 1250, false)] {
+            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        }
+        self.isle_chapel(&mut lay);
+        self.erect(&mut lay, m, &[10], rect, chapel);
+
+        // The governor's manor: two storeys under a slate roof, and a stair off the terrace at
+        // the back of the study for a quiet way out to the shipyard.
+        let manor = Pose { from: v(28.0, 14.0), to: v(30.0, 38.0), yaw: 0.3 };
+        let rect = (14.0, 42.0, 0.0, 28.0);
+        let roof_y = 8.6;
+        let m = self.mark(&lay);
+        self.flat(14.0, 42.0, 0.0, 28.0, g + 0.002, Paint::Carpet);
+        self.flat(14.0, 39.4, 0.0, 28.0, f2 + 0.002, Paint::Carpet);
+        self.walls(&mut lay, rect, roof_y, Sides { south: &[Door(28.0, 2.4)], north: &[Door(28.0, 2.4), Window(38.8, 13, 0.0)], west: &[Window(16.5, 13, 0.0)], skip: &[3], ..Default::default() }, Paint::Cream);
+        // (The east wall again, by storeys: a window below, the terrace door above.)
+        self.zline(&mut lay, v(42.0, 0.0), v(42.0, 28.0), UP, &[Window(22.0, 13, 1.0)], Paint::Cream);
+        self.on_floor(&mut lay, f2, |w, lay| w.zline(lay, v(42.0, 0.0), v(42.0, 28.0), roof_y - UP, &[Door(14.0, 2.4)], Paint::Cream));
+        self.solid(Aabb::span(Vec3::new(42.2, f2 - 0.25, 11.9), Vec3::new(45.4, f2, 16.0)), Paint::Planks);
+        for (x, z) in [(45.2, 15.8), (45.2, 12.2), (42.5, 15.8)] {
+            self.solid(Aabb::span(Vec3::new(x - 0.15, g, z - 0.15), Vec3::new(x + 0.15, f2 - 0.25, z + 0.15)), Paint::Wood);
+        }
+        self.solid(Aabb::span(Vec3::new(45.3, f2, 11.9), Vec3::new(45.4, f2 + 1.6, 16.0)), Paint::Wood);
+        self.solid(Aabb::span(Vec3::new(42.2, f2, 15.9), Vec3::new(45.4, f2 + 1.6, 16.0)), Paint::Wood);
+        self.steps_z(42.6, 45.2, 11.9, -1.0, g, f2, (Paint::Planks, Paint::Wood), Paint::Dark);
+        for (at, along_x, zones, price, floor) in [(v(28.0, 0.0), true, (10, 13), 1250, g), (v(28.0, 28.0), true, (13, 18), 1500, g), (v(40.6, 4.0), true, (13, 14), 1500, g), (v(42.0, 14.0), false, (14, 9), 1500, f2)] {
+            self.on_floor(&mut lay, floor, |w, lay| w.buy_door(lay, at, along_x, 2.4, zones, price, false));
+        }
+        self.isle_manor(&mut lay, f2, roof_y);
+        self.erect(&mut lay, m, &[13, 14], rect, manor);
+
+        // The Widow, run aground in the lagoon: her hull is the wall of the hold, gunports for
+        // windows, and her bulwarks stand a man's chest above her deck.
+        let widow = Pose { from: v(56.0, -28.0), to: v(62.0, -30.0), yaw: 0.35 };
+        let rect = (42.0, 70.0, -56.0, 0.0);
+        let hull = Paint::Wood;
+        let m = self.mark(&lay);
+        self.flat(42.0, 70.0, -56.0, 0.0, g + 0.002, Paint::Planks);
+        self.flat(44.6, 70.0, -56.0, 0.0, f2 + 0.002, Paint::Planks);
+        self.walls(&mut lay, rect, UP + 1.2, Sides { south: &[Window(50.0, 4, 0.0)], skip: &[1], west: &[Door(-42.0, 2.4), Door(-14.0, 2.4)], east: &[Window(-48.0, 4, 0.0), Window(-36.0, 4, 0.0), Window(-24.0, 4, 0.0), Window(-12.0, 4, 0.0)], ..Default::default() }, hull);
+        // Her stern castle, and the doorway in it onto the gangway.
+        self.zline(&mut lay, v(42.0, 0.0), v(70.0, 0.0), UP, &[], hull);
+        self.on_floor(&mut lay, f2, |w, lay| w.zline(lay, v(42.0, 0.0), v(70.0, 0.0), 3.2, &[Pass(64.0, 2.4)], hull));
+        for (at, along_x, zones, price, debris) in [(v(42.0, -42.0), false, (2, 4), 1250, true), (v(42.0, -14.0), false, (9, 4), 1250, false), (v(43.4, -36.0), true, (4, 5), 1500, false)] {
+            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        }
+        self.isle_widow(&mut lay, f2);
+        self.erect(&mut lay, m, &[4, 5], rect, widow);
+
+        // Blackwall Fort on its headland: curtain walls of dressed stone.
+        let fort = Pose { from: v(56.0, 28.0), to: v(82.0, 48.0), yaw: 0.15 };
+        let rect = (42.0, 70.0, 0.0, 56.0);
+        let stone = Paint::Concrete;
+        let m = self.mark(&lay);
+        self.flat(42.0, 70.0, 0.0, 56.0, g + 0.002, Paint::Concrete);
+        self.walls(&mut lay, rect, 7.0, Sides { skip: &[0], north: &[Window(48.0, 15, 0.0), Window(56.0, 15, 0.0)], west: &[Door(42.0, 2.4)], east: &[Window(10.0, 15, 0.0), Window(22.0, 15, 0.0), Window(34.0, 15, 0.0)], ..Default::default() }, stone);
+        self.zline(&mut lay, v(42.0, 0.0), v(70.0, 0.0), UP, &[], stone);
+        self.on_floor(&mut lay, f2, |w, lay| {
+            w.zline(lay, v(42.0, 0.0), v(70.0, 0.0), 3.2, &[Door(64.0, 2.4)], stone);
+            w.buy_door(lay, v(64.0, 0.0), true, 2.4, (5, 15), 3000, false);
+        });
+        self.buy_door(&mut lay, v(42.0, 42.0), false, 2.4, (18, 15), 3000, true);
+        self.isle_fort(&mut lay, f2);
+        self.erect(&mut lay, m, &[15], rect, fort);
+        // The gangway from the Widow's stern to the fort's rampart, high over the shallows.
+        self.skybridge(&mut lay, 5, (widow.world(v(64.0, 0.2)), crate::collide::turned(Vec2::Y, widow.yaw)), (fort.world(v(64.0, -0.2)), crate::collide::turned(Vec2::NEG_Y, fort.yaw)), f2, Bridge::Rope);
+
+        // ---- The open places.
+        let places: [(u8, Pose); 9] = [
+            (0, Pose { from: v(0.0, -42.0), to: v(-16.0, -82.0), yaw: 0.1 }),
+            (1, Pose { from: v(-28.0, -42.0), to: v(-67.0, -74.0), yaw: -0.35 }),
+            (2, Pose { from: v(28.0, -42.0), to: v(43.0, -76.5), yaw: -0.1 }),
+            (7, Pose { from: v(-28.0, -14.0), to: v(-40.0, -36.0), yaw: -0.35 }),
+            (9, Pose { from: v(28.0, -14.0), to: v(35.0, -14.0), yaw: 0.3 }),
+            (11, Pose { from: v(-28.0, 14.0), to: v(-44.0, 12.0), yaw: -0.5 }),
+            (12, Pose { from: v(-56.0, 28.0), to: v(-94.0, 47.0), yaw: 0.05 }),
+            (16, Pose { from: v(0.0, 42.0), to: v(-5.0, 87.0), yaw: -0.4 }),
+            (18, Pose { from: v(28.0, 42.0), to: v(47.0, 80.0), yaw: 0.28 }),
+        ];
+        for (zone, pose) in places {
+            let m = self.mark(&lay);
+            let paint = match zone {
+                0 => {
+                    self.isle_beach(&mut lay, rng);
+                    Self::wall_buy(&mut lay, v(-13.8, -42.5), Vec2::X, gun::PISTOL, 0, 0);
+                    pal
+                }
+                1 => {
+                    self.isle_fishers(&mut lay, rng);
+                    pal
+                }
+                2 => {
+                    self.isle_dock(&mut lay, rng);
+                    pal
+                }
+                7 => {
+                    self.isle_gallows(&mut lay);
+                    brick
+                }
+                9 => {
+                    self.isle_yard(&mut lay);
+                    pal
+                }
+                11 => {
+                    self.isle_graveyard(&mut lay, rng);
+                    Paint::Slate
+                }
+                12 => {
+                    self.isle_bog(&mut lay, rng);
+                    pal
+                }
+                16 => {
+                    self.isle_lighthouse(&mut lay);
+                    rock
+                }
+                _ => {
+                    self.isle_cove(&mut lay);
+                    rock
+                }
+            };
+            self.back_up(&lay, &m, paint);
+            self.set_down(&mut lay, m, pose);
+        }
+        let at = |zone: u8, x: f32, z: f32| places.iter().find(|p| p.0 == zone).map_or(Vec2::ZERO, |p| p.1.world(v(x, z)));
+        // The cavern, under the skull hill: the altar of bones at its back.
+        let cavern = Pose { from: v(-28.0, 42.0), to: v(-46.0, 60.0), yaw: -0.3 };
+        let m = self.mark(&lay);
+        self.isle_cavern(&mut lay);
+        self.solid(Aabb::span(Vec3::new(-32.5, g - 0.3, 55.8), Vec3::new(-23.5, g + 5.8, 57.0)), rock);
+        lay.altar = Some(self.machine(&mut lay, v(-28.0, 55.8), Vec2::NEG_Y, 17, 0, 0.0));
+        self.back_up(&lay, &m, rock);
+        self.set_down(&mut lay, m, cavern);
+
+        self.clearing(&mut lay, 0, &[(-35.0, -87.0, 9.8), (-27.0, -86.0, 11.0), (-5.0, -86.0, 11.0)]);
+        self.clearing(&mut lay, 0, &[(-17.0, -77.0, 13.0)]);
+        self.clearing(&mut lay, 1, &[(-75.0, -78.0, 12.0), (-62.0, -76.0, 13.0), (-68.0, -66.0, 11.0)]);
+        self.clearing(&mut lay, 2, &[(35.0, -78.0, 12.0), (52.0, -76.0, 12.0)]);
+        self.clearing(&mut lay, 7, &[(-47.0, -38.0, 13.5), (-34.0, -34.0, 13.5)]);
+        self.clearing(&mut lay, 9, &[(30.0, -12.0, 13.0), (41.0, -17.0, 12.0)]);
+        self.clearing(&mut lay, 11, &[(-50.0, 8.0, 13.0), (-39.0, 15.0, 13.5)]);
+        self.clearing(&mut lay, 12, &[(-97.0, 27.0, 13.0), (-91.0, 44.0, 14.5), (-96.0, 62.0, 14.0)]);
+        self.clearing(&mut lay, 16, &[(-12.0, 84.0, 12.5), (2.0, 90.0, 12.5)]);
+        self.clearing(&mut lay, 17, &[(-54.0, 56.0, 12.0), (-42.0, 63.0, 13.5)]);
+        self.clearing(&mut lay, 18, &[(41.0, 82.0, 13.0), (54.0, 78.0, 13.0)]);
+
+        // ---- The ways between: lanes up to doors, and gated trails.
+        self.trail(&mut lay, 1, &[cellars.world(v(-41.5, -42.0)), v(-71.0, -51.0), v(-67.0, -60.0)], 2.6);
+        self.trail(&mut lay, 3, &[cellars.world(v(-56.0, -27.5)), v(-90.0, -24.0), v(-82.0, -21.0), ropewalk.world(v(-56.0, -28.5))], 2.4);
+        self.trail(&mut lay, 0, &[tavern.world(v(0.0, -28.5)), v(0.0, -59.0), v(-9.0, -62.0), v(-13.0, -70.0)], 2.6);
+        self.trail(&mut lay, 7, &[tavern.world(v(-14.5, -14.0)), v(-14.0, -33.0), v(-26.0, -35.0)], 2.6);
+        self.trail(&mut lay, 9, &[tavern.world(v(14.5, -14.0)), v(27.0, -42.0), v(28.0, -31.0), v(31.0, -20.0)], 2.6);
+        self.trail(&mut lay, 6, &[tavern.world(v(0.0, 0.5)), v(15.0, -20.0), v(7.0, -15.0), chapel.world(v(0.0, -0.5))], 2.6);
+        self.trail(&mut lay, 7, &[ropewalk.world(v(-41.5, -14.0)), v(-61.0, -4.0), v(-59.0, -18.0), v(-51.0, -30.0)], 2.6);
+        self.trail(&mut lay, 12, &[ropewalk.world(v(-56.0, 0.5)), v(-88.0, 17.0), v(-95.0, 24.0)], 2.6);
+        self.trail(&mut lay, 11, &[chapel.world(v(-14.5, 14.0)), v(-23.0, 2.0), v(-33.0, 11.0)], 2.6);
+        self.trail(&mut lay, 10, &[chapel.world(v(14.5, 14.0)), v(16.0, 7.0), v(24.0, 11.0), manor.world(v(28.0, -0.5))], 2.6);
+        self.trail(&mut lay, 9, &[widow.world(v(41.5, -14.0)), v(45.0, -13.0)], 2.8);
+        self.trail(&mut lay, 2, &[widow.world(v(41.5, -42.0)), v(38.0, -42.0), v(37.0, -52.0), v(43.0, -62.0), v(44.0, -72.0)], 2.8);
+        self.trail(&mut lay, 9, &[manor.world(v(43.9, 4.6)), v(45.0, 16.0), v(42.0, 6.0), v(39.0, -8.0)], 2.6);
+        self.trail(&mut lay, 18, &[manor.world(v(28.0, 28.5)), v(35.0, 60.0), v(41.0, 72.0)], 2.6);
+        self.trail(&mut lay, 18, &[fort.world(v(41.5, 42.0)), v(63.0, 66.0), v(57.0, 74.0)], 2.8);
+        self.gated(&mut lay, &[v(-32.0, -84.0), v(-40.0, -87.0), v(-48.0, -83.0), v(-55.0, -79.0)], 2.7, 1, (0, 1), 750, false, pal);
+        self.gated(&mut lay, &[v(2.0, -84.0), v(10.0, -79.0), v(19.0, -81.0), v(27.0, -78.0)], 2.7, 1, (0, 2), 750, true, pal);
+        self.gated(&mut lay, &[v(-62.0, -68.0), v(-58.0, -61.0), v(-52.0, -51.0), v(-49.0, -44.0)], 2.7, 1, (1, 7), 1000, false, pal);
+        self.gated(&mut lay, &[v(38.0, -48.0), v(37.0, -40.0), v(37.0, -29.0), v(38.0, -22.0)], 2.7, 1, (2, 9), 1000, false, pal);
+        self.gated(&mut lay, &[v(-38.0, -28.0), v(-34.0, -17.0), v(-41.0, -8.0), v(-46.0, 0.0)], 2.7, 1, (7, 11), 1250, false, rock);
+        self.gated(&mut lay, &[v(42.0, 11.0), v(30.0, 15.0), v(24.5, 16.0)], 2.6, 0, (9, 10), 1250, false, pal);
+        self.gated(&mut lay, &[v(-58.0, 12.0), v(-66.0, 19.0), v(-71.0, 29.0), v(-80.0, 38.0)], 2.7, 1, (11, 12), 1250, true, pal);
+        self.gated(&mut lay, &[v(-40.0, 26.0), v(-37.0, 33.0), v(-42.0, 43.0), v(-46.0, 50.0)], 2.7, 1, (11, 17), 1500, true, rock);
+        self.gated(&mut lay, &[v(-84.0, 54.0), v(-70.0, 60.0), v(-62.0, 57.0)], 2.7, 0, (12, 17), 1500, false, rock);
+        self.gated(&mut lay, &[chapel.world(v(6.0, 28.5)), v(-7.0, 30.0), v(3.0, 40.0), v(-7.0, 53.0), v(-13.0, 64.0), v(-11.0, 76.0)], 2.7, 2, (10, 16), 1500, false, pal);
+        self.gated(&mut lay, &[v(-36.0, 67.0), v(-32.5, 69.0), v(-22.0, 77.0), v(-18.0, 80.0)], 2.7, 1, (17, 16), 1500, true, rock);
+        self.gated(&mut lay, &[v(10.0, 89.0), v(16.0, 84.0), v(26.0, 85.0), v(34.0, 83.0)], 2.7, 1, (16, 18), 1500, false, rock);
+
+        // ---- Where they come from: out of the sea, and through breaches in the cliffs.
+        self.front(&mut lay, 0, v(-41.0, -97.3), v(1.0, -97.3), true, 4, WALL, pal, 26.0);
+        self.front(&mut lay, 2, v(26.0, -91.3), v(56.5, -87.7), true, 3, WALL, pal, 26.0);
+        self.front(&mut lay, 16, v(-17.6, 93.0), v(9.8, 104.6), false, 2, WALL, rock, 22.0);
+        self.front(&mut lay, 18, v(37.5, 96.9), v(65.0, 88.7), false, 2, WALL, rock, 24.0);
+        for (zone, from, to, paint) in [
+            (1, v(-70.0, -78.0), v(-74.0, -95.0), pal),
+            (1, v(-78.0, -76.0), v(-93.0, -80.0), pal),
+            (7, v(-32.0, -40.0), v(-22.0, -51.0), brick),
+            (7, v(-50.0, -36.0), v(-66.0, -35.0), brick),
+            (11, v(-50.0, 12.0), v(-57.0, 26.0), rock),
+            (12, v(-100.0, 28.0), v(-115.0, 24.0), pal),
+            (12, v(-100.0, 62.0), v(-114.0, 69.0), pal),
+            (12, v(-94.0, 66.0), v(-89.0, 81.0), pal),
+            (17, v(-56.0, 58.0), v(-66.0, 71.0), rock),
+            (17, v(-42.0, 66.0), v(-46.0, 81.0), rock),
+        ] {
+            self.breach(&mut lay, zone, from, to, paint);
+        }
+        if let Some(land) = &mut self.land {
+            // The lagoon round the Widow, and the shingle under the fort.
+            let side = widow.world(v(70.0, -28.0));
+            let out = turned(Vec2::X, widow.yaw);
+            land.shores.push(Shore { a: side + out * 2.0, b: side + out * 34.0, r: 32.0 });
+            let side = fort.world(v(70.0, 22.0));
+            let out = turned(Vec2::X, fort.yaw);
+            land.shores.push(Shore { a: side + out * 7.0, b: side + out * 30.0, r: 20.0 });
+        }
+        let roof: Vec<Stroke> = lay.zones[17].open.iter().copied().filter(|s| s.a.distance(v(-46.0, 60.0)) < 27.0).collect();
+
+        self.spawn = at(0, 0.0, -44.0);
         // The Wraithfire Culverin: its parts are on the Widow's deck, in the graveyard and out in
         // the bog; it is put together on the altar of bones in the skull cavern.
-        self.wonder_parts(&mut lay, [(Vec2::new(56.0, -34.0), 5), (Vec2::new(-20.0, 22.0), 11), (Vec2::new(-48.0, 50.0), 12)], (Vec2::new(-28.0, 55.8), 17, Some(Vec2::NEG_Y)));
+        self.wonder_parts(&mut lay, [(widow.world(v(56.0, -34.0)), 5), (at(11, -20.0, 22.0), 11), (at(12, -48.0, 50.0), 12)]);
         self.finish_horde(lay);
+        self.cave_roof(rng, &roof, g + 5.2);
+        self.wilds(rng, &[(PropKind::Palm, 0.9, 1.4), (PropKind::Palm, 1.0, 1.6), (PropKind::Tree, 2.6, 4.2), (PropKind::Bush, 0.9, 1.6), (PropKind::Rock, 1.2, 3.0)], 420, 46);
+        self.isle_shores(rng);
     }
 
     // ---- Small furniture -----------------------------------------------------------------
@@ -1178,24 +1320,10 @@ impl World {
         lay.crates.push(c);
     }
 
-    fn isle_cavern(&mut self, lay: &mut HordeLayout, rng: &mut Rng) {
+    fn isle_cavern(&mut self, lay: &mut HordeLayout) {
         let g = lay.ground;
         // Under the rock: a low ceiling hung with stalactites, a glowing pool, a pirate hoard
         // heaped round the altar of bones.
-        let roof = g + WALL + 1.0;
-        self.decor(Aabb::span(Vec3::new(-42.2, roof, 27.8), Vec3::new(-13.8, roof + 0.6, 56.2)), Paint::Rock);
-        for _ in 0..10 {
-            let p = Vec2::new(rng.range(-41.0, -15.0), rng.range(29.0, 55.0));
-            let s = rng.range(1.5, 4.0);
-            let h = rng.range(0.8, 2.4);
-            self.decor(Aabb::span(Vec3::new(p.x - s, roof + 0.6, p.y - s), Vec3::new(p.x + s, roof + 0.6 + h, p.y + s)), Paint::Rock);
-        }
-        for _ in 0..28 {
-            let p = Vec2::new(rng.range(-41.0, -15.0), rng.range(29.0, 55.0));
-            let len = rng.range(0.4, 1.6);
-            let w = rng.range(0.1, 0.25);
-            self.decor(Aabb::span(Vec3::new(p.x - w, roof - len, p.y - w), Vec3::new(p.x + w, roof, p.y + w)), Paint::Rock);
-        }
         self.flat(-38.0, -30.0, 34.0, 40.0, g + 0.01, Paint::Teal);
         self.flat(-37.5, -30.5, 34.5, 39.5, g + 0.02, Paint::Aether);
         self.lights.push(MapLight { at: Vec3::new(-34.0, g + 1.0, 37.0), paint: Paint::Aether, intensity: 16_000.0, range: 12.0, ..Default::default() });
@@ -1276,19 +1404,19 @@ impl World {
     /// Past the walls: the beaches and the sea, rocks and wrecks on the shoals, and ships at
     /// anchor in the fog.
     fn isle_shores(&mut self, rng: &mut Rng) {
-        let inside = |p: Vec2| p.x.abs() < 92.0 && p.y.abs() < 78.0;
-        for _ in 0..80 {
-            let p = Vec2::new(rng.range(-118.0, 118.0), rng.range(-118.0, 118.0));
-            if inside(p) {
+        // Rocks awash all along the coast.
+        let mut placed = 0;
+        for _ in 0..2000 {
+            let p = Vec2::new(rng.range(-130.0, 130.0), rng.range(-130.0, 130.0));
+            let h = self.height(p.x, p.y);
+            if placed >= 60 || self.rock(p) < 9.0 || h > self.water + 0.2 || h < self.water - 3.0 {
                 continue;
             }
-            let h = self.height(p.x, p.y);
-            let kind = if h > self.water + 0.3 && rng.below(3) == 0 { PropKind::Palm } else { PropKind::Rock };
-            let scale = if kind == PropKind::Rock { rng.range(1.2, 4.0) } else { rng.range(0.9, 1.3) };
-            self.props.push(Prop { kind, pos: Vec3::new(p.x, h - 0.3, p.y), yaw: rng.range(0.0, TAU), scale });
+            self.props.push(Prop { kind: PropKind::Rock, pos: Vec3::new(p.x, h - 0.3, p.y), yaw: rng.range(0.0, TAU), scale: rng.range(1.4, 4.4) });
+            placed += 1;
         }
         // Sea stacks.
-        for (x, z, r, h) in [(-104.0f32, -70.0f32, 4.0f32, 14.0f32), (108.0, 64.0, 5.0, 18.0), (-96.0, 92.0, 3.0, 11.0), (92.0, -96.0, 3.5, 9.0)] {
+        for (x, z, r, h) in [(-124.0f32, -84.0f32, 4.0f32, 14.0f32), (124.0, 84.0, 5.0, 18.0), (-122.0, 104.0, 3.0, 11.0), (100.0, -100.0, 3.5, 9.0)] {
             let base = self.water - 2.0;
             for k in 0..4 {
                 let rr = r * (1.0 - k as f32 * 0.18);
@@ -1296,25 +1424,9 @@ impl World {
             }
         }
         // The fleet: ships at anchor, a couple showing ghost lights.
-        self.ghost_ship(Vec2::new(-20.0, -100.0), true, 38.0, 10.0, true);
-        self.ghost_ship(Vec2::new(104.0, -20.0), false, 34.0, 9.0, false);
-        self.ghost_ship(Vec2::new(-104.0, 24.0), false, 40.0, 11.0, true);
-        self.ghost_ship(Vec2::new(40.0, 100.0), true, 30.0, 8.0, false);
-        // A wreck broken on the rocks off the south-west point, her stern in the air.
-        let w = self.water;
-        for k in 0..6 {
-            let z = -96.0 + k as f32 * 2.0;
-            let x = -96.0 + k as f32 * 1.0;
-            self.decor(Aabb::span(Vec3::new(x - 0.2, w - 1.0, z - 0.2), Vec3::new(x + 0.2, w + 3.0 - k as f32 * 0.3, z + 0.2)), Paint::Wood);
-            self.decor(Aabb::span(Vec3::new(x + 3.8, w - 1.0, z - 0.2), Vec3::new(x + 4.2, w + 3.2 - k as f32 * 0.3, z + 0.2)), Paint::Wood);
-        }
-        self.decor(Aabb::span(Vec3::new(-98.0, w - 1.0, -86.0), Vec3::new(-90.0, w + 4.5, -82.0)), Paint::Wood);
-        self.decor(Aabb::span(Vec3::new(-95.0, w + 4.5, -85.0), Vec3::new(-94.6, w + 14.0, -84.6)), Paint::Wood);
-        // Lanterns on posts along the beach, as if someone still meant to guide ships in.
-        for (x, z) in [(-82.0f32, -68.0f32), (-30.0, -70.0), (26.0, -70.0), (84.0, -44.0), (84.0, 28.0), (-84.0, 30.0), (4.0, 70.0)] {
-            let y = self.height(x, z);
-            self.decor(Aabb::span(Vec3::new(x - 0.07, y, z - 0.07), Vec3::new(x + 0.07, y + 2.8, z + 0.07)), Paint::Wood);
-            self.decor(Aabb::new(Vec3::new(x, y + 2.95, z), Vec3::new(0.18, 0.2, 0.18)), Paint::Green);
-        }
+        self.ghost_ship(Vec2::new(-44.0, -128.0), true, 38.0, 10.0, true);
+        self.ghost_ship(Vec2::new(122.0, -36.0), false, 34.0, 9.0, false);
+        self.ghost_ship(Vec2::new(-130.0, 18.0), false, 40.0, 11.0, true);
+        self.ghost_ship(Vec2::new(36.0, 126.0), true, 30.0, 8.0, false);
     }
 }

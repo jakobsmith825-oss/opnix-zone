@@ -474,6 +474,7 @@ pub fn horde_rules(_seed: u64) -> Rules {
         team_revives: false,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
         forge: None,
         forging: false,

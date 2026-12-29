@@ -563,6 +563,8 @@ impl ForgeMap {
     /// world - collision, navigation, drawing, doors, lights - finds it there. Objects that
     /// move or do something are left for the client to draw on their own ([`Prop::lively`]).
     pub fn build_into(&self, world: &mut World) {
+        // What was worked out for drawing the bare ground no longer holds.
+        world.drawn = Default::default();
         let mut spawns: [Vec<Vec3>; 3] = Default::default();
         for object in &self.objects {
             let Some(prop) = object.prop() else { continue };

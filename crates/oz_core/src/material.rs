@@ -21,7 +21,7 @@ pub struct Surface {
 impl Material {
     pub const fn from_paint(paint: Paint) -> Self {
         match paint {
-            Paint::Wood => Self::Wood,
+            Paint::Wood | Paint::Oak | Paint::Walnut => Self::Wood,
             Paint::Leaf | Paint::LeafLight => Self::Vegetation,
             Paint::Metal | Paint::Steel | Paint::Iron | Paint::Rust | Paint::Copper => Self::Metal,
             _ => Self::Masonry,

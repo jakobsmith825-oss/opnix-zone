@@ -103,6 +103,10 @@ pub struct Rules {
     /// helicopter, round after round (see `extraction`). Set together with `hunt`.
     #[serde(default)]
     pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    #[serde(default)]
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
@@ -121,7 +125,7 @@ pub struct Rules {
 impl Rules {
     /// Can this mode be played on a forged map?
     pub fn takes_forge(&self) -> bool {
-        self.pvp && !self.hunt && !self.ranked && !self.extract
+        self.pvp && !self.battle && !self.hunt && !self.ranked && !self.extract
     }
 }
 
@@ -166,6 +170,12 @@ pub struct MatchState {
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     #[serde(default)]
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    #[serde(default)]
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    #[serde(default)]
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -215,6 +225,9 @@ pub struct MatchState {
     /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
     #[serde(default)]
     pub custom: crate::custom::CustomState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    #[serde(default)]
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -326,6 +339,8 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
     /// Host only: custom games and forged maps.
@@ -422,6 +437,8 @@ pub enum FxEvent {
         head: bool,
         blast: bool,
     },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak {
         player: u8,

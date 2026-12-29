@@ -10,24 +10,28 @@
 //!   pad; round it sit a reed-choked boardwalk, a greenhouse lab, a specimen lab of glowing
 //!   tanks, a pump house and a cold store; beyond them a pipe tunnel, a long glass gallery,
 //!   a hangar, the reed yard and the observatory, whose upper deck holds the reforge.
-//! * **Duskfall Pyramid** - a temple compound in the desert at dusk, round a stepped pyramid
+//! * **Duskfall Pyramid** - a burial valley in the desert at dusk, its canyons winding round a stepped pyramid
 //!   with a passage through its base and the reforge on its summit.
 //!
-//! All are rings of zones, so there is always a way round: a squad can lead husks in a loop
-//! instead of backing into a dead end.
+//! Each is a set of separate buildings, at angles of their own, joined by winding paths cut
+//! through the land (see `sites` and [`super::land`]). There is always a way round: a squad can
+//! lead husks in a loop instead of backing into a dead end.
 //!
 //! Besides the geometry, each map fills in a [`HordeLayout`]: the zones and the doors
 //! between them, barricaded windows (the only way husks get in) and where husks gather outside them, chalk
 //! outlines of weapons for sale, perk machines, the salvage crate's spots, the reforge, the
 //! generator, arc-grate traps and relay beacons. The simulation and the client both read it; nothing here is replicated.
 
+use self::sites::{Sides, Way};
+use super::land::{outside, Beyond, Land, Pose, Stroke};
 use super::{Layout, Prop, PropKind, World};
-use crate::{collide::Aabb, kit::gun, model::Paint, noise, rng::Rng};
+use crate::{collide::Aabb, kit::gun, model::Paint, rng::Rng};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::f32::consts::TAU;
 
 mod hospital;
 mod island;
+mod sites;
 
 /// Wall thickness.
 const T: f32 = 0.4;
@@ -42,29 +46,69 @@ const FOUNDRY_GROUND: f32 = 0.5;
 const FEN_GROUND: f32 = 1.0;
 const NECRO_GROUND: f32 = 0.5;
 
-/// A room (or yard) that opens as a whole. Zone 0 is where the squad starts.
-#[derive(Clone, Debug)]
+/// A place that opens as a whole: a building (or a storey of one), a yard, a clearing, a path.
+/// Zone 0 is where the squad starts.
+#[derive(Clone, Debug, Default)]
 pub struct HordeZone {
     pub name: &'static str,
-    /// (x0, x1, z0, z1).
-    pub rect: (f32, f32, f32, f32),
-    /// The heights it spans, (bottom, top): a storey of a building, or everything.
-    pub levels: (f32, f32),
+    /// Its rooms: rectangles, (x0, x1, z0, z1), each as it was drawn and how it stands.
+    pub rooms: Vec<((f32, f32, f32, f32), Pose)>,
+    /// Its open ground.
+    pub open: Vec<Stroke>,
+    /// The heights it spans, (bottom, top), when it is a storey of a building.
+    pub levels: Option<(f32, f32)>,
+    /// Long walls that its open ground stops at, (from, to, which way is out).
+    pub fronts: Vec<(Vec2, Vec2, Vec2)>,
 }
 
-/// A zone's `levels` when it is the only thing over its patch of ground.
-pub const EVERY_LEVEL: (f32, f32) = (f32::MIN, f32::MAX);
+/// Open ground has ragged edges: this far past them still counts.
+const EDGE: f32 = 0.9;
 
 impl HordeZone {
+    /// How far outside this zone's floor plan `p` is (0 or less inside).
+    pub fn distance(&self, p: Vec2) -> f32 {
+        let rooms = self.rooms.iter().map(|(rect, pose)| outside(*rect, pose.plan(p)));
+        let open = self.open.iter().map(|s| s.distance(p) - EDGE);
+        let past = self.fronts.iter().filter_map(|(a, b, out)| {
+            let along = (*b - *a).normalize_or_zero();
+            let t = (p - *a).dot(along);
+            (-2.0..=a.distance(*b) + 2.0).contains(&t).then_some((p - *a).dot(*out))
+        });
+        rooms.fold(open.fold(f32::MAX, f32::min).max(past.fold(f32::MIN, f32::max)), f32::min)
+    }
+
     /// Is `p` over this zone's floor plan (at any height)?
     pub fn contains(&self, p: Vec2) -> bool {
-        let (x0, x1, z0, z1) = self.rect;
-        p.x >= x0 && p.x <= x1 && p.y >= z0 && p.y <= z1
+        self.distance(p) <= 0.0
+    }
+
+    /// Is `p` over this zone or within `margin` of it?
+    pub fn within(&self, p: Vec2, margin: f32) -> bool {
+        self.distance(p) <= margin
+    }
+
+    /// Is `p` in one of its rooms?
+    fn roofed(&self, p: Vec2) -> bool {
+        self.rooms.iter().any(|(rect, pose)| outside(*rect, pose.plan(p)) <= 0.0)
+    }
+
+    /// The point a fraction (0..1) of the way across the zone, both ways (of its room, else
+    /// across its open ground stroke by stroke, and along each).
+    pub fn point(&self, across: f32, along: f32) -> Vec2 {
+        if let Some(((x0, x1, z0, z1), pose)) = self.rooms.first() {
+            return pose.world(Vec2::new(x0 + (x1 - x0) * across, z0 + (z1 - z0) * along));
+        }
+        let i = ((across.clamp(0.0, 1.0) * self.open.len() as f32) as usize).min(self.open.len().saturating_sub(1));
+        self.open.get(i).map_or(Vec2::ZERO, |s| s.a.lerp(s.b, along))
     }
 
     /// Is `p` in this zone: over its floor plan, and on its storey?
     pub fn holds(&self, p: Vec3) -> bool {
-        self.contains(p.xz()) && p.y >= self.levels.0 && p.y < self.levels.1
+        self.on_level(p.y) && self.contains(p.xz())
+    }
+
+    fn on_level(&self, y: f32) -> bool {
+        self.levels.is_none_or(|(low, high)| y >= low && y < high)
     }
 }
 
@@ -81,12 +125,21 @@ pub struct HordeDoor {
     pub along_x: bool,
 }
 
+impl HordeDoor {
+    /// Straight through the doorway, one way.
+    pub fn normal(&self) -> Vec2 {
+        crate::collide::turned(if self.along_x { Vec2::Y } else { Vec2::X }, self.aabb.yaw)
+    }
+}
+
 /// A window husks tear their way in through. Players board it back up.
 #[derive(Clone, Copy, Debug)]
 pub struct HordeWindow {
     /// Middle of the opening at floor level, in the middle of the wall.
     pub center: Vec3,
     pub along_x: bool,
+    /// How far the wall is turned from that.
+    pub yaw: f32,
     /// Unit vector out of the building (horizontal, x/z).
     pub out: Vec2,
     /// Where a husk stands inside once through, and outside while tearing at the boards.
@@ -104,7 +157,7 @@ impl HordeWindow {
     /// What stops players climbing out (and nothing else).
     pub fn blocker(&self) -> Aabb {
         let half = if self.along_x { Vec3::new(WINDOW * 0.5, 0.0, T * 0.5 + 0.05) } else { Vec3::new(T * 0.5 + 0.05, 0.0, WINDOW * 0.5) };
-        Aabb::span(self.center + Vec3::new(-half.x, SILL - 0.05, -half.z), self.center + Vec3::new(half.x, LINTEL, half.z))
+        Aabb::span(self.center + Vec3::new(-half.x, SILL - 0.05, -half.z), self.center + Vec3::new(half.x, LINTEL, half.z)).turned(self.yaw)
     }
 }
 
@@ -159,11 +212,15 @@ pub struct HordeTrap {
     /// The switch panel.
     pub panel: HordeMachine,
     pub zone: u8,
+    /// The floor is turned this far about its middle.
+    pub yaw: f32,
 }
 
 impl HordeTrap {
     pub fn covers(&self, p: Vec2) -> bool {
         let (x0, x1, z0, z1) = self.floor;
+        let c = Vec2::new(x0 + x1, z0 + z1) * 0.5;
+        let p = c + crate::collide::turned(p - c, -self.yaw);
         p.x >= x0 && p.x <= x1 && p.y >= z0 && p.y <= z1
     }
 }
@@ -206,12 +263,27 @@ pub struct HordeLayout {
 impl HordeLayout {
     /// The zone over a point of the floor plan, if any (the lowest storey, where zones stack).
     pub fn zone_at(&self, p: Vec2) -> Option<u8> {
-        self.zones.iter().position(|z| z.contains(p)).map(|i| i as u8)
+        self.find(p, |_| true)
+    }
+
+    /// The zone `p` is in of those `among`: the room it is in, else the nearest open ground.
+    fn find(&self, p: Vec2, among: impl Fn(&HordeZone) -> bool) -> Option<u8> {
+        let mut best = None;
+        for (i, z) in self.zones.iter().enumerate().filter(|(_, z)| among(z)) {
+            let d = z.distance(p);
+            if d <= 0.0 && z.roofed(p) {
+                return Some(i as u8);
+            }
+            if d <= 0.0 && best.is_none_or(|(least, _)| d < least) {
+                best = Some((d, i as u8));
+            }
+        }
+        best.map(|(_, i)| i)
     }
 
     /// The zone a point is in, storey and all.
     pub fn zone_of(&self, p: Vec3) -> Option<u8> {
-        self.zones.iter().position(|z| z.holds(p)).map(|i| i as u8)
+        self.find(p.xz(), |z| z.on_level(p.y))
     }
 
     /// Every machine on the map: perks, crate spots, the reforge, the generator, trap panels
@@ -254,47 +326,18 @@ enum Cut {
     Pass(f32, f32),
 }
 
-impl World {
-    pub(super) fn horde_height(&self, x: f32, z: f32) -> f32 {
-        let seed = self.recipe.seed;
-        match self.recipe.layout {
-            Layout::Blackfen => {
-                // The station stands on a raised pad; outside it the fen sinks into black pools.
-                let d = (x - 7.0).abs() - 51.0;
-                let e = (z + 4.0).abs() - 48.0;
-                let out = d.max(e).max(0.0);
-                let pools = noise::fbm(seed ^ 0xfe7, x * 0.06, z * 0.06, 3);
-                let sink = (out / 8.0).clamp(0.0, 1.0);
-                FEN_GROUND - sink * (1.0 + 1.6 * (pools + 0.3).max(0.0)) + 0.25 * sink * noise::value(seed ^ 0x51, x * 0.2, z * 0.2)
-            }
-            Layout::Necropolis => {
-                // The temple compound sits on a levelled pad; past it the dunes roll up.
-                let out = (x.abs() - 50.0).max(z.abs() - 50.0).max(0.0);
-                let rise = (out / 22.0).clamp(0.0, 1.0);
-                let dunes = (noise::fbm(seed ^ 0xd00e, x * 0.03, z * 0.045, 3) * 0.5 + 0.5).clamp(0.0, 1.0);
-                NECRO_GROUND + rise * rise * (0.8 + 5.0 * dunes) + 0.12 * rise * noise::value(seed ^ 0x5a, x * 0.25, z * 0.25)
-            }
-            Layout::Isle => {
-                // Inside the town walls the ground is level; outside, a beach runs down into
-                // the black water, with rocks and shoals further out.
-                let out = (x.abs() - 71.5).max(z.abs() - 57.5).max(0.0);
-                let shore = out.min(20.0) * 0.08 + (out - 20.0).max(0.0) * 0.22;
-                let lumps = (out / 10.0).clamp(0.0, 1.0) * 0.35 * noise::fbm(seed ^ 0x15e, x * 0.05, z * 0.05, 3);
-                (island::ISLE_GROUND - shore + lumps).max(-3.5)
-            }
-            Layout::Hospital => {
-                // The hospital's lawns are level; past the fence the hill falls away in hummocks.
-                let out = (x.abs() - 62.0).max(z.abs() - 50.0).max(0.0);
-                let fall = (out / 18.0).clamp(0.0, 1.0);
-                hospital::HOSPITAL_GROUND - fall * 1.2 + fall * 1.6 * noise::fbm(seed ^ 0x405, x * 0.04, z * 0.04, 3)
-            }
-            _ => {
-                let out = ((x - 17.0).abs() - 46.0).max((z - 12.0).abs() - 63.0).max(0.0);
-                FOUNDRY_GROUND + (out / 12.0).clamp(0.0, 1.0) * 0.6 * noise::fbm(seed ^ 0xc1d, x * 0.05, z * 0.05, 2)
-            }
-        }
+/// Ground height of a horde map's play area.
+pub(super) fn ground(layout: Layout) -> f32 {
+    match layout {
+        Layout::Blackfen => FEN_GROUND,
+        Layout::Necropolis => NECRO_GROUND,
+        Layout::Isle => island::ISLE_GROUND,
+        Layout::Hospital => hospital::HOSPITAL_GROUND,
+        _ => FOUNDRY_GROUND,
     }
+}
 
+impl World {
     /// A straight wall from `a` to `b` (along one axis), `h` tall, with its cuts. Windows and
     /// doors are recorded in `lay`.
     fn zline(&mut self, lay: &mut HordeLayout, a: Vec2, b: Vec2, h: f32, cuts: &[Cut], paint: Paint) {
@@ -311,7 +354,7 @@ impl World {
                     let center = if along_x { Vec3::new(at, g, across) } else { Vec3::new(across, g, at) };
                     let n = if along_x { Vec2::new(0.0, out) } else { Vec2::new(out, 0.0) };
                     let n3 = Vec3::new(n.x, 0.0, n.y);
-                    lay.windows.push(HordeWindow { center, along_x, out: n, inside: center - n3 * 1.0, outside: center + n3 * 1.1, zone, spawn: center + n3 * 1.1, spread: 0.0 });
+                    lay.windows.push(HordeWindow { center, along_x, yaw: 0.0, out: n, inside: center - n3 * 1.0, outside: center + n3 * 1.1, zone, spawn: center + n3 * 1.1, spread: 0.0 });
                     // A caged lamp over the inside of every window, so the way they come in
                     // reads at a glance in the dark.
                     let lamp = center - n3 * (T * 0.5 + 0.06) + Vec3::Y * (LINTEL + 0.22);
@@ -405,7 +448,7 @@ impl World {
             self.flat(a.0, b.0, a.1, b.1, g + 0.014, Paint::Gold);
         }
         let panel = self.machine(lay, back, facing, zone, 0, 0.0);
-        lay.traps.push(HordeTrap { floor, panel, zone });
+        lay.traps.push(HordeTrap { floor, panel, zone, yaw: 0.0 });
     }
 
     /// A relay beacon: a squat transmitter against the wall at `back`, on a floor at `floor`.
@@ -469,137 +512,136 @@ impl World {
         }
     }
 
-    /// Cinder Works: the foundry compound.
+    /// Cinder Works: a foundry scattered along an ash valley: halls at every angle with lanes cut
+    /// through the slag between them, and the yard, the dock and the rail siding out in the open.
     pub(super) fn cinder_works(&mut self, rng: &mut Rng) {
         let g = FOUNDRY_GROUND;
         let mut lay = HordeLayout { name: "CINDER WORKS", ground: g, ..Default::default() };
-        use Cut::{Door, Window};
+        use Cut::{Door, Pass, Window};
         let v = Vec2::new;
-        lay.zones = vec![
-            HordeZone { name: "COURTYARD", rect: (-12.0, 12.0, -12.0, 10.0), levels: EVERY_LEVEL },
-            HordeZone { name: "WAREHOUSE", rect: (-22.0, 14.0, 10.0, 32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "OFFICES", rect: (12.0, 32.0, -12.0, 8.0), levels: EVERY_LEVEL },
-            HordeZone { name: "FURNACE HALL", rect: (14.0, 44.0, 8.0, 32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "LOADING DOCK", rect: (-22.0, 12.0, -32.0, -12.0), levels: EVERY_LEVEL },
-            HordeZone { name: "ROLLING MILL", rect: (-26.0, 60.0, 32.0, 44.0), levels: EVERY_LEVEL },
-            HordeZone { name: "SCRAP YARD", rect: (44.0, 60.0, -32.0, 32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "CABLE TUNNEL", rect: (-26.0, -22.0, -32.0, 32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "RAIL SIDING", rect: (-26.0, 60.0, -48.0, -32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "CASTING FLOOR", rect: (14.0, 60.0, 44.0, 72.0), levels: EVERY_LEVEL },
-        ];
+        lay.zones = Self::zones(&["COURTYARD", "WAREHOUSE", "OFFICES", "FURNACE HALL", "LOADING DOCK", "ROLLING MILL", "SCRAP YARD", "CABLE TUNNEL", "RAIL SIDING", "CASTING FLOOR"].map(|n| (n, None)));
+        self.land = Some(Box::new(Land {
+            ground: g,
+            cliff: 5.0,
+            thick: 16.0,
+            beyond: Beyond::Hills,
+            rough: 1.2,
+            humps: 0.5,
+            colors: [[0.30, 0.27, 0.24], [0.38, 0.33, 0.28], [0.24, 0.22, 0.22], [0.27, 0.23, 0.18], [0.22, 0.20, 0.18]],
+            peaks: vec![(v(-8.0, 44.0), 16.0, 5.0), (v(-100.0, -60.0), 34.0, 11.0), (v(60.0, -48.0), 20.0, 6.0), (v(-60.0, 92.0), 30.0, 9.0)],
+            ..Default::default()
+        }));
         let brick = Paint::Brick;
         let sheet = Paint::Steel;
         let fence = Paint::Iron;
-        // Floors: cracked concrete outside, boards and plate indoors.
-        let floors = [Paint::Rock, Paint::Concrete, Paint::Wood, Paint::Iron, Paint::Rock, Paint::Concrete, Paint::Sand, Paint::Steel, Paint::Rock, Paint::Iron];
-        for (zone, paint) in lay.zones.clone().iter().zip(floors) {
-            let (x0, x1, z0, z1) = zone.rect;
-            self.flat(x0, x1, z0, z1, g + 0.002, paint);
-        }
+        let yard = Pose { from: v(0.0, -1.0), to: v(0.0, -4.0), yaw: 0.15 };
+        let warehouse = Pose { from: v(-4.0, 21.0), to: v(-38.0, 30.0), yaw: 0.35 };
+        let offices = Pose { from: v(22.0, -2.0), to: v(38.0, -12.0), yaw: -0.3 };
+        let hall = Pose { from: v(29.0, 20.0), to: v(32.0, 28.0), yaw: 0.2 };
+        let dock = Pose { from: v(-5.0, -22.0), to: v(-32.0, -36.0), yaw: -0.3 };
+        let mill = Pose { from: v(17.0, 38.0), to: v(-14.0, 74.0), yaw: -0.1 };
+        let scrap = Pose { from: v(52.0, 0.0), to: v(80.0, -1.0), yaw: 0.08 };
+        let tunnel = Pose { from: v(-24.0, 0.0), to: v(-80.0, 14.0), yaw: 0.08 };
+        let siding = Pose { from: v(17.0, -40.0), to: v(12.0, -80.0), yaw: 0.06 };
+        let casting = Pose { from: v(37.0, 58.0), to: v(64.0, 72.0), yaw: -0.35 };
 
-        // The old core: courtyard, warehouse, offices, furnace hall, loading dock.
-        self.zline(&mut lay, v(-22.0, 10.0), v(14.0, 10.0), 6.5, &[Door(0.0, 2.4), Window(-19.0, 1, -1.0), Window(-15.0, 1, -1.0)], brick);
-        self.zline(&mut lay, v(12.0, -12.0), v(12.0, 10.0), 4.5, &[Door(-2.0, 2.4)], brick);
-        self.zline(&mut lay, v(14.0, 8.0), v(14.0, 32.0), 9.0, &[Door(21.0, 2.4)], sheet);
-        self.zline(&mut lay, v(12.0, 8.0), v(44.0, 8.0), 9.0, &[Door(19.0, 2.4), Window(36.0, 3, -1.0), Window(41.0, 3, -1.0)], brick);
-        self.zline(&mut lay, v(-22.0, -12.0), v(32.0, -12.0), 4.5, &[Door(0.0, 2.4), Window(-19.0, 4, 1.0), Window(-15.0, 4, 1.0), Window(22.0, 2, -1.0)], brick);
-        self.zline(&mut lay, v(-12.0, -12.0), v(-12.0, 10.0), 4.5, &[Window(-7.0, 0, -1.0), Window(-1.0, 0, -1.0), Window(5.0, 0, -1.0)], brick);
-        self.zline(&mut lay, v(32.0, -12.0), v(32.0, 8.0), 4.0, &[Window(-2.0, 2, 1.0)], brick);
-        self.zline(&mut lay, v(12.0, -32.0), v(12.0, -12.0), 4.5, &[Window(-26.0, 4, 1.0)], brick);
-        // The sealed nook where four buildings meet.
-        self.solid(Aabb::span(Vec3::new(12.0, g, 8.0), Vec3::new(14.0, g + 6.5, 10.0)), brick);
-        // The cable tunnel down the west side.
-        self.zline(&mut lay, v(-22.0, -32.0), v(-22.0, -12.0), 4.5, &[Door(-22.0, 2.4)], brick);
-        self.zline(&mut lay, v(-22.0, -12.0), v(-22.0, 10.0), 4.5, &[], Paint::Concrete);
-        self.zline(&mut lay, v(-22.0, 10.0), v(-22.0, 32.0), 6.5, &[Door(21.0, 2.4)], sheet);
-        self.zline(&mut lay, v(-26.0, -48.0), v(-26.0, -32.0), 4.0, &[Window(-40.0, 8, -1.0)], fence);
-        self.zline(&mut lay, v(-26.0, -32.0), v(-26.0, 32.0), 4.0, &[Window(-24.0, 7, -1.0), Window(-8.0, 7, -1.0), Window(8.0, 7, -1.0), Window(24.0, 7, -1.0)], Paint::Concrete);
-        self.zline(&mut lay, v(-26.0, 32.0), v(-26.0, 44.0), 7.5, &[Window(38.0, 5, -1.0)], sheet);
-        // The rolling mill along the north.
-        self.zline(&mut lay, v(-26.0, 32.0), v(-22.0, 32.0), 7.5, &[Door(-24.0, 2.4)], sheet);
-        self.zline(&mut lay, v(-22.0, 32.0), v(14.0, 32.0), 7.5, &[Door(-4.0, 2.4)], sheet);
-        self.zline(&mut lay, v(14.0, 32.0), v(44.0, 32.0), 9.0, &[Door(24.0, 2.4)], brick);
-        self.zline(&mut lay, v(44.0, 32.0), v(60.0, 32.0), 7.5, &[Door(52.0, 2.4)], sheet);
-        self.zline(&mut lay, v(-26.0, 44.0), v(14.0, 44.0), 7.5, &[Window(-20.0, 5, 1.0), Window(-8.0, 5, 1.0), Window(4.0, 5, 1.0)], sheet);
-        self.zline(&mut lay, v(14.0, 44.0), v(60.0, 44.0), 10.0, &[Door(36.0, 2.4), Door(54.0, 2.4)], brick);
-        // The east edge: siding, scrap yard, mill end, casting floor.
-        self.zline(&mut lay, v(60.0, -48.0), v(60.0, -32.0), 4.0, &[Window(-40.0, 8, 1.0)], fence);
-        self.zline(&mut lay, v(60.0, -32.0), v(60.0, 32.0), 4.0, &[Window(-20.0, 6, 1.0), Window(0.0, 6, 1.0), Window(20.0, 6, 1.0)], fence);
-        self.zline(&mut lay, v(60.0, 32.0), v(60.0, 44.0), 7.5, &[Window(38.0, 5, 1.0)], sheet);
-        self.zline(&mut lay, v(60.0, 44.0), v(60.0, 72.0), 10.0, &[Window(58.0, 9, 1.0)], brick);
-        // The scrap yard's west fence, and the furnace hall's east wall.
-        self.zline(&mut lay, v(44.0, -32.0), v(44.0, 8.0), 4.0, &[Window(-20.0, 6, -1.0), Window(-4.0, 6, -1.0)], fence);
-        self.zline(&mut lay, v(44.0, 8.0), v(44.0, 32.0), 9.0, &[Door(26.0, 2.4)], brick);
-        // The rail siding along the south.
-        self.zline(&mut lay, v(-26.0, -32.0), v(-22.0, -32.0), 4.0, &[Door(-24.0, 2.4)], fence);
-        self.zline(&mut lay, v(-22.0, -32.0), v(12.0, -32.0), 4.5, &[Door(-10.0, 2.4)], brick);
-        self.zline(&mut lay, v(12.0, -32.0), v(44.0, -32.0), 4.0, &[Window(22.0, 8, 1.0), Window(36.0, 8, 1.0)], fence);
-        self.zline(&mut lay, v(44.0, -32.0), v(60.0, -32.0), 4.0, &[Door(52.0, 2.4)], fence);
-        self.zline(&mut lay, v(-26.0, -48.0), v(60.0, -48.0), 4.0, &[Window(-16.0, 8, -1.0), Window(4.0, 8, -1.0), Window(24.0, 8, -1.0), Window(46.0, 8, -1.0)], fence);
-        // The casting floor, last of all.
-        self.zline(&mut lay, v(14.0, 44.0), v(14.0, 72.0), 10.0, &[Window(52.0, 9, -1.0), Window(64.0, 9, -1.0)], brick);
-        self.zline(&mut lay, v(14.0, 72.0), v(60.0, 72.0), 10.0, &[Window(24.0, 9, 1.0), Window(40.0, 9, 1.0), Window(52.0, 9, 1.0)], brick);
-
-        // Buyable ways through: the core first, then out to the ring round it, then the casting floor.
-        let doors = [
-            (v(0.0, 10.0), true, (0, 1), 750, false),
-            (v(12.0, -2.0), false, (0, 2), 750, true),
-            (v(0.0, -12.0), true, (0, 4), 1000, false),
-            (v(14.0, 21.0), false, (1, 3), 1000, false),
-            (v(19.0, 8.0), true, (2, 3), 1000, true),
-            (v(-22.0, -22.0), false, (4, 7), 1000, true),
-            (v(-22.0, 21.0), false, (1, 7), 1000, false),
-            (v(-4.0, 32.0), true, (1, 5), 1250, false),
-            (v(24.0, 32.0), true, (3, 5), 1250, false),
-            (v(44.0, 26.0), false, (3, 6), 1250, true),
-            (v(-24.0, 32.0), true, (7, 5), 1000, false),
-            (v(-24.0, -32.0), true, (7, 8), 1000, true),
-            (v(-10.0, -32.0), true, (4, 8), 1250, false),
-            (v(52.0, -32.0), true, (8, 6), 1250, true),
-            (v(52.0, 32.0), true, (6, 5), 1000, false),
-            (v(36.0, 44.0), true, (5, 9), 1500, false),
-            (v(54.0, 44.0), true, (5, 9), 1500, true),
+        // ---- The halls, each with its floor, its walls, its doors, its roof and what is in it.
+        let halls: [(u8, Pose, (f32, f32, f32, f32), f32, Paint, Paint, Sides, &[Way]); 6] = [
+            (1, warehouse, (-22.0, 14.0, 10.0, 32.0), 6.5, brick, Paint::Concrete,
+                Sides { south: &[Window(-19.0, 1, 0.0), Window(-15.0, 1, 0.0), Door(0.0, 2.4)], north: &[Window(-12.5, 1, 0.0), Pass(-4.0, 2.4)], west: &[Pass(21.0, 2.4)], east: &[Pass(21.0, 2.4)], ..Default::default() },
+                &[(v(0.0, 10.0), true, (0, 1), 750, false)]),
+            (2, offices, (12.0, 32.0, -12.0, 8.0), 4.0, brick, Paint::Wood,
+                Sides { south: &[Window(22.0, 2, 0.0), Window(28.5, 2, 0.0)], north: &[Pass(20.5, 2.4)], west: &[Door(-2.0, 2.4)], east: &[Window(-2.0, 2, 0.0)], ..Default::default() },
+                &[(v(12.0, -2.0), false, (0, 2), 750, true)]),
+            (3, hall, (14.0, 44.0, 8.0, 32.0), 9.0, brick, Paint::Iron,
+                Sides { south: &[Door(19.0, 2.4), Window(36.0, 3, 0.0), Window(41.0, 3, 0.0)], north: &[Pass(24.0, 2.4)], west: &[Door(21.0, 2.4)], east: &[Door(26.0, 2.4)], ..Default::default() },
+                &[(v(19.0, 8.0), true, (2, 3), 1000, true), (v(14.0, 21.0), false, (1, 3), 1000, false), (v(44.0, 26.0), false, (6, 3), 1250, true)]),
+            (5, mill, (-26.0, 60.0, 32.0, 44.0), 7.5, sheet, Paint::Concrete,
+                Sides { south: &[Door(-24.0, 2.4), Door(-4.0, 2.4), Door(24.0, 2.4)], north: &[Window(-20.0, 5, 0.0), Window(-8.0, 5, 0.0), Window(4.0, 5, 0.0), Window(36.0, 5, 0.0)], west: &[Window(38.0, 5, 0.0)], east: &[Pass(38.0, 2.4)], ..Default::default() },
+                &[(v(-24.0, 32.0), true, (7, 5), 1000, false), (v(-4.0, 32.0), true, (1, 5), 1250, false), (v(24.0, 32.0), true, (3, 5), 1250, false)]),
+            (7, tunnel, (-26.0, -22.0, -32.0, 32.0), 4.0, Paint::Concrete, Paint::Steel,
+                Sides { south: &[Door(-24.0, 2.4)], north: &[Pass(-24.0, 2.4)], west: &[Window(-24.0, 7, 0.0), Window(-8.0, 7, 0.0), Window(8.0, 7, 0.0), Window(24.0, 7, 0.0)], east: &[Door(-22.0, 2.4), Door(21.0, 2.4)], ..Default::default() },
+                &[(v(-24.0, -32.0), true, (8, 7), 1000, true), (v(-22.0, -22.0), false, (4, 7), 1000, true), (v(-22.0, 21.0), false, (1, 7), 1000, false)]),
+            (9, casting, (14.0, 60.0, 44.0, 72.0), 10.0, brick, Paint::Iron,
+                Sides { south: &[Door(36.0, 2.4), Window(50.0, 9, 0.0)], north: &[Window(24.0, 9, 0.0), Window(40.0, 9, 0.0), Window(52.0, 9, 0.0)], west: &[Door(49.0, 2.4)], east: &[Window(58.0, 9, 0.0)], ..Default::default() },
+                &[(v(36.0, 44.0), true, (5, 9), 1500, false), (v(14.0, 49.0), false, (5, 9), 1500, true)]),
         ];
-        for (at, along_x, zones, price, debris) in doors {
-            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        for (zone, pose, rect, h, wall, floor, sides, ways) in halls {
+            let m = self.mark(&lay);
+            self.hall(&mut lay, rect, h, (wall, floor, Paint::Rust), sides, ways, false);
+            match zone {
+                1 => self.foundry_warehouse(&mut lay, rng),
+                2 => self.foundry_offices(&mut lay, rng),
+                3 => self.foundry_furnace(&mut lay, rng),
+                5 => self.foundry_mill(&mut lay),
+                7 => self.foundry_tunnel(&mut lay),
+                _ => self.foundry_casting(&mut lay),
+            }
+            self.erect(&mut lay, m, &[zone], rect, pose);
         }
 
-        // Roofs: decor only (nothing climbs up there), with skylights over the furnace.
-        self.decor(Aabb::span(Vec3::new(-22.2, g + 6.5, 9.8), Vec3::new(14.2, g + 6.75, 32.2)), Paint::Iron);
-        self.decor(Aabb::span(Vec3::new(11.8, g + 4.0, -12.2), Vec3::new(32.2, g + 4.25, 8.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(13.8, g + 9.0, 7.8), Vec3::new(44.2, g + 9.3, 32.2)), Paint::Iron);
-        self.decor(Aabb::span(Vec3::new(-26.2, g + 4.0, -32.2), Vec3::new(-21.8, g + 4.2, 32.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(-26.2, g + 7.5, 31.8), Vec3::new(60.2, g + 7.75, 44.2)), Paint::Iron);
-        self.decor(Aabb::span(Vec3::new(13.8, g + 10.0, 43.8), Vec3::new(60.2, g + 10.3, 72.2)), Paint::Dark);
-        // Roof trusses in the warehouse, the hall and the mill.
-        for x in [-16.0, -8.0, 0.0, 8.0] {
-            self.decor(Aabb::span(Vec3::new(x - 0.12, g + 5.9, 10.0), Vec3::new(x + 0.12, g + 6.5, 32.0)), Paint::Dark);
+        // ---- Out in the open.
+        for (zone, pose, paint) in [(0u8, yard, brick), (4, dock, brick), (6, scrap, fence), (8, siding, brick)] {
+            let m = self.mark(&lay);
+            match zone {
+                0 => {
+                    self.foundry_courtyard(&mut lay, rng);
+                    Self::wall_buy(&mut lay, v(11.8, -1.0), Vec2::NEG_X, gun::PISTOL, 0, 0);
+                    // Where the Cinder Heart is forged.
+                    lay.altar = Some(self.machine(&mut lay, v(1.5, 9.8), Vec2::NEG_Y, 0, 0, 0.0));
+                }
+                4 => self.foundry_dock(&mut lay, rng),
+                6 => self.foundry_yard(&mut lay),
+                _ => self.foundry_siding(&mut lay),
+            }
+            self.back_up(&lay, &m, paint);
+            self.set_down(&mut lay, m, pose);
         }
-        for x in [20.0, 26.0, 32.0, 38.0] {
-            self.decor(Aabb::span(Vec3::new(x - 0.15, g + 8.2, 8.0), Vec3::new(x + 0.15, g + 9.0, 32.0)), Paint::Dark);
-        }
-        for k in 0..8 {
-            let x = -20.0 + k as f32 * 11.0;
-            self.decor(Aabb::span(Vec3::new(x - 0.15, g + 6.9, 32.0), Vec3::new(x + 0.15, g + 7.5, 44.0)), Paint::Dark);
+        self.clearing(&mut lay, 0, &[(-3.0, -5.0, 14.0), (4.0, -3.0, 13.5)]);
+        self.clearing(&mut lay, 4, &[(-42.0, -31.0, 11.5), (-31.0, -37.0, 13.5), (-22.0, -40.0, 11.5)]);
+        self.clearing(&mut lay, 6, &[(77.0, -28.0, 10.5), (81.0, -8.0, 11.5), (79.0, 10.0, 10.5), (82.0, 27.0, 10.5)]);
+        self.clearing(&mut lay, 8, &[(-27.0, -77.5, 11.8), (12.0, -80.0, 11.8), (51.0, -82.3, 11.8)]);
+
+        // ---- The ways between them.
+        let out = |pose: Pose, x: f32, z: f32| pose.world(v(x, z));
+        self.trail(&mut lay, 0, &[v(-9.0, -1.0), v(-21.0, 3.0), v(-33.0, 5.0), out(warehouse, 0.0, 9.5)], 2.8);
+        self.trail(&mut lay, 0, &[v(10.0, -6.0), v(19.0, -15.0), out(offices, 11.5, -2.0)], 2.8);
+        self.trail(&mut lay, 1, &[out(warehouse, 14.5, 21.0), v(-9.0, 19.0), v(3.0, 29.0), out(hall, 13.5, 21.0)], 2.6);
+        self.trail(&mut lay, 1, &[out(warehouse, -4.0, 32.5), v(-29.0, 50.0), v(-36.0, 56.0), out(mill, -4.0, 31.5)], 2.6);
+        self.trail(&mut lay, 1, &[out(warehouse, -22.5, 21.0), v(-65.0, 41.0), v(-69.0, 34.0), out(tunnel, -21.5, 21.0)], 2.6);
+        self.trail(&mut lay, 2, &[out(offices, 20.5, 8.5), v(30.0, 6.0), v(20.0, 9.0), out(hall, 19.0, 7.5)], 2.6);
+        self.trail(&mut lay, 3, &[out(hall, 24.0, 32.5), v(26.0, 50.0), v(10.0, 53.0), v(-2.0, 59.0), out(mill, 24.0, 31.5)], 2.6);
+        self.trail(&mut lay, 4, &[v(-46.0, -30.0), v(-57.0, -27.0), v(-64.0, -14.0), out(tunnel, -21.5, -22.0)], 2.6);
+        self.trail(&mut lay, 7, &[out(tunnel, -24.0, 32.5), v(-76.0, 56.0), v(-64.0, 55.0), out(mill, -24.0, 31.5)], 2.6);
+        self.trail(&mut lay, 8, &[v(-32.0, -77.0), v(-54.0, -74.0), v(-70.0, -58.0), v(-86.0, -46.0), v(-83.0, -30.0), out(tunnel, -24.0, -32.5)], 2.8);
+        self.trail(&mut lay, 6, &[out(hall, 44.5, 26.0), v(57.0, 30.0), v(64.0, 21.0), v(76.0, 20.0)], 2.8);
+        self.trail(&mut lay, 5, &[out(mill, 60.5, 38.0), v(36.0, 75.0), v(36.0, 62.0), out(casting, 13.5, 49.0)], 2.8);
+        self.trail(&mut lay, 5, &[v(36.0, 66.0), v(37.0, 53.0), v(46.0, 44.5), v(58.0, 47.0), out(casting, 36.0, 43.5)], 2.8);
+        self.gated(&mut lay, &[v(-8.0, -12.0), v(-13.0, -21.0), v(-11.0, -29.0), v(-19.0, -36.0)], 2.8, 1, (0, 4), 1000, false, brick);
+        self.gated(&mut lay, &[v(-29.0, -44.0), v(-31.0, -55.0), v(-22.0, -61.0), v(-20.0, -70.0)], 2.8, 1, (4, 8), 1250, false, brick);
+        self.gated(&mut lay, &[v(56.0, -80.0), v(70.0, -73.0), v(71.0, -57.0), v(79.0, -46.0), v(78.0, -34.0)], 2.8, 1, (8, 6), 1250, true, fence);
+        self.gated(&mut lay, &[v(81.0, 32.0), v(80.0, 44.0), v(70.0, 47.0), v(61.0, 45.0)], 2.8, 1, (6, 5), 1000, false, fence);
+
+        // ---- Where they come from.
+        self.front(&mut lay, 8, v(-22.0, -88.0), v(46.0, -92.1), true, 5, 4.0, fence, 0.0);
+        for (zone, from, to, paint) in [
+            (0u8, v(-10.0, -8.0), v(-27.0, -10.0), brick),
+            (0, v(2.0, -12.0), v(4.0, -31.0), brick),
+            (0, v(4.0, 4.0), v(10.0, 17.0), brick),
+            (4, v(-36.0, -44.0), v(-48.0, -53.0), brick),
+            (4, v(-38.0, -28.0), v(-43.0, -12.0), brick),
+            (6, v(82.0, -26.0), v(97.0, -30.0), fence),
+            (6, v(86.0, -4.0), v(101.0, -2.0), fence),
+            (6, v(86.0, 28.0), v(101.0, 31.0), fence),
+        ] {
+            self.breach(&mut lay, zone, from, to, paint);
         }
 
-        self.foundry_courtyard(&mut lay, rng);
-        self.foundry_warehouse(&mut lay, rng);
-        self.foundry_offices(&mut lay, rng);
-        self.foundry_furnace(&mut lay, rng);
-        self.foundry_dock(&mut lay, rng);
-        self.foundry_mill(&mut lay);
-        self.foundry_yard(&mut lay);
-        self.foundry_tunnel(&mut lay);
-        self.foundry_siding(&mut lay);
-        self.foundry_casting(&mut lay);
-        self.foundry_outside(rng);
-
-        self.spawn = Vec2::new(0.0, -2.0);
-        self.waypoints_over(g, (-11.0, 11.0, -11.0, 9.0), 5.0);
-        // The Cinder Heart: its parts in the warehouse, the scrap yard and the rail siding; its forge in the courtyard.
-        self.wonder_parts(&mut lay, [(Vec2::new(-4.0, 22.0), 1), (Vec2::new(52.0, 0.0), 6), (Vec2::new(18.0, -40.0), 8)], (Vec2::new(-6.0, 4.0), 0, None));
+        self.spawn = out(yard, -1.0, -2.0);
+        self.wonder_parts(&mut lay, [(out(warehouse, -4.0, 22.0), 1), (out(scrap, 52.0, 0.0), 6), (out(siding, 18.0, -37.5), 8)]);
         self.finish_horde(lay);
+        self.foundry_chimneys();
+        self.wilds(rng, &[(PropKind::Tree, 2.4, 4.0), (PropKind::Ruin, 0.8, 1.4), (PropKind::Rock, 1.0, 2.6), (PropKind::Rock, 0.8, 1.6)], 260, 40);
     }
 
     fn foundry_courtyard(&mut self, lay: &mut HordeLayout, rng: &mut Rng) {
@@ -884,170 +926,156 @@ impl World {
         lay.crates.push(c);
     }
 
-    /// The dead works outside the walls: chimneys, silos, a fence line, scrap heaps.
-    fn foundry_outside(&mut self, rng: &mut Rng) {
-        for (x, z, h) in [(-46.0, 60.0, 22.0), (82.0, 40.0, 26.0), (82.0, -20.0, 18.0), (-46.0, -66.0, 20.0)] {
-            self.column(Vec2::new(x, z), 1.4, self.height(x, z), self.height(x, z) + h, Paint::Rust);
-            self.decor(Aabb::new(Vec3::new(x, self.height(x, z) + h + 0.2, z), Vec3::new(1.1, 0.2, 1.1)), Paint::Spark);
-        }
-        for (x, z) in [(-50.0, 8.0), (80.0, 72.0)] {
-            self.silo(Vec2::new(x, z), 3.5, 12.0, Paint::Iron, None);
-        }
-        // Scrap heaps and dead trees, well clear of the husks' lanes in.
-        let clear = |p: Vec2| p.x > -42.0 && p.x < 76.0 && p.y > -64.0 && p.y < 88.0;
-        for _ in 0..28 {
-            let p = Vec2::new(rng.range(-88.0, 88.0), rng.range(-88.0, 88.0));
-            if clear(p) {
-                continue;
+    /// Chimneys and silos of the dead works up on the slag round the valley.
+    fn foundry_chimneys(&mut self) {
+        for (x, z, h) in [(-8.0, 44.0, 20.0), (60.0, -46.0, 24.0), (104.0, 50.0, 26.0), (-100.0, 62.0, 22.0), (-58.0, -52.0, 18.0), (-52.0, 8.0, 17.0)] {
+            let y = self.height(x, z) - 0.5;
+            self.column(Vec2::new(x, z), 1.4, y, y + h, Paint::Rust);
+            self.decor(Aabb::new(Vec3::new(x, y + h + 0.2, z), Vec3::new(1.1, 0.2, 1.1)), Paint::Spark);
+            for k in 1..4 {
+                self.decor(Aabb::new(Vec3::new(x, y + h * k as f32 * 0.25, z), Vec3::new(1.5, 0.14, 1.5)), Paint::Dark);
             }
-            self.props.push(Prop { kind: PropKind::Ruin, pos: Vec3::new(p.x, self.height(p.x, p.y), p.y), yaw: rng.range(0.0, TAU), scale: rng.range(0.8, 1.4) });
-        }
-        for _ in 0..40 {
-            let p = Vec2::new(rng.range(-88.0, 88.0), rng.range(-88.0, 88.0));
-            if clear(p) {
-                continue;
-            }
-            self.props.push(Prop { kind: PropKind::Tree, pos: Vec3::new(p.x, self.height(p.x, p.y), p.y), yaw: rng.range(0.0, TAU), scale: rng.range(3.0, 4.6) });
         }
     }
 
-    /// Blackfen Station: the swamp research station.
+    /// Blackfen Station: a research station strung out over the islets of a black fen, its sheds
+    /// and glasshouses joined by causeways cut through the mangrove banks.
     pub(super) fn blackfen(&mut self, rng: &mut Rng) {
         let g = FEN_GROUND;
         let mut lay = HordeLayout { name: "BLACKFEN STATION", ground: g, ..Default::default() };
-        use Cut::{Door, Window};
+        use Cut::{Door, Pass, Window};
         let v = Vec2::new;
-        lay.zones = vec![
-            HordeZone { name: "LANDING PAD", rect: (-10.0, 10.0, -10.0, 10.0), levels: EVERY_LEVEL },
-            HordeZone { name: "BOARDWALK", rect: (-36.0, -10.0, -7.0, 10.0), levels: EVERY_LEVEL },
-            HordeZone { name: "GREENHOUSE", rect: (-14.0, 14.0, 10.0, 30.0), levels: EVERY_LEVEL },
-            HordeZone { name: "SPECIMEN LAB", rect: (10.0, 34.0, -12.0, 10.0), levels: EVERY_LEVEL },
-            HordeZone { name: "PUMP HOUSE", rect: (-26.0, -2.0, -32.0, -10.0), levels: EVERY_LEVEL },
-            HordeZone { name: "COLD STORE", rect: (-36.0, -14.0, 10.0, 30.0), levels: EVERY_LEVEL },
-            HordeZone { name: "GLASS GALLERY", rect: (-40.0, 44.0, 30.0, 40.0), levels: EVERY_LEVEL },
-            HordeZone { name: "OBSERVATORY", rect: (14.0, 44.0, 10.0, 30.0), levels: EVERY_LEVEL },
-            HordeZone { name: "PIPE TUNNEL", rect: (-40.0, -36.0, -32.0, 30.0), levels: EVERY_LEVEL },
-            HordeZone { name: "REED YARD", rect: (-40.0, 54.0, -48.0, -32.0), levels: EVERY_LEVEL },
-            HordeZone { name: "HANGAR", rect: (34.0, 54.0, -32.0, 10.0), levels: EVERY_LEVEL },
+        lay.zones = Self::zones(&["LANDING PAD", "BOARDWALK", "GREENHOUSE", "SPECIMEN LAB", "PUMP HOUSE", "COLD STORE", "GLASS GALLERY", "OBSERVATORY", "PIPE TUNNEL", "REED YARD", "HANGAR"].map(|n| (n, None)));
+        self.land = Some(Box::new(Land {
+            ground: g,
+            cliff: 3.9,
+            thick: 9.0,
+            beyond: Beyond::Fen,
+            rough: 1.5,
+            humps: 0.35,
+            colors: [[0.20, 0.24, 0.15], [0.29, 0.25, 0.18], [0.17, 0.17, 0.13], [0.14, 0.22, 0.12], [0.15, 0.17, 0.12]],
+            peaks: vec![(v(16.0, 40.0), 15.0, 3.0), (v(-60.0, -44.0), 14.0, 3.0), (v(24.0, -58.0), 13.0, 3.0)],
+            ..Default::default()
+        }));
+        let (panel, metal, glass, fence, stone) = (Paint::Shell, Paint::Steel, Paint::Teal, Paint::Wood, Paint::Concrete);
+        let pad = Pose { from: v(0.0, 0.0), to: v(-6.0, -30.0), yaw: 0.3 };
+        let walk = Pose { from: v(-23.0, 1.5), to: v(-44.0, -14.0), yaw: -0.35 };
+        let green = Pose { from: v(0.0, 20.0), to: v(0.0, 14.0), yaw: -0.2 };
+        let lab = Pose { from: v(22.0, -1.0), to: v(36.0, -34.0), yaw: 0.35 };
+        let pump = Pose { from: v(-14.0, -21.0), to: v(-34.0, -66.0), yaw: 0.25 };
+        let cold = Pose { from: v(-25.0, 20.0), to: v(-48.0, 32.0), yaw: 0.3 };
+        let gallery = Pose { from: v(2.0, 35.0), to: v(-8.0, 72.0), yaw: 0.12 };
+        let dome = Pose { from: v(29.0, 20.0), to: v(62.0, 56.0), yaw: -0.5 };
+        let tunnel = Pose { from: v(-38.0, -1.0), to: v(-84.0, 2.0), yaw: -0.15 };
+        let reeds = Pose { from: v(7.0, -40.0), to: v(36.0, -81.0), yaw: -0.12 };
+        let hangar = Pose { from: v(44.0, -11.0), to: v(80.0, -12.0), yaw: 0.1 };
+
+        let halls: [(u8, Pose, (f32, f32, f32, f32), f32, Paint, Paint, Sides, &[Way]); 8] = [
+            (2, green, (-14.0, 14.0, 10.0, 30.0), 4.2, panel, Paint::Bone,
+                Sides { south: &[Door(0.0, 2.4)], north: &[Pass(-7.0, 2.4), Window(7.0, 2, 0.0)], west: &[Door(20.5, 2.4)], east: &[Window(20.5, 2, 0.0)], ..Default::default() },
+                &[(v(0.0, 10.0), true, (0, 2), 1000, false), (v(-14.0, 20.5), false, (5, 2), 1000, false)]),
+            (3, lab, (10.0, 34.0, -12.0, 10.0), 3.8, metal, Paint::Metal,
+                Sides { south: &[Window(16.0, 3, 0.0), Window(22.0, 3, 0.0), Window(28.0, 3, 0.0)], north: &[Pass(28.2, 2.4)], west: &[Door(0.0, 2.4)], east: &[Pass(-7.0, 2.4)], ..Default::default() },
+                &[(v(10.0, 0.0), false, (0, 3), 750, false)]),
+            (4, pump, (-26.0, -2.0, -32.0, -10.0), 5.0, stone, Paint::Concrete,
+                Sides { south: &[Door(-10.0, 2.4)], north: &[Door(-7.5, 2.4)], west: &[Window(-22.0, 4, 0.0), Window(-13.5, 4, 0.0)], east: &[Window(-24.0, 4, 0.0)], ..Default::default() },
+                &[(v(-7.5, -10.0), true, (0, 4), 1250, false), (v(-10.0, -32.0), true, (9, 4), 1250, false)]),
+            (5, cold, (-36.0, -14.0, 10.0, 30.0), 4.2, panel, Paint::Steel,
+                Sides { south: &[Door(-25.0, 2.4)], north: &[Pass(-25.0, 2.4)], west: &[Window(18.0, 5, 0.0), Window(24.0, 5, 0.0)], east: &[Pass(20.0, 2.4)], ..Default::default() },
+                &[(v(-25.0, 10.0), true, (1, 5), 1000, true)]),
+            (6, gallery, (-40.0, 44.0, 30.0, 40.0), 4.6, glass, Paint::Steel,
+                Sides { south: &[Door(-38.0, 2.4), Door(-25.0, 2.4), Door(-7.0, 2.4)], north: &[Window(-28.0, 6, 0.0), Window(-8.0, 6, 0.0), Window(12.0, 6, 0.0), Window(32.0, 6, 0.0)], west: &[Window(35.0, 6, 0.0)], east: &[Pass(35.0, 2.4)], ..Default::default() },
+                &[(v(-38.0, 30.0), true, (8, 6), 1250, false), (v(-25.0, 30.0), true, (5, 6), 1250, false), (v(-7.0, 30.0), true, (2, 6), 1250, false)]),
+            (7, dome, (14.0, 44.0, 10.0, 30.0), 7.0, metal, Paint::Metal,
+                Sides { south: &[Door(22.0, 2.4), Door(39.0, 2.4)], west: &[Door(24.5, 2.4)], east: &[Window(13.0, 7, 0.0), Window(21.5, 7, 0.0)], ..Default::default() },
+                &[(v(14.0, 24.5), false, (6, 7), 1500, false), (v(22.0, 10.0), true, (3, 7), 1500, false), (v(39.0, 10.0), true, (10, 7), 1500, true)]),
+            (8, tunnel, (-40.0, -36.0, -32.0, 30.0), 3.4, stone, Paint::Concrete,
+                Sides { south: &[Door(-38.0, 2.4)], north: &[Pass(-38.0, 2.4)], west: &[Window(-24.0, 8, 0.0), Window(-10.0, 8, 0.0), Window(6.0, 8, 0.0), Window(20.0, 8, 0.0)], east: &[Door(1.5, 2.4)], ..Default::default() },
+                &[(v(-36.0, 1.5), false, (1, 8), 1000, true), (v(-38.0, -32.0), true, (9, 8), 1250, true)]),
+            (10, hangar, (34.0, 54.0, -32.0, 10.0), 6.0, metal, Paint::Concrete,
+                Sides { south: &[Door(44.0, 2.4)], north: &[Pass(39.0, 2.4)], west: &[Window(-22.0, 10, 0.0), Door(-7.0, 2.4)], east: &[Window(-22.0, 10, 0.0), Window(-7.0, 10, 0.0)], ..Default::default() },
+                &[(v(34.0, -7.0), false, (3, 10), 1250, false), (v(44.0, -32.0), true, (9, 10), 1250, true)]),
         ];
-        let panel = Paint::Shell;
-        let metal = Paint::Steel;
-        let glass = Paint::Teal;
-        let fence = Paint::Wood;
-        let floors = [Paint::Dark, Paint::Leaf, Paint::Bone, Paint::Metal, Paint::Concrete, Paint::Steel, Paint::Steel, Paint::Metal, Paint::Concrete, Paint::Leaf, Paint::Concrete];
-        for (zone, paint) in lay.zones.clone().iter().zip(floors) {
-            let (x0, x1, z0, z1) = zone.rect;
-            self.flat(x0, x1, z0, z1, g + 0.002, paint);
+        for (zone, pose, rect, h, wall, floor, sides, ways) in halls {
+            let m = self.mark(&lay);
+            self.hall(&mut lay, rect, h, (wall, floor, Paint::Iron), sides, ways, matches!(zone, 2 | 6));
+            match zone {
+                2 => self.fen_greenhouse(&mut lay, rng),
+                3 => self.fen_lab(&mut lay, rng),
+                4 => self.fen_pump(&mut lay, rng),
+                5 => self.fen_cold(&mut lay, rng),
+                6 => self.fen_gallery(&mut lay),
+                7 => self.fen_observatory(&mut lay),
+                8 => self.fen_tunnel(&mut lay),
+                _ => self.fen_hangar(&mut lay),
+            }
+            self.erect(&mut lay, m, &[zone], rect, pose);
         }
 
-        // The old core round the pad.
-        self.zline(&mut lay, v(-10.0, -10.0), v(-10.0, 10.0), 3.4, &[Door(1.5, 2.4)], metal);
-        self.zline(&mut lay, v(-36.0, 10.0), v(14.0, 10.0), 4.2, &[Door(0.0, 2.4), Door(-25.0, 2.4)], panel);
-        self.zline(&mut lay, v(10.0, -12.0), v(10.0, 10.0), 3.8, &[Door(0.0, 2.4)], metal);
-        // The pump house sits off to the south-west, so the pad's south wall looks out on the fen.
-        self.zline(&mut lay, v(-26.0, -10.0), v(-2.0, -10.0), 5.0, &[Door(-6.0, 2.4)], Paint::Concrete);
-        self.zline(&mut lay, v(-2.0, -10.0), v(10.0, -10.0), 3.4, &[Window(0.2, 0, -1.0), Window(4.5, 0, -1.0), Window(8.5, 0, -1.0)], metal);
-        self.zline(&mut lay, v(-14.0, 10.0), v(-14.0, 30.0), 4.2, &[Door(20.0, 2.4)], panel);
-        self.zline(&mut lay, v(-36.0, -7.0), v(-10.0, -7.0), 3.4, &[Window(-33.0, 1, -1.0), Window(-28.5, 1, -1.0)], metal);
-        self.zline(&mut lay, v(10.0, -12.0), v(34.0, -12.0), 3.8, &[Window(16.0, 3, -1.0), Window(22.0, 3, -1.0), Window(28.0, 3, -1.0)], metal);
-        self.zline(&mut lay, v(-26.0, -32.0), v(-26.0, -10.0), 5.0, &[Window(-20.0, 4, -1.0), Window(-13.0, 4, -1.0)], Paint::Concrete);
-        self.zline(&mut lay, v(-2.0, -32.0), v(-2.0, -10.0), 5.0, &[Window(-24.0, 4, 1.0)], Paint::Concrete);
-        // The pipe tunnel down the west side.
-        self.zline(&mut lay, v(-36.0, -32.0), v(-36.0, -7.0), 3.4, &[], Paint::Concrete);
-        self.zline(&mut lay, v(-36.0, -7.0), v(-36.0, 10.0), 3.4, &[Door(1.5, 2.4)], metal);
-        self.zline(&mut lay, v(-36.0, 10.0), v(-36.0, 30.0), 4.2, &[], panel);
-        self.zline(&mut lay, v(-40.0, -48.0), v(-40.0, -32.0), 4.0, &[Window(-40.0, 9, -1.0)], fence);
-        self.zline(&mut lay, v(-40.0, -32.0), v(-40.0, 30.0), 3.4, &[Window(-24.0, 8, -1.0), Window(-10.0, 8, -1.0), Window(6.0, 8, -1.0), Window(20.0, 8, -1.0)], Paint::Concrete);
-        self.zline(&mut lay, v(-40.0, 30.0), v(-40.0, 40.0), 4.6, &[Window(35.0, 6, -1.0)], glass);
-        // The glass gallery along the north.
-        self.zline(&mut lay, v(-40.0, 30.0), v(-36.0, 30.0), 4.6, &[Door(-38.0, 2.4)], panel);
-        self.zline(&mut lay, v(-36.0, 30.0), v(14.0, 30.0), 4.6, &[Door(-25.0, 2.4), Door(-7.0, 2.4)], panel);
-        self.zline(&mut lay, v(14.0, 30.0), v(44.0, 30.0), 7.0, &[Door(17.0, 2.4)], metal);
-        self.zline(&mut lay, v(-40.0, 40.0), v(44.0, 40.0), 4.6, &[Window(-28.0, 6, 1.0), Window(-8.0, 6, 1.0), Window(12.0, 6, 1.0), Window(32.0, 6, 1.0)], glass);
-        self.zline(&mut lay, v(44.0, 30.0), v(44.0, 40.0), 4.6, &[Window(35.0, 6, 1.0)], glass);
-        // The observatory and the hangar to the east.
-        self.zline(&mut lay, v(44.0, 10.0), v(44.0, 30.0), 7.0, &[Window(15.0, 7, 1.0), Window(25.0, 7, 1.0)], metal);
-        self.zline(&mut lay, v(14.0, 10.0), v(14.0, 30.0), 7.0, &[], glass);
-        self.zline(&mut lay, v(14.0, 10.0), v(44.0, 10.0), 7.0, &[Door(22.0, 2.4), Door(39.0, 2.4)], metal);
-        self.zline(&mut lay, v(44.0, 10.0), v(54.0, 10.0), 6.0, &[Window(49.0, 10, 1.0)], metal);
-        self.zline(&mut lay, v(34.0, -32.0), v(34.0, 10.0), 6.0, &[Door(-7.0, 2.4), Window(-22.0, 10, -1.0)], metal);
-        self.zline(&mut lay, v(54.0, -32.0), v(54.0, 10.0), 6.0, &[Window(-22.0, 10, 1.0), Window(-6.0, 10, 1.0)], metal);
-        // The reed yard along the south.
-        self.zline(&mut lay, v(54.0, -48.0), v(54.0, -32.0), 4.0, &[Window(-40.0, 9, 1.0)], fence);
-        self.zline(&mut lay, v(-40.0, -32.0), v(-36.0, -32.0), 4.0, &[Door(-38.0, 2.4)], fence);
-        self.zline(&mut lay, v(-36.0, -32.0), v(-26.0, -32.0), 4.0, &[Window(-31.0, 9, 1.0)], fence);
-        self.zline(&mut lay, v(-26.0, -32.0), v(-2.0, -32.0), 5.0, &[Door(-10.0, 2.4)], Paint::Concrete);
-        self.zline(&mut lay, v(-2.0, -32.0), v(34.0, -32.0), 4.0, &[Window(8.0, 9, 1.0), Window(22.0, 9, 1.0)], fence);
-        self.zline(&mut lay, v(34.0, -32.0), v(54.0, -32.0), 6.0, &[Door(44.0, 2.4)], metal);
-        self.zline(&mut lay, v(-40.0, -48.0), v(54.0, -48.0), 4.0, &[Window(-26.0, 9, -1.0), Window(-6.0, 9, -1.0), Window(16.0, 9, -1.0), Window(40.0, 9, -1.0)], fence);
+        // ---- Out in the open.
+        for (zone, pose, paint) in [(0u8, pad, metal), (1, walk, fence), (9, reeds, fence)] {
+            let m = self.mark(&lay);
+            match zone {
+                0 => {
+                    self.fen_pad(&mut lay, rng);
+                    Self::wall_buy(&mut lay, v(2.5, 9.8), Vec2::NEG_Y, gun::PISTOL, 0, 0);
+                    // Where the Mire Tempest is put together.
+                    lay.altar = Some(self.machine(&mut lay, v(-9.8, 2.0), Vec2::X, 0, 0, 0.0));
+                }
+                1 => self.fen_boardwalk(&mut lay, rng),
+                _ => self.fen_yard(&mut lay, rng),
+            }
+            self.back_up(&lay, &m, paint);
+            self.set_down(&mut lay, m, pose);
+        }
+        self.clearing(&mut lay, 0, &[(-8.0, -31.0, 12.8), (-3.0, -29.0, 12.8)]);
+        self.clearing(&mut lay, 1, &[(-54.0, -18.0, 9.5), (-44.0, -14.0, 11.0), (-35.0, -10.5, 9.5)]);
+        self.clearing(&mut lay, 9, &[(-4.0, -85.5, 11.0), (36.0, -81.0, 11.6), (76.0, -76.0, 11.0)]);
 
-        let doors = [
-            (v(-10.0, 1.5), false, (0, 1), 750, true),
-            (v(0.0, 10.0), true, (0, 2), 1000, false),
-            (v(10.0, 0.0), false, (0, 3), 750, false),
-            (v(-6.0, -10.0), true, (0, 4), 1250, false),
-            (v(-25.0, 10.0), true, (1, 5), 1000, true),
-            (v(-14.0, 20.0), false, (5, 2), 1000, false),
-            (v(-36.0, 1.5), false, (1, 8), 1000, true),
-            (v(-38.0, 30.0), true, (8, 6), 1250, false),
-            (v(-38.0, -32.0), true, (8, 9), 1250, true),
-            (v(-25.0, 30.0), true, (5, 6), 1250, false),
-            (v(-7.0, 30.0), true, (2, 6), 1250, false),
-            (v(17.0, 30.0), true, (6, 7), 1500, false),
-            (v(22.0, 10.0), true, (3, 7), 1500, false),
-            (v(39.0, 10.0), true, (10, 7), 1500, true),
-            (v(34.0, -7.0), false, (3, 10), 1250, false),
-            (v(-10.0, -32.0), true, (4, 9), 1250, false),
-            (v(44.0, -32.0), true, (10, 9), 1250, true),
-        ];
-        for (at, along_x, zones, price, debris) in doors {
-            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        // ---- The causeways.
+        let out = |pose: Pose, x: f32, z: f32| pose.world(v(x, z));
+        self.trail(&mut lay, 0, &[v(-4.0, -20.0), v(5.0, -11.0), v(-1.0, -4.0), out(green, 0.0, 9.5)], 2.7);
+        self.trail(&mut lay, 0, &[v(4.0, -28.0), v(14.0, -25.0), out(lab, 9.5, 0.0)], 2.7);
+        self.trail(&mut lay, 0, &[v(-10.0, -39.0), v(-20.0, -46.0), out(pump, -7.5, -9.5)], 2.7);
+        self.trail(&mut lay, 1, &[v(-50.0, -9.0), v(-59.0, 4.0), v(-49.0, 12.0), out(cold, -25.0, 9.5)], 2.6);
+        self.trail(&mut lay, 1, &[v(-58.0, -18.0), v(-70.0, -12.0), v(-72.0, 2.0), out(tunnel, -35.5, 1.5)], 2.6);
+        self.trail(&mut lay, 5, &[out(cold, -13.5, 20.0), v(-28.0, 29.0), v(-25.0, 16.0), out(green, -14.5, 20.5)], 2.6);
+        self.trail(&mut lay, 5, &[out(cold, -25.0, 30.5), v(-51.0, 51.0), v(-38.0, 57.0), out(gallery, -25.0, 29.5)], 2.6);
+        self.trail(&mut lay, 2, &[out(green, -7.0, 30.5), v(-5.0, 35.0), v(-17.0, 45.0), v(-13.0, 57.0), out(gallery, -7.0, 29.5)], 2.6);
+        self.trail(&mut lay, 8, &[out(tunnel, -38.0, 30.5), v(-89.0, 45.0), v(-76.0, 51.0), v(-66.0, 63.0), v(-50.0, 63.0), out(gallery, -38.0, 29.5)], 2.6);
+        self.trail(&mut lay, 6, &[out(gallery, 44.5, 35.0), v(41.0, 65.0), v(38.0, 54.0), out(dome, 13.5, 24.5)], 2.7);
+        self.trail(&mut lay, 3, &[out(lab, 34.5, -7.0), v(58.0, -46.0), v(62.0, -29.0), v(57.0, -13.0), out(hangar, 33.5, -7.0)], 2.6);
+        self.trail(&mut lay, 3, &[out(lab, 28.2, 10.5), v(48.0, -11.0), v(38.0, 2.0), v(44.0, 18.0), v(56.0, 29.0), out(dome, 22.0, 9.5)], 2.6);
+        self.trail(&mut lay, 10, &[out(hangar, 39.0, 10.5), v(79.0, 22.0), v(88.0, 34.0), v(82.0, 45.0), out(dome, 39.0, 9.5)], 2.6);
+        self.trail(&mut lay, 9, &[v(74.0, -76.0), v(83.0, -62.0), v(73.0, -48.0), out(hangar, 44.0, -32.5)], 2.7);
+        self.trail(&mut lay, 9, &[v(-8.0, -86.0), v(-22.0, -91.0), v(-34.0, -86.0), out(pump, -10.0, -32.5)], 2.7);
+        self.trail(&mut lay, 9, &[v(-30.0, -90.0), v(-56.0, -90.0), v(-71.0, -73.0), v(-65.0, -54.0), v(-79.0, -43.0), out(tunnel, -38.0, -32.5)], 2.7);
+        self.gated(&mut lay, &[v(-15.0, -32.0), v(-25.0, -34.0), v(-29.0, -23.0), v(-34.0, -13.0)], 2.7, 1, (0, 1), 750, true, fence);
+
+        // ---- Where they wade in from.
+        self.front(&mut lay, 9, v(2.0, -95.6), v(70.0, -87.4), true, 4, 4.0, fence, 0.0);
+        for (zone, from, to, paint) in [
+            (0u8, v(-10.0, -24.0), v(-14.0, -7.0), metal),
+            (0, v(4.0, -22.0), v(17.0, -13.0), metal),
+            (0, v(3.0, -36.0), v(11.0, -52.0), metal),
+            (1, v(-54.0, -22.0), v(-62.0, -35.0), fence),
+            (1, v(-43.0, -20.0), v(-43.0, -37.0), fence),
+            (9, v(80.0, -76.0), v(97.0, -72.0), fence),
+        ] {
+            self.breach(&mut lay, zone, from, to, paint);
         }
 
-        // Roofs: the greenhouse and the gallery are lattices of glass, the rest flat.
-        self.decor(Aabb::span(Vec3::new(-36.2, g + 4.2, 9.8), Vec3::new(-13.8, g + 4.45, 30.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(9.8, g + 3.8, -12.2), Vec3::new(34.2, g + 4.05, 10.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(-26.2, g + 5.0, -32.2), Vec3::new(-1.8, g + 5.25, -9.8)), Paint::Iron);
-        self.decor(Aabb::span(Vec3::new(-40.2, g + 3.4, -32.2), Vec3::new(-35.8, g + 3.6, 30.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(13.8, g + 7.0, 9.8), Vec3::new(44.2, g + 7.3, 30.2)), Paint::Dark);
-        self.decor(Aabb::span(Vec3::new(33.8, g + 6.0, -32.2), Vec3::new(54.2, g + 6.25, 10.2)), Paint::Iron);
-        let mut x = -14.0;
-        while x <= 14.0 {
-            self.decor(Aabb::span(Vec3::new(x - 0.08, g + 4.1, 10.0), Vec3::new(x + 0.08, g + 4.3, 30.0)), Paint::Dark);
-            x += 3.5;
-        }
-        let mut z = 10.0;
-        while z <= 30.0 {
-            self.decor(Aabb::span(Vec3::new(-14.0, g + 4.1, z - 0.08), Vec3::new(14.0, g + 4.3, z + 0.08)), Paint::Dark);
-            z += 4.0;
-        }
-        let mut x = -40.0;
-        while x <= 44.0 {
-            self.decor(Aabb::span(Vec3::new(x - 0.1, g + 4.5, 30.0), Vec3::new(x + 0.1, g + 4.75, 40.0)), Paint::Dark);
-            x += 6.0;
-        }
-        for z in [30.0, 35.0, 40.0] {
-            self.decor(Aabb::span(Vec3::new(-40.0, g + 4.5, z - 0.1), Vec3::new(44.0, g + 4.75, z + 0.1)), Paint::Dark);
-        }
-
-        self.fen_pad(&mut lay, rng);
-        self.fen_boardwalk(&mut lay, rng);
-        self.fen_greenhouse(&mut lay, rng);
-        self.fen_lab(&mut lay, rng);
-        self.fen_pump(&mut lay, rng);
-        self.fen_cold(&mut lay, rng);
-        self.fen_gallery(&mut lay);
-        self.fen_observatory(&mut lay);
-        self.fen_tunnel(&mut lay);
-        self.fen_yard(&mut lay, rng);
-        self.fen_hangar(&mut lay);
-        self.fen_outside(rng);
-
-        self.spawn = Vec2::new(0.0, 0.0);
-        self.waypoints_over(g, (-9.0, 9.0, -9.0, 9.0), 5.0);
-        // The Mire Tempest: parts in the cold store, the hangar and the reed yard; assembled on the pad.
-        self.wonder_parts(&mut lay, [(Vec2::new(-25.0, 18.0), 5), (Vec2::new(44.0, -12.0), 10), (Vec2::new(8.0, -40.0), 9)], (Vec2::new(-4.0, 6.0), 0, None));
+        self.spawn = out(pad, 0.0, 0.0);
+        // (Where the supply crate is to begin with.)
+        lay.crates.sort_by_key(|c| c.zone != 3);
+        self.wonder_parts(&mut lay, [(out(cold, -25.0, 18.0), 5), (out(hangar, 44.0, -12.0), 10), (out(reeds, 8.0, -37.5), 9)]);
         self.finish_horde(lay);
+        self.wilds(rng, &[(PropKind::Tree, 3.2, 5.2), (PropKind::Tree, 2.4, 4.0), (PropKind::Bush, 0.9, 1.7), (PropKind::Bush, 0.9, 1.7)], 420, 20);
+        // A radio mast, and a boat gone down in the shallows.
+        let mast = v(24.0, 36.0);
+        let h = self.height(mast.x, mast.y);
+        self.column(mast, 0.3, h - 0.5, h + 24.0, Paint::Steel);
+        self.lights.push(crate::worldgen::MapLight { at: Vec3::new(mast.x, h + 23.5, mast.y), paint: Paint::Red, intensity: 60_000.0, range: 16.0, ..Default::default() });
     }
 
     fn fen_pad(&mut self, lay: &mut HordeLayout, rng: &mut Rng) {
@@ -1156,7 +1184,7 @@ impl World {
         let m = self.machine(lay, Vec2::new(33.8, 0.0), Vec2::NEG_X, 3, perk_id::IRON_HIDE, 2.2);
         lay.perks.push(m);
         let c = self.machine(lay, Vec2::new(16.0, 9.8), Vec2::NEG_Y, 3, 0, 0.0);
-        lay.crates.insert(0, c);
+        lay.crates.push(c);
         let _ = rng;
     }
 
@@ -1310,88 +1338,6 @@ impl World {
         self.relay(lay, Vec2::new(53.8, 3.0), Vec2::NEG_X, 10, g);
     }
 
-    /// The fen outside: dead trees, reeds, a radio mast, a sunk boat.
-    fn fen_outside(&mut self, rng: &mut Rng) {
-        let clear = |p: Vec2| p.x > -54.0 && p.x < 68.0 && p.y > -62.0 && p.y < 54.0;
-        for _ in 0..90 {
-            let p = Vec2::new(rng.range(-74.0, 74.0), rng.range(-74.0, 74.0));
-            if clear(p) {
-                continue;
-            }
-            let h = self.height(p.x, p.y);
-            let kind = if h > self.water + 0.2 && rng.chance(0.45) { PropKind::Tree } else { PropKind::Bush };
-            let scale = if kind == PropKind::Tree { rng.range(3.4, 5.6) } else { rng.range(0.9, 1.6) };
-            self.props.push(Prop { kind, pos: Vec3::new(p.x, h.max(self.water - 0.2), p.y), yaw: rng.range(0.0, TAU), scale });
-        }
-        let mast = Vec2::new(64.0, 62.0);
-        let h = self.height(mast.x, mast.y).max(self.water);
-        self.column(mast, 0.3, h, h + 24.0, Paint::Steel);
-        self.decor(Aabb::new(Vec3::new(mast.x, h + 24.2, mast.y), Vec3::new(0.25, 0.25, 0.25)), Paint::Red);
-        for (x, z) in [(-62.0, -30.0), (30.0, -68.0)] {
-            let h = self.height(x, z).max(self.water - 0.3);
-            self.decor(Aabb::span(Vec3::new(x - 1.4, h - 0.6, z - 4.0), Vec3::new(x + 1.4, h + 0.7, z + 4.0)), Paint::Rust);
-        }
-    }
-
-    /// A clear floor spot near `want` inside `zone`: away from walls and clutter (`margin`),
-    /// windows, doorways, trap floors and other machines.
-    fn free_spot(&self, lay: &HordeLayout, want: Vec2, zone: u8, margin: f32) -> Vec2 {
-        let (x0, x1, z0, z1) = lay.zones[zone as usize].rect;
-        let floor = Self::zone_floor(lay, zone);
-        let storeyed = lay.zones[zone as usize].levels != EVERY_LEVEL;
-        // On a storey of a building, only what stands on that floor is in the way.
-        let taken = |p: Vec2| if storeyed { self.solids().any(|b| b.touches(p.x, p.y, margin) && b.top() > floor + 0.05 && b.bottom() < floor + 2.0) } else { self.occupied(p, margin) };
-        let ok = |p: Vec2| {
-            p.x > x0 + 1.2 && p.x < x1 - 1.2 && p.y > z0 + 1.2 && p.y < z1 - 1.2
-                && !taken(p)
-                && lay.windows.iter().all(|w| w.inside.xz().distance(p) > 2.0)
-                && lay.doors.iter().all(|d| Vec2::new(d.aabb.center.x, d.aabb.center.z).distance(p) > 2.5)
-                && lay.traps.iter().all(|t| !t.covers(p) && t.panel.pos.xz().distance(p) > 1.5)
-                && lay.machines().all(|m| m.pos.xz().distance(p) > 2.0)
-        };
-        for ring in 0..60 {
-            let r = ring as f32 * 0.5;
-            let n = (ring * 6).max(1);
-            for k in 0..n {
-                let p = want + Vec2::from_angle(k as f32 / n as f32 * TAU) * r;
-                if ok(p) {
-                    return p;
-                }
-            }
-        }
-        want
-    }
-
-    /// The wonder weapon's three parts (near the `spots` asked for, one per zone) and the altar
-    /// (free-standing near `altar`, or against the wall at `altar.0` facing `altar.2` if given).
-    fn wonder_parts(&mut self, lay: &mut HordeLayout, spots: [(Vec2, u8); 3], altar: (Vec2, u8, Option<Vec2>)) {
-        for (i, (want, zone)) in spots.into_iter().enumerate() {
-            let p = self.free_spot(lay, want, zone, 0.9);
-            lay.parts.push(HordeMachine { pos: Vec3::new(p.x, Self::zone_floor(lay, zone), p.y), facing: Vec2::Y, zone, kind: i as u8 });
-        }
-        let (want, zone, facing) = altar;
-        let floor = Self::zone_floor(lay, zone);
-        let m = match facing {
-            Some(facing) => self.machine_on(lay, want, facing, zone, 0, 0.0, floor),
-            None => {
-                // Free-standing: face it towards the middle of its room.
-                let (x0, x1, z0, z1) = lay.zones[zone as usize].rect;
-                let middle = Vec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5);
-                let p = self.free_spot(lay, want, zone, 1.9);
-                let facing = (middle - p).try_normalize().map_or(Vec2::Y, |d| if d.x.abs() > d.y.abs() { Vec2::new(d.x.signum(), 0.0) } else { Vec2::new(0.0, d.y.signum()) });
-                self.machine_on(lay, p - facing * 1.4, facing, zone, 0, 1.0, floor)
-            }
-        };
-        lay.altar = Some(m);
-    }
-
-    /// The floor a zone stands on: the map's ground, or its storey's floor (a storey's
-    /// `levels` start a metre under its floor).
-    fn zone_floor(lay: &HordeLayout, zone: u8) -> f32 {
-        let bottom = lay.zones[zone as usize].levels.0;
-        if bottom == f32::MIN { lay.ground } else { bottom + 1.0 }
-    }
-
     /// Runs `build` as if the map's ground were at `floor` (walls, doors, traps and machines on
     /// an upper storey).
     fn on_floor<R>(&mut self, lay: &mut HordeLayout, floor: f32, build: impl FnOnce(&mut Self, &mut HordeLayout) -> R) -> R {
@@ -1400,90 +1346,6 @@ impl World {
         let r = build(self, lay);
         lay.ground = ground;
         r
-    }
-
-    /// Done: no swinging doors or glass on these maps (the horde mode has its own), and the
-    /// layout recorded.
-    fn finish_horde(&mut self, mut lay: HordeLayout) {
-        self.doors.clear();
-        self.windows.clear();
-        self.team_spawns = [Vec::new(), Vec::new()];
-        self.place_window_spawns(&mut lay);
-        self.free_pistol(&mut lay);
-        self.place_curios(&mut lay);
-        self.horde = Some(Box::new(lay));
-    }
-
-    /// Every map has a free pistol chalked on a wall of the starting room (so nobody is
-    /// ever left without a gun): on the clear stretch of wall nearest the spawn.
-    fn free_pistol(&self, lay: &mut HordeLayout) {
-        if lay.buys.iter().any(|b| b.zone == 0 && b.weapon as usize == gun::PISTOL) {
-            return;
-        }
-        let Some(start) = lay.zones.first().map(|z| z.rect) else { return };
-        let mut s = crate::collide::StaticWorld::new(self.recipe.half_extent);
-        for b in self.solids() {
-            s.add(b);
-        }
-        let g = lay.ground;
-        let (x0, x1, z0, z1) = start;
-        // Each side of the room: its edge line, the way into the room, and its span.
-        let sides = [
-            (Vec2::new(x0, 0.0), Vec2::Y, Vec2::X, z0, z1),
-            (Vec2::new(x1, 0.0), Vec2::Y, Vec2::NEG_X, z0, z1),
-            (Vec2::new(0.0, z0), Vec2::X, Vec2::Y, x0, x1),
-            (Vec2::new(0.0, z1), Vec2::X, Vec2::NEG_Y, x0, x1),
-        ];
-        let solid = |p: Vec2| s.blocked(p.x, p.y, g + 1.0, 0.9, 0.02);
-        let spawn = self.spawn;
-        let mut best: Option<(f32, Vec2, Vec2)> = None;
-        for (origin, along_edge, n, lo, hi) in sides {
-            let mut u = lo + 1.5;
-            while u <= hi - 1.5 {
-                let base = origin + along_edge * u;
-                u += 0.5;
-                // The wall face: where solid wall gives way to the room, scanning inwards.
-                let mut face = None;
-                let mut was_solid = false;
-                let mut t = -1.0;
-                while t <= 1.5 {
-                    let p = base + n * t;
-                    let here = solid(p);
-                    if was_solid && !here {
-                        face = Some(p);
-                        break;
-                    }
-                    was_solid = here;
-                    t += 0.05;
-                }
-                let Some(face) = face else { continue };
-                let along = Vec2::new(-n.y, n.x);
-                let stand = face + n * 0.9;
-                let behind = face - n * 0.3;
-                let ok = lay.zone_at(stand) == Some(0)
-                    && !s.blocked(stand.x, stand.y, g, 1.7, 0.45)
-                    && s.blocked(behind.x, behind.y, g, 1.7, 0.05)
-                    // The whole chalk frame on solid wall, with a little to spare.
-                    && [(-0.6, -0.6), (-0.6, 0.6), (0.6, -0.6), (0.6, 0.6), (0.0, 0.0)].iter().all(|(a, b)| {
-                        let p = face + along * (a * CHALK_FRAME.x) - n * 0.2;
-                        s.blocked(p.x, p.y, g + 1.45 + b * CHALK_FRAME.y - 0.05, 0.1, 0.02)
-                    })
-                    // Clear of other wall guns, machines, doors and windows.
-                    && lay.buys.iter().all(|b| b.pos.xz().distance(face) > 2.4)
-                    && lay.machines().all(|m| m.pos.xz().distance(stand) > 2.0)
-                    && lay.doors.iter().all(|d| d.aabb.center.xz().distance(face) > 2.5)
-                    && lay.windows.iter().all(|w| w.inside.xz().distance(stand) > 2.5);
-                if ok {
-                    let d = stand.distance(spawn);
-                    if best.is_none_or(|(b, ..)| d < b) {
-                        best = Some((d, face, n));
-                    }
-                }
-            }
-        }
-        if let Some((_, face, n)) = best {
-            Self::wall_buy(lay, face, n, gun::PISTOL, 0, 0);
-        }
     }
 
     /// Hides the map's three curios: each on top of a prop (a crate, shelf, cabinet or table
@@ -1538,193 +1400,163 @@ impl World {
             }
         }
     }
-
-    /// Where the husks for each window turn up: straight out from it, as far as the ground
-    /// stays clear and outside every zone (about `SPAWN_OUT`, further down a narrow alley), so they always walk in to the
-    /// boards in the open and never appear inside the walls.
-    fn place_window_spawns(&self, lay: &mut HordeLayout) {
-        const SPAWN_OUT: f32 = 7.5;
-        const SPAWN_FAR: f32 = 18.0;
-        let mut statics = crate::collide::StaticWorld::new(self.recipe.half_extent);
-        for b in self.solids() {
-            statics.add(b);
-        }
-        let zones = lay.zones.clone();
-        let inside_any = |p: Vec2| zones.iter().any(|z| {
-            let (x0, x1, z0, z1) = z.rect;
-            p.x > x0 - 0.7 && p.x < x1 + 0.7 && p.y > z0 - 0.7 && p.y < z1 + 0.7
-        });
-        let clear = |p: Vec2| {
-            let y = self.height(p.x, p.y).max(lay.ground);
-            !statics.blocked(p.x, p.y, y + 0.25, 1.4, 0.5) && self.in_bounds(p.x, p.y) && self.in_bounds(p.x + 3.0, p.y + 3.0) && self.in_bounds(p.x - 3.0, p.y - 3.0)
-        };
-        for w in &mut lay.windows {
-            let start = Vec2::new(w.outside.x, w.outside.z);
-            let side = Vec2::new(-w.out.y, w.out.x);
-            // The lane from just outside the boards: the first step stays next to the wall (the
-            // boards' own zone check would see the building itself), the rest must be open ground.
-            let lane_ok = |d: f32, lateral: f32| {
-                let p = start + w.out * d + side * lateral;
-                clear(p) && (d < 1.0 || !inside_any(p))
-            };
-            let mut most = 0.0;
-            let mut d = 0.5;
-            while d <= SPAWN_FAR && lane_ok(d, 0.0) {
-                most = d;
-                d += 0.5;
-            }
-            // Out in the open if a narrow alley leads up to the window: from the far end of it.
-            let wide = |d: f32| lane_ok(d, 1.6) && lane_ok(d, -1.6);
-            let mut reach = most.min(SPAWN_OUT);
-            if !wide(reach) {
-                let mut d = reach;
-                while d <= most {
-                    if wide(d) {
-                        reach = d + 1.0f32.min(most - d);
-                        break;
-                    }
-                    d += 0.5;
-                }
-            }
-            // How wide the lane is all along (for spreading husks out a little).
-            let mut spread = 0.0;
-            for lateral in [0.4, 0.8, 1.2] {
-                let ok = (1..=((reach / 0.5) as usize)).all(|k| lane_ok(k as f32 * 0.5, lateral) && lane_ok(k as f32 * 0.5, -lateral));
-                if !ok {
-                    break;
-                }
-                spread = lateral;
-            }
-            let p = start + w.out * reach;
-            w.spawn = Vec3::new(p.x, self.height(p.x, p.y).max(lay.ground), p.y);
-            w.spread = spread;
-        }
-    }
 }
 
-/// Duskfall Pyramid: a temple compound in the desert at dusk. You start in the dig camp on
-/// the south side; round it sit the embalming hall, the scribe house, two colonnades, the
-/// serpent well, the sun shrine, the tomb of kings, the obelisk garden and the processional
-/// avenue. In the middle, behind its own walls, stands the great stepped pyramid: a passage
-/// runs through its base past the burial chamber, and the reforge waits on its summit.
+/// Duskfall Pyramid: a burial valley in the desert at dusk, cut deep into the rock. You start in
+/// the dig camp at its mouth; canyons wind from there past the embalming hall and the scribe
+/// house, the colonnades, the serpent well, the sun shrine, the tomb of kings, the obelisk garden
+/// and the processional avenue, all the way round the great stepped pyramid in the middle: a
+/// passage runs through its base past the burial chamber, and the reforge waits on its summit.
 impl World {
     pub(super) fn necropolis(&mut self, rng: &mut Rng) {
         let g = NECRO_GROUND;
         let mut lay = HordeLayout { name: "DUSKFALL PYRAMID", ground: g, ..Default::default() };
         use Cut::{Door, Window};
         let v = Vec2::new;
-        lay.zones = vec![
-            HordeZone { name: "DIG CAMP", rect: (-18.0, 18.0, -46.0, -18.0), levels: EVERY_LEVEL },
-            HordeZone { name: "EMBALMING HALL", rect: (-46.0, -18.0, -46.0, -18.0), levels: EVERY_LEVEL },
-            HordeZone { name: "SCRIBE HOUSE", rect: (18.0, 46.0, -46.0, -18.0), levels: EVERY_LEVEL },
-            HordeZone { name: "WEST COLONNADE", rect: (-46.0, -18.0, -18.0, 0.0), levels: EVERY_LEVEL },
-            HordeZone { name: "EAST COLONNADE", rect: (18.0, 46.0, -18.0, 0.0), levels: EVERY_LEVEL },
-            HordeZone { name: "SERPENT WELL", rect: (-46.0, -18.0, 0.0, 18.0), levels: EVERY_LEVEL },
-            HordeZone { name: "SUN SHRINE", rect: (18.0, 46.0, 0.0, 18.0), levels: EVERY_LEVEL },
-            HordeZone { name: "TOMB OF KINGS", rect: (-46.0, -18.0, 18.0, 46.0), levels: EVERY_LEVEL },
-            HordeZone { name: "OBELISK GARDEN", rect: (18.0, 46.0, 18.0, 46.0), levels: EVERY_LEVEL },
-            HordeZone { name: "PROCESSIONAL", rect: (-18.0, 18.0, 18.0, 46.0), levels: EVERY_LEVEL },
-            HordeZone { name: "GREAT PYRAMID", rect: (-18.0, 18.0, -18.0, 18.0), levels: EVERY_LEVEL },
-        ];
+        lay.zones = Self::zones(&["DIG CAMP", "EMBALMING HALL", "SCRIBE HOUSE", "WEST COLONNADE", "EAST COLONNADE", "SERPENT WELL", "SUN SHRINE", "TOMB OF KINGS", "OBELISK GARDEN", "PROCESSIONAL", "GREAT PYRAMID"].map(|n| (n, None)));
+        self.land = Some(Box::new(Land {
+            ground: g,
+            cliff: 6.2,
+            thick: 15.0,
+            beyond: Beyond::Dunes,
+            rough: 1.6,
+            humps: 0.6,
+            colors: [[0.62, 0.48, 0.30], [0.70, 0.55, 0.36], [0.52, 0.33, 0.20], [0.66, 0.46, 0.28], [0.60, 0.47, 0.31]],
+            peaks: vec![(v(-38.0, 20.0), 18.0, 6.0), (v(40.0, 28.0), 16.0, 5.0), (v(-28.0, -44.0), 14.0, 5.0), (v(26.0, -44.0), 14.0, 4.0), (v(104.0, -78.0), 26.0, 8.0)],
+            ..Default::default()
+        }));
         let stone = Paint::Sandstone;
-        let carved = Paint::Glyph;
-        let floors = [Paint::Sand, Paint::Slate, Paint::Planks, Paint::Sandstone, Paint::Sandstone, Paint::Slate, Paint::Glyph, Paint::Slate, Paint::Sand, Paint::Sandstone, Paint::Sand];
-        for (zone, paint) in lay.zones.clone().iter().zip(floors) {
-            let (x0, x1, z0, z1) = zone.rect;
-            self.flat(x0, x1, z0, z1, g + 0.002, paint);
-        }
+        let camp = Pose { from: v(0.0, -32.0), to: v(-10.0, -80.0), yaw: 0.1 };
+        let embalming = Pose { from: v(-32.0, -32.0), to: v(-58.0, -66.0), yaw: 0.3 };
+        let scribes = Pose { from: v(32.0, -32.0), to: v(40.0, -74.0), yaw: -0.35 };
+        let west = Pose { from: v(-32.0, -9.0), to: v(-78.0, -24.0), yaw: 0.9 };
+        let east = Pose { from: v(32.0, -9.0), to: v(76.0, -44.0), yaw: -0.7 };
+        let well = Pose { from: v(-32.0, 9.0), to: v(-78.0, 20.0), yaw: 0.2 };
+        let shrine = Pose { from: v(32.0, 9.0), to: v(78.0, 4.0), yaw: -0.15 };
+        let tomb = Pose { from: v(-32.0, 32.0), to: v(-56.0, 66.0), yaw: -0.3 };
+        let garden = Pose { from: v(32.0, 32.0), to: v(68.0, 52.0), yaw: 0.3 };
+        let avenue = Pose { from: v(0.0, 32.0), to: v(6.0, 74.0), yaw: 0.15 };
+        let pyramid = Pose { from: v(0.0, 0.0), to: v(0.0, -4.0), yaw: 0.4 };
 
-        // The outer wall, with its windows all round.
-        let outer = 5.0;
-        self.zline(&mut lay, v(-46.0, -46.0), v(46.0, -46.0), outer, &[Window(-38.0, 1, -1.0), Window(-26.0, 1, -1.0), Window(-12.0, 0, -1.0), Window(-5.0, 0, -1.0), Window(2.0, 0, -1.0), Window(9.0, 0, -1.0), Window(26.0, 2, -1.0), Window(38.0, 2, -1.0)], stone);
-        self.zline(&mut lay, v(-46.0, 46.0), v(46.0, 46.0), outer, &[Window(-38.0, 7, 1.0), Window(-26.0, 7, 1.0), Window(-10.0, 9, 1.0), Window(0.0, 9, 1.0), Window(10.0, 9, 1.0), Window(26.0, 8, 1.0), Window(38.0, 8, 1.0)], stone);
-        self.zline(&mut lay, v(-46.0, -46.0), v(-46.0, 46.0), outer, &[Window(-38.0, 1, -1.0), Window(-30.0, 1, -1.0), Window(-12.0, 3, -1.0), Window(-5.0, 3, -1.0), Window(5.0, 5, -1.0), Window(12.0, 5, -1.0), Window(28.0, 7, -1.0), Window(38.0, 7, -1.0)], stone);
-        self.zline(&mut lay, v(46.0, -46.0), v(46.0, 46.0), outer, &[Window(-30.0, 2, 1.0), Window(-12.0, 4, 1.0), Window(-5.0, 4, 1.0), Window(5.0, 6, 1.0), Window(12.0, 6, 1.0), Window(28.0, 8, 1.0), Window(38.0, 8, 1.0)], stone);
-        // The rooms between, and the pyramid court's own tall, carved walls.
-        let inner = 4.5;
-        let court = 6.5;
-        self.zline(&mut lay, v(-18.0, -46.0), v(-18.0, -18.0), inner, &[Door(-32.0, 2.4)], stone);
-        self.zline(&mut lay, v(18.0, -46.0), v(18.0, -18.0), inner, &[Door(-32.0, 2.4)], stone);
-        self.zline(&mut lay, v(-18.0, 18.0), v(-18.0, 46.0), inner, &[Door(32.0, 2.4)], stone);
-        self.zline(&mut lay, v(18.0, 18.0), v(18.0, 46.0), inner, &[Door(32.0, 2.4)], stone);
-        self.zline(&mut lay, v(-46.0, -18.0), v(-18.0, -18.0), inner, &[Door(-32.0, 2.4)], stone);
-        self.zline(&mut lay, v(18.0, -18.0), v(46.0, -18.0), inner, &[Door(32.0, 2.4)], stone);
-        self.zline(&mut lay, v(-46.0, 18.0), v(-18.0, 18.0), inner, &[Door(-32.0, 2.4)], stone);
-        self.zline(&mut lay, v(18.0, 18.0), v(46.0, 18.0), inner, &[Door(32.0, 2.4)], stone);
-        self.zline(&mut lay, v(-46.0, 0.0), v(-18.0, 0.0), inner, &[Door(-32.0, 2.4)], stone);
-        self.zline(&mut lay, v(18.0, 0.0), v(46.0, 0.0), inner, &[Door(32.0, 2.4)], stone);
-        self.zline(&mut lay, v(-18.0, -18.0), v(18.0, -18.0), court, &[Door(0.0, 2.4)], carved);
-        self.zline(&mut lay, v(-18.0, 18.0), v(18.0, 18.0), court, &[Door(0.0, 2.4)], carved);
-        self.zline(&mut lay, v(-18.0, -18.0), v(-18.0, 0.0), court, &[Door(-9.0, 2.4)], carved);
-        self.zline(&mut lay, v(-18.0, 0.0), v(-18.0, 18.0), court, &[], carved);
-        self.zline(&mut lay, v(18.0, -18.0), v(18.0, 0.0), court, &[Door(-9.0, 2.4)], carved);
-        self.zline(&mut lay, v(18.0, 0.0), v(18.0, 18.0), court, &[Door(9.0, 2.4)], carved);
-
-        let doors = [
-            (v(-18.0, -32.0), false, (0, 1), 750, false),
-            (v(18.0, -32.0), false, (0, 2), 750, true),
-            (v(0.0, -18.0), true, (0, 10), 2000, false),
-            (v(-32.0, -18.0), true, (1, 3), 1000, true),
-            (v(32.0, -18.0), true, (2, 4), 1000, false),
-            (v(-32.0, 0.0), true, (3, 5), 1000, false),
-            (v(32.0, 0.0), true, (4, 6), 1000, true),
-            (v(-18.0, -9.0), false, (3, 10), 2000, false),
-            (v(18.0, -9.0), false, (4, 10), 2000, false),
-            (v(18.0, 9.0), false, (6, 10), 2000, true),
-            (v(-32.0, 18.0), true, (5, 7), 1250, true),
-            (v(32.0, 18.0), true, (6, 8), 1250, false),
-            (v(-18.0, 32.0), false, (7, 9), 1250, false),
-            (v(18.0, 32.0), false, (8, 9), 1250, true),
-            (v(0.0, 18.0), true, (9, 10), 2000, false),
+        // ---- The three halls that stand on their own.
+        let halls: [(u8, Pose, (f32, f32, f32, f32), Paint, Sides, &[Way]); 3] = [
+            (1, embalming, (-46.0, -18.0, -46.0, -18.0), Paint::Slate,
+                Sides { south: &[Window(-38.0, 1, 0.0), Window(-26.0, 1, 0.0)], north: &[Door(-32.0, 2.4)], west: &[Window(-38.0, 1, 0.0), Window(-28.0, 1, 0.0)], east: &[Door(-32.0, 2.4)], ..Default::default() },
+                &[(v(-18.0, -32.0), false, (0, 1), 750, false), (v(-32.0, -18.0), true, (3, 1), 1000, true)]),
+            (2, scribes, (18.0, 46.0, -46.0, -18.0), Paint::Planks,
+                Sides { south: &[Window(25.0, 2, 0.0), Window(39.0, 2, 0.0)], north: &[Door(32.0, 2.4)], west: &[Door(-32.0, 2.4)], east: &[Window(-39.0, 2, 0.0), Window(-30.0, 2, 0.0)], ..Default::default() },
+                &[(v(18.0, -32.0), false, (0, 2), 750, true), (v(32.0, -18.0), true, (4, 2), 1000, false)]),
+            (7, tomb, (-46.0, -18.0, 18.0, 46.0), Paint::Slate,
+                Sides { south: &[Door(-32.0, 2.4)], north: &[Window(-38.0, 7, 0.0), Window(-26.0, 7, 0.0)], west: &[Window(27.5, 7, 0.0), Window(40.0, 7, 0.0)], east: &[Door(32.0, 2.4)], ..Default::default() },
+                &[(v(-32.0, 18.0), true, (5, 7), 1250, true), (v(-18.0, 32.0), false, (9, 7), 1250, false)]),
         ];
-        for (at, along_x, zones, price, debris) in doors {
-            self.buy_door(&mut lay, at, along_x, 2.4, zones, price, debris);
+        for (zone, pose, rect, floor, sides, ways) in halls {
+            let m = self.mark(&lay);
+            self.hall(&mut lay, rect, 4.5, (stone, floor, Paint::Glyph), sides, ways, false);
+            // Battered corners, and a gilt lintel over each way in.
+            let (x0, x1, z0, z1) = rect;
+            for x in [x0, x1] {
+                for z in [z0, z1] {
+                    self.solid(Aabb::span(Vec3::new(x - 0.7, g - 0.5, z - 0.7), Vec3::new(x + 0.7, g + 3.2, z + 0.7)), stone);
+                    self.decor(Aabb::span(Vec3::new(x - 0.55, g + 3.2, z - 0.55), Vec3::new(x + 0.55, g + 5.1, z + 0.55)), stone);
+                }
+            }
+            for &(at, along_x, ..) in ways {
+                let half = if along_x { Vec3::new(1.9, 0.25, 0.42) } else { Vec3::new(0.42, 0.25, 1.9) };
+                self.decor(Aabb::new(Vec3::new(at.x, g + DOORWAY + 0.25, at.y), half), Paint::Gold);
+            }
+            match zone {
+                1 => self.necro_embalming(&mut lay, rng),
+                2 => self.necro_scribes(&mut lay),
+                _ => self.necro_tomb(&mut lay),
+            }
+            self.erect(&mut lay, m, &[zone], rect, pose);
         }
 
-        // Carved bands along both faces of the court walls, and lintels over the gates.
-        for (a, b) in [(v(-18.0, -18.0), v(18.0, -18.0)), (v(-18.0, 18.0), v(18.0, 18.0)), (v(-18.0, -18.0), v(-18.0, 18.0)), (v(18.0, -18.0), v(18.0, 18.0))] {
-            self.glyph_band(a, b, g + 3.3, g + 4.3);
+        // ---- Everything out under the sky.
+        for (zone, pose, rect, r) in [
+            (0u8, camp, (-18.0, 18.0, -46.0, -18.0), 7.0),
+            (3, west, (-46.0, -18.0, -18.0, 0.0), 5.0),
+            (4, east, (18.0, 46.0, -18.0, 0.0), 5.0),
+            (5, well, (-46.0, -18.0, 0.0, 18.0), 5.0),
+            (6, shrine, (18.0, 46.0, 0.0, 18.0), 5.0),
+            (8, garden, (18.0, 46.0, 18.0, 46.0), 6.0),
+            (9, avenue, (-18.0, 18.0, 18.0, 46.0), 7.0),
+            (10, pyramid, (-18.5, 18.5, -18.5, 18.5), 7.5),
+        ] {
+            let m = self.mark(&lay);
+            match zone {
+                0 => {
+                    self.necro_camp(&mut lay, rng);
+                    Self::wall_buy(&mut lay, v(-17.8, -28.5), Vec2::X, gun::PISTOL, 0, 0);
+                }
+                3 => self.necro_colonnade(&mut lay, -1.0),
+                4 => self.necro_colonnade(&mut lay, 1.0),
+                5 => self.necro_well(&mut lay),
+                6 => self.necro_shrine(&mut lay),
+                8 => self.necro_garden(&mut lay, rng),
+                9 => self.necro_processional(&mut lay),
+                _ => self.necro_pyramid(&mut lay),
+            }
+            self.back_up(&lay, &m, stone);
+            if zone == 6 {
+                // The Duskfall Sunstaff is put together on the sun altar itself.
+                lay.altar = Some(self.machine(&mut lay, v(36.0, 9.0), Vec2::NEG_X, 6, 0, 0.0));
+            }
+            self.set_down(&mut lay, m, pose);
+            self.court(&mut lay, zone, pose, rect, r);
         }
-        for (x, z, along_x) in [(0.0, -18.0, true), (0.0, 18.0, true), (-18.0, -9.0, false), (18.0, -9.0, false), (18.0, 9.0, false)] {
-            let half = if along_x { Vec3::new(1.9, 0.25, 0.42) } else { Vec3::new(0.42, 0.25, 1.9) };
-            self.decor(Aabb::new(Vec3::new(x, g + DOORWAY + 0.25, z), half), Paint::Gold);
+
+        // ---- The canyons.
+        let out = |pose: Pose, x: f32, z: f32| pose.world(v(x, z));
+        self.trail(&mut lay, 0, &[v(-22.0, -78.0), v(-34.0, -75.0), out(embalming, -17.5, -32.0)], 2.8);
+        self.trail(&mut lay, 0, &[v(3.0, -82.0), v(15.0, -84.0), out(scribes, 17.5, -32.0)], 2.8);
+        self.trail(&mut lay, 3, &[out(embalming, -32.0, -17.5), v(-54.0, -42.0), v(-65.0, -36.0), v(-73.0, -29.0)], 2.7);
+        self.trail(&mut lay, 4, &[out(scribes, 32.0, -17.5), v(39.0, -49.0), v(53.0, -48.0), v(68.0, -51.0)], 2.7);
+        self.trail(&mut lay, 5, &[v(-72.0, 23.0), v(-62.0, 34.0), v(-50.0, 40.0), out(tomb, -32.0, 17.5)], 2.7);
+        self.trail(&mut lay, 9, &[v(-6.0, 77.0), v(-20.0, 79.0), v(-31.0, 72.0), out(tomb, -17.5, 32.0)], 2.7);
+        for (points, k, zones, price, debris) in [
+            (&[v(-8.0, -70.0), v(-3.0, -58.0), v(-11.0, -44.0), v(-5.0, -30.0), v(-3.0, -20.0)][..], 2usize, (0u8, 10u8), 2000u32, false),
+            (&[v(-72.0, -28.0), v(-54.0, -26.0), v(-42.0, -13.0), v(-26.0, -11.0), v(-14.0, -8.0)], 2, (3, 10), 2000, false),
+            (&[v(70.0, -44.0), v(54.0, -35.0), v(44.0, -20.0), v(29.0, -15.0), v(14.0, -9.0)], 2, (4, 10), 2000, false),
+            (&[v(70.0, 4.0), v(57.0, 0.0), v(46.0, 8.0), v(30.0, 2.0), v(14.0, 0.0)], 2, (6, 10), 2000, true),
+            (&[v(4.0, 66.0), v(10.0, 49.0), v(-2.0, 37.0), v(5.0, 24.0), v(2.0, 10.0)], 1, (9, 10), 2000, false),
+            (&[v(-84.0, -14.0), v(-88.0, -3.0), v(-79.0, 5.0), v(-78.0, 15.0)], 1, (3, 5), 1000, false),
+            (&[v(83.0, -38.0), v(89.0, -25.0), v(80.0, -14.0), v(79.0, 0.0)], 1, (4, 6), 1000, true),
+            (&[v(80.0, 8.0), v(89.0, 21.0), v(81.0, 32.0), v(74.0, 44.0)], 1, (6, 8), 1250, false),
+            (&[v(60.0, 54.0), v(45.0, 52.0), v(35.0, 63.0), v(18.0, 72.0)], 1, (8, 9), 1250, true),
+        ] {
+            self.gated(&mut lay, points, 2.9, k, zones, price, debris, stone);
         }
 
-        // Roofs over the halls (the colonnades and the yards are open to the sky).
-        self.decor(Aabb::span(Vec3::new(-46.2, g + inner, -46.2), Vec3::new(-17.8, g + inner + 0.3, -17.8)), stone);
-        self.decor(Aabb::span(Vec3::new(17.8, g + inner, -46.2), Vec3::new(46.2, g + inner + 0.3, -17.8)), stone);
-        self.decor(Aabb::span(Vec3::new(-46.2, g + inner, 17.8), Vec3::new(-17.8, g + inner + 0.3, 46.2)), stone);
+        // ---- Where the dead come from: up out of the dunes, and out of cracks in the rock.
+        self.front(&mut lay, 0, v(-25.0, -91.8), v(1.0, -94.4), true, 4, 4.5, stone, 0.0);
+        self.front(&mut lay, 9, v(-7.0, 89.2), v(21.0, 85.0), false, 3, 4.5, stone, 0.0);
+        for (zone, from, to) in [
+            (3u8, v(-84.0, -18.0), v(-97.0, -14.0)),
+            (3, v(-80.0, -28.0), v(-93.0, -38.0)),
+            (4, v(82.0, -44.0), v(96.0, -53.0)),
+            (4, v(72.0, -50.0), v(76.0, -67.0)),
+            (5, v(-86.0, 22.0), v(-99.0, 24.0)),
+            (5, v(-78.0, 24.0), v(-81.0, 41.0)),
+            (6, v(86.0, 9.0), v(100.0, 14.0)),
+            (6, v(86.0, 0.0), v(100.0, -5.0)),
+            (8, v(76.0, 50.0), v(94.0, 48.0)),
+            (8, v(76.0, 60.0), v(89.0, 73.0)),
+            (8, v(64.0, 60.0), v(60.0, 79.0)),
+            (10, v(-10.0, 6.0), v(-25.0, 19.0)),
+            (10, v(12.0, 6.0), v(27.0, 19.0)),
+        ] {
+            self.breach(&mut lay, zone, from, to, stone);
+        }
 
-        self.necro_camp(&mut lay, rng);
-        self.necro_embalming(&mut lay, rng);
-        self.necro_scribes(&mut lay);
-        self.necro_colonnades(&mut lay);
-        self.necro_well(&mut lay);
-        self.necro_shrine(&mut lay);
-        self.necro_tomb(&mut lay);
-        self.necro_garden(&mut lay, rng);
-        self.necro_processional(&mut lay);
-        self.necro_pyramid(&mut lay);
-        self.necro_outside(rng);
-
-        self.spawn = Vec2::new(0.0, -32.0);
-        self.waypoints_over(g, (-16.0, 16.0, -44.0, -20.0), 5.0);
-        // The Duskfall Sunstaff: parts in the embalming hall, the tomb and the obelisk garden; it is
-        // put together on the sun altar.
-        self.wonder_parts(&mut lay, [(Vec2::new(-36.0, -40.0), 1), (Vec2::new(-26.0, 42.0), 7), (Vec2::new(40.0, 40.0), 8)], (Vec2::new(36.0, 9.0), 6, Some(Vec2::NEG_X)));
+        self.spawn = out(camp, 0.0, -32.0);
+        // (Where the supply crate is to begin with.)
+        lay.crates.sort_by_key(|c| c.zone != 2);
+        self.wonder_parts(&mut lay, [(out(embalming, -36.0, -40.0), 1), (out(tomb, -26.0, 42.0), 7), (out(garden, 40.0, 40.0), 8)]);
         self.finish_horde(lay);
-    }
-
-    /// A strip of carved stone on both faces of a wall line, between `y0` and `y1`.
-    fn glyph_band(&mut self, a: Vec2, b: Vec2, y0: f32, y1: f32) {
-        let along_x = (b.x - a.x).abs() > (b.y - a.y).abs();
-        if along_x {
-            let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
-            self.decor(Aabb::span(Vec3::new(x0, y0, a.y - T * 0.5 - 0.03), Vec3::new(x1, y1, a.y + T * 0.5 + 0.03)), Paint::Glyph);
-        } else {
-            let (z0, z1) = (a.y.min(b.y), a.y.max(b.y));
-            self.decor(Aabb::span(Vec3::new(a.x - T * 0.5 - 0.03, y0, z0), Vec3::new(a.x + T * 0.5 + 0.03, y1, z1)), Paint::Glyph);
-        }
+        self.necro_outside();
+        self.wilds(rng, &[(PropKind::Palm, 0.8, 1.2), (PropKind::Rock, 1.0, 2.8), (PropKind::Rock, 1.0, 2.0), (PropKind::Ruin, 0.8, 1.6)], 220, 46);
     }
 
     /// A fire bowl on a stand, with a real light over it.
@@ -1914,36 +1746,37 @@ impl World {
         let m = self.machine(lay, Vec2::new(45.8, -22.0), Vec2::NEG_X, 2, perk_id::HAIR_TRIGGER, 2.2);
         lay.perks.push(m);
         let c = self.machine(lay, Vec2::new(32.0, -45.8), Vec2::Y, 2, 0, 0.0);
-        lay.crates.insert(0, c);
+        lay.crates.push(c);
     }
 
-    fn necro_colonnades(&mut self, lay: &mut HordeLayout) {
+    fn necro_colonnade(&mut self, lay: &mut HordeLayout, side: f32) {
         let g = lay.ground;
-        for side in [-1.0f32, 1.0] {
-            for x in [24.0, 30.0, 36.0, 42.0] {
-                for z in [-14.5, -3.5] {
-                    self.pillar(Vec2::new(side * x, z), 4.4, if (x as i32 / 6) % 2 == 0 { Paint::Glyph } else { Paint::Sandstone });
-                }
-            }
-            // Fallen drums from a broken column.
-            self.solid(Aabb::span(Vec3::new(side * 27.0 - 0.6, g, -9.6), Vec3::new(side * 27.0 + 0.6, g + 0.7, -8.4)), Paint::Sandstone);
-            self.decor(Aabb::span(Vec3::new(side * 28.6 - 0.45, g, -10.2), Vec3::new(side * 28.6 + 0.45, g + 0.55, -9.3)), Paint::Sandstone);
-            // Lintels across the column tops.
+        for x in [24.0, 30.0, 36.0, 42.0] {
             for z in [-14.5, -3.5] {
-                let (x0, x1) = if side < 0.0 { (-42.6, -23.4) } else { (23.4, 42.6) };
-                self.decor(Aabb::span(Vec3::new(x0, g + 4.0, z - 0.5), Vec3::new(x1, g + 4.4, z + 0.5)), Paint::Sandstone);
+                self.pillar(Vec2::new(side * x, z), 4.4, if (x as i32 / 6) % 2 == 0 { Paint::Glyph } else { Paint::Sandstone });
             }
         }
-        // West: an arc grate between the columns.
-        self.horde_trap(lay, (-38.0, -30.0, -11.0, -6.0), Vec2::new(-40.0, -0.2), Vec2::NEG_Y, 3);
-        Self::wall_buy(lay, Vec2::new(-24.0, -0.2), Vec2::NEG_Y, gun::BATTLE_RIFLE, 1600, 3);
-        self.brazier(Vec2::new(-20.0, -16.0), g);
-        // East.
-        Self::wall_buy(lay, Vec2::new(24.0, -0.2), Vec2::NEG_Y, gun::CARBINE, 1400, 4);
-        self.relay(lay, Vec2::new(45.8, -15.5), Vec2::NEG_X, 4, g);
-        let c = self.machine(lay, Vec2::new(40.0, -0.2), Vec2::NEG_Y, 4, 0, 0.0);
-        lay.crates.push(c);
-        self.brazier(Vec2::new(20.0, -16.0), g);
+        // Fallen drums from a broken column.
+        self.solid(Aabb::span(Vec3::new(side * 27.0 - 0.6, g, -9.6), Vec3::new(side * 27.0 + 0.6, g + 0.7, -8.4)), Paint::Sandstone);
+        self.decor(Aabb::span(Vec3::new(side * 28.6 - 0.45, g, -10.2), Vec3::new(side * 28.6 + 0.45, g + 0.55, -9.3)), Paint::Sandstone);
+        // Lintels across the column tops.
+        for z in [-14.5, -3.5] {
+            let (x0, x1) = if side < 0.0 { (-42.6, -23.4) } else { (23.4, 42.6) };
+            self.decor(Aabb::span(Vec3::new(x0, g + 4.0, z - 0.5), Vec3::new(x1, g + 4.4, z + 0.5)), Paint::Sandstone);
+        }
+        if side < 0.0 {
+            // West: an arc grate between the columns.
+            self.horde_trap(lay, (-38.0, -30.0, -11.0, -6.0), Vec2::new(-40.0, -0.2), Vec2::NEG_Y, 3);
+            Self::wall_buy(lay, Vec2::new(-24.0, -0.2), Vec2::NEG_Y, gun::BATTLE_RIFLE, 1600, 3);
+            self.brazier(Vec2::new(-20.0, -16.0), g);
+        } else {
+            // East.
+            Self::wall_buy(lay, Vec2::new(24.0, -0.2), Vec2::NEG_Y, gun::CARBINE, 1400, 4);
+            self.relay(lay, Vec2::new(45.8, -15.5), Vec2::NEG_X, 4, g);
+            let c = self.machine(lay, Vec2::new(40.0, -0.2), Vec2::NEG_Y, 4, 0, 0.0);
+            lay.crates.push(c);
+            self.brazier(Vec2::new(20.0, -16.0), g);
+        }
     }
 
     fn necro_well(&mut self, lay: &mut HordeLayout) {
@@ -2124,30 +1957,10 @@ impl World {
         Self::wall_buy(lay, Vec2::new(-17.8, 12.0), Vec2::X, gun::HAND_CANNON, 1500, 10);
     }
 
-    /// The desert round the compound: dunes, half-buried ruins, distant pyramids, a broken
-    /// colossus.
-    fn necro_outside(&mut self, rng: &mut Rng) {
-        let clear = |p: Vec2| p.x.abs() < 62.0 && p.y.abs() < 62.0;
-        for _ in 0..70 {
-            let p = Vec2::new(rng.range(-86.0, 86.0), rng.range(-86.0, 86.0));
-            if clear(p) {
-                continue;
-            }
-            let h = self.height(p.x, p.y);
-            let kind = match rng.below(5) {
-                0 => PropKind::Palm,
-                1 | 2 => PropKind::Rock,
-                _ => PropKind::Ruin,
-            };
-            let scale = match kind {
-                PropKind::Palm => rng.range(0.8, 1.2),
-                PropKind::Rock => rng.range(1.0, 2.6),
-                _ => rng.range(0.8, 1.6),
-            };
-            self.props.push(Prop { kind, pos: Vec3::new(p.x, h - 0.2, p.y), yaw: rng.range(0.0, TAU), scale });
-        }
+    /// The desert round the valley: distant pyramids, a broken colossus up on the rim.
+    fn necro_outside(&mut self) {
         // Two lesser pyramids on the skyline.
-        for (c, half, tiers) in [(Vec2::new(-78.0, 74.0), 14.0, 6), (Vec2::new(80.0, 64.0), 10.0, 5)] {
+        for (c, half, tiers) in [(Vec2::new(-104.0, 92.0), 16.0, 6), (Vec2::new(104.0, 88.0), 12.0, 5)] {
             let base = self.height(c.x, c.y) - 1.0;
             for k in 0..tiers {
                 let h = half * (1.0 - k as f32 / tiers as f32);
@@ -2156,27 +1969,16 @@ impl World {
             }
         }
         // A toppled colossus: legs on a plinth, the head in the sand.
-        let c = Vec2::new(-74.0, -66.0);
+        let c = Vec2::new(-98.0, -66.0);
         let base = self.height(c.x, c.y);
         self.solid(Aabb::span(Vec3::new(c.x - 4.0, base - 0.5, c.y - 3.0), Vec3::new(c.x + 4.0, base + 1.5, c.y + 3.0)), Paint::Sandstone);
         for s in [-1.5, 1.5] {
             self.solid(Aabb::span(Vec3::new(c.x + s - 1.0, base + 1.5, c.y - 1.0), Vec3::new(c.x + s + 1.0, base + 7.0, c.y + 1.0)), Paint::Glyph);
         }
-        let head = Vec2::new(-64.0, -74.0);
+        let head = Vec2::new(-90.0, -78.0);
         let hb = self.height(head.x, head.y);
         self.solid(Aabb::span(Vec3::new(head.x - 2.5, hb - 0.8, head.y - 2.0), Vec3::new(head.x + 2.5, hb + 3.2, head.y + 2.0)), Paint::Sandstone);
         self.decor(Aabb::span(Vec3::new(head.x - 1.6, hb + 1.8, head.y + 2.0), Vec3::new(head.x - 0.6, hb + 2.2, head.y + 2.05)), Paint::Aether);
-        // Lanterns on poles along the road in.
-        for z in [-56.0, -66.0, -76.0] {
-            for x in [-5.0, 5.0] {
-                self.lamp(Vec2::new(x, z));
-            }
-        }
-        // Broken columns standing in the dunes.
-        for (x, z, h) in [(62.0, -20.0, 5.0), (66.0, -12.0, 2.5), (-64.0, 10.0, 4.0), (-66.0, 24.0, 6.5), (20.0, 64.0, 3.5), (-30.0, -64.0, 5.5)] {
-            let y = self.height(x, z);
-            self.solid(Aabb::span(Vec3::new(x - 0.5, y - 0.3, z - 0.5), Vec3::new(x + 0.5, y + h, z + 0.5)), Paint::Sandstone);
-        }
     }
 }
 
@@ -2196,11 +1998,12 @@ mod tests {
 
     #[test]
     fn horde_maps_are_complete_and_clear() {
-        for layout in Layout::HORDE {
+        for layout in Layout::horde_maps() {
             let w = World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear));
             let what = format!("{layout:?}");
             let lay = w.horde.as_ref().expect("a horde map has a layout");
-            let area: f32 = lay.zones.iter().map(|z| (z.rect.1 - z.rect.0) * (z.rect.3 - z.rect.2)).sum();
+            let half = w.recipe.half_extent as i32;
+            let area = (-half..half).flat_map(|x| (-half..half).map(move |z| Vec2::new(x as f32, z as f32))).map(|p| lay.zones.iter().filter(|z| z.contains(p)).count()).sum::<usize>() as f32;
             println!("{what}: {} blocks ({} solid), {} zones, {area:.0} m2, {} windows, {} doors, {} buys", w.blocks.len(), w.blocks.iter().filter(|b| b.solid).count(), lay.zones.len(), lay.windows.len(), lay.doors.len(), lay.buys.len());
             // Three curios, each in its own room, none in the starting room.
             assert_eq!(lay.curios.len(), 3, "{what}: curios");
@@ -2214,7 +2017,7 @@ mod tests {
             let blocks = if squad { 7000 } else { 4000 };
             assert!(w.blocks.len() > 300 && w.blocks.len() < blocks, "{what}: {} blocks", w.blocks.len());
             // Big: two to three times the floor the first versions had (about 3000 m2).
-            let (lo, hi) = if squad { (14_000.0, 22_000.0) } else { (6500.0, 10_000.0) };
+            let (lo, hi) = if squad { (14_000.0, 28_000.0) } else { (6500.0, 20_000.0) };
             assert!(area > lo && area < hi, "{what}: {area:.0} m2 of zones");
             assert!(lay.zones.len() >= 10 && lay.doors.len() >= 15, "{what}");
             assert!(lay.windows.len() >= 30, "{what}: {} windows", lay.windows.len());
@@ -2225,13 +2028,17 @@ mod tests {
             // The wonder weapon: three parts in three different rooms, and an altar.
             assert!(lay.parts.len() == 3 && lay.altar.is_some(), "{what}");
             assert_eq!(lay.parts.iter().map(|p| p.zone).collect::<std::collections::HashSet<_>>().len(), 3, "{what}: parts share a room");
-            // Zones never overlap, and each one has a door or two (so there is always a way round).
+            // Each zone has a door or two (so there is always a way round), and no two rooms on
+            // the same storey stand in one another.
             for (i, a) in lay.zones.iter().enumerate() {
                 for b in &lay.zones[i + 1..] {
-                    let overlap = (a.rect.1.min(b.rect.1) - a.rect.0.max(b.rect.0)).min(a.rect.3.min(b.rect.3) - a.rect.2.max(b.rect.2));
-                    // Storeys stack over one another; nothing else may overlap.
-                    let stacked = a.levels.1 <= b.levels.0 || b.levels.1 <= a.levels.0;
-                    assert!(overlap <= 0.0 || stacked, "{what}: {} and {} overlap", a.name, b.name);
+                    for x in 0..=10 {
+                        for z in 0..=10 {
+                            let p = a.point(x as f32 / 10.0, z as f32 / 10.0);
+                            let stacked = matches!((a.levels, b.levels), (Some(a), Some(b)) if a.1 <= b.0 || b.1 <= a.0);
+                            assert!(stacked || !(a.roofed(p) && b.roofed(p) && b.distance(p) < -0.1), "{what}: {} and {} overlap", a.name, b.name);
+                        }
+                    }
                 }
                 let doors = lay.doors.iter().filter(|d| d.zones.0 as usize == i || d.zones.1 as usize == i).count();
                 assert!(doors >= 2, "{what}: {} is a dead end ({doors} door)", a.name);
@@ -2255,7 +2062,7 @@ mod tests {
                 clear(win.outside + out * 4.0, &format!("window {i} approach"));
                 // Outside really is outside: no zone holds it.
                 assert!(lay.zone_at(win.outside.xz() + win.out * 2.0).is_none(), "{what}: window {i} opens into a zone");
-                assert_eq!(lay.zone_at(win.inside.xz()), Some(win.zone), "{what}: window {i} is in the wrong zone");
+                assert_eq!(lay.zone_at(win.inside.xz()), Some(win.zone), "{what}: window {i} at {} is in the wrong zone", win.inside);
                 // Husks turn up well out in the open and walk straight in.
                 let reach = win.spawn.xz().distance(win.outside.xz());
                 assert!(reach >= 3.0, "{what}: window {i} has only {reach:.1} m of open ground outside");
@@ -2280,6 +2087,8 @@ mod tests {
             for (i, trap) in lay.traps.iter().enumerate() {
                 let (x0, x1, z0, z1) = trap.floor;
                 for p in [Vec2::new(x0 + 0.3, z0 + 0.3), Vec2::new(x1 - 0.3, z1 - 0.3), Vec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5)] {
+                    let c = Vec2::new(x0 + x1, z0 + z1) * 0.5;
+                    let p = c + crate::collide::turned(p - c, trap.yaw);
                     assert_eq!(lay.zone_at(p), Some(trap.zone), "{what}: trap {i}'s floor leaves its zone");
                     clear(Vec3::new(p.x, lay.ground, p.y), &format!("trap {i} floor"));
                 }
@@ -2317,7 +2126,7 @@ mod tests {
     #[ignore]
     fn dump_horde_maps() {
         let Ok(dir) = std::env::var("OPNIX_HORDE_DUMP") else { return };
-        for layout in Layout::HORDE {
+        for layout in Layout::horde_maps() {
             let w = World::generate(WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear));
             let lay = w.horde.as_ref().unwrap();
             let mut out = String::new();
@@ -2327,7 +2136,7 @@ mod tests {
                 out.push_str(&format!("block {} {} {} {} {} {} {} {:?}\n", b.solid as u8, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, b.paint));
             }
             for z in &lay.zones {
-                out.push_str(&format!("zone {} {} {} {} {}\n", z.rect.0, z.rect.1, z.rect.2, z.rect.3, z.name.replace(' ', "_")));
+                out.push_str(&format!("zone {} {} {}\n", z.point(0.5, 0.5).x, z.point(0.5, 0.5).y, z.name.replace(' ', "_")));
             }
             for d in &lay.doors {
                 out.push_str(&format!("door {} {} {} {} {} {}\n", d.aabb.center.x, d.aabb.center.z, d.price, d.debris as u8, d.zones.0, d.zones.1));

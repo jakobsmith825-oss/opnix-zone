@@ -13,7 +13,7 @@ impl World {
     pub(super) fn canvas(&mut self) {
         let reach = match self.recipe.layout {
             Layout::Hangar => {
-                self.hall();
+                self.bare_hall();
                 38.0
             }
             Layout::OpenSea => {
@@ -51,7 +51,7 @@ impl World {
     }
 
     /// Four walls, a roof on trusses and rows of lamps, 104 m each way and 30 m high.
-    fn hall(&mut self) {
+    fn bare_hall(&mut self) {
         let (half, height) = (52.0, 30.0);
         self.solid(Aabb::span(Vec3::new(-half, -0.6, -half), Vec3::new(half, 0.02, half)), Paint::Steel);
         for side in [-1.0f32, 1.0] {

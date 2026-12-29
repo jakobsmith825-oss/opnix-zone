@@ -477,7 +477,7 @@ fn minimap(
     }
     let others: Vec<(u8, Vec3)> = others.iter().map(|(p, t)| (p.id, t.translation)).collect();
     let list = if state.phase == Phase::Live { spots(v, &state, me.into(), body.translation, &others) } else { Vec::new() };
-    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw);
+    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, false);
     for (part, mut node, mut fill, mut visibility) in &mut icons {
         let Part::Mini(i) = *part else { continue };
         let Some(spot) = list.get(i as usize) else {

@@ -219,8 +219,8 @@ fn break_apart(
 }
 
 /// Hides what has come off: limbs lost in this life, and what death took.
-fn show_parts(mut robots: Query<(&mut Rig, &Player, &Health), With<PlayerRobot>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
-    for (mut rig, player, health) in &mut robots {
+fn show_parts(mut robots: Query<(&mut Rig, &Player, &Health, &crate::avatar::Pose), With<PlayerRobot>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
+    for (mut rig, player, health, pose) in &mut robots {
         if health.alive() && rig.hidden != 0 && player.lost == 0 {
             // Respawned: a fresh chassis.
             rig.hidden = 0;
@@ -228,6 +228,8 @@ fn show_parts(mut robots: Query<(&mut Rig, &Player, &Health), With<PlayerRobot>>
         // A WARDEN has a drone's body instead (see `forge::warden`).
         let gone = player.lost | rig.hidden | if player.form == oz_sim::forge::form::WARDEN { HIDE_ALL } else { 0 };
         visible_parts(&rig, gone, |entity, hidden| {
+            // (Hands on a wheel or a mounted gun: their own is put away.)
+            let hidden = hidden || entity == rig.gun && pose.unarmed;
             if let Ok(mut v) = visibility.get_mut(entity) {
                 let wanted = if hidden { Visibility::Hidden } else { Visibility::Inherited };
                 if *v != wanted {

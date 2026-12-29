@@ -37,11 +37,10 @@ pub(crate) fn weapons() -> Vec<WeaponDef> {
         weight: 9.0,
         mode: FireMode::Projectile { speed: 52.0, gravity: 0.0 },
         frame: Some(GunFrame {
-            body: Paint::Iron, accent: Paint::Gold, furniture: Paint::Dark,
+            body: Paint::Olive, accent: Paint::Mustard, furniture: Paint::Gunmetal,
             // A long tube, fired from the shoulder (see `WeaponDef::shoulder_fired`).
-            width: 0.16, height: 0.17, receiver: 0.62, barrel: 0.52, bore: 0.15,
-            shape: ReceiverShape::Round, barrel_shape: BarrelShape::Shroud, mag: MagShape::Internal,
-            stock: StockShape::None, fore: Foregrip::Vertical, handguard: false,
+            width: 0.13, height: 0.13, receiver: 0.36, barrel: 0.36, bore: 0.125,
+            mag: MagShape::Internal, stock: StockShape::None, fore: Foregrip::None, handguard: false,
             ..launcher.frame.unwrap_or(GunFrame::RIFLE)
         }),
         ..launcher.clone()
@@ -49,8 +48,50 @@ pub(crate) fn weapons() -> Vec<WeaponDef> {
     weapons
 }
 
+/// The versus modes' answers to machines, after [`ROCKET_LAUNCHER`].
+pub const RPG: usize = ROCKET_LAUNCHER + 1;
+pub const ANTI_AIR: usize = ROCKET_LAUNCHER + 2;
+
+fn counters(tube: &WeaponDef) -> [WeaponDef; 2] {
+    let frame = tube.frame.unwrap_or(GunFrame::RIFLE);
+    [
+        WeaponDef {
+            name: "HAMMER RPG",
+            blurb: "Shaped charge for armour: two hits finish a tank, one a jeep. Against people, a smaller blast than a rocket.",
+            damage: 135.0,
+            splash: 3.6,
+            reserve: 4,
+            reload: 3.4,
+            interval: 1.0,
+            weight: 8.0,
+            warhead: Warhead::Shaped,
+            mode: FireMode::Projectile { speed: 62.0, gravity: 0.45 },
+            frame: Some(GunFrame { body: Paint::Gunmetal, accent: Paint::Olive, furniture: Paint::Dark, width: 0.1, height: 0.11, receiver: 0.36, barrel: 0.3, bore: 0.088, ..frame }),
+            ..tube.clone()
+        },
+        WeaponDef {
+            name: "VERDICT ANTI-AIR",
+            blurb: "Hold an aircraft in your sights until the tone is steady, then fire: the missile follows. Pilots hear it coming and have flares.",
+            damage: 200.0,
+            splash: 3.0,
+            reserve: 3,
+            reload: 4.2,
+            interval: 1.2,
+            weight: 9.5,
+            range: 340.0,
+            sound: 11,
+            warhead: Warhead::Seeker,
+            mode: FireMode::Projectile { speed: 42.0, gravity: 0.0 },
+            frame: Some(GunFrame { body: Paint::Olive, accent: Paint::White, furniture: Paint::Gunmetal, width: 0.1, height: 0.11, receiver: 0.4, barrel: 0.46, bore: 0.098, ..frame }),
+            ..tube.clone()
+        },
+    ]
+}
+
 pub fn catalog(_: &Rules) -> Catalog {
     let mut weapons = weapons();
+    let tubes = counters(&weapons[ROCKET_LAUNCHER]);
+    weapons.extend(tubes);
     // Competitive tuning only. The Horde catalog retains its own progression.
     weapons[gun::SMG].damage = 22.0;
     weapons[gun::PDW].damage = 17.0;
@@ -91,6 +132,14 @@ pub fn catalog(_: &Rules) -> Catalog {
             PerkDef { name: "TRACKER", blurb: "Hear enemies coming: anyone on their feet within 30 m shows on your radar", effect: PerkEffect::Tracker },
             PerkDef { name: "FREE RUNNER", blurb: "Climb ladders 40% faster and clear long vaults quicker", effect: PerkEffect::Climber(1.4) },
             PerkDef { name: "SECOND CHANCE", blurb: "Once a life, a killing blow downs you instead: crawl and fight on with your sidearm until your systems fail or a teammate gets you up", effect: PerkEffect::SecondChance },
+            PerkDef { name: "ADRENALINE", blurb: "Every kill gives you 45 health back on the spot", effect: PerkEffect::KillHeal(45.0) },
+            PerkDef { name: "HEADHUNTER", blurb: "Head hits do 40% more damage", effect: PerkEffect::Headhunter(1.4) },
+            PerkDef { name: "EXTENDED MAGS", blurb: "Magazines hold 40% more (all but launchers and doubles)", effect: PerkEffect::Magazine(1.4) },
+            PerkDef { name: "FIRM GRIP", blurb: "Your gun kicks 35% less", effect: PerkEffect::Recoil(0.65) },
+            PerkDef { name: "COLD BLOODED", blurb: "Sentries, drones and attack helicopters do not see you", effect: PerkEffect::ColdBlooded },
+            PerkDef { name: "DEMOLITION", blurb: "Your rockets, grenades and mines do 25% more damage", effect: PerkEffect::Demolition(1.25) },
+            PerkDef { name: "MARTYR", blurb: "Drop a live grenade when you are killed", effect: PerkEffect::Martyr },
+            PerkDef { name: "ENGINEER", blurb: "Sentry guns last twice as long. In Battlefield you build twice as fast and mend friendly vehicles near you", effect: PerkEffect::Engineer },
         ],
         gear: vec![
             GearDef { name: "FRAG GRENADE", blurb: "Thrown explosive with a wide blast", kind: GearKind::Frag { damage: 205.0, radius: 11.5 }, count: 2, weight: 0.4 },
@@ -134,6 +183,7 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
         team_revives: true,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
         forge: None,
         forging: false,
@@ -177,6 +227,20 @@ pub fn scavenge_rules(seed: u64) -> Rules {
 /// Kills score nothing - the points do.
 pub fn domination_rules(seed: u64) -> Rules {
     Rules { domination: true, team_size: 4, score_limit: 200, ..deathmatch_rules(seed) }
+}
+
+/// Battlefield: two armies, one very large set map (a choice of them), five points or more, field works and vehicles
+/// (see `oz_sim::war`).
+pub fn battlefield_rules(seed: u64) -> Rules {
+    Rules {
+        domination: true,
+        battle: true,
+        team_size: 12,
+        score_limit: 600,
+        respawn_seconds: 7.0,
+        recipe: WorldRecipe::battlefield(Biome::IronShoals, oz_core::worldgen::Weather::Clear),
+        ..deathmatch_rules(seed)
+    }
 }
 
 /// Search and destroy: one life a round, attackers plant, defenders defuse. First to four rounds.
@@ -246,6 +310,13 @@ impl Plugin for IronTownPlugin {
                 blurb: "Drop into a neon city, loot it and get out on a helicopter to keep what you carry. Patrols hunt you as the alert climbs. Spend the haul between rounds on guns, upgrades, armour and abilities - then go again, harder.",
                 playable: true,
                 rules: extraction_rules,
+                catalog,
+            },
+            ModeDef {
+                name: "BATTLEFIELD",
+                blurb: "Two armies, one huge map. Take and hold its points, earn supplies for everything you do, and spend them on sandbags, bunkers, garrisons to spawn at, tanks and field perks. First to 600 wins.",
+                playable: true,
+                rules: battlefield_rules,
                 catalog,
             },
             ModeDef {

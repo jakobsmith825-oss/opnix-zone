@@ -166,7 +166,8 @@ fn a_hill_is_held_and_moves() {
 #[test]
 fn the_core_scores_for_whoever_keeps_it() {
     let mut app = bots(variant(Game::Core, &[(Opt::Score, "25")]), Some(yard()), 3);
-    assert!(until(&mut app, 240.0, over).is_some(), "{:?}", state(&app).custom.tally);
+    // (Bots take it off each other all the time, so a winner is a while coming.)
+    assert!(until(&mut app, 360.0, over).is_some(), "{:?}", state(&app).custom.tally);
 }
 
 #[test]

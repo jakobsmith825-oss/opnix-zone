@@ -3,8 +3,8 @@
 ## Modes
 
 Iron Town's versus modes (team deathmatch, scavenge, ranked, terrorist hunt,
-domination, search and destroy), custom games, Forge and Horde are all playable. Ember Atoll's
-menu still lists these planned co-op modes:
+domination, search and destroy), custom games, Forge and Horde are all playable. These
+co-op modes are planned:
 
 | Mode | Built from | Still needed |
 |------|-----------|--------------|

@@ -3,6 +3,7 @@
 // The vertex's first UV picks the texture: x = array layer (0 = none), y = tiles per metre.
 
 import bevy_pbr::render::{
+    mesh_functions::get_local_from_world,
     pbr_functions::alpha_discard,
     pbr_fragment::pbr_input_from_standard_material,
     mesh_view_bindings::view,
@@ -63,9 +64,31 @@ fn fragment(
         let uv_y = vec2<f32>(p.x, p.z * sign(n.y));
         let uv_z = vec2<f32>(-p.x * sign(n.z), -p.y);
 
-        let dx = textureSample(detail_maps, detail_sampler, uv_x, layer);
-        let dy = textureSample(detail_maps, detail_sampler, uv_y, layer);
-        let dz = textureSample(detail_maps, detail_sampler, uv_z, layer);
+        // Most faces look along one axis: only the projections that show are sampled. (Skipping
+        // a sample needs its footprint worked out up front.)
+        let ddx = dpdx(p);
+        let ddy = dpdy(p);
+        let seen = w > vec3<f32>(0.02);
+        w = w * vec3<f32>(seen);
+        w = w / max(w.x + w.y + w.z, 1e-4);
+        var dx = vec4<f32>(0.0);
+        var dy = vec4<f32>(0.0);
+        var dz = vec4<f32>(0.0);
+        var tx = vec3<f32>(0.0, 0.0, 1.0);
+        var ty = tx;
+        var tz = tx;
+        if (seen.x) {
+            dx = textureSampleGrad(detail_maps, detail_sampler, uv_x, layer, ddx.zy, ddy.zy);
+            tx = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_x, layer, ddx.zy, ddy.zy));
+        }
+        if (seen.y) {
+            dy = textureSampleGrad(detail_maps, detail_sampler, uv_y, layer, ddx.xz, ddy.xz);
+            ty = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_y, layer, ddx.xz, ddy.xz));
+        }
+        if (seen.z) {
+            dz = textureSampleGrad(detail_maps, detail_sampler, uv_z, layer, ddx.xy, ddy.xy);
+            tz = unpack(textureSampleGrad(normal_maps, normal_sampler, uv_z, layer, ddx.xy, ddy.xy));
+        }
         let mixed = dx * w.x + dy * w.y + dz * w.z;
         let detail = mixed.rgb * 2.0;
         let gloss = mixed.a;
@@ -85,9 +108,6 @@ fn fragment(
         pbr_input.material.base_color = vec4<f32>(colour, pbr_input.material.base_color.a);
 
         // Relief: each projection's tangent-space normal, "whiteout" blended onto the face.
-        var tx = unpack(textureSample(normal_maps, normal_sampler, uv_x, layer));
-        var ty = unpack(textureSample(normal_maps, normal_sampler, uv_y, layer));
-        var tz = unpack(textureSample(normal_maps, normal_sampler, uv_z, layer));
         let r = strength.y * fade;
         tx = vec3<f32>(tx.xy * r * vec2<f32>(sign(n.x), -1.0) + n.zy, abs(tx.z) * n.x);
         ty = vec3<f32>(ty.xy * r * vec2<f32>(1.0, sign(n.y)) + n.xz, abs(ty.z) * n.y);
@@ -100,6 +120,68 @@ fn fragment(
         let shine = clamp(max(gloss * k, wet * 0.9), 0.0, 1.0);
         pbr_input.material.perceptual_roughness = mix(rough, 0.14, shine);
         pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.6), shine * 0.6);
+    } else if (in.uv.x < -0.5) {
+        // Vehicles: camouflage, scratches, dust and mud, fixed to the thing itself.
+        let to_local = get_local_from_world(in.instance_index);
+        let q = (to_local * vec4<f32>(in.world_position.xyz, 1.0)).xyz;
+        let kind = i32(-in.uv.x + 0.5);
+        let n = normalize(in.world_normal);
+        var colour = pbr_input.material.base_color.rgb;
+        var polish = in.uv.y;
+        if (kind <= 2) {
+            // Two more colours in soft-edged patches, bigger along the hull than across it.
+            let s = q * vec3<f32>(0.95, 1.15, 0.7);
+            let warp = vec3<f32>(vnoise(s * 2.3), vnoise(s * 2.3 + vec3<f32>(9.0)), vnoise(s * 2.3 + vec3<f32>(21.0))) * 0.7;
+            let one = vnoise(s * 1.15 + warp + vec3<f32>(3.7));
+            let two = vnoise(s * 1.05 + warp.yzx + vec3<f32>(31.2));
+            colour = mix(colour, colour * vec3<f32>(0.24, 0.33, 0.30), smoothstep(0.52, 0.545, one));
+            colour = mix(colour, colour * vec3<f32>(0.80, 0.44, 0.34), smoothstep(0.56, 0.585, two) * (1.0 - smoothstep(0.49, 0.52, one)));
+        }
+        if (kind == 5) {
+            // Burnt out: soot, bare scale going to rust, ash where it was hottest.
+            let s = q * 1.7;
+            let rust = smoothstep(0.48, 0.66, vnoise(s) * 0.7 + vnoise(q * 7.0) * 0.3);
+            let ash = smoothstep(0.62, 0.8, vnoise(s * 1.4 + vec3<f32>(13.0)));
+            colour = mix(colour * 0.55, vec3<f32>(0.17, 0.062, 0.025) * (0.6 + 0.8 * vnoise(q * 17.0)), rust * 0.85);
+            colour = mix(colour, vec3<f32>(0.21, 0.20, 0.19), ash * 0.6 * clamp(n.y + 0.4, 0.0, 1.0));
+        }
+        // Faded in patches, streaked where the rain has run, chipped down to the primer.
+        let fade = vnoise(q * 1.9 + vec3<f32>(50.0));
+        colour = colour * (0.86 + 0.24 * fade);
+        let streak = vnoise(vec3<f32>(q.x * 17.0, q.y * 1.3, q.z * 17.0));
+        colour = colour * (1.0 - 0.13 * smoothstep(0.55, 0.9, streak) * (1.0 - abs(n.y)));
+        if (kind <= 2) {
+            let chip = smoothstep(0.80, 0.84, vnoise(q * 15.0)) * smoothstep(0.45, 0.65, vnoise(q * 2.6 + vec3<f32>(77.0)));
+            colour = mix(colour, vec3<f32>(0.13, 0.12, 0.11), chip * 0.8);
+            polish = polish + chip * 0.4;
+        }
+        // Dust settles on what faces up; mud is thrown up from below.
+        let dust = vec3<f32>(0.40, 0.31, 0.20);
+        colour = mix(colour, dust, 0.16 * clamp(n.y, 0.0, 1.0) * (0.5 + fade));
+        if (kind == 2 || kind == 4) {
+            let splash = q.y - 0.42 * vnoise(vec3<f32>(q.x * 3.0, q.y, q.z * 3.0)) - 0.12 * vnoise(q * 11.0);
+            let mud = 1.0 - smoothstep(0.02, 0.34, splash);
+            colour = mix(colour, vec3<f32>(0.15, 0.105, 0.065) * (0.8 + 0.5 * fade), mud * 0.85);
+            polish = polish * (1.0 - mud);
+        }
+        let to_eye = normalize(view.world_position - in.world_position.xyz);
+        let glance = pow(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 3.0);
+        let sky = 0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        pbr_input.material.base_color = vec4<f32>(colour + vec3<f32>(0.75, 0.85, 1.0) * glance * sky * polish * 0.22, pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(0.92, 0.3, polish);
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.8), polish);
+    } else if (in.uv.y > 0.01) {
+        // An even, polished finish (guns, robots, cars): smooth enough to catch the lights,
+        // with a soft sheen along edges turned away from the eye, like a sky reflected.
+        let polish = in.uv.y;
+        let n = normalize(in.world_normal);
+        let to_eye = normalize(view.world_position - in.world_position.xyz);
+        let glance = pow(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 3.0);
+        let sky = 0.35 + 0.65 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        let base = pbr_input.material.base_color.rgb;
+        pbr_input.material.base_color = vec4<f32>(base * (1.0 + 0.12 * polish * n.y) + vec3<f32>(0.75, 0.85, 1.0) * glance * sky * polish * 0.28, pbr_input.material.base_color.a);
+        pbr_input.material.perceptual_roughness = mix(0.9, 0.24, polish);
+        pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.85), polish);
     }
 }
 

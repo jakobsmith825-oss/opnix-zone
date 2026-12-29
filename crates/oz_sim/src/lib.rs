@@ -26,7 +26,7 @@
 //! * [`forge`] - building maps together, live, flying or on foot.
 //! * [`extraction`] - loot a neon city and get out by helicopter, round after round.
 //!
-//! A game mode is "a catalog + rules + a director plugin" (see `games/ember_atoll`).
+//! A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
 
 pub mod bots;
 pub mod breakables;
@@ -37,8 +37,10 @@ pub mod enemy;
 pub mod extraction;
 pub mod fire;
 pub mod forge;
+pub mod homing;
 pub mod killstreak;
 pub mod lagcomp;
+pub mod loader;
 pub mod loot;
 pub mod nav;
 pub mod net;
@@ -53,6 +55,7 @@ pub mod spawning;
 pub mod state;
 pub mod structures;
 pub mod versus;
+pub mod war;
 pub mod weapons;
 pub mod zombies;
 
@@ -113,6 +116,7 @@ impl Plugin for SimPlugin {
             .init_resource::<state::NetRole>()
             .init_resource::<session::Modes>()
             .init_resource::<session::PendingMatch>()
+            .init_resource::<loader::WorldLoader>()
             .init_resource::<session::Relaunch>()
             .init_resource::<session::Relaunched>()
             .init_resource::<versus::LobbyReturn>()
@@ -129,6 +133,7 @@ impl Plugin for SimPlugin {
             .add_message::<state::CommandEvent>()
             .add_message::<combat::Hit>()
             .add_message::<breakables::Trace>()
+            .add_message::<combat::Burst>()
             .add_message::<fire::Ignition>()
             .init_resource::<breakables::Blasts>()
             .init_resource::<bots::Noises>()
@@ -155,6 +160,7 @@ impl Plugin for SimPlugin {
             .add_systems(Update, custom::pads::hear_pads.in_set(SimSet::Logic).before(weapons::fire_weapons))
             .add_systems(Update, custom::pads::place_offers.in_set(SimSet::Logic).before(loot::run_loot))
             .add_systems(Update, custom::play::tend.in_set(SimSet::Resolve).after(combat::resolve_hits).before(versus::update_roster))
+            .add_systems(Update, loader::build_ahead.in_set(SimSet::Orders).after(versus::run_versus).run_if(versus::versus))
             // Co-op matches started from the lobby go back to it.
             .add_systems(Update, (versus::back_to_lobby, session::relaunch).chain().in_set(SimSet::Orders).after(orders::process_commands).run_if(not(versus::versus)))
             .add_systems(
@@ -168,12 +174,12 @@ impl Plugin for SimPlugin {
                     player::measure_remote_speed,
                     bots::drive_bots,
                     player::enforce_headroom,
-                    weapons::fire_weapons,
+                    (homing::aim_locks.run_if(versus::versus), weapons::fire_weapons).chain(),
                     enemy::think,
                     enemy::act,
                     structures::run_structures,
-                    killstreak::steer_strikes,
-                    killstreak::steer_missiles,
+                    (killstreak::steer_strikes, homing::steer_seekers.run_if(versus::versus)),
+                    (killstreak::steer_missiles, killstreak::martyrs),
                     combat::fly_projectiles,
                     killstreak::shoot_down,
                     combat::run_mines,
@@ -193,6 +199,14 @@ impl Plugin for SimPlugin {
             .add_systems(Update, player::separate_robots.after(player::move_players).before(net::smooth_remote).before(SimSet::Orders).run_if(in_state(Active)))
             .add_systems(Update, (net::detect_warps.run_if(authority), net::sync_observers, net::host_send, net::client_send).chain().in_set(SimSet::Send).run_if(in_state(Active)))
             .add_systems(Update, combat::tick_smoke.run_if(in_state(Active)))
+            // Battlefield: works and vehicles.
+            .add_systems(Update, war::sync_works.before(SimSet::Receive).run_if(in_state(Active)).run_if(war::battle))
+            .add_systems(Update, war::vehicle::drive_vehicles.after(player::separate_robots).after(player::move_players).after(net::apply_observer_gear).before(SimSet::Orders).run_if(in_state(Active)).run_if(war::battle))
+            .add_systems(Update, war::war_orders.in_set(SimSet::Orders).after(orders::process_commands).run_if(war::battle))
+            .add_systems(Update, war::crew::crew_bots.in_set(SimSet::Logic).after(bots::drive_bots).after(bots::hazards::evade).before(player::enforce_headroom).run_if(war::battle))
+            .add_systems(Update, war::vehicle::fire_guns.in_set(SimSet::Logic).after(weapons::fire_weapons).before(combat::fly_projectiles).run_if(war::battle))
+            .add_systems(Update, war::crush.in_set(SimSet::Resolve).after(breakables::collect_blasts).before(breakables::break_things).run_if(war::battle))
+            .add_systems(Update, (war::vehicle::wear_vehicles, war::run_war, war::vehicle::set_down).chain().in_set(SimSet::Resolve).after(combat::resolve_hits).before(versus::update_roster).run_if(war::battle))
             .add_systems(OnExit(Active), (replay::archive::close, session::cleanup_match).chain());
         profile::install(app);
     }

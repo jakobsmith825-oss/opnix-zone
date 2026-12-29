@@ -16,6 +16,8 @@
 //! `office`, `station` and `mountain` (the big fixed maps).
 
 mod audit;
+pub mod battlefield;
+mod land;
 mod canvas;
 mod city;
 mod details;
@@ -31,9 +33,11 @@ mod transport;
 mod zombie_maps;
 
 pub use audit::Finding;
+pub use land::{Land, Pose, Stroke};
 pub use paving::Lane;
 pub use themes::Theme;
-pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id, EVERY_LEVEL};
+pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id};
+use interiors::Lining;
 use shapes::{Furnish, Plan, Roof};
 
 use crate::{collide::{Aabb, Ramp, StaticWorld}, economy::Ore, material::Material, model::{Hull, Paint, Part}, noise, rng::Rng};
@@ -198,6 +202,10 @@ pub enum Layout {
     /// can climb, landing pads for the pickups and an insertion point (see `themes`).
     /// Different every seed.
     Metropolis,
+    /// Iron Valley, the battlefield: one set map 600 m across (see `battlefield`).
+    Battlefield,
+    /// A battlefield six times the size, by the sea: a city, a harbour, towns and a railway.
+    BrokenCoast,
     /// Forge: a flat square of grass with nothing on it but two bases.
     ProvingField,
     /// Forge: one enormous empty hall with a steel floor, walls and a roof.
@@ -238,6 +246,15 @@ impl Layout {
     /// Horde (round survival) maps.
     pub const HORDE: [Layout; 5] = [Layout::CinderWorks, Layout::Blackfen, Layout::Necropolis, Layout::Hospital, Layout::Isle];
 
+    /// The Battlefield mode's maps.
+    pub const WAR: [Layout; 2] = [Layout::Battlefield, Layout::BrokenCoast];
+
+    /// Every horde map, or just the one named in `OZ_MAP` (for testing one while working on it).
+    pub fn horde_maps() -> impl Iterator<Item = Self> {
+        let only = std::env::var("OZ_MAP").ok();
+        Self::HORDE.into_iter().filter(move |l| only.as_ref().is_none_or(|name| format!("{l:?}") == *name))
+    }
+
     pub fn is_horde(self) -> bool {
         matches!(self, Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle)
     }
@@ -268,7 +285,7 @@ impl Layout {
         match self {
             Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
-            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis => MapSize::Large,
+            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield | Layout::BrokenCoast => MapSize::Large,
         }
     }
 
@@ -287,6 +304,8 @@ impl Layout {
             Layout::Hospital => "HOLLOWMERE HOSPITAL",
             Layout::Isle => "WRAITHWATER ISLE",
             Layout::Metropolis => "NEON CITY",
+            Layout::Battlefield => "IRON VALLEY",
+            Layout::BrokenCoast => "BROKEN COAST",
             Layout::ProvingField => "PROVING FIELD",
             Layout::Hangar => "THE HANGAR",
             Layout::OpenSea => "OPEN SEA",
@@ -383,6 +402,8 @@ impl WorldRecipe {
     pub fn arena(&self) -> f32 {
         match self.layout {
             Layout::Archipelago => self.main_radius,
+            Layout::Battlefield => battlefield::ARENA,
+            Layout::BrokenCoast => battlefield::coast::ARENA,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
             Layout::ProvingField | Layout::OpenSea => 60.0,
@@ -391,10 +412,23 @@ impl WorldRecipe {
             Layout::SpaceStation => 86.0,
             Layout::Shipyard | Layout::TrainStation => 74.0,
             Layout::ShipyardSmall | Layout::TrainStationSmall => 60.0,
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => 70.0,
-            Layout::Isle => 100.0,
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => 110.0,
             _ => 112.0,
         }
+    }
+
+    /// The battlefield, always the same ground.
+    pub fn battlefield(biome: Biome, weather: Weather) -> Self {
+        Self { half_extent: battlefield::HALF_EXTENT, main_radius: battlefield::ARENA, cell: battlefield::CELL, ..Self::preset(Layout::Battlefield, biome, weather) }
+    }
+
+    /// One of the [`Layout::WAR`] maps.
+    pub fn war(layout: Layout, biome: Biome, weather: Weather) -> Self {
+        if layout == Layout::BrokenCoast {
+            use battlefield::coast;
+            return Self { half_extent: coast::HALF_EXTENT, main_radius: coast::ARENA, cell: battlefield::CELL, ..Self::preset(layout, biome, weather) };
+        }
+        Self::battlefield(biome, weather)
     }
 
     /// A horde map with its own look: the foundry under a low night sky, the fen in fog.
@@ -416,6 +450,8 @@ impl WorldRecipe {
             Layout::OfficeTower => 0x0FF1_CE00,
             Layout::SpaceStation => 0x57A7_1000,
             Layout::Mountainside => 0x3077_7A15,
+            Layout::Battlefield => 0xBA77_1E00,
+            Layout::BrokenCoast => 0xC0A5_7000,
             Layout::CinderWorks => 0xC1D3_0005,
             Layout::Blackfen => 0xB1AC_F3E0,
             Layout::Necropolis => 0xD05C_FA11,
@@ -437,17 +473,16 @@ impl WorldRecipe {
             Layout::Shipyard | Layout::TrainStation => (94.0, 80.0),
             Layout::ShipyardSmall | Layout::TrainStationSmall => (80.0, 66.0),
             Layout::ShipyardLarge | Layout::TrainStationLarge => (144.0, 120.0),
-            // The horde maps' compounds sit off centre; room round them for the husks' lanes.
-            Layout::CinderWorks => (96.0, 80.0),
-            Layout::Blackfen => (80.0, 70.0),
-            Layout::Necropolis => (92.0, 80.0),
-            Layout::Hospital => (92.0, 80.0),
-            Layout::Isle => (124.0, 100.0),
+            // The horde maps are cut into the land, with cliffs and coast all round them.
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital => (126.0, 110.0),
+            Layout::Isle => (138.0, 110.0),
             Layout::ProvingField | Layout::OpenSea => (92.0, 76.0),
             Layout::Hangar => (72.0, 62.0),
             _ => (150.0, 128.0),
         };
-        Self { layout, weather, half_extent, main_radius, ..Self::town(seed, biome) }
+        // Fine ground where it is carved close round the paths and buildings.
+        let cell = if layout.is_horde() { 0.75 } else { 2.0 };
+        Self { layout, weather, half_extent, main_radius, cell, ..Self::town(seed, biome) }
     }
 }
 
@@ -521,7 +556,7 @@ impl Block {
     /// flush on a wall or floor always shows in front of it instead of flickering against
     /// it. Collision uses [`Block::aabb`].
     pub fn drawn(&self) -> Aabb {
-        Aabb::new(self.aabb.center, self.aabb.half + Vec3::splat(draw_margin(self.aabb.half.min_element() * 2.0, self.paint)))
+        Aabb { half: self.aabb.half + Vec3::splat(draw_margin(self.aabb.half.min_element() * 2.0, self.paint)), ..self.aabb }
     }
 }
 
@@ -532,8 +567,10 @@ impl Block {
 /// end up in one plane again.
 pub fn draw_margin(thickness: f32, paint: Paint) -> f32 {
     const STEP: f32 = 0.0015;
+    // Paints blocks are built in; the vehicle paints after them never are, and must not shift these notches.
+    const NOTCHES: usize = 53;
     let by_thickness = 0.02 * (1.0 - (-0.04 / thickness.max(1e-3)).exp());
-    let notch = Paint::ALL.iter().position(|p| *p == paint).unwrap_or(0) as f32 * (STEP / Paint::ALL.len() as f32);
+    let notch = Paint::ALL.iter().position(|p| *p == paint).unwrap_or(0) as f32 % NOTCHES as f32 * (STEP / NOTCHES as f32);
     0.0005 + (by_thickness / STEP).round() * STEP + notch
 }
 
@@ -740,6 +777,8 @@ impl Area {
 
 pub struct World {
     pub recipe: WorldRecipe,
+    /// What [`World::drawn`] worked out.
+    pub(crate) drawn: std::sync::OnceLock<Vec<Part>>,
     pub water: f32,
     pub islands: Vec<Island>,
     pub props: Vec<Prop>,
@@ -775,6 +814,8 @@ pub struct World {
     pub ladders: Vec<Ladder>,
     /// Horde maps: zones, buyable doors, barricaded windows, wall buys and machines.
     pub horde: Option<Box<HordeLayout>>,
+    /// The battlefield's objectives and vehicles.
+    pub war: Option<Box<battlefield::WarLayout>>,
     /// Tufts of grass (render only).
     pub grass: Vec<Vec3>,
     /// The top of the fountain's spout, if the map has one.
@@ -826,6 +867,11 @@ pub struct World {
     street_spots: Vec<Vec2>,
     side: usize,
     heights: Vec<f32>,
+    /// Maps cut into the land (see `land`): its shape, how far into the rock each ground point
+    /// is, and how many cells at a time each square of ground is drawn in (0: one by one).
+    pub land: Option<Box<Land>>,
+    rock: Vec<f32>,
+    coarse: Vec<u8>,
 }
 
 pub const WATER_LEVEL: f32 = -0.35;
@@ -865,67 +911,28 @@ impl World {
         }
 
         let side = (2.0 * recipe.half_extent / recipe.cell).round() as usize + 1;
-        let mut world = World {
-            recipe,
-            water: WATER_LEVEL,
-            islands,
-            props: Vec::new(),
-            blocks: Vec::new(),
-            roofs: Vec::new(),
-            ramps: Vec::new(),
-            deposits: Vec::new(),
-            landings: Vec::new(),
-            core: Vec2::ZERO,
-            spawn: Vec2::new(0.0, 6.0),
-            pads: Vec::new(),
-            team_spawns: [Vec::new(), Vec::new()],
-            spawn_volumes: Vec::new(),
-            raised_spawns: Vec::new(),
-            lights: Vec::new(),
-            side,
-            heights: Vec::new(),
-            doors: Vec::new(),
-            windows: Vec::new(),
-            ladders: Vec::new(),
-            horde: None,
-            grass: Vec::new(),
-            fountain: None,
-            flames: Vec::new(),
-            flags: Vec::new(),
-            clutter: Vec::new(),
-            waypoints: Vec::new(),
-            theme: match recipe.layout {
-                Layout::Town => Some(Theme::from_seed(recipe.seed)),
-                Layout::Metropolis => Some(Theme::Metropolis),
-                _ => None,
-            },
-            landing_zones: Vec::new(),
-            areas: Vec::new(),
-            street_items: Vec::new(),
-            arena: recipe.arena(),
-            style: shapes::Style::default(),
-            roads: Vec::new(),
-            lanes: Vec::new(),
-            painted: 0,
-            thresholds: Vec::new(),
-            paving: Vec::new(),
-            flats: Vec::new(),
-            furniture: Vec::new(),
-            furniture_dressing: Vec::new(),
-            rooms: Vec::new(),
-            dressing: Vec::new(),
-            street_spots: Vec::new(),
-        };
+        let mut world = World { islands, side, ..World::bare(recipe) };
         if let Some(theme) = world.theme {
             world.style = theme.style();
             world.flats = world.plan_flats();
         }
-        world.heights = (0..side * side)
-            .map(|i| {
-                let (ix, iz) = (i % side, i / side);
-                world.raw_height(ix as f32 * recipe.cell - recipe.half_extent, iz as f32 * recipe.cell - recipe.half_extent)
+        let row = |iz: usize| {
+            let world = &world;
+            (0..side).map(move |ix| world.raw_height(ix as f32 * recipe.cell - recipe.half_extent, iz as f32 * recipe.cell - recipe.half_extent))
+        };
+        world.heights = if side > 700 {
+            // A very large map: a few rows each to as many hands as there are.
+            let hands = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
+            let share = side.div_ceil(hands);
+            std::thread::scope(|scope| {
+                let parts: Vec<_> = (0..hands).map(|h| scope.spawn(move || (h * share..((h + 1) * share).min(side)).flat_map(row).collect::<Vec<f32>>())).collect();
+                parts.into_iter().flat_map(|p| p.join().expect("surveyor")).collect()
             })
-            .collect();
+        } else {
+            (0..side).flat_map(row).collect()
+        };
+        // Whole towns set down in the country (built apart, put in once the rest is done).
+        let towns = if recipe.layout == Layout::BrokenCoast { world.settle_towns() } else { Vec::new() };
 
         match recipe.layout {
             Layout::Archipelago => {
@@ -965,7 +972,180 @@ impl World {
             }
         }
         world.settle_lights(&mut rng.fork());
+        for (town, at, reach) in towns {
+            world.annex(town, at, reach);
+        }
         world
+    }
+
+    /// Nothing at all, not even ground.
+    fn bare(recipe: WorldRecipe) -> World {
+        World {
+            drawn: Default::default(),
+            recipe,
+            water: WATER_LEVEL,
+            islands: Vec::new(),
+            props: Vec::new(),
+            blocks: Vec::new(),
+            roofs: Vec::new(),
+            ramps: Vec::new(),
+            deposits: Vec::new(),
+            landings: Vec::new(),
+            core: Vec2::ZERO,
+            spawn: Vec2::new(0.0, 6.0),
+            pads: Vec::new(),
+            team_spawns: [Vec::new(), Vec::new()],
+            spawn_volumes: Vec::new(),
+            raised_spawns: Vec::new(),
+            lights: Vec::new(),
+            side: 0,
+            heights: Vec::new(),
+            land: None,
+            rock: Vec::new(),
+            coarse: Vec::new(),
+            doors: Vec::new(),
+            windows: Vec::new(),
+            ladders: Vec::new(),
+            horde: None,
+            war: None,
+            grass: Vec::new(),
+            fountain: None,
+            flames: Vec::new(),
+            flags: Vec::new(),
+            clutter: Vec::new(),
+            waypoints: Vec::new(),
+            theme: match recipe.layout {
+                Layout::Town => Some(Theme::from_seed(recipe.seed)),
+                Layout::Metropolis => Some(Theme::Metropolis),
+                _ => None,
+            },
+            landing_zones: Vec::new(),
+            areas: Vec::new(),
+            street_items: Vec::new(),
+            arena: recipe.arena(),
+            style: shapes::Style::default(),
+            roads: Vec::new(),
+            lanes: Vec::new(),
+            painted: 0,
+            thresholds: Vec::new(),
+            paving: Vec::new(),
+            flats: Vec::new(),
+            furniture: Vec::new(),
+            furniture_dressing: Vec::new(),
+            rooms: Vec::new(),
+            dressing: Vec::new(),
+            street_spots: Vec::new(),
+        }
+    }
+
+    /// Puts everything within `reach` of another map's middle into this one, its middle at `by`.
+    /// (The ground under it has to be the same already.)
+    fn annex(&mut self, mut other: World, by: Vec2, reach: f32) {
+        let d = Vec3::new(by.x, 0.0, by.y);
+        let inside = |p: Vec3| p.x.abs() < reach && p.z.abs() < reach;
+        let (blocks, dressing) = (self.blocks.len(), self.dressing.len());
+        let shift = |b: Aabb| Aabb { center: b.center + d, ..b };
+        // (Kept whole when furniture has still to be found again by its place in the list.)
+        let whole = reach == f32::INFINITY;
+        self.blocks.extend(other.blocks.iter().filter(|b| whole || inside(b.aabb.center)).map(|b| Block { aabb: shift(b.aabb), ..*b }));
+        self.dressing.extend(other.dressing.drain(..).filter(|p| whole || inside(p.pos)).map(|p| Part { pos: p.pos + d, ..p }));
+        if whole {
+            self.furniture.extend(other.furniture.iter().map(|r| r.start + blocks..r.end + blocks));
+            self.furniture_dressing.extend(other.furniture_dressing.iter().map(|r| r.start + dressing..r.end + dressing));
+        }
+        self.props.extend(other.props.iter().filter(|p| inside(p.pos)).map(|p| Prop { pos: p.pos + d, ..*p }));
+        self.roofs.extend(other.roofs.drain(..).filter(|h| h.points.iter().all(|p| inside(*p))).map(|mut h| {
+            h.points.iter_mut().for_each(|p| *p += d);
+            h
+        }));
+        self.ramps.extend(other.ramps.drain(..).map(|mut r| {
+            r.min += by;
+            r.max += by;
+            r.planes.iter_mut().for_each(|p| p.z -= p.x * by.x + p.y * by.y);
+            r
+        }));
+        self.paving.extend(other.paving.iter().filter(|(_, t)| t.iter().all(|p| inside(*p))).map(|(paint, t)| (*paint, t.map(|p| p + d))));
+        self.lights.extend(other.lights.iter().filter(|l| inside(l.at)).map(|l| MapLight { at: l.at + d, ..*l }));
+        self.doors.extend(other.doors.iter().map(|x| DoorSpec { center: x.center + d, ..*x }));
+        self.ladders.extend(other.ladders.iter().map(|l| Ladder { foot: l.foot + d, ..*l }));
+        self.grass.extend(other.grass.iter().filter(|p| inside(**p)).map(|p| *p + d));
+        self.flames.extend(other.flames.iter().map(|p| *p + d));
+        self.flags.extend(other.flags.iter().map(|p| *p + d));
+        if self.fountain.is_none() {
+            self.fountain = other.fountain.map(|p| p + d);
+        }
+        self.waypoints.extend(other.waypoints.iter().filter(|p| inside(**p)).map(|p| *p + d));
+        // A parked car keeps its own windows.
+        let mut moved = std::collections::HashMap::new();
+        for (i, c) in other.clutter.iter().enumerate().filter(|(_, c)| inside(c.pos)) {
+            moved.insert(i as u16, self.clutter.len() as u16);
+            self.clutter.push(Clutter { pos: c.pos + d, ..*c });
+        }
+        self.windows.extend(other.windows.iter().filter_map(|w| {
+            let vehicle = match w.vehicle {
+                Some(i) => Some(*moved.get(&i)?),
+                None => None,
+            };
+            Some(WindowSpec { center: w.center + d, vehicle, ..*w })
+        }));
+        self.areas.extend(other.areas.iter().map(|a| Area { lo: a.lo + by, hi: a.hi + by, kind: a.kind }));
+        self.street_items.extend(other.street_items.iter().filter(|i| i.1.abs().max_element() < reach).map(|(kind, p, r)| (*kind, *p + by, *r)));
+        self.thresholds.extend(other.thresholds.iter().map(|(p, open)| (*p + d, *open)));
+        self.rooms.append(&mut other.rooms);
+        self.roads.extend(other.roads.iter().map(|(a, b, w)| (*a + by, *b + by, *w)));
+        self.lanes.extend(other.lanes.iter().map(|l| paving::Lane { a: l.a + by, b: l.b + by, ..*l }));
+        if let (Some(war), Some(more)) = (&mut self.war, other.war.take()) {
+            war.pads.extend(more.pads.into_iter().map(|p| battlefield::VehiclePad { at: p.at + by, ..p }));
+            war.points.extend(more.points.into_iter().map(|(name, p)| (name, p + by)));
+        }
+        if whole {
+            for (mine, theirs) in self.team_spawns.iter_mut().zip(&other.team_spawns) {
+                mine.extend(theirs.iter().map(|p| *p + by));
+            }
+        }
+    }
+
+    /// An empty stretch of this map's ground to build one thing on, with `at` as its middle.
+    fn plot(&self, layout: Layout, at: Vec2, half: f32) -> World {
+        let recipe = WorldRecipe { layout, half_extent: half, ..self.recipe };
+        let side = (2.0 * half / recipe.cell).round() as usize + 1;
+        let heights = (0..side * side).map(|i| self.height((i % side) as f32 * recipe.cell - half + at.x, (i / side) as f32 * recipe.cell - half + at.y)).collect();
+        World { recipe, side, heights, arena: half, war: self.war.as_ref().map(|_| Default::default()), roads: self.roads.iter().map(|(a, b, w)| (*a - at, *b - at, *w)).collect(), ..World::bare(recipe) }
+    }
+
+    /// Draws the open country in bigger squares where nothing is lost by it (`plain` says how
+    /// many cells at a time a spot may be drawn in), and levels it to just what is drawn.
+    fn simplify(&mut self, plain: impl Fn(Vec2) -> u8) {
+        const N: usize = land::COARSE;
+        let (cell, half, side) = (self.recipe.cell, self.recipe.half_extent, self.side);
+        let blocks = (side - 1) / N;
+        self.coarse = vec![1; blocks * blocks];
+        for step in [4usize, 2] {
+            for (bx, bz) in (0..blocks * blocks).map(|i| (i % blocks, i / blocks)) {
+                let at = |dx: usize, dz: usize| Vec2::new((bx * N + dx) as f32 * cell - half, (bz * N + dz) as f32 * cell - half);
+                let least = [(0, 0), (N, 0), (0, N), (N, N), (N / 2, N / 2)].into_iter().map(|(x, z)| plain(at(x, z))).min().unwrap_or(1);
+                if self.coarse[bz * blocks + bx] != 1 || (least as usize) < step {
+                    continue;
+                }
+                let level = |heights: &[f32], dx: usize, dz: usize| {
+                    let (qx, qz) = ((dx / step).min(N / step - 1) * step, (dz / step).min(N / step - 1) * step);
+                    let h = |x: usize, z: usize| heights[(bz * N + z) * side + bx * N + x];
+                    let (a, b, c, d) = (h(qx, qz), h(qx + step, qz), h(qx, qz + step), h(qx + step, qz + step));
+                    let (u, v) = ((dx - qx) as f32 / step as f32, (dz - qz) as f32 / step as f32);
+                    if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
+                };
+                let spots = || (0..=N).flat_map(|dz| (0..=N).map(move |dx| (dx, dz)));
+                let off = spots().map(|(dx, dz)| (level(&self.heights, dx, dz) - self.heights[(bz * N + dz) * side + bx * N + dx]).abs()).fold(0.0, f32::max);
+                if off > 0.012 * (step * step) as f32 * if least == 8 { 9.0 } else { 1.0 } {
+                    continue;
+                }
+                self.coarse[bz * blocks + bx] = step as u8;
+                for (dx, dz) in spots() {
+                    let y = level(&self.heights, dx, dz);
+                    self.heights[(bz * N + dz) * side + bx * N + dx] = y;
+                }
+            }
+        }
     }
 
     /// Gives every light its behaviour: the steady ones take the map's mood, a few street
@@ -1005,11 +1185,12 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
+            layout @ (Layout::Battlefield | Layout::BrokenCoast) => return battlefield::height(layout, x, z),
             Layout::ProvingField | Layout::Hangar => return self.canvas_height(x, z),
             Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
-            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return self.horde_height(x, z),
+            Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return zombie_maps::ground(self.recipe.layout),
             _ => {}
         }
         let mut best = SEABED + 0.25 * noise::fbm(seed ^ 0xbed, x * 0.03, z * 0.03, 2);
@@ -1044,6 +1225,26 @@ impl World {
         best
     }
 
+    /// Everything of the map as it is drawn: a part per block, in order, then the dressing,
+    /// with no two faces of different paint in one plane (see [`crate::flush`]). Worked out
+    /// once; the background loader does it before the map is needed.
+    pub fn drawn(&self) -> &[Part] {
+        self.drawn.get_or_init(|| {
+            let mut parts: Vec<Part> = self.drawn_blocks().chain(self.dressing.iter().copied()).collect();
+            crate::flush::separate(&mut parts, crate::flush::WORLD_GAP);
+            parts
+        })
+    }
+
+    /// Every block as the box drawn for it, in order. (Hidden ones are there as specks, so
+    /// the order holds and nothing makes way for them.)
+    fn drawn_blocks(&self) -> impl Iterator<Item = Part> + '_ {
+        self.blocks.iter().map(|b| {
+            let drawn = b.drawn();
+            Part { shape: crate::model::Shape::Cube, paint: b.paint, pos: drawn.center, size: if b.hidden { Vec3::ZERO } else { drawn.half * 2.0 }, rot: if drawn.yaw == 0.0 { glam::Quat::IDENTITY } else { glam::Quat::from_rotation_y(drawn.yaw) }, anim: crate::model::Anim::None }
+        })
+    }
+
     /// Every road, path and pavement laid on the map.
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
@@ -1061,12 +1262,17 @@ impl World {
 
     /// Ground height, interpolated exactly like the rendered triangles.
     pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.lerp(&self.heights, x, z)
+    }
+
+    /// A value kept at every ground point, at (x, z).
+    fn lerp(&self, values: &[f32], x: f32, z: f32) -> f32 {
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
         let max = (self.side - 2) as f32;
         let (gx, gz) = (((x + half) / cell).clamp(0.0, max + 0.9999), ((z + half) / cell).clamp(0.0, max + 0.9999));
         let (ix, iz) = (gx.floor() as usize, gz.floor() as usize);
         let (u, v) = (gx - ix as f32, gz - iz as f32);
-        let at = |dx: usize, dz: usize| self.heights[(iz + dz) * self.side + ix + dx];
+        let at = |dx: usize, dz: usize| values[(iz + dz) * self.side + ix + dx];
         let (a, b, c, d) = (at(0, 0), at(1, 0), at(0, 1), at(1, 1));
         if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
     }
@@ -1229,6 +1435,8 @@ impl World {
             Layout::OfficeTower => return self.office_tower(rng),
             Layout::SpaceStation => return self.space_station(rng),
             Layout::Mountainside => return self.mountainside(rng),
+            Layout::Battlefield => return self.battlefield(rng),
+            Layout::BrokenCoast => return self.broken_coast(rng),
             Layout::CinderWorks => return self.cinder_works(rng),
             Layout::Blackfen => return self.blackfen(rng),
             Layout::Necropolis => return self.necropolis(rng),
@@ -1634,22 +1842,7 @@ impl World {
     /// `fixed` is the wall's extent across its thickness; openings are (start, end, bottom, top) along the wall.
     #[allow(clippy::too_many_arguments)]
     fn wall(&mut self, along_x: bool, fixed: (f32, f32), start: f32, length: f32, base: f32, height: f32, openings: &[(f32, f32, f32, f32)], paint: Paint) {
-        let mut pieces: Vec<(f32, f32, f32, f32)> = Vec::new();
-        let mut cursor = 0.0;
-        let mut sorted = openings.to_vec();
-        sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (u0, u1, y0, y1) in sorted {
-            pieces.push((cursor, u0, 0.0, height));
-            if y0 > 0.0 {
-                pieces.push((u0, u1, 0.0, y0));
-            }
-            if y1 < height {
-                pieces.push((u0, u1, y1, height));
-            }
-            cursor = u1;
-        }
-        pieces.push((cursor, length, 0.0, height));
-        for (u0, u1, y0, y1) in pieces {
+        for (u0, u1, y0, y1) in wall_pieces(openings, length, height) {
             if u1 - u0 < 0.01 || y1 - y0 < 0.01 {
                 continue;
             }
@@ -1784,6 +1977,11 @@ impl World {
         // a building on a slope never stands on stilts of air.
         let footing = (g - 2.5).min(self.lowest(c, half) - 0.4);
         self.solid(Aabb::span(Vec3::new(x0, footing, z0), Vec3::new(x1, g, z1)), Paint::Concrete);
+        // Inside, the walls of a lived-in building are papered and panelled, floor by floor.
+        let lined = matches!(plan.furnish, Furnish::Home | Furnish::Plain);
+        let mut taste = self.detail_rng(c, 0xd1);
+        let linings: Vec<Lining> = (0..floors).map(|_| Lining::pick(&mut taste, plan.furnish == Furnish::Home)).collect();
+        let inside = |floor: u32| if lined { linings[floor as usize].upper } else { paint };
         // Floors by what the rooms are for, always telling apart from the walls (and partitions).
         let auto = plan.floor_paint == Paint::Wood;
         let ground_floor = Self::floor_finish(
@@ -1793,11 +1991,11 @@ impl World {
                 (true, Furnish::Plain) => *self.detail_rng(c, 0xf1).pick(&[Paint::Lino, Paint::Tile, Paint::Slate, Paint::Planks]).unwrap_or(&Paint::Lino),
                 (true, _) => Paint::Slate,
             },
-            &[paint, trim],
+            &if lined { vec![inside(0)] } else { vec![paint, trim] },
         );
-        let upper_floor = Self::floor_finish(if !auto { plan.floor_paint } else if plan.furnish == Furnish::Home { Paint::Carpet } else { Paint::Planks }, &[paint, trim]);
+        let upper_floor = Self::floor_finish(if !auto { plan.floor_paint } else if plan.furnish == Furnish::Home { Paint::Carpet } else { Paint::Planks }, &if lined { linings.iter().map(|l| l.upper).collect() } else { vec![paint, trim] });
         self.decor(Aabb::span(Vec3::new(x0 + T, g, z0 + T), Vec3::new(x1 - T, g + 0.012, z1 - T)), ground_floor);
-        self.note_room(ground_floor, paint);
+        self.note_room(ground_floor, inside(0));
 
         // Doors go on up to two sides; buildings with stairs keep the stair walls (north, and south above two storeys) solid.
         // Sides: 0 south (-z), 1 west (-x), 2 east (+x), 3 north (+z). A door is (centre along the wall, width).
@@ -1828,6 +2026,8 @@ impl World {
         for floor in 0..floors {
             let base = g + floor as f32 * STOREY;
             let ground = floor == 0;
+            // The ceiling: the roof slab's underside, or the next floor's.
+            let ceiling = if floor + 1 == floors { STOREY } else { STOREY - 0.25 };
             let door_for = |side: usize| -> Option<(f32, f32)> {
                 if ground {
                     doors[side].map(|(center, width)| (center - start[side], width))
@@ -1841,23 +2041,40 @@ impl World {
             if !open[0] {
                 let south = Self::openings_at(rng, 2.0 * hx, door_for(0), plan.windows);
                 self.wall(true, (z0, z0 + T), x0, 2.0 * hx, base, STOREY, &south, paint);
+                if lined {
+                    self.line_wall(true, z0 + T, 1.0, x0, 2.0 * hx, (x0 + T, x1 - T), base, ceiling, &south, linings[floor as usize]);
+                }
             }
             if !open[3] {
                 let north = Self::openings_at(rng, 2.0 * hx, door_for(3), plan.windows && (floor > 0 || floors == 1));
                 self.wall(true, (z1 - T, z1), x0, 2.0 * hx, base, STOREY, &north, paint);
+                if lined {
+                    self.line_wall(true, z1 - T, -1.0, x0, 2.0 * hx, (x0 + T, x1 - T), base, ceiling, &north, linings[floor as usize]);
+                }
             }
             if !open[1] {
                 let west = Self::openings_at(rng, 2.0 * hz - 2.0 * T, door_for(1), plan.windows);
                 self.wall(false, (x0, x0 + T), z0 + T, 2.0 * hz - 2.0 * T, base, STOREY, &west, paint);
+                if lined {
+                    self.line_wall(false, x0 + T, 1.0, z0 + T, 2.0 * hz - 2.0 * T, (z0 + T, z1 - T), base, ceiling, &west, linings[floor as usize]);
+                }
             }
             if !open[2] {
                 let east = Self::openings_at(rng, 2.0 * hz - 2.0 * T, door_for(2), plan.windows);
                 self.wall(false, (x1 - T, x1), z0 + T, 2.0 * hz - 2.0 * T, base, STOREY, &east, paint);
+                if lined {
+                    self.line_wall(false, x1 - T, -1.0, z0 + T, 2.0 * hz - 2.0 * T, (z0 + T, z1 - T), base, ceiling, &east, linings[floor as usize]);
+                }
             }
             // A trim band at each floor line, on the outside of the walls only.
             self.ring(x0, x1, z0, z1, base + STOREY - 0.14, base + STOREY, 0.05, Paint::Dark, open);
-            // Ceiling lamp, flush with the ceiling (the roof slab's underside, or the next floor's).
-            let ceiling = if floor + 1 == floors { STOREY } else { STOREY - 0.25 };
+            // Bare buildings have a lamp flush with the ceiling; furnished rooms hang their own.
+            if lined {
+                if floor + 1 == floors {
+                    self.decor(Aabb::span(Vec3::new(x0 + T, base + ceiling - 0.014, z0 + T), Vec3::new(x1 - T, base + ceiling, z1 - T)), Paint::Ivory);
+                }
+                continue;
+            }
             self.decor(Aabb::new(Vec3::new(c.x, base + ceiling - 0.03, c.y - hz * 0.3), Vec3::new(0.35, 0.03, 0.35)), Paint::Glow);
         }
         // Steps up to any door that stands above the ground outside it.
@@ -1897,7 +2114,23 @@ impl World {
                 let top = base + (i + 1) as f32 * rise;
                 let (a, b) = if k % 2 == 0 { (lx0 + i as f32 * RUN, lx0 + (i + 1) as f32 * RUN) } else { (lx1 - (i + 1) as f32 * RUN, lx1 - i as f32 * RUN) };
                 let step = Aabb::span(Vec3::new(a, base, lz0), Vec3::new(b, top, lz1));
-                self.solid(step, if i % 2 == 0 { Paint::Wood } else { Paint::Steel });
+                self.solid(step, if lined { Paint::Oak } else if i % 2 == 0 { Paint::Wood } else { Paint::Steel });
+                if lined {
+                    // A nosing on each tread and a runner up the middle.
+                    let lip = if k % 2 == 0 { a } else { b };
+                    self.trim(Vec3::new(lip - 0.03, top - 0.045, lz0), Vec3::new(lip + 0.03, top + 0.004, lz1), Paint::Walnut);
+                    self.trim(Vec3::new(a, top, lz0 + 0.25), Vec3::new(b, top + 0.012, lz1 - 0.25), Paint::Carpet);
+                }
+            }
+            if lined {
+                // Banisters up the open side.
+                let side = if k % 2 == 0 { lz0 + 0.05 } else { lz1 - 0.05 };
+                let foot = |i: usize| Vec3::new(if k % 2 == 0 { lx0 + (i as f32 + 0.5) * RUN } else { lx1 - (i as f32 + 0.5) * RUN }, base + (i + 1) as f32 * rise, side);
+                for i in 0..STEPS {
+                    self.trim_at(foot(i) + Vec3::Y * 0.42, Vec3::new(0.018, 0.42, 0.018), Paint::Ivory);
+                }
+                self.trim_bar(foot(0) + Vec3::Y * 0.86, foot(STEPS - 1) + Vec3::Y * 0.86, 0.07, Paint::Walnut);
+                self.trim_at(foot(0) + Vec3::Y * 0.4, Vec3::new(0.055, 0.56, 0.055), Paint::Walnut);
             }
         }
         // Floor slabs, each with a hole above the flight that arrives through it.
@@ -1911,14 +2144,17 @@ impl World {
                 if a1 - a0 > 0.05 && b1 - b0 > 0.05 {
                     self.solid(Aabb::span(Vec3::new(a0, top - 0.25, b0), Vec3::new(a1, top, b1)), Paint::Concrete);
                     self.decor(Aabb::span(Vec3::new(a0.max(x0 + T), top, b0.max(z0 + T)), Vec3::new(a1.min(x1 - T), top + 0.012, b1.min(z1 - T))), upper_floor);
+                    if lined {
+                        self.decor(Aabb::span(Vec3::new(a0.max(x0 + T), top - 0.264, b0.max(z0 + T)), Vec3::new(a1.min(x1 - T), top - 0.25, b1.min(z1 - T))), Paint::Ivory);
+                    }
                 }
             }
             // Railing along the open side of the hole; the high end is left open as the way in.
             let rail_z = if (k - 1) % 2 == 0 { hz0 - 0.08 } else { hz1 + 0.08 };
             let (r0, r1) = if (k - 1) % 2 == 0 { (hx0, hx1 - 1.0) } else { (hx0 + 1.0, hx1) };
-            self.solid(Aabb::span(Vec3::new(r0, top, rail_z - 0.04), Vec3::new(r1, top + 0.95, rail_z + 0.04)), Paint::Dark);
-            self.decor(Aabb::span(Vec3::new(r0, top + 0.92, rail_z - 0.06), Vec3::new(r1, top + 1.0, rail_z + 0.06)), Paint::Gold);
-            self.note_room(upper_floor, paint);
+            self.solid(Aabb::span(Vec3::new(r0, top, rail_z - 0.04), Vec3::new(r1, top + 0.95, rail_z + 0.04)), if lined { Paint::Ivory } else { Paint::Dark });
+            self.decor(Aabb::span(Vec3::new(r0, top + 0.92, rail_z - 0.06), Vec3::new(r1, top + 1.0, rail_z + 0.06)), if lined { Paint::Walnut } else { Paint::Gold });
+            self.note_room(upper_floor, inside(k));
             // The rooms up here, between the stair lanes along the north and south walls.
             if plan.furnish != Furnish::Bare {
                 // The rolls this floor's furniture always took from the map's stream, so the
@@ -1927,15 +2163,18 @@ impl World {
                 if plan.furnish == Furnish::Home && hz > 3.2 {
                     let _ = rng.chance(0.5);
                 }
-                let band = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T + LANE + 0.35, z1: z1 - T - LANE - 0.35, y: top };
+                let band = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T + LANE + 0.35, z1: z1 - T - LANE - 0.35, y: top, h: if k + 1 == floors { STOREY } else { STOREY - 0.25 } };
                 let mut roll = self.detail_rng(c + Vec2::splat(k as f32), 0xb0);
                 match plan.furnish {
                     Furnish::Home if band.x1 - band.x0 > 8.0 && roll.chance(0.6) => {
                         let split = band.x1 - 3.6;
                         self.furnish_room(interiors::RoomKind::Bedroom, interiors::Room { x1: split - 0.2, ..band }, [true, false, true, true]);
                         self.furnish_room(interiors::RoomKind::Bathroom, interiors::Room { x0: split, ..band }, [true, true, false, true]);
-                        // A screen wall between them (thin, waist to head: it hides nobody).
-                        self.trim(Vec3::new(split - 0.12, top, band.z0 + 0.4), Vec3::new(split - 0.04, top + 2.1, band.z1 - 0.4), trim);
+                        // A wall between them, open at both ends onto the landings.
+                        self.solid(Aabb::span(Vec3::new(split - 0.2, top, band.z0), Vec3::new(split, top + band.h, band.z1)), linings[k as usize].upper);
+                        for (face, into) in [(split - 0.2, -1.0), (split, 1.0)] {
+                            self.line_wall(false, face, into, band.z0, band.z1 - band.z0, (band.z0, band.z1), top, band.h, &[], linings[k as usize]);
+                        }
                     }
                     Furnish::Home => self.furnish_room(interiors::RoomKind::Bedroom, band, [true, false, false, true]),
                     Furnish::Plain => {
@@ -1966,8 +2205,12 @@ impl World {
         if partitioned {
             let length = 2.0 * hz - 2.0 * T - LANE - 0.1;
             let door = Self::openings(rng, length, true, false);
-            self.wall(false, (partition, partition + 0.2), z0 + T, length, g, STOREY - 0.25, &door, trim);
-            self.note_room(ground_floor, trim);
+            self.wall(false, (partition, partition + 0.2), z0 + T, length, g, STOREY - 0.25, &door, inside(0));
+            if lined {
+                for (face, into) in [(partition, -1.0), (partition + 0.2, 1.0)] {
+                    self.line_wall(false, face, into, z0 + T, length, (z0 + T, z1 - T), g, STOREY - 0.25, &door, linings[0]);
+                }
+            }
         }
 
         // Furniture on the ground floor, away from the doors and stairs.
@@ -1975,7 +2218,7 @@ impl World {
         let furnished = self.blocks.len();
         // The ground floor's rooms: with stairs, the stair side (its north strip is the flight)
         // and the room past the partition; without, one room split down the middle.
-        let inner = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T, z1: z1 - T, y: g };
+        let inner = interiors::Room { x0: x0 + T, x1: x1 - T, z0: z0 + T, z1: z1 - T, y: g, h: if floors == 1 { STOREY } else { STOREY - 0.25 } };
         let (west, east, east_skip) = if floors > 1 {
             let stair_side = interiors::Room { x1: if partitioned { partition } else { x1 - T }, z1: z1 - T - LANE - 0.5, ..inner };
             (stair_side, partitioned.then_some(interiors::Room { x0: partition + 0.2, ..inner }), [false; 4])
@@ -2266,6 +2509,35 @@ impl World {
 
     /// Flat-shaded, vertex-coloured triangles for one chunk of terrain.
     pub fn chunk(&self, cx: usize, cz: usize, chunk_cells: usize) -> TerrainChunk {
+        self.chunk_in(cx, cz, chunk_cells, 1)
+    }
+
+    /// The same in squares of `step` cells (which has to divide the chunk), for the distance,
+    /// and how far it is off anywhere. With `step` cells to spare at the map's edge it falls
+    /// back to single ones.
+    pub fn plain_chunk(&self, cx: usize, cz: usize, chunk_cells: usize, step: usize) -> (TerrainChunk, f32) {
+        let mut off = 0.0f32;
+        let last = self.side - 1;
+        for iz in (cz * chunk_cells..((cz + 1) * chunk_cells).min(last)).step_by(step) {
+            for ix in (cx * chunk_cells..((cx + 1) * chunk_cells).min(last)).step_by(step) {
+                if ix + step > last || iz + step > last {
+                    continue;
+                }
+                let h = |dx: usize, dz: usize| self.heights[(iz + dz) * self.side + ix + dx];
+                let (a, b, c, d) = (h(0, 0), h(step, 0), h(0, step), h(step, step));
+                for dz in 0..=step {
+                    for dx in 0..=step {
+                        let (u, v) = (dx as f32 / step as f32, dz as f32 / step as f32);
+                        let flat = if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) };
+                        off = off.max((flat - h(dx, dz)).abs());
+                    }
+                }
+            }
+        }
+        (self.chunk_in(cx, cz, chunk_cells, step), off)
+    }
+
+    fn chunk_in(&self, cx: usize, cz: usize, chunk_cells: usize, step: usize) -> TerrainChunk {
         let (sand, grass, high) = self.ground_colors();
         // Where the bare rock starts: on the mountain the terraces stay green.
         let (low, top) = if self.recipe.layout == Layout::Mountainside { (0.74, 34.0) } else { (0.74, 3.3) };
@@ -2274,12 +2546,26 @@ impl World {
         let (cell, half) = (self.recipe.cell, self.recipe.half_extent);
         for iz in cz * chunk_cells..((cz + 1) * chunk_cells).min(self.side - 1) {
             for ix in cx * chunk_cells..((cx + 1) * chunk_cells).min(self.side - 1) {
-                let p = |dx: usize, dz: usize| Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half);
+                // (Distant ground: one square in place of sixteen cells, drawn from its corner.)
+                let (blocks, bx, bz) = ((self.side - 1) / land::COARSE, ix / land::COARSE, iz / land::COARSE);
+                let coarse = if bx < blocks && bz < blocks { self.coarse.get(bz * blocks + bx).map_or(1, |k| *k as usize) } else { 1 };
+                let fits = |n: usize| ix / n * n + n < self.side && iz / n * n + n < self.side;
+                let k = coarse.max(step);
+                let k = if fits(k) { k } else { 1 };
+                if ix % k != 0 || iz % k != 0 {
+                    continue;
+                }
+                let p = |dx: usize, dz: usize| { let (dx, dz) = (dx * k, dz * k); Vec3::new((ix + dx) as f32 * cell - half, self.heights[(iz + dz) * self.side + ix + dx], (iz + dz) as f32 * cell - half) };
                 let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
                 for [a, b, c] in [[a, c, b], [b, c, d]] {
                     let normal = (b - a).cross(c - a).normalize();
                     let y = (a.y + b.y + c.y) / 3.0;
-                    let base = if y < low {
+                    let base = if let Some(land) = &self.land {
+                        let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
+                        land.color(self.rock(mid), mid, y, normal.y, self.water)
+                    } else if self.war.is_some() {
+                        battlefield::color(self.recipe.layout, Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0, y, normal.y, self.water)
+                    } else if y < low {
                         sand
                     } else if y > top || normal.y < 0.82 {
                         high
@@ -2301,6 +2587,26 @@ impl World {
 }
 
 /// The runs of a wall (`length` long) that stand on its foot between its doorways: (start, end, 0, _).
+/// The solid pieces of a wall with `openings` cut out of it: (start, end, bottom, top).
+pub(crate) fn wall_pieces(openings: &[(f32, f32, f32, f32)], length: f32, height: f32) -> Vec<(f32, f32, f32, f32)> {
+    let mut pieces = Vec::new();
+    let mut cursor = 0.0;
+    let mut sorted = openings.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (u0, u1, y0, y1) in sorted {
+        pieces.push((cursor, u0, 0.0, height));
+        if y0 > 0.0 {
+            pieces.push((u0, u1, 0.0, y0));
+        }
+        if y1 < height {
+            pieces.push((u0, u1, y1, height));
+        }
+        cursor = u1;
+    }
+    pieces.push((cursor, length, 0.0, height));
+    pieces
+}
+
 fn pieces_at_foot(openings: &[(f32, f32, f32, f32)], length: f32) -> Vec<(f32, f32, f32, f32)> {
     let mut doors: Vec<(f32, f32)> = openings.iter().filter(|o| o.2 <= 0.0).map(|o| (o.0, o.1)).collect();
     doors.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2318,57 +2624,76 @@ pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-/// RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order.
+/// RGBA8 sRGB pixels for a skybox cubemap, faces in +X, -X, +Y, -Y, +Z, -Z order: a graded
+/// sky, a glowing sun or a moon and stars, and soft banks of cloud. The faces are painted on a
+/// thread each.
 pub fn sky_cubemap(look: &BiomeLook, night: bool, size: u32) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity((size * size * 6 * 4) as usize);
+    std::thread::scope(|scope| {
+        let faces: Vec<_> = (0..6).map(|face| scope.spawn(move || sky_face(look, night, size, face))).collect();
+        faces.into_iter().flat_map(|face| face.join().expect("sky painter")).collect()
+    })
+}
+
+fn sky_face(look: &BiomeLook, night: bool, size: u32, face: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     let sun = Vec3::new(-0.54, 0.21, 0.81).normalize();
     let (horizon, zenith) = if night { (Vec3::new(0.10, 0.13, 0.22), Vec3::new(0.012, 0.018, 0.05)) } else { (Vec3::from(look.horizon), Vec3::from(look.zenith)) };
     let sea = if night { Vec3::new(0.03, 0.06, 0.10) } else { Vec3::from(look.water) * 1.25 };
-    for face in 0..6 {
-        for y in 0..size {
-            for x in 0..size {
-                let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
-                let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
-                let d = match face {
-                    0 => Vec3::new(1.0, -v, -u),
-                    1 => Vec3::new(-1.0, -v, u),
-                    2 => Vec3::new(u, 1.0, v),
-                    3 => Vec3::new(u, -1.0, -v),
-                    4 => Vec3::new(u, -v, 1.0),
-                    _ => Vec3::new(-u, -v, -1.0),
-                }
-                .normalize();
-                let elev = d.y.max(0.0);
-                let mut rgb = horizon.lerp(zenith, elev.powf(0.52));
-                if d.y < 0.0 {
-                    rgb = rgb.lerp(sea, (-d.y * 3.0).min(1.0));
-                }
-                let angle = d.dot(sun);
-                if night {
-                    // Stars: hash the direction onto a coarse lattice.
-                    let cell = (d * 90.0).floor();
-                    let h = noise::value(0x57a2, cell.x * 12.9898 + cell.z * 4.1414, cell.y * 78.233);
-                    if d.y > 0.02 && h > 0.965 {
-                        rgb = rgb.lerp(Vec3::new(0.85, 0.92, 1.0), ((h - 0.965) * 28.0).min(1.0));
-                    }
-                    if angle > 0.9975 {
-                        rgb = Vec3::new(0.82, 0.88, 0.96);
-                    } else {
-                        rgb = rgb.lerp(Vec3::new(0.35, 0.45, 0.62), ((angle - 0.93) / 0.07).clamp(0.0, 1.0).powi(3) * 0.4);
-                    }
-                } else {
-                    rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.49), ((angle - 0.82) / 0.18).clamp(0.0, 1.0).powi(3) * 0.65);
-                    let streak = (d.x * 17.0 + d.z * 7.0).sin() + (d.x * 32.0 - d.z * 15.0).sin() * 0.45 + (d.y * 75.0).sin() * 0.9;
-                    if elev > 0.12 && elev < 0.46 && streak > 1.38 {
-                        rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.65), 0.56);
-                    }
-                    if angle > 0.9962 {
-                        rgb = Vec3::new(1.0, 0.94, 0.72);
-                    }
-                }
-                pixels.extend(rgb.to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8));
-                pixels.push(255);
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    for y in 0..size {
+        for x in 0..size {
+            let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+            let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+            let d = match face {
+                0 => Vec3::new(1.0, -v, -u),
+                1 => Vec3::new(-1.0, -v, u),
+                2 => Vec3::new(u, 1.0, v),
+                3 => Vec3::new(u, -1.0, -v),
+                4 => Vec3::new(u, -v, 1.0),
+                _ => Vec3::new(-u, -v, -1.0),
             }
+            .normalize();
+            let elev = d.y.max(0.0);
+            let mut rgb = horizon.lerp(zenith, elev.powf(0.52));
+            if d.y < 0.0 {
+                rgb = rgb.lerp(sea, (-d.y * 3.0).min(1.0));
+            }
+            let angle = d.dot(sun);
+            if night {
+                // Stars: one here and there on a lattice over the face, some brighter.
+                let (cu, cv) = ((u * 70.0).floor(), (v * 70.0).floor());
+                let h = noise::value(0x57a2 + u64::from(face), cu * 12.9898 + cv * 4.1414, cv * 78.233);
+                let off = Vec2::new((u * 70.0).fract().abs() - 0.5, (v * 70.0).fract().abs() - 0.5).length();
+                if d.y > 0.02 && h > 0.93 {
+                    rgb = rgb.lerp(Vec3::new(0.85, 0.92, 1.0), ((h - 0.93) * 16.0).min(1.0) * (1.0 - off * 2.2).clamp(0.0, 1.0));
+                }
+                rgb = rgb.lerp(Vec3::new(0.35, 0.45, 0.62), ((angle - 0.93) / 0.07).clamp(0.0, 1.0).powi(3) * 0.4);
+                rgb = rgb.lerp(Vec3::new(0.82, 0.88, 0.96), smooth(0.9972, 0.9979, angle));
+            } else {
+                rgb = rgb.lerp(Vec3::new(1.0, 0.79, 0.49), ((angle - 0.82) / 0.18).clamp(0.0, 1.0).powi(3) * 0.65);
+                rgb = rgb.lerp(Vec3::new(1.0, 0.94, 0.72), smooth(0.9956, 0.9966, angle));
+            }
+            // Clouds lie on a flat sheet overhead, so they shrink and crowd toward the horizon.
+            if elev > 0.015 {
+                let sheet = Vec2::new(d.x, d.z) / (elev + 0.16);
+                let fbm = |p: Vec2| noise::value(0xc10d, p.x, p.y) * 0.52 + noise::value(0xc10e, p.x * 2.1, p.y * 2.1) * 0.27 + noise::value(0xc10f, p.x * 4.3, p.y * 4.3) * 0.14 + noise::value(0xc110, p.x * 9.1, p.y * 9.1) * 0.07;
+                let p = Vec2::new(sheet.x * 1.1, sheet.y * 1.7);
+                let thick = fbm(p);
+                let cover = smooth(0.5, 0.74, thick) * smooth(0.015, 0.16, elev) * if night { 0.35 } else { 0.85 };
+                if cover > 0.0 {
+                    // Lit from the sun's side: brighter where the cloud thins toward it.
+                    let lit = ((thick - fbm(p + Vec2::new(sun.x, sun.z) * 0.12)) * 3.2 + 0.55).clamp(0.0, 1.0);
+                    let (shade, bright) = if night { (Vec3::new(0.05, 0.07, 0.12), Vec3::new(0.17, 0.2, 0.3)) } else { (horizon.lerp(zenith, 0.35) * 0.9, horizon.lerp(Vec3::new(1.0, 0.97, 0.92), 0.72)) };
+                    rgb = rgb.lerp(shade.lerp(bright, lit), cover);
+                }
+            }
+            // A touch of noise, so the gradient never shows bands.
+            let grain = ((x.wrapping_mul(0x9e37) ^ y.wrapping_mul(0x79b9) ^ (x * y)) & 0xff) as f32 / 255.0 - 0.5;
+            pixels.extend(rgb.to_array().map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5 + grain) as u8));
+            pixels.push(255);
         }
     }
     pixels
@@ -2694,7 +3019,7 @@ mod tests {
         }
         // Homes are furnished as homes: beds, sofas and kitchens somewhere in the suburbs.
         let w = &maps[0].1;
-        assert!(w.blocks.iter().filter(|b| b.solid && b.paint == Paint::White && b.aabb.half.y > 0.85).count() >= 3, "no fridges in the suburbs");
+        assert!(w.blocks.iter().filter(|b| b.solid && b.paint == Paint::Porcelain && b.aabb.half.y > 0.85).count() >= 3, "no fridges in the suburbs");
         assert!(w.dressing.iter().filter(|p| p.size.y < 0.02 && p.size.x > 1.5).count() > 10, "no rugs in the suburbs");
     }
 
