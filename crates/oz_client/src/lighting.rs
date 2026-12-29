@@ -48,7 +48,7 @@ pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::
                 level: 0.0,
                 shadows: false,
             },
-            PointLight { color: Color::srgb(r, g, b), intensity: 0.0, range: fixture.range, shadows_enabled: false, ..default() },
+            PointLight { color: Color::srgb(r, g, b), intensity: 0.0, range: fixture.range, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(fixture.at),
             Visibility::Hidden,
         ));
@@ -60,7 +60,7 @@ pub struct LightingPlugin;
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         // The menus run before any match (and its state, rules and map) exists.
-        let in_match = resource_exists::<MatchState>.and(resource_exists::<Rules>).and(resource_exists::<Statics>);
+        let in_match = resource_exists::<MatchState>.and_then(resource_exists::<Rules>).and_then(resource_exists::<Statics>);
         app.add_systems(Update, emitters)
             .add_systems(Update, (light_lamps, flashlight, wet_surfaces, grade_picture).in_set(ClientSet::Present).run_if(in_match));
     }
@@ -74,7 +74,11 @@ fn light_lamps(
     eyes: Query<&GlobalTransform, With<WorldCamera>>,
     mut lamps: Query<(&mut Lamp, &mut PointLight, &mut Visibility, &Transform)>,
     mut clock: Local<f32>,
+    stage: Res<crate::showroom::Stage>,
 ) {
+    // Behind a menu that shows the showroom the town's lamps are out: nobody sees them, and
+    // their shadows would still be drawn.
+    let resting = *stage != crate::showroom::Stage::Hidden;
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
     let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
@@ -94,7 +98,7 @@ fn light_lamps(
         let step = dt * 3.0;
         lamp.level += (lamp.target - lamp.level).clamp(-step, step);
         let on = lamp.level * if lamp.dusk { dusk } else { 1.0 };
-        let wanted = if on > 0.001 { Visibility::Inherited } else { Visibility::Hidden };
+        let wanted = if on > 0.001 && !resting { Visibility::Inherited } else { Visibility::Hidden };
         if *shown != wanted {
             *shown = wanted;
         }
@@ -102,8 +106,8 @@ fn light_lamps(
             continue;
         }
         light.intensity = lamp.base * on * lamp.flicker.level(t, lamp.seed);
-        if light.shadows_enabled != lamp.shadows {
-            light.shadows_enabled = lamp.shadows;
+        if light.shadow_maps_enabled != lamp.shadows {
+            light.shadow_maps_enabled = lamp.shadows;
         }
     }
 }
@@ -114,6 +118,7 @@ pub(crate) fn occlusion() -> impl Bundle {
         bevy::pbr::ScreenSpaceAmbientOcclusion {
             quality_level: bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel::Medium,
             constant_object_thickness: 0.4,
+            ..default()
         },
         bevy::core_pipeline::prepass::DepthPrepass,
         bevy::core_pipeline::prepass::NormalPrepass,
@@ -133,13 +138,13 @@ fn emitters(settings: Res<Settings>, art: Option<Res<crate::art::Art>>, mut mate
     *done = Some(settings.glow);
     let boost = if settings.glow { EMISSIVE } else { 1.0 };
     for (paint, handle) in art.glowing() {
-        if let Some(material) = materials.get_mut(handle) {
+        if let Some(mut material) = materials.get_mut(handle) {
             let [r, g, b] = paint.rgb();
             let c = Color::srgb(r, g, b).to_linear() * boost;
             material.base_color = Color::LinearRgba(LinearRgba { alpha: 1.0, ..c });
         }
     }
-    if let Some(material) = materials.get_mut(&art.unlit) {
+    if let Some(mut material) = materials.get_mut(&art.unlit) {
         material.base_color = Color::LinearRgba(LinearRgba::rgb(boost, boost, boost));
     }
 }
@@ -180,7 +185,7 @@ fn wet_surfaces(
     if *last == Some(wet) {
         return;
     }
-    if let Some(material) = materials.get_mut(&surfaces.material) {
+    if let Some(mut material) = materials.get_mut(&surfaces.material) {
         material.extension.strength.w = wet;
         *last = Some(wet);
     }

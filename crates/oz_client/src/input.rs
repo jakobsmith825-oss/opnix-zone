@@ -20,7 +20,8 @@
 //! | Class / scores  | L / hold Tab            | D-pad down / hold Back      |
 //! | Chat / spectate | T / V                   | -                           |
 //! | Pause / back    | Esc                     | Start / B                   |
-//! | Menus           | arrows, Enter, mouse    | D-pad or stick, A, LB / RB for tabs |
+//! | Menus           | arrows or WASD, Enter or Space, Q / E for tabs, mouse (right button goes back) | D-pad or stick, A, B, LB / RB for tabs |
+//! | How to play     | F1                      | pause menu                  |
 //!
 //! Everything can be changed in SETTINGS > CONTROLS (see `bindings`). The table lists an Xbox
 //! pad as it comes; `oz_input` remaps buttons and names them for the pad in use.
@@ -33,7 +34,7 @@ use bevy::{
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     },
     prelude::*,
-    window::{CursorGrabMode, PrimaryWindow},
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use oz_core::arsenal::resolve;
 use oz_sim::prelude::*;
@@ -79,6 +80,8 @@ pub struct Controls {
     /// Throw / use equipment (held).
     pub gear: bool,
     pub inspect: bool,
+    /// Open the field menu (Battlefield: build, buy, map).
+    pub field: bool,
     /// Open the loadout screen (versus modes).
     pub loadout: bool,
     /// Show the scoreboard (held).
@@ -197,6 +200,7 @@ fn read_devices(
     c.prone = hit(Action::Prone);
     c.gear = down(Action::Gear);
     c.inspect = hit(Action::Inspect);
+    c.field = hit(Action::Field);
     c.loadout = hit(Action::Loadout);
     c.scoreboard = down(Action::Scoreboard);
     c.chat = hit(Action::Chat);
@@ -214,15 +218,22 @@ fn read_devices(
     };
     let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
     c.weapon_slot = digits.iter().position(|code| tap(*code)).map(|i| i as u8);
+    // In the menus WASD, Space, Q / E and Backspace work like the arrows, Enter, the tab keys
+    // and Escape, except where you are typing.
+    let in_menu = !matches!(*screen, Screen::None | Screen::Comms | Screen::Theater);
+    let letters = in_menu && !matches!(*screen, Screen::Name | Screen::Chat | Screen::Join);
+    let either = |key, letter| tap(key) || letters && tap(letter);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     c.ui = UiNav {
-        up: tap(KeyCode::ArrowUp),
-        down: tap(KeyCode::ArrowDown),
-        left: tap(KeyCode::ArrowLeft),
-        right: tap(KeyCode::ArrowRight),
-        accept: tap(KeyCode::Enter) || tap(KeyCode::NumpadEnter),
-        back: tap(KeyCode::Escape),
-        tab_prev: tap(KeyCode::PageUp),
-        tab_next: tap(KeyCode::PageDown) || tap(KeyCode::Tab),
+        up: either(KeyCode::ArrowUp, KeyCode::KeyW),
+        down: either(KeyCode::ArrowDown, KeyCode::KeyS),
+        left: either(KeyCode::ArrowLeft, KeyCode::KeyA),
+        right: either(KeyCode::ArrowRight, KeyCode::KeyD),
+        accept: either(KeyCode::Enter, KeyCode::Space) || tap(KeyCode::NumpadEnter),
+        back: either(KeyCode::Escape, KeyCode::Backspace),
+        tab_prev: either(KeyCode::PageUp, KeyCode::KeyQ) || tap(KeyCode::Tab) && shift,
+        tab_next: either(KeyCode::PageDown, KeyCode::KeyE) || tap(KeyCode::Tab) && !shift,
+        alt: in_menu && mouse.just_pressed(MouseButton::Right),
     };
     // Which device is in hand (a drifting stick or a nudged mouse does not count).
     let touched = gamepads.iter().find(|(_, pad, _)| device::pad_touched(pad));
@@ -235,6 +246,7 @@ fn read_devices(
     if let (Device::Pad(entity), Some((_, pad, name))) = (now, touched) {
         c.gamepad_entity = Some(entity);
         c.pad_names.family = Family::of(pad, name.map(Name::as_str));
+        crate::ui::PAD_FAMILY.store(c.pad_names.family as u8, std::sync::atomic::Ordering::Relaxed);
     }
 
     // Gamepads: every connected pad contributes.
@@ -277,6 +289,8 @@ fn read_devices(
         c.cover_held |= held(GamepadButton::LeftTrigger);
         c.melee |= hit(GamepadButton::RightThumb);
         c.killstreak |= hit(GamepadButton::DPadRight);
+        c.inspect |= hit(GamepadButton::DPadUp);
+        c.field |= hit(GamepadButton::DPadUp);
         c.comms_pressed |= hit(GamepadButton::DPadLeft);
         c.comms_held |= held(GamepadButton::DPadLeft);
         // D-pad down, Rainbow-style: tap to screw the suppressor on or off, hold for the flashlight.
@@ -319,7 +333,15 @@ fn read_devices(
     });
     key_use.route(down(Action::Interact), hit(Action::Interact), &context, false, false, time.delta_secs(), &mut c);
     pad_x.route(x_held, x_pressed, &context, true, zoom_available, time.delta_secs(), &mut c);
-    if let Some(direction) = pad_nav.step(dpad, nav_stick, time.delta_secs()) {
+    // Held arrow keys (and WASD, in the menus) repeat just like the D-pad.
+    let held = |code, letter| in_menu && keys.pressed(code) || letters && keys.pressed(letter);
+    let steps = [
+        dpad[0] || held(KeyCode::ArrowUp, KeyCode::KeyW),
+        dpad[1] || held(KeyCode::ArrowDown, KeyCode::KeyS),
+        dpad[2] || held(KeyCode::ArrowLeft, KeyCode::KeyA),
+        dpad[3] || held(KeyCode::ArrowRight, KeyCode::KeyD),
+    ];
+    if let Some(direction) = pad_nav.step(steps, nav_stick, time.delta_secs()) {
         c.ui.press(direction);
     }
     c.movement = c.movement.clamp_length_max(1.0);
@@ -336,8 +358,8 @@ fn shake_pad(
     role: Res<NetRole>,
     local: Query<(&Player, &Transform), With<LocalPlayer>>,
     pads: Query<(), With<Gamepad>>,
-    mut events: EventReader<FxEvent>,
-    mut requests: EventWriter<GamepadRumbleRequest>,
+    mut events: MessageReader<FxEvent>,
+    mut requests: MessageWriter<GamepadRumbleRequest>,
     mut last_at: Local<f32>,
 ) {
     let (Some(gamepad), Ok((player, transform))) = (controls.gamepad_entity, local.single()) else {
@@ -364,17 +386,17 @@ fn shake_pad(
 /// The mouse is captured only while actually playing.
 fn grab_cursor(
     screen: Res<Screen>, phase: Res<State<MatchPhase>>, target: Res<crate::juice::StreakTarget>,
-    controls: Res<Controls>, mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    controls: Res<Controls>, mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
     };
     let playing = *phase.get() == MatchPhase::Active && *screen == Screen::None && window.focused
         && (!target.map_open() || controls.gamepad);
     let wanted = if playing { CursorGrabMode::Locked } else { CursorGrabMode::None };
-    if window.cursor_options.grab_mode != wanted {
-        window.cursor_options.grab_mode = wanted;
-        window.cursor_options.visible = !playing;
+    if cursor.grab_mode != wanted {
+        cursor.grab_mode = wanted;
+        cursor.visible = !playing;
     }
 }
 
@@ -406,6 +428,7 @@ impl Steady {
 struct Body {
     stance: u8,
     hold_fire: bool,
+    hold_jump: bool,
     sway_time: f32,
     sway: Vec2,
     /// How long the crouch button has been down, and whether this press already acted.
@@ -465,16 +488,16 @@ fn drive_player(
     screen: Res<Screen>,
     settings: Res<Settings>,
     content: Res<Content>,
-    placing: Res<crate::stations::Placement>,
+    (placing, riding): (Res<crate::stations::Placement>, Res<crate::war::Riding>),
     (map, statics): (Res<Map>, Res<Statics>),
     mut steady: ResMut<Steady>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
     (role, prediction): (Res<NetRole>, Res<crate::predict::Prediction>),
-    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &Mover), With<LocalPlayer>>,
+    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &Mover, &oz_sim::player::Player), With<LocalPlayer>>,
     mut body: Local<Body>,
     mut whose: Local<Option<Entity>>,
 ) {
-    let Ok((entity, transform, mut input, arsenal, health, mover)) = players.single_mut() else {
+    let Ok((entity, transform, mut input, arsenal, health, mover, me)) = players.single_mut() else {
         return;
     };
     // Down with a kill cam coming or playing: the host holds our respawn until it is over.
@@ -490,7 +513,7 @@ fn drive_player(
     // A new match (or a rejoin) is a new body: nothing carries over - not a crouch, not a held trigger.
     if *whose != Some(entity) {
         *whose = Some(entity);
-        *body = Body { hold_fire: true, crouch_was: controls.crouch_held, ..default() };
+        *body = Body { hold_fire: true, hold_jump: true, crouch_was: controls.crouch_held, ..default() };
         *steady = Steady::default();
         input.stance = stance::STAND;
         input.lean = 0;
@@ -508,6 +531,7 @@ fn drive_player(
         input.interact = false;
         // The click that closes a menu must not also fire the gun.
         body.hold_fire = true;
+        body.hold_jump = true;
         body.crouch_was = controls.crouch_held;
         if !health.alive() {
             body.stance = stance::STAND;
@@ -519,6 +543,9 @@ fn drive_player(
     if !controls.fire {
         body.hold_fire = false;
     }
+    if !controls.jump {
+        body.hold_jump = false;
+    }
     let dt = time.delta_secs();
 
     stance_from_buttons(&mut body, controls.crouch_held, controls.prone, dt);
@@ -527,7 +554,7 @@ fn drive_player(
         body.stance = stance::STAND;
     }
     // Jump from low: vault whatever is in front if there is something, else stand up.
-    let mut jump = controls.jump && body.stance == stance::STAND;
+    let mut jump = controls.jump && !body.hold_jump && body.stance == stance::STAND;
     if controls.jump_pressed && body.stance != stance::STAND && mover.vault.is_none() {
         let wish = Quat::from_rotation_y(input.yaw) * Vec3::new(controls.movement.x, 0.0, -controls.movement.y);
         let dir = if wish.length() > 0.2 { wish } else { Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z };
@@ -546,7 +573,7 @@ fn drive_player(
 
     input.movement = controls.movement;
     let mut look = controls.look;
-    let stats = content.weapons.get(arsenal.current as usize).zip(arsenal.state()).map(|(def, state)| resolve(def, state, &content.attachments));
+    let stats = content.weapons.get(arsenal.current as usize).zip(arsenal.state()).map(|(def, state)| oz_sim::player::tuned(&content, me, def, state));
     let zoom_steps = stats.as_ref().map_or(0, |stats| stats.zoom_steps.len());
     if zoom_steps == 0 {
         input.zoom_step = 0;
@@ -606,7 +633,7 @@ fn drive_player(
     input.yaw = (input.yaw - look.x).rem_euclid(std::f32::consts::TAU);
     input.pitch = (input.pitch - look.y).clamp(-1.45, 1.45);
 
-    let building = placing.kind.is_some();
+    let building = placing.active();
     let mut held = 0;
     for (on, bit) in [
         (controls.fire && !building && !body.hold_fire, buttons::FIRE),
@@ -627,6 +654,9 @@ fn drive_player(
 
     // Weapon selection only ever lands on owned weapons.
     let before = input.weapon;
+    if building || riding.crewing && riding.mine {
+        return;
+    }
     let owned: Vec<u8> = (0..arsenal.weapons.len() as u8).filter(|i| arsenal.owns(*i as usize)).collect();
     if let Some(slot) = controls.weapon_slot.and_then(|slot| owned.get(slot as usize)) {
         input.weapon = *slot;

@@ -1,0 +1,167 @@
+//! The games on the shelf. Adding one is one entry here, with a function that builds its
+//! little scene from the game's own models.
+
+use crate::props::{Motion, Props};
+use bevy::prelude::*;
+use oz_core::{
+    kit::gun,
+    model::{BlockModel, Paint},
+    synth::{self, Sfx, Space},
+};
+use slipstone::{
+    geometry,
+    level::{Kind, Piece, Skin},
+    sound::Fx,
+};
+use std::f32::consts::{PI, TAU};
+
+pub struct Game {
+    /// On the command line and in settings.
+    pub id: &'static str,
+    pub title: &'static str,
+    pub blurb: &'static str,
+    /// How many can play, and how.
+    pub players: &'static str,
+    /// Its light, and its color in the menu (sRGB).
+    pub accent: [f32; 3],
+    /// Runs the game until it is left.
+    pub play: fn(),
+    pub serve: Option<fn()>,
+    /// Builds its scene, about six metres across, standing on `y = 0` and facing `+Z`.
+    pub scene: fn(&mut Props, Entity),
+    /// The sound of picking it, a WAV file.
+    pub call: fn() -> Vec<u8>,
+}
+
+pub const GAMES: &[Game] = &[
+    Game {
+        id: "iron_town",
+        title: "IRON TOWN",
+        blurb: "Robot firefights: versus, horde, extraction and a battlefield with tanks and jets.",
+        players: "SOLO WITH BOTS OR UP TO 6V6 ONLINE",
+        accent: [0.25, 0.85, 0.80],
+        play: iron_town::client::run,
+        serve: Some(serve_iron_town),
+        scene: iron_town,
+        call: || synth::render_in(Sfx::Reload, 0, Space::Open).wav(),
+    },
+    Game {
+        id: "slipstone",
+        title: "SLIPSTONE",
+        blurb: "Marble racing against the clock, with endless runs and a level editor.",
+        players: "SOLO, 2 TO 4 ON ONE SCREEN, OR ROOMS OF 8 ONLINE",
+        accent: [0.55, 0.50, 1.0],
+        play: slipstone::app::run,
+        serve: None,
+        scene: slipstone,
+        call: || slipstone::sound::clip(Fx::Go),
+    },
+    Game {
+        id: "nightpatch",
+        title: "NIGHTPATCH",
+        blurb: "A music studio to build, patch and play in together, with synths, racks and tape.",
+        players: "SOLO, OR UP TO 8 IN ONE STUDIO ONLINE",
+        accent: [1.0, 0.66, 0.35],
+        play: nightpatch::app::run,
+        serve: None,
+        scene: nightpatch,
+        call: nightpatch::showcase::call,
+    },
+];
+
+fn serve_iron_town() {
+    use bevy::{log::LogPlugin, state::app::StatesPlugin};
+    iron_town::server::run(|app, runner| {
+        app.add_plugins((MinimalPlugins.set(runner), LogPlugin::default(), StatesPlugin));
+    });
+}
+
+/// Two robots holding a street corner at night, under a lamp.
+fn iron_town(props: &mut Props, root: Entity) {
+    let mut street = BlockModel::new()
+        .cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9])
+        .cube(Paint::Concrete, [0.0, 0.14, -1.35], [4.2, 0.12, 1.5])
+        // A corner of a building with a lit window.
+        .cube(Paint::Brick, [-0.95, 1.4, -1.75], [2.0, 2.5, 0.3])
+        .cube(Paint::Slate, [-0.95, 2.7, -1.75], [2.15, 0.14, 0.42])
+        .cube(Paint::Cream, [-1.25, 1.5, -1.59], [0.92, 0.92, 0.04])
+        .cube(Paint::Glow, [-1.25, 1.5, -1.565], [0.76, 0.76, 0.03])
+        .cube(Paint::Cream, [-1.25, 1.5, -1.54], [0.05, 0.8, 0.03])
+        .cube(Paint::Cream, [-1.25, 1.5, -1.54], [0.8, 0.05, 0.03])
+        .cube(Paint::Red, [-0.3, 2.2, -1.57], [0.5, 0.09, 0.05])
+        // Something to hide behind, and the lamp.
+        .cube(Paint::Concrete, [-1.35, 0.45, 0.75], [1.5, 0.7, 0.3])
+        .cube(Paint::Rust, [-1.35, 0.83, 0.75], [1.56, 0.07, 0.36])
+        .cylinder(Paint::Iron, [1.85, 1.45, -1.0], [0.1, 2.7, 0.1])
+        .segment(Paint::Iron, [1.85, 2.78, -1.0], [1.2, 2.86, -0.6], 0.07)
+        .cube(Paint::Spark, [1.16, 2.81, -0.57], [0.3, 0.05, 0.2]);
+    for z in [-0.35, 0.7, 1.75] {
+        street = street.cube(Paint::Mustard, [0.35, 0.105, z], [0.1, 0.012, 0.6]);
+    }
+    props.model(root, &street, Transform::IDENTITY);
+    let guns = oz_core::kit::standard_guns();
+    let mut rig = |team: u8, gun: usize, at: Vec3, yaw: f32, crouched: bool| {
+        let gun = guns.get(gun).map(|def| oz_core::arsenal::assemble(def, &[0; oz_core::arsenal::SLOT_COUNT]));
+        props.robot(root, team, gun.as_ref(), Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw)), crouched);
+    };
+    rig(0, gun::SMG, Vec3::new(0.75, 0.1, 0.35), PI - 0.45, false);
+    rig(1, gun::PDW, Vec3::new(-1.35, 0.1, 0.15), PI + 0.35, true);
+    props.model(root, &oz_client::props::car_model(Paint::Coral), Transform::from_xyz(1.75, 0.1, 1.15).with_scale(Vec3::splat(0.42)).with_rotation(Quat::from_rotation_y(0.5)));
+    props.lamp(root, Vec3::new(1.16, 2.6, -0.5), Vec3::new(1.0, 0.82, 0.55), 160_000.0);
+    props.lamp(root, Vec3::new(-1.25, 1.5, -1.0), Vec3::new(1.0, 0.68, 0.32), 40_000.0);
+}
+
+/// Marbles chasing each other round a banked ring, with the best one of all in the middle.
+fn slipstone(props: &mut Props, root: Entity) {
+    /// Metres, and the ring's size on the shelf.
+    const RADIUS: f32 = 3.0;
+    const SIZE: f32 = 0.70;
+    const TILT: f32 = 14.0;
+    let ring = props.commands.spawn((Transform::from_xyz(0.0, 0.75, 0.0).with_scale(Vec3::splat(SIZE)), Visibility::default(), ChildOf(root))).id();
+    let mut piece = Piece::new(Kind::Bend, IVec3::ZERO);
+    piece.skin = Skin::Glass;
+    piece.p[..5].copy_from_slice(&[(RADIUS * 2.0) as i16, 4, TILT as i16, 0, 0]);
+    // Turning left from the origin: the middle of the circle is a radius to the left.
+    let middle = Vec3::NEG_X * RADIUS;
+    for _ in 0..4 {
+        for patch in geometry::build(&piece) {
+            // (Already where its piece is on the course.)
+            props.track(ring, patch, Transform::from_translation(-middle));
+        }
+        (piece.at, piece.rot) = geometry::exit(&piece);
+    }
+    for (k, design) in [16, 0, 24].into_iter().enumerate() {
+        let marble = props.marble(ring, design, 0.72);
+        props.commands.entity(marble).insert(Motion::Roll { round: RADIUS, height: 0.37, radius: 0.36, speed: 3.4, start: k as f32 * TAU / 3.0 });
+    }
+    let prize = props.marble(root, 20, 1.9);
+    props.commands.entity(prize).insert((Transform::from_xyz(0.0, 1.75, 0.0).with_scale(Vec3::splat(1.9)), Motion::Turn(Vec3::new(0.3, 1.0, 0.1).normalize(), 0.5)));
+    props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.3, 0.0], [0.9, 0.6, 0.9]).cylinder(Paint::Violet, [0.0, 0.62, 0.0], [0.7, 0.05, 0.7]), Transform::IDENTITY);
+    props.lamp(root, Vec3::new(0.0, 0.9, 0.0), Vec3::new(0.6, 0.45, 1.0), 60_000.0);
+}
+
+/// A patched rack in the corner of a studio, with somebody listening.
+fn nightpatch(props: &mut Props, root: Entity) {
+    /// The real things are as big as in a room; here they fill the stage.
+    const SIZE: f32 = 1.45;
+    let corner = props.commands.spawn((Transform::from_xyz(0.1, 0.0, -0.3).with_scale(Vec3::splat(SIZE)), Visibility::default(), ChildOf(root))).id();
+    props.studio(corner);
+    props.robot(root, 0, None, Transform::from_xyz(-1.5, 0.03, 0.85).with_rotation(Quat::from_rotation_y(-0.5)), false);
+    props.lamp(root, Vec3::new(-0.6, 3.3, 1.6), Vec3::new(1.0, 0.72, 0.45), 130_000.0);
+    props.lamp(root, Vec3::new(2.4, 1.6, 0.4), Vec3::new(0.45, 0.65, 1.0), 60_000.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_game_is_ready_for_the_shelf() {
+        for (i, game) in GAMES.iter().enumerate() {
+            assert!(!GAMES[..i].iter().any(|g| g.id == game.id), "{} twice", game.id);
+            assert!(!game.title.is_empty() && !game.blurb.is_empty() && !game.players.is_empty());
+            let call = (game.call)();
+            assert!(call.starts_with(b"RIFF") && call.len() > 1_000, "{} has no sound", game.id);
+        }
+    }
+}

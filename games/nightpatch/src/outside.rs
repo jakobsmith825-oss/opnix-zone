@@ -1,5 +1,5 @@
 //! What is seen through the windows: nine places to have a studio in. The shapes are made here;
-//! what they look like up close is worked out in `outside.wgsl`.
+//! what they look like up close is worked out in `outside.wesl`.
 
 use crate::{
     ink::{cloud, hash, hex},
@@ -7,18 +7,18 @@ use crate::{
     studio::Room,
 };
 use bevy::{
-    asset::{RenderAssetUsages, weak_handle},
-    pbr::{MaterialPipeline, MaterialPipelineKey, NotShadowCaster, NotShadowReceiver},
+    asset::{RenderAssetUsages, uuid_handle},
+    camera::visibility::{NoFrustumCulling, RenderLayers},
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::{
-        mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
-        view::{NoFrustumCulling, RenderLayers},
-        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError},
-    },
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
+    shader::ShaderRef,
 };
 use std::f32::consts::{PI, TAU};
 
-const SHADER: Handle<Shader> = weak_handle!("6e1c0b7a-52d3-4f0e-9a4d-0c1f6b7e2d91");
+const SHADER: Handle<Shader> = uuid_handle!("6e1c0b7a-52d3-4f0e-9a4d-0c1f6b7e2d91");
 
 // (What the derive writes has a function nobody calls.)
 #[allow(dead_code)]
@@ -52,7 +52,13 @@ impl Material for Outside {
     fn alpha_mode(&self) -> AlphaMode {
         if self.blend { AlphaMode::Blend } else { AlphaMode::Opaque }
     }
-    fn specialize(_: &MaterialPipeline<Self>, pipe: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+    fn specialize(_: &MaterialPipeline, pipe: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
         pipe.primitive.cull_mode = None;
         Ok(())
     }
@@ -63,10 +69,10 @@ impl Material for Outside {
 pub struct Wants(Scene, bool);
 
 pub fn install(app: &mut App) {
-    app.add_plugins(MaterialPlugin::<Outside> { prepass_enabled: false, shadows_enabled: false, ..default() }).add_systems(PostUpdate, dress);
+    app.add_plugins(MaterialPlugin::<Outside>::default()).add_systems(PostUpdate, dress);
     // (For pictures: the shader as it is on the disk now, to try things without building.)
-    let words = std::env::var("NIGHTPATCH_WGSL").ok().filter(|_| crate::shots::wanted()).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| include_str!("outside.wgsl").into());
-    app.world_mut().resource_mut::<Assets<Shader>>().insert(&SHADER, Shader::from_wgsl(words, "outside.wgsl"));
+    let words = std::env::var("NIGHTPATCH_WGSL").ok().filter(|_| crate::shots::wanted()).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| include_str!("outside.wesl").into());
+    let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(&SHADER, Shader::from_wesl(words, "outside.wesl"));
 }
 
 fn dress(mut commands: Commands, new: Query<(Entity, &Wants), Added<Wants>>, mut all: ResMut<Assets<Outside>>) {
@@ -78,7 +84,7 @@ fn dress(mut commands: Commands, new: Query<(Entity, &Wants), Added<Wants>>, mut
 /// Only the player's own eyes see this: not the camera that takes catalogue pictures.
 pub const LAYER: usize = 1;
 
-/// What is drawn, as `outside.wgsl` counts it.
+/// What is drawn, as `outside.wesl` counts it.
 const SKY: f32 = 0.0;
 const FACADE: f32 = 1.0;
 const GROUND: f32 = 2.0;

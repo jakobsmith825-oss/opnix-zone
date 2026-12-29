@@ -9,7 +9,7 @@ pub const GIVE_UP_SECONDS: f32 = 2.0;
 pub enum UseTarget {
     #[default]
     None, Door(usize), Station(Entity), Horde(Interact), Reforge, ModBench,
-    Help, Revive(u8), Bomb, Supply(u32), Pickup(Entity),
+    Help, Revive(u8), Bomb, Supply(u32), Pickup(Entity), Vehicle(u16), GetOut,
 }
 #[derive(Resource, Default)]
 pub struct UseContext {
@@ -46,7 +46,9 @@ pub fn find(
     } else if obj.kind == objective::kind::BOMB && ((obj.bomb == objective::bomb::CARRIED
         && obj.carrier == player.id && obj.points.iter().any(|p| objective::in_site(p.at, feet)))
         || (obj.bomb == objective::bomb::PLANTED && player.team != obj.attackers && feet.distance(obj.bomb_at) < objective::DEFUSE_REACH)) { UseTarget::Bomb }
-    else if placing.kind.is_some() { UseTarget::None }
+    else if placing.active() { UseTarget::None }
+    else if state.war.seat(player.id).is_some() { UseTarget::GetOut }
+    else if rules.battle && let Some(id) = crate::war::beside(&state, player, feet) { UseTarget::Vehicle(id) }
     else if let Some((e, _)) = station.0 { UseTarget::Station(e) }
     else if let Some((index, _)) = door.0 { UseTarget::Door(index) }
     else {

@@ -9,10 +9,12 @@ use crate::{
     things::{Item, On, What, find, items},
 };
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     core_pipeline::tonemapping::Tonemapping,
     platform::collections::HashMap,
     prelude::*,
-    render::{camera::RenderTarget, render_asset::RenderAssetUsages, render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages}},
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
 const WHERE: Vec3 = Vec3::new(0.0, -400.0, 0.0);
@@ -77,7 +79,7 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
         return;
     }
     let Some(item) = std::iter::from_fn(|| booth.queue.pop()).find(|k| !booth.done.contains_key(k)).and_then(find) else { return };
-    let mut image = Image::new_fill(Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::bevy_default(), RenderAssetUsages::RENDER_WORLD);
+    let mut image = Image::new_fill(Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     let image = images.add(image);
     let (mid, size) = frame(item);
@@ -98,7 +100,7 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
     let target = RenderTarget::Image(image.clone().into());
     // (A camera of its own for every picture: one that is switched off and on again forgets what it should draw.)
     let lens = Projection::Perspective(PerspectiveProjection { fov: 28f32.to_radians(), near: 0.02, far: 60.0, ..default() });
-    booth.camera = Some(commands.spawn((Camera3d::default(), Camera { target, order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Tonemapping::AcesFitted, Msaa::Sample4, place)).id());
+    booth.camera = Some(commands.spawn((Camera3d::default(), target, Camera { order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Tonemapping::AcesFitted, Msaa::Sample4, place)).id());
     if !booth.lit {
         booth.lit = true;
         for (at, c, k) in [(Vec3::new(2.4, 3.2, 3.2), 0xffdcb0, 1_000_000.0), (Vec3::new(-3.2, 1.4, 1.8), 0x86a8ff, 520_000.0), (Vec3::new(-0.6, 2.6, -2.6), 0xffffff, 520_000.0)] {

@@ -6,7 +6,7 @@
 //! The default run is short. `SOAK_SECONDS=600 cargo test --release -p
 //! iron_town --test soak -- --nocapture` plays much longer matches.
 
-use bevy::{ecs::event::Events, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
+use bevy::{ecs::message::Messages, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use iron_town::{IronTownPlugin, deathmatch_rules};
 use oz_core::worldgen::{Biome, Layout, MapSize, Theme, Weather, WorldRecipe};
 use oz_sim::prelude::*;
@@ -41,7 +41,7 @@ fn soak(rules: Rules, seconds: f32) -> Report {
     for _ in 0..20 {
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     for _ in 0..(6.5 / FRAME) as usize {
         app.update();
     }
@@ -51,7 +51,7 @@ fn soak(rules: Rules, seconds: f32) -> Report {
     let statics = app.world().resource::<Statics>().0.clone();
     let half = map.recipe.half_extent;
     let mut report = Report::default();
-    let mut cursor = app.world().resource::<Events<FxEvent>>().get_cursor();
+    let mut cursor = app.world().resource::<Messages<FxEvent>>().get_cursor();
     let mut last: HashMap<u8, (Vec3, f32)> = HashMap::new();
     let mut airborne: HashMap<u8, f32> = HashMap::new();
     let mut trails: HashMap<u8, Vec<(f32, Vec3, bool, u8)>> = HashMap::new();
@@ -172,7 +172,7 @@ fn soak(rules: Rules, seconds: f32) -> Report {
             }
         }
         // Bullets: the line from the shooter's eye to where the shot ended must be clear.
-        let events = app.world().resource::<Events<FxEvent>>();
+        let events = app.world().resource::<Messages<FxEvent>>();
         let shots: Vec<(u8, Vec3, bool)> = cursor
             .read(events)
             .filter_map(|e| match e {
@@ -373,7 +373,7 @@ fn behaviour(rules: Rules, human: bool, seconds: f32) -> Behaviour {
         app.update();
     }
     if !horde {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
         for _ in 0..(6.5 / FRAME) as usize {
             app.update();
         }
@@ -381,7 +381,7 @@ fn behaviour(rules: Rules, human: bool, seconds: f32) -> Behaviour {
     }
     let content = app.world().resource::<Content>().clone();
     let pistol = content.weapons.iter().position(|w| w.frame.is_some()).unwrap_or(0);
-    let mut cursor = app.world().resource::<Events<FxEvent>>().get_cursor();
+    let mut cursor = app.world().resource::<Messages<FxEvent>>().get_cursor();
     let mut out = Behaviour::default();
     // Per bot: where it last made headway and when, and when it last fired.
     let mut track: HashMap<u8, (Vec3, f32, f32)> = HashMap::new();
@@ -412,7 +412,7 @@ fn behaviour(rules: Rules, human: bool, seconds: f32) -> Behaviour {
             HashMap::new()
         };
         debug_store = debug_arms.clone();
-        let events = app.world().resource::<Events<FxEvent>>();
+        let events = app.world().resource::<Messages<FxEvent>>();
         let mut fired: Vec<u8> = Vec::new();
         for event in cursor.read(events) {
             match event {
@@ -628,7 +628,7 @@ fn profile_hunt_with_53_bots() {
     for _ in 0..20 {
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     for _ in 0..420 {
         app.update();
     }

@@ -13,7 +13,7 @@ use crate::{
     studio::{Cable, Id, Room},
     things::{COLORS, DECK_CELL, GLOWS, Item, What, find},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_rack::{Ctl, face::Spot, modules};
 
 /// How good it should look: 0 light work, 1 good, 2 everything.
@@ -81,7 +81,7 @@ impl Stage {
             .clone()
     }
 
-    fn cord(&mut self, color: u8, glow: u8, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+    pub fn cord(&mut self, color: u8, glow: u8, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
         self.cords
             .entry((color, glow))
             .or_insert_with(|| {
@@ -211,7 +211,7 @@ pub fn spawn(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, lo
     }
     if item.light > 0.0 {
         let k = item.light * 26_000.0 / g.element_sum().max(0.35);
-        commands.spawn((Lamp(k), PointLight { color: LinearRgba::rgb(g.x, g.y, g.z).into(), intensity: k, range: 5.0 + item.light * 3.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(build::lamp_at(item)), ChildOf(root)));
+        commands.spawn((Lamp(k), PointLight { color: LinearRgba::rgb(g.x, g.y, g.z).into(), intensity: k, range: 5.0 + item.light * 3.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(build::lamp_at(item)), ChildOf(root)));
     }
     crate::show::fit(commands, item, id, root, meshes, materials, images);
     if item.key == "arcade" {
@@ -425,11 +425,11 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
                     set(*e, &looks.glow[k as usize]);
                 }
             }
-            if screens && far < 3.4 && let Some(s) = &m.screen && let Some(image) = shops.2.get_mut(&s.image) && let Some(data) = image.data.as_mut() {
+            if screens && far < 3.4 && let Some(s) = &m.screen && let Some(mut image) = shops.2.get_mut(&s.image) && let Some(data) = image.data.as_mut() {
                 let words = if def.key == "tuner" { note_words(look.screen[0], look.screen[1]) } else { format!("{:.1}", look.screen[0]) };
                 panel::draw_screen(s, &look.screen, &words, data);
                 // (The material has to notice that its picture is another one now.)
-                shops.1.get_mut(&s.material);
+                shops.1.get_mut(&s.material).map(|m| m.into_inner());
             }
         }
         if !m.keys.is_empty() {

@@ -411,6 +411,12 @@ fn rolling(kind: usize) -> Vec<f32> {
     (0..n).map(|i| if i < over { let k = i as f32 / over as f32; m.out[i] * k.sqrt() + m.out[n + i] * (1.0 - k).sqrt() } else { m.out[i] }).collect()
 }
 
+/// One effect as a WAV file, room and all, for whoever plays it without this game's [`Speaker`].
+pub fn clip(fx: Fx) -> Vec<u8> {
+    let (wet, tail) = place(fx);
+    wav(&space(&render(fx), wet, tail), 2)
+}
+
 /// Ask for sounds here; they play at the end of the frame.
 #[derive(Resource, Default)]
 pub struct Speaker {
@@ -487,7 +493,7 @@ struct Jukebox {
 #[cfg(feature = "audio")]
 fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     let made: Vec<(Fx, Vec<u8>)> = std::thread::scope(|scope| {
-        let hands: Vec<_> = ALL.chunks(11).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, wav(&space(&render(*fx), place(*fx).0, place(*fx).1), 2))).collect::<Vec<_>>())).collect();
+        let hands: Vec<_> = ALL.chunks(11).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, clip(*fx))).collect::<Vec<_>>())).collect();
         hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
     commands.insert_resource(Bank(made.into_iter().map(|(fx, bytes)| (fx, sources.add(AudioSource { bytes: bytes.into() }))).collect()));
@@ -499,7 +505,7 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
 #[cfg(feature = "audio")]
 fn play(mut commands: Commands, bank: Res<Bank>, mut speaker: ResMut<Speaker>, settings: Res<Settings>) {
     for (fx, volume, pitch) in std::mem::take(&mut speaker.queue) {
-        let level = volume * settings.sound * speaker.awake();
+        let level = volume * settings.volume * settings.sound * speaker.awake();
         if level > 0.01
             && let Some(clip) = bank.0.get(&fx)
         {
@@ -525,7 +531,7 @@ fn hum(speaker: Res<Speaker>, settings: Res<Settings>, time: Res<Time<Real>>, mu
     for (hum, mut sink) in &mut hums {
         let level = &mut now[hum.0];
         *level += (want[hum.0] - *level) * (time.delta_secs() * 14.0).min(1.0);
-        sink.set_volume(Volume::Linear(*level * settings.sound * settings.rolling * 1.2 * speaker.awake()));
+        sink.set_volume(Volume::Linear(*level * settings.volume * settings.sound * settings.rolling * 1.2 * speaker.awake()));
         sink.set_speed(if hum.0 == 2 { 0.7 + speaker.wind / 40.0 } else { 0.55 + k * 0.95 });
     }
 }
@@ -577,7 +583,7 @@ fn jukebox(
         let target = if !on { 0.0 } else { (if p.layer == 0 { 1.0 } else { speaker.drive.clamp(0.0, 1.0) }) * if speaker.hush { 0.55 } else { 1.0 } };
         p.level += (target - p.level).clamp(-dt * 0.9, dt * 0.7);
         if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(p.level * settings.music * 0.62 * speaker.awake()));
+            sink.set_volume(Volume::Linear(p.level * settings.volume * settings.music * 0.62 * speaker.awake()));
         }
         if !on && p.level <= 0.001 {
             commands.entity(e).despawn();

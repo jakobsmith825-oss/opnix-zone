@@ -77,7 +77,7 @@ fn follow(
     keys: Res<ButtonInput<KeyCode>>,
     statics: Res<Statics>,
     mut spectate: ResMut<Spectate>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     players: Query<(Entity, &Player, &Transform, &PlayerInput, &Health), Without<LocalPlayer>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<WorldCamera>, Without<Player>)>,
     (local, mut death, state): (Query<(&Health, &Player), With<LocalPlayer>>, ResMut<crate::fx::DeathInfo>, Res<MatchState>),
@@ -106,7 +106,8 @@ fn follow(
         }
     } else if spectate.observing || rules.ranked && alive {
         spectate.enabled = false;
-    } else if can_switch && keys.just_pressed(KeyCode::KeyV) {
+    } else if can_switch && (spectate.enabled || !alive) && keys.just_pressed(KeyCode::KeyV) {
+        // (Alive, it is on the pause menu: V is too close to the keys you fight with.)
         spectate.enabled = !spectate.enabled;
         spectate.hold = 0.0;
         spectate.position = None;

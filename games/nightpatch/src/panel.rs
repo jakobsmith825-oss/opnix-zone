@@ -5,7 +5,7 @@ use crate::{
     ink::{Canvas, Side, hex, hash},
     shape::{Baked, Glow, Gloss, Looks, Matte, Metal, Satin, Shape},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_rack::{
     Ctl, Def,
     def::{Group, Show, Tint},
@@ -370,7 +370,7 @@ impl Plates {
         }
         self.light = light;
         for p in self.made.values() {
-            if let Some(m) = materials.get_mut(&p.print) {
+            if let Some(mut m) = materials.get_mut(&p.print) {
                 m.emissive = LinearRgba::rgb(light, light, light);
             }
         }

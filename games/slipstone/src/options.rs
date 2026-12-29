@@ -89,6 +89,7 @@ pub static SETTINGS: &[Setting] = &[
     switch!(2, "WHO IS AHEAD", show_board, "THE ORDER OF AN ONLINE RACE, WITH HOW FAR BEHIND EACH ONE IS"),
     switch!(2, "CHAT WHILE RACING", show_talk, "WHAT THE OTHERS IN THE ROOM SAY, FOR A FEW SECONDS"),
     // ---- Sound
+    slide!(3, "VOLUME", volume, 0.0, 1.0, 0.1, "OVER EVERYTHING, AND THE SAME IN EVERY GAME"),
     slide!(3, "SOUND EFFECTS", sound, 0.0, 1.0, 0.1, "BUMPS, GEMS, SPRINGS AND THE REST"),
     slide!(3, "MUSIC", music, 0.0, 1.0, 0.1, "IT DRIVES HARDER THE FASTER YOU GO"),
     pick!(3, "SONG", song, &crate::music::NAMES, "EVERY WORLD HAS SONGS OF ITS OWN. OR PICK ONE TO HEAR ALWAYS, OR LET THEM COME IN ANY ORDER"),

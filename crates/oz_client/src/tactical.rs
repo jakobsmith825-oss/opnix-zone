@@ -60,10 +60,11 @@ pub(crate) struct RadarLayout {
 }
 
 impl RadarLayout {
-    pub fn new(settings: &Settings, yaw: f32) -> Self {
-        let size = [146.0, crate::hud::RADAR, 234.0][usize::from(settings.minimap_size.min(2))];
+    /// `wide`: a very large map, seen from further up.
+    pub fn new(settings: &Settings, yaw: f32, wide: bool) -> Self {
+        let size = [190.0, crate::hud::RADAR, 310.0][usize::from(settings.minimap_size.min(2))];
         let zoom = [1.0, 1.5, 2.0][usize::from(settings.minimap_zoom.min(2))];
-        Self { size, range: crate::hud::RADAR_RANGE / zoom, rotation: if settings.minimap_heading { yaw } else { 0.0 } }
+        Self { size, range: crate::hud::RADAR_RANGE * if wide { 1.5 } else { 1.0 } / zoom, rotation: if settings.minimap_heading { yaw } else { 0.0 } }
     }
 
     pub fn center(&self) -> f32 {
@@ -209,8 +210,8 @@ fn track_hands(
 fn spawn(mut commands: Commands) {
     commands.spawn((
         MatchEntity, ObjectFocusLabel, Visibility::Hidden, GlobalZIndex(-20),
-        Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::TEXT), TextShadow::default(),
-        TextLayout::new_with_justify(JustifyText::Center),
+        Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::TEXT), TextShadow::default(),
+        TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute, width: Val::Px(240.0),
             margin: UiRect { top: Val::Px(-32.0), left: Val::Px(-120.0), ..default() },
@@ -218,7 +219,7 @@ fn spawn(mut commands: Commands) {
         },
     ));
     commands.spawn((
-        MatchEntity, ObjectFocusOutline, Visibility::Hidden, GlobalZIndex(-21), BorderColor(ui::ACCENT),
+        MatchEntity, ObjectFocusOutline, Visibility::Hidden, GlobalZIndex(-21), BorderColor::all(ui::ACCENT),
         Node {
             position_type: PositionType::Absolute, width: Val::Px(18.0), height: Val::Px(18.0),
             margin: UiRect { top: Val::Px(-9.0), left: Val::Px(-9.0), ..default() },
@@ -229,8 +230,8 @@ fn spawn(mut commands: Commands) {
         position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: Val::Percent(22.0),
         justify_content: JustifyContent::Center, ..default()
     })).with_children(|root| {
-        root.spawn((SoundCaptions, Visibility::Hidden, Text::new(""), TextFont { font_size: 16.0, ..default() },
-            TextColor(ui::TEXT), TextLayout::new_with_justify(JustifyText::Center),
+        root.spawn((SoundCaptions, Visibility::Hidden, Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() },
+            TextColor(ui::TEXT), TextLayout::justify(Justify::Center),
             BackgroundColor(Color::srgba(0.025, 0.04, 0.06, 0.92)),
             Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), ..default() }));
     });
@@ -248,7 +249,7 @@ fn spawn(mut commands: Commands) {
                 row_gap: Val::Px(3.0),
                 ..default()
             },
-            GlobalZIndex(-40),
+            GlobalZIndex(-39), // over the HUD, which is at -40
             Visibility::Hidden,
         ))
         .with_children(|panel| {
@@ -258,13 +259,13 @@ fn spawn(mut commands: Commands) {
                         StreakSlot(slot),
                         Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), border: UiRect::left(Val::Px(3.0)), min_width: Val::Px(170.0), justify_content: JustifyContent::End, ..default() },
                         BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.7)),
-                        BorderColor(Color::srgba(0.3, 0.4, 0.42, 0.5)),
+                        BorderColor::all(Color::srgba(0.3, 0.4, 0.42, 0.5)),
                     ))
                     .with_children(|row| {
-                        row.spawn((Text::new(""), TextFont { font_size: 13.0, ..default() }, TextColor(ui::TEXT)));
+                        row.spawn((Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT)));
                     });
             }
-            panel.spawn((StreakText, Text::new(""), TextFont { font_size: 11.0, ..default() }, TextColor(ui::DIM), TextLayout::new_with_justify(JustifyText::Right)));
+            panel.spawn((StreakText, Text::new(""), TextFont { font_size: FontSize::Px(11.0), ..default() }, TextColor(ui::DIM), TextLayout::justify(Justify::Right)));
         });
 
     // The meter under the crosshair: grenade fuse or scope stabilizer.
@@ -288,7 +289,7 @@ fn spawn(mut commands: Commands) {
             meter.spawn((Node { width: Val::Px(90.0), height: Val::Px(4.0), ..default() }, BackgroundColor(Color::srgba(0.1, 0.14, 0.17, 0.85)))).with_children(|track| {
                 track.spawn((HandFill, Node { height: Val::Percent(100.0), width: Val::Percent(0.0), ..default() }, BackgroundColor(ui::TEXT)));
             });
-            meter.spawn((HandText, Text::new(""), TextFont { font_size: 12.0, ..default() }, TextColor(ui::TEXT), TextShadow::default()));
+            meter.spawn((HandText, Text::new(""), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(ui::TEXT), TextShadow::default()));
         });
 
     // Terrorist hunt status, under the score bar.
@@ -296,10 +297,10 @@ fn spawn(mut commands: Commands) {
         MatchEntity,
         HuntText,
         Text::new(""),
-        TextFont { font_size: 15.0, ..default() },
+        TextFont { font_size: FontSize::Px(15.0), ..default() },
         TextColor(ui::TEXT),
         TextShadow::default(),
-        TextLayout::new_with_justify(JustifyText::Center),
+        TextLayout::justify(Justify::Center),
         Node { position_type: PositionType::Absolute, top: Val::Px(50.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() },
         GlobalZIndex(-38),
     ));
@@ -388,7 +389,7 @@ fn focus_objects(
         node.left = Val::Percent(uv.x * 100.0);
         node.top = Val::Percent(uv.y * 100.0);
     }
-    border.0 = tint;
+    *border = BorderColor::all(tint);
     if text.0 != name {
         text.0 = name.to_owned();
     }
@@ -397,7 +398,7 @@ fn focus_objects(
 fn show_sound_captions(
     time: Res<Time<Real>>, settings: Res<Settings>, screen: Res<Screen>, state: Res<MatchState>,
     local: Query<(&Player, &PlayerInput, &Transform, &Health), With<LocalPlayer>>,
-    mut sounds: EventReader<crate::fx::PlaySfx>,
+    mut sounds: MessageReader<crate::fx::PlaySfx>,
     mut recent: Local<std::collections::VecDeque<Caption>>,
     mut caption: Query<(&mut Text, &mut Visibility), With<SoundCaptions>>,
 ) {
@@ -417,10 +418,10 @@ fn show_sound_captions(
             continue;
         }
         let (sound, range) = match event.sfx {
-            Sfx::Shot(_) | Sfx::EnemyShot => ("Gunfire", 72.0),
+            Sfx::Shot(_) | Sfx::ShotQuiet(_) | Sfx::EnemyShot | Sfx::CannonShot => ("Gunfire", 72.0),
             Sfx::Explosion | Sfx::Rumble | Sfx::Crack => ("Explosion", 85.0),
-            Sfx::Step | Sfx::StepWood | Sfx::StepHeavy | Sfx::Land => ("Footsteps", 14.0),
             Sfx::StepSoft | Sfx::Crawl => ("Footsteps", 6.0),
+            sfx if sfx.footfall() => ("Footsteps", 14.0),
             Sfx::Growl => ("Husk growl", 26.0),
             Sfx::Clink => ("Grenade landing", 24.0),
             Sfx::DoorOpen | Sfx::DoorBreak => ("Door", 20.0),
@@ -533,7 +534,7 @@ fn update(
             };
             if background.0 != fill {
                 background.0 = fill;
-                border.0 = edge;
+                *border = BorderColor::all(edge);
             }
         }
         let hardline = killstreak::hardline(&content, player);
@@ -546,9 +547,12 @@ fn update(
         let (ours, theirs) = ((player.team as usize).min(1), 1 - (player.team as usize).min(1));
         for (seconds, what) in [
             (state.emp[ours], "EMP - RADAR DOWN"),
+            (state.jam[ours], "RADAR JAMMED"),
+            (state.nuke.map_or(0.0, |n| n.seconds), "TACTICAL NUKE"),
             (state.sweep[ours], "ADVANCED UAV"),
             (state.uav[ours], "UAV"),
             (state.emp[theirs], "ENEMY JAMMED"),
+            (state.jam[theirs], "THEIR RADAR JAMMED"),
             (state.sweep[theirs], "ENEMY ADVANCED UAV"),
         ] {
             if seconds > 0.0 {
@@ -648,9 +652,92 @@ const MAP_RES: f32 = 2.0;
 fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let extent = map.recipe.half_extent.max(1.0);
-    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, 640);
+    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, if map.war.is_some() { 1800 } else { 640 });
     let pixels_per_meter = size as f32 / (extent * 2.0);
     let mut pixels = vec![0u8; size * size * 4];
+    // Ground cut out of cliffs: what is open is drawn, and the water round it.
+    if map.land.is_some() {
+        for v in 0..size {
+            for u in 0..size {
+                let p = Vec2::new((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
+                let color = if !map.cut_off(p) {
+                    if map.height(p.x, p.y) < map.water { [22, 52, 70, 220] } else { [48, 58, 58, 230] }
+                } else if map.rock(p) < 1.6 {
+                    [118, 126, 116, 235]
+                } else {
+                    continue;
+                };
+                let i = (v * size + u) * 4;
+                pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+    }
+    // Open country: the lie of the land (slopes shaded, lit from the north-west), the river and
+    // the roads.
+    if map.land.is_none() && (map.war.is_some() || !map.paving.is_empty()) {
+        let rows = oz_core::spread::spread(size, |v| {
+            let mut row = Vec::with_capacity(size * 4);
+            for u in 0..size {
+                let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
+                let y = map.height(x, z);
+                let color = if y < map.water {
+                    [30, 74, 98, 235]
+                } else {
+                    let slope = (y - map.height(x - 1.5, z - 1.5)).clamp(-1.6, 1.6) * 16.0;
+                    let high = (y * 1.1).clamp(-6.0, 34.0);
+                    let c = |base: f32| (base + slope + high).clamp(10.0, 200.0) as u8;
+                    [c(50.0), c(62.0), c(50.0), 235]
+                };
+                row.extend(color);
+            }
+            row
+        });
+        pixels = rows.concat();
+        for (paint, corners) in &map.paving {
+            let color = if matches!(paint, Paint::Dark | Paint::Slate | Paint::Concrete) { [122, 122, 116, 245] } else { [134, 118, 86, 245] };
+            let [a, b, c] = corners.map(|p| (p.xz() + extent) * pixels_per_meter);
+            let (low, high) = (a.min(b).min(c).floor().max(Vec2::ZERO), a.max(b).max(c).ceil().min(Vec2::splat(size as f32)));
+            let side = |p: Vec2, q: Vec2, r: Vec2| (q - p).perp_dot(r - p);
+            for v in low.y as usize..high.y as usize {
+                for u in low.x as usize..high.x as usize {
+                    let p = Vec2::new(u as f32 + 0.5, v as f32 + 0.5);
+                    let (d, e, f) = (side(a, b, p), side(b, c, p), side(c, a, p));
+                    if (d >= -0.5 && e >= -0.5 && f >= -0.5) || (d <= 0.5 && e <= 0.5 && f <= 0.5) {
+                        let i = (v * size + u) * 4;
+                        pixels[i..i + 4].copy_from_slice(&color);
+                    }
+                }
+            }
+        }
+    }
+    // Blocks may stand at an angle: every pixel of their extent whose middle is in them.
+    let turned = |b: &oz_core::collide::Aabb, pixels: &mut [u8], color: [u8; 4]| {
+        let (sin, cos) = b.yaw.sin_cos();
+        let reach = b.half.x.max(b.half.z) * std::f32::consts::SQRT_2;
+        let to = |v: f32| (((v + extent) * pixels_per_meter).floor().max(0.0) as usize).min(size - 1);
+        let slack = 0.5 / pixels_per_meter;
+        for v in to(b.center.z - reach)..=to(b.center.z + reach) {
+            for u in to(b.center.x - reach)..=to(b.center.x + reach) {
+                let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent - b.center.x, (v as f32 + 0.5) / pixels_per_meter - extent - b.center.z);
+                if (x * cos - z * sin).abs() <= b.half.x + slack && (x * sin + z * cos).abs() <= b.half.z + slack {
+                    let i = (v * size + u) * 4;
+                    pixels[i..i + 4].copy_from_slice(&color);
+                }
+            }
+        }
+    };
+    const SHADES: [[u8; 4]; 3] = [[40, 54, 60, 235], [92, 108, 98, 230], [150, 172, 172, 255]];
+    let shade = |b: &oz_core::collide::Aabb| {
+        let rise = b.top() - map.height(b.center.x, b.center.z);
+        if b.half.x > 1.5 && b.half.z > 1.5 && rise < 0.5 { Some(0) } else if rise > 1.6 { Some(2) } else if rise > 0.5 { Some(1) } else { None }
+    };
+    for layer in 0..3 {
+        for b in map.blocks.iter().filter(|b| b.solid && b.aabb.yaw != 0.0).map(|b| &b.aabb) {
+            if shade(b) == Some(layer) {
+                turned(b, &mut pixels, SHADES[layer]);
+            }
+        }
+    }
     let mut fill = |x0: f32, z0: f32, x1: f32, z1: f32, color: [u8; 4]| {
         let to = |v: f32| (((v + extent) * pixels_per_meter).floor().max(0.0) as usize).min(size - 1);
         for v in to(z0)..=to(z1) {
@@ -662,21 +749,14 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     };
     // Floors first (foundations and slabs), then low cover, then anything tall on top.
     let mut layers: [Vec<(f32, f32, f32, f32)>; 3] = Default::default();
-    for block in map.blocks.iter().filter(|b| b.solid) {
-        let b = block.aabb;
-        let ground = map.height(b.center.x, b.center.z);
-        let rise = b.top() - ground;
-        let rect = (b.center.x - b.half.x, b.center.z - b.half.z, b.center.x + b.half.x, b.center.z + b.half.z);
-        if b.half.x > 1.5 && b.half.z > 1.5 && rise < 0.5 {
-            layers[0].push(rect);
-        } else if rise > 1.6 {
-            layers[2].push(rect);
-        } else if rise > 0.5 {
-            layers[1].push(rect);
+    for b in map.blocks.iter().filter(|b| b.solid && b.aabb.yaw == 0.0).map(|b| &b.aabb) {
+        if let Some(layer) = shade(b) {
+            layers[layer].push((b.center.x - b.half.x, b.center.z - b.half.z, b.center.x + b.half.x, b.center.z + b.half.z));
         }
     }
     for prop in &map.props {
-        if let Some(half) = prop.solid_half() {
+        // Tree trunks and posts would only speckle a map this large.
+        if let Some(half) = prop.solid_half().filter(|h| map.war.is_none() || h.x.max(h.z) > 0.7) {
             layers[if half.y * 2.0 > 1.6 { 2 } else { 1 }].push((prop.pos.x - half.x, prop.pos.z - half.z, prop.pos.x + half.x, prop.pos.z + half.z));
         }
     }
@@ -684,14 +764,14 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
         let (c, h) = (clutter.pos, clutter.half());
         layers[1].push((c.x - h.x, c.z - h.z, c.x + h.x, c.z + h.z));
     }
-    for (layer, color) in layers.iter().zip([[40, 54, 60, 235], [92, 108, 98, 230], [150, 172, 172, 255]]) {
+    for (layer, color) in layers.iter().zip(SHADES) {
         for &(x0, z0, x1, z1) in layer {
             fill(x0, z0, x1, z1, color);
         }
     }
     // Points of interest: team bases and the ladders up to the roofs.
     for (team, color) in [(0usize, [64u8, 204, 209, 255]), (1, [242, 133, 107, 255])] {
-        for p in &map.team_spawns[team] {
+        for p in map.team_spawns[team].iter().filter(|_| map.war.is_none()) {
             fill(p.x - 1.2, p.y - 1.2, p.x + 1.2, p.y + 1.2, color);
         }
     }
@@ -717,12 +797,12 @@ mod radar_tests {
         let mut settings = Settings::default();
         let yaw_west = std::f32::consts::FRAC_PI_2;
         let west = Vec2::new(-10.0, 0.0);
-        let north_up = RadarLayout::new(&settings, yaw_west);
+        let north_up = RadarLayout::new(&settings, yaw_west, false);
         assert_eq!(north_up.project(west), Vec2::new(-10.0 * north_up.pixels_per_meter(), 0.0));
 
         settings.minimap_zoom = 2;
         settings.minimap_heading = true;
-        let heading_up = RadarLayout::new(&settings, yaw_west);
+        let heading_up = RadarLayout::new(&settings, yaw_west, false);
         assert_eq!(heading_up.range, north_up.range * 0.5);
         let ahead = heading_up.project(west);
         assert!(ahead.x.abs() < 0.0001);
@@ -736,8 +816,8 @@ fn minimap(
     map: Res<Map>,
     mut images: ResMut<Assets<Image>>,
     players: Query<(&Transform, &PlayerInput, &Player, Has<LocalPlayer>), (Without<MinimapPivot>, Without<RadarArrow>)>,
-    mut pivots: Query<(Entity, Option<&Children>, &mut Transform), (With<MinimapPivot>, Without<RadarArrow>)>,
-    mut arrows: Query<&mut Transform, (With<RadarArrow>, Without<MinimapPivot>)>,
+    mut pivots: Query<(Entity, Option<&Children>, &mut UiTransform), (With<MinimapPivot>, Without<RadarArrow>)>,
+    mut arrows: Query<&mut UiTransform, (With<RadarArrow>, Without<MinimapPivot>)>,
     mut layers: Query<(&MinimapImage, &mut Node)>,
     mut frames: Query<&mut Node, (With<RadarFrame>, Without<MinimapImage>)>,
     (state, rules): (Res<MatchState>, Res<Rules>),
@@ -747,7 +827,7 @@ fn minimap(
     let target = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten());
     let pick = target.and_then(|entity| players.get(entity).ok()).or_else(|| players.iter().find(|(.., local)| *local));
     let Some((me, input, player, _)) = pick else { return };
-    let radar = RadarLayout::new(&settings, input.yaw);
+    let radar = RadarLayout::new(&settings, input.yaw, map.war.is_some());
     if let Ok(mut frame) = frames.single_mut() {
         crate::hud::set(&mut frame.width, Val::Px(radar.size));
         crate::hud::set(&mut frame.height, Val::Px(radar.size));
@@ -756,7 +836,7 @@ fn minimap(
     let jammed = rules.pvp && state.emp[(player.team as usize).min(1)] > 0.0;
     let shown = if jammed { Display::None } else { Display::Flex };
     let scale = radar.pixels_per_meter();
-    crate::hud::set(&mut pivot_pose.rotation, Quat::from_rotation_z(radar.rotation));
+    crate::hud::set(&mut pivot_pose.rotation, Rot2::radians(radar.rotation));
     if children.is_none_or(|c| c.is_empty()) {
         let (image, extent) = bake_minimap(&map.0);
         let handle = images.add(image);
@@ -770,7 +850,7 @@ fn minimap(
         return;
     }
     for mut arrow in &mut arrows {
-        crate::hud::set(&mut arrow.rotation, Quat::from_rotation_z(radar.rotation - input.yaw));
+        crate::hud::set(&mut arrow.rotation, Rot2::radians(radar.rotation - input.yaw));
     }
     for (layer, mut node) in &mut layers {
         if node.display != shown {
@@ -980,7 +1060,7 @@ fn dress_loot(
                         Mesh3d(art.primitive(Shape::Cube)),
                         MeshMaterial3d(art.paint(Paint::Green)),
                         Transform::from_xyz(0.51, 0.58 - i as f32 * 0.2, 0.0).with_scale(Vec3::new(0.02, 0.12, 0.3)),
-                        bevy::pbr::NotShadowCaster,
+                        bevy::light::NotShadowCaster,
                         ChildOf(entity),
                     ));
                 }
@@ -993,7 +1073,7 @@ fn dress_loot(
                         MeshMaterial3d(art.paint(Paint::Bone)),
                         Transform::default(),
                         Visibility::Hidden,
-                        bevy::pbr::NotShadowCaster,
+                        bevy::light::NotShadowCaster,
                         ChildOf(entity),
                     ));
                 }
@@ -1017,7 +1097,7 @@ fn dress_loot(
             Mesh3d(art.primitive(Shape::Cylinder)),
             MeshMaterial3d(art.paint(paint)),
             Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::new(0.44, 0.02, 0.44)),
-            bevy::pbr::NotShadowCaster,
+            bevy::light::NotShadowCaster,
             ChildOf(entity),
         ));
     }
@@ -1137,7 +1217,7 @@ fn loot_prompt(
     rules: Res<Rules>,
     players: Query<(&Player, &Transform, &Arsenal, &Health), With<LocalPlayer>>,
     pickups: Query<(&Transform, &oz_sim::loot::Pickup)>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut actions: ResMut<crate::hud::HandActions>,
 ) {
     use oz_sim::loot::Loot;
@@ -1164,7 +1244,7 @@ fn loot_prompt(
 /// A flat up-pointing chevron in the XY plane (seen from both sides): `width` across the
 /// tips, `height` from tips to point, arms `thick` deep.
 fn chevron_mesh(width: f32, height: f32, thick: f32) -> Mesh {
-    use bevy::render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology};
+    use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology}};
     let half = width / 2.0;
     let inner = half * (height - thick) / height;
     let base = -height / 2.0;
@@ -1208,7 +1288,7 @@ fn point_at_ledge(
             MeshMaterial3d(art.paint(Paint::Glow)),
             Transform::default(),
             Visibility::Hidden,
-            bevy::pbr::NotShadowCaster,
+            bevy::light::NotShadowCaster,
         ));
         return;
     };
@@ -1258,9 +1338,9 @@ fn toggles(
     content: Res<Content>,
     players: Query<(&Player, &Arsenal, &PlayerInput, &Health), With<LocalPlayer>>,
     mut lamp: ResMut<Lamp>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut notices: ResMut<crate::hud::Notices>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     mut unscrewed: Local<std::collections::HashSet<u8>>,
 ) {
     use oz_core::arsenal::slot;

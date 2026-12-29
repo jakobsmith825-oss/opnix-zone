@@ -25,7 +25,7 @@ fn spawn_tags(mut commands: Commands) {
         commands
             .spawn((MatchEntity, Tag(i), Node { position_type: PositionType::Absolute, width: Val::Px(220.0), margin: UiRect::left(Val::Px(-110.0)), justify_content: JustifyContent::Center, ..default() }, Visibility::Hidden, GlobalZIndex(-42)))
             .with_children(|tag| {
-                tag.spawn((Text::new(""), TextFont { font_size: 13.0, ..default() }, TextColor(Color::WHITE), TextLayout::new_with_justify(JustifyText::Center)));
+                tag.spawn((Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(Color::WHITE), TextLayout::justify(Justify::Center)));
             });
     }
 }

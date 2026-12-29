@@ -6,6 +6,7 @@ use crate::{
     hands::{self, Grip, Me},
     ink::hex,
     menu::Menu,
+    pad::Pad,
     people::Robot,
     save::{self, Settings},
     session::{Session, Standing},
@@ -35,6 +36,7 @@ pub enum Part {
     TypeBox,
     Notes,
     Hint(usize),
+    HintKey(usize),
 }
 #[derive(Component)]
 pub struct Tag(Entity);
@@ -52,34 +54,34 @@ pub fn raise(mut commands: Commands, letters: Res<Letters>) {
     let text = |part: Part, size: f32, c: u32, loud: bool| (words(&letters, "", size, color(c, 1.0), loud), part);
     commands.spawn((Hud, Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() })).with_children(|p| {
         // A dot to aim with.
-        p.spawn((Part::Cross, Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), width: px(6.0), height: px(6.0), margin: UiRect { left: px(-3.0), top: px(-3.0), ..default() }, ..default() }, BackgroundColor(color(INK, 0.8)), BorderRadius::all(px(3.0))));
+        p.spawn((Part::Cross, Node { border_radius: BorderRadius::all(px(3.0)), position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), width: px(6.0), height: px(6.0), margin: UiRect { left: px(-3.0), top: px(-3.0), ..default() }, ..default() }, BackgroundColor(color(INK, 0.8))));
         // The studio, top left.
-        p.spawn((Part::Corner, Node { position_type: PositionType::Absolute, left: px(18.0), top: px(16.0), flex_direction: FlexDirection::Column, row_gap: px(5.0), padding: UiRect::axes(px(13.0), px(10.0)), ..default() }, BackgroundColor(glass(0.5)), BorderRadius::all(px(10.0)))).with_children(|p| {
+        p.spawn((Part::Corner, Node { border_radius: BorderRadius::all(px(10.0)), position_type: PositionType::Absolute, left: px(18.0), top: px(16.0), flex_direction: FlexDirection::Column, row_gap: px(5.0), padding: UiRect::axes(px(13.0), px(10.0)), ..default() }, BackgroundColor(glass(0.5)))).with_children(|p| {
             p.spawn(text(Part::Studio, 15.0, INK, true));
             p.spawn(text(Part::Beat, 13.0, COOL, false));
             for n in 0..2 {
-                p.spawn((Node { width: px(150.0), height: px(3.5), ..default() }, BackgroundColor(color(INK, 0.1)), BorderRadius::all(px(2.0)))).with_child((Part::Level(n), Node { width: Val::Percent(0.0), height: px(3.5), ..default() }, BackgroundColor(color(COOL, 0.9)), BorderRadius::all(px(2.0))));
+                p.spawn((Node { border_radius: BorderRadius::all(px(2.0)), width: px(150.0), height: px(3.5), ..default() }, BackgroundColor(color(INK, 0.1)))).with_child((Part::Level(n), Node { border_radius: BorderRadius::all(px(2.0)), width: Val::Percent(0.0), height: px(3.5), ..default() }, BackgroundColor(color(COOL, 0.9))));
             }
             p.spawn(text(Part::Rec, 13.0, RED, true));
         });
-        p.spawn(Node { position_type: PositionType::Absolute, right: px(20.0), top: px(18.0), ..default() }).with_child((words(&letters, "", 13.5, color(INK, 0.85), false), Part::People, TextLayout::new_with_justify(JustifyText::Right)));
-        p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top: px(20.0), justify_content: JustifyContent::Center, ..default() }).with_child((words(&letters, "", 16.0, color(ACCENT, 1.0), false), Part::Notes, TextLayout::new_with_justify(JustifyText::Center)));
+        p.spawn(Node { position_type: PositionType::Absolute, right: px(20.0), top: px(18.0), ..default() }).with_child((words(&letters, "", 13.5, color(INK, 0.85), false), Part::People, TextLayout::justify(Justify::Right)));
+        p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top: px(20.0), justify_content: JustifyContent::Center, ..default() }).with_child((words(&letters, "", 16.0, color(ACCENT, 1.0), false), Part::Notes, TextLayout::justify(Justify::Center)));
         p.spawn(Node { position_type: PositionType::Absolute, left: px(20.0), bottom: px(62.0), width: px(430.0), flex_direction: FlexDirection::Column, row_gap: px(6.0), ..default() }).with_children(|p| {
             p.spawn(text(Part::Talk, 14.5, INK, false));
-            p.spawn((Part::TypeBox, Node { padding: UiRect::axes(px(10.0), px(7.0)), ..default() }, BackgroundColor(glass(0.8)), BorderRadius::all(px(8.0)), Visibility::Hidden)).with_child(text(Part::Typing, 15.0, COOL, false));
+            p.spawn((Part::TypeBox, Node { border_radius: BorderRadius::all(px(8.0)), padding: UiRect::axes(px(10.0), px(7.0)), ..default() }, BackgroundColor(glass(0.8)), Visibility::Hidden)).with_child(text(Part::Typing, 15.0, COOL, false));
         });
         // What is looked at.
         p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: px(60.0), justify_content: JustifyContent::Center, ..default() }).with_children(|p| {
-            p.spawn((Part::Tip, Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(5.0), max_width: px(760.0), padding: UiRect::axes(px(18.0), px(10.0)), ..default() }, BackgroundColor(glass(0.72)), BorderRadius::all(px(11.0)))).with_children(|p| {
-                p.spawn((words(&letters, "", 17.0, color(INK, 1.0), false), Part::Name, TextLayout::new_with_justify(JustifyText::Center)));
-                p.spawn((words(&letters, "", 12.0, color(DIM, 1.0), false), Part::Can, TextLayout::new_with_justify(JustifyText::Center)));
+            p.spawn((Part::Tip, Node { border_radius: BorderRadius::all(px(11.0)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(5.0), max_width: px(760.0), padding: UiRect::axes(px(18.0), px(10.0)), ..default() }, BackgroundColor(glass(0.72)))).with_children(|p| {
+                p.spawn((words(&letters, "", 17.0, color(INK, 1.0), false), Part::Name, TextLayout::justify(Justify::Center)));
+                p.spawn((words(&letters, "", 12.0, color(DIM, 1.0), false), Part::Can, TextLayout::justify(Justify::Center)));
             });
         });
         // Keys.
         p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: px(14.0), justify_content: JustifyContent::Center, column_gap: px(7.0), ..default() }).with_children(|p| {
             for (n, (key, what)) in HINTS.iter().enumerate() {
-                p.spawn((Part::Hint(n), Node { align_items: AlignItems::Center, column_gap: px(7.0), padding: UiRect::axes(px(9.0), px(6.0)), ..default() }, BackgroundColor(glass(0.55)), BorderRadius::all(px(8.0)))).with_children(|p| {
-                    p.spawn((Node { padding: UiRect::axes(px(6.0), px(3.0)), ..default() }, BackgroundColor(color(INK, 0.14)), BorderRadius::all(px(5.0)))).with_child(words(&letters, *key, 11.5, color(ACCENT, 1.0), true));
+                p.spawn((Part::Hint(n), Node { border_radius: BorderRadius::all(px(8.0)), align_items: AlignItems::Center, column_gap: px(7.0), padding: UiRect::axes(px(9.0), px(6.0)), ..default() }, BackgroundColor(glass(0.55)))).with_children(|p| {
+                    p.spawn((Node { border_radius: BorderRadius::all(px(5.0)), padding: UiRect::axes(px(6.0), px(3.0)), ..default() }, BackgroundColor(color(INK, 0.14)))).with_child((words(&letters, *key, 11.5, color(ACCENT, 1.0), true), Part::HintKey(n)));
                     p.spawn(words(&letters, *what, 11.5, color(INK, 0.85), false));
                 });
             }
@@ -90,7 +92,7 @@ pub fn raise(mut commands: Commands, letters: Res<Letters>) {
 /// Keeps all of it up to date.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn tell(
-    time: Res<Time>, me: Res<Me>, menu: Res<Menu>, mut session: ResMut<Session>, sound: Res<Sound>, settings: Res<Settings>, mut notes: Local<Vec<(String, f32)>>, mut rec_for: Local<f32>, windows: Query<&Window>, mut scale: ResMut<UiScale>,
+    time: Res<Time>, me: Res<Me>, menu: Res<Menu>, pad: Res<Pad>, mut session: ResMut<Session>, sound: Res<Sound>, settings: Res<Settings>, mut notes: Local<Vec<(String, f32)>>, mut rec_for: Local<f32>, windows: Query<&Window>, mut scale: ResMut<UiScale>,
     mut texts: Query<(&Part, &mut Text)>, mut boxes: Query<(&Part, &mut Node, &mut BackgroundColor), Without<Text>>, mut seen: Query<(&Part, &mut Visibility)>, mut hud: Query<&mut Visibility, (With<Hud>, Without<Part>)>, photo: Local<bool>,
 ) {
     let _ = photo;
@@ -116,7 +118,8 @@ pub fn tell(
     for (part, mut text) in &mut texts {
         let want = match part {
             Part::Name => look.as_ref().map_or(String::new(), |l| l.0.clone()),
-            Part::Can => look.as_ref().filter(|_| quiet).map_or(String::new(), |l| l.1.clone()),
+            Part::Can => look.as_ref().filter(|_| quiet).map_or(String::new(), |l| pad.say(&l.1, !matches!(me.grip, Grip::None))),
+            Part::HintKey(n) => pad.key(HINTS[*n].0),
             Part::Studio => s.name.clone(),
             Part::Beat => {
                 let bar = if s.playing { format!("{}.{}", beat as u64 / 4 + 1, beat as u64 % 4 + 1) } else { "STOPPED".into() };
@@ -166,7 +169,7 @@ pub fn tell(
             Part::Tip => look.is_some(),
             Part::TypeBox => menu.chatting().is_some(),
             Part::Corner => !open,
-            Part::Hint(_) => settings.hints && !open,
+            Part::Hint(n) => settings.hints && !open && !(*n == 1 && pad.device.is_pad()),
             _ => continue,
         };
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
@@ -237,7 +240,7 @@ pub fn pins(mut commands: Commands, time: Res<Time>, letters: Res<Letters>, menu
         let tone = Color::linear_rgb(g.x, g.y, g.z);
         commands.spawn((Pin(who), Visibility::Hidden, Node { position_type: PositionType::Absolute, width: px(200.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4.0), ..default() })).with_children(|p| {
             p.spawn(words(&letters, person.map_or(session.name.clone(), |p| p.name.clone()), 13.0, tone, true));
-            p.spawn((Node { width: px(15.0), height: px(15.0), border: UiRect::all(px(3.0)), ..default() }, BorderColor(tone), BorderRadius::all(px(8.0))));
+            p.spawn((Node { border_radius: BorderRadius::all(px(8.0)), width: px(15.0), height: px(15.0), border: UiRect::all(px(3.0)), ..default() }, BorderColor::all(tone)));
         });
     }
 }

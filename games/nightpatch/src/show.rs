@@ -14,11 +14,11 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    camera::visibility::NoFrustumCulling,
+    light::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
     render::{
         mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
-        view::NoFrustumCulling,
     },
 };
 use std::f32::consts::{PI, TAU};
@@ -106,7 +106,7 @@ pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, m
         // What is on the screen lights the room.
         let glimmer = (!paper && !matches!(item.key, "laptop" | "clock_beat")).then(|| {
             let ahead = at * Transform::from_xyz(0.0, 0.0, if item.key == "dancefloor" { 0.5 } else { 0.35 });
-            commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadows_enabled: false, ..default() }, ahead, ChildOf(root))).id()
+            commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, ahead, ChildOf(root))).id()
         });
         commands.entity(screen).insert(Picture { id, key: item.key, image, material, canvas, next: 0.0, said: None, glimmer });
     }
@@ -147,17 +147,18 @@ pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, m
                 }
             }
             let light = if item.key == "spot" {
-                commands.spawn((SpotLight { intensity: 0.0, range: 12.0, inner_angle: 0.12, outer_angle: 0.34, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_xyz(0.0, 0.12, 0.0).looking_to(Vec3::Y, Vec3::Z), ChildOf(head))).id()
+                commands.spawn((SpotLight { intensity: 0.0, range: 12.0, inner_angle: 0.12, outer_angle: 0.34, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.0, 0.12, 0.0).looking_to(Vec3::Y, Vec3::Z), ChildOf(head))).id()
             } else {
-                commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_xyz(0.0, 0.5, 0.45), ChildOf(head))).id()
+                commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.0, 0.5, 0.45), ChildOf(head))).id()
             };
             commands.entity(root).insert(Rig { id, key: item.key, head, beams, light });
         }
         "disco" | "lamp_star" if id != u32::MAX => {
             let mesh = meshes.add(flat(&vec![([Vec3::ZERO; 4], [1.0; 4]); room::sparkles().len() * if item.key == "disco" { 1 } else { 2 }]));
             // Every point is round and soft.
-            if let Some(m) = meshes.get_mut(&mesh) {
-                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(m.count_vertices() / 4));
+            if let Some(mut m) = meshes.get_mut(&mesh) {
+                let points = m.count_vertices() / 4;
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(points));
             }
             let mut dot = Canvas::new(32, 32, Vec3::ZERO);
             for y in 0..32 { for x in 0..32 { let r = Vec2::new(x as f32 - 15.5, y as f32 - 15.5).length() / 15.5; dot.px[y * 32 + x] = Vec3::splat((1.0 - r * r).max(0.0).powi(2)); } }
@@ -192,7 +193,7 @@ pub fn dance(
                 // As many tubes as it is loud, each a little further round the wheel.
                 _ => { let full = (level * 5.4 - (k - 2.0).abs() * 1.5).clamp(0.06, 1.0); wheel(hue + (k - 2.0) * 0.05).max(Vec3::splat(0.03)) * full * 3.0 }
             };
-            if let Some(m) = materials.get_mut(m) {
+            if let Some(mut m) = materials.get_mut(m) {
                 m.base_color = LinearRgba::rgb(v.x, v.y, v.z).into();
             }
             if rig.key == "laser" && let Ok(mut at) = places.get_mut(*e) {
@@ -217,7 +218,7 @@ pub fn dance(
             continue;
         };
         let Some(place) = crate::reach::place(&session.studio, s.id) else { continue };
-        let Some(mesh) = meshes.get_mut(&s.mesh) else { continue };
+        let Some(mut mesh) = meshes.get_mut(&s.mesh) else { continue };
         let from = place.transform_point(s.from);
         let turn = Quat::from_rotation_y(t * if s.stars { 0.02 } else { 0.22 });
         let tint = hex(crate::things::GLOWS[thing.color as usize % crate::things::GLOWS.len()].1);
@@ -284,7 +285,8 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
             }
         }
         p.said = Some(words);
-        let Some(data) = images.get_mut(&p.image).and_then(|i| i.data.as_mut()) else { continue };
+        let Some(mut image) = images.get_mut(&p.image) else { continue };
+        let Some(data) = image.data.as_mut() else { continue };
         let mut sum = Vec3::ZERO;
         for (c, out) in p.canvas.px.iter().zip(data.chunks_mut(4)) {
             sum += *c;
@@ -292,7 +294,8 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
                 out[k] = (c[k].clamp(0.0, 1.0).sqrt() * 255.0) as u8;
             }
         }
-        materials.get_mut(&p.material);
+        // (The material has to notice that its picture is another one now.)
+        materials.get_mut(&p.material).map(|m| m.into_inner());
         if let Some(Ok(mut l)) = p.glimmer.map(|e| lights.get_mut(e)) {
             let c = sum / p.canvas.px.len() as f32;
             l.color = LinearRgba::rgb(c.x + 0.001, c.y + 0.001, c.z + 0.001).into();

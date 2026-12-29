@@ -6,7 +6,7 @@ use crate::{
     studio::{Id, Op, Place, Room, Studio, Thing},
     things::{DECK_CELL, find},
 };
-use bevy::{prelude::*, utils::synccell::SyncCell};
+use bevy::{prelude::*, platform::cell::SyncCell};
 use oz_rack::{
     Cmd, Engine, Patch, SLOTS, Trash, View,
     def::{Group, Note},
@@ -43,6 +43,11 @@ pub enum Fx {
     Strum,
     Wave,
     Clap,
+}
+
+/// One noise by itself.
+pub fn noise(fx: Fx, sr: f32) -> Vec<f32> {
+    noises(sr).get(&fx).map(|s| s.to_vec()).unwrap_or_default()
 }
 
 fn noises(sr: f32) -> HashMap<Fx, Arc<[f32]>> {
@@ -108,6 +113,8 @@ pub struct Sound {
     pub keep_takes: bool,
     /// What is followed now was done here, not by somebody else.
     pub by_me: bool,
+    /// How hard the last noises shook a controller.
+    pub felt: f32,
     taking: u8,
     vol: f32,
     /// What a script heard, for listening to later.
@@ -133,7 +140,7 @@ impl Sound {
 
     #[allow(clippy::too_many_arguments)]
     fn with(tx: rtrb::Producer<Cmd>, trash: Option<rtrb::Consumer<Trash>>, here: Option<(Box<Engine>, rtrb::Consumer<Cmd>)>, view: Arc<Mutex<View>>, sr: f32, card: String, lost: Arc<AtomicBool>, stop: Option<std::sync::mpsc::Sender<()>>) -> Self {
-        Self { line: SyncCell::new(Line { tx, trash, waiting: default(), clears: vec![], here }), view, patch: Patch::new(sr), sr, card, lost, stop, replan: false, rolling: false, noises: noises(sr), level: [0.0; 2], recording: None, keep_takes: true, by_me: true, taking: 0, vol: -1.0, kept: None }
+        Self { line: SyncCell::new(Line { tx, trash, waiting: default(), clears: vec![], here }), view, patch: Patch::new(sr), sr, card, lost, stop, replan: false, rolling: false, noises: noises(sr), level: [0.0; 2], recording: None, keep_takes: true, by_me: true, felt: 0.0, taking: 0, vol: -1.0, kept: None }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -145,6 +152,8 @@ impl Sound {
     }
 
     pub fn fx(&mut self, fx: Fx, at: Option<Vec3>, gain: f32) {
+        // (A controller in the hands feels it too.)
+        self.felt = self.felt.max(match fx { Fx::PlugIn => 0.55, Fx::PlugOut | Fx::Put | Fx::Gong => 0.4, Fx::Click | Fx::Lift | Fx::Clunk => 0.22, _ => 0.0 } * (gain * 2.0).min(1.0));
         if let Some(sound) = self.noises.get(&fx).cloned() {
             self.send(Cmd::Shot { sound, at: at.map(|v| v.to_array()), gain });
         }
@@ -396,14 +405,14 @@ mod card {
         let device = cpal::default_host().default_output_device()?;
         // 48 kHz everywhere if it can be: then a friend's tape fits as it is.
         let usual = device.default_output_config().ok()?;
-        let rate = cpal::SampleRate(48_000);
+        let rate = 48_000;
         let supported = device
             .supported_output_configs()
             .ok()
             .and_then(|mut all| all.find(|c| c.channels() == usual.channels() && c.sample_format() == usual.sample_format() && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate)))
             .map_or(usual, |c| c.with_sample_rate(rate));
         let rx = rx.take()?;
-        let name = device.name().unwrap_or_default().to_uppercase();
+        let name = device.description().map(|d| d.name().to_uppercase()).unwrap_or_default();
         let tx = told.0;
         let stop = tell.1;
         std::thread::Builder::new()
@@ -413,7 +422,7 @@ mod card {
                 if let SupportedBufferSize::Range { min, max } = supported.buffer_size() {
                     config.buffer_size = BufferSize::Fixed(frames.clamp(*min, *max));
                 }
-                let sr = config.sample_rate.0 as f32;
+                let sr = config.sample_rate as f32;
                 let engine = Engine::new(sr);
                 let view = engine.view.clone();
                 let (trash_tx, trash_rx) = rtrb::RingBuffer::new(8192);
@@ -466,54 +475,4 @@ mod card {
             )
             .ok()
     }
-}
-
-/// Keys of any MIDI keyboard plugged into this computer.
-#[derive(Resource)]
-pub struct Midi(pub Mutex<std::sync::mpsc::Receiver<(u8, bool, f32)>>);
-
-pub fn midi() -> Midi {
-    let (tx, rx) = std::sync::mpsc::channel();
-    #[cfg(feature = "audio")]
-    std::thread::spawn(move || {
-        let mut held: Vec<(String, midir::MidiInputConnection<()>)> = Vec::new();
-        loop {
-            let Ok(input) = midir::MidiInput::new("nightpatch") else { return };
-            let ports: Vec<_> = input.ports().into_iter().filter_map(|p| Some((input.port_name(&p).ok()?, p))).collect();
-            held.retain(|(name, _)| ports.iter().any(|(n, _)| n == name));
-            for (name, port) in ports {
-                if held.iter().any(|(n, _)| *n == name) || name.contains("Midi Through") || name.contains("nightpatch") {
-                    continue;
-                }
-                let Ok(input) = midir::MidiInput::new("nightpatch") else { continue };
-                let tx = tx.clone();
-                let (mut pedal, mut late) = (false, Vec::new());
-                let read = move |_: u64, m: &[u8], _: &mut ()| match *m {
-                    [s, note, vel] if s & 0xf0 == 0x90 && vel > 0 => {
-                        late.retain(|n| *n != note);
-                        let _ = tx.send((note, true, vel as f32 / 127.0));
-                    }
-                    [s, note, _] if matches!(s & 0xf0, 0x80 | 0x90) => {
-                        if pedal { late.push(note) } else { let _ = tx.send((note, false, 0.0)); }
-                    }
-                    [s, 64, v] if s & 0xf0 == 0xb0 => {
-                        pedal = v >= 64;
-                        if !pedal {
-                            for note in late.drain(..) {
-                                let _ = tx.send((note, false, 0.0));
-                            }
-                        }
-                    }
-                    _ => {}
-                };
-                if let Ok(c) = input.connect(&port, "keys", read, ()) {
-                    held.push((name, c));
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }
-    });
-    #[cfg(not(feature = "audio"))]
-    drop(tx);
-    Midi(Mutex::new(rx))
 }

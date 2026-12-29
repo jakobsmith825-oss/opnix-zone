@@ -14,7 +14,7 @@ use crate::{
     ui::{self, Act, Order, Screen, UiDirty},
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::weapon_progression::UpgradeTrack;
 use oz_sim::{
     extraction::{self, BAG_SLOTS, Kit, ability, act, alert, contract, shop, zone},
@@ -38,12 +38,24 @@ impl Plugin for ExtractionHudPlugin {
 const NEON: Color = Color::srgb(0.25, 0.95, 1.0);
 const ALERT_TINTS: [Color; 4] = [Color::srgb(0.35, 0.95, 0.55), Color::srgb(1.0, 0.82, 0.25), Color::srgb(1.0, 0.45, 0.15), Color::srgb(1.0, 0.12, 0.2)];
 
-fn send_ability(controls: Res<Controls>, screen: Res<Screen>, state: Res<MatchState>, me: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>) {
-    let Ok(me) = me.single() else { return };
+fn send_ability(controls: Res<Controls>, screen: Res<Screen>, state: Res<MatchState>, mut me: Query<(&Player, &Health, Option<&mut oz_sim::player::Mover>), With<LocalPlayer>>, role: Res<NetRole>, mut orders: MessageWriter<CommandEvent>) {
+    let Ok((me, health, mover)) = me.single_mut() else { return };
     if *screen != Screen::None || state.over() || !controls.killstreak {
         return;
     }
-    if state.extract.run.kit(me.id).is_some_and(|kit| kit.ability != ability::NONE) {
+    if let Some(kit) = state.extract.run.kit(me.id).filter(|kit| kit.ability != ability::NONE) {
+        // A guest moves its own body: the host has no way to throw it up in the air.
+        if *role == NetRole::Client
+            && kit.ability == ability::JUMP_JET
+            && health.alive()
+            && state.extract.charge(me.id).cooldown <= 0.0
+            && !state.extract.is_out(me.id)
+            && !state.is_downed(me.id)
+            && let Some(mut mover) = mover
+        {
+            mover.vertical = extraction::JET_LIFT;
+            mover.grounded = false;
+        }
         orders.write(CommandEvent { player: me.id, command: PlayerCommand::Mode(act::ABILITY) });
     }
 }
@@ -114,31 +126,31 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn((MatchEntity, ExtractOverlay, at(Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }), GlobalZIndex(-38), Visibility::Hidden)).with_children(|hud| {
         // Top left: round, district, contract.
         hud.spawn(at(Node { left: Val::Px(22.0), top: Val::Px(12.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() })).with_children(|corner| {
-            corner.spawn((RoundInfo, Text::new(""), TextFont { font_size: 18.0, ..default() }, TextColor(NEON), shadow));
-            corner.spawn((PickupText, Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::TEXT), shadow));
+            corner.spawn((RoundInfo, Text::new(""), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(NEON), shadow));
+            corner.spawn((PickupText, Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::TEXT), shadow));
         });
         // Top middle: the alert meter.
         hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Px(84.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() })).with_children(|top| {
-            top.spawn((AlertName, Text::new(""), TextFont { font_size: 16.0, ..default() }, TextColor(ALERT_TINTS[0]), shadow));
-            top.spawn((Node { width: Val::Px(320.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)), BorderColor(Color::srgba(0.25, 0.95, 1.0, 0.5)))).with_children(|bar| {
+            top.spawn((AlertName, Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(ALERT_TINTS[0]), shadow));
+            top.spawn((Node { width: Val::Px(320.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)), BorderColor::all(Color::srgba(0.25, 0.95, 1.0, 0.5)))).with_children(|bar| {
                 bar.spawn((AlertFill, Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(ALERT_TINTS[0])));
             });
         });
         // Right, above the weapon panel: the bag and the ability.
         hud.spawn(at(Node { right: Val::Px(22.0), bottom: Val::Px(215.0), flex_direction: FlexDirection::Column, align_items: AlignItems::End, row_gap: Val::Px(4.0), ..default() })).with_children(|col| {
-            col.spawn((BagText, Text::new(""), TextFont { font_size: 22.0, ..default() }, TextColor(Color::srgb(1.0, 0.82, 0.25)), TextLayout::new_with_justify(JustifyText::Right), shadow));
-            col.spawn((AbilityText, Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(NEON), TextLayout::new_with_justify(JustifyText::Right), shadow));
+            col.spawn((BagText, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(Color::srgb(1.0, 0.82, 0.25)), TextLayout::justify(Justify::Right), shadow));
+            col.spawn((AbilityText, Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(NEON), TextLayout::justify(Justify::Right), shadow));
         });
         // Lower middle: insertion, aboard, holding the pad.
         hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Percent(31.0), justify_content: JustifyContent::Center, ..default() })).with_children(|mid| {
-            mid.spawn((CentreText, Text::new(""), TextFont { font_size: 22.0, ..default() }, TextColor(ui::ACCENT), TextLayout::new_with_justify(JustifyText::Center), shadow));
+            mid.spawn((CentreText, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::ACCENT), TextLayout::justify(Justify::Center), shadow));
         });
         for i in 0..3 {
             hud.spawn((PadMarker(i), at(Node { width: Val::Px(160.0), margin: UiRect::left(Val::Px(-80.0)), ..default() }), Visibility::Hidden,
-                Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(NEON), TextLayout::new_with_justify(JustifyText::Center), shadow));
+                Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(NEON), TextLayout::justify(Justify::Center), shadow));
         }
         hud.spawn((HvtMarker, at(Node { width: Val::Px(140.0), margin: UiRect::left(Val::Px(-70.0)), ..default() }), Visibility::Hidden,
-            Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::WARN), TextLayout::new_with_justify(JustifyText::Center), shadow));
+            Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::WARN), TextLayout::justify(Justify::Center), shadow));
     });
 }
 
@@ -454,7 +466,7 @@ pub struct ShopTab(pub usize);
 const TABS: [&str; 5] = ["WEAPONS", "UPGRADES", "KIT & GEAR", "ABILITY", "NEXT JOB"];
 
 /// The shop's buttons: purchases go to the host as `Mode` orders, tabs switch pages.
-fn shop_actions(state: Res<MatchState>, screen: Res<Screen>, mut tab: ResMut<ShopTab>, mut dirty: ResMut<UiDirty>, me: Query<&Player, With<LocalPlayer>>, mut events: EventReader<ui::ActEvent>, mut orders: EventWriter<CommandEvent>) {
+fn shop_actions(state: Res<MatchState>, screen: Res<Screen>, mut tab: ResMut<ShopTab>, mut dirty: ResMut<UiDirty>, me: Query<&Player, With<LocalPlayer>>, mut events: MessageReader<ui::ActEvent>, mut orders: MessageWriter<CommandEvent>) {
     if *screen != Screen::GameOver || !state.extract.started {
         events.clear();
         return;

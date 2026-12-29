@@ -1,5 +1,8 @@
 //! Nightpatch: a studio of your own, and everybody in it. See `docs/NIGHTPATCH.md`.
 
+// (Bevy is moving to another way of pressing buttons; see `slipstone`.)
+#![allow(deprecated)]
+
 pub mod app;
 pub mod arcade;
 pub mod booth;
@@ -9,9 +12,11 @@ pub mod hands;
 pub mod hud;
 pub mod ink;
 pub mod menu;
+pub mod midi;
 pub mod more;
 pub mod outside;
 pub mod people;
+pub mod pad;
 pub mod panel;
 pub mod reach;
 pub mod room;
@@ -20,6 +25,7 @@ pub mod session;
 pub mod shape;
 pub mod shots;
 pub mod show;
+pub mod showcase;
 pub mod sound;
 pub mod stage;
 pub mod starts;

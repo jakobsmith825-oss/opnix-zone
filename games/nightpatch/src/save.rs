@@ -3,6 +3,7 @@
 //! when a later version has moved its knobs about.
 
 use crate::{
+    midi::Link,
     people::Style,
     reach,
     studio::{Id, Op, Place, Room, Studio, Thing},
@@ -40,6 +41,9 @@ fn write(path: &Path, bytes: &[u8]) -> bool {
     done
 }
 
+/// How long a name can be here.
+const LONG_NAME: usize = 14;
+
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -60,17 +64,32 @@ pub struct Settings {
     /// Keeps a recording here too when somebody else presses REC.
     pub keep_takes: bool,
     pub hints: bool,
+    pub vsync: bool,
+    /// A controller: how fast it looks, upside down or not, how worn its sticks are, how much it shakes.
+    pub pad_look: f32,
+    pub pad_flip: bool,
+    pub pad_dead: f32,
+    pub rumble: f32,
+    /// Buttons and keys that were given other jobs, as text.
+    pub pad_map: String,
+    pub key_map: Vec<(String, String)>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: "PLAYER".into(), style: Style { body: 6, light: 9, hat: 0 }, code: String::new(), last_code: String::new(), last_studio: String::new(), volume: 0.8, mouse: 1.0, upside_down: false, fov: 68.0, quality: 1, buffer: 1, fullscreen: false, ui: 1.0, keep_takes: true, hints: true }
+        Self { name: "PLAYER".into(), style: Style { body: 6, light: 9, hat: 0 }, code: String::new(), last_code: String::new(), last_studio: String::new(), volume: 0.8, mouse: 1.0, upside_down: false, fov: 68.0, quality: 1, buffer: 1, fullscreen: false, ui: 1.0, keep_takes: true, hints: true, vsync: true, pad_look: 1.0, pad_flip: false, pad_dead: 0.12, rumble: 0.7, pad_map: String::new(), key_map: vec![] }
     }
 }
 
 impl Settings {
     pub fn load() -> Self {
         let mut s: Self = home().and_then(|h| fs::read(h.join("settings.json")).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // (Name, volume and window are the same in every game here.)
+        if std::env::var_os("NIGHTPATCH_HOME").is_none() {
+            let shared = oz_shell::Shared::load();
+            s.name = shared.name_or("PLAYER", LONG_NAME);
+            (s.volume, s.fullscreen, s.vsync) = (shared.volume, shared.fullscreen, shared.vsync);
+        }
         s.style = s.style.fixed();
         s.name = tidy(&s.name);
         let fix = |v: &mut f32, lo: f32, hi: f32, usual: f32| *v = if v.is_finite() { v.clamp(lo, hi) } else { usual };
@@ -78,11 +97,23 @@ impl Settings {
         fix(&mut s.mouse, 0.1, 4.0, 1.0);
         fix(&mut s.fov, 45.0, 100.0, 68.0);
         fix(&mut s.ui, 0.6, 2.0, 1.0);
+        fix(&mut s.pad_look, 0.2, 3.0, 1.0);
+        fix(&mut s.pad_dead, 0.02, 0.5, 0.12);
+        fix(&mut s.rumble, 0.0, 1.0, 0.7);
         s.quality = s.quality.min(2);
         s.buffer = s.buffer.min(3);
         s
     }
     pub fn save(&self) {
+        if std::env::var_os("NIGHTPATCH_HOME").is_none() {
+            let mut shared = oz_shell::Shared::load();
+            let was = shared.clone();
+            shared.rename(&self.name, "PLAYER", LONG_NAME);
+            (shared.volume, shared.fullscreen, shared.vsync) = (self.volume, self.fullscreen, self.vsync);
+            if shared != was {
+                shared.save();
+            }
+        }
         if let (Some(h), Ok(b)) = (home(), serde_json::to_vec_pretty(self)) {
             write(&h.join("settings.json"), &b);
         }
@@ -247,10 +278,24 @@ pub fn open(slug: &str) -> Option<Studio> {
     from_text(&fs::read_to_string(studios()?.join(format!("{slug}.json"))).ok()?)
 }
 
+/// What controllers are linked to in a studio.
+pub fn store_links(slug: &str, links: &[Link]) {
+    if let (true, Some(path)) = (good(slug), studios().map(|d| d.join(format!("{slug}.midi")))) && (!links.is_empty() || path.exists()) {
+        write(&path, &serde_json::to_vec(links).unwrap_or_default());
+    }
+}
+
+pub fn open_links(slug: &str) -> Vec<Link> {
+    if !good(slug) {
+        return vec![];
+    }
+    studios().and_then(|d| fs::read(d.join(format!("{slug}.midi"))).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// Not gone for good: put aside, under another ending.
 pub fn bin(slug: &str) {
     if let (true, Some(d)) = (good(slug), studios()) {
-        for end in ["json", "tapes"] {
+        for end in ["json", "tapes", "midi"] {
             let _ = fs::rename(d.join(format!("{slug}.{end}")), d.join(format!("{slug}.{end}.deleted")));
         }
     }

@@ -4,7 +4,7 @@
 use crate::ink::{Canvas, cloud, hash, lumps};
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    light::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
     render::mesh::{Indices, PrimitiveTopology},
 };

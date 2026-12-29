@@ -45,7 +45,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 33;
+pub const PROTOCOL: u32 = 39;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -500,6 +500,9 @@ struct Departed {
     gear: u8,
     loadout: Option<crate::player::Loadout>,
     arsenal: Arsenal,
+    /// The horde: points and perks. The battlefield: supplies.
+    survivor: Option<crate::zombies::Survivor>,
+    funds: Option<u16>,
     left_at: f32,
 }
 
@@ -877,8 +880,8 @@ pub fn host_receive(
     mut players: Query<(Entity, &mut Player, &mut PlayerInput, &mut Remote, &Arsenal, Option<&mut Warp>)>,
     // Everyone not driven over the network (local player, bots); remote players come from `players`.
     everyone: Query<(&Player, Has<crate::bots::Bot>), Without<Remote>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let NetLink::Host(link) = &mut *link else {
         return;
@@ -918,7 +921,7 @@ pub fn host_receive(
         if let Some((entity, player, _, _, arsenal, _)) = players.iter().find(|(_, player, ..)| player.id == orphan.id) {
             fx.write(FxEvent::notice(format!("{} LEFT", player.name)));
             if orphan.token != 0 {
-                link.departed.push(Departed::from_player(orphan.token, player, arsenal, now));
+                link.departed.push(Departed::from_player(orphan.token, player, arsenal, &state, now));
             }
             commands.entity(entity).despawn();
         }
@@ -1053,7 +1056,20 @@ pub fn host_receive(
                 }
                 if let Some(seat) = back.clone() {
                     let gear_count = content.gear.get(seat.gear as usize).map_or(0, |g| g.count);
+                    let (survivor, funds) = (seat.survivor.clone(), seat.funds);
                     commands.entity(entity).queue(move |mut entity: EntityWorldMut| seat.restore(&mut entity, gear_count));
+                    // What they had earned, on their feet.
+                    commands.queue(move |world: &mut World| {
+                        let Some(mut state) = world.get_resource_mut::<MatchState>() else { return };
+                        if let Some(old) = survivor {
+                            state.horde.survivors.retain(|s| s.id != id);
+                            state.horde.survivors.push(crate::zombies::Survivor { id, down: false, bleed: 0.0, revive: 0.0, out: false, self_revive: 0.0, ready: false, ..old });
+                        }
+                        if let Some(funds) = funds {
+                            state.war.funds.retain(|(who, _)| *who != id);
+                            state.war.funds.push((id, funds));
+                        }
+                    });
                 }
                 link.peers.insert(peer, id);
                 if token != 0 {
@@ -1163,7 +1179,7 @@ pub fn host_receive(
                     } else {
                         fx.write(FxEvent::notice(format!("{} LEFT", player.name)));
                         if token != 0 {
-                            link.departed.push(Departed::from_player(token, &player, arsenal, now));
+                            link.departed.push(Departed::from_player(token, &player, arsenal, &state, now));
                         }
                         commands.entity(entity).despawn();
                     }
@@ -1188,7 +1204,7 @@ pub fn host_send(
     ores: Query<(&NetId, &OreNode, &Transform)>,
     changed: Query<(), Or<(Added<Structure>, Added<OreNode>)>>,
     mut removed: RemovedComponents<Structure>,
-    mut fx: EventReader<FxEvent>,
+    mut fx: MessageReader<FxEvent>,
 ) {
     let NetLink::Host(link) = &mut *link else {
         fx.clear();
@@ -1421,7 +1437,7 @@ pub fn client_receive(
     mut commands: Commands,
     mut local: Query<(Entity, &mut Health, &mut Arsenal, &mut Player, &mut Transform, Option<&mut crate::player::Mover>), With<LocalPlayer>>,
     mut remotes: Query<(&mut Remote, Option<&mut Health>, Option<&mut Enemy>, Option<&mut Structure>, Option<&mut OreNode>, Option<&mut PlayerInput>, Option<&mut Player>), Without<LocalPlayer>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut pending: ResMut<PendingMatch>,
     (map, mut observers): (Res<Map>, ResMut<ObserverList>),
@@ -1586,7 +1602,7 @@ pub fn client_receive(
                             };
                             let mut structure = Structure::new(e.sub as u16, None);
                             structure.shots = e.aux;
-                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid { half: crate::structures::oriented_half(def.half, yaw) })).id()
+                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid::new(crate::structures::oriented_half(def.half, yaw)))).id()
                         }
                         kind::PICKUP => {
                             let packed = e.hp as u32 | (e.limbs as u32) << 8 | (e.flags as u32) << 16;
@@ -1673,7 +1689,7 @@ pub fn client_receive(
 }
 
 /// Client: send input at a fixed rate, and commands immediately.
-pub fn client_send(time: Res<Time>, real: Res<Time<Real>>, clock: Res<ServerClock>, mut link: ResMut<NetLink>, local: Query<(&PlayerInput, &Transform), With<LocalPlayer>>, mut orders: EventReader<CommandEvent>) {
+pub fn client_send(time: Res<Time>, real: Res<Time<Real>>, clock: Res<ServerClock>, mut link: ResMut<NetLink>, local: Query<(&PlayerInput, &Transform), With<LocalPlayer>>, mut orders: MessageReader<CommandEvent>) {
     let NetLink::Client(link) = &mut *link else {
         return;
     };
@@ -1818,7 +1834,7 @@ pub fn detect_warps(time: Res<Time>, mut players: Query<(&Transform, &mut Remote
 }
 
 impl Departed {
-    fn from_player(token: u64, player: &Player, arsenal: &Arsenal, now: f32) -> Self {
+    fn from_player(token: u64, player: &Player, arsenal: &Arsenal, state: &MatchState, now: f32) -> Self {
         Self {
             token,
             id: player.id,
@@ -1829,6 +1845,8 @@ impl Departed {
             gear: player.gear,
             loadout: player.loadout,
             arsenal: arsenal.clone(),
+            survivor: state.horde.survivor(player.id).cloned(),
+            funds: state.war.funds.iter().find(|(id, _)| *id == player.id).map(|(_, n)| *n),
             left_at: now,
         }
     }

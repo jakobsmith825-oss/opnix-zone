@@ -3,6 +3,8 @@
 //! [`Session::act`], so the others see it too.
 
 use crate::{
+    midi::{self, Heard, Link, Midi},
+    pad::Pad,
     build,
     menu::Menu,
     panel::{self, Plates},
@@ -13,16 +15,16 @@ use crate::{
     session::Session,
     shape::*,
     shots::Script,
-    sound::{Fx, Midi, Sound},
+    sound::{Fx, Sound},
     stage::{self, Stage},
     studio::{Id, Op, Place, Studio, Thing},
     things::{CELL, COLORS, GLOWS, Item, On, ROW, What, find},
 };
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    light::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
-    window::{CursorGrabMode, PrimaryWindow},
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use oz_rack::{Ctl, def::Param, face::Spot, modules};
 use std::f32::consts::{PI, TAU};
@@ -95,6 +97,8 @@ pub struct Me {
     pub typing: bool,
     pub octave: i32,
     keys: Vec<(KeyCode, Id, u8)>,
+    /// Waiting for something to move on a controller: what it will be linked to, and until when.
+    learn: Option<(Id, u16, f32)>,
     /// What a MIDI keyboard plays.
     pub instrument: Option<Id>,
     midi: Vec<(u8, Id, u8)>,
@@ -120,7 +124,7 @@ impl Default for Me {
     fn default() -> Self {
         Self {
             at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, arcade: None, ping: None, timer: 0.0, typing: false, octave: 0, keys: vec![],
-            instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
+            learn: None, instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
         }
     }
 }
@@ -292,7 +296,7 @@ fn squeeze(studio: &Studio, reach: &Reach, mut p: Vec3) -> Vec3 {
 
 /// Walking, sitting, looking about.
 #[allow(clippy::too_many_arguments)]
-pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, moved: Res<AccumulatedMouseMotion>, settings: Res<Settings>, menu: Res<Menu>, session: Res<Session>, reach: Res<Reach>, mut sound: ResMut<Sound>, mut me: ResMut<Me>, mut windows: Query<&mut Window, With<PrimaryWindow>>, script: Option<Res<Script>>) {
+pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, moved: Res<AccumulatedMouseMotion>, settings: Res<Settings>, menu: Res<Menu>, session: Res<Session>, reach: Res<Reach>, mut sound: ResMut<Sound>, mut me: ResMut<Me>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>, script: Option<Res<Script>>, pad: Res<Pad>) {
     let me = &mut *me;
     let dt = time.delta_secs().min(0.05);
     me.clock += dt;
@@ -300,16 +304,21 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     me.typing = menu.typing.is_some();
     let busy = menu.busy();
     let loose = busy || me.free;
-    if let Ok(mut w) = windows.single_mut() {
+    if let Ok((mut w, mut cursor)) = windows.single_mut() {
         let want = if loose || script.is_some() { CursorGrabMode::None } else { CursorGrabMode::Locked };
-        if w.cursor_options.grab_mode != want {
+        if cursor.grab_mode != want {
             // (Where the pointer cannot be locked it is at least kept inside.)
-            w.cursor_options.grab_mode = want;
-            w.cursor_options.visible = loose;
+            cursor.grab_mode = want;
             if loose {
                 let mid = Vec2::new(w.width(), w.height()) * 0.5;
                 w.set_cursor_position(Some(mid));
             }
+        }
+    }
+    if let Ok((_, mut cursor)) = windows.single_mut() {
+        let want = loose && !pad.device.is_pad();
+        if cursor.visible != want {
+            cursor.visible = want;
         }
     }
     // Looking: not while a knob is turned.
@@ -323,8 +332,8 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     me.zoom += (zoom as u8 as f32 - me.zoom) * (1.0 - (-dt * 14.0).exp());
 
     let axis = |a: KeyCode, b: KeyCode| keys.pressed(a) as i8 as f32 - keys.pressed(b) as i8 as f32;
-    let still = busy || me.play.is_some() || me.arcade.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.pressed(KeyCode::KeyZ);
-    let go = if still { Vec2::ZERO } else { Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS)).clamp_length_max(1.0) };
+    let still = busy || me.play.is_some() || me.arcade.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.any_pressed([KeyCode::KeyZ, KeyCode::KeyS]);
+    let go = if still { Vec2::ZERO } else { Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS)) + pad.walk }.clamp_length_max(1.0);
     me.crouch = !still && keys.pressed(KeyCode::KeyC);
     if let Some((id, _)) = me.seat
         && (go != Vec2::ZERO || !session.studio.things.contains_key(&id)) {
@@ -601,25 +610,7 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
         me.look = reach.look(me.from, me.dir, if pulling { ARM + 1.0 } else { ARM }, pulling);
     }
 
-    // A keyboard on the desk of whoever plays: it plays what was played last, or what is looked at.
-    if let Ok(rx) = midi.0.lock() {
-        for (key, on, vel) in rx.try_iter() {
-            if !on {
-                if let Some(n) = me.midi.iter().position(|m| m.0 == key) {
-                    let (_, id, note) = me.midi.remove(n);
-                    me.note(id, note, false, 0.0, session, sound, &reach);
-                }
-                continue;
-            }
-            let plays = |id: &Id| session.studio.things.get(id).and_then(|t| keyboard(&t.key));
-            let target = me.play.or(me.look.map(|l| l.1.id()).filter(|id| plays(id).is_some())).or(me.instrument).filter(|id| plays(id).is_some()).or_else(|| session.studio.things.keys().find(|id| plays(id).is_some()).copied());
-            if let Some((id, (from, n, pads))) = target.and_then(|id| Some((id, plays(&id)?))) {
-                let note = if pads { (key % 36).min(n - 1) } else { let mut k = key as i32; while k < from as i32 { k += 12 } while k >= from as i32 + n as i32 { k -= 12 } k.max(0) as u8 };
-                me.midi.push((key, id, note));
-                me.note(id, note, true, vel, session, sound, &reach);
-            }
-        }
-    }
+    plugged_in(me, session, sound, &reach, &midi);
 
     if menu.busy() || menu.ate {
         if !matches!(me.grip, Grip::Carry(_)) {
@@ -867,6 +858,106 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
     }
 }
 
+/// What real keyboards and controllers do: play an instrument, or turn what they are linked to.
+fn plugged_in(me: &mut Me, session: &mut Session, sound: &mut Sound, reach: &Reach, midi: &Midi) {
+    let Ok(rx) = midi.heard.lock() else { return };
+    if me.learn.is_some_and(|l| me.clock > l.2) {
+        me.learn = None;
+        session.notes.push("NOTHING MOVED: NOT LINKED".into());
+    }
+    // (A fader says a lot in one frame: only where it ended up goes to everybody.)
+    let mut turned: Vec<(Id, u16, f32)> = Vec::new();
+    for (from, heard) in rx.try_iter() {
+        if let Some((id, param, _)) = me.learn {
+            let new = match (heard, param) {
+                (Heard::Key { on: false, .. }, _) | (Heard::Turn { .. }, KEYS) => None,
+                (_, KEYS) => Some(Link { from: from.to_string(), code: None, id, param: 0 }),
+                _ => Some(Link { from: from.to_string(), code: Some(heard.code()), id, param }),
+            };
+            if let Some(new) = new {
+                session.notes.push(match new.code { Some(c) => format!("LINKED: {} ON {from}", midi::code_name(c)), None => format!("{from} PLAYS THIS NOW, WHEREVER YOU ARE") });
+                midi::link(&mut session.links, new);
+                session.edits += 1;
+                me.learn = None;
+                sound.fx(Fx::PlugIn, None, 0.5);
+            }
+        }
+        let code = heard.code();
+        let linked: Vec<(Id, u16)> = session.links.iter().filter(|l| l.code == Some(code) && *l.from == *from).map(|l| (l.id, l.param)).collect();
+        for (id, param) in &linked {
+            let v = match heard { Heard::Key { on, .. } => on as u8 as f32, Heard::Turn { v, .. } => v };
+            let Some((p, now)) = setting(&session.studio, *id, *param as usize) else { continue };
+            match control(&session.studio, *id, Spot::Param(*param as usize)) {
+                Some(Ctl::Knob { .. } | Ctl::Slider { .. }) => {
+                    turned.retain(|t| (t.0, t.1) != (*id, *param));
+                    turned.push((*id, *param, p.value(v)));
+                }
+                Some(Ctl::Button { .. }) => drop(session.act(Op::Param { id: *id, index: *param, value: (v > 0.5) as u8 as f32 }, sound)),
+                // A button out there goes one further each time; a fader goes where it says.
+                _ if v == 1.0 => drop(session.act_kept(vec![Op::Param { id: *id, index: *param, value: if now + 1.0 > p.max { p.min } else { now + 1.0 } }], sound)),
+                _ if v > 0.0 && !matches!(heard, Heard::Key { .. }) && p.max - p.min > 1.0 => turned.push((*id, *param, p.value(v))),
+                _ => {}
+            }
+        }
+        let Heard::Key { note: key, on, vel, .. } = heard else { continue };
+        if !on {
+            if let Some(n) = me.midi.iter().position(|m| m.0 == key) {
+                let (_, id, note) = me.midi.remove(n);
+                me.note(id, note, false, 0.0, session, sound, reach);
+            }
+            continue;
+        }
+        if !linked.is_empty() {
+            continue;
+        }
+        let plays = |id: &Id| session.studio.things.get(id).and_then(|t| keyboard(&t.key));
+        let own = session.links.iter().find(|l| l.code.is_none() && *l.from == *from).map(|l| l.id);
+        let target = own.filter(|id| plays(id).is_some()).or(me.play).or(me.look.map(|l| l.1.id()).filter(|id| plays(id).is_some())).or(me.instrument).filter(|id| plays(id).is_some()).or_else(|| session.studio.things.keys().find(|id| plays(id).is_some()).copied());
+        if let Some((id, (from, n, pads))) = target.and_then(|id| Some((id, plays(&id)?))) {
+            let note = if pads { (key % 36).min(n - 1) } else { let mut k = key as i32; while k < from as i32 { k += 12 } while k >= from as i32 + n as i32 { k -= 12 } k.max(0) as u8 };
+            me.midi.push((key, id, note));
+            me.note(id, note, true, vel, session, sound, reach);
+        }
+    }
+    for (id, param, value) in turned {
+        let op = Op::Param { id, index: param, value };
+        if !me.wheel.is_some_and(|w| w.0 == id && w.1 == param as usize && me.clock - w.2 < 1.2) {
+            let back = session.studio.undo(&op);
+            session.keep(back);
+        }
+        me.wheel = Some((id, param as usize, me.clock));
+        session.act(op, sound);
+    }
+}
+
+/// Links what is looked at to the next thing that moves on a controller, or ends such a link.
+fn learn(me: &mut Me, session: &mut Session, sound: &mut Sound) {
+    if me.learn.take().is_some() {
+        session.notes.push("NEVER MIND".into());
+        return;
+    }
+    let Some((_, hit)) = me.look else { return };
+    let id = hit.id();
+    let param = match hit {
+        Hit::Spot { spot: Spot::Param(n), .. } => n as u16,
+        _ if session.studio.things.get(&id).is_some_and(|t| keyboard(&t.key).is_some()) => KEYS,
+        _ => return session.notes.push("LOOK AT A KNOB, A SWITCH OR AN INSTRUMENT, THEN LINK IT".into()),
+    };
+    let before = session.links.len();
+    session.links.retain(|l| l.id != id || if param == KEYS { l.code.is_some() } else { l.code.is_none() || l.param != param });
+    sound.fx(Fx::Click, None, 0.4);
+    if session.links.len() < before {
+        session.edits += 1;
+        session.notes.push("NOT LINKED ANY MORE".into());
+        return;
+    }
+    me.learn = Some((id, param, me.clock + 20.0));
+    session.notes.push(if param == KEYS { "NOW PRESS A KEY ON YOUR MIDI KEYBOARD" } else { "NOW MOVE A KNOB, FADER OR PAD ON YOUR CONTROLLER" }.into());
+}
+
+/// In place of a setting's number: the keys of an instrument.
+const KEYS: u16 = u16::MAX;
+
 /// The left button goes down on something.
 fn take_hold(me: &mut Me, looked: Option<Hit>, session: &mut Session, sound: &mut Sound, reach: &Reach) {
     let Some(hit) = looked else { return };
@@ -960,7 +1051,14 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
                 session.notes.push(if redo { "NOTHING TO DO AGAIN" } else { "NOTHING TO TAKE BACK" }.into());
             }
         }
+        if tap(KeyS) {
+            menu.keep(session, sound, false);
+            session.notes.push(if session.is_guest() { "THE HOST KEEPS THIS STUDIO. TAKE A COPY HOME: MENU, STUDIOS" } else { "SAVED" }.into());
+        }
         return;
+    }
+    if tap(KeyM) {
+        learn(me, session, sound);
     }
     if tap(Tab) {
         me.free = !me.free;
@@ -1244,12 +1342,13 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
         Hit::Spot { spot: spot @ Spot::Param(n), .. } => {
             let (p, v) = setting(studio, id, n)?;
             let how = match control(studio, id, spot)? {
-                Ctl::Knob { .. } | Ctl::Slider { .. } => "DRAG OR WHEEL   SHIFT: FINER   MIDDLE CLICK: AS IT CAME",
+                Ctl::Knob { .. } | Ctl::Slider { .. } => "DRAG OR WHEEL   SHIFT: FINER   MIDDLE CLICK: AS IT CAME   M: MIDI",
                 Ctl::Button { .. } => "HOLD",
                 Ctl::Steps { .. } => "CLICK, OR DRAW ACROSS",
                 _ => "CLICK",
             };
-            (format!("{}   {}", p.name, p.show(v)), how.into())
+            let linked = session.links.iter().find(|l| l.id == id && l.param as usize == n && l.code.is_some()).and_then(|l| l.code);
+            (format!("{}   {}{}", p.name, p.show(v), linked.map_or(String::new(), |c| format!("   <  {}", midi::code_name(c)))), how.into())
         }
         Hit::Spot { spot: spot @ Spot::In(n), .. } => {
             let from = studio.cables.get(&(id, n as u8)).and_then(|c| jack_name(c.from.0, Spot::Out(c.from.1 as usize)));
@@ -1262,7 +1361,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
             let to: Vec<String> = studio.cables.iter().filter(|(_, c)| c.from == (id, n as u8)).filter_map(|(to, _)| jack_name(to.0, Spot::In(to.1 as usize))).take(3).collect();
             (format!("{}  (OUT){}", jack_name(id, spot)?, if to.is_empty() { String::new() } else { format!("  >  {}", to.join(", ")) }), "DRAG A CABLE FROM HERE   SHIFT: KEEP PULLING MORE".into())
         }
-        Hit::Key { .. } => (item.name.into(), if me.play.is_some() { "ENTER: STOP PLAYING   ARROWS: OCTAVE" } else { "CLICK A KEY   F: PLAY WITH YOUR KEYBOARD   (OR PLUG IN A MIDI ONE)" }.into()),
+        Hit::Key { .. } => (item.name.into(), if me.play.is_some() { "ENTER: STOP PLAYING   ARROWS: OCTAVE" } else { "CLICK A KEY   F: PLAY   M: GIVE IT YOUR MIDI KEYBOARD" }.into()),
         _ => {
             let mut can = Vec::new();
             if item.seat.is_some() {

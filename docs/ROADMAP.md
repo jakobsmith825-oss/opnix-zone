@@ -3,8 +3,8 @@
 ## Modes
 
 Iron Town's versus modes (team deathmatch, scavenge, ranked, terrorist hunt,
-domination, search and destroy) and Horde are all playable. Ember Atoll's
-menu still lists these planned co-op modes:
+domination, search and destroy) and Horde are all playable. These
+co-op modes are planned:
 
 | Mode | Built from | Still needed |
 |------|-----------|--------------|
@@ -59,5 +59,6 @@ menu still lists these planned co-op modes:
 
 ## Engine wishlist
 
-More weapon types (charge, melee), per-enemy hit flashes, and a newer Bevy
-release.
+More weapon types (charge, melee) and per-enemy hit flashes. The menus still use Bevy's
+`Interaction`, which Bevy 0.20 marks as on its way out: move them to `Hovered` and `Pressed`
+before the next Bevy update (`#![allow(deprecated)]` in `oz_client` and `slipstone` marks them).

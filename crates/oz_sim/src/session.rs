@@ -95,7 +95,7 @@ pub struct LocalObserver(pub Seat);
 
 pub(crate) fn choose_local_role(
     mut commands: Commands,
-    mut events: EventReader<crate::state::CommandEvent>,
+    mut events: MessageReader<crate::state::CommandEvent>,
     state: Res<MatchState>,
     rules: Res<Rules>,
     content: Res<Content>,
@@ -168,14 +168,14 @@ pub struct Loading {
 pub const LOADING_WAIT: f32 = 20.0;
 
 /// Client: tells the host this machine has built the world of the latest relaunch.
-pub fn announce_arrival(link: Res<NetLink>, local: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<crate::state::CommandEvent>) {
+pub fn announce_arrival(link: Res<NetLink>, local: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<crate::state::CommandEvent>) {
     if let (NetLink::Client(link), Ok(player)) = (&*link, local.single()) {
         orders.write(crate::state::CommandEvent { player: player.id, command: crate::state::PlayerCommand::Arrived(link.epoch) });
     }
 }
 
 /// Authority: a guest is in once they say so for this relaunch; nobody waits forever.
-pub fn mark_arrived(mut commands: Commands, time: Res<Time<Real>>, link: Res<NetLink>, mut orders: EventReader<crate::state::CommandEvent>, mut loading: Query<(Entity, &Player, &mut Loading)>) {
+pub fn mark_arrived(mut commands: Commands, time: Res<Time<Real>>, link: Res<NetLink>, mut orders: MessageReader<crate::state::CommandEvent>, mut loading: Query<(Entity, &Player, &mut Loading)>) {
     let epoch = match &*link {
         NetLink::Host(host) => host.epoch,
         _ => 0,
@@ -224,7 +224,12 @@ pub fn relaunch(
     mut next: ResMut<NextState<MatchPhase>>,
     mut back: ResMut<crate::versus::LobbyReturn>,
     observer: Option<Res<LocalObserver>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
+    // The next world is built first; until then everyone stays where they are.
+    if request.0.as_ref().is_some_and(|rules| rules.recipe != old.recipe && loader.loading(&rules.recipe)) {
+        return;
+    }
     let Some(rules) = request.0.take() else { return };
     let countdown = if rules.extract && rules.run.round > 1 {
         // The next round of an extraction run goes in by itself.
@@ -324,9 +329,15 @@ pub fn start_pending_match(
     mut commands: Commands,
     mut next: ResMut<NextState<MatchPhase>>,
     current: Res<State<MatchPhase>>,
-    previous: (Option<Res<Rules>>, Option<Res<Map>>),
+    previous: Option<Res<Map>>,
+    mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
     if *current.get() != MatchPhase::None {
+        return;
+    }
+    // The world stays the same from match to match unless the recipe changes.
+    let reused = |setup: &MatchSetup| previous.as_ref().filter(|map| setup.carry.is_some() && map.recipe == setup.rules.recipe).map(|map| map.0.clone());
+    if pending.0.as_ref().is_some_and(|setup| reused(setup).is_none() && loader.loading(&setup.rules.recipe)) {
         return;
     }
     let Some(mut setup) = pending.0.take() else { return };
@@ -339,20 +350,18 @@ pub fn start_pending_match(
         commands.insert_resource(crate::versus::LobbyModeSettings::default());
     }
     let catalog = Arc::new((mode.catalog)(&rules));
-    // A mode change can reuse the immutable world when the recipe stays the same.
-    // Collision and entities still use the new mode's catalog and rules.
-    let map = match previous {
-        (Some(old_rules), Some(old_map))
-            if setup.carry.is_some() && old_rules.mode != rules.mode && old_map.recipe == rules.recipe =>
-        {
-            old_map.0.clone()
-        }
-        _ => Arc::new(GameMap::generate(rules.recipe)),
-    };
+    // Collision and entities use the new mode's catalog and rules, whatever world it is.
+    let map = previous
+        .as_ref()
+        .filter(|map| setup.carry.is_some() && map.recipe == rules.recipe)
+        .map(|map| map.0.clone())
+        .or_else(|| loader.take(&rules.recipe))
+        .unwrap_or_else(|| Arc::new(GameMap::generate(rules.recipe)));
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.
-    let mut statics = map.statics();
+    let (made, mut nav) = loader.take_ways(&map);
+    let mut statics = made.unwrap_or_else(|| map.statics());
     let standing = |at: Vec3, half: Vec3| Aabb::new(at + Vec3::Y * half.y, half);
     for (index, pad) in map.pads.iter().enumerate().take(catalog.stations.len()) {
         let facing = Quat::from_rotation_y(f32::atan2(pad.x - map.core.x, pad.y - map.core.y));
@@ -370,7 +379,9 @@ pub fn start_pending_match(
     }
     // Bots need a navigation grid; only the authority runs them.
     if setup.role != NetRole::Client {
-        commands.insert_resource(Nav::build(&map, &statics));
+        // (Built along with the world, unless the mode has put things in the way.)
+        let furnished = !catalog.stations.is_empty() || rules.objective_hp > 0.0 || rules.mining;
+        commands.insert_resource(nav.take().filter(|_| !furnished).unwrap_or_else(|| Nav::build(&map, &statics)));
     }
 
     if setup.role != NetRole::Client && rules.mining {
@@ -444,28 +455,29 @@ pub fn start_pending_match(
     commands.insert_resource(ids);
     commands.insert_resource(setup.role);
     commands.insert_resource(setup.link);
-    next.set(MatchPhase::Active);
+    next.set_if_different(MatchPhase::Active);
 }
 
 /// Ends the current match and returns to the idle state (menus).
 pub fn end_match(next: &mut NextState<MatchPhase>) {
-    next.set(MatchPhase::None);
+    next.set_if_different(MatchPhase::None);
 }
 
 pub fn cleanup_match(
     mut commands: Commands,
     entities: Query<Entity, With<MatchEntity>>,
-    mut orders: ResMut<Events<crate::state::CommandEvent>>,
-    mut effects: ResMut<Events<crate::state::FxEvent>>,
-    mut hits: ResMut<Events<crate::combat::Hit>>,
-    mut traces: ResMut<Events<crate::breakables::Trace>>,
-    mut ignitions: ResMut<Events<crate::fire::Ignition>>,
+    mut orders: ResMut<Messages<crate::state::CommandEvent>>,
+    mut effects: ResMut<Messages<crate::state::FxEvent>>,
+    mut hits: ResMut<Messages<crate::combat::Hit>>,
+    mut traces: ResMut<Messages<crate::breakables::Trace>>,
+    mut ignitions: ResMut<Messages<crate::fire::Ignition>>,
     mut blasts: ResMut<crate::breakables::Blasts>,
     mut noises: ResMut<crate::bots::Noises>,
     mut relaunch: ResMut<Relaunch>,
     mut signals: ResMut<crate::comms::TeamSignals>,
     mut recording: ResMut<crate::replay::Recorder>,
     mut spawn_history: ResMut<crate::spawning::SpawnHistory>,
+    (map, nav, mut loader): (Option<Res<Map>>, Option<ResMut<Nav>>, ResMut<crate::loader::WorldLoader>),
 ) {
     for entity in &entities {
         commands.entity(entity).despawn();
@@ -481,6 +493,9 @@ pub fn cleanup_match(
     *signals = crate::comms::TeamSignals::default();
     *recording = crate::replay::Recorder::default();
     *spawn_history = crate::spawning::SpawnHistory::default();
+    if let (Some(map), Some(nav)) = (map, nav) {
+        loader.keep_nav(&map.0, std::mem::take(&mut *nav.into_inner()));
+    }
     commands.remove_resource::<Nav>();
     commands.remove_resource::<LocalObserver>();
     commands.insert_resource(crate::lagcomp::LagHistory::default());

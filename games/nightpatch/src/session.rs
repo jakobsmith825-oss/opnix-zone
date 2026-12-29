@@ -5,12 +5,13 @@
 //! play yourself is heard at once, before the host has said a word.
 
 use crate::{
+    midi::Link,
     people::{Pose, Style},
     save::{self, Tape, tidy},
     sound::Sound,
     studio::{Id, Op, Studio},
 };
-use bevy::{platform::collections::HashMap, prelude::*, utils::synccell::SyncCell};
+use bevy::{platform::{cell::SyncCell, collections::HashMap}, prelude::*};
 use oz_net::{
     ClientEvent, HostEvent,
     lan::Beacon,
@@ -114,6 +115,8 @@ pub enum Standing {
 
 #[derive(Resource)]
 pub struct Session {
+    /// What plugged-in keyboards and controllers play and turn here.
+    pub links: Vec<Link>,
     pub studio: Studio,
     /// Goes up with every change to what stands where.
     pub version: u32,
@@ -155,7 +158,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, held: HashMap::default(), standing: Standing::Alone, moved_in: false,
+            links: vec![], studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, held: HashMap::default(), standing: Standing::Alone, moved_in: false,
             line: SyncCell::new(Line::Alone), next: 1, undo: vec![], redo: vec![], waiting: HashMap::default(), clock: 0.0, told_pose: 0.0, told_beat: 0.0, told_people: 0.0, steer: 0, code: None, invite: None, reply: None,
         }
     }
@@ -179,6 +182,7 @@ impl Session {
     pub fn enter(&mut self, studio: Studio, me: u8, sound: &mut Sound) {
         self.me = me;
         self.next = studio.things.keys().filter(|id| *id / BLOCK == me as u32).max().map_or(me as u32 * BLOCK + 1, |id| id + 1);
+        self.links.clear();
         self.studio = studio;
         self.version += 1;
         self.edits = 0;

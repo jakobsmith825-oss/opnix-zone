@@ -6,6 +6,7 @@ use crate::{
     clipboard,
     hands::Me,
     panel,
+    pad,
     people::{HATS, Style},
     save::{self, Settings},
     session::{GAME, RIGHTS, Session, Standing},
@@ -20,8 +21,9 @@ use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
     ui::RelativeCursorPosition,
-    window::{PrimaryWindow, WindowMode},
+    window::{PresentMode, PrimaryWindow},
 };
+use oz_input::{bind::Bind, pad::Family};
 use oz_net::lan::Finder;
 use std::sync::Mutex;
 
@@ -33,10 +35,11 @@ pub enum Tab {
     You,
     Takes,
     Settings,
+    Controls,
     Help,
 }
 
-const TABS: [(Tab, &str); 7] = [(Tab::Studio, "STUDIOS"), (Tab::Friends, "FRIENDS"), (Tab::Room, "THE ROOM"), (Tab::You, "YOU"), (Tab::Takes, "RECORDINGS"), (Tab::Settings, "SETTINGS"), (Tab::Help, "HOW TO PLAY")];
+const TABS: [(Tab, &str); 8] = [(Tab::Studio, "STUDIOS"), (Tab::Friends, "FRIENDS"), (Tab::Room, "THE ROOM"), (Tab::You, "YOU"), (Tab::Takes, "RECORDINGS"), (Tab::Settings, "SETTINGS"), (Tab::Controls, "CONTROLS"), (Tab::Help, "HOW TO PLAY")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -62,6 +65,9 @@ pub enum Dial {
     Strip,
     Panels,
     Tempo,
+    PadLook,
+    PadDead,
+    Rumble,
 }
 
 impl Dial {
@@ -77,6 +83,8 @@ impl Dial {
             Dial::Height => (Room::LEAST[1], Room::MOST[1]),
             Dial::Depth => (Room::LEAST[2], Room::MOST[2]),
             Dial::Tempo => (40.0, 220.0),
+            Dial::PadLook => (0.2, 3.0),
+            Dial::PadDead => (0.02, 0.5),
             _ => (0.0, 1.0),
         }
     }
@@ -127,6 +135,14 @@ pub enum Act {
     Hush,
     Wipe,
     Quit,
+    /// Keeps a second copy of this studio the way it is now.
+    Snapshot,
+    /// A key of the board for controllers.
+    Letter(char),
+    /// Waits for a key (or a controller's button) to give this job to.
+    Bind(bool, usize),
+    AsItCame,
+    Unlink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -167,6 +183,18 @@ pub struct Menu {
     /// The screen is left bare for this many frames: a photo.
     pub hidden: u8,
     takes: Vec<(String, String, f32)>,
+    /// A controller is in the player's hands; the way it steps, and the tabs it turns, this frame.
+    pub pad: bool,
+    pub step: Option<oz_input::nav::Direction>,
+    pub turn: i8,
+    /// A key or button is being chosen for a job.
+    pub binding: Option<(bool, usize)>,
+    /// Letters to choose from, for want of a keyboard.
+    letters: bool,
+    queue: Vec<Key>,
+    pub family: Family,
+    leaving: bool,
+    plugged: Vec<String>,
 }
 
 impl Menu {
@@ -192,11 +220,13 @@ impl Menu {
         self.screen = Screen::Shop;
         self.text.clear();
         self.typing = Some(Field::Search);
+        self.letters = false;
     }
     pub fn open_chat(&mut self) {
         self.screen = Screen::Chat;
         self.text.clear();
         self.typing = Some(Field::Chat);
+        self.letters = true;
     }
     pub fn open_board(&mut self, id: Id, words: &str) {
         self.screen = Screen::Board(id);
@@ -205,6 +235,8 @@ impl Menu {
     }
     fn close(&mut self) {
         self.screen = Screen::None;
+        self.letters = false;
+        self.binding = None;
         self.typing = None;
         self.room = None;
         self.ate = true;
@@ -222,6 +254,7 @@ impl Menu {
                 save::wind(&r, &t);
             }
         }
+        session.links = save::open_links(&slug);
         settings.last_studio.clone_from(&slug);
         settings.save();
         self.slug = Some(slug);
@@ -231,6 +264,7 @@ impl Menu {
     pub fn keep(&mut self, session: &Session, sound: &Sound, wait: bool) {
         let Some(slug) = self.slug.clone().filter(|_| !session.is_guest()) else { return };
         save::store(&slug, &Studio { playing: false, ..session.studio.clone() });
+        save::store_links(&slug, &session.links);
         self.saved = session.edits;
         if self.tapes.as_ref().is_none_or(|t| t.is_finished()) || wait {
             let reels = session.studio.things.keys().filter_map(|id| Some((*id, sound.reel(*id)?))).collect();
@@ -280,21 +314,42 @@ fn shelf_color(s: Shelf) -> u32 {
     }
 }
 
-const HELP: [(&str, &str); 8] = [
+const HELP: [(&str, &str); 9] = [
     ("GETTING ABOUT", "W A S D WALK. SHIFT RUNS, SPACE JUMPS, C CROUCHES. TAB FREES THE POINTER, WHICH IS HANDY AT A RACK: THEN DRAG WITH THE RIGHT BUTTON TO LOOK ROUND. HOLD THE RIGHT BUTTON TO ZOOM IN."),
     ("KNOBS AND SWITCHES", "DRAG A KNOB UP OR DOWN, OR ROLL THE WHEEL OVER IT. SHIFT IS FINER. THE MIDDLE BUTTON PUTS IT BACK THE WAY IT CAME."),
     ("CABLES", "DRAG FROM ONE JACK TO ANOTHER, OR CLICK BOTH. PULL A CABLE OUT AT ITS INPUT. AN OUTPUT CAN FEED AS MANY INPUTS AS YOU LIKE: HOLD SHIFT TO KEEP PULLING. L THINS OUT THE CABLES SO YOU CAN READ THE PANELS. SOUND HAS TO REACH A SPEAKER OR A HEADPHONE BOX BEFORE YOU HEAR IT."),
-    ("PLAYING", "CLICK KEYS AND PADS, OR PRESS F AT AN INSTRUMENT AND PLAY WITH YOUR COMPUTER'S KEYBOARD: Z TO M IS ONE OCTAVE, Q TO U THE NEXT. A MIDI KEYBOARD JUST WORKS. P STARTS AND STOPS THE CLOCK, [ AND ] CHANGE THE TEMPO."),
+    ("PLAYING", "CLICK KEYS AND PADS, OR PRESS F AT AN INSTRUMENT AND PLAY WITH YOUR COMPUTER'S KEYBOARD: Z TO M IS ONE OCTAVE, Q TO U THE NEXT. A MIDI KEYBOARD JUST WORKS: PLUG IT IN AND PLAY. TO TURN A KNOB HERE WITH ONE ON YOUR CONTROLLER, LOOK AT IT, PRESS M AND MOVE YOURS. P STARTS AND STOPS THE CLOCK, [ AND ] CHANGE THE TEMPO."),
     ("BUILDING", "B OPENS THE CATALOGUE. CLICK A THING AND PUT IT DOWN. G MOVES WHAT YOU LOOK AT, N MAKES ONE MORE, V CHANGES ITS COLOUR, X TAKES IT AWAY. CTRL + Z TAKES ANYTHING BACK."),
     ("RECORDING", "R RECORDS WHAT GOES THROUGH THE MASTER MACHINE TO A FILE, FOR EVERYBODY IN THE STUDIO. TAPE MACHINES AND LOOPERS KEEP THEIR TAPE WITH THE STUDIO."),
     ("LISTENING", "EVERY SPEAKER STANDS SOMEWHERE AND SOUNDS LIKE IT. H PUTS ON HEADPHONES: THEN YOU HEAR ONLY WHAT IS PLUGGED INTO THEIR BOX."),
+    ("WITH A CONTROLLER", "STICKS WALK AND LOOK. THE LOWER BUTTON GRABS, PLUGS AND PRESSES: HOLD IT ON A KNOB AND PUSH THE RIGHT STICK. HOLD THE LEFT BUMPER FOR MORE: MOVE, ONE MORE, COLOUR, AWAY. THE TRIGGERS ZOOM AND GRAB. AT AN INSTRUMENT THE D-PAD AND THE FOUR BUTTONS ARE A SCALE, AND THE LEFT TRIGGER MAKES THEM SHARP. ALL OF IT IS UNDER CONTROLS."),
     ("TOGETHER", "T TALKS, 1 TO 8 WAVE, DANCE AND CLAP, E SITS DOWN OR USES A THING, F5 SHOWS YOURSELF, F2 TAKES A PHOTO. EVERYBODY CAN PLAY AND PATCH THE SAME RACK AT ONCE."),
 ];
 
 impl Menu {
+    /// Whether letters to choose from are up.
+    fn spelling(&self) -> bool {
+        self.pad && self.letters && self.typing.is_some()
+    }
+
     fn build(&self, session: &Session, settings: &Settings, sound: &Sound) -> Option<Page> {
+        self.page_now(session, settings, sound).map(|p| self.with_letters(p))
+    }
+
+    fn with_letters(&self, mut page: Page) -> Page {
+        if self.spelling() {
+            let mut rows: Vec<Block> = ["1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM.*'"].iter().map(|r| Block::Row(r.chars().map(|c| (c.to_string(), Act::Letter(c), false)).collect())).collect();
+            rows.push(Block::Row(vec![("SPACE".into(), Act::Letter(' '), false), ("RUB OUT".into(), Act::Letter('\u{8}'), false), (if self.typing == Some(Field::Board) { "NEW LINE" } else { "ENTER" }.into(), Act::Letter('\n'), true)]));
+            let at = page.blocks.iter().position(|b| matches!(b, Block::Field { open: true, .. })).map_or(0, |n| n + 1);
+            page.blocks.splice(at..at, rows);
+        }
+        page
+    }
+
+    fn page_now(&self, session: &Session, settings: &Settings, sound: &Sound) -> Option<Page> {
         match self.screen {
-            Screen::None | Screen::Chat => None,
+            Screen::None => None,
+            Screen::Chat => self.spelling().then(|| Page { title: "SAY SOMETHING".into(), blocks: vec![Block::Field { label: "WORDS".into(), text: self.text.clone(), field: Field::Chat, open: true }], ..default() }),
             Screen::Shop => Some(self.shop()),
             Screen::Board(_) => Some(Page {
                 title: "WRITE".into(),
@@ -348,13 +403,13 @@ impl Menu {
         let tab = self.tab.unwrap_or(Tab::Studio);
         let mut tabs: Vec<_> = TABS.iter().map(|(t, name)| (name.to_string(), Act::Go(*t), *t == tab)).collect();
         tabs.insert(0, ("BACK TO THE MUSIC".into(), Act::Close, false));
-        tabs.push(("QUIT".into(), Act::Quit, false));
+        tabs.push((oz_shell::quit_label().into(), Act::Quit, false));
         let guest = session.is_guest();
         let field = |label: &str, text: &str, field: Field| Block::Field { label: label.into(), text: if self.typing == Some(field) { self.text.clone() } else { text.into() }, field, open: self.typing == Some(field) };
         let mut sub = String::new();
         let blocks = match tab {
             Tab::Studio => {
-                sub = "YOUR STUDIO SAVES ITSELF, TAPES AND ALL.".into();
+                sub = "YOUR STUDIO SAVES ITSELF: ROOM, RACKS, CABLES, KNOBS, TAPES AND MIDI LINKS. CTRL + S SAVES RIGHT NOW.".into();
                 let mut out = Vec::new();
                 if guest {
                     out.push(say(format!("YOU ARE VISITING {}.", session.studio.name)));
@@ -362,6 +417,7 @@ impl Menu {
                     out.push(button("LEAVE", "BACK TO YOUR OWN", Act::Shut));
                 } else {
                     out.push(field("THIS ONE", &session.studio.name, Field::Studio));
+                    out.push(button("KEEP A COPY OF HOW IT IS NOW", "THEN GO ON WITHOUT FEAR", Act::Snapshot));
                 }
                 out.push(slider("TEMPO", Dial::Tempo));
                 out.push(head("START A NEW ONE"));
@@ -477,9 +533,26 @@ impl Menu {
             Tab::Settings => vec![
                 head("SOUND"), slider("VOLUME", Dial::Volume), choice("ANSWERS IN", &["3 MS", "6 MS", "12 MS", "24 MS"], settings.buffer, Pick::Buffer), say(format!("{} AT {} HZ. LONGER IS SAFER IF IT CRACKLES. CHANGES WHEN THE GAME NEXT STARTS.", sound.card, sound.sr)),
                 head("PICTURE"), choice("QUALITY", &["LIGHT", "GOOD", "EVERYTHING"], settings.quality, Pick::Quality), slider("HOW WIDE YOU SEE", Dial::Fov), slider("SIZE OF LETTERS", Dial::Size),
-                Block::Row(vec![("FULL SCREEN".into(), Act::Flip(0), settings.fullscreen), ("HINTS".into(), Act::Flip(3), settings.hints)]),
-                head("MOUSE"), slider("SPEED", Dial::Mouse), Block::Row(vec![("UPSIDE DOWN".into(), Act::Flip(1), settings.upside_down)]),
+                Block::Row(vec![("FULL SCREEN".into(), Act::Flip(0), settings.fullscreen), ("STEADY PICTURE (VSYNC)".into(), Act::Flip(5), settings.vsync), ("HINTS".into(), Act::Flip(3), settings.hints)]),
+                head("MIDI KEYBOARDS AND CONTROLLERS"),
+                say(if self.plugged.is_empty() { "NONE PLUGGED IN. THEY CAN BE PLUGGED IN AT ANY TIME.".to_string() } else { self.plugged.join(", ") }),
+                say("KEYS PLAY THE INSTRUMENT YOU LOOK AT OR PLAYED LAST. LOOK AT A KNOB OR SWITCH, PRESS M, AND MOVE A KNOB, FADER OR PAD ON YOUR CONTROLLER: IT FOLLOWS FROM NOW ON. M AT AN INSTRUMENT GIVES IT A KEYBOARD OF ITS OWN. LINKS ARE SAVED WITH THE STUDIO."),
+                button("FORGET ALL LINKS", format!("{} IN THIS STUDIO", session.links.len()), Act::Unlink),
             ],
+            Tab::Controls => {
+                let wait = |pad: bool, n: usize| self.binding == Some((pad, n));
+                let mut out = vec![
+                    head("MOUSE"), slider("SPEED", Dial::Mouse), Block::Row(vec![("UPSIDE DOWN".into(), Act::Flip(1), settings.upside_down)]),
+                    head("CONTROLLER"), slider("SPEED", Dial::PadLook), slider("STICK DEADZONE", Dial::PadDead), slider("RUMBLE", Dial::Rumble), Block::Row(vec![("UPSIDE DOWN".into(), Act::Flip(4), settings.pad_flip)]),
+                    head("KEYS"),
+                ];
+                out.extend(pad::KEYS.iter().enumerate().map(|(n, (k, what))| Block::Button { label: what.to_string(), value: if wait(false, n) { "PRESS A KEY ...".into() } else { Bind::Key(pad::key_of(settings, *k)).name() }, act: Act::Bind(false, n), lit: wait(false, n) }));
+                out.push(head("CONTROLLER BUTTONS"));
+                let hands = pad::Pad::of(settings, self.family);
+                out.extend(pad::JOBS.iter().enumerate().map(|(n, (b, what))| Block::Button { label: what.to_string(), value: if wait(true, n) { "PRESS A BUTTON ...".into() } else { hands.label(*b).into() }, act: Act::Bind(true, n), lit: wait(true, n) }));
+                out.push(Block::Row(vec![("ALL AS IT CAME".into(), Act::AsItCame, false)]));
+                out
+            }
             Tab::Help => HELP.iter().flat_map(|(t, w)| [head(t), say(*w)]).collect(),
         };
         Page { title: TABS.iter().find(|t| t.0 == tab).map_or("", |t| t.1).into(), sub, tabs, blocks, foot: String::new(), wide: false }
@@ -490,6 +563,9 @@ fn dial(what: Dial, room: &Room, session: &Session, settings: &Settings) -> (f32
     let v = match what {
         Dial::Volume => settings.volume,
         Dial::Mouse => settings.mouse,
+        Dial::PadLook => settings.pad_look,
+        Dial::PadDead => settings.pad_dead,
+        Dial::Rumble => settings.rumble,
         Dial::Fov => settings.fov,
         Dial::Size => settings.ui,
         Dial::Width => room.size[0],
@@ -505,7 +581,7 @@ fn dial(what: Dial, room: &Room, session: &Session, settings: &Settings) -> (f32
         Dial::Width | Dial::Height | Dial::Depth => format!("{v:.1} M"),
         Dial::Fov => format!("{v:.0}"),
         Dial::Tempo => format!("{v:.0} BPM"),
-        Dial::Mouse | Dial::Size => format!("X {v:.2}"),
+        Dial::Mouse | Dial::Size | Dial::PadLook => format!("X {v:.2}"),
         _ => format!("{:.0} %", v * 100.0),
     };
     ((v - lo) / (hi - lo), text)
@@ -514,8 +590,8 @@ fn dial(what: Dial, room: &Room, session: &Session, settings: &Settings) -> (f32
 /// Keys, clicks, sliders and typing.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn run(
-    time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut typed: EventReader<KeyboardInput>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>, mut settings: ResMut<Settings>,
-    mut me: ResMut<Me>, mut booth: ResMut<Booth>, mut quality: ResMut<Quality>, mut exit: EventWriter<AppExit>, mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, mut typed: MessageReader<KeyboardInput>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>, mut settings: ResMut<Settings>,
+    mut me: ResMut<Me>, mut booth: ResMut<Booth>, mut quality: ResMut<Quality>, mut exit: MessageWriter<oz_shell::Leave>, midi: Res<crate::midi::Midi>, mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut ui: ParamSet<(Query<(&Interaction, &Does), Changed<Interaction>>, Query<(&Interaction, &Slides, &RelativeCursorPosition)>, Query<(&Fill, &mut Node)>, Query<(&Says, &mut Text)>)>,
 ) {
     let menu = &mut *menu;
@@ -525,11 +601,12 @@ pub fn run(
     let mut acts: Vec<Act> = ui.p0().iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, d)| d.0.clone()).collect();
 
     // Typing.
-    let fresh: Vec<_> = typed.read().filter(|e| e.state.is_pressed()).cloned().collect();
+    let mut fresh: Vec<Key> = typed.read().filter(|e| e.state.is_pressed()).map(|e| e.logical_key.clone()).collect();
+    fresh.append(&mut menu.queue);
     if let Some(field) = menu.typing {
         let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::SuperLeft);
         for e in fresh {
-            match &e.logical_key {
+            match &e {
                 Key::Character(c) if ctrl && c.eq_ignore_ascii_case("v") => menu.text.extend(clipboard::paste().unwrap_or_default().chars().filter(|c| !c.is_control())),
                 Key::Character(c) if !ctrl => menu.text.extend(c.chars().filter(|c| c.is_ascii_graphic())),
                 Key::Space => menu.text.push(' '),
@@ -559,7 +636,14 @@ pub fn run(
             session.act(Op::Write { id, words: menu.text.to_ascii_uppercase() }, sound);
         }
     }
-    if keys.just_pressed(KeyCode::Escape) && menu.busy() {
+    // A controller's bumpers go from tab to tab.
+    if menu.turn != 0 && let Some(p) = &menu.page {
+        let tabs: Vec<_> = p.tabs.iter().filter(|t| !matches!(t.1, Act::Close | Act::Quit)).collect();
+        if let Some(n) = tabs.iter().position(|t| t.2) {
+            acts.push(tabs[(n as i32 + menu.turn as i32).rem_euclid(tabs.len() as i32) as usize].1.clone());
+        }
+    }
+    if (keys.just_pressed(KeyCode::Escape) || mouse.just_pressed(MouseButton::Right)) && menu.busy() {
         if menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat | Field::Board)) { menu.typing = None } else { acts.push(Act::Close) }
         menu.ate = true;
     }
@@ -571,7 +655,7 @@ pub fn run(
     }
 
     for act in acts {
-        if !matches!(act, Act::Type(_)) && menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat | Field::Board)) {
+        if !matches!(act, Act::Type(_) | Act::Letter(_)) && menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat | Field::Board)) {
             menu.commit(session, sound, &mut settings);
         }
         sound.fx(Fx::Tick, None, 0.3);
@@ -583,7 +667,7 @@ pub fn run(
     let mut pulled = None;
     for (i, s, at) in &ui.p1() {
         if *i == Interaction::Pressed && let Some(p) = at.normalized {
-            pulled = Some((s.0, p.x.clamp(0.0, 1.0)));
+            pulled = Some((s.0, (p.x + 0.5).clamp(0.0, 1.0)));
         }
     }
     if let Some((what, k)) = pulled {
@@ -592,6 +676,9 @@ pub fn run(
         match what {
             Dial::Volume => settings.volume = v,
             Dial::Mouse => settings.mouse = v,
+            Dial::PadLook => settings.pad_look = v,
+            Dial::PadDead => settings.pad_dead = v,
+            Dial::Rumble => settings.rumble = v,
             Dial::Fov => settings.fov = v.round(),
             Dial::Size => {}
             Dial::Width => room.size[0] = (v * 5.0).round() / 5.0,
@@ -691,27 +778,34 @@ pub fn run(
             menu.keep(session, sound, false);
         }
     }
-    sound.volume(settings.volume);
+    sound.volume(if menu.leaving { 0.0 } else { settings.volume });
+    if menu.screen == Screen::Main && (now * 2.0) as u32 != ((now - time.delta_secs()) * 2.0) as u32 {
+        menu.plugged = midi.plugged();
+    }
     sound.keep_takes = settings.keep_takes;
     let q = Quality(settings.quality);
     if *quality != q {
         *quality = q;
     }
     if let Ok(mut w) = windows.single_mut() {
-        let mode = if settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        let mode = oz_shell::frame::mode(settings.fullscreen);
         if w.mode != mode {
             w.mode = mode;
+        }
+        let present = if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        if w.present_mode != present {
+            w.present_mode = present;
         }
     }
     if menu.screen == Screen::Shop {
         let first = menu.drawn.as_ref().is_none_or(|p| p.title != "CATALOGUE");
-        let page = menu.shop();
+        let page = menu.with_letters(menu.shop());
         if first || menu.page.as_ref() != Some(&page) {
             let cards: Vec<&'static str> = page.blocks.iter().filter_map(|b| if let Block::Cards(c) = b { Some(c.iter().map(|c| c.key)) } else { None }).flatten().take(48).collect();
             booth.want(cards.into_iter());
         }
         menu.page = Some(page);
-    } else if matches!(menu.screen, Screen::Main | Screen::Board(_)) || menu.page.is_some() {
+    } else if matches!(menu.screen, Screen::Main | Screen::Board(_) | Screen::Chat) || menu.page.is_some() {
         // (Lists come from the disk: not every frame.)
         if menu.drawn.is_none() != menu.page.is_none() || (now * 6.0) as u32 != ((now - time.delta_secs()) * 6.0) as u32 || !ui.p0().is_empty() || menu.screen == Screen::None || menu.typing.is_some() || menu.page.is_none() {
             menu.page = menu.build(session, &settings, sound);
@@ -736,11 +830,32 @@ impl Menu {
         }
     }
 
-    fn act(&mut self, act: Act, session: &mut Session, sound: &mut Sound, settings: &mut Settings, me: &mut Me, exit: &mut EventWriter<AppExit>) {
+    fn act(&mut self, act: Act, session: &mut Session, sound: &mut Sound, settings: &mut Settings, me: &mut Me, exit: &mut MessageWriter<oz_shell::Leave>) {
         let asked = self.sure.take();
         match act {
             Act::Close => self.close(),
             Act::Wipe => self.text.clear(),
+            Act::Letter(c) => self.queue.push(match c { ' ' => Key::Space, '\u{8}' => Key::Backspace, '\n' => Key::Enter, c => Key::Character(c.to_string().into()) }),
+            Act::Bind(pad, n) => self.binding = Some((pad, n)),
+            Act::AsItCame => {
+                (settings.pad_map, settings.key_map) = (String::new(), vec![]);
+                settings.save();
+            }
+            Act::Unlink => {
+                session.links.clear();
+                session.edits += 1;
+            }
+            Act::Snapshot => {
+                let mut s = session.studio.clone();
+                s.apply(&Op::Name(format!("{} COPY", s.name.chars().take(19).collect::<String>())));
+                let slug = save::new_slug(&s.name);
+                self.keep(session, sound, true);
+                save::store(&slug, &Studio { playing: false, ..s });
+                save::store_links(&slug, &session.links);
+                let reels = session.studio.things.keys().filter_map(|id| Some((*id, sound.reel(*id)?))).collect();
+                save::store_tapes(&slug, reels);
+                session.notes.push("A COPY IS WITH YOUR STUDIOS".into());
+            }
             Act::Go(tab) => {
                 self.tab = Some(tab);
                 self.typing = None;
@@ -770,6 +885,7 @@ impl Menu {
             }
             Act::Type(f) => {
                 self.typing = Some(f);
+                self.letters = true;
                 self.text = match f { Field::Name => settings.name.clone(), Field::Studio => session.studio.name.clone(), _ => String::new() };
             }
             Act::New(n) => {
@@ -835,7 +951,7 @@ impl Menu {
             }
             Act::Pick(what, n) => self.pick(what, n, session, sound, settings),
             Act::Flip(n) => {
-                let v = match n { 0 => &mut settings.fullscreen, 1 => &mut settings.upside_down, 2 => &mut settings.keep_takes, _ => &mut settings.hints };
+                let v = match n { 0 => &mut settings.fullscreen, 1 => &mut settings.upside_down, 2 => &mut settings.keep_takes, 4 => &mut settings.pad_flip, 5 => &mut settings.vsync, _ => &mut settings.hints };
                 *v = !*v;
                 settings.save();
             }
@@ -868,7 +984,8 @@ impl Menu {
                 self.keep(session, sound, true);
                 session.shut("THE HOST WENT HOME");
                 settings.save();
-                exit.write(AppExit::Success);
+                self.leaving = true;
+                exit.write(oz_shell::Leave::Home);
             }
         }
     }
@@ -921,7 +1038,7 @@ fn copied(text: Option<String>, session: &mut Session) {
 }
 
 /// The window was closed: everything is kept.
-pub fn goodbye(mut closed: EventReader<bevy::window::WindowCloseRequested>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, sound: Res<Sound>) {
+pub fn goodbye(mut closed: MessageReader<bevy::window::WindowCloseRequested>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, sound: Res<Sound>) {
     if closed.read().next().is_some() {
         menu.keep(&session, &sound, true);
         session.shut("THE HOST WENT HOME");

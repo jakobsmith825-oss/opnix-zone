@@ -103,6 +103,10 @@ pub struct Rules {
     /// helicopter, round after round (see `extraction`). Set together with `hunt`.
     #[serde(default)]
     pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    #[serde(default)]
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
@@ -149,6 +153,12 @@ pub struct MatchState {
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     #[serde(default)]
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    #[serde(default)]
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    #[serde(default)]
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -195,6 +205,9 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    #[serde(default)]
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -306,6 +319,8 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
 }
@@ -355,14 +370,14 @@ pub enum LobbyAction {
     Observe,
 }
 
-#[derive(Event, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct CommandEvent {
     pub player: u8,
     pub command: PlayerCommand,
 }
 
 /// One-shot presentation cues. Emitted by the authority, replayed on every client.
-#[derive(Event, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Message, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FxEvent {
     /// A shot or beam. `by` is a player id, or 255 for turrets.
     /// `local` marks a shot the client predicted itself; the host never sets it.
@@ -386,6 +401,8 @@ pub enum FxEvent {
         head: bool,
         blast: bool,
     },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak {
         player: u8,

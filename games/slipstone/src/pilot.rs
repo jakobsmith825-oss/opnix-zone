@@ -2,7 +2,10 @@
 //! player has. It proves every campaign level can be finished, sets the times to beat, and is
 //! the "house" ghost you race.
 
-use crate::physics::{Course, DT, Drive, Event, HZ, RADIUS, Runner, World, laser_on};
+use crate::{
+    physics::{Course, DT, Drive, Event, HZ, RADIUS, Runner, World, laser_on},
+    twist::{Drum, SLICES, Sieve, Slice},
+};
 use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -27,6 +30,10 @@ pub enum Act {
     Blink(usize),
     /// Use the power-up held.
     Power,
+    /// Roll through turning tube `.0` to here, round its holes.
+    Weave(usize),
+    /// Find a gap in trapdoor floor `.0`, whose middle this is, and drop through it.
+    Sink(usize),
     /// Aim at the next point in a straight line, ignoring how far off the track it is (loops, flight).
     Fly,
 }
@@ -90,6 +97,13 @@ impl<'a> Pilot<'a> {
             let gap = flat(way.at - me.pos);
             let passed = leg.length() > 0.5 && gap.dot(leg.normalize()) < 0.0 && gap.length() < 6.0;
             let level = (me.pos.y - way.at.y).abs() < 4.0;
+            if let Act::Sink(_) = way.act {
+                if me.pos.y > way.at.y - 0.2 {
+                    break;
+                }
+                self.next += 1;
+                continue;
+            }
             if !self.waiting {
                 if !(level && (gap.length() < 0.9 || passed)) {
                     break;
@@ -170,6 +184,14 @@ impl<'a> Pilot<'a> {
             drive.dir = ((gap * 2.5 - flat(me.vel)) * 0.4).clamp_length_max(1.0);
             return drive;
         }
+        if let Act::Weave(piece) = way.act {
+            self.weave(&Drum::new(course.piece(piece)), wish, world.time(), me, &mut drive);
+            return drive;
+        }
+        if let Act::Sink(piece) = way.act {
+            sink(&Sieve::new(course.piece(piece)), world.time(), me, &mut drive);
+            return drive;
+        }
         if way.act != Act::Fly {
             // Follow the line, looking further ahead the faster we go.
             let leg = flat(way.at - from);
@@ -200,6 +222,63 @@ impl<'a> Pilot<'a> {
             drive.jump = true;
         }
         drive
+    }
+}
+
+/// Toward the nearest gap that can be reached without crossing anything hot.
+fn sink(floor: &Sieve, time: f32, me: &Runner, drive: &mut Drive) {
+    let local = me.pos - floor.at;
+    let round = local.x.atan2(-local.z);
+    let mine = floor.slice(me.pos, time) as i32;
+    let mut best: Option<(f32, f32)> = None;
+    for way in [-1, 1] {
+        for k in 0..SLICES {
+            let at = (mine + way * k).rem_euclid(SLICES) as usize;
+            if floor.slices[at] == Slice::Hot && k > 0 {
+                break;
+            }
+            if floor.slices[at] == Slice::Gap {
+                // (Two slices make a gap: on into the middle of it.)
+                let turn = (floor.middle(at, time) - round + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                let turn = if k > 3 && turn.signum() != way as f32 { turn + way as f32 * std::f32::consts::TAU } else { turn } + way as f32 * 0.15;
+                if best.is_none_or(|(b, _)| turn.abs() < b) {
+                    best = Some((turn.abs(), turn));
+                }
+                break;
+            }
+        }
+    }
+    let turn = best.map_or(0.6, |b| b.1).clamp(-0.7, 0.7);
+    let ring = floor.radius * 0.62;
+    let to = Sieve::point(round + turn, ring, 0.0) - local;
+    let carried = (Vec3::Y * floor.rate).cross(local);
+    let want = (Vec2::new(to.x, to.z) * 3.5).clamp_length_max(7.0) + Vec2::new(carried.x, carried.z);
+    drive.dir = ((want - me.vel.xz()) * 0.35).clamp_length_max(1.0);
+}
+
+impl Pilot<'_> {
+    /// Along a turning tube by the line with the fewest holes in it.
+    fn weave(&mut self, tube: &Drum, wish: f32, time: f32, me: &Runner, drive: &mut Drive) {
+        let (along, round, _) = tube.place(me.pos);
+        let home = tube.pose(0.0).rotation;
+        let (ahead, right) = (home * Vec3::NEG_Z, home * Vec3::X);
+        let speed = me.vel.dot(ahead).max(4.0);
+        let hole = |to: f32, t: f32| {
+            let at = round + (to - round) * (t / 0.45).min(1.0);
+            let on = along + speed * t;
+            let wide = 0.55 / tube.radius;
+            [(0.0, 0.0), (0.55, 0.0), (-0.55, 0.0), (0.0, wide), (0.0, -wide)].iter().any(|(a, r)| tube.open(on + a, at + r, time + t))
+        };
+        let cost = |to: f32| {
+            let holes: f32 = (0..14).map(|i| i as f32 * 0.09).filter(|t| hole(to, *t)).map(|t| 10.0 / (t + 0.25)).sum();
+            holes + to.abs() * 1.5 + (to - round).abs()
+        };
+        let to = (-7..=7).map(|i| i as f32 * 0.12).min_by(|a, b| cost(*a).total_cmp(&cost(*b))).unwrap_or(0.0);
+        // Over what cannot be gone round.
+        drive.jump = me.on_ground && (hole(to, 0.12) || hole(round, 0.12)) && self.stuck == 0;
+        let aside = (to.sin() - round.sin()) * tube.radius;
+        let want = ahead * wish + right * (aside * 4.0).clamp(-8.0, 8.0);
+        drive.dir = ((want.xz() - me.vel.xz()) * 0.35).clamp_length_max(1.0);
     }
 }
 

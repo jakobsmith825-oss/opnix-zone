@@ -2,14 +2,14 @@
 //! perk and a piece of gear, edited on one screen with the gun turning
 //! beside the lists.
 //!
-//! * **In the lobby** every class can be edited. Pick a class on the left,
-//!   a tab (primary, secondary, perk, gear) along the top - LB / RB or
-//!   PgUp / PgDn step through them - then a weapon from the list. The
-//!   attachment rows step through the parts that fit with left / right
-//!   (d-pad, stick or arrow keys), and the gun on the stage and the stat
-//!   bars update as you browse, before you commit. B / Esc backs out one
-//!   column at a time.
-//! * **During a match** the classes are locked: you can only choose which
+//! * **In the lobby** every class can be edited. The five classes are tabs along
+//!   the top (LB / RB, Q / E); below them is everything the class carries, one
+//!   card per slot. Guns are one list, with chips to show only one kind;
+//!   attachments are a card per slot that opens the list of parts that fit,
+//!   each with what it makes better and worse, or a whole build in one press.
+//!   The gun on the stage and the stat bars show whatever the cursor is on
+//!   before you commit. B / Esc / right click goes back a page.
+//! * **During a ranked match** the classes are locked: you can only choose which
 //!   one to spawn with next (L / D-pad down opens the picker).
 //!
 //! Classes are saved in the settings file. The chosen class goes to the
@@ -42,22 +42,110 @@ pub struct Class {
     pub tab: u8,
     /// Which page of the armory is showing.
     pub page: Page,
-    /// The kind of gun being browsed (`GunClass` as a number).
+    /// The kind of gun being browsed (`GunClass` as a number), or [`ALL_KINDS`].
     pub kind: u8,
+    /// The attachment slot whose parts are listed.
+    pub slot: u8,
     loaded: bool,
 }
 
-/// The armory shows one thing at a time and drills down: pick a class, then one of its
-/// slots, then what goes in it, then (for a gun) its attachments. B / Esc goes back up.
+/// Where in the armory we are. B / Esc goes back up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
+    /// Everything the class carries, one card per slot (or, when classes are locked, the
+    /// list of classes to spawn with).
     #[default]
-    Classes,
     Class,
-    /// For a gun slot: pistols, SMGs, rifles... then the guns of that kind.
-    Kind,
+    /// What can go in a slot.
     Pick,
+    /// A gun's attachment slots.
     Parts,
+    /// The parts that fit one attachment slot.
+    Options,
+}
+
+/// No filter on the kind of gun.
+const ALL_KINDS: u8 = u8::MAX;
+
+/// Ready-made sets of attachments: name, what it is for.
+pub const BUILDS: [(&str, &str); 4] = [
+    ("CLOSE UP", "QUICK TO RAISE AND TIGHT FROM THE HIP, FOR ROOMS AND CORNERS."),
+    ("LONG RANGE", "FAR REACHING AND STEADY, WITH A MAGNIFIED SIGHT WHERE ONE FITS."),
+    ("QUIET", "SUPPRESSED: STAYS OFF ENEMY RADAR, AND HANDLES WELL."),
+    ("STANDARD", "THE GUN AS IT COMES."),
+];
+
+/// The parts of a ready-made build: slot by slot, what suits it best of what is `open`.
+fn build_parts(def: &WeaponDef, content: &Content, build: u8, open: impl Fn(usize, usize) -> bool) -> [u8; SLOT_COUNT] {
+    let mut parts = def.defaults;
+    if build as usize >= BUILDS.len() - 1 {
+        return parts;
+    }
+    let score = |parts: [u8; SLOT_COUNT]| {
+        let r = resolve(def, &WeaponState { equipped: parts, ..default() }, &content.attachments);
+        let ln = |v: f32| v.max(0.001).ln();
+        let common = ln(r.damage) - ln(r.interval) * 0.5 - ln(r.recoil) * 0.5 - ln(r.reload) * 0.3 + ln(f32::from(r.mag)) * 0.2 + (r.burn + r.frost) * 0.01;
+        common
+            + match build {
+                0 => ln(r.handling) * 2.6 - ln(r.spread) * 1.3 - if r.scope > 0 { 2.0 } else { 0.0 },
+                1 => ln(r.range) * 1.6 - ln(r.recoil) * 0.9 - ln(r.spread * r.ads_spread) * 0.8 + ln(r.handling) * 0.3 + if r.ads_fov < 45.0 && !matches!(def.class, oz_core::arsenal::GunClass::Pistol | oz_core::arsenal::GunClass::Shotgun) { 0.5 } else { 0.0 },
+                _ => ln(r.handling) * 1.4 - ln(r.recoil) * 0.4 + if r.quiet { 4.0 } else { 0.0 } - if r.scope > 0 { 0.6 } else { 0.0 },
+            }
+    };
+    for slot in 0..SLOT_COUNT {
+        let best = options(def, &content.attachments, slot).into_iter().filter(|(i, ..)| open(slot, *i)).map(|(i, ..)| {
+            let mut with = parts;
+            with[slot] = i as u8;
+            (i as u8, score(with))
+        });
+        if let Some((i, _)) = best.max_by(|a, b| a.1.total_cmp(&b.1)) {
+            parts[slot] = i;
+        }
+    }
+    parts
+}
+
+/// What fitting `variant` changes against the slot's standard part: (words, is it good).
+fn effects(def: &WeaponDef, content: &Content, parts: [u8; SLOT_COUNT], slot: usize, variant: u8) -> Vec<(String, bool)> {
+    let with = |v: u8| {
+        let mut p = parts;
+        p[slot] = v;
+        resolve(def, &WeaponState { equipped: p, ..default() }, &content.attachments)
+    };
+    let (a, b) = (with(0), with(variant));
+    let mut out = Vec::new();
+    if b.scope > a.scope {
+        out.push(("MAGNIFIED".to_string(), true));
+    }
+    if b.quiet && !a.quiet {
+        out.push(("OFF RADAR".to_string(), true));
+    }
+    if b.pierce && !a.pierce {
+        out.push(("PIERCES".to_string(), true));
+    }
+    // (name, before, after, more is better)
+    for (name, x, y, more) in [
+        ("DAMAGE", a.damage * f32::from(a.pellets), b.damage * f32::from(b.pellets), true),
+        ("RANGE", a.range, b.range, true),
+        ("RECOIL", a.recoil, b.recoil, false),
+        ("HIP SPREAD", a.spread, b.spread, false),
+        ("AIMED SPREAD", a.ads_spread, b.ads_spread, false),
+        ("HANDLING", a.handling, b.handling, true),
+        ("RELOAD TIME", a.reload, b.reload, false),
+        ("ROUNDS", f32::from(a.mag), f32::from(b.mag), true),
+    ] {
+        let change = (y / x.max(0.0001) - 1.0) * 100.0;
+        if change.abs() >= 2.0 {
+            out.push((format!("{change:+.0}% {name}"), (change > 0.0) == more));
+        }
+    }
+    let kg = b.weight - a.weight;
+    if kg.abs() >= 0.1 {
+        out.push((format!("{kg:+.1} KG"), kg < 0.0));
+    }
+    // The good first.
+    out.sort_by_key(|(_, good)| !good);
+    out
 }
 
 impl Default for Class {
@@ -73,8 +161,10 @@ impl Default for Class {
             ],
             active: 0,
             tab: 0,
-            page: Page::Classes,
-            kind: 0, loaded: false,
+            page: Page::Class,
+            kind: ALL_KINDS,
+            slot: 0,
+            loaded: false,
         }
     }
 }
@@ -230,12 +320,12 @@ fn load(mut class: ResMut<Class>, settings: Res<Settings>, (content, catalog): (
 }
 
 fn toggle(controls: Res<Controls>, rules: Res<Rules>, state: Res<MatchState>, mut screen: ResMut<Screen>, mut request: ResMut<FocusRequest>, mut class: ResMut<Class>) {
-    if controls.loadout && rules.pvp && *screen == Screen::None && state.phase == Phase::Live {
+    if controls.loadout && rules.pvp && !rules.extract && *screen == Screen::None && state.phase == Phase::Live {
         *screen = Screen::Loadout;
         request.0 = Some(Act::ClassPick(class.active as u8));
     }
-    if *screen != Screen::Loadout && class.page != Page::Classes {
-        class.page = Page::Classes;
+    if *screen != Screen::Loadout && class.page != Page::Class {
+        class.page = Page::Class;
     }
 }
 
@@ -247,7 +337,7 @@ fn editable(state: &MatchState, ranked: bool) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn armory_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut class: ResMut<Class>,
     mut dirty: ResMut<UiDirty>,
@@ -256,16 +346,17 @@ fn armory_actions(
     (content, career, rules, catalog): (Res<Content>, Res<crate::career::Career>, Res<Rules>, Res<ArmoryCatalog>),
     state: Res<MatchState>,
     mut players: Query<(&Player, &mut PlayerInput), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
+    focused: Res<Focused>,
 ) {
     if *screen != Screen::Loadout {
         return;
     }
     let rules = state.selected_rules(&rules);
     if !rules.pvp {
-        class.page = Page::Classes;
+        class.page = Page::Class;
         *screen = Screen::Lobby;
         return;
     }
@@ -286,7 +377,7 @@ fn armory_actions(
             orders.write(CommandEvent { player: player.id, command: PlayerCommand::Loadout(loadout) });
             input.weapon = loadout.primary;
         }
-        class.page = Page::Classes;
+        class.page = Page::Class;
         save(class, settings);
         *screen = if state.phase == Phase::Lobby { Screen::Lobby } else { Screen::None };
     };
@@ -302,27 +393,66 @@ fn armory_actions(
                     return;
                 }
                 class.page = Page::Class;
-                request.0 = Some(Act::ArmoryTab(0));
+                request.0 = Some(Act::ClassPick(class.active as u8));
                 changed = true;
                 dirty.0 = true;
             }
             Act::ArmoryTab(tab) if edit => {
                 class.tab = (*tab).min(TABS.len() as u8 - 1);
-                open_tab(&mut class, content, &mut request);
+                open_tab(&mut class, &mut request);
                 dirty.0 = true;
             }
-            Act::Tab(step) if edit && matches!(class.page, Page::Kind | Page::Pick | Page::Parts) => {
-                class.tab = (class.tab as i32 + step).rem_euclid(TABS.len() as i32) as u8;
-                open_tab(&mut class, content, &mut request);
+            // The bumpers turn whatever row of tabs is on screen: classes, kinds of gun, or
+            // attachment slots.
+            Act::Tab(step) if edit => {
+                match class.page {
+                    Page::Class => {
+                        class.active = (class.active as i32 + step).rem_euclid(CLASS_COUNT as i32) as usize;
+                        request.0 = Some(match focused.0.clone() {
+                            Some(act @ (Act::ArmoryTab(_) | Act::ArmoryParts(_))) => act,
+                            _ => Act::ClassPick(class.active as u8),
+                        });
+                        changed = true;
+                    }
+                    Page::Pick if class.tab <= 1 => {
+                        let kinds: Vec<u8> = std::iter::once(ALL_KINDS).chain(kinds_for(content, class.tab)).collect();
+                        let at = kinds.iter().position(|k| *k == class.kind).unwrap_or(0) as i32;
+                        class.kind = kinds[(at + step).rem_euclid(kinds.len() as i32) as usize];
+                        request.0 = Some(first_shown(&class, content));
+                    }
+                    Page::Options => {
+                        let (weapon, parts) = class.weapon(class.tab.min(1));
+                        if let Some(def) = content.weapons.get(weapon as usize) {
+                            let slots: Vec<u8> = (0..SLOT_COUNT as u8).filter(|s| options(def, &content.attachments, *s as usize).len() > 1).collect();
+                            let at = slots.iter().position(|s| *s == class.slot).unwrap_or(0) as i32;
+                            if !slots.is_empty() {
+                                class.slot = slots[(at + step).rem_euclid(slots.len() as i32) as usize];
+                                request.0 = Some(Act::ArmoryFit(class.slot, parts[class.slot as usize]));
+                            }
+                        }
+                    }
+                    _ => continue,
+                }
                 dirty.0 = true;
             }
             Act::ArmoryKind(kind) if edit => {
                 class.kind = *kind;
-                class.page = Page::Pick;
-                let (held, _) = class.weapon(class.tab.min(1));
-                let first = content.weapons.iter().position(|w| w.frame.is_some() && w.class as u8 == *kind).unwrap_or(0) as u8;
-                let in_kind = content.weapons.get(held as usize).is_some_and(|w| w.class as u8 == *kind);
-                request.0 = Some(Act::ArmoryItem(if in_kind { held } else { first }));
+                request.0 = Some(Act::ArmoryKind(*kind));
+                dirty.0 = true;
+            }
+            Act::ArmoryParts(side) if edit => {
+                class.tab = (*side).min(1);
+                class.page = Page::Parts;
+                let (weapon, _) = class.weapon(class.tab);
+                let first = content.weapons.get(weapon as usize).and_then(|def| (0..SLOT_COUNT).find(|s| options(def, &content.attachments, *s).len() > 1)).unwrap_or(0);
+                request.0 = Some(Act::ArmorySlot(first as u8));
+                dirty.0 = true;
+            }
+            Act::ArmorySlot(slot) if edit => {
+                class.slot = (*slot).min(SLOT_COUNT as u8 - 1);
+                class.page = Page::Options;
+                let (_, parts) = class.weapon(class.tab.min(1));
+                request.0 = Some(Act::ArmoryFit(class.slot, parts[class.slot as usize]));
                 dirty.0 = true;
             }
             Act::ArmoryItem(item) if edit => {
@@ -350,9 +480,9 @@ fn armory_actions(
                             slot.secondary = *item
                         }
                         slot.parts = Some(parts);
-                        // On to the attachments for this gun.
-                        class.page = Page::Parts;
-                        request.0 = Some(Act::ArmoryPart(0, 1));
+                        // Chosen: back to the class, on the attachments for this gun.
+                        class.page = Page::Class;
+                        request.0 = Some(Act::ArmoryParts(tab));
                     }
                     2 | 3 => {
                         if tab == 2 {
@@ -388,32 +518,44 @@ fn armory_actions(
                 changed = true;
                 dirty.0 = true;
             }
-            Act::ArmoryPart(part, step) if edit => {
+            Act::ArmoryFit(..) | Act::ArmoryBuild(_) if edit => {
                 let side = class.tab.min(1) as usize;
                 let (weapon, mut parts) = class.weapon(side as u8);
                 let Some(def) = content.weapons.get(weapon as usize) else {
                     continue;
                 };
-                // Only what this gun's kills have unlocked.
-                let choices: Vec<_> = options(def, &content.attachments, *part as usize).into_iter().filter(|(i, ..)| !rules.ranked || career.part_unlocked(def, content, weapon, *part as usize, *i as u8)).collect();
-                if choices.len() > 1 {
-                    let at = choices.iter().position(|(i, ..)| *i == parts[*part as usize] as usize).unwrap_or(0) as i32;
-                    parts[*part as usize] = choices[(at + step).rem_euclid(choices.len() as i32) as usize].0 as u8;
-                    let slot = &mut class.slots[active];
-                    let mut all = slot.parts.unwrap_or_default();
-                    all[side] = parts;
-                    slot.parts = Some(all);
-                    changed = true;
-                    dirty.0 = true;
+                // Ranked: only what this gun's kills have unlocked.
+                let open = |slot: usize, variant: usize| !ranked || career.part_unlocked(def, content, weapon, slot, variant as u8);
+                match act {
+                    Act::ArmoryFit(slot, variant) => {
+                        let fits = options(def, &content.attachments, *slot as usize).iter().any(|(i, ..)| *i == *variant as usize);
+                        if !fits || !open(*slot as usize, *variant as usize) {
+                            sounds.write(crate::fx::PlaySfx::ui(Sfx::UiDeny));
+                            continue;
+                        }
+                        parts[*slot as usize] = *variant;
+                        class.page = Page::Parts;
+                        request.0 = Some(Act::ArmorySlot(*slot));
+                    }
+                    Act::ArmoryBuild(build) => {
+                        parts = build_parts(def, content, *build, open);
+                        request.0 = Some(act.clone());
+                    }
+                    _ => {}
                 }
+                let slot = &mut class.slots[active];
+                let mut all = slot.parts.unwrap_or_default();
+                all[side] = parts;
+                slot.parts = Some(all);
+                changed = true;
+                dirty.0 = true;
             }
-            Act::Back if edit && class.page != Page::Classes => {
+            Act::Back if edit && class.page != Page::Class => {
                 // Up one page, landing on what we came from.
                 let (page, focus) = match class.page {
-                    Page::Parts => (Page::Pick, tab_focus(&class)),
-                    Page::Pick if class.tab <= 1 => (Page::Kind, Act::ArmoryKind(class.kind)),
-                    Page::Pick | Page::Kind => (Page::Class, Act::ArmoryTab(class.tab)),
-                    _ => (Page::Classes, Act::ClassPick(class.active as u8)),
+                    Page::Options => (Page::Parts, Act::ArmorySlot(class.slot)),
+                    Page::Parts => (Page::Class, Act::ArmoryParts(class.tab)),
+                    _ => (Page::Class, Act::ArmoryTab(class.tab)),
                 };
                 class.page = page;
                 request.0 = Some(focus);
@@ -431,18 +573,27 @@ fn armory_actions(
     }
 }
 
-/// Opens the current tab: guns start at their kinds (on the kind of the gun held now),
-/// everything else at its list.
-fn open_tab(class: &mut Class, content: &Content, request: &mut FocusRequest) {
-    if class.tab <= 1 {
-        let (held, _) = class.weapon(class.tab);
-        class.kind = content.weapons.get(held as usize).map_or(0, |w| w.class as u8);
-        class.page = Page::Kind;
-        request.0 = Some(Act::ArmoryKind(class.kind));
-    } else {
-        class.page = Page::Pick;
-        request.0 = Some(tab_focus(class));
+/// Opens the current tab's list, on what the slot holds now.
+fn open_tab(class: &mut Class, request: &mut FocusRequest) {
+    class.kind = ALL_KINDS;
+    class.page = Page::Pick;
+    request.0 = Some(tab_focus(class));
+}
+
+/// The kinds of gun the primary (0) or secondary (1) slot takes, in list order.
+fn kinds_for(content: &Content, tab: u8) -> impl Iterator<Item = u8> {
+    GUN_KINDS.into_iter().filter(move |kind| kind.secondary() == (tab == 1) && content.weapons.iter().any(|w| w.frame.is_some() && w.class == *kind)).map(|k| k as u8)
+}
+
+/// Where the cursor goes when the gun list is filtered: the gun held, if it is still
+/// listed, else the first one.
+fn first_shown(class: &Class, content: &Content) -> Act {
+    let (held, _) = class.weapon(class.tab.min(1));
+    let listed = |i: u8| class.kind == ALL_KINDS || content.weapons.get(i as usize).is_some_and(|w| w.class as u8 == class.kind);
+    if listed(held) {
+        return Act::ArmoryItem(held);
     }
+    Act::ArmoryItem((0..content.weapons.len() as u8).find(|i| is_gun(content, *i) && listed(*i)).unwrap_or(held))
 }
 
 /// Where focus goes when a slot's list opens: the item it holds now.
@@ -467,7 +618,7 @@ fn send_class(
     rules: Res<Rules>,
     (content, career): (Res<Content>, Res<crate::career::Career>),
     players: Query<(Entity, &Player), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut sent: Local<Option<(Entity, Loadout)>>,
 ) {
     let Ok((entity, player)) = players.single() else {
@@ -551,7 +702,7 @@ fn armory_panel(scroll: bool) -> impl Bundle {
             ..default()
         },
         BackgroundColor(Color::srgba(0.02, 0.045, 0.065, 0.9)),
-        BorderColor(ui::ACCENT),
+        BorderColor::all(ui::ACCENT),
     )
 }
 
@@ -625,7 +776,7 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
     let content = catalog.content(&content);
     let ranked = state.selected_rules(&rules).ranked;
     let edit = editable(&state, ranked);
-    let page = if edit { class.page } else { Page::Classes };
+    let page = if edit { class.page } else { Page::Class };
     let c = class.slots[class.active];
     let (division, points) = career.division();
     let rank_summary = format!("LEVEL {}  ({:.0}%)      RANK {division} {points}", career.level(), career.progress() * 100.0);
@@ -634,145 +785,196 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
     let career = &career;
     let mut order = Order::default();
     let order = &mut order;
-    let gun_page = matches!(page, Page::Kind | Page::Pick | Page::Parts) && class.tab <= 1;
+    let pad = controls.gamepad;
+    let full = Val::Percent(100.0);
+    let (weapon, parts) = class.weapon(class.tab.min(1));
+    let held_def = content.weapons.get(weapon as usize);
+    let fitted_name = |def: &WeaponDef, parts: [u8; SLOT_COUNT], s: usize| options(def, &content.attachments, s).into_iter().find(|(i, ..)| *i == parts[s] as usize).map_or("-", |(_, n, ..)| n);
 
     ui::root(&mut commands, 0.0).with_children(|root| {
-        // Where we are: ARMORY > ASSAULT > PRIMARY > ATTACHMENTS.
-        root.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(14.0), flex_direction: FlexDirection::Column, ..default() }).with_children(|top| {
-            ui::label(top, "ARMORY", 36.0, ui::TEXT);
-            let mut trail = vec![if edit { "CLASSES".to_string() } else { "SELECT A CLASS FOR YOUR NEXT LIFE".to_string() }];
-            if page != Page::Classes {
-                trail.push(format!("{}  {}", class.active + 1, CLASS_NAMES[class.active]));
-            }
-            if matches!(page, Page::Kind | Page::Pick | Page::Parts) {
-                trail.push(TABS[class.tab as usize].to_string());
-            }
-            if matches!(page, Page::Pick | Page::Parts) && class.tab <= 1 {
-                trail.push(kind_name(class.kind).to_string());
-            }
-            if page == Page::Parts {
-                trail.push("ATTACHMENTS".to_string());
-            }
-            ui::label(top, format!(">  {}", trail.join("  >  ")), 17.0, ui::ACCENT);
-            ui::label(top, rank_summary, 13.0, ui::DIM);
+        // The title, and the five classes as tabs.
+        root.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), right: Val::Px(24.0), top: Val::Px(12.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), ..default() }).with_children(|top| {
+            top.spawn(Node { column_gap: Val::Px(20.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|line| {
+                ui::label(line, "ARMORY", 34.0, ui::TEXT);
+                ui::label(line, if edit { rank_summary } else { "RANKED: PICK THE CLASS FOR YOUR NEXT LIFE. EDIT THEM IN THE LOBBY.".into() }, 13.0, ui::DIM);
+            });
+            top.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() }).with_children(|tabs| {
+                let turns_classes = page == Page::Class && edit;
+                if turns_classes {
+                    ui::keycap(tabs, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
+                }
+                for (i, name) in CLASS_NAMES.iter().enumerate() {
+                    ui::slim(tabs, order, format!("{}  {name}", i + 1), Act::ClassPick(i as u8), None, i == class.active, Val::Auto);
+                }
+                if turns_classes {
+                    ui::keycap(tabs, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
+                }
+            });
         });
 
         root.spawn(Node {
-            position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(108.0), bottom: Val::Px(66.0),
-            width: Val::Percent(44.0), min_width: Val::Px(280.0), max_width: Val::Px(590.0),
-            flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default()
+            position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(104.0), bottom: Val::Px(62.0),
+            width: Val::Percent(42.0), min_width: Val::Px(300.0), max_width: Val::Px(560.0), ..default()
         }).with_children(|column| {
             column.spawn((armory_panel(true), ArmoryList, bevy::ui::RelativeCursorPosition::default())).with_children(|panel| { match page {
-                Page::Classes => {
-                    heading(panel, "CLASSES");
-                    for (i, name) in CLASS_NAMES.iter().enumerate() {
-                        ui::slim(panel, order, format!("{}   {name}", i + 1), Act::ClassPick(i as u8), None, i == class.active, Val::Percent(100.0));
-                    }
-                    if !edit {
-                        ui::label(panel, "RANKED: CLASSES ARE LOCKED DURING A MATCH. EDIT THEM IN THE LOBBY.", 13.0, ui::DIM);
-                    }
-                }
                 Page::Class => {
-                    heading(panel, CLASS_NAMES[class.active]);
-                    for (t, name) in TABS.iter().enumerate() {
-                        ui::slim(panel, order, format!("{name:<11}{}", slot_value(content, &c, t as u8)), Act::ArmoryTab(t as u8), None, false, Val::Percent(100.0));
-                    }
-                }
-                Page::Kind => {
-                    heading(panel, format!("CHOOSE {}", TABS[class.tab as usize]));
-                    let (held, _) = class.weapon(class.tab.min(1));
-                    let held_kind = content.weapons.get(held as usize).map(|w| w.class as u8);
-                    // The primary tab lists primaries; the secondary tab sidearms and launchers.
-                    for kind in GUN_KINDS.into_iter().filter(|kind| kind.secondary() == (class.tab == 1)) {
-                        let count = content.weapons.iter().filter(|w| w.frame.is_some() && w.class == kind).count();
-                        if count == 0 {
+                    for t in 0..TABS.len() as u8 {
+                        // What is in the slot, its name over it.
+                        let head = |card: &mut ChildSpawnerCommands| {
+                            ui::label(card, TABS[t as usize], 12.0, ui::ACCENT);
+                            ui::label(card, slot_value(content, &c, t), 18.0, ui::TEXT);
+                        };
+                        if !edit {
+                            panel.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)), ..default() }).with_children(head);
                             continue;
                         }
-                        let mark = if held_kind == Some(kind as u8) { "   <" } else { "" };
-                        ui::slim(panel, order, format!("{:<10}{count:>2} GUNS{mark}", kind.name()), Act::ArmoryKind(kind as u8), None, held_kind == Some(kind as u8), Val::Percent(100.0));
+                        ui::card(panel, order, Act::ArmoryTab(t), full, head);
+                        if t <= 1 {
+                            // Its attachments, indented under it.
+                            let (weapon, parts) = class.weapon(t);
+                            let Some(def) = content.weapons.get(weapon as usize) else { continue };
+                            let slots = (0..SLOT_COUNT).filter(|s| options(def, &content.attachments, *s).len() > 1).count();
+                            let on: Vec<&str> = (0..SLOT_COUNT).filter(|s| parts[*s] != 0).map(|s| fitted_name(def, parts, s)).collect();
+                            panel.spawn(Node { width: full, padding: UiRect::left(Val::Px(26.0)), margin: UiRect::bottom(Val::Px(5.0)), flex_shrink: 0.0, ..default() }).with_children(|indent| {
+                                ui::card(indent, order, Act::ArmoryParts(t), full, |card| {
+                                    ui::label(card, format!("ATTACHMENTS  {}/{slots}", on.len()), 14.0, ui::TEXT);
+                                    ui::label(card, if on.is_empty() { "NONE FITTED".to_string() } else { on.join(", ") }, 12.0, ui::DIM);
+                                });
+                            });
+                        }
+                    }
+                }
+                Page::Pick if class.tab <= 1 => {
+                    heading(panel, format!("CHOOSE A {}", TABS[class.tab as usize]));
+                    // Chips to show one kind of gun only.
+                    panel.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), align_items: AlignItems::Center, margin: UiRect::bottom(Val::Px(4.0)), flex_shrink: 0.0, ..default() }).with_children(|chips| {
+                        ui::keycap(chips, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
+                        ui::slim(chips, order, "ALL", Act::ArmoryKind(ALL_KINDS), None, class.kind == ALL_KINDS, Val::Auto);
+                        for kind in kinds_for(content, class.tab) {
+                            ui::slim(chips, order, kind_name(kind), Act::ArmoryKind(kind), None, class.kind == kind, Val::Auto);
+                        }
+                        ui::keycap(chips, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
+                    });
+                    let other = if class.tab == 0 { c.secondary } else { c.primary };
+                    for kind in kinds_for(content, class.tab).filter(|k| class.kind == ALL_KINDS || class.kind == *k) {
+                        ui::label(panel, kind_name(kind), 13.0, ui::ACCENT);
+                        for (i, def) in content.weapons.iter().enumerate().filter(|(_, w)| w.frame.is_some() && w.class as u8 == kind) {
+                            let i = i as u8;
+                            let locked = !career.gun_unlocked(i);
+                            let tag = if locked {
+                                format!("   LOCKED  LV {}", crate::career::gun_level(i))
+                            } else if i == other {
+                                "   (SWAP)".to_string()
+                            } else if i == weapon {
+                                "   EQUIPPED".to_string()
+                            } else {
+                                String::new()
+                            };
+                            ui::slim(panel, order, format!("{}{tag}", def.name), Act::ArmoryItem(i), None, i == weapon, full);
+                        }
                     }
                 }
                 Page::Pick => {
-                    heading(panel, format!("CHOOSE {}", if class.tab <= 1 { kind_name(class.kind) } else { TABS[class.tab as usize] }));
+                    heading(panel, if class.tab == 4 { "CHOOSE UP TO THREE STREAKS".to_string() } else { format!("CHOOSE {}", TABS[class.tab as usize]) });
+                    let mut item = |id: u8, name: String, note: String, on: bool| {
+                        ui::card(panel, order, Act::ArmoryItem(id), full, |card| {
+                            ui::label(card, if on { format!("{name}   EQUIPPED") } else { name }, 17.0, if on { ui::GOOD } else { ui::TEXT });
+                            ui::label(card, note, 12.0, ui::DIM);
+                        });
+                    };
                     match class.tab {
-                        0 | 1 => {
-                            let held = if class.tab == 0 { c.primary } else { c.secondary };
-                            let other = if class.tab == 0 { c.secondary } else { c.primary };
-                            // One kind of gun at a time, as a list.
-                            for (i, def) in content.weapons.iter().enumerate().filter(|(_, w)| w.frame.is_some() && w.class as u8 == class.kind) {
-                                let tag = if !career.gun_unlocked(i as u8) {
-                                    format!("   LOCKED  LV {}", crate::career::gun_level(i as u8))
-                                } else if i as u8 == other {
-                                    "   (SWAP)".to_string()
-                                } else if i as u8 == held {
-                                    "   EQUIPPED".to_string()
-                                } else {
-                                    String::new()
-                                };
-                                ui::slim(panel, order, format!("{}{tag}", def.name), Act::ArmoryItem(i as u8), None, i as u8 == held, Val::Percent(100.0));
-                            }
-                        }
                         2 => {
                             for (i, perk) in content.perks.iter().enumerate() {
-                                ui::slim(panel, order, perk.name, Act::ArmoryItem(i as u8), None, i as u8 == c.perk, Val::Percent(100.0));
+                                item(i as u8, perk.name.to_string(), perk.blurb.to_string(), i as u8 == c.perk);
                             }
                         }
                         3 => {
                             for (i, gear) in content.gear.iter().enumerate() {
-                                ui::slim(panel, order, format!("{}  x{}   {:.1} KG", gear.name, gear.count, gear.weight * gear.count as f32), Act::ArmoryItem(i as u8), None, i as u8 == c.gear, Val::Percent(100.0));
+                                item(i as u8, format!("{}  x{}", gear.name, gear.count), gear.blurb.to_string(), i as u8 == c.gear);
                             }
                         }
                         _ => {
                             for def in oz_sim::killstreak::STREAKS.iter() {
-                                ui::slim(panel, order, format!("{:<20}{:>2} KILLS", def.name, def.kills), Act::ArmoryItem(def.id), None, c.streaks.contains(&def.id), Val::Percent(100.0));
+                                item(def.id, format!("{}  -  {} KILLS", def.name, def.kills), def.blurb.to_string(), c.streaks.contains(&def.id));
                             }
-                            ui::label(panel, "PICK UP TO THREE. BIGGER REWARDS NEED LONGER STREAKS.", 13.0, ui::DIM);
                         }
                     }
                 }
                 Page::Parts => {
-                    let (weapon, parts) = class.weapon(class.tab);
-                    if let Some(def) = content.weapons.get(weapon as usize) {
-                        heading(panel, format!("{}   -   {} KILLS", def.name, career.kills_with(weapon)));
+                    if let Some(def) = held_def {
+                        heading(panel, format!("{}  -  ATTACHMENTS", def.name));
+                        ui::label(panel, "QUICK BUILDS", 13.0, ui::ACCENT);
+                        panel.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(4.0), row_gap: Val::Px(4.0), margin: UiRect::bottom(Val::Px(6.0)), flex_shrink: 0.0, ..default() }).with_children(|chips| {
+                            for (i, (name, _)) in BUILDS.iter().enumerate() {
+                                let on = parts == build_parts(def, content, i as u8, |s, v| career.part_unlocked(def, content, weapon, s, v as u8));
+                                ui::slim(chips, order, *name, Act::ArmoryBuild(i as u8), None, on, Val::Auto);
+                            }
+                        });
                         for (s, name) in SLOTS.iter().enumerate() {
                             let choices = options(def, &content.attachments, s);
-                            let fitted = choices.iter().find(|(i, ..)| *i == parts[s] as usize).map_or("-", |(_, n, ..)| n);
-                            let open = choices.iter().filter(|(i, ..)| career.part_unlocked(def, content, weapon, s, *i as u8)).count();
-                            if choices.len() > 1 {
-                                let count = if open < choices.len() { format!("  {open}/{} UNLOCKED", choices.len()) } else { String::new() };
-                                ui::slim(panel, order, format!("{name:<12}{fitted}{count}"), Act::ArmoryPart(s as u8, 1), Some(Act::ArmoryPart(s as u8, -1)), false, Val::Percent(100.0));
-                            } else {
-                                ui::disabled(panel, format!("{name:<12}{fitted}"), Val::Percent(100.0));
+                            if choices.len() < 2 {
+                                continue;
                             }
+                            let open = choices.iter().filter(|(i, ..)| career.part_unlocked(def, content, weapon, s, *i as u8)).count();
+                            let count = if open < choices.len() { format!("{open} OF {} UNLOCKED", choices.len()) } else { format!("{} PARTS", choices.len()) };
+                            let on = parts[s] != 0;
+                            ui::card(panel, order, Act::ArmorySlot(s as u8), full, |card| {
+                                ui::label(card, format!("{name}   -   {count}"), 12.0, ui::ACCENT);
+                                ui::label(card, fitted_name(def, parts, s), 17.0, if on { ui::GOOD } else { ui::TEXT });
+                            });
+                        }
+                    }
+                }
+                Page::Options => {
+                    if let Some(def) = held_def {
+                        let s = class.slot as usize;
+                        panel.spawn(Node { column_gap: Val::Px(8.0), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|line| {
+                            ui::keycap(line, if pad { ui::pad_key("LB") } else { "Q" }, 13.0);
+                            ui::label(line, format!("{}  -  {}", def.name, SLOTS[s]), 17.0, ui::ACCENT);
+                            ui::keycap(line, if pad { ui::pad_key("RB") } else { "E" }, 13.0);
+                        });
+                        for (rank, (i, name, blurb, _)) in options(def, &content.attachments, s).into_iter().enumerate() {
+                            let on = parts[s] as usize == i;
+                            let locked = !career.part_unlocked(def, content, weapon, s, i as u8);
+                            ui::card(panel, order, Act::ArmoryFit(s as u8, i as u8), full, |card| {
+                                let (tag, color) = if on { ("   FITTED".to_string(), ui::GOOD) } else if locked { (format!("   LOCKED: {} KILLS WITH THIS GUN", crate::career::Career::part_kills(rank)), ui::DIM) } else { (String::new(), ui::TEXT) };
+                                ui::label(card, format!("{name}{tag}"), 17.0, color);
+                                let changes = effects(def, content, parts, s, i as u8);
+                                if changes.is_empty() {
+                                    ui::label(card, blurb, 12.0, ui::DIM);
+                                } else {
+                                    card.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(12.0), ..default() }).with_children(|line| {
+                                        for (words, good) in changes {
+                                            ui::label(line, words, 12.0, if good { ui::GOOD } else { ui::WARN });
+                                        }
+                                    });
+                                }
+                            });
                         }
                     }
                 }
             }
             });
+        });
 
+        // Under the gun: its name, what it is, and its numbers.
+        root.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(62.0), width: Val::Percent(46.0), max_width: Val::Px(620.0), ..default() }).with_children(|column| {
             column.spawn(armory_panel(false)).with_children(|panel| {
-                panel.spawn((ArmoryTitle, Text::new(""), TextFont { font_size: 24.0, ..default() }, TextColor(ui::ACCENT)));
-                panel.spawn((ArmoryBlurb, Text::new(""), TextFont { font_size: 18.0, ..default() }, TextColor(ui::TEXT)));
-                if gun_page || page == Page::Class {
-                    panel.spawn((ArmoryStats, Node {
-                        flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), margin: UiRect::top(Val::Px(4.0)),
-                        ..default()
-                    })).with_children(|stats| {
-                        for (index, name) in crate::gunsmith::BARS.iter().enumerate() {
-                            stats.spawn(Node {
-                                width: Val::Percent(100.0), column_gap: Val::Px(10.0), align_items: AlignItems::Center,
-                                ..default()
-                            }).with_children(|row| {
-                                row.spawn((Text::new(*name), TextFont { font_size: 15.0, ..default() }, TextColor(ui::TEXT), Node { width: Val::Px(92.0), flex_shrink: 0.0, ..default() }));
-                                row.spawn((Node { flex_grow: 1.0, min_width: Val::Px(12.0), height: Val::Px(9.0), ..default() }, BackgroundColor(Color::srgba(0.13, 0.21, 0.26, 0.95)))).with_children(|track| {
-                                    track.spawn((ArmoryFill(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::ACCENT)));
-                                    track.spawn((ArmoryDelta(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::GOOD)));
-                                });
-                                row.spawn((ArmoryStatValue(index), Text::new(""), TextFont { font_size: 16.0, ..default() }, TextColor(ui::TEXT), TextLayout::new_with_justify(JustifyText::Right), Node { width: Val::Px(72.0), flex_shrink: 0.0, ..default() }));
+                panel.spawn((ArmoryTitle, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::ACCENT)));
+                panel.spawn((ArmoryBlurb, Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::TEXT)));
+                // Two columns of bars.
+                panel.spawn((ArmoryStats, Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(18.0), row_gap: Val::Px(3.0), margin: UiRect::top(Val::Px(4.0)), ..default() })).with_children(|stats| {
+                    for (index, name) in crate::gunsmith::BARS.iter().enumerate() {
+                        stats.spawn(Node { width: Val::Percent(48.0), column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
+                            row.spawn((Text::new(*name), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT), Node { width: Val::Px(78.0), flex_shrink: 0.0, ..default() }));
+                            row.spawn((Node { flex_grow: 1.0, min_width: Val::Px(12.0), height: Val::Px(8.0), ..default() }, BackgroundColor(Color::srgba(0.13, 0.21, 0.26, 0.95)))).with_children(|track| {
+                                track.spawn((ArmoryFill(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::ACCENT)));
+                                track.spawn((ArmoryDelta(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::GOOD)));
                             });
-                        }
-                    });
-                }
+                            row.spawn((ArmoryStatValue(index), Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT), TextLayout::justify(Justify::Right), Node { width: Val::Px(62.0), flex_shrink: 0.0, ..default() }));
+                        });
+                    }
+                });
             });
         });
 
@@ -782,56 +984,40 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
             bottom: Val::Px(14.0),
             left: Val::Px(24.0),
             right: Val::Px(24.0),
-            column_gap: Val::Px(14.0),
+            column_gap: Val::Px(8.0),
             align_items: AlignItems::Center,
             ..default()
         })
         .with_children(|bottom| {
-            let pad = controls.gamepad;
-            let hint = match (page, edit) {
-                (_, false) => {
-                    if pad {
-                        "(A) SPAWN WITH THIS CLASS    (B) CLOSE"
-                    } else {
-                        "ENTER / CLICK: SPAWN WITH THIS CLASS    ESC CLOSE"
-                    }
-                }
-                (Page::Classes, true) => {
-                    if pad {
-                        "(A) EDIT CLASS    (B) DONE"
-                    } else {
-                        "ENTER / CLICK: EDIT CLASS    ESC DONE"
-                    }
-                }
-                (Page::Class, true) => {
-                    if pad {
-                        "(A) CHANGE    (B) BACK"
-                    } else {
-                        "ENTER / CLICK: CHANGE    ESC BACK"
-                    }
-                }
-                (Page::Kind | Page::Pick, true) => {
-                    if pad {
-                        "(A) CHOOSE    (B) BACK    LB / RB  NEXT SLOT    RIGHT STICK  TURN    LT / RT  ZOOM"
-                    } else {
-                        "ENTER / CLICK: CHOOSE    ESC BACK    PGUP / PGDN  NEXT SLOT    DRAG TO TURN    WHEEL ZOOM"
-                    }
-                }
-                (Page::Parts, true) => {
-                    if pad {
-                        "(A) EDIT A PART, THEN LEFT / RIGHT    (B) BACK    RIGHT STICK  TURN    LT / RT  ZOOM"
-                    } else {
-                        "ENTER ON A PART, THEN LEFT / RIGHT (OR CLICK)    ESC BACK    DRAG TO TURN    WHEEL ZOOM"
-                    }
-                }
+            ui::sized_button(bottom, order, "BACK", Act::Back, None, Val::Px(110.0));
+            let accept = match page {
+                Page::Class if !edit => "SPAWN WITH IT",
+                Page::Class => "CHANGE",
+                Page::Parts => "OPEN",
+                Page::Options => "FIT",
+                Page::Pick => "CHOOSE",
             };
-            ui::sized_button(bottom, order, "BACK", Act::Back, None, Val::Px(120.0));
-            ui::label(bottom, hint, 14.0, ui::DIM);
+            let tabs = match page {
+                Page::Class if edit => "CLASS",
+                Page::Pick if class.tab <= 1 => "KIND",
+                Page::Options => "SLOT",
+                _ => "",
+            };
+            let mut keys = vec![(if pad { ui::pad_key("A") } else { "ENTER / CLICK" }, accept), (if pad { ui::pad_key("B") } else { "ESC / RIGHT CLICK" }, "BACK")];
+            if !tabs.is_empty() {
+                keys.push((if pad { "BUMPERS" } else { "Q E" }, tabs));
+            }
+            keys.push(if pad { ("RIGHT STICK", "TURN") } else { ("DRAG", "TURN") });
+            keys.push(if pad { ("LT RT", "ZOOM") } else { ("WHEEL", "ZOOM") });
+            for (key, what) in keys {
+                ui::keycap(bottom, key, 12.0);
+                ui::label(bottom, what, 12.0, ui::DIM);
+            }
             bottom.spawn(Node { flex_grow: 1.0, ..default() });
             let done = if !edit {
                 "CLOSE"
             } else if state.phase == Phase::Lobby {
-                "SAVE CLASSES"
+                "DONE"
             } else {
                 "DEPLOY"
             };
@@ -844,25 +1030,25 @@ fn scroll_armory(
     focused: Res<Focused>,
     controls: Res<Controls>,
     wheel: Res<bevy::input::mouse::AccumulatedMouseScroll>,
-    mut list: Query<(&ComputedNode, &GlobalTransform, &bevy::ui::RelativeCursorPosition, &mut ScrollPosition, &Children), With<ArmoryList>>,
-    buttons: Query<(&ui::Clickable, &ComputedNode, &GlobalTransform)>,
+    mut list: Query<(&ComputedNode, &UiGlobalTransform, &bevy::ui::RelativeCursorPosition, &mut ScrollPosition, &Children), With<ArmoryList>>,
+    buttons: Query<(&ui::Clickable, &ComputedNode, &UiGlobalTransform)>,
 ) {
     let Ok((area, transform, cursor, mut offset, children)) = list.single_mut() else { return };
     let max_scroll = ((area.content_size().y - area.size().y) * area.inverse_scale_factor).max(0.0);
-    let mut y = offset.offset_y;
-    if wheel.delta.y != 0.0 && cursor.mouse_over() {
+    let mut y = offset.y;
+    if wheel.delta.y != 0.0 && cursor.cursor_over() {
         y -= wheel.delta.y * if wheel.unit == bevy::input::mouse::MouseScrollUnit::Line { 44.0 } else { 1.0 };
     } else if focused.is_changed() && (controls.gamepad || controls.ui.up || controls.ui.down)
         && let Some(action) = &focused.0
         && let Some((_, item, at)) = children.iter().filter_map(|id| buttons.get(id).ok()).find(|(button, ..)| button.act == *action)
     {
-        let delta = at.translation().y - transform.translation().y;
+        let delta = at.translation.y - transform.translation.y;
         let limit = ((area.size().y - item.size().y) * 0.5).max(0.0);
         y += (delta - delta.clamp(-limit, limit)) * area.inverse_scale_factor;
     }
     let y = y.clamp(0.0, max_scroll);
-    if y != offset.offset_y {
-        offset.offset_y = y;
+    if y != offset.y {
+        offset.y = y;
     }
 }
 
@@ -873,7 +1059,7 @@ fn preview(
     focused: Res<Focused>,
     class: Res<Class>,
     (content, catalog): (Res<Content>, Res<ArmoryCatalog>),
-    (state, rules): (Res<MatchState>, Res<Rules>),
+    (state, rules, career): (Res<MatchState>, Res<Rules>, Res<crate::career::Career>),
     players: Query<&Player, With<LocalPlayer>>,
     mut stage: ResMut<Stage>,
     mut fills: Query<(&ArmoryFill, &mut Node), Without<ArmoryDelta>>,
@@ -891,14 +1077,14 @@ fn preview(
     let content = catalog.content(&content);
     let team = players.single().map_or(0, |p| p.team);
     let edit = editable(&state, state.selected_rules(&rules).ranked);
-    let page = if edit { class.page } else { Page::Classes };
+    let page = if edit { class.page } else { Page::Class };
     let operator = |index: usize| {
         let c = class.slots[index];
         Stage::Operator { team, weapon: Some((c.primary, c.parts.unwrap_or_default()[0])) }
     };
 
     // The class pages: the operator holding the class's primary, and the class in words.
-    let class_view = page == Page::Classes || (page == Page::Class && !matches!(focused.0, Some(Act::ArmoryTab(0 | 1))));
+    let class_view = page == Page::Class && !matches!(focused.0, Some(Act::ArmoryTab(0 | 1) | Act::ArmoryParts(_)));
     if let Ok(mut stats) = stats.single_mut() {
         let visible = !class_view && (page == Page::Class || class.tab <= 1);
         let display = if visible { Display::Flex } else { Display::None };
@@ -908,7 +1094,7 @@ fn preview(
     }
     if class_view {
         let index = match (&focused.0, page) {
-            (Some(Act::ClassPick(i)), Page::Classes) => *i as usize,
+            (Some(Act::ClassPick(i)), Page::Class) => *i as usize,
             _ => class.active,
         }
         .min(CLASS_COUNT - 1);
@@ -972,7 +1158,7 @@ fn preview(
 
     // Guns: the one under the cursor turning on the stage, with its numbers against what it replaces.
     let side = match (&focused.0, page) {
-        (Some(Act::ArmoryTab(t)), Page::Class) => *t,
+        (Some(Act::ArmoryTab(t) | Act::ArmoryParts(t)), Page::Class) => *t,
         _ => class.tab,
     }
     .min(1);
@@ -983,23 +1169,24 @@ fn preview(
             let parts = if *i == current { current_parts } else { def.defaults };
             (*i, parts, format!("{}  -  {}", def.class.name(), def.blurb))
         }
-        Some(Act::ArmoryKind(kind)) => {
-            // The gun you hold if it is this kind, else the kind's first.
-            let names: Vec<&str> = content.weapons.iter().filter(|w| w.frame.is_some() && w.class as u8 == *kind).map(|w| w.name).collect();
-            let shown = if content.weapons.get(current as usize).is_some_and(|w| w.class as u8 == *kind) {
-                (current, current_parts)
-            } else {
-                content.weapons.iter().position(|w| w.frame.is_some() && w.class as u8 == *kind).map_or((current, current_parts), |i| (i as u8, content.weapons[i].defaults))
-            };
-            (shown.0, shown.1, names.join("  /  "))
-        }
-        Some(Act::ArmoryPart(s, _)) => {
+        Some(Act::ArmoryFit(s, variant)) => {
             let def = &content.weapons[current as usize];
-            let text = options(def, &content.attachments, *s as usize)
-                .into_iter()
-                .find(|(i, ..)| *i == current_parts[*s as usize] as usize)
-                .map_or(String::new(), |(_, name, text, _)| format!("{name}: {text}"));
+            let text = options(def, &content.attachments, *s as usize).into_iter().find(|(i, ..)| *i == *variant as usize).map_or(String::new(), |(_, name, text, _)| format!("{name}: {text}"));
+            let mut parts = current_parts;
+            parts[*s as usize] = *variant;
+            (current, parts, text)
+        }
+        Some(Act::ArmorySlot(s)) => {
+            let def = &content.weapons[current as usize];
+            let text = options(def, &content.attachments, *s as usize).into_iter().find(|(i, ..)| *i == current_parts[*s as usize] as usize).map_or(String::new(), |(_, name, text, _)| format!("{name}: {text}"));
             (current, current_parts, text)
+        }
+        Some(Act::ArmoryBuild(b)) => {
+            let def = &content.weapons[current as usize];
+            let ranked = state.selected_rules(&rules).ranked;
+            let parts = build_parts(def, content, *b, |s, v| !ranked || career.part_unlocked(def, content, current, s, v as u8));
+            let names: Vec<&str> = (0..SLOT_COUNT).filter(|s| parts[*s] != 0).filter_map(|s| options(def, &content.attachments, s).into_iter().find(|(i, ..)| *i == parts[s] as usize).map(|(_, n, ..)| n)).collect();
+            (current, parts, format!("{}\n{}", BUILDS[*b as usize].1, if names.is_empty() { "NO ATTACHMENTS".to_string() } else { names.join(", ") }))
         }
         _ => (current, current_parts, content.weapons.get(current as usize).map_or(String::new(), |d| d.blurb.to_string())),
     };
@@ -1023,7 +1210,7 @@ fn preview(
         both[1] = parts;
     }
     with.parts = Some(both);
-    set_text(&mut blurb, format!("{description}\n\nRELOAD {:.2} S\nCLASS {}", stats.reload, load_line(content, &with)));
+    set_text(&mut blurb, format!("{description}\nRELOAD {:.2} S   CLASS {}", stats.reload, load_line(content, &with)));
     let bar_values = crate::gunsmith::bars(&stats);
     for (value, mut text) in &mut values {
         let label = match value.0 {
@@ -1076,6 +1263,24 @@ fn show_bars(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every ready-made build is made of parts that fit, does what it says, and every part
+    /// listed says what it changes.
+    #[test]
+    fn builds_fit_every_gun_and_do_what_they_say() {
+        let catalog = oz_core::content::Catalog { weapons: oz_core::kit::standard_guns(), attachments: oz_core::arsenal::standard_attachments(), ..default() };
+        let content = Content(std::sync::Arc::new(catalog));
+        for def in &content.weapons {
+            let stats = |b| resolve(def, &WeaponState { equipped: build_parts(def, &content, b, |_, _| true), ..default() }, &content.attachments);
+            for b in 0..BUILDS.len() as u8 {
+                let parts = build_parts(def, &content, b, |_, _| true);
+                assert_eq!(fitted(def, &content, parts), parts, "{} {}", def.name, BUILDS[b as usize].0);
+            }
+            assert!(stats(0).handling >= stats(1).handling && stats(1).range >= stats(0).range, "{}", def.name);
+            let can_be_quiet = options(def, &content.attachments, 1).iter().any(|(i, ..)| content.attachments[1][*i].mods.quiet);
+            assert!(!can_be_quiet || stats(2).quiet, "{}", def.name);
+        }
+    }
 
     #[test]
     fn classes_round_trip_through_text() {

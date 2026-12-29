@@ -10,11 +10,18 @@ use oz_rack::modules;
 pub struct Setup {
     pub studio: Studio,
     next: Id,
+    /// What could not be done: a jack by the wrong name, no room for something. A test wants none.
+    pub wrong: Vec<String>,
 }
 
 impl Setup {
     pub fn new(name: &str, room: Room, bpm: f32) -> Self {
-        Self { studio: Studio { name: name.into(), room: room.fixed(), bpm, ..Studio::default() }, next: 1 }
+        Self { studio: Studio { name: name.into(), room: room.fixed(), bpm, ..Studio::default() }, next: 1, wrong: Vec::new() }
+    }
+
+    pub fn done(self) -> Studio {
+        assert!(!cfg!(test) || self.wrong.is_empty(), "{}: {:#?}", self.studio.name, self.wrong);
+        self.studio
     }
 
     fn add(&mut self, thing: Thing) -> Id {
@@ -22,7 +29,9 @@ impl Setup {
         self.next += 1;
         let key = thing.key.clone();
         let done = self.studio.apply(&Op::Add { id, thing });
-        debug_assert!(done, "{key} has no room");
+        if !done {
+            self.wrong.push(format!("{key} has no room"));
+        }
         id
     }
 
@@ -64,7 +73,9 @@ impl Setup {
         let params = modules::all()[m].counts().params;
         for (name, value) in all {
             let n = params.iter().position(|p| p.name == *name);
-            debug_assert!(n.is_some(), "{} has no {name}", modules::all()[m].key);
+            if n.is_none() {
+                self.wrong.push(format!("{} has no {name}", modules::all()[m].key));
+            }
             if let Some(n) = n {
                 self.nth(id, n, *value);
             }
@@ -79,7 +90,10 @@ impl Setup {
         let jacks = |id: Id| self.studio.things.get(&id).and_then(|t| find(&t.key)?.module()).map(|m| modules::all()[m].counts());
         let (Some(a), Some(b), Some((out, into))) = (jacks(from), jacks(to), names.split_once(" > ")) else { return };
         let ends = (a.outs.iter().position(|n| *n == out), b.ins.iter().position(|n| *n == into));
-        debug_assert!(ends.0.is_some() && ends.1.is_some(), "no cable {names}");
+        if ends.0.is_none() || ends.1.is_none() {
+            let key = |id: Id| self.studio.things.get(&id).map(|t| t.key.clone()).unwrap_or_default();
+            self.wrong.push(format!("{} has no {names} to {}", key(from), key(to)));
+        }
         if let (Some(a), Some(b)) = ends {
             self.studio.apply(&Op::Plug { from: (from, a as u8), to: (to, b as u8), color });
         }
@@ -143,7 +157,7 @@ pub fn night() -> Studio {
     s.plug(trig, snare, "B > TRIG", RED);
     s.plug(trig, clap, "B > TRIG", RED);
     s.plug(trig, hat, "C > TRIG", ORANGE);
-    s.plug(trig, rim, "D > RIM", ORANGE);
+    s.plug(trig, rim, "D > TRIG", ORANGE);
     s.set(kick, &[("TUNE", 46.0), ("DECAY", 0.42), ("PUNCH", 0.55)]);
     s.plug(kick, drums, "OUT > IN 1", RED);
     s.plug(snare, drums, "OUT > IN 2", ORANGE);
@@ -277,7 +291,7 @@ pub fn night() -> Studio {
     s.on("turntable", shelf, 0.3, 0.0, 0.0);
     s.on("books", shelf, -0.5, 0.0, 10.0);
     s.studio.playing = true;
-    s.studio
+    s.done()
 }
 
 /// Machines that play by themselves, a dance floor, and a big screen that watches the music.
@@ -291,11 +305,11 @@ pub fn lounge() -> Studio {
     let left = s.put("monitor", [-4.5, 0.905, -3.55], 22.0);
     let right = s.put("monitor", [-2.3, 0.905, -3.55], -22.0);
     s.put("bar_stool", [-3.4, 0.0, -2.3], 0.0);
-    let one = s.put("desk_small", [-1.55, 0.0, -3.2], 0.0);
+    let one = s.put("cart", [-1.55, 0.0, -3.2], 0.0);
     let groove = s.on("groovebox", one, 0.0, 0.0, 0.0);
-    let two = s.put("desk_small", [-5.0, 0.0, -1.4], 90.0);
+    let two = s.put("cart", [-5.0, 0.0, -1.4], 90.0);
     let acid = s.on("acidbox", two, 0.0, 0.0, 0.0);
-    let three = s.put("desk_small", [-5.0, 0.0, 0.3], 90.0);
+    let three = s.put("cart", [-5.0, 0.0, 0.3], 90.0);
     let lead = s.on("leadbox", three, 0.0, 0.0, 0.0);
     s.plug(groove, mix, "LEFT > 1", ORANGE);
     s.plug(groove, mix, "RIGHT > 2", ORANGE);
@@ -339,7 +353,7 @@ pub fn lounge() -> Studio {
     s.put("plant_split", [-5.0, 0.0, 3.7], 0.0);
     s.put("whiteboard", [-5.5, 1.75, 2.0], 90.0);
     s.studio.playing = true;
-    s.studio
+    s.done()
 }
 
 /// Snow outside, a fire inside, and little enough to begin with.
@@ -373,12 +387,12 @@ pub fn cabin() -> Studio {
     s.put("cat", [2.0, 0.0, 0.4], -70.0);
     s.put("plant_snake", [-3.1, 0.0, -2.5], 0.0);
     s.put("lamp_floor", [2.9, 0.0, 2.5], 0.0);
-    s.studio
+    s.done()
 }
 
 /// Yours to fill.
 pub fn empty() -> Studio {
-    Setup::new("EMPTY ROOM", Room { size: [8.0, 3.0, 7.0], wall_color: 1, light: 0.6, ..Room::default() }, 110.0).studio
+    Setup::new("EMPTY ROOM", Room { size: [8.0, 3.0, 7.0], wall_color: 1, light: 0.6, ..Room::default() }, 110.0).done()
 }
 
 #[cfg(test)]

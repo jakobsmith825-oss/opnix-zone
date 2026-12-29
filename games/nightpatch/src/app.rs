@@ -16,16 +16,18 @@ use crate::{
     shape,
     shots,
     show,
-    sound::{self, Sound},
+    sound::Sound,
     stage::{self, Quality, Stage},
     starts,
     studio::{Room, Studio},
     ui,
 };
 use bevy::{
-    core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
+    camera::Hdr,
+    core_pipeline::tonemapping::Tonemapping,
+    post_process::bloom::Bloom,
     prelude::*,
-    window::{PresentMode, WindowResolution},
+    window::WindowResolution,
 };
 
 pub fn run() {
@@ -34,25 +36,20 @@ pub fn run() {
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     });
     let mut app = App::new();
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "Nightpatch".into(),
-            name: Some("nightpatch".into()),
-            resolution: { let (w, h) = size.unwrap_or((1280.0, 720.0)); WindowResolution::new(w, h).with_scale_factor_override(1.0) },
-            present_mode: PresentMode::AutoVsync,
-            ..default()
-        }),
-        ..default()
-    }));
+    let mut window = oz_shell::window("Nightpatch");
+    let (w, h) = size.unwrap_or((1280.0, 720.0));
+    window.resolution = WindowResolution::new(w as u32, h as u32).with_scale_factor_override(1.0);
+    app.add_plugins(oz_shell::frame::plugins(window, default())).add_plugins(oz_shell::ShellPlugin);
     let settings = Settings::load();
     let frames = [128, 256, 512, 1024][settings.buffer as usize % 4];
     ui::install(&mut app);
     outside::install(&mut app);
+    crate::pad::install(&mut app);
     app.insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(AmbientLight::NONE)
+        .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(Sound::open(frames, shots::wanted()))
         .insert_resource(Quality(settings.quality))
-        .insert_resource(sound::midi())
+        .insert_resource(crate::midi::open())
         .insert_resource(settings)
         .init_resource::<Session>()
         .init_resource::<Stage>()
@@ -107,12 +104,12 @@ fn eye(mut commands: Commands) {
         Eye,
         IsDefaultUiCamera,
         Camera3d::default(),
-        Camera { hdr: true, ..default() },
+        Hdr,
         Projection::Perspective(PerspectiveProjection { near: 0.02, far: 3000.0, fov: 65f32.to_radians(), ..default() }),
         Tonemapping::AcesFitted,
         Bloom { intensity: 0.13, ..Bloom::NATURAL },
         Msaa::Sample4,
-        bevy::render::view::RenderLayers::from_layers(&[0, outside::LAYER]),
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, outside::LAYER]),
         Transform::from_xyz(0.0, 1.6, 2.0),
     ));
 }

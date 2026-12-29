@@ -29,10 +29,13 @@ Zone framework; players are Iron Town's television-headed robots.
 | `games/nightpatch/src/sound.rs` | The sound card and what the engine is told |
 | `games/nightpatch/src/things.rs` | The catalogue: adding a piece of furniture is one line here and a shape in `build.rs` or `more.rs` |
 | `games/nightpatch/src/{panel,build,more,room}.rs` | Panels, furniture, the room |
-| `games/nightpatch/src/outside.{rs,wgsl}` | The nine places outside: shapes, and a shader for sky, city, ground, water and leaves |
+| `games/nightpatch/src/outside.{rs,wesl}` | The nine places outside: shapes, and a shader for sky, city, ground, water and leaves |
 | `games/nightpatch/src/show.rs` | Living pictures (televisions, boards, the dance floor), stage lights, the mirror ball |
 | `games/nightpatch/src/arcade.rs` | The game in the arcade cabinet |
 | `games/nightpatch/src/shots.rs` | Drives the game from a script, for pictures |
+| `games/nightpatch/src/pad.rs` | Controllers: buttons become the keys and clicks the rest listens to; focus in menus; keys given other jobs |
+| `games/nightpatch/src/midi.rs` | MIDI keyboards and controllers, and what they are linked to (saved beside the studio as `.midi`) |
+| `games/nightpatch/src/showcase.rs` | The corner of a studio on the shelf with all games |
 | `games/nightpatch/src/hands.rs` | Pointing, turning, plugging, playing, placing |
 
 Signals are volts, as on real racks: audio about 5 V each way, pitch 1 V per octave from C4,
@@ -40,7 +43,7 @@ gates 0 or 8 V.
 
 ## Outside
 
-`outside.rs` makes shapes (terrain, towers, trees of leaf cards) and `outside.wgsl` works out every
+`outside.rs` makes shapes (terrain, towers, trees of leaf cards) and `outside.wesl` works out every
 point of them: rooms behind the windows of the city, traffic, clouds, grass, waves, craters. One
 [`Scene`] per place holds the sun, the sky's three colours, the clouds and how far one sees; a new
 place is one line in `look()`, one arm in `raise()` and, if its ground is new, one in `ground()`.
@@ -56,7 +59,7 @@ NIGHTPATCH_SCRIPT="look -4.6 1.75 3.4 35 -4 80; wait 1.5; shot lounge" \
 cargo run --release -p nightpatch
 ```
 
-Steps: `wait`, `look x y z turn tilt width`, `free`, `key`, `hold`, `type`, `move`, `press`, `release`,
+Steps: `pad south 0.5`, `stick lx ly rx ry` (a made-up controller), `midi 176 21 90`, `wait`, `look x y z turn tilt width`, `free`, `key`, `hold`, `type`, `move`, `press`, `release`,
 `shot`. `NIGHTPATCH_START` picks one of the first studios, `NIGHTPATCH_OUTSIDE` a place to look at
 from an empty room, and `NIGHTPATCH_WGSL` a shader file to try without building again.
 
@@ -64,5 +67,5 @@ from an empty room, and `NIGHTPATCH_WGSL` a shader file to try without building 
 
 * Voice chat.
 * Going outside: the places are for looking at.
-* Gamepads: patching needs a pointer.
+* Real MIDI devices and controllers of every make: the code for them is tested with made-up ones.
 * Frame rates have not been measured on real graphics cards.

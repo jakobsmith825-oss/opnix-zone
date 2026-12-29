@@ -23,8 +23,9 @@ use oz_sim::{
     prelude::*,
 };
 
-/// World markers: up to three points plus the bomb.
-const MARKERS: u8 = 4;
+/// World markers: up to seven points (Battlefield), or two sites and the bomb.
+const MARKERS: u8 = 7;
+const FLAGS: u8 = 7;
 const PIPS: u8 = 6;
 const NEUTRAL_COLOR: Color = Color::srgb(0.82, 0.84, 0.86);
 const OFF: Color = Color::srgba(0.10, 0.14, 0.17, 0.75);
@@ -79,7 +80,7 @@ impl Plugin for ObjectivesPlugin {
 }
 
 fn text(size: f32, color: Color) -> impl Bundle {
-    (Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), TextShadow::default(), TextLayout::new_with_justify(JustifyText::Center))
+    (Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextShadow::default(), TextLayout::justify(Justify::Center))
 }
 
 fn spawn(mut commands: Commands) {
@@ -87,12 +88,12 @@ fn spawn(mut commands: Commands) {
     // Domination: A B C under the scores.
     commands.spawn((MatchEntity, Part::Flags, across(Val::Px(48.0)), GlobalZIndex(-39), Visibility::Hidden)).with_children(|top| {
         top.spawn(Node { column_gap: Val::Px(10.0), ..default() }).with_children(|row| {
-            for i in 0..3u8 {
+            for i in 0..FLAGS {
                 row.spawn((
                     Part::Flag(i),
                     Node { width: Val::Px(36.0), height: Val::Px(36.0), border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(OFF),
-                    BorderColor(NEUTRAL_COLOR),
+                    BorderColor::all(NEUTRAL_COLOR),
                 ))
                 .with_children(|flag| {
                     flag.spawn((Part::FlagLetter(i), text(19.0, Color::WHITE)));
@@ -120,7 +121,7 @@ fn spawn(mut commands: Commands) {
     // The gauge under the crosshair, and what to hold.
     commands.spawn((MatchEntity, Part::Meter, across(Val::Percent(60.0)), GlobalZIndex(-38), Visibility::Hidden)).with_children(|meter| {
         meter.spawn((Part::MeterText, text(14.0, ui::TEXT)));
-        meter.spawn((Node { width: Val::Px(220.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor(Color::srgba(0.8, 0.85, 0.85, 0.6)))).with_children(|track| {
+        meter.spawn((Node { width: Val::Px(220.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor::all(Color::srgba(0.8, 0.85, 0.85, 0.6)))).with_children(|track| {
             track.spawn((Part::MeterFill, Node { height: Val::Percent(100.0), width: Val::Percent(0.0), ..default() }, BackgroundColor(ui::TEXT)));
         });
     });
@@ -131,7 +132,7 @@ fn spawn(mut commands: Commands) {
             .spawn((
                 MatchEntity,
                 Part::Marker(i),
-                Node { position_type: PositionType::Absolute, width: Val::Px(80.0), margin: UiRect::new(Val::Px(-40.0), Val::ZERO, Val::Px(-14.0), Val::ZERO), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
+                Node { position_type: PositionType::Absolute, width: Val::Px(160.0), margin: UiRect::new(Val::Px(-80.0), Val::ZERO, Val::Px(-14.0), Val::ZERO), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() },
                 Visibility::Hidden,
                 GlobalZIndex(-43),
             ))
@@ -141,7 +142,7 @@ fn spawn(mut commands: Commands) {
                         Part::MarkerBox(i),
                         Node { min_width: Val::Px(22.0), height: Val::Px(22.0), padding: UiRect::horizontal(Val::Px(3.0)), border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                         BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.55)),
-                        BorderColor(NEUTRAL_COLOR),
+                        BorderColor::all(NEUTRAL_COLOR),
                     ))
                     .with_children(|letter| {
                         letter.spawn((Part::MarkerLetter(i), text(14.0, Color::WHITE)));
@@ -174,8 +175,17 @@ struct Mark {
     line: String,
 }
 
+/// A Battlefield point: a whole place to fight over, with a name.
+fn wide(point: &oz_sim::objective::Point) -> bool {
+    point.radius > POINT_RADIUS
+}
+
+fn place(map: &oz_core::worldgen::World, index: usize) -> &'static str {
+    map.war.as_ref().and_then(|w| w.points.get(index)).map_or("", |(name, _)| name)
+}
+
 /// What the objective looks like from where the local player stands.
-fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
+fn marks(map: &oz_core::worldgen::World, state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
     let obj = &state.obj;
     let mut out = Vec::new();
     let blink = (now * 4.0).fract() < 0.5;
@@ -184,7 +194,7 @@ fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
         kind::DOMINATION => {
             for (i, point) in obj.points.iter().enumerate() {
                 let color = if point.contested && blink { ui::WARN } else { team_color(point.owner) };
-                out.push(Mark { at: point.at + Vec3::Y * 3.4, letter: LETTERS[i.min(2)].into(), color, line: distance(point.at) });
+                out.push(Mark { at: point.at + Vec3::Y * if wide(point) { 12.5 } else { 3.4 }, letter: LETTERS[i.min(6)].into(), color, line: if wide(point) { format!("{}  {}", place(map, i), distance(point.at)) } else { distance(point.at) } });
             }
         }
         kind::BOMB if !obj.points.is_empty() => {
@@ -198,7 +208,7 @@ fn marks(state: &MatchState, me: &Player, feet: Vec3, now: f32) -> Vec<Mark> {
                 } else {
                     (team_color(me.team), "DEFEND")
                 };
-                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: LETTERS[i.min(2)].into(), color, line: format!("{word}  {}", distance(site.at)) });
+                out.push(Mark { at: site.at + Vec3::Y * 2.6, letter: LETTERS[i.min(6)].into(), color, line: format!("{word}  {}", distance(site.at)) });
             }
             // The bomb: attackers always know where it is; everyone sees a planted one.
             let show = match obj.bomb {
@@ -223,7 +233,7 @@ fn panels(
     time: Res<Time>,
     state: Res<MatchState>,
     rules: Res<Rules>,
-    screen: Res<Screen>,
+    (screen, map): (Res<Screen>, Res<Map>),
     controls: Res<Controls>,
     settings: Res<Settings>,
     local: Query<(&Player, &Transform, &Health), With<LocalPlayer>>,
@@ -259,7 +269,7 @@ fn panels(
         && obj.kind == kind::DOMINATION
         && let Some((i, point)) = obj.points.iter().enumerate().find(|(_, p)| p.holds(feet))
     {
-        let letter = LETTERS[i.min(2)];
+        let letter = if wide(point) { format!("{}  {}", LETTERS[i.min(6)], place(&map, i)) } else { LETTERS[i.min(6)].to_string() };
         if point.contested {
             meter = Some((format!("{letter} CONTESTED"), point.progress, ui::WARN));
         } else if point.taking != NEUTRAL && point.progress > 0.0 {
@@ -315,15 +325,15 @@ fn panels(
         }
         match *part {
             Part::Flag(i) => {
-                let Some(point) = obj.points.get(i as usize) else { continue };
                 set(&mut node.display, if (i as usize) < obj.points.len() { Display::Flex } else { Display::None });
+                let Some(point) = obj.points.get(i as usize) else { continue };
                 let edge = if point.contested && blink { ui::WARN } else { team_color(point.owner) };
                 let fill = if point.owner < 2 { team_color(point.owner).with_alpha(0.55) } else { OFF };
                 if let Some(mut background) = background {
                     set(&mut background.0, fill);
                 }
                 if let Some(mut border) = border {
-                    set(&mut border.0, edge);
+                    set(&mut *border, BorderColor::all(edge));
                 }
             }
             Part::FlagFill(i) => {
@@ -353,7 +363,7 @@ fn panels(
     }
     for (part, mut text, mut color) in &mut texts {
         let (wanted, tint) = match *part {
-            Part::FlagLetter(i) => (LETTERS[(i as usize).min(2)].to_string(), Color::WHITE),
+            Part::FlagLetter(i) => (LETTERS[(i as usize).min(6)].to_string(), Color::WHITE),
             Part::Clock => (clock.clone(), clock_color),
             Part::Status => (status.clone(), status_color),
             Part::MeterText => (meter.as_ref().map_or(String::new(), |m| m.0.clone()), ui::TEXT),
@@ -369,6 +379,7 @@ fn panels(
 #[allow(clippy::too_many_arguments)]
 fn markers(
     time: Res<Time>,
+    map: Res<Map>,
     state: Res<MatchState>,
     screen: Res<Screen>,
     camera: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
@@ -378,11 +389,20 @@ fn markers(
 ) {
     let (Ok((camera, view)), Ok((me, transform))) = (camera.single(), local.single()) else { return };
     let showing = matches!(*screen, Screen::None | Screen::Chat) && matches!(state.phase, Phase::Live | Phase::Lobby);
-    let list = if showing { marks(&state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let list = if showing { marks(&map, &state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let spots: Vec<Option<Vec2>> = list.iter().map(|m| marker_position(camera, view, m.at)).collect();
+    // Where two would write over each other, only the nearer one keeps its words.
+    let away = |i: usize| list[i].at.distance_squared(transform.translation);
+    let crowded: Vec<bool> = (0..list.len())
+        .map(|i| (0..list.len()).any(|j| {
+            let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 0.13 && (a.y - b.y).abs() < 0.09;
+            j != i && away(j) < away(i) && spots[i].zip(spots[j]).is_some_and(|(a, b)| near(a, b))
+        }))
+        .collect();
     for (part, mut node, border, visibility) in &mut nodes {
         match *part {
             Part::Marker(i) => {
-                let spot = list.get(i as usize).and_then(|m| marker_position(camera, view, m.at));
+                let spot = spots.get(i as usize).copied().flatten();
                 if let Some(mut visibility) = visibility {
                     set(&mut *visibility, if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
                 }
@@ -393,7 +413,7 @@ fn markers(
             }
             Part::MarkerBox(i) => {
                 if let (Some(mark), Some(mut border)) = (list.get(i as usize), border) {
-                    set(&mut border.0, mark.color);
+                    set(&mut *border, BorderColor::all(mark.color));
                 }
             }
             _ => {}
@@ -402,7 +422,7 @@ fn markers(
     for (part, mut text, mut color) in &mut texts {
         let (wanted, tint) = match *part {
             Part::MarkerLetter(i) => list.get(i as usize).map_or((String::new(), Color::WHITE), |m| (m.letter.clone(), m.color)),
-            Part::MarkerText(i) => list.get(i as usize).map_or((String::new(), ui::TEXT), |m| (m.line.clone(), ui::TEXT)),
+            Part::MarkerText(i) => list.get(i as usize).filter(|_| !crowded[i as usize]).map_or((String::new(), ui::TEXT), |m| (m.line.clone(), ui::TEXT)),
             _ => continue,
         };
         set(&mut text.0, wanted);
@@ -430,9 +450,9 @@ fn minimap_icons(
     state: Res<MatchState>,
     pivots: Query<(Entity, Option<&Children>), With<crate::tactical::MinimapPivot>>,
     players: Query<(&Player, &Transform, &PlayerInput, Has<LocalPlayer>), Without<Part>>,
-    mut icons: Query<(&Part, &mut Node, &mut BorderColor, &mut Visibility, &mut Transform), Without<Text>>,
+    mut icons: Query<(&Part, &mut Node, &mut BorderColor, &mut Visibility, &mut UiTransform), Without<Text>>,
     mut letters: Query<(&Part, &mut Text, &mut TextColor)>,
-    (settings, spectate, subject): (Res<crate::settings::Settings>, Res<crate::spectate::Spectate>, Res<crate::view::ViewSubject>),
+    (map, settings, spectate, subject): (Res<Map>, Res<crate::settings::Settings>, Res<crate::spectate::Spectate>, Res<crate::view::ViewSubject>),
 ) {
     let Ok((pivot, children)) = pivots.single() else { return };
     let target = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten());
@@ -449,19 +469,19 @@ fn minimap_icons(
                     Part::Mini(i),
                     Node { position_type: PositionType::Absolute, min_width: Val::Px(13.0), height: Val::Px(13.0), border: UiRect::all(Val::Px(1.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.8)),
-                    BorderColor(NEUTRAL_COLOR),
+                    BorderColor::all(NEUTRAL_COLOR),
                     Visibility::Hidden,
                     ChildOf(pivot),
                 ))
                 .with_children(|icon| {
-                    icon.spawn((Part::MiniLetter(i), Text::new(""), TextFont { font_size: 9.0, ..default() }, TextColor(Color::WHITE)));
+                    icon.spawn((Part::MiniLetter(i), Text::new(""), TextFont { font_size: FontSize::Px(9.0), ..default() }, TextColor(Color::WHITE)));
                 });
         }
         return;
     }
-    let list = if state.obj.kind != kind::NONE { marks(&state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
-    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw);
-    let upright = Quat::from_rotation_z(-radar.rotation);
+    let list = if state.obj.kind != kind::NONE { marks(&map, &state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
+    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, map.war.is_some());
+    let upright = Rot2::radians(-radar.rotation);
     for (part, mut node, mut border, mut visibility, mut pose) in &mut icons {
         let Part::Mini(i) = *part else { continue };
         let Some(mark) = list.get(i as usize) else {
@@ -473,7 +493,7 @@ fn minimap_icons(
         let half = 7.0;
         set(&mut node.left, Val::Px((offset.x - half).round()));
         set(&mut node.top, Val::Px((offset.y - 7.0).round()));
-        set(&mut border.0, mark.color);
+        set(&mut *border, BorderColor::all(mark.color));
         set(&mut pose.rotation, upright);
     }
     for (part, mut text, mut color) in &mut letters {
@@ -505,17 +525,20 @@ fn props(
         }
         props.paints.clear();
         let flat = |radius: f32| Mesh::from(Annulus::new(radius - 0.25, radius));
-        let ring = meshes.add(flat(if obj.kind == kind::DOMINATION { POINT_RADIUS } else { SITE_RADIUS }));
-        let pole = meshes.add(Mesh::from(Cylinder::new(0.05, 3.2)));
-        let cloth = meshes.add(Mesh::from(Cuboid::new(0.9, 0.55, 0.04)));
+        // A place on the Battlefield flies a flag to be seen across the valley.
+        let tall = obj.points.first().is_some_and(wide);
+        let size = if tall { 3.4 } else { 1.0 };
+        let ring = meshes.add(flat(if tall { 2.4 } else if obj.kind == kind::DOMINATION { POINT_RADIUS } else { SITE_RADIUS }));
+        let pole = meshes.add(Mesh::from(Cylinder::new(if tall { 0.09 } else { 0.05 }, 3.2 * size)));
+        let cloth = meshes.add(Mesh::from(Cuboid::new(0.9 * size, 0.55 * size, 0.04)));
         let grey = materials.add(StandardMaterial { base_color: Color::srgb(0.55, 0.57, 0.6), perceptual_roughness: 0.7, ..default() });
         for at in &wanted {
             let paint = materials.add(StandardMaterial { base_color: NEUTRAL_COLOR.with_alpha(0.7), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
             props.paints.push(paint.clone());
             let lift = Vec3::Y * 0.06;
-            commands.spawn((MatchEntity, PointProp, Mesh3d(ring.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(*at + lift).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)), bevy::pbr::NotShadowCaster));
-            commands.spawn((MatchEntity, PointProp, Mesh3d(pole.clone()), MeshMaterial3d(grey.clone()), Transform::from_translation(*at + Vec3::Y * 1.6)));
-            commands.spawn((MatchEntity, PointProp, Mesh3d(cloth.clone()), MeshMaterial3d(paint), Transform::from_translation(*at + Vec3::new(0.47, 2.85, 0.0)), bevy::pbr::NotShadowCaster));
+            commands.spawn((MatchEntity, PointProp, Mesh3d(ring.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(*at + lift).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)), bevy::light::NotShadowCaster));
+            commands.spawn((MatchEntity, PointProp, Mesh3d(pole.clone()), MeshMaterial3d(grey.clone()), Transform::from_translation(*at + Vec3::Y * 1.6 * size)));
+            commands.spawn((MatchEntity, PointProp, Mesh3d(cloth.clone()), MeshMaterial3d(paint), Transform::from_translation(*at + Vec3::new(0.47, 2.85, 0.0) * size), bevy::light::NotShadowCaster));
         }
         props.spawned = wanted;
     }
@@ -530,7 +553,7 @@ fn props(
         // Look before touching: `get_mut` alone marks the material changed (a re-upload).
         let wanted = color.with_alpha(0.75);
         if materials.get(paint).is_some_and(|m| m.base_color != wanted)
-            && let Some(material) = materials.get_mut(paint)
+            && let Some(mut material) = materials.get_mut(paint)
         {
             material.base_color = wanted;
         }
@@ -551,7 +574,7 @@ fn props(
         let glow = if obj.bomb == bomb::PLANTED && blink { LinearRgba::rgb(4.0, 0.3, 0.1) } else { LinearRgba::rgb(0.6, 0.25, 0.0) };
         if let Some(handle) = props.bomb.as_ref()
             && materials.get(handle).is_some_and(|m| m.emissive != glow)
-            && let Some(material) = materials.get_mut(handle)
+            && let Some(mut material) = materials.get_mut(handle)
         {
             material.emissive = glow;
         }

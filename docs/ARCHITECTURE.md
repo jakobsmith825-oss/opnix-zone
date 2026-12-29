@@ -4,15 +4,44 @@
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_rack     pure Rust, no Bevy   modular synthesizer: modules, their panels, and the engine that plays them
   oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
+  oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
 games/
-  ember_atoll  content + siege director (+ dedicated server binary)
   iron_town    content + deathmatch director
+  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
+  nightpatch   a shared music studio on oz_rack (its synthesizer), oz_core, oz_net, oz_input and oz_shell
+  opnix_zone   every game in one program, and the shelf to pick them from
+vendor/
+  bevy_winit   Bevy's own, plus handing the window from one app to the next
 ```
 
 Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
+
+## One program for all games
+
+`opnix_zone` links every game as a library and shows them all in **one window that never
+closes**. `oz_shell` is what they share:
+
+* **The window** (`frame`). When an app ends, the next one takes over its window and the event
+  loop. Bevy cannot do that, so `vendor/bevy_winit` is Bevy's own crate with a small addition
+  (its README says what and why).
+* **The curtain** (`curtain`). Games never write `AppExit`; they write `oz_shell::Leave::Home`.
+  The picture and the sound fade, a loading screen names where it goes, and it opens once the
+  shaders there are ready. Nothing can be pressed meanwhile.
+* **What is about the player** (`shared`): name, volume, fullscreen and vsync are one file,
+  `shared.txt`. Each game lays it over its own settings on loading and puts it back on saving.
+* `launched()` and `quit_label()`: whether there is a shelf to go back to, and what to call the
+  way out.
+
+The program without arguments (`keeper`) starts itself as the one with the window and waits. If
+a game crashes, it opens the shelf again, which says what stopped. `games.rs` is the list;
+everything else follows from it.
+
+An app that ends in here does not end the process: threads and sockets have to stop when what
+owns them is dropped, and a `static` keeps its value for the next time.
 
 ## The three rules
 
@@ -154,5 +183,6 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   Guns are assembled from their frame and fitted parts by `arsenal::assemble`.
 * **Maps** come from `oz_core::worldgen` (`Layout::Archipelago`, `Layout::Town`).
   A new generator only has to fill in the `World` struct.
-* **Sounds** come from `oz_core::synth`, rendered to WAV in memory at startup.
+* **Sounds** come from `oz_core::synth`, rendered to WAV in memory on
+  background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.

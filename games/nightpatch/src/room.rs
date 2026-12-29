@@ -10,7 +10,8 @@ use crate::{
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageSampler, ImageSamplerDescriptor},
-    pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff},
+    light::CascadeShadowConfigBuilder,
+    pbr::{DistanceFog, FogFalloff},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
@@ -314,7 +315,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
             for z in 0..nz {
                 let p = Vec3::new(((x as f32 + 0.5) / nx as f32 - 0.5) * w, h - 0.06, ((z as f32 + 0.5) / nz as f32 - 0.5) * d);
                 commands.spawn((
-                    SpotLight { color: Color::srgb(1.0, 0.83, 0.64), intensity: room.light * room.light * 60_000.0 * area / (nx * nz) as f32, range: 26.0, radius: 0.12, inner_angle: 0.7, outer_angle: 1.45, shadows_enabled: shadows, shadow_normal_bias: 1.2, ..default() },
+                    SpotLight { color: Color::srgb(1.0, 0.83, 0.64), intensity: room.light * room.light * 60_000.0 * area / (nx * nz) as f32, range: 26.0, radius: 0.12, inner_angle: 0.7, outer_angle: 1.45, shadow_maps_enabled: shadows, shadow_normal_bias: 1.2, ..default() },
                     Transform::from_translation(p).looking_at(p - Vec3::Y, Vec3::Z),
                     ChildOf(root),
                 ));
@@ -327,7 +328,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
             let count = (long / 3.2).round().max(1.0) as i32;
             for k in 0..count {
                 let p = place.transform_point(Vec3::new(((k as f32 + 0.5) / count as f32 - 0.5) * long, h - 0.12, 0.3));
-                commands.spawn((PointLight { color: LinearRgba::rgb(glow.x, glow.y, glow.z).into(), intensity: room.strip_light * 24_000.0 / glow.element_sum().max(0.3), range: 6.5, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(p), ChildOf(root)));
+                commands.spawn((PointLight { color: LinearRgba::rgb(glow.x, glow.y, glow.z).into(), intensity: room.strip_light * 24_000.0 / glow.element_sum().max(0.3), range: 6.5, radius: 0.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(p), ChildOf(root)));
             }
         }
     }
@@ -342,7 +343,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
         for k in 0..count {
             let p = Vec3::new(a + (b - a) * (k as f32 + 0.5) / count as f32, (lo + hi) * 0.5, 0.15);
             commands.spawn((
-                SpotLight { color: LinearRgba::rgb(view.sky.x, view.sky.y, view.sky.z).into(), intensity: view.spill * m2 / count as f32 * 9000.0, range: 14.0, radius: 0.5, inner_angle: 0.4, outer_angle: 1.5, shadows_enabled: false, ..default() },
+                SpotLight { color: LinearRgba::rgb(view.sky.x, view.sky.y, view.sky.z).into(), intensity: view.spill * m2 / count as f32 * 9000.0, range: 14.0, radius: 0.5, inner_angle: 0.4, outer_angle: 1.5, shadow_maps_enabled: false, ..default() },
                 Transform::from_translation(place.transform_point(p)).looking_to(place.rotation * Vec3::new(0.0, -0.25, 1.0), Vec3::Y),
                 ChildOf(root),
             ));
@@ -350,7 +351,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
     }
     if view.sun_light > 0.0 {
         commands.spawn((
-            DirectionalLight { color: LinearRgba::rgb(view.sun.x, view.sun.y, view.sun.z).into(), illuminance: view.sun_light, shadows_enabled: shadows, shadow_depth_bias: 0.04, shadow_normal_bias: 1.4, ..default() },
+            DirectionalLight { color: LinearRgba::rgb(view.sun.x, view.sun.y, view.sun.z).into(), illuminance: view.sun_light, shadow_maps_enabled: shadows, shadow_depth_bias: 0.04, shadow_normal_bias: 1.4, ..default() },
             CascadeShadowConfigBuilder { num_cascades: 2, first_cascade_far_bound: 9.0, maximum_distance: 40.0, ..default() }.build(),
             Transform::default().looking_to(-outside::sun_way(room, view.high), Vec3::Y),
             ChildOf(root),
@@ -362,7 +363,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
     air.map = Some(reflections(inside, paint, floor_tone, view.sky * view.spill, &open, images));
     air.fog = Some(DistanceFog { color: LinearRgba::rgb(view.haze.x, view.haze.y, view.haze.z).into(), falloff: FogFalloff::Linear { start: 22.0, end: view.far }, ..default() });
     air.fresh = true;
-    commands.insert_resource(AmbientLight { color: LinearRgba::rgb(inside.x + 0.25, inside.y + 0.25, inside.z + 0.28).into(), brightness: 70.0 + 150.0 * room.light, affects_lightmapped_meshes: true });
+    commands.insert_resource(GlobalAmbientLight { color: LinearRgba::rgb(inside.x + 0.25, inside.y + 0.25, inside.z + 0.28).into(), brightness: 70.0 + 150.0 * room.light, affects_lightmapped_meshes: true });
 }
 
 /// What shiny things mirror: a rough picture of the room in all six directions, sharp and blurred.
