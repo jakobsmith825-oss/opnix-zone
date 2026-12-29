@@ -23,6 +23,11 @@ const BORDER: Color = Color::srgb(0.30, 0.40, 0.42);
 const BUTTON_EDIT: Color = Color::srgb(0.16, 0.34, 0.22);
 const BORDER_FOCUS: Color = Color::srgb(1.0, 0.80, 0.40);
 
+/// Something to press.
+#[derive(Component)]
+#[require(Node, Interaction, bevy::ui::FocusPolicy::Block)]
+pub struct Button;
+
 /// Which full-screen UI is open. `None` means "playing".
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub enum Screen {
@@ -319,7 +324,7 @@ pub struct Editing(pub Option<u32>);
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
 pub struct Focused(pub Option<Act>);
 
-#[derive(Event, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct ActEvent(pub Act);
 
 /// The order of a button that only the mouse reaches.
@@ -377,7 +382,7 @@ impl Plugin for UiKitPlugin {
             .init_resource::<FocusRequest>()
             .init_resource::<Editing>()
             .insert_resource(UiDirty(true))
-            .add_event::<ActEvent>()
+            .add_message::<ActEvent>()
             .add_systems(Update, explain.in_set(ClientSet::Present).after(crate::menu::BuildScreens))
             .add_systems(Update, (mark_dirty, interact).chain().in_set(UiInteract).in_set(ClientSet::Input).after(crate::input::ReadDevices));
     }
@@ -473,7 +478,7 @@ pub fn panel(width: f32) -> impl Bundle {
             ..default()
         },
         BackgroundColor(PANEL),
-        BorderColor(BORDER),
+        BorderColor::all(BORDER),
     )
 }
 
@@ -486,7 +491,7 @@ pub fn column(gap: f32) -> impl Bundle {
 }
 
 pub fn label(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32, color: Color) {
-    parent.spawn((Text::new(text), TextFont { font_size: size, ..default() }, TextColor(color)));
+    parent.spawn((Text::new(text), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color)));
 }
 
 /// Whose names the pad in hand prints on its buttons (kept by `input::read_devices`).
@@ -515,7 +520,7 @@ pub fn keycap(parent: &mut ChildSpawnerCommands, key: &str, size: f32) {
         .spawn((
             Node { padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)), border: UiRect { bottom: Val::Px(3.0), ..UiRect::all(Val::Px(1.0)) }, justify_content: JustifyContent::Center, ..default() },
             BackgroundColor(Color::srgba(0.12, 0.17, 0.2, 0.95)),
-            BorderColor(Color::srgb(0.48, 0.58, 0.58)),
+            BorderColor::all(Color::srgb(0.48, 0.58, 0.58)),
         ))
         .with_children(|cap| label(cap, key, size, Color::WHITE));
 }
@@ -549,7 +554,7 @@ pub fn footer_at(root: &mut ChildSpawnerCommands, gamepad: bool, extra: &[(&'sta
 
 /// An empty line that says what the focused button does (see [`Act::explain`]).
 pub fn explain_line(parent: &mut ChildSpawnerCommands) {
-    parent.spawn((Explain, Text::new(" "), TextFont { font_size: 14.0, ..default() }, TextColor(ACCENT), Node { min_height: Val::Px(36.0), margin: UiRect::top(Val::Px(4.0)), ..default() }));
+    parent.spawn((Explain, Text::new(" "), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ACCENT), Node { min_height: Val::Px(36.0), margin: UiRect::top(Val::Px(4.0)), ..default() }));
 }
 
 fn explain(focused: Res<Focused>, settings: Option<Res<crate::settings::Settings>>, mut lines: Query<(Ref<Explain>, &mut Text)>) {
@@ -573,7 +578,7 @@ pub fn settings_tabs(root: &mut ChildSpawnerCommands, gamepad: bool, here: &Scre
                 Button,
                 Node { padding: UiRect::axes(Val::Px(11.0), Val::Px(6.0)), border: UiRect::bottom(Val::Px(3.0)), ..default() },
                 BackgroundColor(if open { BUTTON_FOCUS } else { BUTTON }),
-                BorderColor(if open { BORDER_FOCUS } else { BORDER }),
+                BorderColor::all(if open { BORDER_FOCUS } else { BORDER }),
                 Clickable { act: Act::Go(page), left: None, order: NO_FOCUS },
             ))
             .with_children(|tab| label(tab, name, 14.0, if open { TEXT } else { DIM }));
@@ -589,7 +594,7 @@ pub(crate) fn back_button(root: &mut ChildSpawnerCommands, order: &mut Order) {
 }
 
 fn button_node(width: Val) -> impl Bundle {
-    (Button, Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(BUTTON), BorderColor(BORDER))
+    (Button, Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() }, BackgroundColor(BUTTON), BorderColor::all(BORDER))
 }
 
 /// A full-width button.
@@ -626,7 +631,7 @@ pub fn code_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
                 ..default()
             },
             BackgroundColor(BUTTON),
-            BorderColor(BORDER),
+            BorderColor::all(BORDER),
             Clickable { act, left: None, order: order.0 },
             GridPos(cell),
         ))
@@ -660,7 +665,7 @@ fn fill(button: &mut ChildSpawnerCommands, text: String, size: f32, color: Color
             .spawn((
                 Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(0.0)), border: UiRect::all(Val::Px(1.0)), justify_content: JustifyContent::Center, ..default() },
                 BackgroundColor(ARROW),
-                BorderColor(BORDER),
+                BorderColor::all(BORDER),
                 Interaction::default(),
                 bevy::ui::FocusPolicy::Pass,
                 StepArrow { forward },
@@ -720,7 +725,7 @@ pub fn flat_button(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Ac
                 ..default()
             },
             BackgroundColor(ROW),
-            BorderColor(ROW_EDGE),
+            BorderColor::all(ROW_EDGE),
             Clickable { act, left: None, order: order.0 },
             FlatRow,
         ))
@@ -745,7 +750,7 @@ pub fn map_button(parent: &mut ChildSpawnerCommands, left: Val, top: Val, word: 
             ..default()
         },
         BackgroundColor(if chosen { color.with_alpha(0.55) } else { Color::srgba(0.02, 0.04, 0.06, 0.8) }),
-        BorderColor(if chosen { Color::WHITE } else { color }),
+        BorderColor::all(if chosen { Color::WHITE } else { color }),
     ));
     e.with_children(|b| label(b, word, 13.0, if act.is_some() { Color::WHITE } else { DIM }));
     if let Some(act) = act {
@@ -761,7 +766,7 @@ pub fn primary(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl 
             Button,
             Node { width, padding: UiRect::axes(Val::Px(16.0), Val::Px(10.0)), border: UiRect::left(Val::Px(6.0)), align_items: AlignItems::Center, ..default() },
             BackgroundColor(PRIMARY),
-            BorderColor(GOOD),
+            BorderColor::all(GOOD),
             Clickable { act, left: None, order: order.0 },
             GridPos(cell),
             Primary,
@@ -777,7 +782,7 @@ pub fn key_row(parent: &mut ChildSpawnerCommands, order: &mut Order, name: &str,
             Button,
             Node { width, padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, ..default() },
             BackgroundColor(BUTTON),
-            BorderColor(BORDER),
+            BorderColor::all(BORDER),
             Clickable { act, left: None, order: order.0 },
         ))
         .with_children(|row| {
@@ -797,7 +802,7 @@ pub fn card(parent: &mut ChildSpawnerCommands, order: &mut Order, act: Act, widt
                 flex_direction: FlexDirection::Column, row_gap: Val::Px(1.0), flex_shrink: 0.0, ..default()
             },
             BackgroundColor(BUTTON),
-            BorderColor(BORDER),
+            BorderColor::all(BORDER),
             Clickable { act, left: None, order: order.0 },
         ))
         .with_children(build);
@@ -827,7 +832,7 @@ pub fn slim_at(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl 
         Button,
         Node { width, padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), align_items: AlignItems::Center, ..default() },
         BackgroundColor(BUTTON),
-        BorderColor(BORDER),
+        BorderColor::all(BORDER),
         Clickable { act, left, order: order.0 },
     ));
     if let Some(cell) = cell {
@@ -839,7 +844,7 @@ pub fn slim_at(parent: &mut ChildSpawnerCommands, order: &mut Order, text: impl 
 /// A greyed-out row that cannot be focused.
 pub fn disabled(parent: &mut ChildSpawnerCommands, text: impl Into<String>, width: Val) {
     parent
-        .spawn((Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor(Color::srgba(0.3, 0.4, 0.42, 0.35))))
+        .spawn((Node { width, padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor::all(Color::srgba(0.3, 0.4, 0.42, 0.35))))
         .with_children(|row| label(row, text, 17.0, DIM));
 }
 
@@ -866,13 +871,13 @@ fn interact(
     screen: Option<Res<Screen>>,
     controls: Res<Controls>,
     mut focus: ResMut<Focus>,
-    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &GlobalTransform, Option<&GridPos>, Has<FlatRow>, Has<Primary>)>,
+    mut buttons: Query<(&Interaction, &Clickable, &mut BackgroundColor, &mut BorderColor, &UiGlobalTransform, Option<&GridPos>, Has<FlatRow>, Has<Primary>)>,
     changed: Query<(Entity, &Interaction, &Clickable), Changed<Interaction>>,
     changed_arrows: Query<(&Interaction, &StepArrow, &ChildOf), Changed<Interaction>>,
     mut arrows: Query<(&Interaction, &StepArrow, &ChildOf, &mut BackgroundColor), Without<Clickable>>,
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
-    mut acts: EventWriter<ActEvent>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut acts: MessageWriter<ActEvent>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut focused: ResMut<Focused>,
     mut request: ResMut<FocusRequest>,
     mut editing: ResMut<Editing>,
@@ -1023,7 +1028,7 @@ fn interact(
                 })
                 .map(|(r, _)| *r)
         };
-        let centres: Vec<(usize, Vec2)> = buttons.iter().filter(|(_, clickable, ..)| clickable.order != NO_FOCUS).map(|(_, clickable, _, _, at, ..)| (rank(clickable.order), at.translation().truncate())).collect();
+        let centres: Vec<(usize, Vec2)> = buttons.iter().filter(|(_, clickable, ..)| clickable.order != NO_FOCUS).map(|(_, clickable, _, _, at, ..)| (rank(clickable.order), at.translation)).collect();
         let here = centres.iter().find(|(r, _)| *r == now).map_or(Vec2::ZERO, |(_, at)| *at);
         let others = || centres.iter().copied().filter(|(r, _)| *r != now);
         if nav.down {
@@ -1088,7 +1093,7 @@ fn interact(
         };
         if background.0 != fill {
             background.0 = fill;
-            border.0 = edge;
+            *border = BorderColor::all(edge);
         }
     }
 }
@@ -1101,8 +1106,8 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .add_event::<ActEvent>()
-            .add_event::<PlaySfx>()
+            .add_message::<ActEvent>()
+            .add_message::<PlaySfx>()
             .init_resource::<Controls>()
             .init_resource::<Focus>()
             .init_resource::<Focused>()
@@ -1116,7 +1121,7 @@ mod tests {
         app.world_mut().resource_mut::<Controls>().ui = nav;
         app.update();
         app.world_mut().resource_mut::<Controls>().ui = UiNav::default();
-        app.world_mut().resource_mut::<Events<ActEvent>>().drain().map(|e| e.0).collect()
+        app.world_mut().resource_mut::<Messages<ActEvent>>().drain().map(|e| e.0).collect()
     }
 
     #[test]
@@ -1205,7 +1210,7 @@ mod tests {
         let mut app = app();
         // Row 0: two buttons. Row 1: a value (team size) under the first.
         let mut spawn = |order: u32, act: Act, left: Option<Act>, cell: (i32, i32)| {
-            app.world_mut().spawn((Interaction::None, Clickable { act, left, order }, BackgroundColor(BUTTON), BorderColor(BORDER), GlobalTransform::default(), GridPos(IVec2::new(cell.0, cell.1))));
+            app.world_mut().spawn((Interaction::None, Clickable { act, left, order }, BackgroundColor(BUTTON), BorderColor::all(BORDER), UiGlobalTransform::default(), GridPos(IVec2::new(cell.0, cell.1))));
         };
         spawn(1, Act::Solo, None, (0, 0));
         spawn(2, Act::Host, None, (1, 0));

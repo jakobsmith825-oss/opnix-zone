@@ -374,7 +374,7 @@ pub mod limb {
 pub const LIMB_HP: f32 = 45.0;
 
 /// Applies damage to a limb; returns true if it just came off.
-pub fn wound_limb(player: &mut Player, part: u8, amount: f32, by: u8, fx: &mut EventWriter<FxEvent>) -> bool {
+pub fn wound_limb(player: &mut Player, part: u8, amount: f32, by: u8, fx: &mut MessageWriter<FxEvent>) -> bool {
     let Some(bit) = limb::of_part(part) else {
         return false;
     };
@@ -585,7 +585,7 @@ pub const REGEN_RATE: f32 = 9.0;
 
 /// Hurts a player and handles the kill: score, feed, hit marker. Returns true on a kill.
 /// `attacker` is (name, team, id).
-pub fn damage_player(health: &mut Health, victim: &mut Player, amount: f32, attacker: Option<(&str, u8, u8)>, state: &mut MatchState, fx: &mut EventWriter<FxEvent>) -> bool {
+pub fn damage_player(health: &mut Health, victim: &mut Player, amount: f32, attacker: Option<(&str, u8, u8)>, state: &mut MatchState, fx: &mut MessageWriter<FxEvent>) -> bool {
     damage_with_reward_credit(health, victim, amount, attacker, true, state, fx)
 }
 
@@ -596,7 +596,7 @@ pub(crate) fn damage_with_reward_credit(
     attacker: Option<(&str, u8, u8)>,
     earns_reward: bool,
     state: &mut MatchState,
-    fx: &mut EventWriter<FxEvent>,
+    fx: &mut MessageWriter<FxEvent>,
 ) -> bool {
     damage(health, victim, amount, attacker, earns_reward, true, state, fx)
 }
@@ -610,7 +610,7 @@ fn damage(
     mut earns_reward: bool,
     impact: bool,
     state: &mut MatchState,
-    fx: &mut EventWriter<FxEvent>,
+    fx: &mut MessageWriter<FxEvent>,
 ) -> bool {
     if !health.alive() || state.phase == Phase::Lobby || (victim.protect > 0.0 && attacker.is_some()) {
         return false;
@@ -1135,7 +1135,7 @@ pub fn separate_robots(
                 continue;
             }
             // Exactly on top of each other: split them by who is who.
-            let away = if distance > 1e-3 { apart / distance } else { Vec2::from_angle(entity.index() as f32 * 2.399) };
+            let away = if distance > 1e-3 { apart / distance } else { Vec2::from_angle(entity.index_u32() as f32 * 2.399) };
             push += away * (BODY_GAP - distance);
         }
         if push == Vec2::ZERO {
@@ -1475,7 +1475,7 @@ pub fn vitals(
     content: Res<Content>,
     mut state: ResMut<MatchState>,
     mut players: Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut noises: ResMut<crate::bots::Noises>,
     statics: Res<crate::session::Statics>,
     (nav, mut spawn_history, mut rng): (Res<crate::nav::Nav>, ResMut<crate::spawning::SpawnHistory>, ResMut<crate::state::SimRng>),

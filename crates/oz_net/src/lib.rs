@@ -120,7 +120,7 @@ impl<'a> Reader<'a> {
 }
 
 /// A random 64-bit number from the clock and the address space; good enough for connection ids.
-fn random_u64() -> u64 {
+pub fn random_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
@@ -669,6 +669,12 @@ impl<In: DeserializeOwned, Out: Serialize> Host<In, Out> {
     /// How long since this peer last sent anything.
     pub fn silent_for(&self, peer: PeerId) -> Option<Duration> {
         self.peers.iter().find(|(id, _)| *id == peer).map(|(_, s)| s.heard.elapsed())
+    }
+
+    /// Everyone not heard from for this long: crashed, asleep, or off the network. (Nobody is
+    /// dropped for it by itself; that is for the game to say, with `kick`.)
+    pub fn silent(&self, limit: Duration) -> Vec<PeerId> {
+        self.peers.iter().filter(|(_, s)| s.heard.elapsed() > limit).map(|(id, _)| *id).collect()
     }
 
     /// Smoothed round trip to a peer.

@@ -30,7 +30,7 @@ impl Plugin for CommsPlugin {
 
 fn downed_actions(
     controls: Res<Controls>,
-    state: Res<MatchState>, local: Query<&Player, With<LocalPlayer>>, mut commands: EventWriter<CommandEvent>,
+    state: Res<MatchState>, local: Query<&Player, With<LocalPlayer>>, mut commands: MessageWriter<CommandEvent>,
 ) {
     let Ok(me) = local.single() else { return };
     let order = if controls.give_up { PlayerCommand::GiveUp }
@@ -52,7 +52,7 @@ fn spawn_downed_message(mut commands: Commands) {
         DownedMessage,
         Text::new(""),
         TextColor(ui::WARN),
-        TextFont { font_size: 19.0, ..default() },
+        TextFont { font_size: FontSize::Px(19.0), ..default() },
         TextShadow::default(),
         Node { position_type: PositionType::Absolute, left: Val::Px(24.0), bottom: Val::Px(180.0), ..default() },
         Visibility::Hidden,
@@ -99,7 +99,7 @@ fn read_signal(
     mut screen: ResMut<Screen>,
     local: Query<(&Player, &Health), With<LocalPlayer>>,
     mut held: Local<Option<f32>>,
-    mut commands: EventWriter<CommandEvent>,
+    mut commands: MessageWriter<CommandEvent>,
 ) {
     let Ok((player, health)) = local.single() else { return };
     if *screen != Screen::None || !health.alive() {
@@ -125,8 +125,8 @@ fn read_signal(
 fn choose_signal(
     mut screen: ResMut<Screen>,
     local: Query<(&Player, &Health), With<LocalPlayer>>,
-    mut acts: EventReader<ActEvent>,
-    mut commands: EventWriter<CommandEvent>,
+    mut acts: MessageReader<ActEvent>,
+    mut commands: MessageWriter<CommandEvent>,
 ) {
     if *screen != Screen::Comms {
         acts.clear();
@@ -175,7 +175,7 @@ struct Marker {
 }
 
 fn spawn_markers(
-    mut effects: EventReader<FxEvent>,
+    mut effects: MessageReader<FxEvent>,
     local: Query<&Player, With<LocalPlayer>>,
     time: Res<Time<Real>>,
     mut commands: Commands,
@@ -196,7 +196,7 @@ fn spawn_markers(
             MatchEntity,
             Marker { by, at, expires: time.elapsed_secs() + MARKER_TIME },
             Text::new(format!("<> {}", signal.label())),
-            TextFont { font_size: 16.0, ..default() },
+            TextFont { font_size: FontSize::Px(16.0), ..default() },
             TextColor(ui::ACCENT),
             TextShadow::default(),
             Node { position_type: PositionType::Absolute, ..default() },

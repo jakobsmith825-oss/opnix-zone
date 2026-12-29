@@ -3,7 +3,7 @@
 //! worst frame time, the meshes in the world and how many of their triangles are drawn, for
 //! comparing art passes. With `OZ_TOUR` set the camera visits the same views every run.
 
-use bevy::{prelude::*, render::view::{ViewVisibility, VisibleEntities}};
+use bevy::{prelude::*, camera::visibility::{ViewVisibility, VisibleEntities}};
 use oz_sim::prelude::*;
 
 pub struct FrameTimePlugin;

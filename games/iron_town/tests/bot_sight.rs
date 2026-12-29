@@ -6,7 +6,7 @@
 //! `SIGHT_SECONDS=300 MODES=horde cargo test --release -p iron_town --test bot_sight --
 //! --nocapture` plays longer, and only the modes named.
 
-use bevy::{ecs::event::Events, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
+use bevy::{ecs::message::Messages, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use iron_town::IronTownPlugin;
 use oz_core::worldgen::{Layout, WorldRecipe};
 use oz_sim::{breakables, combat::Solid, enemy::Enemy, prelude::*, zombies::DoorBlock};
@@ -42,13 +42,13 @@ fn play(mut rules: Rules, seconds: f32) -> Tally {
     for _ in 0..20 {
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     for _ in 0..(6.5 / FRAME) as usize {
         app.update();
     }
     let map = app.world().resource::<Map>().0.clone();
     let statics = app.world().resource::<Statics>().0.clone();
-    let mut cursor = app.world().resource::<Events<FxEvent>>().get_cursor();
+    let mut cursor = app.world().resource::<Messages<FxEvent>>().get_cursor();
     let mut out = Tally::default();
     let mut elapsed = 0.0;
     while elapsed < seconds {
@@ -60,7 +60,7 @@ fn play(mut rules: Rules, seconds: f32) -> Tally {
         elapsed += FRAME;
         // One for each pull of a trigger: a shotgun's ten pellets are one decision, not ten.
         let shots: std::collections::BTreeSet<u8> = {
-            let events = app.world().resource::<Events<FxEvent>>();
+            let events = app.world().resource::<Messages<FxEvent>>();
             cursor
                 .read(events)
                 .filter_map(|e| match e {

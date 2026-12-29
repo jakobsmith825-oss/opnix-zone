@@ -46,7 +46,7 @@ impl Field {
         for _ in 0..24 {
             app.update();
         }
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
         for _ in 0..(6.5 / FRAME) as usize {
             app.update();
         }
@@ -128,7 +128,7 @@ impl Field {
     }
 
     fn order(&mut self, id: u8, order: WarOrder) {
-        self.app.world_mut().send_event(CommandEvent { player: id, command: PlayerCommand::War(order) });
+        self.app.world_mut().write_message(CommandEvent { player: id, command: PlayerCommand::War(order) });
         self.app.update();
     }
 
@@ -219,10 +219,10 @@ impl Field {
     /// Runs `f`'s seconds, returning every burst.
     fn bursts(&mut self, seconds: f32) -> Vec<Burst> {
         let mut out = Vec::new();
-        let mut cursor = self.app.world().resource::<Events<Burst>>().get_cursor_current();
+        let mut cursor = self.app.world().resource::<Messages<Burst>>().get_cursor_current();
         for _ in 0..(seconds / FRAME) as usize {
             self.app.update();
-            out.extend(cursor.read(self.app.world().resource::<Events<Burst>>()).copied());
+            out.extend(cursor.read(self.app.world().resource::<Messages<Burst>>()).copied());
         }
         out
     }
@@ -615,14 +615,14 @@ fn armour_wreck_and_replacement() {
         let trace = |f: &mut Field, by: u8| {
             let b = f.v(id).solid();
             let from = b.center + Vec3::X * 20.0;
-            f.app.world_mut().send_event(Trace { origin: from, dir: Vec3::NEG_X, reach: 20.0 - b.half.x, damage: 30.0, by });
+            f.app.world_mut().write_message(Trace { origin: from, dir: Vec3::NEG_X, reach: 20.0 - b.half.x, damage: 30.0, by });
             f.app.update();
         };
         let full = f.v(id).hp;
         trace(&mut f, ME);
         assert_eq!(f.v(id).hp < full, bullets, "bullets against a {kind:?}: {} -> {}", full, f.v(id).hp);
         // A barrel going up beside it (nobody's doing) gets at riders, not at a crew behind armour.
-        let hurt = |mut state: ResMut<MatchState>, mut fx: EventWriter<FxEvent>, mut players: Query<(&mut Player, &mut Health)>| {
+        let hurt = |mut state: ResMut<MatchState>, mut fx: MessageWriter<FxEvent>, mut players: Query<(&mut Player, &mut Health)>| {
             let (mut player, mut health) = players.iter_mut().find(|(p, _)| p.id == FOE).unwrap();
             oz_sim::player::damage_player(&mut health, &mut player, 20.0, None, &mut state, &mut fx);
         };
@@ -632,14 +632,14 @@ fn armour_wreck_and_replacement() {
         f.edit(id, |v| v.hp = v.spec().hp);
         trace(&mut f, FOE);
         let side = f.v(id).solid();
-        f.app.world_mut().send_event(Burst { at: side.center, radius: 5.0, damage: rocket, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
+        f.app.world_mut().write_message(Burst { at: side.center, radius: 5.0, damage: rocket, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
         f.step(0.1);
         assert_eq!(f.v(id).hp, full, "{kind:?} hurt by its own side");
         // Rockets do.
         let (funds, kills) = (f.war().funds(ME), f.get::<Player>(ME).kills);
         let mut n = 0;
         while f.v(id).hp > 0.0 {
-            f.app.world_mut().send_event(Burst { at: side.center + Vec3::X * side.half.x, radius: 5.0, damage: rocket, by: ME, team: mine, look: ShotLook::Rocket });
+            f.app.world_mut().write_message(Burst { at: side.center + Vec3::X * side.half.x, radius: 5.0, damage: rocket, by: ME, team: mine, look: ShotLook::Rocket });
             f.step(0.1);
             n += 1;
             assert!(f.v(id).hp <= 0.0 || f.alive(FOE), "the crew died before their {kind:?}");
@@ -804,12 +804,12 @@ fn every_work_goes_up_stands_and_comes_down() {
         }
         // Friends' blasts leave it be; enemy ones bring it down.
         f.put(ME, start + Vec3::Z * 25.0);
-        f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 5000.0, by: ME, team: mine, look: ShotLook::Rocket });
+        f.app.world_mut().write_message(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 5000.0, by: ME, team: mine, look: ShotLook::Rocket });
         f.step(0.2);
         assert!(f.war().works.iter().any(|w| w.id == id && w.hp == 255), "{} wrecked by its own side", def.name);
         let mut hits = 0;
         while f.war().works.iter().any(|w| w.id == id) {
-            f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 120.0, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
+            f.app.world_mut().write_message(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 120.0, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
             f.step(0.1);
             hits += 1;
             assert!(hits < 40, "{} cannot be brought down", def.name);
@@ -1355,7 +1355,7 @@ fn armour_keeps_its_crew_whole() {
     f.put(FRIEND, there + Vec3::new(4.0, 0.0, 2.5));
     f.with_mut::<Health>(FRIEND, |h| *h = Health::full(500.0));
     let at = there + Vec3::new(3.0, 0.6, 0.0);
-    f.app.world_mut().send_event(Burst { at, radius: 7.0, damage: 330.0, by: FOE, team: theirs, look: oz_sim::prelude::ShotLook::Shell });
+    f.app.world_mut().write_message(Burst { at, radius: 7.0, damage: 330.0, by: FOE, team: theirs, look: oz_sim::prelude::ShotLook::Shell });
     f.step(0.2);
     assert_eq!(f.get::<Player>(ME).lost, 0, "a leg gone inside a tank");
     assert!(f.alive(ME) && f.v(id).hp > 0.0);
@@ -1391,7 +1391,7 @@ fn bullets_spare_their_own_works() {
             let middle = b.closest(there + Vec3::Y * 0.4);
             let origin = middle + Vec3::new(0.0, 0.2, -12.0);
             let to = middle - origin;
-            f.app.world_mut().send_event(Trace { by, origin, dir: to.normalize(), reach: b.ray(origin, to.normalize(), 30.0).map_or(to.length(), |(d, _)| d), damage: 60.0 });
+            f.app.world_mut().write_message(Trace { by, origin, dir: to.normalize(), reach: b.ray(origin, to.normalize(), 30.0).map_or(to.length(), |(d, _)| d), damage: 60.0 });
             f.step(FRAME);
         }
     };
@@ -1418,7 +1418,7 @@ fn armour_is_no_way_round_the_rules() {
     f.park(id, there, 0.0);
     f.step(4.0);
     assert!(f.v(id).hp < f.v(id).spec().hp * 0.95, "a tank sits in the enemy base unhurt");
-    f.app.world_mut().send_event(CommandEvent { player: ME, command: PlayerCommand::SelfDestruct });
+    f.app.world_mut().write_message(CommandEvent { player: ME, command: PlayerCommand::SelfDestruct });
     f.step(0.2);
     assert!(!f.alive(ME) && f.war().seat(ME).is_none(), "no way out of a tank");
 }

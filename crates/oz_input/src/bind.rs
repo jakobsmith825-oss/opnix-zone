@@ -33,6 +33,8 @@ impl Bind {
             Bind::Mouse(MouseButton::Back) => "MOUSE4".into(),
             Bind::Mouse(MouseButton::Forward) => "MOUSE5".into(),
             Bind::Mouse(MouseButton::Other(n)) => format!("MOUSE{}", n as u32 + 6),
+            // (Never offered for binding, but games use it by default.)
+            Bind::Key(KeyCode::Escape) => "ESC".into(),
             Bind::Key(key) => KEYS.iter().find(|(code, _)| *code == key).map_or("?".into(), |(_, name)| (*name).into()),
         }
     }
@@ -48,6 +50,9 @@ impl Bind {
                 5 => MouseButton::Forward,
                 n => MouseButton::Other(n.saturating_sub(6)),
             }));
+        }
+        if text == "ESC" {
+            return Some(Bind::Key(KeyCode::Escape));
         }
         KEYS.iter().find(|(_, name)| *name == text).map(|(code, _)| Bind::Key(*code))
     }

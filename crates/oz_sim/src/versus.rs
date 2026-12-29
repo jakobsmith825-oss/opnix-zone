@@ -447,7 +447,7 @@ pub fn update_roster(
     rules: Option<Res<Rules>>,
     mut state: ResMut<MatchState>,
     mut players: Query<(&mut Player, &mut Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let pvp = rules.is_some_and(|r| r.pvp);
     let player_kills = std::mem::take(&mut state.credits).into_iter().map(|id| (id, true));
@@ -581,9 +581,9 @@ pub fn run_versus(
     content: Res<Content>,
     map: Res<Map>,
     mut state: ResMut<MatchState>,
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     mut players: Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     loading: Query<(), With<crate::session::Loading>>,
     observer: Option<Res<crate::session::LocalObserver>>,
     (modes, mut rng, mut relaunch, mut back, mut mode_settings): (Res<Modes>, ResMut<SimRng>, ResMut<Relaunch>, ResMut<LobbyReturn>, ResMut<LobbyModeSettings>),
@@ -1015,7 +1015,7 @@ pub fn lobby_rules(rules: &Rules) -> Rules {
 #[allow(clippy::too_many_arguments)]
 pub fn back_to_lobby(
     time: Res<Time>,
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     rules: Res<Rules>,
     modes: Res<Modes>,
     mut state: ResMut<MatchState>,

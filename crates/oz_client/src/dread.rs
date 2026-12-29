@@ -10,7 +10,7 @@
 //! The fog colour and depth for each horde map live in `oz_core::lighting::murk`.
 
 use crate::{ClientSet, art::Art, fx::PlaySfx, view::WorldCamera};
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{synth::Sfx, worldgen::Layout};
 use oz_sim::prelude::*;
 
@@ -133,7 +133,7 @@ fn drift_motes(time: Res<Time>, rules: Res<Rules>, map: Res<Map>, camera: Query<
 }
 
 /// Far off in the dark, now and then: a moan, a creak, a clang. Never close, never often.
-fn distant_sounds(time: Res<Time>, state: Res<MatchState>, camera: Query<&Transform, With<WorldCamera>>, mut sounds: EventWriter<PlaySfx>, mut wait: Local<f32>, mut seed: Local<u32>) {
+fn distant_sounds(time: Res<Time>, state: Res<MatchState>, camera: Query<&Transform, With<WorldCamera>>, mut sounds: MessageWriter<PlaySfx>, mut wait: Local<f32>, mut seed: Local<u32>) {
     if state.over() {
         return;
     }

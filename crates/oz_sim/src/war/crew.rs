@@ -220,7 +220,7 @@ pub fn crew_bots(
     mut players: Query<(Entity, &Player, &Health, &Transform, &mut PlayerInput, &Arsenal, Option<&mut Bot>, &crate::player::Mover)>,
     solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut crews: Local<Crews>,
     mut loader: ResMut<crate::loader::WorldLoader>,
 ) {

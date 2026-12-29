@@ -21,6 +21,9 @@
 //! * [`war`] - the battlefield: vehicles, field works, building and deploying.
 //! * [`retro`] - the ordered-dither post-process.
 //! * [`audio`] - procedural sound playback.
+// `Interaction` and `Button`: Bevy means to replace them with `Hovered`/`Pressed` in a later
+// version. They work as ever in this one; every menu leans on them, so that is its own job.
+#![allow(deprecated)]
 
 pub mod actors;
 pub mod ambient;
@@ -113,7 +116,7 @@ impl Plugin for ClientPlugin {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: self.title.clone(),
-                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        resolution: (1280, 720).into(),
                         present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
                         ..default()
                     }),
@@ -124,12 +127,12 @@ impl Plugin for ClientPlugin {
         );
         // Hundreds of tiny systems: handing each to another thread costs more than running it.
         if std::env::var("OPNIX_THREADS").is_err() {
-            use bevy::ecs::schedule::ExecutorKind::SingleThreaded;
-            app.edit_schedule(First, |s| { s.set_executor_kind(SingleThreaded); });
-            app.edit_schedule(PreUpdate, |s| { s.set_executor_kind(SingleThreaded); });
-            app.edit_schedule(Update, |s| { s.set_executor_kind(SingleThreaded); });
-            app.edit_schedule(PostUpdate, |s| { s.set_executor_kind(SingleThreaded); });
-            app.edit_schedule(Last, |s| { s.set_executor_kind(SingleThreaded); });
+            use bevy::ecs::schedule::SingleThreadedExecutor;
+            app.edit_schedule(First, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(PreUpdate, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(Update, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(PostUpdate, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(Last, |s| { s.set_executor(SingleThreadedExecutor::new()); });
         }
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))

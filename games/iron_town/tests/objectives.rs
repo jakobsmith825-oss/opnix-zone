@@ -28,7 +28,7 @@ fn start(app: &mut App, setup: MatchSetup) {
 }
 
 fn lobby(app: &mut App, action: LobbyAction) {
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
     app.update();
 }
 

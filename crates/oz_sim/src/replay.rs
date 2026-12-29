@@ -198,7 +198,7 @@ pub(crate) fn record(
     map: Res<Map>,
     statics: Res<Statics>,
     mut recording: ResMut<Recorder>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     players: Query<(&Player, &PlayerInput, &Transform, &Health, &Arsenal, &Mover, Option<&crate::net::Remote>, Option<&crate::lagcomp::ViewTime>, Has<crate::bots::Bot>)>,
     shots: Query<(&NetId, &Projectile, &Transform)>,
     enemies: Query<(&NetId, &crate::enemy::Enemy, &Transform, &Health)>,

@@ -38,7 +38,7 @@ fn spawn_chat(mut commands: Commands, mut log: ResMut<ChatLog>) {
         MatchEntity,
         ChatText,
         Text::new(""),
-        TextFont { font_size: 15.0, ..default() },
+        TextFont { font_size: FontSize::Px(15.0), ..default() },
         TextColor(Color::srgb(0.85, 0.95, 0.9)),
         Node { position_type: PositionType::Absolute, left: Val::Px(22.0), bottom: Val::Px(140.0), max_width: Val::Px(520.0), ..default() },
         GlobalZIndex(-30),
@@ -52,7 +52,7 @@ fn open(controls: Res<Controls>, mut screen: ResMut<Screen>, mut log: ResMut<Cha
     }
 }
 
-fn type_line(mut keys: EventReader<KeyboardInput>, mut screen: ResMut<Screen>, mut log: ResMut<ChatLog>, players: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>, mut opened: Local<bool>) {
+fn type_line(mut keys: MessageReader<KeyboardInput>, mut screen: ResMut<Screen>, mut log: ResMut<ChatLog>, players: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<CommandEvent>, mut opened: Local<bool>) {
     if *screen != Screen::Chat {
         *opened = false;
         keys.clear();
@@ -90,7 +90,7 @@ fn type_line(mut keys: EventReader<KeyboardInput>, mut screen: ResMut<Screen>, m
     }
 }
 
-fn collect(time: Res<Time<Real>>, mut events: EventReader<FxEvent>, mut log: ResMut<ChatLog>) {
+fn collect(time: Res<Time<Real>>, mut events: MessageReader<FxEvent>, mut log: ResMut<ChatLog>) {
     let now = time.elapsed_secs();
     for event in events.read() {
         if let FxEvent::Chat { name, text } = event {

@@ -11,6 +11,7 @@ use crate::{
     ui::{self, Screen},
     view::ViewState,
 };
+use crate::ui::Button;
 use bevy::{prelude::*, ui::RelativeCursorPosition};
 use oz_sim::{killstreak, prelude::*};
 use std::collections::VecDeque;
@@ -100,12 +101,12 @@ enum TargetButton {
 struct TargetPlacement;
 
 /// A line for the announcer to say (see `announcer`; silent without a voice installed).
-#[derive(Event, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct Announce(pub String);
 
 impl Plugin for JuicePlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<Announce>()
+        app.add_message::<Announce>()
             .init_resource::<Banners>()
             .init_resource::<KillMemory>()
             .init_resource::<StreakTarget>()
@@ -136,8 +137,8 @@ fn call_in(
     buttons: Query<(&Interaction, &TargetButton), Changed<Interaction>>,
     spectate: Res<crate::spectate::Spectate>,
     mut target: ResMut<StreakTarget>,
-    mut orders: EventWriter<CommandEvent>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut sounds: MessageWriter<PlaySfx>,
 ) {
     if !controls.fire {
         target.block_trigger = false;
@@ -171,7 +172,7 @@ fn call_in(
             let mouse_at = (!controls.gamepad && (controls.look != Vec2::ZERO || mouse.just_pressed(MouseButton::Left)))
                 .then(|| cursor.single().ok().zip(map_texture.single().ok()))
                 .flatten().and_then(|(cursor, texture)| {
-                    cursor.normalized.filter(|_| cursor.mouse_over()).map(|at| (at * 2.0 - Vec2::ONE) * texture.extent)
+                    cursor.normalized.filter(|_| cursor.cursor_over()).map(|at| at * 2.0 * texture.extent)
                 });
             let change = if controls.gamepad { controls.look * 38.0 } else { Vec2::ZERO };
             target.point = mouse_at.unwrap_or(target.point + change + arrows * 3.0 + movement * (time.delta_secs() * 50.0))
@@ -222,8 +223,9 @@ fn call_in(
 
 fn spawn_target_overlay(mut commands: Commands) {
     commands.spawn((MatchEntity, TargetPlacement, Visibility::Hidden, GlobalZIndex(37),
-        BorderColor(ui::ACCENT), BorderRadius::all(Val::Percent(50.0)), BackgroundColor(Color::srgba(0.18, 0.8, 0.85, 0.22)),
+        BorderColor::all(ui::ACCENT), BackgroundColor(Color::srgba(0.18, 0.8, 0.85, 0.22)),
         Node {
+            border_radius: BorderRadius::all(Val::Percent(50.0)),
             position_type: PositionType::Absolute, width: Val::Px(22.0), height: Val::Px(22.0),
             margin: UiRect { top: Val::Px(-11.0), left: Val::Px(-11.0), ..default() },
             border: UiRect::all(Val::Px(2.0)), ..default()
@@ -240,47 +242,47 @@ fn spawn_target_overlay(mut commands: Commands) {
             ..default()
         },
     )).with_children(|overlay| {
-        overlay.spawn((BackgroundColor(Color::srgba(0.035, 0.055, 0.08, 0.97)), BorderColor(ui::ACCENT), Node {
+        overlay.spawn((BackgroundColor(Color::srgba(0.035, 0.055, 0.08, 0.97)), BorderColor::all(ui::ACCENT), Node {
             flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(8.0),
             border: UiRect::all(Val::Px(1.0)), padding: UiRect::all(Val::Px(14.0)), max_width: Val::Percent(92.0), ..default()
         })).with_children(|panel| {
-            panel.spawn((TargetLabel, Text::new(""), TextFont { font_size: 22.0, ..default() }, TextColor(ui::TEXT)));
+            panel.spawn((TargetLabel, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::TEXT)));
             panel.spawn((
                 TargetMap, ImageNode::default(), Interaction::None, RelativeCursorPosition::default(),
                 BackgroundColor(Color::srgb(0.04, 0.07, 0.09)),
                 Node { width: Val::VMin(52.0), height: Val::VMin(52.0), overflow: Overflow::clip(), ..default() },
             )).with_children(|map| {
                 for slot in 0..64 {
-                    map.spawn((TargetContact(slot), BorderRadius::all(Val::Percent(50.0)), BorderColor(Color::BLACK),
-                        BackgroundColor(ui::WARN), Node { position_type: PositionType::Absolute, display: Display::None,
+                    map.spawn((TargetContact(slot), BorderColor::all(Color::BLACK),
+                        BackgroundColor(ui::WARN), Node { border_radius: BorderRadius::all(Val::Percent(50.0)), position_type: PositionType::Absolute, display: Display::None,
                             width: Val::Px(8.0), height: Val::Px(8.0), margin: UiRect { left: Val::Px(-4.0), top: Val::Px(-4.0), ..default() },
                             border: UiRect::all(Val::Px(1.0)), ..default() }));
                 }
                 for index in 0..killstreak::MAX_FOOTPRINTS {
                     map.spawn((
-                        TargetArea(index), BorderRadius::all(Val::Percent(50.0)), BorderColor(ui::WARN),
+                        TargetArea(index), BorderColor::all(ui::WARN),
                         BackgroundColor(Color::srgba(1.0, 0.45, 0.2, 0.12)),
-                        Node { position_type: PositionType::Absolute, border: UiRect::all(Val::Px(1.0)), ..default() },
+                        Node { border_radius: BorderRadius::all(Val::Percent(50.0)), position_type: PositionType::Absolute, border: UiRect::all(Val::Px(1.0)), ..default() },
                     ));
                 }
-                map.spawn((TargetOrigin, BackgroundColor(ui::ACCENT), BorderColor(Color::BLACK),
-                    BorderRadius::all(Val::Percent(50.0)), Node {
+                map.spawn((TargetOrigin, BackgroundColor(ui::ACCENT), BorderColor::all(Color::BLACK), Node {
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
                         position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0),
                         margin: UiRect { top: Val::Px(-5.0), left: Val::Px(-5.0), ..default() },
                         border: UiRect::all(Val::Px(2.0)), ..default()
                     }));
-                map.spawn((TargetCenter, Text::new("+"), TextFont { font_size: 21.0, ..default() }, TextColor(Color::WHITE),
+                map.spawn((TargetCenter, Text::new("+"), TextFont { font_size: FontSize::Px(21.0), ..default() }, TextColor(Color::WHITE),
                     TextShadow::default(), Node {
                         position_type: PositionType::Absolute,
                         margin: UiRect { top: Val::Px(-12.0), left: Val::Px(-6.0), ..default() }, ..default()
                     }));
             });
-            panel.spawn((TargetAdvice, Text::new(""), TextFont { font_size: 14.0, ..default() }, TextColor(ui::TEXT),
-                TextLayout::new_with_justify(JustifyText::Center), Node { max_width: Val::Px(540.0), ..default() }));
+            panel.spawn((TargetAdvice, Text::new(""), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ui::TEXT),
+                TextLayout::justify(Justify::Center), Node { max_width: Val::Px(540.0), ..default() }));
             panel.spawn(ui::row(10.0)).with_children(|row| {
                 for (action, label) in [(TargetButton::Cancel, "CANCEL"), (TargetButton::Rotate(-1), "< ROTATE"), (TargetButton::Rotate(1), "ROTATE >"), (TargetButton::Deploy, "DEPLOY")] {
                     let color = if action == TargetButton::Deploy { ui::ACCENT } else { ui::TEXT };
-                    row.spawn((action, Button, BorderColor(color), BackgroundColor(Color::srgb(0.12, 0.18, 0.24)),
+                    row.spawn((action, Button, BorderColor::all(color), BackgroundColor(Color::srgb(0.12, 0.18, 0.24)),
                         Node { padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), border: UiRect::all(Val::Px(1.0)), ..default() }))
                         .with_children(|button| ui::label(button, label, 15.0, color));
                 }
@@ -440,25 +442,25 @@ fn spawn_banner(mut commands: Commands) {
             GlobalZIndex(30),
         ))
         .with_children(|root| {
-            root.spawn((BannerTitle, Text::new(""), TextFont { font_size: 40.0, ..default() }, TextColor(ui::TEXT), TextShadow::default()));
-            root.spawn((BannerSubtitle, Text::new(""), TextFont { font_size: 17.0, ..default() }, TextColor(ui::ACCENT), TextShadow::default()));
+            root.spawn((BannerTitle, Text::new(""), TextFont { font_size: FontSize::Px(40.0), ..default() }, TextColor(ui::TEXT), TextShadow::default()));
+            root.spawn((BannerSubtitle, Text::new(""), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(ui::ACCENT), TextShadow::default()));
         });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn medals(
     time: Res<Time>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     state: Res<MatchState>,
     rules: Res<Rules>,
     death: Res<DeathInfo>,
     mut memory: ResMut<KillMemory>,
     mut banners: ResMut<Banners>,
     mut view: ResMut<ViewState>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut notices: ResMut<crate::hud::Notices>,
     local: Query<&Player, With<LocalPlayer>>,
-    mut announce: EventWriter<Announce>,
+    mut announce: MessageWriter<Announce>,
     bodies: Query<(&Player, &Transform)>,
     content: Res<oz_sim::session::Content>,
 ) {
@@ -599,7 +601,7 @@ fn medals(
 }
 
 /// Thump thump when you are nearly dead.
-fn heartbeat(time: Res<Time>, mut memory: ResMut<KillMemory>, players: Query<&Health, With<LocalPlayer>>, mut sounds: EventWriter<PlaySfx>) {
+fn heartbeat(time: Res<Time>, mut memory: ResMut<KillMemory>, players: Query<&Health, With<LocalPlayer>>, mut sounds: MessageWriter<PlaySfx>) {
     let Ok(health) = players.single() else { return };
     memory.heartbeat -= time.delta_secs();
     if health.alive() && health.fraction() < 0.3 && memory.heartbeat <= 0.0 {
@@ -613,7 +615,7 @@ fn heartbeat(time: Res<Time>, mut memory: ResMut<KillMemory>, players: Query<&He
 fn show_banner(
     time: Res<Time>,
     mut banners: ResMut<Banners>,
-    mut root: Query<(&mut Visibility, &mut Transform), With<BannerRoot>>,
+    mut root: Query<(&mut Visibility, &mut UiTransform), With<BannerRoot>>,
     mut title: Query<(&mut Text, &mut TextColor), (With<BannerTitle>, Without<BannerSubtitle>)>,
     mut subtitle: Query<&mut Text, (With<BannerSubtitle>, Without<BannerTitle>)>,
     killcam: Res<crate::killcam::KillCam>,
@@ -644,8 +646,8 @@ fn show_banner(
                 let t = age - 0.14;
                 1.0 - 0.08 * (-t * 12.0).exp() * (t * 34.0).sin()
             };
-            transform.scale = Vec3::splat(slam);
-            transform.rotation = Quat::from_rotation_z(0.05 * (-age * 9.0).exp() * (age * 38.0).sin());
+            transform.scale = Vec2::splat(slam);
+            transform.rotation = Rot2::radians(0.05 * (-age * 9.0).exp() * (age * 38.0).sin());
             let fade = ((BANNER_SECONDS - age) / 0.35).clamp(0.0, 1.0);
             title_color.0 = title_color.0.with_alpha(fade);
         }

@@ -208,7 +208,7 @@ fn make_rules(modes: &Modes, menu: &MenuState) -> Option<Rules> {
 }
 
 /// Typed characters go to whichever text field is being edited.
-fn type_text(mut keys: EventReader<KeyboardInput>, held: Res<ButtonInput<KeyCode>>, mut menu: ResMut<MenuState>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>, screen: Res<Screen>, mut acts: EventWriter<ActEvent>) {
+fn type_text(mut keys: MessageReader<KeyboardInput>, held: Res<ButtonInput<KeyCode>>, mut menu: ResMut<MenuState>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>, screen: Res<Screen>, mut acts: MessageWriter<ActEvent>) {
     // Ctrl+V (Cmd+V) on the join screen pastes the code, editing the field or not.
     let ctrl = held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     if *screen == Screen::Join && ctrl && held.just_pressed(KeyCode::KeyV) {
@@ -310,7 +310,7 @@ fn watch_match(
 
 #[allow(clippy::too_many_arguments)]
 fn menu_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut menu: ResMut<MenuState>,
     mut settings: ResMut<Settings>,
@@ -319,11 +319,11 @@ fn menu_actions(
     mut pending: ResMut<PendingMatch>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut commands: Commands,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     mut spectate: ResMut<crate::spectate::Spectate>,
     (lobby_first, mut help_back): (Option<Res<LobbyFirstMenu>>, ResMut<crate::help::HelpBack>),
     local: Query<&Player, With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     for ActEvent(act) in events.read() {
         let cycle = |value: usize, step: i32, len: usize| (value as i32 + step).rem_euclid(len as i32) as usize;
@@ -510,7 +510,7 @@ fn apply_settings(
     settings: Res<Settings>,
     mut scale: ResMut<UiScale>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut crate::retro::Retro, &mut Camera, Option<&bevy::core_pipeline::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
+    mut cameras: Query<(&mut crate::retro::Retro, Has<bevy::post_process::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
 ) {
     // Also when a world camera is made, so it takes its glow.
     let fresh = cameras.iter_mut().any(|(retro, ..)| bevy::ecs::change_detection::DetectChanges::is_added(&retro));
@@ -530,7 +530,7 @@ fn apply_settings(
             window.present_mode = present;
         }
     }
-    for (mut retro, mut camera, bloom, occluded, entity) in &mut cameras {
+    for (mut retro, bloom, occluded, entity) in &mut cameras {
         if settings.occlusion != occluded {
             if settings.occlusion {
                 commands.entity(entity).insert(crate::lighting::occlusion());
@@ -539,21 +539,18 @@ fn apply_settings(
             }
         }
         if settings.antialias {
-            commands.entity(entity).insert_if_new(bevy::core_pipeline::fxaa::Fxaa::default());
+            commands.entity(entity).insert_if_new(bevy::anti_alias::fxaa::Fxaa::default());
         } else {
-            commands.entity(entity).remove::<bevy::core_pipeline::fxaa::Fxaa>();
+            commands.entity(entity).remove::<bevy::anti_alias::fxaa::Fxaa>();
         }
         retro.enabled = settings.dither as u8 as f32;
         // Glow: an HDR camera with bloom (only the world camera has a retro pass).
-        if camera.hdr != settings.glow {
-            camera.hdr = settings.glow;
-        }
-        match (settings.glow, bloom.is_some()) {
+        match (settings.glow, bloom) {
             (true, false) => {
                 commands.entity(entity).insert(crate::view::glow());
             }
             (false, true) => {
-                commands.entity(entity).remove::<bevy::core_pipeline::bloom::Bloom>();
+                commands.entity(entity).remove::<(bevy::post_process::bloom::Bloom, bevy::camera::Hdr)>();
             }
             _ => {}
         }
@@ -603,7 +600,7 @@ fn build_menu(
                     ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
                     ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
                     ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
-                    ui::button(panel, order, "QUIT", Act::Quit);
+                    ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
                     ui::explain_line(panel);
                     if !menu.status.is_empty() {
                         ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
@@ -634,9 +631,12 @@ fn build_menu(
                     }
                     ui::label(panel, "YOU", 14.0, ui::ACCENT);
                     ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
-                    ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
-                    ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
-                    ui::button(panel, order, "QUIT", Act::Quit);
+                    // (Side by side, so that all of it fits a screen 720 high.)
+                    panel.spawn(ui::row(8.0)).with_children(|row| {
+                        ui::sized_button(row, order, "SETTINGS", Act::Go(Screen::Settings), None, Val::Px(165.0));
+                        ui::sized_button(row, order, "MODEL VIEWER", Act::Go(Screen::Lineup), None, Val::Px(165.0));
+                        ui::sized_button(row, order, oz_core::launcher::quit_label(), Act::Quit, None, Val::Px(165.0));
+                    });
                     if !menu.status.is_empty() {
                         ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
                     } else if let Some(status) = reconnect.status() {
@@ -915,7 +915,7 @@ fn build_menu(
                             ui::label(panel, "NO AWARDS THIS TIME", 15.0, ui::DIM);
                         }
                         for (award, id, why) in awards {
-                            panel.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(3.0)), ..default() }).insert(BorderColor(ui::ACCENT)).with_children(|row| {
+                            panel.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(3.0)), ..default() }).insert(BorderColor::all(ui::ACCENT)).with_children(|row| {
                                 ui::label(row, format!("{award}   {}", name(id)), 17.0, ui::TEXT);
                                 ui::label(row, why, 13.0, ui::DIM);
                             });

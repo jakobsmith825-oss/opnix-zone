@@ -1314,7 +1314,7 @@ pub(crate) fn drive_bots(
     mut players: Query<(Entity, Option<&mut Bot>, &Player, &Transform, &mut PlayerInput, &Health, &Arsenal, Option<&mut crate::combat::Stunned>, &crate::player::Mover)>,
     mut noises: ResMut<Noises>,
     solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
-    (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, EventReader<FxEvent>, EventWriter<CommandEvent>),
+    (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, MessageReader<FxEvent>, MessageWriter<CommandEvent>),
     (mut senses, mut contacts, mut attack, mut frame): (Local<BotMapSenses>, Local<Vec<(Entity, Vec3, f32)>>, Local<BombAttack>, Local<BotContacts>),
     (mut intel, signals): (Local<TeamIntel>, Res<crate::comms::TeamSignals>),
 ) {

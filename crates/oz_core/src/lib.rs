@@ -14,6 +14,8 @@
 //! * [`kit`] - a ready-made arsenal games can reuse.
 //! * [`economy`] - shared stock and costs.
 //! * [`synth`] - procedural sound effects.
+//! * [`ttf`] - fonts drawn in code.
+//! * [`launcher`] - how a game knows the launcher started it.
 //! * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
 
@@ -24,6 +26,7 @@ pub mod content;
 pub mod economy;
 pub mod flush;
 pub mod kit;
+pub mod launcher;
 pub mod lighting;
 pub mod material;
 pub mod model;
@@ -34,6 +37,7 @@ pub mod spread;
 pub mod synth;
 pub mod particles;
 pub mod texture;
+pub mod ttf;
 pub mod weapon_progression;
 
 pub mod worldgen;

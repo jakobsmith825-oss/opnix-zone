@@ -145,7 +145,7 @@ pub fn steer_seekers(
     bodies: Query<(&VehicleBody, &Transform)>,
     craft: Query<(&NetId, &Aircraft, &Transform)>,
     pilots: Query<(&Player, &PlayerInput)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     if state.war.vehicles.iter().any(|v| v.kind.flies() && (v.flares > 0.0 || v.aloft)) {

@@ -883,11 +883,11 @@ pub fn wear_vehicles(
     time: Res<Time>,
     (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
     mut state: ResMut<MatchState>,
-    mut traces: EventReader<Trace>,
-    (mut bursts, mut rams): (ParamSet<(EventReader<Burst>, EventWriter<Burst>)>, Local<Vec<Burst>>),
+    mut traces: MessageReader<Trace>,
+    (mut bursts, mut rams): (ParamSet<(MessageReader<Burst>, MessageWriter<Burst>)>, Local<Vec<Burst>>),
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<crate::structures::Structure>)>,
     mut moves: Local<Vec<(u8, Vec3)>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let state = &mut *state;
@@ -1121,7 +1121,7 @@ pub fn fire_guns(
     mut players: Query<(Entity, &mut Player, &mut Health, &Transform, &PlayerInput, Option<&ViewTime>)>,
     solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
     mut noises: ResMut<crate::bots::Noises>,
-    (mut traces, mut fx): (EventWriter<Trace>, EventWriter<FxEvent>),
+    (mut traces, mut fx): (MessageWriter<Trace>, MessageWriter<FxEvent>),
 ) {
     let dt = sim_dt(&time);
     let now = time.elapsed_secs();

@@ -9,7 +9,7 @@ use crate::{
     statics::Statics,
     view::WorldCamera,
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*};
+use bevy::{light::{NotShadowCaster, NotShadowReceiver}, prelude::*};
 use oz_core::worldgen::Weather;
 use oz_sim::prelude::*;
 

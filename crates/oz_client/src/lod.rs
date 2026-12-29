@@ -8,12 +8,9 @@
 
 use crate::{view::WorldCamera};
 use bevy::{
+    camera::{primitives::Aabb, visibility::{VisibilitySystems, VisibleEntities}},
     math::Affine3A,
     prelude::*,
-    render::{
-        primitives::Aabb,
-        view::{VisibilitySystems, VisibleEntities},
-    },
 };
 use oz_sim::prelude::*;
 

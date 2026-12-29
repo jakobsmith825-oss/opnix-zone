@@ -95,7 +95,7 @@ pub struct LocalObserver(pub Seat);
 
 pub(crate) fn choose_local_role(
     mut commands: Commands,
-    mut events: EventReader<crate::state::CommandEvent>,
+    mut events: MessageReader<crate::state::CommandEvent>,
     state: Res<MatchState>,
     rules: Res<Rules>,
     content: Res<Content>,
@@ -168,14 +168,14 @@ pub struct Loading {
 pub const LOADING_WAIT: f32 = 20.0;
 
 /// Client: tells the host this machine has built the world of the latest relaunch.
-pub fn announce_arrival(link: Res<NetLink>, local: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<crate::state::CommandEvent>) {
+pub fn announce_arrival(link: Res<NetLink>, local: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<crate::state::CommandEvent>) {
     if let (NetLink::Client(link), Ok(player)) = (&*link, local.single()) {
         orders.write(crate::state::CommandEvent { player: player.id, command: crate::state::PlayerCommand::Arrived(link.epoch) });
     }
 }
 
 /// Authority: a guest is in once they say so for this relaunch; nobody waits forever.
-pub fn mark_arrived(mut commands: Commands, time: Res<Time<Real>>, link: Res<NetLink>, mut orders: EventReader<crate::state::CommandEvent>, mut loading: Query<(Entity, &Player, &mut Loading)>) {
+pub fn mark_arrived(mut commands: Commands, time: Res<Time<Real>>, link: Res<NetLink>, mut orders: MessageReader<crate::state::CommandEvent>, mut loading: Query<(Entity, &Player, &mut Loading)>) {
     let epoch = match &*link {
         NetLink::Host(host) => host.epoch,
         _ => 0,
@@ -455,22 +455,22 @@ pub fn start_pending_match(
     commands.insert_resource(ids);
     commands.insert_resource(setup.role);
     commands.insert_resource(setup.link);
-    next.set(MatchPhase::Active);
+    next.set_if_different(MatchPhase::Active);
 }
 
 /// Ends the current match and returns to the idle state (menus).
 pub fn end_match(next: &mut NextState<MatchPhase>) {
-    next.set(MatchPhase::None);
+    next.set_if_different(MatchPhase::None);
 }
 
 pub fn cleanup_match(
     mut commands: Commands,
     entities: Query<Entity, With<MatchEntity>>,
-    mut orders: ResMut<Events<crate::state::CommandEvent>>,
-    mut effects: ResMut<Events<crate::state::FxEvent>>,
-    mut hits: ResMut<Events<crate::combat::Hit>>,
-    mut traces: ResMut<Events<crate::breakables::Trace>>,
-    mut ignitions: ResMut<Events<crate::fire::Ignition>>,
+    mut orders: ResMut<Messages<crate::state::CommandEvent>>,
+    mut effects: ResMut<Messages<crate::state::FxEvent>>,
+    mut hits: ResMut<Messages<crate::combat::Hit>>,
+    mut traces: ResMut<Messages<crate::breakables::Trace>>,
+    mut ignitions: ResMut<Messages<crate::fire::Ignition>>,
     mut blasts: ResMut<crate::breakables::Blasts>,
     mut noises: ResMut<crate::bots::Noises>,
     mut relaunch: ResMut<Relaunch>,

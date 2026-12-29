@@ -31,7 +31,7 @@ use crate::{
     ui,
     view::ViewState,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{arsenal::SLOT_COUNT, content::ShotLook};
 use oz_sim::{
     combat::Projectile,
@@ -145,7 +145,7 @@ enum Seen {
 }
 
 /// Something of a replay that others show too (blasts, rounds landing).
-#[derive(Event, Clone)]
+#[derive(Message, Clone)]
 pub struct Past(pub FxEvent);
 
 /// A robot standing in for a player, and the seat it is in: when it gets a new one it swings
@@ -498,7 +498,7 @@ pub struct KillCamPlugin;
 impl Plugin for KillCamPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<KillCam>()
-            .add_event::<Past>()
+            .add_message::<Past>()
             .add_systems(OnEnter(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
             // (Cut off in the middle of one, it must not go on holding the menus' input.)
             .add_systems(OnExit(MatchPhase::Active), |mut cam: ResMut<KillCam>| *cam = KillCam::default())
@@ -514,7 +514,7 @@ fn record(
     state: Res<MatchState>,
     content: Res<Content>,
     mut cam: ResMut<KillCam>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health, Option<&Arsenal>)>,
     mut was_live: Local<bool>,
 ) {
@@ -723,7 +723,7 @@ fn run(
     (mut guns, mut meshes): (ResMut<GunCache>, ResMut<Assets<Mesh>>),
     mut cam: ResMut<KillCam>,
     mut view: ResMut<ViewState>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut commands: Commands,
     local: Query<(&Player, &Health), With<LocalPlayer>>,
     mut robots: LiveRobots,
@@ -732,7 +732,7 @@ fn run(
     mut furniture: Query<(&ReplayUi, &mut BackgroundColor), Without<FadeOut>>,
     mut fades: Query<(Entity, &mut FadeOut, &mut BackgroundColor), Without<ReplayUi>>,
     (mut sparks, leftovers): (ResMut<crate::particles::Sparks>, Leftovers),
-    (hulls, mut past, map, statics, screen): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, EventWriter<Past>, Res<Map>, Res<Statics>, Res<crate::ui::Screen>),
+    (hulls, mut past, map, statics, screen): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, MessageWriter<Past>, Res<Map>, Res<Statics>, Res<crate::ui::Screen>),
 ) {
     // A menu that stops the clock ends the replay: it would hold that menu's input for good.
     let menus = screen.is_settings() || matches!(*screen, crate::ui::Screen::Pause | crate::ui::Screen::Help);

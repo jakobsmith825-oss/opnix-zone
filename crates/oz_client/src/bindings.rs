@@ -328,7 +328,7 @@ fn capture(
     }
 }
 
-fn binding_actions(mut events: EventReader<ActEvent>, mut capture: ResMut<Capture>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>) {
+fn binding_actions(mut events: MessageReader<ActEvent>, mut capture: ResMut<Capture>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>) {
     for ActEvent(act) in events.read() {
         match act {
             Act::Rebind(index) => {

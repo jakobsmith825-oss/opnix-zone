@@ -18,7 +18,7 @@ const SPREAD_RADIUS: f32 = 1.6;
 const SPREAD_AFTER: f32 = 2.0;
 const PULSES_PER_SECOND: f32 = 4.0;
 
-#[derive(Event, Clone, Copy)]
+#[derive(Message, Clone, Copy)]
 pub struct Ignition {
     pub collider: usize,
     pub at: Vec3,
@@ -78,10 +78,10 @@ pub(crate) fn tick(
     statics: Res<Statics>,
     grid: Res<Grid>,
     mut state: ResMut<MatchState>,
-    mut ignitions: EventReader<Ignition>,
+    mut ignitions: MessageReader<Ignition>,
     mut players: Query<(&Transform, &Health, &mut Player)>,
     solids: Query<(&Transform, &Solid)>,
-    mut hits: EventWriter<Hit>,
+    mut hits: MessageWriter<Hit>,
 ) {
     if state.phase == Phase::Lobby || state.over() {
         ignitions.clear();

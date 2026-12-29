@@ -13,8 +13,8 @@ use crate::{
 };
 use bevy::{
     asset::RenderAssetUsages,
-    core_pipeline::Skybox,
-    pbr::{CascadeShadowConfigBuilder, NotShadowCaster},
+    light::Skybox,
+    light::{CascadeShadowConfigBuilder, NotShadowCaster},
     platform::collections::HashMap,
     prelude::*,
     render::{
@@ -339,12 +339,12 @@ fn build_scene(
         water: Vec3::from(look.water),
         water_material,
     });
-    commands.insert_resource(AmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
+    commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
     crate::lighting::spawn_lamps(&mut commands, &map.lights);
     commands.spawn((
         MatchEntity,
         Sun,
-        DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadows_enabled: settings.shadows, ..default() },
+        DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadow_maps_enabled: settings.shadows, ..default() },
         // Two short cascades: crisp shadows near the player, nothing wasted on the horizon.
         CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 18.0, ..default() }.build(),
         Transform::from_xyz(-0.54, 0.6, -0.81).looking_at(Vec3::ZERO, Vec3::Y),
@@ -357,7 +357,7 @@ fn day_night(
     rules: Res<Rules>,
     sky: Res<Sky>,
     settings: Res<Settings>,
-    mut ambient: ResMut<AmbientLight>,
+    mut ambient: ResMut<GlobalAmbientLight>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut suns: Query<(&mut DirectionalLight, &mut Visibility), With<Sun>>,
     mut cameras: Query<(&mut Skybox, &mut DistanceFog), With<WorldCamera>>,
@@ -382,15 +382,15 @@ fn day_night(
     if let Ok((mut sun, _)) = suns.single_mut() {
         sun.color = Color::srgb(rig.sun[0], rig.sun[1], rig.sun[2]);
         sun.illuminance = rig.sun_lux;
-        sun.shadows_enabled = settings.shadows && rig.sun_shadows;
+        sun.shadow_maps_enabled = settings.shadows && rig.sun_shadows;
     }
     ambient.color = Color::srgb(rig.ambient[0], rig.ambient[1], rig.ambient[2]);
     ambient.brightness = rig.ambient_brightness;
     if let Ok((mut skybox, mut fog)) = cameras.single_mut() {
         // Cross-fade through black: dim the day sky, swap, brighten the night sky.
         let image = if rig.night_sky { &sky.night } else { &sky.day };
-        if skybox.image != *image {
-            skybox.image = image.clone();
+        if skybox.image.as_ref() != Some(image) {
+            skybox.image = Some(image.clone());
         }
         skybox.brightness = rig.sky_brightness;
         let [r, g, b] = rig.fog;
@@ -402,7 +402,7 @@ fn day_night(
         fog.directional_light_color = Color::linear_rgb(r, g, b);
         fog.directional_light_exponent = 14.0;
     }
-    if let Some(material) = materials.get_mut(&sky.water_material) {
+    if let Some(mut material) = materials.get_mut(&sky.water_material) {
         let water = mix(Vec3::new(0.02, 0.06, 0.10), sky.water);
         material.base_color = Color::srgb(water.x, water.y, water.z);
     }

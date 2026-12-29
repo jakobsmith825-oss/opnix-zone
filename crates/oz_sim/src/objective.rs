@@ -488,7 +488,7 @@ pub fn run_objectives(
     mut state: ResMut<MatchState>,
     mut rng: ResMut<SimRng>,
     mut players: Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut placed: Local<Placed>,
 ) {
     let dt = sim_dt(&time);

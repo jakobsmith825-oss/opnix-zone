@@ -10,7 +10,7 @@ use crate::{
     hud::Notices,
     view::{ViewState, WorldCamera},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::material::Material;
 use oz_sim::prelude::*;
 
@@ -50,7 +50,7 @@ pub struct DeathInfo {
 }
 
 /// Request to play a sound. Consumed by the audio module when it is enabled.
-#[derive(Event, Clone, Copy)]
+#[derive(Message, Clone, Copy)]
 pub struct PlaySfx {
     pub sfx: Sfx,
     pub at: Option<Vec3>,
@@ -100,7 +100,7 @@ pub struct FxPlugin;
 
 impl Plugin for FxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<PlaySfx>()
+        app.add_message::<PlaySfx>()
             .init_resource::<DeathInfo>()
             .add_systems(Update, (spawn_effects.in_set(GameSounds), smoulder, dress_fire, burn_feedback, tick_particles, trim_marks, night_calls, dress_smoke, swell_smoke, churn_puffs).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
@@ -149,18 +149,18 @@ impl Spawner<'_, '_, '_> {
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_effects(
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     mut commands: Commands,
     art: Res<Art>,
     content: Res<Content>,
     mut view: ResMut<ViewState>,
     mut notices: ResMut<Notices>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     (local, state): (Query<(&Player, Option<&Arsenal>), With<LocalPlayer>>, Res<MatchState>),
     particles: Query<(), With<Particle>>,
     cameras: Query<&Transform, With<WorldCamera>>,
     (role, mut death, statics, bodies, map, rules): (Res<NetRole>, ResMut<DeathInfo>, Res<Statics>, Query<(&Player, &Transform)>, Res<Map>, Res<oz_sim::prelude::Rules>),
-    (rigs, joints, cam, mut past): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>, Res<crate::killcam::KillCam>, EventReader<crate::killcam::Past>),
+    (rigs, joints, cam, mut past): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>, Res<crate::killcam::KillCam>, MessageReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
     recent: Res<crate::actors::RecentBolts>,
 ) {
@@ -538,7 +538,7 @@ pub(crate) fn hit_weight(strength: u8) -> f32 {
 }
 
 /// Now and then something out in the dark calls to the others.
-fn night_calls(time: Res<Time>, state: Res<MatchState>, enemies: Query<&Transform, With<Enemy>>, mut sounds: EventWriter<PlaySfx>, mut wait: Local<f32>, mut pick: Local<u32>) {
+fn night_calls(time: Res<Time>, state: Res<MatchState>, enemies: Query<&Transform, With<Enemy>>, mut sounds: MessageWriter<PlaySfx>, mut wait: Local<f32>, mut pick: Local<u32>) {
     *wait -= time.delta_secs();
     if *wait > 0.0 || state.phase != Phase::Night {
         return;
@@ -761,7 +761,7 @@ fn dress_fire(
 
 fn burn_feedback(
     time: Res<Time>, state: Res<MatchState>, screen: Res<crate::ui::Screen>, cam: Res<crate::killcam::KillCam>,
-    local: Query<&Player, With<LocalPlayer>>, mut sounds: EventWriter<PlaySfx>, mut cooldown: Local<f32>,
+    local: Query<&Player, With<LocalPlayer>>, mut sounds: MessageWriter<PlaySfx>, mut cooldown: Local<f32>,
 ) {
     let burning = local.single().is_ok_and(|player| state.burning_players.contains(&player.id));
     if !burning || *screen != crate::ui::Screen::None || cam.playing() {

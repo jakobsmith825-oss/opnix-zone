@@ -39,10 +39,11 @@ use crate::{
     ui::Screen,
 };
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     prelude::*,
     render::{
-        camera::RenderTarget,
-        render_asset::RenderAssetUsages,
+                
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
@@ -68,12 +69,12 @@ impl Plugin for DevShotsPlugin {
             app.add_systems(Update, streak_test.run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_CREW").is_ok() {
-            app.add_systems(PostUpdate, crew_view.before(bevy::transform::TransformSystem::TransformPropagate).run_if(in_state(MatchPhase::Active)));
+            app.add_systems(PostUpdate, crew_view.before(bevy::transform::TransformSystems::Propagate).run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_FILM").is_ok() {
             app.init_resource::<Film>()
                 .add_systems(Update, film_act.in_set(crate::ClientSet::Input).after(crate::input::DrivePlayer).run_if(in_state(MatchPhase::Active)))
-                .add_systems(PostUpdate, film_shoot.before(bevy::transform::TransformSystem::TransformPropagate).before(bevy::render::view::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
+                .add_systems(PostUpdate, film_shoot.before(bevy::transform::TransformSystems::Propagate).before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
         }
         if std::env::var("OPNIX_WAR").is_ok() {
             app.add_systems(Update, war_test.in_set(crate::ClientSet::Input).run_if(in_state(MatchPhase::Active)));
@@ -96,7 +97,7 @@ impl Plugin for DevShotsPlugin {
     }
 }
 
-fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&mut Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>, mut fx: EventWriter<FxEvent>, mut commands: Commands) {
+fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&mut Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>, mut fx: MessageWriter<FxEvent>, mut commands: Commands) {
     use oz_sim::war::{WORKS, Work, vehicle::ahead};
     let Ok((mut me, mut at, input, mut health)) = me.single_mut() else { return };
     if state.phase != Phase::Live {
@@ -241,7 +242,7 @@ fn shatter_cars(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, m
     }
 }
 
-fn autostart(screen: Res<Screen>, state: Res<MatchState>, players: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>, mut asked: Local<f32>, time: Res<Time>) {
+fn autostart(screen: Res<Screen>, state: Res<MatchState>, players: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<CommandEvent>, mut asked: Local<f32>, time: Res<Time>) {
     if std::env::var("OPNIX_AUTOSTART").is_err() || state.phase != Phase::Lobby || *screen != Screen::Lobby || state.countdown > 0.0 {
         return;
     }
@@ -267,9 +268,9 @@ fn ui_shot(
     mut screen: ResMut<Screen>,
     state: Option<Res<MatchState>>,
     players: Query<&Player, With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut acts: EventWriter<crate::ui::ActEvent>,
-    mut exit: EventWriter<AppExit>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut acts: MessageWriter<crate::ui::ActEvent>,
+    mut exit: MessageWriter<AppExit>,
     mut progress: Local<(usize, f32, bool)>,
 ) {
     let Ok(path) = std::env::var("OPNIX_UI_SHOT") else { return };
@@ -349,9 +350,9 @@ struct TruthCamera;
 
 /// Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
 /// readability and is written as `.ppm` beside it.
-pub fn save_ppm(path: String) -> impl FnMut(Trigger<ScreenshotCaptured>) {
+pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>) {
     move |trigger| {
-        let Ok(image) = trigger.event().0.clone().try_into_dynamic() else { return };
+        let Ok(image) = trigger.event().image.clone().try_into_dynamic() else { return };
         let rgb = image.to_rgb8();
         let mut bytes = format!("P6\n{} {}\n255\n", rgb.width(), rgb.height()).into_bytes();
         bytes.extend_from_slice(rgb.as_raw());
@@ -382,7 +383,7 @@ fn killcam_test(
     mut robots: Query<(&Player, &mut Visibility, Has<LocalPlayer>), (With<PlayerRobot>, Without<TruthCamera>)>,
     mut truth: Query<(&mut Transform, &mut Camera), (With<TruthCamera>, Without<Player>)>,
     world: Query<&GlobalTransform, With<crate::view::WorldCamera>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let Ok(dir) = std::env::var("OPNIX_KILLCAM_TEST") else { return };
     let now = time.elapsed_secs();
@@ -408,10 +409,11 @@ fn killcam_test(
                 MatchEntity,
                 TruthCamera,
                 Camera3d::default(),
-                Camera { target: RenderTarget::Image(handle.clone().into()), order: -5, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
+                RenderTarget::Image(handle.clone().into()),
+                Camera { order: -5, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
                 Projection::Perspective(PerspectiveProjection { fov: crate::view::BASE_FOV.to_radians(), near: 0.05, far: 600.0, ..default() }),
                 Msaa::Off,
-                bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+                bevy::render::view::Tonemapping::Reinhard,
                 Transform::default(),
             ));
             log("kind,t,x,y,z,yaw,pitch,victim_x,victim_y,victim_z".into());
@@ -507,10 +509,11 @@ fn pose_cam(
                 MatchEntity,
                 PoseCamera,
                 Camera3d::default(),
-                Camera { target: RenderTarget::Image(handle.clone().into()), order: -6, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
+                RenderTarget::Image(handle.clone().into()),
+                Camera { order: -6, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
                 Projection::Perspective(PerspectiveProjection { fov: 50f32.to_radians(), near: 0.05, far: 300.0, ..default() }),
                 Msaa::Off,
-                bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+                bevy::render::view::Tonemapping::Reinhard,
                 Transform::default(),
             ));
             handle
@@ -627,7 +630,7 @@ fn down_test(
     mut state: ResMut<MatchState>,
     mut me: Query<(&Player, &Transform, &PlayerInput, &mut Health), With<LocalPlayer>>,
     mut others: Query<(Entity, &mut Player, &mut Transform, &mut Health), Without<LocalPlayer>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     if state.phase != Phase::Live {
         return;
@@ -670,11 +673,12 @@ fn booth(width: u32, height: u32) -> Image {
 fn booth_camera(target: Handle<Image>) -> impl Bundle {
     (
         Camera3d::default(),
-        Camera { target: RenderTarget::Image(target.into()), order: -7, clear_color: ClearColorConfig::Custom(Color::srgb(0.62, 0.72, 0.82)), ..default() },
+        RenderTarget::Image(target.into()),
+        Camera { order: -7, clear_color: ClearColorConfig::Custom(Color::srgb(0.62, 0.72, 0.82)), ..default() },
         Projection::Perspective(PerspectiveProjection { fov: 34f32.to_radians(), near: 0.05, far: 300.0, ..default() }),
         AmbientLight { brightness: 700.0, ..default() },
         Msaa::Sample4,
-        bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+        bevy::render::view::Tonemapping::Reinhard,
         Transform::default(),
     )
 }
@@ -687,7 +691,7 @@ fn garage(
     (art, surfaces): (Option<Res<crate::art::Art>>, Option<Res<crate::surfaces::Surfaces>>),
     (time, content): (Res<Time>, Res<Content>),
     mut set: Local<Option<(Handle<Image>, Entity, usize, f32)>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     use oz_sim::war::vehicle::Kind;
     let (Ok(dir), Some(art), Some(surfaces)) = (std::env::var("OPNIX_GARAGE"), art, surfaces) else { return };
@@ -780,7 +784,7 @@ fn garage(
             }
             commands.spawn((Mesh3d(art.primitive(oz_core::model::Shape::Cube)), MeshMaterial3d(art.paint(oz_core::model::Paint::Concrete)), Transform::from_translation(spot(i) - Vec3::Y * 0.5).with_scale(Vec3::new(40.0, 1.0, 40.0))));
         }
-        commands.spawn((DirectionalLight { illuminance: 9000.0, shadows_enabled: true, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { maximum_distance: 40.0, ..default() }.build(), Transform::default().looking_to(Vec3::new(-0.6, -0.8, 0.35), Vec3::Y)));
+        commands.spawn((DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() }, bevy::light::CascadeShadowConfigBuilder { maximum_distance: 40.0, ..default() }.build(), Transform::default().looking_to(Vec3::new(-0.6, -0.8, 0.35), Vec3::Y)));
         let cam = commands.spawn(booth_camera(handle.clone())).id();
         *set = Some((handle, cam, 0, 3.0));
     }
@@ -815,7 +819,7 @@ fn garage(
 
 /// `OPNIX_STREAK=id,id`: calls each of these killstreaks in, 24 m ahead, six seconds apart.
 fn streak_test(
-    time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut done: Local<usize>, mut orders: EventWriter<oz_sim::state::CommandEvent>,
+    time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut done: Local<usize>, mut orders: MessageWriter<oz_sim::state::CommandEvent>,
     mut me: Query<(&mut Player, &Transform, &PlayerInput), With<LocalPlayer>>,
 ) {
     let Ok((mut me, at, input)) = me.single_mut() else { return };
@@ -991,7 +995,7 @@ fn open_ground(map: &Map, statics: &Statics, near: Vec3) -> Vec3 {
 fn film_act(
     time: Res<Time>, map: Res<Map>, statics: Res<Statics>, mut film: ResMut<Film>, mut state: ResMut<MatchState>,
     mut me: Query<(&mut Player, &mut Transform, &mut PlayerInput, &crate::avatar::Rig), With<LocalPlayer>>,
-    mut commands: Commands, mut exit: EventWriter<AppExit>,
+    mut commands: Commands, mut exit: MessageWriter<AppExit>,
 ) {
     use oz_sim::war::vehicle::EMPTY;
     let Ok((mut me, mut at, mut input, rig)) = me.single_mut() else { return };

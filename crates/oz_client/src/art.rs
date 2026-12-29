@@ -8,12 +8,12 @@
 
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
+    camera::primitives::Aabb,
+    light::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
     render::{
         mesh::{Indices, MeshBuilder as _, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues, VertexFormat},
-        primitives::Aabb,
     },
 };
 use oz_core::{
@@ -64,7 +64,7 @@ const FACES: [(Vec3, [Vec3; 4]); 6] = [
 ];
 
 /// Finishes that move with what they are on, unlike the textures of walls and floors (see
-/// `surfaces.wgsl`): a camouflaged coat with scratches, the same with mud up its lower half, and
+/// `surfaces.wesl`): a camouflaged coat with scratches, the same with mud up its lower half, and
 /// plain wear.
 pub const COAT: f32 = -1.0;
 pub const MUDDY_COAT: f32 = -2.0;
@@ -74,7 +74,7 @@ pub const BURNT: f32 = -5.0;
 
 /// Mud on the lower half of a baked model (whose origin is on the ground).
 pub fn muddy(baked: &Baked, meshes: &mut Assets<Mesh>) {
-    let Some(mesh) = baked.lit.as_ref().and_then(|m| meshes.get_mut(m)) else { return };
+    let Some(mut mesh) = baked.lit.as_ref().and_then(|m| meshes.get_mut(m)) else { return };
     if let Some(bevy::render::mesh::VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
         for uv in uvs {
             uv[0] = if uv[0] == COAT { MUDDY_COAT } else if uv[0] == BURNT { BURNT } else { MUDDY };
@@ -83,7 +83,7 @@ pub fn muddy(baked: &Baked, meshes: &mut Assets<Mesh>) {
 }
 
 /// The UV of a part with an even finish: texture layer 0, and how polished it is (0..1, see
-/// `surfaces.wgsl`).
+/// `surfaces.wesl`).
 fn finish_uv(paint: Paint) -> [f32; 2] {
     let polish = match paint {
         Paint::Metal | Paint::Gold | Paint::Copper | Paint::Iron => 0.75,
@@ -227,7 +227,7 @@ impl Art {
     pub fn add_part(&self, builder: &mut MeshBuilder, part: &Part, offset: Transform) {
         let template = &self.templates[&part.shape];
         let local = offset * Transform { translation: part.pos, rotation: part.rot, scale: part.size };
-        let matrix = local.compute_matrix();
+        let matrix = local.to_matrix();
         let rotation = local.rotation;
         let color = linear(part.paint);
         let uv = crate::surfaces::surface_uv(part.paint);
@@ -331,7 +331,7 @@ impl Art {
 
     /// A fused solid: its convex hull, faceted.
     pub fn add_hull(&self, builder: &mut MeshBuilder, hull: &Hull, offset: Transform) {
-        let matrix = offset.compute_matrix();
+        let matrix = offset.to_matrix();
         let color = linear(hull.paint);
         let uv = crate::surfaces::surface_uv(hull.paint);
         let first = builder.positions.len();
@@ -478,8 +478,8 @@ mod tests {
         let builder = MeshBuilder { positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 2.0, 1.0]], normals: vec![[0.0, 1.0, 0.0]; 3], colors: vec![[1.0; 4]; 3], uvs: vec![[0.0; 2]; 3], indices: vec![0, 1, 2] };
         let mesh = builder.build();
         assert!(mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
-        use bevy::render::mesh::MeshAabb;
-        let aabb = mesh.compute_aabb().expect("bounds");
+        use bevy::camera::primitives::MeshAabb;
+        let aabb = mesh.get_aabb().expect("bounds");
         assert!((aabb.half_extents.y - 1.0).abs() < 1e-5);
     }
 

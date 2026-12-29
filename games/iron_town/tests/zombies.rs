@@ -48,7 +48,7 @@ fn scrap_husks(app: &mut App, by: Option<u8>) -> usize {
     let world = app.world_mut();
     let husks: Vec<Entity> = world.query_filtered::<Entity, With<Husk>>().iter(world).collect();
     for &husk in &husks {
-        world.send_event(Hit::plain(husk, 1.0e7, by));
+        world.write_message(Hit::plain(husk, 1.0e7, by));
     }
     husks.len()
 }
@@ -71,9 +71,9 @@ fn place(app: &mut App, at: Vec3, look: Vec3) {
 
 /// Holds Use for `seconds` (as the client does: a press, then "still held" every frame).
 fn hold_use(app: &mut App, seconds: f32) {
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(act::USE) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(act::USE) });
     run(app, seconds, |app| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(act::HOLD) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(act::HOLD) });
         invulnerable(app);
     });
 }
@@ -84,7 +84,7 @@ fn at_machine(app: &mut App, m: &oz_core::worldgen::HordeMachine) {
 }
 
 fn use_it(app: &mut App) {
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(act::USE) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(act::USE) });
     app.update();
     app.update();
 }
@@ -117,7 +117,7 @@ fn reforged_weapons_buy_repeatable_levels_in_one_atomic_purchase() {
         world.resource_mut::<MatchState>().horde.survivor_mut(0).unwrap().points = 20_000;
     }
     let buy = |app: &mut App| {
-        app.world_mut().send_event(CommandEvent {
+        app.world_mut().write_message(CommandEvent {
             player: 0,
             command: PlayerCommand::EnhanceWeapon { weapon: upgraded as u8, track: UpgradeTrack::Firepower, count: 5 },
         });
@@ -292,7 +292,7 @@ fn a_downed_survivor_can_call_for_help_and_give_up() {
     let mut app = start(Layout::CinderWorks, 2);
     run(&mut app, 1.0, |_| {});
     let send = |app: &mut App, action| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(action) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(action) });
     };
     send(&mut app, zombies::act::GIVE_UP);
     app.update();
@@ -305,11 +305,11 @@ fn a_downed_survivor_can_call_for_help_and_give_up() {
         survivor.bleed = zombies::BLEED;
         survivor.self_revive = 4.0;
     }
-    let mut cursor = app.world().resource::<Events<FxEvent>>().get_cursor_current();
+    let mut cursor = app.world().resource::<Messages<FxEvent>>().get_cursor_current();
     send(&mut app, zombies::act::USE);
     send(&mut app, zombies::act::USE);
     app.update();
-    let notices = cursor.read(app.world().resource::<Events<FxEvent>>()).filter(|event| {
+    let notices = cursor.read(app.world().resource::<Messages<FxEvent>>()).filter(|event| {
         matches!(event, FxEvent::Notice { text, .. } if text.ends_with("NEEDS A REVIVE"))
     }).count();
     assert_eq!(notices, 1);
@@ -343,7 +343,7 @@ fn a_held_use_revives_and_everyone_down_ends_the_run() {
     let mut seconds = 0.0;
     while state(&app).horde.is_down(bot_id) {
         place(&mut app, bot_at + Vec3::X * 0.8, -Vec3::X);
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(act::HOLD) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(act::HOLD) });
         scrap_husks(&mut app, None);
         app.update();
         seconds += FRAME;
@@ -697,7 +697,7 @@ fn shooting_every_curio_wakes_the_map() {
         assert_eq!(lay.curios.len(), 3, "{what}");
         let before = points(&app);
         let shoot = |app: &mut App, from: Vec3, to: Vec3| {
-            app.world_mut().send_event(FxEvent::Shot { by: 0, sound: 0, from, to, beam: false, tracer: Paint::Glow, quiet: false, muzzle_flash: 0, local: false });
+            app.world_mut().write_message(FxEvent::Shot { by: 0, sound: 0, from, to, beam: false, tracer: Paint::Glow, quiet: false, muzzle_flash: 0, local: false });
             app.update();
             app.update();
         };
@@ -819,7 +819,7 @@ impl Watch {
             }
         }
         for husk in scrap {
-            world.send_event(Hit::plain(husk, 1.0e7, Some(0)));
+            world.write_message(Hit::plain(husk, 1.0e7, Some(0)));
         }
     }
 }
@@ -988,7 +988,7 @@ fn volt_husks_burst_and_lockdown_boards_up() {
     if let Some(other) = other {
         world.get_mut::<Transform>(other).unwrap().translation = me + Vec3::X * 2.5;
     }
-    world.send_event(Hit::plain(volt.unwrap(), 1.0e7, Some(0)));
+    world.write_message(Hit::plain(volt.unwrap(), 1.0e7, Some(0)));
     let before = state(&app).horde.survivor(0).unwrap().kills;
     for _ in 0..4 {
         app.update();
@@ -1113,7 +1113,7 @@ fn the_gun_bench_and_the_mod_bench_upgrade_any_gun_without_power() {
         // The gun bench: no power, no reforge needed.
         at_machine(&mut app, &bench);
         let quote = WeaponProgression::default().quote(UpgradeTrack::Firepower, 5).unwrap();
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::EnhanceWeapon { weapon: gun as u8, track: UpgradeTrack::Firepower, count: 5 } });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::EnhanceWeapon { weapon: gun as u8, track: UpgradeTrack::Firepower, count: 5 } });
         app.update();
         assert_eq!(local_arsenal(&mut app).weapons[gun].progression, Some(quote.after), "{layout:?}");
         assert_eq!(points(&app), 50_000 - quote.cost);
@@ -1121,7 +1121,7 @@ fn the_gun_bench_and_the_mod_bench_upgrade_any_gun_without_power() {
         // The mod bench: fit a mod, level it, and only three kinds fit.
         at_machine(&mut app, &mod_bench);
         let fit = |app: &mut App, kind| {
-            app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::FitMod { weapon: gun as u8, kind } });
+            app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::FitMod { weapon: gun as u8, kind } });
             app.update();
         };
         fit(&mut app, ModKind::Arc);
@@ -1329,13 +1329,13 @@ fn every_tenth_round_a_juggernaut_comes_and_pays_when_scrapped() {
     assert!((state(&app).horde.boss - 1.0).abs() < 0.05, "the top bar shows its health ({})", state(&app).horde.boss);
     // A body shot only scratches the armour.
     let full = app.world().get::<Health>(boss).unwrap().hp;
-    app.world_mut().send_event(Hit::plain(boss, 100.0, Some(0)));
+    app.world_mut().write_message(Hit::plain(boss, 100.0, Some(0)));
     app.update();
     let after = app.world().get::<Health>(boss).unwrap().hp;
     assert!(full - after < 100.0 * 0.5 && after < full, "armour soaks body shots ({full} -> {after})");
     // Scrapping it pays the squad and counts.
     let before = points(&app);
-    app.world_mut().send_event(Hit::plain(boss, 1.0e9, Some(0)));
+    app.world_mut().write_message(Hit::plain(boss, 1.0e9, Some(0)));
     for _ in 0..3 {
         app.update();
     }
@@ -1535,7 +1535,7 @@ fn self_destruct_ends_a_solo_run() {
     let mut app = start(Layout::CinderWorks, 1);
     run(&mut app, 1.0, |_| {});
     assert_ne!(state(&app).phase, Phase::Lost);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::SelfDestruct });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::SelfDestruct });
     run(&mut app, 0.5, |_| {});
     assert_eq!(state(&app).phase, Phase::Lost);
 }

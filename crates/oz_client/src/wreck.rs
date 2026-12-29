@@ -93,7 +93,7 @@ pub(crate) fn throw(commands: &mut Commands, art: &Art, baked: &Baked, from: &Gl
 #[allow(clippy::too_many_arguments)]
 fn break_apart(
     mut commands: Commands,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     art: Res<Art>,
     settings: Res<crate::settings::Settings>,
     parts: Option<Res<RobotParts>>,

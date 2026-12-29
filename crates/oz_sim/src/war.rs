@@ -443,11 +443,11 @@ pub fn battle(rules: Option<Res<Rules>>) -> bool {
 /// Authority: what players ask for.
 #[allow(clippy::too_many_arguments)]
 pub fn war_orders(
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     (map, statics, content): (Res<Map>, Res<Statics>, Res<Content>),
     mut state: ResMut<MatchState>,
     mut players: Query<(&mut Player, &mut Health, &Transform, &mut Arsenal, &mut crate::player::PlayerInput, Has<crate::bots::Bot>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     for order in orders.read() {
         let PlayerCommand::War(war) = order.command else { continue };
@@ -646,10 +646,10 @@ pub fn run_war(
     time: Res<Time>,
     (map, content): (Res<Map>, Res<Content>),
     mut state: ResMut<MatchState>,
-    mut traces: EventReader<Trace>,
-    mut bursts: EventReader<Burst>,
+    mut traces: MessageReader<Trace>,
+    mut bursts: MessageReader<Burst>,
     mut players: Query<(&mut Player, &mut Health, &Transform, &mut Arsenal, &crate::player::PlayerInput)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut rested: Local<f32>,
 ) {
     let dt = sim_dt(&time);

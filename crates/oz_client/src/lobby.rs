@@ -87,12 +87,12 @@ impl Plugin for LobbyPlugin {
 
 #[allow(clippy::too_many_arguments)]
 fn lobby_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     screen: Res<Screen>,
     role: Res<NetRole>,
     players: Query<&Player, With<LocalPlayer>>,
     observer: Option<Res<LocalObserver>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut page: ResMut<LobbyPage>,
     mut request: ResMut<FocusRequest>,
     mut dirty: ResMut<UiDirty>,
@@ -211,16 +211,16 @@ fn card(parent: &mut ChildSpawnerCommands, entry: &RosterEntry, me: u8, show_sco
                 ..default()
             },
             BackgroundColor(if entry.id == me { Color::srgba(0.2, 0.26, 0.22, 0.95) } else { Color::srgba(0.06, 0.1, 0.13, 0.92) }),
-            BorderColor(TEAM_COLORS[team]),
+            BorderColor::all(TEAM_COLORS[team]),
         ))
         .with_children(|row| {
             // A tiny TV-head badge in team colours.
             row.spawn((Node { width: Val::Px(18.0), height: Val::Px(14.0), padding: UiRect::all(Val::Px(3.0)), ..default() }, BackgroundColor(TEAM_COLORS[team]))).with_children(|tv| {
                 tv.spawn((Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.05, 0.14, 0.19))));
             });
-            row.spawn((Text::new(entry.name.clone()), TextFont { font_size: 16.0, ..default() }, TextColor(ui::TEXT), Node { flex_grow: 1.0, ..default() }));
+            row.spawn((Text::new(entry.name.clone()), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(ui::TEXT), Node { flex_grow: 1.0, ..default() }));
             let mut tag = |text: &str, color: Color| {
-                row.spawn((Text::new(text), TextFont { font_size: 12.0, ..default() }, TextColor(color)));
+                row.spawn((Text::new(text), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(color)));
             };
             if entry.id == me {
                 tag("YOU", ui::ACCENT);
@@ -370,7 +370,7 @@ impl List<'_> {
 
 /// A value nobody can change from here (or only the host can): shown, not focusable.
 fn fixed(list: &mut ChildSpawnerCommands, name: &str, shown: String) {
-    list.spawn((Node { width: Val::Px(WIDTH), padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor(Color::srgba(0.3, 0.4, 0.42, 0.35))))
+    list.spawn((Node { width: Val::Px(WIDTH), padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor::all(Color::srgba(0.3, 0.4, 0.42, 0.35))))
         .with_children(|row| ui::label(row, format!("{name:<13}{shown}"), 16.0, ui::DIM));
 }
 
@@ -583,7 +583,7 @@ pub fn build_lobby(
         // What the chosen mode and map are, under the teams.
         let about = |right: &mut ChildSpawnerCommands| {
             right
-                .spawn((Node { width: Val::Px(612.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::left(Val::Px(3.0)), ..default() }, BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.82)), BorderColor(ui::ACCENT)))
+                .spawn((Node { width: Val::Px(612.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::left(Val::Px(3.0)), ..default() }, BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.82)), BorderColor::all(ui::ACCENT)))
                 .with_children(|bottom| {
             if page.0 == 1 {
                 let note = if rules.hunt { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT, AND HOW MANY HOSTILES HOLD THE TOWN." } else { "BOT SKILL SETS HOW WELL BOTS AIM AND REACT." };

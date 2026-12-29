@@ -67,7 +67,7 @@ pub const BURNING: u8 = 1;
 pub const COOK_OFF: f32 = 3.5;
 
 /// A bullet's path through the world, for breaking what it passes.
-#[derive(Event, Clone, Copy, Debug)]
+#[derive(Message, Clone, Copy, Debug)]
 pub struct Trace {
     pub origin: Vec3,
     pub dir: Vec3,
@@ -199,13 +199,13 @@ pub fn sync_breakables(
 pub fn work_doors(
     map: Res<Map>,
     mut state: ResMut<MatchState>,
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     players: Query<(&Player, &Transform, &Health, Has<crate::bots::Bot>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     // Everyone standing, for picking the side a door swings to.
     let bodies: Vec<Vec3> = players.iter().filter(|(_, _, h, _)| h.alive()).map(|(_, t, ..)| t.translation).collect();
-    let toggle = |index: usize, from: Vec3, state: &mut MatchState, fx: &mut EventWriter<FxEvent>| {
+    let toggle = |index: usize, from: Vec3, state: &mut MatchState, fx: &mut MessageWriter<FxEvent>| {
         let Some(status) = state.doors.get_mut(index) else {
             return;
         };
@@ -253,7 +253,7 @@ pub fn work_doors(
 #[derive(Resource, Default)]
 pub struct Blasts(pub Vec<(Vec3, f32)>);
 
-pub fn collect_blasts(mut events: EventReader<FxEvent>, mut blasts: ResMut<Blasts>) {
+pub fn collect_blasts(mut events: MessageReader<FxEvent>, mut blasts: ResMut<Blasts>) {
     blasts.0.extend(events.read().filter_map(|e| if let FxEvent::Explosion { at, radius } = e { Some((*at, *radius)) } else { None }));
 }
 
@@ -266,17 +266,17 @@ pub fn break_things(
     content: Res<Content>,
     grid: Res<Grid>,
     mut state: ResMut<MatchState>,
-    mut traces: EventReader<Trace>,
+    mut traces: MessageReader<Trace>,
     mut pending: ResMut<Blasts>,
     mut doors: Query<(&mut Door, &Transform, &Solid), Without<ClutterPiece>>,
     mut clutter: Query<(&mut ClutterPiece, &Transform, &Solid), Without<Door>>,
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Door>, Without<ClutterPiece>)>,
-    mut hits: EventWriter<crate::combat::Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<crate::combat::Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let blasts = std::mem::take(&mut pending.0);
     let mut chain: Vec<(Vec3, f32, f32, u8)> = Vec::new();
-    let hurt_clutter = |piece: &mut ClutterPiece, amount: f32, by: u8, state: &mut MatchState, fx: &mut EventWriter<FxEvent>, _chain: &mut Vec<(Vec3, f32, f32, u8)>| {
+    let hurt_clutter = |piece: &mut ClutterPiece, amount: f32, by: u8, state: &mut MatchState, fx: &mut MessageWriter<FxEvent>, _chain: &mut Vec<(Vec3, f32, f32, u8)>| {
         let Some(spec) = map.clutter.get(piece.index) else {
             return;
         };

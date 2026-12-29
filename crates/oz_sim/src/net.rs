@@ -880,8 +880,8 @@ pub fn host_receive(
     mut players: Query<(Entity, &mut Player, &mut PlayerInput, &mut Remote, &Arsenal, Option<&mut Warp>)>,
     // Everyone not driven over the network (local player, bots); remote players come from `players`.
     everyone: Query<(&Player, Has<crate::bots::Bot>), Without<Remote>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let NetLink::Host(link) = &mut *link else {
         return;
@@ -1204,7 +1204,7 @@ pub fn host_send(
     ores: Query<(&NetId, &OreNode, &Transform)>,
     changed: Query<(), Or<(Added<Structure>, Added<OreNode>)>>,
     mut removed: RemovedComponents<Structure>,
-    mut fx: EventReader<FxEvent>,
+    mut fx: MessageReader<FxEvent>,
 ) {
     let NetLink::Host(link) = &mut *link else {
         fx.clear();
@@ -1437,7 +1437,7 @@ pub fn client_receive(
     mut commands: Commands,
     mut local: Query<(Entity, &mut Health, &mut Arsenal, &mut Player, &mut Transform, Option<&mut crate::player::Mover>), With<LocalPlayer>>,
     mut remotes: Query<(&mut Remote, Option<&mut Health>, Option<&mut Enemy>, Option<&mut Structure>, Option<&mut OreNode>, Option<&mut PlayerInput>, Option<&mut Player>), Without<LocalPlayer>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut pending: ResMut<PendingMatch>,
     (map, mut observers): (Res<Map>, ResMut<ObserverList>),
@@ -1689,7 +1689,7 @@ pub fn client_receive(
 }
 
 /// Client: send input at a fixed rate, and commands immediately.
-pub fn client_send(time: Res<Time>, real: Res<Time<Real>>, clock: Res<ServerClock>, mut link: ResMut<NetLink>, local: Query<(&PlayerInput, &Transform), With<LocalPlayer>>, mut orders: EventReader<CommandEvent>) {
+pub fn client_send(time: Res<Time>, real: Res<Time<Real>>, clock: Res<ServerClock>, mut link: ResMut<NetLink>, local: Query<(&PlayerInput, &Transform), With<LocalPlayer>>, mut orders: MessageReader<CommandEvent>) {
     let NetLink::Client(link) = &mut *link else {
         return;
     };

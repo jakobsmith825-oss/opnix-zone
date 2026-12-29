@@ -60,7 +60,7 @@ pub(crate) fn mark_blasts(
     time: Res<Time>,
     rules: Res<Rules>,
     state: Res<MatchState>,
-    mut effects: EventReader<FxEvent>,
+    mut effects: MessageReader<FxEvent>,
     mut history: ResMut<SpawnHistory>,
 ) {
     if state.phase != Phase::Live || !arena_respawns(&rules) {

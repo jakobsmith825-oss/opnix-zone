@@ -370,14 +370,14 @@ pub enum LobbyAction {
     Observe,
 }
 
-#[derive(Event, Clone, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct CommandEvent {
     pub player: u8,
     pub command: PlayerCommand,
 }
 
 /// One-shot presentation cues. Emitted by the authority, replayed on every client.
-#[derive(Event, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Message, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FxEvent {
     /// A shot or beam. `by` is a player id, or 255 for turrets.
     /// `local` marks a shot the client predicted itself; the host never sets it.

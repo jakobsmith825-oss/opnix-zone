@@ -36,7 +36,7 @@ use crate::{
     settings::Settings,
     view::{ViewState, WorldCamera},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -388,7 +388,7 @@ impl Kit<'_, '_, '_> {
         let (intensity, life) = (spec.intensity, spec.life);
         self.commands.spawn((
             MatchEntity,
-            PointLight { color, intensity, range: spec.range, shadows_enabled: false, ..default() },
+            PointLight { color, intensity, range: spec.range, shadow_maps_enabled: false, ..default() },
             Transform::from_translation(at),
             Flare { life, initial: life, intensity, shiver: spec.flicker, flicker: self.rng.range(0.0, TAU) },
         ));
@@ -403,19 +403,19 @@ fn body_near(bodies: &[(u8, u8, Vec3, Quat)], at: Vec3, within: f32) -> Option<(
 #[allow(clippy::too_many_arguments)]
 fn react(
     time: Res<Time>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     mut commands: Commands,
     art: Res<Art>,
     mats: Option<Res<Mats>>,
     (settings, map, role, recent): (Res<Settings>, Res<Map>, Res<NetRole>, Res<crate::actors::RecentBolts>),
     (mut punch, mut popups): (ResMut<Punch>, ResMut<Popups>),
     mut view: ResMut<ViewState>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut flinches: ResMut<Flinches>,
     local: Query<&Player, With<LocalPlayer>>,
     bodies: Query<(&Player, &Transform, &Health)>,
     cameras: Query<&Transform, With<WorldCamera>>,
-    (rigs, joints, bits, flares, cam, mut past): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>, Res<crate::killcam::KillCam>, EventReader<crate::killcam::Past>),
+    (rigs, joints, bits, flares, cam, mut past): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>, Res<crate::killcam::KillCam>, MessageReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
 ) {
     let Some(mats) = mats else { return };
@@ -1100,7 +1100,7 @@ fn spawn_overlay(mut commands: Commands) {
             MatchEntity,
             PopupText(i),
             Text::new(""),
-            TextFont { font_size: 18.0, ..default() },
+            TextFont { font_size: FontSize::Px(18.0), ..default() },
             TextColor(Color::WHITE),
             TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.8) },
             Node { position_type: PositionType::Absolute, ..default() },
@@ -1142,7 +1142,7 @@ fn spawn_overlay(mut commands: Commands) {
             root.spawn((
                 XpText,
                 Text::new("+100"),
-                TextFont { font_size: 22.0, ..default() },
+                TextFont { font_size: FontSize::Px(22.0), ..default() },
                 TextColor(Color::srgb(1.0, 0.85, 0.35)),
                 TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) },
                 Node { position_type: PositionType::Absolute, left: Val::Px(-6.0), top: Val::Px(38.0), ..default() },
@@ -1150,7 +1150,7 @@ fn spawn_overlay(mut commands: Commands) {
             root.spawn((
                 StreakText,
                 Text::new(""),
-                TextFont { font_size: 13.0, ..default() },
+                TextFont { font_size: FontSize::Px(13.0), ..default() },
                 TextColor(Color::srgb(1.0, 0.55, 0.4)),
                 TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.85) },
                 Node { position_type: PositionType::Absolute, left: Val::Px(-6.0), top: Val::Px(64.0), ..default() },
@@ -1216,7 +1216,7 @@ fn show_popups(
         let fade = (1.0 - ((p.age - life * 0.6) / (life * 0.4)).clamp(0.0, 1.0)).powf(1.5);
         color.0 = tint.with_alpha(fade);
         let size = (if p.kill || p.head { 22.0 } else { 17.0 } + (p.shown / 12.0).min(8.0)) * (1.0 + 0.6 * p.pop * p.pop);
-        font.font_size = size.round();
+        font.font_size = FontSize::Px(size.round());
         let x = (ndc.x + 1.0) * 50.0;
         let y = (1.0 - ndc.y) * 50.0;
         node.left = Val::Percent(x);
@@ -1231,11 +1231,11 @@ fn show_confirm(
     time: Res<Time>,
     mut punch: ResMut<Punch>,
     mut root: Query<&mut Visibility, With<ConfirmRoot>>,
-    mut arms: Query<(&ConfirmArm, &mut Node, &mut Transform, &mut BackgroundColor), Without<ConfirmRay>>,
-    mut rays: Query<(&ConfirmRay, &mut Node, &mut Transform, &mut BackgroundColor), Without<ConfirmArm>>,
-    mut skull: Query<(&mut Transform, &Children), (With<Skull>, Without<ConfirmArm>, Without<ConfirmRay>)>,
+    mut arms: Query<(&ConfirmArm, &mut Node, &mut UiTransform, &mut BackgroundColor), Without<ConfirmRay>>,
+    mut rays: Query<(&ConfirmRay, &mut Node, &mut UiTransform, &mut BackgroundColor), Without<ConfirmArm>>,
+    mut skull: Query<(&mut UiTransform, &Children), (With<Skull>, Without<ConfirmArm>, Without<ConfirmRay>)>,
     mut pixels: Query<&mut BackgroundColor, (Without<ConfirmArm>, Without<ConfirmRay>)>,
-    mut xp: Query<(&mut Text, &mut TextColor, &mut Transform), (With<XpText>, Without<StreakText>, Without<Skull>, Without<ConfirmArm>, Without<ConfirmRay>)>,
+    mut xp: Query<(&mut Text, &mut TextColor, &mut UiTransform), (With<XpText>, Without<StreakText>, Without<Skull>, Without<ConfirmArm>, Without<ConfirmRay>)>,
     mut streak: Query<(&mut Text, &mut TextColor), (With<StreakText>, Without<XpText>)>,
     local: Query<(&Player, &Health), With<LocalPlayer>>,
 ) {
@@ -1272,7 +1272,7 @@ fn show_confirm(
         node.top = Val::Px((s * reach - 8.0).round());
         node.width = Val::Px(if head { 6.0 } else { 5.0 });
         node.height = Val::Px((16.0 * slam.sqrt()).round());
-        transform.rotation = Quat::from_rotation_z(angle + FRAC_PI_2);
+        transform.rotation = Rot2::radians(angle + FRAC_PI_2);
         background.0 = if t < 0.05 { Color::WHITE } else { color.with_alpha(x_fade) };
     }
     // Rays burst outward and thin away.
@@ -1284,14 +1284,14 @@ fn show_confirm(
         node.left = Val::Px((c * reach - 1.0).round());
         node.top = Val::Px((s * reach - 4.5).round());
         node.height = Val::Px((12.0 * (1.0 - burst) + 2.0).round());
-        transform.rotation = Quat::from_rotation_z(angle + FRAC_PI_2);
+        transform.rotation = Rot2::radians(angle + FRAC_PI_2);
         background.0 = if burst >= 1.0 { Color::NONE } else if burst < 0.3 { Color::WHITE.with_alpha(1.0 - burst) } else { color.with_alpha(1.0 - burst) };
     }
     // The skull and the XP hang on while kills keep coming.
     let hang = (1.0 - ((punch.xp_age - XP_CHAIN * 0.45) / (XP_CHAIN * 0.15)).clamp(0.0, 1.0)).max(0.0);
     let pop = 1.0 + 0.5 * (1.0 - (t / 0.15).min(1.0)).powi(2);
     if let Ok((mut transform, children)) = skull.single_mut() {
-        transform.scale = Vec3::splat(pop);
+        transform.scale = Vec2::splat(pop);
         let ink = if head { Color::srgb(1.0, 0.85, 0.3) } else { Color::srgb(1.0, 0.92, 0.85) };
         for child in children.iter() {
             if let Ok(mut background) = pixels.get_mut(child) {
@@ -1305,7 +1305,7 @@ fn show_confirm(
             text.0 = label;
         }
         tint.0 = Color::srgb(1.0, 0.85, 0.35).with_alpha(hang);
-        transform.scale = Vec3::splat(pop);
+        transform.scale = Vec2::splat(pop);
     }
     if let Ok((mut text, mut tint)) = streak.single_mut() {
         let label = if punch.streak >= 2 { format!("STREAK {}", punch.streak) } else { String::new() };
@@ -1322,7 +1322,7 @@ fn show_confirm(
 #[allow(clippy::too_many_arguments)]
 fn demo(
     time: Res<Time<Real>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     map: Res<Map>,
     role: Res<NetRole>,
     mut state: ResMut<MatchState>,
@@ -1460,7 +1460,7 @@ fn aftermath(
 
 /// Grenades and canisters clink each time they skip off the ground. Read from
 /// how the thrown thing moves on this machine, so it works online too.
-fn clinks(projectiles: Query<(Entity, &Transform, &Projectile)>, time: Res<Time>, mut sounds: EventWriter<PlaySfx>, mut last: Local<HashMap<Entity, (Vec3, f32)>>) {
+fn clinks(projectiles: Query<(Entity, &Transform, &Projectile)>, time: Res<Time>, mut sounds: MessageWriter<PlaySfx>, mut last: Local<HashMap<Entity, (Vec3, f32)>>) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;

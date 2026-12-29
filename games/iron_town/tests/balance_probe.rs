@@ -23,7 +23,7 @@ fn bot_squads_alone_on_every_horde_map() {
         let mut setup = MatchSetup::offline(rules, "PROBE");
         setup.carry = Some(Carry { observing: true, ..Default::default() });
         app.world_mut().resource_mut::<PendingMatch>().0 = Some(setup);
-        let mut cursor = app.world().resource::<Events<FxEvent>>().get_cursor();
+        let mut cursor = app.world().resource::<Messages<FxEvent>>().get_cursor();
         let (mut blasts, mut downs) = (0, 0);
         let mut limbs: HashMap<Entity, u8> = HashMap::new();
         let mut dazed: HashMap<Entity, ()> = HashMap::new();
@@ -33,7 +33,7 @@ fn bot_squads_alone_on_every_horde_map() {
             app.update();
             seconds += FRAME;
             let world = app.world_mut();
-            let events = world.resource::<Events<FxEvent>>();
+            let events = world.resource::<Messages<FxEvent>>();
             for event in cursor.read(events) {
                 match event {
                     FxEvent::Explosion { .. } => blasts += 1,

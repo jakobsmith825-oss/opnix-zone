@@ -345,7 +345,7 @@ fn surroundings(time: Res<Time<Real>>, statics: Option<Res<Statics>>, map: Optio
 
 #[allow(clippy::too_many_arguments)]
 fn play(
-    mut events: EventReader<PlaySfx>,
+    mut events: MessageReader<PlaySfx>,
     mut bank: ResMut<SoundBank>,
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -534,7 +534,7 @@ fn ambience(
 }
 
 /// Birds, by day and in the open, when nobody has just been shooting.
-fn birds(time: Res<Time>, state: Option<Res<MatchState>>, map: Option<Res<Map>>, around: Res<Surroundings>, ducking: Res<Ducking>, ears: Query<&Transform, With<WorldCamera>>, mut wait: Local<f32>, mut seed: Local<u32>, mut sounds: EventWriter<PlaySfx>) {
+fn birds(time: Res<Time>, state: Option<Res<MatchState>>, map: Option<Res<Map>>, around: Res<Surroundings>, ducking: Res<Ducking>, ears: Query<&Transform, With<WorldCamera>>, mut wait: Local<f32>, mut seed: Local<u32>, mut sounds: MessageWriter<PlaySfx>) {
     let (Some(state), Some(map), Ok(ears)) = (state, map, ears.single()) else { return };
     *wait -= time.delta_secs();
     let layout = map.recipe.layout;
@@ -556,7 +556,7 @@ fn birds(time: Res<Time>, state: Option<Res<MatchState>>, map: Option<Res<Map>>,
 }
 
 /// Thunder rolls now and then while it rains.
-fn thunder(time: Res<Time>, state: Option<Res<MatchState>>, phase: Res<State<MatchPhase>>, mut wait: Local<f32>, mut sounds: EventWriter<PlaySfx>, mut seed: Local<u32>) {
+fn thunder(time: Res<Time>, state: Option<Res<MatchState>>, phase: Res<State<MatchPhase>>, mut wait: Local<f32>, mut sounds: MessageWriter<PlaySfx>, mut seed: Local<u32>) {
     if *phase.get() != MatchPhase::Active || state.is_none_or(|s| s.weather != Weather::Rain) {
         return;
     }
@@ -631,7 +631,7 @@ fn motors(
     vehicles: Query<(Entity, &oz_sim::war::vehicle::VehicleBody, &Transform), Without<WorldCamera>>,
     mut loops: Query<(Entity, &Motor, Option<&mut SpatialAudioSink>)>,
     mut running: Local<HashMap<Entity, Running>>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
 ) {
     use oz_sim::war::vehicle::{EMPTY, Kind};
     use std::f32::consts::{PI, TAU};

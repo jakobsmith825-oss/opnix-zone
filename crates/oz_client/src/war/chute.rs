@@ -59,7 +59,7 @@ pub(super) fn fly(
     mut baked: Local<HashMap<u8, Baked>>,
     jumpers: Query<(Entity, &Rig, &Transform, &Player), Without<Canopy>>,
     mut canopies: Query<(Entity, &mut Canopy, &mut Transform), Without<Player>>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
 ) {
     let (dt, t) = (time.delta_secs().min(0.05), time.elapsed_secs());
     for (entity, rig, at, player) in &jumpers {

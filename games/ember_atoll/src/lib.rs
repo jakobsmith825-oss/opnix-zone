@@ -6,8 +6,10 @@
 //! modes. Everything else - movement, weapons, AI, networking, rendering,
 //! menus - comes from `oz_sim` and `oz_client`.
 
+pub mod client;
 pub mod content;
 pub mod director;
+pub mod server;
 
 use bevy::prelude::*;
 use oz_sim::prelude::*;

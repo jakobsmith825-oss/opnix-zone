@@ -12,7 +12,7 @@ use crate::{
     art::{Art, MeshBuilder},
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_core::{
     collide::Aabb,
     model::{Hull, Part},
@@ -245,7 +245,7 @@ pub struct StaticsPlugin;
 
 impl Plugin for StaticsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, cull_detail.before(bevy::render::view::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
+        app.add_systems(PostUpdate, cull_detail.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -254,7 +254,7 @@ fn detail_range(thickness: f32, fov: f32, height: f32, least: f32) -> f32 {
     thickness * height / (2.0 * (fov * 0.5).tan() * least)
 }
 
-fn cull_detail(cameras: Query<(&Camera, &Transform, &Projection), With<WorldCamera>>, mut tiles: Query<(&Detail, &bevy::render::primitives::Aabb, &mut Visibility)>) {
+fn cull_detail(cameras: Query<(&Camera, &Transform, &Projection), With<WorldCamera>>, mut tiles: Query<(&Detail, &bevy::camera::primitives::Aabb, &mut Visibility)>) {
     let Ok((camera, eye, Projection::Perspective(lens))) = cameras.single() else { return };
     let height = camera.physical_target_size().map_or(720.0, |s| s.y as f32);
     let least = crate::lod::leniency() * 0.7;

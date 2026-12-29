@@ -80,7 +80,7 @@ impl Plugin for ObjectivesPlugin {
 }
 
 fn text(size: f32, color: Color) -> impl Bundle {
-    (Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), TextShadow::default(), TextLayout::new_with_justify(JustifyText::Center))
+    (Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextShadow::default(), TextLayout::justify(Justify::Center))
 }
 
 fn spawn(mut commands: Commands) {
@@ -93,7 +93,7 @@ fn spawn(mut commands: Commands) {
                     Part::Flag(i),
                     Node { width: Val::Px(36.0), height: Val::Px(36.0), border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(OFF),
-                    BorderColor(NEUTRAL_COLOR),
+                    BorderColor::all(NEUTRAL_COLOR),
                 ))
                 .with_children(|flag| {
                     flag.spawn((Part::FlagLetter(i), text(19.0, Color::WHITE)));
@@ -121,7 +121,7 @@ fn spawn(mut commands: Commands) {
     // The gauge under the crosshair, and what to hold.
     commands.spawn((MatchEntity, Part::Meter, across(Val::Percent(60.0)), GlobalZIndex(-38), Visibility::Hidden)).with_children(|meter| {
         meter.spawn((Part::MeterText, text(14.0, ui::TEXT)));
-        meter.spawn((Node { width: Val::Px(220.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor(Color::srgba(0.8, 0.85, 0.85, 0.6)))).with_children(|track| {
+        meter.spawn((Node { width: Val::Px(220.0), height: Val::Px(8.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor::all(Color::srgba(0.8, 0.85, 0.85, 0.6)))).with_children(|track| {
             track.spawn((Part::MeterFill, Node { height: Val::Percent(100.0), width: Val::Percent(0.0), ..default() }, BackgroundColor(ui::TEXT)));
         });
     });
@@ -142,7 +142,7 @@ fn spawn(mut commands: Commands) {
                         Part::MarkerBox(i),
                         Node { min_width: Val::Px(22.0), height: Val::Px(22.0), padding: UiRect::horizontal(Val::Px(3.0)), border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                         BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.55)),
-                        BorderColor(NEUTRAL_COLOR),
+                        BorderColor::all(NEUTRAL_COLOR),
                     ))
                     .with_children(|letter| {
                         letter.spawn((Part::MarkerLetter(i), text(14.0, Color::WHITE)));
@@ -333,7 +333,7 @@ fn panels(
                     set(&mut background.0, fill);
                 }
                 if let Some(mut border) = border {
-                    set(&mut border.0, edge);
+                    set(&mut *border, BorderColor::all(edge));
                 }
             }
             Part::FlagFill(i) => {
@@ -413,7 +413,7 @@ fn markers(
             }
             Part::MarkerBox(i) => {
                 if let (Some(mark), Some(mut border)) = (list.get(i as usize), border) {
-                    set(&mut border.0, mark.color);
+                    set(&mut *border, BorderColor::all(mark.color));
                 }
             }
             _ => {}
@@ -450,7 +450,7 @@ fn minimap_icons(
     state: Res<MatchState>,
     pivots: Query<(Entity, Option<&Children>), With<crate::tactical::MinimapPivot>>,
     players: Query<(&Player, &Transform, &PlayerInput, Has<LocalPlayer>), Without<Part>>,
-    mut icons: Query<(&Part, &mut Node, &mut BorderColor, &mut Visibility, &mut Transform), Without<Text>>,
+    mut icons: Query<(&Part, &mut Node, &mut BorderColor, &mut Visibility, &mut UiTransform), Without<Text>>,
     mut letters: Query<(&Part, &mut Text, &mut TextColor)>,
     (map, settings, spectate, subject): (Res<Map>, Res<crate::settings::Settings>, Res<crate::spectate::Spectate>, Res<crate::view::ViewSubject>),
 ) {
@@ -469,19 +469,19 @@ fn minimap_icons(
                     Part::Mini(i),
                     Node { position_type: PositionType::Absolute, min_width: Val::Px(13.0), height: Val::Px(13.0), border: UiRect::all(Val::Px(1.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                     BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.8)),
-                    BorderColor(NEUTRAL_COLOR),
+                    BorderColor::all(NEUTRAL_COLOR),
                     Visibility::Hidden,
                     ChildOf(pivot),
                 ))
                 .with_children(|icon| {
-                    icon.spawn((Part::MiniLetter(i), Text::new(""), TextFont { font_size: 9.0, ..default() }, TextColor(Color::WHITE)));
+                    icon.spawn((Part::MiniLetter(i), Text::new(""), TextFont { font_size: FontSize::Px(9.0), ..default() }, TextColor(Color::WHITE)));
                 });
         }
         return;
     }
     let list = if state.obj.kind != kind::NONE { marks(&map, &state, me, transform.translation, time.elapsed_secs()) } else { Vec::new() };
     let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, map.war.is_some());
-    let upright = Quat::from_rotation_z(-radar.rotation);
+    let upright = Rot2::radians(-radar.rotation);
     for (part, mut node, mut border, mut visibility, mut pose) in &mut icons {
         let Part::Mini(i) = *part else { continue };
         let Some(mark) = list.get(i as usize) else {
@@ -493,7 +493,7 @@ fn minimap_icons(
         let half = 7.0;
         set(&mut node.left, Val::Px((offset.x - half).round()));
         set(&mut node.top, Val::Px((offset.y - 7.0).round()));
-        set(&mut border.0, mark.color);
+        set(&mut *border, BorderColor::all(mark.color));
         set(&mut pose.rotation, upright);
     }
     for (part, mut text, mut color) in &mut letters {
@@ -536,9 +536,9 @@ fn props(
             let paint = materials.add(StandardMaterial { base_color: NEUTRAL_COLOR.with_alpha(0.7), unlit: true, alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
             props.paints.push(paint.clone());
             let lift = Vec3::Y * 0.06;
-            commands.spawn((MatchEntity, PointProp, Mesh3d(ring.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(*at + lift).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)), bevy::pbr::NotShadowCaster));
+            commands.spawn((MatchEntity, PointProp, Mesh3d(ring.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(*at + lift).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)), bevy::light::NotShadowCaster));
             commands.spawn((MatchEntity, PointProp, Mesh3d(pole.clone()), MeshMaterial3d(grey.clone()), Transform::from_translation(*at + Vec3::Y * 1.6 * size)));
-            commands.spawn((MatchEntity, PointProp, Mesh3d(cloth.clone()), MeshMaterial3d(paint), Transform::from_translation(*at + Vec3::new(0.47, 2.85, 0.0) * size), bevy::pbr::NotShadowCaster));
+            commands.spawn((MatchEntity, PointProp, Mesh3d(cloth.clone()), MeshMaterial3d(paint), Transform::from_translation(*at + Vec3::new(0.47, 2.85, 0.0) * size), bevy::light::NotShadowCaster));
         }
         props.spawned = wanted;
     }
@@ -553,7 +553,7 @@ fn props(
         // Look before touching: `get_mut` alone marks the material changed (a re-upload).
         let wanted = color.with_alpha(0.75);
         if materials.get(paint).is_some_and(|m| m.base_color != wanted)
-            && let Some(material) = materials.get_mut(paint)
+            && let Some(mut material) = materials.get_mut(paint)
         {
             material.base_color = wanted;
         }
@@ -574,7 +574,7 @@ fn props(
         let glow = if obj.bomb == bomb::PLANTED && blink { LinearRgba::rgb(4.0, 0.3, 0.1) } else { LinearRgba::rgb(0.6, 0.25, 0.0) };
         if let Some(handle) = props.bomb.as_ref()
             && materials.get(handle).is_some_and(|m| m.emissive != glow)
-            && let Some(material) = materials.get_mut(handle)
+            && let Some(mut material) = materials.get_mut(handle)
         {
             material.emissive = glow;
         }

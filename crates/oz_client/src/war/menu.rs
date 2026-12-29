@@ -86,8 +86,8 @@ fn actions(
     mut placing: ResMut<Placement>,
     me: Query<(&Player, &Health), With<LocalPlayer>>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
-    mut events: EventReader<ActEvent>,
-    mut orders: EventWriter<CommandEvent>,
+    mut events: MessageReader<ActEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     // Whether the map has come up for this death, how long ago it was, and what the page showed.
     mut dead: Local<(bool, f32)>,
     mut last: Local<Option<(u16, u16, bool, Vec<u16>, Vec<(u8, bool)>)>>,
@@ -209,7 +209,7 @@ pub(crate) fn build(
                 shop_ui::note(body, format!("[{call}] CALLS IN A UAV, DROP, SENTRY OR STRIKE ONCE YOU HAVE BOUGHT IT."), ui::DIM);
             }
             _ => {
-                body.spawn((Countdown, Text::new(""), TextFont { font_size: 17.0, ..default() }, TextColor(ui::TEXT)));
+                body.spawn((Countdown, Text::new(""), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(ui::TEXT)));
                 body.spawn(Node { column_gap: Val::Px(14.0), ..default() }).with_children(|split| {
                     let chosen = state.war.deploy_choice(me.id);
                     let choices: Vec<u16> = [deploy::AUTO].into_iter().chain(deploy_choices(&state, team)).collect();
@@ -228,11 +228,11 @@ pub(crate) fn build(
                     let extent = image.extent;
                     let at = |p: Vec2| (Val::Percent((p.x + extent) / (2.0 * extent) * 100.0), Val::Percent((p.y + extent) / (2.0 * extent) * 100.0));
                     split
-                        .spawn((Node { width: Val::Px(SIDE), height: Val::Px(SIDE), border: UiRect::all(Val::Px(2.0)), overflow: Overflow::clip(), ..default() }, BorderColor(Color::srgba(0.45, 0.88, 0.95, 0.35)), BackgroundColor(Color::srgb(0.05, 0.08, 0.08))))
+                        .spawn((Node { width: Val::Px(SIDE), height: Val::Px(SIDE), border: UiRect::all(Val::Px(2.0)), overflow: Overflow::clip(), ..default() }, BorderColor::all(Color::srgba(0.45, 0.88, 0.95, 0.35)), BackgroundColor(Color::srgb(0.05, 0.08, 0.08))))
                         .with_children(|sheet| {
                             sheet.spawn((ImageNode::new(picture.image.clone()), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }));
                             for i in 0..DOTS {
-                                sheet.spawn((Dot(i), Node { position_type: PositionType::Absolute, width: Val::Px(6.0), height: Val::Px(6.0), margin: UiRect::new(Val::Px(-3.0), Val::ZERO, Val::Px(-3.0), Val::ZERO), ..default() }, BackgroundColor(Color::WHITE), BorderRadius::all(Val::Px(3.0)), Visibility::Hidden));
+                                sheet.spawn((Dot(i), Node { position_type: PositionType::Absolute, width: Val::Px(6.0), height: Val::Px(6.0), margin: UiRect::new(Val::Px(-3.0), Val::ZERO, Val::Px(-3.0), Val::ZERO), border_radius: BorderRadius::all(Val::Px(3.0)), ..default() }, BackgroundColor(Color::WHITE), Visibility::Hidden));
                             }
                             let mut flag = |p: Vec2, word: &str, color: Color, choice: Option<u16>| {
                                 let (left, top) = at(p);

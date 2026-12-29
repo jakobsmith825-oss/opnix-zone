@@ -25,7 +25,7 @@ use crate::{
     use_action::UseTarget,
     view::{ViewState, WorldCamera},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_core::{
     particles::{Emitter, preset},
     synth::Sfx,
@@ -305,7 +305,7 @@ pub(crate) fn follow_wheel(time: Res<Time>, riding: Res<Riding>, bodies: Query<&
 }
 
 /// The next shell going in, heard by whoever fired the last one.
-fn reloading(state: Res<MatchState>, riding: Res<Riding>, mut was: Local<f32>, mut sounds: EventWriter<PlaySfx>) {
+fn reloading(state: Res<MatchState>, riding: Res<Riding>, mut was: Local<f32>, mut sounds: MessageWriter<PlaySfx>) {
     let loaded = riding.seat.filter(|(_, kind, seat)| matches!(kind.spec().seats[*seat].gun, Gun::Cannon(..))).and_then(|(id, ..)| state.war.vehicle(id)).map_or(1.0, |v| v.loaded);
     if *was < 0.84 && loaded >= 0.84 {
         sounds.write(PlaySfx::new(Sfx::Breech, None).quiet(0.7));
@@ -314,7 +314,7 @@ fn reloading(state: Res<MatchState>, riding: Res<Riding>, mut was: Local<f32>, m
 }
 
 /// Getting in, getting out, and moving over.
-fn use_vehicles(controls: Res<Controls>, screen: Res<Screen>, me: Query<(&Player, &Health), With<LocalPlayer>>, state: Res<MatchState>, mut orders: EventWriter<CommandEvent>, mut crouch: Local<bool>) {
+fn use_vehicles(controls: Res<Controls>, screen: Res<Screen>, me: Query<(&Player, &Health), With<LocalPlayer>>, state: Res<MatchState>, mut orders: MessageWriter<CommandEvent>, mut crouch: Local<bool>) {
     let pressed = controls.crouch_held && !*crouch;
     *crouch = controls.crouch_held;
     let Ok((me, health)) = me.single() else { return };
@@ -1080,8 +1080,8 @@ fn raise_works(
     mut placing: ResMut<Placement>,
     me: Query<(&Player, &Transform, &PlayerInput, &Health), With<LocalPlayer>>,
     others: Query<(&Transform, &Health), With<Player>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut sounds: MessageWriter<PlaySfx>,
 ) {
     let Some(kind) = placing.work else { return };
     let Ok((me, feet, input, health)) = me.single() else { return };

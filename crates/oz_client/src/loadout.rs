@@ -337,7 +337,7 @@ fn editable(state: &MatchState, ranked: bool) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn armory_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut class: ResMut<Class>,
     mut dirty: ResMut<UiDirty>,
@@ -346,9 +346,9 @@ fn armory_actions(
     (content, career, rules, catalog): (Res<Content>, Res<crate::career::Career>, Res<Rules>, Res<ArmoryCatalog>),
     state: Res<MatchState>,
     mut players: Query<(&Player, &mut PlayerInput), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     focused: Res<Focused>,
 ) {
     if *screen != Screen::Loadout {
@@ -618,7 +618,7 @@ fn send_class(
     rules: Res<Rules>,
     (content, career): (Res<Content>, Res<crate::career::Career>),
     players: Query<(Entity, &Player), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut sent: Local<Option<(Entity, Loadout)>>,
 ) {
     let Ok((entity, player)) = players.single() else {
@@ -702,7 +702,7 @@ fn armory_panel(scroll: bool) -> impl Bundle {
             ..default()
         },
         BackgroundColor(Color::srgba(0.02, 0.045, 0.065, 0.9)),
-        BorderColor(ui::ACCENT),
+        BorderColor::all(ui::ACCENT),
     )
 }
 
@@ -960,18 +960,18 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
         // Under the gun: its name, what it is, and its numbers.
         root.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(62.0), width: Val::Percent(46.0), max_width: Val::Px(620.0), ..default() }).with_children(|column| {
             column.spawn(armory_panel(false)).with_children(|panel| {
-                panel.spawn((ArmoryTitle, Text::new(""), TextFont { font_size: 22.0, ..default() }, TextColor(ui::ACCENT)));
-                panel.spawn((ArmoryBlurb, Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::TEXT)));
+                panel.spawn((ArmoryTitle, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::ACCENT)));
+                panel.spawn((ArmoryBlurb, Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::TEXT)));
                 // Two columns of bars.
                 panel.spawn((ArmoryStats, Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(18.0), row_gap: Val::Px(3.0), margin: UiRect::top(Val::Px(4.0)), ..default() })).with_children(|stats| {
                     for (index, name) in crate::gunsmith::BARS.iter().enumerate() {
                         stats.spawn(Node { width: Val::Percent(48.0), column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() }).with_children(|row| {
-                            row.spawn((Text::new(*name), TextFont { font_size: 13.0, ..default() }, TextColor(ui::TEXT), Node { width: Val::Px(78.0), flex_shrink: 0.0, ..default() }));
+                            row.spawn((Text::new(*name), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT), Node { width: Val::Px(78.0), flex_shrink: 0.0, ..default() }));
                             row.spawn((Node { flex_grow: 1.0, min_width: Val::Px(12.0), height: Val::Px(8.0), ..default() }, BackgroundColor(Color::srgba(0.13, 0.21, 0.26, 0.95)))).with_children(|track| {
                                 track.spawn((ArmoryFill(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::ACCENT)));
                                 track.spawn((ArmoryDelta(index), Node { position_type: PositionType::Absolute, height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::GOOD)));
                             });
-                            row.spawn((ArmoryStatValue(index), Text::new(""), TextFont { font_size: 13.0, ..default() }, TextColor(ui::TEXT), TextLayout::new_with_justify(JustifyText::Right), Node { width: Val::Px(62.0), flex_shrink: 0.0, ..default() }));
+                            row.spawn((ArmoryStatValue(index), Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT), TextLayout::justify(Justify::Right), Node { width: Val::Px(62.0), flex_shrink: 0.0, ..default() }));
                         });
                     }
                 });
@@ -1030,25 +1030,25 @@ fn scroll_armory(
     focused: Res<Focused>,
     controls: Res<Controls>,
     wheel: Res<bevy::input::mouse::AccumulatedMouseScroll>,
-    mut list: Query<(&ComputedNode, &GlobalTransform, &bevy::ui::RelativeCursorPosition, &mut ScrollPosition, &Children), With<ArmoryList>>,
-    buttons: Query<(&ui::Clickable, &ComputedNode, &GlobalTransform)>,
+    mut list: Query<(&ComputedNode, &UiGlobalTransform, &bevy::ui::RelativeCursorPosition, &mut ScrollPosition, &Children), With<ArmoryList>>,
+    buttons: Query<(&ui::Clickable, &ComputedNode, &UiGlobalTransform)>,
 ) {
     let Ok((area, transform, cursor, mut offset, children)) = list.single_mut() else { return };
     let max_scroll = ((area.content_size().y - area.size().y) * area.inverse_scale_factor).max(0.0);
-    let mut y = offset.offset_y;
-    if wheel.delta.y != 0.0 && cursor.mouse_over() {
+    let mut y = offset.y;
+    if wheel.delta.y != 0.0 && cursor.cursor_over() {
         y -= wheel.delta.y * if wheel.unit == bevy::input::mouse::MouseScrollUnit::Line { 44.0 } else { 1.0 };
     } else if focused.is_changed() && (controls.gamepad || controls.ui.up || controls.ui.down)
         && let Some(action) = &focused.0
         && let Some((_, item, at)) = children.iter().filter_map(|id| buttons.get(id).ok()).find(|(button, ..)| button.act == *action)
     {
-        let delta = at.translation().y - transform.translation().y;
+        let delta = at.translation.y - transform.translation.y;
         let limit = ((area.size().y - item.size().y) * 0.5).max(0.0);
         y += (delta - delta.clamp(-limit, limit)) * area.inverse_scale_factor;
     }
     let y = y.clamp(0.0, max_scroll);
-    if y != offset.offset_y {
-        offset.offset_y = y;
+    if y != offset.y {
+        offset.y = y;
     }
 }
 

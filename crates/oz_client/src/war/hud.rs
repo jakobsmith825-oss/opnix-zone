@@ -61,15 +61,15 @@ impl Plugin for WarHudPlugin {
 }
 
 fn text(size: f32, color: Color) -> impl Bundle {
-    (Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), TextShadow::default())
+    (Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextShadow::default())
 }
 
 fn spawn(mut commands: Commands) {
-    let boxed = |node: Node| (Node { border: UiRect::all(Val::Px(2.0)), ..node }, BackgroundColor(BACK), BorderColor(EDGE), GlobalZIndex(-39));
+    let boxed = |node: Node| (Node { border: UiRect::all(Val::Px(2.0)), ..node }, BackgroundColor(BACK), BorderColor::all(EDGE), GlobalZIndex(-39));
     commands
         .spawn((MatchEntity, Bit::Supplies, Visibility::Hidden, boxed(Node { position_type: PositionType::Absolute, left: Val::Px(338.0), bottom: Val::Px(20.0), padding: UiRect::axes(Val::Px(12.0), Val::Px(7.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() })))
         .with_children(|p| {
-            p.spawn((Text::new("SUPPLIES"), TextFont { font_size: 11.0, ..default() }, TextColor(ui::DIM)));
+            p.spawn((Text::new("SUPPLIES"), TextFont { font_size: FontSize::Px(11.0), ..default() }, TextColor(ui::DIM)));
             p.spawn(Node { column_gap: Val::Px(8.0), align_items: AlignItems::Baseline, ..default() }).with_children(|row| {
                 row.spawn((Bit::Count, text(25.0, GOLD)));
                 row.spawn((Bit::Gain, text(15.0, ui::GOOD)));
@@ -78,14 +78,14 @@ fn spawn(mut commands: Commands) {
         });
     let wide = |bottom: Val| Node { position_type: PositionType::Absolute, bottom, width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() };
     commands.spawn((MatchEntity, Bit::Vehicle, Visibility::Hidden, wide(Val::Px(20.0)), GlobalZIndex(-39))).with_children(|p| {
-        p.spawn((Node { border: UiRect::all(Val::Px(2.0)), padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), margin: UiRect::left(Val::Px(190.0)), ..default() }, BackgroundColor(BACK), BorderColor(EDGE))).with_children(|p| {
+        p.spawn((Node { border: UiRect::all(Val::Px(2.0)), padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), margin: UiRect::left(Val::Px(190.0)), ..default() }, BackgroundColor(BACK), BorderColor::all(EDGE))).with_children(|p| {
             p.spawn((Bit::Name, text(15.0, ui::TEXT)));
             p.spawn((Node { width: Val::Px(BAR), height: Val::Px(9.0), ..default() }, BackgroundColor(OFF))).with_children(|t| {
                 t.spawn((Bit::Armour, Node { height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::GOOD)));
             });
             p.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, height: Val::Px(13.0), ..default() }).with_children(|row| {
                 for i in 0..SEATS {
-                    row.spawn((Bit::Seat(i), Node { width: Val::Px(15.0), height: Val::Px(11.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor(EDGE)));
+                    row.spawn((Bit::Seat(i), Node { width: Val::Px(15.0), height: Val::Px(11.0), border: UiRect::all(Val::Px(1.0)), ..default() }, BackgroundColor(OFF), BorderColor::all(EDGE)));
                 }
                 row.spawn((Bit::LoadTrack, Node { width: Val::Px(96.0), height: Val::Px(7.0), margin: UiRect::left(Val::Px(8.0)), ..default() }, BackgroundColor(OFF))).with_children(|t| {
                     t.spawn((Bit::Load, Node { height: Val::Percent(100.0), ..default() }, BackgroundColor(GOLD)));
@@ -98,9 +98,8 @@ fn spawn(mut commands: Commands) {
         MatchEntity,
         Bit::Gunsight,
         Visibility::Hidden,
-        Node { position_type: PositionType::Absolute, width: Val::Px(26.0), height: Val::Px(26.0), margin: UiRect::new(Val::Px(-13.0), Val::ZERO, Val::Px(-13.0), Val::ZERO), border: UiRect::all(Val::Px(2.0)), ..default() },
-        BorderColor(GOLD),
-        BorderRadius::all(Val::Px(13.0)),
+        Node { position_type: PositionType::Absolute, width: Val::Px(26.0), height: Val::Px(26.0), margin: UiRect::new(Val::Px(-13.0), Val::ZERO, Val::Px(-13.0), Val::ZERO), border: UiRect::all(Val::Px(2.0)), border_radius: BorderRadius::all(Val::Px(13.0)), ..default() },
+        BorderColor::all(GOLD),
         GlobalZIndex(-41),
     ));
     commands.spawn((MatchEntity, Node { top: Val::Percent(19.0), ..wide(Val::Auto) }, GlobalZIndex(-39))).with_children(|p| {
@@ -226,7 +225,7 @@ fn update(
                     set(&mut back.0, if i == seat { ui::TEXT } else if v.seats[i] != EMPTY { ui::ACCENT } else { OFF });
                 }
                 if let Some(mut edge) = edge {
-                    set(&mut edge.0, if i == seat { ui::TEXT } else { EDGE });
+                    set(&mut *edge, BorderColor::all(if i == seat { ui::TEXT } else { EDGE }));
                 }
             }
             _ => {}

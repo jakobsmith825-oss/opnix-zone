@@ -56,7 +56,7 @@ fn predict(
     solids: Query<(&Transform, &Solid), oz_sim::combat::Barriers>,
     mut prediction: ResMut<Prediction>,
     players: Query<(&Player, &Transform, &PlayerInput, &Arsenal, &Health), With<LocalPlayer>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut commands: Commands,
 ) {
     if *role != NetRole::Client {

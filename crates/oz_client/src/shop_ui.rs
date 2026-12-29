@@ -76,7 +76,7 @@ pub fn window(commands: &mut Commands, width: f32, title: &str, subtitle: &str, 
         root.spawn((
             Node { width: Val::Px(width), max_width: Val::Percent(97.0), max_height: Val::Percent(97.0), flex_direction: FlexDirection::Column, border: UiRect::all(Val::Px(2.0)), ..default() },
             BackgroundColor(SHEET),
-            BorderColor(EDGE),
+            BorderColor::all(EDGE),
         ))
         .with_children(|sheet| {
             sheet.spawn((Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)), ..default() }, BackgroundColor(BAND))).with_children(|band| {
@@ -110,7 +110,7 @@ pub fn tabs(parent: &mut ChildSpawnerCommands, order: &mut Order, names: &[&str]
 
 /// A small heading inside the list.
 pub fn section(parent: &mut ChildSpawnerCommands, title: impl Into<String>) {
-    parent.spawn((Node { margin: UiRect::new(Val::Px(4.0), Val::Px(0.0), Val::Px(8.0), Val::Px(2.0)), ..default() }, Text::new(title), TextFont { font_size: 13.0, ..default() }, TextColor(ui::ACCENT)));
+    parent.spawn((Node { margin: UiRect::new(Val::Px(4.0), Val::Px(0.0), Val::Px(8.0), Val::Px(2.0)), ..default() }, Text::new(title), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::ACCENT)));
 }
 
 /// A list row.
@@ -125,7 +125,7 @@ pub fn slim_row(parent: &mut ChildSpawnerCommands, order: &mut Order, item: Item
 
 /// A plain line of text under the list (a hint, a status).
 pub fn note(parent: &mut ChildSpawnerCommands, text: impl Into<String>, color: Color) {
-    parent.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, Text::new(text), TextFont { font_size: 14.0, ..default() }, TextColor(color)));
+    parent.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, Text::new(text), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(color)));
 }
 
 fn item_cells(row: &mut ChildSpawnerCommands, item: &Item, price_width: f32) {
@@ -144,7 +144,7 @@ fn item_cells(row: &mut ChildSpawnerCommands, item: &Item, price_width: f32) {
         pips(row, have, of);
     }
     let (text, color) = item.price.shown();
-    row.spawn((Node { width: Val::Px(price_width), justify_content: JustifyContent::End, ..default() }, Text::new(text), TextFont { font_size: 18.0, ..default() }, TextColor(color), TextLayout::new_with_justify(JustifyText::Right)));
+    row.spawn((Node { width: Val::Px(price_width), justify_content: JustifyContent::End, ..default() }, Text::new(text), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(color), TextLayout::justify(Justify::Right)));
 }
 
 /// Level pips: filled up to `have`, out of `of`.
@@ -159,7 +159,7 @@ pub fn pips(parent: &mut ChildSpawnerCommands, have: u8, of: u8) {
 /// A row that is not one button but a label with a few choices on the right (+1 / +5).
 pub fn choice_row(parent: &mut ChildSpawnerCommands, order: &mut Order, name: &str, detail: &str, level: Option<(u8, u8)>, choices: Vec<(String, Price, Act)>) {
     parent
-        .spawn((Node { width: Val::Percent(100.0), padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)), border: UiRect::bottom(Val::Px(1.0)), align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() }, BorderColor(Color::srgba(0.30, 0.40, 0.42, 0.25))))
+        .spawn((Node { width: Val::Percent(100.0), padding: UiRect::axes(Val::Px(12.0), Val::Px(4.0)), border: UiRect::bottom(Val::Px(1.0)), align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() }, BorderColor::all(Color::srgba(0.30, 0.40, 0.42, 0.25))))
         .with_children(|row| {
             row.spawn(Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, row_gap: Val::Px(1.0), ..default() }).with_children(|text| {
                 ui::label(text, name, 17.0, ui::TEXT);

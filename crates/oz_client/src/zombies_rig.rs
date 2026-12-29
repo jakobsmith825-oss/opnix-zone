@@ -524,7 +524,7 @@ pub(super) fn attach_husks(
         let parts = build(&mut commands, &art, &mut meshes, &mut cache, enemy.kind, entity);
         let star = cache.star.get_or_insert_with(|| art.bake(&dizzy::star_model(), &mut meshes)).clone();
         let stars = dizzy::spawn_stars(&mut commands, &art, &star, parts.head, 0.5);
-        let n = entity.index();
+        let n = entity.index_u32();
         let seed = (n % 97) as f32 * 0.37;
         let pick = |salt: u32, count: u32| ((n.wrapping_mul(2654435761).wrapping_add(salt * 40503)) >> 7) % count;
         let gait = match enemy.kind {
@@ -933,9 +933,9 @@ pub(super) fn animate_husks(
     art: Res<Art>,
     cache: Res<HuskMeshes>,
     settings: Res<crate::settings::Settings>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     mut sparks: ResMut<crate::particles::Sparks>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut rigs: Query<(&Transform, &Enemy, &Health, &mut HuskRig)>,
     mut joints: Query<&mut Transform, Without<HuskRig>>,
     mut visibility: Query<&mut Visibility, Without<HuskRig>>,
@@ -1277,8 +1277,8 @@ struct Snapshot {
 }
 
 /// A husk's rig is going (it died, or the round was cleared): remember how it looked.
-fn remember_fallen(trigger: Trigger<OnRemove, HuskRig>, rigs: Query<(&HuskRig, &Enemy, &Transform)>, joints: Query<&Transform, Without<HuskRig>>, time: Res<Time>, mut fallen: ResMut<Fallen>) {
-    let Ok((rig, enemy, transform)) = rigs.get(trigger.target()) else { return };
+fn remember_fallen(gone: On<Remove<HuskRig>>, rigs: Query<(&HuskRig, &Enemy, &Transform)>, joints: Query<&Transform, Without<HuskRig>>, time: Res<Time>, mut fallen: ResMut<Fallen>) {
+    let Ok((rig, enemy, transform)) = rigs.get(gone.entity) else { return };
     let rot = |e: Entity| joints.get(e).map_or(Quat::IDENTITY, |t| t.rotation);
     let p = &rig.parts;
     let pose = Pose {
@@ -1377,8 +1377,8 @@ pub(super) fn raise_corpses(
     mut meshes: ResMut<Assets<Mesh>>,
     mut cache: ResMut<HuskMeshes>,
     mut fallen: ResMut<Fallen>,
-    mut events: EventReader<FxEvent>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut events: MessageReader<FxEvent>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut corpses: Query<(Entity, &mut Corpse)>,
 ) {
     let now = time.elapsed_secs();
@@ -1486,7 +1486,7 @@ pub(super) fn animate_corpses(
     time: Res<Time>,
     statics: Res<Statics>,
     map: Res<Map>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut corpses: Query<(Entity, &mut Corpse, &mut Transform)>,
     mut joints: Query<&mut Transform, Without<Corpse>>,
     mut visibility: Query<&mut Visibility, Without<Corpse>>,
@@ -1756,7 +1756,7 @@ pub(super) fn gallery(
     mut ids: ResMut<oz_sim::net::NetIds>,
     me: Query<&Transform, (With<LocalPlayer>, Without<Gallery>)>,
     mut puppets: Query<(Entity, &Gallery, &mut Transform, &mut Enemy, &mut Health, Option<&mut HuskRig>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut spawned: Local<Vec<f32>>,
 ) {
     let Ok(mode) = std::env::var("OPNIX_HUSK_GALLERY") else { return };
@@ -1776,7 +1776,7 @@ pub(super) fn gallery(
         spawned.resize(slots.len(), -1.0);
         // A work light over the row, so it shows up on the darkest map.
         let over = eye.translation + forward * 3.5 + Vec3::Y * 3.5;
-        commands.spawn((MatchEntity, PointLight { intensity: 900_000.0, range: 14.0, shadows_enabled: false, ..default() }, Transform::from_translation(over)));
+        commands.spawn((MatchEntity, PointLight { intensity: 900_000.0, range: 14.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(over)));
     }
     // Bring back any that are missing (dead puppets come back after a pause).
     for (slot, &(kind, _)) in slots.iter().enumerate() {

@@ -107,8 +107,8 @@ pub fn tick(
     mut state: ResMut<MatchState>,
     mut players: Query<(&mut Player, &Transform, &mut Health, &PlayerInput, Option<&Bot>)>,
     solids: Query<(&Transform, &Solid)>,
-    mut commands: EventReader<CommandEvent>,
-    mut effects: EventWriter<FxEvent>,
+    mut commands: MessageReader<CommandEvent>,
+    mut effects: MessageWriter<FxEvent>,
 ) {
     if state.over() || state.phase == Phase::Lobby { commands.clear(); return; }
     let dt = sim_dt(&time);

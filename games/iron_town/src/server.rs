@@ -58,7 +58,7 @@ pub fn run(configure: impl FnOnce(&mut App, ScheduleRunnerPlugin)) {
 }
 
 /// Stands in for the host: launches the match once the lobby has waited long enough.
-fn auto_start(time: Res<Time>, wait: Res<LobbyWait>, state: Res<MatchState>, mut waited: Local<f32>, mut orders: EventWriter<CommandEvent>) {
+fn auto_start(time: Res<Time>, wait: Res<LobbyWait>, state: Res<MatchState>, mut waited: Local<f32>, mut orders: MessageWriter<CommandEvent>) {
     if state.phase != Phase::Lobby || state.countdown > 0.0 {
         *waited = 0.0;
         return;

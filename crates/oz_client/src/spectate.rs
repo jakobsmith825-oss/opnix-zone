@@ -77,7 +77,7 @@ fn follow(
     keys: Res<ButtonInput<KeyCode>>,
     statics: Res<Statics>,
     mut spectate: ResMut<Spectate>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     players: Query<(Entity, &Player, &Transform, &PlayerInput, &Health), Without<LocalPlayer>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<WorldCamera>, Without<Player>)>,
     (local, mut death, state): (Query<(&Health, &Player), With<LocalPlayer>>, ResMut<crate::fx::DeathInfo>, Res<MatchState>),

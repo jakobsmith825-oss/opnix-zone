@@ -43,7 +43,7 @@ const LOCKED: Color = Color::srgb(1.0, 0.30, 0.24);
 const SIZE: (f32, f32) = (104.0, 52.0);
 
 fn spawn(mut commands: Commands) {
-    let line = |size: f32, color: Color| (Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), TextShadow::default());
+    let line = |size: f32, color: Color| (Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextShadow::default());
     commands.spawn((MatchEntity, Piece::Frame, Visibility::Hidden, Node { position_type: PositionType::Absolute, ..default() }, GlobalZIndex(-40))).with_children(|p| {
         for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
             let edge = |on: bool| if on { Val::Px(3.0) } else { Val::ZERO };
@@ -51,10 +51,10 @@ fn spawn(mut commands: Commands) {
             p.spawn((
                 Piece::Corner,
                 Node { position_type: PositionType::Absolute, width: Val::Percent(28.0), height: Val::Percent(28.0), left: at(left), right: at(!left), top: at(top), bottom: at(!top), border: UiRect { left: edge(left), right: edge(!left), top: edge(top), bottom: edge(!top) }, ..default() },
-                BorderColor(SEEN),
+                BorderColor::all(SEEN),
             ));
         }
-        p.spawn((Piece::Words, line(14.0, SEEN), TextLayout::new_with_no_wrap(), Node { position_type: PositionType::Absolute, top: Val::Percent(108.0), ..default() }));
+        p.spawn((Piece::Words, line(14.0, SEEN), TextLayout::no_wrap(), Node { position_type: PositionType::Absolute, top: Val::Percent(108.0), ..default() }));
     });
     commands
         .spawn((MatchEntity, Node { position_type: PositionType::Absolute, top: Val::Percent(27.0), width: Val::Percent(100.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() }, GlobalZIndex(-38)))
@@ -73,7 +73,7 @@ fn show(
     bodies: Query<(&VehicleBody, &Transform)>,
     camera: Query<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut pieces: Query<(&Piece, &mut Node, Option<&mut Text>, Option<&mut TextColor>, Option<&mut BorderColor>, Option<&mut Visibility>)>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut wait: Local<(f32, f32)>,
 ) {
     let dt = time.delta_secs();
@@ -125,7 +125,7 @@ fn show(
             }
             Piece::Corner => {
                 if let Some(mut border) = border {
-                    border.set_if_neq(BorderColor(color));
+                    border.set_if_neq(BorderColor::all(color));
                 }
                 continue;
             }

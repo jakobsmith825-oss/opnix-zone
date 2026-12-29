@@ -1198,14 +1198,14 @@ pub fn give_weapon(catalog: &Catalog, survivor: &mut Survivor, arsenal: &mut Ars
 #[allow(clippy::too_many_arguments)]
 fn horde_commands(
     time: Res<Time>,
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     map: Res<Map>,
     content: Res<Content>,
     mut state: ResMut<MatchState>,
     mut horde: ResMut<Horde>,
     mut rng: ResMut<SimRng>,
     mut players: Query<(&Player, &Transform, &PlayerInput, &mut Arsenal, &Health)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let downed: Vec<(u8, Vec3)> = players.iter().filter(|(p, ..)| state.horde.is_down(p.id)).map(|(p, t, ..)| (p.id, t.translation)).collect();
@@ -1263,11 +1263,11 @@ fn horde_commands(
         horde.hold(id);
         let feet = transform.translation;
         let Some(what) = interaction(layout, &state.horde, id, feet, input.aim_dir(), &downed) else { continue };
-        let deny = |fx: &mut EventWriter<FxEvent>, why: &str| {
+        let deny = |fx: &mut MessageWriter<FxEvent>, why: &str| {
             fx.write(FxEvent::tell(id, why));
             fx.write(FxEvent::Cue { to: id, sfx: Sfx::UiDeny });
         };
-        let bought = |fx: &mut EventWriter<FxEvent>, at: Vec3| {
+        let bought = |fx: &mut MessageWriter<FxEvent>, at: Vec3| {
             fx.write(FxEvent::Cue { to: id, sfx: Sfx::Buy });
             fx.write(FxEvent::Sound { sfx: Sfx::Buy, at: Some(at) });
         };
@@ -1581,8 +1581,8 @@ const CURIO_RADIUS: f32 = 0.3;
 fn curios(
     map: Res<Map>,
     mut state: ResMut<MatchState>,
-    mut events: ResMut<Events<FxEvent>>,
-    mut cursor: Local<bevy::ecs::event::EventCursor<FxEvent>>,
+    mut events: ResMut<Messages<FxEvent>>,
+    mut cursor: Local<bevy::ecs::message::MessageCursor<FxEvent>>,
     players: Query<(&Player, &Transform)>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
@@ -1618,9 +1618,9 @@ fn curios(
         let found = h.curios.count_ones() as usize;
         let at = layout.curios[i];
         // (The client bursts it in its own colours when it sees the bit set.)
-        events.send(FxEvent::Sound { sfx: Sfx::Medal, at: Some(at) });
+        events.write(FxEvent::Sound { sfx: Sfx::Medal, at: Some(at) });
         if found < total {
-            events.send(FxEvent::notice(format!("{line} - {found} OF {total}")));
+            events.write(FxEvent::notice(format!("{line} - {found} OF {total}")));
             continue;
         }
         let ids: Vec<u8> = h.survivors.iter().map(|s| s.id).collect();
@@ -1633,11 +1633,11 @@ fn curios(
             let side = if k == 0 { -0.8 } else { 0.8 };
             h.drops.push(Drop { kind, at: feet + Vec3::new(side, 0.9, 0.0), ttl: 40.0 });
         }
-        events.send(FxEvent::notice(format!("{last} - {CURIO_BONUS} POINTS EACH")));
-        events.send(FxEvent::Sound { sfx: Sfx::Streak, at: None });
+        events.write(FxEvent::notice(format!("{last} - {CURIO_BONUS} POINTS EACH")));
+        events.write(FxEvent::Sound { sfx: Sfx::Streak, at: None });
         if layout.altar.is_some() && h.quest == quest::CURIOS {
             h.quest = quest::ALTAR;
-            events.send(FxEvent::notice("THE ALTAR STIRS - BEGIN THE RITUAL THERE".to_string()));
+            events.write(FxEvent::notice("THE ALTAR STIRS - BEGIN THE RITUAL THERE".to_string()));
         }
     }
 }
@@ -1656,7 +1656,7 @@ pub fn blessing_line(map: &str) -> &'static str {
 
 /// Authority: the ritual fills while anyone of the squad stands by the altar (and slips back
 /// while nobody does); when it is full, the squad is blessed.
-fn ritual(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, players: Query<(&Player, &Transform, &Health)>, mut fx: EventWriter<FxEvent>) {
+fn ritual(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, players: Query<(&Player, &Transform, &Health)>, mut fx: MessageWriter<FxEvent>) {
     if state.horde.quest != quest::RITUAL {
         return;
     }
@@ -1725,8 +1725,8 @@ fn rounds(
     mut commands: Commands,
     husks: Query<(Entity, &Transform), With<Husk>>,
     mut players: Query<(&mut Player, &Transform, &Health, &mut Arsenal), Without<Husk>>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let dt = sim_dt(&time);
@@ -2159,7 +2159,7 @@ fn survivors(
     mut state: ResMut<MatchState>,
     mut horde: ResMut<Horde>,
     mut players: Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput), Without<Husk>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let dt = sim_dt(&time);
@@ -2339,7 +2339,7 @@ fn survivors(
 }
 
 /// Takes a robot down (instead of killing it).
-fn go_down(state: &mut HordeState, content: &Catalog, player: &Player, health: &mut Health, arsenal: &mut Arsenal, solo: bool, fx: &mut EventWriter<FxEvent>) {
+fn go_down(state: &mut HordeState, content: &Catalog, player: &Player, health: &mut Health, arsenal: &mut Arsenal, solo: bool, fx: &mut MessageWriter<FxEvent>) {
     let Some(s) = state.survivor_mut(player.id) else { return };
     if s.down {
         return;
@@ -2394,8 +2394,8 @@ fn husk_brains(
     mut husks: Query<(Entity, &mut Transform, &mut Enemy, &mut Husk, &Health)>,
     mut players: Query<(Entity, &mut Player, &Transform, &mut Health, &mut Arsenal), Without<Husk>>,
     mut horde: ResMut<Horde>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     let Some(mut nav) = nav else { return };
@@ -3099,7 +3099,7 @@ fn swipe_cannot_reach_through_walls_closed_doors_or_between_floors() {
 pub const FLASH_DAZE: f32 = 12.0;
 
 /// Flashes leave husks that saw them reeling; blasts throw the ones close by off their feet.
-fn husk_reactions(mut events: EventReader<FxEvent>, statics: Res<Statics>, mut husks: Query<(&Transform, &Enemy, &mut Husk, &Health)>) {
+fn husk_reactions(mut events: MessageReader<FxEvent>, statics: Res<Statics>, mut husks: Query<(&Transform, &Enemy, &mut Husk, &Health)>) {
     for event in events.read() {
         match *event {
             FxEvent::Flash { at, radius, seconds } => {
@@ -3136,7 +3136,7 @@ fn husk_reactions(mut events: EventReader<FxEvent>, statics: Res<Statics>, mut h
 /// Authority (before hits are applied): points, headshots, melee, crawlers, power-up drops.
 #[allow(clippy::too_many_arguments)]
 fn score_hits(
-    mut hits: EventReader<Hit>,
+    mut hits: MessageReader<Hit>,
     map: Res<Map>,
     statics: Res<Statics>,
     mut nav: ResMut<HordeNav>,
@@ -3147,7 +3147,7 @@ fn score_hits(
     mut pending: Local<HashMap<Entity, f32>>,
     mut paid: Local<Vec<(Entity, u8)>>,
     mut horde: ResMut<Horde>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let Some(layout) = map.horde.as_deref() else { return };
     pending.clear();
@@ -3408,7 +3408,7 @@ fn horde_bots(
     husks: Query<(Entity, &Transform, &Enemy), With<Husk>>,
     solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
     smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     let Some(mut nav) = nav else { return };
     // Could a shot get from here to there? The same test the bullets take.

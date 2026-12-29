@@ -29,7 +29,7 @@ fn run(app: &mut App, seconds: f32) {
 fn start(app: &mut App, rules: Rules) {
     app.world_mut().resource_mut::<PendingMatch>().0 = Some(MatchSetup::offline(rules, "TEST"));
     run(app, 2.0);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     run(app, 6.0);
     assert_eq!(app.world().resource::<MatchState>().phase, Phase::Live);
 }
@@ -165,8 +165,8 @@ fn grenades_cook_in_the_hand_and_can_be_put_away() {
     run(&mut app, 2.0);
     // A frag in the class.
     let loadout = Loadout { primary: oz_core::kit::gun::CARBINE as u8, secondary: oz_core::kit::gun::PISTOL as u8, perk: 0, gear: 0, parts: None, streaks: [0; 3] };
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     run(&mut app, 6.0);
     let gear_left = |app: &mut App| app.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(app.world()).unwrap().gear_left;
     let before = gear_left(&mut app);
@@ -332,7 +332,7 @@ fn killstreak_aircraft_can_be_shot_down() {
         app.world_mut().resource_mut::<MatchState>().credits.push(0);
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
     run(&mut app, 0.2);
     assert!(app.world().resource::<MatchState>().uav[0] > 0.0);
     let (plane, at) = {
@@ -571,7 +571,7 @@ fn giving_up_is_authoritative_for_either_leg_and_counts_once() {
         let mut hp = world.get_mut::<Health>(id).unwrap();
         hp.hp = hp.max;
         for _ in 0..2 {
-            world.send_event(CommandEvent { player: 0, command: PlayerCommand::GiveUp });
+            world.write_message(CommandEvent { player: 0, command: PlayerCommand::GiveUp });
         }
         app.update();
         let world = app.world();
@@ -612,7 +612,7 @@ fn a_hostile_shot_once_from_80_m_turns_on_the_shooter_at_once() {
     // One round from 80 m clips it.
     let eye = shooter + Vec3::Y * EYE;
     app.world_mut().get_mut::<Health>(bot).unwrap().hp -= 18.0;
-    app.world_mut().send_event(FxEvent::Shot { by: 0, sound: 0, from: eye, to: at + Vec3::Y * 1.1, beam: false, tracer: oz_core::model::Paint::Gold, quiet: false, muzzle_flash: 100, local: false });
+    app.world_mut().write_message(FxEvent::Shot { by: 0, sound: 0, from: eye, to: at + Vec3::Y * 1.1, beam: false, tracer: oz_core::model::Paint::Gold, quiet: false, muzzle_flash: 100, local: false });
     let (mut turned, mut acted) = (None, None);
     let mut seconds = 0.0;
     while seconds < 0.5 {
@@ -721,7 +721,7 @@ fn self_destruct_kills_an_unhurt_robot_once_and_brings_it_back() {
     let deaths = world.get::<Player>(id).unwrap().deaths;
     let scores = world.resource::<MatchState>().scores;
     for _ in 0..2 {
-        world.send_event(CommandEvent { player: 0, command: PlayerCommand::SelfDestruct });
+        world.write_message(CommandEvent { player: 0, command: PlayerCommand::SelfDestruct });
     }
     app.update();
     assert!(!app.world().get::<Health>(id).unwrap().alive());

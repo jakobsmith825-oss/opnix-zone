@@ -37,15 +37,15 @@ fn the_match_archive_preserves_the_beginning_after_the_rolling_history_expires()
     for _ in 0..4 {
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     while app.world().resource::<MatchState>().phase == Phase::Lobby {
         app.update();
         assert!(app.world().resource::<Time>().elapsed_secs() < 8.0);
     }
     let start = app.world().resource::<Time>().elapsed_secs();
     let early = FxEvent::Sound { sfx: Sfx::Horn, at: Some(Vec3::X) };
-    app.world_mut().send_event(early.clone());
-    app.world_mut().send_event(FxEvent::Chat { name: "ARCHIVE".into(), text: "TEAM MESSAGE".into() });
+    app.world_mut().write_message(early.clone());
+    app.world_mut().write_message(FxEvent::Chat { name: "ARCHIVE".into(), text: "TEAM MESSAGE".into() });
     for _ in 0..(30 * 14) {
         app.update();
     }
@@ -154,7 +154,7 @@ fn replay_records_equipped_state_and_keeps_clips_after_lobby_reset() {
         app.update();
     }
     let lobby = |app: &mut App, action| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
         app.update();
     };
     lobby(&mut app, LobbyAction::Start);
@@ -180,8 +180,8 @@ fn replay_records_equipped_state_and_keeps_clips_after_lobby_reset() {
     let shot = FxEvent::Shot {
         by: 0, sound: 0, from: Vec3::ZERO, to: Vec3::Z, beam: false, tracer: Paint::Glow, quiet: false, muzzle_flash: 25, local: false,
     };
-    app.world_mut().send_event(shot.clone());
-    app.world_mut().send_event(FxEvent::TeamSignal { team: 0, by: 0, signal: Signal::Follow, at: Vec3::ZERO });
+    app.world_mut().write_message(shot.clone());
+    app.world_mut().write_message(FxEvent::TeamSignal { team: 0, by: 0, signal: Signal::Follow, at: Vec3::ZERO });
     for _ in 0..5 {
         app.update();
     }

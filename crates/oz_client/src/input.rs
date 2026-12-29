@@ -34,7 +34,7 @@ use bevy::{
         mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     },
     prelude::*,
-    window::{CursorGrabMode, PrimaryWindow},
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use oz_core::arsenal::resolve;
 use oz_sim::prelude::*;
@@ -358,8 +358,8 @@ fn shake_pad(
     role: Res<NetRole>,
     local: Query<(&Player, &Transform), With<LocalPlayer>>,
     pads: Query<(), With<Gamepad>>,
-    mut events: EventReader<FxEvent>,
-    mut requests: EventWriter<GamepadRumbleRequest>,
+    mut events: MessageReader<FxEvent>,
+    mut requests: MessageWriter<GamepadRumbleRequest>,
     mut last_at: Local<f32>,
 ) {
     let (Some(gamepad), Ok((player, transform))) = (controls.gamepad_entity, local.single()) else {
@@ -386,17 +386,17 @@ fn shake_pad(
 /// The mouse is captured only while actually playing.
 fn grab_cursor(
     screen: Res<Screen>, phase: Res<State<MatchPhase>>, target: Res<crate::juice::StreakTarget>,
-    controls: Res<Controls>, mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    controls: Res<Controls>, mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok((window, mut cursor)) = windows.single_mut() else {
         return;
     };
     let playing = *phase.get() == MatchPhase::Active && *screen == Screen::None && window.focused
         && (!target.map_open() || controls.gamepad);
     let wanted = if playing { CursorGrabMode::Locked } else { CursorGrabMode::None };
-    if window.cursor_options.grab_mode != wanted {
-        window.cursor_options.grab_mode = wanted;
-        window.cursor_options.visible = !playing;
+    if cursor.grab_mode != wanted {
+        cursor.grab_mode = wanted;
+        cursor.visible = !playing;
     }
 }
 

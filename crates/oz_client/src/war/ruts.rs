@@ -4,13 +4,11 @@
 use crate::view::WorldCamera;
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
-    render::{
-        mesh::{Indices, PrimitiveTopology},
-        view::NoFrustumCulling,
-    },
+    render::mesh::{Indices, PrimitiveTopology},
 };
 use oz_sim::{
     prelude::*,
@@ -128,7 +126,7 @@ pub(super) fn press(
         return;
     }
     (ruts.drawn, ruts.grown) = (now, false);
-    let Some(mesh) = meshes.get_mut(&sheet.0) else { return };
+    let Some(mut mesh) = meshes.get_mut(&sheet.0) else { return };
     let (mut positions, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for rut in &ruts.all {
         let far = rut.corners[0].distance(eye);

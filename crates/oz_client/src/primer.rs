@@ -89,7 +89,7 @@ fn show(
                 Card,
                 Node { position_type: PositionType::Absolute, left: Val::Px(20.0), top: Val::Percent(11.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), padding: UiRect::all(Val::Px(8.0)), border: UiRect::left(Val::Px(3.0)), ..default() },
                 BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.45)),
-                BorderColor(ui::ACCENT),
+                BorderColor::all(ui::ACCENT),
                 GlobalZIndex(-35),
             ))
             .with_children(|card| {
@@ -116,8 +116,9 @@ fn show(
                 let a = back.0.alpha();
                 back.0.set_alpha(a * keep);
                 if let Some(mut border) = border {
-                    let a = border.0.alpha();
-                    border.0.set_alpha(a * keep);
+                    let a = border.top.alpha();
+                    let faded = border.top.with_alpha(a * keep);
+                    *border = BorderColor::all(faded);
                 }
             }
         }
