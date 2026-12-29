@@ -180,6 +180,11 @@ fn play(
             script.wait = 1;
         }
         "wheel" => scroll.delta.y = number(1),
+        "page" => {
+            let name = word(1).to_string();
+            commands.queue(move |world: &mut World| eprintln!("PAGE {name}: {}", world.resource::<crate::menus::Pages>().told()));
+            script.wait = 1;
+        }
         "editor" => {
             let name = word(1).to_string();
             commands.queue(move |world: &mut World| eprintln!("EDITOR {name}: {}", world.resource::<crate::editor::Editor>().told()));

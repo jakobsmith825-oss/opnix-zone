@@ -1096,7 +1096,13 @@ fn edit(
         ed.did.push("ed-move");
         (ed.live, ed.follow, ed.pointed, ed.goal) = (false, true, None, None);
         let far = if fast && !shifted { 4 } else if ed.held > 0.9 { 2 } else { 1 };
-        ed.cursor += spin(v, quarter.rem_euclid(4) as u8) * grid * far;
+        let step = spin(v, quarter.rem_euclid(4) as u8) * grid * far;
+        ed.cursor += step;
+        if ed.tool == Tool::Select && let Some(i) = ed.chosen {
+            // A chosen piece goes along.
+            ed.adjust(|p| p.at += step);
+            ed.cursor = ed.level.pieces[i].at;
+        }
         ed.joined = false;
     }
     for (action, by) in [(Do::Raise, 1), (Do::Lower, -1)] {
@@ -1530,6 +1536,8 @@ fn edit(
     if ed.tool == Tool::Select && ed.lifted.is_empty() {
         let chosen = ed.chosen.or(under);
         if just(Do::Place) && clear && !click {
+            // (Again: lets go of it.)
+            let under = under.filter(|_| ed.chosen.is_none());
             ed.choose(under, false);
             speaker.play(if under.is_some() { Fx::Accept } else { Fx::Back });
         } else if let Some(i) = chosen && (just(Do::Delete) || inputs.keys.just_pressed(KeyCode::Backspace)) {
@@ -2180,7 +2188,7 @@ fn panel(
                 button(r, faces, Tap::Lines, "GRID", "", editor.lines, accent);
                 split(r);
                 button(r, faces, Tap::Order(Order::Save), "SAVE", "", false, accent);
-                button(r, faces, Tap::Do(Do::Tools), "MENU", &on_key(Do::Tools), false, accent);
+                button(r, faces, Tap::Do(Do::Tools), "TOOLS", &on_key(Do::Tools), false, accent);
             });
         });
         // ---- Scene: every piece there is.
@@ -2335,10 +2343,10 @@ fn panel(
                 ]
             } else {
                 vec![
-                    ("LEFT STICK".into(), "MOVE THE CURSOR"),
+                    ("LEFT STICK".into(), if chosen { "MOVE IT" } else { "MOVE THE CURSOR" }),
                     ("RIGHT STICK".into(), "LOOK AROUND"),
                     (two(Do::Lower, Do::Raise), "LOWER, HIGHER"),
-                    (on_key(Do::Place), if select { "CHOOSE" } else if !editor.lifted.is_empty() { "PUT DOWN" } else { "PLACE" }),
+                    (on_key(Do::Place), if chosen { "LET GO" } else if select { "CHOOSE" } else if !editor.lifted.is_empty() { "PUT DOWN" } else { "PLACE" }),
                     (on_key(Do::Grab), if chosen { "PICK IT UP" } else { "CHOOSE A PLACED PART" }),
                     (on_key(Do::Turn), "TURN"),
                     (on_key(Do::Delete), "DELETE"),
@@ -2380,7 +2388,7 @@ fn panel(
                     vec![(on_key(Do::Place), "PUT DOWN"), (on_key(Do::Turn), "TURN"), (on_key(Do::Tools), "PUT BACK")]
                 } else if editor.chosen.is_some() {
                     if pad {
-                        vec![(knobs.into(), "KNOBS"), (on_key(Do::Grab), "MOVE IT"), (on_key(Do::Turn), "TURN"), (on_key(Do::Delete), "DELETE"), (on_key(Do::Tools), "DONE")]
+                        vec![("LEFT STICK".into(), "MOVE IT"), (knobs.into(), "KNOBS"), (on_key(Do::Place), "LET GO"), (on_key(Do::Turn), "TURN"), (on_key(Do::Delete), "DELETE"), (on_key(Do::Tools), "DONE")]
                     } else {
                         vec![("W E R".into(), "MOVE, TURN, SIZE"), ("CTRL D".into(), "ANOTHER"), (on_key(Do::Focus), "LOOK AT IT"), (on_key(Do::Delete), "DELETE")]
                     }

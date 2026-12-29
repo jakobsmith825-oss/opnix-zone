@@ -142,6 +142,13 @@ impl Setting {
         }
     }
 
+    /// A slider put somewhere along its way.
+    pub fn slide_to(&self, s: &mut Settings, k: f32) {
+        if let Shape::Slide(lo, hi, step) = self.shape {
+            (self.set)(s, (k.clamp(0.0, 1.0) * (hi - lo) / step).round().mul_add(step, lo).clamp(lo, hi));
+        }
+    }
+
     /// One step up or down; switches and picks go round.
     pub fn step(&self, s: &mut Settings, by: i32) {
         let v = (self.get)(s);

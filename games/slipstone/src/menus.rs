@@ -18,7 +18,7 @@ use crate::{
     save::{self, Profile, Settings},
     sound::{Fx, Speaker},
     stage::{Kit, MAX_SEATS, Stage},
-    ui::{self, Choice, DIM, INK, Item, Line, Shape, Sheet, View, bar, big, gap, line, pair},
+    ui::{self, Choice, Press, DIM, INK, Item, Line, Shape, Sheet, View, bar, big, gap, line, pair},
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -149,6 +149,10 @@ pub struct Pages {
     pub crew: Vec<Hold>,
     capture: Option<Do>,
     note: Option<(String, f32)>,
+    /// The first row of a long list on show, and that the mouse put it there.
+    scroll: (usize, bool),
+    /// The slider the mouse has hold of.
+    held: Option<usize>,
     phrase: usize,
     /// Pressed once already: do it the second time.
     sure: Option<Act>,
@@ -158,6 +162,10 @@ pub struct Pages {
 }
 
 impl Pages {
+    /// For scripts: what is open.
+    pub fn told(&self) -> String {
+        format!("{:?} scroll {:?}", self.stack.last(), self.scroll)
+    }
     pub fn open(&self) -> bool {
         !self.stack.is_empty()
     }
@@ -310,7 +318,7 @@ fn lessons(menu: &Menu, settings: &Settings, editor: bool) -> Vec<(String, Strin
             l(format!("{} {}", on(Do::LastPiece), on(Do::NextPiece)), "OTHER PARTS", "ONE BY ONE"),
             l(on(Do::Shelf), "NEXT SHELF", "TRACK, CURVES, RIDES, TROUBLE AND MORE"),
             l("D-PAD".into(), "KNOBS", "UP AND DOWN PICK ONE, LEFT AND RIGHT TURN IT"),
-            l(format!("{} {}", on(Do::Grab), on(Do::Delete)), "GRAB, DELETE", "WHATEVER THE CURSOR IS ON"),
+            l(format!("{} {}", on(Do::Grab), on(Do::Delete)), "CHOOSE, DELETE", "WHAT THE CURSOR IS ON. A CHOSEN PART MOVES WITH THE LEFT STICK"),
             l("RIGHT STICK".into(), "LOOK AROUND", ""),
             l(format!("HOLD {}", on(Do::Shelf)), "MORE BUTTONS", "WITH THE OTHERS: PLAY, SELECT, GRID, CHAIN, NEARER AND FURTHER, REDO"),
             l(on(Do::Tools), "TOOLS", "TEST DRIVE, READY-MADE STRETCHES, AREAS, RULES, SHARING"),
@@ -452,7 +460,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.sub = "MADE UP AS YOU GO. NOBODY HAS ROLLED IT BEFORE".into();
             let plan = crate::endless::Plan::new(settings);
             v.items = vec![i("GO", Act::Run(false)).color(GOOD)];
-            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings))));
+            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings)).along(s.along(settings))));
             v.items.push(handling(settings));
             let best = profile.far(&plan.key(crate::race::handling_of(settings)));
             v.side = vec![pair("YOUR BEST THIS WAY", if best > 0 { format!("{best} M") } else { "-".into() }).size(20.0).color(GOLD), line("EVERY MIX OF STYLE, DIFFICULTY, FALLS, CHASE AND RULES HAS ITS OWN").size(13.0).color(DIM.lerp(INK, 0.4)), gap()];
@@ -571,7 +579,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             if *tab == 6 {
                 v.items.push(i("CHANGE KEYS", Act::Go(Page::Binds(false))));
             }
-            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == *tab).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings))));
+            v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == *tab).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings)).along(s.along(settings))));
             v.items.push(i("PUT THESE BACK AS THEY CAME", Act::ResetTab(*tab)));
             v.side = match v.items.get(cursor).map(|i| &i.act) {
                 Some(Act::Set(n)) => {
@@ -653,7 +661,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.sub = format!("{}  {}", editor.level.name, editor.missing().unwrap_or("READY TO SHARE"));
             let o = |label: &str, order: Order| i(label, Act::Order(order));
             v.items = vec![
-                o("TEST DRIVE", Order::Test).value(menu.prompt(settings, Do::Test)),
+                o("TEST DRIVE", Order::Test).value(if menu.device.is_pad() { format!("{} + {}", menu.prompt(settings, Do::Shelf), menu.prompt(settings, Do::Place)) } else { menu.prompt(settings, Do::Test) }),
                 o("TEST FROM THE CURSOR", Order::TestHere),
                 i("READY-MADE STRETCHES", Act::Go(Page::Stamps)),
                 o("COPY OR MOVE AN AREA", Order::SelectArea),
@@ -773,10 +781,10 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             let over = room.part != Part::Racing;
             v.title = if over { "RESULT" } else { "WAITING FOR THE OTHERS" }.into();
             v.sub = room.level.clone();
-            v.items = vec![i("SAY", Act::Say).turns(PHRASES[pages.phrase])];
             if club.may_pick() {
                 v.items.push(i("PICK THE NEXT MAP", Act::Go(Page::Worlds(Aim::Room))));
             }
+            v.items.push(i("SAY", Act::Say).turns(PHRASES[pages.phrase]));
             if club.hosting && over {
                 v.items.push(i("RACE AGAIN NOW", Act::Go4));
             }
@@ -1310,7 +1318,7 @@ fn rows(racers: &Query<&Racer>) -> Vec<Row> {
     racers.iter().map(|r| (r.name.clone(), r.color(), r.run.finished, r.seat)).collect()
 }
 
-fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, choices: Query<(&Interaction, &Choice), Changed<Interaction>>, racers: Query<&Racer>, time: Res<Time<Real>>) {
+fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, choices: Query<(&Interaction, &Choice), Changed<Interaction>>, presses: Query<(&Interaction, &Press, Option<&bevy::ui::RelativeCursorPosition>)>, racers: Query<&Racer>, time: Res<Time<Real>>) {
     let words: Vec<KeyboardInput> = typed.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
     if let Some((_, left)) = &mut desk.pages.note {
         *left -= time.delta_secs();
@@ -1422,28 +1430,100 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
 
     // ---- The mouse.
     let mut click = false;
+    let mut by = 0;
+    let mut tab = None;
+    let (mut extra, mut other) = (desk.menu.extra, desk.menu.other);
+    let pointed = inputs.motion.delta != Vec2::ZERO;
     for (state, Choice(n)) in &choices {
         match state {
-            Interaction::Hovered if inputs.motion.delta != Vec2::ZERO => at = *n,
+            Interaction::Hovered if pointed => (at, desk.pages.scroll.1) = (*n, true),
             Interaction::Pressed => {
                 at = *n;
-                click = true;
+                // (A slider's row is for pointing at; its bar and arrows change it.)
+                click = shown.items.get(at).is_none_or(|i| i.along.is_none());
+                desk.pages.scroll.1 = true;
             }
             _ => {}
         }
     }
+    let fresh = inputs.mouse.just_pressed(MouseButton::Left);
+    let mut hit = click;
+    for (state, press, _) in presses.iter().filter(|p| *p.0 != Interaction::None) {
+        let down = fresh && *state == Interaction::Pressed;
+        hit |= down;
+        match *press {
+            Press::Step(n, _) | Press::Slide(n) if down || pointed && desk.pages.held.is_none() => (at, desk.pages.scroll.1) = (n, true),
+            _ => {}
+        }
+        if !down {
+            continue;
+        }
+        match *press {
+            Press::Step(_, way) => by = way,
+            Press::Slide(n) => desk.pages.held = Some(n),
+            Press::Tab(n) => tab = Some(n),
+            Press::Turn(way) => (nav.tab_prev, nav.tab_next) = (way < 0, way > 0),
+            Press::More(way) => desk.pages.scroll = ((desk.pages.scroll.0 as i32 + way * 5).max(0) as usize, true),
+            Press::Foot(n) => {
+                let button = shown.foot.get(n).map_or("", |f| f.0.as_str());
+                let menu = &desk.menu;
+                if button == menu.back() {
+                    nav.back = true;
+                } else if button == menu.accept() {
+                    nav.accept = true;
+                } else if button == menu.tabs() {
+                    nav.tab_next = true;
+                } else if button == menu.extra() {
+                    extra = true;
+                } else if button == menu.other() {
+                    other = true;
+                }
+            }
+        }
+    }
+    // The other button goes back, wherever it is pressed.
+    if inputs.mouse.any_just_pressed([MouseButton::Right, MouseButton::Back]) {
+        nav.back = true;
+    }
+    if let Some(n) = desk.pages.held {
+        if let (Some(Act::Set(set)), true) = (shown.items.get(n).map(|i| i.act.clone()), inputs.mouse.pressed(MouseButton::Left)) {
+            at = n;
+            let k = presses.iter().find(|p| *p.1 == Press::Slide(n)).and_then(|p| p.2?.normalized);
+            if let Some(k) = k {
+                let was = SETTINGS[set].shown(&desk.settings);
+                SETTINGS[set].slide_to(&mut desk.settings, k.x);
+                if was != SETTINGS[set].shown(&desk.settings) {
+                    desk.speaker.play(Fx::Move);
+                }
+            }
+        } else {
+            desk.pages.held = None;
+            desk.settings.save();
+        }
+    }
+    // The wheel moves a long list, and through a short one.
     let wheel = inputs.scroll.delta.y;
     if wheel != 0.0 && count > 0 {
-        at = (at as i32 - wheel.signum() as i32).clamp(0, count as i32 - 1) as usize;
+        let step = -wheel.signum() as i32;
+        if matches!(shown.shape, Shape::List) && count > ui::SHOWN {
+            let to = (desk.pages.scroll.0 as i32 + step).clamp(0, (count - ui::SHOWN) as i32) as usize;
+            desk.pages.scroll = (to, true);
+            at = at.clamp(to, to + ui::SHOWN - 1);
+        } else {
+            at = (at as i32 + step).clamp(0, count as i32 - 1) as usize;
+        }
     }
 
     // ---- Buttons.
     let turns = shown.items.get(at).is_some_and(|i| i.turns);
-    let mut by = 0;
     let (x, y) = (nav.right as i32 - nav.left as i32, nav.down as i32 - nav.up as i32);
     if (x, y) != (0, 0) {
+        desk.pages.scroll.1 = false;
         if x != 0 && turns {
             by = x;
+        } else if x != 0 && !shown.tabs.is_empty() && matches!(shown.shape, Shape::List) {
+            // Nothing here to change: left and right go through the pages.
+            (nav.tab_prev, nav.tab_next) = (x < 0, x > 0);
         } else {
             let to = ui::walk(shown.shape, count, at, x, y);
             if to != at {
@@ -1460,8 +1540,9 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
             desk.pages.sure = None;
         }
     }
-    if nav.tab_prev || nav.tab_next {
-        let step = if nav.tab_next { 1 } else { -1 };
+    let shown_tab = shown.tabs.iter().position(|t| t.1).unwrap_or(0) as i32;
+    if nav.tab_prev || nav.tab_next || tab.is_some_and(|t| t as i32 != shown_tab) {
+        let step = tab.map_or(if nav.tab_next { 1 } else { -1 }, |t| t as i32 - shown_tab);
         let to = match page.clone() {
             Page::Settings(tab) => Some(Page::Settings((tab as i32 + step).rem_euclid(options::TABS.len() as i32) as usize)),
             Page::Garage(seat, trails) => Some(Page::Garage(seat, !trails)),
@@ -1480,16 +1561,16 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
         }
     }
     // The button that starts over in a race does here too.
-    if page == Page::Results && desk.menu.other && !matches!(desk.run.source, Source::Marathon { .. }) {
+    if page == Page::Results && other && !matches!(desk.run.source, Source::Marathon { .. }) {
         obey(&mut desk, Act::Again, 0);
         return;
     }
-    if desk.menu.extra && let Page::Garage(seat, trails) = page {
+    if extra && let Page::Garage(seat, trails) = page {
         desk.pages.swap(Page::Garage((seat + 1) % MAX_SEATS, trails));
         desk.speaker.play(Fx::Move);
         return;
     }
-    if matches!(page, Page::HowTo(_)) && (nav.accept || inputs.mouse.just_pressed(MouseButton::Left)) {
+    if matches!(page, Page::HowTo(_)) && (nav.accept || fresh && !hit) {
         nav.back = true;
     }
     if nav.back || desk.menu.start && page == Page::Pause {
@@ -1652,8 +1733,8 @@ fn song(mut speaker: ResMut<Speaker>, scene: Res<Scene>, run: Res<Run>, editor: 
     }
 }
 
-fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity, With<Sheet>>, overlay: Query<Entity, With<ui::Overlay>>, racers: Query<&Racer>, mut last: Local<String>, mut place: Local<Option<Page>>, slides: Query<&ui::Slide>) {
-    let Some((page, cursor)) = desk.pages.stack.last() else {
+fn draw(mut commands: Commands, mut desk: Desk, faces: Res<Faces>, old: Query<Entity, With<Sheet>>, overlay: Query<Entity, With<ui::Overlay>>, racers: Query<&Racer>, mut last: Local<String>, mut place: Local<Option<Page>>, slides: Query<&ui::Slide>) {
+    let Some((page, cursor)) = desk.pages.stack.last().cloned() else {
         if !last.is_empty() {
             last.clear();
             *place = None;
@@ -1661,9 +1742,14 @@ fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity
         }
         return;
     };
-    let shown = view(page, *cursor, &desk, &rows(&racers));
-    let cursor = if *cursor == usize::MAX { shown.items.iter().position(|i| i.marked).unwrap_or(0) } else { (*cursor).min(shown.items.len().saturating_sub(1)) };
-    let key = format!("{cursor} {shown:?}");
+    let mut shown = view(&page, cursor, &desk, &rows(&racers));
+    shown.turners = desk.menu.turners();
+    let cursor = if cursor == usize::MAX { shown.items.iter().position(|i| i.marked).unwrap_or(0) } else { cursor.min(shown.items.len().saturating_sub(1)) };
+    let first = ui::first(desk.pages.scroll.0, cursor, shown.items.len(), desk.pages.scroll.1);
+    if desk.pages.scroll.0 != first {
+        desk.pages.scroll.0 = first;
+    }
+    let key = format!("{cursor} {first} {shown:?}");
     if *last == key {
         return;
     }
@@ -1671,7 +1757,7 @@ fn draw(mut commands: Commands, desk: Desk, faces: Res<Faces>, old: Query<Entity
     *last = key;
     old.iter().for_each(|e| commands.entity(e).despawn());
     // Moving about on a page keeps it where it is; another page slides in.
-    let new = if place.as_ref() == Some(page) { slides.iter().next().map_or(0.0, |s| s.0) } else { desk.settings.juice.min(1.0) };
-    *place = Some(page.clone());
-    ui::draw(&mut commands, &faces, &shown, cursor, camera, new);
+    let new = if place.as_ref() == Some(&page) { slides.iter().next().map_or(0.0, |s| s.0) } else { desk.settings.juice.min(1.0) };
+    *place = Some(page);
+    ui::draw(&mut commands, &faces, &shown, cursor, first, camera, new);
 }

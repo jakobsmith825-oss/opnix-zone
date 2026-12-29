@@ -204,6 +204,10 @@ impl Menu {
     pub fn tabs(&self) -> String {
         if self.device.is_pad() { format!("{} {}", self.family.label(G::LeftTrigger), self.family.label(G::RightTrigger)) } else { "Q E".into() }
     }
+    /// The one before, the one after.
+    pub fn turners(&self) -> (String, String) {
+        if self.device.is_pad() { (self.family.label(G::LeftTrigger).into(), self.family.label(G::RightTrigger).into()) } else { ("Q".into(), "E".into()) }
+    }
     pub fn prompt(&self, settings: &Settings, action: Do) -> String {
         settings.controls.prompt(action, self.device, self.family)
     }
@@ -313,10 +317,11 @@ pub fn read_menu(mut menu: ResMut<Menu>, inputs: Inputs, settings: Res<Settings>
         nav.press(direction);
     }
     let just = |b: G| pads().any(|p| p.just_pressed(b));
+    let shift = inputs.keys.any_pressed([K::ShiftLeft, K::ShiftRight]);
     nav.accept = just(G::South) || inputs.keys.any_just_pressed([K::Enter, K::Space, K::NumpadEnter]);
     nav.back = just(G::East) || inputs.keys.any_just_pressed([K::Escape, K::Backspace]);
-    nav.tab_prev = just(G::LeftTrigger) || inputs.keys.just_pressed(K::KeyQ);
-    nav.tab_next = just(G::RightTrigger) || inputs.keys.just_pressed(K::KeyE);
+    nav.tab_prev = just(G::LeftTrigger) || inputs.keys.any_just_pressed([K::KeyQ, K::PageUp]) || inputs.keys.just_pressed(K::Tab) && shift;
+    nav.tab_next = just(G::RightTrigger) || inputs.keys.any_just_pressed([K::KeyE, K::PageDown]) || inputs.keys.just_pressed(K::Tab) && !shift;
     menu.extra = just(G::West) || inputs.keys.just_pressed(K::KeyF);
     menu.other = just(G::North) || inputs.keys.just_pressed(K::KeyR);
     menu.start = just(G::Start);

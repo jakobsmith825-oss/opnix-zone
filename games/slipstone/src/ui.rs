@@ -2,7 +2,7 @@
 //! they show; how it looks, scrolls and answers the mouse is all here.
 
 use crate::{face::Faces, look};
-use bevy::{prelude::*, render::{camera::CameraOutputMode, render_resource::BlendState, view::RenderLayers}};
+use bevy::{prelude::*, ui::RelativeCursorPosition, render::{camera::CameraOutputMode, render_resource::BlendState, view::RenderLayers}};
 
 pub const INK: Vec3 = Vec3::ONE;
 pub const DIM: Vec3 = Vec3::new(0.42, 0.47, 0.55);
@@ -34,6 +34,8 @@ pub struct Item<A> {
     /// On the right of a list row (between arrows if left and right change it), or small on a card.
     pub value: String,
     pub turns: bool,
+    /// How far along a slider it is.
+    pub along: Option<f32>,
     pub locked: bool,
     /// A dot, or the swatch itself.
     pub color: Option<Vec3>,
@@ -43,7 +45,7 @@ pub struct Item<A> {
 
 impl<A> Item<A> {
     pub fn new(label: impl Into<String>, act: A) -> Self {
-        Self { label: label.into(), value: String::new(), turns: false, locked: false, color: None, marked: false, act }
+        Self { label: label.into(), value: String::new(), turns: false, along: None, locked: false, color: None, marked: false, act }
     }
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
@@ -53,6 +55,10 @@ impl<A> Item<A> {
     pub fn turns(mut self, value: impl Into<String>) -> Self {
         self.value = value.into();
         self.turns = true;
+        self
+    }
+    pub fn along(mut self, k: Option<f32>) -> Self {
+        self.along = k;
         self
     }
     pub fn lock(mut self, locked: bool) -> Self {
@@ -117,6 +123,8 @@ pub struct View<A> {
     pub title: String,
     pub sub: String,
     pub tabs: Vec<(String, bool)>,
+    /// What goes to the tab before and the one after.
+    pub turners: (String, String),
     pub shape: Shape,
     pub items: Vec<Item<A>>,
     pub side: Vec<Line>,
@@ -137,7 +145,7 @@ pub struct View<A> {
 
 impl<A> View<A> {
     pub fn new(title: impl Into<String>, accent: Vec3) -> Self {
-        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false, low: false, big_sub: false, caps: Vec::new() }
+        Self { title: title.into(), sub: String::new(), tabs: Vec::new(), turners: default(), shape: Shape::List, items: Vec::new(), side: Vec::new(), foot: Vec::new(), accent, logo: false, clear: false, low: false, big_sub: false, caps: Vec::new() }
     }
 }
 
@@ -147,6 +155,30 @@ pub struct Sheet;
 /// The nth thing of the view on show.
 #[derive(Component)]
 pub struct Choice(pub usize);
+
+/// Everything else the mouse can press.
+#[derive(Component, Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    /// One less or more of the nth thing.
+    Step(usize, i32),
+    /// The nth thing's slider: to where the mouse is.
+    Slide(usize),
+    Tab(usize),
+    /// The tab before or after.
+    Turn(i32),
+    /// The nth hint at the bottom does what it says.
+    Foot(usize),
+    /// Further up or down the list.
+    More(i32),
+}
+
+/// The first thing of a long list to show. Keys keep the cursor in sight with one to spare; the
+/// mouse moves the list only with the wheel, never by pointing.
+pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize {
+    let most = count.saturating_sub(SHOWN);
+    let first = if loose { was } else { was.clamp((cursor + 2).saturating_sub(SHOWN), cursor.saturating_sub(1)) };
+    first.min(most)
+}
 
 /// Draws over everything, whatever the 3D cameras do.
 #[derive(Component)]
@@ -205,7 +237,7 @@ pub fn cap(row: &mut ChildSpawnerCommands, faces: &Faces, button: &str, what: &s
     });
 }
 
-const SHOWN: usize = 11;
+pub const SHOWN: usize = 11;
 
 /// A new page slides in.
 #[derive(Component)]
@@ -220,7 +252,7 @@ pub fn slide(mut pages: Query<(&mut Slide, &mut Node)>, time: Res<Time<Real>>) {
     }
 }
 
-pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, camera: Entity, new: f32) {
+pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: usize, first: usize, camera: Entity, new: f32) {
     let a = view.accent;
     commands
         .spawn((
@@ -244,10 +276,13 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                 }
             });
             if !view.tabs.is_empty() {
-                page.spawn(Node { column_gap: Val::Px(6.0), margin: UiRect::bottom(Val::Px(12.0)), ..default() }).with_children(|row| {
-                    for (name, on) in &view.tabs {
-                        row.spawn((Node { padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), ..default() }, BackgroundColor(if *on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.55) }), BorderRadius::all(Val::Px(6.0)))).with_child(text(faces, name.clone(), 15.0, if *on { Vec3::ZERO } else { INK }, false));
+                page.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, margin: UiRect::bottom(Val::Px(12.0)), ..default() }).with_children(|row| {
+                    let (before, after) = view.turners.clone();
+                    row.spawn((Press::Turn(-1), Button, Node::default())).with_children(|c| cap(c, faces, &before, ""));
+                    for (n, (name, on)) in view.tabs.iter().enumerate() {
+                        row.spawn((Press::Tab(n), Button, Node { padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)), ..default() }, BackgroundColor(if *on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.55) }), BorderRadius::all(Val::Px(6.0)))).with_child(text(faces, name.clone(), 15.0, if *on { Vec3::ZERO } else { INK }, false));
                     }
+                    row.spawn((Press::Turn(1), Button, Node::default())).with_children(|c| cap(c, faces, &after, ""));
                 });
             }
             // Choices on the left, words on the right.
@@ -258,17 +293,16 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                 }
                 match view.shape {
                     Shape::List => {
-                        body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), width: Val::Px(520.0), flex_shrink: 0.0, ..default() }).with_children(|list| {
-                            let first = cursor.saturating_sub(SHOWN / 2).min(view.items.len().saturating_sub(SHOWN));
+                        body.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(5.0), width: Val::Px(if view.items.iter().any(|i| i.along.is_some()) { 640.0 } else { 520.0 }), flex_shrink: 0.0, ..default() }).with_children(|list| {
                             if first > 0 {
-                                list.spawn(text(faces, format!("{first} MORE ABOVE"), 12.0, DIM, false));
+                                list.spawn((Press::More(-1), Button, Node::default())).with_child(text(faces, format!("{first} MORE ABOVE"), 12.0, DIM.lerp(INK, 0.3), false));
                             }
                             for (i, item) in view.items.iter().enumerate().skip(first).take(SHOWN) {
                                 row(list, faces, item, i, i == cursor, a);
                             }
                             let after = view.items.len().saturating_sub(first + SHOWN);
                             if after > 0 {
-                                list.spawn(text(faces, format!("{after} MORE BELOW"), 12.0, DIM, false));
+                                list.spawn((Press::More(1), Button, Node::default())).with_child(text(faces, format!("{after} MORE BELOW"), 12.0, DIM.lerp(INK, 0.3), false));
                             }
                         });
                     }
@@ -295,11 +329,11 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             });
             // What the buttons do.
             page.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, height: Val::Px(34.0), ..default() }).with_children(|foot| {
-                for (button, what) in &view.foot {
+                for (n, (button, what)) in view.foot.iter().enumerate() {
                     if button.is_empty() {
                         foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
                     } else {
-                        cap(foot, faces, button, what);
+                        foot.spawn((Press::Foot(n), Button, Node::default())).with_children(|c| cap(c, faces, button, what));
                     }
                 }
             });
@@ -342,7 +376,7 @@ fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usi
         Choice(i),
         Button,
         Node { height: Val::Px(39.0), align_items: AlignItems::Center, padding: UiRect { left: Val::Px(if on { 22.0 } else { 14.0 }), right: Val::Px(14.0), ..default() }, column_gap: Val::Px(12.0), ..default() },
-        BackgroundColor(if on { paint(a, 1.0) } else { paint(Vec3::ZERO, 0.55) }),
+        BackgroundColor(if on { paint(a, 1.0) } else { paint(Vec3::new(0.0, 0.004, 0.012), 0.72) }),
         BorderRadius::all(Val::Px(7.0)),
     ))
     .with_children(|r| {
@@ -350,9 +384,26 @@ fn row<A>(list: &mut ChildSpawnerCommands, faces: &Faces, item: &Item<A>, i: usi
             r.spawn((Node { width: Val::Px(18.0), height: Val::Px(18.0), border: UiRect::all(Val::Px(2.0)), flex_shrink: 0.0, ..default() }, BackgroundColor(paint(c, 1.0)), BorderColor(paint(if on { Vec3::ZERO } else { INK }, 0.8)), BorderRadius::MAX));
         }
         r.spawn((Node { flex_grow: 1.0, ..default() }, text(faces, item.label.clone(), 18.0, ink, false)));
-        if !item.value.is_empty() || item.turns {
-            let shown = if item.turns && on { format!("< {} >", item.value) } else { item.value.clone() };
-            r.spawn(text(faces, shown, 17.0, if on { Vec3::ZERO } else { a.lerp(INK, 0.4) }, false));
+        if item.turns {
+            // Less, how much, more: each to be pressed.
+            let shade = if on { paint(Vec3::ZERO, 0.22) } else { paint(INK, 0.10) };
+            let value = if on { Vec3::ZERO } else { a.lerp(INK, 0.4) };
+            let arrow = |r: &mut ChildSpawnerCommands, by: i32| {
+                r.spawn((Press::Step(i, by), Button, Node { width: Val::Px(34.0), height: Val::Px(37.0), flex_shrink: 0.0, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(shade), BorderRadius::all(Val::Px(6.0))))
+                    .with_child(text(faces, if by < 0 { "<" } else { ">" }, 17.0, value, false));
+            };
+            r.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, flex_shrink: 0.0, ..default() }).with_children(|r| {
+                arrow(r, -1);
+                if let Some(k) = item.along {
+                    r.spawn((Press::Slide(i), Button, RelativeCursorPosition::default(), Node { width: Val::Px(110.0), height: Val::Px(39.0), align_items: AlignItems::Center, ..default() })).with_children(|s| {
+                        s.spawn((Node { width: Val::Percent(100.0), height: Val::Px(9.0), ..default() }, BackgroundColor(shade), BorderRadius::MAX)).with_child((Node { width: Val::Percent(k * 100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(value, 1.0)), BorderRadius::MAX));
+                    });
+                }
+                r.spawn(Node { min_width: Val::Px(if item.along.is_some() { 70.0 } else { 92.0 }), justify_content: JustifyContent::Center, ..default() }).with_child(text(faces, item.value.clone(), 16.0, value, false));
+                arrow(r, 1);
+            });
+        } else if !item.value.is_empty() {
+            r.spawn(text(faces, item.value.clone(), 17.0, if on { Vec3::ZERO } else { a.lerp(INK, 0.4) }, false));
         }
     });
 }
@@ -416,6 +467,17 @@ pub fn walk(shape: Shape, count: usize, cursor: usize, x: i32, y: i32) -> usize 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lists_scroll_for_keys_and_stay_put_for_the_mouse() {
+        assert_eq!(first(0, 0, 20, false), 0);
+        assert_eq!(first(0, 9, 20, false), 0);
+        assert_eq!(first(0, 10, 20, false), 1);
+        assert_eq!(first(0, 19, 20, false), 20 - SHOWN);
+        assert_eq!(first(5, 5, 20, false), 4);
+        assert_eq!(first(5, 15, 20, true), 5);
+        assert_eq!(first(9, 3, 4, true), 0);
+    }
 
     #[test]
     fn the_cursor_always_lands_on_something() {
