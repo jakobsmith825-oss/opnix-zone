@@ -435,14 +435,14 @@ pub fn update_roster(
     content: Res<Content>,
     rules: Option<Res<Rules>>,
     mut state: ResMut<MatchState>,
-    mut players: Query<(&mut Player, &Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>)>,
+    mut players: Query<(&mut Player, &mut Health, &mut Arsenal, Has<Bot>, Has<crate::session::Loading>)>,
     mut fx: EventWriter<FxEvent>,
 ) {
     let pvp = rules.is_some_and(|r| r.pvp);
     let player_kills = std::mem::take(&mut state.credits).into_iter().map(|id| (id, true));
     let support_kills = std::mem::take(&mut state.support_credits).into_iter().map(|id| (id, false));
     for (id, earns_reward) in player_kills.chain(support_kills) {
-        if let Some((mut player, _, mut arsenal, ..)) = players.iter_mut().find(|(p, ..)| p.id == id) {
+        if let Some((mut player, mut health, mut arsenal, ..)) = players.iter_mut().find(|(p, ..)| p.id == id) {
             player.kills += 1;
             if pvp {
                 player.streak = player.streak.saturating_add(1);
@@ -453,6 +453,11 @@ pub fn update_roster(
                         fx.write(FxEvent::Streak { player: id, reward: def.id });
                     }
                 }
+            }
+            if let Some(oz_core::content::PerkEffect::KillHeal(back)) = crate::player::perk(&content, &player)
+                && health.alive()
+            {
+                health.hp = health.hp.max((health.hp + back).min(crate::player::BASE_HEALTH));
             }
             // Scavengers pull spare rounds off whoever they drop.
             if matches!(crate::player::perk(&content, &player), Some(oz_core::content::PerkEffect::Scavenger)) {

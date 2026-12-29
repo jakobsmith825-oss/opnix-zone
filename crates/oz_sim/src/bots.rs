@@ -1615,7 +1615,7 @@ pub(crate) fn drive_bots(
             arsenal.shots, arsenal.current,
             || content.weapons.get(current).zip(arsenal.state())
                 .map(|(gun, parts)| {
-                    let stats = oz_core::arsenal::resolve(gun, parts, &content.attachments)
+                    let stats = crate::player::tuned(&content, me, gun, parts)
                         .with_support(input.brace_support(mover.speed, mover.grounded));
                     (gun.class, stats.recoil)
                 }),

@@ -537,7 +537,7 @@ fn follow_player(
 
     // Recoil kicks whenever the shot counter advances: predicted locally when online.
     let index = held_weapon(input, arsenal) as usize;
-    let stats = content.weapons.get(index).zip(arsenal.weapons.get(index)).map(|(def, state)| resolve(def, state, &content.attachments));
+    let stats = content.weapons.get(index).zip(arsenal.weapons.get(index)).map(|(def, state)| oz_sim::player::tuned(&content, me, def, state));
     let shots = if *role == NetRole::Client && local { prediction.total } else { arsenal.shots };
     view.flash = (view.flash - dt).max(0.0);
     if shots != view.last_shots {
@@ -546,7 +546,7 @@ fn follow_player(
             // Exactly the kick the aim gets (see `input`): the gun's recoil after its parts,
             // scaled by its class, braced by stance and by aiming. Pistols and SMGs flick,
             // rifles shove, LMGs, shotguns and sniper rifles slam.
-            let stats = resolve(def, state, &content.attachments).with_support(input.brace_support(mover.speed, mover.grounded));
+            let stats = oz_sim::player::tuned(&content, me, def, state).with_support(input.brace_support(mover.speed, mover.grounded));
             let recoil = oz_core::arsenal::shot_kick(def.class, stats.recoil, stance::recoil(input.stance), input.held(buttons::AIM));
             view.recoil = (view.recoil + recoil).min(oz_core::arsenal::MAX_KICK);
             view.flash_strength = f32::from(stats.muzzle_flash) * 0.01;

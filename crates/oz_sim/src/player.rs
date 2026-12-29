@@ -510,13 +510,40 @@ pub fn apply_loadout(catalog: &Catalog, player: &mut Player, arsenal: &mut Arsen
 pub fn refill(catalog: &Catalog, player: &mut Player, arsenal: &mut Arsenal) {
     for (weapon, def) in arsenal.weapons.iter_mut().zip(&catalog.weapons) {
         if weapon.owned {
-            weapon.ammo = resolve(def, weapon, &catalog.attachments).mag;
+            weapon.ammo = tuned(catalog, player, def, weapon).mag;
             weapon.reserve = weapon.reserve.max(def.reserve);
         }
     }
     arsenal.reload = 0.0;
     arsenal.burst = 0;
     player.gear_left = gear_count(catalog, player);
+}
+
+/// A gun's numbers with its parts and what the player's perk does to them.
+pub fn tuned(catalog: &Catalog, player: &Player, def: &oz_core::arsenal::WeaponDef, state: &oz_core::arsenal::WeaponState) -> oz_core::arsenal::Resolved {
+    let mut stats = resolve(def, state, &catalog.attachments);
+    match perk(catalog, player) {
+        Some(PerkEffect::Reload(scale)) => stats.reload *= scale,
+        Some(PerkEffect::Spread(scale)) => stats.spread *= scale,
+        Some(PerkEffect::Recoil(scale)) => stats.recoil *= scale,
+        Some(PerkEffect::Demolition(scale)) if stats.splash > 0.0 => stats.damage *= scale,
+        Some(effect) => stats.mag = effect.magazine(stats.mag),
+        None => {}
+    }
+    stats
+}
+
+/// How much harder this player's grenades and mines hit.
+pub fn demolition(catalog: &Catalog, player: &Player) -> f32 {
+    match perk(catalog, player) {
+        Some(PerkEffect::Demolition(scale)) => scale,
+        _ => 1.0,
+    }
+}
+
+/// Unseen by anything that aims itself.
+pub fn cold(catalog: &Catalog, player: &Player) -> bool {
+    matches!(perk(catalog, player), Some(PerkEffect::ColdBlooded))
 }
 
 /// Pieces of gear a player starts each life with: the gear's own count, plus Bandolier's.
@@ -1003,6 +1030,8 @@ pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transf
         for extra in [0.03, 0.3, 0.6] {
             let (dx, dz) = (solid.half.x + BODY_RADIUS + extra, solid.half.z + BODY_RADIUS + extra);
             candidates.extend([Vec3::new(c.x - dx, feet.y, feet.z), Vec3::new(c.x + dx, feet.y, feet.z), Vec3::new(feet.x, feet.y, c.z - dz), Vec3::new(feet.x, feet.y, c.z + dz)]);
+            // Round the corners, for a body with a wall on its other side.
+            candidates.extend([(-dx, -dz), (dx, -dz), (-dx, dz), (dx, dz)].map(|(x, z)| Vec3::new(c.x + x, feet.y, c.z + z)));
         }
     }
     if candidates.is_empty() {
@@ -1027,7 +1056,12 @@ pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transf
         return None;
     }
     candidates.sort_by(|a, b| a.distance_squared(feet).total_cmp(&b.distance_squared(feet)));
-    candidates.into_iter().find(|p| can_stand(map, statics, solids, p.x, p.z, p.y, height))
+    // Never through a wall to get there, however thin.
+    let open = |to: Vec3| {
+        let steps = (to.distance(feet) / 0.1).ceil().max(1.0) as usize;
+        (1..=steps).map(|i| feet.lerp(to, i as f32 / steps as f32)).all(|p| !statics.blocked(p.x, p.z, p.y, height, 0.18))
+    };
+    candidates.into_iter().find(|p| can_stand(map, statics, solids, p.x, p.z, p.y, height) && open(*p))
 }
 
 /// How fast (m/s) a body overlapping something is pushed out of it.

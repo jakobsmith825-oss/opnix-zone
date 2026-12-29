@@ -160,6 +160,10 @@ pub(super) struct Pilot {
     fails: u8,
     /// Seconds waited for company.
     pub waited: f32,
+    /// Seconds a tank has stood shooting from one spot; below zero, it is moving up.
+    stood: f32,
+    /// Which way it faced last frame: turning on the spot against a wall is being stuck too.
+    facing: f32,
     /// Flying: where to set down or turn round, and whether a jet is on its way out.
     pub spot: Option<Vec3>,
     pub away: bool,
@@ -641,7 +645,13 @@ fn drive((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, me: &Player, inp
         _ => goal.radius * 0.6,
     };
     let left = goal.at.xz().distance(v.pos.xz());
-    if left < hold || v.kind == Kind::Tank && engaged && left < 90.0 {
+    // (It fires from where it is for a while, then moves up: a parked tank is a dead one.)
+    let shooting = v.kind == Kind::Tank && engaged && left < 90.0;
+    pilot.stood = if pilot.stood < 0.0 { (pilot.stood + dt).min(0.0) } else if shooting && left >= hold { pilot.stood + dt } else { (pilot.stood - dt).max(0.0) };
+    if pilot.stood > 16.0 {
+        pilot.stood = -7.0;
+    }
+    if left < hold || shooting && pilot.stood >= 0.0 {
         input.buttons |= buttons::JUMP;
         pilot.stuck = 0.0;
         if left < hold && taken(pilot.goal.unwrap_or(0)) {
@@ -675,7 +685,9 @@ fn drive((map, statics): (&GameMap, &StaticWorld), v: &Vehicle, me: &Player, inp
     let tight = turn.abs();
     let throttle = if v.spec().tracks && tight > 0.9 { 0.0 } else if tight > 0.5 { 0.42 } else if left < 30.0 { 0.55 } else { 1.0 };
     input.movement = Vec2::new(steer, throttle);
-    pilot.stuck = if v.speed.abs() < 0.8 && throttle > 0.0 { pilot.stuck + dt } else { (pilot.stuck - dt).max(0.0) };
+    let turned = wrap(v.yaw - pilot.facing).abs();
+    pilot.facing = v.yaw;
+    pilot.stuck = if v.speed.abs() < 0.8 && (throttle > 0.0 || turned < 0.12 * dt) { pilot.stuck + dt } else { (pilot.stuck - dt).max(0.0) };
     if pilot.stuck > 1.6 {
         pilot.stuck = 0.0;
         pilot.reverse = rng.0.range(1.0, 1.8);

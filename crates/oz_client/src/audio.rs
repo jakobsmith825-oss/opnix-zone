@@ -339,7 +339,7 @@ fn engines(mut commands: Commands, bank: Res<SoundBank>, settings: Res<Settings>
     for (entity, shot) in &shots {
         let sfx = match shot.look {
             oz_core::content::ShotLook::Rocket | oz_core::content::ShotLook::Warhead | oz_core::content::ShotLook::Missile => Sfx::RocketFly,
-            oz_core::content::ShotLook::Drone => Sfx::DroneBuzz,
+            oz_core::content::ShotLook::Drone | oz_core::content::ShotLook::Heli => Sfx::DroneBuzz,
             _ => continue,
         };
         let Some(clip) = bank.clips.get(&(sfx, Space::Open)).and_then(|t| t.first()).cloned() else { continue };

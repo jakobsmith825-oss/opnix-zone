@@ -249,6 +249,21 @@ pub enum Impact {
     Flash { radius: f32, seconds: f32 },
     /// Becomes a proximity mine where it lands.
     Mine { damage: f32, radius: f32 },
+    /// Burning jelly: a pool of fire where it lands.
+    Burn { damage: f32, radius: f32, seconds: f32 },
+}
+
+impl Projectile {
+    /// The same shot with a blast `scale` times as strong.
+    pub fn stronger(mut self, scale: f32) -> Self {
+        if self.splash > 0.0 {
+            self.damage *= scale;
+        }
+        if let Impact::Mine { damage, .. } = &mut self.effect {
+            *damage *= scale;
+        }
+        self
+    }
 }
 
 /// Thrown grenades and canisters bounce and roll until their fuse runs out instead of
@@ -592,6 +607,12 @@ pub fn fly_projectiles(
                         commands.entity(bot).insert(Stunned(seconds * strength));
                     }
                 }
+            }
+            Impact::Burn { damage, radius, seconds } => {
+                let ground = map.height(at.x, at.z).max(statics.support(at.x, at.z, at.y + 0.5));
+                let at = Vec3::new(at.x, ground.max(at.y - 2.0) + 0.3, at.z);
+                state.fires.push(crate::fire::FirePatch::pool(at, radius, seconds, damage, shot.owner.unwrap_or(255), shot.team));
+                fx.write(FxEvent::Explosion { at, radius: radius * 0.8 });
             }
             Impact::Mine { damage, radius } => {
                 let ground = map.height(at.x, at.z).max(statics.support(at.x, at.z, at.y + 0.3));

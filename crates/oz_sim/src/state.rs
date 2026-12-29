@@ -153,6 +153,12 @@ pub struct MatchState {
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     #[serde(default)]
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    #[serde(default)]
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    #[serde(default)]
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -395,6 +401,8 @@ pub enum FxEvent {
         head: bool,
         blast: bool,
     },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak {
         player: u8,

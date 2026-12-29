@@ -19,7 +19,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use oz_core::arsenal::resolve;
+
 use oz_sim::prelude::*;
 
 const HEALTH_SEGMENTS: u8 = 10;
@@ -647,7 +647,7 @@ fn update_text(
     let weapon_status = if reload.is_some() {
         String::new()
     } else if let Some((def, weapon)) = weapon.filter(|(def, _)| def.mag > 0) {
-        let stats = resolve(def, weapon, &content.attachments);
+        let stats = oz_sim::player::tuned(&content, player, def, weapon);
         if ammo == 0 {
             if has_reserve { "EMPTY MAGAZINE" } else { "OUT OF AMMO" }.to_string()
         } else if f32::from(ammo) <= (f32::from(stats.mag) * 0.25).max(1.0) {
@@ -978,10 +978,11 @@ fn update_shapes(
     for w in state.war.works.iter().filter(|w| w.team == me.team && matches!(w.kind, oz_sim::war::WorkKind::Garrison | oz_sim::war::WorkKind::Crate)) {
         contact(w.at, if w.kind == oz_sim::war::WorkKind::Garrison { ui::GOOD } else { AMBER }, radar.range, 6.0, false, None);
     }
-    // An enemy EMP: the radar shows nothing but drifting static.
-    if rules.pvp && state.emp[team] > 0.0 {
+    // An enemy EMP or counter UAV: the radar shows nothing but drifting static.
+    let jammed = state.emp[team].max(state.jam[team]);
+    if rules.pvp && jammed > 0.0 {
         contacts.clear();
-        let t = state.emp[team] * 7.0;
+        let t = jammed * 7.0;
         for k in 0..7 {
             let a = (t.floor() * 1.7 + k as f32 * 2.399).sin() * 43_758.545;
             let b = (t.floor() * 2.3 + k as f32 * 1.618).cos() * 12_345.678;
@@ -996,7 +997,7 @@ fn update_shapes(
     // (At a wheel or a mounted gun, what is in the holster does not matter.)
     let weapon = content.weapons.get(index).zip(arsenal.weapons.get(index)).filter(|_| !riding.crewing);
     let (mag, ammo) = weapon.map_or((0, 0), |(def, owned)| {
-        let stats = resolve(def, owned, &content.attachments).with_support(input.brace_support(mover.speed, mover.grounded));
+        let stats = oz_sim::player::tuned(&content, me, def, owned).with_support(input.brace_support(mover.speed, mover.grounded));
         let pending = if local && *role == NetRole::Client { prediction.pending } else { 0 };
         (if def.mag == 0 { 0 } else { stats.mag }, owned.ammo.saturating_sub(pending))
     });
@@ -1020,7 +1021,7 @@ fn update_shapes(
     // The ticks sit on the real cone: hip fire is wide, moving blooms it, the sights close it.
     let aiming = input.held(buttons::AIM);
     let cone = weapon.map_or(0.008, |(def, owned)| {
-        let stats = resolve(def, owned, &content.attachments);
+        let stats = oz_sim::player::tuned(&content, me, def, owned);
         let hip = match oz_sim::player::perk(&content, me) {
             Some(oz_core::content::PerkEffect::Hipfire(scale)) if !aiming => scale,
             _ => 1.0,

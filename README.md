@@ -254,10 +254,23 @@ calling one in (**X** / D-pad right) uses the newest first.
 | Kills | Reward | |
 |------:|--------|---|
 | 3 | Recon UAV | a radar plane circles the town: every enemy shows on your team's radar for 30 s |
+| 3 | Smoke screen | a 32 m wall of smoke across the spot you mark, for 16 s |
 | 4 | Supply drop | your whole team healed and rearmed, gear included |
+| 4 | Mortar team | six quick shells on one spot |
+| 4 | Counter UAV | the enemy's radar shows only static for 30 s |
 | 5 | Airstrike | a jet flies over where you aim and drops a line of bombs |
-| 7 | Attack drone | hovers above you for 30 s and shoots enemies it can see |
+| 5 | Drone strike | a kamikaze drone dives on the enemy nearest where you aim |
+| 6 | Sentry gun | a turret guards the spot in front of you for 45 s |
+| 6 | Heavy armor | a 150-point plate shield on you |
+| 7 | Attack drone | guide its missile, then it covers you for 30 s |
+| 7 | Napalm strike | a jet lays a line of fire that burns for 12 s |
+| 8 | EMP | enemy radar and minimap dark for 20 s; their aircraft and sentries drop |
 | 9 | Artillery barrage | shells rain down around where you aim |
+| 9 | Stealth bomber | a line of 14 bombs, and the enemy gets no warning |
+| 10 | Advanced UAV | 40 s of every enemy, Ghosts too, from too high up for most guns |
+| 10 | Attack helicopter | circles the spot you mark for 35 s and shoots every enemy it sees |
+| 11 | Drone swarm | six kamikaze drones, each after a different enemy |
+| 20 | Tactical nuke | ten seconds later, every enemy on the map is gone |
 
 Aircraft are real: the radar plane, the jet and the drone fly over the map,
 and the other team can **shoot them down** (bullets or rockets) - a downed
@@ -292,7 +305,14 @@ Gear, one kind per class:
 
 Perks: Lightweight, Plate Carrier, Fast Hands, Deadeye, Scavenger (kills refill
 a magazine), Ghost (never on radar), Flak Jacket (less explosive damage),
-Quick Draw (faster aiming and swaps), and Steady Hands (tighter hip fire).
+Quick Draw (faster aiming and swaps), Steady Hands (tighter hip fire), Dead
+Silence, Bandolier (one more piece of gear), Second Wind (faster healing),
+Hardline (killstreaks one kill cheaper), Tracker (hear enemies within 30 m),
+Free Runner (faster climbing), Second Chance, Adrenaline (45 health a kill),
+Headhunter (+40% head damage), Extended Mags (+40% rounds), Firm Grip (35% less
+kick), Cold Blooded (sentries, drones and helicopters do not see you),
+Demolition (+25% explosive damage), Martyr (a live grenade when you die) and
+Engineer (longer sentries, faster building, mends vehicles).
 
 **Match settings** (host, in the lobby): time of day - day, dusk, night or a
 full day/night cycle - and weather - the map's own, clear, overcast, rain, fog

@@ -547,9 +547,12 @@ fn update(
         let (ours, theirs) = ((player.team as usize).min(1), 1 - (player.team as usize).min(1));
         for (seconds, what) in [
             (state.emp[ours], "EMP - RADAR DOWN"),
+            (state.jam[ours], "RADAR JAMMED"),
+            (state.nuke.map_or(0.0, |n| n.seconds), "TACTICAL NUKE"),
             (state.sweep[ours], "ADVANCED UAV"),
             (state.uav[ours], "UAV"),
             (state.emp[theirs], "ENEMY JAMMED"),
+            (state.jam[theirs], "THEIR RADAR JAMMED"),
             (state.sweep[theirs], "ENEMY ADVANCED UAV"),
         ] {
             if seconds > 0.0 {

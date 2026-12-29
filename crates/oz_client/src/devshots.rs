@@ -56,6 +56,9 @@ impl Plugin for DevShotsPlugin {
         if std::env::var("OPNIX_GARAGE").is_ok() {
             app.add_systems(Update, garage.run_if(resource_exists::<Content>));
         }
+        if std::env::var("OPNIX_STREAK").is_ok() {
+            app.add_systems(Update, streak_test.run_if(in_state(MatchPhase::Active)));
+        }
         if std::env::var("OPNIX_CREW").is_ok() {
             app.add_systems(PostUpdate, crew_view.before(bevy::transform::TransformSystem::TransformPropagate).run_if(in_state(MatchPhase::Active)));
         }
@@ -614,13 +617,32 @@ fn garage(
     let views: &[(f32, f32, f32)] = if poster { &POSTER } else { &ROUND };
     let kinds = std::env::var("OPNIX_GARAGE_KINDS").unwrap_or("Jeep,Tank,Carrier,Nest,FieldGun".into());
     let all = [Kind::Jeep, Kind::Tank, Kind::Carrier, Kind::Nest, Kind::FieldGun, Kind::Scout, Kind::Gunship, Kind::Transport, Kind::Jet];
-    // `guns`: every gun of the catalog instead, with its figures in the log.
-    if kinds == "guns" {
+    // `parts`: every attachment, on its own.
+    let mut parts = if kinds == "parts" { portraits(&content) } else { Vec::new() };
+    // (`OPNIX_GARAGE_HALF=0|1`: every other one, so two runs share the work.)
+    if let Some(half) = std::env::var("OPNIX_GARAGE_HALF").ok().and_then(|h| h.parse::<usize>().ok()) {
+        parts = parts.into_iter().skip(half).step_by(2).collect();
+    }
+    // `guns`: every gun of the catalog instead, with its figures in the log; `streaks`: every killstreak.
+    if kinds == "guns" || kinds == "streaks" || kinds == "parts" {
+        let streaks: Vec<BlockModel> = oz_sim::killstreak::STREAKS.iter().map(|s| crate::actors::streak_portrait(s.id)).collect();
         let guns: Vec<&WeaponDef> = content.weapons.iter().filter(|w| w.frame.is_some() && std::env::var("OPNIX_GARAGE_ONLY").map_or(true, |o| o.split(',').any(|n| w.name.starts_with(n)))).collect();
-        let spot = |i: usize| Vec3::new(i as f32 * 60.0, 800.0, 0.0);
+        // (West and south of the world, which is then behind the camera.)
+        let spot = |i: usize| Vec3::new(-600.0 - i as f32 * 60.0, 300.0, 600.0);
         if set.is_none() {
             let handle = images.add(booth(2560, 1440));
-            for (i, def) in guns.iter().enumerate() {
+            for (i, model) in streaks.iter().enumerate().filter(|_| kinds == "streaks") {
+                let def = &oz_sim::killstreak::STREAKS[i];
+                eprintln!("STREAK|{}|{}|{}|{}", def.id, def.name, def.kills, def.blurb);
+                let root = commands.spawn(Transform::from_translation(spot(i))).id();
+                art.spawn(&mut commands, root, &art.bake(model, &mut meshes));
+            }
+            for (i, (line, model)) in parts.iter().enumerate() {
+                eprintln!("PART|{line}");
+                let root = commands.spawn(Transform::from_translation(spot(i))).id();
+                art.spawn(&mut commands, root, &art.bake(model, &mut meshes));
+            }
+            for (i, def) in guns.iter().enumerate().filter(|_| kinds == "guns") {
                 let state = WeaponState { equipped: def.defaults, ..default() };
                 let r = oz_core::arsenal::resolve(def, &state, &content.attachments);
                 eprintln!("GUN|{}|{}|{}|{}|{}|{}|{}|{:.2}|{}|{}|{}|{:.3}|{}|{:?}|{:?}|{}", def.name, def.class.name(), r.damage, def.pellets, def.interval, r.mag, def.reserve, r.reload, r.range, r.splash, def.weight, def.spread, r.recoil, def.action, def.mode, def.blurb);
@@ -631,18 +653,26 @@ fn garage(
             *set = Some((handle.clone(), commands.spawn(booth_camera(handle)).id(), 0, 3.0));
         }
         let Some((image, cam, n, wait)) = set.as_mut() else { return };
-        let Some(def) = guns.get(*n / 2) else {
+        let shown = if kinds == "parts" { parts.get(*n / 2).map(|p| p.1.clone()) } else if kinds == "streaks" { streaks.get(*n / 2).cloned() } else { guns.get(*n / 2).map(|def| oz_core::arsenal::assemble(def, &def.defaults)) };
+        let Some(shown) = shown else {
             if *wait < -3.0 {
                 exit.write(AppExit::Success);
             }
             *wait -= time.delta_secs().min(0.1);
             return;
         };
-        let (lo, hi) = oz_core::arsenal::assemble(def, &def.defaults).bounds().unwrap_or_default();
+        let (lo, hi) = shown.bounds().unwrap_or_default();
         let middle = spot(*n / 2) + (lo + hi) * 0.5;
         let back = if *n % 2 == 0 { Color::BLACK } else { Color::WHITE };
         // From its right, a little ahead of it and a little above.
-        let from = Vec3::new(1.0, 0.17, -0.24).normalize() * ((hi.z - lo.z).max((hi.y - lo.y) * 1.7) * 1.12 + 0.12);
+        let mut from = Vec3::new(1.0, 0.17, -0.24).normalize() * ((hi.z - lo.z).max((hi.y - lo.y) * 1.7) * 1.12 + 0.12);
+        if kinds == "parts" {
+            from = Vec3::new(1.0, 0.34, -0.62).normalize() * ((hi - lo).length() * 1.6 + 0.02);
+        }
+        if kinds == "streaks" {
+            let high = oz_sim::killstreak::STREAKS.get(*n / 2).is_some_and(|s| s.id == oz_sim::killstreak::reward::STEALTH);
+            from = if high { Vec3::new(0.3, 0.8, -1.0) } else { Vec3::new(0.72, 0.36, -1.0) }.normalize() * ((hi - lo).length() * 1.75);
+        }
         commands.entity(*cam).insert(Transform::from_translation(middle + from).looking_at(middle, Vec3::Y));
         commands.entity(*cam).entry::<Camera>().and_modify(move |mut c| c.clear_color = ClearColorConfig::Custom(back));
         let was = *wait;
@@ -699,6 +729,57 @@ fn garage(
         *n += 1;
         *wait = 0.3;
     }
+}
+
+/// `OPNIX_STREAK=id,id`: calls each of these killstreaks in, 24 m ahead, six seconds apart.
+fn streak_test(
+    time: Res<Time>, state: Res<MatchState>, mut clock: Local<f32>, mut done: Local<usize>, mut orders: EventWriter<oz_sim::state::CommandEvent>,
+    mut me: Query<(&mut Player, &Transform, &PlayerInput), With<LocalPlayer>>,
+) {
+    let Ok((mut me, at, input)) = me.single_mut() else { return };
+    if state.phase != Phase::Live {
+        return;
+    }
+    *clock += time.delta_secs();
+    me.protect = 9.0;
+    let ids = std::env::var("OPNIX_STREAK").unwrap_or_default();
+    let ids: Vec<u8> = ids.split(',').filter_map(|i| i.parse().ok()).collect();
+    if *clock > 1.0 + *done as f32 * 6.0 && let Some(id) = ids.get(*done).copied() {
+        *done += 1;
+        me.rewards = [id, 0, 0];
+        let spot = at.translation + Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z * 24.0;
+        let at = oz_sim::killstreak::uses_target_map(id).then_some(spot.xz());
+        eprintln!("STREAKED {id}");
+        orders.write(oz_sim::state::CommandEvent { player: me.id, command: oz_sim::state::PlayerCommand::TargetStreak { reward: id, at } });
+    }
+}
+
+/// Every attachment as (its figures, what it adds to a gun that takes it).
+fn portraits(content: &Content) -> Vec<(String, BlockModel)> {
+    use oz_core::arsenal::{GunClass, assemble, slot};
+    let mut out = Vec::new();
+    for (s, variants) in content.attachments.iter().enumerate().take(slot::AMMO) {
+        for (v, part) in variants.iter().enumerate().skip(1) {
+            let liked = [GunClass::Rifle, GunClass::Shotgun, GunClass::Smg, GunClass::Sniper, GunClass::Pistol];
+            let Some(gun) = liked.iter().find_map(|c| content.weapons.iter().find(|w| w.class == *c && w.frame.is_some() && (v == 0 || w.accepts(part.classes)))) else { continue };
+            let with = |v: usize| {
+                let mut fit = [0; oz_core::arsenal::SLOT_COUNT];
+                fit[s] = v as u8;
+                assemble(gun, &fit)
+            };
+            let (model, other) = (with(v), with(if s == slot::STOCK && v > 1 { 1 } else { 0 }));
+            let mut own = BlockModel::new();
+            own.parts = model.parts.iter().filter(|p| !other.parts.iter().any(|o| o.shape == p.shape && o.paint == p.paint && o.pos.distance(p.pos) < 1e-3 && o.size.distance(p.size) < 1e-3)).copied().collect();
+            own.hulls = model.hulls.iter().filter(|h| !other.hulls.contains(h)).cloned().collect();
+            if own.parts.is_empty() && own.hulls.is_empty() {
+                own = model;
+            }
+            let m = &part.mods;
+            let classes: Vec<&str> = [GunClass::Pistol, GunClass::Smg, GunClass::Rifle, GunClass::Shotgun, GunClass::Sniper, GunClass::Lmg, GunClass::Launcher].iter().filter(|c| content.weapons.iter().any(|w| w.class == **c && w.frame.is_some() && (v == 0 || w.accepts(part.classes)))).map(|c| c.name()).collect();
+            out.push((format!("{s}|{v}|{}|{}|{}|{}|{:?}", part.name, part.blurb, part.cost, classes.join(","), m), own));
+        }
+    }
+    out
 }
 
 /// See `OPNIX_CREW`.

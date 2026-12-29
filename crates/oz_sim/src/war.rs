@@ -674,13 +674,15 @@ pub fn run_war(
         }
     }
 
+    let engineers: Vec<u8> = players.iter().filter(|(p, ..)| matches!(crate::player::perk(&content, p), Some(oz_core::content::PerkEffect::Engineer))).map(|(p, ..)| p.id).collect();
+
     // Going up.
     let mut finished = Vec::new();
     for work in &mut state.war.works {
         if work.built < 255
             && let Some(exact) = state.war.exact.iter_mut().find(|e| e.0 == work.id)
         {
-            exact.2 += dt / work.kind.def().build;
+            exact.2 += dt / work.kind.def().build * if engineers.contains(&work.owner) { 2.0 } else { 1.0 };
             work.built = (exact.2 * 255.0).min(255.0) as u8;
             if work.built == 255 {
                 finished.push(*work);
@@ -756,6 +758,15 @@ pub fn run_war(
     let tick = *rested >= 0.5;
     if tick {
         *rested = 0.0;
+    }
+    // Engineers mend whatever of ours they ride in or stand beside.
+    if tick {
+        for (player, health, transform, ..) in players.iter().filter(|(p, h, ..)| h.alive() && engineers.contains(&p.id)) {
+            let _ = health;
+            for v in state.war.vehicles.iter_mut().filter(|v| v.team == player.team && v.hp > 0.0 && (v.seats.contains(&player.id) || v.pos.distance(transform.translation) < 6.0)) {
+                v.hp = (v.hp + 5.0).min(v.spec().hp);
+            }
+        }
     }
     for (mut player, mut health, transform, mut arsenal, _) in &mut players {
         let at = transform.translation;

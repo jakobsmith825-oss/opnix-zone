@@ -476,9 +476,11 @@ fn bots_jump_only_standing_and_never_get_down_in_mid_air() {
     let (mut jumps, mut rising) = (0, 0);
     for _ in 0..(90.0 / FRAME) as usize {
         app.update();
+        let downed: Vec<u8> = app.world().resource::<MatchState>().downed.iter().map(|d| d.player).collect();
         let world = app.world_mut();
         for (player, input, mover, health) in world.query_filtered::<(&Player, &PlayerInput, &Mover, &Health), With<Bot>>().iter(world) {
-            if !health.alive() {
+            // (Shot down, or a leg shot off, half way up: that one has no say in it.)
+            if !health.alive() || downed.contains(&player.id) || player.lost & oz_sim::player::limb::LEGS != 0 {
                 continue;
             }
             if input.held(buttons::JUMP) {

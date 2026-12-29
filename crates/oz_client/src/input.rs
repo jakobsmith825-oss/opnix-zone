@@ -492,11 +492,11 @@ fn drive_player(
     mut steady: ResMut<Steady>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
     (role, prediction): (Res<NetRole>, Res<crate::predict::Prediction>),
-    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &Mover), With<LocalPlayer>>,
+    mut players: Query<(Entity, &Transform, &mut PlayerInput, &Arsenal, &Health, &Mover, &oz_sim::player::Player), With<LocalPlayer>>,
     mut body: Local<Body>,
     mut whose: Local<Option<Entity>>,
 ) {
-    let Ok((entity, transform, mut input, arsenal, health, mover)) = players.single_mut() else {
+    let Ok((entity, transform, mut input, arsenal, health, mover, me)) = players.single_mut() else {
         return;
     };
     // Down with a kill cam coming or playing: the host holds our respawn until it is over.
@@ -568,7 +568,7 @@ fn drive_player(
 
     input.movement = controls.movement;
     let mut look = controls.look;
-    let stats = content.weapons.get(arsenal.current as usize).zip(arsenal.state()).map(|(def, state)| resolve(def, state, &content.attachments));
+    let stats = content.weapons.get(arsenal.current as usize).zip(arsenal.state()).map(|(def, state)| oz_sim::player::tuned(&content, me, def, state));
     let zoom_steps = stats.as_ref().map_or(0, |stats| stats.zoom_steps.len());
     if zoom_steps == 0 {
         input.zoom_step = 0;

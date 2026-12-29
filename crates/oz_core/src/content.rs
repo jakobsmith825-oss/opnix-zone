@@ -158,15 +158,19 @@ pub enum ShotLook {
     Warhead = 14,
     /// A missile that follows aircraft.
     Missile = 15,
+    /// A killstreak attack helicopter.
+    Heli = 16,
+    /// The stealth bomber: a black flying wing.
+    Bomber = 17,
 }
 
 impl ShotLook {
     pub fn from_index(i: u8) -> Self {
-        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister, ShotLook::Warhead, ShotLook::Missile][(i as usize).min(15)]
+        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister, ShotLook::Warhead, ShotLook::Missile, ShotLook::Heli, ShotLook::Bomber][(i as usize).min(17)]
     }
 
     pub fn paint(self) -> Paint {
-        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold, Paint::Olive, Paint::White][self as usize]
+        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold, Paint::Olive, Paint::White, Paint::Olive, Paint::Dark][self as usize]
     }
 
     /// How much more (or less) it does to a vehicle than to anything else.
@@ -181,7 +185,7 @@ impl ShotLook {
 
     /// Killstreak aircraft and what they drop: drawn as full models, not a dart.
     pub fn is_air(self) -> bool {
-        matches!(self, ShotLook::Drone | ShotLook::Jet | ShotLook::RadarPlane | ShotLook::Bomb | ShotLook::Shell | ShotLook::Sentry)
+        matches!(self, ShotLook::Drone | ShotLook::Jet | ShotLook::RadarPlane | ShotLook::Bomb | ShotLook::Shell | ShotLook::Sentry | ShotLook::Heli | ShotLook::Bomber)
     }
 
     /// Size of the projectile's mesh.
@@ -239,12 +243,36 @@ pub enum PerkEffect {
     /// Once a life a killing blow puts you down instead: crawl, fight on with your sidearm
     /// while your systems fail, and get back up if a teammate reaches you in time.
     SecondChance,
+    /// A kill gives this much health back at once.
+    KillHeal(f32),
+    /// Head hits do this much more.
+    Headhunter(f32),
+    /// Magazines hold this many times more (not launchers or doubles: see [`PerkEffect::magazine`]).
+    Magazine(f32),
+    /// The gun kicks this much less (a multiplier).
+    Recoil(f32),
+    /// Sentries, drones, attack helicopters and drone swarms do not see you.
+    ColdBlooded,
+    /// Rockets, grenades and mines do this much more damage.
+    Demolition(f32),
+    /// Drops a live grenade when killed.
+    Martyr,
+    /// Sentries last twice as long, field works go up twice as fast, friendly vehicles near you mend.
+    Engineer,
 }
 
 /// How far [`PerkEffect::Tracker`] hears enemies coming.
 pub const TRACKER_RANGE: f32 = 30.0;
 
 impl PerkEffect {
+    /// Rounds a magazine of `mag` holds with this perk.
+    pub fn magazine(self, mag: u16) -> u16 {
+        match self {
+            PerkEffect::Magazine(scale) if mag > 4 => (f32::from(mag) * scale).round() as u16,
+            _ => mag,
+        }
+    }
+
     /// Kilograms the perk adds to the load: armour plates are heavy.
     pub fn weight(self) -> f32 {
         match self {

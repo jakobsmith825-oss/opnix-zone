@@ -379,7 +379,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     let world = app.world_mut();
     let strike = world.query::<&Airstrike>().single(world).unwrap();
     assert_eq!(strike.at.xz(), target);
-    assert!(strike.barrage);
+    assert_eq!(strike.load, oz_sim::killstreak::Load::Shells);
     assert_eq!(read(&mut app).2, [reward::ARTILLERY, 0, 0]);
 
     let world = app.world_mut();
@@ -393,7 +393,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     let direction = Vec2::new(0.8, -0.6);
     call(&mut app, direction);
     let world = app.world_mut();
-    let strike = world.query::<&Airstrike>().iter(world).find(|strike| !strike.barrage).unwrap();
+    let strike = world.query::<&Airstrike>().iter(world).find(|strike| strike.load == oz_sim::killstreak::Load::Bombs).unwrap();
     assert_eq!(strike.at.xz(), target);
     assert!(strike.dir.xz().distance(direction) < 0.0001);
     assert_eq!(read(&mut app).2, [0; 3]);
@@ -2690,6 +2690,193 @@ fn new_killstreaks_sentry_drone_strike_emp_and_advanced_uav_work() {
         }
     }
     assert!(hit, "the drone strike never reached the bot");
+}
+
+/// A live one on one with the bot held still at `at` (out in front of us) and both mortal
+/// only as far as the test wants; returns what became of it.
+fn call_on_pinned_bot(app: &mut App, id: u8, target: Option<Vec3>, seconds: f32, bot_perk: Option<u8>) -> (f32, u32) {
+    let deaths = |app: &mut App| app.world_mut().query_filtered::<&Player, With<Bot>>().single(app.world()).unwrap().deaths;
+    let before = deaths(app);
+    let world = app.world_mut();
+    world.query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(world).unwrap().rewards = [id, 0, 0];
+    {
+        let mut health = world.query_filtered::<&mut Health, With<Bot>>().single_mut(world).unwrap();
+        health.hp = health.max;
+    }
+    let command = match target {
+        Some(at) => PlayerCommand::TargetStreak { reward: id, at: Some(at.xz()) },
+        None => PlayerCommand::UseStreak,
+    };
+    world.send_event(CommandEvent { player: 0, command });
+    let mut least = f32::MAX;
+    for _ in 0..(seconds / FRAME) as usize {
+        let world = app.world_mut();
+        world.query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(world).unwrap().protect = 99.0;
+        let (mut transform, mut player, mut input, mut arsenal) = world.query_filtered::<(&mut Transform, &mut Player, &mut PlayerInput, &mut Arsenal), With<Bot>>().single_mut(world).unwrap();
+        if let Some(at) = target {
+            transform.translation = at;
+        }
+        player.protect = 0.0;
+        // (It would shoot the helicopter down.)
+        arsenal.cooldown = 1.0;
+        if let Some(perk) = bot_perk {
+            player.perk = perk;
+        }
+        input.movement = Vec2::ZERO;
+        app.update();
+        least = least.min(app.world_mut().query_filtered::<&Health, With<Bot>>().single(app.world()).unwrap().hp);
+    }
+    (least, u32::from(deaths(app) != before))
+}
+
+/// Somewhere near us with nothing overhead.
+fn open_ground(app: &mut App) -> Vec3 {
+    let me = app.world_mut().query_filtered::<&Transform, With<LocalPlayer>>().single(app.world()).unwrap().translation;
+    let (map, statics) = (app.world().resource::<oz_sim::session::Map>(), app.world().resource::<oz_sim::session::Statics>());
+    (0..400)
+        .map(|k| {
+            let (a, r) = (k as f32 * 2.399, 9.0 + k as f32 * 0.25);
+            map.ground(me.x + a.cos() * r, me.z + a.sin() * r)
+        })
+        .find(|p| {
+            (0..8).all(|k| {
+                let off = Vec3::new((k as f32 * 0.785).cos(), 0.0, (k as f32 * 0.785).sin()) * 3.0;
+                statics.raycast(*p + off + Vec3::Y * 0.3, Vec3::Y, 60.0).is_none() && statics.raycast(*p + Vec3::Y, off / 3.0, 3.0).is_none()
+            }) && p.x.abs().max(p.z.abs()) < 60.0
+        })
+        .expect("open ground")
+}
+
+#[test]
+fn strikes_that_come_down_hit_whoever_stands_there() {
+    use oz_sim::killstreak::{Load, is_line, reward, target_footprints, uses_target_map};
+    let mut app = live_match(21);
+    let at = open_ground(&mut app);
+    for (id, seconds) in [(reward::MORTAR, 5.0), (reward::STEALTH, 6.0), (reward::NAPALM, 9.0), (reward::SWARM, 5.0)] {
+        let (least, died) = call_on_pinned_bot(&mut app, id, uses_target_map(id).then_some(at), seconds, None);
+        assert!(least < 100.0 || died > 0, "{} did nothing", oz_sim::killstreak::name(id));
+        // Let them come back and the fire go out.
+        for _ in 0..(14.0 / FRAME) as usize {
+            app.update();
+        }
+        assert!(app.world().resource::<MatchState>().fires.is_empty(), "the fire never went out");
+    }
+    // Smoke hides, and hurts nobody.
+    let (least, died) = call_on_pinned_bot(&mut app, reward::SMOKE, Some(at), 3.0, None);
+    assert!(died == 0 && least > 99.0, "smoke hurts: {least}");
+    assert_eq!(app.world_mut().query::<&oz_sim::combat::SmokeCloud>().iter(app.world()).count(), 5);
+    assert!(is_line(reward::SMOKE) && is_line(reward::NAPALM) && !is_line(reward::MORTAR) && Load::Carpet.flown());
+    for s in oz_sim::killstreak::STREAKS.iter() {
+        assert_eq!(uses_target_map(s.id), target_footprints(s.id).count() > 0, "{}", s.name);
+        assert!(target_footprints(s.id).count() <= oz_sim::killstreak::MAX_FOOTPRINTS);
+    }
+}
+
+#[test]
+fn the_attack_helicopter_hunts_and_cold_blooded_hides_from_it() {
+    use oz_sim::killstreak::{Aircraft, reward};
+    let mut app = live_match(21);
+    let at = open_ground(&mut app);
+    let cold = perk_index(&app, "COLD BLOODED");
+    let (least, died) = call_on_pinned_bot(&mut app, reward::HELICOPTER, Some(at), 12.0, Some(cold));
+    assert!(died == 0 && least > 99.0, "it saw someone cold blooded");
+    let helis = |app: &mut App| app.world_mut().query::<(&Aircraft, &Transform)>().iter(app.world()).filter(|(a, _)| a.look == ShotLook::Heli).map(|(_, t)| t.translation).collect::<Vec<_>>();
+    let up = helis(&mut app);
+    assert!(up.len() == 1 && up[0].xz().distance(at.xz()) < 40.0 && up[0].y > at.y + 15.0, "{up:?} round {at}");
+    // Out of tricks: it is shot.
+    let (least, died) = call_on_pinned_bot(&mut app, 0, Some(at), 14.0, Some(0));
+    assert!(least < 100.0 || died > 0, "the helicopter never fired");
+    for _ in 0..(14.0 / FRAME) as usize {
+        app.update();
+    }
+    assert!(helis(&mut app).is_empty(), "it never went home");
+}
+
+#[test]
+fn armor_counter_uav_and_the_nuke_do_what_they_say() {
+    use oz_sim::killstreak::{ARMOR_PLATES, Recon, reward};
+    let mut app = live_match(21);
+    call_on_pinned_bot(&mut app, reward::ARMOR, None, 0.1, None);
+    let hp = app.world_mut().query_filtered::<&Health, With<LocalPlayer>>().single(app.world()).unwrap().hp;
+    assert_eq!(hp, oz_sim::player::BASE_HEALTH + ARMOR_PLATES);
+
+    call_on_pinned_bot(&mut app, reward::COUNTER_UAV, None, 0.1, None);
+    let jam = app.world().resource::<MatchState>().jam;
+    assert!(jam[1] > 25.0 && jam[0] == 0.0, "{jam:?}");
+    // Shot down, their radar is back.
+    for mut craft in app.world_mut().query_filtered::<&mut oz_sim::killstreak::Aircraft, With<Recon>>().iter_mut(app.world_mut()) {
+        craft.hp = 0.0;
+    }
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<MatchState>().jam[1], 0.0);
+
+    let score = app.world().resource::<MatchState>().scores[0];
+    let (_, died) = call_on_pinned_bot(&mut app, reward::NUKE, None, 9.0, None);
+    assert_eq!(died, 0, "it went off early");
+    assert!(app.world().resource::<MatchState>().nuke.is_some());
+    let (_, died) = call_on_pinned_bot(&mut app, 0, None, 2.0, None);
+    assert_eq!(died, 1, "someone lived through it");
+    let state = app.world().resource::<MatchState>();
+    assert!(state.nuke.is_none() && state.scores[0] == score + 1);
+}
+
+#[test]
+fn the_newest_perks_do_what_they_say() {
+    let mut app = live_match(8);
+    let content = app.world().resource::<oz_sim::session::Content>().clone();
+    let mut me = app.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(app.world()).unwrap().clone();
+    let mut with = |name: &str, gun: usize| {
+        let def = &content.weapons[gun];
+        let state = oz_core::arsenal::WeaponState { equipped: def.defaults, ..default() };
+        me.perk = 0;
+        let plain = oz_sim::player::tuned(&content, &me, def, &state);
+        me.perk = perk_index(&app, name);
+        (plain, oz_sim::player::tuned(&content, &me, def, &state))
+    };
+    let carbine = oz_core::kit::gun::CARBINE as usize;
+    let (plain, big) = with("EXTENDED MAGS", carbine);
+    assert_eq!((plain.mag, big.mag), (30, 42));
+    let (plain, firm) = with("FIRM GRIP", carbine);
+    assert!(firm.recoil < plain.recoil * 0.7 && firm.damage == plain.damage);
+    let launcher = content.weapons.iter().position(|w| w.warhead == oz_core::arsenal::Warhead::Shaped).unwrap();
+    let (plain, loud) = with("DEMOLITION", launcher);
+    assert!(loud.damage > plain.damage * 1.2 && loud.mag == plain.mag);
+    let (plain, same) = with("DEMOLITION", carbine);
+    assert_eq!(plain.damage, same.damage, "bullets are not explosives");
+
+    // Extended mags fill up: at the spawn, and on a reload.
+    let extended = perk_index(&app, "EXTENDED MAGS");
+    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: carbine as u8, secondary: 0, perk: extended, gear: 0, parts: None, streaks: [0; 3] }) });
+    app.update();
+    let ammo = |app: &mut App| app.world_mut().query_filtered::<&Arsenal, With<LocalPlayer>>().single(app.world()).unwrap().weapons[carbine].ammo;
+    assert_eq!(ammo(&mut app), 42);
+
+    // Adrenaline: a kill heals.
+    let adrenaline = perk_index(&app, "ADRENALINE");
+    let world = app.world_mut();
+    let (mut player, mut health) = world.query_filtered::<(&mut Player, &mut Health), With<LocalPlayer>>().single_mut(world).unwrap();
+    player.perk = adrenaline;
+    player.protect = 99.0;
+    health.hp = 20.0;
+    world.resource_mut::<MatchState>().credits.push(0);
+    app.update();
+    let hp = app.world_mut().query_filtered::<&Health, With<LocalPlayer>>().single(app.world()).unwrap().hp;
+    assert!((64.0..70.0).contains(&hp), "{hp}");
+
+    // Martyr: a live grenade where they fell.
+    let martyr = perk_index(&app, "MARTYR");
+    let world = app.world_mut();
+    let (mut bot, mut health) = world.query_filtered::<(&mut Player, &mut Health), With<Bot>>().single_mut(world).unwrap();
+    bot.perk = martyr;
+    bot.protect = 0.0;
+    health.hp = 1.0;
+    let id = bot.id;
+    world.send_event(FxEvent::Killed { victim: id, by: 0, head: false, blast: false });
+    app.update();
+    app.update();
+    let live = app.world_mut().query::<&oz_sim::combat::Projectile>().iter(app.world()).filter(|p| p.look == ShotLook::Grenade && p.owner == Some(id)).count();
+    assert_eq!(live, 1);
 }
 
 #[test]

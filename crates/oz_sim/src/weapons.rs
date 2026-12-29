@@ -317,7 +317,7 @@ pub fn fire_weapons(
                 && let Some((_, shot)) = throw(&gear.kind, Vec3::NEG_Y)
             {
                 let life = if matches!(gear.kind, GearKind::Knife { .. }) { shot.life } else { (shot.life - cooked).max(0.05) };
-                let shot = Projectile { velocity: Vec3::new(0.0, 1.0, 0.0), owner: Some(player.id), team: player.team, life, ..shot };
+                let shot = Projectile { velocity: Vec3::new(0.0, 1.0, 0.0), owner: Some(player.id), team: player.team, life, ..shot }.stronger(crate::player::demolition(&content, &player));
                 spawn_projectile(&mut commands, &mut ids, transform.translation + Vec3::Y * 0.6, shot);
             }
             player.cooking = None;
@@ -412,7 +412,7 @@ pub fn fire_weapons(
                     player.gear_left = player.gear_left.saturating_sub(1);
                     let life = if knife { shot.life } else { (shot.life - cooked).max(0.03) };
                     let (velocity, life) = if cooked_off { (Vec3::ZERO, 0.01) } else { (velocity, life) };
-                    let shot = Projectile { velocity, owner: Some(player.id), team: player.team, life, ..shot };
+                    let shot = Projectile { velocity, owner: Some(player.id), team: player.team, life, ..shot }.stronger(crate::player::demolition(&content, &player));
                     let out = obstruction(&map, &statics, &solids, eye, dir, 0.7);
                     spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), shot);
                     fx.write(FxEvent::Gear { by: player.id, stage: 1 });
@@ -486,12 +486,11 @@ pub fn fire_weapons(
         let Some(def) = content.weapons.get(index) else {
             continue;
         };
-        let mut stats = resolve(def, &arsenal.weapons[index], &content.attachments);
-        match perk(&content, &player) {
-            Some(PerkEffect::Reload(multiplier)) => stats.reload *= multiplier,
-            Some(PerkEffect::Spread(multiplier)) => stats.spread *= multiplier,
-            _ => {}
-        }
+        let mut stats = crate::player::tuned(&content, &player, def, &arsenal.weapons[index]);
+        let headhunter = match perk(&content, &player) {
+            Some(PerkEffect::Headhunter(scale)) => scale,
+            _ => 1.0,
+        };
         // Missing an arm: wild aim and slow, one-handed reloads.
         stats.spread *= crate::player::limb::aim_penalty(player.lost);
         if player.lost & crate::player::limb::ARMS != 0 {
@@ -718,7 +717,8 @@ pub fn fire_weapons(
                             splash(&grid, &mut hits, end_at, stats.splash, stats.damage * 0.5, Some(player.id), Some(item.entity));
                         }
                     } else if let (Some((d, head, victim)), Some(me)) = (body, me) {
-                        struck.push(Strike { victim, damage: stats.damage * falloff(d), attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class });
+                        let more = if head == crate::player::part::HEAD { headhunter } else { 1.0 };
+                        struck.push(Strike { victim, damage: stats.damage * falloff(d) * more, attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class });
                     } else {
                         if stats.splash > 0.0 && reach < MAX_RANGE {
                             splash(&grid, &mut hits, end, stats.splash, stats.damage * 0.5, Some(player.id), None);

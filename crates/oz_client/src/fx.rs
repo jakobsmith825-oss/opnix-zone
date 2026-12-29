@@ -445,6 +445,14 @@ fn spawn_effects(
                     sounds.write(PlaySfx::new(Sfx::FlashRing, None).quiet((strength * 1.4).min(1.0)));
                 }
             }
+            FxEvent::Nuke { .. } => {
+                // White, then a long roll of thunder.
+                view.blind = view.blind.max(1.6);
+                view.shake += 3.0;
+                for (k, sfx) in [Sfx::Explosion, Sfx::Thunder, Sfx::Explosion].into_iter().enumerate() {
+                    sounds.write(PlaySfx::new(sfx, None).later(k as f32 * 0.35));
+                }
+            }
             FxEvent::Flyby { from, to } => {
                 // The jet itself is a real, shootable entity now; this is its roar.
                 let _ = (from, to);
@@ -683,6 +691,7 @@ fn dress_fire(
     particles: Query<(), With<Particle>>,
     players: Query<(&Player, &Transform, Has<LocalPlayer>, &Health)>,
     cameras: Query<&Transform, With<WorldCamera>>,
+    mut sparks: ResMut<crate::particles::Sparks>,
     mut wait: Local<f32>,
     mut rng: Local<Option<Rng>>,
 ) {
@@ -701,16 +710,33 @@ fn dress_fire(
     });
     let rng = rng.get_or_insert_with(|| Rng::new(0xf1ae));
     let mut fx = Spawner { commands: &mut commands, art: &art, rng, budget: MAX_PARTICLES.saturating_sub(particles.iter().len()).min(44) };
-    for at in state.fires.iter().map(|fire| fire.at).chain(burning) {
+    // A pool of napalm burns all over: more flames, and bigger, the wider it is.
+    let pools = state.fires.iter().flat_map(|fire| (0..(fire.radius * 1.6) as u32).map(move |_| (fire.at, fire.radius)));
+    for (at, spread) in pools.chain(burning.map(|at| (at, 1.35))) {
         let distance = at.distance_squared(camera.translation);
         if distance > 70.0 * 70.0 || fx.budget == 0 {
             continue;
         }
-        let jitter = Vec3::new(fx.rng.range(-0.18, 0.18), 0.0, fx.rng.range(-0.18, 0.18));
+        let wide = if spread > 2.0 { spread * 0.75 } else { 0.18 };
+        let turn = fx.rng.range(0.0, std::f32::consts::TAU);
+        let jitter = Vec3::new(turn.cos(), 0.0, turn.sin()) * wide * fx.rng.range(0.0, 1.0).sqrt();
+        if spread > 2.0 {
+            // Tall licking flames under a rolling black smoke.
+            use oz_core::particles::{Emitter, preset};
+            let near = 1.0 - (jitter.length() / spread.max(0.1)).min(1.0);
+            let tall = Emitter { count: (2, 3), speed: (1.4, 3.4 + near * 2.0), life: (0.4, 0.95), size: (1.15, 0.25), spread: 0.45, ..preset::FLAME };
+            sparks.0.burst(&tall, at + jitter + Vec3::Y * 0.3, Vec3::Y, 1.0, None);
+            if fx.rng.chance(0.16) {
+                sparks.0.burst(&Emitter { count: (1, 1), speed: (1.6, 3.0), cone: 0.4, life: (1.4, 2.4), size: (0.9, 2.8), ..preset::SMOKE }, at + jitter + Vec3::Y * 1.8, Vec3::Y, 1.0, None);
+            }
+            if fx.rng.chance(0.6) {
+                continue;
+            }
+        }
         let size = Vec3::splat(fx.rng.range(0.18, 0.35));
         let paint = if fx.rng.chance(0.45) { Paint::Spark } else { Paint::Glow };
         fx.particle(Shape::Shard, paint, Transform::from_translation(at + jitter).with_scale(size), Particle { velocity: Vec3::Y * 1.8, gravity: 0.0, life: 0.38, initial: 0.38, size, grow: 0.0 });
-        if distance < 35.0 * 35.0 && fx.rng.chance(0.45) {
+        if spread <= 2.0 && distance < 35.0 * 35.0 && fx.rng.chance(0.45) {
             let size = Vec3::splat(0.23);
             fx.particle(Shape::Shard, Paint::Dark, Transform::from_translation(at + jitter + Vec3::Y * 0.38).with_scale(size), Particle { velocity: Vec3::Y * 1.2, gravity: 0.0, life: 1.2, initial: 1.2, size, grow: 1.7 });
         }

@@ -169,7 +169,7 @@ impl Plugin for SimPlugin {
                     enemy::act,
                     structures::run_structures,
                     (killstreak::steer_strikes, homing::steer_seekers.run_if(versus::versus)),
-                    killstreak::steer_missiles,
+                    (killstreak::steer_missiles, killstreak::martyrs),
                     combat::fly_projectiles,
                     killstreak::shoot_down,
                     combat::run_mines,

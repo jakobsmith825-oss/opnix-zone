@@ -58,7 +58,8 @@ fn play(mut rules: Rules, seconds: f32) -> Tally {
         let husks: Vec<[Vec3; 3]> = world.query::<(&Transform, &Enemy)>().iter(world).map(|(t, e)| oz_sim::zombies::body_spheres(e, t).map(|s| s.0)).collect();
         app.update();
         elapsed += FRAME;
-        let shots: Vec<u8> = {
+        // One for each pull of a trigger: a shotgun's ten pellets are one decision, not ten.
+        let shots: std::collections::BTreeSet<u8> = {
             let events = app.world().resource::<Events<FxEvent>>();
             cursor
                 .read(events)
