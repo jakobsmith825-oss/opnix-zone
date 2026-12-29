@@ -303,6 +303,7 @@ fn place(rules: &Rules) -> String {
     match rules.recipe.layout {
         Layout::Town => format!("{} {}", rules.recipe.biome.look().title, Theme::from_seed(rules.recipe.seed).title()),
         Layout::SmallTown | Layout::MediumTown => format!("{} {}", rules.recipe.biome.look().title, rules.recipe.layout.title()),
+        Layout::Battlefield => Layout::Battlefield.title().to_string(),
         Layout::Archipelago => rules.recipe.biome.look().title.to_string(),
         layout => format!("{} {}", layout.title(), rules.recipe.biome.look().title),
     }
@@ -528,6 +529,10 @@ pub fn build_lobby(
                     fixed(list, "MAP", "NEON CITY  (NEW EVERY ROUND)".to_string());
                     rows.value(list, "SQUAD", format!("{n}"), LobbyAction::TeamSize);
                     rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
+                } else if rules.battle || state.next_map == oz_sim::versus::BATTLE_MAP {
+                    fixed(list, "MAP", format!("{}  -  VERY LARGE", next_map_name));
+                    rows.value(list, "TEAMS", format!("{n} V {n}"), LobbyAction::TeamSize);
+                    rows.item(list, if host { "MATCH SETTINGS".to_string() } else { "VIEW MATCH SETTINGS".to_string() }, Act::LobbyPage(1));
                 } else {
                     let random = is_random_map(state.next_map);
                     rows.value(list, "MAP TYPE", if random { "RANDOM TOWN".to_string() } else { "SET MAP".to_string() }, |_| LobbyAction::MapKind);
@@ -579,7 +584,7 @@ pub fn build_lobby(
                 ui::label(bottom, note, 14.0, ui::TEXT);
             } else if let Some(mode) = modes.0.get(state.next_mode as usize) {
                 ui::label(bottom, mode.blurb, 14.0, ui::TEXT);
-                let map = if coop.is_some() {
+                let map = if coop.is_some() || state.next_map == oz_sim::versus::BATTLE_MAP {
                     "A SET MAP BUILT FOR THIS MODE."
                 } else if !is_random_map(state.next_map) {
                     "SET MAP: HAND-BUILT, THE SAME STREETS EVERY MATCH."

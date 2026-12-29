@@ -32,7 +32,11 @@ struct Cloud {
     speed: f32,
     /// Only shown under grey skies.
     heavy: bool,
+    /// It wraps round this far from the middle.
+    spread: f32,
 }
+
+const CLOUD_SPREAD: f32 = 230.0;
 
 #[derive(Component)]
 struct RainDrop {
@@ -82,13 +86,14 @@ fn dress_world(mut commands: Commands, map: Res<Map>, rules: Res<Rules>, art: Re
         let [fair, grey] = [Color::srgb(0.95, 0.94, 0.92), Color::srgb(0.5, 0.54, 0.58)].map(|color| {
             materials.add(StandardMaterial { base_color: color, emissive: color.to_linear() * 0.25, perceptual_roughness: 1.0, reflectance: 0.0, ..default() })
         });
-        for i in 0..44 {
-            let heavy = i >= 16;
-            let at = Vec3::new(rng.range(-220.0, 220.0), rng.range(74.0, 100.0), rng.range(-220.0, 220.0));
+        let (count, spread) = if map.war.is_some() { (90, 420.0) } else { (44, CLOUD_SPREAD) };
+        for i in 0..count {
+            let heavy = i % 11 >= 4;
+            let at = Vec3::new(rng.range(-spread, spread), rng.range(74.0, 100.0), rng.range(-spread, spread));
             let size = Vec3::new(rng.range(9.0, 21.0), rng.range(3.5, 7.0), rng.range(8.0, 15.0));
             commands.spawn((
                 MatchEntity,
-                Cloud { speed: rng.range(1.5, 3.5), heavy },
+                Cloud { speed: rng.range(1.5, 3.5), heavy, spread },
                 Mesh3d(shapes[i % shapes.len()].clone()),
                 MeshMaterial3d(if heavy { grey.clone() } else { fair.clone() }),
                 Transform::from_translation(at).with_scale(size),
@@ -221,8 +226,8 @@ fn clouds(time: Res<Time>, state: Res<MatchState>, mut clouds: Query<(&mut Trans
             *visibility = wanted;
         }
         transform.translation.x += cloud.speed * dt;
-        if transform.translation.x > 230.0 {
-            transform.translation.x -= 460.0;
+        if transform.translation.x > cloud.spread {
+            transform.translation.x -= cloud.spread * 2.0;
         }
     }
 }

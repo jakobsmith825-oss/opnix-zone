@@ -132,6 +132,7 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
         team_revives: true,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
     }
 }
@@ -172,6 +173,20 @@ pub fn scavenge_rules(seed: u64) -> Rules {
 /// Kills score nothing - the points do.
 pub fn domination_rules(seed: u64) -> Rules {
     Rules { domination: true, team_size: 4, score_limit: 200, ..deathmatch_rules(seed) }
+}
+
+/// Battlefield: two armies, one very large set map, five points, field works and vehicles
+/// (see `oz_sim::war`).
+pub fn battlefield_rules(seed: u64) -> Rules {
+    Rules {
+        domination: true,
+        battle: true,
+        team_size: 12,
+        score_limit: 600,
+        respawn_seconds: 7.0,
+        recipe: WorldRecipe::battlefield(Biome::IronShoals, oz_core::worldgen::Weather::Clear),
+        ..deathmatch_rules(seed)
+    }
 }
 
 /// Search and destroy: one life a round, attackers plant, defenders defuse. First to four rounds.
@@ -220,6 +235,13 @@ impl Plugin for IronTownPlugin {
                 blurb: "Drop into a neon city, loot it and get out on a helicopter to keep what you carry. Patrols hunt you as the alert climbs. Spend the haul between rounds on guns, upgrades, armour and abilities - then go again, harder.",
                 playable: true,
                 rules: extraction_rules,
+                catalog,
+            },
+            ModeDef {
+                name: "BATTLEFIELD",
+                blurb: "Two armies, one huge valley. Take and hold five points, earn supplies for everything you do, and spend them on sandbags, bunkers, garrisons to spawn at, tanks and field perks. First to 600 wins.",
+                playable: true,
+                rules: battlefield_rules,
                 catalog,
             },
         ]));

@@ -150,6 +150,11 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     let mut fog = mix(Vec3::new(0.02, 0.035, 0.07), haze * (0.6 + 0.4 * sun_scale));
     let mut fog_start = (35.0 + 25.0 * day) * fog_scale;
     let mut fog_end = (120.0 + 110.0 * day) * fog_scale.max(0.4);
+    // The valley is meant to be seen across: the haze stands a good way further back.
+    if layout == Layout::Battlefield {
+        fog_start *= 2.4;
+        fog_end *= 1.9;
+    }
     let mut rig = Rig {
         sun: sun.to_array(),
         sun_lux,

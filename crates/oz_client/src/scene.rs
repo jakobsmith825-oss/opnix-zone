@@ -169,10 +169,12 @@ fn build_scene(
     let look = rules.recipe.biome.look();
 
     // Terrain chunks.
-    let chunks = map.chunks_per_side(CHUNK_CELLS);
+    // (A very large map takes bigger ones.)
+    let cells = if map.war.is_some() { CHUNK_CELLS * 2 } else { CHUNK_CELLS };
+    let chunks = map.chunks_per_side(cells);
     for cz in 0..chunks {
         for cx in 0..chunks {
-            let chunk = map.chunk(cx, cz, CHUNK_CELLS);
+            let chunk = map.chunk(cx, cz, cells);
             if chunk.positions.is_empty() {
                 continue;
             }
@@ -250,7 +252,7 @@ fn build_scene(
     // Foam streaks on the water give the sea some life for free.
     let mut rng = Rng::new(rules.recipe.seed ^ 0xf0a);
     let mut foam = MeshBuilder::default();
-    for i in 0..260 {
+    for i in 0..if map.war.is_some() { 3000 } else { 260 } {
         let (x, z) = (rng.range(-1.0, 1.0) * rules.recipe.half_extent, rng.range(-1.0, 1.0) * rules.recipe.half_extent);
         if map.height(x, z) > map.water - 0.1 {
             continue;

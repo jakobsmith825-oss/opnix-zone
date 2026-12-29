@@ -172,7 +172,7 @@ fn lobby_rules(modes: &Modes, settings: &Settings) -> Option<Rules> {
     let seed = seed();
     let mut rules = (modes.0[mode as usize].rules)(seed);
     rules.mode = mode;
-    if settings.lobby_map != 0 && settings.lobby_map < MAPS && rules.recipe.layout.is_town() {
+    if settings.lobby_map != 0 && settings.lobby_map < MAPS && rules.recipe.layout.is_town() && !rules.battle {
         rules.recipe = map_recipe(settings.lobby_map, seed, rules.recipe.biome);
         rules.map = if settings.lobby_map <= oz_core::worldgen::Theme::ALL.len() as u8 { settings.lobby_map } else { 0 };
         rules.team_size = rules.team_size.min(team_cap(map_size(&rules)));

@@ -16,6 +16,7 @@
 //! `office`, `station` and `mountain` (the big fixed maps).
 
 mod audit;
+pub mod battlefield;
 mod land;
 mod city;
 mod details;
@@ -200,6 +201,8 @@ pub enum Layout {
     /// can climb, landing pads for the pickups and an insertion point (see `themes`).
     /// Different every seed.
     Metropolis,
+    /// Iron Valley, the battlefield: one set map 600 m across (see `battlefield`).
+    Battlefield,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -270,7 +273,7 @@ impl Layout {
         match self {
             Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
-            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis => MapSize::Large,
+            Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis | Layout::Battlefield => MapSize::Large,
         }
     }
 
@@ -289,6 +292,7 @@ impl Layout {
             Layout::Hospital => "HOLLOWMERE HOSPITAL",
             Layout::Isle => "WRAITHWATER ISLE",
             Layout::Metropolis => "NEON CITY",
+            Layout::Battlefield => "IRON VALLEY",
             Layout::SmallTown => "SMALL TOWN",
             Layout::MediumTown => "MEDIUM TOWN",
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => "SHIPYARD",
@@ -377,6 +381,7 @@ impl WorldRecipe {
     pub fn arena(&self) -> f32 {
         match self.layout {
             Layout::Archipelago => self.main_radius,
+            Layout::Battlefield => battlefield::ARENA,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
             Layout::OfficeTower => 72.0,
@@ -386,6 +391,11 @@ impl WorldRecipe {
             Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => 110.0,
             _ => 112.0,
         }
+    }
+
+    /// The battlefield, always the same ground.
+    pub fn battlefield(biome: Biome, weather: Weather) -> Self {
+        Self { half_extent: battlefield::HALF_EXTENT, main_radius: battlefield::ARENA, cell: battlefield::CELL, ..Self::preset(Layout::Battlefield, biome, weather) }
     }
 
     /// A horde map with its own look: the foundry under a low night sky, the fen in fog.
@@ -407,6 +417,7 @@ impl WorldRecipe {
             Layout::OfficeTower => 0x0FF1_CE00,
             Layout::SpaceStation => 0x57A7_1000,
             Layout::Mountainside => 0x3077_7A15,
+            Layout::Battlefield => 0xBA77_1E00,
             Layout::CinderWorks => 0xC1D3_0005,
             Layout::Blackfen => 0xB1AC_F3E0,
             Layout::Necropolis => 0xD05C_FA11,
@@ -760,6 +771,8 @@ pub struct World {
     pub ladders: Vec<Ladder>,
     /// Horde maps: zones, buyable doors, barricaded windows, wall buys and machines.
     pub horde: Option<Box<HordeLayout>>,
+    /// The battlefield's objectives and vehicles.
+    pub war: Option<Box<battlefield::WarLayout>>,
     /// Tufts of grass (render only).
     pub grass: Vec<Vec3>,
     /// The top of the fountain's spout, if the map has one.
@@ -881,6 +894,7 @@ impl World {
             windows: Vec::new(),
             ladders: Vec::new(),
             horde: None,
+            war: None,
             grass: Vec::new(),
             fountain: None,
             flames: Vec::new(),
@@ -995,6 +1009,7 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
+            Layout::Battlefield => return battlefield::height(x, z),
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
             Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return zombie_maps::ground(self.recipe.layout),
@@ -1238,6 +1253,7 @@ impl World {
             Layout::OfficeTower => return self.office_tower(rng),
             Layout::SpaceStation => return self.space_station(rng),
             Layout::Mountainside => return self.mountainside(rng),
+            Layout::Battlefield => return self.battlefield(rng),
             Layout::CinderWorks => return self.cinder_works(rng),
             Layout::Blackfen => return self.blackfen(rng),
             Layout::Necropolis => return self.necropolis(rng),
@@ -2335,6 +2351,8 @@ impl World {
                     let base = if let Some(land) = &self.land {
                         let mid = Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0;
                         land.color(self.rock(mid), mid, y, normal.y, self.water)
+                    } else if self.war.is_some() {
+                        battlefield::color(Vec2::new(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0, y, normal.y, self.water)
                     } else if y < low {
                         sand
                     } else if y > top || normal.y < 0.82 {

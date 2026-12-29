@@ -103,6 +103,10 @@ pub struct Rules {
     /// helicopter, round after round (see `extraction`). Set together with `hunt`.
     #[serde(default)]
     pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    #[serde(default)]
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,

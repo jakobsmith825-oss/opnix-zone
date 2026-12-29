@@ -8,8 +8,8 @@ use std::fmt::Write;
 fn dump_map() {
     let Ok(path) = std::env::var("OZ_MAP_DUMP") else { return };
     let name = std::env::var("OZ_MAP").unwrap_or_else(|_| "Mountainside".into());
-    let layout = Layout::HORDE.into_iter().chain([Layout::Mountainside, Layout::Crossroads, Layout::Dockyard, Layout::Shipyard, Layout::TrainStation]).find(|l| format!("{l:?}") == name).expect("no such layout");
-    let w = World::generate(if layout.is_horde() { WorldRecipe::horde(layout) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) });
+    let layout = Layout::HORDE.into_iter().chain([Layout::Mountainside, Layout::Crossroads, Layout::Dockyard, Layout::Shipyard, Layout::TrainStation, Layout::Battlefield]).find(|l| format!("{l:?}") == name).expect("no such layout");
+    let w = World::generate(if layout.is_horde() { WorldRecipe::horde(layout) } else if layout == Layout::Battlefield { WorldRecipe::battlefield(Biome::IronShoals, Weather::Clear) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) });
     let mut out = String::new();
     for (paint, t) in &w.paving {
         let _ = writeln!(out, "pave {:?} {} {} {} {} {} {}", paint, t[0].x, t[0].z, t[1].x, t[1].z, t[2].x, t[2].z);

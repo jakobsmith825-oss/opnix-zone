@@ -45,6 +45,7 @@ pub fn frontier_rules(seed: u64) -> Rules {
         team_revives: false,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
     }
 }
@@ -76,6 +77,7 @@ pub fn horde_rules(seed: u64) -> Rules {
         team_revives: false,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
     }
 }

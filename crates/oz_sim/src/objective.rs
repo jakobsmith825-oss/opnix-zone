@@ -56,7 +56,7 @@ pub mod stage {
 pub const NEUTRAL: u8 = 2;
 /// No player.
 pub const NOBODY: u8 = 255;
-pub const LETTERS: [&str; 3] = ["A", "B", "C"];
+pub const LETTERS: [&str; 5] = ["A", "B", "C", "D", "E"];
 pub const TEAM_NAMES: [&str; 2] = ["TEAL", "CORAL"];
 
 /// Domination: how far from a point's centre you can stand and still be taking it.
@@ -90,16 +90,27 @@ pub struct Point {
     pub progress: f32,
     /// Both teams are standing in it.
     pub contested: bool,
+    /// How far from its centre you can stand and still be taking it.
+    pub radius: f32,
 }
 
 impl Point {
     pub fn new(at: Vec3) -> Self {
-        Self { at, owner: NEUTRAL, taking: NEUTRAL, progress: 0.0, contested: false }
+        Self { at, owner: NEUTRAL, taking: NEUTRAL, progress: 0.0, contested: false, radius: POINT_RADIUS }
+    }
+
+    /// A Battlefield point: wide enough to fight over with a squad, slower to take.
+    pub fn wide(at: Vec3) -> Self {
+        Self { radius: oz_core::worldgen::battlefield::POINT_REACH, ..Self::new(at) }
+    }
+
+    fn seconds(&self) -> f32 {
+        if self.radius > POINT_RADIUS { CAPTURE_SECONDS * 1.8 } else { CAPTURE_SECONDS }
     }
 
     /// Is someone standing at `feet` inside the point?
     pub fn holds(&self, feet: Vec3) -> bool {
-        feet.xz().distance(self.at.xz()) < POINT_RADIUS && (feet.y - self.at.y).abs() < 2.6
+        feet.xz().distance(self.at.xz()) < self.radius && (feet.y - self.at.y).abs() < (self.radius * 0.6).max(2.6)
     }
 
     /// One frame of capturing, given how many of each team stand in the point.
@@ -111,7 +122,7 @@ impl Point {
         }
         let Some(team) = (0..2u8).find(|t| present[*t as usize] > 0) else {
             // Nobody here: a half-taken point slowly settles back.
-            self.progress -= dt / (CAPTURE_SECONDS * 2.0);
+            self.progress -= dt / (self.seconds() * 2.0);
             if self.progress <= 1e-4 {
                 self.progress = 0.0;
                 self.taking = NEUTRAL;
@@ -119,7 +130,7 @@ impl Point {
             return None;
         };
         // Two take it half again as fast as one, three twice as fast.
-        let rate = (1.0 + 0.5 * (present[team as usize] as f32 - 1.0)).min(2.5) / CAPTURE_SECONDS;
+        let rate = (1.0 + 0.5 * (present[team as usize] as f32 - 1.0)).min(2.5) / self.seconds();
         if self.owner == team || (self.taking != team && self.taking != NEUTRAL && self.progress > 0.0) {
             // Ours already (wind back any enemy progress), or undo theirs before starting ours.
             self.progress -= dt * rate;
@@ -473,7 +484,9 @@ pub fn run_objectives(
     if placed.key != key {
         let nav = nav.as_deref();
         placed.key = key;
-        placed.domination = if rules.domination { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
+        placed.domination = if let Some(war) = &map.war {
+            war.points.iter().map(|(_, at)| map.ground(at.x, at.y)).collect()
+        } else if rules.domination { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
         if rules.bomb {
             placed.sites = [bomb_sites(&map, &statics, nav, &mut scratch, 0), bomb_sites(&map, &statics, nav, &mut scratch, 1)];
             placed.home = [bomb_home(&map, &statics, nav, &mut scratch, 0), bomb_home(&map, &statics, nav, &mut scratch, 1)];
@@ -491,7 +504,7 @@ pub fn run_objectives(
         state.obj.kind = kind::DOMINATION;
         match state.phase {
             Phase::Lobby => {
-                state.obj.points = placed.domination.iter().map(|at| Point::new(*at)).collect();
+                state.obj.points = placed.domination.iter().map(|at| if rules.battle { Point::wide(*at) } else { Point::new(*at) }).collect();
                 state.obj.tally = 0.0;
             }
             Phase::Live => {
@@ -506,7 +519,8 @@ pub fn run_objectives(
                     }
                 }
                 for (index, team) in taken {
-                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}", TEAM_NAMES[team as usize], LETTERS[index.min(2)])));
+                    let name = map.war.as_ref().and_then(|w| w.points.get(index)).map_or(String::new(), |(name, _)| format!(" - {name}"));
+                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], LETTERS[index.min(4)])));
                     fx.write(FxEvent::Sound { sfx: Sfx::Streak, at: None });
                 }
                 state.obj.tally += dt;
