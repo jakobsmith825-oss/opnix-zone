@@ -363,6 +363,10 @@ fn looks(loot: &Loot) -> (String, Shape) {
             s = steel::weapon(*w).moved(Transform::from_scale(Vec3::splat(0.8)));
             format!("{w:?}")
         }
+        Loot::Thing(What::Held(h), ..) => {
+            s = steel::held(*h);
+            format!("{h:?}")
+        }
         Loot::Thing(What::Worn(slot), ..) => {
             if *slot as usize == 0 {
                 s = steel::shield();

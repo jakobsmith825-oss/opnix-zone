@@ -12,7 +12,7 @@ use super::{
 use crate::data::{
     arms::{Blow, Element, Path, Special, Weapon},
     foes::{Able, Kind, Missile},
-    gear::{Use, What},
+    gear::{Held, Slot, Use, What},
     magic::{Spell, Work},
     perks::{Perk, Sum},
 };
@@ -34,6 +34,12 @@ const SHARED: f32 = 11.0;
 pub const PERFECT: f32 = 0.17;
 /// Seconds a clean dodge or a perfect block leaves to answer in.
 pub const ANSWER: f32 = 1.6;
+/// The weapon in the other set comes round with a blow of its own: how long after the
+/// swap it can be asked for, and how long until it can be done again.
+pub const FLOW: f32 = 0.75;
+pub const FLOW_WAIT: f32 = 3.5;
+/// How much of its rest a blow needs before the next one can begin.
+const CHAIN: f32 = 0.48;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Do {
@@ -97,6 +103,12 @@ pub struct Body {
     pub still: f32,
     pub walked: f32,
     pub swapped: f32,
+    /// Seconds left to land a switch blow in, and until there can be another.
+    pub flow: f32,
+    pub flow_wait: f32,
+    /// This blow is one, and what its wind-up is multiplied by.
+    pub turned: bool,
+    pub quick: f32,
     /// Dodged into somebody, and not yet out of them.
     within: bool,
     asked: [f32; 6],
@@ -110,7 +122,7 @@ impl Body {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, max_life, max_spirit, max_breath,
             now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, still: 0.0, walked: 0.0,
-            swapped: 9.0, within: false, asked: [9.0; 6], light_for: 0.0,
+            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, within: false, asked: [9.0; 6], light_for: 0.0,
         }
     }
 
@@ -141,6 +153,29 @@ impl Body {
     }
 }
 
+/// One blow as it will be made: with what, and by which hand.
+#[derive(Clone, Copy, Debug)]
+pub struct Swing {
+    pub blow: &'static Blow,
+    pub weapon: Weapon,
+    /// The other hand's.
+    pub off: bool,
+    pub last: bool,
+}
+
+/// How the two hands are used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hands {
+    /// A weapon made for both.
+    Long,
+    /// One weapon, and the other hand on it too.
+    Both,
+    /// A weapon in each.
+    Two,
+    /// A weapon, and something else.
+    Beside,
+}
+
 /// How a hit is made: what to count beside the harm itself.
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
@@ -154,16 +189,83 @@ pub struct Hit {
     pub last: bool,
 }
 
-impl Game {
+impl Save {
     pub fn weapon(&self) -> Weapon {
-        match self.save.arm().map(|a| a.what) {
+        match self.arm().map(|a| a.what) {
             Some(What::Arm(weapon)) => weapon,
             _ => Weapon::Dagger,
         }
     }
 
+    /// What the other hand holds, if anything, and if it is free to.
+    pub fn other_hand(&self) -> Option<What> {
+        self.other().map(|t| t.what)
+    }
+
     pub fn has_shield(&self) -> bool {
-        self.save.worn[0].is_some() && !self.weapon().facts().two_hands
+        self.other_hand().is_some_and(|w| match w {
+            What::Worn(Slot::Shield) => true,
+            What::Held(h) => h.is_shield(),
+            _ => false,
+        })
+    }
+
+    pub fn hands_in_use(&self) -> Hands {
+        match self.other_hand() {
+            _ if self.weapon().facts().two_hands => Hands::Long,
+            None => Hands::Both,
+            Some(What::Arm(_)) => Hands::Two,
+            Some(_) => Hands::Beside,
+        }
+    }
+
+    /// How many blows the string has. With two blades every other one is the other hand's.
+    pub fn string_len(&self) -> usize {
+        let n = self.weapon().facts().string.len();
+        if self.hands_in_use() == Hands::Two { n * 2 - 1 } else { n }
+    }
+
+    pub fn swing(&self, n: usize, heavy: bool) -> Swing {
+        let weapon = self.weapon();
+        let w = weapon.facts();
+        if heavy {
+            return Swing { blow: &w.heavy, weapon, off: false, last: false };
+        }
+        let n = n % self.string_len();
+        let last = n + 1 == self.string_len();
+        match self.other_hand() {
+            Some(What::Arm(other)) if !w.two_hands => {
+                if n % 2 == 0 {
+                    return Swing { blow: &w.string[n / 2], weapon, off: false, last };
+                }
+                // Its own finisher is never the other hand's to use.
+                let o = other.facts();
+                Swing { blow: &o.string[(n / 2) % (o.string.len() - 1).max(1)], weapon: other, off: true, last }
+            }
+            _ => Swing { blow: &w.string[n], weapon, off: false, last },
+        }
+    }
+}
+
+impl Game {
+    pub fn weapon(&self) -> Weapon {
+        self.save.weapon()
+    }
+
+    pub fn other_hand(&self) -> Option<What> {
+        self.save.other_hand()
+    }
+    pub fn has_shield(&self) -> bool {
+        self.save.has_shield()
+    }
+    pub fn hands(&self) -> Hands {
+        self.save.hands_in_use()
+    }
+    pub fn string_len(&self) -> usize {
+        self.save.string_len()
+    }
+    pub fn swing(&self, n: usize, heavy: bool) -> Swing {
+        self.save.swing(n, heavy)
     }
 
     /// Takes note of what was asked, even while the world holds still.
@@ -262,7 +364,7 @@ impl Game {
         for t in [&mut b.since_blow, &mut b.since_breath, &mut b.since_hurt, &mut b.since_block, &mut b.swapped] {
             *t += dt;
         }
-        for t in [&mut b.answer, &mut b.unseen, &mut b.rooted, &mut b.bread, &mut b.burning, &mut b.fury.1] {
+        for t in [&mut b.flow, &mut b.flow_wait, &mut b.answer, &mut b.unseen, &mut b.rooted, &mut b.bread, &mut b.burning, &mut b.fury.1] {
             *t = (*t - dt).max(0.0);
         }
         if b.since_blow > 0.55 && matches!(b.now, Do::Stand) {
@@ -324,10 +426,17 @@ impl Game {
 
     /// A blow's facts, and the seconds before and after it.
     pub fn timing(&self, blow: usize, heavy: bool) -> (&'static Blow, f32, f32) {
-        let w = self.weapon().facts();
-        let blow = if heavy { &w.heavy } else { &w.string[blow % w.string.len()] };
+        let s = self.swing(blow, heavy);
+        let w = s.weapon.facts();
+        // Two blades keep each other company; a hand more on the haft takes a moment.
+        let (wind, rest) = match self.hands() {
+            Hands::Two if s.off => (0.80, 0.85),
+            Hands::Two => (0.95, 0.90),
+            Hands::Both => (1.06, 1.0),
+            _ => (1.0, 1.0),
+        };
         let fast = self.sum.more(Perk::Haste);
-        (blow, w.wind * blow.wind / fast, w.rest * blow.rest / fast)
+        (s.blow, w.wind * s.blow.wind * wind * self.body.quick / fast, w.rest * s.blow.rest * rest / fast)
     }
 
     /// Whether what is being done can be left for something else now.
@@ -339,14 +448,17 @@ impl Game {
                 let (_, wind, rest) = self.timing(blow, heavy);
                 match to {
                     // Out of a blow at any time but the last moment before it lands.
-                    Ask::Dodge => landed || b.t < wind * 0.6,
-                    Ask::Light | Ask::Heavy => landed && b.t > wind + rest * 0.55,
+                    Ask::Dodge => landed || b.t < wind * 0.75,
+                    // The other weapon comes round out of the blow that has just landed.
+                    Ask::Swap => landed,
+                    Ask::Light | Ask::Heavy => landed && b.t > wind + rest * CHAIN,
                     _ => landed && b.t > wind + rest * 0.7,
                 }
             }
             Do::Dodge { .. } => match to {
                 Ask::Dodge => b.t > 0.34,
                 Ask::Light | Ask::Heavy => b.t > 0.25,
+                Ask::Swap => true,
                 _ => b.t > 0.36,
             },
             Do::Cast { said, .. } => said || to == Ask::Dodge,
@@ -378,7 +490,7 @@ impl Game {
         }
         if self.body.waits(Ask::Light) && self.can_leave(Ask::Light) {
             self.body.take(Ask::Light);
-            let next = self.body.string % self.weapon().facts().string.len();
+            let next = self.body.string % self.string_len();
             self.strike(next, false);
             return;
         }
@@ -391,11 +503,20 @@ impl Game {
         } else if self.body.waits(Ask::Swap) && self.can_leave(Ask::Swap) {
             self.body.take(Ask::Swap);
             if self.save.hands.iter().all(Option::is_some) {
+                // Out of a blow that found somebody, or out of a dodge, it comes round swinging.
+                let b = &mut self.body;
+                let moving = matches!(b.now, Do::Dodge { .. }) || b.since_blow < 0.6 || b.answer > 0.0;
+                if moving && b.flow_wait <= 0.0 {
+                    b.flow = FLOW;
+                }
+                if matches!(b.now, Do::Strike { .. }) {
+                    b.begin(Do::Stand);
+                }
                 self.save.hand ^= 1;
                 self.body.string = 0;
                 self.body.swapped = 0.0;
                 self.tally();
-                self.sound(Snd::Move);
+                self.sound(if self.body.flow > 0.0 { Snd::Draw } else { Snd::Move });
             }
         }
     }
@@ -412,14 +533,24 @@ impl Game {
     }
 
     fn strike(&mut self, blow: usize, heavy: bool) {
-        let w = self.weapon().facts();
-        if !self.spend(w.breath * if heavy { 1.7 } else { 1.0 } * self.sum.less(Perk::Ease)) {
+        // A switch blow is the last of the new weapon's string, before the others.
+        let turned = self.body.flow > 0.0 && !heavy;
+        let blow = if turned { self.string_len() - 1 } else { blow };
+        let made = self.swing(blow, heavy);
+        let w = made.weapon.facts();
+        if !self.spend(w.breath * if heavy { 1.7 } else if made.off { 0.75 } else { 1.0 } * self.sum.less(Perk::Ease)) {
             return;
+        }
+        let dodging = matches!(self.body.now, Do::Dodge { .. });
+        self.body.turned = turned;
+        self.body.quick = if turned { 0.62 } else if dodging { 0.78 } else { 1.0 };
+        if turned {
+            (self.body.flow, self.body.flow_wait) = (0.0, FLOW_WAIT);
         }
         let (facts, wind, rest) = self.timing(blow, heavy);
         self.body.begin(Do::Strike { blow, heavy, landed: false });
         self.body.blocking = false;
-        self.body.string = if heavy { 0 } else { blow + 1 };
+        self.body.string = if heavy || turned { 0 } else { blow + 1 };
         self.sound(if w.shot > 0.0 { Snd::Loose } else if wind > 0.3 { Snd::BigSwing } else { Snd::Swing });
         self.fx.push(Fx::Swing(facts.path, wind, wind + rest));
         // The feet carry the blow to whoever it is meant for.
@@ -438,7 +569,7 @@ impl Game {
         let b = &self.body;
         let fast = self.sum.more(Perk::Stride);
         let share = match b.now {
-            Do::Stand if b.blocking => 0.55,
+            Do::Stand if b.blocking => if self.other_hand() == Some(What::Held(Held::Tower)) { 0.38 } else { 0.55 },
             Do::Stand => 1.0,
             Do::Strike { landed: false, .. } => 0.35,
             Do::Strike { .. } => 0.55,
@@ -523,7 +654,14 @@ impl Game {
 
     /// How much of a blow the guard stops.
     pub fn guards(&self) -> f32 {
-        let base = if self.has_shield() { 0.60 } else { 0.42 };
+        let base = match self.other_hand() {
+            _ if self.weapon().facts().two_hands => 0.42,
+            Some(What::Worn(Slot::Shield)) => 0.60,
+            Some(What::Held(Held::Tower)) => 0.76,
+            Some(What::Held(Held::Buckler)) => 0.46,
+            Some(What::Arm(_)) => 0.34,
+            _ => 0.42,
+        };
         (base + self.sum.get(Perk::Guard) as f32 / 100.0 * if self.has_shield() { 1.0 } else { 0.5 }).min(0.96)
     }
 
@@ -555,12 +693,23 @@ impl Game {
     /// A blow reaches where it was going.
     fn land(&mut self, blow: &'static Blow, index: usize, heavy: bool) {
         self.body.since_blow = 0.0;
-        let weapon = self.weapon().facts();
-        let harm = self.save.arm().map_or(weapon.harm, |a| a.harm());
-        let last = !heavy && index + 1 == weapon.string.len();
+        let made = self.swing(index, heavy);
+        let weapon = made.weapon.facts();
+        let of = |t: Option<&crate::data::gear::Thing>| t.map_or(0.0, |t| t.harm());
+        let (main, off) = (of(self.save.arm()).max(1.0), of(self.save.other()) * 0.80 * self.sum.more(Perk::Offhand));
+        let last = made.last;
+        // Both blades end a string, and both are in a heavy blow.
+        let harm = match self.hands() {
+            Hands::Two if made.off => off,
+            Hands::Two if last || heavy => main + off * 0.45,
+            Hands::Both => main * 1.16 * self.sum.more(Perk::Grip),
+            Hands::Long => main * self.sum.more(Perk::Grip),
+            _ => main,
+        };
+        let turned = self.body.turned;
         let mut hit = Hit {
-            harm: harm * blow.harm * self.might() * if heavy { self.sum.more(Perk::Heavy) } else { 1.0 },
-            shake: weapon.shake * blow.harm.max(1.0) * self.sum.more(Perk::Shake) * if heavy { 1.3 } else { 1.0 },
+            harm: harm * blow.harm * self.might() * if heavy { self.sum.more(Perk::Heavy) } else { 1.0 } * if turned { 1.25 * self.sum.more(Perk::Switch) } else { 1.0 },
+            shake: weapon.shake * blow.harm.max(1.0) * self.sum.more(Perk::Shake) * if heavy { 1.3 } else { 1.0 } * match self.hands() { Hands::Both => 1.2, _ => 1.0 } * if turned { 1.4 } else { 1.0 },
             element: weapon.element, from: self.body.at, by_hand: true, heavy, last,
         };
         if self.sum.has(Perk::Stillness) && self.body.still > 0.6 {
@@ -651,6 +800,13 @@ impl Game {
         if !struck.is_empty() {
             self.fx.push(Fx::Shake(if heavy || last { 0.28 } else { 0.12 }));
             self.fx.push(Fx::Rumble(if heavy || last { 0.7 } else { 0.35 }, 0.4, if heavy { 0.14 } else { 0.07 }));
+        }
+    }
+
+    /// For those who have learned it, a clean dodge or a perfect block readies the other weapon.
+    fn ready_flow(&mut self) {
+        if self.sum.has(Perk::Flow) {
+            self.body.flow_wait = 0.0;
         }
     }
 
@@ -998,6 +1154,7 @@ impl Game {
         if safe {
             if clean && self.body.answer < ANSWER - 0.2 {
                 self.body.answer = ANSWER;
+                self.ready_flow();
                 self.crawl = if self.sum.has(Perk::Longshadow) { 0.75 } else { 0.38 };
                 if self.away {
                     self.wants.push(Want::Crawl(self.crawl));
@@ -1036,6 +1193,14 @@ impl Game {
             let perfect = self.body.block_for < PERFECT * self.rules.window * self.sum.more(Perk::Parry) && self.body.since_block > 0.22 + self.body.block_for;
             if perfect {
                 self.body.answer = ANSWER;
+                self.ready_flow();
+                if self.sum.has(Perk::Bash) {
+                    let at = self.body.at;
+                    for i in self.near(at, 2.6) {
+                        let foe = &mut self.foes[i];
+                        foe.shove += (foe.at - at).normalize_or_zero() * 10.0 / foe.weight();
+                    }
+                }
                 self.body.breath = (self.body.breath + 12.0).min(self.body.max_breath);
                 self.hitstop = 0.09;
                 self.sound(Snd::Perfect);
@@ -1054,7 +1219,7 @@ impl Game {
                 return Taken::Perfect;
             }
             let stopped = self.guards();
-            let cost = 9.0 + 34.0 * harm / self.body.max_life;
+            let cost = (9.0 + 34.0 * harm / self.body.max_life) * self.sum.less(Perk::Bulwark);
             self.body.breath -= cost;
             self.body.since_breath = 0.0;
             if self.body.breath <= -8.0 {

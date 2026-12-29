@@ -8,7 +8,7 @@ use super::{
     flesh::{Clay, Shape, Stain, v},
     steel::{self, BONE, BRONZE, GORE, HAFT, IRON, LEATHER, ROPE, RUST, STEEL, VOID, WRAP},
 };
-use crate::data::{arms::Weapon, foes::{Body, Kind}, story::Who};
+use crate::data::{arms::Weapon, foes::{Body, Kind}, gear::What, story::Who};
 use bevy::prelude::*;
 use std::{collections::HashMap, f32::consts::{FRAC_PI_2, PI, TAU}, sync::{Arc, LazyLock, Mutex}};
 
@@ -656,9 +656,12 @@ impl Man {
         give(&mut self.arms[1], &steel::weapon(w), -0.35);
         self
     }
-    fn shield(mut self) -> Self {
+    fn shield(self) -> Self {
+        self.shield_like(&steel::shield())
+    }
+    fn shield_like(mut self, shield: &Shape) -> Self {
         let turn = Quat::from_rotation_y(0.35) * ex(0.35);
-        self.arms[0].join(&steel::shield().carried(), Transform::from_translation(WRIST + v(-0.02, 0.05, -0.075)).with_rotation(turn));
+        self.arms[0].join(&shield.clone().carried(), Transform::from_translation(WRIST + v(-0.02, 0.05, -0.075)).with_rotation(turn));
         self
     }
     fn parts(self) -> [Limb; 6] {
@@ -2404,7 +2407,7 @@ pub fn person(who: Who) -> Rig {
 
 /// One of those who go down: a coat for the road, something buckled over it, and a scarf
 /// to be known by in the dark. `seat` says which of the four.
-pub fn delver(seat: u8, weapon: Option<Weapon>, shield: bool, lit: bool) -> Rig {
+pub fn delver(seat: u8, weapon: Option<Weapon>, off: Option<What>, lit: bool) -> Rig {
     let n = usize::from(seat) % 4;
     let skin = [Stain(0x86_66_50, 0.30), Stain(0x5c_40_30, 0.32), Stain(0x90_74_60, 0.32), Stain(0x74_5a_48, 0.30)][n].dim(0.72);
     let cloth = [Stain(0x38_30_2a, 0.44), Stain(0x28_32_38, 0.42), Stain(0x2e_34_26, 0.46), Stain(0x3a_28_30, 0.42)][n].dim(0.85);
@@ -2445,8 +2448,13 @@ pub fn delver(seat: u8, weapon: Option<Weapon>, shield: bool, lit: bool) -> Rig 
     if let Some(w) = weapon {
         m = m.arm(w);
     }
-    if shield {
-        m = m.shield();
+    if let Some(off) = off {
+        match off {
+            What::Arm(w) => give(&mut m.arms[0], &steel::weapon(w), -0.35),
+            What::Held(h) if !h.is_shield() => give(&mut m.arms[0], &steel::held(h), 0.0),
+            What::Held(h) => m = m.shield_like(&steel::held(h)),
+            _ => m = m.shield_like(&steel::shield()),
+        }
         // Both hands are spoken for, so it swings at the belt.
         m.trunk.join(&steel::hand_lamp(lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));
     } else {

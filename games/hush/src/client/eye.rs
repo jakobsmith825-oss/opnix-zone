@@ -12,10 +12,11 @@ use super::{
 use crate::{
     data::{
         arms::{Path, Weapon},
+        gear::What,
         magic::Work,
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, hero::Do, map::{ahead, toward, turn}},
+    sim::{Fx, hero::{self, Do}, map::{ahead, toward, turn}},
 };
 use bevy::{
     core_pipeline::tonemapping::Tonemapping, pbr::NotShadowCaster, prelude::*,
@@ -55,8 +56,9 @@ pub struct Eye {
     low: f32,
     punch: f32,
     sway: Vec2,
-    held: Option<(Weapon, bool, bool)>,
+    held: Option<(Weapon, Option<What>, bool)>,
     hand: Option<Pose>,
+    left: Option<Pose>,
     last_t: f32,
     /// How long what is in the right hand is.
     long: f32,
@@ -109,6 +111,10 @@ impl Pose {
     fn to(self, other: Self, t: f32) -> Self {
         Self { at: self.at.lerp(other.at, t), turn: self.turn.lerp(other.turn, t) }
     }
+    /// The same, by the other hand.
+    fn mirror(self) -> Self {
+        Self { at: self.at * Vec3::new(-1.0, 1.0, 1.0), turn: self.turn * Vec3::new(-1.0, 1.0, -1.0) }
+    }
     fn quat(self) -> Quat {
         Quat::from_euler(EulerRot::YXZ, self.turn.x.to_radians(), self.turn.y.to_radians(), self.turn.z.to_radians())
     }
@@ -120,9 +126,12 @@ impl Pose {
 fn rest(w: Weapon) -> Pose {
     match w {
         Weapon::Bow => pose(0.16, -0.30, -0.74, 6.0, 2.0, -24.0),
-        Weapon::Spear => pose(0.36, -0.36, -0.42, 7.0, 11.0, 0.0),
+        Weapon::Spear | Weapon::Halberd => pose(0.36, -0.36, -0.42, 7.0, 11.0, 0.0),
         Weapon::Staff => pose(0.38, -0.44, -0.62, 10.0, 58.0, -6.0),
-        Weapon::Greatblade | Weapon::Scythe => pose(0.52, -0.52, -0.80, 20.0, 58.0, -14.0),
+        Weapon::Crossbow => pose(0.34, -0.30, -0.60, 6.0, 8.0, -8.0),
+        Weapon::Rapier => pose(0.40, -0.40, -0.66, 12.0, 26.0, -10.0),
+        Weapon::Flail => pose(0.42, -0.30, -0.68, 8.0, -34.0, 0.0),
+        Weapon::Greatblade | Weapon::Scythe | Weapon::Maul => pose(0.52, -0.52, -0.80, 20.0, 58.0, -14.0),
         Weapon::Handbell => pose(0.36, -0.30, -0.66, 8.0, -52.0, 0.0),
         Weapon::Lantern => pose(0.38, -0.26, -0.66, 6.0, -48.0, 0.0),
         Weapon::Dagger | Weapon::Hooks => pose(0.34, -0.32, -0.58, 14.0, 34.0, -14.0),
@@ -132,7 +141,7 @@ fn rest(w: Weapon) -> Pose {
 
 /// Drawn back, where it lands, and where it ends.
 fn blow(path: Path, w: Weapon) -> [Pose; 3] {
-    let long = if matches!(w, Weapon::Greatblade | Weapon::Scythe) { 1.0 } else { 0.0 };
+    let long = if matches!(w, Weapon::Greatblade | Weapon::Scythe | Weapon::Maul | Weapon::Halberd) { 1.0 } else { 0.0 };
     match path {
         Path::Right => [pose(0.60, -0.10, -0.42, -72.0 - long * 14.0, 26.0, -70.0), pose(0.10, -0.16, -0.72, 6.0, 4.0, -88.0), pose(-0.44, -0.26, -0.48, 86.0, -10.0, -98.0)],
         Path::Left => [pose(-0.42, -0.06, -0.46, 78.0 + long * 10.0, 24.0, 72.0), pose(0.04, -0.16, -0.72, -4.0, 4.0, 88.0), pose(0.58, -0.28, -0.46, -80.0, -12.0, 98.0)],
@@ -143,6 +152,7 @@ fn blow(path: Path, w: Weapon) -> [Pose; 3] {
         Path::Spin => [pose(0.62, -0.16, -0.36, -104.0, 10.0, -84.0), pose(0.08, -0.18, -0.74, 8.0, 0.0, -90.0), pose(-0.52, -0.22, -0.34, 128.0, -4.0, -94.0)],
         Path::Shot => match w {
             Weapon::Bow => [pose(0.02, -0.12, -0.80, 2.0, 0.0, -8.0), pose(0.02, -0.12, -0.78, 2.0, 3.0, -8.0), pose(0.10, -0.24, -0.76, 4.0, -4.0, -18.0)],
+            Weapon::Crossbow => [pose(0.12, -0.17, -0.56, 3.0, 2.0, -4.0), pose(0.10, -0.15, -0.62, 3.0, 1.0, 0.0), pose(0.16, -0.12, -0.46, 4.0, 24.0, 0.0)],
             _ => [pose(0.40, -0.16, -0.40, 4.0, 84.0, -8.0), pose(0.16, -0.20, -0.80, 4.0, 14.0, 0.0), pose(0.14, -0.30, -0.74, 4.0, -8.0, 0.0)],
         },
     }
@@ -441,12 +451,28 @@ pub fn see(
     let mut hand = home;
     let mut quick = 16.0;
     let cutting;
+    let mut other: Option<Pose> = None;
     let mut spun = 0.0;
     if let Do::Strike { blow: n, heavy, .. } = b.now {
         let (facts, wind, rest_for) = game.timing(n, heavy);
-        hand = swing(w, facts.path, b.t, wind, rest_for);
-        quick = 90.0;
-        let [back, _, end] = blow(facts.path, w);
+        let made = game.swing(n, heavy);
+        let by = made.weapon;
+        // Two blades both come in at the end of a string.
+        let both = !made.off && game.hands() == hero::Hands::Two && (made.last || heavy);
+        let arc = |t: f32| if made.off { swing(by, facts.path, t, wind, rest_for).mirror() } else { swing(by, facts.path, t, wind, rest_for) };
+        if made.off {
+            other = Some(arc(b.t));
+        } else {
+            hand = arc(b.t);
+            quick = 90.0;
+            if both && let Some(What::Arm(o)) = game.other_hand() {
+                other = Some(swing(o, facts.path, (b.t - 0.04).max(0.0), wind, rest_for).mirror());
+            }
+        }
+        let [mut back, _, mut end] = blow(facts.path, by);
+        if made.off {
+            (back, end) = (back.mirror(), end.mirror());
+        }
         eye.slash = (end.at - back.at).truncate().normalize_or_zero();
         // The body goes with the blade, whether or not it finds anything.
         if b.t < wind {
@@ -464,11 +490,11 @@ pub fn see(
             let long = eye.long;
             for i in 1..=8 {
                 let t = eye.last_t.max(wind * 0.58) + (b.t - eye.last_t.max(wind * 0.58)) * i as f32 / 8.0;
-                let p = swing(w, facts.path, t, wind, rest_for);
+                let p = arc(t);
                 let out = |z: f32| eye.at + eye.turn * ((p.at + p.quat() * Vec3::new(0.0, 0.0, -z)) * HANDS);
                 bits.trail.push((out(long), out(long * 0.45), 0.0));
             }
-            bits.trail_color = rgb(w.facts().element);
+            bits.trail_color = if b.turned { [1.0, 0.78, 0.34] } else { rgb(by.facts().element) };
         }
     }
     eye.last_t = if matches!(b.now, Do::Strike { .. }) { b.t } else { 0.0 };
@@ -505,18 +531,27 @@ pub fn see(
             // The other hand is on it too.
             let hold = hand.at + hand.quat() * match w {
                 Weapon::Bow => Vec3::new(-0.02, 0.0, 0.22 - draw_of(game) * -0.30),
-                Weapon::Spear => Vec3::new(0.0, 0.0, -0.42),
+                Weapon::Spear | Weapon::Halberd => Vec3::new(0.0, 0.0, -0.42),
                 Weapon::Staff => Vec3::new(0.0, 0.0, 0.26),
                 _ => Vec3::new(0.0, 0.0, 0.20),
             };
             Pose { at: hold, turn: Vec3::new(-14.0, hand.turn.y * 0.3, 0.0) }
         } else if w == Weapon::Hooks {
-            Pose { at: hand.at * Vec3::new(-1.0, 1.0, 1.0), turn: hand.turn * Vec3::new(-1.0, 1.0, -1.0) }
+            hand.mirror()
+        } else if let Some(What::Arm(o)) = game.other_hand() {
+            // It waits a little lower, and comes across when there is something to stop.
+            let still = rest(o).mirror();
+            let low = Pose { at: still.at + Vec3::new(0.0, -0.04 + (step).sin() * 0.012 * gait, 0.0), ..still };
+            if b.blocking { low.to(pose(-0.20, -0.18, -0.58, -58.0, 24.0, 24.0), k) } else { low }
+        } else if game.hands() == hero::Hands::Both {
+            Pose { at: hand.at + hand.quat() * Vec3::new(0.0, 0.0, 0.105), turn: Vec3::new(-14.0, hand.turn.y * 0.3, 0.0) }
         } else if shield {
-            pose(-0.62, -0.56, -0.78, 30.0, -4.0, 8.0).to(pose(-0.13, -0.17, -0.60, 6.0, 4.0, 2.0), k)
+            // A small one is held out ahead, where it will be wanted.
+            let low = if game.other_hand() == Some(What::Held(crate::data::gear::Held::Buckler)) { pose(-0.42, -0.31, -0.72, 24.0, -6.0, 6.0) } else { pose(-0.62, -0.56, -0.78, 30.0, -4.0, 8.0) };
+            low.to(pose(-0.13, -0.17, -0.60, 6.0, 4.0, 2.0), k)
         } else {
             let swing = (step).sin() * 4.0 * gait;
-            pose(-0.44, -0.20, -0.74, 0.0, 0.0, swing)
+            pose(-0.46, -0.34, -0.72, 0.0, 0.0, swing)
         };
         match b.now {
             Do::Cast { spell, said } => {
@@ -534,7 +569,14 @@ pub fn see(
             }
             _ => {}
         }
+        // It eases from what it did to what it does, as the first one does.
+        let was = eye.left.unwrap_or(p);
+        let p = was.to(other.unwrap_or(p), 1.0 - (-if other.is_some() { 90.0 } else if two { 60.0 } else { 20.0 } * dt).exp());
+        eye.left = Some(p);
         *t = p.place();
+        if b.swapped < 0.26 {
+            t.translation.y -= (1.0 - b.swapped / 0.26) * 0.7;
+        }
         t.translation += idle * Vec3::new(1.0, 0.8, 1.0) + Vec3::new(0.0, -0.03, 0.13) * eye.guard;
         t.rotation *= Quat::from_rotation_x(0.22 * eye.guard);
     }
@@ -554,11 +596,11 @@ fn draw_of(game: &crate::sim::Game) -> f32 {
 /// Puts what is carried into the hands.
 pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut skin: Local<Option<Handle<StandardMaterial>>>, mut eye: ResMut<Eye>, right: Query<Entity, With<Right>>, left: Query<Entity, With<Left>>) {
     let Some(game) = &play.game else { return };
-    let (w, shield, lit) = (game.weapon(), game.has_shield(), game.save.lamp && game.save.oil > 0.0);
-    if eye.held == Some((w, shield, lit)) {
+    let (w, off, lit) = (game.weapon(), game.other_hand(), game.save.lamp && game.save.oil > 0.0);
+    if eye.held == Some((w, off, lit)) {
         return;
     }
-    eye.held = Some((w, shield, lit));
+    eye.held = Some((w, off, lit));
     let (Ok(right), Ok(left)) = (right.single(), left.single()) else { return };
     // The lamp is far nearer to the hands than to anything else, so they take less of it.
     let skin = skin.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::linear_rgb(0.05, 0.05, 0.05), perceptual_roughness: 0.7, reflectance: 0.05, ..default() })).clone();
@@ -580,15 +622,16 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
         thing
     };
     fill(right, &both(arm.clone(), false, Vec3::ZERO));
-    let two = w.facts().two_hands;
     let other = if w == Weapon::Hooks {
         both(arm, true, Vec3::ZERO)
-    } else if two {
-        steel::sleeve(true)
-    } else if shield {
-        both(steel::shield(), true, Vec3::new(0.0, 0.0, 0.07))
     } else {
-        both(steel::hand_lamp(lit), true, Vec3::new(0.0, 0.0, 0.0))
+        match off {
+            None => steel::sleeve(true),
+            Some(What::Arm(o)) => both(steel::weapon(o), true, Vec3::ZERO),
+            Some(What::Held(h)) if h.is_shield() => both(steel::held(h), true, Vec3::new(0.0, 0.0, 0.07)),
+            Some(What::Held(h)) => both(steel::held(h), true, Vec3::ZERO),
+            Some(_) => both(steel::shield(), true, Vec3::new(0.0, 0.0, 0.07)),
+        }
     };
     fill(left, &other);
 }

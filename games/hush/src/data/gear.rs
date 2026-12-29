@@ -36,6 +36,48 @@ impl Slot {
     }
 }
 
+/// What the other hand can hold beside a shield or a second blade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Held {
+    Buckler,
+    Tower,
+    Torch,
+    Book,
+    Relic,
+}
+
+impl Held {
+    pub const ALL: [Held; 5] = [Held::Buckler, Held::Tower, Held::Torch, Held::Book, Held::Relic];
+
+    pub fn name(self) -> &'static str {
+        ["BUCKLER", "TOWER SHIELD", "TORCH", "HYMNAL", "SAINT'S HAND"][self as usize]
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Held::Buckler => "NO BIGGER THAN A PLATE. IT STOPS LITTLE, AND TURNS ANYTHING ASIDE THAT IS MET AT THE RIGHT MOMENT.",
+            Held::Tower => "A DOOR WITH A STRAP ON IT. NOTHING COMES THROUGH, AND NOBODY RUNS WITH IT.",
+            Held::Torch => "PITCH AND SOMEBODY'S SHIRT. EVERY BLOW OF EITHER HAND BURNS.",
+            Held::Book => "SUNG FROM BY PEOPLE WHO KNEW ALL THE WORDS. SPELLS COME EASIER WITH IT OPEN.",
+            Held::Relic => "IT IS WARM. IT HOLDS BACK, IF YOU LET IT.",
+        }
+    }
+
+    pub fn is_shield(self) -> bool {
+        matches!(self, Held::Buckler | Held::Tower)
+    }
+
+    pub fn worth(self, tier: i32) -> Vec<(super::perks::Perk, i32)> {
+        match self {
+            Held::Buckler => vec![(Parry, 45 + tier * 3), (Riposte, 10 + tier * 2)],
+            Held::Tower => vec![(Guard, 4 + tier * 2), (Bulwark, 30 + tier * 2), (Nimble, -25)],
+            Held::Torch => vec![(Burn, 2 + tier / 3), (Oil, 40)],
+            Held::Book => vec![(Lore, 14 + tier * 3), (Thrift, 8 + tier)],
+            Held::Relic => vec![(Mending, 4 + tier), (Marrow, 2 + tier), (Spirit, 2 + tier)],
+        }
+    }
+}
+
 /// What the tiers are made of, one for each region.
 pub const STUFF: [&str; 10] = ["OLD", "IRON", "TARRED", "BRASS", "THORNWOOD", "KILN", "TOWN", "SALT", "ROPEBOUND", "QUIET"];
 
@@ -53,7 +95,7 @@ const fn t(name: &'static str, on_arms: bool, on_worn: bool, perks: Perks) -> Tr
     TraitFacts { name, on_arms, on_worn, perks }
 }
 
-pub static TRAITS: [TraitFacts; 27] = [
+pub static TRAITS: [TraitFacts; 33] = [
     t("KEEN", true, false, &[(Might, 12)]),
     t("QUICK", true, false, &[(Haste, 10)]),
     t("HEAVY", true, false, &[(Shake, 25), (Heavy, 15)]),
@@ -81,6 +123,12 @@ pub static TRAITS: [TraitFacts; 27] = [
     t("QUICK-TONGUED", false, true, &[(Quicktongue, 15)]),
     t("GRAVE", false, true, &[(Marrow, 5)]),
     t("HEALER'S", false, true, &[(Tonic, 25), (Mending, 2)]),
+    t("RESTLESS", true, false, &[(Switch, 25)]),
+    t("LEFT-HANDED", true, false, &[(Offhand, 20)]),
+    t("BROAD", true, false, &[(Grip, 12)]),
+    t("BRACED", false, true, &[(Bulwark, 15), (Guard, 3)]),
+    t("PRYING", true, true, &[(Find, 1), (Execute, 8)]),
+    t("QUARRELSOME", false, true, &[(Switch, 15), (Offhand, 10)]),
 ];
 
 impl Trait {
@@ -94,6 +142,19 @@ pub enum What {
     Arm(Weapon),
     Worn(Slot),
     Charm(u8),
+    Held(Held),
+}
+
+impl What {
+    /// Whether the other hand can hold it while the first holds a weapon.
+    pub fn fits_off(self) -> bool {
+        match self {
+            What::Arm(w) => !w.facts().two_hands,
+            What::Worn(s) => s == Slot::Shield,
+            What::Held(_) => true,
+            What::Charm(_) => false,
+        }
+    }
 }
 
 /// One thing in the pack.
@@ -204,6 +265,7 @@ impl Thing {
         match self.what {
             What::Arm(w) => format!("{first}{stuff} {}{plus}", w.facts().name),
             What::Worn(s) => format!("{first}{stuff} {}{plus}", s.name()),
+            What::Held(h) => format!("{first}{stuff} {}{plus}", h.name()),
             What::Charm(c) => CHARMS[usize::from(c) % CHARMS.len()].name.into(),
         }
     }
@@ -213,6 +275,7 @@ impl Thing {
             (Some(named), _) => NAMED[usize::from(named) % NAMED.len()].tale,
             (_, What::Arm(w)) => w.facts().about,
             (_, What::Charm(c)) => CHARMS[usize::from(c) % CHARMS.len()].about,
+            (_, What::Held(h)) => h.about(),
             _ => "",
         }
     }
@@ -236,6 +299,7 @@ impl Thing {
         let mut all = match self.what {
             What::Worn(slot) => slot.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
             What::Charm(c) => CHARMS[usize::from(c) % CHARMS.len()].perks.to_vec(),
+            What::Held(h) => h.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
             What::Arm(_) => Vec::new(),
         };
         all.extend(self.traits.iter().flat_map(|t| t.facts().perks.iter().copied()));

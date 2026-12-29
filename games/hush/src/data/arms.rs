@@ -94,6 +94,12 @@ pub enum Weapon {
     Scythe,
     Hooks,
     Lantern,
+    Shortsword,
+    Rapier,
+    Flail,
+    Maul,
+    Crossbow,
+    Halberd,
 }
 
 pub struct Facts {
@@ -120,9 +126,10 @@ pub struct Facts {
 use Path::*;
 
 impl Weapon {
-    pub const ALL: [Weapon; 12] = [
+    pub const ALL: [Weapon; 18] = [
         Weapon::Dagger, Weapon::Sword, Weapon::Axe, Weapon::Spear, Weapon::Mace, Weapon::Bow,
         Weapon::Staff, Weapon::Handbell, Weapon::Greatblade, Weapon::Scythe, Weapon::Hooks, Weapon::Lantern,
+        Weapon::Shortsword, Weapon::Rapier, Weapon::Flail, Weapon::Maul, Weapon::Crossbow, Weapon::Halberd,
     ];
 
     pub fn facts(self) -> &'static Facts {
@@ -135,7 +142,7 @@ const PLAIN: Facts = Facts {
     element: Element::None, shot: 0.0, two_hands: false, string: &[], heavy: blow(Over, 2.0, 2.0, 1.6, 0.6),
 };
 
-static FACTS: [Facts; 12] = [
+static FACTS: [Facts; 18] = [
     Facts {
         name: "DAGGER", about: "FOUR QUICK CUTS. ANSWERS A CLEAN DODGE BEST OF ALL, AND LOVES A TURNED BACK.",
         harm: 5.5, shake: 0.6, breath: 6.0, wind: 0.09, rest: 0.15, reach: 2.0, arc: 45.0,
@@ -207,5 +214,41 @@ static FACTS: [Facts; 12] = [
         harm: 9.0, shake: 1.5, breath: 12.0, wind: 0.24, rest: 0.28, reach: 3.5, arc: 65.0, element: Element::Fire,
         string: &[blow(Right, 1.0, 1.0, 1.0, 0.2), blow(Left, 1.0, 1.0, 1.0, 0.2), ends(Over, 1.5, 1.3, 1.5, 0.2, Special::Embers)],
         heavy: ends(Spin, 1.8, 2.0, 1.6, 0.0, Special::Embers), ..PLAIN
+    },
+    Facts {
+        name: "SHORT SWORD", about: "SHORT ENOUGH TO USE IN A STAIRWELL. AT HOME IN EITHER HAND, AND BEST IN BOTH.",
+        harm: 7.4, shake: 0.9, breath: 7.5, wind: 0.11, rest: 0.18, reach: 2.2, arc: 52.0,
+        string: &[blow(Left, 0.95, 1.0, 1.0, 0.4), blow(Right, 0.95, 0.9, 1.0, 0.4), blow(Left, 1.0, 0.9, 1.0, 0.4), ends(Thrust, 1.6, 1.4, 1.5, 0.8, Special::Pierce)],
+        heavy: ends(Thrust, 2.2, 2.0, 1.6, 1.4, Special::Shove), ..PLAIN
+    },
+    Facts {
+        name: "RAPIER", about: "THIN, LONG AND RUDE. IT GOES THROUGH THE SMALL HOLE IN THE BIG THING.",
+        harm: 7.8, shake: 0.7, breath: 7.5, wind: 0.12, rest: 0.20, reach: 3.0, arc: 20.0,
+        string: &[blow(Thrust, 1.0, 1.0, 1.0, 0.4), blow(Thrust, 1.0, 0.8, 0.9, 0.4), ends(Thrust, 1.8, 1.5, 1.6, 1.3, Special::Pierce)],
+        heavy: ends(Thrust, 2.8, 2.6, 1.9, 2.2, Special::Wound), ..PLAIN
+    },
+    Facts {
+        name: "FLAIL", about: "NOBODY KNOWS WHERE THE BALL WILL BE. IT GOES ROUND THE SIDES OF A GUARD.",
+        harm: 12.0, shake: 2.6, breath: 13.0, wind: 0.26, rest: 0.28, reach: 2.8, arc: 80.0,
+        string: &[blow(Left, 1.0, 1.0, 0.9, 0.4), blow(Right, 1.0, 0.7, 0.9, 0.4), ends(Over, 1.7, 1.1, 1.5, 0.5, Special::Ground)],
+        heavy: ends(Spin, 1.9, 1.9, 1.6, 0.4, Special::Round), ..PLAIN
+    },
+    Facts {
+        name: "GRAVE MAUL", about: "FOR DRIVING IN THE CORNER POSTS. LIFT WITH THE KNEES.",
+        harm: 23.0, shake: 5.0, breath: 24.0, wind: 0.44, rest: 0.46, reach: 2.8, arc: 60.0, two_hands: true,
+        string: &[blow(Right, 1.0, 1.0, 1.0, 0.6), ends(Slam, 1.7, 1.1, 1.4, 0.6, Special::Ground)],
+        heavy: ends(Slam, 2.4, 1.8, 1.6, 0.8, Special::Wave), ..PLAIN
+    },
+    Facts {
+        name: "HAND CROSSBOW", about: "A BOLT BETWEEN TWO BLOWS. PUT IT IN THE OTHER HAND AND SEE THEIR FACES.",
+        harm: 7.6, shake: 1.0, breath: 7.0, wind: 0.13, rest: 0.42, reach: 18.0, arc: 5.0, shot: 30.0,
+        string: &[blow(Shot, 1.0, 1.0, 1.0, 0.0), ends(Shot, 1.3, 1.3, 1.2, 0.0, Special::Pierce)],
+        heavy: ends(Shot, 0.9, 2.4, 1.4, 0.0, Special::Fan), ..PLAIN
+    },
+    Facts {
+        name: "HALBERD", about: "AN AXE FOR THOSE WHO HAVE MET WHAT IS DOWN HERE AND WOULD RATHER NOT AGAIN.",
+        harm: 14.0, shake: 2.2, breath: 15.0, wind: 0.29, rest: 0.32, reach: 3.9, arc: 48.0, two_hands: true,
+        string: &[blow(Thrust, 0.9, 0.9, 0.9, 0.3), blow(Right, 1.1, 1.0, 1.0, 0.4), ends(Over, 1.7, 1.2, 1.4, 0.6, Special::Hook)],
+        heavy: ends(Spin, 1.9, 2.0, 1.6, 0.2, Special::Round), ..PLAIN
     },
 ];

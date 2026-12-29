@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 /// Both sides must have been built from rules that say the same things.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// How this game is known among the others that answer on a home network.
 const GAME: &str = "HUSH";
 

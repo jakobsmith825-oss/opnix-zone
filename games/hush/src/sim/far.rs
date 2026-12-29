@@ -66,6 +66,7 @@ pub struct Look {
     /// What is in the hand and what is worn: kind, tier, and its name if it has one.
     pub hand: Option<(What, u8, Option<u8>)>,
     pub worn: Vec<(What, u8, Option<u8>)>,
+    pub off: Option<(What, u8, Option<u8>)>,
 }
 
 /// A guest's own body, told thirty times a second. Only the newest matters.
@@ -335,7 +336,7 @@ impl Shown {
 impl Look {
     pub fn of(save: &Save) -> Self {
         let thing = |id: &Option<u32>| id.and_then(|id| save.thing(id)).map(|t| (t.what, t.tier, t.named));
-        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.worn.iter().filter_map(thing).collect() }
+        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.worn.iter().filter_map(thing).collect(), off: save.other().map(|t| (t.what, t.tier, t.named)) }
     }
 
     /// Enough of a delver to be drawn and to stand among the others.
@@ -343,9 +344,12 @@ impl Look {
         let mut save = Save::new(&self.name, self.people, self.calling, 1);
         save.level = self.level;
         save.pack.clear();
-        (save.hands, save.hand, save.worn, save.charms) = ([None; 2], 0, [None; 5], [None; 3]);
+        (save.hands, save.off, save.hand, save.worn, save.charms) = ([None; 2], [None; 2], 0, [None; 5], [None; 3]);
         if let Some((what, tier, named)) = self.hand {
             save.hands[0] = Some(save.gain(what, tier, Vec::new(), named));
+        }
+        if let Some((what, tier, named)) = self.off {
+            save.off[0] = Some(save.gain(what, tier, Vec::new(), named));
         }
         for (what, tier, named) in &self.worn {
             if let What::Worn(slot) = what {

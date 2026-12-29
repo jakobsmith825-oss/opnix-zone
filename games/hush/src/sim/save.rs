@@ -3,7 +3,7 @@
 
 use crate::data::{
     foes::Kind,
-    gear::{NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
+    gear::{Held, NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
     charms::CHARMS,
     magic::Spell,
     people::{CALLINGS, PEOPLES},
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
@@ -90,6 +90,13 @@ pub struct Save {
     pub named_found: Vec<u8>,
     pub second_wind: bool,
     pub played: f32,
+    // Everything from here on came later. An old file is read with noughts in its place.
+    /// What the other hand holds, beside each of the two weapons.
+    pub off: [Option<u32>; 2],
+    /// Strange things lived through ([`super::omen`]).
+    pub deeds: Vec<u8>,
+    /// How often the shelves were filled again for gold.
+    pub stocked: u32,
 }
 
 impl Save {
@@ -103,16 +110,16 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0,
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0,
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
             save.hands[hand] = Some(id);
         }
-        for slot in [Slot::Shield, Slot::Coat] {
-            let id = save.gain(What::Worn(slot), 0, Vec::new(), None);
-            save.worn[slot as usize] = Some(id);
-        }
+        let coat = save.gain(What::Worn(Slot::Coat), 0, Vec::new(), None);
+        save.worn[Slot::Coat as usize] = Some(coat);
+        let off = save.gain(facts.off, 0, Vec::new(), None);
+        save.off = [Some(off); 2];
         save.uses[Use::Tonic as usize] = 3;
         save.uses[Use::Oil as usize] = 1;
         for thing in &mut save.pack {
@@ -148,18 +155,57 @@ impl Save {
     }
 
     pub fn is_on(&self, id: u32) -> bool {
-        self.hands.iter().chain(&self.worn).chain(&self.charms).any(|on| *on == Some(id))
+        self.hands.iter().chain(&self.off).chain(&self.worn).chain(&self.charms).any(|on| *on == Some(id))
     }
 
     pub fn arm(&self) -> Option<&Thing> {
         self.thing(self.hands[usize::from(self.hand) % 2]?)
     }
 
+    /// What the other hand holds, if it is free to.
+    pub fn other(&self) -> Option<&Thing> {
+        if let Some(What::Arm(w)) = self.arm().map(|a| a.what) && w.facts().two_hands {
+            return None;
+        }
+        let at = usize::from(self.hand) % 2;
+        self.thing(self.off[at]?).filter(|t| t.what.fits_off() && self.hands[at] != Some(t.id))
+    }
+
+    /// Puts a thing into one hand of one of the two sets. The hand it leaves gets what was
+    /// there, if that fits.
+    pub fn hold(&mut self, id: u32, set: usize, off: bool) -> bool {
+        let Some(what) = self.thing(id).map(|t| t.what) else { return false };
+        if off && !what.fits_off() || !off && !matches!(what, What::Arm(_)) {
+            return false;
+        }
+        let set = set % 2;
+        let old = if off { self.off[set] } else { self.hands[set] };
+        if matches!(what, What::Arm(_)) {
+            // One blade is in one hand. A shield can wait beside either.
+            for k in 0..2 {
+                if self.hands[k] == Some(id) {
+                    // Nobody goes down with nothing to strike with.
+                    let Some(other) = old.filter(|o| self.thing(*o).is_some_and(|t| matches!(t.what, What::Arm(_)))) else {
+                        if !off && k == set { return true }
+                        return false;
+                    };
+                    self.hands[k] = Some(other);
+                }
+                if self.off[k] == Some(id) {
+                    self.off[k] = old.filter(|o| self.thing(*o).is_some_and(|t| t.what.fits_off()));
+                }
+            }
+        }
+        if off { self.off[set] = Some(id) } else { self.hands[set] = Some(id) }
+        self.hand = set as u8;
+        true
+    }
+
     /// Puts it on, or takes it off if it is on. Weapons take the hand that is not in use
     /// only if the other is empty; charms push the oldest out.
     pub fn wear(&mut self, id: u32) {
         if self.is_on(id) {
-            for on in self.worn.iter_mut().chain(&mut self.charms) {
+            for on in self.worn.iter_mut().chain(&mut self.charms).chain(&mut self.off) {
                 if *on == Some(id) {
                     *on = None;
                 }
@@ -177,6 +223,7 @@ impl Save {
                 self.hands[hand] = Some(id);
                 self.hand = hand as u8;
             }
+            What::Worn(Slot::Shield) | What::Held(_) => self.off[usize::from(self.hand) % 2] = Some(id),
             What::Worn(slot) => self.worn[slot as usize] = Some(id),
             What::Charm(kind) => {
                 // Never two of the same.
@@ -203,8 +250,8 @@ impl Save {
                 sum.add(skill.perks);
             }
         }
-        let on = self.worn.iter().chain(&self.charms).chain([&self.hands[usize::from(self.hand) % 2]]);
-        for thing in on.flatten().filter_map(|id| self.thing(*id)) {
+        let on = self.worn.iter().chain(&self.charms).flatten().filter_map(|id| self.thing(*id));
+        for thing in on.chain(self.arm()).chain(self.other()) {
             sum.add(&thing.perks());
         }
         sum
@@ -324,9 +371,13 @@ impl Save {
         let what = if rng.chance(0.42) {
             // Half the time something for the hands they have.
             let own = self.hands.iter().flatten().filter_map(|id| self.thing(*id)).map(|t| t.what).collect::<Vec<_>>();
-            if rng.chance(0.45) && !own.is_empty() { own[rng.below(own.len())] } else { What::Arm(crate::data::arms::Weapon::ALL[rng.below(12)]) }
+            if rng.chance(0.45) && !own.is_empty() { own[rng.below(own.len())] } else { What::Arm(crate::data::arms::Weapon::ALL[rng.below(crate::data::arms::Weapon::ALL.len())]) }
         } else {
-            What::Worn(Slot::ALL[rng.below(5)])
+            match rng.below(12) {
+                0 | 1 => What::Worn(Slot::Shield),
+                2..=4 => What::Held(Held::ALL[rng.below(5)]),
+                n => What::Worn(Slot::ALL[1 + n % 4]),
+            }
         };
         let mut traits = Vec::new();
         for share in [0.62, 0.34, 0.16] {
@@ -373,10 +424,22 @@ impl Save {
     pub fn read(dir: &Path, slot: usize) -> Option<Self> {
         let bytes = std::fs::read(Self::path(dir, slot)).ok()?;
         let (version, rest) = bytes.split_at_checked(4)?;
-        if version != VERSION.to_le_bytes() {
+        let version = u32::from_le_bytes(version.try_into().ok()?);
+        if !(1..=VERSION).contains(&version) {
             return None;
         }
-        let save: Self = bincode::deserialize(rest).ok()?;
+        // What came after is nought: an empty hand, an empty list, a zero.
+        let mut rest = rest.to_vec();
+        if version < VERSION {
+            rest.extend([0; 64]);
+        }
+        let mut save: Self = bincode::deserialize(&rest).ok()?;
+        if version < 2 {
+            // The shield was worn. Now it is held, beside either weapon.
+            save.off = [save.worn[0].take(); 2];
+        }
+        save.uses.resize(Use::ALL.len(), 0);
+        save.skills.resize(SKILLS.len(), 0);
         save.is_whole().then_some(save)
     }
 
@@ -403,6 +466,7 @@ pub fn usual_life(level: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::arms::Weapon;
 
     #[test]
     fn a_delver_survives_the_file() {
@@ -416,6 +480,48 @@ mod tests {
         std::fs::write(Save::path(&dir, 1), b"nonsense").unwrap();
         assert_eq!(Save::read(&dir, 1), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_delver_from_before_the_other_hand_keeps_their_shield() {
+        let dir = std::env::temp_dir().join(format!("hush-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut save = Save::new("ROWAN", 1, 0, 9);
+        let shield = save.gain(What::Worn(Slot::Shield), 2, Vec::new(), None);
+        (save.worn[0], save.off) = (Some(shield), [None; 2]);
+        let mut bytes = 1u32.to_le_bytes().to_vec();
+        let all = bincode::serialize(&save).unwrap();
+        // Two empty hands, an empty list and a count: what the old file did not have.
+        bytes.extend(&all[..all.len() - 2 - 8 - 4]);
+        std::fs::write(Save::path(&dir, 0), bytes).unwrap();
+        let read = Save::read(&dir, 0).unwrap();
+        assert_eq!((read.off, read.worn[0]), ([Some(shield); 2], None));
+        assert_eq!(read.pack, save.pack);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn both_hands_hold_what_fits_them() {
+        let mut save = Save::new("A", 0, 0, 1);
+        let great = save.gain(What::Arm(Weapon::Greatblade), 0, Vec::new(), None);
+        let short = save.gain(What::Arm(Weapon::Shortsword), 0, vec![Trait(0)], None);
+        assert!(!save.hold(great, 0, true), "it takes both");
+        let might = save.sum().get(Perk::Might);
+        assert!(save.hold(short, 0, true));
+        assert_eq!(save.other().unwrap().id, short);
+        assert!(save.sum().get(Perk::Might) > might, "both hands count");
+        // A long weapon keeps the other hand, and what was there waits.
+        assert!(save.hold(great, 0, false));
+        assert!(save.other().is_none() && save.off[0] == Some(short));
+        // To the other set, and back: one blade is never in two hands.
+        assert!(save.hold(short, 1, false));
+        assert_eq!([save.hands, save.off].concat().iter().filter(|i| **i == Some(short)).count(), 1);
+        assert!(save.hands.iter().all(Option::is_some));
+        // The only weapon in a hand is not taken from it for nothing.
+        let shield = save.off[1].unwrap();
+        assert!(!save.hold(shield, 0, false));
+        assert!(!save.hold(short, 1, true));
+        assert!(save.arm().is_some());
     }
 
     #[test]

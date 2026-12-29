@@ -19,16 +19,14 @@ use std::{collections::HashMap, f32::consts::{PI, TAU}, sync::{Arc, LazyLock, Mu
 pub struct Outfit {
     pub seat: u8,
     pub weapon: Option<Weapon>,
-    pub shield: bool,
+    pub off: Option<What>,
     pub lit: bool,
 }
 
 impl Outfit {
     fn of(o: &Soul) -> Self {
         let weapon = o.save.hands[usize::from(o.save.hand) % 2].and_then(|id| o.save.thing(id)).and_then(|t| if let What::Arm(w) = t.what { Some(w) } else { None });
-        let two = weapon.is_some_and(|w| w.facts().two_hands);
-        let shield = o.save.worn[0].is_some() && !two;
-        Self { seat: o.id, weapon, shield, lit: o.save.lamp && o.save.oil > 0.0 }
+        Self { seat: o.id, weapon, off: o.save.other().map(|t| t.what), lit: o.save.lamp && o.save.oil > 0.0 }
     }
 }
 
@@ -43,7 +41,7 @@ fn dressed(fit: Outfit) -> Made {
     }
     all.insert(fit, None);
     std::thread::spawn(move || {
-        let rig = Arc::new(beings::delver(fit.seat, fit.weapon, fit.shield, fit.lit));
+        let rig = Arc::new(beings::delver(fit.seat, fit.weapon, fit.off, fit.lit));
         if let Ok(mut all) = DRESSED.lock() {
             all.insert(fit, Some(rig));
         }
@@ -186,7 +184,7 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
     p.set(HEAD, 0.05 + b.pitch * 0.45, (now * 0.5 + seed).sin() * 0.12 * (1.0 - pace), 0.0);
     let (la, ra) = (sin * 0.20 * pace, -sin * 0.26 * pace);
     // The lamp held a little out, the iron held low and ready.
-    p.arm(0, if f.fit.lit && !f.fit.shield { 0.62 } else { 0.34 } + la * 0.6 + breath * 0.02, 0.0, -0.14, 0.92 + la.max(0.0) * 0.4 + run * 0.3, 0.0);
+    p.arm(0, if f.fit.lit && f.fit.off.is_none() { 0.62 } else { 0.34 } + la * 0.6 + breath * 0.02, 0.0, -0.14, 0.92 + la.max(0.0) * 0.4 + run * 0.3, 0.0);
     p.arm(1, 0.36 + ra + breath * 0.03, 0.0, 0.14, 0.95 + ra.max(0.0) * 0.4 + run * 0.3, -0.10);
     p.fast = 15.0;
 
@@ -207,7 +205,7 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
         return p;
     }
     if b.blocking {
-        if f.fit.shield {
+        if f.fit.off.is_some() {
             p.arm(0, 1.20, -0.55, 0.10, 1.35, -0.2);
         } else {
             p.arm(0, 1.25, -0.35, 0.15, 1.30, -0.3);
@@ -218,8 +216,8 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
     }
     match b.now {
         Do::Strike { blow, heavy, .. } => {
-            let w = f.fit.weapon.unwrap_or(Weapon::Sword).facts();
-            let mv = if heavy { &w.heavy } else { &w.string[blow % w.string.len()] };
+            let made = o.save.swing(blow, heavy);
+            let (w, mv) = (made.weapon.facts(), made.blow);
             let wind = (w.wind * mv.wind).max(0.06);
             let rest = (w.rest * mv.rest).max(0.08);
             let back = smooth(b.t / (wind * 0.62));

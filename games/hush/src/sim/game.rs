@@ -60,6 +60,8 @@ pub enum Snd {
     Wind, Now, Grab, Slam, Throw, Bell, Knell, Fire, Frost, Light, Heal, Ward, Blink, Drink, Gold, Find, Chest, Urn, Door, Gate, Locked, Secret,
     Lever, Spring, Snare, Water, Wake, FoeDie, LordWake, LordPart, LordDie, Level, Learn, Move, Accept, Back, Buy, Deny, Sleep, Fall, Talk, Lamp, LampOut, Draft,
     LowBell, MidBell, HighBell,
+    /// The other weapon comes round.
+    Draw,
 }
 
 impl Input {

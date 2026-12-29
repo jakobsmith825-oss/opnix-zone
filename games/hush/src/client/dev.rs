@@ -93,6 +93,16 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             let id = save.gain(What::Arm(Weapon::Sword), 1, Vec::new(), None);
             save.wear(id);
         }
+        // `HUSH_OFF`: what the other hand holds: a weapon, a shield, or nothing.
+        if let Ok(off) = std::env::var("HUSH_OFF").map(|o| o.to_uppercase()) {
+            let what = Weapon::ALL.into_iter().find(|w| w.facts().name.replace(' ', "") == off).map(What::Arm)
+                .or_else(|| crate::data::gear::Held::ALL.into_iter().find(|h| h.name().replace(' ', "") == off).map(What::Held));
+            save.off = [None; 2];
+            if let Some(what) = what {
+                let id = save.gain(what, 1, Vec::new(), None);
+                save.hold(id, usize::from(save.hand), true);
+            }
+        }
         if name == "guest" {
             // `HUSH_SCENE=host:4` in one window and `guest` in another, on one machine.
             save.name = "TOBIAS".into();

@@ -11,7 +11,7 @@ use crate::data::{
     charms::CHARMS,
     events::{Cost, EVENTS},
     foes::Kind,
-    gear::{Slot, Thing, Trait, Use, What},
+    gear::{Held, Slot, Thing, Trait, Use, What},
     magic::Spell,
     people::{CALLINGS, PEOPLES},
     perks::Perk,
@@ -77,6 +77,8 @@ pub enum Page {
     Party,
     Help,
     Credits,
+    /// Which hand is to have it.
+    Hold(u32),
 }
 
 /// What comes when a speech is over.
@@ -129,6 +131,7 @@ pub enum Icon {
     Charm(u8),
     Use(Use),
     Spell(Spell),
+    Held(Held),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -188,12 +191,17 @@ fn row(text: impl Into<String>) -> Row {
     Row { text: text.into(), ..Row::default() }
 }
 
-fn thing_row(save: &Save, t: &Thing) -> Row {
-    let icon = match t.what {
+pub fn icon_of(t: &Thing) -> Icon {
+    match t.what {
         What::Arm(w) => Icon::Arm(w),
         What::Worn(s) => Icon::Worn(s),
         What::Charm(c) => Icon::Charm(c),
-    };
+        What::Held(h) => Icon::Held(h),
+    }
+}
+
+fn thing_row(save: &Save, t: &Thing) -> Row {
+    let icon = icon_of(t);
     Row { text: t.name(), right: String::new(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, off: false }
 }
 
@@ -310,12 +318,12 @@ impl Game {
 
     fn cards(&self, tab: Tab) -> Vec<u32> {
         let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| match t.what {
-            What::Arm(_) => tab == Tab::Arms,
+            What::Arm(_) | What::Held(_) | What::Worn(Slot::Shield) => tab == Tab::Arms,
             What::Worn(_) => tab == Tab::Worn,
             What::Charm(_) => tab == Tab::Charms,
         }).collect();
         // What is on first, then by kind, then the best of each.
-        all.sort_by_key(|t| (!self.save.is_on(t.id), if let What::Worn(s) = t.what { s as u8 } else { 0 }, std::cmp::Reverse((t.strength() * 100.0) as i32), t.id));
+        all.sort_by_key(|t| (!self.save.is_on(t.id), match t.what { What::Worn(Slot::Shield) => 1, What::Held(_) => 2, What::Worn(s) => s as u8, _ => 0 }, std::cmp::Reverse((t.strength() * 100.0) as i32), t.id));
         all.iter().map(|t| t.id).collect()
     }
 
@@ -346,10 +354,12 @@ impl Game {
                 if f.element != Element::None {
                     out.push((f.element.name().into(), Tone::Gold));
                 }
-                if f.two_hands {
-                    out.push(("BOTH HANDS: NO SHIELD WITH IT".into(), Tone::Dim));
-                }
+                out.push((if f.two_hands { "BOTH HANDS" } else { "ONE HAND: EITHER OF THEM" }.into(), Tone::Gold));
                 self.save.arm()
+            }
+            What::Worn(Slot::Shield) | What::Held(_) => {
+                out.push(("FOR THE OTHER HAND".into(), Tone::Gold));
+                self.save.other()
             }
             What::Worn(slot) => self.save.worn[slot as usize].and_then(|id| self.save.thing(id)),
             What::Charm(_) => None,
@@ -451,6 +461,14 @@ impl Game {
                     v.detail.push((if t.harm() > 0.0 { format!("AFTER: {:.1} HARM A BLOW", better.harm()) } else { "EVERY SECOND STEP COUNTS AS A BETTER MAKE".into() }, Tone::Gold));
                 }
                 v.hint = "(A) PAY HIM   (B) BACK".into();
+            }
+            Page::Hold(id) => {
+                let Some(t) = save.thing(*id) else { return Some(v) };
+                v.title = t.name();
+                v.text = "TWO SETS, AND A HAND OR TWO IN EACH. CHANGE SETS IN THE MIDDLE OF A FIGHT.".into();
+                v.rows = self.hold_rows(*id).into_iter().map(|(r, _)| r).collect();
+                v.detail = self.detail(t);
+                v.hint = "(A) PUT IT THERE   (B) BACK".into();
             }
             Page::Rope => {
                 v.title = "THE STAIR".into();
@@ -589,7 +607,10 @@ impl Game {
                 v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)).collect();
                 v.detail = all.get(open.at).and_then(|id| save.thing(*id)).map_or_else(|| vec![("NOTHING YET.".into(), Tone::Dim)], |t| self.detail(t));
                 v.text = format!("{} OF {} CARRIED", save.pack.len(), super::save::PACK);
-                v.hint = format!("(A) {}   (X) KEEP   (LB)(RB) TURN THE PAGE", if tab == Tab::Arms { "TAKE IN HAND" } else { "PUT ON OR OFF" });
+                if tab == Tab::Arms {
+                    v.text = format!("{}   {}", self.set_name(0), self.set_name(1));
+                }
+                v.hint = format!("(A) {}   (X) KEEP   (LB)(RB) TURN THE PAGE", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
             }
             Tab::Supplies => {
                 v.shape = Shape::Grid(4);
@@ -936,11 +957,73 @@ impl Game {
                 self.sound(if ask.is_some() { Snd::Accept } else { Snd::Deny });
                 self.door_asks = ask;
             }
+            Page::Hold(id) if !alt => {
+                let Some((_, to)) = self.hold_rows(id).into_iter().nth(at) else { return };
+                let done = match to {
+                    Some((set, off)) => self.save.hold(id, set, off),
+                    None => {
+                        self.save.off.iter_mut().filter(|o| **o == Some(id)).for_each(|o| *o = None);
+                        true
+                    }
+                };
+                self.sound(if done { Snd::Draw } else { Snd::Deny });
+                if done {
+                    self.pages.pop();
+                    let to = self.cards(Tab::Arms).iter().position(|i| *i == id).unwrap_or(0);
+                    if let Some(open) = self.pages.last_mut().filter(|o| o.page == Page::Book(Tab::Arms)) {
+                        open.at = to;
+                    }
+                    self.body.string = 0;
+                    self.tally();
+                }
+            }
             Page::Credits | Page::Help if !alt => {
                 self.pages.pop();
             }
             _ => {}
         }
+    }
+
+    /// What a set is called: what is in each hand of it.
+    fn set_name(&self, set: usize) -> String {
+        let short = |id: Option<u32>| id.and_then(|id| self.save.thing(id)).map(|t| match t.what {
+            What::Arm(w) => w.facts().name,
+            What::Worn(_) => "SHIELD",
+            What::Held(h) => h.name(),
+            What::Charm(_) => "",
+        });
+        let long = self.save.hands[set].and_then(|id| self.save.thing(id)).is_some_and(|t| matches!(t.what, What::Arm(w) if w.facts().two_hands));
+        let mark = if usize::from(self.save.hand) % 2 == set { "NOW" } else { "THEN" };
+        match (short(self.save.hands[set]), short(self.save.off[set]).filter(|_| !long)) {
+            (Some(a), Some(b)) => format!("{mark}: {a} AND {b}"),
+            (Some(a), None) => format!("{mark}: {a}, BOTH HANDS"),
+            _ => format!("{mark}: NOTHING"),
+        }
+    }
+
+    /// The places a thing can go: which set, and whether it is the other hand of it. The
+    /// last takes it out again.
+    fn hold_rows(&self, id: u32) -> Vec<(Row, Option<(usize, bool)>)> {
+        let Some(t) = self.save.thing(id) else { return Vec::new() };
+        let is = |i: Option<u32>| i.and_then(|i| self.save.thing(i));
+        let mut rows = Vec::new();
+        for set in 0..2 {
+            let name = ["FIRST SET", "SECOND SET"][set];
+            let main = is(self.save.hands[set]);
+            if let What::Arm(w) = t.what {
+                let hand = if w.facts().two_hands { "BOTH HANDS" } else { "RIGHT HAND" };
+                rows.push((Row { right: main.map_or(String::new(), Thing::name), on: self.save.hands[set] == Some(id), ..row(format!("{name}, {hand}")) }, Some((set, false))));
+            }
+            if t.what.fits_off() {
+                let long = main.is_some_and(|m| matches!(m.what, What::Arm(w) if w.facts().two_hands));
+                let right = if long { "BOTH HANDS ARE FULL".into() } else { is(self.save.off[set]).map_or("NOTHING".into(), Thing::name) };
+                rows.push((Row { right, off: long || self.save.hands[set] == Some(id), on: self.save.off[set] == Some(id), ..row(format!("{name}, LEFT HAND")) }, Some((set, true))));
+            }
+        }
+        if self.save.off.contains(&Some(id)) {
+            rows.push((row("TAKE IT OUT OF THE LEFT HAND"), None));
+        }
+        rows
     }
 
     fn party_rows(&self) -> Vec<(Row, Option<DoorAsk>)> {
@@ -1019,6 +1102,14 @@ impl Game {
                         t.kept = !t.kept;
                     }
                     self.sound(Snd::Move);
+                    return;
+                }
+                if tab == Tab::Arms {
+                    if let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+                        t.fresh = false;
+                    }
+                    self.sound(Snd::Accept);
+                    self.open(Page::Hold(id));
                     return;
                 }
                 self.save.wear(id);

@@ -394,8 +394,19 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     slot(c, rx - 72, ry, Some(Icon::Use(u)), &label(Do::Item), &game.save.count(u).to_string(), game.save.count(u) == 0);
     let other = game.save.hands[usize::from(game.save.hand ^ 1) % 2].and_then(|id| game.save.thing(id));
     if let Some(crate::data::gear::What::Arm(o)) = other.map(|t| t.what) {
-        c.plate(rx + 12, ry - 28, 18, 16, SHADE, LINE);
-        icons::draw(c, rx + 15, ry - 26, 1, Icon::Arm(o));
+        // It is lit while it would come round with a blow of its own, and dark until it can again.
+        let y = ry - 28;
+        c.plate(rx + 12, y, 18, 16, SHADE, if b.flow > 0.0 { AMBER } else { LINE });
+        icons::draw(c, rx + 15, y + 2, 1, Icon::Arm(o));
+        if b.flow > 0.0 {
+            c.rect(rx + 10, y + 1, 1, (14.0 * b.flow / crate::sim::hero::FLOW) as i32, AMBER);
+        } else if b.flow_wait > 0.0 {
+            c.rect(rx + 13, y + 1, 16, (14.0 * b.flow_wait / crate::sim::hero::FLOW_WAIT) as i32, fade(BLACK, 0.6));
+        }
+    }
+    if let Some(o) = game.save.other() {
+        c.plate(rx - 8, ry - 28, 18, 16, SHADE, LINE);
+        icons::draw(c, rx - 5, ry - 26, 1, crate::sim::menu::icon_of(o));
     }
 
     small_map(s, game, now);
