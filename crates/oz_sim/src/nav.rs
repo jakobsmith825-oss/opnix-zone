@@ -50,6 +50,10 @@ pub struct Nav {
     /// Very large maps: a sparse web of waypoints, so a walk across the whole map is a search
     /// over a few thousand of them instead of a million half-metre cells.
     web: Option<Web>,
+    /// Nodes something put up during the match stands on (field works): no way through.
+    shut: Vec<bool>,
+    /// The boxes behind `shut`.
+    works: Vec<oz_core::collide::Aabb>,
 }
 
 /// Waypoints every [`WEB_CELL`] metres, each linked to the neighbours it can walk straight to.
@@ -178,7 +182,8 @@ impl Nav {
             }
         }
         start.push(floor.len() as u32);
-        let mut nav = Nav { half, side, start, floor, column, links: Vec::new(), region: Vec::new(), linked: Vec::new(), reach: Default::default(), web: None };
+        let mut nav = Nav { half, side, start, floor, column, links: Vec::new(), region: Vec::new(), linked: Vec::new(), reach: Default::default(), web: None, shut: Vec::new(), works: Vec::new() };
+        nav.shut = vec![false; nav.floor.len()];
         nav.region = nav.regions();
         for ladder in &map.ladders {
             let out = Vec3::new(ladder.out.x, 0.0, ladder.out.y);
@@ -248,8 +253,17 @@ impl Nav {
                 best.1
             })
             .collect();
-        let mut links = vec![0u8; node.len()];
-        for i in 0..node.len() {
+        let mut web = Web { side, links: vec![0u8; node.len()], node };
+        for i in 0..web.node.len() {
+            web.links[i] = self.web_links(&web, i);
+        }
+        web
+    }
+
+    /// Which neighbours waypoint `i` walks straight to.
+    fn web_links(&self, web: &Web, i: usize) -> u8 {
+        let (side, node) = (web.side, &web.node);
+        let mut links = 0;
             for (k, (dx, dz)) in NEIGHBOURS.iter().enumerate() {
                 let (x, z) = ((i % side) as i32 + dx, (i / side) as i32 + dz);
                 if node[i] == u32::MAX || x < 0 || z < 0 || x >= side as i32 || z >= side as i32 {
@@ -257,11 +271,51 @@ impl Nav {
                 }
                 let j = z as usize * side + x as usize;
                 if node[j] != u32::MAX && self.line_clear(self.center(node[i] as usize), self.center(node[j] as usize)) {
-                    links[i] |= 1 << k;
+                    links |= 1 << k;
+                }
+            }
+        links
+    }
+
+    /// Closes the ground these boxes stand on (and opens what the last lot did): walkers and
+    /// waypoints go round them.
+    pub fn shut_off(&mut self, works: Vec<oz_core::collide::Aabb>) {
+        let before = std::mem::replace(&mut self.works, works);
+        let after = std::mem::take(&mut self.works);
+        let mut touched: Vec<Vec2> = Vec::new();
+        for (boxes, shut) in [(&before, false), (&after, true)] {
+            for b in boxes.iter().filter(|b| shut || !after.contains(b)) {
+                touched.push(b.center.xz());
+                let r = ((b.reach().x.max(b.reach().z) + CLEARANCE) / CELL).ceil() as i32 + 1;
+                let Some(c) = self.column_at(b.center.xz()) else { continue };
+                let (cx, cz) = ((c % self.side) as i32, (c / self.side) as i32);
+                for (x, z) in (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| (cx + dx, cz + dz))) {
+                    if x < 0 || z < 0 || x >= self.side as i32 || z >= self.side as i32 {
+                        continue;
+                    }
+                    let column = z as usize * self.side + x as usize;
+                    for n in self.nodes(column) {
+                        let p = self.center(n);
+                        if b.touches(p.x, p.z, CLEARANCE) && b.bottom() < p.y + HEADROOM && b.top() > p.y + oz_core::collide::STEP {
+                            self.shut[n] = shut;
+                        }
+                    }
                 }
             }
         }
-        Web { side, node, links }
+        self.works = after;
+        if let Some(mut web) = self.web.take() {
+            for i in 0..web.node.len() {
+                if web.node[i] == u32::MAX {
+                    continue;
+                }
+                let p = self.center(web.node[i] as usize).xz();
+                if touched.iter().any(|t| t.distance_squared(p) < 12.0 * 12.0) {
+                    web.links[i] = if self.shut[web.node[i] as usize] { 0 } else { self.web_links(&web, i) };
+                }
+            }
+            self.web = Some(web);
+        }
     }
 
     /// The waypoint to join the web at from `p`: the nearest one it can walk straight to, else
@@ -295,7 +349,7 @@ impl Nav {
                 break;
             }
             let here = at(i);
-            for (_, (dx, dz)) in NEIGHBOURS.iter().enumerate().filter(|(k, _)| web.links[i] & (1 << k) != 0) {
+            for (dx, dz) in NEIGHBOURS.iter().enumerate().filter(|(k, _)| web.links[i] & (1 << k) != 0).map(|(_, n)| n) {
                 let j = (i as i32 + dz * web.side as i32 + dx) as usize;
                 let there = at(j);
                 // Uphill is slower going.
@@ -429,7 +483,7 @@ impl Nav {
 
     /// The node in `column` you can step to from height `from`, if any.
     fn step_into(&self, column: usize, from: f32) -> Option<usize> {
-        self.nodes(column).filter(|n| (self.floor[*n] - from).abs() <= MAX_RISE).min_by(|a, b| (self.floor[*a] - from).abs().total_cmp(&(self.floor[*b] - from).abs()))
+        self.nodes(column).filter(|n| !self.shut[*n] && (self.floor[*n] - from).abs() <= MAX_RISE).min_by(|a, b| (self.floor[*a] - from).abs().total_cmp(&(self.floor[*b] - from).abs()))
     }
 
     /// Can someone standing at `from` walk (and climb ladders) to stand right at `to`: a
@@ -467,7 +521,7 @@ impl Nav {
                     if x < 0 || z < 0 || x >= self.side as i32 || z >= self.side as i32 {
                         continue;
                     }
-                    for n in self.nodes(z as usize * self.side + x as usize) {
+                    for n in self.nodes(z as usize * self.side + x as usize).filter(|n| !self.shut[*n]) {
                         let s = score(n);
                         if best.is_none_or(|(bs, _)| s < bs) {
                             best = Some((s, n));

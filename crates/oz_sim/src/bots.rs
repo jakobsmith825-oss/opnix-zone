@@ -65,10 +65,10 @@ pub struct Bot {
     /// When the current plan runs out (match seconds).
     plan_until: f32,
     think: f32,
-    target: Option<Entity>,
+    pub(crate) target: Option<Entity>,
     /// Where the bot wants to go, and the path it is following there.
     goal: Vec3,
-    path: VecDeque<Vec3>,
+    pub(crate) path: VecDeque<Vec3>,
     routed_goal: Option<Vec3>,
     repath: f32,
     stuck: f32,
@@ -123,7 +123,7 @@ pub struct Bot {
     /// after it ducks out of sight.
     foe: Vec3,
     foe_stance: u8,
-    engaged_until: f32,
+    pub(crate) engaged_until: f32,
     /// A short look toward a local sound while moving or guarding.
     sound_check: Option<(Vec3, f32)>,
     next_sound_check: f32,
@@ -710,7 +710,7 @@ pub fn spawn_bot(commands: &mut Commands, ids: &mut NetIds, content: &Content, r
     let (Some(&primary), Some(&sidearm)) = (rng.0.pick(&primaries), sidearms.first()) else {
         return entity;
     };
-    let secondary = if !launchers.is_empty() && rng.0.chance(0.1) { launchers[rng.0.below(launchers.len())] } else { sidearm };
+    let secondary = if !launchers.is_empty() && rng.0.chance(if rules.battle { 0.3 } else { 0.1 }) { launchers[rng.0.below(launchers.len())] } else { sidearm };
     // Any perk but Second Chance: a downed bot does not fight on, so it would only lie there.
     let perks: Vec<u8> = (0..content.perks.len() as u8).filter(|i| content.perks[*i as usize].effect != oz_core::content::PerkEffect::SecondChance).collect();
     let perk = rng.0.pick(&perks).copied().unwrap_or(0);
@@ -1130,7 +1130,7 @@ fn closing_on_capture(bot: &Bot, team: u8, feet: Vec3, objective: &Objective) ->
 /// no objective, and the usual plans take over.
 #[allow(clippy::too_many_arguments)]
 fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: &Map, rng: &mut SimRng, bodies: &[Body], claims: &[u8], intel: Option<(Vec3, f32)>, attack_site: u8, now: f32) -> bool {
-    use crate::objective::{DEFUSE_REACH, NEUTRAL, POINT_RADIUS, bomb, kind};
+    use crate::objective::{DEFUSE_REACH, NEUTRAL, bomb, kind};
     bot.hold_use = false;
     if obj.kind == kind::NONE || obj.points.is_empty() || bot.sentry {
         return false;
@@ -1196,14 +1196,14 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
         let point = points[index].at;
         // Look out from the point toward trouble: the closest enemy, else the middle.
         let threat = closest_enemy(point).unwrap_or(middle);
-        if points[index].holds(feet) && distance(point) < POINT_RADIUS * 0.8 {
+        if points[index].holds(feet) && distance(point) < points[index].radius * 0.8 {
             let face = if threat.xz().distance(feet.xz()) > 1.0 { watch(feet, threat) } else { watch(point, feet) };
             bot.plan = Plan::Camp { face };
             let position = bot.camp_spot.map(|(_, cover, _)| cover).filter(|cover| points[index].holds(*cover)).unwrap_or(feet);
             go(bot, position, 1.5);
         } else {
             bot.plan = Plan::Hunt;
-            go(bot, around(point, if defend { POINT_RADIUS * 0.45 } else { 1.5 }), 2.0);
+            go(bot, around(point, if defend { points[index].radius * 0.45 } else { (points[index].radius * 0.3).max(1.5) }), 2.0);
         }
         return true;
     }
@@ -1345,7 +1345,7 @@ pub(crate) fn drive_bots(
     for (entity, bot, player, transform, input, health, ..) in &players {
         let at = transform.translation;
         player_spots[usize::from(player.id)] = Some((player.team, at));
-        if !health.alive() || rules.extract && state.extract.hidden(player.id) {
+        if !health.alive() || rules.extract && state.extract.hidden(player.id) || !crate::war::crew::exposed(&state, player.id) {
             continue;
         }
         fighters.push((entity, player.team, at, input.stance));

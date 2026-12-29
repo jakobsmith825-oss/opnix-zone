@@ -199,6 +199,9 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    #[serde(default)]
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -310,6 +313,8 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
 }

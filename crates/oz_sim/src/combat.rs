@@ -55,6 +55,17 @@ impl Hit {
     }
 }
 
+/// An explosion, for what is neither a player nor an enemy: field works and vehicles.
+#[derive(Event, Clone, Copy, Debug)]
+pub struct Burst {
+    pub at: Vec3,
+    pub radius: f32,
+    pub damage: f32,
+    /// Who set it off (255: nobody), and their team.
+    pub by: u8,
+    pub team: u8,
+}
+
 #[derive(Clone, Copy)]
 pub struct GridItem {
     pub entity: Entity,
@@ -197,7 +208,7 @@ pub fn ray_box(origin: Vec3, dir: Vec3, center: Vec3, half: Vec3, max: f32) -> O
 /// Everything that stands in a bullet's way besides the map itself: structures, doors, loose
 /// props, and the doors of a horde map nobody has paid for. (Not the boards on its windows:
 /// there are gaps to shoot through.)
-pub type Barriers = Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>)>;
+pub type Barriers = Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>, With<crate::war::vehicle::VehicleBody>)>;
 
 /// Could a shot from `a` reach `b`? Nothing solid in between: no wall, no rock, no shut door.
 /// Every bot, sentry and drone asks this before it takes someone for a target.
@@ -439,9 +450,9 @@ pub fn fly_projectiles(
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
     mut structures: Query<(&Transform, &Solid, &mut Health), (With<Structure>, Without<Projectile>, Without<Player>)>,
     bots: Query<(Entity, &Transform, &crate::player::PlayerInput), (With<crate::bots::Bot>, Without<Projectile>)>,
-    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
+    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>, With<crate::war::vehicle::VehicleBody>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
     mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    (mut fx, mut bursts): (EventWriter<FxEvent>, EventWriter<Burst>),
 ) {
     let dt = sim_dt(&time);
     let core = map.ground(map.core.x, map.core.y) + Vec3::Y * 1.5;
@@ -499,10 +510,11 @@ pub fn fly_projectiles(
                     .filter(|(_, health, player)| player.team != shot.team && health.alive())
                     .filter_map(|(target, _, player)| {
                         // The body, and the head on top of it (a flat throw at eye height
-                        // would otherwise pass over the body's sphere).
+                        // would otherwise pass over the body's sphere, a low one under it).
                         let body = ray_sphere(from, dir, target.translation + Vec3::Y, 0.6);
                         let head = ray_sphere(from, dir, target.translation + Vec3::Y * 1.6, 0.3);
-                        body.into_iter().chain(head).filter(|distance| *distance <= wall)
+                        let legs = ray_sphere(from, dir, target.translation + Vec3::Y * 0.35, 0.35);
+                        body.into_iter().chain(head).chain(legs).filter(|distance| *distance <= wall)
                             .min_by(|a, b| a.total_cmp(b))
                             .map(|distance| (player.id, distance))
                     })
@@ -550,6 +562,9 @@ pub fn fly_projectiles(
             continue;
         };
         commands.entity(entity).despawn();
+        if harmful && rules.battle {
+            bursts.write(Burst { at, radius: shot.splash.max(0.5), damage: shot.damage, by: shot.owner.unwrap_or(255), team: shot.team });
+        }
         match shot.effect {
             Impact::Blast if shot.splash > 0.0 => {
                 fx.write(FxEvent::Explosion { at, radius: shot.splash });
@@ -599,7 +614,7 @@ pub fn run_mines(
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
     mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    (mut fx, mut bursts): (EventWriter<FxEvent>, EventWriter<Burst>),
 ) {
     let dt = sim_dt(&time);
     for (entity, transform, mut mine) in &mut mines {
@@ -614,12 +629,14 @@ pub fn run_mines(
         }
         let at = transform.translation + Vec3::Y * 0.3;
         let player_near = players.iter().any(|(t, h, p)| p.team != mine.team && h.alive() && t.translation.distance(transform.translation) < 2.2);
-        let enemy_near = grid.nearest(at, 1.6, None).is_some();
+        let enemy_near = grid.nearest(at, 1.6, None).is_some()
+            || state.war.vehicles.iter().any(|v| v.team != mine.team && v.hp > 0.0 && v.crewed() && v.solid().closest(at).distance(at) < 1.2);
         if !player_near && !enemy_near {
             continue;
         }
         commands.entity(entity).despawn();
         fx.write(FxEvent::Explosion { at, radius: mine.radius });
+        bursts.write(Burst { at, radius: mine.radius, damage: mine.damage, by: mine.owner, team: mine.team });
         splash(&grid, &mut hits, at, mine.radius, mine.damage, Some(mine.owner), None);
         blast_players(&statics, &content, &mut state, &mut fx, &mut players, at, mine.radius, mine.damage, mine.team, mine.owner, None, false);
     }

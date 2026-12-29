@@ -676,11 +676,11 @@ pub fn run_versus(
                         (true, true) => state.next_map = coop_mode(&modes, state.next_mode).map_or(0, |def| state.next_map % coop_maps(def)),
                         _ => {}
                     }
-                    // Battlefield brings its own map, and leaves it behind.
+                    // Battlefield brings its own map; past it, the lobby's map is back.
                     if battle_mode(&modes, state.next_mode) {
                         state.next_map = BATTLE_MAP;
                     } else if state.next_map == BATTLE_MAP {
-                        state.next_map = 0;
+                        state.next_map = Some(map_choice(&rules)).filter(|map| *map != BATTLE_MAP).unwrap_or(0);
                     }
                     let coop_now = coop_mode(&modes, state.next_mode).is_some();
                     if coop_now {

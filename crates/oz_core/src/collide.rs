@@ -47,6 +47,13 @@ impl Aabb {
         Vec3::new(self.half.x * cos + self.half.z * sin, self.half.y, self.half.x * sin + self.half.z * cos)
     }
 
+    /// The point of the box nearest `p`.
+    pub fn closest(&self, p: Vec3) -> Vec3 {
+        let local = turned(p.xz() - self.center.xz(), -self.yaw).clamp(-self.half.xz(), self.half.xz());
+        let out = self.center.xz() + turned(local, self.yaw);
+        Vec3::new(out.x, p.y.clamp(self.bottom(), self.top()), out.y)
+    }
+
     pub fn min(&self) -> Vec3 {
         self.center - self.reach()
     }
@@ -171,6 +178,7 @@ impl Ramp {
     }
 }
 
+#[derive(Clone)]
 pub struct StaticWorld {
     boxes: Vec<Aabb>,
     /// Under a ramp: not stood on (see [`Ramp`]).
@@ -221,6 +229,21 @@ impl StaticWorld {
         self.boxes.push(aabb);
         self.materials.push(material);
         self.covered.push(false);
+    }
+
+    /// Takes away every box from number `len` on: what was put up since (field works, say).
+    pub fn truncate(&mut self, len: usize) {
+        for (i, b) in self.boxes.iter().enumerate().skip(len) {
+            let (min, max) = (b.min(), b.max());
+            for z in self.coord(min.z)..=self.coord(max.z) {
+                for x in self.coord(min.x)..=self.coord(max.x) {
+                    self.cells[z * self.side + x].retain(|k| *k != i as u32);
+                }
+            }
+        }
+        self.boxes.truncate(len);
+        self.materials.truncate(len);
+        self.covered.truncate(len);
     }
 
     /// Adds a smooth slope to stand on (see [`Ramp`]), after the boxes it covers. A map

@@ -586,6 +586,10 @@ fn damage(
     if !health.alive() || state.phase == Phase::Lobby || (victim.protect > 0.0 && attacker.is_some()) {
         return false;
     }
+    // Behind armour, only losing the vehicle hurts (its seats are emptied first).
+    if !crate::war::crew::exposed(state, victim.id) {
+        return false;
+    }
     health.hp -= amount;
     victim.calm = 0.0;
     if impact {
@@ -1065,7 +1069,8 @@ pub fn separate_robots(
     time: Res<Time>,
     map: Res<Map>,
     statics: Res<Statics>,
-    mut robots: Query<(Entity, &mut Transform, &Health, Option<&Mover>, Has<crate::bots::Bot>, Has<LocalPlayer>), With<Player>>,
+    mut robots: Query<(Entity, &mut Transform, &Health, Option<&Mover>, Has<crate::bots::Bot>, Has<LocalPlayer>, &Player)>,
+    state: Res<MatchState>,
     mut bodies: Local<Vec<(Entity, Vec3)>>,
 ) {
     let dt = sim_dt(&time);
@@ -1073,9 +1078,9 @@ pub fn separate_robots(
         return;
     }
     bodies.clear();
-    bodies.extend(robots.iter().filter(|(_, _, h, ..)| h.alive()).map(|(e, t, ..)| (e, t.translation)));
-    for (entity, mut transform, health, mover, bot, local) in &mut robots {
-        if !(bot || local) || !health.alive() || mover.is_none_or(|m| m.vault.is_some() || m.climbing) {
+    bodies.extend(robots.iter().filter(|(_, _, h, .., p)| h.alive() && state.war.seat(p.id).is_none()).map(|(e, t, ..)| (e, t.translation)));
+    for (entity, mut transform, health, mover, bot, local, player) in &mut robots {
+        if state.war.seat(player.id).is_some() || !(bot || local) || !health.alive() || mover.is_none_or(|m| m.vault.is_some() || m.climbing) {
             continue;
         }
         let me = transform.translation;
@@ -1125,6 +1130,11 @@ pub fn move_players(
     let open = map.horde.as_ref().map(|layout| (layout, layout.open_zones(state.horde.doors)));
     let allowed = |to: Vec3| open.is_none_or(|(layout, open)| !map.in_cliff(to) && layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
     for (mut transform, mut input, mut mover, health, player, arsenal) in &mut players {
+        // In a vehicle: carried along (see `war::vehicle`).
+        if health.alive() && state.war.seat(player.id).is_some() {
+            continue;
+        }
+        let bogged = if state.war.in_wire(transform.translation).is_some() { 0.38 } else { 1.0 };
         // Legless robots crawl; one leg short, they cannot stand.
         if player.lost & limb::LEGS == limb::LEGS {
             input.stance = stance::PRONE;
@@ -1259,7 +1269,7 @@ pub fn move_players(
         } else {
             WALK_SPEED
         };
-        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost);
+        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost) * bogged;
         let step = Quat::from_rotation_y(input.yaw) * Vec3::new(wish.x, 0.0, -wish.y) * speed * dt;
         let height = stance::height(input.stance);
 
@@ -1514,7 +1524,9 @@ pub fn vitals(
                     player.protect = 1.15;
                 } else {
                     let enemies: Vec<Vec3> = fighters.iter().filter(|fighter| fighter.team != player.team).map(|fighter| fighter.at).collect();
-                    transform.translation = if rules.domination {
+                    transform.translation = if rules.battle {
+                        crate::war::respawn_at(&map, &statics, &state, player.team.min(1), player.id, &enemies)
+                    } else if rules.domination {
                         crate::objective::domination_spawn(&map, &statics, player.team, player.id, &state.obj.points, &enemies)
                     } else {
                         safest_spawn(&map, player.team, &enemies)

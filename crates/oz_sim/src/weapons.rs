@@ -302,7 +302,9 @@ pub fn fire_weapons(
         player.reload_held = reload_held;
         // Down, a sidearm still fires (see `revival::constrain_input`); nothing else does.
         let downed_unarmed = state.is_downed(player.id) && content.weapons.get(input.weapon as usize).is_none_or(|w| w.class != GunClass::Pistol);
-        if !health.alive() || downed_unarmed || state.over() || lobby {
+        // Hands on the wheel or on a mounted gun (see `war::vehicle::fire_guns`).
+        let crewing = state.war.seat(player.id).is_some_and(|(v, seat)| v.spec().seats[seat].gun != crate::war::vehicle::Gun::Own);
+        if !health.alive() || downed_unarmed || crewing || state.over() || lobby {
             // Killed with the pin out: the grenade drops at their feet and still goes off.
             if let Some(cooked) = player.cooking.take()
                 && !health.alive()
