@@ -19,6 +19,7 @@ use crate::{
     sound::{Fx, Sound},
     stage::{self, Stage},
     studio::{Id, Op, Place, Studio, Thing, units_of, wells},
+    tumble::{self, Air},
     things::{CELL, COLORS, GLOWS, Item, On, ROW, UNIT, UNIT_WIDE, What, find},
 };
 use bevy::{
@@ -28,13 +29,15 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use oz_rack::{Ctl, def::Param, face::Spot, modules};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far an arm reaches: generous, this is a game.
 const ARM: f32 = 2.6;
 const FAR: f32 = 9.0;
 const WALK: f32 = 2.3;
 const RUN: f32 = 4.6;
+/// How long the arm goes back for the furthest throw, in seconds.
+const WIND: f32 = 0.9;
 
 /// The end of a cable that is in a jack.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +55,24 @@ pub struct Carried {
     pub turn: f32,
     pub place: Option<Place>,
     pub at: Transform,
+    /// Which way over, on top of `turn`: only what is light can be turned like that.
+    pub tilt: Quat,
+    /// The arm goes back: since when. And the hand turns it: since when, and how far so far.
+    wind: Option<f32>,
+    spin: Option<(f32, f32)>,
+    when: f32,
+}
+
+impl Carried {
+    fn new(thing: Thing, id: Option<Id>, turn: f32, at: Transform) -> Self {
+        Self { thing, id, turn, place: None, at, tilt: Quat::IDENTITY, wind: None, spin: None, when: 0.0 }
+    }
+    fn way(&self) -> Quat {
+        self.tilt * Quat::from_rotation_y(self.turn)
+    }
+    fn tilted(&self) -> bool {
+        (self.tilt * Vec3::Y).y < 0.9999
+    }
 }
 
 #[derive(Default)]
@@ -179,7 +200,7 @@ pub fn along(studio: &Studio, id: Id) -> Vec<Id> {
     let Some(t) = studio.things.get(&id) else { return vec![] };
     let (Some(item), Some(base)) = (find(&t.key), reach::place(studio, id)) else { return vec![] };
     let mut out = studio.inside(id);
-    let Some(top) = item.top else { return out };
+    let Some(top) = item.top.filter(|_| t.lean.is_none()) else { return out };
     let back = base.compute_affine().inverse();
     let [w, _, d] = item.size;
     let on: Vec<Id> = studio
@@ -282,6 +303,7 @@ pub fn aim(studio: &Studio, item: &Item, from: Vec3, dir: Vec3, turn: f32, but: 
     }
     let size = studio.room.size;
     let [w, h, d] = item.size;
+    let with_it: Vec<Id> = but.into_iter().chain(but.into_iter().flat_map(|id| along(studio, id))).collect();
     let snap = |v: f32| if fine { v } else { (v * 20.0).round() / 20.0 };
     match item.on {
         On::Wall => {
@@ -294,7 +316,10 @@ pub fn aim(studio: &Studio, item: &Item, from: Vec3, dir: Vec3, turn: f32, but: 
             let long = if normal.x.abs() > 0.5 { size[2] } else { size[0] };
             let a = snap(p.dot(side)).clamp(-(long - w).max(0.0) * 0.5, (long - w).max(0.0) * 0.5);
             p = side * a + normal * p.dot(normal) + Vec3::Y * snap(p.y).clamp(h * 0.5, (size[1] - h * 0.5).max(h * 0.5));
-            with(Place::Room { at: p.to_array(), yaw: normal.x.atan2(normal.z) }, true)
+            let yaw = normal.x.atan2(normal.z);
+            let mut stands = reach::stand(p.to_array(), yaw);
+            let ok = tumble::make_room(studio, item, &mut stands, &with_it);
+            with(Place::Room { at: stands.translation.to_array(), yaw }, ok)
         }
         _ => {
             let up = item.on == On::Ceiling;
@@ -327,7 +352,12 @@ pub fn aim(studio: &Studio, item: &Item, from: Vec3, dir: Vec3, turn: f32, but: 
             let (s, c) = turn.sin_cos();
             let (ex, ez) = ((c.abs() * w + s.abs() * d) * 0.5, (s.abs() * w + c.abs() * d) * 0.5);
             let inside = |v: f32, room: f32, half: f32| snap(v).clamp(-(room * 0.5 - half).max(0.0), (room * 0.5 - half).max(0.0));
-            with(Place::Room { at: [inside(p.x, size[0], ex), y, inside(p.z, size[2], ez)], yaw: turn }, t < FAR)
+            let mut stands = reach::stand([inside(p.x, size[0], ex), y, inside(p.z, size[2], ez)], turn);
+            let was = stands.translation;
+            let clear = tumble::make_room(studio, item, &mut stands, &with_it);
+            // (Pushed over the edge of the table, it would hang in the air.)
+            let held = y < 0.01 || up || was == stands.translation || studio.things.iter().any(|(id, t)| !with_it.contains(id) && find(&t.key).zip(reach::place(studio, *id)).is_some_and(|(i, at)| { let q = at.compute_affine().inverse().transform_point3(stands.translation); i.top.is_some_and(|top| (q.y - top).abs() < 0.2) && q.x.abs() < i.size[0] * 0.5 && q.z.abs() < i.size[2] * 0.5 }));
+            with(Place::Room { at: stands.translation.to_array(), yaw: turn }, t < FAR && clear && held)
         }
     }
 }
@@ -383,7 +413,7 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
         }
     }
     // Looking: not while a knob is turned.
-    let held = matches!(me.grip, Grip::Knob { .. } | Grip::Air { .. });
+    let held = matches!(me.grip, Grip::Knob { .. } | Grip::Air { .. }) || matches!(&me.grip, Grip::Carry(c) if c.spin.is_some());
     if !busy && !held && me.desk.is_none() && (!me.free || mouse.pressed(MouseButton::Right)) {
         let k = 0.0022 * settings.mouse * (1.0 - 0.6 * me.zoom);
         me.yaw = (me.yaw + moved.delta.x * k).rem_euclid(TAU);
@@ -500,7 +530,7 @@ impl Me {
             return;
         }
         let turn = ((self.yaw / (PI / 12.0)).round() * (PI / 12.0)).rem_euclid(TAU);
-        self.grip = Grip::Carry(Box::new(Carried { thing: Thing::new(key, Place::Room { at: [0.0; 3], yaw: 0.0 }), id: None, turn: -turn, place: None, at: Transform::from_xyz(0.0, -50.0, 0.0) }));
+        self.grip = Grip::Carry(Box::new(Carried::new(Thing::new(key, Place::Room { at: [0.0; 3], yaw: 0.0 }), None, -turn, Transform::from_xyz(0.0, -50.0, 0.0))));
     }
 }
 
@@ -654,7 +684,7 @@ type Input<'w> = (Res<'w, ButtonInput<KeyCode>>, Res<'w, ButtonInput<MouseButton
 
 /// Everything done with the hands.
 #[allow(clippy::too_many_arguments)]
-pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>, reach: Res<Reach>, midi: Res<Midi>, mut me: ResMut<Me>, windows: Query<&Window, With<PrimaryWindow>>, eyes: Query<(&Camera, &GlobalTransform), With<crate::app::Eye>>, script: Option<Res<Script>>) {
+pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>, reach: Res<Reach>, midi: Res<Midi>, mut air: ResMut<Air>, mut me: ResMut<Me>, windows: Query<&Window, With<PrimaryWindow>>, eyes: Query<(&Camera, &GlobalTransform), With<crate::app::Eye>>, script: Option<Res<Script>>) {
     let (keys, mouse, moved, wheel) = input;
     let (me, session, sound) = (&mut *me, &mut *session, &mut *sound);
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -882,11 +912,107 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
             if tap(KeyCode::KeyV) {
                 c.thing.color = (c.thing.color + 1) % COLORS.len() as u8;
             }
-            let spot = aim(&session.studio, item, me.from, me.dir, c.turn, c.id, shift);
+            let dt = (me.clock - c.when).clamp(0.0, 0.05);
+            c.when = me.clock;
+            let small = tumble::light(item);
+            // Turned over: step by step, or freely with the right button held.
+            if small && tap(KeyCode::KeyX) {
+                let side = Quat::from_rotation_y((-me.yaw / FRAC_PI_2).round() * FRAC_PI_2) * Vec3::X;
+                c.tilt = (Quat::from_axis_angle(side, -FRAC_PI_2) * c.tilt).normalize();
+                sound.fx(Fx::Tick, None, 0.2);
+            }
+            if mouse.just_pressed(MouseButton::Right) {
+                c.spin = Some((me.clock, 0.0));
+            }
+            let mut back = tap(KeyCode::Escape);
+            if let Some((since, far)) = &mut c.spin {
+                let d = moved.delta;
+                *far += d.length();
+                if small && *far > 6.0 {
+                    let view = Quat::from_rotation_y(-me.yaw);
+                    c.tilt = (Quat::from_axis_angle(view * Vec3::X, d.y * 0.009) * Quat::from_rotation_y(d.x * 0.009) * c.tilt).normalize();
+                }
+                if !mouse.pressed(MouseButton::Right) {
+                    back |= *far <= 6.0 && me.clock - *since < 0.4;
+                    c.spin = None;
+                }
+            }
+            let mut spot = aim(&session.studio, item, me.from, me.dir, c.turn, c.id, shift);
+            // (What is held in one hand is only put down where the hand gets to.)
+            if small && spot.as_ref().is_some_and(|s| s.1.translation.distance(me.from) > ARM) || c.spin.is_some_and(|s| s.1 > 6.0) || c.wind.is_some() {
+                spot = None;
+            }
+            if let Some(s) = spot.as_mut().filter(|_| c.tilted()) {
+                // As high as it takes for its lowest corner to touch.
+                let way = c.way();
+                let (lo, hi) = reach::box_of(item);
+                let low = (0..8).map(|n| (way * Vec3::new(if n & 1 == 0 { lo.x } else { hi.x }, if n & 2 == 0 { lo.y } else { hi.y }, if n & 4 == 0 { lo.z } else { hi.z })).y).fold(f32::MAX, f32::min);
+                let mid = way * Vec3::Y * (hi.y * 0.5);
+                s.1.translation += Vec3::new(-mid.x, -low, -mid.z);
+                s.1.rotation = way;
+            }
             c.place = spot.as_ref().filter(|s| s.2).map(|s| s.0);
-            c.at = spot.map_or(Transform::from_translation(me.from + me.dir * 1.5 - Vec3::Y * 0.3).with_rotation(Quat::from_rotation_y(c.turn)), |s| s.1);
-            if mouse.just_pressed(MouseButton::Right) || tap(KeyCode::Escape) {
+            let to = match spot {
+                Some(s) => s.1,
+                None if small => {
+                    let pull = c.wind.map_or(0.0, |w| ((me.clock - w) / WIND).min(1.0));
+                    let mut but: Vec<Id> = c.id.into_iter().collect();
+                    but.extend(c.id.into_iter().flat_map(|id| along(&session.studio, id)));
+                    let solids = tumble::world(&session.studio, &but);
+                    let r = Vec3::from(item.size).length() * 0.5;
+                    let dir = me.dir;
+                    let far = (0.62 + r - 0.2 * pull).min(tumble::ray(&solids, me.from, dir) - r * 0.7).max(0.3);
+                    let side = Quat::from_rotation_y(-me.yaw) * Vec3::X;
+                    let mid = tumble::clear(&session.studio, &solids, item, c.way(), me.from + dir * far + side * 0.14 - Vec3::Y * (0.12 - 0.12 * pull));
+                    Transform::from_translation(mid - c.way() * Vec3::Y * item.size[1] * 0.5).with_rotation(c.way())
+                }
+                None => Transform::from_translation(me.from + me.dir * 1.5 - Vec3::Y * 0.3).with_rotation(Quat::from_rotation_y(c.turn)),
+            };
+            // It has some weight: the hand is there first.
+            let k = if c.at.translation.y < -20.0 || script.is_some() && dt == 0.0 { 1.0 } else { 1.0 - (-dt * if small { 20.0 } else { 14.0 }).exp() };
+            c.at = Transform { translation: c.at.translation.lerp(to.translation, k), rotation: c.at.rotation.slerp(to.rotation, k), ..to };
+            if back {
                 sound.fx(Fx::Pop, None, 0.3);
+                return;
+            }
+            // Let go of: thrown with F, the longer it is held the further; dropped with G.
+            if small && tap(KeyCode::KeyF) {
+                c.wind = Some(me.clock);
+            }
+            let thrown = c.wind.filter(|_| !keys.pressed(KeyCode::KeyF)).map(|w| ((me.clock - w) / WIND).clamp(0.12, 1.0));
+            let drop = small && (tap(KeyCode::KeyG) || down && c.place.is_none());
+            if thrown.is_some() || drop || down && small && c.tilted() {
+                let (speed, spin) = match thrown {
+                    Some(t) => {
+                        let bulk = (1.15 - Vec3::from(item.size).length() * 0.6).clamp(0.45, 1.0);
+                        let side = Quat::from_rotation_y(-me.yaw) * Vec3::X;
+                        (me.dir * (1.5 + 8.0 * t) * bulk + Vec3::Y * 1.2, side * -(2.0 + 6.0 * t) + me.dir * 1.5)
+                    }
+                    None => (Vec3::ZERO, Vec3::ZERO),
+                };
+                let id = match c.id {
+                    Some(id) => {
+                        if c.thing.color != session.studio.things.get(&id).map_or(0, |t| t.color) {
+                            session.act_kept(vec![Op::Paint { id, color: c.thing.color }], sound);
+                        }
+                        id
+                    }
+                    None => {
+                        let id = session.new_id();
+                        let [w, h, d] = session.studio.room.size;
+                        let at = c.at.translation.clamp(Vec3::new(-w * 0.5, 0.0, -d * 0.5), Vec3::new(w * 0.5, h, d * 0.5));
+                        if !session.act_kept(vec![Op::Add { id, thing: Thing { place: Place::Room { at: at.to_array(), yaw: c.turn }, ..c.thing.clone() } }], sound) {
+                            return;
+                        }
+                        id
+                    }
+                };
+                tumble::let_fly(&mut air, id, item, &c.at, speed, spin, session, sound);
+                if let Some(t) = thrown { sound.fx(Fx::Whoosh, None, 0.3 + 0.5 * t) }
+                if c.id.is_none() && shift {
+                    c.wind = None;
+                    me.grip = Grip::Carry(c);
+                }
                 return;
             }
             if down {
@@ -895,7 +1021,7 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
                         What::Module(_) => "MODULES GO IN A RACK: POINT AT AN EMPTY PLACE IN ONE",
                         What::Unit(_) => "THIS GOES IN A 19 INCH RACK: POINT AT AN EMPTY PLACE IN ONE",
                         _ if item.key == "tape" => "THERE IS A CASSETTE IN IT ALREADY: TAKE THAT OUT FIRST",
-                        _ => "NOT THERE",
+                        _ => "NO ROOM FOR IT THERE",
                     }.into());
                     me.grip = Grip::Carry(c);
                     return;
@@ -1135,7 +1261,7 @@ fn pick_up(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) {
     let at = reach::place(&session.studio, id).unwrap_or_default();
     sound.fx(if matches!(thing.place, Place::Rack { .. }) { Fx::Clunk } else { Fx::Lift }, Some(at.translation), 0.5);
     let turn = match thing.place { Place::Room { yaw, .. } => yaw, _ => -me.yaw };
-    me.grip = Grip::Carry(Box::new(Carried { thing, id: Some(id), turn, place: None, at }));
+    me.grip = Grip::Carry(Box::new(Carried::new(thing, Some(id), turn, at)));
 }
 
 /// Turns gear round on its spot, or the rack it is in, to get at the plugs behind it.
@@ -1272,8 +1398,12 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         menu.open_board(id, &thing.words);
         return;
     }
-    if tap(KeyE) && !use_thing(me, id, session, sound) && keyboard(&thing.key).is_some() {
-        me.play = Some(id);
+    if tap(KeyE) && !use_thing(me, id, session, sound) {
+        if keyboard(&thing.key).is_some() {
+            me.play = Some(id);
+        } else if tumble::light(item) && item.module().is_none() {
+            return pick_up(me, id, session, sound);
+        }
     }
     if tap(KeyF) {
         if keyboard(&thing.key).is_some() {
@@ -1284,7 +1414,7 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         }
     }
     let build = tap(KeyG) || tap(KeyX) || tap(Delete) || tap(KeyV) || tap(KeyN);
-    if tap(KeyG) && thing.key == "tape" {
+    if tap(KeyG) && (thing.key == "tape" || tumble::light(item) && item.module().is_none()) {
         return pick_up(me, id, session, sound);
     }
     if build && !session.may(2) {
@@ -1292,7 +1422,7 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         return;
     }
     let turn = match thing.place { Place::Room { yaw, .. } => yaw, _ => 0.0 };
-    let carried = |id: Option<Id>| Grip::Carry(Box::new(Carried { thing: thing.clone(), id, turn, place: None, at: reach::place(&session.studio, thing_id(id, target)).unwrap_or_default() }));
+    let carried = |id: Option<Id>| Grip::Carry(Box::new(Carried::new(Thing { lean: None, ..thing.clone() }, id, turn, reach::place(&session.studio, thing_id(id, target)).unwrap_or_default())));
     if tap(KeyG) {
         me.grip = carried(Some(id));
         sound.fx(Fx::Lift, None, 0.5);
@@ -1514,7 +1644,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
     let studio = &session.studio;
     if let Grip::Carry(c) = &me.grip {
         let item = find(&c.thing.key)?;
-        return Some((item.name.into(), if c.place.is_some() { "CLICK: PUT IT THERE   WHEEL: TURN   V: COLOUR   SHIFT: MORE THAN ONE   RIGHT CLICK: PUT BACK".into() } else if matches!(item.what, What::Module(_)) { "POINT AT AN EMPTY PLACE IN A RACK".into() } else if matches!(item.what, What::Unit(_)) { "POINT AT AN EMPTY PLACE IN A 19 INCH RACK".into() } else { "NOT THERE".into() }));
+        return Some((item.name.into(), if c.place.is_some() { if tumble::light(item) { "CLICK: PUT IT THERE   WHEEL, X: TURN   HOLD RIGHT: SPIN IT   HOLD F: THROW   G: DROP   V: COLOUR   ESC: PUT BACK" } else { "CLICK: PUT IT THERE   WHEEL: TURN   V: COLOUR   SHIFT: MORE THAN ONE   ESC: PUT BACK" }.into() } else if tumble::light(item) { "HOLD F: THROW, LONGER IS FURTHER   CLICK: DROP   HOLD RIGHT: SPIN IT   X: TIP IT OVER   ESC: PUT BACK".into() } else if matches!(item.what, What::Module(_)) { "POINT AT AN EMPTY PLACE IN A RACK".into() } else if matches!(item.what, What::Unit(_)) { "POINT AT AN EMPTY PLACE IN A 19 INCH RACK".into() } else { "NO ROOM FOR IT THERE".into() }));
     }
     let jack_name = |id: Id, spot: Spot| {
         let t = studio.things.get(&id)?;

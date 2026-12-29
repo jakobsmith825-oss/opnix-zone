@@ -3,6 +3,7 @@
 
 use crate::shared::{Say, Shared};
 use crate::things::{COLORS, GLOWS, On, What, find};
+use bevy::math::{EulerRot, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -29,6 +30,9 @@ pub struct Thing {
     pub on: bool,
     /// In the order the module lists them.
     pub params: Vec<f32>,
+    /// Which way it lies, when it does not stand upright: things get dropped.
+    #[serde(default)]
+    pub lean: Option<[f32; 4]>,
     /// What is written on it.
     #[serde(default)]
     pub words: String,
@@ -45,7 +49,7 @@ impl Thing {
     pub fn new(key: &str, place: Place) -> Self {
         let item = find(key);
         let params = item.and_then(|i| i.module()).map(|m| crate::reach::counts()[m].params.iter().map(|p| p.def).collect()).unwrap_or_default();
-        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params, words: String::new(), shared: crate::shared::new(key) }
+        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params, lean: None, words: String::new(), shared: crate::shared::new(key) }
     }
 }
 
@@ -111,6 +115,10 @@ pub enum Op {
     Add { id: Id, thing: Thing },
     Remove { id: Id },
     Move { id: Id, place: Place },
+    /// Where something that was let go of ended up, whichever way round.
+    Rest { id: Id, at: [f32; 3], turn: [f32; 4] },
+    /// On its way there, or in somebody's hand: only to be seen.
+    Fly { id: Id, who: u8, at: [f32; 3], turn: [f32; 4], speed: [f32; 3], spin: [f32; 3], held: bool },
     Paint { id: Id, color: u8 },
     Switch { id: Id, on: bool },
     Param { id: Id, index: u16, value: f32 },
@@ -132,7 +140,7 @@ pub enum Op {
 impl Op {
     /// Heard and gone: nothing to save, nothing to undo.
     pub fn fleeting(&self) -> bool {
-        matches!(self, Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Sit(_) | Say::Leave(_) | Say::Pass | Say::Play { .. } | Say::Frame(_) | Say::Hands { .. }, .. })
+        matches!(self, Op::Note { .. } | Op::Fly { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Sit(_) | Say::Leave(_) | Say::Pass | Say::Play { .. } | Say::Frame(_) | Say::Hands { .. }, .. })
     }
 }
 
@@ -155,6 +163,14 @@ impl Default for Studio {
 
 fn good(v: &[f32]) -> bool {
     v.iter().all(|x| x.is_finite() && x.abs() < 1000.0)
+}
+
+/// What puts something back the way it is now.
+fn back(id: Id, t: &Thing) -> Op {
+    match (t.place, t.lean) {
+        (Place::Room { at, .. }, Some(turn)) => Op::Rest { id, at, turn },
+        (place, _) => Op::Move { id, place },
+    }
 }
 
 fn tidy_words(words: &str) -> String {
@@ -236,6 +252,7 @@ impl Studio {
                 }
                 thing.color %= COLORS.len() as u8;
                 thing.words = tidy_words(&thing.words);
+                thing.lean = thing.lean.map(|l| Quat::from_array(l)).filter(|q| q.is_finite() && (0.5..2.0).contains(&q.length())).map(|q| q.normalize().to_array());
                 thing.shared = match thing.shared.take() { Some(s) => s.fixed(&thing.key).map(Box::new), None => crate::shared::new(&thing.key) };
                 thing.shared.iter_mut().for_each(|s| s.queue.clear());
                 self.things.insert(*id, thing);
@@ -254,10 +271,25 @@ impl Studio {
                 let Some(key) = self.things.get(id).map(|t| t.key.clone()) else { return false };
                 let ok = self.placeable(&key, place, Some(*id));
                 if ok && let Some(t) = self.things.get_mut(id) {
-                    t.place = *place;
+                    (t.place, t.lean) = (*place, None);
                 }
                 ok
             }
+            Op::Rest { id, at, turn } => {
+                let Some(key) = self.things.get(id).map(|t| t.key.clone()) else { return false };
+                let turn = Quat::from_array(*turn);
+                if !turn.is_finite() || !(0.5..2.0).contains(&turn.length()) || find(&key).is_none_or(|i| i.on != On::Floor) {
+                    return false;
+                }
+                let turn = turn.normalize();
+                let place = Place::Room { at: *at, yaw: turn.to_euler(EulerRot::YXZ).0 };
+                let ok = self.placeable(&key, &place, Some(*id));
+                if ok && let Some(t) = self.things.get_mut(id) {
+                    (t.place, t.lean) = (place, ((turn * Vec3::Y).y < 0.9999).then_some(turn.to_array()));
+                }
+                ok
+            }
+            Op::Fly { id, at, turn, speed, spin, .. } => good(at) && good(turn) && good(speed) && good(spin) && turn.iter().map(|t| t * t).sum::<f32>() > 0.2 && self.things.contains_key(id),
             Op::Paint { id, color } => self.things.get_mut(id).map(|t| t.color = color % COLORS.len() as u8).is_some(),
             Op::Switch { id, on } => self.things.get_mut(id).map(|t| t.on = *on).is_some(),
             Op::Write { id, words } => self.things.get_mut(id).map(|t| t.words = tidy_words(words)).is_some(),
@@ -354,7 +386,7 @@ impl Studio {
                 out.extend(self.cables.iter().filter(|(to, c)| all.contains(&to.0) || all.contains(&c.from.0)).map(|(to, c)| Op::Plug { from: c.from, to: *to, color: c.color }));
                 out
             }
-            Op::Move { id, .. } => old(id).map(|t| Op::Move { id: *id, place: t.place }).into_iter().collect(),
+            Op::Move { id, .. } | Op::Rest { id, .. } => old(id).map(|t| back(*id, t)).into_iter().collect(),
             Op::Paint { id, .. } => old(id).map(|t| Op::Paint { id: *id, color: t.color }).into_iter().collect(),
             Op::Switch { id, .. } => old(id).map(|t| Op::Switch { id: *id, on: t.on }).into_iter().collect(),
             Op::Write { id, .. } => old(id).map(|t| Op::Write { id: *id, words: t.words.clone() }).into_iter().collect(),
@@ -365,11 +397,11 @@ impl Studio {
             },
             Op::Room(_) => {
                 let mut out = vec![Op::Room(self.room.clone())];
-                out.extend(self.things.iter().filter(|(_, t)| matches!(t.place, Place::Room { .. })).map(|(id, t)| Op::Move { id: *id, place: t.place }));
+                out.extend(self.things.iter().filter(|(_, t)| matches!(t.place, Place::Room { .. })).map(|(id, t)| back(*id, t)));
                 out
             }
             Op::At { id, say } => old(id).and_then(|t| t.shared.as_ref()?.undo(say)).map(|say| Op::At { id: *id, say }).into_iter().collect(),
-            Op::Play { .. } | Op::Name(_) | Op::Note { .. } | Op::Near { .. } => vec![],
+            Op::Play { .. } | Op::Name(_) | Op::Note { .. } | Op::Fly { .. } | Op::Near { .. } => vec![],
         }
     }
 

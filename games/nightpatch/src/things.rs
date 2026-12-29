@@ -296,6 +296,8 @@ pub fn items() -> &'static [Item] {
             item("gong", "GONG", Fun, [0.9, 1.2, 0.5], 4).trick(),
             item("train", "TOY TRAIN", Fun, [1.0, 0.14, 1.0], 9).trick(),
             item("laptop", "LAPTOP", Fun, [0.33, 0.24, 0.25], 2),
+            item("ball", "BOUNCY BALL", Fun, [0.22, 0.22, 0.22], 9),
+            item("hoop", "HOOP", Walls, [0.7, 0.5, 0.52], 3).on(On::Wall),
             item("rubber_duck", "RUBBER DUCK", Fun, [0.1, 0.15, 0.14], 10).trick(),
             item("bear", "BEAR", Fun, [0.3, 0.44, 0.34], 5).trick(),
             item("gnome", "GNOME", Fun, [0.16, 0.36, 0.16], 9),

@@ -92,6 +92,8 @@ impl Setup {
             Some(Thing { key, place: Place::Room { at, yaw }, .. }) => (*at, *yaw, find(key).and_then(|i| i.top).unwrap_or(0.0)),
             _ => ([0.0; 3], 0.0, 0.0),
         };
+        // (The big desk has a shelf along its back.)
+        let top = if z < -0.22 && self.studio.things.get(&table).is_some_and(|t| t.key == "desk_big") { top + 0.145 } else { top };
         let (s, c) = yaw.sin_cos();
         self.add(Thing::new(key, Place::Room { at: [at[0] + x * c + z * s, at[1] + top, at[2] - x * s + z * c], yaw: yaw + turn.to_radians() }))
     }
@@ -479,7 +481,7 @@ pub fn big_room() -> Studio {
     s.put("amp_stack", [5.72, 0.0, -2.3], -90.0);
     let tweed = s.put("amp_tweed", [5.75, 0.0, -1.3], -90.0);
     s.put("amp_clean", [5.75, 0.0, -0.45], -90.0);
-    let deep = s.put("amp_bass", [5.72, 0.0, 0.5], -90.0);
+    let deep = s.put("amp_bass", [5.66, 0.0, 0.5], -90.0);
     s.put("amp_night", [5.72, 0.0, 1.45], -90.0);
     s.put("amp_spin", [5.65, 0.0, 2.4], -90.0);
     s.put("amp_cold", [5.75, 0.0, 3.3], -90.0);
@@ -538,11 +540,14 @@ pub fn big_room() -> Studio {
     s.song(computer, first_song);
 
     // For when the take is done.
-    s.put("games_table", [-1.0, 0.0, 2.3], 0.0);
-    s.put("bar_stool", [-1.0, 0.0, 3.15], 180.0);
-    s.put("bar_stool", [-1.0, 0.0, 1.45], 0.0);
+    s.put("games_table", [-2.55, 0.0, 2.2], 0.0);
+    s.put("bar_stool", [-2.55, 0.0, 3.05], 180.0);
+    s.put("bar_stool", [-2.55, 0.0, 1.35], 0.0);
     s.put("dartboard", [-5.98, 1.62, 2.75], 90.0);
-    s.put("arcade_duo", [-5.5, 0.0, 4.1], 115.0);
+    s.put("arcade_duo", [-5.5, 0.0, 3.82], 115.0);
+    // Something to throw, and somewhere to throw it.
+    s.put("hoop", [2.2, 2.15, 4.7], 180.0);
+    s.put("ball", [2.6, 0.0, 3.4], 0.0);
 
     // Rooms and echoes, on the sends.
     s.plug(desk, hall, "AUX 1 > LEFT", VIOLET);
@@ -567,8 +572,8 @@ pub fn big_room() -> Studio {
     s.on("lamp_desk", table, 1.08, -0.3, 200.0);
     s.on("lamp_salt", table, -1.08, -0.3, 0.0);
     let round = s.put("table_low", [3.2, 0.0, 4.2], 180.0);
-    s.on("boombox", round, 0.0, 0.0, 0.0);
-    s.on("tape_case", round, -0.38, 0.0, 0.0);
+    s.on("boombox", round, 0.15, 0.0, 0.0);
+    s.on("tape_case", round, -0.42, 0.0, 0.0);
     s.plug(desk, delay, "AUX 2 > LEFT", PINK);
     s.pair(delay, desk, LR, ["RET 2 L", "RET 2 R"], PINK);
     s.set(delay, &[("INPUT", 0.6)]);

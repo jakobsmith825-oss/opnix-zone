@@ -37,5 +37,6 @@ pub mod starts;
 pub mod studio;
 pub mod tables;
 pub mod together;
+pub mod tumble;
 pub mod things;
 pub mod ui;

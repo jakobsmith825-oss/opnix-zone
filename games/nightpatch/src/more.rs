@@ -371,6 +371,25 @@ pub fn build(s: &mut Shape, item: &Item, c: Vec3, g: Vec3) -> bool {
         "train" => { let r = 0.42; for k in 0..36 { let a = k as f32 / 36.0 * TAU; s.with(at(v(a.cos() * r, 0.006, a.sin() * r)) * turn(Vec3::Y, -a), |s| { s.slab(Wood, Vec3::ZERO, v(0.09, 0.01, 0.02), 0.002, hex(0x6b4a30)); }); } for q in [r - 0.024, r + 0.024] { s.tube(Metal, &(0..=48).map(|k| { let a = k as f32 / 48.0 * TAU; v(a.cos() * q, 0.015, a.sin() * q) }).collect::<Vec<_>>(), |_| 0.004, 6, steel); } s.ball(Matte, v(0.05, 0.0, 0.03), v(0.36, 0.2, 0.3), hex(0x4d7a3a)); for (x, z) in [(-0.12, -0.12), (0.18, -0.1), (-0.16, 0.12)] { s.stick(Wood, v(x, 0.0, z), v(x, 0.08, z), 0.007, hex(0x5b3a26)).lathe(Matte, v(x, 0.06, z), &[(0.05, 0.0), (0.0, 0.13)], 12, 0.0, hex(0x2f6b3c)); } }
         "trophy" => { s.slab(Wood, v(0.0, 0.03, 0.0), v(0.13, 0.06, 0.13), 0.006, black).lathe(Metal, v(0.0, 0.06, 0.0), &[(0.0, 0.0), (0.045, 0.0), (0.012, 0.03), (0.012, 0.08), (0.05, 0.11), (0.07, 0.2), (0.075, 0.22), (0.065, 0.21), (0.0, 0.12)], 34, 0.0, hex(0xe0b04a)); for x in [-1.0, 1.0] { s.tube(Metal, &(0..=12).map(|k| { let a = -1.3 + k as f32 / 12.0 * 2.6; v(x * (0.06 + a.cos() * 0.045), 0.215 + a.sin() * 0.05, 0.0) }).collect::<Vec<_>>(), |_| 0.005, 7, hex(0xe0b04a)); } }
         "gnome" => { s.lathe(Satin, Vec3::ZERO, &[(0.0, 0.0), (0.07, 0.0), (0.08, 0.05), (0.06, 0.15), (0.0, 0.17)], 26, 0.0, hex(0x3f6bff) * 0.7).ball(Satin, v(0.0, 0.19, 0.01), Vec3::splat(0.09), hex(0xe9c8a0)).lathe(Matte, v(0.0, 0.2, 0.0), &[(0.055, 0.0), (0.045, 0.04), (0.01, 0.15), (0.0, 0.16)], 24, 0.0, c).ball(Matte, v(0.0, 0.15, 0.04), v(0.09, 0.11, 0.05), white).ball(Satin, v(0.0, 0.19, 0.055), Vec3::splat(0.02), hex(0xd88a72)); for x in [-1.0, 1.0] { s.ball(Gloss, v(x * 0.02, 0.205, 0.05), Vec3::splat(0.009), black).slab(Satin, v(x * 0.035, 0.012, 0.05), v(0.045, 0.026, 0.07), 0.01, black).stick(Satin, v(x * 0.06, 0.13, 0.0), v(x * 0.03, 0.08, 0.07), 0.016, hex(0x3f6bff) * 0.7); } }
+        "ball" => {
+            s.ball(Satin, v(0.0, 0.11, 0.0), Vec3::splat(0.22), c);
+            for turn in [Quat::IDENTITY, Quat::from_rotation_y(FRAC_PI_2), Quat::from_rotation_x(FRAC_PI_2)] {
+                let ring: Vec<Vec3> = (0..=28).map(|k| { let a = k as f32 / 28.0 * TAU; v(0.0, 0.11, 0.0) + turn * v(a.cos(), a.sin(), 0.0) * 0.109 }).collect();
+                s.tube(Matte, &ring, |_| 0.003, 5, c * 0.15);
+            }
+        }
+        "hoop" => {
+            let (mid, r) = crate::tumble::RIM;
+            s.slab(Gloss, v(0.0, 0.025, 0.015), v(0.7, 0.45, 0.02), 0.006, c);
+            for (a, b) in [(v(0.0, 0.03, 0.026), v(0.26, 0.012, 0.002)), (v(0.0, -0.13, 0.026), v(0.26, 0.012, 0.002)), (v(-0.125, -0.05, 0.026), v(0.012, 0.17, 0.002)), (v(0.125, -0.05, 0.026), v(0.012, 0.17, 0.002))] { s.slab(Matte, a, b, 0.0, hex(0xff5a2a)); }
+            s.slab(Metal, v(0.0, mid.y, 0.06), v(0.1, 0.03, 0.09), 0.004, hex(0xff5a2a) * 0.7);
+            let ring = |k: f32, y: f32| (0..=28).map(|n| { let a = n as f32 / 28.0 * TAU; mid + v(a.cos() * k, y, a.sin() * k) }).collect::<Vec<_>>();
+            s.tube(Satin, &ring(r, 0.0), |_| 0.009, 8, hex(0xff5a2a));
+            for q in 0..14 {
+                let a = q as f32 / 14.0 * TAU;
+                for d in [-0.35, 0.35] { s.tube(Matte, &[mid + v(a.cos() * r, 0.0, a.sin() * r), mid + v((a + d).cos() * r * 0.78, -0.1, (a + d).sin() * r * 0.78), mid + v((a + d * 0.2).cos() * r * 0.62, -0.2, (a + d * 0.2).sin() * r * 0.62)], |_| 0.0022, 4, Vec3::splat(0.85)); }
+            }
+        }
         "rubber_duck" => { let y = hex(0xffd21f); s.ball(Gloss, v(0.0, 0.045, 0.0), v(0.1, 0.075, 0.13), y).ball(Gloss, v(0.0, 0.11, 0.035), Vec3::splat(0.075), y).slab(Gloss, v(0.0, 0.103, 0.078), v(0.035, 0.012, 0.03), 0.005, hex(0xff7a1f)).leaf(v(0.0, 0.055, -0.05), v(0.0, 0.8, -1.0), 0.05, 0.04, -0.2, y); for x in [-1.0, 1.0] { s.ball(Gloss, v(x * 0.024, 0.122, 0.063), Vec3::splat(0.011), black).ball(Gloss, v(x * 0.045, 0.055, -0.005), v(0.02, 0.045, 0.075), y * 0.9); } }
         "laptop" => { s.slab(Metal, v(0.0, 0.009, 0.0), v(0.33, 0.016, 0.23), 0.005, c).slab(Satin, v(0.0, 0.0175, -0.02), v(0.29, 0.002, 0.11), 0.0, black).slab(Metal, v(0.0, 0.0178, 0.075), v(0.1, 0.002, 0.06), 0.001, c * 0.8); for x in 0..13 { for z in 0..4 { s.slab(Satin, v((x as f32 - 6.0) * 0.0215, 0.02, -0.06 + z as f32 * 0.025), v(0.018, 0.003, 0.02), 0.001, hex(0x2a2c33)); } } s.with(at(v(0.0, 0.125, -0.117)) * turn(Vec3::X, -0.22), |s| { s.slab(Metal, Vec3::ZERO, v(0.33, 0.22, 0.007), 0.003, c); }); }
         "pizza" => { s.slab(Matte, v(0.0, 0.02, 0.0), v(w, 0.04, w), 0.003, hex(0xc9a877)).with(at(v(0.0, 0.04, -w * 0.5)) * turn(Vec3::X, -1.9), |s| { s.slab(Matte, v(0.0, 0.0, w * 0.5), v(w, 0.012, w), 0.003, hex(0xd2b184)); }); s.lathe(Matte, v(0.0, 0.041, 0.0), &[(w * 0.43, 0.0), (w * 0.44, 0.012), (w * 0.4, 0.016), (w * 0.38, 0.008), (0.0, 0.009)], 34, 0.0, hex(0xe0a850)); for k in 0..14 { let a = k as f32 * 2.4; let r = (k as f32 / 14.0).sqrt() * w * 0.34; s.rod(Satin, v(a.cos() * r, 0.05, a.sin() * r), 0.022, 0.004, hex(0xb8321f)); } }

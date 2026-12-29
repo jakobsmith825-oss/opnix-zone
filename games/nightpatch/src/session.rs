@@ -25,7 +25,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 27_680;
 /// Goes up when old and new games would not understand each other.
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 pub const MOST: usize = 8;
 /// What the local network is asked for.
 pub const GAME: &str = " NIGHTPATCH";
@@ -139,6 +139,8 @@ pub struct Session {
     pub held: HashMap<Id, [u64; 2]>,
     /// Notes since a computer last listened.
     pub heard: Vec<Op>,
+    /// Things that were thrown, or are being carried by somebody.
+    pub flung: Vec<Op>,
     pub standing: Standing,
     /// A studio has just been moved into.
     pub moved_in: bool,
@@ -161,7 +163,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            links: vec![], studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, heard: vec![], held: HashMap::default(), standing: Standing::Alone, moved_in: false,
+            links: vec![], studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, heard: vec![], flung: vec![], held: HashMap::default(), standing: Standing::Alone, moved_in: false,
             line: SyncCell::new(Line::Alone), next: 1, undo: vec![], redo: vec![], waiting: HashMap::default(), clock: 0.0, told_pose: 0.0, told_beat: 0.0, told_people: 0.0, steer: 0, code: None, invite: None, reply: None,
         }
     }
@@ -179,6 +181,8 @@ fn needs(op: &Op, studio: &Studio) -> u8 {
         Op::Move { id, .. } if studio.things.get(id).is_some_and(|t| t.key == "tape") => 1,
         // Neither is turning something round on its spot, to get at the plugs.
         Op::Move { id, place: crate::studio::Place::Room { at, .. } } if studio.things.get(id).is_some_and(|t| matches!(t.place, crate::studio::Place::Room { at: was, .. } if was == *at)) => 1,
+        // A mug may be thrown by anybody; gear only by those who may build.
+        Op::Rest { id, .. } | Op::Fly { id, .. } if studio.things.get(id).and_then(|t| crate::things::find(&t.key)).is_none_or(|i| crate::tumble::light(i) && i.module().is_none() || i.key == "tape") => 1,
         Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } | Op::Write { .. } | Op::At { .. } => 1,
         _ => 2,
     }
@@ -242,6 +246,7 @@ impl Session {
                     self.heard.push(op.clone());
                 }
             }
+            Op::Fly { .. } if self.flung.len() < 256 => self.flung.push(op.clone()),
             Op::Remove { id } => drop(self.held.remove(id)),
             _ => {}
         }
@@ -289,7 +294,7 @@ impl Session {
                         *self.waiting.entry((*id, *index)).or_insert(0) += 1;
                         self.take(&op, sound)
                     }
-                    Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } => self.take(&op, sound),
+                    Op::Note { .. } | Op::Fly { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } => self.take(&op, sound),
                     // The rest happens when the host says so.
                     _ => true,
                 }
@@ -727,7 +732,7 @@ impl Session {
                         None => {}
                     }
                 }
-                Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } if by == self.me => {}
+                Op::Note { .. } | Op::Fly { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_) | Say::Frame(_) | Say::Hands { .. }, .. } if by == self.me => {}
                 _ => drop(self.take(&op, sound)),
             },
             Down::No { knob } => match knob {

@@ -42,7 +42,8 @@ pub fn stand(at: [f32; 3], yaw: f32) -> Transform {
 /// Where a thing itself is (for a module: the middle of its panel).
 pub fn place(studio: &Studio, id: Id) -> Option<Transform> {
     let t = studio.things.get(&id)?;
-    place_of(studio, &t.key, &t.place)
+    let at = place_of(studio, &t.key, &t.place)?;
+    Some(match (t.lean, t.place) { (Some(turn), Place::Room { .. }) => at.with_rotation(Quat::from_array(turn)), _ => at })
 }
 
 pub fn place_of(studio: &Studio, key: &str, place: &Place) -> Option<Transform> {

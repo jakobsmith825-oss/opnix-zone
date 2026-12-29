@@ -45,6 +45,8 @@ pub enum Fx {
     Strum,
     Wave,
     Clap,
+    Bounce,
+    Whoosh,
 }
 
 /// One noise by itself.
@@ -73,6 +75,8 @@ fn noises(sr: f32) -> HashMap<Fx, Arc<[f32]>> {
         (Fx::Meow, make(0.5, &|t, _| { let f = 420.0 + 380.0 * (t * 6.0).sin().max(0.0); let v = tone(f, t); (v * 0.6 + (v * 3.0).sin() * 0.25) * (t * 14.0).min(1.0) * (-t * 5.0).exp() })),
         (Fx::Coffee, make(2.4, &|t, w| w * 0.12 * (t * 3.0).min(1.0) * ((2.4 - t) * 2.0).min(1.0) * (0.7 + 0.3 * tone(11.0, t)) + tone(98.0, t) * 0.12 * ((2.4 - t) * 2.0).min(1.0))),
         (Fx::Gong, make(5.0, &|t, w| { let k = |f: f32, d: f32, up: f32| tone(f, t) * (-t * d).exp() * (1.0 - (-t * up).exp()); (k(74.0, 0.5, 60.0) + k(121.3, 0.7, 30.0) * 0.8 + k(187.1, 0.9, 12.0) * 0.6 + k(263.7, 1.1, 6.0) * 0.5 + k(391.0, 1.5, 4.0) * 0.35 + k(547.9, 2.0, 3.0) * 0.22 + w * (-t * 40.0).exp() * 0.4) * 0.3 * ((5.0 - t) * 2.0).min(1.0) })),
+        (Fx::Bounce, make(0.2, &|t, w| tone(170.0 + 260.0 * (-t * 30.0).exp(), t) * (-t * 26.0).exp() * 0.8 * (t * 900.0).min(1.0) + w * (-t * 220.0).exp() * 0.15)),
+        (Fx::Whoosh, make(0.3, &|t, w| w * (t / 0.3 * std::f32::consts::PI).sin().powi(2) * 0.16)),
         (Fx::Quack, make(0.24, &|t, _| { let p = t * (640.0 - 900.0 * t); let v = (p.fract() * 2.0 - 1.0) * 0.6 + tone(1250.0, t) * (p.fract() * 2.0 - 1.0) * 0.6; v * (t * 90.0).min(1.0) * ((0.24 - t) * 18.0).clamp(0.0, 1.0) * 0.5 })),
         (Fx::Clunk, make(0.75, &|t, w| { let hit = |a: f32| if t > a { (tone(140.0, t - a) * 0.8 + w * 0.5) * (-(t - a) * 34.0).exp() } else { 0.0 }; hit(0.0) * 0.35 + hit(0.22) * 0.5 + hit(0.45) + hit(0.53) * 0.45 })),
         (Fx::Strum, make(2.2, &|t, _| [82.4f32, 123.5, 164.8, 207.7, 246.9, 329.6].iter().enumerate().map(|(k, f)| { let t = t - k as f32 * 0.022; if t < 0.0 { return 0.0 } (1..6).map(|h| tone(f * h as f32, t) * (-t * (1.5 + h as f32 * 1.4)).exp() / h as f32).sum::<f32>() }).sum::<f32>() * 0.11 * ((2.2 - t) * 3.0).min(1.0))),
@@ -328,7 +332,7 @@ impl Sound {
                 self.replan = true;
                 self.room(studio);
             }
-            Op::Move { id, .. } => {
+            Op::Move { id, .. } | Op::Rest { id, .. } => {
                 self.tape(*id, studio);
                 self.stand(*id, studio);
             }
@@ -345,6 +349,7 @@ impl Sound {
                     self.send(Cmd::Note { slot, note: Note { note: *note, on: *on, vel: *vel } });
                 }
             }
+            Op::Fly { .. } => {}
             Op::Near { id, near } => {
                 if let Some(slot) = self.patch.slot(*id) {
                     self.send(Cmd::Near { slot, near: *near });
