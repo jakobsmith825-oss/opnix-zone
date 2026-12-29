@@ -5181,6 +5181,12 @@ pub fn can_stand(
 Can a body of `height` with its feet at `feet` stand at (x, z)?
 
 ```rust
+pub fn afloat(map: &GameMap, statics: &StaticWorld, feet: Vec3) -> bool
+```
+
+Out of its depth: whoever came down in the sea (nobody walks in this far) has to swim.
+
+```rust
 pub fn depenetrate(
     map: &GameMap,
     statics: &StaticWorld,
