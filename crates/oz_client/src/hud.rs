@@ -72,6 +72,10 @@ const ORE: [Color; 3] = [Color::srgb(0.62, 0.65, 0.72), Color::srgb(0.90, 0.55, 
 pub struct Notices(Vec<(String, f32)>);
 
 impl Notices {
+    pub fn text(&self) -> String {
+        self.0.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
     pub fn push(&mut self, text: String) {
         self.0.retain(|(existing, _)| *existing != text);
         self.0.push((text, 5.0));
@@ -634,7 +638,7 @@ fn update_text(
     });
     if let Ok(mut visibility) = root.single_mut() {
         // Hidden while a kill cam plays: its letterbox carries what matters.
-        set(&mut *visibility, if matches!(*screen, Screen::None | Screen::Chat) && !killcam.playing() { Visibility::Inherited } else { Visibility::Hidden });
+        set(&mut *visibility, if matches!(*screen, Screen::None | Screen::Chat) && !killcam.playing() && !rules.forging { Visibility::Inherited } else { Visibility::Hidden });
     }
     // The HUD follows whoever the view does (a spectated player in first person).
     let pick = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten())
@@ -885,7 +889,8 @@ fn update_shapes(
         let on = match zone {
             Zone::Coop => !rules.pvp && !rules.horde,
             Zone::Beacon => state.objective_max > 0.0,
-            Zone::Versus => rules.pvp,
+            // Where players score for themselves, `custom_hud` says who is ahead.
+            Zone::Versus => rules.pvp && !rules.custom.as_ref().is_some_and(|v| v.tallied()),
             Zone::Reload => reload.is_some() && health.alive(),
         };
         set(&mut node.display, if on { Display::Flex } else { Display::None });

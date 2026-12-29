@@ -97,12 +97,13 @@ fn shade(fraction: f32, lost: bool) -> Color {
 
 fn doll(
     screen: Res<Screen>,
+    rules: Res<Rules>,
     players: Query<(&Player, &Health), With<LocalPlayer>>,
     mut root: Query<&mut Visibility, With<DollRoot>>,
     mut parts: Query<(&Doll, &mut BackgroundColor)>,
 ) {
     let Ok((player, health)) = players.single() else { return };
-    let shown = matches!(*screen, Screen::None | Screen::Chat) && health.alive();
+    let shown = matches!(*screen, Screen::None | Screen::Chat) && health.alive() && !rules.forging;
     if let Ok(mut visibility) = root.single_mut() {
         let wanted = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {

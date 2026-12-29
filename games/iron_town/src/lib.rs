@@ -185,6 +185,9 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
         extract: false,
         battle: false,
         run: Default::default(),
+        forge: None,
+        forging: false,
+        custom: None,
     }
 }
 
@@ -245,6 +248,27 @@ pub fn search_rules(seed: u64) -> Rules {
     Rules { team_revives: false, bomb: true, team_size: 4, score_limit: 4, ..deathmatch_rules(seed) }
 }
 
+/// Custom games: twelve games with every rule on a dial, on the game's own maps or on forged
+/// ones (see `oz_sim::custom`).
+pub fn custom_rules(seed: u64) -> Rules {
+    let mut rules = Rules { team_size: 4, ..deathmatch_rules(seed) };
+    oz_sim::custom::Variant::default().apply(&mut rules);
+    rules
+}
+
+/// Forge: build a map, alone or together, flying or on foot (see `oz_sim::forge`).
+pub fn forge_rules(seed: u64) -> Rules {
+    Rules {
+        forging: true,
+        no_bots: true,
+        team_revives: false,
+        team_size: 6,
+        score_limit: 0,
+        recipe: oz_core::forge::canvas(oz_core::worldgen::Layout::ProvingField),
+        ..deathmatch_rules(seed)
+    }
+}
+
 pub struct IronTownPlugin;
 
 impl Plugin for IronTownPlugin {
@@ -293,6 +317,20 @@ impl Plugin for IronTownPlugin {
                 blurb: "Two armies, one huge map. Take and hold its points, earn supplies for everything you do, and spend them on sandbags, bunkers, garrisons to spawn at, tanks and field perks. First to 600 wins.",
                 playable: true,
                 rules: battlefield_rules,
+                catalog,
+            },
+            ModeDef {
+                name: "CUSTOM GAME",
+                blurb: "Twelve games - flags, hills, infection, titans, races and more - and every rule yours to set. Play them on any map, or on one you forged.",
+                playable: true,
+                rules: custom_rules,
+                catalog,
+            },
+            ModeDef {
+                name: "FORGE",
+                blurb: "Build a map. Fly about as a WARDEN, place walls, ramps, cannons, teleporters and spawns, alone or with friends, then play on it.",
+                playable: true,
+                rules: forge_rules,
                 catalog,
             },
         ]));

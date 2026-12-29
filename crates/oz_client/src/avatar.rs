@@ -57,7 +57,10 @@ pub mod face {
 
 /// Team colours for the robot's casing and plates; 2 = neutral (menus).
 pub fn team_paint(team: u8) -> Paint {
-    [Paint::Teal, Paint::Coral, Paint::Bone][(team as usize).min(2)]
+    match team {
+        0..=2 => [Paint::Teal, Paint::Coral, Paint::Bone][team as usize],
+        solo => SOLO_PAINTS[(solo - 3) as usize % SOLO_PAINTS.len()],
+    }
 }
 
 /// Everything a robot looks like, for one team colour.
@@ -298,9 +301,10 @@ impl Plugin for AvatarPlugin {
         app.init_resource::<GunCache>()
             .add_systems(Startup, bake_robots)
             .add_systems(OnEnter(MatchPhase::Active), |mut cache: ResMut<GunCache>| cache.clear())
+            .add_systems(First, |mut commands: Commands, old: Query<Entity, With<Outgrown>>| old.iter().for_each(|body| commands.entity(body).try_despawn()))
             .add_systems(
                 Update,
-                ((attach_to_players, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
+                ((attach_to_players, change_colors, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
             );
     }
 }
@@ -391,8 +395,19 @@ pub fn team_light(team: u8) -> Paint {
     match team {
         0 => Paint::Aether,
         1 => Paint::Red,
-        _ => Paint::Glow,
+        2 => Paint::Glow,
+        // Everyone for themselves: a colour each, round and round.
+        solo => SOLO_LIGHTS[(solo - 3) as usize % SOLO_LIGHTS.len()],
     }
+}
+
+/// The colours of players who are a side of their own.
+const SOLO_LIGHTS: [Paint; 8] = [Paint::Aether, Paint::Red, Paint::Glow, Paint::Blue, Paint::Violet, Paint::Green, Paint::White, Paint::Spark];
+const SOLO_PAINTS: [Paint; 8] = [Paint::Teal, Paint::Coral, Paint::Gold, Paint::Navy, Paint::Purple, Paint::Leaf, Paint::Bone, Paint::Mustard];
+
+/// Which of the baked robots a team wears.
+pub(crate) fn look_of(team: u8) -> usize {
+    if team < 3 { team as usize } else { 3 + (team - 3) as usize % SOLO_LIGHTS.len() }
 }
 
 fn head_model(team: Paint, light: Paint) -> BlockModel {
@@ -489,7 +504,7 @@ fn shin_model(light: Paint) -> BlockModel {
 
 /// Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
 pub fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
-    let teams = (0..3u8)
+    let teams = (0..3 + SOLO_LIGHTS.len() as u8)
         .map(|team| {
             let paint = team_paint(team);
             let light = team_light(team);
@@ -540,7 +555,7 @@ fn joint(commands: &mut Commands, art: &Art, parent: Entity, at: Vec3, baked: Op
 
 /// Builds a robot under `root` and returns its rig. `gun` is placed in its hands.
 pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root: Entity, team: u8, gun: Option<&Baked>) -> Rig {
-    let m = &parts.teams[(team as usize).min(2)];
+    let m = &parts.teams[look_of(team)];
     commands.entity(root).insert(Visibility::Inherited);
     let body = joint(commands, art, root, Vec3::ZERO, None);
     let hips = joint(commands, art, body, Vec3::Y * HIP, Some(&m.hips));
@@ -677,6 +692,23 @@ fn attach_to_players(
         let mut rig = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
         rig.last_pos = transform.translation;
         commands.entity(entity).insert((rig, Pose::default(), PlayerRobot));
+    }
+}
+
+/// A body someone has changed out of.
+#[derive(Component)]
+struct Outgrown;
+
+/// Someone changed sides in the middle of a match (the infected do): a body in the new colour.
+fn change_colors(mut commands: Commands, art: Res<Art>, parts: Res<RobotParts>, players: Query<(Entity, &Player, &Transform, &Rig), (With<PlayerRobot>, Changed<Player>)>) {
+    for (entity, player, transform, rig) in &players {
+        if rig.team != player.team {
+            // Others may still be busy with the old one this frame: it goes at the next.
+            commands.entity(rig.body).insert((Outgrown, Visibility::Hidden));
+            let mut fresh = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
+            fresh.last_pos = transform.translation;
+            commands.entity(entity).insert(fresh);
+        }
     }
 }
 

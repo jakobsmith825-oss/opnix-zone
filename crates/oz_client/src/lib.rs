@@ -84,6 +84,9 @@ pub mod theater;
 pub mod tactical;
 pub mod tags;
 pub mod ui;
+pub mod custom_hud;
+pub mod custom_ui;
+pub mod forge;
 pub mod view;
 pub mod war;
 mod weapon_upgrades;
@@ -162,7 +165,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin));
+        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, custom_hud::CustomHudPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }
