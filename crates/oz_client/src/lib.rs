@@ -73,6 +73,7 @@ pub mod reconnect;
 pub mod retro;
 pub mod scene;
 pub mod settings;
+pub mod share_ui;
 pub mod shop_ui;
 pub mod showroom;
 pub mod spectate;
@@ -165,7 +166,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, custom_hud::CustomHudPlugin));
+        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, share_ui::ShareUiPlugin, custom_hud::CustomHudPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }

@@ -336,6 +336,7 @@ pub fn rules_for_mode(modes: &Modes, mode: u8, current: &Rules, humans: [usize; 
         }
     }
     rules.lobby_all_modes = current.lobby_all_modes;
+    rules.host_picks = current.host_picks;
     rules.difficulty = current.difficulty;
     rules.time_limit = current.time_limit;
     rules.no_bots = current.no_bots;
@@ -632,6 +633,32 @@ pub fn run_versus(
     }
     for order in orders.read() {
         if let PlayerCommand::Custom(wish) = &order.command {
+            if let CustomOrder::Bring(what) = wish {
+                if state.phase != Phase::Lobby || state.countdown > 0.0 || relaunch.0.is_some() {
+                    fx.write(FxEvent::tell(order.player, "NOT NOW: ONLY IN THE LOBBY, BEFORE THE COUNTDOWN"));
+                    continue;
+                }
+                if order.player != 0 && (rules.ranked || selected.ranked) {
+                    fx.write(FxEvent::tell(order.player, "NOT IN A RANKED MATCH"));
+                    continue;
+                }
+                if order.player != 0 && selected.host_picks {
+                    fx.write(FxEvent::tell(order.player, "THE HOST PICKS THE GAME HERE. SEND IT TO THEM INSTEAD."));
+                    continue;
+                }
+                let was_squad = one_squad(&modes, state.next_mode);
+                mode_settings.remember(&selected);
+                let Some(title) = bring(what, &modes, &mut state, &mut selected, humans_now(&players)) else { continue };
+                // (A co-op pick in between has rules that know nothing of this lobby.)
+                selected.lobby_all_modes = rules.lobby_all_modes;
+                deal_teams(false, was_squad, &map, &mut players);
+                if !planning {
+                    relaunch.0 = Some(selected.clone());
+                }
+                let who = state.roster.iter().find(|r| r.id == order.player).map_or("A SPECTATOR", |r| r.name.as_str());
+                fx.write(FxEvent::notice(format!("{who} PICKED {title}")));
+                continue;
+            }
             if order.player == 0 && relaunch.0.is_none() && state.countdown <= 0.0 {
                 relaunch.0 = custom_order(wish, &modes, &rules, &mut state, &mut selected, forged.as_deref());
             }
@@ -739,18 +766,7 @@ pub fn run_versus(
                     }
                     // The teams follow the mode at once: a co-op pick or a terrorist hunt puts
                     // every human on the squad, back to versus deals them out to both teams again.
-                    let squad_now = one_squad(&modes, state.next_mode);
-                    if squad_now != was_squad {
-                        let mut humans: Vec<_> = players.iter_mut().filter(|(.., bot)| bot.is_none()).collect();
-                        humans.sort_by_key(|(p, ..)| p.id);
-                        for (index, (player, _, transform, ..)) in humans.iter_mut().enumerate() {
-                            let team = if squad_now { 0 } else { (index % 2) as u8 };
-                            if player.team != team {
-                                player.team = team;
-                                transform.translation = crate::player::spawn_point(&map, player.id, Some(team));
-                            }
-                        }
-                    }
+                    deal_teams(one_squad(&modes, state.next_mode), was_squad, &map, &mut players);
                     state.change_in = SETTLE;
                 }
             }
@@ -799,6 +815,7 @@ pub fn run_versus(
                 selected.difficulty = BOT_SKILLS[at as usize].1;
             }
             LobbyAction::Bots if host && state.phase == Phase::Lobby => selected.no_bots = !selected.no_bots,
+            LobbyAction::HostPicks if host && state.phase == Phase::Lobby => selected.host_picks = !selected.host_picks,
             LobbyAction::Respawn(step) if host && state.phase == Phase::Lobby => {
                 selected.respawn_seconds = step_value(&RESPAWNS, selected.respawn_seconds, step);
             }
@@ -824,6 +841,7 @@ pub fn run_versus(
                 mode_settings.restore(&mut next, humans_now(&players));
                 next.team_size = next.team_size.min(COOP_SQUAD);
                 next.no_bots = selected.no_bots;
+                next.host_picks = selected.host_picks;
                 selected = next;
             }
         } else if state.change_in <= 0.0 {
@@ -866,7 +884,7 @@ pub fn run_versus(
             match next {
                 Some(next) if planning => {
                     state.team_size = next.team_size;
-                    selected = next;
+                    selected = Rules { host_picks: selected.host_picks, ..next };
                 }
                 Some(next) if next != *rules => relaunch.0 = Some(next),
                 _ => {
@@ -912,7 +930,7 @@ pub fn run_versus(
                 };
                 if let Some(coop) = coop {
                     let teams = players.iter().filter(|(.., bot)| bot.is_none()).map(|(p, ..)| (p.id, p.team)).collect();
-                    back.0 = Some(SavedLobby { rules: rules.clone(), pick: (state.next_mode, state.next_map), teams });
+                    back.0 = Some(SavedLobby { rules: Rules { host_picks: selected.host_picks, ..rules.clone() }, pick: (state.next_mode, state.next_map), teams });
                     relaunch.0 = Some(coop);
                 }
             } else if state.countdown <= 0.0 && planning && (selected.mode != rules.mode || selected.recipe != rules.recipe || selected.forge != rules.forge) {
@@ -1041,6 +1059,44 @@ pub fn run_versus(
     }
 }
 
+/// The teams follow the mode at once: a co-op pick or a terrorist hunt puts every human on the
+/// squad, back to versus deals them out to both teams again.
+fn deal_teams(squad: bool, was_squad: bool, map: &Map, players: &mut Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>) {
+    if squad == was_squad {
+        return;
+    }
+    let mut humans: Vec<_> = players.iter_mut().filter(|(.., bot)| bot.is_none()).collect();
+    humans.sort_by_key(|(p, ..)| p.id);
+    for (index, (player, _, transform, ..)) in humans.iter_mut().enumerate() {
+        let team = if squad { 0 } else { (index % 2) as u8 };
+        if player.team != team {
+            player.team = team;
+            transform.translation = crate::player::spawn_point(map, player.id, Some(team));
+        }
+    }
+}
+
+/// Puts a lobby on someone's own game or map, whatever mode it was on. Says what was picked.
+fn bring(what: &crate::share::Creation, modes: &Modes, state: &mut MatchState, selected: &mut Rules, humans: [usize; 2]) -> Option<String> {
+    let what = what.clone().sane()?;
+    let title = what.title();
+    // (Only where the game has custom games at all.)
+    let custom = modes.0.iter().position(|m| m.playable && (m.rules)(0).custom.is_some())?;
+    // A map alone is played in the mode the lobby is on, if that can be.
+    let stays = selected.mode == state.next_mode && if what.game.is_some() { selected.custom.is_some() } else { selected.takes_forge() };
+    if !stays {
+        *selected = rules_for_mode(modes, custom as u8, selected, humans)?;
+    }
+    crate::share::put_on(what, selected);
+    state.next_mode = selected.mode;
+    state.next_map = map_choice(selected);
+    state.team_size = selected.team_size;
+    state.team_revives = selected.team_revives;
+    state.reroll = false;
+    state.change_in = 0.0;
+    Some(title)
+}
+
 /// Carries out what the host asked for with [`CustomOrder`]. Returns rules to go to at once.
 fn custom_order(wish: &CustomOrder, modes: &Modes, rules: &Rules, state: &mut MatchState, selected: &mut Rules, forged: Option<&crate::forge::Forged>) -> Option<Rules> {
     let mode = |forging: bool| {
@@ -1083,6 +1139,7 @@ fn custom_order(wish: &CustomOrder, modes: &Modes, rules: &Rules, state: &mut Ma
             // Kept for the way back.
             next.custom = selected.custom.clone();
             next.lobby_all_modes = rules.lobby_all_modes;
+            next.host_picks = rules.host_picks;
             return Some(next);
         }
         CustomOrder::Play if rules.forging => {
@@ -1096,6 +1153,7 @@ fn custom_order(wish: &CustomOrder, modes: &Modes, rules: &Rules, state: &mut Ma
                 variant.apply(&mut next);
             }
             next.lobby_all_modes = rules.lobby_all_modes;
+            next.host_picks = rules.host_picks;
             return Some(next);
         }
         _ => {}
