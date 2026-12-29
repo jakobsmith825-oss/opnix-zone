@@ -19,6 +19,10 @@ use crate::data::{
 };
 use glam::Vec2;
 
+/// Two who hit the same reeling thing within so many seconds of each other hit so much harder.
+pub(super) const TOGETHER_WITHIN: f32 = 1.2;
+pub(super) const TOGETHER: f32 = 1.35;
+
 pub const WALK: f32 = 4.5;
 pub const RUN: f32 = 6.9;
 /// Metres round a heavy blow that [`Perk::Quake`] shakes, and round a hit that [`Perk::Thunder`] burns.
@@ -141,8 +145,6 @@ pub struct Body {
     pub art: f32,
     /// Seconds left of being angry about having been hurt ([`Perk::Spite`]).
     pub spite: f32,
-    /// The floor whose gift they have taken.
-    pub gifted: Option<u16>,
     /// Dodged into somebody, and not yet out of them.
     within: bool,
     asked: [f32; ASKS],
@@ -156,7 +158,7 @@ impl Body {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, winded: false, rose: None, max_life, max_spirit, max_breath,
             late: Input::default(), poised: false, now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
-            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, art: 0.0, spite: 0.0, gifted: None, within: false, asked: [9.0; ASKS], light_for: 0.0,
+            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, art: 0.0, spite: 0.0, within: false, asked: [9.0; ASKS], light_for: 0.0,
         }
     }
 
@@ -953,8 +955,17 @@ impl Game {
     }
 
     /// Foes standing near a place.
+    /// They hit the same reeling thing at the same moment, and it is felt.
+    pub(super) fn together_at(&mut self, at: Vec2, tall: f32) {
+        self.everyone(|g| g.stir(super::works::stirs::GREAT_HIT));
+        self.sound_at(Snd::Perfect, at);
+        self.fx.push(Fx::Chips { at, high: tall * 0.6, element: Element::Light, many: 26, from: Vec2::ZERO });
+        self.fx.push(Fx::Wave { at, radius: 2.4, element: Element::Light });
+        self.banner("", "TOGETHER.");
+    }
+
     pub fn near(&self, at: Vec2, radius: f32) -> Vec<usize> {
-        (0..self.foes.len()).filter(|i| self.foes[*i].solid() && self.foes[*i].at.distance(at) < radius + self.foes[*i].wide()).collect()
+        (0..self.foes.len()).filter(|i| self.foes[*i].solid() && !self.foes[*i].ally && self.foes[*i].at.distance(at) < radius + self.foes[*i].wide()).collect()
     }
 
     /// Those of them that nothing stands before.
@@ -1375,7 +1386,14 @@ impl Game {
             self.body.pace = -self.body.ahead() * 3.0;
             return 0.0;
         }
+        // Two of them on one that reels.
+        let together = !self.away && reeling && foe.sore != self.me && foe.struck < TOGETHER_WITHIN;
+        if together {
+            harm *= TOGETHER;
+            great = true;
+        }
         foe.wake();
+        foe.stirred_up();
         foe.smug = 0;
         foe.sore = self.me;
         // Many hands do not make it stagger the sooner.
@@ -1399,6 +1417,10 @@ impl Game {
             foe.shove += -to * (0.8 + shake * 0.5) / foe.weight();
         }
         let (foe_at, tall) = (foe.at, foe.tall());
+        self.credit(self.me, harm, false);
+        if together {
+            self.together_at(foe_at, tall);
+        }
         self.fx.push(Fx::Harm { at: foe_at, high: tall, amount: harm, great, element: hit.element, mine: true });
         self.fx.push(Fx::Chips { at: foe_at, high: tall * 0.6, element: hit.element, many: if great { 14 } else { 7 }, from: -to });
         self.sound_at(if great || hit.heavy { Snd::BigHit } else { Snd::Hit }, foe_at);

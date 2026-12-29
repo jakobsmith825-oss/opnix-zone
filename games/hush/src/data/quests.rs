@@ -23,6 +23,14 @@ pub enum Quest {
     Ticket,
     TenthGrave,
     OtherList,
+    Mouths,
+    Torn,
+    Hands,
+    Cake,
+    Lamps,
+    MusicBox,
+    Paper,
+    Ball,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +48,12 @@ pub enum Goal {
     Ring(u16),
     /// Reach a floor.
     Reach(u16),
+    /// Answer this many riddles.
+    Answer(u16),
+    /// Put this many books together again.
+    Mend(u16),
+    /// Carry this many gifts of the dark at once.
+    Carry(u16),
 }
 
 pub struct Step {
@@ -82,7 +96,7 @@ const fn f(floor: u16, ask: &'static str, thing: &'static str, said: &'static st
 
 use Goal::*;
 
-static FACTS: [Facts; 18] = [
+static FACTS: [Facts; Quest::ALL.len()] = [
     Facts { name: "THE SILENT STAIR", giver: Who::Hesk, main: true, from: 0, ask: "GO DOWN. FIND OUT WHY NOBODY DREAMS.",
         steps: &[
             s(Fell(Kind::Choirless), "GO DOWN THE WELL. SOMETHING IN THE CRYPT STILL KEEPS THE HOURS."),
@@ -152,13 +166,38 @@ static FACTS: [Facts; 18] = [
     Facts { name: "THE OTHER LIST", giver: Who::Vale, main: false, from: 5, ask: "THERE'S A SECOND LIST. IT ISN'T IN MY WRITING. IT PAYS BETTER.",
         steps: &[s(Hunt(Kind::RimeWalker, 5), "FELL 5 RIME WALKERS, IN THE SNOW."), s(Hunt(Kind::Molar, 5), "FELL 5 MOLARS, IN THE THROAT."), s(Hunt(Kind::Reader, 5), "FELL 5 READERS, IN THE STACKS."), s(Hunt(Kind::Tumbler, 5), "FELL 5 TUMBLERS, AT THE FAIR.")],
         pay: &[Pay::Point, Pay::Gold(2500)], thanks: "PAID. I ASKED WHO WROTE IT. THE PAPER SAYS: SO THAT SHE CAN GO OUTSIDE." },
+    Facts { name: "WHAT THE WALLS ASK", giver: Who::Sister, main: false, from: 2, ask: "THERE ARE MOUTHS IN THE STONE DOWN THERE. THE FOUNDERS CUT THEM SO SHE WOULD HAVE SOMEBODY TO PLAY RIDDLES WITH. NOBODY HAS PLAYED FOR FORTY YEARS. THEY HAVE GROWN TEETH.",
+        steps: &[s(Answer(2), "ANSWER TWO OF THE MOUTHS IN THE STONE."), s(Answer(6), "ANSWER SIX OF THEM."), s(Answer(12), "ANSWER TWELVE.")],
+        pay: &[Pay::Named(gear::given::LAST_WORD), Pay::Point], thanks: "TWELVE. AND DID ANY OF THEM LAUGH? ...ONE DID. GOOD. I WROTE THAT ONE. I DON'T REMEMBER WHY I WROTE IT FOR A CHILD." },
+    Facts { name: "TORN OUT", giver: Who::Fisher, main: false, from: 3, ask: "THE RIVER BRINGS ME PAPER. PAGES. SOMEBODY'S BEEN TEARING UP BOOKS DOWN THERE AND LETTING THEM GO. I DRY THEM ON THE LINE WITH THE FISH. BRING ME THE REST AND I'LL SEW THEM.",
+        steps: &[s(Mend(1), "FIND EVERY LEAF OF ONE BOOK."), s(Mend(3), "PUT THREE BOOKS TOGETHER."), s(Mend(6), "PUT ALL SIX TOGETHER.")],
+        pay: &[Pay::Point, Pay::Point, Pay::Gold(1200)], thanks: "THE ONE IN CRAYON'S THE BEST OF THEM. I READ IT TWICE. DON'T TELL HESK. ...NO. DO. TELL HESK." },
+    Facts { name: "WHAT THE DARK HANDS OUT", giver: Who::Odd, main: false, from: 2, ask: "THEY HOLD THINGS OUT TO YOU, DON'T THEY? THE HANDS. TAKE THEM. TAKE ALL OF THEM. SEE HOW MANY A PERSON CAN CARRY BEFORE THEY STOP BEING ONE.",
+        steps: &[s(Carry(4), "CARRY FOUR GIFTS OF THE DARK AT ONCE. DO NOT GO HOME IN BETWEEN, UNLESS YOUR PLACE IS KEPT."), s(Carry(8), "CARRY EIGHT AT ONCE."), s(Carry(12), "CARRY TWELVE.")],
+        pay: &[Pay::Named(gear::given::BOTH_HANDS), Pay::Gold(800)], thanks: "TWELVE! AND STILL YOU. MOSTLY. ...THOSE WERE THE ONES WHO CARRIED HER DOWN, YOU KNOW. THEY'VE BEEN TRYING TO GIVE THINGS BACK EVER SINCE." },
+    Facts { name: "SIX CANDLES", giver: Who::Ness, main: false, from: 7, ask: "I BAKED A CAKE. DON'T ASK ME WHY. IT'S PINK. IT WANTS SIX CANDLES AND I'VE ONLY GOT THE BIG GREY ONES. THE LITTLE KIND, THE TWISTED KIND. SOMEBODY MUST HAVE HAD SOME, ONCE.",
+        steps: &[f(8, "FIND SIX SMALL CANDLES IN THE VAULT OF CLOCKS.", "SIX SMALL CANDLES", "EACH HAS BEEN LIT ONCE, FOR ABOUT AS LONG AS A SONG TAKES."), s(Talk(Who::Ness), "TAKE THE CANDLES TO NESS.")],
+        pay: &[Pay::Bread(5), Pay::Gold(300)], thanks: "THERE. ...ISN'T IT AWFUL? A WHOLE CAKE AND I CAN'T THINK WHO TO CALL IN. YOU HAVE SOME. HAVE THE CORNER WITH THE SUGAR ROSE." },
+    Facts { name: "THE LAST ROUND", giver: Who::Gravekeeper, main: false, from: 16, ask: "WE HAD A LAMPLIGHTER. WENT DOWN AFTER A LIGHT AND NEVER CAME UP. I'VE A PLACE DUG. THERE'S MORE THAN ONE OF THEM DOWN THERE NOW, AND THEY'RE ALL STILL WORKING.",
+        steps: &[s(Hunt(Kind::Lamplighter, 5), "LET 5 LAMPLIGHTERS GO OFF SHIFT."), f(17, "FIND THE LADDER'S OWNER'S BADGE IN LOWMARCH BELOW.", "A BRASS BADGE, NUMBER 41", "THERE WERE ONLY EVER FORTY LAMPS."), s(Talk(Who::Gravekeeper), "TAKE THE BADGE TO OLD TAM.")],
+        pay: &[Pay::Named(gear::given::FORTY_FIRST), Pay::Gold(500)], thanks: "FORTY-ONE. SO IT WAS REAL. IT'LL HAVE BEEN HER NIGHT-LIGHT. HE'LL HAVE SEEN IT WAS OUT, AND GONE TO SEE TO IT. THAT'S ALL. THAT'S ALL HE DID." },
+    Facts { name: "HOW DID IT GO", giver: Who::Widow, main: false, from: 19, ask: "MY HUSBAND WHISTLED. I REMEMBER THAT HE DID. I DON'T REMEMBER WHAT. HE MADE A BOX ONCE THAT PLAYED IT. THEY TOOK IT DOWN THE WELL, WITH THE OTHER NICE THINGS.",
+        steps: &[f(20, "FIND THE MUSIC BOX IN THE CHOIR OF SALT.", "A SMALL TIN MUSIC BOX", "IT PLAYS NINE NOTES. IT WANTS TO PLAY A TENTH. THERE IS A TOOTH MISSING FROM THE COMB."), s(Talk(Who::Widow), "LET THE WIDOW HEAR IT.")],
+        pay: &[Pay::Point, Pay::Gold(600)], thanks: "THAT'S IT. THAT'S... OH, BUT THAT'S THE CRADLE ONE. WE NEVER HAD CHILDREN. WHO WAS HE WHISTLING IT TO, OVER THE FENCE?" },
+    Facts { name: "EVERY NAME ON IT", giver: Who::Bram, main: false, from: 21, ask: "THERE WAS A PAPER. ONE SHEET. EVERY HOUSE SIGNED IT. MY FATHER SAID IT WAS BURNED. MY FATHER WAS A LIAR. IF IT'S DOWN THERE I WANT IT UP HERE, WHERE PEOPLE CAN READ IT.",
+        steps: &[f(22, "FIND THE PAPER THEY ALL SIGNED.", "A SHEET OF GOOD PAPER, FOLDED FOUR TIMES", "FORTY-ONE NAMES. THE LAST IS IN CRAYON. SHE THOUGHT IT WAS A CARD."), s(Talk(Who::Bram), "TAKE BRAM THE PAPER.")],
+        pay: &[Pay::Named(gear::given::GOOD_PAPER), Pay::Gold(700)], thanks: "...SHE SIGNED IT. THEY LET HER SIGN IT. I'LL NAIL IT UP. I'LL NAIL IT TO MY OWN DOOR. YOU TAKE THE COPY. SOMEBODY OUGHT TO CARRY IT BACK DOWN." },
+    Facts { name: "SHE THROWS IT BACK", giver: Who::Tavi, main: false, from: 11, ask: "I THREW MY BALL DOWN AND MY FRIEND DIDN'T THROW IT BACK. SHE ALWAYS THROWS IT BACK. IT'S A RED ONE. CAN YOU ASK HER IF SHE'S CROSS WITH ME?",
+        steps: &[f(13, "FIND TAVI'S BALL IN THE KILNS.", "A RED BALL", "THERE ARE TWO NAMES ON IT. TAVI, IN PENCIL. UNDER THAT, WORN ALMOST AWAY, IN INK: WREN."), s(Talk(Who::Tavi), "TAKE TAVI THE BALL.")],
+        pay: &[Pay::Point, Pay::Gold(400)], thanks: "IT WAS HERS FIRST? I FOUND IT BY THE WELL. I DIDN'T STEAL IT. ...I'LL THROW IT DOWN AGAIN. SHE CAN KEEP IT AS LONG AS SHE WANTS. TELL HER THAT." },
 ];
 
 impl Quest {
-    pub const ALL: [Quest; 18] = [
+    pub const ALL: [Quest; 26] = [
         Quest::Stair, Quest::Four, Quest::Bells, Quest::Locket, Quest::Ledger, Quest::Seed,
         Quest::Baby, Quest::OtherVale, Quest::Bounties, Quest::Rope, Quest::Boots, Quest::Straw,
         Quest::ColdRoom, Quest::Line, Quest::Overdue, Quest::Ticket, Quest::TenthGrave, Quest::OtherList,
+        Quest::Mouths, Quest::Torn, Quest::Hands, Quest::Cake, Quest::Lamps, Quest::MusicBox, Quest::Paper, Quest::Ball,
     ];
 
     pub fn facts(self) -> &'static Facts {

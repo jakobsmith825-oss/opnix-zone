@@ -3,6 +3,7 @@
 
 mod actors;
 mod beings;
+mod book;
 mod dev;
 mod eye;
 mod friends;

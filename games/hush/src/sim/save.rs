@@ -2,9 +2,11 @@
 //! that follow from it. Three can be kept side by side.
 
 use crate::data::{
+    boons::{self, BOONS},
     foes::Kind,
     gear::{Held, NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
     charms::CHARMS,
+    leaves,
     magic::Spell,
     people::{CALLINGS, Calling, PEOPLES, People},
     perks::{Perk, Sum},
@@ -111,6 +113,17 @@ pub struct Save {
     /// What the town has done for them for good, by [`FAVOURS`].
     pub favours: Vec<u8>,
     pub looks: crate::data::looks::Looks,
+    /// Which going-down this is. What was held out on another is gone.
+    pub dive: u32,
+    /// What hands have held out to them since they went down: on which floor, and which of
+    /// [`BOONS`]; and on which going-down that was.
+    pub boons: Vec<(u16, u8)>,
+    pub boons_of: u32,
+    /// Leaves of books that were found, and riddles that were answered.
+    pub leaves: Vec<u8>,
+    pub answered: u32,
+    /// The most that was ever carried at once out of those hands.
+    pub most_boons: u16,
 }
 
 impl Save {
@@ -124,7 +137,7 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(),
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0,
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -159,7 +172,7 @@ impl Save {
         macro_rules! trade {
             ($($field:ident)*) => { $(std::mem::swap(&mut self.$field, &mut other.$field);)* };
         }
-        trade!(seed nights falls deepest beaten errands bells freed heartbell knows mae_spared mae_met ending again met fifth_beaten mire_beaten tablets);
+        trade!(seed nights falls deepest beaten errands bells freed heartbell knows mae_spared mae_met ending again met fifth_beaten mire_beaten tablets dive leaves answered most_boons);
     }
 
     /// Puts a new thing in the pack and says which it is. A full pack still takes it.
@@ -277,7 +290,28 @@ impl Save {
         for thing in on.chain(self.arm()).chain(self.other()) {
             sum.add(&thing.perks());
         }
+        for (_, boon) in &self.boons {
+            sum.add(BOONS[usize::from(*boon) % BOONS.len()].perks);
+        }
+        let carried = self.boons.len() as i32;
+        sum.add(&[(Perk::Gold, boons::GOLD_EACH * carried), (Perk::Lesson, boons::LESSON_EACH * carried)]);
         sum
+    }
+
+    /// What was held out on an earlier going-down stays there. Says whether anything did.
+    pub fn let_go_of_old_boons(&mut self) -> bool {
+        let old = self.boons_of != self.dive;
+        self.boons_of = self.dive;
+        old && !std::mem::take(&mut self.boons).is_empty()
+    }
+
+    /// How many books have all their leaves again.
+    pub fn whole_books(&self) -> usize {
+        (0..leaves::BOOKS.len()).filter(|b| self.has_book(*b)).count()
+    }
+
+    pub fn has_book(&self, book: usize) -> bool {
+        (0..leaves::LEAVES).all(|l| self.leaves.contains(&((book * leaves::LEAVES + l) as u8)))
     }
 
     /// How often a favour was paid for.

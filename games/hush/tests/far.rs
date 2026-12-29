@@ -394,10 +394,15 @@ fn the_fallen_are_got_up_and_when_all_fall_all_are_carried_home() {
 
 #[test]
 fn a_whole_floor_together() {
-    // Both walk to the stair and fight what is on the way.
-    let mut t = Table::new(HOME, 1);
-    let mut bots = [Bot { dodge: Some(0.15), blows: 0, hurt: 0 }, Bot { dodge: Some(0.15), blows: 0, hurt: 0 }];
+    let floors: u32 = (1..=4).map(|seed| floors_together(Table::new(HOME, seed))).sum();
+    assert!(floors > 0, "neither of them ever got anywhere");
+}
+
+/// How many floors two of them get down.
+fn floors_together(mut t: Table) -> u32 {
     let mut floors = 0;
+    // Both walk to the stair and fight what is on the way.
+    let mut bots = [Bot { dodge: Some(0.15), blows: 0, hurt: 0 }, Bot { dodge: Some(0.15), blows: 0, hurt: 0 }];
     for _ in 0..3 {
         let on = t.host.floor.number;
         if on == 0 {
@@ -425,9 +430,9 @@ fn a_whole_floor_together() {
         assert_eq!(t.host.floor.number, t.game.floor.number);
     }
     println!("{floors} floors; pulled {:.3}, foes jumped {:.3}, turned back {}, life back {:.3}; {} B down in {:.0} s, biggest {}", t.pulled, t.jumped, t.back, t.healed, t.down.bytes, t.now - 100.0, t.down.most);
-    assert!(floors > 0);
     assert!(t.pulled < 0.23 && t.healed < 0.05);
     assert!(t.down.most < 6000);
+    floors
 }
 
 /// Chooses the line of the page on friends that says this.

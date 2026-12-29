@@ -2,6 +2,7 @@
 //! buttons say and a sixtieth of a second, and says what happened.
 
 pub mod build;
+pub mod doll;
 pub mod far;
 pub mod foe;
 pub mod game;

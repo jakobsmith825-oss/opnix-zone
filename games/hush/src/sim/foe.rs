@@ -60,6 +60,16 @@ const AT_ARMS_LENGTH: f32 = 6.0;
 /// Seconds one who has yielded waits for an answer: as long as it takes.
 const YIELDS: f32 = 9999.0;
 
+/// How near two of them come to fight each other, and how long they stand open after a blow.
+const QUARREL_REACH: f32 = 0.9;
+const QUARREL_REST: f32 = 0.7;
+/// The share of all its life one of them loses to a blow of another's, and of an ally's.
+/// How much more life one of the old ones has than its kind, and how much harder it hits.
+const GREAT_LIFE: f32 = 2.3;
+const GREAT_HARM: f32 = 1.15;
+const QUARREL_BITE: f32 = 0.10;
+const ALLY_BITE: f32 = 0.16;
+
 /// What the old ones are called, before what they are.
 const OLD_NAMES: [&str; 14] = ["GRANDFATHER", "THE PATIENT", "OLD", "THE FED", "MOTHER", "THE ELDEST", "THE LAUGHING", "KIND", "THE WRONG", "POOR", "THE LISTENING", "DEAR", "THE SECOND", "UNCLE"];
 
@@ -102,6 +112,10 @@ pub struct Foe {
     pub loot: u32,
     /// It has no quarrel with anybody, until somebody has one with it.
     pub tame: bool,
+    /// Another of them it has a quarrel with, and is busy with.
+    pub(super) quarrel: Option<u32>,
+    /// It is on the delvers' side. Nothing they do harms it.
+    pub ally: bool,
     pub blink: f32,
     /// Which delver it is after, and which one last hurt it.
     pub whom: u8,
@@ -126,7 +140,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
             smug: 0, circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -137,6 +151,18 @@ impl Foe {
     /// Can be hit and bumped into.
     pub fn solid(&self) -> bool {
         !matches!(self.state, State::Dead { .. } | State::Under { .. } | State::Rise { .. })
+    }
+    /// Somebody has hurt it: it has no other quarrel now.
+    pub(super) fn stirred_up(&mut self) {
+        self.quarrel = None;
+        self.tame &= self.ally;
+    }
+    /// It becomes one of the old ones.
+    pub(super) fn make_great(&mut self) {
+        self.great = true;
+        self.max *= GREAT_LIFE;
+        (self.life, self.stance) = (self.max, self.sturdy());
+        self.harm *= GREAT_HARM;
     }
     /// It is made of straw, and stands there to be hit.
     pub fn practice(&self) -> bool {
@@ -279,6 +305,9 @@ impl Game {
         let (wide, flies) = (foe.wide(), foe.flies());
         foe.at = self.floor.go(foe.at, push, wide.min(1.2), flies);
 
+        if self.foes[i].quarrel.is_some() {
+            return self.foe_quarrels(i, dt);
+        }
         match self.foes[i].state {
             State::Idle => self.foe_idles(i, dt),
             State::Hunt => self.foe_hunts(i, dt),
@@ -424,6 +453,61 @@ impl Game {
             foe.tick += dt;
             if foe.life <= 0.0 {
                 self.with(sore, |g| g.foe_dies(i, false, reeling));
+            }
+        }
+    }
+
+    /// It is busy with another of them: walks up to it, draws back, and lands it.
+    fn foe_quarrels(&mut self, i: usize, dt: f32) {
+        let other = self.foes[i].quarrel.and_then(|id| self.foes.iter().position(|f| f.id == id && f.alive()));
+        let Some(j) = other else {
+            let foe = &mut self.foes[i];
+            (foe.quarrel, foe.pace) = (None, Vec2::ZERO);
+            return foe.calm();
+        };
+        let (to, wide) = (self.foes[j].at, self.foes[j].wide());
+        let foe = &mut self.foes[i];
+        let (way, gap) = (to - foe.at, to.distance(foe.at) - foe.wide() - wide);
+        foe.yaw += turn(foe.yaw, toward(way)).clamp(-6.0 * dt, 6.0 * dt);
+        match foe.state {
+            State::Wind { mv, blow, t, long } if t + dt < long => foe.state = State::Wind { mv, blow, t: t + dt, long },
+            State::Wind { .. } => {
+                foe.state = State::Rest { t: QUARREL_REST };
+                let (from, many) = (foe.at, if gap < QUARREL_REACH * 1.6 { 12 } else { 0 });
+                if many > 0 {
+                    // Of each other they are no more made than of you.
+                    let harm = self.foes[j].max * if self.foes[i].ally { ALLY_BITE } else { QUARREL_BITE };
+                    let (high, weak) = (self.foes[j].tall() * 0.6, self.foes[j].kind.facts().weak);
+                    let struck = &mut self.foes[j];
+                    struck.life -= harm;
+                    struck.struck = 0.0;
+                    struck.shove += way.normalize_or_zero() * 0.8;
+                    let dies = struck.life <= 0.0;
+                    self.fx.push(Fx::Chips { at: to, high, element: weak, many, from });
+                    self.sound_at(Snd::Hit, to);
+                    if dies {
+                        self.foe_dies(j, false, false);
+                    }
+                }
+            }
+            State::Rest { t } | State::Flinch { t } | State::Reel { t } if t > dt => {
+                foe.pace = Vec2::ZERO;
+                foe.state = match foe.state {
+                    State::Reel { .. } => State::Reel { t: t - dt },
+                    State::Flinch { .. } => State::Flinch { t: t - dt },
+                    _ => State::Rest { t: t - dt },
+                };
+            }
+            _ if gap < QUARREL_REACH => {
+                let mv = foe.kind.moves(0)[0];
+                foe.pace = Vec2::ZERO;
+                foe.state = State::Wind { mv, blow: 0, t: 0.0, long: mv.wind };
+            }
+            _ => {
+                foe.state = State::Hunt;
+                let step = way.normalize_or_zero() * foe.kind.facts().pace.max(2.0);
+                foe.pace += (step - foe.pace) * (1.0 - (-8.0 * dt).exp());
+                foe.at = self.floor.go(foe.at, foe.pace * dt, foe.wide().min(1.2), foe.flies());
             }
         }
     }
@@ -1064,6 +1148,7 @@ impl Game {
             self.lord_yields(kind);
             return;
         }
+        self.credit(self.foes[i].sore, 0.0, true);
         self.foes[i].life = 0.0;
         self.foes[i].state = State::Dead { t: 0.0 };
         self.foes[i].pace = Vec2::ZERO;

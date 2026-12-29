@@ -24,11 +24,21 @@ pub enum Strange {
     Thief,
     /// They are carrying somebody. They would like it dark.
     Bearers,
+    /// Two of them want the same chest.
+    Feud,
+    /// All of them at once, running from something.
+    Stampede,
+    /// A bell a long way down, and every one of them kneels to it.
+    Kneel,
+    /// Somebody in old armour, who walks along.
+    Beside,
 }
 
 impl Strange {
     /// All but the hunt, which is one of two.
-    const PLAIN: [Strange; 5] = [Strange::Blackout, Strange::Toll, Strange::RedHour, Strange::Thief, Strange::Bearers];
+    const PLAIN: [Strange; 9] = [
+        Strange::Blackout, Strange::Toll, Strange::RedHour, Strange::Thief, Strange::Bearers, Strange::Feud, Strange::Stampede, Strange::Kneel, Strange::Beside,
+    ];
 
     fn mark(self) -> u8 {
         match self {
@@ -39,6 +49,10 @@ impl Strange {
             Strange::RedHour => 64,
             Strange::Thief => 65,
             Strange::Bearers => 66,
+            Strange::Feud => 67,
+            Strange::Stampede => 68,
+            Strange::Kneel => 69,
+            Strange::Beside => 70,
         }
     }
 }
@@ -62,7 +76,32 @@ pub struct Night {
     pub rung: u32,
     /// Seconds since the guardian's fight began, and perfect blocks in it.
     pub fight: f32,
+    /// What each of them has done on this floor.
+    shares: Vec<Share>,
 }
+
+/// One delver's part in a floor, to be told when all of them leave it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Share {
+    who: u8,
+    felled: u32,
+    dealt: f32,
+    hardest: f32,
+}
+
+/// Metres a second they carry somebody at, and run at.
+const CARRYING: f32 = 1.5;
+const RUNNING: f32 = 5.6;
+/// Those who run, and how near is in their way; and seconds between being run into.
+const RUNNERS: usize = 7;
+const TRAMPLES: f32 = 1.15;
+const TRAMPLED_AGAIN: f32 = 0.7;
+/// Seconds they kneel.
+const KNEELS: f32 = 11.0;
+/// Seconds one in old armour walks beside them, how near it keeps, and how far it goes for a fight.
+const BESIDE: f32 = 100.0;
+const AT_YOUR_SIDE: f32 = 2.4;
+const GOES_FOR: f32 = 9.0;
 
 const DARK: f32 = 38.0;
 const RED: f32 = 75.0;
@@ -219,8 +258,43 @@ impl Game {
                 self.sound_at(Snd::Gold, at);
                 self.banner("", "SOMETHING RUNS BY WITH A SACK ON ITS BACK. IT IS HEAVY. IT IS NOT ITS SACK.");
             }
+            Strange::Feud => {
+                if !self.begin_feud() {
+                    return self.end_strange();
+                }
+                self.banner("", "SOMEWHERE NEAR, TWO SORTS OF THEM WANT THE SAME CHEST.");
+            }
+            Strange::Stampede => {
+                let kinds: Vec<Kind> = (0..RUNNERS).map(|_| self.local()).collect();
+                if !self.set_out(&kinds, 1.0) {
+                    return self.end_strange();
+                }
+                self.sound(Snd::LordWake);
+                self.fx.push(Fx::Shake(0.8));
+                self.banner("", "THEY ARE COMING. ALL OF THEM. THEY ARE NOT COMING FOR YOU. GET OUT OF THE WAY.");
+            }
+            Strange::Kneel => {
+                self.sound(Snd::Knell);
+                self.fx.push(Fx::Wave { at: hero, radius: 24.0, element: crate::data::arms::Element::Toll });
+                for f in self.foes.iter_mut().filter(|f| f.solid() && !f.kind.is_lord() && !f.hidden && !f.stone) {
+                    f.state = State::Reel { t: KNEELS };
+                    f.pace = Vec2::ZERO;
+                }
+                self.banner("", "A LONG WAY DOWN A BELL RINGS ONCE. EVERY ONE OF THEM KNEELS. IT WILL NOT LAST.");
+            }
+            Strange::Beside => {
+                let Some(at) = self.some_way_off(3, 7) else { return self.end_strange() };
+                let id = self.send(Kind::HollowSquire, at);
+                if let Some(f) = self.foes.last_mut() {
+                    (f.tame, f.ally) = (true, true);
+                    f.calm();
+                }
+                self.night.who = vec![id];
+                self.sound_at(Snd::Bell, at);
+                self.banner("", "SOMEBODY IN OLD ARMOUR FALLS IN BESIDE YOU. IT DOES NOT SPEAK. IT IS HUMMING.");
+            }
             Strange::Bearers => {
-                if !self.begin_bearers() {
+                if !self.set_out(&[Kind::Pallbearer; 4], 1.5) {
                     return self.end_strange();
                 }
                 self.sound(Snd::Bell);
@@ -387,6 +461,15 @@ impl Game {
                 }
             }
             Strange::Bearers => self.bearers_step(dt),
+            Strange::Feud => self.feud_step(dt),
+            Strange::Stampede => self.stampede_step(dt),
+            Strange::Kneel => {
+                if t > KNEELS {
+                    self.banner("", "THEY GET UP. THEY DO NOT KNOW WHY THEY WERE DOWN.");
+                    self.end_strange();
+                }
+            }
+            Strange::Beside => self.beside_step(dt),
         }
     }
 
@@ -399,7 +482,7 @@ impl Game {
     }
 
     /// From one side of the delver to the other, by a way that goes past them.
-    fn begin_bearers(&mut self) -> bool {
+    fn set_out(&mut self, kinds: &[Kind], apart: f32) -> bool {
         let here = Floor::cell(self.body.at);
         let walks = |t: Tile| t.walks() || t == Tile::Door;
         let from_here = self.floor.distances(here, walks);
@@ -414,10 +497,10 @@ impl Game {
             let Some(start) = self.rng.pick(&starts).copied() else { continue };
             let at = Floor::middle(cell(start));
             self.night.way = way;
-            for i in 0..4 {
-                let to = self.floor.slide(at + Vec2::new((i % 2) as f32 * 0.9 - 0.45, (i / 2) as f32 * 1.5 - 0.75), 0.35, false);
+            for (i, kind) in kinds.iter().enumerate() {
+                let to = self.floor.slide(at + Vec2::new((i % 2) as f32 * 0.9 - 0.45, ((i / 2) as f32 - 0.5) * apart), 0.35, false);
                 let level = self.level();
-                let id = self.add_foe(Kind::Pallbearer, to, level);
+                let id = self.add_foe(*kind, to, level);
                 if let Some(f) = self.foes.last_mut() {
                     f.tame = true;
                 }
@@ -445,28 +528,7 @@ impl Game {
             return self.end_strange();
         }
         // They go the way they are going. One of them turns its head to a light.
-        let mut arrived = false;
-        let mut lead = Vec2::ZERO;
-        for i in 0..self.foes.len() {
-            if !theirs(&self.foes[i]) {
-                continue;
-            }
-            let at = self.foes[i].at;
-            lead += at / ids.len() as f32;
-            let Some(next) = self.floor.downhill(&self.night.way, at) else { arrived = true; continue };
-            let cell = Floor::cell(next);
-            if self.floor.tile(cell) == Tile::Door {
-                self.floor.set(cell, Tile::Open);
-                self.sound_at(Snd::Door, next);
-                self.fx.push(Fx::Changed);
-            }
-            let step = (next - at).normalize_or_zero() * 1.5;
-            let foe = &mut self.foes[i];
-            foe.pace = step;
-            foe.at = self.floor.slide(at + step * dt, 0.35, false);
-            let to = super::map::toward(step);
-            foe.yaw += super::map::turn(foe.yaw, to).clamp(-2.5 * dt, 2.5 * dt);
-        }
+        let (lead, arrived) = self.go_their_way(&ids, CARRYING, dt);
         let lit = self.save.lamp && self.save.oil > 0.0 || self.others.iter().any(|o| o.save.lamp && o.save.oil > 0.0);
         let near = self.bodies().any(|(_, b, _)| b.at.distance(lead) < 7.0 && self.floor.sees(b.at, lead));
         if near && lit {
@@ -486,10 +548,7 @@ impl Game {
         }
         if arrived || self.night.t > 75.0 {
             // Through the wall, or into the floor. They were not here.
-            for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id)) {
-                f.state = State::Dead { t: 9.0 };
-                f.life = 1.0;
-            }
+            self.vanish(&ids);
             self.sound_at(Snd::Blink, lead);
             self.fx.push(Fx::Chips { at: lead, high: 1.0, element: crate::data::arms::Element::Light, many: 40, from: Vec2::ZERO });
             if self.night.n > 0 {
@@ -499,6 +558,190 @@ impl Game {
             }
             self.end_strange();
         }
+    }
+
+    /// Those walk on along the way they set out on: where they are, and whether one is there.
+    fn go_their_way(&mut self, ids: &[u32], speed: f32, dt: f32) -> (Vec2, bool) {
+        let mut arrived = false;
+        let mut lead = Vec2::ZERO;
+        for i in 0..self.foes.len() {
+            if !ids.contains(&self.foes[i].id) || !self.foes[i].alive() {
+                continue;
+            }
+            let at = self.foes[i].at;
+            lead += at / ids.len() as f32;
+            let Some(next) = self.floor.downhill(&self.night.way, at) else { arrived = true; continue };
+            let cell = Floor::cell(next);
+            if self.floor.tile(cell) == Tile::Door {
+                self.floor.set(cell, Tile::Open);
+                self.sound_at(Snd::Door, next);
+                self.fx.push(Fx::Changed);
+            }
+            let step = (next - at).normalize_or_zero() * speed;
+            let foe = &mut self.foes[i];
+            foe.pace = step;
+            foe.at = self.floor.slide(at + step * dt, 0.35, false);
+            let to = super::map::toward(step);
+            foe.yaw += super::map::turn(foe.yaw, to).clamp(-2.5 * dt * speed, 2.5 * dt * speed);
+        }
+        (lead, arrived)
+    }
+
+    /// Gone, and nobody's doing.
+    fn vanish(&mut self, ids: &[u32]) {
+        for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id) && f.alive()) {
+            f.state = State::Dead { t: 9.0 };
+            f.life = 1.0;
+        }
+    }
+
+    /// Three and three, about a chest neither has the key to.
+    fn begin_feud(&mut self) -> bool {
+        let Some(middle) = self.some_way_off(5, 10).map(|at| Floor::middle(Floor::cell(at))) else { return false };
+        self.floor.props.push(Placed { prop: Prop::Chest { rich: true }, at: middle, yaw: self.rng.range(-3.0, 3.0), used: false });
+        self.night.at = middle;
+        let here = self.local();
+        let there = regions::WANDERERS[self.rng.below(regions::WANDERERS.len())];
+        let mut sides = [Vec::new(), Vec::new()];
+        for i in 0..6 {
+            let side = i % 2;
+            let way = Vec2::from_angle(i as f32 / 6.0 * std::f32::consts::TAU);
+            let at = self.floor.slide(middle + way * 1.6, 0.4, false);
+            let id = self.send(if side == 0 { here } else { there }, at);
+            sides[side].push(id);
+            if let Some(f) = self.foes.last_mut() {
+                (f.tame, f.hidden, f.stone) = (true, false, false);
+            }
+        }
+        for side in 0..2 {
+            for (k, id) in sides[side].iter().enumerate() {
+                let other = sides[1 - side][k];
+                if let Some(f) = self.foes.iter_mut().find(|f| f.id == *id) {
+                    f.quarrel = Some(other);
+                }
+            }
+        }
+        self.night.who = sides.concat();
+        true
+    }
+
+    fn feud_step(&mut self, _dt: f32) {
+        let ids = self.night.who.clone();
+        // Whoever has done with one of them turns to the next.
+        let up: Vec<(u32, Vec2, bool)> = self.foes.iter().filter(|f| ids.contains(&f.id) && f.alive()).map(|f| (f.id, f.at, ids.iter().position(|i| *i == f.id).unwrap_or(0) < 3)).collect();
+        for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id) && f.alive() && f.tame && f.quarrel.is_none()) {
+            let mine = ids.iter().position(|i| *i == f.id).unwrap_or(0) < 3;
+            f.quarrel = up.iter().filter(|(_, _, side)| *side != mine).min_by(|a, b| a.1.distance(f.at).total_cmp(&b.1.distance(f.at))).map(|u| u.0);
+        }
+        let over = !up.iter().any(|u| u.2) || up.iter().all(|u| u.2);
+        let mixed_in = self.foes.iter().any(|f| ids.contains(&f.id) && f.alive() && !f.tame);
+        if !over && !mixed_in && self.night.t < 90.0 {
+            return;
+        }
+        for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id) && f.alive()) {
+            (f.tame, f.quarrel) = (false, None);
+            f.wake();
+        }
+        self.banner("", if up.is_empty() { "NOBODY WON. THE CHEST IS STILL THERE." } else if mixed_in { "NOW THEY AGREE ABOUT SOMETHING." } else { "THERE IS A WINNER. IT HAS SEEN YOU." });
+        self.end_strange();
+    }
+
+    fn stampede_step(&mut self, dt: f32) {
+        let ids = self.night.who.clone();
+        let (lead, arrived) = self.go_their_way(&ids, RUNNING, dt);
+        self.night.seen -= dt;
+        if self.night.seen <= 0.0 {
+            let run_into = |at: Vec2| self.foes.iter().find(|f| ids.contains(&f.id) && f.alive() && f.at.distance(at) < TRAMPLES).map(|f| (f.at, f.harm));
+            let hit: Vec<(u8, Vec2, f32)> = self.bodies().filter(|(_, _, up)| *up).filter_map(|(id, b, _)| run_into(b.at).map(|(at, harm)| (id, at, harm))).collect();
+            for (who, at, harm) in hit {
+                self.night.seen = TRAMPLED_AGAIN;
+                self.with(who, |g| {
+                    g.take_blow(None, harm, true, at, true);
+                });
+            }
+        }
+        if (self.night.t / 0.35).floor() != ((self.night.t - dt) / 0.35).floor() {
+            self.sound_at(Snd::Slam, lead);
+        }
+        if !arrived && self.night.t < 14.0 {
+            return;
+        }
+        self.vanish(&ids);
+        self.fx.push(Fx::Chips { at: lead, high: 1.0, element: crate::data::arms::Element::None, many: 40, from: Vec2::ZERO });
+        // And this is what they were running from.
+        if let Some(at) = self.some_way_off(8, 14) {
+            let kind = self.local();
+            self.send(kind, at);
+            if let Some(f) = self.foes.last_mut() {
+                f.make_great();
+            }
+            self.sound_at(Snd::LordWake, at);
+            self.banner("", "QUIET. THEN SOMETHING HEAVIER, COMING THE SAME WAY, NOT RUNNING AT ALL.");
+        }
+        self.end_strange();
+    }
+
+    /// It keeps to one's side, and goes for what goes for them.
+    fn beside_step(&mut self, dt: f32) {
+        let id = self.night.who.first().copied().unwrap_or(0);
+        let Some(i) = self.foes.iter().position(|f| f.id == id && f.alive()) else { return self.end_strange() };
+        let at = self.foes[i].at;
+        if self.night.t > BESIDE {
+            self.vanish(&[id]);
+            self.sound_at(Snd::Blink, at);
+            self.fx.push(Fx::Chips { at, high: 1.1, element: crate::data::arms::Element::Light, many: 40, from: Vec2::ZERO });
+            self.banner("", "IT STOPS. IT BOWS. THERE IS NOBODY IN THE ARMOUR. THERE NEVER WAS.");
+            self.owed(5);
+            return self.end_strange();
+        }
+        if self.foes[i].quarrel.is_some() {
+            return;
+        }
+        let prey = self.foes.iter().filter(|f| f.awake() && f.solid() && !f.tame && f.at.distance(at) < GOES_FOR && self.floor.sees(at, f.at)).min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))).map(|f| f.id);
+        if prey.is_some() {
+            self.foes[i].quarrel = prey;
+            return;
+        }
+        let hero = self.body.at - self.body.ahead().perp() * 1.2;
+        let far = at.distance(self.body.at);
+        let step = if far > AT_YOUR_SIDE { (hero - at).normalize_or_zero() * (far * 1.6).clamp(1.5, 6.0) } else { Vec2::ZERO };
+        let to = self.floor.go(at, step * dt, 0.35, false);
+        // Where it cannot follow it is there already.
+        let lost = far > 16.0 || far > 5.0 && to.distance(at) < step.length() * dt * 0.2;
+        let foe = &mut self.foes[i];
+        (foe.pace, foe.at) = (step, if lost { self.body.at - self.body.ahead() * 1.4 } else { to });
+        let look = if step == Vec2::ZERO { self.body.yaw } else { super::map::toward(step) };
+        foe.yaw += super::map::turn(foe.yaw, look).clamp(-6.0 * dt, 6.0 * dt);
+    }
+
+    // ---- who did what ------------------------------------------------------------------
+
+    /// Somebody hurt one of them, or ended it.
+    pub(super) fn credit(&mut self, who: u8, dealt: f32, felled: bool) {
+        if self.away || self.others.is_empty() {
+            return;
+        }
+        let shares = &mut self.night.shares;
+        let i = shares.iter().position(|s| s.who == who).unwrap_or_else(|| {
+            shares.push(Share { who, ..Share::default() });
+            shares.len() - 1
+        });
+        let s = &mut shares[i];
+        s.dealt += dealt;
+        s.hardest = s.hardest.max(dealt);
+        s.felled += u32::from(felled);
+    }
+
+    /// On the way down, everybody hears who did what.
+    pub(super) fn tell_shares(&mut self) {
+        let shares = std::mem::take(&mut self.night.shares);
+        if shares.len() < 2 {
+            return;
+        }
+        let best = |by: fn(&Share) -> f32| shares.iter().max_by(|a, b| by(a).total_cmp(&by(b))).map(|s| (self.name_of(s.who).to_string(), by(s) as u32));
+        let lines: Vec<String> = [("FELLED THE MOST", best(|s| s.felled as f32)), ("HURT THEM THE MOST", best(|s| s.dealt)), ("THE HARDEST BLOW", best(|s| s.hardest))]
+            .into_iter().filter_map(|(what, who)| who.filter(|w| w.1 > 0).map(|(name, n)| format!("{what}: {name}, {n}"))).collect();
+        self.everyone(|g| lines.iter().for_each(|l| g.note(l.clone())));
     }
 
     // ---- deeds -------------------------------------------------------------------------
@@ -633,6 +876,41 @@ mod tests {
             run(&mut game, DARK + 8.0, |g| g.body.since_hurt = 99.0);
             assert!(game.strange().is_none() && has(&game, deeds::BLACKOUT));
         }
+    }
+
+    #[test]
+    fn the_other_things_that_happen_begin_and_end_too() {
+        for seed in 1..7 {
+            for what in [Strange::Feud, Strange::Stampede, Strange::Kneel, Strange::Beside] {
+                let mut game = deep(8, seed);
+                game.befall(what);
+                if game.strange().is_none() {
+                    // There was no room for it: it may say so, and nothing else.
+                    continue;
+                }
+                run(&mut game, BESIDE + 20.0, |_| {});
+                assert_eq!(game.strange(), None, "{what:?} goes on for ever: {} s", game.night.t);
+                assert!(!game.foes.iter().any(|f| f.alive() && f.ally), "{what:?} left somebody behind");
+                assert!(!game.foes.iter().any(|f| f.alive() && f.tame && f.kind != Kind::Straw), "{what:?} left one of them tame");
+            }
+        }
+    }
+
+    #[test]
+    fn one_in_old_armour_fights_for_those_it_walks_beside() {
+        let mut fought = 0;
+        for seed in 1..7 {
+            let mut game = deep(8, seed);
+            game.befall(Strange::Beside);
+            let Some(ally) = game.foes.iter().find(|f| f.ally).map(|f| f.id) else { continue };
+            let kind = game.local();
+            let at = game.floor.slide(game.body.at + Vec2::new(2.5, 0.0), 0.4, false);
+            let foe = game.send(kind, at);
+            run(&mut game, 25.0, |g| g.body.unseen = 9.0);
+            assert!(game.foes.iter().any(|f| f.id == ally && f.alive()), "it is not to fall in a fight like that");
+            fought += u32::from(!game.foes.iter().any(|f| f.id == foe && f.alive()));
+        }
+        assert!(fought >= 3, "it won {fought} of its fights");
     }
 
     #[test]

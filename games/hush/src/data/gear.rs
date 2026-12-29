@@ -199,9 +199,13 @@ pub mod given {
     pub const RABBIT_BOOK: u8 = 74;
     pub const PRIZE: u8 = 75;
     pub const TAMS_SPADE: u8 = 76;
+    pub const LAST_WORD: u8 = 77;
+    pub const BOTH_HANDS: u8 = 78;
+    pub const FORTY_FIRST: u8 = 79;
+    pub const GOOD_PAPER: u8 = 80;
 }
 
-pub static NAMED: [Named; 77] = [
+pub static NAMED: [Named; 81] = [
     n("SEXTON'S APOLOGY", Arm(Weapon::Mace), Some(1), &[(Shake, 40), (Feast, 5)], "SCRATCHED ON THE HAFT, SMALL: SORRY. SORRY. SORRY."),
     n("THE LONG GOODBYE", Arm(Weapon::Spear), Some(1), &[(Might, 14), (Bleed, 4)], "ROOK'S BROTHER CARRIED IT DOWN. ROOK CARRIED IT HALF WAY BACK."),
     n("HER OTHER SHOE", Worn(Slot::Boots), Some(1), &[(Nimble, 25), (Burst, 1)], "ONE BOOT. IT FITS EITHER FOOT. NOBODY COMES LOOKING."),
@@ -282,6 +286,10 @@ pub static NAMED: [Named; 77] = [
     n("THE RABBIT WHO STAYED UP", Hold(Held::Book), None, &[(Quicktongue, 35), (Coda, 3), (Spirit, 14)], "AND THE RABBIT SAID: I AM NOT TIRED. I AM NOT EVEN A BIT TIRED."),
     n("PAPER CROWN", Worn(Slot::Cap), None, &[(Lesson, 20), (Clean, 25), (Burst, 1), (Find, 1)], "FIRST PRIZE. IT DOES NOT SAY WHAT FOR."),
     n("TAM'S SPADE", Arm(Weapon::Halberd), None, &[(Execute, 45), (Marrow, 8), (Quake, 1)], "NINE NOTCHES ON THE HANDLE. THEN ONE, A GOOD WAY FURTHER DOWN."),
+    n("THE LAST WORD", Arm(Weapon::Mace), None, &[(Shake, 30), (Toll, 5), (Quicktongue, 25)], "A TONGUE, CAST IN IRON. IT IS STILL A LITTLE WET."),
+    n("BOTH HANDS", Worn(Slot::Gloves), None, &[(Ready, 40), (Craft, 25), (Might, 8)], "THEY HOLD YOURS FROM THE INSIDE."),
+    n("THE FORTY-FIRST LAMP", Arm(Weapon::Lantern), None, &[(Burn, 6), (Beacon, 15), (Oil, 100)], "IT WAS OUTSIDE HER WINDOW. IT WAS NEVER ONCE LET GO OUT."),
+    n("A SHEET OF GOOD PAPER", Hold(Held::Book), None, &[(Lore, 30), (Spite, 25), (Thrift, 15)], "EVERY NAME ON IT IS ONE OF YOURS NOW."),
 ];
 
 impl Thing {

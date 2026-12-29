@@ -14,6 +14,9 @@ const PLANK: Stain = Stain(0x35_26_1a, 0.52);
 const STONE: Stain = Stain(0x4c_4a_4c, 0.46);
 const CLAY: Stain = Stain(0x54_38_2a, 0.50);
 const TARNISH: Stain = Stain(0x33_40_36, 0.46);
+const PALM: Stain = Stain(0x5a_52_48, 0.44);
+const TOOTH: Stain = Stain(0x78_6c_54, 0.40);
+const PAPER: Stain = Stain(0x9a_8c_68, 0.60);
 const OLD_GOLD: Stain = Stain(0x86_60_24, 0.40);
 
 /// What stays, and what moves about a joint when it is used.
@@ -209,6 +212,117 @@ pub fn relic(prop: Prop, town: bool, region: usize) -> Option<Relic> {
             s.ember(v(0.0, 0.93, 0.0), 0.028, 0xe0_a0_48);
             candle(&mut s, v(0.17, 0.69, 0.08), 0.12, true);
             candle(&mut s, v(-0.17, 0.69, 0.05), 0.07, true);
+        }
+        Prop::Hand => {
+            // It has come up through the flags, and it is far too large. The palm is a dish, and
+            // three small lights lie in it.
+            let mut c = Clay::new(0.05, 0.016);
+            // Flags, broken and tipped up as it came: no two alike.
+            for (x, z, wide, deep, turn, tip) in [
+                (-0.36f32, -0.22f32, 0.20f32, 0.15f32, 0.3f32, -0.42f32), (0.02, -0.44, 0.17, 0.11, 1.2, 0.25), (0.40, -0.20, 0.15, 0.20, -0.5, 0.50),
+                (0.38, 0.24, 0.19, 0.13, 0.9, 0.34), (-0.04, 0.42, 0.22, 0.12, 0.1, -0.12), (-0.44, 0.20, 0.13, 0.17, -0.3, -0.55),
+            ] {
+                c.slab(v(x, 0.03 + tip.abs() * 0.06, z), v(wide, 0.035, deep), 0.012, Quat::from_rotation_y(turn) * Quat::from_rotation_z(tip), STONE.dim(0.7));
+            }
+            c.ball(v(0.0, 0.0, 0.0), v(0.36, 0.07, 0.36), VOID);
+            c.fire(0.032, &mut s);
+            let mut c = Clay::new(0.06, 0.010);
+            c.bone(v(0.03, -0.10, 0.10), v(0.0, 0.46, 0.04), 0.115, 0.085, PALM).ball(v(0.0, 0.62, -0.01), v(0.20, 0.10, 0.19), PALM);
+            c.ball(v(0.0, 0.60, 0.13), v(0.15, 0.09, 0.08), PALM).ball(v(0.15, 0.61, 0.03), v(0.07, 0.08, 0.11), PALM);
+            // Sinews, down the arm.
+            for o in [-0.04f32, 0.0, 0.045] {
+                c.bone(v(o * 1.3 + 0.02, 0.02, 0.02), v(o, 0.52, -0.03), 0.020, 0.013, PALM.dim(0.85));
+            }
+            c.fire(0.022, &mut s);
+            let mut c = Clay::new(0.020, 0.004);
+            for i in 0..4 {
+                let f = i as f32 - 1.5;
+                let long = [0.88, 1.0, 0.95, 0.76][i as usize];
+                let (a, b, d, e) = (v(f * 0.095, 0.64, -0.14), v(f * 0.125, 0.72 + 0.04 * long, -0.30 * long - 0.02), v(f * 0.128, 0.90 * long + 0.02, -0.36 * long), v(f * 0.105, 1.06 * long, -0.27 * long));
+                c.bone(a, b, 0.046, 0.036, PALM).bone(b, d, 0.036, 0.028, PALM).bone(d, e, 0.028, 0.013, PALM);
+                c.ball(b, v(0.040, 0.038, 0.038), PALM.dim(0.9)).ball(d, v(0.031, 0.030, 0.030), PALM.dim(0.9));
+            }
+            let (a, b, d) = (v(0.17, 0.60, 0.02), v(0.31, 0.74, -0.06), v(0.27, 0.92, -0.12));
+            c.bone(a, b, 0.050, 0.036, PALM).bone(b, d, 0.034, 0.014, PALM).ball(b, v(0.040, 0.040, 0.040), PALM.dim(0.9));
+            c.fire(0.015, &mut s);
+            for (x, z, hex) in [(-0.085f32, -0.03f32, 0xe0_a0_48u32), (0.0, 0.05, 0x78_c8_b8), (0.085, -0.03, 0xb8_90_ff)] {
+                s.ember(v(x, 0.755, z), 0.034, hex);
+            }
+        }
+        Prop::Mouth(_) => {
+            // A face that takes up a whole slab, or what is left of one: no eyes, and all the
+            // rest of it is mouth. It opens for those who know.
+            let mut c = Clay::new(0.06, 0.018);
+            c.slab(v(0.0, 0.95, 0.22), v(0.62, 0.98, 0.13), 0.06, Quat::from_rotation_x(0.05), STONE.dim(0.8));
+            c.ball(v(0.0, 1.62, 0.10), v(0.40, 0.17, 0.12), STONE).ball(v(-0.24, 1.42, 0.08), v(0.16, 0.12, 0.10), STONE).ball(v(0.24, 1.42, 0.08), v(0.16, 0.12, 0.10), STONE);
+            c.bone(v(0.0, 1.52, 0.05), v(0.0, 1.26, -0.04), 0.05, 0.075, STONE);
+            for side in [-1.0f32, 1.0] {
+                c.bone(v(side * 0.10, 1.20, 0.00), v(side * 0.46, 0.98, 0.04), 0.045, 0.06, STONE).bone(v(side * 0.46, 0.98, 0.04), v(side * 0.36, 0.46, 0.03), 0.06, 0.07, STONE);
+            }
+            c.bone(v(-0.30, 0.42, 0.0), v(0.30, 0.42, 0.0), 0.075, 0.075, STONE).bone(v(-0.26, 1.13, 0.0), v(0.26, 1.13, 0.0), 0.05, 0.05, STONE);
+            c.fire(0.030, &mut s);
+            // Where the eyes were it has been chiselled flat.
+            for side in [-1.0f32, 1.0] {
+                for i in 0..4 {
+                    let x = side * 0.22 + (i as f32 - 1.5) * 0.05;
+                    s.tube(&[(v(x - 0.03, 1.55, -0.005), 0.007), (v(x + 0.03, 1.36, -0.030), 0.009)], 4, VOID);
+                }
+            }
+            let mut c = Clay::new(0.02, 0.0);
+            c.slab(v(0.0, 0.77, 0.075), v(0.37, 0.31, 0.02), 0.02, Quat::IDENTITY, VOID);
+            c.fire(0.030, &mut s);
+            let mut c = Clay::new(0.010, 0.004);
+            for i in 0..9 {
+                let f = i as f32 / 8.0 - 0.5;
+                let sag = 0.10 * (f * 2.0) * (f * 2.0);
+                let odd = ((i * 7) % 5) as f32 * 0.010;
+                c.slab(v(f * 0.68, 1.05 - sag, -0.015), v(0.034, 0.065 + odd, 0.026), 0.016, Quat::from_rotation_z(f * 0.3 + odd), TOOTH);
+                if i % 4 != 2 {
+                    c.slab(v(f * 0.60, 0.52 + sag * 0.5, -0.015), v(0.031, 0.055 + odd, 0.024), 0.016, Quat::from_rotation_z(-f * 0.3 - odd), TOOTH);
+                }
+            }
+            c.fire(0.014, &mut s);
+            s.ember(v(0.0, 0.74, 0.045), 0.040, 0xb8_90_ff);
+        }
+        Prop::Watcher => {
+            // Somebody in a hood, no higher than your chest, on a round stone that turns. It
+            // holds its own lamp up to where the face would be.
+            let mut c = Clay::new(0.02, 0.006);
+            c.lathe(Vec3::ZERO, &[(0.0, 0.40), (0.09, 0.40), (0.11, 0.35), (0.17, 0.34), (0.19, 0.28)], 1.0, STONE.dim(0.7));
+            c.robe(v(0.0, 0.17, 0.0), &[(0.0, 0.28), (0.30, 0.22), (0.62, 0.19), (0.80, 0.21), (0.90, 0.13)], 0.85, 0.016, 9.0, STONE);
+            c.fire(0.026, &mut s);
+            let mut c = Clay::new(0.045, 0.006);
+            c.egg(v(0.0, 1.20, 0.02), v(0.145, 0.19, 0.155), Quat::from_rotation_x(-0.25), STONE).ball(v(0.0, 1.38, 0.10), v(0.05, 0.05, 0.08), STONE);
+            c.cut().egg(v(0.0, 1.16, -0.13), v(0.090, 0.125, 0.11), Quat::IDENTITY, VOID);
+            c.fire(0.018, &mut s);
+            let mut c = Clay::new(0.024, 0.004);
+            for side in [-1.0f32, 1.0] {
+                c.bone(v(side * 0.19, 0.95, 0.0), v(side * 0.20, 0.76, -0.17), 0.062, 0.052, STONE).bone(v(side * 0.20, 0.76, -0.17), v(side * 0.055, 0.86, -0.29), 0.050, 0.030, STONE);
+            }
+            c.fire(0.018, &mut s);
+            hoop(&mut s, v(0.0, 0.84, -0.32), 0.055, 0.010, BRONZE);
+            hoop(&mut s, v(0.0, 0.97, -0.32), 0.045, 0.010, BRONZE);
+            for i in 0..4 {
+                let a = i as f32 * TAU / 4.0 + 0.8;
+                s.tube(&[(v(a.cos() * 0.055, 0.84, -0.32 + a.sin() * 0.055), 0.007), (v(a.cos() * 0.045, 0.97, -0.32 + a.sin() * 0.045), 0.007)], 4, BRONZE);
+            }
+            s.ember(v(0.0, 0.905, -0.32), 0.026, 0xe0_a0_48);
+            // An arrow in the stone it stands on, for those who look down.
+            s.tube(&[(v(0.0, 0.115, -0.37), 0.004), (v(0.0, 0.115, -0.30), 0.020)], 4, OLD_GOLD);
+        }
+        Prop::Leaf(_) => {
+            // Under a stone, so that it would still be here.
+            let top: Vec<_> = (0..5).map(|i| { let x = (i as f32 / 4.0 - 0.5) * 0.30; v(x, 0.018 + (x * 14.0).sin().abs() * 0.022, -0.20) }).collect();
+            let foot: Vec<_> = (0..5).map(|i| { let x = (i as f32 / 4.0 - 0.5) * 0.30; v(x + 0.04, 0.012 + (x * 11.0).cos().abs() * 0.028, 0.20) }).collect();
+            s.sheet(&top, &foot, PAPER);
+            for i in 0..7 {
+                let z = -0.14 + i as f32 * 0.045;
+                s.tube(&[(v(-0.10, 0.044, z), 0.0022), (v(0.10 - ((i * 5) % 4) as f32 * 0.024, 0.046, z), 0.0022)], 3, VOID);
+            }
+            let mut c = Clay::new(0.02, 0.006);
+            c.egg(v(0.09, 0.05, 0.13), v(0.065, 0.040, 0.050), Quat::from_rotation_y(0.6), STONE);
+            c.fire(0.016, &mut s);
+            s.ember(v(0.0, 0.10, -0.02), 0.012, 0xd8_e8_c0);
         }
         _ => return None,
     }

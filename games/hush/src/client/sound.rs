@@ -359,7 +359,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             if g.save.deepest >= 12 && g.save.ending.is_none() { &score::HOME_LATE } else if !g.alone() { &score::TOGETHER } else { &score::HOME }
         } else {
             match g.strange() {
-                Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief) | None => {
+                Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief | crate::sim::omen::Strange::Feud | crate::sim::omen::Strange::Kneel | crate::sim::omen::Strange::Beside) | None => {
                     if g.foes.iter().any(|f| f.great && f.alive() && f.awake() && f.at.distance(me) < 16.0) {
                         &score::NAMED
                     } else if crate::data::regions::nth(floor.number) % 3 == 1 {

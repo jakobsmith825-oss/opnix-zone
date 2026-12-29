@@ -100,7 +100,7 @@ impl Game {
     }
 
     /// What an art's harm is multiplied by.
-    fn art_might(&self) -> f32 {
+    pub(super) fn art_might(&self) -> f32 {
         usual_harm(self.save.level as f32) / 10.0 * self.sum.more(Perk::Craft)
     }
 

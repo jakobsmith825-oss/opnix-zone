@@ -6,8 +6,10 @@ use super::map::{AROUND, CELL, Floor, Placed, Prop, Snare, Tile, toward};
 use crate::data::{
     events::EVENTS,
     foes::{Able, Kind},
+    leaves,
     quests::Goal,
     regions::{self, Layout, REGIONS, WANDERERS},
+    riddles::RIDDLES,
     story::Who,
 };
 use crate::sim::save::Save;
@@ -805,6 +807,16 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     if number > 1 && !lords && dig.rng.chance(0.75) {
         riddle(&mut dig, &mut hand, &open, &spot, &face);
     }
+    // A mouth in the stone, on every other floor or so.
+    if number > 1 && !lords && dig.rng.chance(MOUTHS) && let Some(c) = spot(&mut dig, &hand, 0.25, 1.0, true) {
+        let riddle = dig.rng.below(RIDDLES.len()) as u8;
+        hand.put(Prop::Mouth(riddle), c, face(&dig, c));
+    }
+    // A leaf that has not been read yet, off the way.
+    let unread: Vec<u8> = (0..leaves::ALL as u8).filter(|l| !save.leaves.contains(l)).collect();
+    if !lords && dig.rng.chance(LEAF) && let Some(leaf) = dig.rng.pick(&unread).copied() && let Some(c) = spot(&mut dig, &hand, 0.4, 1.0, true) {
+        hand.put(Prop::Leaf(leaf), c, face(&dig, c));
+    }
     let area = open.len();
     let some = |per: usize| (area / per).max(1);
     let scatter = |dig: &mut Dig, hand: &mut Hand, many: usize, wall: bool, low: f32, prop: &mut dyn FnMut(&mut Rng) -> Prop| {
@@ -877,12 +889,25 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         hand.put(Prop::Up, c, toward((foot - c).as_vec2()));
         start = foot;
     }
+    if let Some(c) = beside(&dig, &hand, start) {
+        hand.put(Prop::Hand, c, toward((start - c).as_vec2()));
+    }
 
     let look = AROUND.iter().max_by_key(|a| (1..9).take_while(|i| dig.get(start + **a * *i).walks()).count())?;
     Some(Floor {
         number, region: region_at, w: dig.w, h: dig.h, props: hand.props, foes,
         start: Floor::middle(start), start_yaw: toward(look.as_vec2()), hall, left: Vec::new(), tiles: dig.tiles,
     })
+}
+
+/// How often there is a mouth on a floor, and a leaf.
+const MOUTHS: f32 = 0.55;
+const LEAF: f32 = 0.7;
+
+/// The nearest place to the start where something can stand and be walked round.
+fn beside(dig: &Dig, hand: &Hand, start: IVec2) -> Option<IVec2> {
+    let near = steps(dig, start);
+    cells(dig, Tile::walks).into_iter().filter(|c| (2..=9).contains(&level(dig, &near, *c)) && roomy(dig, *c) && !hand.taken.contains(c)).min_by_key(|c| level(dig, &near, *c))
 }
 
 /// Where the stair one came by stands, and the cell at its foot: in a niche of its own if
@@ -924,9 +949,14 @@ fn landing(dig: &mut Dig, hand: &Hand, start: IVec2) -> Option<(IVec2, IVec2)> {
 type Spot<'a> = dyn Fn(&mut Dig, &Hand, f32, f32, bool) -> Option<IVec2> + 'a;
 
 fn riddle(dig: &mut Dig, hand: &mut Hand, open: &[IVec2], spot: &Spot, face: &dyn Fn(&Dig, IVec2) -> f32) {
-    use super::riddle::{CANDLES, CASKETS, TAPERS};
+    use super::riddle::{CANDLES, QUARTER, TAPERS, WATCHERS, watches};
     let Some(c) = spot(dig, hand, 0.2, 0.9, true) else { return };
-    let which = if dig.rng.chance(0.5) { CANDLES } else { dig.rng.below(usize::from(CASKETS - 1)) as u8 };
+    // A third of them each: candles, figures, and bells.
+    let which = match dig.rng.below(3) {
+        0 => CANDLES,
+        1 => WATCHERS,
+        _ => dig.rng.below(usize::from(CANDLES)) as u8,
+    };
     // Close enough by foot to have them all alight together, far enough to be a walk.
     let steps = steps(dig, c);
     let mut near: Vec<IVec2> = Vec::new();
@@ -946,8 +976,16 @@ fn riddle(dig: &mut Dig, hand: &mut Hand, open: &[IVec2], spot: &Spot, face: &dy
     let yaw = face(dig, c);
     hand.put(Prop::Casket(which), c, yaw);
     for (i, o) in near.into_iter().enumerate() {
-        let yaw = face(dig, o);
-        hand.put(if which == CANDLES { Prop::Taper } else { Prop::Chime(i as u8) }, o, yaw);
+        match which {
+            CANDLES => hand.put(Prop::Taper, o, face(dig, o)),
+            WATCHERS => {
+                // Turned away: the first of them half round, so that one push is never enough.
+                let away = (0..4).map(|q| q as f32 * QUARTER).find(|yaw| watches(Floor::middle(o), *yaw, Floor::middle(c))).unwrap_or(0.0);
+                let turns = if i == 0 { 2 } else { 1 + dig.rng.below(3) };
+                hand.put(Prop::Watcher, o, away + turns as f32 * QUARTER);
+            }
+            _ => hand.put(Prop::Chime(i as u8), o, face(dig, o)),
+        }
     }
 }
 

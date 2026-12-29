@@ -358,7 +358,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::You, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -405,6 +405,9 @@ impl Game {
         self.everyone(Self::keep_body);
         if number > 0 {
             self.everyone(|g| g.body.rose = None);
+            if self.in_town() && number != super::world::BARN {
+                self.go_down_anew();
+            }
         }
         self.stow();
         self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
@@ -478,11 +481,7 @@ impl Game {
                 !f.kind.is_lord() && !f.great && !f.hidden && !f.stone && f.kind != Kind::Straw && !f.kind.can(Able::Bursts) && !f.kind.can(Able::Splits) && f.at.distance(self.floor.start) > 24.0
             }).collect();
             let Some(i) = self.rng.pick(&fit).copied() else { return };
-            let foe = &mut self.foes[i];
-            foe.great = true;
-            foe.max *= 2.3;
-            (foe.life, foe.stance) = (foe.max, foe.sturdy());
-            foe.harm *= 1.15;
+            self.foes[i].make_great();
         }
     }
 
@@ -845,7 +844,7 @@ impl Game {
             let to = p.at - b.at;
             let gap = to.length();
             let reach = if matches!(p.prop, Prop::Well) { 3.4 } else { build::REACH + 0.6 };
-            if gap > reach || p.prop.quiet(p.used) || gap > 0.7 && to.normalize().dot(way) < 0.35 {
+            if gap > reach || p.prop.quiet(p.used) || p.prop == Prop::Hand && self.has_been_given() || gap > 0.7 && to.normalize().dot(way) < 0.35 {
                 continue;
             }
             if best.is_none_or(|(d, _)| gap < d) {

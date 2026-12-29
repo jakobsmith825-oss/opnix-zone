@@ -258,6 +258,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let s = &mut *s;
     let every = |t: f32, gap: f32| (t / gap) as i32 != ((t - time.delta_secs()) / gap) as i32;
     match name {
+        "art" if every(s.t, 2.6) => {
+            if let Some(g) = &mut play.game {
+                g.body.art = 1.0;
+            }
+            press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyT));
+        }
         "swing" | "gore" if every(s.t, 0.42) => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Left)),
         "heavy" if every(s.t, 1.2) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyR)),
         "cast" if every(s.t, 0.9) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyQ)),
@@ -284,6 +290,40 @@ fn pose(g: &mut Game, name: &str, what: &str) {
     }
     match name {
         "worn" => g.open(tab(Tab::Worn)),
+        "you" => {
+            g.open(tab(Tab::You));
+            let at = what.parse().unwrap_or(0);
+            g.pages.last_mut().expect("it was just opened").at = at;
+        }
+        "fit" => g.open(Page::Fit(what.parse().unwrap_or(0))),
+        "spells" => g.open(tab(Tab::Spells)),
+        "writings" => {
+            g.save.leaves = (0..13).collect();
+            g.save.tablets = vec![(0, 0), (0, 1), (1, 0)];
+            g.open(tab(Tab::Stones));
+            g.pages.last_mut().expect("it was just opened").at = what.parse().unwrap_or(0);
+        }
+        "gifts" => {
+            g.save.boons = (1..10).map(|n| (n, (n * 4) as u8)).collect();
+            g.open(tab(Tab::Gifts));
+        }
+        "offer" => g.open(Page::Boon([2, 17, 33])),
+        "asked" => g.open(Page::Riddle { riddle: 3, prop: 0, order: [2, 0, 3, 1] }),
+        "art" => {
+            place(g);
+            g.body.art = 1.0;
+        }
+        "strange" => {
+            // `strange:7:FEUD`: something that happens, happening now.
+            use crate::sim::omen::Strange;
+            place(g);
+            g.foes.clear();
+            g.befall(match what { "STAMPEDE" => Strange::Stampede, "KNEEL" => Strange::Kneel, "BESIDE" => Strange::Beside, "TOLL" => Strange::Toll, "BEARERS" => Strange::Bearers, _ => Strange::Feud });
+            if let Some(at) = g.foes.first().map(|f| f.at).filter(|_| what != "BESIDE") {
+                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8)).find(|w| g.floor.clear(at, at + *w * 5.0, 0.4)).unwrap_or(Vec2::Y);
+                (g.body.at, g.body.yaw) = (at + way * 5.0, toward(-way));
+            }
+        }
         "supplies" => g.open(tab(Tab::Supplies)),
         "mirror" => g.open(Page::Mirror(what.parse().unwrap_or(0))),
         "left" => {
@@ -377,7 +417,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         }
         "box" => {
             // Before a riddle's box, or one of its bells or candles.
-            let want = |p: Prop| match what { "BELL" => matches!(p, Prop::Chime(_)), "CANDLE" => p == Prop::Taper, _ => matches!(p, Prop::Casket(_)) };
+            let want = |p: Prop| match what { "BELL" => matches!(p, Prop::Chime(_)), "CANDLE" => p == Prop::Taper, "WATCH" => p == Prop::Watcher, "HAND" => p == Prop::Hand, "MOUTH" => matches!(p, Prop::Mouth(_)), "LEAF" => matches!(p, Prop::Leaf(_)), _ => matches!(p, Prop::Casket(_)) };
             while g.floor.find(want).is_none() && g.floor.number < 26 {
                 g.enter(g.floor.number + 1);
             }

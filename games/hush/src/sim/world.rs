@@ -34,6 +34,7 @@ impl Prop {
     /// Nothing more to be done with it.
     pub fn quiet(self, used: bool) -> bool {
         match self {
+            Prop::Watcher => used,
             Prop::Snare(_) | Prop::Lamp | Prop::Bones | Prop::Stall | Prop::Key | Prop::Barrel | Prop::Urn => true,
             Prop::Tablet(..) | Prop::Person(_) | Prop::Grave | Prop::Bell(_) | Prop::Chime(_) => false,
             _ => used,
@@ -57,6 +58,9 @@ impl Prop {
             Prop::Stall => 0.8,
             Prop::Bed | Prop::SmallBed => 0.6,
             Prop::Bell(_) | Prop::Heartbell | Prop::Event(_) => 0.6,
+            Prop::Mouth(_) => 0.5,
+            Prop::Watcher => 0.35,
+            Prop::Hand => 0.2,
             _ => return None,
         })
     }
@@ -89,6 +93,10 @@ impl Game {
             Prop::Hatch => "LIFT THE HATCH".into(),
             Prop::Board => "THE BOARD".into(),
             Prop::SmallBed => "THE SMALL BED".into(),
+            Prop::Hand => "SEE WHAT IT HOLDS OUT".into(),
+            Prop::Mouth(_) => "HEAR WHAT IT ASKS".into(),
+            Prop::Watcher => "TURN IT".into(),
+            Prop::Leaf(_) => "PICK UP THE LEAF".into(),
             _ => String::new(),
         }
     }
@@ -98,7 +106,7 @@ impl Game {
         let Some((target, _)) = self.prompt() else { return };
         if self.away {
             // Only a page to read: nothing to ask for.
-            let reads = |p: Prop| matches!(p, Prop::Board | Prop::Grave | Prop::SmallBed | Prop::Well | Prop::Event(_) | Prop::Bed);
+            let reads = |p: Prop| matches!(p, Prop::Board | Prop::Grave | Prop::SmallBed | Prop::Well | Prop::Event(_) | Prop::Bed | Prop::Hand | Prop::Mouth(_));
             match target {
                 Target::Prop(i) if reads(self.floor.props[i].prop) => return self.act_prop(i),
                 Target::Tile(cell) if self.floor.tile(cell) == Tile::Open && self.in_the_way(cell) => {}
@@ -182,6 +190,21 @@ impl Game {
             }
             Prop::Chime(note) => self.ring_chime(i, note),
             Prop::Taper => self.light_taper(i),
+            Prop::Watcher => self.turn_watcher(i),
+            Prop::Hand => {
+                self.sound(Snd::Talk);
+                let three = self.held_out();
+                self.open(Page::Boon(three));
+            }
+            Prop::Mouth(riddle) => {
+                self.sound(Snd::Talk);
+                let order = self.shuffled(riddle);
+                self.open(Page::Riddle { riddle, prop: i, order });
+            }
+            Prop::Leaf(leaf) => {
+                self.use_up(i);
+                self.read_leaf(leaf);
+            }
             Prop::Chest { rich } => {
                 self.use_up(i);
                 self.sound_at(Snd::Chest, at);
@@ -286,6 +309,7 @@ impl Game {
                 }
                 self.sound(Snd::Accept);
                 self.fx.push(Fx::Saved);
+                self.tell_shares();
                 let softly = self.night.felled == 0 && self.depth() > 3 && self.floor.hall.is_none() && self.floor.foes.len() > 6;
                 self.enter(next);
                 if softly {
@@ -764,6 +788,9 @@ impl Game {
                     Some(r) => self.save.beaten.contains(&regions::lords_floor(r)),
                     None => self.save.felled.iter().any(|(k, _)| *k == kind),
                 },
+                Goal::Answer(n) => self.save.answered >= u32::from(n),
+                Goal::Mend(n) => self.save.whole_books() >= usize::from(n),
+                Goal::Carry(n) => self.save.most_boons >= n,
                 Goal::Talk(_) | Goal::Find(_) | Goal::Hunt(..) => false,
             };
             if done {

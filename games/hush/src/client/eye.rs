@@ -345,7 +345,8 @@ pub fn see(
     let (gloom, hour) = match odd {
         Some((crate::sim::omen::Strange::Blackout, t)) => (1.0 - crate::sim::omen::lamplight(t), 0.0),
         Some((crate::sim::omen::Strange::RedHour, _)) => (0.0, 1.0),
-        Some((crate::sim::omen::Strange::Toll | crate::sim::omen::Strange::Bearers, _)) => (0.22, 0.0),
+        Some((crate::sim::omen::Strange::Toll | crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Stampede, _)) => (0.22, 0.0),
+        Some((crate::sim::omen::Strange::Kneel, _)) => (0.45, 0.0),
         _ => (0.0, 0.0),
     };
     // The lamps go down for a guardian, as they do for anybody with a name.

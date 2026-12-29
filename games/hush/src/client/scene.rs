@@ -955,12 +955,26 @@ pub fn build(
     if stage.props.len() != floor.props.len() {
         return;
     }
+    let given = play.game.as_ref().is_some_and(|g| g.has_been_given());
     for ((e, used), p) in stage.props.iter_mut().zip(&floor.props) {
+        if p.prop == Prop::Watcher && let Ok(mut h) = hinges.get_mut(*e) {
+            // The short way round to where it is to look.
+            let to = h.on + short_way(p.yaw - h.on);
+            if (h.to - to).abs() > 1e-3 {
+                h.to = to;
+            }
+            continue;
+        }
+        if p.prop == Prop::Hand && let Ok(mut v) = seen.get_mut(*e) {
+            // Whoever has taken something from it has let go of it.
+            v.set_if_neq(if given { Visibility::Hidden } else { Visibility::Inherited });
+            continue;
+        }
         if *used == p.used {
             continue;
         }
         *used = p.used;
-        if matches!(p.prop, Prop::Urn | Prop::Barrel | Prop::Key) && let Ok(mut v) = seen.get_mut(*e) {
+        if goes(p.prop) && let Ok(mut v) = seen.get_mut(*e) {
             *v = Visibility::Hidden;
         }
         if let Ok(mut h) = hinges.get_mut(*e) {
@@ -1053,6 +1067,9 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
                 }
             }
             Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
+            Prop::Hand => lamp(1.1, [0.80, 0.78, 1.0], 0.5, 6.0),
+            Prop::Mouth(_) => lamp(0.9, [0.62, 0.50, 1.0], 0.45, 6.0),
+            Prop::Leaf(_) => lamp(0.3, [0.85, 0.95, 0.75], 0.10, 2.6),
             Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
             Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
             Prop::Bed | Prop::SmallBed => lamp(1.1, [1.0, 0.65, 0.3], 0.5, 6.0),
@@ -1099,8 +1116,11 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
         if matches!(p.prop, Prop::Key | Prop::Quest(_)) {
             commands.entity(root).insert(Spins);
         }
-        if p.used && matches!(p.prop, Prop::Urn | Prop::Barrel | Prop::Key) {
+        if p.used && goes(p.prop) {
             commands.entity(root).insert(Visibility::Hidden);
+        }
+        if p.prop == Prop::Watcher {
+            commands.entity(root).insert(Hinge { axis: Vec3::Y, turn: 1.0, slide: Vec3::ZERO, base: at, on: p.yaw, to: p.yaw, speed: 5.0 });
         }
         stage.props.push((handle, p.used));
     }
@@ -1220,6 +1240,17 @@ fn dress_town(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &A
     }
 }
 
+/// A turn of so much, the short way round.
+fn short_way(turn: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (turn + PI).rem_euclid(TAU) - PI
+}
+
+/// Whether nothing is left of it once it has been used.
+fn goes(p: Prop) -> bool {
+    matches!(p, Prop::Urn | Prop::Barrel | Prop::Key | Prop::Leaf(_))
+}
+
 /// Props that look the same share their meshes.
 fn kind_of(p: Prop) -> Prop {
     use crate::data::quests::Quest;
@@ -1228,6 +1259,8 @@ fn kind_of(p: Prop) -> Prop {
         Prop::Event(_) => Prop::Event(0),
         Prop::Bell(_) => Prop::Bell(0),
         Prop::Casket(_) => Prop::Casket(0),
+        Prop::Mouth(_) => Prop::Mouth(0),
+        Prop::Leaf(_) => Prop::Leaf(0),
         Prop::Quest(_) => Prop::Quest(Quest::ALL[0]),
         p => p,
     }

@@ -400,7 +400,7 @@ impl Seen {
             id: f.id, kind: f.kind, at: small(f.at), yaw: (super::map::turn(0.0, f.yaw) * 10_000.0) as i16, life: f.life, max: f.max, stance: (f.stance / f.sturdy().max(0.01) * 255.0).clamp(0.0, 255.0) as u8,
             state: 0, mv: 0, blow: 0, t: 0, long: 0, to: None, part: f.part as u8, next: f.next as u8, whom: f.whom, marks: 0,
         };
-        for (i, on) in [f.cracked, f.stone, f.hidden, f.risen, f.small, f.burn > 0.0, f.chill > 0.0, f.bleed > 0.0, f.loot > 0, f.chill > 1.0, f.slow.1 > 0.0, f.toll > 0.0, f.great].into_iter().enumerate() {
+        for (i, on) in [f.cracked, f.stone, f.hidden, f.risen, f.small, f.burn > 0.0, f.chill > 0.0, f.bleed > 0.0, f.loot > 0, f.chill > 1.0, f.slow.1 > 0.0, f.toll > 0.0, f.great, f.tame, f.ally].into_iter().enumerate() {
             s.marks |= u16::from(on) << i;
         }
         (s.state, s.t) = match f.state {
@@ -1054,17 +1054,19 @@ impl Game {
         let Some(i) = self.foes.iter().position(|f| f.id == d.id) else { return };
         let me = self.me;
         let foe = &mut self.foes[i];
-        if !foe.solid() || !d.life.is_finite() || !d.shove.is_finite() {
+        if !foe.solid() || foe.ally || !d.life.is_finite() || !d.shove.is_finite() {
             return;
         }
         if d.woke {
             foe.wake();
         }
+        let together = d.life > 0.0 && matches!(foe.state, State::Reel { .. }) && foe.sore != me && foe.struck < super::hero::TOGETHER_WITHIN;
         if d.life > 0.0 {
+            foe.stirred_up();
             (foe.sore, foe.struck, foe.stance_wait, foe.smug) = (me, 0.0, 0.0, 0);
             foe.hurried();
         }
-        foe.life -= d.life;
+        foe.life -= d.life * if together { super::hero::TOGETHER } else { 1.0 };
         foe.stance -= d.stance;
         foe.burn += d.burn;
         foe.chill += d.chill;
@@ -1087,6 +1089,11 @@ impl Game {
         }
         if d.state == 2 {
             foe.stance = foe.stance.min(0.0);
+        }
+        let (at, tall) = (foe.at, foe.tall());
+        self.credit(me, d.life, false);
+        if together {
+            self.together_at(at, tall);
         }
         if d.life > 0.0 || d.state > 0 {
             self.foe_shaken(i);
@@ -1364,7 +1371,7 @@ impl Guest {
                 foe.pace = Vec2::ZERO;
             }
             (foe.life, foe.max, foe.stance, foe.state) = (life.max(if matches!(state, State::Dead { .. }) { 0.0 } else { 1.0 }), s.max, stance.max(0.0), state);
-            (foe.cracked, foe.stone, foe.hidden, foe.risen, foe.small, foe.great) = (s.mark(0), s.mark(1), s.mark(2), s.mark(3), s.mark(4), s.mark(12));
+            (foe.cracked, foe.stone, foe.hidden, foe.risen, foe.small, foe.great, foe.tame, foe.ally) = (s.mark(0), s.mark(1), s.mark(2), s.mark(3), s.mark(4), s.mark(12), s.mark(13), s.mark(14));
             (foe.burn, foe.chill, foe.bleed, foe.toll, foe.loot) = (burn, chill, bleed, f32::from(u8::from(s.mark(11))), u32::from(s.mark(8)));
             foe.slow = if s.mark(10) { (0.5, 1.0) } else { (1.0, 0.0) };
             foe.fence -= STEP;
@@ -1538,7 +1545,10 @@ impl Guest {
             Happen::Tale(mut tale) => {
                 let stale = (game.save.nights, game.save.seed) != (tale.nights, tale.seed);
                 let slept = tale.nights > game.save.nights && tale.falls == game.save.falls;
+                // How many they ever carried is their own to say.
+                tale.most_boons = tale.most_boons.max(game.save.most_boons);
                 game.save.trade_tale(&mut tale);
+                game.shed_boons();
                 if stale {
                     if slept {
                         game.save.stocked = 0;

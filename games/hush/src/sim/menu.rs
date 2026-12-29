@@ -8,10 +8,12 @@ use super::{
 };
 use crate::data::{
     arms::{Element, Weapon},
+    boons::{self, BOONS},
     charms::CHARMS,
     events::{Cost, EVENTS},
     foes::Kind,
     help::{HELP, How},
+    leaves,
     looks::{Knob, Looks, Part, Sort},
     gear::{self, Held, Slot, Thing, Trait, Use, What},
     magic::Spell,
@@ -19,6 +21,7 @@ use crate::data::{
     perks::Perk,
     quests::{Goal, Quest},
     regions::{self, REGIONS},
+    riddles::RIDDLES,
     skills::{self, Branch, PER_BRANCH, SKILLS},
     story::{self, Act, Ending, Who},
 };
@@ -43,13 +46,16 @@ pub struct MenuInput {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tab {
+    /// Oneself, and everything that is on.
     #[default]
+    You,
     Arms,
     Worn,
     Charms,
     Supplies,
     Spells,
     Skills,
+    Gifts,
     Quests,
     Map,
     Foes,
@@ -57,10 +63,33 @@ pub enum Tab {
     Deeds,
 }
 
+/// The parts of the book, and which of its pages each has.
+pub const PARTS: [(&str, &[Tab]); 5] = [
+    ("YOU", &[Tab::You]),
+    ("PACK", &[Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies]),
+    ("POWERS", &[Tab::Spells, Tab::Skills, Tab::Gifts]),
+    ("THE WAY", &[Tab::Quests, Tab::Map]),
+    ("LORE", &[Tab::Foes, Tab::Stones, Tab::Deeds]),
+];
+
 impl Tab {
-    pub const ALL: [Tab; 11] = [Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds];
+    pub const ALL: [Tab; 13] = [Tab::You, Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Gifts, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds];
     pub fn name(self) -> &'static str {
-        ["ARMS", "WORN", "CHARMS", "SUPPLIES", "SPELLS", "SKILLS", "QUESTS", "MAP", "FOES", "STONES", "DEEDS"][self as usize]
+        match self {
+            Tab::You => "YOU",
+            Tab::Arms => "ARMS",
+            Tab::Worn => "WORN",
+            Tab::Charms => "CHARMS",
+            Tab::Supplies => "SUPPLIES",
+            Tab::Spells => "SPELLS",
+            Tab::Skills => "SKILLS",
+            Tab::Gifts => "GIFTS",
+            Tab::Quests => "QUESTS",
+            Tab::Map => "MAP",
+            Tab::Foes => "FOES",
+            Tab::Stones => "WRITINGS",
+            Tab::Deeds => "DEEDS",
+        }
     }
 }
 
@@ -93,10 +122,16 @@ pub enum Page {
     Credits,
     /// Which hand is to have it.
     Hold(u32),
+    /// What would go in one of the places on oneself ([`super::doll::PLACES`]).
+    Fit(usize),
     /// What of one's own another is to have.
     Give(u8),
     /// The table between two who trade.
     Trade(u8),
+    /// What a hand holds out: one of these three.
+    Boon([u8; boons::HELD_OUT]),
+    /// What a mouth asks, and its answers in the order they are shown.
+    Riddle { riddle: u8, prop: usize, order: [u8; 4] },
 }
 
 /// What a line of the trade does.
@@ -215,6 +250,10 @@ pub enum Shape {
     /// Knobs, and the one they are turned on.
     Mirror,
     Grid(usize),
+    /// Cards side by side, each with all it does on it.
+    Offer,
+    /// One's own figure with every place about it.
+    Doll,
     Tree,
     Map,
 }
@@ -230,10 +269,17 @@ pub struct View {
     pub text: String,
     pub tabs: Vec<&'static str>,
     pub tab: usize,
+    /// The tabs in parts: what each is called, and which of the tabs are in it.
+    pub parts: Vec<(&'static str, std::ops::Range<usize>)>,
     pub rows: Vec<Row>,
     pub at: usize,
     pub detail: Vec<(String, Tone)>,
     pub nodes: Vec<Node>,
+    /// How much of what there is, and what else is to be said of whom it is about.
+    pub gauges: Vec<super::doll::Gauge>,
+    pub lines: Vec<(String, Tone)>,
+    /// What the figure is to have on to be looked at.
+    pub trying: Option<(super::doll::Place, u32)>,
     /// What the buttons do: (A) (B) (X) are named for whatever is in the hand.
     pub hint: String,
 }
@@ -273,7 +319,7 @@ fn theirs(t: &Thing) -> Thing {
     Thing { id: u32::MAX, fresh: false, kept: false, ..t.clone() }
 }
 
-fn thing_row(save: &Save, t: &Thing) -> Row {
+pub(super) fn thing_row(save: &Save, t: &Thing) -> Row {
     let icon = icon_of(t);
     Row { text: t.name(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, better: better(save, t), touch: t.element(), ..Row::default() }
 }
@@ -298,6 +344,18 @@ fn better(save: &Save, t: &Thing) -> i8 {
         _ => return 0,
     };
     if new > old * 1.03 { 1 } else if new < old * 0.97 { -1 } else { 0 }
+}
+
+/// The nearest of them that way, and rather straight on than aside.
+fn nearest(at: usize, all: impl Iterator<Item = (f32, f32)> + Clone, step: (i32, i32)) -> usize {
+    let Some(from) = all.clone().nth(at) else { return at };
+    let far = |to: (f32, f32)| {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let along = dx * step.0 as f32 - dy * step.1 as f32;
+        let aside = (dx * step.1 as f32).abs() + (dy * step.0 as f32).abs();
+        (along > 0.4).then_some(along + aside * 1.7)
+    };
+    all.enumerate().filter_map(|(i, to)| far(to).map(|d| (d, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(at, |(_, i)| i)
 }
 
 /// Moves a choice about a list or a grid.
@@ -562,6 +620,11 @@ impl Game {
 
     /// What one needs to know of a thing: what it does, and against what is on.
     fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
+        self.detail_against(t, instead(&self.save, t.what))
+    }
+
+    /// The same, against something in particular.
+    pub(super) fn detail_against(&self, t: &Thing, worn: Option<&Thing>) -> Vec<(String, Tone)> {
         let mut out = vec![(t.name(), Tone::Rare(t.rarity()))];
         let does = match t.element() {
             Element::None => "",
@@ -586,7 +649,6 @@ impl Game {
             }
             What::Worn(_) | What::Charm(_) => {}
         }
-        let worn = instead(&self.save, t.what);
         for (perk, amount) in t.perks() {
             out.push((perk.text(amount), if perk.is_rule() { Tone::Gold } else if amount < 0 { Tone::Bad } else { Tone::Good }));
         }
@@ -729,6 +791,7 @@ impl Game {
                 v.detail = self.detail(t);
                 v.hint = "(A) PUT IT THERE   (B) BACK".into();
             }
+            Page::Fit(place) => self.view_fit(*place, open.at, &mut v),
             Page::Rope => {
                 v.title = "THE STAIR".into();
                 v.text = "THE ROPE GOES AS FAR AS THE LAST GUARDIAN YOU BEAT.".into();
@@ -773,6 +836,27 @@ impl Game {
                     };
                     v.rows.push(Row { text: p.name.into(), right: cost, off: !self.can_pay(p.cost), tone: if p.other.is_some() { Tone::Gold } else { Tone::Plain }, ..Row::default() });
                 }
+            }
+            Page::Boon(three) => {
+                (v.title, v.shape) = ("IT HOLDS OUT THREE THINGS".into(), Shape::Offer);
+                v.text = match save.boons.len() {
+                    0 => "TAKE ONE. IT STAYS WITH YOU UNTIL YOU NEXT GO DOWN FROM THE TOWN.".into(),
+                    n => format!("TAKE ONE. YOU CARRY {n} ALREADY."),
+                };
+                v.rows = three.iter().map(|b| {
+                    let boon = &BOONS[usize::from(*b) % BOONS.len()];
+                    let does = boon.perks.iter().map(|(p, n)| p.text(*n)).collect::<Vec<_>>().join("\n");
+                    Row { text: boon.name.into(), right: does, tone: if boon.bargain { Tone::Bad } else { Tone::Gold }, ..Row::default() }
+                }).collect();
+                v.detail = three.get(open.at).map(|b| vec![(BOONS[usize::from(*b) % BOONS.len()].about.into(), Tone::Dim)]).unwrap_or_default();
+                v.hint = "(A) TAKE IT   (B) NOT YET".into();
+            }
+            Page::Riddle { riddle, order, .. } => {
+                let r = &RIDDLES[usize::from(*riddle) % RIDDLES.len()];
+                v.shape = Shape::Speech;
+                (v.title, v.text) = ("A MOUTH IN THE STONE".into(), r.asks.chars().take((open.t * 60.0) as usize).collect());
+                v.rows = order.iter().map(|a| row(r.answers[usize::from(*a) % r.answers.len()])).collect();
+                v.hint = format!("(A) SAY IT. IT BITES FOR {:.0}% OF YOUR LIFE   (B) SAY NOTHING", crate::data::riddles::BITE * 100.0);
             }
             Page::Free(who) => {
                 v.shape = Shape::Speech;
@@ -893,10 +977,14 @@ impl Game {
         let save = &self.save;
         v.tabs = Tab::ALL.iter().map(|t| t.name()).collect();
         v.tab = tab as usize;
+        v.parts = PARTS.iter().map(|(name, tabs)| (*name, tabs[0] as usize..tabs[tabs.len() - 1] as usize + 1)).collect();
         v.title = tab.name().into();
         v.hint = "(LB)(RB) TURN THE PAGE   (B) CLOSE".into();
         match tab {
+            Tab::You => self.view_you(open.at, v),
+            Tab::Gifts => self.view_gifts(open.at, v),
             Tab::Arms | Tab::Worn | Tab::Charms => {
+                v.figure = true;
                 v.shape = Shape::Grid(6);
                 let all = self.cards(tab);
                 v.rows = all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)).collect();
@@ -919,6 +1007,9 @@ impl Game {
                 v.shape = Shape::Grid(6);
                 v.rows = save.spells.iter().map(|s| Row { text: s.facts().name.into(), icon: Some(Icon::Spell(*s)), on: save.ready.contains(s), ..Row::default() }).collect();
                 v.detail = save.spells.get(open.at).map_or_else(Vec::new, |s| spell_detail(self, *s));
+                let art = self.art();
+                v.detail.extend([(String::new(), Tone::Plain), (format!("YOUR ART: {}", art.name), Tone::Gold), (art.about.into(), Tone::Plain)]);
+                v.detail.extend(art.works.iter().map(|w| (work_says(*w, self.art_might()), Tone::Good)));
                 v.text = format!("{} OF {SPELLS_READY} READY", save.ready.len());
                 v.hint = "(A) READY IT, OR PUT IT AWAY   (LB)(RB) TURN THE PAGE".into();
             }
@@ -995,7 +1086,18 @@ impl Game {
                     let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
                     v.rows.push(if has { row(format!("{}, {}", REGIONS[i / 3].name, ["FIRST", "SECOND", "THIRD"][i % 3])) } else { Row { text: "?".into(), tone: Tone::Dim, ..Row::default() } });
                 }
-                v.text = format!("{} OF {all} READ", save.tablets.len());
+                for (book, facts) in leaves::BOOKS.iter().enumerate() {
+                    let has = (0..leaves::LEAVES).filter(|l| save.leaves.contains(&((book * leaves::LEAVES + l) as u8))).count();
+                    v.rows.push(if has > 0 { Row { right: format!("{has} OF {}", leaves::LEAVES), tone: Tone::Gold, on: has == leaves::LEAVES, ..row(facts.name) } } else { Row { text: "? A BOOK".into(), tone: Tone::Dim, ..Row::default() } });
+                }
+                v.text = format!("{} OF {all} STONES, {} OF {} LEAVES", save.tablets.len(), save.leaves.len(), leaves::ALL);
+                if let Some(book) = open.at.checked_sub(all).map(|b| b.min(leaves::BOOKS.len() - 1)) {
+                    let facts = &leaves::BOOKS[book];
+                    let has = |l: usize| save.leaves.contains(&((book * leaves::LEAVES + l) as u8));
+                    v.detail = if (0..leaves::LEAVES).any(has) { vec![(facts.name.into(), Tone::Gold), (facts.by.into(), Tone::Dim)] } else { vec![("ITS LEAVES LIE ABOUT THE STAIR, OFF THE WAY.".into(), Tone::Dim)] };
+                    v.detail.extend((0..leaves::LEAVES).filter(|l| has(*l)).flat_map(|l| [(String::new(), Tone::Plain), (facts.leaves[l].into(), Tone::Plain)]));
+                    return;
+                }
                 let i = open.at.min(all - 1);
                 let has = save.tablets.contains(&((i / 3) as u8, (i % 3) as u8));
                 v.detail = vec![if has { (REGIONS[i / 3].tablets[i % 3].into(), Tone::Plain) } else { ("ONE STANDS ON EVERY FLOOR.".into(), Tone::Dim) }];
@@ -1080,17 +1182,9 @@ impl Game {
         let mut at = view.at;
         if let Some(step) = input.step {
             let to = match view.shape {
-                Shape::Tree => {
-                    let from = view.nodes[at].at;
-                    // The nearest that way, and rather straight on than aside.
-                    let ahead = |n: &Node| {
-                        let (dx, dy) = (n.at.0 - from.0, n.at.1 - from.1);
-                        let along = dx * step.0 as f32 - dy * step.1 as f32;
-                        let aside = (dx * step.1 as f32).abs() + (dy * step.0 as f32).abs();
-                        (along > 0.4).then_some(along + aside * 1.7)
-                    };
-                    view.nodes.iter().enumerate().filter_map(|(i, n)| ahead(n).map(|d| (d, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(at, |(_, i)| i)
-                }
+                Shape::Tree => nearest(at, view.nodes.iter().map(|n| n.at), step),
+                Shape::Doll => nearest(at, super::doll::PLACES.iter().map(|p| p.1), step),
+                Shape::Offer => roam(at, len, 1, (0, step.0 + step.1)),
                 Shape::Grid(columns) => roam(at, len, columns, step),
                 _ => roam(at, len, 1, step),
             };
@@ -1172,7 +1266,7 @@ impl Game {
     pub(super) fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
         if self.away && !alt {
             let asks = match &page {
-                Page::Rope | Page::Event { .. } | Page::Free(_) | Page::Sleep => true,
+                Page::Rope | Page::Event { .. } | Page::Riddle { .. } | Page::Free(_) | Page::Sleep => true,
                 Page::Talk(who) => matches!(self.talk_rows(*who).get(at), Some((_, TalkPick::Quest(_)))),
                 _ => false,
             };
@@ -1302,6 +1396,18 @@ impl Game {
             }
             Page::Book(tab) => self.choose_in_book(tab, at, alt),
             Page::Event { event, prop } if !alt => self.pick_event(event, prop, at),
+            Page::Boon(three) if !alt => {
+                if let Some(boon) = three.get(at) {
+                    self.pages.pop();
+                    self.take_boon(*boon);
+                }
+            }
+            Page::Riddle { riddle, prop, order } if !alt => {
+                self.pages.pop();
+                if let Some(answer) = order.get(at) {
+                    self.answer(riddle, prop, *answer);
+                }
+            }
             Page::Free(who) if !alt => {
                 self.pages.pop();
                 if at == 0 {
@@ -1412,6 +1518,7 @@ impl Game {
                 self.fx.push(Fx::Saved);
                 self.sound(Snd::Accept);
             }
+            Page::Fit(place) if !alt => self.choose_fit(place, at),
             Page::Hold(id) if !alt => {
                 let Some((_, to)) = self.hold_rows(id).into_iter().nth(at) else { return };
                 let done = match to {
@@ -1621,6 +1728,7 @@ impl Game {
 
     fn choose_in_book(&mut self, tab: Tab, at: usize, alt: bool) {
         match tab {
+            Tab::You if !alt => self.open_place(at),
             Tab::Arms | Tab::Worn | Tab::Charms => {
                 let Some(id) = self.cards(tab).get(at).copied() else { return };
                 if alt {

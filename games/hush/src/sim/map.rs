@@ -105,6 +105,14 @@ pub enum Prop {
     Left(u16),
     /// A door in the air, and the other side of it.
     Portal,
+    /// A hand held up out of the floor, with three things in it ([`crate::data::boons`]).
+    Hand,
+    /// A mouth in a stone, and which of [`crate::data::riddles::RIDDLES`] it asks.
+    Mouth(u8),
+    /// A figure that can be turned to look another way.
+    Watcher,
+    /// A leaf out of a book ([`crate::data::leaves`]).
+    Leaf(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

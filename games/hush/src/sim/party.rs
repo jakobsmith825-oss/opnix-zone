@@ -54,7 +54,7 @@ pub struct Soul {
 impl Soul {
     pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
         Self {
-            id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::Arms, hitstop: 0.0, friend: None, down: None,
+            id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::You, hitstop: 0.0, friend: None, down: None,
             fx: Vec::new(), shared: 0, leave: false, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
         }
     }
