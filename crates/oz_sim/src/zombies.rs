@@ -2871,8 +2871,14 @@ fn husk_brains(
                 husk.repath = rng.0.range(1.2, 2.0);
                 husk.path = nav.hunt(here, goal).unwrap_or_default().into();
             }
-            while husk.path.front().is_some_and(|p| p.xz().distance_squared(here.xz()) < 0.6 * 0.6) {
-                husk.path.pop_front();
+            while let Some(p) = husk.path.front() {
+                let gap = p.xz().distance_squared(here.xz());
+                let cuts = || husk.path.get(1).is_none_or(|next| nav.nav.line_clear(here, *next));
+                if gap < AT_WAYPOINT * AT_WAYPOINT || gap < NEAR_WAYPOINT * NEAR_WAYPOINT && cuts() {
+                    husk.path.pop_front();
+                } else {
+                    break;
+                }
             }
             if let Some(next) = husk.path.front() {
                 aim = *next;
@@ -3032,6 +3038,11 @@ fn a_swing_carries_over_waist_high_cover() {
     world.add(Aabb::new(Vec3::new(0.5, 0.55, 0.0), Vec3::new(0.15, 0.55, 0.6)));
     assert!(swipe_reaches(Vec3::ZERO, Vec3::X, 1.35, 1.2, &Statics(Arc::new(world)), &[]));
 }
+
+/// Metres from a place on the way at which a husk is there, and at which it may already make
+/// for the next.
+const AT_WAYPOINT: f32 = 0.18;
+const NEAR_WAYPOINT: f32 = 0.6;
 
 /// Does a shut door stand in the way of a body `radius` wide with its feet at `feet`? Only on
 /// its own storey: a door upstairs does not block the open doorway right under it.

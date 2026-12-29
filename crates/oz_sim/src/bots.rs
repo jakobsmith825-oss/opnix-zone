@@ -1200,7 +1200,9 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
         let (index, defend) = match keep {
             Some(o) => (o.0 as usize, o.1),
             None => {
-                let claimed = |i: usize| claims.get(i).copied().unwrap_or(0) as f32;
+                // By others: whoever has just taken a point would else find it guarded, by themselves, and leave.
+                let own = bot.objective.map(|(i, _)| usize::from(i));
+                let claimed = |i: usize| claims.get(i).copied().unwrap_or(0).saturating_sub(u8::from(own == Some(i))) as f32;
                 let distance = |i: usize| distance(points[i].at) - crate::objective::drawn_to(i, points.len(), me.id, now);
                 let nearest_ours = ours.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
                 // Split the team: a point others are already going for counts as further off.

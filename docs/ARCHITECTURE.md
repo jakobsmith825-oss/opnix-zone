@@ -5,6 +5,8 @@ crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
   oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
+  oz_sound    pure Rust, no Bevy   instruments, songs, sound effects, the mixer
+  oz_engine   Bevy                 the picture, creatures, words on the screen, sound out loud, tools for testing
   oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
@@ -13,12 +15,14 @@ games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
   reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
+  hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net and oz_engine
   opnix_zone   every game in one program, and the shelf to pick them from
 vendor/
   bevy_winit   Bevy's own, plus handing the window from one app to the next
 ```
 
-Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
+Dependencies only point upward in that list. [`AGENTS.md`](../AGENTS.md) says where new code goes, and
+[`docs/api`](api/README.md) what each crate offers. The rest of this page is about the shooter half.
 
 ## One program for all games
 
@@ -48,10 +52,10 @@ owns them is dropped, and a `static` keeps its value for the next time.
 1. **The simulation never renders, the client never decides.** `oz_sim` runs
    identically in single-player, on a host, on a dedicated server and in tests.
    `oz_client` only reads simulation state and emits input.
-2. **Everything a player changes is a command.** Purchases, builds, upgrades
+2. **Everything a player changes is a command.** Purchases, upgrades
    and classes are `PlayerCommand`s validated in `oz_sim::orders`. Offline and
    online play share that one code path.
-3. **Content is data.** Weapons, enemies, structures, upgrades, stations, perks
+3. **Content is data.** Weapons, enemies, upgrades, perks
    and gear live in a `Catalog` supplied by the game. Engine crates never name
    a specific gun or monster.
 
@@ -62,7 +66,7 @@ ClientSet::Input    read devices -> Controls -> PlayerInput / CommandEvent, menu
 SimSet::Receive     network in (host: inputs, client: snapshots)
   movement          owner-controlled players and bots
 SimSet::Orders      authority: validate and apply commands
-SimSet::Logic       authority: director, bots, weapons, AI, structures, projectiles
+SimSet::Logic       authority: director, bots, weapons, AI, projectiles
 SimSet::Resolve     authority: apply hits, kills, rewards
 SimSet::Send        network out (host: snapshots + effects, client: input)
 ClientSet::Present  attach/animate visuals, effects, HUD, camera
@@ -78,7 +82,7 @@ Listen-server model: the host owns the simulation and also plays.
   latched into the next one, so a one-frame tap still arrives.
 * The host broadcasts quantised snapshots (`EntState`, 17 bytes each),
   stamped with the host clock. Fast entities go in every snapshot; slow ones
-  (structures, ore) only in periodic full snapshots or when the set changes.
+  only in periodic full snapshots or when the set changes.
 * Clients keep a `ServerClock` and play every remote entity back
   `INTERPOLATION` (0.1 s) behind it from a small sample buffer (`Remote`).
 * **Lag compensation** (`oz_sim::lagcomp`): the host records every player's
@@ -125,7 +129,7 @@ Gameplay code never sees any of it.
 prop as an axis-aligned box in a 4 m grid. It answers three questions: is a
 body blocked here, what floor is under this point (so stairs and upper
 storeys work), and where does this ray first hit (bullets, line of sight,
-grenades). Player-built structures are separate, dynamic `Solid`s.
+grenades).
 
 The battlefields are islands. `worldgen/battlefield/shore.rs` turns a list of circles (`COAST`
 in `battlefield.rs` and `coast.rs`) into a ragged coastline and lets the ground fall away to the
@@ -246,3 +250,43 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
 * **Sounds** come from `oz_core::synth`, rendered to WAV in memory on
   background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
+
+## Drawing smoothly, at any size of screen
+
+These parts of `oz_engine` keep a game quick on a weak machine and on a very
+wide screen. HUSH uses them. The shooter still has its own way of doing this in `oz_client`.
+
+* **`present`**: the world is drawn to a small image, and that image and what
+  lies over it go on the screen in a single pass, so each screen pixel is
+  written once. `PresentPlugin` is for a game that draws its own sheet of words
+  (HUSH): `Picture::lay` sends only the rows that have changed.
+  `PresentOverPlugin` is for one whose words are Bevy UI (Iron
+  Town): `present::over` makes the camera the UI belongs to.
+* **`pace`**: `Worth::watch` is told how long each frame took. When a machine
+  falls behind what its screen can show it lowers the level of detail, then
+  makes the pixels larger; it goes back up warily once there is time to spare.
+* **`lod`**: each mesh gets plainer copies of itself, made on other threads,
+  and is drawn with the one that suits how large it is on the screen. What is
+  smaller than a pixel is not drawn. Meshes that are rewritten as the game runs
+  must carry `AsItIs`.
+* **`frugal`**: draws directly and sorts lights on the processor, which is
+  cheaper than Bevy's way for scenes of this size. `LodPlugin` adds it.
+* **`warmup`**: says when every pipeline has been made, so that nothing is
+  shown, photographed or timed too soon.
+* **`lod`, for whoever makes the meshes**:
+  `MeshBuilder::build` says each corner once however many triangles share it;
+  `build_parts` (or `lod::split`) cuts something as big as a house into pieces,
+  so that what is behind the player is skipped and what is far off is plainer.
+  `Closely` holds back the plainer copies of things made of thin pieces.
+* **`lean`**: one short lighting shader for every `StandardMaterial`, in place
+  of Bevy's. It asks nothing of a lamp that does not reach, or of what the fog
+  hides. It has no normal, roughness, emissive or occlusion pictures, no glass,
+  clear coat or light maps: a game that wants those must not add
+  `SurfacesPlugin`. It finds baked light (`IrradianceVolume`) by itself, because
+  Bevy loses it according to how many lamps are lit.
+* **`retro`**: put a `Palette` in as a resource to hold the picture to a few
+  colours. The nearest of them to every colour is worked out once, on loading.
+
+To see where a frame goes, build a game with `--features profile` and run it with
+`OPNIX_PROFILE=5`: every five seconds it prints what each system and each pass
+on the graphics card took (`oz_engine::profile`).
