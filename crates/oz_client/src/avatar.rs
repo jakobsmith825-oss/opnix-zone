@@ -348,7 +348,8 @@ fn shin_model(light: Paint) -> BlockModel {
     BlockModel::new().cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.4, 0.16]).cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006]).cube(Paint::Steel, [0.0, -0.44, -0.05], [0.17, 0.08, 0.29])
 }
 
-fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
+/// Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
+pub fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
     let teams = (0..3u8)
         .map(|team| {
             let paint = team_paint(team);

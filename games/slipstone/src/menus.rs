@@ -420,7 +420,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 i("MARBLES", Act::Go(Page::Garage(0, false))),
                 i("SETTINGS", Act::Go(Page::Settings(0))),
                 i("HOW TO PLAY", Act::Go(Page::HowTo(false))),
-                i("QUIT", Act::Quit),
+                i(oz_core::launcher::quit_label(), Act::Quit),
             ];
             let t = profile.tally();
             let all = campaign::all().len() as u32;

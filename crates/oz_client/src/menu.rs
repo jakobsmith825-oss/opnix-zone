@@ -552,6 +552,7 @@ fn build_menu(
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "HOST LOBBY", Act::Go(Screen::HostSetup));
                     ui::button(panel, order, "JOIN LOBBY", Act::Go(Screen::Join));
+                    ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
                     if let Some(status) = reconnect.status() {
                         ui::label(panel, status, 14.0, ui::ACCENT);
                     } else if let JoinStatus::Failed(why) = &*join {
@@ -596,7 +597,7 @@ fn build_menu(
                     ui::button(panel, order, format!("NAME     {}", settings.callsign), Act::EditName);
                     ui::button(panel, order, "SETTINGS", Act::Go(Screen::Settings));
                     ui::button(panel, order, "MODEL VIEWER", Act::Go(Screen::Lineup));
-                    ui::button(panel, order, "QUIT", Act::Quit);
+                    ui::button(panel, order, oz_core::launcher::quit_label(), Act::Quit);
                     if !menu.status.is_empty() {
                         ui::label(panel, menu.status.clone(), 14.0, ui::WARN);
                     } else if let Some(status) = reconnect.status() {

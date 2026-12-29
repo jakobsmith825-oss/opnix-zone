@@ -15,6 +15,24 @@ weapons, AI, bots, networking, rendering, menus and audio are shared crates.
 
 ## Run
 
+All games in one program, with a shelf to pick them from:
+
+```bash
+cargo run --release -p opnix_zone
+```
+
+Pick with a controller, the mouse or the arrow keys. Each game runs by itself; leaving it
+(**BACK TO ALL GAMES** in its menu) brings the shelf back, and so does a crash. To skip the
+shelf, name the game. Everything after the name goes to that game, and `server` starts its
+dedicated server:
+
+```bash
+cargo run --release -p opnix_zone -- iron_town --solo --map crossroads
+cargo run --release -p opnix_zone -- iron_town server --teams 4
+```
+
+Or each game as a program of its own:
+
 ```bash
 cargo run --release -p ember_atoll
 ```
@@ -139,6 +157,8 @@ Ready-to-run builds come from the **Release builds** workflow
 (`.github/workflows/release.yml`): run it from the Actions tab, or push a
 `v*` tag to publish a release. It produces:
 
+* `OpnixZone-x86_64.AppImage` / `OpnixZone.exe` - every game in one file, for Linux and
+  Windows. `./OpnixZone-x86_64.AppImage iron_town server` starts a dedicated server.
 * `IronTown-x86_64.AppImage` / `EmberAtoll-x86_64.AppImage` / `Slipstone-x86_64.AppImage` - Linux: make it
   executable (`chmod +x`) and run it. `./IronTown-x86_64.AppImage server`
   starts the dedicated server instead. The portable build targets glibc 2.31.
@@ -714,6 +734,7 @@ SOAK_SECONDS=900 cargo test --release -p iron_town --test horde_soak -- --nocapt
 
 ## Documentation
 
+* [AGENTS.md](AGENTS.md) - what every game here has to have, and how to work on them.
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - crates, data flow, netcode.
 * [docs/MAKING_A_GAME.md](docs/MAKING_A_GAME.md) - build a new mode or game from the parts.
 * [docs/ROADMAP.md](docs/ROADMAP.md) - planned modes, open work and known limitations.
