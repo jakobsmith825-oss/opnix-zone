@@ -41,7 +41,7 @@ values read-only.
 Shortcuts past the menu: `--solo`, `--host`, `--join ADDRESS`, `--mode N`,
 `--seed N`, `--teams N`, `--map NAME`, `--size small|medium|large`.
 
-## Playing online (no server, no VPN, no port forwarding)
+## Playing online (no server, no service, no VPN, no port forwarding)
 
 In Iron Town, choose **Host Lobby** to set up the match. Choose **Open Online
 Lobby** in versus modes to invite players, or **Play Offline** to play locally.
@@ -49,25 +49,26 @@ The online lobby shows a join code like `K7Q-4MZ`. Friends choose **Join Lobby**
 and enter the code. Horde currently starts when the host opens the match, and
 players can join it in progress. Ember Atoll uses **Host Game** and **Join Game**.
 
-* **Over the internet:** the code is all anyone needs. The game looks up its own internet
-  address, leaves it under the code, and then sends packets straight at the other player. That
-  "hole punching" opens both home routers, so no ports have to be forwarded and nobody needs a
-  VPN. Codes are looked up in the public DHT that file sharing programs keep going between
-  themselves: no company owns it, and there is nothing to pay or to shut down. Free message boards
-  (ntfy.sh and two MQTT brokers) are asked too, because they are often a few seconds faster, but
-  none is needed: `OPNIX_BOARD=none` plays without them. They only ever see encrypted addresses,
-  a handful of short posts per meeting. Game traffic always goes directly between players. The
-  host also asks the router for a UPnP port (UDP 27650) as another way in, and IPv6 is used where
-  both sides have it.
+* **Over the internet:** the code is all anyone needs, and it does not depend
+  on any company's service. The games look the code up in the BitTorrent
+  "mainline" DHT, a phone book shared by millions of ordinary computers that
+  nobody owns, and leave their address there for each other. Then they send
+  packets straight at each other. That "hole punching" opens both home
+  routers, so no ports have to be forwarded and nobody needs Hamachi or
+  another VPN. Game traffic goes directly between players. Both sides also ask
+  their own router for a UPnP port, and use IPv6 when they have it.
+* **A quicker second way:** the code is also posted, encrypted, to a few free
+  public message boards, and public STUN servers are asked for your address.
+  They often answer a few seconds sooner. Nothing breaks if they are gone.
+  `OPNIX_BOARD=none` leaves the boards out; `OPNIX_BOARD` can also list your
+  own (for example `OPNIX_BOARD=https://ntfy.example.org`).
 * **Same network (LAN):** use the host's lobby code or direct address in Iron
   Town. Ember Atoll also lists games on the local network.
 * **By address:** the Join field also takes an IP (or `ip:port`).
 
 Hole punching works with almost every home router. It cannot get through
 "symmetric" NATs (some mobile hotspots and office networks); if both players
-are on one of those, someone needs a forwarded UDP port or a VPN. To use your
-own ntfy-compatible board instead of the public ones, set `OPNIX_BOARD` (for example
-`OPNIX_BOARD=https://ntfy.example.org`).
+are on one of those, someone needs a forwarded UDP port or a VPN.
 
 What makes it play well online:
 

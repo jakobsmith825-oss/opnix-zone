@@ -4,6 +4,7 @@
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
 games/
@@ -79,10 +80,14 @@ Listen-server model: the host owns the simulation and also plays.
 
 `oz_net` hides the wire: one UDP socket per side with a reliable ordered lane
 (segments, cumulative + selective acks, RTT-based resends) and a latest-only
-lane (fragmented, never resent, stale messages dropped). `oz_net::stun` asks
-public STUN servers for the socket's internet address and
-`oz_net::meet` swaps addresses under a join code, through the public DHT (`oz_net::dht`)
-and, where they answer sooner, free message boards (`oz_net::rendezvous`), after which `Host::punch` opens the host's router toward the joiner.
+lane (fragmented, never resent, stale messages dropped). Players find
+each other under a join code through `oz_net::dht`, the BitTorrent DHT, which
+nobody runs; it also reports the socket's internet address.
+`oz_net::rendezvous` (encrypted posts on public boards) and `oz_net::stun` are
+optional quicker second ways to learn the same things. `Host::punch` then opens
+the host's router toward the joiner. New games should use `oz_net::meet`:
+`Lobby::open` and `Attempt::join` do all of this behind one `poll` each, and
+`Lobby::invite` gives an address to paste that looks nothing up anywhere.
 Gameplay code never sees any of it.
 
 ## Collision and movement

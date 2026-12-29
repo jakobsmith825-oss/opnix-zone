@@ -507,8 +507,8 @@ mod tests {
             }
             client.poll();
             delivered |= host.poll().into_iter().any(|e| matches!(e, HostEvent::Message(_, 7)));
-            // (The host's punch can get through before the joiner has read where the host is.)
-            if delivered && punched > 0 && joiner.found_host() {
+            // (Either may get through first: ours to the host's posted address, or its punch to us.)
+            if delivered && punched > 0 && client.is_established() {
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "never met");
