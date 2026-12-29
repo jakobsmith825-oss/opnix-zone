@@ -26,7 +26,7 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::RenderTarget,
     prelude::*,
-    render::{render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages}, view::screenshot::{Screenshot, ScreenshotCaptured}},
+    render::{render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages}, view::screenshot::Screenshot},
 };
 use oz_sim::prelude::*;
 use std::{collections::VecDeque, io::Write};
@@ -175,7 +175,7 @@ fn ui_shot(
         }
     };
     if ready && now - progress.1 > delay {
-        commands.spawn(Screenshot::primary_window()).observe(save_ppm(path));
+        commands.spawn(Screenshot::primary_window()).observe(crate::capture::save_ppm(path));
         progress.2 = true;
         progress.1 = now;
     }
@@ -183,18 +183,6 @@ fn ui_shot(
 
 #[derive(Component)]
 struct TruthCamera;
-
-/// Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
-/// readability and is written as `.ppm` beside it.
-pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>) {
-    move |shot| {
-        let Ok(image) = shot.image.clone().try_into_dynamic() else { return };
-        let rgb = image.to_rgb8();
-        let mut bytes = format!("P6\n{} {}\n255\n", rgb.width(), rgb.height()).into_bytes();
-        bytes.extend_from_slice(rgb.as_raw());
-        let _ = std::fs::write(path.replace(".png", ".ppm"), bytes);
-    }
-}
 
 #[derive(Default)]
 struct Test {
@@ -273,7 +261,7 @@ fn killcam_test(
         let Some(clock) = cam.replay_clock() else { return };
         if clock - test.replay_last >= 0.1 {
             test.replay_last = clock;
-            commands.spawn(Screenshot::primary_window()).observe(save_ppm(format!("{dir}/replay_{clock:08.2}.png")));
+            commands.spawn(Screenshot::primary_window()).observe(crate::capture::save_ppm(format!("{dir}/replay_{clock:08.2}.png")));
             if let Ok(eye) = world.single() {
                 let (yaw, pitch, _) = eye.rotation().to_euler(EulerRot::YXZ);
                 let p = eye.translation();
@@ -306,7 +294,7 @@ fn killcam_test(
     if now - test.last >= 0.2 {
         test.last = now;
         let path = format!("{dir}/live_{now:08.2}.png");
-        commands.spawn(Screenshot::image(image)).observe(save_ppm(path.clone()));
+        commands.spawn(Screenshot::image(image)).observe(crate::capture::save_ppm(path.clone()));
         log(format!("live,{now:.3},{:.3},{:.3},{:.3},{:.4},{:.4},{:.3},{:.3},{:.3}", eye.x, eye.y, eye.z, enemy.2.yaw, enemy.2.pitch, my_at.x, my_at.y, my_at.z));
         test.saved.push_back((now, path));
         // Only the last few seconds matter.
@@ -370,7 +358,7 @@ fn pose_cam(
     if now - *last >= 1.0 {
         *last = now;
         info!("pose cam at {at} looking at {chest}");
-        commands.spawn(Screenshot::image(handle)).observe(save_ppm(format!("{dir}/pose_{now:07.2}.png")));
+        commands.spawn(Screenshot::image(handle)).observe(crate::capture::save_ppm(format!("{dir}/pose_{now:07.2}.png")));
     }
 }
 

@@ -5,35 +5,20 @@
 
 use super::{
     heads::{self, Beard, Cut, Look},
-    flesh::{Clay, Shape, Stain, v},
     steel::{self, BONE, BRONZE, GORE, HAFT, IRON, LEATHER, ROPE, RUST, STEEL, VOID, WRAP},
 };
-use crate::data::{arms::{Element, Weapon}, foes::{Body, Kind}, gear::What, looks::{Knob, Looks}, story::Who};
+use crate::data::{arms::{Element, Weapon}, foes::{Kind}, gear::What, looks::{Knob, Looks}, story::Who};
+use oz_core::body::Body;
 use bevy::prelude::*;
 use std::{collections::HashMap, f32::consts::{FRAC_PI_2, PI, TAU}, sync::{Arc, LazyLock, Mutex}};
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
+
+use oz_engine::rig::{LEFT, LEG_L, LEG_R, Limb, RIGHT, Rig, TRUNK};
 
 mod aside;
 
-#[derive(Clone, Default)]
-pub struct Limb {
-    pub at: Vec3,
-    pub shape: Shape,
-}
-
-/// Six limbs, and how much larger than it was drawn it stands.
-#[derive(Clone)]
-pub struct Rig {
-    pub parts: [Limb; 6],
-    pub scale: f32,
-}
-
-pub const TRUNK: usize = 0;
-pub const HEAD: usize = 1;
-pub const LEFT: usize = 2;
-pub const RIGHT: usize = 3;
-pub const LEG_L: usize = 4;
-pub const LEG_R: usize = 5;
-
+/// Round the iris of a thing that should not have eyes.
+const EYE_WHITE: Stain = Stain(0x80_72_5c, 0.3);
 const OLD: Stain = Stain(0x5c_4e_3c, 0.55);
 const CORPSE: Stain = Stain(0x6e_65_58, 0.44);
 const GREY: Stain = Stain(0x54_52_4c, 0.48);
@@ -1719,7 +1704,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
             seam(&mut t, v(0.0, 1.50, -0.070), v(0.0, 1.20, -0.132), 0.009);
             seam(&mut t, v(0.0, 1.20, -0.132), v(0.0, 0.88, -0.100), 0.009);
             for i in 0..6 {
-                t.slab_rivet(v(if i % 2 == 0 { 0.03 } else { -0.03 }, 1.42 - i as f32 * 0.085, -0.115));
+                t.rivet(v(if i % 2 == 0 { 0.03 } else { -0.03 }, 1.42 - i as f32 * 0.085, -0.115), IRON);
             }
             let head = with(Shape::default(), |s| {
                 let mut c = Clay::new(0.02, 0.0018);
@@ -2312,11 +2297,6 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
     }
 }
 
-impl Shape {
-    fn slab_rivet(&mut self, at: Vec3) -> &mut Self {
-        self.tube(&[(at, 0.012), (at - Vec3::Z * 0.014, 0.006)], 6, IRON)
-    }
-}
 
 pub fn foe(kind: Kind) -> Rig {
     let facts = kind.facts();

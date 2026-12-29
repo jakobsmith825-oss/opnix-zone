@@ -1,0 +1,610 @@
+# Iron Town
+
+A tactical robot shooter in a procedural town of enterable buildings, 1v1 to 6v6 with
+bots in every empty slot, plus co-op **Horde** and **Extraction**.
+
+```bash
+cargo run --release -p iron_town
+```
+
+The menu is only for getting into a game: **Host Lobby** sets up a match, **Join Lobby**
+joins one. The mode, the map and the match settings are chosen by the host in the lobby;
+guests see the same values read-only.
+
+Shortcuts past the menu: `--solo`, `--host`, `--join ADDRESS`, `--mode N`, `--seed N`,
+`--teams N`, `--map NAME`, `--size small|medium|large`.
+
+A dedicated server for a spare machine prints its join code on start:
+
+```bash
+cargo run --release -p iron_town --bin iron_server -- --teams 4 --score 30
+```
+
+Press **V** in a match (or launch with `--spectate`) to watch other players
+over the shoulder; the camera cuts to whoever is in a firefight. Press **B**
+while spectating (or launch with `--spectate-fp`) to watch through their own
+eyes instead: their gun, recoil, aiming, reloads and HUD.
+
+Choose **Watch as Spectator** in an Iron Town host lobby to let bots or guests
+fill every combat slot. Guests can use **Join as Spectator** with the same
+private lobby code. In a casual lobby, choose **Take a Player Slot** to play.
+Use the arrow keys or D-pad to switch players, and **B** or **Y** to switch
+the camera. **End Match** returns everyone to the lobby.
+
+To save authoritative match recordings, launch the game or server with
+`--record-directory` and a folder. Inspect a saved file with `--replay-info`
+or open it with `--theater` to pause, change speed and choose a perspective.
+Click or drag the timeline to seek. **Home** and **End** jump to the start or finish.
+Horde recordings keep each husk's pose and lost limbs too, so a replay shows
+crawlers crawling, leapers coiling and dazed husks reeling. Recordings made
+before the boss and special rounds arrived (format 6 and older) no longer open.
+
+```bash
+./IronTown-x86_64.AppImage --record-directory ./replays
+./IronTown-x86_64.AppImage --replay-info ./replays/match-....opnix-replay
+./IronTown-x86_64.AppImage --theater ./replays/match-....opnix-replay
+```
+
+## Controls
+
+| Action | Keyboard / mouse | Gamepad |
+|--------|------------------|---------|
+| Move / look | WASD / mouse | left / right stick |
+| Fire / aim | LMB / RMB | RT / LT |
+| Reload / use | R / F | X |
+| Jump / vault | Space | A |
+| Sprint | Shift | click left stick |
+| Crouch / prone | C (tap crouch, hold prone), Z prone | B (tap / hold) |
+| Stabilize scope | Shift while scoped | click left stick while scoped |
+| Cycle variable scope zoom | X while aiming, rebindable | X while aiming through a variable optic |
+| Melee | E | click right stick |
+| Weapons | 1-9, wheel | Y |
+| Take / leave cover | Q | LB |
+| Gear: cook / throw / pin back | hold G, release / R | hold RB, release / X |
+| Call in killstreak (newest first) | 8 | D-pad right |
+| Inspect weapon | I | D-pad up |
+| Team ping / comms wheel | N (tap / hold) | D-pad left (tap / hold) |
+| Suppressor on / off | U | tap D-pad down |
+| Flashlight | H | hold D-pad down |
+| Armory / scoreboard | L / hold Tab | pause menu / hold Back |
+| Chat / spectate | T / V | - |
+| Pause / back | Esc | Start / B |
+| Menus | mouse, or arrows + Enter | D-pad or stick + A, LB / RB for tabs |
+
+Menus move focus in the direction you press: left / right walks along a
+row of buttons, up / down between rows; on a value (team size, an
+attachment) left / right changes it.
+
+**Settings → Weapon Handling** lets you reload immediately on empty, reload
+when you try to fire empty, or reload manually. Automatic weapon switching is
+optional and uses a backup only after the current weapon's magazine and reserve
+are exhausted.
+
+**Crouch and prone** never flicker however long you hold the button: from
+standing a press crouches at once and holding on goes prone; from a crouch a
+tap stands you up and a hold goes prone; from prone a tap crouches and a hold
+stands.
+
+Every keyboard and mouse binding can be changed in **SETTINGS > CONTROLS**:
+pick an action, press the new key. A key already in use swaps places.
+
+**Stuck somewhere?** Pause and pick **SELF-DESTRUCT**: your robot is destroyed
+and you come back the way you would after any other death. It counts as one: it
+costs a life in terrorist hunt, sits out the round in search and destroy, and
+ends a solo horde run.
+
+Stations are walk-up terminals: stand next to one, press **Use**, and a window
+opens. Everything in it can be clicked or navigated with a pad.
+
+## Cover, vaulting, melee and grenades
+
+**Cover** works like the third-person cover shooters: press **Q** (LB) facing a
+wall or crate to snap onto it, back to the wall, with the camera over your
+shoulder; press it again (or pull away from the wall) to snap off. Aiming or
+firing turns you out from the wall to face the shot. Left / right moves along it and stops at
+the edge; behind low cover you crouch. **Aim** to pop up over low cover or
+lean out round a corner in first person. **Fire without aiming** to blind
+fire: only the gun goes over the top or round the corner - your head stays
+safe, your aim does not. Whatever you show of yourself can be hit.
+
+**Vaulting**: jump at anything waist to chest high - low walls, barriers,
+crates, window sills - and you go over it (or up onto it). Jump behind low
+cover to vault it. Going through a closed window takes the glass with you.
+
+**Melee** (E / R3): a gun-butt strike that drops a standard robot.
+
+**Grenades cook**: holding the gear button pulls the pin and the fuse starts
+burning; let go to throw with what is left of it (a meter shows it), press
+reload to put the pin back. Hold a frag too long and it goes off in your hand.
+You see your arm wind up and throw; others see you do it too.
+
+**Scopes sway**; crouching and going prone steady them, and **stabilize**
+(Shift / L3) locks the robot's servos: the sway slows to a stop right where it
+is (the crosshair never jumps) for 2.5 s standing, 4 s crouched, 6 s prone,
+then needs a moment to recover.
+The variable optic cycles 12x, 6x, and 8x through the scope-zoom binding and
+shows the current magnification below the reticle.
+
+**Hip fire is a spray** and opens up as you move: walking nearly doubles the
+cone, sprinting triples it, in the air it is worse; the crosshair shows the
+real cone. The Tactical Laser and Steady Hands tighten it. Rounds fly until
+they hit something; past a gun's effective range they lose punch (to 55% at
+three times it), and shotguns reach far but spread too wide to matter.
+
+**Killcam.** A second after you go down, the last few seconds before your
+death replay through your killer's eyes at full speed: their gun, sights,
+crosshair and hit markers, every shot with its sound, and a beat past the kill.
+Your respawn waits for it to finish; **Jump** / **A** skips it and spawns you at
+once. The best kill of the match replays in slow motion behind the results
+screen as the play of the match.
+
+**Explosions.** Frags reach 11.5 m, rockets 9 m. Shot-up cars and
+barrels smoke, catch fire and blow a few seconds later - and can set each
+other off.
+
+**Killstreaks** - kills without dying earn rewards. Each class picks up to
+three in the armory; bigger ones need longer streaks. Earned rewards wait on
+a stack of three shown above your ammo (a fourth pushes the oldest off), and
+calling one in (**X** / D-pad right) uses the newest first.
+
+| Kills | Reward | |
+|------:|--------|---|
+| 3 | Recon UAV | a radar plane circles the town: every enemy shows on your team's radar for 30 s |
+| 4 | Supply drop | your whole team healed and rearmed, gear included |
+| 5 | Airstrike | a jet flies over where you aim and drops a line of bombs |
+| 7 | Attack drone | hovers above you for 30 s and shoots enemies it can see |
+| 9 | Artillery barrage | shells rain down around where you aim |
+
+Aircraft are real: the radar plane, the jet and the drone fly over the map,
+and the other team can **shoot them down** (bullets or rockets) - a downed
+jet drops nothing more, a downed radar plane takes the UAV with it. Enemy
+call-ins are announced ("ENEMY RADAR PLANE SPOTTED - SHOOT IT DOWN",
+"INCOMING ARTILLERY - GET INDOORS"). Bots call in theirs as well.
+
+**The town changes as you fight.** Doors open and close (walk up and press
+Use; bots shoulder through them) and can be shot or blown off their hinges.
+Window glass shatters when a round or a blast goes through it. Street
+clutter - bins, benches, mailboxes, crate stacks, parked cars and red
+barrels - is cover until it is shot apart; barrels and cars explode and can
+set each other off. Bullet holes, scorch marks, rubble and robot wreckage
+stay where they fall. Ladders lead up to the roofs.
+
+**Juice:** medal banners that slam onto the screen (double / triple kill,
+headshot, revenge, first blood), a headshot ding, killstreak fanfares, a
+little zoom punch on every kill, robots bursting into sparks and plates when
+they go down, jets with doppler roar, and a heartbeat when you are nearly dead.
+
+Gear, one kind per class:
+
+| Gear | What it does |
+|------|--------------|
+| Frag grenade | Thrown explosive on a short fuse |
+| Smoke grenade | A cloud that blocks sight: bots cannot see through it and name tags vanish behind it |
+| Flashbang | Whites out the screen of anyone who sees it go off (worse looking straight at it); bots are stunned |
+| Proximity mine | Thrown, arms after a second, goes off when an enemy comes close |
+| Throwing knife | Fast and silent, deadly on a direct hit |
+| Stim | Heals and puts out fire |
+| Ammo pack | Refills reserve ammo for you and nearby teammates |
+
+Perks: Lightweight, Plate Carrier, Fast Hands, Deadeye, Scavenger (kills refill
+a magazine), Ghost (never on radar), Flak Jacket (less explosive damage),
+Quick Draw (faster aiming and swaps), and Steady Hands (tighter hip fire).
+
+**Match settings** (host, in the lobby): time of day - day, dusk, night or a
+full day/night cycle - and weather - the map's own, clear, overcast, rain, fog
+or random fronts that roll through mid-match. Robots carry flashlights at
+night.
+
+**Maps:** pick a **MAP SIZE** and a **MAP** in the lobby (or `--size small`,
+`--map crossroads`, `--map dockyard`, `--map officetower`,
+`--map spacestation`, `--map mountainside`, `--map smalltown`,
+`--map mediumtown`). Each size has its own random town, freshly generated
+every match, and its fixed maps, which are the same every time so you can
+learn them:
+
+* **Small** (about 116 m): *Small Town* - the original Iron Town map, a 5 x 5
+  grid of lots round a fountain plaza - Crossroads and Dockyard. Teams go up
+  to 4 a side.
+* **Medium** (about 145-175 m): *Medium Town* - the same streets at 7 x 7
+  lots - Office Tower and Space Station. Up to 5 a side.
+* **Large** (about 224 m, the default): *Random Town* in any theme or a
+  chosen one, and Mountainside. Up to 6 a side.
+
+Terrorist hunt puts fewer hostiles on the smaller outdoor maps.
+
+*Random Town* is a big map - about 220 m across, the bases at the far ends -
+with long sightlines for snipers and dense blocks for close fights. Every
+seed rolls a **theme** that decides the street pattern, the buildings, the
+paint, the cover and the greenery, so the whole map belongs together (the
+lobby shows it, e.g. *IRON SHOALS SUBURBS*):
+
+* **Suburbs** - an avenue from base to base, side streets ending in
+  cul-de-sacs, houses (some L-shaped, some two storeys with a balcony or a
+  porch) with garages, driveways and fenced back yards, a park with a
+  gazebo and playground, and two mansions with wings and fountains.
+* **Desert Outpost** - a walled fort with a wall-walk behind its parapets,
+  corner towers and a water tower; walled compounds of adobe huts; sandbag
+  nests, ruined walls, cacti and an oasis among the dunes. Sparse cover,
+  long sightlines.
+* **Farmland** - a farmstead (red barn with a hayloft, grain silos you can
+  climb, farmhouse, windmill, machine shed), two smaller farms, and fields
+  between stone walls and fences: corn to hide in, hay bales to hide behind.
+* **Industrial Town** - a street grid of warehouses, shack huddles, tank
+  farms, container stacks, water towers and four-to-eight-storey blocks round
+  a fountain square, with a rail yard of box cars running the length of it.
+* **Woods Park** - dense trees on rolling ground, a lake and a creek with
+  footbridges, a timber lodge, cabins, picnic shelters, rock outcrops and a
+  ranger's lookout tower.
+
+The fixed maps:
+
+* **Crossroads** - two main streets crossing at a fountain plaza, with
+  three-lane flanks through back alleys and courtyards and a three-storey
+  tower overlooking mid.
+* **Dockyard** - a big open-ended warehouse in the middle, stacked shipping
+  container lanes either side and two-storey offices at each base.
+* **Office Tower** - indoors: a four-storey office block round an atrium.
+  A lobby with reception and security gates, a cafe, a print room, glass
+  offices, cubicle farms (desks, chairs, monitors), copiers, filing
+  cabinets, a meeting room and a server room; four stairwells up to a roof
+  of plant rooms and a helipad; a car park and fountain plaza outside, with
+  the bases at either end.
+* **Space Station** - indoors and fully enclosed: a hangar (with a shuttle)
+  and a cargo bay hold the bases; an airlock and two service passages lead
+  from each to a ring corridor round labs, crew quarters, hydroponics, a
+  med bay, the reactor and a two-level hub with balconies and a holo-table.
+* **Mountainside** - five terraces up a slope, held up by rock cliffs with
+  parapets to shoot down from, joined by a switchback road and stairways: a
+  village and chapel in the valley, vineyard walls, an inn and fuel stop on
+  the middle terrace where the bases are, chalets higher up, and a lodge,
+  radio mast and helipad on the summit.
+
+## Modes
+
+* **Team deathmatch** - two squads, bots in every empty seat, first to the
+  score limit. Use any gun and any part.
+* **Scavenge** - everyone spawns with a pistol and a spare magazine. Guns
+  (with whatever parts they come with), ammo, gear and armour lie around the
+  town and come back after a while; whoever goes down drops their gun and
+  some ammo. Walk over loot to take it; with both hands full, Use swaps the
+  gun you hold.
+* **Ranked team deathmatch** - the same fight for rank points (bronze to
+  diamond), played with what your career has unlocked.
+* **Terrorist hunt** - your squad (friends, bots for any empty seat) against
+  a town full of hostiles holding posts. They see in a cone, notice standing
+  figures further than crouched or prone ones, and **listen**: unsuppressed
+  gunfire carries 80 m, suppressed shots 9 m, sprinting footsteps 15 m,
+  walking 7 m, a body falling 12 m, pushing through a bush 18 m. They come to
+  look, call out what they see to each other, and fire back at gunshots
+  they hear. They never respawn; the squad shares five lives. Clear the town
+  to win.
+* **Horde** - round-based co-op survival against scrap husks on five fixed
+  maps: **Cinder Works** (a foundry at night), **Blackfen Station** (a swamp
+  lab in fog), **Duskfall Pyramid** (a temple compound in the desert, with
+  a stepped pyramid you can climb - stairs up two faces, a passage and burial
+  chamber through its base, and the reforge on the summit), **Hollowmere
+  Hospital** (an abandoned hospital over two floors and a rooftop, with
+  wards, a morgue, a boiler room, surgery, isolation cells and a chapel) and
+  **Wraithwater Isle** (a squad-sized pirate island: a fishing village,
+  smugglers' dock, tavern, gallows square, chapel and pirates' graveyard, a
+  mangrove bog, the governor's manor, a fort with ramparts and a bastion, a
+  lighthouse, a skull cavern and a beached galleon you fight through hold
+  and deck, with ghost ships drifting offshore). Buy doors open,
+  board up windows, buy guns off the walls, drink perks, roll the salvage
+  crate, crank the generator, switch on the relay network, run the arc
+  grates, and fit weapon mods at the mod bench (heavy, capacitor, arc,
+  frost, venom, split, blaze, drum and quickdraw).
+  * **Husks**: shamblers, brutes and volt husks, and from round 3 on the
+    specials - **leapers** coil and pounce from range, **spitters** hang back
+    and lob acid that splashes, **shriekers** scream and send every husk near
+    them into a frenzy. Husks climb anything up to 1.5 m and claw up at
+    whoever stands just above them.
+  * **Wounds**: shots through the edge of the chest or a leg can tear the
+    limb off, leaving a sparking stump. One leg gone and a husk limps and
+    hops; both and it drags itself along on its hands; an arm gone takes the
+    weight out of its swing. Heavy hits and blasts rock husks back and shove
+    them, and a flashbang leaves the ones that saw it reeling with stars
+    round their heads. Shots are judged against the body as it stands:
+    lower on a coiled leaper or a limper, flat on a crawler.
+  * **Power-ups** husks drop: FULL LOAD, DOUBLE SCRAP, KILLSWITCH, MELTDOWN,
+    LOCKDOWN, SCRAP HAUL, CLEARANCE and **FLASH PACK** (flashbangs instead
+    of frags until the round ends; husks that see one go off reel about
+    dazed and are easy to pick off; your own flashes only dazzle you for a
+    moment). Bots throw grenades into tight packs of
+    husks, go for leapers, frenzied husks and dazed ones first, buy perks
+    with points to spare, board windows up between rounds and give ground
+    early when a pack closes in.
+  * **No safe perches**: you can only vault or climb onto places husks can
+    walk to. Get onto anything they can't reach and you slide back off it.
+  * **Atmosphere**: each map has its own close fog, drifting ground mist,
+    embers, spores or dust in the air, and far-off moans, creaks and clangs
+    in the dark.
+  * **Crate-only weapons**: the salvage crate can roll guns found nowhere
+    else - the **Solar Lance** (a burning beam), the **Arc Caster** (chain
+    lightning), the **Graviton** (a slow, crushing energy orb), the
+    **Photon Repeater** (a ray pistol firing plasma darts) and the **Nova
+    Scatter** (an energy shotgun) - plus one gun unique to each map: the
+    **Furnace Bellows** (Cinder Works), **Wisp Lantern** (Blackfen),
+    **Scarab Repeater** (Duskfall), **Bonesaw Laser** (Hollowmere) and
+    **Spectral Blunderbuss** (Wraithwater). Energy guns burn in their own
+    colour: tinted beams, tracers and glowing bolts with comet trails that
+    burst in a flash of coloured light and sparks.
+  * **Wonder weapons**: each map hides three parts (the core, the focus and
+    the grip) in three different rooms. Carry all three to the map's altar
+    and buy the weapon there: the **Cinder Heart** on Cinder Works, the
+    **Mire Tempest** on Blackfen, the **Duskfall Sunstaff** on the
+    pyramid, the **Lazarus Engine** in the hospital and the **Wraithfire
+    Culverin** on the island. The HUD tracks the parts found.
+  * **Secrets**: every map hides three little curios on top of crates,
+    shelves and cabinets in far-apart rooms - slag idols in the foundry,
+    specimen jars at Blackfen, golden scarabs in the pyramid, doll's heads
+    in the hospital and candlelit skulls on the island. Shoot all three and
+    the map pays the whole squad and drops a full load and double scrap.
+    Then the map's altar wakes: hold USE on it to **begin the ritual**, and
+    keep someone within 5 m of it for 45 seconds while a bigger horde comes
+    for you (the bar at the top of the screen fills, and drains while nobody
+    is there). Finish it and the squad is **blessed**: 5,000 points each, a
+    fifth perk slot, and a full load and a meltdown on the altar.
+  * **Boss rounds**: every tenth round a **Juggernaut** stomps in - twice a
+    husk's height, armour-plated (shots anywhere but the head do 40%), never
+    loses a limb, shrugs off blasts and flashes, and slams the ground for
+    heavy damage all round it. Its health shows at the top of the screen.
+    Scrapping it pays everyone 1,500 points and drops ammo and a killswitch.
+    A squad of three or four faces two.
+  * **Special rounds**: from round 8, now and then (never twice running) a
+    round comes with a twist: **BLACKOUT** (the lights all but go out),
+    **SWARM** (half again as many husks, all leapers and crawlers at half
+    health), **VOLTAGE** (every husk comes charged) or **FRENZY** (every
+    husk runs frenzied). The husk counter names it.
+  * **Voices**: husks growl as they close in and bark as they swing, and
+    each kind has its own pitch - the Juggernaut a deep rumble, leapers and
+    crawlers a shrill chatter. Each dies with a falling, crackling cry.
+  * **Run summary**: the game-over screen lists everyone's kills,
+    headshots, limbs shot off, points, downs and revives, the juggernauts
+    scrapped and whether the ritual was done, plus honours: most kills,
+    sharpest eye, guardian angel and butcher.
+  * **Machines**: perk machines, the mod bench, the gun bench, the salvage
+    crate and the reforge are detailed models with lit panels, pipes,
+    gauges and moving parts, each in its own colours.
+  * **Guns**: every gun's iron sights and optics sit level and centred
+    down the barrel (checked for every gun and part by a test).
+  * **Quality of life**: ready up to skip the break, point popups, the last
+    three husks marked through walls with their type and distance, each
+    room's name shown as you walk in, and a low-ammo hint.
+* **Extraction** - an endless co-op run for a squad of up to four (bots fill
+  the empty seats). A helicopter drops you into **Neon City**, a fresh city
+  every round: a grid of skyscrapers with lit windows and neon corners,
+  towers you can climb floor by floor, shops, plazas, a car park and a
+  monument in the middle, held by patrolling hostiles.
+  * **Loot**: data shards, cash cases, gold, neural chips and prototype
+    cores lie around the city, worth more the deeper and riskier the spot.
+    Your bag has only so many slots, so choose. Ammo, armour and gear lie
+    around too.
+  * **Get out**: there is no hard timer. Three helicopters come in, the
+    **early pickup** at 4:00, the **main pickup** at 9:00 and the **last
+    chance** at 14:00, each on its own landing pad (marked on screen). A
+    helicopter waits 30 seconds on the pad, or lifts off at once when the
+    whole squad still in the city is aboard. What you carry on board is
+    secured. Anyone still in the city when the last chance leaves is lost.
+  * **Risk**: the dead drop their bag, and a teammate can pick it up and
+    carry it out. Downed teammates can be revived. If nobody gets out, the
+    run is over and a new one starts.
+  * **The city's alert** climbs over time, with every kill and with every
+    helicopter: **CALM**, **ALERT**, **HUNTED** (patrols come looking for
+    the squad) and **LOCKDOWN** (reinforcements keep arriving). Stay quiet:
+    hostiles listen for gunfire, as in terrorist hunt.
+  * **The shop** opens between rounds. The haul is split across the squad,
+    and those who got out earn a bonus. Buy guns, weapon upgrades, armour,
+    a bigger bag, more ammo, gear, and one **ability**: scan pulse (shows
+    every hostile), cloak (hostiles lose you for a few seconds), med burst
+    (heals the squad around you) or jump jet (a boost to rooftops). Each
+    ability levels up for a shorter cooldown. Use it with the killstreak key
+    (X / d-pad right). Ready up to skip the wait.
+  * **Contracts**: the host picks the next job from three offers, each in a
+    named district. Some carry modifiers that pay more: night, storm, heavy
+    resistance, a high-value target (tough, and drops a prototype core) or a
+    vault (a cluster of loot that trips an alarm when you raid it).
+  * **Endless**: every round hostiles get tougher, more numerous and better
+    shots, and prices rise a little, while your kit carries over.
+
+## Textures
+
+The engine draws every static surface through a triplanar textured material
+(`oz_client::surfaces`). The textures themselves are generated in code
+(`oz_core::texture`): 21 tileable 128 x 128 surfaces - brick, concrete,
+corroded and sheet metal, tread plate, panels, grime, planks, sand, plaster,
+chipped paint, tiles, fabric, foliage, stone, sandstone, carved glyphs and
+asphalt - each a detail map multiplied into the vertex paint plus a normal
+map. Every `Paint` picks its surface (`Paint::surface`), so new geometry is
+textured with no extra work; meshes carry the layer and tile size in UV0.
+`OPNIX_TEXTURE_SHEET=sheet.ppm cargo test -p oz_core texture_sheet -- --ignored`
+writes all of them to one image.
+
+Each texture also carries a gloss map, so glazed tiles, bare metal, varnished
+boards, wet mud and puddles catch the lamps while grout, rust and dirt stay
+matt. The shader breaks up repeats with slow world-space variation, and rain
+(or a swamp or sea isle) wets the world: floors and ledges darken and shine.
+
+## Particles
+
+`oz_core::particles` is a small pooled particle simulation: emitters with
+count, speed, cone, life, size, colour ramp, gravity, drag, bounce, fade-in
+and a glow or plain blend, plus presets (sparks, impacts, fireballs, embers,
+flames, zaps, beams, plasma, acid, smoke, scrap, dust and mist). The client
+(`oz_client::particles`) draws the whole pool as two camera-facing batches,
+and drives it from the game's events: explosions, deaths, impacts, beams,
+arcs, spit, landings, projectile trails, map fires and the ground mist.
+
+## Lighting
+
+`oz_core::lighting` decides how every light behaves, apart from the renderer:
+fixture behaviours (steady, fire, failing tubes, guttering torches, buzzing
+neon, a slow pulse), colour temperatures, each map's sky rig (sun or moon,
+ambient fill, fog and sky through day, night and weather, with a moon and
+murk of its own on every horde map), the flares thrown by shots, blasts and
+plasma, and a light budget. Maps give each light a behaviour, mark the strong
+ones as key lights, and street lamps come on at dusk. The client
+(`oz_client::lighting`) spawns them all, lights only the 40 that matter to the
+camera (fading, never popping), lets the two nearest key lights cast shadows,
+and eases hand-held lamps down when a wall or body is right in front of them.
+With SHADOWS on the world also gets ambient occlusion; with GLOW on it renders
+in HDR with bloom, and lamps, screens and plasma burn past white so only real
+light sources glow. The final pass grades each map's picture (shadow and
+highlight tints, saturation, contrast and a fine film grain: a warm foundry, a
+drained hospital, a teal isle, a cool night and a warm low sun on the open
+maps), and haze and murk brighten toward the sun or moon.
+
+## The armory and your career
+
+You have **five classes**. The armory shows one thing at a time: pick a
+class, then a slot (primary, secondary, perk, gear, killstreaks), then what
+goes in it - and for a gun, its attachments, with left / right stepping
+through the parts that fit while the gun turns on the stage and the stat
+bars show what changes. B / Esc goes back up a level. Classes are saved,
+are edited in the lobby, and during a match can only be **switched** (L /
+D-pad down): the new one applies on your next spawn.
+
+Your **career** is kept on this machine: experience from kills, headshots
+and wins raises your level, levels unlock guns, and kills with a gun unlock
+its attachments slot by slot. Unlocks only bind in **ranked**; every other
+mode keeps everything open.
+
+## Maps and cover
+
+Maps are built around the cover system and a robot's size: low walls,
+street barriers, rooftop parapets and window sills are all 1.15-1.2 m - a
+crouching robot is hidden behind them, and they are low enough to vault.
+Anything you could take cover behind is solid; thin things (poles, pipes,
+wires, lamp posts) and bushes you walk through - and bushes shake and
+rustle loudly when anyone does. A test walks every standable spot of every
+map to make sure nothing solid-looking can be walked into.
+
+The minimap draws the town from above - buildings, walls, low cover, team
+bases and ladders - north up, with your arrow turning as you look.
+
+## Animation
+
+Everything moves procedurally: poses are worked out each frame and every
+joint eases toward them, so one state flows into the next.
+
+* **Husks** each get their own walk (a shamble dragging one leg, a rolling
+  lurch, a stiff sleepwalker's march with arms out, a knuckle-dragging
+  hunch) and run, and kinds lean toward their own. Swings vary between an
+  overhead hammer, a sideways rake, a lunge to bite and a flurry of chops.
+  Leapers coil and fly, spitters rear back and hawk, shriekers throw their
+  arms wide and shake, husks haul themselves up ledges and wrench boards off
+  windows. Crawlers army-crawl, go hand over hand or scuttle; one-armed,
+  they drag and roll.
+* **Faces**: the TV screens show one of several idle faces, rage when
+  swinging or frenzied, pain when hit, a scream, spirals when dazed and X
+  eyes when they drop, and glitch out now and then.
+* **Deaths**: husk bodies stay a few seconds and fall their own way:
+  crumpling forward, thrown onto their backs, spun round, sitting down to
+  slump over, blown off their feet, toppling onto a lost leg, rolling over,
+  skidding on their faces mid-run, or reeling round a dazed circle. Then the
+  screen flickers out and the body sinks away.
+* **Robots** fall by how they were hit (crumple, slump, knockback, spin,
+  stagger back); one already down dies where it lies instead of standing up
+  first. A flashbang leaves robots with spiral eyes, a lolling head and
+  stars.
+
+* **Hits** knock husks the way the shot was going. Husk strides are timed
+  to their speed so feet don't skate; crawlers and limpers scrape along the
+  floor, and bodies thud down and their screens whine off.
+* **First person**: getting hit rocks your view, a nearby blast throws it
+  about, and a flashbang leaves you woozy with stars circling the top of
+  the screen.
+
+`OPNIX_HUSK_GALLERY=gaits|moves|hurt|deaths` lines up puppet husks in front
+of the player in horde mode, each looping one animation, for checking them.
+`OPNIX_FLASH_TEST=1` sets off a flashbang in front of you every eight seconds.
+`OPNIX_DOWN_TEST=1` (team deathmatch) brings an enemy robot in front of you, shoots
+it down at 4 s and finishes it off at 7 s.
+
+## Look and sound
+
+The typeface (Opnix Pixel) is drawn in code like everything else and built
+into a TrueType font when the game starts. If [Piper](https://github.com/rhasspy/piper)
+and a voice model are installed (`piper` on the `PATH` or `OPNIX_PIPER`, and
+`OPNIX_PIPER_MODEL` or an `.onnx` file in the config folder's `voice/`), an
+announcer reads the callouts aloud; nothing is shipped or downloaded.
+
+## Weapons
+
+Guns are built from parts. Each weapon is a frame (receiver, barrel, bore,
+magazine shape, stock) plus numbers, and seven slots change both its stats
+and its geometry: **optic, muzzle, barrel, underbarrel, magazine, stock and
+ammunition**. Parts are limited by weapon class (no sniper scope on a
+shotgun), and ammo depends on caliber: hollow point, armor piercing (punches
+through thin walls), incendiary (burns), explosive rounds, slugs, dragon's
+breath, flechettes, thermobaric and napalm rockets, overcharged cells.
+
+Actions and reloads are animated per weapon: magazines drop and slap home,
+shotguns load shell by shell (fire to interrupt), bolts and pumps are worked
+after each shot, pistol slides kick, belt-fed guns tilt up to reload. Optics
+with magnification (ACOG, sniper scope) switch to a scope overlay with sway
+that crouching, going prone or holding your breath steadies. A suppressor
+keeps you off the enemy radar; unsuppressed fire shows you on it.
+
+## Performance
+
+The engine is built for weak hardware:
+
+* The world renders to a low-resolution target (window size / **PIXEL SIZE**)
+  and is scaled up, so the GPU shades a fraction of the pixels. Raising pixel
+  size in Settings is the biggest frame-rate lever; shadows can be turned off.
+* Every model is baked into a few vertex-coloured meshes that share two
+  materials, so hordes batch into a handful of instanced draws.
+* Terrain is chunked, props are merged per region, particles are capped.
+* The simulation uses a spatial grid and staggered AI. The headless stress
+  test runs 1,500 enemies in about 2 ms per frame (dev profile).
+* Network snapshots are 17 bytes per entity at 20 Hz (10 Hz in huge battles).
+* Static collision (every wall, stair and prop) lives in a bucketed grid, and
+  bots share a small per-frame pathfinding budget. Raycasts test each cell and
+  box once, and searches know in advance which floors ladders join.
+* Only the 40 map lights that matter to the camera are lit; GLOW (bloom) and
+  SHADOWS (which also turns on ambient occlusion) can be switched off.
+* Horde husks are baked per limb and kind into shared meshes; bullet holes and
+  scorch marks are capped by age.
+* While a menu shows the 3D showroom, the world camera is switched off.
+
+## Tests
+
+```bash
+cargo test --workspace
+```
+
+The suite runs the real simulation headlessly, including full matches over
+real sockets (host + client), bot matches, mining, purchases and a stress test.
+
+`games/iron_town/tests/soak.rs` plays full bot matches on random towns and
+both fixed maps, with one seat driven by a "chaos monkey" (random running,
+jumping, stance changes, leaning and shooting), and checks every tick that
+nobody is inside a wall, under the ground, out of bounds, stuck in the air or
+teleporting, and that no shot reaches anyone through a wall. Run it long:
+
+```bash
+SOAK_SECONDS=600 SOAK_SEEDS=1,2,3,4,5,6,7,8 cargo test --release -p iron_town --test soak -- --nocapture
+```
+
+`games/iron_town/tests/balance_probe.rs` leaves a squad of four bots alone
+on every horde map for ten minutes and prints how far they got, with kills,
+downs, limbs torn off and husks dazed, for checking balance changes:
+
+```bash
+cargo test -p iron_town --test balance_probe -- --ignored --nocapture
+```
+
+`games/iron_town/tests/horde_soak.rs` does the same checks as the soak test on every
+horde map, round after round with the squad kept alive, for robots and husks alike (no
+husk inside a wall, under the floor, out of the map, teleporting or stuck):
+
+```bash
+SOAK_SECONDS=900 cargo test --release -p iron_town --test horde_soak -- --nocapture
+```
+
+## Documentation
+
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - crates, data flow, netcode.
+* [docs/MAKING_A_GAME.md](docs/MAKING_A_GAME.md) - build a new mode or game from the parts.
+* [docs/ROADMAP.md](docs/ROADMAP.md) - planned modes, open work and known limitations.

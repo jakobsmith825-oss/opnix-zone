@@ -1,7 +1,7 @@
 //! Small pictures of things. `#` is the thing's own colour, `o` its edge or handle, `*`
 //! what shines, `x` what is dark.
 
-use super::canvas::{AMBER, BLUE, Canvas, DIM, GREEN, Ink, PALE, RED, VIOLET, mix};
+use oz_engine::canvas::{AMBER, BLUE, Canvas, DIM, GREEN, Ink, PALE, RED, VIOLET, mix};
 use crate::{
     data::{arms::{Element, Weapon}, gear::{Slot, Use}, magic::Work},
     sim::menu::Icon,
@@ -141,7 +141,7 @@ pub fn draw(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon) {
 /// The same, and what it does to what it hits is all over it.
 pub fn draw_as(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon, touch: Element) {
     // Everything in the pack has been in the ground.
-    let old = |i: Ink| { let g = ((u32::from(i[0]) * 3 + u32::from(i[1]) * 5 + u32::from(i[2]) * 2) / 10) as u8; mix(mix(i, [g, g, g, i[3]], 0.30), super::canvas::BLACK, 0.16) };
+    let old = |i: Ink| { let g = ((u32::from(i[0]) * 3 + u32::from(i[1]) * 5 + u32::from(i[2]) * 2) / 10) as u8; mix(mix(i, [g, g, g, i[3]], 0.30), oz_engine::canvas::BLACK, 0.16) };
     let (art, own, edge): (&Art, Ink, Ink) = match icon {
         Icon::Arm(w) => {
             let f = w.facts();

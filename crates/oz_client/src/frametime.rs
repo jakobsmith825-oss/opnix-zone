@@ -8,11 +8,6 @@ use oz_sim::prelude::*;
 
 pub struct FrameTimePlugin;
 
-pub fn window_size() -> (u32, u32) {
-    let size = std::env::var("OPNIX_SIZE").ok().and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))));
-    size.unwrap_or((1280, 720))
-}
-
 impl Plugin for FrameTimePlugin {
     fn build(&self, app: &mut App) {
         if std::env::var("OPNIX_FRAMETIME").is_ok() {

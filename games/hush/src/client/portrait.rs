@@ -7,7 +7,6 @@ use super::{
     beings::{self, Outfit},
     eye::WorldEye,
     options::Options,
-    puppet::{self, CHEST, HEAD, HEM, HEM2, HIPS, Hide, NECK, Pose, Puppet, WAIST},
     screen::Sheet,
 };
 use crate::{data::foes::Body, sim::save::Save};
@@ -17,9 +16,10 @@ use bevy::{
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
 };
-use oz_client::{art::Art, present::{Picture, fit}, retro::Retro};
+use oz_engine::{art::Art, present::{Picture, fit}, retro::Retro};
 use oz_input::hands::{Bind, Devices};
 use std::sync::{Arc, Mutex};
+use oz_engine::skeleton::{hide, CHEST, HEAD, HEM, HEM2, HIPS, Hide, NECK, Pose, Puppet, WAIST};
 
 const LAYER: usize = 1;
 /// It stands far under everything, where no lamp of the world comes.
@@ -41,7 +41,7 @@ pub struct PortraitEye;
 /// Whatever belongs to the figure, so that nobody else hides it or puts it in the world.
 pub use super::lod::Elsewhere as Sitter;
 
-type Slot = Arc<Mutex<Option<beings::Rig>>>;
+type Slot = Arc<Mutex<Option<oz_engine::rig::Rig>>>;
 
 #[derive(Resource, Default)]
 pub struct Portrait {
@@ -57,7 +57,7 @@ pub struct Portrait {
 }
 
 pub fn set_up(mut commands: Commands, mut portrait: ResMut<Portrait>, mut images: ResMut<Assets<Image>>) {
-    portrait.image = images.add(oz_client::view::target_image(120, 200));
+    portrait.image = images.add(oz_engine::present::target_image(120, 200));
     let layer = RenderLayers::layer(LAYER);
     commands.spawn((
         PortraitEye, Camera3d::default(), Camera { order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.030, 0.027, 0.036)), ..default() }, RenderTarget::Image(portrait.image.clone().into()),
@@ -97,8 +97,8 @@ pub fn sit(
     let made = p.making.as_ref().and_then(|(fit, slot)| slot.lock().ok().and_then(|mut s| s.take()).map(|rig| (*fit, rig)));
     if let Some((fit, rig)) = made {
         p.making = None;
-        let hide = puppet::hide(&rig, Body::Man, &mut meshes, &mut bones);
-        let mut doll = Puppet::new(&mut commands, &hide, &skin, &art);
+        let hide = hide(&rig, Body::Man, &mut meshes, &mut bones);
+        let mut doll = Puppet::new(&mut commands, &hide, &skin.0, &art);
         commands.entity(doll.root).insert((Visibility::Inherited, Transform::from_translation(AT).with_scale(Vec3::splat(doll.scale))));
         for (e, _) in &doll.skins {
             commands.entity(*e).insert((Sitter, super::lod::AsItIs, RenderLayers::layer(LAYER), bevy::camera::visibility::NoFrustumCulling, bevy::light::NotShadowCaster));
@@ -127,9 +127,7 @@ pub fn sit(
     camera.is_active = true;
     let each = fit(window.physical_size(), o.rows(), 0).0 as f32;
     let pixels = UVec2::new(((figure.at[2] * size) as f32 / each).ceil() as u32, ((figure.at[3] * size) as f32 / each).ceil() as u32).max(UVec2::splat(8));
-    if images.get(&p.image).is_some_and(|i| i.size() != pixels) && let Some(mut image) = images.get_mut(&p.image) {
-        image.resize(bevy::render::render_resource::Extent3d { width: pixels.x, height: pixels.y, depth_or_array_layers: 1 });
-    }
+    oz_engine::present::resize(&mut images, &p.image, pixels);
     if let Ok(world) = world.single() {
         *retro = world.clone();
         (retro.shadows, retro.highlights) = (Vec3::ONE, Vec3::ONE);

@@ -4,10 +4,9 @@
 //! grid through it and leaves a skin, grimed and shaded where it folds. What is too thin for
 //! clay (blades, ribs, rags, rope) is drawn out by [`Shape`] itself.
 
-use super::fair::noise;
 use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology, VertexAttributeValues}, prelude::*};
-use oz_client::art::Baked;
-use oz_core::worldgen::srgb_to_linear;
+use crate::art::Baked;
+use oz_core::{noise::value3 as noise, worldgen::srgb_to_linear};
 use std::f32::consts::TAU;
 
 pub const fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -172,7 +171,6 @@ impl Shape {
     }
 
     /// How many triangles there are to it.
-    #[cfg(test)]
     pub fn many(&self) -> usize {
         (self.lit.index.len() + self.glow.index.len()) / 3
     }
@@ -343,6 +341,17 @@ impl Shape {
             self.tube(&[(p, r), (q, r)], 4, stain);
         }
         self
+    }
+    /// The head of a rivet, standing out toward -z.
+    pub fn rivet(&mut self, at: Vec3, stain: Stain) -> &mut Self {
+        self.tube(&[(at, 0.012), (at - Vec3::Z * 0.014, 0.006)], 6, stain)
+    }
+    /// An eye with a lid round it, and something burning low in the middle.
+    pub fn eye(&mut self, at: Vec3, r: f32, white: Stain, pupil: Stain, hex: u32) -> &mut Self {
+        let mut c = Clay::new(0.004, 0.001);
+        c.ball(at, Vec3::splat(r), white).ball(at - Vec3::Z * r * 0.86, v(r * 0.42, r * 0.5, r * 0.3), pupil);
+        c.fire(r * 0.26, self);
+        self.ember(at - Vec3::Z * r * 1.12, r * 0.20, hex)
     }
 
     /// A small light with no shape to speak of.

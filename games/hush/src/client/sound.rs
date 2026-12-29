@@ -6,61 +6,24 @@ use crate::{
     data::{foes::Kind, regions::REGIONS},
     sim::{Fx, Snd, foe::{Foe, State}, map::Floor},
     sound::{
-        band::Band,
-        cues::{Act, Bed, Cue, Far, Ground, Shelf, place, stuff, voice},
-        mixer::{Bus, Mixer, Say, Shout},
-        score::{self, Piece},
-        tone::{Dice, RATE},
+        cues::{Act, Bed, Cue, Far, Ground, place, stuff, voice},
+        score,
     },
 };
-use bevy::{
-    audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source},
-    prelude::*,
+use bevy::prelude::*;
+use oz_engine::speaker::{self, Live, SpeakerPlugin};
+use oz_sound::{
+    mixer::{Bus, Command, OneShot},
+    score::Piece,
+    shelf::Shelf,
+    tone::Dice,
 };
-use std::{
-    collections::HashMap,
-    num::NonZero,
-    sync::{Arc, Mutex, mpsc::{Sender, channel}},
-    time::Duration,
-};
-
-/// The mixer, waiting to be taken up by whatever plays sound here.
-#[derive(Asset, TypePath)]
-struct Live(Mutex<Option<Mixer>>);
-
-struct Stream(Option<Mixer>);
-
-impl Iterator for Stream {
-    type Item = f32;
-    fn next(&mut self) -> Option<f32> {
-        self.0.as_mut()?.next()
-    }
-}
-impl Source for Stream {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> ChannelCount {
-        const { NonZero::new(2).unwrap() }
-    }
-    fn sample_rate(&self) -> SampleRate {
-        const { NonZero::new(RATE).unwrap() }
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        None
-    }
-}
-impl Decodable for Live {
-    type Decoder = Stream;
-    fn decoder(&self) -> Stream {
-        Stream(self.0.lock().ok().and_then(|mut m| m.take()))
-    }
-}
+use std::{collections::HashMap, sync::{Arc, mpsc::Sender}};
 
 #[derive(Resource)]
 struct Ears {
-    say: Sender<Say>,
-    shelf: Arc<Shelf>,
+    say: Sender<Command>,
+    shelf: Arc<Shelf<Cue>>,
     dice: Dice,
     place: Option<(u16, usize)>,
     levels: Option<[i32; 3]>,
@@ -75,27 +38,17 @@ pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_audio_source::<Live>().add_systems(Startup, begin).add_systems(Update, hear.after(super::step));
+        app.add_plugins(SpeakerPlugin).add_systems(Startup, begin).add_systems(Update, hear.after(super::step));
     }
 }
 
 fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
-    let (say, ears) = channel();
-    commands.spawn(AudioPlayer(live.add(Live(Mutex::new(Some(Mixer::new(ears)))))));
-    let hands = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4));
-    let shelf = Shelf::open(hands.min(2));
+    let say = speaker::start(&mut commands, &mut live);
+    let shelf = Shelf::open(speaker::spare_threads().min(2));
     use Snd::*;
     let mut first: Vec<Cue> = [Move, Accept, Back, Talk, Deny, Swing, BigSwing, Dodge, Hurt, Block, Perfect, Clean, Reel, Kill, Slam, Wind, Grab, Throw, GuardBreak, Door, Chest, Find, Gold, Lamp, Tired, Urn, Loose, Fire, Frost, Light, Drink, Heal, Fall, LampOut, Gate, LordWake].map(Cue::Snd).into();
     first.extend([Cue::Step(Ground::Mud), Cue::Bed(Bed::Rain), Cue::Bed(Bed::Heart), Cue::Spatter, Cue::Fall]);
     shelf.want(&first);
-    let to = say.clone();
-    // The band comes in when it has tuned up; the title is quiet until then.
-    std::thread::Builder::new().name("band".into()).spawn(move || {
-        let t = std::time::Instant::now();
-        let band = Band::gather(hands);
-        info!("the band is {:.1} MB, in {:.2} s", band.weigh() as f32 / 1e6, t.elapsed().as_secs_f32());
-        to.send(Say::Band(Arc::new(band))).ok();
-    }).ok();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos());
     commands.insert_resource(Ears { say, shelf, dice: Dice::new(seed), place: None, levels: None, feet: HashMap::new(), far: 8.0, song: None, over: false });
 }
@@ -154,7 +107,7 @@ fn from_here(eye: &Eye, floor: Option<&Floor>, at: Vec2) -> Heard {
 }
 
 impl Ears {
-    fn tell(&self, s: Say) {
+    fn tell(&self, s: Command) {
         self.say.send(s).ok();
     }
 
@@ -167,12 +120,12 @@ impl Ears {
         let Some(sample) = self.shelf.take(cue, chance) else { return };
         let rate = rate * self.dice.range(0.96, 1.05);
         let gain = gain * h.gain * self.dice.range(0.9, 1.05);
-        self.tell(Say::Shout(Shout { sample, gain, pan: h.pan, rate, low: h.low, wet: h.wet, bus, wait }));
+        self.tell(Command::Play(OneShot { sample, gain, pan: h.pan, rate, cutoff_hz: h.low, wet: h.wet, bus, delay: wait }));
     }
 
     fn foe(&mut self, foe: &Foe, act: Act, h: &Heard, gain: f32, wait: f32) {
         let (v, high) = voice(foe.kind);
-        let bus = if matches!(act, Act::Lurk | Act::Step) { Bus::Dark } else { Bus::Near };
+        let bus = if matches!(act, Act::Lurk | Act::Step) { Bus::World } else { Bus::Player };
         self.play(Cue::Foe(v, act), h, gain, high * if foe.small { 1.25 } else if foe.great { 0.8 } else { 1.0 }, wait, bus);
     }
 }
@@ -192,7 +145,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         e.levels = Some(levels);
         // As the ear counts it, not as the wire does.
         let [all, music, dark] = levels.map(|n| (n as f32 / 100.0).powf(1.6));
-        e.tell(Say::Levels { all: all * 1.3, music: music * 1.7, dark: dark * 1.4 });
+        e.tell(Command::Levels { all: all * 1.3, music: music * 1.7, world: dark * 1.4 });
     }
     let Play { game, behind, fx, later, panel, .. } = play;
     let floor = game.as_ref().map_or(&*behind, |g| &g.floor);
@@ -201,7 +154,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     let (room, bed, ground, about) = place(town, layout);
     if e.place != Some((floor.number, floor.region)) || fx.contains(&Fx::Enter) {
         e.place = Some((floor.number, floor.region));
-        e.tell(Say::Room { long: room[0], dull: room[1], wet: room[2] });
+        e.tell(Command::Room { seconds: room[0], dull: room[1], wet: room[2] });
         e.feet.clear();
         e.far = 7.0;
         let mut kinds: Vec<Kind> = floor.foes.iter().map(|f| f.0).collect();
@@ -232,14 +185,14 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                 match s {
                     Snd::Step | Snd::WetStep => {
                         let wet = *s == Snd::WetStep;
-                        e.play(Cue::Step(if wet { Ground::Wet } else { ground }), &h, if own { 0.34 } else { 0.6 }, 1.0, 0.0, Bus::Near);
+                        e.play(Cue::Step(if wet { Ground::Wet } else { ground }), &h, if own { 0.34 } else { 0.6 }, 1.0, 0.0, Bus::Player);
                     }
                     Snd::Wake => if let Some(f) = who {
                         e.foe(f, Act::See, &Heard { gain: h.gain.max(0.35), ..h }, 1.0, 0.0);
                         read("SOMETHING HAS SEEN YOU", &h);
                     },
                     Snd::Wind | Snd::Grab => {
-                        e.play(Cue::Snd(*s), &h, if *s == Snd::Grab { 0.75 } else { 0.55 }, if lord { 0.75 } else { 1.0 }, 0.0, Bus::Near);
+                        e.play(Cue::Snd(*s), &h, if *s == Snd::Grab { 0.75 } else { 0.55 }, if lord { 0.75 } else { 1.0 }, 0.0, Bus::Player);
                         if let Some(f) = who {
                             e.foe(f, Act::Wind, &h, if lord { 1.0 } else { 0.7 }, 0.0);
                         }
@@ -251,10 +204,10 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                         let climb = 1.0 + game.as_ref().map_or(0.0, |g| g.body.rhythm.min(8) as f32) * 0.022;
                         // It lands on the ear as hard however far the blade is.
                         let h = Heard { gain: h.gain.max(0.7), ..h };
-                        e.play(Cue::Struck(stuff(f.kind), great), &h, if great { 1.25 } else { 1.0 }, if lord { 0.88 } else { 1.0 } * climb, 0.0, Bus::Near);
+                        e.play(Cue::Struck(stuff(f.kind), great), &h, if great { 1.25 } else { 1.0 }, if lord { 0.88 } else { 1.0 } * climb, 0.0, Bus::Player);
                         if great {
-                            e.tell(Say::Duck(0.28));
-                            e.play(Cue::Spatter, &h, 0.4, 1.0, 0.16, Bus::Near);
+                            e.tell(Command::Duck(0.28));
+                            e.play(Cue::Spatter, &h, 0.4, 1.0, 0.16, Bus::Player);
                         }
                         if f.alive() && (great || e.dice.unit() < 0.55) {
                             e.foe(f, Act::Hurt, &h, 0.6, 0.02);
@@ -262,25 +215,25 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                     }
                     Snd::Kill | Snd::FoeDie | Snd::LordDie => {
                         let h = Heard { gain: h.gain.max(0.7), ..h };
-                        e.play(Cue::Snd(*s), &h, 1.0, 1.0, 0.0, Bus::Near);
+                        e.play(Cue::Snd(*s), &h, 1.0, 1.0, 0.0, Bus::Player);
                         if let Some(f) = who {
                             e.foe(f, Act::Die, &h, 0.9, 0.05);
                         }
-                        e.play(Cue::Fall, &h, 0.7, 1.0, 0.62, Bus::Near);
-                        e.tell(Say::Duck(if lord { 0.9 } else { 0.35 }));
+                        e.play(Cue::Fall, &h, 0.7, 1.0, 0.62, Bus::Player);
+                        e.tell(Command::Duck(if lord { 0.9 } else { 0.35 }));
                     }
                     Snd::Swing | Snd::BigSwing if own => {
                         let slow = game.as_ref().map_or(0.17, |g| g.weapon().facts().wind);
-                        e.play(Cue::Snd(*s), &NEAR, 0.75, (0.18 / slow).powf(0.45).clamp(0.7, 1.35), if *s == Snd::BigSwing { 0.05 } else { 0.0 }, Bus::Near);
+                        e.play(Cue::Snd(*s), &NEAR, 0.75, (0.18 / slow).powf(0.45).clamp(0.7, 1.35), if *s == Snd::BigSwing { 0.05 } else { 0.0 }, Bus::Player);
                     }
-                    Snd::LowBell | Snd::MidBell | Snd::HighBell => e.play(Cue::Snd(Snd::Bell), &h, 1.0, match s { Snd::LowBell => 0.55, Snd::MidBell => 0.92, _ => 1.55 }, 0.0, Bus::Near),
-                    Snd::Move | Snd::Accept | Snd::Back | Snd::Deny | Snd::Buy | Snd::Talk | Snd::Learn => e.play(Cue::Snd(*s), &Heard { wet: 0.05, ..NEAR }, 0.8, 1.0, 0.0, Bus::Page),
+                    Snd::LowBell | Snd::MidBell | Snd::HighBell => e.play(Cue::Snd(Snd::Bell), &h, 1.0, match s { Snd::LowBell => 0.55, Snd::MidBell => 0.92, _ => 1.55 }, 0.0, Bus::Player),
+                    Snd::Move | Snd::Accept | Snd::Back | Snd::Deny | Snd::Buy | Snd::Talk | Snd::Learn => e.play(Cue::Snd(*s), &Heard { wet: 0.05, ..NEAR }, 0.8, 1.0, 0.0, Bus::Menu),
                     _ => {
                         match s {
-                            Snd::Perfect | Snd::Clean => e.tell(Say::Duck(0.75)),
-                            Snd::Reel | Snd::LordPart => e.tell(Say::Duck(0.6)),
+                            Snd::Perfect | Snd::Clean => e.tell(Command::Duck(0.75)),
+                            Snd::Reel | Snd::LordPart => e.tell(Command::Duck(0.6)),
                             Snd::LordWake => {
-                                e.tell(Say::Duck(0.85));
+                                e.tell(Command::Duck(0.85));
                                 read("SOMETHING VERY LARGE", &h);
                             }
                             Snd::Water => read("WATER MOVES", &h),
@@ -289,7 +242,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                             Snd::Slam => read("THE FLOOR SHAKES", &h),
                             _ => {}
                         }
-                        e.play(Cue::Snd(*s), &h, 0.95, if lord { 0.85 } else { 1.0 }, 0.0, Bus::Near);
+                        e.play(Cue::Snd(*s), &h, 0.95, if lord { 0.85 } else { 1.0 }, 0.0, Bus::Player);
                     }
                 }
             }
@@ -300,7 +253,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
 
     if let Some((what, at)) = dread.said.take() {
         let h = from_here(&eye, None, at);
-        e.play(Cue::Far(what), &Heard { gain: h.gain.max(0.5), wet: 0.35, ..h }, 0.9, 1.0, 0.0, Bus::Dark);
+        e.play(Cue::Far(what), &Heard { gain: h.gain.max(0.5), wet: 0.35, ..h }, 0.9, 1.0, 0.0, Bus::World);
     }
 
     let open = panel.open || game.as_ref().is_some_and(|g| g.paused());
@@ -354,7 +307,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                 if !close || fright == 2 || fright == 1 && what != Far::Gasp && e.dice.unit() < 0.5 {
                     let pan = if e.dice.unit() < 0.5 { -1.0 } else { 1.0 } * e.dice.range(0.35, 0.95);
                     let h = Heard { gain: e.dice.range(0.35, 0.75), pan, low: if close { 9000.0 } else { 3500.0 }, wet: if close { 0.25 } else { 0.95 } };
-                    e.play(Cue::Far(what), &h, 0.8, 1.0, 0.0, Bus::Dark);
+                    e.play(Cue::Far(what), &h, 0.8, 1.0, 0.0, Bus::World);
                     read(match what {
                         Far::Whisper => "WHISPERING",
                         Far::Sob => "SOMEONE CRYING",
@@ -419,13 +372,13 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
     if key != e.song {
         e.song = key;
         let seed = (e.dice.unit() * 1e6) as u32;
-        e.tell(Say::Music(song, seed));
+        e.tell(Command::Music(song, seed));
     }
-    e.tell(Say::Heat(heat));
-    e.tell(Say::World { slow, dull });
+    e.tell(Command::Intensity(heat));
+    e.tell(Command::World { speed: slow, muffled: dull });
     let beat = 1.0 + (heart - 0.35).max(0.0) * 0.6;
-    for (i, bed, gain, rate) in [(0, bed, if open { 0.12 } else if town { 0.30 } else { 0.34 }, 1.0), (1, Bed::Heart, heart, beat)] {
+    for (slot, bed, gain, rate) in [(0, bed, if open { 0.12 } else if town { 0.30 } else { 0.34 }, 1.0), (1, Bed::Heart, heart, beat)] {
         let sample = e.shelf.take(Cue::Bed(bed), 0);
-        e.tell(Say::Bed(i, sample, gain, 0.0, rate));
+        e.tell(Command::Loop { slot, sample, gain, pan: 0.0, rate });
     }
 }

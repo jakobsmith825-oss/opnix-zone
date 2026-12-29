@@ -103,7 +103,7 @@ impl Career {
     }
 
     fn path() -> Option<std::path::PathBuf> {
-        crate::settings::config_dir().map(|dir| dir.join("career.txt"))
+        crate::files::config_dir().map(|dir| dir.join("career.txt"))
     }
 
     pub fn load() -> Self {

@@ -11,7 +11,6 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::actors`](oz_client.md#oz_clientactors): Visuals for simulated entities.
 * [`oz_client::ambient`](oz_client.md#oz_clientambient): The living parts of a map that are only for the eyes: grass, the fountain's spray, flags rippling on the rooftops, clouds drifting across the sky, and the weather - rain streaking past the camera, grey light for overcast days, thick fog.
 * [`oz_client::announcer`](oz_client.md#oz_clientannouncer): The announcer's voice, if this machine has one.
-* [`oz_client::art`](oz_client.md#oz_clientart): Turns block models into GPU meshes.
 * [`oz_client::audio`](oz_client.md#oz_clientaudio): Sound playback. Every sound is synthesised at startup by `oz_core::synth`.
 * [`oz_client::avatar`](oz_client.md#oz_clientavatar): Robot operators with television heads.
 * [`oz_client::avatar::face`](oz_client.md#oz_clientavatarface): Facial expressions, in the order they are baked.
@@ -20,7 +19,6 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::bushes`](oz_client.md#oz_clientbushes): Bushes: the one piece of cover you can walk into. They hide you, but they give you away: anyone moving through one makes it shake and rustle loudly enough to be heard across the street. (They stop no bullets.)
 * [`oz_client::career`](oz_client.md#oz_clientcareer): Career: levels, unlocks and rank, kept on this machine.
 * [`oz_client::chat`](oz_client.md#oz_clientchat): Text chat: press T, type, Enter to send, Esc to cancel. Messages travel as commands to the host, which relays them to everyone; the last few lines show in the lower left and fade after a while.
-* [`oz_client::clipboard`](oz_client.md#oz_clientclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
 * [`oz_client::cover`](oz_client.md#oz_clientcover): Snap-to-cover, in the style of the third-person cover shooters.
 * [`oz_client::debuglog`](oz_client.md#oz_clientdebuglog): A debug log the player can send back when something goes wrong.
 * [`oz_client::devshots`](oz_client.md#oz_clientdevshots): Developer test hooks driven by environment variables. None of this runs unless asked for.
@@ -38,21 +36,15 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::lighting`](oz_client.md#oz_clientlighting): The renderer's side of [`oz_core::lighting`]: every map light is spawned from the map's data, flickers the way its fixture does, comes on at dusk if it is a street lamp, and is budgeted against the camera so only the lights that matter are lit (fading, never popping) and only the nearest key lights cast shadows.
 * [`oz_client::loadout`](oz_client.md#oz_clientloadout): The armory: five classes, each with two weapons and their attachments, a perk and a piece of gear, edited on one screen with the gun turning beside the lists.
 * [`oz_client::lobby`](oz_client.md#oz_clientlobby): The versus lobby and the scoreboard.
-* [`oz_client::lean`](oz_client.md#oz_clientlean): The light on everything, for as little as it can be had.
-* [`oz_client::lod`](oz_client.md#oz_clientlod): Drawing no more than can be seen.
 * [`oz_client::menu`](oz_client.md#oz_clientmenu): Front end: main menu, join screen, settings, pause and game over.
 * [`oz_client::naming`](oz_client.md#oz_clientnaming): Choosing your name.
 * [`oz_client::objectives`](oz_client.md#oz_clientobjectives): Objective modes on screen (see `oz_sim::objective`).
 * [`oz_client::particles`](oz_client.md#oz_clientparticles): Draws `oz_core::particles` and feeds it from the game.
-* [`oz_client::pace`](oz_client.md#oz_clientpace): How much a machine can be asked to draw, found out by watching it.
-* [`oz_client::profile`](oz_client.md#oz_clientprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
 * [`oz_client::predict`](oz_client.md#oz_clientpredict): Client-side shot prediction.
-* [`oz_client::present`](oz_client.md#oz_clientpresent): What is drawn small is shown large, in one go.
 * [`oz_client::qol`](oz_client.md#oz_clientqol): Small things that make the game easier to read:
 * [`oz_client::props`](oz_client.md#oz_clientprops): How the breakable parts of a map look: doors on their hinges, window glass, and street clutter - and what it looks like when they break. The simulation (`oz_sim::breakables`) decides what breaks; this module dresses the pieces and plays the moment they go.
 * [`oz_client::punch`](oz_client.md#oz_clientpunch): Combat punch: the loud, chunky layer of feedback on top of [`crate::fx`] and [`crate::juice`]. Everything here is client-side and cosmetic: it only reads `FxEvent`s and replicated components, so it works the same for the host, offline and online clients, and never touches the simulation.
 * [`oz_client::reconnect`](oz_client.md#oz_clientreconnect): Getting back into a match after the connection drops.
-* [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
 * [`oz_client::settings`](oz_client.md#oz_clientsettings): Persistent player options, stored as `key=value` lines in the user's config folder.
 * [`oz_client::shop_ui`](oz_client.md#oz_clientshop_ui): The look every shop and upgrade menu shares: one window with a header band (what this is, a line under it, your money on the right), optional tabs, and a list of full-width rows, each reading name and what it does on the left, its level as pips, and the price on the right. No boxes inside boxes: rows are separated by hairlines and light up when focused.
@@ -60,14 +52,11 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::spectate`](oz_client.md#oz_clientspectate): Spectator camera: watch other players over the shoulder.
 * [`oz_client::dread`](oz_client.md#oz_clientdread): Horde atmosphere: the things that make the dark feel occupied without getting in the way.
 * [`oz_client::stations`](oz_client.md#oz_clientstations): Walk-up stations and build placement.
-* [`oz_client::surfaces`](oz_client.md#oz_clientsurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
 * [`oz_client::theater`](oz_client.md#oz_clienttheater): Isolated, disk-backed presentation of an authoritative match archive.
 * [`oz_client::tactical`](oz_client.md#oz_clienttactical): Tactical HUD and hand state.
 * [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way.
-* [`oz_client::typeface`](oz_client.md#oz_clienttypeface): The game's own typeface, built in code like everything else.
 * [`oz_client::ui`](oz_client.md#oz_clientui): A tiny widget kit: panels, labels and buttons that work the same with a mouse, a keyboard or a gamepad.
 * [`oz_client::view`](oz_client.md#oz_clientview): The first-person view: cameras, the low-resolution render target and the viewmodel.
-* [`oz_client::warmup`](oz_client.md#oz_clientwarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.
 * [`oz_client::wreck`](oz_client.md#oz_clientwreck): Robots coming apart.
 * [`oz_client::zombies_hud`](oz_client.md#oz_clientzombies_hud): Horde mode on screen: the husks' shambling rigs, the map's furniture (chalk wall buys, perk machines, the salvage crate, the reforge, the generator, arc grates, relay beacons, doors and boards), power-ups, and the HUD - the round in the corner, everyone's points with +10 popups, perk badges, what Use would do here, and the down / revive bars.
 
@@ -77,6 +66,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 
 * [`oz_core::arsenal`](oz_core.md#oz_corearsenal): Weapons as kits of parts.
 * [`oz_core::arsenal::slot`](oz_core.md#oz_corearsenalslot): Slot indices.
+* [`oz_core::body`](oz_core.md#oz_corebody): What a creature is built like. The rules may ask (how tall is it, can it be tripped), and `oz_engine::skeleton` gives each of them bones.
 * [`oz_core::collide`](oz_core.md#oz_corecollide): Static collision: every wall, floor, stair and prop as an axis-aligned box, bucketed in a coarse grid so movement, line-of-sight and bullets only test the handful of boxes near them.
 * [`oz_core::content`](oz_core.md#oz_corecontent): Content definitions and the [`Catalog`] that a game hands to the engine.
 * [`oz_core::economy`](oz_core.md#oz_coreeconomy): Shared team stock and prices.
@@ -85,7 +75,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
 * [`oz_core::material`](oz_core.md#oz_corematerial): Surface properties shared by map collision and combat.
 * [`oz_core::model`](oz_core.md#oz_coremodel): Block models: every visual asset in the game is a list of painted primitives.
-* [`oz_core::noise`](oz_core.md#oz_corenoise): Seeded 2D value noise and fractal Brownian motion.
+* [`oz_core::noise`](oz_core.md#oz_corenoise): Smooth chance: value noise over a plane ([`value`], [`fbm`]) and through space ([`value3`]), and [`smooth`], the curve under it.
 * [`oz_core::rng`](oz_core.md#oz_corerng): Small, fast, deterministic RNG (splitmix64). Same seed, same world - on every machine.
 * [`oz_core::sights`](oz_core.md#oz_coresights): Checks a gun's sight picture as it is actually built, block by block.
 * [`oz_core::synth`](oz_core.md#oz_coresynth): Procedural sound effects. No audio files ship with the game.
@@ -94,6 +84,34 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::texture`](oz_core.md#oz_coretexture): Procedural surface textures: brick, concrete, corrugated sheet, tread plate, planks, sandstone blocks and the rest, generated in code like everything else (no image files).
 * [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
+
+## [`oz_engine`](oz_engine.md)
+
+`oz_engine` - what any game here is built on: a window, a fast picture, sculpted and jointed
+creatures, words and sound. It knows nothing of any game, nor of shooting: the shooters' kit is
+`oz_client`.
+
+* [`oz_engine::art`](oz_engine.md#oz_engineart): Turns block models into GPU meshes.
+* [`oz_engine::canvas`](oz_engine.md#oz_enginecanvas): Everything flat is drawn here, on one sheet of real pixels laid over the world: bars, words, maps, marks. One size of pixel for all of it, whatever the window.
+* [`oz_engine::capture`](oz_engine.md#oz_enginecapture): Pictures and timings, for checking a game without somebody there to look. Nothing happens unless it is asked for:
+* [`oz_engine::clipboard`](oz_engine.md#oz_engineclipboard): The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting finds nothing.
+* [`oz_engine::eye`](oz_engine.md#oz_engineeye): A camera for the world that looks after itself. Spawn [`WorldEye`] and turn it as you like: its picture is made, kept the right size and shown by [`crate::present`]; how much detail there is follows what the machine can manage ([`crate::pace`]), and what cannot be seen from it is not drawn ([`crate::lod`]).
+* [`oz_engine::files`](oz_engine.md#oz_enginefiles): Where a game keeps what is the user's.
+* [`oz_engine::frugal`](oz_engine.md#oz_enginefrugal): What Bevy hands to the graphics card that these games are better off without.
+* [`oz_engine::lean`](oz_engine.md#oz_enginelean): The light on everything, for as little as it can be had.
+* [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
+* [`oz_engine::pace`](oz_engine.md#oz_enginepace): How much a machine can be asked to draw, found out by watching it.
+* [`oz_engine::present`](oz_engine.md#oz_enginepresent): What is drawn small is shown large, in one go.
+* [`oz_engine::profile`](oz_engine.md#oz_engineprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
+* [`oz_engine::retro`](oz_engine.md#oz_engineretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
+* [`oz_engine::rig`](oz_engine.md#oz_enginerig): A creature in six sculpted pieces, before it is given bones by [`crate::skeleton`].
+* [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
+* [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
+* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
+* [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with.
+* [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
+* [`oz_engine::typeface`](oz_engine.md#oz_enginetypeface): The game's own typeface, built in code like everything else.
+* [`oz_engine::warmup`](oz_engine.md#oz_enginewarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.
 
 ## [`oz_input`](oz_input.md)
 
@@ -179,3 +197,14 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_sim::zombies::crate_phase`](oz_sim.md#oz_simzombiescrate_phase): Crate phases.
 * [`oz_sim::zombies::forge_phase`](oz_sim.md#oz_simzombiesforge_phase): Reforge phases.
 * [`oz_sim::prelude`](oz_sim.md#oz_simprelude): 
+
+## [`oz_sound`](oz_sound.md)
+
+`oz_sound` - everything heard, made from nothing while the game runs. No recordings, no
+Bevy: `oz_engine::speaker` plays it.
+
+* [`oz_sound::band`](oz_sound.md#oz_soundband): Who plays the music: each instrument drawn once at a few pitches, and played from there.
+* [`oz_sound::mixer`](oz_sound.md#oz_soundmixer): Where it all comes together, live: voices placed left and right and behind walls, the room they are in, and the music, which is played note by note as it is needed.
+* [`oz_sound::score`](oz_sound.md#oz_soundscore): Music that is played as the game runs. A [`Piece`] says who plays, what they play, and how much has to be going on before they come in; a [`Deck`] plays it, a little differently every time, as notes for the [`crate::mixer`].
+* [`oz_sound::shelf`](oz_sound.md#oz_soundshelf): Sounds that are made when they are first wanted, on other threads, so that nothing has to be waited for. A game says what its sounds are ([`Cue`]) and how each is made.
+* [`oz_sound::tone`](oz_sound.md#oz_soundtone): Making sound out of nothing: noise, strings, struck things, and throats. Everything the game plays is drawn here, a sample at a time, onto a [`Tape`]. There are no recordings.

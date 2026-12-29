@@ -3,7 +3,6 @@
 use super::{
     actors::{Bits, Flesh, Shines},
     beings::{self, Outfit}, manner,
-    puppet::{self, ARM, CHEST, HEAD, HEM, HEM2, HIPS, Hide, JAW, NECK, Pose, Puppet, WAIST, smooth, sprint, stride},
     scene::{Lamp, v3},
 };
 use crate::{
@@ -11,10 +10,12 @@ use crate::{
     sim::{Game, hero::Do, map::turn, party::Soul},
 };
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
-use oz_client::art::Art;
+use oz_engine::art::Art;
 use std::{collections::HashMap, f32::consts::{PI, TAU}, sync::{Arc, LazyLock, Mutex}};
+use oz_core::noise::smooth;
+use oz_engine::skeleton::{hide, ARM, CHEST, HEAD, HEM, HEM2, HIPS, Hide, JAW, NECK, Pose, Puppet, WAIST, sprint, stride};
 
-type Made = Option<Arc<beings::Rig>>;
+type Made = Option<Arc<oz_engine::rig::Rig>>;
 /// Dressed so far, and those being dressed: that takes a moment, so another thread does it.
 static DRESSED: LazyLock<Mutex<HashMap<Outfit, Made>>> = LazyLock::new(Mutex::default);
 
@@ -81,8 +82,8 @@ pub fn walk(
         let fit = Outfit::of(&o.save, o.id);
         // Dressed anew behind the curtain: until it is done they keep what they have on.
         if friends.here.get(&o.id).is_none_or(|f| f.fit != fit) && let Some(rig) = dressed(fit) {
-            let hide = friends.hides.entry(fit).or_insert_with(|| puppet::hide(&rig, Body::Man, &mut meshes, &mut bones));
-            let mut doll = Puppet::new(&mut commands, hide, &skin, &art);
+            let hide = friends.hides.entry(fit).or_insert_with(|| hide(&rig, Body::Man, &mut meshes, &mut bones));
+            let mut doll = Puppet::new(&mut commands, hide, &skin.0, &art);
             commands.entity(doll.root).insert((Visibility::Inherited, Transform::from_translation(v3(o.body.at, 0.0)).with_scale(Vec3::splat(doll.scale))));
             match friends.here.get_mut(&o.id) {
                 Some(f) => {

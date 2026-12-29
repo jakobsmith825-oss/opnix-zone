@@ -1,7 +1,7 @@
 //! What is drawn small is shown large, in one go.
 //!
 //! Add [`PresentPlugin`], draw the world to a small image ([`fit`] says how small,
-//! `view::target_image` makes one), put that in [`Picture`], and [`Picture::lay`] whatever is
+//! [`target_image`] makes one), put that in [`Picture`], and [`Picture::lay`] whatever is
 //! drawn over it. No other camera should look at the window.
 //!
 //! The world, the sheet of words and whatever is inset are each a small picture. Laid out as a page
@@ -13,7 +13,8 @@
 //! belongs to ([`over`] makes one), and what that camera draws is the sheet.
 
 use bevy::{
-    asset::{embedded_asset, load_embedded_asset},
+    asset::{RenderAssetUsages, embedded_asset, load_embedded_asset},
+    image::ImageSampler,
     core_pipeline::{Core2d, FullscreenShader, upscaling::{ViewUpscalingPipeline, upscaling}},
     ecs::schedule::{ScheduleBuildSettings, ScheduleLabel},
     prelude::*,
@@ -90,6 +91,26 @@ impl Picture {
 
     fn size(&self) -> UVec2 {
         if self.wide == 0 { UVec2::ZERO } else { UVec2::new(self.wide, (self.sent.len() / (self.wide as usize * 4)) as u32) }
+    }
+}
+
+/// No picture is smaller than this either way: a window that is hidden may have no size at all.
+const LEAST: u32 = 16;
+
+/// A small texture a camera can draw to, shown again with hard-edged pixels.
+pub fn target_image(width: u32, height: u32) -> Image {
+    let size = Extent3d { width: width.max(LEAST), height: height.max(LEAST), depth_or_array_layers: 1 };
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+/// Makes a picture this large, if it is not. The camera that draws to it takes no notice.
+pub fn resize(images: &mut Assets<Image>, picture: &Handle<Image>, size: UVec2) {
+    let size = size.max(UVec2::splat(LEAST));
+    if images.get(picture).is_some_and(|i| i.size() != size) && let Some(mut image) = images.get_mut(picture) {
+        image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
     }
 }
 

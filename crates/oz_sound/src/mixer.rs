@@ -1,59 +1,76 @@
 //! Where it all comes together, live: voices placed left and right and behind walls, the
 //! room they are in, and the music, which is played note by note as it is needed.
 
-use super::{
+use crate::{
     band::{Band, Sample},
     score::{Deck, Note, Piece},
     tone::RATE,
 };
 use std::sync::{Arc, mpsc::Receiver};
 
+/// Frames worked out at a time: 4 ms.
 pub const BLOCK: usize = 128;
+/// Voices at once; after that the quietest gives up its place.
 const MOST: usize = 56;
 const R: f32 = RATE as f32;
 
-/// What each voice answers to: its own volume, and what it gives way to.
+/// Notes at once.
+const MOST_NOTES: usize = 90;
+
+/// What each sound answers to: its own volume, and what it gives way to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bus {
-    /// What you do, and what is done to you.
-    Near,
-    /// What is in the dark.
-    Dark,
-    Page,
+    /// What the player does, and what is done to them.
+    Player,
+    /// Everything else in the world. It has a volume of its own.
+    World,
+    /// Menus: never slowed or muffled with the world.
+    Menu,
 }
 
+/// A sound played once.
 #[derive(Clone)]
-pub struct Shout {
+pub struct OneShot {
     pub sample: Arc<Sample>,
     pub gain: f32,
-    /// -1 is the left ear.
+    /// -1 is the left ear, 1 the right.
     pub pan: f32,
+    /// How fast it is played: 2 is an octave up.
     pub rate: f32,
-    /// What is above this many hertz does not get here.
-    pub low: f32,
+    /// What is above this many hertz does not get here: walls, distance.
+    pub cutoff_hz: f32,
     /// How much of it the room gives back.
     pub wet: f32,
     pub bus: Bus,
-    pub wait: f32,
+    /// Seconds before it begins.
+    pub delay: f32,
 }
 
-pub enum Say {
-    Shout(Shout),
-    /// Something that goes on: which of them, and what it should be now.
-    Bed(usize, Option<Arc<Sample>>, f32, f32, f32),
+/// What the mixer can be told, from any thread.
+pub enum Command {
+    Play(OneShot),
+    /// Something that goes on (wind, rain, a heartbeat): what one of the [`LOOPS`] should be now.
+    /// It fades from what it was.
+    Loop { slot: usize, sample: Option<Arc<Sample>>, gain: f32, pan: f32, rate: f32 },
+    /// The instruments have been made; there is no music before this.
     Band(Arc<Band>),
+    /// The piece to play, and what makes this playing of it different from the last.
     Music(Option<&'static Piece>, u32),
-    /// 0 nobody knows you are here; 1 they are looking; 2 they are on you.
-    Heat(f32),
-    Levels { all: f32, music: f32, dark: f32 },
-    /// How long the place rings, how dull its walls are, and how much it says back.
-    Room { long: f32, dull: f32, wet: f32 },
-    /// How fast the world goes, and how much of it is heard through blood.
-    World { slow: f32, dull: f32 },
-    /// The music holds its breath.
+    /// How much is going on: 0 calm, 1 uneasy, 2 a fight. Each line of a piece says when it joins.
+    Intensity(f32),
+    Levels { all: f32, music: f32, world: f32 },
+    /// How many seconds the place rings, how dull its walls are, and how much it says back.
+    Room { seconds: f32, dull: f32, wet: f32 },
+    /// How fast the world goes, and how muffled it is (0 to 1).
+    World { speed: f32, muffled: f32 },
+    /// The music steps back for a moment, by this much.
     Duck(f32),
-    Hush,
+    /// Everything but the music, at once.
+    StopAll,
 }
+
+/// How many [`Command::Loop`]s there are.
+pub const LOOPS: usize = 4;
 
 struct Voice {
     sample: Arc<Sample>,
@@ -157,10 +174,12 @@ impl Room {
     }
 }
 
+/// An endless stream of samples, left and right in turn, at [`RATE`]. Hand it to whatever
+/// plays sound and keep the other end of the channel.
 pub struct Mixer {
-    ears: Receiver<Say>,
+    ears: Receiver<Command>,
     voices: Vec<Voice>,
-    beds: [Bed; 4],
+    beds: [Bed; LOOPS],
     band: Option<Arc<Band>>,
     decks: Vec<Deck>,
     tones: Vec<Tone>,
@@ -184,10 +203,10 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    pub fn new(ears: Receiver<Say>) -> Self {
+    pub fn new(ears: Receiver<Command>) -> Self {
         Self {
             ears, voices: Vec::with_capacity(MOST), beds: std::array::from_fn(|_| Bed { sample: None, next: None, at: 0.0, gain: 0.0, want: 0.0, pan: 0.0, rate: 1.0, want_rate: 1.0 }),
-            band: None, decks: Vec::new(), tones: Vec::with_capacity(96), wanted: None, count: 0, heat: 0.0, want_heat: 0.0, levels: [0.8, 0.6, 0.8], now: [0.0; 3],
+            band: None, decks: Vec::new(), tones: Vec::with_capacity(MOST_NOTES), wanted: None, count: 0, heat: 0.0, want_heat: 0.0, levels: [0.8, 0.6, 0.8], now: [0.0; 3],
             slow: 1.0, want_slow: 1.0, dull: 0.0, want_dull: 0.0, muffled: [0.0; 4], duck: 0.0, room: Room::new(), squeeze: 0.0, block: [0.0; BLOCK * 2], next: BLOCK * 2, notes: Vec::new(),
         }
     }
@@ -195,7 +214,7 @@ impl Mixer {
     fn hear(&mut self) {
         while let Ok(said) = self.ears.try_recv() {
             match said {
-                Say::Shout(s) => {
+                Command::Play(s) => {
                     if self.voices.len() >= MOST {
                         // The quietest gives up its place.
                         if let Some(i) = (0..self.voices.len()).min_by(|a, b| { let g = |v: &Voice| v.gain[0] + v.gain[1]; g(&self.voices[*a]).total_cmp(&g(&self.voices[*b])) }) {
@@ -204,12 +223,12 @@ impl Mixer {
                     }
                     let a = (s.pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
                     self.voices.push(Voice {
-                        at: 0.0, rate: s.rate, gain: [a.cos() * s.gain * 1.3, a.sin() * s.gain * 1.3], low: 1.0 - (-std::f32::consts::TAU * s.low / R).exp(), held: [0.0; 2], wet: s.wet, bus: s.bus,
-                        wait: (s.wait * R) as usize, sample: s.sample,
+                        at: 0.0, rate: s.rate, gain: [a.cos() * s.gain * 1.3, a.sin() * s.gain * 1.3], low: 1.0 - (-std::f32::consts::TAU * s.cutoff_hz / R).exp(), held: [0.0; 2], wet: s.wet, bus: s.bus,
+                        wait: (s.delay * R) as usize, sample: s.sample,
                     });
                 }
-                Say::Bed(i, sample, gain, pan, rate) => {
-                    let b = &mut self.beds[i];
+                Command::Loop { slot, sample, gain, pan, rate } => {
+                    let Some(b) = self.beds.get_mut(slot) else { continue };
                     let same = match (&b.sample, &sample) { (Some(a), Some(b)) => Arc::ptr_eq(a, b), (None, None) => true, _ => false };
                     b.next = if same { None } else { sample };
                     b.want = if same { gain } else { 0.0 };
@@ -222,14 +241,14 @@ impl Mixer {
                     }
                     (b.pan, b.want_rate) = (pan, rate);
                 }
-                Say::Band(band) => self.band = Some(band),
-                Say::Music(piece, seed) => self.wanted = piece.map(|p| (p, seed)),
-                Say::Heat(h) => self.want_heat = h,
-                Say::Levels { all, music, dark } => self.levels = [all, music, dark],
-                Say::Room { long, dull, wet } => self.room.set(long, dull, wet),
-                Say::World { slow, dull } => (self.want_slow, self.want_dull) = (slow, dull),
-                Say::Duck(d) => self.duck = self.duck.max(d),
-                Say::Hush => {
+                Command::Band(band) => self.band = Some(band),
+                Command::Music(piece, seed) => self.wanted = piece.map(|p| (p, seed)),
+                Command::Intensity(h) => self.want_heat = h,
+                Command::Levels { all, music, world } => self.levels = [all, music, world],
+                Command::Room { seconds, dull, wet } => self.room.set(seconds, dull, wet),
+                Command::World { speed, muffled } => (self.want_slow, self.want_dull) = (speed, muffled),
+                Command::Duck(d) => self.duck = self.duck.max(d),
+                Command::StopAll => {
                     self.voices.clear();
                     self.beds.iter_mut().for_each(|b| b.want = 0.0);
                 }
@@ -259,7 +278,7 @@ impl Mixer {
             d.step(secs, self.heat, &mut self.notes);
             for n in &self.notes {
                 let Some(sample) = band.near(n.who, n.note) else { continue };
-                let way = n.who.manner();
+                let way = n.who.playing();
                 tones.push(Tone {
                     rate: if way.tuned { 2f32.powf((n.note - sample.note) / 12.0) } else { 1.0 }, at: 0.0, gain: n.gain * n.who.trim(), pan: n.pan, wet: way.wet, line: n.line, deck: d.id, wait: (n.wait * R) as usize,
                     hold: if way.holds { n.hold } else { 1e9 }, level: if way.holds { 0.0 } else { 1.0 }, up: 1.0 / (way.up * R), down: 1.0 / (way.down * R), tilt: (0.45 + n.gain * 2.0).min(1.0), lp: 0.0, sample: sample.clone(),
@@ -267,7 +286,7 @@ impl Mixer {
             }
         }
         self.decks.retain(|d| !d.ending || d.gain > 0.001);
-        while self.tones.len() > 90 {
+        while self.tones.len() > MOST_NOTES {
             self.tones.remove(0);
         }
     }
@@ -289,9 +308,9 @@ impl Mixer {
 
         let slow = self.slow;
         self.voices.retain_mut(|v| {
-            let rate = f64::from(v.rate * if v.bus == Bus::Page { 1.0 } else { slow });
+            let rate = f64::from(v.rate * if v.bus == Bus::Menu { 1.0 } else { slow });
             let data = &v.sample.data;
-            let dest = if v.bus == Bus::Dark { &mut dark } else { &mut dry };
+            let dest = if v.bus == Bus::World { &mut dark } else { &mut dry };
             for i in 0..BLOCK {
                 if v.wait > 0 {
                     v.wait -= 1;

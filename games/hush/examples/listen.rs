@@ -1,7 +1,8 @@
 //! Writes the music and the sounds out, for whoever wants to hear them without playing.
 //! `cargo run --release -p hush --example listen -- DIR [name...]`
 
-use hush::sound::{band::Band, mixer::{Bus, Mixer, Say, Shout}, score::{self, Piece}, cues::{Act, Bed, Cue, Far, Ground, Shelf, Stuff, Voice, draw}, band::Sample, tone::RATE};
+use hush::sound::{cues::{Act, Bed, Cue, Far, Ground, Stuff, Voice}, score};
+use oz_sound::{band::{Band, Sample}, mixer::{Bus, Command, Mixer, OneShot}, score::Piece, shelf::{Cue as _, Shelf}, tone::RATE};
 use hush::sim::Snd;
 use std::sync::{Arc, mpsc::channel};
 
@@ -42,15 +43,15 @@ fn main() {
                 let (say, ears) = channel();
                 let mut mixer = Mixer::new(ears);
                 let tell = |s| say.send(s).expect("it is there");
-                tell(Say::Band(band.clone()));
-                tell(Say::Levels { all: 0.9, music: 1.0, dark: 1.0 });
-                tell(Say::Room { long: room[0], dull: room[1], wet: room[2] });
-                tell(Say::Music(Some(piece), 5));
+                tell(Command::Band(band.clone()));
+                tell(Command::Levels { all: 0.9, music: 1.0, world: 1.0 });
+                tell(Command::Room { seconds: room[0], dull: room[1], wet: room[2] });
+                tell(Command::Music(Some(piece), 5));
                 let secs = 84;
                 let mut out = Vec::new();
                 let t = std::time::Instant::now();
                 for third in 0..3 {
-                    tell(Say::Heat(third as f32));
+                    tell(Command::Intensity(third as f32));
                     out.extend(mixer.by_ref().take(RATE as usize * 2 * secs / 3));
                 }
                 write(&format!("{dir}/{name}.wav"), &out);
@@ -61,7 +62,7 @@ fn main() {
     if ask.is_empty() || ask.iter().any(|a| a == "cues") {
         let (say, ears) = channel();
         let mut mixer = Mixer::new(ears);
-        say.send(Say::Levels { all: 0.9, music: 1.0, dark: 1.0 }).ok();
+        say.send(Command::Levels { all: 0.9, music: 1.0, world: 1.0 }).ok();
         let mut cues = vec![Cue::Snd(Snd::Swing), Cue::Struck(Stuff::Flesh, false), Cue::Snd(Snd::Swing), Cue::Struck(Stuff::Bone, false), Cue::Snd(Snd::BigSwing), Cue::Struck(Stuff::Flesh, true), Cue::Struck(Stuff::Metal, true), Cue::Struck(Stuff::Nothing, true), Cue::Snd(Snd::Block), Cue::Snd(Snd::Perfect), Cue::Snd(Snd::Clean), Cue::Snd(Snd::Reel), Cue::Snd(Snd::Kill), Cue::Snd(Snd::Hurt), Cue::Snd(Snd::Slam), Cue::Snd(Snd::Gate), Cue::Snd(Snd::Secret), Cue::Snd(Snd::LordWake)];
         for v in [Voice::Bone, Voice::Wet, Voice::Beast, Voice::Child, Voice::Robe, Voice::Brass, Voice::Moth, Voice::Stone, Voice::Fire, Voice::Man, Voice::Shade] {
             cues.extend([Act::Lurk, Act::See, Act::Hurt, Act::Die].map(|a| Cue::Foe(v, a)));
@@ -72,14 +73,14 @@ fn main() {
         let mut out = Vec::new();
         let t = std::time::Instant::now();
         for c in cues {
-            let data = draw(c, 0);
+            let data = c.draw(0);
             let long = data.len().min(RATE as usize * 5) + RATE as usize / 5;
             println!("  {:.1} {c:?}", out.len() as f32 / 2.0 / RATE as f32);
-            say.send(Say::Shout(Shout { sample: Arc::new(Sample { data, note: 0.0, round: None }), gain: 0.8, pan: 0.0, rate: 1.0, low: 16_000.0, wet: 0.3, bus: Bus::Near, wait: 0.0 })).ok();
+            say.send(Command::Play(OneShot { sample: Arc::new(Sample { data, note: 0.0, round: None }), gain: 0.8, pan: 0.0, rate: 1.0, cutoff_hz: 16_000.0, wet: 0.3, bus: Bus::Player, delay: 0.0 })).ok();
             out.extend(mixer.by_ref().take(long * 2));
         }
         println!("drew and played them in {:.2} s", t.elapsed().as_secs_f32());
         write(&format!("{dir}/cues.wav"), &out);
-        drop(Shelf::open(1));
+        drop(Shelf::<Cue>::open(1));
     }
 }

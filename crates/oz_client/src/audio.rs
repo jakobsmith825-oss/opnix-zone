@@ -97,7 +97,7 @@ fn pack_folders() -> Vec<std::path::PathBuf> {
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("sounds"))) {
         folders.push(dir);
     }
-    if let Some(dir) = crate::settings::config_dir() {
+    if let Some(dir) = crate::files::config_dir() {
         folders.push(dir.join("sounds"));
     }
     folders

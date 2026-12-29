@@ -167,7 +167,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
                 t.tube(&[(v(a.cos() * 0.34, 0.50, 0.04 + a.sin() * 0.33), 0.022), (v(a.cos() * 0.43, 0.42, 0.04 + a.sin() * 0.42), 0.017), (v(a.cos() * 0.42, 0.28 - (i % 3) as f32 * 0.05, 0.04 + a.sin() * 0.43), 0.002)], 5, MEAT.dim(0.8));
             }
             // In the rotten place there is an eye.
-            t.ball_eye(v(0.21, 0.855, -0.305), 0.050, DULL);
+            t.eye(v(0.21, 0.855, -0.305), 0.050, EYE_WHITE, VOID, DULL);
             cracks_dark(&mut t, v(0.0, 0.66, 0.02), v(0.415, 0.34, 0.39), 7);
             crab(MEAT, t, Some(ivory))
         }
@@ -485,7 +485,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
                 t.tube(&[(v(a.cos() * 0.30, 1.22 + (i % 3) as f32 * 0.04, 0.06 + a.sin() * 0.26), 0.050), (v(a.cos() * 0.40, 1.44 + (i % 2) as f32 * 0.13, 0.08 + a.sin() * 0.36), 0.030), (v(a.cos() * 0.30, 1.62 + (i % 4) as f32 * 0.07, 0.06 + a.sin() * 0.30), 0.003)], 6, GORE.dim(1.2));
             }
             for (x, y, z) in [(-0.36f32, 1.16f32, -0.18f32), (0.37, 1.10, -0.20), (0.27, 1.32, -0.12), (-0.20, 1.35, -0.18), (-0.46, 0.80, -0.14), (0.47, 0.76, -0.10)] {
-                t.ball_eye(v(x, y, z), 0.045, 0xc8_a0_60);
+                t.eye(v(x, y, z), 0.045, EYE_WHITE, VOID, 0xc8_a0_60);
             }
             crab(MEAT.dim(0.85), t, Some(GORE.dim(1.5)))
         }
@@ -720,7 +720,7 @@ pub(super) fn dressing(n: usize) -> Shape {
                 let a = i as f32 * 1.26 + 0.4;
                 s.join(&arm(FAT.dim(0.8 + (i % 2) as f32 * 0.15), None, 1.0, 0.10, false), Transform::from_xyz(a.cos() * 0.20, 0.06, a.sin() * 0.14).with_rotation(outward(a) * ex(PI - 0.35)).with_scale(Vec3::splat(0.9 + (i % 3) as f32 * 0.15)));
             }
-            s.ball_eye(v(0.0, 0.235, -0.09), 0.055, 0xc8_a0_60);
+            s.eye(v(0.0, 0.235, -0.09), 0.055, EYE_WHITE, VOID, 0xc8_a0_60);
         }
         // Returned, and not put back.
         4 => for i in 0..15 {
@@ -893,12 +893,3 @@ fn cracks_dark(s: &mut Shape, at: Vec3, r: Vec3, many: i32) {
     }
 }
 
-impl Shape {
-    /// An eye with a lid round it, and something burning low in the middle.
-    fn ball_eye(&mut self, at: Vec3, r: f32, hex: u32) -> &mut Self {
-        let mut c = Clay::new(0.004, 0.001);
-        c.ball(at, Vec3::splat(r), Stain(0x80_72_5c, 0.3)).ball(at - Vec3::Z * r * 0.86, v(r * 0.42, r * 0.5, r * 0.3), VOID);
-        c.fire(r * 0.26, self);
-        self.ember(at - Vec3::Z * r * 1.12, r * 0.20, hex)
-    }
-}

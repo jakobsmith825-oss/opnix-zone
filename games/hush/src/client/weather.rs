@@ -1,7 +1,7 @@
 //! What hangs in the air: haloes round the lamps, mist along the ground, and a rain so
 //! thin that nobody in Lowmarch would call it that.
 
-use super::{Play, eye::Eye, fair::{hash, noise}, scene::{Stage, v3}, actors::Shines, options::{Options, Set}};
+use super::{Play, eye::Eye, scene::{Stage, v3}, actors::Shines, options::{Options, Set}};
 use crate::{data::regions::{Layout, REGIONS}, sim::map::Tile};
 use bevy::{
     asset::RenderAssetUsages,
@@ -10,6 +10,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+use oz_core::noise::{hash3, value3};
 
 #[derive(Component)]
 pub struct Halo(usize);
@@ -31,7 +32,7 @@ fn puff(images: &mut Assets<Image>, ragged: f32) -> Handle<Image> {
         for x in 0..N {
             let p = (Vec2::new(x as f32, y as f32) + 0.5) / N as f32 * 2.0 - 1.0;
             let q = Vec3::new(p.x * 1.7, p.y * 2.6, ragged * 9.0);
-            let torn = 1.0 - ragged * (0.55 - 0.75 * (noise(q) + 0.5 * noise(q * 2.3)));
+            let torn = 1.0 - ragged * (0.55 - 0.75 * (value3(q) + 0.5 * value3(q * 2.3)));
             let k = ((1.0 - p.length()).clamp(0.0, 1.0).powf(1.7) * torn).clamp(0.0, 1.0);
             data.extend([255, 255, 255, (k * 255.0) as u8]);
         }
@@ -53,7 +54,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     }
     let mut at = Vec::new();
     for i in 0..620 {
-        let p = Vec3::new(hash(i, 1, 300) - 0.5, hash(i, 2, 300), hash(i, 3, 300) - 0.5) * Vec3::new(18.0, FALL, 18.0);
+        let p = Vec3::new(hash3(i, 1, 300) - 0.5, hash3(i, 2, 300), hash3(i, 3, 300) - 0.5) * Vec3::new(18.0, FALL, 18.0);
         if p.xz().length() < 0.8 {
             continue;
         }
@@ -109,8 +110,8 @@ pub fn blow(
         // Each keeps to its own patch of ground, and comes round again far ahead.
         let i = m.0 as i32;
         const SPAN: f32 = 52.0;
-        let wind = Vec2::new(0.42, 0.16) * now * (0.5 + hash(i, 4, 301));
-        let home = Vec2::new(hash(i, 1, 301), hash(i, 2, 301)) * SPAN + wind;
+        let wind = Vec2::new(0.42, 0.16) * now * (0.5 + hash3(i, 4, 301));
+        let home = Vec2::new(hash3(i, 1, 301), hash3(i, 2, 301)) * SPAN + wind;
         let at = home - ((home - from.xz()) / SPAN).round() * SPAN;
         let gap = at.distance(from.xz());
         let open = floor.tile_at(at) != Tile::House && (town || floor.tile_at(at).sees());
@@ -118,9 +119,9 @@ pub fn blow(
             v.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let wide = 9.0 + hash(i, 5, 301) * 9.0;
+        let wide = 9.0 + hash3(i, 5, 301) * 9.0;
         let face = Quat::from_rotation_y((from.x - at.x).atan2(from.z - at.y));
-        *t = Transform::from_translation(v3(at, 0.55 + hash(i, 6, 301) * 0.8)).with_rotation(face).with_scale(Vec3::new(wide, 2.4 + hash(i, 7, 301) * 1.8, 1.0));
+        *t = Transform::from_translation(v3(at, 0.55 + hash3(i, 6, 301) * 0.8)).with_rotation(face).with_scale(Vec3::new(wide, 2.4 + hash3(i, 7, 301) * 1.8, 1.0));
         let k = 0.38 * ((gap - 2.5) / 6.0).clamp(0.0, 1.0) * ((26.0 - gap) / 7.0).clamp(0.0, 1.0);
         if k < 0.006 {
             v.set_if_neq(Visibility::Hidden);

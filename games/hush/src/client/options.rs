@@ -208,7 +208,7 @@ pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("HUSH_HOME") {
         return dir.into();
     }
-    oz_client::settings::config_dir().map_or_else(|| PathBuf::from("hush-saves"), |dir| dir.join("hush"))
+    oz_engine::files::config_dir().map_or_else(|| PathBuf::from("hush-saves"), |dir| dir.join("hush"))
 }
 
 impl Kind {

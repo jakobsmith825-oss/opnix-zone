@@ -4,7 +4,7 @@
 //! of them. Nothing here is made of those, and on a small graphics card the light is most of a
 //! frame. So `lean.wesl` works out what is left, the same to look at, and takes the place of
 //! Bevy's under every `StandardMaterial` ([`LeanPlugin`]) and under [`crate::surfaces`].
-//! A material of one's own imports `oz_client::lean::painted` for its light.
+//! A material of one's own imports `oz_engine::lean::painted` for its light.
 //!
 //! A lamp's `radius` is how soft its middle is: nothing nearer than that gets much brighter.
 //!

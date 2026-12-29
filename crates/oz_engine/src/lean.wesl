@@ -167,6 +167,25 @@ fn lit(s: Skin, p: Seen, view_far: vec3<f32>) -> vec3<f32> {
     return light * view_bindings::view.exposure + glow;
 }
 
+/// Fog that thickens evenly with distance, brighter toward the sun. Bevy's looks up the sun's
+/// shadow for every pixel of it, which costs as much as lighting the thing and hardly shows.
+@if(DISTANCE_FOG)
+fn hazed(color: vec3<f32>, from_eye: vec3<f32>) -> vec3<f32> {
+    let fog = &view_bindings::fog;
+    let far = length(from_eye);
+    var haze = (*fog).base_color.rgb;
+    if ((*fog).directional_light_color.a > 0.0) {
+        for (var i = 0u; i < view_bindings::lights.n_directional_lights; i = i + 1u) {
+            let sun = &view_bindings::lights.directional_lights[i];
+            let toward = max(dot(from_eye / far, (*sun).direction_to_light.xyz), 0.0);
+            haze += pow(toward, (*fog).directional_light_exponent) * (*sun).color.rgb * view_bindings::view.exposure
+                * (*fog).directional_light_color.rgb * (*fog).directional_light_color.a;
+        }
+    }
+    let thick = (*fog).base_color.a * saturate((far - (*fog).be.x) / ((*fog).be.y - (*fog).be.x));
+    return mix(color, haze, thick);
+}
+
 /// The colour that goes on the screen: lit, unless it is a light itself, and then in the fog.
 fn painted(s: Skin, p: Seen) -> vec4<f32> {
     let view_far = view_bindings::view.world_position.xyz - p.at.xyz;
@@ -184,7 +203,11 @@ fn painted(s: Skin, p: Seen) -> vec4<f32> {
     }
     @if(DISTANCE_FOG)
     if (foggy) {
-        out = apply_fog(view_bindings::fog, out, p.at.xyz, view_bindings::view.world_position.xyz, p.frag.xy);
+        if ((*fog).mode == mesh_view_types::FOG_MODE_LINEAR) {
+            out = vec4<f32>(hazed(out.rgb, -view_far), out.a);
+        } else {
+            out = apply_fog(view_bindings::fog, out, p.at.xyz, view_bindings::view.world_position.xyz, p.frag.xy);
+        }
     }
     @if(TONEMAP_IN_SHADER) {
         out = tone_mapping(out, view_bindings::view.color_grading);

@@ -2,16 +2,16 @@
 //! and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through
 //! come from the springs, and the feet find the floor by themselves.
 
-use super::{
-    actors::Flesh,
-    beings::{HEAD as H_PART, LEFT, LEG_L, LEG_R, RIGHT, Rig, TRUNK},
-    flesh::v,
+use crate::{
+    art::Art,
+    rig::{HEAD as H_PART, LEFT, LEG_L, LEG_R, RIGHT, Rig, TRUNK},
+    sculpt::v,
 };
-use crate::data::{foes::Body, story::Who};
 use bevy::{camera::primitives::Aabb, light::NotShadowCaster, mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes}, prelude::*};
-use oz_client::art::Art;
+use oz_core::{body::Body, noise::smooth};
 use std::f32::consts::PI;
 
+/// How many joints everything has; what it has no use for stays where it is.
 pub const JOINTS: usize = 24;
 pub const HIPS: usize = 0;
 pub const WAIST: usize = 1;
@@ -23,6 +23,7 @@ pub const JAW: usize = 5;
 pub const ARM: [usize; 2] = [6, 9];
 /// Left and right: hip, knee, ankle, and a fourth for those with four a side.
 pub const LEG: [usize; 2] = [12, 16];
+/// Cloth from the hips down.
 pub const HEM: usize = 20;
 pub const HEM2: usize = 21;
 pub const TAIL: usize = 22;
@@ -36,11 +37,6 @@ fn parent(body: Body, j: usize) -> usize {
         Body::Crab if (12..20).contains(&j) => HIPS,
         _ => PARENT[j],
     }
-}
-
-pub fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Where the joints of a body are, standing at rest.
@@ -178,7 +174,7 @@ fn along(run: &[(usize, f32)], s: f32, soft: f32) -> Weight {
 
 fn bind(f: &Frame, part: usize, held: bool, p: Vec3) -> Weight {
     let at = &f.at;
-    let upright = matches!(f.body, Body::Man | Body::Robe | Body::Hole | Body::Child);
+    let upright = f.body.upright();
     let small = if f.body == Body::Child { 0.55 } else { 1.0 };
     match part {
         TRUNK if held && upright => all(CHEST),
@@ -281,9 +277,10 @@ pub struct Hide {
     aabb: Aabb,
 }
 
+/// Hangs a rig's skin on its bones.
 pub fn hide(rig: &Rig, body: Body, meshes: &mut Assets<Mesh>, poses: &mut Assets<SkinnedMeshInverseBindposes>) -> Hide {
     let frame = frame(body, rig);
-    let mut whole = super::flesh::Shape::default();
+    let mut whole = crate::sculpt::Shape::default();
     let (mut lit, mut glow) = (Vec::new(), Vec::new());
     for (i, part) in rig.parts.iter().enumerate() {
         let s = part.shape.moved(Transform::from_translation(part.at));
@@ -361,6 +358,7 @@ impl Pose {
     }
 }
 
+/// Somebody standing in the world, moved by [`Puppet::drive`].
 pub struct Puppet {
     pub root: Entity,
     joints: Vec<Entity>,
@@ -376,7 +374,9 @@ pub struct Puppet {
 }
 
 impl Puppet {
-    pub fn new(commands: &mut Commands, hide: &Hide, flesh: &Flesh, art: &Art) -> Self {
+    /// Hangs a hide on joints of its own. Its [`Puppet::root`] is hidden until you place it and
+    /// give it `Visibility::Inherited`, so that it is never seen for a moment where it is not.
+    pub fn new(commands: &mut Commands, hide: &Hide, skin: &Handle<StandardMaterial>, art: &Art) -> Self {
         let root = commands.spawn((Transform::default(), Visibility::Hidden)).id();
         let f = hide.frame;
         let mut joints: Vec<Entity> = Vec::with_capacity(JOINTS);
@@ -388,14 +388,14 @@ impl Puppet {
             joints.push(e);
         }
         let mut skins = Vec::new();
-        let skin = SkinnedMesh { inverse_bindposes: hide.rest.clone(), joints: joints.clone() };
+        let bones = SkinnedMesh { inverse_bindposes: hide.rest.clone(), joints: joints.clone() };
         if let Some(m) = &hide.lit {
-            let e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(flesh.0.clone()), skin.clone(), hide.aabb)).id();
+            let e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(skin.clone()), bones.clone(), hide.aabb)).id();
             commands.entity(root).add_child(e);
             skins.push((e, true));
         }
         if let Some(m) = &hide.glow {
-            let e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(art.unlit.clone()), skin, hide.aabb, NotShadowCaster)).id();
+            let e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(art.unlit.clone()), bones, hide.aabb, NotShadowCaster)).id();
             commands.entity(root).add_child(e);
             skins.push((e, false));
         }
@@ -428,7 +428,7 @@ impl Puppet {
         }
         let mut low = f32::MAX;
         for s in 0..2 {
-            let ends: &[usize] = if matches!(f.body, Body::Beast | Body::Stag) { &[LEG[s] + 2, ARM[s] + 2, LEG[s] + 1, ARM[s] + 1] } else { &[LEG[s] + 2, LEG[s] + 1] };
+            let ends: &[usize] = if f.body.four_legged() { &[LEG[s] + 2, ARM[s] + 2, LEG[s] + 1, ARM[s] + 1] } else { &[LEG[s] + 2, LEG[s] + 1] };
             for (n, j) in ends.iter().enumerate() {
                 // Feet rest at their own height; a knee may come right down.
                 let thick = if n + 1 < ends.len().div_ceil(2) + 1 && !(ends.len() == 2 && n == 1) { f.at[*j].y } else { 0.06 };
@@ -438,6 +438,7 @@ impl Puppet {
         low.min(spot[HIPS].y - 0.14 * f.at[HIPS].y.max(0.6))
     }
 
+    /// Goes on by `dt` seconds toward `want`; `put` is given each joint's place and turn.
     pub fn drive(&mut self, want: &Pose, dt: f32, mut put: impl FnMut(Entity, Vec3, Quat)) {
         let dt = dt.min(0.05);
         if self.fresh {
@@ -481,6 +482,7 @@ impl Puppet {
         }
     }
 
+    /// How the whole of it is tipped.
     pub fn lean(&self) -> Quat {
         Quat::from_rotation_x(self.tip.x) * Quat::from_rotation_z(self.tip.y)
     }
@@ -505,6 +507,7 @@ pub fn stride(p: &mut Pose, phase: f32, swing: f32, knee: f32, crouch: f32) {
 const RUN: [(f32, f32, f32); 8] = [(0.0, 0.46, 0.22), (0.12, 0.16, 0.52), (0.30, -0.46, 0.16), (0.42, -0.50, 0.95), (0.58, 0.12, 1.80), (0.74, 0.88, 1.40), (0.88, 0.76, 0.62), (1.0, 0.46, 0.22)];
 
 /// Legs at a run: driven up in front, folded behind, and both off the ground between one and the next.
+/// Running flat out: `k` from 0 to 1 is how much of it is a run.
 pub fn sprint(p: &mut Pose, phase: f32, k: f32) {
     for (s, at) in [(0, phase), (1, phase + PI)] {
         let t = ((at - PI / 2.0) / (2.0 * PI)).rem_euclid(1.0);
@@ -527,87 +530,34 @@ pub fn sprint(p: &mut Pose, phase: f32, k: f32) {
     }
 }
 
-/// Someone of the town, at whatever they do: `near` when there is somebody to look at.
-pub fn at_rest(who: Who, now: f32, seed: f32, look: Vec2, talking: bool, asleep: bool) -> Pose {
-    let mut p = Pose { fast: 6.0, firm: 0.9, ..Pose::default() };
-    let breath = (now * 1.5 + seed).sin();
-    if asleep {
-        p.tip = Vec2::new(1.5, 0.0);
-        p.arms(0.10, 0.10, 0.35, 0.1);
-        p.set(CHEST, breath * 0.03, 0.0, 0.0);
-        p.set(HEAD, 0.1, 0.35, 0.0);
-        p.leg(0, 0.18, 0.3, 0.0);
-        return p;
-    }
-    // The weight goes from one leg to the other, and the rest of them follows it.
-    let weigh = ((now * 0.23 + seed).sin() * 2.2).clamp(-1.0, 1.0);
-    p.set(HIPS, 0.0, weigh * 0.05, weigh * 0.045);
-    p.set(WAIST, -0.03, -weigh * 0.03, -weigh * 0.05);
-    p.set(CHEST, -0.06 + breath * 0.022, -weigh * 0.03, -weigh * 0.02);
-    p.leg(0, 0.05 + weigh.max(0.0) * 0.16, 0.05 + weigh.max(0.0) * 0.32, -0.05);
-    p.leg(1, 0.05 + (-weigh).max(0.0) * 0.16, 0.05 + (-weigh).max(0.0) * 0.32, 0.05);
-    p.plant = true;
-    let idle = ((now * 0.37 + seed * 2.0).sin() * 1.6).clamp(-1.0, 1.0);
-    p.set(NECK, look.y * 0.4 - 0.04, look.x * 0.4 + if look == Vec2::ZERO { idle * 0.25 } else { 0.0 }, 0.0);
-    p.set(HEAD, look.y * 0.6 + 0.08 + breath * 0.012, look.x * 0.6 + if look == Vec2::ZERO { idle * 0.25 } else { 0.0 }, idle * 0.05);
-    p.arm(0, 0.06 + breath * 0.02, 0.0, -0.07, 0.30, 0.05);
-    p.arm(1, 0.08 - breath * 0.02, 0.0, 0.07, 0.34, 0.05);
-    match who {
-        Who::Bram => p.arm(1, 0.35 + (now * 3.2).sin().max(0.0) * 1.1, 0.0, 0.10, 0.9 + (now * 3.2).sin() * 0.5, 0.2),
-        // Hands held together low, and wrung now and then.
-        Who::Widow | Who::Sister | Who::Ness | Who::Merrin | Who::Olla => {
-            let wring = (now * 1.9 + seed).sin() * ((now * 0.31 + seed).sin()).max(0.0) * 0.16;
-            p.arm(0, 0.10, -0.95, -0.05, 1.05 + wring, 0.2 + wring);
-            p.arm(1, 0.15, 0.95, 0.05, 1.12 - wring, 0.2 - wring);
+/// Panics where some of its skin hangs on nothing. For the tests of games that sculpt their own.
+pub fn check(rig: &Rig, body: Body) {
+    let f = frame(body, rig);
+    for (i, part) in rig.parts.iter().enumerate() {
+        for (p, held) in part.shape.lit.places() {
+            let w = bind(&f, i, held, p + part.at);
+            let sum: f32 = w.iter().map(|(_, k)| k).sum();
+            assert!((sum - 1.0).abs() < 1e-3, "{body:?} part {i} at {p}: {w:?}");
+            assert!(w.iter().all(|(j, k)| *j < JOINTS && *k >= 0.0));
         }
-        Who::Hesk => p.arm(1, 0.55, 0.0, 0.12, 0.85, 0.2),
-        Who::Wren => p.arms(0.10 + (now * 0.9).sin() * 0.08, 0.05, 0.2, 0.0),
-        Who::Vex => {
-            p.arm(0, 0.12, -1.05, -0.06, 1.35, 0.1);
-            p.arm(1, 0.22, 1.05, 0.06, 1.45, 0.1);
-        }
-        _ => {}
     }
-    if talking {
-        // Hands help.
-        let (a, b) = ((now * 2.3 + seed).sin(), (now * 1.7 + seed * 1.3).sin());
-        p.arm(1, 0.45 + a * 0.16, 0.0, 0.10 + b * 0.10, 1.10 + b * 0.30, 0.2 + a * 0.25);
-        p.add(HEAD, (now * 3.1).sin() * 0.05, 0.0, b * 0.05);
-        p.add(CHEST, 0.0, a * 0.05, 0.0);
-        p.set(JAW, -((now * 9.0).sin() * (now * 5.3).sin()).abs() * 0.22, 0.0, 0.0);
+    for j in 1..JOINTS {
+        assert!(parent(body, j) < j);
     }
-    p
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{client::beings, data::foes::Kind};
+    use crate::rig::Limb;
     use std::f32::consts::TAU;
 
     #[test]
-    fn every_piece_of_skin_hangs_on_something_whole() {
-        for kind in Kind::all() {
-            let (rig, body) = (beings::made(kind), kind.facts().body);
-            let f = frame(body, &rig);
-            for (i, part) in rig.parts.iter().enumerate() {
-                for (p, held) in part.shape.lit.places() {
-                    let w = bind(&f, i, held, p + part.at);
-                    let sum: f32 = w.iter().map(|(_, k)| k).sum();
-                    assert!((sum - 1.0).abs() < 1e-3, "{kind:?} part {i} at {p}: {w:?}");
-                    assert!(w.iter().all(|(j, k)| *j < JOINTS && *k >= 0.0));
-                }
-            }
-            for j in 1..JOINTS {
-                assert!(parent(body, j) < j);
-            }
-        }
-    }
-
-    #[test]
     fn walking_keeps_a_foot_on_the_floor() {
-        let (rig, mut p) = (beings::made(Kind::Rattlebone), Pose::default());
-        let f = frame(Body::Man, &rig);
+        // Where the joints of someone of ordinary build are.
+        let at = [Vec3::ZERO, v(0.0, 1.56, 0.0), v(-0.2, 1.42, 0.0), v(0.2, 1.42, 0.0), v(-0.1, 0.88, 0.0), v(0.1, 0.88, 0.0)];
+        let rig = Rig { parts: at.map(|at| Limb { at, ..Limb::default() }), scale: 1.0 };
+        let (f, mut p) = (frame(Body::Man, &rig), Pose::default());
         for i in 0..40 {
             stride(&mut p, i as f32 / 40.0 * TAU, 0.5, 0.9, 0.2);
             let doll = Puppet { root: Entity::PLACEHOLDER, joints: vec![], skins: vec![], frame: f, scale: 1.0, now: p.turn, pace: [Vec3::ZERO; JOINTS], shift: Vec3::ZERO, tip: Vec2::ZERO, tip_pace: Vec2::ZERO, fresh: false };

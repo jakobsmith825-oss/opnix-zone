@@ -13,6 +13,8 @@ oz_core = { path = "crates/oz_core" }
 oz_net = { path = "crates/oz_net" }
 oz_input = { path = "crates/oz_input" }
 oz_sim = { path = "crates/oz_sim" }
+oz_sound = { path = "crates/oz_sound" }
+oz_engine = { path = "crates/oz_engine" }
 oz_client = { path = "crates/oz_client" }
 glam = { version = "0.33", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

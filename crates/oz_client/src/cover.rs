@@ -254,7 +254,7 @@ fn demo_photos(mut commands: Commands, time: Res<Time>, state: Res<MatchState>, 
     }
     if *clock >= due {
         let path = format!("{dir}/shot{:02}.png", *taken);
-        commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(crate::devshots::save_ppm(path));
+        commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(crate::capture::save_ppm(path));
         *taken += 1;
     }
 }

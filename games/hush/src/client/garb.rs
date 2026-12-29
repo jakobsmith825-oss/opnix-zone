@@ -3,12 +3,12 @@
 
 use super::{
     beings::{WRIST, hood, zed},
-    flesh::{Clay, Shape, Stain, v},
     steel::{BONE, IRON, LEATHER, ROPE, VOID},
 };
 use crate::data::arms::Element;
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
 
 /// A thing that is on: how good it is, and its name if it has one of its own.
 pub type On = Option<(u8, Option<u8>)>;

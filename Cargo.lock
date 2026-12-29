@@ -752,6 +752,7 @@ dependencies = [
  "indexmap",
  "log",
  "nonmax",
+ "rand",
  "serde",
  "slotmap",
  "smallvec",
@@ -2750,10 +2751,11 @@ dependencies = [
  "bevy",
  "bincode",
  "glam",
- "oz_client",
  "oz_core",
+ "oz_engine",
  "oz_input",
  "oz_net",
+ "oz_sound",
  "serde",
 ]
 
@@ -3975,13 +3977,12 @@ dependencies = [
 name = "oz_client"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "bevy",
  "oz_core",
+ "oz_engine",
  "oz_input",
  "oz_net",
  "oz_sim",
- "ttf-parser",
 ]
 
 [[package]]
@@ -3990,6 +3991,18 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "serde",
+]
+
+[[package]]
+name = "oz_engine"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "bevy",
+ "oz_core",
+ "oz_input",
+ "oz_sound",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -4021,6 +4034,10 @@ dependencies = [
  "oz_net",
  "serde",
 ]
+
+[[package]]
+name = "oz_sound"
+version = "0.1.0"
 
 [[package]]
 name = "parking"

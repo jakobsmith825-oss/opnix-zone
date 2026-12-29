@@ -42,7 +42,7 @@ pub struct SurfaceMaps {
 
 impl MaterialExtension for SurfaceMaps {
     fn fragment_shader() -> ShaderRef {
-        "embedded://oz_client/surfaces.wesl".into()
+        "embedded://oz_engine/surfaces.wesl".into()
     }
 }
 

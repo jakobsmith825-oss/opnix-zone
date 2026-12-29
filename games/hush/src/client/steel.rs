@@ -1,7 +1,7 @@
 //! What is carried to kill with. A weapon lies along -z with its grip at nought and its edges
 //! up and down, and every one of them has been used.
 
-use super::flesh::{Clay, Shape, Stain, v};
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
 use crate::data::{arms::Weapon, gear::Held};
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};

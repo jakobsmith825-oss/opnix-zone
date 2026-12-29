@@ -3,11 +3,10 @@
 ```
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
-  oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_net      pure Rust, no Bevy   host/client message transport (UDP, two lanes)
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
 games/
-  ember_atoll  content + siege director (+ dedicated server binary)
   iron_town    content + deathmatch director
   hush         a first-person co-op roguelike; its own simulation, on oz_core, oz_input, oz_net and oz_client
 ```
@@ -160,22 +159,26 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
 ## Drawing smoothly, at any size of screen
 
 These parts of `oz_client` keep a game quick on a weak machine and on a very
-wide screen. All three games use them.
+wide screen. Both games use them.
 
 * **`present`**: the world is drawn to a small image, and that image and what
   lies over it go on the screen in a single pass, so each screen pixel is
   written once. `PresentPlugin` is for a game that draws its own sheet of words
   (HUSH): `Picture::lay` sends only the rows that have changed.
-  `PresentOverPlugin` is for one whose words are Bevy UI (Iron Town, Ember
-  Atoll): `present::over` makes the camera the UI belongs to.
+  `PresentOverPlugin` is for one whose words are Bevy UI (Iron
+  Town): `present::over` makes the camera the UI belongs to.
 * **`pace`**: `Worth::watch` is told how long each frame took. When a machine
   falls behind what its screen can show it lowers the level of detail, then
   makes the pixels larger; it goes back up warily once there is time to spare.
 * **`lod`**: each mesh gets plainer copies of itself, made on other threads,
   and is drawn with the one that suits how large it is on the screen. What is
   smaller than a pixel is not drawn. Meshes that are rewritten as the game runs
-  must carry `AsItIs`. `LodPlugin` also turns off indirect drawing, which
-  Bevy 0.16 miscounts when meshes change this often.
+  must carry `AsItIs`.
+* **`frugal`**: draws directly and sorts lights on the processor, which is
+  cheaper than Bevy's way for scenes of this size. `LodPlugin` adds it.
+* **`warmup`**: says when every pipeline has been made, so that nothing is
+  shown, photographed or timed too soon.
+* **`lod`, for whoever makes the meshes**:
   `MeshBuilder::build` says each corner once however many triangles share it;
   `build_parts` (or `lod::split`) cuts something as big as a house into pieces,
   so that what is behind the player is skipped and what is far off is plainer.
@@ -185,7 +188,7 @@ wide screen. All three games use them.
   hides. It has no normal, roughness, emissive or occlusion pictures, no glass,
   clear coat or light maps: a game that wants those must not add
   `SurfacesPlugin`. It finds baked light (`IrradianceVolume`) by itself, because
-  Bevy 0.16 loses it according to how many lamps are lit.
+  Bevy loses it according to how many lamps are lit.
 * **`retro`**: put a `Palette` in as a resource to hold the picture to a few
   colours. The nearest of them to every colour is worked out once, on loading.
 

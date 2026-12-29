@@ -1,7 +1,7 @@
 //! How much is drawn, as the options have it. The work itself is the engine's
-//! ([`oz_client::lod`], [`oz_client::pace`]).
+//! ([`oz_engine::lod`], [`oz_engine::pace`]).
 
-pub use oz_client::{lod::*, pace::Worth};
+pub use oz_engine::{lod::*, pace::Worth};
 
 use super::{eye::{Eye, WorldEye}, options::{Options, Set}};
 use bevy::{light::{DirectionalLightShadowMap, PointLightShadowMap}, prelude::*};

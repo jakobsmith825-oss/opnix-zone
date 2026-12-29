@@ -22,7 +22,7 @@ pub fn live(p: &mut Pose, foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen, 
     let body = foe.kind.facts().body;
     let upright = matches!(body, Body::Man | Body::Robe | Body::Hole | Body::Child);
     let seed = foe.id as f32 * 1.37;
-    let own = |k: i32| hash(foe.id as i32, k, 61) * 2.0 - 1.0;
+    let own = |k: i32| hash3(foe.id as i32, k, 61) * 2.0 - 1.0;
     let busy = matches!(foe.state, State::Wind { .. } | State::Reel { .. } | State::Rise { .. } | State::Dead { .. });
     let heavy = foe.weight().max(0.5).sqrt();
 
@@ -143,7 +143,7 @@ pub fn live(p: &mut Pose, foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen, 
 }
 
 fn tic(p: &mut Pose, foe: &Foe, m: &mut Mind, s: &Seen, body: Body, upright: bool, pace: f32) {
-    let roll = |k: i32| hash((s.now * 20.0) as i32, foe.id as i32, k);
+    let roll = |k: i32| hash3((s.now * 20.0) as i32, foe.id as i32, k);
     if s.now > m.tic.next {
         let awake = foe.awake();
         let which = if !upright { (roll(91) * 4.0) as u32 } else if awake { [1, 4, 8, 9][(roll(91) * 4.0) as usize % 4] } else { (roll(91) * 8.0) as u32 };

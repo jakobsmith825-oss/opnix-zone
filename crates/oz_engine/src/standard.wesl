@@ -9,7 +9,7 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, prepare_world_normal},
     pbr_types,
 };
-import oz_client::lean::{Skin, Seen, painted};
+import oz_engine::lean::{Skin, Seen, painted};
 
 @if(BINDLESS) import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d};
 

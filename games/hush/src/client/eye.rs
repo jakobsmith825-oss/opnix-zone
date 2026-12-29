@@ -4,7 +4,6 @@
 use super::{
     Play,
     actors::{Bits, rgb},
-    flesh::Shape,
     garb,
     steel,
     options::{Options, Set},
@@ -20,9 +19,11 @@ use crate::{
     sim::{Fx, hero::{self, Do}, map::{ahead, toward, turn}},
 };
 use bevy::{camera::RenderTarget, core_pipeline::tonemapping::Tonemapping, light::NotShadowCaster, prelude::*};
-use oz_client::{art::Art, retro::Retro};
+use oz_engine::{art::Art, retro::Retro};
 use oz_input::hands::{Devices, LookStick};
 use std::f32::consts::{PI, TAU};
+use oz_core::noise::smooth;
+use oz_engine::sculpt::Shape;
 
 /// The hands are drawn this small and this near, so that no wall can cut them.
 const HANDS: f32 = 0.30;
@@ -167,11 +168,6 @@ fn blow(path: Path, w: Weapon) -> [Pose; 3] {
     }
 }
 
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// Where the weapon is, this long into a blow.
 fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
     let home = rest(w);
@@ -195,9 +191,9 @@ fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
 }
 
 pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let target = images.add(oz_client::view::target_image(640, 360));
+    let target = images.add(oz_engine::present::target_image(640, 360));
     commands.insert_resource(Target(target.clone()));
-    commands.insert_resource(oz_client::retro::Palette(&INKS));
+    commands.insert_resource(oz_engine::retro::Palette(&INKS));
     commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadow_maps_enabled: false, ..default() }, bevy::light::CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 30.0, ..default() }.build(), Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
     commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
     commands
@@ -719,7 +715,7 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
 }
 
 /// The picture is as many pixels as the options say, and the window stretches them.
-pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth>, sheet: Res<super::screen::Sheet>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>, mut world: Query<&mut Camera, With<WorldEye>>, mut picture: ResMut<oz_client::present::Picture>, mut turn: Local<u32>) {
+pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth>, sheet: Res<super::screen::Sheet>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>, mut world: Query<&mut Camera, With<WorldEye>>, mut picture: ResMut<oz_engine::present::Picture>, mut turn: Local<u32>) {
     let Ok(window) = windows.single() else { return };
     // Under a page there is next to nothing of the world to see, and it is drawn seldom.
     *turn = turn.wrapping_add(1);
@@ -729,14 +725,12 @@ pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth
             camera.is_active = active;
         }
     }
-    let (each, size) = oz_client::present::fit(window.physical_size().max(UVec2::splat(16)), o.rows(), worth.coarser());
+    let (each, size) = oz_engine::present::fit(window.physical_size().max(UVec2::splat(16)), o.rows(), worth.coarser());
     picture.each = each;
     if picture.world != target.0 {
         picture.world = target.0.clone();
     }
-    if images.get(&target.0).is_some_and(|i| i.size() != size) && let Some(mut image) = images.get_mut(&target.0) {
-        image.resize(bevy::render::render_resource::Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
-    }
+    oz_engine::present::resize(&mut images, &target.0, size);
 }
 
 /// Where a place in the world is on the sheet, 0..1 across and down, if it is ahead.

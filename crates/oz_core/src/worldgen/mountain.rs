@@ -16,6 +16,7 @@ use super::{
 use crate::{collide::Aabb, model::Paint, noise, rng::Rng};
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
+use crate::noise::smooth;
 
 /// Level heights, valley to summit.
 pub(super) const LEVELS: [f32; 5] = [1.2, 6.2, 11.2, 16.2, 21.2];
@@ -38,11 +39,6 @@ const SQUARE: (f32, f32) = (12.0, 9.0);
 /// the roads it crosses.
 const PROMENADES: [(f32, f32, f32); 4] = [(-47.0, -67.0, 67.0), (26.0, -104.0, -51.0), (26.0, -45.0, 45.0), (26.0, 51.0, 104.0)];
 pub(super) const STEP_RUN: f32 = 0.42;
-
-fn smoothstep(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// Where the paths from the foot and the top of the stairs at `s` up cliff `i` run to (z):
 /// the road or footpath below, and the one above.
@@ -72,9 +68,9 @@ impl World {
         let mut h = LEVELS[0];
         for (i, &b) in CLIFFS.iter().enumerate() {
             let rise = LEVELS[i + 1] - LEVELS[i];
-            let mut t = smoothstep((z - (b - 1.5)) / 3.0);
+            let mut t = smooth((z - (b - 1.5)) / 3.0);
             for &r in RAMPS[i] {
-                let w = smoothstep((RAMP_HALF + 1.5 - (x - r).abs()) / 1.5);
+                let w = smooth((RAMP_HALF + 1.5 - (x - r).abs()) / 1.5);
                 if w > 0.0 {
                     let ramp = ((z - (b - 9.0)) / 18.0).clamp(0.0, 1.0);
                     t = t + (ramp - t) * w;

@@ -23,6 +23,7 @@ use crate::{collide::Aabb, model::Paint, noise, rng::Rng};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
+use crate::noise::smooth;
 
 /// The look of a random town.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -101,11 +102,6 @@ fn creek_x(z: f32) -> f32 {
     LAKE.0.x + 7.0 * (z * 0.045).sin() + 3.0 * (z * 0.11 + 1.0).sin()
 }
 
-fn smoothstep(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 impl World {
     /// Ground colours: the theme's (or layout's) own, tinted by the biome.
     pub(super) fn ground_colors(&self) -> ([f32; 3], [f32; 3], [f32; 3]) {
@@ -179,9 +175,9 @@ impl World {
         match self.theme {
             Some(Theme::DesertOutpost) => {
                 // Dunes: long ridges across the map, stronger towards the north and south flanks.
-                let flank = smoothstep((z.abs() - 20.0) / 40.0) * 0.7 + 0.3;
+                let flank = smooth((z.abs() - 20.0) / 40.0) * 0.7 + 0.3;
                 let ridge = (x * 0.07 + z * 0.025 + 2.0 * noise::value(seed ^ 0xd0e, x * 0.02, z * 0.02)).sin() * 0.5 + 0.5;
-                let roads = smoothstep((z.abs() - 5.0) / 9.0) * smoothstep((x.abs() - 4.0) / 9.0);
+                let roads = smooth((z.abs() - 5.0) / 9.0) * smooth((x.abs() - 4.0) / 9.0);
                 let dunes = (2.4 * ridge * ridge + 0.6 * noise::fbm(seed ^ 0xd1, x * 0.03, z * 0.03, 2)) * flank * roads;
                 let mut h = base + dunes.max(0.0) * clear * inland;
                 h = self.pond(h, p, OASIS.0, OASIS.1);
@@ -191,7 +187,7 @@ impl World {
                 let hills = 1.7 * (noise::fbm(seed ^ 0x411, x * 0.014, z * 0.014, 3) + 0.35).max(0.0) + 0.25 * noise::value(seed ^ 0x412, x * 0.08, z * 0.08);
                 // Level by the water, so the banks meet the bridges.
                 let creek = if z < LAKE.0.y { (x - creek_x(z)).abs() } else { f32::MAX };
-                let wet = smoothstep((creek - 6.0) / 14.0) * smoothstep((p.distance(LAKE.0) - LAKE.1 - 4.0) / 14.0);
+                let wet = smooth((creek - 6.0) / 14.0) * smooth((p.distance(LAKE.0) - LAKE.1 - 4.0) / 14.0);
                 let mut h = base + hills * clear * inland * wet;
                 h = self.pond(h, p, LAKE.0, LAKE.1);
                 // The creek: a wadeable channel south out of the lake.
@@ -199,7 +195,7 @@ impl World {
                     let d = (x - creek_x(z)).abs();
                     let bed = -0.85;
                     if d < 7.0 {
-                        h = h.min(bed + (h - bed) * smoothstep((d - 2.0) / 4.0));
+                        h = h.min(bed + (h - bed) * smooth((d - 2.0) / 4.0));
                     }
                 }
                 h
@@ -218,7 +214,7 @@ impl World {
         }
         let t = (d / r).clamp(0.0, 1.0);
         let bed = -1.6 + 2.5 * t * t;
-        if d <= r { bed.min(h) } else { bed + (h - bed) * smoothstep((d - r) / 7.0) }
+        if d <= r { bed.min(h) } else { bed + (h - bed) * smooth((d - r) / 7.0) }
     }
 
     /// Build the random town for its theme.

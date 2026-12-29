@@ -3,11 +3,8 @@
 
 mod actors;
 mod beings;
-mod canvas;
 mod dev;
 mod eye;
-mod fair;
-mod flesh;
 mod friends;
 mod garb;
 mod heads;
@@ -18,7 +15,6 @@ mod manner;
 mod models;
 mod options;
 mod portrait;
-mod puppet;
 mod rays;
 mod relics;
 mod scene;
@@ -42,10 +38,10 @@ use crate::sim::{
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowMode},
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use options::{Do, Options, Panel, Said, Set};
-use oz_client::{clipboard, art::ArtPlugin, present::PresentPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin, warmup::WarmupPlugin};
+use oz_engine::{clipboard, present::PresentPlugin, start::{EnginePlugin, present_mode, window_mode}};
 use oz_net::rendezvous::Boards;
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
 
@@ -239,41 +235,19 @@ impl Play {
     }
 }
 
-fn profile(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
-    #[cfg(feature = "profile")]
-    return oz_client::profile::layer(_app);
-    #[cfg(not(feature = "profile"))]
-    None
-}
-
 pub fn run() {
     let o = Options::load();
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "HUSH".into(), resolution: oz_client::frametime::window_size().into(), present_mode: if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
-                    mode: if o.on(Set::Full) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed }, ..default()
-                }),
-                ..default()
-            })
-            .set(ImagePlugin::default_nearest())
-            .set(bevy::log::LogPlugin { custom_layer: profile, ..default() }),
-    );
-    app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, WarmupPlugin, lod::LodPlugin, InputPlugin));
+    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), ..EnginePlugin::new("HUSH") });
+    app.add_plugins((PresentPlugin, InputPlugin));
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
     app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<watchers::Dread>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>().init_resource::<portrait::Portrait>();
     app.add_systems(Startup, (eye::set_up, scene::set_up, weather::set_up, actors::set_up, portrait::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
-    if std::env::var_os("HUSH_SHOT").is_some() {
-        // Pictures are the same however slow the machine that takes them.
-        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
-    }
     app.add_systems(Update, (
-        scene::coarsen, eye::look, step, eye::stepped, scene::build, rays::fall, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), (eye::see, watchers::watch, actors::bits).chain(), scene::shine, weather::blow, screen::draw, portrait::sit, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
+        scene::coarsen, eye::look, step, eye::stepped, scene::build, rays::fall, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), (eye::see, watchers::watch, actors::bits).chain(), scene::shine, weather::blow, screen::draw, portrait::sit, (lod::weigh, lod::make, lod::choose).chain(), (window, leave),
     ).chain());
     app.run();
 }
@@ -653,11 +627,11 @@ fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<
         w.set_cursor_position(Some(middle));
     }
     if o.is_changed() {
-        let mode = if o.on(Set::Full) { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+        let mode = window_mode(o.on(Set::Full));
         if w.mode != mode {
             w.mode = mode;
         }
-        let present = if o.on(Set::Vsync) { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync };
+        let present = present_mode(o.on(Set::Vsync));
         if w.present_mode != present {
             w.present_mode = present;
         }

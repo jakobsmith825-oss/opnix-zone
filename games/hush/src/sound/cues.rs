@@ -1,12 +1,8 @@
 //! Every sound that is not music: the hands, the blows, what is struck, who is in the dark,
 //! and what a place sounds like when nothing is happening in it.
 
-use super::{band::Sample, tone::*};
 use crate::{data::{foes::{Body, Kind}, regions::Layout}, sim::Snd};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Condvar, Mutex},
-};
+use oz_sound::{shelf, tone::*};
 
 /// What it has for a voice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -114,7 +110,15 @@ pub fn place(town: bool, layout: Layout) -> ([f32; 3], Bed, Ground, &'static [Fa
     }
 }
 
-/// How many ways of making it there are, so that none is heard twice together.
+impl shelf::Cue for Cue {
+    fn takes(self) -> u32 {
+        takes(self)
+    }
+    fn draw(self, take: u32) -> Vec<i16> {
+        draw(self, take)
+    }
+}
+
 fn takes(cue: Cue) -> u32 {
     match cue {
         Cue::Step(_) => 6,
@@ -125,73 +129,6 @@ fn takes(cue: Cue) -> u32 {
         Cue::Snd(Snd::Urn | Snd::Gold | Snd::Throw | Snd::Slam | Snd::Loose | Snd::Talk) => 2,
         Cue::Far(_) => 2,
         _ => 1,
-    }
-}
-
-/// Sounds, made by other hands when they are first wanted, and kept.
-pub struct Shelf {
-    made: Mutex<HashMap<(Cue, u32), Option<Arc<Sample>>>>,
-    asked: Mutex<Vec<(Cue, u32)>>,
-    bell: Condvar,
-}
-
-impl Shelf {
-    pub fn open(hands: usize) -> Arc<Self> {
-        let shelf = Arc::new(Self { made: Mutex::default(), asked: Mutex::default(), bell: Condvar::new() });
-        for _ in 0..hands.max(1) {
-            let s = shelf.clone();
-            std::thread::Builder::new().name("sound".into()).spawn(move || loop {
-                let next = {
-                    let mut asked = s.asked.lock().expect("nobody drops this");
-                    loop {
-                        // The last asked for is the most wanted.
-                        if let Some(job) = asked.pop() {
-                            break job;
-                        }
-                        asked = s.bell.wait(asked).expect("nobody drops this");
-                    }
-                };
-                let sample = Arc::new(Sample { data: draw(next.0, next.1), note: 0.0, round: None });
-                s.made.lock().expect("nobody drops this").insert(next, Some(sample));
-            }).ok();
-        }
-        shelf
-    }
-
-    /// Has these made, in this order.
-    pub fn want(&self, cues: &[Cue]) {
-        let mut new = Vec::new();
-        {
-            let mut made = self.made.lock().expect("nobody drops this");
-            for c in cues {
-                for t in 0..takes(*c) {
-                    made.entry((*c, t)).or_insert_with(|| {
-                        new.push((*c, t));
-                        None
-                    });
-                }
-            }
-        }
-        if !new.is_empty() {
-            new.reverse();
-            self.asked.lock().expect("nobody drops this").extend(new);
-            self.bell.notify_all();
-        }
-    }
-
-    /// One of the ways it can sound; nothing, if it has not been made yet, but it soon will be.
-    pub fn take(&self, cue: Cue, chance: u32) -> Option<Arc<Sample>> {
-        let n = takes(cue);
-        {
-            let made = self.made.lock().expect("nobody drops this");
-            for i in 0..n {
-                if let Some(Some(s)) = made.get(&(cue, (chance + i) % n)) {
-                    return Some(s.clone());
-                }
-            }
-        }
-        self.want(&[cue]);
-        None
     }
 }
 
@@ -211,7 +148,7 @@ fn gore(t: &mut Tape, at: f32, gain: f32) {
     t.air(at, 0.16, (900.0, 260.0), 1.2, 0.002, 0.030, gain).grains(at + 0.01, 0.16, 26, (300.0, 2200.0), (0.002, 0.010), gain * 0.8);
 }
 
-pub fn draw(cue: Cue, take: u32) -> Vec<i16> {
+fn draw(cue: Cue, take: u32) -> Vec<i16> {
     let seed = {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
@@ -435,7 +372,7 @@ fn foe(v: Voice, act: Act, seed: u32, d: &mut Dice) -> Vec<i16> {
         }
         (Voice::Moth, _) => {
             let (long, rate) = match act { Lurk => (1.8, 13.0), See => (1.4, 24.0), Wind => (0.55, 30.0), Hurt => (0.4, 34.0), _ => (1.8, 16.0) };
-            let mut f = Sieve::default();
+            let mut f = Filter::default();
             t.put(0.0, long, |t, d| { let w = ((t * rate).fract() - 0.5).abs() * 2.0; f.run(d.both(), 500.0 + 900.0 * w, 1.0).1 * w.powi(2) * swell(t, long, 0.1, 0.4) * 1.4 });
             if act != Lurk {
                 throat(&mut t, 0.0, long * 0.8, &[(0.0, 900.0), (long * 0.8, if act == Die { 260.0 } else { 1300.0 })], &[(0.0, EE)], 0.6, 0.6, 0.5, 0.5);
@@ -617,7 +554,7 @@ fn bed(b: Bed, seed: u32) -> Vec<i16> {
     let mut t = Tape::new(if matches!(b, Bed::Heart) { 1.0 } else { 11.0 }, seed);
     let long = t.s.len() as f32 / RATE as f32;
     let wind = |t: &mut Tape, hz: f32, deep: f32, q: f32, rate: f32, gain: f32| {
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         let p = t.dice.unit();
         t.put(0.0, long, |t, d| {
             // Two slow swells that do not agree make weather.

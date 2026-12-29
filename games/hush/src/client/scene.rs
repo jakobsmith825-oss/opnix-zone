@@ -3,9 +3,7 @@
 //! square again and not the whole floor.
 
 use super::{
-    puppet::{self, Puppet},
     Play, models, village, options::{Options, Set},
-    fair::{hash, noise},
 };
 use crate::{
     data::regions::{Layout, REGIONS},
@@ -17,12 +15,14 @@ use crate::{
     },
 };
 use bevy::{light::{NotShadowCaster, NotShadowReceiver}, mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
-use oz_client::{
+use oz_engine::{
     art::{Art, Baked, MeshBuilder},
     surfaces::Surfaces,
 };
 use oz_core::model::{BlockModel, Paint, Paint as P};
 use std::collections::HashMap;
+use oz_engine::skeleton::{Hide, Puppet, hide};
+use oz_core::noise::{hash3, value3};
 
 const SQUARE: i32 = 8;
 const DOOR_HIGH: f32 = 2.75;
@@ -48,7 +48,7 @@ pub struct Stage {
     dressing: Vec<Baked>,
     skull: Option<Baked>,
     relics: HashMap<String, Relic>,
-    folk: HashMap<crate::data::story::Who, puppet::Hide>,
+    folk: HashMap<crate::data::story::Who, Hide>,
     homes: Vec<(Vec<Handle<Mesh>>, Option<Handle<Mesh>>)>,
     home_lamps: Vec<Lamp>,
     trees: Vec<Baked>,
@@ -211,7 +211,7 @@ fn nudge(p: Vec3, rough: f32) -> Vec3 {
     }
     let up = (p.y / 0.7).clamp(0.0, 1.0);
     let q = p * 0.55;
-    p + Vec3::new(noise(q), noise(q + Vec3::splat(31.7)) * 0.5, noise(q + Vec3::new(9.1, 77.3, 5.0))) * rough * up
+    p + Vec3::new(value3(q), value3(q + Vec3::splat(31.7)) * 0.5, value3(q + Vec3::new(9.1, 77.3, 5.0))) * rough * up
 }
 
 fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Tile], st: &Style, sx: i32, sy: i32) {
@@ -244,7 +244,7 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                     if st.layout == Layout::Fair {
                         // Points along the edge, most of them still on.
                         for k in 0..6 {
-                            let r = hash(x * 6 + k, y * 4 + side as i32, 88);
+                            let r = hash3(x * 6 + k, y * 4 + side as i32, 88);
                             if r < 0.12 {
                                 continue;
                             }
@@ -256,7 +256,7 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                         }
                     } else {
                         for k in 0..5 {
-                            let r = hash(x * 5 + k, y * 4 + side as i32, 89);
+                            let r = hash3(x * 5 + k, y * 4 + side as i32, 89);
                             let p = a.lerp(b, (k as f32 + r) / 5.0) + out * 0.40;
                             s.model(&BlockModel::new().cone(P::Tile, [0.0, -0.12 - r * 0.16, 0.0], [0.07, 0.24 + r * 0.32, 0.07]).rotated([180.0, 0.0, 0.0]), Transform::from_translation(v3(p, low - 0.16)));
                         }
@@ -270,7 +270,7 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                 continue;
             }
             let low = c.as_vec2() * CELL;
-            let r = hash(x, y, 1);
+            let r = hash3(x, y, 1);
             let deep = t == Tile::Deep;
             // Shade gathers in corners.
             let shade = |dx: i32, dy: i32| {
@@ -339,11 +339,11 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                     } else if there > here {
                         s.quad([v3(a, here), v3(b, here), v3(b, there), v3(a, there)], st.trim, [0.5, 0.5, 0.8, 0.8]);
                     }
-                    if next == Tile::Deep && !deep && matches!(st.layout, Layout::Rings | Layout::Islands) && t != Tile::Path && hash(x * 4 + side as i32, y, 2) < 0.8 {
+                    if next == Tile::Deep && !deep && matches!(st.layout, Layout::Rings | Layout::Islands) && t != Tile::Path && hash3(x * 4 + side as i32, y, 2) < 0.8 {
                         // A kerb, broken here and there.
                         let turn = Quat::from_rotation_y(f32::atan2(-along.y, along.x));
-                        let high = 0.16 + hash(x, y * 4 + side as i32, 3) * 0.16;
-                        s.model(&BlockModel::new().cube(st.trim, [0.0, high / 2.0, 0.0], [CELL * (0.55 + hash(x, y, 4) * 0.42), high, 0.28]), Transform::from_translation(v3(mid - out * 0.12, 0.0)).with_rotation(turn));
+                        let high = 0.16 + hash3(x, y * 4 + side as i32, 3) * 0.16;
+                        s.model(&BlockModel::new().cube(st.trim, [0.0, high / 2.0, 0.0], [CELL * (0.55 + hash3(x, y, 4) * 0.42), high, 0.28]), Transform::from_translation(v3(mid - out * 0.12, 0.0)).with_rotation(turn));
                     }
                     continue;
                 }
@@ -380,9 +380,9 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
     let turn = Quat::from_rotation_y(f32::atan2(-(b - a).y, (b - a).x));
     let mid = (a + b) / 2.0;
     let place = |inward: f32| Transform::from_translation(v3(mid - out * inward, 0.0)).with_rotation(turn);
-    let r = |k: i32| hash(x * 5 + side, y * 7 + k, 11);
+    let r = |k: i32| hash3(x * 5 + side, y * 7 + k, 11);
     // Two walls that meet have the same height there, and the same bumps all the way up.
-    let high = |at: Vec2| st.high + if st.ceiling { 0.0 } else { noise(v3(at, 0.0) * 0.2) * 1.6 };
+    let high = |at: Vec2| st.high + if st.ceiling { 0.0 } else { value3(v3(at, 0.0) * 0.2) * 1.6 };
     let (cols, rows) = split(st);
     let shade = |v: f32| {
         // Dark at the foot, and again under the roof.
@@ -395,7 +395,7 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
                 let at = a.lerp(b, i as f32 / cols as f32);
                 nudge(v3(at, high(at) * j as f32 / rows as f32), st.rough)
             };
-            let k = 0.92 + hash(x * 9 + i, y * 9 + j, side) * if st.rough > 0.3 { 0.22 } else { 0.08 };
+            let k = 0.92 + hash3(x * 9 + i, y * 9 + j, side) * if st.rough > 0.3 { 0.22 } else { 0.08 };
             let (v0, v1) = (shade(j as f32 / rows as f32) * k, shade((j + 1) as f32 / rows as f32) * k);
             // Canvas is put up in strips.
             let paint = if st.layout == Layout::Fair && !st.town && (x + y).rem_euclid(2) == 0 { P::Carpet } else { st.walls };
@@ -595,7 +595,7 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
 fn side_of_house(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, tops: [f32; 2], within: bool, (x, y, side): Place) {
     let turn = Quat::from_rotation_y(f32::atan2(-(b - a).y, (b - a).x));
     let place = |inward: f32| Transform::from_translation(v3((a + b) / 2.0 - out * inward, 0.0)).with_rotation(turn);
-    let r = |k: i32| hash(x * 5 + side, y * 7 + k, 12);
+    let r = |k: i32| hash3(x * 5 + side, y * 7 + k, 12);
     let fair = st.layout == Layout::Fair;
     let cols = if fair { 5 } else { 1 };
     for i in 0..cols {
@@ -665,7 +665,7 @@ fn facade(s: &mut Shaper, st: &Style, place: &dyn Fn(f32) -> Transform, r: &dyn 
 /// What fills a cell of its own: pillars, trees, fences, the frames of doors.
 fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: Tile) {
     let at = Transform::from_translation(v3(Floor::middle(c), 0.0));
-    let r = |k: i32| hash(c.x, c.y, 40 + k);
+    let r = |k: i32| hash3(c.x, c.y, 40 + k);
     let m = BlockModel::new;
     let old = floor.index(c).map_or(t, |i| was[i]);
     match t {
@@ -686,7 +686,7 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
                         if floor.tile(c + w * 4) != Tile::Pillar {
                             continue;
                         }
-                        let on = |k: i32| hash(c.x * 9 + k, c.y * 9 + w.x, 77);
+                        let on = |k: i32| hash3(c.x * 9 + k, c.y * 9 + w.x, 77);
                         let at = |t: f32| Vec3::new(w.x as f32 * CELL * 4.0 * t, 4.1 - (t * std::f32::consts::PI).sin() * 0.9, w.y as f32 * CELL * 4.0 * t).to_array();
                         for k in 0..9 {
                             let (a, b) = (at(k as f32 / 9.0), at((k + 1) as f32 / 9.0));
@@ -729,7 +729,7 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
             let runs = floor.tile(c + IVec2::X) == Tile::Fence || floor.tile(c - IVec2::X) == Tile::Fence;
             let mut n = m();
             for i in 0..3 {
-                n = n.cube(P::Wood, [-1.0 + i as f32, 0.55, 0.0], [0.14, 1.1 + hash(c.x, i, 5) * 0.1, 0.14]);
+                n = n.cube(P::Wood, [-1.0 + i as f32, 0.55, 0.0], [0.14, 1.1 + hash3(c.x, i, 5) * 0.1, 0.14]);
             }
             n = n.cube(P::Wood, [0.0, 0.85, 0.05], [3.0, 0.12, 0.06]).rotated([0.0, 0.0, 1.5]).cube(P::Wood, [0.0, 0.45, 0.05], [3.0, 0.12, 0.06]).rotated([0.0, 0.0, -1.0]);
             s.model(&n, at.with_rotation(Quat::from_rotation_y(if runs { 0.0 } else { std::f32::consts::FRAC_PI_2 })));
@@ -804,7 +804,7 @@ fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
     let mut crack = m();
     let mut p = [0.1f32, 0.2, 0.0];
     for i in 0..6 {
-        let q = [(hash(i, 3, 3) - 0.5) * 0.9, p[1] + 0.36, 0.0];
+        let q = [(hash3(i, 3, 3) - 0.5) * 0.9, p[1] + 0.36, 0.0];
         crack = crack.segment(P::White, p, q, 0.03);
         p = q;
     }
@@ -1043,8 +1043,8 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
         if let Prop::Person(who) = p.prop {
             let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
             let body = if who == crate::data::story::Who::Wren { crate::data::foes::Body::Child } else { crate::data::foes::Body::Man };
-            let hide = stage.folk.entry(who).or_insert_with(|| puppet::hide(&super::beings::someone(who), body, meshes, bones));
-            let (doll, scale) = (Puppet::new(commands, hide, skin, art), hide.scale);
+            let hide = stage.folk.entry(who).or_insert_with(|| hide(&super::beings::someone(who), body, meshes, bones));
+            let (doll, scale) = (Puppet::new(commands, hide, &skin.0, art), hide.scale);
             let root = doll.root;
             commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
             stage.all.push(root);
@@ -1107,7 +1107,7 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
     }.map(|k| k + super::beings::ASIDE);
     if st.layout == Layout::Snow {
         for c in (0..floor.w * floor.h).map(|i| IVec2::new(i % floor.w, i / floor.w)).filter(|c| floor.tile(*c) == Tile::Tree) {
-            let r = |k: i32| hash(c.x, c.y, 220 + k);
+            let r = |k: i32| hash3(c.x, c.y, 220 + k);
             let e = commands.spawn(Transform::from_translation(v3(Floor::middle(c), -0.05)).with_rotation(Quat::from_rotation_y(r(1) * 6.3)).with_scale(Vec3::splat(0.95 + r(2) * 0.6))).id();
             skin.spawn(commands, e, &stage.trees[(r(0) * 6.0) as usize % 6].clone(), art);
             stage.all.push(e);
@@ -1115,7 +1115,7 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
     }
     if st.layout == Layout::Fair {
         for c in (0..floor.w * floor.h).map(|i| IVec2::new(i % floor.w, i / floor.w)).filter(|c| floor.tile(*c) == Tile::Pillar && (c.x + c.y) % 3 == 0) {
-            stage.lamps.push(Lamp { at: v3(Floor::middle(c), 3.6), color: if hash(c.x, c.y, 78) < 0.3 { [1.0, 0.30, 0.22] } else { [1.0, 0.66, 0.34] }, power: 0.5, reach: 9.0 });
+            stage.lamps.push(Lamp { at: v3(Floor::middle(c), 3.6), color: if hash3(c.x, c.y, 78) < 0.3 { [1.0, 0.30, 0.22] } else { [1.0, 0.66, 0.34] }, power: 0.5, reach: 9.0 });
         }
     }
     for y in 1..floor.h - 1 {
@@ -1124,10 +1124,10 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
             if floor.tile(c) != Tile::Floor {
                 continue;
             }
-            let r = hash(x + seed, y, 41);
+            let r = hash3(x + seed, y, 41);
             let middle = (c.as_vec2() + 0.5) * CELL;
             let wall = crate::sim::map::AROUND.into_iter().find(|w| matches!(floor.tile(c + *w), Tile::Rock) || own.is_some() && floor.tile(c + *w) == Tile::House);
-            let pick = (hash(x, y + seed, 43) * 97.0) as usize;
+            let pick = (hash3(x, y + seed, 43) * 97.0) as usize;
             let (n, at, yaw) = if let Some((own, w)) = own.zip(wall).filter(|_| r < 0.075) {
                 (own + pick % 2, v3(middle + w.as_vec2() * 0.75, 0.0), toward(-w.as_vec2()))
             } else if let Some(w) = wall.filter(|_| r < if own.is_some() { 0.10 } else { 0.085 }) {
@@ -1146,7 +1146,7 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
             if floor.props.iter().any(|p| p.at.distance(middle) < 2.4) {
                 continue;
             }
-            let e = commands.spawn(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw + (hash(x, y, 47) - 0.5) * 0.5)).with_scale(Vec3::splat(0.92 + hash(x, y, 49) * 0.2))).id();
+            let e = commands.spawn(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw + (hash3(x, y, 47) - 0.5) * 0.5)).with_scale(Vec3::splat(0.92 + hash3(x, y, 49) * 0.2))).id();
             skin.spawn(commands, e, &stage.dressing[n], art);
             stage.all.push(e);
             if n == CANDLES || n == 8 {
@@ -1173,7 +1173,7 @@ fn dress_town(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &A
     for y in 1..floor.h - 1 {
         for x in 1..floor.w - 1 {
             let c = IVec2::new(x, y);
-            let r = |k: i32| hash(x, y, 200 + k);
+            let r = |k: i32| hash3(x, y, 200 + k);
             let middle = (c.as_vec2() + 0.5) * CELL;
             match floor.tile(c) {
                 Tile::Tree => {
@@ -1253,7 +1253,7 @@ pub fn move_things(
             }
         };
         if who.asleep {
-            who.doll.drive(&puppet::at_rest(who.who, now, seed, Vec2::ZERO, false, true), dt, &mut put);
+            who.doll.drive(&super::manner::at_rest(who.who, now, seed, Vec2::ZERO, false, true), dt, &mut put);
             t.rotation = Quat::from_rotation_y(p.yaw) * who.doll.lean();
             t.translation.y = 0.16;
             continue;
@@ -1268,7 +1268,7 @@ pub fn move_things(
             continue;
         }
         let look = if far < 9.0 { Vec2::new(turn(yaw, toward(hero - p.at)).clamp(-1.3, 1.3), 0.02) } else { Vec2::ZERO };
-        who.doll.drive(&puppet::at_rest(who.who, now, seed, look, talk && far < 3.2, false), dt, &mut put);
+        who.doll.drive(&super::manner::at_rest(who.who, now, seed, look, talk && far < 3.2, false), dt, &mut put);
     }
 }
 
@@ -1285,11 +1285,11 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     // Stars, or what passes for them.
     let mut stars = MeshBuilder::default();
     for i in 0..520 {
-        let (a, up) = (hash(i, 1, 9) * std::f32::consts::TAU, hash(i, 2, 9).powf(0.8) * 0.97 + 0.03);
+        let (a, up) = (hash3(i, 1, 9) * std::f32::consts::TAU, hash3(i, 2, 9).powf(0.8) * 0.97 + 0.03);
         let flat = (1.0 - up * up).sqrt();
         let to = Vec3::new(a.cos() * flat, up, a.sin() * flat);
-        let size = 0.35 + hash(i, 3, 9).powi(4) * 1.1;
-        let part = BlockModel::new().cube(if hash(i, 4, 9) < 0.12 { P::Spark } else { P::White }, [0.0; 3], [size, size, 0.01]);
+        let size = 0.35 + hash3(i, 3, 9).powi(4) * 1.1;
+        let part = BlockModel::new().cube(if hash3(i, 4, 9) < 0.12 { P::Spark } else { P::White }, [0.0; 3], [size, size, 0.01]);
         art.add_model(&mut MeshBuilder::default(), &mut stars, &part, Transform::from_translation(to * 300.0).looking_at(Vec3::ZERO, Vec3::Y));
     }
     let moon = BlockModel::new().cylinder(P::Cream, [0.0; 3], [26.0, 0.2, 26.0]).rotated([90.0, 0.0, 0.0]);
@@ -1305,7 +1305,7 @@ pub(super) fn high(floor: &Floor) -> f32 {
 
 /// Whether this is one of the lamps that are nearly done.
 pub(super) fn fails(l: &Lamp) -> bool {
-    hash((l.at.x * 3.1 + l.at.z * 1.7) as i32, 3, 303) <= 0.22
+    hash3((l.at.x * 3.1 + l.at.z * 1.7) as i32, 3, 303) <= 0.22
 }
 
 /// How bright a lamp is just now, 1 being as bright as it goes. Some are nearly done.
@@ -1317,8 +1317,8 @@ pub fn flicker(l: &Lamp, now: f32, may: bool) -> f32 {
     }
     // It holds, and holds, and then it does not.
     let t = now * 0.35 + seed;
-    let bad = noise(Vec3::new(t, seed, 0.0)) > 0.12;
-    if bad { steady * (0.35 + 0.65 * f32::from(u8::from(noise(Vec3::new(now * 11.0, seed, 5.0)) > 0.0))) } else { steady }
+    let bad = value3(Vec3::new(t, seed, 0.0)) > 0.12;
+    if bad { steady * (0.35 + 0.65 * f32::from(u8::from(value3(Vec3::new(now * 11.0, seed, 5.0)) > 0.0))) } else { steady }
 }
 
 pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>, mut seen: Local<std::collections::HashMap<(i32, i32), f32>>) {
@@ -1365,7 +1365,7 @@ const STEEP: f32 = 1.1;
 
 /// Coarser and harder than the framework's surfaces come: each fleck of a wall is a pixel
 /// one could point at, near or far, and the lamp does not round it off.
-pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: ResMut<Assets<oz_client::surfaces::Textured>>, mut images: ResMut<Assets<Image>>) {
+pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: ResMut<Assets<oz_engine::surfaces::Textured>>, mut images: ResMut<Assets<Image>>) {
     if *done {
         return;
     }

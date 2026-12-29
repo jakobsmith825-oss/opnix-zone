@@ -4,16 +4,16 @@
 //! and the wall behind it have rotted the same way.
 
 use super::{
-    fair::{hash, noise},
-    flesh::{Clay, Shape, Stain, v},
     scene::{Lamp, Shaper, v3},
     steel::{BRONZE, IRON, ROPE, RUST},
 };
 use crate::sim::{map::{CELL, Floor, Tile}, town};
 use bevy::prelude::*;
-use oz_client::art::MeshBuilder;
+use oz_engine::art::MeshBuilder;
 use oz_core::model::Paint as P;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
+use oz_core::noise::{hash3, value3};
 
 /// How a house has settled.
 struct Bend {
@@ -37,7 +37,7 @@ impl Bend {
         // The middle has gone down more than the ends.
         q.y -= self.sag * up * (1.0 - (2.0 * p.x / self.long).powi(2)).max(0.0);
         let n = p * 0.42 + Vec3::splat(self.seed);
-        q += v(noise(n), noise(n + Vec3::splat(17.0)) * 0.6, noise(n + Vec3::splat(41.0))) * 0.13 * (p.y / 1.2).clamp(0.0, 1.0);
+        q += v(value3(n), value3(n + Vec3::splat(17.0)) * 0.6, value3(n + Vec3::splat(41.0))) * 0.13 * (p.y / 1.2).clamp(0.0, 1.0);
         self.at + self.turn * q
     }
     fn way(&self, d: Vec3) -> Vec3 {
@@ -63,10 +63,10 @@ impl Shaper<'_> {
             let c = from.lerp(to, i as f32 / n as f32);
             [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)].map(|(s, o)| {
                 let p = c + side * s + out * o;
-                b.go(p + v(noise(p * 3.1), noise(p * 3.1 + Vec3::splat(5.0)), noise(p * 3.1 + Vec3::splat(9.0))) * 0.035)
+                b.go(p + v(value3(p * 3.1), value3(p * 3.1 + Vec3::splat(5.0)), value3(p * 3.1 + Vec3::splat(9.0))) * 0.035)
             })
         };
-        let k = |p: Vec3| tint * (0.80 + 0.35 * noise(p * 2.3));
+        let k = |p: Vec3| tint * (0.80 + 0.35 * value3(p * 2.3));
         for i in 0..n {
             let (a, c) = (ring(i), ring(i + 1));
             for (e, way) in [(0, out), (1, side), (2, -out), (3, -side)] {
@@ -98,15 +98,15 @@ fn rot(p: Vec3, seed: f32, plaster: P, foot: f32, head: f32) -> (P, f32) {
     // Damp comes up from the ground and down from the eaves, and runs in streaks.
     let low = ((p.y - foot) / 1.3).clamp(0.0, 1.0);
     let high = ((head - p.y) / 0.9).clamp(0.0, 1.0);
-    let run = noise(v(q.x * 2.2, q.y * 0.35, q.z * 2.2));
-    let broad = noise(q * 0.6);
-    let off = noise(q * 0.85 + Vec3::splat(60.0)) + (1.0 - low) * 0.28;
+    let run = value3(v(q.x * 2.2, q.y * 0.35, q.z * 2.2));
+    let broad = value3(q * 0.6);
+    let off = value3(q * 0.85 + Vec3::splat(60.0)) + (1.0 - low) * 0.28;
     let tint = (0.30 + 0.38 * low) * (0.55 + 0.45 * high) * (1.0 + 0.32 * run + 0.22 * broad);
     if off > 0.36 { (P::Brick, tint * 0.62) } else { (plaster, tint) }
 }
 
 pub fn house(s: &mut Shaper, lamps: &mut Vec<Lamp>, (x, y, w, h, storeys): (i32, i32, i32, i32, i32), n: i32) {
-    let r = |k: i32| hash(n, k, 77);
+    let r = |k: i32| hash3(n, k, 77);
     let (wide, deep) = (w as f32 * CELL, h as f32 * CELL);
     let along = wide >= deep;
     let (long, half) = if along { (wide, deep / 2.0) } else { (deep, wide / 2.0) };
@@ -167,7 +167,7 @@ type Put<'a> = &'a dyn Fn(f32, f32, f32) -> Vec3;
 
 #[allow(clippy::too_many_arguments)]
 fn doorway(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, mid: f32, n: i32, tilt: f32) {
-    let r = |k: i32| hash(n, k, 78);
+    let r = |k: i32| hash3(n, k, 78);
     let dark = [mid - 0.62, mid + 0.62];
     s.facing([put(dark[0], 0.1, 0.05), put(dark[1], 0.1, 0.05), put(dark[1], 2.3, 0.05), put(dark[0], 2.3, 0.05)].map(|p| b.go(p)), b.way(way), P::Dark, [0.05; 4]);
     for i in 0..5 {
@@ -195,7 +195,7 @@ fn doorway(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, mid: f32
 
 #[allow(clippy::too_many_arguments)]
 fn window(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, (mid, y): (f32, f32), n: i32, tilt: f32, lamps: &mut Vec<Lamp>) {
-    let r = |k: i32| hash(n, k, 79);
+    let r = |k: i32| hash3(n, k, 79);
     let (hw, hh) = (0.40 + r(0) * 0.08, 0.52 + r(1) * 0.12);
     let lit = r(2) < 0.17;
     let boarded = !lit && r(3) < 0.42;
@@ -253,21 +253,21 @@ fn window(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, (mid, y):
 /// Whatever that is, it is not ivy any more.
 #[allow(clippy::too_many_arguments)]
 fn creeper(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, span: f32, y0: f32, y1: f32, n: i32) {
-    if hash(n, 1, 80) > 0.45 {
+    if hash3(n, 1, 80) > 0.45 {
         return;
     }
-    let mut u = (hash(n, 2, 80) * 2.0 - 1.0) * span * 0.9;
+    let mut u = (hash3(n, 2, 80) * 2.0 - 1.0) * span * 0.9;
     let mut y = y0;
     let mut i = 0;
     while y < y1 + 0.4 && i < 40 {
-        let (du, dy) = ((hash(n, i, 81) - 0.5) * 0.5, 0.10 + hash(n, i, 82) * 0.16);
+        let (du, dy) = ((hash3(n, i, 81) - 0.5) * 0.5, 0.10 + hash3(n, i, 82) * 0.16);
         let to = ((u + du).clamp(-span, span), y + dy);
         s.timber(b, put(u, y, 0.05), put(to.0, to.1, 0.05), across * 0.018, way * 0.018, P::Wood, 0.18);
         for k in 0..4 {
-            let a = hash(n * 5 + k, i, 83) * TAU;
+            let a = hash3(n * 5 + k, i, 83) * TAU;
             let c = put(u + a.cos() * 0.22, y + a.sin() * 0.2, 0.09);
             let (e, f) = (across * 0.09 + Vec3::Y * 0.04, Vec3::Y * 0.10 - across * 0.03);
-            s.facing([c - e, c - f, c + e + way * 0.05, c + f].map(|p| b.go(p)), b.way(way), P::Leaf, [0.16 + hash(n, i + k, 84) * 0.22; 4]);
+            s.facing([c - e, c - f, c + e + way * 0.05, c + f].map(|p| b.go(p)), b.way(way), P::Leaf, [0.16 + hash3(n, i + k, 84) * 0.22; 4]);
         }
         (u, y) = to;
         i += 1;
@@ -276,7 +276,7 @@ fn creeper(s: &mut Shaper, b: &Bend, put: Put, across: Vec3, way: Vec3, span: f3
 
 /// Slates, one by one, and the ones that are gone.
 fn roof(s: &mut Shaper, b: &Bend, (hl, hw): (f32, f32), tall: f32, n: i32, gable: impl Fn(Vec3, f32) -> (P, f32)) {
-    let r = |k: i32| hash(n, k, 90);
+    let r = |k: i32| hash3(n, k, 90);
     let rise = hw * (1.12 + r(0) * 0.35);
     let (over, end) = (0.55, 0.42);
     let foot = tall + 0.42 - over * rise / hw;
@@ -296,8 +296,8 @@ fn roof(s: &mut Shaper, b: &Bend, (hl, hw): (f32, f32), tall: f32, n: i32, gable
         for j in 0..rows as i32 {
             let many = ((hl + end) * 2.0 / step).ceil() as i32;
             for i in 0..many {
-                let h = |k: i32| hash(n * 31 + i, j * 7 + k, if side > 0.0 { 91 } else { 92 });
-                let bald = noise(v(i as f32 * 0.22, j as f32 * 0.3, moss * side)) > 0.52;
+                let h = |k: i32| hash3(n * 31 + i, j * 7 + k, if side > 0.0 { 91 } else { 92 });
+                let bald = value3(v(i as f32 * 0.22, j as f32 * 0.3, moss * side)) > 0.52;
                 if h(0) < if bald { 0.7 } else { 0.05 } {
                     continue;
                 }
@@ -311,7 +311,7 @@ fn roof(s: &mut Shaper, b: &Bend, (hl, hw): (f32, f32), tall: f32, n: i32, gable
                 let skew = (h(5) - 0.5) * 0.05;
                 let lift = 0.05 + h(6) * 0.035;
                 let p = [slope(x0, k0 + skew / 9.0, side, lift), slope(x1, k0 - skew / 9.0, side, lift), slope(x1, k1, side, 0.005), slope(x0, k1, side, 0.005)].map(|p| b.go(p));
-                let green = noise(v(x * 0.5, j as f32 * 0.24, moss)) + h(7) * 0.25 > 0.42;
+                let green = value3(v(x * 0.5, j as f32 * 0.24, moss)) + h(7) * 0.25 > 0.42;
                 let k = (0.34 + h(8) * 0.34) * if green { 0.62 } else { 1.0 };
                 let paint = if green { P::Leaf } else if h(9) < 0.12 { P::Rust } else { P::Slate };
                 s.facing(p, b.way(up), paint, [k * 0.7, k * 0.7, k, k]);
@@ -375,8 +375,8 @@ pub fn chapel(s: &mut Shaper, lamps: &mut Vec<Lamp>) {
                 let half = |k: f32| 0.46 * (1.0 - ((k - 0.62).max(0.0) / 0.38).powi(2));
                 let (k0, k1) = (j as f32 / 7.0, (j + 1) as f32 / 7.0);
                 let p = |e: f32, k: f32| nave.go(put(u + e * half(k), 1.5 + k * 3.6, 0.04));
-                let broken = hash(i, j, 95) < 0.2;
-                s.facing([p(-1.0, k0), p(1.0, k0), p(1.0, k1), p(-1.0, k1)], nave.way(way), if broken { P::Dark } else { P::Green }, [if broken { 0.02 } else { 0.10 + hash(i, j, 96) * 0.10 }; 4]);
+                let broken = hash3(i, j, 95) < 0.2;
+                s.facing([p(-1.0, k0), p(1.0, k0), p(1.0, k1), p(-1.0, k1)], nave.way(way), if broken { P::Dark } else { P::Green }, [if broken { 0.02 } else { 0.10 + hash3(i, j, 96) * 0.10 }; 4]);
                 s.timber(&nave, put(u - half(k0), 1.5 + k0 * 3.6, 0.07), put(u - half(k1), 1.5 + k1 * 3.6, 0.07), across * 0.09, way * 0.09, P::Rock, 0.36);
                 s.timber(&nave, put(u + half(k0), 1.5 + k0 * 3.6, 0.07), put(u + half(k1), 1.5 + k1 * 3.6, 0.07), across * 0.09, way * 0.09, P::Rock, 0.36);
             }
@@ -413,10 +413,10 @@ pub fn chapel(s: &mut Shaper, lamps: &mut Vec<Lamp>) {
                     let k = 1.0 - j as f32 / 9.0;
                     tower.go(put((i as f32 / 2.5 - 1.0) * 2.5 * k, 15.2 + j as f32 * 0.95, -2.3 + 2.5 * k))
                 };
-                if hash(i + side * 5, j, 97) < if side == 1 && (2..6).contains(&j) { 0.6 } else { 0.05 } {
+                if hash3(i + side * 5, j, 97) < if side == 1 && (2..6).contains(&j) { 0.6 } else { 0.05 } {
                     continue;
                 }
-                let k = 0.30 + hash(i, j + side * 9, 98) * 0.24;
+                let k = 0.30 + hash3(i, j + side * 9, 98) * 0.24;
                 s.facing([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], tower.way(way + Vec3::Y * 0.3), P::Slate, [k; 4]);
             }
         }
@@ -444,7 +444,7 @@ pub fn chapel(s: &mut Shaper, lamps: &mut Vec<Lamp>) {
 /// How the ground lies. Everyone walks at nought; it is never far from that.
 fn lie(p: Vec2) -> f32 {
     let q = v(p.x, 0.0, p.y);
-    noise(q * 0.21) * 0.085 + noise(q * 0.8 + Vec3::splat(7.0)) * 0.035 - 0.035
+    value3(q * 0.21) * 0.085 + value3(q * 0.8 + Vec3::splat(7.0)) * 0.035 - 0.035
 }
 
 const PUDDLE: f32 = -0.062;
@@ -461,7 +461,7 @@ fn bridged(floor: &Floor, c: IVec2) -> bool {
 
 /// Mud, and what is left of the cobbles, and what has collected in the low places.
 pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) {
-    let r = |k: i32| hash(c.x, c.y, 100 + k);
+    let r = |k: i32| hash3(c.x, c.y, 100 + k);
     let low = c.as_vec2() * CELL;
     let path = |p: Vec2| floor.tile_at(p) == Tile::Path;
     let bridge = bridged(floor, c);
@@ -475,7 +475,7 @@ pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) 
         let still = Bend { at: Vec3::ZERO, turn: Quat::IDENTITY, tall: 9.0, long: 9e9, lean: Vec2::ZERO, twist: 0.0, sag: 0.0, seed: 3.0 };
         for i in 0..9 {
             let x = low.x + 0.17 + i as f32 * 0.333;
-            let k = |n: i32| hash(c.x * 9 + i, c.y, 110 + n);
+            let k = |n: i32| hash3(c.x * 9 + i, c.y, 110 + n);
             if k(0) < 0.07 {
                 continue;
             }
@@ -499,11 +499,11 @@ pub fn ground(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, c: IVec2) 
             let p = [(0, 1), (1, 1), (1, 0), (0, 0)].map(|(a, b)| low + Vec2::new((i + a) as f32, (j + b) as f32) * step);
             let mid = low + Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * step;
             // The edge of the road is wherever feet have left it.
-            let stray = Vec2::new(noise(v3(mid, 3.0) * 0.7), noise(v3(mid, 90.0) * 0.7)) * 1.3;
-            let bare = noise(v3(mid, 40.0) * 0.33);
+            let stray = Vec2::new(value3(v3(mid, 3.0) * 0.7), value3(v3(mid, 90.0) * 0.7)) * 1.3;
+            let bare = value3(v3(mid, 40.0) * 0.33);
             let paint = if path(mid + stray) { if bare > 0.18 { P::Wood } else { P::Rock } } else if bare > 0.05 { P::Wood } else { P::Leaf };
             let base = match paint { P::Rock => 0.42, P::Wood => 0.24, _ => 0.34 };
-            let tint = p.map(|q| base * shade(floor, q) * (1.0 + 0.5 * noise(v3(q, 12.0) * 0.5) + 0.25 * noise(v3(q, 2.0) * 1.9)) * if lie(q) < PUDDLE + 0.02 { 0.5 } else { 1.0 });
+            let tint = p.map(|q| base * shade(floor, q) * (1.0 + 0.5 * value3(v3(q, 12.0) * 0.5) + 0.25 * value3(v3(q, 2.0) * 1.9)) * if lie(q) < PUDDLE + 0.02 { 0.5 } else { 1.0 });
             s.quad(p.map(|q| v3(q, lie(q))), paint, tint);
             if p.iter().any(|q| lie(*q) < PUDDLE) {
                 for k in [0, 1, 2, 0, 2, 3] {
@@ -523,16 +523,16 @@ pub fn underfoot(s: &mut Shaper, floor: &Floor, c: IVec2) {
     let path = |p: Vec2| floor.tile_at(p) == Tile::Path;
     // Cobbles, where there still are any.
     for k in 0..26 {
-        let h = |n: i32| hash(c.x * 61 + k, c.y * 53 + n, 120);
+        let h = |n: i32| hash3(c.x * 61 + k, c.y * 53 + n, 120);
         let q = low + Vec2::new(((k % 5) as f32 + 0.2 + h(0) * 0.6) * CELL / 5.0, ((k / 5) as f32 + 0.2 + h(1) * 0.6) * CELL / 5.0);
-        let stray = Vec2::new(noise(v3(q, 3.0) * 0.7), noise(v3(q, 90.0) * 0.7)) * 1.1;
-        if path(q + stray) && noise(v3(q, 40.0) * 0.33) < 0.16 + h(2) * 0.12 {
+        let stray = Vec2::new(value3(v3(q, 3.0) * 0.7), value3(v3(q, 90.0) * 0.7)) * 1.1;
+        if path(q + stray) && value3(v3(q, 40.0) * 0.33) < 0.16 + h(2) * 0.12 {
             let (y, size, turn) = (lie(q), 0.19 + h(3) * 0.12, h(4) * TAU);
             let tint = (0.34 + h(5) * 0.30) * shade(floor, q);
             let up = 0.035 + h(6) * 0.045;
             let p = |i: i32, k: f32, up: f32| {
                 let a = turn + i as f32 / 6.0 * TAU;
-                v3(q + Vec2::new(a.cos(), a.sin() * 0.82) * size * k * (0.85 + 0.3 * hash(c.x + k as i32, i + c.y, 121)), y + up)
+                v3(q + Vec2::new(a.cos(), a.sin() * 0.82) * size * k * (0.85 + 0.3 * hash3(c.x + k as i32, i + c.y, 121)), y + up)
             };
             for i in 0..6 {
                 let a = turn + (i as f32 + 0.5) / 6.0 * TAU;
@@ -569,11 +569,11 @@ const LINEN: Stain = Stain(0x5e_58_4c, 0.62);
 /// with straighter branches and then without its twigs.
 pub fn tree(n: i32, far: usize) -> Shape {
     let mut s = Shape::default();
-    let r = |k: i32| hash(n, k, 130);
+    let r = |k: i32| hash3(n, k, 130);
     fn grow(s: &mut Shape, n: i32, seed: &mut i32, at: Vec3, way: Vec3, long: f32, thick: f32, left: i32, far: usize) {
         let mut h = || {
             *seed += 1;
-            hash(n, *seed, 131)
+            hash3(n, *seed, 131)
         };
         // A branch never goes the way it meant to.
         let mut path = vec![(at, thick)];
@@ -645,9 +645,9 @@ pub fn junk(n: usize) -> Shape {
         1 => {
             for i in 0..19 {
                 let (row, k) = if i < 7 { (0, i) } else if i < 13 { (1, i - 7) } else if i < 17 { (2, i - 13) } else { (3, i - 17) };
-                let x = (k as f32 - (6 - row) as f32 / 2.0) * 0.19 + (hash(i, 1, 140) - 0.5) * 0.04;
-                let (y, r) = (0.09 + row as f32 * 0.165, 0.075 + hash(i, 2, 140) * 0.025);
-                s.tube(&[(v(x, y, -0.32 - hash(i, 3, 140) * 0.08), r), (v(x, y, 0.32 + hash(i, 4, 140) * 0.08), r * 0.95)], 7, if i % 3 == 0 { PLANK } else { BARK.dim(1.5) });
+                let x = (k as f32 - (6 - row) as f32 / 2.0) * 0.19 + (hash3(i, 1, 140) - 0.5) * 0.04;
+                let (y, r) = (0.09 + row as f32 * 0.165, 0.075 + hash3(i, 2, 140) * 0.025);
+                s.tube(&[(v(x, y, -0.32 - hash3(i, 3, 140) * 0.08), r), (v(x, y, 0.32 + hash3(i, 4, 140) * 0.08), r * 0.95)], 7, if i % 3 == 0 { PLANK } else { BARK.dim(1.5) });
             }
         }
         // Sacks. One has gone over.
@@ -664,7 +664,7 @@ pub fn junk(n: usize) -> Shape {
             let mut c = Clay::new(0.004, 0.005);
             let tip = Quat::from_rotation_z(-0.20) * Quat::from_rotation_x(0.05);
             for i in 0..6 {
-                board(&mut c, v(0.0, 0.62, 0.0) + tip * v(0.0, hash(i, 1, 141) * 0.02, -0.5 + i as f32 * 0.2), v(1.05, 0.022, 0.09), tip, 0.7 + hash(i, 2, 141) * 0.4);
+                board(&mut c, v(0.0, 0.62, 0.0) + tip * v(0.0, hash3(i, 1, 141) * 0.02, -0.5 + i as f32 * 0.2), v(1.05, 0.022, 0.09), tip, 0.7 + hash3(i, 2, 141) * 0.4);
             }
             for z in [-0.6f32, 0.6] {
                 board(&mut c, v(0.0, 0.62, 0.0) + tip * v(-0.1, 0.24, z), v(0.95, 0.10, 0.02), tip, 0.8);
@@ -700,7 +700,7 @@ pub fn junk(n: usize) -> Shape {
         // Lights left on a step for someone who has not woken.
         5 => {
             for (i, (x, z)) in [(0.0f32, 0.0f32), (0.16, 0.09), (-0.15, 0.06), (0.08, -0.14), (-0.10, -0.13), (0.26, -0.04)].into_iter().enumerate() {
-                super::beings::candle(&mut s, v(x, 0.0, z), 0.07 + hash(i as i32, 1, 142) * 0.13, i % 3 != 2);
+                super::beings::candle(&mut s, v(x, 0.0, z), 0.07 + hash3(i as i32, 1, 142) * 0.13, i % 3 != 2);
             }
             s.rag(&[v(-0.34, 0.03, 0.22), v(0.36, 0.03, 0.24)], v(0.0, -0.01, 0.22), 0.3, LINEN.dim(0.6));
         }
@@ -728,7 +728,7 @@ pub fn washing(a: Vec3, b: Vec3, n: i32) -> Shape {
     let mut t = 0.12;
     let mut i = 0;
     while t < 0.85 {
-        let h = |k: i32| hash(n, i * 5 + k, 150);
+        let h = |k: i32| hash3(n, i * 5 + k, 150);
         let w = (0.35 + h(0) * 0.8) / long;
         if h(1) < 0.8 {
             let ink = [LINEN, LINEN.dim(0.7), Stain(0x3c_22_20, 0.6), Stain(0x26_2c_34, 0.55)][(h(2) * 4.0) as usize % 4];
@@ -748,7 +748,7 @@ pub fn well() -> Shape {
     for row in 0..4 {
         for i in 0..13 {
             let a = (i as f32 + row as f32 * 0.5) / 13.0 * TAU;
-            let k = |n: i32| hash(i, row * 9 + n, 160);
+            let k = |n: i32| hash3(i, row * 9 + n, 160);
             if row == 3 && (i == 4 || i == 5 || i == 9) {
                 continue;
             }
@@ -775,7 +775,7 @@ pub fn well() -> Shape {
     s.tube(&[(v(0.05, 1.53, -0.14), 0.020), (v(0.07, 0.6, -0.12), 0.018), (v(0.03, -0.5, -0.05), 0.018)], 5, ROPE);
     // Bells that were hung on it for luck, and a rag for each who has not woken.
     for (i, x) in [-0.95f32, -0.55, 0.62, 1.0].into_iter().enumerate() {
-        let long = 0.24 + hash(i as i32, 3, 161) * 0.26;
+        let long = 0.24 + hash3(i as i32, 3, 161) * 0.26;
         s.tube(&[(v(x, 2.46, 0.0), 0.006), (v(x, 2.46 - long, 0.0), 0.006)], 3, ROPE);
         if i % 2 == 0 {
             s.join(&super::beings::bell(0.10, BRONZE), Transform::from_xyz(x, 2.46 - long, 0.0));
@@ -793,10 +793,10 @@ pub fn stall() -> Shape {
     let mut s = Shape::default();
     let mut c = Clay::new(0.004, 0.005);
     for i in 0..5 {
-        c.slab(v(0.0, 0.86 + hash(i, 1, 170) * 0.02, -0.32 + i as f32 * 0.16), v(1.12, 0.022, 0.073), 0.006, Quat::from_rotation_z((hash(i, 2, 170) - 0.5) * 0.03), PLANK.dim(0.7 + hash(i, 3, 170) * 0.5));
+        c.slab(v(0.0, 0.86 + hash3(i, 1, 170) * 0.02, -0.32 + i as f32 * 0.16), v(1.12, 0.022, 0.073), 0.006, Quat::from_rotation_z((hash3(i, 2, 170) - 0.5) * 0.03), PLANK.dim(0.7 + hash3(i, 3, 170) * 0.5));
     }
     for i in 0..5 {
-        c.slab(v(-0.9 + i as f32 * 0.45, 0.45, 0.36), v(0.19, 0.38, 0.016), 0.006, Quat::from_rotation_z((hash(i, 4, 170) - 0.5) * 0.06), PLANK.dim(0.6 + hash(i, 5, 170) * 0.4));
+        c.slab(v(-0.9 + i as f32 * 0.45, 0.45, 0.36), v(0.19, 0.38, 0.016), 0.006, Quat::from_rotation_z((hash3(i, 4, 170) - 0.5) * 0.06), PLANK.dim(0.6 + hash3(i, 5, 170) * 0.4));
     }
     c.fire(0.032, &mut s);
     for (x, z, tall) in [(-1.12f32, 0.42f32, 2.1f32), (1.12, 0.42, 1.95), (-1.12, -0.42, 2.35), (1.12, -0.42, 2.38)] {
@@ -809,10 +809,10 @@ pub fn stall() -> Shape {
     s.rag(&front, v(0.0, -0.34, 0.02), 0.6, Stain(0x44_1e_1c, 0.66));
     let mut c = Clay::new(0.02, 0.005);
     for i in 0..9 {
-        let (x, z) = (-0.85 + hash(i, 6, 170) * 1.7, -0.2 + hash(i, 7, 170) * 0.4);
+        let (x, z) = (-0.85 + hash3(i, 6, 170) * 1.7, -0.2 + hash3(i, 7, 170) * 0.4);
         match i % 3 {
             0 => { c.lathe(v(x, 0.88, z), &[(0.0, 0.05), (0.07, 0.085), (0.13, 0.075), (0.18, 0.035), (0.21, 0.045)], 1.0, Stain(0x46_3a_30, 0.5)); }
-            1 => { c.egg(v(x, 0.94, z), v(0.13, 0.06, 0.07), Quat::from_rotation_y(hash(i, 8, 170) * 3.0), Stain(0x50_3a_22, 0.45)); }
+            1 => { c.egg(v(x, 0.94, z), v(0.13, 0.06, 0.07), Quat::from_rotation_y(hash3(i, 8, 170) * 3.0), Stain(0x50_3a_22, 0.45)); }
             _ => { c.ball(v(x, 0.93, z), Vec3::splat(0.05), Stain(0x48_24_1c, 0.5)); }
         }
     }
@@ -827,7 +827,7 @@ pub fn board() -> Shape {
     let mut s = Shape::default();
     let mut c = Clay::new(0.004, 0.005);
     for i in 0..6 {
-        c.slab(v(0.0, 0.92 + i as f32 * 0.165, 0.0), v(0.86 + hash(i, 1, 180) * 0.05, 0.076, 0.022), 0.006, Quat::from_rotation_z((hash(i, 2, 180) - 0.5) * 0.04), PLANK.dim(0.6 + hash(i, 3, 180) * 0.5));
+        c.slab(v(0.0, 0.92 + i as f32 * 0.165, 0.0), v(0.86 + hash3(i, 1, 180) * 0.05, 0.076, 0.022), 0.006, Quat::from_rotation_z((hash3(i, 2, 180) - 0.5) * 0.04), PLANK.dim(0.6 + hash3(i, 3, 180) * 0.5));
     }
     c.slab(v(0.0, 1.98, 0.02), v(1.08, 0.026, 0.19), 0.01, Quat::from_rotation_x(0.35) * Quat::from_rotation_z(0.03), PLANK.dim(0.7));
     c.fire(0.028, &mut s);
@@ -835,11 +835,11 @@ pub fn board() -> Shape {
         s.tube(&[(v(x, -0.1, -0.03), 0.065), (v(x * 1.03, 2.0, -0.03), 0.055)], 6, PLANK);
     }
     for i in 0..11 {
-        let (x, y) = (-0.72 + (i % 4) as f32 * 0.42 + hash(i, 4, 180) * 0.16, 1.80 - (i / 4) as f32 * 0.30 - hash(i, 5, 180) * 0.07);
-        let w = 0.075 + hash(i, 6, 180) * 0.05;
-        let tip = (hash(i, 7, 180) - 0.5) * 0.05;
+        let (x, y) = (-0.72 + (i % 4) as f32 * 0.42 + hash3(i, 4, 180) * 0.16, 1.80 - (i / 4) as f32 * 0.30 - hash3(i, 5, 180) * 0.07);
+        let w = 0.075 + hash3(i, 6, 180) * 0.05;
+        let tip = (hash3(i, 7, 180) - 0.5) * 0.05;
         for z in [0.034f32, -0.034] {
-            s.rag(&[v(x - w, y - tip, z), v(x + w, y + tip, z)], v(tip, -0.20 - hash(i, 8, 180) * 0.08, 0.0), 0.35, Stain(0x7c_70_58, 0.42));
+            s.rag(&[v(x - w, y - tip, z), v(x + w, y + tip, z)], v(tip, -0.20 - hash3(i, 8, 180) * 0.08, 0.0), 0.35, Stain(0x7c_70_58, 0.42));
         }
         s.tube(&[(v(x, y - 0.012, 0.03), 0.009), (v(x, y - 0.012, 0.055), 0.006)], 4, RUST);
     }

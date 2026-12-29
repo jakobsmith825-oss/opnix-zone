@@ -108,100 +108,6 @@ pub struct AnnouncerPlugin;
 ```
 
 
-## `oz_client::art`
-
-Turns block models into GPU meshes.
-
-Performance is the point of this module. A model with thirty parts is
-*baked* into at most four meshes (lit body, unlit glow, and two leg
-groups), all vertex-coloured so the entire game shares two materials.
-Identical models share mesh handles, which lets the renderer batch a horde
-of a thousand enemies into a handful of instanced draw calls.
-
-```rust
-pub struct MeshBuilder { /* private fields */ }
-```
-
-Accumulates painted primitives into one vertex-coloured mesh.
-
-* `pub fn is_empty(&self) -> bool`
-* `pub fn corner(&mut self, at: Vec3, normal: Vec3, paint: Paint, tint: f32)` - One corner as it is, for whoever shapes a mesh by hand: every three make a triangle, wound counter-clockwise from the front. `tint` darkens or lightens the paint.
-* `pub fn build(self) -> Mesh`
-* `pub fn build_parts(self) -> Vec<Mesh>` - A thing as big as a house, in several pieces (see [`crate::lod::split`]).
-
-```rust
-pub const KEEP_FOR_BOUNDS: RenderAssetUsages = RenderAssetUsages::all();
-```
-
-Meshes keep their vertex data on the CPU as well as the GPU. Bevy can only
-compute a mesh's bounding box (used for culling) while that data exists,
-and shared meshes are spawned long after they are built: without it,
-robots and props were culled while in plain view and flickered in and out.
-
-```rust
-pub fn seated(part: &Part) -> Part
-```
-
-A model's box grown a fraction of a millimetre, the thinner the more (never more than
-a third of its thickness), so a plate or stripe laid flush on a casing is drawn just in
-front of it instead of flickering against it. The model-sized cousin of
-[`oz_core::worldgen::draw_margin`].
-
-```rust
-pub fn linear(paint: Paint) -> [f32; 4]
-```
-
-```rust
-pub struct Baked {
-    pub lit: Option<Handle<Mesh>>,
-    pub unlit: Option<Handle<Mesh>>,
-    /// Leg parts, split by gait phase so each group swings as one entity.
-    pub legs: [Option<Handle<Mesh>>; 2],
-    pub extras: Vec<Part>,
-}
-```
-
-A model ready to spawn: shared mesh handles plus the few parts that animate on their own.
-
-```rust
-pub struct LegGroup(pub usize);
-```
-
-One half of an enemy's legs. Animated by `actors`.
-
-```rust
-pub struct AnimPart {
-    pub anim: Anim,
-    pub base: Transform,
-}
-```
-
-A part that animates on its own (spinning drill bit, pulsing core).
-
-```rust
-pub struct Art {
-    /// White materials: vertex colours carry all the colour.
-    pub lit: Handle<StandardMaterial>,
-    pub unlit: Handle<StandardMaterial>,
-    // and private fields
-}
-```
-
-* `pub fn glowing(&self) -> impl Iterator<Item = (Paint, &Handle<StandardMaterial>)>` - The self-lit paints' materials, with their paints.
-* `pub fn primitive(&self, shape: Shape) -> Handle<Mesh>`
-* `pub fn paint(&self, paint: Paint) -> Handle<StandardMaterial>` - Solid-colour material for stand-alone primitives (particles, tracers, animated parts).
-* `pub fn add_part(&self, builder: &mut MeshBuilder, part: &Part, offset: Transform)`
-* `pub fn add_triangle(&self, builder: &mut MeshBuilder, [a, b, c, ]: [Vec3; 3], paint: Paint)` - One flat triangle, facing the way it winds (counter-clockwise from the front).
-* `pub fn add_hull(&self, builder: &mut MeshBuilder, hull: &Hull, offset: Transform)` - A fused solid: its convex hull, faceted.
-* `pub fn add_model(&self, lit: &mut MeshBuilder, unlit: &mut MeshBuilder, model: &BlockModel, offset: Transform)` - Merges a whole model (any paints) into lit and unlit builders at `offset`.
-* `pub fn bake(&self, model: &BlockModel, meshes: &mut Assets<Mesh>) -> Baked`
-* `pub fn spawn(&self, commands: &mut Commands, root: Entity, baked: &Baked)` - Attaches a baked model's meshes as children of `root`.
-
-```rust
-pub struct ArtPlugin;
-```
-
-
 ## `oz_client::audio`
 
 Sound playback. Every sound is synthesised at startup by `oz_core::synth`.
@@ -668,31 +574,6 @@ pub struct ChatPlugin;
 ```
 
 
-## `oz_client::clipboard`
-
-The system clipboard (copy the lobby code, paste it into JOIN). Never fatal: with no
-clipboard to talk to (a headless box, a sandbox) copying reports failure and pasting
-finds nothing.
-
-```rust
-pub fn copy(text: &str) -> bool
-```
-
-Puts `text` on the clipboard; false if there is none.
-
-```rust
-pub fn paste() -> Option<String>
-```
-
-The clipboard's text, trimmed of whitespace and line breaks (`None` if empty or missing).
-
-```rust
-pub fn clean(text: &str) -> String
-```
-
-Pasted text on one line: no surrounding whitespace, inner line breaks dropped.
-
-
 ## `oz_client::cover`
 
 Snap-to-cover, in the style of the third-person cover shooters.
@@ -811,13 +692,6 @@ Developer test hooks driven by environment variables. None of this runs unless a
 pub struct DevShotsPlugin;
 ```
 
-```rust
-pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>)
-```
-
-Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
-readability and is written as `.ppm` beside it.
-
 
 ## `oz_client::dizzy`
 
@@ -927,10 +801,6 @@ and the number of meshes drawn in the world, for comparing art passes.
 
 ```rust
 pub struct FrameTimePlugin;
-```
-
-```rust
-pub fn window_size() -> (u32, u32)
 ```
 
 
@@ -1579,159 +1449,6 @@ pub fn build_lobby(
 ```
 
 
-## `oz_client::lean`
-
-The light on everything, for as little as it can be had.
-
-Bevy's own shader can do glass, clear coats and brushed metal, and asks every pixel about all
-of them. Nothing here is made of those, and on a small graphics card the light is most of a
-frame. So `lean.wesl` works out what is left, the same to look at, and takes the place of
-Bevy's under every `StandardMaterial` ([`LeanPlugin`]) and under [`crate::surfaces`].
-A material of one's own imports `oz_client::lean::painted` for its light.
-
-A lamp's `radius` is how soft its middle is: nothing nearer than that gets much brighter.
-
-What it leaves out: normal, roughness, glow and occlusion pictures on a `StandardMaterial`,
-transmission, clear coat, anisotropy, light maps and environment maps. Irradiance volumes it has.
-
-```rust
-pub struct LeanPlugin;
-```
-
-
-## `oz_client::lod`
-
-Drawing no more than can be seen.
-
-Things are sculpted as finely as they look from arm's length, and most of them are never
-that near. So each mesh gets coarser versions of itself, made on other threads the first
-time it is used; every few frames each thing takes the one that suits how many pixels it
-covers, and what the fog has or what is smaller than a pixel is not drawn at all.
-
-Add [`LodPlugin`], and run [`make`] and then [`choose`] each frame, after everything has been
-put in its place. [`crate::pace`] says how generous to be.
-
-```rust
-pub struct LodPlugin;
-```
-
-```rust
-pub struct Reach(pub f32);
-```
-
-Not drawn at all from further off than this.
-
-```rust
-pub struct Fine { /* private fields */ }
-```
-
-The versions of one thing, finest first.
-
-```rust
-pub struct AtMost(pub usize);
-```
-
-No coarser than this one of its versions, however far off.
-
-```rust
-pub struct Closely(pub f32);
-```
-
-Looked at this many times more closely than the rest: for what is made of thin pieces, which
-come apart sooner than round things do.
-
-```rust
-pub struct AsItIs;
-```
-
-Leaves things as they are.
-
-```rust
-pub struct Looked {
-    pub at: Vec3,
-    /// How wide one pixel is, a metre away.
-    pub pixel: f32,
-    /// Nothing is seen beyond this.
-    pub end: f32,
-    /// How much of its [`Reach`] each thing is given.
-    pub reach: f32,
-    /// What is further off than this is on some other stage, and is left alone.
-    pub other: f32,
-}
-```
-
-From where, and how closely, everything is looked at. The game says so each frame.
-
-```rust
-pub struct Elsewhere;
-```
-
-Of what is not looked at from [`Looked`], and is no business of this.
-
-```rust
-pub struct Works { /* private fields */ }
-```
-
-* `pub fn busy(&self) -> bool`
-* `pub fn keep(&mut self, all: [&Handle<Mesh>; CELLS.len() + 1])` - Versions made by hand, finest first: one of them for each of [`CELLS`], and one before.
-
-```rust
-pub fn make(
-    mut commands: Commands,
-    mut works: ResMut<Works>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    fresh: Query<(Entity, &Mesh3d), (Without<Fine>, Without<AsItIs>)>,
-    all: Query<&Fine>,
-    mut since: Local<u32>,
-)
-```
-
-Whatever has appeared gets its coarser versions, as soon as there are any.
-
-```rust
-pub fn choose(
-    eye: Res<Looked>,
-    mut turn: Local<u32>,
-    mut all: Query<
-        (
-            Entity,
-            &GlobalTransform,
-            &Aabb,
-            &mut RenderLayers,
-            Option<(&mut Fine, &mut Mesh3d)>,
-            Option<&Reach>,
-            Has<SkinnedMesh>,
-            Option<&AtMost>,
-            Option<&Closely>,
-        ),
-        (Without<Camera>, Without<Elsewhere>),
-    >,
-)
-```
-
-Each thing as fine as it needs to be from here.
-
-```rust
-pub fn joined(mesh: &Mesh) -> Mesh
-```
-
-The same mesh with no corner in it twice.
-
-```rust
-pub fn split(mesh: &Mesh, most: usize, least: f32) -> Vec<Mesh>
-```
-
-One big mesh as several, each of no more than so many triangles or no more than `least` metres
-long: what is behind one's back is then not drawn, and what is far off is drawn coarser, which
-it never is while the eye stands inside the box around all of it.
-
-```rust
-pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh>
-```
-
-Corners that share a cell and face the same way become one.
-
-
 ## `oz_client::menu`
 
 Front end: main menu, join screen, settings, pause and game over.
@@ -1856,49 +1573,6 @@ pub struct ParticlesPlugin;
 ```
 
 
-## `oz_client::pace`
-
-How much a machine can be asked to draw, found out by watching it.
-
-[`Worth::watch`] is told how long each frame took. A machine that cannot keep up is asked
-for less: first for less detail, and when that is not enough, for larger pixels. One that
-has kept up easily for a good while is asked for more, more warily each time it was wrong.
-
-```rust
-pub struct Worth {
-    pub level: usize,
-    // and private fields
-}
-```
-
-How much is worth drawing just now: nought is least and two is most.
-
-* `pub fn at(level: usize) -> Self` - One that begins there.
-* `pub fn screens<'a>(&mut self, all: impl Iterator<Item = &'a Monitor>)` - A screen that shows fifty pictures a second is not a machine that cannot keep up.
-* `pub fn coarser(&self) -> u32`
-* `pub fn lights(&self) -> usize`
-* `pub fn moon_shadows(&self) -> bool`
-* `pub fn lamp_shadows(&self) -> bool` - The hand lamp's shadows are what makes a corridor frightening. They go last.
-* `pub fn mist(&self) -> usize`
-* `pub fn watch(&mut self, ask: Option<usize>, dt: f32) -> bool` - `ask` is what somebody has chosen, 0 to 2; with nothing chosen the frame decides. Says whether anything is different.
-
-
-## `oz_client::profile`
-
-Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5`
-prints, every five seconds, what each system, render pass and wait took of each frame.
-
-Bevy marks these for itself when it is built with `trace`; this adds them up, so nothing
-else has to be installed. Times are of the wall clock, and systems run beside one another:
-they do not add up to a frame.
-
-```rust
-pub fn layer(app: &mut App) -> Option<BoxedLayer>
-```
-
-For `LogPlugin::custom_layer`.
-
-
 ## `oz_client::predict`
 
 Client-side shot prediction.
@@ -1933,70 +1607,6 @@ pub struct Ghost;
 ```
 
 A locally predicted projectile: pure visuals, flown until it would land.
-
-
-## `oz_client::present`
-
-What is drawn small is shown large, in one go.
-
-Add [`PresentPlugin`], draw the world to a small image ([`fit`] says how small,
-`view::target_image` makes one), put that in [`Picture`], and [`Picture::lay`] whatever is
-drawn over it. No other camera should look at the window.
-
-The world, the sheet of words and whatever is inset are each a small picture. Laid out as a page
-by the engine they would be painted over one another at the full size of the screen and
-then copied, four or five times over every pixel there is; on a wide screen that costs
-more than the world does. Here every pixel of the screen is written once, straight to it.
-
-A game whose words are Bevy's own UI lays no sheet: it puts [`Over`] on the 2D camera the UI
-belongs to ([`over`] makes one), and what that camera draws is the sheet.
-
-```rust
-pub struct Over;
-```
-
-On a 2D camera whose picture is laid over the world, and which puts nothing on the screen by itself.
-
-```rust
-pub fn over(order: isize) -> impl Bundle
-```
-
-A camera for the UI, with the world under it.
-
-```rust
-pub struct Picture {
-    /// The world, drawn small, and how many of the window's pixels each of its own covers.
-    /// While it is no image at all there is only `ClearColor`.
-    pub world: Handle<Image>,
-    pub each: u32,
-    /// The same for the sheet over it.
-    pub sheet_each: u32,
-    /// One more small picture over both, and where in the window: left, top, width, height.
-    pub inset: Option<(Handle<Image>, [i32; 4])>,
-    // and private fields
-}
-```
-
-Everything there is to show. All of it belongs to the game; this only puts it on the screen.
-
-* `pub fn lay(&mut self, wide: u32, data: &[u8])` - Lays a sheet of straight-alpha sRGB pixels, `wide` across, over the world. Only the rows that are not as they were are sent to the graphics card; a sheet that is the same costs nothing at all.
-
-```rust
-pub fn fit(window: UVec2, rows: u32, coarser: u32) -> (u32, UVec2)
-```
-
-How large to draw the world for about so many `rows` (0: every one there is), so that each
-of its pixels covers the same whole number of the window's. Gives that number, and the size.
-
-```rust
-pub struct PresentPlugin;
-```
-
-```rust
-pub struct PresentOverPlugin;
-```
-
-The same, for a game with an [`Over`] camera and no sheet.
 
 
 ## `oz_client::qol`
@@ -2108,57 +1718,6 @@ pub struct ReconnectPlugin;
 ```
 
 
-## `oz_client::retro`
-
-Full-screen ordered colour quantisation, after tonemapping and before UI.
-
-The world camera renders to a low-resolution target (see `view`), so this
-pass runs on very few pixels and the chunky look is nearly free.
-
-```rust
-pub struct Retro {
-    pub enabled: f32,
-    pub levels: f32,
-    pub strength: f32,
-    /// Colour fringing at the screen edges, 0..1 (a big hit or a blast nearby; see `punch`).
-    pub aberration: f32,
-    /// A coloured glow washing in from the screen edges (`edge_a` = strength).
-    pub edge_r: f32,
-    pub edge_g: f32,
-    pub edge_b: f32,
-    pub edge_a: f32,
-    /// The colour grade (see `oz_core::lighting::Grade`): shadow and highlight tints,
-    /// saturation, contrast, film grain, and the clock that moves the grain.
-    pub shadows: Vec3,
-    pub saturation: f32,
-    pub highlights: Vec3,
-    pub contrast: f32,
-    pub grain: f32,
-    pub time: f32,
-    /// How many of `palette` are in use; none leaves the even steps of `levels`.
-    pub colours: f32,
-    /// How closely it keeps to them, 0..1.
-    pub keep: f32,
-    /// Brightness, 1 being as it was made.
-    pub lift: f32,
-    pub _pad: Vec3,
-}
-```
-
-Add to a 3D camera to enable the retro pass.
-
-```rust
-pub struct Palette(pub &'static [u32]);
-```
-
-The only colours the picture may have (`0xRRGGBB`), while [`Retro::colours`] is not nothing.
-Dithered between, like an old card. One palette for all cameras.
-
-```rust
-pub struct RetroPlugin;
-```
-
-
 ## `oz_client::scene`
 
 The static world: terrain, sea, props, sky, and the day/night lighting.
@@ -2259,12 +1818,6 @@ pub struct Settings {
 * `pub fn save(&self)`
 * `pub const RELOAD_MODES: [(ReloadMode, &'static str, &'static str); 3]`
 * `pub const CROSSHAIRS: [(&'static str, Color); 4]`
-
-```rust
-pub fn config_dir() -> Option<PathBuf>
-```
-
-The game's folder in the user's config directory.
 
 ```rust
 pub fn sanitize(text: &str, max: usize) -> String
@@ -2549,59 +2102,6 @@ pub fn build_station(
 ```
 
 
-## `oz_client::surfaces`
-
-Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays
-(colour detail and normals, with mipmaps) and drawn by one material.
-
-The static world is still vertex-coloured and merged into a few big meshes. Each vertex
-also carries its surface in its first UV channel (`x` = array layer, `y` = tiles per
-metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
-geometry in world space from all three axes and blends by the normal, so boxes, hulls
-and terrain need no unwrapping. The paint stays the colour, the texture adds the
-brickwork, the rust and the relief. Layer 0 is plain: no texture.
-
-```rust
-pub type Textured = ExtendedMaterial<StandardMaterial, SurfaceMaps>;
-```
-
-The textured world material: the standard PBR material plus the surface arrays.
-
-```rust
-pub struct SurfaceMaps {
-    pub detail: Handle<Image>,
-    pub normal: Handle<Image>,
-    /// x: how strongly the colour detail shows (0..1), y: relief strength, z: how far (m)
-    /// the detail stays at full strength before fading toward the plain paint.
-    pub strength: Vec4,
-}
-```
-
-```rust
-pub struct Surfaces {
-    pub material: Handle<Textured>,
-}
-```
-
-The world material, for anything static built from painted parts.
-
-```rust
-pub fn surface_uv(paint: Paint) -> [f32; 2]
-```
-
-UV that selects `paint`'s surface for a vertex (see the module docs).
-
-```rust
-pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2]
-```
-
-UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
-
-```rust
-pub struct SurfacesPlugin;
-```
-
-
 ## `oz_client::theater`
 
 Isolated, disk-backed presentation of an authoritative match archive.
@@ -2701,33 +2201,6 @@ shows when your crosshair is on them and nothing is in the way.
 
 ```rust
 pub struct TagsPlugin;
-```
-
-
-## `oz_client::typeface`
-
-The game's own typeface, built in code like everything else.
-
-Each glyph is drawn below as a 7-row pixel grid (`#` = ink). At startup the
-grids are turned into a real TrueType font - square pixels merged into
-runs, one rectangle contour per run - and swapped in as Bevy's default
-font, so every label in every screen uses it without naming it.
-Lower-case letters share the capitals: the game speaks in capitals.
-
-```rust
-pub fn rows(letter: char) -> Option<&'static [&'static str]>
-```
-
-The rows of a letter (`#` is ink), for whoever draws them on pixels of their own.
-
-```rust
-pub fn build() -> Vec<u8>
-```
-
-A TrueType file for the glyphs above.
-
-```rust
-pub struct TypefacePlugin;
 ```
 
 
@@ -3302,12 +2775,6 @@ pub struct ViewPlugin;
 ```
 
 ```rust
-pub fn target_image(width: u32, height: u32) -> Image
-```
-
-A small texture a camera can draw to, shown again with hard-edged pixels.
-
-```rust
 pub fn spawn_camera(
     mut commands: Commands,
     target: Res<WorldTarget>,
@@ -3352,28 +2819,6 @@ Where the gun sits fully aimed, in camera space: its sight line (the rear notch 
 front post, or the optic's axis) along the camera's forward axis, so the post's tip, the
 dot or the lens centre is on the screen centre and the barrel runs straight away from
 the eye, with the rear sight `relief` metres ahead of it (see [`eye_relief`]).
-
-
-## `oz_client::warmup`
-
-Whether the renderer has everything it needs. Bevy compiles its pipelines on other
-threads and draws nothing with one that is not finished, so for the first moments (longer
-on a slow machine) the picture is black or has holes in it.
-
-Add [`WarmupPlugin`] and ask [`Warmup::is_done`] before a loading screen goes away, a
-picture is taken or a frame is timed.
-
-```rust
-pub struct Warmup { /* private fields */ }
-```
-
-Shared between the game and the renderer, which runs on its own schedule.
-
-* `pub fn is_done(&self) -> bool` - Everything asked for so far can be drawn.
-
-```rust
-pub struct WarmupPlugin;
-```
 
 
 ## `oz_client::wreck`

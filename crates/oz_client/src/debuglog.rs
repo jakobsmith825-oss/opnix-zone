@@ -37,7 +37,7 @@ const HISTORY: f32 = 20.0;
 
 /// Where this run's log is written.
 pub fn log_path() -> Option<PathBuf> {
-    crate::settings::config_dir().map(|dir| dir.join("debug.log"))
+    crate::files::config_dir().map(|dir| dir.join("debug.log"))
 }
 
 fn open() {

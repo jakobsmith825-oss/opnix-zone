@@ -7,28 +7,17 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-audio = ["bevy/bevy_audio", "bevy/wav"]
+audio = ["oz_engine/audio", "bevy/bevy_audio", "bevy/wav"]
 # `OPNIX_PROFILE=secs` prints what each system and render pass takes.
-profile = ["bevy/trace"]
+profile = ["oz_engine/profile"]
 
 [dependencies]
 oz_core.workspace = true
+oz_engine = { workspace = true, features = ["ui"] }
 oz_net.workspace = true
 oz_input.workspace = true
 oz_sim.workspace = true
-bevy = { workspace = true, features = [
-  "bevy_asset", "bevy_color", "bevy_camera", "bevy_image", "bevy_mesh", "bevy_light", "bevy_material", "bevy_shader",
-  "bevy_core_pipeline", "bevy_post_process", "bevy_render", "bevy_pbr",
-  "bevy_winit", "bevy_window", "bevy_gilrs", "bevy_text", "bevy_ui", "bevy_ui_render", "default_font",
-  "keyboard", "mouse",
-  "x11", "wayland",
-] }
-# Copy the lobby code, paste it into JOIN (Windows, X11 and Wayland).
-arboard = { version = "3.4", default-features = false, features = ["wayland-data-control"] }
-
-[dev-dependencies]
-# Reads the typeface the game makes for itself.
-ttf-parser = "0.25"
+bevy.workspace = true
 
 [lints]
 workspace = true

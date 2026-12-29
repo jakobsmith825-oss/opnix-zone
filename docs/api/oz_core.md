@@ -11,6 +11,7 @@ functions, so it can be unit-tested headlessly and shared between the
 authoritative simulation, the client, and any future tooling.
 
 * [`rng`], [`noise`] - deterministic randomness.
+* [`body`] - what creatures are built like.
 * [`collide`] - static collision boxes for walls, floors and props.
 * [`model`] - block models: every visual asset is a list of painted primitives.
 * [`worldgen`] - procedural maps (heightfield, props, ore, spawn points): co-op
@@ -777,6 +778,42 @@ pub const STOCK: usize = 5;
 ```rust
 pub const AMMO: usize = 6;
 ```
+
+
+## `oz_core::body`
+
+What a creature is built like. The rules may ask (how tall is it, can it be tripped), and
+`oz_engine::skeleton` gives each of them bones.
+
+```rust
+pub enum Body {
+    /// Two arms, two legs, a head: everything that used to be somebody.
+    Man,
+    /// Long and thin, robed: no legs to be seen.
+    Robe,
+    /// On four legs.
+    Beast,
+    /// Two wings and a hanging body.
+    Moth,
+    /// A drifting light, with trailing arms if it is given any.
+    Wisp,
+    /// Broad, on many small legs, with a shell.
+    Crab,
+    /// On four long legs, taller than a man.
+    Stag,
+    /// A box with a lid for a head, a tongue, and feet.
+    Chest,
+    /// Nothing much: a shape cut out of the dark.
+    Hole,
+    /// As `Man`, half the size.
+    Child,
+}
+```
+
+The shapes creatures are built on.
+
+* `pub fn upright(self) -> bool` - Goes on two legs, or would.
+* `pub fn four_legged(self) -> bool`
 
 
 ## `oz_core::collide`
@@ -1734,7 +1771,14 @@ Outward-facing triangles of the convex hull of `points` (empty if they are flat)
 
 ## `oz_core::noise`
 
-Seeded 2D value noise and fractal Brownian motion.
+Smooth chance: value noise over a plane ([`value`], [`fbm`]) and through space ([`value3`]),
+and [`smooth`], the curve under it.
+
+```rust
+pub fn smooth(t: f32) -> f32
+```
+
+From 0 to 1 with no corner at either end.
 
 ```rust
 pub fn value(seed: u64, x: f32, z: f32) -> f32
@@ -1747,6 +1791,19 @@ pub fn fbm(seed: u64, x: f32, z: f32, octaves: u32) -> f32
 ```
 
 Fractal noise in roughly `[-1, 1]`.
+
+```rust
+pub fn hash3(x: i32, y: i32, z: i32) -> f32
+```
+
+Chance from 0 to 1 that is always the same for the same cell: for scattering what is only
+looked at.
+
+```rust
+pub fn value3(p: Vec3) -> f32
+```
+
+Value noise in `[-1, 1]` through space, one feature per unit.
 
 
 ## `oz_core::rng`

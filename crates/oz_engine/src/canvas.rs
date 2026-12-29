@@ -34,7 +34,7 @@ struct Letter {
 static LETTERS: LazyLock<Vec<Letter>> = LazyLock::new(|| {
     (0..128u8).map(|c| {
         let mut letter = Letter { rows: [0; 8], wide: 3 };
-        if let Some(rows) = oz_client::typeface::rows(c as char) {
+        if let Some(rows) = crate::typeface::rows(c as char) {
             letter.wide = rows.iter().map(|r| r.len()).max().unwrap_or(3) as i32;
             for (y, row) in rows.iter().enumerate().take(8) {
                 letter.rows[y] = row.bytes().enumerate().filter(|(_, b)| *b == b'#').fold(0, |bits, (x, _)| bits | 1 << x);

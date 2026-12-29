@@ -37,6 +37,7 @@ use oz_sim::{
     zombies::{SWIPE_IMPACT, kind},
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use oz_core::noise::smooth;
 
 /// The faces on a husk's screen.
 pub(super) mod face {
@@ -215,10 +216,6 @@ fn roll(a: f32) -> Quat {
 }
 fn twist(a: f32) -> Quat {
     Quat::from_rotation_y(a)
-}
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 fn hash(x: f32) -> f32 {
     ((x * 12.9898).sin() * 43758.547).fract().abs()

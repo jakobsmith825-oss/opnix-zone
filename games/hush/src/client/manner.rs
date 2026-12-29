@@ -1,14 +1,15 @@
 //! How each of them carries itself: the walk, the wait, the blow, the fall. Nothing here moves
-//! a joint; it says where the joints would like to be, and [`super::puppet`] gets them there.
+//! a joint; it says where the joints would like to be, and [`oz_engine::skeleton`] gets them there.
 
 mod nerves;
 
-use super::puppet::{ARM, CHEST, HEAD, HEM, HEM2, HIPS, JAW, LEG, NECK, Pose, Puppet, TAIL, TAIL2, WAIST, smooth, stride};
-use super::fair::hash;
+use oz_core::noise::{hash3, smooth};
+use oz_engine::skeleton::{ARM, CHEST, HEAD, HEM, HEM2, HIPS, JAW, LEG, NECK, Pose, Puppet, TAIL, TAIL2, WAIST, stride};
 use crate::{
-    data::foes::{Body, Kind, Omen},
+    data::{foes::{Kind, Omen}, story::Who},
     sim::{foe::{Foe, State}, map::{toward, turn}},
 };
+use oz_core::body::Body;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
@@ -91,7 +92,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
     let mut now = s.now + seed;
     if how == Gait::Jerk {
         if s.now >= m.held {
-            m.held = s.now + 0.07 + hash((s.now * 60.0) as i32, foe.id as i32, 71) * 0.13;
+            m.held = s.now + 0.07 + hash3((s.now * 60.0) as i32, foe.id as i32, 71) * 0.13;
             m.next = s.now;
         }
         now = m.next + seed;
@@ -133,7 +134,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
                     // Every other leg, and the far side the other way about.
                     let a = m.phase * 1.3 + if (k + i) % 2 == 0 { 0.0 } else { PI } + k as f32 * 0.35;
                     let up = a.cos().max(0.0) * pace;
-                    let fidget = if hash((s.now * 2.0) as i32 + k as i32 * 7, foe.id as i32, i as i32) > 0.93 { 0.12 } else { 0.0 };
+                    let fidget = if hash3((s.now * 2.0) as i32 + k as i32 * 7, foe.id as i32, i as i32) > 0.93 { 0.12 } else { 0.0 };
                     p.set(LEG[i] + k, 0.0, side * -a.sin() * 0.34 * pace, side * (up * 0.42 + fidget));
                 }
                 p.set(ARM[i], breath * 0.05, side * (-0.10 + (now * 0.9 + side).sin() * 0.10), 0.0);
@@ -180,8 +181,8 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
         let up = f32::atan2(1.62 - foe.tall() * 0.9, far.max(0.8)).clamp(-0.8, 0.7) - spine.x * 0.85;
         // Now and then it puts its head on one side, as if that would help.
         if s.now > m.cock.z {
-            m.cock.z = s.now + 1.4 + hash((s.now * 10.0) as i32, foe.id as i32, 73) * 4.0;
-            let r = hash((s.now * 10.0) as i32, foe.id as i32, 74) - 0.5;
+            m.cock.z = s.now + 1.4 + hash3((s.now * 10.0) as i32, foe.id as i32, 73) * 4.0;
+            let r = hash3((s.now * 10.0) as i32, foe.id as i32, 74) - 0.5;
             m.cock.x = if r.abs() > 0.22 { r * if how == Gait::Jerk { 2.2 } else { 1.0 } } else { 0.0 };
         }
         p.set(NECK, up * 0.42, yaw * 0.42, m.cock.x * 0.4);
@@ -281,7 +282,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
         let k = if matches!(foe.state, State::Wind { .. }) { 0.5 } else { 1.4 } / foe.weight().max(1.0).sqrt();
         let way = turn(s.yaw, toward(s.at - s.hero));
         let (ahead, aside) = (way.cos(), way.sin());
-        let r = hash((s.now * 60.0) as i32, foe.id as i32, 75) * 2.0 - 1.0;
+        let r = hash3((s.now * 60.0) as i32, foe.id as i32, 75) * 2.0 - 1.0;
         // Pushed forward (away over its own front) or back.
         doll.kick(CHEST, Vec3::new(-6.5 * ahead, r * 6.0, 4.0 * aside) * k);
         doll.kick(WAIST, Vec3::new(-3.0 * ahead, r * 2.5, 2.0 * aside) * k);
@@ -404,7 +405,7 @@ fn upright_pose(p: &mut Pose, foe: &Foe, how: Gait, m: &Mind, swing: f32, pace: 
         Gait::Jerk => {
             // Now and again something in it goes the wrong way.
             let n = (now * 7.0) as i32;
-            let r = |k: i32| hash(n, foe.id as i32, 80 + k) * 2.0 - 1.0;
+            let r = |k: i32| hash3(n, foe.id as i32, 80 + k) * 2.0 - 1.0;
             let much = if foe.awake() { 1.0 } else { 0.55 };
             p.add(CHEST, -0.10, r(0) * 0.22 * much, r(1) * 0.20 * much);
             p.set(NECK, 0.0, r(2) * 0.35 * much, r(3) * 0.40 * much);
@@ -859,4 +860,68 @@ fn folded(body: Body) -> Pose {
         _ => p.plant = false,
     }
     p
+}
+
+/// Someone of the town, at whatever they do: `near` when there is somebody to look at.
+pub fn at_rest(who: Who, now: f32, seed: f32, look: Vec2, talking: bool, asleep: bool) -> Pose {
+    let mut p = Pose { fast: 6.0, firm: 0.9, ..Pose::default() };
+    let breath = (now * 1.5 + seed).sin();
+    if asleep {
+        p.tip = Vec2::new(1.5, 0.0);
+        p.arms(0.10, 0.10, 0.35, 0.1);
+        p.set(CHEST, breath * 0.03, 0.0, 0.0);
+        p.set(HEAD, 0.1, 0.35, 0.0);
+        p.leg(0, 0.18, 0.3, 0.0);
+        return p;
+    }
+    // The weight goes from one leg to the other, and the rest of them follows it.
+    let weigh = ((now * 0.23 + seed).sin() * 2.2).clamp(-1.0, 1.0);
+    p.set(HIPS, 0.0, weigh * 0.05, weigh * 0.045);
+    p.set(WAIST, -0.03, -weigh * 0.03, -weigh * 0.05);
+    p.set(CHEST, -0.06 + breath * 0.022, -weigh * 0.03, -weigh * 0.02);
+    p.leg(0, 0.05 + weigh.max(0.0) * 0.16, 0.05 + weigh.max(0.0) * 0.32, -0.05);
+    p.leg(1, 0.05 + (-weigh).max(0.0) * 0.16, 0.05 + (-weigh).max(0.0) * 0.32, 0.05);
+    p.plant = true;
+    let idle = ((now * 0.37 + seed * 2.0).sin() * 1.6).clamp(-1.0, 1.0);
+    p.set(NECK, look.y * 0.4 - 0.04, look.x * 0.4 + if look == Vec2::ZERO { idle * 0.25 } else { 0.0 }, 0.0);
+    p.set(HEAD, look.y * 0.6 + 0.08 + breath * 0.012, look.x * 0.6 + if look == Vec2::ZERO { idle * 0.25 } else { 0.0 }, idle * 0.05);
+    p.arm(0, 0.06 + breath * 0.02, 0.0, -0.07, 0.30, 0.05);
+    p.arm(1, 0.08 - breath * 0.02, 0.0, 0.07, 0.34, 0.05);
+    match who {
+        Who::Bram => p.arm(1, 0.35 + (now * 3.2).sin().max(0.0) * 1.1, 0.0, 0.10, 0.9 + (now * 3.2).sin() * 0.5, 0.2),
+        // Hands held together low, and wrung now and then.
+        Who::Widow | Who::Sister | Who::Ness | Who::Merrin | Who::Olla => {
+            let wring = (now * 1.9 + seed).sin() * ((now * 0.31 + seed).sin()).max(0.0) * 0.16;
+            p.arm(0, 0.10, -0.95, -0.05, 1.05 + wring, 0.2 + wring);
+            p.arm(1, 0.15, 0.95, 0.05, 1.12 - wring, 0.2 - wring);
+        }
+        Who::Hesk => p.arm(1, 0.55, 0.0, 0.12, 0.85, 0.2),
+        Who::Wren => p.arms(0.10 + (now * 0.9).sin() * 0.08, 0.05, 0.2, 0.0),
+        Who::Vex => {
+            p.arm(0, 0.12, -1.05, -0.06, 1.35, 0.1);
+            p.arm(1, 0.22, 1.05, 0.06, 1.45, 0.1);
+        }
+        _ => {}
+    }
+    if talking {
+        // Hands help.
+        let (a, b) = ((now * 2.3 + seed).sin(), (now * 1.7 + seed * 1.3).sin());
+        p.arm(1, 0.45 + a * 0.16, 0.0, 0.10 + b * 0.10, 1.10 + b * 0.30, 0.2 + a * 0.25);
+        p.add(HEAD, (now * 3.1).sin() * 0.05, 0.0, b * 0.05);
+        p.add(CHEST, 0.0, a * 0.05, 0.0);
+        p.set(JAW, -((now * 9.0).sin() * (now * 5.3).sin()).abs() * 0.22, 0.0, 0.0);
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{client::beings, data::foes::Kind};
+
+    #[test]
+    fn every_piece_of_skin_hangs_on_something_whole() {
+        for kind in Kind::all() {
+            oz_engine::skeleton::check(&beings::made(kind), kind.facts().body);
+        }
+    }
 }

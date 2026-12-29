@@ -16,14 +16,11 @@ use crate::{
     view::WorldCamera,
 };
 use bevy::{
-    asset::RenderAssetUsages,
     camera::RenderTarget,
     core_pipeline::tonemapping::Tonemapping,
-    image::ImageSampler,
     input::mouse::AccumulatedMouseMotion,
     light::NotShadowCaster,
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 use oz_core::arsenal::{SLOT_COUNT, assemble};
@@ -96,16 +93,8 @@ impl Plugin for ShowroomPlugin {
     }
 }
 
-fn image(width: u32, height: u32) -> Image {
-    let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
-    image.sampler = ImageSampler::nearest();
-    image
-}
-
 fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
-    let target = images.add(image(640, 360));
+    let target = images.add(crate::present::target_image(640, 360));
     commands.spawn((
         ShowCamera,
         Camera3d::default(),
@@ -160,12 +149,8 @@ fn resize(settings: Res<Settings>, target: Res<ShowTarget>, windows: Query<&Wind
     let Ok(window) = windows.single() else { return };
     // Menus are a little crisper than the game: half the pixel size, at least 2.
     let scale = show_scale(&settings);
-    let wanted = UVec2::new(window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
-    if images.get(&target.0).map(|i| i.size()) != Some(wanted)
-        && let Some(mut image) = images.get_mut(&target.0)
-    {
-        image.resize(Extent3d { width: wanted.x, height: wanted.y, depth_or_array_layers: 1 });
-    }
+    let size = UVec2::new(window.physical_width().div_ceil(scale), window.physical_height().div_ceil(scale));
+    crate::present::resize(&mut images, &target.0, size);
 }
 
 /// Centre and size of a model's parts, for framing.

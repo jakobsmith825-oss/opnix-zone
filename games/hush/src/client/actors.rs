@@ -3,11 +3,8 @@
 
 use super::{
     Play, eye::Eye,
-    fair::hash,
     beings,
     manner::{self, Mind, Seen},
-    puppet::{self, Hide, Puppet},
-    flesh::{Clay, Shape, Stain, v},
     models, steel,
     scene::{Lamp, v3},
 };
@@ -27,9 +24,12 @@ use bevy::{
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
 };
-use oz_client::art::{Art, Baked, MeshBuilder};
+use oz_engine::art::{Art, Baked, MeshBuilder};
 use oz_core::{model::{BlockModel, Paint as P}, worldgen::srgb_to_linear, rng::Rng};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
+use oz_engine::skeleton::{hide, Hide, Puppet};
+use oz_core::noise::hash3;
 
 /// Where the door in the air is kept among what lies about.
 const DOOR: usize = usize::MAX;
@@ -125,8 +125,8 @@ pub fn act(
             if foe.at.distance(hero) > 46.0 {
                 continue;
             }
-            let hide = cast.hides.entry(foe.kind).or_insert_with(|| puppet::hide(&beings::made(foe.kind), foe.kind.facts().body, &mut meshes, &mut bones));
-            let doll = Puppet::new(&mut commands, hide, &skin, &art);
+            let hide = cast.hides.entry(foe.kind).or_insert_with(|| hide(&beings::made(foe.kind), foe.kind.facts().body, &mut meshes, &mut bones));
+            let doll = Puppet::new(&mut commands, hide, &skin.0, &art);
             cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, glide: super::Glide::at(foe.at), at: foe.at, yaw: foe.yaw, glow: 0.0 });
             continue;
         }
@@ -180,8 +180,8 @@ pub fn act(
         a.glow += dt;
         if a.glow > 0.09 && foe.alive() && !under {
             a.glow = 0.0;
-            let high = hash((now * 100.0) as i32, foe.id as i32, 1) * foe.tall();
-            let around = v3(a.at, high) + Vec3::new(hash((now * 90.0) as i32, 5, 2) - 0.5, 0.0, hash((now * 80.0) as i32, 6, 3) - 0.5) * foe.wide() * 1.6;
+            let high = hash3((now * 100.0) as i32, foe.id as i32, 1) * foe.tall();
+            let around = v3(a.at, high) + Vec3::new(hash3((now * 90.0) as i32, 5, 2) - 0.5, 0.0, hash3((now * 80.0) as i32, 6, 3) - 0.5) * foe.wide() * 1.6;
             if foe.burn > 0.0 {
                 bits.ember(around);
             }
@@ -382,7 +382,7 @@ pub fn act(
         shines.0.push(Lamp { at: v3(f.at, 0.9), color: c, power: 0.7 * k, reach: f.radius * 2.6 + 2.0 });
         let n = (now * 60.0) as i32;
         for j in 0..2 {
-            let (a, r) = (hash(n, i as i32, j) * TAU, hash(n, i as i32, j + 7).sqrt() * f.radius);
+            let (a, r) = (hash3(n, i as i32, j) * TAU, hash3(n, i as i32, j + 7).sqrt() * f.radius);
             let spot = v3(f.at + Vec2::from_angle(a) * r, 0.1);
             if f.element == Element::Fire {
                 bits.ember(spot);

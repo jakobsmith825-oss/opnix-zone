@@ -7,7 +7,7 @@ import bevy_pbr::render::{
     mesh_view_bindings::view,
     pbr_bindings,
 };
-import oz_client::lean::{Skin, Seen, painted};
+import oz_engine::lean::{Skin, Seen, painted};
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var detail_maps: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var detail_sampler: sampler;

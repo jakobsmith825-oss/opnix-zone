@@ -13,7 +13,6 @@ use bevy::{
     mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh},
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::{RenderApp, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use std::sync::Arc;
@@ -22,18 +21,9 @@ pub struct LodPlugin;
 
 impl Plugin for LodPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Works>().init_resource::<Looked>();
+        app.init_resource::<Works>().init_resource::<Looked>().add_plugins(crate::frugal::FrugalPlugin);
         #[cfg(feature = "profile")]
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
-    }
-
-    /// Things change what they are made of here all the time, and Bevy 0.16 then loses count
-    /// of its indirect draws now and again, which is the end of the game. Said one by one they
-    /// are never miscounted.
-    fn finish(&self, app: &mut App) {
-        if let Some(mut can) = app.get_sub_app_mut(RenderApp).and_then(|r| r.world_mut().get_resource_mut::<GpuPreprocessingSupport>()) {
-            can.max_supported_mode = can.min(GpuPreprocessingMode::PreprocessingOnly);
-        }
     }
 }
 
@@ -107,6 +97,9 @@ impl Works {
     }
 }
 
+/// A mesh with fewer corners than this costs next to nothing as it is.
+const WORTH_COARSENING: usize = 240;
+
 /// Whatever has appeared gets its coarser versions, as soon as there are any.
 pub fn make(
     mut commands: Commands, mut works: ResMut<Works>, mut meshes: ResMut<Assets<Mesh>>, fresh: Query<(Entity, &Mesh3d), (Without<Fine>, Without<AsItIs>)>, all: Query<&Fine>, mut since: Local<u32>,
@@ -124,7 +117,8 @@ pub fn make(
             continue;
         }
         let Some(mesh) = meshes.get(&m.0) else { continue };
-        if mesh.count_vertices() < 240 {
+        // What is on the graphics card and nowhere else cannot be read, and stays as it is.
+        if mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).is_err() || mesh.count_vertices() < WORTH_COARSENING {
             commands.entity(e).insert((AsItIs, RenderLayers::layer(0)));
             continue;
         }

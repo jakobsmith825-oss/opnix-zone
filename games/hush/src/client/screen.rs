@@ -2,7 +2,6 @@
 
 use super::{
     Play,
-    canvas::*,
     eye::{Eye, on_sheet},
     icons,
     options::{Do, Options, Set},
@@ -19,8 +18,9 @@ use crate::{
     },
 };
 use bevy::prelude::*;
-use oz_client::present::Picture;
+use oz_engine::present::Picture;
 use oz_input::hands::Devices;
+use oz_engine::canvas::*;
 
 #[derive(Resource, Default)]
 pub struct Sheet {

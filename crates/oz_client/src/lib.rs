@@ -25,7 +25,6 @@ pub mod actors;
 pub mod ambient;
 #[cfg(feature = "audio")]
 pub mod announcer;
-pub mod art;
 #[cfg(feature = "audio")]
 pub mod audio;
 pub mod avatar;
@@ -33,7 +32,6 @@ pub mod bindings;
 pub mod bushes;
 pub mod career;
 pub mod chat;
-pub mod clipboard;
 mod comms;
 pub mod cover;
 pub mod debuglog;
@@ -52,22 +50,15 @@ pub mod launch;
 pub mod lighting;
 pub mod loadout;
 pub mod lobby;
-pub mod lean;
-pub mod lod;
 pub mod menu;
 pub mod naming;
 pub mod objectives;
 pub mod particles;
-pub mod pace;
-#[cfg(feature = "profile")]
-pub mod profile;
 pub mod predict;
-pub mod present;
 pub mod qol;
 pub mod props;
 pub mod punch;
 pub mod reconnect;
-pub mod retro;
 pub mod scene;
 pub mod settings;
 pub mod shop_ui;
@@ -75,19 +66,18 @@ pub mod showroom;
 pub mod spectate;
 pub mod dread;
 pub mod stations;
-pub mod surfaces;
 pub mod theater;
 pub mod tactical;
 pub mod tags;
-pub mod typeface;
 pub mod ui;
 pub mod view;
 mod weapon_upgrades;
-pub mod warmup;
 pub mod wreck;
 pub mod zombies_hud;
 
-use bevy::{prelude::*, window::PresentMode};
+use bevy::prelude::*;
+/// What every game shares, under the names it has always had here.
+pub use oz_engine::*;
 
 /// Client-side frame ordering, all of it after the simulation has run.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -102,43 +92,20 @@ pub struct ClientPlugin {
     pub title: String,
 }
 
-/// The engine's log goes to the debug log, and to the profiler if this was built with it.
-fn log_layer(app: &mut App) -> Option<bevy::log::BoxedLayer> {
-    #[cfg(feature = "profile")]
-    if let Some(clock) = profile::layer(app) {
-        return Some(clock);
-    }
-    debuglog::log_layer(app)
-}
-
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let settings = settings::Settings::load();
-        app.add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: self.title.clone(),
-                        resolution: frametime::window_size().into(),
-                        present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(ImagePlugin::default_nearest())
-                .set(bevy::log::LogPlugin { custom_layer: log_layer, ..default() }),
-        );
+        app.add_plugins(start::EnginePlugin { vsync: settings.vsync, log: debuglog::log_layer, ..start::EnginePlugin::new(self.title.clone()) });
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))
         .configure_sets(Update, ClientSet::Input.before(oz_sim::SimSet::Receive))
         .configure_sets(Update, ClientSet::Present.after(oz_sim::SimSet::Send))
         .add_plugins((
-            retro::RetroPlugin,
             input::InputPlugin,
             bindings::BindingsPlugin,
             reconnect::ReconnectPlugin,
             cover::CoverPlugin,
-            (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
+            (dread::DreadPlugin, particles::ParticlesPlugin),
             view::ViewPlugin,
             (scene::ScenePlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
@@ -165,7 +132,7 @@ impl Plugin for ClientPlugin {
             props::PropsPlugin,
             tactical::TacticalPlugin,
         ));
-        app.add_plugins((warmup::WarmupPlugin, devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
+        app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
         app.add_plugins(dizzy::DizzyPlugin);
         #[cfg(feature = "audio")]

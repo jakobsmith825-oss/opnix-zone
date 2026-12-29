@@ -8,7 +8,7 @@
 //! the price of three looks into a texture, however many lamps there are. It is worked out
 //! on another thread, and when a door opens the light comes through it over a moment.
 
-use super::{Play, eye::Eye, options::{Options, Set}, scene::{Lamp, Stage, across, fails, high, v3}, fair::noise};
+use super::{Play, eye::Eye, options::{Options, Set}, scene::{Lamp, Stage, across, fails, high, v3}, };
 use crate::sim::map::{CELL, Floor, Prop, Tile};
 use bevy::{
     asset::RenderAssetUsages,
@@ -18,6 +18,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
+use oz_core::noise::value3;
 
 /// Boxes to a cell, cells to the grid's side, boxes on each side, and layers from the ground up.
 const FINE: i32 = 4;
@@ -395,7 +396,7 @@ pub fn fall(
     // Every flame in the place breathes a little, together.
     if let Some((mut v, _)) = r.at.and_then(|e| volumes.get_mut(e).ok()) {
         let now = time.elapsed_secs();
-        v.intensity = if o.on(Set::Flash) { 1.0 + 0.10 * noise(Vec3::new(now * 2.6, 0.0, 3.0)) + 0.05 * noise(Vec3::new(now * 9.0, 7.0, 0.0)) } else { 1.0 };
+        v.intensity = if o.on(Set::Flash) { 1.0 + 0.10 * value3(Vec3::new(now * 2.6, 0.0, 3.0)) + 0.05 * value3(Vec3::new(now * 9.0, 7.0, 0.0)) } else { 1.0 };
     }
 }
 

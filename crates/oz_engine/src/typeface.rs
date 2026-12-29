@@ -4,8 +4,9 @@
 //! grids are turned into a real TrueType font - square pixels merged into
 //! runs, one rectangle contour per run - and swapped in as Bevy's default
 //! font, so every label in every screen uses it without naming it.
-//! Lower-case letters share the capitals: the game speaks in capitals.
+//! It is also what `crate::canvas` writes with. Lower-case letters share the capitals: the game speaks in capitals.
 
+#[cfg(feature = "ui")]
 use bevy::prelude::*;
 
 /// Glyphs: rows top to bottom; an optional eighth row hangs below the baseline.
@@ -120,7 +121,7 @@ fn glyph(rows: &[&str]) -> Glyph {
 }
 
 /// A TrueType file for the glyphs above.
-pub fn build() -> Vec<u8> {
+pub fn font_file() -> Vec<u8> {
     // Glyph 0 is .notdef (a hollow box), 1 is the space, then the drawn glyphs.
     let mut glyphs = vec![
         Glyph { advance: 600, rects: vec![(0, 0, 500, 100), (0, 600, 500, 700), (0, 100, 100, 600), (400, 100, 500, 600)] },
@@ -393,8 +394,11 @@ fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend(v.to_be_bytes());
 }
 
+/// For games whose words are Bevy's UI (`ui` in the features of this crate).
+#[cfg(feature = "ui")]
 pub struct TypefacePlugin;
 
+#[cfg(feature = "ui")]
 impl Plugin for TypefacePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, install);
@@ -402,8 +406,9 @@ impl Plugin for TypefacePlugin {
 }
 
 /// Puts the typeface where Bevy looks for its default font.
+#[cfg(feature = "ui")]
 fn install(mut fonts: ResMut<Assets<Font>>) {
-    if fonts.insert(Handle::<Font>::default().id(), Font::from_bytes(build())).is_err() {
+    if fonts.insert(Handle::<Font>::default().id(), Font::from_bytes(font_file())).is_err() {
         warn!("the game's own typeface could not be put in place of the default one");
     }
 }
@@ -414,7 +419,7 @@ mod tests {
 
     #[test]
     fn the_typeface_is_a_valid_font() {
-        let bytes = build();
+        let bytes = font_file();
         assert!(bytes.len() > 2000);
         assert!(ttf_parser::Face::parse(&bytes, 0).is_ok_and(|face| GLYPHS.iter().all(|(ch, _)| face.glyph_index(*ch).is_some())));
         // Every glyph is the same height on its grid.

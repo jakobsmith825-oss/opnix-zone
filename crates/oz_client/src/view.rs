@@ -7,13 +7,10 @@
 
 use crate::{ClientSet, lod::{self, Looked}, pace::Worth, present::{Picture, PresentOverPlugin}, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
-    asset::RenderAssetUsages,
     camera::{RenderTarget, visibility::VisibilitySystems},
     core_pipeline::tonemapping::Tonemapping,
-    image::ImageSampler,
     light::{NotShadowCaster, NotShadowReceiver, Skybox},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 use oz_core::arsenal::{Action, GunClass, ReloadStyle, SLOT_COUNT, SightLine, assemble_enhanced, resolve, sight_line};
@@ -190,7 +187,7 @@ impl Plugin for ViewPlugin {
             .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
             .add_systems(Startup, setup_presentation)
             .insert_resource(Worth::at(2))
-            .add_plugins((PresentOverPlugin, lod::LodPlugin))
+            .add_plugins(PresentOverPlugin)
             .add_systems(Update, resize_target)
             .add_systems(Update, weigh.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)))
             .add_systems(PostUpdate, (lod::make, lod::choose).chain().after(TransformSystems::Propagate).before(VisibilitySystems::CheckVisibility).run_if(in_state(MatchPhase::Active)))
@@ -252,17 +249,8 @@ fn camera_tour(
     }
 }
 
-/// A small texture a camera can draw to, shown again with hard-edged pixels.
-pub fn target_image(width: u32, height: u32) -> Image {
-    let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
-    image.sampler = ImageSampler::nearest();
-    image
-}
-
 fn setup_presentation(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let handle = images.add(target_image(426, 240));
+    let handle = images.add(crate::present::target_image(426, 240));
     commands.spawn((UiCamera, crate::present::over(1)));
     commands.insert_resource(WorldTarget(handle));
 }
@@ -289,13 +277,8 @@ fn resize_target(
     if (&picture.world, picture.each) != (&world, each) {
         (picture.world, picture.each) = (world, each);
     }
-    let (width, height) = (window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
-    let current = images.get(&target.0).map(|image| image.size());
-    if current != Some(UVec2::new(width, height))
-        && let Some(mut image) = images.get_mut(&target.0)
-    {
-        image.resize(Extent3d { width, height, depth_or_array_layers: 1 });
-    }
+    let size = UVec2::new(window.physical_width().div_ceil(scale), window.physical_height().div_ceil(scale));
+    crate::present::resize(&mut images, &target.0, size);
 }
 
 /// What the DETAIL setting asks for, or what this machine keeps up with, and from where the

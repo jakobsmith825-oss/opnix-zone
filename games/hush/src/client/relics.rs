@@ -2,12 +2,12 @@
 
 use super::{
     beings::{DRIED, bell, candle, remains},
-    flesh::{Clay, Shape, Stain, v},
     steel::{BRONZE, HAFT, IRON, LEATHER, ROPE, RUST, VOID},
 };
 use crate::sim::map::Prop;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
 
 const PLANK: Stain = Stain(0x35_26_1a, 0.52);
 const STONE: Stain = Stain(0x4c_4a_4c, 0.46);

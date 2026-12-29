@@ -30,12 +30,12 @@ impl Dice {
 
 /// A filter that gives low, band and high at once, and can be swept.
 #[derive(Clone, Copy, Default)]
-pub struct Sieve {
+pub struct Filter {
     a: f32,
     b: f32,
 }
 
-impl Sieve {
+impl Filter {
     pub fn run(&mut self, x: f32, hz: f32, q: f32) -> (f32, f32, f32) {
         let g = (PI * (hz / R).clamp(0.0002, 0.47)).tan();
         let k = 1.0 / q.max(0.3);
@@ -136,13 +136,13 @@ impl Tape {
 
     /// Air: noise heard through a gap that moves from one pitch to another.
     pub fn air(&mut self, at: f32, long: f32, hz: (f32, f32), q: f32, up: f32, half: f32, gain: f32) -> &mut Self {
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         self.put(at, long, |t, d| f.run(d.both(), slide(hz.0, hz.1, t / long), q).1 * pluck(t, up, half) * swell(t, long, 1e-3, 0.02) * gain * 1.6)
     }
 
     /// A swell of air: up to the middle, and past.
     pub fn whoosh(&mut self, at: f32, long: f32, hz: (f32, f32, f32), q: f32, peak: f32, gain: f32) -> &mut Self {
-        let (mut f, mut g) = (Sieve::default(), Sieve::default());
+        let (mut f, mut g) = (Filter::default(), Filter::default());
         self.put(at, long, |t, d| {
             let k = t / long;
             let c = if k < peak { slide(hz.0, hz.1, k / peak) } else { slide(hz.1, hz.2, (k - peak) / (1.0 - peak)) };
@@ -194,7 +194,7 @@ impl Tape {
             let k = self.dice.unit();
             let (f, h) = (slide(hz.0, hz.1, self.dice.unit()), self.dice.range(half.0, half.1));
             let g = self.dice.unit().powi(2) * gain;
-            let mut s = Sieve::default();
+            let mut s = Filter::default();
             self.put(at + k * long, h * 7.0, |t, d| s.run(if t < 0.0012 { 1.0 } else { d.both() * 0.6 }, f, 3.0).1 * pluck(t, 0.0003, h) * g * 1.8);
         }
         self
@@ -203,7 +203,7 @@ impl Tape {
     /// A saw or a few, through a filter: brass, engines, a drone.
     pub fn growl(&mut self, at: f32, long: f32, hz: (f32, f32), cut: (f32, f32), wide: f32, env: (f32, f32), gain: f32) -> &mut Self {
         let mut p = [0.0f32, 0.31, 0.67];
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         self.put(at, long, |t, _| {
             let k = t / long;
             let base = slide(hz.0, hz.1, k);
@@ -219,7 +219,7 @@ impl Tape {
 
     /// Something with a mouth.
     pub fn throat(&mut self, at: f32, long: f32, v: &Throat, up: f32, down: f32, gain: f32) -> &mut Self {
-        let mut hollows = [Sieve::default(); 4];
+        let mut hollows = [Filter::default(); 4];
         let (mut p, mut odd, mut wander, mut wob) = (0.0f32, false, 0.0f32, self.dice.unit());
         let start = self.dice.unit();
         self.put(at, long, |t, d| {
@@ -252,18 +252,18 @@ impl Tape {
     // ---- what is done to all of it ---
 
     pub fn low(&mut self, hz: f32) -> &mut Self {
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         self.s.iter_mut().for_each(|x| *x = f.run(*x, hz, 0.7).0);
         self
     }
     pub fn high(&mut self, hz: f32) -> &mut Self {
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         self.s.iter_mut().for_each(|x| *x = f.run(*x, hz, 0.7).2);
         self
     }
     /// Lifts what is near this pitch.
     pub fn lift(&mut self, hz: f32, q: f32, by: f32) -> &mut Self {
-        let mut f = Sieve::default();
+        let mut f = Filter::default();
         self.s.iter_mut().for_each(|x| *x += f.run(*x, hz, q).1 * by);
         self
     }

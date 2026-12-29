@@ -162,8 +162,7 @@ fn cracks(u: f32, v: f32, period: i32, seed: u32, width: f32) -> f32 {
 }
 
 fn smooth(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    crate::noise::smooth((x - edge0) / (edge1 - edge0))
 }
 
 /// Distance to the edge of a cell `(cell_u, cell_v)` wide, in cell units (0 at the edge,

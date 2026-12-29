@@ -2,6 +2,7 @@
 //! hits it takes and what share of a delver's life a blow of its costs, both at its own
 //! depth. So a rattlebone on the first floor and one far down are the same fight.
 
+pub use oz_core::body::Body;
 use super::arms::Element;
 use serde::{Deserialize, Serialize};
 
@@ -91,27 +92,6 @@ pub enum Able {
     Dodges,
     /// Sets the floor on fire.
     Kindles,
-}
-
-/// The shapes foes are built on (see `client::models`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Body {
-    /// Two arms, two legs, a head: everything that used to be somebody.
-    Man,
-    /// Long and thin, robed: no legs to be seen.
-    Robe,
-    /// On four legs.
-    Beast,
-    Moth,
-    /// A drifting light.
-    Wisp,
-    /// Broad, on many small legs, with a shell.
-    Crab,
-    Stag,
-    Chest,
-    /// Nothing much: a shape cut out of the dark.
-    Hole,
-    Child,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

@@ -1,12 +1,10 @@
 //! The heads of the living. A monster's face may be a lump with a hole in it; a person's
 //! is looked at from an arm's length for as long as they care to talk.
 
-use super::{
-    fair::noise,
-    flesh::{Clay, Shape, Stain, v},
-};
 use bevy::prelude::*;
 use std::f32::consts::PI;
+use oz_engine::sculpt::{Clay, Shape, Stain, v};
+use oz_core::noise::value3;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Cut {
@@ -181,12 +179,12 @@ fn marked(s: &mut Shape, l: &Look) {
     let stubble = l.beard > 0.0;
     s.paint(|p, _| {
         let line = 0.150 - p.z * 0.42;
-        if shorn && p.y > line.max(0.098) + noise(p * 160.0) * 0.004 && (p.x.abs() < 0.072 || p.z > 0.0) {
+        if shorn && p.y > line.max(0.098) + value3(p * 160.0) * 0.004 && (p.x.abs() < 0.072 || p.z > 0.0) {
             return (hair, 0.72);
         }
         let jaw = p.y < 0.062 - p.z.max(-0.09) * 0.10 && p.y > 0.0 && p.z < 0.012 && !(p.y > 0.036 && p.y < 0.054 && p.x.abs() < 0.024);
         if stubble && jaw {
-            return (beard, 0.50 + noise(p * 240.0) * 0.25);
+            return (beard, 0.50 + value3(p * 240.0) * 0.25);
         }
         (hair, 0.0)
     });
@@ -195,9 +193,9 @@ fn marked(s: &mut Shape, l: &Look) {
         s.paint(|p, _| {
             let (x, y) = (p.x.abs(), p.y);
             let on = p.z < 0.0 && match kind {
-                1 => (y - 0.108 + noise(p * 90.0) * 0.002).abs() < 0.0165,
+                1 => (y - 0.108 + value3(p * 90.0) * 0.002).abs() < 0.0165,
                 2 => (x - 0.031).abs() < 0.0065 && y > 0.030 && y < 0.104,
-                3 => p.x > noise(p * 60.0) * 0.004 && y > 0.0,
+                3 => p.x > value3(p * 60.0) * 0.004 && y > 0.0,
                 4 => x > 0.018 && y < 0.094 && y > 0.038 && ((y + x * 0.22) * 82.0).fract() < 0.52,
                 5 => (y > 0.140 && y < 0.182 && x < 0.004 + (0.182 - y) * 0.52) || (y > 0.133 && y <= 0.140 && x < 0.029) || (y > 0.124 && y < 0.133 && x < 0.005),
                 _ => y < 0.041 && y > -0.012 && (x * 105.0 + 0.5).fract() < 0.55 && x < 0.034,
@@ -342,7 +340,7 @@ fn lock(s: &mut Shape, root: Vec3, round: f32, down: f32, long: f32, thick: f32,
         for i in 1..=steps {
             let t = i as f32 / steps as f32;
             let coil = v((k * 5.0 + t * 15.0).cos(), 0.0, (k * 5.0 + t * 15.0).sin()) * curl * t.min(0.5);
-            let wave = coil + v(noise(v(k, t * 1.6, 0.0)), 0.0, noise(v(k, t * 1.6, 9.0))) * 0.022 * t;
+            let wave = coil + v(value3(v(k, t * 1.6, 0.0)), 0.0, value3(v(k, t * 1.6, 9.0))) * 0.022 * t;
             path.push((end + out * (0.010 * (t * PI).sin() - 0.006 * t) + wave - Vec3::Y * long * t, w * (1.0 - t).max(0.06).powf(0.55)));
         }
     }

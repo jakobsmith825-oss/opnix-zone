@@ -1,6 +1,6 @@
 //! Who plays the music: each instrument drawn once at a few pitches, and played from there.
 
-use super::tone::{AH, Dice, Mouth, OO, OH, RATE, Sieve, Tape, Throat, hertz, pluck, saw, swell};
+use crate::tone::{AH, Dice, Mouth, OO, OH, RATE, Filter, Tape, Throat, hertz, pluck, saw, swell};
 use std::{f32::consts::TAU, sync::Arc};
 
 /// A sound that has been made, and the note it was made at.
@@ -11,60 +11,66 @@ pub struct Sample {
     pub round: Option<(usize, usize)>,
 }
 
+/// Everyone who can play. Those from `Taiko` on are struck or blown and have no note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
-pub enum I {
+pub enum Instrument {
     Strings, Shiver, Cello, Bass, Viol, Choir, Child, Men, Organ, Reed, Brass, Glass, Drone, Saw,
     Piano, Box, Bell, Lute, Harp, Wail,
     Taiko, Frame, Heart, Stick, Bones, Anvil, Chain, Tick, Boom, Creak, Drip,
     Rise, Breath,
 }
 
-pub struct Manner {
+/// How an instrument behaves.
+pub struct Playing {
+    /// Sounds for as long as the note is held, rather than dying away by itself.
     pub holds: bool,
     pub tuned: bool,
+    /// Seconds to come in, and to let go.
     pub up: f32,
     pub down: f32,
+    /// How much of it goes to the room.
     pub wet: f32,
 }
 
-const ALL: [I; 33] = [
-    I::Strings, I::Shiver, I::Cello, I::Bass, I::Viol, I::Choir, I::Child, I::Men, I::Organ, I::Reed, I::Brass, I::Glass, I::Drone, I::Saw, I::Piano, I::Box, I::Bell, I::Lute, I::Harp, I::Wail,
-    I::Taiko, I::Frame, I::Heart, I::Stick, I::Bones, I::Anvil, I::Chain, I::Tick, I::Boom, I::Creak, I::Drip, I::Rise, I::Breath,
+const ALL: [Instrument; 33] = [
+    Instrument::Strings, Instrument::Shiver, Instrument::Cello, Instrument::Bass, Instrument::Viol, Instrument::Choir, Instrument::Child, Instrument::Men, Instrument::Organ, Instrument::Reed, Instrument::Brass, Instrument::Glass, Instrument::Drone, Instrument::Saw, Instrument::Piano, Instrument::Box, Instrument::Bell, Instrument::Lute, Instrument::Harp, Instrument::Wail,
+    Instrument::Taiko, Instrument::Frame, Instrument::Heart, Instrument::Stick, Instrument::Bones, Instrument::Anvil, Instrument::Chain, Instrument::Tick, Instrument::Boom, Instrument::Creak, Instrument::Drip, Instrument::Rise, Instrument::Breath,
 ];
 
-impl I {
-    pub fn manner(self) -> Manner {
-        let m = |holds, tuned, up, down, wet| Manner { holds, tuned, up, down, wet };
+impl Instrument {
+    pub fn playing(self) -> Playing {
+        let m = |holds, tuned, up, down, wet| Playing { holds, tuned, up, down, wet };
         match self {
-            I::Strings => m(true, true, 0.55, 1.1, 0.50),
-            I::Shiver => m(true, true, 0.20, 0.5, 0.45),
-            I::Cello | I::Viol => m(true, true, 0.10, 0.45, 0.50),
-            I::Bass => m(true, true, 0.06, 0.25, 0.25),
-            I::Choir | I::Men => m(true, true, 0.60, 1.3, 0.75),
-            I::Child => m(true, true, 0.14, 0.5, 0.85),
-            I::Organ => m(true, true, 0.05, 0.35, 0.70),
-            I::Reed => m(true, true, 0.12, 0.30, 0.30),
-            I::Brass => m(true, true, 0.07, 0.35, 0.40),
-            I::Glass => m(true, true, 1.2, 2.2, 0.80),
-            I::Drone => m(true, true, 1.6, 2.6, 0.35),
-            I::Saw => m(true, true, 0.02, 0.09, 0.15),
-            I::Piano | I::Lute => m(false, true, 0.0, 0.0, 0.40),
-            I::Box | I::Harp | I::Bell | I::Wail => m(false, true, 0.0, 0.0, 0.65),
-            I::Taiko | I::Boom | I::Frame => m(false, false, 0.0, 0.0, 0.30),
-            I::Heart => m(false, false, 0.0, 0.0, 0.08),
+            Instrument::Strings => m(true, true, 0.55, 1.1, 0.50),
+            Instrument::Shiver => m(true, true, 0.20, 0.5, 0.45),
+            Instrument::Cello | Instrument::Viol => m(true, true, 0.10, 0.45, 0.50),
+            Instrument::Bass => m(true, true, 0.06, 0.25, 0.25),
+            Instrument::Choir | Instrument::Men => m(true, true, 0.60, 1.3, 0.75),
+            Instrument::Child => m(true, true, 0.14, 0.5, 0.85),
+            Instrument::Organ => m(true, true, 0.05, 0.35, 0.70),
+            Instrument::Reed => m(true, true, 0.12, 0.30, 0.30),
+            Instrument::Brass => m(true, true, 0.07, 0.35, 0.40),
+            Instrument::Glass => m(true, true, 1.2, 2.2, 0.80),
+            Instrument::Drone => m(true, true, 1.6, 2.6, 0.35),
+            Instrument::Saw => m(true, true, 0.02, 0.09, 0.15),
+            Instrument::Piano | Instrument::Lute => m(false, true, 0.0, 0.0, 0.40),
+            Instrument::Box | Instrument::Harp | Instrument::Bell | Instrument::Wail => m(false, true, 0.0, 0.0, 0.65),
+            Instrument::Taiko | Instrument::Boom | Instrument::Frame => m(false, false, 0.0, 0.0, 0.30),
+            Instrument::Heart => m(false, false, 0.0, 0.0, 0.08),
             _ => m(false, false, 0.0, 0.0, 0.45),
         }
     }
 
     /// How loud each is let be. The low ones are felt before they are heard, and hide the rest.
+    /// What it is multiplied by to be as loud as the others.
     pub fn trim(self) -> f32 {
         match self {
-            I::Drone => 0.40,
-            I::Bass | I::Boom => 0.72,
-            I::Taiko | I::Heart => 0.80,
-            I::Saw | I::Tick | I::Anvil | I::Frame | I::Stick => 1.0,
-            I::Box | I::Harp | I::Bell => 1.35,
+            Instrument::Drone => 0.40,
+            Instrument::Bass | Instrument::Boom => 0.72,
+            Instrument::Taiko | Instrument::Heart => 0.80,
+            Instrument::Saw | Instrument::Tick | Instrument::Anvil | Instrument::Frame | Instrument::Stick => 1.0,
+            Instrument::Box | Instrument::Harp | Instrument::Bell => 1.35,
             _ => 1.65,
         }
     }
@@ -72,28 +78,28 @@ impl I {
     /// The notes it is drawn at.
     fn notes(self) -> &'static [f32] {
         match self {
-            I::Strings => &[43.0, 55.0, 67.0],
-            I::Shiver => &[50.0, 64.0, 76.0],
-            I::Cello => &[40.0, 52.0],
-            I::Bass => &[28.0, 38.0],
-            I::Viol => &[62.0, 74.0],
-            I::Choir => &[55.0, 65.0, 74.0],
-            I::Child => &[67.0, 76.0],
-            I::Men => &[36.0, 45.0],
-            I::Organ => &[36.0, 50.0, 64.0],
-            I::Reed => &[45.0, 57.0, 69.0],
-            I::Brass => &[34.0, 46.0],
-            I::Glass => &[60.0, 72.0],
-            I::Drone => &[26.0, 38.0],
-            I::Saw => &[28.0, 40.0],
-            I::Piano => &[33.0, 45.0, 57.0, 69.0],
-            I::Box => &[72.0, 84.0],
-            I::Bell => &[41.0, 58.0],
-            I::Lute => &[43.0, 55.0, 67.0],
-            I::Harp => &[55.0, 69.0],
-            I::Wail => &[57.0, 70.0],
+            Instrument::Strings => &[43.0, 55.0, 67.0],
+            Instrument::Shiver => &[50.0, 64.0, 76.0],
+            Instrument::Cello => &[40.0, 52.0],
+            Instrument::Bass => &[28.0, 38.0],
+            Instrument::Viol => &[62.0, 74.0],
+            Instrument::Choir => &[55.0, 65.0, 74.0],
+            Instrument::Child => &[67.0, 76.0],
+            Instrument::Men => &[36.0, 45.0],
+            Instrument::Organ => &[36.0, 50.0, 64.0],
+            Instrument::Reed => &[45.0, 57.0, 69.0],
+            Instrument::Brass => &[34.0, 46.0],
+            Instrument::Glass => &[60.0, 72.0],
+            Instrument::Drone => &[26.0, 38.0],
+            Instrument::Saw => &[28.0, 40.0],
+            Instrument::Piano => &[33.0, 45.0, 57.0, 69.0],
+            Instrument::Box => &[72.0, 84.0],
+            Instrument::Bell => &[41.0, 58.0],
+            Instrument::Lute => &[43.0, 55.0, 67.0],
+            Instrument::Harp => &[55.0, 69.0],
+            Instrument::Wail => &[57.0, 70.0],
             // More than one of these is another way of striking it.
-            I::Taiko | I::Frame | I::Stick | I::Bones | I::Anvil | I::Tick | I::Drip | I::Creak | I::Chain => &[0.0, 1.0, 2.0],
+            Instrument::Taiko | Instrument::Frame | Instrument::Stick | Instrument::Bones | Instrument::Anvil | Instrument::Tick | Instrument::Drip | Instrument::Creak | Instrument::Chain => &[0.0, 1.0, 2.0],
             _ => &[0.0],
         }
     }
@@ -107,7 +113,7 @@ pub struct Band {
 impl Band {
     /// Draws them all, as many at once as there are hands for it.
     pub fn gather(hands: usize) -> Self {
-        let jobs: Vec<(I, f32)> = ALL.iter().flat_map(|i| i.notes().iter().map(|n| (*i, *n))).collect();
+        let jobs: Vec<(Instrument, f32)> = ALL.iter().flat_map(|i| i.notes().iter().map(|n| (*i, *n))).collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let done = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|s| {
@@ -126,10 +132,12 @@ impl Band {
         Self { players }
     }
 
-    pub fn near(&self, who: I, note: f32) -> Option<&Arc<Sample>> {
+    /// The sample made nearest to this note.
+    pub fn near(&self, who: Instrument, note: f32) -> Option<&Arc<Sample>> {
         self.players[who as usize].iter().min_by(|a, b| (a.note - note).abs().total_cmp(&(b.note - note).abs()))
     }
 
+    /// Bytes of memory it takes.
     pub fn weigh(&self) -> usize {
         self.players.iter().flatten().map(|s| s.data.len() * 2).sum()
     }
@@ -141,8 +149,8 @@ fn bows(hz: f32, many: usize, cut: f32, breath: f32, tremble: f32, seed: u32) ->
     let r = RATE as f32;
     let mut d = Dice::new(seed ^ 77);
     let mut who: Vec<(f32, f32, f32, f32, f32)> = (0..many).map(|_| (d.unit(), d.both() * 0.0065, d.range(4.4, 6.2), d.unit(), 0.0)).collect();
-    let mut f = Sieve::default();
-    let mut g = Sieve::default();
+    let mut f = Filter::default();
+    let mut g = Filter::default();
     t.put(0.0, 4.2, |t, d| {
         let mut x = 0.0;
         for (p, off, rate, phase, wander) in &mut who {
@@ -187,24 +195,24 @@ fn struck(mut t: Tape, note: f32) -> Sample {
     Sample { data: t.done(0.8), note, round: None }
 }
 
-fn draw(who: I, note: f32) -> Sample {
+fn draw(who: Instrument, note: f32) -> Sample {
     let hz = hertz(note);
     let seed = who as u32 * 101 + note as u32 * 7 + 3;
     match who {
-        I::Strings => held(bows(hz, 7, (hz * 9.0).clamp(1500.0, 4200.0), 0.05, 0.0, seed), note),
-        I::Shiver => held(bows(hz, 6, (hz * 8.0).clamp(2200.0, 5200.0), 0.16, 5.5, seed), note),
-        I::Cello => held(bows(hz, 2, (hz * 12.0).min(3600.0), 0.10, 0.0, seed), note),
-        I::Bass => held(bows(hz, 3, 1300.0, 0.05, 0.0, seed), note),
-        I::Viol => {
+        Instrument::Strings => held(bows(hz, 7, (hz * 9.0).clamp(1500.0, 4200.0), 0.05, 0.0, seed), note),
+        Instrument::Shiver => held(bows(hz, 6, (hz * 8.0).clamp(2200.0, 5200.0), 0.16, 5.5, seed), note),
+        Instrument::Cello => held(bows(hz, 2, (hz * 12.0).min(3600.0), 0.10, 0.0, seed), note),
+        Instrument::Bass => held(bows(hz, 3, 1300.0, 0.05, 0.0, seed), note),
+        Instrument::Viol => {
             // On the edge of the string: mostly the air above the note.
             let mut t = bows(hz, 2, hz * 5.0, 0.34, 0.0, seed);
             t.high(hz * 0.9).lift(hz * 3.0, 6.0, 0.7);
             held(t, note)
         }
-        I::Choir => held(sing(hz, 8, AH, 0.92, 0.22, seed), note),
-        I::Men => held(sing(hz, 7, OH, 1.22, 0.12, seed), note),
-        I::Child => held(sing(hz, 1, OO, 0.76, 0.30, seed), note),
-        I::Organ => {
+        Instrument::Choir => held(sing(hz, 8, AH, 0.92, 0.22, seed), note),
+        Instrument::Men => held(sing(hz, 7, OH, 1.22, 0.12, seed), note),
+        Instrument::Child => held(sing(hz, 1, OO, 0.76, 0.30, seed), note),
+        Instrument::Organ => {
             let mut t = Tape::new(4.2, seed);
             for (k, g) in [(0.5f32, 0.5f32), (1.0, 1.0), (2.0, 0.6), (3.0, 0.34), (4.0, 0.30), (6.0, 0.14), (8.0, 0.12)] {
                 let off = 1.0 + t.dice.both() * 0.0016;
@@ -214,7 +222,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.air(0.0, 4.2, (hz * 4.0, hz * 4.0), 1.0, 0.01, 99.0, 0.10);
             held(t, note)
         }
-        I::Reed => {
+        Instrument::Reed => {
             // Two rows of reeds, one of them a little out, and a bellows that leaks.
             let mut t = Tape::new(4.2, seed);
             let (mut a, mut b, mut c) = (0.0f32, 0.3f32, 0.1f32);
@@ -233,7 +241,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.air(0.0, 4.2, (900.0, 900.0), 0.7, 0.01, 99.0, 0.10);
             held(t, note)
         }
-        I::Brass => {
+        Instrument::Brass => {
             let mut t = Tape::new(4.2, seed);
             for i in 0..4 {
                 let off = 1.0 + (i as f32 - 1.5) * 0.004;
@@ -242,7 +250,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.drive(1.6).low(2300.0).lift(420.0, 2.0, 0.5);
             held(t, note)
         }
-        I::Glass => {
+        Instrument::Glass => {
             let mut t = Tape::new(4.6, seed);
             for k in [1.0f32, 1.0041, 2.003, 2.76, 5.41] {
                 let (f, rate, ph) = (hz * k, t.dice.range(0.2, 0.9), t.dice.unit());
@@ -251,7 +259,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.air(0.0, 4.6, (hz * 2.0, hz * 2.0), 24.0, 0.01, 99.0, 0.30);
             held(t, note)
         }
-        I::Drone => {
+        Instrument::Drone => {
             let mut t = Tape::new(5.0, seed);
             t.growl(0.0, 5.0, (hz, hz), (620.0, 620.0), 0.005, (0.002, 0.002), 1.0);
             t.put(0.0, 5.0, |t, _| ((t * hz).fract() * TAU).sin() * 0.7);
@@ -259,13 +267,13 @@ fn draw(who: I, note: f32) -> Sample {
             t.drive(1.3);
             held(t, note)
         }
-        I::Saw => {
+        Instrument::Saw => {
             let mut t = Tape::new(3.0, seed);
             t.growl(0.0, 3.0, (hz, hz), (900.0, 900.0), 0.007, (0.002, 0.002), 1.0);
             t.drive(3.0).low(1300.0);
             held(t, note)
         }
-        I::Piano => {
+        Instrument::Piano => {
             // Felt on the hammers, and it has not been tuned since.
             let mut t = Tape::new(5.0, seed);
             let parts: Vec<(f32, f32, f32)> = (1..13).flat_map(|k| {
@@ -280,20 +288,20 @@ fn draw(who: I, note: f32) -> Sample {
             t.low(4200.0).lift(190.0, 1.5, 0.3);
             struck(t, note)
         }
-        I::Box => {
+        Instrument::Box => {
             let mut t = Tape::new(3.2, seed);
             t.ring(0.0, hz, &[(1.0, 1.0, 0.5), (1.003, 0.5, 0.6), (2.76, 0.10, 0.12), (5.40, 0.22, 0.05), (8.9, 0.10, 0.02)], 1.0);
             t.grains(0.0, 0.004, 3, (2500.0, 5000.0), (0.001, 0.003), 0.25);
             struck(t, note)
         }
-        I::Bell => {
+        Instrument::Bell => {
             // The hum, the prime, the sad third, the fifth, the name.
             let mut t = Tape::new(8.0, seed);
             t.ring(0.0, hz, &[(0.5, 0.75, 2.4), (0.501, 0.4, 2.4), (1.0, 0.7, 1.3), (1.005, 0.35, 1.2), (1.19, 0.8, 1.0), (1.196, 0.4, 0.9), (1.5, 0.4, 0.6), (2.0, 1.0, 0.8), (2.008, 0.5, 0.7), (2.52, 0.3, 0.35), (2.67, 0.25, 0.3), (3.01, 0.3, 0.22), (4.17, 0.25, 0.12), (5.43, 0.18, 0.07), (6.8, 0.15, 0.04)], 1.0);
             t.grains(0.0, 0.006, 5, (900.0, 4000.0), (0.002, 0.008), 0.5);
             struck(t, note)
         }
-        I::Lute => {
+        Instrument::Lute => {
             // A string is a delay that forgets.
             let mut t = Tape::new(2.6, seed);
             let n = (RATE as f32 / hz).round() as usize;
@@ -314,13 +322,13 @@ fn draw(who: I, note: f32) -> Sample {
             t.lift(210.0, 2.0, 0.6).lift(430.0, 3.0, 0.4).low(4200.0);
             struck(t, RATE as f32 / n as f32).tuned_by(note)
         }
-        I::Harp => {
+        Instrument::Harp => {
             let mut t = Tape::new(3.4, seed);
             let parts: Vec<(f32, f32, f32)> = (1..9).map(|k| { let k = k as f32; (k * (1.0 + 0.0002 * k * k), 1.0 / (k * k).powf(0.8), 0.55 / k.powf(0.8)) }).collect();
             t.ring(0.0, hz, &parts, 1.0);
             struck(t, note)
         }
-        I::Wail => {
+        Instrument::Wail => {
             // Bowed iron, with water in it: nothing in it stays where it is.
             let mut t = Tape::new(5.5, seed);
             for k in [1.0f32, 1.47, 2.09, 2.56, 3.34] {
@@ -335,28 +343,28 @@ fn draw(who: I, note: f32) -> Sample {
             t.air(0.0, 5.5, (hz * 3.0, hz * 2.0), 18.0, 1.2, 1.4, 0.5);
             struck(t, note)
         }
-        I::Taiko => {
+        Instrument::Taiko => {
             let mut t = Tape::new(2.0, seed);
             t.thump(0.0, (150.0 - note * 14.0, 46.0 + note * 5.0), 0.035, 0.17, 1.0).ring(0.0, 92.0 + note * 6.0, &[(1.0, 0.45, 0.10), (1.59, 0.3, 0.07), (2.14, 0.2, 0.05)], 1.0);
             t.air(0.0, 0.3, (700.0, 200.0), 0.8, 0.001, 0.03, 0.7).drive(1.5).room(0.5, 0.16);
             struck(t, note)
         }
-        I::Frame => {
+        Instrument::Frame => {
             let mut t = Tape::new(1.4, seed);
             t.thump(0.0, (210.0, 88.0 + note * 12.0), 0.016, 0.09, 0.9).air(0.0, 0.25, (1500.0, 700.0), 0.8, 0.001, 0.02, 0.6).room(0.4, 0.14);
             struck(t, note)
         }
-        I::Heart => {
+        Instrument::Heart => {
             let mut t = Tape::new(1.0, seed);
             t.thump(0.0, (78.0, 44.0), 0.03, 0.06, 1.0).thump(0.23, (68.0, 38.0), 0.03, 0.07, 0.75).low(190.0);
             struck(t, note)
         }
-        I::Stick => {
+        Instrument::Stick => {
             let mut t = Tape::new(0.7, seed);
             t.ring(0.0, 820.0 + note * 160.0, &[(1.0, 1.0, 0.018), (2.71, 0.5, 0.010), (0.52, 0.5, 0.022)], 1.0).air(0.0, 0.04, (3000.0, 1800.0), 1.0, 0.0005, 0.006, 0.6).room(0.35, 0.12);
             struck(t, note)
         }
-        I::Bones => {
+        Instrument::Bones => {
             let mut t = Tape::new(0.9, seed);
             for i in 0..5 {
                 let at = i as f32 * 0.03 + t.dice.unit() * 0.03;
@@ -366,12 +374,12 @@ fn draw(who: I, note: f32) -> Sample {
             t.room(0.4, 0.10);
             struck(t, note)
         }
-        I::Anvil => {
+        Instrument::Anvil => {
             let mut t = Tape::new(3.0, seed);
             t.ring(0.0, 1180.0 + note * 90.0, &[(1.0, 1.0, 0.30), (1.52, 0.6, 0.22), (2.41, 0.7, 0.18), (3.63, 0.5, 0.10), (0.41, 0.5, 0.07)], 0.8).air(0.0, 0.05, (5000.0, 2500.0), 0.8, 0.0004, 0.008, 0.9).room(0.7, 0.12);
             struck(t, note)
         }
-        I::Chain => {
+        Instrument::Chain => {
             let mut t = Tape::new(1.8, seed);
             for _ in 0..26 {
                 let (at, f, g) = (t.dice.unit().powf(1.4) * 0.9, t.dice.range(1400.0, 4600.0), t.dice.range(0.15, 0.6));
@@ -380,25 +388,25 @@ fn draw(who: I, note: f32) -> Sample {
             t.room(0.8, 0.14);
             struck(t, note)
         }
-        I::Tick => {
+        Instrument::Tick => {
             let mut t = Tape::new(0.5, seed);
             let f = [2350.0, 1780.0, 1330.0][note as usize % 3];
             t.ring(0.0, f, &[(1.0, 1.0, 0.006), (2.4, 0.5, 0.004), (0.24, 0.6, 0.014)], 1.0).room(0.5, 0.16);
             struck(t, note)
         }
-        I::Boom => {
+        Instrument::Boom => {
             let mut t = Tape::new(4.5, seed);
             t.thump(0.0, (120.0, 30.0), 0.09, 0.55, 1.0).growl(0.0, 2.4, (55.0, 42.0), (500.0, 80.0), 0.01, (0.003, 2.2), 0.6).air(0.0, 1.4, (420.0, 70.0), 0.7, 0.002, 0.2, 0.8).drive(1.8).room(1.6, 0.2);
             struck(t, note)
         }
-        I::Creak => {
+        Instrument::Creak => {
             let mut t = Tape::new(2.4, seed);
             let top = 180.0 + note * 60.0;
             t.throat(0.0, 2.2, &Throat { pitch: &[(0.0, 24.0), (0.9, 46.0), (1.5, 31.0), (2.2, 60.0)], mouths: &[(0.0, [top, top * 3.1, top * 7.0]), (2.2, [top * 1.5, top * 3.6, top * 8.0])], size: 1.0, rough: 0.6, air: 0.05, shake: (3.0, 0.10) }, 0.3, 0.6, 1.0);
             t.room(1.2, 0.2);
             struck(t, note)
         }
-        I::Drip => {
+        Instrument::Drip => {
             let mut t = Tape::new(1.6, seed);
             let f = 900.0 + note * 330.0;
             let mut p = 0.0f32;
@@ -406,7 +414,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.room(1.5, 0.3);
             struck(t, note)
         }
-        I::Rise => {
+        Instrument::Rise => {
             // A great cymbal, backwards.
             let mut t = Tape::new(3.6, seed);
             for _ in 0..34 {
@@ -416,7 +424,7 @@ fn draw(who: I, note: f32) -> Sample {
             t.air(0.0, 3.0, (6000.0, 900.0), 0.6, 0.002, 0.45, 0.8).turned();
             struck(t, note)
         }
-        I::Breath => {
+        Instrument::Breath => {
             let mut t = Tape::new(3.4, seed);
             t.whoosh(0.0, 1.5, (500.0, 1300.0, 900.0), 1.6, 0.7, 0.7).whoosh(1.6, 1.8, (900.0, 640.0, 300.0), 1.4, 0.2, 1.0).lift(1000.0, 3.0, 0.5).room(1.0, 0.1);
             struck(t, note)
@@ -455,7 +463,7 @@ mod tests {
     fn everyone_is_in_tune() {
         let band = Band::gather(4);
         // Bells, glass and bowed iron have notes of their own, and are meant to.
-        for who in ALL.into_iter().filter(|i| i.manner().tuned && !matches!(i, I::Wail | I::Glass | I::Bell)) {
+        for who in ALL.into_iter().filter(|i| i.playing().tuned && !matches!(i, Instrument::Wail | Instrument::Glass | Instrument::Bell)) {
             for s in &band.players[who as usize] {
                 let from = s.data.len() / 10;
                 let part: Vec<f32> = s.data[from..(from + 24_000).min(s.data.len())].iter().map(|x| f32::from(*x) / 32_768.0).collect();
