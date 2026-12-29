@@ -30,7 +30,6 @@ pub fn skin(tint: Tint) -> (Skin, [f32; 4]) {
     }
 }
 
-#[derive(Default)]
 pub struct Shape {
     pub pos: Vec<[f32; 3]>,
     pub nor: Vec<[f32; 3]>,
@@ -43,9 +42,16 @@ pub struct Shape {
     at: Transform,
 }
 
+/// White, not black: a tint of nothing would paint everything dark.
+impl Default for Shape {
+    fn default() -> Self {
+        Self { pos: Vec::new(), nor: Vec::new(), uv: Vec::new(), tan: Vec::new(), col: Vec::new(), idx: Vec::new(), tint: [1.0; 4], at: Transform::IDENTITY }
+    }
+}
+
 impl Shape {
     pub fn new() -> Self {
-        Self { tint: [1.0; 4], ..default() }
+        Self::default()
     }
 
     pub fn tint(&mut self, tint: [f32; 4]) -> &mut Self {
@@ -354,6 +360,13 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shapes_start_white() {
+        let mut s = Shape::default();
+        s.block(Vec3::ONE, 0.1);
+        assert!(s.col.iter().all(|c| *c == [1.0; 4]));
+    }
 
     #[test]
     fn every_part_has_a_sound_mesh() {
