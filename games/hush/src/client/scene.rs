@@ -45,6 +45,7 @@ pub struct Stage {
     all: Vec<Entity>,
     pub lamps: Vec<Lamp>,
     dressing: Vec<Baked>,
+    skull: Option<Baked>,
     relics: HashMap<String, Relic>,
     folk: HashMap<crate::data::story::Who, puppet::Hide>,
     homes: Vec<(Handle<Mesh>, Option<Handle<Mesh>>)>,
@@ -145,6 +146,8 @@ pub(super) struct Shaper<'a> {
     art: &'a Art,
     lit: MeshBuilder,
     glow: MeshBuilder,
+    /// Those who are kept in the walls.
+    skulls: Vec<Transform>,
 }
 
 impl Shaper<'_> {
@@ -313,11 +316,14 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
             }
             if r(1) < 0.36 {
                 // A shelf in the wall, and who is on it.
-                let mut n = m().cube(P::Screen, [0.0, 1.35, 0.0], [1.5, 0.62, 0.10]).cube(P::Slate, [0.0, 1.00, 0.06], [1.75, 0.10, 0.26]).cube(P::Slate, [0.0, 1.70, 0.06], [1.75, 0.10, 0.22]);
+                let n = m().cube(P::Slate, [0.0, 1.00, 0.06], [1.75, 0.10, 0.26]).cube(P::Slate, [0.0, 1.70, 0.06], [1.75, 0.10, 0.22]).cube(P::Rock, [-0.80, 1.35, 0.03], [0.12, 0.62, 0.16]).cube(P::Rock, [0.80, 1.35, 0.03], [0.12, 0.62, 0.16]);
+                let hole = place(0.06);
+                s.quad([[-0.75, 1.04], [0.75, 1.04], [0.75, 1.66], [-0.75, 1.66]].map(|[x, y]| hole.transform_point(Vec3::new(x, y, 0.0))), P::Dark, [0.10, 0.10, 0.02, 0.02]);
                 for i in 0..4 {
-                    let u = -0.55 + i as f32 * 0.36 + r(20 + i) * 0.1;
                     if r(30 + i) < 0.75 {
-                        n = n.shard(P::Bone, [u, 1.17, 0.12], [0.12, 0.13, 0.12]).cube(P::Dark, [u - 0.045, 1.18, 0.23], [0.05, 0.05, 0.03]).cube(P::Dark, [u + 0.045, 1.18, 0.23], [0.05, 0.05, 0.03]).cube(P::Bone, [u, 1.07, 0.17], [0.11, 0.05, 0.10]);
+                        let u = -0.55 + i as f32 * 0.36 + r(20 + i) * 0.1;
+                        let turn = Quat::from_rotation_y(std::f32::consts::PI + (r(40 + i) - 0.5) * 1.3) * Quat::from_rotation_z((r(50 + i) - 0.5) * 0.5);
+                        s.skulls.push(place(0.12) * Transform::from_xyz(u, 1.05, 0.10).with_rotation(turn));
                     }
                 }
                 s.model(&n, place(0.12));
@@ -579,7 +585,7 @@ pub fn build(
             // same every time one comes home, so they are only built once.
             if stage.homes.is_empty() {
                 for n in 0..=town::HOUSES.len() {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
                     match town::HOUSES.get(n) {
                         Some(h) => village::house(&mut s, &mut stage.home_lamps, *h, n as i32),
                         None => village::chapel(&mut s, &mut stage.home_lamps),
@@ -614,10 +620,16 @@ pub fn build(
             for e in stage.squares.remove(&(x, y)).unwrap_or_default() {
                 commands.entity(e).despawn();
             }
-            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
             let mut water = MeshBuilder::default();
             draw_square(&mut s, &mut water, floor, &stage.was, &st, x, y);
             let mut made = Vec::new();
+            for at in s.skulls.drain(..) {
+                let skull = stage.skull.get_or_insert_with(|| super::beings::kept().bake(&mut meshes));
+                let e = commands.spawn(at).id();
+                skin.spawn(&mut commands, e, skull, &art);
+                made.push(e);
+            }
             if !s.lit.is_empty() {
                 made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
             }
@@ -632,7 +644,7 @@ pub fn build(
                 // Cobbles and grass, in smaller squares, and only underfoot.
                 const PART: i32 = SQUARE / 2;
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new() };
                     for c in (0..PART * PART).map(|k| IVec2::new(x * SQUARE + i * PART + k % PART, y * SQUARE + j * PART + k / PART)) {
                         village::underfoot(&mut s, floor, c);
                     }

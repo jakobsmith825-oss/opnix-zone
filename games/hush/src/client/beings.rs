@@ -2118,6 +2118,11 @@ pub fn begin() {
     });
 }
 
+/// One of those on the shelves of the crypt.
+pub fn kept() -> Shape {
+    skull(OLD, Mouth::Open(0.012)).moved(Transform::from_xyz(0.0, 0.02, 0.0))
+}
+
 /// Loose skulls and bones, for a floor nobody sweeps.
 pub fn remains(n: u32) -> Shape {
     with(Shape::default(), |s| {
