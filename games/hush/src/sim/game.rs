@@ -12,6 +12,7 @@ use super::{
     town,
 };
 use crate::data::{
+    words::WORDS,
     arms::{Element, Path},
     foes::{Able, Kind, Missile},
     magic::Spell,
@@ -202,9 +203,6 @@ pub struct Friend {
     pub left: f32,
     pub wait: f32,
 }
-
-/// Things worth saying in a hurry.
-pub const WORDS: [&str; 10] = ["HELP ME!", "COME HERE", "WAIT", "GO ON", "BEHIND YOU!", "THANK YOU", "I NEED TONICS", "I HAVE THINGS TO SPARE", "GO BACK TO TOWN?", "WELL FOUGHT"];
 
 /// How many more foes there are on a floor for each friend, and how much more life each has.
 const MORE_FOES: f32 = 0.45;
@@ -796,7 +794,7 @@ impl Game {
     /// Something short, said out loud: everyone sees who said it and where.
     pub fn call_out(&mut self, word: usize) {
         let at = self.body.at;
-        self.fx.push(Fx::Ping { who: self.me, at, high: 2.35, word: WORDS[word % WORDS.len()].into() });
+        self.fx.push(Fx::Ping { who: self.me, at, high: 2.35, word: WORDS[word % WORDS.len()].says.into() });
         self.sound(Snd::HighBell);
     }
 

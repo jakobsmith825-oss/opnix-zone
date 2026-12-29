@@ -16,7 +16,7 @@ fn upright(body: Body) -> bool {
 }
 
 /// Fills `p` with one attitude. What has no knees to go down on does what it can.
-fn posture(p: &mut Pose, body: Body, which: Posture, now: f32) {
+pub(super) fn posture(p: &mut Pose, body: Body, which: Posture, now: f32) {
     let (slow, breath) = ((now * 0.8).sin(), (now * 1.5).sin());
     if !upright(body) {
         return creature(p, body, which, now);

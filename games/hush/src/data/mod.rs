@@ -20,3 +20,4 @@ pub mod regions;
 pub mod riddles;
 pub mod skills;
 pub mod story;
+pub mod words;

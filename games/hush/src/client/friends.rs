@@ -2,12 +2,12 @@
 
 use super::{
     actors::{Bits, Flesh, Shines},
-    beings::{self, Outfit}, manner,
+    beings::{self, Outfit}, manner, signs,
     scene::{Lamp, v3},
 };
 use crate::{
-    data::{arms::Path, foes::{Body, Omen}, people::Gesture},
-    sim::{Game, hero::Do, map::turn, party::Soul, works::ART_WIND},
+    data::{arms::Path, foes::{Body, Omen}, people::Gesture, words::{Sign, sign_of}},
+    sim::{Game, hero::Do, map::{toward, turn}, party::Soul, works::ART_WIND},
 };
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use oz_engine::art::Art;
@@ -52,7 +52,15 @@ struct Friend {
     bank: Vec2,
     hurt: f32,
     drip: f32,
+    /// How far into a run they were when they threw themselves down.
+    slid: f32,
+    ran: f32,
+    /// What they are saying with their hands, for how long, and at what.
+    says: Option<(Sign, f32, Vec2, f32)>,
 }
+
+/// How near one of them has to be for friends to carry their weapons as if they meant it.
+const READY_WITHIN: f32 = 14.0;
 
 #[derive(Resource, Default)]
 pub struct Friends {
@@ -92,7 +100,7 @@ pub fn walk(
                     (f.doll, f.fit) = (doll, fit);
                 }
                 None => {
-                    friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, bank: Vec2::ZERO, hurt: 9.0, drip: 0.0 });
+                    friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, bank: Vec2::ZERO, hurt: 9.0, drip: 0.0, slid: 0.0, ran: 0.0, says: None });
                 }
             }
             // What nobody wears any more is put away.
@@ -124,7 +132,14 @@ pub fn walk(
             f.bank += (to - f.bank) * (1.0 - (-6.0 * dt).exp());
         }
         f.side += (pace.dot(Vec2::new(-front.y, front.x)) - f.side) * ease;
-        let want = pose(f, o, step.length(), now);
+        for fx in &play.fx {
+            if let crate::sim::Fx::Ping { who, at, high, word } = fx && *who == o.id {
+                f.says = Some((sign_of(word), 0.0, *at, *high));
+            }
+        }
+        f.says = f.says.map(|(s, t, at, high)| (s, t + dt, at, high)).filter(|s| s.1 < signs::SIGN);
+        let ready = play.game.as_ref().is_some_and(|g| g.foes.iter().any(|e| e.awake() && e.alive() && !e.ally && e.at.distance(f.at) < READY_WITHIN));
+        let want = pose(f, o, ready, step.length(), now);
         // Struck: it goes through them.
         if o.body.since_hurt < f.hurt && o.body.since_hurt < 0.2 {
             let r = (now * 17.0).sin();
@@ -221,7 +236,7 @@ fn art_pose(p: &mut Pose, how: Gesture, gather: f32, said: bool, out: f32, now: 
     (p.plant, p.fast, p.firm) = (true, if said { 46.0 } else { 18.0 }, 0.8);
 }
 
-fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
+fn pose(f: &mut Friend, o: &Soul, ready: bool, gone: f32, now: f32) -> Pose {
     let b = &o.body;
     let seed = f32::from(o.id) * 1.9;
     let pace = (f.speed / 2.2).min(1.0);
@@ -264,6 +279,20 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
                 p.turn[j] = p.turn[j].lerp(full.turn[j], run);
             }
         }
+    }
+    if let Some((weapon, _)) = f.fit.weapon {
+        signs::carry(&mut p, weapon, f.fit.off.is_none() && !f.fit.lit, ready, breath, run);
+    }
+    if let Some((sign, t, at, high)) = f.says.filter(|_| matches!(b.now, Do::Stand)) {
+        let to = at - f.at;
+        signs::sign(&mut p, sign, t, turn(f.yaw, toward(to)).clamp(-1.6, 1.6), f32::atan2(high - 1.3, to.length().max(1.0)));
+    }
+    // What they had when they threw themselves down.
+    if !matches!(b.now, Do::Dodge { .. }) {
+        f.ran += (run - f.ran) * 0.3;
+        f.slid = 0.0;
+    } else if f.slid == 0.0 {
+        f.slid = f.ran.max(0.01);
     }
     // Quick enough that the legs are where they should be and not where they were.
     p.fast = 15.0 + run * 23.0;
@@ -318,6 +347,22 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
             }
             p.blend(&guard, after);
             (p.fast, p.firm) = (42.0, 0.85);
+        }
+        Do::Dodge { .. } if f.slid > 0.6 => {
+            // Out of a run: down on one hip, the other foot first, under whatever it was.
+            let k = smooth(b.t / 0.09) * (1.0 - smooth((b.t - crate::sim::hero::DODGE * 0.72) / (crate::sim::hero::DODGE * 0.28)));
+            let mut q = Pose { fast: 30.0, plant: true, ..Pose::default() };
+            q.leg(0, 1.55, 0.12, -0.10);
+            q.leg(1, 1.15, 2.05, 0.35);
+            q.set(HIPS, 0.42, -0.35, 0.10);
+            q.set(WAIST, 0.12, 0.15, 0.0);
+            q.set(CHEST, -0.20, 0.25, 0.0);
+            q.set(NECK, -0.25, 0.0, 0.0);
+            q.set(HEAD, -0.20, 0.0, 0.0);
+            q.arm(0, -0.75, 0.0, -0.45, 0.25, 0.6);
+            q.arm(1, 1.25, 0.0, 0.55, 0.60, -0.3);
+            p.blend(&q, k);
+            (p.plant, p.fast) = (true, 30.0);
         }
         Do::Dodge { way } => {
             // Low, and the way they are going.

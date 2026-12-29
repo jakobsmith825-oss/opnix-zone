@@ -638,9 +638,12 @@ impl Game {
         if !over && !mixed_in && self.night.t < 90.0 {
             return;
         }
-        for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id) && f.alive()) {
+        for f in self.foes.iter_mut().filter(|f| ids.contains(&f.id)) {
+            // Those who lie there as well: some of them get up again.
             (f.tame, f.quarrel) = (false, None);
-            f.wake();
+            if f.alive() {
+                f.wake();
+            }
         }
         self.banner("", if up.is_empty() { "NOBODY WON. THE CHEST IS STILL THERE." } else if mixed_in { "NOW THEY AGREE ABOUT SOMETHING." } else { "THERE IS A WINNER. IT HAS SEEN YOU." });
         self.end_strange();

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use super::{
-    game::{DoorAsk, WORDS, Fx, Game, STEP, Snd},
+    game::{DoorAsk, Fx, Game, STEP, Snd},
     save::{SLOTS, SPELLS_READY, Save},
 };
 use crate::data::{
@@ -958,7 +958,7 @@ impl Game {
             }
             Page::Words => {
                 v.title = "SAY".into();
-                v.rows = WORDS.iter().map(|w| row(*w)).collect();
+                v.rows = crate::data::words::WORDS.iter().map(|w| row(w.says)).collect();
                 v.detail = vec![("THEY SEE IT OVER YOUR HEAD, THROUGH WALLS.".into(), Tone::Dim)];
                 v.hint = "(A) SAY IT   (B) BACK".into();
             }

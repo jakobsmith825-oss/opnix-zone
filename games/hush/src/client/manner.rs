@@ -3,6 +3,7 @@
 
 mod nerves;
 mod show;
+mod moods;
 
 use oz_core::noise::{hash3, smooth};
 use oz_engine::skeleton::{ARM, CHEST, HEAD, HEM, HEM2, HIPS, JAW, LEG, NECK, Pose, Puppet, TAIL, TAIL2, WAIST, stride};
@@ -62,6 +63,9 @@ pub struct Mind {
     tic: nerves::Tic,
     /// The last blow it began, to be left hanging in.
     blow: Option<(Omen, usize)>,
+    /// Seconds since it noticed somebody.
+    noticed: f32,
+    awake: bool,
 }
 
 pub struct Seen {
@@ -71,6 +75,8 @@ pub struct Seen {
     pub gone: f32,
     pub speed: f32,
     pub hero: Vec2,
+    /// There is nobody left standing for it to mind.
+    pub won: bool,
     pub now: f32,
     pub dt: f32,
 }
@@ -229,6 +235,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
             p.add(HEAD, -0.22 * hang, 0.0, 0.0);
             p.fast = 8.0;
         }
+        State::Reel { t } if t > moods::KNEELS_FROM && !foe.kind.is_lord() => show::posture(&mut p, body, crate::data::lords::Posture::Kneel, s.now + seed),
         State::Reel { t } => {
             let sway = (s.now * 2.7 + seed).sin();
             p.fast = 9.0;
@@ -271,6 +278,20 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
             fall(&mut p, foe, body, fallen(foe, t), seed);
         },
         _ => {}
+    }
+
+    // It has noticed; or there is nothing left to notice.
+    if foe.awake() && !m.awake {
+        m.noticed = 0.0;
+    }
+    m.awake = foe.awake();
+    m.noticed += s.dt;
+    if !foe.stone && !foe.hidden && foe.alive() && !foe.kind.is_lord() && matches!(foe.state, State::Hunt | State::Idle) {
+        if s.won && far < moods::GLOATS_WITHIN {
+            moods::gloats(&mut p, body, how == Gait::Creep, foe.id, s.now + seed);
+        } else if foe.awake() {
+            moods::notices(&mut p, body, how, m.noticed, s.now + seed);
+        }
     }
 
     // However the body turns in a blow, the face stays on you.
@@ -479,6 +500,32 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
                 }
             };
             match (omen, which) {
+                (Omen::Diamond, 1 | 3) => {
+                    // The shoulder first, with everything behind it, and the arm shut across it.
+                    to(p, HIPS, [0.06, 0.55, 0.0], [-0.22, 0.70, 0.0]);
+                    to(p, WAIST, [-0.18, 0.30, 0.06], [-0.40, 0.20, 0.0]);
+                    to(p, CHEST, [-0.22, 0.35, 0.10], [-0.34, 0.25, -0.12]);
+                    to(p, NECK, [0.10, -0.45, 0.0], [0.30, -0.50, 0.0]);
+                    to(p, r, [0.45, 1.05, 0.10], [0.95, 1.20, 0.05]);
+                    to(p, r + 1, [1.95, 0.0, 0.0], [2.05, 0.0, 0.0]);
+                    to(p, l, [-0.30, 0.0, -0.40], [-0.85, 0.0, -0.45]);
+                    to(p, l + 1, [0.60, 0.0, 0.0], [0.25, 0.0, 0.0]);
+                    legs(&mut to, p, [0.55, 0.95, -0.40, 0.80], [1.05, 0.95, -0.80, 0.20]);
+                }
+                (Omen::Diamond, 2) => {
+                    // Both hands out for you, and the head comes after them.
+                    to(p, HIPS, [0.08, 0.0, 0.0], [-0.26, 0.0, 0.0]);
+                    to(p, WAIST, [0.16, 0.0, 0.0], [-0.42, 0.0, 0.0]);
+                    to(p, CHEST, [0.24, 0.0, 0.0], [-0.30, 0.0, 0.0]);
+                    to(p, NECK, [0.20, 0.0, 0.0], [0.55, 0.0, 0.0]);
+                    to(p, HEAD, [0.25, 0.0, 0.0], [0.30, 0.0, 0.0]);
+                    for (a, m) in [(l, -1.0), (r, 1.0)] {
+                        to(p, a, [0.35, 0.0, m * 0.85], [1.75, 0.0, m * 0.02]);
+                        to(p, a + 1, [1.85, 0.0, 0.0], [0.10, 0.0, 0.0]);
+                        to(p, a + 2, [-0.75, 0.0, 0.0], [0.55, 0.0, 0.0]);
+                    }
+                    legs(&mut to, p, [0.35, 0.80, -0.30, 0.85], [0.90, 0.80, -0.75, 0.20]);
+                }
                 (Omen::Diamond, _) => {
                     // Wound up on the back foot; then the whole length of it, at you.
                     to(p, HIPS, [0.05, -0.45, 0.0], [-0.16, 0.35, 0.0]);
@@ -490,6 +537,32 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
                     to(p, l, [1.25, 0.0, -0.10], [1.50, 0.0, 0.15]);
                     to(p, l + 1, [0.50, 0.0, 0.0], [0.10, 0.0, 0.0]);
                     legs(&mut to, p, [0.45, 0.70, -0.35, 0.75], [0.95, 0.85, -0.70, 0.25]);
+                }
+                (Omen::Triangle, 1 | 3) => {
+                    // Off the ground with its knees up, and down on one of them.
+                    let air = back * (1.0 - through);
+                    to(p, HIPS, [0.10, -0.20, 0.0], [-0.10, 0.10, 0.0]);
+                    to(p, WAIST, [0.22, -0.15, 0.0], [-0.40, 0.10, 0.0]);
+                    to(p, CHEST, [0.32, -0.25, 0.0], [-0.52, 0.20, 0.0]);
+                    to(p, r, [2.85, 0.0, 0.20], [0.55, 0.0, 0.0]);
+                    to(p, r + 1, [1.35, 0.0, 0.0], [0.10, 0.0, 0.0]);
+                    to(p, l, [1.60, 0.0, -0.55], [-0.55, 0.0, -0.70]);
+                    to(p, l + 1, [0.60, 0.0, 0.0], [0.30, 0.0, 0.0]);
+                    to(p, HEAD, [0.10, 0.0, 0.0], [0.55, 0.0, 0.0]);
+                    legs(&mut to, p, [1.05, 1.50, 0.55, 1.65], [1.35, 1.50, -0.10, 1.70]);
+                    p.shift.y += smooth((back - 0.45) / 0.55) * air * 0.55;
+                }
+                (Omen::Triangle, 2) => {
+                    // Wound right round on itself, and then all the way about.
+                    to(p, HIPS, [0.0, -0.85, 0.0], [-0.08, 0.95, 0.0]);
+                    to(p, WAIST, [-0.12, -0.50, 0.08], [-0.20, 0.55, 0.0]);
+                    to(p, CHEST, [-0.10, -0.65, 0.10], [-0.12, 0.70, -0.08]);
+                    to(p, NECK, [0.0, 0.70, 0.0], [0.10, -0.50, 0.0]);
+                    to(p, r, [1.20, -0.95, 0.50], [1.35, 0.60, 0.95]);
+                    to(p, r + 1, [1.60, 0.0, 0.0], [0.05, 0.0, 0.0]);
+                    to(p, l, [1.05, 0.0, -0.30], [1.10, 0.0, -1.25]);
+                    to(p, l + 1, [1.10, 0.0, 0.0], [0.10, 0.0, 0.0]);
+                    legs(&mut to, p, [0.55, 1.10, -0.30, 1.05], [0.75, 0.80, -0.60, 0.50]);
                 }
                 (Omen::Triangle, _) => {
                     // Up, both hands, as high as it goes. Then all of it down.
@@ -620,6 +693,15 @@ pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, thr
                 to(p, l + 2, [-0.90, 0.0, 0.0], [0.35, 0.0, 0.0]);
             }
             p.shift.y += 0.24 * through;
+        }
+        Body::Moth | Body::Wisp if which % 2 == 1 => {
+            // Over on one side, and round with the tail of it.
+            to(p, HIPS, [0.20, -0.60, 0.55], [-0.35, 0.85, -0.65]);
+            to(p, CHEST, [0.10, -0.35, 0.30], [-0.10, 0.45, -0.35]);
+            to(p, HEAD, [0.10, 0.55, 0.0], [0.10, -0.45, 0.0]);
+            to(p, TAIL, [0.25, 0.70, 0.0], [0.20, -1.05, 0.0]);
+            to(p, TAIL2, [0.20, 0.80, 0.0], [0.10, -1.20, 0.0]);
+            p.shift.y += 0.16 * back * (1.0 - through);
         }
         Body::Moth | Body::Wisp => {
             // It rears, and spreads, and drops on you.

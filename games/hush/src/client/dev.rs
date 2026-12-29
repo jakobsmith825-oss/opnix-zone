@@ -258,6 +258,25 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     let s = &mut *s;
     let every = |t: f32, gap: f32| (t / gap) as i32 != ((t - time.delta_secs()) / gap) as i32;
     match name {
+        // `friends:4:SAY`: each says something else with their hands. `won:3:GHOUL`: nobody is left to stop them.
+        "friends" if what == "SAY" && every(s.t, 1.6) => if let Some(g) = &mut play.game {
+            use crate::data::words::WORDS;
+            let round = (s.t / 1.6) as usize * 3;
+            for i in 0..g.others.len() {
+                let word = &WORDS[(round + i) % WORDS.len()];
+                g.fx.push(crate::sim::game::Fx::Ping { who: g.others[i].id, at: g.body.at, high: 1.6, word: word.says.into() });
+            }
+        },
+        "won" => if let Some(g) = &mut play.game {
+            g.dying = Some(0.0);
+        },
+        "slide" => {
+            press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyW));
+            press(&mut d, &mut s.held, Bind::Key(KeyCode::ShiftLeft));
+            if every(s.t, 1.5) {
+                press(&mut d, &mut s.held, Bind::Key(KeyCode::Space));
+            }
+        }
         "art" if every(s.t, 2.6) => {
             if let Some(g) = &mut play.game {
                 g.body.art = 1.0;
@@ -317,7 +336,9 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             // `strange:7:FEUD`: something that happens, happening now.
             use crate::sim::omen::Strange;
             place(g);
-            g.foes.clear();
+            if what != "KNEEL" {
+                g.foes.clear();
+            }
             g.befall(match what { "STAMPEDE" => Strange::Stampede, "KNEEL" => Strange::Kneel, "BESIDE" => Strange::Beside, "TOLL" => Strange::Toll, "BEARERS" => Strange::Bearers, _ => Strange::Feud });
             if let Some(at) = g.foes.first().map(|f| f.at).filter(|_| what != "BESIDE") {
                 let way = (0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8)).find(|w| g.floor.clear(at, at + *w * 5.0, 0.4)).unwrap_or(Vec2::Y);
@@ -439,7 +460,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 g.foes = vec![f];
             }
         }
-        "row" => {
+        "row" | "won" => {
             // Several, side by side and still: `row:floor:GHOUL+DROWNLING`.
             place(g);
             let kinds: Vec<Kind> = what.split('+').filter_map(|w| Kind::all().find(|k| k.facts().name.replace(' ', "") == w)).collect();

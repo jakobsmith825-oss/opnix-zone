@@ -25,6 +25,18 @@ pub(super) const TOGETHER: f32 = 1.35;
 
 pub const WALK: f32 = 4.5;
 pub const RUN: f32 = 6.9;
+/// How hard the feet grip when they are to go the other way.
+const TURNS_BACK: f32 = 20.0;
+/// Seconds from a walk to a full run.
+const INTO_A_RUN: f32 = 0.35;
+/// How fast a dodge sets off, and how it slows; and the same for one made out of a run, which goes
+/// lower and further.
+const DODGE_PACE: f32 = 12.5;
+const DODGE_SLOWS: f32 = 1.3;
+const SLIDE_PACE: f32 = 13.0;
+const SLIDE_SLOWS: f32 = 0.95;
+/// The share of a full run from which a dodge is a slide.
+const SLIDES_FROM: f32 = 0.6;
 /// Metres round a heavy blow that [`Perk::Quake`] shakes, and round a hit that [`Perk::Thunder`] burns.
 const QUAKE: f32 = 4.5;
 const THUNDER: f32 = 5.5;
@@ -141,6 +153,9 @@ pub struct Body {
     /// This blow is one, and what its wind-up is multiplied by.
     pub turned: bool,
     pub quick: f32,
+    /// How far into a run they are, 0..1; and that this dodge was made out of one.
+    pub stride: f32,
+    pub slides: bool,
     /// How much of the art is ready, 0..1.
     pub art: f32,
     /// Seconds left of being angry about having been hurt ([`Perk::Spite`]).
@@ -158,7 +173,7 @@ impl Body {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, winded: false, rose: None, max_life, max_spirit, max_breath,
             late: Input::default(), poised: false, now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
-            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, art: 0.0, spite: 0.0, within: false, asked: [9.0; ASKS], light_for: 0.0,
+            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, stride: 0.0, slides: false, art: 0.0, spite: 0.0, within: false, asked: [9.0; ASKS], light_for: 0.0,
         }
     }
 
@@ -543,6 +558,7 @@ impl Game {
             if self.spend(18.0 * self.sum.less(Perk::Nimble)) {
                 let side = if input.walk.length() > 0.25 { input.walk.normalize() } else { Vec2::new(0.0, -1.0) };
                 let way = ahead(self.body.yaw) * side.y + ahead(self.body.yaw).perp() * side.x;
+                self.body.slides = self.body.stride > SLIDES_FROM && side.y > 0.3;
                 self.body.begin(Do::Dodge { way });
                 self.body.blocking = false;
                 self.sound(Snd::Dodge);
@@ -662,16 +678,19 @@ impl Game {
         }
         let b = &self.body;
         let wet = self.floor.tile_at(b.at) == Tile::Water;
-        let speed = if running { RUN } else { WALK } * fast * share * if wet { 0.72 } else { 1.0 } * if b.rooted > 0.0 { 0.0 } else { 1.0 };
+        self.body.stride = if running { (self.body.stride + dt / INTO_A_RUN).min(1.0) } else { (self.body.stride - dt * 6.0).max(0.0) };
+        let b = &self.body;
+        let speed = (WALK + (RUN - WALK) * b.stride) * fast * share * if wet { 0.72 } else { 1.0 } * if b.rooted > 0.0 { 0.0 } else { 1.0 };
         let way = ahead(b.yaw);
         let wish = (way * input.walk.y + way.perp() * input.walk.x).clamp_length_max(1.0) * speed;
         let b = &mut self.body;
         if let Do::Dodge { way } = b.now {
             // Fast out, soft landing.
             let p = (b.t / DODGE).clamp(0.0, 1.0);
-            b.pace = way * 12.5 * (1.0 - p).powf(1.3) * if b.rooted > 0.0 { 0.0 } else { 1.0 };
+            let (pace, slows) = if b.slides { (SLIDE_PACE, SLIDE_SLOWS) } else { (DODGE_PACE, DODGE_SLOWS) };
+            b.pace = way * pace * (1.0 - p).powf(slows) * if b.rooted > 0.0 { 0.0 } else { 1.0 };
         } else {
-            let grip = if matches!(b.now, Do::Strike { .. }) { 6.0 } else if wish == Vec2::ZERO { 16.0 } else { 13.0 };
+            let grip = if matches!(b.now, Do::Strike { .. }) { 6.0 } else if wish == Vec2::ZERO { 16.0 } else if b.pace.dot(wish) < 0.0 { TURNS_BACK } else { 13.0 };
             b.pace += (wish - b.pace) * (1.0 - (-grip * dt).exp());
         }
         let from = b.at;

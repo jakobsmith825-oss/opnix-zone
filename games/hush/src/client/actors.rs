@@ -156,7 +156,7 @@ pub fn act(
         }
         // Hit, it is knocked where it stands, and the world waits a moment for it.
         let jolt = if still { (now * 90.0 + foe.id as f32).sin() * 0.05 * (1.0 - foe.struck * 8.0).max(0.0) } else { 0.0 };
-        let seen = Seen { at: a.at, yaw: a.yaw, gone, speed, hero, now, dt };
+        let seen = Seen { at: a.at, yaw: a.yaw, gone, speed, hero, won: game.dying.is_some() || game.down.is_some(), now, dt };
         let want = manner::want(foe, &mut a.mind, &mut a.doll, &seen);
         a.doll.drive(&want, dt, |e, to, turn| {
             if let Ok(mut t) = at.get_mut(e) {

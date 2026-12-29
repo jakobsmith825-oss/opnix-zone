@@ -74,6 +74,11 @@ pub struct Eye {
     wade: f32,
     punch: f32,
     sway: Vec2,
+    /// How fast it went forward a frame ago, and how much of the change is still in the hands.
+    went: f32,
+    heave: f32,
+    /// Seconds with nothing to do.
+    idle: f32,
     /// Which way it looked a frame ago: yaw, pitch.
     looked: Vec2,
     held: Option<super::beings::Outfit>,
@@ -93,6 +98,13 @@ pub struct Eye {
 const WIDE_SCREEN: f32 = 16.0 / 9.0;
 /// How far into a dodge the head is lowest.
 const DODGE_PEAK: f32 = 0.35;
+/// Seconds something takes to come into the hand.
+const FLOURISH: f32 = 0.46;
+/// Seconds of nothing to do before what is in the hand is looked at, how long that takes, and
+/// how often it is done.
+const IDLES_FROM: f32 = 7.0;
+const LOOKS_FOR: f32 = 3.4;
+const IDLES_EVERY: f32 = 16.0;
 
 #[derive(Component)]
 pub struct WorldEye;
@@ -166,8 +178,64 @@ fn rest(w: Weapon) -> Pose {
     }
 }
 
+/// How a weapon's own blows differ from the common one: how wide they go, how far ahead of the
+/// hand, how much the wrist turns over, and how high.
+struct Style {
+    wide: f32,
+    reach: f32,
+    wrist: f32,
+    lift: f32,
+}
+
+fn style(w: Weapon) -> Style {
+    let s = |wide, reach, wrist, lift| Style { wide, reach, wrist, lift };
+    match w {
+        // Close in, quick, all wrist.
+        Weapon::Dagger | Weapon::Hooks => s(0.72, 0.05, 1.25, 0.05),
+        Weapon::Shortsword => s(0.86, 0.02, 1.10, 0.02),
+        // From the fingers, at arm's length.
+        Weapon::Rapier => s(0.66, -0.12, 0.80, 0.04),
+        // Heads that want to go on: wide, low, and slow to turn.
+        Weapon::Axe | Weapon::Mace | Weapon::Flail => s(1.12, 0.03, 0.85, -0.03),
+        Weapon::Greatblade | Weapon::Scythe | Weapon::Maul => s(1.18, -0.04, 1.0, -0.05),
+        _ => s(1.0, 0.0, 1.0, 0.0),
+    }
+}
+
+/// How something comes into the hand, `t` seconds after it was asked for.
+fn flourish(w: Weapon, t: f32) -> Pose {
+    let k = (t / FLOURISH).clamp(0.0, 1.0);
+    let (ease, over) = (1.0 - (1.0 - k).powi(3), (k * PI).sin());
+    match w {
+        // Once round the finger, and caught.
+        Weapon::Dagger | Weapon::Hooks | Weapon::Shortsword => pose(-0.04 * over, 0.06 * over, 0.0, 0.0, (ease - 1.0) * 360.0, 0.0),
+        // Up before the face, and out.
+        Weapon::Sword | Weapon::Rapier => pose(-0.22 * over, 0.12 * over, 0.08 * over, 10.0 * over, 34.0 * over, 70.0 * over),
+        // Rolled over in the palm.
+        Weapon::Axe | Weapon::Mace | Weapon::Handbell => pose(0.0, 0.05 * over, 0.0, -14.0 * over, 18.0 * over, (1.0 - ease) * 180.0),
+        // Let hang, and swung up once.
+        Weapon::Flail | Weapon::Lantern => pose(0.02 * over, -0.05 * over, 0.04 * over, 0.0, -46.0 * over, 0.0),
+        // A turn from end to end.
+        Weapon::Staff | Weapon::Spear => pose(-0.10 * over, 0.05 * over, 0.0, (1.0 - ease) * -150.0, 20.0 * over, 0.0),
+        // Heaved up, and it wants to go on past.
+        _ => pose(0.03 * over, -0.09 * over, 0.06 * over, 12.0 * over, -26.0 * over, 10.0 * over),
+    }
+}
+
 /// Drawn back, where it lands, and where it ends.
 fn blow(path: Path, w: Weapon) -> [Pose; 3] {
+    let own = style(w);
+    let mut all = usual_blow(path, w);
+    if path != Path::Shot {
+        for p in &mut all {
+            p.at = Vec3::new(p.at.x * own.wide, p.at.y + own.lift, p.at.z + own.reach);
+            p.turn.z *= own.wrist;
+        }
+    }
+    all
+}
+
+fn usual_blow(path: Path, w: Weapon) -> [Pose; 3] {
     let long = if matches!(w, Weapon::Greatblade | Weapon::Scythe | Weapon::Maul | Weapon::Halberd) { 1.0 } else { 0.0 };
     match path {
         Path::Right => [pose(0.60, -0.10, -0.42, -72.0 - long * 14.0, 26.0, -70.0), pose(0.10, -0.16, -0.72, 6.0, 4.0, -88.0), pose(-0.44, -0.26, -0.48, 86.0, -10.0, -98.0)],
@@ -192,7 +260,14 @@ fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
     let draw = wind * 0.58;
     if t < draw {
         let k = 1.0 - (1.0 - t / draw).powi(3);
-        return home.to(back, k);
+        let mut p = home.to(back, k);
+        if w == Weapon::Flail {
+            // Its head goes once round on the way.
+            let a = (1.0 - t / draw) * TAU;
+            p.at += Vec3::new(a.sin() * 0.07, (1.0 - a.cos()) * 0.04, 0.0);
+            p.turn.z += a.to_degrees();
+        }
+        return p;
     }
     if t < wind {
         let k = (t - draw) / (wind - draw);
@@ -453,7 +528,12 @@ pub fn see(
         // Quick away, and slower to settle.
         let k = done / crate::sim::hero::DODGE;
         let k = if k < DODGE_PEAK { (k / DODGE_PEAK * PI / 2.0).sin() } else { ((k - DODGE_PEAK) / (1.0 - DODGE_PEAK) * PI / 2.0).cos().max(0.0) };
-        high -= 0.28 * k;
+        // A slide goes nearly to the floor, and stays there longer.
+        let k = if b.slides { smooth(done / 0.10) * (1.0 - smooth((done / crate::sim::hero::DODGE - 0.62) / 0.38)) } else { k };
+        high -= if b.slides { 0.80 } else { 0.28 } * k;
+        if b.slides {
+            roll += 0.05 * k;
+        }
         lean -= way.dot(side) * 0.07 * k;
         rush = k * 3.0;
         dip = -way.dot(ahead(b.yaw)) * 0.05 * k;
@@ -539,6 +619,15 @@ pub fn see(
         l.intensity = if lit { 150_000.0 * flick } else if town { 40_000.0 } else { 700.0 };
     }
 
+    // Setting off, and pulling up: the hands are late for both.
+    let went = b.pace.dot(ahead(b.yaw));
+    if dt > 0.0 && !held {
+        eye.heave += (went - eye.went).clamp(-1.5, 1.5) * 0.16;
+        eye.idle = if matches!(b.now, Do::Stand) && speed < 0.2 && !b.blocking && (Vec2::new(eye.yaw, eye.pitch) - eye.looked).length() < 0.002 && b.since_blow > 1.0 { eye.idle + dt } else { 0.0 };
+    }
+    eye.went = went;
+    eye.heave *= (-7.5 * dt).exp();
+
     // The hands.
     show(&mut hands, !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - crate::data::lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
     let w = game.weapon();
@@ -614,8 +703,21 @@ pub fn see(
         Do::Stagger { .. } => hand = pose(0.52, -0.56, -0.44, -20.0, 30.0, -30.0),
         _ => {}
     }
-    if b.swapped < 0.26 {
-        hand.at.y -= (1.0 - b.swapped / 0.26) * 0.7;
+    if b.swapped < FLOURISH {
+        hand.at.y -= (1.0 - (b.swapped / 0.26).min(1.0)) * 0.7;
+        if matches!(b.now, Do::Stand) && !b.blocking {
+            let own = flourish(w, b.swapped);
+            hand = Pose { at: hand.at + own.at, turn: hand.turn + own.turn };
+            quick = 60.0;
+        }
+    }
+    if eye.idle > IDLES_FROM {
+        // Nothing to do: it is turned over and looked at, and put back.
+        let t = (eye.idle - IDLES_FROM) % IDLES_EVERY;
+        let k = smooth(t / 0.7) * (1.0 - smooth((t - LOOKS_FOR + 0.7) / 0.7));
+        let over = smooth((t - 1.1) / 0.5) * (1.0 - smooth((t - 2.3) / 0.5));
+        hand = hand.to(pose(0.12, -0.20, -0.60, 62.0, 26.0, -30.0 + over * 150.0), k);
+        quick = 9.0;
     }
     if eye.run > 0.01 && matches!(b.now, Do::Stand) {
         // Carried across and out of the way, and swung with the other foot.
@@ -634,6 +736,7 @@ pub fn see(
     eye.sway += (pull - eye.sway) * (1.0 - (-11.0 * dt).exp());
     let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006 + eye.sway.y, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
     let pump = (step).sin() * eye.run * (0.35 + 0.65 * o.part(Set::Bob));
+    let idle = idle + Vec3::new(0.0, -eye.heave.abs() * 0.035, eye.heave * 0.075);
     let drive = |k: f32| Vec3::new(-k.abs() * 0.020, k * 0.050, -k * 0.085);
     // Held in what it hit, shivering, and then thrown a little back the way it came.
     let shiver = if game.hitstop > 0.0 { (now * 170.0).sin() * 0.010 * eye.jar } else { 0.0 };
