@@ -58,7 +58,7 @@ fn push(draft: &mut String, c: char) {
 
 /// Keyboard typing on the name screen. Enter keeps the name (and is taken away from the
 /// on-screen keyboard, which would otherwise also type the letter under the cursor).
-fn type_name(mut keys: EventReader<KeyboardInput>, screen: Res<Screen>, mut edit: ResMut<NameEdit>, mut controls: ResMut<Controls>, mut acts: EventWriter<ActEvent>, mut dirty: ResMut<UiDirty>) {
+fn type_name(mut keys: MessageReader<KeyboardInput>, screen: Res<Screen>, mut edit: ResMut<NameEdit>, mut controls: ResMut<Controls>, mut acts: MessageWriter<ActEvent>, mut dirty: ResMut<UiDirty>) {
     if *screen != Screen::Name {
         keys.clear();
         return;
@@ -83,14 +83,14 @@ fn type_name(mut keys: EventReader<KeyboardInput>, screen: Res<Screen>, mut edit
 
 #[allow(clippy::too_many_arguments)]
 fn name_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut edit: ResMut<NameEdit>,
     mut settings: ResMut<Settings>,
     mut dirty: ResMut<UiDirty>,
     players: Query<&Player, With<LocalPlayer>>,
     observer: Option<Res<LocalObserver>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut request: ResMut<FocusRequest>,
 ) {
     for ActEvent(act) in events.read() {
@@ -136,7 +136,7 @@ pub fn build_name(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Scree
     ui::root(&mut commands, 0.7).with_children(|root| {
         ui::label(root, "YOUR NAME", 34.0, ui::TEXT);
         root.spawn(ui::panel(660.0)).with_children(|panel| {
-            panel.spawn((Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor(ui::ACCENT), BackgroundColor(Color::srgba(0.0, 0.02, 0.04, 0.9)))).with_children(|field| {
+            panel.spawn((Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor::all(ui::ACCENT), BackgroundColor(Color::srgba(0.0, 0.02, 0.04, 0.9)))).with_children(|field| {
                 let cursor = if edit.draft.len() < NAME_MAX { "_" } else { "" };
                 ui::label(field, format!("{}{cursor}", edit.draft), 30.0, ui::GOOD);
             });

@@ -8,7 +8,7 @@ use crate::{
     scene::{self, Bench, Kit, Stage},
     shapes::Shape,
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_brick::{
     build::{Build, Part, Source},
     level::{Block, Ground, Level, Place},

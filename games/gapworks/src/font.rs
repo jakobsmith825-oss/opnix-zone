@@ -1,7 +1,7 @@
 //! Gapworks' own typeface: round-ended strokes, like bent wire. Stickers use the same strokes.
 
 use bevy::prelude::*;
-use oz_client::typeface::{Glyph, pack};
+use oz_core::ttf::{self, Glyph};
 use std::f32::consts::TAU;
 
 /// Strokes on a grid 7 high (capitals). Points are "x,y"; "(cx,cy,rx,ry,from,to)" is an arc in
@@ -144,7 +144,7 @@ pub fn strokes(c: char) -> Option<Vec<Vec<Vec2>>> {
 
 pub fn build() -> Vec<u8> {
     const HALF: f32 = 0.5;
-    let glyphs = GLYPHS.iter().map(|(_, text)| {
+    let drawn = GLYPHS.iter().map(|(_, text)| {
         let mut outlines = Vec::new();
         let mut right = 0.0_f32;
         for stroke in path(text) {
@@ -161,16 +161,19 @@ pub fn build() -> Vec<u8> {
                 }).collect());
             }
         }
-        Glyph { advance: ((right + 1.05) * 100.0) as u16, outlines }
-    }).collect();
-    pack("Gapworks Wire", 300, glyphs, GLYPHS.iter().enumerate().map(|(i, g)| (g.0, i as u16)).collect())
+        Glyph { advance: ((right + 1.05) * 100.0) as u16, contours: outlines }
+    });
+    // What missing characters show (a hollow box), the space, and then the drawn ones.
+    let mut glyphs = vec![Glyph::from_rects(600, &[(0, 0, 500, 100), (0, 600, 500, 700), (0, 100, 100, 600), (400, 100, 500, 600)]), Glyph::from_rects(300, &[])];
+    glyphs.extend(drawn);
+    let mut map: Vec<(u16, u16)> = vec![(32, 1), (0xA0, 1)];
+    map.extend(GLYPHS.iter().enumerate().map(|(i, g)| (g.0 as u16, i as u16 + 2)));
+    ttf::build("Gapworks Wire", &glyphs, map)
 }
 
 /// Puts the typeface where Bevy looks for its default font.
 pub fn install(mut fonts: ResMut<Assets<Font>>) {
-    if let Ok(font) = Font::try_from_bytes(build()) {
-        fonts.insert(Handle::<Font>::default().id(), font);
-    }
+    let _ = fonts.insert(Handle::<Font>::default().id(), Font::from_bytes(build()));
 }
 
 #[cfg(test)]
@@ -179,7 +182,9 @@ mod tests {
 
     #[test]
     fn the_typeface_is_a_valid_font_with_every_printable_character() {
-        assert!(Font::try_from_bytes(build()).is_ok());
+        let mut fonts = bevy::text::FontCx::default();
+        let families = fonts.collection.register_fonts(build().into(), None);
+        assert!(families.len() == 1 && !families[0].1.is_empty());
         for c in '!'..='~' {
             assert!(strokes(c).is_some(), "{c} is missing");
         }

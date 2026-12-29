@@ -247,13 +247,13 @@ pub(super) fn make() -> Vec<Level> {
             .planks(10, 10.0, [OAK, WALNUT]).coins(&[[16.0, 2.0, 0.0]]).road(24.0).gap(8.0).road(26.0).gap(9.0).coins(&[[4.5, 3.0, 0.0]]).road(36.0).check()
             .bumps(6, 1.2, 6.5, G::Wood, WALNUT).of(G::Stone, STONE).rocks(38.0, 1.2, G::Stone, 0x86806f).coins(&[[20.0, 3.4, 0.0]]).slope(24.0, 6.0, G::Wood, OAK).road(18.0).check()
             .of(G::Wood, PINE).windy(40.0, 11.0).gap(8.0).up(-2.0).road(36.0).rollers(4, 1.6).coins(&[[14.0, 3.0, 0.0]]).road(30.0).planks(10, 8.0, [OAK, PINE]).road(24.0).check()
-            .stairs(4, 1.0, 10.0).hammer(4.0, STONE).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).up(-3.0).road(36.0).rocks(30.0, 1.0, G::Stone, STONE).coins(&[[16.0, 3.0, 0.0]]).road(10.0).gap(8.0).flag(30, 40.0),
+            .stairs(4, 1.0, 10.0).hammer(4.0, STONE).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).up(-3.0).road(36.0).rocks(30.0, 1.0, G::Stone, STONE).coins(&[[16.0, 3.0, 0.0]]).road(10.0).gap(8.0).flag(19, 50.0),
         Trip::new("The Grand Tour", P::Bedroom, "Where it all began, and then every room there is. Bring sandwiches.", "By now you know everything there is to know. Use all of it.", G::Wood, OAK)
             .gap(6.0).road(34.0).stairs(3, 1.1, 10.0).coins(&[[15.0, 2.0, 8.0]]).road(10.0).gap(8.0).road(36.0).check()
             .slope(26.0, -3.3, G::Paper, RED).bumps(5, 1.0, 7.0, G::Plastic, BLUE).coins(&[[17.0, 3.4, 0.0]]).road(12.0).into(P::Kitchen).of(G::Tile, WHITE).paved(36.0, G::Slippery, ICE).belt(26.0, -7.0).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).road(30.0).check()
             .low(36.0, 9.5, 0x6f8f8a).press(3.0, RED).slope(26.0, 7.0, G::Wood, PINE).road(16.0).planks(8, 8.0, [PINE, OAK]).coins(&[[12.0, 2.0, 0.0]]).road(24.0).check()
             .into(P::LivingRoom).of(G::Carpet, 0x8a5a66).bumps(4, 1.2, 9.0, G::Fabric, 0x7fa37a).litter(34.0, 1.2, &toys).gap(9.0).coins(&[[4.5, 3.0, 0.0]]).up(-3.0).road(36.0).gate(YELLOW).check()
             .into(P::Party).of(G::Fabric, 0xe58aa8).stairs(5, 1.0, 7.0).coins(&[[17.0, 2.0, -8.0]]).road(10.0).hammer(4.4, 0x7c5aa6).belt(30.0, 10.0).road(14.0).gap(8.0).up(-2.0).road(38.0).check()
-            .into(P::Mall).of(G::Tile, TILE).windy(40.0, 11.0).rocks(34.0, 0.9, G::Glass, 0xa8c8d0).coins(&[[18.0, 3.0, 0.0]]).slope(28.0, 9.0, G::Rubber, DARK).road(20.0).gap(8.0).up(-4.0).road(20.0).coins(&[[10.0, 2.0, 0.0], [16.0, 2.0, 0.0]]).flag(18, 70.0),
+            .into(P::Mall).of(G::Tile, TILE).windy(40.0, 11.0).rocks(34.0, 0.9, G::Glass, 0xa8c8d0).coins(&[[18.0, 3.0, 0.0]]).slope(28.0, 9.0, G::Rubber, DARK).road(20.0).gap(8.0).up(-4.0).road(20.0).coins(&[[10.0, 2.0, 0.0], [16.0, 2.0, 0.0]]).flag(18, 95.0),
     ]
 }

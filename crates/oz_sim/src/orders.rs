@@ -25,7 +25,7 @@ const MAX_STRUCTURES: usize = 120;
 
 #[allow(clippy::too_many_arguments)]
 pub fn process_commands(
-    mut events: EventReader<CommandEvent>,
+    mut events: MessageReader<CommandEvent>,
     content: Res<Content>,
     map: Res<Map>,
     statics: Res<crate::session::Statics>,
@@ -37,11 +37,11 @@ pub fn process_commands(
     solids: Query<(Entity, &Transform, &Solid)>,
     structures: Query<&Structure>,
     ores: Query<(Entity, &Transform), With<OreNode>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     for event in events.read() {
         let id = event.player;
-        let deny = |fx: &mut EventWriter<FxEvent>, why: &str| {
+        let deny = |fx: &mut MessageWriter<FxEvent>, why: &str| {
             fx.write(FxEvent::tell(id, why));
             fx.write(FxEvent::Cue { to: id, sfx: Sfx::UiDeny });
         };

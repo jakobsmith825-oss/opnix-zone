@@ -13,6 +13,7 @@ use oz_core::kit::gun;
 use oz_sim::prelude::*;
 
 pub mod zombies;
+pub mod client;
 pub mod server;
 pub use zombies::horde_rules;
 

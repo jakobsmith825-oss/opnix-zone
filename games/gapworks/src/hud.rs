@@ -8,8 +8,8 @@ use oz_brick::{build::Source, control::Ctl, sim::{Out, PATIENCE}};
 
 /// A bar showing what is left of machine `m`.
 fn health(q: &mut Pen, m: usize, wide: f32, high: f32) {
-    q.node(Node { width: px(wide), height: px(high), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| {
-        q.c.spawn((Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), BorderRadius::MAX, Live::Health(m)));
+    q.node(Node { border_radius: BorderRadius::MAX, width: px(wide), height: px(high), ..default() }, BackgroundColor(DIM), |q| {
+        q.c.spawn((Node { border_radius: BorderRadius::MAX, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), Live::Health(m)));
     });
 }
 
@@ -77,7 +77,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
     put(Node { left: px(22.0), top: px(26.0), align_items: AlignItems::Stretch, column_gap: px(8.0), ..default() }, &mut |p| {
         p.plate(Node { width: px(74.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, YELLOW, |q| {
             for x in [10.0, 42.0] {
-                q.node(Node { position_type: PositionType::Absolute, left: px(x), top: px(-7.0), width: px(22.0), height: px(8.0), ..default() }, (BackgroundColor(YELLOW), BorderRadius::top(px(4.0))), |_| {});
+                q.node(Node { border_radius: BorderRadius::top(px(4.0)), position_type: PositionType::Absolute, left: px(x), top: px(-7.0), width: px(22.0), height: px(8.0), ..default() }, BackgroundColor(YELLOW), |_| {});
             }
             q.text(if play.level == crate::maker::OWN { "★".to_string() } else if battle { "vs".to_string() } else { play.level.to_string() }, 38.0, INK);
         });
@@ -91,15 +91,15 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
         p.plate(Node { align_items: AlignItems::Center, width: px(if level.checks.is_empty() { 230.0 } else { 380.0 }), ..padded(column(6.0), 20.0, 8.0) }, PLATE, |q| {
             q.text("0.0", 38.0, INK).insert(Live::Clock);
             if battle { return health(q, play.me, 190.0, 16.0) }
-            q.node(Node { width: Val::Percent(100.0), height: px(10.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| {
-                q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), BorderRadius::MAX, Live::Way));
+            q.node(Node { border_radius: BorderRadius::MAX, width: Val::Percent(100.0), height: px(10.0), ..default() }, BackgroundColor(DIM), |q| {
+                q.c.spawn((Node { border_radius: BorderRadius::MAX, width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(GREEN), Live::Way));
                 // Where the checkpoints are on the way.
                 for (i, c) in level.checks.iter().enumerate() {
                     let far = (c.at.x - level.start.x) / level.length().max(1.0) * 100.0;
-                    q.node(Node { position_type: PositionType::Absolute, left: Val::Percent(far), top: px(-3.0), width: px(6.0), height: px(16.0), margin: UiRect::left(px(-3.0)), ..default() }, (BackgroundColor(if i < passed { GREEN } else { YELLOW }), BorderRadius::all(px(2.0))), |_| {});
+                    q.node(Node { border_radius: BorderRadius::all(px(2.0)), position_type: PositionType::Absolute, left: Val::Percent(far), top: px(-3.0), width: px(6.0), height: px(16.0), margin: UiRect::left(px(-3.0)), ..default() }, BackgroundColor(if i < passed { GREEN } else { YELLOW }), |_| {});
                 }
             });
-            if !level.coins.is_empty() { q.row(6.0, |q| { q.node(Node { width: px(15.0), height: px(15.0), ..default() }, (BackgroundColor(GOLD), BorderRadius::MAX), |_| {}); q.text(format!("{} / {}", play.now.coins.get(play.me).copied().unwrap_or(0), level.coins.len()), 17.0, INK); }); }
+            if !level.coins.is_empty() { q.row(6.0, |q| { q.node(Node { border_radius: BorderRadius::MAX, width: px(15.0), height: px(15.0), ..default() }, BackgroundColor(GOLD), |_| {}); q.text(format!("{} / {}", play.now.coins.get(play.me).copied().unwrap_or(0), level.coins.len()), 17.0, INK); }); }
         });
     });
     // The three stars.
@@ -118,7 +118,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
                     }
                     if let Some(t) = play.now.finished.get(m).copied().flatten() { q.text(format!("✓ {t:.1}"), 18.0, GREEN).insert(Node { width: px(110.0), ..default() }); }
                     else if play.now.fell.get(m) == Some(&true) { q.text("fell", 17.0, RED).insert(Node { width: px(110.0), ..default() }); }
-                    else { q.node(Node { width: px(110.0), height: px(9.0), ..default() }, (BackgroundColor(DIM), BorderRadius::MAX), |q| { q.c.spawn((Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(lobby::paint(player.paint)), BorderRadius::MAX, Live::Racer(m))); }); }
+                    else { q.node(Node { border_radius: BorderRadius::MAX, width: px(110.0), height: px(9.0), ..default() }, BackgroundColor(DIM), |q| { q.c.spawn((Node { border_radius: BorderRadius::MAX, width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(lobby::paint(player.paint)), Live::Racer(m))); }); }
                 });
             });
         });

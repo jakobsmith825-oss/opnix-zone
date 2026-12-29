@@ -1760,7 +1760,7 @@ mod tests {
                     let mut sim = solid(n as usize);
                     let m = sim.add_machine(d.build(n), 0.0);
                     for i in 0..(60.0 * (45.0 + if n as usize > oz_brick::levels::STORY { sim.level.length() * 0.25 } else { 0.0 })) as usize {
-                        if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 { break }
+                        if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > oz_brick::designs::LAPSES { break }
                         sim.machines[m].pad = if i < 20 { Default::default() } else { d.pad(style, &sim, m) };
                         sim.step();
                     }

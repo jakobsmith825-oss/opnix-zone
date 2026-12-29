@@ -202,7 +202,7 @@ pub fn song(which: Song) -> [Vec<f32>; 2] {
     };
     let mallet = |f: f32, loud: f32| move |t: f32| ((t * f * TAU).sin() * (-t * 5.0).exp() + 0.28 * (t * f * 3.93 * TAU).sin() * (-t * 16.0).exp() + 0.1 * (t * f * 9.2 * TAU).sin() * (-t * 40.0).exp()) * loud * (t * 500.0).min(1.0);
     // A tune of two bars, said again with another ending: a a' b a'.
-    let mut tune = |r: &mut Rng| -> Vec<(f32, i32)> {
+    let tune = |r: &mut Rng| -> Vec<(f32, i32)> {
         let mut at = 2 + r.below(3) as i32;
         (0..16).filter_map(|i| {
             let strong = i % 4 == 0;

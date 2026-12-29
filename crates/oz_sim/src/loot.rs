@@ -256,8 +256,8 @@ pub fn run_loot(
     mut full_told: Local<Vec<(u8, f32)>>,
     mut pickups: Query<(Entity, &Transform, &mut Pickup)>,
     mut players: Query<(Entity, &mut Player, &Transform, &mut PlayerInput, &mut Arsenal, &mut Health, Has<Dropped>), Without<Pickup>>,
-    mut orders: EventReader<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
+    mut orders: MessageReader<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     if state.phase == Phase::Lobby {
@@ -453,7 +453,7 @@ pub fn drop_ammo(
     mut rng: ResMut<SimRng>,
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
-    mut kills: EventReader<FxEvent>,
+    mut kills: MessageReader<FxEvent>,
     players: Query<(&Player, &Transform, &Arsenal)>,
     boxes: Query<(Entity, &Pickup)>,
 ) {
@@ -488,7 +488,7 @@ pub fn take_dropped_ammo(
     mut commands: Commands,
     mut boxes: Query<(Entity, &Transform, &mut Pickup)>,
     mut players: Query<(&Player, &Transform, &mut Arsenal, &Health)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     for (entity, at, mut pickup) in &mut boxes {

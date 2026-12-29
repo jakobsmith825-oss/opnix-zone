@@ -1,0 +1,23 @@
+[package]
+name = "opnix_zone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["audio"]
+audio = ["ember_atoll/audio", "iron_town/audio", "slipstone/audio", "gapworks/audio", "oz_client/audio"]
+
+[dependencies]
+ember_atoll = { path = "../ember_atoll", default-features = false }
+iron_town = { path = "../iron_town", default-features = false }
+gapworks = { path = "../gapworks", default-features = false }
+slipstone = { path = "../slipstone", default-features = false }
+oz_core.workspace = true
+oz_input.workspace = true
+oz_sim.workspace = true
+oz_client.workspace = true
+bevy.workspace = true
+
+[lints]
+workspace = true

@@ -8,11 +8,11 @@ use crate::{
 };
 use bevy::{
     app::AppExit,
-    core_pipeline::dof::DepthOfField,
-    input::{InputSystem, gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest}, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
+    post_process::dof::DepthOfField,
+    input::{InputSystems, gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest}, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
     pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
-    ui::{CalculatedClip, UiSystem},
+    ui::{CalculatedClip, UiSystems},
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
 };
 use oz_brick::{control::{Ctl, Pad}, level::Place};
@@ -83,7 +83,7 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
         .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, lens: String::new() })
         .add_systems(Startup, (crate::font::install, tags::setup))
-        .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystem).before(UiSystem::Focus))
+        .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystems).before(UiSystems::Focus))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
         .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
 }
@@ -128,7 +128,7 @@ fn press(mut game: ResMut<Game>, all: Query<(&Interaction, &ui::Does), Changed<I
     }
 }
 
-fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut typed: EventReader<KeyboardInput>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut exit: EventWriter<AppExit>) {
+fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut typed: MessageReader<KeyboardInput>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut exit: MessageWriter<AppExit>) {
     let hit = |k: KeyCode| keys.just_pressed(k);
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
     if game.quit { exit.write(AppExit::Success); }
@@ -260,7 +260,7 @@ fn point(mut game: ResMut<Game>, mut last: Local<Option<crate::bench::Hit>>, mut
 }
 
 /// Time passes; the controller, real or keyboard, goes to the machine.
-pub fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut moving: Query<(&Moves, &mut Transform)>, ids: Query<Entity, With<Gamepad>>, mut rumble: EventWriter<GamepadRumbleRequest>) {
+pub fn drive(mut game: ResMut<Game>, time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut moving: Query<(&Moves, &mut Transform)>, ids: Query<Entity, With<Gamepad>>, mut rumble: MessageWriter<GamepadRumbleRequest>) {
     let mut pad = Pad::default();
     if game.driving() {
         let mut more = |c: Ctl, v: f32| if v > pad.get(c) { pad.set(c, v.min(1.0)) };
@@ -373,13 +373,13 @@ fn lens_up(commands: &mut Commands, b: &mut Bench, s: &Settings, pretty: bool, p
     if !pretty || s.quality == 0 { commands.entity(camera).remove::<(DepthOfField, ScreenSpaceAmbientOcclusion)>().insert(Msaa::Sample4); }
     else if best { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>().insert(Msaa::Sample4); }
     else if !s.contact_shadows { commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>(); }
-    if s.smoothing == 1 && pretty { commands.entity(camera).insert(bevy::core_pipeline::fxaa::Fxaa::default()); }
+    if s.smoothing == 1 && pretty { commands.entity(camera).insert(bevy::anti_alias::fxaa::Fxaa::default()); }
 }
 
 /// Picture settings that can change without a new camera.
 fn picture(game: Res<Game>, mut lights: Query<&mut DirectionalLight>, mut eyes: Query<(Entity, Option<&mut bevy::render::view::ColorGrading>), With<Camera3d>>, mut commands: Commands) {
     let bright = game.settings.brightness.max(0.1).log2() * 1.6;
-    for mut l in &mut lights { if l.shadows_enabled != game.settings.shadows { l.shadows_enabled = game.settings.shadows } }
+    for mut l in &mut lights { if l.shadow_maps_enabled != game.settings.shadows { l.shadow_maps_enabled = game.settings.shadows } }
     for (e, grade) in &mut eyes {
         match grade {
             Some(mut g) => if g.global.exposure != bright { g.global.exposure = bright },
@@ -390,11 +390,11 @@ fn picture(game: Res<Game>, mut lights: Query<&mut DirectionalLight>, mut eyes: 
 
 /// With solid menus every button gets an edge.
 fn outlines(mut commands: Commands, game: Res<Game>, fresh: Query<Entity, Added<ui::Does>>) {
-    if game.settings.contrast { for e in &fresh { commands.entity(e).insert(Outline::new(ui::px(2.0), ui::px(0.0), ui::INK)); } }
+    if game.settings.contrast { for e in &fresh { commands.entity(e).insert(Outline::new(px(2.0), px(0.0), ui::INK)); } }
 }
 
 /// In menus the D-pad and arrow keys jump from button to button; Enter presses.
-fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &GlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
+fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut window: Single<&mut Window, With<PrimaryWindow>>, all: Query<(&ComputedNode, &UiGlobalTransform, Option<&CalculatedClip>, &InheritedVisibility), With<ui::Does>>) {
     if game.building() || game.driving() || game.making() || game.listen.is_some() || game.bind.is_some() { return }
     let typing = game.screen() == Screen::Typing;
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
@@ -406,7 +406,7 @@ fn hop(game: Res<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, pa
     let way = vec2((pad(GamepadButton::DPadRight) || key(KeyCode::ArrowRight)) as i32 as f32 - (pad(GamepadButton::DPadLeft) || key(KeyCode::ArrowLeft)) as i32 as f32, (pad(GamepadButton::DPadDown) || key(KeyCode::ArrowDown)) as i32 as f32 - (pad(GamepadButton::DPadUp) || key(KeyCode::ArrowUp)) as i32 as f32);
     if way == Vec2::ZERO { return }
     let from = window.physical_cursor_position().unwrap_or(window.physical_size().as_vec2() * vec2(0.5, 0.1));
-    let spots: Vec<Vec2> = all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.clip.contains(at.translation().truncate()))).map(|(_, at, ..)| at.translation().truncate()).collect();
+    let spots: Vec<Vec2> = all.iter().filter(|(_, at, clip, see)| see.get() && clip.is_none_or(|c| c.contains_point(at.translation))).map(|(_, at, ..)| at.translation).collect();
     if let Some(p) = next_spot(from, way, &spots) {
         let p = p / window.scale_factor();
         v.pointer = p;

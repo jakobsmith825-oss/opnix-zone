@@ -2,29 +2,28 @@
 // texture projected in world space from the three axes (triplanar) and blended by the normal.
 // The vertex's first UV picks the texture: x = array layer (0 = none), y = tiles per metre.
 
-#import bevy_pbr::{
+import bevy_pbr::render::{
     pbr_functions::alpha_discard,
     pbr_fragment::pbr_input_from_standard_material,
     mesh_view_bindings::view,
-}
+};
 
-#ifdef PREPASS_PIPELINE
-#import bevy_pbr::{
-    prepass_io::{VertexOutput, FragmentOutput},
-    pbr_deferred_functions::deferred_output,
-}
-#else
-#import bevy_pbr::{
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{
+    prepass::io::{VertexOutput, FragmentOutput},
+    deferred::functions::deferred_output,
+};
+@else
+import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-}
-#endif
+};
 
-@group(2) @binding(100) var detail_maps: texture_2d_array<f32>;
-@group(2) @binding(101) var detail_sampler: sampler;
-@group(2) @binding(102) var normal_maps: texture_2d_array<f32>;
-@group(2) @binding(103) var normal_sampler: sampler;
-@group(2) @binding(104) var<uniform> strength: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var detail_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var detail_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var normal_maps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var<uniform> strength: vec4<f32>;
 
 fn unpack(t: vec4<f32>) -> vec3<f32> {
     return t.xyz * 2.0 - 1.0;
@@ -51,7 +50,7 @@ fn fragment(
 ) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
-#ifdef VERTEX_UVS_A
+@if(VERTEX_UVS_A) {
     let layer = i32(in.uv.x + 0.5);
     if (layer > 0) {
         let n = normalize(in.world_normal);
@@ -102,16 +101,17 @@ fn fragment(
         pbr_input.material.perceptual_roughness = mix(rough, 0.14, shine);
         pbr_input.material.reflectance = mix(pbr_input.material.reflectance, vec3<f32>(0.6), shine * 0.6);
     }
-#endif
+}
 
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    pbr_input.material.base_color = alpha_discard(pbr_input.material.flags, pbr_input.material.alpha_cutoff, pbr_input.material.base_color);
 
-#ifdef PREPASS_PIPELINE
+@if(PREPASS_PIPELINE)
     let out = deferred_output(in, pbr_input);
-#else
+@if(!PREPASS_PIPELINE)
     var out: FragmentOutput;
+@if(!PREPASS_PIPELINE)
     out.color = apply_pbr_lighting(pbr_input);
+@if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-#endif
     return out;
 }

@@ -117,12 +117,12 @@ fn effort(game: &Game) -> f32 {
     if n > 0.0 { (sum / n).min(1.0) } else { 0.0 }
 }
 
-fn motor(mut commands: Commands, game: Res<Game>, time: Res<Time>, speakers: Res<Speakers>, mut on: Query<(&mut Whine, Option<&mut AudioSink>)>) {
+fn motor(mut commands: Commands, windows: Query<&Window>, game: Res<Game>, time: Res<Time>, speakers: Res<Speakers>, mut on: Query<(&mut Whine, Option<&mut AudioSink>)>) {
     if on.is_empty() {
         if let Some(h) = speakers.ready.get(&Track::Clip(Clip::Motor)) { commands.spawn((Whine(0.0), AudioPlayer(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)))); }
         return;
     }
-    let want = effort(&game);
+    let want = if windows.iter().any(|w| w.focused) { effort(&game) } else { 0.0 };
     let speed = game.play.as_ref().and_then(|p| p.now.speed.get(p.me)).copied().unwrap_or(0.0);
     for (mut w, sink) in &mut on {
         w.0 += (want - w.0) * (1.0 - (-time.delta_secs() * 9.0).exp());
@@ -142,16 +142,18 @@ fn wanted(game: &Game) -> Song {
 }
 
 /// One piece fades into the next.
-fn music(mut commands: Commands, game: Res<Game>, time: Res<Time>, speakers: Res<Speakers>, mut on: Query<(Entity, &mut Playing, Option<&mut AudioSink>)>) {
+fn music(mut commands: Commands, windows: Query<&Window>, game: Res<Game>, time: Res<Time>, speakers: Res<Speakers>, mut on: Query<(Entity, &mut Playing, Option<&mut AudioSink>)>) {
     let want = wanted(&game);
     let loud = game.settings.music * game.settings.master * 0.55 * if matches!(game.screen(), Screen::Pause) { 0.5 } else { 1.0 };
+    // Not while something else is in front.
+    let away = windows.iter().all(|w| !w.focused);
     let mut there = false;
     for (e, mut p, sink) in &mut on {
         there |= p.0 == want;
         let step = time.delta_secs().min(0.1) / 1.4;
         p.1 = (p.1 + if p.0 == want { step } else { -step }).clamp(0.0, 1.0);
         if p.1 == 0.0 && p.0 != want { commands.entity(e).despawn(); continue }
-        if let Some(mut s) = sink { s.set_volume(Volume::Linear(p.1 * loud)) }
+        if let Some(mut s) = sink { s.set_volume(Volume::Linear(if away { 0.0 } else { p.1 * loud })) }
     }
     if !there && let Some(h) = speakers.ready.get(&Track::Song(want)) {
         commands.spawn((Playing(want, 0.0), AudioPlayer(h.clone()), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0))));

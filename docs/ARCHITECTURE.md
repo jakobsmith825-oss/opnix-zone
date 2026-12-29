@@ -4,14 +4,28 @@
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
+  oz_brick    rapier3d, no Bevy    machines made of brick parts: catalog, building, physics, levels, autopilots that prove them
   oz_client   Bevy render/UI       everything seen, heard and touched
 games/
   ember_atoll  content + siege director (+ dedicated server binary)
   iron_town    content + deathmatch director
+  slipstone    a marble racing game of its own on oz_core, oz_net and oz_input
+  gapworks     build a machine and drive it over the gap, on oz_brick, oz_net and oz_input
+  opnix_zone   every game in one program, and the shelf to pick them from
 ```
 
 Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
+
+## One program for all games
+
+`opnix_zone` links every game as a library. A window system can only be opened once per
+process, so the program without arguments (`keeper`) shows no window: it starts itself as the
+shelf, which answers with an exit code for the game that was picked, then itself as that game,
+then the shelf again. A game that ends in any way leads back to the shelf, and
+`OPNIX_ZONE_LAUNCHED` tells a game to call its way out **BACK TO ALL GAMES**
+(`oz_core::launcher`). `games.rs` is the list; everything else follows from it.
 
 ## The three rules
 

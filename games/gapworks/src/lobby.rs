@@ -22,8 +22,8 @@ pub fn paint(i: u8) -> Color {
 
 /// A little brick in somebody's colour.
 pub fn brick(p: &mut Pen, c: Color, wide: f32) {
-    p.node(Node { width: px(wide), height: px(wide * 0.78), margin: UiRect::top(px(wide * 0.14)), flex_shrink: 0.0, ..default() }, (BackgroundColor(c), BorderRadius::all(px(4.0))), |p| {
-        for x in [0.14, 0.58] { p.node(Node { position_type: PositionType::Absolute, left: px(wide * x), top: px(-wide * 0.13), width: px(wide * 0.28), height: px(wide * 0.14), ..default() }, (BackgroundColor(c), BorderRadius::top(px(2.0))), |_| {}); }
+    p.node(Node { border_radius: BorderRadius::all(px(4.0)), width: px(wide), height: px(wide * 0.78), margin: UiRect::top(px(wide * 0.14)), flex_shrink: 0.0, ..default() }, BackgroundColor(c), |p| {
+        for x in [0.14, 0.58] { p.node(Node { border_radius: BorderRadius::top(px(2.0)), position_type: PositionType::Absolute, left: px(wide * x), top: px(-wide * 0.13), width: px(wide * 0.28), height: px(wide * 0.14), ..default() }, BackgroundColor(c), |_| {}); }
     });
 }
 
@@ -46,7 +46,7 @@ pub fn entry(p: &mut Pen, l: &mut Look) {
         brick(p, paint(s.paint), 46.0);
         p.press(Act::Type(Field::PlayerName), &s.name, Color::WHITE);
         p.row(6.0, |p| for i in 0..8 {
-            p.button(Act::Paint(i), Node { width: px(34.0), height: px(34.0), border: UiRect::all(px(3.0)), ..default() }, paint(i), |_| {}).insert(BorderColor(if s.paint == i { INK } else { NONE }));
+            p.button(Act::Paint(i), Node { width: px(34.0), height: px(34.0), border: UiRect::all(px(3.0)), ..default() }, paint(i), |_| {}).insert(BorderColor::all(if s.paint == i { INK } else { NONE }));
         });
     });
     line(p);
@@ -54,7 +54,7 @@ pub fn entry(p: &mut Pen, l: &mut Look) {
         let ink = if colour == GREEN { Color::WHITE } else { INK };
         p.button(act, Node { flex_direction: FlexDirection::Column, row_gap: px(8.0), width: px(240.0), height: px(150.0), padding: pad(14.0, 10.0), ..default() }, colour, |p| {
             p.text(word, 25.0, ink);
-            p.c.spawn((Text::new(blurb), TextFont::from_font_size(16.0), TextColor(ink), TextLayout::new_with_justify(JustifyText::Center), Node { max_width: px(212.0), ..default() }));
+            p.c.spawn((Text::new(blurb), TextFont::from_font_size(16.0), TextColor(ink), TextLayout::justify(Justify::Center), Node { max_width: px(212.0), ..default() }));
         });
     };
     p.node(Node { column_gap: px(16.0), ..default() }, (), |p| {
@@ -100,7 +100,7 @@ fn seats(p: &mut Pen, l: &mut Look) {
         if let Some(code) = o.code().filter(|c| !c.starts_with("127.")) {
             p.row(10.0, |p| {
                 p.text("Code", 18.0, SOFT);
-                p.node(Node { padding: pad(16.0, 6.0), ..default() }, (BackgroundColor(Color::WHITE), BorderRadius::all(px(8.0))), |p| { p.text(code, 30.0, INK); });
+                p.node(Node { border_radius: BorderRadius::all(px(8.0)), padding: pad(16.0, 6.0), ..default() }, BackgroundColor(Color::WHITE), |p| { p.text(code, 30.0, INK); });
                 p.press(Act::CopyCode, "Copy", YELLOW);
             });
         }
@@ -110,7 +110,7 @@ fn seats(p: &mut Pen, l: &mut Look) {
         p.node(Node { width: px(540.0), ..column(6.0) }, (), |p| {
             for q in &room.players { seat(p, q, q.id == o.me, host) }
             for i in room.players.len()..MOST {
-                p.node(Node { height: px(55.0), padding: pad(12.0, 0.0), justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, (BackgroundColor(Color::srgb(0.94, 0.93, 0.89)), BorderRadius::all(px(8.0))), |p| {
+                p.node(Node { border_radius: BorderRadius::all(px(8.0)), height: px(55.0), padding: pad(12.0, 0.0), justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, BackgroundColor(Color::srgb(0.94, 0.93, 0.89)), |p| {
                     p.text("Free seat", 17.0, SOFT);
                     if host && i == room.players.len() { p.press(Act::Robot, "Add a robot", DIM); }
                 });
@@ -139,7 +139,7 @@ fn seats(p: &mut Pen, l: &mut Look) {
 }
 
 fn seat(p: &mut Pen, q: &Player, me: bool, host: bool) {
-    p.node(Node { height: px(55.0), padding: pad(12.0, 0.0), justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, (BackgroundColor(if me { Color::srgb(1.0, 0.94, 0.72) } else { Color::WHITE }), BorderRadius::all(px(8.0))), |p| {
+    p.node(Node { border_radius: BorderRadius::all(px(8.0)), height: px(55.0), padding: pad(12.0, 0.0), justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, BackgroundColor(if me { Color::srgb(1.0, 0.94, 0.72) } else { Color::WHITE }), |p| {
         p.row(12.0, |p| {
             brick(p, paint(q.paint), 32.0);
             p.text(q.name.as_str(), 21.0, INK);
@@ -226,7 +226,7 @@ fn score(p: &mut Pen, l: &mut Look) {
         p.text(format!("Round {} of {}", room.round, room.rules.rounds), 19.0, SOFT);
     });
     for (i, q) in round.iter().enumerate() {
-        p.node(Node { height: px(50.0), padding: pad(14.0, 0.0), justify_content: JustifyContent::SpaceBetween, width: px(820.0), ..row(8.0) }, (BackgroundColor(if q.id == o.me { Color::srgb(1.0, 0.94, 0.72) } else { Color::WHITE }), BorderRadius::all(px(8.0))), |p| {
+        p.node(Node { border_radius: BorderRadius::all(px(8.0)), height: px(50.0), padding: pad(14.0, 0.0), justify_content: JustifyContent::SpaceBetween, width: px(820.0), ..row(8.0) }, BackgroundColor(if q.id == o.me { Color::srgb(1.0, 0.94, 0.72) } else { Color::WHITE }), |p| {
             p.row(12.0, |p| {
                 p.text(format!("{}", i + 1), 24.0, SOFT).insert(Node { width: px(22.0), ..default() });
                 brick(p, paint(q.paint), 32.0);
@@ -267,7 +267,7 @@ fn podium(p: &mut Pen, l: &mut Look) {
             p.node(Node { align_items: AlignItems::Center, ..column(6.0) }, (), |p| {
                 p.text(q.name.as_str(), 21.0, INK);
                 brick(p, paint(q.paint), 44.0);
-                p.node(Node { width: px(190.0), height: px(high), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, (BackgroundColor(paint(q.paint)), BorderRadius::top(px(10.0))), |p| {
+                p.node(Node { border_radius: BorderRadius::top(px(10.0)), width: px(190.0), height: px(high), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(paint(q.paint)), |p| {
                     p.text((place + 1).to_string(), 46.0, Color::WHITE);
                     p.text(format!("{} points", q.score), 19.0, Color::WHITE);
                 });
@@ -323,7 +323,7 @@ pub fn murmur(put: &mut Put, l: &mut Look, low: f32) {
     if fresh.is_empty() { return }
     put(Node { left: Val::Percent(36.0), bottom: px(low), ..default() }, 3, &mut |p| {
         p.node(column(5.0), (), |p| for (who, c, what, _) in fresh.iter().rev().take(4).rev() {
-            p.node(Node { padding: pad(12.0, 6.0), ..row(8.0) }, (BackgroundColor(PLATE), BorderRadius::all(px(8.0))), |p| { brick(p, paint(*c), 20.0); if !who.is_empty() { p.text(who.as_str(), 17.0, INK); } p.lines(what.as_str(), 17.0, SOFT, 420.0); });
+            p.node(Node { border_radius: BorderRadius::all(px(8.0)), padding: pad(12.0, 6.0), ..row(8.0) }, BackgroundColor(PLATE), |p| { brick(p, paint(*c), 20.0); if !who.is_empty() { p.text(who.as_str(), 17.0, INK); } p.lines(what.as_str(), 17.0, SOFT, 420.0); });
         });
     });
 }

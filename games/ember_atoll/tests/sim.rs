@@ -31,7 +31,7 @@ fn run(app: &mut App, seconds: f32) {
 }
 
 fn order(app: &mut App, player: u8, command: PlayerCommand) {
-    app.world_mut().send_event(CommandEvent { player, command });
+    app.world_mut().write_message(CommandEvent { player, command });
     app.update();
 }
 
@@ -199,14 +199,14 @@ fn host_and_client_share_one_match() {
 
     // The guest buys a weapon: the host charges the shared stock and the guest receives the gun.
     let guest = client.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(client.world()).unwrap().id;
-    client.world_mut().send_event(CommandEvent { player: guest, command: PlayerCommand::BuyWeapon(weapon::REEF_SMG as u8) });
+    client.world_mut().write_message(CommandEvent { player: guest, command: PlayerCommand::BuyWeapon(weapon::REEF_SMG as u8) });
     pump(&mut host, &mut client, "purchase to round-trip", |h, c| {
         let owns = c.world_mut().query_filtered::<&Arsenal, With<LocalPlayer>>().single(c.world()).unwrap().owns(weapon::REEF_SMG);
         owns && h.world().resource::<MatchState>().stock.credits == 40 && c.world().resource::<MatchState>().stock.credits == 40
     });
 
     // Nightfall on the host shows up as enemies on the client.
-    host.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(action::CALL_NIGHTFALL) });
+    host.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(action::CALL_NIGHTFALL) });
     pump(&mut host, &mut client, "enemies to replicate", |h, c| {
         let (on_host, on_client) = (count::<Enemy>(h), count::<Enemy>(c));
         on_host >= 3 && on_client >= 3 && c.world().resource::<MatchState>().phase == Phase::Night

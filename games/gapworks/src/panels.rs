@@ -65,7 +65,7 @@ fn rgb(c: [u8; 3]) -> Color {
 }
 
 pub fn rolling(roll: u8, node: Node, down: f32) -> impl Bundle {
-    (Node { overflow: Overflow::scroll_y(), ..node }, Roll(roll), ScrollPosition { offset_y: down, ..default() }, Interaction::None)
+    (Node { overflow: Overflow::scroll_y(), ..node }, Roll(roll), ScrollPosition(vec2(0.0, down)), Interaction::None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -92,7 +92,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                     p.node(Node { column_gap: px(6.0), margin: UiRect::bottom(px(14.0)), ..default() }, (), |p| for (i, c) in "GAPWORKS".chars().enumerate() {
                         let colour = [RED, Color::srgb(0.16, 0.42, 0.78), YELLOW, GREEN][i % 4];
                         p.plate(Node { width: px(68.0), height: px(78.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, colour, |p| {
-                            for x in [8.0, 38.0] { p.node(Node { position_type: PositionType::Absolute, left: px(x), top: px(-8.0), width: px(22.0), height: px(9.0), ..default() }, (BackgroundColor(colour), BorderRadius::top(px(4.0))), |_| {}); }
+                            for x in [8.0, 38.0] { p.node(Node { border_radius: BorderRadius::top(px(4.0)), position_type: PositionType::Absolute, left: px(x), top: px(-8.0), width: px(22.0), height: px(9.0), ..default() }, BackgroundColor(colour), |_| {}); }
                             p.text(c, 50.0, if i % 4 == 2 { INK } else { Color::WHITE });
                         });
                     });
@@ -102,7 +102,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Battle robots", Act::Battle, PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), ("Quit", Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Battle robots", Act::Battle, PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -138,7 +138,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
     if !g.toasts.is_empty() {
         put(Node { width: Val::Percent(100.0), bottom: px(120.0), justify_content: JustifyContent::Center, ..default() }, 9, &mut |p| {
             p.node(Node { align_items: AlignItems::Center, ..column(6.0) }, (), |p| for (t, _) in &g.toasts {
-                p.node(Node { padding: pad(18.0, 9.0), ..default() }, (BackgroundColor(INK), BorderRadius::all(px(9.0))), |p| p.lines(t.as_str(), 19.0, Color::WHITE, 700.0));
+                p.node(Node { border_radius: BorderRadius::all(px(9.0)), padding: pad(18.0, 9.0), ..default() }, BackgroundColor(INK), |p| p.lines(t.as_str(), 19.0, Color::WHITE, 700.0));
             });
         });
     }
@@ -202,7 +202,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
                         let tint = if mine { Color::WHITE } else { Color::srgba(0.25, 0.25, 0.3, 0.35) };
                         p.button(Act::Part(k), Node { flex_direction: FlexDirection::Column, width: px(81.0), height: px(92.0), overflow: Overflow::clip(), flex_shrink: 0.0, ..default() }, if b.part == k && b.tool == Tool::Build { YELLOW } else { DIM }, |p| {
                             p.node(Node { width: px(58.0), height: px(58.0), ..default() }, ImageNode::new(icon).with_color(tint), |_| {});
-                            p.c.spawn((Text::new(if mine { def(k).name.to_string() } else { format!("Level {}", def(k).unlock) }), TextFont::from_font_size(12.0), TextColor(if mine { INK } else { SOFT }), TextLayout::new_with_justify(JustifyText::Center), Node { max_width: px(77.0), ..default() }));
+                            p.c.spawn((Text::new(if mine { def(k).name.to_string() } else { format!("Level {}", def(k).unlock) }), TextFont::from_font_size(12.0), TextColor(if mine { INK } else { SOFT }), TextLayout::justify(Justify::Center), Node { max_width: px(77.0), ..default() }));
                         });
                     }
                 });
@@ -247,7 +247,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
 fn paints(p: &mut Pen, g: &Game) {
     let b = &g.bench;
     p.node(wrap(5.0), (), |p| for c in PAINTS {
-        p.button(Act::Colour(c), Node { width: px(32.0), height: px(32.0), border: UiRect::all(px(3.0)), ..default() }, rgb(c), |_| {}).insert(BorderColor(if b.colour == c && (b.brush || b.tool == Tool::Paint) { INK } else { NONE }));
+        p.button(Act::Colour(c), Node { width: px(32.0), height: px(32.0), border: UiRect::all(px(3.0)), ..default() }, rgb(c), |_| {}).insert(BorderColor::all(if b.colour == c && (b.brush || b.tool == Tool::Paint) { INK } else { NONE }));
     });
     p.node(wrap(5.0), (), |p| for f in Finish::ALL { p.press(Act::Finish(f), f.name(), lit(b.finish == f)); });
     p.text("Made of", 16.0, SOFT);
@@ -303,7 +303,7 @@ fn tool_panel(p: &mut Pen, l: &mut Look, pad: bool) {
                     };
                     p.node(Node { ..column(4.0) }, (), |p| {
                         p.row(8.0, |p| {
-                            p.node(Node { width: px(14.0), height: px(14.0), ..default() }, (BackgroundColor(colour), BorderRadius::MAX), |_| {});
+                            p.node(Node { border_radius: BorderRadius::MAX, width: px(14.0), height: px(14.0), ..default() }, BackgroundColor(colour), |_| {});
                             p.text(format!("{name}  {:.0}%", w.gain * 100.0), 17.0, INK);
                         });
                         p.row(5.0, |p| {
@@ -343,15 +343,15 @@ fn channels(p: &mut Pen, g: &Game, sticks: bool) {
         if used.is_empty() && b.channel != n && i > 1 && c.plus.is_empty() {
             // Idle channels stay small.
             p.button(Act::Channel(n), Node { justify_content: JustifyContent::FlexStart, column_gap: px(8.0), padding: pad(8.0, 3.0), ..default() }, NONE, |p| {
-                p.node(Node { width: px(14.0), height: px(14.0), ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |_| {});
+                p.node(Node { border_radius: BorderRadius::MAX, width: px(14.0), height: px(14.0), ..default() }, BackgroundColor(rgb(CHANNEL[i])), |_| {});
                 p.text(c.name.as_str(), 15.0, SOFT);
             });
             continue;
         }
-        p.node(padded(column(5.0), 8.0, 7.0), (BackgroundColor(if b.channel == n { Color::srgb(1.0, 0.93, 0.66) } else { DIM }), BorderRadius::all(px(8.0))), |p| {
+        p.node(Node { border_radius: BorderRadius::all(px(8.0)), ..padded(column(5.0), 8.0, 7.0) }, BackgroundColor(if b.channel == n { Color::srgb(1.0, 0.93, 0.66) } else { DIM }), |p| {
             p.button(Act::Channel(n), Node { justify_content: JustifyContent::FlexStart, column_gap: px(8.0), ..default() }, NONE, |p| {
                 let marks = g.settings.wire_marks;
-                p.node(Node { width: px(22.0), height: px(22.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, (BackgroundColor(rgb(CHANNEL[i])), BorderRadius::MAX), |p| if marks { p.text((i + 1).to_string(), 14.0, Color::WHITE); });
+                p.node(Node { border_radius: BorderRadius::MAX, width: px(22.0), height: px(22.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(rgb(CHANNEL[i])), |p| if marks { p.text((i + 1).to_string(), 14.0, Color::WHITE); });
                 p.text(c.name.as_str(), 18.0, INK);
                 p.lines(if used.is_empty() { "nothing wired".to_string() } else { used.clone() }, 14.0, SOFT, 170.0);
             });
@@ -537,7 +537,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
         Screen::Typing => {
             let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level", Field::Chat => "Say to everyone" };
             title(p, what);
-            p.node(Node { width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, (BackgroundColor(Color::WHITE), BorderRadius::all(px(8.0))), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
+            p.node(Node { border_radius: BorderRadius::all(px(8.0)), width: px(640.0), height: px(54.0), align_items: AlignItems::Center, padding: pad(16.0, 0.0), ..default() }, BackgroundColor(Color::WHITE), |p| { p.text(format!("{}_", g.text), 26.0, INK); });
             for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {
                 p.row(5.0, |p| for c in line.chars() {
                     let shown = if c == ' ' { "Space".to_string() } else if g.capitals { c.to_ascii_uppercase().to_string() } else { c.to_string() };
@@ -609,7 +609,7 @@ pub fn roll(game: Res<Game>, time: Res<Time>, pads: Query<&Gamepad>, mut lists: 
         if *i == Interaction::None && stick == 0.0 { continue }
         let notches = notches + stick;
         let most = ((size.content_size().y - size.size().y) * size.inverse_scale_factor()).max(0.0);
-        at.offset_y = (at.offset_y - notches * 70.0).clamp(0.0, most);
-        icons.down.insert((r.0, tab.0), at.offset_y);
+        at.y = (at.y - notches * 70.0).clamp(0.0, most);
+        icons.down.insert((r.0, tab.0), at.y);
     }
 }

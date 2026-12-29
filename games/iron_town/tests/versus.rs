@@ -24,7 +24,7 @@ fn start(app: &mut App, setup: MatchSetup) {
 }
 
 fn lobby(app: &mut App, action: LobbyAction) {
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
     app.update();
 }
 
@@ -134,7 +134,7 @@ fn private_code_spectators_watch_together_and_switch_seats_only_in_the_lobby() {
     assert_eq!(seat.name, "WATCH ONE");
     assert!(other.world().contains_resource::<LocalObserver>());
     let request = |app: &mut App, action| {
-        app.world_mut().send_event(CommandEvent { player: seat.id, command: PlayerCommand::Lobby(action) });
+        app.world_mut().write_message(CommandEvent { player: seat.id, command: PlayerCommand::Lobby(action) });
     };
     let original_map = host.world().resource::<Map>().0.clone();
     request(&mut guest, LobbyAction::Observe);
@@ -359,7 +359,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     assert_eq!((total, progress), (21, 18));
     assert_eq!(rewards, [reward::ARTILLERY, reward::ARTILLERY, 0]);
     let confirm = |app: &mut App, reward, at| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::TargetStreak { reward, at } });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::TargetStreak { reward, at } });
         app.update();
     };
     confirm(&mut app, reward::UAV, Some(Vec2::ZERO));
@@ -377,7 +377,7 @@ fn killstreaks_repeat_and_only_valid_confirmation_consumes_the_reward() {
     let world = app.world_mut();
     world.query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(world).unwrap().rewards = [reward::AIRSTRIKE, 0, 0];
     let call = |app: &mut App, direction| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::TargetAirstrike { at: target, direction } });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::TargetAirstrike { at: target, direction } });
         app.update();
     };
     call(&mut app, Vec2::ZERO);
@@ -403,7 +403,7 @@ fn the_attack_drone_missile_responds_to_aim_during_descent() {
     let (mut player, mut input) = world.query_filtered::<(&mut Player, &mut PlayerInput), With<LocalPlayer>>().single_mut(world).unwrap();
     player.rewards = [oz_sim::killstreak::reward::DRONE, 0, 0];
     input.yaw = 0.0;
-    world.send_event(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
+    world.write_message(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
     run_for(&mut app, 1.4);
 
     let world = app.world_mut();
@@ -432,7 +432,7 @@ fn loadouts_apply_with_perks_and_free_attachments() {
     let mut app = app();
     start(&mut app, MatchSetup::offline(deathmatch_rules(8), "TEST"));
     let order = |app: &mut App, command| {
-        app.world_mut().send_event(CommandEvent { player: 0, command });
+        app.world_mut().write_message(CommandEvent { player: 0, command });
         app.update();
     };
     // The client switches to its new primary as it sends the class.
@@ -817,7 +817,7 @@ fn a_class_saved_in_the_lobby_is_used_at_kickoff() {
     }
     let gear = app.world().resource::<Content>().gear.len() as u8 - 1;
     let loadout = Loadout { primary: oz_core::kit::gun::SHOTGUN as u8, secondary: oz_core::kit::gun::PISTOL as u8, perk: 1, gear, parts: None, streaks: [0; 3] };
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
     app.update();
     lobby(&mut app, LobbyAction::Start);
     for _ in 0..(6.0 / FRAME) as usize {
@@ -837,7 +837,7 @@ fn the_helios_fires_a_straight_rocket_from_a_saved_class() {
     let weapon = iron_town::ROCKET_LAUNCHER as u8;
     // A launcher is a secondary: carried with a primary, never in place of one.
     let loadout = Loadout { primary: oz_core::kit::gun::CARBINE as u8, secondary: weapon, perk: 0, gear: 0, parts: None, streaks: [0; 3] };
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(loadout) });
     app.update();
     lobby(&mut app, LobbyAction::Start);
     run_for(&mut app, 6.0);
@@ -915,7 +915,7 @@ fn killstreaks_are_earned_and_called_in() {
     assert_eq!(me(&mut app).rewards, [reward::UAV, reward::AIRSTRIKE, 0]);
 
     let call = |app: &mut App| {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
         app.update();
     };
     // The newest reward goes first: the airstrike, then the UAV.
@@ -1162,7 +1162,7 @@ fn car_windows_shatter() {
     let out = axis * (mid - c).dot(axis).signum();
     let skin = (h * axis).length();
     let origin = c + (mid - c) * (Vec3::ONE - axis) + out * (skin + 4.0);
-    app.world_mut().send_event(Trace { origin, dir: -out, reach: 4.0, damage: 30.0, by: 0 });
+    app.world_mut().write_message(Trace { origin, dir: -out, reach: 4.0, damage: 30.0, by: 0 });
     app.update();
     assert_eq!(app.world().resource::<MatchState>().panes[side], 1, "the side window held");
     // Only that one went.
@@ -1175,11 +1175,11 @@ fn car_windows_shatter() {
     let out = axis * (mid - c).dot(axis).signum();
     let skin = (h * axis).length();
     let origin = c + (mid - c) * (Vec3::ONE - axis) + out * (skin + 6.0);
-    app.world_mut().send_event(Trace { origin, dir: -out, reach: 6.0, damage: 30.0, by: 0 });
+    app.world_mut().write_message(Trace { origin, dir: -out, reach: 6.0, damage: 30.0, by: 0 });
     app.update();
     assert_eq!(app.world().resource::<MatchState>().panes[screen], 1, "the windscreen held");
     // Set it burning: what glass is left goes.
-    app.world_mut().send_event(FxEvent::Explosion { at: c, radius: 3.0 });
+    app.world_mut().write_message(FxEvent::Explosion { at: c, radius: 3.0 });
     for _ in 0..6 {
         app.update();
     }
@@ -1203,7 +1203,7 @@ fn doors_glass_and_clutter_break() {
     // A door opens for whoever stands at it and asks.
     let spec = map.doors[0];
     app.world_mut().query_filtered::<&mut Transform, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().translation = spec.center + Vec3::new(0.0, 0.0, 0.0);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Door(0) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Door(0) });
     app.update();
     app.update();
     assert!(door::is_open(app.world().resource::<MatchState>().doors[0]));
@@ -1212,14 +1212,14 @@ fn doors_glass_and_clutter_break() {
     let pane = map.windows[0];
     let center = pane.center + Vec3::Y * pane.height * 0.5;
     let across = if pane.along_x { Vec3::Z } else { Vec3::X };
-    app.world_mut().send_event(Trace { origin: center - across * 3.0, dir: across, reach: 6.0, damage: 30.0, by: 0 });
+    app.world_mut().write_message(Trace { origin: center - across * 3.0, dir: across, reach: 6.0, damage: 30.0, by: 0 });
     app.update();
     assert_eq!(app.world().resource::<MatchState>().panes[0], 1);
 
     // A barrel blown up takes its neighbourhood with it.
     let barrel = map.clutter.iter().position(|c| c.kind == oz_core::worldgen::ClutterKind::Barrel).expect("a barrel");
     let at = map.clutter[barrel].center();
-    app.world_mut().send_event(FxEvent::Explosion { at, radius: 4.0 });
+    app.world_mut().write_message(FxEvent::Explosion { at, radius: 4.0 });
     for _ in 0..4 {
         app.update();
     }
@@ -1313,13 +1313,13 @@ fn interrupting_a_shell_reload_keeps_inserted_rounds_and_consumes_the_reload_pre
     arsenal.weapons[weapon].reserve = 3;
     run_for(&mut game, 0.6);
 
-    let mut events = game.world().resource::<Events<FxEvent>>().get_cursor_current();
+    let mut events = game.world().resource::<Messages<FxEvent>>().get_cursor_current();
     let mut shell_clicks = 0;
     let clicks = |event: &&FxEvent| matches!(event, FxEvent::Sound { sfx: oz_core::synth::Sfx::ShellInsert, .. });
     game.world_mut().get_mut::<PlayerInput>(player).unwrap().buttons = buttons::RELOAD;
     for _ in 0..30 {
         game.update();
-        shell_clicks += events.read(game.world().resource::<Events<FxEvent>>()).filter(clicks).count();
+        shell_clicks += events.read(game.world().resource::<Messages<FxEvent>>()).filter(clicks).count();
         if game.world().get::<Arsenal>(player).unwrap().weapons[weapon].ammo == 2 {
             break;
         }
@@ -1332,7 +1332,7 @@ fn interrupting_a_shell_reload_keeps_inserted_rounds_and_consumes_the_reload_pre
     game.world_mut().get_mut::<PlayerInput>(player).unwrap().buttons |= buttons::FIRE;
     for _ in 0..(1.8 / FRAME) as usize {
         game.update();
-        shell_clicks += events.read(game.world().resource::<Events<FxEvent>>()).filter(clicks).count();
+        shell_clicks += events.read(game.world().resource::<Messages<FxEvent>>()).filter(clicks).count();
     }
     let arsenal = game.world().get::<Arsenal>(player).unwrap();
     assert_eq!(shell_clicks, 1, "the interrupted round was never seated");
@@ -1697,8 +1697,8 @@ fn restarting_clears_transient_match_queues() {
         world.resource_mut::<Noises>().0.push(Noise { at: Vec3::ZERO, radius: 10.0, team: 0, shout: false });
         world.resource_mut::<Blasts>().0.push((Vec3::ZERO, 10.0));
         world.resource_mut::<Relaunch>().0 = Some(deathmatch_rules(99));
-        world.send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
-        world.send_event(FxEvent::Flash { at: Vec3::ZERO, radius: 8.0, seconds: 2.0 });
+        world.write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+        world.write_message(FxEvent::Flash { at: Vec3::ZERO, radius: 8.0, seconds: 2.0 });
         world.resource_mut::<NextState<MatchPhase>>().set(MatchPhase::None);
         app.update();
 
@@ -1706,8 +1706,8 @@ fn restarting_clears_transient_match_queues() {
         assert!(world.resource::<Noises>().0.is_empty());
         assert!(world.resource::<Blasts>().0.is_empty());
         assert!(world.resource::<Relaunch>().0.is_none());
-        assert!(world.resource::<Events<CommandEvent>>().is_empty());
-        assert!(world.resource::<Events<FxEvent>>().is_empty());
+        assert!(world.resource::<Messages<CommandEvent>>().is_empty());
+        assert!(world.resource::<Messages<FxEvent>>().is_empty());
 
         start(&mut app, MatchSetup::offline(rules, "TEST"));
         assert_eq!(phase(&app), Phase::Lobby);
@@ -1837,7 +1837,7 @@ fn casual_team_revives_separate_incapacitation_from_death() {
     };
     let damage = |app: &mut App| {
         app.world_mut().run_system_once(
-            |mut local: Query<(&mut Player, &mut Health), With<LocalPlayer>>, mut state: ResMut<MatchState>, mut fx: EventWriter<FxEvent>| {
+            |mut local: Query<(&mut Player, &mut Health), With<LocalPlayer>>, mut state: ResMut<MatchState>, mut fx: MessageWriter<FxEvent>| {
                 let (mut player, mut health) = local.single_mut().unwrap();
                 player.protect = 0.0;
                 oz_sim::player::damage_player(&mut health, &mut player, 130.0, Some(("ENEMY", 1, 1)), &mut state, &mut fx)
@@ -1875,13 +1875,13 @@ fn a_downed_guest_can_give_up_and_credits_the_original_attacker() {
     });
     let (guest, _, team) = local_player(&mut client);
     assert_eq!(team, 1);
-    client.world_mut().send_event(CommandEvent { player: guest, command: PlayerCommand::Lobby(LobbyAction::SwitchTeam) });
+    client.world_mut().write_message(CommandEvent { player: guest, command: PlayerCommand::Lobby(LobbyAction::SwitchTeam) });
     pump(&mut host, &mut client, "the guest joins the host's team", |_, client| local_player(client).2 == 0);
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the match starts", |host, client| phase(host) == Phase::Live && phase(client) == Phase::Live);
 
     host.world_mut().run_system_once(
-        |mut guests: Query<(&mut Player, &mut Health), Without<LocalPlayer>>, mut state: ResMut<MatchState>, mut fx: EventWriter<FxEvent>| {
+        |mut guests: Query<(&mut Player, &mut Health), Without<LocalPlayer>>, mut state: ResMut<MatchState>, mut fx: MessageWriter<FxEvent>| {
             let (mut player, mut health) = guests.single_mut().unwrap();
             player.protect = 0.0;
             assert!(!oz_sim::player::damage_player(&mut health, &mut player, 200.0, Some(("OPPONENT", 1, 200)), &mut state, &mut fx));
@@ -1890,7 +1890,7 @@ fn a_downed_guest_can_give_up_and_credits_the_original_attacker() {
     pump(&mut host, &mut client, "the guest receives their incapacitation", |_, client| {
         client.world().resource::<MatchState>().is_downed(guest)
     });
-    client.world_mut().send_event(CommandEvent { player: guest, command: PlayerCommand::GiveUp });
+    client.world_mut().write_message(CommandEvent { player: guest, command: PlayerCommand::GiveUp });
     pump(&mut host, &mut client, "the guest confirms death", |host, client| {
         host.world().resource::<MatchState>().scores == [0, 1]
             && !client.world().resource::<MatchState>().is_downed(guest)
@@ -1949,7 +1949,7 @@ fn a_guest_receives_fire_ignition_spread_and_expiry() {
         let health = world.query_filtered::<&Health, With<LocalPlayer>>().single(world).unwrap();
         health.hp < health.max && client.world().resource::<MatchState>().burning_players.contains(&0)
     });
-    let mut burn_events = host.world().resource::<Events<FxEvent>>().get_cursor_current();
+    let mut burn_events = host.world().resource::<Messages<FxEvent>>().get_cursor_current();
     {
         let world = host.world_mut();
         world.query_filtered::<&mut Transform, With<LocalPlayer>>().single_mut(world).unwrap().translation = firing_point;
@@ -1962,7 +1962,7 @@ fn a_guest_receives_fire_ignition_spread_and_expiry() {
     for _ in 0..10 {
         host.update();
         client.update();
-        assert!(!burn_events.read(host.world().resource::<Events<FxEvent>>()).any(|event| {
+        assert!(!burn_events.read(host.world().resource::<Messages<FxEvent>>()).any(|event| {
             matches!(event, FxEvent::Hurt { player: 0, .. })
         }), "burn ticks must not trigger the shot reaction");
     }
@@ -2021,12 +2021,12 @@ fn one_private_lobby_can_play_horde_and_return_to_versus() {
     assert_eq!(rules_of(&client).recipe.layout, Layout::Blackfen);
     assert!(matches!(host.world().resource::<NetLink>(), NetLink::Host(link) if link.epoch == epoch.wrapping_add(1)), "starting a different mode loaded once");
     let ready = PlayerCommand::Mode(oz_sim::zombies::act::READY);
-    host.world_mut().send_event(CommandEvent { player: 0, command: ready.clone() });
+    host.world_mut().write_message(CommandEvent { player: 0, command: ready.clone() });
     pump(&mut host, &mut client, "a guest sees the host readied up", |_, client| {
         client.world().resource::<MatchState>().horde.survivor(0).is_some_and(|seat| seat.ready)
     });
     assert!(host.world().resource::<MatchState>().horde.rest > oz_sim::zombies::READY_COUNTDOWN, "one vote cannot rush the squad");
-    client.world_mut().send_event(CommandEvent { player: guest, command: ready });
+    client.world_mut().write_message(CommandEvent { player: guest, command: ready });
     pump(&mut host, &mut client, "both players see the shortened countdown", |host, client| {
         [host, client].into_iter().all(|app| {
             let horde = &app.world().resource::<MatchState>().horde;
@@ -2166,12 +2166,12 @@ fn muzzle_flash_and_report_replicate_independently() {
         let mut arsenal = host.world_mut().get_mut::<Arsenal>(shooter).unwrap();
         arsenal.weapons[weapon].equipped[muzzle] = parts.iter().position(|&name| name == part).unwrap() as u8;
         arsenal.loud = 0.0;
-        let mut events = guest.world().resource::<Events<FxEvent>>().get_cursor_current();
+        let mut events = guest.world().resource::<Messages<FxEvent>>().get_cursor_current();
         host.world_mut().get_mut::<PlayerInput>(shooter).unwrap().buttons = buttons::FIRE;
         host.update();
         host.world_mut().get_mut::<PlayerInput>(shooter).unwrap().buttons = 0;
         pump(&mut host, &mut guest, "the guest receives the shot", |_, guest| {
-            events.read(guest.world().resource::<Events<FxEvent>>()).any(|event| {
+            events.read(guest.world().resource::<Messages<FxEvent>>()).any(|event| {
                 if let FxEvent::Shot { by: 0, muzzle_flash, quiet: silent, sound: shot_sound, .. } = event {
                     assert_eq!((*muzzle_flash, *silent, *shot_sound), (size, quiet, sound));
                     true
@@ -2225,7 +2225,7 @@ fn host_and_guest_play_match_after_match_and_always_come_back_to_the_same_lobby(
     let lobby_rules = rules_of(&host);
 
     // Match 1, team deathmatch: guests cannot start it, the host can, and ends it early.
-    client.world_mut().send_event(CommandEvent { player: guest, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    client.world_mut().write_message(CommandEvent { player: guest, command: PlayerCommand::Lobby(LobbyAction::Start) });
     pump(&mut host, &mut client, "a guest's START reaches the host", |_, _| true);
     for _ in 0..30 {
         host.update();
@@ -2309,9 +2309,9 @@ fn reliable_updates_following_a_relaunch_survive_the_transition() {
         effects: vec![FxEvent::Chat { name: "HOST".into(), text: "NEW LOBBY".into() }],
     });
     link.host.flush();
-    let mut cursor = client.world().resource::<Events<FxEvent>>().get_cursor_current();
+    let mut cursor = client.world().resource::<Messages<FxEvent>>().get_cursor_current();
     pump(&mut host, &mut client, "reliable effect arrives after the new world loads", |host, client| {
-        if cursor.read(client.world().resource::<Events<FxEvent>>()).any(|event| {
+        if cursor.read(client.world().resource::<Messages<FxEvent>>()).any(|event| {
             matches!(event, FxEvent::Chat { text, .. } if text == "NEW LOBBY")
         }) {
             assert_eq!(rules_of(client), rules_of(host));
@@ -2346,18 +2346,18 @@ fn team_signals_go_to_teammates_only() {
 
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut ally, "the match starts", |host, ally| phase(host) == Phase::Live && phase(ally) == Phase::Live);
-    let mut ally_events = ally.world().resource::<Events<FxEvent>>().get_cursor_current();
-    let mut enemy_events = enemy.world().resource::<Events<FxEvent>>().get_cursor_current();
-    host.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Signal(Signal::Ping) });
+    let mut ally_events = ally.world().resource::<Messages<FxEvent>>().get_cursor_current();
+    let mut enemy_events = enemy.world().resource::<Messages<FxEvent>>().get_cursor_current();
+    host.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Signal(Signal::Ping) });
     pump(&mut host, &mut ally, "the teammate receives the ping", |_, ally| {
-        ally_events.read(ally.world().resource::<Events<FxEvent>>()).any(|event| {
+        ally_events.read(ally.world().resource::<Messages<FxEvent>>()).any(|event| {
             matches!(event, FxEvent::TeamSignal { team: 0, by: 0, signal: Signal::Ping, at } if at.is_finite())
         })
     });
-    host.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Chat("everyone gets this".into()) });
+    host.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Chat("everyone gets this".into()) });
     pump(&mut host, &mut enemy, "the opponent receives public chat", |_, enemy| {
         let mut chat = false;
-        for event in enemy_events.read(enemy.world().resource::<Events<FxEvent>>()) {
+        for event in enemy_events.read(enemy.world().resource::<Messages<FxEvent>>()) {
             assert!(!matches!(event, FxEvent::TeamSignal { .. }));
             chat |= matches!(event, FxEvent::Chat { text, .. } if text == "EVERYONE GETS THIS");
         }
@@ -2384,9 +2384,9 @@ fn host_and_guest_change_maps_modes_and_names_together() {
     assert_eq!(guest_team, 1);
 
     // Names: cleaned up, made unique, and shown to everyone.
-    client.world_mut().send_event(CommandEvent { player: guest_id, command: PlayerCommand::Rename("  ace   pilot ".into()) });
+    client.world_mut().write_message(CommandEvent { player: guest_id, command: PlayerCommand::Rename("  ace   pilot ".into()) });
     pump(&mut host, &mut client, "the rename reaches everyone", |host, client| names(host).contains(&"ACE PILOT".to_string()) && names(client).contains(&"ACE PILOT".to_string()));
-    client.world_mut().send_event(CommandEvent { player: guest_id, command: PlayerCommand::Rename("host".into()) });
+    client.world_mut().write_message(CommandEvent { player: guest_id, command: PlayerCommand::Rename("host".into()) });
     pump(&mut host, &mut client, "a taken name gets a number", |host, client| names(host).contains(&"HOST2".to_string()) && local_player(client).1 == "HOST2");
 
     // A setting that needs no new world reaches the guest as it changes.
@@ -2423,10 +2423,10 @@ fn host_and_guest_change_maps_modes_and_names_together() {
         });
         link.host.flush();
     }
-    let mut effects = client.world().resource::<Events<FxEvent>>().get_cursor_current();
+    let mut effects = client.world().resource::<Messages<FxEvent>>().get_cursor_current();
     pump(&mut host, &mut client, "only current match chat reaches the guest", |_, client| {
         let mut current_received = false;
-        for event in effects.read(client.world().resource::<Events<FxEvent>>()) {
+        for event in effects.read(client.world().resource::<Messages<FxEvent>>()) {
             if let FxEvent::Chat { text, .. } = event {
                 assert_ne!(text, "PREVIOUS MATCH");
                 assert_ne!(text, "PREVIOUS EFFECT");
@@ -2455,7 +2455,7 @@ fn host_and_guest_change_maps_modes_and_names_together() {
     // Guests edit their class in the lobby too, and the host applies it to them at once.
     let gear = host.world().resource::<Content>().gear.len() as u8 - 1;
     let loadout = Loadout { primary: oz_core::kit::gun::SHOTGUN as u8, secondary: oz_core::kit::gun::PISTOL as u8, perk: 1, gear, parts: None, streaks: [0; 3] };
-    client.world_mut().send_event(CommandEvent { player: guest_id, command: PlayerCommand::Loadout(loadout) });
+    client.world_mut().write_message(CommandEvent { player: guest_id, command: PlayerCommand::Loadout(loadout) });
     pump(&mut host, &mut client, "the host applies the guest's class", |host, _| {
         let world = host.world_mut();
         world.query::<(&Player, &Arsenal)>().iter(world).any(|(p, a)| p.id == guest_id && p.perk == 1 && p.gear == gear && a.owns(oz_core::kit::gun::SHOTGUN))
@@ -2465,11 +2465,11 @@ fn host_and_guest_change_maps_modes_and_names_together() {
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the match starts for the guest", |_, client| client.world().resource::<MatchState>().phase == Phase::Live);
     // Only the host can end the match. The guest remains connected through the return.
-    client.world_mut().send_event(CommandEvent { player: guest_id, command: PlayerCommand::Lobby(LobbyAction::ReturnToLobby) });
-    client.world_mut().send_event(CommandEvent { player: guest_id, command: PlayerCommand::Chat("still playing".into()) });
-    let mut events = host.world().resource::<Events<FxEvent>>().get_cursor_current();
+    client.world_mut().write_message(CommandEvent { player: guest_id, command: PlayerCommand::Lobby(LobbyAction::ReturnToLobby) });
+    client.world_mut().write_message(CommandEvent { player: guest_id, command: PlayerCommand::Chat("still playing".into()) });
+    let mut events = host.world().resource::<Messages<FxEvent>>().get_cursor_current();
     pump(&mut host, &mut client, "the guest cannot end the match", |host, _| {
-        let events = events.read(host.world().resource::<Events<FxEvent>>());
+        let events = events.read(host.world().resource::<Messages<FxEvent>>());
         assert_eq!(phase(host), Phase::Live);
         events.into_iter().any(|event| matches!(event, FxEvent::Chat { text, .. } if text == "STILL PLAYING"))
     });
@@ -2524,7 +2524,7 @@ fn the_fallen_sometimes_drop_ammo_and_always_for_a_killer_running_dry() {
     let world = app.world_mut();
     let me = world.query_filtered::<&Player, With<LocalPlayer>>().single(world).unwrap().id;
     let kill = |app: &mut App| {
-        app.world_mut().send_event(FxEvent::Killed { victim, by: me, head: false, blast: false });
+        app.world_mut().write_message(FxEvent::Killed { victim, by: me, head: false, blast: false });
         app.update();
     };
     assert!(boxes(&mut app).is_empty(), "team deathmatch has no loot lying about");
@@ -2582,7 +2582,7 @@ fn new_killstreaks_sentry_drone_strike_emp_and_advanced_uav_work() {
     let mut app = live_match(21);
     let call = |app: &mut App, id: u8| {
         app.world_mut().query_filtered::<&mut Player, With<LocalPlayer>>().single_mut(app.world_mut()).unwrap().rewards = [id, 0, 0];
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::UseStreak });
         app.update();
     };
     let me_at = |app: &mut App| app.world_mut().query_filtered::<&Transform, With<LocalPlayer>>().single(app.world()).unwrap().translation;
@@ -2690,7 +2690,7 @@ fn hardline_bandolier_and_the_other_new_perks_do_what_they_say() {
     // Bandolier: one more piece of gear every life.
     let bandolier = perk_index(&app, "BANDOLIER");
     let count = app.world().resource::<oz_sim::session::Content>().gear[1].count;
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: 2, secondary: 0, perk: bandolier, gear: 1, parts: None, streaks: [0; 3] }) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Loadout(Loadout { primary: 2, secondary: 0, perk: bandolier, gear: 1, parts: None, streaks: [0; 3] }) });
     app.update();
     let me = app.world_mut().query_filtered::<&Player, With<LocalPlayer>>().single(app.world()).unwrap().clone();
     assert_eq!((me.perk, me.gear_left), (bandolier, count + 1));
@@ -2764,7 +2764,7 @@ fn a_door_swinging_onto_someone_never_traps_them() {
     app.world_mut().resource_mut::<MatchState>().doors[index] = door::CLOSED;
     app.update();
     set_me(&mut app, spec.center - across * 0.9, yaw_toward(across), Vec2::ZERO);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Door(index as u16) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Door(index as u16) });
     park_bot(&mut app);
     app.update();
     app.update();
@@ -2810,7 +2810,7 @@ fn duel() -> (App, Entity, Entity) {
     for _ in 0..4 {
         app.update();
     }
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     for _ in 0..(6.0 / FRAME) as usize {
         app.update();
     }

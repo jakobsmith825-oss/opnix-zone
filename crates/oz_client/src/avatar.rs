@@ -13,7 +13,7 @@ use crate::{
     ClientSet,
     art::{Art, Baked},
 };
-use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_core::arsenal::{SLOT_COUNT, assemble_enhanced};
 use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -348,7 +348,8 @@ fn shin_model(light: Paint) -> BlockModel {
     BlockModel::new().cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.4, 0.16]).cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006]).cube(Paint::Steel, [0.0, -0.44, -0.05], [0.17, 0.08, 0.29])
 }
 
-fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
+/// Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
+pub fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
     let teams = (0..3u8)
         .map(|team| {
             let paint = team_paint(team);
@@ -544,7 +545,7 @@ fn shine_torches(
     for (owner, rig) in &added {
         commands.spawn((
             Torch { owner },
-            SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 40.0, outer_angle: 0.45, inner_angle: 0.25, shadows_enabled: false, ..default() },
+            SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 40.0, outer_angle: 0.45, inner_angle: 0.25, shadow_maps_enabled: false, ..default() },
             Transform::from_xyz(0.16, 0.06, -0.12),
             Visibility::Hidden,
             ChildOf(rig.aim),
@@ -556,7 +557,7 @@ fn shine_torches(
             MeshMaterial3d(art.paint(Paint::Glow)),
             Transform::from_xyz(0.16, 0.06, -0.13).with_scale(Vec3::new(0.05, 0.05, 0.02)),
             Visibility::Hidden,
-            bevy::pbr::NotShadowCaster,
+            bevy::light::NotShadowCaster,
             ChildOf(rig.aim),
         ));
     }
@@ -626,7 +627,7 @@ pub(crate) fn equip_rig(
 fn pose_players(
     time: Res<Time>,
     mut robots: Query<(&mut Rig, &mut Pose, &Transform, &Player, &PlayerInput, &Health, Has<LocalPlayer>, Option<&Mover>), With<PlayerRobot>>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     map: Res<Map>,
     (state, content): (Res<MatchState>, Res<oz_sim::session::Content>),
 ) {
@@ -685,7 +686,7 @@ fn pose_players(
 
 /// A flash in front of a robot leaves it seeing stars (the same rule the server uses to
 /// stun bots, worked out here so every screen shows them over the same heads).
-fn daze_robots(mut events: EventReader<FxEvent>, mut sounds: EventWriter<crate::fx::PlaySfx>, statics: Res<Statics>, mut robots: Query<(&mut Rig, &Transform, &PlayerInput, &Health)>) {
+fn daze_robots(mut events: MessageReader<FxEvent>, mut sounds: MessageWriter<crate::fx::PlaySfx>, statics: Res<Statics>, mut robots: Query<(&mut Rig, &Transform, &PlayerInput, &Health)>) {
     for event in events.read() {
         let FxEvent::Flash { at, radius, seconds } = *event else { continue };
         for (mut rig, transform, input, health) in &mut robots {
@@ -704,7 +705,7 @@ fn daze_robots(mut events: EventReader<FxEvent>, mut sounds: EventWriter<crate::
 }
 
 /// Robots scowl while shooting, wind up and throw grenades, and swing their guns in melee.
-fn react_to_shots(mut events: EventReader<FxEvent>, mut robots: Query<(&mut Rig, &Player)>) {
+fn react_to_shots(mut events: MessageReader<FxEvent>, mut robots: Query<(&mut Rig, &Player)>) {
     for event in events.read() {
         let by = match event {
             FxEvent::Shot { by, .. } | FxEvent::Gear { by, .. } | FxEvent::Melee { by, .. } => *by,

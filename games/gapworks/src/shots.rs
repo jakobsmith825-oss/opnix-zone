@@ -60,7 +60,7 @@ fn moment(n: usize) -> (Vec<oz_brick::build::Build>, Snap) {
 #[allow(clippy::too_many_arguments)]
 fn shoot(
     mut commands: Commands, mut album: ResMut<Album>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>,
-    old: Query<Entity, With<Stage>>, mut moving: Query<(&Moves, &mut Transform)>, mut exit: EventWriter<AppExit>, ready: Res<Ready>,
+    old: Query<Entity, With<Stage>>, mut moving: Query<(&Moves, &mut Transform)>, mut exit: MessageWriter<AppExit>, ready: Res<Ready>,
 ) {
     let Some(n) = album.levels.get(album.at).copied() else {
         album.wait += 1;
@@ -86,8 +86,8 @@ fn shoot(
     if !album.taken && album.wait > 5 && ready.calm() >= CALM {
         (album.taken, album.wait) = (true, 6);
         let path = format!("{}/level{n:02}.ppm", album.folder);
-        commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-            let Ok(image) = shot.event().0.clone().try_into_dynamic() else { return };
+        commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+            let Ok(image) = shot.event().image.clone().try_into_dynamic() else { return };
             let rgb = image.to_rgb8();
             let mut out = format!("P6 {} {} 255\n", rgb.width(), rgb.height()).into_bytes();
             out.extend_from_slice(rgb.as_raw());

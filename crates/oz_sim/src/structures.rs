@@ -57,8 +57,8 @@ pub fn run_structures(
     mut commands: Commands,
     mut structures: Query<(Entity, &mut Transform, &mut Structure, &Health)>,
     mut ores: Query<&mut OreNode>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let turret_bonus = content.bonus(&state.upgrades, UpgradeEffect::TurretDamage);

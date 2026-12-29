@@ -2,7 +2,7 @@
 //! drives reference machines over it to see whether it can be won.
 
 use super::*;
-use crate::{designs::{Design, Style}, level::Wind, sim::{RATE, Sim}};
+use crate::{designs::{Design, LAPSES, Style}, level::Wind, sim::{RATE, Sim}};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
@@ -572,7 +572,7 @@ impl Check {
                     sim.events.clear();
                     let x = sim.receiver_at(m).map_or(f32::MIN, |p| p.x);
                     if x > far + 0.5 { (far, since) = (x, t) }
-                    if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 || (t - since) as f32 > patience * RATE { break }
+                    if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > LAPSES || (t - since) as f32 > patience * RATE { break }
                 }
                 let part = ((far - level.start.x) / (level.goal.lo.x - level.start.x)).clamp(0.0, 1.0);
                 if let Ok(mut r) = self.reach.lock() { *r = r.max(part) }

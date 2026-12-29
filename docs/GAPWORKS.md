@@ -94,12 +94,25 @@ the story has unlocked by then, builds, wires and drives real machines through
 the real simulation, and must reach the flag. At least two different
 machines must win each level, so there is never one right answer.
 
+**Big journeys** (levels 101 to 110, `levels/journeys.rs`) open after every tenth
+level and run 500 to 1150 studs through several rooms (`Level.rooms`,
+`scenery::rooms`). A checkpoint (`Level.checks`) puts a fallen machine back on
+the road; gold studs (`Level.coins`) are for picking up. An autopilot may be put
+back up to `designs::LAPSES` times, and wins here have to hold from two slightly
+different places.
+
 ## Making levels
 
 "Make your own levels" opens an editor with the same mouse and controller moves
 as the workbench. "Can it be won?" sends reference machines over the level in
 the real simulation. A level is shared as text through the clipboard, or
 played by a whole room at once: the host's own level is sent to everyone.
+
+For long courses: "Add a stretch" (N) puts one more made-up stretch before the
+flag, "Or make me one" makes a whole course (`Plan::rolled`), "With all behind it"
+moves a piece and everything after it, the "Go to" buttons jump between
+checkpoints, and Shift+Space drives from the last checkpoint. A doorway changes
+the room from there on. Room for 400 pieces over 1100 studs.
 
 ## Modes
 
@@ -161,5 +174,5 @@ ghost. F12 opens the dev panel.
 
 ## Looking at it
 
-`GAPWORKS_SHOTS=folder gapworks 1 26 51` photographs a winning machine on each
+`GAPWORKS_SHOTS=folder gapworks 1 26 51` (`GAPWORKS_AT=0.6`: that far along) photographs a winning machine on each
 of those levels in the real renderer and leaves.

@@ -115,7 +115,7 @@ fn start() -> (Option<Sender<String>>, Receiver<(String, Vec<u8>)>) {
     (Some(requests), results)
 }
 
-fn speak(time: Res<Time<Real>>, mut voice: ResMut<Voice>, mut lines: EventReader<Announce>, mut sources: ResMut<Assets<AudioSource>>, settings: Res<Settings>, mut commands: Commands) {
+fn speak(time: Res<Time<Real>>, mut voice: ResMut<Voice>, mut lines: MessageReader<Announce>, mut sources: ResMut<Assets<AudioSource>>, settings: Res<Settings>, mut commands: Commands) {
     let now = time.elapsed_secs_f64();
     let play = |commands: &mut Commands, clip: Handle<AudioSource>| {
         let volume = settings.volume * settings.announcer_volume;

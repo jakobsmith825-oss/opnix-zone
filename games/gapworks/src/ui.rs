@@ -1,7 +1,7 @@
 //! The few pieces every panel is made of: plates, writing, keycaps and buttons that carry an `Act`.
 
 use crate::game::Act;
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::FocusPolicy};
 
 pub const PLATE: Color = Color::srgb(0.98, 0.97, 0.94);
 pub const INK: Color = Color::srgb(0.12, 0.14, 0.18);
@@ -13,6 +13,11 @@ pub const DIM: Color = Color::srgb(0.88, 0.87, 0.83);
 pub const GOLD: Color = Color::srgb(0.90, 0.60, 0.0);
 pub const NONE: Color = Color::NONE;
 
+/// Something to press.
+#[derive(Component)]
+#[require(Node, Interaction, FocusPolicy::Block)]
+pub struct Button;
+
 /// What pressing this does.
 #[derive(Component, Clone)]
 pub struct Does(pub Act);
@@ -23,10 +28,6 @@ pub struct Rest(pub Color);
 
 pub struct Pen<'a, 'w> {
     pub c: &'a mut ChildSpawnerCommands<'w>,
-}
-
-pub fn px(v: f32) -> Val {
-    Val::Px(v)
 }
 
 pub fn pad(x: f32, y: f32) -> UiRect {
@@ -70,7 +71,7 @@ impl Pen<'_, '_> {
 
     pub fn plate<'x>(&'x mut self, node: Node, colour: Color, inside: impl FnOnce(&mut Pen)) -> EntityCommands<'x> {
         // `Interaction` lets the game know the pointer is on a panel and not on the bench behind.
-        self.node(node, (Interaction::None, BackgroundColor(colour), BorderRadius::all(px(10.0)), BoxShadow::new(Color::srgba(0.0, 0.0, 0.0, 0.35), px(0.0), px(4.0), px(0.0), px(8.0))), inside)
+        self.node(Node { border_radius: BorderRadius::all(px(10.0)), ..node }, (Interaction::None, BackgroundColor(colour), BoxShadow::new(Color::srgba(0.0, 0.0, 0.0, 0.35), px(0.0), px(4.0), px(0.0), px(8.0))), inside)
     }
 
     pub fn row(&mut self, gap: f32, inside: impl FnOnce(&mut Pen)) {
@@ -78,8 +79,8 @@ impl Pen<'_, '_> {
     }
 
     pub fn cap(&mut self, name: &str) -> EntityCommands<'_> {
-        let node = Node { min_width: px(34.0), height: px(34.0), padding: pad(8.0, 0.0), border: UiRect { left: px(2.0), right: px(2.0), top: px(2.0), bottom: px(5.0) }, align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() };
-        self.node(node, (BackgroundColor(Color::WHITE), BorderColor(SOFT), BorderRadius::all(px(7.0))), |p| { p.text(name, 17.0, INK); })
+        let node = Node { min_width: px(34.0), height: px(34.0), padding: pad(8.0, 0.0), border: UiRect { left: px(2.0), right: px(2.0), top: px(2.0), bottom: px(5.0) }, align_items: AlignItems::Center, justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(7.0)), ..default() };
+        self.node(node, (BackgroundColor(Color::WHITE), BorderColor::all(SOFT)), |p| { p.text(name, 17.0, INK); })
     }
 
     pub fn hint(&mut self, caps: &[&str], what: &str) {
@@ -91,7 +92,7 @@ impl Pen<'_, '_> {
 
     /// Anything can be a button.
     pub fn button<'x>(&'x mut self, act: Act, node: Node, colour: Color, inside: impl FnOnce(&mut Pen)) -> EntityCommands<'x> {
-        self.node(Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..node }, (Button, Does(act), Rest(colour), BackgroundColor(colour), BorderRadius::all(px(8.0))), inside)
+        self.node(Node { border_radius: BorderRadius::all(px(8.0)), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..node }, (Button, Does(act), Rest(colour), BackgroundColor(colour)), inside)
     }
 
     /// The usual kind: a word on a coloured key. Dark words on light keys, light on dark.

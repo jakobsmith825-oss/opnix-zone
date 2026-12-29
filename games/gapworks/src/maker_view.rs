@@ -7,7 +7,7 @@ use crate::{
     panels::{Look, Put, Tab, rolling},
     scene::{self, Bench, Kit, Stage}, scenery, shapes::Shape, ui::*,
 };
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*, window::PrimaryWindow};
+use bevy::{light::{NotShadowCaster, NotShadowReceiver}, prelude::*, window::PrimaryWindow};
 use oz_brick::{level::{Ground, Place}, levels::custom::{Kind, Piece, SIZES}};
 use std::sync::atomic::Ordering;
 
@@ -249,7 +249,7 @@ fn one(p: &mut Pen, piece: &Piece) {
             p.button(Act::Make(Make::Ground(g)), Node { padding: pad(7.0, 4.0), ..default() }, lit(piece.ground == g), |p| { p.text(g.name().split(' ').next().unwrap_or(""), 13.0, INK); });
         });
         p.node(wrap(4.0), (), |p| for c in COLOURS {
-            p.button(Act::Make(Make::Colour(c)), Node { width: px(29.0), height: px(26.0), border: UiRect::all(px(3.0)), ..default() }, scene::hex(c).into(), |_| {}).insert(BorderColor(if piece.colour == c { INK } else { NONE }));
+            p.button(Act::Make(Make::Colour(c)), Node { width: px(29.0), height: px(26.0), border: UiRect::all(px(3.0)), ..default() }, scene::hex(c).into(), |_| {}).insert(BorderColor::all(if piece.colour == c { INK } else { NONE }));
         });
     }
     p.row(5.0, |p| {

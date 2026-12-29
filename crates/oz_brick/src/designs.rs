@@ -144,6 +144,9 @@ pub struct Outcome {
     pub reach: f32,
 }
 
+/// How often an autopilot may be put back at a checkpoint before it has failed.
+pub const LAPSES: u32 = 5;
+
 /// Drives one build through a level with `drive` choosing the buttons every tick.
 pub fn attempt(level: &Level, build: &Build, limit: f32, mut drive: impl FnMut(&Sim) -> Pad) -> Outcome {
     let mut sim = Sim::new(level.clone());
@@ -158,7 +161,7 @@ pub fn attempt(level: &Level, build: &Build, limit: f32, mut drive: impl FnMut(&
         if let Some(time) = sim.machines[m].finished {
             return Outcome { time: Some(time), reach };
         }
-        if sim.machines[m].fell || sim.machines[m].rescues > 0 {
+        if sim.machines[m].fell || sim.machines[m].rescues > LAPSES {
             break;
         }
     }

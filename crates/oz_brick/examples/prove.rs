@@ -74,15 +74,16 @@ fn main() {
                         let run = |aside: f32| {
                             let mut sim = Sim::new(level.clone());
                             let m = sim.add_machine(b.clone(), aside);
-                            let (mut reach, mut since) = (f32::MIN, 0);
+                            let (mut reach, mut since, mut fell) = (f32::MIN, 0, 0);
                             let patience = if matches!(style, Style::Patient(_)) { 15.0 } else { 3.0 };
                             for t in 0..((45.0 + level.length() * 0.25) * RATE) as usize {
                                 sim.machines[m].pad = if t < 20 { Default::default() } else { d.pad(*style, &sim, m) };
                                 sim.step();
                                 sim.events.clear();
                                 let x = sim.receiver_at(m).unwrap().x;
+                                if sim.machines[m].rescues > fell { (fell, reach, since) = (sim.machines[m].rescues, x, t) }
                                 if x > reach + 0.5 { reach = x; since = t; }
-                                if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > 0 || (t - since) as f32 > patience * RATE { break; }
+                                if sim.machines[m].finished.is_some() || sim.machines[m].fell || sim.machines[m].rescues > oz_brick::designs::LAPSES || (t - since) as f32 > patience * RATE { break; }
                             }
                             (reach, sim.machines[m].finished)
                         };

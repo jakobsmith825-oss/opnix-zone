@@ -59,5 +59,6 @@ menu still lists these planned co-op modes:
 
 ## Engine wishlist
 
-More weapon types (charge, melee), per-enemy hit flashes, and a newer Bevy
-release.
+More weapon types (charge, melee) and per-enemy hit flashes. The menus still use Bevy's
+`Interaction`, which Bevy 0.20 marks as on its way out: move them to `Hovered` and `Pressed`
+before the next Bevy update (`#![allow(deprecated)]` in `oz_client`, `slipstone` and `gapworks` marks them).

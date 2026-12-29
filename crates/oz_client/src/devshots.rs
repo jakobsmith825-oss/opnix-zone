@@ -23,10 +23,11 @@ use crate::{
     ui::Screen,
 };
 use bevy::{
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     prelude::*,
     render::{
-        camera::RenderTarget,
-        render_asset::RenderAssetUsages,
+                
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
@@ -81,7 +82,7 @@ fn shatter_cars(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, m
     }
 }
 
-fn autostart(screen: Res<Screen>, state: Res<MatchState>, players: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>, mut asked: Local<f32>, time: Res<Time>) {
+fn autostart(screen: Res<Screen>, state: Res<MatchState>, players: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<CommandEvent>, mut asked: Local<f32>, time: Res<Time>) {
     if std::env::var("OPNIX_AUTOSTART").is_err() || state.phase != Phase::Lobby || *screen != Screen::Lobby || state.countdown > 0.0 {
         return;
     }
@@ -107,9 +108,9 @@ fn ui_shot(
     mut screen: ResMut<Screen>,
     state: Option<Res<MatchState>>,
     players: Query<&Player, With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
-    mut acts: EventWriter<crate::ui::ActEvent>,
-    mut exit: EventWriter<AppExit>,
+    mut orders: MessageWriter<CommandEvent>,
+    mut acts: MessageWriter<crate::ui::ActEvent>,
+    mut exit: MessageWriter<AppExit>,
     mut progress: Local<(usize, f32, bool)>,
 ) {
     let Ok(path) = std::env::var("OPNIX_UI_SHOT") else { return };
@@ -189,9 +190,9 @@ struct TruthCamera;
 
 /// Saves a screenshot as a plain PPM (no image encoders needed); `path` ends in `.png` for
 /// readability and is written as `.ppm` beside it.
-pub fn save_ppm(path: String) -> impl FnMut(Trigger<ScreenshotCaptured>) {
+pub fn save_ppm(path: String) -> impl FnMut(On<ScreenshotCaptured>) {
     move |trigger| {
-        let Ok(image) = trigger.event().0.clone().try_into_dynamic() else { return };
+        let Ok(image) = trigger.event().image.clone().try_into_dynamic() else { return };
         let rgb = image.to_rgb8();
         let mut bytes = format!("P6\n{} {}\n255\n", rgb.width(), rgb.height()).into_bytes();
         bytes.extend_from_slice(rgb.as_raw());
@@ -222,7 +223,7 @@ fn killcam_test(
     mut robots: Query<(&Player, &mut Visibility, Has<LocalPlayer>), (With<PlayerRobot>, Without<TruthCamera>)>,
     mut truth: Query<(&mut Transform, &mut Camera), (With<TruthCamera>, Without<Player>)>,
     world: Query<&GlobalTransform, With<crate::view::WorldCamera>>,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let Ok(dir) = std::env::var("OPNIX_KILLCAM_TEST") else { return };
     let now = time.elapsed_secs();
@@ -248,10 +249,11 @@ fn killcam_test(
                 MatchEntity,
                 TruthCamera,
                 Camera3d::default(),
-                Camera { target: RenderTarget::Image(handle.clone().into()), order: -5, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
+                RenderTarget::Image(handle.clone().into()),
+                Camera { order: -5, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
                 Projection::Perspective(PerspectiveProjection { fov: crate::view::BASE_FOV.to_radians(), near: 0.05, far: 600.0, ..default() }),
                 Msaa::Off,
-                bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+                bevy::render::view::Tonemapping::Reinhard,
                 Transform::default(),
             ));
             log("kind,t,x,y,z,yaw,pitch,victim_x,victim_y,victim_z".into());
@@ -347,10 +349,11 @@ fn pose_cam(
                 MatchEntity,
                 PoseCamera,
                 Camera3d::default(),
-                Camera { target: RenderTarget::Image(handle.clone().into()), order: -6, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
+                RenderTarget::Image(handle.clone().into()),
+                Camera { order: -6, clear_color: ClearColorConfig::Custom(Color::srgb(0.55, 0.6, 0.7)), ..default() },
                 Projection::Perspective(PerspectiveProjection { fov: 50f32.to_radians(), near: 0.05, far: 300.0, ..default() }),
                 Msaa::Off,
-                bevy::core_pipeline::tonemapping::Tonemapping::Reinhard,
+                bevy::render::view::Tonemapping::Reinhard,
                 Transform::default(),
             ));
             handle
@@ -448,7 +451,7 @@ fn down_test(
     mut state: ResMut<MatchState>,
     mut me: Query<(&Player, &Transform, &PlayerInput, &mut Health), With<LocalPlayer>>,
     mut others: Query<(Entity, &mut Player, &mut Transform, &mut Health), Without<LocalPlayer>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     if state.phase != Phase::Live {
         return;

@@ -159,12 +159,12 @@ impl Plugin for CareerPlugin {
 #[allow(clippy::too_many_arguments)]
 fn earn(
     mut career: ResMut<Career>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     content: Res<Content>,
     rules: Res<Rules>,
     state: Res<MatchState>,
     mut notices: ResMut<Notices>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     players: Query<(&Player, &PlayerInput), With<LocalPlayer>>,
     mut last_phase: Local<Option<Phase>>,
 ) {

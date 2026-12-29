@@ -24,7 +24,7 @@ use crate::{
     ui,
     view::ViewState,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::arsenal::SLOT_COUNT;
 use oz_sim::prelude::*;
 use std::collections::VecDeque;
@@ -324,7 +324,7 @@ fn record(
     state: Res<MatchState>,
     content: Res<Content>,
     mut cam: ResMut<KillCam>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health, Option<&Arsenal>)>,
     mut was_live: Local<bool>,
 ) {
@@ -501,7 +501,7 @@ fn run(
     (mut guns, mut meshes): (ResMut<GunCache>, ResMut<Assets<Mesh>>),
     mut cam: ResMut<KillCam>,
     mut view: ResMut<ViewState>,
-    mut sounds: EventWriter<PlaySfx>,
+    mut sounds: MessageWriter<PlaySfx>,
     mut commands: Commands,
     local: Query<(&Player, &Health), With<LocalPlayer>>,
     mut robots: LiveRobots,

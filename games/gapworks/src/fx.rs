@@ -2,7 +2,7 @@
 //! of a driving machine, which are stretched into place every frame.
 
 use crate::{game::{Game, Screen, Snd}, play::Play, scene::{Kit, Moves, Stage}, shapes::Shape};
-use bevy::{pbr::{NotShadowCaster, NotShadowReceiver}, prelude::*};
+use bevy::{light::{NotShadowCaster, NotShadowReceiver}, prelude::*};
 use oz_brick::{level::Ground, part::{Device, Rim}, sim::Pose};
 use oz_core::rng::Rng;
 
@@ -53,7 +53,7 @@ impl FromWorld for Dust {
 
 pub fn plugin(app: &mut App) {
     if crate::shots::wanted().is_some() { return }
-    app.init_resource::<Dust>().add_event::<Glare>().add_systems(Update, (warm, spray, glare, fly, strings).chain().after(crate::drive::drive));
+    app.init_resource::<Dust>().add_message::<Glare>().add_systems(Update, (warm, spray, glare, fly, strings).chain().after(crate::drive::drive));
 }
 
 /// One speck of everything while the curtain is down, so that nothing is drawn for the first
@@ -69,7 +69,7 @@ fn warm(mut commands: Commands, d: Res<Dust>, v: Res<crate::drive::View>, eye: Q
 }
 
 /// Turns what was heard into something to see, before the speakers take it.
-pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time: Res<Time>, there: Query<(), With<Bit>>, mut flashes: EventWriter<Glare>) {
+pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time: Res<Time>, there: Query<(), With<Bit>>, mut flashes: MessageWriter<Glare>) {
     let d = &mut *d;
     let calm = game.settings.calm;
     let mut room = MOST.saturating_sub(there.iter().count());
@@ -161,12 +161,12 @@ pub fn spray(mut commands: Commands, mut d: ResMut<Dust>, game: Res<Game>, time:
 }
 
 /// A short, bright light at a place.
-#[derive(Event)]
+#[derive(Message)]
 pub struct Glare(Vec3, f32);
 #[derive(Component)]
 struct Lit(f32, f32);
 
-fn glare(mut commands: Commands, time: Res<Time>, mut new: EventReader<Glare>, mut old: Query<(Entity, &mut Lit, &mut PointLight)>) {
+fn glare(mut commands: Commands, time: Res<Time>, mut new: MessageReader<Glare>, mut old: Query<(Entity, &mut Lit, &mut PointLight)>) {
     for (e, mut l, mut light) in &mut old {
         l.0 -= time.delta_secs() * 5.0;
         if l.0 <= 0.0 { commands.entity(e).despawn(); continue }

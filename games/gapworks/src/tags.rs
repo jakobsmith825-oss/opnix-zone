@@ -81,7 +81,7 @@ pub fn draw(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transfor
     for (i, (at, say, c, row)) in all.iter().enumerate().skip(have) {
         let p = spot(*at, *row).unwrap_or(Vec2::splat(-200.0));
         let node = Node { position_type: PositionType::Absolute, left: px(p.x), top: px(p.y), padding: pad(8.0, 2.0), margin: UiRect::left(px(-12.0)), ..default() };
-        commands.spawn((Tag(i), node, BackgroundColor(*c), BorderRadius::all(px(7.0)))).with_children(|c| { c.spawn((Text::new(say.as_str()), TextFont::from_font_size(16.0), TextColor(Color::WHITE))); });
+        commands.spawn((Tag(i), Node { border_radius: BorderRadius::all(px(7.0)), ..node }, BackgroundColor(*c))).with_children(|c| { c.spawn((Text::new(say.as_str()), TextFont::from_font_size(16.0), TextColor(Color::WHITE))); });
     }
 }
 
@@ -91,12 +91,12 @@ pub struct Shout(usize);
 pub struct Red;
 
 /// The words of a fight, and the red edge when a part of yours comes off.
-pub fn shouts(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transform), (With<Camera3d>, Without<Shout>)>, scale: Res<UiScale>, mut old: Query<(Entity, &Shout, &mut Node, &mut Transform, &mut Text, &mut TextColor, &mut TextFont, &mut TextShadow)>, mut red: Query<&mut BorderColor, With<Red>>) {
+pub fn shouts(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transform), (With<Camera3d>, Without<Shout>)>, scale: Res<UiScale>, mut old: Query<(Entity, &Shout, &mut Node, &mut UiTransform, &mut Text, &mut TextColor, &mut TextFont, &mut TextShadow)>, mut red: Query<&mut BorderColor, With<Red>>) {
     let shown = g.driving() && !g.settings.calm;
     let hurt = if shown { g.hurt } else { 0.0 };
     match red.single_mut() {
-        Ok(mut c) => { c.set_if_neq(BorderColor(RED.with_alpha(hurt * 0.55))); }
-        Err(_) => { commands.spawn((Red, GlobalZIndex(-1), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), border: UiRect::all(px(16.0)), ..default() }, BorderColor(Color::NONE))); }
+        Ok(mut c) => { c.set_if_neq(BorderColor::all(RED.with_alpha(hurt * 0.55))); }
+        Err(_) => { commands.spawn((Red, GlobalZIndex(-1), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), border: UiRect::all(px(16.0)), ..default() }, BorderColor::all(Color::NONE))); }
     }
     let Ok((camera, from)) = eye.single() else { return };
     let from = &GlobalTransform::from(*from);
@@ -113,17 +113,17 @@ pub fn shouts(mut commands: Commands, g: Res<Game>, eye: Query<(&Camera, &Transf
         let grow = if t < 1.0 { t * 1.35 } else { 1.0 + 0.35 * (1.0 - t).exp() } * ((p.life - p.age) / 0.2).clamp(0.0, 1.0);
         let c = Color::srgb_u8((p.colour >> 16) as u8, (p.colour >> 8) as u8, p.colour as u8);
         (node.display, node.left, node.top) = (Display::Flex, px(at.x - 160.0), px(at.y));
-        turn.scale = Vec3::splat(grow.max(0.01));
-        turn.rotation = Quat::from_rotation_z(p.lean);
+        turn.scale = Vec2::splat(grow.max(0.01));
+        turn.rotation = Rot2::radians(p.lean);
         if text.0 != p.say { text.0 = p.say.into() }
         colour.set_if_neq(TextColor(c));
-        let size = 44.0 * p.big;
+        let size = FontSize::Px(44.0 * p.big);
         if font.font_size != size { font.font_size = size }
         shade.offset = Vec2::splat(2.0 + p.big * 1.6);
     }
     if shown {
         for i in have..g.pops.len() {
-            commands.spawn((Shout(i), Text::new(""), TextFont::from_font_size(32.0), TextColor(Color::WHITE), TextShadow { offset: Vec2::splat(3.0), color: INK }, TextLayout::new_with_justify(JustifyText::Center), Node { position_type: PositionType::Absolute, display: Display::None, width: px(320.0), ..default() }));
+            commands.spawn((Shout(i), Text::new(""), TextFont::from_font_size(32.0), TextColor(Color::WHITE), TextShadow { offset: Vec2::splat(3.0), color: INK }, TextLayout::justify(Justify::Center), Node { position_type: PositionType::Absolute, display: Display::None, width: px(320.0), ..default() }));
         }
     }
 }

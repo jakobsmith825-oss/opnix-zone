@@ -9,12 +9,12 @@
 use crate::{ClientSet, view::WorldCamera};
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
     prelude::*,
     render::{
         mesh::{Indices, PrimitiveTopology},
         render_resource::{Extent3d, TextureDimension, TextureFormat},
-        view::NoFrustumCulling,
     },
 };
 use oz_core::{
@@ -49,7 +49,7 @@ impl Plugin for ParticlesPlugin {
         app.init_resource::<Sparks>()
             .add_systems(Startup, setup)
             .add_systems(Update, (from_events, trails, flames).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)))
-            .add_systems(PostUpdate, draw.before(TransformSystem::TransformPropagate))
+            .add_systems(PostUpdate, draw.before(TransformSystems::Propagate))
             .add_systems(OnExit(MatchPhase::Active), |mut sparks: ResMut<Sparks>| sparks.0.live.clear());
     }
 }
@@ -113,7 +113,7 @@ fn draw(
             continue;
         }
         was_empty[slot] = count == 0;
-        let Some(mesh) = meshes.get_mut(&mesh.0) else { continue };
+        let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let mut positions = Vec::with_capacity(count * 4);
         let mut uvs = Vec::with_capacity(count * 4);
         let mut colors = Vec::with_capacity(count * 4);
@@ -161,7 +161,7 @@ pub(crate) fn tinted(base: Emitter, paint: Paint) -> Emitter {
     Emitter { color: (born, dies), ..base }
 }
 
-fn from_events(mut events: EventReader<FxEvent>, mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
+fn from_events(mut events: MessageReader<FxEvent>, mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
     let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
     let floor = |at: Vec3| Some(map.height(at.x, at.z).max(map.horde.as_ref().map_or(f32::MIN, |l| l.ground)).min(at.y));
     let p = &mut sparks.0;

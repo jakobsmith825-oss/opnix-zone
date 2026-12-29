@@ -18,7 +18,8 @@ serde.workspace = true
 serde_json = "1"
 bevy = { workspace = true, features = [
   "bevy_asset", "bevy_color", "bevy_core_pipeline", "bevy_render", "bevy_pbr",
-  "bevy_winit", "bevy_window", "bevy_gilrs", "bevy_text", "bevy_ui", "default_font",
+  "bevy_camera", "bevy_light", "bevy_mesh", "bevy_image", "bevy_shader", "bevy_material", "bevy_anti_alias", "bevy_post_process",
+  "bevy_winit", "bevy_window", "bevy_gilrs", "bevy_text", "bevy_ui", "bevy_ui_render", "default_font",
   "x11", "wayland", "png",
 ] }
 
