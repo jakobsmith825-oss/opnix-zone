@@ -1,7 +1,9 @@
-//! The forty levels of the story, eight places of five.
+//! The seventy levels of the story, fourteen places of five. The first forty are here.
 //!
 //! Every one is won by at least two different reference machines using only parts unlocked by
 //! then: see `tests/winnable.rs`.
+
+mod more;
 
 use crate::level::{Block, Button, Form, Ground, Level, Mover, Pin, Place, Prop, Zone};
 use glam::{Quat, Vec3, vec3};
@@ -307,6 +309,7 @@ fn make() -> Vec<Level> {
             m.goal(90.0, 108.0, 10.4).par(19, 12.0)
         },
     ];
+    all.extend(more::make());
     // A lip-free start: every level begins on the same mat.
     for l in &mut all {
         l.start.x = -19.0;
@@ -319,8 +322,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forty_levels_five_to_a_place() {
-        assert_eq!(all().len(), 40);
+    fn seventy_levels_five_to_a_place() {
+        assert_eq!(all().len(), 70);
         for (i, l) in all().iter().enumerate() {
             assert_eq!(l.place, Place::ALL[i / 5], "{}", l.name);
             assert!(l.goal.lo.x > l.start.x + 20.0 && !l.tip.is_empty());
@@ -330,10 +333,14 @@ mod tests {
 
     #[test]
     fn every_part_is_handed_out_by_the_story() {
-        assert_eq!(unlocked(40).count(), crate::catalog::all().len(), "something is never usable");
+        assert_eq!(unlocked(70).count(), crate::catalog::all().len(), "something is never usable");
         let start = unlocked(1).count();
+        // Every level but the last hands something over or follows one that did.
+        for n in 1..=66u8 {
+            assert!((n..n + 4).any(|k| crate::catalog::all().iter().any(|p| p.unlock == k)), "nothing new for a while after level {n}");
+        }
         assert!((12..=24).contains(&start), "{start} parts on day one");
-        for n in 1..39 {
+        for n in 1..69 {
             assert!(unlocked(n + 1).count() >= unlocked(n).count());
         }
     }

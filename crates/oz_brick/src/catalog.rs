@@ -1,5 +1,7 @@
 //! Every part in the game. Shafts, outputs, hooks and sensors all face local +x.
 
+mod extra;
+
 use crate::part::*;
 use glam::{IVec3, Quat, Vec3, ivec3, vec3};
 use std::{collections::HashMap, f32::consts::FRAC_PI_2, sync::LazyLock};
@@ -42,7 +44,7 @@ fn new(id: &'static str, name: &'static str, blurb: &'static str, family: Family
     PartDef {
         id, name, blurb, family, unlock, colour,
         cells: Vec::new(), sockets: Vec::new(), nodes: 1, joints: Vec::new(), gearing: Vec::new(), collide: Vec::new(), looks: Vec::new(),
-        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, symmetric: 2,
+        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, symmetric: 2,
     }
 }
 
@@ -555,7 +557,7 @@ fn make() -> Vec<PartDef> {
             .device(D::Receiver).weighs(0.4),
         new("battery", "Battery", "Feeds more motors. Without enough power everything slows down.", Family::Control, 5, GREEN).solid(o, ivec3(1, 0, 0), 0, 1.0)
             .look(0, Prim::Block(vec3(1.98, 0.98, 0.98)), vec3(0.5, 0.0, 0.0), Tint::Main).look(0, Prim::Block(vec3(0.4, 0.12, 0.6)), vec3(0.0, 0.5, 0.0), Tint::Metal).look(0, Prim::Block(vec3(0.4, 0.12, 0.6)), vec3(1.0, 0.5, 0.0), Tint::Glow(0xffe060))
-            .device(D::Battery).weighs(0.7),
+            .device(D::Battery { power: 6.0 }).weighs(0.7),
         gadget("bumper", "Bumper Switch", "On while its front touches something.", Family::Control, 14, YELLOW).look(0, Prim::Block(vec3(0.16, 0.8, 0.8)), vec3(0.42, 0.0, 0.0), Tint::Glow(0xff5040)).device(D::Bumper),
         gadget("sensor", "Distance Eye", "On while something is close in front.", Family::Control, 20, WHITE).look(0, Prim::Disc(0.2, 0.3), vec3(0.36, 0.0, 0.22), Tint::Glow(0x60d0ff)).look(0, Prim::Disc(0.2, 0.3), vec3(0.36, 0.0, -0.22), Tint::Dark).device(D::Eye { reach: 20.0 }),
         chip("tilt", "Tilt Sensor", "Tells how far the nose points up or down.", 23, 0xc080ff, D::Tilt),
@@ -599,6 +601,7 @@ fn make() -> Vec<PartDef> {
         p.look(0, Prim::Block(vec3(0.9, 0.16, 3.96)), vec3(-0.1, 0.35, 1.5), Tint::Main).turned(Quat::from_rotation_z(-0.2)).look(0, Prim::Block(vec3(0.5, 0.8, 0.2)), vec3(0.0, -0.1, 0.0), Tint::Dark).look(0, Prim::Block(vec3(0.5, 0.8, 0.2)), vec3(0.0, -0.1, 3.0), Tint::Dark)
     };
     parts.push(spoiler);
+    parts.extend(extra::make());
     parts
 }
 

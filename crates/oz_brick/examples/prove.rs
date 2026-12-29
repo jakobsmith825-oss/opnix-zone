@@ -13,7 +13,7 @@ fn candidates(level: u8) -> Vec<Design> {
     let mut out = Vec::new();
     let mut seed = 0x9E37_79B9_u32 ^ level as u32;
     let mut roll = |n: usize| { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as usize % n };
-    let wheels: Vec<(&'static str, i32)> = [("wheel_s", 1), ("wheel_m", 1), ("wheel_mw", 1), ("wheel_l", 2), ("wheel_lw", 2), ("wheel_xl", 3), ("spiked", 1), ("spiked_l", 2), ("slick", 1)].into_iter().filter(|w| have(w.0)).collect();
+    let wheels: Vec<(&'static str, i32)> = [("wheel_s", 1), ("wheel_m", 1), ("wheel_mw", 1), ("wheel_l", 2), ("wheel_lw", 2), ("wheel_xl", 3), ("spiked", 1), ("spiked_l", 2), ("slick", 1), ("balloon_tyre", 2), ("spiked_xl", 3), ("sticky_wheel", 1), ("star_wheel", 2)].into_iter().filter(|w| have(w.0)).collect();
     let motors: Vec<&'static str> = ["motor", "motor_big", "motor_fast"].into_iter().filter(|m| have(m)).collect();
     for _ in 0..400 {
         let (wheel, half) = wheels[roll(wheels.len())];
@@ -32,11 +32,12 @@ fn candidates(level: u8) -> Vec<Design> {
         let batteries = if have("battery") { ((draw - 4.0) / 6.0).ceil().clamp(0.0, 3.0) as i32 } else { 0 };
         out.push(Design::Rover(Rover { len, axles: xs.iter().map(|x| (*x, wheel, Some(motor))).collect(), receiver, weights, batteries }));
     }
+    let wet = !levels::all()[level as usize - 1].water.is_empty();
     let mut extra = Vec::new();
     for weights in 0..3 { for long in [true, false] { extra.push(Design::Crawler { long, weights }); } }
-    for wheel in ["wheel_m", "wheel_l", "spiked", "spiked_l", "wheel_lw", "wheel_xl"] {
+    for wheel in ["wheel_m", "wheel_l", "spiked", "spiked_l", "wheel_lw", "wheel_xl", "balloon_tyre"] {
         for len in [12, 16, 20] {
-            for foam in [true, false] { for propellers in 0..3 { if (level == 23 || level == 28) && have(wheel) { extra.push(Design::Boat { len, wheel, propellers, foam }); } } }
+            for foam in [true, false] { for propellers in 0..3 { if wet && have(wheel) { extra.push(Design::Boat { len, wheel, propellers, foam }); } } }
             extra.push(Design::Geared { len, wheel });
             extra.push(Design::Hooker { len, wheel });
         }
@@ -51,7 +52,7 @@ fn candidates(level: u8) -> Vec<Design> {
 fn main() {
     std::panic::set_hook(Box::new(|_| {}));
     let pick: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
-    let jobs: Vec<usize> = if pick.is_empty() { (1..=40).collect() } else { pick };
+    let jobs: Vec<usize> = if pick.is_empty() { (1..=levels::all().len()).collect() } else { pick };
     let next = AtomicUsize::new(0);
     let lines = Mutex::new(Vec::new());
     std::thread::scope(|s| {
@@ -67,7 +68,7 @@ fn main() {
                     let Ok(b) = std::panic::catch_unwind(|| d.build(n as u8)) else { continue };
                     let (lo, hi) = b.bounds().unwrap();
                     if ((hi - lo + 1).as_vec3()).cmpgt(level.room).any() || !d.legal(n as u8) || wins.iter().any(|w| w.0 == d.name()) { continue; }
-                    let styles: &[Style] = if n == 20 || n == 37 { &[Style::Patient(0.5), Style::Patient(1.0)] } else { &[Style::Steady(1.0), Style::Steady(0.4)] };
+                    let styles: &[Style] = if level.movers.iter().any(|m| m.button.is_none()) { &[Style::Patient(0.5), Style::Patient(1.0)] } else { &[Style::Steady(1.0), Style::Steady(0.4)] };
                     for style in styles {
                         tried += 1;
                         let mut sim = Sim::new(level.clone());

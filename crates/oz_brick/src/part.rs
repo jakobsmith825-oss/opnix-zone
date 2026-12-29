@@ -197,7 +197,7 @@ pub enum Device {
     Horn,
     /// Carries the channels; also powers three small motors.
     Receiver,
-    Battery,
+    Battery { power: f32 },
     /// Signals: 1 while the +x face touches something.
     Bumper,
     /// 1 while something is nearer than the tuned distance in front of +x.
@@ -227,14 +227,14 @@ impl Device {
     pub fn supply(self) -> f32 {
         match self {
             Device::Receiver => 4.0,
-            Device::Battery => 6.0,
+            Device::Battery { power } => power,
             _ => 0.0,
         }
     }
 
     /// Takes a wire.
     pub fn has_input(self) -> bool {
-        !matches!(self, Device::Receiver | Device::Battery | Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::Gyro { .. })
+        !matches!(self, Device::Receiver | Device::Battery { .. } | Device::Bumper | Device::Eye { .. } | Device::Tilt | Device::Timer | Device::Gyro { .. })
     }
 
     /// Can be the start of a wire (the receiver's channels are separate).
@@ -336,6 +336,8 @@ pub struct PartDef {
     pub lift: f32,
     /// Area that catches air, facing local y.
     pub sail: f32,
+    /// Cloth: holds back movement in any direction.
+    pub drag: f32,
     /// Which of its own axes it looks the same along both ways; used by the mirror tool.
     pub symmetric: usize,
 }

@@ -288,3 +288,85 @@ fn nothing_ever_explodes() {
         }
     }
 }
+
+/// A motor on a stand turning a box right behind it. Speeds of the motor and of the box's joints.
+fn boxed(id: &str) -> [f32; 3] {
+    let mut b = chassis("box", 12, 40);
+    b.add("receiver", [10, 1, 0], O);
+    let m = b.add("motor", [0, 1, 1], along_z(true));
+    let g = b.add(id, [0, 1, 2], along_z(true));
+    b.wire(0, m, 1.0);
+    b.add("beam3", [0, 2, 0], along_z(true));
+    let mut sim = Sim::new(flat());
+    sim.add_machine(b, 0.0);
+    sim.machines[0].pad = Pad::default().with(Ctl::LUp, 1.0);
+    sim.run(3.0);
+    [sim.joint_speed(0, m, 0), sim.joint_speed(0, g, 0), sim.joint_speed(0, g, 1)]
+}
+
+#[test]
+fn gearboxes_do_what_they_say() {
+    for (id, ratio) in [("reducer", 1.0 / 3.0), ("reducer5", 0.2), ("reverser", -1.0), ("tee_box", 1.0)] {
+        let [m, a, z] = boxed(id);
+        println!("{id}: motor {m} in {a} out {z}");
+        assert!(m > 10.0 && (a - m).abs() < 0.4, "{id} is not turned by the motor: {m} {a}");
+        assert!((z - a * ratio).abs() < 0.3, "{id} turns {a} into {z}");
+    }
+}
+
+#[test]
+fn legs_climb_a_step_that_stops_the_same_size_of_wheel_bare() {
+    let run = |wheel| {
+        let mut l = flat();
+        l.blocks.push(Block::span(vec3(14.0, 0.0, -30.0), vec3(200.0, 2.2, 30.0), Ground::Wood, 0));
+        let b = Rover { len: 12, axles: vec![(2, wheel, Some("motor_big")), (9, wheel, Some("motor_big"))], receiver: 5, weights: vec![], batteries: 1 }.build(70);
+        drive(l, b, 6.0).receiver_at(0).unwrap().x
+    };
+    assert!(run("tri_leg") > 25.0, "three legs: {}", run("tri_leg"));
+    assert!(run("star_wheel") > 25.0, "star: {}", run("star_wheel"));
+}
+
+#[test]
+fn fans_blow_and_parachutes_brake_a_fall() {
+    let mut b = Rover { len: 10, axles: vec![(1, "wheel_m", None), (8, "wheel_m", None)], receiver: 5, weights: vec![], batteries: 0 }.build(1);
+    let fan = b.add("fan_big", [1, 2, 0], O);
+    b.wire(0, fan, 1.0);
+    let mut sim = Sim::new(flat());
+    sim.add_machine(b, 0.0);
+    sim.machines[0].pad = Pad::default().with(Ctl::LUp, 1.0);
+    sim.run(3.0);
+    println!("fan {}", sim.velocity(0));
+    assert!(sim.velocity(0).x > 3.0 && sim.velocity(0).x < 46.0, "{}", sim.velocity(0));
+
+    let fall = |chute: bool| {
+        let mut b = chassis("drop", 4, 40);
+        b.add("receiver", [1, 1, 0], O);
+        if chute { b.add("parachute", [0, 1, 0], O); }
+        let mut l = flat();
+        l.start.y = 60.0;
+        let mut sim = Sim::new(l);
+        sim.add_machine(b, 0.0);
+        sim.run(1.2);
+        -sim.velocity(0).y
+    };
+    assert!(fall(true) < fall(false) * 0.6, "{} {}", fall(true), fall(false));
+}
+
+/// Every part, by itself, dropped on the floor either way up: it lands, and it stays put.
+#[test]
+fn every_part_survives_being_dropped() {
+    for (k, d) in oz_brick::catalog::all().iter().enumerate().filter(|(_, d)| d.lift == 0.0) {
+        for rot in [Orient(0), Orient(7)] {
+            let mut b = Build::default();
+            b.place(Part::new(k as u16, IVec3::ZERO, rot), None);
+            let id = b.parts[0].id;
+            let mut sim = Sim::new(flat());
+            sim.add_machine(b, 0.0);
+            sim.run(1.5);
+            for node in 0..d.nodes {
+                let at = sim.point_on(0, id, node, Vec3::ZERO);
+                assert!(sim.is_finite() && at.length() < 45.0 && (at.y > -1.0), "{} ended at {at}", d.id);
+            }
+        }
+    }
+}

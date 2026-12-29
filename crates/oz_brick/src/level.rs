@@ -13,10 +13,16 @@ pub enum Place {
     Backyard,
     Playground,
     Workshop,
+    Bathroom,
+    Classroom,
+    Beach,
+    Winter,
+    Site,
+    Museum,
 }
 
 impl Place {
-    pub const ALL: [Place; 8] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop];
+    pub const ALL: [Place; 14] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop, Place::Bathroom, Place::Classroom, Place::Beach, Place::Winter, Place::Site, Place::Museum];
     pub fn name(self) -> &'static str {
         match self {
             Place::Bedroom => "Bedroom Desks",
@@ -27,6 +33,12 @@ impl Place {
             Place::Backyard => "Backyard",
             Place::Playground => "Playground",
             Place::Workshop => "Night Workshop",
+            Place::Bathroom => "Bathroom",
+            Place::Classroom => "Classroom",
+            Place::Beach => "Beach",
+            Place::Winter => "Snow Day",
+            Place::Site => "Building Site",
+            Place::Museum => "Museum at Night",
         }
     }
 }

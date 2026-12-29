@@ -666,7 +666,7 @@ impl Sim {
         for i in 0..m.build.parts.len() {
             let p = &m.build.parts[i];
             let d = p.def();
-            if d.device.is_none() && d.lift == 0.0 && d.sail == 0.0 {
+            if d.device.is_none() && d.lift == 0.0 && d.sail == 0.0 && d.drag == 0.0 {
                 continue;
             }
             let body = m.handles[m.body_of[i][0]];
@@ -677,17 +677,24 @@ impl Sim {
             if d.lift > 0.0 {
                 self.push(body, Vec3::Y * d.lift, pose.point(p.point(vec3(0.0, 2.0, 0.0))));
             }
-            if d.sail > 0.0 {
-                let n = pose.rot * p.orient().applyf(Vec3::Y);
+            if d.sail > 0.0 || d.drag > 0.0 {
                 let vel = self.speed_at(Some(body), centre);
-                let push = (-0.25 * d.sail * vel.length() * vel.dot(n)).clamp(-3000.0, 3000.0);
+                let n = if d.drag > 0.0 { vel.normalize_or_zero() } else { pose.rot * p.orient().applyf(Vec3::Y) };
+                // Worked out for the end of the step: drag may stop a light part, never turn it round.
+                let c = 0.25 * (d.sail + d.drag) * vel.length();
+                let b = &self.world.bodies[body];
+                let lever = v((centre - g(b.center_of_mass())).cross(n));
+                let give = b.mass_properties().effective_inv_mass.x + lever.dot(b.mass_properties().effective_world_inv_inertia * lever);
+                let push = (-c * vel.dot(n) / (1.0 + c * SUB * give)).clamp(-6000.0, 6000.0);
                 self.push(body, n * push, centre);
             }
             match d.device {
                 Some(Device::Fan { force, water }) if input != 0.0 => {
                     let wet = self.level.water.iter().any(|w| w.holds(centre));
                     if wet == water {
-                        self.push(body, front * force * input * p.tune, centre);
+                        // Wind can only push as fast as it blows.
+                        let ahead = self.speed_at(Some(body), centre).dot(front * input.signum());
+                        self.push(body, front * force * input * p.tune * (1.0 - ahead / 45.0).clamp(0.0, 1.2), centre);
                     }
                 }
                 Some(Device::Rocket { force, burn }) if m.states[i].at > 0.0 && m.states[i].at < burn => self.push(body, front * force, centre),
