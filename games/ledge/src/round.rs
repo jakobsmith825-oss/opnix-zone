@@ -89,12 +89,9 @@ pub fn run(mut r: ResMut<Round>, mut room: ResMut<Room>, plan: Res<Plan>, play: 
         r.made = Some(spec);
     }
     for n in room.news::<News>() {
-        match n {
-            News::Grip => {
-                r.me.grip = true;
-                r.fx.push(Fx::Grip);
-            }
-            _ => {}
+        if n == News::Grip {
+            r.me.grip = true;
+            r.fx.push(Fx::Grip);
         }
         r.news.push(n);
     }

@@ -363,7 +363,7 @@ impl Battle {
         let mut rng = self.rng.take().unwrap_or(Rng::new(self.seed));
         self.air.retain(|a| a.0 > t);
         for (by, did) in dids {
-            self.did(by, did, t, pilots, &mut news);
+            self.did(by, did, t, &mut news);
         }
         self.down.retain(|d| here.contains(d));
         match self.stage {
@@ -464,11 +464,10 @@ impl Battle {
         let nature = hull.nature();
         let count = nature.squad + (nature.squad > 1 && self.deep() > 5.0) as u8;
         let mut spot = Vec2::new(rng.range(-15.0, 15.0), rng.range(-7.0, 8.0));
-        if hull == Hull::Hornet || hull == Hull::Raider {
-            if let Some(s) = rng.pick(seen) {
+        if (hull == Hull::Hornet || hull == Hull::Raider)
+            && let Some(s) = rng.pick(seen) {
                 spot = s.at;
             }
-        }
         let life = nature.life * (1.0 + self.deep() * 0.07) * (1.0 + 0.2 * pilots.saturating_sub(1) as f32);
         let lead = rng.next_u64() as u32;
         for i in 0..count {
@@ -645,7 +644,7 @@ impl Battle {
         self.boss = Some(boss);
     }
 
-    fn did(&mut self, by: u8, did: Did, t: f32, pilots: &[Seen], news: &mut Vec<News>) {
+    fn did(&mut self, by: u8, did: Did, t: f32, news: &mut Vec<News>) {
         match did {
             Did::Hit(id, hurt, hits) => {
                 let Some(f) = self.foes.iter_mut().find(|f| f.id == id && f.life > 0.0) else { return };
@@ -673,7 +672,7 @@ impl Battle {
                     if let Some(f) = self.foes.iter_mut().find(|f| f.id == id) {
                         f.shield = 0;
                     }
-                    self.did(by, Did::Hit(id, 12.0, 1), t, pilots, news);
+                    self.did(by, Did::Hit(id, 12.0, 1), t, news);
                 }
                 if let Some(b) = &self.boss {
                     for n in 0..b.parts.len() {
@@ -729,7 +728,7 @@ impl Battle {
             self.air.clear();
             (self.stage, self.since) = (Stage::Broken, t);
             news.push(News::BossBroke(kind, at));
-            news.push(News::Gates(t + 2.2, self.broken as u32 * 104_729 ^ self.seed as u32));
+            news.push(News::Gates(t + 2.2, (self.broken as u32 * 104_729) ^ self.seed as u32));
         }
     }
 }

@@ -93,11 +93,15 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, plan: Res<Plan>, room: Res<Room
     // Nobody plays: bots do, to be looked at, in the ship that is chosen.
     let playing = room.playing();
     if playing {
-        s.demo = None;
+        if s.demo.take().is_some() {
+            s.cam = Vec3::ZERO;
+        }
     } else {
         let mine = ship(&profile);
         if s.demo.as_ref().is_none_or(|d| d.0 != *plan || d.1.over() || d.1.pilots[0].ship != mine) {
             s.demo = Some((*plan, Solo::new(Plan { mode: Mode::Way, sky: if plan.mode == Mode::Way { plan.sky } else { 9 }, hard: 1 }, &[mine], 11)));
+            // A cut, not a flight through the ship.
+            s.cam = Vec3::ZERO;
         }
     }
     let mut demo = s.demo.take();
@@ -156,7 +160,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, plan: Res<Plan>, room: Res<Room
     for n in news {
         tell(s, n, b, sparks, &mut hud);
     }
-    let tint = (skies::paint(sky, 7) * 0.9 + 0.6) * 1.05;
+    let tint = (skies::paint(sky, 7) * 1.2 + 0.9) * 1.35;
     for f in b.foes.iter().filter(|f| t >= f.born && f.life > 0.0) {
         let (p, bank) = f.place(t);
         let to = f.at(t + 0.06) - f.at(t - 0.06);
@@ -323,7 +327,7 @@ fn fly(easel: &mut Easel, sparks: &mut Sparks, p: &Pose, color: Vec3, t: f32, ti
         }
     }
     for n in 0..p.wings {
-        easel.put("drone", Transform::from_translation(at + wing(n, t)).with_rotation(q), Paint::Own);
+        easel.put("drone", Transform::from_translation(at + wing(n, t)).with_rotation(q).with_scale(Vec3::splat(0.62)), Paint::Own);
         if p.wings > 2 {
             break;
         }
@@ -486,7 +490,7 @@ fn attack(a: &Attack, boss: &crate::battle::Foul, t: f32, me: &Pilot, easel: &mu
             let left = 1.0 - ((t - a.from) / (a.ends - a.from)).clamp(0.0, 1.0);
             ring(easel, a.mark, 3.2 + left * 3.0, THEIRS * 0.9);
             for (_, d) in around(4) {
-                let r = Vec2::new(d.x + d.z, d.z - d.x) * 0.7071;
+                let r = Vec2::new(d.x + d.z, d.z - d.x) * std::f32::consts::FRAC_1_SQRT_2;
                 sparks.line((a.mark + r * (3.4 + left * 4.0)).extend(0.0), (a.mark + r * (5.4 + left * 4.0)).extend(0.0), THEIRS * 1.4, 0.08);
             }
         }

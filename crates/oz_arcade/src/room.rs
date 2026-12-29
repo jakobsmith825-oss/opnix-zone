@@ -75,6 +75,8 @@ enum Down {
     Pong(f64, f64),
 }
 
+// (There is only ever one of these.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Default)]
 enum Line {
     #[default]

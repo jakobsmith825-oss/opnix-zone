@@ -1,6 +1,6 @@
 # LEDGE in 3D
 
-*Late again. One suit, one briefcase, six districts of rooftops and not one bus.*
+*Late again. One robot, one briefcase, six districts of rooftops and not one bus.*
 
 First-person parkour across the roofs, for one to eight players.
 

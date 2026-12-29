@@ -179,7 +179,7 @@ impl Pilot {
         }
         Self {
             ship: ship % SHIPS.len() as u8, at: Vec2::new([0.0, -7.0, 7.0, -14.0][seat as usize % 4], -2.0), vel: Vec2::ZERO, aim: Vec2::ZERO, still: 0.0, hull: s.hull, guard: 2.0, roll: 1.0, side: 1.0, rest: 0.0, wide: false, reload: 0.0, volley: 0, firing: false,
-            pulses: 1, grazes: 0, mult: 1.0, score: 0, kills: 0, fits, shots: Vec::new(), bolts: Vec::new(), gates: Vec::new(), again: 0.0, down: None, out: false, fetched: 0.0, hits: Vec::new(), parts: Vec::new(), left: 0.0, rng: Rng::new(seed ^ (seat as u64 + 1) * 977),
+            pulses: 1, grazes: 0, mult: 1.0, score: 0, kills: 0, fits, shots: Vec::new(), bolts: Vec::new(), gates: Vec::new(), again: 0.0, down: None, out: false, fetched: 0.0, hits: Vec::new(), parts: Vec::new(), left: 0.0, rng: Rng::new(seed ^ ((seat as u64 + 1) * 977)),
         }
     }
     pub fn book(&self) -> &'static Ship {
@@ -239,7 +239,7 @@ impl Pilot {
             }
             News::Gun(_, _, by) if *by == me => self.earn(150),
             News::Gates(born, seed) if self.live() => {
-                let mut rng = Rng::new(*seed as u64 ^ (me as u64 + 3) * 7_368_787);
+                let mut rng = Rng::new(*seed as u64 ^ ((me as u64 + 3) * 7_368_787));
                 let mut pool: Vec<Fit> = Fit::ALL.into_iter().filter(|f| self.fit(*f) < 2).collect();
                 if self.hull < self.book().hull || pool.len() < 3 {
                     pool.push(Fit::Patch);
@@ -504,12 +504,12 @@ impl Pilot {
             }
         }
         for i in 0..self.fits[Fit::Wing as usize] {
-            if self.volley % 2 == 0 {
+            if self.volley.is_multiple_of(2) {
                 add(me + wing(i, t), nose, hurt * 0.9, true);
             }
         }
         let needles = self.fits[Fit::Needles as usize];
-        if needles > 0 && self.volley % [6, 6, 4][needles as usize % 3] == 0 {
+        if needles > 0 && self.volley.is_multiple_of([6, 6, 4][needles as usize % 3]) {
             for i in 0..6 {
                 let a = i as f32 * std::f32::consts::TAU / 6.0;
                 add(me, nose + (right * a.cos() + up * a.sin()) * 0.3, hurt * 0.6, true);
@@ -666,7 +666,7 @@ impl Pilot {
 /// Where the drones of a WINGMAN fly.
 pub fn wing(n: u8, t: f32) -> Vec3 {
     let side = if n == 0 { 1.0 } else { -1.0 };
-    Vec3::new(side * 3.4, 0.9 + (t * 1.7 + n as f32).sin() * 0.3, 1.0)
+    Vec3::new(side * 3.1, 0.8 + (t * 1.7 + n as f32).sin() * 0.25, -0.8)
 }
 
 /// Plays by itself: for tests, for pictures, and behind the title.
@@ -696,7 +696,7 @@ impl Bot {
         hands.at = aim.map(|m| Pilot::ahead(b, m.2, t + m.0.distance(me.here()) / SHOT).unwrap_or(m.0));
         // Narrow for what is big, wide for swarms.
         let swarm = b.boss.is_none() && marks.iter().filter(|m| m.0.z > -80.0).count() > 4;
-        hands.wide = swarm != me.wide && (t * 60.0) as u32 % 60 == 0;
+        hands.wide = swarm != me.wide && ((t * 60.0) as u32).is_multiple_of(60);
         self.think -= 1.0 / 60.0;
         if self.think > 0.0 {
             return hands;

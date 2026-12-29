@@ -374,7 +374,7 @@ fn light(b: &Beat, kind: Light, out: &mut Vec<Shard>) {
         Light::Ember => add(aim, 1.0, turns, Flight::Straight),
         Light::Prism => [(-0.34, Tone::Red), (0.0, Tone::Gold), (0.34, Tone::Red)].into_iter().for_each(|(a, t)| add(aim + a, 1.0, t, Flight::Straight)),
         Light::Wisp => (0..3).for_each(|n| add(aim + n as f32 * TAU / 3.0, 0.6, Tone::Gold, Flight::Straight)),
-        Light::Spinner => (0..2).for_each(|n| add(b.beat as f32 * 0.36 + n as f32 * PI, 0.8, if b.beat % 3 == 0 { Tone::Gold } else { Tone::Red }, Flight::Straight)),
+        Light::Spinner => (0..2).for_each(|n| add(b.beat as f32 * 0.36 + n as f32 * PI, 0.8, if b.beat.is_multiple_of(3) { Tone::Gold } else { Tone::Red }, Flight::Straight)),
         Light::Seed => (0..7).for_each(|n| add(aim + n as f32 * TAU / 7.0, 1.0, if n % 2 == 0 { Tone::Gold } else { Tone::Red }, Flight::Thaw(28.0, 54.0, None))),
     }
 }

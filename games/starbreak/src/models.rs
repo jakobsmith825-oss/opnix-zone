@@ -304,7 +304,7 @@ fn boss(s: &mut Sculpt, n: usize) {
                 s.of(Surface::Panel).block_at(Transform::from_translation(d * 11.0).with_rotation(Quat::from_rotation_z(-a.x.atan2(a.z))), v(1.2, 0.8, 1.2), SHELL).glow(2.0).ball(d * 11.0 + Vec3::Z * 0.7, Vec3::splat(0.2), lamp);
             }
             for (_, a) in around(4) {
-                let d = v(a.x + a.z, a.z - a.x, 0.0) * 0.7071;
+                let d = v(a.x + a.z, a.z - a.x, 0.0) * std::f32::consts::FRAC_1_SQRT_2;
                 s.of(Surface::Grime).rod(d * 4.0, d * 11.0, 0.3, 0.3, STEEL);
             }
         }

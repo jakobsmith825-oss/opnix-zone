@@ -58,12 +58,12 @@ const BODIES: [Body; 10] = [
 const SUNS: [(Vec3, f32); 10] = [
     (Vec3::new(-0.7, 0.55, 0.45), 5_500.0),
     (Vec3::new(0.65, 0.45, -0.3), 7_500.0),
-    (Vec3::new(0.50, 0.60, 0.25), 4_500.0),
+    (Vec3::new(0.50, 0.55, 0.55), 9_000.0),
     (Vec3::new(-0.62, 0.45, 0.2), 6_500.0),
     (Vec3::new(0.5, 0.7, 0.3), 5_000.0),
     (Vec3::new(-0.5, 0.6, 0.2), 7_500.0),
     (Vec3::new(0.5, 0.5, 0.3), 5_500.0),
-    (Vec3::new(0.45, 0.6, 0.4), 3_600.0),
+    (Vec3::new(0.45, 0.55, 0.6), 6_500.0),
     (Vec3::new(0.6, 0.6, 0.35), 5_500.0),
     (Vec3::new(0.15, 0.55, 0.3), 8_000.0),
 ];
@@ -111,7 +111,7 @@ fn sky<const N: usize>(d: Vec3) -> Vec3 {
                 let band = fbm(Vec3::new(n.x * 0.8, tilt * 7.0, n.z * 0.8) + (fbm(n * 5.0, 21, 4) - 0.5) * 1.3, 17, 5);
                 let ground = p(3).lerp(p(5) * 1.2, step(0.3, 0.7, band)) + p(7) * step(0.62, 0.8, band) * 0.35;
                 c = ground * (lit * 4.2 + 0.05) + p(7) * (r.powf(9.0) * (0.15 + lit)) * 0.8;
-            } else if r >= 1.0 && r < 1.25 && off > 0.0 {
+            } else if (1.0..1.25).contains(&r) && off > 0.0 {
                 c += p(7) * (1.0 - (r - 1.0) / 0.25).powi(3) * 0.22;
             }
             if r < 1.0 && off > 0.0 {
@@ -165,7 +165,7 @@ pub fn air(n: usize) -> Air {
     let n = n % 10;
     let (from, lux) = SUNS[n];
     let warm = (paint(n, 5) * 0.6 + paint(n, 7) * 0.4) * 1.0 + 0.55;
-    Air { name: crate::book::SKIES[n].name.into(), sky: LOOKS[n], sun_from: from, sun: warm / warm.max_element(), lux, fill: [3.0, 1.6, 2.8, 2.6, 2.8, 2.2, 2.4, 3.4, 2.8, 1.3][n], fog: paint(n, 3) * 0.95 + paint(n, 4) * 0.55, fog_far: FAR[n], shadow_far: 70.0 }
+    Air { name: crate::book::SKIES[n].name.into(), sky: LOOKS[n], sun_from: from, sun: warm / warm.max_element(), lux, fill: [3.0, 1.6, 4.6, 2.6, 2.8, 2.2, 3.0, 5.0, 3.0, 1.5][n], fog: paint(n, 3) * 0.95 + paint(n, 4) * 0.55, fog_far: FAR[n], shadow_far: 70.0 }
 }
 
 // ---- What goes by ---------------------------------------------------------------------------
@@ -201,7 +201,7 @@ pub const PASSING: [&[Passing]; 10] = [
     &[by("cloud", 26, Lane::Side(24.0, 150.0, -52.0, -26.0), (0.8, 2.0), false, 17.0), by("float", 7, Lane::Side(40.0, 110.0, -20.0, 22.0), (0.8, 1.6), false, 64.0), by("cloud", 8, Lane::Side(60.0, 170.0, 10.0, 60.0), (0.5, 1.2), false, 56.0)],
     &[by("hulk", 7, Lane::Side(42.0, 115.0, -34.0, 30.0), (0.7, 1.7), true, 62.0), by("chip", 34, Lane::Side(24.0, 70.0, -30.0, 30.0), (0.5, 2.0), true, 12.0), by("ribs", 2, Lane::Round, (1.0, 1.0), false, 210.0)],
     &[by("rock0", 16, Lane::Side(32.0, 110.0, -45.0, 40.0), (3.0, 14.0), true, 27.0), by("rock1", 34, Lane::Side(24.0, 80.0, -34.0, 34.0), (0.6, 3.4), true, 12.0), by("rock2", 10, Lane::Side(60.0, 160.0, -80.0, -40.0), (14.0, 30.0), true, 44.0)],
-    &[by("stem", 12, Lane::Side(34.0, 96.0, -40.0, -40.0), (0.8, 1.7), false, 36.0), by("pod", 26, Lane::Side(25.0, 80.0, -30.0, 32.0), (0.6, 2.4), true, 16.0), by("root", 3, Lane::Round, (1.0, 1.0), false, 150.0)],
+    &[by("stem", 12, Lane::Side(66.0, 130.0, -40.0, -40.0), (0.8, 1.7), false, 36.0), by("pod", 26, Lane::Side(29.0, 85.0, -30.0, 32.0), (0.6, 2.4), true, 16.0), by("root", 3, Lane::Round, (1.0, 1.0), false, 150.0)],
     &[by("ice", 6, Lane::Floor(-34.0), (1.0, 1.0), false, 80.0), by("crag", 18, Lane::Side(38.0, 150.0, -36.0, -36.0), (0.6, 2.1), false, 25.0), by("chunk", 14, Lane::Side(25.0, 80.0, -20.0, 30.0), (0.6, 2.4), true, 30.0)],
     &[by("works", 6, Lane::Floor(-32.0), (1.0, 1.0), false, 80.0), by("stack", 12, Lane::Side(36.0, 110.0, -33.0, -33.0), (0.8, 1.5), false, 38.0), by("gantry", 3, Lane::Round, (1.0, 1.0), false, 150.0)],
     &[by("water", 6, Lane::Floor(-26.0), (1.0, 1.0), false, 80.0), by("hulk", 6, Lane::Side(44.0, 110.0, -30.0, -16.0), (0.8, 1.6), true, 70.0), by("mast", 12, Lane::Side(28.0, 80.0, -27.0, -27.0), (0.8, 1.5), false, 34.0)],

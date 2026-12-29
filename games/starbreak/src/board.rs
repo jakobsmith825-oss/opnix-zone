@@ -66,7 +66,7 @@ pub fn show(mut hud: ResMut<Hud>, r: Res<Round>, room: Res<Room>, easel: Res<Eas
     hud.bar(At::BottomLeft, Vec2::new(32.0, -138.0), Vec2::new(150.0, 6.0), k, BLUE);
     hud.word(At::BottomLeft, Vec2::new(32.0, -154.0), 14.0, GREY, if me.pulses >= me.most() { "PULSES FULL".into() } else { format!("PULSE: {} MORE NEAR MISSES", me.cost().saturating_sub(me.grazes)) });
     // ---- What you have ------------------------------------------------------------------------
-    let mut y = -46.0;
+    let mut y = -72.0;
     for f in Fit::ALL.into_iter().filter(|f| me.fit(*f) > 0) {
         hud.word(At::BottomRight, Vec2::new(-32.0, y), 13.0, ink(f) * 0.7 + 0.2, if me.fit(f) > 1 { format!("{} II", f.name()) } else { f.name().into() });
         y -= 18.0;

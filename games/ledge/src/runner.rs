@@ -133,7 +133,7 @@ impl oz_arcade::room::Blend for Pose {
 impl Runner {
     pub fn new(way: &Way, seat: u8) -> Self {
         let home = &way.roofs[0];
-        let x = ((seat as f32 + 1.0) * 0.5).floor() * if seat % 2 == 0 { -1.5 } else { 1.5 };
+        let x = ((seat as f32 + 1.0) * 0.5).floor() * if seat.is_multiple_of(2) { -1.5 } else { 1.5 };
         let p = home.world(Vec2::new(x, -6.0));
         Self {
             at: Vec3::new(p.x, home.at.y, p.y), vel: Vec3::ZERO, yaw: home.yaw, pitch: 0.0, pace: TROT, on: Some(0), last: 0, air: 0.0, want: 0.0, held: 0.0, rising: false, sliding: false, slid: 0.0,
@@ -351,7 +351,7 @@ impl Runner {
         self.pace = (self.pace + 0.7).min(MOST);
         self.well = true;
         fx.push(Fx::Last(self.row, paid));
-        if self.row % ROW == 0 && !self.grip {
+        if self.row.is_multiple_of(ROW) && !self.grip {
             self.grip = true;
             fx.push(Fx::Grip);
         }

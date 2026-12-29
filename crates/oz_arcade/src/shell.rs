@@ -588,11 +588,10 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
             let mut others = world.query::<(&Press, &Interaction, Option<&RelativeCursorPosition>)>();
             let hit: Vec<(Press, f32)> = others.iter(world).filter(|(_, i, _)| **i != Interaction::None).map(|(p, _, r)| (*p, r.and_then(|r| r.normalized).map_or(0.0, |v| v.x))).collect();
             // (A row lies under its own arrows.)
-            if hit.is_empty() {
-                if let Some(i) = over.and_then(|n| view.items.get(n)).filter(|i| !i.locked && !i.turns) {
+            if hit.is_empty()
+                && let Some(i) = over.and_then(|n| view.items.get(n)).filter(|i| !i.locked && !i.turns) {
                     todo.push((i.act, 0));
                 }
-            }
             for (press, k) in hit {
                 presses.push(press);
                 match press {
@@ -610,12 +609,9 @@ fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
                             todo.push((Act::Own(TAB_ACT), n as i32 + 1));
                         }
                     }
-                    Press::Foot(n) => match view.foot.get(n) {
-                        Some((b, _)) => {
-                            let menu = world.resource::<Menu>();
-                            if *b == menu.back() { nav.back = true } else if *b == menu.extra() { extra = true } else if *b == menu.other() { other = true } else if *b == menu.accept() && let Some(i) = view.items.get(cursor) { todo.push((i.act, 0)) }
-                        }
-                        None => {}
+                    Press::Foot(n) => if let Some((b, _)) = view.foot.get(n) {
+                        let menu = world.resource::<Menu>();
+                        if *b == menu.back() { nav.back = true } else if *b == menu.extra() { extra = true } else if *b == menu.other() { other = true } else if *b == menu.accept() && let Some(i) = view.items.get(cursor) { todo.push((i.act, 0)) }
                     },
                     Press::More(by) => {
                         let mut shell = world.resource_mut::<Shell>();

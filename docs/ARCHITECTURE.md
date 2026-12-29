@@ -7,9 +7,12 @@ crates/
   oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
+  oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
 games/
   ember_atoll  content + siege director (+ dedicated server binary)
   iron_town    content + deathmatch director
+  slipstone    marble racing
+  reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
 ```
 
 Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.

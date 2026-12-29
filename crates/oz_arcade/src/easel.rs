@@ -91,7 +91,7 @@ impl Sculpt {
             None => skin.indices.extend(first..skin.positions.len() as u32),
         }
         if m.determinant() < 0.0 {
-            skin.indices[start..].chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+            skin.indices[start..].as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
         }
         self
     }

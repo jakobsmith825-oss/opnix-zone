@@ -144,7 +144,7 @@ impl Race {
                 Did::Last if self.plan.mode == Mode::Together => {
                     self.row += 1;
                     news.push(News::Row(self.row));
-                    if self.row % ROW == 0 {
+                    if self.row.is_multiple_of(ROW) {
                         news.push(News::Grip);
                     }
                 }

@@ -45,7 +45,7 @@ struct Style {
 
 fn style(district: u8, seed: u32) -> Style {
     let v = Vec3::new;
-    let odd = seed % 3 == 0;
+    let odd = seed.is_multiple_of(3);
     let (wall, wall_ink, top, top_ink, glass, pane, grid) = match district % 6 {
         0 => (Surface::Panel, v(0.34, 0.46, 0.56), Surface::Panel, v(0.44, 0.52, 0.58), v(0.10, 0.24, 0.34), Vec2::new(2.3, 2.7), Vec2::new(2.6, 3.3)),
         1 => (Surface::Sheet, v(0.40, 0.44, 0.50), Surface::Tread, v(0.36, 0.40, 0.46), v(0.08, 0.16, 0.24), Vec2::new(3.4, 1.4), Vec2::new(4.0, 3.2)),
@@ -248,7 +248,7 @@ fn roof(s: &mut Sculpt, r: &Roof, hour: u8) {
 
 /// The town beside and below a few roofs.
 fn town(s: &mut Sculpt, way: &Way, from: usize, hour: u8, seed: u64) {
-    let mut rng = Rng::new(seed ^ from as u64 * 7_919);
+    let mut rng = Rng::new(seed ^ (from as u64 * 7_919));
     let end = (from + PIECE).min(way.roofs.len());
     let near = &way.roofs[from.saturating_sub(12)..(end + 14).min(way.roofs.len())];
     for r in &way.roofs[from..end] {
@@ -617,7 +617,7 @@ fn eyes(s: &mut Scene, easel: &mut Easel, me: &Runner, speed: f32, motion: f32, 
     let mut turned = Quat::from_euler(EulerRot::YXZ, me.yaw + (s.time * 67.0).sin() * shake, me.pitch - s.dip * 0.22 * motion + (s.time * 79.0).cos() * shake, s.bank * settings.get("lean") * motion + beat.sin() * 0.006 * k);
     if let Some(gone) = me.fallen {
         // He looks up at where he should have been.
-        turned = turned * Quat::from_rotation_x((gone * 1.4).min(0.9));
+        turned *= Quat::from_rotation_x((gone * 1.4).min(0.9));
         easel.dim = (1.45 - gone * 1.0).clamp(0.0, 1.0);
     } else {
         easel.dim = (easel.dim + dt * 3.0).min(1.0);
