@@ -314,16 +314,6 @@ The same rig is used in the world (other players and bots) and in the
 showroom (menus, lobby, model lineup).
 
 ```rust
-pub const HIP: f32 = 0.92;
-```
-
-```rust
-pub fn team_paint(team: u8) -> Paint
-```
-
-Team colours for the robot's casing and plates; 2 = neutral (menus).
-
-```rust
 pub struct RobotParts { /* private fields */ }
 ```
 
@@ -427,12 +417,6 @@ pub struct AnimateRigs;
 Label for the system that poses every robot.
 
 ```rust
-pub fn team_light(team: u8) -> Paint
-```
-
-The glowing team colour: unlit, so it reads in shade, at dusk and at range.
-
-```rust
 pub fn bake_robots(
     mut commands: Commands,
     art: Res<Art>,
@@ -486,41 +470,6 @@ Everything is procedural: stance changes blend through weights that ease
 in, the hips ride a spring so crouching and popping up have weight, gait
 cycles scale with speed, the reload is a sequence of offsets driven by a
 timer, and recoil is an impulse on a bouncy spring.
-
-
-## `oz_client::avatar::face`
-
-Facial expressions, in the order they are baked.
-
-```rust
-pub const SMILE: usize = 0;
-```
-
-```rust
-pub const ANGRY: usize = 1;
-```
-
-```rust
-pub const HURT: usize = 2;
-```
-
-```rust
-pub const DEAD: usize = 3;
-```
-
-```rust
-pub const BLINK: usize = 4;
-```
-
-```rust
-pub const DIZZY: usize = 5;
-```
-
-Knocked silly by a flash: spiral eyes and a wobbly mouth.
-
-```rust
-pub const COUNT: usize = 6;
-```
 
 
 ## `oz_client::avatar::death`

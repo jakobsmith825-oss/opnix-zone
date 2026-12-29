@@ -14,6 +14,7 @@ authoritative simulation, the client, and any future tooling.
 * [`body`] - what creatures are built like.
 * [`collide`] - static collision boxes for walls, floors and props.
 * [`model`] - block models: every visual asset is a list of painted primitives.
+* [`robot`] - the robot with a television for a head.
 * [`worldgen`] - procedural maps (heightfield, props, ore, spawn points): co-op
   archipelagos, themed random towns, and fixed maps indoors and out.
 * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
@@ -2376,6 +2377,156 @@ pub struct Rng(u64);
 * `pub fn chance(&mut self, p: f32) -> bool`
 * `pub fn pick<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T>`
 * `pub fn fork(&mut self) -> Rng` - Derive an independent stream, e.g. one per map layer.
+
+
+## `oz_core::robot`
+
+The robot with a television for a head, as painted parts.
+
+Iron Town's operators and LEDGE's runners are the same robot: each game moves the joints its
+own way. A part is drawn around the joint it hangs from: +Y up, -Z ahead.
+
+```rust
+pub const HIP: f32 = 0.92;
+```
+
+```rust
+pub const THIGH: f32 = 0.42;
+```
+
+```rust
+pub const NECK: f32 = 0.56;
+```
+
+```rust
+pub const SHOULDER: f32 = 0.44;
+```
+
+```rust
+pub const GRIP: Vec3 = Vec3::new(0.1, -0.12, -0.36);
+```
+
+Where the gun's grip sits relative to the shoulder line.
+
+```rust
+pub fn team_paint(team: u8) -> Paint
+```
+
+Team colours for the robot's casing and plates; 2 = neutral (menus).
+
+```rust
+pub fn face_model(expression: usize) -> BlockModel
+```
+
+The face layer drawn on the TV screen, in neck-pivot space.
+
+```rust
+pub fn team_light(team: u8) -> Paint
+```
+
+The glowing team colour: unlit, so it reads in shade, at dusk and at range.
+
+```rust
+pub const LOOKS: usize = 3 + SOLO_LIGHTS.len();
+```
+
+How many robots differ in color.
+
+```rust
+pub fn look_of(team: u8) -> usize
+```
+
+Which of those a team wears.
+
+```rust
+pub fn head_model(team: Paint, light: Paint) -> BlockModel
+```
+
+```rust
+pub fn aerial_model(light: Paint) -> BlockModel
+```
+
+Rabbit-ear antennae, and a team marker floating over the head, readable across the map: from
+where they stand on the head, for they slide in under a low roof.
+
+```rust
+pub const AERIAL: Vec3 = Vec3::new(0.0, 0.31, 0.0);
+```
+
+Where the antennae stand, from the neck.
+
+```rust
+pub fn torso_model(team: Paint, light: Paint) -> BlockModel
+```
+
+```rust
+pub fn arm_model(team: Paint, light: Paint, right: bool) -> BlockModel
+```
+
+```rust
+pub fn thigh_model(team: Paint) -> BlockModel
+```
+
+```rust
+pub fn shin_model(light: Paint) -> BlockModel
+```
+
+```rust
+pub fn hips_model(light: Paint) -> BlockModel
+```
+
+```rust
+pub const ARM: f32 = 0.27;
+```
+
+How long the two halves of a free arm are.
+
+```rust
+pub fn upper_arm_model(team: Paint) -> BlockModel
+```
+
+The upper half of an arm that swings freely, hanging from the shoulder.
+
+```rust
+pub fn forearm_model(team: Paint, light: Paint) -> BlockModel
+```
+
+The lower half with the hand, hanging from the elbow.
+
+
+## `oz_core::robot::face`
+
+Facial expressions, in the order they are baked.
+
+```rust
+pub const SMILE: usize = 0;
+```
+
+```rust
+pub const ANGRY: usize = 1;
+```
+
+```rust
+pub const HURT: usize = 2;
+```
+
+```rust
+pub const DEAD: usize = 3;
+```
+
+```rust
+pub const BLINK: usize = 4;
+```
+
+```rust
+pub const DIZZY: usize = 5;
+```
+
+Knocked silly by a flash: spiral eyes and a wobbly mouth.
+
+```rust
+pub const COUNT: usize = 6;
+```
 
 
 ## `oz_core::sights`

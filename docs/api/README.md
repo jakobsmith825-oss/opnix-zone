@@ -4,6 +4,32 @@ Generated from the source by `cargo run -p api_docs`; do not edit by hand.
 Look here before writing anything: if the engine has it, use it. If it does not and another
 game could want it, add it to the engine (see `AGENTS.md`).
 
+## [`oz_arcade`](oz_arcade.md)
+
+`oz_arcade` - everything a small game needs around its rules.
+
+* [`oz_arcade::app`](oz_arcade.md#oz_arcadeapp): Puts a game together and runs it.
+* [`oz_arcade::clipboard`](oz_arcade.md#oz_arcadeclipboard): Copy and paste, for share codes and invites.
+* [`oz_arcade::controls`](oz_arcade.md#oz_arcadecontrols): This frame's hands. Every game walks, looks, pauses and talks the same way; the rest are the game's own [`crate::game::Deed`]s, numbered on from [`Do::first`].
+* [`oz_arcade::easel`](oz_arcade.md#oz_arcadeeasel): Drawing by asking. Games build shapes once ([`Sculpt`]), then say each frame what stands where ([`Easel::put`]) and what shines ([`Easel::lamp`]); entities are reused behind it. What does not move is built into the scene once ([`Easel::build`]). The one camera is [`Eye`], and [`Easel::air`] says what sky, sun and haze it looks through.
+* [`oz_arcade::face`](oz_arcade.md#oz_arcadeface): The lettering of the arcade games: strokes on a small grid, thickened and leaned over in code.
+* [`oz_arcade::game`](oz_arcade.md#oz_arcadegame): What a game says about itself. One at a time: the shelf may run several, one after another.
+* [`oz_arcade::hud`](oz_arcade.md#oz_arcadehud): Words, numbers and bars over the picture. Ask for them every frame; what stays the same costs nothing. Laid out for 1280 by 720, and grows with the window.
+* [`oz_arcade::options`](oz_arcade.md#oz_arcadeoptions): Every setting there is, in one table: the settings screen, saving and loading all read it.
+* [`oz_arcade::pair`](oz_arcade.md#oz_arcadepair): Two machines in one test: the rules of a game run on a host and a guest who talk over real sockets, without windows, and much faster than life.
+* [`oz_arcade::robot`](oz_arcade.md#oz_arcaderobot): Iron Town's robot for any arcade game: its shapes, and how it runs, leaps, slides and waves.
+* [`oz_arcade::room`](oz_arcade.md#oz_arcaderoom): Playing together, straight from one computer to another - or alone, which is hosting with nobody else in the room. A game never asks which: it [`Room::say`]s what its player did, the host [`Room::hear`]s it, [`Room::tell`]s everyone what came of it, and [`Room::publish`]es all it knows a few times a second.
+* [`oz_arcade::save`](oz_arcade.md#oz_arcadesave): What is kept between sessions: settings, and how far a player has got. Plain text files, each replaced whole so a crash never leaves half of one.
+* [`oz_arcade::script`](oz_arcade.md#oz_arcadescript): Drives a game from a script, for pictures and for checking it without hands: `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of a second here however long it takes to draw. A game adds words of its own with [`Words`].
+* [`oz_arcade::sfx`](oz_arcade.md#oz_arcadesfx): What sound effects are made of: decaying tones, bells, moving noise, and the place they are heard in.
+* [`oz_arcade::shell`](oz_arcade.md#oz_arcadeshell): The screens around a game: title, rooms, settings, controls, pause. Each is a [`View`] made anew every frame from what is true, and drawn again only when it came out different.
+* [`oz_arcade::sky`](oz_arcade.md#oz_arcadesky): Skies and what they are made of: noise, stars, cube maps to look at and the light they cast. A game says what is seen in a direction ([`sky_maps`]); everything else follows.
+* [`oz_arcade::song`](oz_arcade.md#oz_arcadesong): The synthesiser behind the music. A [`Song`] is written as a tune, chords and a way of playing; [`render`] turns it into two layers that play together: the tune, and the drive (drums and bass) that swells when things get hot.
+* [`oz_arcade::sparks`](oz_arcade.md#oz_arcadesparks): Sparks, smoke, rings, streaks and lightning: thousands of small things as one mesh.
+* [`oz_arcade::speaker`](oz_arcade.md#oz_arcadespeaker): What is heard: sounds where they happen, a few that never stop, and songs that fade into each other with drums that come in as it gets hot.
+* [`oz_arcade::ui`](oz_arcade.md#oz_arcadeui): Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what they show; how it looks, scrolls and answers the mouse is all here.
+* [`oz_arcade::prelude`](oz_arcade.md#oz_arcadeprelude): What most files of a game want.
+
 ## [`oz_client`](oz_client.md)
 
 `oz_client` - everything a player sees, hears and touches.
@@ -14,7 +40,6 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::art`](oz_client.md#oz_clientart): Turns block models into GPU meshes.
 * [`oz_client::audio`](oz_client.md#oz_clientaudio): Sound playback. Every sound is synthesised by `oz_core::synth`, on background threads while the game starts (what the menu needs first), so nobody waits for it.
 * [`oz_client::avatar`](oz_client.md#oz_clientavatar): Robot operators with television heads.
-* [`oz_client::avatar::face`](oz_client.md#oz_clientavatarface): Facial expressions, in the order they are baked.
 * [`oz_client::avatar::death`](oz_client.md#oz_clientavatardeath): The ways a robot can go down.
 * [`oz_client::bindings`](oz_client.md#oz_clientbindings): Remappable keyboard, mouse and gamepad controls.
 * [`oz_client::bushes`](oz_client.md#oz_clientbushes): Bushes: the one piece of cover you can walk into. They hide you, but they give you away: anyone moving through one makes it shake and rustle loudly enough to be heard across the street. (They stop no bullets.)
@@ -105,6 +130,8 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::model`](oz_core.md#oz_coremodel): Block models: every visual asset in the game is a list of painted primitives.
 * [`oz_core::noise`](oz_core.md#oz_corenoise): Smooth chance: value noise over a plane ([`value`], [`fbm`]) and through space ([`value3`]), and [`smooth`], the curve under it.
 * [`oz_core::rng`](oz_core.md#oz_corerng): Small, fast, deterministic RNG (splitmix64). Same seed, same world - on every machine.
+* [`oz_core::robot`](oz_core.md#oz_corerobot): The robot with a television for a head, as painted parts.
+* [`oz_core::robot::face`](oz_core.md#oz_corerobotface): Facial expressions, in the order they are baked.
 * [`oz_core::sights`](oz_core.md#oz_coresights): Checks a gun's sight picture as it is actually built, block by block.
 * [`oz_core::spread`](oz_core.md#oz_corespread): Shares a big job out over the processor's cores.
 * [`oz_core::synth`](oz_core.md#oz_coresynth): Procedural sound effects. No audio files ship with the game.

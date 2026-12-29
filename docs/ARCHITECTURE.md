@@ -10,9 +10,11 @@ crates/
   oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
+  oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
 games/
   iron_town    content + deathmatch director
-  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
+  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
+  reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
   hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net and oz_engine
   opnix_zone   every game in one program, and the shelf to pick them from
 vendor/
