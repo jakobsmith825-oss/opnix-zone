@@ -77,6 +77,32 @@ pub enum Screen {
     Theater,
     /// Choosing your name: type it, or pick letters with the pad (see `naming`).
     Name,
+    /// Forge's prop menu, the settings of what is looked at, and the map menu (see `forge`).
+    Props,
+    Tune,
+    Site,
+    /// Custom games, from the main menu: alone or online.
+    CustomSetup,
+    /// Forged maps to choose from.
+    Maps(MapsFor),
+    /// Custom games to choose from, and the rules of the one chosen (see `custom_ui`).
+    Games,
+    RuleBook,
+    /// One game or map: play it, send it, keep it; and the list of what friends sent (see
+    /// `share_ui`).
+    Share,
+    Inbox,
+}
+
+/// What a forged map is being chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapsFor {
+    /// From the main menu: to start building.
+    Build,
+    /// In the lobby: to play on.
+    Play,
+    /// While building: to go on with another.
+    Swap,
 }
 
 impl Screen {
@@ -235,6 +261,9 @@ pub enum Act {
     /// Join screen: fill the code / address field from the clipboard.
     Paste,
     Theater(crate::theater::TheaterAction),
+    Forge(crate::forge::ForgeAct),
+    Custom(crate::custom_ui::CustomAct),
+    Share(crate::share_ui::ShareAct),
 }
 
 impl Act {
@@ -244,6 +273,8 @@ impl Act {
             Act::Solo => "PLAY OFFLINE WITH BOTS. PICK THE MODE AND MAP IN THE LOBBY.",
             Act::Host => "OPEN A LOBBY YOUR FRIENDS CAN JOIN WITH A CODE.",
             Act::Go(Screen::Join) => "JOIN A FRIEND'S LOBBY WITH THEIR CODE.",
+            Act::Go(Screen::CustomSetup) => "FLAGS, HILLS, INFECTION, RACES AND MORE, WITH RULES YOU CHANGE.",
+            Act::Go(Screen::Maps(MapsFor::Build)) => "BUILD YOUR OWN MAP, FLYING, ALONE OR WITH FRIENDS.",
             Act::Go(Screen::Help) => "CONTROLS AND TIPS. F1 OPENS THIS ANY TIME.",
             Act::Go(Screen::Settings) => "GRAPHICS, MOUSE, KEYS, SOUND, HUD.",
             Act::Go(Screen::Lineup) => "LOOK AT THE ROBOTS UP CLOSE.",
@@ -1024,7 +1055,8 @@ fn interact(
                     let d = *c - here;
                     let along = d.dot(dir).abs();
                     let across = (d - dir * d.dot(dir)).abs();
-                    (along, across.x + across.y)
+                    // Sideways stays in its row while there is anything left in it.
+                    (dir.x != 0 && across.y != 0, along, across.x + across.y)
                 })
                 .map(|(r, _)| *r)
         };
@@ -1235,5 +1267,25 @@ mod tests {
         assert_eq!(focused(&app), Some(Act::TeamSize(1)));
         press(&mut app, UiNav { up: true, ..default() });
         assert_eq!(focused(&app), Some(Act::Solo));
+    }
+
+    #[test]
+    fn sideways_stays_in_a_row_of_wide_buttons() {
+        // As in the name editor: letters above, SPACE and DONE below, further apart.
+        let mut app = app();
+        let mut spawn = |order: u32, act: Act, cell: IVec2| {
+            app.world_mut().spawn((Interaction::None, Clickable { act, left: None, order }, BackgroundColor(BUTTON), BorderColor::all(BORDER), UiGlobalTransform::default(), GridPos(cell)));
+        };
+        for col in 0..4 {
+            spawn(1 + col as u32, Act::NameKey((b'0' + col as u8) as char), IVec2::new(col, 0));
+        }
+        spawn(5, Act::NameKey(' '), IVec2::new(0, 1));
+        spawn(6, Act::NameDone, IVec2::new(6, 1));
+        app.update();
+        press(&mut app, UiNav { down: true, ..default() });
+        press(&mut app, UiNav { right: true, ..default() });
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::NameDone));
+        press(&mut app, UiNav { left: true, ..default() });
+        assert_eq!(app.world().resource::<Focused>().0, Some(Act::NameKey(' ')));
     }
 }

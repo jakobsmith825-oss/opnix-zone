@@ -179,7 +179,7 @@ impl Dht {
                 self.fresh.push(peer);
             }
         }
-        for entry in answer.get("nodes").and_then(Value::bytes).unwrap_or_default().chunks_exact(26) {
+        for entry in answer.get("nodes").and_then(Value::bytes).unwrap_or_default().as_chunks::<26>().0 {
             let (Ok(id), Some(addr)) = (entry[..20].try_into(), compact(&entry[20..])) else { continue };
             if self.nodes.len() < KEEP * 2 && !self.nodes.iter().any(|n| n.addr == addr) {
                 self.nodes.push(Node { id: Some(id), addr, asked: None, answered: false, token: Vec::new() });
@@ -337,7 +337,7 @@ mod tests {
                         let target: Id = hash.clone().try_into().unwrap();
                         let mut near = nodes.clone();
                         // Each node only knows some of the others, so closing in takes a few hops.
-                        near.retain(|(id, _)| (id[0] as usize + at) % 3 != 0);
+                        near.retain(|(id, _)| !(id[0] as usize + at).is_multiple_of(3));
                         near.sort_by_key(|(id, _)| distance(id, &target));
                         let packed: Vec<u8> = near.iter().take(8).flat_map(|(id, a)| [&id[..], &pack(a)].concat()).collect();
                         body.extend(format!("5:nodes{}:", packed.len()).as_bytes());

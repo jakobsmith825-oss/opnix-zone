@@ -71,9 +71,19 @@ scene of its own made from its real models, and so runs from the one `opnix_zone
 | The window, loading screen, leaving a game, shared settings | `crates/oz_shell` |
 | Random numbers, noise, block models, textures, particles, synth, fonts, maps | `crates/oz_core` |
 | Join codes, hole punching, LAN, transport | `crates/oz_net` |
+| The picture, creatures, words on the screen, frame pacing, levels of detail, testing by picture | `crates/oz_engine` |
+| Instruments, songs, sound effects, the mixer | `crates/oz_sound` |
 | Shooter simulation, bots, weapons, replay | `crates/oz_sim` |
 | Shooter rendering, HUD, menus, settings, audio | `crates/oz_client` |
-| A game that is not a shooter, start to finish | `games/slipstone` |
+| Everything a small game needs around its rules: rooms, menus, settings, HUD, drawing by asking, songs, scripts for pictures | `crates/oz_arcade` |
+| A game that is not a shooter, start to finish | `games/slipstone`; on `oz_arcade`: `games/ledge`; on `oz_engine`: `games/hush` |
+| The smallest whole game | `crates/oz_engine/examples/first_game.rs` |
+
+[`docs/api`](docs/api/README.md) lists every public item of every crate, generated from the source
+by `cargo run -p api_docs`; run it after changing one, for a test compares them.
+
+**If it is not there and it is generic, add it to a crate, not to your game.** Generic means that a
+game about something else could use it as it is: no names, story or numbers of your game beside it.
 
 Dependencies point downward only: `games -> oz_client -> oz_sim -> oz_core / oz_net`. If a
 second game needs something, move it into a crate rather than copying it. Bevy's version stands
@@ -105,6 +115,11 @@ dropped), and keeps its files in a folder of its own under
 
 ## Style
 
+- No magic numbers: a number that means something has a name and a unit (`reload_seconds`).
+- Data carries what it is: a gun's struct holds all there is to know of that gun, with named
+  fields; nothing elsewhere asks "is it number 7?". An enum rather than several bools.
+- Every public item and module of a crate has a line of documentation.
+- When what goes over the wire or into a save changes, raise its version.
 - Comments and docs in plain words, saying why. Each file starts with a `//!` line on what it
   holds. Descriptive names; few abbreviations.
 - Bad files, lost connections and missing devices are normal: never panic on them.

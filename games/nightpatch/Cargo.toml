@@ -16,7 +16,6 @@ oz_input.workspace = true
 oz_shell.workspace = true
 oz_rack.workspace = true
 # Iron Town's robots.
-oz_client = { workspace = true, default-features = false }
 serde.workspace = true
 bincode.workspace = true
 serde_json = "1"

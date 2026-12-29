@@ -412,7 +412,7 @@ pub fn spawn_camera(mut commands: Commands, map: Res<Map>, target: Res<WorldTarg
             Camera3d::default(),
             RenderTarget::Image(target.0.clone().into()),
             Camera { order: 0, ..default() },
-            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.half_extent > 500.0 { FAR * 2.6 } else { FAR }, ..default() }),
+            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.half_extent > 500.0 { FAR * 2.9 } else if map.war.is_some() { FAR * 1.35 } else { FAR }, ..default() }),
             Msaa::Off,
             Tonemapping::Reinhard,
             Retro { enabled: f32::from(u8::from(settings.dither)), ..default() },
@@ -1093,7 +1093,7 @@ fn viewmodel(
         Query<(&mut Transform, &mut Visibility), (With<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowGrenade>)>,
         Query<&mut Visibility, (With<ThrowGrenade>, Without<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>)>,
     ),
-    (settings, riding, statics, eyes, killcam, me): (Res<Settings>, Res<crate::war::Riding>, Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>),
+    (settings, riding, statics, eyes, killcam, me, rules, match_state): (Res<Settings>, Res<crate::war::Riding>, Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>, Res<Rules>, Res<MatchState>),
 ) {
     // A kill cam replay holds the killer's gun, from the recording.
     let base = players.iter().find(|(.., local)| *local).zip(me.single().ok());
@@ -1146,7 +1146,9 @@ fn viewmodel(
     }
 
     // A magnified scope fills the view: hide the gun behind the overlay.
-    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !outside && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
+    // Hands full, or no gun allowed: nothing is held up (unless it is someone else's we watch).
+    let armed = replay.is_some() || subject.0.is_some() || me.single().is_ok_and(|p| oz_sim::custom::may_shoot(&rules, &match_state, p.id, p.team));
+    *visibility = if armed && health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !outside && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
     let t = time.elapsed_secs();
     let walking = view.stride;
 

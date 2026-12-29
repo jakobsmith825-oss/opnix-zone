@@ -107,9 +107,30 @@ pub struct Rules {
     /// supplies to spend (see `war`). Set together with `domination`.
     #[serde(default)]
     pub battle: bool,
+    /// Only the host picks the custom game or forged map; otherwise any guest can bring one of
+    /// their own to the lobby.
+    #[serde(default)]
+    pub host_picks: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
+    /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
+    /// its objects: see `net::host_send`.)
+    #[serde(default)]
+    pub forge: Option<std::sync::Arc<oz_core::forge::ForgeMap>>,
+    /// Forge: everyone builds, nobody fights (see [`crate::forge`]).
+    #[serde(default)]
+    pub forging: bool,
+    /// A custom game (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: Option<crate::custom::Variant>,
+}
+
+impl Rules {
+    /// Can this mode be played on a forged map?
+    pub fn takes_forge(&self) -> bool {
+        self.pvp && !self.battle && !self.hunt && !self.ranked && !self.extract
+    }
 }
 
 /// The replicated heart of a match. Small enough to send with every snapshot.
@@ -205,6 +226,9 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: crate::custom::CustomState,
     /// Battlefield: works, vehicles, supplies (see `war`).
     #[serde(default)]
     pub war: crate::war::WarState,
@@ -323,6 +347,27 @@ pub enum PlayerCommand {
     War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
+    /// Custom games and forged maps. The host's, but for [`CustomOrder::Bring`].
+    Custom(CustomOrder),
+    /// Give a custom game or a map to the others, or ask for theirs (see [`crate::share`]).
+    Share(crate::share::ShareOrder),
+    /// Forge: build something.
+    Forge(crate::forge::ForgeOrder),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CustomOrder {
+    /// In the lobby: play these rules.
+    Variant(crate::custom::Variant),
+    /// In the lobby: play on this forged map (`None`: back to the game's own maps).
+    Map(Option<oz_core::forge::ForgeMap>),
+    /// In any lobby: play this game, on this map, whichever of the two it has. Guests can too,
+    /// unless [`Rules::host_picks`].
+    Bring(crate::share::Creation),
+    /// From the lobby into Forge, with the map that is picked.
+    Edit,
+    /// From Forge to the lobby, to play on what was built.
+    Play,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -366,6 +411,8 @@ pub enum LobbyAction {
     ReturnToLobby,
     /// Host only: toggle teammate revives in a casual team match.
     TeamRevives,
+    /// Host only: may guests pick a custom game or a map of their own?
+    HostPicks,
     /// Local host only, in a casual lobby: switch between playing and observing.
     Observe,
 }

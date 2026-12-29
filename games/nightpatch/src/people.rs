@@ -9,7 +9,7 @@ use crate::{
     things::{COLORS, GLOWS},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
-use oz_client::avatar::{self, HIP, NECK, SHOULDER, THIGH, face};
+use oz_core::robot::{self as avatar, HIP, NECK, SHOULDER, THIGH, face};
 use oz_core::model::{BlockModel, Paint, Shape as Solid};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};

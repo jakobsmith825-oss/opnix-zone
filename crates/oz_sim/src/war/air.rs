@@ -184,10 +184,13 @@ impl Vehicle {
             self.vel = kept * 0.8 - (self.vel - kept) * 0.25;
             self.speed = if air.jet { self.speed * 0.4 } else { self.vel.dot(ahead(self.yaw)) };
         } else {
+            let was = self.pos.y;
             self.pos = to;
             if stuck {
-                // Something has come down on it, or gone up round it: up and out.
-                self.pos.y += 2.0 * dt;
+                // Something has come down on it, or it has turned into something: up and out,
+                // and never deeper in.
+                self.vel.y = self.vel.y.max(0.0);
+                self.pos.y = to.y.max(was) + 2.0 * dt;
             }
         }
 
@@ -415,7 +418,7 @@ mod tests {
             for n in 0..(60.0 / DT) as usize {
                 if n % 40 == 0 {
                     let pick = |rng: &mut oz_core::rng::Rng| [-1.0, 0.0, 1.0][rng.below(3)];
-                    stick = Stick { throttle: pick(&mut rng), side: pick(&mut rng), lift: [-1.0, 0.0, 1.0, 1.0][rng.below(4)], yaw: rng.range(0.0, 6.28), pitch: rng.range(-0.9, 0.7) };
+                    stick = Stick { throttle: pick(&mut rng), side: pick(&mut rng), lift: [-1.0, 0.0, 1.0, 1.0][rng.below(4)], yaw: rng.range(0.0, std::f32::consts::TAU), pitch: rng.range(-0.9, 0.7) };
                 }
                 let was = v.pos;
                 v.fly(map, statics, &[], (!rng.chance(0.002)).then_some(stick), DT);

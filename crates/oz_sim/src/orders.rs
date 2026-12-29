@@ -249,13 +249,14 @@ pub fn process_commands(
                     let used = if state.phase == crate::state::Phase::Lobby { 0 } else { count(&player).saturating_sub(player.gear_left) };
                     crate::player::apply_loadout(&content, &mut player, &mut arsenal, loadout);
                     player.gear_left = player.gear_left.saturating_sub(used);
+                    crate::custom::play::equip(&rules, &state, &content, &mut player, &mut arsenal);
                     None
                 } else {
                     player.loadout = Some(loadout);
                     Some("LOADOUT APPLIES ON YOUR NEXT SPAWN".to_string())
                 }
             }
-            PlayerCommand::Lobby(_) => continue,
+            PlayerCommand::Lobby(_) | PlayerCommand::Custom(_) | PlayerCommand::Share(_) | PlayerCommand::Forge(_) => continue,
             PlayerCommand::Chat(text) => {
                 let text: String = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(80).collect::<String>().trim().to_uppercase();
                 if !text.is_empty() {

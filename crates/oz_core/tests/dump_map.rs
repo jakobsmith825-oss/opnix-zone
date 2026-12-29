@@ -1,5 +1,6 @@
 //! Writes a map's layout as plain text for drawing a top-down overview:
 //! `OZ_MAP_DUMP=file [OZ_MAP=CinderWorks] cargo test -p oz_core --test dump_map -- --ignored`.
+//! `file.ppm` beside it is the lie of the land from straight above, four metres to the dot.
 use oz_core::worldgen::{Biome, Layout, Weather, World, WorldRecipe};
 use std::fmt::Write;
 
@@ -10,6 +11,16 @@ fn dump_map() {
     let name = std::env::var("OZ_MAP").unwrap_or_else(|_| "Mountainside".into());
     let layout = Layout::HORDE.into_iter().chain([Layout::Mountainside, Layout::Crossroads, Layout::Dockyard, Layout::Shipyard, Layout::TrainStation, Layout::Battlefield, Layout::BrokenCoast]).find(|l| format!("{l:?}") == name).expect("no such layout");
     let w = World::generate(if layout.is_horde() { WorldRecipe::horde(layout) } else if Layout::WAR.contains(&layout) { WorldRecipe::war(layout, Biome::IronShoals, Weather::Clear) } else { WorldRecipe::preset(layout, Biome::IronShoals, Weather::Clear) });
+    let n = (w.recipe.half_extent / 2.0) as usize;
+    let mut picture = format!("P6 {n} {n} 255\n").into_bytes();
+    for i in 0..n * n {
+        let at = |k: usize| k as f32 * 4.0 + 2.0 - w.recipe.half_extent;
+        let (x, z) = (at(i % n), at(i / n));
+        let y = w.height(x, z) - w.water;
+        let lit = ((y - w.height(x - 3.0, z - 3.0) + w.water) * 14.0).clamp(-45.0, 45.0);
+        picture.extend(if y < 0.0 { [20.0, 120.0 + y * 7.0, 140.0 + y * 5.0] } else if y < 1.6 { [205.0, 185.0, 135.0] } else { [92.0 + y * 2.0 + lit, 120.0 + y + lit, 60.0 + y * 2.0 + lit] }.map(|c: f32| c.clamp(0.0, 255.0) as u8));
+    }
+    std::fs::write(format!("{path}.ppm"), picture).unwrap();
     let mut out = String::new();
     for (paint, t) in &w.paving {
         let _ = writeln!(out, "pave {:?} {} {} {} {} {} {}", paint, t[0].x, t[0].z, t[1].x, t[1].z, t[2].x, t[2].z);

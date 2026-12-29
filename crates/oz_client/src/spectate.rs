@@ -106,7 +106,7 @@ fn follow(
         }
     } else if spectate.observing || rules.ranked && alive {
         spectate.enabled = false;
-    } else if can_switch && (spectate.enabled || !alive) && keys.just_pressed(KeyCode::KeyV) {
+    } else if can_switch && !rules.forging && (spectate.enabled || !alive) && keys.just_pressed(KeyCode::KeyV) {
         // (Alive, it is on the pause menu: V is too close to the keys you fight with.)
         spectate.enabled = !spectate.enabled;
         spectate.hold = 0.0;

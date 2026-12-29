@@ -234,7 +234,7 @@ pub fn relaunch(
     let countdown = if rules.extract && rules.run.round > 1 {
         // The next round of an extraction run goes in by itself.
         4.0
-    } else if rules.pvp && rules.lobby_all_modes && state.phase == Phase::Lobby {
+    } else if rules.pvp && !rules.forging && rules.lobby_all_modes && state.phase == Phase::Lobby {
         state.countdown
     } else {
         0.0
@@ -264,7 +264,7 @@ pub fn relaunch(
             0
         } else if let Some(team) = before {
             team.min(1)
-        } else if old.hunt || !old.pvp {
+        } else if old.hunt || !old.pvp || human.2 >= crate::custom::SOLO {
             (index % 2) as u8
         } else {
             human.2.min(1)
@@ -307,6 +307,7 @@ pub fn player_bundle(catalog: &Catalog, rules: &Rules, map: &GameMap, id: u8, na
     let team = if rules.pvp { team.min(1) } else { 0 };
     let mut player = Player::new(id, name, team);
     player.gear_left = catalog.gear.first().map_or(0, |gear| gear.count);
+    player.form = if rules.forging { crate::forge::form::WARDEN } else { crate::forge::form::ROBOT };
     // Start out facing the middle of the map rather than the sea.
     let spawn = spawn_point(map, id, rules.pvp.then_some(team));
     let to_center = map.core - spawn.xz();
@@ -329,15 +330,19 @@ pub fn start_pending_match(
     mut commands: Commands,
     mut next: ResMut<NextState<MatchPhase>>,
     current: Res<State<MatchPhase>>,
-    previous: Option<Res<Map>>,
+    previous: (Option<Res<Rules>>, Option<Res<Map>>),
     mut loader: ResMut<crate::loader::WorldLoader>,
 ) {
     if *current.get() != MatchPhase::None {
         return;
     }
     // The world stays the same from match to match unless the recipe changes.
-    let reused = |setup: &MatchSetup| previous.as_ref().filter(|map| setup.carry.is_some() && map.recipe == setup.rules.recipe).map(|map| map.0.clone());
-    if pending.0.as_ref().is_some_and(|setup| reused(setup).is_none() && loader.loading(&setup.rules.recipe)) {
+    // (A forged map is part of its world: another one, or none, needs the bare ground again.)
+    let same_ground = |rules: &Rules| {
+        previous.0.as_ref().zip(previous.1.as_ref()).is_some_and(|(old, map)| map.recipe == rules.recipe && old.forge == rules.forge && !old.forging && !rules.forging)
+    };
+    let reused = |rules: &Rules, relaunch: bool| previous.1.as_ref().filter(|_| relaunch && same_ground(rules)).map(|map| map.0.clone());
+    if pending.0.as_ref().is_some_and(|setup| reused(&setup.rules, setup.carry.is_some()).is_none() && loader.loading(&setup.rules.recipe)) {
         return;
     }
     let Some(mut setup) = pending.0.take() else { return };
@@ -351,12 +356,20 @@ pub fn start_pending_match(
     }
     let catalog = Arc::new((mode.catalog)(&rules));
     // Collision and entities use the new mode's catalog and rules, whatever world it is.
-    let map = previous
-        .as_ref()
-        .filter(|map| setup.carry.is_some() && map.recipe == rules.recipe)
-        .map(|map| map.0.clone())
+    let same = reused(&rules, setup.carry.is_some());
+    let kept = same.is_some();
+    let map = same
         .or_else(|| loader.take(&rules.recipe))
         .unwrap_or_else(|| Arc::new(GameMap::generate(rules.recipe)));
+    // (While building, the objects are kept apart: they change all the time.)
+    let map = match rules.forge.as_ref().filter(|_| !rules.forging && !kept) {
+        Some(forged) => {
+            let mut world = Arc::try_unwrap(map).unwrap_or_else(|shared| GameMap::generate(shared.recipe));
+            forged.build_into(&mut world);
+            Arc::new(world)
+        }
+        None => map,
+    };
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.
@@ -376,6 +389,9 @@ pub fn start_pending_match(
         for deposit in &map.deposits {
             statics.add(standing(deposit.pos, ORE_HALF));
         }
+    }
+    if rules.forging {
+        commands.insert_resource(crate::forge::Forged::new(crate::forge::starting_map(&rules), statics.clone()));
     }
     // Bots need a navigation grid; only the authority runs them.
     if setup.role != NetRole::Client {
@@ -423,7 +439,7 @@ pub fn start_pending_match(
     commands.insert_resource(crate::net::ObserverList::default());
 
     commands.insert_resource(MatchState {
-        phase: if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Day },
+        phase: if rules.forging { Phase::Live } else if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Day },
         team_revives: rules.team_revives && crate::revival::supported(&rules),
         team_size: rules.team_size,
         countdown: carry.countdown,
@@ -498,6 +514,8 @@ pub fn cleanup_match(
     }
     commands.remove_resource::<Nav>();
     commands.remove_resource::<LocalObserver>();
+    commands.remove_resource::<crate::forge::Forged>();
+    commands.remove_resource::<crate::custom::pads::Pads>();
     commands.insert_resource(crate::lagcomp::LagHistory::default());
     commands.insert_resource(crate::net::ServerClock::default());
     commands.insert_resource(NetLink::None);

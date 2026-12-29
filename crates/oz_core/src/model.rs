@@ -91,10 +91,21 @@ pub enum Paint {
     Canvas,
     /// Dark glass: periscopes, sights, lamps that are off.
     Glass,
+    // A dungeon's (lit).
+    /// Snow by night: blue, and never quite white.
+    Snow,
+    /// The inside of something.
+    Flesh,
+    /// The backs of old books.
+    Spines,
+    /// Striped canvas, long faded.
+    Awning,
+    /// Trodden, and wet.
+    Mud,
 }
 
 impl Paint {
-    pub const ALL: [Paint; 59] = [
+    pub const ALL: [Paint; 64] = [
         Paint::Dark, Paint::Metal, Paint::Gold, Paint::Wood, Paint::Teal, Paint::Coral, Paint::Purple,
         Paint::Shell, Paint::Bone, Paint::Steel, Paint::Rock, Paint::Leaf, Paint::LeafLight,
         Paint::Concrete, Paint::Rust, Paint::Sand, Paint::Iron, Paint::Copper,
@@ -104,6 +115,7 @@ impl Paint {
         Paint::Sage, Paint::Blush, Paint::Haze, Paint::Petrol, Paint::Ochre, Paint::Rose,
         Paint::Gunmetal, Paint::Polymer, Paint::Tan, Paint::Olive,
         Paint::Armour, Paint::ArmourSand, Paint::Burnt, Paint::Rubber, Paint::Canvas, Paint::Glass,
+        Paint::Snow, Paint::Flesh, Paint::Spines, Paint::Awning, Paint::Mud,
     ];
 
     /// sRGB colour as `0xRRGGBB`.
@@ -126,6 +138,7 @@ impl Paint {
             Paint::Petrol => 0x2f6a70, Paint::Ochre => 0xc79443, Paint::Rose => 0xb8655c,
             Paint::Gunmetal => 0x4a515c, Paint::Polymer => 0x2b2e35, Paint::Tan => 0xa88f68, Paint::Olive => 0x5f6847,
             Paint::Armour => 0x6f7a50, Paint::ArmourSand => 0xb59a6c, Paint::Burnt => 0x35302d, Paint::Rubber => 0x2a2a2d, Paint::Canvas => 0x8b7e5e, Paint::Glass => 0x24424d,
+            Paint::Snow => 0x9fb2c6, Paint::Flesh => 0x7e3a38, Paint::Spines => 0x6a4634, Paint::Awning => 0x9a8468, Paint::Mud => 0x5c4e40,
         }
     }
 
@@ -152,7 +165,7 @@ impl Paint {
             Paint::Metal | Paint::Copper => S::Panel,
             Paint::Dark => S::Grime,
             Paint::Wood | Paint::Planks => S::Planks,
-            Paint::Sand => S::Ground,
+            Paint::Sand | Paint::Mud => S::Ground,
             Paint::Bone | Paint::Cream => S::Plaster,
             Paint::Teal | Paint::Coral | Paint::Purple | Paint::Shell | Paint::Gold | Paint::Mustard => S::Chipped,
             Paint::Tile => S::Tiles,
@@ -166,6 +179,10 @@ impl Paint {
             Paint::Linen | Paint::Petrol | Paint::Ochre | Paint::Rose => S::Fabric,
             Paint::Porcelain => S::Enamel,
             Paint::Ivory | Paint::Sage | Paint::Blush | Paint::Haze => S::Paper,
+            Paint::Snow => S::Sand,
+            Paint::Flesh => S::Corroded,
+            Paint::Spines => S::Planks,
+            Paint::Awning => S::Fabric,
             _ => S::Plain,
         }
     }

@@ -6,19 +6,25 @@ crates/
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
   oz_rack     pure Rust, no Bevy   modular synthesizer: modules, their panels, and the engine that plays them
   oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
+  oz_sound    pure Rust, no Bevy   instruments, songs, sound effects, the mixer
+  oz_engine   Bevy                 the picture, creatures, words on the screen, sound out loud, tools for testing
   oz_shell    Bevy window          one window, loading screen, typeface and player settings for every game
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
+  oz_arcade   on oz_net + oz_core  the shell small games share: rooms, menus, settings, drawing by asking, songs, scripts
 games/
   iron_town    content + deathmatch director
-  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input and oz_shell
+  slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
   nightpatch   a shared music studio on oz_rack (its synthesizer), oz_core, oz_net, oz_input and oz_shell
+  reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
+  hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net, oz_shell and oz_engine
   opnix_zone   every game in one program, and the shelf to pick them from
 vendor/
   bevy_winit   Bevy's own, plus handing the window from one app to the next
 ```
 
-Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
+Dependencies only point upward in that list. [`AGENTS.md`](../AGENTS.md) says where new code goes, and
+[`docs/api`](api/README.md) what each crate offers. The rest of this page is about the shooter half.
 
 ## One program for all games
 
@@ -33,6 +39,8 @@ closes**. `oz_shell` is what they share:
   shaders there are ready. Nothing can be pressed meanwhile.
 * **What is about the player** (`shared`): name, volume, fullscreen and vsync are one file,
   `shared.txt`. Each game lays it over its own settings on loading and puts it back on saving.
+* A game on `oz_engine` has all of this from `start::EnginePlugin`; it only has to leave with
+  `Leave::Home`, and to put `oz_input`'s `GatherInput` after `oz_shell::Deaf`.
 * `launched()` and `quit_label()`: whether there is a shelf to go back to, and what to call the
   way out.
 
@@ -48,10 +56,10 @@ owns them is dropped, and a `static` keeps its value for the next time.
 1. **The simulation never renders, the client never decides.** `oz_sim` runs
    identically in single-player, on a host, on a dedicated server and in tests.
    `oz_client` only reads simulation state and emits input.
-2. **Everything a player changes is a command.** Purchases, builds, upgrades
+2. **Everything a player changes is a command.** Purchases, upgrades
    and classes are `PlayerCommand`s validated in `oz_sim::orders`. Offline and
    online play share that one code path.
-3. **Content is data.** Weapons, enemies, structures, upgrades, stations, perks
+3. **Content is data.** Weapons, enemies, upgrades, perks
    and gear live in a `Catalog` supplied by the game. Engine crates never name
    a specific gun or monster.
 
@@ -62,7 +70,7 @@ ClientSet::Input    read devices -> Controls -> PlayerInput / CommandEvent, menu
 SimSet::Receive     network in (host: inputs, client: snapshots)
   movement          owner-controlled players and bots
 SimSet::Orders      authority: validate and apply commands
-SimSet::Logic       authority: director, bots, weapons, AI, structures, projectiles
+SimSet::Logic       authority: director, bots, weapons, AI, projectiles
 SimSet::Resolve     authority: apply hits, kills, rewards
 SimSet::Send        network out (host: snapshots + effects, client: input)
 ClientSet::Present  attach/animate visuals, effects, HUD, camera
@@ -78,7 +86,7 @@ Listen-server model: the host owns the simulation and also plays.
   latched into the next one, so a one-frame tap still arrives.
 * The host broadcasts quantised snapshots (`EntState`, 17 bytes each),
   stamped with the host clock. Fast entities go in every snapshot; slow ones
-  (structures, ore) only in periodic full snapshots or when the set changes.
+  only in periodic full snapshots or when the set changes.
 * Clients keep a `ServerClock` and play every remote entity back
   `INTERPOLATION` (0.1 s) behind it from a small sample buffer (`Remote`).
 * **Lag compensation** (`oz_sim::lagcomp`): the host records every player's
@@ -125,7 +133,17 @@ Gameplay code never sees any of it.
 prop as an axis-aligned box in a 4 m grid. It answers three questions: is a
 body blocked here, what floor is under this point (so stairs and upper
 storeys work), and where does this ray first hit (bullets, line of sight,
-grenades). Player-built structures are separate, dynamic `Solid`s.
+grenades).
+
+The battlefields are islands. `worldgen/battlefield/shore.rs` turns a list of circles (`COAST`
+in `battlefield.rs` and `coast.rs`) into a ragged coastline and lets the ground fall away to the
+sea there. Move or add circles to change the outline; the test `the_big_maps_are_islands` says
+if a road, base or trench ends up in the surf. `World::ashore` and `afloat` in `oz_sim`'s
+`player.rs` carry swimmers back.
+
+The sky and the sea are one shader, `oz_client/src/sky.wesl`, fed by `sky.rs`: clouds are cut
+through in slices at a height of their own, so they hold up from an aircraft, and sea and sky
+end in the same haze.
 
 Buildings come from `worldgen` as a list of `Block`s - walls cut around doors
 and windows, floor slabs with stairwells, stairs, railings, furniture, roofs
@@ -167,6 +185,56 @@ counts kills toward the score limit, and returns everyone to the lobby for a
 rematch. `MatchState::roster` carries names, teams, ready flags and K/D to
 every machine; it feeds the lobby, the scoreboard and remote players' names.
 
+## Custom games
+
+`oz_sim::custom` is one list, `OPTIONS`: each rule's name, help, values, default and the
+games it belongs to. A `Variant` is a game and a value for each rule; `Law` is that turned
+into numbers. The rules editor (`oz_client::custom_ui`), the saved files, the network and
+the systems all read the list, so **a new rule is one entry there and one place that uses
+it**. `custom::play` runs the games and `custom::pads` what a map's pads do.
+
+`Rules::custom` carries the variant to every machine. `MatchState::custom` is what the game
+is doing: marks (flags, hill, core, gates), points, rounds, lives, boosts. The client draws
+it from there (`custom_hud`); nothing about a game is worked out twice. In games without
+sides every player gets a team of their own from `custom::SOLO` up: never index an array
+of two with a team, use `lobby::side_color` and `avatar::look_of`.
+
+## Forge
+
+A `ForgeMap` (`oz_core::forge`) is a base world (a recipe) and a list of small objects: a prop
+from the catalogue (`forge/props.rs`), a place, a turn and settings. **A new prop is one entry
+in the catalogue**: its model, solids, price and shelf; the menu and the files find it. Props
+are saved by name, so the catalogue can be put in another order.
+
+`Rules::forge` holds the map, and every machine builds the same world from it. While building
+(`Rules::forging`) `oz_sim::forge::Forged` holds the live map: a `ForgeOrder` from a builder is
+checked by the host (budget, bounds), applied, kept for undo, and sent on; only the objects
+that changed are sent. The builder is a player in the form `form::WARDEN`, which flies and
+cannot be hurt. Building never pauses the clock, or orders would wait.
+
+On the client `forge/mod.rs` is what the hands do, `draw.rs` keeps the world's models in step
+with the map, `menus.rs` has the screens and `files.rs` the saved maps and rules. Maps come from
+strangers: `ForgeMap::sane` makes any of them safe before it is used.
+
+## Sharing games and maps
+
+`oz_sim::share::Creation` is a game's rules, a forged map, or both; it is what a saved game
+file holds and what travels between players:
+
+- **Picked by anyone.** `CustomOrder::Bring` puts any lobby on a creation, from whatever mode
+  it was on. Guests may use it unless `Rules::host_picks`; every other `CustomOrder` stays the
+  host's.
+- **Sent.** `ShareOrder::Send` goes to the host, who checks it and hands it on as a `Gift`. The
+  host's `Shelf` lives in the connection, so it outlasts a change of map and newcomers get what
+  was sent before them.
+- **Asked for.** Snapshots leave a picked map's objects out, so a guest only knows its name
+  until the match loads; `ShareOrder::Ask` gets all of it.
+- **As text.** `Creation::code` packs the file's text into one word for a chat;
+  `from_pasted` finds it in a whole message and refuses anything broken or oversized.
+
+Whole maps go over the bulk stream, so play does not stutter behind them. On the client
+`share_ui` has the page every list opens with MORE, and the list of what friends sent.
+
 ## Players as robots
 
 Every player and bot is drawn as a jointed robot with a CRT head
@@ -186,3 +254,43 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
 * **Sounds** come from `oz_core::synth`, rendered to WAV in memory on
   background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
+
+## Drawing smoothly, at any size of screen
+
+These parts of `oz_engine` keep a game quick on a weak machine and on a very
+wide screen. HUSH uses them. The shooter still has its own way of doing this in `oz_client`.
+
+* **`present`**: the world is drawn to a small image, and that image and what
+  lies over it go on the screen in a single pass, so each screen pixel is
+  written once. `PresentPlugin` is for a game that draws its own sheet of words
+  (HUSH): `Picture::lay` sends only the rows that have changed.
+  `PresentOverPlugin` is for one whose words are Bevy UI (Iron
+  Town): `present::over` makes the camera the UI belongs to.
+* **`pace`**: `Worth::watch` is told how long each frame took. When a machine
+  falls behind what its screen can show it lowers the level of detail, then
+  makes the pixels larger; it goes back up warily once there is time to spare.
+* **`lod`**: each mesh gets plainer copies of itself, made on other threads,
+  and is drawn with the one that suits how large it is on the screen. What is
+  smaller than a pixel is not drawn. Meshes that are rewritten as the game runs
+  must carry `AsItIs`.
+* **`frugal`**: draws directly and sorts lights on the processor, which is
+  cheaper than Bevy's way for scenes of this size. `LodPlugin` adds it.
+* **`warmup`**: says when every pipeline has been made, so that nothing is
+  shown, photographed or timed too soon.
+* **`lod`, for whoever makes the meshes**:
+  `MeshBuilder::build` says each corner once however many triangles share it;
+  `build_parts` (or `lod::split`) cuts something as big as a house into pieces,
+  so that what is behind the player is skipped and what is far off is plainer.
+  `Closely` holds back the plainer copies of things made of thin pieces.
+* **`lean`**: one short lighting shader for every `StandardMaterial`, in place
+  of Bevy's. It asks nothing of a lamp that does not reach, or of what the fog
+  hides. It has no normal, roughness, emissive or occlusion pictures, no glass,
+  clear coat or light maps: a game that wants those must not add
+  `SurfacesPlugin`. It finds baked light (`IrradianceVolume`) by itself, because
+  Bevy loses it according to how many lamps are lit.
+* **`retro`**: put a `Palette` in as a resource to hold the picture to a few
+  colours. The nearest of them to every colour is worked out once, on loading.
+
+To see where a frame goes, build a game with `--features profile` and run it with
+`OPNIX_PROFILE=5`: every five seconds it prints what each system and each pass
+on the graphics card took (`oz_engine::profile`).

@@ -174,7 +174,7 @@ impl Field {
         for i in 0..90 * 90 {
             let p = Vec2::new(-225.0 + (i % 90) as f32 * 5.0, -200.0 + (i / 90) as f32 * 4.6);
             let g = self.map.ground(p.x, p.y);
-            let level = (0..=(far / 4.0) as i32).map(|k| self.map.ground(p.x, p.y - k as f32 * 4.0)).all(|q| self.map.in_bounds(q.x, q.z) && q.y > self.map.water + 0.3 && (q.y - g.y).abs() < 0.9 && !statics.blocked(q.x, q.z, q.y + 0.4, 2.0, clear));
+            let level = (0..=(far / 4.0) as i32).map(|k| self.map.ground(p.x, p.y - k as f32 * 4.0)).all(|q| self.map.in_bounds(q.x, q.z) && q.y > self.map.water + 0.3 && (q.y - g.y).abs() < 0.5 && !statics.blocked(q.x, q.z, q.y + 0.4, 2.0, clear));
             let round = (0..8).map(|k| Vec2::from_angle(k as f32 * PI / 4.0) * clear * 1.6).all(|d| (self.map.height(p.x + d.x, p.y + d.y) - g.y).abs() < 0.8 && !statics.blocked(p.x + d.x, p.y + d.y, g.y + 0.4, 2.0, clear * 0.8));
             let away = self.map.war.as_ref().unwrap().pads.iter().all(|pad| pad.at.distance(p) > 20.0) && oz_sim::player::base_centre(&self.map, 0).unwrap().distance(p) > 60.0 && oz_sim::player::base_centre(&self.map, 1).unwrap().distance(p) > 60.0;
             if level && round && away {
@@ -1340,6 +1340,40 @@ fn wrecks_do_not_hang_on_walls() {
         assert!(!v.aloft, "a wreck hangs at {} over {ground}", v.pos);
         f.step(9.0);
         assert!(f.v(id).hp < 0.0, "a wreck lies at {} for good", v.pos);
+    }
+}
+
+/// Whoever comes down in the sea can swim, never gets away over the edge, and is ashore again
+/// before long even if they do nothing.
+#[test]
+fn nobody_is_lost_at_sea() {
+    for layout in oz_core::worldgen::Layout::WAR {
+        let mut rules = battlefield_rules(7);
+        rules.recipe = oz_core::worldgen::WorldRecipe::war(layout, rules.recipe.biome, rules.recipe.weather);
+        let mut f = Field::with(rules, true);
+        let edge = f.map.recipe.half_extent - 7.0;
+        for k in 0..9 {
+            let round = Vec2::from_angle(k as f32 * TAU / 9.0 + 0.2);
+            let at = round / round.abs().max_element() * edge;
+            f.put(ME, Vec3::new(at.x, f.map.water + 1.0, at.y));
+            // Straight out to sea as hard as they can...
+            f.input(ME, |i| {
+                i.yaw = (-round.x).atan2(-round.y);
+                i.movement = Vec2::Y;
+            });
+            f.step(6.0);
+            let here = f.at(ME);
+            assert!(f.map.in_bounds(here.x, here.z) && here.y > f.map.water - 1.3, "out of the world at {here}");
+            assert!(here.xz().length() < at.length() + 3.0, "swam away: {at} to {here}");
+            // ...and then not at all.
+            f.input(ME, |i| i.movement = Vec2::ZERO);
+            let ashore = (0..100).any(|_| {
+                f.step(2.0);
+                let p = f.at(ME);
+                f.map.height(p.x, p.z) > f.map.water - 0.7
+            });
+            assert!(ashore, "still at sea at {} from {at}", f.at(ME));
+        }
     }
 }
 
