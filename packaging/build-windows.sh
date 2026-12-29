@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Cross-compiles the Windows builds from Linux into dist/:
 # IronTown.exe, EmberAtoll.exe, Slipstone.exe and a zip per game, with its dedicated server if it has one.
+#   packaging/build-windows.sh            # every game
+#   packaging/build-windows.sh slipstone  # just one
 # Needs: rustup target add x86_64-pc-windows-gnu, and the MinGW-w64 compiler
 # (apt install gcc-mingw-w64-x86-64). On Windows itself, plain
 # `cargo build --release -p iron_town` gives the same exe.
@@ -11,6 +13,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 mkdir -p dist
 for pair in iron_town:IronTown:iron_server ember_atoll:EmberAtoll:ember_server slipstone:Slipstone:; do
   IFS=: read -r game name server <<< "$pair"
+  if [ $# -gt 0 ] && [[ " $* " != *" $game "* ]]; then continue; fi
   cargo build --release --target $TARGET -p "$game" --bins
   out="target/$TARGET/release"
   x86_64-w64-mingw32-strip "$out/$game.exe" ${server:+"$out/$server.exe"} || true
