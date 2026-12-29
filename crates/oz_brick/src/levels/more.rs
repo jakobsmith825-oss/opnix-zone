@@ -13,18 +13,18 @@ const ORANGE: u32 = 0xe07a2c;
 
 impl Make {
     /// Water from x0 to x1 with a floor under it and a bank at each end.
-    fn pool(mut self, x0: f32, x1: f32, ground: Ground, colour: u32) -> Self {
+    pub(super) fn pool(mut self, x0: f32, x1: f32, ground: Ground, colour: u32) -> Self {
         self.0.water.push(Zone::new([x0 - 1.0, -12.0, -WIDE], [x1 + 1.0, -1.4, WIDE]));
         self.block(Block::span(vec3(x0 - 1.0, -14.0, -WIDE), vec3(x1 + 1.0, -12.0, WIDE), Ground::Tile, colour))
             .ramp(x0 - 2.0, 0.6, 9.0, -5.0, ground, colour).ramp(x1 - 7.0, -4.4, 9.0, 4.6, ground, colour)
     }
 
-    fn lift(mut self, x0: f32, x1: f32, y: f32, rise: f32, time: f32) -> Self {
+    pub(super) fn lift(mut self, x0: f32, x1: f32, y: f32, rise: f32, time: f32) -> Self {
         self.0.movers.push(Mover { block: Block::span(vec3(x0, y - 1.0, -WIDE), vec3(x1, y, WIDE), Ground::Metal, YELLOW), by: vec3(0.0, rise, 0.0), time, button: None, spin: Vec3::ZERO });
         self
     }
 
-    fn gate(mut self, plate: f32, at: f32, y: f32, colour: u32) -> Self {
+    pub(super) fn gate(mut self, plate: f32, at: f32, y: f32, colour: u32) -> Self {
         let button = self.0.buttons.len();
         self.0.buttons.push(Button { at: vec3(plate, y + 0.2, 0.0), size: 7.0, latch: true });
         self.0.movers.push(Mover { block: Block::span(vec3(at, y + 0.1, -WIDE), vec3(at + 1.0, y + 11.0, WIDE), Ground::Metal, colour), by: vec3(0.0, 11.0, 0.0), time: 1.3, button: Some(button), spin: Vec3::ZERO });
@@ -32,7 +32,7 @@ impl Make {
     }
 
     /// Planks pinned end to end from x0.
-    fn planks(mut self, x0: f32, n: usize, ground: Ground, colours: [u32; 2], half: f32) -> Self {
+    pub(super) fn planks(mut self, x0: f32, n: usize, ground: Ground, colours: [u32; 2], half: f32) -> Self {
         let first = self.0.props.len();
         for i in 0..n {
             let x = x0 + 0.2 + i as f32 * 3.2;
