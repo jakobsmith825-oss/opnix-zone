@@ -4,6 +4,7 @@
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
   oz_sim      Bevy ECS, headless   the authoritative simulation + replication
   oz_client   Bevy render/UI       everything seen, heard and touched
 games/

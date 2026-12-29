@@ -62,3 +62,10 @@ Menus, hosting, joining, HUD, stations, loadouts, bots and audio all work withou
 
 Copy `games/iron_town/tests/versus.rs`: `MinimalPlugins + StatesPlugin + SimPlugin + YourPlugin`,
 a fixed timestep, and assertions on `MatchState`.
+
+## 6. Bevy comes from one place
+
+Take Bevy with `bevy.workspace = true` (or `{ workspace = true, features = [...] }`), never with a
+version of your own. The version stands once, in the `Cargo.toml` at the top, so a new Bevy reaches
+every game and every shared crate in one go: change it there, run `cargo test --workspace`, and
+start each game once.
