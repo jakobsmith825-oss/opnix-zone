@@ -23,7 +23,7 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use oz_input::Devices;
+use oz_input::hands::Devices;
 
 #[derive(Resource, Default)]
 pub struct Sheet {

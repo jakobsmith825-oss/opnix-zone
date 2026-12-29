@@ -196,6 +196,11 @@ pub enum Act {
     /// Wait for a new key for this action (index into `bindings::Action::ALL`).
     Rebind(u8),
     ResetBindings,
+    /// Controls screen: switch between keys and gamepad buttons.
+    PadPage(bool),
+    /// Wait for a new gamepad button for this job (index into `bindings::PAD_ROLES`).
+    RebindPad(u8),
+    SwapSticks,
     /// Try the host we lost again.
     Reconnect,
     /// Lobby: copy the join code to the clipboard.

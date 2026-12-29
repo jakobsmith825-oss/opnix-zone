@@ -1,6 +1,6 @@
-//! What the buttons mean in a shooter. `oz_input` reads the keyboard, mouse and pads and
-//! shapes the sticks; this turns them into one [`Controls`] resource through the player's
-//! bindings, and that into the local player's input.
+//! Device input. Keyboard, mouse and gamepad all feed one [`Controls`]
+//! resource; nothing else in the client reads devices directly, so rebinding
+//! or adding a device only ever touches this file.
 //!
 //! | Action          | Keyboard / mouse        | Gamepad                     |
 //! |-----------------|-------------------------|-----------------------------|
@@ -22,29 +22,23 @@
 //! | Pause / back    | Esc                     | Start / B                   |
 //! | Menus           | arrows, Enter, mouse    | D-pad or stick, A, LB / RB for tabs |
 //!
-//! Everything but the sticks and menu buttons can be changed in SETTINGS > CONTROLS (see `bindings`).
+//! Everything can be changed in SETTINGS > CONTROLS (see `bindings`). The table lists an Xbox
+//! pad as it comes; `oz_input` remaps buttons and names them for the pad in use.
 
-use crate::{ClientSet, bindings::{Action, Bind, Bindings, Slot}, settings::Settings, ui::Screen};
+use crate::{ClientSet, bindings::Action, settings::Settings, ui::Screen};
+use oz_input::{device::{self, Device}, nav::Repeater, pad::{Family, Names}, rumble, stick::deadzone as stick_with};
 use bevy::{
+    input::{
+        gamepad::GamepadRumbleRequest,
+        mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    },
     prelude::*,
     window::{CursorGrabMode, PrimaryWindow},
 };
 use oz_core::arsenal::resolve;
-use oz_input::{Curve, Devices, Direction, LookStick, PadFamily, Press, Rumble, shape};
 use oz_sim::prelude::*;
 
-/// Menu navigation, valid for exactly one frame.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UiNav {
-    pub up: bool,
-    pub down: bool,
-    pub left: bool,
-    pub right: bool,
-    pub accept: bool,
-    pub back: bool,
-    pub tab_prev: bool,
-    pub tab_next: bool,
-}
+pub use oz_input::nav::UiNav;
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Controls {
@@ -103,19 +97,20 @@ pub struct Controls {
     pub ui: UiNav,
     /// The most recently used device, so prompts can show the right button names.
     pub gamepad: bool,
-    /// Whose names that pad's buttons go by.
-    pub family: PadFamily,
+    gamepad_entity: Option<Entity>,
+    pad_names: Names,
 }
 
 impl Controls {
-    /// The button for `action` on the device in hand.
-    pub fn prompt(&self, bindings: &Bindings, action: Action) -> String {
-        if self.gamepad { bindings.pad_label(action, self.family) } else { bindings.label(action) }
+    /// What the button doing the job of `role` is called on the pad in the player's hands,
+    /// remapping included. Prompts always go through this.
+    pub fn pad(&self, role: GamepadButton) -> String {
+        self.pad_names.label(role).into()
     }
 
-    /// A line of menu help: the first on a pad (in Xbox names, put into this pad's), else the second.
-    pub fn hint(&self, pad: &str, keys: &str) -> String {
-        if self.gamepad { self.family.hint(pad) } else { keys.into() }
+    /// The same for menus, which no remapping touches.
+    pub fn menu_pad(&self, button: GamepadButton) -> &'static str {
+        self.pad_names.family.label(button)
     }
 }
 
@@ -137,67 +132,54 @@ impl Plugin for InputPlugin {
             .add_systems(Update, crate::use_action::find.before(ReadDevices).in_set(ClientSet::Input).run_if(in_state(MatchPhase::Active)))
             .init_resource::<Steady>()
             .add_systems(Update, (read_devices.in_set(ReadDevices), grab_cursor, drive_player.in_set(DrivePlayer).run_if(in_state(MatchPhase::Active))).chain().in_set(ClientSet::Input))
-            .add_systems(Update, rumble.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, shake_pad.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
-}
-
-/// Seconds the suppressor button is held before it works the flashlight instead.
-const HOLD_FOR_LIGHT: f32 = 0.4;
-
-/// What the buttons were doing before this frame.
-#[derive(Default)]
-struct Held {
-    aim_latch: bool,
-    suppressor: Press,
-    look: LookStick,
-    pad_use: crate::use_action::UsePress,
-    key_use: crate::use_action::UsePress,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn read_devices(
     time: Res<Time<Real>>,
     settings: Res<Settings>,
-    devices: Res<Devices>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    gamepads: Query<(Entity, &Gamepad, Option<&Name>)>,
     screen: Res<Screen>,
     content: Option<Res<Content>>,
     local: Query<(&Health, &Arsenal), With<LocalPlayer>>,
-    context: Res<crate::use_action::UseContext>,
     mut controls: ResMut<Controls>,
-    mut held: Local<Held>,
+    mut pad_nav: Local<Repeater>,
+    mut dpad_down: Local<f32>,
+    mut aiming_latch: Local<bool>,
+    (mut pad_x, mut key_use, context): (Local<crate::use_action::UsePress>, Local<crate::use_action::UsePress>, Res<crate::use_action::UseContext>),
 ) {
-    let (d, binds, dt) = (&*devices, &settings.bindings, time.delta_secs());
-    let mut c = Controls { gamepad: d.is_pad(), family: d.family, ..default() };
-    let down = |action| binds.0.down(d, action);
-    let hit = |action| binds.0.hit(d, action);
-    let pad_down = |action| binds.down(d, action, Slot::Pad);
-    let pad_hit = |action| binds.hit(d, action, Slot::Pad);
+    let was_gamepad = controls.gamepad;
+    let mut c = Controls { gamepad: was_gamepad, gamepad_entity: controls.gamepad_entity, pad_names: controls.pad_names, ..default() };
+    let remap = settings.pad;
+    c.pad_names.remap = remap;
+    let tap = |code| keys.just_pressed(code);
 
-    let keys = Vec2::new((down(Action::Right) as i8 - down(Action::Left) as i8) as f32, (down(Action::Forward) as i8 - down(Action::Back) as i8) as f32);
-    let stick = shape(d.left, settings.move_deadzone);
-    c.movement = if stick.length() > keys.length() { stick } else { keys }.clamp_length_max(1.0);
-
+    // Keyboard and mouse, through the player's bindings.
+    let binds = &settings.bindings;
+    let down = |action| binds.get(action).pressed(&keys, &mouse);
+    let hit = |action| binds.get(action).just_pressed(&keys, &mouse);
+    c.movement = Vec2::new((down(Action::Right) as i8 - down(Action::Left) as i8) as f32, (down(Action::Forward) as i8 - down(Action::Back) as i8) as f32);
+    let physically_aiming = down(Action::Aim);
     if settings.toggle_aim && *screen == Screen::None && local.single().is_ok_and(|(health, _)| health.alive()) {
-        held.aim_latch ^= hit(Action::Aim);
+        if hit(Action::Aim) || gamepads.iter().any(|(_, pad, _)| remap.just_pressed(pad, GamepadButton::LeftTrigger2)) {
+            *aiming_latch = !*aiming_latch;
+        }
     } else {
-        held.aim_latch = false;
+        *aiming_latch = false;
     }
-    c.aim = if settings.toggle_aim { held.aim_latch } else { down(Action::Aim) };
-    c.aim_pressed = hit(Action::Aim);
-
-    // Mouse and stick add up, so either works at any moment.
-    let ads = if c.aim { settings.ads_sensitivity } else { 1.0 };
-    held.look.deadzone = settings.look_deadzone;
-    held.look.curve = if settings.dynamic_curve { Curve::Dynamic } else { Curve::Squared };
-    held.look.boost = if settings.dynamic_curve && !c.aim { 0.35 } else { 0.0 };
-    let turn = held.look.turn(d.right, settings.sensitivity * ads * if c.aim { 0.45 } else { 1.0 }, dt);
-    c.look = d.mouse * 0.0022 * settings.sensitivity * ads + turn;
-    if settings.invert_y {
-        c.look.y = -c.look.y;
-    }
-
+    let mouse_aiming = if settings.toggle_aim { *aiming_latch } else { physically_aiming };
+    let ads_scale = if mouse_aiming { settings.ads_sensitivity } else { 1.0 };
+    c.look = motion.delta * 0.0022 * settings.sensitivity * ads_scale;
     c.fire = down(Action::Fire);
     c.fire_pressed = hit(Action::Fire);
+    c.aim = mouse_aiming;
+    c.aim_pressed = hit(Action::Aim);
     c.zoom_pressed = hit(Action::ScopeZoom);
     c.reload = down(Action::Reload);
     c.reload_pressed = hit(Action::Reload);
@@ -205,80 +187,177 @@ fn read_devices(
     c.jump_pressed = hit(Action::Jump);
     c.sprint = down(Action::Sprint);
     c.sprint_pressed = hit(Action::Sprint);
-    // Tap to crouch, hold to go prone: worked out in `drive_player`.
     c.crouch_held = down(Action::Crouch);
-    c.crouch = binds.hit(d, Action::Crouch, Slot::Keys);
-    c.prone = hit(Action::Prone);
     c.melee = hit(Action::Melee);
-    c.cover = hit(Action::Cover);
     c.cover_held = down(Action::Cover);
+    c.suppressor = hit(Action::Suppressor);
+    c.flashlight = hit(Action::Flashlight);
+
+    c.crouch = hit(Action::Crouch);
+    c.prone = hit(Action::Prone);
     c.gear = down(Action::Gear);
     c.inspect = hit(Action::Inspect);
     c.loadout = hit(Action::Loadout);
     c.scoreboard = down(Action::Scoreboard);
     c.chat = hit(Action::Chat);
+    c.cover = hit(Action::Cover);
     c.killstreak = hit(Action::Killstreak);
     c.comms_pressed = hit(Action::TeamComms);
     c.comms_held = down(Action::TeamComms);
-    c.flashlight = hit(Action::Flashlight);
-    c.suppressor = binds.hit(d, Action::Suppressor, Slot::Keys);
-    // On the pad one button does both: a tap for the suppressor, a hold for the flashlight.
-    held.suppressor.update(pad_down(Action::Suppressor), pad_hit(Action::Suppressor), dt);
-    if binds.get(Action::Flashlight, Slot::Pad).is_some() {
-        c.suppressor |= pad_hit(Action::Suppressor);
+    c.pause = tap(KeyCode::Escape);
+    c.weapon_step = if scroll.delta.y > 0.0 {
+        -1
+    } else if scroll.delta.y < 0.0 {
+        1
     } else {
-        c.suppressor |= held.suppressor.tapped(HOLD_FOR_LIGHT);
-        c.flashlight |= held.suppressor.reached(HOLD_FOR_LIGHT, dt);
-    }
-    c.pause = d.key(KeyCode::Escape) || d.hit(Bind::Pad(GamepadButton::Start));
-    c.weapon_step = i32::from(hit(Action::NextWeapon)) - d.scroll as i32;
-    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
-    c.weapon_slot = digits.iter().position(|code| d.key(*code)).map(|i| i as u8);
-    c.ui = UiNav {
-        up: d.nav.step == Some(Direction::Up),
-        down: d.nav.step == Some(Direction::Down),
-        left: d.nav.step == Some(Direction::Left),
-        right: d.nav.step == Some(Direction::Right),
-        accept: d.nav.accept,
-        back: d.nav.back || d.hit(Bind::Pad(GamepadButton::Start)),
-        tab_prev: d.nav.tab_prev,
-        tab_next: d.nav.tab_next,
+        0
     };
+    let digits = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9];
+    c.weapon_slot = digits.iter().position(|code| tap(*code)).map(|i| i as u8);
+    c.ui = UiNav {
+        up: tap(KeyCode::ArrowUp),
+        down: tap(KeyCode::ArrowDown),
+        left: tap(KeyCode::ArrowLeft),
+        right: tap(KeyCode::ArrowRight),
+        accept: tap(KeyCode::Enter) || tap(KeyCode::NumpadEnter),
+        back: tap(KeyCode::Escape),
+        tab_prev: tap(KeyCode::PageUp),
+        tab_next: tap(KeyCode::PageDown) || tap(KeyCode::Tab),
+    };
+    // Which device is in hand (a drifting stick or a nudged mouse does not count).
+    let touched = gamepads.iter().find(|(_, pad, _)| device::pad_touched(pad));
+    let before = match (was_gamepad, c.gamepad_entity) {
+        (true, Some(pad)) => Device::Pad(pad),
+        _ => Device::Keyboard,
+    };
+    let now = before.update(device::keyboard_touched(&keys, &mouse, motion.delta), touched.map(|(entity, ..)| entity));
+    c.gamepad = now.is_pad();
+    if let (Device::Pad(entity), Some((_, pad, name))) = (now, touched) {
+        c.gamepad_entity = Some(entity);
+        c.pad_names.family = Family::of(pad, name.map(Name::as_str));
+    }
 
-    let used = pad_hit(Action::Interact);
-    let zoom_available = used && c.aim && *screen == Screen::None && content.as_ref().is_some_and(|content| {
+    // Gamepads: every connected pad contributes.
+    let mut dpad = [false; 4];
+    let mut nav_stick = Vec2::ZERO;
+    let (mut x_held, mut x_pressed) = (false, false);
+    for (_, pad, _) in &gamepads {
+        // Movement starts at the lightest touch; the look stick keeps a small deadzone
+        // against drift.
+        let raw_stick = pad.left_stick();
+        let (move_stick, look_stick) = remap.sticks(pad);
+        let left = stick_with(move_stick, settings.move_deadzone);
+        let right = stick_with(look_stick, settings.look_deadzone);
+        // Gameplay goes through the player's remapping; menus (below) read the pad as it is.
+        let held = |button| remap.pressed(pad, button);
+        let hit = |button| remap.just_pressed(pad, button);
+        if left.length() > c.movement.length() {
+            c.movement = left;
+        }
+        let aiming = if settings.toggle_aim { *aiming_latch } else { held(GamepadButton::LeftTrigger2) };
+        // Response: dynamic (finer than squared near the centre, the same full speed at the
+        // edge, steeper on the way) or the plain squared ramp; slower aiming down sights.
+        let r = right.length();
+        // (The stick's own length already scales `right`, so standard ends up squared.)
+        let response = if settings.dynamic_curve { 0.6 * r + 0.4 * r * r * r } else { r };
+        let turn = right * response * 3.4 * settings.sensitivity * if aiming { 0.45 * settings.ads_sensitivity } else { 1.0 } * time.delta_secs();
+        c.look += Vec2::new(turn.x, -turn.y);
+        c.fire |= held(GamepadButton::RightTrigger2);
+        c.fire_pressed |= hit(GamepadButton::RightTrigger2);
+        c.aim |= aiming;
+        c.aim_pressed |= hit(GamepadButton::LeftTrigger2);
+        x_held |= held(GamepadButton::West);
+        x_pressed |= hit(GamepadButton::West);
+        c.jump |= held(GamepadButton::South);
+        c.jump_pressed |= hit(GamepadButton::South);
+        c.sprint |= held(GamepadButton::LeftThumb);
+        c.sprint_pressed |= hit(GamepadButton::LeftThumb);
+        c.gear |= held(GamepadButton::RightTrigger);
+        c.cover |= hit(GamepadButton::LeftTrigger);
+        c.cover_held |= held(GamepadButton::LeftTrigger);
+        c.melee |= hit(GamepadButton::RightThumb);
+        c.killstreak |= hit(GamepadButton::DPadRight);
+        c.comms_pressed |= hit(GamepadButton::DPadLeft);
+        c.comms_held |= held(GamepadButton::DPadLeft);
+        // D-pad down, Rainbow-style: tap to screw the suppressor on or off, hold for the flashlight.
+        // (The class picker is on the pause menu.)
+        if held(GamepadButton::DPadDown) {
+            let was = *dpad_down;
+            *dpad_down += time.delta_secs();
+            if was < 0.4 && *dpad_down >= 0.4 {
+                c.flashlight = true;
+            }
+        } else {
+            if *dpad_down > 0.0 && *dpad_down < 0.4 {
+                c.suppressor = true;
+            }
+            *dpad_down = 0.0;
+        }
+        c.scoreboard |= held(GamepadButton::Select);
+        c.pause |= hit(GamepadButton::Start);
+        c.weapon_step += hit(GamepadButton::North) as i32;
+        // B: tap to crouch, hold to go prone (worked out in `drive_player`).
+        c.crouch_held |= held(GamepadButton::East);
+
+        // Combine the devices before latching. A neutral pad must not reset a held direction.
+        for (active, button) in dpad.iter_mut().zip([GamepadButton::DPadUp, GamepadButton::DPadDown, GamepadButton::DPadLeft, GamepadButton::DPadRight]) {
+            *active |= pad.pressed(button) || pad.just_pressed(button);
+        }
+        if raw_stick.abs().max_element() > nav_stick.abs().max_element() {
+            nav_stick = raw_stick;
+        }
+        c.ui.accept |= pad.just_pressed(GamepadButton::South);
+        c.ui.back |= pad.just_pressed(GamepadButton::East) || pad.just_pressed(GamepadButton::Start);
+        c.ui.tab_prev |= pad.just_pressed(GamepadButton::LeftTrigger);
+        c.ui.tab_next |= pad.just_pressed(GamepadButton::RightTrigger);
+    }
+    let zoom_available = x_pressed && c.aim && *screen == Screen::None && content.as_ref().is_some_and(|content| {
         local.single().is_ok_and(|(health, arsenal)| {
             health.alive() && arsenal.reload <= 0.0 && content.weapons.get(usize::from(arsenal.current))
                 .zip(arsenal.state()).is_some_and(|(def, weapon)| !resolve(def, weapon, &content.attachments).zoom_steps.is_empty())
         })
     });
-    held.key_use.route(binds.down(d, Action::Interact, Slot::Keys), binds.hit(d, Action::Interact, Slot::Keys), &context, false, false, dt, &mut c);
-    held.pad_use.route(pad_down(Action::Interact), used, &context, true, zoom_available, dt, &mut c);
+    key_use.route(down(Action::Interact), hit(Action::Interact), &context, false, false, time.delta_secs(), &mut c);
+    pad_x.route(x_held, x_pressed, &context, true, zoom_available, time.delta_secs(), &mut c);
+    if let Some(direction) = pad_nav.step(dpad, nav_stick, time.delta_secs()) {
+        c.ui.press(direction);
+    }
+    c.movement = c.movement.clamp_length_max(1.0);
+    if settings.invert_y {
+        c.look.y = -c.look.y;
+    }
     *controls = c;
 }
 
-fn rumble(
+fn shake_pad(
+    controls: Res<Controls>,
     settings: Res<Settings>,
+    time: Res<Time<Real>>,
     role: Res<NetRole>,
     local: Query<(&Player, &Transform), With<LocalPlayer>>,
+    pads: Query<(), With<Gamepad>>,
     mut events: EventReader<FxEvent>,
-    mut rumble: ResMut<Rumble>,
+    mut requests: EventWriter<GamepadRumbleRequest>,
+    mut last_at: Local<f32>,
 ) {
-    rumble.level = settings.vibration;
-    let Ok((player, transform)) = local.single() else {
+    let (Some(gamepad), Ok((player, transform))) = (controls.gamepad_entity, local.single()) else {
         events.clear();
         return;
     };
-    for event in events.read() {
-        let strength = match event {
-            FxEvent::Hurt { player: victim, strength } if *victim == player.id => crate::fx::hit_weight(*strength) * 0.65,
-            FxEvent::Shot { by, local, .. } if *by == player.id && (*role != NetRole::Client || *local) => 0.22,
-            FxEvent::Explosion { at, radius } => (1.0 - transform.translation.distance(*at) / (radius * 4.0).max(1.0)).clamp(0.0, 1.0) * 0.8,
-            _ => 0.0,
-        };
-        if strength > 0.0 {
-            rumble.kick(strength, strength * 0.7, if strength > 0.4 { 0.115 } else { 0.05 });
-        }
+    if !controls.gamepad || settings.vibration <= 0.0 || pads.get(gamepad).is_err() {
+        events.clear();
+        return;
+    }
+    let strength = events.read().map(|event| match event {
+        FxEvent::Hurt { player: victim, strength } if *victim == player.id => crate::fx::hit_weight(*strength) * 0.65,
+        FxEvent::Shot { by, local, .. } if *by == player.id && (*role != NetRole::Client || *local) => 0.22,
+        FxEvent::Explosion { at, radius } => (1.0 - transform.translation.distance(*at) / (radius * 4.0).max(1.0)).clamp(0.0, 1.0) * 0.8,
+        _ => 0.0,
+    }).fold(0.0f32, f32::max);
+    let now = time.elapsed_secs();
+    if strength > 0.0 && now - *last_at >= 0.055 {
+        *last_at = now;
+        rumble::pulse(&mut requests, gamepad, strength, settings.vibration, if strength > 0.4 { 0.115 } else { 0.05 });
     }
 }
 
@@ -588,7 +667,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Settings>()
-            .add_plugins((bevy::input::InputPlugin, oz_input::InputPlugin))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
             .init_resource::<Screen>()
             .init_resource::<crate::use_action::UseContext>()
             .init_resource::<Controls>()

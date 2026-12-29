@@ -826,7 +826,7 @@ pub(crate) fn build_loadout(mut commands: Commands, dirty: Res<UiDirty>, screen:
                 }
             };
             ui::sized_button(bottom, order, "BACK", Act::Back, None, Val::Px(120.0));
-            ui::label(bottom, if pad { controls.family.hint(hint) } else { hint.into() }, 14.0, ui::DIM);
+            ui::label(bottom, hint, 14.0, ui::DIM);
             bottom.spawn(Node { flex_grow: 1.0, ..default() });
             let done = if !edit {
                 "CLOSE"

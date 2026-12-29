@@ -2420,6 +2420,7 @@ dependencies = [
  "oz_client",
  "oz_core",
  "oz_input",
+ "oz_net",
  "serde",
 ]
 
@@ -3499,6 +3500,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "igd-next",
+ "ring",
  "serde",
  "ureq",
 ]

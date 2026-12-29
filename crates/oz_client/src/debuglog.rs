@@ -235,14 +235,14 @@ fn status(
 fn mark_issue(
     mut commands: Commands,
     time: Res<Time>,
-    devices: Res<oz_input::Devices>,
+    keys: Res<ButtonInput<KeyCode>>,
     state: Option<Res<MatchState>>,
     content: Option<Res<Content>>,
     cam: Res<KillCam>,
     players: Query<(&Player, &Transform, &PlayerInput, &Health, Option<&Arsenal>, Option<&oz_sim::bots::Bot>, Has<LocalPlayer>)>,
     mut status: ResMut<Status>,
 ) {
-    if !devices.key(KeyCode::F8) {
+    if !keys.just_pressed(KeyCode::F8) {
         return;
     }
     let now = time.elapsed_secs();

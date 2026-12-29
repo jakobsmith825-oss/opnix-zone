@@ -1,35 +1,63 @@
-//! Join codes: finding each other on the internet without a server of our own.
+//! Message boards: a quick second way for a join code to find the other player.
+//!
+//! Codes do not depend on this. The main road is [`crate::dht`], which no one owns; boards
+//! usually answer a few seconds sooner, and cover networks that block it. If every board
+//! closed tomorrow codes would still work, and `OPNIX_BOARD=none` plays without them today.
 //!
 //! A host gets a short code like `K7Q4MZ`. Host and joiner both post where
 //! they can be reached (LAN address, the public address STUN reported, a
-//! UPnP-forwarded port) to a topic named after the code on a public
-//! publish/subscribe board - by default the free <https://ntfy.sh>, or any
-//! ntfy-compatible server set in the options. Each reads the other's post
-//! and starts sending packets to every address it lists; the host "punches"
-//! toward the joiner so its router lets the joiner's packets in. After that
-//! the board is not needed: the game traffic goes directly between players.
+//! UPnP-forwarded port, IPv6) under a topic derived from the code on public
+//! message boards. Each reads the other's post and starts sending packets to
+//! every address it lists; the host "punches" toward the joiner so its router
+//! lets the joiner's packets in. After that the boards are not needed: the
+//! game traffic goes directly between players.
 //!
-//! The board work happens on a background thread so a slow network never
-//! stalls a frame. Posts only carry addresses, never game data.
+//! **Several boards at once.** Both sides use every board in the list, and one
+//! that works is enough, so no single free service has to stay up for codes to
+//! work: <https://ntfy.sh> plus two public MQTT brokers, each run by somebody
+//! else. `OPNIX_BOARD` replaces the list (see [`Boards::public`]).
+//!
+//! **Light on the boards.** Nothing polls. Each side holds one connection per
+//! board that the board pushes messages down, posts only when an address
+//! changes, and backs off when a board is in trouble. A lobby open all evening
+//! costs a board one idle connection and a handful of short posts.
+//!
+//! **Private.** Posts carry addresses, so they are encrypted with a key
+//! stretched from the code, and the topic name does not give the code away.
+//! Never game data.
+//!
+//! All of it happens on background threads, so a slow network never stalls a frame.
 
+use crate::mqtt::Mqtt;
+use ring::{aead, pbkdf2};
 use std::{
     collections::HashSet,
-    io,
+    io::{self, BufRead, BufReader},
     net::SocketAddr,
+    num::NonZeroU32,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-pub const DEFAULT_BOARD: &str = "https://ntfy.sh";
+pub const DEFAULT_BOARDS: [&str; 3] = ["https://ntfy.sh", "mqtt://broker.hivemq.com:1883", "mqtt://broker.emqx.io:1883"];
 /// Unambiguous characters (no 0/O, 1/I/L).
 const ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LEN: usize = 6;
+/// A host's post is refreshed this often, well inside the boards' message lifetime.
+const REFRESH: Duration = Duration::from_secs(3 * 3600);
+/// When a joiner repeats its post, in case the host was not listening yet.
+const JOINER_REPEATS: [u64; 2] = [8, 18];
 
-/// A public message board: post a line to a topic, read recent lines back.
+/// A public message board.
 pub trait Board: Send + Sync + 'static {
-    fn post(&self, topic: &str, message: &str) -> io::Result<()>;
-    /// Messages posted to `topic` in the last `minutes`, oldest first.
-    fn read(&self, topic: &str, minutes: u32) -> io::Result<Vec<String>>;
+    /// Posts a line to a topic. A later post in the same `slot` replaces the earlier one on
+    /// boards that can do that.
+    fn post(&self, topic: &str, slot: &str, message: &str) -> io::Result<()>;
+    /// Hands over every recent line on `topic`, then new ones as they come, until `stop`.
+    /// Returns an error when the board is unreachable; the caller waits and tries again.
+    fn follow(&self, topic: &str, stop: &dyn Fn() -> bool, line: &mut dyn FnMut(String)) -> io::Result<()>;
+    /// Takes back the post in `slot`, on boards that keep posts until told otherwise.
+    fn retract(&self, _topic: &str, _slot: &str) {}
 }
 
 /// An ntfy server (<https://ntfy.sh> or self-hosted).
@@ -38,18 +66,67 @@ pub struct Ntfy {
 }
 
 impl Board for Ntfy {
-    fn post(&self, topic: &str, message: &str) -> io::Result<()> {
+    fn post(&self, topic: &str, _: &str, message: &str) -> io::Result<()> {
         ureq::post(&format!("{}/{topic}", self.base.trim_end_matches('/')))
-            .timeout(Duration::from_secs(6))
+            .timeout(Duration::from_secs(8))
             .send_string(message)
             .map(|_| ())
             .map_err(io::Error::other)
     }
 
-    fn read(&self, topic: &str, minutes: u32) -> io::Result<Vec<String>> {
-        let url = format!("{}/{topic}/raw?poll=1&since={minutes}m", self.base.trim_end_matches('/'));
-        let body = ureq::get(&url).timeout(Duration::from_secs(6)).call().map_err(io::Error::other)?.into_string()?;
-        Ok(body.lines().map(str::to_string).filter(|l| !l.is_empty()).collect())
+    fn follow(&self, topic: &str, stop: &dyn Fn() -> bool, line: &mut dyn FnMut(String)) -> io::Result<()> {
+        // One long-lived response. The server sends a blank line every 45 s to show it is alive.
+        let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(8)).timeout_read(Duration::from_secs(100)).build();
+        let url = format!("{}/{topic}/raw?since=6h", self.base.trim_end_matches('/'));
+        let body = agent.get(&url).call().map_err(io::Error::other)?.into_reader();
+        for text in BufReader::new(body).lines() {
+            if stop() {
+                return Ok(());
+            }
+            let text = text?;
+            if !text.is_empty() {
+                line(text);
+            }
+        }
+        Err(io::ErrorKind::UnexpectedEof.into())
+    }
+}
+
+/// An MQTT broker, `host:port`.
+pub struct Broker {
+    pub address: String,
+}
+
+impl Broker {
+    fn path(topic: &str, slot: &str) -> String {
+        format!("opnix-zone/{topic}/{slot}")
+    }
+}
+
+impl Board for Broker {
+    fn post(&self, topic: &str, slot: &str, message: &str) -> io::Result<()> {
+        let mut link = Mqtt::connect(&self.address)?;
+        link.publish(&Self::path(topic, slot), message)?;
+        link.close();
+        Ok(())
+    }
+
+    fn follow(&self, topic: &str, stop: &dyn Fn() -> bool, line: &mut dyn FnMut(String)) -> io::Result<()> {
+        let mut link = Mqtt::connect(&self.address)?;
+        link.subscribe(&Self::path(topic, "#"))?;
+        while !stop() {
+            if let Some((_, text)) = link.receive()?
+                && !text.is_empty()
+            {
+                line(text);
+            }
+        }
+        link.close();
+        Ok(())
+    }
+
+    fn retract(&self, topic: &str, slot: &str) {
+        let _ = self.post(topic, slot, "");
     }
 }
 
@@ -58,13 +135,54 @@ impl Board for Ntfy {
 pub struct MemoryBoard(Arc<Mutex<Vec<(String, String)>>>);
 
 impl Board for MemoryBoard {
-    fn post(&self, topic: &str, message: &str) -> io::Result<()> {
+    fn post(&self, topic: &str, _: &str, message: &str) -> io::Result<()> {
         self.0.lock().map_err(|_| io::Error::other("poisoned"))?.push((topic.into(), message.into()));
         Ok(())
     }
 
-    fn read(&self, topic: &str, _: u32) -> io::Result<Vec<String>> {
-        Ok(self.0.lock().map_err(|_| io::Error::other("poisoned"))?.iter().filter(|(t, _)| t == topic).map(|(_, m)| m.clone()).collect())
+    fn follow(&self, topic: &str, stop: &dyn Fn() -> bool, line: &mut dyn FnMut(String)) -> io::Result<()> {
+        let mut at = 0;
+        while !stop() {
+            let fresh: Vec<_> = self.0.lock().map_err(|_| io::Error::other("poisoned"))?.iter().skip(at).cloned().collect();
+            at += fresh.len();
+            fresh.into_iter().filter(|(t, _)| t == topic).for_each(|(_, m)| line(m));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+}
+
+/// The boards to meet on. Any one of them working is enough.
+#[derive(Clone)]
+pub struct Boards(pub Vec<Arc<dyn Board>>);
+
+impl From<Arc<dyn Board>> for Boards {
+    fn from(board: Arc<dyn Board>) -> Self {
+        Self(vec![board])
+    }
+}
+
+impl Boards {
+    /// [`DEFAULT_BOARDS`], or the comma-separated `OPNIX_BOARD` list if it is set
+    /// (`https://ntfy.example.org,mqtt://broker.example.org:1883`), or no boards at all for `none`.
+    pub fn public() -> Self {
+        let list = std::env::var("OPNIX_BOARD").ok();
+        if list.as_deref() == Some("none") {
+            return Self(Vec::new());
+        }
+        let own = list.map(|list| Self::parse(&list)).filter(|b| !b.0.is_empty());
+        own.unwrap_or_else(|| Self::parse(&DEFAULT_BOARDS.join(",")))
+    }
+
+    pub fn parse(list: &str) -> Self {
+        let board = |entry: &str| -> Arc<dyn Board> {
+            match entry.strip_prefix("mqtt://") {
+                Some(address) if address.contains(':') => Arc::new(Broker { address: address.into() }),
+                Some(address) => Arc::new(Broker { address: format!("{address}:1883") }),
+                None => Arc::new(Ntfy { base: entry.into() }),
+            }
+        };
+        Self(list.split(',').map(str::trim).filter(|e| !e.is_empty()).map(board).collect())
     }
 }
 
@@ -91,8 +209,58 @@ pub fn pretty_code(code: &str) -> String {
     if code.len() == CODE_LEN { format!("{}-{}", &code[..3], &code[3..]) } else { code.to_string() }
 }
 
-fn topic(code: &str) -> String {
-    format!("opnix-zone-v1-{}", code.to_ascii_lowercase())
+/// The number both sides look a code up under in the DHT (see [`crate::dht`]). Slow on
+/// purpose, like the other secrets here.
+pub(crate) fn lookup_id(code: &str) -> [u8; 20] {
+    let mut out = [0u8; 20];
+    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, NonZeroU32::new(60_000).unwrap(), b"opnix-zone-dht-v2", code.as_bytes(), &mut out);
+    out
+}
+
+/// What a code turns into: the topic to meet on and the key posts are sealed with.
+struct Secret {
+    topic: String,
+    key: aead::LessSafeKey,
+}
+
+impl Secret {
+    /// Deliberately slow (tens of milliseconds): someone reading a public board cannot try
+    /// every code to find the one behind a topic.
+    fn new(code: &str) -> Self {
+        let mut out = [0u8; 48];
+        let rounds = NonZeroU32::new(60_000).unwrap();
+        pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, rounds, b"opnix-zone-meet-v2", code.as_bytes(), &mut out);
+        let key = aead::UnboundKey::new(&aead::CHACHA20_POLY1305, &out[16..]).expect("a 32-byte key");
+        Self { topic: format!("oz2{}", hex(&out[..16])), key: aead::LessSafeKey::new(key) }
+    }
+
+    fn seal(&self, text: &str) -> String {
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&super::random_u64().to_le_bytes());
+        nonce[8..].copy_from_slice(&super::random_u64().to_le_bytes()[..4]);
+        let mut body = text.as_bytes().to_vec();
+        if self.key.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::empty(), &mut body).is_err() {
+            return String::new();
+        }
+        hex(&nonce) + &hex(&body)
+    }
+
+    fn open(&self, line: &str) -> Option<String> {
+        let bytes = unhex(line.trim())?;
+        let (nonce, body) = bytes.split_at_checked(12)?;
+        let mut body = body.to_vec();
+        let plain = self.key.open_in_place(aead::Nonce::try_assume_unique_for_key(nonce).ok()?, aead::Aad::empty(), &mut body).ok()?;
+        String::from_utf8(plain.to_vec()).ok()
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digits: Option<Vec<u8>> = text.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect();
+    digits.filter(|d| d.len() % 2 == 0).map(|d| d.chunks(2).map(|p| p[0] << 4 | p[1]).collect())
 }
 
 fn list(addrs: &[SocketAddr]) -> String {
@@ -101,10 +269,6 @@ fn list(addrs: &[SocketAddr]) -> String {
 
 fn parse_list(text: &str) -> Vec<SocketAddr> {
     text.split(',').filter_map(|a| a.trim().parse().ok()).collect()
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// What the game thread and the board thread share.
@@ -116,8 +280,8 @@ struct Shared {
     theirs: Vec<SocketAddr>,
     /// Joiners announced since the last take (host side).
     joiners: Vec<Vec<SocketAddr>>,
-    /// Last problem talking to the board, for the UI.
-    trouble: Option<String>,
+    /// The last problem with each board (`None` = fine or not tried yet), for the UI.
+    trouble: Vec<Option<String>>,
     /// The host's post was found (joiner side).
     found: bool,
     stop: bool,
@@ -131,89 +295,67 @@ pub struct Rendezvous {
 
 impl Rendezvous {
     /// Host side: publishes our addresses under `code` and collects joiners to punch toward.
-    pub fn host(board: Arc<dyn Board>, code: String) -> Self {
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let (thread_shared, topic) = (shared.clone(), topic(&code));
-        std::thread::spawn(move || {
-            let mut posted = (String::new(), 0u64);
-            let mut seen: HashSet<String> = HashSet::new();
-            loop {
-                let ours = match thread_shared.lock() {
-                    Ok(s) if s.stop => return,
-                    Ok(s) => s.ours.clone(),
-                    Err(_) => return,
-                };
-                // Re-post when our addresses change, and now and then so the post stays fresh.
-                let message = format!("OZH {}", list(&ours));
-                if !ours.is_empty() && (message != posted.0 || now_secs() > posted.1 + 600) {
-                    match board.post(&topic, &message) {
-                        Ok(()) => posted = (message, now_secs()),
-                        Err(e) => report(&thread_shared, format!("{e}")),
-                    }
-                }
-                match board.read(&topic, 30) {
-                    Ok(lines) => {
-                        let mut fresh = Vec::new();
-                        for line in lines {
-                            if let Some(rest) = line.strip_prefix("OZC ")
-                                && seen.insert(rest.to_string())
-                                    && let Some((_, addrs)) = rest.split_once(' ') {
-                                        fresh.push(parse_list(addrs));
-                                    }
-                        }
-                        if let Ok(mut s) = thread_shared.lock() {
-                            s.joiners.extend(fresh);
-                            s.trouble = None;
-                        }
-                    }
-                    Err(e) => report(&thread_shared, format!("{e}")),
-                }
-                std::thread::sleep(Duration::from_millis(1500));
+    pub fn host(boards: impl Into<Boards>, code: String) -> Self {
+        Self::start(boards.into(), code, "h".into(), |line, shared, seen| {
+            // Every distinct post counts, a joiner's repeats too: each reopens our router for it.
+            if let Some(rest) = line.strip_prefix("OZC ")
+                && seen.insert(rest.to_string())
+                && let Some((_, addrs)) = rest.split_once(' ')
+            {
+                shared.joiners.push(parse_list(addrs));
             }
-        });
-        Self { code, shared }
+        })
     }
 
     /// Joiner side: posts our addresses and watches for the host's.
-    pub fn join(board: Arc<dyn Board>, code: String) -> Self {
-        let shared = Arc::new(Mutex::new(Shared::default()));
-        let (thread_shared, topic) = (shared.clone(), topic(&code));
-        let nonce = super::random_u64();
+    pub fn join(boards: impl Into<Boards>, code: String) -> Self {
+        let slot = format!("c{:x}", super::random_u64());
+        Self::start(boards.into(), code, slot, |line, shared, _| {
+            if let Some(rest) = line.strip_prefix("OZH ") {
+                // Boards can disagree (one may still show an older post): try everything.
+                for addr in parse_list(rest) {
+                    if !shared.theirs.contains(&addr) {
+                        shared.theirs.push(addr);
+                    }
+                }
+                shared.found = true;
+            }
+        })
+    }
+
+    fn start(boards: Boards, code: String, slot: String, handle: fn(&str, &mut Shared, &mut HashSet<String>)) -> Self {
+        let shared = Arc::new(Mutex::new(Shared { trouble: vec![None; boards.0.len()], ..Default::default() }));
+        let (outer, name) = (shared.clone(), code.clone());
         std::thread::spawn(move || {
-            let mut posted = String::new();
-            let mut last_post = 0u64;
-            loop {
-                let ours = match thread_shared.lock() {
-                    Ok(s) if s.stop => return,
-                    Ok(s) => s.ours.clone(),
-                    Err(_) => return,
-                };
-                let message = format!("OZC {nonce:x} {}", list(&ours));
-                // Post again when our addresses change, or every few seconds so a host that
-                // started listening late still hears us.
-                if !ours.is_empty() && (message != posted || now_secs() > last_post + 5) {
-                    match board.post(&topic, &message) {
-                        Ok(()) => {
-                            posted = message;
-                            last_post = now_secs();
-                        }
-                        Err(e) => report(&thread_shared, format!("{e}")),
-                    }
-                }
-                match board.read(&topic, 12 * 60) {
-                    Ok(lines) => {
-                        let host = lines.iter().rev().find_map(|l| l.strip_prefix("OZH ")).map(parse_list);
-                        if let Ok(mut s) = thread_shared.lock() {
-                            if let Some(host) = host {
-                                s.theirs = host;
-                                s.found = true;
+            let secret = Arc::new(Secret::new(&name));
+            let sealer = secret.clone();
+            // Shared by the boards, so one post read on three boards counts once.
+            let seen = Arc::new(Mutex::new(HashSet::new()));
+            for (index, board) in boards.0.into_iter().enumerate() {
+                let (shared, secret, seen, reader) = (outer.clone(), secret.clone(), seen.clone(), board.clone());
+                std::thread::spawn(move || {
+                    let stop = || shared.lock().map_or(true, |s| s.stop);
+                    let mut wait = Backoff::default();
+                    while !stop() {
+                        let began = Instant::now();
+                        let result = reader.follow(&secret.topic, &stop, &mut |line| {
+                            if let Some(text) = secret.open(&line)
+                                && let (Ok(mut s), Ok(mut seen)) = (shared.lock(), seen.lock())
+                            {
+                                handle(&text, &mut s, &mut seen);
                             }
-                            s.trouble = None;
+                        });
+                        // A connection that held for a while was fine; it just ended.
+                        if began.elapsed() > Duration::from_secs(60) {
+                            wait = Backoff::default();
+                        } else if let Err(e) = result {
+                            report(&shared, index, Some(format!("{e}")));
                         }
+                        wait.sleep(&stop);
                     }
-                    Err(e) => report(&thread_shared, format!("{e}")),
-                }
-                std::thread::sleep(Duration::from_millis(1000));
+                });
+                let (shared, secret, slot) = (outer.clone(), sealer.clone(), slot.clone());
+                std::thread::spawn(move || post_loop(&shared, &secret, &*board, index, &slot));
             }
         });
         Self { code, shared }
@@ -241,9 +383,10 @@ impl Rendezvous {
         self.shared.lock().map(|mut s| std::mem::take(&mut s.joiners)).unwrap_or_default()
     }
 
-    /// The last error from the board, if the latest attempt failed.
+    /// What is wrong, if every board has a problem. One that works is all it takes.
     pub fn trouble(&self) -> Option<String> {
-        self.shared.lock().ok().and_then(|s| s.trouble.clone())
+        let shared = self.shared.lock().ok()?;
+        (!shared.trouble.is_empty() && shared.trouble.iter().all(Option::is_some)).then(|| shared.trouble.first().cloned().flatten()).flatten()
     }
 }
 
@@ -255,9 +398,71 @@ impl Drop for Rendezvous {
     }
 }
 
-fn report(shared: &Arc<Mutex<Shared>>, error: String) {
+fn report(shared: &Mutex<Shared>, board: usize, trouble: Option<String>) {
     if let Ok(mut s) = shared.lock() {
-        s.trouble = Some(error);
+        s.trouble[board] = trouble;
+    }
+}
+
+/// Waits longer after each failure, so a board in trouble is never hammered.
+#[derive(Default)]
+struct Backoff(u32);
+
+impl Backoff {
+    fn sleep(&mut self, stop: &dyn Fn() -> bool) {
+        let seconds = (3u64 << self.0.min(6)).min(120);
+        self.0 += 1;
+        // Up to a quarter more, so lobbies that lost a board together do not return together.
+        let millis = seconds * 1000 + super::random_u64() % (seconds * 250);
+        let until = Instant::now() + Duration::from_millis(millis);
+        while Instant::now() < until && !stop() {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+/// Keeps one board told where we are: on every change, and rarely otherwise.
+fn post_loop(shared: &Mutex<Shared>, secret: &Secret, board: &dyn Board, index: usize, slot: &str) {
+    let hosting = slot == "h";
+    let mut posted: Option<(String, Instant)> = None;
+    let mut began: Option<Instant> = None;
+    let mut repeats = 0;
+    let mut wait = Backoff::default();
+    let stop = || shared.lock().map_or(true, |s| s.stop);
+    loop {
+        let (ours, stopped) = shared.lock().map_or((Vec::new(), true), |s| (s.ours.clone(), s.stop));
+        if stopped {
+            if posted.is_some() {
+                board.retract(&secret.topic, slot);
+            }
+            return;
+        }
+        let addrs = list(&ours);
+        let due = match (&posted, began) {
+            (Some((last, at)), Some(began)) => {
+                let repeat = !hosting && JOINER_REPEATS.get(repeats).is_some_and(|s| began.elapsed() > Duration::from_secs(*s));
+                repeats += repeat as usize;
+                *last != addrs || repeat || hosting && at.elapsed() > REFRESH
+            }
+            _ => true,
+        };
+        if !ours.is_empty() && due {
+            began.get_or_insert_with(Instant::now);
+            // (The repeat number makes each of a joiner's posts a new one to the host.)
+            let message = if hosting { format!("OZH {addrs}") } else { format!("OZC {slot}.{repeats} {addrs}") };
+            match board.post(&secret.topic, slot, &secret.seal(&message)) {
+                Ok(()) => {
+                    posted = Some((addrs, Instant::now()));
+                    wait = Backoff::default();
+                    report(shared, index, None);
+                }
+                Err(e) => {
+                    report(shared, index, Some(format!("{e}")));
+                    wait.sleep(&stop);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -302,12 +507,110 @@ mod tests {
             }
             client.poll();
             delivered |= host.poll().into_iter().any(|e| matches!(e, HostEvent::Message(_, 7)));
-            if delivered && punched > 0 {
+            // (Either may get through first: ours to the host's posted address, or its punch to us.)
+            if delivered && punched > 0 && client.is_established() {
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "never met");
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(joiner.found_host());
+    }
+
+    #[test]
+    fn posts_are_sealed_and_topics_hide_the_code() {
+        let (ours, other) = (Secret::new("K7Q4MZ"), Secret::new("K7Q4MY"));
+        let post = ours.seal("OZH 203.0.113.9:27650");
+        assert!(!post.contains("203") || !post.contains("113.9"));
+        assert!(!ours.topic.to_ascii_uppercase().contains("K7Q4MZ"));
+        assert_eq!(ours.open(&post).as_deref(), Some("OZH 203.0.113.9:27650"));
+        assert_eq!(other.open(&post), None);
+        assert_eq!(ours.open("not a post"), None);
+        assert_ne!(ours.topic, other.topic);
+    }
+
+    /// A stand-in for ntfy.sh that counts what it is asked for.
+    fn fake_ntfy() -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (requests, posts) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::<String>::new())));
+        let log = requests.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, log, posts) = (stream.unwrap(), log.clone(), posts.clone());
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let (mut first, mut length) = (String::new(), 0);
+                    reader.read_line(&mut first).unwrap();
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                        if header.trim().is_empty() {
+                            break;
+                        }
+                    }
+                    log.lock().unwrap().push(first.clone());
+                    if first.starts_with("POST") {
+                        let mut body = vec![0; length];
+                        reader.read_exact(&mut body).unwrap();
+                        posts.lock().unwrap().push(String::from_utf8(body).unwrap());
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        return;
+                    }
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+                    let mut at = 0;
+                    loop {
+                        let fresh: Vec<String> = posts.lock().unwrap()[at..].to_vec();
+                        at += fresh.len();
+                        for post in fresh {
+                            if stream.write_all(format!("{:x}\r\n{post}\n\r\n", post.len() + 1).as_bytes()).is_err() {
+                                return;
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    fn meet(boards: Boards, idle: Duration) {
+        let code = new_code();
+        let host = Rendezvous::host(boards.clone(), code.clone());
+        host.set_ours(vec!["203.0.113.1:27650".parse().unwrap()]);
+        std::thread::sleep(idle);
+        let joiner = Rendezvous::join(boards, code);
+        joiner.set_ours(vec!["203.0.113.2:40000".parse().unwrap()]);
+        let start = Instant::now();
+        let mut joined = Vec::new();
+        while !(joiner.found_host() && !joined.is_empty()) {
+            joined.extend(host.take_joiners());
+            assert!(start.elapsed() < Duration::from_secs(15), "never met: {:?} {:?}", host.trouble(), joiner.trouble());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(joiner.host_addrs(), vec!["203.0.113.1:27650".parse().unwrap()]);
+        assert_eq!(joined[0], vec!["203.0.113.2:40000".parse().unwrap()]);
+        assert_eq!(host.trouble(), None);
+    }
+
+    /// The old code polled every 1.5 s for as long as a lobby was open. An idle lobby must
+    /// cost the board nothing, and a dead board must not get in the way.
+    #[test]
+    fn meeting_costs_a_board_four_requests_however_long_the_lobby_waits() {
+        let (base, requests) = fake_ntfy();
+        meet(Boards::parse(&format!("mqtt://127.0.0.1:9,{base}")), Duration::from_secs(4));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4, "two listeners and two posts, not {requests:?}");
+    }
+
+    /// Against a real broker: `OPNIX_TEST_BOARD=mqtt://127.0.0.1:1883 cargo test -p oz_net -- --ignored`.
+    #[test]
+    #[ignore = "needs a message board to talk to"]
+    fn meets_on_a_real_board() {
+        meet(Boards::parse(&std::env::var("OPNIX_TEST_BOARD").expect("OPNIX_TEST_BOARD")), Duration::from_secs(1));
     }
 }

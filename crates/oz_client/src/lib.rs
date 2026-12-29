@@ -118,7 +118,7 @@ impl Plugin for ClientPlugin {
         .configure_sets(Update, ClientSet::Present.after(oz_sim::SimSet::Send))
         .add_plugins((
             retro::RetroPlugin,
-            (oz_input::InputPlugin, input::InputPlugin),
+            input::InputPlugin,
             bindings::BindingsPlugin,
             reconnect::ReconnectPlugin,
             cover::CoverPlugin,

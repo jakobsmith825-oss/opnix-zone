@@ -129,7 +129,8 @@ fn close(mut commands: Commands, mut time: ResMut<Time<Virtual>>) {
 
 fn controls(
     mut theater: ResMut<Theater>,
-    devices: Res<oz_input::Devices>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     timeline: Query<&RelativeCursorPosition, With<TimelineBar>>,
     mut actions: EventReader<ActEvent>,
     mut dirty: ResMut<UiDirty>,
@@ -143,12 +144,12 @@ fn controls(
             _ => {}
         }
     }
-    if devices.key(KeyCode::Space) {
+    if keys.just_pressed(KeyCode::Space) {
         change = Some(TheaterAction::Toggle);
     }
     let (first, last) = theater.timeline.range();
-    let clicked = devices
-        .down(oz_input::Bind::Mouse(MouseButton::Left))
+    let clicked = mouse
+        .pressed(MouseButton::Left)
         .then(|| timeline.single().ok())
         .flatten()
         .filter(|cursor| cursor.mouse_over())
@@ -165,7 +166,7 @@ fn controls(
         return;
     }
     for (key, at) in [(KeyCode::Home, first), (KeyCode::End, last)] {
-        if devices.key(key) {
+        if keys.just_pressed(key) {
             theater.jump = Some(at);
             return;
         }

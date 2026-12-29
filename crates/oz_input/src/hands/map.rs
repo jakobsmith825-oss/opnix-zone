@@ -1,6 +1,6 @@
 //! What each button does, and letting the player change it.
 
-use crate::{Bind, Devices};
+use crate::hands::{Bind, Devices};
 use std::{fmt::Debug, marker::PhantomData};
 
 /// A game's list of things a button can do.
@@ -164,9 +164,9 @@ mod tests {
         let map = ActionMap::<Do>::default();
         let mut d = Devices::default();
         assert_eq!(map.prompt(&d, Do::Hop), "SPACE");
-        d.device = crate::Device::Pad;
+        d.device = crate::hands::Device::Pad;
         assert_eq!(map.prompt(&d, Do::Hop), "A");
-        d.family = crate::PadFamily::PlayStation;
+        d.family = crate::hands::PadFamily::PlayStation;
         assert_eq!(map.prompt(&d, Do::Hop), "CROSS");
         // Nothing on the pad for it: say the key.
         assert_eq!(map.prompt(&d, Do::Map), "M");

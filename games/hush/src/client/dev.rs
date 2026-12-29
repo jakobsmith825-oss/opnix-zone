@@ -8,7 +8,7 @@ use crate::{
 };
 use bevy::{prelude::*, render::view::screenshot::Screenshot};
 use oz_client::devshots::save_ppm;
-use oz_input::{Bind, Devices};
+use oz_input::hands::{Bind, Devices};
 
 pub fn window() -> (f32, f32) {
     let ask = std::env::var("HUSH_SIZE").ok().and_then(|s| s.split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok())));

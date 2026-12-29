@@ -1,49 +1,30 @@
-//! One physical button: a key, a mouse button or a pad button, with a name for the
-//! settings file and one for the screen.
+//! Keyboard keys and mouse buttons as things a player can bind, name and save.
 
-use crate::PadFamily;
 use bevy::prelude::*;
 
+/// A physical key or mouse button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bind {
     Key(KeyCode),
     Mouse(MouseButton),
-    Pad(GamepadButton),
-}
-
-/// Pad buttons: the name in the settings file, then on Xbox, PlayStation and Nintendo pads.
-/// They are named by where they sit, so a layout learned on one pad works on every other.
-const PAD: [(GamepadButton, &str, [&str; 3]); 17] = [
-    (GamepadButton::South, "PAD_SOUTH", ["A", "CROSS", "B"]),
-    (GamepadButton::East, "PAD_EAST", ["B", "CIRCLE", "A"]),
-    (GamepadButton::West, "PAD_WEST", ["X", "SQUARE", "Y"]),
-    (GamepadButton::North, "PAD_NORTH", ["Y", "TRIANGLE", "X"]),
-    (GamepadButton::LeftTrigger, "PAD_LB", ["LB", "L1", "L"]),
-    (GamepadButton::RightTrigger, "PAD_RB", ["RB", "R1", "R"]),
-    (GamepadButton::LeftTrigger2, "PAD_LT", ["LT", "L2", "ZL"]),
-    (GamepadButton::RightTrigger2, "PAD_RT", ["RT", "R2", "ZR"]),
-    (GamepadButton::LeftThumb, "PAD_L3", ["L3", "L3", "L STICK"]),
-    (GamepadButton::RightThumb, "PAD_R3", ["R3", "R3", "R STICK"]),
-    (GamepadButton::DPadUp, "PAD_UP", ["D-PAD UP"; 3]),
-    (GamepadButton::DPadDown, "PAD_DOWN", ["D-PAD DOWN"; 3]),
-    (GamepadButton::DPadLeft, "PAD_LEFT", ["D-PAD <"; 3]),
-    (GamepadButton::DPadRight, "PAD_RIGHT", ["D-PAD >"; 3]),
-    (GamepadButton::Select, "PAD_BACK", ["BACK", "SHARE", "-"]),
-    (GamepadButton::Start, "PAD_START", ["START", "OPTIONS", "+"]),
-    (GamepadButton::Mode, "PAD_MODE", ["GUIDE", "PS", "HOME"]),
-];
-
-/// The button an Xbox pad calls this.
-pub(crate) fn xbox_named(name: &str) -> Option<Bind> {
-    PAD.iter().find(|(_, _, names)| names[0] == name).map(|(button, ..)| Bind::Pad(*button))
 }
 
 impl Bind {
-    pub fn is_pad(self) -> bool {
-        matches!(self, Bind::Pad(_))
+    pub fn pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+        match self {
+            Bind::Key(key) => keys.pressed(key),
+            Bind::Mouse(button) => mouse.pressed(button),
+        }
     }
 
-    /// Short name for the settings file, the same on every machine.
+    pub fn just_pressed(self, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
+        match self {
+            Bind::Key(key) => keys.just_pressed(key),
+            Bind::Mouse(button) => mouse.just_pressed(button),
+        }
+    }
+
+    /// Short name for prompts and the settings file.
     pub fn name(self) -> String {
         match self {
             Bind::Mouse(MouseButton::Left) => "MOUSE1".into(),
@@ -53,15 +34,6 @@ impl Bind {
             Bind::Mouse(MouseButton::Forward) => "MOUSE5".into(),
             Bind::Mouse(MouseButton::Other(n)) => format!("MOUSE{}", n as u32 + 6),
             Bind::Key(key) => KEYS.iter().find(|(code, _)| *code == key).map_or("?".into(), |(_, name)| (*name).into()),
-            Bind::Pad(button) => PAD.iter().find(|(b, ..)| *b == button).map_or("?".into(), |(_, name, _)| (*name).into()),
-        }
-    }
-
-    /// What to call it on screen.
-    pub fn label(self, family: PadFamily) -> String {
-        match self {
-            Bind::Pad(button) => PAD.iter().find(|(b, ..)| *b == button).map_or("?".into(), |(_, _, names)| names[family as usize].into()),
-            other => other.name(),
         }
     }
 
@@ -76,9 +48,6 @@ impl Bind {
                 5 => MouseButton::Forward,
                 n => MouseButton::Other(n.saturating_sub(6)),
             }));
-        }
-        if let Some((button, ..)) = PAD.iter().find(|(_, name, _)| *name == text) {
-            return Some(Bind::Pad(*button));
         }
         KEYS.iter().find(|(_, name)| *name == text).map(|(code, _)| Bind::Key(*code))
     }
@@ -177,24 +146,3 @@ pub const KEYS: &[(KeyCode, &str)] = &[
     (KeyCode::Numpad8, "NUM8"),
     (KeyCode::Numpad9, "NUM9"),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_name_reads_back() {
-        let mice = [MouseButton::Left, MouseButton::Right, MouseButton::Middle, MouseButton::Back, MouseButton::Forward, MouseButton::Other(3)];
-        let all = KEYS.iter().map(|(k, _)| Bind::Key(*k)).chain(mice.map(Bind::Mouse)).chain(PAD.iter().map(|(b, ..)| Bind::Pad(*b)));
-        for bind in all {
-            assert_eq!(Bind::parse(&bind.name()), Some(bind));
-        }
-        assert_eq!(Bind::parse("NONSENSE"), None);
-    }
-
-    #[test]
-    fn a_button_is_called_what_its_pad_calls_it() {
-        let south = Bind::Pad(GamepadButton::South);
-        assert_eq!([PadFamily::Xbox, PadFamily::PlayStation, PadFamily::Nintendo].map(|f| south.label(f)), ["A", "CROSS", "B"]);
-    }
-}

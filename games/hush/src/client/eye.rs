@@ -22,7 +22,7 @@ use bevy::{
     render::camera::RenderTarget,
 };
 use oz_client::{art::Art, retro::Retro};
-use oz_input::{Devices, LookStick};
+use oz_input::hands::{Devices, LookStick};
 use std::f32::consts::{PI, TAU};
 
 /// The hands are drawn this small and this near, so that no wall can cut them.

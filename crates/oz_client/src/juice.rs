@@ -130,7 +130,7 @@ fn call_in(
     map: Res<Map>,
     statics: Res<Statics>,
     players: Query<(&Player, &Health, &Transform, &PlayerInput), With<LocalPlayer>>,
-    devices: Res<oz_input::Devices>,
+    mouse: Res<ButtonInput<MouseButton>>,
     cursor: Query<&RelativeCursorPosition, With<TargetMap>>,
     map_texture: Query<&crate::tactical::MinimapImage>,
     buttons: Query<(&Interaction, &TargetButton), Changed<Interaction>>,
@@ -158,7 +158,7 @@ fn call_in(
     if let Some(reward) = target.reward {
         let map_open = killstreak::uses_target_map(reward);
         let clicked = |action| buttons.iter().any(|(interaction, button)| *interaction == Interaction::Pressed && *button == action);
-        let confirm = controls.ui.accept || clicked(TargetButton::Deploy) || (controls.fire_pressed && (!map_open || controls.gamepad || !devices.hit(oz_input::Bind::Mouse(MouseButton::Left))));
+        let confirm = controls.ui.accept || clicked(TargetButton::Deploy) || (controls.fire_pressed && (!map_open || controls.gamepad || !mouse.just_pressed(MouseButton::Left)));
         let cancel = clicked(TargetButton::Cancel) || controls.killstreak || controls.pause || controls.aim_pressed || controls.ui.back;
         target.block_trigger |= controls.fire;
         controls.fire = false;
@@ -168,7 +168,7 @@ fn call_in(
             let movement = Vec2::new(controls.movement.x, -controls.movement.y);
             let arrows = Vec2::new(i32::from(controls.ui.right) as f32 - i32::from(controls.ui.left) as f32,
                 i32::from(controls.ui.down) as f32 - i32::from(controls.ui.up) as f32);
-            let mouse_at = (!controls.gamepad && (controls.look != Vec2::ZERO || devices.hit(oz_input::Bind::Mouse(MouseButton::Left))))
+            let mouse_at = (!controls.gamepad && (controls.look != Vec2::ZERO || mouse.just_pressed(MouseButton::Left)))
                 .then(|| cursor.single().ok().zip(map_texture.single().ok()))
                 .flatten().and_then(|(cursor, texture)| {
                     cursor.normalized.filter(|_| cursor.mouse_over()).map(|at| (at * 2.0 - Vec2::ONE) * texture.extent)
@@ -343,15 +343,17 @@ fn show_target_overlay(
     for (mut label, advice) in &mut texts {
         let text = if advice && map_open {
             let purpose = match reward {
-                killstreak::reward::AIRSTRIKE => controls.hint("LB and RB rotate the marked flight path.", "Rotate the flight path with the buttons or Page Up and Page Down."),
+                killstreak::reward::AIRSTRIKE if controls.gamepad => format!("{} and {} rotate the marked flight path.", controls.menu_pad(GamepadButton::LeftTrigger), controls.menu_pad(GamepadButton::RightTrigger)),
+                killstreak::reward::AIRSTRIKE => "Rotate the flight path with the buttons or Page Up and Page Down.".into(),
                 killstreak::reward::DRONE_STRIKE => "The drone can follow an enemy near your mark.".into(),
                 _ => "Shells land within the marked area.".into(),
             };
-            let inputs = controls.hint("Stick to aim  ·  (A) to deploy  ·  (B) to cancel", "Mouse or arrows to aim  ·  Enter to deploy  ·  Esc to cancel");
+            let inputs = if controls.gamepad { format!("Stick to aim  ·  {} or {} to deploy  ·  {} to cancel", controls.menu_pad(GamepadButton::South), controls.pad(GamepadButton::RightTrigger2), controls.menu_pad(GamepadButton::East)) }
+                else { "Mouse or arrows to aim  ·  Enter to deploy  ·  Esc to cancel".into() };
             format!("{purpose}\n{inputs}")
         } else if advice {
-            let confirm = controls.prompt(&settings.bindings, crate::bindings::Action::Fire);
-            let cancel = controls.hint("(B)", "Esc");
+            let confirm = if controls.gamepad { format!("{} or {}", controls.menu_pad(GamepadButton::South), controls.pad(GamepadButton::RightTrigger2)) } else { settings.bindings.label(crate::bindings::Action::Fire) };
+            let cancel = if controls.gamepad { controls.menu_pad(GamepadButton::East) } else { "Esc" };
             let blurb = killstreak::def(reward).map_or("", |def| def.blurb);
             format!("{blurb}\n{confirm} to deploy  ·  {cancel} to cancel")
         } else {

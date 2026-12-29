@@ -2,7 +2,7 @@
 
 use crate::sim::menu::{Row, Shape, Tone, View};
 use bevy::prelude::*;
-use oz_input::{Action, ActionMap, Bind, Devices, map::Slot};
+use oz_input::hands::{Action, ActionMap, Bind, Devices, map::Slot};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

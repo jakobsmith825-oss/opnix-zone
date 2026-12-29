@@ -264,7 +264,7 @@ pub fn build_station(
         bench.weapon = (0..content.weapons.len()).find(|i| benchable(*i)).unwrap_or(0) as u8;
     }
     let weapon = bench.weapon as usize;
-    let tab_keys = controls.hint("LB / RB", "TAB");
+    let tab_keys = if controls.gamepad { format!("{} / {}", controls.menu_pad(GamepadButton::LeftTrigger), controls.menu_pad(GamepadButton::RightTrigger)) } else { "TAB".into() };
 
     ui::root(&mut commands, 0.55).with_children(|root| {
         root.spawn(ui::panel(900.0)).with_children(|panel| {

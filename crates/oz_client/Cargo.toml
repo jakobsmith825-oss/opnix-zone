@@ -11,8 +11,8 @@ audio = ["bevy/bevy_audio", "bevy/wav"]
 [dependencies]
 oz_core.workspace = true
 oz_net.workspace = true
-oz_sim.workspace = true
 oz_input.workspace = true
+oz_sim.workspace = true
 bevy = { workspace = true, features = [
   "bevy_asset", "bevy_color", "bevy_core_pipeline", "bevy_render", "bevy_pbr",
   "bevy_winit", "bevy_window", "bevy_gilrs", "bevy_text", "bevy_ui", "default_font",

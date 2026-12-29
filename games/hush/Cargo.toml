@@ -12,6 +12,7 @@ audio = ["oz_client/audio"]
 oz_core.workspace = true
 oz_client.workspace = true
 oz_input.workspace = true
+oz_net.workspace = true
 glam.workspace = true
 serde.workspace = true
 bincode.workspace = true

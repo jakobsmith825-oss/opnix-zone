@@ -787,7 +787,7 @@ fn update_hud(
     let downed: Vec<(u8, Vec3)> = others.iter().filter(|(p, _)| h.is_down(p.id)).map(|(p, t)| (p.id, t.translation)).collect();
     let what = if health.alive() && !state.over() { zombies::interaction(layout, h, id, transform.translation, look, &downed) } else { None };
     prompt.0 = what;
-    let key = controls.prompt(&settings.bindings, Action::Interact);
+    let key = if controls.gamepad { controls.pad(GamepadButton::West) } else { settings.bindings.label(Action::Interact) };
     if let Ok((mut text, mut color)) = texts.p1().single_mut() {
         let (line, tint) = match what {
             Some(w) => {
@@ -837,7 +837,7 @@ fn update_hud(
             let (ready, total) = state.roster.iter().filter(|member| !member.bot && member.alive)
                 .filter_map(|member| h.survivor(member.id)).filter(|seat| !seat.out && !seat.down)
                 .fold((0, 0), |(ready, total), seat| (ready + usize::from(seat.ready), total + 1));
-            let bind = controls.prompt(&settings.bindings, Action::Killstreak);
+            let bind = if controls.gamepad { controls.pad(GamepadButton::DPadRight) } else { settings.bindings.label(Action::Killstreak) };
             let action = if mine.ready { "UNREADY" } else { "READY" };
             format!("{countdown}   •   [{bind}] {action}  {ready}/{total}")
         } else {

@@ -39,7 +39,7 @@ use bevy::{
 };
 use options::{Do, Options, Panel, Said, Set};
 use oz_client::{art::ArtPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin};
-use oz_input::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
+use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
 
 /// The evening, or the title before it.
 #[derive(Resource)]
