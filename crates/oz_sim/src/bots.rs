@@ -350,6 +350,8 @@ pub fn loot_wish(content: &Content, player: &Player, health: &Health, arsenal: &
                     }
                 }
                 Loot::Armor if health.max < crate::loot::ARMORED => (if health.hp < health.max * 0.6 { 2.6 } else { 1.8 }, false),
+                Loot::Health if health.hp < health.max * 0.6 => (3.0, false),
+                Loot::Boost { .. } => (2.2, false),
                 Loot::Gear(_) if player.gear_left == 0 => (1.0, false),
                 Loot::Valuable { value, .. } => (1.4 + value as f32 / 500.0, false),
                 _ => return None,
@@ -1129,6 +1131,31 @@ fn closing_on_capture(bot: &Bot, team: u8, feet: Vec3, objective: &Objective) ->
         })
 }
 
+/// Custom games: off to where the game wants it.
+fn run_errand(bot: &mut Bot, me: &Player, feet: Vec3, errand: crate::custom::play::Errand) {
+    bot.hold_use = false;
+    bot.objective = None;
+    // Each at a spot of its own round a wide place; right on it for something to pick up.
+    let spread = if errand.near > 1.0 { Vec2::from_angle(me.id as f32 * 2.4 + bot.shifts as f32) * errand.near * 0.5 } else { Vec2::ZERO };
+    let at = errand.at + Vec3::new(spread.x, 0.0, spread.y);
+    let there = errand.at.distance(feet) < errand.near;
+    if there && !errand.straight {
+        // On guard: looking outward.
+        if !matches!(bot.plan, Plan::Camp { .. }) {
+            bot.plan = Plan::Camp { face: yaw_to((feet - errand.at).xz().normalize_or(Vec2::X)) };
+            bot.goal = feet;
+            bot.path.clear();
+        }
+        return;
+    }
+    bot.plan = Plan::Search;
+    let slack = if errand.at.distance(feet) < 12.0 { 0.5 } else { 3.0 };
+    if bot.goal.distance(at) > slack || (bot.path.is_empty() && !there) {
+        bot.goal = at;
+        bot.path.clear();
+    }
+}
+
 /// Objective modes: plays the points or the bomb instead of hunting for kills (fights
 /// still come first: this only runs with no one in sight). Returns false when there is
 /// no objective, and the usual plans take over.
@@ -1598,7 +1625,19 @@ pub(crate) fn drive_bots(
         let class = content.weapons.get(usize::from(input.weapon)).map_or(GunClass::Rifle, |w| w.class);
         let (near, far) = engagement(class);
         let obj = &state.obj;
-        let on_bomb_duty = obj.kind == crate::objective::kind::BOMB
+        // Custom games: what this game asks of it, and whether it can do nothing but charge.
+        let custom = rules.custom.is_some();
+        let charging = custom && !crate::custom::may_shoot(&rules, &state, me.id, me.team);
+        let errand = if custom {
+            let foes: Vec<Vec3> = fighters.iter().filter(|(_, side, ..)| *side != me.team).map(|(_, _, at, _)| *at).collect();
+            crate::custom::play::errand(&rules, &state, me, feet, &foes).or_else(|| {
+                let near = foes.iter().copied().min_by(|a, b| a.distance_squared(feet).total_cmp(&b.distance_squared(feet))).filter(|_| charging);
+                near.map(|at| crate::custom::play::Errand { at, near: 0.5, straight: true })
+            })
+        } else {
+            None
+        };
+        let on_bomb_duty = errand.is_some_and(|e| e.straight) || obj.kind == crate::objective::kind::BOMB
             && ((obj.bomb == crate::objective::bomb::CARRIED && obj.carrier == me.id)
                 || (obj.bomb == crate::objective::bomb::PLANTED && me.team.min(1) != obj.attackers && obj.bomb_at.distance(feet) < 12.0));
         // Senses for choosing cover: sight lines, places to stand, and walkable straight lines.
@@ -1693,7 +1732,7 @@ pub(crate) fn drive_bots(
             // Try the nearest contacts first. Once one is visible, more rays cannot change the pick.
             contacts.sort_by(|a, b| a.2.total_cmp(&b.2));
             let found = contacts.iter().copied().find(|(_, chest, _)| sees(sight_eye, *chest));
-            let target = found.map(|(entity, ..)| entity);
+            let target = found.map(|(entity, ..)| entity).filter(|_| !charging);
             if target != old_target {
                 // Caught off guard, a sentry takes a moment to react.
                 bot.seen = if bot.sentry && bot.alert <= 0.0 { -0.45 } else { 0.0 };
@@ -1924,8 +1963,11 @@ pub(crate) fn drive_bots(
                     bot.stuck = 0.0;
                 }
                 let hurt = health.hp < health.max * 0.35;
-                let known = intel.0[team];
-                if !plan_objective(&mut bot, me, feet, &state.obj, &map, &mut rng, bodies, &claims[team], known, attack.site, now) {
+                // (Everyone for themselves share what they know, so what is known here may be this bot.)
+                let known = intel.0[team].filter(|(at, _)| me.team < crate::custom::SOLO || at.distance(feet) > 8.0);
+                if let Some(errand) = errand {
+                    run_errand(&mut bot, me, feet, errand);
+                } else if !plan_objective(&mut bot, me, feet, &state.obj, &map, &mut rng, bodies, &claims[team], known, attack.site, now) {
                     let see_roof = !hurt && class == GunClass::Sniper && now >= bot.plan_until && !bot.under_fire(now, 3.0);
                     let allies_near = |at: Vec3| bodies.iter().any(|body| body.team == me.team && body.id != me.id && body.at.distance_squared(at) < 5.0);
                     if see_roof && let (Some(nav), Some((at, heard))) = (nav.as_deref(), known) && now - heard < 7.0
@@ -2370,6 +2412,21 @@ pub(crate) fn drive_bots(
         }
         input.stance = wanted_stance;
 
+        // Bare hands: at whoever is in reach, and swing.
+        if charging && let Some(foe) = fighters.iter().filter(|(_, side, at, _)| *side != me.team && at.distance(feet) < 4.0)
+            .min_by(|a, b| a.2.distance_squared(feet).total_cmp(&b.2.distance_squared(feet)))
+        {
+            let to = foe.2 + Vec3::Y * 1.1 - eye;
+            input.yaw = turn(input.yaw, yaw_to(to.xz()), 9.0 * dt);
+            input.pitch = 0.0;
+            if clear(eye, foe.2 + Vec3::Y * 1.1) {
+                wish = to.xz().normalize_or_zero();
+                held &= !buttons::JUMP;
+                if to.length() < 2.0 && me.melee <= 0.0 && !me.melee_latch {
+                    held |= buttons::MELEE;
+                }
+            }
+        }
         // World-space wish -> stick input relative to where the bot is looking.
         let forward = Vec2::new(-input.yaw.sin(), -input.yaw.cos());
         let right = Vec2::new(input.yaw.cos(), -input.yaw.sin());

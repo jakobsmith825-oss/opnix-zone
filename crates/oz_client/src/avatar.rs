@@ -15,8 +15,8 @@ use crate::{
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_core::arsenal::{SLOT_COUNT, assemble_enhanced};
-pub use oz_core::robot::{HIP, face, team_light, team_paint};
-use oz_core::robot::{AERIAL, GRIP, NECK, SHOULDER, THIGH, aerial_model, arm_model, face_model, head_model, shin_model, thigh_model, torso_model};
+pub use oz_core::robot::{HIP, face, look_of, team_light, team_paint};
+use oz_core::robot::{AERIAL, GRIP, LOOKS, NECK, SHOULDER, THIGH, aerial_model, arm_model, face_model, head_model, shin_model, thigh_model, torso_model};
 use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -277,9 +277,10 @@ impl Plugin for AvatarPlugin {
         app.init_resource::<GunCache>()
             .add_systems(Startup, bake_robots)
             .add_systems(OnEnter(MatchPhase::Active), |mut cache: ResMut<GunCache>| cache.clear())
+            .add_systems(First, |mut commands: Commands, old: Query<Entity, With<Outgrown>>| old.iter().for_each(|body| commands.entity(body).try_despawn()))
             .add_systems(
                 Update,
-                ((attach_to_players, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
+                ((attach_to_players, change_colors, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
             );
     }
 }
@@ -317,7 +318,7 @@ fn forearm_model(light: Paint) -> BlockModel {
 
 /// Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
 pub fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
-    let teams = (0..3u8)
+    let teams = (0..LOOKS as u8)
         .map(|team| {
             let paint = team_paint(team);
             let light = team_light(team);
@@ -368,7 +369,7 @@ fn joint(commands: &mut Commands, art: &Art, parent: Entity, at: Vec3, baked: Op
 
 /// Builds a robot under `root` and returns its rig. `gun` is placed in its hands.
 pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root: Entity, team: u8, gun: Option<&Baked>) -> Rig {
-    let m = &parts.teams[(team as usize).min(2)];
+    let m = &parts.teams[look_of(team)];
     commands.entity(root).insert(Visibility::Inherited);
     let body = joint(commands, art, root, Vec3::ZERO, None);
     let hips = joint(commands, art, body, Vec3::Y * HIP, Some(&m.hips));
@@ -505,6 +506,23 @@ fn attach_to_players(
         let mut rig = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
         rig.last_pos = transform.translation;
         commands.entity(entity).insert((rig, Pose::default(), PlayerRobot));
+    }
+}
+
+/// A body someone has changed out of.
+#[derive(Component)]
+struct Outgrown;
+
+/// Someone changed sides in the middle of a match (the infected do): a body in the new colour.
+fn change_colors(mut commands: Commands, art: Res<Art>, parts: Res<RobotParts>, players: Query<(Entity, &Player, &Transform, &Rig), (With<PlayerRobot>, Changed<Player>)>) {
+    for (entity, player, transform, rig) in &players {
+        if rig.team != player.team {
+            // Others may still be busy with the old one this frame: it goes at the next.
+            commands.entity(rig.body).insert((Outgrown, Visibility::Hidden));
+            let mut fresh = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
+            fresh.last_pos = transform.translation;
+            commands.entity(entity).insert(fresh);
+        }
     }
 }
 

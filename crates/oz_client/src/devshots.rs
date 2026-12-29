@@ -13,6 +13,8 @@
 //!   `OPNIX_ADS_FIRE=1`: trigger held).
 //! * `OPNIX_SHATTER_CARS=secs`: (offline host) every car's windows shatter that many seconds
 //!   into the live match, for photographing the glass going.
+//! * `OPNIX_SCRIPT="3 pad South; 4 shot a.png; 5 quit"`: plays the whole program with a made
+//!   controller, each command at its second (see [`script`]).
 //! * `OPNIX_DOWN_TEST=1`: (offline host, a mode with revives) the nearest other robot is
 //!   brought 5 m in front of you, shot down at 4 s and finished off at 7 s, for checking that
 //!   a robot already down dies where it lies.
@@ -59,6 +61,9 @@ impl Plugin for DevShotsPlugin {
         if std::env::var("OPNIX_DOWN_TEST").is_ok() {
             app.add_systems(Update, down_test.run_if(in_state(MatchPhase::Active)));
         }
+        if std::env::var("OPNIX_SCRIPT").is_ok() {
+            app.add_systems(PreUpdate, script.after(bevy::input::InputSystems));
+        }
         if std::env::var("OPNIX_UI_SHOT").is_ok() {
             app.add_systems(Update, ui_shot);
         }
@@ -95,6 +100,101 @@ impl Plugin for DevShotsPlugin {
             app.add_systems(Update, killcam_test.after(crate::avatar::AnimateRigs).run_if(in_state(MatchPhase::Active)));
         }
     }
+}
+
+/// One line of `OPNIX_SCRIPT`: `SECOND COMMAND ARGUMENTS`, separated by `;`.
+/// * `pad BUTTON` taps a button of the made controller (names as in `GamepadButton`);
+/// * `hold BUTTON` / `free BUTTON` keep one down and let it go;
+/// * `move X Y`, `look X Y` set the sticks; `key CODE` taps a key (`KeyV`, `Escape`);
+/// * `at X Y Z` puts your player there, `view YAW PITCH` turns it; `shot PATH` takes a picture; `quit`.
+fn script(
+    time: Res<Time<Real>>,
+    mut commands: Commands,
+    mut lines: Local<Option<Vec<(f32, Vec<String>)>>>,
+    mut lift: Local<Vec<GamepadButton>>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut lift_keys: Local<Vec<KeyCode>>,
+    mut pads: Query<&mut Gamepad>,
+    mut players: Query<(&mut PlayerInput, &mut Transform), With<LocalPlayer>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let lines = lines.get_or_insert_with(|| {
+        let text = std::env::var("OPNIX_SCRIPT").unwrap_or_default();
+        text.split(';').filter_map(|line| {
+            let mut words = line.split_whitespace().map(str::to_string);
+            Some((words.next()?.parse().ok()?, words.collect()))
+        }).collect()
+    });
+    let Ok(mut pad) = pads.single_mut() else {
+        if pads.is_empty() {
+            commands.spawn((Gamepad::default(), Name::new("Xbox Controller")));
+        }
+        return;
+    };
+    for button in lift.drain(..) {
+        pad.digital_mut().release(button);
+    }
+    for key in lift_keys.drain(..) {
+        keys.release(key);
+    }
+    // One a frame, so each press is seen by itself.
+    if lines.first().is_none_or(|(at, _)| *at > time.elapsed_secs()) {
+        return;
+    }
+    let (at, words) = lines.remove(0);
+    let number = |i: usize| words.get(i).and_then(|w| w.parse::<f32>().ok()).unwrap_or(0.0);
+    let button = || {
+        use GamepadButton as B;
+        [B::South, B::East, B::North, B::West, B::LeftTrigger, B::RightTrigger, B::LeftTrigger2, B::RightTrigger2, B::Select, B::Start, B::LeftThumb, B::RightThumb, B::DPadUp, B::DPadDown, B::DPadLeft, B::DPadRight]
+            .into_iter().find(|b| words.get(1).is_some_and(|w| format!("{b:?}") == *w))
+    };
+    match words.first().map(String::as_str) {
+        Some("pad") => {
+            if let Some(button) = button() {
+                pad.digital_mut().press(button);
+                lift.push(button);
+            }
+        }
+        Some("hold") => {
+            if let Some(button) = button() {
+                pad.digital_mut().press(button);
+            }
+        }
+        Some("free") => {
+            if let Some(button) = button() {
+                pad.digital_mut().release(button);
+            }
+        }
+        Some("move") => {
+            pad.analog_mut().set(GamepadAxis::LeftStickX, number(1));
+            pad.analog_mut().set(GamepadAxis::LeftStickY, number(2));
+        }
+        Some("look") => {
+            pad.analog_mut().set(GamepadAxis::RightStickX, number(1));
+            pad.analog_mut().set(GamepadAxis::RightStickY, number(2));
+        }
+        Some("key") => {
+            let key = [KeyCode::KeyV, KeyCode::KeyZ, KeyCode::KeyY, KeyCode::Escape, KeyCode::Tab, KeyCode::Enter, KeyCode::Delete].into_iter().find(|k| words.get(1).is_some_and(|w| format!("{k:?}") == *w));
+            if let Some(key) = key {
+                keys.press(key);
+                lift_keys.push(key);
+            }
+        }
+        Some("view") => {
+            for (mut input, _) in &mut players {
+                (input.yaw, input.pitch) = (number(1), number(2));
+            }
+        }
+        Some("at") => {
+            for (_, mut body) in &mut players {
+                body.translation = Vec3::new(number(1), number(2), number(3));
+            }
+        }
+        Some("shot") => { commands.spawn(Screenshot::primary_window()).observe(save_ppm(words.get(1).cloned().unwrap_or_default())); }
+        Some("quit") => { exit.write(AppExit::Success); }
+        _ => warn!("OPNIX_SCRIPT: {at} {words:?}?"),
+    }
+    info!("OPNIX_SCRIPT {at} {words:?}");
 }
 
 fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&mut Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>, mut fx: MessageWriter<FxEvent>, mut commands: Commands) {

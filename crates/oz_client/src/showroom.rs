@@ -288,7 +288,7 @@ fn rebuild(
             let slots = [0.0, 1.3, -1.3, 2.6, 3.9, -2.6];
             for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate().skip(staying) {
                 let pose = Pose { stance: if i % 3 == 2 { stance::CROUCH } else { stance::STAND }, ..default() };
-                let root = robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                let root = robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, if *team < oz_sim::custom::SOLO { *team } else { *team + i as u8 }, &gun, pose, i as f32 * 1.7);
                 commands.entity(root).insert(Place(i));
             }
             // The squad stands in the right of the picture, clear of the menu on the left and

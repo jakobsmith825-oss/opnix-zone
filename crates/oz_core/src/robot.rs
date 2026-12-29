@@ -27,7 +27,10 @@ pub mod face {
 
 /// Team colours for the robot's casing and plates; 2 = neutral (menus).
 pub fn team_paint(team: u8) -> Paint {
-    [Paint::Teal, Paint::Coral, Paint::Bone][(team as usize).min(2)]
+    match team {
+        0..=2 => [Paint::Teal, Paint::Coral, Paint::Bone][team as usize],
+        solo => SOLO_PAINTS[(solo - 3) as usize % SOLO_PAINTS.len()],
+    }
 }
 
 fn eye(paint: Paint, x: f32, y: f32) -> BlockModel {
@@ -116,8 +119,22 @@ pub fn team_light(team: u8) -> Paint {
     match team {
         0 => Paint::Aether,
         1 => Paint::Red,
-        _ => Paint::Glow,
+        2 => Paint::Glow,
+        // Everyone for themselves: a colour each, round and round.
+        solo => SOLO_LIGHTS[(solo - 3) as usize % SOLO_LIGHTS.len()],
     }
+}
+
+/// The colours of players who are a side of their own.
+const SOLO_LIGHTS: [Paint; 8] = [Paint::Aether, Paint::Red, Paint::Glow, Paint::Blue, Paint::Violet, Paint::Green, Paint::White, Paint::Spark];
+const SOLO_PAINTS: [Paint; 8] = [Paint::Teal, Paint::Coral, Paint::Gold, Paint::Navy, Paint::Purple, Paint::Leaf, Paint::Bone, Paint::Mustard];
+
+/// How many robots differ in color.
+pub const LOOKS: usize = 3 + SOLO_LIGHTS.len();
+
+/// Which of those a team wears.
+pub fn look_of(team: u8) -> usize {
+    if team < 3 { team as usize } else { 3 + (team - 3) as usize % SOLO_LIGHTS.len() }
 }
 
 pub fn head_model(team: Paint, light: Paint) -> BlockModel {
