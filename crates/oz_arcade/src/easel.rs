@@ -134,6 +134,27 @@ impl Sculpt {
         let mesh = Torus { minor_radius: thick, major_radius: radius }.mesh().minor_resolution(8).major_resolution(if radius > 3.0 { 72 } else if radius > 0.7 { 56 } else { 28 }).build();
         self.add(mesh, Transform::from_translation(centre).with_rotation(Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y))), tint)
     }
+    /// Parts painted the way Opnix Zone's other games paint them.
+    pub fn parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a oz_core::model::Part>) -> &mut Self {
+        use oz_core::model::Shape;
+        for p in parts {
+            let c = Color::srgb_from_array(p.paint.rgb()).to_linear();
+            let c = Vec3::new(c.red, c.green, c.blue);
+            if p.paint.unlit() {
+                self.glow(1.0);
+            } else {
+                self.of(p.paint.surface());
+            }
+            let at = Transform { translation: p.pos, rotation: p.rot, scale: p.size };
+            match p.shape {
+                Shape::Cube => self.add(Cuboid::from_length(1.0).into(), at, c),
+                Shape::Shard => self.add(Sphere::new(1.0).mesh().uv(10, 6), at, c),
+                Shape::Cylinder => self.add(Cylinder::new(0.5, 1.0).mesh().resolution(14).build(), at, c),
+                Shape::Cone => self.add(Cone { radius: 0.5, height: 1.0 }.mesh().resolution(14).build(), at, c),
+            };
+        }
+        self.plain()
+    }
     /// A flat plate in the plane of these corners, seen from both sides.
     pub fn plate(&mut self, corners: &[Vec3], tint: Vec3) -> &mut Self {
         let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or(Vec3::Y);

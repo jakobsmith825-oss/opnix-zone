@@ -25,6 +25,7 @@ pub mod game;
 pub mod hud;
 pub mod options;
 pub mod pair;
+pub mod robot;
 pub mod room;
 pub mod save;
 pub mod script;

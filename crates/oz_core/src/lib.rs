@@ -7,6 +7,7 @@
 //! * [`rng`], [`noise`] - deterministic randomness.
 //! * [`collide`] - static collision boxes for walls, floors and props.
 //! * [`model`] - block models: every visual asset is a list of painted primitives.
+//! * [`robot`] - the robot with a television for a head.
 //! * [`worldgen`] - procedural maps (heightfield, props, ore, spawn points): co-op
 //!   archipelagos, themed random towns, and fixed maps indoors and out.
 //! * [`arsenal`] - weapons, attachments, mods and the stat pipeline.
@@ -29,6 +30,7 @@ pub mod material;
 pub mod model;
 pub mod noise;
 pub mod rng;
+pub mod robot;
 pub mod sights;
 pub mod synth;
 pub mod particles;

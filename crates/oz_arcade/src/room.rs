@@ -163,7 +163,8 @@ impl Room {
     }
     pub fn color(&self, id: u8) -> Vec3 {
         let colors = game().colors;
-        self.seat(id).map_or(Vec3::ONE, |s| colors[s.color as usize % colors.len().max(1)])
+        // (Alone there are no seats: the first color.)
+        colors[self.seat(id).map_or(0, |s| s.color as usize) % colors.len().max(1)]
     }
     /// Goes up with every start; a game sets everything out anew when it changes.
     pub fn round(&self) -> u32 {
