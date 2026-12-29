@@ -88,14 +88,14 @@ fn flat(pieces: &[([Vec3; 4], [f32; 4])]) -> Mesh {
 /// Gives a thing its screen or its beams, if it has any.
 pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) {
     if let Some((at, size)) = more::screen_of(item) {
-        let wide = match item.key { "wallscreen" => 256.0, "tv" => 224.0, "whiteboard" => 420.0, "stand_music" => 300.0, "dancefloor" => 80.0, _ => 176.0 };
+        let wide = match item.key { "wallscreen" => 256.0, "tv" => 224.0, "whiteboard" => 420.0, "stand_music" => 300.0, "tape" => 172.0, "dancefloor" => 80.0, _ => 176.0 };
         let canvas = Canvas::new(wide as usize, (wide * size.y / size.x) as usize, Vec3::ZERO);
         let mut image = canvas.image(false);
         image.data = Some([4, 4, 5, 255].repeat(canvas.w * canvas.h));
         image.texture_descriptor.mip_level_count = 1;
         image.asset_usage = RenderAssetUsages::all();
         let image = images.add(image);
-        let paper = matches!(item.key, "whiteboard" | "stand_music");
+        let paper = matches!(item.key, "whiteboard" | "stand_music" | "tape");
         let k = if item.key == "dancefloor" { 1.5 } else { 1.25 };
         let material = materials.add(if paper {
             StandardMaterial { base_color_texture: Some(image.clone()), perceptual_roughness: 0.5, ..default() }
@@ -262,13 +262,13 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         // (Not all in the same frame.)
         p.next = now + if far < 5.0 { 0.045 } else { 0.09 } + 0.004 * (p.id % 5) as f32;
         let thing = session.studio.things.get(&p.id);
-        let paper = matches!(p.key, "whiteboard" | "stand_music");
+        let paper = matches!(p.key, "whiteboard" | "stand_music" | "tape");
         let words = thing.map_or(String::new(), |t| t.words.clone());
         if paper {
             if p.said.as_ref() == Some(&words) {
                 continue;
             }
-            board(&mut p.canvas, &words, p.key == "stand_music");
+            if p.key == "tape" { label(&mut p.canvas, &words) } else { board(&mut p.canvas, &words, p.key == "stand_music") }
         } else {
             let (look, beat, per) = sound.view.lock().map_or((None, 0.0, false), |v| (sound.patch.slot(p.id).and_then(|s| v.looks.get(s)).map(|l| (l.leds[0], l.leds[1], l.leds[2], l.screen)), v.beat, session.studio.playing));
             let beat = if per { beat as f32 } else { now * 1.6 };
@@ -463,6 +463,15 @@ fn channel(c: &mut Canvas, n: &Now) {
 }
 
 /// Words people wrote, as big as fits.
+/// What is written on a cassette.
+fn label(c: &mut Canvas, words: &str) {
+    let (w, h) = (c.w as f32, c.h as f32);
+    c.px.fill(hex(0xf4eedd));
+    c.line(Vec2::new(4.0, h - 5.0), Vec2::new(w - 4.0, h - 5.0), 1.5, hex(0x5a86c0), 0.8);
+    let words = words.lines().next().unwrap_or("").trim();
+    c.text(Vec2::new(w * 0.5, h * 0.45), if words.is_empty() { "A" } else { words }, h * 0.55, w - 14.0, Side::Middle, if words.is_empty() { Vec3::splat(0.5) } else { hex(0x1c2440) });
+}
+
 fn board(c: &mut Canvas, words: &str, music: bool) {
     let (w, h) = (c.w as f32, c.h as f32);
     let v = Vec2::new;

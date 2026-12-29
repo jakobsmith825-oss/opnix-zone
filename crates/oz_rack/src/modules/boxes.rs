@@ -5,7 +5,6 @@ use super::{
     keys::{Drum, Pool},
     kit::*,
 };
-use crate::reel::Reel;
 
 const MINOR: [f32; 7] = [0.0, 2.0, 3.0, 5.0, 7.0, 8.0, 10.0];
 
@@ -631,53 +630,6 @@ pub fn all() -> Vec<Def> {
                 io.leds[0] = clear * io.p[0];
             })
         }).deck(5.6, 5.0),
-        def("cassette", "CASSETTE DECK", Machine, "The quickest way to keep an idea: plug something in, press REC, press STOP, press PLAY. It loops, it hisses, and SPEED does what you hope it does.", &[
-            push("REC"), push("PLAY"), push("STOP"), push("REWIND"), tog("LOOP", true), knob("SPEED", 0.25, 2.0, 1.0), amt("WOBBLE", 0.25), amt("HISS", 0.2), knob("LEVEL", 0.0, 1.5, 1.0), amt("SPEAKER", 0.4), led("REC", Tint::Red), led("PLAY", Tint::Green), inp("LEFT"), inp("RIGHT"), out("LEFT"), out("RIGHT"),
-        ], |mk| {
-            let (sr, reel) = (mk.sr, mk.reel.clone().unwrap_or_else(|| Reel::new(2, 1.0, mk.sr).into()));
-            let (mut e, mut lv, mut wow, mut n, mut lp, mut roll) = ([Edge::default(); 4], One(0.0), Phase(0.0), Noise::new(mk.seed), [One(0.0); 2], One(0.0));
-            // mem: 0 (0 stopped, 1 playing, 2 recording), 1 place, 2 how long the take is
-            Box::new(move |io| {
-                let k = pole(9500.0, sr);
-                for s in 0..BLOCK {
-                    let press: [bool; 4] = std::array::from_fn(|b| e[b].rise(io.p[b] * 5.0));
-                    let mut st = io.mem[0] as u8;
-                    if press[0] { if st == 2 { st = 1; io.mem[2] = io.mem[1]; io.mem[1] = 0.0 } else { st = 2; io.mem[1] = 0.0; io.mem[2] = 0.0; reel.erase(0); reel.erase(1) } }
-                    if press[1] { if st == 2 { io.mem[2] = io.mem[1] } st = 1; if io.mem[1] >= io.mem[2] { io.mem[1] = 0.0 } }
-                    if press[2] { if st == 2 { io.mem[2] = io.mem[1]; io.mem[1] = 0.0 } st = 0 }
-                    if press[3] { if st == 2 { io.mem[2] = io.mem[1] } st = 0; io.mem[1] = 0.0 }
-                    let turn = roll.lp((st == 1) as u8 as f32, 12.0 / sr);
-                    wow.step(0.9 / sr);
-                    let at = io.mem[1];
-                    let mut both = [0.0f32; 2];
-                    if st == 2 {
-                        let g = lv.lp(1.0, 0.004);
-                        for c in 0..2 {
-                            let x = if c == 1 { io.or(1, s, io.i(0, s)) } else { io.i(0, s) };
-                            reel.put(c, at as usize, soft(x * 0.16) / 0.16 * g);
-                            both[c] = x;
-                        }
-                        io.mem[1] += 1.0;
-                        if io.mem[1] >= reel.frames as f64 - 2.0 { io.mem[2] = io.mem[1]; io.mem[1] = 0.0; st = 1 }
-                    } else {
-                        lv.0 = 0.0;
-                        if turn > 0.001 && io.mem[2] > 1.0 {
-                            let p = (at + (wow.sin() * 60.0 * io.p[6] * io.p[6] + 60.0 * io.p[6] * io.p[6]) as f64).min(io.mem[2] - 1.0);
-                            // (Round the splice it fades, or it would click.)
-                            let edge = (at.min(io.mem[2] - at) as f32 / 160.0).clamp(0.0, 1.0);
-                            for c in 0..2 { both[c] = lp[c].lp(reel.at(c, p) * edge, k) * turn.sqrt() + n.next() * io.p[7] * io.p[7] * 0.12 * turn }
-                            io.mem[1] += (io.p[5] * turn) as f64;
-                            if io.mem[1] >= io.mem[2] { io.mem[1] = 0.0; if !io.on(4) { st = 0; roll.0 = 0.0 } }
-                        }
-                    }
-                    io.mem[0] = st as f64;
-                    for c in 0..2 { io.o(c, s, both[c] * io.p[8]) }
-                    io.air[s] = if st == 2 { 0.0 } else { (both[0] + both[1]) * io.p[8] * io.p[9] * 0.08 };
-                }
-                io.leds[0] = (io.mem[0] == 2.0) as u8 as f32;
-                io.leds[1] = (io.mem[0] == 1.0) as u8 as f32;
-            })
-        }).deck(8.4, 5.6).tape(2, 180.0),
         def("tv", "TELEVISION", Stage, "Plug in some sound and it draws it, in eight ways. With nothing plugged in it still finds something to show.", &tv, television).deck(8.4, 5.4),
         def("oldtv", "OLD TELEVISION", Stage, "The same eight channels, with legs and an aerial. It has seen things.", &tv, television).deck(8.4, 5.4),
         def("wallscreen", "BIG SCREEN", Stage, "The television, for the whole wall. Dim the lights first.", &tv, television).deck(8.4, 5.4),

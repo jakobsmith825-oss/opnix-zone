@@ -58,6 +58,8 @@ pub enum Block {
     Swatches { label: String, colors: Vec<u32>, now: usize, acts: Vec<Act> },
     Choice { label: String, all: Vec<(String, Act)>, now: usize },
     Cards(Vec<Card>),
+    /// A cable: click to find it, or to pull it.
+    Cord { color: u32, label: String, find: Act, pull: Act },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +205,16 @@ fn block(p: &mut ChildSpawnerCommands, b: &Block, letters: &Letters, booth: &Boo
                 let rest = if *open { color(COOL, 0.14) } else { Color::srgba(1.0, 0.95, 0.88, 0.055) };
                 p.spawn((Button, Does(Act::Type(*field)), Rest(rest, color(COOL, 0.2)), Node { border_radius: BorderRadius::all(px(8.0)), flex_grow: 1.0, padding: UiRect::axes(px(12.0), px(8.0)), border: UiRect::all(px(1.0)), ..default() }, BackgroundColor(rest), BorderColor::all(color(COOL, if *open { 0.8 } else { 0.15 }))))
                     .with_child(words(letters, if *open { format!("{text}_") } else if text.is_empty() { "CLICK AND TYPE".into() } else { text.clone() }, 16.0, color(if text.is_empty() && !*open { DIM } else { INK }, 1.0), false));
+            });
+        }
+        Block::Cord { color: c, label: t, find, pull } => {
+            p.spawn(row).with_children(|p| {
+                let rest = Color::srgba(1.0, 0.95, 0.88, 0.055);
+                p.spawn((Button, Does(find.clone()), Rest(rest, color(COOL, 0.2)), Node { border_radius: BorderRadius::all(px(8.0)), flex_grow: 1.0, align_items: AlignItems::Center, column_gap: px(10.0), padding: UiRect::axes(px(12.0), px(6.0)), ..default() }, BackgroundColor(rest))).with_children(|p| {
+                    p.spawn((Node { border_radius: BorderRadius::all(px(4.0)), width: px(26.0), height: px(7.0), ..default() }, BackgroundColor(color(*c, 1.0))));
+                    p.spawn(words(letters, t.clone(), 14.0, color(INK, 1.0), false));
+                });
+                chip(p, "PULL OUT", pull, false, letters);
             });
         }
         Block::Swatches { label: t, colors, now, acts } => {

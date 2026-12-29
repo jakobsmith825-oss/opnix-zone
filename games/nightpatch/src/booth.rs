@@ -52,7 +52,7 @@ impl Booth {
 fn frame(item: &Item) -> (Vec3, Vec3) {
     let [w, h, d] = item.size;
     let mid = match (item.what, item.on) {
-        (What::Module(_), _) => Vec3::ZERO,
+        (What::Module(_) | What::Unit(_), _) => Vec3::ZERO,
         (_, On::Floor) => Vec3::Y * h * 0.5,
         (_, On::Ceiling) => Vec3::NEG_Y * h * 0.5,
         (_, On::Wall) => Vec3::ZERO,
@@ -83,7 +83,7 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     let image = images.add(image);
     let (mid, size) = frame(item);
-    let flat = matches!(item.what, What::Module(_)) || item.on == On::Wall;
+    let flat = matches!(item.what, What::Module(_) | What::Unit(_)) || item.on == On::Wall;
     let from = if flat { Vec3::new(0.25, 0.12, 1.0) } else if matches!(item.what, What::Gear(_)) && size.y < 0.25 { Vec3::new(0.35, 1.1, 0.9) } else if ["monitor", "tower", "subwoofer"].contains(&item.key) { Vec3::new(0.6, 0.35, 1.0) } else { Vec3::new(0.65, 0.5, 1.0) }.normalize();
     // As near as shows all of it: every corner inside the picture.
     let look = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);

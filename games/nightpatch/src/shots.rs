@@ -124,7 +124,7 @@ fn oz_core_key(name: &str) -> KeyCode {
     use KeyCode::*;
     match name {
         "Tab" => Tab, "Escape" => Escape, "Enter" => Enter, "Space" => Space, "Up" => ArrowUp, "Down" => ArrowDown, "Left" => ArrowLeft, "Right" => ArrowRight,
-        "A" => KeyA, "B" => KeyB, "C" => KeyC, "D" => KeyD, "E" => KeyE, "F" => KeyF, "G" => KeyG, "H" => KeyH, "M" => KeyM, "N" => KeyN, "P" => KeyP, "Q" => KeyQ, "R" => KeyR, "S" => KeyS, "T" => KeyT, "V" => KeyV, "W" => KeyW, "X" => KeyX, "Z" => KeyZ,
+        "A" => KeyA, "B" => KeyB, "C" => KeyC, "D" => KeyD, "E" => KeyE, "F" => KeyF, "G" => KeyG, "H" => KeyH, "M" => KeyM, "K" => KeyK, "L" => KeyL, "N" => KeyN, "P" => KeyP, "Q" => KeyQ, "R" => KeyR, "S" => KeyS, "T" => KeyT, "V" => KeyV, "W" => KeyW, "X" => KeyX, "Z" => KeyZ,
         "F1" => F1, "F2" => F2, "F5" => F5, "1" => Digit1, "2" => Digit2, _ => F24,
     }
 }

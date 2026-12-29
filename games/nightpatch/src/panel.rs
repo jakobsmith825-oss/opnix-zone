@@ -2,12 +2,13 @@
 //! comes from the module's entry; there is nothing to draw by hand for a new one.
 
 use crate::{
+    cords::THICK,
     ink::{Canvas, Side, hex, hash},
     shape::{Baked, Glow, Gloss, Looks, Matte, Metal, Satin, Shape},
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_rack::{
-    Ctl, Def,
+    Ctl, Def, Form,
     def::{Group, Show, Tint},
     face::{Face, Place, Spot, face},
     modules,
@@ -24,7 +25,7 @@ pub fn tint(t: Tint) -> Vec3 {
 }
 
 pub fn accent(g: Group) -> Vec3 {
-    hex([0xff9d2e, 0xff4a3d, 0x2fd8ff, 0xa66bff, 0x54f07a, 0xe9e2d2, 0xff5fc0, 0xffc46b, 0xffb347, 0x5b9dff, 0xff7a4a, 0x62f0ff][g as usize])
+    hex([0xff9d2e, 0xff4a3d, 0x2fd8ff, 0xa66bff, 0x54f07a, 0xe9e2d2, 0xff5fc0, 0xffc46b, 0xffb347, 0x5b9dff, 0xff7a4a, 0x62f0ff, 0xffb84a, 0x58c8ff, 0xff6a3a, 0x7dff8a, 0xffd23a][g as usize])
 }
 
 /// Cable colours, shared by the plugs.
@@ -52,6 +53,19 @@ fn style(def: &Def, color: u8) -> Style {
         4 => (hex(0x0d0e12), accent * 0.8 + 0.2, hex(0x2a2c33), accent * 0.6 + 0.4, false),
         _ => (hex(0x2c3440), hex(0xeef0f2), hex(0xb9bec6), hex(0x14161a), true),
     };
+    if let Form::Unit { .. } = def.form {
+        // Studio gear: black, silver, cream, blue steel, gold, grey green.
+        let (ground, ink, knob, pointer, brushed) = match color % 7 {
+            0 => (hex(0x15161a), hex(0xece8df), hex(0x0c0c0f), hex(0xffffff), true),
+            1 => (hex(0x32353c), hex(0xf0ede6), hex(0xb9bec6), hex(0x14161a), true),
+            2 => (hex(0xb4b9c0), hex(0x121418), hex(0x17181c), hex(0xffffff), true),
+            3 => (hex(0xd8cfb9), hex(0x2a241c), hex(0x3a2a22), hex(0xfff2d8), false),
+            4 => (hex(0x2c4a63), hex(0xeef2f4), hex(0xd6d2c6), hex(0x14161a), false),
+            5 => (hex(0xb08d4f), hex(0x17120a), hex(0x17181c), hex(0xffffff), true),
+            _ => (hex(0x47534b), hex(0xf0eee4), hex(0x101113), hex(0xffffff), false),
+        };
+        return Style { ground, ink, knob, pointer, accent, brushed };
+    }
     Style { ground, ink, knob, pointer, accent, brushed }
 }
 
@@ -153,12 +167,14 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
             *p *= 0.95 + hash(n as i32 % w as i32, n as i32 / w as i32) * 0.08;
         }
     }
+    let unit = matches!(def.form, Form::Unit { .. });
     // A drawing behind it all, one for each family.
     let art = st.accent * 0.55 + st.ground * 0.45;
     let (fw, fh) = (w as f32, h as f32);
     let soft = 0.16;
     let mid = Vec2::new(fw * (0.3 + 0.4 * hash(seed, 1)), fh * (0.35 + 0.2 * hash(seed, 2)));
     match def.group {
+        _ if unit => {}
         Group::Source | Group::Keys => {
             for k in 0..7 {
                 let pts: Vec<Vec2> = (0..=60).map(|i| { let x = i as f32 / 60.0; Vec2::new(x * fw, mid.y + (k as f32 - 3.0) * d * 0.32 + (x * TAU * (1.0 + hash(seed, 5) * 2.0) + k as f32 * 0.35).sin() * d * 0.9) }).collect();
@@ -195,12 +211,32 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
         c.text(at, words, size, room, Side::Middle, color);
         e.text(at, words, size, room, Side::Middle, (color * 0.5 + st.accent * 0.5) * k);
     };
+    if unit {
+        // The name on the left, where the ear ends, underlined in its colour.
+        let left = d * 0.75;
+        let low = f.h > 2.0;
+        let y = if low { 0.62 } else { 0.5 } * d;
+        let size = if low { 0.4 } else { 0.34 } * d;
+        // (Two lines if one would be tiny.)
+        let words: Vec<&str> = def.name.split(' ').collect();
+        let lines = if low && def.name.len() > 11 && words.len() > 1 { let k = words.len().div_ceil(2); vec![words[..k].join(" "), words[k..].join(" ")] } else { vec![def.name.to_string()] };
+        for (n, line) in lines.iter().enumerate() {
+            let at = Vec2::new(left, y + (n as f32 - (lines.len() - 1) as f32 * 0.5) * size * 1.05);
+            c.text(at, line, size, d * 3.0, Side::Left, st.ink);
+            e.text(at, line, size, d * 3.0, Side::Left, (st.ink * 0.4 + st.accent * 0.6) * 0.9);
+        }
+        let y = y + size * (0.7 + 0.52 * (lines.len() - 1) as f32);
+        c.slab(Vec2::new(left + d * 1.45, y), Vec2::new(d * 2.9, d * 0.045), 0.0, st.accent, 1.0);
+        e.slab(Vec2::new(left + d * 1.45, y), Vec2::new(d * 2.9, d * 0.045), 0.0, st.accent, 0.9);
+    }
     // The name, on a stripe of its colour.
     let name_ink = if st.accent.element_sum() > 0.9 { hex(0x101114) } else { hex(0xffffff) };
+    if !unit {
     c.slab(Vec2::new(fw * 0.5, d * 0.36), Vec2::new(fw - d * 0.62, d * 0.44), d * 0.1, st.accent * 0.75, 0.95);
     e.slab(Vec2::new(fw * 0.5, d * 0.36), Vec2::new(fw - d * 0.62, d * 0.44), d * 0.1, st.accent * 0.42, 1.0);
     c.text(Vec2::new(fw * 0.5, d * 0.36), def.name, d * 0.27, fw - d * 0.8, Side::Middle, name_ink);
     e.text(Vec2::new(fw * 0.5, d * 0.36), def.name, d * 0.27, fw - d * 0.8, Side::Middle, Vec3::ZERO);
+    }
     if let Some([x, y, pw, ph]) = f.plate {
         c.slab(Vec2::new(x, y) * d, Vec2::new(pw, ph) * d, d * 0.14, st.accent * 0.5 + 0.1, 0.9);
         e.slab(Vec2::new(x, y) * d, Vec2::new(pw, ph) * d, d * 0.14, st.accent * 0.07, 1.0);
@@ -276,6 +312,7 @@ fn print(def: &Def, f: &Face, st: &Style) -> (Canvas, Canvas) {
                 }
             }
             Ctl::Screen(_) => c.slab(at, Vec2::new(p.w, p.h) * d - 0.06 * d, 0.1 * d, hex(0x050506), 1.0),
+            Ctl::Well => c.slab(at, Vec2::new(p.w - 0.1, p.h - 0.08) * d, 0.14 * d, hex(0x050506), 1.0),
             Ctl::Keys { .. } | Ctl::Pads { .. } => c.slab(at, Vec2::new(p.w + 0.1, p.h + 0.05) * d, 0.05 * d, hex(0x0a0a0c), 1.0),
         }
     }
@@ -310,9 +347,13 @@ impl Plates {
     pub fn get(&mut self, module: usize, color: u8, cell: f32, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> &Plate {
         let light = self.light;
         self.made.entry((module, color)).or_insert_with(|| {
-            let def = &modules::all()[module];
-            let f = face(def);
-            let st = style(def, color);
+            let behind = module & BEHIND != 0;
+            let def = &modules::all()[module & !BEHIND];
+            let f = if behind { oz_rack::face::back(def).unwrap_or_default() } else { face(def) };
+            let mut st = style(def, color);
+            if behind {
+                (st.ground, st.ink, st.brushed) = (hex(0x1d1f24), hex(0xe6e8ec), true);
+            }
             let (c, e) = print(def, &f, &st);
             let print = materials.add(StandardMaterial {
                 base_color_texture: Some(images.add(c.image(false))),
@@ -323,8 +364,32 @@ impl Plates {
                 ..default()
             });
             let mut s = Shape::default();
-            for (x, y) in [(0.22, 0.22), (f.w - 0.22, 0.22), (0.22, f.h - 0.16), (f.w - 0.22, f.h - 0.16)] {
-                screw(&mut s, on_panel(&f, x, y, cell), cell);
+            if behind {
+                // Sheet metal, a fan and the mains.
+                s.slab(Metal, Vec3::NEG_Z * 0.002, Vec3::new((f.w - 1.6) * cell, (f.h - 0.06) * cell, 0.0036), 0.0008, st.ground);
+                let r = (f.h * 0.36).min(0.95) * cell;
+                s.with(outward(on_panel(&f, f.w - 2.1, f.h * 0.5, cell)), |s| {
+                    for k in 1..=4 { let r = r * k as f32 / 4.0; s.lathe(Metal, Vec3::ZERO, &[(r, 0.0), (r, 0.0022), (r - 0.0016, 0.0022), (r - 0.0016, 0.0)], 30, 0.0, hex(0x6b7078)); }
+                    s.lathe(Metal, Vec3::ZERO, &[(r * 0.2, 0.0), (r * 0.2, 0.003), (0.0, 0.0035)], 16, 0.0, hex(0x6b7078));
+                });
+            } else if let Form::Unit { u } = def.form {
+                // What is behind the front, ears screwed to the rails, handles on the heavy ones.
+                s.slab(Satin, Vec3::NEG_Z * crate::reach::DEEP * 0.5, Vec3::new((f.w - 1.6) * cell, (f.h - 0.08) * cell, crate::reach::DEEP - 0.006), 0.002, hex(0x1c1d22));
+                s.slab(Metal, Vec3::NEG_Z * 0.0022, Vec3::new(f.w * cell, (f.h - 0.04) * cell, 0.004), 0.0008, st.ground * 0.7);
+                for x in [0.25, f.w - 0.25] {
+                    for y in if u == 1 { vec![0.42, f.h - 0.42] } else { vec![0.4, f.h - 0.4] } {
+                        screw(&mut s, on_panel(&f, x, y, cell), cell * 1.05);
+                    }
+                    if u >= 3 {
+                        let (a, b) = (on_panel(&f, x, 1.0, cell), on_panel(&f, x, f.h - 1.0, cell));
+                        let out = Vec3::Z * 0.028;
+                        s.tube(Metal, &[a, a + out * 0.8 - Vec3::Y * 0.002, a + out - Vec3::Y * 0.01, b + out + Vec3::Y * 0.01, b + out * 0.8 + Vec3::Y * 0.002, b], |_| 0.0045, 9, hex(0xc3c7ce));
+                    }
+                }
+            } else {
+                for (x, y) in [(0.22, 0.22), (f.w - 0.22, 0.22), (0.22, f.h - 0.16), (f.w - 0.22, f.h - 0.16)] {
+                    screw(&mut s, on_panel(&f, x, y, cell), cell);
+                }
             }
             for p in &f.places {
                 let (x, y) = knob_mid(p);
@@ -343,6 +408,15 @@ impl Plates {
                         s.with(outward(at), |s| {
                             s.lathe(Metal, Vec3::ZERO, &[(0.15 * cell, 0.0), (0.15 * cell, 0.05 * cell), (0.1 * cell, 0.06 * cell)], 14, 0.0, hex(0x8b8f98));
                         });
+                    }
+                    Ctl::Well => {
+                        // A tray with a lip and the two pins a cassette sits on.
+                        for (x, y, w, h) in [(0.0, 1.0, p.w, 0.1), (0.0, -1.0, p.w, 0.1), (1.0, 0.0, 0.1, p.h), (-1.0, 0.0, 0.1, p.h)] {
+                            s.slab(Metal, at + Vec3::new(x * (p.w - 0.1) * 0.5, y * (p.h - 0.1) * 0.5, 0.09) * cell, Vec3::new(w, h, 0.18) * cell, 0.02 * cell, hex(0x4a4d55));
+                        }
+                        for x in [-0.021, 0.021] {
+                            s.with(outward(at + Vec3::new(x, -0.0075, 0.0)), |s| { s.lathe(Metal, Vec3::ZERO, &[(0.0032, 0.0), (0.0032, 0.0145), (0.0, 0.0155)], 6, 0.0, hex(0xd8dbe0)); });
+                        }
                     }
                     Ctl::Screen(_) => {
                         let (hw, hh) = (p.w * 0.5 * cell, p.h * 0.5 * cell);
@@ -465,13 +539,16 @@ pub struct Screen {
     pub color: Vec3,
 }
 
+/// Added to a module's number: its back.
+pub const BEHIND: usize = 1 << 20;
+
 pub type Stores<'a> = (&'a mut Assets<Mesh>, &'a mut Assets<StandardMaterial>, &'a mut Assets<Image>);
 
 /// Puts a module's panel together under `parent`, facing its +Z.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(commands: &mut Commands, plates: &mut Plates, looks: &Looks, stores: Stores, parent: Entity, id: u32, def_at: usize, color: u8, cell: f32) -> Entity {
     let (meshes, materials, images) = stores;
-    let def = &modules::all()[def_at];
+    let def = &modules::all()[def_at & !BEHIND];
     let small = plates.small(meshes);
     let caps = [plates.cap(def.group, false, meshes), plates.cap(def.group, true, meshes)];
     let (face, print, quad, fixed, knob_meshes, screen) = {
@@ -482,7 +559,7 @@ pub fn spawn(commands: &mut Commands, plates: &mut Plates, looks: &Looks, stores
     commands.spawn((Mesh3d(quad), MeshMaterial3d(print), NotShadowCaster, ChildOf(root)));
     fixed.spawn(commands, looks, root);
     let params = def.counts().params;
-    let mut m = Module { id, def: def_at, cell, face: face.clone(), knobs: vec![], leds: vec![], words: vec![], screen: None, keys: vec![], down: [0; 2] };
+    let mut m = Module { id, def: def_at & !BEHIND, cell, face: face.clone(), knobs: vec![], leds: vec![], words: vec![], screen: None, keys: vec![], down: [0; 2] };
     let satin = &looks.finish[Satin as usize];
     let mut put = |mesh: Handle<Mesh>, material: Handle<StandardMaterial>, t: Transform, shadow: bool| {
         let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), t, ChildOf(root)));
@@ -585,7 +662,8 @@ pub fn spawn(commands: &mut Commands, plates: &mut Plates, looks: &Looks, stores
         }
     }
     if let Some((p, show)) = screen {
-        let size = UVec2::new((p.w * 28.0) as u32, (p.h * 28.0) as u32);
+        let fine = if matches!(show, Show::Needle | Show::Needles) { 40.0 } else { 28.0 };
+        let size = UVec2::new((p.w * fine) as u32, (p.h * fine) as u32);
         let mut image = Canvas::new(size.x as usize, size.y as usize, Vec3::ZERO).image(false);
         // One size only: it is drawn anew many times a second.
         image.data = Some(vec![0; (size.x * size.y * 4) as usize]);
@@ -615,6 +693,30 @@ pub fn draw_screen(s: &Screen, points: &[f32], number_words: &str, data: &mut [u
     }
     let n = points.len();
     match s.show {
+        Show::Needle | Show::Needles => {
+            let two = s.show == Show::Needles;
+            let each = if two { fw * 0.5 } else { fw };
+            c.px.fill(hex(0x050403));
+            for k in 0..1 + two as usize {
+                let (l, m) = (each * k as f32, each * (k as f32 + 0.5));
+                let foot = Vec2::new(m, fh * 1.06);
+                let r = (fh * 0.8).min(each * 0.62);
+                // Lit from below, like paper with a bulb behind it.
+                c.paint(Vec2::new(l + 3.0, 3.0), Vec2::new(l + each - 3.0, fh - 3.0), hex(0xffd9a0) * 0.36, |p| 1.0 - (p.distance(Vec2::new(m, fh)) / (each * 0.95)).powi(2) * 0.55);
+                let dir = |t: f32| { let a = (t - 0.5) * 1.55; Vec2::new(a.sin(), -a.cos()) };
+                let ink = hex(0x16110c) * 0.3;
+                let arc = |a: f32, b: f32| (0..=20).map(|k| foot + dir(a + (b - a) * k as f32 / 20.0) * r).collect::<Vec<_>>();
+                c.path(&arc(0.0, 0.83), 1.6, ink, 1.0);
+                c.path(&arc(0.83, 1.0), 4.0, hex(0xd8281c) * 0.5, 1.0);
+                for t in 0..=6 {
+                    let t = t as f32 / 6.0;
+                    c.line(foot + dir(t) * r, foot + dir(t) * (r + fh * 0.09), 1.6, if t > 0.83 { hex(0xd8281c) * 0.5 } else { ink }, 1.0);
+                }
+                let v = points[k].clamp(-0.02, 1.04);
+                c.line(foot, foot + dir(v) * (r + fh * 0.05), 1.7, hex(0x050403), 1.0);
+                c.disc(Vec2::new(m, fh * 1.02), fh * 0.13, hex(0x0c0a08), 1.0);
+            }
+        }
         Show::Wave => {
             let at = |k: usize| Vec2::new(k as f32 / (n - 1) as f32 * fw, fh * (0.5 - points[k].clamp(-1.0, 1.0) * 0.44));
             for k in 0..n - 1 {
@@ -676,29 +778,13 @@ pub fn draw_screen(s: &Screen, points: &[f32], number_words: &str, data: &mut [u
     }
 }
 
-/// A cable from one jack to another: hanging, with a plug at each end.
-pub fn cable(a: (Vec3, Vec3), b: (Vec3, Vec3), color: Vec3, swing: f32, floor: f32) -> Mesh {
+/// A cable along `points`, with a plug at each end and ties round it.
+pub fn cable(a: (Vec3, Vec3), b: (Vec3, Vec3), points: &[Vec3], ties: &[(Vec3, Vec3)], color: Vec3) -> Mesh {
     let mut s = Shape::default();
-    let r = 0.0042;
-    let far = a.0.distance(b.0);
-    let (p0, p3) = (a.0 + a.1 * 0.034, b.0 + b.1 * 0.034);
-    // Longer cables leave the panel further and hang lower.
-    let push = 0.05 + far * 0.14;
-    let sag = Vec3::NEG_Y * (0.05 + far * 0.28);
-    let sway = a.1.cross(Vec3::Y) * swing;
-    let (p1, p2) = (p0 + a.1 * push + sag + sway, p3 + b.1 * push + sag + sway);
-    let n = (14.0 + far * 10.0).min(44.0) as usize;
-    let points: Vec<Vec3> = (0..=n)
-        .map(|k| {
-            let t = k as f32 / n as f32;
-            let u = 1.0 - t;
-            let mut p = p0 * u * u * u + p1 * 3.0 * u * u * t + p2 * 3.0 * u * t * t + p3 * t * t * t;
-            // What reaches the floor lies on it.
-            p.y = p.y.max(floor + r);
-            p
-        })
-        .collect();
-    s.tube(Satin, &points, |_| r, 7, color);
+    s.tube(Satin, points, |_| THICK, 7, color);
+    for (at, along) in ties {
+        s.tube(Satin, &[*at - *along * 0.008, *at + *along * 0.008], |_| THICK * 1.7, 8, hex(0x08080a));
+    }
     for (at, out) in [a, b] {
         let turn = Quat::from_rotation_arc(Vec3::Y, out.normalize_or(Vec3::Y));
         s.with(Transform::from_translation(at).with_rotation(turn), |s| {

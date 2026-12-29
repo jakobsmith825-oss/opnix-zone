@@ -16,6 +16,12 @@ const SR: f32 = 48_000.0;
 fn run(def: &oz_rack::Def, p: &[f32], blocks: usize, plugged: u64, mut feed: impl FnMut(usize, usize) -> f32, notes: impl Fn(usize) -> Vec<Note>) -> (Vec<f32>, f32, f32) {
     let c = def.counts();
     let reel = def.reel.map(|(t, _)| Arc::new(Reel::new(t, 2.0, SR)));
+    // Whatever takes a cassette gets one with a tune on it.
+    let tapes: [Option<Arc<Reel>>; 2] = std::array::from_fn(|n| (n < c.wells).then(|| {
+        let r = Reel::new(4, 6.0, SR);
+        (0..2 * SR as usize).for_each(|s| (0..2).for_each(|t| r.put(t, s, (s as f32 * 0.02).sin() * 4.0)));
+        Arc::new(r)
+    }));
     let mut code = (def.make)(&Make { sr: SR, seed: 5, reel });
     let mut outs: Vec<Buf> = vec![[0.0; oz_rack::BLOCK]; c.outs.len()];
     let (mut leds, mut mem, mut screen) = (vec![0.0; c.leds.len()], [0.0; MEM], [0.0; SCREEN]);
@@ -25,7 +31,7 @@ fn run(def: &oz_rack::Def, p: &[f32], blocks: usize, plugged: u64, mut feed: imp
         let ins: Vec<Buf> = (0..c.ins.len()).map(|n| std::array::from_fn(|s| if plugged >> n & 1 == 1 { feed(n, b * oz_rack::BLOCK + s) } else { 0.0 })).collect();
         let (mut air, mut phones) = ([0.0; oz_rack::BLOCK], [[0.0; oz_rack::BLOCK]; 2]);
         let list = notes(b);
-        code(&mut Io { sr: SR, ins: &ins, plugged, outs: &mut outs, p, leds: &mut leds, mem: &mut mem, screen: &mut screen, beat, notes: &list, air: &mut air, phones: &mut phones, near: [1.2, 0.8] });
+        code(&mut Io { sr: SR, ins: &ins, plugged, outs: &mut outs, p, leds: &mut leds, mem: &mut mem, screen: &mut screen, beat, notes: &list, air: &mut air, phones: &mut phones, near: [1.2, 0.8], tapes: &tapes });
         beat.beat += beat.per_frame * oz_rack::BLOCK as f64;
         for (n, o) in outs.iter().enumerate() {
             for v in o {
@@ -89,18 +95,24 @@ fn there_are_plenty_and_every_key_is_its_own() {
 #[test]
 fn every_panel_fits_and_nothing_overlaps() {
     let mut tight = vec![];
-    for d in all() {
-        let f = face(d);
+    for (d, f, behind) in all().iter().flat_map(|d| [(d, Some(face(d)), false), (d, oz_rack::face::back(d), true)]).filter_map(|(d, f, b)| Some((d, f?, b))) {
         let c = d.counts();
         if d.form == Form::Module {
             assert_eq!(f.h, ROWS, "{}", d.key);
             assert!(f.w <= 16.0, "{} is {} cells wide", d.key, f.w);
-        } else if let Form::Deck { h, .. } = d.form
-            && (f.h > h + 0.01 || f.w < 0.5) { tight.push((d.key, f.h, h)) }
+        } else if let Form::Deck { h, .. } = d.form {
+            if f.h > h + 0.01 || f.w < 0.5 { tight.push((d.key, f.h, h)) }
+        } else if let Form::Unit { u } = d.form {
+            let h = u as f32 * oz_rack::face::UNIT_H;
+            let over = f.places.iter().map(|p| p.x + p.w * 0.5).fold(0.0, f32::max);
+            if f.h > h + 0.01 { tight.push((d.key, f.h, h)) }
+            assert!(over < f.w, "{} is too full", d.key);
+        }
         let jacks = f.places.iter().filter(|p| matches!(p.ctl, Ctl::In(_) | Ctl::Out(_))).count();
-        assert_eq!(jacks, c.ins.len() + c.outs.len(), "{}", d.key);
+        let here = behind || !oz_rack::face::plugs_behind(d);
+        assert_eq!(jacks, if here { c.ins.len() + c.outs.len() } else { 0 }, "{}", d.key);
         for (n, a) in f.places.iter().enumerate() {
-            assert!(a.x - a.w / 2.0 > -0.01 && a.x + a.w / 2.0 < f.w + 0.01 && a.y - a.h / 2.0 > 0.6 && a.y + a.h / 2.0 < f.h + 0.01, "{}: {:?} hangs over the edge of {}x{}", d.key, a, f.w, f.h);
+            assert!(a.x - a.w / 2.0 > -0.01 && a.x + a.w / 2.0 < f.w + 0.01 && a.y - a.h / 2.0 > if matches!(d.form, Form::Unit { .. }) { -0.01 } else { 0.6 } && a.y + a.h / 2.0 < f.h + 0.01, "{}: {:?} hangs over the edge of {}x{}", d.key, a, f.w, f.h);
             for b in &f.places[n + 1..] {
                 assert!((a.x - b.x).abs() > (a.w + b.w) / 2.0 - 0.02 || (a.y - b.y).abs() > (a.h + b.h) / 2.0 - 0.02, "{}: {:?} lies over {:?}", d.key, a, b);
             }
@@ -119,7 +131,8 @@ fn every_module_does_something_as_it_comes() {
         let mut p = defaults(d);
         if d.key == "slew" { p.fill(0.002) }
         if d.key == "turntable" { p[0] = 1.0 }
-        if d.key == "beatbox" { p[0] = 1.0 }
+        if ["beatbox", "crunchbox"].contains(&d.key) { p[0] = 1.0 }
+        if d.key == "boomer" { p[16] = 1.0 }
         if d.key == "trig16" { p[0] = 1.0 }
         if d.key == "looper" || d.key == "p_loop" { p[0] = 1.0 }
         let mut best = 0.0f32;
@@ -131,7 +144,8 @@ fn every_module_does_something_as_it_comes() {
             // Some wait for a hand on a knob or a recording: give them that.
             let turned: Vec<f32> = d.counts().params.iter().map(|p| if p.held { 0.0 } else { p.value(0.8) }).collect();
             let rec = d.counts().params.iter().position(|p| p.name.starts_with("REC"));
-            for held in [None, rec] {
+            let play = d.counts().params.iter().position(|p| p.name.starts_with("PLAY"));
+            for held in [None, rec, play] {
                 let mut p = turned.clone();
                 if let Some(r) = held { p[r] = 1.0 }
                 best = run(d, &p, 3000, every & 1, music(d), tune).0.iter().fold(best, |m, v| m.max(*v));
@@ -185,6 +199,15 @@ impl Bench {
     fn set(&mut self, id: u32, name: &str, value: f32) {
         let index = self.patch.def(id).unwrap().counts().params.iter().position(|p| p.name == name).unwrap();
         self.engine.apply(Cmd::Param { slot: self.patch.slot(id).unwrap(), index, value });
+    }
+    fn insert(&mut self, machine: u32, tape: Option<u32>) {
+        let cmd = self.patch.insert(machine, 0, tape).unwrap();
+        self.engine.apply(cmd);
+    }
+    fn press(&mut self, id: u32, name: &str) {
+        self.set(id, name, 1.0);
+        self.play(0.02);
+        self.set(id, name, 0.0);
     }
     fn play(&mut self, seconds: f32) -> Vec<f32> {
         let mut out = vec![0.0; (seconds * SR) as usize * 2];
@@ -298,11 +321,8 @@ fn tape_plays_back_what_it_recorded() {
     b.plug((1, 0), (2, 0));
     b.plug((2, 0), (3, 0));
     b.engine.apply(Cmd::Phones(b.patch.slot(3)));
-    let press = |b: &mut Bench, name: &str| {
-        b.set(2, name, 1.0);
-        b.play(0.02);
-        b.set(2, name, 0.0);
-    };
+    b.insert(2, Some(9));
+    let press = |b: &mut Bench, name: &str| b.press(2, name);
     press(&mut b, "REC");
     b.play(1.5);
     press(&mut b, "STOP");
@@ -314,7 +334,51 @@ fn tape_plays_back_what_it_recorded() {
     press(&mut b, "PLAY");
     b.play(0.5);
     assert!(rms(&b.play(0.4)) > 0.1, "nothing on the tape");
-    assert!(b.patch.reel(2).unwrap().copy(0).len() > 60_000);
+    assert!(b.patch.reel(9).unwrap().copy(0).len() > 60_000);
+}
+
+/// Recorded in one machine, taken out, played in every other one that takes a cassette.
+#[test]
+fn a_cassette_plays_wherever_it_is_put() {
+    let mut b = Bench::new();
+    b.add(1, "vco");
+    b.add(2, "cassette");
+    b.plug((1, 0), (2, 0));
+    b.press(2, "REC");
+    b.play(0.3);
+    assert!(b.patch.reel(9).is_none(), "nothing to record on");
+    b.insert(2, Some(9));
+    b.press(2, "REC");
+    b.play(1.5);
+    b.press(2, "STOP");
+    b.insert(2, None);
+    let long = b.patch.reel(9).unwrap().copy(0).len();
+    assert!((60_000..90_000).contains(&long), "{long}");
+    b.add(3, "phones");
+    b.engine.apply(Cmd::Phones(b.patch.slot(3)));
+    let mut heard = 0;
+    for d in all().iter().filter(|d| d.counts().wells > 0) {
+        b.add(4, d.key);
+        let left = d.counts().outs.iter().position(|n| *n == "LEFT").unwrap() as u8;
+        b.plug((4, left), (3, 0));
+        assert!(rms(&b.play(0.4)) < 0.01, "{} hums", d.key);
+        b.insert(4, Some(9));
+        assert!(rms(&b.play(0.2)) < 0.01, "{} starts by itself", d.key);
+        if let Some(p) = d.counts().params.iter().find(|p| p.name.starts_with("PLAY")) { b.press(4, &p.name) } else { b.engine.apply(Cmd::Note { slot: b.patch.slot(4).unwrap(), note: Note { note: 60, on: true, vel: 1.0 } }); }
+        b.play(0.3);
+        assert!(rms(&b.play(0.3)) > 0.02, "{} plays nothing", d.key);
+        let sound = b.play(0.3);
+        b.insert(4, None);
+        let after = b.play(0.4);
+        let (a, s) = (sharpest(&after), sharpest(&sound));
+        assert!(a < s * 30.0 + 0.01, "{} clicks when its tape goes: {a} against {s}", d.key);
+        let gone = b.patch.remove(4).unwrap();
+        b.replan();
+        b.engine.apply(gone);
+        b.play(0.3);
+        heard += 1;
+    }
+    assert!(heard >= 6, "{heard}");
 }
 
 #[test]
@@ -388,5 +452,20 @@ fn recorders_give_back_what_they_were_told() {
             b.set(2, "PLAY", 1.0);
         }
         assert!(rms(&b.play(0.6)) > 0.01, "{key}");
+    }
+}
+
+/// Not a test of anything but a table to look at: how loud everything new is as it comes.
+#[test]
+#[ignore]
+fn loudness_table() {
+    for d in all().iter().filter(|d| !matches!(d.form, Form::Module)) {
+        let c = d.counts();
+        let mut p = defaults(d);
+        for (n, q) in c.params.iter().enumerate() { if q.name.starts_with("KICK ") && (q.name.ends_with(" 1") || q.name.ends_with(" 9")) { p[n] = 1.0 } }
+        let every = if c.ins.is_empty() { 0 } else { 1 };
+        let start = std::time::Instant::now();
+        let (peak, air, _) = run(d, &p, 6000, every, music(d), tune);
+        println!("{:12} {:5.1}% air {air:4.2} peaks {:?}", d.key, start.elapsed().as_secs_f32() / 2.0 * 100.0, peak.iter().take(4).map(|v| (v * 10.0).round() / 10.0).collect::<Vec<_>>());
     }
 }

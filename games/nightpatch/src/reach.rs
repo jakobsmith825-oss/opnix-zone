@@ -3,6 +3,7 @@
 
 use crate::{
     build::{self, DRUMKIT},
+    cords,
     panel::{key_under, knob_mid, on_panel, pad_under},
     studio::{Id, Place, Studio},
     things::{CELL, DECK_CELL, Item, On, What, find},
@@ -11,7 +12,7 @@ use bevy::prelude::*;
 use oz_rack::{
     Ctl,
     def::Counts,
-    face::{Face, Spot, face},
+    face::{Face, Spot, back, face},
     modules,
 };
 use std::sync::OnceLock;
@@ -20,6 +21,12 @@ use std::sync::OnceLock;
 pub fn faces() -> &'static [Face] {
     static ALL: OnceLock<Vec<Face>> = OnceLock::new();
     ALL.get_or_init(|| modules::all().iter().map(face).collect())
+}
+
+/// The backs of those that have their jacks there.
+pub fn backs() -> &'static [Option<Face>] {
+    static ALL: OnceLock<Vec<Option<Face>>> = OnceLock::new();
+    ALL.get_or_init(|| modules::all().iter().map(back).collect())
 }
 
 /// Every module's settings and jacks, counted once.
@@ -43,7 +50,17 @@ pub fn place_of(studio: &Studio, key: &str, place: &Place) -> Option<Transform> 
         Place::Room { at, yaw } => Some(stand(at, yaw)),
         Place::Rack { rack, row, x } => {
             let r = studio.things.get(&rack)?;
+            let holder = find(&r.key)?;
+            if key == "tape" {
+                // Lying in the machine's well.
+                let p = panel(studio, rack)?;
+                let well = p.face().places.iter().find(|q| q.spot == Spot::Well(x as usize))?;
+                return Some(Transform { translation: p.point(well.x, well.y) + p.out() * 0.001, rotation: p.at.rotation * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), ..default() });
+            }
             let Place::Room { at, yaw } = r.place else { return None };
+            if let What::Bay { .. } = holder.what {
+                return Some(stand(at, yaw) * build::in_bay(holder, row, crate::studio::units_of(key)?));
+            }
             let wide = faces()[find(key)?.module()?].w;
             Some(stand(at, yaw) * build::in_rack(find(&r.key)?, row, x as f32, wide))
         }
@@ -57,11 +74,16 @@ pub struct Panel {
     pub module: usize,
     pub at: Transform,
     pub cell: f32,
+    /// This is its back.
+    pub back: bool,
 }
 
 impl Panel {
     pub fn face(&self) -> &'static Face {
-        &faces()[self.module]
+        match &backs()[self.module] {
+            Some(b) if self.back => b,
+            _ => &faces()[self.module],
+        }
     }
     pub fn point(&self, x: f32, y: f32) -> Vec3 {
         self.at.transform_point(on_panel(self.face(), x, y, self.cell))
@@ -76,18 +98,34 @@ pub fn panel(studio: &Studio, id: Id) -> Option<Panel> {
     let item = find(&t.key)?;
     let base = place(studio, id)?;
     match item.what {
-        What::Module(module) => Some(Panel { id, module, at: base, cell: CELL }),
+        What::Module(module) => Some(Panel { id, module, at: base, cell: CELL, back: false }),
+        What::Unit(module) => Some(Panel { id, module, at: base, cell: DECK_CELL, back: false }),
         What::Gear(module) => {
             let f = &faces()[module];
-            Some(Panel { id, module, at: base * build::panel_of(item, f.w, f.h), cell: DECK_CELL })
+            Some(Panel { id, module, at: base * build::panel_of(item, f.w, f.h), cell: DECK_CELL, back: false })
         }
         _ => None,
     }
 }
 
+/// How deep a wide unit is, front to back.
+pub const DEEP: f32 = 0.3;
+
+/// The side of a wide unit with the plugs in it.
+pub fn behind(p: &Panel) -> Option<Panel> {
+    backs()[p.module].as_ref()?;
+    Some(Panel { at: p.at * Transform::from_xyz(0.0, 0.0, -DEEP).with_rotation(Quat::from_rotation_y(std::f32::consts::PI)), back: true, ..*p })
+}
+
+/// The side of a thing that has this on it.
+fn side(studio: &Studio, id: Id, spot: Spot) -> Option<Panel> {
+    let p = panel(studio, id)?;
+    if matches!(spot, Spot::In(_) | Spot::Out(_)) { behind(&p).or(Some(p)) } else { Some(p) }
+}
+
 /// A jack's mouth, and the way out of it.
 pub fn jack(studio: &Studio, id: Id, spot: Spot) -> Option<(Vec3, Vec3)> {
-    let p = panel(studio, id)?;
+    let p = side(studio, id, spot)?;
     let place = p.face().places.iter().find(|q| q.spot == spot)?;
     let (x, y) = knob_mid(place);
     Some((p.point(x, y), p.out()))
@@ -102,13 +140,27 @@ pub enum Hit {
     Key { id: Id, note: u8, vel: f32 },
     /// The thing itself.
     Body { id: Id },
+    /// A cable, by its input, and whether that end is the nearer one.
+    Cable { to: (Id, u8), near: bool },
 }
 
 impl Hit {
     pub fn id(&self) -> Id {
         match self {
-            Hit::Spot { id, .. } | Hit::Key { id, .. } | Hit::Body { id } => *id,
+            Hit::Spot { id, .. } | Hit::Key { id, .. } | Hit::Body { id } | Hit::Cable { to: (id, _), .. } => *id,
         }
+    }
+}
+
+/// The box round a thing, seen from where it stands.
+pub fn box_of(item: &Item) -> (Vec3, Vec3) {
+    let [w, h, deep] = item.size;
+    match (item.what, item.on) {
+        (What::Module(_), _) => (Vec3::new(-w * 0.5, -h * 0.5, -0.1), Vec3::new(w * 0.5, h * 0.5, 0.0)),
+        (What::Unit(_), _) => (Vec3::new(-w * 0.5, -h * 0.5, -DEEP), Vec3::new(w * 0.5, h * 0.5, 0.0)),
+        (_, On::Floor) => (Vec3::new(-w * 0.5, 0.0, -deep * 0.5), Vec3::new(w * 0.5, h, deep * 0.5)),
+        (_, On::Ceiling) => (Vec3::new(-w * 0.5, -h, -deep * 0.5), Vec3::new(w * 0.5, 0.0, deep * 0.5)),
+        (_, On::Wall) => (Vec3::new(-w * 0.5, -h * 0.5, 0.0), Vec3::new(w * 0.5, h * 0.5, deep)),
     }
 }
 
@@ -116,13 +168,7 @@ impl Hit {
 pub fn box_hit(place: &Transform, item: &Item, from: Vec3, dir: Vec3) -> Option<(f32, Vec3)> {
     let back = place.compute_affine().inverse();
     let (o, d) = (back.transform_point3(from), back.transform_vector3(dir));
-    let [w, h, deep] = item.size;
-    let (lo, hi) = match (item.what, item.on) {
-        (What::Module(_), _) => (Vec3::new(-w * 0.5, -h * 0.5, -0.1), Vec3::new(w * 0.5, h * 0.5, 0.0)),
-        (_, On::Floor) => (Vec3::new(-w * 0.5, 0.0, -deep * 0.5), Vec3::new(w * 0.5, h, deep * 0.5)),
-        (_, On::Ceiling) => (Vec3::new(-w * 0.5, -h, -deep * 0.5), Vec3::new(w * 0.5, 0.0, deep * 0.5)),
-        (_, On::Wall) => (Vec3::new(-w * 0.5, -h * 0.5, 0.0), Vec3::new(w * 0.5, h * 0.5, deep)),
-    };
+    let (lo, hi) = box_of(item);
     let (mut near, mut far, mut side) = (0.0f32, f32::MAX, Vec3::Y);
     for n in 0..3 {
         if d[n].abs() < 1e-7 {
@@ -151,16 +197,23 @@ pub fn box_hit(place: &Transform, item: &Item, from: Vec3, dir: Vec3) -> Option<
 pub struct Reach {
     pub panels: Vec<Panel>,
     pub bodies: Vec<(Id, Transform, &'static Item)>,
+    /// The cables that can be seen, as they lie, each by its input.
+    pub cords: Vec<((Id, u8), Vec<Vec3>)>,
 }
 
 impl Reach {
     pub fn update(&mut self, studio: &Studio) {
-        self.panels = studio.things.keys().filter_map(|id| panel(studio, *id)).collect();
+        self.panels = studio.things.keys().filter_map(|id| panel(studio, *id)).flat_map(|p| [Some(p), behind(&p)]).flatten().collect();
         self.bodies = studio.things.iter().filter_map(|(id, t)| Some((*id, place(studio, *id)?, find(&t.key)?))).collect();
     }
 
     pub fn panel(&self, id: Id) -> Option<&Panel> {
         self.panels.iter().find(|p| p.id == id)
+    }
+
+    /// The side with this on it.
+    pub fn side(&self, id: Id, spot: Spot) -> Option<&Panel> {
+        self.panels.iter().find(|p| p.id == id && p.face().places.iter().any(|q| q.spot == spot))
     }
 
     /// What is under the eye within `far` metres. `jacks`: a cable is in hand and wants one;
@@ -176,7 +229,8 @@ impl Reach {
                     _ if item.key == "drumkit" => 9.0,
                     // Its keys are well inside.
                     _ if item.key == "piano" => 0.6,
-                    What::Rack { .. } => 0.35,
+                    What::Rack { .. } | What::Bay { .. } => 0.35,
+                    _ if crate::loud::airy(item.key) => 0.5,
                     _ => 0.02,
                 };
                 take(t + slack, Hit::Body { id: *id });
@@ -234,6 +288,17 @@ impl Reach {
                 _ => take(t, Hit::Spot { id: p.id, spot: place.spot, u, v }),
             }
         }
+        // A cable in the air, unless something with a use is right under the eye.
+        if !jacks && !matches!(best, Some((_, Hit::Spot { .. } | Hit::Key { .. }))) {
+            let most = best.map_or(far, |b| b.0 + 0.04);
+            let cord = self.cords.iter().filter_map(|(to, line)| {
+                let (t, miss, along) = cords::near(line, from, dir)?;
+                (t < most && miss < 0.007 + t * 0.006).then_some((miss, t, *to, along))
+            });
+            if let Some((_, t, to, along)) = cord.min_by(|a, b| a.0.total_cmp(&b.0)) {
+                best = Some((t, Hit::Cable { to, near: along > 0.5 }));
+            }
+        }
         best
     }
 }
@@ -250,6 +315,10 @@ mod tests {
         for (id, key) in [(2, "vco"), (3, "ladder")] {
             let place = s.slot(key, 1, 1, 6, None).unwrap();
             assert!(s.apply(&Op::Add { id, thing: Thing::new(key, place) }));
+        }
+        assert!(s.apply(&Op::Add { id: 8, thing: Thing::new("bay_low", at(-4.0)) }));
+        for (id, key, row) in [(9, "u_bus", 0), (10, "x_hall", 3), (11, "u_bay", 6)] {
+            assert!(s.apply(&Op::Add { id, thing: Thing::new(key, Place::Rack { rack: 8, row, x: 0 }) }));
         }
         for (id, key, x) in [(4, "keys", 2.5), (5, "monitor", -2.5), (6, "drumkit", 3.4), (7, "desk_mid", -1.0)] {
             assert!(s.apply(&Op::Add { id, thing: Thing::new(key, at(x)) }), "{key}");

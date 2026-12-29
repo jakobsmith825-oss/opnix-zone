@@ -30,11 +30,11 @@ use oz_input::{
 use std::collections::HashMap;
 
 /// Keys that can be put somewhere else, and what they do.
-pub const KEYS: [(KeyCode, &str); 26] = {
+pub const KEYS: [(KeyCode, &str); 27] = {
     use KeyCode::*;
     [
         (KeyW, "WALK FORWARD"), (KeyS, "WALK BACK"), (KeyA, "WALK LEFT"), (KeyD, "WALK RIGHT"), (ShiftLeft, "RUN, FINER"), (Space, "JUMP"), (KeyC, "CROUCH"),
-        (KeyE, "USE, SIT"), (KeyF, "PLAY AN INSTRUMENT"), (KeyB, "CATALOGUE"), (KeyG, "MOVE A THING"), (KeyN, "ONE MORE"), (KeyV, "COLOUR"), (KeyX, "TAKE AWAY"),
+        (KeyE, "USE, SIT"), (KeyF, "PLAY AN INSTRUMENT"), (KeyB, "CATALOGUE"), (KeyG, "MOVE A THING"), (KeyN, "ONE MORE"), (KeyV, "COLOUR"), (KeyX, "TAKE AWAY"), (KeyK, "TURN IT ROUND"),
         (KeyP, "PLAY AND STOP"), (KeyR, "RECORD"), (BracketLeft, "SLOWER"), (BracketRight, "FASTER"), (KeyM, "LINK A MIDI KNOB"),
         (KeyH, "HEADPHONES"), (KeyL, "CABLES"), (KeyT, "TALK"), (KeyQ, "POINT"), (Tab, "POINTER"), (F5, "SEE YOURSELF"), (F2, "PHOTO"),
     ]
@@ -132,6 +132,7 @@ pub fn outs(b: G, way: Way, more: bool, sharp: bool) -> Vec<Out> {
             G::East => vec![right],
             G::North | G::West => vec![Key(KeyV)],
             G::LeftTrigger2 | G::LeftThumb => vec![Key(ShiftLeft)],
+            G::RightThumb => vec![Key(KeyK)],
             _ => vec![],
         },
         Way::Knob => match b {
@@ -151,7 +152,8 @@ pub fn outs(b: G, way: Way, more: bool, sharp: bool) -> Vec<Out> {
             (G::DPadRight, true) => vec![Key(KeyL)],
             (G::Select, true) => vec![Key(KeyT)],
             (G::LeftThumb, true) => vec![Key(Space)],
-            (G::RightThumb, true) => vec![Key(F5)],
+            (G::RightThumb, true) => vec![Key(KeyK)],
+            (G::Start, true) => vec![Key(F5)],
             (G::South | G::RightTrigger2, _) => vec![left],
             (G::West, _) => vec![Key(KeyE)],
             (G::North, _) => vec![Key(KeyB)],
@@ -212,6 +214,7 @@ impl Pad {
             "L" => more(G::DPadRight),
             "T" => more(G::Select),
             "M" => more(G::RightTrigger),
+            "K" => more(G::RightThumb),
             "SHIFT" => self.label(G::LeftTrigger2).into(),
             "CLICK" => self.label(G::South).into(),
             "RIGHT CLICK" => self.label(G::East).into(),
@@ -231,6 +234,7 @@ impl Pad {
                     "DRAG OR WHEEL" if pad => return format!("HOLD {a} AND PUSH THE RIGHT STICK"),
                     "HOLD" | "HOLD AND MOVE: PLAY" if pad => return part.replacen("HOLD", &format!("HOLD {a}"), 1),
                     "CLICK" if pad => return a.into(),
+                    "K: TURN IT ROUND" if pad && holding => return format!("{}: TURN IT ROUND", self.label(G::RightThumb)),
                     "V: COLOUR" if pad && holding => return format!("{}: COLOUR", self.label(G::North)),
                     _ if pad && part.starts_with("(OR PLUG") => return part.into(),
                     _ => {}

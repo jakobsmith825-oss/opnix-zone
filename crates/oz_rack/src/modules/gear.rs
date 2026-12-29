@@ -1,8 +1,6 @@
-//! What the sound goes through on its way out: desks, tape, loudspeakers, headphones; and pedals
-//! for the floor.
+//! What the sound goes through on its way out: desks, loudspeakers, headphones.
 
 use super::kit::*;
-use crate::reel::Reel;
 
 /// A cabinet's own voice: `low` and `high` are where it gives up.
 fn cabinet(mk: &Make, low: f32, high: f32, bump: f32, loud: f32) -> Run {
@@ -34,12 +32,22 @@ pub fn all() -> Vec<Def> {
     }
     desk.extend([led("L", Tint::Amber), led("R", Tint::Amber)]);
 
-    let mut four: Vec<Ctl> = vec![Ctl::Screen(Show::Tape), led("REC", Tint::Red), led("PLAY", Tint::Green), inp("IN 1"), inp("IN 2"), inp("IN 3"), inp("IN 4"), out("1"), out("2"), out("3"), out("4"), out("LEFT"), out("RIGHT")];
-    four.extend([push("REC"), push("PLAY"), push("STOP"), push("REWIND"), push("BACK 10"), tog("ARM 1", true), tog("ARM 2", false), tog("ARM 3", false), tog("ARM 4", false), tog("WITH CLOCK", false)]);
-    four.extend([amt("LEVEL 1", 0.8), amt("LEVEL 2", 0.8), amt("LEVEL 3", 0.8), amt("LEVEL 4", 0.8), att("PAN 1", 0.0), att("PAN 2", 0.0), att("PAN 3", 0.0), att("PAN 4", 0.0), knob("SPEED", 0.5, 2.0, 1.0), amt("WARMTH", 0.35), amt("WOBBLE", 0.15)]);
+    // The big one: every channel in, its knobs, three buttons and a fader.
+    let mut big: Vec<Ctl> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"].into_iter().map(inp).collect();
+    big.extend(["RET 1 L", "RET 1 R", "RET 2 L", "RET 2 R", "KEY"].map(inp));
+    big.extend(["LEFT", "RIGHT", "AUX 1", "AUX 2", "SUB L", "SUB R", "PHONE L", "PHONE R"].map(out));
+    let db = |name, def| knob(name, -15.0, 15.0, def).unit("dB");
+    let fader = |name, def| Ctl::Slider { name, min: 0.0, max: 1.2, def, unit: "%" };
+    for _ in 0..24 {
+        big.extend([knob("GAIN", -20.0, 30.0, 0.0).unit("dB"), db("HIGH", 0.0), db("MID", 0.0), freq("AT", 200.0, 6000.0, 1000.0), db("LOW", 0.0), amt("AUX 1", 0.0), amt("AUX 2", 0.0), att("PAN", 0.0), tog("MUTE", false), tog("SOLO", false), tog("SUB", false), fader("LEVEL", 0.75)]);
+    }
+    big.extend([knob("GLUE", -36.0, 6.0, 6.0).unit("dB"), amt("SUB GLUE", 0.0), amt("RET 1", 0.8), amt("RET 2", 0.8), amt("PHONES", 0.6), tog("DIM", false), fader("SUB", 0.8), fader("MASTER", 0.8)]);
+    big.extend((0..24).map(|_| led("", Tint::Green)));
+    big.extend([led("L", Tint::Amber), led("R", Tint::Amber), led("GLUE", Tint::Red)]);
+    big.push(Ctl::Screen(Show::Needles));
 
     let speaker = |key, name, help, make| def(key, name, Speaker, help, &[led("LEVEL", Tint::Blue), knob("LEVEL", 0.0, 1.5, 0.8), inp("IN"), out("THRU")], make);
-    let mut list = vec![
+    vec![
         def("desk", "MIXING DESK", Mix, "Eight channels with tone, a send, a place left to right and a fader. LEFT and RIGHT go to the speakers, SEND to an effect that comes back in BACK.", &desk, |mk| {
             let sr = mk.sr;
             let (mut f, mut g, mut v, mut m) = ([[Svf::default(); 2]; 8], [One(0.0); 8], [0.0f32; 10], One(0.0));
@@ -68,72 +76,66 @@ pub fn all() -> Vec<Def> {
                 for n in 0..10 { io.leds[n] = v[n].sqrt().min(1.0) }
             })
         }).strips(8).deck(12.4, 10.6),
-        def("fourtrack", "FOUR-TRACK TAPE", Mix, "ARM the tracks you want, press REC and play. Four minutes, four tracks, and you can always play along with what is there. SPEED bends time; STOP slows the reels like real ones.", &four, |mk| {
-            let (sr, reel) = (mk.sr, mk.reel.clone().unwrap_or_else(|| Reel::new(4, 1.0, mk.sr).into()));
-            let (mut e, mut arm, mut wow, mut flut, mut n, mut lp, mut v) = ([Edge::default(); 6], [One(0.0); 4], Phase(0.0), Phase(0.0), Noise::new(mk.seed), [One(0.0); 4], [0.0f32; 4]);
-            let mut last = usize::MAX;
-            // mem: 0 (0 stopped, 1 playing, 2 recording, 3 rewinding), 1 place in frames, 2 speed now
+        def("console", "BIG MIXING DESK", Mix, "Twenty-four channels, each with gain, three bands, two sends, SOLO, MUTE and a long fader. SUB gathers channels under one fader; GLUE is a compressor over everything, and a kick in KEY makes it breathe. Sit down at this one.", &big, |mk| {
+            let sr = mk.sr;
+            const N: usize = 24;
+            const P: usize = 12;
+            let (mut f, mut g, mut v, mut m) = ([[Svf::default(); 3]; N], [[One(0.0); 2]; N], [0.0f32; N + 2], [One(0.0); 5]);
+            let (mut glue, mut subg, mut slow) = (super::units::Hold::default(), super::units::Hold::default(), [One(0.0); 2]);
+            let (gh, gl, k) = (svf_g(5200.0, sr), svf_g(130.0, sr), glide(0.006, sr));
+            let (at, rel, vu) = (glide(0.01, sr), glide(0.25, sr), glide(0.13, sr));
             Box::new(move |io| {
-                let k = pole(15_000.0 - 8000.0 * io.p[19], sr);
-                let clock = io.on(9);
+                use super::units::{gain, level, needle};
+                let q = N * P;
+                let solo = (0..N).any(|n| io.on(n * P + 9));
+                // (Channels nobody uses cost nothing.)
+                let live: [bool; N] = std::array::from_fn(|n| io.has(n) || v[n] > 1e-5);
+                struct Ch { gain: f32, hi: f32, mid: f32, at: f32, lo: f32, l: f32, r: f32 }
+                let ch: [Ch; N] = std::array::from_fn(|n| { let p = &io.p[n * P..]; let a = (p[7] + 1.0) * PI * 0.25; Ch { gain: gain(p[0]), hi: gain(p[1]) - 1.0, mid: gain(p[2]) - 1.0, at: svf_g(p[3], sr), lo: gain(p[4]) - 1.0, l: a.cos() * 1.4, r: a.sin() * 1.4 } });
                 for s in 0..BLOCK {
-                    let press: [bool; 5] = std::array::from_fn(|b| e[b].rise(io.p[b] * 5.0));
-                    let mut st = io.mem[0] as u8;
-                    if press[0] { st = if st == 2 { 1 } else { 2 } }
-                    if press[1] { st = 1 }
-                    if press[2] { st = 0 }
-                    if press[3] { st = 3 }
-                    if press[4] { io.mem[1] = (io.mem[1] - 10.0 * sr as f64).max(0.0) }
-                    if clock {
-                        let was = e[5].high();
-                        if e[5].rise(if io.beat.playing { 8.0 } else { 0.0 }) { if st != 2 { st = 1 } io.mem[1] = io.beat_at(s) * 60.0 / io.beat.bpm as f64 * sr as f64 }
-                        if was && !e[5].high() && st != 3 { st = 0 }
+                    let (mut main, mut sub, mut aux) = ([0.0f32; 2], [0.0f32; 2], [0.0f32; 2]);
+                    for n in 0..N {
+                        if !live[n] { continue }
+                        let (c, p) = (&ch[n], &io.p[n * P..]);
+                        let x = io.i(n, s) * c.gain;
+                        let x = x + f[n][0].run(x, gh, 1.4).hp * c.hi + f[n][1].run(x, c.at, 1.2).bp * 1.2 * c.mid + f[n][2].run(x, gl, 1.4).lp * c.lo;
+                        let open = p[8] < 0.5 && (!solo || p[9] > 0.5);
+                        let y = x * g[n][0].lp(if open { p[11] * p[11] * 1.5 } else { 0.0 }, k);
+                        let to = g[n][1].lp(p[10], k);
+                        v[n] = (y.abs() * 0.2).max(v[n] * 0.9997);
+                        aux[0] += y * p[5];
+                        aux[1] += y * p[6];
+                        let (l, r) = (y * c.l, y * c.r);
+                        sub[0] += l * to;
+                        sub[1] += r * to;
+                        main[0] += l * (1.0 - to);
+                        main[1] += r * (1.0 - to);
                     }
-                    let want = match st { 0 => 0.0, 3 => -18.0, _ => io.p[18] } as f64;
-                    io.mem[2] += (want - io.mem[2]) * if st == 0 { 7.0 } else { 14.0 } / sr as f64;
-                    if io.mem[2].abs() < 1e-3 && st == 0 { io.mem[2] = 0.0 }
-                    let speed = io.mem[2] as f32;
-                    let shake = if st == 2 { 0.0 } else { io.p[20] * io.p[20] };
-                    wow.step(0.8 / sr);
-                    flut.step(7.1 / sr);
-                    let pos = io.mem[1] + ((wow.sin() * 90.0 + flut.sin() * 7.0) * shake * speed.clamp(-1.0, 1.0)) as f64;
-                    let (mut l, mut r) = (0.0, 0.0);
-                    let roll = speed.abs().min(1.0);
-                    let at = io.mem[1] as usize;
-                    for t in 0..4 {
-                        let mut y = if roll > 0.0 { reel.at(t, pos.max(0.0)) } else { 0.0 } * roll;
-                        y = lp[t].lp(y + n.next() * 0.004 * roll * io.p[19], k);
-                        let rec = arm[t].lp((st == 2 && io.on(5 + t)) as u8 as f32, 0.004);
-                        let x = io.i(t, s);
-                        if rec > 1e-3 && at != last {
-                            let warm = 1.0 + io.p[19] * 1.6;
-                            let hot = soft(x * 0.13 * warm) / (0.13 * warm);
-                            reel.put(t, at, mix(reel.get(t, at), hot, rec));
-                        }
-                        // Armed tracks let you hear what you play.
-                        let heard = if io.on(5 + t) { mix(y, x, rec.max(if st == 0 { 1.0 } else { rec })) } else { y };
-                        v[t] = (heard.abs() * 0.2).max(v[t] * 0.9997);
-                        io.o(t, s, heard);
-                        let a = (io.p[14 + t] + 1.0) * PI * 0.25;
-                        l += heard * io.p[10 + t] * a.cos() * 1.4;
-                        r += heard * io.p[10 + t] * a.sin() * 1.4;
+                    for c in 0..2 { main[c] += io.or(24 + c, s, io.i(24, s)) * io.p[q + 2] + io.or(26 + c, s, io.i(26, s)) * io.p[q + 3] }
+                    let sd = subg.run(level(sub[0].abs().max(sub[1].abs())), -4.0 - io.p[q + 1] * 26.0, 1.0 + io.p[q + 1] * 5.0, 5.0, at, rel);
+                    let a = m[0].lp(io.p[q + 6] * io.p[q + 6] * 1.3, k) * gain(sd + io.p[q + 1] * 7.0);
+                    for c in 0..2 { sub[c] *= a; main[c] += sub[c] }
+                    let hear = if io.has(28) { io.i(28, s) } else { main[0].abs().max(main[1].abs()) };
+                    let d = glue.run(level(hear), io.p[q], 3.0, 5.0, at, rel);
+                    let a = m[1].lp(io.p[q + 7] * io.p[q + 7] * 1.3, k) * gain(d);
+                    let dim = m[2].lp(if io.on(q + 5) { 0.12 } else { 1.0 }, k);
+                    for c in 0..2 {
+                        let y = main[c] * a;
+                        // (Iron at the end of it: loud things round off instead of breaking.)
+                        let y = soft(y * 0.09) / 0.09;
+                        v[N + c] = (y.abs() * 0.2).max(v[N + c] * 0.9997);
+                        slow[c].lp(y.abs(), vu);
+                        io.o(c, s, y * dim);
+                        io.o(2 + c, s, aux[c]);
+                        io.o(4 + c, s, sub[c]);
+                        io.o(6 + c, s, y * io.p[q + 4] * io.p[q + 4] * 2.0);
                     }
-                    last = at;
-                    io.o(4, s, l);
-                    io.o(5, s, r);
-                    io.mem[1] += io.mem[2];
-                    if io.mem[1] <= 0.0 { io.mem[1] = 0.0; if st == 3 { st = 0; io.mem[2] = 0.0 } }
-                    if io.mem[1] >= reel.frames as f64 - 2.0 { io.mem[1] = reel.frames as f64 - 2.0; st = 0 }
-                    io.mem[0] = st as f64;
+                    if s == 0 { io.led(26, -d / 8.0) }
                 }
-                io.leds[0] = (io.mem[0] == 2.0) as u8 as f32;
-                io.leds[1] = (io.mem[0] == 1.0 || io.mem[0] == 2.0) as u8 as f32;
-                io.screen[0] = (io.mem[1] / sr as f64) as f32;
-                io.screen[1] = reel.frames as f32 / sr;
-                io.screen[2] = io.mem[0] as f32;
-                for t in 0..4 { io.screen[3 + t] = v[t].sqrt().min(1.0) }
+                for n in 0..N + 2 { io.leds[n] = v[n].sqrt().min(1.0) }
+                for c in 0..2 { io.screen[c] = needle(level(slow[c].0 * 1.6)) }
             })
-        }).tape(4, 240.0).deck(12.4, 10.2),
+        }).strips(24).deck(30.6, 16.6),
         def("master", "MASTER RECORDER", Mix, "Writes what goes in to a WAV file on your own computer while REC is on. This is how a night's work leaves the studio.", &[
             BARS, led("REC", Tint::Red), tog("REC", false), knob("LEVEL", 0.0, 2.0, 1.0), inp("LEFT"), inp("RIGHT"), out("LEFT"), out("RIGHT"),
         ], |_| {
@@ -194,35 +196,8 @@ pub fn all() -> Vec<Def> {
                 io.leds[0] = 0.5 + io.p[0] * 0.5;
             })
         }).deck(7.4, 3.4),
-        def("boombox", "BOOM BOX", Speaker, "Two small speakers and a handle. Sounds like a kitchen in summer.", &[
-            led("L", Tint::Green), led("R", Tint::Red), knob("LEVEL", 0.0, 1.5, 0.8), amt("BASS", 0.5), inp("LEFT"), inp("RIGHT"),
-        ], |mk| {
-            let sr = mk.sr;
-            let (mut a, mut b, mut c, mut v) = (Svf::default(), Svf::default(), Svf::default(), [0.0f32; 2]);
-            let (gl, gh, gb) = (svf_g(120.0, sr), svf_g(9500.0, sr), svf_g(130.0, sr));
-            Box::new(move |io| {
-                for s in 0..BLOCK {
-                    let (l, r) = (io.i(0, s), io.or(1, s, io.i(0, s)));
-                    v[0] = (l.abs() * 0.2).max(v[0] * 0.9997);
-                    v[1] = (r.abs() * 0.2).max(v[1] * 0.9997);
-                    let x = (l + r) * 0.5 * io.p[0];
-                    let y = b.run(a.run(x, gl, 1.0).hp, gh, 1.4).lp + c.run(x, gb, 0.7).bp * io.p[1];
-                    io.air[s] = soft(y * 0.26);
-                }
-                for c in 0..2 { io.leds[c] = v[c].sqrt().min(1.0) }
-            })
-        }).deck(6.4, 3.4),
         def("wallbox", "PATCH BOX", Mix, "Eight ways straight through. Put one by the door and one by the rack and keep the floor clear of cables.", &[
             inp("1"), inp("2"), inp("3"), inp("4"), inp("5"), inp("6"), inp("7"), inp("8"), out("1"), out("2"), out("3"), out("4"), out("5"), out("6"), out("7"), out("8"),
         ], |_| Box::new(move |io| for n in 0..8 { io.outs[n] = io.ins[n] })).deck(8.4, 3.2),
-    ];
-    // The same boxes that go in racks, as pedals to stand on the floor or a desk.
-    let boxes = super::fx::all();
-    for (key, from, name) in [("p_drive", "drive", "DRIVE PEDAL"), ("p_echo", "delay", "ECHO PEDAL"), ("p_tape", "tapeecho", "TAPE ECHO UNIT"), ("p_room", "reverb", "REVERB PEDAL"), ("p_chorus", "chorus", "CHORUS PEDAL"), ("p_phaser", "phaser", "PHASER PEDAL"), ("p_loop", "looper", "LOOP STATION")] {
-        if let Some(d) = boxes.iter().find(|d| d.key == from) {
-            let wide = if from == "looper" { 6.4 } else { 5.4 };
-            list.push(Def { key, name, group: Mix, ..d.clone() }.deck(wide, 6.4));
-        }
-    }
-    list
+    ]
 }

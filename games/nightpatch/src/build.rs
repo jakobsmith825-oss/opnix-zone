@@ -6,7 +6,8 @@ use crate::{
     ink::{hash, hex},
     more,
     shape::*,
-    things::{CELL, DECK_CELL, Item, ROW, What},
+    loud,
+    things::{CELL, DECK_CELL, Item, ROW, UNIT, UNIT_WIDE, What},
 };
 use bevy::prelude::*;
 use oz_rack::face::ROWS;
@@ -33,6 +34,12 @@ pub fn in_rack(rack: &Item, row: u8, x: f32, wide: f32) -> Transform {
     lean_of(foot, lean, rack.size[2]) * at(v((x * 0.5 + wide * 0.5 - cells as f32 * 0.5) * CELL, up, 0.0))
 }
 
+/// Where a unit hangs in a wide rack: the middle of its front, `row` units from the top.
+pub fn in_bay(bay: &Item, row: u8, high: u8) -> Transform {
+    let What::Bay { units, foot, lean } = bay.what else { return Transform::IDENTITY };
+    lean_of(foot, lean, bay.size[2]) * at(v(0.0, (units as f32 - row as f32 - high as f32 * 0.5) * UNIT + 0.035, 0.004))
+}
+
 fn lean_of(foot: f32, lean: f32, depth: f32) -> Transform {
     at(v(0.0, foot, depth * 0.5 - 0.05)) * turn(Vec3::X, -lean)
 }
@@ -42,10 +49,12 @@ pub fn panel_of(item: &Item, w: f32, h: f32) -> Transform {
     let flat = turn(Vec3::X, -FRAC_PI_2);
     let [_, high, deep] = item.size;
     let _ = w;
+    if let Some(p) = loud::panel(item, h) {
+        return p;
+    }
     match item.key {
         // Round the back, where cables belong.
         "monitor" | "tower" | "subwoofer" => at(v(0.0, (h * 0.5 * DECK_CELL + 0.05).min(high * 0.6), -deep * 0.5 - 0.002)) * turn(Vec3::Y, PI),
-        "boombox" => at(v(0.0, high - h * DECK_CELL * 0.5 - 0.02, deep * 0.5 + 0.004)),
         "amp" => at(v(0.0, high - h * DECK_CELL * 0.5 - 0.03, deep * 0.5 + 0.004)),
         "piano" => at(v(0.0, 0.745, deep * 0.5 - h * DECK_CELL * 0.5 + 0.03)) * flat,
         "marimba" => at(v(0.0, 0.83, 0.04)) * flat,
@@ -133,10 +142,57 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
     let black = hex(BLACK);
     let steel = hex(STEEL);
     let brass = hex(BRASS);
-    if more::build(s, item, c, g) {
+    if more::build(s, item, c, g) || loud::build(s, item, c) {
         return out;
     }
     match (item.key, item.what) {
+        (_, What::Bay { units, foot, lean }) => {
+            let high = units as f32 * UNIT + 0.07;
+            let deep = d - 0.1;
+            let road = item.key == "bay_road";
+            let finish = if road { Satin } else { Wood };
+            s.with(lean_of(foot, lean, d), |s| {
+                for x in [-1.0, 1.0] {
+                    s.slab(finish, v(x * (UNIT_WIDE * 0.5 + 0.026), high * 0.5, -deep * 0.5 + 0.02), v(0.034, high + 0.02, deep + 0.02), 0.006, c * 1.15 + 0.004);
+                    // The rail everything is screwed to, and its holes.
+                    s.slab(Metal, v(x * (UNIT_WIDE * 0.5 - 0.011), high * 0.5, -0.008), v(0.022, high - 0.05, 0.012), 0.001, hex(0x2a2c31));
+                    for k in 0..units as usize * 3 {
+                        let y = 0.035 + (k as f32 + 0.5) * UNIT / 3.0;
+                        s.slab(Matte, v(x * (UNIT_WIDE * 0.5 - 0.011), y, -0.0015), v(0.007, 0.007, 0.0012), 0.0, hex(0x030304));
+                    }
+                }
+                for y in [0.016, high - 0.016] {
+                    s.slab(finish, v(0.0, y, -deep * 0.5 + 0.018), v(UNIT_WIDE + 0.04, 0.032, deep + 0.012), 0.005, c * 1.15 + 0.004);
+                }
+                // (Open at the back: that is where the plugs are.)
+                for y in [0.05, high - 0.05] { s.slab(Metal, v(0.0, y, -deep + 0.035), v(UNIT_WIDE, 0.03, 0.012), 0.001, hex(0x2a2c31)); }
+                // (A warm line at the very top, so the gear is seen in the dark.)
+                s.slab(Glow, v(0.0, high - 0.034, 0.006), v(UNIT_WIDE * 0.96, 0.003, 0.003), 0.0, hex(0xffa860) * 0.6);
+                if road {
+                    for x in [-1.0, 1.0] { for y in [0.02, high - 0.02] { for z in [0.01, -deep + 0.04] {
+                        s.ball(Metal, v(x * (UNIT_WIDE * 0.5 + 0.036), y, z), v(0.05, 0.05, 0.05), steel);
+                    } } }
+                    for x in [-1.0, 1.0] {
+                        s.slab(Metal, v(x * (UNIT_WIDE * 0.5 + 0.044), high * 0.6, -deep * 0.5), v(0.008, 0.09, 0.17), 0.003, steel * 0.7);
+                        s.tube(Satin, &[v(x * 0.408, high * 0.6 - 0.02, -deep * 0.5 - 0.055), v(x * 0.424, high * 0.6 - 0.02, -deep * 0.5 - 0.05), v(x * 0.424, high * 0.6 - 0.02, -deep * 0.5 + 0.05), v(x * 0.408, high * 0.6 - 0.02, -deep * 0.5 + 0.055)], |_| 0.008, 7, black);
+                    }
+                }
+            });
+            if foot > 0.3 {
+                for x in [-1.0, 1.0] {
+                    s.slab(Wood, v(x * (UNIT_WIDE * 0.5 + 0.026), foot * 0.5 + 0.02, -0.02), v(0.034, foot + 0.06, d * 0.84), 0.006, c * 1.15);
+                }
+                s.slab(Wood, v(0.0, foot * 0.55, -d * 0.3), v(UNIT_WIDE, foot * 0.7, 0.02), 0.003, c * 0.7);
+            } else if foot > 0.1 {
+                for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let p = v(x * (w * 0.5 - 0.06), 0.045, z * (d * 0.5 - 0.09));
+                    s.ball(Satin, p, v(0.03, 0.09, 0.09), black);
+                    s.slab(Metal, p + Vec3::Y * 0.045, v(0.05, 0.05, 0.06), 0.006, steel * 0.6);
+                }
+            } else {
+                s.slab(Wood, v(0.0, foot * 0.5, d * 0.5 - 0.17), v(UNIT_WIDE * 0.96, foot + 0.02, 0.22), 0.004, c * 0.8);
+            }
+        }
         (_, What::Rack { rows, cells, foot, lean }) => {
             let high = rows as f32 * ROW + 0.06;
             let wide = cells as f32 * CELL;
@@ -782,17 +838,6 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
             }
             s.ball(Glow, v(w * 0.5 - 0.03, 0.03, d * 0.5 + 0.004), v(0.008, 0.008, 0.006), hex(0x3f8dff));
         }
-        ("boombox", _) => {
-            s.slab(Satin, v(0.0, h * 0.5, 0.0), v(w, h, d), 0.02, c);
-            for x in [-0.2, 0.2] {
-                s.with(at(v(x, 0.095, d * 0.5 + 0.002)) * turn(Vec3::X, FRAC_PI_2), |s| {
-                    s.lathe(Metal, Vec3::ZERO, &[(0.082, 0.0), (0.082, 0.006), (0.074, 0.008), (0.07, 0.001)], 32, 0.0, steel);
-                    s.lathe(Matte, Vec3::ZERO, &[(0.071, 0.002), (0.024, -0.016), (0.0, -0.01)], 32, 0.0, black);
-                });
-            }
-            s.slab(Satin, v(0.0, 0.09, d * 0.5 + 0.002), v(0.17, 0.11, 0.01), 0.006, black);
-            s.tube(Metal, &[v(-0.27, h - 0.02, 0.0), v(-0.26, h + 0.07, 0.0), v(-0.22, h + 0.09, 0.0), v(0.22, h + 0.09, 0.0), v(0.26, h + 0.07, 0.0), v(0.27, h - 0.02, 0.0)], |_| 0.011, 9, steel);
-        }
         ("amp", _) => {
             s.slab(Matte, v(0.0, h * 0.5, 0.0), v(w, h, d), 0.02, c * 0.8);
             s.slab(Cloth, v(0.0, (h - 0.16) * 0.5 + 0.02, d * 0.5 + 0.001), v(w - 0.05, h - 0.19, 0.008), 0.004, hex(0x8a6a42));
@@ -980,6 +1025,7 @@ pub fn moving(item: &Item, c: Vec3, g: Vec3) -> Vec<(Shape, Transform, Motion)> 
             });
         },
         "disco" => add(Transform::IDENTITY, Motion::Spin(Vec3::Y, 0.5), &|_| {}),
+        "longloop" | "amp_spin" => all.extend(loud::turning(item).into_iter().map(|(s, p, k)| (s, p, Motion::Spin(if item.key == "longloop" { Vec3::Z } else { Vec3::Y }, k)))),
         "lamp_lava" => {
             for k in 0..3 {
                 add(at(v(0.0, 0.16, 0.0)), Motion::Rise(k as f32), &|s| { s.ball(Glow, Vec3::ZERO, v(0.036, 0.044, 0.036), g); });

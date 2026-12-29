@@ -450,7 +450,7 @@ pub fn loose_cables(mut commands: Commands, looks: Res<Looks>, mut meshes: ResMu
         if let Hand::Cable { from, to, color } = r.goal.hand {
             let (a, b) = (Vec3::from(from), Vec3::from(to));
             let back = (b - a).with_y(0.0).normalize_or(Vec3::Z);
-            let mesh = meshes.add(panel::cable((a, back), (b, back * 0.5 + Vec3::Y * 0.2), hex(panel::CABLES[color as usize % panel::CABLES.len()]), 0.0, 0.0));
+            let mesh = meshes.add({ let ends = ((a, back), (b, back * 0.5 + Vec3::Y * 0.2)); panel::cable(ends.0, ends.1, &crate::cords::hang(ends.0, ends.1, 0.0), &[], hex(panel::CABLES[color as usize % panel::CABLES.len()])) });
             let e = had.unwrap_or_else(|| commands.spawn((Transform::IDENTITY, MeshMaterial3d(looks.finish[Satin as usize].clone()))).id());
             commands.entity(e).insert(Mesh3d(mesh));
             r.cable = Some(e);

@@ -7,7 +7,7 @@
 
 use crate::{
     BLOCK, Buf, MEM, SCREEN,
-    def::{Beat, Def, Form, Io, Make, Note, Run},
+    def::{Beat, Def, Form, Io, Make, Note, Run, WELLS},
     dsp::{Noise, One, Svf, glide, pole, soft, svf_g},
     modules,
     reel::Reel,
@@ -24,6 +24,8 @@ const NOTES: usize = 32;
 /// The most jacks a module may have either way (cables are flagged in 64 bits).
 pub const JACKS: usize = 48;
 const LEDS: usize = 40;
+/// Seconds on a cassette.
+pub const CASSETTE: f32 = 240.0;
 
 /// A module as it runs.
 pub struct Node {
@@ -47,6 +49,18 @@ pub struct Node {
     quiet: u32,
     stand: Stand,
     near: [f32; 2],
+    tapes: [Option<Arc<Reel>>; WELLS],
+    /// After a cassette goes: how far what comes out is from what came out before, fading.
+    jump: Jump,
+    held: Vec<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Jump {
+    Done,
+    /// Measured when the next block comes out.
+    New,
+    Fading,
 }
 
 /// The order modules run in and what each input reads.
@@ -79,6 +93,8 @@ pub enum Cmd {
     /// Rain, wind, waves, night, city, hum: how much of each there is outside.
     Outside([f32; 6]),
     Tap { slot: usize, tap: Option<Tap> },
+    /// A cassette goes into a well, or out of it.
+    Tape { slot: usize, well: usize, reel: Option<Arc<Reel>> },
 }
 
 /// What the engine is done with, for somebody else to free.
@@ -88,6 +104,7 @@ pub enum Trash {
     Mem(#[allow(dead_code)] Box<[f64; MEM]>),
     Tap(#[allow(dead_code)] Tap),
     Shot(#[allow(dead_code)] Arc<[f32]>),
+    Reel(#[allow(dead_code)] Arc<Reel>),
 }
 
 /// What can be seen of a running module.
@@ -227,6 +244,11 @@ impl Engine {
                 }
                 return Some(Trash::Mem(mem));
             }
+            Cmd::Tape { slot, well, reel } => {
+                let node = self.nodes.get_mut(slot)?.as_mut()?;
+                node.jump = Jump::New;
+                return std::mem::replace(node.tapes.get_mut(well)?, reel).map(Trash::Reel);
+            }
             Cmd::Ears(ears) => self.ears = ears,
             Cmd::Room(room) => self.room = room,
             Cmd::Phones(slot) => self.phones = slot,
@@ -331,9 +353,30 @@ impl Engine {
                 air: &mut n.air,
                 phones: &mut n.phones,
                 near: n.near,
+                tapes: &n.tapes,
             };
             (n.run)(&mut io);
             n.notes.clear();
+            // Pulling a cassette out in the middle of a note is no click either.
+            if n.jump != Jump::Done {
+                let mut left = 0.0f32;
+                for (out, off) in n.outs.iter_mut().chain([&mut n.air]).zip(&mut n.held) {
+                    if n.jump == Jump::New {
+                        *off -= out[0];
+                    }
+                    for v in out.iter_mut() {
+                        *v += *off;
+                        *off *= fade;
+                    }
+                    left = left.max(off.abs());
+                }
+                n.jump = if left < 1e-4 { Jump::Done } else { Jump::Fading };
+            }
+            if n.jump == Jump::Done {
+                for (out, last) in n.outs.iter().chain([&n.air]).zip(&mut n.held) {
+                    *last = out[BLOCK - 1];
+                }
+            }
             for v in n.outs.iter_mut().flatten().chain(n.air.iter_mut()) {
                 // The power rails; and nothing that is not a number ever gets further.
                 *v = if v.is_finite() { v.clamp(-12.0, 12.0) } else { 0.0 };
@@ -524,12 +567,14 @@ pub struct Patch {
     held: BTreeMap<u32, Held>,
     /// What each input is plugged into.
     cables: BTreeMap<(u32, u8), (u32, u8)>,
+    /// What is on each cassette that has been in a machine, or came with the studio.
+    tapes: BTreeMap<u32, Arc<Reel>>,
     free: Vec<usize>,
 }
 
 impl Patch {
     pub fn new(sr: f32) -> Self {
-        Self { sr, held: BTreeMap::new(), cables: BTreeMap::new(), free: (0..SLOTS).rev().collect() }
+        Self { sr, held: BTreeMap::new(), cables: BTreeMap::new(), tapes: BTreeMap::new(), free: (0..SLOTS).rev().collect() }
     }
 
     /// Builds a module. `None` when the studio is full or it is already there.
@@ -562,6 +607,9 @@ impl Patch {
             quiet: u32::MAX,
             stand: Stand::default(),
             near: [9.0, 1.0],
+            tapes: Default::default(),
+            jump: Jump::Done,
+            held: vec![0.0; counts.outs.len() + 1],
         };
         self.held.insert(id, Held { slot, def, ins: counts.ins.len(), outs: counts.outs.len(), reel });
         Some(Cmd::Node { slot, node: Box::new(node) })
@@ -595,7 +643,21 @@ impl Patch {
         self.held.get(&id).and_then(|h| modules::all().get(h.def))
     }
     pub fn reel(&self, id: u32) -> Option<&Arc<Reel>> {
-        self.held.get(&id)?.reel.as_ref()
+        self.held.get(&id).and_then(|h| h.reel.as_ref()).or_else(|| self.tapes.get(&id))
+    }
+
+    /// What is on a cassette; a blank one is unwrapped the first time it is asked for.
+    pub fn cassette(&mut self, id: u32) -> &Arc<Reel> {
+        let sr = self.sr;
+        self.tapes.entry(id).or_insert_with(|| Arc::new(Reel::new(4, CASSETTE, sr)))
+    }
+    /// Cassettes that are not there any more.
+    pub fn keep_cassettes(&mut self, keep: impl Fn(u32) -> bool) {
+        self.tapes.retain(|id, _| keep(*id));
+    }
+    pub fn insert(&mut self, machine: u32, well: usize, tape: Option<u32>) -> Option<Cmd> {
+        let slot = self.slot(machine)?;
+        Some(Cmd::Tape { slot, well, reel: tape.map(|id| self.cassette(id).clone()) })
     }
     pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.held.keys().copied()

@@ -14,7 +14,8 @@ pub const MOST_CABLES: usize = 3000;
 pub enum Place {
     /// Standing (or hanging) in the room.
     Room { at: [f32; 3], yaw: f32 },
-    /// In a rack: which row from the top, and how many half cells from the left.
+    /// In a rack: which row (or unit) from the top, and how many half cells from the left.
+    /// A cassette in a machine: `rack` is the machine, `x` which well.
     Rack { rack: Id, row: u8, x: u16 },
 }
 
@@ -157,7 +158,16 @@ fn tidy_words(words: &str) -> String {
 impl Studio {
     /// Whether a module this wide has room there (`but`: not counting this one).
     pub fn fits(&self, key: &str, rack: Id, row: u8, x: u16, but: Option<Id>) -> bool {
-        let Some(What::Rack { rows, cells, .. }) = self.things.get(&rack).and_then(|t| find(&t.key)).map(|i| i.what) else { return false };
+        let Some(holder) = self.things.get(&rack).and_then(|t| find(&t.key)) else { return false };
+        let taken = |hit: &dyn Fn(u8, u16, &str) -> bool| self.things.iter().any(|(id, t)| matches!(t.place, Place::Rack { rack: r, row, x } if r == rack && Some(*id) != but && hit(row, x, &t.key)));
+        if key == "tape" {
+            return row == 0 && (x as usize) < wells(holder) && !taken(&|_, other, _| other == x);
+        }
+        if let What::Bay { units, .. } = holder.what {
+            let Some(high) = units_of(key) else { return false };
+            return x == 0 && row as u16 + high as u16 <= units as u16 && !taken(&|other, _, k| units_of(k).is_some_and(|o| row < other + o && other < row + high));
+        }
+        let What::Rack { rows, cells, .. } = holder.what else { return false };
         let Some(wide) = halves(key) else { return false };
         row < rows
             && x + wide <= cells * 2
@@ -169,18 +179,25 @@ impl Studio {
 
     /// The first place in a rack a module goes, nearest to `x` of `row` first.
     pub fn slot(&self, key: &str, rack: Id, row: u8, x: u16, but: Option<Id>) -> Option<Place> {
-        let most = match self.things.get(&rack).and_then(|t| find(&t.key))?.what {
+        let holder = self.things.get(&rack).and_then(|t| find(&t.key))?;
+        let near = |most: u16, from: u16| (0..=most).flat_map(move |d| [from.checked_sub(d), from.checked_add(d)]).flatten();
+        if key == "tape" {
+            return near(wells(holder) as u16, x).find(|x| self.fits(key, rack, 0, *x, but)).map(|x| Place::Rack { rack, row: 0, x });
+        }
+        let most = match holder.what {
+            What::Bay { units, .. } => return near(units as u16, row as u16).find(|r| self.fits(key, rack, *r as u8, 0, but)).map(|r| Place::Rack { rack, row: r as u8, x: 0 }),
             What::Rack { cells, .. } => cells * 2,
             _ => return None,
         };
-        (0..most).flat_map(|d| [x.checked_sub(d), x.checked_add(d)]).flatten().find(|x| self.fits(key, rack, row, *x, but)).map(|x| Place::Rack { rack, row, x })
+        near(most, x).find(|x| self.fits(key, rack, row, *x, but)).map(|x| Place::Rack { rack, row, x })
     }
 
     fn placeable(&self, key: &str, place: &Place, but: Option<Id>) -> bool {
         let Some(item) = find(key) else { return false };
         match (item.what, place) {
-            (What::Module(_), Place::Rack { rack, row, x }) => self.fits(key, *rack, *row, *x, but),
-            (What::Module(_), _) | (_, Place::Rack { .. }) => false,
+            (What::Module(_) | What::Unit(_), Place::Rack { rack, row, x }) => self.fits(key, *rack, *row, *x, but),
+            (_, Place::Rack { rack, row, x }) if key == "tape" => self.fits(key, *rack, *row, *x, but),
+            (What::Module(_) | What::Unit(_), _) | (_, Place::Rack { .. }) => false,
             (_, Place::Room { at, yaw }) => {
                 let [w, h, d] = self.room.size;
                 good(at) && good(&[*yaw]) && at[0].abs() <= w * 0.5 + 0.1 && at[2].abs() <= d * 0.5 + 0.1 && at[1] >= -0.01 && at[1] <= h + 0.01
@@ -200,7 +217,7 @@ impl Studio {
     pub fn apply(&mut self, op: &Op) -> bool {
         match op {
             Op::Add { id, thing } => {
-                if self.things.contains_key(id) || self.things.len() >= MOST_THINGS || !self.placeable(&thing.key, &thing.place, None) || !thing.params.iter().all(|v| v.is_finite()) {
+                if self.things.contains_key(id) || self.things.len() >= MOST_THINGS || thing.key == "tape" && self.things.values().filter(|t| t.key == "tape").count() >= MOST_TAPES || !self.placeable(&thing.key, &thing.place, None) || !thing.params.iter().all(|v| v.is_finite()) {
                     return false;
                 }
                 let mut thing = thing.clone();
@@ -283,9 +300,16 @@ impl Studio {
         }
     }
 
-    /// Modules in a rack.
+    /// What is in a rack or a machine, and in what is in that.
     pub fn inside(&self, rack: Id) -> Vec<Id> {
-        self.things.iter().filter(|(_, t)| matches!(t.place, Place::Rack { rack: r, .. } if r == rack)).map(|(id, _)| *id).collect()
+        let mut all: Vec<Id> = self.things.iter().filter(|(_, t)| matches!(t.place, Place::Rack { rack: r, .. } if r == rack)).map(|(id, _)| *id).collect();
+        for n in 0..all.len() {
+            // (Only machines and racks hold anything, and neither goes in its own kind.)
+            if self.things.get(&all[n]).is_some_and(|t| t.key != "tape") {
+                all.extend(self.inside(all[n]));
+            }
+        }
+        all
     }
 
     /// What would put things back after `op`. Ask before doing it.
@@ -331,6 +355,22 @@ impl Studio {
         let wall = if self.room.wall == 4 { (w + d) * h * 0.4 } else { 0.0 };
         let soft: f32 = self.things.values().filter_map(|t| find(&t.key)).map(|i| i.soft).sum();
         ((soft + floor + wall) / skin * 1.7 + 0.08).clamp(0.0, 1.0)
+    }
+}
+
+/// Cassettes are long: this many in one studio.
+pub const MOST_TAPES: usize = 24;
+
+/// How many cassettes a machine takes.
+pub fn wells(item: &crate::things::Item) -> usize {
+    item.module().map_or(0, |m| crate::reach::counts()[m].wells)
+}
+
+/// How many units a piece of studio gear is high.
+pub fn units_of(key: &str) -> Option<u8> {
+    match (find(key)?.what, find(key)?.module().map(|m| oz_rack::modules::all()[m].form)) {
+        (What::Unit(_), Some(oz_rack::Form::Unit { u })) => Some(u),
+        _ => None,
     }
 }
 
@@ -413,6 +453,29 @@ mod tests {
         let mut s = studio();
         assert!(s.apply(&Op::Remove { id: 1 }));
         assert!(s.things.is_empty() && s.cables.is_empty());
+    }
+
+    #[test]
+    fn studio_gear_stands_over_each_other_and_tapes_go_in_machines() {
+        let mut s = Studio::default();
+        assert!(s.apply(&Op::Add { id: 1, thing: Thing::new("bay_low", at(0.0, 0.0)) }));
+        for (id, key) in [(2, "u_bus"), (3, "u_mu"), (4, "x_hall")] {
+            let place = s.slot(key, 1, 0, 0, None).unwrap();
+            assert!(s.apply(&Op::Add { id, thing: Thing::new(key, place) }), "{key}");
+        }
+        assert!(!s.apply(&Op::Add { id: 9, thing: Thing::new("vco", Place::Rack { rack: 1, row: 9, x: 0 }) }), "a module is no unit");
+        assert!(!s.apply(&Op::Move { id: 4, place: Place::Rack { rack: 1, row: 0, x: 0 } }), "taken");
+        assert!(!s.apply(&Op::Move { id: 4, place: Place::Rack { rack: 1, row: 10, x: 0 } }), "under the floor");
+        assert!(s.apply(&Op::Add { id: 5, thing: Thing::new("cassette", at(1.0, 0.0)) }));
+        let well = Place::Rack { rack: 5, row: 0, x: 0 };
+        for id in [6, 7] { assert!(s.apply(&Op::Add { id, thing: Thing::new("tape", at(1.0, 1.0)) })) }
+        assert!(s.apply(&Op::Move { id: 6, place: well }));
+        assert!(!s.apply(&Op::Move { id: 7, place: well }), "one at a time");
+        assert!(!s.apply(&Op::Move { id: 7, place: Place::Rack { rack: 1, row: 9, x: 0 } }), "a rack plays no tapes");
+        let (was, back) = (s.clone(), s.undo(&Op::Remove { id: 5 }));
+        assert!(s.apply(&Op::Remove { id: 5 }) && !s.things.contains_key(&6));
+        back.iter().for_each(|op| assert!(s.apply(op), "{op:?}"));
+        assert_eq!(s, was);
     }
 
     #[test]

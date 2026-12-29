@@ -1,11 +1,14 @@
 //! Everything that can stand in a studio: one line each. What it looks like is in `build`.
 
-use oz_rack::{Form, def::Group, face::ROWS, modules};
+use oz_rack::{Form, def::Group, face::{ROWS, UNIT_H, UNIT_W}, modules};
 use std::sync::OnceLock;
 
 /// Metres a panel cell measures in a rack, and on things that stand on a desk.
 pub const CELL: f32 = 0.042;
 pub const DECK_CELL: f32 = 0.036;
+/// How high one unit of nineteen-inch gear is, and how wide it is with its ears.
+pub const UNIT: f32 = UNIT_H * DECK_CELL;
+pub const UNIT_WIDE: f32 = UNIT_W * DECK_CELL;
 /// A rack row, with its rails.
 pub const ROW: f32 = ROWS * CELL + 0.022;
 
@@ -48,6 +51,10 @@ pub enum What {
     Rack { rows: u8, cells: u16, foot: f32, lean: f32 },
     /// Goes in a rack.
     Module(usize),
+    /// A wide rack for studio gear, so many units high.
+    Bay { units: u8, foot: f32, lean: f32 },
+    /// Goes in one of those.
+    Unit(usize),
     /// Has a panel and stands by itself.
     Gear(usize),
     Decor,
@@ -130,7 +137,7 @@ impl Item {
     }
     pub fn module(&self) -> Option<usize> {
         match self.what {
-            What::Module(n) | What::Gear(n) => Some(n),
+            What::Module(n) | What::Gear(n) | What::Unit(n) => Some(n),
             _ => None,
         }
     }
@@ -139,6 +146,11 @@ impl Item {
 fn rack(key: &'static str, name: &'static str, rows: u8, cells: u16, foot: f32, lean: f32, depth: f32, color: u8) -> Item {
     let high = foot + rows as f32 * ROW + 0.06;
     Item { what: What::Rack { rows, cells, foot, lean }, ..item(key, name, Shelf::Racks, [cells as f32 * CELL + 0.08, high, depth], color) }.top(high)
+}
+
+fn bay(key: &'static str, name: &'static str, units: u8, foot: f32, lean: f32, depth: f32, color: u8) -> Item {
+    let high = foot + units as f32 * UNIT + 0.07;
+    Item { what: What::Bay { units, foot, lean }, ..item(key, name, Shelf::Racks, [UNIT_WIDE + 0.1, high, depth], color) }.top(high)
 }
 
 pub fn items() -> &'static [Item] {
@@ -153,6 +165,14 @@ pub fn items() -> &'static [Item] {
             rack("rack_desk", "DESKTOP CASE", 1, 42, 0.03, 0.22, 0.3, 4),
             rack("rack_two", "DESKTOP DOUBLE", 2, 30, 0.03, 0.14, 0.32, 0),
             rack("rack_mini", "SUITCASE", 1, 24, 0.03, 0.22, 0.28, 9),
+            bay("bay_tall", "19 INCH RACK: TALL", 28, 0.12, 0.0, 0.56, 0),
+            bay("bay_mid", "19 INCH RACK: STUDIO", 18, 0.12, 0.0, 0.56, 4),
+            bay("bay_lean", "19 INCH RACK: LEANING", 12, 0.34, 0.24, 0.56, 5),
+            bay("bay_low", "19 INCH RACK: SIDECAR", 10, 0.12, 0.0, 0.54, 5),
+            bay("bay_road", "19 INCH RACK: ON WHEELS", 8, 0.14, 0.0, 0.6, 1),
+            bay("bay_desk", "19 INCH RACK: DESKTOP", 4, 0.03, 0.2, 0.42, 4),
+            item("tape", "CASSETTE", Module(Group::Tape), [0.106, 0.014, 0.068], 3),
+            item("tape_case", "CASSETTE DRAWERS", Module(Group::Tape), [0.36, 0.24, 0.2], 4).top(0.24),
             item("desk_big", "STUDIO DESK", Desks, [2.4, 0.76, 0.95], 4).top(0.76),
             item("desk_mid", "DESK", Desks, [1.6, 0.76, 0.8], 5).top(0.76),
             item("desk_corner", "BENCH", Desks, [3.2, 0.76, 0.7], 5).top(0.76),
@@ -291,14 +311,14 @@ pub fn items() -> &'static [Item] {
                     let w = oz_rack::face::face(def).w;
                     Item { what: What::Module(n), ..item(def.key, def.name, shelf, [w * CELL, ROWS * CELL, 0.12], 0) }
                 }
+                Form::Unit { u } => Item { what: What::Unit(n), ..item(def.key, def.name, shelf, [UNIT_WIDE, u as f32 * UNIT, 0.3], [0, 0, 2, 1, 7, 0, 3, 2][def.key.bytes().map(usize::from).sum::<usize>() % 8]) },
                 Form::Deck { w, h } => {
                     let (w, h) = (w * DECK_CELL, h * DECK_CELL);
                     // (Width, height, depth): most are as deep as their panel; loudspeakers carry it on the back.
-                    let (size, top, color, soft) = match def.key {
+                    let (size, top, color, soft) = if let Some(body) = crate::loud::size(def.key, w, h) { body } else { match def.key {
                         "monitor" => ([0.26, 0.4, 0.3], Some(0.4), 0, 0.0),
                         "tower" => ([0.44, 1.35, 0.46], Some(1.35), 0, 0.0),
                         "subwoofer" => ([0.56, 0.5, 0.54], Some(0.5), 0, 0.0),
-                        "boombox" => ([0.62, 0.3, 0.2], None, 9, 0.0),
                         "amp" => ([0.62, 0.52, 0.3], Some(0.52), 3, 0.0),
                         "piano" => ([w + 0.08, 1.22, 0.62], Some(1.22), 4, 0.0),
                         "drumkit" => ([1.7, 1.25, 1.35], None, 9, 0.2),
@@ -317,7 +337,7 @@ pub fn items() -> &'static [Item] {
                         "radio" => ([0.36, 0.2, 0.13], None, 6, 0.0),
                         "bowls" => ([w, 0.06, h], None, 4, 0.0),
                         _ => ([w + 0.02, 0.09, h + 0.02], None, [3, 0, 2, 9, 6, 10, 1][n % 7], 0.0),
-                    };
+                    } };
                     let on = match def.key { "chimes" | "spot" => On::Ceiling, "wallbox" | "wallscreen" => On::Wall, _ => On::Floor };
                     Item { what: What::Gear(n), top, soft, ..item(def.key, def.name, shelf, size, color) }.on(on)
                 }

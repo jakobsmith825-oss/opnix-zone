@@ -2,6 +2,7 @@
 //! looks after the studio's file: it saves itself.
 
 use crate::{
+    cords,
     booth::Booth,
     clipboard,
     hands::Me,
@@ -17,6 +18,7 @@ use crate::{
     things::{COLORS, GLOWS, Shelf, What, find, items},
     ui::{Block, Card, Does, Fill, Page, Says, Slides},
 };
+use oz_rack::face::Spot;
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
@@ -33,13 +35,14 @@ pub enum Tab {
     Friends,
     Room,
     You,
+    Cables,
     Takes,
     Settings,
     Controls,
     Help,
 }
 
-const TABS: [(Tab, &str); 8] = [(Tab::Studio, "STUDIOS"), (Tab::Friends, "FRIENDS"), (Tab::Room, "THE ROOM"), (Tab::You, "YOU"), (Tab::Takes, "RECORDINGS"), (Tab::Settings, "SETTINGS"), (Tab::Controls, "CONTROLS"), (Tab::Help, "HOW TO PLAY")];
+const TABS: [(Tab, &str); 9] = [(Tab::Studio, "STUDIOS"), (Tab::Friends, "FRIENDS"), (Tab::Room, "THE ROOM"), (Tab::You, "YOU"), (Tab::Cables, "CABLES"), (Tab::Takes, "RECORDINGS"), (Tab::Settings, "SETTINGS"), (Tab::Controls, "CONTROLS"), (Tab::Help, "HOW TO PLAY")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -92,6 +95,7 @@ impl Dial {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
+    Hang,
     Wall,
     WallColor,
     Floor,
@@ -133,6 +137,14 @@ pub enum Act {
     Record,
     Listen(String),
     Hush,
+    /// Shows where a cable is, pulls it out.
+    Find((Id, u8)),
+    Pull((Id, u8)),
+    /// A colour for each kind of thing cables carry.
+    Sort,
+    /// A recording onto a cassette, and a cassette to a file.
+    ToTape(String, String),
+    FromTape(Id),
     Wipe,
     Quit,
     /// Keeps a second copy of this studio the way it is now.
@@ -161,6 +173,8 @@ pub struct Menu {
     tab: Option<Tab>,
     shelf: Option<Shelf>,
     pub typing: Option<Field>,
+    /// How cables are shown, as [`Me`] has it.
+    thin: u8,
     text: String,
     wrote: Option<String>,
     pub page: Option<Page>,
@@ -314,13 +328,15 @@ fn shelf_color(s: Shelf) -> u32 {
     }
 }
 
-const HELP: [(&str, &str); 9] = [
+const HELP: [(&str, &str); 11] = [
     ("GETTING ABOUT", "W A S D WALK. SHIFT RUNS, SPACE JUMPS, C CROUCHES. TAB FREES THE POINTER, WHICH IS HANDY AT A RACK: THEN DRAG WITH THE RIGHT BUTTON TO LOOK ROUND. HOLD THE RIGHT BUTTON TO ZOOM IN."),
     ("KNOBS AND SWITCHES", "DRAG A KNOB UP OR DOWN, OR ROLL THE WHEEL OVER IT. SHIFT IS FINER. THE MIDDLE BUTTON PUTS IT BACK THE WAY IT CAME."),
-    ("CABLES", "DRAG FROM ONE JACK TO ANOTHER, OR CLICK BOTH. PULL A CABLE OUT AT ITS INPUT. AN OUTPUT CAN FEED AS MANY INPUTS AS YOU LIKE: HOLD SHIFT TO KEEP PULLING. L THINS OUT THE CABLES SO YOU CAN READ THE PANELS. SOUND HAS TO REACH A SPEAKER OR A HEADPHONE BOX BEFORE YOU HEAR IT."),
+    ("CABLES", "DRAG FROM ONE JACK TO ANOTHER, OR CLICK BOTH. PULL A CABLE OUT AT ITS INPUT. AN OUTPUT CAN FEED AS MANY INPUTS AS YOU LIKE: HOLD SHIFT TO KEEP PULLING. LOOK AT A JACK OR A CABLE AND BOTH ENDS LIGHT UP. L TIDIES ALL CABLES ALONG THE EDGES, THINS THEM OUT OR HIDES THEM. THE MENU HAS A LIST OF THEM. SOUND HAS TO REACH A SPEAKER OR A HEADPHONE BOX BEFORE YOU HEAR IT."),
     ("PLAYING", "CLICK KEYS AND PADS, OR PRESS F AT AN INSTRUMENT AND PLAY WITH YOUR COMPUTER'S KEYBOARD: Z TO M IS ONE OCTAVE, Q TO U THE NEXT. A MIDI KEYBOARD JUST WORKS: PLUG IT IN AND PLAY. TO TURN A KNOB HERE WITH ONE ON YOUR CONTROLLER, LOOK AT IT, PRESS M AND MOVE YOURS. P STARTS AND STOPS THE CLOCK, [ AND ] CHANGE THE TEMPO."),
     ("BUILDING", "B OPENS THE CATALOGUE. CLICK A THING AND PUT IT DOWN. G MOVES WHAT YOU LOOK AT, N MAKES ONE MORE, V CHANGES ITS COLOUR, X TAKES IT AWAY. CTRL + Z TAKES ANYTHING BACK."),
-    ("RECORDING", "R RECORDS WHAT GOES THROUGH THE MASTER MACHINE TO A FILE, FOR EVERYBODY IN THE STUDIO. TAPE MACHINES AND LOOPERS KEEP THEIR TAPE WITH THE STUDIO."),
+    ("WIDE RACKS", "STUDIO GEAR GOES IN A 19 INCH RACK, AND MOST OF IT HAS ITS PLUGS BEHIND. K TURNS THE WHOLE RACK ROUND, ALSO WITH A CABLE IN YOUR HAND, AND K TURNS IT BACK."),
+    ("CASSETTES", "TAPE MACHINES RECORD ON THE CASSETTE THAT IS IN THEM. CLICK IT TO TAKE IT OUT, CARRY IT, CLICK ON ANOTHER MACHINE TO PUT IT IN THERE. E WRITES ON ITS LABEL. IN THE MENU, RECORDINGS CAN BE PUT ON A CASSETTE AND A CASSETTE SAVED AS A FILE."),
+    ("RECORDING", "R RECORDS WHAT GOES THROUGH THE MASTER MACHINE TO A FILE, FOR EVERYBODY IN THE STUDIO. CASSETTES AND LOOPERS ARE KEPT WITH THE STUDIO."),
     ("LISTENING", "EVERY SPEAKER STANDS SOMEWHERE AND SOUNDS LIKE IT. H PUTS ON HEADPHONES: THEN YOU HEAR ONLY WHAT IS PLUGGED INTO THEIR BOX."),
     ("WITH A CONTROLLER", "STICKS WALK AND LOOK. THE LOWER BUTTON GRABS, PLUGS AND PRESSES: HOLD IT ON A KNOB AND PUSH THE RIGHT STICK. HOLD THE LEFT BUMPER FOR MORE: MOVE, ONE MORE, COLOUR, AWAY. THE TRIGGERS ZOOM AND GRAB. AT AN INSTRUMENT THE D-PAD AND THE FOUR BUTTONS ARE A SCALE, AND THE LEFT TRIGGER MAKES THEM SHARP. ALL OF IT IS UNDER CONTROLS."),
     ("TOGETHER", "T TALKS, 1 TO 8 WAVE, DANCE AND CLAP, E SITS DOWN OR USES A THING, F5 SHOWS YOURSELF, F2 TAKES A PHOTO. EVERYBODY CAN PLAY AND PATCH THE SAME RACK AT ONCE."),
@@ -510,6 +526,33 @@ impl Menu {
                 let s = settings.style;
                 vec![field("NAME", &settings.name, Field::Name), swatches("BODY", &COLORS, s.body, Pick::Body), swatches("FACE", &GLOWS, s.light, Pick::Light), choice("HAT", &HATS, s.hat, Pick::Hat), Block::Gap, say("F5 SHOWS YOURSELF. 1 TO 8 WAVE, DANCE, NOD, BANG YOUR HEAD, CLAP, PUT YOUR HANDS UP, SHRUG AND SPIN, IN TIME WITH THE MUSIC.")]
             }
+            Tab::Cables => {
+                let all = &session.studio.cables;
+                sub = format!("{} CABLES. CLICK ONE TO BE TURNED TO IT; BOTH ITS ENDS LIGHT UP.", all.len());
+                let mut out = vec![
+                    choice("THEY", &["HANG", "RUN TIDY", "ONLY WHERE I LOOK", "ARE HIDDEN"], self.thin, Pick::Hang),
+                    Block::Row(vec![("COLOUR THEM BY WHAT THEY CARRY".into(), Act::Sort, false)]),
+                    say("WHITE: SOUND   BLUE: NOTES   RED: BEATS AND GATES   GREEN: MOTION"),
+                ];
+                let name = |id: Id, out: bool, n: u8| {
+                    let i = session.studio.things.get(&id).and_then(|t| find(&t.key))?;
+                    let c = &crate::reach::counts()[i.module()?];
+                    Some((i.name, *if out { &c.outs } else { &c.ins }.get(n as usize)?))
+                };
+                // What comes out of each machine, one after another.
+                let mut from: Vec<_> = all.iter().collect();
+                from.sort_by_key(|(to, c)| (c.from, **to));
+                let mut last = None;
+                for (to, c) in from.into_iter().take(240) {
+                    let (Some(a), Some(b)) = (name(c.from.0, true, c.from.1), name(to.0, false, to.1)) else { continue };
+                    if last != Some(c.from.0) {
+                        out.push(head(a.0));
+                        last = Some(c.from.0);
+                    }
+                    out.push(Block::Cord { color: panel::CABLES[c.color as usize % panel::CABLES.len()], label: format!("{}  >  {}: {}", a.1, b.0, b.1), find: Act::Find(*to), pull: Act::Pull(*to) });
+                }
+                out
+            }
             Tab::Takes => {
                 sub = "24 BIT WAV FILES, READY FOR ANY MUSIC PROGRAM.".into();
                 let on = sound.recording.is_some();
@@ -527,6 +570,20 @@ impl Menu {
                 }
                 for (path, name, secs) in self.takes.iter().take(60) {
                     out.push(Block::Button { label: name.clone(), value: format!("{}:{:02}   LISTEN", *secs as u32 / 60, *secs as u32 % 60), act: Act::Listen(path.clone()), lit: self.listening.as_ref() == Some(path) });
+                    if !guest {
+                        out.push(Block::Row(vec![("PUT IT ON A CASSETTE".into(), Act::ToTape(path.clone(), name.clone()), false)]));
+                    }
+                }
+                let tapes: Vec<_> = session.studio.things.iter().filter(|(_, t)| t.key == "tape").collect();
+                if !tapes.is_empty() {
+                    out.push(head("CASSETTES IN THIS STUDIO"));
+                    out.push(say("THEY ARE KEPT WITH THE STUDIO. SAVE ONE AS A FILE AND YOU CAN PUT IT ON A CASSETTE IN ANOTHER STUDIO TOO."));
+                }
+                for (n, (id, t)) in tapes.into_iter().enumerate() {
+                    let secs = sound.reel(*id).map_or(0.0, |r| r.used.iter().map(|u| u.load(std::sync::atomic::Ordering::Relaxed)).max().unwrap_or(0) as f32 / r.rate.max(1) as f32) as u32;
+                    let place = if let crate::studio::Place::Rack { rack, .. } = t.place { session.studio.things.get(&rack).and_then(|m| find(&m.key)).map_or("", |i| i.name) } else { "LYING ABOUT" };
+                    let name = t.words.lines().next().filter(|w| !w.trim().is_empty()).map_or(format!("CASSETTE {}", n + 1), String::from);
+                    out.push(if secs == 0 { Block::Button { label: name, value: format!("BLANK   {place}"), act: Act::Go(Tab::Takes), lit: false } } else { Block::Button { label: name, value: format!("{}:{:02}   {place}   SAVE AS A FILE", secs / 60, secs % 60), act: Act::FromTape(*id), lit: false } });
                 }
                 out
             }
@@ -597,6 +654,11 @@ pub fn run(
     let menu = &mut *menu;
     let (session, sound) = (&mut *session, &mut *sound);
     menu.ate = false;
+    menu.thin = me.thin;
+    if settings.cables != me.thin.min(1) && me.thin < 2 {
+        settings.cables = me.thin;
+        settings.save();
+    }
     let now = time.elapsed_secs();
     let mut acts: Vec<Act> = ui.p0().iter().filter(|(i, _)| **i == Interaction::Pressed).map(|(_, d)| d.0.clone()).collect();
 
@@ -744,6 +806,7 @@ pub fn run(
         let yaw = me.yaw;
         *me = Me::default();
         me.yaw = yaw;
+        me.thin = settings.cables.min(1);
         let [w, _, d] = session.studio.room.size;
         me.at = Vec3::new(1.4f32.min(w * 0.3) - session.me as f32 * 0.4, 0.0, (d * 0.22).min(2.0));
         if session.is_guest() {
@@ -774,7 +837,7 @@ pub fn run(
     menu.since += time.delta_secs();
     if menu.since > 20.0 {
         menu.since = 0.0;
-        if menu.saved != session.edits || session.studio.things.values().any(|t| ["fourtrack", "looper"].contains(&t.key.as_str())) {
+        if menu.saved != session.edits || session.studio.things.values().any(|t| t.key == "tape" || find(&t.key).and_then(|i| i.module()).is_some_and(|m| oz_rack::modules::all()[m].reel.is_some())) {
             menu.keep(session, sound, false);
         }
     }
@@ -882,6 +945,9 @@ impl Menu {
                 if find(key).is_some_and(|i| matches!(i.what, What::Module(_))) && !session.studio.things.values().any(|t| find(&t.key).is_some_and(|i| matches!(i.what, What::Rack { .. }))) {
                     session.notes.push("MODULES NEED A RACK. TAKE ONE FROM THE FIRST SHELF".into());
                 }
+                if find(key).is_some_and(|i| matches!(i.what, What::Unit(_))) && !session.studio.things.values().any(|t| find(&t.key).is_some_and(|i| matches!(i.what, What::Bay { .. }))) {
+                    session.notes.push("THIS NEEDS A 19 INCH RACK. TAKE ONE FROM THE FIRST SHELF".into());
+                }
             }
             Act::Type(f) => {
                 self.typing = Some(f);
@@ -949,6 +1015,7 @@ impl Menu {
                     self.close();
                 }
             }
+            Act::Pick(Pick::Hang, n) => me.thin = n,
             Act::Pick(what, n) => self.pick(what, n, session, sound, settings),
             Act::Flip(n) => {
                 let v = match n { 0 => &mut settings.fullscreen, 1 => &mut settings.upside_down, 2 => &mut settings.keep_takes, 4 => &mut settings.pad_flip, 5 => &mut settings.vsync, _ => &mut settings.hints };
@@ -974,6 +1041,65 @@ impl Menu {
                 if let Some(s) = save::hear_take(&path, sound.sr) {
                     sound.play_take(s);
                     self.listening = Some(path);
+                }
+            }
+            Act::Find(to) => {
+                let ends = session.studio.cables.get(&to).map(|c| (cords::end(&session.studio, to.0, Spot::In(to.1 as usize)), cords::end(&session.studio, c.from.0, Spot::Out(c.from.1 as usize))));
+                if let Some((Some(a), Some(b))) = ends {
+                    // To whichever end faces this way, or the nearer one.
+                    let eye = me.eyes();
+                    let worth = |e: &cords::End| (e.at - eye).length() + if (eye - e.at).dot(e.out) > 0.0 { 0.0 } else { 6.0 };
+                    let to_see = if worth(&a) < worth(&b) { a.at } else { b.at } - eye;
+                    me.yaw = to_see.x.atan2(-to_see.z).rem_euclid(std::f32::consts::TAU);
+                    me.pitch = (to_see.y / to_see.xz().length().max(0.01)).atan().clamp(-1.5, 1.5);
+                    me.light_up(to, 10.0);
+                    if me.thin > 1 {
+                        me.thin = 1;
+                    }
+                }
+                self.close();
+            }
+            Act::Pull(to) => {
+                session.act_kept(vec![Op::Unplug { to }], sound);
+                sound.fx(crate::sound::Fx::PlugOut, None, 0.5);
+            }
+            Act::Sort => {
+                // White, blue, red, green, whichever number those have.
+                let near = |want: u32| (0..panel::CABLES.len()).min_by_key(|n| { let d = |s: u32| ((panel::CABLES[*n] >> s & 255) as i32 - (want >> s & 255) as i32).pow(2); d(0) + d(8) + d(16) }).unwrap_or(0) as u8;
+                let colors = [0xffffff, 0x3a6bff, 0xe03a3a, 0x3ac060].map(near);
+                let ops = session.studio.cables.iter().filter_map(|(to, c)| {
+                    let out = *crate::reach::counts()[find(&session.studio.things.get(&c.from.0)?.key)?.module()?].outs.get(c.from.1 as usize)?;
+                    let color = colors[cords::kind(out)];
+                    (color != c.color).then_some(Op::Plug { from: c.from, to: *to, color })
+                }).collect();
+                session.act_kept(ops, sound);
+            }
+            Act::ToTape(path, name) => {
+                let place = crate::studio::Place::Room { at: [me.at.x, 0.0, me.at.z], yaw: 0.0 };
+                let Some(take) = save::hear_take(&path, sound.sr) else { return session.notes.push("THAT RECORDING WILL NOT OPEN".into()) };
+                let id = session.new_id();
+                let label: String = name.to_ascii_uppercase().chars().take(24).collect();
+                if !session.act(Op::Add { id, thing: crate::studio::Thing::new("tape", place) }, sound) {
+                    return session.notes.push("NO ROOM FOR ANOTHER CASSETTE: 24 ARE ENOUGH FOR ANY STUDIO".into());
+                }
+                session.act(Op::Write { id, words: label }, sound);
+                if let Some(r) = sound.reel(id) {
+                    save::onto_tape(&r, &take);
+                    session.share_tape(id, &r);
+                    if take.len() / 2 > r.frames {
+                        session.notes.push("IT IS LONGER THAN THE CASSETTE: THE END IS MISSING".into());
+                    }
+                }
+                self.close();
+                me.let_go(session, sound);
+                me.take_up(id, session, sound);
+                session.notes.push("IT IS ON THE CASSETTE IN YOUR HAND. PUT IT IN A MACHINE".into());
+            }
+            Act::FromTape(id) => {
+                if let (Some(r), Some(t)) = (sound.reel(id), session.studio.things.get(&id)) {
+                    let name = t.words.lines().next().filter(|w| !w.trim().is_empty()).unwrap_or("cassette").to_string();
+                    session.notes.push(if save::from_tape(&r, &name) { "SAVED WITH YOUR RECORDINGS" } else { "COULD NOT WRITE THE FILE" }.into());
+                    self.takes = save::takes();
                 }
             }
             Act::Hush => {
@@ -1008,6 +1134,7 @@ impl Menu {
         let mut room = session.studio.room.clone();
         let mut style: Style = settings.style;
         match what {
+            Pick::Hang => return,
             Pick::Wall => room.wall = n,
             Pick::WallColor => room.wall_color = n,
             Pick::Floor => room.floor = n,

@@ -64,6 +64,8 @@ pub struct Settings {
     /// Keeps a recording here too when somebody else presses REC.
     pub keep_takes: bool,
     pub hints: bool,
+    /// 1: cables run tidy.
+    pub cables: u8,
     pub vsync: bool,
     /// A controller: how fast it looks, upside down or not, how worn its sticks are, how much it shakes.
     pub pad_look: f32,
@@ -77,7 +79,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: "PLAYER".into(), style: Style { body: 6, light: 9, hat: 0 }, code: String::new(), last_code: String::new(), last_studio: String::new(), volume: 0.8, mouse: 1.0, upside_down: false, fov: 68.0, quality: 1, buffer: 1, fullscreen: false, ui: 1.0, keep_takes: true, hints: true, vsync: true, pad_look: 1.0, pad_flip: false, pad_dead: 0.12, rumble: 0.7, pad_map: String::new(), key_map: vec![] }
+        Self { name: "PLAYER".into(), style: Style { body: 6, light: 9, hat: 0 }, code: String::new(), last_code: String::new(), last_studio: String::new(), volume: 0.8, mouse: 1.0, upside_down: false, fov: 68.0, quality: 1, buffer: 1, fullscreen: false, ui: 1.0, keep_takes: true, hints: true, cables: 0, vsync: true, pad_look: 1.0, pad_flip: false, pad_dead: 0.12, rumble: 0.7, pad_map: String::new(), key_map: vec![] }
     }
 }
 
@@ -207,7 +209,8 @@ pub fn from_text(text: &str) -> Option<Studio> {
     s.apply(&Op::Name(file.name));
     // Racks before what is in them.
     let (room, racked): (Vec<_>, Vec<_>) = file.things.into_iter().partition(|t| matches!(t.place, Place::Room { .. }));
-    for k in room.into_iter().chain(racked) {
+    let (tapes, racked): (Vec<_>, Vec<_>) = racked.into_iter().partition(|t| t.key == "tape");
+    for k in room.into_iter().chain(racked).chain(tapes) {
         let mut thing = Thing::new(&k.key, k.place);
         (thing.color, thing.on) = (k.color, k.on);
         if let Some(m) = module(&k.key) {
@@ -421,6 +424,29 @@ pub fn hear_take(path: &str, rate: f32) -> Option<Arc<[f32]>> {
     let frames = ((bytes.len() - 44) / 6) as f32 * rate / was;
     let k = was / rate;
     Some((0..frames as usize).flat_map(|n| { let x = n as f64 * k as f64; let (i, f) = (x as usize, x.fract() as f32); [0, 1].map(|side| at(i, side) * (1.0 - f) + at(i + 1, side) * f) }).collect())
+}
+
+/// A take onto the first two tracks of a cassette, from its start.
+pub fn onto_tape(r: &Reel, both: &[f32]) {
+    for side in 0..2 {
+        let one: Vec<i16> = both.iter().skip(side).step_by(2).take(r.frames).map(|v| (v.clamp(-1.0, 1.0) * TAPE * 32767.0) as i16).collect();
+        r.fill(side, 0, &one);
+    }
+}
+
+/// How loud a full recording is on tape: as loud as the machines like it.
+const TAPE: f32 = 0.5;
+
+/// What is on a cassette as a file with the recordings. The third and fourth track, if used, are
+/// mixed in on both sides.
+pub fn from_tape(r: &Reel, name: &str) -> bool {
+    let tracks: Vec<Vec<i16>> = (0..r.tracks).map(|t| r.copy(t)).collect();
+    let long = tracks.iter().map(Vec::len).max().unwrap_or(0);
+    let at = |t: usize, n: usize| tracks.get(t).and_then(|t| t.get(n)).map_or(0.0, |v| *v as f32 / 32767.0 / TAPE);
+    let both: Vec<f32> = (0..long).flat_map(|n| { let mid = (at(2, n) + at(3, n)) * 0.7; [(at(0, n) + mid).clamp(-1.0, 1.0), (at(1, n) + mid).clamp(-1.0, 1.0)] }).collect();
+    let Some(dir) = recordings() else { return false };
+    let name: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    fs::create_dir_all(&dir).is_ok() && fs::write(dir.join(format!("{}-{}.wav", name.trim_matches('-'), stamp())), wav(&both, r.rate)).is_ok()
 }
 
 /// The longest take: half an hour.

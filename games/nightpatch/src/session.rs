@@ -170,8 +170,12 @@ fn clean(text: &str) -> String {
 }
 
 /// How much a guest must be allowed for this.
-fn needs(op: &Op) -> u8 {
+fn needs(op: &Op, studio: &Studio) -> u8 {
     match op {
+        // Putting a cassette in is playing, not building.
+        Op::Move { id, .. } if studio.things.get(id).is_some_and(|t| t.key == "tape") => 1,
+        // Neither is turning something round on its spot, to get at the plugs.
+        Op::Move { id, place: crate::studio::Place::Room { at, .. } } if studio.things.get(id).is_some_and(|t| matches!(t.place, crate::studio::Place::Room { at: was, .. } if was == *at)) => 1,
         Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } | Op::Write { .. } => 1,
         _ => 2,
     }
@@ -261,9 +265,9 @@ impl Session {
                 done
             }
             Line::Guest(v) if v.inside => {
-                if self.rights < needs(&op) {
+                if self.rights < needs(&op, &self.studio) {
                     if !op.fleeting() {
-                        self.notes.push(if needs(&op) == 2 { "THE HOST ALLOWS PLAYING HERE, NOT BUILDING" } else { "THE HOST ALLOWS LISTENING ONLY" }.into());
+                        self.notes.push(if needs(&op, &self.studio) == 2 { "THE HOST ALLOWS PLAYING HERE, NOT BUILDING" } else { "THE HOST ALLOWS LISTENING ONLY" }.into());
                     }
                     return false;
                 }
@@ -408,6 +412,14 @@ impl Session {
         }
     }
 
+    /// Sends what is on a cassette to everybody who is here.
+    pub fn share_tape(&mut self, id: Id, reel: &oz_rack::reel::Reel) {
+        if let Line::Host(h) = self.line.get() {
+            let all = save::pieces(id, reel);
+            h.peers.iter_mut().filter(|p| p.who.is_some()).for_each(|p| p.tapes.extend(all.iter().cloned()));
+        }
+    }
+
     pub fn say(&mut self, text: &str) {
         let text = clean(text);
         if text.is_empty() {
@@ -523,7 +535,7 @@ impl Session {
                                 _ => None,
                             };
                             // Notes only for what they hold; room for one more only if it is theirs to number.
-                            let fine = self.rights >= needs(&op) && !matches!(&op, Op::Add { id, .. } if id / BLOCK >= MOST as u32);
+                            let fine = self.rights >= needs(&op, &self.studio) && !matches!(&op, Op::Add { id, .. } if id / BLOCK >= MOST as u32);
                             if fine && self.take(&op, sound) {
                                 let m = Down::Op { by: who, op };
                                 h.peers.iter().filter(|p| p.who.is_some()).for_each(|p| h.lobby.host.send(p.id, &m));
@@ -784,7 +796,7 @@ mod tests {
         let (mut a, mut b, mut c) = (Seat::new("ANNA"), Seat::new("BO"), Seat::new("CY"));
         a.s.enter(starts::night(), 0, &mut a.sound);
         // Something on tape before they come.
-        let tape = *a.s.studio.things.iter().find(|t| t.1.key == "fourtrack").unwrap().0;
+        let tape = *a.s.studio.things.iter().find(|t| t.1.key == "tape").unwrap().0;
         a.sound.reel(tape).unwrap().fill(2, 0, &[9000; 30_000]);
         a.s.host("", true);
         let port = a.s.port().unwrap();

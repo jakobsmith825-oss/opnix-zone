@@ -1,6 +1,8 @@
 //! Every module there is. Adding one is one entry in the file of its kind: its panel, jacks,
 //! lights, help and place in the catalogue all come from it.
 
+mod amps;
+mod beats;
 mod boxes;
 mod drums;
 mod filters;
@@ -8,9 +10,12 @@ mod fx;
 mod gear;
 mod keys;
 mod modulation;
+mod outboard;
 mod seq;
 mod sources;
+mod tapes;
 mod tools;
+mod units;
 
 use crate::def::Def;
 use std::sync::OnceLock;
@@ -18,7 +23,7 @@ use std::sync::OnceLock;
 /// The whole catalogue, in the order it is shown.
 pub fn all() -> &'static [Def] {
     static ALL: OnceLock<Vec<Def>> = OnceLock::new();
-    ALL.get_or_init(|| [sources::all(), drums::all(), filters::all(), modulation::all(), seq::all(), tools::all(), fx::all(), keys::all(), boxes::all(), gear::all()].into_iter().flatten().collect())
+    ALL.get_or_init(|| [sources::all(), drums::all(), filters::all(), modulation::all(), seq::all(), tools::all(), fx::all(), keys::all(), boxes::all(), beats::all(), tapes::all(), gear::all(), units::all(), outboard::all(), amps::all()].into_iter().flatten().collect())
 }
 
 pub fn find(key: &str) -> Option<usize> {

@@ -71,7 +71,7 @@ pub fn build(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, lo
     }
     for (to, cable) in &studio.cables {
         let (Some(a), Some(b)) = (reach::jack(&studio, cable.from.0, Spot::Out(cable.from.1 as usize)), reach::jack(&studio, to.0, Spot::In(to.1 as usize))) else { continue };
-        let mesh = panel::cable(a, b, hex(panel::CABLES[cable.color as usize % panel::CABLES.len()]), 0.03, 0.0);
+        let mesh = panel::cable(a, b, &crate::cords::hang(a, b, 0.03), &[], hex(panel::CABLES[cable.color as usize % panel::CABLES.len()]));
         let cord = stage.cord(cable.color, 3, materials);
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(cord), Transform::IDENTITY, ChildOf(root)));
     }

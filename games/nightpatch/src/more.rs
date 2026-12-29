@@ -22,6 +22,7 @@ pub fn screen_of(item: &Item) -> Option<(Transform, Vec2)> {
         "clock_beat" => (at(v(0.0, 0.0, d * 0.5 + 0.026)), Vec2::new(w - 0.05, h - 0.05)),
         "whiteboard" => (at(v(0.0, 0.0, d + 0.001)), Vec2::new(w - 0.06, h - 0.06)),
         "stand_music" => (at(v(0.0, 1.13, 0.02)) * turn(Vec3::X, -0.4), Vec2::new(0.42, 0.3)),
+        "tape" => (at(v(0.0, 0.0119, -0.0145)) * turn(Vec3::X, -FRAC_PI_2), Vec2::new(0.086, 0.019)),
         "laptop" => (at(v(0.0, 0.125, -0.112)) * turn(Vec3::X, -0.22), Vec2::new(0.31, 0.195)),
         _ => return None,
     })

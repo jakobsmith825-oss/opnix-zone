@@ -32,7 +32,36 @@ impl Setup {
         if !done {
             self.wrong.push(format!("{key} has no room"));
         }
+        // What plays cassettes has one in it.
+        let wells = find(&key).map_or(0, crate::studio::wells);
+        for x in 0..wells {
+            let tape = Thing { color: [13, 6, 8, 3, 7][self.next as usize % 5], ..Thing::new("tape", Place::Rack { rack: id, row: 0, x: x as u16 }) };
+            self.studio.apply(&Op::Add { id: self.next, thing: tape });
+            self.next += 1;
+        }
         id
+    }
+
+    /// Studio gear from the top down, starting so many units from the top.
+    pub fn units<const N: usize>(&mut self, bay: Id, row: u8, keys: [&str; N]) -> [Id; N] {
+        let mut row = row;
+        keys.map(|key| {
+            let id = self.add(Thing::new(key, Place::Rack { rack: bay, row, x: 0 }));
+            row += crate::studio::units_of(key).unwrap_or(1);
+            id
+        })
+    }
+
+    /// Writes on something.
+    pub fn label(&mut self, id: Id, words: &str) {
+        self.studio.apply(&Op::Write { id, words: words.into() });
+    }
+
+    /// Left to left and right to right.
+    pub fn pair(&mut self, from: Id, to: Id, outs: [&str; 2], ins: [&str; 2], color: u8) {
+        for n in 0..2 {
+            self.plug(from, to, &format!("{} > {}", outs[n], ins[n]), color);
+        }
     }
 
     /// Stands something in the room; `y` for what is not on the floor.
@@ -112,7 +141,7 @@ const WHITE: u8 = 9;
 
 /// A lived-in room over the city, with a whole band patched up.
 /// Studios to start from.
-pub const ALL: [(&str, fn() -> Studio); 4] = [("NIGHT STUDIO", night), ("THE LOUNGE", lounge), ("CABIN", cabin), ("EMPTY ROOM", empty)];
+pub const ALL: [(&str, fn() -> Studio); 5] = [("NIGHT STUDIO", night), ("THE BIG ROOM", big_room), ("THE LOUNGE", lounge), ("CABIN", cabin), ("EMPTY ROOM", empty)];
 
 pub fn night() -> Studio {
     let room = Room { size: [9.4, 3.2, 7.4], wall: 0, wall_color: 7, floor: 0, windows: [2, 0, 0, 0], outside: 0, light: 0.42, strip: 11, strip_light: 0.55, panel_light: 0.6 };
@@ -356,6 +385,170 @@ pub fn lounge() -> Studio {
     s.done()
 }
 
+/// A recording studio: the big desk, wide racks full of gear, amplifiers, and everything on tape.
+pub fn big_room() -> Studio {
+    const LR: [&str; 2] = ["LEFT", "RIGHT"];
+    let room = Room { size: [12.0, 3.4, 9.4], wall: 2, wall_color: 4, floor: 5, windows: [2, 0, 0, 0], outside: 1, light: 0.4, strip: 1, strip_light: 0.45, panel_light: 0.62 };
+    let mut s = Setup::new("THE BIG ROOM", room, 96.0);
+
+    // The desk, the loudspeakers behind it, a rack at each hand.
+    let desk = s.put("console", [0.0, 0.0, -2.5], 0.0);
+    let towers = [s.put("tower", [-1.55, 0.0, -4.0], 14.0), s.put("tower", [1.55, 0.0, -4.0], -14.0)];
+    let sub = s.put("subwoofer", [0.0, 0.0, -4.15], 0.0);
+    s.put("chair", [0.0, 0.0, -1.35], 180.0);
+    s.put("rug_long", [0.0, 0.0, -1.2], 0.0);
+    let left = s.put("bay_mid", [-1.62, 0.0, -2.15], 38.0);
+    let right = s.put("bay_mid", [1.62, 0.0, -2.15], -38.0);
+    let [see, glue, tone, warm, wall, meter] = s.units(left, 0, ["u_see", "u_bus", "u_air", "u_warmth", "u_wall", "u_loud"]);
+    let [hall, plate, echo, side, pump, bass_mu, _, _] = s.units(right, 0, ["x_hall", "x_plate", "x_echo", "u_fast", "u_pump", "u_mu", "x_cloud", "x_jet"]);
+
+    // Two more along the wall, ready for anything.
+    let far = s.put("bay_tall", [-5.6, 0.0, -2.6], 90.0);
+    s.units(far, 0, ["u_ten", "u_eq", "u_bands", "u_light", "u_strip", "u_pre", "u_sweep", "u_twin", "u_gate", "u_ess", "u_punch", "u_quiet", "u_spark", "u_wide", "u_line", "u_phones", "u_bay"]);
+    let low = s.put("bay_tall", [-5.6, 0.0, -1.62], 90.0);
+    s.units(low, 0, ["x_spring", "x_pitch", "x_mouth", "x_ring", "x_gated", "x_wide", "x_phase", "x_every", "x_crush", "x_spin", "u_bells", "u_drums"]);
+
+    // Drum machines.
+    let bench = s.put("desk_corner", [-3.4, 0.0, 4.1], 180.0);
+    let boom = s.on("boomer", bench, 1.2, 0.0, 0.0);
+    let crunch = s.on("crunchbox", bench, 0.62, 0.0, 0.0);
+    let circles = s.on("circles", bench, 0.14, 0.0, 0.0);
+    s.on("loopads", bench, -0.3, 0.0, 0.0);
+    let rhythm = s.on("rhythmbox", bench, -0.76, 0.0, 0.0);
+    for quiet in [boom, crunch, circles, rhythm] {
+        s.set(quiet, &[("SPEAKER", 0.0)]);
+    }
+    s.on("lamp_mushroom", bench, -1.3, 0.0, 0.0);
+    for (name, steps) in [("KICK", &[1, 4, 11, 15][..]), ("SNARE", &[5, 13]), ("HAT", &[1, 3, 5, 7, 9, 11, 13, 15, 16])] {
+        for n in steps {
+            s.set(boom, &[(&format!("{name} {n}"), 1.0)]);
+        }
+    }
+    s.plug(boom, desk, "KICK > 1", RED);
+    s.plug(boom, desk, "SNARE > 2", RED);
+    s.plug(boom, desk, "HATS > 3", RED);
+    s.pair(circles, desk, LR, ["11", "12"], ORANGE);
+
+    // Guitars, their pedals and amplifiers.
+    let guitar = s.put("guitar", [3.4, 0.0, 0.9], -60.0);
+    let bass = s.put("bassguitar", [3.5, 0.0, 2.1], -75.0);
+    s.put("amp_stack", [5.72, 0.0, -2.3], -90.0);
+    let tweed = s.put("amp_tweed", [5.75, 0.0, -1.3], -90.0);
+    s.put("amp_clean", [5.75, 0.0, -0.45], -90.0);
+    let deep = s.put("amp_bass", [5.72, 0.0, 0.5], -90.0);
+    s.put("amp_night", [5.72, 0.0, 1.45], -90.0);
+    s.put("amp_spin", [5.65, 0.0, 2.4], -90.0);
+    s.put("amp_cold", [5.75, 0.0, 3.3], -90.0);
+    let fuzz = s.put("pd_warm", [4.2, 0.0, -0.3], -90.0);
+    let shake = s.put("pd_swirl", [4.2, 0.0, 0.0], -90.0);
+    for (n, key) in ["pd_fuzz", "pd_wah", "pd_iron", "pd_octave", "pd_twin", "pd_hold"].into_iter().enumerate() {
+        s.put(key, [4.2, 0.0, -1.95 + n as f32 * 0.26], -90.0);
+    }
+    let squash = s.put("pd_squash", [4.3, 0.0, 1.6], -90.0);
+    s.set(guitar, &[("PLAY", 1.0), ("ACOUSTIC", 0.0)]);
+    s.set(bass, &[("ACOUSTIC", 0.0)]);
+    // Somebody has to pluck them until you do: two rows of steps in a case on the floor.
+    let case = s.put("rack_desk", [3.1, 0.0, -0.4], -50.0);
+    let [clock, walk, chords, euclid] = s.row(case, 0, ["studio", "seq8", "seq8", "euclid"]);
+    s.plug(clock, euclid, "1/16 > CLOCK", WHITE);
+    s.plug(euclid, walk, "A > CLOCK", GREEN);
+    s.plug(clock, walk, "START > RESET", WHITE);
+    s.plug(clock, chords, "BAR > CLOCK", WHITE);
+    s.plug(clock, chords, "START > RESET", WHITE);
+    for (n, v) in [-3.0, -3.0, 0.0, -3.0, 4.0, 2.0, 0.0, -5.0].into_iter().enumerate() {
+        s.nth(walk, n, v);
+    }
+    for (n, v) in [-3.0, -7.0, 0.0, -5.0].into_iter().enumerate() {
+        s.nth(chords, n, v);
+    }
+    s.set(chords, &[("LENGTH", 4.0)]);
+    s.plug(walk, bass, "PITCH > PITCH", GREEN);
+    s.plug(walk, bass, "GATE > GATE", GREEN);
+    s.plug(chords, guitar, "PITCH > PITCH", YELLOW);
+    s.plug(clock, guitar, "1/4 > GATE", YELLOW);
+    s.plug(guitar, fuzz, "OUT > IN", YELLOW);
+    s.plug(fuzz, shake, "OUT > IN", YELLOW);
+    s.plug(shake, tweed, "OUT > IN", YELLOW);
+    s.plug(tweed, desk, "LINE > 5", YELLOW);
+    s.plug(bass, squash, "OUT > IN", GREEN);
+    s.plug(squash, deep, "OUT > IN", GREEN);
+    s.plug(deep, bass_mu, "LINE > LEFT", GREEN);
+    s.plug(bass_mu, desk, "LEFT > 4", GREEN);
+
+    // A keyboard that makes way for the kick.
+    let keys = s.put("poly", [-2.6, 0.0, 0.7], 160.0);
+    s.pair(keys, side, LR, LR, BLUE);
+    s.plug(boom, side, "KICK > KEY", RED);
+    s.pair(side, desk, LR, ["7", "8"], BLUE);
+
+    // Rooms and echoes, on the sends.
+    s.plug(desk, hall, "AUX 1 > LEFT", VIOLET);
+    s.pair(hall, plate, LR, LR, VIOLET);
+    s.pair(plate, desk, LR, ["RET 1 L", "RET 1 R"], VIOLET);
+    s.set(hall, &[("MIX", 1.0)]);
+    s.set(plate, &[("MIX", 0.2)]);
+    s.set(echo, &[("MIX", 0.3)]);
+
+    // Everything with tape in it.
+    let table = s.put("desk_big", [1.2, 0.0, 4.0], 180.0);
+    let deck = s.on("cassette", table, 0.88, 0.05, 0.0);
+    let delay = s.on("tapedelay", table, 0.33, 0.05, 0.0);
+    s.on("fourtrack", table, -0.22, 0.05, 0.0);
+    s.on("player", table, -0.62, 0.1, 0.0);
+    s.on("dubdeck", table, -0.95, 0.05, 0.0);
+    for (n, words) in ["DEMOS", "RAIN ON THE ROOF", "DO NOT ERASE", "SIDE B"].into_iter().enumerate() {
+        let tape = s.on("tape", table, -0.5 + n as f32 * 0.14, 0.37, 8.0 - n as f32 * 7.0);
+        s.paint(tape, [13, 6, 8, 7][n]);
+        s.label(tape, words);
+    }
+    let round = s.put("table_low", [3.2, 0.0, 4.2], 180.0);
+    s.on("boombox", round, 0.0, 0.0, 0.0);
+    s.on("tape_case", round, -0.38, 0.0, 0.0);
+    s.plug(desk, delay, "AUX 2 > LEFT", PINK);
+    s.pair(delay, desk, LR, ["RET 2 L", "RET 2 R"], PINK);
+    s.set(delay, &[("INPUT", 0.6)]);
+
+    // The way out: glue, tone, tape colour, a wall, the needles, the master.
+    let end = s.put("table_round", [2.62, 0.0, -2.9], 0.0);
+    let master = s.on("master", end, 0.0, 0.0, 0.0);
+    for w in [desk, glue, tone, warm, wall, meter, see, master].windows(2) {
+        s.pair(w[0], w[1], LR, LR, WHITE);
+    }
+    s.pair(wall, deck, LR, LR, MINT);
+    s.pair(deck, desk, LR, ["9", "10"], MINT);
+    s.set(master, &[("LEVEL", 0.55)]);
+    s.plug(master, towers[0], "LEFT > IN", WHITE);
+    s.plug(master, towers[1], "RIGHT > IN", WHITE);
+    s.plug(towers[0], sub, "THRU > IN", WHITE);
+    let ears = s.put("phones", [-0.45, 0.0, -3.4], 0.0);
+    s.pair(desk, ears, ["PHONE L", "PHONE R"], LR, WHITE);
+    let _ = (pump, echo);
+
+    let strip = |n: usize, k: usize| n * 12 + k;
+    for (n, level, hall, echo, pan) in [(0, 0.7, 0.0, 0.0, 0.0), (1, 0.64, 0.25, 0.1, 0.0), (2, 0.55, 0.1, 0.0, 0.2), (3, 0.72, 0.0, 0.0, 0.0), (4, 0.66, 0.2, 0.25, -0.3), (6, 0.6, 0.3, 0.1, -0.7), (7, 0.6, 0.3, 0.1, 0.7), (10, 0.34, 0.2, 0.2, -0.5), (11, 0.34, 0.2, 0.2, 0.5)] {
+        let params = crate::reach::counts()[find("console").and_then(|i| i.module()).unwrap_or(0)].params.clone();
+        for (k, v) in [(5, hall), (6, echo), (7, pan), (11, level)] {
+            let p = &params[strip(n, k)];
+            // (How far each is turned, not what it says.)
+            let t = if k == 7 { (v + 1.0) * 0.5 } else { v };
+            s.nth(desk, strip(n, k), p.value(t));
+        }
+    }
+
+    // Somewhere to listen.
+    s.put("sofa", [0.0, 0.0, 1.7], 180.0);
+    s.put("rug_check", [0.0, 0.0, 0.8], 0.0);
+    let low = s.put("table_low", [0.0, 0.0, 0.75], 0.0);
+    s.on("mug", low, 0.2, 0.05, 30.0);
+    s.put("lamp_arc", [-1.6, 0.0, 2.0], 40.0);
+    s.put("lamp_floor", [5.5, 0.0, -3.4], 0.0);
+    s.put("plant_palm", [-4.9, 0.0, -4.0], 0.0);
+    s.put("plant_split", [5.2, 0.0, 4.1], 0.0);
+    s.put("guitars", [-5.6, 0.0, 0.6], 90.0);
+    s.studio.playing = true;
+    s.done()
+}
+
 /// Snow outside, a fire inside, and little enough to begin with.
 pub fn cabin() -> Studio {
     let room = Room { size: [7.0, 2.9, 6.0], wall: 2, wall_color: 4, floor: 0, windows: [2, 0, 0, 1], outside: 4, light: 0.3, strip: 1, strip_light: 0.25, panel_light: 0.55 };
@@ -409,6 +602,11 @@ mod tests {
     #[test]
     fn the_lounge_plays_by_itself() {
         sounds_right("lounge", &lounge());
+    }
+
+    #[test]
+    fn the_big_room_plays_by_itself() {
+        sounds_right("big room", &big_room());
     }
 
     #[test]

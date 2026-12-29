@@ -2,6 +2,7 @@
 //! like the studio is.
 
 use crate::{
+    cords,
     build::{self, Motion},
     ink::{Canvas, Side, hash, hex},
     panel::{self, Module, Part, Plates},
@@ -13,6 +14,7 @@ use crate::{
     studio::{Cable, Id, Room},
     things::{COLORS, DECK_CELL, GLOWS, Item, What, find},
 };
+use std::f32::consts::PI;
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_rack::{Ctl, face::Spot, modules};
 
@@ -45,6 +47,7 @@ struct Line {
     cable: Cable,
     ends: [Vec3; 2],
     glow: u8,
+    points: Vec<Vec3>,
 }
 
 #[derive(Resource, Default)]
@@ -59,13 +62,32 @@ pub struct Stage {
     /// Being carried: shown somewhere else than the studio says.
     pub carried: Vec<(Id, Transform)>,
     lifted: Vec<Id>,
-    /// 1: only the cables of this thing are shown; 2: none.
+    /// Lit up: what these cables join is being looked for.
+    pub bright: Vec<(Id, u8)>,
+    /// Turning round, each from where it was, and how far it has got.
+    turning: Vec<(Id, Transform, f32)>,
+    /// 1: tied up along the edges; 2: only the cables of this thing are shown; 3: none.
     pub thin: (u8, Option<Id>),
     thinned: Option<(u8, Option<Id>)>,
+    tidied: bool,
     last_screen: f32,
 }
 
 impl Stage {
+    /// Shows the cables that are wanted, and lets those be pointed at.
+    fn show_cables(&mut self, commands: &mut Commands, reach: &mut Reach) {
+        self.thinned = Some(self.thin);
+        reach.cords.clear();
+        for (to, l) in &self.cables {
+            let still = !self.turning.iter().any(|t| t.0 == to.0 || t.0 == l.cable.from.0);
+            let show = still && match self.thin { (0 | 1, _) => true, (2, id) => id == Some(to.0) || id == Some(l.cable.from.0), _ => false };
+            commands.entity(l.entity).try_insert(if show { Visibility::Inherited } else { Visibility::Hidden });
+            if show {
+                reach.cords.push((*to, l.points.clone()));
+            }
+        }
+    }
+
     pub fn entity(&self, id: Id) -> Option<Entity> {
         self.things.get(&id).map(|s| s.entity)
     }
@@ -107,7 +129,7 @@ type Shops<'w> = (ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<StandardMaterial>>
 
 /// Puts up what is new, takes down what is gone, moves what has moved.
 #[allow(clippy::too_many_arguments)]
-pub fn follow(mut commands: Commands, session: Res<Session>, mut stage: ResMut<Stage>, mut plates: ResMut<Plates>, looks: Res<Looks>, mut reach: ResMut<Reach>, mut air: ResMut<Air>, quality: Res<Quality>, shells: Query<Entity, With<Shell>>, mut shops: Shops) {
+pub fn follow(time: Res<Time>, mut commands: Commands, session: Res<Session>, mut stage: ResMut<Stage>, mut plates: ResMut<Plates>, looks: Res<Looks>, mut reach: ResMut<Reach>, mut air: ResMut<Air>, quality: Res<Quality>, shells: Query<Entity, With<Shell>>, mut shops: Shops) {
     let (meshes, materials, images) = (&mut *shops.0, &mut *shops.1, &mut *shops.2);
     let stage = &mut *stage;
     let studio = &session.studio;
@@ -128,16 +150,27 @@ pub fn follow(mut commands: Commands, session: Res<Session>, mut stage: ResMut<S
             stage.lifted.push(*id);
         }
     }
-    if stage.thinned != Some(stage.thin) || stage.version != Some(session.version) {
-        stage.thinned = Some(stage.thin);
-        for (to, l) in &stage.cables {
-            let show = match stage.thin { (0, _) => true, (1, id) => id == Some(to.0) || id == Some(l.cable.from.0), _ => false };
-            commands.entity(l.entity).try_insert(if show { Visibility::Inherited } else { Visibility::Hidden });
-        }
+    // Halfway round is as far away as it gets: gear that was turned swings about its middle.
+    let turned = !stage.turning.is_empty();
+    for (id, from, t) in &mut stage.turning {
+        *t = (*t + time.delta_secs() / 0.42).min(1.0);
+        let Some(s) = stage.things.get(id) else { continue };
+        let ease = *t * *t * (3.0 - 2.0 * *t);
+        let turn = Quat::from_rotation_y(std::f32::consts::PI * ease);
+        let mid = (from.translation + s.at.translation) * 0.5;
+        let at = if *t >= 1.0 { s.at } else { Transform { translation: mid + turn * (from.translation - mid), rotation: turn * from.rotation, ..*from } };
+        commands.entity(s.entity).try_insert(at);
     }
-    if stage.version == Some(session.version) {
+    stage.turning.retain(|t| t.2 < 1.0);
+    let tidy = stage.thin.0 == 1;
+    let again = stage.tidied != tidy;
+    if stage.version == Some(session.version) && !again {
+        if stage.thinned != Some(stage.thin) || turned {
+            stage.show_cables(&mut commands, &mut reach);
+        }
         return;
     }
+    stage.tidied = tidy;
     stage.version = Some(session.version);
     reach.update(studio);
     // Things.
@@ -151,8 +184,14 @@ pub fn follow(mut commands: Commands, session: Res<Session>, mut stage: ResMut<S
         let (Some(item), Some(at)) = (find(&thing.key), reach::place(studio, *id)) else { continue };
         if let Some(s) = stage.things.get_mut(id) {
             if s.at != at {
+                let half = (at.rotation * s.at.rotation.inverse()).to_axis_angle();
+                if half.0.y.abs() > 0.99 && (half.1 - PI).abs() < 0.02 {
+                    stage.turning.retain(|t| t.0 != *id);
+                    stage.turning.push((*id, s.at, 0.0));
+                } else {
+                    commands.entity(s.entity).try_insert(at);
+                }
                 s.at = at;
-                commands.entity(s.entity).try_insert(at);
             }
             if s.on != thing.on {
                 s.on = thing.on;
@@ -166,23 +205,26 @@ pub fn follow(mut commands: Commands, session: Res<Session>, mut stage: ResMut<S
     }
     // Cables.
     let ends = |to: (Id, u8), c: &Cable| Some([reach::jack(studio, c.from.0, Spot::Out(c.from.1 as usize))?, reach::jack(studio, to.0, Spot::In(to.1 as usize))?]);
-    let gone: Vec<(Id, u8)> = stage.cables.iter().filter(|(to, l)| studio.cables.get(*to) != Some(&l.cable) || ends(**to, &l.cable).is_none_or(|e| [e[0].0, e[1].0] != l.ends)).map(|(to, _)| *to).collect();
+    let gone: Vec<(Id, u8)> = stage.cables.iter().filter(|(to, l)| again || studio.cables.get(*to) != Some(&l.cable) || ends(**to, &l.cable).is_none_or(|e| [e[0].0, e[1].0] != l.ends)).map(|(to, _)| *to).collect();
     for to in gone {
         if let Some(l) = stage.cables.remove(&to) {
             commands.entity(l.entity).despawn();
         }
     }
-    for (to, cable) in &studio.cables {
+    for (number, (to, cable)) in studio.cables.iter().enumerate() {
         if stage.cables.contains_key(to) {
             continue;
         }
         let Some([a, b]) = ends(*to, cable) else { continue };
         let swing = (hash(to.0 as i32, to.1 as i32 + cable.from.1 as i32 * 40) - 0.5) * 0.12;
-        let mesh = panel::cable(a, b, hex(panel::CABLES[cable.color as usize % panel::CABLES.len()]), swing, 0.0);
+        let line = if tidy { cords::end(studio, cable.from.0, Spot::Out(cable.from.1 as usize)).zip(cords::end(studio, to.0, Spot::In(to.1 as usize))) } else { None };
+        let (points, ties) = line.map_or_else(|| (cords::hang(a, b, swing), vec![]), |(a, b)| cords::tidy(&a, &b, number));
+        let mesh = panel::cable(a, b, &points, &ties, hex(panel::CABLES[cable.color as usize % panel::CABLES.len()]));
         let cord = stage.cord(cable.color, 0, materials);
         let entity = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(cord), Transform::IDENTITY)).id();
-        stage.cables.insert(*to, Line { entity, cable: *cable, ends: [a.0, b.0], glow: 0 });
+        stage.cables.insert(*to, Line { entity, cable: *cable, ends: [a.0, b.0], glow: 0, points });
     }
+    stage.show_cables(&mut commands, &mut reach);
 }
 
 /// Whether a thing is on, for its lights to follow.
@@ -196,6 +238,14 @@ pub fn spawn(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, lo
     let root = commands.spawn((Body { id }, at, Visibility::Inherited)).id();
     if let What::Module(m) = item.what {
         panel::spawn(commands, plates, looks, (meshes, materials, images), root, id, m, color, crate::things::CELL);
+        return root;
+    }
+    if let What::Unit(m) = item.what {
+        panel::spawn(commands, plates, looks, (&mut *meshes, &mut *materials, &mut *images), root, id, m, color, DECK_CELL);
+        if reach::backs()[m].is_some() {
+            let back = commands.spawn((Transform::from_xyz(0.0, 0.0, -reach::DEEP).with_rotation(Quat::from_rotation_y(PI)), Visibility::Inherited, ChildOf(root))).id();
+            panel::spawn(commands, plates, looks, (meshes, materials, images), back, id, m | panel::BEHIND, color, DECK_CELL);
+        }
         return root;
     }
     stage.body(item, color, meshes).spawn(commands, looks, root);
@@ -455,11 +505,11 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
         }
     }
     // Cables glow with what is in them.
-    let Stage { cables, .. } = &mut *stage;
+    let Stage { cables, bright: found, .. } = &mut *stage;
     let mut relit = Vec::new();
     for (to, l) in cables.iter_mut() {
         let v = sound.patch.slot(l.cable.from.0).and_then(|s| view.looks.get(s)).and_then(|k| k.outs.get(l.cable.from.1 as usize)).copied().unwrap_or(0.0);
-        let glow = ((v.abs().min(1.0) * 7.0 * bright).round() as u8).min(7);
+        let glow = if found.contains(to) { 13 } else { ((v.abs().min(1.0) * 7.0 * bright).round() as u8).min(7) };
         if glow != l.glow {
             l.glow = glow;
             relit.push((*to, l.entity, l.cable.color, glow));

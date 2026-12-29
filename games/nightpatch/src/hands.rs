@@ -3,6 +3,7 @@
 //! [`Session::act`], so the others see it too.
 
 use crate::{
+    cords,
     midi::{self, Heard, Link, Midi},
     pad::Pad,
     build,
@@ -17,8 +18,8 @@ use crate::{
     shots::Script,
     sound::{Fx, Sound},
     stage::{self, Stage},
-    studio::{Id, Op, Place, Studio, Thing},
-    things::{CELL, COLORS, GLOWS, Item, On, ROW, What, find},
+    studio::{Id, Op, Place, Studio, Thing, units_of, wells},
+    things::{CELL, COLORS, GLOWS, Item, On, ROW, UNIT, UNIT_WIDE, What, find},
 };
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
@@ -108,7 +109,9 @@ pub struct Me {
     /// Seen from outside.
     pub third: bool,
     pub cable_color: u8,
-    /// 0: all cables, 1: only those of what is looked at, 2: none.
+    /// A cable being looked for: by its input, and until when it is lit.
+    pub found: Option<((Id, u8), f32)>,
+    /// 0: all cables hang, 1: tidy along the edges, 2: only those of what is looked at, 3: none.
     pub thin: u8,
     playing_until: f32,
     play_hands: Option<[[f32; 3]; 2]>,
@@ -124,12 +127,20 @@ impl Default for Me {
     fn default() -> Self {
         Self {
             at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, arcade: None, ping: None, timer: 0.0, typing: false, octave: 0, keys: vec![],
-            learn: None, instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
+            learn: None, instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, found: None, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
         }
     }
 }
 
 impl Me {
+    /// Shows one cable, for so many seconds.
+    pub fn light_up(&mut self, to: (Id, u8), secs: f32) {
+        self.found = Some((to, self.clock + secs));
+    }
+    /// Takes something small in the hand.
+    pub fn take_up(&mut self, id: Id, session: &mut Session, sound: &mut Sound) {
+        pick_up(self, id, session, sound);
+    }
     pub fn eyes(&self) -> Vec3 {
         self.at + Vec3::Y * self.high
     }
@@ -219,6 +230,54 @@ pub fn aim(studio: &Studio, item: &Item, from: Vec3, dir: Vec3, turn: f32, but: 
         let (_, place, ok) = best?;
         return with(place, ok);
     }
+    if let Some(high) = units_of(item.key) {
+        let mut best: Option<(f32, Place, bool)> = None;
+        for (id, t) in &studio.things {
+            let (Some(bay), Some(base)) = (find(&t.key), reach::place(studio, *id)) else { continue };
+            let What::Bay { units, .. } = bay.what else { continue };
+            let mid = base * build::in_bay(bay, 0, units);
+            let out = mid.rotation * Vec3::Z;
+            // (From behind as well: gear goes in from either side.)
+            let t = (mid.translation - from).dot(out) / dir.dot(out);
+            if dir.dot(out).abs() < 0.02 || !(0.0..FAR).contains(&t) || best.is_some_and(|b| b.0 < t) {
+                continue;
+            }
+            let q = mid.rotation.inverse() * (from + dir * t - mid.translation);
+            if q.y.abs() > units as f32 * UNIT * 0.5 + 0.06 || q.x.abs() > UNIT_WIDE * 0.5 + 0.06 {
+                continue;
+            }
+            let row = (units as f32 * 0.5 - q.y / UNIT - high as f32 * 0.5).round().clamp(0.0, units.saturating_sub(high) as f32) as u8;
+            let slot = studio.slot(item.key, *id, row, 0, but);
+            best = Some((t, slot.unwrap_or(Place::Rack { rack: *id, row, x: 0 }), slot.is_some()));
+        }
+        let (_, place, ok) = best?;
+        return with(place, ok);
+    }
+    if item.key == "tape" {
+        // Into the nearest well of the machine under the eye; else it is only put down.
+        let mut best: Option<(f32, Place, bool)> = None;
+        for (id, t) in &studio.things {
+            let many = find(&t.key).map_or(0, wells);
+            let Some(p) = (many > 0).then(|| reach::panel(studio, *id)).flatten() else { continue };
+            let k = dir.dot(p.out());
+            let t = (p.at.translation - from).dot(p.out()) / k;
+            if k > -0.03 || !(0.0..FAR).contains(&t) || best.is_some_and(|b| b.0 < t) {
+                continue;
+            }
+            let f = p.face();
+            let q = p.at.rotation.inverse() * (from + dir * t - p.at.translation) / p.cell;
+            let (x, y) = (q.x + f.w * 0.5, f.h * 0.5 - q.y);
+            if x < 0.0 || y < 0.0 || x > f.w || y > f.h {
+                continue;
+            }
+            let near = f.places.iter().filter_map(|w| if let Spot::Well(n) = w.spot { Some((Vec2::new(w.x - x, w.y - y).length(), n as u16)) } else { None }).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(0, |w| w.1);
+            let slot = studio.slot(item.key, *id, 0, near, but);
+            best = Some((t, slot.unwrap_or(Place::Rack { rack: *id, row: 0, x: near }), slot.is_some()));
+        }
+        if let Some((_, place, ok)) = best {
+            return with(place, ok);
+        }
+    }
     let size = studio.room.size;
     let [w, h, d] = item.size;
     let snap = |v: f32| if fine { v } else { (v * 20.0).round() / 20.0 };
@@ -275,7 +334,7 @@ pub fn aim(studio: &Studio, item: &Item, from: Vec3, dir: Vec3, turn: f32, but: 
 fn squeeze(studio: &Studio, reach: &Reach, mut p: Vec3) -> Vec3 {
     const BODY: f32 = 0.24;
     for (_, at, item) in &reach.bodies {
-        if item.on != On::Floor || matches!(item.what, What::Module(_)) || item.seat.is_some() || item.size[1] < 0.3 || at.translation.y > 1.3 || at.translation.y + item.size[1] < p.y + 0.3 {
+        if item.on != On::Floor || matches!(item.what, What::Module(_) | What::Unit(_)) || item.seat.is_some() || item.size[1] < 0.3 || at.translation.y > 1.3 || at.translation.y + item.size[1] < p.y + 0.3 {
             continue;
         }
         let turn = at.rotation;
@@ -816,7 +875,12 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
             }
             if down {
                 let Some(place) = c.place else {
-                    session.notes.push(if matches!(item.what, What::Module(_)) { "MODULES GO IN A RACK: POINT AT AN EMPTY PLACE IN ONE" } else { "NOT THERE" }.into());
+                    session.notes.push(match item.what {
+                        What::Module(_) => "MODULES GO IN A RACK: POINT AT AN EMPTY PLACE IN ONE",
+                        What::Unit(_) => "THIS GOES IN A 19 INCH RACK: POINT AT AN EMPTY PLACE IN ONE",
+                        _ if item.key == "tape" => "THERE IS A CASSETTE IN IT ALREADY: TAKE THAT OUT FIRST",
+                        _ => "NOT THERE",
+                    }.into());
                     me.grip = Grip::Carry(c);
                     return;
                 };
@@ -830,10 +894,13 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
                     }
                     None => {
                         let id = session.new_id();
-                        session.act_kept(vec![Op::Add { id, thing: Thing { place, ..c.thing.clone() } }], sound)
+                        let mut ops = vec![Op::Add { id, thing: Thing { place, ..c.thing.clone() } }];
+                        // What plays cassettes comes with a fresh one in it.
+                        ops.extend((0..wells(item)).map(|x| Op::Add { id: session.new_id(), thing: Thing { color: (id as u8).wrapping_mul(5) % COLORS.len() as u8, ..Thing::new("tape", Place::Rack { rack: id, row: 0, x: x as u16 }) } }));
+                        session.act_kept(ops, sound)
                     }
                 };
-                sound.fx(Fx::Put, Some(c.at.translation), if ok { 0.6 } else { 0.1 });
+                sound.fx(if item.key == "tape" && matches!(place, Place::Rack { .. }) { Fx::Clunk } else { Fx::Put }, Some(c.at.translation), if ok { 0.6 } else { 0.1 });
                 // Several of the same: hold shift.
                 if c.id.is_none() && shift {
                     me.grip = Grip::Carry(c);
@@ -1010,6 +1077,25 @@ fn take_hold(me: &mut Me, looked: Option<Hit>, session: &mut Session, sound: &mu
                 sound.fx(Fx::PlugIn, Some(at), 0.3);
             }
         }
+        Hit::Cable { to, near } => {
+            // Pulled out at the nearer end, the other stays in.
+            let Some(c) = session.studio.cables.get(&to).copied() else { return };
+            let op = Op::Unplug { to };
+            let back = session.studio.undo(&op);
+            if session.act(op, sound) {
+                let from = if near { End::Out(c.from.0, c.from.1) } else { End::In(to.0, to.1) };
+                me.grip = Grip::Cable { from, color: c.color, back, since: me.clock, dragged: true };
+                sound.fx(Fx::PlugOut, Some(at), 0.5);
+            }
+        }
+        Hit::Spot { id, spot: Spot::Well(n), .. } => {
+            let tape = session.studio.things.iter().find(|(_, t)| t.key == "tape" && matches!(t.place, Place::Rack { rack, x, .. } if rack == id && x as usize == n)).map(|t| *t.0);
+            match tape {
+                Some(tape) => pick_up(me, tape, session, sound),
+                None => session.notes.push("NO CASSETTE IN IT. TAKE ONE IN YOUR HAND AND PUT IT HERE".into()),
+            }
+        }
+        Hit::Body { id } if session.studio.things.get(&id).is_some_and(|t| t.key == "tape") => pick_up(me, id, session, sound),
         Hit::Spot { id, .. } | Hit::Body { id } => {
             if session.studio.things.get(&id).is_some_and(|t| t.key == "theremin") {
                 let near = [1.6, 0.6];
@@ -1019,6 +1105,27 @@ fn take_hold(me: &mut Me, looked: Option<Hit>, session: &mut Session, sound: &mu
                 use_thing(me, id, session, sound);
             }
         }
+    }
+}
+
+/// Takes a cassette in the hand, out of whatever it is in.
+fn pick_up(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) {
+    let Some(thing) = session.studio.things.get(&id).cloned() else { return };
+    if !session.may(1) {
+        return session.notes.push("THE HOST ALLOWS LISTENING ONLY".into());
+    }
+    let at = reach::place(&session.studio, id).unwrap_or_default();
+    sound.fx(if matches!(thing.place, Place::Rack { .. }) { Fx::Clunk } else { Fx::Lift }, Some(at.translation), 0.5);
+    let turn = match thing.place { Place::Room { yaw, .. } => yaw, _ => -me.yaw };
+    me.grip = Grip::Carry(Box::new(Carried { thing, id: Some(id), turn, place: None, at }));
+}
+
+/// Turns gear round on its spot, or the rack it is in, to get at the plugs behind it.
+pub fn turn_round(studio: &Studio, id: Id) -> Vec<Op> {
+    let id = cords::holder(studio, id);
+    match studio.things.get(&id).map(|t| (t.place, find(&t.key))) {
+        Some((Place::Room { at, yaw }, Some(item))) if item.on == On::Floor => move_ops(studio, id, Place::Room { at, yaw: (yaw + PI).rem_euclid(TAU) }),
+        _ => vec![],
     }
 }
 
@@ -1064,8 +1171,8 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         me.free = !me.free;
     }
     if tap(KeyL) {
-        me.thin = (me.thin + 1) % 3;
-        session.notes.push(["ALL CABLES", "ONLY THE CABLES OF WHAT YOU LOOK AT", "NO CABLES"][me.thin as usize].into());
+        me.thin = (me.thin + 1) % 4;
+        session.notes.push(["CABLES HANG FREELY", "TIDY: CABLES RUN ALONG THE EDGES, TIED TOGETHER", "ONLY THE CABLES OF WHAT YOU LOOK AT", "NO CABLES"][me.thin as usize].into());
     }
     if tap(F5) {
         me.third = !me.third;
@@ -1097,6 +1204,19 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         let looked = target.filter(|id| session.studio.things.get(id).is_some_and(|t| t.key == "phones"));
         wear(me, looked.or(near), session, sound);
     }
+    if tap(KeyK) && matches!(me.grip, Grip::None | Grip::Cable { .. }) && let Some(id) = target {
+        let mut ops = turn_round(&session.studio, id);
+        if !session.may(2) {
+            ops.truncate(1);
+        }
+        if ops.is_empty() {
+            session.notes.push("THAT ONE DOES NOT TURN".into());
+        } else {
+            session.act_kept(ops, sound);
+            sound.fx(Fx::Lift, me.look.map(|l| me.from + me.dir * l.0), 0.5);
+        }
+        return;
+    }
     if carrying || !matches!(me.grip, Grip::None) {
         return;
     }
@@ -1117,9 +1237,20 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         return;
     }
     let Some(id) = target else { return };
+    if let Some((_, Hit::Cable { to, .. })) = me.look {
+        let Some(c) = session.studio.cables.get(&to).copied() else { return };
+        if tap(KeyX) || tap(Delete) {
+            session.act_kept(vec![Op::Unplug { to }], sound);
+            sound.fx(Fx::PlugOut, Some(me.from + me.dir), 0.5);
+        } else if tap(KeyV) {
+            session.act_kept(vec![Op::Plug { from: c.from, to, color: (c.color + 1) % panel::CABLES.len() as u8 }], sound);
+            sound.fx(Fx::Tick, None, 0.4);
+        }
+        return;
+    }
     let Some(thing) = session.studio.things.get(&id).cloned() else { return };
     let Some(item) = find(&thing.key) else { return };
-    if tap(KeyE) && matches!(item.key, "whiteboard" | "stand_music") {
+    if tap(KeyE) && matches!(item.key, "whiteboard" | "stand_music" | "tape") {
         menu.open_board(id, &thing.words);
         return;
     }
@@ -1135,6 +1266,9 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         }
     }
     let build = tap(KeyG) || tap(KeyX) || tap(Delete) || tap(KeyV) || tap(KeyN);
+    if tap(KeyG) && thing.key == "tape" {
+        return pick_up(me, id, session, sound);
+    }
     if build && !session.may(2) {
         session.notes.push("THE HOST ALLOWS PLAYING HERE, NOT BUILDING".into());
         return;
@@ -1148,8 +1282,8 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
         me.grip = carried(None);
         sound.fx(Fx::Pop, None, 0.4);
     } else if tap(KeyX) || tap(Delete) {
-        if matches!(item.what, What::Rack { .. }) && !session.studio.inside(id).is_empty() && !shift {
-            session.notes.push("THERE ARE MODULES IN IT. SHIFT + X TAKES ALL OF IT AWAY".into());
+        if matches!(item.what, What::Rack { .. } | What::Bay { .. }) && !session.studio.inside(id).is_empty() && !shift {
+            session.notes.push("THERE IS GEAR IN IT. SHIFT + X TAKES ALL OF IT AWAY".into());
         } else {
             let ops = remove_ops(&session.studio, id);
             session.act_kept(ops, sound);
@@ -1172,6 +1306,8 @@ fn thing_id(id: Option<Id>, target: Option<Id>) -> Id {
 #[derive(Resource, Default)]
 pub struct Shades {
     ring: Option<Entity>,
+    /// Round both ends of cables that are looked for.
+    marks: Vec<Entity>,
     cord: Option<Entity>,
     ghost: Option<(String, u8, Entity)>,
 }
@@ -1189,7 +1325,7 @@ pub fn shades(mut commands: Commands, mut shades: ResMut<Shades>, me: Res<Me>, m
     let mut at = None;
     if !menu.busy()
         && let Some((_, Hit::Spot { id, spot, .. })) = me.look
-        && let Some(p) = reach.panel(id)
+        && let Some(p) = reach.side(id, spot)
         && let Some(place) = p.face().places.iter().find(|q| q.spot == spot)
     {
         let r = match place.ctl {
@@ -1207,12 +1343,41 @@ pub fn shades(mut commands: Commands, mut shades: ResMut<Shades>, me: Res<Me>, m
             *t = at;
         }
     }
+    // What a cable joins, lit up: the one looked at, those of the jack looked at, the one looked for.
+    stage.bright.clear();
+    if !menu.busy() && !matches!(me.grip, Grip::Cable { .. } | Grip::Carry(_)) {
+        match me.look {
+            Some((_, Hit::Cable { to, .. })) => stage.bright.push(to),
+            Some((_, Hit::Spot { id, spot: Spot::In(n), .. })) => stage.bright.push((id, n as u8)),
+            Some((_, Hit::Spot { id, spot: Spot::Out(n), .. })) => stage.bright.extend(session.studio.cables.iter().filter(|(_, c)| c.from == (id, n as u8)).map(|(to, _)| *to)),
+            _ => {}
+        }
+    }
+    stage.bright.extend(me.found.filter(|f| f.1 > me.clock).map(|f| f.0));
+    let mut ends: Vec<(Id, Spot)> = stage.bright.iter().filter_map(|to| Some((to, session.studio.cables.get(to)?))).flat_map(|(to, c)| [(to.0, Spot::In(to.1 as usize)), (c.from.0, Spot::Out(c.from.1 as usize))]).collect();
+    ends.dedup();
+    while shades.marks.len() < ends.len().min(16) {
+        let mut s = Shape::default();
+        let bend: Vec<Vec3> = (0..=30).map(|k| { let a = k as f32 / 30.0 * TAU; Vec3::new(a.cos(), a.sin(), 0.0) }).collect();
+        s.tube(Glow, &bend, |_| 0.09, 6, Vec3::new(1.0, 0.8, 0.4) * 2.2);
+        shades.marks.push(commands.spawn((Mesh3d(meshes.add(s.raw())), MeshMaterial3d(looks.finish[Glow as usize].clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver)).id());
+    }
+    let beat = 1.0 + 0.12 * (me.clock * 6.0).sin();
+    for (n, mark) in shades.marks.iter().enumerate() {
+        let jack = ends.get(n).and_then(|(id, spot)| reach::jack(&session.studio, *id, *spot));
+        if let Ok((mut t, mut v)) = places.get_mut(*mark) {
+            v.set_if_neq(if jack.is_some() { Visibility::Visible } else { Visibility::Hidden });
+            if let Some((at, out)) = jack {
+                *t = Transform { translation: at + out * 0.004, rotation: Quat::from_rotation_arc(Vec3::Z, out), scale: Vec3::splat(0.0165 * beat) };
+            }
+        }
+    }
     // The cable.
     let had = shades.cord.take();
     if let (Some((a, b)), Grip::Cable { color, from, .. }) = (me.cable_ends, &me.grip) {
-        let out = match *from { End::Out(id, _) | End::In(id, _) => reach.panel(id).map_or(Vec3::Z, |p| p.out()) };
-        let back = match me.look { Some((_, Hit::Spot { id, spot: Spot::In(_) | Spot::Out(_), .. })) => reach.panel(id).map_or(-me.dir, |p| p.out()), _ => -me.dir };
-        let mesh = meshes.add(panel::cable((a, out), (b - back * 0.03, back), crate::ink::hex(panel::CABLES[*color as usize % panel::CABLES.len()]), 0.0, 0.0));
+        let out = match *from { End::Out(id, n) => reach::jack(&session.studio, id, Spot::Out(n as usize)), End::In(id, n) => reach::jack(&session.studio, id, Spot::In(n as usize)) }.map_or(Vec3::Z, |j| j.1);
+        let back = match me.look { Some((_, Hit::Spot { id, spot: spot @ (Spot::In(_) | Spot::Out(_)), .. })) => reach.side(id, spot).map_or(-me.dir, |p| p.out()), _ => -me.dir };
+        let mesh = meshes.add(panel::cable((a, out), (b - back * 0.03, back), &cords::hang((a, out), (b - back * 0.03, back), 0.0), &[], crate::ink::hex(panel::CABLES[*color as usize % panel::CABLES.len()])));
         let e = had.unwrap_or_else(|| commands.spawn((Transform::IDENTITY, MeshMaterial3d(looks.finish[Satin as usize].clone()))).id());
         commands.entity(e).insert(Mesh3d(mesh));
         shades.cord = Some(e);
@@ -1221,7 +1386,7 @@ pub fn shades(mut commands: Commands, mut shades: ResMut<Shades>, me: Res<Me>, m
     }
     // What is carried.
     stage.carried.clear();
-    stage.thin = (me.thin, if me.thin == 1 { me.look.map(|l| l.1.id()) } else { None });
+    stage.thin = (me.thin, if me.thin == 2 { me.look.map(|l| l.1.id()) } else { None });
     let mut wanted = None;
     if let Grip::Carry(c) = &me.grip {
         match c.id {
@@ -1321,7 +1486,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
     let studio = &session.studio;
     if let Grip::Carry(c) = &me.grip {
         let item = find(&c.thing.key)?;
-        return Some((item.name.into(), if c.place.is_some() { "CLICK: PUT IT THERE   WHEEL: TURN   V: COLOUR   SHIFT: MORE THAN ONE   RIGHT CLICK: PUT BACK".into() } else if matches!(item.what, What::Module(_)) { "POINT AT AN EMPTY PLACE IN A RACK".into() } else { "NOT THERE".into() }));
+        return Some((item.name.into(), if c.place.is_some() { "CLICK: PUT IT THERE   WHEEL: TURN   V: COLOUR   SHIFT: MORE THAN ONE   RIGHT CLICK: PUT BACK".into() } else if matches!(item.what, What::Module(_)) { "POINT AT AN EMPTY PLACE IN A RACK".into() } else if matches!(item.what, What::Unit(_)) { "POINT AT AN EMPTY PLACE IN A 19 INCH RACK".into() } else { "NOT THERE".into() }));
     }
     let jack_name = |id: Id, spot: Spot| {
         let t = studio.things.get(&id)?;
@@ -1336,7 +1501,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
     if let Grip::Cable { from, .. } = &me.grip {
         let from = match *from { End::Out(id, n) => jack_name(id, Spot::Out(n as usize)), End::In(id, n) => jack_name(id, Spot::In(n as usize)) }.unwrap_or_default();
         let to = match hit { Hit::Spot { id, spot, .. } => jack_name(id, spot), _ => None };
-        return Some((to.map_or(from.clone(), |to| format!("{from}  >  {to}")), "LET GO OR CLICK ON A JACK   V: COLOUR   RIGHT CLICK: NEVER MIND".into()));
+        return Some((to.map_or(from.clone(), |to| format!("{from}  >  {to}")), "LET GO OR CLICK ON A JACK   V: COLOUR   K: TURN IT ROUND   RIGHT CLICK: NEVER MIND".into()));
     }
     Some(match hit {
         Hit::Spot { spot: spot @ Spot::Param(n), .. } => {
@@ -1361,6 +1526,17 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
             let to: Vec<String> = studio.cables.iter().filter(|(_, c)| c.from == (id, n as u8)).filter_map(|(to, _)| jack_name(to.0, Spot::In(to.1 as usize))).take(3).collect();
             (format!("{}  (OUT){}", jack_name(id, spot)?, if to.is_empty() { String::new() } else { format!("  >  {}", to.join(", ")) }), "DRAG A CABLE FROM HERE   SHIFT: KEEP PULLING MORE".into())
         }
+        Hit::Cable { to, .. } => {
+            let c = studio.cables.get(&to)?;
+            (format!("{}  >  {}", jack_name(c.from.0, Spot::Out(c.from.1 as usize))?, jack_name(to.0, Spot::In(to.1 as usize))?), "DRAG: PULL THIS END OUT   V: COLOUR   X: AWAY   L: TIDY".into())
+        }
+        Hit::Spot { spot: Spot::Well(n), .. } => {
+            let tape = studio.things.values().find(|t| t.key == "tape" && matches!(t.place, Place::Rack { rack, x, .. } if rack == id && x as usize == n));
+            match tape {
+                Some(t) => (format!("CASSETTE  {}", t.words.lines().next().unwrap_or("")), "CLICK: TAKE IT OUT".into()),
+                None => ("NO CASSETTE IN IT".into(), "BRING ONE HERE IN YOUR HAND, AND CLICK".into()),
+            }
+        }
         Hit::Key { .. } => (item.name.into(), if me.play.is_some() { "ENTER: STOP PLAYING   ARROWS: OCTAVE" } else { "CLICK A KEY   F: PLAY   M: GIVE IT YOUR MIDI KEYBOARD" }.into()),
         _ => {
             let mut can = Vec::new();
@@ -1372,6 +1548,8 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
                 can.push("HOLD AND MOVE: PLAY");
             } else if matches!(item.key, "tv" | "oldtv" | "wallscreen") {
                 can.push("E: NEXT CHANNEL");
+            } else if item.key == "tape" {
+                can.extend(["CLICK: TAKE IT", "E: WRITE ON IT"]);
             } else if matches!(item.key, "whiteboard" | "stand_music") {
                 can.push("E: WRITE");
             } else if matches!(item.key, "arcade" | "football" | "pool") {
@@ -1384,9 +1562,13 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
             if keyboard(item.key).is_some() {
                 can.push("F: PLAY");
             }
+            let root = studio.things.get(&cords::holder(studio, id)).and_then(|t| find(&t.key));
+            if item.module().is_some() && root.is_some_and(|r| r.on == On::Floor) || matches!(item.what, What::Rack { .. } | What::Bay { .. }) {
+                can.push("K: TURN IT ROUND");
+            }
             can.extend(["G: MOVE", "N: ONE MORE", "V: COLOUR", "X: AWAY"]);
             let help = item.module().map(|m| modules::all()[m].help.to_uppercase()).unwrap_or_default();
-            (if help.is_empty() { item.name.into() } else { format!("{}: {help}", item.name) }, can.join("   "))
+            (if item.key == "tape" { format!("CASSETTE  {}", thing.words.lines().next().unwrap_or("")) } else if help.is_empty() { item.name.into() } else { format!("{}: {help}", item.name) }, can.join("   "))
         }
     })
 }
@@ -1417,6 +1599,53 @@ mod tests {
         assert_eq!(s, was);
     }
 
+    /// A cassette recorded in one machine, carried by hand to another, plays there.
+    #[test]
+    fn a_tape_is_carried_from_one_machine_to_another() {
+        let mut s = Session::default();
+        let mut sound = Sound::open(0, true);
+        let mut start = starts::empty();
+        for (id, key, x) in [(1, "cassette", -1.0), (2, "player", 1.0)] {
+            assert!(start.apply(&Op::Add { id, thing: Thing::new(key, Place::Room { at: [x, 0.0, 0.0], yaw: 0.0 }) }));
+        }
+        assert!(start.apply(&Op::Add { id: 3, thing: Thing::new("tape", Place::Rack { rack: 1, row: 0, x: 0 }) }));
+        s.enter(start, 0, &mut sound);
+        sound.reel(3).unwrap().fill(0, 0, &[12_000; 48_000]);
+        let look_at = |s: &Session, id: Id| {
+            let p = reach::panel(&s.studio, id).unwrap();
+            let w = p.face().places.iter().find(|w| w.spot == Spot::Well(0)).unwrap();
+            let to = p.point(w.x, w.y);
+            let from = to + p.out() * 0.8 + Vec3::Z * 0.1;
+            (from, (to - from).normalize())
+        };
+        let mut me = Me::default();
+        let mut r = Reach::default();
+        r.update(&s.studio);
+        let (from, dir) = look_at(&s, 1);
+        let (_, hit) = r.look(from, dir, 3.0, false).unwrap();
+        take_hold(&mut me, Some(hit), &mut s, &mut sound, &r);
+        let Grip::Carry(c) = &me.grip else { panic!("nothing in the hand: {hit:?}") };
+        assert_eq!(c.id, Some(3));
+        let (from, dir) = look_at(&s, 2);
+        let (place, _, ok) = aim(&s.studio, find("tape").unwrap(), from, dir, 0.0, Some(3), false).unwrap();
+        assert!(ok && place == Place::Rack { rack: 2, row: 0, x: 0 }, "{place:?}");
+        assert!(s.act_kept(move_ops(&s.studio, 3, place), &mut sound));
+        assert!(aim(&s.studio, find("tape").unwrap(), from, dir, 0.0, None, false).is_some_and(|a| !a.2), "two in one well");
+        // And it is heard from there.
+        sound.kept = Some(vec![]);
+        sound.ears(Vec3::new(1.0, 1.0, 0.6), Quat::IDENTITY);
+        sound.pump(0.1);
+        let play = reach::counts()[find("player").unwrap().module().unwrap()].params.iter().position(|p| p.name == "PLAY").unwrap();
+        s.act(Op::Param { id: 2, index: play as u16, value: 1.0 }, &mut sound);
+        (0..20).for_each(|_| sound.pump(0.02));
+        let peak = sound.kept.take().unwrap().iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        assert!(peak > 0.005, "silent: {peak}");
+        // Turned round, its plugs are on the other side, and turned again it is as it was.
+        let was = reach::jack(&s.studio, 2, Spot::Out(0)).unwrap();
+        for _ in 0..2 { assert!(s.act_kept(turn_round(&s.studio, 2), &mut sound)) }
+        assert!(reach::jack(&s.studio, 2, Spot::Out(0)).unwrap().0.distance(was.0) < 1e-3);
+    }
+
     /// Whatever is carried and wherever one looks, it lands where the studio allows it.
     #[test]
     fn everything_can_be_put_somewhere() {
@@ -1433,7 +1662,7 @@ mod tests {
                 }
             }
             // (There may be no more room for wide ones in the racks.)
-            assert!(landed > 0 || halves(item.key).is_some_and(|w| w > 30), "{} finds no place", item.key);
+            assert!(landed > 0 || halves(item.key).is_some_and(|w| w > 30) || matches!(item.what, What::Unit(_)), "{} finds no place", item.key);
         }
     }
 }

@@ -100,6 +100,8 @@ pub struct Sound {
     line: SyncCell<Line>,
     pub view: Arc<Mutex<View>>,
     pub patch: Patch,
+    /// Which well of which machine each cassette is in.
+    wells: HashMap<Id, (Id, u16)>,
     pub sr: f32,
     pub card: String,
     lost: Arc<AtomicBool>,
@@ -140,7 +142,7 @@ impl Sound {
 
     #[allow(clippy::too_many_arguments)]
     fn with(tx: rtrb::Producer<Cmd>, trash: Option<rtrb::Consumer<Trash>>, here: Option<(Box<Engine>, rtrb::Consumer<Cmd>)>, view: Arc<Mutex<View>>, sr: f32, card: String, lost: Arc<AtomicBool>, stop: Option<std::sync::mpsc::Sender<()>>) -> Self {
-        Self { line: SyncCell::new(Line { tx, trash, waiting: default(), clears: vec![], here }), view, patch: Patch::new(sr), sr, card, lost, stop, replan: false, rolling: false, noises: noises(sr), level: [0.0; 2], recording: None, keep_takes: true, by_me: true, felt: 0.0, taking: 0, vol: -1.0, kept: None }
+        Self { line: SyncCell::new(Line { tx, trash, waiting: default(), clears: vec![], here }), view, patch: Patch::new(sr), wells: HashMap::new(), sr, card, lost, stop, replan: false, rolling: false, noises: noises(sr), level: [0.0; 2], recording: None, keep_takes: true, by_me: true, felt: 0.0, taking: 0, vol: -1.0, kept: None }
     }
 
     pub fn is_lost(&self) -> bool {
@@ -219,8 +221,13 @@ impl Sound {
             let clear = self.patch.remove(id);
                     self.line.get().clears.extend(clear);
         }
+        self.patch.keep_cassettes(|_| false);
+        self.wells.clear();
         for (id, t) in &studio.things {
             self.add(*id, t);
+        }
+        for id in studio.things.keys() {
+            self.tape(*id, studio);
         }
         for (to, c) in &studio.cables {
             self.patch.plug(c.from, *to);
@@ -243,6 +250,26 @@ impl Sound {
         }
     }
 
+    /// Puts a cassette where the studio says it is: in a machine, or out of it.
+    fn tape(&mut self, id: Id, studio: &Studio) {
+        let t = studio.things.get(&id).filter(|t| t.key == "tape");
+        if t.is_some() {
+            self.patch.cassette(id);
+        }
+        let now = t.and_then(|t| if let Place::Rack { rack, x, .. } = t.place { Some((rack, x)) } else { None });
+        let was = self.wells.get(&id).copied();
+        if now == was {
+            return;
+        }
+        let out = was.and_then(|(machine, well)| self.patch.insert(machine, well as usize, None));
+        let into = now.and_then(|(machine, well)| self.patch.insert(machine, well as usize, Some(id)));
+        out.into_iter().chain(into).for_each(|cmd| self.send(cmd));
+        match now {
+            Some(at) => drop(self.wells.insert(id, at)),
+            None => drop(self.wells.remove(&id)),
+        }
+    }
+
     fn room(&mut self, studio: &Studio) {
         self.send(Cmd::Room(oz_rack::space::Room { size: studio.room.size, soft: studio.softness() }));
         self.send(Cmd::Outside(outside(&studio.room)));
@@ -252,9 +279,9 @@ impl Sound {
     fn stand(&mut self, id: Id, studio: &Studio) {
         let (Some(slot), Some(t)) = (self.patch.slot(id), studio.things.get(&id)) else { return };
         let (Place::Room { at, yaw }, Some(item)) = (t.place, find(&t.key)) else { return };
-        let speaker = item.module().is_some_and(|m| modules::all()[m].group == Group::Speaker);
+        let speaker = item.module().is_some_and(|m| matches!(modules::all()[m].group, Group::Speaker | Group::Amp));
         let face = if speaker { [yaw.sin(), 0.0, yaw.cos()] } else { [0.0; 3] };
-        let up = if item.key == "chimes" { -0.4 } else { item.size[1] * 0.65 };
+        let up = if item.key == "chimes" { -0.4 } else if item.size[1] > 1.4 { item.size[1] * 0.4 } else { item.size[1] * 0.65 };
         self.send(Cmd::Stand { slot, stand: Stand { at: [at[0] + face[0] * 0.1, at[1] + up, at[2] + face[2] * 0.1], face, hidden: 0.0 } });
     }
 
@@ -263,11 +290,15 @@ impl Sound {
         match op {
             Op::Add { id, thing } => {
                 self.add(*id, thing);
+                self.tape(*id, studio);
                 self.replan = true;
                 self.stand(*id, studio);
                 self.room(studio);
             }
             Op::Remove { .. } => {
+                for id in self.wells.keys().filter(|id| !studio.things.contains_key(id)).copied().collect::<Vec<_>>() {
+                    self.tape(id, studio);
+                }
                 for id in self.patch.ids().filter(|id| !studio.things.contains_key(id)).collect::<Vec<_>>() {
                     let clear = self.patch.remove(id);
                     self.line.get().clears.extend(clear);
@@ -275,7 +306,10 @@ impl Sound {
                 self.replan = true;
                 self.room(studio);
             }
-            Op::Move { id, .. } => self.stand(*id, studio),
+            Op::Move { id, .. } => {
+                self.tape(*id, studio);
+                self.stand(*id, studio);
+            }
             Op::Param { id, index, value } => {
                 if let Some(slot) = self.patch.slot(*id) {
                     self.send(Cmd::Param { slot, index: *index as usize, value: *value });

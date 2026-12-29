@@ -25,6 +25,8 @@ pub enum Ctl {
     Keys { from: u8, n: u8 },
     /// Square pads, numbered from 0.
     Pads { n: u8 },
+    /// A well a cassette goes in: what is on it is `io.tapes`, by number.
+    Well,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,10 @@ pub enum Show {
     Number,
     /// The reel turning, the counter and the levels.
     Tape,
+    /// A meter with a needle: the first point is where it is, 0 to 1.
+    Needle,
+    /// Two of them.
+    Needles,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,12 +76,20 @@ pub enum Group {
     Machine,
     /// Screens and lights that follow the music.
     Stage,
+    /// Nineteen inches wide: what holds the loud down, tone, and tools of the trade.
+    Studio,
+    /// The same size: rooms, echoes and motion.
+    Effect,
+    Amp,
+    Pedal,
+    /// What cassettes go in.
+    Tape,
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [Group::Machine, Group::Stage, Group::Source, Group::Drum, Group::Filter, Group::Mod, Group::Seq, Group::Tool, Group::Fx, Group::Keys, Group::Mix, Group::Speaker];
+    pub const ALL: [Group; 17] = [Group::Machine, Group::Keys, Group::Tape, Group::Mix, Group::Speaker, Group::Studio, Group::Effect, Group::Amp, Group::Pedal, Group::Stage, Group::Source, Group::Drum, Group::Filter, Group::Mod, Group::Seq, Group::Tool, Group::Fx];
     pub fn name(self) -> &'static str {
-        ["SOUND SOURCES", "DRUMS", "FILTERS", "MODULATION", "CLOCKS & SEQUENCERS", "TOOLS", "EFFECTS", "KEYS & PADS", "MIX & TAPE", "SPEAKERS", "SYNTHS & MACHINES", "SCREENS & STAGE"][self as usize]
+        ["SOUND SOURCES", "DRUMS", "FILTERS", "MODULATION", "CLOCKS & SEQUENCERS", "TOOLS", "EFFECTS", "KEYS & PADS", "MIXING", "SPEAKERS", "SYNTHS & DRUM MACHINES", "SCREENS & STAGE", "RACK: DYNAMICS & TONE", "RACK: EFFECTS", "GUITARS & AMPS", "PEDALS", "TAPE"][self as usize]
     }
 }
 
@@ -86,7 +100,12 @@ pub enum Form {
     Module,
     /// Stands on something or on the floor, with a panel this many cells wide and deep.
     Deck { w: f32, h: f32 },
+    /// Nineteen inches wide and this many units high, for the racks that carry studio gear.
+    Unit { u: u8 },
 }
+
+/// The most cassettes a machine takes.
+pub const WELLS: usize = 2;
 
 pub type Run = Box<dyn FnMut(&mut Io) + Send>;
 
@@ -121,6 +140,7 @@ pub struct Counts {
     pub ins: Vec<&'static str>,
     pub outs: Vec<&'static str>,
     pub leds: Vec<Tint>,
+    pub wells: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -197,6 +217,7 @@ impl Def {
                 Ctl::In(name) => c.ins.push(name),
                 Ctl::Out(name) => c.outs.push(name),
                 Ctl::Led(_, tint) => c.leds.push(tint),
+                Ctl::Well => c.wells += 1,
                 _ => {}
             }
         }
@@ -242,6 +263,8 @@ pub struct Io<'a> {
     /// How far away the player is that this instrument listens to, in metres, and how high
     /// their hand is (for things played without touching them).
     pub near: [f32; 2],
+    /// The cassettes in its wells.
+    pub tapes: &'a [Option<Arc<Reel>>; WELLS],
 }
 
 impl Io<'_> {
@@ -296,6 +319,10 @@ pub fn def(key: &'static str, name: &'static str, group: Group, help: &'static s
 impl Def {
     pub fn deck(mut self, w: f32, h: f32) -> Self {
         self.form = Form::Deck { w, h };
+        self
+    }
+    pub fn unit(mut self, u: u8) -> Self {
+        self.form = Form::Unit { u };
         self
     }
     pub fn tape(mut self, tracks: usize, seconds: f32) -> Self {

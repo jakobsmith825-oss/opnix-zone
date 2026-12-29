@@ -64,6 +64,10 @@ impl Drum {
         self.vel = vel;
         self.ph[0].0 = 0.0;
     }
+    /// Silent at once, as an open hat is when the pedal comes down.
+    pub fn hush(&mut self) {
+        self.t = 99.0;
+    }
     /// `real`: 0 a machine, 1 wood and skin.
     #[inline]
     pub fn run(&mut self, kind: usize, sr: f32, tune: f32, real: f32) -> f32 {
