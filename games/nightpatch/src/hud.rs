@@ -37,6 +37,8 @@ pub enum Part {
     Notes,
     Hint(usize),
     HintKey(usize),
+    /// What to press while sitting at something.
+    Seat,
 }
 #[derive(Component)]
 pub struct Tag(Entity);
@@ -77,6 +79,7 @@ pub fn raise(mut commands: Commands, letters: Res<Letters>) {
                 p.spawn((words(&letters, "", 12.0, color(DIM, 1.0), false), Part::Can, TextLayout::justify(Justify::Center)));
             });
         });
+        p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: px(5.0), justify_content: JustifyContent::Center, ..default() }).with_child((words(&letters, "", 11.5, color(INK, 0.8), false), Part::Seat));
         // Keys.
         p.spawn(Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: px(14.0), justify_content: JustifyContent::Center, column_gap: px(7.0), ..default() }).with_children(|p| {
             for (n, (key, what)) in HINTS.iter().enumerate() {
@@ -87,6 +90,19 @@ pub fn raise(mut commands: Commands, letters: Res<Letters>) {
             }
         });
     });
+}
+
+/// What to press at the computer or a table.
+fn seat_help(key: &str, pad: bool, b: impl Fn(GamepadButton) -> &'static str) -> String {
+    use GamepadButton as G;
+    match (key, pad) {
+        ("computer", false) => "CLICK: PUT, DRAG   RIGHT CLICK: WIPE   SPACE: PLAY   R: RECORD   1-8: TRACK   Z-M: PLAY NOTES   T: GO ON   CTRL + Z: TAKE BACK   F: MOUSE   ESC: GET UP".into(),
+        ("computer", true) => format!("{}: PUT, DRAG   {}: WIPE   {}: PLAY   {}: RECORD   {} {}: TRACK   {}: GO ON   {}: TAKE BACK   {}: MOUSE   {}: GET UP", b(G::South), b(G::West), b(G::RightTrigger2), b(G::LeftThumb), b(G::LeftTrigger), b(G::RightTrigger), b(G::LeftTrigger2), b(G::RightThumb), b(G::North), b(G::East)),
+        ("dartboard", false) => "CLICK: THROW   YOUR HAND IS NEVER QUITE STILL   ESC: STEP BACK".into(),
+        ("dartboard", true) => format!("{}: THROW   YOUR HAND IS NEVER QUITE STILL   {}: STEP BACK", b(G::South), b(G::East)),
+        (_, false) => "CLICK: PLAY   RIGHT CLICK: NEVER MIND   ESC: GET UP".into(),
+        _ => format!("{}: PLAY   {}: NEVER MIND   {}: GET UP", b(G::South), b(G::West), b(G::East)),
+    }
 }
 
 /// Keeps all of it up to date.
@@ -119,6 +135,7 @@ pub fn tell(
         let want = match part {
             Part::Name => look.as_ref().map_or(String::new(), |l| l.0.clone()),
             Part::Can => look.as_ref().filter(|_| quiet).map_or(String::new(), |l| pad.say(&l.1, !matches!(me.grip, Grip::None))),
+            Part::Seat => me.desk.and_then(|id| s.things.get(&id)).map_or(String::new(), |t| seat_help(&t.key, pad.device.is_pad(), |b| pad.label(b))),
             Part::HintKey(n) => pad.key(HINTS[*n].0),
             Part::Studio => s.name.clone(),
             Part::Beat => {
@@ -165,11 +182,11 @@ pub fn tell(
     let open = menu.busy() && menu.chatting().is_none();
     for (part, mut v) in &mut seen {
         let on = match part {
-            Part::Cross => !open && !me.free && !me.third,
+            Part::Cross => !open && !me.free && me.desk.is_none() && !me.third,
             Part::Tip => look.is_some(),
             Part::TypeBox => menu.chatting().is_some(),
-            Part::Corner => !open,
-            Part::Hint(n) => settings.hints && !open && !(*n == 1 && pad.device.is_pad()),
+            Part::Corner | Part::People => !open && me.desk.is_none(),
+            Part::Hint(n) => settings.hints && !open && me.desk.is_none() && !(*n == 1 && pad.device.is_pad()),
             _ => continue,
         };
         v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });

@@ -806,19 +806,6 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
                 }
             }
         }
-        ("pinball", _) => {
-            s.with(turn(Vec3::X, FRAC_PI_2), |s| { s.lathe(Matte, Vec3::ZERO, &[(0.23, 0.0), (0.23, 0.04), (0.0, 0.04)], 40, 0.0, black); });
-            for k in 0..20 {
-                let a = |k: f32| k / 20.0 * TAU;
-                for (r0, r1, set) in [(0.02, 0.1, 0), (0.1, 0.115, 1), (0.115, 0.165, 0), (0.165, 0.18, 1)] {
-                    let tone = [[0x15161a, 0xe9dfc8], [0xa8302f, 0x2f7a4a]][set][k % 2];
-                    let p = |k: f32, r: f32| v(a(k).cos() * r, a(k).sin() * r, 0.0415);
-                    let k = k as f32;
-                    s.quad(Matte, [p(k, r0), p(k, r1), p(k + 1.0, r1), p(k + 1.0, r0)], hex(tone));
-                }
-            }
-            s.with(at(v(0.0, 0.0, 0.041)) * turn(Vec3::X, FRAC_PI_2), |s| { s.lathe(Matte, Vec3::ZERO, &[(0.02, 0.0), (0.02, 0.002), (0.0, 0.002)], 16, 0.0, hex(0xa8302f)); });
-        }
         ("monitor" | "tower" | "subwoofer", _) => {
             s.slab(Wood, v(0.0, h * 0.5, 0.0), v(w, h, d), 0.012, c * 1.1 + 0.006);
             s.slab(Satin, v(0.0, h * 0.5, d * 0.5 - 0.002), v(w - 0.024, h - 0.024, 0.012), 0.006, hex(0x17181c));

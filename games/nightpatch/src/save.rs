@@ -149,6 +149,8 @@ struct Kept {
     on: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     settings: BTreeMap<String, f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    song: Option<Box<oz_rack::score::Song>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -194,7 +196,7 @@ pub fn to_text(s: &Studio) -> String {
                     let params = &reach::counts()[m].params;
                     unique(params.iter().map(|p| p.name.as_str())).into_iter().zip(params).zip(&t.params).filter(|((_, p), v)| **v != p.def).map(|((n, _), v)| (n, *v)).collect()
                 });
-                Kept { id: *id, key: t.key.clone(), place: t.place, color: t.color, on: t.on, settings: settings.unwrap_or_default() }
+                Kept { id: *id, key: t.key.clone(), place: t.place, color: t.color, on: t.on, settings: settings.unwrap_or_default(), song: t.shared.as_ref().and_then(|s| s.song()).map(|s| Box::new(s.0.clone())) }
             })
             .collect(),
         cables: s.cables.iter().filter_map(|(to, c)| Some(Cord { from: c.from.0, out: jack(c.from.0, c.from.1, true)?, to: to.0, into: jack(to.0, to.1, false)?, color: c.color })).collect(),
@@ -213,6 +215,10 @@ pub fn from_text(text: &str) -> Option<Studio> {
     for k in room.into_iter().chain(racked).chain(tapes) {
         let mut thing = Thing::new(&k.key, k.place);
         (thing.color, thing.on) = (k.color, k.on);
+        if let (Some(mut song), Some(shared)) = (k.song, &mut thing.shared) {
+            song.rewind();
+            shared.what = crate::shared::What::Song(song, Default::default());
+        }
         if let Some(m) = module(&k.key) {
             for (n, name) in unique(reach::counts()[m].params.iter().map(|p| p.name.as_str())).iter().enumerate() {
                 if let Some(v) = k.settings.get(name) {

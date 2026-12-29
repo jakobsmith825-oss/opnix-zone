@@ -27,6 +27,7 @@ pub fn size(key: &str, w: f32, h: f32) -> Option<Body> {
         "guitar" => Some(([0.46, 1.16, 0.4], None, 9, 0.0)),
         "bassguitar" => Some(([0.46, 1.3, 0.4], None, 4, 0.0)),
         "boombox" => Some(([0.76, 0.3, 0.2], None, 9, 0.0)),
+        "computer" => Some(([1.08, 0.58, 0.44], None, 0, 0.0)),
         "console" => Some(([w + 0.2, 0.98, h + 0.2], None, 4, 0.0)),
         "tapedelay" => Some(([w + 0.06, 0.14, h + 0.04], None, 11, 0.0)),
         "longloop" => Some(([w + 0.02, 0.5, h + 0.18], None, 2, 0.0)),
@@ -36,7 +37,7 @@ pub fn size(key: &str, w: f32, h: f32) -> Option<Body> {
 
 /// The box round these is mostly air.
 pub fn airy(key: &str) -> bool {
-    matches!(key, "guitar" | "bassguitar" | "longloop" | "console")
+    matches!(key, "computer" | "guitar" | "bassguitar" | "longloop" | "console")
 }
 
 /// Where the panel is: its middle, facing +Z of this place.
@@ -51,6 +52,7 @@ pub fn panel(item: &Item, h: f32) -> Option<Transform> {
         "amp_stack" | "amp_night" | "amp_bass" => front(0.1),
         "amp_spin" => front(0.03),
         "guitar" | "bassguitar" => at(v(0.0, 0.4, 0.075)) * turn(Vec3::X, -0.22),
+        "computer" => at(v(0.365, 0.045 + half * 0.19_f32.sin() + 0.028, 0.03)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
         "console" => at(v(0.0, 0.865, 0.02)) * turn(Vec3::X, -FRAC_PI_2 + 0.17),
         "tapedelay" => at(v(0.0, high * 0.5 + half * 0.19_f32.sin() + 0.076, 0.0)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
         "longloop" => at(v(0.0, 0.09 + half * 0.19_f32.sin(), 0.08)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
@@ -107,6 +109,32 @@ pub fn build(s: &mut Shape, item: &Item, c: Vec3) -> bool {
     let (black, steel, brass) = (hex(BLACK), hex(STEEL), hex(BRASS));
     let strip = 3.4 * DECK_CELL + 0.04;
     match item.key {
+        "computer" => {
+            // A flat screen on a foot.
+            s.with(at(v(-0.18, 0.345, -0.075)) * turn(Vec3::X, -0.06), |s| {
+                s.slab(Satin, v(0.0, 0.0, 0.0), v(0.67, 0.43, 0.03), 0.008, c);
+                s.slab(Satin, v(0.0, 0.0, -0.022), v(0.4, 0.26, 0.03), 0.01, c * 0.7);
+                s.slab(Glow, v(0.3, -0.208, 0.0155), v(0.012, 0.003, 0.001), 0.0, hex(0x3dffb0) * 0.8);
+            });
+            s.slab(Metal, v(-0.18, 0.09, -0.115), v(0.05, 0.18, 0.018), 0.004, steel * 0.6).slab(Metal, v(-0.18, 0.006, -0.09), v(0.24, 0.012, 0.17), 0.005, steel * 0.6);
+            // Keys, a mouse and its mat.
+            s.slab(Satin, v(-0.22, 0.011, 0.13), v(0.42, 0.018, 0.14), 0.006, hex(0x1c1e24));
+            for row in 0..5 {
+                let wide = row == 4;
+                for k in 0..if wide { 7 } else { 14 } {
+                    let (x, w) = if wide { (-0.395 + k as f32 * 0.029 + if k > 3 { 0.18 } else if k == 3 { 0.09 } else { 0.0 }, if k == 3 { 0.18 } else { 0.026 }) } else { (-0.411 + k as f32 * 0.0286 + (row % 3) as f32 * 0.003, 0.0255) };
+                    let tone = if (row, k) == (0, 0) { hex(0xff6a4a) } else { hex(0xd9dce4) * if (k + row) % 7 == 0 { 0.6 } else { 0.85 } };
+                    s.slab(Satin, v(x, 0.023, 0.078 + row as f32 * 0.026), v(w, 0.007, 0.0225), 0.002, tone);
+                }
+            }
+            s.slab(Cloth, v(0.095, 0.002, 0.13), v(0.17, 0.003, 0.17), 0.002, hex(0x2a2440));
+            s.ball(Gloss, v(0.095, 0.008, 0.13), v(0.028, 0.024, 0.048), hex(0xe6e8ee));
+            s.slab(Satin, v(0.095, 0.0305, 0.105), v(0.006, 0.006, 0.014), 0.002, black);
+            // The box of jacks beside it, and its lead.
+            s.with(at(v(0.365, 0.045, 0.03)), |s| { s.slab(Satin, v(0.0, 0.0, 0.0), v(0.32, 0.09, 0.31), 0.008, c * 1.3); });
+            s.with(at(v(0.365, 0.045 + 0.148 * 0.19_f32.sin() + 0.012, 0.03)) * turn(Vec3::X, 0.19), |s| { s.slab(Satin, v(0.0, 0.0, 0.0), v(0.32, 0.03, 0.31), 0.006, c * 1.3); });
+            s.tube(Satin, &[v(0.3, 0.05, -0.125), v(0.24, 0.02, -0.18), v(0.0, 0.01, -0.19), v(-0.14, 0.12, -0.13)], |_| 0.004, 8, black);
+        }
         "amp_clean" => {
             feet(s, w, d);
             cabinet(s, w, d, 0.012, h, strip, c, hex(0xa9adb2) * 0.75, steel);

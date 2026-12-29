@@ -1,6 +1,7 @@
 //! The studio as plain data: a room, what stands in it, and the cables between. Every change is
 //! an [`Op`]: the same list of ops makes the same studio on every machine.
 
+use crate::shared::{Say, Shared};
 use crate::things::{COLORS, GLOWS, On, What, find};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,9 @@ pub struct Thing {
     /// What is written on it.
     #[serde(default)]
     pub words: String,
+    /// The song on a computer, the game on a table, and who sits there.
+    #[serde(default)]
+    pub shared: Option<Box<Shared>>,
 }
 
 /// The most letters a board holds.
@@ -41,7 +45,7 @@ impl Thing {
     pub fn new(key: &str, place: Place) -> Self {
         let item = find(key);
         let params = item.and_then(|i| i.module()).map(|m| crate::reach::counts()[m].params.iter().map(|p| p.def).collect()).unwrap_or_default();
-        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params, words: String::new() }
+        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params, words: String::new(), shared: crate::shared::new(key) }
     }
 }
 
@@ -121,12 +125,14 @@ pub enum Op {
     /// The clock everybody shares.
     Play { playing: bool, bpm: f32 },
     Name(String),
+    /// Something said at a thing people sit down at.
+    At { id: Id, say: Say },
 }
 
 impl Op {
     /// Heard and gone: nothing to save, nothing to undo.
     pub fn fleeting(&self) -> bool {
-        matches!(self, Op::Note { .. } | Op::Near { .. })
+        matches!(self, Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Sit(_) | Say::Leave(_) | Say::Pass | Say::Play { .. }, .. })
     }
 }
 
@@ -230,6 +236,8 @@ impl Studio {
                 }
                 thing.color %= COLORS.len() as u8;
                 thing.words = tidy_words(&thing.words);
+                thing.shared = match thing.shared.take() { Some(s) => s.fixed(&thing.key).map(Box::new), None => crate::shared::new(&thing.key) };
+                thing.shared.iter_mut().for_each(|s| s.queue.clear());
                 self.things.insert(*id, thing);
                 true
             }
@@ -289,6 +297,14 @@ impl Studio {
                 if !bpm.is_finite() {
                     return false;
                 }
+                if *playing && !self.playing {
+                    // From the top, every song in the room.
+                    for s in self.things.values_mut().filter_map(|t| t.shared.as_mut()) {
+                        if let crate::shared::What::Song(song, _) = &mut s.what {
+                            song.rewind();
+                        }
+                    }
+                }
                 self.playing = *playing;
                 self.bpm = bpm.clamp(20.0, 300.0);
                 true
@@ -297,6 +313,7 @@ impl Studio {
                 self.name = name.chars().filter(|c| !c.is_control()).take(24).collect();
                 true
             }
+            Op::At { id, say } => self.things.get_mut(id).and_then(|t| t.shared.as_mut()).is_some_and(|s| s.apply(say)),
         }
     }
 
@@ -310,6 +327,14 @@ impl Studio {
             }
         }
         all
+    }
+
+    /// Whether it is this player's place to say that: whose turn it is, who has the mouse.
+    pub fn allows(&self, who: u8, op: &Op) -> bool {
+        match op {
+            Op::At { id, say } => self.things.get(id).and_then(|t| t.shared.as_ref()).is_some_and(|s| s.allows(who, say)),
+            _ => true,
+        }
     }
 
     /// What would put things back after `op`. Ask before doing it.
@@ -343,6 +368,7 @@ impl Studio {
                 out.extend(self.things.iter().filter(|(_, t)| matches!(t.place, Place::Room { .. })).map(|(id, t)| Op::Move { id: *id, place: t.place }));
                 out
             }
+            Op::At { id, say } => old(id).and_then(|t| t.shared.as_ref()?.undo(say)).map(|say| Op::At { id: *id, say }).into_iter().collect(),
             Op::Play { .. } | Op::Name(_) | Op::Note { .. } | Op::Near { .. } => vec![],
         }
     }

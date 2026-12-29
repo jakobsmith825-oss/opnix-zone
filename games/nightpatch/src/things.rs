@@ -302,7 +302,8 @@ pub fn items() -> &'static [Item] {
             item("pizza", "PIZZA", Fun, [0.4, 0.06, 0.42], 0),
             item("skateboard", "SKATEBOARD", Fun, [0.2, 0.12, 0.8], 9),
             item("boxes", "MOVING BOXES", Fun, [0.95, 0.76, 0.5], 5),
-            item("pinball", "DARTBOARD", Fun, [0.46, 0.46, 0.05], 11).on(On::Wall).trick(),
+            item("dartboard", "DARTBOARD", Fun, [1.14, 0.84, 0.05], 5).on(On::Wall).trick(),
+            item("games_table", "GAMES TABLE: CHESS, CARDS, DICE", Fun, [1.0, 0.76, 1.0], 4).trick(),
         ];
         for (n, def) in modules::all().iter().enumerate() {
             let shelf = Module(def.group);
@@ -330,6 +331,7 @@ pub fn items() -> &'static [Item] {
                         "tv" => ([1.5, 1.42, 0.4], None, 4, 0.0),
                         "wallscreen" => ([3.0, 1.92, 0.06], None, 0, 0.0),
                         "oldtv" => ([0.78, 0.5, 0.45], Some(0.5), 5, 0.0),
+                        "projector" => ([w + 0.03, 0.13, h + 0.08], None, 9, 0.0),
                         "spot" => ([0.28, 0.6, 0.3], None, 0, 0.0),
                         "laser" => ([0.36, 0.22, 0.22], None, 1, 0.0),
                         "tubes" => ([1.2, 1.5, 0.3], None, 0, 0.0),

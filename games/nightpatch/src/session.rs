@@ -8,6 +8,7 @@ use crate::{
     midi::Link,
     people::{Pose, Style},
     save::{self, Tape, tidy},
+    shared::Say,
     sound::Sound,
     studio::{Id, Op, Studio},
 };
@@ -24,7 +25,7 @@ use std::time::Duration;
 
 pub const PORT: u16 = 27_680;
 /// Goes up when old and new games would not understand each other.
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 pub const MOST: usize = 8;
 /// What the local network is asked for.
 pub const GAME: &str = " NIGHTPATCH";
@@ -136,6 +137,8 @@ pub struct Session {
     pub rights: u8,
     /// Keys and pads that are down, by anybody.
     pub held: HashMap<Id, [u64; 2]>,
+    /// Notes since a computer last listened.
+    pub heard: Vec<Op>,
     pub standing: Standing,
     /// A studio has just been moved into.
     pub moved_in: bool,
@@ -158,7 +161,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            links: vec![], studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, held: HashMap::default(), standing: Standing::Alone, moved_in: false,
+            links: vec![], studio: Studio::default(), version: 0, edits: 0, me: 0, name: "PLAYER".into(), style: Style::default(), people: vec![], poses: vec![], talk: vec![], notes: vec![], rights: 2, heard: vec![], held: HashMap::default(), standing: Standing::Alone, moved_in: false,
             line: SyncCell::new(Line::Alone), next: 1, undo: vec![], redo: vec![], waiting: HashMap::default(), clock: 0.0, told_pose: 0.0, told_beat: 0.0, told_people: 0.0, steer: 0, code: None, invite: None, reply: None,
         }
     }
@@ -176,7 +179,7 @@ fn needs(op: &Op, studio: &Studio) -> u8 {
         Op::Move { id, .. } if studio.things.get(id).is_some_and(|t| t.key == "tape") => 1,
         // Neither is turning something round on its spot, to get at the plugs.
         Op::Move { id, place: crate::studio::Place::Room { at, .. } } if studio.things.get(id).is_some_and(|t| matches!(t.place, crate::studio::Place::Room { at: was, .. } if was == *at)) => 1,
-        Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } | Op::Write { .. } => 1,
+        Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } | Op::Write { .. } | Op::At { .. } => 1,
         _ => 2,
     }
 }
@@ -188,6 +191,9 @@ impl Session {
         self.next = studio.things.keys().filter(|id| *id / BLOCK == me as u32).max().map_or(me as u32 * BLOCK + 1, |id| id + 1);
         self.links.clear();
         self.studio = studio;
+        for t in self.studio.things.values_mut() {
+            t.shared = match t.shared.take() { Some(s) => s.fixed(&t.key).map(Box::new), None => crate::shared::new(&t.key) };
+        }
         self.version += 1;
         self.edits = 0;
         self.undo.clear();
@@ -232,13 +238,16 @@ impl Session {
                 let keys = self.held.entry(*id).or_default();
                 let bit = 1 << (note % 64);
                 if *on { keys[*note as usize / 64 % 2] |= bit } else { keys[*note as usize / 64 % 2] &= !bit }
+                if self.heard.len() < 256 {
+                    self.heard.push(op.clone());
+                }
             }
             Op::Remove { id } => drop(self.held.remove(id)),
             _ => {}
         }
         if !op.fleeting() {
             self.edits += 1;
-            if !matches!(op, Op::Param { .. } | Op::Play { .. }) {
+            if !matches!(op, Op::Param { .. } | Op::Play { .. } | Op::At { .. }) {
                 self.version += 1;
             }
         }
@@ -255,6 +264,9 @@ impl Session {
     }
 
     fn act_now(&mut self, op: Op, sound: &mut Sound) -> bool {
+        if !self.studio.allows(self.me, &op) {
+            return false;
+        }
         match self.line.get() {
             Line::Alone => self.take(&op, sound),
             Line::Host(_) => {
@@ -277,7 +289,7 @@ impl Session {
                         *self.waiting.entry((*id, *index)).or_insert(0) += 1;
                         self.take(&op, sound)
                     }
-                    Op::Note { .. } | Op::Near { .. } => self.take(&op, sound),
+                    Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_), .. } => self.take(&op, sound),
                     // The rest happens when the host says so.
                     _ => true,
                 }
@@ -324,6 +336,12 @@ impl Session {
         }
         if redo { self.undo.push(back) } else { self.redo.push(back) }
         true
+    }
+
+    /// The whole song on a computer, to send once more.
+    fn whole(&self, id: Id) -> Option<Op> {
+        let song = self.studio.things.get(&id)?.shared.as_ref()?.song()?.0.clone();
+        Some(Op::At { id, say: Say::Song(crate::shared::Edit::All(Box::new(song))) })
     }
 
     /// To everyone who is in, but one.
@@ -535,10 +553,15 @@ impl Session {
                                 _ => None,
                             };
                             // Notes only for what they hold; room for one more only if it is theirs to number.
-                            let fine = self.rights >= needs(&op, &self.studio) && !matches!(&op, Op::Add { id, .. } if id / BLOCK >= MOST as u32);
+                            let fine = self.studio.allows(who, &op) && self.rights >= needs(&op, &self.studio) && !matches!(&op, Op::Add { id, .. } if id / BLOCK >= MOST as u32);
                             if fine && self.take(&op, sound) {
-                                let m = Down::Op { by: who, op };
-                                h.peers.iter().filter(|p| p.who.is_some()).for_each(|p| h.lobby.host.send(p.id, &m));
+                                // (When the mouse changes hands everybody gets the whole song: whoever let go
+                                // may have drawn a last note that came too late.)
+                                let whole = match &op { Op::At { id, say: Say::Pass | Say::Leave(_) } => self.whole(*id), _ => None };
+                                for op in [Some((who, op)), whole.map(|w| (0, w))].into_iter().flatten() {
+                                    let m = Down::Op { by: op.0, op: op.1 };
+                                    h.peers.iter().filter(|p| p.who.is_some()).for_each(|p| h.lobby.host.send(p.id, &m));
+                                }
                             } else if !op.fleeting() {
                                 h.lobby.host.send(id, &Down::No { knob });
                             }
@@ -583,6 +606,14 @@ impl Session {
                 }
                 self.people.retain(|p| p.who != who);
                 self.poses.retain(|p| p.0 != who);
+                // Their chairs are free again.
+                let sat: Vec<Id> = self.studio.things.iter().filter(|(_, t)| t.shared.as_ref().is_some_and(|s| s.seat(who).is_some())).map(|(id, _)| *id).collect();
+                for id in sat {
+                    let op = Op::At { id, say: Say::Leave(who) };
+                    self.take(&op, sound);
+                    let m = Down::Op { by: 0, op };
+                    h.peers.iter().filter(|p| p.who.is_some()).for_each(|p| h.lobby.host.send(p.id, &m));
+                }
                 changed = true;
             }
         }
@@ -696,7 +727,7 @@ impl Session {
                         None => {}
                     }
                 }
-                Op::Note { .. } | Op::Near { .. } if by == self.me => {}
+                Op::Note { .. } | Op::Near { .. } | Op::At { say: Say::View(_) | Say::Song(_), .. } if by == self.me => {}
                 _ => drop(self.take(&op, sound)),
             },
             Down::No { knob } => match knob {

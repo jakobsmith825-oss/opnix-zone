@@ -91,6 +91,8 @@ pub struct Me {
     pub play: Option<Id>,
     /// Playing at this arcade cabinet.
     pub arcade: Option<Id>,
+    /// Sitting at the computer, the games table or in front of the dartboard.
+    pub desk: Option<Id>,
     /// Pointing something out to everybody: where, and until when.
     pub ping: Option<(Vec3, f32)>,
     /// A photo is taken when this runs out.
@@ -126,7 +128,7 @@ pub struct Me {
 impl Default for Me {
     fn default() -> Self {
         Self {
-            at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, arcade: None, ping: None, timer: 0.0, typing: false, octave: 0, keys: vec![],
+            at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, arcade: None, desk: None, ping: None, timer: 0.0, typing: false, octave: 0, keys: vec![],
             learn: None, instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, found: None, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
         }
     }
@@ -362,7 +364,7 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     me.ping = me.ping.filter(|p| p.1 > me.clock);
     me.typing = menu.typing.is_some();
     let busy = menu.busy();
-    let loose = busy || me.free;
+    let loose = busy || me.free || me.desk.is_some();
     if let Ok((mut w, mut cursor)) = windows.single_mut() {
         let want = if loose || script.is_some() { CursorGrabMode::None } else { CursorGrabMode::Locked };
         if cursor.grab_mode != want {
@@ -382,16 +384,16 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     }
     // Looking: not while a knob is turned.
     let held = matches!(me.grip, Grip::Knob { .. } | Grip::Air { .. });
-    if !busy && !held && (!me.free || mouse.pressed(MouseButton::Right)) {
+    if !busy && !held && me.desk.is_none() && (!me.free || mouse.pressed(MouseButton::Right)) {
         let k = 0.0022 * settings.mouse * (1.0 - 0.6 * me.zoom);
         me.yaw = (me.yaw + moved.delta.x * k).rem_euclid(TAU);
         me.pitch = (me.pitch - moved.delta.y * k * if settings.upside_down { -1.0 } else { 1.0 }).clamp(-1.5, 1.5);
     }
-    let zoom = !busy && !me.free && mouse.pressed(MouseButton::Right) && matches!(me.grip, Grip::None | Grip::Knob { .. });
+    let zoom = !busy && !me.free && me.desk.is_none() && mouse.pressed(MouseButton::Right) && matches!(me.grip, Grip::None | Grip::Knob { .. });
     me.zoom += (zoom as u8 as f32 - me.zoom) * (1.0 - (-dt * 14.0).exp());
 
     let axis = |a: KeyCode, b: KeyCode| keys.pressed(a) as i8 as f32 - keys.pressed(b) as i8 as f32;
-    let still = busy || me.play.is_some() || me.arcade.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.any_pressed([KeyCode::KeyZ, KeyCode::KeyS]);
+    let still = busy || me.play.is_some() || me.arcade.is_some() || me.desk.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.any_pressed([KeyCode::KeyZ, KeyCode::KeyS]);
     let go = if still { Vec2::ZERO } else { Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS)) + pad.walk }.clamp_length_max(1.0);
     me.crouch = !still && keys.pressed(KeyCode::KeyC);
     if let Some((id, _)) = me.seat
@@ -513,7 +515,7 @@ fn control(studio: &Studio, id: Id, spot: Spot) -> Option<Ctl> {
 }
 
 /// What the televisions show, as the screen draws them.
-const TV_CHANNELS: [&str; 8] = ["SIGNAL", "CIRCLES", "TUNNEL", "PLASMA", "NIGHT DRIVE", "AQUARIUM", "BOUNCE", "FIREWORKS"];
+const TV_CHANNELS: [&str; 9] = ["SIGNAL", "CIRCLES", "TUNNEL", "PLASMA", "NIGHT DRIVE", "AQUARIUM", "BOUNCE", "FIREWORKS", "COMPUTER"];
 
 /// What a thing does when it is used.
 fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> bool {
@@ -560,7 +562,7 @@ fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> b
         "phones" => {
             wear(me, Some(id), session, sound);
         }
-        "tv" | "oldtv" | "wallscreen" => {
+        "tv" | "oldtv" | "wallscreen" | "projector" => {
             let next = (t.params.first().copied().unwrap_or(0.0) + 1.0).rem_euclid(TV_CHANNELS.len() as f32);
             session.act_kept(vec![Op::Param { id, index: 0, value: next }], sound);
             session.notes.push(format!("CHANNEL {}: {}", next as u8 + 1, TV_CHANNELS[next as usize % TV_CHANNELS.len()]));
@@ -572,6 +574,7 @@ fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> b
             sound.fx(Fx::Coin, Some(at.translation), 0.5);
             session.notes.push("W A S D: FLY   SPACE: SHOOT   ESC: LEAVE".into());
         }
+        "computer" | "games_table" | "dartboard" => crate::computer::sit(me, id, session, sound),
         "vending" | "popcorn" | "water" | "tea" => {
             me.mug = true;
             sound.fx(if item.key == "vending" { Fx::Clunk } else if item.key == "popcorn" { Fx::Pop } else { Fx::Coffee }, Some(at.translation), 0.6);
@@ -676,6 +679,15 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
             me.let_go(session, sound);
         }
         me.cable_ends = None;
+        return;
+    }
+    // Sitting at something: all hands are on that (`together` and `computer`).
+    if me.desk.is_some() {
+        me.let_go(session, sound);
+        (me.look, me.cable_ends) = (None, None);
+        if tap(KeyCode::Escape) || tap(KeyCode::Tab) {
+            crate::computer::leave(me, session, sound);
+        }
         return;
     }
 
@@ -977,9 +989,11 @@ fn plugged_in(me: &mut Me, session: &mut Session, sound: &mut Sound, reach: &Rea
         if !linked.is_empty() {
             continue;
         }
-        let plays = |id: &Id| session.studio.things.get(id).and_then(|t| keyboard(&t.key));
+        // (At the computer, its track is what is played.)
+        let desk = me.desk;
+        let plays = |id: &Id| session.studio.things.get(id).and_then(|t| if t.key == "computer" && desk == Some(*id) { Some((0, 128, false)) } else { keyboard(&t.key) });
         let own = session.links.iter().find(|l| l.code.is_none() && *l.from == *from).map(|l| l.id);
-        let target = own.filter(|id| plays(id).is_some()).or(me.play).or(me.look.map(|l| l.1.id()).filter(|id| plays(id).is_some())).or(me.instrument).filter(|id| plays(id).is_some()).or_else(|| session.studio.things.keys().find(|id| plays(id).is_some()).copied());
+        let target = desk.filter(|id| plays(id).is_some()).or(own).filter(|id| plays(id).is_some()).or(me.play).or(me.look.map(|l| l.1.id()).filter(|id| plays(id).is_some())).or(me.instrument).filter(|id| plays(id).is_some()).or_else(|| session.studio.things.keys().find(|id| plays(id).is_some()).copied());
         if let Some((id, (from, n, pads))) = target.and_then(|id| Some((id, plays(&id)?))) {
             let note = if pads { (key % 36).min(n - 1) } else { let mut k = key as i32; while k < from as i32 { k += 12 } while k >= from as i32 + n as i32 { k -= 12 } k.max(0) as u8 };
             me.midi.push((key, id, note));
@@ -1425,8 +1439,7 @@ pub fn shades(mut commands: Commands, mut shades: ResMut<Shades>, me: Res<Me>, m
 
 /// The camera goes where the eyes are.
 #[allow(clippy::too_many_arguments)]
-pub fn eyes(time: Res<Time>, me: Res<Me>, settings: Res<Settings>, session: Res<Session>, script: Option<Res<Script>>, mut cameras: Query<(&mut Transform, &mut Projection), With<crate::app::Eye>>) {
-    let _ = time;
+pub fn eyes(time: Res<Time>, me: Res<Me>, settings: Res<Settings>, session: Res<Session>, script: Option<Res<Script>>, mut cameras: Query<(&mut Transform, &mut Projection), With<crate::app::Eye>>, mut lean: Local<(f32, Vec3, Quat)>) {
     for (mut at, mut lens) in &mut cameras {
         let (place, turn, fov) = match script.as_ref().and_then(|s| s.nailed) {
             Some((p, yaw, pitch, fov)) => (p, Quat::from_euler(EulerRot::YXZ, -yaw, pitch, 0.0), fov),
@@ -1438,7 +1451,15 @@ pub fn eyes(time: Res<Time>, me: Res<Me>, settings: Res<Settings>, session: Res<
                     let far = room::meet(session.studio.room.size, p, back).map_or(2.4, |m| (m.0 - 0.2).clamp(0.1, 2.4));
                     p += back * far + Vec3::Y * 0.1;
                 }
-                (p, turn, settings.fov.to_radians() * (1.0 - 0.6 * me.zoom))
+                // Down to a screen or a board, and up again.
+                let fov = settings.fov.to_radians();
+                let aspect = if let Projection::Perspective(p) = &*lens { p.aspect_ratio } else { 1.6 };
+                let seat = me.desk.and_then(|id| crate::together::view(&session.studio, id, fov, aspect));
+                lean.0 = (lean.0 + time.delta_secs() * if seat.is_some() { 2.8 } else { -3.6 }).clamp(0.0, 1.0);
+                if let Some(s) = seat { (lean.1, lean.2) = s }
+                let k = lean.0 * lean.0 * (3.0 - 2.0 * lean.0);
+                let (p, turn) = if k > 0.0 { (p.lerp(lean.1, k), turn.slerp(lean.2, k)) } else { (p, turn) };
+                (p, turn, fov * (1.0 - 0.6 * me.zoom))
             }
         };
         *at = Transform::from_translation(place).with_rotation(turn);
@@ -1483,6 +1504,9 @@ pub fn others(mut commands: Commands, session: Res<Session>, me: Res<Me>, script
 /// Whether a key press is worth a line at the bottom of the screen: what is looked at, and what
 /// can be done with it.
 pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
+    if me.desk.is_some() {
+        return None;
+    }
     let studio = &session.studio;
     if let Grip::Carry(c) = &me.grip {
         let item = find(&c.thing.key)?;
@@ -1546,7 +1570,7 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
                 can.push("H: HEADPHONES");
             } else if item.key == "theremin" {
                 can.push("HOLD AND MOVE: PLAY");
-            } else if matches!(item.key, "tv" | "oldtv" | "wallscreen") {
+            } else if matches!(item.key, "tv" | "oldtv" | "wallscreen" | "projector") {
                 can.push("E: NEXT CHANNEL");
             } else if item.key == "tape" {
                 can.extend(["CLICK: TAKE IT", "E: WRITE ON IT"]);
@@ -1554,6 +1578,10 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
                 can.push("E: WRITE");
             } else if matches!(item.key, "arcade" | "football" | "pool") {
                 can.push("E: PLAY");
+            } else if item.key == "computer" {
+                can.push("E: SIT DOWN AT IT");
+            } else if matches!(item.key, "games_table" | "dartboard") {
+                can.push("E: PLAY A GAME");
             } else if matches!(item.key, "vending" | "popcorn" | "water" | "tea" | "coffee") {
                 can.push("E: HAVE ONE");
             } else if item.trick || item.glows() || item.key == "mug" {

@@ -542,6 +542,12 @@ pub fn all() -> Vec<Def> {
             Box::new(move |io| {
                 let (tune, real) = [(0.72, 0.0), (1.0, 1.0), (1.7, 0.1), (0.5, 0.8), (2.3, 0.6)][io.sw(0)];
                 let tune = tune * (io.p[1] / 12.0).exp2();
+                for n in io.notes.iter().filter(|n| n.on) {
+                    let k = n.note as usize % 8;
+                    d[k].hit(0.4 + 0.6 * n.vel);
+                    io.led(k, 1.0);
+                    if k == 2 { d[3].hush() }
+                }
                 for s in 0..BLOCK {
                     let mut y = [0.0f32; 2];
                     for k in 0..8 {
@@ -564,17 +570,26 @@ pub fn all() -> Vec<Def> {
         ], |mk| {
             let sr = mk.sr;
             #[derive(Clone, Copy, Default)]
-            struct V { hz: f32, t: f32, a: Phase, b: Phase, c: Phase, env: f32, on: bool }
+            struct V { key: u8, hz: f32, t: f32, a: Phase, b: Phase, c: Phase, env: f32, on: bool }
             let (mut v, mut e, mut next, mut line, mut lfo) = ([V { t: 99.0, ..V::default() }; 9], Edge::default(), 0usize, [Line::seconds(0.04, sr), Line::seconds(0.04, sr)], Phase(0.0));
             Box::new(move |io| {
                 // How fast the shaker turns, how hard it shakes, how fast that fades, a third wave, how slowly it swells.
                 let (m, deep, fall, third, slow) = [(1.0, 0.24, 2.2, 14.0, 0.0), (3.5, 0.42, 0.9, 7.0, 0.0), (0.5, 0.5, 5.0, 2.0, 0.0), (4.0, 0.2, 22.0, 9.2, 0.0), (1.004, 0.14, 0.0, 2.01, 0.6), (1.0, 0.36, -3.0, 1.0, 0.07)][io.sw(0)];
                 let deep = deep * io.p[1] * 2.0;
+                for n in io.notes {
+                    if n.on {
+                        v[next] = V { key: n.note, hz: hz((n.note as f32 - 60.0) / 12.0), on: true, ..V::default() };
+                        next = (next + 1) % 9;
+                        io.led(0, 1.0);
+                    } else {
+                        for v in v.iter_mut().filter(|v| v.key == n.note) { v.on = false }
+                    }
+                }
                 for s in 0..BLOCK {
                     if e.rise(io.i(1, s)) {
-                        for n in [0usize, 2, 3] { if n == 0 || io.has(n) { v[next] = V { hz: hz(io.i(n, s)), on: true, ..V::default() }; next = (next + 1) % 9; io.led(0, 1.0) } }
+                        for n in [0usize, 2, 3] { if n == 0 || io.has(n) { v[next] = V { key: 255, hz: hz(io.i(n, s)), on: true, ..V::default() }; next = (next + 1) % 9; io.led(0, 1.0) } }
                     }
-                    if !e.high() { for v in &mut v { v.on = false } }
+                    if !e.high() { for v in v.iter_mut().filter(|v| v.key == 255) { v.on = false } }
                     let mut y = 0.0;
                     for v in v.iter_mut().filter(|v| v.t < 30.0) {
                         v.t += 1.0 / sr;

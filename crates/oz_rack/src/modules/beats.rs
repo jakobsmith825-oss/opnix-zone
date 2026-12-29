@@ -60,6 +60,14 @@ pub fn all() -> Vec<Def> {
             let (mut last, mut kick, mut t, mut hard, mut n, mut f, mut trig, mut long, mut open) = (-1i64, Phase(0.0), 99.0f32, 1.0f32, Noise::new(mk.seed ^ 9), Svf::default(), 0.0f32, One(1.0), One(0.0));
             Box::new(move |io| {
                 let drive = gain(io.p[G + 12]);
+                // Notes from outside come on top of its own steps.
+                for q in io.notes.iter().filter(|q| q.on) {
+                    match q.note as usize % 8 {
+                        0 => { t = 0.0; hard = q.vel; long.0 = 0.3 }
+                        k => { d[k].hit(q.vel); if k == 3 { d[4].hush() } if k == 4 { open.0 = 1.0 } }
+                    }
+                    trig = 0.012 * sr;
+                }
                 for s in 0..BLOCK {
                     let now = sixteenth(io, s, io.p[G + 7]);
                     if now != last && now >= 0 {
@@ -153,6 +161,11 @@ pub fn all() -> Vec<Def> {
             let (mut last, mut f, mut beat) = (-1i64, [Svf::default(); 2], 0.0f32);
             Box::new(move |io| {
                 let (a, b) = (io.sw(0).min(11), io.sw(1));
+                for q in io.notes.iter().filter(|q| q.on) {
+                    let k = q.note as usize % 4;
+                    d[k].hit(q.vel);
+                    io.led(k, 1.0);
+                }
                 for s in 0..BLOCK {
                     let now = sixteenth(io, s, 0.0);
                     if now != last && now >= 0 {
@@ -191,6 +204,11 @@ pub fn all() -> Vec<Def> {
                 let peg = |io: &Io, k: usize, n: i64| { let p = &io.p[k * 5..]; let (hits, long) = (p[1].round() as i64, p[2].round().max(1.0) as i64); let at = (n - p[3].round() as i64).rem_euclid(long); (at * hits).rem_euclid(long) < hits };
                 let (tune, real) = [(1.0, 0.0), (1.0, 1.0), (2.1, 0.3), (0.55, 0.6)][io.sw(20)];
                 let tune = tune * (io.p[21] / 12.0).exp2();
+                for q in io.notes.iter().filter(|q| q.on) {
+                    let k = q.note as usize % 4;
+                    d[k].hit(q.vel);
+                    t[k] = 0.012 * sr;
+                }
                 for s in 0..BLOCK {
                     let now = sixteenth(io, s, 0.0);
                     if now != last && now >= 0 { for k in 0..4 { if peg(io, k, now) { d[k].hit(0.85); t[k] = 0.012 * sr } } }

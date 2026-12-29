@@ -4,6 +4,11 @@
 use crate::{
     app::Eye,
     arcade::Arcade,
+    computer::{self, Desk, Info},
+    hands::Me,
+    pad::Pad,
+    reach,
+    together::{self, Eyes, Tables},
     ink::{Canvas, Side, cloud, hash, hex},
     more,
     room,
@@ -42,6 +47,19 @@ pub struct Picture {
     /// What was written on it when it was drawn last.
     said: Option<String>,
     glimmer: Option<Entity>,
+    /// What only changes when somebody does something, and what it was like when it was painted.
+    base: Canvas,
+    like: Like,
+    /// Shows the computer instead of its own picture.
+    mirror: bool,
+}
+
+#[derive(PartialEq, Default)]
+enum Like {
+    #[default]
+    Nothing,
+    Computer(u32, Box<Info>),
+    Game(u32, Box<Eyes>),
 }
 
 /// A stage light and its beams.
@@ -85,11 +103,38 @@ fn flat(pieces: &[([Vec3; 4], [f32; 4])]) -> Mesh {
         .with_inserted_indices(Indices::U32(index))
 }
 
+/// Puts a projector's picture on the wall it looks at: how far away that is decides how big.
+pub fn throw(session: Res<Session>, mut pictures: Query<(&Picture, &mut Transform)>) {
+    for (p, mut at) in pictures.iter_mut().filter(|p| p.0.key == "projector") {
+        let Some(root) = reach::place(&session.studio, p.id) else { continue };
+        let to = thrown(root, session.studio.room.size);
+        if at.translation.distance(to.translation) > 0.001 || at.scale.distance(to.scale) > 0.001 || at.rotation.dot(to.rotation).abs() < 0.99999 {
+            *at = to;
+        }
+    }
+}
+
+fn thrown(root: Transform, room: [f32; 3]) -> Transform {
+    let (from, dir) = (root.transform_point(Vec3::new(0.0, 0.055, 0.0)), root.rotation * Vec3::NEG_Z);
+    let wall = |p: f32, d: f32, half: f32| if d.abs() < 1e-3 { f32::MAX } else { (half * d.signum() - p) / d };
+    let (x, z) = (wall(from.x, dir.x, room[0] * 0.5), wall(from.z, dir.z, room[2] * 0.5));
+    let far = x.min(z).max(0.1);
+    // (Flat on the wall, not square to the lens: that is what the keystone knob is for.)
+    let out = if x < z { Vec3::X * -dir.x.signum() } else { Vec3::Z * -dir.z.signum() };
+    let high = (far * 0.36).clamp(0.2, room[1] * 0.8);
+    let y = (from.y + 0.1 + high * 0.5).min(room[1] - high * 0.5 - 0.08);
+    let at = from + dir * far + out * 0.03;
+    let there = Transform::from_translation(Vec3::new(at.x, y, at.z)).with_rotation(Quat::from_rotation_arc(Vec3::Z, out));
+    let back = root.rotation.inverse();
+    Transform { translation: back * (there.translation - root.translation), rotation: back * there.rotation, scale: Vec3::splat(high / 0.9) }
+}
+
 /// Gives a thing its screen or its beams, if it has any.
 pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) {
     if let Some((at, size)) = more::screen_of(item) {
-        let wide = match item.key { "wallscreen" => 256.0, "tv" => 224.0, "whiteboard" => 420.0, "stand_music" => 300.0, "tape" => 172.0, "dancefloor" => 80.0, _ => 176.0 };
-        let canvas = Canvas::new(wide as usize, (wide * size.y / size.x) as usize, Vec3::ZERO);
+        let wide = match item.key { "wallscreen" | "projector" => 256.0, "tv" => 224.0, "whiteboard" => 420.0, "stand_music" => 300.0, "tape" => 172.0, "dancefloor" => 80.0, _ => 176.0 };
+        let points = together::points(item.key).unwrap_or(Vec2::new(wide, wide * size.y / size.x));
+        let canvas = Canvas::new(points.x as usize, points.y as usize, Vec3::ZERO);
         let mut image = canvas.image(false);
         image.data = Some([4, 4, 5, 255].repeat(canvas.w * canvas.h));
         image.texture_descriptor.mip_level_count = 1;
@@ -97,18 +142,24 @@ pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, m
         let image = images.add(image);
         let paper = matches!(item.key, "whiteboard" | "stand_music" | "tape");
         let k = if item.key == "dancefloor" { 1.5 } else { 1.25 };
-        let material = materials.add(if paper {
+        let material = materials.add(if matches!(item.key, "games_table" | "dartboard") {
+            // (Lit by the room, and a little by itself: one wants to read cards at night.)
+            StandardMaterial { base_color_texture: Some(image.clone()), emissive_texture: Some(image.clone()), emissive: LinearRgba::rgb(0.22, 0.22, 0.22), perceptual_roughness: 0.8, ..default() }
+        } else if item.key == "projector" {
+            // Only light: where the picture is black, the wall stays what it is.
+            StandardMaterial { base_color_texture: Some(image.clone()), unlit: true, alpha_mode: AlphaMode::Add, fog_enabled: false, ..default() }
+        } else if paper {
             StandardMaterial { base_color_texture: Some(image.clone()), perceptual_roughness: 0.5, ..default() }
         } else {
             StandardMaterial { base_color_texture: Some(image.clone()), base_color: LinearRgba::rgb(k, k, k).into(), unlit: true, ..default() }
         });
         let screen = commands.spawn((Mesh3d(meshes.add(Rectangle::from_size(size))), MeshMaterial3d(material.clone()), at, NotShadowCaster, ChildOf(root))).id();
         // What is on the screen lights the room.
-        let glimmer = (!paper && !matches!(item.key, "laptop" | "clock_beat")).then(|| {
+        let glimmer = (!paper && !matches!(item.key, "laptop" | "clock_beat" | "games_table" | "dartboard")).then(|| {
             let ahead = at * Transform::from_xyz(0.0, 0.0, if item.key == "dancefloor" { 0.5 } else { 0.35 });
-            commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, ahead, ChildOf(root))).id()
+            commands.spawn((PointLight { intensity: 0.0, range: 6.0, radius: 0.0, shadow_maps_enabled: false, ..default() }, if item.key == "projector" { Transform::from_xyz(0.0, 0.0, 0.5) } else { ahead }, ChildOf(if item.key == "projector" { screen } else { root }))).id()
         });
-        commands.entity(screen).insert(Picture { id, key: item.key, image, material, canvas, next: 0.0, said: None, glimmer });
+        commands.entity(screen).insert(Picture { id, key: item.key, image, material, canvas, next: 0.0, said: None, glimmer, base: Canvas::new(1, 1, Vec3::ZERO), like: Like::Nothing, mirror: false });
     }
     match item.key {
         "spot" | "laser" | "tubes" => {
@@ -250,9 +301,11 @@ pub fn dance(
 
 /// Every screen in the room, each as often as it needs, and only what is near.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res<Arcade>, eyes: Query<&GlobalTransform, With<Eye>>, mut pictures: Query<(&mut Picture, &GlobalTransform)>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>, mut lights: Query<&mut PointLight>) {
+pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res<Arcade>, (me, desk, tables, pad): (Res<Me>, Res<Desk>, Res<Tables>, Res<Pad>), eyes: Query<&GlobalTransform, With<Eye>>, mut pictures: Query<(&mut Picture, &GlobalTransform)>, mut images: ResMut<Assets<Image>>, mut materials: ResMut<Assets<StandardMaterial>>, mut lights: Query<&mut PointLight>) {
     let now = time.elapsed_secs();
     let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
+    // What a television on channel 9 shows: the nearest computer.
+    let computer = pictures.iter().filter(|p| p.0.key == "computer").min_by(|a, b| a.1.translation().distance(eye).total_cmp(&b.1.translation().distance(eye))).map(|p| p.0.image.clone());
     for (mut p, at) in &mut pictures {
         let far = at.translation().distance(eye);
         if p.next > now || (far > 16.0 && p.next > 0.0) {
@@ -263,8 +316,51 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         p.next = now + if far < 5.0 { 0.045 } else { 0.09 } + 0.004 * (p.id % 5) as f32;
         let thing = session.studio.things.get(&p.id);
         let paper = matches!(p.key, "whiteboard" | "stand_music" | "tape");
+        if matches!(p.key, "tv" | "oldtv" | "wallscreen" | "projector") {
+            let set = |n: usize| thing.and_then(|t| t.params.get(n)).copied().unwrap_or(0.0);
+            let mirror = computer.clone().filter(|_| set(0) as usize == 8 && set(3) > 0.5);
+            // (Its very picture, not a copy: every letter is as sharp as over there.)
+            if let Some(mut m) = materials.get_mut(&p.material).filter(|_| p.mirror || mirror.is_some()) {
+                m.base_color_texture = Some(mirror.clone().unwrap_or(p.image.clone()));
+            }
+            p.mirror = mirror.is_some();
+            if p.mirror {
+                if let Some(Ok(mut l)) = p.glimmer.map(|e| lights.get_mut(e)) {
+                    (l.color, l.intensity) = (Color::linear_rgb(0.25, 0.32, 0.5), if matches!(p.key, "wallscreen" | "projector") { 9000.0 } else { 4000.0 });
+                }
+                continue;
+            }
+        }
+        let shared = thing.and_then(|t| t.shared.as_ref());
+        if let Some((s, song, view)) = shared.and_then(|s| s.song().map(|(song, v)| (s, song, v))) {
+            let info = Info::of(&session, p.id, pad.device.is_pad());
+            let like = Like::Computer(s.rev, Box::new(info));
+            let same = p.like == like;
+            let Like::Computer(_, info) = &like else { continue };
+            if same && !info.moves() {
+                continue;
+            }
+            if !same {
+                p.base = Canvas::new(p.canvas.w, p.canvas.h, Vec3::ZERO);
+                computer::paint(&mut p.base, song, &view, info);
+            }
+            p.canvas.px.clone_from(&p.base.px);
+            computer::paint_now(&mut p.canvas, song, &view, info, sound.view.lock().map_or(0.0, |v| v.beat), now);
+            p.like = like;
+        } else if let Some((s, g)) = shared.and_then(|s| Some((s, s.game()?))) {
+            let Some(eyes) = tables.eyes(&session, p.id, &me, &desk) else { continue };
+            let like = Like::Game(s.rev, Box::new(eyes));
+            if p.like == like {
+                continue;
+            }
+            if let Like::Game(_, eyes) = &like {
+                together::paint(&mut p.canvas, g, eyes);
+            }
+            p.like = like;
+        }
         let words = thing.map_or(String::new(), |t| t.words.clone());
-        if paper {
+        if shared.is_some() {
+        } else if paper {
             if p.said.as_ref() == Some(&words) {
                 continue;
             }
@@ -280,7 +376,12 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
                 _ => {
                     let set = |n: usize, or: f32| thing.and_then(|t| t.params.get(n)).copied().unwrap_or(or);
                     let (loud, bass, high, points) = look.unwrap_or((0.0, 0.0, 0.0, [0.0; 128]));
-                    channel(&mut p.canvas, &Now { ch: set(0, 3.0) as u8, hue: set(1, 0.5), t: now * (0.25 + set(2, 0.5) * 1.5), beat, loud, bass, high, points: &points, on: set(3, 1.0) > 0.5 });
+                    if set(0, 3.0) as usize == 8 {
+                        // There is no computer to show.
+                        p.canvas.px.fill(hex(0x0b1a4a));
+                        let (w, h) = (p.canvas.w as f32, p.canvas.h as f32);
+                        p.canvas.text(Vec2::new(w, h) * 0.5, "NO COMPUTER IN THIS ROOM", h * 0.07, w * 0.9, Side::Middle, Vec3::ONE);
+                    } else { channel(&mut p.canvas, &Now { ch: set(0, 3.0) as u8, hue: set(1, 0.5), t: now * (0.25 + set(2, 0.5) * 1.5), beat, loud, bass, high, points: &points, on: set(3, 1.0) > 0.5 }) }
                 }
             }
         }
@@ -299,7 +400,7 @@ pub fn draw(time: Res<Time>, session: Res<Session>, sound: Res<Sound>, game: Res
         if let Some(Ok(mut l)) = p.glimmer.map(|e| lights.get_mut(e)) {
             let c = sum / p.canvas.px.len() as f32;
             l.color = LinearRgba::rgb(c.x + 0.001, c.y + 0.001, c.z + 0.001).into();
-            l.intensity = 34_000.0 * match p.key { "wallscreen" => 3.2, "tv" => 1.6, "arcade" => 0.5, "dancefloor" => 1.4, _ => 0.6 };
+            l.intensity = 34_000.0 * match p.key { "wallscreen" | "projector" => 3.2, "tv" => 1.6, "arcade" => 0.5, "computer" => 0.35, "dancefloor" => 1.4, _ => 0.6 };
         }
     }
 }
@@ -589,6 +690,22 @@ mod tests {
         let mut c = Canvas::new(200, 120, Vec3::ZERO);
         for words in ["", "A", "*VERSE\nAM F C G\n- SLOWLY", &"LONG ".repeat(80), &"X".repeat(400), "\n\n\n"] {
             board(&mut c, words, false);
+        }
+    }
+
+    /// It lands on the wall it looks at, inside it, and grows with the distance.
+    #[test]
+    fn a_projector_reaches_the_wall() {
+        let room = [12.0, 3.4, 9.0];
+        let mut last = 0.0;
+        for (z, turn) in [(-3.5, 0.0), (0.0, 0.0), (3.0, 0.0), (0.0, 1.7), (0.0, 3.0), (0.0, -1.2)] {
+            let root = Transform::from_xyz(0.5, 0.75, z).with_rotation(Quat::from_rotation_y(turn));
+            let p = root * thrown(root, room);
+            let gap = (p.translation.x.abs() - 6.0).abs().min((p.translation.z.abs() - 4.5).abs());
+            assert!((gap - 0.03).abs() < 1e-3, "{p:?}");
+            assert!(p.translation.y + p.scale.y * 0.45 < 3.4 && p.translation.y - p.scale.y * 0.45 > 0.5);
+            assert!((p.rotation * Vec3::Z).dot(root.translation - p.translation) > 0.0);
+            if turn == 0.0 { assert!(p.scale.y > last); last = p.scale.y }
         }
     }
 }

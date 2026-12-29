@@ -4166,6 +4166,9 @@ dependencies = [
 [[package]]
 name = "oz_rack"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "oz_shell"

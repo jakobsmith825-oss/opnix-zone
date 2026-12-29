@@ -7,6 +7,8 @@ use crate::{
     things::{DECK_CELL, find},
 };
 use bevy::{prelude::*, platform::cell::SyncCell};
+use crate::shared::Say;
+use oz_rack::score::{NOWHERE, TRACKS, VOLTS};
 use oz_rack::{
     Cmd, Engine, Patch, SLOTS, Trash, View,
     def::{Group, Note},
@@ -236,6 +238,7 @@ impl Sound {
         self.room(studio);
         for id in studio.things.keys() {
             self.stand(*id, studio);
+            self.score(*id, studio);
         }
         self.send(Cmd::Phones(None));
         self.rolling = studio.playing;
@@ -270,6 +273,23 @@ impl Sound {
         }
     }
 
+    /// Gives a computer its song to play. The knobs a song moves are known by name; which they are
+    /// depends on what is plugged in.
+    fn score(&mut self, id: Id, studio: &Studio) {
+        let Some((song, _)) = studio.things.get(&id).and_then(|t| t.shared.as_ref()?.song()) else { return };
+        let Some(slot) = self.patch.slot(id) else { return };
+        let mut song = song.clone();
+        let knobs: Vec<_> = (0..TRACKS).map(|t| crate::computer::knobs(studio, id, t)).collect();
+        for p in &mut song.patterns {
+            for (t, part) in p.parts.iter_mut().enumerate().take(TRACKS) {
+                for l in &mut part.lanes {
+                    l.at = if l.knob == crate::computer::MOVE { VOLTS } else { knobs[t].iter().find(|k| k.1 == l.knob).map_or(NOWHERE, |k| k.0) };
+                }
+            }
+        }
+        self.send(Cmd::Score { slot, song: Arc::new(song) });
+    }
+
     fn room(&mut self, studio: &Studio) {
         self.send(Cmd::Room(oz_rack::space::Room { size: studio.room.size, soft: studio.softness() }));
         self.send(Cmd::Outside(outside(&studio.room)));
@@ -293,8 +313,10 @@ impl Sound {
                 self.tape(*id, studio);
                 self.replan = true;
                 self.stand(*id, studio);
+                self.score(*id, studio);
                 self.room(studio);
             }
+            Op::At { id, say: Say::Song(_) } => self.score(*id, studio),
             Op::Remove { .. } => {
                 for id in self.wells.keys().filter(|id| !studio.things.contains_key(id)).copied().collect::<Vec<_>>() {
                     self.tape(id, studio);
@@ -331,6 +353,7 @@ impl Sound {
             Op::Plug { from, to, .. } => {
                 self.patch.plug(*from, *to);
                 self.replan = true;
+                self.score(from.0, studio);
             }
             Op::Unplug { to } => {
                 self.patch.unplug(*to);
@@ -346,9 +369,12 @@ impl Sound {
                 // Another tempo goes on from where the music is; pressing play starts it over.
                 let start = *playing && !self.rolling;
                 self.rolling = *playing;
+                if start {
+                    studio.things.keys().for_each(|id| self.score(*id, studio));
+                }
                 self.send(Cmd::Play { playing: *playing, bpm: *bpm, beat: start.then_some(0.0) });
             }
-            Op::Paint { .. } | Op::Switch { .. } | Op::Name(_) | Op::Write { .. } => {}
+            Op::Paint { .. } | Op::Switch { .. } | Op::Name(_) | Op::Write { .. } | Op::At { .. } => {}
         }
     }
 

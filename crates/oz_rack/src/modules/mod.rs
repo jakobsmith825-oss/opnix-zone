@@ -4,6 +4,7 @@
 mod amps;
 mod beats;
 mod boxes;
+mod computer;
 mod drums;
 mod filters;
 mod fx;
@@ -23,8 +24,23 @@ use std::sync::OnceLock;
 /// The whole catalogue, in the order it is shown.
 pub fn all() -> &'static [Def] {
     static ALL: OnceLock<Vec<Def>> = OnceLock::new();
-    ALL.get_or_init(|| [sources::all(), drums::all(), filters::all(), modulation::all(), seq::all(), tools::all(), fx::all(), keys::all(), boxes::all(), beats::all(), tapes::all(), gear::all(), units::all(), outboard::all(), amps::all()].into_iter().flatten().collect())
+    ALL.get_or_init(|| [sources::all(), drums::all(), filters::all(), modulation::all(), seq::all(), tools::all(), fx::all(), keys::all(), boxes::all(), computer::all(), beats::all(), tapes::all(), gear::all(), units::all(), outboard::all(), amps::all()].into_iter().flatten().map(listening).collect())
 }
+
+/// Whatever has keys, pads or knobs worth moving also takes MIDI: notes and settings come in
+/// through one jack, and the graph makes notes and knobs of them (no module does that itself).
+fn listening(mut d: Def) -> Def {
+    use crate::def::{Ctl, Group};
+    let played = d.ctls.iter().any(|c| matches!(c, Ctl::Keys { .. } | Ctl::Pads { .. }));
+    let gear = matches!(d.group, Group::Studio | Group::Effect) && crate::face::plugs_behind(&d);
+    if d.key != "computer" && d.key != "keys" && (played || gear || d.group == Group::Machine) {
+        d.ctls.push(Ctl::In(MIDI));
+    }
+    d
+}
+
+/// What that jack is called.
+pub const MIDI: &str = "MIDI";
 
 pub fn find(key: &str) -> Option<usize> {
     all().iter().position(|d| d.key == key)

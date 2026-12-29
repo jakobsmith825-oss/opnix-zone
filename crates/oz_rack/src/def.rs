@@ -265,6 +265,8 @@ pub struct Io<'a> {
     pub near: [f32; 2],
     /// The cassettes in its wells.
     pub tapes: &'a [Option<Arc<Reel>>; WELLS],
+    /// The song it was given to play.
+    pub score: Option<&'a crate::score::Song>,
 }
 
 impl Io<'_> {

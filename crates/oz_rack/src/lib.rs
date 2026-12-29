@@ -17,6 +17,7 @@ pub mod face;
 pub mod graph;
 pub mod modules;
 pub mod reel;
+pub mod score;
 pub mod space;
 
 pub use def::{Ctl, Def, Form, Group, Io, Make, Run};

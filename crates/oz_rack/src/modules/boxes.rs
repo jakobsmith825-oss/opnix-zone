@@ -102,8 +102,35 @@ fn stage_light(mk: &Make) -> Run {
     })
 }
 
-const TV: [&str; 8] = ["SIGNAL", "CIRCLES", "TUNNEL", "PLASMA", "NIGHT DRIVE", "AQUARIUM", "BOUNCE", "FIREWORKS"];
+const TV: [&str; 9] = ["SIGNAL", "CIRCLES", "TUNNEL", "PLASMA", "NIGHT DRIVE", "AQUARIUM", "BOUNCE", "FIREWORKS", "COMPUTER"];
 const SHINE: [&str; 5] = ["STEADY", "SOUND", "PULSE", "BREATHE", "BLINK"];
+
+/// Keys that are down, the last one on top.
+#[derive(Default)]
+struct Down {
+    all: [u8; 8],
+    n: usize,
+}
+
+impl Down {
+    fn put(&mut self, note: u8) {
+        if self.n == self.all.len() {
+            self.all.copy_within(1.., 0);
+            self.n -= 1;
+        }
+        self.all[self.n] = note;
+        self.n += 1;
+    }
+    fn retain_not(&mut self, note: u8) {
+        if let Some(k) = self.all[..self.n].iter().position(|n| *n == note) {
+            self.all.copy_within(k + 1..self.n, k);
+            self.n -= 1;
+        }
+    }
+    fn last(&self) -> Option<u8> {
+        self.n.checked_sub(1).map(|n| self.all[n])
+    }
+}
 
 pub fn all() -> Vec<Def> {
     let tv = [sw("CHANNEL", &TV, 0), amt("HUE", 0.5), amt("SPEED", 0.5), tog("POWER", true), led("", Tint::Green), led("", Tint::Red), led("", Tint::Blue), WAVE, inp("LEFT"), inp("RIGHT"), out("LEFT"), out("RIGHT")];
@@ -198,17 +225,34 @@ pub fn all() -> Vec<Def> {
             const ALARM: Line16 = [(0, 1), (12, 3), (0, 1), (0, 1), (12, 5), (0, 1), (10, 3), (0, 1), (0, 5), (12, 1), (7, 3), (0, 1), (12, 5), (10, 1), (7, 5), (3, 3)];
             let (mut ph, mut f, mut last) = (Phase(0.0), Ladder::default(), -1i64);
             let (mut env, mut amp, mut gate, mut slide, mut shout, mut volts, mut goal, mut hot) = (0.0f32, One(0.0), 0.0f32, false, false, -1.0f32, -1.0f32, 0.0f32);
+            let (mut down, mut led) = (Down::default(), false);
             Box::new(move |io| {
                 let step = |io: &Io, k: usize| -> (f32, bool, bool, bool) {
                     let set = match io.sw(0) { 1 => &RUBBER, 2 => &BUS, 3 => &ALARM, _ => return (io.p[11 + k].round(), io.on(27 + k), io.on(43 + k), io.on(59 + k)) };
                     let (n, b) = set[k];
                     (n as f32, b & 1 == 1, b & 2 == 2, b & 4 == 4)
                 };
+                // Told what to play from outside, it leaves its own line alone until the music stops.
+                // Held over, notes slide; hit hard, they shout.
+                for q in io.notes {
+                    down.retain_not(q.note);
+                    if q.on {
+                        slide = down.n > 0;
+                        down.put(q.note);
+                        shout = q.vel > 0.82;
+                        if !slide { env = 1.0 }
+                        led = true;
+                    }
+                    if let Some(n) = down.last() { goal = (n as f32 - 60.0 + io.p[2]) / 12.0 }
+                }
+                led &= io.beat.playing || down.n > 0;
                 let gl = glide(0.022, sr);
                 let fall = (-inv / (io.p[6] * 0.45)).exp();
                 for s in 0..BLOCK {
                     let (now, new) = sixteenth(io, s, &mut last);
-                    if new && let Some(now) = now {
+                    if led {
+                        gate = (down.n > 0) as u8 as f32;
+                    } else if new && let Some(now) = now {
                         let k = (now % 16) as usize;
                         let (note, plays, loud, _) = step(io, k);
                         let tied = step(io, (k + 15) % 16);
@@ -221,10 +265,10 @@ pub fn all() -> Vec<Def> {
                         } else { gate = 0.0 }
                         io.mem[40] = k as f64 + 1.0;
                     }
-                    if now.is_none() { gate = 0.0; io.mem[40] = 0.0 }
+                    if now.is_none() && !led { gate = 0.0; io.mem[40] = 0.0 }
                     let into = (io.beat_at(s) * 4.0).fract();
                     let k = now.map_or(0, |n| (n % 16) as usize);
-                    if gate > 0.0 && into > 0.55 && !step(io, k).3 { gate = 0.0 }
+                    if !led && gate > 0.0 && into > 0.55 && !step(io, k).3 { gate = 0.0 }
                     let want = goal + io.i(0, s);
                     if slide { volts += (want - volts) * gl } else { volts = want }
                     env *= fall;
@@ -630,9 +674,10 @@ pub fn all() -> Vec<Def> {
                 io.leds[0] = clear * io.p[0];
             })
         }).deck(5.6, 5.0),
-        def("tv", "TELEVISION", Stage, "Plug in some sound and it draws it, in eight ways. With nothing plugged in it still finds something to show.", &tv, television).deck(8.4, 5.4),
-        def("oldtv", "OLD TELEVISION", Stage, "The same eight channels, with legs and an aerial. It has seen things.", &tv, television).deck(8.4, 5.4),
+        def("tv", "TELEVISION", Stage, "Plug in some sound and it draws it, in eight ways. With nothing plugged in it still finds something to show. The ninth channel is the studio computer.", &tv, television).deck(8.4, 5.4),
+        def("oldtv", "OLD TELEVISION", Stage, "The same channels, with legs and an aerial. It has seen things.", &tv, television).deck(8.4, 5.4),
         def("wallscreen", "BIG SCREEN", Stage, "The television, for the whole wall. Dim the lights first.", &tv, television).deck(8.4, 5.4),
+        def("projector", "PROJECTOR", Stage, "Throws the television on the wall behind it: the further away, the bigger. Stand it on a table and dim the lights. On channel 9 everybody can follow what is done at the computer.", &tv, television).deck(8.4, 5.4),
         def("spot", "STAGE LIGHT", Stage, "A lamp with ears. On SOUND it follows what is plugged in; PULSE and BLINK keep time with the clock. DIM and HUE take any voltage.", &light, stage_light).deck(5.4, 5.4),
         def("laser", "LASER FAN", Stage, "Beams that open and close with the music.", &light, stage_light).deck(5.4, 5.4),
         def("tubes", "LIGHT TUBES", Stage, "Five tubes of light that dance to what they hear.", &light, stage_light).deck(5.4, 5.4),

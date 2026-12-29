@@ -435,7 +435,8 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
         let look = sound.patch.slot(m.id).and_then(|s| view.looks.get(s));
         for k in &mut m.knobs {
             let (Some(v), Some(p)) = (params.get(k.param), info.get(k.param)) else { continue };
-            let t = p.turn(*v);
+            // (A song that moves a knob is seen moving it.)
+            let t = look.and_then(|l| l.moved.iter().find(|m| m.0 as usize == k.param)).map_or(p.turn(*v), |m| m.1);
             if k.shown == t {
                 continue;
             }

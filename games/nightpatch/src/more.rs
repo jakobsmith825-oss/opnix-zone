@@ -16,6 +16,8 @@ pub fn screen_of(item: &Item) -> Option<(Transform, Vec2)> {
     Some(match item.key {
         "tv" => (at(v(0.0, 0.99, 0.034)), Vec2::new(1.42, 0.8)),
         "wallscreen" => (at(v(0.0, 0.11, d * 0.5 + 0.012)), Vec2::new(w - 0.06, h - 0.27)),
+        // (Where it lands on the wall is worked out in `show::throw`.)
+        "projector" => (at(v(0.0, 0.7, -2.0)), Vec2::new(1.6, 0.9)),
         "oldtv" => (at(v(-0.16, 0.285, 0.232)), Vec2::new(0.4, 0.31)),
         "arcade" => (at(v(0.0, 1.21, 0.012)) * turn(Vec3::X, -0.22), Vec2::new(0.54, 0.44)),
         "dancefloor" => (at(v(0.0, h + 0.001, 0.0)) * turn(Vec3::X, -FRAC_PI_2), Vec2::new(w - 0.08, d - 0.08)),
@@ -23,6 +25,9 @@ pub fn screen_of(item: &Item) -> Option<(Transform, Vec2)> {
         "whiteboard" => (at(v(0.0, 0.0, d + 0.001)), Vec2::new(w - 0.06, h - 0.06)),
         "stand_music" => (at(v(0.0, 1.13, 0.02)) * turn(Vec3::X, -0.4), Vec2::new(0.42, 0.3)),
         "tape" => (at(v(0.0, 0.0119, -0.0145)) * turn(Vec3::X, -FRAC_PI_2), Vec2::new(0.086, 0.019)),
+        "computer" => (at(v(-0.18, 0.345, -0.055)) * turn(Vec3::X, -0.06), Vec2::new(0.64, 0.4)),
+        "games_table" => (at(v(0.0, h + 0.001, 0.0)) * turn(Vec3::X, -FRAC_PI_2), Vec2::splat(w - 0.08)),
+        "dartboard" => (at(v(0.0, 0.0, d + 0.001)), Vec2::new(w - 0.04, h - 0.04)),
         "laptop" => (at(v(0.0, 0.125, -0.112)) * turn(Vec3::X, -0.22), Vec2::new(0.31, 0.195)),
         _ => return None,
     })
@@ -71,6 +76,18 @@ pub fn build(s: &mut Shape, item: &Item, c: Vec3, g: Vec3) -> bool {
     let [w, h, d] = item.size;
     let (black, steel, brass, white) = (hex(BLACK), hex(STEEL), hex(BRASS), hex(0xefe9dc));
     match item.key {
+        "games_table" => {
+            s.slab(Wood, v(0.0, h - 0.025, 0.0), v(w, 0.05, d), 0.014, c * 1.2);
+            s.slab(Wood, v(0.0, h - 0.09, 0.0), v(w - 0.1, 0.08, d - 0.1), 0.006, c);
+            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                s.stick(Wood, v(x * (w * 0.5 - 0.08), 0.0, z * (d * 0.5 - 0.08)), v(x * (w * 0.5 - 0.11), h - 0.06, z * (d * 0.5 - 0.11)), 0.026, c);
+                s.slab(Metal, v(x * (w * 0.5 - 0.016), h - 0.025, z * (d * 0.5 - 0.016)), v(0.036, 0.054, 0.036), 0.006, brass);
+            }
+        }
+        "dartboard" => {
+            s.slab(Wood, v(0.0, 0.0, d * 0.5), v(w, h, d), 0.012, hex(0x5a3a26));
+            for x in [-1.0, 1.0] { s.slab(Metal, v(x * (w * 0.5 - 0.02), h * 0.5 - 0.02, d), v(0.05, 0.05, 0.01), 0.003, brass); }
+        }
         // ---- Machines ----
         "tv" => {
             s.slab(Wood, v(0.0, 0.25, 0.0), v(w, 0.36, d), 0.012, c * 1.2);
@@ -86,6 +103,16 @@ pub fn build(s: &mut Shape, item: &Item, c: Vec3, g: Vec3) -> bool {
             s.slab(Metal, v(0.0, 0.11, d * 0.5 - 0.01), v(w, h - 0.21, 0.04), 0.006, black);
             s.slab(Metal, v(w * 0.5 - 0.22, -h * 0.5 + 0.1, 0.03), v(0.34, 0.22, 0.05), 0.006, black);
             s.stick(Metal, v(w * 0.5 - 0.22, -h * 0.5 + 0.2, 0.02), v(w * 0.5 - 0.22, -h * 0.5 + 0.3, 0.02), 0.02, black);
+        }
+        "projector" => {
+            s.slab(Satin, v(0.0, 0.05, 0.0), v(w, 0.075, d), 0.014, hex(0xd9dce2));
+            s.slab(Satin, v(0.0, 0.085, -0.02), v(w - 0.03, 0.03, d - 0.07), 0.01, hex(0xd9dce2));
+            s.with(at(v(-w * 0.24, 0.055, -d * 0.5)) * turn(Vec3::X, -FRAC_PI_2), |s| {
+                s.lathe(Metal, Vec3::ZERO, &[(0.038, 0.0), (0.038, 0.022), (0.03, 0.022), (0.027, 0.006), (0.0, 0.006)], 32, 0.0, black);
+                s.lathe(Glow, v(0.0, 0.008, 0.0), &[(0.022, 0.0), (0.015, 0.006), (0.0, 0.009)], 28, 0.0, hex(0xcfe2ff) * 1.6);
+            });
+            for k in 0..8 { s.slab(Matte, v(w * 0.2 + (k as f32 - 3.5) * 0.013, 0.05, -d * 0.5 - 0.0005), v(0.006, 0.045, 0.002), 0.0, black); }
+            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (0.0, 1.0)] { s.rod(Satin, v(x * (w * 0.5 - 0.04), 0.006, z * (d * 0.5 - 0.04)), 0.012, 0.012, black); }
         }
         "oldtv" => {
             s.slab(Wood, v(0.0, 0.29, -0.0), v(w, 0.42, 0.42), 0.03, c * 1.2);

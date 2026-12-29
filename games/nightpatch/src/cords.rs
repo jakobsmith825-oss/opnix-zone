@@ -165,9 +165,9 @@ pub fn kind(out: &str) -> usize {
     let has = |all: &[&str]| all.iter().any(|w| out.contains(w));
     if has(&["GATE", "TRIG", "CLOCK", "START", "STEP", "1/", "BEAT", "END", "RESET"]) {
         2
-    } else if has(&["PITCH", "1V", "CV", "NOTE", "BEND"]) {
+    } else if has(&["MIDI", "PITCH", "1V", "CV", "NOTE", "BEND"]) {
         1
-    } else if has(&["ENV", "LFO", "SINE LFO", "MOD", "VEL", "RANDOM", "SMOOTH", "FOLLOW"]) {
+    } else if has(&["ENV", "LFO", "SINE LFO", "MOD", "VEL", "RANDOM", "SMOOTH", "FOLLOW", "MOVE"]) {
         3
     } else {
         0

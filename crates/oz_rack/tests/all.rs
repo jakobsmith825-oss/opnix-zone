@@ -31,7 +31,7 @@ fn run(def: &oz_rack::Def, p: &[f32], blocks: usize, plugged: u64, mut feed: imp
         let ins: Vec<Buf> = (0..c.ins.len()).map(|n| std::array::from_fn(|s| if plugged >> n & 1 == 1 { feed(n, b * oz_rack::BLOCK + s) } else { 0.0 })).collect();
         let (mut air, mut phones) = ([0.0; oz_rack::BLOCK], [[0.0; oz_rack::BLOCK]; 2]);
         let list = notes(b);
-        code(&mut Io { sr: SR, ins: &ins, plugged, outs: &mut outs, p, leds: &mut leds, mem: &mut mem, screen: &mut screen, beat, notes: &list, air: &mut air, phones: &mut phones, near: [1.2, 0.8], tapes: &tapes });
+        code(&mut Io { sr: SR, ins: &ins, plugged, outs: &mut outs, p, leds: &mut leds, mem: &mut mem, screen: &mut screen, beat, notes: &list, air: &mut air, phones: &mut phones, near: [1.2, 0.8], score: None, tapes: &tapes });
         beat.beat += beat.per_frame * oz_rack::BLOCK as f64;
         for (n, o) in outs.iter().enumerate() {
             for v in o {
@@ -81,7 +81,7 @@ fn there_are_plenty_and_every_key_is_its_own() {
         assert!(seen.insert(d.key), "{} is there twice", d.key);
         assert!(d.help.len() > 20, "{} needs help", d.key);
         let c = d.counts();
-        assert!(c.ins.len() <= JACKS && c.outs.len() <= 24 && c.leds.len() <= 40, "{}", d.key);
+        assert!(c.ins.len() <= JACKS && c.outs.len() <= 40 && c.leds.len() <= 40, "{}", d.key);
         for p in &c.params {
             assert!(p.def >= p.min && p.def <= p.max && p.min <= p.max, "{}: {}", d.key, p.name);
             assert!((p.value(p.turn(p.def)) - p.def).abs() < (p.max - p.min) * 0.01 + 1e-3, "{}: {} does not turn back to its default", d.key, p.name);
@@ -467,5 +467,77 @@ fn loudness_table() {
         let start = std::time::Instant::now();
         let (peak, air, _) = run(d, &p, 6000, every, music(d), tune);
         println!("{:12} {:5.1}% air {air:4.2} peaks {:?}", d.key, start.elapsed().as_secs_f32() / 2.0 * 100.0, peak.iter().take(4).map(|v| (v * 10.0).round() / 10.0).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn the_computer_plays_what_is_plugged_into_it() {
+    use oz_rack::score::{Lane, Part, REST, Song, Tone};
+    let mut b = Bench::new();
+    for (id, key) in [(1, "computer"), (2, "glassbox"), (3, "twin"), (4, "monitor"), (5, "u_drums"), (6, "monitor")] {
+        b.add(id, key);
+    }
+    let jack = |b: &Bench, id: u32, name: &str, out: bool| {
+        let c = b.patch.def(id).unwrap().counts();
+        (id, if out { c.outs } else { c.ins }.iter().position(|n| *n == name).unwrap() as u8)
+    };
+    let mut song = Song::default();
+    let bright = b.patch.def(2).unwrap().counts().params.iter().position(|p| p.name == "BRIGHT").unwrap() as u16;
+    let mut steps = vec![REST; 128];
+    steps[0] = 250;
+    song.patterns[0].parts[0] = Part { notes: vec![Tone { at: 0, long: 96, note: 60, vel: 100 }, Tone { at: 192, long: 96, note: 67, vel: 100 }], lanes: vec![Lane { knob: "BRIGHT".into(), at: bright, steps }] };
+    song.patterns[0].parts[1].notes = vec![Tone { at: 0, long: 6, note: 0, vel: 127 }];
+    b.engine.apply(Cmd::Score { slot: b.patch.slot(1).unwrap(), song: std::sync::Arc::new(song.fixed()) });
+    let (synth, drums) = (jack(&b, 2, "MIDI", false), jack(&b, 5, "MIDI", false));
+    b.set(2, "SPEAKER", 1.0);
+    let (one, two) = (jack(&b, 1, "MIDI 1", true), jack(&b, 1, "MIDI 2", true));
+    b.plug(one, synth);
+    b.plug(two, drums);
+    b.plug((5, 0), (6, 0));
+    assert!(rms(&b.play(0.5)) < 1e-3, "it plays before anybody pressed play");
+    b.engine.apply(Cmd::Play { playing: true, bpm: 120.0, beat: Some(0.0) });
+    assert!(rms(&b.play(0.4)) > 0.003);
+    let moved = |b: &Bench| b.engine.view.lock().unwrap().looks[b.patch.slot(2).unwrap()].moved[0];
+    assert_eq!(moved(&b), (bright as u8, 1.0));
+    // Pulled out in the middle of a note: nothing hangs, and the knob is its owner's again.
+    b.patch.unplug(synth);
+    b.patch.unplug(drums);
+    b.replan();
+    b.play(6.0);
+    assert!(rms(&b.play(0.5)) < 1e-3, "a note hangs");
+    assert_eq!(moved(&b).0, 255);
+}
+
+/// What drums and synths say they play, they play when the note comes in by cable.
+#[test]
+fn everything_that_plays_notes_hears_them_by_cable() {
+    use oz_rack::{def::{Ctl, Group}, score::{Song, Tone}};
+    for d in all().iter().filter(|d| d.counts().ins.contains(&"MIDI")) {
+        let keys = d.ctls.iter().any(|c| matches!(c, Ctl::Keys { .. } | Ctl::Pads { .. }));
+        if !(keys && d.group != Group::Amp && d.key != "tapekeys" || ["acidbox", "boomer", "rhythmbox", "circles", "u_drums", "u_bells"].contains(&d.key)) {
+            continue;
+        }
+        let loud = |plays: bool| {
+            let mut b = Bench::new();
+            b.add(1, "computer");
+            b.add(2, d.key);
+            b.add(3, "monitor");
+            let c = d.counts();
+            for (k, p) in c.params.iter().enumerate() {
+                // (Its own steps and dances off: only the note is to be heard.)
+                if p.name == "SPEAKER" || p.name == "ACOUSTIC" { b.engine.apply(Cmd::Param { slot: b.patch.slot(2).unwrap(), index: k, value: 1.0 }) } else if p.name.starts_with("HITS") || d.key == "rhythmbox" && ["KICK", "SNARE", "HAT", "EXTRA"].contains(&p.name.as_str()) { b.engine.apply(Cmd::Param { slot: b.patch.slot(2).unwrap(), index: k, value: 0.0 }) } else { continue };
+            }
+            if d.key == "acidbox" { b.set(2, "PATTERN", 0.0); }
+            let mut song = Song::default();
+            if plays { song.patterns[0].parts[0].notes = vec![Tone { at: 0, long: 200, note: if keys || d.key == "acidbox" || d.key == "u_bells" { 60 } else { 0 }, vel: 110 }] }
+            b.engine.apply(Cmd::Score { slot: b.patch.slot(1).unwrap(), song: std::sync::Arc::new(song.fixed()) });
+            b.plug((1, 0), (2, c.ins.iter().position(|n| *n == "MIDI").unwrap() as u8));
+            if !c.outs.is_empty() { b.plug((2, 0), (3, 0)); }
+            b.play(0.3);
+            b.engine.apply(Cmd::Play { playing: true, bpm: 120.0, beat: Some(0.0) });
+            rms(&b.play(0.7))
+        };
+        let (with, without) = (loud(true), loud(false));
+        assert!(with > without * 1.3 + 0.001, "{} stays silent: {with} {without}", d.key);
     }
 }

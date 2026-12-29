@@ -7,10 +7,11 @@
 
 use crate::{
     BLOCK, Buf, MEM, SCREEN,
-    def::{Beat, Def, Form, Io, Make, Note, Run, WELLS},
+    def::{Beat, Def, Form, Io, Make, Note, Param, Run, WELLS},
     dsp::{Noise, One, Svf, glide, pole, soft, svf_g},
     modules,
     reel::Reel,
+    score::{Event, FULL, Song},
     space::{Ears, Ring, Room, Stand, Voice},
 };
 use std::{
@@ -53,6 +54,72 @@ pub struct Node {
     /// After a cassette goes: how far what comes out is from what came out before, fading.
     jump: Jump,
     held: Vec<f32>,
+    score: Option<Arc<Song>>,
+    /// Which input takes MIDI, which notes came in there and are still down.
+    midi: Option<usize>,
+    down: u128,
+    params: Vec<Param>,
+    /// Settings as people left them, and those a song is moving: by number, and how far round.
+    own: Vec<f32>,
+    moved: [(u8, f32); MOVED],
+}
+
+/// Settings of one thing a song can move at once.
+pub const MOVED: usize = 8;
+/// (No setting has this number: no module has as many.)
+pub const NONE: u8 = 255;
+
+impl Node {
+    fn turn(&mut self, index: usize, value: f32) {
+        self.goal[index] = value;
+        if !self.smooth[index] {
+            self.now[index] = value;
+        }
+    }
+
+    fn hear(&mut self, e: Event) {
+        let mut note = |note: u8, on: bool, vel: f32| {
+            if self.notes.len() < NOTES {
+                self.notes.push(Note { note, on, vel });
+            }
+        };
+        match e {
+            Event::On(n, v) => {
+                self.down |= 1 << n;
+                note(n, true, v as f32 / 127.0);
+            }
+            Event::Off(n) => {
+                self.down &= !(1 << n);
+                note(n, false, 0.0);
+            }
+            Event::Knob(k, v) => {
+                let Some(p) = self.params.get(k as usize).filter(|p| !p.held && k != NONE) else { return };
+                let Some(m) = self.moved.iter().position(|m| m.0 == k).or_else(|| self.moved.iter().position(|m| m.0 == NONE)) else { return };
+                let t = v as f32 / FULL as f32;
+                let value = p.value(t);
+                self.moved[m] = (k, t);
+                self.turn(k as usize, value);
+            }
+            Event::Free(k) => {
+                if let Some(m) = self.moved.iter().position(|m| m.0 == k && k != NONE) {
+                    self.moved[m] = (NONE, 0.0);
+                    self.turn(k as usize, self.own[k as usize]);
+                }
+            }
+        }
+    }
+
+    /// The cable was pulled: nothing hangs, and every knob is where it was.
+    fn unheard(&mut self) {
+        while self.down != 0 && self.notes.len() < NOTES {
+            self.hear(Event::Off(self.down.trailing_zeros() as u8));
+        }
+        for m in 0..MOVED {
+            if self.moved[m].0 != NONE {
+                self.hear(Event::Free(self.moved[m].0));
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +162,8 @@ pub enum Cmd {
     Tap { slot: usize, tap: Option<Tap> },
     /// A cassette goes into a well, or out of it.
     Tape { slot: usize, well: usize, reel: Option<Arc<Reel>> },
+    /// The song the computer plays from now on.
+    Score { slot: usize, song: Arc<Song> },
 }
 
 /// What the engine is done with, for somebody else to free.
@@ -105,20 +174,23 @@ pub enum Trash {
     Tap(#[allow(dead_code)] Tap),
     Shot(#[allow(dead_code)] Arc<[f32]>),
     Reel(#[allow(dead_code)] Arc<Reel>),
+    Score(#[allow(dead_code)] Arc<Song>),
 }
 
 /// What can be seen of a running module.
 #[derive(Clone)]
 pub struct Look {
     pub leds: [f32; LEDS],
-    pub outs: [f32; 24],
+    pub outs: [f32; 40],
     pub screen: [f32; SCREEN],
     pub mem: [f64; MEM],
+    /// Settings a song moves just now: which, and how far round.
+    pub moved: [(u8, f32); MOVED],
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { leds: [0.0; LEDS], outs: [0.0; 24], screen: [0.0; SCREEN], mem: [0.0; MEM] }
+        Self { leds: [0.0; LEDS], outs: [0.0; 40], screen: [0.0; SCREEN], mem: [0.0; MEM], moved: [(NONE, 0.0); MOVED] }
     }
 }
 
@@ -224,10 +296,8 @@ impl Engine {
             Cmd::Param { slot, index, value } => {
                 let node = self.nodes.get_mut(slot)?.as_mut()?;
                 if value.is_finite() && index < node.goal.len() {
-                    node.goal[index] = value;
-                    if !node.smooth[index] {
-                        node.now[index] = value;
-                    }
+                    node.own[index] = value;
+                    node.turn(index, value);
                 }
             }
             Cmd::Note { slot, note } => {
@@ -249,6 +319,7 @@ impl Engine {
                 node.jump = Jump::New;
                 return std::mem::replace(node.tapes.get_mut(well)?, reel).map(Trash::Reel);
             }
+            Cmd::Score { slot, song } => return self.nodes.get_mut(slot)?.as_mut()?.score.replace(song).map(Trash::Score),
             Cmd::Ears(ears) => self.ears = ears,
             Cmd::Room(room) => self.room = room,
             Cmd::Phones(slot) => self.phones = slot,
@@ -316,6 +387,19 @@ impl Engine {
                         *input = *buf;
                     }
                 }
+                if node.midi == Some(n) {
+                    // (Numbers, not volts: read here, and nobody else ever sees them.)
+                    if node.fix[n].is_nan() || src.is_none() {
+                        node.fix[n] = 0.0;
+                        node.unheard();
+                    }
+                    for v in input.iter_mut() {
+                        if let Some(e) = Event::unpack(std::mem::take(v)) {
+                            node.hear(e);
+                        }
+                    }
+                    continue;
+                }
                 let fix = &mut node.fix[n];
                 if fix.is_nan() {
                     *fix = node.last[n] - input[0];
@@ -354,6 +438,7 @@ impl Engine {
                 phones: &mut n.phones,
                 near: n.near,
                 tapes: &n.tapes,
+                score: n.score.as_deref(),
             };
             (n.run)(&mut io);
             n.notes.clear();
@@ -478,6 +563,7 @@ impl Engine {
                     }
                     look.screen = node.screen;
                     look.mem = node.mem;
+                    look.moved = node.moved;
                 }
             }
             view.beat = self.beat.beat;
@@ -592,7 +678,12 @@ impl Patch {
             run,
             outs: vec![[0.0; BLOCK]; counts.outs.len()],
             goal: start.clone(),
+            own: start.clone(),
             now: start,
+            score: None,
+            midi: counts.ins.iter().position(|n| *n == modules::MIDI),
+            down: 0,
+            moved: [(NONE, 0.0); MOVED],
             smooth: counts.params.iter().map(|p| p.smooth && p.unit != "st").collect(),
             leds: vec![0.0; counts.leds.len()],
             mem: [0.0; MEM],
@@ -610,6 +701,7 @@ impl Patch {
             tapes: Default::default(),
             jump: Jump::Done,
             held: vec![0.0; counts.outs.len() + 1],
+            params: counts.params,
         };
         self.held.insert(id, Held { slot, def, ins: counts.ins.len(), outs: counts.outs.len(), reel });
         Some(Cmd::Node { slot, node: Box::new(node) })

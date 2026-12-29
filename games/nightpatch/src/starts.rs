@@ -1,10 +1,14 @@
 //! Studios to begin with, wired up and playing.
 
 use crate::{
+    shared::What,
     studio::{Id, Op, Place, Room, Studio, Thing},
     things::find,
 };
-use oz_rack::modules;
+use oz_rack::{
+    modules,
+    score::{Lane, Row, SCALES, Song, TICKS, Tone},
+};
 
 /// Sets a studio up by the names on things.
 pub struct Setup {
@@ -17,6 +21,14 @@ pub struct Setup {
 impl Setup {
     pub fn new(name: &str, room: Room, bpm: f32) -> Self {
         Self { studio: Studio { name: name.into(), room: room.fixed(), bpm, ..Studio::default() }, next: 1, wrong: Vec::new() }
+    }
+
+    /// Writes a song into a computer.
+    fn song(&mut self, id: Id, write: impl FnOnce(&mut Song)) {
+        if let Some(What::Song(song, _)) = self.studio.things.get_mut(&id).and_then(|t| t.shared.as_mut()).map(|s| &mut s.what) {
+            write(song);
+            **song = song.clone().fixed();
+        }
     }
 
     pub fn done(self) -> Studio {
@@ -386,6 +398,43 @@ pub fn lounge() -> Studio {
 }
 
 /// A recording studio: the big desk, wide racks full of gear, amplifiers, and everything on tape.
+/// Three patterns of four bars over A minor, F, C and G, and a song made of them.
+fn first_song(song: &mut Song) {
+    let tone = |step: u32, long: u32, note: u8, vel: u8| Tone { at: (step * TICKS) as u16, long: (long * TICKS) as u16, note, vel };
+    let chords = [[57, 60, 64, 67], [53, 57, 60, 64], [55, 60, 64, 67], [55, 59, 62, 69]];
+    (song.key, song.scale) = (9, SCALES.iter().position(|s| s.0 == "MINOR").unwrap_or(0) as u8);
+    song.swing = 10;
+    for (p, pattern) in song.patterns.iter_mut().take(3).enumerate() {
+        pattern.bars = 4;
+        for bar in 0..4 {
+            let b = bar as u32 * 16;
+            let mut drum = |note: u8, steps: &[u32], vel: u8| pattern.parts[0].notes.extend(steps.iter().map(|s| tone(b + s, 1, note, if s % 4 == 0 { vel } else { vel - 30 })));
+            if p < 2 { drum(0, &[0, 3, 10], 112) }
+            if p == 1 { drum(1, &[4, 12], 105) }
+            if p == 1 && bar == 3 { drum(1, &[14, 15], 90) }
+            drum(3, if p == 1 { &[0, 2, 4, 6, 8, 10, 12, 14, 15] } else { &[2, 6, 10, 14] }, 90);
+            if p == 2 { drum(7, &[0, 2, 3, 4, 6, 8, 10, 11, 12, 14], 80) }
+            for n in chords[bar] {
+                if p == 1 {
+                    pattern.parts[1].notes.extend([(0, 3), (6, 2), (10, 4)].map(|(s, l)| tone(b + s, l, n, 92)));
+                } else {
+                    pattern.parts[1].notes.push(tone(b, 15, n, 80));
+                }
+            }
+            if p > 0 {
+                for (k, s) in [0u32, 3, 6, 8, 11, 14].into_iter().enumerate() {
+                    pattern.parts[2].notes.push(tone(b + s, 2, chords[bar][[0, 2, 3, 1, 2, 3][k]] + if k == 4 { 24 } else { 12 }, 70 + (k as u8 % 3) * 14));
+                }
+            }
+        }
+        // The keyboard opens slowly.
+        let from = [0.25, 0.45, 0.2][p];
+        pattern.parts[1].lanes.push(Lane { knob: "CUTOFF".into(), at: 0, steps: (0..64).map(|s| ((from + s as f32 / 64.0 * [0.2, 0.25, 0.4][p]) * 250.0) as u8).collect() });
+    }
+    song.rows = [(0, 1), (1, 2), (2, 1), (1, 2)].map(|(pattern, times)| Row { pattern, times, mutes: 0 }).to_vec();
+    song.cue.song = true;
+}
+
 pub fn big_room() -> Studio {
     const LR: [&str; 2] = ["LEFT", "RIGHT"];
     let room = Room { size: [12.0, 3.4, 9.4], wall: 2, wall_color: 4, floor: 5, windows: [2, 0, 0, 0], outside: 1, light: 0.4, strip: 1, strip_light: 0.45, panel_light: 0.62 };
@@ -406,7 +455,7 @@ pub fn big_room() -> Studio {
     let far = s.put("bay_tall", [-5.6, 0.0, -2.6], 90.0);
     s.units(far, 0, ["u_ten", "u_eq", "u_bands", "u_light", "u_strip", "u_pre", "u_sweep", "u_twin", "u_gate", "u_ess", "u_punch", "u_quiet", "u_spark", "u_wide", "u_line", "u_phones", "u_bay"]);
     let low = s.put("bay_tall", [-5.6, 0.0, -1.62], 90.0);
-    s.units(low, 0, ["x_spring", "x_pitch", "x_mouth", "x_ring", "x_gated", "x_wide", "x_phase", "x_every", "x_crush", "x_spin", "u_bells", "u_drums"]);
+    let [.., bells, _] = s.units(low, 0, ["x_spring", "x_pitch", "x_mouth", "x_ring", "x_gated", "x_wide", "x_phase", "x_every", "x_crush", "x_spin", "u_bells", "u_drums"]);
 
     // Drum machines.
     let bench = s.put("desk_corner", [-3.4, 0.0, 4.1], 180.0);
@@ -419,11 +468,6 @@ pub fn big_room() -> Studio {
         s.set(quiet, &[("SPEAKER", 0.0)]);
     }
     s.on("lamp_mushroom", bench, -1.3, 0.0, 0.0);
-    for (name, steps) in [("KICK", &[1, 4, 11, 15][..]), ("SNARE", &[5, 13]), ("HAT", &[1, 3, 5, 7, 9, 11, 13, 15, 16])] {
-        for n in steps {
-            s.set(boom, &[(&format!("{name} {n}"), 1.0)]);
-        }
-    }
     s.plug(boom, desk, "KICK > 1", RED);
     s.plug(boom, desk, "SNARE > 2", RED);
     s.plug(boom, desk, "HATS > 3", RED);
@@ -480,6 +524,24 @@ pub fn big_room() -> Studio {
     s.pair(keys, side, LR, LR, BLUE);
     s.plug(boom, side, "KICK > KEY", RED);
     s.pair(side, desk, LR, ["7", "8"], BLUE);
+
+    // The computer: it plays the drums, the keyboard and the bells, and the big screen shows how.
+    let office = s.put("desk_mid", [-5.5, 0.0, 1.0], 90.0);
+    let computer = s.on("computer", office, 0.0, 0.0, 0.0);
+    s.put("chair", [-4.55, 0.0, 1.0], -90.0);
+    let screen = s.put("wallscreen", [5.95, 2.2, 0.0], -90.0);
+    s.set(screen, &[("CHANNEL", 8.0)]);
+    s.plug(computer, boom, "MIDI 1 > MIDI", ORANGE);
+    s.plug(computer, keys, "MIDI 2 > MIDI", ORANGE);
+    s.plug(computer, bells, "MIDI 3 > MIDI", ORANGE);
+    s.pair(bells, desk, LR, ["13", "14"], ORANGE);
+    s.song(computer, first_song);
+
+    // For when the take is done.
+    s.put("games_table", [-1.0, 0.0, 2.3], 0.0);
+    s.put("bar_stool", [-1.0, 0.0, 3.15], 180.0);
+    s.put("bar_stool", [-1.0, 0.0, 1.45], 0.0);
+    s.put("dartboard", [-5.98, 1.62, 2.75], 90.0);
 
     // Rooms and echoes, on the sends.
     s.plug(desk, hall, "AUX 1 > LEFT", VIOLET);

@@ -76,6 +76,8 @@ pub enum Way {
     Cable,
     Carry,
     Arcade,
+    /// A pointer on a screen or a board.
+    Desk,
     Keys,
     Pads,
     Menu,
@@ -100,6 +102,23 @@ pub fn outs(b: G, way: Way, more: bool, sharp: bool) -> Vec<Out> {
             G::DPadDown => vec![Key(KeyS)],
             G::DPadLeft => vec![Key(KeyA)],
             G::DPadRight => vec![Key(KeyD)],
+            _ => vec![],
+        },
+        Way::Desk => match b {
+            G::South => vec![left],
+            G::West => vec![right],
+            G::East | G::Start => vec![Key(Escape)],
+            G::North => vec![Key(KeyF)],
+            G::Select | G::RightTrigger2 => vec![Key(Space)],
+            G::LeftTrigger => vec![Key(PageUp)],
+            G::RightTrigger => vec![Key(PageDown)],
+            G::LeftTrigger2 => vec![Key(KeyT)],
+            G::LeftThumb => vec![Key(KeyR)],
+            G::RightThumb => vec![Key(ControlLeft), Key(KeyZ)],
+            G::DPadUp => vec![Key(ArrowUp)],
+            G::DPadDown => vec![Key(ArrowDown)],
+            G::DPadLeft => vec![Key(ArrowLeft)],
+            G::DPadRight => vec![Key(ArrowRight)],
             _ => vec![],
         },
         Way::Keys | Way::Pads => {
@@ -396,7 +415,7 @@ fn read(
     }
     let Device::Pad(e) = pad.device else { return };
     let Ok((_, p, _)) = pads.get(e) else { return };
-    let way = if in_menu { Way::Menu } else if me.arcade.is_some() { Way::Arcade } else if let Some(id) = me.play {
+    let way = if in_menu { Way::Menu } else if me.arcade.is_some() { Way::Arcade } else if me.desk.is_some() { Way::Desk } else if let Some(id) = me.play {
         if session.studio.things.get(&id).and_then(|t| keyboard(&t.key)).is_some_and(|k| k.2) { Way::Pads } else { Way::Keys }
     } else {
         match me.grip { Grip::Carry(_) => Way::Carry, Grip::Cable { .. } => Way::Cable, Grip::None => Way::Free, _ => Way::Knob }
@@ -438,7 +457,7 @@ fn read(
             send(&Out::Key(k), on, &mut keys, &mut mouse);
         }
     }
-    if way != Way::Menu {
+    if way != Way::Menu && way != Way::Desk {
         me.free = false;
         let turning = matches!(me.grip, Grip::Knob { .. } | Grip::Air { .. });
         // Slower over something small, and in a close look: easier to hit.
@@ -554,7 +573,7 @@ mod tests {
         for (k, what) in KEYS.iter().filter(|k| !but.contains(&k.0)) {
             assert!(all.contains(&Out::Key(*k)), "{what} is on no button");
         }
-        for way in [Way::Menu, Way::Arcade, Way::Keys, Way::Pads] {
+        for way in [Way::Menu, Way::Arcade, Way::Desk, Way::Keys, Way::Pads] {
             assert_eq!(outs(G::Start, way, false, false), [Out::Key(KeyCode::Escape)], "{way:?} cannot be left");
         }
         assert!(JOBS.iter().all(|j| BUTTONS.iter().any(|b| b.0 == j.0)));

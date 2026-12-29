@@ -2,6 +2,8 @@
 
 use crate::{
     arcade::{self, Arcade},
+    computer,
+    together,
     booth::{self, Booth},
     hands::{self, Me, Shades},
     hud,
@@ -59,11 +61,14 @@ pub fn run() {
         .init_resource::<Me>()
         .init_resource::<Menu>()
         .init_resource::<Arcade>()
+        .init_resource::<computer::Desk>()
+        .init_resource::<together::Tables>()
+        .init_resource::<together::Box_>()
         .init_resource::<Booth>()
         .init_resource::<Shades>()
         .init_resource::<Wardrobe>()
         .add_systems(Startup, (shape::setup, eye, open, hud::raise))
-        .add_systems(Update, (tick, menu::run, hands::walk, hands::hold, hands::shades, stage::follow, stage::switch, stage::move_parts, stage::wander, outside::weather, hands::eyes, see).chain())
+        .add_systems(Update, (tick, together::point, menu::run, hands::walk, hands::hold, computer::work, together::play, together::pieces, show::throw, hands::shades, stage::follow, stage::switch, stage::move_parts, stage::wander, outside::weather, hands::eyes, see).chain())
         .add_systems(Update, (hands::others, people::animate, people::loose_cables).chain().after(hands::hold))
         .add_systems(Update, (booth::shoot, ui::draw, ui::feel, hud::tell, hud::names, hud::pins, hud::photo).chain().after(menu::run))
         .add_systems(Update, (arcade::play, show::draw, show::dance).chain().after(stage::follow).before(hud::tell))
