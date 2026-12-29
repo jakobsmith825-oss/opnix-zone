@@ -56,7 +56,7 @@ pub mod stage {
 pub const NEUTRAL: u8 = 2;
 /// No player.
 pub const NOBODY: u8 = 255;
-pub const LETTERS: [&str; 3] = ["A", "B", "C"];
+pub const LETTERS: [&str; 7] = ["A", "B", "C", "D", "E", "F", "G"];
 pub const TEAM_NAMES: [&str; 2] = ["TEAL", "CORAL"];
 
 /// Domination: how far from a point's centre you can stand and still be taking it.
@@ -90,16 +90,27 @@ pub struct Point {
     pub progress: f32,
     /// Both teams are standing in it.
     pub contested: bool,
+    /// How far from its centre you can stand and still be taking it.
+    pub radius: f32,
 }
 
 impl Point {
     pub fn new(at: Vec3) -> Self {
-        Self { at, owner: NEUTRAL, taking: NEUTRAL, progress: 0.0, contested: false }
+        Self { at, owner: NEUTRAL, taking: NEUTRAL, progress: 0.0, contested: false, radius: POINT_RADIUS }
+    }
+
+    /// A Battlefield point: wide enough to fight over with a squad, slower to take.
+    pub fn wide(at: Vec3) -> Self {
+        Self { radius: oz_core::worldgen::battlefield::POINT_REACH, ..Self::new(at) }
+    }
+
+    fn seconds(&self) -> f32 {
+        if self.radius > POINT_RADIUS { CAPTURE_SECONDS * 1.8 } else { CAPTURE_SECONDS }
     }
 
     /// Is someone standing at `feet` inside the point?
     pub fn holds(&self, feet: Vec3) -> bool {
-        feet.xz().distance(self.at.xz()) < POINT_RADIUS && (feet.y - self.at.y).abs() < 2.6
+        feet.xz().distance(self.at.xz()) < self.radius && (feet.y - self.at.y).abs() < (self.radius * 0.6).max(2.6)
     }
 
     /// One frame of capturing, given how many of each team stand in the point.
@@ -111,7 +122,7 @@ impl Point {
         }
         let Some(team) = (0..2u8).find(|t| present[*t as usize] > 0) else {
             // Nobody here: a half-taken point slowly settles back.
-            self.progress -= dt / (CAPTURE_SECONDS * 2.0);
+            self.progress -= dt / (self.seconds() * 2.0);
             if self.progress <= 1e-4 {
                 self.progress = 0.0;
                 self.taking = NEUTRAL;
@@ -119,7 +130,7 @@ impl Point {
             return None;
         };
         // Two take it half again as fast as one, three twice as fast.
-        let rate = (1.0 + 0.5 * (present[team as usize] as f32 - 1.0)).min(2.5) / CAPTURE_SECONDS;
+        let rate = (1.0 + 0.5 * (present[team as usize] as f32 - 1.0)).min(2.5) / self.seconds();
         if self.owner == team || (self.taking != team && self.taking != NEUTRAL && self.progress > 0.0) {
             // Ours already (wind back any enemy progress), or undo theirs before starting ours.
             self.progress -= dt * rate;
@@ -333,7 +344,7 @@ fn base_foot(map: &GameMap, team: u8) -> Vec3 {
 /// The best open, reachable spot near `want`: clear of both bases (unless `in_base`),
 /// at least 12 m from anything in `taken`, walkable, and (with a nav grid) reachable
 /// from both bases. Indoor maps choose among their waypoints.
-fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut NavScratch, want: Vec2, taken: &[Vec3], in_base: bool) -> Vec3 {
+pub(crate) fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut NavScratch, want: Vec2, taken: &[Vec3], in_base: bool) -> Vec3 {
     let bases = ends(map);
     let clear = |p: Vec2| in_base || bases.iter().all(|c| p.distance(*c) > BASE_RADIUS * 1.5 + POINT_RADIUS + 2.0);
     let apart = |p: Vec3| taken.iter().all(|t| t.xz().distance(p.xz()) > 12.0);
@@ -374,6 +385,19 @@ fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut N
         }
     }
     candidates.first().map_or_else(|| map.ground(want.x, want.y), |(_, p)| *p)
+}
+
+/// On the largest maps, where the two sides could go a long time without meeting: the point the
+/// battle is over just now. Half of each side's bots lean toward it, whoever has it.
+pub fn battle_is_over(points: usize, now: f32) -> Option<usize> {
+    const EACH: f32 = 110.0;
+    // (Not in order: next door one after the other would be a queue.)
+    (points > 5).then(|| ((now / EACH) as usize * 3 + 3) % points)
+}
+
+/// How much nearer (metres) that point seems to bot `who`.
+pub fn drawn_to(i: usize, points: usize, who: u8, now: f32) -> f32 {
+    if who % 2 == 0 && battle_is_over(points, now) == Some(i) { 320.0 } else { 0.0 }
 }
 
 /// Domination's three points: A on team 0's side, B in the middle, C on team 1's side.
@@ -469,14 +493,29 @@ pub fn run_objectives(
 ) {
     let dt = sim_dt(&time);
     let state = &mut *state;
-    let key = std::sync::Arc::as_ptr(&map.0) as u64 ^ map.recipe.seed;
+    let key = std::sync::Arc::as_ptr(&map.0) as u64 ^ map.recipe.seed ^ u64::from(rules.bomb) << 60;
     if placed.key != key {
         let nav = nav.as_deref();
         placed.key = key;
-        placed.domination = if rules.domination { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
+        placed.domination = if let Some(war) = &map.war {
+            war.points.iter().map(|(_, at)| map.ground(at.x, at.y)).collect()
+        } else if rules.domination { domination_points(&map, &statics, nav, &mut scratch) } else { Vec::new() };
         if rules.bomb {
             placed.sites = [bomb_sites(&map, &statics, nav, &mut scratch, 0), bomb_sites(&map, &statics, nav, &mut scratch, 1)];
             placed.home = [bomb_home(&map, &statics, nav, &mut scratch, 0), bomb_home(&map, &statics, nav, &mut scratch, 1)];
+        }
+        // A forged map that says where they go has its way.
+        let forged = |role| {
+            let mut all: Vec<_> = rules.forge.iter().flat_map(|f| f.with_role(role)).collect();
+            all.sort_by_key(|o| o.id);
+            all.into_iter().map(|o| o.position()).collect::<Vec<_>>()
+        };
+        let (hills, sites) = (forged(oz_core::forge::Role::Hill), forged(oz_core::forge::Role::BombSite));
+        if rules.domination && hills.len() >= 3 {
+            placed.domination = hills[..3].to_vec();
+        }
+        if rules.bomb && sites.len() >= 2 {
+            placed.sites = [sites[..2].to_vec(), sites[..2].to_vec()];
         }
     }
     let agents: Vec<Agent> = players
@@ -491,7 +530,7 @@ pub fn run_objectives(
         state.obj.kind = kind::DOMINATION;
         match state.phase {
             Phase::Lobby => {
-                state.obj.points = placed.domination.iter().map(|at| Point::new(*at)).collect();
+                state.obj.points = placed.domination.iter().map(|at| if rules.battle { Point::wide(*at) } else { Point::new(*at) }).collect();
                 state.obj.tally = 0.0;
             }
             Phase::Live => {
@@ -506,7 +545,8 @@ pub fn run_objectives(
                     }
                 }
                 for (index, team) in taken {
-                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}", TEAM_NAMES[team as usize], LETTERS[index.min(2)])));
+                    let name = map.war.as_ref().and_then(|w| w.points.get(index)).map_or(String::new(), |(name, _)| format!(" - {name}"));
+                    fx.write(FxEvent::notice(format!("TEAM {} TOOK {}{name}", TEAM_NAMES[team as usize], LETTERS[index.min(6)])));
                     fx.write(FxEvent::Sound { sfx: Sfx::Streak, at: None });
                 }
                 state.obj.tally += dt;
@@ -515,7 +555,8 @@ pub fn run_objectives(
                     for point in &state.obj.points {
                         if point.owner < 2 {
                             let score = &mut state.scores[point.owner as usize];
-                            *score = (*score + 1).min(rules.score_limit.max(1));
+                            // (No limit is no limit.)
+                            *score = if rules.score_limit > 0 { (*score + 1).min(rules.score_limit) } else { score.saturating_add(1) };
                         }
                     }
                 }
@@ -538,7 +579,8 @@ pub fn run_objectives(
                 // Half time: swap sides once half the rounds a match can take have been played.
                 let played = state.scores[0] + state.scores[1];
                 let mut attackers = state.obj.attackers;
-                if state.obj.round > 0 && played == rules.score_limit.saturating_sub(1).max(1) {
+                let half = if rules.score_limit > 0 { played == rules.score_limit.saturating_sub(1).max(1) } else { played % 6 == 0 };
+                if state.obj.round > 0 && half {
                     attackers = 1 - attackers.min(1);
                     fx.write(FxEvent::notice("HALF TIME  -  SWITCHING SIDES"));
                 }
@@ -560,6 +602,8 @@ pub fn run_objectives(
                     last_winner: state.obj.last_winner,
                     ..default()
                 };
+                // (Nobody carries last round's wounds into this one.)
+                state.downed.clear();
                 let snapshot = state.clone();
                 for (mut player, mut health, mut transform, mut arsenal, mut input) in &mut players {
                     respawn(&content, &map, &rules, &snapshot, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);

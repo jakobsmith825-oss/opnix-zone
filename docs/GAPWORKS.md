@@ -18,11 +18,12 @@ back exactly as it was built.
 
 | Piece | Source |
 |---|---|
-| Windowing, ECS, PBR rendering | Bevy 0.16, as the other games |
+| Windowing, ECS, PBR rendering | Bevy 0.20, as the other games |
 | Procedural surface textures, noise, RNG, WAV encoding | `oz_core` |
 | UDP transport, join codes, invites, LAN | `oz_net::meet` |
 | Sticks, dead zones, menu stepping, pad names (Xbox / PS / Nintendo) | `oz_input` |
-| Clipboard, config folder | `oz_client` |
+| Window, loading screen, way back to the shelf, name and volume for all games, config folder | `oz_shell` |
+| Clipboard | `oz_client` |
 | **Bricks, joints, drivetrains, wiring, levels, physics** | **new crate `oz_brick`** (pure Rust, headless, Rapier 3D underneath) |
 | **The game** | **new `games/gapworks`** |
 

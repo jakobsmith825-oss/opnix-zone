@@ -62,6 +62,13 @@ struct Grip {
     moved: bool,
 }
 
+/// The game may be left for the shelf while the autopilots are still trying.
+impl Drop for Maker {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
 pub struct Maker {
     pub plan: Plan,
     pub picked: Option<usize>,
@@ -120,7 +127,9 @@ impl Maker {
     pub fn open(&mut self, mut plan: Plan) {
         self.halt();
         plan.tidy();
-        *self = Self { plan, version: self.version + 1, hard: self.hard, ..Self::default() };
+        let mut fresh = Self::default();
+        (fresh.plan, fresh.version, fresh.hard) = (plan, self.version + 1, self.hard);
+        *self = fresh;
     }
 
     pub fn piece(&self) -> Option<&Piece> {

@@ -53,7 +53,7 @@ fn predict(
     map: Res<Map>,
     statics: Res<Statics>,
     state: Res<MatchState>,
-    solids: Query<(&Transform, &Solid), Or<(With<Structure>, With<oz_sim::breakables::Door>, With<oz_sim::breakables::ClutterPiece>)>>,
+    solids: Query<(&Transform, &Solid), oz_sim::combat::Barriers>,
     mut prediction: ResMut<Prediction>,
     players: Query<(&Player, &Transform, &PlayerInput, &Arsenal, &Health), With<LocalPlayer>>,
     mut fx: MessageWriter<FxEvent>,
@@ -180,7 +180,7 @@ fn predict(
         FireMode::Hitscan => oz_sim::weapons::MAX_RANGE,
     };
     let end = if def.mode == FireMode::Hitscan {
-        let boxes = solids.iter().map(|(transform, solid)| oz_core::collide::Aabb::new(solid.center(transform), solid.half));
+        let boxes = solids.iter().map(|(transform, solid)| solid.aabb(transform));
         oz_sim::weapons::bullet_path(&map, &statics, boxes, eye, dir, reach, stats.pierce).reach
     } else {
         oz_sim::weapons::obstruction(&map, &statics, &solids, eye, dir, reach)

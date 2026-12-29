@@ -38,8 +38,10 @@ fn bake(speakers: Res<Speakers>) {
     let to = speakers.baking.clone();
     let _ = std::thread::Builder::new().name("tunes".into()).spawn(move || {
         let keep = |t, v| if let Ok(mut l) = to.lock() { l.push((t, v)) };
-        for c in Clip::ALL { keep(Track::Clip(c), tunes::wav(&[&tunes::clip(c)])) }
-        for s in Song::ALL { let [l, r] = tunes::song(s); keep(Track::Song(s), tunes::wav(&[&l, &r])) }
+        // Nobody is left to hear it once the game has been left.
+        let left = || std::sync::Arc::strong_count(&to) == 1;
+        for c in Clip::ALL { if left() { return } keep(Track::Clip(c), tunes::wav(&[&tunes::clip(c)])) }
+        for s in Song::ALL { if left() { return } let [l, r] = tunes::song(s); keep(Track::Song(s), tunes::wav(&[&l, &r])) }
     });
 }
 

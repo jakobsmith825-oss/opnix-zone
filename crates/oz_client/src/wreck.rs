@@ -128,7 +128,7 @@ fn break_apart(
     for &wound in &impacts.wounds {
         let Wound { victim, by: killer, limb: limbs, killed, head, blast } = wound;
         let Some((mut rig, player, transform)) = robots.iter_mut().find(|(_, p, _)| p.id == victim) else { continue };
-        let m = &parts.teams[(rig.team as usize).min(parts.teams.len() - 1)];
+        let m = &parts.teams[crate::avatar::look_of(rig.team)];
         let shooter = fighters.iter().find(|(player, ..)| player.id == killer);
         let chest = transform.translation + Vec3::Y * 0.9;
         let from = impacts.source(wound, chest).or_else(|| shooter.map(|(_, at, _)| at.translation))
@@ -219,14 +219,17 @@ fn break_apart(
 }
 
 /// Hides what has come off: limbs lost in this life, and what death took.
-fn show_parts(mut robots: Query<(&mut Rig, &Player, &Health), With<PlayerRobot>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
-    for (mut rig, player, health) in &mut robots {
+fn show_parts(mut robots: Query<(&mut Rig, &Player, &Health, &crate::avatar::Pose), With<PlayerRobot>>, mut visibility: Query<&mut Visibility, Without<Rig>>) {
+    for (mut rig, player, health, pose) in &mut robots {
         if health.alive() && rig.hidden != 0 && player.lost == 0 {
             // Respawned: a fresh chassis.
             rig.hidden = 0;
         }
-        let gone = player.lost | rig.hidden;
+        // A WARDEN has a drone's body instead (see `forge::warden`).
+        let gone = player.lost | rig.hidden | if player.form == oz_sim::forge::form::WARDEN { HIDE_ALL } else { 0 };
         visible_parts(&rig, gone, |entity, hidden| {
+            // (Hands on a wheel or a mounted gun: their own is put away.)
+            let hidden = hidden || entity == rig.gun && pose.unarmed;
             if let Ok(mut v) = visibility.get_mut(entity) {
                 let wanted = if hidden { Visibility::Hidden } else { Visibility::Inherited };
                 if *v != wanted {

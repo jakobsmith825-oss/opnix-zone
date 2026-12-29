@@ -1686,8 +1686,6 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2257,17 +2255,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "ember_atoll"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "oz_client",
- "oz_core",
- "oz_net",
- "oz_sim",
-]
-
-[[package]]
 name = "ena"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2560,6 +2547,7 @@ dependencies = [
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "serde",
  "serde_json",
 ]
@@ -3204,6 +3192,18 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "ledge"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+ "serde",
+]
 
 [[package]]
 name = "lexical"
@@ -4098,14 +4098,18 @@ name = "opnix_zone"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "ember_atoll",
  "gapworks",
  "iron_town",
+ "ledge",
+ "oz_arcade",
  "oz_client",
  "oz_core",
  "oz_input",
+ "oz_shell",
  "oz_sim",
+ "reflex",
  "slipstone",
+ "starbreak",
 ]
 
 [[package]]
@@ -4156,6 +4160,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oz_arcade"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "bevy",
+ "bincode",
+ "oz_core",
+ "oz_input",
+ "oz_net",
+ "oz_shell",
+ "serde",
+]
+
+[[package]]
 name = "oz_brick"
 version = "0.1.0"
 dependencies = [
@@ -4173,6 +4191,7 @@ dependencies = [
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "oz_sim",
 ]
 
@@ -4200,6 +4219,14 @@ dependencies = [
  "ring",
  "serde",
  "ureq",
+]
+
+[[package]]
+name = "oz_shell"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oz_core",
 ]
 
 [[package]]
@@ -4669,6 +4696,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reflex"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+ "serde",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5015,12 +5054,13 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "slipstone"
 version = "0.1.0"
 dependencies = [
- "arboard",
  "bevy",
  "bincode",
+ "oz_arcade",
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "serde",
 ]
 
@@ -5116,6 +5156,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "115beb9c69db2393ff10b75a1b8587a51716e5551d015001e55320ed279d32f9"
 dependencies = [
  "const_panic",
+]
+
+[[package]]
+name = "starbreak"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+ "serde",
 ]
 
 [[package]]

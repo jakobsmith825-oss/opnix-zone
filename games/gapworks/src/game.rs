@@ -608,7 +608,7 @@ impl Game {
             }
             Act::Go(s) => { self.sound(Snd::Press); self.go(s) }
             Act::Back => { self.sound(Snd::Back); self.back() }
-            Act::Quit => { self.save(); save::save_settings(&self.settings); self.online = None; self.quit = true }
+            Act::Quit => { if !self.maker.saved && self.screens.contains(&Screen::Maker) { self.act(Act::Make(crate::maker::Make::Save)) } self.save(); save::save_settings(&self.settings); self.online = None; self.quit = true }
             Act::Ask(text, yes) => { self.ask = Some((text, *yes)); self.go(Screen::Confirm) }
             Act::Yes => {
                 self.screens.pop();

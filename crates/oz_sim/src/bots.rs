@@ -9,7 +9,7 @@
 pub(crate) mod hazards;
 
 use crate::{
-    combat::Solid,
+    combat::{Solid, clear_shot},
     nav::{Nav, NavBudget, NavScratch},
     net::NetIds,
     player::{Arsenal, Health, Loadout, Player, PlayerInput, ReloadMode, apply_loadout, buttons, stance},
@@ -17,7 +17,6 @@ use crate::{
     sim_dt,
     objective::Objective,
     state::{CommandEvent, FxEvent, MatchState, Phase, PlayerCommand, Rules, SimRng},
-    structures::Structure,
     weapons::obstruction,
 };
 use bevy::prelude::*;
@@ -66,10 +65,10 @@ pub struct Bot {
     /// When the current plan runs out (match seconds).
     plan_until: f32,
     think: f32,
-    target: Option<Entity>,
+    pub(crate) target: Option<Entity>,
     /// Where the bot wants to go, and the path it is following there.
     goal: Vec3,
-    path: VecDeque<Vec3>,
+    pub(crate) path: VecDeque<Vec3>,
     routed_goal: Option<Vec3>,
     repath: f32,
     stuck: f32,
@@ -124,7 +123,7 @@ pub struct Bot {
     /// after it ducks out of sight.
     foe: Vec3,
     foe_stance: u8,
-    engaged_until: f32,
+    pub(crate) engaged_until: f32,
     /// A short look toward a local sound while moving or guarding.
     sound_check: Option<(Vec3, f32)>,
     next_sound_check: f32,
@@ -351,6 +350,8 @@ pub fn loot_wish(content: &Content, player: &Player, health: &Health, arsenal: &
                     }
                 }
                 Loot::Armor if health.max < crate::loot::ARMORED => (if health.hp < health.max * 0.6 { 2.6 } else { 1.8 }, false),
+                Loot::Health if health.hp < health.max * 0.6 => (3.0, false),
+                Loot::Boost { .. } => (2.2, false),
                 Loot::Gear(_) if player.gear_left == 0 => (1.0, false),
                 Loot::Valuable { value, .. } => (1.4 + value as f32 / 500.0, false),
                 _ => return None,
@@ -692,7 +693,11 @@ impl Bot {
 
 /// First player id used by bots; humans stay below it.
 pub const FIRST_BOT_ID: u8 = 200;
-const NAMES: [&str; 12] = ["VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN"];
+/// (As many as two full armies, so nobody in a battle shares one.)
+const NAMES: [&str; 32] = [
+    "VEGA", "ONYX", "RIGGS", "HALO", "DUSK", "MOTH", "KITE", "BRASS", "ECHO", "FLINT", "NOVA", "WREN", "ROOK", "SABLE", "TANGO", "PIKE", "COBALT", "JUNO", "HAWK", "ASH", "MACK", "ORION", "PEPPER", "QUILL", "RUST",
+    "SPARK", "TALON", "UMBRA", "VOLT", "WASP", "YETI", "ZINC",
+];
 
 /// Spawns a bot on `team` with a random class and random attachments.
 pub fn spawn_bot(commands: &mut Commands, ids: &mut NetIds, content: &Content, rules: &Rules, map: &Map, rng: &mut SimRng, id: u8, team: u8) -> Entity {
@@ -711,7 +716,7 @@ pub fn spawn_bot(commands: &mut Commands, ids: &mut NetIds, content: &Content, r
     let (Some(&primary), Some(&sidearm)) = (rng.0.pick(&primaries), sidearms.first()) else {
         return entity;
     };
-    let secondary = if !launchers.is_empty() && rng.0.chance(0.1) { launchers[rng.0.below(launchers.len())] } else { sidearm };
+    let secondary = if !launchers.is_empty() && rng.0.chance(if rules.battle { 0.3 } else { 0.1 }) { launchers[rng.0.below(launchers.len())] } else { sidearm };
     // Any perk but Second Chance: a downed bot does not fight on, so it would only lie there.
     let perks: Vec<u8> = (0..content.perks.len() as u8).filter(|i| content.perks[*i as usize].effect != oz_core::content::PerkEffect::SecondChance).collect();
     let perk = rng.0.pick(&perks).copied().unwrap_or(0);
@@ -1126,12 +1131,37 @@ fn closing_on_capture(bot: &Bot, team: u8, feet: Vec3, objective: &Objective) ->
         })
 }
 
+/// Custom games: off to where the game wants it.
+fn run_errand(bot: &mut Bot, me: &Player, feet: Vec3, errand: crate::custom::play::Errand) {
+    bot.hold_use = false;
+    bot.objective = None;
+    // Each at a spot of its own round a wide place; right on it for something to pick up.
+    let spread = if errand.near > 1.0 { Vec2::from_angle(me.id as f32 * 2.4 + bot.shifts as f32) * errand.near * 0.5 } else { Vec2::ZERO };
+    let at = errand.at + Vec3::new(spread.x, 0.0, spread.y);
+    let there = errand.at.distance(feet) < errand.near;
+    if there && !errand.straight {
+        // On guard: looking outward.
+        if !matches!(bot.plan, Plan::Camp { .. }) {
+            bot.plan = Plan::Camp { face: yaw_to((feet - errand.at).xz().normalize_or(Vec2::X)) };
+            bot.goal = feet;
+            bot.path.clear();
+        }
+        return;
+    }
+    bot.plan = Plan::Search;
+    let slack = if errand.at.distance(feet) < 12.0 { 0.5 } else { 3.0 };
+    if bot.goal.distance(at) > slack || (bot.path.is_empty() && !there) {
+        bot.goal = at;
+        bot.path.clear();
+    }
+}
+
 /// Objective modes: plays the points or the bomb instead of hunting for kills (fights
 /// still come first: this only runs with no one in sight). Returns false when there is
 /// no objective, and the usual plans take over.
 #[allow(clippy::too_many_arguments)]
 fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: &Map, rng: &mut SimRng, bodies: &[Body], claims: &[u8], intel: Option<(Vec3, f32)>, attack_site: u8, now: f32) -> bool {
-    use crate::objective::{DEFUSE_REACH, NEUTRAL, POINT_RADIUS, bomb, kind};
+    use crate::objective::{DEFUSE_REACH, NEUTRAL, bomb, kind};
     bot.hold_use = false;
     if obj.kind == kind::NONE || obj.points.is_empty() || bot.sentry {
         return false;
@@ -1170,11 +1200,12 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
         let (index, defend) = match keep {
             Some(o) => (o.0 as usize, o.1),
             None => {
-                let nearest_ours = ours.iter().copied().min_by(|a, b| distance(points[*a].at).total_cmp(&distance(points[*b].at)));
                 let claimed = |i: usize| claims.get(i).copied().unwrap_or(0) as f32;
+                let distance = |i: usize| distance(points[i].at) - crate::objective::drawn_to(i, points.len(), me.id, now);
+                let nearest_ours = ours.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
                 // Split the team: a point others are already going for counts as further off.
-                let attack = theirs.iter().copied().min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
-                let second = theirs.iter().copied().filter(|i| Some(*i) != attack).min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
+                let attack = theirs.iter().copied().min_by(|a, b| (distance(*a) + claimed(*a) * 28.0).total_cmp(&(distance(*b) + claimed(*b) * 28.0)));
+                let second = theirs.iter().copied().filter(|i| Some(*i) != attack).min_by(|a, b| (distance(*a) + claimed(*a) * 28.0).total_cmp(&(distance(*b) + claimed(*b) * 28.0)));
                 let choice = match (bot.role, threatened, nearest_ours) {
                     // A point being taken: go and hold it, unless two are on it already.
                     (_, Some(i), _) if claimed(i) < 2.0 && rng.0.chance(0.75) => (i, true),
@@ -1185,7 +1216,7 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
                     _ if attack.is_some() => (attack.unwrap_or(0), false),
                     _ => {
                         // Everything held: defend the least guarded.
-                        let i = ours.iter().copied().min_by(|a, b| (claimed(*a) * 30.0 + distance(points[*a].at)).total_cmp(&(claimed(*b) * 30.0 + distance(points[*b].at)))).unwrap_or(0);
+                        let i = ours.iter().copied().min_by(|a, b| (claimed(*a) * 30.0 + distance(*a)).total_cmp(&(claimed(*b) * 30.0 + distance(*b)))).unwrap_or(0);
                         (i, true)
                     }
                 };
@@ -1197,14 +1228,14 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
         let point = points[index].at;
         // Look out from the point toward trouble: the closest enemy, else the middle.
         let threat = closest_enemy(point).unwrap_or(middle);
-        if points[index].holds(feet) && distance(point) < POINT_RADIUS * 0.8 {
+        if points[index].holds(feet) && distance(point) < points[index].radius * 0.8 {
             let face = if threat.xz().distance(feet.xz()) > 1.0 { watch(feet, threat) } else { watch(point, feet) };
             bot.plan = Plan::Camp { face };
             let position = bot.camp_spot.map(|(_, cover, _)| cover).filter(|cover| points[index].holds(*cover)).unwrap_or(feet);
             go(bot, position, 1.5);
         } else {
             bot.plan = Plan::Hunt;
-            go(bot, around(point, if defend { POINT_RADIUS * 0.45 } else { 1.5 }), 2.0);
+            go(bot, around(point, if defend { points[index].radius * 0.45 } else { (points[index].radius * 0.3).max(1.5) }), 2.0);
         }
         return true;
     }
@@ -1309,7 +1340,7 @@ pub(crate) fn drive_bots(
     mut rng: ResMut<SimRng>,
     mut players: Query<(Entity, Option<&mut Bot>, &Player, &Transform, &mut PlayerInput, &Health, &Arsenal, Option<&mut crate::combat::Stunned>, &crate::player::Mover)>,
     mut noises: ResMut<Noises>,
-    solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Player>)>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
     (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, MessageReader<FxEvent>, MessageWriter<CommandEvent>),
     (mut senses, mut contacts, mut attack, mut frame): (Local<BotMapSenses>, Local<Vec<(Entity, Vec3, f32)>>, Local<BombAttack>, Local<BotContacts>),
     (mut intel, signals): (Local<TeamIntel>, Res<crate::comms::TeamSignals>),
@@ -1346,7 +1377,7 @@ pub(crate) fn drive_bots(
     for (entity, bot, player, transform, input, health, ..) in &players {
         let at = transform.translation;
         player_spots[usize::from(player.id)] = Some((player.team, at));
-        if !health.alive() || rules.extract && state.extract.hidden(player.id) {
+        if !health.alive() || rules.extract && state.extract.hidden(player.id) || !crate::war::crew::exposed(&state, player.id) {
             continue;
         }
         fighters.push((entity, player.team, at, input.stance));
@@ -1459,7 +1490,7 @@ pub(crate) fn drive_bots(
                     if !noise.shout && noise.radius > 40.0 && distance < 45.0 && bot.target.is_none() {
                         let eye = feet + Vec3::Y * input.eye();
                         let dir = (noise.at - eye) / distance.max(1e-3);
-                        if obstruction(&map, &statics, &solids, eye, dir, distance) > distance * 0.85 {
+                        if obstruction(&map, &statics, &solids, eye, dir, distance) > distance - 1.5 {
                             bot.suppress = rng.0.range(0.6, 1.2);
                             bot.suppress_at = noise.at + Vec3::Y * 0.2;
                         }
@@ -1523,7 +1554,7 @@ pub(crate) fn drive_bots(
                     let eye = feet + Vec3::Y * input.eye();
                     let distance = from.distance(eye);
                     let carries = distance < engagement(class).1 * 1.6 || matches!(class, GunClass::Rifle | GunClass::Sniper | GunClass::Lmg);
-                    if carries && bot.target.is_none() && obstruction(&map, &statics, &solids, eye, (from - eye) / distance.max(1e-3), distance) > distance * 0.9 {
+                    if carries && bot.target.is_none() && obstruction(&map, &statics, &solids, eye, (from - eye) / distance.max(1e-3), distance) > distance - 1.5 {
                         bot.suppress = rng.0.range(0.7, 1.3);
                         bot.suppress_at = from;
                     }
@@ -1575,6 +1606,14 @@ pub(crate) fn drive_bots(
             bot.recoil = crate::player::AimRecoil::default();
             continue;
         }
+        // At a wheel or a mounted gun: that is [`crate::war::crew`]'s business, view and all.
+        if state.war.seat(me.id).is_some_and(|(v, s)| v.spec().seats[s].gun != crate::war::vehicle::Gun::Own) {
+            (bot.target, bot.cover, bot.camp_spot) = (None, None, None);
+            bot.look = BotLook::default();
+            bot.recoil = crate::player::AimRecoil::default();
+            bot.engaged_until = 0.0;
+            continue;
+        }
         let feet = transform.translation;
         let eye = feet + Vec3::Y * input.eye();
         let moved = feet.distance(bot.last) / dt.max(1e-4);
@@ -1586,7 +1625,19 @@ pub(crate) fn drive_bots(
         let class = content.weapons.get(usize::from(input.weapon)).map_or(GunClass::Rifle, |w| w.class);
         let (near, far) = engagement(class);
         let obj = &state.obj;
-        let on_bomb_duty = obj.kind == crate::objective::kind::BOMB
+        // Custom games: what this game asks of it, and whether it can do nothing but charge.
+        let custom = rules.custom.is_some();
+        let charging = custom && !crate::custom::may_shoot(&rules, &state, me.id, me.team);
+        let errand = if custom {
+            let foes: Vec<Vec3> = fighters.iter().filter(|(_, side, ..)| *side != me.team).map(|(_, _, at, _)| *at).collect();
+            crate::custom::play::errand(&rules, &state, me, feet, &foes).or_else(|| {
+                let near = foes.iter().copied().min_by(|a, b| a.distance_squared(feet).total_cmp(&b.distance_squared(feet))).filter(|_| charging);
+                near.map(|at| crate::custom::play::Errand { at, near: 0.5, straight: true })
+            })
+        } else {
+            None
+        };
+        let on_bomb_duty = errand.is_some_and(|e| e.straight) || obj.kind == crate::objective::kind::BOMB
             && ((obj.bomb == crate::objective::bomb::CARRIED && obj.carrier == me.id)
                 || (obj.bomb == crate::objective::bomb::PLANTED && me.team.min(1) != obj.attackers && obj.bomb_at.distance(feet) < 12.0));
         // Senses for choosing cover: sight lines, places to stand, and walkable straight lines.
@@ -1608,7 +1659,7 @@ pub(crate) fn drive_bots(
             arsenal.shots, arsenal.current,
             || content.weapons.get(current).zip(arsenal.state())
                 .map(|(gun, parts)| {
-                    let stats = oz_core::arsenal::resolve(gun, parts, &content.attachments)
+                    let stats = crate::player::tuned(&content, me, gun, parts)
                         .with_support(input.brace_support(mover.speed, mover.grounded));
                     (gun.class, stats.recoil)
                 }),
@@ -1628,7 +1679,7 @@ pub(crate) fn drive_bots(
             let sees = |from: Vec3, chest: Vec3| {
                 let distance = chest.distance(from);
                 distance < sight
-                    && obstruction(&map, &statics, &solids, from, (chest - from) / distance.max(1e-3), distance) >= distance - 0.6
+                    && clear_shot(&map, &statics, &solids, from, chest)
                     && !crate::combat::smoke_between(smokes, from, chest)
                     && (distance < 4.0 || !leaves_between(foliage, from, chest))
             };
@@ -1681,7 +1732,7 @@ pub(crate) fn drive_bots(
             // Try the nearest contacts first. Once one is visible, more rays cannot change the pick.
             contacts.sort_by(|a, b| a.2.total_cmp(&b.2));
             let found = contacts.iter().copied().find(|(_, chest, _)| sees(sight_eye, *chest));
-            let target = found.map(|(entity, ..)| entity);
+            let target = found.map(|(entity, ..)| entity).filter(|_| !charging);
             if target != old_target {
                 // Caught off guard, a sentry takes a moment to react.
                 bot.seen = if bot.sentry && bot.alert <= 0.0 { -0.45 } else { 0.0 };
@@ -1912,8 +1963,11 @@ pub(crate) fn drive_bots(
                     bot.stuck = 0.0;
                 }
                 let hurt = health.hp < health.max * 0.35;
-                let known = intel.0[team];
-                if !plan_objective(&mut bot, me, feet, &state.obj, &map, &mut rng, bodies, &claims[team], known, attack.site, now) {
+                // (Everyone for themselves share what they know, so what is known here may be this bot.)
+                let known = intel.0[team].filter(|(at, _)| me.team < crate::custom::SOLO || at.distance(feet) > 8.0);
+                if let Some(errand) = errand {
+                    run_errand(&mut bot, me, feet, errand);
+                } else if !plan_objective(&mut bot, me, feet, &state.obj, &map, &mut rng, bodies, &claims[team], known, attack.site, now) {
                     let see_roof = !hurt && class == GunClass::Sniper && now >= bot.plan_until && !bot.under_fire(now, 3.0);
                     let allies_near = |at: Vec3| bodies.iter().any(|body| body.team == me.team && body.id != me.id && body.at.distance_squared(at) < 5.0);
                     if see_roof && let (Some(nav), Some((at, heard))) = (nav.as_deref(), known) && now - heard < 7.0
@@ -2035,7 +2089,11 @@ pub(crate) fn drive_bots(
             let off_target = bot.look.steer(&mut input, wanted_yaw, wanted_pitch, if snap { 10.0 } else { 6.5 }, dt).abs();
             let reacted = bot.seen > (if snap { 0.15 } else { 0.35 }) / rules.difficulty.max(0.25);
             // Tap the trigger every other frame so semi-automatic weapons fire too.
-            if reacted && off_target.x < 0.08 && off_target.y < 0.085 && !input.held(buttons::FIRE) {
+            // And only with a clear line down the barrel: not into the door frame the target has
+            // just stepped behind, or the corner the gun is still swinging past.
+            if reacted && off_target.x < 0.08 && off_target.y < 0.085 && !input.held(buttons::FIRE)
+                && obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, feet, &input), input.aim_dir(), distance) >= distance - 0.8
+            {
                 held |= buttons::FIRE;
             }
             if distance > 12.0 && class != GunClass::Shotgun {
@@ -2145,7 +2203,9 @@ pub(crate) fn drive_bots(
                 let off_target = bot.look.steer(&mut input, yaw, pitch, 7.0, dt).abs();
                 wish = to.xz().normalize_or(Vec2::X).perp() * bot.strafe * 0.6;
                 held &= !buttons::SPRINT;
-                if off_target.x < 0.15 && off_target.y < 0.15 && !input.held(buttons::FIRE) {
+                if off_target.x < 0.15 && off_target.y < 0.15 && !input.held(buttons::FIRE)
+                    && obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, feet, &input), input.aim_dir(), distance) >= distance - 2.0
+                {
                     held |= buttons::FIRE;
                 }
                 if distance > 12.0 {
@@ -2352,6 +2412,21 @@ pub(crate) fn drive_bots(
         }
         input.stance = wanted_stance;
 
+        // Bare hands: at whoever is in reach, and swing.
+        if charging && let Some(foe) = fighters.iter().filter(|(_, side, at, _)| *side != me.team && at.distance(feet) < 4.0)
+            .min_by(|a, b| a.2.distance_squared(feet).total_cmp(&b.2.distance_squared(feet)))
+        {
+            let to = foe.2 + Vec3::Y * 1.1 - eye;
+            input.yaw = turn(input.yaw, yaw_to(to.xz()), 9.0 * dt);
+            input.pitch = 0.0;
+            if clear(eye, foe.2 + Vec3::Y * 1.1) {
+                wish = to.xz().normalize_or_zero();
+                held &= !buttons::JUMP;
+                if to.length() < 2.0 && me.melee <= 0.0 && !me.melee_latch {
+                    held |= buttons::MELEE;
+                }
+            }
+        }
         // World-space wish -> stick input relative to where the bot is looking.
         let forward = Vec2::new(-input.yaw.sin(), -input.yaw.cos());
         let right = Vec2::new(input.yaw.cos(), -input.yaw.sin());

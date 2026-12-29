@@ -21,14 +21,16 @@ pub fn setup(mut commands: Commands) {
 }
 
 /// Hides the set until everything on it can be drawn, then lets it in.
-pub fn curtain(v: Res<View>, mut all: Query<(&mut Node, &mut BackgroundColor), With<Curtain>>, mut word: Query<(&mut Text, &mut TextColor), With<Where>>) {
+/// While the loading screen all games share is closed, this is only darkness behind it.
+pub fn curtain(v: Res<View>, shell: Res<oz_shell::curtain::Curtain>, mut all: Query<(&mut Node, &mut BackgroundColor), With<Curtain>>, mut word: Query<(&mut Text, &mut TextColor), With<Where>>) {
+    let (dark, words) = if shell.open() { (INK, v.cover) } else { (Color::BLACK, 0.0) };
     for (mut n, mut c) in &mut all {
         n.display = if v.cover > 0.0 { Display::Flex } else { Display::None };
-        c.0 = INK.with_alpha(v.cover);
+        c.0 = dark.with_alpha(v.cover);
     }
     for (mut t, mut c) in &mut word {
         if t.0 != v.scene { t.0.clone_from(&v.scene) }
-        c.0 = PLATE.with_alpha(v.cover);
+        c.0 = PLATE.with_alpha(words);
     }
 }
 

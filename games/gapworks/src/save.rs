@@ -276,7 +276,7 @@ fn dir() -> Option<PathBuf> {
     if cfg!(test) || std::env::var_os("GAPWORKS_NO_SAVE").is_some() {
         return None;
     }
-    std::env::var_os("GAPWORKS_DIR").map(PathBuf::from).or_else(|| oz_client::settings::config_dir().map(|d| d.join("gapworks")))
+    std::env::var_os("GAPWORKS_DIR").map(PathBuf::from).or_else(|| oz_shell::shared::config_dir().map(|d| d.join("gapworks")))
 }
 
 fn read<T: DeserializeOwned>(path: PathBuf) -> Option<T> {
@@ -289,13 +289,29 @@ fn write<T: Serialize>(path: PathBuf, value: &T) -> bool {
     path.parent().is_some_and(|p| fs::create_dir_all(p).is_ok()) && fs::write(&side, text).is_ok() && fs::rename(side, path).is_ok()
 }
 
+/// Name, volume and window are one setting for all games, unless this game's files were moved.
+fn shares() -> bool {
+    dir().is_some() && std::env::var_os("GAPWORKS_DIR").is_none()
+}
+
 pub fn load_settings() -> Settings {
     let mut s: Settings = dir().and_then(|d| read(d.join("settings.json"))).unwrap_or_default();
+    if shares() {
+        let all = oz_shell::Shared::load();
+        s.name = all.name_or(&Settings::default().name, 16);
+        (s.master, s.fullscreen, s.vsync) = (all.volume, all.fullscreen, all.vsync);
+    }
     s.tidy();
     s
 }
 
 pub fn save_settings(s: &Settings) {
+    if shares() {
+        let mut all = oz_shell::Shared::load();
+        all.rename(&s.name, &Settings::default().name, 16);
+        (all.volume, all.fullscreen, all.vsync) = (s.master, s.fullscreen, s.vsync);
+        all.save();
+    }
     if let Some(d) = dir() {
         write(d.join("settings.json"), s);
     }

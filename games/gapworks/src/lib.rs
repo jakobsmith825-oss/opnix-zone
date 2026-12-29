@@ -31,15 +31,12 @@ mod tunes;
 mod tutor;
 mod ui;
 
-use bevy::{prelude::*, window::WindowResolution};
+use bevy::prelude::*;
 
 /// Runs the game until it is left.
 pub fn run() {
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window { title: "Gapworks".into(), resolution: WindowResolution::new(1600, 900), ..default() }),
-            ..default()
-        }))
+        .add_plugins((oz_shell::frame::plugins(oz_shell::window("Gapworks"), default()), oz_shell::ShellPlugin))
         .add_plugins((scene::plugin, shots::plugin, drive::plugin, fx::plugin, #[cfg(feature = "audio")] sound::plugin))
         .run();
 }

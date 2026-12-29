@@ -3,7 +3,7 @@
 
 use crate::{
     games::GAMES,
-    keeping::{LOUDEST, Settings},
+    keeping::Settings,
 };
 use bevy::{
     input::{
@@ -91,15 +91,18 @@ pub enum Happened {
 #[derive(Resource, Default)]
 pub struct Leaving(pub Option<Happened>);
 
-/// Presses in the first moments still belong to the game that was just left.
-const DEAF: f32 = 0.35;
-
 pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Hand>().init_resource::<Leaving>().add_message::<Happened>().add_systems(Update, choose);
     }
+}
+
+/// The next of five steps, and silence after the last.
+fn louder(volume: f32) -> f32 {
+    let step = (volume * 5.0 + 0.01).floor() + 1.0;
+    if step > 5.0 { 0.0 } else { step / 5.0 }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -138,7 +141,7 @@ pub fn choose(
     let moved = point.is_some() && *pointer != point && pointer.is_some();
     *pointer = point;
 
-    if leaving.0.is_some() || time.elapsed_secs() < DEAF {
+    if leaving.0.is_some() {
         return;
     }
     let before = *cursor;
@@ -155,7 +158,7 @@ pub fn choose(
     let accept = clicked || just(G::South) || just(G::Start) || keys.any_just_pressed([K::Enter, K::NumpadEnter, K::Space]);
     let back = just(G::East) || mouse.just_pressed(MouseButton::Right) || keys.any_just_pressed([K::Escape, K::Backspace]);
     if keys.just_pressed(K::F11) {
-        settings.fullscreen = !settings.fullscreen;
+        settings.shared.fullscreen = !settings.shared.fullscreen;
         say = Some(Happened::Changed);
     } else if accept {
         say = Some(match next.on {
@@ -165,11 +168,11 @@ pub fn choose(
             }
             Item::Extra(Extra::Quit) => Happened::Quit,
             Item::Extra(Extra::Volume) => {
-                settings.volume = if settings.volume >= LOUDEST { 0 } else { (settings.volume + 2).min(LOUDEST) };
+                settings.shared.volume = louder(settings.shared.volume);
                 Happened::Changed
             }
             Item::Extra(Extra::Fullscreen) => {
-                settings.fullscreen = !settings.fullscreen;
+                settings.shared.fullscreen = !settings.shared.fullscreen;
                 Happened::Changed
             }
         });

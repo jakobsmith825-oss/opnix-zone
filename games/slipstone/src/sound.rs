@@ -8,7 +8,7 @@ use crate::{
 use bevy::prelude::*;
 #[cfg(feature = "audio")]
 use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
-use oz_core::rng::Rng;
+use oz_arcade::sfx::{Mix, semis, space};
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,91 +70,6 @@ const ALL: [Fx; 44] = [
     Fx::Land, Fx::KnockWood, Fx::KnockMetal, Fx::KnockSoft, Fx::KnockGlass, Fx::Heart, Fx::Skid, Fx::Stretch, Fx::Mark, Fx::Record,
 ];
 
-struct Mix {
-    out: Vec<f32>,
-    rng: Rng,
-}
-
-impl Mix {
-    fn new(seconds: f32) -> Self {
-        Self { out: vec![0.0; (seconds * RATE as f32) as usize], rng: Rng::new(9) }
-    }
-
-    fn each(&mut self, from: f32, f: impl Fn(f32, f32) -> f32) {
-        let start = (from * RATE as f32) as usize;
-        let step = 1.0 / RATE as f32;
-        for (i, o) in self.out.iter_mut().enumerate().skip(start) {
-            let noise = self.rng.range(-1.0, 1.0);
-            *o += f((i - start) as f32 * step, noise);
-        }
-    }
-
-    /// A struck thing: tones dying at their own speeds.
-    fn strike(&mut self, from: f32, gain: f32, tones: &[(f32, f32, f32)]) {
-        for (hz, level, decay) in tones.iter().copied() {
-            self.each(from, |t, _| (TAU * hz * t).sin() * level * gain * (-t * decay).exp() * (t * 2500.0).min(1.0));
-        }
-    }
-
-    fn bell(&mut self, from: f32, hz: f32, gain: f32, decay: f32) {
-        self.each(from, |t, _| {
-            let m = (TAU * hz * 2.76 * t).sin() * 1.4 * (-t * decay * 2.5).exp();
-            (TAU * hz * t + m).sin() * gain * (-t * decay).exp() * (t * 900.0).min(1.0)
-        });
-    }
-
-    /// Noise through a moving window: `centre(t)` in hertz.
-    fn sweep(&mut self, from: f32, gain: impl Fn(f32) -> f32, centre: impl Fn(f32) -> f32, ring: f32) {
-        let start = (from * RATE as f32) as usize;
-        let (mut low, mut band) = (0.0, 0.0);
-        for i in start..self.out.len() {
-            let t = (i - start) as f32 / RATE as f32;
-            let noise = self.rng.range(-1.0, 1.0);
-            let f = 2.0 * (std::f32::consts::PI * (centre(t) / RATE as f32).min(0.16)).sin();
-            let high = noise - low - ring * band;
-            band += f * high;
-            low += f * band;
-            self.out[i] += band * gain(t);
-        }
-    }
-}
-
-/// Where a sound happens: the first echoes off what is near, then a short tail, wider than it began.
-fn space(dry: &[f32], wet: f32, tail: f32) -> Vec<f32> {
-    let n = dry.len() + (tail * RATE as f32) as usize;
-    let early = [(311usize, 0.42, -0.8), (557, 0.34, 0.7), (839, 0.26, -0.4), (1_153, 0.20, 0.5)];
-    let sizes = [1_123usize, 1_289, 1_433, 1_609];
-    let mut lines = sizes.map(|n| vec![0.0f32; n]);
-    let (mut at, mut low) = ([0usize; 4], [0.0f32; 4]);
-    let feed = 10f32.powf(-3.0 * 1_360.0 / RATE as f32 / tail.max(0.05));
-    let mut out = Vec::with_capacity(n * 2);
-    for i in 0..n {
-        let x = |back: usize| i.checked_sub(back).and_then(|i| dry.get(i)).copied().unwrap_or(0.0);
-        let (mut l, mut r) = (x(0), x(0));
-        for (back, k, pan) in early {
-            let v = x(back) * k * wet;
-            l += v * (0.5 - pan * 0.5);
-            r += v * (0.5 + pan * 0.5);
-        }
-        let mut taps = [0.0; 4];
-        for j in 0..4 {
-            low[j] += (lines[j][at[j]] - low[j]) * 0.45;
-            taps[j] = low[j];
-        }
-        let sum = taps.iter().sum::<f32>() * 0.5;
-        for j in 0..4 {
-            lines[j][at[j]] = x(0) * 0.4 + (taps[j] - sum) * feed;
-            at[j] = (at[j] + 1) % sizes[j];
-        }
-        l += (taps[0] - taps[2]) * wet;
-        r += (taps[1] - taps[3]) * wet;
-        let end = ((n - i) as f32 / (RATE as f32 * 0.03)).min(1.0);
-        // Loud ones lean into it instead of breaking.
-        out.extend([l, r].map(|v| (v * 1.15).tanh() * 0.92 * end));
-    }
-    out
-}
-
 /// How big a place each sound is heard in: how much of it comes back, and for how long.
 fn place(fx: Fx) -> (f32, f32) {
     match fx {
@@ -165,12 +80,6 @@ fn place(fx: Fx) -> (f32, f32) {
         Fx::Cannon | Fx::Smash | Fx::Stomp | Fx::Crack => (0.50, 1.2),
         _ => (0.32, 0.5),
     }
-}
-
-const C5: f32 = 523.25;
-
-fn semis(n: f32) -> f32 {
-    C5 * (n / 12.0).exp2()
 }
 
 fn render(fx: Fx) -> Vec<f32> {
@@ -505,7 +414,7 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
 #[cfg(feature = "audio")]
 fn play(mut commands: Commands, bank: Res<Bank>, mut speaker: ResMut<Speaker>, settings: Res<Settings>) {
     for (fx, volume, pitch) in std::mem::take(&mut speaker.queue) {
-        let level = volume * settings.sound * speaker.awake();
+        let level = volume * settings.volume * settings.sound * speaker.awake();
         if level > 0.01
             && let Some(clip) = bank.0.get(&fx)
         {
@@ -531,7 +440,7 @@ fn hum(speaker: Res<Speaker>, settings: Res<Settings>, time: Res<Time<Real>>, mu
     for (hum, mut sink) in &mut hums {
         let level = &mut now[hum.0];
         *level += (want[hum.0] - *level) * (time.delta_secs() * 14.0).min(1.0);
-        sink.set_volume(Volume::Linear(*level * settings.sound * settings.rolling * 1.2 * speaker.awake()));
+        sink.set_volume(Volume::Linear(*level * settings.volume * settings.sound * settings.rolling * 1.2 * speaker.awake()));
         sink.set_speed(if hum.0 == 2 { 0.7 + speaker.wind / 40.0 } else { 0.55 + k * 0.95 });
     }
 }
@@ -583,7 +492,7 @@ fn jukebox(
         let target = if !on { 0.0 } else { (if p.layer == 0 { 1.0 } else { speaker.drive.clamp(0.0, 1.0) }) * if speaker.hush { 0.55 } else { 1.0 } };
         p.level += (target - p.level).clamp(-dt * 0.9, dt * 0.7);
         if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(p.level * settings.music * 0.62 * speaker.awake()));
+            sink.set_volume(Volume::Linear(p.level * settings.volume * settings.music * 0.62 * speaker.awake()));
         }
         if !on && p.level <= 0.001 {
             commands.entity(e).despawn();

@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 pub const EYE: f32 = 1.68;
 pub const WALK_SPEED: f32 = 5.4;
 pub const SPRINT_SPEED: f32 = 8.2;
+/// How fast a parachute comes down, metres a second.
+pub const CHUTE_FALL: f32 = 6.0;
 const JUMP_SPEED: f32 = 6.2;
 const GRAVITY: f32 = 15.0;
 pub const BODY_RADIUS: f32 = 0.3;
@@ -139,6 +141,9 @@ pub fn shot_origin(statics: &StaticWorld, feet: Vec3, input: &PlayerInput) -> Ve
 /// crates, a wall top) would leave the squad out of reach for good, so you slide off it.
 pub const PERCH: f32 = 1.3;
 
+/// Horde: how far from a floor husks can walk to a robot may stand (a husk's claws reach that far).
+pub const CLAW: f32 = 1.1;
+
 /// Horde: where the husks can get to, for [`PERCH`].
 #[derive(Resource, Clone)]
 pub struct Perches {
@@ -153,8 +158,9 @@ impl Perches {
         self.reach.highest_below(p, 0.75).max(self.ground) + PERCH
     }
 
+    /// May a robot stand at `p`: no perch, and no nook out of every husk's reach either?
     pub fn allows(&self, p: Vec3) -> bool {
-        p.y <= self.limit(p) + 0.02
+        p.y <= self.limit(p) + 0.02 && self.reach.any_near(p.xz(), CLAW, p.y - PERCH - 0.02, p.y + 1.0)
     }
 
     /// The shortest way off a perch that is too high: a direction that walks off the edge
@@ -315,6 +321,8 @@ pub struct Player {
     pub melee_latch: bool,
     /// A reload press can start a reload or put a grenade pin back once.
     pub reload_held: bool,
+    /// What they are walking (or flying) about as: see [`crate::forge::form`].
+    pub form: u8,
 }
 
 /// Where a hit landed.
@@ -423,6 +431,7 @@ impl Player {
             melee: 0.0,
             melee_latch: false,
             reload_held: false,
+            form: crate::forge::form::ROBOT,
         }
     }
 
@@ -504,13 +513,40 @@ pub fn apply_loadout(catalog: &Catalog, player: &mut Player, arsenal: &mut Arsen
 pub fn refill(catalog: &Catalog, player: &mut Player, arsenal: &mut Arsenal) {
     for (weapon, def) in arsenal.weapons.iter_mut().zip(&catalog.weapons) {
         if weapon.owned {
-            weapon.ammo = resolve(def, weapon, &catalog.attachments).mag;
+            weapon.ammo = tuned(catalog, player, def, weapon).mag;
             weapon.reserve = weapon.reserve.max(def.reserve);
         }
     }
     arsenal.reload = 0.0;
     arsenal.burst = 0;
     player.gear_left = gear_count(catalog, player);
+}
+
+/// A gun's numbers with its parts and what the player's perk does to them.
+pub fn tuned(catalog: &Catalog, player: &Player, def: &oz_core::arsenal::WeaponDef, state: &oz_core::arsenal::WeaponState) -> oz_core::arsenal::Resolved {
+    let mut stats = resolve(def, state, &catalog.attachments);
+    match perk(catalog, player) {
+        Some(PerkEffect::Reload(scale)) => stats.reload *= scale,
+        Some(PerkEffect::Spread(scale)) => stats.spread *= scale,
+        Some(PerkEffect::Recoil(scale)) => stats.recoil *= scale,
+        Some(PerkEffect::Demolition(scale)) if stats.splash > 0.0 => stats.damage *= scale,
+        Some(effect) => stats.mag = effect.magazine(stats.mag),
+        None => {}
+    }
+    stats
+}
+
+/// How much harder this player's grenades and mines hit.
+pub fn demolition(catalog: &Catalog, player: &Player) -> f32 {
+    match perk(catalog, player) {
+        Some(PerkEffect::Demolition(scale)) => scale,
+        _ => 1.0,
+    }
+}
+
+/// Unseen by anything that aims itself.
+pub fn cold(catalog: &Catalog, player: &Player) -> bool {
+    matches!(perk(catalog, player), Some(PerkEffect::ColdBlooded))
 }
 
 /// Pieces of gear a player starts each life with: the gear's own count, plus Bandolier's.
@@ -572,7 +608,7 @@ pub(crate) fn damage_with_reward_credit(
 fn damage(
     health: &mut Health,
     victim: &mut Player,
-    amount: f32,
+    mut amount: f32,
     attacker: Option<(&str, u8, u8)>,
     mut earns_reward: bool,
     impact: bool,
@@ -581,6 +617,27 @@ fn damage(
 ) -> bool {
     if !health.alive() || state.phase == Phase::Lobby || (victim.protect > 0.0 && attacker.is_some()) {
         return false;
+    }
+    // Behind armour, only losing the vehicle hurts (its seats are emptied first).
+    if !crate::war::crew::exposed(state, victim.id) {
+        return false;
+    }
+    // Custom games: how hard this hit counts, if it counts.
+    if state.custom.law.on {
+        if state.custom.law.damage <= 0.0 {
+            return false;
+        }
+        let bullet = impact && victim.last_hit != part::BLAST && !state.custom.melee;
+        amount *= crate::custom::play::hit_scale(state, attacker.map(|a| a.2), victim.id, victim.last_hit == part::HEAD, bullet);
+        if amount <= 0.0 {
+            return false;
+        }
+        if let Some((_, _, by)) = attacker.filter(|a| a.2 != victim.id && a.1 != victim.team)
+            && state.custom.law.vampire > 0.0
+        {
+            let owed = amount.min(health.hp) * state.custom.law.vampire;
+            state.custom.owed.push((by, owed));
+        }
     }
     health.hp -= amount;
     victim.calm = 0.0;
@@ -610,16 +667,25 @@ fn damage(
         victim.streak = 0;
         victim.streak_progress = 0;
     }
-    if let Some((name, team, id)) = attacker.or_else(|| downer.as_ref().map(|(name, team, id)| (name.as_str(), *team, *id))) {
+    let blame = attacker.or_else(|| downer.as_ref().map(|(name, team, id)| (name.as_str(), *team, *id)));
+    if killed && state.custom.law.on {
+        let melee = state.custom.melee;
+        state.custom.fallen.push(crate::custom::Fallen { victim: victim.id, by: blame.map(|b| b.2), melee });
+    }
+    if let Some((name, team, id)) = blame {
         if impact || killed {
             fx.write(FxEvent::HitMarker { player: id, kill: killed, head: victim.last_hit == part::HEAD });
         }
         if killed && id != victim.id {
             // Objective modes score points and rounds, not kills.
-            if state.obj.kind == crate::objective::kind::NONE {
-                state.scores[(team as usize).min(1)] += 1;
+            let own_side = team == victim.team;
+            if state.obj.kind == crate::objective::kind::NONE && state.custom.law.kills_score {
+                let score = &mut state.scores[(team as usize).min(1)];
+                *score = if own_side { score.saturating_sub(1) } else { *score + 1 };
             }
-            if earns_reward {
+            if own_side {
+                // Friendly fire: nothing to be proud of.
+            } else if earns_reward {
                 state.credits.push(id);
             } else {
                 state.support_credits.push(id);
@@ -798,6 +864,8 @@ impl PlayerInput {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Mover {
     pub vertical: f32,
+    /// Coming down on a parachute.
+    pub chute: bool,
     pub grounded: bool,
     /// Horizontal speed last frame (for footsteps and view bob).
     pub speed: f32,
@@ -813,6 +881,30 @@ pub struct Mover {
     pub stance_age: f32,
     /// Seconds before the next jump is allowed (no bunny hopping).
     pub jump_cd: f32,
+    /// Speed a pad threw this body at (or a WARDEN is flying at); wears off.
+    pub push: Vec3,
+    /// Seconds before a teleporter takes this body again.
+    pub pad_rest: f32,
+    /// A teleporter turned this body to face this way; whoever steers it takes it from here.
+    pub turned: Option<f32>,
+    /// The last spot it stood with room round it, and how long it has been jammed since (see
+    /// [`Jam`]).
+    pub safe: Option<Vec3>,
+    pub jammed: f32,
+    pub safe_check: f32,
+    pub last_at: Vec3,
+}
+
+/// Ways a body ends up where it should not be, and how long each is put up with before it is
+/// put back where it last stood with room round it. Nothing should ever get in these fixes; if
+/// something does, it must not end anybody's run.
+struct Jam;
+
+impl Jam {
+    /// Inside something solid, up in the cliffs, off the map or out of the husks' reach.
+    const WEDGED: f32 = 1.5;
+    /// Trying to walk with nowhere at all to go.
+    const BOXED_IN: f32 = 3.0;
 }
 
 /// Seconds a stance must hold before it can change again.
@@ -899,6 +991,8 @@ pub struct Arsenal {
     pub weapons: Vec<WeaponState>,
     pub current: u8,
     pub cooldown: f32,
+    /// The gun last put away before it could fire again, and the seconds it still needs.
+    pub resting: (u8, f32),
     /// Seconds of reload remaining; 0 = not reloading.
     pub reload: f32,
     /// Total length of the reload in progress (for animation).
@@ -947,15 +1041,15 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
     let ground = map.height(x, z);
     // Walking further out to sea is blocked, walking back up the beach never is.
     let wade_limit = map.water - WADE_DEPTH;
-    if !map.in_bounds(x, z) || (ground < wade_limit && ground < feet - 0.02 && statics.support(x, z, feet) < wade_limit) {
+    if !map.in_bounds(x, z) || (!map.recipe.layout.drowns() && ground < wade_limit && ground < feet - 0.02 && statics.support(x, z, feet) < wade_limit) {
         return false;
     }
     if statics.blocked(x, z, feet, height, BODY_RADIUS) {
         return false;
     }
     solids.iter().all(|(transform, solid)| {
-        let p = solid.center(transform);
-        !(feet + height > p.y - solid.half.y && feet + oz_core::collide::STEP < p.y + solid.half.y && (x - p.x).abs() < solid.half.x + BODY_RADIUS && (z - p.z).abs() < solid.half.z + BODY_RADIUS)
+        let b = solid.aabb(transform);
+        !(feet + height > b.bottom() && feet + oz_core::collide::STEP < b.top() && b.touches(x, z, BODY_RADIUS))
     })
 }
 
@@ -965,13 +1059,16 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
 pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, feet: Vec3, height: f32) -> Option<Vec3> {
     let mut candidates: Vec<Vec3> = Vec::new();
     for (transform, solid) in solids.iter() {
-        if !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
+        // (A turned one is a shut horde door: it never swings onto anybody.)
+        if solid.yaw != 0.0 || !crate::breakables::body_overlaps(feet, height, BODY_RADIUS, transform.translation, solid.half) {
             continue;
         }
         let c = solid.center(transform);
         for extra in [0.03, 0.3, 0.6] {
             let (dx, dz) = (solid.half.x + BODY_RADIUS + extra, solid.half.z + BODY_RADIUS + extra);
             candidates.extend([Vec3::new(c.x - dx, feet.y, feet.z), Vec3::new(c.x + dx, feet.y, feet.z), Vec3::new(feet.x, feet.y, c.z - dz), Vec3::new(feet.x, feet.y, c.z + dz)]);
+            // Round the corners, for a body with a wall on its other side.
+            candidates.extend([(-dx, -dz), (dx, -dz), (-dx, dz), (dx, dz)].map(|(x, z)| Vec3::new(c.x + x, feet.y, c.z + z)));
         }
     }
     if candidates.is_empty() {
@@ -996,7 +1093,12 @@ pub fn depenetrate(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transf
         return None;
     }
     candidates.sort_by(|a, b| a.distance_squared(feet).total_cmp(&b.distance_squared(feet)));
-    candidates.into_iter().find(|p| can_stand(map, statics, solids, p.x, p.z, p.y, height))
+    // Never through a wall to get there, however thin.
+    let open = |to: Vec3| {
+        let steps = (to.distance(feet) / 0.1).ceil().max(1.0) as usize;
+        (1..=steps).map(|i| feet.lerp(to, i as f32 / steps as f32)).all(|p| !statics.blocked(p.x, p.z, p.y, height, 0.18))
+    };
+    candidates.into_iter().find(|p| can_stand(map, statics, solids, p.x, p.z, p.y, height) && open(*p))
 }
 
 /// How fast (m/s) a body overlapping something is pushed out of it.
@@ -1042,17 +1144,20 @@ pub fn separate_robots(
     time: Res<Time>,
     map: Res<Map>,
     statics: Res<Statics>,
-    mut robots: Query<(Entity, &mut Transform, &Health, Option<&Mover>, Has<crate::bots::Bot>, Has<LocalPlayer>), With<Player>>,
+    rules: Res<Rules>,
+    mut robots: Query<(Entity, &mut Transform, &Health, Option<&Mover>, Has<crate::bots::Bot>, Has<LocalPlayer>, &Player)>,
+    state: Res<MatchState>,
     mut bodies: Local<Vec<(Entity, Vec3)>>,
 ) {
     let dt = sim_dt(&time);
-    if dt <= 0.0 {
+    // (Builders fly through everything, each other too.)
+    if dt <= 0.0 || rules.forging {
         return;
     }
     bodies.clear();
-    bodies.extend(robots.iter().filter(|(_, _, h, ..)| h.alive()).map(|(e, t, ..)| (e, t.translation)));
-    for (entity, mut transform, health, mover, bot, local) in &mut robots {
-        if !(bot || local) || !health.alive() || mover.is_none_or(|m| m.vault.is_some() || m.climbing) {
+    bodies.extend(robots.iter().filter(|(_, _, h, .., p)| h.alive() && state.war.seat(p.id).is_none()).map(|(e, t, ..)| (e, t.translation)));
+    for (entity, mut transform, health, mover, bot, local, player) in &mut robots {
+        if state.war.seat(player.id).is_some() || !(bot || local) || !health.alive() || mover.is_none_or(|m| m.vault.is_some() || m.climbing) {
             continue;
         }
         let me = transform.translation;
@@ -1094,14 +1199,40 @@ pub fn move_players(
     solids: Query<(&Transform, &Solid), Without<Player>>,
     state: Res<MatchState>,
     perches: Option<Res<Perches>>,
+    rules: Res<Rules>,
+    pads: Option<Res<crate::custom::pads::Pads>>,
 ) {
     let dt = sim_dt(&time);
+    let pads = pads.as_deref();
+    let (gravity, jump) = match rules.custom.as_ref().filter(|_| !rules.forging) {
+        Some(v) => (GRAVITY * v.value(crate::custom::Opt::Gravity), JUMP_SPEED * v.value(crate::custom::Opt::Jump).sqrt()),
+        None => (GRAVITY, JUMP_SPEED),
+    };
+    let battle = rules.battle;
     let perches = perches.as_deref().filter(|_| map.horde.is_some());
     // Horde: a vault may only land in an area that is open (no hopping the fence out of the
     // map, or past a door nobody has paid for).
     let open = map.horde.as_ref().map(|layout| (layout, layout.open_zones(state.horde.doors)));
-    let allowed = |to: Vec3| open.is_none_or(|(layout, open)| layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
+    let allowed = |to: Vec3| open.is_none_or(|(layout, open)| !map.in_cliff(to) && layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
     for (mut transform, mut input, mut mover, health, player, arsenal) in &mut players {
+        // A WARDEN flies, through anything; only the edge of the map, the ground and the
+        // ceiling of the build space hold it.
+        if player.form == crate::forge::form::WARDEN {
+            let mut push = mover.push;
+            let at = crate::forge::fly(transform.translation, &input, &mut push, input.held(buttons::SPRINT), dt);
+            let edge = map.recipe.half_extent - 3.0;
+            let (x, z) = (at.x.clamp(-edge, edge), at.z.clamp(-edge, edge));
+            let low = map.height(x, z).max(map.water) + 0.15 - stance::eye(stance::STAND);
+            transform.translation = Vec3::new(x, at.y.clamp(low, oz_core::forge::CEILING), z);
+            transform.rotation = Quat::from_rotation_y(input.yaw);
+            *mover = Mover { push, last: transform.translation, ..default() };
+            continue;
+        }
+        // In a vehicle: carried along (see `war::vehicle`).
+        if health.alive() && state.war.seat(player.id).is_some() {
+            continue;
+        }
+        let bogged = if state.war.in_wire(transform.translation).is_some() { 0.38 } else { 1.0 };
         // Legless robots crawl; one leg short, they cannot stand.
         if player.lost & limb::LEGS == limb::LEGS {
             input.stance = stance::PRONE;
@@ -1112,6 +1243,7 @@ pub fn move_players(
             mover.speed = 0.0;
             mover.vault = None;
             mover.climbing = false;
+            mover.push = Vec3::ZERO;
             // A body never hangs in the air: killed mid-jump, mid-vault or on a ladder, it
             // drops to the floor under it (a step or a deck, not the ground below them).
             let pos = transform.translation;
@@ -1149,6 +1281,41 @@ pub fn move_players(
                 input.stance = stance::STAND;
             }
             continue;
+        }
+        // Whatever went wrong, nobody stays stuck: back to where there was last room to stand.
+        {
+            let at = transform.translation;
+            let height = stance::height(input.stance);
+            // (As low as it is now: flat on the sill of a low window is a tight fit, not stuck.)
+            let low = stance::height(stance::CROUCH).min(height);
+            let room = |r: f32, height: f32| (0..8).filter(|k| {
+                let q = at.xz() + Vec2::from_angle(*k as f32 * std::f32::consts::FRAC_PI_4) * r;
+                can_stand(&map, &statics, &solids, q.x, q.y, at.y, height) && !map.cliff_stops(at.xz(), q, at.y)
+            }).count();
+            let gone = !at.is_finite() || at.y < map.height(at.x, at.z).min(map.water - WADE_DEPTH) - 2.0;
+            let wedged = gone
+                || !map.in_bounds(at.x, at.z)
+                || statics.blocked(at.x, at.z, at.y + 0.05, low - 0.1, 0.18)
+                || (mover.grounded && (map.in_cliff(at) || perches.is_some_and(|p| !p.allows(at))))
+                || (!mover.grounded && !mover.climbing && at.distance_squared(mover.last_at) < 1e-8);
+            let boxed = !wedged && input.movement.length() > 0.3 && room(0.35, low) == 0;
+            mover.last_at = at;
+            mover.jammed = if wedged || boxed { mover.jammed + dt } else { 0.0 };
+            mover.safe_check -= dt;
+            if gone || mover.jammed > if wedged { Jam::WEDGED } else { Jam::BOXED_IN } {
+                let spawn = Vec3::new(map.spawn.x, map.height(map.spawn.x, map.spawn.y), map.spawn.y);
+                transform.translation = mover.safe.unwrap_or(spawn);
+                mover.vertical = 0.0;
+                mover.jammed = 0.0;
+                mover.vault = None;
+                continue;
+            }
+            if mover.jammed == 0.0 && mover.grounded && mover.safe_check <= 0.0 {
+                mover.safe_check = 0.4;
+                if room(0.6, height) >= 6 && can_stand(&map, &statics, &solids, at.x, at.z, at.y, stance::height(stance::STAND)) {
+                    mover.safe = Some(at);
+                }
+            }
         }
         // Never stuck inside a pitched roof: nothing in there holds a body up or lets it out,
         // so anyone who got in is put back on top.
@@ -1201,13 +1368,35 @@ pub fn move_players(
         } else {
             WALK_SPEED
         };
-        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost);
+        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost) * bogged
+            * crate::custom::speed(&rules, &state, player.id, player.team);
         let step = Quat::from_rotation_y(input.yaw) * Vec3::new(wish.x, 0.0, -wish.y) * speed * dt;
         let height = stance::height(input.stance);
 
         let mut pos = transform.translation;
         let before = pos;
-        // Axis-separated so the player slides along walls.
+        // Along the foot of a cliff...
+        let step = match map.along_cliff(pos.xz(), step.xz(), pos.y) {
+            Some(along) => Vec3::new(along.x, 0.0, along.y),
+            None => step,
+        };
+        let can_stand = |map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, x: f32, z: f32, feet: f32, height: f32| {
+            !map.cliff_stops(before.xz(), Vec2::new(x, z), feet) && can_stand(map, statics, solids, x, z, feet, height)
+        };
+        // Along a wall that stands at an angle...
+        let mut slid = false;
+        if !can_stand(&map, &statics, &solids, pos.x + step.x, pos.z + step.z, pos.y, height) {
+            let near: Vec<_> = solids.iter().filter(|(_, s)| s.yaw != 0.0).map(|(t, s)| s.aabb(t)).filter(|b| b.touches(pos.x, pos.z, 1.5)).collect();
+            if let Some(along) = statics.slide(pos.xz(), step.xz(), pos.y, height, BODY_RADIUS, &near)
+                && can_stand(&map, &statics, &solids, pos.x + along.x, pos.z + along.y, pos.y, height)
+            {
+                pos.x += along.x;
+                pos.z += along.y;
+                slid = true;
+            }
+        }
+        // ...and axis-separated so the player slides along square ones.
+        let step = if slid { Vec3::ZERO } else { step };
         if can_stand(&map, &statics, &solids, pos.x + step.x, pos.z, pos.y, height) {
             pos.x += step.x;
         }
@@ -1215,9 +1404,31 @@ pub fn move_players(
             pos.z += step.z;
         }
 
+        // Thrown along by a pad: in short steps, so no wall is ever skipped.
+        if mover.push != Vec3::ZERO {
+            let steps = (mover.push.length() * dt / 0.2).ceil().max(1.0);
+            let part = mover.push * dt / steps;
+            for _ in 0..steps as usize {
+                for axis in [Vec3::new(part.x, 0.0, 0.0), Vec3::new(0.0, 0.0, part.z)] {
+                    if can_stand(&map, &statics, &solids, pos.x + axis.x, pos.z + axis.z, pos.y, height) {
+                        pos += axis;
+                    } else if axis.x != 0.0 {
+                        mover.push.x = 0.0;
+                    } else if axis.z != 0.0 {
+                        mover.push.z = 0.0;
+                    }
+                }
+            }
+            let drag = if mover.grounded { 5.0 } else { 0.25 };
+            mover.push *= (-dt * drag).exp();
+            if mover.push.length_squared() < 0.04 {
+                mover.push = Vec3::ZERO;
+            }
+        }
+
         // Ladders: push into one to climb it; at the top, walk off onto the roof.
         let facing = Vec2::new(-input.yaw.sin(), -input.yaw.cos());
-        let ladder = map.ladders.iter().find(|l| {
+        let ladder = map.ladders.iter().chain(pads.iter().flat_map(|p| &p.ladders)).find(|l| {
             let near = Vec2::new(before.x - l.foot.x, before.z - l.foot.z).length() < 0.8;
             near && before.y < l.top - 0.01 && before.y > l.foot.y - 0.6 && facing.dot(-l.out) > 0.35 && wish.y > 0.3
         });
@@ -1237,13 +1448,27 @@ pub fn move_players(
             continue;
         }
         mover.climbing = false;
+        // Pads: thrown up, along, or somewhere else altogether.
+        if let Some(pads) = pads
+            && let Some((to, yaw)) = pads.act(pos, &mut mover, dt)
+        {
+            transform.translation = to;
+            transform.rotation = Quat::from_rotation_y(yaw);
+            mover.turned = Some(yaw);
+            mover.vertical = 0.0;
+            mover.push = Vec3::ZERO;
+            mover.last = to;
+            continue;
+        }
         let ground = ground_under(&map, &statics, pos.x, pos.z, pos.y);
         // Only from standing, and not again straight after landing.
         if mover.grounded && standing && mover.jump_cd <= 0.0 && mover.stance_age > 0.15 && input.held(buttons::JUMP) {
-            mover.vertical = JUMP_SPEED;
+            mover.vertical = jump;
             mover.grounded = false;
             mover.jump_cd = 0.9;
         }
+        // (However it came to stand: over a ledge, up a ladder.)
+        mover.chute &= !mover.grounded;
         // Standing on the lip of a ledge counts as standing on it.
         let ground = if mover.grounded { ground.max(statics.support_within(pos.x, pos.z, pos.y, BODY_RADIUS * 0.9)) } else { ground };
         if mover.grounded && pos.y - ground < oz_core::collide::STEP {
@@ -1255,7 +1480,14 @@ pub fn move_players(
                 pos.y = ground;
             }
         } else {
-            mover.vertical -= GRAVITY * dt;
+            mover.vertical -= gravity * dt;
+            // On a battlefield a long fall ends under a parachute.
+            if battle {
+                mover.chute |= mover.vertical < -7.5 && pos.y - ground > 7.0;
+                if mover.chute {
+                    mover.vertical += gravity * dt + (-CHUTE_FALL - mover.vertical) * (1.0 - (-dt * 3.5).exp());
+                }
+            }
             pos.y += mover.vertical * dt;
             mover.grounded = false;
             // Bump heads on ceilings.
@@ -1270,6 +1502,7 @@ pub fn move_players(
             let landing = ground_under(&map, &statics, pos.x, pos.z, from).max(statics.support_within(pos.x, pos.z, from, BODY_RADIUS * 0.9));
             if pos.y <= landing {
                 pos.y = landing;
+                mover.chute = false;
                 mover.vertical = 0.0;
                 mover.grounded = true;
             }
@@ -1357,12 +1590,18 @@ pub fn vitals(
                 continue;
             }
             // The other team's base is off limits: no camping where people spawn.
-            if rules.pvp && !rules.hunt && !rules.bomb && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
+            if rules.pvp && !rules.hunt && !rules.bomb && rules.custom.is_none() && !rules.forging && rules.forge.is_none() && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) && transform.translation.y < map.height(transform.translation.x, transform.translation.z) + 14.0 {
                 if player.trespass == 0.0 {
                     fx.write(FxEvent::tell(player.id, "RESTRICTED AREA - LEAVE THE ENEMY BASE"));
                 }
                 player.trespass += dt;
-                if player.trespass > 2.0 {
+                let inside = state.war.vehicles.iter().position(|v| v.seats.iter().enumerate().any(|(s, who)| *who == player.id && v.spec().seats[s].shut));
+                if let Some(i) = inside.filter(|_| player.trespass > 2.0) {
+                    // Armour is no way round it: that wears away instead.
+                    let v = &mut state.war.vehicles[i];
+                    v.hp -= v.spec().hp * 0.15 * dt;
+                    v.calm = 0.0;
+                } else if player.trespass > 2.0 {
                     damage_player(&mut health, &mut player, 40.0 * dt, None, &mut state, &mut fx);
                 }
             } else {
@@ -1384,10 +1623,12 @@ pub fn vitals(
             // Health over the base is a shield (armour, plates): once it is shot through, it is
             // gone for this life and regeneration only brings you back to the base. (Horde's
             // perks are part of you and refill.)
-            if !rules.horde && health.max > BASE_HEALTH && health.hp < BASE_HEALTH {
-                health.max = BASE_HEALTH;
+            let base = crate::custom::health(&rules, &state, player.id, player.team, BASE_HEALTH);
+            if !rules.horde && health.max > base && health.hp < base {
+                health.max = base;
             }
             let (delay, rate) = regen(&content, &player);
+            let rate = rate * rules.custom.as_ref().map_or(1.0, |v| v.value(crate::custom::Opt::Regen)) * (base / BASE_HEALTH).max(1.0);
             if player.calm > delay && health.hp < health.max {
                 health.hp = (health.hp + rate * dt).min(health.max);
             }
@@ -1419,6 +1660,11 @@ pub fn vitals(
             player.respawn = player.respawn.max(0.5);
             continue;
         }
+        // Custom games: out of lives until the next round.
+        if !crate::custom::play::may_return(&rules, &state, player.id) {
+            player.respawn = player.respawn.max(0.5);
+            continue;
+        }
         player.respawn -= dt;
         // Watching the kill cam: the spawn waits for it, like the countdown never ran out.
         if player.respawn <= 0.0 && input.watching && player.watch_hold < KILLCAM_HOLD && !state.over() {
@@ -1429,13 +1675,20 @@ pub fn vitals(
         if player.respawn <= 0.0 && !state.over() {
             respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             if rules.pvp {
-                if arena_spawns {
+                let near = |foe: bool| fighters.iter().filter(|f| (f.team != player.team) == foe).map(|f| f.at).collect::<Vec<Vec3>>();
+                if let Some(at) = crate::custom::play::spawn_spot(&rules, &state, &map, &player, &near(true), &near(false)) {
+                    transform.translation = at;
+                    fighters.push(crate::spawning::Fighter { team: player.team, at, firing: false });
+                    player.protect = 2.0;
+                } else if arena_spawns {
                     transform.translation = crate::spawning::position(&map, &statics, &nav, &solids, player.team, &fighters, &state, &mut spawn_history, now, &mut rng);
                     fighters.push(crate::spawning::Fighter { team: player.team, at: transform.translation, firing: false });
                     player.protect = 1.15;
                 } else {
                     let enemies: Vec<Vec3> = fighters.iter().filter(|fighter| fighter.team != player.team).map(|fighter| fighter.at).collect();
-                    transform.translation = if rules.domination {
+                    transform.translation = if rules.battle {
+                        crate::war::respawn_at(&map, &statics, &state, player.team.min(1), player.id, &enemies)
+                    } else if rules.domination {
                         crate::objective::domination_spawn(&map, &statics, player.team, player.id, &state.obj.points, &enemies)
                     } else {
                         safest_spawn(&map, player.team, &enemies)
@@ -1477,7 +1730,8 @@ pub fn respawn(
     if rules.loot {
         crate::loot::strip(content, player, arsenal);
     }
-    health.max = max_health(content, state, player);
+    crate::custom::play::equip(rules, state, content, player, arsenal);
+    health.max = crate::custom::health(rules, state, player.id, player.team, max_health(content, state, player));
     health.hp = health.max;
     transform.translation = spawn_point(map, player.id, rules.pvp.then_some(player.team));
     input.stance = stance::STAND;
@@ -1494,6 +1748,10 @@ pub fn base_centre(map: &GameMap, team: u8) -> Option<Vec2> {
 
 /// Is `at` inside the base of `team`'s enemies?
 pub fn in_enemy_base(map: &GameMap, team: u8, at: Vec3) -> bool {
+    // Everyone for themselves: there are no bases.
+    if team >= crate::custom::SOLO {
+        return false;
+    }
     let other = 1 - team.min(1);
     base_centre(map, other).is_some_and(|c| {
         let reach = map.team_spawns[other as usize].iter().map(|s| s.distance(c)).fold(0.0, f32::max) + BASE_RADIUS * 0.6;

@@ -45,7 +45,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 33;
+pub const PROTOCOL: u32 = 40;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -286,6 +286,8 @@ pub enum S2C {
     LobbySeat { epoch: u32, seat: Seat, role: JoinRole },
     Observers { epoch: u32, names: Vec<String> },
     ObserverGear { epoch: u32, frame: ObserverGear },
+    /// Forge: something was built, changed or taken away.
+    Forge { epoch: u32, change: crate::forge::Change },
 }
 
 /// One watched fighter's equipment at a snapshot timestamp.
@@ -324,7 +326,7 @@ mod kind {
     }
 }
 
-/// 18 bytes on the wire.
+/// 21 bytes on the wire.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct EntState {
     pub id: u32,
@@ -345,6 +347,9 @@ pub struct EntState {
     pub limbs: u8,
     /// Players: bit 0 = flashlight on, upper bits = optic zoom step.
     pub extra: u8,
+    /// Players: their team, and what they are about as (`forge::form`).
+    pub team: u8,
+    pub form: u8,
 }
 
 impl EntState {
@@ -362,7 +367,8 @@ impl EntState {
     fn apply_player(&self, player: &mut Player) {
         player.flags = self.flags;
         player.lost = self.limbs & 0x0f;
-        player.team = self.aux >> 6;
+        player.team = self.team;
+        player.form = self.form;
     }
 }
 
@@ -402,6 +408,7 @@ pub struct Private {
     /// The latest authority move of this player ([`Warp`]): its number and where to.
     pub warp: u16,
     pub warp_at: Vec3,
+    pub form: u8,
 }
 
 /// Position quantisation derived from the map size (about 1 cm on a 320 m map).
@@ -500,6 +507,9 @@ struct Departed {
     gear: u8,
     loadout: Option<crate::player::Loadout>,
     arsenal: Arsenal,
+    /// The horde: points and perks. The battlefield: supplies.
+    survivor: Option<crate::zombies::Survivor>,
+    funds: Option<u16>,
     left_at: f32,
 }
 
@@ -535,6 +545,19 @@ pub fn spectators_allowed(rules: &Rules) -> bool {
 }
 
 impl HostLink {
+    /// Is this guest (playing or watching) still here?
+    pub(crate) fn seated(&self, peer: &PeerId) -> bool {
+        self.peers.contains_key(peer) || self.observers.contains_key(peer)
+    }
+
+    pub(crate) fn everyone(&self) -> Vec<PeerId> {
+        self.peers.keys().chain(self.observers.keys()).copied().collect()
+    }
+
+    pub(crate) fn send_forge(&mut self, peer: PeerId, change: crate::forge::Change) {
+        self.host.send(peer, &S2C::Forge { epoch: self.epoch, change });
+    }
+
     /// Send a full snapshot on the next frame.
     pub fn resend_soon(&mut self) {
         self.send_timer = 0.0;
@@ -918,7 +941,7 @@ pub fn host_receive(
         if let Some((entity, player, _, _, arsenal, _)) = players.iter().find(|(_, player, ..)| player.id == orphan.id) {
             fx.write(FxEvent::notice(format!("{} LEFT", player.name)));
             if orphan.token != 0 {
-                link.departed.push(Departed::from_player(orphan.token, player, arsenal, now));
+                link.departed.push(Departed::from_player(orphan.token, player, arsenal, &state, now));
             }
             commands.entity(entity).despawn();
         }
@@ -1053,7 +1076,20 @@ pub fn host_receive(
                 }
                 if let Some(seat) = back.clone() {
                     let gear_count = content.gear.get(seat.gear as usize).map_or(0, |g| g.count);
+                    let (survivor, funds) = (seat.survivor.clone(), seat.funds);
                     commands.entity(entity).queue(move |mut entity: EntityWorldMut| seat.restore(&mut entity, gear_count));
+                    // What they had earned, on their feet.
+                    commands.queue(move |world: &mut World| {
+                        let Some(mut state) = world.get_resource_mut::<MatchState>() else { return };
+                        if let Some(old) = survivor {
+                            state.horde.survivors.retain(|s| s.id != id);
+                            state.horde.survivors.push(crate::zombies::Survivor { id, down: false, bleed: 0.0, revive: 0.0, out: false, self_revive: 0.0, ready: false, ..old });
+                        }
+                        if let Some(funds) = funds {
+                            state.war.funds.retain(|(who, _)| *who != id);
+                            state.war.funds.push((id, funds));
+                        }
+                    });
                 }
                 link.peers.insert(peer, id);
                 if token != 0 {
@@ -1163,7 +1199,7 @@ pub fn host_receive(
                     } else {
                         fx.write(FxEvent::notice(format!("{} LEFT", player.name)));
                         if token != 0 {
-                            link.departed.push(Departed::from_player(token, &player, arsenal, now));
+                            link.departed.push(Departed::from_player(token, &player, arsenal, &state, now));
                         }
                         commands.entity(entity).despawn();
                     }
@@ -1255,11 +1291,13 @@ pub fn host_send(
             yaw: pack_yaw(transform.rotation),
             pitch,
             hp: fraction(health),
-            aux: (arsenal.current & 0x3f) | (player.team << 6),
+            aux: arsenal.current & 0x3f,
             flags: player.flags,
             // Low four bits: limbs lost; high four: the cover facing (others see your back to the wall).
             limbs: player.lost | (input.cover & 0x0F) << 4,
             extra: (input.zoom_step.min(127) << 1) | u8::from(input.light),
+            team: player.team,
+            form: player.form,
         });
     }
     for (id, enemy, transform, health) in &enemies {
@@ -1275,6 +1313,8 @@ pub fn host_send(
             flags: enemy.pose,
             limbs: enemy.limbs,
             extra: enemy.melee_progress,
+            team: 0,
+            form: 0,
         });
     }
     for (id, shot, transform) in &shots {
@@ -1291,6 +1331,8 @@ pub fn host_send(
             flags: 0,
             limbs: 0,
             extra: 0,
+            team: 0,
+            form: 0,
         });
     }
     // Killstreak aircraft and sentries: their own look, and their team in `flags` (for their paint).
@@ -1307,16 +1349,18 @@ pub fn host_send(
             flags: craft.team,
             limbs: 0,
             extra: 0,
+            team: 0,
+            form: 0,
         });
     }
     // Loot: sub = what it is, aux = which gun or gear, a gun's seven parts packed three bits each into hp / limbs / flags.
     for (id, pickup, transform) in &pickups {
         let (sub, aux, packed) = crate::loot::encode(&pickup.loot);
-        entities.push(EntState { id: id.0, kind: kind::PICKUP, sub, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: packed as u8, aux, flags: (packed >> 16) as u8, limbs: (packed >> 8) as u8, extra: 0 });
+        entities.push(EntState { id: id.0, kind: kind::PICKUP, sub, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: packed as u8, aux, flags: (packed >> 16) as u8, limbs: (packed >> 8) as u8, extra: 0, team: 0, form: 0 });
     }
     // Mines travel as projectiles that never move.
     for (id, _, transform) in &mines {
-        entities.push(EntState { id: id.0, kind: kind::PROJECTILE, sub: ShotLook::Mine as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: 255, aux: 0, flags: 0, limbs: 0, extra: 0 });
+        entities.push(EntState { id: id.0, kind: kind::PROJECTILE, sub: ShotLook::Mine as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: 255, aux: 0, flags: 0, limbs: 0, extra: 0, team: 0, form: 0 });
     }
     if full {
         for (id, structure, transform, health) in &structures {
@@ -1332,15 +1376,23 @@ pub fn host_send(
                 flags: 0,
                 limbs: 0,
                 extra: 0,
+            team: 0,
+            form: 0,
             });
         }
         for (id, node, transform) in &ores {
             let left = ((node.amount / node.max.max(1.0)) * 255.0).ceil() as u8;
-            entities.push(EntState { id: id.0, kind: kind::ORE, sub: node.ore as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: left, aux: 0, flags: 0, limbs: 0, extra: 0 });
+            entities.push(EntState { id: id.0, kind: kind::ORE, sub: node.ore as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: left, aux: 0, flags: 0, limbs: 0, extra: 0, team: 0, form: 0 });
         }
     }
     let stamp = time.elapsed_secs();
-    link.host.broadcast_latest(&S2C::Snapshot(Snapshot { time: stamp, epoch: link.epoch, full, state: state.clone(), entities }));
+    let mut state_now = state.clone();
+    // A forged map is far too much to send twenty times a second: guests get it once, with the
+    // rules of the match; until then its name will do.
+    if let Some(forged) = state_now.lobby_rules.as_mut().and_then(|rules| rules.forge.as_mut()) {
+        *forged = Arc::new(oz_core::forge::ForgeMap { objects: Vec::new(), name: forged.name.clone(), ..**forged });
+    }
+    link.host.broadcast_latest(&S2C::Snapshot(Snapshot { time: stamp, epoch: link.epoch, full, state: state_now, entities }));
 
     if state.phase != Phase::Lobby && spectators_allowed(&rules) {
         let team_only = rules.horde || rules.bomb && state.phase == Phase::Live;
@@ -1382,6 +1434,7 @@ pub fn host_send(
                         perk: player.perk,
                         warp,
                         warp_at,
+                        form: player.form,
                     },
                 },
             );
@@ -1424,7 +1477,7 @@ pub fn client_receive(
     mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut pending: ResMut<PendingMatch>,
-    (map, mut observers): (Res<Map>, ResMut<ObserverList>),
+    (map, mut observers, mut forged): (Res<Map>, ResMut<ObserverList>, Option<ResMut<crate::forge::Forged>>),
 ) {
     let NetLink::Client(link) = &mut *net else {
         return;
@@ -1486,7 +1539,7 @@ pub fn client_receive(
             }
             ClientEvent::Message(S2C::Rules { epoch, rules: new }) if epoch == link.epoch => {
                 // Only settings that keep the same world; anything else comes as a relaunch.
-                if new.mode == rules.mode && new.recipe == rules.recipe && new != *rules {
+                if new.mode == rules.mode && new.recipe == rules.recipe && new.forge == rules.forge && new != *rules {
                     *rules = new;
                 }
             }
@@ -1534,7 +1587,8 @@ pub fn client_receive(
                             remote.push_look(snapshot.time, Look { flags: e.flags, pitch: e.pitch, aux: e.aux, limbs: e.limbs, extra: e.extra });
                         }
                         if let Some(mut player) = player {
-                            player.team = e.aux >> 6;
+                            player.team = e.team;
+                            player.form = e.form;
                             if let Some(entry) = snapshot.state.roster.iter().find(|r| r.id == player.id)
                                 && player.name != entry.name
                             {
@@ -1586,7 +1640,7 @@ pub fn client_receive(
                             };
                             let mut structure = Structure::new(e.sub as u16, None);
                             structure.shots = e.aux;
-                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid { half: crate::structures::oriented_half(def.half, yaw) })).id()
+                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid::new(crate::structures::oriented_half(def.half, yaw)))).id()
                         }
                         kind::PICKUP => {
                             let packed = e.hp as u32 | (e.limbs as u32) << 8 | (e.flags as u32) << 16;
@@ -1610,6 +1664,7 @@ pub fn client_receive(
                     *arsenal = private.arsenal;
                     player.respawn = private.respawn;
                     player.team = private.team;
+                    player.form = private.form;
                     player.gear_left = private.gear_left;
                     player.gear = private.gear;
                     player.streak = private.streak;
@@ -1630,6 +1685,11 @@ pub fn client_receive(
                             mover.last = private.warp_at;
                         }
                     }
+                }
+            }
+            ClientEvent::Message(S2C::Forge { epoch, change }) if epoch == link.epoch => {
+                if let Some(forged) = forged.as_mut() {
+                    forged.take(change);
                 }
             }
             ClientEvent::Message(S2C::Fx { epoch, effects }) if epoch == link.epoch => {
@@ -1818,7 +1878,7 @@ pub fn detect_warps(time: Res<Time>, mut players: Query<(&Transform, &mut Remote
 }
 
 impl Departed {
-    fn from_player(token: u64, player: &Player, arsenal: &Arsenal, now: f32) -> Self {
+    fn from_player(token: u64, player: &Player, arsenal: &Arsenal, state: &MatchState, now: f32) -> Self {
         Self {
             token,
             id: player.id,
@@ -1829,6 +1889,8 @@ impl Departed {
             gear: player.gear,
             loadout: player.loadout,
             arsenal: arsenal.clone(),
+            survivor: state.horde.survivor(player.id).cloned(),
+            funds: state.war.funds.iter().find(|(id, _)| *id == player.id).map(|(_, n)| *n),
             left_at: now,
         }
     }
@@ -1877,8 +1939,8 @@ mod tests {
 
     #[test]
     fn entity_state_is_compact() {
-        let state = EntState { id: 1, kind: 1, sub: 2, pos: [1, 2, 3], yaw: 4, pitch: -3, hp: 5, aux: 6, flags: 7, limbs: 9, extra: 1 };
-        assert_eq!(bincode::serialize(&state).unwrap().len(), 19);
+        let state = EntState { id: 1, kind: 1, sub: 2, pos: [1, 2, 3], yaw: 4, pitch: -3, hp: 5, aux: 6, flags: 7, limbs: 9, extra: 1, team: 3, form: 1 };
+        assert_eq!(bincode::serialize(&state).unwrap().len(), 21);
     }
 
     #[test]

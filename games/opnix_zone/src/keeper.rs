@@ -1,61 +1,59 @@
-//! Goes back and forth between the shelf and the games, each a process of its own.
+//! Watches over the program with the window, and opens it again should a game crash.
 
 use crate::{
     games::GAMES,
-    order::{SHELF, STOPPED},
+    order::{SHELF, STOPPED, game_named},
 };
-use std::process::{Command, ExitStatus};
-
-/// The shelf tells which game was picked by its exit code, counted from here.
-const PICKED: u8 = 40;
-
-pub fn code_for(game: usize) -> u8 {
-    PICKED + game as u8
-}
-
-fn picked(code: Option<i32>) -> Option<usize> {
-    let game = usize::try_from(code? - PICKED as i32).ok()?;
-    (game < GAMES.len()).then_some(game)
-}
+use std::{
+    env, fs,
+    path::Path,
+    process::{Command, ExitStatus},
+};
 
 pub fn keep() -> i32 {
+    // The shelf and the games write here which of them has the window.
+    let note = env::temp_dir().join(format!("opnix-zone-{}.txt", std::process::id()));
+    let code = watch(&note);
+    let _ = fs::remove_file(&note);
+    code
+}
+
+fn watch(note: &Path) -> i32 {
     let mut stopped: Option<usize> = None;
     loop {
-        let mut shelf = vec![SHELF];
-        if let Some(game) = stopped.take() {
-            shelf.extend([STOPPED, GAMES[game].id]);
-        }
-        let status = match start(&shelf) {
+        let _ = fs::remove_file(note);
+        let status = match start(stopped, note) {
             Ok(status) => status,
             Err(error) => {
                 eprintln!("Could not start: {error}");
                 return 1;
             }
         };
-        let Some(game) = picked(status.code()) else {
-            if !status.success() {
-                eprintln!("The game shelf stopped ({status}). A game can also be started directly:\n\n{}", crate::order::help());
-                return 1;
-            }
+        if status.success() {
             return 0;
-        };
-        match start(&[GAMES[game].id]) {
-            Ok(status) if status.success() => {}
-            Ok(status) => {
-                eprintln!("{} stopped ({status}).", GAMES[game].title);
-                stopped = Some(game);
-            }
-            Err(error) => {
-                eprintln!("Could not start {}: {error}", GAMES[game].title);
-                stopped = Some(game);
-            }
         }
+        stopped = playing(&fs::read_to_string(note).unwrap_or_default());
+        let Some(game) = stopped else {
+            eprintln!("The game shelf stopped ({status}). A game can also be started directly:\n\n{}", crate::order::help());
+            return 1;
+        };
+        eprintln!("{} stopped ({status}).", GAMES[game].title);
     }
 }
 
-/// Runs this same program as something else until it is done.
-fn start(args: &[&str]) -> std::io::Result<ExitStatus> {
-    Command::new(std::env::current_exe()?).args(args).env(oz_core::launcher::LAUNCHED, "1").status()
+/// The game in the note; none while the shelf itself had the window.
+fn playing(note: &str) -> Option<usize> {
+    game_named(note).filter(|_| !note.is_empty())
+}
+
+/// Runs this same program as the shelf until it is done.
+fn start(stopped: Option<usize>, note: &Path) -> std::io::Result<ExitStatus> {
+    let mut program = Command::new(env::current_exe()?);
+    program.arg(SHELF).env(oz_shell::frame::NOTE, note);
+    if let Some(game) = stopped {
+        program.args([STOPPED, GAMES[game].id]);
+    }
+    program.status()
 }
 
 #[cfg(test)]
@@ -63,13 +61,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exit_codes_say_which_game_and_nothing_else_does() {
-        for game in 0..GAMES.len() {
-            assert_eq!(picked(Some(code_for(game) as i32)), Some(game));
+    fn the_note_says_which_game_stopped_and_the_shelf_is_none() {
+        for (i, game) in GAMES.iter().enumerate() {
+            assert_eq!(playing(game.id), Some(i));
         }
-        // Quit, a panic, a signal, a Windows crash, and one past the last game.
-        for code in [Some(0), Some(1), Some(101), None, Some(-1_073_741_819), Some(code_for(GAMES.len()) as i32)] {
-            assert_eq!(picked(code), None, "{code:?}");
-        }
+        assert_eq!(playing(""), None);
+        assert_eq!(playing("half a no"), None);
     }
 }

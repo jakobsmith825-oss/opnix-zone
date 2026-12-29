@@ -111,7 +111,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story mode", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Puzzles for odd machines", Act::Go(Screen::Puzzles), PLATE), ("Online lobby", Act::Go(Screen::Online), PLATE), ("Creative mode: every part", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story mode", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Puzzles for odd machines", Act::Go(Screen::Puzzles), PLATE), ("Online lobby", Act::Go(Screen::Online), PLATE), ("Creative mode: every part", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (way_out(), Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -595,6 +595,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             big(p, Act::Go(Screen::Handbook), "How to build", DIM);
             big(p, Act::Go(Screen::Settings), "Settings", DIM);
             big(p, Act::Go(Screen::Title), "Main menu", DIM);
+            if oz_shell::launched() { big(p, Act::Ask("Leave the game?", Box::new(Act::Quit)), way_out(), DIM); }
         }
         Screen::Results => {
             let Some(r) = &g.result else { return };
@@ -717,6 +718,11 @@ pub fn roll(game: Res<Game>, time: Res<Time>, pads: Query<&Gamepad>, mut lists: 
 /// What a screen is called, and the way out of it.
 fn title(p: &mut Pen, t: &str) {
     p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(40.0), ..default() }, (), |p| { p.text(t, 32.0, INK); p.press(Act::Back, "Back", DIM); });
+}
+
+/// What leaving is called: with a shelf behind the game, it leads there.
+fn way_out() -> &'static str {
+    if oz_shell::launched() { "Back to all games" } else { "Quit" }
 }
 
 fn big(p: &mut Pen, act: Act, word: &str, colour: Color) {

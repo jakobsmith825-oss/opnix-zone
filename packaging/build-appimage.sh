@@ -14,9 +14,10 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-opnix_zone iron_town ember_atoll slipstone gapworks}")
+GAMES=("${@:-opnix_zone iron_town slipstone reflex ledge starbreak gapworks}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
+BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
 
 RUNTIME=target/appimage/runtime-x86_64
 if [ ! -s "$RUNTIME" ]; then
@@ -28,9 +29,11 @@ for game in "${GAMES[@]}"; do
     # (Servers: "AppImage iron_town server ...", which the program does itself.)
     opnix_zone)  title="Opnix Zone";  name=OpnixZone;  server="";           blurb="Every Opnix Zone game in one program" ;;
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
-    ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
     # (No server: rooms are hosted from inside the game.)
     slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
+    reflex)      title="REFLEX";      name=Reflex;     server="";           blurb="Turn their light back on eighteen keepers, first person, alone or together" ;;
+    ledge)       title="LEDGE";       name=Ledge;      server="";           blurb="Late for work over the roofs, first person, up to eight players" ;;
+    starbreak)   title="STARBREAK";   name=Starbreak;  server="";           blurb="Ten skies and ten bosses, third person, up to four pilots" ;;
     gapworks)    title="Gapworks";    name=Gapworks;   server="";           blurb="Build machines from bricks and drive them over the gap, alone or with friends" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
@@ -38,10 +41,10 @@ for game in "${GAMES[@]}"; do
     # Only the sonames of ALSA / udev / wayland are linked; the player's own copies load at run time.
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-Wl,--allow-shlib-undefined" \
       cargo zigbuild --locked --release --target x86_64-unknown-linux-gnu.2.31 -p "$game" --bins
-    bin=target/x86_64-unknown-linux-gnu/release
+    bin=$BUILT/x86_64-unknown-linux-gnu/release
   else
     cargo build --locked --release -p "$game" --bins
-    bin=target/release
+    bin=$BUILT/release
   fi
   dir="target/appimage/$name.AppDir"
   rm -rf "$dir"; mkdir -p "$dir/usr/bin"

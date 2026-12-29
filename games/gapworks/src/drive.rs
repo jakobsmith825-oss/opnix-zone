@@ -7,13 +7,12 @@ use crate::{
     hud, lobby, maker::OWN, maker_view, panels, save::{self, Settings}, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots, table, tags, ui,
 };
 use bevy::{
-    app::AppExit,
     post_process::dof::DepthOfField,
-    input::{InputSystems, gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest}, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
+    input::{gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest}, keyboard::{Key, KeyboardInput}, mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit}},
     pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
     ui::{CalculatedClip, UiSystems},
-    window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
+    window::{PresentMode, PrimaryWindow},
 };
 use oz_brick::{control::{Ctl, Pad}, level::Place};
 use oz_input::bind::Bind;
@@ -85,7 +84,7 @@ pub fn plugin(app: &mut App) {
     app.insert_resource(game).init_resource::<table::Tints>().init_resource::<panels::Icons>()
         .insert_resource(View { pad: false, help: false, pretty: true, bench: Orbit { yaw: -0.5, pitch: 0.62, far: 38.0, focus: vec3(1.0, 1.0, 0.0) }, drive: Orbit { yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO }, make: Orbit { yaw: -0.45, pitch: 0.55, far: 95.0, focus: vec3(8.0, 0.0, 0.0) }, set: None, room: 1.0, lift: 0.0, pointer: Vec2::ZERO, cover: 1.0, waited: 0.0, scene: "Gapworks".into(), way: 0, nose: Vec3::X, turned: 0, lens: String::new() })
         .add_systems(Startup, (crate::font::install, tags::setup))
-        .add_systems(PreUpdate, (stick_pointer, hop).chain().after(InputSystems).before(UiSystems::Focus))
+        .add_systems(PreUpdate, (stick_pointer, hop).chain().after(oz_shell::Deaf).before(UiSystems::Focus))
         .add_systems(PostUpdate, fresh.before(TransformSystems::Propagate))
         .add_systems(Update, (tags::curtain, tags::counter, lobby::tick, picture, outlines))
         .add_systems(Update, (press, keys, point, maker_view::point, drive, dress_set, table::draw, maker_view::draw, look, tags::draw, tags::shouts, hud::draw, hud::tick, panels::draw, ui::glow, panels::roll, window).chain());
@@ -131,14 +130,14 @@ fn press(mut game: ResMut<Game>, all: Query<(&Interaction, &ui::Does), Changed<I
     }
 }
 
-fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut typed: MessageReader<KeyboardInput>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut exit: MessageWriter<AppExit>) {
+fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, pads: Query<&Gamepad>, mut typed: MessageReader<KeyboardInput>, mut window: Single<&mut Window, With<PrimaryWindow>>, mut leave: MessageWriter<oz_shell::Leave>) {
     let hit = |k: KeyCode| keys.just_pressed(k);
     let pad = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
-    if game.quit { exit.write(AppExit::Success); }
+    if game.quit { game.quit = false; leave.write(oz_shell::Leave::Home); return }
     if hit(KeyCode::F11) { game.settings.fullscreen = !game.settings.fullscreen }
     if hit(KeyCode::F12) { return game.act(Act::Dev(Dev::Panel)) }
     if hit(KeyCode::F2) { v.pretty = !v.pretty; v.set = None }
-    let want = if game.settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
+    let want = oz_shell::frame::mode(game.settings.fullscreen);
     if window.mode != want { window.mode = want }
     // Waiting for a key: whatever comes next is the answer.
     if game.listen.is_some() || game.bind.is_some() {
@@ -514,12 +513,12 @@ fn next_spot(from: Vec2, way: Vec2, spots: &[Vec2]) -> Option<Vec2> {
     spots.iter().filter_map(|p| cost(p).map(|c| (c, *p))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 
-fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>, pads: Query<&Gamepad>, panels: Query<&Interaction>, ready: Res<scene::Ready>, mut eye: Query<(&mut Transform, Option<&mut DepthOfField>), With<Camera3d>>) {
+fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, motion: Res<AccumulatedMouseMotion>, wheel: Res<AccumulatedMouseScroll>, pads: Query<&Gamepad>, panels: Query<&Interaction>, ready: Res<scene::Ready>, shell: Res<oz_shell::curtain::Curtain>, mut eye: Query<(&mut Transform, Option<&mut DepthOfField>), With<Camera3d>>) {
     let dt = time.delta_secs();
     if v.cover > 0.0 {
         // Long enough for the new set to ask for its shaders, and never for ever.
         v.waited += dt;
-        if v.waited > 0.25 && ready.calm() > 3 || v.waited > 8.0 { v.cover = (v.cover - dt.min(0.05) * 3.5).max(0.0) }
+        if v.waited > 0.25 && ready.calm() > 3 || v.waited > 8.0 { v.cover = if shell.open() { (v.cover - dt.min(0.05) * 3.5).max(0.0) } else { 0.0 } }
     }
     let table = v.set == Some(Set::Table);
     let make = v.making();

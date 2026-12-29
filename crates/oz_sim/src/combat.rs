@@ -9,15 +9,26 @@ use crate::{
     structures::Structure,
 };
 use bevy::prelude::*;
-use oz_core::{content::ShotLook, synth::Sfx};
+use oz_core::{collide::Aabb, content::ShotLook, synth::Sfx};
 
-/// Axis-aligned collision box standing on the entity's origin (its base sits at `translation.y`).
+/// A collision box standing on the entity's origin (its base sits at `translation.y`).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Solid {
     pub half: Vec3,
+    /// Turned about the vertical (as [`Aabb::yaw`]): the shut doors of a map whose walls bend.
+    pub yaw: f32,
 }
 
 impl Solid {
+    /// One square to the world.
+    pub fn new(half: Vec3) -> Self {
+        Self { half, yaw: 0.0 }
+    }
+
+    pub fn aabb(&self, transform: &Transform) -> Aabb {
+        Aabb { center: self.center(transform), half: self.half, yaw: self.yaw }
+    }
+
     pub fn center(&self, transform: &Transform) -> Vec3 {
         transform.translation + Vec3::Y * self.half.y
     }
@@ -42,6 +53,18 @@ impl Hit {
     pub fn plain(target: Entity, amount: f32, by: Option<u8>) -> Self {
         Self { target, amount, by, frost: 0.0, venom: 0.0, arc: 0.0, scavenge: 0.0, repair: 0.0 }
     }
+}
+
+/// An explosion, for what is neither a player nor an enemy: field works and vehicles.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Burst {
+    pub at: Vec3,
+    pub radius: f32,
+    pub damage: f32,
+    /// Who set it off (255: nobody), and their team.
+    pub by: u8,
+    pub team: u8,
+    pub look: ShotLook,
 }
 
 #[derive(Clone, Copy)]
@@ -183,6 +206,21 @@ pub fn ray_box(origin: Vec3, dir: Vec3, center: Vec3, half: Vec3, max: f32) -> O
     Some(lo)
 }
 
+/// Everything that stands in a bullet's way besides the map itself: structures, doors, loose
+/// props, and the doors of a horde map nobody has paid for. (Not the boards on its windows:
+/// there are gaps to shoot through.)
+pub type Barriers = Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>, With<crate::war::vehicle::VehicleBody>)>;
+
+/// Could a shot from `a` reach `b`? Nothing solid in between: no wall, no rock, no shut door.
+/// Every bot, sentry and drone asks this before it takes someone for a target.
+pub fn clear_shot<F: bevy::ecs::query::QueryFilter>(map: &crate::session::Map, statics: &oz_core::collide::StaticWorld, solids: &Query<(&Transform, &Solid), F>, a: Vec3, b: Vec3) -> bool {
+    let to = b - a;
+    let distance = to.length();
+    // The margin is a rounding error's worth: any more, and someone pressed up against the
+    // far side of a wall counts as standing in front of it.
+    distance < 0.05 || crate::weapons::obstruction(map, statics, solids, a, to / distance, distance) >= distance - 0.05
+}
+
 /// A simulated shot: rockets from players, acid and bolts from enemies.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Projectile {
@@ -211,6 +249,21 @@ pub enum Impact {
     Flash { radius: f32, seconds: f32 },
     /// Becomes a proximity mine where it lands.
     Mine { damage: f32, radius: f32 },
+    /// Burning jelly: a pool of fire where it lands.
+    Burn { damage: f32, radius: f32, seconds: f32 },
+}
+
+impl Projectile {
+    /// The same shot with a blast `scale` times as strong.
+    pub fn stronger(mut self, scale: f32) -> Self {
+        if self.splash > 0.0 {
+            self.damage *= scale;
+        }
+        if let Impact::Mine { damage, .. } = &mut self.effect {
+            *damage *= scale;
+        }
+        self
+    }
 }
 
 /// Thrown grenades and canisters bounce and roll until their fuse runs out instead of
@@ -240,6 +293,17 @@ pub fn bounce_step(map: &oz_core::worldgen::World, statics: &oz_core::collide::S
             }
             to = hit + normal * RADIUS;
         }
+    }
+    // Off a cliff as off a wall.
+    if map.cliff_stops(at.xz(), to.xz(), to.y + 1.2) {
+        let out = map.out_of_rock(to.xz());
+        let out = Vec3::new(out.x, 0.0, out.y);
+        let into = shot.velocity.dot(out);
+        if into < 0.0 {
+            shot.velocity -= out * into * 1.45;
+            shot.velocity *= 0.6;
+        }
+        to = Vec3::new(at.x, to.y, at.z);
     }
     // The ground (terrain, or a floor or roof under it).
     let ground = map.height(to.x, to.z).max(statics.support(to.x, to.z, to.y + 0.3)) + RADIUS;
@@ -358,11 +422,11 @@ pub fn blast_players<F: bevy::ecs::query::QueryFilter>(
         let distance = (target.translation + Vec3::Y).distance(at);
         // Indoors is safe from what falls out of the sky (the roof takes it).
         let roofed = from_above && at.y > target.translation.y + 2.0 && statics.raycast(target.translation + Vec3::Y * 1.7, Vec3::Y, 60.0).is_some();
-        if player.team != team && Some(player.id) != skip && distance < radius && !roofed && !sheltered(statics, at, target.translation) {
+        if crate::custom::foes(state, team, player.team) && player.id != owner && Some(player.id) != skip && distance < radius && !roofed && !sheltered(statics, at, target.translation) {
             let amount = blast_damage(damage, radius, distance) * blast_scale(content, &player);
             player.last_hit = crate::player::part::BLAST;
             // A big blast tears a leg off anyone it does not kill outright.
-            if amount > 60.0 {
+            if amount > 60.0 && player.protect <= 0.0 && crate::war::crew::exposed(state, player.id) {
                 let leg = if player.id % 2 == 0 { crate::player::part::LEFT_LEG } else { crate::player::part::RIGHT_LEG };
                 crate::player::wound_limb(&mut player, leg, 999.0, owner, fx);
             }
@@ -402,9 +466,9 @@ pub fn fly_projectiles(
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
     mut structures: Query<(&Transform, &Solid, &mut Health), (With<Structure>, Without<Projectile>, Without<Player>)>,
     bots: Query<(Entity, &Transform, &crate::player::PlayerInput), (With<crate::bots::Bot>, Without<Projectile>)>,
-    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
+    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>, With<crate::war::vehicle::VehicleBody>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
     mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
+    (mut fx, mut bursts): (MessageWriter<FxEvent>, MessageWriter<Burst>),
 ) {
     let dt = sim_dt(&time);
     let core = map.ground(map.core.x, map.core.y) + Vec3::Y * 1.5;
@@ -435,7 +499,7 @@ pub fn fly_projectiles(
             wall = d;
         }
         for (transform, solid) in &props {
-            if let Some(d) = ray_box(from, dir, solid.center(transform), solid.half, wall) {
+            if let Some((d, _)) = solid.aabb(transform).ray(from, dir, wall) {
                 wall = wall.min(d);
             }
         }
@@ -459,13 +523,14 @@ pub fn fly_projectiles(
                 // Direct hit, or caught in the blast when it lands.
                 let name = state.roster.iter().find(|r| r.id == owner).map_or(String::new(), |r| r.name.clone());
                 let direct = players.iter()
-                    .filter(|(_, health, player)| player.team != shot.team && health.alive())
+                    .filter(|(_, health, player)| crate::custom::foes(&state, shot.team, player.team) && player.id != owner && health.alive())
                     .filter_map(|(target, _, player)| {
                         // The body, and the head on top of it (a flat throw at eye height
-                        // would otherwise pass over the body's sphere).
+                        // would otherwise pass over the body's sphere, a low one under it).
                         let body = ray_sphere(from, dir, target.translation + Vec3::Y, 0.6);
                         let head = ray_sphere(from, dir, target.translation + Vec3::Y * 1.6, 0.3);
-                        body.into_iter().chain(head).filter(|distance| *distance <= wall)
+                        let legs = ray_sphere(from, dir, target.translation + Vec3::Y * 0.35, 0.35);
+                        body.into_iter().chain(head).chain(legs).filter(|distance| *distance <= wall)
                             .min_by(|a, b| a.total_cmp(b))
                             .map(|distance| (player.id, distance))
                     })
@@ -494,7 +559,7 @@ pub fn fly_projectiles(
             }
             if impact.is_none() {
                 for (target, solid, mut health) in &mut structures {
-                    if ray_box(from, dir, solid.center(target), solid.half, length).is_some() {
+                    if solid.aabb(target).ray(from, dir, length).is_some() {
                         health.hp -= shot.damage;
                         impact = Some(to);
                         break;
@@ -513,6 +578,9 @@ pub fn fly_projectiles(
             continue;
         };
         commands.entity(entity).despawn();
+        if harmful && rules.battle {
+            bursts.write(Burst { at, radius: shot.splash.max(0.5), damage: shot.damage, by: shot.owner.unwrap_or(255), team: shot.team, look: shot.look });
+        }
         match shot.effect {
             Impact::Blast if shot.splash > 0.0 => {
                 fx.write(FxEvent::Explosion { at, radius: shot.splash });
@@ -540,6 +608,12 @@ pub fn fly_projectiles(
                     }
                 }
             }
+            Impact::Burn { damage, radius, seconds } => {
+                let ground = map.height(at.x, at.z).max(statics.support(at.x, at.z, at.y + 0.5));
+                let at = Vec3::new(at.x, ground.max(at.y - 2.0) + 0.3, at.z);
+                state.fires.push(crate::fire::FirePatch::pool(at, radius, seconds, damage, shot.owner.unwrap_or(255), shot.team));
+                fx.write(FxEvent::Explosion { at, radius: radius * 0.8 });
+            }
             Impact::Mine { damage, radius } => {
                 let ground = map.height(at.x, at.z).max(statics.support(at.x, at.z, at.y + 0.3));
                 let mine = Mine { owner: shot.owner.unwrap_or(255), team: shot.team, damage, radius, arm: 1.2, life: 120.0 };
@@ -562,7 +636,7 @@ pub fn run_mines(
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
     mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
+    (mut fx, mut bursts): (MessageWriter<FxEvent>, MessageWriter<Burst>),
 ) {
     let dt = sim_dt(&time);
     for (entity, transform, mut mine) in &mut mines {
@@ -577,12 +651,14 @@ pub fn run_mines(
         }
         let at = transform.translation + Vec3::Y * 0.3;
         let player_near = players.iter().any(|(t, h, p)| p.team != mine.team && h.alive() && t.translation.distance(transform.translation) < 2.2);
-        let enemy_near = grid.nearest(at, 1.6, None).is_some();
+        let enemy_near = grid.nearest(at, 1.6, None).is_some()
+            || state.war.vehicles.iter().any(|v| v.team != mine.team && v.hp > 0.0 && v.crewed() && v.solid().closest(at).distance(at) < 1.2);
         if !player_near && !enemy_near {
             continue;
         }
         commands.entity(entity).despawn();
         fx.write(FxEvent::Explosion { at, radius: mine.radius });
+        bursts.write(Burst { at, radius: mine.radius, damage: mine.damage, by: mine.owner, team: mine.team, look: ShotLook::Mine });
         splash(&grid, &mut hits, at, mine.radius, mine.damage, Some(mine.owner), None);
         blast_players(&statics, &content, &mut state, &mut fx, &mut players, at, mine.radius, mine.damage, mine.team, mine.owner, None, false);
     }

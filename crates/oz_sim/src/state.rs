@@ -103,9 +103,30 @@ pub struct Rules {
     /// helicopter, round after round (see `extraction`). Set together with `hunt`.
     #[serde(default)]
     pub extract: bool,
+    /// Battlefield: a very large map, big teams, five wide points, field works, vehicles and
+    /// supplies to spend (see `war`). Set together with `domination`.
+    #[serde(default)]
+    pub battle: bool,
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
+    /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
+    /// its objects: see `net::host_send`.)
+    #[serde(default)]
+    pub forge: Option<std::sync::Arc<oz_core::forge::ForgeMap>>,
+    /// Forge: everyone builds, nobody fights (see [`crate::forge`]).
+    #[serde(default)]
+    pub forging: bool,
+    /// A custom game (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: Option<crate::custom::Variant>,
+}
+
+impl Rules {
+    /// Can this mode be played on a forged map?
+    pub fn takes_forge(&self) -> bool {
+        self.pvp && !self.battle && !self.hunt && !self.ranked && !self.extract
+    }
 }
 
 /// The replicated heart of a match. Small enough to send with every snapshot.
@@ -149,6 +170,12 @@ pub struct MatchState {
     /// Seconds each team's electronics stay jammed by the other team's EMP: no radar, no minimap.
     #[serde(default)]
     pub emp: [f32; 2],
+    /// Seconds each team's radar stays blind under the other team's counter UAV (the map still works).
+    #[serde(default)]
+    pub jam: [f32; 2],
+    /// A tactical nuke counting down.
+    #[serde(default)]
+    pub nuke: Option<crate::killstreak::Nuke>,
     /// Operators with a drone missile in flight.
     pub missile_guidance: Vec<u8>,
     /// The weather right now (it can change mid-match).
@@ -195,6 +222,12 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: crate::custom::CustomState,
+    /// Battlefield: works, vehicles, supplies (see `war`).
+    #[serde(default)]
+    pub war: crate::war::WarState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -306,8 +339,26 @@ pub enum PlayerCommand {
     TargetAirstrike { at: Vec2, direction: Vec2 },
     /// Open the supply crate selected when Use was pressed.
     Resupply(u32),
+    /// Battlefield: build, buy, get in or out, choose where to deploy (see `war`).
+    War(crate::war::WarOrder),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
+    /// Host only: custom games and forged maps.
+    Custom(CustomOrder),
+    /// Forge: build something.
+    Forge(crate::forge::ForgeOrder),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CustomOrder {
+    /// In the lobby: play these rules.
+    Variant(crate::custom::Variant),
+    /// In the lobby: play on this forged map (`None`: back to the game's own maps).
+    Map(Option<oz_core::forge::ForgeMap>),
+    /// From the lobby into Forge, with the map that is picked.
+    Edit,
+    /// From Forge to the lobby, to play on what was built.
+    Play,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,6 +437,8 @@ pub enum FxEvent {
         head: bool,
         blast: bool,
     },
+    /// The nuke went off; nobody but `team` is left.
+    Nuke { team: u8 },
     /// `player` reached a killstreak and earned `reward` (see `killstreak::reward`).
     Streak {
         player: u8,
