@@ -479,13 +479,16 @@ fn apply_settings(
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut cameras: Query<(&mut crate::retro::Retro, &mut Camera, Option<&bevy::core_pipeline::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
 ) {
+    // The longest menu has to fit in the shortest window.
+    let tall = windows.single().map_or(1080.0, |w| w.height());
+    let size = settings.ui_scale * (tall / 800.0).clamp(0.5, 1.0);
+    if scale.0 != size {
+        scale.0 = size;
+    }
     // Also when a world camera is made, so it takes its glow.
     let fresh = cameras.iter_mut().any(|(retro, ..)| bevy::ecs::change_detection::DetectChanges::is_added(&retro));
     if !settings.is_changed() && !worth.is_changed() && !fresh {
         return;
-    }
-    if scale.0 != settings.ui_scale {
-        scale.0 = settings.ui_scale;
     }
     if let Ok(mut window) = windows.single_mut() {
         let mode = if settings.fullscreen { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };

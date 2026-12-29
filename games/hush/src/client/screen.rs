@@ -49,6 +49,13 @@ pub struct Sheet {
     hurts: Vec<(f32, f32, f32)>,
 }
 
+impl Sheet {
+    /// Whether the large words of the moment are there, so that nothing else is to be.
+    fn under_words(&self, x: i32, y: i32) -> bool {
+        self.banner.is_some() && (x - self.c.w / 2).abs() < 130 && (y - self.c.h / 5).abs() < 44
+    }
+}
+
 /// Somebody has pointed at something.
 struct Pointed {
     who: u8,
@@ -255,7 +262,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
                 }
             }
         }
-        if !lord && sees && (foe.life < foe.max || locked || foe.great && foe.awake()) && foe.at.distance(game.body.at) < 15.0 && let Some((x, y)) = place(head) {
+        if !lord && sees && (foe.life < foe.max || locked || foe.great && foe.awake()) && foe.at.distance(game.body.at) < 15.0 && let Some((x, y)) = place(head) && !s.under_words(x as i32, y as i32) {
             let (x, y) = (x as i32, y as i32 + 2);
             let half = if foe.great { 24 } else { 14 };
             if foe.great {
@@ -307,8 +314,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
         } else {
             let k = (1.15 - gap / 40.0).clamp(0.35, 1.0);
             // Not through the large words, while there are any.
-            let words = s.banner.is_some() && (x - s.c.w / 2).abs() < 130 && (y - s.c.h / 5).abs() < 44;
-            if words {
+            if s.under_words(x, y) {
                 continue;
             }
             s.c.centred(x, y - 8, 1, fade(FRIEND, k), &o.save.name);
