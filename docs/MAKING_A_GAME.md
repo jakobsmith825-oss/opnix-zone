@@ -67,6 +67,8 @@ Put this in a `pub fn run()` in the library (`client.rs`), with a `main.rs` that
 A game without `ClientPlugin` starts from `oz_shell::frame::plugins(oz_shell::window("Title"), default())`
 and `oz_shell::ShellPlugin` instead of `DefaultPlugins`, leaves with `oz_shell::Leave::Home`, and
 takes name, volume and window from `oz_shell::Shared` (see `slipstone::app` and `slipstone::save`).
+With `oz_engine`, `start::EnginePlugin` brings the window and the shell; the rest is the same (see
+`hush::client`, whose `cover` holds what it shows of itself on the shelf).
 
 ## 5. Put it on the shelf
 

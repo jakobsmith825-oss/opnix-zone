@@ -5,6 +5,7 @@
 //! authoritative simulation, the client, and any future tooling.
 //!
 //! * [`rng`], [`noise`] - deterministic randomness.
+//! * [`body`] - what creatures are built like.
 //! * [`collide`] - static collision boxes for walls, floors and props.
 //! * [`model`] - block models: every visual asset is a list of painted primitives.
 //! * [`robot`] - the robot with a television for a head.
@@ -23,6 +24,7 @@
 
 
 pub mod arsenal;
+pub mod body;
 pub mod collide;
 pub mod content;
 pub mod economy;

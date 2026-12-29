@@ -72,6 +72,7 @@ pub mod punch;
 pub mod reconnect;
 pub mod retro;
 pub mod scene;
+pub mod sky;
 pub mod settings;
 pub mod share_ui;
 pub mod shop_ui;
@@ -139,7 +140,7 @@ impl Plugin for ClientPlugin {
             cover::CoverPlugin,
             (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
             (view::ViewPlugin, pace::PacePlugin),
-            (scene::ScenePlugin, statics::StaticsPlugin, lod::LodPlugin, lighting::LightingPlugin),
+            (scene::ScenePlugin, sky::SkyPlugin, statics::StaticsPlugin, lod::LodPlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
             fx::FxPlugin,
             ui::UiKitPlugin,

@@ -791,6 +791,11 @@ fn sfx_seed(sfx: Sfx) -> u64 {
     hasher.finish()
 }
 
+/// Left and right by turns, as a file that anything can play.
+pub fn stereo_wav(samples: &[f32], rate: u32) -> Vec<u8> {
+    pcm_wav(samples, rate, 2)
+}
+
 fn pcm_wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut bytes = Vec::with_capacity(44 + data_len as usize);

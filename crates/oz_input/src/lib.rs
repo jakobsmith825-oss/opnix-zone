@@ -10,10 +10,13 @@
 //! * [`device`] - which device is in use, without flickering between two.
 //! * [`actions`] - a whole action map (two keys and a pad button per action), rebindable and saved.
 //! * [`rumble`] - short pulses, scaled by the player's setting.
+//! * [`hands`] - all of it gathered once a frame into one resource, for a game that would rather
+//!   ask one place. It also hears a press once when a pad types keys as well (Steam's desktop layout).
 
 pub mod actions;
 pub mod bind;
 pub mod device;
+pub mod hands;
 pub mod nav;
 pub mod pad;
 pub mod rumble;

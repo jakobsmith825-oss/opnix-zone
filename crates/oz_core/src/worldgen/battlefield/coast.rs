@@ -1,6 +1,7 @@
 //! The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
 //!
-//! The sea is to the north, mountains close in the other three sides. A lake in the south
+//! It is an island (see [`super::shore`]): long shallows to the north, beaches and high bluffs on
+//! the other three sides. A lake in the south
 //! feeds two rivers, which run north either side of a city of skyscrapers and out past a
 //! harbour. West of them lie a farm and a suburb, east of them a railway yard and a factory,
 //! and the radio station looks down on all of it from a hill in the south. The two
@@ -13,7 +14,7 @@
 use super::*;
 use crate::worldgen::{Biome, Theme, Weather, WorldRecipe};
 
-pub const HALF_EXTENT: f32 = 740.0;
+pub const HALF_EXTENT: f32 = 880.0;
 pub const ARENA: f32 = 700.0;
 const SEED: u64 = 0xC0A5_7A11;
 /// The objectives, A to G.
@@ -97,10 +98,21 @@ fn river_distance(p: Vec2) -> f32 {
     (stream - wide).min(p.distance(LAKE.0) - LAKE.1 + 9.0).max(0.0)
 }
 
+/// The long cape past the end of the north coast.
+fn north_east(p: Vec2) -> f32 {
+    260.0 * smooth((p.x - 600.0) / 60.0) * smooth((-p.y - 380.0) / 50.0)
+}
+
 /// How far out to sea a spot is (negative on land).
-fn out_to_sea(p: Vec2) -> f32 {
-    let shore = -486.0 + 13.0 * noise::fbm(SEED ^ 6, p.x * 0.013, 3.7, 3) * smooth((p.x.abs() - 110.0) / 60.0);
-    shore - p.y
+pub(super) fn out_to_sea(p: Vec2) -> f32 {
+    // (Straight along the harbour's quays; on either side of it a head runs out, so the harbour
+    // lies in a bay, and beyond them it falls back toward the corners.)
+    let wild = smooth((p.x.abs() - 125.0) / 70.0);
+    let head = |at: f32, wide: f32, far: f32| far * (-((p.x - at) / wide).powi(2)).exp();
+    let heads = head(-318.0, 52.0, 168.0) + head(-262.0, 60.0, 50.0) + head(292.0, 74.0, 84.0) + head(404.0, 40.0, 126.0);
+    let shore = -486.0 + wild * (22.0 * noise::fbm(SEED ^ 6, p.x * 0.013, p.y * 0.006, 3) - heads) + 58.0 * smooth((p.x.abs() - 470.0) / 130.0);
+    // (The long cape in the north-east stands clear of all that.)
+    shore - p.y - north_east(p)
 }
 
 /// The country before anything is dug into it.
@@ -123,10 +135,41 @@ fn country(p: Vec2) -> f32 {
     if sea > -34.0 {
         h = mix(-0.95, h, smooth(-sea / 34.0));
     }
-    // The mountains on the other sides.
-    let rim = x.abs().max(z) + 7.0 * noise::fbm(SEED ^ 5, x * 0.02, z * 0.02, 3);
-    let out = (rim - (ARENA - 4.0)).max(0.0);
-    h + out * 1.2 * (1.0 + 0.5 * noise::value(SEED ^ 7, x * 0.05, z * 0.05))
+    h
+}
+
+/// The land of the island: the big pieces under everything there is on it, then capes and islets.
+const COAST: [(f32, f32, f32); 47] = [
+    (0.0, 40.0, 500.0),
+    // Both headquarters and their runways.
+    (-560.0, -112.0, 162.0), (-560.0, 112.0, 162.0), (-592.0, 0.0, 124.0), (560.0, -112.0, 162.0), (560.0, 112.0, 162.0), (592.0, 0.0, 124.0),
+    // The north country.
+    (-470.0, -310.0, 172.0), (-330.0, -410.0, 140.0), (0.0, -400.0, 260.0), (470.0, -310.0, 172.0), (330.0, -410.0, 140.0),
+    // The south: hills, the crash, the radio station, the abbey.
+    (-480.0, 380.0, 200.0), (-280.0, 505.0, 138.0), (0.0, 560.0, 128.0), (480.0, 380.0, 200.0), (280.0, 505.0, 138.0),
+    // West: the land swells out behind the runway, a cape stands to the north of it.
+    (-716.0, 34.0, 74.0), (-762.0, 84.0, 38.0), (-640.0, -404.0, 50.0), (-700.0, -432.0, 30.0),
+    // A long arm to the south-west, with an islet off its end.
+    (-610.0, 540.0, 66.0), (-668.0, 606.0, 44.0), (-716.0, 668.0, 30.0), (-742.0, 726.0, 22.0), (-776.0, 786.0, 14.0),
+    // South: a hook round a cove, and a stub.
+    (96.0, 676.0, 54.0), (152.0, 736.0, 38.0), (214.0, 758.0, 26.0), (264.0, 742.0, 17.0), (-330.0, 660.0, 44.0),
+    // South-east: a broad head and a narrow one. East: a bulge, then a bay.
+    (590.0, 560.0, 74.0), (656.0, 648.0, 46.0), (700.0, 712.0, 24.0), (700.0, 330.0, 50.0), (762.0, 372.0, 30.0), (722.0, -96.0, 58.0), (764.0, -150.0, 34.0),
+    // North-east: the longest of them.
+    (640.0, -424.0, 56.0), (706.0, -470.0, 40.0), (764.0, -524.0, 28.0), (806.0, -588.0, 18.0),
+    // Islets.
+    (-190.0, 752.0, 38.0), (-724.0, 384.0, 32.0), (440.0, 720.0, 36.0), (770.0, -330.0, 30.0), (-764.0, -262.0, 26.0),
+];
+
+/// How far inside the island's edge a spot is: the coastline to the west, south and east (well
+/// clear of the runways), and to the north where the shallows end.
+fn coastline(p: Vec2) -> f32 {
+    let calm = smooth((p.y.abs() - 200.0) / 80.0).max(smooth((600.0 - p.x.abs()) / 60.0));
+    let land = shore::outline(p, &COAST, 24.0) + (30.0 * noise::fbm(SEED ^ 5, p.x * 0.0085, p.y * 0.0085, 3) + 9.0 * noise::fbm(SEED ^ 7, p.x * 0.035, p.y * 0.035, 2)) * (0.25 + 0.75 * calm);
+    let shelf = 84.0 - out_to_sea(p) + 16.0 * noise::fbm(SEED ^ 9, p.x * 0.012, 9.1, 3);
+    // (Where the two meet the corner is rounded off.)
+    let k = (0.5 + 0.5 * (shelf - land) / 70.0).clamp(0.0, 1.0);
+    mix(shelf, land, k) - 70.0 * k * (1.0 - k)
 }
 
 /// The straight pieces, in and out of towns and on to bridges: (from, to, width).
@@ -344,6 +387,8 @@ fn plan() -> Ground {
         lanes,
         lane_near,
         lane_piece: pieces,
+        shore: coastline,
+        stacks: shore::stacks(SEED, coastline, 54, HALF_EXTENT),
         ..Ground::laid(HALF_EXTENT, sites, trenches, craters, tracks)
     }
 }
@@ -516,11 +561,10 @@ impl World {
         }
         let g = ground();
         self.simplify(|p| {
-            let rim = p.x.abs().max(p.y);
             if TOWNS.iter().any(|t| (p - t.0).abs().max_element() < t.1 + 8.0) || g.in_field(p) {
                 return 1;
             }
-            if rim > ARENA + 12.0 || out_to_sea(p) > 6.0 {
+            if coastline(p) < -30.0 {
                 return 8;
             }
             let dug = g.trench(p) < 9.0 || g.track(p) < 5.0 || g.craters(p).any(|c| c.at.distance(p) < c.r * 1.5 + 3.0) || river_bank(p) || g.lane(p).is_some_and(|(d, _, w)| d < w * 0.5 + 9.0) || g.sites.iter().any(|s| ((p - s.0).abs() - s.1).max_element() < 4.0);
@@ -533,7 +577,7 @@ impl World {
     fn piece(&mut self, rng: &mut Rng, from: Vec2, to: Vec2, build: impl FnOnce(&mut World, &mut Rng)) {
         // (Whole cells, so the ground under it is exactly this ground.)
         let by = ((to - from) / self.recipe.cell).round() * self.recipe.cell;
-        let mut plot = self.plot(Layout::Battlefield, by, super::HALF_EXTENT);
+        let mut plot = self.plot(Layout::Battlefield, by, super::PLOT);
         build(&mut plot, &mut rng.fork());
         plot.roads.clear();
         self.annex(plot, by, f32::INFINITY);
@@ -597,6 +641,7 @@ impl World {
             self.power_line(&[v(s * -590.0, 14.0), v(s * -545.0, 14.0), v(s * -500.0, 14.0), v(s * -455.0, 14.0), v(s * -400.0, 14.0), v(s * -345.0, 14.0), v(s * -290.0, 12.0), v(s * -236.0, -12.0), v(s * -140.0, -76.0)]);
         }
         self.coast_no_mans_land(rng);
+        self.dress_shore(rng);
         self.coast_green(rng);
     }
 
@@ -860,7 +905,7 @@ impl World {
             if trees >= 1900 {
                 break;
             }
-            let p = Vec2::new(rng.range(-728.0, 728.0), rng.range(-500.0, 728.0));
+            let p = Vec2::new(rng.range(-790.0, 790.0), rng.range(-640.0, 780.0));
             let key = ((p.x / APART).floor() as i32, (p.y / APART).floor() as i32);
             let crowded = (-1..=1).any(|z| (-1..=1).any(|x| stand.get(&(key.0 + x, key.1 + z)).is_some_and(|t| t.distance(p) < APART)));
             if crowded || wood(self, p) < 0.10 || out_to_sea(p) > -12.0 || g.in_field(p) || base(p) || !self.clear_ground(p, 2.2) {
@@ -912,10 +957,10 @@ impl World {
                 let at = if k + 1 < river.len() { river[k].lerp(river[k + 1], rng.unit()) } else { LAKE.0 + Vec2::from_angle(rng.range(0.0, TAU)) * (LAKE.1 - 2.0) };
                 at + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(7.0, 16.0)
             } else {
-                Vec2::new(rng.range(-694.0, 694.0), rng.range(-470.0, 694.0))
+                Vec2::new(rng.range(-760.0, 760.0), rng.range(-620.0, 750.0))
             };
             let h = self.height(p.x, p.y);
-            if h < self.water + 0.25 || out_to_sea(p) > -16.0 || in_town(p) || g.mud(p) > 0.35 || g.track(p) < 1.8 || g.in_field(p) || self.near_road(p, 0.0) || self.in_area(p, 0.0) {
+            if h < self.water + 0.25 || out_to_sea(p) > -16.0 || coastline(p) < 12.0 || in_town(p) || g.mud(p) > 0.35 || g.track(p) < 1.8 || g.in_field(p) || self.near_road(p, 0.0) || self.in_area(p, 0.0) {
                 continue;
             }
             self.grass.push(Vec3::new(p.x, h, p.y));

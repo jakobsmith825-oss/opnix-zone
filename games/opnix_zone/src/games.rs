@@ -91,6 +91,17 @@ pub const GAMES: &[Game] = &[
         call: || clip(&starbreak::heard::SOUNDS[starbreak::heard::S::PULSE as usize]),
     },
     Game {
+        id: "hush",
+        title: "HUSH",
+        blurb: "A town that does not dream, and a stair under its well. Swords, spells and things that listen.",
+        players: "SOLO, OR UP TO 4 TOGETHER ONLINE",
+        accent: [0.95, 0.52, 0.22],
+        play: hush::client::run,
+        serve: None,
+        scene: hush,
+        call: hush::client::cover::call,
+    },
+    Game {
         id: "sluice",
         title: "SLUICE",
         blurb: "Not a game: a room for sharing files with friends, straight from computer to computer.",
@@ -218,6 +229,22 @@ fn starbreak(props: &mut Props, root: Entity) {
     props.commands.entity(foe).insert(Motion::Bob { base: 2.9, by: 0.2, speed: 0.9 });
     props.lamp(root, Vec3::new(1.2, 2.6, -0.4), Vec3::new(1.0, 0.70, 0.30), 120_000.0);
     props.lamp(root, Vec3::new(-0.6, 3.0, 2.4), Vec3::new(0.75, 0.90, 1.0), 260_000.0);
+}
+
+/// The well by candlelight: someone with a lamp, and something on its way up to them.
+fn hush(props: &mut Props, root: Entity) {
+    use hush::client::cover;
+    props.model(root, &BlockModel::new().cylinder(Paint::Dark, [0.0, 0.05, 0.0], [5.9, 0.1, 5.9]).cylinder(Paint::Slate, [0.0, 0.11, 0.0], [5.2, 0.03, 5.2]), Transform::IDENTITY);
+    props.sculpted(root, &cover::well(), Transform::from_xyz(-0.45, 0.12, -0.55));
+    // (Both larger than life, to be seen from here.)
+    let climber = props.sculpted(root, &cover::climber(), Transform::from_xyz(-0.75, 0.05, 0.0).with_scale(Vec3::splat(1.3)));
+    props.commands.entity(climber).insert(Motion::Bob { base: 0.05, by: 0.12, speed: 0.8 });
+    props.sculpted(root, &cover::delver(), Transform::from_xyz(1.7, 0.12, 1.0).with_rotation(Quat::from_rotation_y(-0.75)).with_scale(Vec3::splat(1.4)));
+    props.lamp(root, Vec3::new(0.55, 1.35, 2.3), Vec3::new(1.0, 0.62, 0.30), 420_000.0);
+    // The candles round its foot, and what glows in it: down there it is never quite dark.
+    props.lamp(root, Vec3::new(-2.1, 1.1, 1.3), Vec3::new(1.0, 0.50, 0.20), 260_000.0);
+    props.lamp(root, Vec3::new(-0.45, 1.15, -0.45), Vec3::new(0.35, 0.95, 0.65), 160_000.0);
+    props.embers(root, 10, Vec3::new(1.0, 0.45, 0.12));
 }
 
 /// A gate across a channel, lifted a little, with parcels coming through on the water.
