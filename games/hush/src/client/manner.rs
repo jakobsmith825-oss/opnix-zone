@@ -415,7 +415,7 @@ fn beast_pose(p: &mut Pose, m: &Mind, swing: f32, pace: f32, run: f32, breath: f
 }
 
 /// A blow, from drawn back (`back`) to gone through (`through`).
-fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, through: f32) {
+pub fn strike(p: &mut Pose, body: Body, omen: Omen, which: usize, back: f32, through: f32) {
     let rest = p.clone();
     // Between how it stood, drawn back, and gone through.
     let mut to = |p: &mut Pose, j: usize, up: [f32; 3], down: [f32; 3]| {

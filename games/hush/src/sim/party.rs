@@ -42,9 +42,20 @@ pub struct Soul {
     pub fx: Vec<Fx>,
     pub leave: bool,
     pub settings: bool,
+    /// Played on another machine.
+    pub far: bool,
     pub(super) shared: usize,
     pub(super) flow: Vec<u16>,
     pub(super) flow_from: IVec2,
+}
+
+impl Soul {
+    pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
+        Self {
+            id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::Arms, hitstop: 0.0, friend: None, down: None,
+            fx: Vec::new(), shared: 0, leave: false, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
+        }
+    }
 }
 
 /// Fallen, with others still standing.
@@ -67,7 +78,7 @@ pub struct Call {
 
 impl Fx {
     /// Whether everyone gets it, or only the one it happened to.
-    fn is_shared(&self) -> bool {
+    pub(super) fn is_shared(&self) -> bool {
         match self {
             Fx::Sound(_, at) => at.is_some(),
             Fx::Harm { .. } | Fx::Chips { .. } | Fx::Wave { .. } | Fx::Enter | Fx::Changed | Fx::Saved => true,
@@ -77,7 +88,7 @@ impl Fx {
 }
 
 /// What others hear of what a delver hears of themselves.
-fn overheard(sound: Snd) -> bool {
+pub(super) fn overheard(sound: Snd) -> bool {
     matches!(sound, Snd::Step | Snd::WetStep | Snd::Dodge | Snd::Clean | Snd::Swing | Snd::BigSwing | Snd::Loose | Snd::Block | Snd::Perfect | Snd::GuardBreak | Snd::Hurt | Snd::Fire | Snd::Frost | Snd::Light | Snd::Heal | Snd::Ward | Snd::Blink | Snd::Drink | Snd::Lamp | Snd::LampOut | Snd::Fall | Snd::Level)
 }
 
@@ -103,6 +114,12 @@ impl Game {
     /// Those on their feet who are nearest a place; whoever is in hand if nobody is.
     pub fn nearest(&self, at: Vec2) -> u8 {
         self.bodies().filter(|(_, _, up)| *up).min_by(|a, b| a.1.at.distance_squared(at).total_cmp(&b.1.at.distance_squared(at))).map_or(self.me, |(id, ..)| id)
+    }
+
+    /// The nearest of those who are played on this machine.
+    pub(super) fn nearest_here(&self, at: Vec2) -> u8 {
+        let far = |id: u8| if id == self.me { self.far } else { self.others.iter().any(|o| o.id == id && o.far) };
+        self.bodies().filter(|(id, _, up)| *up && !far(*id)).min_by(|a, b| a.1.at.distance_squared(at).total_cmp(&b.1.at.distance_squared(at))).map_or(self.me, |(id, ..)| id)
     }
 
     /// Gives everyone else what just happened, if it was the sort of thing one sees from
@@ -144,6 +161,7 @@ impl Game {
         std::mem::swap(&mut self.down, &mut o.down);
         std::mem::swap(&mut self.fx, &mut o.fx);
         std::mem::swap(&mut self.shared, &mut o.shared);
+        std::mem::swap(&mut self.far, &mut o.far);
         std::mem::swap(&mut self.leave, &mut o.leave);
         std::mem::swap(&mut self.settings, &mut o.settings);
         std::mem::swap(&mut self.flow, &mut o.flow);
@@ -201,10 +219,9 @@ impl Game {
         let sum = save.sum();
         let at = self.beside(id);
         let name = save.name.clone();
-        self.others.push(Soul {
-            id, body: Body::new(&save, &sum, at, self.body.yaw), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::Arms, hitstop: 0.0, friend: None, down: None,
-            fx: vec![Fx::Enter], shared: 1, leave: false, settings: false, flow: Vec::new(), flow_from: IVec2::MIN,
-        });
+        let mut soul = Soul::stranger(id, save, sum, at);
+        (soul.body.yaw, soul.fx, soul.shared) = (self.body.yaw, vec![Fx::Enter], 1);
+        self.others.push(soul);
         self.with(id, |g| {
             g.restock();
             g.walk_flow();
@@ -246,6 +263,7 @@ impl Game {
     pub(super) fn step_party(&mut self, input: &Input) {
         self.time += STEP;
         if self.dying.is_some() {
+            self.world += f64::from(STEP * 0.4);
             self.foes_step(STEP * 0.4);
             self.fall();
             return self.share();
@@ -265,11 +283,12 @@ impl Game {
         }
         self.crawl -= STEP;
         let world = if self.crawl > 0.0 { STEP * 0.45 } else { STEP };
+        self.world += f64::from(world);
         self.foes_step(world);
         self.shots_step(world);
         self.fields_step(world);
         self.everyone(|g| {
-            if g.body.life <= 0.0 && g.down.is_none() {
+            if g.body.life <= 0.0 && g.down.is_none() && !g.far {
                 g.go_down();
             }
         });
@@ -286,9 +305,14 @@ impl Game {
         self.share();
     }
 
-    fn one(&mut self, input: &Input) {
+    pub(super) fn one(&mut self, input: &Input) {
         if let Some(down) = self.down {
             return self.lie(down);
+        }
+        if self.far {
+            // They walk and strike where they are. Here they are only stood among the rest.
+            self.walk_flow();
+            return self.lifting(input);
         }
         if self.paused() {
             self.body.pace = Vec2::ZERO;
@@ -313,7 +337,7 @@ impl Game {
         self.floor_step(STEP);
     }
 
-    fn go_down(&mut self) {
+    pub(super) fn go_down(&mut self) {
         self.down = Some(Down::default());
         self.body.life = 0.0;
         self.body.now = Do::Stand;

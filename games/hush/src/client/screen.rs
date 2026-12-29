@@ -15,6 +15,7 @@ use crate::{
         foe::State,
         map::{Floor, Prop, Tile},
         menu::{Icon, Row, Shape, Tone, View},
+        party::LIFT,
     },
 };
 use bevy::{
@@ -93,7 +94,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
         }
-        said(s);
+        said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32));
         if let Some(t) = game.dying {
             let (cw, ch) = (s.c.w, s.c.h);
             s.c.rect(0, 0, cw, ch, fade(BLACK, (t - 0.8) / 1.4));
@@ -209,6 +210,38 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
             s.c.rect(x, y, 1, 1, PALE);
         }
     }
+    // Friends: a name over each, further off the fainter; one who is down is seen through walls.
+    for o in &game.others {
+        let gap = o.body.at.distance(game.body.at);
+        let down = o.down;
+        let seen = game.floor.sees(game.body.at, o.body.at);
+        if !seen && down.is_none() && gap < 12.0 {
+            continue;
+        }
+        let Some((x, y)) = place(v3(o.body.at, if down.is_some() { 1.15 } else { 2.05 })).filter(|(x, _)| *x > 2.0 && *x < w - 2.0) else {
+            if down.is_some() {
+                beside(s, game, o.body.at, now);
+            }
+            continue;
+        };
+        let (x, y) = (x as i32, y.clamp(14.0, h - 60.0) as i32);
+        let ink = SEATS[usize::from(o.id) % 4];
+        if let Some(d) = down {
+            if (now * 5.0).sin() > -0.5 {
+                s.c.centred(x, y - 12, 1, RED, "DOWN");
+            }
+            s.c.centred(x, y - 2, 1, PALE, &format!("{}  {gap:.0} M", o.save.name));
+            if d.lift > 0.02 {
+                s.c.bar(x - 20, y + 9, 40, 3, d.lift / LIFT, GREEN);
+            }
+        } else {
+            let k = (1.15 - gap / 40.0).clamp(0.35, 1.0);
+            s.c.centred(x, y - 8, 1, fade(ink, k), &o.save.name);
+            if gap < 18.0 && o.body.life < o.body.max_life * 0.995 {
+                s.c.bar(x - 14, y + 2, 28, 2, o.body.life / o.body.max_life, RED);
+            }
+        }
+    }
     let numbers = std::mem::take(&mut s.numbers);
     for n in numbers.iter().filter(|_| o.on(Set::Numbers)) {
         if let Some((x, y)) = place(n.at) {
@@ -223,6 +256,22 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
     let (cx, cy) = (s.c.w / 2, s.c.h / 2);
     if game.body.lock.is_none() {
         s.c.rect(cx, cy, 1, 1, fade(PALE, 0.7));
+    }
+}
+
+/// Each at the table has a colour: the one their scarf is.
+const SEATS: [Ink; 4] = [[216, 150, 70, 255], [104, 172, 196, 255], [154, 182, 96, 255], [206, 100, 98, 255]];
+
+/// Someone who needs lifting, and is not in view: which way to turn.
+fn beside(s: &mut Sheet, game: &Game, at: Vec2, now: f32) {
+    let turn = game.bearing(at);
+    let (w, h) = (s.c.w, s.c.h);
+    let ink = if (now * 5.0).sin() > 0.0 { RED } else { PALE };
+    let words = format!("DOWN  {:.0} M", at.distance(game.body.at));
+    if turn > 0.0 {
+        s.c.bold(6, h / 2, 1, ink, &format!("< {words}"));
+    } else {
+        s.c.right(w - 6, h / 2, 1, ink, &format!("{words} >"));
     }
 }
 
@@ -376,6 +425,29 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         c.text(x - 1, y, 1, AMBER, &key);
         c.bold(x + width(&key) + 10, y, 1, PALE, &words);
     }
+    // Who else is here, and how they are.
+    let mut at = y - 27;
+    for o in game.others.iter().rev() {
+        let ink = SEATS[usize::from(o.id) % 4];
+        c.rect(x, at + 1, 3, 9, ink);
+        c.bold(x + 7, at, 1, if o.down.is_some() { RED } else { PALE }, &o.save.name);
+        let long = 60;
+        if o.down.is_some() {
+            c.bold(x + 7 + width(&o.save.name) + 6, at, 1, RED, "DOWN");
+        }
+        c.bar(x + 7, at + 9, long, 2, o.body.life / o.body.max_life.max(1.0), ink);
+        at -= 17;
+    }
+    if let Some(d) = game.down {
+        c.centred(w / 2, h * 3 / 5, 2, RED, "DOWN");
+        c.centred(w / 2, h * 3 / 5 + 22, 1, PALE, if d.lift > 0.02 { "SOMEBODY HAS YOU" } else { "SOMEBODY HAS TO COME AND GET YOU" });
+        c.bar(w / 2 - 40, h * 3 / 5 + 36, 80, 3, d.lift / LIFT, GREEN);
+    } else if let Some((id, d)) = game.fallen_near() {
+        let name = game.others.iter().find(|o| o.id == id).map_or("", |o| &o.save.name);
+        let words = format!("HOLD {} TO GET {name} UP", label(Do::Act));
+        c.centred(w / 2, h * 3 / 5, 1, AMBER, &words);
+        c.bar(w / 2 - 40, h * 3 / 5 + 13, 80, 3, d.lift / LIFT, GREEN);
+    }
     if b.answer > 0.0 {
         c.centred(w / 2, h / 2 + 26, 1, fade(AMBER, b.answer * 2.0), "NOW");
     }
@@ -400,9 +472,9 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
 }
 
 /// Lines at the side, and large words in the middle.
-fn said(s: &mut Sheet) {
+fn said(s: &mut Sheet, others: i32) {
     let h = s.c.h;
-    let mut y = h - 66;
+    let mut y = h - 66 - others * 17;
     for (text, age) in s.notes.iter().rev() {
         let ink = fade(PALE, ((4.6 - age) * 1.5).min(age * 8.0));
         for line in wrap(text, 230).iter().rev() {
@@ -509,6 +581,9 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
     }
     if let Some(to) = game.beacon() && (now * 3.0).sin() > -0.4 {
         dot(c, to, AMBER, 3, true);
+    }
+    for o in &game.others {
+        dot(c, o.body.at, if o.down.is_some() && (now * 5.0).sin() > 0.0 { RED } else { SEATS[usize::from(o.id) % 4] }, 3, true);
     }
     // Which way one looks.
     let way = game.body.ahead();

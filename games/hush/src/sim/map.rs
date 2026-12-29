@@ -1,12 +1,13 @@
 //! A floor: square cells three metres wide, what stands on them, and how to walk, see and
 //! find a way across them. `x` runs east and `y` south; a yaw of 0 looks north.
 
+use serde::{Deserialize, Serialize};
 use crate::data::{foes::Kind, quests::Quest, story::Who};
 use glam::{IVec2, Vec2};
 
 pub const CELL: f32 = 3.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tile {
     /// Never dug.
     Rock,
@@ -50,7 +51,7 @@ impl Tile {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Snare {
     Spikes,
     Darts,
@@ -63,7 +64,7 @@ impl Snare {
     pub const ALL: [Snare; 5] = [Snare::Spikes, Snare::Darts, Snare::Flame, Snare::Gas, Snare::Alarm];
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Prop {
     Chest { rich: bool },
     Urn,
@@ -94,7 +95,7 @@ pub enum Prop {
     SmallBed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     pub prop: Prop,
     pub at: Vec2,
@@ -103,7 +104,7 @@ pub struct Placed {
     pub used: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Floor {
     /// 0 is the town.
     pub number: u16,

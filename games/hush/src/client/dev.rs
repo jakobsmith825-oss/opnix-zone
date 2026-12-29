@@ -78,7 +78,17 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             let id = save.gain(What::Arm(Weapon::Sword), 1, Vec::new(), None);
             save.wear(id);
         }
+        if name == "guest" {
+            // `HUSH_SCENE=host:4` in one window and `guest` in another, on one machine.
+            save.name = "TOBIAS".into();
+            play.front.page = super::FrontPage::Knocking;
+            play.knock(1, save, &std::env::var("HUSH_DOOR").unwrap_or_else(|_| "127.0.0.1:27650".into()));
+            return;
+        }
         play.begin(0, save);
+        if name == "host" {
+            play.open_door();
+        }
         play.later.clear();
         let Some(g) = &mut play.game else { return };
         g.pages.clear();

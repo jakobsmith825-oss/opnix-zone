@@ -3,6 +3,7 @@
 //! never land so close together that one dodge could not answer both.
 
 use super::{
+    far::Land,
     game::{Field, Fx, Game, Loot, Snd},
     hero::{Hit, Taken, WIDE},
     map::{Floor, Tile, ahead, toward, turn},
@@ -74,6 +75,9 @@ pub struct Foe {
     /// Which delver it is after, and which one last hurt it.
     pub whom: u8,
     pub sore: u8,
+    /// Killed here, by a blow that ends things or not, and reeling or not; for the machine
+    /// whose foe it is.
+    pub(super) ended: Option<(bool, bool)>,
     circle: f32,
     lost: f32,
     tick: f32,
@@ -87,7 +91,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0, whom: 0, sore: 0,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, loot: 0, blink: 2.0, whom: 0, sore: 0, ended: None,
             circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -179,6 +183,7 @@ impl Game {
     fn foe_step(&mut self, i: usize, dt: f32) {
         self.foe_ails(i, dt);
         let hero = self.body.at;
+        let rolling = matches!(self.body.now, super::hero::Do::Dodge { .. });
         let foe = &mut self.foes[i];
         let mut dt = dt;
         if foe.slow.1 > 0.0 {
@@ -222,7 +227,11 @@ impl Game {
                     let share = if blow == 0 { 1.0 } else { 0.7 };
                     // A leap goes all the way; a step stops short of you.
                     let far = if mv.step > 2.5 { mv.step } else { mv.step.min((gap - 0.4).max(0.0)) };
-                    let step = ahead(foe.yaw) * far * share * dt / late;
+                    let mut step = ahead(foe.yaw) * far * share * dt / late;
+                    // It does not go through whoever stands there; it stops in them.
+                    if !rolling && gap < step.length() && step.dot(hero - foe.at) > 0.0 {
+                        step = step.normalize_or_zero() * (gap + 0.05).max(0.0);
+                    }
                     foe.at = self.floor.slide(foe.at + step, foe.wide().min(1.2), foe.flies());
                 }
                 if t >= long {
@@ -581,13 +590,22 @@ impl Game {
         }
     }
 
+    fn foe_harm(&self, i: usize, mv: Move) -> f32 {
+        let foe = &self.foes[i];
+        let copies = if foe.kind.can(Able::Copies) { (self.weapon().facts().wind / 0.16).clamp(0.8, 1.7).powf(0.4) } else { 1.0 };
+        foe.harm * mv.harm * copies * if foe.small { 0.6 } else { 1.0 }
+    }
+
     fn foe_lands(&mut self, i: usize, mv: Move, blow: usize) {
         let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
         let hero = self.body.at;
         let foe = &self.foes[i];
         let (at, yaw, kind) = (foe.at, foe.yaw, foe.kind);
-        let copies = if kind.can(Able::Copies) { (self.weapon().facts().wind / 0.16).clamp(0.8, 1.7).powf(0.4) } else { 1.0 };
-        let harm = foe.harm * mv.harm * copies * if foe.small { 0.6 } else { 1.0 };
+        if self.many() > 1 {
+            let mv = kind.moves(foe.part).iter().position(|m| *m == mv).unwrap_or(0);
+            self.lands.push(Land { at: self.world, foe: foe.id, mv: mv as u8, blow: blow as u8 });
+        }
+        let harm = self.foe_harm(i, mv);
         let to = hero - at;
         let gap = to.length() - foe.wide() - WIDE;
         let off = turn(yaw, toward(to)).abs();
@@ -620,15 +638,36 @@ impl Game {
                 self.sound_at(Snd::Slam, at);
                 if kind.can(Able::Kindles) {
                     let near = at + ahead(yaw) * 2.0;
-                    self.fields.push(Field { at: near, radius: 2.0, harm: harm * 0.25, element: Element::Fire, left: 4.0, tick: 0.6, theirs: true, whose: self.me });
+                    self.fields.push(Field { id: 0, at: near, radius: 2.0, harm: harm * 0.25, element: Element::Fire, left: 4.0, tick: 0.6, theirs: true, whose: self.me });
                 }
             }
             _ => self.sound_at(if mv.harm > 1.05 || kind.is_lord() { Snd::BigSwing } else { Snd::Swing }, at),
         }
+        // What sweeps, sweeps whoever stands there.
+        for id in if matches!(omen, Omen::Ring | Omen::Triangle) { self.ids() } else { vec![self.me] } {
+            self.with(id, |g| {
+                if !g.far && g.down.is_none() {
+                    g.foe_reaches(i, mv, blow);
+                }
+            });
+        }
+    }
+
+    /// Whether a blow that has come down got whoever is in hand, and what comes of it.
+    pub(super) fn foe_reaches(&mut self, i: usize, mv: Move, blow: usize) {
+        let omen = if blow == 0 { mv.omen } else { mv.then[blow - 1].0 };
+        let hero = self.body.at;
+        let foe = &self.foes[i];
+        let (at, yaw, kind) = (foe.at, foe.yaw, foe.kind);
+        let harm = self.foe_harm(i, mv);
+        let to = hero - at;
+        let gap = to.length() - foe.wide() - WIDE;
+        let off = turn(yaw, toward(to)).abs();
         let reaches = match omen {
             Omen::Triangle => gap < mv.reach,
-            Omen::Diamond => gap < mv.reach * 0.8 && off < 0.62,
-            _ => gap < mv.reach * 0.8 + 0.3 && off < 0.95,
+            // Under the very feet of it there is no side to be safe at.
+            Omen::Diamond => gap < mv.reach * 0.8 && (off < 0.62 || gap < -0.05),
+            _ => gap < mv.reach * 0.8 + 0.3 && (off < 0.95 || gap < -0.05),
         };
         if !reaches || kind != Kind::Straw && self.body.unseen > 0.0 && gap > 1.5 {
             return;
@@ -775,6 +814,22 @@ impl Game {
     pub fn foe_dies(&mut self, i: usize, finished: bool, reeling: bool) {
         let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
         if !self.foes[i].alive() || kind == Kind::Straw {
+            return;
+        }
+        if self.away {
+            // It is as good as dead; the machine whose foe it is does the rest.
+            let foe = &mut self.foes[i];
+            foe.ended = Some((finished, reeling));
+            let rises = kind.can(Able::Rises) && !foe.risen && !finished;
+            if !rises && !kind.is_lord() {
+                (foe.life, foe.state, foe.pace) = (0.0, State::Dead { t: 0.0 }, Vec2::ZERO);
+                let high = foe.tall() * 0.6;
+                self.hitstop = self.hitstop.max(if finished { 0.13 } else { 0.08 });
+                self.sound_at(Snd::Kill, at);
+                self.fx.push(Fx::Chips { at, high, element: kind.facts().weak, many: 22, from: Vec2::ZERO });
+            } else {
+                self.foes[i].life = 1.0;
+            }
             return;
         }
         if kind.can(Able::Rises) && !self.foes[i].risen && !finished {

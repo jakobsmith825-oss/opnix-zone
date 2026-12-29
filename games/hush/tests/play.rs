@@ -1,89 +1,20 @@
 //! Delvers who play by themselves: they walk to what they want, dodge late or not at all,
 //! and hit things. What they get through, and how, is what these tests are about.
 
+mod common;
+
+use common::Bot;
 use glam::Vec2;
 use hush::{
-    data::{foes::{Kind, Omen}, regions, story::{Ending, Who}},
+    data::{foes::Kind, regions, story::{Ending, Who}},
     sim::{
         Game, Input,
         foe::State,
-        hero::Do,
-        map::{Floor, Prop, Tile, toward, turn},
+        map::{Prop, toward},
         menu::{MenuInput, Page},
         save::Save,
     },
 };
-
-struct Bot {
-    /// Seconds before a blow lands at which they dodge; none never do.
-    dodge: Option<f32>,
-    blows: u32,
-    hurt: u32,
-}
-
-impl Bot {
-    /// Walks one step toward a cell, round corners, hitting whatever is close.
-    fn step(&mut self, game: &mut Game, to: Vec2, fight: bool) {
-        let mut input = Input { yaw: game.body.yaw, ..Input::default() };
-        if game.paused() {
-            input.menu = MenuInput { accept: true, ..MenuInput::default() };
-            game.step(&input);
-            return;
-        }
-        let at = game.body.at;
-        let field = game.floor.distances(Floor::cell(to), |t| t.walks() || matches!(t, Tile::Door));
-        let next = if Floor::cell(at) == Floor::cell(to) { to } else { game.floor.downhill(&field, at).unwrap_or(to) };
-        let mut yaw = toward(next - at);
-        let foe = game.foes.iter().filter(|f| f.shows() && f.awake() && f.kind != Kind::Straw && f.at.distance(at) < 7.0 && game.floor.sees(at, f.at)).min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at)));
-        let mut walk = Vec2::Y;
-        if let Some(foe) = foe.filter(|_| fight) {
-            let gap = foe.at.distance(at) - foe.wide() - 0.42;
-            yaw = toward(foe.at - at);
-            let reach = game.weapon().facts().reach;
-            walk = if gap > reach * 0.7 { Vec2::Y } else { Vec2::ZERO };
-            let open = !matches!(foe.state, State::Wind { .. });
-            input.light = gap < reach && open && game.body.breath > 12.0 && matches!(game.body.now, Do::Stand | Do::Strike { landed: true, .. });
-            if let Some(dodge) = self.dodge {
-                for f in &game.foes {
-                    if let Some((omen, _, left)) = f.omen() {
-                        if left < dodge && omen != Omen::Dart && f.at.distance(at) < 6.0 {
-                            input.dodge = true;
-                            input.light = false;
-                            walk = Vec2::new(0.6, -0.8);
-                        }
-                    }
-                }
-            }
-            if game.body.life < game.body.max_life * 0.35 {
-                input.item = true;
-                game.save.ready_use = 0;
-            }
-        }
-        input.walk = walk;
-        input.yaw = game.body.yaw + turn(game.body.yaw, yaw).clamp(-0.25, 0.25);
-        // Doors.
-        input.act = game.prompt().is_some_and(|(t, _)| matches!(t, hush::sim::game::Target::Tile(_))) && !matches!(game.prompt(), Some((_, w)) if w == "SHUT THE DOOR");
-        let life = game.body.life;
-        game.step(&input);
-        self.blows += u32::from(input.light);
-        self.hurt += u32::from(game.body.life < life - 1.0);
-        game.fx.clear();
-    }
-
-    fn walk(&mut self, game: &mut Game, to: Vec2, secs: f32) -> bool {
-        let floor = game.floor.number;
-        for _ in 0..(secs * 60.0) as u32 {
-            if game.floor.number != floor {
-                return false;
-            }
-            if game.body.at.distance(to) < 1.9 && !game.paused() {
-                return true;
-            }
-            self.step(game, to, true);
-        }
-        false
-    }
-}
 
 fn at(game: &Game, prop: Prop) -> Option<Vec2> {
     game.floor.find(|p| p == prop).map(|i| game.floor.props[i].at)

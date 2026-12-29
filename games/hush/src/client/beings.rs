@@ -2066,6 +2066,59 @@ pub fn person(who: Who) -> Rig {
     Rig { parts: m.parts(), scale: tall / 1.8 }
 }
 
+/// One of those who go down: a coat for the road, something buckled over it, and a scarf
+/// to be known by in the dark. `seat` says which of the four.
+pub fn delver(seat: u8, weapon: Option<Weapon>, shield: bool, lit: bool) -> Rig {
+    let n = usize::from(seat) % 4;
+    let skin = [Stain(0x86_66_50, 0.30), Stain(0x5c_40_30, 0.32), Stain(0x90_74_60, 0.32), Stain(0x74_5a_48, 0.30)][n].dim(0.72);
+    let cloth = [Stain(0x38_30_2a, 0.44), Stain(0x28_32_38, 0.42), Stain(0x2e_34_26, 0.46), Stain(0x3a_28_30, 0.42)][n].dim(0.85);
+    // Seen by its owner's friends long before the rest of them is.
+    let mark = [Stain(0x8a_5a_1c, 0.5), Stain(0x2c_66_78, 0.5), Stain(0x5c_70_2c, 0.5), Stain(0x86_2c_30, 0.5)][n];
+    let (cut, beard, jaw, nose) = [(Cut::Loose(0.09), 0.02, 1.04, 1.0), (Cut::Tied(0.16), 0.0, 0.92, 0.8), (Cut::Under, 0.03, 1.08, 1.2), (Cut::Cropped, 0.0, 0.96, 0.9)][n];
+    let dye = Stain([0x24_18_10, 0x14_10_10, 0x3a_2a_1c, 0x4a_22_14][n], 0.3).dim(0.8);
+    let mut head = heads::head(&Look { skin, dye, iris: [0x3c_4a_4c, 0x38_26_18, 0x34_40_2c, 0x4a_40_2a][n], age: [0.35, 0.2, 0.5, 0.25][n], jaw, nose, cut, beard, seed: f32::from(seat) * 2.3 + 0.9 });
+    if n == 2 {
+        head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018)));
+    }
+    let mut trunk = coat(cloth, [0.52, 0.60, 0.46, 0.40][n], 0.35, 0.02);
+    // A breastplate somebody else left behind.
+    let mut c = Clay::new(0.012, 0.0035);
+    c.lathe(v(0.0, 1.13, -0.008), &[(0.0, 0.148), (0.07, 0.166), (0.18, 0.196), (0.25, 0.186), (0.29, 0.150)], 0.80, IRON.dim(0.8));
+    c.bone(v(0.0, 1.38, -0.140), v(0.0, 1.15, -0.128), 0.010, 0.014, IRON.dim(0.9));
+    c.slab(v(-0.05, 1.29, -0.16), v(0.040, 0.004, 0.05), 0.002, zed(0.8), VOID).cut();
+    c.fire(0.013, &mut trunk);
+    for x in [-1.0f32, 1.0] {
+        trunk.tube(&[(v(x * 0.115, 1.385, -0.115), 0.013), (v(x * 0.125, 1.455, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
+    }
+    for (y, w, tip) in [(1.470f32, 0.088f32, 0.014f32), (1.500, 0.079, -0.012), (1.526, 0.070, 0.008)] {
+        let coil: Vec<_> = (0..=14).map(|i| {
+            let a = i as f32 / 14.0 * TAU;
+            (v(a.sin() * w, y + a.cos() * tip, -0.004 + a.cos() * w * 0.92), 0.022 + (a * 2.0 + y * 40.0).sin() * 0.004)
+        }).collect();
+        trunk.tube(&coil, 6, mark);
+    }
+    trunk.rag(&[v(-0.075, 1.460, 0.105), v(0.0, 1.470, 0.118), v(0.060, 1.460, 0.108)], v(0.02, -0.52, 0.06), 0.45, mark.dim(0.85));
+    trunk.rag(&[v(0.17, 1.43, 0.06), v(0.0, 1.47, 0.12), v(-0.17, 1.43, 0.06)], v(0.0, -0.86, 0.10), 0.5, cloth.dim(0.7));
+    // What they carry it all home in.
+    let mut c = Clay::new(0.010, 0.004);
+    c.slab(v(0.0, 1.17, 0.205), v(0.120, 0.140, 0.062), 0.035, Quat::IDENTITY, LEATHER.dim(0.85));
+    c.slab(v(0.0, 1.27, 0.212), v(0.126, 0.052, 0.070), 0.022, Quat::IDENTITY, LEATHER.dim(0.65));
+    c.fire(0.013, &mut trunk);
+    trunk.tube(&[(v(-0.17, 1.345, 0.19), 0.045), (v(0.0, 1.352, 0.20), 0.048), (v(0.17, 1.345, 0.19), 0.045)], 8, WRAP.dim(0.8));
+    let mut m = Man::new(trunk, head, arm(skin, Some(cloth.dim(0.9)), 1.02, 0.05, true), leg(skin, Some(ASH), 1.02)).lean(0.02).wide(0.215);
+    if let Some(w) = weapon {
+        m = m.arm(w);
+    }
+    if shield {
+        m = m.shield();
+        // Both hands are spoken for, so it swings at the belt.
+        m.trunk.join(&steel::hand_lamp(lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));
+    } else {
+        give(&mut m.arms[0], &steel::hand_lamp(lit), 0.0);
+    }
+    Rig { parts: m.parts(), scale: [1.80, 1.74, 1.84, 1.70][n] / 1.8 }
+}
+
 /// Everyone sculpted so far. Shaping takes a moment each, so it is begun early, out of the way.
 static MADE: LazyLock<Mutex<HashMap<Kind, Arc<Rig>>>> = LazyLock::new(Mutex::default);
 

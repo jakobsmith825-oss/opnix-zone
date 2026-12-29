@@ -1,8 +1,9 @@
 //! Every page there is, as a stack: what is on it, what is chosen, and what comes of
 //! choosing it. A page is told as a [`View`], and the client only has to draw views.
 
+use serde::{Deserialize, Serialize};
 use super::{
-    game::{Fx, Game, STEP, Snd},
+    game::{DoorAsk, Fx, Game, STEP, Snd},
     save::{SLOTS, SPELLS_READY, Save},
 };
 use crate::data::{
@@ -36,7 +37,7 @@ pub struct MenuInput {
     pub close: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tab {
     #[default]
     Arms,
@@ -58,7 +59,7 @@ impl Tab {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Page {
     Say { name: String, lines: Vec<String>, n: usize, then: Box<Then> },
     Talk(Who),
@@ -72,12 +73,14 @@ pub enum Page {
     EndChoice,
     Sleep,
     Pause,
+    /// Who is here, and how others come.
+    Party,
     Help,
     Credits,
 }
 
 /// What comes when a speech is over.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Then {
     Nothing,
     Open(Page),
@@ -519,7 +522,7 @@ impl Game {
             }
             Page::Pause => {
                 v.title = "PAUSED".into();
-                v.rows = ["GO ON", "PACK", "SETTINGS", "HOW TO FIGHT"].map(row).to_vec();
+                v.rows = ["GO ON", "PACK", "FRIENDS", "SETTINGS", "HOW TO FIGHT"].map(row).to_vec();
                 if save.ending.is_some() && self.me == 0 {
                     v.rows.push(row("BEGIN AGAIN, AS STRONG AS YOU ARE"));
                 }
@@ -532,6 +535,30 @@ impl Game {
                 if !self.in_town() {
                     v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
                 }
+            }
+            Page::Party => {
+                v.title = "FRIENDS".into();
+                v.text = if self.door.open { self.door.word.clone() } else { String::new() };
+                for (row, _) in self.party_rows() {
+                    v.rows.push(row);
+                }
+                v.detail = if self.away {
+                    vec![
+                        ("SOMEBODY ELSE'S NIGHT".into(), Tone::Gold), ("WHAT YOU FIND, LEARN AND EARN IS YOURS, AND COMES HOME WITH YOU.".into(), Tone::Plain),
+                        ("THE STORY AND THE STAIR ARE THEIRS. YOUR OWN WAIT WHERE YOU LEFT THEM.".into(), Tone::Dim),
+                    ]
+                } else if self.door.open {
+                    let mut all = vec![(self.door.code.clone().unwrap_or_else(|| "THIS HOUSE ONLY".into()), Tone::Gold), ("SAY THIS TO A FRIEND. THEY CHOOSE PLAY WITH FRIENDS, THEN JOIN, AND TYPE IT.".into(), Tone::Plain), ("ANYONE ON THE SAME HOME NETWORK SEES YOUR DOOR WITHOUT IT.".into(), Tone::Dim)];
+                    if self.door.invite {
+                        all.push(("IF A CODE WILL NOT FIND YOU: COPY THE LONG INVITE AND SEND THEM THAT.".into(), Tone::Dim));
+                    }
+                    all
+                } else {
+                    vec![
+                        ("UP TO FOUR GO DOWN".into(), Tone::Gold), ("OPEN YOUR DOOR AND FRIENDS CAN COME IN WHENEVER THEY LIKE, EVEN HALFWAY DOWN.".into(), Tone::Plain), ("IT IS YOUR STORY THEY WALK IN. EVERYONE FINDS THEIR OWN LOOT.".into(), Tone::Dim),
+                        ("THERE IS MORE DOWN THERE WHEN THERE ARE MORE OF YOU.".into(), Tone::Dim),
+                    ]
+                };
             }
             Page::Help => {
                 v.title = "HOW TO FIGHT".into();
@@ -767,7 +794,25 @@ impl Game {
         self.choose_on(page, at, !accept);
     }
 
-    fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
+    pub(super) fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
+        if self.away && !alt {
+            let asks = match &page {
+                Page::Rope | Page::Event { .. } | Page::Free(_) | Page::Sleep => true,
+                Page::Talk(who) => matches!(self.talk_rows(*who).get(at), Some((_, TalkPick::Quest(_)))),
+                _ => false,
+            };
+            if asks {
+                if let Page::Talk(who) = &page {
+                    if let Some((_, TalkPick::Quest(q))) = self.talk_rows(*who).get(at) {
+                        self.told(q.facts().ask.into());
+                    }
+                } else {
+                    self.pages.pop();
+                }
+                self.sound(Snd::Accept);
+                return self.wants.push(super::far::Want::Pick { page, at, alt });
+            }
+        }
         match page {
             Page::Talk(who) if !alt => {
                 let Some((_, pick)) = self.talk_rows(who).into_iter().nth(at) else { return };
@@ -866,8 +911,9 @@ impl Game {
                         self.pages.pop();
                     }
                     1 => self.open(Page::Book(self.tab)),
-                    2 => self.settings = true,
-                    3 => self.open(Page::Help),
+                    2 => self.open(Page::Party),
+                    3 => self.settings = true,
+                    4 => self.open(Page::Help),
                     _ if at + 1 == rows => {
                         self.keep_body();
                         self.fx.push(Fx::Saved);
@@ -885,11 +931,43 @@ impl Game {
                     }
                 }
             }
+            Page::Party if !alt => {
+                let ask = self.party_rows().into_iter().nth(at).and_then(|(_, ask)| ask);
+                self.sound(if ask.is_some() { Snd::Accept } else { Snd::Deny });
+                self.door_asks = ask;
+            }
             Page::Credits | Page::Help if !alt => {
                 self.pages.pop();
             }
             _ => {}
         }
+    }
+
+    fn party_rows(&self) -> Vec<(Row, Option<DoorAsk>)> {
+        let mut rows = Vec::new();
+        if !self.away {
+            if self.door.open {
+                if self.door.code.is_some() {
+                    rows.push((row("COPY THE CODE"), Some(DoorAsk::CopyCode)));
+                }
+                if self.door.invite {
+                    rows.push((row("COPY THE LONG INVITE"), Some(DoorAsk::CopyInvite)));
+                    rows.push((row("PASTE WHAT THEY SENT BACK"), Some(DoorAsk::PasteReply)));
+                }
+                rows.push((row(if self.alone() { "SHUT THE DOOR" } else { "SHUT THE DOOR, AND ALL GO HOME" }), Some(DoorAsk::Shut)));
+            } else {
+                rows.push((Row { tone: Tone::Gold, ..row("OPEN MY DOOR") }, Some(DoorAsk::Open)));
+            }
+        }
+        let mut all: Vec<(u8, &Save)> = std::iter::once((self.me, &self.save)).chain(self.others.iter().map(|o| (o.id, &o.save))).collect();
+        all.sort_by_key(|(id, _)| *id);
+        for (id, save) in all {
+            let ping = self.door.pings.iter().find(|(who, _)| *who == id).map_or(String::new(), |(_, ms)| format!("  {ms} MS"));
+            let right = format!("LEVEL {}{}{ping}", save.level, if id == 0 { "  HOST" } else { "" });
+            let sends = !self.away && id != 0;
+            rows.push((Row { text: if sends { format!("{}: SEND HOME", save.name) } else { save.name.clone() }, right, tone: Tone::Good, ..Row::default() }, sends.then_some(DoorAsk::SendHome(id))));
+        }
+        rows
     }
 
     fn told(&mut self, said: String) {
@@ -1081,11 +1159,35 @@ pub enum FrontPage {
     People,
     Calling,
     Name,
+    /// With friends: open one's own door, or knock at another.
+    Friends,
+    /// Whose door: a code, or one of those in the same house.
+    Door,
+    Knocking,
+    /// It did not open, or it shut again.
+    Shut,
+}
+
+/// Who the evening is with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum With {
+    #[default]
+    Nobody,
+    /// They come here.
+    Host,
+    /// One goes to them.
+    Guest,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrontDoes {
-    Play(usize, Box<Save>),
+    Play(usize, Box<Save>, With),
+    /// Knock at that door: a code, an invite or an address.
+    Knock(usize, Box<Save>, String),
+    Paste,
+    Copy,
+    /// Walk away from it.
+    Leave,
     Erase(usize),
     Settings,
     Quit,
@@ -1101,13 +1203,29 @@ pub struct Front {
     pub people: usize,
     pub calling: usize,
     pub name: String,
+    pub with: With,
+    /// The delver who knocks.
+    pub who: Option<Box<Save>>,
+    pub code: [Option<char>; 6],
+    /// Which letter is being turned, if any is.
+    pub turning: Option<usize>,
+    pub cursor: usize,
+    /// Doors in the same house: whose, how many are in, and where.
+    pub doors: Vec<(String, u8, String)>,
+    /// How knocking goes, or why it stopped.
+    pub word: String,
+    pub reply: bool,
+    pub last: String,
 }
+
+/// What a code is made of.
+const LETTERS: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 const NAMES: [&str; 14] = ["ROWAN", "ASH", "PERRIN", "SABLE", "MARLOW", "WYNN", "TARN", "LARK", "EMBER", "QUILL", "BRIAR", "SORREL", "FENN", "HOLLIS"];
 
 impl Front {
     pub fn new(slots: [Option<Save>; SLOTS]) -> Self {
-        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new() }
+        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new(), with: With::Nobody, who: None, code: [None; 6], turning: None, cursor: 0, doors: Vec::new(), word: String::new(), reply: false, last: String::new() }
     }
 
     fn go(&mut self, page: FrontPage, at: usize) {
@@ -1119,11 +1237,51 @@ impl Front {
         match self.page {
             FrontPage::Title => {
                 v.title = "HUSH".into();
-                v.rows = ["PLAY", "SETTINGS", "QUIT"].map(row).to_vec();
+                v.rows = ["PLAY", "PLAY WITH FRIENDS", "SETTINGS", "QUIT"].map(row).to_vec();
                 v.hint = "(A) CHOOSE".into();
             }
+            FrontPage::Friends => {
+                v.title = "NOBODY SHOULD GO DOWN ALONE".into();
+                v.rows = vec![row("OPEN MY DOOR"), row("KNOCK ON A FRIEND'S DOOR")];
+                v.detail = if self.at == 0 {
+                    vec![("YOUR NIGHT".into(), Tone::Gold), ("YOU GET A CODE. UP TO THREE FRIENDS TYPE IT AND COME IN, NOW OR LATER.".into(), Tone::Plain), ("IT IS YOUR STORY AND YOUR STAIR.".into(), Tone::Dim)]
+                } else {
+                    vec![("THEIR NIGHT".into(), Tone::Gold), ("BRING YOUR OWN DELVER. WHAT YOU FIND IS YOURS TO KEEP.".into(), Tone::Plain), ("YOUR OWN STORY WAITS WHERE YOU LEFT IT.".into(), Tone::Dim)]
+                };
+            }
+            FrontPage::Door => {
+                v.title = "WHOSE DOOR?".into();
+                let code: String = self.code.iter().enumerate().flat_map(|(i, c)| {
+                    let c = c.unwrap_or('_');
+                    let shown = if self.turning == Some(i) { format!("[{c}]") } else { format!(" {c} ") };
+                    if i == 3 { format!(" -{shown}") } else { shown }.chars().collect::<Vec<_>>()
+                }).collect();
+                v.rows = vec![Row { text: "CODE".into(), right: code, tone: Tone::Gold, ..Row::default() }, Row { off: self.code.iter().any(Option::is_none), ..row("KNOCK") }, row("PASTE A CODE OR AN INVITE")];
+                for (name, many, _) in &self.doors {
+                    v.rows.push(Row { text: format!("{name}'S NIGHT"), right: format!("{many} OF 4, IN THIS HOUSE"), tone: Tone::Good, off: *many >= 4, ..Row::default() });
+                }
+                v.detail = vec![("SIX LETTERS".into(), Tone::Gold), ("THEIR GAME SHOWS THEM UNDER PAUSE, FRIENDS.".into(), Tone::Plain), (if self.doors.is_empty() { "DOORS ON THE SAME HOME NETWORK SHOW UP HERE BY THEMSELVES. NONE YET.".into() } else { String::new() }, Tone::Dim)];
+                v.hint = if self.turning.is_some() { "UP AND DOWN TURN IT, LEFT AND RIGHT MOVE   (A) DONE".into() } else { "TYPE IT, OR (A) TO TURN THE LETTERS   (B) BACK".into() };
+            }
+            FrontPage::Knocking => {
+                v.title = "AT THE DOOR".into();
+                v.shape = Shape::Speech;
+                v.text.clone_from(&self.word);
+                if self.reply {
+                    v.text = "YOUR ROUTERS WANT TO BE INTRODUCED. SEND THIS REPLY BACK TO THEM, AND THEY PASTE IT UNDER PAUSE, FRIENDS.".into();
+                    v.rows.push(row("COPY THE REPLY"));
+                }
+                v.rows.push(row("NEVER MIND"));
+                v.hint = "(B) NEVER MIND".into();
+            }
+            FrontPage::Shut => {
+                v.title = "THE DOOR IS SHUT".into();
+                v.shape = Shape::Speech;
+                v.text.clone_from(&self.word);
+                v.rows = vec![row("KNOCK AGAIN"), row("GO HOME")];
+            }
             FrontPage::Slots => {
-                v.title = "WHO GOES DOWN?".into();
+                v.title = match self.with { With::Guest => "WHO GOES WITH THEM?", With::Host => "WHOSE NIGHT IS IT?", With::Nobody => "WHO GOES DOWN?" }.into();
                 for s in &self.slots {
                     v.rows.push(match s {
                         Some(s) => Row { text: s.name.clone(), right: format!("LEVEL {}  FLOOR {}", s.level, s.deepest), tone: Tone::Gold, ..Row::default() },
@@ -1172,11 +1330,80 @@ impl Front {
         v
     }
 
+    /// Somebody was chosen or made: in they go, or on to whose door it is.
+    fn chosen(&mut self, save: Save, sound: Snd) -> (Option<FrontDoes>, Option<Snd>) {
+        if self.with == With::Guest {
+            self.who = Some(Box::new(save));
+            (self.cursor, self.turning) = (0, None);
+            self.go(FrontPage::Door, 0);
+            return (None, Some(sound));
+        }
+        (Some(FrontDoes::Play(self.slot, Box::new(save), self.with)), Some(sound))
+    }
+
+    /// Goes and knocks.
+    pub fn knock(&mut self, to: String) -> (Option<FrontDoes>, Option<Snd>) {
+        let Some(save) = self.who.clone() else { return (None, Some(Snd::Deny)) };
+        (self.word, self.reply) = ("LOOKING FOR THAT DOOR...".into(), false);
+        self.last.clone_from(&to);
+        self.go(FrontPage::Knocking, 0);
+        (Some(FrontDoes::Knock(self.slot, save, to)), Some(Snd::Accept))
+    }
+
+    /// What was pasted: a code fills the letters in, anything longer is a door by itself.
+    pub fn pasted(&mut self, text: &str) -> (Option<FrontDoes>, Option<Snd>) {
+        let plain: Vec<char> = text.chars().map(|c| c.to_ascii_uppercase()).filter(|c| !c.is_whitespace() && *c != '-').collect();
+        if plain.len() == 6 && plain.iter().all(|c| LETTERS.contains(*c)) {
+            for (to, c) in self.code.iter_mut().zip(plain) {
+                *to = Some(c);
+            }
+            (self.at, self.cursor) = (1, 6);
+            return (None, Some(Snd::Accept));
+        }
+        if text.trim().len() > 6 { self.knock(text.trim().into()) } else { (None, Some(Snd::Deny)) }
+    }
+
+    pub fn shut(&mut self, why: String) {
+        self.word = why;
+        self.go(FrontPage::Shut, 0);
+    }
+
     /// `seed` is only used for someone new.
     pub fn step(&mut self, input: &MenuInput, typed: &str, erase: bool, seed: u64) -> (Option<FrontDoes>, Option<Snd>) {
         self.t += STEP;
         let view = self.view();
         let mut sound = None;
+        if self.page == FrontPage::Door {
+            for c in typed.chars().map(|c| c.to_ascii_uppercase()).filter(|c| LETTERS.contains(*c)) {
+                self.code[self.cursor.min(5)] = Some(c);
+                (self.cursor, self.turning) = ((self.cursor + 1).min(6), None);
+                self.at = usize::from(self.cursor == 6);
+                sound = Some(Snd::Move);
+            }
+            if erase {
+                self.cursor = self.cursor.min(6).saturating_sub(1);
+                (self.code[self.cursor], self.at) = (None, 0);
+            }
+            if let Some(i) = self.turning {
+                let all: Vec<char> = LETTERS.chars().collect();
+                if let Some((x, y)) = input.step {
+                    let i = (i as i32 + x).clamp(0, 5) as usize;
+                    let now = self.code[i].and_then(|c| all.iter().position(|l| *l == c));
+                    self.code[i] = Some(all[match now {
+                        Some(n) => (n as i32 - y).rem_euclid(all.len() as i32) as usize,
+                        None => 0,
+                    }]);
+                    (self.turning, self.cursor) = (Some(i), i);
+                    sound = Some(Snd::Move);
+                }
+                if input.accept || input.back || input.click {
+                    (self.turning, self.cursor) = (None, 6);
+                    self.at = usize::from(self.code.iter().all(Option::is_some));
+                    return (None, Some(Snd::Accept));
+                }
+                return (None, sound);
+            }
+        }
         if let Some(step) = input.step {
             self.at = roam(self.at, view.rows.len(), 1, step);
             sound = Some(Snd::Move);
@@ -1197,7 +1424,15 @@ impl Front {
         if input.back {
             match self.page {
                 FrontPage::Title => return (None, None),
+                FrontPage::Slots if self.with != With::Nobody => self.go(FrontPage::Friends, usize::from(self.with == With::Guest)),
                 FrontPage::Slots => self.go(FrontPage::Title, 0),
+                FrontPage::Friends => self.go(FrontPage::Title, 1),
+                FrontPage::Door => self.go(FrontPage::Slots, self.slot),
+                FrontPage::Shut => self.go(FrontPage::Door, 0),
+                FrontPage::Knocking => {
+                    self.go(FrontPage::Door, 0);
+                    return (Some(FrontDoes::Leave), Some(Snd::Back));
+                }
                 FrontPage::Erase(i) => self.go(FrontPage::Slots, i),
                 FrontPage::People => self.go(FrontPage::Slots, self.slot),
                 FrontPage::Calling => self.go(FrontPage::People, self.people),
@@ -1215,14 +1450,44 @@ impl Front {
         let at = self.at;
         match self.page {
             FrontPage::Title => match at {
-                0 => self.go(FrontPage::Slots, 0),
-                1 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
+                0 | 1 => {
+                    self.with = With::Nobody;
+                    self.go([FrontPage::Slots, FrontPage::Friends][at], 0);
+                }
+                2 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
                 _ => return (Some(FrontDoes::Quit), None),
             },
+            FrontPage::Friends => {
+                self.with = [With::Host, With::Guest][at.min(1)];
+                self.go(FrontPage::Slots, 0);
+            }
+            FrontPage::Door => match at {
+                0 => {
+                    self.turning = Some(0);
+                    self.code[0] = self.code[0].or(Some('A'));
+                }
+                1 => return self.knock(self.code.iter().flatten().collect()),
+                2 => return (Some(FrontDoes::Paste), None),
+                n => {
+                    if let Some((_, _, to)) = self.doors.get(n - 3).cloned() {
+                        return self.knock(to);
+                    }
+                }
+            },
+            FrontPage::Knocking if self.reply && at == 0 => return (Some(FrontDoes::Copy), Some(Snd::Accept)),
+            FrontPage::Knocking => {
+                self.go(FrontPage::Door, 0);
+                return (Some(FrontDoes::Leave), Some(Snd::Back));
+            }
+            FrontPage::Shut if at == 0 => return self.knock(self.last.clone()),
+            FrontPage::Shut => self.go(FrontPage::Title, 0),
             FrontPage::Slots => {
                 self.slot = at;
                 match self.slots.get(at) {
-                    Some(Some(save)) => return (Some(FrontDoes::Play(at, Box::new(save.clone()))), Some(Snd::Accept)),
+                    Some(Some(save)) => {
+                        let save = save.clone();
+                        return self.chosen(save, Snd::Accept);
+                    }
                     _ => self.go(FrontPage::People, 0),
                 }
             }
@@ -1251,7 +1516,7 @@ impl Front {
             FrontPage::Name => {
                 let name = self.name.trim();
                 let save = Save::new(if name.is_empty() { NAMES[0] } else { name }, self.people as u8, self.calling as u8, seed);
-                return (Some(FrontDoes::Play(self.slot, Box::new(save))), Some(Snd::Level));
+                return self.chosen(save, Snd::Level);
             }
         }
         (None, Some(Snd::Accept))

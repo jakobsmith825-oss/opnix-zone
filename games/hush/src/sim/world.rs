@@ -2,6 +2,7 @@
 //! errands, guardians falling, and falling oneself.
 
 use super::{
+    far::Want,
     build,
     game::{Field, Friend, Fx, Game, Loot, STEP, Snd, Target},
     hero::{Hit, Taken},
@@ -83,6 +84,20 @@ impl Game {
     /// Uses whatever is ahead.
     pub(super) fn act(&mut self) {
         let Some((target, _)) = self.prompt() else { return };
+        if self.away {
+            // Only a page to read: nothing to ask for.
+            let reads = |p: Prop| matches!(p, Prop::Board | Prop::Grave | Prop::SmallBed | Prop::Well | Prop::Event(_) | Prop::Bed);
+            match target {
+                Target::Prop(i) if reads(self.floor.props[i].prop) => return self.act_prop(i),
+                Target::Tile(cell) if matches!(self.floor.tile(cell), Tile::Door | Tile::Open) => self.wants.push(Want::Door(cell, self.floor.tile(cell) == Tile::Door)),
+                Target::Tile(cell) if self.floor.tile(cell) == Tile::Hidden => {}
+                _ => return self.wants.push(Want::Act(target)),
+            }
+        }
+        self.act_on(target);
+    }
+
+    pub(super) fn act_on(&mut self, target: Target) {
         match target {
             Target::Tile(cell) => self.act_tile(cell),
             Target::Prop(i) => self.act_prop(i),
@@ -120,6 +135,10 @@ impl Game {
         self.sound_at(Snd::Secret, at);
         self.fx.push(Fx::Chips { at, high: 1.3, element: Element::None, many: 26, from: Vec2::ZERO });
         self.fx.push(Fx::Changed);
+        if self.away {
+            self.flow_from = IVec2::MIN;
+            return self.wants.push(Want::Found(cell));
+        }
         self.banner("", "THE WALL WAS NOT A WALL.");
         self.flow_from = IVec2::MIN;
         let lesson = 25.0 * self.level();
@@ -267,6 +286,9 @@ impl Game {
         self.use_up(i);
         self.sound_at(Snd::Urn, at);
         self.fx.push(Fx::Chips { at, high: 0.4, element: Element::None, many: 12, from: Vec2::ZERO });
+        if self.away {
+            return self.wants.push(Want::Broke(i));
+        }
         let roll = self.rng.unit();
         let gold = (self.rng.range(2.0, 7.0) * (0.8 + self.level() * 0.25)) as u32 + 1;
         if roll < 0.45 {
@@ -854,7 +876,7 @@ impl Game {
     pub(super) fn shots_step(&mut self, dt: f32) {
         let mut shots = std::mem::take(&mut self.shots);
         shots.retain_mut(|s| {
-            let whose = if s.theirs { self.nearest(s.at) } else { s.whose };
+            let whose = if s.theirs { self.nearest_here(s.at) } else { s.whose };
             self.with(whose, |g| g.shot_step(s, dt))
         });
         shots.append(&mut self.shots);
@@ -863,6 +885,11 @@ impl Game {
 
     /// Says whether it is still flying.
     fn shot_step(&mut self, s: &mut super::game::Shot, dt: f32) -> bool {
+            if self.far && !s.theirs {
+                // Only to be looked at: whoever loosed it knows what it hit.
+                (s.left, s.at) = (s.left - dt, s.at + s.way * dt);
+                return s.left > 0.0 && self.floor.tile_at(s.at).sees() && (s.pierce || self.near(s.at, 0.3).is_empty());
+            }
             s.left -= dt;
             let was = s.at;
             s.at += s.way * dt;
@@ -887,6 +914,10 @@ impl Game {
                         return true;
                     }
                     Taken::Perfect if self.sum.has(Perk::Mirror) => {
+                        if self.away {
+                            self.wants.push(Want::Gone(s.id));
+                            s.id = self.id();
+                        }
                         (s.theirs, s.whose) = (false, self.me);
                         s.way = -s.way * 1.3;
                         s.harm *= 2.5 * usual_harm(self.save.level as f32) / usual_life(self.save.level as f32) * 2.0;
@@ -896,6 +927,9 @@ impl Game {
                     _ => {}
                 }
                 self.shot_ends(s, was);
+                if self.away {
+                    self.wants.push(Want::Gone(s.id));
+                }
                 return false;
             }
             for i in self.near(s.at, 0.32) {
@@ -934,11 +968,11 @@ impl Game {
                 self.harm_foe(i, Hit { harm: s.harm * 0.9, shake: s.shake + 1.0, element: s.element, from: at, by_hand: false, heavy: false, last: false });
             }
             if s.element == Element::Fire {
-                self.fields.push(Field { at, radius: s.blast * 0.7, harm: s.harm * 0.12, element: Element::Fire, left: 3.0, tick: 0.4, theirs: false, whose: self.me });
+                self.fields.push(Field { id: 0, at, radius: s.blast * 0.7, harm: s.harm * 0.12, element: Element::Fire, left: 3.0, tick: 0.4, theirs: false, whose: self.me });
             }
         }
-        if s.theirs && s.missile == Missile::Dust {
-            self.fields.push(Field { at, radius: 1.7, harm: s.harm * 0.3, element: Element::Blood, left: 3.0, tick: 0.3, theirs: true, whose: self.me });
+        if s.theirs && s.missile == Missile::Dust && !self.away {
+            self.fields.push(Field { id: 0, at, radius: 1.7, harm: s.harm * 0.3, element: Element::Blood, left: 3.0, tick: 0.3, theirs: true, whose: self.me });
         }
     }
 
@@ -961,7 +995,7 @@ impl Game {
                 continue;
             }
             for i in self.near(f.at, f.radius) {
-                self.with(f.whose, |g| g.harm_foe(i, Hit { harm: f.harm, shake: 0.3, element: f.element, from: f.at, by_hand: false, heavy: false, last: false }));
+                self.with(f.whose, |g| if g.far { 0.0 } else { g.harm_foe(i, Hit { harm: f.harm, shake: 0.3, element: f.element, from: f.at, by_hand: false, heavy: false, last: false }) });
                 match f.element {
                     Element::Frost => self.foes[i].chill += 1.5,
                     Element::Blood => self.foes[i].pace *= 0.3,
@@ -1083,6 +1117,10 @@ impl Game {
             match p.prop {
                 Prop::Key if p.at.distance(hero) < 1.3 => {
                     self.use_up(i);
+                    if self.away {
+                        self.wants.push(Want::Key(i));
+                        continue;
+                    }
                     self.keys += 1;
                     self.sound(Snd::Find);
                     self.note("A KEY.");
@@ -1114,10 +1152,16 @@ impl Game {
         &self.drafts
     }
 
-    fn spring_snare(&mut self, i: usize, snare: Snare) {
+    pub(super) fn spring_snare(&mut self, i: usize, snare: Snare) {
         self.use_up(i);
         let at = self.floor.props[i].at;
         self.sound_at(Snd::Snare, at);
+        if self.away {
+            self.wants.push(Want::Sprung(i));
+            if snare != Snare::Spikes {
+                return;
+            }
+        }
         let harm = usual_life(self.level());
         match snare {
             Snare::Spikes => {
@@ -1134,9 +1178,9 @@ impl Game {
             }
             Snare::Flame => {
                 self.sound_at(Snd::Fire, at);
-                self.fields.push(Field { at, radius: 2.2, harm: harm * 0.05, element: Element::Fire, left: 4.0, tick: 0.35, theirs: true, whose: self.me });
+                self.fields.push(Field { id: 0, at, radius: 2.2, harm: harm * 0.05, element: Element::Fire, left: 4.0, tick: 0.35, theirs: true, whose: self.me });
             }
-            Snare::Gas => self.fields.push(Field { at, radius: 3.0, harm: harm * 0.035, element: Element::Blood, left: 6.0, tick: 0.5, theirs: true, whose: self.me }),
+            Snare::Gas => self.fields.push(Field { id: 0, at, radius: 3.0, harm: harm * 0.035, element: Element::Blood, left: 6.0, tick: 0.5, theirs: true, whose: self.me }),
             Snare::Alarm => {
                 self.sound_at(Snd::Bell, at);
                 self.note("SOMETHING RINGS. SOMETHING HEARS IT.");

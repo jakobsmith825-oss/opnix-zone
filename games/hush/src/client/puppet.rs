@@ -406,6 +406,11 @@ impl Puppet {
         Self { root, joints, skins, frame: f, scale: hide.scale, now: [Vec3::ZERO; JOINTS], pace: [Vec3::ZERO; JOINTS], shift: Vec3::ZERO, tip: Vec2::ZERO, tip_pace: Vec2::ZERO, fresh: true }
     }
 
+    /// Takes up standing exactly as another stood, so that a change of coat is not a change of place.
+    pub fn like(&mut self, other: &Puppet) {
+        (self.now, self.pace, self.shift, self.tip, self.tip_pace, self.fresh) = (other.now, other.pace, other.shift, other.tip, other.tip_pace, other.fresh);
+    }
+
     /// Knocks a joint: it swings, and comes back by itself.
     pub fn kick(&mut self, j: usize, by: Vec3) {
         self.pace[j] += by;

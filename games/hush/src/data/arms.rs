@@ -22,7 +22,7 @@ impl Element {
 }
 
 /// How a blow travels: what the hands show and what it can reach.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Path {
     Left,
     Right,

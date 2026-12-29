@@ -377,8 +377,17 @@ impl Save {
             return None;
         }
         let save: Self = bincode::deserialize(rest).ok()?;
-        // Lists the rules walk by place must be as long as the tables.
-        (save.skills.len() == SKILLS.len() && save.uses.len() == Use::ALL.len() && save.level > 0).then_some(save)
+        save.is_whole().then_some(save)
+    }
+
+    /// Lists the rules walk by place must be as long as the tables, and what is named must
+    /// be there: a save can come from another machine.
+    pub fn is_whole(&self) -> bool {
+        let thing = |t: &Thing| match t.what {
+            What::Charm(c) => usize::from(c) < crate::data::charms::CHARMS.len(),
+            _ => true,
+        };
+        self.skills.len() == SKILLS.len() && self.uses.len() == Use::ALL.len() && self.level > 0 && self.life.is_finite() && self.spirit.is_finite() && self.oil.is_finite() && self.pack.iter().all(thing)
     }
 }
 

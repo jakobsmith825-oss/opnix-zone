@@ -1,5 +1,6 @@
 //! One evening's play: a delver on a floor, and everything on it with them.
 
+use serde::{Deserialize, Serialize};
 use super::{
     party::{Call, Down, Soul},
     build,
@@ -52,7 +53,7 @@ pub struct Input {
     pub menu: MenuInput,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[rustfmt::skip]
 pub enum Snd {
     Step, WetStep, Dodge, Clean, Swing, BigSwing, Loose, Hit, BigHit, Reel, Kill, Block, Perfect, GuardBreak, Hurt, Tired,
@@ -83,7 +84,7 @@ impl Input {
 }
 
 /// Something that happened, for whoever shows it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Fx {
     /// A sound, and where it came from if it was not the delver's own.
     Sound(Snd, Option<Vec2>),
@@ -113,7 +114,7 @@ pub enum Fx {
 }
 
 /// Something in flight.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shot {
     pub id: u32,
     pub at: Vec2,
@@ -135,8 +136,10 @@ pub struct Shot {
 }
 
 /// A place on the floor that keeps working.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Field {
+    /// 0 until it is told of to somebody far off.
+    pub id: u32,
     pub at: Vec2,
     pub radius: f32,
     pub harm: f32,
@@ -147,7 +150,7 @@ pub struct Field {
     pub whose: u8,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Loot {
     Gold(u32),
     Use(Use),
@@ -155,7 +158,7 @@ pub enum Loot {
     Book(Spell),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     pub id: u32,
     pub at: Vec2,
@@ -171,6 +174,28 @@ pub struct Friend {
     pub at: Vec2,
     pub left: f32,
     pub wait: f32,
+}
+
+/// The way friends come in, as far as a page has to know.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Door {
+    pub open: bool,
+    pub code: Option<String>,
+    /// There is a whole invite to send, for when a code does not find them.
+    pub invite: bool,
+    pub word: String,
+    /// Milliseconds to each and back.
+    pub pings: Vec<(u8, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoorAsk {
+    Open,
+    Shut,
+    CopyCode,
+    CopyInvite,
+    PasteReply,
+    SendHome(u8),
 }
 
 /// How the player asked to be treated.
@@ -232,6 +257,19 @@ pub struct Game {
     pub down: Option<Down>,
     pub call: Option<Call>,
     pub(super) shared: usize,
+    /// The world's own clock: it runs slower while everything crawls.
+    pub world: f64,
+    /// Whoever is in hand is played on another machine, which alone says what befalls
+    /// their body ([`super::far`]).
+    pub far: bool,
+    /// This machine only shows somebody else's night: what is done to the world is asked for.
+    pub away: bool,
+    pub wants: Vec<super::far::Want>,
+    /// What the client knows of the door, and what was asked of it.
+    pub door: Door,
+    pub door_asks: Option<DoorAsk>,
+    /// Blows that came down since last told of.
+    pub(super) lands: Vec<super::far::Land>,
 }
 
 impl Game {
@@ -242,7 +280,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0,
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -379,6 +417,7 @@ impl Game {
         self.time += STEP;
         self.hero_step(input, if crawling { STEP * 0.8 } else { STEP });
         let world = if crawling { STEP * 0.25 } else { STEP };
+        self.world += f64::from(world);
         self.foes_step(world);
         self.shots_step(world);
         self.fields_step(world);
@@ -493,7 +532,7 @@ impl Game {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Target {
     Prop(usize),
     Tile(glam::IVec2),

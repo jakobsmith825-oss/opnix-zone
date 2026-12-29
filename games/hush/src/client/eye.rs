@@ -51,6 +51,8 @@ pub struct Eye {
     guard: f32,
     landed: bool,
     pub bleed: f32,
+    /// Down on hands and knees, 0..1.
+    low: f32,
     punch: f32,
     sway: Vec2,
     held: Option<(Weapon, bool, bool)>,
@@ -361,7 +363,9 @@ pub fn see(
     let gait = (speed / 5.0).min(1.3) * o.part(Set::Bob);
     let step = eye.walked * 1.9;
     let bob = Vec3::new((step).sin() * 0.022, (step * 2.0).cos().abs() * 0.034 - 0.017, 0.0) * gait;
-    let mut high = HIGH;
+    // On hands and knees.
+    eye.low += (if game.down.is_some() { 1.0 } else { 0.0 } - eye.low) * (1.0 - (-5.0 * dt).exp());
+    let mut high = HIGH - eye.low * 0.95;
     let mut roll = -(step).sin() * 0.0035 * gait;
     let side = ahead(b.yaw).perp();
     let mut lean = -b.pace.dot(side) * 0.0045;

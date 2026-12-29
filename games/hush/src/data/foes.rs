@@ -34,7 +34,7 @@ pub struct Move {
     pub then: &'static [(Omen, f32)],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Missile {
     Arrow,
     Wisp,

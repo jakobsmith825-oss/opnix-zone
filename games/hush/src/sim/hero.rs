@@ -1,7 +1,9 @@
 //! The delver: walking, striking, blocking, dodging, casting. Everything here answers at
 //! once or remembers that it was asked: a press a little too early still counts.
 
+use serde::{Deserialize, Serialize};
 use super::{
+    far::Want,
     foe::State,
     game::{Field, Friend, Fx, Game, Input, STEP, Snd},
     map::{Floor, Prop, Tile, ahead, toward, turn},
@@ -31,7 +33,7 @@ pub const PERFECT: f32 = 0.17;
 /// Seconds a clean dodge or a perfect block leaves to answer in.
 pub const ANSWER: f32 = 1.6;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Do {
     #[default]
     Stand,
@@ -90,6 +92,8 @@ pub struct Body {
     pub still: f32,
     pub walked: f32,
     pub swapped: f32,
+    /// Dodged into somebody, and not yet out of them.
+    within: bool,
     asked: [f32; 6],
     light_for: f32,
 }
@@ -101,7 +105,7 @@ impl Body {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, max_life, max_spirit, max_breath,
             now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, still: 0.0, walked: 0.0,
-            swapped: 9.0, asked: [9.0; 6], light_for: 0.0,
+            swapped: 9.0, within: false, asked: [9.0; 6], light_for: 0.0,
         }
     }
 
@@ -455,16 +459,24 @@ impl Game {
         let from = b.at;
         let mut to = b.at + b.pace * dt;
         let dodging = matches!(b.now, Do::Dodge { .. });
+        let mut within = false;
         for foe in &self.foes {
             if !foe.solid() || dodging && foe.wide() < 0.7 {
+                within |= foe.solid() && to.distance(foe.at) < foe.wide() + WIDE;
                 continue;
             }
             let gap = to - foe.at;
             let least = foe.wide() + WIDE;
             if gap.length() < least {
+                // Come out of a dodge inside something, one is eased out of it, not thrown. One
+                // that runs at you still carries you before it.
+                within = true;
+                let fast = if self.body.within { 5.0 } else { 12.0 };
+                let least = least.min(from.distance(foe.at) + fast * dt).max(gap.length());
                 to = foe.at + gap.normalize_or(Vec2::X) * least;
             }
         }
+        self.body.within = within && (dodging || self.body.within);
         for p in &self.floor.props {
             if let Some(wide) = p.prop.bulk(p.used) {
                 let gap = to - p.at;
@@ -589,7 +601,7 @@ impl Game {
             }
             Special::Embers => {
                 let at = self.body.at + way * reach * 0.7;
-                self.fields.push(Field { at, radius: 1.8, harm: harm * 0.16, element: Element::Fire, left: 3.5, tick: 0.0, theirs: false, whose: self.me });
+                self.fields.push(Field { id: 0, at, radius: 1.8, harm: harm * 0.16, element: Element::Fire, left: 3.5, tick: 0.0, theirs: false, whose: self.me });
             }
             Special::Shove | Special::Hook => {
                 let pull = if blow.special == Special::Hook { -1.0 } else { 1.0 };
@@ -803,7 +815,7 @@ impl Game {
                 let aim = self.aim(way, 9.0, 0.5);
                 let near = self.near(at, 8.0).into_iter().find(|i| (self.foes[*i].at - at).normalize_or_zero().dot(aim) > 0.95);
                 let to = near.map_or(at + way * 4.0, |i| self.foes[i].at);
-                self.fields.push(Field { at: to, radius, harm, element: facts.element, left: secs, tick: 0.0, theirs: false, whose: self.me });
+                self.fields.push(Field { id: 0, at: to, radius, harm, element: facts.element, left: secs, tick: 0.0, theirs: false, whose: self.me });
             }
             Work::Blink(reach) => {
                 let wish = if self.body.pace.length() > 1.0 { self.body.pace.normalize() } else { way };
@@ -884,9 +896,18 @@ impl Game {
         if self.save.count(thing) == 0 {
             return;
         }
-        if self.in_town() && thing == Use::Bellcord {
-            self.note("YOU ARE ALREADY HERE.");
-            return;
+        if thing == Use::Bellcord {
+            if self.in_town() {
+                self.note("YOU ARE ALREADY HERE.");
+                return;
+            }
+            if self.away {
+                self.wants.push(Want::Home);
+                return;
+            }
+            if !self.gathered(self.body.at, 0) {
+                return;
+            }
         }
         self.save.uses[thing as usize] -= 1;
         let (at, way) = (self.body.at, self.body.ahead());
@@ -937,11 +958,18 @@ impl Game {
 
     /// A blow comes to the delver. Says whether it got to them.
     pub fn take_blow(&mut self, by: Option<usize>, harm: f32, through: bool, from: Vec2, shot: bool) -> Taken {
+        if self.far {
+            // Their own machine says whether they got out of the way.
+            return Taken::Dodged;
+        }
         let (safe, clean) = self.body.safe(&self.sum, self.rules.window);
         if safe {
             if clean && self.body.answer < ANSWER - 0.2 {
                 self.body.answer = ANSWER;
                 self.crawl = if self.sum.has(Perk::Longshadow) { 0.75 } else { 0.38 };
+                if self.away {
+                    self.wants.push(Want::Crawl(self.crawl));
+                }
                 self.body.breath = (self.body.breath + 8.0).min(self.body.max_breath);
                 self.sound(Snd::Clean);
                 self.fx.push(Fx::Rumble(0.1, 0.8, 0.08));
@@ -1027,6 +1055,9 @@ impl Game {
 
     /// Takes life away, through armour and ward.
     pub fn wound(&mut self, harm: f32, from: Vec2, open: bool) {
+        if self.far {
+            return;
+        }
         let mut harm = harm * self.rules.harm * (1.0 - self.sum.get(Perk::Armour) as f32 / 100.0).max(0.4);
         if self.sum.has(Perk::Glass) {
             harm *= 2.0;
@@ -1151,7 +1182,11 @@ impl Game {
             self.foes[i].life = self.foes[i].max;
             if self.save.straw_hits == 100 {
                 self.note("SOMEWHERE BEHIND THE BARN, A HATCH COMES UNSTUCK.");
-                self.enter_hatch();
+                if self.away {
+                    self.wants.push(Want::Hatch);
+                } else {
+                    self.enter_hatch();
+                }
             }
         }
         self.foe_shaken(i);

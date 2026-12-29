@@ -8,6 +8,7 @@ mod dev;
 mod eye;
 mod fair;
 mod flesh;
+mod friends;
 mod heads;
 mod lod;
 mod icons;
@@ -24,11 +25,12 @@ mod weather;
 #[cfg(feature = "audio")]
 mod sound;
 
+use crate::net::{Door, Knock, Near, Visit};
 use crate::sim::{
     Fx, Game, Input, Snd,
-    game::STEP,
     map::Floor,
-    menu::{Front, FrontDoes, FrontPage, MenuInput},
+    game::{Door as DoorSeen, DoorAsk, STEP},
+    menu::{Front, FrontDoes, FrontPage, MenuInput, With as Whose},
     save::{SLOTS, Save},
     town,
 };
@@ -38,7 +40,8 @@ use bevy::{
     window::{CursorGrabMode, PresentMode, PrimaryWindow, WindowMode},
 };
 use options::{Do, Options, Panel, Said, Set};
-use oz_client::{art::ArtPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin};
+use oz_client::{clipboard, art::ArtPlugin, retro::RetroPlugin, surfaces::SurfacesPlugin};
+use oz_net::rendezvous::Boards;
 use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, shape};
 
 /// The evening, or the title before it.
@@ -48,6 +51,10 @@ pub struct Play {
     pub front: Front,
     pub panel: Panel,
     slot: usize,
+    /// Friends come in by the one, or one is at a friend's by the other.
+    pub door: Option<Door>,
+    pub visit: Option<Visit>,
+    near: Near,
     /// The town, for the title to go round.
     behind: Floor,
     owed: f32,
@@ -74,7 +81,7 @@ impl Play {
         let dir = options::home();
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
-            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), later: Vec::new(),
+            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), later: Vec::new(),
             look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, still: false,
         }
     }
@@ -89,10 +96,120 @@ impl Play {
         self.keep();
     }
 
+    fn open_door(&mut self) {
+        match Door::open(Some(Boards::public())) {
+            Ok(door) => self.door = Some(door),
+            Err(error) => {
+                warn!("Could not open the door: {error}");
+                self.later.push(Fx::Note("THE DOOR WILL NOT OPEN. IS THE NETWORK THERE?".into()));
+            }
+        }
+    }
+
+    fn knock(&mut self, slot: usize, save: Save, to: &str) {
+        self.slot = slot;
+        // Someone new is written down before they go anywhere.
+        if self.front.slots.get(slot).is_some_and(Option::is_none) {
+            if let Err(error) = save.write(&options::home(), slot) {
+                warn!("Could not save: {error}");
+            }
+            self.front.slots[slot] = Some(save.clone());
+        }
+        match Visit::knock(to, save, Boards::public()) {
+            Ok(visit) => self.visit = Some(visit),
+            Err(_) => self.front.shut("THERE IS NO SUCH DOOR.".into()),
+        }
+    }
+
+    /// Back to the title, however it came to that.
+    fn go_home(&mut self) {
+        self.keep();
+        (self.game, self.door, self.visit) = (None, None, None);
+        let dir = options::home();
+        let old = std::mem::replace(&mut self.front, Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i))));
+        (self.front.slot, self.front.last, self.front.code) = (old.slot, old.last, old.code);
+        self.later = vec![Fx::Enter];
+        self.black = 1.0;
+    }
+
+    /// Hears what friends said since the last frame.
+    fn listen(&mut self) {
+        if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) {
+            door.poll(game);
+            game.door = DoorSeen { open: true, code: door.code(), invite: door.invite().is_some(), word: std::mem::take(&mut game.door.word), pings: door.pings() };
+        }
+        if let Some(visit) = &mut self.visit {
+            let (knock, new) = visit.poll();
+            if let Some(game) = new {
+                self.game = Some(game);
+                self.black = 1.0;
+            }
+            match knock {
+                Knock::Waiting(word) => {
+                    self.front.word = word.into();
+                    let reply = visit.reply().is_some();
+                    if reply != self.front.reply {
+                        (self.front.reply, self.front.at) = (reply, 0);
+                    }
+                }
+                Knock::In => {}
+                Knock::Shut(why) => {
+                    if self.game.is_some() {
+                        self.go_home();
+                        self.front.who = self.front.slots[self.front.slot].clone().map(Box::new);
+                        self.front.with = Whose::Guest;
+                    }
+                    self.visit = None;
+                    self.front.shut(why);
+                }
+            }
+        }
+        if self.game.is_none() && self.front.page == FrontPage::Door {
+            self.near.poll();
+            self.front.doors.clone_from(&self.near.doors);
+        }
+    }
+
+    /// What was asked for on the page about friends.
+    fn mind_door(&mut self) {
+        let Some(ask) = self.game.as_mut().and_then(|g| g.door_asks.take()) else { return };
+        let mut word = String::new();
+        match ask {
+            DoorAsk::Open => self.open_door(),
+            DoorAsk::Shut => {
+                if let Some(game) = &mut self.game {
+                    for id in game.ids().into_iter().filter(|id| *id != 0) {
+                        game.part(id);
+                    }
+                    game.door = DoorSeen::default();
+                }
+                self.door = None;
+            }
+            DoorAsk::CopyCode | DoorAsk::CopyInvite => {
+                let text = self.door.as_ref().and_then(|d| if ask == DoorAsk::CopyCode { d.code() } else { d.invite() });
+                word = if text.is_some_and(|t| clipboard::copy(&t)) { "COPIED." } else { "THERE IS NOWHERE TO COPY IT TO." }.into();
+            }
+            DoorAsk::PasteReply => {
+                let took = clipboard::paste().is_some_and(|t| self.door.as_mut().is_some_and(|d| d.accept_reply(&t)));
+                word = if took { "THEY CAN COME IN NOW." } else { "THAT IS NOT A REPLY." }.into();
+            }
+            DoorAsk::SendHome(id) => {
+                if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) {
+                    door.send_home(game, id);
+                }
+            }
+        }
+        if let Some(game) = &mut self.game {
+            game.door.word = word;
+        }
+    }
+
     fn keep(&mut self) {
         if let Some(game) = &mut self.game {
             game.keep_body();
-            if let Err(error) = game.save.write(&options::home(), self.slot) {
+            // A guest writes down what they found, and their own story, not the host's.
+            let save = self.visit.as_ref().map_or_else(|| game.save.clone(), |v| v.keep(game));
+            if let Err(error) = save.write(&options::home(), self.slot) {
                 warn!("Could not save: {error}");
                 self.later.push(Fx::Note("THE BOOK COULD NOT BE WRITTEN. NOTHING IS SAVED.".into()));
             }
@@ -118,7 +235,7 @@ pub fn run() {
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
+    app.init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
     app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, weather::set_up, actors::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
     if std::env::var_os("HUSH_SHOT").is_some() {
@@ -126,7 +243,7 @@ pub fn run() {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
     }
     app.add_systems(Update, (
-        scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, actors::act, eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
+        scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
     ).chain());
     app.run();
 }
@@ -180,23 +297,9 @@ fn to_body(d: &Devices, o: &Options) -> Input {
     let wheel = d.scroll as i32;
     Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
-        block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
+        block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), act_held: held(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
         lock_step: 0, spell_step: i32::from(hit(Do::SpellNext)) - i32::from(hit(Do::SpellBack)) + wheel, item_step: i32::from(hit(Do::ItemNext)), pack: hit(Do::Pack), journal: hit(Do::Map),
         pause: hit(Do::Pause), ..Input::default()
-    }
-}
-
-/// Presses wait for the next step; what is held is as it is now.
-fn add_up(old: &Input, new: Input) -> Input {
-    Input {
-        light: old.light || new.light, heavy: old.heavy || new.heavy, dodge: old.dodge || new.dodge, act: old.act || new.act, cast: old.cast || new.cast, item: old.item || new.item,
-        swap: old.swap || new.swap, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
-        spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause,
-        menu: MenuInput {
-            step: new.menu.step.or(old.menu.step), accept: old.menu.accept || new.menu.accept, back: old.menu.back || new.menu.back, tab: if new.menu.tab != 0 { new.menu.tab } else { old.menu.tab },
-            alt: old.menu.alt || new.menu.alt, point: new.menu.point.or(old.menu.point), click: old.menu.click || new.menu.click, close: old.menu.close || new.menu.close,
-        },
-        ..new
     }
 }
 
@@ -222,6 +325,18 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     let moved = d.mouse.length() > 0.5;
     let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
 
+    play.listen();
+    if play.game.is_some() && play.visit.as_ref().is_some_and(|v| !v.is_ready()) {
+        // Let in, and the floor is still on its way.
+        play.black = 1.0;
+        if let (Some(visit), Some(game)) = (&mut play.visit, &mut play.game) {
+            visit.step(game, &Input::default());
+            visit.flush();
+            play.later.append(&mut game.fx);
+            play.look = (game.body.yaw, 0.0);
+        }
+        return;
+    }
     if play.panel.open {
         let m = to_page(&d, &o, &sheet, cursor, moved, play.panel.tab + 1);
         let waited = play.panel.is_waiting();
@@ -237,6 +352,10 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         }
         if play.game.is_some() {
             play.steps = 1;
+            // Friends do not stand still because one of them is looking at the settings.
+            if play.door.is_some() || play.visit.is_some() {
+                go_on(play, dt, Input { yaw: play.look.0, pitch: play.look.1, ..Input::default() }, &mut false);
+            }
         }
         return;
     }
@@ -253,19 +372,41 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
             }
         }
         let mut m = to_page(&d, &o, &sheet, cursor, moved, 0);
-        if play.front.page == FrontPage::Name {
+        if matches!(play.front.page, FrontPage::Name | FrontPage::Door) {
             // Letters are letters here.
             m.back = d.hit(Bind::Key(KeyCode::Escape)) || d.hit(Bind::Pad(GamepadButton::East));
             m.accept = d.hit(Bind::Key(KeyCode::Enter)) || d.hit(Bind::Pad(GamepadButton::South));
-            m.step = d.nav.step.map(|w| match w { Direction::Up => (0, -1), Direction::Down => (0, 1), _ => (0, 0) }).filter(|s| *s != (0, 0));
+            m.step = d.nav.step.map(|w| match w { Direction::Up => (0, -1), Direction::Down => (0, 1), Direction::Left => (-1, 0), Direction::Right => (1, 0) }).filter(|s| s.0 == 0 || play.front.page == FrontPage::Door);
+            if play.front.page == FrontPage::Door && (d.down(Bind::Key(KeyCode::ControlLeft)) || d.down(Bind::Key(KeyCode::ControlRight))) {
+                words.clear();
+            }
         }
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.as_nanos() as u64);
-        let (does, sound) = play.front.step(&m, &words, erase, seed);
+        let (mut does, mut sound) = play.front.step(&m, &words, erase, seed);
+        let pastes = play.front.page == FrontPage::Door && (d.down(Bind::Key(KeyCode::ControlLeft)) || d.down(Bind::Key(KeyCode::ControlRight))) && d.hit(Bind::Key(KeyCode::KeyV));
+        if pastes || does == Some(FrontDoes::Paste) {
+            (does, sound) = play.front.pasted(&clipboard::paste().unwrap_or_default());
+        }
         if let Some(sound) = sound {
             play.fx.push(Fx::Sound(sound, None));
         }
         match does {
-            Some(FrontDoes::Play(slot, save)) => play.begin(slot, *save),
+            Some(FrontDoes::Play(slot, save, with)) => {
+                play.begin(slot, *save);
+                if with == Whose::Host {
+                    play.open_door();
+                    if let Some(game) = &mut play.game {
+                        // Over the opening words, so the code is the first thing there is.
+                        game.open(crate::sim::menu::Page::Party);
+                    }
+                }
+            }
+            Some(FrontDoes::Knock(slot, save, to)) => play.knock(slot, *save, &to),
+            Some(FrontDoes::Leave) => play.visit = None,
+            Some(FrontDoes::Copy) => {
+                clipboard::copy(&play.visit.as_ref().and_then(Visit::reply).unwrap_or_default());
+            }
+            Some(FrontDoes::Paste) => {}
             Some(FrontDoes::Erase(slot)) => {
                 // A forgotten delver is put aside, not burned: the last one can be had back by hand.
                 let path = Save::path(&options::home(), slot);
@@ -307,31 +448,13 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     }
     let tab = game.view().filter(|v| !v.tabs.is_empty()).map_or(0, |v| v.tab + 1);
     new.menu = to_page(&d, &o, &sheet, cursor, moved, tab);
-    let mut ask = add_up(&play.ask, new);
+    let mut ask = play.ask.then(new);
     (ask.yaw, ask.pitch) = play.look;
-    play.owed += if play.still { 0.0 } else { dt };
-    // A slow machine is played slowly, not in leaps.
-    play.owed = play.owed.min(STEP * 6.0);
-    while play.owed >= STEP {
-        play.owed -= STEP;
-        let paused = game.paused();
-        if paused != flick.page {
-            // The button that opened or shut a page is not also a blow.
-            flick.page = paused;
-            ask = Input { walk: ask.walk, yaw: ask.yaw, pitch: ask.pitch, block: ask.block, sprint: ask.sprint, ..Input::default() };
-        }
-        game.step(&ask);
-        play.steps += 1;
-        play.fx.append(&mut game.fx);
-        // Said once; what is held goes on.
-        ask = Input { walk: ask.walk, yaw: ask.yaw, pitch: ask.pitch, block: ask.block, sprint: ask.sprint, light_held: ask.light_held, ..Input::default() };
-        if play.fx.contains(&Fx::Enter) {
-            play.black = 1.0;
-            play.owed = 0.0;
-        }
-    }
+    ask = go_on(play, dt, ask, &mut flick.page);
     play.ask = ask;
     play.between = play.owed / STEP;
+    play.mind_door();
+    let Some(game) = &mut play.game else { return };
     if game.settings {
         game.settings = false;
         play.panel.show();
@@ -342,16 +465,48 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
             rumble.kick(*heavy, *light, *secs);
         }
     }
-    if saved || left {
+    if left {
+        play.go_home();
+    } else if saved {
         play.keep();
     }
-    if left {
-        play.game = None;
-        let dir = options::home();
-        play.front = Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i)));
-        play.later = vec![Fx::Enter];
-        play.black = 1.0;
+}
+
+/// As many steps as are owed. Gives back what is still held, for the next.
+fn go_on(play: &mut Play, dt: f32, mut ask: Input, page: &mut bool) -> Input {
+    let Some(game) = &mut play.game else { return ask };
+    play.owed += if play.still { 0.0 } else { dt };
+    // A slow machine is played slowly, not in leaps.
+    play.owed = play.owed.min(STEP * 6.0);
+    while play.owed >= STEP {
+        play.owed -= STEP;
+        let paused = game.paused();
+        if paused != *page {
+            // The button that opened or shut a page is not also a blow.
+            *page = paused;
+            ask = Input { walk: ask.walk, yaw: ask.yaw, pitch: ask.pitch, block: ask.block, sprint: ask.sprint, ..Input::default() };
+        }
+        match (&mut play.door, &mut play.visit) {
+            (Some(door), _) => door.step(game, &ask),
+            (_, Some(visit)) => visit.step(game, &ask),
+            _ => game.step(&ask),
+        }
+        play.steps += 1;
+        play.fx.append(&mut game.fx);
+        // Said once; what is held goes on.
+        ask = Input { walk: ask.walk, yaw: ask.yaw, pitch: ask.pitch, block: ask.block, sprint: ask.sprint, light_held: ask.light_held, act_held: ask.act_held, ..Input::default() };
+        if play.fx.contains(&Fx::Enter) {
+            play.black = 1.0;
+            play.owed = 0.0;
+        }
     }
+    if let Some(door) = &mut play.door {
+        door.flush();
+    }
+    if let Some(visit) = &mut play.visit {
+        visit.flush();
+    }
+    ask
 }
 
 /// The mouse belongs to the eyes in play, and to the page when there is one.
