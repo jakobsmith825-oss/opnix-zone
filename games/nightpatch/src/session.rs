@@ -885,6 +885,48 @@ mod tests {
         until(&mut [&mut a, &mut b], "closed", |s| matches!(s[1].s.standing, Standing::Over(_)));
     }
 
+    /// Taking turns at the computer, and throwing things to each other.
+    #[test]
+    fn two_share_a_song_and_a_ball() {
+        use crate::shared::{Edit, Say};
+        use oz_rack::score::Tone;
+        let (mut a, mut b) = (Seat::new("ANNA"), Seat::new("BO"));
+        a.s.enter(starts::big_room(), 0, &mut a.sound);
+        a.s.host("", true);
+        let port = a.s.port().unwrap();
+        b.s.join(&format!("127.0.0.1:{port}"));
+        until(&mut [&mut a, &mut b], "in", |s| s[1].s.standing == Standing::Visiting && s[1].s.people.len() == 2);
+        let find = |s: &Seat, key: &str| *s.s.studio.things.iter().find(|t| t.1.key == key).unwrap().0;
+        let (pc, ball) = (find(&a, "computer"), find(&a, "ball"));
+        a.s.act(Op::At { id: pc, say: Say::Sit(0) }, &mut a.sound);
+        run(&mut [&mut a, &mut b], 10);
+        let me = b.s.me;
+        b.s.act(Op::At { id: pc, say: Say::Sit(me) }, &mut b.sound);
+        let queue = |s: &Seat| s.s.studio.things[&pc].shared.as_ref().unwrap().queue.clone();
+        until(&mut [&mut a, &mut b], "both sit", |s| s.iter().all(|s| queue(s) == [0, me]));
+        let note = |at: u16| Op::At { id: pc, say: Say::Song(Edit::Add { pattern: 5, track: 3, notes: vec![Tone { at, long: 24, note: 60, vel: 90 }] }) };
+        assert!(!b.s.act(note(0), &mut b.sound), "it is not their turn");
+        a.s.act(Op::At { id: pc, say: Say::Pass }, &mut a.sound);
+        until(&mut [&mut a, &mut b], "handed on", |s| s.iter().all(|s| queue(s) == [me, 0]));
+        for k in 0..16 { assert!(b.s.act_kept(vec![note(k * 24)], &mut b.sound)) }
+        assert!(b.s.step_back(false, &mut b.sound));
+        let many = |s: &Seat| s.s.studio.things[&pc].shared.as_ref().unwrap().song().unwrap().0.patterns[5].parts[3].notes.len();
+        until(&mut [&mut a, &mut b], "one song", |s| s.iter().all(|s| many(s) == 15));
+        // A guest who may only play may throw a ball, but no synthesizer.
+        a.s.allow(1);
+        until(&mut [&mut a, &mut b], "told", |s| s[1].s.rights == 1);
+        let fly = |id: Id, who: u8| Op::Fly { id, who, at: [0.0, 1.0, 0.0], turn: [0.0, 0.0, 0.0, 1.0], speed: [1.0, 2.0, 0.0], spin: [0.0; 3], held: false };
+        let rest = |id: Id| Op::Rest { id, at: [1.0, 0.0, 2.0], turn: [0.6, 0.0, 0.0, 0.8] };
+        a.s.flung.clear();
+        assert!(b.s.act(fly(ball, me), &mut b.sound) && b.s.act_kept(vec![rest(ball)], &mut b.sound));
+        until(&mut [&mut a, &mut b], "caught", |s| s.iter().all(|s| s.s.studio.things[&ball].lean.is_some()));
+        assert_eq!(a.s.flung.len(), 1);
+        let synth = a.s.studio.things.iter().find(|(_, t)| matches!(t.place, Place::Room { .. }) && crate::things::find(&t.key).is_some_and(|i| i.module().is_some() && i.on == crate::things::On::Floor)).map(|t| *t.0).unwrap();
+        assert!(!b.s.act(rest(synth), &mut b.sound));
+        until(&mut [&mut a, &mut b], "the same", |s| s[0].s.studio == s[1].s.studio);
+        a.s.shut("BYE");
+    }
+
     fn a_volts() -> f32 {
         9000.0 / 32_768.0 * oz_rack::reel::FULL
     }
