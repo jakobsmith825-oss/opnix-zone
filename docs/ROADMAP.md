@@ -3,8 +3,8 @@
 ## Modes
 
 Iron Town's versus modes (team deathmatch, scavenge, ranked, terrorist hunt,
-domination, search and destroy) and Horde are all playable. Ember Atoll's
-menu still lists these planned co-op modes:
+domination, search and destroy), custom games, Forge and Horde are all playable. These
+co-op modes are planned:
 
 | Mode | Built from | Still needed |
 |------|-----------|--------------|
@@ -24,6 +24,8 @@ menu still lists these planned co-op modes:
   set piece checked for navigation, spawns, cover and the minimap.
 * **Cover:** keep the aim steady through entering, leaving, peeking and
   switching shoulders, and on irregular walls.
+* **Forge:** moving and switched objects (doors, platforms), sharing maps from
+  inside the game, and redo on a pad button of its own.
 * **Horde:** recovery for stuck or out-of-bounds enemies, perk machine
   presentation, shared purchases and a solo pause.
 * **Killstreaks:** a timing and balance audit of every reward, and missile

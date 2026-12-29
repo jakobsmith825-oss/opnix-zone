@@ -31,12 +31,13 @@ pub(crate) struct Lamp {
     shadows: bool,
 }
 
-/// Spawns the map's lights (off; the budget lights them).
-pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::MapLight]) {
+/// Spawns the map's lights (off; the budget lights them), each with `tag`.
+pub(crate) fn spawn_lamps(commands: &mut Commands, lights: &[oz_core::worldgen::MapLight], tag: impl Bundle + Clone) {
     for (i, fixture) in lights.iter().enumerate() {
         let [r, g, b] = lighting::light_colour(fixture.paint);
         commands.spawn((
             MatchEntity,
+            tag.clone(),
             Lamp {
                 base: fixture.intensity,
                 range: fixture.range,

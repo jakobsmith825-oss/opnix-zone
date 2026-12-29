@@ -317,7 +317,7 @@ fn build_scene(
         look,
     });
     commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
-    crate::lighting::spawn_lamps(&mut commands, &map.lights);
+    crate::lighting::spawn_lamps(&mut commands, &map.lights, ());
     commands.spawn((
         MatchEntity,
         Sun,

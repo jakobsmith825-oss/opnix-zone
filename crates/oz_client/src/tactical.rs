@@ -337,11 +337,14 @@ fn focus_objects(
                 Loot::Supply { uses: 0, .. } => "EMPTY SUPPLY CRATE",
                 Loot::Supply { .. } => "SUPPLY CRATE",
                 Loot::Valuable { kind, .. } => oz_sim::extraction::valuable::NAMES.get(kind as usize).copied().unwrap_or("LOOT"),
+                Loot::Health => "REPAIR KIT",
+                Loot::Boost { kind: oz_sim::custom::boost::POWER, .. } => "DOUBLE DAMAGE",
+                Loot::Boost { .. } => "OVERDRIVE",
             };
             let tint = match pickup.loot {
                 Loot::Weapon { .. } | Loot::Armor => ui::ACCENT,
-                Loot::Gear(_) | Loot::Ammo | Loot::Supply { .. } => ui::GOOD,
-                Loot::Valuable { .. } => ui::WARN,
+                Loot::Gear(_) | Loot::Ammo | Loot::Supply { .. } | Loot::Health => ui::GOOD,
+                Loot::Valuable { .. } | Loot::Boost { .. } => ui::WARN,
             };
             Some(FocusCandidate { at: at.translation + Vec3::Y * 0.32, label, tint, reach: 5.5, clearance: 0.25 })
         });
@@ -506,7 +509,7 @@ fn update(
     };
 
     // Killstreaks.
-    let show_streaks = rules.pvp && playing && state.phase == Phase::Live;
+    let show_streaks = rules.pvp && !rules.forging && playing && state.phase == Phase::Live;
     if let Ok(mut visibility) = panel.single_mut() {
         let wanted = if show_streaks { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {
@@ -1015,6 +1018,28 @@ fn valuable_model(kind: u8) -> BlockModel {
     }
 }
 
+/// A white case with a green cross that glows.
+fn repair_model() -> BlockModel {
+    BlockModel::new()
+        .cube(Paint::White, [0.0, 0.0, 0.0], [0.46, 0.32, 0.2])
+        .cube(Paint::Dark, [0.0, 0.19, 0.0], [0.18, 0.05, 0.06])
+        .cube(Paint::Green, [0.0, 0.0, 0.0], [0.22, 0.07, 0.24])
+        .cube(Paint::Green, [0.0, 0.0, 0.0], [0.07, 0.22, 0.24])
+}
+
+/// A caged cell: red for damage, violet for speed.
+fn boost_model(kind: u8) -> BlockModel {
+    let glow = if kind == oz_sim::custom::boost::POWER { Paint::Red } else { Paint::Violet };
+    BlockModel::new()
+        .shard(glow, [0.0, 0.0, 0.0], [0.34, 0.34, 0.34])
+        .cube(Paint::Dark, [0.0, 0.2, 0.0], [0.3, 0.05, 0.3])
+        .cube(Paint::Dark, [0.0, -0.2, 0.0], [0.3, 0.05, 0.3])
+        .cube(Paint::Metal, [0.17, 0.0, 0.0], [0.04, 0.4, 0.04])
+        .cube(Paint::Metal, [-0.17, 0.0, 0.0], [0.04, 0.4, 0.04])
+        .cube(Paint::Metal, [0.0, 0.0, 0.17], [0.04, 0.4, 0.04])
+        .cube(Paint::Metal, [0.0, 0.0, -0.17], [0.04, 0.4, 0.04])
+}
+
 /// Models for weapons and gear left on the ground.
 fn dress_loot(
     mut commands: Commands,
@@ -1033,6 +1058,8 @@ fn dress_loot(
             Loot::Armor => Some(models.get(GearAppearance::Armor, &art, &mut meshes).clone()),
             Loot::Gear(index) => content.gear.get(index as usize).map(|gear| models.get(GearAppearance::from(&gear.kind), &art, &mut meshes).clone()),
             Loot::Valuable { kind, .. } => Some(art.bake(&valuable_model(kind), &mut meshes)),
+            Loot::Health => Some(art.bake(&repair_model(), &mut meshes)),
+            Loot::Boost { kind, .. } => Some(art.bake(&boost_model(kind), &mut meshes)),
             Loot::Supply { .. } => {
                 // A banded wooden crate with a medical cross, and a parachute over it while it falls.
                 // An open-topped box (dark inside), a lid that comes off once it is empty, and

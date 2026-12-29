@@ -418,7 +418,7 @@ mod tests {
             for n in 0..(60.0 / DT) as usize {
                 if n % 40 == 0 {
                     let pick = |rng: &mut oz_core::rng::Rng| [-1.0, 0.0, 1.0][rng.below(3)];
-                    stick = Stick { throttle: pick(&mut rng), side: pick(&mut rng), lift: [-1.0, 0.0, 1.0, 1.0][rng.below(4)], yaw: rng.range(0.0, 6.28), pitch: rng.range(-0.9, 0.7) };
+                    stick = Stick { throttle: pick(&mut rng), side: pick(&mut rng), lift: [-1.0, 0.0, 1.0, 1.0][rng.below(4)], yaw: rng.range(0.0, std::f32::consts::TAU), pitch: rng.range(-0.9, 0.7) };
                 }
                 let was = v.pos;
                 v.fly(map, statics, &[], (!rng.chance(0.002)).then_some(stick), DT);

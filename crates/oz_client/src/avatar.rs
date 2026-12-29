@@ -15,11 +15,11 @@ use crate::{
 };
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 use oz_core::arsenal::{SLOT_COUNT, assemble_enhanced};
+pub use oz_core::robot::{HIP, face, look_of, team_light, team_paint};
+use oz_core::robot::{AERIAL, GRIP, LOOKS, NECK, SHOULDER, THIGH, aerial_model, arm_model, face_model, head_model, shin_model, thigh_model, torso_model};
 use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-pub const HIP: f32 = 0.92;
-const THIGH: f32 = 0.42;
 /// Knee to ankle, and ankle to the sole of the foot.
 const CALF: f32 = 0.4;
 const ANKLE: f32 = 0.08;
@@ -33,32 +33,11 @@ const FOREARM: f32 = 0.36;
 const SHOULDER_JOINT: Vec3 = Vec3::new(0.27, 0.02, 0.0);
 /// Where the off hand holds a long gun, from the aiming joint.
 const SUPPORT: Vec3 = Vec3::new(0.06, -0.1, -0.58);
-const NECK: f32 = 0.56;
-const SHOULDER: f32 = 0.44;
-/// Where the gun's grip sits relative to the shoulder line.
-const GRIP: Vec3 = Vec3::new(0.1, -0.12, -0.36);
 /// Where a rocket tube's grip sits: raised so the tube lies on top of the shoulder.
 const SHOULDER_GRIP: Vec3 = Vec3::new(0.06, 0.12, -0.18);
 /// How high above the feet a gun held up blind over low cover sits (the shots leave from
 /// about here, see `oz_sim::player::shot_origin`).
 const BLIND_GUN_HEIGHT: f32 = 1.5;
-
-/// Facial expressions, in the order they are baked.
-pub mod face {
-    pub const SMILE: usize = 0;
-    pub const ANGRY: usize = 1;
-    pub const HURT: usize = 2;
-    pub const DEAD: usize = 3;
-    pub const BLINK: usize = 4;
-    /// Knocked silly by a flash: spiral eyes and a wobbly mouth.
-    pub const DIZZY: usize = 5;
-    pub const COUNT: usize = 6;
-}
-
-/// Team colours for the robot's casing and plates; 2 = neutral (menus).
-pub fn team_paint(team: u8) -> Paint {
-    [Paint::Teal, Paint::Coral, Paint::Bone][(team as usize).min(2)]
-}
 
 /// Everything a robot looks like, for one team colour.
 pub(crate) struct RobotMeshes {
@@ -298,160 +277,14 @@ impl Plugin for AvatarPlugin {
         app.init_resource::<GunCache>()
             .add_systems(Startup, bake_robots)
             .add_systems(OnEnter(MatchPhase::Active), |mut cache: ResMut<GunCache>| cache.clear())
+            .add_systems(First, |mut commands: Commands, old: Query<Entity, With<Outgrown>>| old.iter().for_each(|body| commands.entity(body).try_despawn()))
             .add_systems(
                 Update,
-                ((attach_to_players, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
+                ((attach_to_players, change_colors, pose_players, react_to_shots, daze_robots, hold_weapons, hide_viewer_body, shine_torches).run_if(in_state(MatchPhase::Active)), animate_rigs.in_set(AnimateRigs)).chain().in_set(ClientSet::Present),
             );
     }
 }
 
-fn eye(paint: Paint, x: f32, y: f32) -> BlockModel {
-    BlockModel::new().cube(paint, [x, y, -0.15], [0.036, 0.05, 0.008])
-}
-
-/// The face layer drawn on the TV screen, in neck-pivot space.
-fn face_model(expression: usize) -> BlockModel {
-    let z = -0.15;
-    let pixel = |m: BlockModel, paint: Paint, x: f32, y: f32, w: f32, h: f32| m.cube(paint, [x, y, z], [w, h, 0.008]);
-    let smile_mouth = |m: BlockModel, paint: Paint| {
-        let m = pixel(m, paint, -0.055, 0.135, 0.024, 0.024);
-        let m = pixel(m, paint, -0.028, 0.118, 0.026, 0.022);
-        let m = pixel(m, paint, 0.0, 0.112, 0.03, 0.022);
-        let m = pixel(m, paint, 0.028, 0.118, 0.026, 0.022);
-        pixel(m, paint, 0.055, 0.135, 0.024, 0.024)
-    };
-    match expression {
-        face::ANGRY => {
-            let paint = Paint::Red;
-            let m = BlockModel::new()
-                .segment(paint, [-0.1, 0.235, z], [-0.03, 0.212, z], 0.02)
-                .segment(paint, [0.1, 0.235, z], [0.03, 0.212, z], 0.02)
-                .merged(&eye(paint, -0.06, 0.188), [0.0; 3])
-                .merged(&eye(paint, 0.06, 0.188), [0.0; 3]);
-            pixel(m, paint, 0.0, 0.122, 0.11, 0.02)
-        }
-        face::HURT => {
-            let paint = Paint::Glow;
-            let m = BlockModel::new()
-                .segment(paint, [-0.1, 0.225, z], [-0.04, 0.2, z], 0.018)
-                .segment(paint, [-0.04, 0.2, z], [-0.1, 0.175, z], 0.018)
-                .segment(paint, [0.1, 0.225, z], [0.04, 0.2, z], 0.018)
-                .segment(paint, [0.04, 0.2, z], [0.1, 0.175, z], 0.018);
-            let m = pixel(m, paint, -0.02, 0.125, 0.012, 0.04);
-            let m = pixel(m, paint, 0.02, 0.125, 0.012, 0.04);
-            let m = pixel(m, paint, 0.0, 0.145, 0.04, 0.012);
-            pixel(m, paint, 0.0, 0.105, 0.04, 0.012)
-        }
-        face::DEAD => {
-            let paint = Paint::Red;
-            let mut m = BlockModel::new();
-            for x in [-0.065, 0.065] {
-                m = m.segment(paint, [x - 0.03, 0.23, z], [x + 0.03, 0.17, z], 0.016).segment(paint, [x + 0.03, 0.23, z], [x - 0.03, 0.17, z], 0.016);
-            }
-            pixel(m, paint, 0.0, 0.12, 0.09, 0.016)
-        }
-        face::DIZZY => {
-            let paint = Paint::Glow;
-            let mut m = BlockModel::new();
-            // Spiral eyes: a dozen short strokes winding in.
-            for x in [-0.065f32, 0.065] {
-                let at = |k: usize| {
-                    let a = k as f32 * 0.95 * if x < 0.0 { 1.0 } else { -1.0 };
-                    let r = 0.038 - k as f32 * 0.0028;
-                    [x + a.cos() * r, 0.2 + a.sin() * r, z]
-                };
-                for k in 0..11 {
-                    m = m.segment(paint, at(k), at(k + 1), 0.011);
-                }
-            }
-            // A wavy mouth.
-            for k in 0..5 {
-                let x0 = -0.06 + k as f32 * 0.024;
-                let y = |i: usize| 0.12 + if i.is_multiple_of(2) { 0.008 } else { -0.008 };
-                m = m.segment(paint, [x0, y(k), z], [x0 + 0.024, y(k + 1), z], 0.012);
-            }
-            m
-        }
-        face::BLINK => {
-            let paint = Paint::Aether;
-            let m = pixel(BlockModel::new(), paint, -0.06, 0.19, 0.05, 0.012);
-            let m = pixel(m, paint, 0.06, 0.19, 0.05, 0.012);
-            smile_mouth(m, paint)
-        }
-        _ => {
-            let paint = Paint::Aether;
-            let m = BlockModel::new().merged(&eye(paint, -0.06, 0.2), [0.0; 3]).merged(&eye(paint, 0.06, 0.2), [0.0; 3]);
-            smile_mouth(m, paint)
-        }
-    }
-}
-
-/// The glowing team colour: unlit, so it reads in shade, at dusk and at range.
-pub fn team_light(team: u8) -> Paint {
-    match team {
-        0 => Paint::Aether,
-        1 => Paint::Red,
-        _ => Paint::Glow,
-    }
-}
-
-fn head_model(team: Paint, light: Paint) -> BlockModel {
-    BlockModel::new()
-        .cylinder(Paint::Steel, [0.0, 0.02, 0.0], [0.09, 0.06, 0.09])
-        // The set: casing, bezel, screen, and a deeper back.
-        .cube(team, [0.0, 0.17, 0.0], [0.38, 0.29, 0.26])
-        .cube(Paint::Dark, [0.0, 0.17, 0.11], [0.3, 0.22, 0.12])
-        .cube(Paint::Dark, [0.0, 0.17, -0.131], [0.33, 0.25, 0.012])
-        .cube(Paint::Screen, [0.0, 0.17, -0.138], [0.29, 0.21, 0.006])
-        // Dials and a speaker grille on the right of the screen.
-        .cylinder(Paint::Metal, [0.165, 0.21, -0.12], [0.03, 0.02, 0.03])
-        .rotated([90.0, 0.0, 0.0])
-        .cylinder(Paint::Gold, [0.165, 0.15, -0.12], [0.025, 0.02, 0.025])
-        .rotated([90.0, 0.0, 0.0])
-        .cube(Paint::Dark, [0.0, 0.315, 0.0], [0.12, 0.02, 0.08])
-        // Team light bars down both sides of the set.
-        .cube(light, [0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
-        .cube(light, [-0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
-}
-
-/// Rabbit-ear antennae, and a team marker floating over the head, readable across the map: from
-/// where they stand on the head, for they slide in under a low roof.
-fn aerial_model(light: Paint) -> BlockModel {
-    BlockModel::new()
-        .segment(Paint::Metal, [-0.05, 0.0, 0.0], [-0.16, 0.19, 0.02], 0.014)
-        .segment(Paint::Metal, [0.05, 0.0, 0.0], [0.15, 0.22, 0.02], 0.014)
-        .shard(light, [-0.16, 0.19, 0.02], [0.035, 0.035, 0.035])
-        .shard(light, [0.15, 0.22, 0.02], [0.035, 0.035, 0.035])
-        .shard(light, [0.0, 0.35, 0.0], [0.035, 0.045, 0.035])
-}
-const AERIAL: Vec3 = Vec3::new(0.0, 0.31, 0.0);
-
-fn torso_model(team: Paint, light: Paint) -> BlockModel {
-    BlockModel::new()
-        .cube(Paint::Dark, [0.0, 0.04, 0.0], [0.34, 0.14, 0.22])
-        .cube(team, [0.0, 0.3, 0.0], [0.46, 0.44, 0.28])
-        .cube(Paint::Steel, [0.0, 0.34, -0.145], [0.34, 0.22, 0.02])
-        // Chest band and core in the team light.
-        .cube(light, [0.0, 0.2, -0.146], [0.44, 0.035, 0.02])
-        .shard(light, [0.0, 0.36, -0.16], [0.05, 0.05, 0.02])
-        .cube(team, [0.29, 0.48, 0.0], [0.15, 0.12, 0.26])
-        .cube(team, [-0.29, 0.48, 0.0], [0.15, 0.12, 0.26])
-        .cube(light, [0.37, 0.48, 0.0], [0.012, 0.06, 0.2])
-        .cube(light, [-0.37, 0.48, 0.0], [0.012, 0.06, 0.2])
-        .cube(Paint::Dark, [0.0, 0.3, 0.19], [0.32, 0.36, 0.12])
-        .cube(light, [0.0, 0.36, 0.252], [0.2, 0.035, 0.006])
-        .cube(light, [0.0, 0.3, 0.252], [0.2, 0.035, 0.006])
-        .cube(light, [0.0, 0.24, 0.252], [0.2, 0.035, 0.006])
-}
-
-fn arm_model(team: Paint, light: Paint, right: bool) -> BlockModel {
-    let (shoulder, elbow, hand) = if right { ([0.27, 0.02, 0.0], [0.25, -0.2, -0.1], [GRIP.x, GRIP.y, GRIP.z + 0.03]) } else { ([-0.27, 0.02, 0.0], [-0.2, -0.17, -0.3], [0.06, -0.08, -0.66]) };
-    BlockModel::new().segment(team, shoulder, elbow, 0.1).segment(Paint::Dark, elbow, hand, 0.085).shard(light, elbow, [0.07, 0.07, 0.07]).cube(Paint::Dark, hand, [0.09, 0.09, 0.09])
-}
-
-fn thigh_model(team: Paint) -> BlockModel {
-    BlockModel::new().cube(team, [0.0, -THIGH * 0.5, 0.0], [0.16, THIGH, 0.18]).cube(Paint::Steel, [0.0, -THIGH + 0.02, -0.095], [0.13, 0.1, 0.03])
-}
 
 fn calf_model(light: Paint) -> BlockModel {
     BlockModel::new()
@@ -483,13 +316,9 @@ fn forearm_model(light: Paint) -> BlockModel {
         .cube(Paint::Dark, [0.0, -FOREARM, 0.0], [0.09, 0.09, 0.09])
 }
 
-fn shin_model(light: Paint) -> BlockModel {
-    BlockModel::new().cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.4, 0.16]).cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006]).cube(Paint::Steel, [0.0, -0.44, -0.05], [0.17, 0.08, 0.29])
-}
-
 /// Makes [`RobotParts`]. For robots outside a match, add this at startup and [`animate_rigs`] every frame.
 pub fn bake_robots(mut commands: Commands, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>) {
-    let teams = (0..3u8)
+    let teams = (0..LOOKS as u8)
         .map(|team| {
             let paint = team_paint(team);
             let light = team_light(team);
@@ -540,7 +369,7 @@ fn joint(commands: &mut Commands, art: &Art, parent: Entity, at: Vec3, baked: Op
 
 /// Builds a robot under `root` and returns its rig. `gun` is placed in its hands.
 pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root: Entity, team: u8, gun: Option<&Baked>) -> Rig {
-    let m = &parts.teams[(team as usize).min(2)];
+    let m = &parts.teams[look_of(team)];
     commands.entity(root).insert(Visibility::Inherited);
     let body = joint(commands, art, root, Vec3::ZERO, None);
     let hips = joint(commands, art, body, Vec3::Y * HIP, Some(&m.hips));
@@ -677,6 +506,23 @@ fn attach_to_players(
         let mut rig = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
         rig.last_pos = transform.translation;
         commands.entity(entity).insert((rig, Pose::default(), PlayerRobot));
+    }
+}
+
+/// A body someone has changed out of.
+#[derive(Component)]
+struct Outgrown;
+
+/// Someone changed sides in the middle of a match (the infected do): a body in the new colour.
+fn change_colors(mut commands: Commands, art: Res<Art>, parts: Res<RobotParts>, players: Query<(Entity, &Player, &Transform, &Rig), (With<PlayerRobot>, Changed<Player>)>) {
+    for (entity, player, transform, rig) in &players {
+        if rig.team != player.team {
+            // Others may still be busy with the old one this frame: it goes at the next.
+            commands.entity(rig.body).insert((Outgrown, Visibility::Hidden));
+            let mut fresh = spawn_robot(&mut commands, &art, &parts, entity, player.team, None);
+            fresh.last_pos = transform.translation;
+            commands.entity(entity).insert(fresh);
+        }
     }
 }
 

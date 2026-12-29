@@ -97,7 +97,7 @@ pub fn log_layer(_app: &mut App) -> Option<BoxedLayer> {
             if target.starts_with("bevy_ecs::hierarchy") {
                 return false;
             }
-            let ours = target.starts_with("oz_") || target.starts_with("iron_town") || target.starts_with("ember_atoll");
+            let ours = target.starts_with("oz_") || target.starts_with("iron_town");
             *meta.level() <= bevy::log::Level::WARN || (ours && *meta.level() <= bevy::log::Level::INFO)
         }),
     );
