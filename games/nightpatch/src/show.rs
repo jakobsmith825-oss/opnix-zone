@@ -352,7 +352,7 @@ fn channel(c: &mut Canvas, n: &Now) {
         1 => {
             fade(c, 0.86);
             let turn = Vec2::from_angle(n.t * 0.35);
-            let line: Vec<Vec2> = (0..64).map(|k| { let k = if quiet { k as f32 / 63.0 } else { -1.0 }; let p = if k >= 0.0 { v((k * TAU * 3.0 + n.t).sin(), (k * TAU * 2.0).cos()) * 0.75 } else { v(0.0, 0.0) }; p }).collect();
+            let line: Vec<Vec2> = (0..64).map(|k| { let k = if quiet { k as f32 / 63.0 } else { -1.0 };  if k >= 0.0 { v((k * TAU * 3.0 + n.t).sin(), (k * TAU * 2.0).cos()) * 0.75 } else { v(0.0, 0.0) } }).collect();
             let line: Vec<Vec2> = line.into_iter().enumerate().map(|(k, p)| { let p = if quiet { p } else { v(wave(k, 0) + wave(k, 1), wave(k, 0) - wave((k + 11).min(63), 1)) * 0.75 }; v(w * 0.5, h * 0.5) + turn.rotate(p) * h * 0.46 }).collect();
             c.path(&line, 2.0, wheel(n.hue + n.t * 0.03) * 0.9 + 0.1, 0.95);
         }

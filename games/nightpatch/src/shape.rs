@@ -53,7 +53,7 @@ pub fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMateri
     for (n, p) in wood.px.iter_mut().enumerate() {
         *p = Vec3::splat(grain((n % 512) as f32 / 512.0, (n / 512) as f32 / 512.0));
     }
-    let weave = |x: usize, y: usize| ((x as f32 * PI / 4.0).sin() * if (y / 4) % 2 == 0 { 1.0 } else { -1.0 } + (y as f32 * PI / 4.0).sin() * 0.7) * 0.25 + hash(x as i32, y as i32) * 0.5;
+    let weave = |x: usize, y: usize| ((x as f32 * PI / 4.0).sin() * if (y / 4).is_multiple_of(2) { 1.0 } else { -1.0 } + (y as f32 * PI / 4.0).sin() * 0.7) * 0.25 + hash(x as i32, y as i32) * 0.5;
     let mut cloth = Canvas::new(128, 128, Vec3::ONE);
     for (n, p) in cloth.px.iter_mut().enumerate() {
         *p = Vec3::splat(0.86 + 0.14 * weave(n % 128, n / 128));

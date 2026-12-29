@@ -455,7 +455,7 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
         }
     }
     // Cables glow with what is in them.
-    let Stage { cables, cords: _, .. } = &mut *stage;
+    let Stage { cables, .. } = &mut *stage;
     let mut relit = Vec::new();
     for (to, l) in cables.iter_mut() {
         let v = sound.patch.slot(l.cable.from.0).and_then(|s| view.looks.get(s)).and_then(|k| k.outs.get(l.cable.from.1 as usize)).copied().unwrap_or(0.0);

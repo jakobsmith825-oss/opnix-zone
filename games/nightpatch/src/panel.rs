@@ -42,7 +42,7 @@ struct Style {
 
 fn style(def: &Def, color: u8) -> Style {
     let accent = accent(def.group);
-    let n = (hash(def.key.bytes().fold(7, |a, b| a * 31 + b as i32 & 0xff_ffff), 3) * 5.0) as u8 + color;
+    let n = (hash(def.key.bytes().fold(7, |a, b| (a * 31 + b as i32) & 0xff_ffff), 3) * 5.0) as u8 + color;
     let deep = |v: Vec3| v * 0.13 + Vec3::splat(0.012);
     let (ground, ink, knob, pointer, brushed) = match n % 6 {
         0 => (hex(0x1d1f26), hex(0xe8e4da), hex(0x15161a), hex(0xffffff), false),
@@ -354,9 +354,7 @@ impl Plates {
                 }
             }
             let knobs = [0.31, 0.66].map(|r| {
-                let mut s = Shape::default();
-                let k = knob_mesh(r * cell, &st, r > 0.5);
-                std::mem::swap(&mut s, &mut { k });
+                let s = knob_mesh(r * cell, &st, r > 0.5);
                 s.one(meshes)
             });
             let quad = meshes.add(Rectangle::new(f.w * cell, f.h * cell).mesh().build().with_generated_tangents().unwrap_or_else(|_| Rectangle::new(f.w * cell, f.h * cell).into()));

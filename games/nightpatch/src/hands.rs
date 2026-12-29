@@ -326,14 +326,13 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     let still = busy || me.play.is_some() || me.arcade.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.pressed(KeyCode::KeyZ);
     let go = if still { Vec2::ZERO } else { Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS)).clamp_length_max(1.0) };
     me.crouch = !still && keys.pressed(KeyCode::KeyC);
-    if let Some((id, _)) = me.seat {
-        if go != Vec2::ZERO || !session.studio.things.contains_key(&id) {
+    if let Some((id, _)) = me.seat
+        && (go != Vec2::ZERO || !session.studio.things.contains_key(&id)) {
             me.seat = None;
             let ahead = Quat::from_rotation_y(-me.yaw) * Vec3::new(go.x, 0.0, -go.y);
             me.at = squeeze(&session.studio, &reach, me.at + ahead * 0.55);
             me.at.y = 0.0;
         }
-    }
     if me.seat.is_none() {
         let speed = if me.crouch { WALK * 0.5 } else if keys.pressed(KeyCode::ShiftLeft) && !matches!(me.grip, Grip::Cable { .. }) { RUN } else { WALK };
         let way = Quat::from_rotation_y(-me.yaw) * Vec3::new(go.x, 0.0, -go.y) * speed;

@@ -37,3 +37,32 @@ Zone framework; players are Iron Town's television-headed robots.
 
 Signals are volts, as on real racks: audio about 5 V each way, pitch 1 V per octave from C4,
 gates 0 or 8 V.
+
+## Outside
+
+`outside.rs` makes shapes (terrain, towers, trees of leaf cards) and `outside.wgsl` works out every
+point of them: rooms behind the windows of the city, traffic, clouds, grass, waves, craters. One
+[`Scene`] per place holds the sun, the sky's three colours, the clouds and how far one sees; a new
+place is one line in `look()`, one arm in `raise()` and, if its ground is new, one in `ground()`.
+Outside is on a render layer of its own, so the catalogue's little photo studio never draws it.
+
+## Pictures
+
+The game drives itself from a script. A frame is a thirtieth of a second however long it takes:
+
+```bash
+NIGHTPATCH_START=1 NIGHTPATCH_SIZE=1280x720 NIGHTPATCH_SHOTS=out \
+NIGHTPATCH_SCRIPT="look -4.6 1.75 3.4 35 -4 80; wait 1.5; shot lounge" \
+cargo run --release -p nightpatch
+```
+
+Steps: `wait`, `look x y z turn tilt width`, `free`, `key`, `hold`, `type`, `move`, `press`, `release`,
+`shot`. `NIGHTPATCH_START` picks one of the first studios, `NIGHTPATCH_OUTSIDE` a place to look at
+from an empty room, and `NIGHTPATCH_WGSL` a shader file to try without building again.
+
+## Not there yet
+
+* Voice chat.
+* Going outside: the places are for looking at.
+* Gamepads: patching needs a pointer.
+* Frame rates have not been measured on real graphics cards.

@@ -95,9 +95,8 @@ fn every_panel_fits_and_nothing_overlaps() {
         if d.form == Form::Module {
             assert_eq!(f.h, ROWS, "{}", d.key);
             assert!(f.w <= 16.0, "{} is {} cells wide", d.key, f.w);
-        } else if let Form::Deck { h, .. } = d.form {
-            if f.h > h + 0.01 || f.w < 0.5 { tight.push((d.key, f.h, h)) }
-        }
+        } else if let Form::Deck { h, .. } = d.form
+            && (f.h > h + 0.01 || f.w < 0.5) { tight.push((d.key, f.h, h)) }
         let jacks = f.places.iter().filter(|p| matches!(p.ctl, Ctl::In(_) | Ctl::Out(_))).count();
         assert_eq!(jacks, c.ins.len() + c.outs.len(), "{}", d.key);
         for (n, a) in f.places.iter().enumerate() {

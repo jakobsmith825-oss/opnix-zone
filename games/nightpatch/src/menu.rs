@@ -643,14 +643,12 @@ pub fn run(
     }
 
     // Doors on this network.
-    if menu.screen == Screen::Main && menu.tab == Some(Tab::Friends) && !session.is_guest() && session.standing != Standing::Hosting {
-        if menu.searched <= now && !matches!(menu.finder.as_ref().map(|f| f.lock().is_ok_and(|mut f| f.poll())), Some(true)) {
-            if menu.finder.is_none() || now - menu.searched > 4.0 {
+    if menu.screen == Screen::Main && menu.tab == Some(Tab::Friends) && !session.is_guest() && session.standing != Standing::Hosting
+        && menu.searched <= now && !matches!(menu.finder.as_ref().map(|f| f.lock().is_ok_and(|mut f| f.poll())), Some(true))
+            && (menu.finder.is_none() || now - menu.searched > 4.0) {
                 menu.finder = Finder::start_for(GAME).ok().map(Mutex::new);
                 menu.searched = now;
             }
-        }
-    }
 
     // Whatever happened to the others.
     if session.moved_in {

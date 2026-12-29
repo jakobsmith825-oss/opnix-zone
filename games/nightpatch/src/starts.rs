@@ -273,7 +273,7 @@ pub fn night() -> Studio {
     s.put("poster_robot", [2.35, 1.75, 3.7], 180.0);
     s.put("cat", [1.6, 0.0, 0.2], 200.0);
     let shelf = s.put("shelf_records", [-0.0, 0.0, -0.0], 0.0);
-    s.studio.apply(&Op::Move { id: shelf, place: Place::Room { at: [4.48, 0.0, 1.05], yaw: -1.5708 } });
+    s.studio.apply(&Op::Move { id: shelf, place: Place::Room { at: [4.48, 0.0, 1.05], yaw: -std::f32::consts::FRAC_PI_2 } });
     s.on("turntable", shelf, 0.3, 0.0, 0.0);
     s.on("books", shelf, -0.5, 0.0, 10.0);
     s.studio.playing = true;

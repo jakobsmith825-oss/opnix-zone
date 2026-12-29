@@ -215,7 +215,7 @@ pub fn items() -> &'static [Item] {
             item("mug", "MUG", Fun, [0.1, 0.1, 0.1], 9),
             item("books", "PILE OF BOOKS", Fun, [0.26, 0.2, 0.2], 7).top(0.2),
             item("fan", "FAN", Fun, [0.36, 0.5, 0.26], 2).trick(),
-            item("fireplace", "FIREPLACE", Fun, [1.4, 1.1, 0.5], 9).top(1.1).light(1.2),
+            item("fireplace", "FIREPLACE", Fun, [1.4, 1.1, 0.5], 1).top(1.1).light(1.2),
             item("dice", "GIANT DICE", Fun, [0.3, 0.3, 0.3], 9).trick(),
             item("desk_stand", "STANDING DESK", Desks, [1.5, 1.05, 0.7], 5).top(1.05),
             item("bar", "BAR COUNTER", Desks, [2.0, 1.05, 0.6], 4).top(1.05),
