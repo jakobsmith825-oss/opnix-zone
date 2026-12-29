@@ -25,7 +25,7 @@
 use crate::{
     SimSet,
     bots::{Bot, FIRST_BOT_ID},
-    combat::{Grid, GridItem, Hit},
+    combat::{Grid, GridItem, Hit, Solid, clear_shot},
     nav::{Nav, NavScratch},
     net::NetIds,
     player::{AimRecoil, Arsenal, Health, LocalPlayer, Player, PlayerInput, ReloadMode, buttons, ground_under, stance},
@@ -37,7 +37,7 @@ use crate::{
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::collections::VecDeque;
 use oz_core::{
-    arsenal::{ModKind, WeaponState},
+    arsenal::{GunClass, ModKind, WeaponState},
     collide::{Aabb, StaticWorld},
     content::Catalog,
     kit::gun,
@@ -596,8 +596,23 @@ pub struct HordeBot {
     throw_wait: f32,
     /// Seconds spent at an errand's spot without it being usable from there.
     fumble: f32,
+    /// The husk it is shooting at: it finishes one before turning to the next.
+    mark: Option<Entity>,
+    /// Where it was last frame, seconds of trying to walk and getting nowhere, and which side
+    /// it steps round to.
+    last: Vec3,
+    stuck: f32,
+    side: f32,
     /// The rest (round number) it last bought a door in.
     door_round: u16,
+}
+
+/// A husk as the bots see it: where it stands, its body to shoot at, and what it is up to.
+struct Mark {
+    entity: Entity,
+    at: Vec3,
+    body: [(Vec3, f32); 3],
+    pose: u8,
 }
 
 /// Something for a bot squadmate to go and use: stand at `at`, look along `-face`, and press
@@ -2743,7 +2758,12 @@ fn husk_brains(
         };
         let to_goal = goal - here;
         let distance = to_goal.xz().length();
-        let sees = || clear_segment(here + Vec3::Y * 1.4, goal + Vec3::Y * 1.2, &statics, &closed);
+        // (Rock counts too: no spitting or screaming at a robot through a cliff.)
+        let sees = || {
+            let (from, to) = (here + Vec3::Y * 1.4, goal + Vec3::Y * 1.2);
+            let span = to - from;
+            clear_segment(from, to, &statics, &closed) && map.raycast(from, span.normalize_or(Vec3::NEG_Z), span.length()) >= span.length() - 0.1
+        };
         // Special moves: the leaper's pounce, the spitter's acid, the shrieker's scream.
         let mut hold = false;
         // Rocked back by a hit: no special move until it has its feet again.
@@ -3387,18 +3407,35 @@ fn horde_bots(
     mut rng: ResMut<SimRng>,
     mut bots: Query<(&Player, &Transform, &mut PlayerInput, &mut Arsenal, &Health, &mut HordeBot, Option<&mut crate::combat::Stunned>), With<Bot>>,
     people: Query<(&Player, &Transform, &Health), Without<HordeBot>>,
-    husks: Query<(&Transform, &Enemy), With<Husk>>,
+    husks: Query<(Entity, &Transform, &Enemy), With<Husk>>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
+    smokes: Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>,
     mut orders: EventWriter<CommandEvent>,
 ) {
     let Some(mut nav) = nav else { return };
+    // Could a shot get from here to there? The same test the bullets take.
+    let clear = |a: Vec3, b: Vec3| clear_shot(&map, &statics, &solids, a, b) && !crate::combat::smoke_between(&smokes, a, b);
     let dt = sim_dt(&time);
     let now = time.elapsed_secs();
     let mut downed: Vec<(u8, Vec3)> = people.iter().chain(bots.iter().map(|(p, t, _, _, h, ..)| (p, t, h))).filter(|(p, _, h)| h.alive() && state.horde.is_down(p.id)).map(|(p, t, _)| (p.id, t.translation)).collect();
     let leader = people.iter().filter(|(p, _, h)| h.alive() && !state.horde.is_down(p.id)).map(|(_, t, _)| t.translation).next();
-    let enemies: Vec<(Vec3, u16)> = husks.iter().map(|(t, e)| (t.translation, e.kind)).collect();
-    // Where to shoot each (the middle of its body as it is now: crouched, crawling...), and
-    // what it is up to.
-    let marks: Vec<(Vec3, Vec3, u8)> = husks.iter().map(|(t, e)| (t.translation, body_spheres(e, t)[1].0, e.pose)).collect();
+    let enemies: Vec<(Vec3, u16)> = husks.iter().map(|(_, t, e)| (t.translation, e.kind)).collect();
+    // Where to shoot each (its body as it is now: crouched, crawling...), and what it is up to.
+    let marks: Vec<Mark> = husks.iter().map(|(entity, t, e)| Mark { entity, at: t.translation, body: body_spheres(e, t), pose: e.pose }).collect();
+    // Power-ups lying about: the closest bot goes for each.
+    let mut fetch: HashMap<u8, Vec3> = HashMap::new();
+    for drop in &state.horde.drops {
+        let closest = bots.iter()
+            .filter(|(p, _, _, _, h, ..)| h.alive() && !state.horde.is_down(p.id) && !fetch.contains_key(&p.id))
+            .map(|(p, t, ..)| (p.id, t.translation.distance(drop.at)))
+            .filter(|(_, d)| *d < 22.0 && *d < drop.ttl * 4.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        // A person right by it takes it themselves.
+        let theirs = people.iter().any(|(p, t, h)| h.alive() && !state.horde.is_down(p.id) && t.translation.distance(drop.at) < 5.0);
+        if let Some((id, _)) = closest.filter(|_| !theirs) {
+            fetch.insert(id, Vec3::new(drop.at.x, drop.at.y - 0.9, drop.at.z));
+        }
+    }
     downed.sort_unstable_by_key(|(id, _)| *id);
     let mut rescue = HashMap::new();
     for &(patient, at) in &downed {
@@ -3534,17 +3571,16 @@ fn horde_bots(
             brain.throw_wait = 1.0;
             let crowd = marks
                 .iter()
-                .filter(|(at, ..)| (7.0..18.0).contains(&at.distance(me)))
-                .map(|(at, ..)| {
-                    let near: Vec<Vec3> = marks.iter().map(|m| m.0).filter(|o| o.distance(*at) < 3.5).collect();
+                .filter(|m| (7.0..18.0).contains(&m.at.distance(me)))
+                .map(|m| {
+                    let near: Vec<Vec3> = marks.iter().map(|o| o.at).filter(|o| o.distance(m.at) < 3.5).collect();
                     (near.len(), near.iter().copied().sum::<Vec3>() / near.len() as f32)
                 })
                 .filter(|(count, _)| *count >= 4)
                 .max_by_key(|(count, _)| *count)
                 .map(|(_, centre)| centre)
                 .filter(|centre| {
-                    let to = *centre + Vec3::Y - eye;
-                    statics.raycast(eye, to.normalize_or(Vec3::NEG_Z), to.length()).is_none()
+                    clear(eye, *centre + Vec3::Y)
                         // Not with a teammate in the middle of them.
                         && !people.iter().any(|(_, t, h)| h.alive() && t.translation.distance(*centre) < 5.0)
                 });
@@ -3567,37 +3603,68 @@ fn horde_bots(
         }
         // Shoot the husk that matters most in sight: the nearest, but sooner one about to
         // pounce or whipped into a frenzy, and later one reeling blind from a flash.
-        let mut candidates: Vec<(f32, f32, Vec3)> = marks
+        // Only ones it really has a line to: through a wall, a cliff or a door nobody has
+        // opened, a husk is somebody else's problem until it comes round.
+        let reach = match content.weapons.get(input.weapon as usize).map(|d| d.class) {
+            Some(GunClass::Shotgun) => 16.0,
+            Some(GunClass::Rifle | GunClass::Sniper | GunClass::Lmg) => 40.0,
+            _ => 30.0,
+        };
+        let mut candidates: Vec<(f32, f32, &Mark)> = marks
             .iter()
-            .map(|(_, aim, pose)| {
+            .map(|m| {
+                let aim = m.body[1].0;
                 let d = aim.distance(eye);
-                let urgency = if pose & (pose::COIL | pose::LEAP | pose::FRENZY) != 0 { -4.0 } else { 0.0 } + if pose & pose::DAZED != 0 && d > 3.0 { 10.0 } else { 0.0 };
+                let urgency = if m.pose & (pose::COIL | pose::LEAP | pose::FRENZY) != 0 { -4.0 } else { 0.0 } + if m.pose & pose::DAZED != 0 && d > 3.0 { 10.0 } else { 0.0 };
                 // Watching someone's back: whatever is closing on a busy or downed teammate first.
-                let guarding = busy.iter().chain(downed.iter().map(|(_, at)| at)).any(|b| b.distance(*aim) < 7.0);
-                let urgency = urgency + if guarding { -6.0 } else { 0.0 };
-                (d + urgency, d, *aim)
+                let guarding = busy.iter().chain(downed.iter().map(|(_, at)| at)).any(|b| b.distance(aim) < 7.0);
+                let urgency = urgency + if guarding { -6.0 } else { 0.0 } + if brain.mark == Some(m.entity) { -3.0 } else { 0.0 };
+                (d + urgency, d, m)
             })
-            .filter(|(_, d, _)| *d < 28.0)
+            .filter(|(_, d, _)| *d < reach)
             .collect();
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let target = if brain.throw > 0.0 { None } else { candidates.into_iter().find(|(_, d, aim)| statics.raycast(eye, (*aim - eye) / d.max(1e-3), *d).is_none()).map(|(.., aim)| aim) };
+        // The head when there is time to take it (it pays, and later husks take a lot of
+        // chest shots), else the middle of the body - or whichever of the two is in the open.
+        let calm = candidates.first().is_none_or(|c| c.1 > 4.0) && candidates.iter().filter(|c| c.1 < 9.0).count() < 3;
+        let target = if brain.throw > 0.0 { None } else {
+            candidates.iter().take(16).find_map(|(_, d, m)| {
+                let (head, body) = (m.body[2].0, m.body[1].0);
+                let order = if calm && *d < 18.0 && m.pose & (pose::LEAP | pose::CRAWL) == 0 { [head, body] } else { [body, head] };
+                order.into_iter().find(|p| clear(eye, *p)).map(|p| (m.entity, p))
+            })
+        };
+        brain.mark = target.map(|(entity, _)| entity);
+        let target = target.map(|(_, aim)| aim);
         if let Some(aim) = target {
             let wobble = Vec2::new(rng.0.range(-1.0, 1.0), rng.0.range(-1.0, 1.0)) * 0.03;
             let drift = (wobble - brain.aim) * (dt * 2.0).min(1.0);
             brain.aim += drift;
-            let dir = (aim - eye).normalize_or(Vec3::NEG_Z);
+            let to = aim - eye;
+            let distance = to.length().max(1e-3);
+            let dir = to / distance;
             let yaw = f32::atan2(-dir.x, -dir.z) + brain.aim.x;
             let pitch = dir.y.clamp(-1.0, 1.0).asin() + brain.aim.y;
             let error = brain.look.steer(&mut input, yaw, pitch, 7.0, dt).abs();
-            let on = error.x < 0.12 && error.y < 0.10;
+            // On target: within a body's width of it, however far off it is, and with nothing
+            // in front of the muzzle on the way (a window frame the gun is still swinging past).
+            let slack = (0.45 / distance).clamp(0.03, 0.12);
+            let on = error.x < slack && error.y < slack
+                && crate::weapons::obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, me, &input), input.aim_dir(), distance) >= distance - 0.4;
             let auto = content.weapons.get(input.weapon as usize).is_some_and(|d| d.auto());
+            if distance > 12.0 && !enemies.iter().any(|(p, _)| p.distance(me) < 6.0) {
+                held |= buttons::AIM;
+            }
             brain.pulse = !brain.pulse;
             if on && (auto || brain.pulse) {
                 held |= buttons::FIRE;
             }
         }
         if let Some(w) = arsenal.state()
-            && w.ammo == 0
+            && (w.ammo == 0
+                // A lull: top the magazine up now rather than in the next wave's face.
+                || (target.is_none() && content.weapons.get(arsenal.current as usize).is_some_and(|d| w.ammo * 5 < d.mag * 3)
+                    && !enemies.iter().any(|(p, _)| p.distance(me) < 10.0)))
         {
             held |= buttons::RELOAD;
         }
@@ -3800,6 +3867,10 @@ fn horde_bots(
                         Some((at, 0.8))
                     }
                 }
+                // A power-up on the floor will not wait: run for it.
+                _ if fetch.get(&player.id).is_some_and(|at| available(*at) && !threat) => {
+                    fetch.get(&player.id).map(|at| (*at, 0.2))
+                }
                 _ if shop.is_some() => {
                     let (i, anchor, n, _) = shop.unwrap_or((0, me, Vec3::Z, 0.0));
                     if anchor.xz().distance(me.xz()) < 0.9 {
@@ -3931,10 +4002,43 @@ fn horde_bots(
                     wish = (next - me).xz().normalize_or_zero();
                 }
             }
+            // Nothing to shoot and a way to go: run. (Bots used to amble after a sprinting squad.)
+            let ahead = brain.path.back().copied().unwrap_or(brain.goal);
+            if target.is_none() && brain.throw <= 0.0 && held & buttons::RELOAD == 0 && wish != Vec2::ZERO && ahead.distance(me) > 4.0 {
+                held |= buttons::SPRINT;
+            }
+            // Getting nowhere: hop whatever it is caught on, then step round it, then back off
+            // and find another way.
+            let moved = me.xz().distance(brain.last.xz()) / dt.max(1e-4);
+            brain.last = me;
+            if wish != Vec2::ZERO && moved < 0.6 {
+                let before = brain.stuck;
+                brain.stuck += dt;
+                if before <= 0.5 && brain.stuck > 0.5 {
+                    brain.side = if brain.side > 0.0 { -1.0 } else { 1.0 };
+                    brain.repath = 0.0;
+                }
+                if (0.5..crate::bots::UNSTICK_SIDESTEP).contains(&brain.stuck) {
+                    held |= buttons::JUMP;
+                }
+                if brain.stuck > crate::bots::UNSTICK_GIVE_UP {
+                    brain.unreachable = Some((brain.goal, now + 6.0));
+                    brain.path.clear();
+                    brain.stuck = 0.0;
+                }
+            } else {
+                brain.stuck = (brain.stuck - dt * 1.5).max(0.0);
+            }
+            let step = crate::bots::unstick(wish, brain.stuck, brain.side);
+            if step != wish {
+                wish = step;
+                held &= !buttons::SPRINT;
+            }
             // Back away while firing. Change sides when a wall or another husk cuts off the retreat.
             // Several closing in: start giving ground sooner.
             let pack = enemies.iter().filter(|(p, _)| p.distance(me) < 8.0).count();
-            let keep = if pack >= 3 { 6.5 } else { 4.5 };
+            // Badly hurt: more room still, until it has mended.
+            let keep = if pack >= 3 { 6.5 } else { 4.5 } + if health.fraction() < 0.45 { 2.5 } else { 0.0 };
             if let Some((p, _)) = enemies.iter().filter(|(p, _)| p.distance(me) < keep).min_by(|a, b| a.0.distance(me).total_cmp(&b.0.distance(me))) {
                 let away = (me - *p).xz().normalize_or(Vec2::X);
                 let urgency = if p.distance(me) < 2.2 { 1.5 } else { 0.8 };

@@ -9,7 +9,7 @@
 pub(crate) mod hazards;
 
 use crate::{
-    combat::Solid,
+    combat::{Solid, clear_shot},
     nav::{Nav, NavBudget, NavScratch},
     net::NetIds,
     player::{Arsenal, Health, Loadout, Player, PlayerInput, ReloadMode, apply_loadout, buttons, stance},
@@ -17,7 +17,6 @@ use crate::{
     sim_dt,
     objective::Objective,
     state::{CommandEvent, FxEvent, MatchState, Phase, PlayerCommand, Rules, SimRng},
-    structures::Structure,
     weapons::obstruction,
 };
 use bevy::prelude::*;
@@ -1309,7 +1308,7 @@ pub(crate) fn drive_bots(
     mut rng: ResMut<SimRng>,
     mut players: Query<(Entity, Option<&mut Bot>, &Player, &Transform, &mut PlayerInput, &Health, &Arsenal, Option<&mut crate::combat::Stunned>, &crate::player::Mover)>,
     mut noises: ResMut<Noises>,
-    solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Player>)>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<Player>)>,
     (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, EventReader<FxEvent>, EventWriter<CommandEvent>),
     (mut senses, mut contacts, mut attack, mut frame): (Local<BotMapSenses>, Local<Vec<(Entity, Vec3, f32)>>, Local<BombAttack>, Local<BotContacts>),
     (mut intel, signals): (Local<TeamIntel>, Res<crate::comms::TeamSignals>),
@@ -1459,7 +1458,7 @@ pub(crate) fn drive_bots(
                     if !noise.shout && noise.radius > 40.0 && distance < 45.0 && bot.target.is_none() {
                         let eye = feet + Vec3::Y * input.eye();
                         let dir = (noise.at - eye) / distance.max(1e-3);
-                        if obstruction(&map, &statics, &solids, eye, dir, distance) > distance * 0.85 {
+                        if obstruction(&map, &statics, &solids, eye, dir, distance) > distance - 1.5 {
                             bot.suppress = rng.0.range(0.6, 1.2);
                             bot.suppress_at = noise.at + Vec3::Y * 0.2;
                         }
@@ -1523,7 +1522,7 @@ pub(crate) fn drive_bots(
                     let eye = feet + Vec3::Y * input.eye();
                     let distance = from.distance(eye);
                     let carries = distance < engagement(class).1 * 1.6 || matches!(class, GunClass::Rifle | GunClass::Sniper | GunClass::Lmg);
-                    if carries && bot.target.is_none() && obstruction(&map, &statics, &solids, eye, (from - eye) / distance.max(1e-3), distance) > distance * 0.9 {
+                    if carries && bot.target.is_none() && obstruction(&map, &statics, &solids, eye, (from - eye) / distance.max(1e-3), distance) > distance - 1.5 {
                         bot.suppress = rng.0.range(0.7, 1.3);
                         bot.suppress_at = from;
                     }
@@ -1628,7 +1627,7 @@ pub(crate) fn drive_bots(
             let sees = |from: Vec3, chest: Vec3| {
                 let distance = chest.distance(from);
                 distance < sight
-                    && obstruction(&map, &statics, &solids, from, (chest - from) / distance.max(1e-3), distance) >= distance - 0.6
+                    && clear_shot(&map, &statics, &solids, from, chest)
                     && !crate::combat::smoke_between(smokes, from, chest)
                     && (distance < 4.0 || !leaves_between(foliage, from, chest))
             };
@@ -2035,7 +2034,11 @@ pub(crate) fn drive_bots(
             let off_target = bot.look.steer(&mut input, wanted_yaw, wanted_pitch, if snap { 10.0 } else { 6.5 }, dt).abs();
             let reacted = bot.seen > (if snap { 0.15 } else { 0.35 }) / rules.difficulty.max(0.25);
             // Tap the trigger every other frame so semi-automatic weapons fire too.
-            if reacted && off_target.x < 0.08 && off_target.y < 0.085 && !input.held(buttons::FIRE) {
+            // And only with a clear line down the barrel: not into the door frame the target has
+            // just stepped behind, or the corner the gun is still swinging past.
+            if reacted && off_target.x < 0.08 && off_target.y < 0.085 && !input.held(buttons::FIRE)
+                && obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, feet, &input), input.aim_dir(), distance) >= distance - 0.8
+            {
                 held |= buttons::FIRE;
             }
             if distance > 12.0 && class != GunClass::Shotgun {
@@ -2145,7 +2148,9 @@ pub(crate) fn drive_bots(
                 let off_target = bot.look.steer(&mut input, yaw, pitch, 7.0, dt).abs();
                 wish = to.xz().normalize_or(Vec2::X).perp() * bot.strafe * 0.6;
                 held &= !buttons::SPRINT;
-                if off_target.x < 0.15 && off_target.y < 0.15 && !input.held(buttons::FIRE) {
+                if off_target.x < 0.15 && off_target.y < 0.15 && !input.held(buttons::FIRE)
+                    && obstruction(&map, &statics, &solids, crate::player::shot_origin(&statics, feet, &input), input.aim_dir(), distance) >= distance - 2.0
+                {
                     held |= buttons::FIRE;
                 }
                 if distance > 12.0 {

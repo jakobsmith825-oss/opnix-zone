@@ -9,7 +9,7 @@ use crate::{
     session::{Content, Map, Statics},
     sim_dt,
     state::{FxEvent, MatchState, Phase, Rules, SimRng},
-    structures::{OreNode, Structure},
+    structures::OreNode,
 };
 use bevy::prelude::*;
 use oz_core::{
@@ -259,7 +259,7 @@ pub fn fire_weapons(
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
     mut players: Query<(Entity, &mut Player, &Transform, &PlayerInput, &mut Arsenal, &mut Health, Option<&ViewTime>, Option<&crate::player::Mover>, Option<&crate::net::Remote>)>,
-    solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<OreNode>)>,
+    solids: Query<(&Transform, &Solid), (crate::combat::Barriers, Without<OreNode>)>,
     mut ores: Query<(&Transform, &mut OreNode)>,
     (mut hits, mut traces, mut noises, mut aircraft): (EventWriter<Hit>, EventWriter<crate::breakables::Trace>, ResMut<crate::bots::Noises>, Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>),
     (mut fx, mut ignite): (EventWriter<FxEvent>, EventWriter<crate::fire::Ignition>),

@@ -422,7 +422,7 @@ impl World {
             let walls = if d > 3.0 { built - RAVINE + 0.6 } else { 5.0 };
             open.min(walls).min(stands)
         };
-        for (i, w) in lay.windows.iter_mut().enumerate() {
+        for w in &mut lay.windows {
             let start = w.outside.xz();
             let mut best: Option<(f32, Vec2)> = None;
             'search: for long in [8.5f32, 7.0, 5.5, 4.5] {

@@ -53,7 +53,7 @@ fn predict(
     map: Res<Map>,
     statics: Res<Statics>,
     state: Res<MatchState>,
-    solids: Query<(&Transform, &Solid), Or<(With<Structure>, With<oz_sim::breakables::Door>, With<oz_sim::breakables::ClutterPiece>)>>,
+    solids: Query<(&Transform, &Solid), oz_sim::combat::Barriers>,
     mut prediction: ResMut<Prediction>,
     players: Query<(&Player, &Transform, &PlayerInput, &Arsenal, &Health), With<LocalPlayer>>,
     mut fx: EventWriter<FxEvent>,

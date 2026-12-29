@@ -194,6 +194,21 @@ pub fn ray_box(origin: Vec3, dir: Vec3, center: Vec3, half: Vec3, max: f32) -> O
     Some(lo)
 }
 
+/// Everything that stands in a bullet's way besides the map itself: structures, doors, loose
+/// props, and the doors of a horde map nobody has paid for. (Not the boards on its windows:
+/// there are gaps to shoot through.)
+pub type Barriers = Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>)>;
+
+/// Could a shot from `a` reach `b`? Nothing solid in between: no wall, no rock, no shut door.
+/// Every bot, sentry and drone asks this before it takes someone for a target.
+pub fn clear_shot<F: bevy::ecs::query::QueryFilter>(map: &crate::session::Map, statics: &oz_core::collide::StaticWorld, solids: &Query<(&Transform, &Solid), F>, a: Vec3, b: Vec3) -> bool {
+    let to = b - a;
+    let distance = to.length();
+    // The margin is a rounding error's worth: any more, and someone pressed up against the
+    // far side of a wall counts as standing in front of it.
+    distance < 0.05 || crate::weapons::obstruction(map, statics, solids, a, to / distance, distance) >= distance - 0.05
+}
+
 /// A simulated shot: rockets from players, acid and bolts from enemies.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Projectile {
@@ -424,7 +439,7 @@ pub fn fly_projectiles(
     mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
     mut structures: Query<(&Transform, &Solid, &mut Health), (With<Structure>, Without<Projectile>, Without<Player>)>,
     bots: Query<(Entity, &Transform, &crate::player::PlayerInput), (With<crate::bots::Bot>, Without<Projectile>)>,
-    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
+    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>, With<crate::zombies::DoorBlock>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
     mut hits: EventWriter<Hit>,
     mut fx: EventWriter<FxEvent>,
 ) {

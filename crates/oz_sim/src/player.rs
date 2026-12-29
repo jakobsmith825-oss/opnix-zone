@@ -1177,7 +1177,8 @@ pub fn move_players(
         {
             let at = transform.translation;
             let height = stance::height(input.stance);
-            let low = stance::height(stance::CROUCH);
+            // (As low as it is now: flat on the sill of a low window is a tight fit, not stuck.)
+            let low = stance::height(stance::CROUCH).min(height);
             let room = |r: f32, height: f32| (0..8).filter(|k| {
                 let q = at.xz() + Vec2::from_angle(*k as f32 * std::f32::consts::FRAC_PI_4) * r;
                 can_stand(&map, &statics, &solids, q.x, q.y, at.y, height) && !map.cliff_stops(at.xz(), q, at.y)

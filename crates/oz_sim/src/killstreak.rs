@@ -609,6 +609,7 @@ pub fn run_streaks(
     mut sentries: Query<(Entity, &mut Sentry, &mut Transform), (Without<Player>, Without<Airstrike>, Without<Recon>, Without<Drone>)>,
     mut players: Query<(&Transform, &mut Health, &mut Player, &PlayerInput), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Drone>, Without<Sentry>)>,
     smokes: Query<(&Transform, &SmokeCloud), (Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
+    solids: Query<(&Transform, &crate::combat::Solid), (crate::combat::Barriers, Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
     mut fx: EventWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
@@ -696,7 +697,7 @@ pub fn run_streaks(
             .filter(|(_, chest)| {
                 let span = *chest - at;
                 let d = span.length();
-                d < SENTRY_RANGE && statics.raycast(at, span / d.max(1e-3), d).is_none() && map.raycast(at, span / d.max(1e-3), d) >= d - 0.3 && !smoke_between(smokes, at, *chest)
+                d < SENTRY_RANGE && crate::combat::clear_shot(&map, &statics, &solids, at, *chest) && !smoke_between(smokes, at, *chest)
             })
             .min_by(|a, b| a.1.distance_squared(at).total_cmp(&b.1.distance_squared(at)));
         let Some((victim, chest)) = target else {
@@ -757,7 +758,7 @@ pub fn run_streaks(
             .filter(|(_, chest)| {
                 let span = *chest - at;
                 let d = span.length();
-                d < DRONE_RANGE && statics.raycast(at, span / d.max(1e-3), d).is_none() && map.raycast(at, span / d.max(1e-3), d) >= d - 0.3 && !smoke_between(smokes, at, *chest)
+                d < DRONE_RANGE && crate::combat::clear_shot(&map, &statics, &solids, at, *chest) && !smoke_between(smokes, at, *chest)
             })
             .min_by(|a, b| a.1.distance_squared(at).total_cmp(&b.1.distance_squared(at)));
         let Some((victim, chest)) = target else {
