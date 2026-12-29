@@ -25,6 +25,7 @@ mod watchers;
 mod weather;
 #[cfg(feature = "audio")]
 mod sound;
+mod stair;
 
 use crate::net::{Door, Knock, Near, Visit};
 use crate::sim::{

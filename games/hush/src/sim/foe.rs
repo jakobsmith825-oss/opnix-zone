@@ -13,6 +13,7 @@ use crate::data::{
     arms::Element,
     foes::{Able, Kind, Missile, Move, Omen},
     gear::Use,
+    lords,
     perks::Perk,
 };
 use glam::Vec2;
@@ -34,7 +35,27 @@ pub enum State {
     /// Gone from sight, and coming up again there.
     Under { t: f32, to: Vec2 },
     Dead { t: f32 },
+    /// Making something of itself, to be looked at: seconds in, and in all.
+    Show { act: Act, t: f32, long: f32 },
 }
+
+/// Why it is making something of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// Before the fight. Little harms it, and a blow cuts it short.
+    Entrance,
+    /// It has had enough, and becomes the next thing it is.
+    Turn,
+    /// Pleased with itself, and wide open.
+    Taunt,
+}
+
+/// Seconds one of the old ones takes to look you over, when it notices you.
+const LOOKS_YOU_OVER: f32 = 0.9;
+/// Seconds after it has shown itself before it does anything about you.
+const CATCH_BREATH: f32 = 0.8;
+/// How near a delver may be for a guardian to walk up to them, while it shows itself.
+const AT_ARMS_LENGTH: f32 = 6.0;
 
 /// What the old ones are called, before what they are.
 const OLD_NAMES: [&str; 14] = ["GRANDFATHER", "THE PATIENT", "OLD", "THE FED", "MOTHER", "THE ELDEST", "THE LAUGHING", "KIND", "THE WRONG", "POOR", "THE LISTENING", "DEAR", "THE SECOND", "UNCLE"];
@@ -85,6 +106,8 @@ pub struct Foe {
     /// Killed here, by a blow that ends things or not, and reeling or not; for the machine
     /// whose foe it is.
     pub(super) ended: Option<(bool, bool)>,
+    /// Blows it has landed and had no answer to.
+    pub(super) smug: u8,
     circle: f32,
     lost: f32,
     tick: f32,
@@ -99,7 +122,7 @@ impl Foe {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
             fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, blink: 2.0, whom: 0, sore: 0, ended: None,
-            circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
+            smug: 0, circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
 
@@ -162,6 +185,15 @@ impl Foe {
         self.hidden = false;
         self.lost = 0.0;
     }
+    /// Struck while it was showing itself: a blow brings an entrance to the point. True if it
+    /// hardly felt it.
+    pub(super) fn hurried(&mut self) -> bool {
+        let State::Show { act: act @ (Act::Entrance | Act::Turn), t, long } = self.state else { return false };
+        if act == Act::Entrance && t > lords::HEARD_OUT {
+            self.state = State::Show { act, t: t.max(long - lords::SHOUT - super::game::STEP), long };
+        }
+        true
+    }
     pub fn lose_sight(&mut self) {
         if matches!(self.state, State::Hunt) && !self.kind.is_lord() {
             self.state = State::Idle;
@@ -202,7 +234,7 @@ impl Game {
             self.with(whom, |g| g.foe_step(i, dt));
         }
         self.part_them();
-        self.foes.retain(|f| !matches!(f.state, State::Dead { t } if t > 2.2));
+        self.foes.retain(|f| !matches!(f.state, State::Dead { t } if t > if f.kind.is_lord() { lords::GONE } else { 2.2 }));
     }
 
     fn foe_step(&mut self, i: usize, dt: f32) {
@@ -322,7 +354,13 @@ impl Game {
                     foe.wait = 0.15;
                 }
             }
-            State::Dead { t } => self.foes[i].state = State::Dead { t: t + dt },
+            State::Show { act, t, long } => self.foe_shows(i, act, (t, t + dt, long), dt),
+            State::Dead { t } => {
+                self.foes[i].state = State::Dead { t: t + dt };
+                if self.foes[i].kind.is_lord() && (t..t + dt).contains(&lords::BURST) {
+                    self.lord_bursts(i);
+                }
+            }
         }
     }
 
@@ -413,6 +451,9 @@ impl Game {
             let at = foe.at;
             self.foes[i].wake();
             self.sound_at(Snd::Wake, at);
+            if self.foes[i].great {
+                self.foes[i].state = State::Show { act: Act::Taunt, t: 0.0, long: LOOKS_YOU_OVER };
+            }
             if hidden {
                 self.fx.push(Fx::Shake(0.3));
                 self.foes[i].wait = 0.1;
@@ -453,15 +494,12 @@ impl Game {
     }
 
     fn lord_wakes(&mut self, i: usize) {
-        let (at, name) = (self.foes[i].at, self.foes[i].kind.facts().name);
+        let at = self.foes[i].at;
         if self.foes[i].kind == Kind::Mae && !self.save.mae_met {
             self.save.mae_met = true;
             self.tell("MAE", crate::data::story::MAE_BEFORE, super::menu::Then::Nothing);
         }
-        self.foes[i].wake();
-        self.foes[i].wait = 1.3;
-        self.lord = Some(self.foes[i].id);
-        self.body.lock = Some(self.foes[i].id);
+        self.make_entrance(i);
         // The door of the hall shuts, if this is whose hall it is.
         if let Some((middle, gate)) = self.floor.hall.filter(|(middle, _)| middle.distance(at) < 24.0) {
             self.draw_in(middle);
@@ -469,14 +507,105 @@ impl Game {
             self.fx.push(Fx::Changed);
             self.sound_at(Snd::Gate, Floor::middle(gate));
         }
-        self.banner(name, "");
-        self.fx.push(Fx::Shake(0.7));
+    }
+
+    /// The guardian, while it is making something of itself: what for, seconds in, and in all.
+    pub fn lord_shows(&self) -> Option<(&Foe, Act, f32, f32)> {
+        let f = self.lord.and_then(|id| self.foes.iter().find(|f| f.id == id))?;
+        if let State::Show { act, t, long } = f.state { Some((f, act, t, long)) } else { None }
+    }
+
+    /// It lets itself be seen first: at length, unless they have met before.
+    pub fn make_entrance(&mut self, i: usize) {
+        let (id, kind, at) = (self.foes[i].id, self.foes[i].kind, self.foes[i].at);
+        let met = self.met.contains(&kind);
+        if !met {
+            self.met.push(kind);
+        }
+        self.foes[i].wake();
+        self.foes[i].state = State::Show { act: Act::Entrance, t: 0.0, long: if met { lords::MET } else { lords::ENTRANCE } };
+        self.lord = Some(id);
+        self.everyone(|g| g.body.lock = Some(id));
+        self.fx.push(Fx::Shake(0.4));
         self.sound_at(Snd::LordWake, at);
+    }
+
+    fn foe_shows(&mut self, i: usize, act: Act, (was, t, long): (f32, f32, f32), dt: f32) {
+        let hero = self.body.at;
+        let entrance = lords::entrance(self.foes[i].kind);
+        let foe = &mut self.foes[i];
+        foe.state = State::Show { act, t, long };
+        foe.pace = Vec2::ZERO;
+        let to = hero - foe.at;
+        // Slowly: it is not in any hurry.
+        let most = if act == Act::Entrance { 2.2 } else { 4.0 } * dt;
+        if act != Act::Entrance || t > long * 0.12 {
+            foe.yaw += turn(foe.yaw, toward(to)).clamp(-most, most);
+        }
+        let shout = long - lords::SHOUT;
+        if let Some(e) = entrance.filter(|_| act == Act::Entrance) {
+            let walking = long * 0.30..shout;
+            if walking.contains(&t) && to.length() > AT_ARMS_LENGTH && e.walks > 0.0 {
+                foe.pace = to.normalize_or_zero() * e.walks / (walking.end - walking.start);
+                let (step, wide, flies) = (foe.pace * dt, foe.wide().min(1.2), foe.flies());
+                foe.at = self.floor.slide(foe.at + step, wide, flies);
+            }
+            if (was..t).contains(&shout) {
+                let (at, element) = (self.foes[i].at, e.element());
+                self.sound_at(Snd::LordPart, at);
+                self.fx.push(Fx::Wave { at, radius: 9.0, element });
+                self.fx.push(Fx::Shake(1.0));
+                self.fx.push(Fx::Rumble(1.0, 0.7, 0.5));
+                self.everyone(|g| {
+                    let away = g.body.at - at;
+                    if away.length() < 9.0 && g.down.is_none() {
+                        g.body.pace += away.normalize_or(Vec2::Y) * 5.0;
+                    }
+                });
+            }
+        }
+        if t >= long {
+            let foe = &mut self.foes[i];
+            foe.state = State::Hunt;
+            foe.wait = foe.wait.max(CATCH_BREATH);
+        }
+    }
+
+    /// What was in it gets out.
+    fn lord_bursts(&mut self, i: usize) {
+        let (at, high, kind) = (self.foes[i].at, self.foes[i].tall() * 0.6, self.foes[i].kind);
+        let element = lords::entrance(kind).map_or(Element::Light, lords::Entrance::element);
+        self.sound_at(Snd::LordPart, at);
+        for radius in [5.0, 9.0, 14.0] {
+            self.fx.push(Fx::Wave { at, radius, element });
+        }
+        self.fx.push(Fx::Chips { at, high, element, many: 90, from: Vec2::ZERO });
+        self.fx.push(Fx::Shake(1.2));
+        self.fx.push(Fx::Rumble(1.0, 1.0, 0.7));
+    }
+
+    /// Two in a row, and nothing in return: it takes a moment to enjoy that.
+    fn lord_gloats(&mut self, i: usize) {
+        let foe = &mut self.foes[i];
+        if foe.smug < lords::TAUNT_AFTER {
+            return;
+        }
+        foe.smug = 0;
+        foe.state = State::Show { act: Act::Taunt, t: 0.0, long: lords::TAUNT };
+        let (at, line) = (foe.at, lords::entrance(foe.kind).map(|e| e.taunts[foe.next % e.taunts.len()]));
+        self.sound_at(Snd::Wake, at);
+        if let Some(line) = line {
+            self.banner("", line);
+        }
     }
 
     fn foe_hunts(&mut self, i: usize, dt: f32) {
         let hero = self.body.at;
         let (kind, at) = (self.foes[i].kind, self.foes[i].at);
+        // Shot from far off, it still comes on as it would have.
+        if kind.is_lord() && self.lord.is_none() {
+            return self.lord_wakes(i);
+        }
         let facts = kind.facts();
         let to = hero - at;
         let gap = to.length() - self.foes[i].wide() - WIDE;
@@ -723,6 +852,7 @@ impl Game {
             self.foe_shaken(i);
         }
         if taken == Taken::Hit {
+            self.foes[i].smug += 1;
             if kind.can(Able::Douses) {
                 self.save.oil = (self.save.oil - 0.12).max(0.0);
                 self.foes[i].loot = 1;
@@ -757,6 +887,9 @@ impl Game {
         }
         if dives {
             self.foes[i].blink = 0.0;
+        }
+        if self.foes[i].kind.is_lord() {
+            self.lord_gloats(i);
         }
     }
 
@@ -1025,7 +1158,7 @@ impl Game {
                     x if x > 0.34 => 1,
                     _ => 2,
                 };
-                if part > self.foes[i].part && !matches!(self.foes[i].state, State::Reel { .. } | State::Dead { .. }) {
+                if part > self.foes[i].part && !matches!(self.foes[i].state, State::Reel { .. } | State::Dead { .. } | State::Show { act: Act::Entrance, .. }) {
                     self.lord_turns(i, part);
                 }
             }
@@ -1035,13 +1168,15 @@ impl Game {
     fn lord_turns(&mut self, i: usize, part: usize) {
         let (kind, at, level) = (self.foes[i].kind, self.foes[i].at, self.foes[i].level);
         let foe = &mut self.foes[i];
-        (foe.part, foe.next, foe.state, foe.wait) = (part, 0, State::Flinch { t: 1.1 }, 1.0);
+        (foe.part, foe.next, foe.state, foe.wait) = (part, 0, State::Show { act: Act::Turn, t: 0.0, long: lords::TURN }, 0.5);
         foe.cracked = false;
         foe.stance = foe.kind.facts().sturdy;
         self.sound_at(Snd::LordPart, at);
         self.fx.push(Fx::Wave { at, radius: 7.0, element: kind.facts().weak });
         self.fx.push(Fx::Shake(0.8));
-        self.banner("", lord_words(kind, part));
+        if let Some(e) = lords::entrance(kind) {
+            self.banner("", e.turns[part.clamp(1, 2) - 1]);
+        }
         // It throws you clear, and that is all it does.
         self.everyone(|g| g.body.pace += (g.body.at - at).normalize_or(Vec2::Y) * 9.0 * f32::from(u8::from(g.down.is_none())));
         for able in kind.facts().able {
@@ -1070,46 +1205,5 @@ impl Game {
                 _ => {}
             }
         }
-    }
-}
-
-fn lord_words(kind: Kind, part: usize) -> &'static str {
-    match (kind, part) {
-        (Kind::Choirless, 1) => "HE RINGS UP THE BONES.",
-        (Kind::Choirless, _) => "HE RINGS THEM UP AGAIN.",
-        (Kind::Ferrywife, 1) => "SHE GOES ROUND BEHIND.",
-        (Kind::Ferrywife, _) => "SHE PUTS OUT THE LIGHT.",
-        (Kind::Hourwarden, 1) => "THE HOUR STRIKES.",
-        (Kind::Hourwarden, _) => "THE LAST HOUR STRIKES.",
-        (Kind::LanternStag, 1) => "THE TREES LEAN IN TO SEE.",
-        (Kind::LanternStag, _) => "THE LANTERN IN ITS HORNS IS THE ONLY ONE LIT.",
-        (Kind::Bellfounder, 1) => "HE OPENS THE KILN DOOR IN HIS CHEST.",
-        (Kind::Bellfounder, _) => "LET IT TAKE FROM ME INSTEAD, HE SAYS. LET IT TAKE FROM ME.",
-        (Kind::OtherHesk, 1) => "MOVE LATE, HE SAYS. EVERYONE MOVES TOO SOON.",
-        (Kind::OtherHesk, _) => "WHOSE ROOM IS IT, HE SAYS. WHOSE ROOM IS IT.",
-        (Kind::Choirmother, 1) => "THE CHILDREN COME IN ON THE SECOND VERSE.",
-        (Kind::Choirmother, _) => "SHE OPENS HER MOUTH FOR VERSE NINE. NOTHING COMES OUT.",
-        (Kind::Mae, 1) => "\"THAT'S IT. LATER. LATER THAN THAT.\"",
-        (Kind::Mae, _) => "SHE IS CRYING, AND SHE HASN'T SLOWED DOWN AT ALL.",
-        (Kind::FirstSleeper, 1) => "SHE PUTS ON THE WHOLE TOWN, LIKE A COAT THAT IS TOO BIG.",
-        (Kind::FirstSleeper, _) => "HUSH.",
-        (Kind::Miremaw, 1) => "THE WATER RISES.",
-        (Kind::Miremaw, _) => "MIREMAW IS HUNGRY.",
-        (Kind::NightNurse, 1) => "SHE PUTS ANOTHER ONE ON THE FIRE. THERE IS NO FIRE.",
-        (Kind::NightNurse, _) => "GO BACK TO SLEEP, SHE SAYS. IT IS ONLY SNOW.",
-        (Kind::SwallowedWord, 1) => "IT HAS ALMOST GOT IT OUT.",
-        (Kind::SwallowedWord, _) => "MAMA, IT SAYS.",
-        (Kind::KeeperOfNames, 1) => "SHE LOOKS YOU UP.",
-        (Kind::KeeperOfNames, _) => "SHE HAS FOUND THE PAGE WITH YOU ON IT. SHE TAKES OUT THE SMALL SCISSORS.",
-        (Kind::Ringmaster, 1) => "LADIES AND GENTLEMEN. THE FALLING ONES.",
-        (Kind::Ringmaster, _) => "HE LOOKS UP AT ONE EMPTY SEAT, AS HE HAS EVERY NIGHT, AND BOWS TO IT.",
-        (Kind::TenthBell, 1) => "THE CRACK RUNS A LITTLE FARTHER.",
-        (Kind::TenthBell, _) => "THE HAND INSIDE IT IS KNOCKING.",
-        (Kind::Collector, 1) => "IT CHANGES ITS HEAD.",
-        (Kind::Collector, _) => "IT TRIES YOURS ON, WITH ITS EYES.",
-        (Kind::FifthDelver, 1) => "IT SMILES WHEN YOU DO. A LITTLE AFTER.",
-        (Kind::FifthDelver, _) => "I REMEMBER THIS PART, IT SAYS.",
-        (_, 1) => "FORTY YEARS OF STRAW GETS UP.",
-        _ => "AGAIN, SAYS THE KING. AGAIN. AGAIN.",
     }
 }

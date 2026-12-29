@@ -4,7 +4,7 @@
 use super::Play;
 use crate::{
     data::{arms::Weapon, foes::Kind, gear::{Slot, What}, story::Who},
-    sim::{Game, map::{CELL, Prop, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
+    sim::{Game, foe::{Act, State}, map::{CELL, Prop, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
 };
 use bevy::prelude::*;
 use oz_input::hands::{Bind, Devices};
@@ -66,7 +66,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         f.code = ['K', '7', 'Q', '4', 'M', 'Z'].map(Some);
         f.doors = vec![("ROWAN".into(), 2, String::new())];
         f.word = "KNOCKING...".into();
-        f.page = match what.as_str() {
+        f.page = match &*what {
             "HELP" => super::FrontPage::Help,
             "FRIENDS" => super::FrontPage::Friends,
             "DOOR" => super::FrontPage::Door,
@@ -183,8 +183,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         play.black = 0.0;
         play.still = name == "row";
     }
+    if name == "stairs" {
+        play.look.1 = if what == "UP" { 0.12 } else { -0.38 };
+        eye.pitch = play.look.1;
+    }
     if name == "box" {
-        play.look.1 = match what.as_str() { "BELL" => 0.0, "CANDLE" => -0.45, _ => -0.68 };
+        play.look.1 = match &*what { "BELL" => 0.0, "CANDLE" => -0.45, _ => -0.68 };
         eye.pitch = play.look.1;
     }
     if name == "gore" && let Some(g) = &play.game && let Some(f) = g.foes.iter().min_by(|a, b| a.at.distance(g.body.at).total_cmp(&b.at.distance(g.body.at))) {
@@ -218,7 +222,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     if name == "friends" && s.t > 0.3 && s.t - time.delta_secs() <= 0.3 && let Some(g) = &mut play.game {
         // Spread about the floor for the map; pointing at things; or being given one.
         let far: Vec<Vec2> = g.floor.props.iter().map(|p| p.at).filter(|p| p.distance(g.body.at) > 12.0 && g.floor.tile_at(*p).walks()).step_by(9).collect();
-        match what.as_str() {
+        match &*what {
             "MAP" => {
                 for (o, at) in g.others.iter_mut().zip(&far) {
                     o.body.at = *at;
@@ -296,6 +300,15 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             (g.body.at, g.body.yaw) = (at, yaw);
         }
         "door" => g.open_portal(),
+        "stairs" => {
+            // `stairs:4:UP`, `stairs:4:DOWN`, `stairs:4:SIDE`: looking at one from its foot.
+            let want = |p: Prop| match &*what { "UP" => p == Prop::Up, "SIDE" => matches!(p, Prop::Aside(_)), _ => p == Prop::Down };
+            if let Some(i) = g.floor.find(want) {
+                let p = g.floor.props[i];
+                (g.body.at, g.body.yaw) = (p.at + ahead(p.yaw) * 3.4, toward(-ahead(p.yaw)));
+                g.foes.clear();
+            }
+        }
         "rope" => {
             g.body.yaw = 0.0;
             g.foes.clear();
@@ -343,8 +356,23 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                 let way = (0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8)).find(|w| g.floor.clear(at, at + *w * gap, 0.6)).unwrap_or(Vec2::Y);
                 g.body.at = at + way * gap;
                 g.body.yaw = toward(-way);
-                g.foes[i].wake();
-                g.lord = Some(g.foes[i].id);
+                if what == "WAITS" {
+                    g.body.at = at + way * 12.5;
+                } else {
+                    g.make_entrance(i);
+                }
+                // `HUSH_SHOW=lord:3:TURN`: past the entrance, and at something else.
+                let act = match &*what {
+                    "TURN" => Some((Act::Turn, crate::data::lords::TURN)),
+                    "TAUNT" => Some((Act::Taunt, crate::data::lords::TAUNT)),
+                    _ => None,
+                };
+                if let Some((act, long)) = act {
+                    g.foes[i].state = State::Show { act, t: 0.0, long };
+                }
+                if what == "DIES" {
+                    g.foes[i].state = State::Dead { t: 0.0 };
+                }
             }
         }
         "box" => {

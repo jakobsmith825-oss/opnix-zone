@@ -9,6 +9,7 @@ pub mod foes;
 pub mod gear;
 pub mod help;
 pub mod looks;
+pub mod lords;
 pub mod magic;
 pub mod people;
 pub mod perks;

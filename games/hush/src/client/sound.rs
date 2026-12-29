@@ -343,6 +343,14 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             &score::FALLEN
         } else if let Some(f) = lord {
             heat = f.part.min(2) as f32;
+            if let State::Show { act: crate::sim::foe::Act::Entrance, t, long } = f.state {
+                // Only the bottom of it, and your own heart, until it has finished with you.
+                if t < long - crate::data::lords::SHOUT {
+                    (heat, heart) = (0.0, heart.max(0.75));
+                } else {
+                    heat = 2.0;
+                }
+            }
             anthem(f.kind)
         } else if e.over {
             &score::SUNG

@@ -4,7 +4,8 @@ use super::{
     beings::{DRIED, bell, candle, remains},
     steel::{BRONZE, HAFT, IRON, LEATHER, ROPE, RUST, VOID},
 };
-use crate::sim::map::Prop;
+use super::stair::{self, Stone};
+use crate::{data::regions::{self, REGIONS}, sim::map::Prop};
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 use oz_engine::sculpt::{Clay, Shape, Stain, v};
@@ -24,11 +25,17 @@ fn hoop(s: &mut Shape, at: Vec3, r: f32, thick: f32, stain: Stain) {
 }
 
 /// None for what is still built of blocks.
-pub fn relic(prop: Prop, town: bool) -> Option<Relic> {
+pub fn relic(prop: Prop, town: bool, region: usize) -> Option<Relic> {
     let mut s = Shape::default();
     let mut moving = None;
     match prop {
         Prop::Well => s = super::village::well(),
+        Prop::Down | Prop::Up | Prop::Aside(_) => {
+            // The way aside is made of where it goes.
+            let of = if let Prop::Aside(k) = prop { (regions::COUNT + usize::from(k)) % REGIONS.len() } else { region };
+            let stone = Stone::of(REGIONS[of].floor, REGIONS[of].walls);
+            s = if prop == Prop::Up { stair::up(stone) } else { stair::down(stone) };
+        }
         Prop::Stall => s = super::village::stall(),
         Prop::Board => s = super::village::board(),
         Prop::Chest { rich } => {
@@ -147,7 +154,7 @@ pub fn relic(prop: Prop, town: bool) -> Option<Relic> {
             s.flame(v(0.0, tall + 0.09, 0.0), 0.26).flame(v(0.06, tall + 0.08, 0.03), 0.17).flame(v(-0.05, tall + 0.08, -0.04), 0.14);
         }
         Prop::Casket(_) => {
-            let (still, joint) = relic(Prop::Chest { rich: true }, town)?;
+            let (still, joint) = relic(Prop::Chest { rich: true }, town, region)?;
             s = still;
             moving = joint.map(|(at, mut lid)| {
                 lid.join(&super::beings::holding(), Transform::IDENTITY);

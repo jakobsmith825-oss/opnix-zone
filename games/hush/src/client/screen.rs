@@ -8,10 +8,10 @@ use super::{
     scene::v3,
 };
 use crate::{
-    data::{arms::Element, foes::{Able, Omen}, gear::Use, regions::REGIONS, skills::Branch},
+    data::{arms::Element, foes::{Able, Omen}, gear::Use, lords, regions::REGIONS, skills::Branch},
     sim::{
         Fx, Game,
-        foe::State,
+        foe::{Act, State},
         map::{Floor, Prop, Tile},
         menu::{Dial, Icon, Row, Shape, Tone, View},
         party::LIFT,
@@ -107,12 +107,17 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     hear(s, &play, dt);
     let now = time.elapsed_secs();
     if let Some(game) = &play.game {
-        if !game.paused() && !play.panel.open {
+        // While a guardian shows itself there is nothing else to look at.
+        let shown = matches!(game.lord_shows(), Some((_, Act::Entrance, ..)));
+        if !shown && !game.paused() && !play.panel.open {
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
             if let Some(l) = play.lessons.shown().filter(|_| game.dying.is_none()) {
                 lesson(s, l, &o, &d);
             }
+        }
+        if let Some(game) = &play.game {
+            card(s, game);
         }
         said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         if let Some(t) = game.dying {
@@ -594,7 +599,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     }
     // Whoever's hall this is.
     let lord = game.lord.and_then(|id| game.foes.iter().find(|f| f.id == id));
-    if let Some(f) = lord {
+    if let Some(f) = lord.filter(|f| !matches!(f.state, State::Show { act: Act::Entrance, .. })) {
         s.lord = if s.lord <= 0.0 || s.lord < f.life { f.life } else { s.lord + (f.life - s.lord) * (1.0 - (-2.5 * dt).exp()) };
         let long = (w * 5 / 9).min(380);
         let (x, y) = (w / 2 - long / 2, 26);
@@ -609,6 +614,34 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         }
     } else {
         s.lord = 0.0;
+    }
+}
+
+/// A guardian's name, large, between two bars of dark, for as long as it takes to say.
+fn card(s: &mut Sheet, game: &Game) {
+    let Some((f, Act::Entrance, t, long)) = game.lord_shows() else { return };
+    let Some(e) = lords::entrance(f.kind) else { return };
+    let part = |from: f32, over: f32| ((t - from) / over).clamp(0.0, 1.0);
+    let ease = |k: f32| k * k * (3.0 - 2.0 * k);
+    let away = 1.0 - ease(((t - long + 0.35) / 0.35).clamp(0.0, 1.0));
+    let (w, h) = (s.c.w, s.c.h);
+    let bar = (h as f32 * 0.11 * ease(part(0.0, 0.5)) * away) as i32;
+    s.c.rect(0, 0, w, bar, [0, 0, 0, 255]);
+    s.c.rect(0, h - bar, w, bar, [0, 0, 0, 255]);
+    let name = f.kind.facts().name;
+    let size = (1..=4).rev().find(|n| width(name) * n < w - 60).unwrap_or(1);
+    let (a, y) = (ease(part(long * 0.24, 0.6)) * away, h * 2 / 3);
+    s.c.centred(w / 2 + 1, y + 1, size, fade([0, 0, 0, 255], a * 0.8), name);
+    s.c.centred(w / 2, y, size, fade(PALE, a), name);
+    let half = ((width(name) * size / 2 + 26) as f32 * ease(part(long * 0.24, 0.9))) as i32;
+    let under = y + 8 * size + 5;
+    s.c.rect(w / 2 - half, under, half * 2, 1, fade(RED, a));
+    s.c.centred(w / 2, under + 6, 1, fade(AMBER, ease(part(long * 0.36, 0.5)) * away), e.title);
+    if long > lords::MET {
+        let a = ease(part(long * 0.06, 0.5)) * (1.0 - ease(part(long * 0.62, 0.4)));
+        for (i, line) in wrap(e.says, 330).iter().enumerate() {
+            s.c.centred(w / 2, h / 5 + i as i32 * LEAD, 1, fade(mix(DIM, PALE, 0.6), a), line);
+        }
     }
 }
 
@@ -668,7 +701,7 @@ fn prop_ink(p: Prop, used: bool) -> Option<(Ink, char)> {
         Prop::Tablet(..) => (DIM, 'T'),
         Prop::Down | Prop::Well | Prop::Hatch => (PALE, '>'),
         Prop::Aside(_) => (VIOLET, '>'),
-        Prop::Rope => (PALE, '<'),
+        Prop::Up => (PALE, '<'),
         Prop::Event(_) if !used => (VIOLET, '?'),
         Prop::Key if !used => (AMBER, 'K'),
         Prop::Quest(_) if !used => (GREEN, '!'),
@@ -1246,7 +1279,7 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
     s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else { format!("FLOOR {}", f.number) });
     let mut y = s.c.block(x, top + 28, w - 26 - x, DIM, if game.in_town() { "ABOVE THE STAIR" } else { REGIONS[f.region].name }) + 8;
     let key: &[(char, Ink, &str)] = if game.in_town() { &[('@', GREEN, "SOMEONE"), ('>', PALE, "THE WELL"), ('O', BLUE, "OPEN DOOR")] } else {
-        &[('>', PALE, "DOWN"), ('<', PALE, "ROPE UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL")]
+        &[('>', PALE, "DOWN"), ('<', PALE, "UP"), ('O', BLUE, "OPEN DOOR"), ('C', AMBER, "CHEST"), ('L', GREEN, "LEVER"), ('K', AMBER, "KEY"), ('S', BLUE, "SPRING"), ('T', DIM, "STONE"), ('?', VIOLET, "STRANGE"), ('!', GREEN, "ERRAND"), ('B', AMBER, "BELL")]
     };
     for (c, ink, name) in key {
         s.c.text(x, y, 1, *ink, &c.to_string());

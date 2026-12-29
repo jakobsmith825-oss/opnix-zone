@@ -52,6 +52,14 @@ Accumulates painted primitives into one vertex-coloured mesh.
 * `pub fn build_parts(self) -> Vec<Mesh>` - A thing as big as a house, in several pieces (see [`crate::lod::split`]).
 
 ```rust
+pub fn redraw(mesh: &mut Mesh, mut positions: Vec<[f32; 3]>, mut colors: Vec<[f32; 4]>)
+```
+
+Fills a mesh again with loose triangles that light does not fall on, three corners to each:
+for sparks, smoke and all else that is somewhere new in every frame. Put
+[`AsItIs`](crate::lod::AsItIs) on whatever wears it. Colours are linear.
+
+```rust
 pub const KEEP_FOR_BOUNDS: RenderAssetUsages = RenderAssetUsages::all();
 ```
 

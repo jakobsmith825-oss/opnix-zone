@@ -13,9 +13,10 @@ use crate::{
         arms::Element,
         foes::{Body, Kind, Missile},
         gear::What,
+        lords::{self, Air},
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, Snd, game::Loot, foe::State, map::turn},
+    sim::{Fx, Snd, game::Loot, foe::{Act, Foe, State}, map::turn},
     sound::cues::{Stuff, stuff},
 };
 use bevy::{
@@ -24,12 +25,12 @@ use bevy::{
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
 };
-use oz_engine::art::{Art, Baked, MeshBuilder};
+use oz_engine::art::{Art, Baked, MeshBuilder, redraw};
 use oz_core::{model::{BlockModel, Paint as P}, worldgen::srgb_to_linear, rng::Rng};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
 use oz_engine::sculpt::{Clay, Shape, Stain, v};
 use oz_engine::skeleton::{hide, Hide, Puppet};
-use oz_core::noise::hash3;
+use oz_core::noise::{hash3, smooth};
 
 /// Where the door in the air is kept among what lies about.
 const DOOR: usize = usize::MAX;
@@ -194,6 +195,9 @@ pub fn act(
             if foe.kind == Kind::LateShadow || foe.kind.facts().body == Body::Hole {
                 bits.push(Bit { at: around, pace: Vec3::Y * 0.7, life: 0.7, size: 0.10, color: [0.008, 0.008, 0.02], fall: -0.4, ..Bit::default() });
             }
+        }
+        if let Some(e) = lords::entrance(foe.kind).filter(|_| foe.awake() || foe.at.distance(hero) < AURA_SEEN) {
+            aura(&mut bits, &mut shines, foe, e, a.at, now, dt);
         }
         if foe.great && foe.alive() && !foe.hidden {
             // The old ones carry a little of somebody else's light.
@@ -393,6 +397,77 @@ pub fn act(
     }
 }
 
+/// Metres from which one that is still waiting has anything in the air about it.
+const AURA_SEEN: f32 = 26.0;
+
+/// How much of what a guardian is there is to see in the air round it: 0 to about 2.
+fn swell(foe: &Foe) -> f32 {
+    match foe.state {
+        State::Idle => 0.35,
+        State::Show { act: Act::Entrance, t, long } => {
+            let shout = long - lords::SHOUT;
+            0.35 + 1.3 * smooth((t / shout - 0.15) / 0.8) + if t > shout { 0.6 } else { 0.0 }
+        }
+        State::Show { act: Act::Turn, .. } => 1.9,
+        State::Show { act: Act::Taunt, .. } => 1.0,
+        State::Dead { t } if t < lords::BURST => 0.5 + 1.8 * smooth((t - 0.8) / 1.6),
+        State::Dead { .. } => 0.0,
+        _ => 0.30 + 0.25 * foe.part as f32,
+    }
+}
+
+fn aura(bits: &mut Bits, shines: &mut Shines, foe: &Foe, e: &lords::Entrance, at: Vec2, now: f32, dt: f32) {
+    let k = swell(foe);
+    if k <= 0.0 {
+        return;
+    }
+    let (tall, wide) = (foe.tall(), foe.wide().clamp(0.6, 2.2));
+    let flick = 1.0 + 0.08 * (now * 13.0).sin() + 0.05 * (now * 31.0).sin();
+    shines.0.push(Lamp { at: v3(at, tall * 0.6), color: e.light, power: 0.75 * k * flick, reach: 6.0 + 5.0 * k });
+    let showing = matches!(foe.state, State::Show { .. } | State::Dead { .. });
+    if showing {
+        // Something is written round its feet, and turns.
+        let r = wide + 0.7 + 0.5 * k;
+        bits.ring(v3(at, 0.05), r, 0.05, e.light, 0.32 * k);
+        bits.ring(v3(at, 0.05), r * 0.82, 0.025, e.light, 0.26 * k);
+        for i in 0..9 {
+            let (a, b) = (now * 0.5 + i as f32 * TAU / 9.0, now * 0.5 + (i as f32 + 0.45) * TAU / 9.0);
+            let ink = [e.light[0], e.light[1], e.light[2], 0.30 * k];
+            let p = |a: f32, r: f32| (v3(at + Vec2::from_angle(a) * r, 0.055), ink);
+            bits.quad([p(a, r * 0.84), p(b, r * 0.84), p(b, r * 0.96), p(a, r * 0.96)]);
+        }
+    }
+    if let State::Dead { t } = foe.state {
+        // Light gets out where it can.
+        for i in 0..((t - 0.8).max(0.0) * 5.0) as i32 {
+            let a = hash3(i, foe.id as i32, 11) * TAU + now * 0.25;
+            let from = v3(at, tall * (0.45 + hash3(i, 3, 12) * 0.4) + 0.5);
+            let way = Vec3::new(a.cos(), hash3(i, 5, 13) * 1.4 - 0.2, a.sin()) * (2.0 + 3.0 * hash3(i, 7, 14));
+            let side = way.cross(Vec3::Y).normalize_or_zero() * 0.30;
+            let (hot, cold) = ([e.light[0], e.light[1], e.light[2], 0.45], [e.light[0], e.light[1], e.light[2], 0.0]);
+            bits.quad([(from, hot), (from, hot), (from + way + side, cold), (from + way - side, cold)]);
+        }
+    }
+    bits.owed += dt * 26.0 * k;
+    while bits.owed > 1.0 {
+        bits.owed -= 1.0;
+        let (turn, out, up) = (bits.rng.range(0.0, TAU), bits.rng.range(0.4, 1.0), bits.rng.range(0.0, 1.0));
+        let round = Vec2::from_angle(turn);
+        let from = at + round * (wide + 1.1 * k) * out;
+        let c = e.light.map(|c| c * bits.rng.range(0.45, 1.0));
+        let bit = match e.air {
+            Air::Embers => Bit { at: v3(from, up * 0.4), pace: Vec3::new(0.0, 1.0 + up * 1.8, 0.0) + v3(-round * 0.5, 0.0), life: 1.3, size: 0.05, color: c, fall: -0.5, ..Bit::default() },
+            Air::Motes => Bit { at: v3(from, up * tall), pace: v3(round.perp() * 0.35, 0.35), life: 1.8, size: 0.035, color: c, fall: -0.1, ..Bit::default() },
+            Air::Snow => Bit { at: v3(from, 0.4 + up * tall), pace: v3(round.perp() * 1.4, -0.25), life: 1.5, size: 0.035, color: c, fall: 0.15, ..Bit::default() },
+            // Up out of the floor, and only then remembering which way water goes.
+            Air::Drops => Bit { at: v3(from, 0.05), pace: Vec3::Y * (1.2 + up * 2.6), life: 1.3, size: 0.040, color: c, fall: 2.4, ..Bit::default() },
+            Air::Chaff => Bit { at: v3(from, up * tall), pace: v3(round.perp() * 2.6 - round * 0.6, 0.3), life: 1.1, size: 0.035, color: c, fall: 0.1, ..Bit::default() },
+            Air::Dark => Bit { at: v3(from, up * tall * 0.9), pace: v3(-round * 0.7, 0.45), life: 1.2, size: 0.13, color: [0.010, 0.008, 0.018], fall: -0.3, ..Bit::default() },
+        };
+        bits.push(bit);
+    }
+}
+
 fn rarity(loot: &Loot) -> Option<u8> {
     match loot {
         Loot::Gold(_) | Loot::Use(_) => None,
@@ -527,13 +602,14 @@ pub struct Bits {
     /// Points of a blade's way through the air, as pairs, with their ages.
     pub trail: Vec<(Vec3, Vec3, f32)>,
     pub trail_color: [f32; 3],
-    /// How far a trail is from fading, for those that end.
+    /// How much of the dust in the air is still to be made, and of what hangs about a guardian.
     dust: f32,
+    owed: f32,
 }
 
 impl Default for Bits {
     fn default() -> Self {
-        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), stars: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0 }
+        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), stars: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0, owed: 0.0 }
     }
 }
 
@@ -830,16 +906,7 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 }
             }
         }
-        if positions.is_empty() {
-            // A mesh cannot have nothing in it.
-            positions = vec![[0.0, -99.0, 0.0]; 3];
-            colors = vec![[0.0; 4]; 3];
-        }
-        let n = positions.len();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; n]);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; n]);
+        redraw(&mut mesh, positions, colors);
     }
     b.light.clear();
 }

@@ -74,6 +74,24 @@ impl MeshBuilder {
     }
 }
 
+/// Fills a mesh again with loose triangles that light does not fall on, three corners to each:
+/// for sparks, smoke and all else that is somewhere new in every frame. Put
+/// [`AsItIs`](crate::lod::AsItIs) on whatever wears it. Colours are linear.
+pub fn redraw(mesh: &mut Mesh, mut positions: Vec<[f32; 3]>, mut colors: Vec<[f32; 4]>) {
+    debug_assert_eq!(positions.len(), colors.len());
+    if positions.is_empty() {
+        // A mesh cannot have nothing in it: one triangle of no size, far under the floor.
+        (positions, colors) = (vec![[0.0, -99.0, 0.0]; 3], vec![[0.0; 4]; 3]);
+    }
+    let many = positions.len();
+    // What was made by [`MeshBuilder`] has a list of its corners, which is of what it was before.
+    mesh.remove_indices();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; many]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; many]);
+}
+
 /// Meshes keep their vertex data on the CPU as well as the GPU. Bevy can only
 /// compute a mesh's bounding box (used for culling) while that data exists,
 /// and shared meshes are spawned long after they are built: without it,

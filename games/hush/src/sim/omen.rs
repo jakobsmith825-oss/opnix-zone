@@ -275,10 +275,8 @@ impl Game {
                             f.life = f.max;
                         }
                         self.night.who = vec![id];
-                        self.lord = Some(id);
-                        self.banner(kind.facts().name, "YOU CAN RUN. IT KNOWS THE WAY AS WELL AS YOU DO.");
-                        self.sound_at(Snd::LordWake, at);
-                        self.fx.push(Fx::Shake(0.7));
+                        self.make_entrance(self.foes.len() - 1);
+                        self.note("YOU CAN RUN. IT KNOWS THE WAY AS WELL AS YOU DO.");
                     }
                 } else if !self.foes.iter().any(|f| f.id == self.night.who[0] && f.alive()) {
                     // Its fall is told of where all of theirs are.

@@ -3,7 +3,7 @@
 use crate::data::foes::Missile;
 use crate::sim::map::Prop;
 use bevy::math::Vec3;
-use oz_core::model::{BlockModel as M, Paint, Paint as P};
+use oz_core::model::{BlockModel as M, Paint as P};
 use std::f32::consts::TAU;
 
 pub fn shot(missile: Missile) -> M {
@@ -33,7 +33,7 @@ pub struct Thing {
     pub moving: Option<(Vec3, M)>,
 }
 
-pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
+pub fn prop(prop: Prop, town: bool) -> Thing {
     let still = |model: M| Thing { model, moving: None };
     let m = M::new();
     match prop {
@@ -59,39 +59,8 @@ pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
             still(b.cube(P::Rock, [0.0, 0.85, 0.52], [0.30, 0.8, 0.22]).cube(P::Aether, [0.0, 0.80, 0.38], [0.06, 0.70, 0.03]))
         }
         Prop::Tablet(..) => still(m.cube(P::Rock, [0.0, 0.10, 0.0], [0.90, 0.20, 0.50]).cube(P::Slate, [0.0, 0.92, 0.04], [0.74, 1.50, 0.16]).cylinder(P::Slate, [0.0, 1.66, 0.04], [0.74, 0.16, 0.50]).rotated([90.0, 0.0, 0.0]).cube(P::Bone, [0.0, 1.34, -0.045], [0.46, 0.03, 0.02]).cube(P::Bone, [0.0, 1.20, -0.045], [0.52, 0.03, 0.02]).cube(P::Bone, [-0.04, 1.06, -0.045], [0.44, 0.03, 0.02]).cube(P::Bone, [0.0, 0.92, -0.045], [0.52, 0.03, 0.02]).cube(P::Bone, [-0.10, 0.78, -0.045], [0.32, 0.03, 0.02])),
-        Prop::Down => {
-            // Steps going down into something darker, with a light a long way below.
-            let mut s = m.cube(P::Screen, [0.0, 0.012, 0.0], [1.80, 0.02, 2.0]);
-            for i in 0..5 {
-                s = s.cube(P::Rock, [0.0, 0.17 - i as f32 * 0.03, 0.85 - i as f32 * 0.36], [1.70 - i as f32 * 0.10, 0.05, 0.22]);
-            }
-            for (x, z, w, d) in [(-1.02, 0.0, 0.26, 2.3), (1.02, 0.0, 0.26, 2.3), (0.0, -1.12, 2.3, 0.26)] {
-                s = s.cube(trim, [x, 0.22, z], [w, 0.44, d]);
-            }
-            still(s.cube(trim, [-1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [0.0, 1.98, -1.12], [2.6, 0.24, 0.36]).cube(P::Aether, [0.0, 0.03, -0.7], [0.7, 0.02, 0.25]))
-        }
         // Whoever draws what drops draws this.
         Prop::Left(_) | Prop::Portal => still(m),
-        Prop::Aside(k) => {
-            // A way down that is made of where it goes.
-            let there = &crate::data::regions::REGIONS[(crate::data::regions::COUNT + usize::from(k)) % crate::data::regions::REGIONS.len()];
-            let light = [P::Glow, P::Red, P::Glow, P::Violet][usize::from(k) % 4];
-            let mut s = m.cube(P::Screen, [0.0, 0.012, 0.0], [1.70, 0.02, 1.9]);
-            for i in 0..5 {
-                s = s.cube(there.floor, [0.0, 0.17 - i as f32 * 0.03, 0.80 - i as f32 * 0.34], [1.60 - i as f32 * 0.08, 0.05, 0.24]);
-            }
-            for x in [-0.98f32, 0.98] {
-                s = s.cube(there.walls, [x, 0.30, 0.0], [0.30, 0.60, 2.1]).cube(there.trim, [x, 1.15, -1.0], [0.34, 2.3, 0.34]).shard(light, [x, 2.45, -1.0], [0.16, 0.24, 0.16]);
-            }
-            still(s.cube(there.walls, [0.0, 0.7, -1.08], [2.2, 1.4, 0.2]).cube(there.trim, [0.0, 2.2, -1.0], [2.5, 0.24, 0.38]).cube(light, [0.0, 0.03, -0.66], [0.8, 0.02, 0.24]))
-        }
-        Prop::Rope => {
-            let mut r = m.cylinder(P::Concrete, [0.0, 0.08, 0.0], [0.62, 0.10, 0.62]).cylinder(P::Concrete, [0.0, 0.17, 0.0], [0.50, 0.10, 0.50]);
-            for i in 0..14 {
-                r = r.cylinder(if i % 2 == 0 { P::Concrete } else { P::Sand }, [0.0, 0.42 + i as f32 * 0.5, 0.0], [0.07, 0.5, 0.07]);
-            }
-            still(r)
-        }
         Prop::Event(_) => {
             // Someone has set candles round it.
             let mut e = m.cylinder(P::Carpet, [0.0, 0.02, 0.0], [1.9, 0.03, 1.9]).cube(P::Wood, [0.0, 0.30, 0.15], [0.50, 0.06, 0.50]).cube(P::Wood, [0.0, 0.66, 0.38], [0.50, 0.70, 0.06]);
@@ -136,7 +105,7 @@ pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
             still(w.cube(P::Slate, [0.0, 3.05, -0.62], [3.6, 0.10, 1.5]).rotated([28.0, 0.0, 0.0]).cube(P::Slate, [0.0, 3.05, 0.62], [3.6, 0.10, 1.5]).rotated([-28.0, 0.0, 0.0]))
         }
         // Sculpted: see [`super::relics`].
-        Prop::Casket(_) | Prop::Chime(_) | Prop::Taper => still(m),
+        Prop::Casket(_) | Prop::Chime(_) | Prop::Taper | Prop::Down | Prop::Up | Prop::Aside(_) => still(m),
         Prop::Hatch => still(m.cube(P::Wood, [0.0, 0.06, 0.0], [1.5, 0.12, 1.5]).cube(P::Iron, [0.0, 0.13, -0.4], [1.4, 0.03, 0.12]).cube(P::Iron, [0.0, 0.13, 0.4], [1.4, 0.03, 0.12]).cylinder(P::Iron, [0.45, 0.15, 0.0], [0.22, 0.04, 0.22])),
         Prop::Stall => {
             let mut s = m.cube(P::Planks, [0.0, 0.86, 0.0], [1.8, 0.08, 0.90]).cube(P::Wood, [0.0, 0.42, 0.40], [1.7, 0.80, 0.05]);

@@ -48,6 +48,7 @@ impl Prop {
             Prop::Barrel => 0.38,
             Prop::Spring => 0.75,
             Prop::Well => 1.7,
+            Prop::Down | Prop::Aside(_) | Prop::Up => 1.25,
             Prop::Tablet(..) | Prop::Grave | Prop::Board => 0.4,
             Prop::Person(_) => 0.4,
             Prop::Stall => 0.8,
@@ -74,7 +75,7 @@ impl Game {
             Prop::Tablet(..) | Prop::Grave => "READ".into(),
             Prop::Down => if regions::is_aside(self.floor.number).is_some() && self.floor.hall.is_some() { "BACK TO THE STAIR".into() } else { "GO DOWN".into() },
             Prop::Aside(k) => format!("ANOTHER WAY DOWN: {}", REGIONS[(regions::COUNT + usize::from(k)) % REGIONS.len()].name),
-            Prop::Rope => "CLIMB HOME".into(),
+            Prop::Up => "UP, AND HOME".into(),
             Prop::Portal => if self.in_town() { "STEP THROUGH, BACK DOWN" } else { "STEP THROUGH, TO THE TOWN" }.into(),
             Prop::Person(who) => format!("SPEAK WITH {}", who.name().split(',').next().unwrap_or("")),
             Prop::Event(e) => EVENTS[usize::from(e) % EVENTS.len()].name.into(),
@@ -289,7 +290,7 @@ impl Game {
                 if !self.gathered(at, next) {
                     return;
                 }
-                // Found once, it is a stop on the rope.
+                // Found once, Merrin's rope goes to it.
                 let known = 100 + k;
                 if !self.save.deeds.contains(&known) {
                     self.save.deeds.push(known);
@@ -298,7 +299,7 @@ impl Game {
                 self.fx.push(Fx::Saved);
                 self.enter(next);
             }
-            Prop::Rope => {
+            Prop::Up => {
                 if self.gathered(at, 0) {
                     self.sound(Snd::Accept);
                     self.go_home();
@@ -404,7 +405,7 @@ impl Game {
             floor.set(IVec2::new(x, y), Tile::Pillar);
             floor.props.push(Placed { prop: Prop::Lamp, at: Floor::middle(IVec2::new(x, y + 1)), yaw: 0.0, used: false });
         }
-        floor.props.push(Placed { prop: Prop::Rope, at: Floor::middle(IVec2::new(7, 15)), yaw: 0.0, used: false });
+        floor.props.push(Placed { prop: Prop::Up, at: Floor::middle(IVec2::new(7, 15)), yaw: 0.0, used: false });
         self.floor = floor;
         self.settle();
         self.banner("UNDER THE BARN", "WHERE THE OLD STRAW GOES.");
@@ -436,7 +437,7 @@ impl Game {
             g.save.stocked = 0;
             g.restock();
         });
-        self.banner("", if self.kept.is_some() { "YOU SLEEP. THERE IS NOTHING IN IT. THE STAIR MOVES ABOUT, BUT THE ROPE YOU LEFT HOLDS." } else { "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT." });
+        self.banner("", if self.kept.is_some() { "YOU SLEEP. THERE IS NOTHING IN IT. THE STAIR MOVES ABOUT, BUT NOT WHERE YOU LEFT A LAMP ON IT." } else { "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT." });
         self.fx.push(Fx::Saved);
     }
 
@@ -580,7 +581,7 @@ impl Game {
         }
         self.fx.push(Fx::Changed);
         self.fx.push(Fx::Shake(1.0));
-        self.crawl = 1.2;
+        self.crawl = 1.6;
         self.how_it_fell(kind);
         let name = kind.facts().name;
         let number = self.floor.number;

@@ -661,7 +661,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     let any = walk[dig.rng.below(walk.len())];
     let steps = steps(&dig, any);
     let far = walk.iter().filter(|c| roomy(&dig, **c)).max_by_key(|c| level(&dig, &steps, **c))?;
-    let start = *far;
+    let mut start = *far;
     let steps = self::steps(&dig, start);
     let reach = walk.iter().map(|c| level(&dig, &steps, *c)).max()?;
     if reach < 30 {
@@ -694,11 +694,15 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         if number == regions::BOTTOM {
             hand.put(Prop::SmallBed, middle + away(gate, middle) * 5, toward((gate - middle).as_vec2()));
         } else {
-            hand.put(Prop::Down, middle + away(gate, middle) * 4, toward((gate - middle).as_vec2()));
+            // At the back of the hall; to one side of whatever else is there.
+            let back = away(gate, middle);
+            let aside = if number == 9 && !save.heartbell { back.perp() * 3 } else { IVec2::ZERO };
+            hand.put(Prop::Down, middle + back * 6 + aside, toward(-back.as_vec2()));
         }
     } else {
         let (room, gate) = dig.pocket(v(5, 5), if gated { Tile::Gate } else { Tile::Door }, &steps, true)?;
-        hand.put(Prop::Down, room.0 + 2, toward((gate - room.0 - 2).as_vec2()));
+        let back = away(gate, room.0 + 2);
+        hand.put(Prop::Down, room.0 + 2 + back * 2, toward(-back.as_vec2()));
         hand.put(Prop::Lamp, room.0, 0.0);
     }
 
@@ -717,7 +721,9 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     // A stair to somewhere else.
     if let Some(k) = regions::WAYS_ASIDE.iter().position(|f| *f == number) {
         let (room, gate) = dig.pocket(v(4, 4), Tile::Door, &steps, false)?;
-        hand.put(Prop::Aside(k as u8), room.0 + 1, toward((gate - room.0 - 1).as_vec2()));
+        let from = gate - away(gate, room.0 + 1);
+        let back = away(from, room.0 + 1);
+        hand.put(Prop::Aside(k as u8), room.0 + 1 + back, toward(-back.as_vec2()));
         hand.put(Prop::Lamp, room.0 + v(3, 3), 0.0);
     }
     // The small bell of the region, behind a wall that is not one.
@@ -866,8 +872,10 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         foes.push((region.lord, middle));
     }
     if number > 1 {
-        let c = AROUND.iter().map(|a| start + *a).find(|c| dig.get(*c).walks())?;
-        hand.put(Prop::Rope, c, 0.0);
+        let (c, foot) = landing(&mut dig, &hand, start)?;
+        dig.set(c, Tile::Floor);
+        hand.put(Prop::Up, c, toward((foot - c).as_vec2()));
+        start = foot;
     }
 
     let look = AROUND.iter().max_by_key(|a| (1..9).take_while(|i| dig.get(start + **a * *i).walks()).count())?;
@@ -875,6 +883,42 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         number, region: region_at, w: dig.w, h: dig.h, props: hand.props, foes,
         start: Floor::middle(start), start_yaw: toward(look.as_vec2()), hall, left: Vec::new(), tiles: dig.tiles,
     })
+}
+
+/// Where the stair one came by stands, and the cell at its foot: in a niche of its own if
+/// there is rock to cut one in; else beside the start, where it is in nobody's way.
+fn landing(dig: &mut Dig, hand: &Hand, start: IVec2) -> Option<(IVec2, IVec2)> {
+    let near = steps(dig, start);
+    let mut feet: Vec<IVec2> = cells(dig, Tile::walks).into_iter().filter(|c| *c == start || (1..=3).contains(&level(dig, &near, *c)) && !hand.taken.contains(c)).collect();
+    feet.sort_by_key(|c| level(dig, &near, *c));
+    for foot in &feet {
+        for way in AROUND {
+            let c = *foot + way;
+            let inside = c.x > 0 && c.y > 0 && c.x < dig.w - 1 && c.y < dig.h - 1;
+            if inside && dig.get(c) == Tile::Rock && [way, way.perp(), -way.perp()].iter().all(|a| dig.get(c + *a) == Tile::Rock) {
+                return Some((c, *foot));
+            }
+        }
+    }
+    let all = near.iter().filter(|s| **s != u16::MAX).count();
+    let mut fallback = None;
+    for foot in &feet {
+        for c in AROUND.map(|a| *foot + a) {
+            let was = dig.get(c);
+            if !was.walks() || hand.taken.contains(&c) {
+                continue;
+            }
+            fallback = fallback.or(Some((c, *foot)));
+            // With it there, everywhere else can still be walked to.
+            dig.set(c, Tile::Rock);
+            let still = steps(dig, *foot).iter().filter(|s| **s != u16::MAX).count();
+            dig.set(c, was);
+            if still + 1 == all {
+                return Some((c, *foot));
+            }
+        }
+    }
+    fallback
 }
 
 type Spot<'a> = dyn Fn(&mut Dig, &Hand, f32, f32, bool) -> Option<IVec2> + 'a;

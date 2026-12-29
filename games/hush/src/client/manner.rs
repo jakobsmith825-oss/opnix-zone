@@ -2,6 +2,7 @@
 //! a joint; it says where the joints would like to be, and [`oz_engine::skeleton`] gets them there.
 
 mod nerves;
+mod show;
 
 use oz_core::noise::{hash3, smooth};
 use oz_engine::skeleton::{ARM, CHEST, HEAD, HEM, HEM2, HIPS, JAW, LEG, NECK, Pose, Puppet, TAIL, TAIL2, WAIST, stride};
@@ -174,7 +175,7 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
     let to = s.hero - s.at;
     let far = to.length();
     let watch = !foe.hidden && !foe.stone && foe.alive() && (foe.awake() || stares(foe.kind) && far < 16.0);
-    if watch && far > 0.2 && !matches!(foe.state, State::Reel { .. } | State::Rise { .. }) && !matches!(body, Body::Crab | Body::Chest) {
+    if watch && far > 0.2 && !matches!(foe.state, State::Reel { .. } | State::Rise { .. }) && !(foe.kind.is_lord() && !foe.awake()) && !matches!(body, Body::Crab | Body::Chest) {
         let most = if stares(foe.kind) && !foe.awake() { 2.5 } else { 1.25 };
         let spine = p.turn[HIPS] + p.turn[WAIST] + p.turn[CHEST];
         let yaw = (turn(s.yaw, toward(to)) - spine.y).clamp(-most, most);
@@ -264,7 +265,11 @@ pub fn want(foe: &Foe, m: &mut Mind, doll: &mut Puppet, s: &Seen) -> Pose {
             p.add(CHEST, 0.22, 0.0, 0.0);
         }
         State::Rise { t } => rise(&mut p, upright, t, seed),
-        State::Dead { t } => fall(&mut p, foe, body, t, seed),
+        State::Show { act, t, long } => show::shows(&mut p, foe, act, t, long, s.now + seed),
+        State::Idle if foe.kind.is_lord() => show::waits(&mut p, foe, s.now + seed),
+        State::Dead { t } => if !show::dies(&mut p, foe, t, s.now) {
+            fall(&mut p, foe, body, fallen(foe, t), seed);
+        },
         _ => {}
     }
 
@@ -778,10 +783,15 @@ fn fall(p: &mut Pose, foe: &Foe, body: Body, t: f32, seed: f32) {
     p.shift.y -= if matches!(body, Body::Crab | Body::Moth | Body::Wisp | Body::Chest) { sink / foe.tall().max(0.5) } else { 0.0 };
 }
 
+/// Seconds since it began to fall. A guardian takes its time about that.
+fn fallen(foe: &Foe, t: f32) -> f32 {
+    if foe.kind.is_lord() { t - crate::data::lords::BURST } else { t }
+}
+
 /// How far the whole of it has gone into the floor.
 pub fn gone(foe: &Foe) -> f32 {
     match foe.state {
-        State::Dead { t } if !matches!(foe.kind.facts().body, Body::Crab | Body::Moth | Body::Wisp | Body::Chest) => (t - 1.3).max(0.0) * 0.55,
+        State::Dead { t } if !matches!(foe.kind.facts().body, Body::Crab | Body::Moth | Body::Wisp | Body::Chest) => (fallen(foe, t) - 1.3).max(0.0) * 0.55,
         _ => 0.0,
     }
 }

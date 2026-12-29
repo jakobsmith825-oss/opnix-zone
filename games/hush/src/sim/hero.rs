@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use super::{
     far::Want,
-    foe::{Foe, State},
+    foe::{Act, Foe, State},
     game::{EYE, Field, Friend, Fx, Game, Input, STEP, Snd},
     map::{Floor, Prop, Tile, ahead, toward, turn},
     save::{Save, usual_harm},
@@ -1401,7 +1401,8 @@ impl Game {
         let to = (hit.from - foe.at).normalize_or_zero();
         let behind = foe.awake() && to.dot(ahead(foe.yaw)) < -0.25 || !foe.awake() && foe.kind != Kind::Straw;
         let reeling = matches!(foe.state, State::Reel { .. });
-        let open = matches!(foe.state, State::Rest { .. });
+        let open = matches!(foe.state, State::Rest { .. } | State::Show { act: Act::Taunt, .. });
+        let aloof = foe.hurried();
         let mut harm = hit.harm * even;
         let mut shake = hit.shake;
         let mut great = false;
@@ -1443,6 +1444,9 @@ impl Game {
         if foe.kind == Kind::Stillstone && foe.stone {
             harm *= 0.1;
         }
+        if aloof {
+            (harm, shake) = (harm * 0.25, 0.0);
+        }
         // Shells, and things that parry what they see coming.
         if foe.kind.can(Able::Shelled) && !behind && !reeling && !foe.cracked {
             if hit.heavy || hit.element == Element::Toll || hit.element == facts.weak {
@@ -1462,6 +1466,7 @@ impl Game {
             return 0.0;
         }
         foe.wake();
+        foe.smug = 0;
         foe.sore = self.me;
         // Many hands do not make it stagger the sooner.
         let shake = shake / (1.0 + 0.45 * self.others.len() as f32);

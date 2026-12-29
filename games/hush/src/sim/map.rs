@@ -76,7 +76,7 @@ pub enum Prop {
     Tablet(u8, u8),
     Down,
     /// The way back to the town.
-    Rope,
+    Up,
     Person(Who),
     Event(u8),
     Snare(Snare),

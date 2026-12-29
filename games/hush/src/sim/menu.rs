@@ -725,7 +725,7 @@ impl Game {
                 }
                 v.detail = self.ropes().get(open.at).map_or_else(|| self.kept.map_or_else(Vec::new, |f| vec![
                     (REGIONS[regions::of(f)].name.to_string(), Tone::Gold), ("EVERYONE STANDS WHERE THEY STOOD. WHAT WAS DEAD IS STILL DEAD, AND WHAT LAY THERE STILL LIES THERE.".into(), Tone::Plain),
-                    ("GOING ANYWHERE ELSE LETS GO OF THIS ROPE. SO DOES LEAVING THE GAME.".into(), Tone::Dim),
+                    ("GOING ANYWHERE ELSE LETS GO OF THIS PLACE. SO DOES LEAVING THE GAME.".into(), Tone::Dim),
                 ]), |f| {
                     let region = regions::of(*f);
                     let mut out = vec![(REGIONS[region].name.to_string(), Tone::Gold), (REGIONS[region].about.into(), Tone::Dim)];

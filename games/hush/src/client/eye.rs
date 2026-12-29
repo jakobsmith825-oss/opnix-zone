@@ -16,7 +16,7 @@ use crate::{
         magic::Work,
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, hero::{self, Do}, map::{ahead, toward, turn}},
+    sim::{Fx, foe::{Act, State}, hero::{self, Do}, map::{Prop, ahead, toward, turn}},
 };
 use bevy::{camera::RenderTarget, core_pipeline::tonemapping::Tonemapping, light::NotShadowCaster, prelude::*};
 use oz_engine::{art::Art, retro::Retro};
@@ -27,6 +27,13 @@ use oz_engine::sculpt::Shape;
 
 /// The hands are drawn this small and this near, so that no wall can cut them.
 const HANDS: f32 = 0.30;
+/// Seconds the last of the stair takes, on the way in; how far off it is at most; and how much
+/// it goes up for each metre along.
+const ARRIVE: f32 = 1.7;
+const LANDING: f32 = 3.2;
+const STEEP: f32 = 1.05;
+/// Degrees the view narrows while a guardian shows itself.
+const CLOSER: f32 = 13.0;
 pub const HIGH: f32 = 1.64;
 
 #[derive(Resource, Default)]
@@ -57,6 +64,9 @@ pub struct Eye {
     pub bleed: f32,
     /// How far the lamps are out, and how red the hour is.
     pub gloom: f32,
+    /// Seconds of the stair still to come, and which way it lies.
+    arrive: f32,
+    stair: Vec2,
     pub hour: f32,
     /// Down on hands and knees, 0..1.
     low: f32,
@@ -241,7 +251,8 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     eye.pitch = (eye.pitch - (by.y + push.y) * up * free).clamp(-1.35, 1.35);
     if let Some(foe) = lock {
         let to = foe.at - game.body.at;
-        let k = 1.0 - (-11.0 * dt).exp();
+        // It is shown to you; you are not thrown round to it.
+        let k = 1.0 - (-if matches!(foe.state, State::Show { act: Act::Entrance, .. }) { 3.4 } else { 11.0 } * dt).exp();
         eye.yaw += turn(eye.yaw, toward(to)) * k;
         let want = f32::atan2(foe.tall() * 0.62 - HIGH, to.length().max(1.2)).clamp(-0.5, 0.5);
         eye.pitch += (want - eye.pitch) * k;
@@ -329,6 +340,13 @@ pub fn see(
         Some((crate::sim::omen::Strange::RedHour, _)) => (0.0, 1.0),
         Some((crate::sim::omen::Strange::Toll | crate::sim::omen::Strange::Bearers, _)) => (0.22, 0.0),
         _ => (0.0, 0.0),
+    };
+    // The lamps go down for a guardian, as they do for anybody with a name.
+    let lord = play.game.as_ref().and_then(|g| g.lord_shows());
+    let gloom = match lord {
+        Some((_, Act::Entrance, t, long)) => 0.75 * smooth(t / 0.8) * (1.0 - smooth((t - long + 0.6) / 0.3)),
+        Some((_, Act::Turn, t, _)) => 0.65 * (1.0 - smooth((t - 0.7) / 0.2)),
+        _ => gloom,
     };
     eye.gloom += (gloom - eye.gloom) * (1.0 - (-3.0 * dt).exp());
     eye.hour += (hour - eye.hour) * (1.0 - (-1.2 * dt).exp());
@@ -430,6 +448,22 @@ pub fn see(
         high -= 0.22;
     }
     let mut pitch = eye.pitch + dip;
+    // One arrives by the stair: the last few steps of it, and then the floor.
+    if play.fx.contains(&Fx::Enter) {
+        let below = game.floor.find(|p| p == Prop::Up).map(|i| game.floor.props[i].at).filter(|up| up.distance(b.at) < LANDING);
+        (eye.arrive, eye.stair) = (if below.is_some() { ARRIVE } else { 0.0 }, below.map_or(Vec2::ZERO, |up| (up - b.at).normalize_or_zero()));
+    }
+    let mut down = Vec3::ZERO;
+    if eye.arrive > 0.0 && !game.paused() {
+        eye.arrive -= dt;
+        let left = (eye.arrive / ARRIVE).clamp(0.0, 1.0);
+        let back = LANDING * 0.85 * left * (1.2 - 0.2 * left);
+        // A step at a time, each with a little weight to it.
+        let steps = (back - 1.5).max(0.0) * STEEP / 0.3;
+        down = v3(eye.stair * back, (steps.floor() + smooth(steps.fract())) * 0.3);
+        pitch -= 0.16 * (left * PI).sin();
+        roll += (steps * PI).sin() * 0.012;
+    }
     if let Some(t) = game.dying {
         let k = smooth(t / 1.4);
         high += (0.28 - high) * k;
@@ -439,10 +473,10 @@ pub fn see(
     let n = |k: f32| (now * k).sin() * (now * k * 0.61 + 1.7).sin();
     let quake = Vec3::new(n(61.0), n(53.0), n(47.0)) * eye.shake.min(1.4) * 0.045 * shake;
     let level = Quat::from_rotation_y(eye.yaw);
-    eye.at = v3(at, high) + level * (bob + quake);
+    eye.at = v3(at, high) + down + level * (bob + quake);
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - (eye.knock.x * 0.4 + eye.carry.x) * shake + quake.x * 0.4, pitch - (eye.knock.y * 0.5 - eye.carry.y) * shake + quake.y * 0.5, roll + (eye.knock.x * 0.5 - eye.carry.x * 0.8) * shake);
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
-    let wide = (o.n(Set::View) as f32 + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0).to_radians();
+    let wide = (o.n(Set::View) as f32 + if speed > 5.6 { 5.0 } else { 0.0 } - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + crate::data::lords::SHOUT) / 0.12)))).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
     if eye.fov < 0.3 {
         eye.fov = wide;
@@ -491,7 +525,7 @@ pub fn see(
     }
 
     // The hands.
-    show(&mut hands, game.dying.is_none() && !game.paused() && !play.panel.open);
+    show(&mut hands, !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - crate::data::lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
     let w = game.weapon();
     let home = rest(w);
     let mut hand = home;

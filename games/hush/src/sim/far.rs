@@ -12,7 +12,7 @@
 //! order they come in. Nothing here knows about sockets; see [`crate::net`] for those.
 
 use super::{
-    foe::{Foe, State},
+    foe::{Act, Foe, State},
     game::{Drop, Field, Fx, Game, Input, STEP, Shot, Snd, Target},
     hero::{Body, Do},
     map::{Floor, Placed, Tile},
@@ -415,6 +415,10 @@ impl Seen {
                 (7, ms(t))
             }
             State::Dead { t } => (8, ms(t)),
+            State::Show { act, t, long } => {
+                (s.mv, s.long) = (act as u8, ms(long));
+                (9, ms(t))
+            }
         };
         s
     }
@@ -436,6 +440,7 @@ impl Seen {
             6 => State::Rise { t: less },
             7 => State::Under { t: less, to: large(self.to.unwrap_or(self.at)) },
             8 => State::Dead { t: t + on },
+            9 => State::Show { act: [Act::Entrance, Act::Turn, Act::Taunt][usize::from(self.mv) % 3], t: t + on, long: f32::from(self.long) / 1000.0 },
             _ => State::Hunt,
         }
     }
@@ -1017,7 +1022,8 @@ impl Game {
             foe.wake();
         }
         if d.life > 0.0 {
-            (foe.sore, foe.struck, foe.stance_wait) = (me, 0.0, 0.0);
+            (foe.sore, foe.struck, foe.stance_wait, foe.smug) = (me, 0.0, 0.0, 0);
+            foe.hurried();
         }
         foe.life -= d.life;
         foe.stance -= d.stance;

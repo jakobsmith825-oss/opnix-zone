@@ -216,6 +216,7 @@ fn nudge(p: Vec3, rough: f32) -> Vec3 {
 
 fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Tile], st: &Style, sx: i32, sy: i32) {
     let solid = |t: Tile| matches!(t, Tile::Rock | Tile::Hidden | Tile::House);
+    let pits: Vec<IVec2> = floor.props.iter().filter(|p| matches!(p.prop, Prop::Down | Prop::Aside(_))).map(|p| Floor::cell(p.at)).collect();
     for y in sy * SQUARE..((sy + 1) * SQUARE).min(floor.h) {
         for x in sx * SQUARE..((sx + 1) * SQUARE).min(floor.w) {
             let c = IVec2::new(x, y);
@@ -289,7 +290,10 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                     _ if covered => if st.layout == Layout::Fair { P::Sand } else { P::Planks },
                     _ => st.floor,
                 };
-                s.quad(corners(base), paint, tints);
+                // Where a stair goes down there is no floor.
+                if !pits.contains(&c) {
+                    s.quad(corners(base), paint, tints);
+                }
             }
             if t == Tile::Water || deep && st.flooded {
                 let level = if deep { -0.42 } else { -0.10 };
@@ -1032,8 +1036,22 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             Prop::Lamp => lamp(1.7, warm, 1.0, 11.0),
             Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
             Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
-            Prop::Down => lamp(0.8, [0.4, 0.8, 0.9], 0.45, 6.0),
-            Prop::Aside(k) => lamp(1.2, REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp, 0.45, 7.0),
+            Prop::Down | Prop::Aside(_) | Prop::Up => {
+                // One lamp over it, and one that is where it goes: cold below, warm above.
+                let color = match p.prop {
+                    Prop::Aside(k) => REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp,
+                    Prop::Up => [1.0, 0.66, 0.32],
+                    _ => [0.45, 0.80, 0.92],
+                };
+                let mut put = |x: f32, y: f32, z: f32, power, reach| stage.lamps.push(Lamp { at: at + turn * Vec3::new(x, y, z), color, power, reach });
+                if p.prop == Prop::Up {
+                    put(0.0, 1.5, -1.7, 0.45, 6.5);
+                    put(0.0, 4.4, 0.7, 0.4, 4.0);
+                } else {
+                    put(0.0, 1.5, 0.6, 0.5, 7.0);
+                    put(0.0, -1.5, 0.4, 0.6, 4.0);
+                }
+            }
             Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
             Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
             Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
@@ -1052,10 +1070,10 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             continue;
         }
         // Each kind of thing is sculpted once, however many of it there are.
-        let relic = stage.relics.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match super::relics::relic(p.prop, st.town) {
+        let relic = stage.relics.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match super::relics::relic(p.prop, st.town, floor.region) {
             Some((still, moving)) => Relic { still: still.bake(meshes), moving: moving.map(|(at, m)| (at, m.bake(meshes))), cast: true },
             None => {
-                let thing = models::prop(p.prop, st.trim, st.town);
+                let thing = models::prop(p.prop, st.town);
                 Relic { still: art.bake(&thing.model, meshes), moving: thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes))), cast: false }
             }
         }).clone();
