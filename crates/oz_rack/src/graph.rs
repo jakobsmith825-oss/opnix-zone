@@ -73,6 +73,9 @@ pub enum Cmd {
     Play { playing: bool, bpm: f32, beat: Option<f64> },
     Volume(f32),
     Shot { sound: Arc<[f32]>, at: Option<[f32; 3]>, gain: f32 },
+    /// Listening back to something recorded, left and right by turns; the studio is quiet
+    /// meanwhile. None: enough of it.
+    Take(Option<Arc<[f32]>>),
     /// Rain, wind, waves, night, city, hum: how much of each there is outside.
     Outside([f32; 6]),
     Tap { slot: usize, tap: Option<Tap> },
@@ -108,6 +111,8 @@ pub struct View {
     pub beat: f64,
     /// How loud it is at the ears, left and right.
     pub level: [f32; 2],
+    /// A take is being listened to.
+    pub taking: bool,
 }
 
 struct Playing {
@@ -135,6 +140,10 @@ pub struct Engine {
     muffle: [One; 2],
     ghost: [f32; 2],
     shots: Vec<Playing>,
+    take: Option<(Arc<[f32]>, usize)>,
+    /// 1 while a take is heard, and whether it should be.
+    taken: f32,
+    taking: bool,
     outside: Outside,
     tap: Option<(usize, Tap)>,
     out: [Buf; 2],
@@ -164,6 +173,9 @@ impl Engine {
             muffle: [One(0.0); 2],
             ghost: [0.0; 2],
             shots: Vec::with_capacity(24),
+            take: None,
+            taken: 0.0,
+            taking: false,
             outside: Outside::new(),
             tap: None,
             out: [[0.0; BLOCK]; 2],
@@ -233,6 +245,11 @@ impl Engine {
                     return Some(Trash::Shot(sound));
                 }
                 self.shots.push(Playing { sound, pos: 0, at, gain });
+            }
+            Cmd::Take(None) => self.taking = false,
+            Cmd::Take(Some(sound)) => {
+                self.taking = true;
+                return self.take.replace((sound, 0)).map(|t| Trash::Shot(t.0));
             }
             Cmd::Outside(levels) => self.outside.goal = levels,
             Cmd::Tap { slot, tap } => {
@@ -367,12 +384,14 @@ impl Engine {
         for s in 0..BLOCK {
             self.worn += (want - self.worn) * wear;
             self.vol += (self.volume - self.vol) * vol;
+            self.taken += (self.taking as u8 as f32 - self.taken) * wear;
             let mut both = [0.0; 2];
             for ear in 0..2 {
                 // In headphones the room is far away and dull.
                 let room = air[ear][s];
                 let leak = self.muffle[ear].lp(room, k) * 0.14;
-                both[ear] = (room * (1.0 - self.worn) + (leak + phones[ear][s]) * self.worn) * self.vol + self.ghost[ear];
+                let take = self.take.as_ref().and_then(|t| t.0.get(t.1 + s * 2 + ear)).copied().unwrap_or(0.0);
+                both[ear] = ((room * (1.0 - self.worn) + (leak + phones[ear][s]) * self.worn) * (1.0 - self.taken) + take * self.taken) * self.vol + self.ghost[ear];
                 self.ghost[ear] *= 0.997;
             }
             // Turned down in an instant when it is too much, and back up over a third of a second.
@@ -391,6 +410,15 @@ impl Engine {
         }
         if self.beat.playing {
             self.beat.beat += self.beat.per_frame * BLOCK as f64;
+        }
+        if let Some((sound, pos)) = &mut self.take {
+            *pos += BLOCK * 2;
+            if *pos + (0.2 * self.sr) as usize > sound.len() {
+                self.taking = false;
+            }
+            if !self.taking && self.taken < 0.001 && let Some((sound, _)) = self.take.take() {
+                trash(Trash::Shot(sound));
+            }
         }
         self.blocks = self.blocks.wrapping_add(1);
         // About a hundred looks a second, and only when nobody else is looking.
@@ -411,6 +439,7 @@ impl Engine {
             }
             view.beat = self.beat.beat;
             view.level = self.level;
+            view.taking = self.taking;
         }
     }
 }

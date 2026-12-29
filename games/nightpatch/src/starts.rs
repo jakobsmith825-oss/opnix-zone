@@ -1,0 +1,307 @@
+//! Studios to begin with, wired up and playing.
+
+use crate::{
+    studio::{Id, Op, Place, Room, Studio, Thing},
+    things::find,
+};
+use oz_rack::modules;
+
+/// Sets a studio up by the names on things.
+pub struct Setup {
+    pub studio: Studio,
+    next: Id,
+}
+
+impl Setup {
+    pub fn new(name: &str, room: Room, bpm: f32) -> Self {
+        Self { studio: Studio { name: name.into(), room: room.fixed(), bpm, ..Studio::default() }, next: 1 }
+    }
+
+    fn add(&mut self, thing: Thing) -> Id {
+        let id = self.next;
+        self.next += 1;
+        let key = thing.key.clone();
+        let done = self.studio.apply(&Op::Add { id, thing });
+        debug_assert!(done, "{key} has no room");
+        id
+    }
+
+    /// Stands something in the room; `y` for what is not on the floor.
+    pub fn put(&mut self, key: &str, at: [f32; 3], turn: f32) -> Id {
+        self.add(Thing::new(key, Place::Room { at, yaw: turn.to_radians() }))
+    }
+
+    pub fn paint(&mut self, id: Id, color: u8) -> Id {
+        self.studio.apply(&Op::Paint { id, color });
+        id
+    }
+
+    /// On top of a table: across and forward from its middle.
+    pub fn on(&mut self, key: &str, table: Id, x: f32, z: f32, turn: f32) -> Id {
+        let (at, yaw, top) = match self.studio.things.get(&table) {
+            Some(Thing { key, place: Place::Room { at, yaw }, .. }) => (*at, *yaw, find(key).and_then(|i| i.top).unwrap_or(0.0)),
+            _ => ([0.0; 3], 0.0, 0.0),
+        };
+        let (s, c) = yaw.sin_cos();
+        self.add(Thing::new(key, Place::Room { at: [at[0] + x * c + z * s, at[1] + top, at[2] - x * s + z * c], yaw: yaw + turn.to_radians() }))
+    }
+
+    /// Modules side by side, from the left.
+    pub fn row<const N: usize>(&mut self, rack: Id, row: u8, keys: [&str; N]) -> [Id; N] {
+        let mut x = 0;
+        keys.map(|key| {
+            let place = self.studio.slot(key, rack, row, x, None).unwrap_or(Place::Rack { rack, row, x });
+            if let Place::Rack { x: at, .. } = place {
+                x = at + crate::studio::halves(key).unwrap_or(1);
+            }
+            self.add(Thing::new(key, place))
+        })
+    }
+
+    /// Turns a knob, by the name on it.
+    pub fn set(&mut self, id: Id, all: &[(&str, f32)]) {
+        let Some(m) = self.studio.things.get(&id).and_then(|t| find(&t.key)?.module()) else { return };
+        let params = modules::all()[m].counts().params;
+        for (name, value) in all {
+            let n = params.iter().position(|p| p.name == *name);
+            debug_assert!(n.is_some(), "{} has no {name}", modules::all()[m].key);
+            if let Some(n) = n {
+                self.nth(id, n, *value);
+            }
+        }
+    }
+    pub fn nth(&mut self, id: Id, index: usize, value: f32) {
+        self.studio.apply(&Op::Param { id, index: index as u16, value });
+    }
+
+    /// `"OUT > IN"`, by the names on the jacks.
+    pub fn plug(&mut self, from: Id, to: Id, names: &str, color: u8) {
+        let jacks = |id: Id| self.studio.things.get(&id).and_then(|t| find(&t.key)?.module()).map(|m| modules::all()[m].counts());
+        let (Some(a), Some(b), Some((out, into))) = (jacks(from), jacks(to), names.split_once(" > ")) else { return };
+        let ends = (a.outs.iter().position(|n| *n == out), b.ins.iter().position(|n| *n == into));
+        debug_assert!(ends.0.is_some() && ends.1.is_some(), "no cable {names}");
+        if let (Some(a), Some(b)) = ends {
+            self.studio.apply(&Op::Plug { from: (from, a as u8), to: (to, b as u8), color });
+        }
+    }
+}
+
+const RED: u8 = 0;
+const ORANGE: u8 = 1;
+const YELLOW: u8 = 2;
+const GREEN: u8 = 3;
+const MINT: u8 = 4;
+const BLUE: u8 = 5;
+const VIOLET: u8 = 7;
+const PINK: u8 = 8;
+const WHITE: u8 = 9;
+
+/// A lived-in room over the city, with a whole band patched up.
+/// Studios to start from.
+pub const ALL: [(&str, fn() -> Studio); 1] = [("NIGHT STUDIO", night)];
+
+pub fn night() -> Studio {
+    let room = Room { size: [9.4, 3.2, 7.4], wall: 0, wall_color: 7, floor: 0, windows: [2, 0, 0, 0], outside: 0, light: 0.42, strip: 11, strip_light: 0.55, panel_light: 0.6 };
+    let mut s = Setup::new("NIGHT STUDIO", room, 104.0);
+
+    // The desk, under the window.
+    let desk = s.put("desk_big", [0.2, 0.0, -2.75], 0.0);
+    let mix = s.on("desk", desk, -0.42, -0.02, 0.0);
+    let tape = s.on("fourtrack", desk, 0.07, -0.02, 0.0);
+    let master = s.on("master", desk, 0.44, 0.02, 0.0);
+    let phones = s.on("phones", desk, 0.66, 0.02, 0.0);
+    let pads = s.on("pads", desk, -0.9, 0.12, 0.0);
+    let keys = s.on("keys", desk, 0.05, 0.33, 0.0);
+    let shelf = 0.76 + 0.145;
+    let left = s.put("monitor", [0.2 - 0.95, shelf, -3.1], 22.0);
+    let right = s.put("monitor", [0.2 + 0.95, shelf, -3.1], -22.0);
+    let lamp = s.on("lamp_lava", desk, 1.02, 0.1, 0.0);
+    s.paint(lamp, 12);
+    let bonsai = s.put("plant_bonsai", [0.2, shelf, -3.1], 0.0);
+    s.paint(bonsai, 6);
+    s.on("mug", desk, 0.82, 0.3, 40.0);
+    s.put("chair", [0.2, 0.0, -1.75], 180.0);
+    let sub = s.put("subwoofer", [-1.6, 0.0, -3.2], 15.0);
+
+    // The big rack on the left wall, everything the band needs.
+    let rack = s.put("rack_wall", [-4.46, 0.0, -1.1], 90.0);
+    let [clock, euclid, trig, burst, bass_seq, luck, quant, slow, wob] = s.row(rack, 0, ["studio", "euclid", "trig16", "burst", "seq8", "loopluck", "quant", "lfo", "wobble"]);
+    let [chords, chord, swarm, twin, sub_osc, fm, string, mallet, vowel, noise] = s.row(rack, 1, ["seq8", "chord", "swarm", "twin", "sub", "fm2", "string", "mallet", "vowel", "noise"]);
+    let [kick, snare, hat, clap, rim, shaker, bell, ladder, svf, acid, lpg] = s.row(rack, 2, ["kick", "snare", "hat", "clap", "rim", "shaker", "bell", "ladder", "svf", "acid", "lpg"]);
+    let [env, shapes, vca, vca2, drums, lead, echo, chorus, room, duck, comp] = s.row(rack, 3, ["adsr", "ad2", "vca", "vca", "mixst", "mixst", "tapeecho", "chorus", "reverb", "duck", "comp"]);
+    let [scope, spectrum, meter, lights, orbit, random, chaos, mult, life, harm] = s.row(rack, 4, ["scope", "spectrum", "meter", "lights", "orbit", "random", "chaos", "mult", "life", "harm"]);
+
+    // Drums.
+    s.plug(clock, trig, "1/16 > CLOCK", WHITE);
+    s.plug(clock, trig, "START > RESET", WHITE);
+    for (line, steps) in [(0, [0, 7, 10].as_slice()), (1, &[4, 12]), (2, &[2, 6, 10, 14, 15]), (3, &[3, 11, 14])] {
+        for step in steps {
+            s.nth(trig, line * 16 + step, 1.0);
+        }
+    }
+    s.plug(trig, kick, "A > TRIG", RED);
+    s.plug(trig, snare, "B > TRIG", RED);
+    s.plug(trig, clap, "B > TRIG", RED);
+    s.plug(trig, hat, "C > TRIG", ORANGE);
+    s.plug(trig, rim, "D > RIM", ORANGE);
+    s.set(kick, &[("TUNE", 46.0), ("DECAY", 0.42), ("PUNCH", 0.55)]);
+    s.plug(kick, drums, "OUT > IN 1", RED);
+    s.plug(snare, drums, "OUT > IN 2", ORANGE);
+    s.plug(hat, drums, "OUT > IN 3", YELLOW);
+    s.plug(rim, drums, "OUT > IN 4", YELLOW);
+    s.set(drums, &[("LEVEL 1", 0.75), ("LEVEL 2", 0.42), ("LEVEL 3", 0.3), ("LEVEL 4", 0.32), ("PAN 3", 0.3), ("PAN 4", -0.45), ("SEND 2", 0.25), ("SEND 4", 0.4)]);
+
+    // Bass.
+    s.plug(clock, euclid, "1/16 > CLOCK", WHITE);
+    s.set(euclid, &[("HITS A", 7.0), ("TURN A", 0.0), ("HITS B", 5.0), ("TURN B", 3.0)]);
+    s.plug(euclid, bass_seq, "A > CLOCK", GREEN);
+    s.plug(clock, bass_seq, "START > RESET", WHITE);
+    for (n, v) in [-24.0, -24.0, -12.0, -24.0, -21.0, -24.0, -17.0, -14.0].into_iter().enumerate() {
+        s.nth(bass_seq, n, v);
+    }
+    s.plug(bass_seq, twin, "PITCH > PITCH", GREEN);
+    s.plug(twin, acid, "MIX > IN", GREEN);
+    s.plug(euclid, acid, "A > GATE", MINT);
+    s.plug(euclid, shapes, "A > TRIG A", MINT);
+    s.set(acid, &[("CUTOFF", 260.0), ("RESONANCE", 0.45), ("ENVELOPE", 0.5), ("DECAY", 0.22)]);
+    s.set(shapes, &[("FALL A", 0.34), ("FALL B", 0.8)]);
+    s.plug(acid, vca, "OUT > IN", GREEN);
+    s.plug(shapes, vca, "A > CV", MINT);
+    s.plug(vca, lead, "OUT > IN 1", GREEN);
+
+    // Chords, turning over every bar.
+    s.plug(clock, chords, "BAR > CLOCK", WHITE);
+    s.plug(clock, chords, "START > RESET", WHITE);
+    for (n, v) in [-12.0, -16.0, -9.0, -14.0].into_iter().enumerate() {
+        s.nth(chords, n, v);
+    }
+    s.set(chords, &[("LENGTH", 4.0)]);
+    s.plug(chords, chord, "PITCH > PITCH", BLUE);
+    s.set(chord, &[("SHAPE", 6.0), ("WAVE", 0.35), ("WIDE", 0.5)]);
+    s.plug(chord, ladder, "LEFT > IN", BLUE);
+    s.plug(slow, ladder, "TRI > CUTOFF", VIOLET);
+    s.set(slow, &[("RATE", 0.07), ("DEPTH", 0.6)]);
+    s.set(ladder, &[("CUTOFF", 720.0), ("RESONANCE", 0.3), ("CV", 0.35)]);
+    s.plug(ladder, chorus, "LOW 24 > LEFT", BLUE);
+    s.plug(chorus, lead, "LEFT > IN 2", BLUE);
+    s.plug(chorus, lead, "RIGHT > IN 3", BLUE);
+
+    // A melody of chance, on a string.
+    s.plug(clock, luck, "1/8 > CLOCK", WHITE);
+    s.set(luck, &[("LOCK", 0.86), ("RANGE", 0.5), ("SCALE", 4.0)]);
+    s.plug(luck, quant, "PITCH > IN 1", PINK);
+    s.set(quant, &[("SHIFT", 12.0), ("SCALE", 4.0)]);
+    s.plug(quant, string, "OUT 1 > PITCH", PINK);
+    s.plug(luck, string, "GATE > PLUCK", PINK);
+    s.plug(string, echo, "OUT > LEFT", PINK);
+    s.set(echo, &[("TIME", 0.433), ("AGAIN", 0.45), ("MIX", 0.42)]);
+    s.plug(echo, lead, "LEFT > IN 4", PINK);
+    s.set(lead, &[("LEVEL 1", 0.55), ("LEVEL 2", 0.34), ("LEVEL 3", 0.34), ("LEVEL 4", 0.55), ("PAN 2", -0.7), ("PAN 3", 0.7), ("PAN 4", 0.2), ("SEND 2", 0.3), ("SEND 3", 0.3), ("SEND 4", 0.55)]);
+    s.plug(lead, room, "SEND > LEFT", VIOLET);
+    s.set(room, &[("MIX", 1.0), ("DECAY", 3.2)]);
+    s.plug(room, lead, "LEFT > BACK L", VIOLET);
+    s.plug(room, lead, "RIGHT > BACK R", VIOLET);
+    s.plug(lead, duck, "LEFT > LEFT", MINT);
+    s.plug(lead, duck, "RIGHT > RIGHT", MINT);
+    s.plug(trig, duck, "A > TRIG", RED);
+    s.set(duck, &[("AMOUNT", 0.45)]);
+    s.plug(drums, comp, "LEFT > LEFT", ORANGE);
+    s.plug(drums, comp, "RIGHT > RIGHT", ORANGE);
+
+    // Things to look at.
+    s.plug(ladder, scope, "BAND > IN", BLUE);
+    s.plug(duck, spectrum, "LEFT > IN", MINT);
+    s.plug(comp, meter, "LEFT > LEFT", ORANGE);
+    s.plug(comp, meter, "RIGHT > RIGHT", ORANGE);
+    s.plug(comp, lights, "LEFT > IN", ORANGE);
+    s.plug(chaos, orbit, "X > X", VIOLET);
+    s.plug(chaos, orbit, "Y > Y", VIOLET);
+    s.plug(clock, life, "1/8 > CLOCK", WHITE);
+    let _ = (burst, wob, swarm, sub_osc, fm, mallet, vowel, noise, shaker, bell, svf, lpg, env, vca2, random, mult, harm);
+
+    // Over to the desk, where people mix.
+    for (n, (from, names, pan)) in [(duck, "LEFT > 1", -0.8), (duck, "RIGHT > 2", 0.8), (comp, "LEFT > 3", -0.6), (comp, "RIGHT > 4", 0.6)].into_iter().enumerate() {
+        s.plug(from, mix, names, [MINT, MINT, ORANGE, ORANGE][n]);
+        s.nth(mix, n * 6 + 3, pan);
+    }
+    let night = s.put("stand_keys", [2.55, 0.0, -2.35], -28.0);
+    let poly = s.on("poly", night, 0.0, 0.0, 0.0);
+    s.plug(poly, mix, "LEFT > 5", YELLOW);
+    s.plug(poly, mix, "RIGHT > 6", YELLOW);
+    s.plug(pads, mix, "LEFT > 7", RED);
+    s.plug(tape, mix, "LEFT > 8", WHITE);
+    s.plug(poly, tape, "LEFT > IN 1", YELLOW);
+    s.plug(pads, tape, "LEFT > IN 2", RED);
+    s.plug(mix, master, "LEFT > LEFT", WHITE);
+    s.plug(mix, master, "RIGHT > RIGHT", WHITE);
+    s.plug(master, left, "LEFT > IN", WHITE);
+    s.plug(master, right, "RIGHT > IN", WHITE);
+    s.plug(left, sub, "THRU > IN", WHITE);
+    s.plug(mix, phones, "PHONES L > LEFT", WHITE);
+    s.plug(mix, phones, "PHONES R > RIGHT", WHITE);
+    s.set(sub, &[("LEVEL", 0.45)]);
+    // The keyboard on the desk plays the harmonics.
+    s.plug(keys, harm, "PITCH > PITCH", YELLOW);
+
+    // To live in.
+    s.put("stool", [2.2, 0.0, -1.55], 0.0);
+    let rug = s.put("rug_long", [0.4, 0.0, 0.7], 0.0);
+    s.paint(rug, 9);
+    s.put("sofa", [0.5, 0.0, 2.95], 180.0);
+    let table = s.put("table_low", [0.5, 0.0, 1.6], 0.0);
+    s.on("globe", table, -0.32, 0.05, 0.0);
+    s.on("mug", table, 0.25, -0.1, 120.0);
+    s.put("armchair", [2.7, 0.0, 1.9], -125.0);
+    s.put("piano", [4.32, 0.0, -0.6], -90.0);
+    s.put("bench", [3.55, 0.0, -0.6], 90.0);
+    s.put("drumkit", [-2.6, 0.0, 2.3], 145.0);
+    let seat = s.put("stool", [-2.95, 0.0, 2.95], 0.0);
+    s.paint(seat, 0);
+    s.put("plant_split", [4.05, 0.0, -3.0], 0.0);
+    s.put("plant_palm", [4.1, 0.0, 3.1], 0.0);
+    s.put("plant_snake", [-2.7, 0.0, -3.3], 0.0);
+    s.put("plant_hang", [-1.9, 3.2, -3.1], 0.0);
+    s.put("lamp_floor", [2.0, 0.0, 3.2], 0.0);
+    s.put("lamp_paper", [2.9, 3.2, 1.4], 0.0);
+    s.put("neon_wave", [0.5, 1.95, 3.7], 180.0);
+    let bar = s.put("lamp_bar", [4.7, 2.0, -0.6], -90.0);
+    s.paint(bar, 12);
+    s.put("foam", [-4.7, 1.6, 1.6], 90.0);
+    s.put("foam", [-4.7, 1.6, 2.55], 90.0);
+    s.put("panel_wood", [4.7, 1.75, 1.6], -90.0);
+    s.put("poster_sun", [-1.5, 1.7, 3.7], 180.0);
+    s.put("poster_robot", [2.35, 1.75, 3.7], 180.0);
+    s.put("cat", [1.6, 0.0, 0.2], 200.0);
+    let shelf = s.put("shelf_records", [-0.0, 0.0, -0.0], 0.0);
+    s.studio.apply(&Op::Move { id: shelf, place: Place::Room { at: [4.48, 0.0, 1.05], yaw: -1.5708 } });
+    s.on("turntable", shelf, 0.3, 0.0, 0.0);
+    s.on("books", shelf, -0.5, 0.0, 10.0);
+    s.studio.playing = true;
+    s.studio
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_studio_is_sound() {
+        let s = night();
+        assert!(s.things.len() > 90 && s.cables.len() > 60, "{} {}", s.things.len(), s.cables.len());
+        let mut sound = crate::sound::Sound::open(0, true);
+        sound.kept = Some(vec![]);
+        sound.load(&s);
+        sound.ears(bevy::math::Vec3::new(0.2, 1.2, -1.7), bevy::math::Quat::IDENTITY);
+        for _ in 0..400 {
+            sound.pump(1.0 / 50.0);
+        }
+        let kept = sound.kept.take().unwrap();
+        let tail = &kept[kept.len() / 2..];
+        let loud = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
+        let peak = tail.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+        assert!(loud > 0.03 && loud < 0.35 && peak <= 1.0, "level {loud}, peak {peak}");
+        if let Some(to) = std::env::var_os("NIGHTPATCH_WAV") {
+            std::fs::write(to, crate::save::wav(&kept, 48_000)).unwrap();
+        }
+    }
+}

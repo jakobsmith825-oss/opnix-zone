@@ -6,20 +6,20 @@
 use super::kit::*;
 
 /// Shares voices out among held keys: a free one, or the oldest.
-struct Pool<const N: usize> {
+pub(super) struct Pool<const N: usize> {
     note: [u8; N],
-    held: [bool; N],
+    pub held: [bool; N],
     age: [u32; N],
-    vel: [f32; N],
-    hit: [bool; N],
+    pub vel: [f32; N],
+    pub hit: [bool; N],
     clock: u32,
 }
 
 impl<const N: usize> Pool<N> {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { note: [60; N], held: [false; N], age: [0; N], vel: [0.0; N], hit: [false; N], clock: 0 }
     }
-    fn take(&mut self, notes: &[Note]) {
+    pub fn take(&mut self, notes: &[Note]) {
         self.hit = [false; N];
         for n in notes {
             self.clock += 1;
@@ -40,7 +40,7 @@ impl<const N: usize> Pool<N> {
             }
         }
     }
-    fn volts(&self, v: usize) -> f32 {
+    pub fn volts(&self, v: usize) -> f32 {
         (self.note[v] as f32 - 60.0) / 12.0
     }
 }
@@ -447,7 +447,7 @@ pub fn all() -> Vec<Def> {
                 }
             })
         }).deck(21.6, 7.4),
-        def("theremin", "AIR HARP", Keys, "Played without touching it: step closer and the note climbs, look up and it grows louder. SNAP keeps you in key.", &[
+        def("theremin", "AIR HARP", Keys, "Played without touching it: hold it and move your hand, sideways for the note, up for louder. SNAP keeps you in key.", &[
             led("NEAR", Tint::Violet), tog("ON", true), sw("SNAP", &["OFF", "MINOR", "PENTA", "WHOLE"], 2), semi("LOW NOTE", 12.0), knob("RANGE", 1.0, 5.0, 3.0).unit("oct"), amt("TONE", 0.4), amt("VIBRATO", 0.3), amt("SPEAKER", 0.7), out("OUT"), out("PITCH"), out("LOUD"),
         ], |mk| {
             let (sr, inv) = (mk.sr, 1.0 / mk.sr);

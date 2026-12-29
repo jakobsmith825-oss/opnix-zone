@@ -1,0 +1,436 @@
+//! What you see: keeps the room, everything in it, every knob, light, screen and cable looking
+//! like the studio is.
+
+use crate::{
+    build::{self, Motion},
+    ink::{Canvas, Side, hash, hex},
+    panel::{self, Module, Part, Plates},
+    reach::{self, Reach},
+    room::{self, Air, Shell},
+    session::Session,
+    shape::*,
+    sound::Sound,
+    studio::{Cable, Id, Room},
+    things::{COLORS, DECK_CELL, GLOWS, Item, What, find},
+};
+use bevy::{pbr::NotShadowCaster, platform::collections::HashMap, prelude::*};
+use oz_rack::{Ctl, face::Spot, modules};
+
+/// How good it should look: 0 light work, 1 good, 2 everything.
+#[derive(Resource, Clone, Copy, PartialEq)]
+pub struct Quality(pub u8);
+
+/// A thing standing in the room.
+#[derive(Component)]
+pub struct Body {
+    pub id: Id,
+}
+
+/// Its light.
+#[derive(Component)]
+pub struct Lamp(pub f32);
+
+#[derive(Component)]
+pub struct Moves(pub Motion, pub Id);
+
+struct Shown {
+    entity: Entity,
+    at: Transform,
+    color: u8,
+    on: bool,
+}
+
+struct Line {
+    entity: Entity,
+    cable: Cable,
+    ends: [Vec3; 2],
+    glow: u8,
+}
+
+#[derive(Resource, Default)]
+pub struct Stage {
+    version: Option<u32>,
+    room: Option<Room>,
+    things: HashMap<Id, Shown>,
+    cables: HashMap<(Id, u8), Line>,
+    made: HashMap<(&'static str, u8), Baked>,
+    cords: HashMap<(u8, u8), Handle<StandardMaterial>>,
+    pictures: HashMap<&'static str, (Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// Being carried: shown somewhere else than the studio says.
+    pub carried: Vec<(Id, Transform)>,
+    lifted: Vec<Id>,
+    /// 1: only the cables of this thing are shown; 2: none.
+    pub thin: (u8, Option<Id>),
+    thinned: Option<(u8, Option<Id>)>,
+    last_screen: f32,
+}
+
+impl Stage {
+    pub fn entity(&self, id: Id) -> Option<Entity> {
+        self.things.get(&id).map(|s| s.entity)
+    }
+
+    /// A thing's shape, made once for each colour.
+    pub fn body(&mut self, item: &'static Item, color: u8, meshes: &mut Assets<Mesh>) -> Baked {
+        self.made
+            .entry((item.key, color))
+            .or_insert_with(|| {
+                let (c, g) = tones(item, color);
+                build::build(item, c, g).meshes(meshes)
+            })
+            .clone()
+    }
+
+    fn cord(&mut self, color: u8, glow: u8, materials: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+        self.cords
+            .entry((color, glow))
+            .or_insert_with(|| {
+                let e = hex(panel::CABLES[color as usize % panel::CABLES.len()]) * (glow as f32 / 7.0).powf(1.4) * 1.5;
+                materials.add(StandardMaterial { perceptual_roughness: 0.45, reflectance: 0.4, emissive: LinearRgba::rgb(e.x, e.y, e.z), ..default() })
+            })
+            .clone()
+    }
+}
+
+/// The colour a thing is made in and the colour it shines in.
+pub fn tones(item: &Item, color: u8) -> (Vec3, Vec3) {
+    let n = color as usize % COLORS.len();
+    if item.glows() {
+        let base = match item.key { "fireplace" => 9, "disco" => 2, _ => 0 };
+        (hex(COLORS[base].1), hex(GLOWS[n].1))
+    } else {
+        (hex(COLORS[n].1), hex(GLOWS[1].1))
+    }
+}
+
+type Shops<'w> = (ResMut<'w, Assets<Mesh>>, ResMut<'w, Assets<StandardMaterial>>, ResMut<'w, Assets<Image>>);
+
+/// Puts up what is new, takes down what is gone, moves what has moved.
+#[allow(clippy::too_many_arguments)]
+pub fn follow(mut commands: Commands, session: Res<Session>, mut stage: ResMut<Stage>, mut plates: ResMut<Plates>, looks: Res<Looks>, mut reach: ResMut<Reach>, mut air: ResMut<Air>, quality: Res<Quality>, shells: Query<Entity, With<Shell>>, mut shops: Shops) {
+    let (meshes, materials, images) = (&mut *shops.0, &mut *shops.1, &mut *shops.2);
+    let stage = &mut *stage;
+    let studio = &session.studio;
+    if stage.room.as_ref() != Some(&studio.room) || quality.is_changed() {
+        shells.iter().for_each(|e| commands.entity(e).despawn());
+        room::raise(&mut commands, &studio.room, &looks, meshes, materials, images, &mut air, quality.0 > 0);
+        plates.relight(0.12 + studio.room.panel_light * 1.5, materials);
+        stage.room = Some(studio.room.clone());
+    }
+    for id in std::mem::take(&mut stage.lifted) {
+        if !stage.carried.iter().any(|c| c.0 == id) && let Some(s) = stage.things.get(&id) {
+            commands.entity(s.entity).try_insert(s.at);
+        }
+    }
+    for (id, at) in &stage.carried {
+        if let Some(s) = stage.things.get(id) {
+            commands.entity(s.entity).try_insert(*at);
+            stage.lifted.push(*id);
+        }
+    }
+    if stage.thinned != Some(stage.thin) || stage.version != Some(session.version) {
+        stage.thinned = Some(stage.thin);
+        for (to, l) in &stage.cables {
+            let show = match stage.thin { (0, _) => true, (1, id) => id == Some(to.0) || id == Some(l.cable.from.0), _ => false };
+            commands.entity(l.entity).try_insert(if show { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    if stage.version == Some(session.version) {
+        return;
+    }
+    stage.version = Some(session.version);
+    reach.update(studio);
+    // Things.
+    let gone: Vec<Id> = stage.things.iter().filter(|(id, s)| studio.things.get(id).is_none_or(|t| t.color != s.color)).map(|(id, _)| *id).collect();
+    for id in gone {
+        if let Some(s) = stage.things.remove(&id) {
+            commands.entity(s.entity).despawn();
+        }
+    }
+    for (id, thing) in &studio.things {
+        let (Some(item), Some(at)) = (find(&thing.key), reach::place(studio, *id)) else { continue };
+        if let Some(s) = stage.things.get_mut(id) {
+            if s.at != at {
+                s.at = at;
+                commands.entity(s.entity).try_insert(at);
+            }
+            if s.on != thing.on {
+                s.on = thing.on;
+                commands.entity(s.entity).try_insert(Switched(thing.on));
+            }
+            continue;
+        }
+        let entity = spawn(&mut commands, stage, &mut plates, &looks, (meshes, materials, images), *id, item, thing.color, at);
+        commands.entity(entity).insert(Switched(thing.on));
+        stage.things.insert(*id, Shown { entity, at, color: thing.color, on: thing.on });
+    }
+    // Cables.
+    let ends = |to: (Id, u8), c: &Cable| Some([reach::jack(studio, c.from.0, Spot::Out(c.from.1 as usize))?, reach::jack(studio, to.0, Spot::In(to.1 as usize))?]);
+    let gone: Vec<(Id, u8)> = stage.cables.iter().filter(|(to, l)| studio.cables.get(*to) != Some(&l.cable) || ends(**to, &l.cable).is_none_or(|e| [e[0].0, e[1].0] != l.ends)).map(|(to, _)| *to).collect();
+    for to in gone {
+        if let Some(l) = stage.cables.remove(&to) {
+            commands.entity(l.entity).despawn();
+        }
+    }
+    for (to, cable) in &studio.cables {
+        if stage.cables.contains_key(to) {
+            continue;
+        }
+        let Some([a, b]) = ends(*to, cable) else { continue };
+        let swing = (hash(to.0 as i32, to.1 as i32 + cable.from.1 as i32 * 40) - 0.5) * 0.12;
+        let mesh = panel::cable(a, b, hex(panel::CABLES[cable.color as usize % panel::CABLES.len()]), swing, 0.0);
+        let cord = stage.cord(cable.color, 0, materials);
+        let entity = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(cord), Transform::IDENTITY)).id();
+        stage.cables.insert(*to, Line { entity, cable: *cable, ends: [a.0, b.0], glow: 0 });
+    }
+}
+
+/// Whether a thing is on, for its lights to follow.
+#[derive(Component)]
+pub struct Switched(pub bool);
+
+/// One thing, whole.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, looks: &Looks, stores: panel::Stores, id: Id, item: &'static Item, color: u8, at: Transform) -> Entity {
+    let (meshes, materials, images) = stores;
+    let root = commands.spawn((Body { id }, at, Visibility::Inherited)).id();
+    if let What::Module(m) = item.what {
+        panel::spawn(commands, plates, looks, (meshes, materials, images), root, id, m, color, crate::things::CELL);
+        return root;
+    }
+    stage.body(item, color, meshes).spawn(commands, looks, root);
+    if let What::Gear(m) = item.what {
+        let f = &reach::faces()[m];
+        let holder = commands.spawn((build::panel_of(item, f.w, f.h), Visibility::Inherited, ChildOf(root))).id();
+        panel::spawn(commands, plates, looks, (meshes, materials, images), holder, id, m, 0, DECK_CELL);
+    }
+    let (c, g) = tones(item, color);
+    for (shape, place, motion) in build::moving(item, c, g) {
+        let e = commands.spawn((Moves(motion, id), place, Visibility::Inherited, ChildOf(root))).id();
+        shape.meshes(meshes).spawn(commands, looks, e);
+    }
+    if item.light > 0.0 {
+        let k = item.light * 26_000.0 / g.element_sum().max(0.35);
+        commands.spawn((Lamp(k), PointLight { color: LinearRgba::rgb(g.x, g.y, g.z).into(), intensity: k, range: 5.0 + item.light * 3.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(build::lamp_at(item)), ChildOf(root)));
+    }
+    if item.key.starts_with("poster_") {
+        let (mesh, material) = stage.pictures.entry(item.key).or_insert_with(|| (meshes.add(Rectangle::new(item.size[0] - 0.03, item.size[1] - 0.03)), materials.add(StandardMaterial { base_color_texture: Some(images.add(poster(item.key).image(false))), perceptual_roughness: 0.7, ..default() }))).clone();
+        commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.0, 0.017), NotShadowCaster, ChildOf(root)));
+    }
+    root
+}
+
+fn poster(key: &str) -> Canvas {
+    let (w, h) = (384.0, 544.0);
+    let v = Vec2::new;
+    match key {
+        "poster_sun" => {
+            let mut c = Canvas::new(384, 544, hex(0x1c1838));
+            c.paint(Vec2::ZERO, v(w, h), hex(0xe0566a), |p| (p.y / h).powi(2) * 0.8);
+            for k in 0..11 {
+                let y = 150.0 + k as f32 * 22.0;
+                let thick = 20.0 - k as f32 * 1.7;
+                c.paint(v(60.0, y), v(324.0, y + thick), hex(0xffc04a).lerp(hex(0xff5a6a), k as f32 / 10.0), |p| (131.0 - p.distance(v(192.0, 270.0))).clamp(0.0, 1.0));
+            }
+            for k in 0..9 {
+                let y = 405.0 + (k * k) as f32 * 2.0;
+                c.line(v(0.0, y), v(w, y), 1.6, hex(0x2fe6ff), 0.8);
+            }
+            for k in -12..=12 {
+                c.line(v(192.0 + k as f32 * 14.0, 405.0), v(192.0 + k as f32 * 60.0, h), 1.6, hex(0x2fe6ff), 0.8);
+            }
+            c.text(v(192.0, 76.0), "SLOW SUNDAY", 34.0, 330.0, Side::Middle, hex(0xffe9c8));
+            c
+        }
+        "poster_wave" => {
+            let mut c = Canvas::new(384, 544, hex(0xe9dfc8));
+            for r in 0..26 {
+                let y = 96.0 + r as f32 * 14.0;
+                let line: Vec<Vec2> = (0..=90).map(|k| { let x = k as f32 / 90.0; let hump = (-((x - 0.5) * 5.5).powi(2)).exp(); v(40.0 + x * 304.0, y - hump * 46.0 * hash((x * 24.0) as i32, r).max(0.2) * (0.6 + 0.4 * (x * 60.0 + r as f32).sin())) }).collect();
+                c.path(&line, 2.2, hex(0x24262c), 1.0);
+            }
+            c.text(v(192.0, 500.0), "SIGNAL", 40.0, 300.0, Side::Middle, hex(0xa8452f));
+            c
+        }
+        _ => {
+            let mut c = Canvas::new(384, 544, hex(0x1f7a78));
+            c.disc(v(192.0, 250.0), 150.0, hex(0xe9dfc8), 1.0);
+            c.slab(v(192.0, 268.0), v(190.0, 150.0), 24.0, hex(0x24262c), 1.0);
+            c.slab(v(192.0, 268.0), v(160.0, 118.0), 16.0, hex(0x0c1a20), 1.0);
+            for x in [152.0, 232.0] {
+                c.slab(v(x, 256.0), v(20.0, 34.0), 4.0, hex(0x9df7e4), 1.0);
+            }
+            c.path(&[v(160.0, 296.0), v(176.0, 306.0), v(208.0, 306.0), v(224.0, 296.0)], 7.0, hex(0x9df7e4), 1.0);
+            c.line(v(192.0, 192.0), v(170.0, 140.0), 5.0, hex(0x24262c), 1.0);
+            c.line(v(192.0, 192.0), v(226.0, 132.0), 5.0, hex(0x24262c), 1.0);
+            c.text(v(192.0, 474.0), "LOUDER", 52.0, 320.0, Side::Middle, hex(0xe9dfc8));
+            c
+        }
+    }
+}
+
+/// Lamps go on and off.
+pub fn switch(changed: Query<(Entity, &Switched, &Body), Changed<Switched>>, session: Res<Session>, looks: Res<Looks>, below: Query<&Children>, mut lamps: Query<(&Lamp, &mut PointLight)>, mut shines: Query<&mut MeshMaterial3d<StandardMaterial>, With<Shine>>) {
+    for (e, on, body) in &changed {
+        if !session.studio.things.get(&body.id).and_then(|t| find(&t.key)).is_some_and(|i| i.glows()) {
+            continue;
+        }
+        for c in below.iter_descendants(e) {
+            if let Ok((lamp, mut light)) = lamps.get_mut(c) {
+                light.intensity = if on.0 { lamp.0 } else { 0.0 };
+            }
+            if let Ok(mut m) = shines.get_mut(c) {
+                m.0 = if on.0 { looks.finish[Glow as usize].clone() } else { looks.glow[1].clone() };
+            }
+        }
+    }
+}
+
+/// Knobs, buttons, lights, keys: once a frame, only what changed.
+#[allow(clippy::too_many_arguments)]
+pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>, mut stage: ResMut<Stage>, sound: Res<Sound>, looks: Res<Looks>, mut plates: ResMut<Plates>, eyes: Query<&GlobalTransform, With<crate::app::Eye>>, mut modules_here: Query<(&mut Module, &GlobalTransform)>, mut places: Query<&mut Transform>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>, mut shops: Shops) {
+    let dt = time.delta_secs();
+    let ease = 1.0 - (-dt * 26.0).exp();
+    let bright = 0.55 + 0.45 * session.studio.room.panel_light;
+    let Ok(view) = sound.view.lock() else { return };
+    let eye = eyes.iter().next().map_or(Vec3::ZERO, |e| e.translation());
+    // Screens are drawn a few at a time, and only near ones.
+    let screens = time.elapsed_secs() - stage.last_screen > 0.045;
+    if screens {
+        stage.last_screen = time.elapsed_secs();
+    }
+    let mut set = |e: Entity, m: &Handle<StandardMaterial>| {
+        if let Ok(mut skin) = skins.get_mut(e) && skin.0 != *m {
+            skin.0 = m.clone();
+        }
+    };
+    for (mut m, here) in &mut modules_here {
+        let m = &mut *m;
+        let Some(thing) = session.studio.things.get(&m.id) else { continue };
+        let params = &thing.params;
+        let def = &modules::all()[m.def];
+        let info = &reach::counts()[m.def].params;
+        let far = here.translation().distance(eye);
+        let look = sound.patch.slot(m.id).and_then(|s| view.looks.get(s));
+        for k in &mut m.knobs {
+            let (Some(v), Some(p)) = (params.get(k.param), info.get(k.param)) else { continue };
+            let t = p.turn(*v);
+            if k.shown == t {
+                continue;
+            }
+            k.shown = if k.shown.is_nan() || (k.shown - t).abs() < 0.002 || matches!(k.part, Part::Button | Part::Step) { t } else { k.shown + (t - k.shown) * ease };
+            let Ok(mut place) = places.get_mut(k.entity) else { continue };
+            match k.part {
+                Part::Knob => place.rotation = Quat::from_rotation_z(panel::TURN * (1.0 - 2.0 * k.shown)) * k.rest.rotation,
+                Part::Slider(long) => place.translation = k.rest.translation + Vec3::Y * long * (k.shown - 0.5),
+                Part::Button | Part::Step => {
+                    place.translation = k.rest.translation - Vec3::Z * if t > 0.5 && k.part == Part::Button { 0.06 * m.cell } else { 0.0 };
+                    set(k.entity, looks.glow_at(if t > 0.5 { 0.62 * bright } else { 0.09 }));
+                }
+            }
+        }
+        for (n, e, opts) in &m.words {
+            if let Some(word) = params.get(*n).and_then(|v| opts.get(v.round().max(0.0) as usize)) {
+                set(*e, &plates.word(word, &mut shops.1, &mut shops.2));
+            }
+        }
+        if let Some(look) = look {
+            for (n, (e, shown)) in m.leds.iter_mut().enumerate() {
+                let k = (look.leds.get(n).copied().unwrap_or(0.0).clamp(0.0, 1.0) * bright * (GLOW_STEPS - 1) as f32).round() as u8;
+                if k != *shown {
+                    *shown = k;
+                    set(*e, &looks.glow[k as usize]);
+                }
+            }
+            if screens && far < 3.4 && let Some(s) = &m.screen && let Some(image) = shops.2.get_mut(&s.image) && let Some(data) = image.data.as_mut() {
+                let words = if def.key == "tuner" { note_words(look.screen[0], look.screen[1]) } else { format!("{:.1}", look.screen[0]) };
+                panel::draw_screen(s, &look.screen, &words, data);
+                // (The material has to notice that its picture is another one now.)
+                shops.1.get_mut(&s.material);
+            }
+        }
+        if !m.keys.is_empty() {
+            let pads = def.ctls.iter().any(|c| matches!(c, Ctl::Pads { .. }));
+            m.down = session.held.get(&m.id).copied().unwrap_or_default();
+            for (note, e, rest) in &m.keys {
+                let down = m.down[*note as usize / 64] >> (*note % 64) & 1 == 1;
+                let Ok(mut place) = places.get_mut(*e) else { continue };
+                let want = if pads {
+                    let lit = look.and_then(|l| l.leds.get(*note as usize)).copied().unwrap_or(0.0).max(down as u8 as f32);
+                    set(*e, looks.glow_at((0.22 + 0.5 * lit) * bright));
+                    rest.with_translation(rest.translation - Vec3::Z * if down { 0.004 } else { 0.0 })
+                } else if def.key == "marimba" {
+                    rest.with_translation(rest.translation - Vec3::Z * if down { 0.004 } else { 0.0 })
+                } else {
+                    *rest * Transform::from_rotation(Quat::from_rotation_x(if down { 0.05 } else { 0.0 }))
+                };
+                let moved = Transform { translation: place.translation.lerp(want.translation, ease), rotation: place.rotation.slerp(want.rotation, ease), scale: want.scale };
+                if place.translation.distance_squared(moved.translation) > 1e-12 || place.rotation.angle_between(moved.rotation) > 1e-4 {
+                    *place = moved;
+                }
+            }
+        }
+    }
+    // Cables glow with what is in them.
+    let Stage { cables, cords: _, .. } = &mut *stage;
+    let mut relit = Vec::new();
+    for (to, l) in cables.iter_mut() {
+        let v = sound.patch.slot(l.cable.from.0).and_then(|s| view.looks.get(s)).and_then(|k| k.outs.get(l.cable.from.1 as usize)).copied().unwrap_or(0.0);
+        let glow = ((v.abs().min(1.0) * 7.0 * bright).round() as u8).min(7);
+        if glow != l.glow {
+            l.glow = glow;
+            relit.push((*to, l.entity, l.cable.color, glow));
+        }
+    }
+    for (_, e, color, glow) in relit {
+        let cord = stage.cord(color, glow, &mut shops.1);
+        commands.entity(e).try_insert(MeshMaterial3d(cord));
+    }
+}
+
+/// What a tuner says.
+fn note_words(volts: f32, cents: f32) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    if !volts.is_finite() || volts <= 0.0 {
+        return "-".into();
+    }
+    let n = volts.round() as i32;
+    format!("{}{} {cents:+.0}", NAMES[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)
+}
+
+/// What moves by itself.
+pub fn wander(time: Res<Time>, session: Res<Session>, mut parts: Query<(&Moves, &mut Transform)>, mut rest: Local<HashMap<Entity, Transform>>, who: Query<Entity, With<Moves>>) {
+    let t = time.elapsed_secs();
+    for e in &who {
+        let Ok((m, mut at)) = parts.get_mut(e) else { continue };
+        let home = *rest.entry(e).or_insert(*at);
+        let on = session.studio.things.get(&m.1).is_none_or(|t| t.on);
+        match m.0 {
+            Motion::Spin(axis, speed) => {
+                if on {
+                    at.rotation *= Quat::from_axis_angle(axis, speed * time.delta_secs());
+                }
+            }
+            Motion::Hand(per) => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+                at.rotation = Quat::from_rotation_z(-((now / per as f64).fract() * std::f64::consts::TAU) as f32);
+            }
+            Motion::Swim(n) => {
+                let speed = 0.25 + 0.08 * n;
+                let a = t * speed + n * 2.0;
+                at.translation = home.translation + Vec3::new(a.sin() * 0.34, (t * 0.7 + n).sin() * 0.02, (a * 2.0).cos() * 0.04);
+                at.rotation = Quat::from_rotation_y(if a.cos() > 0.0 { 0.0 } else { std::f32::consts::PI });
+            }
+            Motion::Flame(n) => {
+                let k = if on { 0.75 + 0.35 * (t * (7.0 + n) + n * 3.0).sin() * (t * 5.3 + n).cos() } else { 0.02 };
+                at.scale = Vec3::new(0.9 + 0.2 * (t * 9.0 + n).sin(), k.max(0.02), 1.0);
+                at.rotation = Quat::from_rotation_y(t * 0.8 + n) * Quat::from_rotation_x((t * 3.0 + n).sin() * 0.1);
+            }
+            Motion::Rise(n) => {
+                let a = t * 0.11 * (1.0 + n * 0.2) + n * 0.37;
+                at.translation = home.translation + Vec3::Y * (0.095 - 0.095 * (a * std::f32::consts::TAU).cos());
+            }
+        }
+    }
+    rest.retain(|e, _| who.contains(*e));
+}

@@ -20,7 +20,7 @@ pub mod reel;
 pub mod space;
 
 pub use def::{Ctl, Def, Form, Group, Io, Make, Run};
-pub use graph::{Cmd, Engine, Patch};
+pub use graph::{Cmd, Engine, Patch, SLOTS, Tap, Trash, View};
 
 /// Frames handled at a time. A cable that closes a loop arrives this much later.
 pub const BLOCK: usize = 16;
