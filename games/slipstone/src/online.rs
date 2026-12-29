@@ -980,6 +980,8 @@ pub fn listen(mut club: ResMut<Club>, mut settings: ResMut<Settings>, time: Res<
         }
         club.leave();
         club.trouble = Some(why);
+        // (What was open nearby may well be the room that just closed.)
+        club.look_around();
         speaker.play(Fx::Deny);
     }
 }
