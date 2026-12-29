@@ -1158,6 +1158,71 @@ fn assembled(kind: Kind, team: u8) -> Vec<Vec3> {
         .collect()
 }
 
+/// One convex lump of a vehicle, as the planes round it.
+#[cfg(test)]
+pub(super) struct Solid {
+    planes: Vec<(Vec3, f32)>,
+    pub middle: Vec3,
+}
+
+#[cfg(test)]
+impl Solid {
+    fn round(points: &[Vec3]) -> Option<Self> {
+        let middle = points.iter().sum::<Vec3>() / points.len().max(1) as f32;
+        let mut planes: Vec<(Vec3, f32)> = Vec::new();
+        for (i, a) in points.iter().enumerate() {
+            for (j, b) in points.iter().enumerate().skip(i + 1) {
+                for c in &points[j + 1..] {
+                    let Some(n) = (*b - *a).cross(*c - *a).try_normalize() else { continue };
+                    let n = if n.dot(middle - *a) > 0.0 { -n } else { n };
+                    let d = n.dot(*a);
+                    if points.iter().all(|p| n.dot(*p) < d + 0.004) && !planes.iter().any(|(m, e)| m.dot(n) > 0.9995 && (e - d).abs() < 0.01) {
+                        planes.push((n, d));
+                    }
+                }
+            }
+        }
+        (planes.len() > 3).then_some(Self { planes, middle })
+    }
+
+    /// How deep in it this is (outside: less than nothing).
+    pub fn depth(&self, p: Vec3) -> f32 {
+        -self.planes.iter().map(|(n, d)| n.dot(p) - d).fold(f32::MIN, f32::max)
+    }
+}
+
+/// Everything solid about one of these, at rest and with its hatches out of the way.
+#[cfg(test)]
+pub(super) fn solids(kind: Kind) -> Vec<Solid> {
+    let all = pieces(kind, 0);
+    let find = |role: Role| all.iter().find(|p| p.role == role).map_or(Vec3::ZERO, |p| p.at);
+    let (turret, gun) = (find(Role::Turret), find(Role::Gun));
+    let mut out = Vec::new();
+    for p in &all {
+        if !matches!(p.role, Role::Fixed | Role::Turret | Role::Gun | Role::Roof | Role::Barrel(_) | Role::Wheel { .. }) {
+            continue;
+        }
+        let base = p.at + match p.on {
+            Mount::Hull => Vec3::ZERO,
+            Mount::Turret => turret,
+            Mount::Gun => gun,
+            Mount::Roof => turret + find(Role::Roof),
+        };
+        let lumps = p.model.parts.iter().map(oz_core::model::part_points).chain(p.model.hulls.iter().map(|h| h.points.clone()));
+        for points in lumps {
+            let points: Vec<Vec3> = points.into_iter().map(|q| base + p.rot * q).collect();
+            let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+            // (Rods, handles, bolts: nobody minds those.)
+            let mut size = (hi - lo).to_array();
+            size.sort_by(f32::total_cmp);
+            if size[1] > 0.12 {
+                out.extend(Solid::round(&points));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

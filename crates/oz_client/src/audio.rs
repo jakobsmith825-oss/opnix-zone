@@ -355,18 +355,38 @@ fn engine_volume(settings: Res<Settings>, mut loops: Query<&mut SpatialAudioSink
     }
 }
 
-/// One of the loops a running vehicle makes: its engine, or its tracks.
+/// One of the loops a running vehicle makes.
 #[derive(Component)]
 struct Motor {
     vehicle: Entity,
-    tracks: bool,
-    revs: f32,
-    gain: f32,
-    speed: f32,
+    part: Part,
 }
 
-/// The nearest vehicles with somebody at the wheel run: revs climb through the gears with the
-/// speed and strain under load, tracks clatter as fast as they go round.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    /// Its engine as recorded at one of three speeds; they blend into each other.
+    Engine(usize),
+    Tracks,
+    /// Rotors, or a jet.
+    Air,
+}
+
+/// How a vehicle's engine runs (see [`synth::engines`]).
+struct Running {
+    gears: synth::engines::Gearbox,
+    /// How far it has faded in, or out again once switched off.
+    gain: f32,
+    speed: f32,
+    yaw: f32,
+    revs: f32,
+    /// How hard it pulls, smoothed: speeds arrive in steps.
+    push: f32,
+    /// Seconds since it was started.
+    since: f32,
+}
+
+/// The nearest vehicles with somebody at the wheel run: started up first, then through the
+/// gears with the speed, straining under load; tracks clatter as fast as they go round.
 #[allow(clippy::too_many_arguments)]
 fn motors(
     mut commands: Commands,
@@ -375,11 +395,14 @@ fn motors(
     view: Option<Res<crate::view::ViewState>>,
     ears: Query<&Transform, With<WorldCamera>>,
     vehicles: Query<(Entity, &oz_sim::war::vehicle::VehicleBody, &Transform), Without<WorldCamera>>,
-    mut loops: Query<(Entity, &mut Motor, Option<&mut SpatialAudioSink>)>,
+    mut loops: Query<(Entity, &Motor, Option<&mut SpatialAudioSink>)>,
+    mut running: Local<HashMap<Entity, Running>>,
+    mut sounds: EventWriter<PlaySfx>,
 ) {
     use oz_sim::war::vehicle::{EMPTY, Kind};
+    use std::f32::consts::{PI, TAU};
     // (What flies is heard from much further off.)
-    let heard = |kind: Kind| if kind.spec().air.is_some() { 320.0 } else { 95.0 };
+    let heard = |kind: Kind| if kind.spec().air.is_some() { 320.0 } else { 110.0 };
     const RUNNING: usize = 6;
     let Ok(ears) = ears.single() else { return };
     let dt = time.delta_secs().clamp(1e-3, 0.1);
@@ -388,61 +411,88 @@ fn motors(
     near.sort_by(|a, b| (a.0 / heard(a.2)).total_cmp(&(b.0 / heard(b.2))));
     near.truncate(RUNNING);
     let deafened = view.map_or(0.0, |v| v.blind.min(1.0));
-    let loudness = settings.volume * settings.effects_volume * (1.0 - deafened * 0.85);
-    for (entity, mut motor, sink) in &mut loops {
-        let body = vehicles.get(motor.vehicle).ok().map(|(_, b, _)| b);
-        let running = near.iter().any(|(_, e, _)| *e == motor.vehicle);
-        let (speed, top) = body.map_or((0.0, 1.0), |b| (b.speed.abs(), b.kind.spec().speed));
-        let push = ((speed - motor.speed) / dt).clamp(0.0, 8.0) / 8.0;
-        motor.speed = speed;
-        let k = (speed / top).min(1.2);
-        let (revs, gain) = if let Some((b, at)) = vehicles.get(motor.vehicle).ok().filter(|(_, b, _)| b.kind.spec().air.is_some()).map(|(_, b, t)| (b, t.translation)) {
-            // Rotors wind up; and what comes towards you sounds higher than what goes away.
-            let towards = b.vel.dot((ears.translation - at).normalize_or_zero()) / 340.0;
-            let pitch = 1.0 / (1.0 - towards.clamp(-0.3, 0.3));
-            let work = (b.vel.y.max(0.0) * 0.02).min(0.12);
-            let jet = b.kind == Kind::Jet;
-            ((0.35 + 0.65 * b.power + if jet { 0.35 * k } else { 0.06 * k } + work) * pitch, b.power * (if jet { 0.7 + 0.7 * k } else { 0.8 + 0.2 * k + work * 2.0 }) * 1.7)
-        } else if motor.tracks {
-            (0.35 + 1.25 * k, 0.75 * (k * 2.2).min(1.0))
-        } else {
-            // Four gears, each pulling from low revs to high.
-            let gears = if body.is_some_and(|b| b.kind == Kind::Tank) { 3.0 } else { 4.0 };
-            let gear = (k * gears).min(gears - 0.01);
-            let pull = if k < 0.02 { 0.0 } else { 0.35 + 0.65 * gear.fract() };
-            (0.62 + 0.62 * pull + 0.12 * k + 0.16 * push, 0.42 + 0.3 * k + 0.35 * push)
-        };
-        motor.revs += (revs - motor.revs) * (1.0 - (-dt * 5.0).exp());
-        motor.gain += (if running { gain } else { 0.0 } - motor.gain) * (1.0 - (-dt * if running { 5.0 } else { 3.0 }).exp());
-        if body.is_none() || !running && motor.gain < 0.02 {
+    let loudness = settings.volume * settings.effects_volume * (1.0 - deafened * 0.85) * 0.8;
+    // Its engine, how many gears it has, and what turning it over sounds like.
+    let engine = |kind: Kind| match kind {
+        Kind::Jeep => (Sfx::EngineLight, 5, Sfx::StartLight),
+        Kind::Tank => (Sfx::EngineTank, 4, Sfx::StartHeavy),
+        _ => (Sfx::EngineDiesel, 5, Sfx::StartHeavy),
+    };
+    running.retain(|vehicle, run| {
+        let Ok((_, body, _)) = vehicles.get(*vehicle) else { return false };
+        let going = near.iter().any(|(_, e, _)| e == vehicle);
+        let speed = body.speed.abs();
+        let pull = ((speed - run.speed) / dt / body.kind.spec().accel.max(1.0)).clamp(0.0, 1.2);
+        run.push += (pull.min(1.0) - run.push) * (1.0 - (-dt * 5.0).exp());
+        let turned = ((body.yaw - run.yaw + PI).rem_euclid(TAU) - PI).abs() / dt;
+        (run.speed, run.yaw) = (speed, body.yaw);
+        run.since += dt;
+        if body.kind.spec().air.is_none() {
+            let (sfx, gears, _) = engine(body.kind);
+            let round = if body.kind.spec().tracks { (turned / body.kind.spec().turn.max(0.1)).min(1.0) } else { 0.0 };
+            run.gears.step(&synth::engines::rig(sfx), gears, speed / body.kind.spec().speed.max(1.0), run.push, round, dt);
+        }
+        // (The starter grinds first.)
+        let wanted = f32::from(u8::from(going && run.since > 0.6));
+        run.gain += (wanted - run.gain) * (1.0 - (-dt * if going { 3.5 } else { 2.6 }).exp());
+        going || run.gain > 0.02
+    });
+    for (entity, motor, sink) in &mut loops {
+        let (Some(run), Ok((_, b, at))) = (running.get_mut(&motor.vehicle), vehicles.get(motor.vehicle)) else {
             commands.entity(entity).despawn();
             continue;
-        }
-        if let Some(mut sink) = sink {
-            sink.set_speed(motor.revs.clamp(0.2, 2.5));
-            sink.set_volume(Volume::Linear(motor.gain * loudness * 0.8));
-        }
+        };
+        let Some(mut sink) = sink else { continue };
+        let k = (run.speed / b.kind.spec().speed.max(1.0)).min(1.2);
+        // What comes towards you sounds higher than what goes away.
+        let along = if b.kind.spec().air.is_some() { b.vel } else { Quat::from_rotation_y(b.yaw) * Vec3::NEG_Z * b.speed };
+        let towards = along.dot((ears.translation - at.translation).normalize_or_zero()) / 340.0;
+        let pitch = 1.0 / (1.0 - towards.clamp(-0.3, 0.3));
+        let (speed, gain) = match motor.part {
+            Part::Engine(take) => {
+                let (speed, share) = synth::engines::rig(engine(b.kind).0).blend(run.gears.rpm)[take];
+                (speed, share * (0.5 + 0.5 * run.gears.load + 0.15 * k) * if b.kind == Kind::Tank { 1.15 } else { 0.95 })
+            }
+            Part::Tracks => {
+                // (Turning on the spot they go round too.)
+                run.revs += (k.max(run.gears.load * 0.3).min(1.0) - run.revs) * (1.0 - (-dt * 6.0).exp());
+                (0.65 + 0.6 * run.revs, 0.7 * (run.revs * 2.0).min(1.0))
+            }
+            Part::Air => {
+                // Rotors wind up, and beat harder when they climb.
+                let work = (b.vel.y.max(0.0) * 0.02).min(0.12);
+                let jet = b.kind == Kind::Jet;
+                let revs = 0.35 + 0.65 * b.power + if jet { 0.35 * k } else { 0.06 * k } + work;
+                run.revs += (revs - run.revs) * (1.0 - (-dt * 5.0).exp());
+                (run.revs, b.power * (if jet { 0.7 + 0.7 * k } else { 0.8 + 0.2 * k + work * 2.0 }) * 1.7)
+            }
+        };
+        sink.set_speed((speed * pitch).clamp(0.2, 2.5));
+        sink.set_volume(Volume::Linear(gain * run.gain * loudness));
     }
     for (_, vehicle, kind) in near {
-        if loops.iter().any(|(_, m, _)| m.vehicle == vehicle) {
+        if running.contains_key(&vehicle) {
             continue;
         }
-        let engine = match kind {
-            Kind::Jeep => Sfx::EngineLight,
-            Kind::Tank => Sfx::EngineTank,
-            Kind::Scout => Sfx::RotorLight,
-            Kind::Gunship | Kind::Transport => Sfx::RotorHeavy,
-            Kind::Jet => Sfx::JetEngine,
-            _ => Sfx::EngineDiesel,
+        let Ok((_, body, at)) = vehicles.get(vehicle) else { continue };
+        let flies = kind.spec().air.is_some();
+        let (sfx, _, start) = engine(kind);
+        // Somebody has just got in at a stand: it is started. One that comes by is running.
+        let fresh = !flies && body.speed.abs() < 0.5;
+        running.insert(vehicle, Running { gears: synth::engines::Gearbox::new(&synth::engines::rig(sfx)), gain: 0.0, speed: body.speed.abs(), yaw: body.yaw, revs: if flies { 0.35 } else { 0.0 }, push: 0.0, since: if fresh { 0.0 } else { 9.0 } });
+        if fresh {
+            sounds.write(PlaySfx::new(start, Some(at.translation + Vec3::Y)).quiet(0.8));
+        }
+        let parts: &[(Sfx, usize, Part)] = &match kind {
+            Kind::Scout => vec![(Sfx::RotorLight, 0, Part::Air)],
+            Kind::Gunship | Kind::Transport => vec![(Sfx::RotorHeavy, 0, Part::Air)],
+            Kind::Jet => vec![(Sfx::JetEngine, 0, Part::Air)],
+            _ => (0..3).map(|take| (sfx, take, Part::Engine(take))).chain(kind.spec().tracks.then_some((Sfx::Tracks, 0, Part::Tracks))).collect(),
         };
-        for (sfx, tracks) in [(engine, false), (Sfx::Tracks, true)] {
-            if tracks && !kind.spec().tracks {
-                continue;
-            }
-            let Some(clip) = bank.clips.get(&(sfx, Space::Open)).and_then(|t| t.first()).cloned() else { continue };
-            // (Turning over slowly as it starts.)
-            let motor = Motor { vehicle, tracks, revs: 0.35, gain: 0.02, speed: 0.0 };
-            commands.spawn((EngineLoop, motor, AudioPlayer::new(clip), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)).with_spatial(true), Transform::from_xyz(0.0, 0.8, 0.0), ChildOf(vehicle)));
+        for (sfx, take, part) in parts {
+            // (A sound pack may have fewer takes.)
+            let Some(clip) = bank.clips.get(&(*sfx, Space::Open)).and_then(|t| t.get(*take).or(t.last())).cloned() else { continue };
+            commands.spawn((EngineLoop, Motor { vehicle, part: *part }, AudioPlayer::new(clip), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)).with_spatial(true), Transform::from_xyz(0.0, 0.8, 0.0), ChildOf(vehicle)));
         }
     }
 }

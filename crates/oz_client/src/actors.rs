@@ -43,6 +43,7 @@ impl Plugin for ActorsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Models>()
             .init_resource::<RecentBolts>()
+            .init_resource::<AirModels>()
             .add_systems(OnEnter(MatchPhase::Active), bake_models)
             .add_systems(Update, (attach, remember_bolts, track_motion, animate_legs, animate_parts, spin_knives, spin_rotors, size_ore).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
@@ -365,6 +366,32 @@ pub(crate) fn streak_portrait(id: u8) -> BlockModel {
     }
 }
 
+/// The models of aircraft and bombs, by look and team.
+#[derive(Resource, Default)]
+pub(crate) struct AirModels(bevy::platform::collections::HashMap<(u8, u8), crate::art::Baked>);
+
+/// Aircraft and bombs get real models (the host's aircraft are not projectiles; clients' are).
+pub(crate) fn air_craft(commands: &mut Commands, art: &Art, meshes: &mut Assets<Mesh>, models: &mut AirModels, entity: Entity, look: ShotLook, team: u8) {
+    let baked = models.0.entry((look as u8, team)).or_insert_with(|| art.bake(&air_model(look, team), meshes)).clone();
+    commands.entity(entity).insert(Visibility::Inherited);
+    art.spawn(commands, entity, &baked);
+    if look != ShotLook::Heli {
+        return;
+    }
+    for (k, (at, axis, size)) in [(Vec3::new(0.0, 2.02, 0.5), Vec3::Y, 5.6f32), (Vec3::new(0.24, 1.5, 7.9), Vec3::X, 1.1)].into_iter().enumerate() {
+        let blades = models.0.entry((200 + k as u8, 0)).or_insert_with(|| {
+            let mut m = BlockModel::new().cylinder(Paint::Iron, [0.0, 0.0, 0.0], [size * 0.09, 0.16, size * 0.09]);
+            for turn in [0.0, 90.0] {
+                m = m.cube(Paint::Dark, [0.0, 0.05, 0.0], [size * 2.0, 0.05, size * 0.075]).rotated([0.0, turn, 0.0]);
+            }
+            art.bake(&m, meshes)
+        }).clone();
+        let up = Quat::from_rotation_arc(Vec3::Y, axis);
+        let rotor = commands.spawn((Rotor, Transform::from_translation(at).with_rotation(up), ChildOf(entity))).id();
+        art.spawn(commands, rotor, &blades);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn attach(
     mut commands: Commands,
@@ -378,31 +405,11 @@ fn attach(
     shots: Query<(Entity, &Projectile), Added<Projectile>>,
     mines: Query<Entity, Added<oz_sim::combat::Mine>>,
     mut equipment: ResMut<PickupModels>,
-    (aircraft, mut meshes, mut air): (Query<(Entity, &oz_sim::killstreak::Aircraft), (Added<oz_sim::killstreak::Aircraft>, Without<Projectile>)>, ResMut<Assets<Mesh>>, Local<bevy::platform::collections::HashMap<(u8, u8), crate::art::Baked>>),
+    (aircraft, mut meshes, mut air): (Query<(Entity, &oz_sim::killstreak::Aircraft), (Added<oz_sim::killstreak::Aircraft>, Without<Projectile>)>, ResMut<Assets<Mesh>>, ResMut<AirModels>),
     shooters: Query<(&Player, &Arsenal)>,
 ) {
-    // Aircraft and bombs get real models (the host's aircraft are not projectiles; clients' are).
-    let mut air_model_for = |commands: &mut Commands, entity: Entity, look: ShotLook, team: u8, meshes: &mut Assets<Mesh>| {
-        let baked = air.entry((look as u8, team)).or_insert_with(|| art.bake(&air_model(look, team), meshes)).clone();
-        commands.entity(entity).insert(Visibility::Inherited);
-        art.spawn(commands, entity, &baked);
-        if look == ShotLook::Heli {
-            for (k, (at, axis, size)) in [(Vec3::new(0.0, 2.02, 0.5), Vec3::Y, 5.6f32), (Vec3::new(0.24, 1.5, 7.9), Vec3::X, 1.1)].into_iter().enumerate() {
-                let blades = air.entry((200 + k as u8, 0)).or_insert_with(|| {
-                    let mut m = BlockModel::new().cylinder(Paint::Iron, [0.0, 0.0, 0.0], [size * 0.09, 0.16, size * 0.09]);
-                    for turn in [0.0, 90.0] {
-                        m = m.cube(Paint::Dark, [0.0, 0.05, 0.0], [size * 2.0, 0.05, size * 0.075]).rotated([0.0, turn, 0.0]);
-                    }
-                    art.bake(&m, meshes)
-                }).clone();
-                let up = Quat::from_rotation_arc(Vec3::Y, axis);
-                let rotor = commands.spawn((Rotor, Transform::from_translation(at).with_rotation(up), ChildOf(entity))).id();
-                art.spawn(commands, rotor, &blades);
-            }
-        }
-    };
     for (entity, craft) in &aircraft {
-        air_model_for(&mut commands, entity, craft.look, craft.team, &mut meshes);
+        air_craft(&mut commands, &art, &mut meshes, &mut air, entity, craft.look, craft.team);
     }
     for entity in &mines {
         art.spawn(&mut commands, entity, equipment.get(GearAppearance::Mine, &art, &mut meshes));
@@ -429,7 +436,7 @@ fn attach(
     }
     for (entity, look, team, owner) in shots.iter().map(|(e, s)| (e, s.look, s.team, s.owner)) {
         if look.is_air() {
-            air_model_for(&mut commands, entity, look, team, &mut meshes);
+            air_craft(&mut commands, &art, &mut meshes, &mut air, entity, look, team);
             continue;
         }
         let gear = match look {

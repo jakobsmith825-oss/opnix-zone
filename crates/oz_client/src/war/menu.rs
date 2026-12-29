@@ -103,7 +103,7 @@ fn actions(
     } else if state.phase == Phase::Live && !spectate.observing {
         // The map comes up once there has been a look at what happened.
         dead.1 += time.delta_secs();
-        if !dead.0 && dead.1 > 1.3 && !killcam.playing() && *screen == Screen::None {
+        if !dead.0 && dead.1 > 1.3 && !killcam.holds_respawn() && *screen == Screen::None {
             dead.0 = true;
             *screen = Screen::Field { page: MAP };
         }

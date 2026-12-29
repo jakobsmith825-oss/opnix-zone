@@ -40,7 +40,7 @@ use machines::{Mount, Role};
 use std::f32::consts::{PI, TAU};
 
 /// The seat the camera is in, if it is in one.
-#[derive(Resource, Default, Clone, Copy, Debug)]
+#[derive(Resource, Default, Clone, Debug)]
 pub struct Riding {
     pub seat: Option<(u16, Kind, usize)>,
     /// It is our own seat, not somebody's we are watching.
@@ -56,7 +56,11 @@ pub struct Riding {
     lag: Vec3,
     moved: f32,
     bow: Vec3,
+    /// Moving over to another seat: the way our head goes, and where it set off from.
+    over: Option<(board::Boarding, Vec3)>,
     was: Option<(u16, Kind, usize)>,
+    /// The seat is one in a kill cam.
+    past: bool,
 }
 
 /// Seconds a body takes to get from one seat of a vehicle to another, and a camera into one.
@@ -148,7 +152,7 @@ impl Plugin for WarPlugin {
                     .run_if(oz_sim::war::battle),
             )
             .add_systems(Update, reloading.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
-            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look, chute::fly).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
+            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look, chute::fly).chain().in_set(ClientSet::Present).after(crate::killcam::Rewind).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
             .add_plugins((hud::WarHudPlugin, menu::WarMenuPlugin));
     }
 }
@@ -157,6 +161,11 @@ impl Plugin for WarPlugin {
 pub(crate) fn note_seat(state: Res<MatchState>, players: Query<(&Player, &Health, Has<LocalPlayer>)>, subject: Res<crate::view::ViewSubject>, killcam: Res<crate::killcam::KillCam>, mut riding: ResMut<Riding>) {
     let pick = subject.0.and_then(|e| players.get(e).ok()).or_else(|| players.iter().find(|(.., local)| *local));
     let seat = pick.filter(|(_, h, _)| h.alive() && !killcam.playing()).and_then(|(p, _, local)| state.war.seat(p.id).map(|(v, seat)| (v.id, v.kind, seat, local)));
+    // (A kill cam: the seat they were in then. It cuts there, it does not glide.)
+    let past = killcam.pov.filter(|_| killcam.playing());
+    let seat = seat.or(past.and_then(|p| p.ride).map(|(id, kind, seat)| (id, kind, seat, false)));
+    let cut = past.is_some() != riding.past;
+    riding.past = past.is_some();
     let was = riding.seat;
     riding.seat = seat.map(|(id, kind, seat, _)| (id, kind, seat));
     riding.mine = seat.is_some_and(|s| s.3);
@@ -164,6 +173,9 @@ pub(crate) fn note_seat(state: Res<MatchState>, players: Query<(&Player, &Health
     riding.crewing = riding.gun().is_some_and(|gun| gun != Gun::Own);
     if riding.seat != was {
         (riding.kick, riding.zoom) = (0.0, 0.0);
+    }
+    if cut {
+        (riding.was, riding.over, riding.moved, riding.lag, riding.bow) = (riding.seat, None, SETTLE, Vec3::ZERO, Vec3::ZERO);
     }
 }
 
@@ -179,6 +191,7 @@ pub(crate) fn ride_camera(
     subject: Res<crate::view::ViewSubject>,
     bodies: Query<(&VehicleBody, &Transform), Without<WorldCamera>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<WorldCamera>, Without<VehicleBody>)>,
+    killcam: Res<crate::killcam::KillCam>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let Ok((mut camera, mut projection)) = cameras.single_mut() else { return };
@@ -189,13 +202,36 @@ pub(crate) fn ride_camera(
             let gap = riding.eye - to;
             (riding.lag, riding.moved) = if gap.length() < 16.0 { (gap, 0.0) } else { (Vec3::ZERO, SETTLE) };
             // Round the outside of it and over, not through it.
-            riding.bow = riding.seat.or(riding.was).and_then(|(id, ..)| bodies.iter().find(|(b, _)| b.id == id)).filter(|_| riding.lag != Vec3::ZERO).map_or(Vec3::ZERO, |(b, at)| {
+            riding.bow = riding.seat.or(riding.was).and_then(|(id, ..)| bodies.iter().find(|(b, _)| b.id == id)).filter(|_| riding.lag != Vec3::ZERO && riding.seat.is_some() != riding.was.is_some()).map_or(Vec3::ZERO, |(b, at)| {
                 let between = to + gap * 0.5 - at.translation;
                 let aside = at.rotation * Vec3::X;
                 let side = if between.dot(aside) < 0.0 { -1.0 } else { 1.0 };
                 aside * side * (b.kind.spec().half.x * 0.6 + 0.4) + Vec3::Y * 0.6
             });
+            // From one seat we look out of to another: where our head goes, round what is between.
+            riding.over = match (riding.was, riding.seat) {
+                (Some((id, kind, a)), Some((to, _, b))) if id == to && !chase(kind, a) && !chase(kind, b) => {
+                    bodies.iter().find(|(b, _)| b.id == id).and_then(|(_, at)| Some((board::Boarding::shift(id, kind, a, b)?, at.compute_affine().inverse().transform_point3(riding.eye))))
+                }
+                _ => None,
+            };
+            if riding.over.is_none() && riding.lag != Vec3::ZERO && riding.seat.is_some() && riding.was.is_some() {
+                riding.bow = Vec3::Y * 0.9;
+            }
             riding.was = riding.seat;
+        }
+        if let Some((way, from)) = &mut riding.over {
+            way.t += dt;
+            if let Some((_, at)) = bodies.iter().find(|(b, _)| b.id == way.vehicle)
+                && let Some(eyes) = way.eyes(false)
+                && way.t < way.secs(false)
+            {
+                let (start, end) = (board::ease(way.t / 0.2), board::ease((way.secs(false) - way.t) / 0.3));
+                camera.translation = to.lerp(at.transform_point(from.lerp(eyes, start)), end);
+                (riding.eye, riding.moved) = (camera.translation, SETTLE);
+                return;
+            }
+            riding.over = None;
         }
         riding.moved += dt;
         let k = (riding.moved / SETTLE).min(1.0);
@@ -209,7 +245,8 @@ pub(crate) fn ride_camera(
     };
     let Some((body, place)) = bodies.iter().find(|(b, _)| b.id == id) else { return };
     let pick = subject.0.and_then(|e| players.get(e).ok()).or_else(|| players.iter().find(|(.., local)| *local));
-    let Some((input, ..)) = pick else { return };
+    let then = killcam.pov.filter(|_| killcam.playing()).map(|p| p.look());
+    let Some(input) = then.as_ref().or(pick.map(|p| p.0)) else { return };
     let t = time.elapsed_secs();
     camera.translation = viewpoint(&map, &statics, body, place, seat, input.yaw, input.pitch);
     ease(&mut riding, &mut camera);
@@ -530,6 +567,19 @@ fn move_parts(
         let soft = if spec.tracks { 0.35 } else { 0.55 };
         m.squat.velocity += push * dt * soft;
         m.lean.velocity += (rate * body.speed).clamp(-16.0, 16.0) * dt * soft * 0.8;
+        // It sinks a little under whoever hangs on its side, and rocks as they drop into it.
+        let give = match body.kind {
+            Kind::Jeep => 4.6,
+            Kind::Scout => 2.6,
+            Kind::Carrier | Kind::Transport | Kind::Gunship | Kind::Jet => 0.9,
+            Kind::Tank => 0.35,
+            _ => 0.0,
+        };
+        for board in climbers.iter().filter_map(|rig| rig.board.as_ref()).filter(|b| b.vehicle == body.id && !body.aloft) {
+            if board.aboard(spec.seats[board.seat].shut) {
+                m.lean.velocity -= board.side() * give * dt;
+            }
+        }
         let squat = m.squat.update(90.0, 7.0, dt).clamp(-0.09, 0.09);
         let lean = m.lean.update(80.0, 8.0, dt).clamp(-0.08, 0.08);
         let run = (body.speed.abs() / spec.speed.max(1.0)).min(1.0);
@@ -540,10 +590,15 @@ fn move_parts(
 
         // Who has got in or out: their hatch opens, and stays open a moment.
         if let Some(v) = vehicle {
+            let before = m.seats;
             for seat in 0..m.seats.len() {
                 if v.seats[seat] != m.seats[seat] {
+                    // (Not for somebody who only moves over inside.)
+                    let who = if v.seats[seat] == EMPTY { m.seats[seat] } else { v.seats[seat] };
+                    if !(before.contains(&who) && v.seats.contains(&who)) {
+                        m.hatch[seat] = 0.3;
+                    }
                     m.seats[seat] = v.seats[seat];
-                    m.hatch[seat] = 0.3;
                 }
                 m.hatch[seat] = (m.hatch[seat] - dt).max(0.0);
             }

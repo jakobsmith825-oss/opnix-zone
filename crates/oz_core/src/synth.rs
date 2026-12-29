@@ -3,6 +3,8 @@
 //! [`render`] returns mono samples in `-1..1` at [`SAMPLE_RATE`]; [`wav`] wraps
 //! them in a WAV container so any audio backend can decode them.
 
+pub mod engines;
+
 use crate::rng::Rng;
 use std::f32::consts::TAU;
 
@@ -160,7 +162,8 @@ pub enum Sfx {
     SeekerLock,
     LockWarning,
     Flares,
-    /// Engines (loops): a car's four cylinders, a carrier's diesel, a tank's.
+    /// Engines (loops, three takes: ticking over, working, flat out): a car's four cylinders, a
+    /// carrier's diesel, a tank's. See [`engines`].
     EngineLight,
     EngineDiesel,
     EngineTank,
@@ -172,6 +175,9 @@ pub enum Sfx {
     JetEngine,
     /// A parachute snapping open.
     ChuteOpen,
+    /// An engine turned over until it catches: a car's, a big diesel's.
+    StartLight,
+    StartHeavy,
 }
 
 /// Where a sound is heard, which changes how it sounds.
@@ -291,6 +297,8 @@ impl Sfx {
             Sfx::RotorLight,
             Sfx::RotorHeavy,
             Sfx::JetEngine,
+            Sfx::StartLight,
+            Sfx::StartHeavy,
             Sfx::ChuteOpen,
         ]);
         all
@@ -302,6 +310,7 @@ impl Sfx {
             Sfx::Step | Sfx::StepSoft | Sfx::StepHeavy | Sfx::StepWood => 6,
             Sfx::Shot(_) | Sfx::Crawl | Sfx::ImpactDirt | Sfx::ImpactConcrete | Sfx::ImpactMetal | Sfx::Whizz | Sfx::Shell => 3,
             Sfx::Explosion | Sfx::Ricochet | Sfx::Debris | Sfx::Thunder | Sfx::HitTick | Sfx::Rumble | Sfx::Crack | Sfx::BodyFall | Sfx::CannonShot | Sfx::Hatch => 2,
+            Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank => 3,
             Sfx::Clink | Sfx::Hurt | Sfx::BurnSizzle => 3,
             Sfx::Moan | Sfx::Creak | Sfx::Clang => 3,
             Sfx::Spit | Sfx::Shriek | Sfx::Dizzy => 2,
@@ -1112,8 +1121,11 @@ fn render_voices(sfx: Sfx, take: u32) -> Vec<f32> {
             }
         }
         Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz => return render_loop(sfx),
-        Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks => return render_motor(sfx),
-        Sfx::RotorLight | Sfx::RotorHeavy | Sfx::JetEngine => return render_air(sfx),
+        Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks => return if sfx == Sfx::Tracks { engines::tracks() } else { engines::engine(sfx, take) },
+        Sfx::StartLight => return engines::start(Sfx::EngineLight),
+        Sfx::StartHeavy => return engines::start(Sfx::EngineTank),
+        Sfx::RotorLight | Sfx::RotorHeavy => return engines::rotor(sfx == Sfx::RotorHeavy),
+        Sfx::JetEngine => return engines::jet(),
         // Modelled in `modeled`.
         Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle | Sfx::CannonShot | Sfx::Breech | Sfx::Hatch | Sfx::SeekerTick | Sfx::SeekerLock | Sfx::LockWarning | Sfx::Flares | Sfx::ChuteOpen => {}
     }
@@ -1227,94 +1239,6 @@ fn render_loop(sfx: Sfx) -> Vec<f32> {
     }
     out.truncate(count - fade);
     out
-}
-
-/// An engine at an even speed (the game plays it faster or slower): every cylinder's bang rings
-/// the exhaust and the block. Bangs near the end ring on into the start, so it loops unheard.
-fn render_motor(sfx: Sfx) -> Vec<f32> {
-    let seconds = 4.0;
-    let count = (seconds * SAMPLE_RATE as f32) as usize;
-    let mut rng = Rng::new(sfx_seed(sfx));
-    let mut out = vec![0.0f32; count];
-    // Bangs a second, what they ring (Hz, seconds, level), how much of each is hiss, and how
-    // unlike each other the cylinders are.
-    let (rate, rings, hiss, rough): (f32, &[(f32, f32, f32)], f32, f32) = match sfx {
-        Sfx::EngineLight => (46.0, &[(92.0, 0.022, 0.5), (184.0, 0.014, 0.35), (410.0, 0.007, 0.16)], 0.2, 0.25),
-        Sfx::EngineDiesel => (34.0, &[(68.0, 0.03, 0.6), (136.0, 0.018, 0.35), (620.0, 0.006, 0.22), (1450.0, 0.004, 0.12)], 0.28, 0.35),
-        Sfx::EngineTank => (30.0, &[(45.0, 0.045, 0.7), (90.0, 0.03, 0.45), (160.0, 0.02, 0.3), (480.0, 0.008, 0.14)], 0.32, 0.4),
-        // (Links, not cylinders.)
-        _ => (15.0, &[(310.0, 0.018, 0.24), (870.0, 0.016, 0.24), (1650.0, 0.012, 0.18), (2700.0, 0.008, 0.1)], 0.5, 0.55),
-    };
-    let cylinders: Vec<f32> = (0..if rate < 20.0 { 13 } else { 6 }).map(|_| 1.0 - rng.range(0.0, rough)).collect();
-    let bangs = (rate * seconds) as usize;
-    for n in 0..bangs {
-        let level = cylinders[n % cylinders.len()] * rng.range(0.88, 1.0);
-        let at = ((n as f32 + rng.range(-0.05, 0.05) * rough * 2.0) / rate * SAMPLE_RATE as f32).max(0.0) as usize;
-        let bend = rng.range(0.98, 1.02);
-        let mut low = 0.0;
-        for i in 0..(0.18 * SAMPLE_RATE as f32) as usize {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            let attack = (t / 0.0012).min(1.0);
-            low += (rng.range(-1.0, 1.0) - low) * 0.22;
-            let ring: f32 = rings.iter().map(|(hz, tau, gain)| (t * hz * bend * TAU).sin() * (-t / tau).exp() * gain).sum();
-            out[(at + i) % count] += attack * level * (ring + low * hiss * (-t / 0.02).exp());
-        }
-    }
-    if sfx == Sfx::EngineTank {
-        // The blower, whining on top.
-        for (i, x) in out.iter_mut().enumerate() {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            *x += (t * 720.0 * TAU).sin() * 0.02 + (t * 1080.0 * TAU).sin() * 0.012;
-        }
-    }
-    let peak = out.iter().fold(0.01f32, |m, x| m.max(x.abs()));
-    out.iter().map(|x| (x / peak * 1.5).tanh() * 0.85).collect()
-}
-
-/// What flies: blades slapping round over a turbine's whine, or a jet's roar. Everything in it
-/// comes round whole in the loop, so it plays on without a seam.
-fn render_air(sfx: Sfx) -> Vec<f32> {
-    let seconds = 4.0;
-    let count = (seconds * SAMPLE_RATE as f32) as usize;
-    let mut rng = Rng::new(sfx_seed(sfx));
-    let noise: Vec<f32> = (0..count).map(|_| rng.range(-1.0, 1.0)).collect();
-    // Round twice, so that a filter's memory at the end is what it was at the start.
-    let filtered = |mut f: Biquad| {
-        for x in &noise {
-            f.run(*x);
-        }
-        noise.iter().map(|x| f.run(*x)).collect::<Vec<f32>>()
-    };
-    let whole = |hz: f32| (hz * seconds).round() / seconds;
-    let mut out = vec![0.0f32; count];
-    if sfx == Sfx::JetEngine {
-        let (deep, roar, hiss) = (filtered(Biquad::lowpass(170.0)), filtered(Biquad::bandpass(520.0, 0.6)), filtered(Biquad::bandpass(2600.0, 0.7)));
-        for (i, x) in out.iter_mut().enumerate() {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            // The roar flutters, as air does.
-            let flutter = 1.0 + 0.16 * (t * whole(7.3) * TAU).sin() + 0.1 * (t * whole(17.1) * TAU).sin();
-            let whine = (t * whole(1870.0) * TAU).sin() * 0.05 + (t * whole(2940.0) * TAU).sin() * 0.028 + (t * whole(935.0) * TAU).sin() * 0.03;
-            *x = (deep[i] * 3.6 + roar[i] * 1.5) * flutter + hiss[i] * 0.5 + whine;
-        }
-    } else {
-        let heavy = sfx == Sfx::RotorHeavy;
-        // Blades a second, how sharp each slap is, how low.
-        let (rate, tau, low) = if heavy { (11.0, 0.03, 68.0) } else { (23.0, 0.014, 112.0) };
-        let (rush, thud) = (filtered(Biquad::bandpass(if heavy { 480.0 } else { 900.0 }, 0.7)), filtered(Biquad::lowpass(low * 3.2)));
-        for (i, x) in out.iter_mut().enumerate() {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            let blade = (t * rate).fract() / rate;
-            // One blade of every four slaps a little harder.
-            let hard = if ((t * rate) as usize).is_multiple_of(4) { 1.0 } else { 0.86 };
-            let edge = (blade / 0.003).min(1.0);
-            let slap = edge * (-blade / tau).exp() * hard;
-            let swish = 0.5 + 0.5 * ((t * rate + 0.6) * TAU).cos();
-            let whine = (t * whole(if heavy { 1140.0 } else { 1660.0 }) * TAU).sin() * 0.035 + (t * whole(if heavy { 2280.0 } else { 3320.0 }) * TAU).sin() * 0.016;
-            *x = slap * ((blade * low * TAU).sin() * 1.3 + thud[i] * 2.4) + rush[i] * (0.3 + 0.75 * swish) * 0.7 + whine;
-        }
-    }
-    let peak = out.iter().fold(0.01f32, |m, x| m.max(x.abs()));
-    out.iter().map(|x| (x / peak * 1.4).tanh() * 0.85).collect()
 }
 
 /// 16-bit mono WAV file bytes.

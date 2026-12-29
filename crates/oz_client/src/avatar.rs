@@ -23,6 +23,9 @@ const THIGH: f32 = 0.42;
 /// Knee to ankle, and ankle to the sole of the foot.
 const CALF: f32 = 0.4;
 const ANKLE: f32 = 0.08;
+/// Whoever gets out of something faster than this (m/s) has to roll with it, for so long.
+const BAIL: f32 = 4.5;
+const TUMBLE: f32 = 0.8;
 /// Shoulder to elbow and elbow to palm.
 const UPPER_ARM: f32 = 0.34;
 const FOREARM: f32 = 0.36;
@@ -141,6 +144,8 @@ pub struct Climb {
     pub feet: [Vec3; 2],
     pub lean: f32,
     pub hips: Vec3,
+    /// How far the knees point out to the sides.
+    pub splay: f32,
 }
 
 /// Joint handles and animation state for one robot.
@@ -154,6 +159,8 @@ pub struct Rig {
     pub(crate) board: Option<crate::war::board::Boarding>,
     /// How long it has hung under a parachute (0: not at all), and has been falling like one.
     pub(crate) chute: f32,
+    /// How long since they threw themselves out of something moving, and which way it went.
+    pub(crate) bail: (f32, Vec3),
     /// The last foothold heard.
     heard: usize,
     fallen: f32,
@@ -553,6 +560,7 @@ pub fn spawn_robot(commands: &mut Commands, art: &Art, parts: &RobotParts, root:
         board: None,
         chute: 0.0,
         heard: 0,
+        bail: (9.0, Vec3::ZERO),
         fallen: 0.0,
         stood: (Vec3::ZERO, 9.0),
         crewed: 0.0,
@@ -802,7 +810,15 @@ fn pose_players(
     (state, content): (Res<MatchState>, Res<oz_sim::session::Content>),
     machines: Query<(&oz_sim::war::vehicle::VehicleBody, &Transform, Option<&crate::war::Machine>), Without<PlayerRobot>>,
     mut slow: Local<Option<f32>>,
+    killcam: Res<crate::killcam::KillCam>,
 ) {
+    if killcam.playing() {
+        // (Out of sight, and the vehicles are where they were a while ago: see `killcam`.)
+        for (mut rig, ..) in &mut robots {
+            rig.last_pos = Vec3::NAN;
+        }
+        return;
+    }
     let slow = *slow.get_or_insert_with(|| std::env::var("OPNIX_BOARD").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0));
     let dt = time.delta_secs().max(1e-4);
     for (mut rig, mut pose, transform, player, input, health, local, mover) in &mut robots {
@@ -854,6 +870,8 @@ fn pose_players(
             let (from, alive) = (std::mem::replace(&mut rig.ride, sat), health.alive());
             // (The seat may be known a moment before or after the body is moved there.)
             let before = if rig.stood.1 < 0.25 { rig.stood.0 } else { transform.translation - moved };
+            // Somebody halfway in (or out) turns round where they are.
+            let midway = rig.board.take();
             rig.board = match (from, sat) {
                 (None, Some((id, seat))) => Some((id, seat, before, true)),
                 (Some((id, seat)), None) => Some((id, seat, transform.translation, false)),
@@ -869,8 +887,21 @@ fn pose_players(
                     // (Developer pictures: put straight into it from the other side of the map.)
                     feet = Vec3::new(-body.kind.spec().half.x - 1.3, 0.0, 1.0);
                 }
+                if !into && !body.aloft && body.speed.abs() > BAIL {
+                    rig.bail = (0.0, Quat::from_rotation_y(body.yaw) * Vec3::NEG_Z * body.speed.signum());
+                    return None;
+                }
+                if let Some(back) = midway.filter(|b| !b.shift && (b.vehicle, b.seat, b.into) == (id, seat, !into)).filter(|_| body.hp > 0.0).and_then(|b| b.back(body.kind.spec().seats[seat].shut, feet)) {
+                    return Some(back);
+                }
                 (body.hp > 0.0 && grounded && feet.length() < 12.0).then(|| crate::war::board::Boarding::new(id, body.kind, seat, body.turret - body.yaw, feet, into))
             });
+            // From seat to seat: hand over hand, where there is anything to see of it.
+            if let (Some((id, a)), Some((to, b)), true) = (from, sat, alive)
+                && id == to
+            {
+                rig.board = hull(id).and_then(|(body, ..)| crate::war::board::Boarding::shift(id, body.kind, a, b));
+            }
             (rig.hop, rig.hopping) = (Vec3::ZERO, if alive && rig.board.is_none() { 0.0 } else { 9.0 });
         }
         let first = rig.hopping == 0.0;
@@ -948,7 +979,7 @@ fn pose_players(
                     pose.hop = from_here(hold.hips) - back * turn * hips;
                     pose.frame = Some(back * turn);
                     pose.hands = Some(hold.hands.map(from_here));
-                    pose.climb = Some(Climb { feet: hold.feet.map(from_here), lean: hold.lean, hips });
+                    pose.climb = Some(Climb { feet: hold.feet.map(from_here), lean: hold.lean, hips, splay: hold.splay });
                     (pose.speed, pose.strafe, pose.unarmed, pose.slung, pose.airborne) = (0.0, 0.0, false, true, false);
                     // Boots on steel, hold after hold.
                     boot = Some((hold.step, place.transform_point(hold.hips)));
@@ -969,6 +1000,22 @@ fn pose_players(
             rig.heard = step;
             sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, Some(at)).quiet(0.8));
         }
+        // Out of something moving: over the shoulder, knees in, and up again running.
+        rig.bail.0 += dt.min(0.05);
+        if rig.bail.0 < TUMBLE && health.alive() && ride.is_none() {
+            let k = rig.bail.0 / TUMBLE;
+            let along = world_from.inverse() * rig.bail.1;
+            let over = Quat::from_axis_angle(Vec3::Y.cross(along).normalize_or(Vec3::NEG_X), TAU * crate::war::board::ease(((k - 0.08) / 0.84).clamp(0.0, 1.0)));
+            // Tight in the middle of it, stretched out at both ends.
+            let tuck = (k * PI).sin().clamp(0.0, 1.0).sqrt();
+            let middle = pose.hop + Vec3::Y * (0.9 - 0.45 * tuck);
+            pose.frame = Some(over);
+            pose.hop = middle - over * crate::war::board::STOOD;
+            let from = |p: Vec3| middle + over * p;
+            pose.climb = Some(Climb { feet: [-1.0f32, 1.0].map(|s| from(Vec3::new(s * 0.13, -0.88 + 0.5 * tuck, -0.34 * tuck + s * 0.06))), lean: 0.95 * tuck, hips: crate::war::board::STOOD, splay: 0.0 });
+            pose.hands = Some([-1.0f32, 1.0].map(|s| from(Vec3::new(s * (0.32 - 0.08 * tuck), 0.05 - 0.1 * tuck, -0.2 - 0.25 * tuck))));
+            (pose.slung, pose.airborne, pose.seated, pose.unarmed) = (true, false, 0, false);
+        }
         if rig.chute > 0.0 && !pose.aiming && !pose.reloading && rig.angry <= 0.0 {
             // Hands up on the risers, legs swinging.
             let t = rig.chute;
@@ -976,7 +1023,7 @@ fn pose_players(
             pose.frame = Some(Quat::from_rotation_z(swing * 0.7) * Quat::from_rotation_x((t * 1.1).cos() * 0.05));
             pose.hands = Some([Vec3::new(-0.25, 2.0, -0.1), Vec3::new(0.25, 2.0, -0.1)]);
             let foot = |side: f32| Vec3::new(side * 0.12 - swing, 0.1 + 0.05 * side * (t * 2.3).sin(), 0.12 + 0.12 * (t * 2.3 + side).sin());
-            pose.climb = Some(Climb { feet: [foot(-1.0), foot(1.0)], lean: -0.08, hips: crate::war::board::STOOD });
+            pose.climb = Some(Climb { feet: [foot(-1.0), foot(1.0)], lean: -0.08, hips: crate::war::board::STOOD, splay: 0.0 });
             (pose.slung, pose.airborne, pose.seated) = (true, false, 2);
         }
         let gun = content.weapons.get(input.weapon as usize);
@@ -1412,7 +1459,7 @@ pub fn animate_rigs(time: Res<Time>, mut trace: Local<Option<bool>>, mut rigs: Q
                 for side in 0..2 {
                     let joint = Vec3::new(if side == 0 { -0.12 } else { 0.12 }, -0.02, 0.0);
                     let sole = back.transform_point3(climb.feet[side]) + Vec3::Y * ANKLE;
-                    let [thigh, shin, foot] = leg(sole - joint, Quat::IDENTITY);
+                    let [thigh, shin, foot] = splayed(sole - joint, if side == 0 { climb.splay } else { -climb.splay });
                     set(&mut transforms, rig.thighs[side], joint, thigh, crewed);
                     set(&mut transforms, rig.shins[side], Vec3::new(0.0, -THIGH, 0.0), shin, crewed);
                     set(&mut transforms, rig.feet[side], Vec3::new(0.0, -CALF, 0.0), foot, crewed);
@@ -1555,6 +1602,20 @@ fn leg(ankle: Vec3, foot: Quat) -> [Quat; 3] {
     let thigh = Quat::from_rotation_x(ahead) * Quat::from_rotation_z(side) * Quat::from_rotation_x(root);
     let shin = Quat::from_rotation_x(-joint);
     [thigh, shin, (thigh * shin).inverse() * foot]
+}
+
+/// The same, flat-footed, with the knee swung this far round to the left.
+fn splayed(ankle: Vec3, splay: f32) -> [Quat; 3] {
+    let [thigh, shin, _] = leg(ankle, Quat::IDENTITY);
+    let thigh = Quat::from_axis_angle(-ankle.normalize_or(Vec3::NEG_Y), splay) * thigh;
+    [thigh, shin, (thigh * shin).inverse() * Quat::from_rotation_y(splay * 0.5)]
+}
+
+/// Where the knee of a leg from `hip` to `ankle` is, on somebody turned like `frame`.
+#[cfg(test)]
+pub(crate) fn knee(hip: Vec3, ankle: Vec3, frame: Quat, splay: f32) -> Vec3 {
+    let [thigh, ..] = splayed(frame.inverse() * (ankle - hip), splay);
+    hip + frame * thigh * Vec3::new(0.0, -THIGH, 0.0)
 }
 
 /// Upper arm and forearm, placed so the palm is at `hand` with the elbow toward `elbow`.

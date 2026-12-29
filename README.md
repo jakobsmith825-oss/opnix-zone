@@ -655,6 +655,9 @@ joint eases toward them, so one state flows into the next.
 * **Getting into vehicles**: hands and feet go from hold to hold on the
   vehicle itself, wherever it stands or drives (`war/board.rs`); hatches,
   canopies, doors and ladders open for whoever is on their way.
+* **Kill cams** wind the vehicles back too: you see your end from the seat it
+  came from, or from beside the sentry gun or drone that did it, with the
+  shots and blasts of the moment and the crew at their guns.
 
 * **Hits** knock husks the way the shot was going. Husk strides are timed
   to their speed so feet don't skate; crawlers and limpers scrape along the

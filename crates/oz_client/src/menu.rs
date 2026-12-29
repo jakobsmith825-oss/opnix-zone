@@ -531,7 +531,7 @@ fn apply_settings(
             if settings.occlusion {
                 commands.entity(entity).insert(crate::lighting::occlusion());
             } else {
-                commands.entity(entity).remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::prepass::DepthPrepass, bevy::core_pipeline::prepass::NormalPrepass)>();
+                commands.entity(entity).remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::prepass::NormalPrepass)>();
             }
         }
         if settings.antialias {

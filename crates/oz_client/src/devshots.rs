@@ -24,7 +24,8 @@
 //!   every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
 //!   you start in one; `wreck`: the vehicle nearest you
 //!   is badly hurt after ten seconds; `burn`: another burns out; `die`: you do; `drop`: you fall
-//!   from high up (`OPNIX_CREW` looks at you under your parachute too).
+//!   from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
+//!   you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
 //! * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
 //!   speed.
 
@@ -86,9 +87,9 @@ impl Plugin for DevShotsPlugin {
     }
 }
 
-fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>) {
+fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut me: Query<(&mut Player, &mut Transform, &PlayerInput, &mut Health), With<LocalPlayer>>, mut clock: Local<f32>, mut fx: EventWriter<FxEvent>, mut commands: Commands) {
     use oz_sim::war::{WORKS, Work, vehicle::ahead};
-    let Ok((me, mut at, input, mut health)) = me.single_mut() else { return };
+    let Ok((mut me, mut at, input, mut health)) = me.single_mut() else { return };
     if state.phase != Phase::Live {
         return;
     }
@@ -133,6 +134,50 @@ fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut m
             }
             // High up, with nothing under your feet.
             "drop" if at_time(1.6) => at.translation.y += 130.0,
+            // Hit by something that is nowhere near.
+            "bySky" => {
+                if at_time(6.0) {
+                    let by = state.roster.iter().find(|r| r.team != me.team).map(|r| (r.name.clone(), r.team, r.id));
+                    fx.write(FxEvent::Explosion { at: at.translation + Vec3::X, radius: 6.0 });
+                    me.last_hit = oz_sim::player::part::BLAST;
+                    if let Some((name, team, id)) = by {
+                        oz_sim::player::damage_player(&mut health, &mut me, 500.0, Some((&name, team, id)), &mut state, &mut fx);
+                    }
+                }
+            }
+            "bySentry" if at_time(2.0) => {
+                let by = state.roster.iter().find(|r| r.team != me.team).map_or(1, |r| r.id);
+                let p = at.translation + Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z * 22.0;
+                health.hp = 60.0;
+                commands.spawn((
+                    MatchEntity,
+                    oz_sim::killstreak::Sentry { owner: by, team: 1 - me.team, life: 40.0, cooldown: 3.0 },
+                    oz_sim::killstreak::Aircraft { look: oz_core::content::ShotLook::Sentry, hp: 300.0, team: 1 - me.team, owner: by, radius: 0.8, hit_by: None },
+                    Transform::from_translation(map.ground(p.x, p.z) + Vec3::Y * 0.55),
+                ));
+            }
+            _ if what.starts_with("by") && *clock > 1.5 && health.alive() => {
+                let name = &what[2..];
+                let (name, seat) = name.split_at(name.find(|c: char| c.is_ascii_digit()).unwrap_or(name.len()));
+                let team = me.team;
+                let by = state.roster.iter().find(|r| r.team != team).map(|r| r.id);
+                health.hp = health.hp.min(20.0);
+                me.protect = 0.0;
+                let spot = at.translation + Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z * 45.0;
+                if let (Some(by), Some(v)) = (by, state.war.vehicles.iter_mut().find(|v| v.team != me.team && format!("{:?}", v.kind) == name)) {
+                    if at_time(1.7) {
+                        (v.pos, v.yaw, v.turret) = (map.ground(spot.x, spot.z), input.yaw + 2.6, input.yaw + 2.6);
+                        if v.kind.flies() {
+                            (v.aloft, v.power, v.pos.y) = (true, 1.0, v.pos.y + 18.0);
+                        }
+                    }
+                    v.seats = [oz_sim::war::vehicle::EMPTY; oz_sim::war::vehicle::SEATS];
+                    v.seats[seat.parse().unwrap_or(0)] = by;
+                    if at_time(9.0) {
+                        oz_sim::player::damage_player(&mut health, &mut me, 500.0, Some(("BOT", 1 - team, by)), &mut state, &mut fx);
+                    }
+                }
+            }
             "die" if at_time(6.0) => health.hp = 0.0,
             "hurt" if at_time(14.0) => state.war.vehicles.iter_mut().filter(|v| v.team == me.team).for_each(|v| v.hp *= 0.3),
             _ if what.starts_with(char::is_uppercase) && *clock > 1.5 && *clock < 4.0 && state.war.seat(me.id).is_none() => {
@@ -798,8 +843,8 @@ fn crew_view(
     mut since: Local<f32>,
 ) {
     let seated = riding.seat.and_then(|(id, seat, ..)| bodies.iter().find(|(b, _)| b.id == id).map(|(b, t)| (b, t, seat)));
-    // (Or beside you, under a parachute.)
-    let hanging = jumper.single().ok().filter(|(_, rig)| rig.chute > 0.0);
+    // (Or beside you, under a parachute or getting out.)
+    let hanging = jumper.single().ok().filter(|(_, rig)| rig.chute > 0.0 || rig.board.is_some() || rig.bail.0 < 1.5);
     let Some((yaw, to)) = seated.map(|(b, t, _)| (b.yaw, b.seat(t, riding.seat.map_or(0, |s| s.2)) + Vec3::Y * 0.9)).or(hanging.map(|(t, _)| (t.rotation.to_euler(EulerRot::YXZ).0, t.translation + Vec3::Y * 2.6))) else { return };
     let Ok(mut camera) = cameras.single_mut() else { return };
     let views = std::env::var("OPNIX_CREW").unwrap_or_default();

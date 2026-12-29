@@ -150,7 +150,7 @@ fn spawn_effects(
     particles: Query<(), With<Particle>>,
     cameras: Query<&Transform, With<WorldCamera>>,
     (role, mut death, statics, bodies, map, rules): (Res<NetRole>, ResMut<DeathInfo>, Res<Statics>, Query<(&Player, &Transform)>, Res<Map>, Res<oz_sim::prelude::Rules>),
-    (rigs, joints): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>),
+    (rigs, joints, cam, mut past): (Query<(&crate::avatar::Rig, &Player)>, Query<&GlobalTransform>, Res<crate::killcam::KillCam>, EventReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
     recent: Res<crate::actors::RecentBolts>,
 ) {
@@ -164,7 +164,7 @@ fn spawn_effects(
     let mut fx = Spawner { commands: &mut commands, art: &art, rng, budget: MAX_PARTICLES.saturating_sub(particles.iter().len()) };
     let mut hit = 0;
     let mut blasts_here: Vec<(Vec3, f32)> = Vec::new();
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0).filter(|e| matches!(e, FxEvent::Explosion { .. }))) {
         match event {
             FxEvent::Shot { by, local, .. } if *role == NetRole::Client && *by == me && !*local => {
                 // Our own shot, already shown when we predicted it.

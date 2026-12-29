@@ -393,7 +393,7 @@ fn react(
     local: Query<&Player, With<LocalPlayer>>,
     bodies: Query<(&Player, &Transform, &Health)>,
     cameras: Query<&Transform, With<WorldCamera>>,
-    (rigs, joints, bits, flares): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>),
+    (rigs, joints, bits, flares, cam, mut past): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>, Res<crate::killcam::KillCam>, EventReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
 ) {
     let Some(mats) = mats else { return };
@@ -414,7 +414,7 @@ fn react(
     punch.xp_age += dt;
     // The Hurt that comes right before a HitMarker names who was hit.
     let mut last_hurt: Option<u8> = None;
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0).filter(|e| matches!(e, FxEvent::Explosion { .. }))) {
         match event {
             FxEvent::Shot { by, from, to, beam, muzzle_flash, local: predicted, .. } => {
                 let dir = (*to - *from).normalize_or(Vec3::NEG_Z);

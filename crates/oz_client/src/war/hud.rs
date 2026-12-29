@@ -265,14 +265,15 @@ fn gunsight(
     look: Query<&PlayerInput, With<LocalPlayer>>,
     camera: Query<(&Camera, &Transform), With<WorldCamera>>,
     mut ring: Query<(&Bit, &mut Node, &mut Visibility)>,
+    killcam: Res<crate::killcam::KillCam>,
 ) {
     let Ok((camera, eye)) = camera.single() else { return };
     let spot = riding
         .seat
-        .filter(|(_, kind, seat)| *screen == Screen::None && (kind.spec().seats[*seat].gun.fixed() || kind.spec().turret == *seat && matches!(kind.spec().seats[*seat].gun, Gun::Cannon(..) | Gun::Autocannon)))
+        .filter(|(_, kind, seat)| (*screen == Screen::None || killcam.playing()) && (kind.spec().seats[*seat].gun.fixed() || kind.spec().turret == *seat && matches!(kind.spec().seats[*seat].gun, Gun::Cannon(..) | Gun::Autocannon)))
         .and_then(|(id, _, seat)| {
             let (body, place) = bodies.iter().find(|(b, _)| b.id == id)?;
-            let (yaw, pitch) = if body.kind.spec().seats[seat].gun.fixed() { oz_sim::war::air::fixed_aim(body.kind, body.yaw, body.nose, look.single().map_or(0.0, |i| i.pitch)) } else { (body.turret, body.pitch) };
+            let (yaw, pitch) = if body.kind.spec().seats[seat].gun.fixed() { oz_sim::war::air::fixed_aim(body.kind, body.yaw, body.nose, killcam.pov.map(|p| p.pitch).or(look.single().ok().map(|i| i.pitch)).unwrap_or(0.0)) } else { (body.turret, body.pitch) };
             let muzzle = body.muzzle(place, seat, yaw, pitch);
             let along = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z;
             let far = map.raycast(muzzle, along, 400.0);

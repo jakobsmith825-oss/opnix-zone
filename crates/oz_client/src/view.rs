@@ -227,7 +227,7 @@ impl Plugin for ViewPlugin {
             .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
             .add_systems(Startup, setup_presentation)
             .add_systems(Update, resize_target)
-            .add_systems(Update, (crate::war::note_seat, crate::war::follow_wheel.run_if(oz_sim::war::battle), follow_player, crate::war::ride_camera, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (crate::war::note_seat, crate::war::follow_wheel.run_if(oz_sim::war::battle), follow_player, crate::war::ride_camera, crate::killcam::watch_camera, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -417,6 +417,9 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
             Skybox { image: sky.day.clone(), brightness: 1000.0, ..default() },
             Transform::from_xyz(0.0, 30.0, 0.0),
         ))
+        // What is nearest is found first, and only that is lit: on a wide screen most of a frame's
+        // time went on ground and walls behind other things.
+        .insert(bevy::core_pipeline::prepass::DepthPrepass)
         .with_children(|camera| {
             camera.spawn((GunRoot, Transform::from_translation(GUN_POS).with_scale(Vec3::splat(GUN_SCALE)), Visibility::Inherited));
             camera.spawn((ThrowArm, Transform::from_xyz(-0.3, -0.6, -0.4), Visibility::Hidden)).with_children(|hand| {
@@ -1092,6 +1095,7 @@ fn viewmodel(
     // A kill cam replay holds the killer's gun, from the recording.
     let base = players.iter().find(|(.., local)| *local).zip(me.single().ok());
     let replay = killcam.pov.as_ref().zip(base).map(|(pov, ((arsenal, ..), me))| pov.stand_in(arsenal, me));
+    let outside = killcam.pov.is_some_and(|pov| pov.watch.is_some());
     let pick = match &replay {
         Some((_, i, a, m, h, _)) => Some((a, h, m, i, false)),
         None => subject.0.and_then(|e| players.get(e).ok()).or_else(|| players.iter().find(|(.., local)| *local)),
@@ -1139,7 +1143,7 @@ fn viewmodel(
     }
 
     // A magnified scope fills the view: hide the gun behind the overlay.
-    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
+    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !outside && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
     let t = time.elapsed_secs();
     let walking = view.stride;
 

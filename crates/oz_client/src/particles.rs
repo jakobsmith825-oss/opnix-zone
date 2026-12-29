@@ -161,11 +161,11 @@ pub(crate) fn tinted(base: Emitter, paint: Paint) -> Emitter {
     Emitter { color: (born, dies), ..base }
 }
 
-fn from_events(mut events: EventReader<FxEvent>, mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
+fn from_events(mut events: EventReader<FxEvent>, (cam, mut past): (Res<crate::killcam::KillCam>, EventReader<crate::killcam::Past>), mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
     let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
     let floor = |at: Vec3| Some(map.height(at.x, at.z).max(map.horde.as_ref().map_or(f32::MIN, |l| l.ground)).min(at.y));
     let p = &mut sparks.0;
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0)) {
         match event {
             FxEvent::Explosion { at, radius } => {
                 let scale = (radius / 4.0).clamp(0.4, 2.5);
