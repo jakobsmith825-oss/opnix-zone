@@ -249,7 +249,8 @@ pub struct Rig {
     idle: f32,
     focus: Vec3,
     reach: f32,
-    cuts: Option<u32>,
+    /// Whom it follows, and how often that one had been put somewhere else.
+    cuts: Option<(Entity, u32)>,
     pub shake: f32,
     fov: f32,
     up: f32,
@@ -264,6 +265,32 @@ pub struct Rig {
 }
 
 impl Rig {
+    /// Cuts to a marble that is new, or somewhere else at once: behind it, looking the way it is
+    /// to go. True if it did.
+    fn aim(&mut self, entity: Entity, racer: &Racer, settings: &Settings) -> bool {
+        let now = Some((entity, racer.run.cuts));
+        if self.cuts == now {
+            return false;
+        }
+        let new = self.cuts.is_none_or(|c| c.0 != entity);
+        self.cuts = now;
+        let v = racer.run.vel;
+        let still = v.xz().length() < 2.0;
+        self.yaw = if still { racer.run.facing as f32 * FRAC_PI_2 } else { (-v.x).atan2(-v.z) };
+        self.focus = racer.run.pos;
+        self.reach = 0.0;
+        // Whatever it was in the middle of is over.
+        (self.owed, self.sweep, self.lean, self.up) = (0.0, Vec2::ZERO, 0.0, 0.0);
+        if new || still {
+            self.pitch = 0.4 * settings.camera_height;
+            self.idle = 9.0;
+        }
+        if new {
+            (self.shake, self.punch, self.dip, self.fov) = (0.0, 0.0, 0.0, 0.0);
+        }
+        true
+    }
+
     pub fn kick(&mut self, k: f32) {
         self.punch = self.punch.max(k);
     }
@@ -289,7 +316,7 @@ impl Plugin for RacePlugin {
             .init_resource::<Scene>()
             .init_resource::<crate::endless::Trek>()
             .add_event::<Launch>()
-            .add_systems(Update, (launch, steer, tick, crate::endless::go, react, haunt, follow, seats, crate::endless::dark).chain().in_set(Racing));
+            .add_systems(Update, (launch, face, steer, tick, crate::endless::go, react, haunt, follow, seats, crate::endless::dark).chain().in_set(Racing));
     }
 }
 
@@ -380,7 +407,7 @@ fn launch(
         racer.run.nature = nature(design);
         line_up(&mut racer, seat, order.players.len());
         if let Some((at, facing)) = run.from {
-            (racer.run.pos, racer.run.facing) = (at + Vec3::Y, facing);
+            (racer.run.pos, racer.run.facing, racer.run.home) = (at + Vec3::Y, facing, (at, facing));
         }
         racer.was = (racer.run.pos, racer.run.rot);
         if demo {
@@ -398,8 +425,8 @@ fn launch(
             tracks.push((track, look(run.level.world).ui));
         }
         if settings.house_ghost
-            && let Source::Campaign(i) = run.source
-            && let Some(track) = house(i)
+            && matches!(run.source, Source::Campaign(_) | Source::Bonus(_))
+            && let Some(track) = house(&run.level)
         {
             tracks.push((track, GOLD));
         }
@@ -421,11 +448,16 @@ pub fn handling_of(settings: &Settings) -> u8 {
     if nature == (Nature { role: nature.role, about: nature.about, ..PLAIN }) { 0 } else { settings.handling }
 }
 
-/// The run that set the platinum time.
-fn house(index: usize) -> Option<Vec<Vec3>> {
-    let entry = &campaign::all()[index];
-    let course = Course::new(&entry.level);
-    let (drove, _) = crate::pilot::best(&course, &entry.route)?;
+/// The run that set the platinum time; kept, so starting over does not work it out again.
+fn house(level: &Level) -> Option<Vec<Vec3>> {
+    static KEPT: std::sync::Mutex<Option<(String, Vec<Vec3>)>> = std::sync::Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, track)) = kept.as_ref().filter(|k| k.0 == level.name) {
+        return Some(track.clone());
+    }
+    let entry = campaign::all().iter().chain(campaign::bonus()).find(|e| e.level.name == level.name)?;
+    let (drove, _) = crate::pilot::best(&Course::new(&entry.level), &entry.route)?;
+    *kept = Some((level.name.clone(), drove.track.clone()));
     Some(drove.track)
 }
 
@@ -438,7 +470,9 @@ pub fn demo_pilot(level: &Level) -> Option<Pilot<'static>> {
 pub fn line_up(racer: &mut Racer, seat: usize, of: usize) {
     if of > 1 {
         let side = crate::level::turn(racer.run.facing) * Vec3::X;
-        racer.run.pos += side * (seat as f32 - (of - 1) as f32 * 0.5) * 1.15;
+        let step = side * (seat as f32 - (of - 1) as f32 * 0.5) * 1.15;
+        racer.run.pos += step;
+        racer.run.home.0 += step;
     }
     racer.was = (racer.run.pos, racer.run.rot);
 }
@@ -450,6 +484,18 @@ fn learn(profile: &mut Profile, play: &Play, has_power: bool, dt: f32, spent: &m
     for (what, done) in [("did-roll", spent[0] > 1.2), ("did-look", spent[1] > 1.2), ("did-jump", play.jump), ("did-power", play.power && has_power), ("did-checkpoint", play.checkpoint), ("did-restart", play.restart)] {
         if done && !profile.seen.iter().any(|s| s == what) {
             profile.seen.push(what.into());
+        }
+    }
+}
+
+/// Turns the cameras to marbles just put down, before anyone steers by them.
+fn face(racers: Query<(Entity, &Racer)>, mut rigs: Query<&mut Rig>, settings: Res<Settings>, scene: Res<Scene>) {
+    if *scene == Scene::Edit {
+        return;
+    }
+    for mut rig in &mut rigs {
+        if let Some((e, racer)) = racers.iter().find(|(_, r)| r.seat == Some(rig.seat)) {
+            rig.aim(e, racer, &settings);
         }
     }
 }
@@ -540,7 +586,9 @@ fn steer(
         if run.phase == Phase::Ready && moving {
             run.phase = Phase::Going;
         }
-        if racer.run.finished.is_some() {
+        // (Home already? Again at once, without waiting for the results.)
+        let again_now = play.restart && matches!(run.phase, Phase::Done(_)) && !matches!(run.source, Source::Marathon { .. });
+        if racer.run.finished.is_some() && !again_now {
             continue;
         }
         if (play.restart || settings.hardcore && !matches!(run.source, Source::Endless(_)) && racer.run.falls > 0 && racer.run.finished.is_none()) && !several {
@@ -836,6 +884,8 @@ fn react(
                         profile.falls += 1;
                     }
                     racer.flash(BAD, 0.6);
+                    // (Falling off is not a jump to be proud of.)
+                    (racer.air, racer.drop, racer.chain) = (0.0, 0.0, (0, 0.0));
                     buzz = (0.5, 0.22);
                 }
                 Happened::Boost => {
@@ -996,8 +1046,9 @@ fn react(
             if racer.run.finished.is_some() || racer.run.falls > 2 {
                 let level = &course.level;
                 let nature = racer.run.nature;
+                let cuts = racer.run.cuts + 1;
                 racer.run = Runner::new(&course);
-                racer.run.nature = nature;
+                (racer.run.nature, racer.run.cuts) = (nature, cuts);
                 racer.was = (racer.run.pos, racer.run.rot);
                 racer.pilot = demo_pilot(level);
             }
@@ -1013,7 +1064,11 @@ fn nearest(course: &Course, kind: crate::level::Kind, pos: Vec3) -> Option<usize
 }
 
 fn finish(run: &mut Run, profile: &mut Profile, racer: &mut Racer, seat: usize, ms: u32) {
-    if !run.solo() || run.from.is_some() {
+    if run.solo() && run.from.is_some() {
+        racer.say("FINISH", GOOD, 3.0);
+        return;
+    }
+    if !run.solo() {
         let place = run.places.len();
         racer.say(if place == 1 { "FIRST!".into() } else { format!("{place}. PLACE") }, if place == 1 { GOLD } else { Vec3::ONE }, 4.0);
         return;
@@ -1068,7 +1123,7 @@ fn follow(
     scene: Res<Scene>,
     run: Res<Run>,
     settings: Res<Settings>,
-    racers: Query<(&Racer, &Transform), Without<Rig>>,
+    racers: Query<(Entity, &Racer, &Transform), Without<Rig>>,
     mut rigs: Query<(&mut Rig, &mut Transform, &mut Projection)>,
     garage: Res<crate::menus::Pages>,
 ) {
@@ -1083,21 +1138,12 @@ fn follow(
             *at = view;
             continue;
         }
-        let Some((racer, body)) = racers.iter().find(|(r, _)| r.seat == Some(rig.seat)) else { continue };
+        let Some((entity, racer, body)) = racers.iter().find(|(_, r, _)| r.seat == Some(rig.seat)) else { continue };
         let me = &racer.run;
         let pos = body.translation;
         let flat = Vec3::new(me.vel.x, 0.0, me.vel.z);
         let speed = me.vel.length();
-        if rig.cuts != Some(me.cuts) {
-            let first = rig.cuts.is_none();
-            rig.cuts = Some(me.cuts);
-            rig.yaw = me.facing as f32 * FRAC_PI_2;
-            rig.focus = pos;
-            rig.reach = 0.0;
-            if first {
-                rig.pitch = 0.42;
-            }
-        }
+        rig.aim(entity, racer, &settings);
         // Leans into a turn, a little.
         let bend = racer.drive.dir.perp_dot(Vec2::new(flat.x, flat.z).normalize_or_zero());
         let lean = if me.on_ground && settings.juice > 0.0 { bend * (speed / 24.0).min(1.0) * 0.032 * settings.juice } else { 0.0 };
@@ -1138,7 +1184,9 @@ fn follow(
         let back = turn * Vec3::Z;
         let want = (3.7 + (speed * 0.045).min(1.6)) * settings.camera_distance * if done > 0.0 { 0.75 } else { 1.0 };
         let eye = rig.focus + Vec3::Y * 0.75;
-        let clear = stage.course.ray(eye, back, want + 0.4).map_or(want, |d| (d - 0.35).max(0.9));
+        let wall = stage.course.ray(eye, back, want + 0.4);
+        let wall = stage.course.ray_moving(&stage.world, stage.time, eye, back, wall.unwrap_or(want + 0.4)).or(wall);
+        let clear = wall.map_or(want, |d| (d - 0.35).max(0.9));
         // In at once, out gently.
         rig.reach = if rig.reach == 0.0 || clear < rig.reach { clear } else { rig.reach + (clear - rig.reach) * (1.0 - (-dt * 4.0).exp()) };
         rig.shake = (rig.shake - dt * 1.8).max(0.0);

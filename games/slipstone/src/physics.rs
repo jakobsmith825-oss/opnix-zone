@@ -177,6 +177,8 @@ pub struct Runner {
     pub rot: Quat,
     /// The way the camera should face after a (re)spawn, quarter turns.
     pub facing: u8,
+    /// Where it began, to come back to before the first checkpoint: the floor there, and which way.
+    pub home: (Vec3, u8),
     /// Counts spawns and warps, so the camera and trails know to cut.
     pub cuts: u32,
     pub normal: Vec3,
@@ -421,6 +423,33 @@ impl Course {
                 out.push(Contact { depth, normal: pose.rotation * normal, velocity, skin, moving: Some(i) });
             }
         }
+    }
+
+    /// The same for what moves and is big enough to hide the marble.
+    pub fn ray_moving(&self, world: &World, time: f32, from: Vec3, dir: Vec3, far: f32) -> Option<f32> {
+        let mut best = far;
+        for m in &self.moving {
+            let p = &m.piece;
+            if !matches!(p.kind, Kind::Pillar | Kind::Piano | Kind::Gate | Kind::Door | Kind::Lift | Kind::Mover) {
+                continue;
+            }
+            let reach = far + p.m(0).max(p.m(1)) + if matches!(p.kind, Kind::Mover | Kind::Lift) { mover_reach(p).length() } else { p.m(2) + p.m(3) };
+            if p.pos().distance_squared(from) > reach * reach {
+                continue;
+            }
+            for (half, pose) in m.boxes(world, time) {
+                let back = pose.rotation.inverse();
+                let (o, d) = (back * (from - pose.translation), back * dir);
+                let slow = 1.0 / d.map(|c| if c.abs() < 1e-6 { 1e-6 } else { c });
+                let (a, b) = ((-half - o) * slow, (half - o) * slow);
+                let (enter, leave) = (a.min(b).max_element(), a.max(b).min_element());
+                // (From inside there is nothing to see anyway.)
+                if enter > 0.0 && enter < leave && enter < best {
+                    best = enter;
+                }
+            }
+        }
+        (best < far).then_some(best)
     }
 
     /// The first solid thing along a ray, for the camera: distance, if any within `far`.
@@ -725,6 +754,7 @@ impl Runner {
             spin: Vec3::ZERO,
             rot: Quat::IDENTITY,
             facing,
+            home: course.start,
             cuts: 0,
             normal: Vec3::Y,
             on_ground: true,
@@ -775,7 +805,7 @@ impl Runner {
 
     /// Where a restart from the last checkpoint puts the marble.
     pub fn respawn(&mut self, course: &Course) {
-        let (at, facing) = self.check.map_or(course.start, |i| {
+        let (at, facing) = self.check.map_or(self.home, |i| {
             let p = course.piece(i);
             (p.pos(), p.rot)
         });
@@ -794,7 +824,11 @@ impl Runner {
         // Steering: push along the surface we are on.
         let mut dir = Vec3::new(drive.dir.x, 0.0, drive.dir.y).clamp_length_max(1.0);
         if self.finished.is_some() {
+            // Home: it rolls out before the floor does.
             dir = Vec3::ZERO;
+            let k = (-6.0 * DT).exp();
+            self.vel *= Vec3::new(k, 1.0, k);
+            self.spin *= k;
         }
         let push = dir.length();
         if grounded {
@@ -898,6 +932,12 @@ impl Runner {
         let sky = course.floor + course.reach * 2.0 + 150.0;
         self.zapped &= !self.nature.proof;
         if self.pos.y < course.floor || self.pos.y > sky || self.zapped || !self.pos.is_finite() {
+            if self.finished.is_some() {
+                // (Nothing left to lose: it just stays there.)
+                (self.zapped, self.vel, self.spin) = (false, Vec3::ZERO, Vec3::ZERO);
+                self.pos = if before.is_finite() { before } else { course.start.0 };
+                return;
+            }
             if std::mem::take(&mut self.zapped) {
                 events.push(Event::Zapped);
             }

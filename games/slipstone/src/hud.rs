@@ -35,6 +35,8 @@ pub enum Bit {
     TipKey,
     Tip,
     Fps,
+    /// The corner with place and gems.
+    Corner,
 }
 
 impl Bit {
@@ -125,7 +127,7 @@ pub fn show(
                     c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 32.0, INK, true), shade));
                     c.spawn((Node { width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)), BorderRadius::MAX)).with_child((Part(Bit::SpeedBar, seat), Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0)), BorderRadius::MAX));
                 });
-                page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() }).with_children(|c| {
+                page.spawn((Part(Bit::Corner, seat), Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() })).with_children(|c| {
                     c.spawn((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
                     c.spawn((Part(Bit::Gems, seat), text(&faces, "", 24.0, INK, true), shade));
                 });
@@ -152,6 +154,7 @@ pub fn update(
         }
     }
     let accent = look(run.level.world).ui;
+    let crowded = racers.iter().filter(|r| r.seat.is_some()).count() > 1;
     for (Part(bit, seat), words, color, font, mut node, fill) in &mut parts {
         let Some(racer) = racers.iter().find(|r| r.seat == Some(*seat)) else { continue };
         let me = &racer.run;
@@ -165,6 +168,14 @@ pub fn update(
                 if fill.0 != to {
                     fill.0 = to;
                 }
+            }
+            continue;
+        }
+        if *bit == Bit::Corner {
+            // Half a screen has no room for it beside the clock.
+            let top = Val::Px(if crowded { 74.0 * settings.hud_size } else { 20.0 });
+            if node.top != top {
+                node.top = top;
             }
             continue;
         }
@@ -185,7 +196,7 @@ pub fn update(
                 }
                 continue;
             }
-            Bit::Flash | Bit::SpeedBar => continue,
+            Bit::Flash | Bit::SpeedBar | Bit::Corner => continue,
             // What is playing, for a moment after it starts.
             Bit::Song => {
                 let since = speaker.since;

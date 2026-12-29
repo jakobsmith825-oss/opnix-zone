@@ -270,6 +270,11 @@ impl Kit {
         })
     }
 
+    /// Seen through everything in front of it, for handles.
+    pub fn on_top(&mut self, materials: &mut Assets<StandardMaterial>, c: Vec3) -> Handle<StandardMaterial> {
+        self.cached(materials, format!("top{c}"), || StandardMaterial { base_color: color(c), unlit: true, fog_enabled: false, depth_bias: 1.0e8, ..default() })
+    }
+
     pub fn paint(&mut self, materials: &mut Assets<StandardMaterial>, c: Vec3, metal: f32, rough: f32) -> Handle<StandardMaterial> {
         self.cached(materials, format!("paint{c}{metal}{rough}"), || StandardMaterial { base_color: color(c), metallic: metal, perceptual_roughness: rough, ..default() })
     }

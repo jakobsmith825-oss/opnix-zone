@@ -26,6 +26,8 @@ pub struct Script {
     bench: Option<(String, u32, std::time::Instant)>,
     watch: Option<(String, u32, u32)>,
     aerial: bool,
+    /// Frames of mashing left, and the dice for it.
+    monkey: (u32, u32),
 }
 
 pub fn install(app: &mut App) {
@@ -34,11 +36,14 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1) })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
-        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu))
+        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu).before(bevy::ui::UiSystem::Focus))
         .add_systems(PostUpdate, above.before(TransformSystem::TransformPropagate));
 }
+
+/// Keys are being mashed: nothing that leaves the game or this computer.
+pub static MASHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The whole map from the air.
 fn above(script: Res<Script>, stage: Res<crate::stage::Stage>, mut eyes: Query<&mut Transform, With<Camera3d>>) {
@@ -52,6 +57,7 @@ fn above(script: Res<Script>, stage: Res<crate::stage::Stage>, mut eyes: Query<&
 
 fn play(
     mut commands: Commands,
+    (mut mouse, mut motion, mut scroll, mut panes): (ResMut<ButtonInput<MouseButton>>, ResMut<bevy::input::mouse::AccumulatedMouseMotion>, ResMut<bevy::input::mouse::AccumulatedMouseScroll>, Query<&mut Window>),
     mut script: ResMut<Script>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut launch: EventWriter<Launch>,
@@ -73,6 +79,38 @@ fn play(
     script.held.retain(|(_, left)| *left > 0);
     for key in up {
         keys.release(key);
+    }
+    if script.monkey.0 > 0 {
+        script.monkey.0 -= 1;
+        let mut roll = |most: usize| {
+            script.monkey.1 = script.monkey.1.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (script.monkey.1 >> 16) as usize % most
+        };
+        // The mouse too, all over the window.
+        if roll(3) == 0 && let Ok(mut pane) = panes.single_mut() {
+            let size = pane.size();
+            let was = pane.cursor_position().unwrap_or(size * 0.5);
+            let to = if roll(6) == 0 { Vec2::new(roll(1000) as f32, roll(1000) as f32) * 0.001 * size } else { was + Vec2::new(roll(61) as f32 - 30.0, roll(61) as f32 - 30.0) };
+            motion.delta = to - was;
+            pane.set_cursor_position(Some(to.clamp(Vec2::ONE, size - 2.0)));
+        }
+        if roll(6) == 0 {
+            let button = [MouseButton::Left, MouseButton::Left, MouseButton::Right, MouseButton::Middle][roll(4)];
+            if mouse.pressed(button) { mouse.release(button) } else { mouse.press(button) }
+        }
+        if roll(12) == 0 {
+            scroll.delta.y = roll(3) as f32 - 1.0;
+        }
+        if roll(4) == 0 {
+            use KeyCode as K;
+            // (What moves about comes up more than once.)
+            const KEYS: [KeyCode; 42] = [K::ControlLeft, K::AltLeft, K::KeyB, K::KeyG, K::KeyD, K::KeyY, K::PageUp, K::Numpad7, K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight, K::ArrowUp, K::ArrowDown, K::ArrowDown, K::ArrowRight, K::Enter, K::Enter, K::Enter, K::Enter, K::Space, K::Space, K::KeyW, K::KeyW, K::KeyA, K::KeyD, K::KeyS, K::KeyR, K::KeyQ, K::KeyE, K::KeyF, K::KeyT, K::KeyX, K::KeyZ, K::KeyC, K::KeyV, K::Tab, K::Period, K::Comma, K::ShiftLeft, K::Escape, K::Delete];
+            let (key, long) = (KEYS[roll(KEYS.len())], roll(12) as u32 + 1);
+            if !script.held.iter().any(|h| h.0 == key) {
+                keys.press(key);
+                script.held.push((key, long));
+            }
+        }
     }
     if let Some((name, left, n)) = &mut script.watch {
         let (name, at) = (name.clone(), *n);
@@ -126,6 +164,26 @@ fn play(
             } else {
                 error!("no key called {}", word(1));
             }
+        }
+        // `mouse 640 300`: there at once. `press`, `let` a button; `wheel 1`.
+        "mouse" => {
+            if let Ok(mut pane) = panes.single_mut() {
+                let to = Vec2::new(number(1), number(2));
+                motion.delta = to - pane.cursor_position().unwrap_or(to);
+                pane.set_cursor_position(Some(to));
+            }
+            script.wait = 1;
+        }
+        "press" | "let" => {
+            let button = match word(1) { "right" => MouseButton::Right, "middle" => MouseButton::Middle, _ => MouseButton::Left };
+            if word(0) == "press" { mouse.press(button) } else { mouse.release(button) }
+            script.wait = 1;
+        }
+        "wheel" => scroll.delta.y = number(1),
+        "editor" => {
+            let name = word(1).to_string();
+            commands.queue(move |world: &mut World| eprintln!("EDITOR {name}: {}", world.resource::<crate::editor::Editor>().told()));
+            script.wait = 1;
         }
         // The Enter key as text fields hear it.
         "enter" => {
@@ -183,6 +241,22 @@ fn play(
             script.wait = 3;
         }
         // `endless`: a run as the settings have it.
+        // `monkey 60 7`: a minute (at 30 a second) of mashing keys, with dice of 7.
+        "monkey" => {
+            MASHING.store(true, std::sync::atomic::Ordering::Relaxed);
+            script.monkey = (number(1) as u32 * 30, number(2) as u32 + 1);
+            script.wait = number(1) as u32 * 30 + 5;
+        }
+        // Where each camera looks, and where its marble is to go.
+        "eyes" => {
+            let name = word(1).to_string();
+            commands.queue(move |world: &mut World| {
+                let looks: Vec<(usize, f32)> = world.query::<&crate::race::Rig>().iter(world).map(|r| (r.seat, r.yaw.to_degrees())).collect();
+                let ways: Vec<(Option<usize>, u8)> = world.query::<&Racer>().iter(world).map(|r| (r.seat, r.run.facing)).collect();
+                eprintln!("EYES {name}: {looks:.0?} facing {ways:?} on {}", world.resource::<crate::race::Run>().level.name);
+            });
+            script.wait = 1;
+        }
         "aerial" => script.aerial = true,
         "endless" => {
             let order = crate::endless::launch(&settings, Some(crate::endless::Plan { seed: 5, ..crate::endless::Plan::new(&settings) }));

@@ -97,9 +97,9 @@ pub fn photograph(
         let open = Kind::SHELVES[editor.shelf()].1.iter();
         open.chain(Kind::SHELVES.iter().flat_map(|(_, kinds)| kinds.iter())).copied().find(|k| studio.shots.get(&(world, *k)).is_none_or(|s| s.1 <= round))
     });
-    // The very first one was taken before anything was warm: again, soon.
-    let taken = studio.shots.values().map(|s| s.1 as u32).sum::<u32>();
-    let next = if taken == 3 { studio.shots.keys().find(|(w, k)| *w == world && *k == Kind::SHELVES[editor.shelf()].1[0]).map(|(_, k)| *k).or(next) } else { next };
+    // The first ones of a world were taken before anything was warm: again, soon.
+    let taken = studio.shots.iter().filter(|((w, _), _)| *w == world).map(|s| s.1).map(|s| s.1 as u32).sum::<u32>();
+    let next = if taken == 3 || taken == 4 { studio.shots.keys().find(|(w, k)| *w == world && Some(k) == Kind::SHELVES[editor.shelf()].1.get(taken as usize - 3)).map(|(_, k)| *k).or(next) } else { next };
     let Some(kind) = next else { return };
     let p = posed(kind);
     let root = commands.spawn((Transform::from_translation(FAR_AWAY), Visibility::default())).id();
@@ -116,12 +116,14 @@ pub fn photograph(
         Kind::Saw => half = Vec3::new(0.6, 1.0, 3.2),
         _ => {}
     }
-    let image = studio.shots.get(&(world, kind)).map(|s| s.0.clone()).unwrap_or_else(|| {
+    // (Always a new one: once on the graphics card, a camera can no longer be pointed at it.)
+    let image = {
         let mut image = Image::new_fill(Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD);
         image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
         images.add(image)
-    });
-    studio.shots.entry((world, kind)).or_insert((image.clone(), 0)).1 += 1;
+    };
+    let shot = studio.shots.entry((world, kind)).or_insert((image.clone(), 0));
+    *shot = (image.clone(), shot.1 + 1);
     const FOV: f32 = 0.42;
     // Seen from behind and a little to the left, the way you would come at it.
     let from = Vec3::new(-0.62, 0.58, 1.0).normalize();

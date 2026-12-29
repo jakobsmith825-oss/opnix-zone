@@ -219,7 +219,8 @@ impl Plugin for MenuPlugin {
         app.insert_resource(pages)
             .init_resource::<Club>()
             .add_systems(Update, (crate::online::listen, crate::online::follow).chain().before(Racing))
-            .add_systems(Update, (after_race, act, demo, stand, song, draw, ui::slide).chain().after(crate::editor::Editing));
+            .add_systems(Update, hold_mouse.after(crate::editor::Editing))
+            .add_systems(Update, (after_race, lost, act, demo, stand, song, draw, ui::slide).chain().after(crate::editor::Editing));
     }
 }
 
@@ -284,18 +285,34 @@ fn lessons(menu: &Menu, settings: &Settings, editor: bool) -> Vec<(String, Strin
     let on = |a: Do| menu.prompt(settings, a);
     let l = |button: String, what: &str, more: &str| (button, what.to_string(), more.to_string());
     let roll = [Do::Forward, Do::Left, Do::Back, Do::Right].map(on).join(" ");
+    if editor && !pad {
+        // As in Godot, down to the keys.
+        return vec![
+            l("HOLD RIGHT".into(), "LOOK AND FLY", "WITH W A S D Q E, SHIFT IS FASTER, THE WHEEL SETS THE SPEED. SHIFT F: WITHOUT HOLDING"),
+            l("HOLD MIDDLE".into(), "TURN THE VIEW", "SHIFT SLIDES IT, CTRL ZOOMS, AND SO DOES THE WHEEL. 1 3 7 ON THE NUMBER PAD: FRONT, SIDE, TOP"),
+            l("CLICK".into(), "PLACE OR CHOOSE", "PARTS CLICK ON TO THE ENDS OF OTHERS. A RIGHT CLICK PUTS THE ONE IN HAND AWAY"),
+            l("W E R".into(), "MOVE, TURN, SIZE", "HANDLES ON THE CHOSEN PART. X Y Z WHILE DRAGGING: ONLY THAT WAY"),
+            l(on(Do::Focus), "LOOK AT IT", "BRINGS THE CHOSEN PART TO THE MIDDLE"),
+            l("SHIFT WHEEL".into(), "HEIGHT", "OF THE PART IN HAND OR CHOSEN. OR PAGE UP AND DOWN"),
+            l("ARROWS".into(), "KNOBS", "OR DRAG A KNOB LEFT AND RIGHT. WITH SHIFT THEY MOVE THE CURSOR"),
+            l("CTRL".into(), "D C V X Z S", "ANOTHER, COPY, PASTE, CUT, UNDO (SHIFT: REDO), SAVE"),
+            l(format!("B  Y  {}", on(Do::Shelf)), "BUILD, SNAP, SHELF", "BUILD WITH THE PART IN HAND, FINE STEPS, THE NEXT SHELF"),
+            l("F5  F6".into(), "PLAY", "FROM THE START, OR FROM THE CURSOR"),
+            l("ESC".into(), "LET GO, THEN MENU", "READY-MADE STRETCHES, AREAS, RULES, SHARING"),
+        ];
+    }
     if editor {
         return vec![
-            l(say(&roll, "LEFT STICK"), "MOVE", "THE CURSOR ON THE GRID. THE MOUSE WORKS TOO"),
+            l("LEFT STICK".into(), "MOVE", "THE CURSOR ON THE GRID"),
             l(format!("{} {}", on(Do::Lower), on(Do::Raise)), "DOWN AND UP", "THE HEIGHT PARTS ARE PLACED AT"),
             l(on(Do::Place), "PLACE", "THE PART IN HAND. WITH CHAIN ON, THE NEXT ONE JOINS UP BY ITSELF"),
             l(on(Do::Turn), "TURN", "A QUARTER AT A TIME"),
             l(format!("{} {}", on(Do::LastPiece), on(Do::NextPiece)), "OTHER PARTS", "ONE BY ONE"),
             l(on(Do::Shelf), "NEXT SHELF", "TRACK, CURVES, RIDES, TROUBLE AND MORE"),
-            l(say("ARROWS", "D-PAD"), "KNOBS", "UP AND DOWN PICK ONE, LEFT AND RIGHT TURN IT"),
+            l("D-PAD".into(), "KNOBS", "UP AND DOWN PICK ONE, LEFT AND RIGHT TURN IT"),
             l(format!("{} {}", on(Do::Grab), on(Do::Delete)), "GRAB, DELETE", "WHATEVER THE CURSOR IS ON"),
-            l(say("RIGHT MOUSE", "RIGHT STICK"), "LOOK AROUND", "THE WHEEL MOVES CLOSER"),
-            l(format!("HOLD {}", if pad { on(Do::Shelf) } else { "SHIFT".into() }), if pad { "MORE BUTTONS" } else { "BIGGER STEPS" }, if pad { "WITH THE OTHERS: PLAY, SELECT, GRID, CHAIN, NEARER AND FURTHER, REDO" } else { "THE CURSOR MOVES FOUR SQUARES AT A TIME" }),
+            l("RIGHT STICK".into(), "LOOK AROUND", ""),
+            l(format!("HOLD {}", on(Do::Shelf)), "MORE BUTTONS", "WITH THE OTHERS: PLAY, SELECT, GRID, CHAIN, NEARER AND FURTHER, REDO"),
             l(on(Do::Tools), "TOOLS", "TEST DRIVE, READY-MADE STRETCHES, AREAS, RULES, SHARING"),
         ];
     }
@@ -478,7 +495,12 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 }
             }
         }
-        Page::Results => results(&mut v, desk, racers),
+        Page::Results => {
+            results(&mut v, desk, racers);
+            if !matches!(run.source, Source::Marathon { .. }) {
+                v.foot.push((menu.other(), "AGAIN".into()));
+            }
+        }
         Page::Pause => {
             v.title = if club.on() { "MENU" } else { "PAUSED" }.into();
             v.sub = run.level.name.clone();
@@ -860,7 +882,7 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
             v.side.push(line(format!("NEW BEST, {} FASTER", clock(o.before - o.ms))).color(GOOD));
         } else if o.best {
             v.side.push(line("YOUR FIRST TIME HERE").color(GOOD));
-        } else {
+        } else if o.before > 0 {
             v.side.push(line(format!("{} BEHIND YOUR BEST", clock(o.ms.saturating_sub(o.before)))).color(DIM.lerp(INK, 0.5)));
         }
         if run.handling > 0 {
@@ -890,6 +912,16 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
 }
 
 // ---- What pages do -------------------------------------------------------------------------
+
+/// Looked away, or the controller went flat: the race waits. (Not online, where others are rolling.)
+fn lost(mut desk: Desk, mut looks: EventReader<bevy::window::WindowFocused>, mut pads: EventReader<bevy::input::gamepad::GamepadConnectionEvent>, racers: Query<&Racer>, script: Option<Res<crate::shots::Script>>) {
+    let away = looks.read().filter(|f| !f.focused).count() > 0;
+    let device = desk.menu.device;
+    let gone = pads.read().filter(|p| p.disconnected() && (racers.iter().any(|r| r.hold == Hold::Pad(p.gamepad)) || device == oz_input::device::Device::Pad(p.gamepad))).count() > 0;
+    if (away || gone) && script.is_none() && *desk.scene == Scene::Race && desk.run.source != Source::Online && matches!(desk.run.phase, Phase::Going | Phase::Count(_)) && !desk.pages.open() {
+        desk.pages.pause();
+    }
+}
 
 /// The page for a race that is over comes up by itself; a marathon rolls on.
 fn after_race(mut desk: Desk) {
@@ -998,6 +1030,9 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
     if !matches!(act, Act::Nothing) {
         desk.speaker.play(if by != 0 { Fx::Knob } else { Fx::Accept });
     }
+    if matches!(act, Act::Quit | Act::Host | Act::Found(_) | Act::PasteJoin) && crate::shots::MASHING.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     // Things that ask twice.
     let twice = matches!(act, Act::Delete(_)) || act == Act::LeaveRoom && desk.pages.at(&Page::Room);
     if twice && desk.pages.sure.as_ref() != Some(&act) {
@@ -1072,7 +1107,8 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             let over = desk.run.scores.iter().any(|s| *s >= desk.run.rounds);
             let players = if versus { desk.pages.crew.clone() } else { vec![Hold::Anything] };
             let (source, level) = (desk.run.source.clone(), desk.run.level.clone());
-            desk.launch.write(Launch { source, level, players, from: None, again: versus && !over });
+            let from = desk.run.from;
+            desk.launch.write(Launch { source, level, players, from, again: versus && !over });
             desk.pages.close();
         }
         Act::Next => {
@@ -1195,6 +1231,7 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
                     desk.settings.name = text;
                     desk.settings.save();
                 }
+                Field::Code if crate::shots::MASHING.load(std::sync::atomic::Ordering::Relaxed) => {}
                 Field::Code => desk.club.join(&text),
                 Field::Title => desk.editor.level.name = text,
                 Field::Hint => desk.editor.level.hint = text,
@@ -1442,6 +1479,11 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
             return;
         }
     }
+    // The button that starts over in a race does here too.
+    if page == Page::Results && desk.menu.other && !matches!(desk.run.source, Source::Marathon { .. }) {
+        obey(&mut desk, Act::Again, 0);
+        return;
+    }
     if desk.menu.extra && let Page::Garage(seat, trails) = page {
         desk.pages.swap(Page::Garage((seat + 1) % MAX_SEATS, trails));
         desk.speaker.play(Fx::Move);
@@ -1495,7 +1537,8 @@ fn demo(mut desk: Desk, time: Res<Time<Real>>, mut since: Local<f32>, mut last: 
         Some((Page::Room, _)) => desk.club.room.number.map(usize::from),
         _ => None,
     };
-    let running = desk.run.source == Source::Demo && !racers.is_empty();
+    // (Not what is left of the race just played.)
+    let running = desk.run.source == Source::Demo && racers.iter().any(|r| r.pilot.is_some());
     let go = if !running {
         Some(wanted.unwrap_or_else(|| next_level(&desk.profile)))
     } else if let Some(n) = wanted {
@@ -1546,6 +1589,30 @@ fn stand(
         let stand = tailor.commands.spawn((OnShow(design), Transform::from_translation(spot), Visibility::default())).id();
         let body = tailor.commands.spawn((Whirl(Vec3::new(0.25, 1.0, 0.0).normalize(), 0.7), Transform::default(), Visibility::default(), ChildOf(stand))).id();
         tailor.dress(body, design as usize, &RenderLayers::from_layers(&[0]));
+    }
+}
+
+/// Keeps the mouse out of sight and inside the window while it turns a view.
+fn hold_mouse(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>, scene: Res<Scene>, run: Res<Run>, pages: Res<Pages>, editor: Res<Editor>, script: Option<Res<crate::shots::Script>>, mut from: Local<Option<Vec2>>) {
+    use bevy::window::CursorGrabMode as Grab;
+    let Ok(mut window) = windows.single_mut() else { return };
+    let want = window.focused && script.is_none() && !pages.open() && match *scene {
+        Scene::Race => run.source != Source::Demo,
+        Scene::Edit => editor.looking(),
+        Scene::Menu => false,
+    };
+    if want == (window.cursor_options.grab_mode != Grab::None) {
+        return;
+    }
+    if want {
+        *from = window.cursor_position();
+        (window.cursor_options.grab_mode, window.cursor_options.visible) = (Grab::Locked, false);
+    } else {
+        (window.cursor_options.grab_mode, window.cursor_options.visible) = (Grab::None, true);
+        // Back to where it was taken, if it could only be kept inside.
+        if let Some(at) = from.take().filter(|at| window.focused && window.cursor_position().is_some_and(|now| now.distance(*at) > 2.0)) {
+            window.set_cursor_position(Some(at));
+        }
     }
 }
 

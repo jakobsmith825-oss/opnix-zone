@@ -8,7 +8,7 @@ use crate::{
     options::SETTINGS,
 };
 use bevy::prelude::*;
-use oz_input::{actions::ActionMap, stick::Tuning};
+use oz_input::{actions::{Action, ActionMap}, stick::Tuning};
 use std::{
     collections::HashMap,
     fs,
@@ -114,6 +114,8 @@ pub struct Settings {
     pub swap_sticks: bool,
     pub mouse_swap_x: bool,
     pub mouse_swap_y: bool,
+    /// The middle button in the editor: 0 turns the view as in Godot, 1 slides it as in Unity.
+    pub edit_mouse: u8,
     /// The camera buttons: 0 turn while held, 1 an eighth at a time, 2 a quarter.
     pub swing: u8,
     pub swing_speed: f32,
@@ -195,6 +197,7 @@ impl Default for Settings {
             swap_sticks: false,
             mouse_swap_x: false,
             mouse_swap_y: false,
+            edit_mouse: 0,
             swing: 0,
             swing_speed: 1.0,
             follow_after: 0.9,
@@ -249,6 +252,18 @@ impl Settings {
                 if *speed == 1.0 { *speed = s.camera_speed }
             }
         }
+        if version < 3 {
+            // The editor has the keys of other editors now. What was never touched moves along.
+            for (action, old) in [("grab", "F -none-"), ("delete", "DELETE X"), ("turn", "R -none-"), ("raise", "E -none-"), ("lower", "Q -none-"), ("pick", "C MOUSE3"), ("undo", "Z -none-"), ("redo", "Y -none-"), ("test", "T F5")] {
+                let mut was = ActionMap::<Do>::default();
+                was.load_line(&format!("key.{action}"), old);
+                let Some(a) = Do::ALL.iter().copied().find(|a| a.id() == action) else { continue };
+                if (0..2).all(|slot| s.controls.key(a, slot) == was.key(a, slot)) {
+                    let new = [0, 1].map(|slot| Self::default().controls.key(a, slot).map_or("-none-".into(), |k| k.name())).join(" ");
+                    s.controls.load_line(&format!("key.{action}"), &new);
+                }
+            }
+        }
         s
     }
 
@@ -256,7 +271,7 @@ impl Settings {
         let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
         let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
-        let text = format!("version=2\nslack={}\nname={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
+        let text = format!("version=3\nslack={}\nname={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
         write(&path, text.as_bytes());
     }
 }
@@ -508,6 +523,9 @@ mod tests {
     fn the_first_camera_comes_back_but_what_was_chosen_stays() {
         let old = Settings::read("camera_speed=1.5\nlook_x=1\nlook_y=0.6\nlook_smooth=0.3\nfollow_after=1.2\n");
         assert_eq!((old.look_x, old.look_y, old.look_smooth, old.follow_after), (1.5, 0.6, 0.0, 0.9));
+        let keys = Settings::read("version=2\nkey.grab=F -none-\nkey.pick=C MOUSE3\nkey.turn=J -none-\n").controls;
+        assert_eq!([Do::Grab, Do::Pick, Do::Turn, Do::Focus].map(|a| keys.key(a, 0).map(|k| k.name())), ["G", "C", "J", "F"].map(|k| Some(k.to_string())));
+        assert_eq!(keys.key(Do::Pick, 1), None);
         let new = Settings::read("version=2\nlook_smooth=0.3\nlook_x=1\ncamera_speed=1.5\n");
         assert_eq!((new.look_smooth, new.look_x), (0.3, 1.0));
         // Untouched sliders are the standard marble.

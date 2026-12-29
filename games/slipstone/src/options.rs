@@ -119,6 +119,7 @@ pub static SETTINGS: &[Setting] = &[
     slide!(6, "MOUSE SPEED", camera_speed, 0.2, 3.0, 0.1, "HOW FAR THE CAMERA TURNS FOR A MOVE OF THE MOUSE"),
     switch!(6, "SWAP LEFT AND RIGHT", mouse_swap_x, "ON: MOVE RIGHT, LOOK LEFT"),
     switch!(6, "SWAP UP AND DOWN", mouse_swap_y, "ON: PUSH AWAY, LOOK DOWN"),
+    pick!(6, "EDITOR MOUSE", edit_mouse, &["LIKE GODOT", "LIKE UNITY"], "THE MIDDLE BUTTON. GODOT: TURNS THE VIEW, SLIDES IT WITH SHIFT. UNITY: SLIDES IT. HOLDING THE RIGHT ONE FLIES IN BOTH"),
 ];
 
 impl Setting {

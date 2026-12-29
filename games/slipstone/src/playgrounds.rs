@@ -146,7 +146,7 @@ pub fn pillar_forest() -> Entry {
                 t.skin = Skin::Accent;
                 t.put(Kind::Box, spot(i, j), &[12, 60, 12]);
                 which[j as usize][i as usize] = t.last();
-                t.turned(Kind::Check, spot(i, j), 1, &[10]);
+                t.turned(Kind::Check, spot(i, j), 3, &[10]);
                 continue;
             }
             t.skin = [Skin::Stone, Skin::Track, Skin::Wall][((i + j) % 3) as usize];

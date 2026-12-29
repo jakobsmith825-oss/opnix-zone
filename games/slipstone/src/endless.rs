@@ -272,6 +272,8 @@ pub struct Trek {
     /// Best before this run.
     pub best: f32,
     said: u32,
+    /// Where its distance goes in the profile.
+    key: String,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -283,6 +285,13 @@ pub struct Over {
 }
 
 impl Trek {
+    /// A run given up half way still counts for as far as it went.
+    fn keep(&self, profile: &mut Profile) {
+        if self.over.is_none() && self.far > self.best && !self.key.is_empty() && profile.went(&self.key, self.far as u32) {
+            profile.save();
+        }
+    }
+
     pub fn falls_left(&self) -> Option<u32> {
         self.plan?.most_falls().map(|m| m.saturating_sub(self.falls))
     }
@@ -315,6 +324,7 @@ pub fn go(
 ) {
     let Source::Endless(plan) = run.source else {
         if trek.plan.is_some() {
+            trek.keep(&mut profile);
             *trek = Trek::default();
         }
         return;
@@ -325,7 +335,9 @@ pub fn go(
     }
     // A fresh start.
     if trek.plan != Some(plan) || run.phase == Phase::Ready && trek.waited != 0.0 || trek.over.is_some() && run.phase == Phase::Ready {
-        *trek = Trek { plan: Some(plan), now: Some(stretch(&plan, 0)), dark: -16.0, best: profile.far(&plan.key(run.handling)) as f32, ..default() };
+        trek.keep(&mut profile);
+        let key = plan.key(run.handling);
+        *trek = Trek { key, plan: Some(plan), now: Some(stretch(&plan, 0)), dark: -16.0, best: profile.far(&plan.key(run.handling)) as f32, ..default() };
         ahead(plan, 1);
     }
     let Some(now) = trek.now.clone() else { return };

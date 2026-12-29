@@ -47,22 +47,23 @@ pub enum Do {
     Test,
     Tools,
     Fast,
+    Focus,
 }
 
 impl Action for Do {
     const ALL: &'static [Self] = &[
         Do::Forward, Do::Back, Do::Left, Do::Right, Do::Jump, Do::Power, Do::Checkpoint, Do::Restart, Do::LookBack, Do::TurnLeft, Do::TurnRight, Do::Center, Do::Pause,
-        Do::Place, Do::Grab, Do::Delete, Do::Turn, Do::Raise, Do::Lower, Do::Shelf, Do::NextPiece, Do::LastPiece, Do::Pick, Do::Undo, Do::Redo, Do::Test, Do::Tools, Do::Fast,
+        Do::Place, Do::Grab, Do::Delete, Do::Turn, Do::Raise, Do::Lower, Do::Shelf, Do::NextPiece, Do::LastPiece, Do::Pick, Do::Undo, Do::Redo, Do::Test, Do::Tools, Do::Fast, Do::Focus,
     ];
 
     fn id(self) -> &'static str {
-        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "camera_left", "camera_right", "camera_center", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast"][self as usize]
+        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "camera_left", "camera_right", "camera_center", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast", "focus"][self as usize]
     }
 
     fn title(self) -> &'static str {
         [
             "ROLL FORWARD", "ROLL BACK", "ROLL LEFT", "ROLL RIGHT", "JUMP", "USE POWER-UP", "BACK TO CHECKPOINT", "RESTART LEVEL", "LOOK BEHIND", "TURN CAMERA LEFT", "TURN CAMERA RIGHT", "CAMERA BEHIND ME", "PAUSE",
-            "PLACE", "GRAB / SELECT", "DELETE", "ROTATE", "RAISE", "LOWER", "PIECE SHELF", "NEXT PIECE", "LAST PIECE", "COPY PIECE", "UNDO", "REDO", "TEST DRIVE", "TOOLS MENU", "MOVE FAST",
+            "PLACE", "GRAB / SELECT", "DELETE", "ROTATE", "RAISE", "LOWER", "PIECE SHELF", "NEXT PIECE", "LAST PIECE", "COPY PIECE", "UNDO", "REDO", "TEST DRIVE", "TOOLS MENU", "MOVE FAST", "VIEW TO THE PART",
         ][self as usize]
     }
 
@@ -85,20 +86,21 @@ impl Action for Do {
             Do::Center => [key(K::KeyV), None],
             Do::Pause => [key(K::Escape), key(K::KeyP)],
             Do::Place => [key(K::Space), mouse(MouseButton::Left)],
-            Do::Grab => [key(K::KeyF), None],
-            Do::Delete => [key(K::Delete), key(K::KeyX)],
-            Do::Turn => [key(K::KeyR), None],
-            Do::Raise => [key(K::KeyE), None],
-            Do::Lower => [key(K::KeyQ), None],
+            Do::Grab => [key(K::KeyG), None],
+            Do::Delete => [key(K::Delete), None],
+            Do::Turn => [key(K::KeyE), None],
+            Do::Raise => [key(K::PageUp), None],
+            Do::Lower => [key(K::PageDown), None],
             Do::Shelf => [key(K::Tab), None],
             Do::NextPiece => [key(K::Period), None],
             Do::LastPiece => [key(K::Comma), None],
-            Do::Pick => [key(K::KeyC), mouse(MouseButton::Middle)],
-            Do::Undo => [key(K::KeyZ), None],
-            Do::Redo => [key(K::KeyY), None],
-            Do::Test => [key(K::KeyT), key(K::F5)],
+            Do::Pick => [key(K::KeyC), None],
+            Do::Undo => [None, None],
+            Do::Redo => [None, None],
+            Do::Test => [key(K::F5), key(K::KeyT)],
             Do::Tools => [key(K::Escape), None],
             Do::Fast => [key(K::ShiftLeft), None],
+            Do::Focus => [key(K::KeyF), None],
         }
     }
 
@@ -126,7 +128,7 @@ impl Action for Do {
             Do::Pick => G::RightThumb,
             Do::Undo => G::LeftThumb,
             Do::Tools => G::Start,
-            Do::Fast | Do::Redo | Do::Test => return None,
+            Do::Fast | Do::Redo | Do::Test | Do::Focus => return None,
         })
     }
 

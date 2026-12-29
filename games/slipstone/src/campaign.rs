@@ -290,7 +290,12 @@ impl Track {
     }
 
     pub fn check(&mut self) -> &mut Self {
-        self.put(Kind::Check, [0, 0, -4], &[self.width]);
+        self.check_at(4)
+    }
+
+    /// Further back, where something at the end of the floor would catch whoever comes back.
+    pub fn check_at(&mut self, back: i32) -> &mut Self {
+        self.put(Kind::Check, [0, 0, -back], &[self.width]);
         self
     }
 
@@ -1011,7 +1016,7 @@ fn punch_clock() -> Entry {
         punch(&mut t, z, d);
     }
     t.check().right(20, 26).flat(16).flat(50);
-    for (z, d) in [(-42, 5), (-30, 15), (-18, 25), (-6, 5)] {
+    for (z, d) in [(-42, 5), (-30, 15), (-18, 25), (-10, 5)] {
         punch(&mut t, z, d);
     }
     t.check().relic([0, 10, -24]).left(20, 26).flat(20).boost(10, 28).ramp(5, 12).fly(24, -6).wide(14).flat(40).goal().build(3)
@@ -1154,7 +1159,7 @@ fn cannonade() -> Entry {
     // Light air: a jump that would never reach, does.
     t.wide(10).right(20, 20).flat(20);
     t.put(Kind::Gravity, [0, -10, 16], &[14, 44, 40, 25]);
-    t.pace(16.0).gap(38, 6).wide(16).flat(50).check().relic([0, 12, -30]);
+    t.pace(16.0).gap(38, 6).wide(16).flat(50).check_at(16).relic([0, 12, -30]);
     t.pace(10.0).cannon(30, 68, 50, 24);
     t.wide(20).flat(40).check().wide(10).left(20, 24).flat(16);
     t.put(Kind::Turntable, [0, 0, 15], &[16, 1, 50, 0]);

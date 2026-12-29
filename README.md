@@ -733,6 +733,10 @@ times, a hidden relic, and ghosts of your best run and of the platinum one.
   same for everyone.
 * **Level editor.** All parts of the campaign, with knobs for each, by mouse, keyboard or
   controller. A level can be copied as a line of text.
+  With a mouse it handles like Godot: hold the right button to look and fly (W A S D Q E),
+  middle turns the view (Shift slides, Ctrl zooms), W / E / R for handles that move, turn and size,
+  F to look at a part, Ctrl+D another, X / Y / Z while dragging for one direction, F5 to play.
+  *Settings, Mouse and keys, Editor mouse* makes the middle button slide the view as in Unity.
 * **Rooms.** Everyone stays in the room from race to race and the host changes maps. Players
   connect straight to each other.
 * **Weak machines.** Detail goes down by itself when it does not run smoothly. SETTINGS, PICTURE has

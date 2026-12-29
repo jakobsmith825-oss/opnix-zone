@@ -103,19 +103,154 @@ pub struct Editor {
     /// Things just done for the first steps (see [`STEPS`]).
     did: Vec<&'static str>,
     looked: f32,
+    /// The view goes after the cursor: when keys or a stick move it, never for the mouse.
+    follow: bool,
+    /// The mouse is what points, until keys or a stick move the cursor.
+    live: bool,
+    /// Where the mouse was when a piece joined on: it stays joined until the mouse has gone from there.
+    anchor: Option<IVec3>,
+    drag: Drag,
+    /// Pixels the mouse went since its button went down.
+    dragged: f32,
+    fly_speed: f32,
+    /// Flying without holding the button.
+    free: bool,
+    pub grip: Grip,
+    /// Turn and height of the hand before it clicked on to an end.
+    loose: Option<(i32, u8)>,
+    /// What was copied last.
+    copied: Option<Piece>,
+    /// The grid before snapping was turned off.
+    coarse: usize,
+    /// Where the view is on its way to, and how far off.
+    goal: Option<(Vec3, f32)>,
+    /// The row clicked last, and how long ago.
+    clicked: (usize, f32),
+    /// The room each piece takes, kept as they are costly to work out.
+    shapes: Vec<Form>,
+}
+
+/// What the mouse is doing with a button held down.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Drag {
+    #[default]
+    No,
+    /// Looking about from where the eye is, and flying.
+    Fly,
+    /// Round the middle of the view.
+    Orbit(MouseButton),
+    Pan,
+    Zoom,
+    /// A chosen piece over the floor: where it was taken hold of, and where the piece was. The last
+    /// is for a click on a piece that was chosen already, which goes on to the one behind it.
+    Slide(Vec3, IVec3, bool),
+    /// A chosen piece along one arrow, from how far along it.
+    Arrow(usize, f32, IVec3),
+    /// A chosen piece round, a quarter at a time: pixels gone, and the turn it had.
+    Turn(f32, u8),
+    /// A chosen piece larger or smaller along one arrow: which, from how far along, which number
+    /// that is and what it was.
+    Size(usize, f32, usize, i16),
+    /// A knob, turned by going left and right.
+    Knob(f32),
+}
+
+/// What the handles on a chosen piece do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Grip {
+    #[default]
+    Move,
+    Turn,
+    Size,
+}
+
+/// Which of a piece's numbers makes it larger along a direction of the world.
+fn sized(p: &Piece, axis: usize) -> Option<usize> {
+    let own = if p.rot % 2 == 1 { [2, 1, 0][axis] } else { axis };
+    let names: &[&str] = [&["WIDTH", "RADIUS"][..], &["HEIGHT", "RISE", "DEPTH"], &["LENGTH", "RADIUS"]][own];
+    names.iter().find_map(|n| p.kind.params().iter().position(|q| q.name == *n))
+}
+
+/// A placed piece as the mouse feels it.
+struct Form {
+    of: Piece,
+    mid: Vec3,
+    half: Vec3,
+    faces: Vec<[Vec3; 3]>,
+    /// Where the next piece joins on and which way it goes, and where this one began.
+    end: Option<(IVec3, u8)>,
+    start: IVec3,
+}
+
+impl Form {
+    fn new(p: &Piece) -> Self {
+        let (mid, half) = geometry::bounds(p);
+        let faces = geometry::build(p).iter().flat_map(|f| f.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]].map(|i| f.positions[i as usize])).collect::<Vec<_>>()).collect();
+        Self { of: *p, mid, half: half.max(Vec3::splat(0.25)), faces, end: joint(p), start: p.at + spin(IVec3::new(0, 0, reach(p)), p.rot) }
+    }
+
+    /// How far along a ray it is, if it is met at all.
+    fn hit(&self, from: Vec3, along: Vec3) -> Option<f32> {
+        let (a, b) = ((self.mid - self.half - from) / along, (self.mid + self.half - from) / along);
+        let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
+        if !(near <= far && far > 0.0) {
+            return None;
+        }
+        if self.faces.is_empty() {
+            // Small things in big ones (gems in a gravity field) are what is meant.
+            return Some(near.max(0.0) + (self.half.x * self.half.y * self.half.z).sqrt() * 0.4);
+        }
+        self.faces
+            .iter()
+            .filter_map(|[a, b, c]| {
+                let (u, v) = (b - a, c - a);
+                let n = along.cross(v);
+                let det = u.dot(n);
+                if det.abs() < 1e-7 {
+                    return None;
+                }
+                let s = from - a;
+                let x = s.dot(n) / det;
+                let q = s.cross(u);
+                let y = along.dot(q) / det;
+                let t = v.dot(q) / det;
+                (x >= 0.0 && y >= 0.0 && x + y <= 1.0 && t > 0.0).then_some(t)
+            })
+            .min_by(f32::total_cmp)
+    }
+}
+
+/// How far along a line the place nearest to a ray is.
+fn along_line(line: Vec3, way: Vec3, from: Vec3, along: Vec3) -> Option<f32> {
+    let k = way.dot(along);
+    let d = 1.0 - k * k;
+    let w = line - from;
+    (d > 1e-3).then(|| (k * along.dot(w) - way.dot(w)) / d)
+}
+
+/// How long the arrows on a chosen piece are: the same on the screen from near and far.
+fn arrow(distance: f32) -> f32 {
+    distance.max(3.0) * 0.15
+}
+
+/// From the middle of the view to the eye. The panels leave a window that is not in the middle of
+/// the screen, so the eye is off to one side.
+fn eye(turn: Quat, distance: f32) -> Vec3 {
+    let px = distance * 0.00134;
+    turn * (Vec3::Z * distance + Vec3::new(52.0 * px, -52.0 * px, 0.0))
 }
 
 /// The first steps, one at a time: kept as done under these names. Keys, sticks, what, why.
 pub const STEPS: [(&str, &str, &str); 11] = [
-    ("ed-move", "MOVE THE CURSOR", "THE RING ON THE GRID. PARTS GO WHERE IT IS"),
-    ("ed-look", "LOOK AROUND", "THE VIEW TURNS ROUND THE CURSOR"),
+    ("ed-move", "MOVE THE PART IN HAND", "IT CLICKS ON TO THE END OF ANOTHER WHEN IT COMES NEAR"),
+    ("ed-look", "LOOK AROUND", "WITH THE MOUSE: HOLD RIGHT AND FLY WITH W A S D, HOLD MIDDLE TO MOVE THE VIEW"),
     ("ed-part", "PICK ANOTHER PART", "THE SHELF ALONG THE BOTTOM HOLDS THEM"),
-    ("ed-place", "PLACE IT", "THE NEXT ONE JOINS UP TO IT BY ITSELF"),
+    ("ed-place", "PLACE IT", "AS OFTEN AS YOU LIKE. A RIGHT CLICK PUTS IT AWAY"),
     ("ed-turn", "TURN IT", "A QUARTER TURN EACH PRESS"),
     ("ed-high", "GO HIGHER OR LOWER", "THE GRID AND THE CURSOR MOVE WITH IT"),
     ("ed-knob", "TURN A KNOB", "UP AND DOWN PICK A KNOB, LEFT AND RIGHT TURN IT. EVERY PART HAS ITS OWN"),
     ("ed-shelf", "OPEN ANOTHER SHELF", "CURVES, RIDES, TROUBLE, BOUNCE, PUZZLES AND MORE"),
-    ("ed-choose", "CHOOSE A PLACED PART", "PUT THE CURSOR ON ONE. THEN ITS KNOBS CHANGE IT WHERE IT STANDS"),
+    ("ed-choose", "CHOOSE A PLACED PART", "THEN W MOVES IT BY ITS ARROWS, E TURNS IT, R SIZES IT. OR USE ITS KNOBS"),
     ("ed-undo", "UNDO", "NOTHING YOU TRY IS EVER LOST"),
     ("ed-test", "PLAY YOUR LEVEL", "FINISH IT ONCE AND IT IS READY TO SHARE. PAUSE BRINGS YOU BACK"),
 ];
@@ -170,6 +305,20 @@ impl Default for Editor {
             used_more: false,
             did: Vec::new(),
             looked: 0.0,
+            follow: true,
+            live: false,
+            anchor: None,
+            drag: Drag::No,
+            dragged: 0.0,
+            fly_speed: 14.0,
+            free: false,
+            grip: Grip::Move,
+            loose: None,
+            copied: None,
+            coarse: 1,
+            goal: None,
+            clicked: (usize::MAX, 9.0),
+            shapes: Vec::new(),
         }
     }
 }
@@ -200,6 +349,15 @@ fn reach(piece: &Piece) -> i32 {
         Kind::Mover | Kind::Pillar | Kind::Crumble | Kind::Blinker | Kind::Belt | Kind::Lift | Kind::Flipper | Kind::Swing | Kind::Trampoline => piece.p[1] as i32 / 2,
         Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel => piece.p[0] as i32,
         _ => 0,
+    }
+}
+
+/// Where the next piece joins on, and which way it goes on.
+fn joint(p: &Piece) -> Option<(IVec3, u8)> {
+    match p.kind {
+        Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel => Some((p.at + spin(IVec3::new(0, 0, -reach(p)), p.rot), geometry::exit(p).1)),
+        k if k.solid() || reach(p) > 0 => Some(geometry::exit(p)),
+        _ => None,
     }
 }
 
@@ -292,6 +450,41 @@ impl Editor {
         self.joined = true;
         self.focus = self.cursor.as_vec3() * 0.5;
         self.level = level;
+    }
+
+    fn turned(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch)
+    }
+
+    /// The mouse turns or moves the view: it is held where it is and out of sight.
+    pub fn looking(&self) -> bool {
+        matches!(self.drag, Drag::Fly | Drag::Orbit(_) | Drag::Pan | Drag::Zoom) && self.dragged > 3.0
+    }
+
+    /// For scripts: where everything is.
+    pub fn told(&self) -> String {
+        format!("{:?} cursor {} focus {:.1} yaw {:.2} pitch {:.2} far {:.1} chosen {:?} at {:?} hand {:?} pieces {} undo {}", self.tool, self.cursor, self.focus, self.yaw, self.pitch, self.distance, self.chosen, self.chosen.map(|i| self.level.pieces[i].at.to_string()), self.hand[0].kind, self.level.pieces.len(), self.undo.len())
+    }
+
+    /// Works out anew what has changed since last time.
+    fn measure(&mut self) {
+        self.shapes.truncate(self.level.pieces.len());
+        for (i, p) in self.level.pieces.iter().enumerate() {
+            match self.shapes.get_mut(i) {
+                Some(f) if f.of == *p => {}
+                Some(f) => *f = Form::new(p),
+                None => self.shapes.push(Form::new(p)),
+            }
+        }
+    }
+
+    /// Brings the chosen piece, or the cursor, to the middle of the view.
+    fn look_at_it(&mut self) {
+        self.goal = Some(match self.chosen.and_then(|i| self.shapes.get(i)) {
+            Some(f) => (f.mid, (f.half.length() * 2.4 + 6.0).clamp(8.0, 120.0)),
+            None => (self.cursor.as_vec3() * 0.5, 22.0),
+        });
+        self.follow = false;
     }
 
     fn snapshot(&self) -> Snap {
@@ -390,9 +583,11 @@ impl Editor {
         self.tuned = 9.0;
         if let Some(i) = self.chosen {
             self.tool = Tool::Select;
+            self.cursor = self.level.pieces[i].at;
+            self.joined = false;
             if go {
-                self.cursor = self.level.pieces[i].at;
-                self.joined = false;
+                self.follow = true;
+                self.goal = None;
             }
             if i < self.scroll || i >= self.scroll + ROWS {
                 self.scroll = i.saturating_sub(ROWS / 2);
@@ -400,17 +595,11 @@ impl Editor {
         }
     }
 
-    /// The first piece a ray from the eye meets.
-    fn aimed(&self, from: Vec3, along: Vec3) -> Option<usize> {
-        let hit = |p: &Piece| {
-            let (mid, half) = geometry::bounds(p);
-            let half = half.max(Vec3::splat(0.25));
-            let (a, b) = ((mid - half - from) / along, (mid + half - from) / along);
-            let (near, far) = (a.min(b).max_element(), a.max(b).min_element());
-            (near <= far && far > 0.0).then_some((near.max(0.0), half.x * half.y * half.z))
-        };
-        // Small things standing on big ones are what is meant.
-        self.level.pieces.iter().enumerate().filter_map(|(i, p)| hit(p).map(|h| (i, h))).min_by(|a, b| (a.1.0 + a.1.1.sqrt() * 0.4).total_cmp(&(b.1.0 + b.1.1.sqrt() * 0.4))).map(|(i, _)| i)
+    /// The pieces a ray from the eye meets, nearest first.
+    fn aimed(&self, from: Vec3, along: Vec3) -> Vec<(usize, f32)> {
+        let mut met: Vec<_> = self.shapes.iter().enumerate().filter_map(|(i, f)| f.hit(from, along).map(|t| (i, t))).collect();
+        met.sort_by(|a, b| a.1.total_cmp(&b.1));
+        met
     }
 
     fn turn_hand(&mut self) {
@@ -481,14 +670,12 @@ impl Editor {
     /// The smallest piece the cursor is in or on.
     fn under(&self) -> Option<usize> {
         let at = self.cursor.as_vec3() * 0.5;
-        self.level
-            .pieces
+        self.shapes
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| {
-                let (mid, half) = geometry::bounds(p);
-                let off = (at - mid).abs() - half - Vec3::new(0.05, 0.6, 0.05);
-                (off.max_element() <= 0.0).then_some((i, half.x * half.y.max(0.3) * half.z + p.pos().distance(at) * 0.01))
+            .filter_map(|(i, f)| {
+                let off = (at - f.mid).abs() - f.half - Vec3::new(0.05, 0.6, 0.05);
+                (off.max_element() <= 0.0).then_some((i, f.half.x * f.half.y.max(0.3) * f.half.z + f.of.pos().distance(at) * 0.01))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
@@ -510,17 +697,39 @@ impl Editor {
         }
         let moved = !self.lifted.is_empty();
         self.lifted.clear();
-        if self.chain && !moved && let [one] = new.as_slice() && (one.kind.solid() || reach(one) > 0) {
-            let (at, rot) = geometry::exit(one);
-            let at = if matches!(one.kind, Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel) { one.at + spin(IVec3::new(0, 0, -reach(one)), one.rot) } else { at };
+        if self.chain && !moved && let [one] = new.as_slice() && let Some((at, rot)) = joint(one) {
             self.cursor = at;
             self.hand[0].rot = rot;
             self.joined = true;
+            self.anchor = None;
         } else if moved {
             self.hand = vec![new[0]];
             self.hand[0].at = IVec3::ZERO;
         }
         Ok(())
+    }
+
+    /// The free end the piece in hand would click on to, with the mouse where it is.
+    fn magnet(&self, flat: impl Fn(f32) -> Option<Vec3>) -> Option<(IVec3, u8)> {
+        let [one] = self.hand.as_slice() else { return None };
+        if !self.chain || !self.lifted.is_empty() || joint(one).is_none() {
+            return None;
+        }
+        // (A little stickier once it is on.)
+        let near = |end: &(IVec3, u8)| {
+            let at = end.0.as_vec3() * 0.5;
+            let hit = flat(at.y)?;
+            let middle = at + (spin(IVec3::new(0, 0, -reach(one)), end.1).as_vec3() * 0.5);
+            let far = hit.distance(at).min(hit.distance(middle));
+            (far < if self.joined && self.cursor == end.0 { 3.6 } else { 2.8 }).then_some(far)
+        };
+        self.shapes
+            .iter()
+            .filter_map(|f| f.end)
+            .filter_map(|end| near(&end).map(|far| (end, far)))
+            .filter(|(end, _)| !self.shapes.iter().any(|f| f.end.is_some() && f.start == end.0))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(end, _)| end)
     }
 
     /// Everything whose point lies between two corners, taken in hand.
@@ -576,7 +785,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::studio::Studio>().init_resource::<Editor>()
             .add_event::<Edit>()
-            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, grid_lines, look_on, crate::studio::photograph, panel).chain().in_set(Editing).after(crate::race::Racing));
+            .add_systems(Update, (enter, come_back, edit, obey, show, preview, frames, grid_lines, look_on, crate::studio::photograph, panel, whereabouts).chain().in_set(Editing).after(crate::race::Racing));
     }
 }
 
@@ -634,7 +843,6 @@ fn edit(
     scene: Res<Scene>,
     mut editor: ResMut<Editor>,
     inputs: Inputs,
-    menu: Res<Menu>,
     settings: Res<Settings>,
     time: Res<Time<Real>>,
     mut pages: ResMut<Pages>,
@@ -642,15 +850,21 @@ fn edit(
     mut profile: ResMut<Profile>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Rig>>,
+    screen: Res<UiScale>,
     touched: Query<(&Interaction, &Touch)>,
 ) {
     if *scene != Scene::Edit || pages.open() {
+        if editor.drag != Drag::No {
+            editor.drag = Drag::No;
+        }
         return;
     }
     let ed = &mut *editor;
+    ed.measure();
     let dt = time.delta_secs().min(0.1);
     ed.note.1 -= dt;
     ed.tuned += dt;
+    ed.clicked.1 += dt;
     if ed.unsaved > 0.0 {
         ed.unsaved += dt;
         if ed.unsaved > 12.0 {
@@ -660,6 +874,77 @@ fn edit(
     let map = &settings.controls;
     let hover = touched.iter().filter(|(i, _)| **i != Interaction::None).max_by_key(|(_, t)| **t != Touch::Panel).map(|(i, t)| (*i, *t));
     let click = inputs.mouse.just_pressed(MouseButton::Left);
+    // ---- The mouse over the view, as in other editors: right button looks and flies, middle turns
+    // or slides the view, left chooses and drags.
+    let spot = windows.single().ok().and_then(|w| {
+        let p = w.cursor_position()?;
+        // (By where the docks are, as they are put up anew now and then and feel nothing for a moment.)
+        let (s, size) = (screen.0, w.size());
+        let inside = p.x > LEFT * s && p.x < size.x - RIGHT * s && p.y > TOP * s && p.y < size.y - LOW * s;
+        let (camera, at) = cameras.iter().next()?;
+        let k = camera.logical_target_size()? / size;
+        let ray = camera.viewport_to_world(at, p * k).ok()?;
+        Some((inside, p, ray, k, camera, at))
+    });
+    let over = hover.is_none() && spot.is_some_and(|s| s.0);
+    let alt = inputs.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    let shifted = inputs.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if ed.drag == Drag::No && over {
+        let was = ed.drag;
+        if inputs.mouse.just_pressed(MouseButton::Right) {
+            ed.drag = Drag::Fly;
+        } else if inputs.mouse.just_pressed(MouseButton::Middle) {
+            ed.drag = if inputs.keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) { Drag::Zoom } else if settings.edit_mouse == 1 || shifted { Drag::Pan } else { Drag::Orbit(MouseButton::Middle) };
+        } else if click && alt {
+            ed.drag = Drag::Orbit(MouseButton::Left);
+        }
+        if ed.drag != was {
+            ed.dragged = 0.0;
+            ed.goal = None;
+        }
+    }
+    // Shift and F: flying without the button, until the same again, a click or escape.
+    if inputs.keys.just_pressed(KeyCode::KeyF) && shifted || ed.free && (inputs.mouse.get_just_pressed().len() > 0 || inputs.keys.just_pressed(KeyCode::Escape)) {
+        ed.free = !ed.free && ed.drag == Drag::No;
+        (ed.drag, ed.dragged) = (if ed.free { Drag::Fly } else { Drag::No }, 10.0);
+        ed.goal = None;
+        return;
+    }
+    let button = match ed.drag {
+        Drag::Fly if ed.free => None,
+        Drag::No => None,
+        Drag::Fly => Some(MouseButton::Right),
+        Drag::Pan | Drag::Zoom => Some(MouseButton::Middle),
+        Drag::Orbit(b) => Some(b),
+        _ => Some(MouseButton::Left),
+    };
+    if ed.drag != Drag::No {
+        ed.dragged += inputs.motion.delta.length();
+    }
+    if button.is_some_and(|b| !inputs.mouse.pressed(b)) {
+        match ed.drag {
+            // A right click puts away what is in hand.
+            Drag::Fly if ed.dragged < 5.0 => {
+                drop_hand(ed);
+                ed.choose(None, false);
+                ed.tool = Tool::Select;
+                speaker.play(Fx::Back);
+            }
+            Drag::Slide(_, _, true) if ed.dragged < 5.0 => {
+                if let Some((_, _, ray, ..)) = spot {
+                    let met = ed.aimed(ray.origin, *ray.direction);
+                    let next = met.iter().position(|m| Some(m.0) == ed.chosen).map(|n| met[(n + 1) % met.len()].0);
+                    ed.choose(next.or(ed.chosen), false);
+                    speaker.play(Fx::Accept);
+                }
+            }
+            _ => {}
+        }
+        ed.drag = Drag::No;
+    }
+    let flying = ed.drag == Drag::Fly;
+    // (A click on the view, not on a panel or the gap between two.)
+    let by_mouse = click && over && !alt;
     let tap = match hover {
         Some((_, Touch::Tap(tap))) if click => Some(tap),
         _ => None,
@@ -675,7 +960,7 @@ fn edit(
     let tapped = was_more && !ed.more && !ed.used_more;
     let shift = ed.more;
     let just = |a: Do| {
-        let fresh = !shift && inputs.with(Hold::Anything, |h| map.just_pressed(a, h));
+        let fresh = !shift && !flying && inputs.with(Hold::Anything, |h| map.just_pressed(a, h));
         tap == Some(Tap::Do(a)) || if a == Do::Shelf { tapped || fresh && !pads(&|p| more.is_some_and(|b| p.just_pressed(b))) } else { fresh }
     };
     for (action, step) in [(Do::NextPiece, "ed-part"), (Do::LastPiece, "ed-part"), (Do::Place, "ed-place"), (Do::Turn, "ed-turn"), (Do::Raise, "ed-high"), (Do::Lower, "ed-high"), (Do::Shelf, "ed-shelf"), (Do::Undo, "ed-undo"), (Do::Test, "ed-test")] {
@@ -743,18 +1028,61 @@ fn edit(
             ed.did.push("ed-look");
         }
     }
-    let dragging = inputs.mouse.pressed(MouseButton::Right);
-    if dragging {
-        turn += inputs.motion.delta * Vec2::new(0.005, -0.004);
+    if turn != Vec2::ZERO {
+        ed.goal = None;
+    }
+    let from = ed.focus + eye(ed.turned(), ed.distance);
+    let (dx, dy) = inputs.motion.delta.into();
+    match ed.drag {
+        Drag::Fly | Drag::Orbit(_) if ed.dragged > 3.0 => {
+            let way = |swapped: bool| if swapped { -1.0 } else { 1.0 };
+            turn += Vec2::new(dx * way(settings.mouse_swap_x), -dy * way(settings.mouse_swap_y)) * 0.005 * settings.camera_speed;
+            ed.follow = false;
+            if turn.length() > 0.01 {
+                ed.did.push("ed-look");
+            }
+        }
+        Drag::Zoom => {
+            ed.distance = (ed.distance * 1.008f32.powf(dy)).clamp(3.0, 200.0);
+            ed.follow = false;
+        }
+        Drag::Pan if ed.dragged > 3.0 => {
+            // What is under the mouse stays under it.
+            let height = windows.single().map_or(720.0, |w| w.height());
+            let px = 2.0 * ed.distance * (FIELD * 0.5).tan() / height;
+            let look = ed.turned();
+            ed.focus += look * Vec3::new(-dx, dy, 0.0) * px;
+            ed.follow = false;
+        }
+        _ => {}
     }
     ed.yaw -= turn.x;
-    ed.pitch = (ed.pitch - turn.y).clamp(0.05, 1.5);
-    let wheel = inputs.scroll.delta.y;
+    ed.pitch = (ed.pitch - turn.y).clamp(-1.5, 1.5);
+    // Lines or pixels, whichever the wheel or pad speaks.
+    let wheel = match inputs.scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => inputs.scroll.delta.y,
+        bevy::input::mouse::MouseScrollUnit::Pixel => inputs.scroll.delta.y / 40.0,
+    }
+    .clamp(-3.0, 3.0);
+    if flying {
+        // The eye stays put while it looks about, and flies with the keys.
+        ed.focus = from - eye(ed.turned(), ed.distance);
+        let axis = |a: KeyCode, b: KeyCode| key(b) as i8 as f32 - key(a) as i8 as f32;
+        let go = Vec3::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyQ, KeyCode::KeyE), axis(KeyCode::KeyW, KeyCode::KeyS));
+        if go != Vec3::ZERO {
+            let go = ed.turned() * Vec3::new(go.x, 0.0, go.z) + Vec3::Y * go.y;
+            ed.focus += go.normalize_or_zero() * ed.fly_speed * if shifted { 3.0 } else { 1.0 } * dt;
+            ed.follow = false;
+            ed.dragged += 10.0;
+        }
+        ed.fly_speed = (ed.fly_speed * 1.15f32.powf(wheel)).clamp(2.0, 120.0);
+    }
+    ed.focus = ed.focus.clamp(Vec3::splat(-2000.0), Vec3::splat(2000.0));
 
     // ---- Moving the cursor.
     let grid = GRIDS[ed.grid];
-    let slot = |a: Do| map.key(a, 0).is_some_and(|b| b.pressed(&inputs.keys, &inputs.mouse));
-    let walk = [Do::Forward, Do::Back, Do::Left, Do::Right].map(|a| slot(a) && !control);
+    // (Letters are for tools; the arrows alone are for knobs.)
+    let walk = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight].map(|k| shifted && key(k) && !flying);
     let stick = inputs.stick(Hold::Anything, false, &settings);
     ed.held = if walk.contains(&true) || stick.length() > 0.3 { ed.held + dt } else { 0.0 };
     if let Some(way) = ed.walk.step(walk, stick, dt) {
@@ -766,37 +1094,185 @@ fn edit(
             Direction::Right => IVec3::X,
         };
         ed.did.push("ed-move");
-        let far = if fast { 4 } else if ed.held > 0.9 { 2 } else { 1 };
+        (ed.live, ed.follow, ed.pointed, ed.goal) = (false, true, None, None);
+        let far = if fast && !shifted { 4 } else if ed.held > 0.9 { 2 } else { 1 };
         ed.cursor += spin(v, quarter.rem_euclid(4) as u8) * grid * far;
         ed.joined = false;
     }
     for (action, by) in [(Do::Raise, 1), (Do::Lower, -1)] {
         if just(action) {
-            ed.cursor.y += by * if fast { 8 } else { grid.min(2) };
+            let by = by * if fast { 8 } else { grid.min(2) };
+            if let Some(i) = ed.chosen {
+                // (A chosen piece itself, not the empty air.)
+                ed.adjust(|p| p.at.y += by);
+                ed.cursor.y = ed.level.pieces[i].at.y;
+            } else {
+                ed.cursor.y += by;
+            }
             ed.joined = false;
+            ed.follow |= !ed.live;
         }
     }
-    if hover.is_none() && inputs.motion.delta != Vec2::ZERO && !dragging
-        && let (Ok(window), Some((camera, at))) = (windows.single(), cameras.iter().next())
-        && let Some(ray) = window.cursor_position().and_then(|p| camera.viewport_to_world(at, p * camera.logical_target_size()? / window.size()).ok())
-    {
-        ed.pointed = ed.aimed(ray.origin, *ray.direction);
-        let y = ed.cursor.y as f32 * 0.5;
-        let t = (y - ray.origin.y) / ray.direction.y;
-        if t > 0.0 && t < 300.0 {
-            let hit = ray.origin + *ray.direction * t;
-            let to = IVec3::new((hit.x * 2.0 / grid as f32).round() as i32 * grid, ed.cursor.y, (hit.z * 2.0 / grid as f32).round() as i32 * grid);
+    if inputs.motion.delta != Vec2::ZERO && over && ed.drag == Drag::No {
+        (ed.live, ed.follow) = (true, false);
+    }
+    if ed.live && let Some((_, p, ray, k, camera, at)) = spot {
+        let (origin, along) = (ray.origin, *ray.direction);
+        let met = if over && !ed.looking() { ed.aimed(origin, along) } else { Vec::new() };
+        ed.pointed = met.first().map(|m| m.0);
+        let horizon = (ed.distance * 5.0).max(60.0);
+        let flat = |y: f32| {
+            let t = (y - origin.y) / along.y;
+            (t > 0.0 && t < horizon).then(|| origin + along * t)
+        };
+        let snap = |v: f32| (v * 2.0 / grid as f32).round() as i32 * grid;
+        let building = ed.tool == Tool::Build || ed.area != Area::No;
+        if building && over && ed.drag == Drag::No && inputs.motion.delta != Vec2::ZERO && let Some(hit) = flat(ed.cursor.y as f32 * 0.5) {
+            let to = IVec3::new(snap(hit.x), ed.cursor.y, snap(hit.z));
+            ed.did.push("ed-move");
+            let end = ed.magnet(flat);
+            let anchored = ed.joined && ed.anchor.is_none_or(|a| (to - a).as_vec3().length() <= 6.0);
+            if let Some((at, rot)) = end {
+                // Near the end of another piece it clicks on to that.
+                if ed.cursor != at || !ed.joined {
+                    if ed.loose.is_none() {
+                        ed.loose = Some((ed.cursor.y, ed.hand[0].rot));
+                    }
+                    (ed.cursor, ed.joined, ed.hand[0].rot) = (at, true, rot);
+                }
+                ed.anchor = Some(IVec3::splat(i32::MAX / 4));
+            } else if !anchored && let Some((y, rot)) = ed.loose.take() {
+                // Off again: as high and turned as it was.
+                (ed.cursor.y, ed.hand[0].rot, ed.joined) = (y, rot, false);
+            }
             // A joined piece stays put until the mouse clearly goes somewhere else.
-            if to != ed.cursor && (!ed.joined || (to - ed.cursor).as_vec3().length() > 6.0) {
+            let anchor = *ed.anchor.get_or_insert(to);
+            if end.is_none() && ed.loose.is_none() && to != ed.cursor && (!ed.joined || (to - anchor).as_vec3().length() > 6.0) {
                 ed.cursor = to;
                 ed.joined = false;
             }
+        }
+        // Taking hold of something placed.
+        if by_mouse && !building && ed.lifted.is_empty() {
+            let arrows = ed.chosen.and_then(|i| ed.level.pieces.get(i)).map(|c| (c.at, c.pos())).and_then(|(cell, base)| {
+                let see = |v: Vec3| camera.world_to_viewport(at, v).ok().map(|v| v / k);
+                let long = arrow(ed.distance);
+                (0..3)
+                    .filter_map(|axis| {
+                        let way = Vec3::AXES[axis];
+                        let (a, b) = (see(base + way * long * 0.25)?, see(base + way * long * 1.2)?);
+                        let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1.0)).clamp(0.0, 1.0);
+                        let off = p.distance(a + (b - a) * t);
+                        (off < 11.0).then_some((off, axis))
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .and_then(|(_, axis)| {
+                        let held = along_line(base, Vec3::AXES[axis], origin, along)?;
+                        let piece = ed.subject();
+                        match ed.grip {
+                            Grip::Move => Some(Drag::Arrow(axis, held, cell)),
+                            Grip::Turn => None,
+                            Grip::Size => sized(piece, axis).map(|n| Drag::Size(axis, held.max(0.2), n, piece.p[n])),
+                        }
+                    })
+            });
+            ed.dragged = 0.0;
+            if let Some(drag) = arrows {
+                ed.drag = drag;
+            } else if let Some(&(i, t)) = met.iter().find(|m| Some(m.0) == ed.chosen).or(met.first()) {
+                let again = ed.chosen == Some(i);
+                if !again {
+                    ed.choose(Some(i), false);
+                    speaker.play(Fx::Accept);
+                }
+                // (The first press only chooses: nobody shoves a whole floor by mistake.)
+                ed.drag = if !again { Drag::No } else if ed.grip == Grip::Turn { Drag::Turn(0.0, ed.level.pieces[i].rot) } else { Drag::Slide(origin + along * t, ed.level.pieces[i].at, again) };
+            } else if ed.chosen.is_some() {
+                ed.choose(None, false);
+                speaker.play(Fx::Back);
+            }
+            ed.tuned = 9.0;
+        }
+        // X, Y and Z keep it to one direction; escape puts it back.
+        if let Drag::Slide(_, cell, _) | Drag::Arrow(_, _, cell) = ed.drag {
+            for (axis, k) in [KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ].into_iter().enumerate() {
+                if inputs.keys.just_pressed(k) && !control && let Some(held) = along_line(cell.as_vec3() * 0.5, Vec3::AXES[axis], origin, along) {
+                    ed.drag = Drag::Arrow(axis, held, cell);
+                    ed.dragged = 10.0;
+                }
+            }
+            if inputs.keys.just_pressed(KeyCode::Escape) {
+                if let Some(i) = ed.chosen && ed.level.pieces[i].at != cell {
+                    ed.orders.push(Order::Undo);
+                }
+                ed.drag = Drag::No;
+                return;
+            }
+        }
+        // And moving it.
+        let to = match ed.drag {
+            Drag::Slide(hold, cell, _) if ed.dragged >= 5.0 && along.y.abs() > 0.04 => flat(hold.y).map(|h| cell + IVec3::new(snap(h.x - hold.x), 0, snap(h.z - hold.z))),
+            Drag::Arrow(axis, held, cell) if ed.dragged >= 3.0 => along_line(cell.as_vec3() * 0.5, Vec3::AXES[axis], origin, along).filter(|s| (s - held).abs() < 400.0).map(|s| {
+                let mut to = cell;
+                to[axis] += snap(s - held);
+                to
+            }),
+            _ => None,
+        };
+        if let Some(to) = to && let Some(i) = ed.chosen && ed.level.pieces.get(i).is_some_and(|c| c.at != to) {
+            // One undo takes back the whole way.
+            if let Drag::Slide(_, cell, _) | Drag::Arrow(_, _, cell) = ed.drag && ed.level.pieces[i].at == cell && ed.tuned > 1.0 {
+                ed.mark();
+            }
+            ed.tuned = 0.0;
+            ed.level.pieces[i].at = to;
+            ed.level.par = 0;
+            ed.stale = true;
+            ed.unsaved += 0.001;
+            ed.cursor = to;
+        }
+        if matches!(ed.drag, Drag::Slide(..) | Drag::Arrow(..)) && ed.tuned < 9.0 {
+            ed.tuned = 0.0;
+        }
+    }
+    if let Drag::Turn(gone, rot) = &mut ed.drag {
+        *gone += dx;
+        let to = (*rot as i32 + (*gone / 55.0).round() as i32).rem_euclid(4) as u8;
+        if ed.subject().rot != to {
+            ed.adjust(|p| p.rot = to);
+            speaker.play(Fx::Turn);
+        }
+    }
+    if let Drag::Size(axis, held, n, was) = ed.drag && let Some((_, _, ray, ..)) = spot {
+        // As many times as large as the handle is further out.
+        let param = &ed.subject().kind.params()[n];
+        if let Some(s) = along_line(ed.subject().pos(), Vec3::AXES[axis], ray.origin, *ray.direction) {
+            let to = (was as f32 * (s / held).clamp(0.02, 50.0) / grid as f32).round() as i32 * grid;
+            let to = to.clamp(param.min as i32, param.max as i32) as i16;
+            if ed.dragged > 3.0 && ed.subject().p[n] != to {
+                ed.adjust(|p| p.p[n] = to);
+                speaker.play(Fx::Knob);
+            }
+        }
+    }
+    if matches!(ed.drag, Drag::Turn(..) | Drag::Size(..) | Drag::Knob(_)) {
+        // (However long it takes, one undo.)
+        ed.tuned = ed.tuned.min(if ed.tuned < 1.0 { 0.0 } else { 9.0 });
+    }
+    if let Drag::Knob(gone) = &mut ed.drag {
+        *gone += dx;
+        let steps = (*gone / 9.0) as i32;
+        *gone -= steps as f32 * 9.0;
+        if steps != 0 {
+            ed.did.push("ed-knob");
+            (0..steps.abs().min(12)).for_each(|_| ed.twist(steps.signum(), fast));
+            speaker.play(Fx::Knob);
         }
     }
 
     // ---- Knobs: d-pad or arrows, or the wheel over a dial.
     let arrows = [(KeyCode::ArrowUp, GamepadButton::DPadUp), (KeyCode::ArrowDown, GamepadButton::DPadDown), (KeyCode::ArrowLeft, GamepadButton::DPadLeft), (KeyCode::ArrowRight, GamepadButton::DPadRight)]
-        .map(|(k, b)| key(k) || inputs.pads.iter().any(|(_, p, _)| p.pressed(b)));
+        .map(|(k, b)| key(k) && !flying && !shifted || inputs.pads.iter().any(|(_, p, _)| p.pressed(b)));
     let count = ed.dials().len();
     ed.knob = ed.knob.min(count - 1);
     match ed.turn.step(arrows, Vec2::ZERO, dt) {
@@ -819,6 +1295,8 @@ fn edit(
         Some((state, Touch::Dial(i))) => {
             if state == Interaction::Pressed && inputs.mouse.just_pressed(MouseButton::Left) {
                 ed.knob = i;
+                ed.drag = Drag::Knob(0.0);
+                ed.dragged = 0.0;
             }
             if wheel != 0.0 {
                 ed.knob = i;
@@ -838,21 +1316,36 @@ fn edit(
         }
         Some((_, Touch::Row(i))) => {
             if click {
-                ed.choose(Some(i), true);
+                // Once chooses it and leaves the view alone; twice goes there.
+                drop_hand(ed);
+                ed.choose(Some(i), false);
+                ed.follow = false;
+                if ed.clicked.0 == i && ed.clicked.1 < 0.45 {
+                    ed.look_at_it();
+                }
+                ed.clicked = (i, 0.0);
                 speaker.play(Fx::Accept);
             }
             if wheel != 0.0 {
                 ed.scroll = (ed.scroll as i32 - wheel.signum() as i32 * 3).clamp(0, ed.level.pieces.len().saturating_sub(ROWS) as i32) as usize;
             }
         }
-        None if wheel != 0.0 => ed.distance = (ed.distance * (1.0 - wheel.signum() * 0.12)).clamp(5.0, 160.0),
+        // With shift the wheel is for height.
+        None if wheel != 0.0 && over && shifted && !flying => {
+            let by = wheel.signum() as i32 * grid.min(2);
+            if ed.chosen.is_some() { ed.adjust(|p| p.at.y += by) } else { ed.cursor.y += by }
+            (ed.joined, ed.loose) = (false, None);
+            ed.did.push("ed-high");
+        }
+        None if wheel != 0.0 && over && !flying => {
+            ed.distance = (ed.distance * 0.88f32.powf(wheel)).clamp(3.0, 200.0);
+            ed.goal = None;
+        }
         _ => {}
     }
-    let hand_size = ed.hand.iter().map(|p| p.at.as_vec3().length()).fold(0.0, f32::max);
     if key(KeyCode::Equal) || key(KeyCode::Minus) {
         ed.distance = (ed.distance * (1.0 + if key(KeyCode::Minus) { dt } else { -dt })).clamp(5.0, 160.0);
     }
-    let _ = hand_size;
 
     // ---- Choosing pieces.
     let kinds = Kind::SHELVES[ed.shelf].1.len();
@@ -881,7 +1374,11 @@ fn edit(
     }
 
     // ---- Doing things.
-    let clear = hover.is_none();
+    // (A click counts over the view alone; a key wherever the mouse is resting.)
+    let clear = if click { by_mouse } else { ed.drag == Drag::No };
+    if just(Do::Focus) && !control && !shifted {
+        ed.look_at_it();
+    }
     match tap {
         Some(Tap::Tool(tool)) => {
             drop_hand(ed);
@@ -894,17 +1391,54 @@ fn edit(
             ed.orders.push(order);
             return;
         }
+        Some(Tap::Grip(grip)) => take_grip(ed, grip),
         Some(Tap::Snap) => ed.grid = (ed.grid + 1) % GRIDS.len(),
         Some(Tap::Chain) => ed.chain = !ed.chain,
         Some(Tap::Lines) => ed.lines = !ed.lines,
         _ => {}
     }
-    if inputs.keys.just_pressed(KeyCode::KeyV) && !control {
-        let to = if ed.tool == Tool::Select { Tool::Build } else { Tool::Select };
-        drop_hand(ed);
-        ed.choose(None, false);
-        ed.tool = to;
-        speaker.play(Fx::Accept);
+    if !control && !flying && ed.drag == Drag::No {
+        use KeyCode as K;
+        for (k, grip) in [(K::KeyQ, Grip::Move), (K::KeyW, Grip::Move), (K::KeyR, Grip::Size)] {
+            if inputs.keys.just_pressed(k) {
+                take_grip(ed, grip);
+                speaker.play(Fx::Accept);
+            }
+        }
+        if inputs.keys.just_pressed(K::KeyB) && ed.tool == Tool::Select {
+            ed.choose(None, false);
+            ed.tool = Tool::Build;
+            speaker.play(Fx::Accept);
+        }
+        if inputs.keys.just_pressed(K::KeyY) {
+            // Fine steps, or back to the grid.
+            if ed.grid == 0 { ed.grid = ed.coarse.max(1) } else { (ed.coarse, ed.grid) = (ed.grid, 0) }
+            speaker.play(Fx::Move);
+        }
+        if inputs.keys.just_pressed(K::F6) {
+            ed.orders.push(Order::TestHere);
+            return;
+        }
+        // The number pad looks from the front, the right and above; with alt from the other side.
+        for (k, yaw, pitch) in [(K::Numpad1, 0.0, 0.0), (K::Numpad3, FRAC_PI_2, 0.0), (K::Numpad7, 0.0, 1.5)] {
+            if inputs.keys.just_pressed(k) {
+                (ed.yaw, ed.pitch) = if !alt { (yaw, pitch) } else if pitch > 0.0 { (yaw, -pitch) } else { (yaw + PI, pitch) };
+                ed.follow = false;
+            }
+        }
+    }
+    if just(Do::Tools) && !pads(&|p| p.get_just_pressed().next().is_some()) && tap.is_none() {
+        // Escape lets go of one thing after another; with nothing left it is the menu.
+        if ed.tool == Tool::Build || ed.area != Area::No || !ed.lifted.is_empty() || ed.chosen.is_some() {
+            drop_hand(ed);
+            ed.choose(None, false);
+            ed.tool = Tool::Select;
+            speaker.play(Fx::Back);
+        } else {
+            pages.push(Page::Tools);
+            speaker.play(Fx::Accept);
+        }
+        return;
     }
     if just(Do::Tools) {
         if ed.tool == Tool::Select && tap.is_none() {
@@ -922,11 +1456,38 @@ fn edit(
     }
     if control {
         if inputs.keys.just_pressed(KeyCode::KeyZ) {
-            ed.orders.push(Order::Undo);
+            ed.orders.push(if shifted { Order::Redo } else { Order::Undo });
         } else if inputs.keys.just_pressed(KeyCode::KeyY) {
             ed.orders.push(Order::Redo);
         } else if inputs.keys.just_pressed(KeyCode::KeyS) {
             ed.orders.push(Order::Save);
+        } else if inputs.keys.just_pressed(KeyCode::KeyA) {
+            ed.choose(None, false);
+            ed.tool = Tool::Build;
+        } else if inputs.keys.just_pressed(KeyCode::KeyD) && let Some(i) = ed.chosen {
+            // Another one in the same place, chosen, to be dragged off.
+            if ed.level.pieces.len() >= MAX_PIECES {
+                ed.say("THE LEVEL IS FULL");
+                speaker.play(Fx::Deny);
+            } else if !matches!(ed.level.pieces[i].kind, Kind::Start | Kind::Relic) {
+                ed.mark();
+                let copy = ed.level.pieces[i];
+                ed.level.pieces.push(copy);
+                ed.choose(Some(ed.level.pieces.len() - 1), false);
+                ed.say("ANOTHER ONE. DRAG IT AWAY");
+                speaker.play(Fx::Took);
+            }
+        } else if inputs.keys.any_just_pressed([KeyCode::KeyC, KeyCode::KeyX]) && let Some(i) = ed.chosen {
+            ed.copied = Some(ed.level.pieces[i]);
+            if inputs.keys.just_pressed(KeyCode::KeyX) {
+                ed.mark();
+                ed.level.pieces.remove(i);
+                ed.choose(None, false);
+            }
+            speaker.play(Fx::Took);
+        } else if inputs.keys.just_pressed(KeyCode::KeyV) && let Some(p) = ed.copied {
+            hold(ed, p);
+            speaker.play(Fx::Took);
         }
         return;
     }
@@ -940,7 +1501,11 @@ fn edit(
         ed.orders.push(Order::Test);
         return;
     }
-    if just(Do::Turn) {
+    if just(Do::Turn) && ed.tool == Tool::Select && ed.grip != Grip::Turn && !pads(&|p| p.get_just_pressed().next().is_some()) {
+        // The first press is for the tool, as in other editors; from then on each is a quarter.
+        take_grip(ed, Grip::Turn);
+        speaker.play(Fx::Accept);
+    } else if just(Do::Turn) {
         if ed.chosen.is_some() { ed.adjust(|p| p.rot = (p.rot + 1) % 4) } else { ed.turn_hand() }
         speaker.play(Fx::Turn);
     }
@@ -961,14 +1526,13 @@ fn edit(
         Area::No => {}
         _ => return,
     }
-    let by_mouse = click && hover.is_none();
-    let under = if by_mouse || menu.device == oz_input::device::Device::Keyboard && ed.pointed.is_some() && ed.tool == Tool::Select { ed.pointed } else { ed.under() };
+    let under = if ed.live { ed.pointed } else { ed.under() };
     if ed.tool == Tool::Select && ed.lifted.is_empty() {
         let chosen = ed.chosen.or(under);
-        if just(Do::Place) && clear {
+        if just(Do::Place) && clear && !click {
             ed.choose(under, false);
             speaker.play(if under.is_some() { Fx::Accept } else { Fx::Back });
-        } else if let Some(i) = chosen && just(Do::Delete) {
+        } else if let Some(i) = chosen && (just(Do::Delete) || inputs.keys.just_pressed(KeyCode::Backspace)) {
             ed.mark();
             ed.level.pieces.remove(i);
             ed.choose(None, false);
@@ -980,8 +1544,18 @@ fn edit(
         return;
     }
     if just(Do::Place) && clear {
+        // With the mouse the next one stays with the mouse; with keys it goes on from the end.
+        let here = (ed.cursor, ed.hand[0].rot, ed.joined);
+        let moving = !ed.lifted.is_empty();
         match ed.place() {
-            Ok(()) => speaker.play(Fx::Place),
+            Ok(()) => {
+                if click && !moving {
+                    (ed.cursor, ed.hand[0].rot, ed.joined) = here;
+                } else if !click {
+                    (ed.live, ed.follow) = (false, true);
+                }
+                speaker.play(Fx::Place);
+            }
             Err(why) => {
                 ed.say(why);
                 speaker.play(Fx::Deny);
@@ -1014,6 +1588,7 @@ fn edit(
 /// Takes a placed piece in hand: to move it, or another one like it.
 fn take_up(ed: &mut Editor, i: usize, lift: bool) {
     let p = ed.level.pieces[i];
+    ed.loose = None;
     ed.choose(None, false);
     ed.tool = Tool::Build;
     if lift {
@@ -1028,6 +1603,24 @@ fn take_up(ed: &mut Editor, i: usize, lift: bool) {
     if let Some((shelf, slot)) = Kind::SHELVES.iter().enumerate().find_map(|(s, (_, kinds))| kinds.iter().position(|k| *k == p.kind).map(|n| (s, n))) {
         (ed.shelf, ed.slot) = (shelf, slot);
     }
+}
+
+/// A copy of this piece in hand.
+fn hold(ed: &mut Editor, p: Piece) {
+    drop_hand(ed);
+    ed.choose(None, false);
+    ed.tool = Tool::Build;
+    ed.hand = vec![Piece { at: IVec3::ZERO, ..p }];
+    (ed.joined, ed.loose, ed.knob) = (false, None, 0);
+}
+
+/// To the handles that move, turn or size, keeping what is chosen.
+fn take_grip(ed: &mut Editor, grip: Grip) {
+    if ed.tool == Tool::Build {
+        drop_hand(ed);
+        ed.choose(None, false);
+    }
+    (ed.tool, ed.grip) = (Tool::Select, grip);
 }
 
 fn drop_hand(ed: &mut Editor) {
@@ -1116,6 +1709,7 @@ fn show(mut editor: ResMut<Editor>, mut stage: ResMut<Stage>, scene: Res<Scene>,
     }
     if editor.stale {
         editor.stale = false;
+        editor.measure();
         let (tick, now) = (stage.world.tick, stage.time);
         stage.show(&editor.level, 1, true);
         stage.world = CourseWorld { tick, ..default() };
@@ -1199,12 +1793,15 @@ fn frames(
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     old: Query<Entity, With<Frame>>,
-    mut last: Local<Option<(IVec3, [usize; 2], bool, usize)>>,
+    mut last: Local<Option<(IVec3, [usize; 2], bool, usize, [u32; 2])>>,
 ) {
     let on = *scene == Scene::Edit;
     let select = editor.tool == Tool::Select;
-    let under = if !on { None } else if select && editor.pointed.is_some() { editor.pointed } else { editor.under() };
-    let key = (editor.cursor, [under, editor.chosen].map(|i| i.unwrap_or(usize::MAX)), on, editor.level.pieces.len() * 1000 + editor.chosen.map_or(0, |_| editor.subject().p.iter().map(|v| *v as i32 + 200).sum::<i32>() as usize % 997) * 4 + matches!(editor.area, Area::Second(_)) as usize * 2 + (editor.area != Area::No) as usize);
+    let under = if !on || editor.looking() { None } else if editor.live { editor.pointed } else { editor.under() };
+    // Choosing with the mouse needs no cursor of its own.
+    let ring = !(select && editor.live && editor.area == Area::No);
+    let long = arrow((editor.distance * 2.0).round() * 0.5);
+    let key = (editor.cursor, [under, editor.chosen].map(|i| i.unwrap_or(usize::MAX)), on, editor.level.pieces.len() * 1000 + editor.chosen.map_or(0, |_| editor.subject().p.iter().map(|v| *v as i32 + 200).sum::<i32>() as usize % 997) * 4 + matches!(editor.area, Area::Second(_)) as usize * 2 + (editor.area != Area::No) as usize, [long.to_bits(), ring as u32 + editor.grip as u32 * 2 + editor.subject().rot as u32 * 8]);
     if *last == Some(key) {
         return;
     }
@@ -1234,9 +1831,8 @@ fn frames(
         outline((a + at) * 0.5, ((a - at) * 0.5).abs() + Vec3::new(0.05, 2.0, 0.05), Vec3::new(1.0, 0.8, 0.2), 0.08);
     } else {
         let mut box_round = |i: Option<usize>, color, thick| {
-            if let Some(p) = i.and_then(|i| editor.level.pieces.get(i)) {
-                let (mid, half) = geometry::bounds(p);
-                outline(mid, half + 0.04, color, thick);
+            if let Some(f) = i.and_then(|i| editor.shapes.get(i)) {
+                outline(f.mid, f.half + 0.04, color, thick);
             }
         };
         if under != editor.chosen {
@@ -1246,14 +1842,31 @@ fn frames(
     }
     // Which way is which: red across, green up, blue along.
     let origin = editor.chosen.and_then(|i| editor.level.pieces.get(i)).map_or(at, Piece::pos);
+    if !ring && editor.chosen.is_none() {
+        return;
+    }
+    let grip = editor.chosen.map(|_| editor.grip);
+    if grip == Some(Grip::Turn) {
+        let arm = kit.on_top(&mut materials, Vec3::new(0.25, 0.95, 0.15));
+        commands.spawn((Frame, Mesh3d(kit.thin_torus.clone()), MeshMaterial3d(arm), Transform::from_translation(origin + Vec3::Y * 0.05).with_scale(Vec3::splat(long * 1.1)), NotShadowCaster));
+        return;
+    }
     for (axis, color) in [Vec3::new(1.0, 0.10, 0.12), Vec3::new(0.25, 0.95, 0.15), Vec3::new(0.12, 0.40, 1.0)].into_iter().enumerate() {
-        let arm = kit.glow(&mut materials, color, 3.0);
+        let arm = kit.on_top(&mut materials, color);
         let mut way = Vec3::ZERO;
         way[axis] = 1.0;
-        let mut size = Vec3::splat(0.07);
-        size[axis] = 2.0;
-        commands.spawn((Frame, Mesh3d(kit.cube.clone()), MeshMaterial3d(arm.clone()), Transform::from_translation(origin + way + Vec3::Y * 0.06).with_scale(size), NotShadowCaster));
-        commands.spawn((Frame, Mesh3d(kit.cone.clone()), MeshMaterial3d(arm), Transform::from_translation(origin + way * 2.15 + Vec3::Y * 0.06).with_rotation(Quat::from_rotation_arc(Vec3::Y, way)).with_scale(Vec3::new(0.24, 0.36, 0.24)), NotShadowCaster));
+        let mut size = Vec3::splat(long * 0.03);
+        size[axis] = long;
+        commands.spawn((Frame, Mesh3d(kit.cube.clone()), MeshMaterial3d(arm.clone()), Transform::from_translation(origin + way * long * 0.5 + Vec3::Y * 0.03).with_scale(size), NotShadowCaster));
+        // (Nothing to size that way, no handle.)
+        if grip == Some(Grip::Size) && sized(editor.subject(), axis).is_none() {
+            continue;
+        }
+        let tip = if grip == Some(Grip::Size) { kit.cube.clone() } else { kit.cone.clone() };
+        commands.spawn((Frame, Mesh3d(tip), MeshMaterial3d(arm), Transform::from_translation(origin + way * long * 1.08 + Vec3::Y * 0.03).with_rotation(Quat::from_rotation_arc(Vec3::Y, way)).with_scale(Vec3::new(0.12, 0.18, 0.12) * long), NotShadowCaster));
+    }
+    if !ring {
+        return;
     }
     // A pole down from the cursor shows how high it is.
     let accent = look(editor.level.world).ui;
@@ -1262,25 +1875,35 @@ fn frames(
     commands.spawn((Frame, Mesh3d(kit.thin_torus.clone()), MeshMaterial3d(paint), Transform::from_translation(at + Vec3::Y * 0.05).with_scale(Vec3::new(1.4, 0.5, 1.4)), NotShadowCaster));
 }
 
-/// The editor's camera circles the cursor.
+/// The editor's view, up and down.
+const FIELD: f32 = 0.9;
+
+/// Puts the camera where the editor looks from.
 fn look_on(mut editor: ResMut<Editor>, scene: Res<Scene>, time: Res<Time<Real>>, mut rigs: Query<(&Rig, &mut Transform, &mut Projection)>) {
     if *scene != Scene::Edit {
         return;
     }
     let ed = &mut *editor;
-    let want = ed.cursor.as_vec3() * 0.5;
-    let k = 1.0 - (-time.delta_secs().min(0.1) * 7.0).exp();
-    let step = want - ed.focus;
-    // The mouse moves the cursor inside the view; the view only follows near the edge.
-    ed.focus += step.clamp_length_min(0.0) * k * ((step.length() - 1.0) / (ed.distance * 0.25)).clamp(0.0, 1.0);
-    let turn = Quat::from_rotation_y(ed.yaw) * Quat::from_rotation_x(-ed.pitch);
+    let dt = time.delta_secs().min(0.1);
+    let k = 1.0 - (-dt * 7.0).exp();
+    if let Some((at, far)) = ed.goal {
+        let k = 1.0 - (-dt * 12.0).exp();
+        ed.focus += (at - ed.focus) * k;
+        ed.distance += (far - ed.distance) * k;
+        if ed.focus.distance(at) < 0.02 && (ed.distance - far).abs() < 0.05 {
+            ed.goal = None;
+        }
+    } else if ed.follow {
+        // Keys and sticks take the view along; the mouse never does.
+        let step = ed.cursor.as_vec3() * 0.5 - ed.focus;
+        ed.focus += step * k * ((step.length() - 1.0) / (ed.distance * 0.25)).clamp(0.0, 1.0);
+    }
+    let turn = ed.turned();
     for (_, mut at, mut lens) in &mut rigs {
         at.rotation = turn;
-        // The panels leave a window that is not in the middle: aim so the cursor is in the middle of that.
-        let px = ed.distance * 0.00134;
-        at.translation = ed.focus + turn * (Vec3::Z * ed.distance + Vec3::new(52.0 * px, -52.0 * px, 0.0));
+        at.translation = ed.focus + eye(turn, ed.distance);
         if let Projection::Perspective(lens) = &mut *lens {
-            lens.fov = 0.9;
+            lens.fov = FIELD;
         }
     }
 }
@@ -1308,6 +1931,7 @@ pub enum Tap {
     Tool(Tool),
     Do(Do),
     Order(Order),
+    Grip(Grip),
     Snap,
     Chain,
     Lines,
@@ -1317,6 +1941,26 @@ pub enum Tap {
 
 /// Lines of the scene list that fit.
 const ROWS: usize = 19;
+
+/// How far the docks reach in.
+const TOP: f32 = 46.0;
+const LOW: f32 = 164.0;
+const LEFT: f32 = 196.0;
+const RIGHT: f32 = 290.0;
+
+/// A place in the inspector: which way. Changed where it stands, as it changes all the time.
+#[derive(Component)]
+struct Where(usize);
+
+fn whereabouts(editor: Res<Editor>, mut texts: Query<(&Where, &mut Text)>) {
+    let at = editor.chosen.and_then(|i| editor.level.pieces.get(i)).map_or(editor.cursor, |p| p.at);
+    for (Where(axis), mut text) in &mut texts {
+        let now = format!("{:.1}", at[*axis] as f32 * 0.5);
+        if text.0 != now {
+            text.0 = now;
+        }
+    }
+}
 
 /// Lines on the ground at the height of the cursor.
 #[derive(Component)]
@@ -1482,8 +2126,8 @@ fn panel(
     let first = editor.subject();
     let note = if editor.note.1 > 0.0 { editor.note.0.as_str() } else { "" };
     let key = format!(
-        "{on} {} {:?} {} {} {} {:?} {} {} {:?} {:?} {note} {} {:?} {:?} {:?} {} {} {:?} {step:?} {} {}",
-        studio.hung, editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.cursor, editor.level.par + editor.level.world as u32, menu.device, editor.tool, editor.chosen, editor.scroll, editor.lines, first.kind, editor.more, settings.edit_guide
+        "{on} {} {:?} {} {} {} {:?} {} {} {:?} {note} {} {:?} {:?} {:?} {} {} {:?} {step:?} {} {} {} {:?}",
+        studio.hung, editor.hand.len(), editor.shelf, editor.slot, editor.knob, dials.iter().map(|d| &d.value).collect::<Vec<_>>(), editor.level.pieces.len(), editor.level.name, editor.area, editor.level.par + editor.level.world as u32, menu.device, editor.tool, editor.chosen, editor.scroll, editor.lines, first.kind, editor.more, settings.edit_guide, editor.live, editor.grip
     );
     if *last == key {
         return;
@@ -1498,6 +2142,7 @@ fn panel(
     let world = editor.level.world;
     // (A full stop alone is too small to read; the same key is ">".)
     let on_key = |a: Do| match menu.prompt(&settings, a) {
+        key if a == Do::Undo && key == "-" => if menu.device.is_pad() { key } else { "CTRL Z".into() },
         key if key == "." => ">".into(),
         key if key == "," => "<".into(),
         key => key,
@@ -1505,8 +2150,6 @@ fn panel(
     let select = editor.tool == Tool::Select;
     let docked = |node: Node| Node { position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..node };
     let row = |gap| Node { align_items: AlignItems::Center, column_gap: Val::Px(gap), ..default() };
-    const TOP: f32 = 46.0;
-    const LOW: f32 = 164.0;
     commands.spawn((Panel, UiTargetCamera(camera), Node { width: Val::Percent(100.0), height: Val::Percent(100.0), position_type: PositionType::Absolute, ..default() })).with_children(|page| {
         // ---- Toolbar.
         page.spawn(dock(Node { flex_direction: FlexDirection::Row, left: Val::Px(0.0), right: Val::Px(0.0), top: Val::Px(0.0), height: Val::Px(TOP), align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, padding: UiRect::horizontal(Val::Px(8.0)), border: UiRect::bottom(Val::Px(1.0)), ..docked(default()) })).with_children(|bar| {
@@ -1514,11 +2157,13 @@ fn panel(
                 r.spawn((Node { width: Val::Px(1.0), height: Val::Px(24.0), margin: UiRect::horizontal(Val::Px(4.0)), ..default() }, BackgroundColor(paint(INK, 0.15))));
             };
             bar.spawn(row(4.0)).with_children(|r| {
-                button(r, faces, Tap::Tool(Tool::Build), "BUILD", if select && !menu.device.is_pad() { "V" } else { "" }, !select, accent);
-                button(r, faces, Tap::Tool(Tool::Select), "SELECT", if select || menu.device.is_pad() { "" } else { "V" }, select, accent);
+                let letter = |k: &'static str| if menu.device.is_pad() { "" } else { k };
+                button(r, faces, Tap::Tool(Tool::Build), "BUILD", letter("B"), !select, accent);
                 split(r);
-                button(r, faces, Tap::Do(Do::Grab), "MOVE", &on_key(Do::Grab), !editor.lifted.is_empty(), accent);
-                button(r, faces, Tap::Do(Do::Turn), "TURN", &on_key(Do::Turn), false, accent);
+                button(r, faces, Tap::Grip(Grip::Move), "MOVE", letter("W"), select && editor.grip == Grip::Move, accent);
+                button(r, faces, Tap::Grip(Grip::Turn), "TURN", letter("E"), select && editor.grip == Grip::Turn, accent);
+                button(r, faces, Tap::Grip(Grip::Size), "SIZE", letter("R"), select && editor.grip == Grip::Size, accent);
+                split(r);
                 button(r, faces, Tap::Do(Do::Pick), "COPY", &on_key(Do::Pick), false, accent);
                 button(r, faces, Tap::Do(Do::Delete), "DELETE", "", false, accent);
                 split(r);
@@ -1526,7 +2171,7 @@ fn panel(
                 button(r, faces, Tap::Order(Order::Redo), "REDO", "", false, accent);
             });
             bar.spawn(row(4.0)).with_children(|r| {
-                button(r, faces, Tap::Order(Order::Test), "PLAY", if menu.device.is_pad() { "" } else { "T" }, true, Vec3::new(0.20, 0.95, 0.40));
+                button(r, faces, Tap::Order(Order::Test), "PLAY", if menu.device.is_pad() { "" } else { "F5" }, true, Vec3::new(0.20, 0.95, 0.40));
                 button(r, faces, Tap::Order(Order::TestHere), "FROM HERE", "", false, accent);
             });
             bar.spawn(row(4.0)).with_children(|r| {
@@ -1611,10 +2256,10 @@ fn panel(
                 });
                 let at = if editor.chosen.is_some() { first.at } else { editor.cursor };
                 c.spawn(Node { justify_content: JustifyContent::SpaceBetween, margin: UiRect::top(Val::Px(3.0)), ..default() }).with_children(|r| {
-                    for (name, v, color) in [("X", at.x, Vec3::new(1.0, 0.35, 0.35)), ("Y", at.y, Vec3::new(0.45, 1.0, 0.4)), ("Z", at.z, Vec3::new(0.4, 0.65, 1.0))] {
+                    for (axis, (name, v, color)) in [("X", at.x, Vec3::new(1.0, 0.35, 0.35)), ("Y", at.y, Vec3::new(0.45, 1.0, 0.4)), ("Z", at.z, Vec3::new(0.4, 0.65, 1.0))].into_iter().enumerate() {
                         r.spawn((Node { width: Val::Px(84.0), height: Val::Px(22.0), align_items: AlignItems::Center, column_gap: Val::Px(8.0), padding: UiRect::horizontal(Val::Px(7.0)), ..default() }, BackgroundColor(paint(INK, 0.05)), BorderRadius::all(Val::Px(4.0)))).with_children(|b| {
                             b.spawn(text(faces, name, 11.0, color, false));
-                            b.spawn(text(faces, format!("{:.1}", v as f32 * 0.5), 11.0, INK, false));
+                            b.spawn((Where(axis), text(faces, format!("{:.1}", v as f32 * 0.5), 11.0, INK, false)));
                         });
                     }
                 });
@@ -1637,21 +2282,21 @@ fn panel(
             let say = |keys: &str, sticks: &str| if pad { sticks.to_string() } else { keys.to_string() };
             let two = |a: Do, b: Do| format!("{} {}", on_key(a), on_key(b));
             let button = match id {
-                "ed-move" => say("W A S D", "LEFT STICK"),
+                "ed-move" => say("MOUSE", "LEFT STICK"),
                 "ed-look" => say("RIGHT MOUSE", "RIGHT STICK"),
                 "ed-part" => two(Do::LastPiece, Do::NextPiece),
-                "ed-place" => on_key(Do::Place),
+                "ed-place" => if editor.live { say("CLICK", &on_key(Do::Place)) } else { on_key(Do::Place) },
                 "ed-turn" => on_key(Do::Turn),
-                "ed-high" => two(Do::Lower, Do::Raise),
+                "ed-high" => say("SHIFT + WHEEL", &two(Do::Lower, Do::Raise)),
                 "ed-knob" => say("ARROWS", "D-PAD"),
                 "ed-shelf" => on_key(Do::Shelf),
-                "ed-choose" => on_key(Do::Grab),
+                "ed-choose" => say("RIGHT CLICK, THEN CLICK IT", &on_key(Do::Grab)),
                 "ed-undo" => on_key(Do::Undo),
                 _ if pad => format!("HOLD {} + {}", on_key(Do::Shelf), on_key(Do::Place)),
                 _ => on_key(Do::Test),
             };
             page.spawn(Node { top: Val::Px(TOP + 12.0), ..window(default()) }).with_children(|c| {
-                c.spawn((Node { width: Val::Px(500.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), padding: UiRect::axes(Val::Px(16.0), Val::Px(11.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(BACK, 0.92)), BorderColor(paint(accent, 1.0)), BorderRadius::all(Val::Px(8.0)))).with_children(|t| {
+                c.spawn((Touch::Panel, Interaction::default(), Node { width: Val::Px(500.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(7.0), padding: UiRect::axes(Val::Px(16.0), Val::Px(11.0)), border: UiRect::left(Val::Px(4.0)), ..default() }, BackgroundColor(paint(BACK, 0.92)), BorderColor(paint(accent, 1.0)), BorderRadius::all(Val::Px(8.0)))).with_children(|t| {
                     t.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
                         r.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..default() }).with_children(|r| {
                             cap(r, faces, &button, "");
@@ -1730,14 +2375,19 @@ fn panel(
             }
             c.spawn((Node { column_gap: Val::Px(12.0), padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)), ..default() }, BackgroundColor(paint(BACK, 0.72)), BorderRadius::all(Val::Px(7.0)))).with_children(|r| {
                 let knobs = if menu.device.is_pad() { "D-PAD" } else { "ARROWS" };
+                let two = |a: Do, b: Do| format!("{} {}", on_key(a), on_key(b));
                 let hints: Vec<(String, &str)> = if !editor.lifted.is_empty() {
                     vec![(on_key(Do::Place), "PUT DOWN"), (on_key(Do::Turn), "TURN"), (on_key(Do::Tools), "PUT BACK")]
                 } else if editor.chosen.is_some() {
-                    vec![(knobs.into(), "KNOBS"), (on_key(Do::Grab), "MOVE IT"), (on_key(Do::Turn), "TURN"), (on_key(Do::Delete), "DELETE"), (on_key(Do::Tools), "DONE")]
+                    if pad {
+                        vec![(knobs.into(), "KNOBS"), (on_key(Do::Grab), "MOVE IT"), (on_key(Do::Turn), "TURN"), (on_key(Do::Delete), "DELETE"), (on_key(Do::Tools), "DONE")]
+                    } else {
+                        vec![("W E R".into(), "MOVE, TURN, SIZE"), ("CTRL D".into(), "ANOTHER"), (on_key(Do::Focus), "LOOK AT IT"), (on_key(Do::Delete), "DELETE")]
+                    }
                 } else if select {
-                    vec![(if menu.device.is_pad() { on_key(Do::Place) } else { "CLICK".into() }, "CHOOSE A PART"), (on_key(Do::NextPiece), "NEXT IN LIST"), (on_key(Do::Tools), "BUILD AGAIN")]
+                    vec![(if menu.device.is_pad() { on_key(Do::Place) } else { "CLICK".into() }, "CHOOSE A PART"), (on_key(Do::NextPiece), "NEXT IN LIST"), if pad { (on_key(Do::Tools), "BUILD AGAIN") } else { ("B".into(), "BUILD AGAIN") }]
                 } else {
-                    vec![(on_key(Do::Place), "PLACE"), (on_key(Do::Turn), "TURN"), (knobs.into(), "KNOBS"), (format!("{} {}", on_key(Do::Lower), on_key(Do::Raise)), "HEIGHT"), (on_key(Do::Grab), "CHOOSE PLACED")]
+                    vec![(if editor.live && !pad { "CLICK".into() } else { on_key(Do::Place) }, "PLACE"), (on_key(Do::Turn), "TURN"), (knobs.into(), "KNOBS"), (if pad { two(Do::Lower, Do::Raise) } else { "SHIFT WHEEL".into() }, "HEIGHT"), if pad { (on_key(Do::Grab), "CHOOSE PLACED") } else { ("RIGHT CLICK".into(), "CHOOSE PLACED") }]
                 };
                 for (key, what) in hints {
                     cap(r, faces, &key, what);
@@ -1835,6 +2485,40 @@ mod tests {
                 Course::new(&Level { pieces: ed.placed(), ..default() });
             }
         }
+    }
+
+    #[test]
+    fn the_mouse_meets_what_is_there_and_nothing_else() {
+        let mut ed = Editor::default();
+        ed.level.pieces = vec![piece(Kind::Box, [0, 0, 0], 0, Skin::Track, &[8, 1, 8]), piece(Kind::Bend, [40, 0, 0], 0, Skin::Track, &[24, 10, 0, 0, 0])];
+        ed.measure();
+        let down = |x: f32, z: f32| ed.aimed(Vec3::new(x, 50.0, z), Vec3::new(1e-6, -1.0, 1e-6).normalize());
+        assert_eq!(down(0.0, 0.0).first().map(|m| m.0), Some(0));
+        assert!(down(6.0, 0.0).is_empty());
+        // The bend's own floor counts, the empty corner of the box round it does not.
+        let f = &ed.shapes[1];
+        let hits = (0..400).filter(|i| !down(f.mid.x + f.half.x * ((i % 20) as f32 / 10.0 - 0.95), f.mid.z + f.half.z * ((i / 20) as f32 / 10.0 - 0.95)).is_empty()).count();
+        assert!((40..340).contains(&hits), "{hits}");
+        // Straight at an arrow: as far along it as the ray passes.
+        let far = along_line(Vec3::ZERO, Vec3::Y, Vec3::new(10.0, 3.0, 0.0), Vec3::NEG_X).unwrap();
+        assert!((far - 3.0).abs() < 1e-4, "{far}");
+    }
+
+    #[test]
+    fn a_piece_clicks_on_to_a_free_end_near_the_mouse() {
+        let mut ed = Editor::default();
+        ed.level.pieces = vec![piece(Kind::Box, [0, 0, 0], 0, Skin::Track, &[8, 1, 8])];
+        ed.measure();
+        let mouse = |x: f32, z: f32| move |y: f32| Some(Vec3::new(x, y, z));
+        assert_eq!(ed.magnet(mouse(1.5, -3.0)), Some((IVec3::new(0, 0, -4), 0)));
+        assert_eq!(ed.magnet(mouse(9.0, 0.0)), None);
+        // Taken by another piece, or with chaining off: left alone.
+        ed.chain = false;
+        assert_eq!(ed.magnet(mouse(1.5, -3.0)), None);
+        ed.chain = true;
+        ed.level.pieces.push(piece(Kind::Box, [0, 0, -8], 0, Skin::Track, &[8, 1, 8]));
+        ed.measure();
+        assert_eq!(ed.magnet(mouse(0.0, -6.5)), Some((IVec3::new(0, 0, -12), 0)));
     }
 
     #[test]
