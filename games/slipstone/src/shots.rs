@@ -24,6 +24,7 @@ pub struct Script {
     held: Vec<(KeyCode, u32)>,
     dir: PathBuf,
     bench: Option<(String, u32, std::time::Instant)>,
+    watch: Option<(String, u32, u32)>,
 }
 
 pub fn install(app: &mut App) {
@@ -32,7 +33,7 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
         .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu));
 }
@@ -48,6 +49,7 @@ fn play(
     mut plug: EventWriter<bevy::input::gamepad::GamepadConnectionEvent>,
     mut keyboard: EventWriter<bevy::input::keyboard::KeyboardInput>,
     windows: Query<Entity, With<Window>>,
+    race: Res<crate::race::Run>,
 ) {
     let mut up = Vec::new();
     for (key, left) in &mut script.held {
@@ -59,6 +61,31 @@ fn play(
     script.held.retain(|(_, left)| *left > 0);
     for key in up {
         keys.release(key);
+    }
+    if let Some((name, left, n)) = &mut script.watch {
+        let (name, at) = (name.clone(), *n);
+        (*left, *n) = (left.saturating_sub(1), *n + 1);
+        if *left == 0 {
+            script.watch = None;
+        }
+        if at % 2 == 0 {
+            commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
+                let Some(data) = shot.event().0.data.as_ref() else { return error!("no picture to watch") };
+                // (The middle half, where the numbers are not.)
+                let (n, mut sum, mut top) = (data.len(), 0u64, 0u8);
+                for px in data[n / 4..n * 3 / 4].chunks_exact(4).step_by(7) {
+                    let v = px[0].max(px[1]).max(px[2]);
+                    (sum, top) = (sum + v as u64, top.max(v));
+                }
+                let mean = sum as f32 / (n / 2 / 28).max(1) as f32;
+                if std::env::var_os("SLIPSTONE_LIGHT").is_some() {
+                    eprintln!("LIGHT {name} {at}: {mean:.1} {top}");
+                }
+                if mean < 6.0 || top < 40 {
+                    eprintln!("BLACK {name} frame {at}: mean {mean:.1}, brightest {top}");
+                }
+            });
+        }
     }
     if script.wait > 0 {
         script.wait -= 1;
@@ -143,6 +170,14 @@ fn play(
         }
         // The pilot rolls whatever stretch it is on.
         "autopilot" => commands.queue(|world: &mut World| crate::endless::autopilot(world)),
+        // The pilot rolls this player's marble in a race with others.
+        "autoroom" => {
+            let level = race.level.clone();
+            for mut racer in racers.iter_mut().filter(|r| r.remote.is_none()) {
+                racer.pilot = demo_pilot(&level);
+                eprintln!("RACE {} with {:?}, {} here", level.name, race.phase, racer.name);
+            }
+        }
         "pilot" => {
             for mut racer in &mut racers {
                 let name = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();
@@ -241,6 +276,11 @@ fn play(
                 eprintln!("BENCH {name}: {all} things, {seen} in view, {tris} triangles, most in (each, times) {by:?}");
             });
             script.wait = 1;
+        }
+        // `watch level-3 90`: tells of frames that are all but black, for that many frames.
+        "watch" => {
+            script.watch = Some((word(1).to_string(), number(2) as u32, 0));
+            script.wait = number(2) as u32 + 3;
         }
         "shot" => {
             // (A plain bitmap: the game itself never needs a picture format.)

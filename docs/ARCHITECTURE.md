@@ -81,8 +81,8 @@ Listen-server model: the host owns the simulation and also plays.
 (segments, cumulative + selective acks, RTT-based resends) and a latest-only
 lane (fragmented, never resent, stale messages dropped). `oz_net::stun` asks
 public STUN servers for the socket's internet address and
-`oz_net::rendezvous` swaps addresses under a join code on a public ntfy
-board, after which `Host::punch` opens the host's router toward the joiner.
+`oz_net::meet` swaps addresses under a join code, through the public DHT (`oz_net::dht`)
+and, where they answer sooner, free message boards (`oz_net::rendezvous`), after which `Host::punch` opens the host's router toward the joiner.
 Gameplay code never sees any of it.
 
 ## Collision and movement

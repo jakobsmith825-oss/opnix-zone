@@ -67,8 +67,10 @@ impl Picture {
 /// How the machine is keeping up.
 #[derive(Resource, Default)]
 pub struct Pace {
-    /// Steps of detail given up.
+    /// Steps of detail given up, and how many of them the picture has followed. (A change makes the
+    /// graphics card start over, black for a moment: never while the clock runs.)
     pub slack: u8,
+    shown: u8,
     frames: u32,
     spent: f32,
     slow: u32,
@@ -117,7 +119,9 @@ impl Pace {
             }
             return false;
         }
-        self.slack += 1;
+        // Far too slow: no need to find out one step at a time.
+        let short = each * FLOOR;
+        self.slack = (self.slack + if short > 2.5 { 3 } else if short > 1.6 { 2 } else { 1 }).min(STEPS);
         true
     }
 
@@ -138,14 +142,22 @@ fn keep_up(time: Res<Time<Real>>, mut settings: ResMut<Settings>, mut pace: ResM
     let chosen = (settings.quality, settings.auto_detail, settings.sharpness, settings.shadows);
     match had.replace(chosen) {
         // Last time's steps are remembered, less one: maybe it was only busy.
-        None => pace.slack = settings.slack.saturating_sub(1),
+        None => {
+            pace.slack = settings.slack.saturating_sub(1);
+            pace.shown = pace.slack;
+        }
         Some(old) if old != chosen => pace.restart(),
         _ => {}
     }
     let racing = *scene == Scene::Race && run.phase == Phase::Going && !run.paused && run.source != Source::Demo;
     let busy = script.is_some() && std::env::var_os("SLIPSTONE_AUTO").is_none();
     if settings.auto_detail && racing && !busy && windows.iter().any(|w| w.focused) {
-        pace.tick(time.delta_secs());
+        // (Once a step is due, it waits for the next start or menu before anything more is measured.)
+        if pace.slack == pace.shown {
+            pace.tick(time.delta_secs());
+        }
+    } else if !racing && pace.shown != pace.slack {
+        pace.shown = pace.slack;
     }
     if settings.slack != pace.slack {
         settings.slack = pace.slack;
@@ -156,7 +168,7 @@ fn keep_up(time: Res<Time<Real>>, mut settings: ResMut<Settings>, mut pace: ResM
 }
 
 fn decide(settings: Res<Settings>, pace: Res<Pace>, mut picture: ResMut<Picture>) {
-    picture.set_if_neq(Picture::new(&settings, pace.slack));
+    picture.set_if_neq(Picture::new(&settings, pace.shown));
 }
 
 fn draw_with(

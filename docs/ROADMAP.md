@@ -49,9 +49,6 @@ menu still lists these planned co-op modes:
 * **No relay.** Join codes punch through ordinary home routers, but two
   players both behind symmetric NAT need a forwarded UDP port or a VPN. A
   relay fallback would need a public server.
-* **Join codes depend on a public board** (ntfy.sh by default). If it is down,
-  LAN discovery and IP addresses still work, and `OPNIX_BOARD` can point at
-  any ntfy-compatible server.
 * **Snapshots are full-state.** They are compact, but very large matches will
   want delta compression and interest management.
 * **Mining logistics are abstract.** Drills feed the shared stock directly;

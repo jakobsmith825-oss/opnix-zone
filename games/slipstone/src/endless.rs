@@ -14,7 +14,7 @@ use crate::{
 use bevy::{pbr::NotShadowCaster, prelude::*};
 use oz_core::rng::Rng;
 use std::{
-    f32::consts::FRAC_PI_2,
+    f32::consts::{FRAC_PI_2, PI},
     sync::{Arc, Mutex},
 };
 
@@ -456,13 +456,14 @@ pub fn dark(
         *had = pose;
         return;
     }
-    let night = kit.cached_public(&mut materials, "the dark", || StandardMaterial { base_color: Color::linear_rgba(0.01, 0.0, 0.02, 0.93), alpha_mode: AlphaMode::Blend, unlit: true, double_sided: true, cull_mode: None, fog_enabled: false, ..default() });
+    // (Seen from the front only: it reaches the camera before the marble, and must not cover the view.)
+    let night = kit.cached_public(&mut materials, "the dark", || StandardMaterial { base_color: Color::linear_rgba(0.01, 0.0, 0.02, 0.93), alpha_mode: AlphaMode::Blend, unlit: true, fog_enabled: false, ..default() });
     let edge = kit.glow(&mut materials, Vec3::new(1.0, 0.05, 0.35), 7.0);
     let (disc, torus) = (kit.disc.clone(), kit.thin_torus.clone());
     commands.spawn((Dark, pose, Visibility::default())).with_children(|c| {
         for i in 0..4 {
             let k = i as f32;
-            c.spawn((Mesh3d(disc.clone()), MeshMaterial3d(night.clone()), Transform::from_xyz(0.0, 0.0, k * 1.6).with_scale(Vec3::splat(22.0 - k * 1.5)), NotShadowCaster));
+            c.spawn((Mesh3d(disc.clone()), MeshMaterial3d(night.clone()), Transform::from_xyz(0.0, 0.0, k * 1.6).with_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::splat(22.0 - k * 1.5)), NotShadowCaster));
         }
         for i in 0..3 {
             let k = i as f32;

@@ -507,13 +507,13 @@ mod tests {
             }
             client.poll();
             delivered |= host.poll().into_iter().any(|e| matches!(e, HostEvent::Message(_, 7)));
-            if delivered && punched > 0 {
+            // (The host's punch can get through before the joiner has read where the host is.)
+            if delivered && punched > 0 && joiner.found_host() {
                 break;
             }
             assert!(start.elapsed() < Duration::from_secs(10), "never met");
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(joiner.found_host());
     }
 
     #[test]

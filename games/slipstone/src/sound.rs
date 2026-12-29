@@ -7,10 +7,7 @@ use crate::{
 };
 use bevy::prelude::*;
 #[cfg(feature = "audio")]
-use bevy::{
-    audio::{AudioSinkPlayback, PlaybackMode, Volume},
-    tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
-};
+use bevy::audio::{AudioSinkPlayback, PlaybackMode, Volume};
 use oz_core::rng::Rng;
 use std::f32::consts::TAU;
 
@@ -482,7 +479,9 @@ struct Playing {
 #[derive(Resource, Default)]
 struct Jukebox {
     songs: std::collections::HashMap<usize, [Handle<AudioSource>; 2]>,
-    making: Option<(usize, Task<[Vec<u8>; 2]>)>,
+    /// On a thread of its own: the engine's helpers also ready what is to be drawn, and a song in
+    /// their way leaves the screen black until it is written.
+    making: Option<(usize, std::sync::Arc<std::sync::Mutex<Option<[Vec<u8>; 2]>>>)>,
 }
 
 #[cfg(feature = "audio")]
@@ -543,10 +542,8 @@ fn jukebox(
     // (Without a sound card there is never a sink.)
     mut playing: Query<(Entity, &mut Playing, Option<&mut AudioSink>)>,
 ) {
-    if let Some((song, task)) = &mut box_.making
-        && let Some(layers) = future::block_on(future::poll_once(task))
-    {
-        let song = *song;
+    let done = box_.making.as_ref().and_then(|(song, desk)| Some((*song, desk.try_lock().ok()?.take()?)));
+    if let Some((song, layers)) = done {
         box_.songs.insert(song, layers.map(|bytes| sources.add(AudioSource { bytes: bytes.into() })));
         box_.making = None;
     }
@@ -559,7 +556,12 @@ fn jukebox(
         }
     }
     if !box_.songs.contains_key(&want) && box_.making.is_none() && settings.music > 0.0 {
-        box_.making = Some((want, AsyncComputeTaskPool::get().spawn(async move { music::render(want).map(|s| wav(&s, 2)) })));
+        let desk = std::sync::Arc::default();
+        box_.making = Some((want, std::sync::Arc::clone(&desk)));
+        std::thread::spawn(move || {
+            let layers = music::render(want).map(|s| wav(&s, 2));
+            *desk.lock().unwrap_or_else(|e| e.into_inner()) = Some(layers);
+        });
     }
     if settings.music > 0.0
         && !playing.iter().any(|(_, p, _)| p.song == want)
