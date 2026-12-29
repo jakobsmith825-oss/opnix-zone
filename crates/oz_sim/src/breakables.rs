@@ -270,7 +270,7 @@ pub fn break_things(
     mut pending: ResMut<Blasts>,
     mut doors: Query<(&mut Door, &Transform, &Solid), Without<ClutterPiece>>,
     mut clutter: Query<(&mut ClutterPiece, &Transform, &Solid), Without<Door>>,
-    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Door>, Without<ClutterPiece>)>,
+    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<crate::combat::Projectile>, Without<Door>, Without<ClutterPiece>)>,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
 ) {

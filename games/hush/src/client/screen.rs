@@ -8,7 +8,7 @@ use super::{
     scene::v3,
 };
 use crate::{
-    data::{arms::Element, foes::{Able, Omen}, gear::Use, lords, regions::REGIONS},
+    data::{arms::Element, foes::{Able, Omen}, gear::{Slot, Use}, lords, regions::REGIONS},
     sim::{
         Fx, Game,
         foe::{Act, State},
@@ -114,17 +114,17 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     if let Some(game) = &play.game {
         // While a guardian shows itself there is nothing else to look at.
         let shown = matches!(game.lord_shows(), Some((_, Act::Entrance, ..)));
-        if !shown && !game.paused() && !play.panel.open {
+        if !shown && !game.paused() && !play.panel.open && !play.photo {
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
             if let Some(l) = play.lessons.shown().filter(|_| game.dying.is_none()) {
                 lesson(s, l, &o, &d);
             }
         }
-        if let Some(game) = &play.game {
+        if !play.photo {
             card(s, game);
+            said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         }
-        said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         if let Some(t) = game.dying {
             let (cw, ch) = (s.c.w, s.c.h);
             s.c.rect(0, 0, cw, ch, fade(BLACK, (t - 0.8) / 1.4));
@@ -141,6 +141,11 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
                 if place.put(&mut save, id) {
                     s.own = Some(super::beings::Outfit::of(&save, game.me));
                 }
+            }
+            if let Some((slot, how)) = v.looking {
+                let mut save = game.save.clone();
+                save.wardrobe.show(slot, how);
+                s.own = Some(super::beings::Outfit::of(&save, game.me));
             }
             page(s, &named(v, &o, &d), &d, Some(game), now, false);
         }
@@ -1093,7 +1098,7 @@ fn stand(s: &mut Sheet, near: bool, wide: i32) -> i32 {
     let Some(mut who) = s.own else { return w };
     if near {
         // Nothing between them and the glass.
-        (who.weapon, who.off, who.worn[2]) = (None, None, None);
+        (who.weapon, who.off, who.worn.worn[Slot::Cap as usize], who.worn.worn[Slot::Mask as usize]) = (None, None, None, None);
     }
     let (x, y, tall) = (w - 26 - wide, 48, h - 48 - 26);
     s.c.plate(x, y, wide, tall, DEEP, LINE);

@@ -10,7 +10,6 @@ use crate::{
     ClientSet, GameTitle,
     input::Controls,
     settings::{Settings, sanitize},
-    stations::Placement,
     ui::{self, Act, ActEvent, Field, Order, Screen, Setting, UiDirty},
 };
 use bevy::{
@@ -99,7 +98,6 @@ impl Plugin for MenuPlugin {
                     choose_stage,
                     ui::clear_screen,
                     build_menu,
-                    crate::stations::build_station,
                     (crate::weapon_upgrades::build, crate::weapon_upgrades::build_mods),
                     crate::loadout::build_loadout,
                     crate::gunsmith::build_gunsmith,
@@ -233,8 +231,8 @@ fn type_text(mut keys: MessageReader<KeyboardInput>, held: Res<ButtonInput<KeyCo
     }
 }
 
-fn toggle_pause(controls: Res<Controls>, phase: Res<State<MatchPhase>>, placing: Res<Placement>, mut screen: ResMut<Screen>) {
-    if controls.pause && *phase.get() == MatchPhase::Active && *screen == Screen::None && placing.kind.is_none() && !placing.just_closed {
+fn toggle_pause(controls: Res<Controls>, phase: Res<State<MatchPhase>>, mut screen: ResMut<Screen>) {
+    if controls.pause && *phase.get() == MatchPhase::Active && *screen == Screen::None {
         *screen = Screen::Pause;
     }
 }
@@ -267,7 +265,7 @@ fn watch_match(
         // Versus: the lobby is home between matches.
         Some(Phase::Lobby) if matches!(*screen, Screen::None | Screen::GameOver) => *screen = Screen::Lobby,
         // The match started: everyone drops in, wherever they were in the menus.
-        Some(Phase::Live | Phase::Night) if *last_phase == Some(Phase::Lobby) && *screen != Screen::Pause => *screen = Screen::None,
+        Some(Phase::Live | Phase::Waves) if *last_phase == Some(Phase::Lobby) && *screen != Screen::Pause => *screen = Screen::None,
         _ => {}
     }
     *last_phase = now;
@@ -845,7 +843,7 @@ fn build_menu(
                 }
                 // Time ran out on level scores.
                 Some(state) if state.phase == Phase::Won && !state.roster.is_empty() => ("DRAW".to_string(), ui::TEXT, format!("TEAL {}   |   CORAL {}", state.scores[0], state.scores[1])),
-                Some(state) => ("THE LINE HAS FALLEN".to_string(), ui::WARN, format!("REACHED NIGHT {}   |   {} KILLS", state.day, state.kills)),
+                Some(state) => ("THE LINE HAS FALLEN".to_string(), ui::WARN, format!("REACHED NIGHT {}   |   {} KILLS", state.round, state.kills)),
                 None => (String::new(), ui::WARN, String::new()),
             };
             let versus = state.as_deref().is_some_and(|s| s.phase == Phase::Won);
@@ -929,7 +927,7 @@ fn build_menu(
                 });
             });
         }
-        Screen::None | Screen::Station { .. } | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater => {}
+        Screen::None | Screen::Reforge | Screen::ModBench | Screen::Loadout | Screen::Lobby | Screen::Gunsmith { .. } | Screen::Controls | Screen::Name | Screen::Theater => {}
     }
 }
 

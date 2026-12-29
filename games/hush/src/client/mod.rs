@@ -2,6 +2,7 @@
 //! the second, whatever the screen does; everything here only watches them and draws.
 
 mod actors;
+mod armour;
 mod beings;
 mod signs;
 mod book;
@@ -12,10 +13,10 @@ mod garb;
 mod heads;
 mod lessons;
 mod lod;
-mod icons;
+pub mod icons;
 mod manner;
 mod models;
-mod options;
+pub mod options;
 mod portrait;
 mod rays;
 mod relics;
@@ -77,6 +78,8 @@ pub struct Play {
     kept: f32,
     /// For pictures: nothing moves by itself.
     pub still: bool,
+    /// For pictures: only what is there. No marks, no words, no hands, and a better lamp.
+    pub photo: bool,
 }
 
 impl Play {
@@ -89,7 +92,7 @@ impl Play {
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
             game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
-            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false,
+            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(),
         }
     }
 

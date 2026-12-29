@@ -10,6 +10,7 @@ use crate::data::{
     boons::BOONS,
     gear::{Slot, Thing, Use, What},
     perks::{Perk, Sum},
+    suits::{self, Burden},
 };
 
 /// Somewhere a thing can be put on.
@@ -25,10 +26,11 @@ pub enum Place {
 }
 
 /// Every place, and where it stands beside the figure: columns from the left, rows upward.
-pub const PLACES: [(Place, (f32, f32)); 12] = [
+pub const PLACES: [(Place, (f32, f32)); 17] = [
     (Place::Hand(0), (0.0, 4.0)), (Place::Off(0), (0.0, 3.0)), (Place::Hand(1), (0.0, 2.0)), (Place::Off(1), (0.0, 1.0)),
-    (Place::Worn(Slot::Cap), (4.0, 4.0)), (Place::Worn(Slot::Coat), (4.0, 3.0)), (Place::Worn(Slot::Gloves), (4.0, 2.0)), (Place::Worn(Slot::Boots), (4.0, 1.0)),
-    (Place::Ready, (0.0, 0.0)), (Place::Charm(0), (1.4, 0.0)), (Place::Charm(1), (2.7, 0.0)), (Place::Charm(2), (4.0, 0.0)),
+    (Place::Worn(Slot::Cap), (4.0, 4.0)), (Place::Worn(Slot::Mask), (4.0, 3.0)), (Place::Worn(Slot::Shoulders), (4.0, 2.0)), (Place::Worn(Slot::Coat), (4.0, 1.0)),
+    (Place::Worn(Slot::Cloak), (5.0, 4.0)), (Place::Worn(Slot::Gloves), (5.0, 3.0)), (Place::Worn(Slot::Belt), (5.0, 2.0)), (Place::Worn(Slot::Legs), (5.0, 1.0)), (Place::Worn(Slot::Boots), (5.0, 0.0)),
+    (Place::Ready, (0.0, 0.0)), (Place::Charm(0), (1.35, 0.0)), (Place::Charm(1), (2.65, 0.0)), (Place::Charm(2), (4.0, 0.0)),
 ];
 
 /// How much of something there is, to be drawn as a line that is so full.
@@ -47,11 +49,7 @@ impl Place {
             Place::Hand(_) => "SECOND SET, RIGHT HAND",
             Place::Off(0) => "FIRST SET, LEFT HAND",
             Place::Off(_) => "SECOND SET, LEFT HAND",
-            Place::Worn(Slot::Shield) => "SHIELD",
-            Place::Worn(Slot::Coat) => "COAT",
-            Place::Worn(Slot::Cap) => "CAP",
-            Place::Worn(Slot::Gloves) => "GLOVES",
-            Place::Worn(Slot::Boots) => "BOOTS",
+            Place::Worn(slot) => slot.name(),
             Place::Charm(_) => "CHARM",
             Place::Ready => "AT HAND",
         }
@@ -73,7 +71,7 @@ impl Place {
         match (self, t.what) {
             (Place::Hand(_), What::Arm(_)) => true,
             (Place::Off(_), what) => what.fits_off(),
-            (Place::Worn(slot), What::Worn(s)) => s == slot,
+            (Place::Worn(slot), what) => what.slot() == Some(slot),
             (Place::Charm(_), What::Charm(_)) => true,
             _ => false,
         }
@@ -178,7 +176,7 @@ impl Game {
         };
         v.gauges = self.gauges();
         v.lines = self.about_you();
-        v.hint = "(A) CHANGE IT   (LB)(RB) TURN THE PAGE   (B) CLOSE".into();
+        v.hint = format!("(A) CHANGE IT   (X) {}   (LB)(RB) TURN THE PAGE", if matches!(place, Place::Worn(_)) { "HOW IT LOOKS" } else { "THE RACK" });
     }
 
     fn gauges(&self) -> Vec<Gauge> {
@@ -198,6 +196,7 @@ impl Game {
             Gauge { name: "HARM I", right: format!("{first:.0} /S"), full: first / most, tone: Tone::Plain },
             Gauge { name: "HARM II", right: format!("{second:.0} /S"), full: second / most, tone: Tone::Plain },
             Gauge { name: "ARMOUR", right: format!("{:.0}%", 100.0 - sum.less(Perk::Armour) * 100.0), full: 1.0 - sum.less(Perk::Armour), tone: Tone::Plain },
+            Gauge { name: "WEIGHT", right: save.burden().name().into(), full: f32::from(save.stones()) / f32::from(Burden::MOST), tone: Tone::Plain },
             Gauge { name: "ART", right: self.art().name.into(), full: b.art, tone: Tone::Touch(self.art().element) },
         ]
     }
@@ -209,6 +208,7 @@ impl Game {
         if save.points > 0 {
             all.push((format!("{} TO SPEND ON SKILLS", save.points), Tone::Good));
         }
+        all.extend(save.suits_on().into_iter().filter(|(_, n)| *n > 1).map(|(suit, n)| (format!("{} {n} OF {}", suit.facts().name, suits::PLACES.len()), Tone::Gold)));
         match save.boons.len() {
             0 => {}
             1 => all.push(("ONE GIFT OF THE DARK".into(), Tone::Dim)),
@@ -294,6 +294,15 @@ impl Game {
         self.pages.pop();
     }
 
+    /// The other button: how a place looks, or the rack.
+    pub(super) fn open_look(&mut self, at: usize) {
+        self.sound(Snd::Accept);
+        self.open(match PLACES.get(at) {
+            Some((Place::Worn(slot), _)) => Page::Face(*slot),
+            _ => Page::Rack,
+        });
+    }
+
     pub(super) fn open_place(&mut self, at: usize) {
         if PLACES.get(at).is_some_and(|(p, _)| p.is_full(&self.save)) {
             return self.sound(Snd::Deny);
@@ -306,12 +315,13 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::suits::Suit;
 
     #[test]
     fn whatever_fits_a_place_goes_there_and_can_be_taken_off_again() {
         let mut game = Game::new(Save::new("A", 0, 0, 3));
         for slot in Slot::ALL {
-            game.save.gain(What::Worn(slot), 2, Vec::new(), None);
+            game.save.gain(if Slot::PLAIN.contains(&slot) || slot == Slot::Shield { What::Worn(slot) } else { What::Piece(Suit::Watch, slot) }, 2, Vec::new(), None);
         }
         for charm in 0..4 {
             game.save.gain(What::Charm(charm), 0, Vec::new(), None);

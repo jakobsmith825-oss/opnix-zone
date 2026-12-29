@@ -62,7 +62,6 @@ pub fn catalog(_: &Rules) -> Catalog {
     weapons[gun::DOUBLE].interval = 0.26;
     weapons[gun::AUTO_SHOTGUN].damage = 16.0;
     for weapon in &mut weapons {
-        weapon.price = Cost::FREE;
         // Versus balance: generous reserves, no shopping. Launchers keep their small
         // reserve: one spare load, so the blast is a tool, not the whole fight.
         if weapon.class != GunClass::Launcher {
@@ -109,11 +108,7 @@ pub fn deathmatch_rules(seed: u64) -> Rules {
     Rules {
         mode: 0,
         recipe: WorldRecipe::town(seed, Biome::IronShoals),
-        day_seconds: 0.0,
-        objective_hp: 0.0,
-        mining: false,
         difficulty: 1.0,
-        start_stock: Stock::default(),
         // Pistol and carbine until the player picks a class.
         starter_weapons: (1 << oz_core::kit::gun::PISTOL) | (1 << oz_core::kit::gun::CARBINE),
         // Long enough to watch the kill-cam replay of how you went down.

@@ -120,9 +120,18 @@ perks! {
     Chorus "FOR EACH FRIEND NEAR: 10% MORE HARM, FOR YOU AND FOR THEM",
 }
 
+const OPPOSITES: [(&str, &str); 7] = [
+    ("FASTER", "SLOWER"), ("LESS", "MORE"), ("MORE", "LESS"), ("EASIER", "HARDER"), ("HARDER", "SOFTER"), ("SOONER", "LATER"), ("LONGER", "SHORTER"),
+];
+
 impl Perk {
     pub fn text(self, amount: i32) -> String {
-        self.template().replace("{+}", &format!("{amount:+}")).replace("{}", &amount.to_string())
+        let template = self.template();
+        // Less than nothing of a thing is said as so much of the opposite.
+        if amount < 0 && let Some((word, opposite)) = OPPOSITES.iter().find(|(word, _)| template.contains("{}%") && template.contains(word)) {
+            return template.replace("{}", &(-amount).to_string()).replacen(word, opposite, 1);
+        }
+        template.replace("{+}", &format!("{amount:+}")).replace("{}", &amount.to_string())
     }
 
     /// Had or not had, rather than counted.
@@ -167,5 +176,20 @@ impl Sum {
     /// 1.0 less the amount as a percentage, never under a quarter.
     pub fn less(&self, perk: Perk) -> f32 {
         (1.0 - self.get(perk) as f32 / 100.0).clamp(0.25, 2.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_taken_away_is_said_plainly() {
+        assert_eq!(Perk::Stride.text(-6), "WALKS 6% SLOWER");
+        assert_eq!(Perk::Armour.text(-10), "10% MORE HARM TAKEN");
+        assert_eq!(Perk::Tonic.text(-40), "TONICS HEAL 40% LESS");
+        assert_eq!(Perk::Parry.text(-30), "PERFECT BLOCKS ARE 30% HARDER");
+        assert_eq!(Perk::Life.text(-12), "-12 LIFE");
+        assert_eq!(Perk::Stride.text(6), "WALKS 6% FASTER");
     }
 }

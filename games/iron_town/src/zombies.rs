@@ -47,12 +47,6 @@ fn husk(name: &'static str, hp: f32, speed: f32, radius: f32, damage: f32, inter
         radius,
         damage,
         attack_interval: interval,
-        reward: 0,
-        threat: 1,
-        first_wave: 1,
-        brain: Brain::Melee,
-        prefers: Prefers::Players,
-        boss: false,
         gibs,
         // Drawn by the client's own husk rig (see `oz_client::zombies_hud`).
         model: BlockModel::new(),
@@ -381,7 +375,6 @@ pub fn catalog(rules: &Rules) -> Catalog {
     let wonder_weapon = wonder(rules.recipe.layout, &weapons);
     weapons.push(wonder_weapon);
     for (i, weapon) in weapons.iter_mut().enumerate() {
-        weapon.price = Cost::FREE;
         weapon.reserve = weapon.reserve.max((weapon.mag * 5).clamp(24, 360));
         if i == gun::PISTOL {
             weapon.infinite_reserve = false;
@@ -456,11 +449,7 @@ pub fn horde_rules(_seed: u64) -> Rules {
         // Its place in Iron Town's mode list (after domination and search and destroy).
         mode: 6,
         recipe: WorldRecipe::horde(oz_core::worldgen::Layout::CinderWorks),
-        day_seconds: 0.0,
-        objective_hp: 0.0,
-        mining: false,
         difficulty: 1.0,
-        start_stock: Stock::default(),
         starter_weapons: 1 << gun::PISTOL,
         // Nobody respawns on a timer: the fallen are back at the next round.
         respawn_seconds: 1.0e6,

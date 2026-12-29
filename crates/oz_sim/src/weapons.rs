@@ -9,21 +9,22 @@ use crate::{
     session::{Content, Map, Statics},
     sim_dt,
     state::{FxEvent, MatchState, Phase, Rules, SimRng},
-    structures::{OreNode, Structure},
 };
 use bevy::prelude::*;
 use oz_core::{
     arsenal::{Action, FireMode, GunClass, ReloadStyle, Resolved, WeaponDef, WeaponState, falloff as range_falloff, pellet_offset, resolve},
     collide::{Aabb, StaticWorld},
-    content::{GearKind, PerkEffect, ShotLook, UpgradeEffect},
+    content::{GearKind, PerkEffect, ShotLook},
     synth::Sfx,
 };
 
 const SWAP_TIME: f32 = 0.3;
+/// Metres: no beam reaches further than this.
+const MAX_BEAM_RANGE: f32 = 60.0;
 
-/// How far a beam weapon reaches: a mining tool's short beam, or a combat laser's range.
+/// How far a beam weapon reaches.
 pub fn beam_range(def: &WeaponDef) -> f32 {
-    if def.mining > 0.0 { BEAM_RANGE } else { def.range.clamp(BEAM_RANGE, 60.0) }
+    def.range.clamp(BEAM_RANGE, MAX_BEAM_RANGE)
 }
 
 /// What a fired projectile looks like: energy weapons throw glowing orbs, the rest rockets.
@@ -222,7 +223,7 @@ fn pellet_dir(look: Quat, spread: f32, i: u8, n: u8, spin: f32, rng: &mut SimRng
 
 fn hit_from(stats: &Resolved, target: Entity, amount: f32, player: u8) -> Hit {
     let venom = stats.venom + stats.burn;
-    Hit { target, amount, by: Some(player), frost: stats.frost, venom, arc: stats.arc, scavenge: stats.scavenge, repair: stats.repair }
+    Hit { target, amount, by: Some(player), frost: stats.frost, venom, arc: stats.arc }
 }
 
 /// Damage dealt to a player this frame.
@@ -259,11 +260,9 @@ pub fn fire_weapons(
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
     mut players: Query<(Entity, &mut Player, &Transform, &PlayerInput, &mut Arsenal, &mut Health, Option<&ViewTime>, Option<&crate::player::Mover>, Option<&crate::net::Remote>)>,
-    solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<OreNode>)>,
-    mut ores: Query<(&Transform, &mut OreNode)>,
+    solids: Query<(&Transform, &Solid), Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>>,
     (mut hits, mut traces, mut noises, mut aircraft): (MessageWriter<Hit>, MessageWriter<crate::breakables::Trace>, ResMut<crate::bots::Noises>, Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>),
     (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
-    mut ore_carry: Local<[f32; 3]>,
 ) {
     let dt = sim_dt(&time);
     let bodies: Vec<Body> = if rules.pvp {
@@ -624,32 +623,14 @@ pub fn fire_weapons(
                 let dir = look * Vec3::NEG_Z;
                 let reach = obstruction(&map, &statics, &solids, eye, dir, beam_range(def));
                 let enemy = enemy_ray(eye, dir, reach);
-                let ore = ores
-                    .iter_mut()
-                    .filter(|(_, node)| node.amount > 0.0)
-                    .filter_map(|(t, node)| ray_sphere(eye, dir, t.translation + Vec3::Y * 0.6, 1.3).filter(|d| *d <= BEAM_RANGE).map(|d| (d, t.translation, node)))
-                    .min_by(|a, b| a.0.total_cmp(&b.0));
                 let mut end = eye + dir * reach;
-                match (enemy, ore) {
-                    (Some((d, item)), ore) if ore.as_ref().is_none_or(|(od, ..)| d < *od) => {
+                match enemy {
+                    Some((d, item)) => {
                         end = eye + dir * d;
                         hits.write(hit_from(&stats, item.entity, stats.damage, player.id));
                         // Lightning and sun beams scorch the crowd round what they touch.
                         if stats.splash > 0.0 {
                             splash(&grid, &mut hits, end, stats.splash, stats.damage * 0.5, Some(player.id), Some(item.entity));
-                        }
-                    }
-                    (_, Some((d, at, mut node))) if def.mining > 0.0 => {
-                        end = eye + dir * d;
-                        let power = def.mining * content.bonus(&state.upgrades, UpgradeEffect::MiningPower);
-                        let mined = (power * stats.interval).min(node.amount);
-                        node.amount -= mined;
-                        let slot = node.ore as usize;
-                        ore_carry[slot] += mined;
-                        if ore_carry[slot] >= 1.0 {
-                            state.stock.add_ore(node.ore, ore_carry[slot] as u32);
-                            ore_carry[slot] = ore_carry[slot].fract();
-                            fx.write(FxEvent::Mined { at: at + Vec3::Y * 0.8, ore: node.ore as u8 });
                         }
                     }
                     _ => {

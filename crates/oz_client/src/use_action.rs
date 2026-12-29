@@ -1,5 +1,5 @@
 //! Resolve the shared use button once, when the press begins.
-use crate::{input::Controls, props::DoorPrompt, stations::Nearby, ui::Screen, zombies_hud::Prompt};
+use crate::{input::Controls, props::DoorPrompt, ui::Screen, zombies_hud::Prompt};
 use bevy::prelude::*;
 use oz_sim::{loot::{Loot, Pickup}, objective, prelude::*, zombies::Interact};
 
@@ -8,7 +8,7 @@ pub const GIVE_UP_SECONDS: f32 = 2.0;
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub enum UseTarget {
     #[default]
-    None, Door(usize), Station(Entity), Horde(Interact), Reforge, ModBench,
+    None, Door(usize), Horde(Interact), Reforge, ModBench,
     Help, Revive(u8), Bomb, Supply(u32), Pickup(Entity),
 }
 #[derive(Resource, Default)]
@@ -20,8 +20,8 @@ pub fn find(
     mut context: ResMut<UseContext>, screen: Res<Screen>, rules: Res<Rules>, state: Res<MatchState>,
     me: Query<(Entity, &Player, &Transform, &Health, &Arsenal), With<LocalPlayer>>,
     mates: Query<(&Player, &Transform), Without<LocalPlayer>>, items: Query<(Entity, &Transform, &Pickup, Option<&oz_sim::net::NetId>)>,
-    door: Res<DoorPrompt>, station: Res<Nearby>, horde: Option<Res<Prompt>>, content: Res<Content>,
-    placing: Res<crate::stations::Placement>, cam: Res<crate::killcam::KillCam>,
+    door: Res<DoorPrompt>, horde: Option<Res<Prompt>>, content: Res<Content>,
+    cam: Res<crate::killcam::KillCam>,
     map: Res<Map>, statics: Res<Statics>, solids: Query<(&Transform, &oz_sim::combat::Solid)>,
 ) {
     *context = UseContext::default();
@@ -46,8 +46,6 @@ pub fn find(
     } else if obj.kind == objective::kind::BOMB && ((obj.bomb == objective::bomb::CARRIED
         && obj.carrier == player.id && obj.points.iter().any(|p| objective::in_site(p.at, feet)))
         || (obj.bomb == objective::bomb::PLANTED && player.team != obj.attackers && feet.distance(obj.bomb_at) < objective::DEFUSE_REACH)) { UseTarget::Bomb }
-    else if placing.kind.is_some() { UseTarget::None }
-    else if let Some((e, _)) = station.0 { UseTarget::Station(e) }
     else if let Some((index, _)) = door.0 { UseTarget::Door(index) }
     else {
         let full = (rules.loot || rules.hunt) && arsenal.weapons.iter().filter(|w| w.owned).count() >= 2;

@@ -2,26 +2,30 @@
 
 ```
 crates/
-  oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
-  oz_net      pure Rust, no Bevy   host/client message transport (UDP, two lanes)
-  oz_sim      Bevy ECS, headless   the authoritative simulation + replication
-  oz_client   Bevy render/UI       everything seen, heard and touched
+  oz_core     no Bevy              rules, shapes and numbers: chance, noise, collision, maps, models as data, bodies
+  oz_sound    no Bevy              instruments, songs, sound effects, the mixer
+  oz_input    Bevy input only      keyboard, mouse, controllers; names of buttons, rebinding, rumble
+  oz_net      no Bevy              finding each other by a code, and host/client messages (UDP, two lanes)
+  oz_engine   Bevy                 the window, the picture, creatures, words on the screen, sound out loud, tools for testing
+  oz_sim      Bevy ECS, headless   a shooter's authoritative simulation and replication
+  oz_client   Bevy                 the look and the menus of a shooter
 games/
-  iron_town    content + deathmatch director
-  hush         a first-person co-op roguelike; its own simulation, on oz_core, oz_input, oz_net and oz_client
+  iron_town   a tactical shooter, on all of it
+  hush        a first-person co-op roguelike, with its own simulation; needs neither oz_sim nor oz_client
 ```
 
-Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
+Dependencies only point upward in that list. [`AGENTS.md`](../AGENTS.md) says where new code goes, and
+[`docs/api`](api/README.md) what each crate offers. The rest of this page is about the shooter half.
 
 ## The three rules
 
 1. **The simulation never renders, the client never decides.** `oz_sim` runs
    identically in single-player, on a host, on a dedicated server and in tests.
    `oz_client` only reads simulation state and emits input.
-2. **Everything a player changes is a command.** Purchases, builds, upgrades
+2. **Everything a player changes is a command.** Purchases, upgrades
    and classes are `PlayerCommand`s validated in `oz_sim::orders`. Offline and
    online play share that one code path.
-3. **Content is data.** Weapons, enemies, structures, upgrades, stations, perks
+3. **Content is data.** Weapons, enemies, upgrades, perks
    and gear live in a `Catalog` supplied by the game. Engine crates never name
    a specific gun or monster.
 
@@ -32,7 +36,7 @@ ClientSet::Input    read devices -> Controls -> PlayerInput / CommandEvent, menu
 SimSet::Receive     network in (host: inputs, client: snapshots)
   movement          owner-controlled players and bots
 SimSet::Orders      authority: validate and apply commands
-SimSet::Logic       authority: director, bots, weapons, AI, structures, projectiles
+SimSet::Logic       authority: director, bots, weapons, AI, projectiles
 SimSet::Resolve     authority: apply hits, kills, rewards
 SimSet::Send        network out (host: snapshots + effects, client: input)
 ClientSet::Present  attach/animate visuals, effects, HUD, camera
@@ -48,7 +52,7 @@ Listen-server model: the host owns the simulation and also plays.
   latched into the next one, so a one-frame tap still arrives.
 * The host broadcasts quantised snapshots (`EntState`, 17 bytes each),
   stamped with the host clock. Fast entities go in every snapshot; slow ones
-  (structures, ore) only in periodic full snapshots or when the set changes.
+  only in periodic full snapshots or when the set changes.
 * Clients keep a `ServerClock` and play every remote entity back
   `INTERPOLATION` (0.1 s) behind it from a small sample buffer (`Remote`).
 * **Lag compensation** (`oz_sim::lagcomp`): the host records every player's
@@ -95,7 +99,7 @@ Gameplay code never sees any of it.
 prop as an axis-aligned box in a 4 m grid. It answers three questions: is a
 body blocked here, what floor is under this point (so stairs and upper
 storeys work), and where does this ray first hit (bullets, line of sight,
-grenades). Player-built structures are separate, dynamic `Solid`s.
+grenades).
 
 Buildings come from `worldgen` as a list of `Block`s - walls cut around doors
 and windows, floor slabs with stairwells, stairs, railings, furniture, roofs

@@ -859,7 +859,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         }
         camps.push(c);
         let deeper = f32::from(d) / f32::from(reach);
-        let many = 1 + usize::from(dig.rng.chance(0.55)) + usize::from(dig.rng.chance(0.25 + deeper * 0.3)) + usize::from(dig.rng.chance(rank as f32 * 0.05));
+        let many = 1 + usize::from(dig.rng.chance(0.55)) + usize::from(dig.rng.chance(0.25 + deeper * 0.3)) + usize::from(dig.rng.chance(crate::data::depths::at(crate::data::regions::depth(number)).company));
         if dig.rng.chance(0.12) && number > 1 {
             foes.push((WANDERERS[dig.rng.below(WANDERERS.len())], Floor::middle(c)));
             continue;

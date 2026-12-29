@@ -83,7 +83,7 @@ pub mod act {
     pub const READY: u8 = 43;
 }
 
-/// The mods the mod bench sells (repair and scavenger belong to the other game).
+/// The mods the mod bench sells.
 pub const HORDE_MODS: [ModKind; 9] = [ModKind::Heavy, ModKind::Capacitor, ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Split, ModKind::Blaze, ModKind::Drum, ModKind::Quickdraw];
 
 /// Points for the next level of a mod already at `level` (0: fitting it).
@@ -725,7 +725,7 @@ impl Plugin for HordePlugin {
             .add_systems(Update, horde_commands.in_set(SimSet::Orders).after(crate::orders::process_commands).run_if(horde).run_if(playing))
             .add_systems(Update, hit_spheres.in_set(SimSet::Logic).after(combat::rebuild_grid).before(lagcomp::record_history).run_if(horde))
             .add_systems(Update, horde_bots.in_set(SimSet::Logic).after(bots::drive_bots).before(bots::hazards::evade).run_if(horde).run_if(playing))
-            .add_systems(Update, (rounds, survivors, husk_reactions, husk_brains).chain().in_set(SimSet::Logic).after(enemy::act).run_if(horde).run_if(playing))
+            .add_systems(Update, (rounds, survivors, husk_reactions, husk_brains).chain().in_set(SimSet::Logic).after(enemy::ailments).run_if(horde).run_if(playing))
             .add_systems(Update, perk_effects.in_set(SimSet::Logic).after(weapons::fire_weapons).run_if(horde))
             .add_systems(Update, score_hits.in_set(SimSet::Resolve).before(combat::resolve_hits).run_if(horde).run_if(authority))
             .add_systems(Update, curios.in_set(SimSet::Logic).after(weapons::fire_weapons).run_if(horde).run_if(playing).run_if(authority))
@@ -746,7 +746,7 @@ fn setup_horde(mut commands: Commands, role: Res<crate::state::NetRole>, map: Re
     }
     state.horde = HordeState { rest: FIRST_REST, planks: vec![PLANKS; layout.windows.len()], traps: vec![0.0; layout.traps.len()], crate_for: NOBODY, forge_for: NOBODY, ..default() };
     if state.phase != Phase::Lobby {
-        state.phase = Phase::Night;
+        state.phase = Phase::Waves;
     }
     state.daylight = NIGHT_LIGHT;
     commands.insert_resource(HordeNav::build(&map, layout, 0));
@@ -1962,7 +1962,7 @@ fn rounds(
                 s.ready = false;
             }
             let twist = h.special;
-            state.day = round as u32;
+            state.round = round as u32;
             fx.write(FxEvent::notice(match round {
                 r if horde.bosses > 0 => format!("ROUND {r} - THE JUGGERNAUT: SHOOT THE SCREEN, KEEP YOUR DISTANCE"),
                 r if twist != special::NONE => format!("ROUND {r} - {}: {}", special::NAMES[twist as usize], special::BLURBS[twist as usize]),
@@ -2115,10 +2115,10 @@ pub fn pick_spawn(layout: &HordeLayout, state: &HordeState, targets: &[Vec3], rn
 #[allow(clippy::too_many_arguments)]
 fn spawn_husk(commands: &mut Commands, ids: &mut NetIds, content: &Content, kind: u16, at: Vec3, phase: Phase2, hp: f32, speed: f32, rng: &mut SimRng) -> Entity {
     let def = &content.enemies[kind as usize];
-    let entity = crate::enemy::spawn_enemy(commands, ids, content, kind, at, hp / def.hp.max(1.0), rng);
+    let entity = crate::enemy::spawn_enemy(commands, ids, content, kind, at, hp / def.hp.max(1.0));
     // The engine's own enemy brain never thinks for a husk: it has its own.
     let lane = rng.0.range(-0.45, 0.45);
-    commands.entity(entity).insert((Enemy { kind, think: f32::MAX, ..default() }, Husk { lane, ..Husk::new(phase, speed) }));
+    commands.entity(entity).insert((Enemy { kind, ..default() }, Husk { lane, ..Husk::new(phase, speed) }));
     entity
 }
 
@@ -2159,7 +2159,7 @@ fn survivors(
             if health.alive() {
                 continue;
             }
-            crate::player::respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+            crate::player::respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             for (i, weapon) in arsenal.weapons.iter_mut().enumerate() {
                 *weapon = WeaponState::fresh(&content.weapons[i]);
             }
@@ -2303,7 +2303,7 @@ fn survivors(
     if anyone && everyone_down {
         state.phase = Phase::Lost;
         state.kills = state.horde.kills;
-        state.day = state.horde.round as u32;
+        state.round = state.horde.round as u32;
         fx.write(FxEvent::notice(format!("OVERRUN - YOU SURVIVED {} ROUNDS", state.horde.round.saturating_sub(1))));
         fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
     }
@@ -2482,7 +2482,6 @@ fn husk_brains(
         let def = &content.enemies[enemy.kind as usize];
         let here = transform.translation;
         let slow = if enemy.slow > 0.0 { 0.5 } else { 1.0 };
-        enemy.think = f32::MAX;
         husk.stagger = (husk.stagger - dt).max(0.0);
         husk.daze = (husk.daze - dt).max(0.0);
         husk.cast = (husk.cast - dt).max(0.0);
@@ -2775,8 +2774,17 @@ fn husk_brains(
                 husk.repath = rng.0.range(1.2, 2.0);
                 husk.path = nav.hunt(here, goal).unwrap_or_default().into();
             }
-            while husk.path.front().is_some_and(|p| p.xz().distance_squared(here.xz()) < 0.6 * 0.6) {
-                husk.path.pop_front();
+            // On to the next place on the way once this one is reached; or a little sooner, if
+            // the next can be walked to from here. Turning sooner than that ran them into the
+            // corner of the wall between the two, and there they stood.
+            while let Some(p) = husk.path.front() {
+                let gap = p.xz().distance_squared(here.xz());
+                let cuts = || husk.path.get(1).is_none_or(|next| nav.nav.line_clear(here, *next));
+                if gap < AT_WAYPOINT * AT_WAYPOINT || gap < NEAR_WAYPOINT * NEAR_WAYPOINT && cuts() {
+                    husk.path.pop_front();
+                } else {
+                    break;
+                }
             }
             if let Some(next) = husk.path.front() {
                 aim = *next;
@@ -2911,7 +2919,7 @@ fn husk_brains(
         let crawler = spawn_husk(&mut commands, &mut ids, &content, kind::CRAWLER, at, Phase2::Hunt, hp, 1.0, &mut rng);
         // An arm it lost before stays lost.
         let limbs = limbs & crate::player::limb::ARMS;
-        commands.entity(crawler).insert((Transform::from_translation(at).with_rotation(rotation), Enemy { kind: kind::CRAWLER, think: f32::MAX, limbs, ..default() }));
+        commands.entity(crawler).insert((Transform::from_translation(at).with_rotation(rotation), Enemy { kind: kind::CRAWLER, limbs, ..default() }));
         fx.write(FxEvent::Sound { sfx: Sfx::LimbOff, at: Some(at + Vec3::Y * 0.5) });
     }
 }
@@ -2937,6 +2945,11 @@ fn a_swing_carries_over_waist_high_cover() {
     world.add(Aabb::new(Vec3::new(0.5, 0.55, 0.0), Vec3::new(0.15, 0.55, 0.6)));
     assert!(swipe_reaches(Vec3::ZERO, Vec3::X, 1.35, 1.2, &Statics(Arc::new(world)), &[]));
 }
+
+/// Metres from a place on the way at which a husk is there, and at which it may already make
+/// for the next.
+const AT_WAYPOINT: f32 = 0.18;
+const NEAR_WAYPOINT: f32 = 0.6;
 
 /// Does a shut door stand in the way of a body `radius` wide with its feet at `feet`? Only on
 /// its own storey: a door upstairs does not block the open doorway right under it.

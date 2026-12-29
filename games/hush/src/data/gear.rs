@@ -5,6 +5,7 @@ use super::{
     arms::{Element, Weapon},
     charms::CHARMS,
     perks::{Perk::*, Perks},
+    suits::{self, Suit, Weight},
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,13 +16,21 @@ pub enum Slot {
     Cap,
     Gloves,
     Boots,
+    Shoulders,
+    Cloak,
+    Belt,
+    Legs,
+    Mask,
 }
 
 impl Slot {
-    pub const ALL: [Slot; 5] = [Slot::Shield, Slot::Coat, Slot::Cap, Slot::Gloves, Slot::Boots];
+    pub const COUNT: usize = 10;
+    pub const ALL: [Slot; Self::COUNT] = [Slot::Shield, Slot::Coat, Slot::Cap, Slot::Gloves, Slot::Boots, Slot::Shoulders, Slot::Cloak, Slot::Belt, Slot::Legs, Slot::Mask];
+    /// Where plain clothes go. Every other place is only for a piece of a suit.
+    pub const PLAIN: [Slot; 4] = [Slot::Coat, Slot::Cap, Slot::Gloves, Slot::Boots];
 
     pub fn name(self) -> &'static str {
-        ["SHIELD", "COAT", "CAP", "GLOVES", "BOOTS"][self as usize]
+        ["SHIELD", "COAT", "CAP", "GLOVES", "BOOTS", "SHOULDERS", "CLOAK", "BELT", "LEGS", "MASK"][self as usize]
     }
 
     /// What one of this tier is worth by itself.
@@ -32,6 +41,11 @@ impl Slot {
             Slot::Cap => vec![(Spirit, 1 + tier), (Life, tier * 2)],
             Slot::Gloves => vec![(Might, 1 + tier), (Shake, tier)],
             Slot::Boots => vec![(Breath, 3 + tier * 3)],
+            Slot::Shoulders => vec![(Armour, 1 + tier / 3), (Shake, 1 + tier)],
+            Slot::Cloak => vec![(Life, 2 + tier), (Mending, 1 + tier / 4)],
+            Slot::Belt => vec![(Breath, 2 + tier), (Tonic, 5 + tier)],
+            Slot::Legs => vec![(Armour, 1 + tier / 3), (Life, 2 + tier)],
+            Slot::Mask => vec![(Lore, 1 + tier), (Clean, 2 + tier / 2)],
         }
     }
 }
@@ -143,6 +157,8 @@ pub enum What {
     Worn(Slot),
     Charm(u8),
     Held(Held),
+    /// Part of a suit.
+    Piece(Suit, Slot),
 }
 
 impl What {
@@ -152,9 +168,64 @@ impl What {
             What::Arm(w) => !w.facts().two_hands,
             What::Worn(s) => s == Slot::Shield,
             What::Held(_) => true,
-            What::Charm(_) => false,
+            What::Charm(_) | What::Piece(..) => false,
         }
     }
+
+    /// Where on the body it is worn, if it is worn on the body.
+    pub fn slot(self) -> Option<Slot> {
+        match self {
+            What::Worn(Slot::Shield) | What::Arm(_) | What::Charm(_) | What::Held(_) => None,
+            What::Worn(slot) | What::Piece(_, slot) => Some(slot),
+        }
+    }
+
+    /// How heavy it is to have on. Plain clothes are light.
+    pub fn weight(self) -> Option<Weight> {
+        match self {
+            What::Piece(suit, _) => Some(suit.facts().weight),
+            _ => self.slot().map(|_| Weight::Light),
+        }
+    }
+}
+
+/// What state a piece of a suit is in: anything from rubbish to the best there ever was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Quality {
+    Wretched,
+    Worn,
+    Fine,
+    Dread,
+    /// There is one of it.
+    Named,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 5] = [Quality::Wretched, Quality::Worn, Quality::Fine, Quality::Dread, Quality::Named];
+
+    /// What it is called for it.
+    pub fn word(self) -> &'static str {
+        ["WRETCHED ", "WORN ", "", "DREAD ", ""][self as usize]
+    }
+
+    /// How much of what such a piece should be worth this one is.
+    fn share(self) -> f32 {
+        [0.6, 0.85, 1.05, 1.35, 1.45][self as usize]
+    }
+}
+
+/// How well a piece of a suit is made, as those who made it wrote it.
+pub fn grade(tier: u8) -> String {
+    const STEPS: [(u8, &str); 5] = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+    let mut left = tier.saturating_add(1);
+    let mut out = String::new();
+    for (worth, sign) in STEPS {
+        while left >= worth {
+            out.push_str(sign);
+            left -= worth;
+        }
+    }
+    out
 }
 
 /// One thing in the pack.
@@ -184,7 +255,7 @@ pub struct Named {
 const fn n(name: &'static str, what: What, from: Option<u8>, perks: Perks, tale: &'static str) -> Named {
     Named { name, what, tale, perks, from }
 }
-use What::{Arm, Held as Hold, Worn};
+use What::{Arm, Held as Hold, Piece, Worn};
 
 /// Places in [`NAMED`] the story hands out.
 pub mod given {
@@ -205,7 +276,7 @@ pub mod given {
     pub const GOOD_PAPER: u8 = 80;
 }
 
-pub static NAMED: [Named; 81] = [
+pub static NAMED: [Named; 105] = [
     n("SEXTON'S APOLOGY", Arm(Weapon::Mace), Some(1), &[(Shake, 40), (Feast, 5)], "SCRATCHED ON THE HAFT, SMALL: SORRY. SORRY. SORRY."),
     n("THE LONG GOODBYE", Arm(Weapon::Spear), Some(1), &[(Might, 14), (Bleed, 4)], "ROOK'S BROTHER CARRIED IT DOWN. ROOK CARRIED IT HALF WAY BACK."),
     n("HER OTHER SHOE", Worn(Slot::Boots), Some(1), &[(Nimble, 25), (Burst, 1)], "ONE BOOT. IT FITS EITHER FOOT. NOBODY COMES LOOKING."),
@@ -290,6 +361,31 @@ pub static NAMED: [Named; 81] = [
     n("BOTH HANDS", Worn(Slot::Gloves), None, &[(Ready, 40), (Craft, 25), (Might, 8)], "THEY HOLD YOURS FROM THE INSIDE."),
     n("THE FORTY-FIRST LAMP", Arm(Weapon::Lantern), None, &[(Burn, 6), (Beacon, 15), (Oil, 100)], "IT WAS OUTSIDE HER WINDOW. IT WAS NEVER ONCE LET GO OUT."),
     n("A SHEET OF GOOD PAPER", Hold(Held::Book), None, &[(Lore, 30), (Spite, 25), (Thrift, 15)], "EVERY NAME ON IT IS ONE OF YOURS NOW."),
+    // Armour somebody was known by.
+    n("THE SEXTON'S SHOULDERS", Piece(Suit::Gravewarden, Slot::Shoulders), Some(1), &[(Shake, 30), (Bulwark, 20), (Armour, 4)], "TWO STONES. BOTH HAVE YOUR NAME ON. ONE OF THEM HAS A DATE."),
+    n("PIPER'S GRIN", Piece(Suit::Ratcatcher, Slot::Mask), Some(1), &[(Quicktongue, 20), (Gold, 30)], "THE RATS WENT FIRST. HE WAS NOT PAID, SO THEN THE CHILDREN."),
+    n("LAST OF THE FORTY", Piece(Suit::Watch, Slot::Cloak), Some(1), &[(Vigil, 20), (SecondWind, 1)], "HE CAME BACK UP. HE SAID THE OTHERS WERE RIGHT BEHIND HIM."),
+    n("WEEPING VEIL", Piece(Suit::Mourner, Slot::Mask), Some(2), &[(Lore, 15), (Mending, 6)], "IT IS WET ON THE INSIDE. IT IS ALWAYS WET ON THE INSIDE."),
+    n("SOMETHING'S JAW", Piece(Suit::Drowned, Slot::Cap), Some(2), &[(Leech, 2), (Chill, 4)], "IT CLOSES A LITTLE WHEN YOU THINK OF FOOD."),
+    n("THE TIDE'S HEM", Piece(Suit::Drowned, Slot::Cloak), Some(2), &[(Undertow, 1), (Nimble, 15)], "IT GOES OUT TWICE A DAY. YOU HAVE TO HOLD ON."),
+    n("ELEVENTH RIB", Piece(Suit::Ossuary, Slot::Coat), Some(3), &[(Marrow, 10), (Life, 25)], "COUNT THEM. NOW COUNT YOURS."),
+    n("SIX FRIENDS", Piece(Suit::Ossuary, Slot::Belt), Some(3), &[(Kin, 20), (Lesson, 20)], "THEY ALL TALK AT ONCE. ONE OF THEM IS GIVING GOOD ADVICE."),
+    n("MINUTE HAND", Piece(Suit::Clockman, Slot::Gloves), Some(3), &[(Haste, 15), (Ninth, 1)], "IT MOVES WHEN YOU ARE NOT USING IT. ONLY EVER FORWARD."),
+    n("STOPPED FACE", Piece(Suit::Clockman, Slot::Mask), Some(3), &[(Longshadow, 1), (Parry, 20)], "THREE MINUTES TO. IT IS NOT WRONG, IT IS WAITING."),
+    n("THE WHITE HART", Piece(Suit::Stag, Slot::Cap), Some(4), &[(Stride, 12), (Execute, 30)], "TWELVE POINTS. THERE WERE THIRTEEN WHEN YOU PUT IT ON."),
+    n("ALL HIS CHILDREN", Piece(Suit::Crowfather, Slot::Cloak), Some(4), &[(Burst, 1), (Nimble, 25)], "SOME OF THE FEATHERS ARE STILL BREATHING."),
+    n("UNCOOLED", Piece(Suit::Kilnborn, Slot::Coat), Some(5), &[(Thorns, 120), (Pyre, 1), (Armour, 6)], "THERE IS A HAND-PRINT IN THE FRONT OF IT. FROM THE INSIDE."),
+    n("HORNS OF THE FIRST POURING", Piece(Suit::Kilnborn, Slot::Cap), Some(5), &[(Burn, 5), (Heavy, 25)], "THE MOULD WAS FOR A BELL. SOMETHING IN IT DISAGREED."),
+    n("LITTLE PEAL", Piece(Suit::Bellfounder, Slot::Belt), Some(5), &[(Toll, 4), (Knellborn, 1)], "NINE OF THEM, NO BIGGER THAN THIMBLES. THEY ANSWER THE BIG ONES."),
+    n("PRIME CUTS", Piece(Suit::Butcher, Slot::Coat), Some(6), &[(Bleed, 5), (Feast, 6)], "THERE IS A DOTTED LINE ON THE FRONT. IT GOES ALL THE WAY ROUND."),
+    n("THE LONG SMILE", Piece(Suit::Hanged, Slot::Mask), Some(6), &[(Spite, 20), (Clean, 25)], "SOMEBODY STARTED AT ONE CORNER AND DID NOT WANT TO STOP."),
+    n("SAINT ELSE", Piece(Suit::Saint, Slot::Cap), Some(7), &[(Beacon, 12), (Spirit, 14), (Halo, 1)], "NOBODY REMEMBERS WHOSE. EVERYBODY REMEMBERS THE LIGHT."),
+    n("KNEELERS", Piece(Suit::Saint, Slot::Legs), Some(7), &[(Mending, 8), (Life, 20)], "WORN THROUGH TO THE BONE, AND THEN SOME WAY INTO THAT."),
+    n("ARTERY", Piece(Suit::Redhand, Slot::Cloak), Some(7), &[(Leech, 3), (Lastblood, 1)], "IT WAS WHITE. YOU CAN STILL SEE, HIGH UP, BETWEEN THE SHOULDERS."),
+    n("THE LEFT ONE", Piece(Suit::Redhand, Slot::Gloves), Some(8), &[(Wrath, 1), (Might, 14)], "IT DID NOT KNOW WHAT THE OTHER ONE WAS DOING. IT SAYS."),
+    n("NINE KNOTS", Piece(Suit::Hanged, Slot::Shoulders), Some(8), &[(Unheld, 1), (Nimble, 20), (Flow, 1)], "HE CAN SHOW YOU HOW TO GET OUT OF ALL OF THEM BUT ONE."),
+    n("NOBODY'S CROWN", Piece(Suit::Quiet, Slot::Cap), Some(9), &[(Might, 20), (Reaper, 1), (Glass, 1)], "THERE IS A KINGDOM. YOU ARE STANDING IN ALL OF IT."),
+    n("THE WEIGHT OF IT", Piece(Suit::Quiet, Slot::Shoulders), Some(9), &[(Armour, 10), (Quake, 1), (Stride, -4)], "SOMEBODY HAS TO CARRY IT. LOOK HOW WELL IT FITS."),
 ];
 
 impl Thing {
@@ -304,6 +400,7 @@ impl Thing {
             What::Arm(w) => format!("{first}{stuff} {}{plus}", w.facts().name),
             What::Worn(s) => format!("{first}{stuff} {}{plus}", s.name()),
             What::Held(h) => format!("{first}{stuff} {}{plus}", h.name()),
+            What::Piece(suit, slot) => format!("{}{} {}{plus}", self.quality().word(), suit.piece(slot), grade(self.tier)),
             What::Charm(c) => CHARMS[usize::from(c) % CHARMS.len()].name.into(),
         }
     }
@@ -314,6 +411,7 @@ impl Thing {
             (_, What::Arm(w)) => w.facts().about,
             (_, What::Charm(c)) => CHARMS[usize::from(c) % CHARMS.len()].about,
             (_, What::Held(h)) => h.about(),
+            (_, What::Piece(suit, _)) => suit.facts().about,
             _ => "",
         }
     }
@@ -321,6 +419,10 @@ impl Thing {
     /// 0 plain, 1 one trait, 2 two, 3 three, 4 a name of its own.
     pub fn rarity(&self) -> u8 {
         if self.named.is_some() || matches!(self.what, What::Charm(_)) { 4 } else { self.traits.len().min(3) as u8 }
+    }
+
+    pub fn quality(&self) -> Quality {
+        Quality::ALL[usize::from(self.rarity()).min(Quality::ALL.len() - 1)]
     }
 
     /// Tier with Bram's work on it.
@@ -360,6 +462,7 @@ impl Thing {
             What::Worn(slot) => slot.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
             What::Charm(c) => CHARMS[usize::from(c) % CHARMS.len()].perks.to_vec(),
             What::Held(h) => h.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
+            What::Piece(suit, slot) => suits::worth(slot, suit.facts().weight, i32::from(self.tier) + i32::from(self.plus) / 2, self.quality().share()),
             What::Arm(_) => Vec::new(),
         };
         all.extend(self.traits.iter().flat_map(|t| t.facts().perks.iter().copied()));
@@ -414,6 +517,9 @@ impl Use {
 mod tests {
     use super::*;
 
+    /// From here on they are found again, and not given.
+    const FOUND_AGAIN: usize = 81;
+
     #[test]
     fn the_things_the_story_gives_are_where_it_looks_for_them() {
         let name = |i: u8| NAMED[usize::from(i)].name;
@@ -423,6 +529,6 @@ mod tests {
         assert_eq!(name(given::STRAW_CROWN), "STRAW CROWN");
         assert_eq!(name(given::WHAT_YOU_WERE), "WHAT YOU WERE");
         assert_eq!(name(given::MAES_KNIFE), "MAE'S KNIFE");
-        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == ((24..30).contains(&i) || i >= 54)));
+        assert!(NAMED.iter().enumerate().all(|(i, n)| n.from.is_none() == ((24..30).contains(&i) || (54..FOUND_AGAIN).contains(&i))));
     }
 }

@@ -39,12 +39,17 @@ const HELD: [Art; 5] = [
     ["....#.#.....", "....#.#.#...", "..#.#.#.#...", "..#.#.#.#...", "..#.#####...", "..##*####...", "...#*###....", "....###.....", "....ooo.....", "....o*o.....", "....ooo.....", "............"],
 ];
 #[rustfmt::skip]
-const WORN: [Art; 5] = [
+const WORN: [Art; Slot::COUNT] = [
     ["............", ".oooooooooo.", ".o####*###o.", ".o###**###o.", ".o##****##o.", ".o###**###o.", ".o###**###o.", "..o##**##o..", "..o######o..", "...o####o...", "....oooo....", "............"],
     ["...oo..oo...", "..o##oo##o..", ".o########o.", "o###*##*###o", "o##o####o##o", ".oo######oo.", "..o##oo##o..", "..o######o..", "..o##oo##o..", "..o######o..", "..o######o..", "...oooooo..."],
     ["............", "............", "....oooo....", "...o####o...", "..o##**##o..", "..o#*####o..", ".o########o.", ".o########o.", ".oooooooooo.", ".ox.oooo.xo.", "............", "............"],
     ["............", "...o.o.o....", "..o#o#o#o...", "..o#o#o#oo..", "..o#o#o#o#o.", "..o######o#o", "..o#*#####o.", "..o#*####o..", "...o####o...", "...oooooo...", "...o####o...", "............"],
     ["............", "..oooo......", "..o##o......", "..o##o......", "..o#*o......", "..o##o......", "..o##ooo....", "..o#*###oo..", "..o#######o.", "..oooooooooo", "..xx....xxx.", "............"],
+    ["............", ".o........o.", ".oo......oo.", "o##o....o##o", "o#*#o..o#*#o", "o##*#oo#*##o", ".o##*##*##o.", "..oo####oo..", ".o##o..o##o.", "..oo....oo..", "............", "............"],
+    ["....o..o....", "...o#oo#o...", "..o##**##o..", "..o#*##*#o..", ".o##*##*##o.", ".o#*####*#o.", ".o#*####*#o.", "o##*####*##o", "o#*######*#o", "o#*#o##o#*#o", ".oo.o##o.oo.", ".....oo....."],
+    ["............", "............", "............", "oooooooooooo", "#####oo#####", "##*#o**o##*#", "#####oo#####", "oooooooooooo", "..o#o..o#o..", "..o#o..o#o..", "...o....o...", "............"],
+    ["............", "..oooooooo..", "..o######o..", "..o#*##*#o..", "..o#*oo*#o..", "..o#*oo*#o..", "..o##oo##o..", "..o##oo##o..", "..o#*oo*#o..", "..o##oo##o..", "..ooo..ooo..", "............"],
+    ["............", "...oooooo...", "..o######o..", ".o#*####*#o.", ".o########o.", ".o#xx##xx#o.", ".o#xx##xx#o.", ".o########o.", "..o##oo##o..", "..o#o##o#o..", "...o####o...", "....oooo...."],
 ];
 #[rustfmt::skip]
 const USES: [Art; 9] = [
@@ -153,10 +158,18 @@ pub fn draw_as(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon, touch: Ele
             };
             (&ARMS[w as usize], own, WOOD)
         }
-        Icon::Worn(s) => (&WORN[s as usize], [[124, 108, 96, 255], [96, 92, 112, 255], [116, 100, 84, 255], [128, 98, 74, 255], [104, 80, 62, 255]][s as usize], match s {
+        Icon::Worn(s) => (&WORN[s as usize], [[124, 108, 96, 255], [96, 92, 112, 255], [116, 100, 84, 255], [128, 98, 74, 255], [104, 80, 62, 255]][s as usize % 5], match s {
             Slot::Shield => BRASS,
             _ => [60, 54, 60, 255],
         }),
+        Icon::Piece(suit, slot) => {
+            let f = suit.facts();
+            let ink = |hex: u32| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255];
+            // As if a lamp were held to it: what is black in the hand is not black on a page.
+            let up = |hex: u32| mix(ink(hex), PALE, 0.28);
+            let soft = matches!(slot, Slot::Cloak | Slot::Belt) || slot == Slot::Coat && f.weight == crate::data::suits::Weight::Light;
+            (&WORN[slot as usize], up(if soft { f.cloth.hex } else { f.metal.hex }), mix(ink(f.edge.hex), oz_engine::canvas::BLACK, 0.35))
+        }
         Icon::Held(h) => (&HELD[h as usize], [IRON, WOOD, [236, 150, 70, 255], [196, 184, 154, 255], [150, 124, 92, 255]][h as usize], [BRASS, IRON, WOOD, [112, 52, 52, 255], [176, 180, 190, 255]][h as usize]),
         Icon::Charm(n) => {
             const OWN: [Ink; 24] = [

@@ -596,7 +596,7 @@ pub fn run_versus(
                     fx.write(FxEvent::tell(0, format!("WAITING FOR {} TO LOAD IN", loading.join(", "))));
                 }
             }
-            LobbyAction::ReturnToLobby if host && (matches!(state.phase, Phase::Live | Phase::Won) || (rules.horde && matches!(state.phase, Phase::Night | Phase::Lost))) => {
+            LobbyAction::ReturnToLobby if host && (matches!(state.phase, Phase::Live | Phase::Won) || (rules.horde && matches!(state.phase, Phase::Waves | Phase::Lost))) => {
                 relaunch.0 = Some(lobby_rules(&rules));
             }
             LobbyAction::TeamRevives if host && state.phase == Phase::Lobby && crate::revival::supported(&selected) => {
@@ -825,7 +825,7 @@ pub fn run_versus(
                     state.lobby_rules = None;
                 }
                 state.countdown = 0.0;
-                state.phase = if rules.horde { Phase::Night } else { Phase::Live };
+                state.phase = if rules.horde { Phase::Waves } else { Phase::Live };
                 state.scores = [0, 0];
                 state.kills = 0;
                 state.clock = 0.0;
@@ -836,7 +836,7 @@ pub fn run_versus(
                     player.kills = 0;
                     player.deaths = 0;
                     player.ready = false;
-                    respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+                    respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
                     // Hostiles start back at their posts.
                     if let Some(bot) = bot.filter(|b| b.sentry) {
                         transform.translation = bot.post;

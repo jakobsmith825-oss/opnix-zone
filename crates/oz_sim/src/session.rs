@@ -6,15 +6,13 @@ use crate::{
     net::{NetIds, NetLink},
     player::{Arsenal, Health, LocalPlayer, Mover, Player, PlayerInput, spawn_point},
     state::{MatchPhase, MatchState, NetRole, Phase, Rules, SimRng},
-    structures::OreNode,
     weapons::grant_weapon,
 };
 use bevy::prelude::*;
 use oz_core::{
     arsenal::WeaponState,
-    collide::{Aabb, StaticWorld},
+    collide::StaticWorld,
     content::Catalog,
-    material::Material,
     rng::Rng,
     worldgen::World as GameMap,
 };
@@ -28,25 +26,14 @@ pub struct Content(pub Arc<Catalog>);
 #[derive(Resource, Clone, Deref)]
 pub struct Map(pub Arc<GameMap>);
 
-/// Every static collision box: architecture, props, stations, the objective
-/// and ore. Built identically on every machine from the map recipe.
+/// Every static collision box: architecture and
+/// props. Built identically on every machine from the map recipe.
 #[derive(Resource, Clone, Deref)]
 pub struct Statics(pub Arc<StaticWorld>);
-
-/// Station footprint, shared by collision and placement checks.
-pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
-const CORE_HALF: Vec3 = Vec3::new(1.5, 0.45, 1.5);
-const ORE_HALF: Vec3 = Vec3::new(0.8, 0.7, 0.8);
 
 /// Everything that belongs to one match; despawned when it ends.
 #[derive(Component)]
 pub struct MatchEntity;
-
-/// A walk-up terminal. `kind` indexes `Catalog::stations`.
-#[derive(Component, Clone, Copy)]
-pub struct Station {
-    pub kind: u16,
-}
 
 /// A game mode as the engine sees it: a name, default rules, and content.
 /// Its behaviour comes from a director plugin that the game registers separately.
@@ -352,37 +339,12 @@ pub fn start_pending_match(
     let mut ids = NetIds::default();
 
     // Static collision is rebuilt from the recipe on every machine; it is never replicated.
-    let mut statics = map.statics();
-    let standing = |at: Vec3, half: Vec3| Aabb::new(at + Vec3::Y * half.y, half);
-    for (index, pad) in map.pads.iter().enumerate().take(catalog.stations.len()) {
-        let facing = Quat::from_rotation_y(f32::atan2(pad.x - map.core.x, pad.y - map.core.y));
-        let at = map.ground(pad.x, pad.y);
-        statics.add_surface(standing(at, STATION_HALF), Material::Armored);
-        commands.spawn((MatchEntity, Station { kind: index as u16 }, Transform::from_translation(at).with_rotation(facing)));
-    }
-    if rules.objective_hp > 0.0 {
-        statics.add_surface(standing(map.ground(map.core.x, map.core.y), CORE_HALF), Material::Armored);
-    }
-    if rules.mining {
-        for deposit in &map.deposits {
-            statics.add(standing(deposit.pos, ORE_HALF));
-        }
-    }
+    let statics = map.statics();
     // Bots need a navigation grid; only the authority runs them.
     if setup.role != NetRole::Client {
         commands.insert_resource(Nav::build(&map, &statics));
     }
 
-    if setup.role != NetRole::Client && rules.mining {
-        for deposit in &map.deposits {
-            commands.spawn((
-                MatchEntity,
-                ids.next(),
-                OreNode { ore: deposit.ore, amount: deposit.amount, max: deposit.amount },
-                Transform::from_translation(deposit.pos),
-            ));
-        }
-    }
     let carry = setup.carry.clone().unwrap_or_default();
     if let Some(id) = setup.local_player {
         if carry.observing && !rules.ranked {
@@ -412,17 +374,13 @@ pub fn start_pending_match(
     commands.insert_resource(crate::net::ObserverList::default());
 
     commands.insert_resource(MatchState {
-        phase: if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Day },
+        phase: if rules.pvp || (rules.horde && rules.lobby_all_modes) { Phase::Lobby } else { Phase::Waiting },
         team_revives: rules.team_revives && crate::revival::supported(&rules),
         team_size: rules.team_size,
         countdown: carry.countdown,
-        day: 1,
-        timer: rules.day_seconds,
+        round: 1,
+        timer: 0.0,
         daylight: 1.0,
-        objective_hp: rules.objective_hp,
-        objective_max: rules.objective_hp,
-        stock: rules.start_stock,
-        upgrades: vec![0; catalog.upgrades.len()],
         // The lobby's weather setting is for versus; co-op maps keep their own look.
         weather: match carry.weather_mode {
             n @ 1..=4 if rules.pvp => oz_core::worldgen::Weather::ALL[(n - 1) as usize],

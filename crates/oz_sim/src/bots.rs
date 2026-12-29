@@ -17,7 +17,6 @@ use crate::{
     sim_dt,
     objective::Objective,
     state::{CommandEvent, FxEvent, MatchState, Phase, PlayerCommand, Rules, SimRng},
-    structures::Structure,
     weapons::obstruction,
 };
 use bevy::prelude::*;
@@ -1171,7 +1170,9 @@ fn plan_objective(bot: &mut Bot, me: &Player, feet: Vec3, obj: &Objective, map: 
             Some(o) => (o.0 as usize, o.1),
             None => {
                 let nearest_ours = ours.iter().copied().min_by(|a, b| distance(points[*a].at).total_cmp(&distance(points[*b].at)));
-                let claimed = |i: usize| claims.get(i).copied().unwrap_or(0) as f32;
+                // By others: whoever has just taken a point would else find it guarded, by themselves, and leave.
+                let own = bot.objective.map(|(i, _)| usize::from(i));
+                let claimed = |i: usize| claims.get(i).copied().unwrap_or(0).saturating_sub(u8::from(own == Some(i))) as f32;
                 // Split the team: a point others are already going for counts as further off.
                 let attack = theirs.iter().copied().min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
                 let second = theirs.iter().copied().filter(|i| Some(*i) != attack).min_by(|a, b| (distance(points[*a].at) + claimed(*a) * 28.0).total_cmp(&(distance(points[*b].at) + claimed(*b) * 28.0)));
@@ -1309,7 +1310,7 @@ pub(crate) fn drive_bots(
     mut rng: ResMut<SimRng>,
     mut players: Query<(Entity, Option<&mut Bot>, &Player, &Transform, &mut PlayerInput, &Health, &Arsenal, Option<&mut crate::combat::Stunned>, &crate::player::Mover)>,
     mut noises: ResMut<Noises>,
-    solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Player>)>,
+    solids: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Player>)>,
     (smokes, pickups, mut shots, mut orders): (Query<(&Transform, &crate::combat::SmokeCloud), Without<Player>>, Query<(&Transform, &crate::loot::Pickup), Without<Player>>, MessageReader<FxEvent>, MessageWriter<CommandEvent>),
     (mut senses, mut contacts, mut attack, mut frame): (Local<BotMapSenses>, Local<Vec<(Entity, Vec3, f32)>>, Local<BombAttack>, Local<BotContacts>),
     (mut intel, signals): (Local<TeamIntel>, Res<crate::comms::TeamSignals>),

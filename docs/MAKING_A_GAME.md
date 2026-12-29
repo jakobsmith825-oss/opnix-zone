@@ -56,7 +56,7 @@ App::new()
     .run();
 ```
 
-Menus, hosting, joining, HUD, stations, loadouts, bots and audio all work without further code.
+Menus, hosting, joining, HUD, loadouts, bots and audio all work without further code.
 
 ## 5. Test it headlessly
 

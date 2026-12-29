@@ -1,7 +1,7 @@
 //! The gunsmith: customise a weapon slot by slot while it turns on the
 //! showroom stage. Hovering (or focusing with a pad) any part previews it on
 //! the 3D model and in the stat bars before you commit; picking it sends an
-//! ordinary `EquipPart` command, so the host still validates and charges.
+//! ordinary `EquipPart` command, so the host still validates.
 
 use crate::{
     ClientSet,
@@ -43,7 +43,6 @@ impl Plugin for GunsmithPlugin {
                 .in_set(ClientSet::Input)
                 .after(crate::input::ReadDevices)
                 .after(crate::loadout::LoadoutInput)
-                .after(crate::stations::StationInput)
                 .before(crate::menu::MenuActions)
                 .run_if(in_state(MatchPhase::Active)),
         )
@@ -109,7 +108,6 @@ fn gunsmith_actions(
             Act::Back => {
                 *screen = match from {
                     Back::Loadout => Screen::Loadout,
-                    Back::Station { kind, page } => Screen::Station { kind, page },
                 }
             }
             Act::Tab(step) => *screen = Screen::Gunsmith { weapon, slot: (slot as i32 + step).rem_euclid(SLOT_COUNT as i32) as u8, from },
@@ -134,14 +132,12 @@ pub fn build_gunsmith(
     screen: Res<Screen>,
     controls: Res<crate::input::Controls>,
     content: Option<Res<Content>>,
-    rules: Option<Res<Rules>>,
-    state: Option<Res<MatchState>>,
     players: Query<&Arsenal, With<LocalPlayer>>,
 ) {
     let Screen::Gunsmith { weapon, slot, .. } = *screen else {
         return;
     };
-    let (true, Some(content), Some(rules), Some(state), Ok(arsenal)) = (dirty.0, content, rules, state, players.single()) else {
+    let (true, Some(content), Ok(arsenal)) = (dirty.0, content, players.single()) else {
         return;
     };
     let Some(def) = content.weapons.get(weapon as usize) else {
@@ -152,7 +148,6 @@ pub fn build_gunsmith(
     };
     let mut order = Order::default();
     let order = &mut order;
-    let free = rules.pvp;
 
     ui::root(&mut commands, 0.0).with_children(|root| {
         // Header: which gun, and how to switch.
@@ -170,9 +165,6 @@ pub fn build_gunsmith(
             ui::sized_button(top, order, def.name, Act::Weapon(1), Some(Act::Weapon(-1)), Val::Auto);
             ui::label(top, def.class.name(), 15.0, ui::ACCENT);
             ui::label(top, format!("{:.1} KG", carried_weight(def, &owned.equipped, &content.attachments)), 15.0, ui::DIM);
-            if !free {
-                ui::label(top, format!("${}", state.stock.credits), 18.0, ui::GOOD);
-            }
         });
 
         // Left: the seven slots with what is fitted.
@@ -214,15 +206,9 @@ pub fn build_gunsmith(
         ))
         .with_children(|right| {
             ui::label(right, SLOTS[slot as usize], 18.0, ui::ACCENT);
-            for (variant, name, _, cost) in options(def, &content.attachments, slot as usize) {
+            for (variant, name, ..) in options(def, &content.attachments, slot as usize) {
                 let fitted = owned.equipped[slot as usize] as usize == variant;
-                let status = if fitted {
-                    "FITTED".to_string()
-                } else if free || owned.has_part(slot as usize, variant) || cost == 0 {
-                    String::new()
-                } else {
-                    format!("${cost}")
-                };
+                let status = if fitted { "FITTED" } else { "" };
                 ui::chip(right, order, format!("{name:<18}{status}"), Act::Part(slot, variant as u8), fitted, Val::Percent(100.0));
             }
             right.spawn((PartBlurb, Text::new(""), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ui::DIM), Node { min_height: Val::Px(36.0), ..default() }));
@@ -306,13 +292,12 @@ fn preview(
     }
 }
 
-/// Rebuilds the screen when a fitted part or the money changes, so FITTED and prices stay true.
+/// Rebuilds the screen when a fitted part changes, so FITTED stays true.
 fn refresh(
     screen: Res<Screen>,
-    state: Res<MatchState>,
     players: Query<&Arsenal, With<LocalPlayer>>,
     mut dirty: ResMut<UiDirty>,
-    mut last: Local<Option<(u8, [u8; SLOT_COUNT], [u16; SLOT_COUNT], u32)>>,
+    mut last: Local<Option<(u8, [u8; SLOT_COUNT])>>,
 ) {
     let Screen::Gunsmith { weapon, .. } = *screen else {
         *last = None;
@@ -321,7 +306,7 @@ fn refresh(
     let Some(owned) = players.single().ok().and_then(|a| a.weapons.get(weapon as usize).copied()) else {
         return;
     };
-    let signature = (weapon, owned.equipped, owned.purchased, state.stock.credits);
+    let signature = (weapon, owned.equipped);
     if last.is_some_and(|l| l != signature) {
         dirty.0 = true;
     }

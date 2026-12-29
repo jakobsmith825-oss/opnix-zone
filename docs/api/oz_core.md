@@ -343,7 +343,6 @@ The shape of a gun. Attachments read these numbers to find their mounts.
 pub struct WeaponDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub price: Cost,
     pub class: GunClass,
     pub caliber: Caliber,
     pub action: Action,
@@ -352,8 +351,6 @@ pub struct WeaponDef {
     /// Reserve ammo granted on purchase. Ignored when `infinite_reserve`.
     pub reserve: u16,
     pub infinite_reserve: bool,
-    /// Credits for one refill pack of `mag * 2` rounds.
-    pub ammo_price: u32,
     pub damage: f32,
     /// Seconds between shots (between rounds inside a burst).
     pub interval: f32,
@@ -368,8 +365,6 @@ pub struct WeaponDef {
     pub recoil: f32,
     pub mode: FireMode,
     pub ads_fov: f32,
-    /// Ore units per second when aimed at a deposit. 0 = cannot mine.
-    pub mining: f32,
     /// Index into the shot sound bank.
     pub sound: u8,
     /// Shape for modular guns. `None` uses `model` as-is (tools, oddities).
@@ -453,7 +448,8 @@ What one attachment does. Multipliers default to 1; `fov` overrides when non-zer
 pub struct Attachment {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub cost: u32,
+    /// How sought after it is. The better places to look hold the parts worth more.
+    pub worth: u32,
     pub mods: StatMods,
     /// Classes that accept it (see [`only`] / [`except`]).
     pub classes: u16,
@@ -470,7 +466,8 @@ pub type AttachmentTable = Vec<Vec<Attachment>>;
 pub struct AmmoDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub cost: u32,
+    /// How sought after it is. The better places to look hold the parts worth more.
+    pub worth: u32,
     pub damage: f32,
     pub range: f32,
     pub spread: f32,
@@ -504,23 +501,21 @@ pub fn options(
 A slot's options for one weapon: (variant index, name, blurb, cost), only those that fit.
 
 ```rust
-pub fn part_cost(
+pub fn part_fits(
     def: &WeaponDef,
     table: &AttachmentTable,
     slot: usize,
     variant: usize,
-) -> Option<u32>
+) -> bool
 ```
 
-Price of a part, and whether it fits at all.
+Whether a part can go on this gun at all.
 
 ```rust
 pub enum ModKind {
     Arc,
     Frost,
     Venom,
-    Scavenger,
-    Repair,
     Heavy,
     Split,
     Capacitor,
@@ -533,11 +528,10 @@ pub enum ModKind {
 }
 ```
 
-* `pub const ALL: [ModKind; 11]`
+* `pub const ALL: [ModKind; 9]`
 * `pub fn name(self) -> &'static str`
 * `pub fn blurb(self) -> &'static str`
 * `pub fn paint(self) -> Paint`
-* `pub fn cost(self, level: u8) -> Cost` - Price of installing (level 0 -> 1) or upgrading to `level + 1`.
 
 ```rust
 pub const MOD_SLOTS: usize = 3;
@@ -554,8 +548,6 @@ pub struct WeaponState {
     pub reserve: u16,
     /// Fitted variant per slot.
     pub equipped: [u8; SLOT_COUNT],
-    /// Bitmask of purchased variants per slot (the standard part is always owned).
-    pub purchased: [u16; SLOT_COUNT],
     pub mods: [Option<(ModKind, u8)>; MOD_SLOTS],
     pub progression: Option<crate::weapon_progression::WeaponProgression>,
 }
@@ -564,7 +556,6 @@ pub struct WeaponState {
 What one player owns and has fitted on one weapon.
 
 * `pub fn fresh(def: &WeaponDef) -> Self` - A not-yet-owned weapon with its default parts fitted.
-* `pub fn has_part(&self, slot: usize, variant: usize) -> bool`
 * `pub fn mod_level(&self, kind: ModKind) -> u8`
 * `pub fn add_mod(&mut self, kind: ModKind) -> bool` - Installs or upgrades a mod. Fails when maxed or when all slots hold other mods.
 
@@ -603,10 +594,6 @@ pub struct Resolved {
     pub frost: f32,
     /// Damage per second of poison applied per hit.
     pub venom: f32,
-    /// Bonus credits per hit.
-    pub scavenge: f32,
-    /// Objective repair per hit.
-    pub repair: f32,
     pub bracing: Bracing,
 }
 ```
@@ -743,8 +730,8 @@ pub fn mod_dressing(
 
 Every installed mod's hardware on the gun, more of it at each level, so a modded gun
 looks it: coils round the barrel (arc), frost fins (frost), venom canisters, scrap
-magnets at the muzzle (scavenger), red armour plates and a shroud (heavy), a split muzzle
-(split), capacitor cells on the receiver (capacitor), a repair cross (repair).
+red armour plates and a shroud (heavy), a split muzzle
+(split), capacitor cells on the receiver (capacitor).
 
 
 ## `oz_core::arsenal::slot`
@@ -893,31 +880,8 @@ pub struct StaticWorld { /* private fields */ }
 
 Content definitions and the [`Catalog`] that a game hands to the engine.
 
-The engine crates never hard-code a weapon, enemy or building. A game
+The engine crates never hard-code a weapon or an enemy. A game
 builds a `Catalog` and both the simulation and the client read from it.
-
-```rust
-pub enum Brain {
-    /// Walks up and hits things.
-    Melee,
-    /// Keeps its distance and lobs projectiles.
-    Ranged { range: f32, shot_speed: f32 },
-    /// Hovers at `altitude` and strafes.
-    Flyer { altitude: f32, range: f32, shot_speed: f32 },
-}
-```
-
-How an enemy fights.
-
-```rust
-pub enum Prefers {
-    Objective,
-    Players,
-    Structures,
-}
-```
-
-What an enemy goes for first.
 
 ```rust
 pub struct EnemyDef {
@@ -928,99 +892,10 @@ pub struct EnemyDef {
     pub radius: f32,
     pub damage: f32,
     pub attack_interval: f32,
-    pub reward: u32,
-    /// Spawn budget cost; also gates how early the enemy can appear.
-    pub threat: u32,
-    pub first_wave: u32,
-    pub brain: Brain,
-    pub prefers: Prefers,
-    pub boss: bool,
     pub gibs: Paint,
     pub model: BlockModel,
 }
 ```
-
-```rust
-pub enum StructureKind {
-    Turret { range: f32, damage: f32, interval: f32 },
-    /// Extracts ore per second from the deposit it is built on.
-    Drill { rate: f32 },
-    Wall,
-}
-```
-
-```rust
-pub struct StructureDef {
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub cost: Cost,
-    pub hp: f32,
-    /// Collision half-extents.
-    pub half: Vec3,
-    pub kind: StructureKind,
-    pub model: BlockModel,
-}
-```
-
-```rust
-pub enum UpgradeEffect {
-    DrillRate,
-    MiningPower,
-    ObjectiveHull,
-    TurretDamage,
-    PlayerArmor,
-}
-```
-
-```rust
-pub struct UpgradeDef {
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub cost: Cost,
-    pub max_level: u8,
-    pub effect: UpgradeEffect,
-    /// Added to the effect's multiplier for every level.
-    pub per_level: f32,
-}
-```
-
-```rust
-pub enum StationPage {
-    Weapons,
-    Attachments,
-    Mods,
-    Build,
-    Upgrades,
-    Mission,
-}
-```
-
-One tab in a station window. The client knows how to draw each kind from the catalog.
-
-* `pub fn title(self) -> &'static str`
-
-```rust
-pub struct StationDef {
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub accent: Paint,
-    pub pages: Vec<StationPage>,
-    pub model: BlockModel,
-}
-```
-
-A walk-up terminal: stand next to it, press interact, a window opens.
-
-```rust
-pub struct ModeAction {
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub cost: Cost,
-}
-```
-
-A mode-specific button on a station's mission page (e.g. "call nightfall").
-Sent to the authority as `PlayerCommand::Mode(index)`; the mode's director applies it.
 
 ```rust
 pub enum ShotLook {
@@ -1153,68 +1028,15 @@ pub struct GearDef {
 pub struct Catalog {
     pub weapons: Vec<WeaponDef>,
     pub attachments: AttachmentTable,
-    pub mods: Vec<ModKind>,
     pub enemies: Vec<EnemyDef>,
-    pub structures: Vec<StructureDef>,
-    pub upgrades: Vec<UpgradeDef>,
-    pub stations: Vec<StationDef>,
-    pub mode_actions: Vec<ModeAction>,
     pub perks: Vec<PerkDef>,
     pub gear: Vec<GearDef>,
-    /// Model shown for the objective / beacon core.
-    pub objective_model: BlockModel,
     /// Horde: the map's wonder weapon (catalog index), built from parts found about the map.
     pub wonder: Option<usize>,
 }
 ```
 
 * `pub fn load(&self, guns: &[(usize, [u8; SLOT_COUNT])], perk: u8, gear: u8, gear_count: u8) -> f32` - Kilograms carried: guns (catalog index and fitted parts), the perk's armour and `gear_count` pieces of gear. Feeds [`crate::arsenal::load_speed`].
-* `pub fn bonus(&self, levels: &[u8], effect: UpgradeEffect) -> f32` - Multiplier for an effect given the team's upgrade levels: `1 + sum(level * per_level)`.
-
-
-## `oz_core::economy`
-
-Shared team stock and prices.
-
-```rust
-pub enum Ore {
-    Iron = 0,
-    Copper = 1,
-    Aether = 2,
-}
-```
-
-Ore types. Indexes into [`Stock::ore`] and [`Cost::ore`].
-
-* `pub const ALL: [Ore; 3]`
-* `pub fn name(self) -> &'static str`
-* `pub fn from_index(i: u8) -> Ore`
-
-```rust
-pub struct Cost {
-    pub credits: u32,
-    pub ore: [u32; 3],
-}
-```
-
-* `pub const FREE: Cost`
-* `pub const fn credits(credits: u32) -> Self`
-* `pub const fn new(credits: u32, iron: u32, copper: u32, aether: u32) -> Self`
-* `pub fn scaled(self, level: u32) -> Self` - Price after `level` previous purchases: +60% per level.
-* `pub fn label(&self) -> String` - Short label such as `$120 · 20 IRON`.
-
-```rust
-pub struct Stock {
-    pub credits: u32,
-    pub ore: [u32; 3],
-}
-```
-
-What the team owns. Shared between all players in co-op modes.
-
-* `pub fn can_afford(&self, cost: &Cost) -> bool`
-* `pub fn pay(&mut self, cost: &Cost) -> bool` - Deducts `cost` if affordable. Returns whether the purchase happened.
-* `pub fn add_ore(&mut self, ore: Ore, amount: u32)`
 
 
 ## `oz_core::kit`
@@ -2916,14 +2738,6 @@ pub struct Ladder {
 A ladder up an outside wall to a roof.
 
 ```rust
-pub struct Deposit {
-    pub pos: Vec3,
-    pub ore: Ore,
-    pub amount: f32,
-}
-```
-
-```rust
 pub struct MapLight {
     pub at: Vec3,
     pub paint: Paint,
@@ -2996,7 +2810,6 @@ pub struct World {
     /// flowers, lamps, signs: anything too thin or small to collide with or hide behind. Any
     /// primitive at any angle, merged into the static meshes like the blocks.
     pub dressing: Vec<Part>,
-    pub deposits: Vec<Deposit>,
     /// Offshore points around the home island where sea creatures surface.
     pub landings: Vec<Vec2>,
     /// Where the objective (beacon core, flag, payload...) sits.

@@ -65,7 +65,6 @@ pub mod shop_ui;
 pub mod showroom;
 pub mod spectate;
 pub mod dread;
-pub mod stations;
 pub mod theater;
 pub mod tactical;
 pub mod tags;
@@ -112,7 +111,6 @@ impl Plugin for ClientPlugin {
             fx::FxPlugin,
             ui::UiKitPlugin,
             menu::MenuPlugin,
-            stations::StationsPlugin,
             hud::HudPlugin,
             loadout::LoadoutPlugin,
         ))

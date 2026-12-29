@@ -118,6 +118,10 @@ pub struct Left;
 pub struct Glimmer;
 #[derive(Component)]
 pub struct HandLamp;
+
+/// How much brighter the lamp is for a photograph.
+const FLASH: f32 = 2.4;
+
 #[derive(Component)]
 pub struct Moon;
 
@@ -610,7 +614,7 @@ pub fn see(
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
-        l.intensity = if lit { 1_600_000.0 * flick * low * near_wall } else { 60_000.0 + 330_000.0 * eye.dark };
+        l.intensity = if lit { 1_600_000.0 * flick * low * near_wall * if play.photo { FLASH } else { 1.0 } } else { 60_000.0 + 330_000.0 * eye.dark };
         l.range = if lit { 25.0 } else { 19.0 };
         l.shadow_maps_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
@@ -629,7 +633,7 @@ pub fn see(
     eye.heave *= (-7.5 * dt).exp();
 
     // The hands.
-    show(&mut hands, !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - crate::data::lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
+    show(&mut hands, !play.photo && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - crate::data::lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
     let w = game.weapon();
     let home = rest(w);
     let mut hand = home;
@@ -838,7 +842,7 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
     }
     eye.held = Some(fit);
     let (w, off, touch) = (game.weapon(), game.other_hand(), [fit.weapon.map_or(Element::None, |w| w.1), fit.off.map_or(Element::None, |o| o.1)]);
-    let sleeve = |left: bool| garb::sleeve(left, &fit.looks, fit.seat, fit.worn[3], fit.worn[1]);
+    let sleeve = |left: bool| garb::sleeve(left, &fit.looks, fit.seat, &fit.worn);
     let made = |mut s: Shape, e: Element| {
         garb::touched(&mut s, e);
         s

@@ -1,17 +1,89 @@
-//! What a delver has on: every coat, cap, glove and boot of every tier can be told from the
-//! rest across a room, and so can what a weapon does to whatever it hits.
+//! What a delver has on. Plain clothes are made here, of whatever each region had to make them
+//! of; pieces of a suit are made in [`super::armour`]; and here both are put on. So is what a
+//! weapon does to whatever it hits.
 
 use super::{
+    armour::{self, Inks},
     beings::{WRIST, hood, zed},
     steel::{BONE, IRON, LEATHER, ROPE, VOID},
 };
-use crate::data::arms::Element;
+use crate::{
+    data::{arms::Element, gear::{Slot, What}, suits::Suit},
+    sim::wardrobe::{Dressed, Seen},
+};
 use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 use oz_engine::sculpt::{Clay, Shape, Stain, v};
 
 /// A thing that is on: how good it is, and its name if it has one of its own.
-pub type On = Option<(u8, Option<u8>)>;
+type On = Option<(u8, Option<u8>)>;
+
+/// Either plain clothes, or part of a suit and the colours it comes in.
+enum Made {
+    Plain(On),
+    Part(Suit, Inks),
+}
+
+fn made(worn: &Dressed, slot: Slot) -> Made {
+    match worn.at(slot) {
+        Some(Seen { what: What::Piece(suit, _), quality, .. }) => Made::Part(suit, Inks::of(suit, quality, worn.dye)),
+        seen => Made::Plain(seen.map(|s| (s.tier, s.named))),
+    }
+}
+
+/// The cloth under all of it: a suit brings its own.
+pub fn under(worn: &Dressed, slot: Slot, cloth: Stain) -> Stain {
+    if let Made::Part(_, inks) = made(worn, slot) { inks.cloth.dim(0.8) } else { cloth }
+}
+
+/// Everything that goes on the head.
+pub fn on_head(mut head: Shape, worn: &Dressed) -> Shape {
+    let helm = made(worn, Slot::Cap);
+    let hidden = matches!(&helm, Made::Part(suit, _) if armour::hides_face(suit.facts().shapes.helm));
+    if let Made::Part(suit, inks) = made(worn, Slot::Mask) && !hidden {
+        armour::mask(&mut head, suit.facts().shapes.mask, &inks);
+    }
+    match helm {
+        Made::Part(suit, inks) => armour::helm(head, suit.facts().shapes.helm, &inks),
+        Made::Plain(on) => cap(head, on),
+    }
+}
+
+pub fn on_trunk(trunk: &mut Shape, worn: &Dressed) {
+    match made(worn, Slot::Coat) {
+        Made::Part(suit, inks) => armour::chest(trunk, suit.facts().shapes.chest, &inks),
+        Made::Plain(on) => coat(trunk, on),
+    }
+    if let Made::Part(suit, inks) = made(worn, Slot::Legs) {
+        armour::hips(trunk, suit.facts().shapes.legs, &inks);
+    }
+    if let Made::Part(suit, inks) = made(worn, Slot::Belt) {
+        armour::belt(trunk, suit.facts().shapes.belt, &inks);
+    }
+    if let Made::Part(suit, inks) = made(worn, Slot::Cloak) {
+        armour::cloak(trunk, suit.facts().shapes.cloak, &inks);
+    }
+    if let Made::Part(suit, inks) = made(worn, Slot::Shoulders) {
+        armour::shoulders(trunk, suit.facts().shapes.shoulders, &inks);
+    }
+}
+
+pub fn on_arm(arm: &mut Shape, worn: &Dressed) {
+    match made(worn, Slot::Gloves) {
+        Made::Part(suit, inks) => armour::glove(arm, suit.facts().shapes.gloves, &inks),
+        Made::Plain(on) => glove(arm, on),
+    }
+}
+
+pub fn on_leg(leg: &mut Shape, worn: &Dressed) {
+    if let Made::Part(suit, inks) = made(worn, Slot::Legs) {
+        armour::leg(leg, suit.facts().shapes.legs, &inks);
+    }
+    match made(worn, Slot::Boots) {
+        Made::Part(suit, inks) => armour::boot(leg, suit.facts().shapes.boots, &inks),
+        Made::Plain(on) => boot(leg, on),
+    }
+}
 
 /// What each tier is made of, by [`crate::data::gear::STUFF`].
 fn stuff(on: (u8, Option<u8>)) -> (usize, Stain) {
@@ -36,7 +108,7 @@ fn band(s: &mut Shape, y: f32, w: f32, d: f32, r: f32, ink: Stain) {
 }
 
 /// Over the coat one came in, whatever one has found since.
-pub fn coat(s: &mut Shape, on: On) {
+fn coat(s: &mut Shape, on: On) {
     let Some(on) = on else { return };
     let (n, own) = stuff(on);
     let edge = trim(on, own);
@@ -162,12 +234,12 @@ fn crystals(s: &mut Shape, at: &[Vec3], long: f32, hex: u32, lit: bool) {
 }
 
 /// Whether a cap of this sort hides the top of the hair.
-pub fn covers(on: On) -> bool {
-    on.is_some_and(|on| on.0 != 4)
+pub fn covers(on: Option<Seen>) -> bool {
+    on.is_some_and(|on| matches!(on.what, What::Piece(..)) || on.tier != 4)
 }
 
 /// On the head, whose middle is where [`super::heads`] puts it.
-pub fn cap(head: Shape, on: On) -> Shape {
+fn cap(head: Shape, on: On) -> Shape {
     let Some(on) = on else { return head };
     let (n, own) = stuff(on);
     let edge = trim(on, own);
@@ -262,7 +334,7 @@ pub fn cap(head: Shape, on: On) -> Shape {
 }
 
 /// The colour of the hand, and what goes round the arm behind it.
-pub fn glove(arm: &mut Shape, on: On) {
+fn glove(arm: &mut Shape, on: On) {
     let Some(on) = on else { return };
     let (n, own) = stuff(on);
     let edge = trim(on, own);
@@ -296,7 +368,7 @@ pub fn glove(arm: &mut Shape, on: On) {
     }
 }
 
-pub fn boot(leg: &mut Shape, on: On) {
+fn boot(leg: &mut Shape, on: On) {
     let Some(on) = on else { return };
     let (n, own) = stuff(on);
     let edge = trim(on, own);
@@ -330,7 +402,7 @@ pub fn boot(leg: &mut Shape, on: On) {
 
 /// What the hands one sees out of one's own eyes have on: the back of the hand, the fore-arm
 /// and the cuff.
-pub fn sleeve(left: bool, looks: &crate::data::looks::Looks, seat: u8, gloves: On, coat: On) -> Shape {
+pub fn sleeve(left: bool, looks: &crate::data::looks::Looks, seat: u8, worn: &Dressed) -> Shape {
     use crate::data::looks::{Knob, Looks};
     let looks = if looks.made { *looks } else { Looks::of_seat(seat) };
     let mut s = super::steel::sleeve(left);
@@ -338,6 +410,13 @@ pub fn sleeve(left: bool, looks: &crate::data::looks::Looks, seat: u8, gloves: O
     let (skin, cloth) = (Stain(looks.ink(Knob::Skin), 0.42).dim(0.92), Stain(looks.ink(Knob::Cloth), 0.40).dim(0.62));
     // The cloth behind the bandage, and the fingers past the leather.
     s.paint(|p, _| if p.z > 0.27 { (cloth, 1.0) } else if p.z < 0.045 && p.x * m < -0.008 && p.y < 0.034 { (skin, 1.0) } else { (cloth, 0.0) });
+    let gloves = match made(worn, Slot::Gloves) {
+        Made::Plain(on) => on,
+        Made::Part(suit, inks) => {
+            armour::cuff(&mut s, suit.facts().shapes.gloves, &inks, m);
+            None
+        }
+    };
     if let Some(on) = gloves {
         let (n, own) = stuff(on);
         let edge = trim(on, own);
@@ -368,8 +447,11 @@ pub fn sleeve(left: bool, looks: &crate::data::looks::Looks, seat: u8, gloves: O
             _ => {}
         }
     }
-    if let Some(on) = coat {
-        let own = stuff(on).1;
+    let coat = match made(worn, Slot::Coat) {
+        Made::Plain(on) => on.map(|on| stuff(on).1),
+        Made::Part(_, inks) => Some(inks.cloth),
+    };
+    if let Some(own) = coat {
         s.paint(|p, _| if p.z > 0.285 { (own.dim(0.8), 0.7) } else { (own, 0.0) });
     }
     s

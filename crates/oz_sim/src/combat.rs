@@ -6,7 +6,6 @@ use crate::{
     session::{Content, Map, MatchEntity},
     sim_dt,
     state::{FxEvent, MatchState, Rules},
-    structures::Structure,
 };
 use bevy::prelude::*;
 use oz_core::{content::ShotLook, synth::Sfx};
@@ -34,13 +33,11 @@ pub struct Hit {
     pub frost: f32,
     pub venom: f32,
     pub arc: f32,
-    pub scavenge: f32,
-    pub repair: f32,
 }
 
 impl Hit {
     pub fn plain(target: Entity, amount: f32, by: Option<u8>) -> Self {
-        Self { target, amount, by, frost: 0.0, venom: 0.0, arc: 0.0, scavenge: 0.0, repair: 0.0 }
+        Self { target, amount, by, frost: 0.0, venom: 0.0, arc: 0.0 }
     }
 }
 
@@ -399,15 +396,13 @@ pub fn fly_projectiles(
     mut ids: ResMut<crate::net::NetIds>,
     mut commands: Commands,
     mut shots: Query<(Entity, &mut Transform, &mut Projectile, Has<crate::killstreak::GuidedMissile>)>,
-    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
-    mut structures: Query<(&Transform, &Solid, &mut Health), (With<Structure>, Without<Projectile>, Without<Player>)>,
+    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
     bots: Query<(Entity, &Transform, &crate::player::PlayerInput), (With<crate::bots::Bot>, Without<Projectile>)>,
-    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Projectile>, Without<Structure>, Without<Player>)>,
+    props: Query<(&Transform, &Solid), (Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<Projectile>, Without<Player>)>,
     mut hits: MessageWriter<Hit>,
     mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
-    let core = map.ground(map.core.x, map.core.y) + Vec3::Y * 1.5;
     for (entity, mut transform, mut shot, guided) in &mut shots {
         // Grenades and canisters bounce about until the fuse is spent, then go off where they lie.
         if bounces(&shot) && shot.life - dt > 0.0 {
@@ -492,19 +487,6 @@ pub fn fly_projectiles(
                     impact = Some(to);
                 }
             }
-            if impact.is_none() {
-                for (target, solid, mut health) in &mut structures {
-                    if ray_box(from, dir, solid.center(target), solid.half, length).is_some() {
-                        health.hp -= shot.damage;
-                        impact = Some(to);
-                        break;
-                    }
-                }
-            }
-            if impact.is_none() && state.objective_max > 0.0 && ray_sphere(from, dir, core, 1.9).is_some_and(|d| d <= length) {
-                state.damage_objective(shot.damage);
-                impact = Some(to);
-            }
         }
 
         let Some(at) = impact else {
@@ -560,7 +542,7 @@ pub fn run_mines(
     mut state: ResMut<MatchState>,
     mut commands: Commands,
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
-    mut players: Query<(&Transform, &mut Health, &mut Player), (Without<Projectile>, Without<Structure>)>,
+    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
     mut hits: MessageWriter<Hit>,
     mut fx: MessageWriter<FxEvent>,
 ) {
@@ -618,7 +600,6 @@ pub fn resolve_hits(
     mut enemies: Query<(&Transform, &mut Enemy, &mut Health)>,
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
-    mut bonus_credits: Local<f32>,
 ) {
     let mut chained = Vec::new();
     let mut apply = |hit: &Hit, state: &mut MatchState, chained: &mut Vec<Hit>, commands: &mut Commands, fx: &mut MessageWriter<FxEvent>| {
@@ -633,10 +614,6 @@ pub fn resolve_hits(
             enemy.venom_time = 4.0;
             enemy.venom_by = hit.by;
         }
-        *bonus_credits += hit.scavenge;
-        if hit.repair > 0.0 && state.objective_max > 0.0 {
-            state.objective_hp = (state.objective_hp + hit.repair).min(state.objective_max);
-        }
         let def = &content.enemies[enemy.kind as usize];
         let at = transform.translation + Vec3::Y * def.radius;
         if hit.arc > 0.0
@@ -647,7 +624,6 @@ pub fn resolve_hits(
         let killed = !health.alive();
         if killed {
             state.kills += 1;
-            state.stock.credits += def.reward;
             fx.write(FxEvent::EnemyDied { at, kind: enemy.kind });
             commands.entity(hit.target).despawn();
         }
@@ -661,10 +637,6 @@ pub fn resolve_hits(
     // Arc chains resolve once; they never chain again.
     for hit in std::mem::take(&mut chained) {
         apply(&hit, &mut state, &mut chained, &mut commands, &mut fx);
-    }
-    if *bonus_credits >= 1.0 {
-        state.stock.credits += bonus_credits.floor() as u32;
-        *bonus_credits = bonus_credits.fract();
     }
 }
 

@@ -465,7 +465,6 @@ fn drive_player(
     screen: Res<Screen>,
     settings: Res<Settings>,
     content: Res<Content>,
-    placing: Res<crate::stations::Placement>,
     (map, statics): (Res<Map>, Res<Statics>),
     mut steady: ResMut<Steady>,
     (killcam, spectate): (Res<crate::killcam::KillCam>, Res<crate::spectate::Spectate>),
@@ -606,17 +605,16 @@ fn drive_player(
     input.yaw = (input.yaw - look.x).rem_euclid(std::f32::consts::TAU);
     input.pitch = (input.pitch - look.y).clamp(-1.45, 1.45);
 
-    let building = placing.kind.is_some();
     let mut held = 0;
     for (on, bit) in [
-        (controls.fire && !building && !body.hold_fire, buttons::FIRE),
-        (controls.aim && !building, buttons::AIM),
-        (controls.reload && !building, buttons::RELOAD),
+        (controls.fire && !body.hold_fire, buttons::FIRE),
+        (controls.aim, buttons::AIM),
+        (controls.reload, buttons::RELOAD),
         (jump, buttons::JUMP),
         // Shift steadies the scope instead of sprinting while aiming.
         (controls.sprint && !holding, buttons::SPRINT),
-        (controls.gear && !building, buttons::GEAR),
-        (controls.melee && !building, buttons::MELEE),
+        (controls.gear, buttons::GEAR),
+        (controls.melee, buttons::MELEE),
     ] {
         if on {
             held |= bit;

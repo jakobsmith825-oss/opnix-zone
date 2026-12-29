@@ -649,6 +649,11 @@ impl Game {
         }
         self.drop_find(at, 10);
         self.drop_find(at, 4);
+        let floor = self.depth();
+        self.everyone(|g| {
+            let (what, tier, traits, named) = g.save.roll_spoils(&mut g.rng, floor);
+            g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named));
+        });
         if kind == Kind::Miremaw {
             self.drop_find(at, 14);
         }

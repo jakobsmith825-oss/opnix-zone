@@ -14,6 +14,7 @@ use super::{
 use crate::data::{
     words::WORDS,
     arms::{Element, Path},
+    depths,
     foes::{Able, Kind, Missile},
     magic::Spell,
     gear::{Trait, Use, What},
@@ -412,6 +413,7 @@ impl Game {
         self.unstow();
         self.settle();
         if number > 0 {
+            let first = number > self.save.deepest && regions::is_aside(number).is_none();
             if regions::is_aside(number).is_none() {
                 self.save.deepest = self.save.deepest.max(number);
             }
@@ -424,6 +426,9 @@ impl Game {
             };
             let about = if regions::nth(number) == 0 && !region.about.is_empty() { format!("{sub}.  {}", region.about) } else { sub };
             self.banner(region.name, about);
+            if let Some(warning) = depths::warning(self.depth()).filter(|_| first) {
+                self.fx.push(Fx::Note(warning.into()));
+            }
         } else {
             self.banner("LOWMARCH", "");
         }
@@ -473,7 +478,7 @@ impl Game {
         if number < 2 || self.in_town() || number == super::world::BARN {
             return;
         }
-        for _ in 0..if self.depth() > 9 { 2 } else { 1 } + self.others.len() / 2 {
+        for _ in 0..depths::at(self.depth()).great + self.others.len() / 2 {
             let fit: Vec<usize> = (0..self.foes.len()).filter(|i| {
                 let f = &self.foes[*i];
                 !f.kind.is_lord() && !f.great && !f.hidden && !f.stone && f.kind != Kind::Straw && !f.kind.can(Able::Bursts) && !f.kind.can(Able::Splits) && f.at.distance(self.floor.start) > 24.0

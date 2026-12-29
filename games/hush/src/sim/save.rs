@@ -14,13 +14,15 @@ use crate::data::{
     regions,
     skills::{self, SKILLS},
     story::{Act, Ending, Who},
+    suits::{self, Suit},
 };
+use super::wardrobe::Wardrobe;
 use oz_core::rng::Rng;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
@@ -69,7 +71,7 @@ pub struct Save {
     pub next_id: u32,
     pub hands: [Option<u32>; 2],
     pub hand: u8,
-    pub worn: [Option<u32>; 5],
+    pub worn: [Option<u32>; Slot::COUNT],
     pub charms: [Option<u32>; CHARMS_WORN],
     pub uses: Vec<u8>,
     pub ready_use: u8,
@@ -124,6 +126,7 @@ pub struct Save {
     pub answered: u32,
     /// The most that was ever carried at once out of those hands.
     pub most_boons: u16,
+    pub wardrobe: Wardrobe,
 }
 
 impl Save {
@@ -133,11 +136,11 @@ impl Save {
         let mut save = Self {
             name: name.into(), people, calling, level: 1, lesson: 0, points: 1, skills: vec![0; SKILLS.len()], gold: 40,
             life: 1.0, spirit: 1.0, oil: 1.0, lamp: true, given: 0,
-            pack: Vec::new(), next_id: 1, hands: [None; 2], hand: 0, worn: [None; 5], charms: [None; 3],
+            pack: Vec::new(), next_id: 1, hands: [None; 2], hand: 0, worn: [None; Slot::COUNT], charms: [None; 3],
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0,
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(), dive: 0, boons: Vec::new(), boons_of: 0, leaves: Vec::new(), answered: 0, most_boons: 0, wardrobe: Wardrobe::default(),
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -145,6 +148,10 @@ impl Save {
         }
         let coat = save.gain(What::Worn(Slot::Coat), 0, Vec::new(), None);
         save.worn[Slot::Coat as usize] = Some(coat);
+        for slot in [Slot::Shoulders, Slot::Belt] {
+            let old = save.gain(What::Piece(facts.suit, slot), 0, Vec::new(), None);
+            save.wear(old);
+        }
         let off = save.gain(facts.off, 0, Vec::new(), None);
         save.off = [Some(off); 2];
         save.uses[Use::Tonic as usize] = 3;
@@ -182,6 +189,7 @@ impl Save {
         if let Some(named) = named {
             self.named_found.push(named);
         }
+        self.wardrobe.learn(what);
         self.pack.push(Thing { id, what, tier, plus: 0, traits, named, fresh: true, kept: false });
         id
     }
@@ -260,7 +268,7 @@ impl Save {
                 self.hand = hand as u8;
             }
             What::Worn(Slot::Shield) | What::Held(_) => self.off[usize::from(self.hand) % 2] = Some(id),
-            What::Worn(slot) => self.worn[slot as usize] = Some(id),
+            What::Worn(slot) | What::Piece(_, slot) => self.worn[slot as usize] = Some(id),
             What::Charm(kind) => {
                 // Never two of the same.
                 if self.charms.iter().flatten().any(|c| self.thing(*c).is_some_and(|t| t.what == What::Charm(kind))) {
@@ -290,6 +298,7 @@ impl Save {
         for thing in on.chain(self.arm()).chain(self.other()) {
             sum.add(&thing.perks());
         }
+        self.add_dress(&mut sum);
         for (_, boon) in &self.boons {
             sum.add(BOONS[usize::from(*boon) % BOONS.len()].perks);
         }
@@ -447,10 +456,10 @@ impl Save {
             let own = self.hands.iter().flatten().filter_map(|id| self.thing(*id)).map(|t| t.what).collect::<Vec<_>>();
             if rng.chance(0.45) && !own.is_empty() { own[rng.below(own.len())] } else { What::Arm(crate::data::arms::Weapon::ALL[rng.below(crate::data::arms::Weapon::ALL.len())]) }
         } else {
-            match rng.below(12) {
+            match rng.below(15) {
                 0 | 1 => What::Worn(Slot::Shield),
                 2..=4 => What::Held(Held::ALL[rng.below(5)]),
-                n => What::Worn(Slot::ALL[1 + n % 4]),
+                _ => self.roll_worn(rng, region),
             }
         };
         let mut traits = Vec::new();
@@ -464,6 +473,37 @@ impl Save {
                 .collect();
             traits.extend(rng.pick(&fits).map(|t| Trait(*t)));
         }
+        (what, tier, traits, None)
+    }
+
+    /// Something to wear: now and then plain clothes, mostly a piece of a suit that is known
+    /// this far down. What would go with what they have on comes up more often.
+    fn roll_worn(&self, rng: &mut Rng, region: u8) -> What {
+        const PLAIN: f32 = 0.16;
+        const GOES_WITH: f32 = 0.30;
+        if rng.chance(PLAIN) {
+            return What::Worn(Slot::PLAIN[rng.below(Slot::PLAIN.len())]);
+        }
+        let own: Vec<(Suit, u8)> = self.suits_on().into_iter().filter(|(_, n)| *n >= 2).collect();
+        if rng.chance(GOES_WITH) && let Some((suit, _)) = rng.pick(&own) {
+            // One they have nothing of yet, if there is one.
+            let bare: Vec<Slot> = suits::PLACES.into_iter().filter(|s| !self.pack.iter().any(|t| t.what == What::Piece(*suit, *s))).collect();
+            return What::Piece(*suit, *rng.pick(&bare).unwrap_or(&suits::PLACES[rng.below(suits::PLACES.len())]));
+        }
+        let known: Vec<Suit> = Suit::ALL.into_iter().filter(|s| (s.facts().from..=s.facts().until).contains(&region)).collect();
+        What::Piece(known[rng.below(known.len())], suits::PLACES[rng.below(suits::PLACES.len())])
+    }
+
+    /// A piece of one of the suits of a guardian's own region, which it leaves behind.
+    pub fn roll_spoils(&self, rng: &mut Rng, floor: u16) -> (What, u8, Vec<Trait>, Option<u8>) {
+        let region = regions::of(floor) as u8 + 1;
+        let newest = Suit::ALL.into_iter().map(|s| s.facts().from).filter(|f| *f <= region).max().unwrap_or(1);
+        let suits: Vec<Suit> = Suit::ALL.into_iter().filter(|s| s.facts().from == newest).collect();
+        let what = What::Piece(suits[rng.below(suits.len())], suits::PLACES[rng.below(suits::PLACES.len())]);
+        let (_, tier, ..) = self.roll(rng, floor, 0);
+        const TRAITS_ON_IT: usize = 2;
+        let mut fits: Vec<Trait> = (0..TRAITS.len() as u8).filter(|t| TRAITS[usize::from(*t)].on_worn).map(Trait).collect();
+        let traits = (0..TRAITS_ON_IT).map(|_| fits.swap_remove(rng.below(fits.len()))).collect();
         (what, tier, traits, None)
     }
 
@@ -504,8 +544,11 @@ impl Save {
         }
         // What came after is nought: an empty hand, an empty list, a zero.
         let mut rest = rest.to_vec();
+        if version < 4 {
+            more_places(&mut rest)?;
+        }
         if version < VERSION {
-            rest.extend([0; 128]);
+            rest.extend([0; 160]);
         }
         let mut save: Self = bincode::deserialize(&rest).ok()?;
         if version < 2 {
@@ -526,6 +569,18 @@ impl Save {
     }
 }
 
+const PLACES_THEN: usize = 5;
+/// Everything written before what is worn, and what is worn.
+type Before<const PLACES: usize> = ((String, u8, u8, u32, u32, u32, Vec<u8>, u32), (f32, f32, f32, bool, i32), (Vec<Thing>, u32, [Option<u32>; 2], u8, [Option<u32>; PLACES]));
+
+/// Once there were five places to wear something. Room for the rest goes in after them.
+fn more_places(bytes: &mut Vec<u8>) -> Option<()> {
+    let before: Before<PLACES_THEN> = bincode::deserialize(bytes).ok()?;
+    let end = bincode::serialized_size(&before).ok()? as usize;
+    bytes.splice(end..end, [0; Slot::COUNT - PLACES_THEN]);
+    Some(())
+}
+
 fn is_known(t: &Thing) -> bool {
     !matches!(t.what, What::Charm(c) if usize::from(c) >= crate::data::charms::CHARMS.len())
 }
@@ -544,17 +599,37 @@ mod tests {
     use super::*;
     use crate::data::arms::Weapon;
 
+    /// As it was written when there were five places: whatever was on the others is not there.
+    fn when_there_were_five(save: &Save) -> Vec<u8> {
+        let mut bytes = bincode::serialize(save).unwrap();
+        let now: Before<{ Slot::COUNT }> = bincode::deserialize(&bytes).unwrap();
+        let end = bincode::serialized_size(&now).unwrap() as usize;
+        assert!(save.worn[PLACES_THEN..].iter().all(Option::is_none));
+        bytes.drain(end - (Slot::COUNT - PLACES_THEN)..end);
+        bytes
+    }
+
+    /// Somebody who has never seen a suit of armour.
+    fn plainly_dressed(people: u8, calling: u8) -> Save {
+        let mut save = Save::new("OLD", people, calling, 9);
+        save.pack.retain(|t| !matches!(t.what, What::Piece(..)));
+        save.worn[PLACES_THEN..].fill(None);
+        save.wardrobe = Wardrobe::default();
+        save
+    }
+
     /// One saved before there was a mirror comes back whole, with looks of nobody's choosing.
     #[test]
     fn an_older_file_is_still_somebody() {
         let dir = std::env::temp_dir().join(format!("hush-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut save = Save::new("OLD", 2, 3, 9);
+        let mut save = plainly_dressed(2, 3);
         save.favours = vec![1, 2, 0, 0];
-        let now = bincode::serialize(&save).unwrap();
-        let looks = bincode::serialized_size(&save.looks).unwrap() as usize;
+        let now = when_there_were_five(&save);
+        // All that came after the favours, the looks first.
+        let since = bincode::serialized_size(&(save.looks, save.dive, &save.boons, save.boons_of, &save.leaves, save.answered, save.most_boons, &save.wardrobe)).unwrap() as usize;
         let mut old = 2u32.to_le_bytes().to_vec();
-        old.extend(&now[..now.len() - looks]);
+        old.extend(&now[..now.len() - since]);
         std::fs::write(Save::path(&dir, 0), old).unwrap();
         assert_eq!(Save::read(&dir, 0).as_ref(), Some(&save));
         assert!(!save.looks.made);
@@ -582,11 +657,11 @@ mod tests {
     fn a_delver_from_before_the_other_hand_keeps_their_shield() {
         let dir = std::env::temp_dir().join(format!("hush-old-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut save = Save::new("ROWAN", 1, 0, 9);
+        let mut save = plainly_dressed(1, 0);
         let shield = save.gain(What::Worn(Slot::Shield), 2, Vec::new(), None);
         (save.worn[0], save.off) = (Some(shield), [None; 2]);
         let mut bytes = 1u32.to_le_bytes().to_vec();
-        let all = bincode::serialize(&save).unwrap();
+        let all = when_there_were_five(&save);
         // Two empty hands, an empty list and a count: what the old file did not have.
         bytes.extend(&all[..all.len() - 2 - 8 - 4]);
         std::fs::write(Save::path(&dir, 0), bytes).unwrap();

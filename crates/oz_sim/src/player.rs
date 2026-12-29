@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use oz_core::{
     arsenal::{WeaponDef, WeaponState, carried_weight, load_speed, resolve},
     collide::StaticWorld,
-    content::{Catalog, PerkEffect, UpgradeEffect},
+    content::{Catalog, PerkEffect},
     synth::Sfx,
     worldgen::{WADE_DEPTH, World as GameMap},
 };
@@ -1427,7 +1427,7 @@ pub fn vitals(
             continue;
         }
         if player.respawn <= 0.0 && !state.over() {
-            respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+            respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             if rules.pvp {
                 if arena_spawns {
                     transform.translation = crate::spawning::position(&map, &statics, &nav, &solids, player.team, &fighters, &state, &mut spawn_history, now, &mut rng);
@@ -1453,7 +1453,6 @@ pub fn respawn(
     content: &Catalog,
     map: &GameMap,
     rules: &Rules,
-    state: &MatchState,
     player: &mut Player,
     health: &mut Health,
     transform: &mut Transform,
@@ -1477,7 +1476,7 @@ pub fn respawn(
     if rules.loot {
         crate::loot::strip(content, player, arsenal);
     }
-    health.max = max_health(content, state, player);
+    health.max = max_health(content, player);
     health.hp = health.max;
     transform.translation = spawn_point(map, player.id, rules.pvp.then_some(player.team));
     input.stance = stance::STAND;
@@ -1535,12 +1534,12 @@ pub const SAFE_DISTANCE: f32 = 70.0;
 /// shield is spent.
 pub const BASE_HEALTH: f32 = 100.0;
 
-pub fn max_health(catalog: &Catalog, state: &MatchState, player: &Player) -> f32 {
+pub fn max_health(catalog: &Catalog, player: &Player) -> f32 {
     let bonus = match perk(catalog, player) {
         Some(PerkEffect::Health(extra)) => extra,
         _ => 0.0,
     };
-    100.0 * catalog.bonus(&state.upgrades, UpgradeEffect::PlayerArmor) + bonus
+    BASE_HEALTH + bonus
 }
 
 /// Spawn positions: a team base in versus modes, otherwise a fan around the map's spawn.

@@ -8,7 +8,6 @@
 //! struct and every attachment already fits it.
 
 use crate::{
-    economy::Cost,
     model::{Anim, BlockModel, Paint},
 };
 use glam::Vec3;
@@ -376,7 +375,6 @@ impl GunFrame {
 pub struct WeaponDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub price: Cost,
     pub class: GunClass,
     pub caliber: Caliber,
     pub action: Action,
@@ -385,8 +383,6 @@ pub struct WeaponDef {
     /// Reserve ammo granted on purchase. Ignored when `infinite_reserve`.
     pub reserve: u16,
     pub infinite_reserve: bool,
-    /// Credits for one refill pack of `mag * 2` rounds.
-    pub ammo_price: u32,
     pub damage: f32,
     /// Seconds between shots (between rounds inside a burst).
     pub interval: f32,
@@ -401,8 +397,6 @@ pub struct WeaponDef {
     pub recoil: f32,
     pub mode: FireMode,
     pub ads_fov: f32,
-    /// Ore units per second when aimed at a deposit. 0 = cannot mine.
-    pub mining: f32,
     /// Index into the shot sound bank.
     pub sound: u8,
     /// Shape for modular guns. `None` uses `model` as-is (tools, oddities).
@@ -497,7 +491,8 @@ impl StatMods {
 pub struct Attachment {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub cost: u32,
+    /// How sought after it is. The better places to look hold the parts worth more.
+    pub worth: u32,
     pub mods: StatMods,
     /// Classes that accept it (see [`only`] / [`except`]).
     pub classes: u16,
@@ -511,7 +506,8 @@ pub type AttachmentTable = Vec<Vec<Attachment>>;
 pub struct AmmoDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub cost: u32,
+    /// How sought after it is. The better places to look hold the parts worth more.
+    pub worth: u32,
     pub damage: f32,
     pub range: f32,
     pub spread: f32,
@@ -526,31 +522,31 @@ pub struct AmmoDef {
 }
 
 const STANDARD: AmmoDef = AmmoDef {
-    name: "STANDARD", blurb: "Reliable all-round rounds", cost: 0, damage: 1.0, range: 1.0, spread: 1.0, splash: 0.0, pellets: None, pierce: false,
+    name: "STANDARD", blurb: "Reliable all-round rounds", worth: 0, damage: 1.0, range: 1.0, spread: 1.0, splash: 0.0, pellets: None, pierce: false,
     burn: 0.0, tracer: Paint::Glow,
 };
-const HOLLOW: AmmoDef = AmmoDef { name: "HOLLOW POINT", blurb: "+20% damage, shorter range", cost: 70, damage: 1.2, range: 0.75, tracer: Paint::Spark, ..STANDARD };
-const PIERCING: AmmoDef = AmmoDef { name: "ARMOR PIERCING", blurb: "Punches through thin walls", cost: 90, damage: 0.95, pierce: true, tracer: Paint::Blue, ..STANDARD };
-const INCENDIARY: AmmoDef = AmmoDef { name: "INCENDIARY", blurb: "Sets targets burning", cost: 90, damage: 0.9, burn: 9.0, tracer: Paint::Red, ..STANDARD };
-const EXPLOSIVE: AmmoDef = AmmoDef { name: "EXPLOSIVE", blurb: "Small blast on impact", cost: 120, damage: 0.85, splash: 1.6, tracer: Paint::Glow, ..STANDARD };
+const HOLLOW: AmmoDef = AmmoDef { name: "HOLLOW POINT", blurb: "+20% damage, shorter range", worth: 70, damage: 1.2, range: 0.75, tracer: Paint::Spark, ..STANDARD };
+const PIERCING: AmmoDef = AmmoDef { name: "ARMOR PIERCING", blurb: "Punches through thin walls", worth: 90, damage: 0.95, pierce: true, tracer: Paint::Blue, ..STANDARD };
+const INCENDIARY: AmmoDef = AmmoDef { name: "INCENDIARY", blurb: "Sets targets burning", worth: 90, damage: 0.9, burn: 9.0, tracer: Paint::Red, ..STANDARD };
+const EXPLOSIVE: AmmoDef = AmmoDef { name: "EXPLOSIVE", blurb: "Small blast on impact", worth: 120, damage: 0.85, splash: 1.6, tracer: Paint::Glow, ..STANDARD };
 
 const PISTOL_AMMO: [AmmoDef; 4] = [AmmoDef { name: "FMJ", ..STANDARD }, HOLLOW, PIERCING, INCENDIARY];
 const RIFLE_AMMO: [AmmoDef; 5] = [AmmoDef { name: "FMJ", ..STANDARD }, HOLLOW, PIERCING, INCENDIARY, EXPLOSIVE];
 const MAGNUM_AMMO: [AmmoDef; 4] = [AmmoDef { name: "MATCH GRADE", blurb: "Flat and true", ..STANDARD }, PIERCING, INCENDIARY, EXPLOSIVE];
 const SHELL_AMMO: [AmmoDef; 4] = [
     AmmoDef { name: "BUCKSHOT", blurb: "A wide spray of pellets", ..STANDARD },
-    AmmoDef { name: "SLUG", blurb: "One heavy, accurate projectile", cost: 80, damage: 5.0, range: 2.2, spread: 0.15, pellets: Some(1), ..STANDARD },
-    AmmoDef { name: "DRAGON'S BREATH", blurb: "Burning pellets, short range", cost: 110, damage: 0.8, range: 0.7, burn: 7.0, tracer: Paint::Red, ..STANDARD },
-    AmmoDef { name: "FLECHETTE", blurb: "Darts that pierce cover", cost: 100, damage: 0.85, spread: 0.8, pierce: true, tracer: Paint::Blue, ..STANDARD },
+    AmmoDef { name: "SLUG", blurb: "One heavy, accurate projectile", worth: 80, damage: 5.0, range: 2.2, spread: 0.15, pellets: Some(1), ..STANDARD },
+    AmmoDef { name: "DRAGON'S BREATH", blurb: "Burning pellets, short range", worth: 110, damage: 0.8, range: 0.7, burn: 7.0, tracer: Paint::Red, ..STANDARD },
+    AmmoDef { name: "FLECHETTE", blurb: "Darts that pierce cover", worth: 100, damage: 0.85, spread: 0.8, pierce: true, tracer: Paint::Blue, ..STANDARD },
 ];
 const ROCKET_AMMO: [AmmoDef; 3] = [
     AmmoDef { name: "HIGH EXPLOSIVE", blurb: "The classic", ..STANDARD },
-    AmmoDef { name: "THERMOBARIC", blurb: "Bigger blast, less punch", cost: 140, damage: 0.8, splash: 1.4, ..STANDARD },
-    AmmoDef { name: "NAPALM", blurb: "Leaves everything burning", cost: 140, damage: 0.75, burn: 14.0, tracer: Paint::Red, ..STANDARD },
+    AmmoDef { name: "THERMOBARIC", blurb: "Bigger blast, less punch", worth: 140, damage: 0.8, splash: 1.4, ..STANDARD },
+    AmmoDef { name: "NAPALM", blurb: "Leaves everything burning", worth: 140, damage: 0.75, burn: 14.0, tracer: Paint::Red, ..STANDARD },
 ];
 const ENERGY_AMMO: [AmmoDef; 2] = [
     AmmoDef { name: "STANDARD CELL", blurb: "Clean discharge", tracer: Paint::Blue, ..STANDARD },
-    AmmoDef { name: "OVERCHARGE", blurb: "+30% damage, arcs through cover", cost: 150, damage: 1.3, pierce: true, tracer: Paint::Violet, ..STANDARD },
+    AmmoDef { name: "OVERCHARGE", blurb: "+30% damage, arcs through cover", worth: 150, damage: 1.3, pierce: true, tracer: Paint::Violet, ..STANDARD },
 ];
 const NO_AMMO: [AmmoDef; 1] = [STANDARD];
 
@@ -573,16 +569,16 @@ pub fn options(def: &WeaponDef, table: &AttachmentTable, slot: usize) -> Vec<(us
         return Vec::new();
     }
     if slot == slot::AMMO {
-        return ammo_for(def.caliber).iter().enumerate().map(|(i, a)| (i, a.name, a.blurb, a.cost)).collect();
+        return ammo_for(def.caliber).iter().enumerate().map(|(i, a)| (i, a.name, a.blurb, a.worth)).collect();
     }
     table.get(slot).map_or(Vec::new(), |variants| {
-        variants.iter().enumerate().filter(|(i, a)| *i == 0 || def.accepts(a.classes)).map(|(i, a)| (i, a.name, a.blurb, a.cost)).collect()
+        variants.iter().enumerate().filter(|(i, a)| *i == 0 || def.accepts(a.classes)).map(|(i, a)| (i, a.name, a.blurb, a.worth)).collect()
     })
 }
 
-/// Price of a part, and whether it fits at all.
-pub fn part_cost(def: &WeaponDef, table: &AttachmentTable, slot: usize, variant: usize) -> Option<u32> {
-    options(def, table, slot).into_iter().find(|(i, ..)| *i == variant).map(|(_, _, _, cost)| cost)
+/// Whether a part can go on this gun at all.
+pub fn part_fits(def: &WeaponDef, table: &AttachmentTable, slot: usize, variant: usize) -> bool {
+    options(def, table, slot).iter().any(|(i, ..)| *i == variant)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -590,8 +586,6 @@ pub enum ModKind {
     Arc,
     Frost,
     Venom,
-    Scavenger,
-    Repair,
     Heavy,
     Split,
     Capacitor,
@@ -607,15 +601,15 @@ pub const MOD_SLOTS: usize = 3;
 pub const MOD_MAX_LEVEL: u8 = 3;
 
 impl ModKind {
-    pub const ALL: [ModKind; 11] = [
-        ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Scavenger, ModKind::Repair, ModKind::Heavy, ModKind::Split, ModKind::Capacitor,
+    pub const ALL: [ModKind; 9] = [
+        ModKind::Arc, ModKind::Frost, ModKind::Venom, ModKind::Heavy, ModKind::Split, ModKind::Capacitor,
         ModKind::Blaze, ModKind::Drum, ModKind::Quickdraw,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            ModKind::Arc => "ARC", ModKind::Frost => "FROST", ModKind::Venom => "VENOM", ModKind::Scavenger => "SCAVENGER",
-            ModKind::Repair => "REPAIR", ModKind::Heavy => "HEAVY", ModKind::Split => "SPLIT", ModKind::Capacitor => "CAPACITOR",
+            ModKind::Arc => "ARC", ModKind::Frost => "FROST", ModKind::Venom => "VENOM",
+            ModKind::Heavy => "HEAVY", ModKind::Split => "SPLIT", ModKind::Capacitor => "CAPACITOR",
             ModKind::Blaze => "BLAZE", ModKind::Drum => "DRUM", ModKind::Quickdraw => "QUICKDRAW",
         }
     }
@@ -623,8 +617,8 @@ impl ModKind {
     pub fn blurb(self) -> &'static str {
         match self {
             ModKind::Arc => "Hits chain to a nearby target", ModKind::Frost => "Hits slow the target",
-            ModKind::Venom => "Hits deal damage over time", ModKind::Scavenger => "Hits pay bonus credits",
-            ModKind::Repair => "Hits repair the objective", ModKind::Heavy => "More damage per shot",
+            ModKind::Venom => "Hits deal damage over time",
+            ModKind::Heavy => "More damage per shot",
             ModKind::Split => "Impacts splash nearby targets", ModKind::Capacitor => "Faster rate of fire",
             ModKind::Blaze => "Hits set the target burning", ModKind::Drum => "Bigger magazine",
             ModKind::Quickdraw => "Faster reloads",
@@ -633,15 +627,10 @@ impl ModKind {
 
     pub fn paint(self) -> Paint {
         match self {
-            ModKind::Arc => Paint::Blue, ModKind::Frost => Paint::White, ModKind::Venom => Paint::Green, ModKind::Scavenger => Paint::Glow,
-            ModKind::Repair => Paint::Aether, ModKind::Heavy => Paint::Red, ModKind::Split => Paint::Spark, ModKind::Capacitor => Paint::Violet,
+            ModKind::Arc => Paint::Blue, ModKind::Frost => Paint::White, ModKind::Venom => Paint::Green,
+            ModKind::Heavy => Paint::Red, ModKind::Split => Paint::Spark, ModKind::Capacitor => Paint::Violet,
             ModKind::Blaze => Paint::Coral, ModKind::Drum => Paint::Gold, ModKind::Quickdraw => Paint::Teal,
         }
-    }
-
-    /// Price of installing (level 0 -> 1) or upgrading to `level + 1`.
-    pub fn cost(self, level: u8) -> Cost {
-        Cost::new(140, 0, 6, 4).scaled(level as u32)
     }
 }
 
@@ -653,8 +642,6 @@ pub struct WeaponState {
     pub reserve: u16,
     /// Fitted variant per slot.
     pub equipped: [u8; SLOT_COUNT],
-    /// Bitmask of purchased variants per slot (the standard part is always owned).
-    pub purchased: [u16; SLOT_COUNT],
     pub mods: [Option<(ModKind, u8)>; MOD_SLOTS],
     #[serde(default)]
     pub progression: Option<crate::weapon_progression::WeaponProgression>,
@@ -663,15 +650,7 @@ pub struct WeaponState {
 impl WeaponState {
     /// A not-yet-owned weapon with its default parts fitted.
     pub fn fresh(def: &WeaponDef) -> Self {
-        let mut state = WeaponState { equipped: def.defaults, ..default_state() };
-        for (slot, variant) in def.defaults.iter().enumerate() {
-            state.purchased[slot] |= 1 << variant;
-        }
-        state
-    }
-
-    pub fn has_part(&self, slot: usize, variant: usize) -> bool {
-        variant == 0 || self.purchased.get(slot).is_some_and(|mask| mask & (1 << variant.min(15)) != 0)
+        WeaponState { equipped: def.defaults, ..default_state() }
     }
 
     pub fn mod_level(&self, kind: ModKind) -> u8 {
@@ -698,7 +677,7 @@ impl WeaponState {
 }
 
 fn default_state() -> WeaponState {
-    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], purchased: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None }
+    WeaponState { owned: false, ammo: 0, reserve: 0, equipped: [0; SLOT_COUNT], mods: [None; MOD_SLOTS], progression: None }
 }
 
 /// Final numbers for one weapon after attachments, ammunition and mods.
@@ -737,10 +716,6 @@ pub struct Resolved {
     pub frost: f32,
     /// Damage per second of poison applied per hit.
     pub venom: f32,
-    /// Bonus credits per hit.
-    pub scavenge: f32,
-    /// Objective repair per hit.
-    pub repair: f32,
     pub bracing: Bracing,
 }
 
@@ -830,8 +805,6 @@ pub fn resolve(def: &WeaponDef, state: &WeaponState, table: &AttachmentTable) ->
         arc: 0.3 * level(ModKind::Arc),
         frost: 0.9 * level(ModKind::Frost),
         venom: 5.0 * level(ModKind::Venom),
-        scavenge: 1.5 * level(ModKind::Scavenger),
-        repair: 0.8 * level(ModKind::Repair),
         bracing: m.bracing,
     }
 }
@@ -865,7 +838,7 @@ pub fn carried_weight(def: &WeaponDef, equipped: &[u8; SLOT_COUNT], table: &Atta
 pub fn standard_attachments() -> AttachmentTable {
     use GunClass::*;
     const B: StatMods = StatMods::NONE;
-    let part = |name, blurb, cost, mods, classes| Attachment { name, blurb, cost, mods, classes };
+    let part = |name, blurb, worth, mods, classes| Attachment { name, blurb, worth, mods, classes };
     // Long glass belongs on rifles (marksman rifles included) and sniper rifles.
     let long = only(&[Rifle, Sniper]);
     vec![
@@ -2089,8 +2062,8 @@ fn sight_room(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> f32 {
 
 /// Every installed mod's hardware on the gun, more of it at each level, so a modded gun
 /// looks it: coils round the barrel (arc), frost fins (frost), venom canisters, scrap
-/// magnets at the muzzle (scavenger), red armour plates and a shroud (heavy), a split muzzle
-/// (split), capacitor cells on the receiver (capacitor), a repair cross (repair).
+/// red armour plates and a shroud (heavy), a split muzzle
+/// (split), capacitor cells on the receiver (capacitor).
 pub fn mod_dressing(model: BlockModel, def: &WeaponDef, equipped: &[u8; SLOT_COUNT], mods: &[Option<(ModKind, u8)>; MOD_SLOTS]) -> BlockModel {
     let Some(f) = def.frame else { return model };
     let (w, h, r) = (f.width, f.height, f.receiver * stretch(def.class));
@@ -2134,19 +2107,6 @@ pub fn mod_dressing(model: BlockModel, def: &WeaponDef, equipped: &[u8; SLOT_COU
                     let (y, z) = (bore_y - h * 0.42 - 0.03, along(0.35));
                     m = m.cylinder(Paint::Dark, [x, y, z], [0.042, 0.13, 0.042]).rotated([90.0, 0.0, 0.0]);
                     m = m.cylinder(glow, [x, y, z], [0.046, 0.07, 0.046]).rotated([90.0, 0.0, 0.0]);
-                }
-            }
-            ModKind::Scavenger => {
-                // Magnet rings at the muzzle.
-                for i in 0..n {
-                    m = m.cylinder(Paint::Gold, [0.0, bore_y, tip + 0.02 + i as f32 * 0.035], [cap(bore * 1.4) * 2.0, 0.022, cap(bore * 1.4) * 2.0]).rotated([90.0, 0.0, 0.0]);
-                }
-            }
-            ModKind::Repair => {
-                for side in [-1.0f32, 1.0] {
-                    let x = side * (w * 0.5 + 0.006);
-                    m = m.cube(glow, [x, h * 0.05, BACK - r * 0.55], [0.006, 0.05 + 0.01 * n as f32, 0.016]);
-                    m = m.cube(glow, [x, h * 0.05, BACK - r * 0.55], [0.006, 0.016, 0.05 + 0.01 * n as f32]);
                 }
             }
             ModKind::Heavy => {
@@ -2257,10 +2217,10 @@ mod tests {
 
     fn rifle() -> WeaponDef {
         WeaponDef {
-            name: "TEST", blurb: "", price: Cost::FREE, class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto,
-            reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, ammo_price: 10, damage: 10.0, interval: 0.1,
+            name: "TEST", blurb: "", class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto,
+            reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, damage: 10.0, interval: 0.1,
             reload: 1.0, pellets: 1, spread: 0.01, ads_spread: 0.35, range: 50.0, splash: 0.0, recoil: 1.0, mode: FireMode::Hitscan,
-            ads_fov: 55.0, mining: 0.0, sound: 0,
+            ads_fov: 55.0, sound: 0,
             frame: Some(GunFrame { mag: MagShape::Curved, ..GunFrame::RIFLE }),
             defaults: [0; SLOT_COUNT], model: BlockModel::new(), length: 0.6, weight: 3.5,
         }
@@ -2342,8 +2302,8 @@ mod tests {
         let all = options(&def, &table, slot::OPTIC).len();
         def.class = GunClass::Pistol;
         assert!(options(&def, &table, slot::OPTIC).len() < all, "pistols cannot mount sniper scopes");
-        assert_eq!(part_cost(&def, &table, slot::OPTIC, 4), None);
-        assert_eq!(part_cost(&def, &table, slot::OPTIC, 1), Some(85));
+        assert!(!part_fits(&def, &table, slot::OPTIC, 4));
+        assert!(part_fits(&def, &table, slot::OPTIC, 1));
         def.class = GunClass::Rifle;
         let plain = assemble(&def, &[0; SLOT_COUNT]);
         let kitted = assemble(&def, &[4, 2, 1, 1, 2, 2, 0]);

@@ -7,7 +7,7 @@ use super::{
     heads::{self, Beard, Cut, Look},
     steel::{self, BONE, BRONZE, GORE, HAFT, IRON, LEATHER, ROPE, RUST, STEEL, VOID, WRAP},
 };
-use crate::data::{arms::{Element, Weapon}, foes::{Kind}, gear::What, looks::{Knob, Looks}, story::Who};
+use crate::{data::{arms::{Element, Weapon}, foes::Kind, gear::{Slot, What}, looks::{Knob, Looks}, story::Who}, sim::wardrobe::Dressed};
 use oz_core::body::Body;
 use bevy::prelude::*;
 use std::{collections::HashMap, f32::consts::{FRAC_PI_2, PI, TAU}, sync::{Arc, LazyLock, Mutex}};
@@ -57,14 +57,14 @@ fn limb(at: Vec3, shape: Shape) -> Limb {
 
 /// How a mouth has been dealt with.
 #[derive(Clone, Copy, PartialEq)]
-enum Mouth {
+pub(super) enum Mouth {
     Shut,
     Sewn,
     Wired,
     Open(f32),
 }
 
-fn skull(bone: Stain, mouth: Mouth) -> Shape {
+pub(super) fn skull(bone: Stain, mouth: Mouth) -> Shape {
     let s = &mut Shape::default();
     let open = if let Mouth::Open(o) = mouth { o } else { 0.0 };
     let mut c = Clay::new(0.018, 0.0016);
@@ -2412,15 +2412,14 @@ pub struct Outfit {
     pub weapon: Option<(Weapon, Element)>,
     pub off: Option<(What, Element)>,
     pub lit: bool,
-    pub worn: [super::garb::On; 5],
+    pub worn: Dressed,
 }
 
 impl Outfit {
     pub fn of(save: &crate::sim::save::Save, seat: u8) -> Self {
         let weapon = save.arm().and_then(|t| if let What::Arm(w) = t.what { Some((w, t.element())) } else { None });
-        let worn = save.worn.map(|id| id.and_then(|id| save.thing(id)).map(|t| (t.tier, t.named)));
         // Those who chose nothing are told apart by where they sit.
-        Self { seat: if save.looks.made { 0 } else { seat }, looks: save.looks, weapon, off: save.other().map(|t| (t.what, t.element())), lit: save.lamp && save.oil > 0.0, worn }
+        Self { seat: if save.looks.made { 0 } else { seat }, looks: save.looks, weapon, off: save.other().map(|t| (t.what, t.element())), lit: save.lamp && save.oil > 0.0, worn: save.dressed() }
     }
 }
 
@@ -2475,12 +2474,20 @@ fn chosen_face(l: &Looks, covered: bool) -> Look {
 
 /// One of those who go down: a coat for the road, whatever they have found since over it, and
 /// a scarf to be known by in the dark.
+/// A shield on the fore-arm of somebody who holds that arm bent in front of them, so that it
+/// stands upright there and covers the side it is on.
+fn strap(arm: &mut Shape, shield: &Shape) {
+    /// How far forward such an arm is turned, from hanging.
+    const BENT: f32 = -1.25;
+    arm.join(&shield.clone().carried(), Transform::from_translation(WRIST + v(-0.050, -0.045, -0.010)).with_rotation(ex(BENT) * Quat::from_rotation_y(0.55)));
+}
+
 pub fn delver(fit: &Outfit) -> Rig {
     use super::garb;
     let l = if fit.looks.made { fit.looks } else { Looks::of_seat(fit.seat) };
-    let [_, coat_on, cap_on, gloves_on, boots_on] = fit.worn;
-    let hooded = l.get(Knob::Hood) == 1 && cap_on.is_none();
-    let mut face = chosen_face(&l, garb::covers(cap_on));
+    let on = |slot| fit.worn.at(slot);
+    let hooded = l.get(Knob::Hood) == 1 && on(Slot::Cap).is_none();
+    let mut face = chosen_face(&l, garb::covers(on(Slot::Cap)));
     let skin = face.skin;
     let cloth = Stain(l.ink(Knob::Cloth), 0.42).dim(0.88);
     // Seen by its owner's friends long before the rest of them is.
@@ -2492,15 +2499,15 @@ pub fn delver(fit: &Outfit) -> Rig {
     if hooded {
         head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018)));
     }
-    head = garb::cap(head, cap_on);
-    let mut trunk = coat(cloth, 0.52, 0.35, 0.02);
-    if coat_on.is_none() {
+    head = garb::on_head(head, &fit.worn);
+    let mut trunk = coat(garb::under(&fit.worn, Slot::Coat, cloth), 0.52, 0.35, 0.02);
+    if on(Slot::Coat).is_none() {
         // Straps, for want of anything better.
         for x in [-1.0f32, 1.0] {
             trunk.tube(&[(v(x * 0.115, 1.080, -0.128), 0.012), (v(x * 0.105, 1.300, -0.148), 0.013), (v(x * 0.125, 1.450, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
         }
     }
-    garb::coat(&mut trunk, coat_on);
+    garb::on_trunk(&mut trunk, &fit.worn);
     for (y, w, tip) in [(1.470f32, 0.088f32, 0.014f32), (1.500, 0.079, -0.012), (1.526, 0.070, 0.008)] {
         let coil: Vec<_> = (0..=14).map(|i| {
             let a = i as f32 / 14.0 * TAU;
@@ -2509,6 +2516,8 @@ pub fn delver(fit: &Outfit) -> Rig {
         trunk.tube(&coil, 6, mark);
     }
     trunk.rag(&[v(-0.075, 1.460, 0.105), v(0.0, 1.470, 0.118), v(0.060, 1.460, 0.108)], v(0.02, -0.52, 0.06), 0.45, mark.dim(0.85));
+    // A cloak goes over all of it, and there is no room under one for a pack.
+    if on(Slot::Cloak).is_none() {
     trunk.rag(&[v(0.17, 1.43, 0.06), v(0.0, 1.47, 0.12), v(-0.17, 1.43, 0.06)], v(0.0, -0.86, 0.10), 0.5, cloth.dim(0.7));
     // What they carry it all home in.
     let mut c = Clay::new(0.010, 0.004);
@@ -2516,13 +2525,14 @@ pub fn delver(fit: &Outfit) -> Rig {
     c.slab(v(0.0, 1.27, 0.212), v(0.126, 0.052, 0.070), 0.022, Quat::IDENTITY, LEATHER.dim(0.65));
     c.fire(0.013, &mut trunk);
     trunk.tube(&[(v(-0.17, 1.345, 0.19), 0.045), (v(0.0, 1.352, 0.20), 0.048), (v(0.17, 1.345, 0.19), 0.045)], 8, WRAP.dim(0.8));
+    }
     let (broad, stout) = (l.much(Knob::Broad), l.much(Knob::Stout));
     let trunk = trunk.moved(Transform::from_scale(v(1.0 + 0.08 * broad + 0.07 * stout, 1.0, 1.0 + 0.03 * broad + 0.15 * stout)));
     let thick = 1.02 + 0.07 * broad + 0.12 * stout;
-    let mut limb = arm(skin, Some(cloth.dim(0.9)), thick, 0.05, true);
-    garb::glove(&mut limb, gloves_on);
-    let mut walks = leg(skin, Some(ASH), thick);
-    garb::boot(&mut walks, boots_on);
+    let mut limb = arm(skin, Some(garb::under(&fit.worn, Slot::Coat, cloth.dim(0.9))), thick, 0.05, true);
+    garb::on_arm(&mut limb, &fit.worn);
+    let mut walks = leg(skin, Some(garb::under(&fit.worn, Slot::Legs, ASH)), thick);
+    garb::on_leg(&mut walks, &fit.worn);
     let mut m = Man::new(trunk, head, limb, walks).lean(0.02).wide(0.215 + 0.020 * broad + 0.010 * stout);
     let armed = |w: Weapon, e: Element| { let mut s = steel::weapon(w); garb::touched(&mut s, e); s };
     if let Some((w, e)) = fit.weapon {
@@ -2536,9 +2546,9 @@ pub fn delver(fit: &Outfit) -> Rig {
                 if !matches!(h, crate::data::gear::Held::Torch) {
                     garb::touched(&mut held, e);
                 }
-                if h.is_shield() { m = m.shield_like(&held) } else { give(&mut m.arms[0], &held, 0.0) }
+                if h.is_shield() { strap(&mut m.arms[0], &held) } else { give(&mut m.arms[0], &held, 0.0) }
             }
-            _ => m = m.shield_like(&steel::shield()),
+            _ => strap(&mut m.arms[0], &steel::shield()),
         }
         // Both hands are spoken for, so it swings at the belt.
         m.trunk.join(&steel::hand_lamp(fit.lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));

@@ -539,6 +539,11 @@ fn looks(loot: &Loot) -> (String, Shape) {
             }
             format!("{slot:?}")
         }
+        Loot::Thing(what @ What::Piece(suit, slot), tier, traits, named) => {
+            let quality = crate::data::gear::Thing { id: 0, what: *what, tier: *tier, traits: traits.clone(), named: *named, plus: 0, kept: false, fresh: false }.quality();
+            s = super::armour::lying(*suit, *slot, quality);
+            format!("{suit:?}{slot:?}{quality:?}")
+        }
         Loot::Thing(What::Charm(_), ..) => {
             let ring: Vec<_> = (0..=10).map(|i| { let a = i as f32 / 10.0 * TAU; (v(a.cos() * 0.085, a.sin() * 0.085, 0.0), 0.015) }).collect();
             s.tube(&ring, 5, steel::BRONZE);

@@ -11,6 +11,7 @@ use super::{
 };
 use crate::data::{
     arms::Element,
+    depths,
     foes::{Able, Kind, Missile, Move, Omen},
     gear::Use,
     lords,
@@ -132,13 +133,20 @@ pub struct Foe {
     tick: f32,
 }
 
+/// Those who go down are better dressed the deeper they are, and what waits for them has seen it.
+fn hardened(level: f32) -> f32 {
+    const EACH_LEVEL: f32 = 0.006;
+    const AT_MOST: f32 = 1.18;
+    (1.0 + EACH_LEVEL * (level - 1.0)).min(AT_MOST)
+}
+
 impl Foe {
     pub fn new(id: u32, kind: Kind, at: Vec2, yaw: f32, level: f32) -> Self {
         let f = kind.facts();
         // A guardian grows a little less by the level: its fight is long already.
-        let max = f.hits * usual_harm(level) * if kind.is_lord() { 0.92 } else { 1.0 };
+        let max = f.hits * usual_harm(level) * hardened(level) * if kind.is_lord() { 0.92 } else { 1.0 };
         Self {
-            id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
+            id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
             fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
             smug: 0, circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
@@ -312,6 +320,7 @@ impl Game {
             State::Idle => self.foe_idles(i, dt),
             State::Hunt => self.foe_hunts(i, dt),
             State::Wind { mv, blow, t, long } => {
+                let open = self.menace().open;
                 let foe = &mut self.foes[i];
                 let t = t + dt;
                 foe.state = State::Wind { mv, blow, t, long };
@@ -341,13 +350,14 @@ impl Game {
                     if matches!(foe.state, State::Wind { .. }) {
                         foe.state = match mv.then.get(blow) {
                             Some((_, gap)) => State::Wind { mv, blow: blow + 1, t: 0.0, long: *gap },
-                            None => State::Rest { t: foe.kind.facts().open },
+                            None => State::Rest { t: foe.kind.facts().open * open },
                         };
                     }
                 }
             }
             State::Rest { t } | State::Flinch { t } | State::Reel { t } => {
                 let resting = matches!(self.foes[i].state, State::Rest { .. });
+                let patience = self.menace().patience;
                 let foe = &mut self.foes[i];
                 let left = t - dt;
                 if left > 0.0 {
@@ -362,7 +372,7 @@ impl Game {
                         foe.toll = 0.0;
                     }
                     foe.state = State::Hunt;
-                    foe.wait = foe.wait.max(if foe.kind.is_lord() { 0.35 } else { 0.55 });
+                    foe.wait = foe.wait.max(if foe.kind.is_lord() { 0.35 } else { 0.55 } * patience);
                     if resting {
                         self.after_blows(i);
                     }
@@ -540,6 +550,7 @@ impl Game {
         if self.save.lamp && self.save.oil > 0.0 {
             ear += 1.5;
         }
+        ear *= self.menace().ears;
         if self.sum.has(Perk::Softfoot) {
             ear *= 0.55;
         }
@@ -770,6 +781,7 @@ impl Game {
         }
 
         // Walking: straight if there is nothing between, else the way round.
+        let depth = self.depth();
         let shy = kind.shy();
         let busy = self.foes.iter().filter(|f| f.id != self.foes[i].id && matches!(f.state, State::Wind { .. })).count();
         let foe = &self.foes[i];
@@ -803,8 +815,9 @@ impl Game {
         if wish.length() > 1.0 {
             wish = wish.normalize();
         }
+        let learnt = depths::at(depth).pace;
         let fed = if kind.can(Able::Douses) && foe.loot > 0 { 1.3 } else { 1.0 };
-        let speed = facts.pace * fed * if waiting && gap < 6.0 { 0.62 } else { 1.0 };
+        let speed = facts.pace * learnt * fed * if waiting && gap < 6.0 { 0.62 } else { 1.0 };
         foe.pace += (wish * speed - foe.pace) * (1.0 - (-8.0 * dt).exp());
         let before = foe.at;
         foe.at = self.floor.go(foe.at, foe.pace * dt, foe.wide().min(1.2), foe.flies());
@@ -816,9 +829,14 @@ impl Game {
         self.mend_and_call(i);
     }
 
+    /// What foes have learnt, this far down.
+    fn menace(&self) -> &'static depths::Menace {
+        depths::at(self.depth())
+    }
+
     /// How many may be striking at once here.
     fn at_once(&self) -> usize {
-        if self.depth() >= 13 { 3 } else if self.depth() >= 4 { 2 } else { 1 }
+        self.menace().at_once
     }
 
     /// Whether it is its turn: a place among those striking, and a moment of its own.
@@ -842,6 +860,14 @@ impl Game {
         let copies = self.foes[i].kind.can(Able::Copies);
         // It has watched your hands: a heavy weapon makes it slow and hard, a light one quick.
         let heft = if copies { (self.weapon().facts().wind / 0.16).clamp(0.8, 1.7).powf(0.5) } else { 1.0 };
+        let menace = self.menace();
+        let practice = self.foes[i].practice();
+        let mut mv = mv;
+        // A guardian's strings are its own; everything else may have learnt another blow.
+        if mv.then.is_empty() && !practice && !self.foes[i].kind.is_lord() && mv.omen != Omen::Dart && self.rng.chance(menace.once_more) {
+            mv.then = depths::ONCE_MORE;
+        }
+        mv.wind *= if practice { 1.0 } else { menace.wind };
         let foe = &mut self.foes[i];
         foe.next += 1;
         foe.state = State::Wind { mv, blow: 0, t: 0.0, long: mv.wind * heft };

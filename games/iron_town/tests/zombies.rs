@@ -170,7 +170,7 @@ fn rounds_advance_as_the_husks_fall_and_kills_pay() {
     assert!(summary.seconds > 0);
     assert!(s.kills as usize >= 27);
     assert!(s.points >= zombies::START_POINTS + 27 * 60, "kills should pay: {}", s.points);
-    assert_eq!(state(&app).phase, Phase::Night, "the run is still on");
+    assert_eq!(state(&app).phase, Phase::Waves, "the run is still on");
 }
 
 #[test]
@@ -1487,12 +1487,17 @@ fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
     let mut last: std::collections::HashMap<Entity, Vec3> = Default::default();
     let mut through = 0;
     let mut seconds = 0.0;
-    while seconds < 120.0 && through < 3 {
+    // None of them dies here, so no more come than the first few, and those who climb in on the
+    // robot's side have no need of the door. What counts is that nobody is left on the other.
+    let mut left_behind = usize::MAX;
+    while seconds < 120.0 && (through == 0 || left_behind > 0) {
         place(&mut app, at, Vec3::X);
         invulnerable(&mut app);
         let world = app.world_mut();
+        left_behind = 0;
         for (entity, transform) in world.query_filtered::<(Entity, &Transform), With<Husk>>().iter(world) {
             let p = transform.translation;
+            left_behind += usize::from(p.x > c.x);
             if let Some(before) = last.insert(entity, p)
                 && before.x > c.x && p.x <= c.x && (p.z - c.z).abs() < 1.2
             {
@@ -1502,7 +1507,7 @@ fn husks_use_a_bought_door_under_a_shut_one_upstairs() {
         app.update();
         seconds += FRAME;
     }
-    assert!(through >= 3, "only {through} husks came through the bought door in {seconds:.0} s");
+    assert!(through > 0 && left_behind == 0, "{through} husks came through the bought door in {seconds:.0} s, and {left_behind} never did");
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Shared match state, rules, commands and presentation events.
 
 use bevy::prelude::*;
-use oz_core::{arsenal::ModKind, economy::Stock, model::Paint, rng::Rng, synth::Sfx, worldgen::WorldRecipe};
+use oz_core::{model::Paint, rng::Rng, synth::Sfx, worldgen::WorldRecipe};
 use serde::{Deserialize, Serialize};
 
 /// Who owns the simulation on this machine.
@@ -25,11 +25,11 @@ pub enum MatchPhase {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
-    /// Calm: build, mine, shop.
+    /// Nothing has begun yet.
     #[default]
-    Day,
-    /// Under attack.
-    Night,
+    Waiting,
+    /// Horde: the rounds are coming.
+    Waves,
     Won,
     Lost,
     /// Versus: gathering in the lobby before a match.
@@ -44,15 +44,8 @@ pub struct Rules {
     /// Index into the registered [`crate::session::Modes`].
     pub mode: u8,
     pub recipe: WorldRecipe,
-    /// Length of the calm phase; 0 disables it (pure horde).
-    pub day_seconds: f32,
-    /// Hit points of the defended objective; 0 = no objective, only players can lose.
-    pub objective_hp: f32,
-    /// Spawn ore deposits and allow mining.
-    pub mining: bool,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    pub start_stock: Stock,
     /// Bitmask of catalog weapons every player starts with.
     pub starter_weapons: u32,
     pub respawn_seconds: f32,
@@ -112,18 +105,13 @@ pub struct Rules {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MatchState {
     pub phase: Phase,
-    /// 1-based day / wave counter.
-    pub day: u32,
-    /// Seconds left in the day, or seconds elapsed in the night.
+    /// Which round of a horde it is, from 1.
+    pub round: u32,
+    /// Seconds left of the phase, or since it began.
     pub timer: f32,
     /// 1 = full daylight, 0 = deep night. Smoothed by the director; drives lighting.
     pub daylight: f32,
     pub enemies_left: u32,
-    pub objective_hp: f32,
-    pub objective_max: f32,
-    pub stock: Stock,
-    /// One level per `Catalog::upgrades` entry.
-    pub upgrades: Vec<u8>,
     pub kills: u32,
     /// Team scores in versus modes.
     pub scores: [u32; 2],
@@ -242,10 +230,6 @@ impl MatchState {
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Won | Phase::Lost)
     }
-
-    pub fn damage_objective(&mut self, amount: f32) {
-        self.objective_hp = (self.objective_hp - amount).max(0.0);
-    }
 }
 
 /// Gameplay randomness (authority only). Presentation uses its own RNG.
@@ -255,28 +239,15 @@ pub struct SimRng(pub Rng);
 /// Everything a player can ask the authority to do. Validated in [`crate::orders`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PlayerCommand {
-    BuyWeapon(u8),
-    BuyAmmo(u8),
-    /// Buys (if needed) and equips an attachment.
+    /// Fits an attachment.
     EquipPart {
         weapon: u8,
         slot: u8,
         variant: u8,
     },
-    BuyMod {
-        weapon: u8,
-        kind: ModKind,
-    },
-    Build {
-        kind: u16,
-        x: f32,
-        z: f32,
-        yaw: f32,
-    },
-    Upgrade(u8),
     /// Versus modes: choose weapons, perk and gear for the next spawn.
     Loadout(crate::player::Loadout),
-    /// Mode-specific action, interpreted by the mode's director (e.g. "call nightfall").
+    /// Mode-specific action, interpreted by the mode's director.
     Mode(u8),
     /// Versus lobby controls.
     Lobby(LobbyAction),
@@ -437,16 +408,9 @@ pub enum FxEvent {
         at: Vec3,
         kind: u16,
     },
-    StructureLost {
-        at: Vec3,
-    },
     Arc {
         from: Vec3,
         to: Vec3,
-    },
-    Mined {
-        at: Vec3,
-        ore: u8,
     },
     /// `head`: the hit was a headshot (the marker says so).
     HitMarker {

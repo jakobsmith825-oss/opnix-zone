@@ -61,7 +61,7 @@ impl Plugin for DevShotsPlugin {
 }
 
 fn shatter_cars(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut clock: Local<f32>) {
-    if !matches!(state.phase, Phase::Live | Phase::Night) {
+    if !matches!(state.phase, Phase::Live | Phase::Waves) {
         return;
     }
     *clock += time.delta_secs();

@@ -153,7 +153,6 @@ fn build_scene(
     mut commands: Commands,
     map: Res<Map>,
     rules: Res<Rules>,
-    content: Res<Content>,
     art: Res<Art>,
     surfaces: Res<crate::surfaces::Surfaces>,
     settings: Res<Settings>,
@@ -271,13 +270,6 @@ fn build_scene(
         for part in (!unlit.is_empty()).then(|| unlit.build_parts()).into_iter().flatten() {
             commands.spawn((MatchEntity, Mesh3d(meshes.add(part)), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
         }
-    }
-
-    // The objective.
-    if rules.objective_hp > 0.0 {
-        let root = commands.spawn((MatchEntity, Transform::from_translation(map.ground(map.core.x, map.core.y)))).id();
-        let baked = art.bake(&content.objective_model, &mut meshes);
-        art.spawn(&mut commands, root, &baked);
     }
 
     // Sky and lights.

@@ -26,7 +26,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::extraction_hud`](oz_client.md#oz_clientextraction_hud): Extraction on screen: the round, district and contract in the corner, the city's alert meter, your bag (slots and value), your ability and its cooldown, the three pickups and where they stand, markers over the pads and the high-value target, and the helicopters themselves. Between rounds `shop_screen` draws the shop (or the run's summary) in place of the results.
 * [`oz_client::frametime`](oz_client.md#oz_clientframetime): `OPNIX_FRAMETIME=secs`: a developer's frame-cost probe. Once the match is live it counts frames for that many seconds (after a 3 s settle) and prints the mean and worst frame time and the number of meshes drawn in the world, for comparing art passes. `OPNIX_SIZE=3440x1440` opens the window at that size.
 * [`oz_client::fx`](oz_client.md#oz_clientfx): One-shot effects: tracers, beams, sparks, gibs and explosions.
-* [`oz_client::gunsmith`](oz_client.md#oz_clientgunsmith): The gunsmith: customise a weapon slot by slot while it turns on the showroom stage. Hovering (or focusing with a pad) any part previews it on the 3D model and in the stat bars before you commit; picking it sends an ordinary `EquipPart` command, so the host still validates and charges.
+* [`oz_client::gunsmith`](oz_client.md#oz_clientgunsmith): The gunsmith: customise a weapon slot by slot while it turns on the showroom stage. Hovering (or focusing with a pad) any part previews it on the 3D model and in the stat bars before you commit; picking it sends an ordinary `EquipPart` command, so the host still validates.
 * [`oz_client::hud`](oz_client.md#oz_clienthud): The heads-up display, drawn as shapes rather than sentences.
 * [`oz_client::input`](oz_client.md#oz_clientinput): Device input. Keyboard, mouse and gamepad all feed one [`Controls`] resource; nothing else in the client reads devices directly, so rebinding or adding a device only ever touches this file.
 * [`oz_client::use_action`](oz_client.md#oz_clientuse_action): Resolve the shared use button once, when the press begins.
@@ -51,7 +51,6 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::showroom`](oz_client.md#oz_clientshowroom): The showroom: a small lit stage, far above the world, that menus use as a backdrop. It shows your robot in the main menu, your squad in the lobby, your class in the loadout screen, a rotating gun in the gunsmith, and a lineup of every pose for model previews.
 * [`oz_client::spectate`](oz_client.md#oz_clientspectate): Spectator camera: watch other players over the shoulder.
 * [`oz_client::dread`](oz_client.md#oz_clientdread): Horde atmosphere: the things that make the dark feel occupied without getting in the way.
-* [`oz_client::stations`](oz_client.md#oz_clientstations): Walk-up stations and build placement.
 * [`oz_client::theater`](oz_client.md#oz_clienttheater): Isolated, disk-backed presentation of an authoritative match archive.
 * [`oz_client::tactical`](oz_client.md#oz_clienttactical): Tactical HUD and hand state.
 * [`oz_client::tags`](oz_client.md#oz_clienttags): Name tags: teammates' names float over their heads, and an enemy's name shows when your crosshair is on them and nothing is in the way.
@@ -69,7 +68,6 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::body`](oz_core.md#oz_corebody): What a creature is built like. The rules may ask (how tall is it, can it be tripped), and `oz_engine::skeleton` gives each of them bones.
 * [`oz_core::collide`](oz_core.md#oz_corecollide): Static collision: every wall, floor, stair and prop as an axis-aligned box, bucketed in a coarse grid so movement, line-of-sight and bullets only test the handful of boxes near them.
 * [`oz_core::content`](oz_core.md#oz_corecontent): Content definitions and the [`Catalog`] that a game hands to the engine.
-* [`oz_core::economy`](oz_core.md#oz_coreeconomy): Shared team stock and prices.
 * [`oz_core::kit`](oz_core.md#oz_corekit): A ready-made arsenal any game can start from.
 * [`oz_core::kit::gun`](oz_core.md#oz_corekitgun): Index of each kit gun in [`standard_guns`].
 * [`oz_core::lighting`](oz_core.md#oz_corelighting): Lighting: how every light in the game looks and behaves, apart from any renderer.
@@ -150,7 +148,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_sim::breakables::door`](oz_sim.md#oz_simbreakablesdoor): 
 * [`oz_sim::combat`](oz_sim.md#oz_simcombat): Hits, splash damage, projectiles, collision solids and the spatial grid.
 * [`oz_sim::comms`](oz_sim.md#oz_simcomms): Team communication. The authority chooses the marker position and audience.
-* [`oz_sim::enemy`](oz_sim.md#oz_simenemy): Catalog-driven enemy AI.
+* [`oz_sim::enemy`](oz_sim.md#oz_simenemy): What the horde is made of: the component every enemy has, and putting one into the world. What they do is decided by the mode that brings them (see [`crate::zombies`]).
 * [`oz_sim::enemy::pose`](oz_sim.md#oz_simenemypose): Bits of [`Enemy::pose`]: what a husk is busy with, so every client animates it alike.
 * [`oz_sim::extraction`](oz_sim.md#oz_simextraction): Extraction: a squad of up to four (bots fill the empty seats) is set down by helicopter in a neon city held by patrolling hostiles (the terrorist hunt's sentries), scavenges it for valuables, and has to get out on one of the pickups to keep what it carries. What gets out is banked; between rounds the squad spends it on guns, upgrades, armour, a bigger bag and an ability, picks the next contract, and goes in again - to a new city, harder each time, for as long as the squad keeps getting out.
 * [`oz_sim::extraction::act`](oz_sim.md#oz_simextractionact): `PlayerCommand::Mode` codes for extraction. Shop items are [`shop`] codes below 200.
@@ -171,7 +169,7 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_sim::objective::kind`](oz_sim.md#oz_simobjectivekind): Which objective mode is running ([`Objective::kind`]).
 * [`oz_sim::objective::bomb`](oz_sim.md#oz_simobjectivebomb): Where the bomb is ([`Objective::bomb`]).
 * [`oz_sim::objective::stage`](oz_sim.md#oz_simobjectivestage): Search and destroy round stages ([`Objective::stage`]).
-* [`oz_sim::orders`](oz_sim.md#oz_simorders): Validates and applies [`PlayerCommand`]s. Purchases, builds and upgrades all pass through here on the authority, so single-player and online play share one code path and clients can never grant themselves anything.
+* [`oz_sim::orders`](oz_sim.md#oz_simorders): Validates and applies [`PlayerCommand`]s. Whatever a player asks for passes through here on the authority, so single-player and online play share one code path and clients can never grant themselves anything.
 * [`oz_sim::player`](oz_sim.md#oz_simplayer): Players: input, stances, first-person movement over terrain and buildings, health, burning and respawn.
 * [`oz_sim::player::buttons`](oz_sim.md#oz_simplayerbuttons): Bit flags for [`PlayerInput::buttons`].
 * [`oz_sim::player::stance`](oz_sim.md#oz_simplayerstance): How a body is holding itself. Stored in [`PlayerInput::stance`].
@@ -184,7 +182,6 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_sim::session`](oz_sim.md#oz_simsession): Starting and ending matches, and the registry of game modes.
 * [`oz_sim::spawning`](oz_sim.md#oz_simspawning): Safe, varied respawns for free-roaming team matches.
 * [`oz_sim::state`](oz_sim.md#oz_simstate): Shared match state, rules, commands and presentation events.
-* [`oz_sim::structures`](oz_sim.md#oz_simstructures): Player-built structures (turrets, drills, walls) and ore deposits.
 * [`oz_sim::versus`](oz_sim.md#oz_simversus): Team-versus plumbing any mode can switch on with `Rules::pvp`: a pre-match lobby, team balancing, bot backfill, the score limit, and returning to the lobby for a rematch. Also keeps [`MatchState::roster`] up to date for every mode, which is where names and scoreboards come from.
 * [`oz_sim::weapons`](oz_sim.md#oz_simweapons): Data-driven weapon firing for every player the authority knows about: humans, remote clients and bots alike.
 * [`oz_sim::zombies`](oz_sim.md#oz_simzombies): Horde: round-based co-op survival against husks - scrap robots that gather out in the dark and claw their way in through the barricaded windows (the only way in).

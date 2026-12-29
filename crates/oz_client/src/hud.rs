@@ -9,7 +9,6 @@
 use crate::{
     ClientSet,
     input::Controls,
-    stations::{Nearby, Placement},
     ui::{self, Screen},
     view::ViewState,
 };
@@ -23,7 +22,6 @@ use oz_core::arsenal::resolve;
 use oz_sim::prelude::*;
 
 const HEALTH_SEGMENTS: u8 = 10;
-const BEACON_SEGMENTS: u8 = 20;
 const AMMO_PIPS: u8 = 30;
 const SLOTS: u8 = 8;
 const GEAR_PIPS: u8 = 4;
@@ -37,7 +35,6 @@ struct RadarContact {
     diameter: f32,
     round: bool,
 }
-const TRACK: f32 = 260.0;
 const SCORE_TRACK: f32 = 190.0;
 const RELOAD_TRACK: f32 = 144.0;
 
@@ -55,7 +52,6 @@ const GOLD: Color = Color::srgb(1.0, 0.82, 0.23);
 fn team_colors(alternate: bool) -> [Color; 2] {
     if alternate { [BLUE, GOLD] } else { [TEAL, CORAL] }
 }
-const ORE: [Color; 3] = [Color::srgb(0.62, 0.65, 0.72), Color::srgb(0.90, 0.55, 0.30), Color::srgb(0.62, 0.97, 0.89)];
 
 /// Messages shown mid-screen for a few seconds.
 #[derive(Resource, Default)]
@@ -75,7 +71,6 @@ impl Notices {
 #[derive(Component, Clone, Copy)]
 enum Seg {
     Health(u8),
-    Beacon(u8),
     Ammo(u8),
     Slot(u8),
     Gear(u8),
@@ -83,14 +78,11 @@ enum Seg {
     Tick(u8),
     /// One pixel of the hit marker X: (diagonal 0-3, pixel along it 0-2).
     Mark(u8, u8),
-    /// The sun / moon marker riding the day track.
-    Orb,
 }
 
 /// A bar whose width is a fraction of its track.
 #[derive(Component, Clone, Copy)]
 enum Fill {
-    Phase,
     ScoreA,
     ScoreB,
     Reload,
@@ -112,9 +104,6 @@ enum Num {
     /// The perk (in Horde, every perk held).
     Perk,
     Reload,
-    Credits,
-    Ore(u8),
-    Day,
     ScoreA,
     ScoreB,
     Notice,
@@ -125,8 +114,6 @@ enum Num {
 /// Groups that only exist in some modes.
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Zone {
-    Coop,
-    Beacon,
     Versus,
     Reload,
 }
@@ -269,10 +256,6 @@ fn block(width: f32, height: f32, color: Color) -> impl Bundle {
     (Node { width: Val::Px(width * HUD_SIZE), height: Val::Px(height * HUD_SIZE), ..default() }, BackgroundColor(color))
 }
 
-fn rounded(width: f32, height: f32, corner: f32, color: Color) -> impl Bundle {
-    (Node { width: Val::Px(width * HUD_SIZE), height: Val::Px(height * HUD_SIZE), border_radius: BorderRadius::all(Val::Px(corner)), ..default() }, BackgroundColor(color))
-}
-
 fn at(node: Node) -> Node {
     Node { position_type: PositionType::Absolute, ..node }
 }
@@ -392,36 +375,9 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
             });
         });
 
-        // Top left: what the team owns, each with its own colour chip.
-        hud.spawn((Zone::Coop, framed(at(Node { left: Val::Px(20.0), top: Val::Px(18.0), ..column(4.0, AlignItems::Start) })))).with_children(|panel| {
-            let mut line = |kind: Num, chip: Color, round: bool| {
-                panel.spawn(row(8.0)).with_children(|line| {
-                    line.spawn(rounded(12.0, 12.0, if round { 6.0 } else { 0.0 }, chip));
-                    number(line, kind, 16.0, ui::TEXT);
-                });
-            };
-            line(Num::Credits, AMBER, true);
-            for ore in 0..3 {
-                line(Num::Ore(ore), ORE[ore as usize], false);
-            }
-        });
-
-        // Top centre: the day track (a sun that slides to dusk, then the hostile bar), the beacon, or the scores.
+        // Top centre: the scores.
         hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Px(16.0), justify_content: JustifyContent::Center, ..default() })).with_children(|top| {
             top.spawn(column(6.0, AlignItems::Center)).with_children(|stack| {
-                stack.spawn((Zone::Coop, row(8.0))).with_children(|phase| {
-                    number(phase, Num::Day, 18.0, ui::TEXT);
-                    phase.spawn((Node { width: Val::Px(TRACK), height: Val::Px(12.0), ..default() }, BackgroundColor(OFF))).with_children(|track| {
-                        track.spawn((Fill::Phase, at(Node { height: Val::Px(12.0), ..default() }), BackgroundColor(AMBER)));
-                        track.spawn((Seg::Orb, at(Node { top: Val::Px(-4.0), width: Val::Px(20.0), height: Val::Px(20.0), border_radius: BorderRadius::all(Val::Px(10.0)), ..default() }), BackgroundColor(AMBER)));
-                    });
-                });
-                stack.spawn((Zone::Beacon, row(2.0))).with_children(|beacon| {
-                    beacon.spawn((Node { width: Val::Px(12.0), height: Val::Px(12.0), margin: UiRect::right(Val::Px(6.0)), ..default() }, BackgroundColor(ui::ACCENT)));
-                    for i in 0..BEACON_SEGMENTS {
-                        beacon.spawn((Seg::Beacon(i), block(11.0, 9.0, OFF)));
-                    }
-                });
                 stack.spawn((Zone::Versus, row(8.0))).with_children(|scores| {
                     number(scores, Num::ScoreA, 24.0, TEAL);
                     for (fill, color, justify) in [(Fill::ScoreA, TEAL, JustifyContent::End), (Fill::ScoreB, CORAL, JustifyContent::Start)] {
@@ -601,8 +557,6 @@ fn update_text(
     content: Res<Content>,
     rules: Res<Rules>,
     controls: Res<Controls>,
-    nearby: Res<Nearby>,
-    placing: Res<Placement>,
     screen: Res<Screen>,
     mut notices: ResMut<Notices>,
     spectate: Res<crate::spectate::Spectate>,
@@ -661,8 +615,8 @@ fn update_text(
 
     use crate::bindings::Action;
     let key = |action| settings.bindings.label(action);
-    let (use_key, fire_key, cancel_key, rotate_key): (String, String, String, String) =
-        if controls.gamepad { (controls.pad(GamepadButton::West), controls.pad(GamepadButton::RightTrigger2), controls.menu_pad(GamepadButton::East).into(), controls.pad(GamepadButton::West)) } else { (key(Action::Interact), key(Action::Fire), "ESC".into(), key(Action::Reload)) };
+    let (use_key, fire_key): (String, String) =
+        if controls.gamepad { (controls.pad(GamepadButton::West), controls.pad(GamepadButton::RightTrigger2)) } else { (key(Action::Interact), key(Action::Fire)) };
     let killer = death.killer.and_then(|id| state.roster.iter().find(|r| r.id == id)).map(|r| r.name.clone());
     // Search and destroy, and a hunt with no lives left: dead is out.
     let one_life = (state.obj.kind == oz_sim::objective::kind::BOMB || rules.hunt && state.lives == 0) && state.phase == Phase::Live;
@@ -679,19 +633,14 @@ fn update_text(
         String::new()
     } else if player.protect > 0.0 {
         "SPAWN PROTECTED".to_string()
-    } else if let Some(kind) = placing.kind {
-        let name = content.structures.get(kind as usize).map_or("STRUCTURE", |s| s.name);
-        format!("{name}\n[{fire_key}] BUILD   [{rotate_key}] ROTATE   [{cancel_key}] DONE")
     } else {
         String::new()
     };
     // Things to do here, as key chips in the strip.
     let mut chips: Vec<(String, String)> = Vec::new();
-    if health.alive() && !spectate.enabled && placing.kind.is_none() {
+    if health.alive() && !spectate.enabled {
         if let Some((_, open)) = door_prompt.0 {
             chips.push((use_key.clone(), format!("{} DOOR", if open { "CLOSE" } else { "OPEN" })));
-        } else if let Some((_, kind)) = nearby.0 {
-            chips.push((use_key.clone(), content.stations.get(kind as usize).map_or("STATION", |s| s.name).to_string()));
         }
         if weapon.is_some_and(|(def, _)| def.mag > 0) && ammo == 0 && has_reserve && reload.is_none() {
             chips.push((if controls.gamepad { controls.pad(GamepadButton::West) } else { key(Action::Reload) }, "RELOAD".into()));
@@ -828,9 +777,6 @@ fn update_text(
                 else if def.class == GunClass::Shotgun { "LOADING SHELL" }
                 else { "LOADING ROUND" }
             }).to_string(),
-            Num::Credits => state.stock.credits.to_string(),
-            Num::Ore(ore) => state.stock.ore[*ore as usize].to_string(),
-            Num::Day => format!("{:02}", state.day),
             Num::ScoreA | Num::ScoreB => {
                 let team = usize::from(matches!(kind, Num::ScoreB));
                 set(&mut color.0, team_colors(settings.blue_gold_markers)[team]);
@@ -855,12 +801,11 @@ fn update_shapes(
     (players, subject): (Query<(&Health, &Arsenal, &Player, &Transform, &PlayerInput, &Mover, Has<LocalPlayer>)>, Res<crate::view::ViewSubject>),
     enemies: Query<&Transform, With<Enemy>>,
     others: Query<(&Transform, &Player, &Health), Without<LocalPlayer>>,
-    stations: Query<&Transform, With<Station>>,
     mut segments: Query<(&Seg, &mut BackgroundColor, &mut Node), (Without<Fill>, Without<Zone>)>,
     mut fills: Query<(&Fill, &mut Node, &mut BackgroundColor), (Without<Seg>, Without<Zone>)>,
     mut zones: Query<(&Zone, &mut Node), (Without<Seg>, Without<Fill>)>,
     mut hurt: Query<&mut BackgroundColor, (With<HurtOverlay>, Without<Seg>, Without<Fill>)>,
-    (mut wave_size, mut contacts, pings): (Local<u32>, Local<Vec<RadarContact>>, Res<SoundPings>),
+    (mut contacts, pings): (Local<Vec<RadarContact>>, Res<SoundPings>),
     (killcam, statics, map, aim, settings, time): (Res<crate::killcam::KillCam>, Res<Statics>, Res<Map>, Res<CrossAim>, Res<crate::settings::Settings>, Res<Time>),
 ) {
     let pick = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten())
@@ -895,29 +840,16 @@ fn update_shapes(
     let reload = arsenal.reload_progress();
     for (zone, mut node) in &mut zones {
         let on = match zone {
-            Zone::Coop => !rules.pvp && !rules.horde,
-            Zone::Beacon => state.objective_max > 0.0,
             Zone::Versus => rules.pvp,
             Zone::Reload => reload.is_some() && health.alive(),
         };
         set(&mut node.display, if on { Display::Flex } else { Display::None });
     }
 
-    // Day: the bar drains toward nightfall. Night: it shows how much of the wave is left.
-    let night = state.phase == Phase::Night;
-    *wave_size = if night { (*wave_size).max(state.enemies_left) } else { 0 };
-    let phase_fraction = if night {
-        state.enemies_left as f32 / (*wave_size).max(1) as f32
-    } else if rules.day_seconds > 0.0 {
-        (state.timer / rules.day_seconds).clamp(0.0, 1.0)
-    } else {
-        (state.timer / 12.0).clamp(0.0, 1.0)
-    };
     let limit = rules.score_limit.max(1) as f32;
     let palette = team_colors(settings.blue_gold_markers);
     for (fill, mut node, mut color) in &mut fills {
         let (width, tint) = match fill {
-            Fill::Phase => (TRACK * phase_fraction, if night { RED } else { AMBER }),
             Fill::ScoreA => (SCORE_TRACK * (state.scores[0] as f32 / limit).min(1.0), palette[0]),
             Fill::ScoreB => (SCORE_TRACK * (state.scores[1] as f32 / limit).min(1.0), palette[1]),
             Fill::Reload => (RELOAD_TRACK * reload.unwrap_or(0.0), AMBER),
@@ -976,9 +908,6 @@ fn update_shapes(
             contact(other.translation, color, range, if downed { 8.0 } else { 5.0 }, !friend);
         }
     }
-    for station in &stations {
-        contact(station.translation, AMBER, RADAR_RANGE, 4.0, false);
-    }
     for enemy in &enemies {
         contact(enemy.translation, if settings.blue_gold_markers { GOLD } else { RED }, RADAR_RANGE, 5.0, true);
     }
@@ -1017,8 +946,6 @@ fn update_shapes(
     } else {
         RED
     };
-    let beacon_fraction = if state.objective_max > 0.0 { state.objective_hp / state.objective_max } else { 0.0 };
-    let beacon_lit = (beacon_fraction * BEACON_SEGMENTS as f32).ceil() as u8;
     let owned: Vec<usize> = (0..arsenal.weapons.len()).filter(|i| arsenal.owns(*i)).collect();
     // The ticks sit on the real cone: hip fire is wide, moving blooms it, the sights close it.
     let aiming = input.held(buttons::AIM);
@@ -1070,13 +997,6 @@ fn update_shapes(
             Seg::Health(i) => {
                 if i < health_lit {
                     health_color
-                } else {
-                    OFF
-                }
-            }
-            Seg::Beacon(i) => {
-                if i < beacon_lit {
-                    if beacon_fraction < 0.25 { RED } else { ui::ACCENT }
                 } else {
                     OFF
                 }
@@ -1157,12 +1077,6 @@ fn update_shapes(
                 } else {
                     Color::NONE
                 }
-            }
-            Seg::Orb => {
-                // The sun slides from dawn to dusk; at night a pale moon sits at the end.
-                let travel = if night { 1.0 } else { 1.0 - phase_fraction };
-                set(&mut node.left, Val::Px((travel * (TRACK - 20.0)).round()));
-                if night { Color::srgb(0.75, 0.85, 1.0) } else { Color::srgb(1.0, 0.93, 0.6) }
             }
         };
         set(&mut color.0, tint);

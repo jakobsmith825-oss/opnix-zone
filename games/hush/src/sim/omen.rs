@@ -875,8 +875,11 @@ mod tests {
             }
             let mut game = deep(8, seed);
             game.befall(Strange::Blackout);
-            // (Blows that find the delver hold the clock a little.)
-            run(&mut game, DARK + 8.0, |g| g.body.since_hurt = 99.0);
+            // Somebody who stays out of the way of all of it.
+            run(&mut game, DARK + 8.0, |g| {
+                g.foes.clear();
+                g.body.since_hurt = 99.0;
+            });
             assert!(game.strange().is_none() && has(&game, deeds::BLACKOUT));
         }
     }

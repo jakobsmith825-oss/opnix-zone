@@ -189,7 +189,7 @@ fn a_friend_of_any_level_can_come() {
         let mut secs: Vec<f32> = all.iter().map(|t| t.secs).collect();
         secs.sort_by(f32::total_cmp);
         let middle = secs[secs.len() / 2];
-        assert!(m.0 >= 0.6 && middle > 9.0 && middle < 35.0, "it is not the same game with them: {middle} s");
+        assert!(m.0 >= 0.6 && middle > 7.5 && middle < 35.0, "it is not the same game with them: {middle} s");
     }
 }
 

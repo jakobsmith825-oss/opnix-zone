@@ -312,7 +312,6 @@ fn focus_objects(
     local: Query<&Health, With<LocalPlayer>>,
     camera: Query<(&Camera, &GlobalTransform), With<crate::view::WorldCamera>>,
     pickups: Query<(&Transform, &oz_sim::loot::Pickup)>,
-    (nearby, stations): (Res<crate::stations::Nearby>, Query<&Transform, With<Station>>),
     door: Res<crate::props::DoorPrompt>,
     mut labels: Query<(&mut Node, &mut Text, &mut Visibility), (With<ObjectFocusLabel>, Without<ObjectFocusOutline>)>,
     mut outlines: Query<(&mut Node, &mut BorderColor, &mut Visibility), (With<ObjectFocusOutline>, Without<ObjectFocusLabel>)>,
@@ -344,16 +343,11 @@ fn focus_objects(
             };
             Some(FocusCandidate { at: at.translation + Vec3::Y * 0.32, label, tint, reach: 5.5, clearance: 0.25 })
         });
-        let station = nearby.0.and_then(|(entity, kind)| {
-            let at = stations.get(entity).ok()?.translation + Vec3::Y * 1.0;
-            let label = content.stations.get(kind as usize)?.name;
-            Some(FocusCandidate { at, label, tint: ui::ACCENT, reach: 4.0, clearance: 0.55 })
-        });
         let door = door.0.and_then(|(index, _)| map.doors.get(index)).map(|door| FocusCandidate {
             at: door.center + Vec3::Y * 1.0, label: "DOOR", tint: ui::ACCENT, reach: 4.0, clearance: 0.25,
         });
         let mut best = None;
-        for candidate in pickups.chain(station).chain(door) {
+        for candidate in pickups.chain(door) {
             let delta = candidate.at - eye;
             let distance_squared = delta.length_squared();
             if !(0.01..=candidate.reach * candidate.reach).contains(&distance_squared) {

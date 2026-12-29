@@ -18,9 +18,8 @@ Games compose a shooter out of these parts:
 * [`player`] - input, first-person movement, health and respawn.
 * [`weapons`] - data-driven firing: hitscan, projectiles, beams, mods.
 * [`combat`] - hits, splash, projectiles and the spatial grid.
-* [`enemy`] - catalog-driven AI (melee, ranged, flyers).
-* [`structures`] - turrets, walls, drills and ore deposits.
-* [`orders`] - every purchase / build / upgrade is a validated [`state::PlayerCommand`].
+* [`enemy`] - the component every enemy of a horde has.
+* [`orders`] - whatever a player asks for is a validated [`state::PlayerCommand`].
 * [`lagcomp`] - host-side rewind so remote players hit what they saw.
 * [`nav`] - walkability grid and A* pathfinding for AI.
 * [`versus`] - lobby, teams, bot backfill, scoring and rematches.
@@ -36,9 +35,9 @@ A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
 pub enum SimSet {
     /// Receive network traffic.
     Receive,
-    /// Authority: process player commands (purchases, builds).
+    /// Authority: process player commands (classes, parts, chat).
     Orders,
-    /// Authority: mode directors, AI, weapons, structures.
+    /// Authority: mode directors, AI, weapons.
     Logic,
     /// Authority: apply hits, deaths, rewards.
     Resolve,
@@ -421,12 +420,7 @@ pub fn break_things(
     mut clutter: Query<(&mut ClutterPiece, &Transform, &Solid), Without<Door>>,
     mut players: Query<
         (&Transform, &mut Health, &mut Player),
-        (
-            Without<crate::combat::Projectile>,
-            Without<crate::structures::Structure>,
-            Without<Door>,
-            Without<ClutterPiece>,
-        ),
+        (Without<crate::combat::Projectile>, Without<Door>, Without<ClutterPiece>),
     >,
     mut hits: MessageWriter<crate::combat::Hit>,
     mut fx: MessageWriter<FxEvent>,
@@ -488,8 +482,6 @@ pub struct Hit {
     pub frost: f32,
     pub venom: f32,
     pub arc: f32,
-    pub scavenge: f32,
-    pub repair: f32,
 }
 ```
 
@@ -722,14 +714,7 @@ pub fn fly_projectiles(
     mut shots: Query<
         (Entity, &mut Transform, &mut Projectile, Has<crate::killstreak::GuidedMissile>),
     >,
-    mut players: Query<
-        (&Transform, &mut Health, &mut Player),
-        (Without<Projectile>, Without<Structure>),
-    >,
-    mut structures: Query<
-        (&Transform, &Solid, &mut Health),
-        (With<Structure>, Without<Projectile>, Without<Player>),
-    >,
+    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
     bots: Query<
         (Entity, &Transform, &crate::player::PlayerInput),
         (With<crate::bots::Bot>, Without<Projectile>),
@@ -739,7 +724,6 @@ pub fn fly_projectiles(
         (
             Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>,
             Without<Projectile>,
-            Without<Structure>,
             Without<Player>,
         ),
     >,
@@ -757,10 +741,7 @@ pub fn run_mines(
     mut state: ResMut<MatchState>,
     mut commands: Commands,
     mut mines: Query<(Entity, &Transform, &mut Mine)>,
-    mut players: Query<
-        (&Transform, &mut Health, &mut Player),
-        (Without<Projectile>, Without<Structure>),
-    >,
+    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Projectile>>,
     mut hits: MessageWriter<Hit>,
     mut fx: MessageWriter<FxEvent>,
 )
@@ -798,7 +779,6 @@ pub fn resolve_hits(
     mut enemies: Query<(&Transform, &mut Enemy, &mut Health)>,
     mut commands: Commands,
     mut fx: MessageWriter<FxEvent>,
-    mut bonus_credits: Local<f32>,
 )
 ```
 
@@ -847,30 +827,12 @@ pub fn send_signals(
 
 ## `oz_sim::enemy`
 
-Catalog-driven enemy AI.
-
-Thinking (target selection) is staggered so a horde never thinks on the
-same frame; acting (steering, attacking) is a tight per-frame loop that
-only touches the spatial grid.
-
-```rust
-pub enum Target {
-    None,
-    Objective,
-    Player(Entity),
-    Structure(Entity),
-}
-```
+What the horde is made of: the component every enemy has, and putting one into the world.
+What they do is decided by the mode that brings them (see [`crate::zombies`]).
 
 ```rust
 pub struct Enemy {
     pub kind: u16,
-    pub target: Target,
-    pub target_pos: Vec3,
-    /// How close the surface of the target is considered "in reach".
-    pub target_radius: f32,
-    pub think: f32,
-    pub cooldown: f32,
     /// Seconds of slow remaining.
     pub slow: f32,
     pub venom: f32,
@@ -895,46 +857,18 @@ pub fn spawn_enemy(
     kind: u16,
     at: Vec3,
     hp_scale: f32,
-    rng: &mut SimRng,
 ) -> Entity
 ```
 
 ```rust
-pub fn think(
+pub fn ailments(
     time: Res<Time>,
-    map: Res<Map>,
-    content: Res<Content>,
-    state: Res<MatchState>,
-    mut enemies: Query<(&Transform, &mut Enemy)>,
-    players: Query<(Entity, &Transform, &Health), With<Player>>,
-    structures: Query<(Entity, &Transform, &crate::combat::Solid), With<Structure>>,
-)
-```
-
-Picks targets. Each enemy re-thinks a few times per second.
-
-```rust
-pub fn act(
-    time: Res<Time>,
-    map: Res<Map>,
-    content: Res<Content>,
-    grid: Res<Grid>,
-    mut state: ResMut<MatchState>,
-    mut rng: ResMut<SimRng>,
-    mut ids: ResMut<NetIds>,
-    mut commands: Commands,
-    mut enemies: Query<
-        (Entity, &mut Transform, &mut Enemy),
-        (Without<Player>, Without<Structure>),
-    >,
-    mut players: Query<(&Transform, &mut Health, &mut Player), Without<Structure>>,
-    mut structures: Query<&mut Health, (With<Structure>, Without<Player>)>,
+    mut enemies: Query<(Entity, &mut Enemy)>,
     mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
 )
 ```
 
-Steering, separation, status effects and attacks.
+What frost and venom go on doing after the round that brought them.
 
 
 ## `oz_sim::enemy::pose`
@@ -1988,12 +1922,7 @@ pub fn run_streaks(
     >,
     mut players: Query<
         (&Transform, &mut Health, &mut Player, &PlayerInput),
-        (
-            Without<crate::combat::Projectile>,
-            Without<crate::structures::Structure>,
-            Without<Drone>,
-            Without<Sentry>,
-        ),
+        (Without<crate::combat::Projectile>, Without<Drone>, Without<Sentry>),
     >,
     smokes: Query<
         (&Transform, &SmokeCloud),
@@ -2502,9 +2431,7 @@ The model is deliberately simple and cheap:
   position - movement is owner-authoritative so it feels instant) plus
   [`PlayerCommand`]s for anything that changes shared state.
 * The host broadcasts quantised [`Snapshot`]s (17 bytes per entity) at
-  20 Hz, dropping to 10 Hz for very large battles. Slow-changing entities
-  (structures, ore) only travel in periodic "full" snapshots or when the
-  set changes.
+  20 Hz, dropping to 10 Hz for very large battles.
 * Every snapshot is stamped with the host's clock. Clients keep a
   [`ServerClock`] and play remote entities back [`INTERPOLATION`] seconds
   behind it from a small buffer, which is smooth even with jitter. Inputs
@@ -2515,11 +2442,11 @@ The model is deliberately simple and cheap:
 * One-shot effects travel as [`FxEvent`] batches, so clients replay the
   exact same tracers, explosions and sounds as the host.
 
-Clients spawn the same components the host has (`Enemy`, `Structure`,
+Clients spawn the same components the host has (`Enemy`, `Projectile`,
 ...), so the presentation layer does not know or care which side it is on.
 
 ```rust
-pub const PROTOCOL: u32 = 33;
+pub const PROTOCOL: u32 = 34;
 ```
 
 ```rust
@@ -2697,8 +2624,6 @@ pub struct Snapshot {
     pub time: f32,
     /// Which relaunch of the match this belongs to (see [`S2C::Welcome`]).
     pub epoch: u32,
-    /// Full snapshots also carry static entities and prune ones that vanished.
-    pub full: bool,
     pub state: MatchState,
     pub entities: Vec<EntState>,
 }
@@ -2750,7 +2675,7 @@ pub struct HostLink {
 }
 ```
 
-* `pub fn resend_soon(&mut self)` - Send a full snapshot on the next frame.
+* `pub fn resend_soon(&mut self)` - Send a snapshot on the next frame.
 * `pub fn router_status(&self) -> Option<PortStatus>`
 * `pub fn join_code(&self) -> Option<String>` - The code friends type to join, if this host is reachable that way.
 * `pub fn public_addr(&self) -> Option<std::net::SocketAddr>` - Our address as the internet sees it (from STUN).
@@ -2997,10 +2922,6 @@ pub fn host_send(
         Query<(&NetId, &crate::killstreak::Aircraft, &Transform)>,
         Query<(&NetId, &crate::loot::Pickup, &Transform)>,
     ),
-    structures: Query<(&NetId, &Structure, &Transform, &Health)>,
-    ores: Query<(&NetId, &OreNode, &Transform)>,
-    changed: Query<(), Or<(Added<Structure>, Added<OreNode>)>>,
-    mut removed: RemovedComponents<Structure>,
     mut fx: MessageReader<FxEvent>,
 )
 ```
@@ -3033,8 +2954,6 @@ pub fn client_receive(
             &mut Remote,
             Option<&mut Health>,
             Option<&mut Enemy>,
-            Option<&mut Structure>,
-            Option<&mut OreNode>,
             Option<&mut PlayerInput>,
             Option<&mut Player>,
         ),
@@ -3441,32 +3360,17 @@ The round is decided: a short pause before the next one.
 
 ## `oz_sim::orders`
 
-Validates and applies [`PlayerCommand`]s. Purchases, builds and upgrades
-all pass through here on the authority, so single-player and online play
+Validates and applies [`PlayerCommand`]s. Whatever a player asks for
+passes through here on the authority, so single-player and online play
 share one code path and clients can never grant themselves anything.
-
-```rust
-pub const BUILD_REACH: f32 = 10.0;
-```
-
-```rust
-pub const DRILL_SNAP: f32 = 3.5;
-```
 
 ```rust
 pub fn process_commands(
     mut events: MessageReader<CommandEvent>,
     content: Res<Content>,
-    map: Res<Map>,
-    statics: Res<crate::session::Statics>,
     rules: Res<Rules>,
-    mut state: ResMut<MatchState>,
-    mut ids: ResMut<NetIds>,
-    mut commands: Commands,
-    mut players: Query<(&mut Player, &Transform, &mut Arsenal, &mut Health)>,
-    solids: Query<(Entity, &Transform, &Solid)>,
-    structures: Query<&Structure>,
-    ores: Query<(Entity, &Transform), With<OreNode>>,
+    state: Res<MatchState>,
+    mut players: Query<(&mut Player, &mut Arsenal)>,
     mut fx: MessageWriter<FxEvent>,
 )
 ```
@@ -4102,7 +4006,6 @@ pub fn respawn(
     content: &Catalog,
     map: &GameMap,
     rules: &Rules,
-    state: &MatchState,
     player: &mut Player,
     health: &mut Health,
     transform: &mut Transform,
@@ -4165,7 +4068,7 @@ Everyone's health before armour and perks: what regeneration brings you back to 
 shield is spent.
 
 ```rust
-pub fn max_health(catalog: &Catalog, state: &MatchState, player: &Player) -> f32
+pub fn max_health(catalog: &Catalog, player: &Player) -> f32
 ```
 
 ```rust
@@ -4401,7 +4304,7 @@ Movement multiplier from missing legs.
 Bounded, versioned recordings taken from the authoritative simulation.
 
 ```rust
-pub const FORMAT_VERSION: u16 = 4;
+pub const FORMAT_VERSION: u16 = 5;
 ```
 
 ```rust
@@ -4495,7 +4398,7 @@ pub struct Recorder { /* private fields */ }
 Stream an authoritative match to a replay file on a background writer.
 
 ```rust
-pub const ARCHIVE_FORMAT_VERSION: u16 = 7;
+pub const ARCHIVE_FORMAT_VERSION: u16 = 8;
 ```
 
 Format 7: horde state gained boss rounds, special rounds and map quests. Older
@@ -4691,28 +4594,14 @@ The generated map for the current match.
 pub struct Statics(pub Arc<StaticWorld>);
 ```
 
-Every static collision box: architecture, props, stations, the objective
-and ore. Built identically on every machine from the map recipe.
-
-```rust
-pub const STATION_HALF: Vec3 = Vec3::new(0.75, 1.1, 0.75);
-```
-
-Station footprint, shared by collision and placement checks.
+Every static collision box: architecture and
+props. Built identically on every machine from the map recipe.
 
 ```rust
 pub struct MatchEntity;
 ```
 
 Everything that belongs to one match; despawned when it ends.
-
-```rust
-pub struct Station {
-    pub kind: u16,
-}
-```
-
-A walk-up terminal. `kind` indexes `Catalog::stations`.
 
 ```rust
 pub struct ModeDef {
@@ -4944,10 +4833,10 @@ pub enum MatchPhase {
 
 ```rust
 pub enum Phase {
-    /// Calm: build, mine, shop.
-    Day,
-    /// Under attack.
-    Night,
+    /// Nothing has begun yet.
+    Waiting,
+    /// Horde: the rounds are coming.
+    Waves,
     Won,
     Lost,
     /// Versus: gathering in the lobby before a match.
@@ -4962,15 +4851,8 @@ pub struct Rules {
     /// Index into the registered [`crate::session::Modes`].
     pub mode: u8,
     pub recipe: WorldRecipe,
-    /// Length of the calm phase; 0 disables it (pure horde).
-    pub day_seconds: f32,
-    /// Hit points of the defended objective; 0 = no objective, only players can lose.
-    pub objective_hp: f32,
-    /// Spawn ore deposits and allow mining.
-    pub mining: bool,
     /// Enemy health / damage / count multiplier.
     pub difficulty: f32,
-    pub start_stock: Stock,
     /// Bitmask of catalog weapons every player starts with.
     pub starter_weapons: u32,
     pub respawn_seconds: f32,
@@ -5019,18 +4901,13 @@ Match configuration. Chosen in the menu, sent to joining clients verbatim.
 ```rust
 pub struct MatchState {
     pub phase: Phase,
-    /// 1-based day / wave counter.
-    pub day: u32,
-    /// Seconds left in the day, or seconds elapsed in the night.
+    /// Which round of a horde it is, from 1.
+    pub round: u32,
+    /// Seconds left of the phase, or since it began.
     pub timer: f32,
     /// 1 = full daylight, 0 = deep night. Smoothed by the director; drives lighting.
     pub daylight: f32,
     pub enemies_left: u32,
-    pub objective_hp: f32,
-    pub objective_max: f32,
-    pub stock: Stock,
-    /// One level per `Catalog::upgrades` entry.
-    pub upgrades: Vec<u8>,
     pub kills: u32,
     /// Team scores in versus modes.
     pub scores: [u32; 2],
@@ -5102,7 +4979,6 @@ The replicated heart of a match. Small enough to send with every snapshot.
 * `pub fn selected_rules<'a>(&'a self, loaded: &'a Rules) -> &'a Rules`
 * `pub fn is_downed(&self, player: u8) -> bool`
 * `pub fn over(&self) -> bool`
-* `pub fn damage_objective(&mut self, amount: f32)`
 
 ```rust
 pub struct RosterEntry {
@@ -5139,16 +5015,11 @@ Gameplay randomness (authority only). Presentation uses its own RNG.
 
 ```rust
 pub enum PlayerCommand {
-    BuyWeapon(u8),
-    BuyAmmo(u8),
-    /// Buys (if needed) and equips an attachment.
+    /// Fits an attachment.
     EquipPart { weapon: u8, slot: u8, variant: u8 },
-    BuyMod { weapon: u8, kind: ModKind },
-    Build { kind: u16, x: f32, z: f32, yaw: f32 },
-    Upgrade(u8),
     /// Versus modes: choose weapons, perk and gear for the next spawn.
     Loadout(crate::player::Loadout),
-    /// Mode-specific action, interpreted by the mode's director (e.g. "call nightfall").
+    /// Mode-specific action, interpreted by the mode's director.
     Mode(u8),
     /// Versus lobby controls.
     Lobby(LobbyAction),
@@ -5279,9 +5150,7 @@ pub enum FxEvent {
     Chat { name: String, text: String },
     Explosion { at: Vec3, radius: f32 },
     EnemyDied { at: Vec3, kind: u16 },
-    StructureLost { at: Vec3 },
     Arc { from: Vec3, to: Vec3 },
-    Mined { at: Vec3, ore: u8 },
     /// `head`: the hit was a headshot (the marker says so).
     HitMarker { player: u8, kill: bool, head: bool },
     /// A robot lost a limb (see `player::limb`); `by` shot it off.
@@ -5304,59 +5173,6 @@ One-shot presentation cues. Emitted by the authority, replayed on every client.
 
 * `pub fn notice(text: impl Into<String>) -> Self`
 * `pub fn tell(player: u8, text: impl Into<String>) -> Self`
-
-
-## `oz_sim::structures`
-
-Player-built structures (turrets, drills, walls) and ore deposits.
-
-```rust
-pub struct Structure {
-    pub kind: u16,
-    pub cooldown: f32,
-    /// The deposit a drill is extracting from.
-    pub node: Option<Entity>,
-    /// Fractional ore not yet banked.
-    pub carry: f32,
-    /// Incremented per shot; replicated for client animation.
-    pub shots: u8,
-}
-```
-
-* `pub fn new(kind: u16, node: Option<Entity>) -> Self`
-
-```rust
-pub struct OreNode {
-    pub ore: Ore,
-    pub amount: f32,
-    pub max: f32,
-}
-```
-
-```rust
-pub fn oriented_half(half: Vec3, yaw: f32) -> Vec3
-```
-
-Collision box for a structure placed at `yaw`. Yaw snaps to quarter turns,
-so the box stays axis-aligned and only swaps its X/Z extents.
-
-```rust
-pub fn snap_yaw(yaw: f32) -> f32
-```
-
-```rust
-pub fn run_structures(
-    time: Res<Time>,
-    content: Res<Content>,
-    grid: Res<Grid>,
-    mut state: ResMut<MatchState>,
-    mut commands: Commands,
-    mut structures: Query<(Entity, &mut Transform, &mut Structure, &Health)>,
-    mut ores: Query<&mut OreNode>,
-    mut hits: MessageWriter<Hit>,
-    mut fx: MessageWriter<FxEvent>,
-)
-```
 
 
 ## `oz_sim::versus`
@@ -5786,7 +5602,7 @@ humans, remote clients and bots alike.
 pub fn beam_range(def: &WeaponDef) -> f32
 ```
 
-How far a beam weapon reaches: a mining tool's short beam, or a combat laser's range.
+How far a beam weapon reaches.
 
 ```rust
 pub fn shot_look(def: &WeaponDef) -> ShotLook
@@ -5942,18 +5758,8 @@ pub fn fire_weapons(
     >,
     solids: Query<
         (&Transform, &Solid),
-        (
-            Or<
-                (
-                    With<Structure>,
-                    With<crate::breakables::Door>,
-                    With<crate::breakables::ClutterPiece>,
-                ),
-            >,
-            Without<OreNode>,
-        ),
+        Or<(With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>,
     >,
-    mut ores: Query<(&Transform, &mut OreNode)>,
     (
         mut hits,
         mut traces,
@@ -5966,7 +5772,6 @@ pub fn fire_weapons(
         Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>,
     ),
     (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
-    mut ore_carry: Local<[f32; 3]>,
 )
 ```
 
@@ -6017,7 +5822,7 @@ ordinary replicated `Enemy` entities whose kind picks the model.
 pub const HORDE_MODS: [ModKind; 9];
 ```
 
-The mods the mod bench sells (repair and scavenger belong to the other game).
+The mods the mod bench sells.
 
 ```rust
 pub fn mod_price(level: u8) -> u32

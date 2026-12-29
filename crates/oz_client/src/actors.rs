@@ -17,9 +17,6 @@ use oz_sim::prelude::*;
 #[derive(Resource, Default)]
 pub struct Models {
     enemies: Vec<Baked>,
-    pub(crate) structures: Vec<Baked>,
-    stations: Vec<Baked>,
-    ore: Vec<Baked>,
 }
 
 /// Animation state on a model root.
@@ -44,31 +41,13 @@ impl Plugin for ActorsPlugin {
         app.init_resource::<Models>()
             .init_resource::<RecentBolts>()
             .add_systems(OnEnter(MatchPhase::Active), bake_models)
-            .add_systems(Update, (attach, remember_bolts, track_motion, animate_legs, animate_parts, spin_knives, size_ore).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (attach, remember_bolts, track_motion, animate_legs, animate_parts, spin_knives).chain().in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
-}
-
-fn ore_model(ore: Ore) -> BlockModel {
-    let (paint, glow) = match ore {
-        Ore::Iron => (Paint::Iron, Paint::Spark),
-        Ore::Copper => (Paint::Copper, Paint::Glow),
-        Ore::Aether => (Paint::Teal, Paint::Aether),
-    };
-    BlockModel::new()
-        .shard(Paint::Rock, [0.0, 0.3, 0.0], [0.95, 0.5, 0.85])
-        .shard(paint, [0.25, 0.75, 0.1], [0.4, 0.55, 0.38])
-        .shard(paint, [-0.35, 0.6, -0.2], [0.32, 0.42, 0.3])
-        .shard(paint, [0.0, 0.55, 0.42], [0.28, 0.36, 0.26])
-        .shard(glow, [0.28, 1.2, 0.1], [0.12, 0.2, 0.12])
-        .shard(glow, [-0.36, 0.95, -0.2], [0.09, 0.15, 0.09])
 }
 
 fn bake_models(content: Res<Content>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut models: ResMut<Models>) {
     *models = Models {
         enemies: content.enemies.iter().map(|e| art.bake(&e.model, &mut meshes)).collect(),
-        structures: content.structures.iter().map(|s| art.bake(&s.model, &mut meshes)).collect(),
-        stations: content.stations.iter().map(|s| art.bake(&s.model, &mut meshes)).collect(),
-        ore: Ore::ALL.into_iter().map(|ore| art.bake(&ore_model(ore), &mut meshes)).collect(),
     };
 }
 
@@ -156,9 +135,6 @@ fn attach(
     models: Res<Models>,
     content: Res<Content>,
     enemies: Query<(Entity, &Enemy, &Transform), Added<Enemy>>,
-    structures: Query<(Entity, &Structure), Added<Structure>>,
-    stations: Query<(Entity, &Station), Added<Station>>,
-    ores: Query<(Entity, &OreNode), Added<OreNode>>,
     shots: Query<(Entity, &Projectile), Added<Projectile>>,
     mines: Query<Entity, Added<oz_sim::combat::Mine>>,
     mut equipment: ResMut<PickupModels>,
@@ -182,20 +158,6 @@ fn attach(
         art.spawn(&mut commands, entity, baked);
         let stride = content.enemies[enemy.kind as usize].radius * 0.3;
         commands.entity(entity).insert(Motion { last: transform.translation, stride, counter: enemy.attacks, ..default() });
-    }
-    for (entity, structure) in &structures {
-        if let Some(baked) = models.structures.get(structure.kind as usize) {
-            art.spawn(&mut commands, entity, baked);
-            commands.entity(entity).insert(Motion { counter: structure.shots, ..default() });
-        }
-    }
-    for (entity, station) in &stations {
-        if let Some(baked) = models.stations.get(station.kind as usize) {
-            art.spawn(&mut commands, entity, baked);
-        }
-    }
-    for (entity, node) in &ores {
-        art.spawn(&mut commands, entity, &models.ore[node.ore as usize]);
     }
     for (entity, look, team, owner) in shots.iter().map(|(e, s)| (e, s.look, s.team, s.owner)) {
         if look.is_air() {
@@ -309,14 +271,14 @@ fn spin_knives(time: Res<Time>, mut knives: Query<&mut Transform, With<SpinningK
     }
 }
 
-fn track_motion(time: Res<Time>, mut roots: Query<(&Transform, &mut Motion, Option<&Enemy>, Option<&Structure>)>) {
+fn track_motion(time: Res<Time>, mut roots: Query<(&Transform, &mut Motion, Option<&Enemy>)>) {
     let dt = time.delta_secs().max(1e-4);
-    for (transform, mut motion, enemy, structure) in &mut roots {
+    for (transform, mut motion, enemy) in &mut roots {
         let moved = (transform.translation - motion.last).xz().length();
         motion.last = transform.translation;
         motion.phase += moved / (motion.stride.max(0.05) * 9.0);
         motion.kick = (motion.kick - dt * 5.0).max(0.0);
-        let counter = enemy.map(|e| e.attacks).or(structure.map(|s| s.shots)).unwrap_or(0);
+        let counter = enemy.map_or(0, |e| e.attacks);
         if counter != motion.counter {
             motion.counter = counter;
             motion.kick = 1.0;
@@ -353,13 +315,5 @@ fn animate_parts(time: Res<Time>, roots: Query<&Motion>, mut parts: Query<(&Chil
             }
             Anim::None | Anim::Leg { .. } | Anim::Mag | Anim::Slide => {}
         }
-    }
-}
-
-/// Deposits visibly shrink as they are mined out.
-fn size_ore(mut ores: Query<(&OreNode, &mut Transform), Changed<OreNode>>) {
-    for (node, mut transform) in &mut ores {
-        let left = (node.amount / node.max.max(1e-3)).clamp(0.0, 1.0);
-        transform.scale = Vec3::splat(0.45 + 0.55 * left);
     }
 }

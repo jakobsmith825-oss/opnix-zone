@@ -2015,7 +2015,7 @@ fn one_private_lobby_can_play_horde_and_return_to_versus() {
     assert!(matches!(host.world().resource::<NetLink>(), NetLink::Host(link) if link.epoch == epoch), "editing settings reloaded the lobby");
     lobby(&mut host, LobbyAction::Start);
     pump(&mut host, &mut client, "the Horde match starts on both sides", |host, client| {
-        phase(host) == Phase::Night && phase(client) == Phase::Night
+        phase(host) == Phase::Waves && phase(client) == Phase::Waves
     });
     assert_eq!(rules_of(&host).recipe.layout, Layout::Blackfen);
     assert_eq!(rules_of(&client).recipe.layout, Layout::Blackfen);

@@ -12,9 +12,8 @@
 //! * [`player`] - input, first-person movement, health and respawn.
 //! * [`weapons`] - data-driven firing: hitscan, projectiles, beams, mods.
 //! * [`combat`] - hits, splash, projectiles and the spatial grid.
-//! * [`enemy`] - catalog-driven AI (melee, ranged, flyers).
-//! * [`structures`] - turrets, walls, drills and ore deposits.
-//! * [`orders`] - every purchase / build / upgrade is a validated [`state::PlayerCommand`].
+//! * [`enemy`] - the component every enemy of a horde has.
+//! * [`orders`] - whatever a player asks for is a validated [`state::PlayerCommand`].
 //! * [`lagcomp`] - host-side rewind so remote players hit what they saw.
 //! * [`nav`] - walkability grid and A* pathfinding for AI.
 //! * [`versus`] - lobby, teams, bot backfill, scoring and rematches.
@@ -47,7 +46,6 @@ pub mod revival;
 pub mod session;
 pub mod spawning;
 pub mod state;
-pub mod structures;
 pub mod versus;
 pub mod weapons;
 pub mod zombies;
@@ -60,14 +58,12 @@ pub mod prelude {
     pub use crate::enemy::{Enemy, spawn_enemy};
     pub use crate::net::{NetId, NetLink};
     pub use crate::player::{Arsenal, EYE, Health, Loadout, LocalPlayer, Mover, Player, PlayerInput, ReloadMode, buttons, flags, stance};
-    pub use crate::session::{Carry, Content, LocalObserver, Map, MatchEntity, MatchSetup, ModeDef, Modes, PendingMatch, Relaunch, Relaunched, Seat, Statics, Station, end_match};
+    pub use crate::session::{Carry, Content, LocalObserver, Map, MatchEntity, MatchSetup, ModeDef, Modes, PendingMatch, Relaunch, Relaunched, Seat, Statics, end_match};
     pub use crate::state::{CommandEvent, FxEvent, LobbyAction, MatchPhase, MatchState, NetRole, Phase, PlayerCommand, RosterEntry, Rules, SimRng};
-    pub use crate::structures::{OreNode, Structure};
     pub use crate::{SimPlugin, SimSet, authority, sim_dt};
     pub use oz_core::{
         arsenal::*,
         content::*,
-        economy::*,
         model::*,
         rng::Rng,
         synth::Sfx,
@@ -80,9 +76,9 @@ pub mod prelude {
 pub enum SimSet {
     /// Receive network traffic.
     Receive,
-    /// Authority: process player commands (purchases, builds).
+    /// Authority: process player commands (classes, parts, chat).
     Orders,
-    /// Authority: mode directors, AI, weapons, structures.
+    /// Authority: mode directors, AI, weapons.
     Logic,
     /// Authority: apply hits, deaths, rewards.
     Resolve,
@@ -159,9 +155,7 @@ impl Plugin for SimPlugin {
                     bots::drive_bots,
                     player::enforce_headroom,
                     weapons::fire_weapons,
-                    enemy::think,
-                    enemy::act,
-                    structures::run_structures,
+                    enemy::ailments,
                     killstreak::steer_strikes,
                     killstreak::steer_missiles,
                     combat::fly_projectiles,

@@ -6,9 +6,7 @@
 //!   position - movement is owner-authoritative so it feels instant) plus
 //!   [`PlayerCommand`]s for anything that changes shared state.
 //! * The host broadcasts quantised [`Snapshot`]s (17 bytes per entity) at
-//!   20 Hz, dropping to 10 Hz for very large battles. Slow-changing entities
-//!   (structures, ore) only travel in periodic "full" snapshots or when the
-//!   set changes.
+//!   20 Hz, dropping to 10 Hz for very large battles.
 //! * Every snapshot is stamped with the host's clock. Clients keep a
 //!   [`ServerClock`] and play remote entities back [`INTERPOLATION`] seconds
 //!   behind it from a small buffer, which is smooth even with jitter. Inputs
@@ -19,19 +17,18 @@
 //! * One-shot effects travel as [`FxEvent`] batches, so clients replay the
 //!   exact same tracers, explosions and sounds as the host.
 //!
-//! Clients spawn the same components the host has (`Enemy`, `Structure`,
+//! Clients spawn the same components the host has (`Enemy`, `Projectile`,
 //! ...), so the presentation layer does not know or care which side it is on.
 
 use crate::{
-    combat::{Projectile, Solid},
+    combat::Projectile,
     enemy::Enemy,
     player::{Arsenal, Health, LocalPlayer, Player, PlayerInput},
     session::{Carry, Content, LocalObserver, Map, MatchEntity, MatchSetup, PendingMatch, Seat, player_bundle},
     state::{CommandEvent, FxEvent, LobbyAction, MatchPhase, MatchState, NetRole, Phase, PlayerCommand, Rules},
-    structures::{OreNode, Structure},
 };
 use bevy::{platform::collections::HashMap, prelude::*};
-use oz_core::{content::ShotLook, economy::Ore};
+use oz_core::{content::ShotLook};
 use oz_net::{
     Client, ClientEvent, Host, HostEvent, PeerId,
     lan::{Beacon, PortStatus, open_port},
@@ -45,7 +42,7 @@ use std::{
     time::Duration,
 };
 
-pub const PROTOCOL: u32 = 33;
+pub const PROTOCOL: u32 = 34;
 /// How long the host remembers someone who dropped, so they can reconnect into the same seat.
 pub const REJOIN_WINDOW: f32 = 600.0;
 /// How far behind the host's clock clients play back remote entities.
@@ -57,7 +54,7 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(6);
 const HOST_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_EVERY: f32 = 1.0;
 const INPUT_RATE: f32 = 1.0 / 30.0;
-const FULL_SNAPSHOT_EVERY: f32 = 1.0;
+const NAMES_EVERY: f32 = 1.0;
 
 /// Stable identity of a replicated entity across machines.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -314,14 +311,8 @@ mod kind {
     pub const PLAYER: u8 = 0;
     pub const ENEMY: u8 = 1;
     pub const PROJECTILE: u8 = 2;
-    pub const STRUCTURE: u8 = 3;
-    pub const ORE: u8 = 4;
     /// Scavenge loot on the ground; sent every snapshot so a taken one vanishes at once.
     pub const PICKUP: u8 = 5;
-
-    pub fn is_static(kind: u8) -> bool {
-        kind == STRUCTURE || kind == ORE
-    }
 }
 
 /// 18 bytes on the wire.
@@ -372,8 +363,6 @@ pub struct Snapshot {
     pub time: f32,
     /// Which relaunch of the match this belongs to (see [`S2C::Welcome`]).
     pub epoch: u32,
-    /// Full snapshots also carry static entities and prune ones that vanished.
-    pub full: bool,
     pub state: MatchState,
     pub entities: Vec<EntState>,
 }
@@ -454,7 +443,8 @@ pub struct HostLink {
     observers: HashMap<PeerId, Seat>,
     observer_targets: HashMap<PeerId, u8>,
     send_timer: f32,
-    full_timer: f32,
+    /// Until everyone is told again who is watching.
+    names_timer: f32,
     /// The port players connect to.
     pub port: u16,
     /// Answers "who is hosting?" on the local network.
@@ -535,10 +525,10 @@ pub fn spectators_allowed(rules: &Rules) -> bool {
 }
 
 impl HostLink {
-    /// Send a full snapshot on the next frame.
+    /// Send a snapshot on the next frame.
     pub fn resend_soon(&mut self) {
         self.send_timer = 0.0;
-        self.full_timer = 0.0;
+        self.names_timer = 0.0;
     }
 
     pub fn router_status(&self) -> Option<PortStatus> {
@@ -586,7 +576,7 @@ pub struct ClientLink {
     /// Buttons pressed since the last input send, so short taps are never lost.
     latched: u8,
     /// Net id -> (local entity, static?).
-    entities: HashMap<u32, (Entity, bool)>,
+    entities: HashMap<u32, Entity>,
     /// The host's relaunch count this client is in step with.
     pub epoch: u32,
     /// The last [`Warp`] applied to our own player.
@@ -665,7 +655,7 @@ pub fn host_setup_with(rules: Rules, player_name: impl Into<String>, addr: &str,
         observers: HashMap::default(),
         observer_targets: HashMap::default(),
         send_timer: 0.0,
-        full_timer: 0.0,
+        names_timer: 0.0,
         port: bound.port(),
         beacon: if public { Beacon::bind() } else { None },
         router: public.then(|| open_port(bound.port())),
@@ -993,7 +983,7 @@ pub fn host_receive(
                     commands.entity(entity).insert(crate::lagcomp::ViewTime(now));
                     link.peers.insert(peer, orphan.id);
                     link.tokens.insert(peer, token);
-                    link.full_timer = 0.0;
+                    link.names_timer = 0.0;
                     let seat = Seat { id: orphan.id, name: player.name.clone(), team: player.team };
                     link.host.send(peer, &S2C::Welcome { seat, role, rules: rules.clone(), epoch: link.epoch });
                     fx.write(FxEvent::notice(format!("{} RECONNECTED", player.name)));
@@ -1036,7 +1026,7 @@ pub fn host_receive(
                     if token != 0 {
                         link.tokens.insert(peer, token);
                     }
-                    link.full_timer = 0.0;
+                    link.names_timer = 0.0;
                     link.host.send(peer, &S2C::Welcome { seat, role, rules: rules.clone(), epoch: link.epoch });
                     fx.write(FxEvent::notice(format!("{name} JOINED AS SPECTATOR")));
                     continue;
@@ -1059,7 +1049,7 @@ pub fn host_receive(
                 if token != 0 {
                     link.tokens.insert(peer, token);
                 }
-                link.full_timer = 0.0;
+                link.names_timer = 0.0;
                 link.host.send(peer, &S2C::Welcome { seat, role, rules: rules.clone(), epoch: link.epoch });
                 fx.write(FxEvent::notice(if back.is_some() { format!("{name} RECONNECTED") } else { format!("{name} JOINED") }));
             }
@@ -1184,17 +1174,12 @@ pub fn host_send(
     players: Query<(&NetId, &Player, &Transform, &Health, &Arsenal, &PlayerInput, &crate::player::Mover, Option<&Warp>)>,
     enemies: Query<(&NetId, &Enemy, &Transform, &Health)>,
     (shots, mines, drones, pickups): (Query<(&NetId, &Projectile, &Transform)>, Query<(&NetId, &crate::combat::Mine, &Transform)>, Query<(&NetId, &crate::killstreak::Aircraft, &Transform)>, Query<(&NetId, &crate::loot::Pickup, &Transform)>),
-    structures: Query<(&NetId, &Structure, &Transform, &Health)>,
-    ores: Query<(&NetId, &OreNode, &Transform)>,
-    changed: Query<(), Or<(Added<Structure>, Added<OreNode>)>>,
-    mut removed: RemovedComponents<Structure>,
     mut fx: MessageReader<FxEvent>,
 ) {
     let NetLink::Host(link) = &mut *link else {
         fx.clear();
         return;
     };
-    let statics_changed = !changed.is_empty() || removed.read().count() > 0;
     if link.peers.is_empty() && link.observers.is_empty() {
         fx.clear();
         return;
@@ -1229,19 +1214,15 @@ pub fn host_send(
     // Sending keeps to the wall clock: a paused match still keeps everyone connected.
     let dt = real.delta_secs().min(0.25);
     link.send_timer -= dt;
-    link.full_timer -= dt;
-    if statics_changed {
-        link.full_timer = 0.0;
+    if link.names_timer <= 0.0 {
+        link.names_timer = NAMES_EVERY;
     }
+    link.names_timer -= dt;
     if link.send_timer > 0.0 {
         return;
     }
     // Big battles halve the rate; interpolation on the client hides it.
     link.send_timer = if enemies.iter().len() > 400 { 0.1 } else { 0.05 };
-    let full = link.full_timer <= 0.0;
-    if full {
-        link.full_timer = FULL_SNAPSHOT_EVERY;
-    }
 
     let q = Quant::new(&rules);
     let mut entities = Vec::with_capacity(players.iter().len() + enemies.iter().len() + shots.iter().len());
@@ -1318,29 +1299,8 @@ pub fn host_send(
     for (id, _, transform) in &mines {
         entities.push(EntState { id: id.0, kind: kind::PROJECTILE, sub: ShotLook::Mine as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: 255, aux: 0, flags: 0, limbs: 0, extra: 0 });
     }
-    if full {
-        for (id, structure, transform, health) in &structures {
-            entities.push(EntState {
-                id: id.0,
-                kind: kind::STRUCTURE,
-                sub: structure.kind as u8,
-                pos: q.pack(transform.translation),
-                yaw: pack_yaw(transform.rotation),
-                pitch: 0,
-                hp: fraction(health),
-                aux: structure.shots,
-                flags: 0,
-                limbs: 0,
-                extra: 0,
-            });
-        }
-        for (id, node, transform) in &ores {
-            let left = ((node.amount / node.max.max(1.0)) * 255.0).ceil() as u8;
-            entities.push(EntState { id: id.0, kind: kind::ORE, sub: node.ore as u8, pos: q.pack(transform.translation), yaw: 0, pitch: 0, hp: left, aux: 0, flags: 0, limbs: 0, extra: 0 });
-        }
-    }
     let stamp = time.elapsed_secs();
-    link.host.broadcast_latest(&S2C::Snapshot(Snapshot { time: stamp, epoch: link.epoch, full, state: state.clone(), entities }));
+    link.host.broadcast_latest(&S2C::Snapshot(Snapshot { time: stamp, epoch: link.epoch, state: state.clone(), entities }));
 
     if state.phase != Phase::Lobby && spectators_allowed(&rules) {
         let team_only = rules.horde || rules.bomb && state.phase == Phase::Live;
@@ -1403,7 +1363,7 @@ pub(crate) fn sync_observers(mut net: ResMut<NetLink>, local: Option<Res<LocalOb
     if changed {
         list.0 = names.into_iter().map(str::to_owned).collect();
     }
-    if let NetLink::Host(host) = &mut *net && (changed || host.full_timer <= 0.0) && (!host.peers.is_empty() || !host.observers.is_empty()) {
+    if let NetLink::Host(host) = &mut *net && (changed || host.names_timer <= 0.0) && (!host.peers.is_empty() || !host.observers.is_empty()) {
         host.host.broadcast(&S2C::Observers { epoch: host.epoch, names: list.0.clone() });
     }
 }
@@ -1420,7 +1380,7 @@ pub fn client_receive(
     mut state: ResMut<MatchState>,
     mut commands: Commands,
     mut local: Query<(Entity, &mut Health, &mut Arsenal, &mut Player, &mut Transform, Option<&mut crate::player::Mover>), With<LocalPlayer>>,
-    mut remotes: Query<(&mut Remote, Option<&mut Health>, Option<&mut Enemy>, Option<&mut Structure>, Option<&mut OreNode>, Option<&mut PlayerInput>, Option<&mut Player>), Without<LocalPlayer>>,
+    mut remotes: Query<(&mut Remote, Option<&mut Health>, Option<&mut Enemy>, Option<&mut PlayerInput>, Option<&mut Player>), Without<LocalPlayer>>,
     mut fx: MessageWriter<FxEvent>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut pending: ResMut<PendingMatch>,
@@ -1509,8 +1469,8 @@ pub fn client_receive(
                         continue;
                     }
                     let (pos, yaw) = (q.unpack(e.pos), unpack_yaw(e.yaw));
-                    if let Some((entity, _)) = link.entities.get(&e.id) {
-                        let Ok((mut remote, health, enemy, structure, ore, input, player)) = remotes.get_mut(*entity) else {
+                    if let Some(entity) = link.entities.get(&e.id) {
+                        let Ok((mut remote, health, enemy, input, player)) = remotes.get_mut(*entity) else {
                             continue;
                         };
                         remote.push(snapshot.time, pos, yaw);
@@ -1522,12 +1482,6 @@ pub fn client_receive(
                             enemy.melee_progress = e.extra;
                             enemy.pose = e.flags;
                             enemy.limbs = e.limbs;
-                        }
-                        if let Some(mut structure) = structure {
-                            structure.shots = e.aux;
-                        }
-                        if let Some(mut ore) = ore {
-                            ore.amount = ore.max * e.hp as f32 / 255.0;
                         }
                         // Players' pose plays back with their position (see `smooth_remote`).
                         if input.is_some() {
@@ -1580,24 +1534,16 @@ pub fn client_receive(
                             };
                             commands.spawn((base, shot)).id()
                         }
-                        kind::STRUCTURE => {
-                            let Some(def) = content.structures.get(e.sub as usize) else {
-                                continue;
-                            };
-                            let mut structure = Structure::new(e.sub as u16, None);
-                            structure.shots = e.aux;
-                            commands.spawn((base, structure, Health { hp: def.hp * hp, max: def.hp }, Solid { half: crate::structures::oriented_half(def.half, yaw) })).id()
-                        }
                         kind::PICKUP => {
                             let packed = e.hp as u32 | (e.limbs as u32) << 8 | (e.flags as u32) << 16;
                             commands.spawn((base, crate::loot::Pickup { loot: crate::loot::decode(e.sub, e.aux, packed), life: None })).id()
                         }
-                        _ => commands.spawn((base, OreNode { ore: Ore::from_index(e.sub), amount: hp, max: 1.0 })).id(),
+                        _ => continue,
                     };
-                    link.entities.insert(e.id, (entity, kind::is_static(e.kind)));
+                    link.entities.insert(e.id, entity);
                 }
-                link.entities.retain(|id, (entity, is_static)| {
-                    let keep = seen.contains(id) || (*is_static && !snapshot.full);
+                link.entities.retain(|id, entity| {
+                    let keep = seen.contains(id);
                     if !keep {
                         commands.entity(*entity).try_despawn();
                     }

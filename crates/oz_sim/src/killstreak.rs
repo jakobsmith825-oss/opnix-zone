@@ -607,7 +607,7 @@ pub fn run_streaks(
     mut ids: ResMut<NetIds>,
     mut drones: Query<(Entity, &mut Drone, &mut Transform), (Without<Player>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
     mut sentries: Query<(Entity, &mut Sentry, &mut Transform), (Without<Player>, Without<Airstrike>, Without<Recon>, Without<Drone>)>,
-    mut players: Query<(&Transform, &mut Health, &mut Player, &PlayerInput), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Drone>, Without<Sentry>)>,
+    mut players: Query<(&Transform, &mut Health, &mut Player, &PlayerInput), (Without<crate::combat::Projectile>, Without<Drone>, Without<Sentry>)>,
     smokes: Query<(&Transform, &SmokeCloud), (Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
     mut fx: MessageWriter<FxEvent>,
 ) {

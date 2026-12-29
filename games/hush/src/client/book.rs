@@ -60,9 +60,11 @@ pub fn doll(s: &mut Sheet, v: &View) {
     let apart = ((h - TOP - FOOT - CELL) / (rows - 1)).min(56);
     let tall = apart * (rows - 2) + CELL;
     s.stand_at([left + CELL + GAP, TOP, figure, tall]);
+    // Up to the column beside the figure they share the width; one more stands outside of it.
     let across = (right - left) as f32 / 4.0;
+    let beyond = right + CELL + GAP;
     for (i, ((place, at), r)) in PLACES.iter().zip(&v.rows).enumerate() {
-        let (x, y) = (left + (at.0 * across) as i32, TOP + (rows - 1 - at.1 as i32) * apart);
+        let (x, y) = (if at.0 > 4.0 { beyond } else { left + (at.0 * across) as i32 }, TOP + (rows - 1 - at.1 as i32) * apart);
         let on = i == v.at;
         cell(&mut s.c, r, (x, y), on);
         if r.icon.is_none() && !r.off {
@@ -82,7 +84,7 @@ pub fn doll(s: &mut Sheet, v: &View) {
         s.c.text(left, y, 1, DIM, ["I", "II"][set]);
     }
 
-    let x = right + CELL + 22;
+    let x = beyond + CELL + 18;
     let wide = w - 26 - x;
     let mut y = TOP;
     for (i, (text, t)) in v.lines.iter().enumerate() {
@@ -97,12 +99,15 @@ pub fn doll(s: &mut Sheet, v: &View) {
         }
     }
     y += 6;
-    let columns = if wide > 200 { 2 } else { 1 };
+    let roomy = wide > 200;
+    let columns = if roomy { 2 } else { 1 };
     let each = (wide - (columns - 1) * 16) / columns;
-    for (i, g) in v.gauges.iter().enumerate() {
+    // On a small window what is under the hand matters more than how one is doing.
+    let gauges = if roomy || v.detail.is_empty() { &v.gauges[..] } else { &[] };
+    for (i, g) in gauges.iter().enumerate() {
         gauge(&mut s.c, g, x + (i as i32 % columns) * (each + 16), y + i as i32 / columns * 17, each);
     }
-    y += (v.gauges.len() as i32 + columns - 1) / columns * 17 + 4;
+    y += (gauges.len() as i32 + columns - 1) / columns * 17 + 4;
     s.c.rect(x, y, wide, 1, LINE);
     details(&mut s.c, x, y + 8, wide, v);
 }
@@ -113,6 +118,7 @@ fn hint_of(c: &mut Canvas, place: Place, (x, y): (i32, i32)) {
         Place::Hand(_) => "RIGHT",
         Place::Off(_) => "LEFT",
         Place::Worn(Slot::Gloves) => "HANDS",
+        Place::Worn(Slot::Shoulders) => "SHLDR",
         Place::Worn(_) => place.name(),
         Place::Charm(_) => "CHARM",
         Place::Ready => "",

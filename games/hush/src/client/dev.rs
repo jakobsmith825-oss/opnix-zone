@@ -1,9 +1,10 @@
 //! Pictures taken by script, for whoever works on the game. `HUSH_SHOW=<scene>` plays a
-//! scene and `OPNIX_SHOT=<file>` is where its picture goes; the game then closes.
+//! scene and `OPNIX_SHOT=<file>` is where its picture goes; the game then closes. With
+//! `HUSH_PHOTO=1` there is nothing in it but what is there.
 
 use super::Play;
 use crate::{
-    data::{arms::Weapon, foes::Kind, gear::{Slot, What}, story::Who},
+    data::{arms::Weapon, foes::Kind, gear::{Slot, What}, story::Who, suits::{PLACES, Suit}},
     sim::{Game, foe::{Act, State}, map::{CELL, Prop, Tile, ahead, toward}, menu::{Page, Tab}, save::Save},
 };
 use bevy::prelude::*;
@@ -11,6 +12,11 @@ use oz_input::hands::{Bind, Devices};
 
 fn scene() -> Option<String> {
     std::env::var("HUSH_SHOW").ok()
+}
+
+/// `HUSH_PHOTO=1`: a picture for the wall, or for the printed guide, and not of the game being played.
+pub fn photo() -> bool {
+    std::env::var_os("HUSH_PHOTO").is_some()
 }
 
 /// Someone who has been at it a while.
@@ -100,8 +106,21 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         }
         // `HUSH_OFF`: what the other hand holds: a weapon, a shield, or nothing.
         // `HUSH_ON=tier`: dressed in that from head to foot. `HUSH_DOES=trait`: what the weapon has on it.
+        // `HUSH_SUIT=NAME[:how well made, 0 to 4[:places left bare]]`: a whole suit of armour.
+        if let Ok(asked) = std::env::var("HUSH_SUIT") {
+            let mut asked = asked.split(':');
+            let name = asked.next().unwrap_or_default().to_uppercase();
+            let made: usize = asked.next().and_then(|n| n.parse().ok()).unwrap_or(3);
+            let bare = asked.next().unwrap_or_default().to_uppercase();
+            if let Some(suit) = Suit::ALL.into_iter().find(|s| s.facts().name.replace(' ', "").contains(&name)) {
+                for slot in PLACES.into_iter().filter(|s| !bare.split(',').any(|b| b == s.name())) {
+                    let id = save.gain(What::Piece(suit, slot), 3, vec![crate::data::gear::Trait(12); made.min(3)], (made == 4).then_some(81));
+                    save.wear(id);
+                }
+            }
+        }
         if let Some(tier) = std::env::var("HUSH_ON").ok().and_then(|t| t.parse().ok()) {
-            for slot in [Slot::Coat, Slot::Cap, Slot::Gloves, Slot::Boots] {
+            for slot in Slot::PLAIN {
                 let id = save.gain(What::Worn(slot), tier, Vec::new(), None);
                 save.wear(id);
             }
@@ -182,6 +201,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         }
         play.black = 0.0;
         play.still = name == "row";
+    }
+    if photo() && name == "row" && let Some(g) = &play.game && let Some(f) = g.foes.first() {
+        // The whole of them in the picture, and not what hangs above their heads.
+        let middle = f.kind.facts().tall * 0.52;
+        play.look.1 = (middle - super::eye::HIGH).atan2(f.at.distance(g.body.at));
+        eye.pitch = play.look.1;
     }
     if name == "stairs" {
         play.look.1 = if what == "UP" { 0.12 } else { -0.38 };
@@ -313,6 +338,15 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             g.open(tab(Tab::You));
             let at = what.parse().unwrap_or(0);
             g.pages.last_mut().expect("it was just opened").at = at;
+        }
+        "rack" => {
+            g.save.hang_up(0);
+            g.open(Page::Rack);
+        }
+        "face" => {
+            g.save.wardrobe.known = Suit::ALL.into_iter().flat_map(|s| PLACES.map(|p| (s, p))).collect();
+            g.open(Page::Face(PLACES[what.parse().unwrap_or(0) % PLACES.len()]));
+            g.pages.last_mut().expect("it was just opened").at = 9;
         }
         "fit" => g.open(Page::Fit(what.parse().unwrap_or(0))),
         "spells" => g.open(tab(Tab::Spells)),
@@ -466,7 +500,9 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             let kinds: Vec<Kind> = what.split('+').filter_map(|w| Kind::all().find(|k| k.facts().name.replace(' ', "") == w)).collect();
             let (at, yaw, level) = (g.body.at, g.body.yaw, g.level());
             g.foes.clear();
-            let far = kinds.iter().fold(2.6f32, |f, k| f.max(k.facts().tall * 1.35 + k.facts().wide));
+            // Close enough to fill the picture, if it is a portrait.
+            let (near, back) = if photo() { (1.5, 1.05) } else { (2.6, 1.35) };
+            let far = kinds.iter().fold(near, |f: f32, k| f.max(k.facts().tall * back + k.facts().wide));
             let total: f32 = kinds.iter().map(|k| k.facts().wide * 2.0 + 0.55).sum();
             let mut x = -total / 2.0;
             for k in kinds {

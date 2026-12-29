@@ -24,6 +24,7 @@ use crate::data::{
     riddles::RIDDLES,
     skills::{self, Branch, PER_BRANCH, SKILLS},
     story::{self, Act, Ending, Who},
+    suits::Suit,
 };
 use oz_core::rng::Rng;
 
@@ -124,6 +125,10 @@ pub enum Page {
     Hold(u32),
     /// What would go in one of the places on oneself ([`super::doll::PLACES`]).
     Fit(usize),
+    /// Whole outfits, and what is done to all of what is worn at once.
+    Rack,
+    /// How one place is to look, whatever is on it.
+    Face(Slot),
     /// What of one's own another is to have.
     Give(u8),
     /// The table between two who trade.
@@ -199,6 +204,7 @@ pub enum Icon {
     Use(Use),
     Spell(Spell),
     Held(Held),
+    Piece(Suit, Slot),
 }
 
 /// How a knob of the mirror is drawn.
@@ -280,6 +286,8 @@ pub struct View {
     pub lines: Vec<(String, Tone)>,
     /// What the figure is to have on to be looked at.
     pub trying: Option<(super::doll::Place, u32)>,
+    /// How a place is to be made to look, to be looked at.
+    pub looking: Option<(Slot, super::wardrobe::Shown)>,
     /// What the buttons do: (A) (B) (X) are named for whatever is in the hand.
     pub hint: String,
 }
@@ -311,6 +319,7 @@ pub fn icon_of(t: &Thing) -> Icon {
         What::Worn(s) => Icon::Worn(s),
         What::Charm(c) => Icon::Charm(c),
         What::Held(h) => Icon::Held(h),
+        What::Piece(suit, slot) => Icon::Piece(suit, slot),
     }
 }
 
@@ -329,7 +338,7 @@ fn instead(save: &Save, what: What) -> Option<&Thing> {
     match what {
         What::Arm(_) => save.arm(),
         What::Worn(Slot::Shield) | What::Held(_) => save.other(),
-        What::Worn(slot) => save.worn[slot as usize].and_then(|id| save.thing(id)),
+        What::Worn(slot) | What::Piece(_, slot) => save.worn[slot as usize].and_then(|id| save.thing(id)),
         What::Charm(_) => None,
     }
 }
@@ -340,7 +349,7 @@ fn better(save: &Save, t: &Thing) -> i8 {
     let Some(on) = instead(save, t.what).filter(|on| on.id != t.id && !save.is_on(t.id)) else { return 0 };
     let (new, old) = match (t.what, on.what) {
         (What::Arm(_), What::Arm(_)) => (t.pace(), on.pace()),
-        (a, b) if a == b => (4.0 + t.strength() + f32::from(t.rarity()) * 0.4, 4.0 + on.strength() + f32::from(on.rarity()) * 0.4),
+        (a, b) if a == b || a.slot().is_some() => (4.0 + t.strength() + f32::from(t.rarity()) * 0.4, 4.0 + on.strength() + f32::from(on.rarity()) * 0.4),
         _ => return 0,
     };
     if new > old * 1.03 { 1 } else if new < old * 0.97 { -1 } else { 0 }
@@ -533,11 +542,11 @@ impl Game {
     fn cards(&self, tab: Tab) -> Vec<u32> {
         let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| match t.what {
             What::Arm(_) | What::Held(_) | What::Worn(Slot::Shield) => tab == Tab::Arms,
-            What::Worn(_) => tab == Tab::Worn,
+            What::Worn(_) | What::Piece(..) => tab == Tab::Worn,
             What::Charm(_) => tab == Tab::Charms,
         }).collect();
         // What is on first, then by kind, then the best of each.
-        all.sort_by_key(|t| (!self.save.is_on(t.id), match t.what { What::Worn(Slot::Shield) => 1, What::Held(_) => 2, What::Worn(s) => s as u8, _ => 0 }, std::cmp::Reverse((t.strength() * 100.0) as i32), t.id));
+        all.sort_by_key(|t| (!self.save.is_on(t.id), match t.what { What::Worn(Slot::Shield) => 1, What::Held(_) => 2, What::Worn(s) | What::Piece(_, s) => s as u8, _ => 0 }, std::cmp::Reverse((t.strength() * 100.0) as i32), t.id));
         all.iter().map(|t| t.id).collect()
     }
 
@@ -647,10 +656,14 @@ impl Game {
             What::Worn(Slot::Shield) | What::Held(_) => {
                 out.push(("FOR THE OTHER HAND".into(), Tone::Gold));
             }
-            What::Worn(_) | What::Charm(_) => {}
+            What::Worn(slot) | What::Piece(_, slot) => out.push((format!("{}, {}", slot.name(), t.what.weight().map_or("", |w| w.name())), Tone::Gold)),
+            What::Charm(_) => {}
         }
         for (perk, amount) in t.perks() {
             out.push((perk.text(amount), if perk.is_rule() { Tone::Gold } else if amount < 0 { Tone::Bad } else { Tone::Good }));
+        }
+        if let What::Piece(suit, _) = t.what {
+            out.extend(super::wardrobe::together_lines(suit, self.save.pieces_of(suit)));
         }
         if !t.about().is_empty() {
             out.push((t.about().into(), Tone::Dim));
@@ -792,6 +805,8 @@ impl Game {
                 v.hint = "(A) PUT IT THERE   (B) BACK".into();
             }
             Page::Fit(place) => self.view_fit(*place, open.at, &mut v),
+            Page::Rack => self.view_rack(open.at, &mut v),
+            Page::Face(slot) => self.view_face(*slot, open.at, &mut v),
             Page::Rope => {
                 v.title = "THE STAIR".into();
                 v.text = "THE ROPE GOES AS FAR AS THE LAST GUARDIAN YOU BEAT.".into();
@@ -1519,6 +1534,8 @@ impl Game {
                 self.sound(Snd::Accept);
             }
             Page::Fit(place) if !alt => self.choose_fit(place, at),
+            Page::Rack if !alt => self.choose_peg(at),
+            Page::Face(slot) if !alt => self.choose_face(slot, at),
             Page::Hold(id) if !alt => {
                 let Some((_, to)) = self.hold_rows(id).into_iter().nth(at) else { return };
                 let done = match to {
@@ -1554,7 +1571,7 @@ impl Game {
     fn set_name(&self, set: usize) -> String {
         let short = |id: Option<u32>| id.and_then(|id| self.save.thing(id)).map(|t| match t.what {
             What::Arm(w) => w.facts().name,
-            What::Worn(_) => "SHIELD",
+            What::Worn(_) | What::Piece(..) => "SHIELD",
             What::Held(h) => h.name(),
             What::Charm(_) => "",
         });
@@ -1728,7 +1745,8 @@ impl Game {
 
     fn choose_in_book(&mut self, tab: Tab, at: usize, alt: bool) {
         match tab {
-            Tab::You if !alt => self.open_place(at),
+            Tab::You if alt => self.open_look(at),
+            Tab::You => self.open_place(at),
             Tab::Arms | Tab::Worn | Tab::Charms => {
                 let Some(id) = self.cards(tab).get(at).copied() else { return };
                 if alt {

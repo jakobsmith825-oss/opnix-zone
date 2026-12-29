@@ -456,16 +456,7 @@ fn spawn_effects(
                 fx.burst(*at, (8.0 * big) as usize, &[gibs, Paint::Dark, Paint::Glow], 4.0 + big, 0.14 * big, 0.7);
                 sounds.write(PlaySfx::new(Sfx::EnemyDeath, Some(*at)));
             }
-            FxEvent::StructureLost { at } => {
-                fx.burst(*at, 18, &[Paint::Metal, Paint::Dark, Paint::Glow], 6.0, 0.2, 0.9);
-                sounds.write(PlaySfx::new(Sfx::Explosion, Some(*at)));
-            }
             FxEvent::Arc { from, to } => fx.streak(*from, *to, 0.05, Paint::Blue, 0.09),
-            FxEvent::Mined { at, ore } => {
-                let paint = [Paint::Iron, Paint::Copper, Paint::Aether][(*ore as usize).min(2)];
-                fx.burst(*at, 3, &[paint, Paint::Spark], 2.5, 0.09, 0.5);
-                sounds.write(PlaySfx::new(Sfx::OreGet, Some(*at)));
-            }
             FxEvent::HitMarker { player, kill, head } if *player == me => {
                 view.hit = if *head { 0.22 } else { 0.14 };
                 view.kill = *kill;
@@ -516,7 +507,7 @@ pub(crate) fn hit_weight(strength: u8) -> f32 {
 /// Now and then something out in the dark calls to the others.
 fn night_calls(time: Res<Time>, state: Res<MatchState>, enemies: Query<&Transform, With<Enemy>>, mut sounds: MessageWriter<PlaySfx>, mut wait: Local<f32>, mut pick: Local<u32>) {
     *wait -= time.delta_secs();
-    if *wait > 0.0 || state.phase != Phase::Night {
+    if *wait > 0.0 || state.phase != Phase::Waves {
         return;
     }
     *pick = pick.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);

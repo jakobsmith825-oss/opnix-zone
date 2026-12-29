@@ -980,7 +980,7 @@ fn director(
                     continue;
                 }
                 let Some(mut bot) = bot else { continue };
-                crate::player::respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+                crate::player::respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
                 health.max = hostile_health(round);
                 health.hp = health.max;
                 // From the side of the city away from the squad.

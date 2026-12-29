@@ -35,7 +35,7 @@ pub use themes::Theme;
 pub use zombie_maps::{CHALK_FRAME, SILL as HORDE_SILL, HordeDoor, HordeLayout, HordeMachine, HordeTrap, HordeWindow, HordeZone, WallBuy, chalk_fit, perk_id, EVERY_LEVEL};
 use shapes::{Furnish, Plan, Roof};
 
-use crate::{collide::{Aabb, Ramp, StaticWorld}, economy::Ore, material::Material, model::{Hull, Paint, Part}, noise, rng::Rng};
+use crate::{collide::{Aabb, Ramp, StaticWorld}, material::Material, model::{Hull, Paint, Part}, noise, rng::Rng};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
@@ -652,13 +652,6 @@ pub struct Ladder {
     pub out: Vec2,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Deposit {
-    pub pos: Vec3,
-    pub ore: Ore,
-    pub amount: f32,
-}
-
 /// A static environmental light placed by a map.
 #[derive(Clone, Copy, Debug)]
 pub struct MapLight {
@@ -733,7 +726,6 @@ pub struct World {
     /// flowers, lamps, signs: anything too thin or small to collide with or hide behind. Any
     /// primitive at any angle, merged into the static meshes like the blocks.
     pub dressing: Vec<Part>,
-    pub deposits: Vec<Deposit>,
     /// Offshore points around the home island where sea creatures surface.
     pub landings: Vec<Vec2>,
     /// Where the objective (beacon core, flag, payload...) sits.
@@ -849,7 +841,6 @@ impl World {
             blocks: Vec::new(),
             roofs: Vec::new(),
             ramps: Vec::new(),
-            deposits: Vec::new(),
             landings: Vec::new(),
             core: Vec2::ZERO,
             spawn: Vec2::new(0.0, 6.0),
@@ -1137,33 +1128,14 @@ impl World {
         let look = self.recipe.biome.look();
         let clear_of_base = |p: Vec2| p.length() > BASE_RADIUS + 3.0;
 
-        // Ore: iron near home, copper further out, aether only on the islets.
         let home = self.islands[0];
-        for i in 0..9 {
-            let ore = if i < 6 { Ore::Iron } else { Ore::Copper };
-            self.place_deposit(rng, home, if ore == Ore::Iron { (19.0, 34.0) } else { (30.0, 40.0) }, ore);
-        }
-        for index in 1..self.islands.len() {
-            let island = self.islands[index];
-            for i in 0..4 {
-                let ore = match (index + i) % 4 {
-                    0 => Ore::Iron,
-                    1 | 2 => Ore::Copper,
-                    _ => Ore::Aether,
-                };
-                self.place_deposit(rng, island, (2.0, island.radius * 0.6), ore);
-            }
-            self.place_deposit(rng, island, (0.0, 4.0), Ore::Aether);
-        }
-
         let islands = self.islands.clone();
         let place = |world: &mut World, rng: &mut Rng, kind: PropKind, count: usize, min_height: f32, scale: (f32, f32)| {
             for _ in 0..count {
                 let island = islands[if rng.chance(0.55) { 0 } else { rng.below(islands.len()) }];
                 let p = island.center + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(0.0, island.radius * 0.93);
                 let y = world.height(p.x, p.y);
-                let crowded = world.deposits.iter().any(|d| Vec2::new(d.pos.x, d.pos.z).distance(p) < 3.5);
-                if y < min_height || !clear_of_base(p) || crowded || (p.x.abs() < 4.0 && p.y > 0.0 && p.y < 30.0) {
+                if y < min_height || !clear_of_base(p) || (p.x.abs() < 4.0 && p.y > 0.0 && p.y < 30.0) {
                     continue;
                 }
                 world.props.push(Prop { kind, pos: Vec3::new(p.x, y, p.y), yaw: rng.range(0.0, TAU), scale: rng.range(scale.0, scale.1) });
@@ -2208,23 +2180,6 @@ impl World {
         self.decor(Aabb::new(Vec3::new(c.x, g + 0.915, c.y), Vec3::new(0.9, 0.02, 0.9)), Paint::Blue);
     }
 
-    fn place_deposit(&mut self, rng: &mut Rng, island: Island, band: (f32, f32), ore: Ore) {
-        for _ in 0..40 {
-            let p = island.center + Vec2::from_angle(rng.range(0.0, TAU)) * rng.range(band.0, band.1);
-            let y = self.height(p.x, p.y);
-            let spaced = self.deposits.iter().all(|d| Vec2::new(d.pos.x, d.pos.z).distance(p) > 7.0);
-            if y > 0.45 && spaced {
-                let amount = match ore {
-                    Ore::Iron => 420.0,
-                    Ore::Copper => 320.0,
-                    Ore::Aether => 200.0,
-                } * rng.range(0.8, 1.3);
-                self.deposits.push(Deposit { pos: Vec3::new(p.x, y, p.y), ore, amount });
-                return;
-            }
-        }
-    }
-
     /// Number of terrain chunks along one axis for a given chunk size (in cells).
     pub fn chunks_per_side(&self, chunk_cells: usize) -> usize {
         (self.side - 1).div_ceil(chunk_cells)
@@ -2361,9 +2316,7 @@ mod tests {
     fn generation_is_deterministic() {
         let (a, b) = (world(), world());
         assert_eq!(a.heights, b.heights);
-        assert_eq!(a.deposits.len(), b.deposits.len());
-        assert!(a.deposits.len() >= 20, "expected plenty of ore, got {}", a.deposits.len());
-        assert!(a.deposits.iter().any(|d| d.ore == Ore::Aether));
+        assert_eq!(a.props.len(), b.props.len());
     }
 
     #[test]

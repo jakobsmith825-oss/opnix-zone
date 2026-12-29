@@ -560,9 +560,8 @@ pub fn run_objectives(
                     last_winner: state.obj.last_winner,
                     ..default()
                 };
-                let snapshot = state.clone();
                 for (mut player, mut health, mut transform, mut arsenal, mut input) in &mut players {
-                    respawn(&content, &map, &rules, &snapshot, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
+                    respawn(&content, &map, &rules, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
                     player.protect = 1.5;
                     player.streak = 0;
                     let line = if player.team == attackers { "ATTACK  -  PLANT THE BOMB AT A OR B" } else { "DEFEND  -  PROTECT SITES A AND B" };

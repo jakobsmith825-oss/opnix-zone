@@ -1783,7 +1783,7 @@ pub(super) fn gallery(
         spawned[slot] = now;
         let at = centre(slot);
         let facing = Quat::from_rotation_y(f32::atan2(forward.x, forward.z));
-        commands.spawn((MatchEntity, ids.next(), Gallery { slot, centre: at, born: now }, Enemy { kind, think: f32::MAX, ..default() }, Health::full(1.0e6), Transform::from_translation(at).with_rotation(facing)));
+        commands.spawn((MatchEntity, ids.next(), Gallery { slot, centre: at, born: now }, Enemy { kind, ..default() }, Health::full(1.0e6), Transform::from_translation(at).with_rotation(facing)));
     }
     for (entity, g, mut transform, mut enemy, mut health, rig) in &mut puppets {
         let show = slots.get(g.slot).map_or(0, |s| s.1);

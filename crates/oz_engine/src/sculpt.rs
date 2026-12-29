@@ -108,6 +108,19 @@ pub struct Shape {
     seed: f32,
 }
 
+/// How a [`Shape::mantle`] falls.
+#[derive(Clone, Copy, Debug)]
+pub struct Fall {
+    /// Metres from the line it hangs from to its foot.
+    pub drop: f32,
+    /// Metres its foot is behind that line.
+    pub back: f32,
+    /// How much wider it is at the foot, for each metre it falls.
+    pub flare: f32,
+    /// How much of its length is torn off here and there, 0 to 1.
+    pub tear: f32,
+}
+
 impl Shape {
     pub fn bake(&self, meshes: &mut Assets<Mesh>) -> Baked {
         Baked { lit: self.lit.mesh().map(|m| meshes.add(m)), unlit: self.glow.mesh().map(|m| meshes.add(m)), ..Baked::default() }
@@ -308,6 +321,40 @@ impl Shape {
                 let p = [place(i, j), place(i + 1, j), place(i, j + 1), place(i + 1, j + 1)];
                 let [a, b, c, d] = p;
                 let [ca, cb, cc, cd] = p.map(|p| worn(stain, p, seed));
+                self.lit.face([a, c, b], [ca, cc, cb]);
+                self.lit.face([b, c, d], [cb, cc, cd]);
+                self.lit.face([a, b, c], [ca * 0.6, cb * 0.6, cc * 0.6]);
+                self.lit.face([b, d, c], [cb * 0.6, cd * 0.6, cc * 0.6]);
+            }
+        }
+        self
+    }
+
+    /// Cloth that hangs from a line across the back and widens as it goes, in folds: a cape.
+    pub fn mantle(&mut self, line: &[Vec3], fall: Fall, stain: Stain) -> &mut Self {
+        const ROWS: usize = 12;
+        /// Folds along it, and how deep they are at the foot, in metres.
+        const FOLDS: f32 = 6.0;
+        const DEEP: f32 = 0.050;
+        const FINER: usize = 3;
+        let seed = self.seed();
+        let fine: Vec<Vec3> = line.windows(2).flat_map(|w| (0..FINER).map(|k| w[0].lerp(w[1], k as f32 / FINER as f32))).chain(line.last().copied()).collect();
+        let last = (fine.len() - 1) as f32;
+        let place = |n: usize, j: usize| {
+            let p = fine[n];
+            let gone = fall.tear * (0.5 + 0.5 * noise(v(n as f32 * 0.9, seed, 0.0))).powf(1.4) + if n % 3 == 0 { fall.tear * 0.25 } else { 0.0 };
+            let t = j as f32 / ROWS as f32 * (1.0 - gone).max(0.05);
+            let along = n as f32 / last;
+            let fold = (along * FOLDS * std::f32::consts::TAU).sin() * DEEP * t.sqrt();
+            // Close to the back as far as the belt, then away.
+            let out = fall.back * t.powf(1.4) * (0.45 + 0.55 * (along * std::f32::consts::PI).sin());
+            v(p.x * (1.0 + fall.flare * t * fall.drop), p.y - fall.drop * t, p.z + out + fold)
+        };
+        for n in 0..fine.len() - 1 {
+            for j in 0..ROWS {
+                let [a, b, c, d] = [place(n, j), place(n + 1, j), place(n, j + 1), place(n + 1, j + 1)];
+                let ink = |p: Vec3, j: usize| worn(stain, p, seed) * (1.0 - 0.45 * j as f32 / ROWS as f32);
+                let (ca, cb, cc, cd) = (ink(a, j), ink(b, j), ink(c, j + 1), ink(d, j + 1));
                 self.lit.face([a, c, b], [ca, cc, cb]);
                 self.lit.face([b, c, d], [cb, cc, cd]);
                 self.lit.face([a, b, c], [ca * 0.6, cb * 0.6, cc * 0.6]);

@@ -22,7 +22,7 @@ use super::{
 };
 use crate::data::{
     foes::Kind,
-    gear::{Trait, What},
+    gear::{Slot, Trait, What},
     magic::Spell,
 };
 use glam::{IVec2, Vec2};
@@ -63,13 +63,15 @@ pub struct Look {
     pub people: u8,
     pub calling: u8,
     pub level: u32,
-    /// What is in the hand and what is worn: kind, tier, and its name if it has one.
+    /// What is in the hand: kind, tier, and its name if it has one. What is worn, as it is shown.
     pub hand: Option<(What, u8, Option<u8>)>,
-    pub worn: Vec<(What, u8, Option<u8>)>,
+    pub worn: Vec<super::wardrobe::Seen>,
     pub off: Option<(What, u8, Option<u8>)>,
     /// What the thing in hand does to what it hits, to be seen on it.
     pub traits: Vec<Trait>,
     pub looks: crate::data::looks::Looks,
+    /// Which of the dyes their cloth has been in.
+    pub dye: u8,
 }
 
 /// A guest's own body, told thirty times a second. Only the newest matters.
@@ -369,25 +371,26 @@ impl Shown {
 
 impl Look {
     pub fn of(save: &Save) -> Self {
-        let thing = |id: &Option<u32>| id.and_then(|id| save.thing(id)).map(|t| (t.what, t.tier, t.named));
-        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.worn.iter().filter_map(thing).collect(), off: save.other().map(|t| (t.what, t.tier, t.named)), traits: save.arm().map_or_else(Vec::new, |t| t.traits.clone()), looks: save.looks }
+        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.dressed().worn.into_iter().flatten().collect(), dye: save.wardrobe.dye, off: save.other().map(|t| (t.what, t.tier, t.named)), traits: save.arm().map_or_else(Vec::new, |t| t.traits.clone()), looks: save.looks }
     }
 
     /// Enough of a delver to be drawn and to stand among the others.
     fn save(&self) -> Save {
         let mut save = Save::new(&self.name, self.people, self.calling, 1);
-        (save.level, save.looks) = (self.level, self.looks);
+        (save.level, save.looks, save.wardrobe.dye) = (self.level, self.looks, self.dye);
         save.pack.clear();
-        (save.hands, save.off, save.hand, save.worn, save.charms) = ([None; 2], [None; 2], 0, [None; 5], [None; 3]);
+        (save.hands, save.off, save.hand, save.worn, save.charms) = ([None; 2], [None; 2], 0, [None; Slot::COUNT], [None; 3]);
         if let Some((what, tier, named)) = self.hand {
             save.hands[0] = Some(save.gain(what, tier, self.traits.clone(), named));
         }
         if let Some((what, tier, named)) = self.off {
             save.off[0] = Some(save.gain(what, tier, Vec::new(), named));
         }
-        for (what, tier, named) in &self.worn {
-            if let What::Worn(slot) = what {
-                save.worn[*slot as usize] = Some(save.gain(*what, *tier, Vec::new(), *named));
+        for seen in &self.worn {
+            if let Some(slot) = seen.what.slot() {
+                // As many traits as make it look that well made; which they are nobody sees.
+                let traits = if seen.named.is_some() { Vec::new() } else { vec![Trait(0); usize::from(seen.quality as u8)] };
+                save.worn[slot as usize] = Some(save.gain(seen.what, seen.tier, traits, seen.named));
             }
         }
         save

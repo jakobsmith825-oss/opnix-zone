@@ -773,12 +773,28 @@ Something finished: what takes the light, and what gives it.
 * `pub fn blade(&mut self, path: &[(f32, f32, f32, f32)], stain: Stain, nicks: f32) -> &mut Self` - A blade along -z, its edges up and down: at each place how far each edge is from the middle, and how thick it is there. `nicks`: how hard a life it has had.
 * `pub fn rag(&mut self, top: &[Vec3], drop: Vec3, tear: f32, stain: Stain) -> &mut Self` - Cloth hung from a line of places, falling along `drop`, torn at the hem. `tear` is how much of its length may be gone.
 * `pub fn sheet(&mut self, top: &[Vec3], foot: &[Vec3], stain: Stain) -> &mut Self` - Cloth stretched between two lines of as many points.
+* `pub fn mantle(&mut self, line: &[Vec3], fall: Fall, stain: Stain) -> &mut Self` - Cloth that hangs from a line across the back and widens as it goes, in folds: a cape.
 * `pub fn skirt(&mut self, at: Vec3, wide: f32, deep: f32, drop: Vec3, flare: f32, tear: f32, stain: Stain) -> &mut Self` - Cloth hung from a ring.
 * `pub fn chain(&mut self, a: Vec3, b: Vec3, sag: f32, stain: Stain) -> &mut Self` - Links from one place to another, hanging a little.
 * `pub fn rivet(&mut self, at: Vec3, stain: Stain) -> &mut Self` - The head of a rivet, standing out toward -z.
 * `pub fn eye(&mut self, at: Vec3, r: f32, white: Stain, pupil: Stain, hex: u32) -> &mut Self` - An eye with a lid round it, and something burning low in the middle.
 * `pub fn ember(&mut self, at: Vec3, size: f32, hex: u32) -> &mut Self` - A small light with no shape to speak of.
 * `pub fn flame(&mut self, at: Vec3, tall: f32) -> &mut Self` - A flame standing on a wick.
+
+```rust
+pub struct Fall {
+    /// Metres from the line it hangs from to its foot.
+    pub drop: f32,
+    /// Metres its foot is behind that line.
+    pub back: f32,
+    /// How much wider it is at the foot, for each metre it falls.
+    pub flare: f32,
+    /// How much of its length is torn off here and there, 0 to 1.
+    pub tear: f32,
+}
+```
+
+How a [`Shape::mantle`] falls.
 
 ```rust
 pub struct Clay { /* private fields */ }

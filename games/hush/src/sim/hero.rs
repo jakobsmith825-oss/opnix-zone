@@ -1321,7 +1321,8 @@ impl Game {
     fn not_yet(&mut self) {
         if self.body.life <= 0.0 && self.sum.has(Perk::SecondWind) && self.save.second_wind {
             self.save.second_wind = false;
-            self.body.life = 1.0;
+            // The fire is out as well, or it would only take what is given back.
+            (self.body.life, self.body.burning) = (1.0, 0.0);
             self.body.ward = self.body.max_life * 0.3;
             self.crawl = 0.8;
             self.fx.push(Fx::Banner("NOT YET".into(), "SOMETHING IN YOU WOULD NOT LIE DOWN.".into()));

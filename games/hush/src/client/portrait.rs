@@ -131,6 +131,8 @@ pub fn sit(
     if let Ok(world) = world.single() {
         *retro = world.clone();
         (retro.shadows, retro.highlights) = (Vec3::ONE, Vec3::ONE);
+        // However badly the evening is going, it is not going badly in the mirror.
+        (retro.edge_a, retro.aberration) = (0.0, 0.0);
     }
 
     // It turns by itself, and can be turned: with the other stick, or by dragging.
@@ -166,9 +168,13 @@ pub fn sit(
     want.set(CHEST, -0.03 + breath * 0.022, 0.0, 0.0);
     want.set(NECK, 0.03, 0.0, 0.0);
     want.set(HEAD, 0.03 + (now * 0.43).sin() * 0.03, (now * 0.37).sin() * 0.10 * (1.0 - p.near), 0.0);
-    // What is held is held out to be seen.
-    want.arm(0, if fit.off.is_none() { 0.55 } else { 0.42 } + breath * 0.02, 0.0, -0.20, 0.85, 0.0);
-    want.arm(1, 0.38 + breath * 0.02, 0.0, 0.24, 1.05, 0.0);
+    // What is held is held out to the sides, so that what is worn can be seen.
+    if fit.off.is_none() {
+        want.arm(0, 0.55 + breath * 0.02, 0.0, -0.20, 0.85, 0.0);
+    } else {
+        want.arm(0, 0.10 + breath * 0.02, 0.35, -0.42, 1.10, 0.0);
+    }
+    want.arm(1, 0.12 + breath * 0.02, -0.30, 0.40, 0.95, -0.55);
     want.leg(0, 0.02, 0.05, -0.07);
     want.leg(1, 0.05, 0.10, 0.09);
     want.set(HEM, (now * 1.1).sin() * 0.03, 0.0, 0.0);

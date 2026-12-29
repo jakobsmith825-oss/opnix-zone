@@ -16,6 +16,7 @@ pub mod menu;
 pub mod save;
 pub mod town;
 pub mod trade;
+pub mod wardrobe;
 pub mod works;
 pub mod world;
 

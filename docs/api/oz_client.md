@@ -876,7 +876,7 @@ pub struct FxPlugin;
 The gunsmith: customise a weapon slot by slot while it turns on the
 showroom stage. Hovering (or focusing with a pad) any part previews it on
 the 3D model and in the stat bars before you commit; picking it sends an
-ordinary `EquipPart` command, so the host still validates and charges.
+ordinary `EquipPart` command, so the host still validates.
 
 ```rust
 pub const BARS: [&str; 8];
@@ -911,8 +911,6 @@ pub fn build_gunsmith(
     screen: Res<Screen>,
     controls: Res<crate::input::Controls>,
     content: Option<Res<Content>>,
-    rules: Option<Res<Rules>>,
-    state: Option<Res<MatchState>>,
     players: Query<&Arsenal, With<LocalPlayer>>,
 )
 ```
@@ -1093,7 +1091,6 @@ pub const GIVE_UP_SECONDS: f32 = 2.0;
 pub enum UseTarget {
     None,
     Door(usize),
-    Station(Entity),
     Horde(Interact),
     Reforge,
     ModBench,
@@ -1123,10 +1120,8 @@ pub fn find(
     mates: Query<(&Player, &Transform), Without<LocalPlayer>>,
     items: Query<(Entity, &Transform, &Pickup, Option<&oz_sim::net::NetId>)>,
     door: Res<DoorPrompt>,
-    station: Res<Nearby>,
     horde: Option<Res<Prompt>>,
     content: Res<Content>,
-    placing: Res<crate::stations::Placement>,
     cam: Res<crate::killcam::KillCam>,
     map: Res<Map>,
     statics: Res<Statics>,
@@ -2046,62 +2041,6 @@ Close enough to hide the far walls and make windows loom, never so close it hide
 in reach.
 
 
-## `oz_client::stations`
-
-Walk-up stations and build placement.
-
-Stand next to a station, press interact, and a window opens. The window is
-generated from the catalog: each [`StationPage`] kind knows how to list
-its wares, and every button simply sends a `PlayerCommand` to the
-authority. Works identically offline, as host, and as a remote client.
-
-```rust
-pub struct Nearby(pub Option<(Entity, u16)>);
-```
-
-The station the local player can currently use, as (entity, kind).
-
-```rust
-pub struct Placement {
-    pub kind: Option<u16>,
-    /// True for the frame placement was cancelled, so the same key does not also pause.
-    pub just_closed: bool,
-    // and private fields
-}
-```
-
-Build mode: a structure ghost follows the crosshair until placed or cancelled.
-
-```rust
-pub struct Bench { /* private fields */ }
-```
-
-Which weapon the attachment and mod pages are showing.
-
-```rust
-pub struct StationInput;
-```
-
-Label for station input; the gunsmith runs after it so one click is handled once.
-
-```rust
-pub struct StationsPlugin;
-```
-
-```rust
-pub fn build_station(
-    mut commands: Commands,
-    dirty: Res<UiDirty>,
-    screen: Res<Screen>,
-    controls: Res<Controls>,
-    content: Option<Res<Content>>,
-    state: Option<Res<MatchState>>,
-    mut bench: ResMut<Bench>,
-    players: Query<&Arsenal, With<LocalPlayer>>,
-)
-```
-
-
 ## `oz_client::theater`
 
 Isolated, disk-backed presentation of an authoritative match archive.
@@ -2256,7 +2195,6 @@ pub enum Screen {
     Controls,
     None,
     Pause,
-    Station { kind: u16, page: usize },
     Reforge,
     /// Horde: the mod bench (fit and level up mods on the gun in hand).
     ModBench,
@@ -2283,7 +2221,6 @@ Which full-screen UI is open. `None` means "playing".
 ```rust
 pub enum Back {
     Loadout,
-    Station { kind: u16, page: usize },
 }
 ```
 
@@ -2364,7 +2301,6 @@ pub enum Act {
     /// Pause menu: destroy your own robot (stuck in the map).
     SelfDestruct,
     Order(PlayerCommand),
-    Place(u16),
     Page(usize),
     Weapon(i32),
     Class(u8, i32),

@@ -49,10 +49,6 @@ pub enum Screen {
     Controls,
     None,
     Pause,
-    Station {
-        kind: u16,
-        page: usize,
-    },
     Reforge,
     /// Horde: the mod bench (fit and level up mods on the gun in hand).
     ModBench,
@@ -87,7 +83,6 @@ impl Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
     Loadout,
-    Station { kind: u16, page: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,9 +159,8 @@ pub enum Act {
     Leave,
     /// Pause menu: destroy your own robot (stuck in the map).
     SelfDestruct,
-    // Stations.
+    // Shops and benches.
     Order(PlayerCommand),
-    Place(u16),
     Page(usize),
     Weapon(i32),
     // Loadout: which field (0 primary, 1 secondary, 2 perk, 3 gear) and the step.
@@ -284,9 +278,7 @@ impl Plugin for UiKitPlugin {
 fn mark_dirty(screen: Res<Screen>, mut request: ResMut<FocusRequest>, mut dirty: ResMut<UiDirty>, mut focus: ResMut<Focus>, mut editing: ResMut<Editing>, mut last: Local<Option<Screen>>) {
     if screen.is_changed() {
         dirty.0 = true;
-        // Moving between pages of a station keeps the cursor; a new screen resets it.
-        let same_family = matches!((&*last, &*screen), (Some(Screen::Station { .. }), Screen::Station { .. }));
-        if !same_family && last.as_ref() != Some(&*screen) {
+        if last.as_ref() != Some(&*screen) {
             if *screen == Screen::Settings && let Some(previous) = last.as_ref().filter(|page| page.is_settings()) { request.0 = Some(Act::Go(previous.clone())); }
             focus.0 = 0;
             editing.0 = None;
