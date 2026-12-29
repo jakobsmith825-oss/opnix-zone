@@ -16,6 +16,7 @@ mod manner;
 mod models;
 mod options;
 mod puppet;
+mod rays;
 mod relics;
 mod scene;
 mod screen;
@@ -235,7 +236,7 @@ pub fn run() {
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
+    app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
     app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, weather::set_up, actors::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
     if std::env::var_os("HUSH_SHOT").is_some() {
@@ -243,7 +244,7 @@ pub fn run() {
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
     }
     app.add_systems(Update, (
-        scene::coarsen, eye::look, step, eye::stepped, scene::build, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
+        scene::coarsen, eye::look, step, eye::stepped, scene::build, rays::fall, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
     ).chain());
     app.run();
 }

@@ -48,7 +48,7 @@ impl Default for Worth {
 }
 impl Worth {
     pub fn lights(&self) -> usize {
-        [4, 7, 10][self.level]
+        [2, 4, 6][self.level]
     }
     pub fn moon_shadows(&self) -> bool {
         self.level > 0

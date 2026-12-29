@@ -77,7 +77,7 @@ pub fn blow(
             m.base_color = c;
         }
     };
-    let mut near: Vec<_> = stage.lamps.iter().chain(&extra.0).filter(|l| l.power > 0.05).map(|l| (l.at.distance(from), *l)).filter(|(d, _)| *d < 48.0).collect();
+    let mut near: Vec<_> = stage.lamps.iter().chain(&extra.0).filter(|l| l.power > 0.05).map(|l| (l.at.distance(from), *l)).filter(|(d, l)| *d < 48.0 && (floor.number == 0 || floor.sees(from.xz(), l.at.xz()))).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let town = floor.number == 0;
     for (h, mut t, mut v, m) in &mut haloes {

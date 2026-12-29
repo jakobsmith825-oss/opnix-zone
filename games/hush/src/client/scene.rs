@@ -220,8 +220,17 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
             }
             if st.ceiling {
                 let q = corners(st.high);
-                let q = [q[3], q[2], q[1], q[0]].map(|p| nudge(p, st.rough));
-                s.quad(q, st.roof, [tints[3], tints[2], tints[1], tints[0]].map(|t| t * 0.8));
+                // In as many pieces as the walls under it, so that they meet all the way along.
+                let n = split(st).0;
+                let part = |i: i32, j: i32| {
+                    let (u, w) = (i as f32 / n as f32, j as f32 / n as f32);
+                    let tint = (tints[3] + (tints[2] - tints[3]) * u) * (1.0 - w) + (tints[0] + (tints[1] - tints[0]) * u) * w;
+                    (nudge(q[3].lerp(q[2], u).lerp(q[0].lerp(q[1], u), w), st.rough), tint * 0.8)
+                };
+                for (i, j) in (0..n * n).map(|k| (k % n, k / n)) {
+                    let q = [part(i, j), part(i + 1, j), part(i + 1, j + 1), part(i, j + 1)];
+                    s.quad(q.map(|p| p.0), st.roof, q.map(|p| p.1));
+                }
             }
             for (side, way) in AROUND.iter().enumerate() {
                 let n = c + *way;
@@ -276,14 +285,20 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
 
 type Place = (i32, i32, i32);
 
+/// How many pieces a wall is made of, across and up.
+fn split(st: &Style) -> (i32, i32) {
+    if st.rough > 0.3 { (4, 5) } else if st.rough > 0.0 { (2, 4) } else { (1, 4) }
+}
+
 /// One cell's width of wall, facing in.
 fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, (x, y, side): Place) {
     let turn = Quat::from_rotation_y(f32::atan2(-(b - a).y, (b - a).x));
     let mid = (a + b) / 2.0;
     let place = |inward: f32| Transform::from_translation(v3(mid - out * inward, 0.0)).with_rotation(turn);
     let r = |k: i32| hash(x * 5 + side, y * 7 + k, 11);
-    let high = st.high + if st.ceiling { 0.0 } else { noise(v3(mid, 0.0) * 0.2) * 1.6 };
-    let (cols, rows) = if st.rough > 0.3 { (4, 5) } else if st.rough > 0.0 { (2, 4) } else { (1, 4) };
+    // Two walls that meet have the same height there, and the same bumps all the way up.
+    let high = |at: Vec2| st.high + if st.ceiling { 0.0 } else { noise(v3(at, 0.0) * 0.2) * 1.6 };
+    let (cols, rows) = split(st);
     let shade = |v: f32| {
         // Dark at the foot, and again under the roof.
         let low = 0.42 + 0.58 * (v * 4.0).min(1.0);
@@ -292,13 +307,17 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
     for i in 0..cols {
         for j in 0..rows {
             let p = |i: i32, j: i32| {
-                let y = foot + (high - foot) * j as f32 / rows as f32;
-                nudge(v3(a.lerp(b, i as f32 / cols as f32), y), st.rough)
+                let at = a.lerp(b, i as f32 / cols as f32);
+                nudge(v3(at, high(at) * j as f32 / rows as f32), st.rough)
             };
             let k = 0.92 + hash(x * 9 + i, y * 9 + j, side) * if st.rough > 0.3 { 0.22 } else { 0.08 };
             let (v0, v1) = (shade(j as f32 / rows as f32) * k, shade((j + 1) as f32 / rows as f32) * k);
             s.quad([p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)], st.walls, [v0, v0, v1, v1]);
         }
+    }
+    if foot < 0.0 {
+        let k = shade(0.0);
+        s.quad([v3(a, foot), v3(b, foot), v3(b, 0.0), v3(a, 0.0)], st.walls, [k * 0.8, k * 0.8, k, k]);
     }
     let w = CELL + 0.02;
     let m = BlockModel::new;
@@ -503,7 +522,14 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
                 _ => P::Slate,
             }, st.walls);
             let mut n = m().cube(post, [-1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [1.36, DOOR_HIGH / 2.0, 0.0], [0.34, DOOR_HIGH, 0.7]).cube(post, [0.0, DOOR_HIGH + 0.14, 0.0], [3.06, 0.34, 0.8]);
-            n = n.cube(lintel, [0.0, (h + DOOR_HIGH) / 2.0 + 0.14, 0.0], [3.0, (h - DOOR_HIGH - 0.28).max(0.1), 0.5]);
+            // The wall goes on behind the frame, and into the rock on every side of it, however
+            // far that wanders: nothing is seen between them.
+            let into = 0.06 + st.rough;
+            let up = h + if st.ceiling { st.rough * 0.5 + 0.05 } else { 1.6 };
+            n = n.cube(lintel, [0.0, (up + DOOR_HIGH) / 2.0 + 0.12, 0.0], [3.0 + into * 2.0, up - DOOR_HIGH - 0.2, 0.5]);
+            for side in [-1.0, 1.0] {
+                n = n.cube(lintel, [side * (1.4 + into / 2.0), DOOR_HIGH / 2.0 + 0.1, 0.0], [0.2 + into, DOOR_HIGH + 0.3, 0.5]);
+            }
             if old == Tile::Hidden {
                 for i in 0..7 {
                     n = n.shard(st.walls, [r(i) * 2.4 - 1.2, 0.08, r(i + 9) * 1.6 - 0.8], [0.2 + r(i + 20) * 0.2, 0.16, 0.2]);
@@ -516,7 +542,7 @@ fn stands(s: &mut Shaper, floor: &Floor, was: &[Tile], st: &Style, c: IVec2, t: 
 }
 
 /// How a door stands: turned so that it shuts the way through.
-fn across(floor: &Floor, c: IVec2) -> f32 {
+pub(super) fn across(floor: &Floor, c: IVec2) -> f32 {
     let open = |w: IVec2| floor.tile(c + w).sees();
     let east = u8::from(open(IVec2::X)) + u8::from(open(-IVec2::X));
     let south = u8::from(open(IVec2::Y)) + u8::from(open(-IVec2::Y));
@@ -526,7 +552,8 @@ fn across(floor: &Floor, c: IVec2) -> f32 {
 fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
     let m = BlockModel::new;
     let plank = |gold: bool| {
-        let mut n = m().cube(P::Wood, [0.59, DOOR_HIGH / 2.0, 0.0], [1.17, DOOR_HIGH - 0.02, 0.11]);
+        // The two leaves meet, and a strip covers where they do.
+        let mut n = m().cube(P::Wood, [0.59, DOOR_HIGH / 2.0 - 0.005, 0.0], [1.198, DOOR_HIGH + 0.01, 0.11]).cube(P::Iron, [1.165, DOOR_HIGH / 2.0, 0.0], [0.05, DOOR_HIGH - 0.02, 0.15]);
         for (y, k) in [(0.5, 0.16), (2.1, 0.16)] {
             n = n.cube(P::Iron, [0.55, y, 0.0], [1.08, k, 0.17]);
         }
@@ -999,11 +1026,21 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
     commands.spawn((Sky, super::lod::AsItIs, Mesh3d(meshes.add(stars.build())), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, bevy::render::view::NoFrustumCulling));
 }
 
+/// How high it is under the roof here.
+pub(super) fn high(floor: &Floor) -> f32 {
+    if floor.number == 0 { 7.5 } else { style(floor).high }
+}
+
+/// Whether this is one of the lamps that are nearly done.
+pub(super) fn fails(l: &Lamp) -> bool {
+    hash((l.at.x * 3.1 + l.at.z * 1.7) as i32, 3, 303) <= 0.22
+}
+
 /// How bright a lamp is just now, 1 being as bright as it goes. Some are nearly done.
-pub fn flicker(l: &Lamp, now: f32, fails: bool) -> f32 {
+pub fn flicker(l: &Lamp, now: f32, may: bool) -> f32 {
     let seed = l.at.x * 3.1 + l.at.z * 1.7;
     let steady = 0.92 + 0.08 * ((now * 9.0 + seed).sin() * (now * 5.3 + seed * 2.0).sin());
-    if !fails || hash(seed as i32, 3, 303) > 0.22 {
+    if !may || !fails(l) {
         return steady;
     }
     // It holds, and holds, and then it does not.
@@ -1012,24 +1049,37 @@ pub fn flicker(l: &Lamp, now: f32, fails: bool) -> f32 {
     if bad { steady * (0.35 + 0.65 * f32::from(u8::from(noise(Vec3::new(now * 11.0, seed, 5.0)) > 0.0))) } else { steady }
 }
 
-pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>) {
-    let from = eye.at;
-    let mut all: Vec<(f32, Lamp)> = stage.lamps.iter().chain(&extra.0).map(|l| (l.at.distance(from) - l.reach * 0.9, *l)).filter(|(d, _)| *d < 34.0).collect();
+pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, play: Res<Play>, stage: Res<Stage>, eye: Res<super::eye::Eye>, extra: Res<super::actors::Shines>, mut pool: Query<(&Pool, &mut PointLight, &mut Transform)>, mut sky: Query<(&mut Transform, &mut Visibility), (With<Sky>, Without<Pool>)>, mut seen: Local<std::collections::HashMap<(i32, i32), f32>>) {
+    // Lamps that hang where they are have lit the place already (`rays`). What is left is what
+    // moves, and what is nearly done; and none of it shines through a wall.
+    let Some(floor) = play.floor() else { return };
+    let (from, now) = (eye.at, time.elapsed_secs());
+    let near = |l: &Lamp| l.at.distance(from) - l.reach * 0.9;
+    let dt = time.delta_secs();
+    let mut some: Vec<(f32, Lamp)> = extra.0.iter().map(|l| Lamp { power: l.power * flicker(l, now, false), ..*l }).filter(|l| floor.sees(from.xz(), l.at.xz())).map(|l| (near(&l), l)).collect();
+    // A few of the others keep a small light of their own, for the glint on what is wet.
+    for l in stage.lamps.iter().filter(|l| near(l) < 26.0) {
+        let k = seen.entry((l.at.x as i32, l.at.z as i32)).or_default();
+        *k = (*k + if floor.sees(from.xz(), l.at.xz()) { dt } else { -dt } * 4.0).clamp(0.0, 1.0);
+        let own = if fails(l) { 0.55 * flicker(l, now, o.on(Set::Flash)) } else if worth.level == 0 { 0.0 } else { 0.16 };
+        if *k * own > 0.01 {
+            some.push((near(l) + if fails(l) { 0.0 } else { 6.0 }, Lamp { power: l.power * own * *k, ..*l }));
+        }
+    }
+    let mut all: Vec<(f32, Lamp)> = some.into_iter().filter(|(d, _)| *d < 34.0).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let now = time.elapsed_secs();
     all.truncate(worth.lights());
     for (p, mut light, mut t) in &mut pool {
         let Some((d, l)) = all.get(p.0) else {
             light.intensity = 0.0;
             continue;
         };
-        let flick = flicker(l, now, o.on(Set::Flash));
         // Fades out before the light is wanted elsewhere.
         let far = ((34.0 - d) / 10.0).clamp(0.0, 1.0);
         t.translation = l.at;
         light.color = Color::srgb(l.color[0], l.color[1], l.color[2]);
         light.range = l.reach;
-        light.intensity = 520_000.0 * l.power * flick * far;
+        light.intensity = 520_000.0 * l.power * far;
     }
     if let Ok((mut t, mut v)) = sky.single_mut() {
         t.translation = from;
@@ -1046,7 +1096,7 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
     }
     let Some(material) = materials.get_mut(&surfaces.material) else { return };
     *done = true;
-    material.extension.strength = Vec4::new(1.0, 0.45, 60.0, 0.55);
+    material.extension.strength = Vec4::new(1.0, 0.20, 60.0, 0.55);
     // Nothing here has been clean for forty years.
     material.base.base_color = Color::srgb(0.80, 0.78, 0.76);
     for map in [&material.extension.detail, &material.extension.normal] {

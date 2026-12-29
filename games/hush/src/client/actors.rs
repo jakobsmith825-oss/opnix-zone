@@ -87,10 +87,6 @@ pub fn act(
 ) {
     let cast = &mut *cast;
     shines.0.clear();
-    if let Some(floor) = play.floor() {
-        let lit = floor.props.iter().filter(|p| p.used && p.prop == crate::sim::map::Prop::Taper);
-        shines.0.extend(lit.map(|p| Lamp { at: v3(p.at, 1.15), color: [1.0, 0.66, 0.30], power: 0.75, reach: 8.0 }));
-    }
     let Some(game) = &play.game else {
         for a in cast.foes.drain() {
             commands.entity(a.1.doll.root).despawn();
