@@ -7,6 +7,7 @@ mod bench;
 mod drive;
 mod font;
 mod game;
+mod hud;
 mod net;
 mod play;
 mod save;

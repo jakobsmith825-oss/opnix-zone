@@ -1,31 +1,30 @@
 //! The preview: pick a level, pick a ready-made machine, drive it. Stands in until the
 //! workbench and menus have their own screens.
 
-use crate::{play::Play, save::{self, Settings}, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots};
+use crate::{hud, play::Play, save::{self, Settings}, scene::{self, Bench, Kit, Moves, Quality, Stage}, scenery, shots};
 use bevy::{app::AppExit, core_pipeline::dof::DepthOfField, input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll}, prelude::*, window::{MonitorSelection, PrimaryWindow, WindowMode}};
 use oz_brick::{control::{Ctl, Pad}, levels, proven};
 use oz_input::bind::Bind;
 
 #[derive(Resource)]
-struct Preview {
-    settings: Settings,
-    level: usize,
-    machine: usize,
-    play: Option<Play>,
+pub struct Preview {
+    pub settings: Settings,
+    pub level: usize,
+    pub machine: usize,
+    pub play: Option<Play>,
     /// The set or the machine has to be built again.
     stale: bool,
-    auto: bool,
+    pub auto: bool,
     pretty: bool,
-    help: bool,
+    pub help: bool,
+    /// Whether a controller was touched last, rather than the keyboard.
+    pub pad: bool,
     yaw: f32,
     pitch: f32,
     far: f32,
     focus: Vec3,
     runs: u64,
 }
-
-#[derive(Component)]
-struct Words(u8);
 
 const PADS: [(GamepadButton, Ctl); 14] = [
     (GamepadButton::South, Ctl::A), (GamepadButton::East, Ctl::B), (GamepadButton::West, Ctl::X), (GamepadButton::North, Ctl::Y),
@@ -37,22 +36,12 @@ const PADS: [(GamepadButton, Ctl); 14] = [
 pub fn plugin(app: &mut App) {
     if shots::wanted().is_some() { return }
     let level = std::env::args().skip(1).find_map(|a| a.parse().ok()).unwrap_or(1).clamp(1, levels::all().len());
-    app.insert_resource(Preview { settings: save::load_settings(), level, machine: 0, play: None, stale: true, auto: false, pretty: true, help: true, yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO, runs: 0 })
-        .add_systems(Startup, words)
-        .add_systems(Update, (keys, build, run, look, tell).chain());
+    app.insert_resource(Preview { settings: save::load_settings(), level, machine: 0, play: None, stale: true, auto: false, pretty: true, help: false, pad: false, yaw: -0.75, pitch: 0.38, far: 62.0, focus: Vec3::ZERO, runs: 0 })
+        .add_systems(Startup, crate::font::install)
+        .add_systems(Update, (keys, build, run, look, hud::draw, hud::tick).chain());
 }
 
-fn words(mut commands: Commands) {
-    for (n, size, node) in [
-        (0, 26.0, Node { position_type: PositionType::Absolute, left: Val::Px(20.0), top: Val::Px(16.0), max_width: Val::Percent(60.0), ..default() }),
-        (1, 17.0, Node { position_type: PositionType::Absolute, left: Val::Px(20.0), bottom: Val::Px(16.0), ..default() }),
-        (2, 40.0, Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), top: Val::Percent(24.0), justify_content: JustifyContent::Center, ..default() }),
-    ] {
-        commands.spawn((Words(n), Text::default(), TextFont::from_font_size(size), TextColor(Color::WHITE), TextShadow::default(), TextLayout::new_with_justify(if n == 2 { JustifyText::Center } else { JustifyText::Left }), node));
-    }
-}
-
-fn winners(level: usize) -> Vec<(u8, oz_brick::designs::Design, oz_brick::designs::Style)> {
+pub fn winners(level: usize) -> Vec<(u8, oz_brick::designs::Design, oz_brick::designs::Style)> {
     proven::all().into_iter().filter(|w| w.0 as usize == level).collect()
 }
 
@@ -75,6 +64,8 @@ fn keys(mut p: ResMut<Preview>, keys: Res<ButtonInput<KeyCode>>, pads: Query<&Ga
     if hit(KeyCode::F11) {
         window.mode = if window.mode == WindowMode::Windowed { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
     }
+    let touched = pads.iter().any(|g| g.get_just_pressed().next().is_some() || g.left_stick().length() > 0.4);
+    if touched != p.pad && (touched || keys.get_just_pressed().next().is_some()) { p.pad = touched }
     if hit(KeyCode::Escape) { exit.write(AppExit::Success); }
 }
 
@@ -158,23 +149,5 @@ fn look(mut p: ResMut<Preview>, time: Res<Time>, keys: Res<ButtonInput<MouseButt
     for (mut at, dof) in &mut eye {
         *at = Transform::from_translation(look + out * p.far).looking_at(look, Vec3::Y);
         if let Some(mut d) = dof { d.focal_distance = p.far }
-    }
-}
-
-fn tell(p: Res<Preview>, mut words: Query<(&Words, &mut Text)>) {
-    let Some(play) = &p.play else { return };
-    let level = levels::number(p.level);
-    for (w, mut text) in &mut words {
-        let say = match w.0 {
-            0 => format!("{} of {}   {}   ({})\n{}\nMachine {} of {}{}   {:.1} s", p.level, levels::all().len(), level.name, level.place.name(), level.blurb, p.machine + 1, winners(p.level).len(), if p.auto { ", driving itself" } else { "" }, play.now.finished[0].unwrap_or(play.now.time)),
-            1 if p.help => "Keyboard   W/S drive, A/D steer, Space/F arm or hook out and in, G/V extra\n1/2 level   Tab other machine   R restart   P watch it drive itself\nMouse drag looks around, wheel zooms   F2 faster picture   F11 full screen   H hide this   Esc quit\n\nController   left stick or triggers drive, right stick looks, A/B arm\nD-pad left/right level, up machine, down watch   Back restarts   Start hides this".into(),
-            1 => String::new(),
-            _ => match (play.now.finished[0], play.now.fell[0]) {
-                (Some(t), _) => format!("Made it in {t:.1} seconds!   {} of 3 stars\nEnter or A for the next level", level.stars(t, play.builds[0].parts.len())),
-                (_, true) => "Down it goes...".into(),
-                _ => String::new(),
-            },
-        };
-        if text.0 != say { text.0 = say }
     }
 }
