@@ -172,7 +172,7 @@ fn show(
     root: Query<Entity, With<Root>>,
     mut slots: Query<(&Slot, &mut Node, &Children, &mut Visibility), Without<Shade>>,
     mut texts: Query<(&mut Text, &mut TextFont, &mut TextColor)>,
-    mut shades: Query<(&Shade, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut BorderRadius, &mut Transform, &mut Visibility), Without<Slot>>,
+    mut shades: Query<(&Shade, &mut Node, &mut BackgroundColor, &mut BorderColor, &mut UiTransform, &mut Visibility), Without<Slot>>,
     mut had: Local<(Vec<Word>, Vec<Plate>)>,
 ) {
     let dt = time.delta_secs();
@@ -203,10 +203,10 @@ fn show(
     let ink = |c: [f32; 4]| color(Vec3::new(c[0], c[1], c[2])).with_alpha(c[3]);
     let (words, plates) = (&h.words, &h.plates);
     for i in shades.iter().count()..plates.len() {
-        commands.spawn((Shade(i), ZIndex(i as i32), Node { position_type: PositionType::Absolute, ..default() }, BackgroundColor(Color::NONE), BorderColor(Color::NONE), BorderRadius::ZERO, Visibility::Hidden, ChildOf(root)));
+        commands.spawn((Shade(i), ZIndex(i as i32), Node { position_type: PositionType::Absolute, ..default() }, BackgroundColor(Color::NONE), BorderColor::all(Color::NONE), Visibility::Hidden, ChildOf(root)));
     }
     for i in slots.iter().count()..words.len() {
-        commands.spawn((Slot(i), ZIndex(1000), Node { position_type: PositionType::Absolute, width: Val::Px(0.0), ..default() }, Visibility::Hidden, ChildOf(root))).with_child((Text::default(), TextFont::default(), TextColor::default(), TextShadow { offset: Vec2::splat(1.5), color: Color::BLACK.with_alpha(0.8) }, TextLayout::new_with_no_wrap(), Node { flex_shrink: 0.0, ..default() }));
+        commands.spawn((Slot(i), ZIndex(1000), Node { position_type: PositionType::Absolute, width: Val::Px(0.0), ..default() }, Visibility::Hidden, ChildOf(root))).with_child((Text::default(), TextFont::default(), TextColor::default(), TextShadow { offset: Vec2::splat(1.5), color: Color::BLACK.with_alpha(0.8) }, TextLayout::no_wrap(), Node { flex_shrink: 0.0, ..default() }));
     }
     for (slot, mut node, children, mut seen) in &mut slots {
         let Some(w) = words.get(slot.0) else {
@@ -224,13 +224,13 @@ fn show(
                 text.0.clone_from(&w.text);
             }
             let face = if w.loud { &faces.loud } else { &faces.text };
-            if font.font_size != w.size || font.font != *face {
-                (font.font, font.font_size) = (face.clone(), w.size);
+            if font.font_size != FontSize::Px(w.size) || font.font != FontSource::Handle(face.clone()) {
+                (font.font, font.font_size) = (face.clone().into(), FontSize::Px(w.size));
             }
             tone.0 = ink(w.color);
         }
     }
-    for (shade, mut node, mut fill, mut edge, mut corner, mut at, mut seen) in &mut shades {
+    for (shade, mut node, mut fill, mut edge, mut at, mut seen) in &mut shades {
         let Some(p) = plates.get(shade.0) else {
             seen.set_if_neq(Visibility::Hidden);
             continue;
@@ -241,9 +241,9 @@ fn show(
         }
         (node.left, node.top, node.width, node.height) = (Val::Px(p.at.x), Val::Px(p.at.y), Val::Px(p.size.x.max(0.0)), Val::Px(p.size.y.max(0.0)));
         node.border = UiRect::all(Val::Px(p.ring));
-        (fill.0, edge.0) = if p.ring > 0.0 { (Color::NONE, ink(p.color)) } else { (ink(p.color), Color::NONE) };
-        *corner = BorderRadius::all(Val::Px(p.round));
-        at.rotation = Quat::from_rotation_z(p.turn);
+        (fill.0, *edge) = if p.ring > 0.0 { (Color::NONE, BorderColor::all(ink(p.color))) } else { (ink(p.color), BorderColor::all(Color::NONE)) };
+        node.border_radius = BorderRadius::all(Val::Px(p.round));
+        at.rotation = Rot2::radians(p.turn);
     }
     // (New ones appear a frame later: they must not count as shown.)
     let (n, m) = (slots.iter().count(), shades.iter().count());
@@ -254,6 +254,6 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Hud>().add_systems(PreUpdate, wipe).add_systems(PostUpdate, show.before(bevy::ui::UiSystem::Prepare));
+        app.init_resource::<Hud>().add_systems(PreUpdate, wipe).add_systems(PostUpdate, show.before(bevy::ui::UiSystems::Prepare));
     }
 }

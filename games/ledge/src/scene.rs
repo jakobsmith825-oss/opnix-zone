@@ -768,3 +768,27 @@ fn happen(s: &mut Scene, f: Fx, me: &Runner, sparks: &mut Sparks) {
 pub fn district(n: u8) -> &'static str {
     DISTRICTS[n as usize % 6]
 }
+
+/// Roofs with a gap between them and someone on the last step, for the shelf with all the games:
+/// about 26 metres across.
+pub fn portrait(easel: &mut Easel) {
+    shapes(easel);
+    let mut s = Sculpt::new();
+    let mut rng = Rng::new(5);
+    s.at = Transform::from_xyz(0.0, -STREET, 0.0);
+    for (x, z, tall, half, district) in [(-6.4, 1.0, 9.0, Vec2::new(4.6, 4.6), 2), (6.8, 0.4, 6.8, Vec2::new(3.8, 4.4), 0), (0.6, -8.0, 15.0, Vec2::new(3.4, 2.6), 5), (-7.6, -8.2, 12.0, Vec2::new(2.6, 2.2), 3)] {
+        let (at, look) = (Vec3::new(x, STREET + tall, z), style(district, 1));
+        house(&mut s, at, 0.0, half, &look, 4, 6, &mut rng);
+        s.of(look.top).block(at - Vec3::Y * 0.15, Vec3::new(half.x * 2.0 + 0.3, 0.3, half.y * 2.0 + 0.3), look.top_ink);
+    }
+    s.plain().block(Vec3::new(-1.95, STREET + 9.01, 1.0), Vec3::new(0.32, 0.03, 9.2), Vec3::new(0.9, 0.62, 0.10));
+    easel.shape("corner", s);
+    easel.put("corner", Transform::default(), Paint::Own);
+}
+
+/// Late, with a briefcase. Looks to -Z.
+pub fn robot_portrait(easel: &mut Easel) {
+    shapes(easel);
+    let hands = robot::draw(easel, Transform::default(), &Stance::leap(false), Vec3::new(0.35, 0.6, 1.0));
+    easel.put("case", Transform::from_translation(hands[1].translation), Paint::Own);
+}

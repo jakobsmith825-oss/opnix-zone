@@ -6,8 +6,10 @@
 //! modes. Everything else - movement, weapons, AI, networking, rendering,
 //! menus - comes from `oz_sim` and `oz_client`.
 
+pub mod client;
 pub mod content;
 pub mod director;
+pub mod server;
 
 use bevy::prelude::*;
 use oz_sim::prelude::*;
@@ -45,6 +47,7 @@ pub fn frontier_rules(seed: u64) -> Rules {
         team_revives: false,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
     }
 }
@@ -76,6 +79,7 @@ pub fn horde_rules(seed: u64) -> Rules {
         team_revives: false,
         lobby_all_modes: false,
         extract: false,
+        battle: false,
         run: Default::default(),
     }
 }

@@ -1,20 +1,20 @@
-//! The first-person view: cameras, the low-resolution render target and the viewmodel.
+//! The first-person view: cameras, the world's render target and the viewmodel.
 //!
-//! The 3D world is rendered into a small texture (window size divided by the
-//! `pixel_size` setting) and blown up with nearest-neighbour filtering. That
-//! is where both the chunky look and most of the frame rate come from: at
-//! pixel size 3 the GPU shades one ninth of the pixels.
+//! The 3D world is rendered into a texture of its own (see [`render_size`]) under the HUD:
+//! the window's size times the render scale, smoothed as it is enlarged, or, with retro
+//! pixels on, a fraction of it blown up with hard edges.
 
+use crate::avatar::Spring;
 use crate::{ClientSet, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
+    camera::RenderTarget,
     asset::RenderAssetUsages,
-    core_pipeline::{Skybox, tonemapping::Tonemapping},
+    light::{NotShadowCaster, NotShadowReceiver, Skybox},
     image::ImageSampler,
-    pbr::{NotShadowCaster, NotShadowReceiver},
     prelude::*,
     render::{
-        camera::RenderTarget,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+        view::Tonemapping,
+                render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     },
     window::PrimaryWindow,
 };
@@ -23,9 +23,24 @@ use oz_sim::prelude::*;
 use std::f32::consts::PI;
 
 pub const BASE_FOV: f32 = 70.0;
+/// Nothing past here is drawn (the haze has it by then; the biggest map sees further).
+const FAR: f32 = 600.0;
+
+/// The widest anything is seen, side to side, in degrees. Past this the edges of a very wide
+/// screen are only smears, and all of it has to be drawn.
+const WIDEST: f32 = 124.0;
+
+/// The lens (top to bottom, in radians) for a field of view set in degrees, on a screen
+/// `aspect` times as wide as it is high.
+pub fn lens(degrees: f32, aspect: f32) -> f32 {
+    let most = 2.0 * ((WIDEST * 0.5).to_radians().tan() / aspect.max(0.1)).atan();
+    let wide = 2.0 * ((degrees * 0.5).to_radians().tan() * aspect).atan();
+    // A setting beyond that on an ordinary screen is wanted.
+    if aspect > 1.9 && wide > WIDEST.to_radians() { most.max((degrees * 0.72).to_radians()) } else { degrees.to_radians() }
+}
 pub(crate) const GUN_POS: Vec3 = Vec3::new(0.21, -0.19, -0.50);
 /// Where a rocket tube rests: up on the right shoulder, its rear just beside the cheek.
-const SHOULDER_POS: Vec3 = Vec3::new(0.31, -0.13, -0.34);
+const SHOULDER_POS: Vec3 = Vec3::new(0.27, -0.1, -0.24);
 /// The viewmodel is drawn smaller than life so it frames the view instead of filling it.
 pub(crate) const GUN_SCALE: f32 = 0.62;
 
@@ -37,8 +52,8 @@ pub(crate) fn energy_glow(def: &oz_core::arsenal::WeaponDef) -> Option<Paint> {
 
 /// Bloom for the world camera: only what is really bright (lamps, beams, screens, plasma,
 /// muzzle flashes) glows, softly, into the dark and the fog around it.
-pub(crate) fn glow() -> bevy::core_pipeline::bloom::Bloom {
-    use bevy::core_pipeline::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+pub(crate) fn glow() -> bevy::post_process::bloom::Bloom {
+    use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
     Bloom {
         intensity: 0.22,
         low_frequency_boost: 0.5,
@@ -83,6 +98,13 @@ struct ThrowArm;
 #[derive(Component)]
 struct ThrowGrenade(Option<GearAppearance>);
 
+/// The player's own hands and forearms, on the gun: side 0 left, 1 right.
+#[derive(Component, Clone, Copy)]
+struct HandPart {
+    side: usize,
+    forearm: bool,
+}
+
 #[derive(Component)]
 pub struct Flashlight;
 
@@ -113,9 +135,21 @@ pub struct ViewState {
     /// The head rocked by hits and blasts: pitch (up is positive) and roll, on springs.
     pub(crate) rock_pitch: crate::dizzy::Jolt,
     pub(crate) rock_roll: crate::dizzy::Jolt,
-    /// Weapon lag behind the look direction.
+    /// Weapon lag behind the look direction: the pull of the mouse, and the gun swinging
+    /// after it on springs.
+    pull: Vec2,
+    swing: [Spring; 2],
     sway: Vec2,
+    /// Knees and arms giving on a landing.
+    landing: Spring,
     land: f32,
+    /// The gun leaning into sidesteps, and floating up or sinking as the body falls or jumps.
+    tilt: Spring,
+    float: Spring,
+    /// Smoothed walking pace (0 still, 1 a run), so the bob fades in and out.
+    stride: f32,
+    /// Where the shown gun's magazine, its moving action and its fore end are, for the hands.
+    holds: [Vec3; 3],
     swap: f32,
     sprint: f32,
     kick: f32,
@@ -195,7 +229,7 @@ impl Plugin for ViewPlugin {
             .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
             .add_systems(Startup, setup_presentation)
             .add_systems(Update, resize_target)
-            .add_systems(Update, (follow_player, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (crate::war::note_seat, crate::war::follow_wheel.run_if(oz_sim::war::battle), follow_player, crate::war::ride_camera, crate::killcam::watch_camera, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -207,7 +241,7 @@ fn camera_tour(
     time: Res<Time>,
     map: Res<Map>,
     mut cameras: Query<&mut Transform, With<WorldCamera>>,
-    mut guns: Query<&mut Visibility, With<GunRoot>>,
+    mut guns: Query<&mut Visibility, Or<(With<GunRoot>, With<HandPart>)>>,
     mut stops: Local<Option<Vec<(Vec3, Vec3)>>>,
     mut at: Local<(f32, usize)>,
 ) {
@@ -255,7 +289,7 @@ fn camera_tour(
 
 pub(crate) fn target_image(width: u32, height: u32) -> Image {
     let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::bevy_default(), RenderAssetUsages::default());
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     image.sampler = ImageSampler::nearest();
     image
@@ -274,14 +308,17 @@ fn setup_presentation(mut commands: Commands, mut images: ResMut<Assets<Image>>)
     commands.insert_resource(WorldTarget(handle));
 }
 
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening as Sharpen;
+
 /// Keeps the render target at window size / pixel size.
 fn resize_target(
-    settings: Res<Settings>,
+    (settings, pace): (Res<Settings>, Res<crate::pace::Pace>),
     target: Res<WorldTarget>,
     phase: Res<State<MatchPhase>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
     mut view: Query<&mut Visibility, With<WorldImage>>,
+    (mut commands, cameras): (Commands, Query<(Entity, Option<&Sharpen>), With<WorldCamera>>),
 ) {
     if let Ok(mut visibility) = view.single_mut() {
         let wanted = if *phase.get() == MatchPhase::Active { Visibility::Visible } else { Visibility::Hidden };
@@ -290,18 +327,72 @@ fn resize_target(
         }
     }
     let Ok(window) = windows.single() else { return };
-    let scale = settings.pixel_size.max(1);
-    let (width, height) = ((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    let UVec2 { x: width, y: height } = (render_size(&settings, window, settings.pixel_size).as_vec2() * pace.share).round().as_uvec2().max(UVec2::splat(16));
+    // Fewer pixels, brought back up crisply.
+    let share = width as f32 / window.physical_width().max(1) as f32;
+    let wanted = if settings.pixel_size == 1 { ((1.0 - share) * 1.6).clamp(0.0, 0.6) } else { 0.0 };
+    for (entity, sharp) in &cameras {
+        if sharp.map_or(0.0, |s| s.sharpening_strength) != wanted {
+            if wanted > 0.01 {
+                commands.entity(entity).insert(Sharpen { enabled: true, sharpening_strength: wanted, denoise: false });
+            } else {
+                commands.entity(entity).remove::<Sharpen>();
+            }
+        }
+    }
     let current = images.get(&target.0).map(|image| image.size());
     if current != Some(UVec2::new(width, height))
-        && let Some(image) = images.get_mut(&target.0)
+        && let Some(mut image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width, height, depth_or_array_layers: 1 });
+        // Retro pixels keep hard edges; a lower render scale is smoothed.
+        image.sampler = if settings.pixel_size > 1 { ImageSampler::nearest() } else { ImageSampler::linear() };
     }
 }
 
+/// How many pixels a scene filling the window is drawn with: big retro pixels, or the
+/// render scale.
+pub(crate) fn render_size(settings: &Settings, window: &Window, pixel: u32) -> UVec2 {
+    let size = Vec2::new(window.physical_width() as f32, window.physical_height() as f32);
+    let share = if pixel > 1 { 1.0 / pixel as f32 } else { settings.render_scale };
+    (size * share).as_uvec2().max(UVec2::splat(16))
+}
+
+/// A robot hand closed round a grip at the origin (the gun's axis is -Z): a palm on the
+/// outside, four fingers in front and the thumb along the top.
+fn palm_model(side: f32) -> BlockModel {
+    let mut hand = BlockModel::new().cube(Paint::Dark, [side * 0.034, -0.005, 0.02], [0.03, 0.095, 0.085]).cube(Paint::Steel, [side * 0.051, 0.0, 0.025], [0.008, 0.06, 0.055]);
+    for i in 0..4 {
+        let y = 0.032 - i as f32 * 0.024;
+        hand = hand
+            .cube(Paint::Steel, [side * 0.026, y, -0.032], [0.03, 0.02, 0.03])
+            .cube(Paint::Dark, [-side * 0.006, y, -0.044], [0.05, 0.019, 0.019])
+            .cube(Paint::Steel, [-side * 0.031, y, -0.026], [0.018, 0.018, 0.032]);
+    }
+    hand.segment(Paint::Steel, [side * 0.026, 0.045, 0.03], [-side * 0.008, 0.052, -0.012], 0.022)
+}
+
+/// A forearm from the wrist (origin) back along +Z to the elbow.
+fn sleeve_model() -> BlockModel {
+    BlockModel::new()
+        .cube(Paint::Dark, [0.0, 0.0, 0.035], [0.06, 0.06, 0.07])
+        .cube(Paint::Steel, [0.0, 0.0, 0.32], [0.1, 0.1, 0.5])
+        .cube(Paint::Dark, [0.0, 0.053, 0.3], [0.07, 0.01, 0.36])
+        .cube(Paint::Aether, [0.0, 0.0, 0.085], [0.104, 0.104, 0.014])
+        .cube(Paint::Aether, [0.0, 0.0595, 0.3], [0.018, 0.004, 0.28])
+}
+
+/// Middle of a model's blocks (zero for an empty one).
+fn middle(model: &BlockModel) -> Vec3 {
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for point in model.parts.iter().flat_map(oz_core::model::part_points).chain(model.hulls.iter().flat_map(|h| h.points.iter().copied())) {
+        (lo, hi) = (lo.min(point), hi.max(point));
+    }
+    if lo.x > hi.x { Vec3::ZERO } else { (lo + hi) * 0.5 }
+}
+
 /// Spawned by `scene` once the sky exists.
-pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<Sky>, art: Res<Art>, settings: Res<Settings>, mut view: ResMut<ViewState>, mut meshes: ResMut<Assets<Mesh>>) {
+pub fn spawn_camera(mut commands: Commands, map: Res<Map>, target: Res<WorldTarget>, sky: Res<Sky>, art: Res<Art>, settings: Res<Settings>, mut view: ResMut<ViewState>, mut meshes: ResMut<Assets<Mesh>>) {
     *view = ViewState::default();
     // A robot forearm and hand, and a grenade to put in it.
     let arm = art.bake(
@@ -312,20 +403,26 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
         ),
         &mut meshes,
     );
+    let palms = [-1.0, 1.0].map(|side| art.bake(&palm_model(side), &mut meshes));
+    let sleeve = art.bake(&sleeve_model(), &mut meshes);
     commands
         .spawn((
             MatchEntity,
             WorldCamera,
             Camera3d::default(),
-            Camera { target: RenderTarget::Image(target.0.clone().into()), order: 0, hdr: settings.glow, ..default() },
-            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: 600.0, ..default() }),
+            RenderTarget::Image(target.0.clone().into()),
+            Camera { order: 0, ..default() },
+            Projection::Perspective(PerspectiveProjection { fov: BASE_FOV.to_radians(), near: 0.1, far: if map.recipe.half_extent > 500.0 { FAR * 2.6 } else { FAR }, ..default() }),
             Msaa::Off,
             Tonemapping::Reinhard,
             Retro { enabled: f32::from(u8::from(settings.dither)), ..default() },
             DistanceFog { color: Color::srgb(0.65, 0.68, 0.67), falloff: FogFalloff::Linear { start: 60.0, end: 230.0 }, ..default() },
-            Skybox { image: sky.day.clone(), brightness: 1000.0, ..default() },
+            Skybox { image: Some(sky.day.clone()), brightness: 1000.0, ..default() },
             Transform::from_xyz(0.0, 30.0, 0.0),
         ))
+        // What is nearest is found first, and only that is lit: on a wide screen most of a frame's
+        // time went on ground and walls behind other things.
+        .insert(bevy::core_pipeline::prepass::DepthPrepass)
         .with_children(|camera| {
             camera.spawn((GunRoot, Transform::from_translation(GUN_POS).with_scale(Vec3::splat(GUN_SCALE)), Visibility::Inherited));
             camera.spawn((ThrowArm, Transform::from_xyz(-0.3, -0.6, -0.4), Visibility::Hidden)).with_children(|hand| {
@@ -336,6 +433,16 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
                 }
                 hand.spawn((ThrowGrenade(None), Transform::IDENTITY, Visibility::Hidden));
             });
+            for (side, forearm) in [(0, false), (0, true), (1, false), (1, true)] {
+                let baked = if forearm { &sleeve } else { &palms[side] };
+                camera.spawn((HandPart { side, forearm }, Transform::from_scale(Vec3::splat(GUN_SCALE)), Visibility::Hidden)).with_children(|part| {
+                    for (mesh, material) in [(&baked.lit, &art.lit), (&baked.unlit, &art.unlit)] {
+                        if let Some(mesh) = mesh {
+                            part.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), NotShadowCaster));
+                        }
+                    }
+                });
+            }
             camera.spawn((
                 MuzzleFlash,
                 Mesh3d(art.primitive(Shape::Shard)),
@@ -345,11 +452,11 @@ pub fn spawn_camera(mut commands: Commands, target: Res<WorldTarget>, sky: Res<S
                 NotShadowCaster,
                 NotShadowReceiver,
             ));
-            camera.spawn((MuzzleLight, PointLight { color: Color::srgb(1.0, 0.72, 0.3), intensity: 0.0, range: 9.0, shadows_enabled: false, ..default() }, Transform::from_xyz(0.2, -0.05, -1.0)));
+            camera.spawn((MuzzleLight, PointLight { color: Color::srgb(1.0, 0.72, 0.3), intensity: 0.0, range: 9.0, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.2, -0.05, -1.0)));
             // Helmet lamp: fades in at night so the dark stays moody but playable.
             camera.spawn((
                 Flashlight,
-                SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 45.0, outer_angle: 0.5, inner_angle: 0.3, shadows_enabled: false, ..default() },
+                SpotLight { color: Color::srgb(1.0, 0.93, 0.8), intensity: 0.0, range: 45.0, outer_angle: 0.5, inner_angle: 0.3, shadow_maps_enabled: false, ..default() },
                 // Mounted ahead of the hands so it never washes out the viewmodel.
                 Transform::from_xyz(0.0, 0.1, -1.1),
             ));
@@ -387,7 +494,7 @@ fn dress_held_gear(
     held.0 = Some(look);
     commands.entity(root).despawn_related::<Children>();
     let pose = Transform::from_xyz(0.0, 0.021, -0.04).with_scale(Vec3::splat(0.27));
-    let model = commands.spawn((pose, ChildOf(root))).id();
+    let model = commands.spawn((pose, Visibility::Inherited, ChildOf(root))).id();
     art.spawn(&mut commands, model, models.get(look, &art, &mut meshes));
 }
 
@@ -415,12 +522,12 @@ fn follow_player(
     time: Res<Time>, killcam: Res<crate::killcam::KillCam>,
     content: Res<Content>,
     controls: Res<crate::input::Controls>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     mut lights: Query<&mut PointLight, With<MuzzleLight>>,
     mut view: ResMut<ViewState>,
     (players, subject): (Query<(&Transform, &PlayerInput, &Arsenal, &Mover, &Health, &Player, Has<LocalPlayer>)>, Res<ViewSubject>),
     mut cameras: Query<(&mut Transform, &mut Projection), (With<WorldCamera>, Without<Player>)>,
-    (role, prediction, settings, statics, cover): (Res<NetRole>, Res<crate::predict::Prediction>, Res<crate::settings::Settings>, Res<Statics>, Res<crate::cover::Cover>),
+    (role, prediction, settings, statics, cover, map): (Res<NetRole>, Res<crate::predict::Prediction>, Res<crate::settings::Settings>, Res<Statics>, Res<crate::cover::Cover>, Res<Map>),
 ) {
     let dt = time.delta_secs().min(0.05);
     // A kill cam replay: the killer's own first-person view, from the recording.
@@ -436,7 +543,7 @@ fn follow_player(
 
     // Recoil kicks whenever the shot counter advances: predicted locally when online.
     let index = held_weapon(input, arsenal) as usize;
-    let stats = content.weapons.get(index).zip(arsenal.weapons.get(index)).map(|(def, state)| resolve(def, state, &content.attachments));
+    let stats = content.weapons.get(index).zip(arsenal.weapons.get(index)).map(|(def, state)| oz_sim::player::tuned(&content, me, def, state));
     let shots = if *role == NetRole::Client && local { prediction.total } else { arsenal.shots };
     view.flash = (view.flash - dt).max(0.0);
     if shots != view.last_shots {
@@ -445,7 +552,7 @@ fn follow_player(
             // Exactly the kick the aim gets (see `input`): the gun's recoil after its parts,
             // scaled by its class, braced by stance and by aiming. Pistols and SMGs flick,
             // rifles shove, LMGs, shotguns and sniper rifles slam.
-            let stats = resolve(def, state, &content.attachments).with_support(input.brace_support(mover.speed, mover.grounded));
+            let stats = oz_sim::player::tuned(&content, me, def, state).with_support(input.brace_support(mover.speed, mover.grounded));
             let recoil = oz_core::arsenal::shot_kick(def.class, stats.recoil, stance::recoil(input.stance), input.held(buttons::AIM));
             view.recoil = (view.recoil + recoil).min(oz_core::arsenal::MAX_KICK);
             view.flash_strength = f32::from(stats.muzzle_flash) * 0.01;
@@ -492,7 +599,7 @@ fn follow_player(
     }
     // Landing: dip the camera and thump in proportion to the fall.
     if mover.grounded && !view.was_grounded && view.fall_speed < -4.5 {
-        view.land = (-view.fall_speed / 9.0).min(1.3);
+        view.landing.velocity += (-view.fall_speed / 9.0).min(1.3) * 22.0;
         sounds.write(crate::fx::PlaySfx::new(Sfx::Land, None));
     }
     // Leaving the ground under your own power.
@@ -511,14 +618,16 @@ fn follow_player(
     view.was_aiming = aiming_now;
     view.was_grounded = mover.grounded;
     view.fall_speed = mover.vertical;
-    view.land = (view.land - dt * 5.0).max(0.0);
-    view.swap = (view.swap - dt * 5.0).max(0.0);
+    view.land = view.landing.update(0.0, 150.0, 0.55, dt);
+    view.swap = (view.swap - dt * 2.4).max(0.0);
     settle_kick(&mut view, dt);
     view.punch = (view.punch - dt * 5.0).max(0.0);
     view.limb_hit = (view.limb_hit - dt).max(0.0);
     view.shake = (view.shake - dt * 5.0 * view.shake.max(0.25)).clamp(0.0, 2.5);
     let look_delta = if local { controls.look } else { Vec2::ZERO };
-    view.sway = (view.sway + look_delta * 0.6).clamp_length_max(0.06) * (-dt * 12.0).exp();
+    view.pull = (view.pull + look_delta * 0.6).clamp_length_max(0.06) * (-dt * 12.0).exp();
+    let pull = view.pull;
+    view.sway = Vec2::new(view.swing[0].update(pull.x, 260.0, 0.5, dt), view.swing[1].update(pull.y, 260.0, 0.5, dt));
     // The slowest, heaviest kit still sprints past 6 m/s.
     let sprinting = input.held(buttons::SPRINT) && mover.speed > 6.0;
     view.sprint += (sprinting as u8 as f32 - view.sprint) * (1.0 - (-dt * 8.0).exp());
@@ -541,17 +650,23 @@ fn follow_player(
         view.step = step;
         if walking > 0.15 && health.alive() {
             let feet = player.translation;
-            let on_floor = feet.y - statics.support(feet.x, feet.z, feet.y + 0.1) < 0.06;
             let (sfx, volume) = match input.stance {
                 stance::PRONE => (Sfx::Crawl, 0.6),
                 stance::CROUCH => (Sfx::StepSoft, 0.7),
-                _ if sprinting => (Sfx::StepHeavy, 1.0),
-                _ if on_floor => (Sfx::StepWood, 0.9),
-                _ => (Sfx::Step, 0.9),
+                _ => (crate::audio::underfoot(&map, &statics, feet), if sprinting { 1.25 } else { 0.9 }),
             };
+            if sprinting && input.stance == stance::STAND {
+                sounds.write(crate::fx::PlaySfx::new(Sfx::StepHeavy, None).quiet(0.8));
+            }
             sounds.write(crate::fx::PlaySfx::new(sfx, None).quiet(volume));
         }
     }
+
+    view.stride += (walking - view.stride) * (1.0 - (-dt * 9.0).exp());
+    let going = view.feet.map_or(Vec3::ZERO, |was| (player.translation - was) / dt.max(1e-3));
+    let going = if going.length() < 25.0 { Quat::from_rotation_y(-input.yaw) * going } else { Vec3::ZERO };
+    view.tilt.update(going.x / 5.4, 80.0, 0.65, dt);
+    view.float.update(if mover.grounded { 0.0 } else { (mover.vertical / 7.0).clamp(-1.4, 1.0) }, 110.0, 0.55, dt);
 
     let interval = content.weapons.get(index).map_or(0.2, |def| def.interval.max(0.05));
     view.cycle = (view.cycle - dt / interval).max(0.0);
@@ -570,10 +685,14 @@ fn follow_player(
     if let Projection::Perspective(perspective) = &mut *projection {
         let base = settings.fov;
         let ads_fov = ads_fov * base / BASE_FOV;
-        perspective.fov = (base + (ads_fov - base) * view.ads + 5.0 * view.sprint * (1.0 - view.ads) + view.kick * 0.9 - view.punch * 4.0).to_radians();
+        // (All of it narrows alike, so a scope still magnifies as much as it says.)
+        let narrow = lens(base, perspective.aspect_ratio) / base.to_radians();
+        perspective.fov = (base + (ads_fov - base) * view.ads + 5.0 * view.sprint * (1.0 - view.ads) + view.kick * 0.9 - view.punch * 4.0).to_radians() * narrow;
     }
 
-    let bob = Vec3::new(0.0, (view.bob * 2.0).sin() * 0.035 * walking * (1.0 - view.ads), 0.0) * settings.head_bob;
+    let bob = Vec3::new(0.0, (view.bob * 2.0).sin() * 0.03 * view.stride * (1.0 - view.ads), 0.0) * settings.head_bob;
+    // Leaning a touch into a sidestep.
+    let bank = -view.tilt.value * 0.009 * settings.head_bob;
     let wanted_eye = if health.alive() { input.eye() } else { 0.45 };
     if view.eye == 0.0 {
         view.eye = wanted_eye;
@@ -615,7 +734,7 @@ fn follow_player(
         EulerRot::YXZ,
         input.yaw + shake.x + wobble.x,
         input.pitch + shake.y + wobble.y + (view.recoil * 0.012 + hit_pitch) * hip_view + rock_pitch,
-        roll * hip_view + shake.z + rock_roll + (t * 1.3).sin() * 0.03 * woozy,
+        (roll + bank) * hip_view + shake.z + rock_roll + (t * 1.3).sin() * 0.03 * woozy,
     );
     // In cover the camera pulls back over a shoulder, stopping short of walls. Which
     // shoulder follows where you look along the wall, and at the wall's end it swings out
@@ -776,14 +895,22 @@ fn gun_pose(view: &ViewState, sight: &SightLine, hold: &Hold, aim: Quat) -> Tran
     // keeps the sight picture alive instead. Mouse lag is mostly gone there too.
     let idle = 1.0 - view.ads;
     let sway = view.sway * (1.0 - 0.8 * view.ads);
+    // A gun coming up: quick at first, a little past the mark, and settled.
+    let drawn = {
+        let u = view.swap.clamp(0.0, 1.0);
+        u * u * (2.4 * u - 1.4)
+    };
+    // The gun turns with each stride as well as moving: the muzzle draws a flat figure eight.
+    let gait = Vec3::new((view.bob * 2.0).sin() * 0.007, view.bob.sin() * (0.012 + 0.05 * sprint), view.bob.cos() * (0.012 + 0.03 * sprint)) * walking * idle;
     // Breathing: the gun drifts in a slow figure eight.
     let breath = Vec3::new((t * 0.9).sin() * 0.006, (t * 1.8).sin() * 0.004, 0.0) * idle;
     let rest = GUN_POS.lerp(SHOULDER_POS, shoulder);
     let translation = rest.lerp(ads.translation, view.ads)
         + breath
         + Vec3::new(
-            view.bob.sin() * 0.018 * walking + sway.x * 0.5 - 0.06 * show + 0.04 * sprint,
-            (view.bob * 2.0).sin() * 0.016 * walking - dip - view.swap * 0.22 - view.land * 0.05 - sway.y * 0.5 + (t * 1.3).sin() * 0.003 * idle + 0.05 * show - 0.06 * sprint,
+            view.bob.sin() * (0.012 + 0.014 * sprint) * walking * idle.max(0.12) + sway.x * 0.5 - 0.06 * show + 0.04 * sprint - view.tilt.value * 0.012 * idle,
+            // Dropping onto each foot, then easing up off it.
+            ((view.bob * 2.0).cos() * 0.008 - view.bob.cos().abs() * 0.007 * (1.0 + sprint)) * walking * idle.max(0.12) - dip - drawn * 0.3 - view.land * 0.05 - view.float.value * 0.03 * idle - sway.y * 0.5 + (t * 1.3).sin() * 0.003 * idle + 0.05 * show - 0.06 * sprint,
             view.recoil.min(3.0) * 0.07 + 0.04 * sprint,
         )
         + Vec3::X * view.kick_side
@@ -792,9 +919,9 @@ fn gun_pose(view: &ViewState, sight: &SightLine, hold: &Hold, aim: Quat) -> Tran
         + Vec3::new(0.04, -0.1, 0.3) * view.tuck
         + Vec3::new(0.14, -0.5, 0.12) * view.climb
         + Vec3::new(-0.08, 0.04, -0.2) * melee;
-    let rotation = Quat::from_rotation_y(0.9 * show + 0.55 * sprint + view.kick_side * 2.0 + 0.6 * melee)
-        * Quat::from_rotation_x(view.recoil * 0.075 + tilt - view.swap * 0.5 - 0.35 * sprint + 0.25 * flip - 0.5 * busy + 0.35 * melee + 0.9 * view.tuck - 0.7 * view.climb)
-        * Quat::from_rotation_z(roll + sway.x * 1.6 + 1.2 * flip + 0.25 * sprint + view.kick_roll + (t * 0.7).sin() * 0.012 * idle)
+    let rotation = Quat::from_rotation_y(0.9 * show + 0.55 * sprint + view.kick_side * 2.0 + 0.6 * melee + gait.y - sway.x * 0.7)
+        * Quat::from_rotation_x(view.recoil * 0.075 + tilt - drawn * 0.9 + gait.x + sway.y * 0.7 + view.float.value * 0.05 * idle - view.land * 0.06 - 0.35 * sprint + 0.25 * flip - 0.5 * busy + 0.35 * melee + 0.9 * view.tuck - 0.7 * view.climb)
+        * Quat::from_rotation_z(roll + sway.x * 1.6 + 1.2 * flip + 0.25 * sprint + view.kick_roll + gait.z - view.tilt.value * 0.045 * idle + drawn * 0.35 + (t * 0.7).sin() * 0.012 * idle)
         * Quat::IDENTITY.slerp(ads.rotation, view.ads);
     let follow = Quat::IDENTITY.slerp(aim, view.ads);
     Transform { translation: follow * translation, rotation: follow * rotation, scale: Vec3::splat(GUN_SCALE) }
@@ -811,7 +938,22 @@ fn bump(t: f32, a: f32, b: f32) -> f32 {
 }
 
 pub(crate) fn first_person_gun_models(def: &WeaponDef, state: &WeaponState, appearance: u8) -> [BlockModel; 4] {
-    let model = oz_core::arsenal::mod_dressing(assemble_enhanced(def, &state.equipped, appearance), def, &state.equipped, &state.mods);
+    let mut model = oz_core::arsenal::mod_dressing(assemble_enhanced(def, &state.equipped, appearance), def, &state.equipped, &state.mods);
+    // Before it is split into moving pieces, so a magazine never flickers against its well.
+    model.parts = oz_core::flush::settled(&model);
+    // The back of a shoulder tube is behind the eye: down its sights it would only be sliced
+    // open across the screen.
+    if def.shoulder_fired() {
+        for part in &mut model.parts {
+            let long = part.shape == Shape::Cylinder && part.size.y > 0.5;
+            if long && part.pos.z + part.size.y * 0.5 > 0.1 {
+                let front = part.pos.z - part.size.y * 0.5;
+                part.size.y = 0.1 - front;
+                part.pos.z = (0.1 + front) * 0.5;
+            }
+        }
+        model.parts.retain(|part| part.pos.z < 0.1);
+    }
     let shell = BlockModel::new()
         .cylinder(Paint::Red, [0.0, 0.0, 0.0], [0.035, 0.09, 0.035])
         .rotated([90.0, 0.0, 0.0])
@@ -823,6 +965,33 @@ pub(crate) fn first_person_gun_models(def: &WeaponDef, state: &WeaponState, appe
         model.filtered(|a| a == Anim::Slide),
         shell,
     ]
+}
+
+/// Where the off hand is `p` (0..1) through a reload, in the gun's space: to the magazine,
+/// away with it, back up with the fresh one, a slap, the action if it ran dry, and home.
+#[allow(clippy::too_many_arguments)]
+fn off_hand(def: &WeaponDef, p: f32, empty: bool, home: Vec3, magazine: Vec3, mag: Vec3, action: Vec3, shell: Option<Vec3>) -> Vec3 {
+    if let Some(shell) = shell {
+        return shell + Vec3::new(-0.01, -0.05, 0.03);
+    }
+    let hold = magazine + if def.class == GunClass::Pistol { Vec3::new(0.0, -0.09, 0.0) } else { Vec3::new(0.0, -0.05, 0.0) };
+    let to = |a: Vec3, b: Vec3, from: f32, until: f32| a.lerp(b, ease((p - from) / (until - from)));
+    let work = if empty { action + Vec3::new(-0.045, 0.0, 0.0) } else { hold };
+    if p < 0.1 {
+        to(home, hold, 0.0, 0.1)
+    } else if p < 0.7 {
+        // With the magazine all the way; out of sight at the bottom while they change over.
+        let away = if p < 0.45 { ease((p - 0.1) / 0.3) } else { 1.0 - ease((p - 0.45) / 0.25) };
+        hold + mag * 0.6 + Vec3::new(-0.1, -0.38, 0.08) * away
+    } else if p < 0.76 {
+        hold + Vec3::Y * 0.02 * bump(p, 0.7, 0.76)
+    } else if p < 0.82 {
+        to(hold, work, 0.76, 0.82)
+    } else if p < 0.92 {
+        work
+    } else {
+        to(work, home, 0.92, 1.0)
+    }
 }
 
 /// Mechanical animation driven by the weapon's actual reload and shot cycle.
@@ -853,6 +1022,8 @@ pub(crate) fn animate_gun(def: &WeaponDef, reload: Option<f32>, empty: bool, cyc
                 // Which way the magazine leaves: down out of the well, up off a top-fed gun,
                 // or a revolver cylinder swinging out to the side.
                 let away = match def.frame.map(|f| f.mag) {
+                    // A rocket goes in at the mouth of the tube.
+                    _ if def.shoulder_fired() => Vec3::new(0.0, -0.3, -0.45),
                     Some(oz_core::arsenal::MagShape::Top) => Vec3::new(0.0, 0.5, 0.12),
                     Some(oz_core::arsenal::MagShape::Cylinder) => Vec3::new(-0.3, -0.12, 0.0),
                     _ => Vec3::new(0.0, -0.6, 0.0),
@@ -915,17 +1086,19 @@ fn viewmodel(
     mut groups: Query<(&GunGroup, &mut Transform, &mut Visibility), (Without<GunRoot>, Without<MuzzleFlash>)>,
     mut flash: Query<(&mut Transform, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>), (With<MuzzleFlash>, Without<GunRoot>, Without<GunGroup>)>,
     spectate: Res<crate::spectate::Spectate>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
-    (hands, mut arm, mut nade): (
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
+    (hands, mut hand_parts, mut arm, mut nade): (
         Res<crate::tactical::Hands>,
+        Query<(&HandPart, &mut Transform, &mut Visibility), (Without<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowGrenade>, Without<WorldCamera>)>,
         Query<(&mut Transform, &mut Visibility), (With<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowGrenade>)>,
         Query<&mut Visibility, (With<ThrowGrenade>, Without<ThrowArm>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>)>,
     ),
-    (statics, eyes, killcam, me): (Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>),
+    (settings, riding, statics, eyes, killcam, me): (Res<Settings>, Res<crate::war::Riding>, Res<Statics>, Query<&Transform, (With<WorldCamera>, Without<GunRoot>, Without<GunGroup>, Without<MuzzleFlash>, Without<ThrowArm>)>, Res<crate::killcam::KillCam>, Query<&Player, With<LocalPlayer>>),
 ) {
     // A kill cam replay holds the killer's gun, from the recording.
     let base = players.iter().find(|(.., local)| *local).zip(me.single().ok());
     let replay = killcam.pov.as_ref().zip(base).map(|(pov, ((arsenal, ..), me))| pov.stand_in(arsenal, me));
+    let outside = killcam.pov.is_some_and(|pov| pov.watch.is_some());
     let pick = match &replay {
         Some((_, i, a, m, h, _)) => Some((a, h, m, i, false)),
         None => subject.0.and_then(|e| players.get(e).ok()).or_else(|| players.iter().find(|(.., local)| *local)),
@@ -933,7 +1106,7 @@ fn viewmodel(
     let Ok((root, mut transform, mut visibility)) = gun.single_mut() else {
         return;
     };
-    let Some((arsenal, health, mover, input, _)) = pick else {
+    let Some((arsenal, health, _, input, _)) = pick else {
         *visibility = Visibility::Hidden;
         return;
     };
@@ -951,6 +1124,13 @@ fn viewmodel(
     if view.shown != Some(signature) {
         view.shown = Some(signature);
         let models = first_person_gun_models(def, state, appearance);
+        let front = def.frame.map_or(0.3, |frame| frame.receiver);
+        view.holds = [
+            middle(&models[1]),
+            middle(&models[2]),
+            // Both hands on a pistol's grip; under the fore end of anything longer.
+            if def.shoulder_fired() { Vec3::new(0.0, -0.135, -0.3) } else if def.class == GunClass::Pistol { Vec3::new(-0.022, -0.075, 0.0) } else { Vec3::new(0.0, -0.045, -(front * 0.85 + 0.09).clamp(0.27, 0.46)) },
+        ];
         view.relief = eye_relief(&models[0], &sight_line(def, &state.equipped));
         let pieces = [GunGroup::Body, GunGroup::Mag, GunGroup::Slide, GunGroup::Shell].into_iter().zip(models);
         commands.entity(root).despawn_related::<Children>();
@@ -966,9 +1146,9 @@ fn viewmodel(
     }
 
     // A magnified scope fills the view: hide the gun behind the overlay.
-    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 { Visibility::Inherited } else { Visibility::Hidden };
+    *visibility = if health.alive() && view.scoped < 0.5 && (!spectate.enabled || subject.0.is_some() || replay.is_some()) && view.third < 0.4 && !outside && !riding.crewing && !riding.chase && !riding.arriving() { Visibility::Inherited } else { Visibility::Hidden };
     let t = time.elapsed_secs();
-    let walking = (mover.speed / 5.4).min(1.6);
+    let walking = view.stride;
 
     // Reload choreography, chosen by the weapon's reload style.
     let progress = arsenal.reload_progress();
@@ -1000,7 +1180,7 @@ fn viewmodel(
 
     // The off hand: up with a cooking grenade, a big overarm throw, or back down with the pin in.
     // The gun drops out of the way while the hand is busy; a melee shoves it forward, stock first.
-    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4;
+    let own = replay.is_none() && subject.0.is_none() && health.alive() && view.third < 0.4 && !riding.crewing && !riding.chase && !riding.arriving();
     let throw_t = hands.since_throw / 0.45;
     let cancel_t = hands.since_cancel / 0.3;
     let (arm_pose, arm_shown, grenade_shown) = if !own {
@@ -1017,10 +1197,6 @@ fn viewmodel(
         (Some((swing, -0.5 + 1.9 * k)), true, throw_t < 0.25)
     } else if cancel_t < 1.0 {
         (Some((Vec3::new(-0.22, -0.12 - 0.5 * ease(cancel_t), -0.42), -0.5 + 0.5 * cancel_t)), true, true)
-    } else if reloading {
-        let reach = if def.reload_style == ReloadStyle::Single { ease(p) } else { bump(p, 0.04, 0.89) };
-        let hand = Vec3::new(-0.19 + 0.22 * reach, -0.47 + 0.20 * reach, -0.43 - 0.09 * reach);
-        (Some((hand, -0.75 * reach)), true, false)
     } else {
         (None, false, false)
     };
@@ -1063,13 +1239,34 @@ fn viewmodel(
     let hold = Hold { t, walking, show, flip, sprint: view.sprint * (1.0 - view.ads), dip, tilt, roll, reload_pose, busy: if own { busy } else { 0.0 }, melee, shoulder: def.shoulder_fired() as u8 as f32 };
     let pose = gun_pose(&view, &sight_line(def, &state.equipped), &hold, aim);
     (transform.translation, transform.rotation) = (pose.translation, pose.rotation);
+    // The hands: each forearm runs from the hand on the gun back to an elbow out of view.
+    // (Just the gun, unless the settings ask for arms.)
+    let shown = if settings.view_arms { *visibility } else { Visibility::Hidden };
+    let action = view.holds[1] + slide;
+    let right_grip = Vec3::new(0.0, -0.065, 0.035);
+    let right_hand = if def.action == Action::Bolt && view.cycle > 0.0 { right_grip.lerp(action + Vec3::X * 0.05, bump(1.0 - view.cycle, 0.02, 0.95).sqrt()) } else { right_grip };
+    let fore = view.holds[2] + if def.action == Action::Pump { slide } else { Vec3::ZERO };
+    let left_hand = progress.map_or(fore, |p| off_hand(def, p, arsenal.reload_empty, fore, view.holds[0], mag, action, shell));
+    for (part, mut place, mut seen) in &mut hand_parts {
+        let out = part.side as f32 * 2.0 - 1.0;
+        let on_gun = if part.side == 0 { left_hand } else { right_hand };
+        // Hand over hand up a ladder.
+        let rung = Vec3::new(out * 0.17, -0.16 + 0.2 * (view.bob + part.side as f32 * PI).sin(), -0.42);
+        let hand = pose.transform_point(on_gun).lerp(rung, view.climb);
+        let elbow = Vec3::new(out * 0.3, -0.42, 0.06) + Vec3::X * hand.x * 0.4;
+        let along = Quat::from_rotation_arc(Vec3::Z, (elbow - hand).normalize_or(Vec3::Z));
+        let grip = pose.rotation.slerp(Quat::from_rotation_x(0.5), view.climb);
+        (place.translation, place.rotation) = if part.forearm { (hand + along * Vec3::Z * 0.03 * GUN_SCALE, along) } else { (hand, if part.side == 0 { grip * Quat::from_rotation_z(-0.9 * (def.class != GunClass::Pistol) as u8 as f32) } else { grip }) };
+        // The throwing arm takes the left one's place.
+        seen.set_if_neq(if part.side == 0 && arm_shown { Visibility::Hidden } else { shown });
+    }
     // Tracers leave from here, sights up or not.
     view.muzzle = transform.translation + transform.rotation * (Vec3::new(0.0, 0.02, -stats.length - 0.05) * GUN_SCALE);
 
     for (group, mut piece, mut seen) in &mut groups {
         let (offset, visible) = match group {
             GunGroup::Body => (Vec3::ZERO, true),
-            GunGroup::Mag => (mag, !mag_hidden),
+            GunGroup::Mag => (mag, !mag_hidden && !(def.shoulder_fired() && state.ammo == 0 && !reloading)),
             GunGroup::Slide => (slide, true),
             GunGroup::Shell => (shell.unwrap_or(Vec3::ZERO), shell.is_some()),
         };
@@ -1085,7 +1282,7 @@ fn viewmodel(
         if flash_material.0 != paint {
             flash_material.0 = paint;
         }
-        let lit = view.flash > 0.0 && health.alive() && view.scoped < 0.5 && (!spectate.enabled || replay.is_some());
+        let lit = view.flash > 0.0 && health.alive() && !riding.crewing && view.scoped < 0.5 && (!spectate.enabled || replay.is_some());
         *flash_visibility = if lit { Visibility::Inherited } else { Visibility::Hidden };
         *flash_transform = muzzle_flash_pose(&transform, stats.length, view.flash, view.flash_strength, view.shot_count);
     }
@@ -1094,14 +1291,14 @@ fn viewmodel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::render::camera::CameraProjection;
+    use bevy::camera::CameraProjection;
     use oz_core::arsenal::{WeaponDef, WeaponState, options, slot, standard_attachments};
 
     const SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
 
     /// Pixels from the screen centre at which a camera-space point is drawn.
     fn on_screen(point: Vec3, fov: f32) -> Vec2 {
-        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: 600.0 };
+        let projection = PerspectiveProjection { fov: fov.to_radians(), aspect_ratio: SCREEN.x / SCREEN.y, near: 0.1, far: FAR, ..default() };
         let clip = projection.get_clip_from_view() * point.extend(1.0);
         assert!(clip.w > 0.1, "{point} is behind the near plane");
         clip.truncate().truncate() / clip.w * SCREEN * 0.5

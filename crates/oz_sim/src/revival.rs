@@ -107,8 +107,8 @@ pub fn tick(
     mut state: ResMut<MatchState>,
     mut players: Query<(&mut Player, &Transform, &mut Health, &PlayerInput, Option<&Bot>)>,
     solids: Query<(&Transform, &Solid)>,
-    mut commands: EventReader<CommandEvent>,
-    mut effects: EventWriter<FxEvent>,
+    mut commands: MessageReader<CommandEvent>,
+    mut effects: MessageWriter<FxEvent>,
 ) {
     if state.over() || state.phase == Phase::Lobby { commands.clear(); return; }
     let dt = sim_dt(&time);
@@ -122,6 +122,12 @@ pub fn tick(
             if let Some(s) = state.horde.survivor_mut(me.id) {
                 if s.down || injured { s.down = true; s.bleed = 0.0; s.self_revive = 0.0; }
             } else if injured {
+                // (Out of the seat first: inside armour nothing would come of it.)
+                for v in &mut state.war.vehicles {
+                    for seat in v.seats.iter_mut().filter(|s| **s == me.id) {
+                        *seat = crate::war::vehicle::EMPTY;
+                    }
+                }
                 let remaining = hp.hp;
                 damage_player(&mut hp, &mut me, remaining, None, &mut state, &mut effects);
             }

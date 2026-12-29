@@ -714,10 +714,10 @@ fn valuable_spots(map: &oz_core::worldgen::World, statics: &oz_core::collide::St
 #[allow(clippy::too_many_arguments)]
 fn orders(
     content: Res<Content>,
-    mut events: EventReader<CommandEvent>,
+    mut events: MessageReader<CommandEvent>,
     mut state: ResMut<MatchState>,
     mut players: Query<(&Player, &Transform, &mut Health, &mut Mover, Has<Bot>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     for event in events.read() {
         let PlayerCommand::Mode(code) = event.command else { continue };
@@ -752,7 +752,10 @@ fn orders(
     }
 }
 
-fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Transform, &mut Health, &mut Mover, Has<Bot>)>, fx: &mut EventWriter<FxEvent>) {
+/// How hard a jump jet throws, m/s.
+pub const JET_LIFT: f32 = 12.5;
+
+fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Transform, &mut Health, &mut Mover, Has<Bot>)>, fx: &mut MessageWriter<FxEvent>) {
     let Some(kit) = state.extract.run.kit(id).cloned() else { return };
     if kit.ability == ability::NONE || state.extract.is_out(id) || state.is_downed(id) {
         return;
@@ -786,7 +789,7 @@ fn use_ability(state: &mut MatchState, id: u8, players: &mut Query<(&Player, &Tr
         }
         ability::JUMP_JET => {
             if let Some((.., mut mover, _)) = players.iter_mut().find(|(p, ..)| p.id == id) {
-                mover.vertical = 12.5;
+                mover.vertical = JET_LIFT;
                 mover.grounded = false;
             }
             fx.write(FxEvent::Sound { sfx: Sfx::Jump, at: Some(me.0) });
@@ -831,7 +834,7 @@ fn director(
     mut relaunch: ResMut<Relaunch>,
     mut players: Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, &mut Mover, Option<&mut Bot>)>,
     pickups: Query<(&Transform, &Pickup), Without<Player>>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
     mut seen_dead: Local<Vec<u8>>,
 ) {
     let dt = sim_dt(&time);
@@ -1135,7 +1138,7 @@ fn kit_out(content: &Catalog, kit: &Kit, player: &mut Player, health: &mut Healt
 }
 
 /// The round is over: bank what got out, then shop - or, if nobody got out, the run is over.
-fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, &mut Mover, Option<&mut Bot>)>, fx: &mut EventWriter<FxEvent>, humans_lost: bool) {
+fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, &mut Mover, Option<&mut Bot>)>, fx: &mut MessageWriter<FxEvent>, humans_lost: bool) {
     let x = &mut state.extract;
     state.phase = Phase::Won;
     if x.out.is_empty() || humans_lost {
@@ -1143,7 +1146,7 @@ fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, pla
         state.winner = 1;
         state.timer = RUN_OVER;
         fx.write(FxEvent::notice(format!("RUN OVER - {} ROUNDS, ${} BANKED", x.run.round() - 1, x.run.banked)));
-        fx.write(FxEvent::Sound { sfx: Sfx::Alarm, at: None });
+        fx.write(FxEvent::Sound { sfx: Sfx::Dusk, at: None });
         return;
     }
     state.winner = 0;
@@ -1176,7 +1179,7 @@ fn finish_round(content: &Catalog, state: &mut MatchState, rng: &mut SimRng, pla
 /// Between rounds: count the shop down (sooner once every human is ready), then relaunch on
 /// the next city; or, the run over, back to round 1 once the summary has been up.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn shop_phase(dt: f32, _content: &Catalog, rules: &Rules, state: &mut MatchState, rng: &mut SimRng, relaunch: &mut Relaunch, players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, &mut Mover, Option<&mut Bot>)>, fx: &mut EventWriter<FxEvent>) {
+fn shop_phase(dt: f32, _content: &Catalog, rules: &Rules, state: &mut MatchState, rng: &mut SimRng, relaunch: &mut Relaunch, players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, &mut Mover, Option<&mut Bot>)>, fx: &mut MessageWriter<FxEvent>) {
     let humans: Vec<u8> = players.iter().filter(|(p, .., bot)| p.team == 0 && bot.is_none()).map(|(p, ..)| p.id).collect();
     if state.extract.shopping && !humans.is_empty() && humans.iter().all(|id| state.extract.ready.contains(id)) {
         state.timer = state.timer.min(3.0);

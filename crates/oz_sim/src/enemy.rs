@@ -154,8 +154,8 @@ pub fn act(
     mut enemies: Query<(Entity, &mut Transform, &mut Enemy), (Without<Player>, Without<Structure>)>,
     mut players: Query<(&Transform, &mut Health, &mut Player), Without<Structure>>,
     mut structures: Query<&mut Health, (With<Structure>, Without<Player>)>,
-    mut hits: EventWriter<Hit>,
-    mut fx: EventWriter<FxEvent>,
+    mut hits: MessageWriter<Hit>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let elapsed = time.elapsed_secs();
@@ -216,7 +216,7 @@ pub fn act(
         let mut pos = here + Vec3::new(step.x, 0.0, step.y) * dt;
         let ground = map.height(pos.x, pos.z).max(map.water - def.radius * 0.9);
         pos.y = if altitude > 0.0 {
-            let hover = ground.max(map.water) + altitude + (elapsed * 1.7 + entity.index() as f32).sin() * 0.35;
+            let hover = ground.max(map.water) + altitude + (elapsed * 1.7 + entity.index_u32() as f32).sin() * 0.35;
             here.y + (hover - here.y) * (dt * 3.0).min(1.0)
         } else {
             ground

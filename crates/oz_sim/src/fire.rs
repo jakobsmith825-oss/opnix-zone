@@ -18,7 +18,7 @@ const SPREAD_RADIUS: f32 = 1.6;
 const SPREAD_AFTER: f32 = 2.0;
 const PULSES_PER_SECOND: f32 = 4.0;
 
-#[derive(Event, Clone, Copy)]
+#[derive(Message, Clone, Copy)]
 pub struct Ignition {
     pub collider: usize,
     pub at: Vec3,
@@ -31,6 +31,8 @@ pub struct Ignition {
 pub struct FirePatch {
     pub at: Vec3,
     pub seconds: f32,
+    /// How far from `at` it burns.
+    pub radius: f32,
     #[serde(skip)]
     collider: usize,
     #[serde(skip)]
@@ -41,6 +43,13 @@ pub struct FirePatch {
     damage: f32,
     #[serde(skip)]
     spread_at: Option<f32>,
+}
+
+impl FirePatch {
+    /// A pool of something that burns by itself (napalm), wherever it lies.
+    pub fn pool(at: Vec3, radius: f32, seconds: f32, damage: f32, owner: u8, team: u8) -> Self {
+        Self { at, seconds, radius, collider: usize::MAX, owner, team, damage, spread_at: None }
+    }
 }
 
 fn ignite(patches: &mut Vec<FirePatch>, statics: &StaticWorld, source: Ignition, can_spread: bool) {
@@ -54,6 +63,7 @@ fn ignite(patches: &mut Vec<FirePatch>, statics: &StaticWorld, source: Ignition,
     patches.push(FirePatch {
         at: source.at,
         seconds: seconds * scale,
+        radius: CONTACT_RADIUS,
         collider: source.collider,
         owner: source.owner,
         team: source.team,
@@ -68,10 +78,10 @@ pub(crate) fn tick(
     statics: Res<Statics>,
     grid: Res<Grid>,
     mut state: ResMut<MatchState>,
-    mut ignitions: EventReader<Ignition>,
+    mut ignitions: MessageReader<Ignition>,
     mut players: Query<(&Transform, &Health, &mut Player)>,
     solids: Query<(&Transform, &Solid)>,
-    mut hits: EventWriter<Hit>,
+    mut hits: MessageWriter<Hit>,
 ) {
     if state.phase == Phase::Lobby || state.over() {
         ignitions.clear();
@@ -119,12 +129,12 @@ pub(crate) fn tick(
             }
             let feet = transform.translation;
             let at = feet + Vec3::Y * (patch.at.y - feet.y).clamp(0.25, 1.1);
-            if at.distance_squared(patch.at) <= CONTACT_RADIUS * CONTACT_RADIUS && visible(patch.at, at) {
+            if at.distance_squared(patch.at) <= patch.radius * patch.radius && visible(patch.at + Vec3::Y * 0.4, at) {
                 ignite_player(&mut player, patch.damage, 0.8, patch.owner);
             }
         }
-        grid.for_each_near(patch.at, CONTACT_RADIUS, |enemy| {
-            if enemy.pos.distance(patch.at) <= CONTACT_RADIUS && visible(patch.at, enemy.pos) {
+        grid.for_each_near(patch.at, patch.radius, |enemy| {
+            if enemy.pos.distance(patch.at) <= patch.radius && visible(patch.at, enemy.pos) {
                 hits.write(Hit::plain(enemy.entity, patch.damage / PULSES_PER_SECOND, None));
             }
         });

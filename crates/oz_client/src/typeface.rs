@@ -137,9 +137,7 @@ impl Plugin for TypefacePlugin {
 
 /// Puts the typeface where Bevy looks for its default font.
 fn install(mut fonts: ResMut<Assets<Font>>) {
-    if let Ok(font) = Font::try_from_bytes(build()) {
-        fonts.insert(Handle::<Font>::default().id(), font);
-    }
+    let _ = fonts.insert(Handle::<Font>::default().id(), Font::from_bytes(build()));
 }
 
 #[cfg(test)]
@@ -150,7 +148,9 @@ mod tests {
     fn the_typeface_is_a_valid_font() {
         let bytes = build();
         assert!(bytes.len() > 2000);
-        assert!(Font::try_from_bytes(bytes).is_ok());
+        let mut fonts = bevy::text::FontCx::default();
+        let families = fonts.collection.register_fonts(bytes.into(), None);
+        assert!(families.len() == 1 && !families[0].1.is_empty());
         // Every glyph is the same height on its grid.
         for (ch, rows) in GLYPHS {
             assert!(rows.len() == 7 || rows.len() == 8, "{ch} has {} rows", rows.len());

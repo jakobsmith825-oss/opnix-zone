@@ -320,6 +320,12 @@ fn rolling(kind: usize) -> Vec<f32> {
     (0..n).map(|i| if i < over { let k = i as f32 / over as f32; m.out[i] * k.sqrt() + m.out[n + i] * (1.0 - k).sqrt() } else { m.out[i] }).collect()
 }
 
+/// One effect as a WAV file, room and all, for whoever plays it without this game's [`Speaker`].
+pub fn clip(fx: Fx) -> Vec<u8> {
+    let (wet, tail) = place(fx);
+    wav(&space(&render(fx), wet, tail), 2)
+}
+
 /// Ask for sounds here; they play at the end of the frame.
 #[derive(Resource, Default)]
 pub struct Speaker {
@@ -396,7 +402,7 @@ struct Jukebox {
 #[cfg(feature = "audio")]
 fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     let made: Vec<(Fx, Vec<u8>)> = std::thread::scope(|scope| {
-        let hands: Vec<_> = ALL.chunks(11).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, wav(&space(&render(*fx), place(*fx).0, place(*fx).1), 2))).collect::<Vec<_>>())).collect();
+        let hands: Vec<_> = ALL.chunks(11).map(|set| scope.spawn(move || set.iter().map(|fx| (*fx, clip(*fx))).collect::<Vec<_>>())).collect();
         hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
     commands.insert_resource(Bank(made.into_iter().map(|(fx, bytes)| (fx, sources.add(AudioSource { bytes: bytes.into() }))).collect()));

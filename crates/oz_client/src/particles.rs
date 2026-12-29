@@ -9,12 +9,12 @@
 use crate::{ClientSet, view::WorldCamera};
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
+    camera::visibility::NoFrustumCulling,
+    light::NotShadowCaster,
     prelude::*,
     render::{
         mesh::{Indices, PrimitiveTopology},
         render_resource::{Extent3d, TextureDimension, TextureFormat},
-        view::NoFrustumCulling,
     },
 };
 use oz_core::{
@@ -49,7 +49,7 @@ impl Plugin for ParticlesPlugin {
         app.init_resource::<Sparks>()
             .add_systems(Startup, setup)
             .add_systems(Update, (from_events, trails, flames).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)))
-            .add_systems(PostUpdate, draw.before(TransformSystem::TransformPropagate))
+            .add_systems(PostUpdate, draw.before(TransformSystems::Propagate))
             .add_systems(OnExit(MatchPhase::Active), |mut sparks: ResMut<Sparks>| sparks.0.live.clear());
     }
 }
@@ -113,7 +113,7 @@ fn draw(
             continue;
         }
         was_empty[slot] = count == 0;
-        let Some(mesh) = meshes.get_mut(&mesh.0) else { continue };
+        let Some(mut mesh) = meshes.get_mut(&mesh.0) else { continue };
         let mut positions = Vec::with_capacity(count * 4);
         let mut uvs = Vec::with_capacity(count * 4);
         let mut colors = Vec::with_capacity(count * 4);
@@ -161,11 +161,11 @@ pub(crate) fn tinted(base: Emitter, paint: Paint) -> Emitter {
     Emitter { color: (born, dies), ..base }
 }
 
-fn from_events(mut events: EventReader<FxEvent>, mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
+fn from_events(mut events: MessageReader<FxEvent>, (cam, mut past): (Res<crate::killcam::KillCam>, MessageReader<crate::killcam::Past>), mut sparks: ResMut<Sparks>, map: Res<Map>, camera: Query<&Transform, With<WorldCamera>>, recent: Res<crate::actors::RecentBolts>) {
     let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
     let floor = |at: Vec3| Some(map.height(at.x, at.z).max(map.horde.as_ref().map_or(f32::MIN, |l| l.ground)).min(at.y));
     let p = &mut sparks.0;
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0)) {
         match event {
             FxEvent::Explosion { at, radius } => {
                 let scale = (radius / 4.0).clamp(0.4, 2.5);
@@ -230,7 +230,11 @@ fn trails(time: Res<Time>, mut sparks: ResMut<Sparks>, shots: Query<(&Transform,
         let at = transform.translation;
         let back = -shot.velocity.normalize_or(Vec3::NEG_Z);
         match shot.look {
-            ShotLook::Rocket => {
+            ShotLook::Missile => {
+                sparks.0.burst(&Emitter { count: (2, 3), ..preset::FLAME }, at, back, 0.6, None);
+                sparks.0.burst(&Emitter { count: (1, 2), life: (1.4, 2.4), ..preset::SMOKE }, at, back, 0.45, None);
+            }
+            ShotLook::Rocket | ShotLook::Warhead => {
                 sparks.0.burst(&Emitter { count: (1, 2), ..preset::FLAME }, at, back, 0.7, None);
                 sparks.0.burst(&Emitter { count: (1, 1), life: (0.6, 1.2), ..preset::SMOKE }, at, back, 0.35, None);
             }

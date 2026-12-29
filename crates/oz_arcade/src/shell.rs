@@ -162,7 +162,7 @@ fn compose(world: &World, page: Page) -> View<Act> {
             (v.title, v.sub, v.logo, v.clear) = (g.title.into(), g.tagline.into(), true, true);
             v.items = vec![it("PLAY", Act::Alone), it("PLAY WITH FRIENDS", Act::Go(Page::Online))];
             v.items.extend(g.extras.iter().map(|(s, a)| it(s, *a)));
-            v.items.extend([it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0))), it("QUIT", Act::Quit)]);
+            v.items.extend([it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0))), it(oz_core::launcher::quit_label(), Act::Quit)]);
             foot.pop();
         }
         Page::Online => {
@@ -392,7 +392,7 @@ fn act(world: &mut World, what: Act, by: i32) {
                         }
                     }
                     Act::Quit if once => {
-                        world.send_event(AppExit::Success);
+                        world.write_message(AppExit::Success);
                     }
                     _ => {}
                 }
@@ -500,7 +500,7 @@ pub fn run(world: &mut World) {
             }
         }
     }
-    let typed = world.resource_scope(|world, mut heard: Mut<Heard>| heard.0.read(world.resource::<Events<KeyboardInput>>()).cloned().collect::<Vec<_>>());
+    let typed = world.resource_scope(|world, mut heard: Mut<Heard>| heard.0.read(world.resource::<Messages<KeyboardInput>>()).cloned().collect::<Vec<_>>());
     let page = world.resource::<Shell>().page();
     match page {
         None => {
@@ -522,7 +522,7 @@ pub fn run(world: &mut World) {
 
 /// How far text events have been read.
 #[derive(Resource, Default)]
-pub struct Heard(bevy::ecs::event::EventCursor<KeyboardInput>);
+pub struct Heard(bevy::ecs::message::MessageCursor<KeyboardInput>);
 
 fn steer(world: &mut World, page: Page, typed: &[KeyboardInput]) {
     let view = compose(world, page);

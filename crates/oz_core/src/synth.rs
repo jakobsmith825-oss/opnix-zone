@@ -1,17 +1,36 @@
 //! Procedural sound effects. No audio files ship with the game.
 //!
-//! [`render`] returns mono samples in `-1..1` at [`SAMPLE_RATE`]; [`wav`] wraps
-//! them in a WAV container so any audio backend can decode them.
+//! [`render_in`] makes a [`Clip`]; [`Clip::wav`] wraps it in a WAV container so any audio
+//! backend can decode it. The recipes are kept by what they are: [`guns`], [`foley`] (hands,
+//! feet and things), [`voices`], [`signals`] (what the game says), [`places`] (loops) and
+//! [`engines`], all made with the tools in [`kit`]. Each sound is then brought to the level
+//! [`Sfx::level`] gives it, which is where the mix is made.
 
-use crate::rng::Rng;
-use std::f32::consts::TAU;
+pub mod engines;
+mod foley;
+mod guns;
+mod kit;
+mod places;
+mod signals;
+mod voices;
 
-pub const SAMPLE_RATE: u32 = 22_050;
+pub use guns::{powder, size as shot_size};
+pub use kit::loudness;
+
+use foley::Floor;
+use kit::{FIELD, Place, Tape};
+
+pub const SAMPLE_RATE: u32 = 44_100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Sfx {
     /// Weapon report; the index comes from `WeaponDef::sound`.
     Shot(u8),
+    /// The same with a suppressor on.
+    ShotQuiet(u8),
+    /// What the surroundings give back of a shot or a blast: a small gun's, a rifle's, a big
+    /// gun's, an explosion's (0..=3).
+    Tail(u8),
     Reload,
     DryFire,
     Hit,
@@ -28,8 +47,12 @@ pub enum Sfx {
     Mine,
     OreGet,
     Horn,
+    /// Won (or morning): brass, opening out.
     Dawn,
+    /// Lost: brass, going down.
+    Dusk,
     Alarm,
+    /// A step on grass or earth.
     Step,
     /// Heavy landing after a jump or fall.
     Land,
@@ -52,10 +75,16 @@ pub enum Sfx {
     // Movement.
     /// Crouched or careful steps.
     StepSoft,
-    /// Sprinting steps.
+    /// What a sprint adds to a step: weight, and kit bouncing.
     StepHeavy,
-    /// Steps on wooden floors indoors.
+    /// Steps on boards.
     StepWood,
+    /// Steps on roads, paving and concrete.
+    StepStone,
+    /// Steps on plate and grating.
+    StepMetal,
+    /// Wading.
+    StepWater,
     /// Crawling while prone.
     Crawl,
     Jump,
@@ -75,6 +104,7 @@ pub enum Sfx {
     Whizz,
     ImpactDirt,
     ImpactConcrete,
+    ImpactWood,
     /// A round hitting a robot.
     ImpactMetal,
     Ricochet,
@@ -96,12 +126,19 @@ pub enum Sfx {
     Surf,
     NightDrone,
     Rain,
+    /// The same rain from under a roof.
+    RainRoof,
     Wind,
-    Birds,
+    /// The quiet of a room.
+    RoomTone,
+    /// The menu's music.
+    Theme,
     /// A rocket's motor (loop).
     RocketFly,
     /// A killstreak drone's rotors (loop).
     DroneBuzz,
+    /// A bird somewhere (one-shot).
+    Birds,
     // Combat feedback (client-side juice).
     /// A crisp metallic tick for each hit you land.
     HitTick,
@@ -148,27 +185,105 @@ pub enum Sfx {
     HuskScream,
     /// A husk's dying cry: a voice box winding down.
     HuskDeath,
+    // Vehicles.
+    /// A tank or field gun going off.
+    CannonShot,
+    /// The next shell rammed home and the breech shut.
+    Breech,
+    /// A heavy hatch or car door.
+    Hatch,
+    /// A seeker looking, one that has found something, and what a pilot hears of it.
+    SeekerTick,
+    SeekerLock,
+    LockWarning,
+    Flares,
+    /// Engines (loops, three takes: ticking over, working, flat out): a car's four cylinders, a
+    /// carrier's diesel, a tank's. See [`engines`].
+    EngineLight,
+    EngineDiesel,
+    EngineTank,
+    /// Track links slapping down one after another (loop).
+    Tracks,
+    /// Rotors (loops): a small one buzzing round, a big one beating the air; and a jet's roar.
+    RotorLight,
+    RotorHeavy,
+    JetEngine,
+    /// A parachute snapping open.
+    ChuteOpen,
+    /// An engine turned over until it catches: a car's, a big diesel's.
+    StartLight,
+    StartHeavy,
 }
+
+/// How many kinds of gunfire there are (see [`guns`]).
+pub const GUNS: u8 = 20;
 
 /// Where a sound is heard, which changes how it sounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Space {
-    /// Outdoors, nearby: the plain sound with a slap-back echo off the town.
+    /// Outdoors, nearby.
     Open,
-    /// Indoors: a short, boxy reverb.
+    /// Between houses.
+    Street,
+    /// Indoors.
     Room,
+    /// Across the street or behind a wall: the edge is gone and the echo has caught up.
+    Mid,
     /// Far away: dull, softer, with a long rolling tail.
     Far,
 }
 
+impl Space {
+    /// What to make do with when a sound is not made for this place.
+    pub fn next_best(self) -> Option<Self> {
+        match self {
+            Space::Open => None,
+            Space::Far => Some(Space::Mid),
+            _ => Some(Space::Open),
+        }
+    }
+}
+
+/// A finished sound.
+pub struct Clip {
+    pub samples: Vec<f32>,
+    pub rate: u32,
+    /// 2: left and right in turn.
+    pub channels: u16,
+}
+
+impl Clip {
+    /// 16-bit WAV file bytes.
+    pub fn wav(&self) -> Vec<u8> {
+        pcm_wav(&self.samples, self.rate, self.channels)
+    }
+}
+
 impl Sfx {
     pub fn looping(self) -> bool {
-        matches!(self, Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz)
+        matches!(self, Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::RainRoof | Sfx::Wind | Sfx::RoomTone | Sfx::Theme | Sfx::RocketFly | Sfx::DroneBuzz | Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks | Sfx::RotorLight | Sfx::RotorHeavy | Sfx::JetEngine)
     }
 
-    /// Every sound effect.
+    /// A tune or a tone: always at its own pitch and level.
+    pub fn musical(self) -> bool {
+        matches!(self, Sfx::UiMove | Sfx::UiAccept | Sfx::UiDeny | Sfx::Buy | Sfx::Dawn | Sfx::Dusk | Sfx::Horn | Sfx::Kill | Sfx::KillConfirm | Sfx::KillHeadshot | Sfx::Streak | Sfx::Medal | Sfx::Headshot | Sfx::Radar | Sfx::SeekerTick | Sfx::SeekerLock | Sfx::LockWarning | Sfx::FlashRing | Sfx::Alarm | Sfx::HitTick | Sfx::Hit | Sfx::OreGet)
+    }
+
+    /// Feet, whatever is under them.
+    pub fn footfall(self) -> bool {
+        matches!(self, Sfx::Step | Sfx::StepSoft | Sfx::StepHeavy | Sfx::StepWood | Sfx::StepStone | Sfx::StepMetal | Sfx::StepWater | Sfx::Crawl | Sfx::Land | Sfx::Jump)
+    }
+
+    /// Guns and bombs: what drowns out everything else.
+    pub fn loud(self) -> bool {
+        matches!(self, Sfx::Shot(_) | Sfx::Tail(_) | Sfx::EnemyShot | Sfx::CannonShot | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Jet | Sfx::Thunder)
+    }
+
+    /// Every sound effect, what is needed first at the front.
     pub fn all() -> Vec<Sfx> {
-        let mut all: Vec<Sfx> = (0..9).map(Sfx::Shot).collect();
+        let mut all = vec![Sfx::UiMove, Sfx::UiAccept, Sfx::UiDeny, Sfx::Theme];
+        all.extend((0..GUNS).map(Sfx::Shot));
+        all.extend((0..4).map(Sfx::Tail));
         all.extend([
             Sfx::Reload,
             Sfx::DryFire,
@@ -178,16 +293,13 @@ impl Sfx {
             Sfx::EnemyShot,
             Sfx::EnemyDeath,
             Sfx::Hurt,
-            Sfx::BurnSizzle,
-            Sfx::UiMove,
-            Sfx::UiAccept,
-            Sfx::UiDeny,
             Sfx::Buy,
             Sfx::Build,
             Sfx::Mine,
             Sfx::OreGet,
             Sfx::Horn,
             Sfx::Dawn,
+            Sfx::Dusk,
             Sfx::Alarm,
             Sfx::Step,
             Sfx::Land,
@@ -202,17 +314,21 @@ impl Sfx {
             Sfx::StepSoft,
             Sfx::StepHeavy,
             Sfx::StepWood,
+            Sfx::StepStone,
+            Sfx::StepMetal,
+            Sfx::StepWater,
             Sfx::Crawl,
             Sfx::Jump,
             Sfx::Cloth,
+            Sfx::Rustle,
             Sfx::MagOut,
             Sfx::MagIn,
-            Sfx::ShellInsert,
             Sfx::Bolt,
             Sfx::Shell,
             Sfx::Whizz,
             Sfx::ImpactDirt,
             Sfx::ImpactConcrete,
+            Sfx::ImpactWood,
             Sfx::ImpactMetal,
             Sfx::Ricochet,
             Sfx::PinPull,
@@ -228,11 +344,12 @@ impl Sfx {
             Sfx::Surf,
             Sfx::NightDrone,
             Sfx::Rain,
+            Sfx::RainRoof,
             Sfx::Wind,
-            Sfx::Birds,
+            Sfx::RoomTone,
             Sfx::RocketFly,
             Sfx::DroneBuzz,
-            Sfx::Rustle,
+            Sfx::Birds,
             Sfx::HitTick,
             Sfx::KillConfirm,
             Sfx::Rumble,
@@ -241,6 +358,8 @@ impl Sfx {
             Sfx::Clink,
             Sfx::PowerDown,
             Sfx::BodyFall,
+            Sfx::BurnSizzle,
+            Sfx::ShellInsert,
             Sfx::Spit,
             Sfx::Shriek,
             Sfx::Pounce,
@@ -253,766 +372,416 @@ impl Sfx {
             Sfx::HuskGrowl,
             Sfx::HuskScream,
             Sfx::HuskDeath,
+            Sfx::CannonShot,
+            Sfx::Breech,
+            Sfx::Hatch,
+            Sfx::SeekerTick,
+            Sfx::SeekerLock,
+            Sfx::LockWarning,
+            Sfx::Flares,
+            Sfx::EngineLight,
+            Sfx::EngineDiesel,
+            Sfx::EngineTank,
+            Sfx::Tracks,
+            Sfx::RotorLight,
+            Sfx::RotorHeavy,
+            Sfx::JetEngine,
+            Sfx::ChuteOpen,
+            Sfx::StartLight,
+            Sfx::StartHeavy,
         ]);
+        all.extend((0..GUNS).filter(|k| guns::powder(*k)).map(Sfx::ShotQuiet));
         all
     }
 
     /// How many differently seeded takes to render, so repeats never sound identical.
     pub fn variants(self) -> u32 {
         match self {
-            Sfx::Step | Sfx::StepSoft | Sfx::StepHeavy | Sfx::StepWood => 6,
-            Sfx::Shot(_) | Sfx::Crawl | Sfx::ImpactDirt | Sfx::ImpactConcrete | Sfx::ImpactMetal | Sfx::Whizz | Sfx::Shell => 3,
-            Sfx::Explosion | Sfx::Ricochet | Sfx::Debris | Sfx::Thunder | Sfx::HitTick | Sfx::Rumble | Sfx::Crack | Sfx::BodyFall => 2,
+            Sfx::Step | Sfx::StepWood | Sfx::StepStone => 8,
+            Sfx::StepMetal | Sfx::StepHeavy | Sfx::StepSoft | Sfx::StepWater => 6,
+            Sfx::Shot(_) => 4,
+            Sfx::Birds => 5,
+            Sfx::ShotQuiet(_) | Sfx::Crawl | Sfx::ImpactDirt | Sfx::ImpactConcrete | Sfx::ImpactWood | Sfx::Shell | Sfx::Cloth => 4,
+            Sfx::ImpactMetal | Sfx::Whizz | Sfx::Ricochet => 4,
+            Sfx::Tail(_) | Sfx::Rumble | Sfx::Crack | Sfx::CannonShot | Sfx::Hatch | Sfx::HitTick | Sfx::LimbOff | Sfx::Rustle | Sfx::Land | Sfx::Jump | Sfx::Swap | Sfx::ShellInsert => 2,
+            Sfx::Explosion | Sfx::Debris | Sfx::Thunder | Sfx::BodyFall => 3,
+            Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank => 3,
             Sfx::Clink | Sfx::Hurt | Sfx::BurnSizzle => 3,
             Sfx::Moan | Sfx::Creak | Sfx::Clang => 3,
-            Sfx::Spit | Sfx::Shriek | Sfx::Dizzy => 2,
+            Sfx::Spit | Sfx::Shriek | Sfx::Dizzy | Sfx::Pounce | Sfx::Growl => 2,
             Sfx::Scrape | Sfx::HuskGrowl | Sfx::HuskScream | Sfx::HuskDeath => 3,
             _ => 1,
         }
     }
 
-    /// Does where it is heard change the sound (rooms, distance)?
-    pub fn spatial_variants(self) -> bool {
-        matches!(self, Sfx::Shot(_) | Sfx::Explosion | Sfx::Rumble | Sfx::Crack | Sfx::Step | Sfx::StepHeavy | Sfx::StepWood | Sfx::EnemyShot | Sfx::Thunder | Sfx::DoorBreak | Sfx::Shatter | Sfx::Moan | Sfx::Creak | Sfx::Clang | Sfx::Shriek | Sfx::HuskGrowl | Sfx::HuskScream | Sfx::HuskDeath)
+    /// And how many of them in `space`: further off they are harder to tell apart, and longer.
+    pub fn takes(self, space: Space) -> u32 {
+        match space {
+            Space::Mid | Space::Far => self.variants().min(2),
+            Space::Room if self.footfall() => self.variants().min(5),
+            Space::Room => self.variants().min(3),
+            _ => self.variants(),
+        }
+    }
+
+    /// The places it is made for: where it is heard changes how it sounds.
+    pub fn spaces(self) -> &'static [Space] {
+        match self {
+            Sfx::Tail(_) => &[Space::Open, Space::Street, Space::Room],
+            // (What the street gives back of these is a sound of its own.)
+            Sfx::Shot(_) | Sfx::CannonShot | Sfx::Explosion => &[Space::Open, Space::Mid, Space::Far],
+            Sfx::Rumble | Sfx::Crack | Sfx::Thunder | Sfx::Jet => &[Space::Open, Space::Far],
+            Sfx::Moan | Sfx::Clang | Sfx::Creak | Sfx::Growl | Sfx::Shriek | Sfx::HuskGrowl | Sfx::HuskScream | Sfx::HuskDeath | Sfx::EnemyShot | Sfx::DoorBreak | Sfx::Shatter | Sfx::Birds => &[Space::Open, Space::Room, Space::Mid],
+            Sfx::Step | Sfx::StepWood | Sfx::StepStone | Sfx::StepMetal | Sfx::StepHeavy | Sfx::DoorOpen | Sfx::BodyFall | Sfx::Debris | Sfx::ImpactConcrete | Sfx::ImpactMetal | Sfx::Clink | Sfx::Hatch | Sfx::LimbOff => &[Space::Open, Space::Room],
+            _ => &[Space::Open],
+        }
+    }
+
+    /// How far it carries: metres to where it is down to about half. Feet stay close, guns are heard
+    /// across the valley.
+    pub fn carry(self) -> f32 {
+        match self {
+            Sfx::Shot(kind) => [26.0, 34.0, 44.0][usize::from(guns::size(kind))],
+            Sfx::Tail(_) => 30.0,
+            Sfx::CannonShot | Sfx::Explosion | Sfx::Rumble => 75.0,
+            Sfx::Thunder | Sfx::Jet => 120.0,
+            Sfx::Crack | Sfx::EnemyShot | Sfx::Alarm | Sfx::Horn => 26.0,
+            Sfx::Moan | Sfx::Clang | Sfx::Creak | Sfx::Growl | Sfx::Shriek | Sfx::Birds => 22.0,
+            _ => 12.0,
+        }
+    }
+
+    /// How loud it is made ([`loudness`], dB). This is the mix: everything else only turns it
+    /// down.
+    pub fn level(self) -> f32 {
+        match self {
+            Sfx::Shot(kind) => [-12.0, -12.5, -8.5, -10.0, -12.0, -9.5, -24.0, -14.0, -8.0, -9.5, -8.5, -10.5, -10.0, -12.5, -9.2, -9.0, -9.2, -9.0, -11.5, -7.0][usize::from(kind.min(GUNS - 1))],
+            Sfx::ShotQuiet(kind) => [-23.0, -22.0, -20.0][usize::from(guns::size(kind))],
+            Sfx::Tail(size) => [-22.0, -19.0, -16.0, -14.0][usize::from(size.min(3))],
+            Sfx::CannonShot | Sfx::Explosion => -7.0,
+            Sfx::Rumble => -12.0,
+            Sfx::Crack => -11.0,
+            Sfx::Thunder => -13.0,
+            Sfx::Jet => -12.0,
+            Sfx::EnemyShot => -19.0,
+            // Feet.
+            Sfx::Step => -25.0,
+            Sfx::StepStone => -24.0,
+            Sfx::StepWood => -23.0,
+            Sfx::StepMetal | Sfx::StepWater => -23.0,
+            Sfx::StepSoft => -31.0,
+            Sfx::StepHeavy => -25.0,
+            Sfx::Crawl => -28.0,
+            Sfx::Land => -18.0,
+            Sfx::Jump | Sfx::Cloth => -29.0,
+            Sfx::Rustle => -19.0,
+            // Hands.
+            Sfx::MagOut | Sfx::MagIn | Sfx::Bolt | Sfx::ShellInsert => -20.0,
+            Sfx::Reload | Sfx::Swap | Sfx::PinPull => -24.0,
+            Sfx::DryFire | Sfx::Throw => -26.0,
+            Sfx::Shell => -32.0,
+            // Bullets.
+            Sfx::Whizz => -15.0,
+            Sfx::Ricochet | Sfx::ImpactMetal => -19.0,
+            Sfx::ImpactConcrete | Sfx::ImpactWood | Sfx::ImpactDirt => -21.0,
+            Sfx::Hurt => -14.0,
+            Sfx::BurnSizzle => -21.0,
+            // What you are told.
+            Sfx::HitTick => -17.0,
+            Sfx::Hit => -26.0,
+            Sfx::Kill => -19.0,
+            Sfx::KillConfirm | Sfx::KillHeadshot => -12.5,
+            Sfx::Headshot => -18.0,
+            Sfx::Medal => -20.0,
+            Sfx::Streak | Sfx::Dawn | Sfx::Dusk => -15.0,
+            Sfx::Horn => -16.0,
+            Sfx::Alarm => -19.0,
+            Sfx::Radar => -22.0,
+            Sfx::UiMove => -30.0,
+            Sfx::UiAccept => -24.0,
+            Sfx::UiDeny | Sfx::Buy | Sfx::OreGet => -22.0,
+            Sfx::SeekerTick | Sfx::SeekerLock | Sfx::LockWarning => -18.0,
+            Sfx::FlashRing => -21.0,
+            Sfx::Heartbeat => -21.0,
+            Sfx::Dizzy => -27.0,
+            // Husks.
+            Sfx::HuskGrowl => -20.0,
+            Sfx::HuskScream | Sfx::HuskDeath => -16.0,
+            Sfx::Shriek => -13.0,
+            Sfx::Growl => -17.0,
+            Sfx::Moan | Sfx::Creak | Sfx::Clang => -20.0,
+            Sfx::Pounce | Sfx::Spit => -19.0,
+            Sfx::EnemyDeath => -17.0,
+            Sfx::Scrape => -25.0,
+            Sfx::ScreenOff => -26.0,
+            Sfx::BodyFall => -15.0,
+            Sfx::PowerDown => -18.0,
+            Sfx::LimbOff => -16.0,
+            // Things.
+            Sfx::Debris => -22.0,
+            Sfx::Clink => -18.0,
+            Sfx::Shatter | Sfx::DoorBreak => -14.0,
+            Sfx::DoorOpen => -25.0,
+            Sfx::Hatch | Sfx::Breech => -15.0,
+            Sfx::Build | Sfx::Flares | Sfx::ChuteOpen => -14.0,
+            Sfx::Mine => -24.0,
+            Sfx::SmokeHiss => -20.0,
+            Sfx::Birds => -24.0,
+            // Loops.
+            Sfx::Surf | Sfx::Wind | Sfx::Rain | Sfx::RainRoof => -17.0,
+            Sfx::NightDrone => -26.0,
+            Sfx::RoomTone => -30.0,
+            Sfx::Theme => -20.0,
+            Sfx::RocketFly => -11.0,
+            Sfx::DroneBuzz => -16.0,
+            // (Made at their level.)
+            Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks | Sfx::RotorLight | Sfx::RotorHeavy | Sfx::JetEngine | Sfx::StartLight | Sfx::StartHeavy => 0.0,
+        }
     }
 }
 
-/// A tiny additive voice: pitch sweep + noise through a low-pass, with an exponential decay.
-struct Voice {
-    seconds: f32,
-    freq: (f32, f32),
-    tone: f32,
-    square: bool,
-    noise: f32,
-    /// Low-pass coefficient for the noise, 0..1 (1 = bright).
-    bright: f32,
-    decay: f32,
-    attack: f32,
-    gain: f32,
+/// One take of a sound in a given place.
+pub fn render_in(sfx: Sfx, take: u32, space: Space) -> Clip {
+    if let Some(samples) = engine(sfx, take) {
+        return Clip { samples, rate: engines::SAMPLE_RATE, channels: 1 };
+    }
+    let level = sfx.level();
+    let round = match sfx {
+        Sfx::Theme => Some((signals::theme(), 2)),
+        Sfx::Surf => Some((places::surf(), 2)),
+        Sfx::NightDrone => Some((places::night(), 2)),
+        Sfx::Rain => Some((places::rain(), 2)),
+        Sfx::RainRoof => Some((places::roof(), 2)),
+        Sfx::Wind => Some((places::wind(), 2)),
+        Sfx::RoomTone => Some((places::indoors(), 2)),
+        Sfx::RocketFly => Some((places::rocket(), 1)),
+        Sfx::DroneBuzz => Some((places::drone(), 1)),
+        _ => None,
+    };
+    if let Some((mut samples, channels)) = round {
+        settle(&mut samples, SAMPLE_RATE, usize::from(channels), level);
+        // (The rain and the rocket have a top worth keeping; the rest is low.)
+        let keep = matches!(sfx, Sfx::Rain | Sfx::RocketFly | Sfx::DroneBuzz | Sfx::Surf);
+        return if keep { Clip { samples, rate: SAMPLE_RATE, channels } } else { thin(samples, 2, usize::from(channels), true) };
+    }
+    let seed = sfx_seed(sfx) ^ u64::from(take + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let spread = if sfx.musical() { 0.0 } else { (take as f32 - (sfx.variants() - 1) as f32 * 0.5) * 0.03 };
+    let mut t = Tape::new(seed, 1.0 + spread);
+    record(&mut t, sfx, take);
+    let dry = t.s;
+    // What is dull anyway needs only a half or a quarter of the samples.
+    let by = match space {
+        _ if matches!(sfx, Sfx::Horn | Sfx::Dawn | Sfx::Dusk | Sfx::Streak) => 2,
+        _ if matches!(sfx, Sfx::Tail(_)) => if space == Space::Room { 1 } else { 2 },
+        Space::Mid => 2,
+        Space::Far => 4,
+        _ => 1,
+    };
+    let Clip { samples: dry, rate, .. } = thin(dry, by, 1, false);
+    let through = |place: &Place, straight: f32, cut: f32, back: f32| {
+        let mut dull = [kit::low(cut * by as f32), kit::low(cut * by as f32)];
+        let mut out: Vec<f32> = dry.iter().map(|x| dull.iter_mut().fold(*x, |x, f| f.run(x)) * straight).collect();
+        kit::mix(&mut out, &place.answer(&dry, seed ^ 0xc3, by), 0, back);
+        out
+    };
+    let (mut samples, channels, off) = match (sfx, space) {
+        (Sfx::Tail(_), space) => {
+            let place = match space {
+                Space::Room => &kit::ROOM,
+                Space::Street => &kit::STREET,
+                _ => &FIELD,
+            };
+            let (l, r) = (place.answer(&dry, seed ^ 0xa1, by), place.answer(&dry, seed ^ 0xb2, by));
+            (l.into_iter().zip(r).flat_map(|(l, r)| [l, r]).collect(), 2, 0.0)
+        }
+        // The band plays in a hall.
+        (Sfx::Horn | Sfx::Dawn | Sfx::Dusk | Sfx::Streak, _) => {
+            let hear = |seed: u64| {
+                let mut out = dry.clone();
+                kit::mix(&mut out, &kit::HALL.answer(&dry, seed, by), 0, 0.4);
+                out
+            };
+            (hear(seed ^ 0xa1).into_iter().zip(hear(seed ^ 0xb2)).flat_map(|(l, r)| [l, r]).collect(), 2, 0.0)
+        }
+        (_, Space::Room) => (through(&kit::ROOM, 1.0, 16_000.0, 0.8), 1, 0.0),
+        (_, Space::Mid) => (through(&FIELD, 1.0, 2600.0, 0.55), 1, -1.0),
+        (_, Space::Far) => (through(&kit::DISTANCE, 0.5, 620.0, 1.0), 1, -3.0),
+        _ => (dry, 1, 0.0),
+    };
+    settle(&mut samples, rate, channels, level + off);
+    trim(&mut samples, channels);
+    Clip { samples, rate, channels: channels as u16 }
 }
 
-impl Voice {
-    const BASE: Voice = Voice { seconds: 0.2, freq: (440.0, 440.0), tone: 1.0, square: false, noise: 0.0, bright: 0.5, decay: 6.0, attack: 0.002, gain: 0.8 };
+/// What an engine makes, at its own rate.
+fn engine(sfx: Sfx, take: u32) -> Option<Vec<f32>> {
+    Some(match sfx {
+        Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank => engines::engine(sfx, take),
+        Sfx::Tracks => engines::tracks(),
+        Sfx::StartLight => engines::start(Sfx::EngineLight),
+        Sfx::StartHeavy => engines::start(Sfx::EngineTank),
+        Sfx::RotorLight | Sfx::RotorHeavy => engines::rotor(sfx == Sfx::RotorHeavy),
+        Sfx::JetEngine => engines::jet(),
+        _ => return None,
+    })
+}
 
-    fn mix_into(&self, out: &mut Vec<f32>, start: f32, seed: u64) {
-        let mut rng = Rng::new(seed);
-        let count = (self.seconds * SAMPLE_RATE as f32) as usize;
-        let offset = (start * SAMPLE_RATE as f32) as usize;
-        if out.len() < offset + count {
-            out.resize(offset + count, 0.0);
-        }
-        let (mut phase, mut low) = (0.0f32, 0.0f32);
-        for i in 0..count {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            let k = t / self.seconds;
-            let freq = self.freq.0 * (self.freq.1 / self.freq.0).powf(k);
-            phase = (phase + freq / SAMPLE_RATE as f32).fract();
-            let osc = if self.square { if phase < 0.5 { 0.6 } else { -0.6 } } else { (phase * TAU).sin() };
-            low += (rng.range(-1.0, 1.0) - low) * self.bright;
-            let envelope = (t / self.attack).min(1.0) * (-self.decay * k).exp() * (1.0 - k).min(1.0);
-            out[offset + i] += (osc * self.tone + low * self.noise) * envelope * self.gain;
-        }
+/// Makes the plain sound.
+fn record(t: &mut Tape, sfx: Sfx, take: u32) {
+    match sfx {
+        Sfx::Shot(kind) => guns::shot(t, kind, false),
+        Sfx::ShotQuiet(kind) => guns::shot(t, kind, true),
+        Sfx::Tail(size) => guns::report(t, size),
+        Sfx::CannonShot => guns::cannon(t),
+        Sfx::Explosion => guns::explosion(t),
+        Sfx::Rumble => guns::rumble(t),
+        Sfx::Crack => guns::crack(t),
+        Sfx::Debris => guns::debris(t),
+        Sfx::Thunder => guns::thunder(t),
+        Sfx::Jet => guns::flyby(t),
+        Sfx::Flares => guns::flares(t),
+        Sfx::Step => foley::step(t, Floor::Earth, take),
+        Sfx::StepStone => foley::step(t, Floor::Stone, take),
+        Sfx::StepWood => foley::step(t, Floor::Wood, take),
+        Sfx::StepMetal => foley::step(t, Floor::Metal, take),
+        Sfx::StepWater => foley::step(t, Floor::Water, take),
+        Sfx::StepSoft => foley::step_soft(t),
+        Sfx::StepHeavy => foley::kit_bounce(t),
+        Sfx::Crawl => foley::crawl(t),
+        Sfx::Land => foley::land(t),
+        Sfx::Jump => foley::jump(t),
+        Sfx::Cloth => foley::cloth(t),
+        Sfx::Rustle => foley::rustle(t),
+        Sfx::Throw => foley::throw(t),
+        Sfx::MagOut => foley::mag_out(t),
+        Sfx::MagIn => foley::mag_in(t),
+        Sfx::Bolt => foley::bolt(t),
+        Sfx::Reload => foley::reload(t),
+        Sfx::ShellInsert => foley::shell_insert(t),
+        Sfx::DryFire => foley::dry_fire(t),
+        Sfx::Swap => foley::swap(t),
+        Sfx::Shell => foley::casing(t),
+        Sfx::PinPull => foley::pin(t),
+        Sfx::Clink => foley::clink(t),
+        Sfx::Whizz => foley::whizz(t),
+        Sfx::ImpactDirt => foley::impact_dirt(t),
+        Sfx::ImpactWood => foley::impact_wood(t),
+        Sfx::ImpactConcrete => foley::impact_stone(t),
+        Sfx::ImpactMetal => foley::impact_metal(t, take),
+        Sfx::Ricochet => foley::ricochet(t),
+        Sfx::Hurt => foley::hurt(t),
+        Sfx::BurnSizzle => foley::sizzle(t),
+        Sfx::HitTick => foley::hit_tick(t),
+        Sfx::Hatch => foley::hatch(t),
+        Sfx::Breech => foley::breech(t),
+        Sfx::ChuteOpen => foley::chute(t),
+        Sfx::DoorOpen => foley::door_open(t),
+        Sfx::DoorBreak => foley::door_break(t),
+        Sfx::Shatter => foley::shatter(t),
+        Sfx::LimbOff => foley::limb_off(t),
+        Sfx::BodyFall => foley::body_fall(t),
+        Sfx::PowerDown => foley::power_down(t),
+        Sfx::ScreenOff => foley::screen_off(t),
+        Sfx::SmokeHiss => foley::smoke(t),
+        Sfx::Scrape => foley::scrape(t),
+        Sfx::Creak => foley::creak(t),
+        Sfx::Clang => foley::clang(t),
+        Sfx::Build => foley::build(t),
+        Sfx::Mine => foley::mine(t),
+        Sfx::Heartbeat => foley::heartbeat(t),
+        Sfx::EnemyShot => voices::zap(t),
+        Sfx::EnemyDeath => voices::yelp(t),
+        Sfx::Growl => voices::roar(t, take),
+        Sfx::HuskGrowl => voices::growl(t, take),
+        Sfx::HuskScream => voices::scream(t, take),
+        Sfx::HuskDeath => voices::death(t, take),
+        Sfx::Moan => voices::moan(t, take),
+        Sfx::Shriek => voices::shriek(t, take),
+        Sfx::Spit => voices::spit(t),
+        Sfx::Pounce => voices::pounce(t),
+        Sfx::UiMove => signals::moved(t),
+        Sfx::UiAccept => signals::accept(t),
+        Sfx::UiDeny => signals::deny(t),
+        Sfx::Buy => signals::buy(t),
+        Sfx::Hit => signals::hit(t),
+        Sfx::Kill => signals::kill(t),
+        Sfx::KillConfirm => signals::kill_confirm(t),
+        Sfx::KillHeadshot => signals::kill_headshot(t),
+        Sfx::Headshot => signals::headshot(t),
+        Sfx::Medal => signals::medal(t),
+        Sfx::Streak => signals::streak(t),
+        Sfx::Horn => signals::horn(t),
+        Sfx::Dawn => signals::dawn(t),
+        Sfx::Dusk => signals::dusk(t),
+        Sfx::Alarm => signals::alarm(t),
+        Sfx::Radar => signals::radar(t),
+        Sfx::OreGet => signals::ore(t),
+        Sfx::Dizzy => signals::dizzy(t),
+        Sfx::FlashRing => signals::ringing(t),
+        Sfx::SeekerTick => signals::seeker_tick(t),
+        Sfx::SeekerLock => signals::seeker_lock(t),
+        Sfx::LockWarning => signals::lock_warning(t),
+        Sfx::Birds => places::bird(t, take),
+        // Loops and engines: see [`render_in`].
+        Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::RainRoof | Sfx::Wind | Sfx::RoomTone | Sfx::Theme | Sfx::RocketFly | Sfx::DroneBuzz => {}
+        Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks | Sfx::RotorLight | Sfx::RotorHeavy | Sfx::JetEngine | Sfx::StartLight | Sfx::StartHeavy => {}
     }
 }
 
-pub fn render(sfx: Sfx) -> Vec<f32> {
-    render_take(sfx, 0)
-}
-
-/// One take of a sound in a given space.
-pub fn render_in(sfx: Sfx, take: u32, space: Space) -> Vec<f32> {
-    let mut out = render_take(sfx, take);
-    if sfx.looping() {
-        return out;
-    }
-    match space {
-        Space::Open => {}
-        Space::Room => {
-            reverb(&mut out, 0.32, 0.55);
-        }
-        Space::Far => {
-            // Distance eats the highs and stretches the tail.
-            let mut low = 0.0f32;
-            for sample in out.iter_mut() {
-                low += (*sample - low) * 0.12;
-                *sample = low * 1.6;
-            }
-            echo(&mut out, &[(0.3, 0.45), (0.75, 0.3), (1.3, 0.16)]);
+/// Brings a sound to its level. What would stick out over the top is leaned on, not cut.
+fn settle(samples: &mut [f32], rate: u32, channels: usize, level: f32) {
+    // (What the leaning takes off is put back once.)
+    for _ in 0..2 {
+        let gain = 10.0f32.powf((level - loudness(samples, rate, channels)) / 20.0);
+        for s in samples.iter_mut() {
+            let (x, knee) = (*s * gain, 0.6);
+            *s = if x.abs() > knee { x.signum() * (knee + (0.97 - knee) * ((x.abs() - knee) / (0.97 - knee)).tanh()) } else { x };
         }
     }
-    for sample in &mut out {
-        *sample = sample.clamp(-1.0, 1.0);
-    }
-    out
-}
-
-/// A tiny Schroeder reverb: parallel combs into series all-passes.
-fn reverb(out: &mut Vec<f32>, size: f32, wet: f32) {
-    let extra = (size * SAMPLE_RATE as f32) as usize;
-    out.resize(out.len() + extra, 0.0);
-    let dry = out.clone();
-    let mut wet_mix = vec![0.0f32; dry.len()];
-    for (delay_ms, feedback) in [(29.7, 0.77), (37.1, 0.75), (41.1, 0.73), (43.7, 0.71)] {
-        let delay = (delay_ms * 0.001 * SAMPLE_RATE as f32) as usize;
-        let mut buffer = vec![0.0f32; dry.len()];
-        let mut low = 0.0f32;
-        for i in 0..dry.len() {
-            let back = if i >= delay { buffer[i - delay] } else { 0.0 };
-            low += (back - low) * 0.45;
-            buffer[i] = dry[i] + low * feedback;
-            wet_mix[i] += buffer[i] * 0.25;
-        }
-    }
-    for delay_ms in [5.0, 1.7] {
-        let delay = (delay_ms * 0.001 * SAMPLE_RATE as f32) as usize;
-        let input = wet_mix.clone();
-        for i in 0..input.len() {
-            let back = if i >= delay { wet_mix[i - delay] } else { 0.0 };
-            wet_mix[i] = -0.7 * input[i] + if i >= delay { input[i - delay] } else { 0.0 } + 0.7 * back;
-        }
-    }
-    for (sample, w) in out.iter_mut().zip(wet_mix) {
-        *sample = *sample * (1.0 - wet * 0.4) + w * wet;
-    }
-}
-
-fn render_take(sfx: Sfx, take: u32) -> Vec<f32> {
-    // Guns and feet are modelled from their physics; everything else uses the voice synth.
-    if let Some(mut out) = modeled(sfx, take) {
-        // Slap-back off the town, then soft saturation like a real recording of a loud bang.
-        match sfx {
-            Sfx::Shot(8) => echo(&mut out, &[(0.16, 0.3), (0.38, 0.18), (0.7, 0.1)]),
-            Sfx::Shot(_) => echo(&mut out, &[(0.085, 0.2), (0.19, 0.1)]),
-            _ => {}
-        }
-        for sample in &mut out {
-            *sample = (*sample * 1.3).tanh();
-        }
-        trim(&mut out);
-        return out;
-    }
-    render_voices(sfx, take)
 }
 
 /// Cuts the inaudible end off a sound (keeps a short fade so nothing clicks).
-fn trim(out: &mut Vec<f32>) {
-    let end = out.iter().rposition(|s| s.abs() > 0.004).map_or(0, |i| i + 1);
-    let fade = (SAMPLE_RATE as usize / 50).min(end);
-    for i in 0..fade {
-        out[end - fade + i] *= 1.0 - i as f32 / fade as f32;
-    }
+fn trim(out: &mut Vec<f32>, channels: usize) {
+    let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let end = out.iter().rposition(|s| s.abs() > peak * 0.003).map_or(0, |i| (i / channels + 1) * channels);
     out.truncate(end);
-}
-
-/// An RBJ-cookbook biquad filter.
-#[derive(Clone, Copy)]
-struct Biquad {
-    b: [f32; 3],
-    a: [f32; 2],
-    x: [f32; 2],
-    y: [f32; 2],
-}
-
-impl Biquad {
-    fn new(kind: u8, freq: f32, q: f32) -> Self {
-        let w = TAU * freq.min(SAMPLE_RATE as f32 * 0.45) / SAMPLE_RATE as f32;
-        let (sin, cos) = w.sin_cos();
-        let alpha = sin / (2.0 * q);
-        let (b, a0, a) = match kind {
-            // Low-pass.
-            0 => ([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], 1.0 + alpha, [-2.0 * cos, 1.0 - alpha]),
-            // High-pass.
-            1 => ([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], 1.0 + alpha, [-2.0 * cos, 1.0 - alpha]),
-            // Band-pass (constant peak gain).
-            _ => ([alpha, 0.0, -alpha], 1.0 + alpha, [-2.0 * cos, 1.0 - alpha]),
-        };
-        Self { b: b.map(|v| v / a0), a: a.map(|v| v / a0), x: [0.0; 2], y: [0.0; 2] }
-    }
-
-    fn lowpass(freq: f32) -> Self {
-        Self::new(0, freq, 0.707)
-    }
-
-    fn highpass(freq: f32) -> Self {
-        Self::new(1, freq, 0.707)
-    }
-
-    fn bandpass(freq: f32, q: f32) -> Self {
-        Self::new(2, freq, q)
-    }
-
-    fn run(&mut self, x: f32) -> f32 {
-        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1] - self.a[0] * self.y[0] - self.a[1] * self.y[1];
-        self.x = [x, self.x[0]];
-        self.y = [y, self.y[0]];
-        y
+    let frames = end / channels;
+    let fade = (SAMPLE_RATE as usize / 40).min(frames);
+    for i in 0..fade {
+        let k = 1.0 - i as f32 / fade as f32;
+        for c in 0..channels {
+            out[(frames - fade + i) * channels + c] *= k;
+        }
     }
 }
 
-/// Mixes a burst of filtered noise into `out`: near-instant attack, exponential decay (`tau` seconds).
-fn burst(out: &mut Vec<f32>, rng: &mut Rng, start: f32, attack: f32, tau: f32, filters: &[Biquad], gain: f32) {
-    let length = ((attack + tau * 7.0) * SAMPLE_RATE as f32) as usize;
-    let offset = (start * SAMPLE_RATE as f32) as usize;
-    if out.len() < offset + length {
-        out.resize(offset + length, 0.0);
+/// Keeps every `by`-th sample of a sound that has nothing up there anyway: a half or a quarter
+/// of the memory.
+fn thin(samples: Vec<f32>, by: usize, channels: usize, round: bool) -> Clip {
+    let rate = SAMPLE_RATE / by as u32;
+    if by == 1 {
+        return Clip { samples, rate, channels: channels as u16 };
     }
-    let mut chain = filters.to_vec();
-    for i in 0..length {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let envelope = if t < attack { t / attack.max(1e-5) } else { (-(t - attack) / tau).exp() };
-        let mut x = rng.range(-1.0, 1.0);
-        for filter in chain.iter_mut() {
-            x = filter.run(x);
-        }
-        out[offset + i] += x * envelope * gain;
-    }
-}
-
-/// A falling sine "thump" for the body of a bang or a heel strike.
-fn thump(out: &mut Vec<f32>, start: f32, from: f32, to: f32, tau: f32, gain: f32) {
-    let length = (tau * 7.0 * SAMPLE_RATE as f32) as usize;
-    let offset = (start * SAMPLE_RATE as f32) as usize;
-    if out.len() < offset + length {
-        out.resize(offset + length, 0.0);
-    }
-    let mut phase = 0.0f32;
-    for i in 0..length {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let freq = to + (from - to) * (-t / (tau * 0.5)).exp();
-        phase += freq / SAMPLE_RATE as f32;
-        let attack = (t / 0.0015).min(1.0);
-        out[offset + i] += (phase * TAU).sin() * attack * (-t / tau).exp() * gain;
-    }
-}
-
-/// Tiny high clicks scattered over `spread` seconds: actions cycling, grit under a boot.
-fn grains(out: &mut Vec<f32>, rng: &mut Rng, start: f32, spread: f32, count: usize, band: (f32, f32), gain: f32) {
-    for _ in 0..count {
-        let at = start + rng.range(0.0, spread);
-        let filter = Biquad::bandpass(rng.range(band.0, band.1), 3.0);
-        let (tau, level) = (rng.range(0.0015, 0.004), gain * rng.range(0.4, 1.0));
-        burst(out, rng, at, 0.0002, tau, &[filter], level);
-    }
-}
-
-/// Physically shaped takes for gunfire and footsteps; `None` for everything else.
-fn modeled(sfx: Sfx, take: u32) -> Option<Vec<f32>> {
-    let mut rng = Rng::new(sfx_seed(sfx) ^ (take as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let mut out = Vec::new();
-    let tone = 1.0 + (take as f32 - 1.0) * 0.05;
-    // A gunshot: supersonic crack, muzzle blast, chamber body, chest-thumping low end,
-    // the action cycling, and the rumble of the surroundings.
-    struct Gun {
-        crack: f32,
-        blast_cut: f32,
-        blast_tau: f32,
-        body_freq: f32,
-        body_tau: f32,
-        thump: f32,
-        thump_tau: f32,
-        tail: f32,
-        tail_tau: f32,
-        action: f32,
-        gain: f32,
-    }
-    let gun = |g: Gun, out: &mut Vec<f32>, rng: &mut Rng| {
-        burst(out, rng, 0.0, 0.0002, 0.0035, &[Biquad::highpass(2500.0 * tone)], g.crack * g.gain);
-        burst(out, rng, 0.0003, 0.0007, g.blast_tau, &[Biquad::lowpass(g.blast_cut * tone), Biquad::highpass(90.0)], 1.25 * g.gain);
-        burst(out, rng, 0.001, 0.002, g.body_tau, &[Biquad::bandpass(g.body_freq * tone, 0.9)], 1.6 * g.gain);
-        thump(out, 0.0, 95.0 * tone, 42.0, g.thump_tau, g.thump * g.gain);
-        burst(out, rng, 0.006, 0.02, g.tail_tau, &[Biquad::lowpass(420.0), Biquad::highpass(40.0)], g.tail * g.gain * 2.5);
-        if g.action > 0.0 {
-            grains(out, rng, 0.03, 0.05, 6, (2800.0, 6500.0), g.action * g.gain);
-        }
-    };
-    match sfx {
-        // Pistol: snappy and bright.
-        Sfx::Shot(0) => gun(
-            Gun { crack: 0.7, blast_cut: 2400.0, blast_tau: 0.016, body_freq: 260.0, body_tau: 0.035, thump: 0.55, thump_tau: 0.05, tail: 0.18, tail_tau: 0.22, action: 0.25, gain: 0.9 },
-            &mut out,
-            &mut rng,
-        ),
-        // SMG: short and tight so bursts stay distinct.
-        Sfx::Shot(1) => gun(
-            Gun { crack: 0.5, blast_cut: 2800.0, blast_tau: 0.011, body_freq: 300.0, body_tau: 0.025, thump: 0.35, thump_tau: 0.035, tail: 0.12, tail_tau: 0.15, action: 0.2, gain: 0.8 },
-            &mut out,
-            &mut rng,
-        ),
-        // Shotgun: a deep, wide boom, then the pump racked.
-        Sfx::Shot(2) => {
-            gun(
-                Gun { crack: 0.45, blast_cut: 1100.0, blast_tau: 0.05, body_freq: 150.0, body_tau: 0.1, thump: 1.0, thump_tau: 0.11, tail: 0.32, tail_tau: 0.5, action: 0.0, gain: 1.0 },
-                &mut out,
-                &mut rng,
-            );
-            grains(&mut out, &mut rng, 0.34, 0.02, 3, (1500.0, 3000.0), 0.45);
-            grains(&mut out, &mut rng, 0.46, 0.02, 3, (1200.0, 2600.0), 0.5);
-        }
-        // Rifles: a hard crack and a full, ringing report.
-        Sfx::Shot(3) => gun(
-            Gun { crack: 0.85, blast_cut: 2100.0, blast_tau: 0.028, body_freq: 190.0, body_tau: 0.07, thump: 0.7, thump_tau: 0.08, tail: 0.26, tail_tau: 0.42, action: 0.22, gain: 1.0 },
-            &mut out,
-            &mut rng,
-        ),
-        // Sniper and magnum: enormous crack and a long rolling tail.
-        Sfx::Shot(8) => {
-            gun(
-                Gun { crack: 1.1, blast_cut: 1600.0, blast_tau: 0.05, body_freq: 140.0, body_tau: 0.12, thump: 1.0, thump_tau: 0.12, tail: 0.42, tail_tau: 0.9, action: 0.0, gain: 1.0 },
-                &mut out,
-                &mut rng,
-            );
-            grains(&mut out, &mut rng, 0.55, 0.03, 4, (1800.0, 3500.0), 0.35);
-        }
-        // Rocket launcher: a thump of ignition and a tearing whoosh.
-        Sfx::Shot(5) => {
-            thump(&mut out, 0.0, 120.0, 45.0, 0.1, 0.9);
-            burst(&mut out, &mut rng, 0.0, 0.05, 0.25, &[Biquad::bandpass(900.0 * tone, 0.6)], 1.4);
-            burst(&mut out, &mut rng, 0.0, 0.002, 0.04, &[Biquad::lowpass(1500.0)], 0.9);
-        }
-        // Footsteps: a soft heel, a rolled toe and a scuff of grit, each take placed and
-        // weighted a little differently, like real feet (no pitched thump: that drums).
-        Sfx::Step | Sfx::StepSoft | Sfx::StepHeavy => {
-            let (weight, grit) = match sfx {
-                Sfx::StepSoft => (0.4, 0.25),
-                Sfx::StepHeavy => (1.0, 1.0),
-                _ => (0.7, 0.7),
-            };
-            let roll = 0.04 + 0.006 * (take % 4) as f32;
-            let toe = 0.4 + 0.07 * ((take * 3) % 5) as f32;
-            let body = 300.0 + 45.0 * ((take * 7) % 6) as f32;
-            for (at, part) in [(0.0, 1.0), (roll, toe)] {
-                burst(&mut out, &mut rng, at, 0.006, 0.03, &[Biquad::lowpass(body), Biquad::highpass(80.0)], 1.1 * weight * part);
-                grains(&mut out, &mut rng, at, 0.07, (10.0 * grit) as usize, (2000.0, 6000.0), 0.16 * grit * part);
+    let cut = rate as f32 * 0.4;
+    let mut filters = vec![[kit::low(cut), kit::low(cut)]; channels];
+    let mut out = Vec::with_capacity(samples.len() / by + channels);
+    if round {
+        // (What goes round comes out of its own end.)
+        for frame in samples[samples.len().saturating_sub(4096 * channels)..].chunks_exact(channels) {
+            for (x, pair) in frame.iter().zip(&mut filters) {
+                pair.iter_mut().fold(*x, |x, f| f.run(x));
             }
-            // The scuff as the foot leaves the ground.
-            burst(&mut out, &mut rng, roll + 0.02, 0.02, 0.05, &[Biquad::bandpass(1400.0 + 150.0 * (take % 3) as f32, 0.7)], 0.12 * grit);
-            if sfx == Sfx::StepHeavy {
-                // Kit bouncing on a running body.
-                grains(&mut out, &mut rng, 0.02, 0.05, 4, (1800.0, 3200.0), 0.18);
-            }
-        }
-        // Wooden floors: a hollow knock that rings briefly.
-        Sfx::StepWood => {
-            let roll = 0.04 + 0.006 * (take % 4) as f32;
-            for (at, part) in [(0.0, 1.0), (roll, 0.5 + 0.05 * (take % 3) as f32)] {
-                burst(&mut out, &mut rng, at, 0.002, 0.03, &[Biquad::bandpass(185.0 * tone, 3.0)], 2.2 * part);
-                burst(&mut out, &mut rng, at, 0.002, 0.02, &[Biquad::bandpass(430.0 * tone, 4.0)], 1.3 * part);
-                burst(&mut out, &mut rng, at, 0.0005, 0.004, &[Biquad::highpass(2000.0)], 0.25 * part);
-            }
-        }
-        // Hit tick: a tiny struck plate, bright enough to cut through gunfire.
-        Sfx::HitTick => {
-            burst(&mut out, &mut rng, 0.0, 0.0002, 0.006, &[Biquad::bandpass(3400.0 * tone, 4.0)], 2.2);
-            thump(&mut out, 0.0, 1900.0 * tone, 1900.0 * tone, 0.022, 0.32);
-            thump(&mut out, 0.0, 2850.0 * tone, 2850.0 * tone, 0.014, 0.18);
-            thump(&mut out, 0.0, 420.0, 220.0, 0.018, 0.35);
-        }
-        // A strike on robot armor: a short plate tick over a damped body impact.
-        Sfx::Hurt => {
-            burst(&mut out, &mut rng, 0.0, 0.0008, 0.011, &[Biquad::bandpass(1700.0 * tone, 1.5)], 0.72);
-            thump(&mut out, 0.001, 152.0 * tone, 66.0, 0.032, 0.44);
-            thump(&mut out, 0.004, 620.0 * tone, 580.0 * tone, 0.027, 0.13);
-            grains(&mut out, &mut rng, 0.011, 0.019, 3, (1400.0, 3200.0), 0.2);
-        }
-        Sfx::BurnSizzle => {
-            burst(&mut out, &mut rng, 0.0, 0.018, 0.048, &[Biquad::bandpass(1880.0 * tone, 1.1), Biquad::lowpass(3300.0)], 0.48);
-            grains(&mut out, &mut rng, 0.02, 0.12, 9, (950.0, 2800.0), 0.2);
-        }
-        // Kill confirm: a heavy thunk you feel, then a two-note chime.
-        Sfx::KillConfirm => {
-            thump(&mut out, 0.0, 170.0, 52.0, 0.08, 0.95);
-            burst(&mut out, &mut rng, 0.0, 0.0005, 0.025, &[Biquad::lowpass(2200.0), Biquad::highpass(120.0)], 1.4);
-            grains(&mut out, &mut rng, 0.005, 0.06, 5, (2500.0, 5500.0), 0.3);
-            thump(&mut out, 0.045, 1318.5, 1318.5, 0.09, 0.3);
-            thump(&mut out, 0.105, 1975.5, 1975.5, 0.16, 0.26);
-            thump(&mut out, 0.105, 987.8, 987.8, 0.16, 0.14);
-        }
-        // Headshot kill: the same thunk, then a bright bell-like ping that rings on.
-        Sfx::KillHeadshot => {
-            thump(&mut out, 0.0, 190.0, 55.0, 0.08, 0.9);
-            burst(&mut out, &mut rng, 0.0, 0.0003, 0.012, &[Biquad::bandpass(4200.0, 3.0)], 1.6);
-            thump(&mut out, 0.03, 2637.0, 2637.0, 0.22, 0.26);
-            thump(&mut out, 0.03, 3951.0, 3951.0, 0.14, 0.14);
-            thump(&mut out, 0.03, 1318.5, 1318.5, 0.18, 0.16);
-        }
-        // A metal can skipping on stone: two inharmonic rings and a tick.
-        Sfx::Clink => {
-            burst(&mut out, &mut rng, 0.0, 0.0002, 0.003, &[Biquad::highpass(3000.0)], 0.8);
-            thump(&mut out, 0.0, 2350.0 * tone, 2350.0 * tone, 0.03, 0.3);
-            thump(&mut out, 0.0, 3720.0 * tone, 3720.0 * tone, 0.018, 0.18);
-            thump(&mut out, 0.0, 900.0 * tone, 600.0, 0.012, 0.25);
-        }
-        // Power-down: a falling electronic whine with a last crackle.
-        Sfx::PowerDown => {
-            let length = (0.55 * SAMPLE_RATE as f32) as usize;
-            out.resize(length, 0.0);
-            let mut phase = 0.0f32;
-            for (i, sample) in out.iter_mut().enumerate() {
-                let t = i as f32 / SAMPLE_RATE as f32;
-                let freq = 90.0 + 700.0 * (-t * 6.0).exp();
-                phase = (phase + freq / SAMPLE_RATE as f32).fract();
-                let square = if phase < 0.5 { 0.3 } else { -0.3 };
-                *sample += square * (t / 0.01).min(1.0) * (1.0 - t / 0.55).max(0.0).powi(2) * 0.8;
-            }
-            grains(&mut out, &mut rng, 0.05, 0.3, 8, (2000.0, 5000.0), 0.25);
-        }
-        // A heavy robot hitting the ground: a dull thud and a rattle of plates.
-        Sfx::BodyFall => {
-            thump(&mut out, 0.0, 120.0 * tone, 48.0, 0.07, 0.9);
-            burst(&mut out, &mut rng, 0.0, 0.002, 0.05, &[Biquad::lowpass(700.0), Biquad::highpass(60.0)], 2.2);
-            grains(&mut out, &mut rng, 0.01, 0.18, 10, (1200.0, 4200.0), 0.35);
-        }
-        // Explosion body: a long, rolling low end with the ground shaking.
-        Sfx::Rumble => {
-            thump(&mut out, 0.0, 75.0 * tone, 28.0, 0.35, 0.9);
-            burst(&mut out, &mut rng, 0.0, 0.03, 0.5 * tone, &[Biquad::lowpass(140.0), Biquad::highpass(22.0)], 7.0);
-            burst(&mut out, &mut rng, 0.15, 0.2, 0.7, &[Biquad::lowpass(90.0), Biquad::highpass(20.0)], 5.0);
-        }
-        // Explosion crack: a hard transient, then debris crackling down.
-        Sfx::Crack => {
-            burst(&mut out, &mut rng, 0.0, 0.0002, 0.005, &[Biquad::highpass(1600.0)], 1.6);
-            burst(&mut out, &mut rng, 0.0005, 0.001, 0.04, &[Biquad::bandpass(850.0 * tone, 0.8)], 2.2);
-            grains(&mut out, &mut rng, 0.04, 0.5, 26, (1800.0, 6000.0), 0.4);
-            grains(&mut out, &mut rng, 0.2, 0.7, 12, (600.0, 1600.0), 0.35);
-        }
-        _ => return None,
-    }
-    Some(out)
-}
-
-fn render_voices(sfx: Sfx, take: u32) -> Vec<f32> {
-    const B: Voice = Voice::BASE;
-    let mut out = Vec::new();
-    // Each take nudges the pitch and reseeds the noise.
-    let pitch = 1.0 + (take as f32 - 1.0) * 0.045;
-    let seed = sfx_seed(sfx) ^ (take as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let mut add = |voice: Voice, start: f32| Voice { freq: (voice.freq.0 * pitch, voice.freq.1 * pitch), ..voice }.mix_into(&mut out, start, seed + (start * 1000.0) as u64);
-    match sfx {
-        Sfx::Shot(kind) => match kind {
-            // Pistol, SMG, shotgun, carbine, lance, launcher, mining laser, turret.
-            0 => {
-                add(Voice { seconds: 0.16, freq: (620.0, 110.0), noise: 0.7, bright: 0.6, decay: 7.0, ..B }, 0.0);
-            }
-            1 => {
-                add(Voice { seconds: 0.10, freq: (480.0, 140.0), noise: 0.8, bright: 0.75, decay: 8.0, gain: 0.6, ..B }, 0.0);
-            }
-            2 => {
-                add(Voice { seconds: 0.34, freq: (210.0, 45.0), noise: 1.2, bright: 0.35, decay: 6.0, gain: 0.9, ..B }, 0.0);
-                add(Voice { seconds: 0.12, freq: (900.0, 300.0), tone: 0.2, noise: 0.6, bright: 0.9, decay: 9.0, ..B }, 0.0);
-            }
-            3 => {
-                add(Voice { seconds: 0.20, freq: (390.0, 70.0), noise: 0.9, bright: 0.5, decay: 7.0, ..B }, 0.0);
-            }
-            4 => {
-                add(Voice { seconds: 0.45, freq: (1900.0, 160.0), tone: 0.7, square: true, noise: 0.25, decay: 5.0, gain: 0.55, ..B }, 0.0);
-                add(Voice { seconds: 0.30, freq: (90.0, 40.0), decay: 5.0, ..B }, 0.0);
-            }
-            5 => {
-                add(Voice { seconds: 0.50, freq: (150.0, 50.0), noise: 0.9, bright: 0.2, decay: 4.0, attack: 0.02, ..B }, 0.0);
-            }
-            8 => {
-                // Sniper: a hard supersonic crack with a long rolling tail.
-                add(Voice { seconds: 0.5, freq: (900.0, 60.0), tone: 0.5, noise: 1.3, bright: 0.7, decay: 9.0, gain: 1.0, ..B }, 0.0);
-                add(Voice { seconds: 0.9, freq: (70.0, 30.0), noise: 0.5, bright: 0.08, decay: 3.0, gain: 0.7, ..B }, 0.0);
-            }
-            6 => {
-                add(Voice { seconds: 0.09, freq: (1250.0, 1180.0), tone: 0.35, square: true, noise: 0.12, bright: 0.9, decay: 2.0, gain: 0.3, ..B }, 0.0);
-            }
-            _ => {
-                add(Voice { seconds: 0.13, freq: (300.0, 90.0), tone: 0.8, square: true, noise: 0.5, decay: 8.0, gain: 0.5, ..B }, 0.0);
-            }
-        },
-        Sfx::Reload => {
-            add(Voice { seconds: 0.105, freq: (520.0, 230.0), tone: 0.24, noise: 0.88, bright: 0.23, attack: 0.008, decay: 4.5, gain: 0.62, ..B }, 0.0);
-            add(Voice { seconds: 0.048, freq: (1850.0, 1290.0), tone: 0.5, noise: 0.74, bright: 0.84, decay: 7.5, gain: 0.43, ..B }, 0.045);
-        }
-        Sfx::DryFire => add(Voice { seconds: 0.04, freq: (1200.0, 800.0), tone: 0.2, noise: 0.5, bright: 0.9, decay: 10.0, gain: 0.4, ..B }, 0.0),
-        Sfx::Hit => add(Voice { seconds: 0.06, freq: (1500.0, 900.0), tone: 0.6, square: true, decay: 8.0, gain: 0.35, ..B }, 0.0),
-        Sfx::Kill => {
-            add(Voice { seconds: 0.08, freq: (880.0, 880.0), square: true, decay: 5.0, gain: 0.3, ..B }, 0.0);
-            add(Voice { seconds: 0.14, freq: (1320.0, 1320.0), square: true, decay: 5.0, gain: 0.3, ..B }, 0.07);
-        }
-        Sfx::Headshot => {
-            add(Voice { seconds: 0.35, freq: (2350.0, 2300.0), tone: 0.6, decay: 7.0, gain: 0.35, ..B }, 0.0);
-            add(Voice { seconds: 0.35, freq: (3525.0, 3500.0), tone: 0.3, decay: 8.0, gain: 0.25, ..B }, 0.0);
-            add(Voice { seconds: 0.05, freq: (900.0, 600.0), tone: 0.2, noise: 0.6, bright: 0.9, decay: 10.0, gain: 0.3, ..B }, 0.0);
-        }
-        Sfx::Streak => {
-            for (i, f) in [392.0, 523.0, 659.0, 784.0, 1046.0].into_iter().enumerate() {
-                add(Voice { seconds: 0.22, freq: (f, f), square: true, decay: 3.0, gain: 0.22, ..B }, i as f32 * 0.07);
-            }
-            add(Voice { seconds: 0.7, freq: (1046.0, 1046.0), square: true, decay: 2.0, attack: 0.02, gain: 0.2, ..B }, 0.35);
-            add(Voice { seconds: 0.7, freq: (523.0, 523.0), decay: 2.0, attack: 0.02, gain: 0.25, ..B }, 0.35);
-        }
-        Sfx::Medal => {
-            add(Voice { seconds: 0.12, freq: (988.0, 988.0), square: true, decay: 4.0, gain: 0.22, ..B }, 0.0);
-            add(Voice { seconds: 0.25, freq: (1480.0, 1480.0), square: true, decay: 4.0, gain: 0.22, ..B }, 0.08);
-        }
-        Sfx::Jet => {
-            // Doppler: a roar that climbs, peaks overhead and falls away.
-            add(Voice { seconds: 2.4, freq: (900.0, 220.0), tone: 0.15, noise: 1.0, bright: 0.35, decay: 0.6, attack: 0.9, gain: 0.7, ..B }, 0.0);
-            add(Voice { seconds: 2.0, freq: (2400.0, 500.0), tone: 0.12, noise: 0.4, bright: 0.8, decay: 0.8, attack: 0.8, gain: 0.3, ..B }, 0.15);
-        }
-        Sfx::Heartbeat => {
-            add(Voice { seconds: 0.14, freq: (70.0, 45.0), decay: 6.0, gain: 0.7, ..B }, 0.0);
-            add(Voice { seconds: 0.16, freq: (62.0, 40.0), decay: 6.0, gain: 0.55, ..B }, 0.2);
-        }
-        Sfx::Radar => {
-            for i in 0..3 {
-                add(Voice { seconds: 0.18, freq: (1200.0, 1600.0), tone: 0.6, decay: 4.0, gain: 0.22, ..B }, i as f32 * 0.22);
-            }
-        }
-        Sfx::Explosion => {
-            add(Voice { seconds: 0.9, freq: (110.0, 28.0), noise: 1.3, bright: 0.12, decay: 4.5, gain: 1.0, ..B }, 0.0);
-            add(Voice { seconds: 0.25, freq: (400.0, 100.0), tone: 0.1, noise: 0.9, bright: 0.8, decay: 8.0, ..B }, 0.0);
-        }
-        Sfx::EnemyShot => add(Voice { seconds: 0.22, freq: (260.0, 620.0), tone: 0.7, square: true, noise: 0.2, decay: 5.0, gain: 0.4, ..B }, 0.0),
-        Sfx::EnemyDeath => {
-            add(Voice { seconds: 0.35, freq: (520.0, 60.0), tone: 0.7, square: true, noise: 0.5, bright: 0.4, decay: 5.0, gain: 0.5, ..B }, 0.0);
-        }
-        Sfx::UiMove => add(Voice { seconds: 0.035, freq: (700.0, 700.0), square: true, decay: 4.0, gain: 0.18, ..B }, 0.0),
-        Sfx::UiAccept => {
-            add(Voice { seconds: 0.06, freq: (660.0, 660.0), square: true, decay: 4.0, gain: 0.22, ..B }, 0.0);
-            add(Voice { seconds: 0.09, freq: (990.0, 990.0), square: true, decay: 4.0, gain: 0.22, ..B }, 0.05);
-        }
-        Sfx::UiDeny => add(Voice { seconds: 0.16, freq: (160.0, 120.0), square: true, decay: 3.0, gain: 0.25, ..B }, 0.0),
-        Sfx::Buy => {
-            for (i, f) in [523.0, 659.0, 784.0, 1047.0].into_iter().enumerate() {
-                add(Voice { seconds: 0.12, freq: (f, f), square: true, decay: 4.0, gain: 0.2, ..B }, i as f32 * 0.055);
-            }
-        }
-        Sfx::Build => {
-            add(Voice { seconds: 0.12, freq: (240.0, 90.0), noise: 0.8, bright: 0.5, decay: 7.0, ..B }, 0.0);
-            add(Voice { seconds: 0.25, freq: (330.0, 660.0), square: true, decay: 4.0, gain: 0.2, ..B }, 0.1);
-        }
-        Sfx::Mine => add(Voice { seconds: 0.08, freq: (320.0, 180.0), tone: 0.3, noise: 0.9, bright: 0.85, decay: 9.0, gain: 0.4, ..B }, 0.0),
-        Sfx::OreGet => add(Voice { seconds: 0.09, freq: (1250.0, 1900.0), decay: 5.0, gain: 0.25, ..B }, 0.0),
-        Sfx::Horn => {
-            for f in [98.0, 147.0, 196.5] {
-                add(Voice { seconds: 2.2, freq: (f, f * 0.97), square: true, tone: 0.5, decay: 1.6, attack: 0.25, gain: 0.3, ..B }, 0.0);
-            }
-        }
-        Sfx::Dawn => {
-            for (i, f) in [392.0, 494.0, 587.0, 784.0].into_iter().enumerate() {
-                add(Voice { seconds: 0.9, freq: (f, f), decay: 3.0, attack: 0.03, gain: 0.25, ..B }, i as f32 * 0.16);
-            }
-        }
-        Sfx::Alarm => {
-            for i in 0..3 {
-                add(Voice { seconds: 0.2, freq: (740.0, 520.0), square: true, decay: 2.0, gain: 0.3, ..B }, i as f32 * 0.26);
-            }
-        }
-        Sfx::Step => add(Voice { seconds: 0.07, freq: (120.0, 70.0), tone: 0.3, noise: 0.8, bright: 0.25, decay: 8.0, gain: 0.3, ..B }, 0.0),
-        Sfx::Land => add(Voice { seconds: 0.16, freq: (95.0, 42.0), tone: 0.9, noise: 0.7, bright: 0.18, decay: 6.0, gain: 0.55, ..B }, 0.0),
-        Sfx::Swap => {
-            add(Voice { seconds: 0.04, freq: (700.0, 420.0), tone: 0.25, noise: 0.7, bright: 0.85, decay: 9.0, gain: 0.4, ..B }, 0.0);
-            add(Voice { seconds: 0.05, freq: (380.0, 560.0), tone: 0.25, noise: 0.6, bright: 0.7, decay: 9.0, gain: 0.4, ..B }, 0.09);
-        }
-        Sfx::Growl => {
-            add(Voice { seconds: 0.9, freq: (150.0, 62.0), tone: 0.6, square: true, noise: 0.35, bright: 0.12, decay: 2.2, attack: 0.12, gain: 0.5 }, 0.0);
-            add(Voice { seconds: 0.6, freq: (305.0, 118.0), tone: 0.3, square: true, decay: 3.0, attack: 0.2, gain: 0.3, ..B }, 0.1);
-        }
-        Sfx::Spit => {
-            // A wet hack, then a sizzle.
-            add(Voice { seconds: 0.12, freq: (260.0, 120.0), tone: 0.3, noise: 0.9, bright: 0.3, decay: 6.0, gain: 0.55, ..B }, 0.0);
-            add(Voice { seconds: 0.45, freq: (3000.0, 2000.0), tone: 0.0, noise: 0.6, bright: 0.95, decay: 3.0, attack: 0.03, gain: 0.3, ..B }, 0.08);
-        }
-        Sfx::Shriek => {
-            // Two detuned sirens tearing upward, with grit.
-            for (i, (a, b)) in [(520.0, 1350.0), (540.0, 1290.0), (1040.0, 2500.0)].into_iter().enumerate() {
-                add(Voice { seconds: 1.1, freq: (a, b), tone: if i == 2 { 0.25 } else { 0.55 }, square: i == 1, noise: 0.25, bright: 0.6, decay: 1.4, attack: 0.08, gain: 0.32 }, i as f32 * 0.02);
-            }
-        }
-        Sfx::Pounce => {
-            add(Voice { seconds: 0.35, freq: (1800.0, 900.0), tone: 0.0, noise: 1.0, bright: 0.85, decay: 3.0, attack: 0.05, gain: 0.45, ..B }, 0.0);
-            add(Voice { seconds: 0.3, freq: (110.0, 220.0), tone: 0.7, square: true, decay: 3.0, attack: 0.05, gain: 0.3, ..B }, 0.05);
-        }
-        Sfx::Moan => {
-            // Low, slow, falling apart: a voice coil fed from a dying battery.
-            add(Voice { seconds: 2.4, freq: (118.0, 82.0), tone: 0.55, square: true, noise: 0.18, bright: 0.1, decay: 1.2, attack: 0.5, gain: 0.42 }, 0.0);
-            add(Voice { seconds: 2.1, freq: (176.0, 121.0), tone: 0.35, decay: 1.4, attack: 0.6, gain: 0.3, ..B }, 0.15);
-            add(Voice { seconds: 1.2, freq: (240.0, 140.0), tone: 0.2, square: true, decay: 2.0, attack: 0.3, gain: 0.16, ..B }, 1.0);
-        }
-        Sfx::Creak => {
-            // Metal under strain: a slow, scraping glide.
-            add(Voice { seconds: 1.3, freq: (190.0, 260.0), tone: 0.45, square: true, noise: 0.3, bright: 0.5, decay: 1.5, attack: 0.25, gain: 0.3 }, 0.0);
-            add(Voice { seconds: 0.9, freq: (380.0, 520.0), tone: 0.2, square: true, decay: 2.0, attack: 0.2, gain: 0.14, ..B }, 0.3);
-        }
-        Sfx::Clang => {
-            add(Voice { seconds: 1.6, freq: (430.0, 410.0), tone: 0.5, noise: 0.15, bright: 0.7, decay: 3.5, gain: 0.4, ..B }, 0.0);
-            add(Voice { seconds: 1.4, freq: (1083.0, 1060.0), tone: 0.3, decay: 4.0, gain: 0.25, ..B }, 0.0);
-            add(Voice { seconds: 0.08, freq: (200.0, 80.0), noise: 1.0, bright: 0.4, decay: 9.0, gain: 0.4, ..B }, 0.0);
-        }
-        Sfx::Dizzy => {
-            // Little rising chirps chasing each other, like birds round a head.
-            for k in 0..6 {
-                let base = 1800.0 + (k % 3) as f32 * 320.0;
-                add(Voice { seconds: 0.07, freq: (base, base * 1.45), tone: 0.8, decay: 8.0, attack: 0.01, gain: 0.32, ..B }, k as f32 * 0.11);
-            }
-        }
-        Sfx::ScreenOff => {
-            // The tube's whine falling away, then the pop as the picture collapses.
-            add(Voice { seconds: 0.35, freq: (9000.0, 2500.0), tone: 0.35, decay: 4.0, gain: 0.12, ..B }, 0.0);
-            add(Voice { seconds: 0.06, freq: (160.0, 70.0), tone: 0.4, noise: 0.8, bright: 0.5, decay: 10.0, gain: 0.3, ..B }, 0.3);
-        }
-        Sfx::Scrape => {
-            add(Voice { seconds: 0.3, freq: (520.0, 380.0), tone: 0.15, square: true, noise: 0.85, bright: 0.55, decay: 3.0, attack: 0.06, gain: 0.35 }, 0.0);
-        }
-        Sfx::HuskGrowl => {
-            // A throat full of gravel and a stuttering speaker cone.
-            add(Voice { seconds: 0.8, freq: (135.0, 92.0), tone: 0.5, square: true, noise: 0.4, bright: 0.18, decay: 2.4, attack: 0.1, gain: 0.45 }, 0.0);
-            for k in 0..4 {
-                add(Voice { seconds: 0.06, freq: (420.0, 300.0), tone: 0.4, square: true, noise: 0.3, bright: 0.4, decay: 9.0, gain: 0.22, ..B }, 0.12 + k as f32 * 0.13);
-            }
-        }
-        Sfx::HuskScream => {
-            add(Voice { seconds: 0.45, freq: (380.0, 610.0), tone: 0.55, square: true, noise: 0.35, bright: 0.55, decay: 3.2, attack: 0.03, gain: 0.42 }, 0.0);
-            add(Voice { seconds: 0.4, freq: (190.0, 280.0), tone: 0.5, square: true, decay: 3.5, attack: 0.03, gain: 0.3, ..B }, 0.01);
-        }
-        Sfx::HuskDeath => {
-            // The voice sagging as the power goes, then a last crackle.
-            add(Voice { seconds: 1.2, freq: (260.0, 55.0), tone: 0.6, square: true, noise: 0.25, bright: 0.2, decay: 1.8, attack: 0.04, gain: 0.45 }, 0.0);
-            add(Voice { seconds: 0.9, freq: (520.0, 110.0), tone: 0.3, decay: 2.2, attack: 0.04, gain: 0.2, ..B }, 0.02);
-            add(Voice { seconds: 0.12, freq: (3000.0, 2200.0), noise: 0.9, bright: 0.9, decay: 8.0, gain: 0.18, ..B }, 0.9);
-        }
-        Sfx::StepSoft => add(Voice { seconds: 0.06, freq: (150.0, 90.0), tone: 0.3, noise: 0.7, bright: 0.25, decay: 9.0, gain: 0.32, ..B }, 0.0),
-        Sfx::StepHeavy => {
-            add(Voice { seconds: 0.09, freq: (110.0, 55.0), tone: 0.5, noise: 0.9, bright: 0.3, decay: 7.0, gain: 0.45, ..B }, 0.0);
-            // A little gear rattle with every stride.
-            add(Voice { seconds: 0.05, freq: (2400.0, 1800.0), tone: 0.1, noise: 0.35, bright: 0.9, decay: 9.0, gain: 0.12, ..B }, 0.02);
-        }
-        Sfx::StepWood => {
-            add(Voice { seconds: 0.08, freq: (210.0, 120.0), tone: 0.55, noise: 0.5, bright: 0.35, decay: 8.0, gain: 0.35, ..B }, 0.0);
-            add(Voice { seconds: 0.12, freq: (420.0, 380.0), tone: 0.2, decay: 6.0, gain: 0.08, ..B }, 0.01);
-        }
-        Sfx::Crawl => add(Voice { seconds: 0.25, freq: (300.0, 200.0), tone: 0.0, noise: 0.9, bright: 0.45, decay: 3.0, attack: 0.08, gain: 0.5, ..B }, 0.0),
-        Sfx::Jump => {
-            add(Voice { seconds: 0.08, freq: (140.0, 90.0), tone: 0.3, noise: 0.6, bright: 0.25, decay: 7.0, gain: 0.3, ..B }, 0.0);
-            add(Voice { seconds: 0.12, freq: (900.0, 700.0), tone: 0.0, noise: 0.4, bright: 0.6, decay: 5.0, gain: 0.12, ..B }, 0.02);
-        }
-        Sfx::Cloth => add(Voice { seconds: 0.18, freq: (500.0, 500.0), tone: 0.0, noise: 0.9, bright: 0.55, decay: 4.0, attack: 0.04, gain: 0.4, ..B }, 0.0),
-        Sfx::Rustle => {
-            // Leaves: three scratchy, bright swishes.
-            for (k, at) in [0.0f32, 0.09, 0.2].into_iter().enumerate() {
-                add(Voice { seconds: 0.22, freq: (2400.0 - 300.0 * k as f32, 1600.0), tone: 0.0, noise: 1.0, bright: 0.9, decay: 3.5, attack: 0.03, gain: 0.55, ..B }, at);
-            }
-        }
-        Sfx::MagOut => {
-            add(Voice { seconds: 0.055, freq: (1900.0, 1230.0), tone: 0.45, noise: 0.8, bright: 0.8, decay: 7.8, gain: 0.53, ..B }, 0.0);
-            add(Voice { seconds: 0.145, freq: (750.0, 280.0), tone: 0.19, noise: 0.86, bright: 0.42, attack: 0.01, decay: 4.2, gain: 0.55, ..B }, 0.028);
-        }
-        Sfx::MagIn => {
-            add(Voice { seconds: 0.095, freq: (430.0, 205.0), tone: 0.64, noise: 0.9, bright: 0.42, decay: 6.0, gain: 0.83, ..B }, 0.0);
-            add(Voice { seconds: 0.044, freq: (2400.0, 2020.0), tone: 0.62, noise: 0.56, bright: 0.95, decay: 7.0, gain: 0.49, ..B }, 0.026);
-        }
-        Sfx::ShellInsert => {
-            add(Voice { seconds: 0.047, freq: (1080.0, 610.0), tone: 0.25, noise: 0.82, bright: 0.62, attack: 0.004, decay: 3.7, gain: 0.64, ..B }, 0.0);
-            add(Voice { seconds: 0.07, freq: (1670.0, 1520.0), tone: 0.73, noise: 0.72, bright: 0.86, decay: 7.8, gain: 0.8, ..B }, 0.036);
-        }
-        Sfx::Bolt => {
-            add(Voice { seconds: 0.084, freq: (1430.0, 630.0), tone: 0.33, noise: 0.92, bright: 0.72, decay: 4.5, gain: 0.53, ..B }, 0.0);
-            add(Voice { seconds: 0.092, freq: (1000.0, 405.0), tone: 0.54, noise: 1.01, bright: 0.7, decay: 7.0, gain: 0.78, ..B }, 0.081);
-        }
-        Sfx::Shell => {
-            for (i, f) in [3100.0, 2700.0, 3300.0].into_iter().enumerate() {
-                add(Voice { seconds: 0.07, freq: (f, f * 0.98), tone: 0.6, noise: 0.1, bright: 0.9, decay: 7.0, gain: 0.12 / (i as f32 + 1.0), ..B }, i as f32 * 0.09);
-            }
-        }
-        Sfx::Whizz => add(Voice { seconds: 0.16, freq: (2200.0, 900.0), tone: 0.25, noise: 0.8, bright: 0.75, decay: 2.5, attack: 0.05, gain: 0.5, ..B }, 0.0),
-        Sfx::ImpactDirt => add(Voice { seconds: 0.08, freq: (300.0, 120.0), tone: 0.1, noise: 0.9, bright: 0.3, decay: 8.0, gain: 0.35, ..B }, 0.0),
-        Sfx::ImpactConcrete => {
-            add(Voice { seconds: 0.05, freq: (1800.0, 900.0), tone: 0.2, noise: 1.0, bright: 0.85, decay: 10.0, gain: 0.4, ..B }, 0.0);
-            add(Voice { seconds: 0.1, freq: (500.0, 300.0), tone: 0.1, noise: 0.5, bright: 0.35, decay: 6.0, gain: 0.2, ..B }, 0.01);
-        }
-        Sfx::ImpactMetal => {
-            for f in [1430.0, 2210.0, 3170.0] {
-                add(Voice { seconds: 0.3, freq: (f, f * 0.99), tone: 0.6, noise: 0.05, decay: 6.0, gain: 0.14, ..B }, 0.0);
-            }
-            add(Voice { seconds: 0.03, freq: (900.0, 600.0), tone: 0.2, noise: 0.8, bright: 0.9, decay: 10.0, gain: 0.3, ..B }, 0.0);
-        }
-        Sfx::Ricochet => add(Voice { seconds: 0.45, freq: (3200.0, 1300.0), tone: 0.55, noise: 0.15, bright: 0.8, decay: 3.5, gain: 0.3, ..B }, 0.02),
-        Sfx::PinPull => {
-            add(Voice { seconds: 0.03, freq: (3000.0, 2500.0), tone: 0.5, noise: 0.4, bright: 0.95, decay: 10.0, gain: 0.3, ..B }, 0.0);
-            add(Voice { seconds: 0.08, freq: (1500.0, 2600.0), tone: 0.5, noise: 0.2, decay: 6.0, gain: 0.18, ..B }, 0.05);
-        }
-        Sfx::Throw => add(Voice { seconds: 0.22, freq: (400.0, 900.0), tone: 0.0, noise: 0.8, bright: 0.4, decay: 3.0, attack: 0.08, gain: 0.3, ..B }, 0.0),
-        Sfx::SmokeHiss => {
-            add(Voice { seconds: 0.08, freq: (300.0, 200.0), tone: 0.2, noise: 0.6, bright: 0.4, decay: 7.0, gain: 0.4, ..B }, 0.0);
-            add(Voice { seconds: 3.2, freq: (5000.0, 4000.0), tone: 0.0, noise: 0.55, bright: 0.85, decay: 1.2, attack: 0.15, gain: 0.35, ..B }, 0.05);
-        }
-        Sfx::FlashRing => {
-            add(Voice { seconds: 3.5, freq: (3520.0, 3480.0), tone: 0.35, decay: 1.6, attack: 0.05, gain: 0.35, ..B }, 0.0);
-            add(Voice { seconds: 3.0, freq: (2640.0, 2620.0), tone: 0.12, decay: 1.8, attack: 0.05, gain: 0.25, ..B }, 0.0);
-        }
-        Sfx::Shatter => {
-            for i in 0..9 {
-                let f = 2600.0 + (i * 977 % 2400) as f32;
-                add(Voice { seconds: 0.18, freq: (f, f * 0.9), tone: 0.45, noise: 0.5, bright: 0.95, decay: 6.0, gain: 0.16, ..B }, i as f32 * 0.035);
-            }
-            add(Voice { seconds: 0.08, freq: (900.0, 500.0), tone: 0.1, noise: 0.9, bright: 0.8, decay: 8.0, gain: 0.35, ..B }, 0.0);
-        }
-        Sfx::LimbOff => {
-            add(Voice { seconds: 0.25, freq: (600.0, 180.0), tone: 0.45, square: true, noise: 0.7, bright: 0.6, decay: 4.0, gain: 0.45, ..B }, 0.0);
-            add(Voice { seconds: 0.35, freq: (1900.0, 1700.0), tone: 0.4, decay: 5.0, gain: 0.15, ..B }, 0.05);
-            add(Voice { seconds: 0.06, freq: (4000.0, 3000.0), tone: 0.1, noise: 0.6, bright: 0.95, decay: 9.0, gain: 0.25, ..B }, 0.0);
-        }
-        Sfx::Debris => {
-            for i in 0..6 {
-                let f = 700.0 + (i * 431 % 900) as f32;
-                add(Voice { seconds: 0.12, freq: (f, f * 0.8), tone: 0.4, noise: 0.6, bright: 0.6, decay: 7.0, gain: 0.18, ..B }, i as f32 * 0.11 + (i % 2) as f32 * 0.04);
-            }
-        }
-        Sfx::Thunder => {
-            add(Voice { seconds: 0.4, freq: (300.0, 80.0), tone: 0.0, noise: 1.2, bright: 0.5, decay: 4.0, gain: 0.5, ..B }, 0.0);
-            add(Voice { seconds: 3.5, freq: (60.0, 30.0), tone: 0.2, noise: 1.2, bright: 0.04, decay: 1.4, attack: 0.2, gain: 0.9, ..B }, 0.1);
-        }
-        Sfx::DoorOpen => {
-            add(Voice { seconds: 0.45, freq: (320.0, 520.0), tone: 0.35, square: true, noise: 0.25, bright: 0.3, decay: 2.5, attack: 0.05, gain: 0.18 }, 0.0);
-            add(Voice { seconds: 0.1, freq: (160.0, 90.0), tone: 0.6, noise: 0.5, bright: 0.25, decay: 7.0, gain: 0.35, ..B }, 0.4);
-        }
-        Sfx::DoorBreak => {
-            add(Voice { seconds: 0.35, freq: (180.0, 60.0), tone: 0.4, noise: 1.0, bright: 0.35, decay: 5.0, gain: 0.7, ..B }, 0.0);
-            for i in 0..5 {
-                add(Voice { seconds: 0.1, freq: (500.0 + i as f32 * 130.0, 300.0), tone: 0.4, noise: 0.6, bright: 0.5, decay: 8.0, gain: 0.2, ..B }, 0.15 + i as f32 * 0.09);
-            }
-        }
-        Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz => return render_loop(sfx),
-        // Modelled in `modeled`.
-        Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle => {}
-    }
-    // Gunshots get a chest thump and everything loud gets a slap-back echo, so
-    // the island sounds like a place rather than a sample player.
-    match sfx {
-        Sfx::Shot(8) => echo(&mut out, &[(0.16, 0.35), (0.38, 0.2), (0.7, 0.1)]),
-        Sfx::Shot(kind) if kind != 6 => {
-            Voice { seconds: 0.14, freq: (150.0, 48.0), decay: 6.0, gain: 0.5, ..B }.mix_into(&mut out, 0.0, 1);
-            echo(&mut out, &[(0.085, 0.24), (0.19, 0.11)]);
-        }
-        Sfx::Explosion | Sfx::Horn | Sfx::Growl | Sfx::EnemyDeath => echo(&mut out, &[(0.11, 0.3), (0.26, 0.16), (0.43, 0.07)]),
-        _ => {}
-    }
-    for sample in &mut out {
-        // Soft clip: loud layers saturate instead of crackling.
-        *sample = (*sample * 1.2).tanh();
-    }
-    out
-}
-
-/// Adds delayed, quieter copies of the sound (`(seconds, gain)` taps).
-fn echo(out: &mut Vec<f32>, taps: &[(f32, f32)]) {
-    let dry = out.clone();
-    for (delay, gain) in taps {
-        let offset = (delay * SAMPLE_RATE as f32) as usize;
-        if out.len() < dry.len() + offset {
-            out.resize(dry.len() + offset, 0.0);
-        }
-        let mut low = 0.0f32;
-        for (i, sample) in dry.iter().enumerate() {
-            // Echoes come back duller than they left.
-            low += (sample - low) * 0.35;
-            out[offset + i] += low * gain;
         }
     }
+    for (n, frame) in samples.chunks_exact(channels).enumerate() {
+        for (x, pair) in frame.iter().zip(&mut filters) {
+            let y = pair.iter_mut().fold(*x, |x, f| f.run(x));
+            if n % by == 0 {
+                out.push(y);
+            }
+        }
+    }
+    Clip { samples: out, rate, channels: channels as u16 }
 }
 
 fn sfx_seed(sfx: Sfx) -> u64 {
@@ -1022,87 +791,7 @@ fn sfx_seed(sfx: Sfx) -> u64 {
     hasher.finish()
 }
 
-/// Seamless ambience: everything is built from whole-number cycles over the loop length.
-fn render_loop(sfx: Sfx) -> Vec<f32> {
-    let seconds = 8.0;
-    let count = (seconds * SAMPLE_RATE as f32) as usize;
-    let mut rng = Rng::new(sfx_seed(sfx));
-    let mut low = 0.0f32;
-    let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let k = i as f32 / count as f32;
-        let raw = rng.range(-1.0, 1.0);
-        let t = k * seconds;
-        low += (raw - low)
-            * match sfx {
-                Sfx::Surf => 0.08,
-                Sfx::Rain => 0.7,
-                Sfx::Wind => 0.012,
-                Sfx::RocketFly => 0.35,
-                Sfx::DroneBuzz => 0.3,
-                _ => 0.02,
-            };
-        let sample = match sfx {
-            Sfx::Surf => {
-                let swell = 0.55 + 0.3 * (k * TAU * 2.0).sin() + 0.15 * (k * TAU * 5.0).sin();
-                low * swell * 1.6
-            }
-            // Hiss of rain, with fat drops popping out of it.
-            Sfx::Rain => {
-                let drop = if rng.chance(0.0009) { rng.range(0.3, 0.8) } else { 0.0 };
-                (raw - low * 0.6) * 0.18 + low * 0.25 + drop
-            }
-            // Gusts: slow swells of low rumble and a whistle that rides them.
-            Sfx::Wind => {
-                let gust = 0.45 + 0.35 * (k * TAU * 2.0).sin() + 0.2 * (k * TAU * 5.0 + 1.3).sin();
-                low * 6.0 * gust + (t * TAU * 420.0 * (1.0 + 0.04 * (k * TAU * 2.0).sin())).sin() * 0.03 * gust
-            }
-            // Birdsong: short warbling chirps here and there over a quiet bed.
-            Sfx::Birds => {
-                let mut chirp = 0.0;
-                for (start, f) in [(0.4, 3400.0), (0.55, 3900.0), (2.1, 2800.0), (2.3, 3100.0), (2.45, 3500.0), (4.6, 4200.0), (5.9, 3000.0), (6.05, 3600.0)] {
-                    let local = t - start;
-                    if (0.0..0.09).contains(&local) {
-                        let wobble = 1.0 + 0.12 * (local * TAU * 40.0).sin();
-                        chirp += (local * TAU * f * wobble).sin() * (local / 0.09 * std::f32::consts::PI).sin() * 0.35;
-                    }
-                }
-                chirp + low * 0.15
-            }
-            // A buzzing motor whose pitch wavers a little.
-            Sfx::RocketFly => low * 1.4 + (t * TAU * 90.0).sin() * 0.25,
-            Sfx::DroneBuzz => {
-                let rotor = (t * TAU * 120.0).sin().signum() * 0.18 + (t * TAU * 241.0).sin() * 0.12;
-                rotor * (0.8 + 0.2 * (t * TAU * 6.0).sin()) + low * 0.4
-            }
-            _ => {
-                let hum = (t * TAU * 55.0).sin() * 0.22 + (t * TAU * 82.5).sin() * 0.12 + (t * TAU * 110.25).sin() * 0.06;
-                hum * (0.7 + 0.3 * (k * TAU * 3.0).sin()) + low * 0.8
-            }
-        };
-        out.push(sample.clamp(-1.0, 1.0));
-    }
-    // Cross-fade the tail into the head so the noise bed loops without a click.
-    let fade = SAMPLE_RATE as usize / 4;
-    for i in 0..fade {
-        let k = i as f32 / fade as f32;
-        out[i] = out[i] * k + out[count - fade + i] * (1.0 - k);
-    }
-    out.truncate(count - fade);
-    out
-}
-
-/// 16-bit mono WAV file bytes.
-pub fn wav(samples: &[f32]) -> Vec<u8> {
-    pcm_wav(samples, 1)
-}
-
-/// Wraps interleaved left and right samples in a WAV container.
-pub fn stereo_wav(samples: &[f32]) -> Vec<u8> {
-    pcm_wav(samples, 2)
-}
-
-fn pcm_wav(samples: &[f32], channels: u16) -> Vec<u8> {
+fn pcm_wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
     let mut bytes = Vec::with_capacity(44 + data_len as usize);
     bytes.extend_from_slice(b"RIFF");
@@ -1111,8 +800,8 @@ fn pcm_wav(samples: &[f32], channels: u16) -> Vec<u8> {
     bytes.extend_from_slice(&16u32.to_le_bytes());
     bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
     bytes.extend_from_slice(&channels.to_le_bytes());
-    bytes.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    bytes.extend_from_slice(&(SAMPLE_RATE * u32::from(channels) * 2).to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
     bytes.extend_from_slice(&(channels * 2).to_le_bytes());
     bytes.extend_from_slice(&16u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
@@ -1128,25 +817,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_sound_renders_audibly() {
-        let all = Sfx::all();
-        let mut quiet = Vec::new();
-        for sfx in all {
-            let samples = render_in(sfx, sfx.variants() - 1, if sfx.spatial_variants() { Space::Far } else { Space::Open });
-            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-            assert!(samples.iter().all(|s| s.is_finite()), "{sfx:?} is not finite");
-            if samples.is_empty() || peak <= 0.05 || peak > 1.0 {
-                quiet.push(format!("{sfx:?} peak {peak}"));
+    fn every_sound_is_made_at_its_level() {
+        let mut off = Vec::new();
+        for sfx in Sfx::all() {
+            for space in sfx.spaces() {
+                let clip = render_in(sfx, sfx.variants() - 1, *space);
+                let peak = clip.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                assert!(clip.samples.iter().all(|s| s.is_finite()), "{sfx:?} is not finite");
+                let level = loudness(&clip.samples, clip.rate, usize::from(clip.channels));
+                let made = sfx.level() - match space { Space::Mid => 1.0, Space::Far => 3.0, _ => 0.0 };
+                if clip.samples.is_empty() || peak > 1.0 || (sfx.level() < 0.0 && (level - made).abs() > 3.0) {
+                    off.push(format!("{sfx:?} {space:?}: {level:.1} dB for {made:.1}, peak {peak:.2}"));
+                }
             }
         }
-        assert!(quiet.is_empty(), "too quiet or clipped: {quiet:?}");
+        assert!(off.is_empty(), "not as mixed:\n{}", off.join("\n"));
+    }
+
+    /// Nothing starts or ends with a click, or drags a constant along.
+    #[test]
+    fn nothing_clicks() {
+        for sfx in Sfx::all().into_iter().filter(|s| !s.looping()) {
+            let clip = render_in(sfx, 0, Space::Open);
+            let end = clip.samples.last().copied().unwrap_or(0.0).abs();
+            let mean = clip.samples.iter().sum::<f32>() / clip.samples.len() as f32;
+            assert!(end < 0.01 && mean.abs() < 0.02, "{sfx:?} ends at {end}, leans {mean}");
+        }
+    }
+
+    /// Loops go round without a seam: the step from the end to the start is like any other.
+    #[test]
+    fn loops_close() {
+        for sfx in Sfx::all().into_iter().filter(|s| s.looping()) {
+            let clip = render_in(sfx, 0, Space::Open);
+            let (n, c) = (clip.samples.len(), usize::from(clip.channels));
+            let most = (c..n).map(|i| (clip.samples[i] - clip.samples[i - c]).abs()).fold(0.0f32, f32::max);
+            for ear in 0..c {
+                let seam = (clip.samples[ear] - clip.samples[n - c + ear]).abs();
+                assert!(seam <= most * 1.05 + 0.002, "{sfx:?} jumps {seam} at the seam (at most {most} elsewhere)");
+            }
+        }
+    }
+
+    #[test]
+    fn takes_differ_and_guns_differ() {
+        assert_ne!(render_in(Sfx::Step, 0, Space::Open).samples, render_in(Sfx::Step, 1, Space::Open).samples);
+        assert_ne!(render_in(Sfx::Shot(3), 0, Space::Open).samples, render_in(Sfx::ShotQuiet(3), 0, Space::Open).samples);
     }
 
     #[test]
     fn wav_header_is_valid() {
-        let bytes = wav(&[0.0, 0.5, -0.5]);
+        let bytes = Clip { samples: vec![0.0, 0.5, -0.5], rate: 22_050, channels: 1 }.wav();
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(bytes.len(), 44 + 6);
+        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 22_050);
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 6);
     }
 }

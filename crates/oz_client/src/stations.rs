@@ -27,8 +27,20 @@ pub struct Nearby(pub Option<(Entity, u16)>);
 pub struct Placement {
     pub kind: Option<u16>,
     yaw: f32,
+    /// Battlefield: a field work instead (see `war`), how far it is turned from where you look,
+    /// where it would go and why it cannot.
+    pub work: Option<oz_sim::war::WorkKind>,
+    pub spin: f32,
+    pub spot: Option<(Vec3, f32)>,
+    pub why: Option<&'static str>,
     /// True for the frame placement was cancelled, so the same key does not also pause.
     pub just_closed: bool,
+}
+
+impl Placement {
+    pub fn active(&self) -> bool {
+        self.kind.is_some() || self.work.is_some()
+    }
 }
 
 /// Which weapon the attachment and mod pages are showing.
@@ -117,7 +129,7 @@ fn place_structures(
     players: Query<(&Transform, &PlayerInput, &Player, &Health), With<LocalPlayer>>,
     ores: Query<&Transform, (With<OreNode>, Without<Ghost>)>,
     mut ghosts: Query<(Entity, &Ghost, &mut Transform), Without<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     placing.bypass_change_detection().just_closed = false;
     let Ok((player, input, info, health)) = players.single() else { return };
@@ -162,7 +174,7 @@ fn place_structures(
                     Mesh3d(art.primitive(Shape::Cylinder)),
                     MeshMaterial3d(art.paint(Paint::Green)),
                     Transform::from_xyz(0.0, 0.06, 0.0).with_scale(Vec3::new(def.half.x.max(def.half.z) * 2.6, 0.05, def.half.x.max(def.half.z) * 2.6)),
-                    bevy::pbr::NotShadowCaster,
+                    bevy::light::NotShadowCaster,
                 ));
             });
         }
@@ -173,14 +185,14 @@ fn place_structures(
 }
 
 fn station_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut placing: ResMut<Placement>,
     mut bench: ResMut<Bench>,
     mut dirty: ResMut<UiDirty>,
     content: Res<Content>,
     players: Query<(&Player, &Arsenal), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     let Screen::Station { kind, page } = *screen else { return };
     let Ok((player, arsenal)) = players.single() else { return };

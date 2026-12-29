@@ -5,7 +5,7 @@ members = ["crates/*", "games/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.97.1"
 license = "MIT"
 
 [workspace.dependencies]
@@ -15,11 +15,11 @@ oz_input = { path = "crates/oz_input" }
 oz_sim = { path = "crates/oz_sim" }
 oz_client = { path = "crates/oz_client" }
 oz_arcade = { path = "crates/oz_arcade", default-features = false }
-glam = { version = "0.29", features = ["serde"] }
+glam = { version = "0.33", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"
 # Headless subset: enough for the simulation and dedicated servers.
-bevy = { version = "=0.16.1", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_state", "bevy_log"] }
+bevy = { version = "=0.20.1", default-features = false, features = ["std", "async_executor", "multi_threaded", "bevy_state", "bevy_log"] }
 
 # Bevy systems naturally take many parameters and use rich query types.
 [workspace.lints.clippy]

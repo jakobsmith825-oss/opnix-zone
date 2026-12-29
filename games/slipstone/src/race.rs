@@ -15,10 +15,10 @@ use crate::{
     stage::{Bumped, Kit, MAX_SEATS, Sprung, Stage},
 };
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
+    camera::{Hdr, Viewport, visibility::RenderLayers},
     input::gamepad::GamepadRumbleRequest,
     prelude::*,
-    render::{camera::Viewport, view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, RenderLayers}},
+    render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, Tonemapping},
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -199,6 +199,8 @@ pub struct Remote {
     pub age: f32,
     /// Checkpoints passed and gems taken, for the standings.
     pub progress: u32,
+    /// Which stretch of an endless run it is on.
+    pub stretch: u32,
 }
 
 impl Racer {
@@ -300,7 +302,7 @@ impl Rig {
 }
 
 /// Put racers on a level.
-#[derive(Event, Clone)]
+#[derive(Message, Clone)]
 pub struct Launch {
     pub source: Source,
     pub level: Level,
@@ -318,7 +320,7 @@ impl Plugin for RacePlugin {
         app.init_resource::<Run>()
             .init_resource::<Scene>()
             .init_resource::<crate::endless::Trek>()
-            .add_event::<Launch>()
+            .add_message::<Launch>()
             .add_systems(Update, (launch, face, steer, tick, crate::endless::go, react, haunt, follow, make_way, seats, crate::endless::dark).chain().in_set(Racing));
     }
 }
@@ -341,7 +343,7 @@ pub fn medal_color(medal: Medal) -> Vec3 {
 
 fn launch(
     mut commands: Commands,
-    mut launches: EventReader<Launch>,
+    mut launches: MessageReader<Launch>,
     mut run: ResMut<Run>,
     mut stage: ResMut<Stage>,
     mut scene: ResMut<Scene>,
@@ -510,7 +512,7 @@ fn steer(
     time: Res<Time>,
     scene: Res<Scene>,
     mut run: ResMut<Run>,
-    mut again: EventWriter<Launch>,
+    mut again: MessageWriter<Launch>,
     mut racers: Query<&mut Racer>,
     mut rigs: Query<&mut Rig>,
     stage: Res<Stage>,
@@ -709,7 +711,7 @@ fn react(
     mut rigs: Query<&mut Rig>,
     mut speaker: ResMut<Speaker>,
     mut sparks: ResMut<Sparks>,
-    mut rumble: EventWriter<GamepadRumbleRequest>,
+    mut rumble: MessageWriter<GamepadRumbleRequest>,
     pads: Query<Entity, With<Gamepad>>,
     settings: Res<Settings>,
     mut profile: ResMut<Profile>,
@@ -1199,7 +1201,9 @@ fn follow(
         // Swing round behind the way it rolls, unless the player is looking or it is mid-loop.
         let level = me.normal.y > 0.55 || !me.on_ground;
         let assist = if demo || watching { 1.0 } else { settings.camera_assist };
-        if flat.length() > 3.0 && level && rig.idle > if demo { 0.0 } else { settings.follow_after } && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
+        // Down a shaft: look down, and do not spin along.
+        let shaft = stage.course.in_shaft(pos);
+        if flat.length() > 3.0 && level && !shaft && rig.idle > if demo { 0.0 } else { settings.follow_after } && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
             let want = (-flat.x).atan2(-flat.z);
             let turn = wrap(want - rig.yaw);
             // Rolling back toward the camera is steering, not a request to spin round.
@@ -1207,7 +1211,7 @@ fn follow(
             rig.yaw += turn * (1.0 - (-dt * assist * k * (0.7 + flat.length() * 0.13)).exp());
         }
         if rig.idle > settings.follow_after + 0.7 && (settings.levels_out || demo) {
-            let rest = settings.camera_height * if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
+            let rest = if shaft { 0.85 } else { settings.camera_height } * if shaft { 1.0 } else if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
             rig.pitch += (rest - rig.pitch) * (1.0 - (-dt * 1.4).exp());
         }
         let done = if watching { 0.0 } else if let Phase::Done(t) = run.phase { t } else if me.finished.is_some() { 1.0 } else { 0.0 };
@@ -1299,7 +1303,8 @@ fn seats(
 fn spawn_camera(commands: &mut Commands, seat: usize) {
     commands.spawn((
         Camera3d::default(),
-        Camera { hdr: true, order: seat as isize, ..default() },
+        Hdr,
+        Camera { order: seat as isize, ..default() },
         Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.08, far: 2_400.0, ..default() }),
         Tonemapping::AcesFitted,
         ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },

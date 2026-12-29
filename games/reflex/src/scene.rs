@@ -869,3 +869,17 @@ pub const MODE_NAMES: fn(Mode) -> &'static str = |m| match m {
 };
 pub const PHASE_LINES: [f32; 4] = LINES;
 pub const TIP: Do = WARD;
+
+/// The first keeper, for the shelf with all the games.
+pub fn portrait(easel: &mut Easel) {
+    shapes(easel);
+    draw_keeper(easel, 0, Transform::default(), 0.35, Vec3::ONE, 0.0);
+}
+
+/// What it throws, in a ring of this radius.
+pub fn shards_portrait(easel: &mut Easel, radius: f32) {
+    shapes(easel);
+    for (i, (_, p)) in around(9).enumerate() {
+        easel.put(if i % 3 == 0 { "red" } else { "gold" }, Transform::from_translation(p * radius), Paint::Own);
+    }
+}

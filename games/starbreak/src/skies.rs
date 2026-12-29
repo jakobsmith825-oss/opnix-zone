@@ -212,7 +212,7 @@ pub const PASSING: [&[Passing]; 10] = [
 /// A lump of stone, one across.
 fn lump(s: &mut Sculpt, seed: u32, rough: f32, ink: Vec3) {
     let Ok(mesh) = Sphere::new(1.0).mesh().ico(5) else { return };
-    let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return };
     let at: Vec<Vec3> = at
         .iter()
         .map(|p| {

@@ -270,6 +270,72 @@ impl Track {
         self
     }
 
+    /// A tube that turns, with holes in it: turn time, how many holes, which ones, which way.
+    pub fn drum(&mut self, radius: i32, length: i32, rise: i32, [tenths, holes, pattern, back]: [i32; 4]) -> &mut Self {
+        self.put(Kind::Drum, [0, 0, 0], &[radius, length, rise, tenths, holes, pattern, back]);
+        let piece = self.last();
+        self.at = self.spot([0, rise, length]);
+        self.way(Act::Weave(piece));
+        self
+    }
+
+    /// Down a glass shaft of turning floors with gaps, and out over a landing at the bottom.
+    /// For each floor: turn time, gaps, hot slices, pattern, which way.
+    pub fn shaft(&mut self, radius: i32, deep: i32, floors: &[[i32; 5]]) -> &mut Self {
+        let before = std::mem::replace(&mut self.speed, 5.0);
+        self.act(Act::Roll).pace(5.0);
+        // Something to stop whoever comes in too fast.
+        let skin = std::mem::replace(&mut self.skin, Skin::Bouncy);
+        self.put(Kind::Box, [0, 8, 2 * radius + 1], &[2 * radius, 8, 2]);
+        self.skin = skin;
+        for (n, [tenths, gaps, hot, pattern, back]) in floors.iter().enumerate() {
+            let down = -deep * (n as i32 + 1);
+            self.put(Kind::Sieve, [0, down, radius], &[radius, deep, *tenths, *gaps, *hot, *pattern, *back]);
+            let piece = self.last();
+            self.way_at([0, down, radius], Act::Sink(piece));
+        }
+        let down = -deep * (floors.len() as i32 + 1);
+        self.put(Kind::Box, [0, down, radius], &[2 * radius + 6, 1, 2 * radius + 6]);
+        self.at = self.spot([0, down, 2 * radius + 3]);
+        self.way_at([0, 0, -2], Act::Fly);
+        self.speed = before;
+        self
+    }
+
+    /// Any piece that leads on by itself.
+    pub fn lead(&mut self, kind: Kind, p: &[i32]) -> &mut Self {
+        let piece = self.put(kind, [0, 0, 0], p);
+        (self.at, self.rot) = geometry::exit(&piece);
+        self.way(Act::Roll);
+        self
+    }
+
+    /// Rows of bumpers between two walls, and a way through.
+    pub fn pinball(&mut self, rows: i32, apart: i32, mut side: i32) -> &mut Self {
+        let width = self.width;
+        let length = (rows + 1) * apart / 2 * 2;
+        self.put(Kind::Box, [0, 0, length / 2], &[width, 1, length]);
+        for s in [-1, 1] {
+            self.put(Kind::Box, [s * (width / 2), 4, length / 2], &[2, 5, length]);
+        }
+        let step = width / 4;
+        for row in 1..=rows {
+            for k in -1..=1 {
+                // (Rows take turns, so a straight line never works for long.)
+                let x = k * step * 2 + if row % 2 == 0 { step } else { 0 };
+                if x.abs() < width / 2 - 1 {
+                    self.put(Kind::Bumper, [x, 0, row * apart], &[2, 13]);
+                }
+            }
+            let x = if row % 2 == 0 { 0 } else { side * step };
+            side = if row % 4 == 1 { -side } else { side };
+            self.way_at([x, 0, row * apart], Act::Roll);
+        }
+        self.at = self.spot([0, 0, length]);
+        self.way(Act::Roll);
+        self
+    }
+
     /// Wait at the last point for `kind`, `ahead` of it, then go through to `beyond`.
     pub fn dodge(&mut self, kind: Kind, ahead: i32, p: &[i32], beyond: i32) -> &mut Self {
         self.put(kind, [0, 0, ahead], p);

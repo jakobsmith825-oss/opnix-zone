@@ -222,7 +222,7 @@ pub fn read(
     *play = Play { step: if walk.length() > stick.length() { walk } else { stick }, look: turn + glide, held, hit, off: before & !held };
 }
 
-pub fn shake(mut shakes: ResMut<Shakes>, menu: Res<Menu>, settings: Res<Settings>, mut out: EventWriter<GamepadRumbleRequest>) {
+pub fn shake(mut shakes: ResMut<Shakes>, menu: Res<Menu>, settings: Res<Settings>, mut out: MessageWriter<GamepadRumbleRequest>) {
     for (strength, seconds) in shakes.0.drain(..) {
         if let Device::Pad(pad) = menu.device {
             rumble::pulse(&mut out, pad, strength, settings.get("rumble"), seconds);

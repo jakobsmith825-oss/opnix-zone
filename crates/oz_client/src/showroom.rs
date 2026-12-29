@@ -16,15 +16,15 @@ use crate::{
     view::WorldCamera,
 };
 use bevy::{
+    camera::RenderTarget,
     asset::RenderAssetUsages,
-    core_pipeline::tonemapping::Tonemapping,
+    render::view::Tonemapping,
     image::ImageSampler,
     input::mouse::AccumulatedMouseMotion,
-    pbr::NotShadowCaster,
+    light::NotShadowCaster,
     prelude::*,
     render::{
-        camera::RenderTarget,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+                render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     },
     window::PrimaryWindow,
 };
@@ -59,6 +59,10 @@ struct ShowImage;
 
 #[derive(Component)]
 struct Subject;
+
+/// A squad robot's place in the row.
+#[derive(Component)]
+struct Place(usize);
 
 #[derive(Component)]
 struct Turntable;
@@ -98,7 +102,7 @@ impl Plugin for ShowroomPlugin {
 
 fn image(width: u32, height: u32) -> Image {
     let size = Extent3d { width: width.max(16), height: height.max(16), depth_or_array_layers: 1 };
-    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::bevy_default(), RenderAssetUsages::default());
+    let mut image = Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
     image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     image.sampler = ImageSampler::nearest();
     image
@@ -109,7 +113,8 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
     commands.spawn((
         ShowCamera,
         Camera3d::default(),
-        Camera { target: RenderTarget::Image(target.clone().into()), order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.02, 0.03, 0.05)), ..default() },
+        RenderTarget::Image(target.clone().into()),
+        Camera { order: -1, is_active: false, clear_color: ClearColorConfig::Custom(Color::srgb(0.02, 0.03, 0.05)), ..default() },
         Projection::Perspective(PerspectiveProjection { fov: 38f32.to_radians(), near: 0.05, far: 40.0, ..default() }),
         Msaa::Off,
         Tonemapping::Reinhard,
@@ -150,10 +155,10 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
         (Vec3::new(3.5, 2.5, 3.0), Color::srgb(0.55, 0.75, 1.0), 1_200_000.0),
         (Vec3::new(0.0, 3.5, -3.0), Color::srgb(0.4, 1.0, 0.9), 1_400_000.0),
     ] {
-        commands.spawn((PointLight { color, intensity, range: 18.0, shadows_enabled: false, ..default() }, Transform::from_translation(STAGE + at)));
+        commands.spawn((PointLight { color, intensity, range: 18.0, shadow_maps_enabled: false, ..default() }, Transform::from_translation(STAGE + at)));
     }
     commands.spawn((
-        SpotLight { color: Color::srgb(1.0, 0.95, 0.85), intensity: 3_000_000.0, range: 16.0, outer_angle: 0.6, inner_angle: 0.35, shadows_enabled: true, ..default() },
+        SpotLight { color: Color::srgb(1.0, 0.95, 0.85), intensity: 3_000_000.0, range: 16.0, outer_angle: 0.6, inner_angle: 0.35, shadow_maps_enabled: true, ..default() },
         Transform::from_translation(STAGE + Vec3::new(1.0, 6.0, 2.5)).looking_at(STAGE, Vec3::Y),
     ));
     commands.insert_resource(ShowTarget(target));
@@ -161,13 +166,13 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
 
 fn resize(settings: Res<Settings>, target: Res<ShowTarget>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>) {
     let Ok(window) = windows.single() else { return };
-    // Menus are a little crisper than the game: half the pixel size, at least 2.
-    let scale = (settings.pixel_size / 2).max(2);
-    let wanted = UVec2::new((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    // Menus are a little crisper than the game: half the pixel size, never smaller than the screen's.
+    let wanted = crate::view::render_size(&settings, window, settings.pixel_size.div_ceil(2));
     if images.get(&target.0).map(|i| i.size()) != Some(wanted)
-        && let Some(image) = images.get_mut(&target.0)
+        && let Some(mut image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width: wanted.x, height: wanted.y, depth_or_array_layers: 1 });
+        image.sampler = if settings.pixel_size > 2 { ImageSampler::nearest() } else { ImageSampler::linear() };
     }
 }
 
@@ -201,7 +206,7 @@ fn rebuild(
     content: Option<Res<Content>>,
     catalog: Res<crate::loadout::ArmoryCatalog>,
     mut meshes: ResMut<Assets<Mesh>>,
-    subjects: Query<Entity, With<Subject>>,
+    subjects: Query<(Entity, Option<&Place>), With<Subject>>,
     mut camera: Query<&mut Transform, With<ShowCamera>>,
 ) {
     let armory = matches!(*stage, Stage::Armory { .. } | Stage::Operator { weapon: Some(_), .. });
@@ -211,6 +216,11 @@ fn rebuild(
     // Gun previews swap parts constantly; keep the turntable angle when only parts change.
     let same_gun =
         matches!((&turn.built, &*stage), (Some(Stage::Gun { weapon: a, .. }), Stage::Gun { weapon: b, .. }) | (Some(Stage::Armory { weapon: a, .. }), Stage::Armory { weapon: b, .. }) if a == b);
+    // A squad that only grows or shrinks (a mode with other team sizes) keeps who is there.
+    let staying = match (&turn.built, &*stage) {
+        (Some(Stage::Squad { team: a, count: from }), Stage::Squad { team: b, count: to }) if a == b => (*from.min(to) as usize).clamp(1, 6),
+        _ => 0,
+    };
     turn.built = Some(stage.clone());
     if !same_gun {
         turn.yaw = 0.6;
@@ -218,7 +228,10 @@ fn rebuild(
         turn.zoom = 0.0;
         turn.handled = 9.0;
     }
-    for entity in &subjects {
+    for (entity, place) in &subjects {
+        if place.is_some_and(|place| place.0 < staying) {
+            continue;
+        }
         commands.entity(entity).despawn();
     }
     let Ok(mut camera) = camera.single_mut() else {
@@ -236,11 +249,31 @@ fn rebuild(
     };
     let robot = |commands: &mut Commands, at: Vec3, yaw: f32, team: u8, gun: &Baked, pose: Pose, seed: f32| {
         // Models face -Z; the camera looks from +Z, so turn them round to face it.
-        let root = commands.spawn((Subject, Transform::from_translation(STAGE + at + Vec3::Y * 0.11).with_rotation(Quat::from_rotation_y(yaw + std::f32::consts::PI)))).id();
+        let root = commands.spawn((Subject, Transform::from_translation(STAGE + at + Vec3::Y * 0.11).with_rotation(Quat::from_rotation_y(yaw + std::f32::consts::PI)), Visibility::Inherited)).id();
         let rig = spawn_robot(commands, &art, &parts, root, team, Some(gun));
         commands.entity(root).insert((rig, pose, Idle { seed, base: pose }));
         root
     };
+
+    // `OZ_GAIT=speed,strafe,stance,flags,yaw` shows seven moments of one movement side by side
+    // instead (flags: a aim, r reload, s sprint, j jump, f fall, d dead).
+    if let Some(gait) = std::env::var("OZ_GAIT").ok().filter(|_| *stage != Stage::Hidden) {
+        let part: Vec<&str> = gait.split(',').collect();
+        let number = |i: usize| part.get(i).and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.0);
+        let on = |flag: char| part.get(3).is_some_and(|flags| flags.contains(flag));
+        let pose = Pose {
+            speed: number(0), strafe: number(1), stance: number(2) as u8, face: Some(face::SMILE),
+            aiming: on('a'), reloading: on('r'), sprinting: on('s'), airborne: on('j') || on('f'), rise: if on('f') { -6.0 } else { 3.0 }, dead: on('d'), ..default()
+        };
+        let gun = gun_for(None, &mut meshes);
+        for i in 0..7 {
+            let root = commands.spawn((Subject, Transform::from_translation(STAGE + Vec3::new(-3.2 + i as f32 * 1.1, 0.11, 0.0)).with_rotation(Quat::from_rotation_y(number(4))), Visibility::Inherited)).id();
+            let rig = spawn_robot(&mut commands, &art, &parts, root, (i % 2) as u8, Some(&gun)).at(i as f32 / 7.0);
+            commands.entity(root).insert((rig, pose));
+        }
+        *camera = Transform::from_translation(STAGE + Vec3::new(-1.8, 1.3, 10.6)).looking_at(STAGE + Vec3::new(-1.8, 0.9, 0.0), Vec3::Y);
+        return;
+    }
 
     match &*stage {
         Stage::Hidden => {}
@@ -252,12 +285,15 @@ fn rebuild(
         }
         Stage::Squad { team, count } => {
             let gun = gun_for(None, &mut meshes);
-            let slots = [0.0, -1.3, 1.3, -2.6, 2.6, -3.9];
-            for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate() {
+            let slots = [0.0, 1.3, -1.3, 2.6, 3.9, -2.6];
+            for (i, x) in slots.iter().take((*count as usize).clamp(1, 6)).enumerate().skip(staying) {
                 let pose = Pose { stance: if i % 3 == 2 { stance::CROUCH } else { stance::STAND }, ..default() };
-                robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                let root = robot(&mut commands, Vec3::new(*x, 0.0, (i as f32 * 0.37).sin() * 0.2), (*x * 0.08) + 0.1, *team, &gun, pose, i as f32 * 1.7);
+                commands.entity(root).insert(Place(i));
             }
-            *camera = Transform::from_translation(STAGE + Vec3::new(0.0, 1.5, 7.4)).looking_at(STAGE + Vec3::new(0.0, 0.95, 0.0), Vec3::Y);
+            // The squad stands in the right of the picture, clear of the menu on the left and
+            // under the teams at the top.
+            *camera = Transform::from_translation(STAGE + Vec3::new(-1.75, 1.75, 7.8)).looking_at(STAGE + Vec3::new(-1.75, 1.35, 0.0), Vec3::Y);
         }
         Stage::Gun { weapon, parts: equipped } => {
             let model = content.and_then(|c| c.weapons.get(*weapon as usize)).map_or_else(BlockModel::new, |def| assemble(def, equipped));
@@ -274,7 +310,7 @@ fn rebuild(
             let (center, size) = bounds(&model);
             // Big guns fill the right of the screen; small ones are enlarged only so far, so a
             // pistol still reads as a pistol.
-            let scale = (1.45 / size.z.max(size.y).max(0.3)).min(2.4);
+            let scale = (1.22 / size.z.max(size.y).max(0.3)).min(2.2);
             let baked = art.bake(&model, &mut meshes);
             // The camera (see `spin`) keeps it in the right-hand part of the screen, clear of
             // the panels on the left, and closes in as you zoom.
@@ -305,12 +341,12 @@ fn rebuild(
 /// Where the armory gun turns.
 const ARMORY_PIVOT: Vec3 = Vec3::new(0.0, 3001.2, 0.0);
 
-/// The armory camera at a zoom (0 whole gun .. 1 close up): the gun stays a third of the
-/// screen right of centre, in the space the panels leave.
+/// The armory camera at a zoom (0 whole gun .. 1 close up): the gun sits right of centre
+/// and above the middle, in the space the panels leave.
 fn armory_camera(zoom: f32) -> Transform {
     let distance = 2.5 + (1.0 - 2.5) * zoom.clamp(0.0, 1.0);
-    let side = 0.31 * distance;
-    Transform::from_translation(ARMORY_PIVOT + Vec3::new(-side, 0.12 * distance, distance)).looking_at(ARMORY_PIVOT + Vec3::new(-side, 0.0, 0.0), Vec3::Y)
+    let (side, down) = (0.27 * distance, 0.085 * distance);
+    Transform::from_translation(ARMORY_PIVOT + Vec3::new(-side, 0.1 * distance - down, distance)).looking_at(ARMORY_PIVOT + Vec3::new(-side, -down, 0.0), Vec3::Y)
 }
 
 /// Turns the subject: slowly on its own, or by dragging / the right stick. In the armory
@@ -337,7 +373,7 @@ fn spin(
     let gun = matches!(*stage, Stage::Gun { .. } | Stage::Armory { .. });
     let armory = matches!(*stage, Stage::Armory { .. });
     // In the armory the right of the screen is the gun's: drag or scroll there to handle it.
-    let over_gun = cursor.is_some_and(|x| x > 0.69);
+    let over_gun = cursor.is_some_and(|x| x > 0.46);
     turn.handled += dt;
     if mouse.pressed(MouseButton::Left) && ((armory && over_gun) || (gun && centre_drag)) {
         turn.yaw += motion.delta.x * 0.01;
@@ -402,10 +438,13 @@ fn idle_robots(time: Res<Time<Real>>, mut robots: Query<(&mut Pose, &Idle)>) {
     }
 }
 
-/// Shows the stage camera while a menu is using it.
+/// Shows the stage camera while a menu is using it, and rests the world camera meanwhile:
+/// drawing a whole town nobody can see made the lobby twice as heavy as the match.
 fn toggle(
     stage: Res<Stage>,
     mut show: Query<&mut Camera, (With<ShowCamera>, Without<WorldCamera>)>,
+    mut world: Query<&mut Camera, With<WorldCamera>>,
+    mut was: Local<bool>,
     mut image: Query<&mut Visibility, With<ShowImage>>,
 ) {
     let up = *stage != Stage::Hidden;
@@ -414,6 +453,13 @@ fn toggle(
     {
         camera.is_active = up;
     }
+    // (A kill freeze also rests it: only wake it when the stage goes down.)
+    if let Ok(mut camera) = world.single_mut()
+        && (up && camera.is_active || *was && !up)
+    {
+        camera.is_active = !up;
+    }
+    *was = up;
     if let Ok(mut visibility) = image.single_mut() {
         let wanted = if up { Visibility::Visible } else { Visibility::Hidden };
         if *visibility != wanted {

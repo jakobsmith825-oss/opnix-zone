@@ -10,17 +10,16 @@ use crate::{
     ui::Overlay,
 };
 use bevy::{
-    core_pipeline::{bloom::Bloom, fxaa::Fxaa},
-    pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver},
+    anti_alias::fxaa::Fxaa,
+    asset::RenderAssetUsages,
+    camera::{Hdr, RenderTarget, visibility::RenderLayers},
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     platform::collections::HashMap,
+    post_process::bloom::Bloom,
     prelude::*,
-    render::{
-        camera::RenderTarget,
-        mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-        view::RenderLayers,
-    },
+    shader::{Shader, Source as Script},
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 
@@ -34,7 +33,11 @@ pub struct Picture {
     pub bloom: f32,
     /// 0 none, 1 near and plain, 2 far and fine.
     pub shadows: u8,
+    /// Smoothed shadow edges: nine looks at the shadow map for every pixel, instead of one.
+    pub soft: bool,
     pub hdr: bool,
+    /// Light worked out by shorter sums.
+    pub lite: bool,
     /// Lamps along the course.
     pub lamps: bool,
     /// Grain in the surfaces.
@@ -55,7 +58,9 @@ impl Picture {
             smooth: [0, 0, 1, 2][q],
             bloom: if q > 1 { s.bloom } else { 0.0 },
             shadows: if s.shadows { [0, 1, 1, 2][q] } else { 0 },
+            soft: q >= 2,
             hdr: q > 0,
+            lite: q == 0,
             lamps: q > 0,
             grain: q > 0,
             flecks: if s.weather { [12, 40, 100, 220][q] } else { 0 },
@@ -176,23 +181,27 @@ fn draw_with(
     picture: Res<Picture>,
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cameras: Query<(Entity, Ref<Rig>, &mut Camera)>,
+    cameras: Query<(Entity, Ref<Rig>)>,
     mut suns: Query<(Ref<DirectionalLight>, &mut CascadeShadowConfig)>,
     mut lamps: Query<(Ref<PointLight>, &mut Visibility), Without<OwnLight>>,
     mut map: ResMut<DirectionalLightShadowMap>,
 ) {
     let fresh = picture.is_changed();
-    for (e, rig, mut camera) in &mut cameras {
+    for (e, rig) in &cameras {
         if !fresh && !rig.is_added() {
             continue;
         }
-        camera.hdr = picture.hdr;
         let mut camera = commands.entity(e);
-        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }));
+        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }, if picture.soft { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 }));
         if picture.bloom > 0.0 {
             camera.insert(Bloom { intensity: 0.16 * picture.bloom, ..Bloom::NATURAL });
         } else {
             camera.remove::<Bloom>();
+        }
+        if picture.hdr {
+            camera.insert(Hdr);
+        } else {
+            camera.remove::<Hdr>();
         }
     }
     for (sun, mut cascades) in &mut suns {
@@ -220,8 +229,8 @@ fn draw_with(
 
 fn sun(picture: Res<Picture>, mut suns: Query<&mut DirectionalLight>) {
     for mut sun in &mut suns {
-        if sun.shadows_enabled != (picture.shadows > 0) {
-            sun.shadows_enabled = picture.shadows > 0;
+        if sun.shadow_maps_enabled != (picture.shadows > 0) {
+            sun.shadow_maps_enabled = picture.shadows > 0;
         }
     }
 }
@@ -233,7 +242,7 @@ fn shrink(
     mut small: ResMut<Small>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<&mut Camera, With<Rig>>,
+    mut cameras: Query<&mut RenderTarget, With<Rig>>,
     overlay: Query<Entity, With<Overlay>>,
     canvas: Query<Entity, With<Canvas>>,
 ) {
@@ -245,7 +254,7 @@ fn shrink(
             commands.entity(e).despawn();
         }
         small.0 = want.map(|size| {
-            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::bevy_default(), RenderAssetUsages::default());
+            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
             image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
             image.sampler = bevy::image::ImageSampler::linear();
             let image = images.add(image);
@@ -259,15 +268,47 @@ fn shrink(
             (image, size)
         });
     }
-    for mut camera in &mut cameras {
-        let now = match &camera.target {
+    for mut target in &mut cameras {
+        let now = match &*target {
             RenderTarget::Image(i) => Some(i.handle.id()),
             _ => None,
         };
         let want = small.0.as_ref().map(|s| s.0.clone());
         if now != want.as_ref().map(Handle::id) {
-            camera.target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
+            *target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
         }
+    }
+}
+
+// ---- Lighter light ------------------------------------------------------------------------
+
+/// Where Bevy keeps what every lit surface is drawn with.
+const LIGHTING: &str = "embedded://bevy_pbr/render/pbr_functions.wesl";
+const LIT_BY: &str = "fn apply_pbr_lighting(";
+
+/// The same with our own in the place of its largest function. None if it is not there any more:
+/// a new Bevy, then, and the picture is only slower.
+fn lighter(all: &str) -> Option<String> {
+    (all.matches(LIT_BY).count() == 1).then(|| all.replace(LIT_BY, "fn apply_full_lighting(") + include_str!("lite.wesl"))
+}
+
+/// Full lighting is half of all the work on a computer without much of a graphics card. What is
+/// drawn with it is made anew by itself when it changes.
+fn lighten(picture: Res<Picture>, server: Res<AssetServer>, mut shaders: ResMut<Assets<Shader>>, mut held: Local<Option<(Handle<Shader>, Script)>>, mut lite: Local<bool>) {
+    if picture.lite == *lite {
+        return;
+    }
+    if held.is_none() {
+        let handle: Handle<Shader> = server.load(LIGHTING);
+        let Some(shader) = shaders.get(&handle) else { return };
+        *held = Some((handle, shader.source.clone()));
+    }
+    let Some((handle, full)) = &*held else { return };
+    *lite = picture.lite;
+    let new = if picture.lite { lighter(full.as_str()).map(|s| Script::Wesl(s.into())) } else { Some(full.clone()) };
+    match (new, shaders.get_mut(handle)) {
+        (Some(new), Some(mut shader)) => shader.source = new,
+        _ => warn!("no lighter light: {LIGHTING} is not what it was"),
     }
 }
 
@@ -283,14 +324,14 @@ struct Weld {
 }
 
 impl Weld {
-    fn add(&mut self, mesh: &Mesh, at: &Transform) -> bool {
+    fn add(&mut self, mesh: &Mesh, at: &Transform, grained: bool) -> bool {
         let floats = |id| match mesh.attribute(id) {
             Some(VertexAttributeValues::Float32x3(v)) => Some(v),
             _ => None,
         };
         let (Some(positions), Some(normals)) = (floats(Mesh::ATTRIBUTE_POSITION), floats(Mesh::ATTRIBUTE_NORMAL)) else { return false };
         // Surfaces with grain have more to them than this; they are one mesh each already.
-        if mesh.attribute(Mesh::ATTRIBUTE_TANGENT).is_some() || mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some() || mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+        if grained || mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some() || mesh.primitive_topology() != PrimitiveTopology::TriangleList {
             return false;
         }
         let first = self.positions.len() as u32;
@@ -334,6 +375,7 @@ fn weld(
     >,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<Assets<StandardMaterial>>,
+    kit: Res<crate::stage::Kit>,
 ) {
     for (root, far) in &roots {
         // (While building, the course is made anew with every change: not worth it.)
@@ -352,7 +394,7 @@ fn weld(
             // What is under a turning hub goes round with it, wherever it is.
             let near = if parent.parent() == root { (at.translation / side).round().as_ivec3() * IVec3::new(1, 0, 1) } else { IVec3::ZERO };
             let weld = welds.entry((parent.parent(), paint.0.id(), dark, flat, layers.map(|l| l.iter().collect::<Vec<_>>()), near)).or_default();
-            if weld.add(mesh, at) {
+            if weld.add(mesh, at, kit.grained(&paint.0)) {
                 weld.from.push(e);
             }
         }
@@ -388,8 +430,8 @@ impl Plugin for PicturePlugin {
         app.insert_resource(picture)
             .init_resource::<Pace>()
             .init_resource::<Small>()
-            .add_systems(PreUpdate, (keep_up, decide, shrink).chain())
-            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
+            .add_systems(PreUpdate, (keep_up, decide, lighten, shrink).chain())
+            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
     }
 }
 
@@ -423,8 +465,8 @@ mod tests {
     fn welded_things_keep_their_shape() {
         let cube = Mesh::from(Cuboid::from_length(1.0));
         let mut w = Weld::default();
-        assert!(w.add(&cube, &Transform::from_xyz(3.0, 0.0, 0.0).with_scale(Vec3::new(2.0, 1.0, 1.0))));
-        assert!(w.add(&cube, &Transform::from_xyz(-3.0, 0.0, 0.0).with_scale(Vec3::new(-1.0, 1.0, 1.0))));
+        assert!(w.add(&cube, &Transform::from_xyz(3.0, 0.0, 0.0).with_scale(Vec3::new(2.0, 1.0, 1.0)), false));
+        assert!(w.add(&cube, &Transform::from_xyz(-3.0, 0.0, 0.0).with_scale(Vec3::new(-1.0, 1.0, 1.0)), false));
         for t in w.indices.chunks_exact(3) {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(w.positions[i as usize]));
             assert!((b - a).cross(c - a).dot(Vec3::from(w.normals[t[0] as usize])) > 0.0);

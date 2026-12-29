@@ -645,3 +645,16 @@ fn wrecks(s: &mut Scene, dt: f32, easel: &mut Easel, sparks: &mut Sparks) {
     }
     s.wrecks.retain(|w| w.age < w.lasts);
 }
+
+/// The LARK, for the shelf with all the games. Nose to -Z.
+pub fn portrait(easel: &mut Easel) {
+    crate::models::shapes(easel);
+    easel.put("ship0", Transform::default(), Paint::Own);
+    easel.put("trim0", Transform::default(), Paint::Tint(Vec3::new(0.35, 0.8, 1.0)));
+}
+
+/// One of theirs, for the same shelf.
+pub fn foe_portrait(easel: &mut Easel) {
+    crate::models::shapes(easel);
+    easel.put(crate::book::Hull::ALL[0].nature().name, Transform::default(), Paint::Own);
+}

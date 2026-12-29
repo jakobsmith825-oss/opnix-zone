@@ -16,7 +16,7 @@ use std::f32::consts::PI;
 /// Stand-ins for the casing and the lights, which are drawn apart in the player's color.
 const CASING: Ink = Ink::Bone;
 const LIGHT: Ink = Ink::White;
-const SKINS: [[&str; 3]; 8] = [
+const SKINS: [[&str; 3]; 7] = [
     ["robot hips", "robot hips c", "robot hips l"],
     ["robot thigh", "robot thigh c", "robot thigh l"],
     ["robot shin", "robot shin c", "robot shin l"],
@@ -24,7 +24,6 @@ const SKINS: [[&str; 3]; 8] = [
     ["robot head", "robot head c", "robot head l"],
     ["robot arm", "robot arm c", "robot arm l"],
     ["robot hand", "robot hand c", "robot hand l"],
-    ["", "", ""],
 ];
 const FACES: [&str; face::COUNT] = ["robot smile", "robot angry", "robot hurt", "robot dead", "robot blink", "robot dizzy"];
 
@@ -44,7 +43,7 @@ pub fn shapes(easel: &mut Easel) {
         robot::thigh_model(CASING),
         robot::shin_model(LIGHT),
         robot::torso_model(CASING, LIGHT),
-        robot::head_model(CASING, LIGHT),
+        robot::head_model(CASING, LIGHT).merged(&robot::aerial_model(LIGHT), robot::AERIAL.to_array()),
         robot::upper_arm_model(CASING),
         robot::forearm_model(CASING, LIGHT),
     ];

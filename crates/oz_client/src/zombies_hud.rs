@@ -17,7 +17,7 @@ use crate::{
     ui::{self, Screen},
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{
     arsenal::assemble,
     worldgen::{CHALK_FRAME, chalk_fit},
@@ -236,7 +236,7 @@ fn dress_map(mut commands: Commands, map: Res<Map>, content: Res<Content>, art: 
     for (i, trap) in layout.traps.iter().enumerate() {
         let (x0, x1, z0, z1) = trap.floor;
         let y = layout.ground + 0.04;
-        let root = commands.spawn((MatchEntity, Transform::from_xyz((x0 + x1) * 0.5, y, (z0 + z1) * 0.5), Visibility::Inherited)).id();
+        let root = commands.spawn((MatchEntity, Transform::from_xyz((x0 + x1) * 0.5, y, (z0 + z1) * 0.5).with_rotation(Quat::from_rotation_y(trap.yaw)), Visibility::Inherited)).id();
         let (w, d) = (x1 - x0, z1 - z0);
         let along_x = w >= d;
         let (long, short) = if along_x { (w, d) } else { (d, w) };
@@ -317,7 +317,7 @@ fn dress_map(mut commands: Commands, map: Res<Map>, content: Res<Content>, art: 
     for (i, door) in layout.doors.iter().enumerate() {
         let c = door.aabb.center;
         let h = door.aabb.half;
-        let root = commands.spawn((MatchEntity, DoorLook(i), Transform::from_translation(c), Visibility::Inherited)).id();
+        let root = commands.spawn((MatchEntity, DoorLook(i), Transform::from_translation(c).with_rotation(Quat::from_rotation_y(door.aabb.yaw)), Visibility::Inherited)).id();
         if door.debris {
             let mut k = 0;
             for (dx, dy, s) in [(-0.7, -1.0, 0.9), (0.6, -1.05, 0.8), (0.0, -0.5, 0.9), (-0.5, 0.1, 0.6), (0.5, 0.0, 0.7), (0.0, 0.7, 0.6)] {
@@ -546,7 +546,7 @@ fn send_use(
     screen: Res<Screen>,
     state: Res<MatchState>,
     me: Query<&Player, With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut repeat: Local<f32>,
 ) {
     let Ok(me) = me.single() else { return };
@@ -617,39 +617,39 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn((MatchEntity, HordeOverlay, at(Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }), GlobalZIndex(-38))).with_children(|hud| {
         // Top left: the round, big and red, and the perk badges under it.
         hud.spawn(at(Node { left: Val::Px(22.0), top: Val::Px(12.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(2.0), ..default() })).with_children(|corner| {
-            corner.spawn((RoundLabel, Text::new("ROUND"), TextFont { font_size: 14.0, ..default() }, TextColor(Color::srgb(0.75, 0.2, 0.18))));
-            corner.spawn((RoundText, Text::new(""), TextFont { font_size: 72.0, ..default() }, TextColor(Color::srgb(0.85, 0.1, 0.08)), TextShadow::default()));
-            corner.spawn((HuskCount, Text::new(""), TextFont { font_size: 16.0, ..default() }, TextColor(ui::TEXT), TextShadow::default()));
+            corner.spawn((RoundLabel, Text::new("ROUND"), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(Color::srgb(0.75, 0.2, 0.18))));
+            corner.spawn((RoundText, Text::new(""), TextFont { font_size: FontSize::Px(72.0), ..default() }, TextColor(Color::srgb(0.85, 0.1, 0.08)), TextShadow::default()));
+            corner.spawn((HuskCount, Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(ui::TEXT), TextShadow::default()));
             corner.spawn((PerkRow, Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(5.0), ..default() }));
         });
         // Right, above the weapon panel: everyone's points.
         hud.spawn(at(Node { right: Val::Px(22.0), bottom: Val::Px(215.0), flex_direction: FlexDirection::Column, align_items: AlignItems::End, ..default() })).with_children(|col| {
             col.spawn((PopupAnchor, Node { height: Val::Px(0.0), ..default() }));
-            col.spawn((MyPoints, Text::new(""), TextFont { font_size: 30.0, ..default() }, TextColor(Color::srgb(1.0, 0.82, 0.25)), TextLayout::new_with_justify(JustifyText::Right), TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.9) }));
-            col.spawn((PointsText, Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::DIM), TextLayout::new_with_justify(JustifyText::Right), TextShadow::default()));
+            col.spawn((MyPoints, Text::new(""), TextFont { font_size: FontSize::Px(30.0), ..default() }, TextColor(Color::srgb(1.0, 0.82, 0.25)), TextLayout::justify(Justify::Right), TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.9) }));
+            col.spawn((PointsText, Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::DIM), TextLayout::justify(Justify::Right), TextShadow::default()));
         });
         // Lower middle: what Use does here; status (down, reviving, next round); the bar.
         hud.spawn(at(Node { width: Val::Percent(100.0), top: Val::Percent(64.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(6.0), ..default() })).with_children(|mid| {
-            mid.spawn((UsePrompt, Text::new(""), TextFont { font_size: 19.0, ..default() }, TextColor(ui::ACCENT), TextShadow::default()));
-            mid.spawn((Status, Text::new(""), TextFont { font_size: 22.0, ..default() }, TextColor(ui::WARN), TextLayout::new_with_justify(JustifyText::Center), TextShadow::default()));
+            mid.spawn((UsePrompt, Text::new(""), TextFont { font_size: FontSize::Px(19.0), ..default() }, TextColor(ui::ACCENT), TextShadow::default()));
+            mid.spawn((Status, Text::new(""), TextFont { font_size: FontSize::Px(22.0), ..default() }, TextColor(ui::WARN), TextLayout::justify(Justify::Center), TextShadow::default()));
             mid.spawn((BarBack, Node { width: Val::Px(260.0), height: Val::Px(10.0), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)), Visibility::Hidden)).with_children(|bar| {
                 bar.spawn((BarFill, Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(ui::GOOD)));
             });
         });
         // Top middle: the juggernaut's health, or the ritual's progress.
         hud.spawn((TopBar, at(Node { width: Val::Percent(100.0), top: Val::Px(18.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(4.0), ..default() }), Visibility::Hidden)).with_children(|top| {
-            top.spawn((TopBarName, Text::new(""), TextFont { font_size: 18.0, ..default() }, TextColor(ui::WARN), TextShadow::default()));
-            top.spawn((Node { width: Val::Px(420.0), height: Val::Px(12.0), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)), BorderColor(Color::srgba(0.0, 0.0, 0.0, 0.9)))).with_children(|bar| {
+            top.spawn((TopBarName, Text::new(""), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(ui::WARN), TextShadow::default()));
+            top.spawn((Node { width: Val::Px(420.0), height: Val::Px(12.0), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)), BorderColor::all(Color::srgba(0.0, 0.0, 0.0, 0.9)))).with_children(|bar| {
                 bar.spawn((TopBarFill, Node { width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(Color::srgb(0.85, 0.12, 0.08))));
             });
         });
         // Bottom middle: power-ups running.
         hud.spawn(at(Node { width: Val::Percent(100.0), bottom: Val::Px(26.0), justify_content: JustifyContent::Center, ..default() })).with_children(|bottom| {
-            bottom.spawn((PowerUps, Text::new(""), TextFont { font_size: 17.0, ..default() }, TextColor(Color::srgb(0.6, 1.0, 0.55)), TextShadow::default()));
+            bottom.spawn((PowerUps, Text::new(""), TextFont { font_size: FontSize::Px(17.0), ..default() }, TextColor(Color::srgb(0.6, 1.0, 0.55)), TextShadow::default()));
         });
         for i in 0..MARKED {
             hud.spawn((LastHuskMarker(i), at(Node { width: Val::Px(140.0), margin: UiRect::left(Val::Px(-70.0)), ..default() }), Visibility::Hidden,
-                Text::new("LAST HUSK"), TextFont { font_size: 16.0, ..default() }, TextColor(ui::WARN), TextLayout::new_with_justify(JustifyText::Center), TextShadow::default()));
+                Text::new("LAST HUSK"), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(ui::WARN), TextLayout::justify(Justify::Center), TextShadow::default()));
         }
     });
 }
@@ -755,7 +755,7 @@ fn update_hud(
             *shown = (id, s.points);
             if let Ok(anchor) = anchor.single() {
                 let color = if gained >= 100 { Color::srgb(1.0, 0.85, 0.3) } else { Color::srgb(0.95, 0.95, 0.6) };
-                commands.spawn((Popup(0.0), Text::new(format!("+{gained}")), TextFont { font_size: if gained >= 50 { 22.0 } else { 17.0 }, ..default() }, TextColor(color), TextShadow::default(), Node { position_type: PositionType::Absolute, right: Val::Px(-10.0), bottom: Val::Px(0.0), ..default() }, ChildOf(anchor)));
+                commands.spawn((Popup(0.0), Text::new(format!("+{gained}")), TextFont { font_size: FontSize::Px(if gained >= 50 { 22.0 } else { 17.0 }), ..default() }, TextColor(color), TextShadow::default(), Node { position_type: PositionType::Absolute, right: Val::Px(-10.0), bottom: Val::Px(0.0), ..default() }, ChildOf(anchor)));
             }
         }
     }
@@ -767,8 +767,8 @@ fn update_hud(
             for p in 0..perk::COUNT as u8 {
                 if s.has(p) {
                     let color = paint_color(perk::COLORS[p as usize]);
-                    commands.spawn((Node { padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(color.with_alpha(0.35)), BorderColor(color), ChildOf(row))).with_children(|badge| {
-                        badge.spawn((Text::new(perk::SHORT[p as usize]), TextFont { font_size: 14.0, ..default() }, TextColor(Color::WHITE)));
+                    commands.spawn((Node { padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BackgroundColor(color.with_alpha(0.35)), BorderColor::all(color), ChildOf(row))).with_children(|badge| {
+                        badge.spawn((Text::new(perk::SHORT[p as usize]), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(Color::WHITE)));
                     });
                 }
             }

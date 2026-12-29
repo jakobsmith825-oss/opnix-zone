@@ -133,18 +133,24 @@ pub fn head_model(team: Paint, light: Paint) -> BlockModel {
         .rotated([90.0, 0.0, 0.0])
         .cylinder(Paint::Gold, [0.165, 0.15, -0.12], [0.025, 0.02, 0.025])
         .rotated([90.0, 0.0, 0.0])
-        // Rabbit-ear antennae.
-        .segment(Paint::Metal, [-0.05, 0.31, 0.0], [-0.16, 0.5, 0.02], 0.014)
-        .segment(Paint::Metal, [0.05, 0.31, 0.0], [0.15, 0.53, 0.02], 0.014)
-        .shard(light, [-0.16, 0.5, 0.02], [0.035, 0.035, 0.035])
-        .shard(light, [0.15, 0.53, 0.02], [0.035, 0.035, 0.035])
         .cube(Paint::Dark, [0.0, 0.315, 0.0], [0.12, 0.02, 0.08])
         // Team light bars down both sides of the set.
         .cube(light, [0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
         .cube(light, [-0.193, 0.17, 0.0], [0.006, 0.2, 0.18])
-        // A team marker floating over the head, readable across the map.
-        .shard(light, [0.0, 0.66, 0.0], [0.035, 0.045, 0.035])
 }
+
+/// Rabbit-ear antennae, and a team marker floating over the head, readable across the map: from
+/// where they stand on the head, for they slide in under a low roof.
+pub fn aerial_model(light: Paint) -> BlockModel {
+    BlockModel::new()
+        .segment(Paint::Metal, [-0.05, 0.0, 0.0], [-0.16, 0.19, 0.02], 0.014)
+        .segment(Paint::Metal, [0.05, 0.0, 0.0], [0.15, 0.22, 0.02], 0.014)
+        .shard(light, [-0.16, 0.19, 0.02], [0.035, 0.035, 0.035])
+        .shard(light, [0.15, 0.22, 0.02], [0.035, 0.035, 0.035])
+        .shard(light, [0.0, 0.35, 0.0], [0.035, 0.045, 0.035])
+}
+/// Where the antennae stand, from the neck.
+pub const AERIAL: Vec3 = Vec3::new(0.0, 0.31, 0.0);
 
 pub fn torso_model(team: Paint, light: Paint) -> BlockModel {
     BlockModel::new()

@@ -8,7 +8,7 @@ use crate::{
     physics::Course,
     stage::{Alive, Builder, put, size},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*, render::mesh::VertexAttributeValues};
+use bevy::{light::NotShadowCaster, prelude::*, render::mesh::VertexAttributeValues};
 use oz_core::rng::Rng;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -38,6 +38,47 @@ fn boulder(seed: u32, rough: f32, squash: Vec3, detail: u32) -> Patch {
         }
     }
     patch
+}
+
+/// Many of one round thing as a single one, without what is buried inside another. `solid` is
+/// how far out from its middle it is surely filled.
+fn heap(one: &Patch, places: &[Transform], solid: f32) -> Patch {
+    let mut out = Patch::new(one.skin);
+    let back: Vec<_> = places.iter().map(|t| t.compute_affine().inverse()).collect();
+    for (n, at) in places.iter().enumerate() {
+        let mut moved: Vec<Option<u32>> = vec![None; one.positions.len()];
+        for t in one.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| at.transform_point(one.positions[i as usize]));
+            if back.iter().enumerate().any(|(m, b)| m != n && p.iter().all(|p| b.transform_point3(*p).length() < solid)) {
+                continue;
+            }
+            for (i, p) in t.iter().zip(p) {
+                let i = *i as usize;
+                let to = *moved[i].get_or_insert_with(|| {
+                    out.positions.push(p);
+                    out.normals.push((at.rotation * (one.normals[i] / at.scale)).normalize());
+                    out.uvs.push(one.uvs[i]);
+                    out.positions.len() as u32 - 1
+                });
+                out.indices.push(to);
+            }
+        }
+    }
+    out
+}
+
+/// The leaves of a round tree one metre high.
+pub fn crown() -> Patch {
+    let ball = Sphere::new(1.0).mesh().ico(2).unwrap();
+    let mut one = Patch::new(Skin::Grass);
+    if let (Some(VertexAttributeValues::Float32x3(points)), Some(indices)) = (ball.attribute(Mesh::ATTRIBUTE_POSITION), ball.indices()) {
+        one.positions = points.iter().map(|p| Vec3::from(*p)).collect();
+        one.normals = one.positions.clone();
+        one.uvs = vec![Vec2::ZERO; one.positions.len()];
+        one.indices = indices.iter().map(|i| i as u32).collect();
+    }
+    let places = [(0.0, 0.72, 0.0, 0.62), (0.20, 0.58, 0.08, 0.42), (-0.18, 0.60, 0.12, 0.40), (0.02, 0.56, -0.2, 0.42)].map(|(x, y, z, k)| put(x, y, z) * size(k * 0.5, k * 0.45, k * 0.5));
+    heap(&one, &places, 0.94)
 }
 
 /// A floating island: turf on top, rock hanging below.
@@ -355,15 +396,19 @@ pub fn backdrop(b: &mut Builder, course: &Course, clear: bool) {
             }
             // Cloud banks.
             let white = b.kit.cached_public(b.materials, "cloud", || StandardMaterial { base_color: Color::linear_rgb(0.95, 0.97, 1.0), emissive: LinearRgba::rgb(0.16, 0.19, 0.24), perceptual_roughness: 1.0, reflectance: 0.0, ..default() });
-            let puff = b.meshes.add(boulder(5, 0.12, Vec3::ONE, 3).mesh());
+            let puff = boulder(5, 0.12, Vec3::ONE, 3);
             for _ in 0..26 {
                 let Some(at) = s.spot(reach * 0.3, reach + 240.0, 22.0) else { continue };
                 let at = at.with_y(floor - s.rng.range(4.0, 26.0));
-                for _ in 0..6 {
-                    let k = s.rng.range(3.5, 9.0);
-                    let e = b.add(&puff, white.clone(), Transform::from_translation(at + Vec3::new(s.rng.range(-13.0, 13.0), s.rng.range(-1.5, 2.0), s.rng.range(-7.0, 7.0))).with_scale(Vec3::new(k * 1.5, k * 0.62, k)));
-                    b.commands.entity(e).insert(NotShadowCaster);
-                }
+                let puffs: Vec<Transform> = (0..6)
+                    .map(|_| {
+                        let k = s.rng.range(3.5, 9.0);
+                        Transform::from_xyz(s.rng.range(-13.0, 13.0), s.rng.range(-1.5, 2.0), s.rng.range(-7.0, 7.0)).with_scale(Vec3::new(k * 1.5, k * 0.62, k))
+                    })
+                    .collect();
+                let bank = b.meshes.add(heap(&puff, &puffs, 0.84).mesh());
+                let e = b.add(&bank, white.clone(), Transform::from_translation(at));
+                b.commands.entity(e).insert(NotShadowCaster);
             }
         }
         1 => {
@@ -488,11 +533,9 @@ fn round_tree(b: &mut Builder, at: Transform, h: f32, seed: usize) {
     let bark = b.paint(Vec3::new(0.24, 0.13, 0.07), 0.0, 0.9);
     let leaf = [Vec3::new(0.20, 0.50, 0.10), Vec3::new(0.34, 0.56, 0.10), Vec3::new(0.85, 0.32, 0.42), Vec3::new(0.92, 0.55, 0.10)][seed % 7 % 4];
     let leaf = b.paint(leaf, 0.0, 0.85);
-    let (cylinder, ball) = (b.kit.cylinder.clone(), b.kit.rough_ball.clone());
+    let (cylinder, crown) = (b.kit.cylinder.clone(), b.kit.crown.clone());
     b.add(&cylinder, bark, at * put(0.0, h * 0.25, 0.0) * size(h * 0.10, h * 0.5, h * 0.10));
-    for (x, y, z, k) in [(0.0, 0.72, 0.0, 0.62), (0.20, 0.58, 0.08, 0.42), (-0.18, 0.60, 0.12, 0.40), (0.02, 0.56, -0.2, 0.42)] {
-        b.add(&ball, leaf.clone(), at * put(x * h, y * h, z * h) * size(k * h, k * h * 0.9, k * h));
-    }
+    b.add(&crown, leaf, at * size(h, h, h));
 }
 
 fn pine(b: &mut Builder, at: Transform, h: f32) {
@@ -586,6 +629,42 @@ pub fn decor(b: &mut Builder, p: &Piece) {
                 b.add(&mesh, m, size(h * 0.4, h * 0.4, h * 0.4));
                 b.add(&torus, ring, size(h * 0.72, h * 0.12, h * 0.72));
             });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_heap_loses_only_what_nobody_can_see() {
+        let one = boulder(5, 0.12, Vec3::ONE, 3);
+        let far = [put(0.0, 0.0, 0.0), put(9.0, 0.0, 0.0)];
+        assert_eq!(heap(&one, &far, 0.84).indices.len(), one.indices.len() * 2);
+        let near = [put(0.0, 0.0, 0.0) * size(3.0, 2.0, 2.0), put(1.0, 0.5, 0.0) * size(2.0, 2.0, 3.0)];
+        let (all, some) = (heap(&one, &near, 0.0), heap(&one, &near, 0.84));
+        // (A fifth of these two is that deep in the other; whole triangles are fewer.)
+        assert!(some.indices.len() < all.indices.len() * 9 / 10, "{} of {}", some.indices.len(), all.indices.len());
+        // Looked at from anywhere, the first thing met is the same.
+        let hit = |p: &Patch, from: Vec3, dir: Vec3| {
+            p.indices.chunks_exact(3).fold(f32::MAX, |best, t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| p.positions[i as usize]);
+                let (e, f) = (b - a, c - a);
+                let h = dir.cross(f);
+                let k = 1.0 / e.dot(h);
+                let s = from - a;
+                let (u, q) = (s.dot(h) * k, s.cross(e));
+                let (v, d) = (dir.dot(q) * k, f.dot(q) * k);
+                if k.is_finite() && u >= 0.0 && v >= 0.0 && u + v <= 1.0 && d > 0.0 { best.min(d) } else { best }
+            })
+        };
+        let mut rng = Rng::new(3);
+        for _ in 0..2000 {
+            let mut any = || Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+            let from = any().normalize_or(Vec3::X) * 12.0;
+            let dir = (any() * 2.5 - from).normalize();
+            assert_eq!(hit(&all, from, dir), hit(&some, from, dir));
         }
     }
 }

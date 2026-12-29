@@ -47,7 +47,7 @@ impl World {
 
     /// The kerbside of every street, dressed.
     pub(crate) fn dress_streets(&mut self) {
-        if self.horde.is_some() || self.recipe.layout.is_indoor() && self.recipe.layout == super::Layout::SpaceStation {
+        if self.horde.is_some() || self.war.is_some() || self.recipe.layout.is_indoor() && self.recipe.layout == super::Layout::SpaceStation {
             return;
         }
         let theme = self.theme;
@@ -598,7 +598,7 @@ impl World {
     /// The set pieces a town has room for: a market round the fountain square, a construction
     /// site in an empty lot, rides in the playground.
     pub(crate) fn set_pieces(&mut self) {
-        if self.horde.is_some() || self.recipe.layout == super::Layout::SpaceStation {
+        if self.horde.is_some() || self.war.is_some() || self.recipe.layout == super::Layout::SpaceStation {
             return;
         }
         let mut rng = self.detail_rng(Vec2::new(11.0, -7.0), 0x5e7);

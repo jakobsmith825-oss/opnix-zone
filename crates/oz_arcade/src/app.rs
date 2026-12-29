@@ -14,7 +14,7 @@ use crate::{
 };
 use bevy::{
     prelude::*,
-    window::{CursorGrabMode, PresentMode, PrimaryWindow, WindowMode, WindowResolution},
+    window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowMode, WindowResolution},
 };
 
 /// A game's own systems for a frame, after hands, room and menus. They run in menus too:
@@ -52,7 +52,7 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     });
     let (w, h) = size.unwrap_or((1280.0, 720.0));
-    let mut resolution = WindowResolution::new(w, h);
+    let mut resolution = WindowResolution::new(w as u32, h as u32);
     if size.is_some() {
         resolution = resolution.with_scale_factor_override(1.0);
     }
@@ -66,10 +66,10 @@ pub fn run(game: &'static Game, plugin: impl FnOnce(&mut App)) {
     app.add_plugins((easel::EaselPlugin, SparksPlugin, HudPlugin, SpeakerPlugin))
         .configure_sets(Update, GameSet.after(shell::run))
         .add_systems(Startup, ui::overlay)
-        .add_systems(PreUpdate, (room::poll, controls::read).chain().after(bevy::input::InputSystem))
+        .add_systems(PreUpdate, (room::poll, controls::read).chain().after(bevy::input::InputSystems))
         .add_systems(Update, (shell::run, around.after(GameSet), window, ui::scale, ui::slide))
         .add_systems(PostUpdate, controls::shake)
-        .add_systems(Last, keep.run_if(on_event::<AppExit>));
+        .add_systems(Last, keep.run_if(on_message::<AppExit>));
     plugin(&mut app);
     script::install(&mut app);
     app.run();
@@ -88,8 +88,8 @@ fn present(settings: &Settings) -> PresentMode {
 }
 
 /// The window's settings as they change, and the pointer held while playing.
-fn window(settings: Res<Settings>, shell: Res<Shell>, menu: Res<controls::Menu>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
-    let Ok(mut w) = windows.single_mut() else { return };
+fn window(settings: Res<Settings>, shell: Res<Shell>, menu: Res<controls::Menu>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>) {
+    let Ok((mut w, mut pointer)) = windows.single_mut() else { return };
     if settings.is_changed() && !settings.is_added() {
         let (m, p) = (mode(&settings), present(&settings));
         if w.mode != m {
@@ -102,11 +102,11 @@ fn window(settings: Res<Settings>, shell: Res<Shell>, menu: Res<controls::Menu>,
     let hold = !shell.busy() && w.focused;
     let grab = if hold { CursorGrabMode::Locked } else { CursorGrabMode::None };
     let seen = !hold && !menu.device.is_pad();
-    if w.cursor_options.grab_mode != grab {
-        w.cursor_options.grab_mode = grab;
+    if pointer.grab_mode != grab {
+        pointer.grab_mode = grab;
     }
-    if w.cursor_options.visible != seen {
-        w.cursor_options.visible = seen;
+    if pointer.visible != seen {
+        pointer.visible = seen;
     }
 }
 

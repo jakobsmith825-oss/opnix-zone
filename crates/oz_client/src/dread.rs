@@ -7,10 +7,10 @@
 //! * **Distant sounds**: every so often, far off in the dark, a husk moans, metal creaks or
 //!   something heavy drops. Quiet, spaced out, and never on top of you.
 //!
-//! The fog colour and depth for each horde map live in `scene::day_night`.
+//! The fog colour and depth for each horde map live in `oz_core::lighting::murk`.
 
 use crate::{ClientSet, art::Art, fx::PlaySfx, view::WorldCamera};
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{synth::Sfx, worldgen::Layout};
 use oz_sim::prelude::*;
 
@@ -43,19 +43,6 @@ pub fn air(layout: Layout) -> (Vec3, f32, Paint, bool) {
         Layout::Hospital => (Vec3::new(0.62, 0.68, 0.64), 0.2, Paint::Bone, false),
         Layout::Isle => (Vec3::new(0.52, 0.66, 0.62), 0.22, Paint::Green, true),
         _ => (Vec3::new(0.5, 0.44, 0.42), 0.15, Paint::Spark, true),
-    }
-}
-
-/// Distance fog on each horde map: colour (linear RGB), and where it starts and goes solid.
-/// Close enough to hide the far walls and make windows loom, never so close it hides a husk
-/// in reach.
-pub fn fog(layout: Layout) -> (Vec3, f32, f32) {
-    match layout {
-        Layout::Blackfen => (Vec3::new(0.05, 0.075, 0.07), 10.0, 64.0),
-        Layout::Necropolis => (Vec3::new(0.16, 0.09, 0.08), 16.0, 88.0),
-        Layout::Hospital => (Vec3::new(0.055, 0.065, 0.065), 9.0, 60.0),
-        Layout::Isle => (Vec3::new(0.04, 0.07, 0.075), 12.0, 78.0),
-        _ => (Vec3::new(0.075, 0.045, 0.04), 13.0, 76.0),
     }
 }
 
@@ -146,7 +133,7 @@ fn drift_motes(time: Res<Time>, rules: Res<Rules>, map: Res<Map>, camera: Query<
 }
 
 /// Far off in the dark, now and then: a moan, a creak, a clang. Never close, never often.
-fn distant_sounds(time: Res<Time>, state: Res<MatchState>, camera: Query<&Transform, With<WorldCamera>>, mut sounds: EventWriter<PlaySfx>, mut wait: Local<f32>, mut seed: Local<u32>) {
+fn distant_sounds(time: Res<Time>, state: Res<MatchState>, camera: Query<&Transform, With<WorldCamera>>, mut sounds: MessageWriter<PlaySfx>, mut wait: Local<f32>, mut seed: Local<u32>) {
     if state.over() {
         return;
     }

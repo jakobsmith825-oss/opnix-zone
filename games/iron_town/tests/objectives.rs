@@ -28,7 +28,7 @@ fn start(app: &mut App, setup: MatchSetup) {
 }
 
 fn lobby(app: &mut App, action: LobbyAction) {
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(action) });
     app.update();
 }
 
@@ -55,8 +55,15 @@ fn kick_off(app: &mut App) {
 
 #[test]
 fn bots_take_points_and_win_domination() {
+    // One short match says little about defending: over three maps it adds up.
+    let defended: f32 = [5, 6, 7].map(play_domination).iter().sum();
+    assert!(defended > 12.0, "nobody ever stayed to defend a point ({defended:.1} bot-seconds)");
+}
+
+/// Plays a bots-only match out; how many seconds bots spent holding points their team owns.
+fn play_domination(seed: u64) -> f32 {
     let mut app = app();
-    let mut rules = domination_rules(5);
+    let mut rules = domination_rules(seed);
     rules.team_size = 3;
     rules.score_limit = 60;
     start(&mut app, bots_only(rules));
@@ -102,9 +109,9 @@ fn bots_take_points_and_win_domination() {
     assert_eq!(end.scores[end.winner as usize], 60);
     assert!(captures >= 2, "the points barely changed hands ({captures} captures)");
     println!("bot-seconds spent holding points the team owns: {defended:.0}");
-    assert!(defended > 4.0, "nobody ever stayed to defend a point ({defended:.1} bot-seconds)");
     // Points come from the flags: a team's score is not its kills.
     assert!(end.scores[0] + end.scores[1] >= 60);
+    defended
 }
 
 #[test]

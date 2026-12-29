@@ -18,8 +18,12 @@
 //! * [`showroom`] - an off-screen stage behind menus, lobby and gunsmith.
 //! * [`objectives`] - domination flags, search and destroy's bomb, rounds and markers.
 //! * [`menu`], [`lobby`], [`naming`], [`loadout`], [`gunsmith`], [`stations`], [`hud`] - the screens.
+//! * [`war`] - the battlefield: vehicles, field works, building and deploying.
 //! * [`retro`] - the ordered-dither post-process.
 //! * [`audio`] - procedural sound playback.
+// `Interaction` and `Button`: Bevy means to replace them with `Hovered`/`Pressed` in a later
+// version. They work as ever in this one; every menu leans on them, so that is its own job.
+#![allow(deprecated)]
 
 pub mod actors;
 pub mod ambient;
@@ -43,7 +47,9 @@ pub mod extraction_hud;
 pub mod frametime;
 pub mod fx;
 pub mod gunsmith;
+pub mod help;
 pub mod hud;
+pub mod primer;
 pub mod input;
 pub mod use_action;
 pub mod juice;
@@ -51,10 +57,13 @@ pub mod killcam;
 pub mod launch;
 pub mod lighting;
 pub mod loadout;
+pub mod lock;
+pub mod lod;
 pub mod lobby;
 pub mod menu;
 pub mod naming;
 pub mod objectives;
+pub mod pace;
 pub mod particles;
 pub mod predict;
 pub mod qol;
@@ -68,6 +77,7 @@ pub mod shop_ui;
 pub mod showroom;
 pub mod spectate;
 pub mod dread;
+pub mod statics;
 pub mod stations;
 pub mod surfaces;
 pub mod theater;
@@ -76,6 +86,7 @@ pub mod tags;
 pub mod typeface;
 pub mod ui;
 pub mod view;
+pub mod war;
 mod weapon_upgrades;
 pub mod wreck;
 pub mod zombies_hud;
@@ -98,12 +109,14 @@ pub struct ClientPlugin {
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let settings = settings::Settings::load();
+        // Worlds are built while the menus keep running.
+        app.insert_resource(oz_sim::loader::WorldLoader::background());
         app.add_plugins(
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: self.title.clone(),
-                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        resolution: (1280, 720).into(),
                         present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
                         ..default()
                     }),
@@ -112,6 +125,15 @@ impl Plugin for ClientPlugin {
                 .set(ImagePlugin::default_nearest())
                 .set(bevy::log::LogPlugin { custom_layer: debuglog::log_layer, ..default() }),
         );
+        // Hundreds of tiny systems: handing each to another thread costs more than running it.
+        if std::env::var("OPNIX_THREADS").is_err() {
+            use bevy::ecs::schedule::SingleThreadedExecutor;
+            app.edit_schedule(First, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(PreUpdate, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(Update, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(PostUpdate, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+            app.edit_schedule(Last, |s| { s.set_executor(SingleThreadedExecutor::new()); });
+        }
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))
         .configure_sets(Update, ClientSet::Input.before(oz_sim::SimSet::Receive))
@@ -123,14 +145,14 @@ impl Plugin for ClientPlugin {
             reconnect::ReconnectPlugin,
             cover::CoverPlugin,
             (art::ArtPlugin, surfaces::SurfacesPlugin, dread::DreadPlugin, particles::ParticlesPlugin),
-            view::ViewPlugin,
-            (scene::ScenePlugin, lighting::LightingPlugin),
+            (view::ViewPlugin, pace::PacePlugin),
+            (scene::ScenePlugin, statics::StaticsPlugin, lod::LodPlugin, lighting::LightingPlugin),
             actors::ActorsPlugin,
             fx::FxPlugin,
             ui::UiKitPlugin,
             menu::MenuPlugin,
             stations::StationsPlugin,
-            hud::HudPlugin,
+            (hud::HudPlugin, primer::PrimerPlugin, lock::LockPlugin),
             loadout::LoadoutPlugin,
         ))
         .add_plugins((
@@ -151,7 +173,7 @@ impl Plugin for ClientPlugin {
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
         app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, typeface::TypefacePlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
-        app.add_plugins(dizzy::DizzyPlugin);
+        app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
     }

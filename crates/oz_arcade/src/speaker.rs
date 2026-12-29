@@ -60,7 +60,11 @@ impl Speaker {
     }
 }
 
-#[cfg(feature = "audio")]
+/// One sound as a WAV file, for whoever plays it without this game's [`Speaker`].
+pub fn clip(noise: &Noise) -> Vec<u8> {
+    made(noise, false)
+}
+
 fn made(noise: &Noise, looped: bool) -> Vec<u8> {
     let over = if looped { 1.25 } else { 1.0 };
     let mut m = Mix::new(noise.seconds * over);

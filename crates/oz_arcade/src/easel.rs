@@ -8,15 +8,16 @@ use crate::{
     sky::{SkyMaps, color, sky_maps, with_mips},
 };
 use bevy::{
-    core_pipeline::{Skybox, bloom::Bloom, fxaa::Fxaa, tonemapping::Tonemapping},
-    pbr::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver},
+    anti_alias::fxaa::Fxaa,
+    asset::RenderAssetUsages,
+    camera::{Hdr, RenderTarget, visibility::NoFrustumCulling},
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod, Skybox},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    post_process::bloom::Bloom,
     prelude::*,
     render::{
-        camera::RenderTarget,
-        mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
-        render_asset::RenderAssetUsages,
         render_resource::{Extent3d, Face, TextureDimension, TextureFormat, TextureUsages},
-        view::{ColorGrading, NoFrustumCulling},
+        view::{ColorGrading, Tonemapping},
     },
     window::PrimaryWindow,
 };
@@ -76,7 +77,7 @@ impl Sculpt {
     }
 
     pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self {
-        let m = self.at.compute_matrix() * at.compute_matrix();
+        let m = self.at.to_matrix() * at.to_matrix();
         let turn = Mat3::from_mat4(m).inverse().transpose();
         let skin = if self.glow > 0.0 { &mut self.shine } else { &mut self.solid.entry(self.surface.layer()).or_insert_with(|| (self.surface, Skin::default())).1 };
         let (Some(VertexAttributeValues::Float32x3(p)), Some(VertexAttributeValues::Float32x3(n))) = (mesh.attribute(Mesh::ATTRIBUTE_POSITION), mesh.attribute(Mesh::ATTRIBUTE_NORMAL)) else { return self };
@@ -495,9 +496,8 @@ fn paint(
 
 const LAMPS: usize = 14;
 
-fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
-    easel.dim = 1.0;
-    easel.eye = Transform::from_xyz(0.0, 2.0, 8.0);
+/// Shapes every game has.
+fn basics(easel: &mut Easel) {
     let one = |f: &dyn Fn(&mut Sculpt)| {
         let mut s = Sculpt::new();
         f(&mut s);
@@ -510,10 +510,40 @@ fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
     easel.shape("cone", one(&|s| { s.rod(Vec3::NEG_Y * 0.5, Vec3::Y * 0.5, 1.0, 0.01, Vec3::ONE); }));
     easel.shape("ring", one(&|s| { s.ring(Vec3::ZERO, Vec3::Y, 1.0, 0.04, Vec3::ONE); }));
     easel.shape("hoop", one(&|s| { s.ring(Vec3::ZERO, Vec3::Y, 1.0, 0.16, Vec3::ONE); }));
+}
+
+/// Stands up what `draw` puts, once and for good, under `root`: for a look at a game's own things
+/// from outside of the game.
+pub fn still(draw: impl FnOnce(&mut Easel), root: Entity, commands: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) {
+    let mut easel = Easel::default();
+    basics(&mut easel);
+    draw(&mut easel);
+    let queue = std::mem::take(&mut easel.queue);
+    for (name, sculpt) in std::mem::take(&mut easel.fresh) {
+        if queue.iter().any(|q| q.0 == name) {
+            let shapes = sculpt.meshes().into_iter().map(|(s, m)| (s, meshes.add(m))).collect();
+            easel.shapes.insert(name, shapes);
+        }
+    }
+    for (name, at, how, shadow) in queue {
+        for (surface, mesh) in easel.shapes.get(&name).cloned().unwrap_or_default() {
+            let material = easel.material(how.key(surface), materials, images);
+            let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), at, ChildOf(root)));
+            if !shadow || surface.is_none() || matches!(how, Paint::Light(_) | Paint::Haze(_)) {
+                e.insert((NotShadowCaster, NotShadowReceiver));
+            }
+        }
+    }
+}
+
+fn set_up(mut commands: Commands, mut easel: ResMut<Easel>) {
+    easel.dim = 1.0;
+    easel.eye = Transform::from_xyz(0.0, 2.0, 8.0);
+    basics(&mut easel);
     commands.spawn((
         Eye,
         Camera3d::default(),
-        Camera { hdr: true, ..default() },
+        Hdr,
         Projection::Perspective(PerspectiveProjection { near: 0.05, far: 4_000.0, ..default() }),
         Tonemapping::AcesFitted,
         ColorGrading::default(),
@@ -564,13 +594,13 @@ fn breathe(
     let [sky, specular, diffuse] = easel.skies[&air.name].clone();
     for e in &eyes {
         commands.entity(e).insert((
-            Skybox { image: sky.clone(), brightness: 850.0, rotation: Quat::IDENTITY },
+            Skybox { image: Some(sky.clone()), brightness: 850.0, rotation: Quat::IDENTITY },
             EnvironmentMapLight { diffuse_map: diffuse.clone(), specular_map: specular.clone(), intensity: 700.0 * air.fill, ..default() },
             DistanceFog { color: color(air.fog), directional_light_color: color(air.sun * 0.3), directional_light_exponent: 20.0, falloff: FogFalloff::Exponential { density: 1.0 / air.fog_far } },
         ));
     }
     for (e, mut light, mut at) in &mut suns {
-        (light.color, light.illuminance, light.shadows_enabled) = (color(air.sun), air.lux, shadows && air.lux > 50.0);
+        (light.color, light.illuminance, light.shadow_maps_enabled) = (color(air.sun), air.lux, shadows && air.lux > 50.0);
         *at = Transform::default().looking_to(-air.sun_from, if air.sun_from.y.abs() > 0.99 { Vec3::X } else { Vec3::Y });
         let fine = settings.pick("quality") > 2;
         commands.entity(e).insert(CascadeShadowConfigBuilder { num_cascades: if fine { 3 } else { 1 }, minimum_distance: 0.1, maximum_distance: if fine { air.shadow_far } else { air.shadow_far * 0.4 }, first_cascade_far_bound: if fine { air.shadow_far * 0.12 } else { air.shadow_far * 0.4 }, overlap_proportion: 0.2 }.build());
@@ -582,13 +612,13 @@ fn develop(
     mut commands: Commands,
     settings: Res<Settings>,
     mut easel: ResMut<Easel>,
-    mut eyes: Query<(Entity, &mut Camera, &mut Projection, &mut ColorGrading), With<Eye>>,
+    mut eyes: Query<(Entity, &mut Projection, &mut ColorGrading), With<Eye>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut map: ResMut<DirectionalLightShadowMap>,
     mut had: Local<bool>,
 ) {
     let Ok(window) = windows.single() else { return };
-    for (e, mut camera, mut projection, mut grade) in &mut eyes {
+    for (e, mut projection, mut grade) in &mut eyes {
         if let Projection::Perspective(p) = &mut *projection {
             // The setting is how wide a 16:9 screen sees; wider screens see more, not less.
             let wide = (settings.get("fov") + easel.wider).clamp(30.0, 140.0).to_radians();
@@ -607,7 +637,12 @@ fn develop(
             *had = true;
             let q = settings.pick("quality");
             grade.global.post_saturation = 1.1 * settings.get("color");
-            camera.hdr = q > 0;
+            if q > 0 {
+                commands.entity(e).insert(Hdr);
+            } else {
+                commands.entity(e).remove::<Hdr>();
+            }
+            commands.entity(e).insert(if q > 1 { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 });
             commands.entity(e).insert((if q == 3 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: q == 2 || q == 1, ..default() }));
             if q > 0 && settings.get("bloom") > 0.0 {
                 commands.entity(e).insert(Bloom { intensity: 0.17 * settings.get("bloom"), ..Bloom::NATURAL });
@@ -629,7 +664,7 @@ fn shrink(
     mut small: Local<Option<(Handle<Image>, UVec2)>>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut eyes: Query<&mut Camera, With<Eye>>,
+    mut eyes: Query<&mut RenderTarget, With<Eye>>,
     overlay: Query<Entity, With<crate::ui::Overlay>>,
     canvas: Query<Entity, With<Canvas>>,
 ) {
@@ -641,7 +676,7 @@ fn shrink(
             commands.entity(e).despawn();
         }
         *small = want.map(|size| {
-            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::bevy_default(), RenderAssetUsages::default());
+            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
             image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
             image.sampler = bevy::image::ImageSampler::linear();
             let image = images.add(image);
@@ -649,14 +684,14 @@ fn shrink(
             (image, size)
         });
     }
-    for mut camera in &mut eyes {
-        let now = match &camera.target {
+    for mut target in &mut eyes {
+        let now = match &*target {
             RenderTarget::Image(i) => Some(i.handle.id()),
             _ => None,
         };
         let want = small.as_ref().map(|s| s.0.clone());
         if now != want.as_ref().map(Handle::id) {
-            camera.target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
+            *target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
         }
     }
 }
@@ -685,10 +720,10 @@ pub struct EaselPlugin;
 impl Plugin for EaselPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Easel>()
-            .insert_resource(AmbientLight::NONE)
+            .insert_resource(GlobalAmbientLight::NONE)
             .add_systems(Startup, set_up)
             .add_systems(PreUpdate, shrink)
-            .add_systems(PostUpdate, (breathe, develop, paint).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
+            .add_systems(PostUpdate, (breathe, develop, paint).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
         let _ = NoFrustumCulling;
     }
 }

@@ -7,13 +7,11 @@ use crate::{
     stage::{Kit, Stage},
 };
 use bevy::{
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    asset::RenderAssetUsages,
+    camera::visibility::NoFrustumCulling,
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::{Indices, PrimitiveTopology},
     prelude::*,
-    render::{
-        mesh::{Indices, PrimitiveTopology},
-        render_asset::RenderAssetUsages,
-        view::NoFrustumCulling,
-    },
 };
 use oz_core::rng::Rng;
 use std::{collections::HashMap, f32::consts::TAU};
@@ -294,7 +292,7 @@ fn trails(
             };
             sparks.queue.push(bit);
         }
-        let Some(mesh) = meshes.get_mut(&wake.mesh) else { continue };
+        let Some(mut mesh) = meshes.get_mut(&wake.mesh) else { continue };
         if wake.points.len() < 2 {
             if mesh.count_vertices() > 3 {
                 *mesh = empty();

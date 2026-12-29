@@ -5,7 +5,7 @@
 use crate::{easel::Easel, options, room::Room, save::Settings, shell::Shell};
 use bevy::{
     input::{
-        InputSystem,
+        InputSystems,
         gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent},
         keyboard::{Key, KeyboardInput},
         mouse::AccumulatedMouseMotion,
@@ -45,7 +45,7 @@ pub fn install(app: &mut App) {
     let step = if std::env::var_os("OZ_REAL").is_some() { TimeUpdateStrategy::Automatic } else { TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)) };
     app.insert_resource(Script { steps, wait: 5, held: Vec::new(), buttons: Vec::new(), lift: Vec::new(), glide: (Vec2::ZERO, 0), dir, monkey: (0, 1), pad: None, bench: None })
         .insert_resource(step)
-        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read).before(bevy::ui::UiSystem::Focus));
+        .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read).before(bevy::ui::UiSystems::Focus));
 }
 
 fn play(world: &mut World) {
@@ -78,7 +78,7 @@ fn step(world: &mut World, script: &mut Script) {
             script.lift[i].1 = script.lift[i].1.saturating_sub(1);
             if script.lift[i].1 == 0 {
                 let b = script.lift.remove(i).0;
-                world.send_event(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, 0.0)));
+                world.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, 0.0)));
             }
         }
     }
@@ -98,7 +98,7 @@ fn step(world: &mut World, script: &mut Script) {
         eprintln!("BENCH {name}: {:.1} ms a frame", since.elapsed().as_secs_f32() * 1000.0 / frames as f32);
     }
     let Some(step) = script.steps.pop_front() else {
-        world.send_event(AppExit::Success);
+        world.write_message(AppExit::Success);
         return;
     };
     let word = |i: usize| step.get(i).map_or("", String::as_str);
@@ -146,7 +146,7 @@ fn step(world: &mut World, script: &mut Script) {
         "type" => {
             let window = world.query_filtered::<Entity, With<Window>>().iter(world).next().unwrap_or(Entity::PLACEHOLDER);
             let mut send = |logical_key: Key| {
-                world.send_event(KeyboardInput { key_code: KeyCode::F24, logical_key, state: bevy::input::ButtonState::Pressed, text: None, repeat: false, window });
+                world.write_message(KeyboardInput { key_code: KeyCode::F24, logical_key, state: bevy::input::ButtonState::Pressed, text: None, repeat: false, window });
             };
             for c in word(1).chars() {
                 send(Key::Character(c.to_string().into()));
@@ -170,13 +170,13 @@ fn step(world: &mut World, script: &mut Script) {
         }
         "pad" => {
             let gamepad = world.spawn(Name::new("Xbox pad")).id();
-            world.send_event(GamepadConnectionEvent { gamepad, connection: GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } });
+            world.write_message(GamepadConnectionEvent { gamepad, connection: GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } });
             script.pad = Some(gamepad);
             script.wait = 2;
         }
         "button" => {
             if let (Some(pad), Some(b)) = (script.pad, oz_input::pad::button_named(word(1))) {
-                world.send_event(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, 1.0)));
+                world.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, 1.0)));
                 let frames = (number(2) * 30.0) as u32 + 1;
                 script.lift.push((b, frames));
                 script.wait = frames + 1;
@@ -188,7 +188,7 @@ fn step(world: &mut World, script: &mut Script) {
             if let Some(pad) = script.pad {
                 let axes = if word(0) == "stick" { [GamepadAxis::LeftStickX, GamepadAxis::LeftStickY] } else { [GamepadAxis::RightStickX, GamepadAxis::RightStickY] };
                 for (axis, v) in axes.into_iter().zip([number(1), number(2)]) {
-                    world.send_event(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(pad, axis, v)));
+                    world.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(pad, axis, v)));
                 }
                 script.wait = (number(3) * 30.0) as u32;
             }
@@ -212,8 +212,8 @@ fn step(world: &mut World, script: &mut Script) {
         "shot" => {
             // (A plain bitmap: the game itself never needs a picture format.)
             let path = script.dir.join(format!("{}.ppm", word(1)));
-            world.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-                let Ok(picture) = shot.event().0.clone().try_into_dynamic() else { return };
+            world.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                let Ok(picture) = shot.image.clone().try_into_dynamic() else { return };
                 let picture = picture.to_rgb8();
                 let mut bytes = format!("P6 {} {} 255\n", picture.width(), picture.height()).into_bytes();
                 bytes.extend(picture.as_raw());

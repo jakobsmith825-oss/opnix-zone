@@ -16,6 +16,9 @@
 //! * [`script`] - drives a game without hands.
 //! * [`pair`] - a host and a guest in one test.
 
+// `Interaction`: Bevy means to replace it with `Hovered` and `Pressed` in a later version.
+#![allow(deprecated)]
+
 pub mod app;
 pub mod clipboard;
 pub mod controls;

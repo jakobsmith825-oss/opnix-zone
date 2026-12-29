@@ -10,7 +10,7 @@ use crate::{
     input::Controls,
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::worldgen::ClutterKind;
 use oz_sim::{
     breakables::{ClutterPiece, DOOR_REACH, Door, Pane, door},
@@ -161,7 +161,7 @@ fn dress(
     doors: Query<Entity, Added<Door>>,
     panes: Query<(Entity, &Pane), Added<Pane>>,
     clutter: Query<(Entity, &ClutterPiece), Added<ClutterPiece>>,
-    mut models: Local<bevy::platform::collections::HashMap<(ClutterKind, Option<Paint>), Baked>>,
+    mut models: Local<bevy::platform::collections::HashMap<(ClutterKind, Option<Paint>), (Baked, crate::lod::Lod)>>,
 ) {
     for entity in &doors {
         commands.entity(entity).insert(Visibility::Inherited).with_children(|door| {
@@ -181,10 +181,18 @@ fn dress(
         let paint = (spec.kind == ClutterKind::Car).then(|| car_paint(piece.index));
         let baked = models.entry((spec.kind, paint)).or_insert_with(|| {
             let model = paint.map_or_else(|| clutter_model(spec.kind), car_model);
-            art.bake(&model, &mut meshes)
+            let baked = art.bake(&model, &mut meshes);
+            // Plainer ones for the far end of the street.
+            let mut levels: Vec<(f32, Handle<Mesh>)> = baked.lit.iter().map(|m| (0.0, m.clone())).collect();
+            levels.extend([0.06, 0.2].into_iter().filter_map(|least| Some((least, art.bake_plain(&model, least, &mut meshes)?))));
+            (Baked { lit: None, ..baked }, crate::lod::Lod { levels, now: 0 })
         });
         let model = commands.spawn((ClutterModel, Transform::from_rotation(Quat::from_rotation_y(if spec.turned { std::f32::consts::FRAC_PI_2 } else { 0.0 })), Visibility::Inherited, ChildOf(entity))).id();
+        let (baked, lod) = baked;
         art.spawn(&mut commands, model, baked);
+        if let Some((_, whole)) = lod.levels.first() {
+            commands.spawn((Mesh3d(whole.clone()), lod.clone(), MeshMaterial3d(art.lit.clone()), ChildOf(model)));
+        }
         commands.entity(entity).insert(Visibility::Inherited);
     }
 }
@@ -312,7 +320,7 @@ fn find_door(map: Res<Map>, state: Res<MatchState>, camera: Query<&Transform, Wi
     prompt.0 = best;
 }
 
-fn use_doors(controls: Res<Controls>, players: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>) {
+fn use_doors(controls: Res<Controls>, players: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<CommandEvent>) {
     if let Ok(me) = players.single() && controls.interact && let crate::use_action::UseTarget::Door(index) = controls.use_target {
         orders.write(CommandEvent { player: me.id, command: PlayerCommand::Door(index as u16) });
     }

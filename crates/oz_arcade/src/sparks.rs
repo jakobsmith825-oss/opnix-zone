@@ -2,14 +2,12 @@
 
 use crate::{easel::Easel, save::Settings};
 use bevy::{
-    pbr::{NotShadowCaster, NotShadowReceiver},
+    asset::RenderAssetUsages,
+    camera::visibility::NoFrustumCulling,
+    light::{NotShadowCaster, NotShadowReceiver},
+    mesh::{Indices, PrimitiveTopology},
     prelude::*,
-    render::{
-        mesh::{Indices, PrimitiveTopology},
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat},
-        view::NoFrustumCulling,
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use oz_core::rng::Rng;
 use std::f32::consts::TAU;
@@ -247,7 +245,7 @@ fn drift(mut sparks: ResMut<Sparks>, easel: Res<Easel>, settings: Res<Settings>,
             }
         }
         let made = if p.is_empty() { empty() } else { fill([p.clone(), vec![[0.0, 1.0, 0.0]; p.len()]], uv, c, idx) };
-        if let Some(m) = meshes.get_mut(&mesh.0) {
+        if let Some(mut m) = meshes.get_mut(&mesh.0) {
             *m = made;
         }
     }
@@ -257,6 +255,6 @@ pub struct SparksPlugin;
 
 impl Plugin for SparksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Sparks>().add_systems(Startup, set_up).add_systems(PostUpdate, drift.before(bevy::asset::AssetEvents));
+        app.init_resource::<Sparks>().add_systems(Startup, set_up).add_systems(PostUpdate, drift.before(bevy::asset::AssetEventSystems));
     }
 }
