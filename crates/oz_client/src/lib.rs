@@ -54,6 +54,7 @@ pub mod killcam;
 pub mod launch;
 pub mod lighting;
 pub mod loadout;
+pub mod lock;
 pub mod lod;
 pub mod lobby;
 pub mod menu;
@@ -148,7 +149,7 @@ impl Plugin for ClientPlugin {
             ui::UiKitPlugin,
             menu::MenuPlugin,
             stations::StationsPlugin,
-            (hud::HudPlugin, primer::PrimerPlugin),
+            (hud::HudPlugin, primer::PrimerPlugin, lock::LockPlugin),
             loadout::LoadoutPlugin,
         ))
         .add_plugins((

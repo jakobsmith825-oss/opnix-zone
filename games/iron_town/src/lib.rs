@@ -47,8 +47,50 @@ pub(crate) fn weapons() -> Vec<WeaponDef> {
     weapons
 }
 
+/// The versus modes' answers to machines, after [`ROCKET_LAUNCHER`].
+pub const RPG: usize = ROCKET_LAUNCHER + 1;
+pub const ANTI_AIR: usize = ROCKET_LAUNCHER + 2;
+
+fn counters(tube: &WeaponDef) -> [WeaponDef; 2] {
+    let frame = tube.frame.unwrap_or(GunFrame::RIFLE);
+    [
+        WeaponDef {
+            name: "HAMMER RPG",
+            blurb: "Shaped charge for armour: two hits finish a tank, one a jeep. Against people, a smaller blast than a rocket.",
+            damage: 135.0,
+            splash: 3.6,
+            reserve: 4,
+            reload: 3.4,
+            interval: 1.0,
+            weight: 8.0,
+            warhead: Warhead::Shaped,
+            mode: FireMode::Projectile { speed: 62.0, gravity: 0.45 },
+            frame: Some(GunFrame { body: Paint::Gunmetal, accent: Paint::Olive, furniture: Paint::Dark, width: 0.1, height: 0.11, receiver: 0.36, barrel: 0.3, bore: 0.088, ..frame }),
+            ..tube.clone()
+        },
+        WeaponDef {
+            name: "VERDICT ANTI-AIR",
+            blurb: "Hold an aircraft in your sights until the tone is steady, then fire: the missile follows. Pilots hear it coming and have flares.",
+            damage: 200.0,
+            splash: 3.0,
+            reserve: 3,
+            reload: 4.2,
+            interval: 1.2,
+            weight: 9.5,
+            range: 340.0,
+            sound: 11,
+            warhead: Warhead::Seeker,
+            mode: FireMode::Projectile { speed: 42.0, gravity: 0.0 },
+            frame: Some(GunFrame { body: Paint::Olive, accent: Paint::White, furniture: Paint::Gunmetal, width: 0.1, height: 0.11, receiver: 0.4, barrel: 0.46, bore: 0.098, ..frame }),
+            ..tube.clone()
+        },
+    ]
+}
+
 pub fn catalog(_: &Rules) -> Catalog {
     let mut weapons = weapons();
+    let tubes = counters(&weapons[ROCKET_LAUNCHER]);
+    weapons.extend(tubes);
     // Competitive tuning only. The Horde catalog retains its own progression.
     weapons[gun::SMG].damage = 22.0;
     weapons[gun::PDW].damage = 17.0;

@@ -414,6 +414,18 @@ pub struct WeaponDef {
     pub length: f32,
     /// Bare weight in kilograms; attachments add to it (see [`carried_weight`]).
     pub weight: f32,
+    pub warhead: Warhead,
+}
+
+/// What a launcher sends off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Warhead {
+    #[default]
+    Plain,
+    /// A shaped charge: armour comes apart.
+    Shaped,
+    /// Follows aircraft, once it has a lock on one.
+    Seeker,
 }
 
 impl WeaponDef {
@@ -1223,11 +1235,50 @@ fn shoulder_tube(def: &WeaponDef, f: &GunFrame, equipped: &[u8; SLOT_COUNT]) -> 
             m = ring(m, paint, z, bore * 1.07, long);
         }
     }
-    // The rocket: a ribbed body and a pointed nose with a fuze.
-    m = ring(m, Paint::Olive, tip - 0.035, bore * 0.86, 0.07).anim(Anim::Mag);
-    m = ring(m, Paint::Mustard, tip - 0.045, bore * 0.88, 0.014).anim(Anim::Mag);
-    m = m.cone(Paint::Olive, [0.0, y0, tip - 0.14], [bore * 0.86, 0.14, bore * 0.86]).rotated([-90.0, 0.0, 0.0]).anim(Anim::Mag);
-    m = ring(m, Paint::Metal, tip - 0.195, bore * 0.2, 0.05).anim(Anim::Mag);
+    let away = |m: BlockModel| m.anim(Anim::Mag);
+    match def.warhead {
+        Warhead::Plain => {
+            // The rocket: a ribbed body and a pointed nose with a fuze.
+            m = ring(m, Paint::Olive, tip - 0.035, bore * 0.86, 0.07).anim(Anim::Mag);
+            m = ring(m, Paint::Mustard, tip - 0.045, bore * 0.88, 0.014).anim(Anim::Mag);
+            m = m.cone(Paint::Olive, [0.0, y0, tip - 0.14], [bore * 0.86, 0.14, bore * 0.86]).rotated([-90.0, 0.0, 0.0]).anim(Anim::Mag);
+            m = ring(m, Paint::Metal, tip - 0.195, bore * 0.2, 0.05).anim(Anim::Mag);
+        }
+        // The grenade: far wider than its tube, a long cone in front and a short one behind,
+        // on a stalk that goes down the barrel.
+        Warhead::Shaped => {
+            let wide = bore * 1.95;
+            m = away(ring(m, Paint::Metal, tip - 0.05, bore * 0.62, 0.1));
+            m = away(m.cone(f.accent, [0.0, y0, tip - 0.115], [wide, 0.09, wide]).rotated([90.0, 0.0, 0.0]));
+            m = away(ring(m, f.accent, tip - 0.185, wide, 0.05));
+            m = away(ring(m, Paint::Mustard, tip - 0.19, wide * 1.015, 0.014));
+            m = away(m.cone(f.accent, [0.0, y0, tip - 0.32], [wide, 0.22, wide]).rotated([-90.0, 0.0, 0.0]));
+            m = away(ring(m, Paint::Metal, tip - 0.4, bore * 0.4, 0.09));
+            m = away(m.cone(Paint::Dark, [0.0, y0, tip - 0.46], [bore * 0.4, 0.035, bore * 0.4]).rotated([-90.0, 0.0, 0.0]));
+            // Wood round the tube where a cheek and a hand would burn.
+            for z in [-0.2, 0.24] {
+                m = ring(m, Paint::Wood, z, bore * 1.3, 0.2);
+                m = ring(m, f.furniture, z - 0.105, bore * 1.36, 0.016);
+                m = ring(m, f.furniture, z + 0.105, bore * 1.36, 0.016);
+            }
+        }
+        // The missile looks out of its tube: a steel nose with a glass eye. Under the front, the
+        // coolant bottle and battery; on its right, clear of the sights, the folded aerial.
+        Warhead::Seeker => {
+            m = away(ring(m, Paint::White, tip - 0.02, bore * 0.8, 0.05));
+            m = away(m.cone(Paint::Metal, [0.0, y0, tip - 0.075], [bore * 0.8, 0.07, bore * 0.8]).rotated([-90.0, 0.0, 0.0]));
+            m = away(m.cylinder(Paint::Glow, [0.0, y0, tip - 0.105], [bore * 0.34, 0.022, bore * 0.34]).rotated([90.0, 0.0, 0.0]));
+            let under = y0 - radius;
+            m = m
+                .cylinder(Paint::Metal, [0.0, under - 0.05, tip + 0.2], [0.05, 0.1, 0.05])
+                .cylinder(Paint::Green, [0.0, under - 0.115, tip + 0.2], [0.075, 0.06, 0.075])
+                .cube(f.furniture, [0.0, under - 0.015, tip + 0.3], [0.06, 0.045, 0.16]);
+            m = m.cube(f.furniture, [radius + 0.014, y0, tip + 0.22], [0.035, 0.05, 0.12]);
+            for k in 0..4 {
+                m = m.cube(Paint::Dark, [radius + 0.072, y0, tip + 0.19 + k as f32 * 0.022], [0.085, 0.1, 0.006]);
+            }
+        }
+    }
     // Padded shoulder rest and cheek pad.
     let under = y0 - radius;
     m = m
@@ -1555,6 +1606,14 @@ fn assemble_frame(def: &WeaponDef, equipped: &[u8; SLOT_COUNT]) -> BlockModel {
                 m = m.cube(f.accent, [0.0, y_top + 0.004, front - guard * (0.15 + 0.23 * i as f32)], [w * 0.44, 0.008, 0.008]);
             }
         }
+    }
+
+    // Without a handguard to hang from, a rail out of the receiver carries what is under the barrel.
+    if !f.handguard && def.action != Action::Pump && (v(slot::UNDER) != 0 || f.fore != Foregrip::None) {
+        let (y, back) = (yu + 0.012, front + 0.03);
+        m = m
+            .cube(f.body, [0.0, y, (back + zu - 0.03) * 0.5], [0.036, 0.032, (back - zu + 0.03).abs()])
+            .cube(Paint::Dark, [0.0, (y + bore_y) * 0.5, zu - 0.01], [0.022, (bore_y - y).abs(), 0.03]);
     }
 
     // Built-in furniture under the barrel, unless a part replaces it.
@@ -2480,7 +2539,7 @@ mod tests {
     fn rifle() -> WeaponDef {
         WeaponDef {
             name: "TEST", blurb: "", price: Cost::FREE, class: GunClass::Rifle, caliber: Caliber::Rifle, action: Action::Auto,
-            reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, ammo_price: 10, damage: 10.0, interval: 0.1,
+            warhead: Warhead::Plain, reload_style: ReloadStyle::Magazine, mag: 20, reserve: 60, infinite_reserve: false, ammo_price: 10, damage: 10.0, interval: 0.1,
             reload: 1.0, pellets: 1, spread: 0.01, ads_spread: 0.35, range: 50.0, splash: 0.0, recoil: 1.0, mode: FireMode::Hitscan,
             ads_fov: 55.0, mining: 0.0, sound: 0,
             frame: Some(GunFrame { mag: MagShape::Curved, ..GunFrame::RIFLE }),

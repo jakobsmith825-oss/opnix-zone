@@ -13,7 +13,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use oz_core::{
-    arsenal::{Action, FireMode, GunClass, ReloadStyle, Resolved, WeaponDef, WeaponState, falloff as range_falloff, pellet_offset, resolve},
+    arsenal::{Action, FireMode, GunClass, ReloadStyle, Resolved, Warhead, WeaponDef, WeaponState, falloff as range_falloff, pellet_offset, resolve},
     collide::{Aabb, StaticWorld},
     content::{GearKind, PerkEffect, ShotLook, UpgradeEffect},
     synth::Sfx,
@@ -28,7 +28,12 @@ pub fn beam_range(def: &WeaponDef) -> f32 {
 
 /// What a fired projectile looks like: energy weapons throw glowing orbs, the rest rockets.
 pub fn shot_look(def: &WeaponDef) -> ShotLook {
-    if def.caliber == oz_core::arsenal::Caliber::Energy { ShotLook::Bolt } else { ShotLook::Rocket }
+    match def.warhead {
+        Warhead::Shaped => ShotLook::Warhead,
+        Warhead::Seeker => ShotLook::Missile,
+        Warhead::Plain if def.caliber == oz_core::arsenal::Caliber::Energy => ShotLook::Bolt,
+        Warhead::Plain => ShotLook::Rocket,
+    }
 }
 const BEAM_RANGE: f32 = 7.5;
 const BURN_SECONDS: f32 = 3.0;
@@ -530,6 +535,16 @@ pub fn fire_weapons(
         if !wants_fire || arsenal.cooldown > 0.0 {
             continue;
         }
+        // A seeker does not go without something to follow.
+        let prey = state.war.locks.iter().find(|l| l.by == player.id && l.ready()).map(|l| l.on);
+        if def.warhead == Warhead::Seeker && weapon.ammo > 0 && prey.is_none() {
+            if pulled {
+                arsenal.cooldown = 0.3;
+                fx.write(FxEvent::Sound { sfx: Sfx::DryFire, at: Some(transform.translation) });
+                fx.write(FxEvent::tell(player.id, "NO LOCK: AIM AT AN AIRCRAFT UNTIL IT BEEPS"));
+            }
+            continue;
+        }
         if uses_ammo && weapon.ammo == 0 {
             arsenal.burst = 0;
             if pulled {
@@ -612,12 +627,15 @@ pub fn fire_weapons(
                     look: shot_look(def),
                     owner: Some(player.id),
                     team: player.team,
-                    life: 6.0,
+                    life: if def.warhead == Warhead::Seeker { 8.0 } else { 6.0 },
                     effect: Impact::Blast,
                 };
                 // Never start past a wall the shooter is pressed against.
                 let out = obstruction(&map, &statics, &solids, eye, dir, 0.8);
-                spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), projectile);
+                let sent = spawn_projectile(&mut commands, &mut ids, eye + dir * (out - 0.15).max(0.0), projectile);
+                if let Some(prey) = prey {
+                    commands.entity(sent).insert(crate::homing::Seeker(Some(prey)));
+                }
                 // The launch flash stops at a wall too.
                 let flash = obstruction(&map, &statics, &solids, eye, dir, from.distance(eye) + 1.5);
                 fx.write(shot(eye + dir * flash, false));

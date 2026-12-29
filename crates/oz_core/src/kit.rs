@@ -44,6 +44,7 @@ pub fn blank_weapon() -> WeaponDef {
         model: BlockModel::new(),
         length: 0.5,
         weight: 3.0,
+        warhead: crate::arsenal::Warhead::Plain,
     }
 }
 

@@ -230,7 +230,11 @@ fn trails(time: Res<Time>, mut sparks: ResMut<Sparks>, shots: Query<(&Transform,
         let at = transform.translation;
         let back = -shot.velocity.normalize_or(Vec3::NEG_Z);
         match shot.look {
-            ShotLook::Rocket => {
+            ShotLook::Missile => {
+                sparks.0.burst(&Emitter { count: (2, 3), ..preset::FLAME }, at, back, 0.6, None);
+                sparks.0.burst(&Emitter { count: (1, 2), life: (1.4, 2.4), ..preset::SMOKE }, at, back, 0.45, None);
+            }
+            ShotLook::Rocket | ShotLook::Warhead => {
                 sparks.0.burst(&Emitter { count: (1, 2), ..preset::FLAME }, at, back, 0.7, None);
                 sparks.0.burst(&Emitter { count: (1, 1), life: (0.6, 1.2), ..preset::SMOKE }, at, back, 0.35, None);
             }

@@ -64,6 +64,7 @@ pub struct Burst {
     /// Who set it off (255: nobody), and their team.
     pub by: u8,
     pub team: u8,
+    pub look: ShotLook,
 }
 
 #[derive(Clone, Copy)]
@@ -563,7 +564,7 @@ pub fn fly_projectiles(
         };
         commands.entity(entity).despawn();
         if harmful && rules.battle {
-            bursts.write(Burst { at, radius: shot.splash.max(0.5), damage: shot.damage, by: shot.owner.unwrap_or(255), team: shot.team });
+            bursts.write(Burst { at, radius: shot.splash.max(0.5), damage: shot.damage, by: shot.owner.unwrap_or(255), team: shot.team, look: shot.look });
         }
         match shot.effect {
             Impact::Blast if shot.splash > 0.0 => {
@@ -636,7 +637,7 @@ pub fn run_mines(
         }
         commands.entity(entity).despawn();
         fx.write(FxEvent::Explosion { at, radius: mine.radius });
-        bursts.write(Burst { at, radius: mine.radius, damage: mine.damage, by: mine.owner, team: mine.team });
+        bursts.write(Burst { at, radius: mine.radius, damage: mine.damage, by: mine.owner, team: mine.team, look: ShotLook::Mine });
         splash(&grid, &mut hits, at, mine.radius, mine.damage, Some(mine.owner), None);
         blast_players(&statics, &content, &mut state, &mut fx, &mut players, at, mine.radius, mine.damage, mine.team, mine.owner, None, false);
     }

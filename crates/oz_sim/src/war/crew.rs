@@ -409,6 +409,10 @@ pub fn crew_bots(
                     continue;
                 }
                 super::pilots::fly((&map, &statics), v, team, &mut input, pilot, &state, &mut rng, on, now, dt);
+                // Something is after it: flares, as soon as they have understood.
+                if v.aloft && v.flares == 0.0 && state.war.hunted.contains(&crate::homing::Prey::Vehicle(v.id)) && rng.0.chance(dt * 1.1) {
+                    input.buttons |= buttons::MELEE;
+                }
                 continue;
             }
             if v.kind != Kind::Tank {
@@ -429,13 +433,17 @@ pub fn crew_bots(
         let eye = feet + Vec3::Y * input.eye();
         // A launcher, and something worth a rocket.
         let launcher = content.weapons.iter().enumerate().position(|(i, w)| w.class == GunClass::Launcher && arsenal.owns(i) && arsenal.weapons[i].ammo as u32 + arsenal.weapons[i].reserve as u32 > 0);
+        let seeker = launcher.is_some_and(|i| crate::homing::seeks(&content.weapons[i]));
+        // (Not at anybody already within arm's reach of a rifle, when it has to stand there.)
+        let calm = !seeker || !bot.under_fire(now, 2.0);
         if let Some(i) = launcher
-            && let Some(foe) = foes.iter().filter(|f| f.team != me.team && f.armour.is_some_and(|r| r > 1.5) && f.at.distance(eye) < 85.0).min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye)))
+            && calm
+            && let Some(foe) = foes.iter().filter(|f| f.team != me.team && if seeker { f.air && f.at.distance(eye) < 260.0 } else { !f.air && f.armour.is_some_and(|r| r > 1.5) && f.at.distance(eye) < 85.0 }).min_by(|a, b| a.at.distance(eye).total_cmp(&b.at.distance(eye)))
             && sees(eye, foe)
         {
             input.weapon = i as u8;
             let far = foe.at.distance(eye);
-            let aim = foe.at + foe.velocity * far / 45.0;
+            let aim = if seeker { foe.at } else { foe.at + foe.velocity * far / 60.0 };
             let (yaw, pitch) = yaw_pitch((aim - eye).normalize_or_zero());
             let step = 3.0 * dt;
             input.yaw = (input.yaw + wrap(yaw - input.yaw).clamp(-step, step)).rem_euclid(TAU);
@@ -443,6 +451,16 @@ pub fn crew_bots(
             errand.steady += dt;
             let on = wrap(yaw - input.yaw).abs() < 0.03 && (pitch - input.pitch).abs() < 0.03;
             input.buttons = if on && errand.steady > 0.9 { buttons::FIRE } else { buttons::AIM };
+            if seeker {
+                // Held on it until it locks, then a moment more: nobody is that quick.
+                let locked = state.war.locks.iter().any(|l| l.by == me.id && l.ready());
+                input.buttons = buttons::AIM | if locked && errand.steady > 2.2 { buttons::FIRE } else { 0 };
+                if locked && errand.steady > 2.4 {
+                    errand.steady = 0.0;
+                }
+                input.movement *= 0.4;
+                continue;
+            }
             if on && errand.steady > 1.2 {
                 errand.steady = 0.0;
             }

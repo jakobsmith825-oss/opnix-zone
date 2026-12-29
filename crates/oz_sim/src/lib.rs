@@ -33,6 +33,7 @@ pub mod comms;
 pub mod enemy;
 pub mod extraction;
 pub mod fire;
+pub mod homing;
 pub mod killstreak;
 pub mod lagcomp;
 pub mod loader;
@@ -163,11 +164,11 @@ impl Plugin for SimPlugin {
                     player::measure_remote_speed,
                     bots::drive_bots,
                     player::enforce_headroom,
-                    weapons::fire_weapons,
+                    (homing::aim_locks.run_if(versus::versus), weapons::fire_weapons).chain(),
                     enemy::think,
                     enemy::act,
                     structures::run_structures,
-                    killstreak::steer_strikes,
+                    (killstreak::steer_strikes, homing::steer_seekers.run_if(versus::versus)),
                     killstreak::steer_missiles,
                     combat::fly_projectiles,
                     killstreak::shoot_down,

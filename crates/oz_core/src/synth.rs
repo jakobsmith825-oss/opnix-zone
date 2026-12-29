@@ -155,6 +155,11 @@ pub enum Sfx {
     Breech,
     /// A heavy hatch or car door.
     Hatch,
+    /// A seeker looking, one that has found something, and what a pilot hears of it.
+    SeekerTick,
+    SeekerLock,
+    LockWarning,
+    Flares,
     /// Engines (loops): a car's four cylinders, a carrier's diesel, a tank's.
     EngineLight,
     EngineDiesel,
@@ -181,7 +186,7 @@ impl Sfx {
 
     /// Every sound effect.
     pub fn all() -> Vec<Sfx> {
-        let mut all: Vec<Sfx> = (0..11).map(Sfx::Shot).collect();
+        let mut all: Vec<Sfx> = (0..12).map(Sfx::Shot).collect();
         all.extend([
             Sfx::Reload,
             Sfx::DryFire,
@@ -269,6 +274,10 @@ impl Sfx {
             Sfx::CannonShot,
             Sfx::Breech,
             Sfx::Hatch,
+            Sfx::SeekerTick,
+            Sfx::SeekerLock,
+            Sfx::LockWarning,
+            Sfx::Flares,
             Sfx::EngineLight,
             Sfx::EngineDiesel,
             Sfx::EngineTank,
@@ -619,6 +628,47 @@ fn modeled(sfx: Sfx, take: u32) -> Option<Vec<f32>> {
                 burst(&mut out, &mut rng, at, 0.0005, 0.05, &[Biquad::bandpass(1490.0 * k, 16.0)], 1.3 * k);
                 thump(&mut out, at, 120.0, 60.0, 0.05, 0.6 * k);
             }
+        }
+        // Little electronic voices: a dry tick, a steady high tone, and the pilot's two-note nag.
+        Sfx::SeekerTick => {
+            out.resize(SAMPLE_RATE as usize / 4, 0.0);
+            for i in 0..(SAMPLE_RATE as usize / 25).min(out.len()) {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                out[i] += (t * TAU * 1180.0).sin() * (1.0 - t * 25.0).max(0.0) * 0.32;
+            }
+        }
+        Sfx::SeekerLock => {
+            out.resize(SAMPLE_RATE as usize / 4, 0.0);
+            for i in 0..(SAMPLE_RATE as usize * 22 / 100).min(out.len()) {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                let edge = (t * 120.0).min(1.0) * ((0.22 - t) * 60.0).clamp(0.0, 1.0);
+                out[i] += ((t * TAU * 1760.0).sin() + 0.4 * (t * TAU * 3520.0).sin()) * edge * 0.26;
+            }
+        }
+        Sfx::LockWarning => {
+            out.resize(SAMPLE_RATE as usize / 4, 0.0);
+            for i in 0..(SAMPLE_RATE as usize * 24 / 100).min(out.len()) {
+                let t = i as f32 / SAMPLE_RATE as f32;
+                let (at, note) = if t < 0.12 { (t, 980.0) } else { (t - 0.12, 740.0) };
+                let edge = (at * 160.0).min(1.0) * ((0.115 - at) * 90.0).clamp(0.0, 1.0);
+                out[i] += ((at * TAU * note).sin() + 0.35 * (at * TAU * note * 3.0).sin()) * edge * 0.34;
+            }
+        }
+        // A string of pops, each with a fizz after it.
+        Sfx::Flares => {
+            for k in 0..6 {
+                let at = k as f32 * 0.09;
+                thump(&mut out, at, 190.0 * tone, 90.0, 0.03, 0.6);
+                burst(&mut out, &mut rng, at, 0.001, 0.02, &[Biquad::bandpass(1400.0 * tone, 1.2)], 1.0);
+                burst(&mut out, &mut rng, at + 0.01, 0.03, 0.35, &[Biquad::highpass(2600.0)], 0.22);
+            }
+        }
+        // Spat out of the tube, a beat, then the motor lights and it is gone.
+        Sfx::Shot(11) => {
+            thump(&mut out, 0.0, 150.0, 60.0, 0.06, 1.0);
+            burst(&mut out, &mut rng, 0.0, 0.002, 0.05, &[Biquad::lowpass(1800.0)], 1.0);
+            burst(&mut out, &mut rng, 0.14, 0.03, 0.55, &[Biquad::bandpass(1250.0 * tone, 0.5)], 1.9);
+            burst(&mut out, &mut rng, 0.14, 0.02, 0.4, &[Biquad::lowpass(260.0)], 1.8);
         }
         Sfx::Hatch => {
             // A latch, a groan of hinges, then the weight of it coming to rest.
@@ -1045,7 +1095,7 @@ fn render_voices(sfx: Sfx, take: u32) -> Vec<f32> {
         Sfx::Surf | Sfx::NightDrone | Sfx::Rain | Sfx::Wind | Sfx::Birds | Sfx::RocketFly | Sfx::DroneBuzz => return render_loop(sfx),
         Sfx::EngineLight | Sfx::EngineDiesel | Sfx::EngineTank | Sfx::Tracks => return render_motor(sfx),
         // Modelled in `modeled`.
-        Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle | Sfx::CannonShot | Sfx::Breech | Sfx::Hatch => {}
+        Sfx::HitTick | Sfx::KillConfirm | Sfx::Rumble | Sfx::Crack | Sfx::KillHeadshot | Sfx::Clink | Sfx::PowerDown | Sfx::BodyFall | Sfx::Hurt | Sfx::BurnSizzle | Sfx::CannonShot | Sfx::Breech | Sfx::Hatch | Sfx::SeekerTick | Sfx::SeekerLock | Sfx::LockWarning | Sfx::Flares => {}
     }
     // Gunshots get a chest thump and everything loud gets a slap-back echo, so
     // the island sounds like a place rather than a sample player.

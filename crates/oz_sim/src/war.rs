@@ -29,7 +29,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use oz_core::{
-    arsenal::GunClass,
+    arsenal::Warhead,
     collide::{Aabb, StaticWorld, turned},
     material::Material,
     synth::Sfx,
@@ -165,6 +165,9 @@ pub struct WarState {
     pub funds: Vec<(u8, u16)>,
     /// Where players want to come back: (player, [`deploy`] choice).
     pub deploy: Vec<(u8, u16)>,
+    /// Seekers being held on something, and what has a missile after it.
+    pub locks: Vec<crate::homing::Lock>,
+    pub hunted: Vec<crate::homing::Prey>,
     last_id: u16,
     /// Health and construction to the decimal, by work id (the authority's own).
     #[serde(skip)]
@@ -201,6 +204,7 @@ pub enum Kit {
     Plates,
     Repair,
     Launcher,
+    AntiAir,
     Recon,
     Supply,
     Sentry,
@@ -215,12 +219,13 @@ pub struct KitDef {
     pub cost: u16,
 }
 
-pub const KITS: [KitDef; 10] = [
+pub const KITS: [KitDef; 11] = [
     KitDef { kit: Kit::Ammo, name: "AMMO AND GEAR", blurb: "Full magazines, full reserves, gear back", cost: 20 },
     KitDef { kit: Kit::Medkit, name: "FIELD REPAIR", blurb: "Full health and every limb back on", cost: 30 },
     KitDef { kit: Kit::Plates, name: "ARMOUR PLATES", blurb: "+50 health until it is shot through", cost: 60 },
     KitDef { kit: Kit::Repair, name: "VEHICLE REPAIR", blurb: "Patches up the vehicle you are in or beside", cost: 50 },
-    KitDef { kit: Kit::Launcher, name: "ROCKET LAUNCHER", blurb: "Your answer to armour, in place of the sidearm", cost: 90 },
+    KitDef { kit: Kit::Launcher, name: "ANTI-TANK RPG", blurb: "Two hits for a tank. In place of the sidearm", cost: 90 },
+    KitDef { kit: Kit::AntiAir, name: "ANTI-AIR LAUNCHER", blurb: "Aim at an aircraft until it locks, then fire. In place of the sidearm", cost: 110 },
     KitDef { kit: Kit::Recon, name: "RECON UAV", blurb: "Every enemy on the map for half a minute", cost: 140 },
     KitDef { kit: Kit::Supply, name: "SUPPLY DROP", blurb: "A crate by parachute", cost: 160 },
     KitDef { kit: Kit::Sentry, name: "SENTRY GUN", blurb: "Set it down and it guards the spot", cost: 220 },
@@ -554,8 +559,9 @@ pub fn war_orders(
                             None => Err("NO FRIENDLY VEHICLE NEAR"),
                         }
                     }
-                    Kit::Launcher => {
-                        let launcher = content.weapons.iter().position(|w| w.class == GunClass::Launcher && w.frame.is_some());
+                    Kit::Launcher | Kit::AntiAir => {
+                        let load = if kit == Kit::AntiAir { Warhead::Seeker } else { Warhead::Shaped };
+                        let launcher = content.weapons.iter().position(|w| w.warhead == load);
                         match launcher {
                             Some(i) if !arsenal.owns(i) => {
                                 for (w, def) in arsenal.weapons.iter_mut().zip(&content.weapons) {

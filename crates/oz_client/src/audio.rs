@@ -338,7 +338,7 @@ fn thunder(time: Res<Time>, state: Option<Res<MatchState>>, phase: Res<State<Mat
 fn engines(mut commands: Commands, bank: Res<SoundBank>, settings: Res<Settings>, shots: Query<(Entity, &Projectile), (Added<Projectile>, Without<Engine>)>) {
     for (entity, shot) in &shots {
         let sfx = match shot.look {
-            oz_core::content::ShotLook::Rocket => Sfx::RocketFly,
+            oz_core::content::ShotLook::Rocket | oz_core::content::ShotLook::Warhead | oz_core::content::ShotLook::Missile => Sfx::RocketFly,
             oz_core::content::ShotLook::Drone => Sfx::DroneBuzz,
             _ => continue,
         };

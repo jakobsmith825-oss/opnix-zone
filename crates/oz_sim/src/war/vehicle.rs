@@ -298,6 +298,8 @@ pub struct Vehicle {
     pub nose: Vec2,
     pub aloft: bool,
     pub power: f32,
+    /// Seconds until it has flares again (see [`crate::homing`]).
+    pub flares: f32,
     /// What flying into something has cost, not taken off yet.
     #[serde(skip)]
     pub crash: f32,
@@ -373,7 +375,7 @@ const STEP_UP: f32 = 0.6;
 impl Vehicle {
     pub fn new(id: u16, kind: Kind, team: u8, pos: Vec3, yaw: f32) -> Self {
         Self {
-            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0, vel: Vec3::ZERO, nose: Vec2::ZERO, aloft: false, power: 0.0, crash: 0.0, rounds: kind.spec().seats[0].gun.magazine().map_or(0, |m| m.0),
+            id, kind, team, pos, yaw, speed: 0.0, turret: yaw, pitch: 0.0, hp: kind.spec().hp, seats: [EMPTY; SEATS], shots: 0, roof_shots: 0, work: 0, loaded: 1.0, vel: Vec3::ZERO, nose: Vec2::ZERO, aloft: false, power: 0.0, flares: 0.0, crash: 0.0, rounds: kind.spec().seats[0].gun.magazine().map_or(0, |m| m.0),
             cooldown: [0.0; SEATS], idle: 0.0, burning: 0.0, calm: 99.0, ramming: 0.0, jam: 0.0, stood: pos, roomy: [Some((pos, yaw)), None], fall: 0.0, hurt_by: EMPTY, leaving: Vec::new(), home: Some((pos, yaw, team)),
         }
     }
@@ -915,8 +917,10 @@ pub fn wear_vehicles(
             let gap = v.solid().closest(b.at).distance(b.at);
             if gap < b.radius {
                 // Full on is what counts: armour shrugs most of a near miss off.
-                let k = if gap < 0.6 { 1.0 } else { 0.45 * (1.0 - gap / b.radius) };
-                v.hp -= b.damage * k;
+                // (A launcher's round that went off against whoever sits in it hit it all the same.)
+                let full = if matches!(b.look, ShotLook::Warhead | ShotLook::Missile) { 1.4 } else { 0.6 };
+                let k = if gap < full { 1.0 } else { 0.45 * (1.0 - gap / b.radius) };
+                v.hp -= b.damage * k * b.look.against_vehicle(v.aloft);
                 v.calm = 0.0;
                 v.hurt_by = b.by;
                 if b.by != EMPTY {
@@ -1039,11 +1043,11 @@ pub fn wear_vehicles(
                 damage_player(&mut health, &mut player, amount, driver.as_ref().map(|(n, t, i)| (n.as_str(), *t, *i)), state, &mut fx);
             }
             for wire in state.war.works.iter().filter(|w| w.kind == super::WorkKind::Wire && w.covers(v.pos, 1.2)) {
-                rams.push(Burst { at: wire.at + Vec3::Y * 0.3, radius: 1.0, damage: 400.0, by: v.seats[0], team: super::RAM });
+                rams.push(Burst { at: wire.at + Vec3::Y * 0.3, radius: 1.0, damage: 400.0, by: v.seats[0], team: super::RAM, look: ShotLook::Bomb });
             }
         }
         if v.kind == Kind::Tank && v.ramming != 0.0 {
-            rams.push(Burst { at: v.pos + v.forward() * v.ramming.signum() * (v.spec().half.z + 0.5) + Vec3::Y * 0.6, radius: 1.8, damage: 900.0 * dt, by: v.seats[0], team: super::RAM });
+            rams.push(Burst { at: v.pos + v.forward() * v.ramming.signum() * (v.spec().half.z + 0.5) + Vec3::Y * 0.6, radius: 1.8, damage: 900.0 * dt, by: v.seats[0], team: super::RAM, look: ShotLook::Bomb });
         }
     }
     for ram in rams.drain(..) {

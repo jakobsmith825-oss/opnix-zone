@@ -150,6 +150,9 @@ fn chips(
             list.push((key(Action::Jump, GamepadButton::South), "UP".into()));
             list.push((key(Action::Sprint, GamepadButton::LeftThumb), "DOWN".into()));
         }
+        if kind.flies() && seat == 0 {
+            list.push((key(Action::Melee, GamepadButton::RightThumb), "FLARES".into()));
+        }
         let up = state.war.vehicle(id).is_some_and(|v| v.aloft);
         list.push((key(Action::Interact, GamepadButton::West), if up { "BAIL OUT" } else if kind.mobile() { "GET OUT" } else { "LET GO" }.into()));
         if kind.mobile() && !kind.flies() && seat == 0 {

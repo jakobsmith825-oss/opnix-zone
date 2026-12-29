@@ -3,6 +3,7 @@
 
 use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use iron_town::{IronTownPlugin, battlefield_rules};
+use oz_core::content::ShotLook;
 use oz_sim::{
     breakables::Trace,
     combat::Burst,
@@ -626,14 +627,14 @@ fn armour_wreck_and_replacement() {
         f.edit(id, |v| v.hp = v.spec().hp);
         trace(&mut f, FOE);
         let side = f.v(id).solid();
-        f.app.world_mut().send_event(Burst { at: side.center, radius: 5.0, damage: rocket, by: FOE, team: 1 - mine });
+        f.app.world_mut().send_event(Burst { at: side.center, radius: 5.0, damage: rocket, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
         f.step(0.1);
         assert_eq!(f.v(id).hp, full, "{kind:?} hurt by its own side");
         // Rockets do.
         let (funds, kills) = (f.war().funds(ME), f.get::<Player>(ME).kills);
         let mut n = 0;
         while f.v(id).hp > 0.0 {
-            f.app.world_mut().send_event(Burst { at: side.center + Vec3::X * side.half.x, radius: 5.0, damage: rocket, by: ME, team: mine });
+            f.app.world_mut().send_event(Burst { at: side.center + Vec3::X * side.half.x, radius: 5.0, damage: rocket, by: ME, team: mine, look: ShotLook::Rocket });
             f.step(0.1);
             n += 1;
             assert!(f.v(id).hp <= 0.0 || f.alive(FOE), "the crew died before their {kind:?}");
@@ -798,12 +799,12 @@ fn every_work_goes_up_stands_and_comes_down() {
         }
         // Friends' blasts leave it be; enemy ones bring it down.
         f.put(ME, start + Vec3::Z * 25.0);
-        f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 5000.0, by: ME, team: mine });
+        f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 5000.0, by: ME, team: mine, look: ShotLook::Rocket });
         f.step(0.2);
         assert!(f.war().works.iter().any(|w| w.id == id && w.hp == 255), "{} wrecked by its own side", def.name);
         let mut hits = 0;
         while f.war().works.iter().any(|w| w.id == id) {
-            f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 120.0, by: FOE, team: 1 - mine });
+            f.app.world_mut().send_event(Burst { at: work.at + Vec3::Y * 0.5, radius: 5.0, damage: 120.0, by: FOE, team: 1 - mine, look: ShotLook::Rocket });
             f.step(0.1);
             hits += 1;
             assert!(hits < 40, "{} cannot be brought down", def.name);
@@ -949,10 +950,11 @@ fn supplies_buy_what_they_say() {
             Kit::Plates => assert!(f.get::<Health>(ME).hp > 140.0),
             Kit::Repair => assert!(f.v(jeep).hp > 200.0),
             Kit::Ammo => {}
-            Kit::Launcher => {
+            Kit::Launcher | Kit::AntiAir => {
                 let arsenal = f.get::<Arsenal>(ME);
                 let content = f.app.world().resource::<Content>();
-                assert!(content.weapons.iter().enumerate().any(|(i, w)| w.class == GunClass::Launcher && arsenal.owns(i)));
+                let load = if kit.kit == Kit::AntiAir { Warhead::Seeker } else { Warhead::Shaped };
+                assert!(content.weapons.iter().enumerate().any(|(i, w)| w.warhead == load && arsenal.owns(i)));
             }
             _ => assert!(f.get::<Player>(ME).rewards.iter().any(|r| *r != 0), "{} gave nothing", kit.name),
         }
@@ -1099,6 +1101,99 @@ fn aircraft_are_shot_down() {
         assert!(!v.aloft && (v.pos.y - f.map.height(v.pos.x, v.pos.z)).abs() < 1.0, "the wreck hangs at {} ({boom})", v.pos);
         f.step(6.0);
         assert!(f.alive(ME), "never respawned");
+    }
+}
+
+/// The two answers to machines, fired by hand: shaped charges finish a tank in two; the seeker
+/// will not go without a lock, then brings aircraft down however they move, unless they let
+/// their flares go.
+#[test]
+fn launchers_answer_armour_and_aircraft() {
+    let mut f = Field::new();
+    let theirs = f.team(FOE);
+    let start = f.range(3.0, 60.0);
+    // On foot: straight at it from the eyes.
+    let aim = |f: &mut Field, at: Vec3| {
+        let eye = f.at(ME) + Vec3::Y * oz_sim::player::EYE;
+        let to = (at - eye).normalize();
+        f.input(ME, |i| (i.yaw, i.pitch) = ((-to.x).atan2(-to.z), to.y.asin()));
+    };
+    let arm = |f: &mut Field, gun: usize| {
+        f.with_mut::<Arsenal>(ME, |a| {
+            a.weapons[gun].owned = true;
+            (a.weapons[gun].ammo, a.weapons[gun].reserve) = (1, 9);
+            (a.reload, a.cooldown) = (0.0, 0.0);
+        });
+        f.input(ME, |i| (i.weapon, i.buttons) = (gun as u8, 0));
+        f.step(1.0);
+    };
+    // A tank, and a jeep.
+    for (kind, most) in [(Kind::Tank, 2), (Kind::Jeep, 1)] {
+        let id = f.vehicle(kind, theirs);
+        f.put(ME, start);
+        f.park(id, f.map.ground(start.x, start.z - 32.0), PI * 0.5);
+        f.board(FOE, id);
+        let mut n = 0;
+        while f.v(id).hp > 0.0 {
+            arm(&mut f, iron_town::RPG);
+            let middle = f.v(id).pos + Vec3::Y * f.v(id).spec().half.y;
+            aim(&mut f, middle);
+            f.input(ME, |i| i.buttons = buttons::AIM);
+            f.step(0.6);
+            f.input(ME, |i| i.buttons = buttons::AIM | buttons::FIRE);
+            f.step(1.5);
+            n += 1;
+            assert!(n <= most, "a {kind:?} is still at {} after {n}", f.v(id).hp);
+        }
+        f.step(9.0);
+    }
+    // Aircraft going across, at their best speed.
+    for (kind, flares, most) in [(Kind::Scout, false, 1), (Kind::Gunship, false, 2), (Kind::Jet, false, 2), (Kind::Transport, true, 0)] {
+        let id = f.vehicle(kind, theirs);
+        let run = |f: &mut Field, seconds: f32, fire: bool| {
+            let mut hit = false;
+            for _ in 0..(seconds / FRAME) as usize {
+                let hp = f.v(id).hp;
+                let at = f.v(id).pos + Vec3::Y * f.v(id).spec().half.y;
+                aim(f, at);
+                f.input(ME, |i| i.buttons = buttons::AIM | if fire { buttons::FIRE } else { 0 });
+                f.step(FRAME);
+                hit |= f.v(id).hp < hp - 50.0;
+            }
+            hit
+        };
+        let far = if kind == Kind::Jet { 150.0 } else { 90.0 };
+        let mut n = 0;
+        while f.v(id).hp > 0.0 && n < most.max(1) {
+            f.put(ME, start);
+            arm(&mut f, iron_town::ANTI_AIR);
+            f.board(FOE, id);
+            f.input(FOE, |i| (i.movement, i.yaw, i.buttons, i.pitch) = (Vec2::Y, PI * 1.5, 0, 0.0));
+            f.edit(id, |v| (v.pos, v.yaw, v.aloft, v.power, v.vel, v.speed, v.nose, v.flares) = (start + Vec3::new(-60.0, if kind == Kind::Jet { 75.0 } else { 45.0 }, far), PI * 1.5, true, 1.0, Vec3::X * v.spec().speed * 0.6, v.spec().speed * 0.6, Vec2::ZERO, 0.0));
+            // Pulled too early: nothing leaves the tube.
+            run(&mut f, 0.5, true);
+            assert_eq!(f.get::<Arsenal>(ME).weapons[iron_town::ANTI_AIR].ammo, 1, "fired without a lock");
+            for _ in 0..12 {
+                run(&mut f, 0.2, false);
+                if f.war().locks.iter().any(|l| l.ready()) {
+                    break;
+                }
+            }
+            assert!(f.war().locks.iter().any(|l| l.by == ME && l.ready()), "no lock on a {kind:?}: {:?}, it is at {} aloft {} from {}", f.war().locks, f.v(id).pos, f.v(id).aloft, start);
+            run(&mut f, 0.1, true);
+            assert_eq!(f.get::<Arsenal>(ME).weapons[iron_town::ANTI_AIR].ammo, 0, "it would not fire");
+            assert!(!f.war().hunted.is_empty(), "nobody is told");
+            if flares {
+                f.input(FOE, |i| i.buttons = buttons::MELEE);
+            }
+            let hit = run(&mut f, 6.5, false);
+            assert_eq!(hit, !flares, "a {kind:?} at {} (flares: {flares})", f.v(id).pos);
+            assert_eq!(f.v(id).flares > 0.0, flares);
+            n += 1;
+        }
+        eprintln!("{kind:?}: {n} missiles, {:.0} hp left", f.v(id).hp);
+        assert_eq!(f.v(id).hp <= 0.0, !flares, "a {kind:?} is still up after {n}");
+        f.step(9.0);
     }
 }
 

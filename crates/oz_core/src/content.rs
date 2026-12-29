@@ -154,15 +154,29 @@ pub enum ShotLook {
     /// A killstreak sentry gun on its tripod.
     Sentry = 12,
     FlashCanister = 13,
+    /// A shaped charge: made for armour.
+    Warhead = 14,
+    /// A missile that follows aircraft.
+    Missile = 15,
 }
 
 impl ShotLook {
     pub fn from_index(i: u8) -> Self {
-        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister][(i as usize).min(13)]
+        [ShotLook::Rocket, ShotLook::Acid, ShotLook::Bolt, ShotLook::Grenade, ShotLook::Knife, ShotLook::Canister, ShotLook::Mine, ShotLook::Drone, ShotLook::Jet, ShotLook::RadarPlane, ShotLook::Bomb, ShotLook::Shell, ShotLook::Sentry, ShotLook::FlashCanister, ShotLook::Warhead, ShotLook::Missile][(i as usize).min(15)]
     }
 
     pub fn paint(self) -> Paint {
-        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold][self as usize]
+        [Paint::Glow, Paint::Green, Paint::Red, Paint::Iron, Paint::Metal, Paint::Concrete, Paint::Red, Paint::Dark, Paint::Dark, Paint::Steel, Paint::Iron, Paint::Iron, Paint::Dark, Paint::Gold, Paint::Olive, Paint::White][self as usize]
+    }
+
+    /// How much more (or less) it does to a vehicle than to anything else.
+    pub fn against_vehicle(self, aloft: bool) -> f32 {
+        match (self, aloft) {
+            (ShotLook::Warhead, false) => 2.4,
+            (ShotLook::Warhead, true) => 1.8,
+            (ShotLook::Missile, true) => 1.5,
+            _ => 1.0,
+        }
     }
 
     /// Killstreak aircraft and what they drop: drawn as full models, not a dart.
@@ -178,6 +192,8 @@ impl ShotLook {
             ShotLook::Canister | ShotLook::FlashCanister => [0.1, 0.1, 0.2],
             ShotLook::Mine => [0.22, 0.06, 0.22],
             ShotLook::Drone => [0.7, 0.16, 0.7],
+            ShotLook::Warhead => [0.15, 0.15, 0.62],
+            ShotLook::Missile => [0.09, 0.09, 0.95],
             _ => [0.16, 0.16, 0.34],
         }
     }
