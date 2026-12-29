@@ -13,7 +13,7 @@ use bevy::{
     anti_alias::fxaa::Fxaa,
     asset::RenderAssetUsages,
     camera::{Hdr, RenderTarget, visibility::RenderLayers},
-    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver},
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     platform::collections::HashMap,
     post_process::bloom::Bloom,
@@ -32,6 +32,8 @@ pub struct Picture {
     pub bloom: f32,
     /// 0 none, 1 near and plain, 2 far and fine.
     pub shadows: u8,
+    /// Smoothed shadow edges: nine looks at the shadow map for every pixel, instead of one.
+    pub soft: bool,
     pub hdr: bool,
     /// Lamps along the course.
     pub lamps: bool,
@@ -53,6 +55,7 @@ impl Picture {
             smooth: [0, 0, 1, 2][q],
             bloom: if q > 1 { s.bloom } else { 0.0 },
             shadows: if s.shadows { [0, 1, 1, 2][q] } else { 0 },
+            soft: q >= 2,
             hdr: q > 0,
             lamps: q > 0,
             grain: q > 0,
@@ -185,7 +188,7 @@ fn draw_with(
             continue;
         }
         let mut camera = commands.entity(e);
-        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }));
+        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }, if picture.soft { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 }));
         if picture.bloom > 0.0 {
             camera.insert(Bloom { intensity: 0.16 * picture.bloom, ..Bloom::NATURAL });
         } else {
