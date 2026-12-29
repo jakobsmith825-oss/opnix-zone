@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 use oz_core::forge::{ForgeMap, file, starters::starters};
-use oz_sim::custom::Variant;
+use oz_sim::share::Creation;
 use std::{fs, io, path::PathBuf};
 
 /// Where the map being built goes by itself, so a crash or a hasty exit loses nothing.
@@ -15,7 +15,8 @@ const MOST: usize = 200;
 #[derive(Resource, Default)]
 pub struct Library {
     pub maps: Vec<Saved>,
-    pub variants: Vec<Variant>,
+    /// Custom games: the rules, and the forged map they were saved with, if any.
+    pub games: Vec<Creation>,
 }
 
 /// A map that can be opened.
@@ -84,7 +85,7 @@ impl Library {
             }
         }
         self.maps.extend(starters().into_iter().map(|map| Saved { map, from: Source::Starter }));
-        self.variants = read("variants", "rules").into_iter().filter(|(name, _)| name != LAST).filter_map(|(_, text)| Variant::from_text(&text)).collect();
+        self.games = read("variants", "rules").into_iter().filter(|(name, _)| name != LAST).filter_map(|(_, text)| Creation::from_text(&text)).filter(|c| c.game.is_some()).collect();
     }
 
     /// Is there a saved map of this name (saving would replace it)?
@@ -105,13 +106,47 @@ impl Library {
         self.refresh();
     }
 
-    pub fn save_variant(&mut self, variant: &Variant) -> io::Result<()> {
-        write("variants", &file_name(&variant.name), "rules", &variant.to_text())?;
+    pub fn save_game(&mut self, what: &Creation) -> io::Result<()> {
+        let name = what.game.as_ref().map(|g| file_name(&g.name)).ok_or_else(|| io::Error::other("no game in it"))?;
+        write("variants", &name, "rules", &what.to_text())?;
         self.refresh();
         Ok(())
     }
 
-    pub fn delete_variant(&mut self, name: &str) {
+    fn has_game(&self, name: &str) -> bool {
+        self.games.iter().filter_map(|c| c.game.as_ref()).any(|g| file_name(&g.name) == file_name(name))
+    }
+
+    /// Is exactly this saved already?
+    pub fn has(&self, what: &Creation) -> bool {
+        let text = what.to_text();
+        if what.game.is_some() {
+            self.games.iter().any(|c| c.to_text() == text)
+        } else {
+            self.maps.iter().any(|s| s.from == Source::Mine && file::write(&s.map) == text)
+        }
+    }
+
+    /// Saves something a friend made, never over anything that is here: a taken name gets a
+    /// number. A game's map goes to the maps too, to build on. Returns the name it has now.
+    pub fn keep(&mut self, what: &Creation) -> io::Result<String> {
+        let mut what = what.clone();
+        if let Some(map) = &mut what.map
+            && !self.maps.iter().any(|s| s.from != Source::LastTime && file::write(&s.map) == file::write(map))
+        {
+            map.name = free_name(&map.name, |name| self.has_map(name));
+            write("forge", &file_name(&map.name), "map", &file::write(map))?;
+        }
+        if let Some(game) = &mut what.game {
+            game.name = free_name(&game.name, |name| self.has_game(name));
+            self.save_game(&what)?;
+        } else {
+            self.refresh();
+        }
+        Ok(what.title())
+    }
+
+    pub fn delete_game(&mut self, name: &str) {
         if let Some(dir) = folder("variants") {
             let _ = fs::remove_file(dir.join(format!("{}.rules", file_name(name))));
         }
@@ -128,21 +163,44 @@ pub fn keep_last(map: &ForgeMap) {
     }
 }
 
-/// The rules last played with, for the next custom game from the main menu.
-pub fn keep_variant(variant: &Variant) {
-    if let Err(error) = write("variants", LAST, "rules", &variant.to_text()) {
+/// The game last played, and its map, for the next custom game from the main menu.
+pub fn keep_game(what: &Creation) {
+    if let Err(error) = write("variants", LAST, "rules", &what.to_text()) {
         warn!("could not keep the rules: {error}");
     }
 }
 
-pub fn last_variant() -> Option<Variant> {
+pub fn last_game() -> Option<Creation> {
     let text = fs::read_to_string(folder("variants")?.join(format!("{LAST}.rules"))).ok()?;
-    Variant::from_text(&text)
+    Creation::from_text(&text)
+}
+
+/// `name`, or with a number after it, whatever is not taken yet.
+fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    let mut out = name.to_string();
+    let mut number = 2;
+    while taken(&out) && number < 1000 {
+        let ending = format!(" {number}");
+        let room = oz_core::forge::NAME_MAX - ending.len();
+        out = name.chars().take(room).collect::<String>().trim_end().to_string() + &ending;
+        number += 1;
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_kept_takes_the_place_of_another() {
+        let taken = ["ICE FORT", "ICE FORT 2", "A NAME AS LONG AS IT"];
+        let free = |name: &str| free_name(name, |n| taken.contains(&n));
+        assert_eq!(free("MINE"), "MINE");
+        assert_eq!(free("ICE FORT"), "ICE FORT 3");
+        let long = free("A NAME AS LONG AS IT");
+        assert!(long.ends_with(" 2") && long.len() <= oz_core::forge::NAME_MAX, "{long}");
+    }
 
     #[test]
     fn no_title_leaves_the_folder() {

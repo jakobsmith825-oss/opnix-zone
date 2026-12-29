@@ -587,8 +587,8 @@ health and how it comes back, speed, jumping and gravity; what everyone fights w
 grenades, damage; and what each game has of its own (how often the hill moves, how
 fast the infected are, how strong the titan is). What you changed shows in green, and
 the line on the right says what a rule does. **SAVE THESE RULES** keeps them under a
-name; they are then listed under **YOURS**. Everything works with bots, and online:
-guests get the rules from the host and can read them.
+name; they are then listed under **YOURS**. A forged map that is picked is saved with
+them, so the whole game comes back at once. Everything works with bots, and online.
 
 Where players score for themselves, each has a colour of their own and the best five
 are listed at the top.
@@ -624,8 +624,30 @@ game: it finds places by itself.
 **PLAY THIS MAP** in the map menu takes everyone to a custom game lobby on it, and
 **FORGED MAPS** there goes back to building. Three maps come with the game: CROSSWIND,
 HIGH TIDE and RING ROAD. Maps are small text files in `opnix-zone/forge` in your
-settings folder: copy one to a friend to share it. What you were building is kept as
+settings folder. What you were building is kept as
 LAST SESSION even if you leave without saving.
+
+## Playing and sharing what you made (Iron Town)
+
+What you build alone is there when friends come: **CUSTOM GAMES**, **HOST ONLINE** starts
+on the game and map you played last, and **GAME** in any lobby lists the rest of yours.
+
+**Everyone in a lobby can pick**, not only the host: **CUSTOM GAME** (or **GAME**)
+puts the whole lobby on a game or map from your own computer. The host still starts the
+match and changes the rules, and can keep the picking too: **MATCH SETTINGS**, **WHO
+PICKS**.
+
+**MORE** beside any game or map:
+
+* **PLAY THIS WITH EVERYONE HERE**.
+* **SEND IT TO EVERYONE HERE**: it appears under **SENT BY FRIENDS** for all of them, and
+  for whoever joins later. This works while building together too.
+* **COPY IT AS A CODE**: text to paste into any chat, with nobody online. Your friend
+  copies it and presses **PASTE A CODE**.
+* **KEEP IT**: a copy of a friend's is yours to play and change. It never replaces one of
+  your own; a name that is taken gets a number.
+
+**KEEP OR SHARE WHAT IS PICKED** does the same with whatever the lobby is about to play.
 
 ## Textures
 

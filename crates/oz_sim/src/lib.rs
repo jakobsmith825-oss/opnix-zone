@@ -24,6 +24,7 @@
 //! * [`zombies`] - the horde mode: rounds of husks, points, perks, doors, downs and revives.
 //! * [`custom`] - custom games: twelve games, every rule on a dial, pads on forged maps.
 //! * [`forge`] - building maps together, live, flying or on foot.
+//! * [`share`] - giving custom games and maps to each other, in a lobby or as text.
 //! * [`extraction`] - loot a neon city and get out by helicopter, round after round.
 //!
 //! A game mode is "a catalog + rules + a director plugin" (see `games/iron_town`).
@@ -51,6 +52,7 @@ mod profile;
 pub mod replay;
 pub mod revival;
 pub mod session;
+pub mod share;
 pub mod spawning;
 pub mod state;
 pub mod structures;
@@ -132,6 +134,7 @@ impl Plugin for SimPlugin {
             .add_message::<state::FxEvent>()
             .add_message::<state::CommandEvent>()
             .add_message::<combat::Hit>()
+            .add_message::<share::Gift>()
             .add_message::<breakables::Trace>()
             .add_message::<combat::Burst>()
             .add_message::<fire::Ignition>()
@@ -155,6 +158,8 @@ impl Plugin for SimPlugin {
             .add_systems(Update, breakables::sync_breakables.run_if(in_state(Active)))
             .add_systems(Update, (session::choose_local_role, versus::run_versus, custom::play::seat_players, versus::fill_teams, custom::play::run_games.run_if(custom::play::custom), session::relaunch, objective::run_objectives.run_if(objective::objective_mode)).chain().in_set(SimSet::Orders).after(orders::process_commands).run_if(versus::versus))
             .add_systems(Update, (custom::play::read_law, custom::pads::read_pads, forge::follow_changes.run_if(resource_exists::<forge::Forged>)).chain().after(SimSet::Receive).before(player::move_players).run_if(in_state(Active)))
+            .add_systems(Update, share::hand_round.in_set(SimSet::Orders).after(orders::process_commands).run_if(authority).run_if(in_state(Active)))
+            .add_systems(Update, share::take_gifts.after(SimSet::Receive))
             .add_systems(Update, forge::run_forge.in_set(SimSet::Orders).after(orders::process_commands).run_if(resource_exists::<forge::Forged>))
             .add_systems(Update, forge::send_changes.in_set(SimSet::Send).before(net::host_send).run_if(in_state(Active)).run_if(resource_exists::<forge::Forged>))
             .add_systems(Update, custom::pads::hear_pads.in_set(SimSet::Logic).before(weapons::fire_weapons))
