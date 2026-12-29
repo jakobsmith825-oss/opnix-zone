@@ -4,6 +4,7 @@
 pub mod build;
 pub mod doll;
 pub mod far;
+pub mod feat;
 pub mod foe;
 pub mod game;
 pub mod held;

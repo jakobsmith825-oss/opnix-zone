@@ -10,7 +10,7 @@ use crate::{
     sim::{
         Snd,
         Fx,
-        map::{AROUND, CELL, Floor, Prop, Tile, toward, turn},
+        map::{AROUND, CELL, Floor, Placed, Prop, Tile, toward, turn},
         town,
     },
 };
@@ -41,7 +41,7 @@ pub struct Stage {
     was: Vec<Tile>,
     now: Vec<Tile>,
     squares: HashMap<(i32, i32), Vec<Entity>>,
-    props: Vec<(Entity, bool)>,
+    props: Vec<Stood>,
     doors: Vec<(Entity, IVec2, Tile)>,
     all: Vec<Entity>,
     pub lamps: Vec<Lamp>,
@@ -57,6 +57,28 @@ pub struct Stage {
     leaf: Option<Leaves>,
     water: Option<Handle<StandardMaterial>>,
     pub built: bool,
+}
+
+/// A prop that has been stood on the floor, and what it was when it was.
+struct Stood {
+    prop: Prop,
+    at: Vec2,
+    root: Entity,
+    /// The part of it that moves, or the root again.
+    handle: Entity,
+    used: bool,
+}
+
+/// Which of those that stand already each prop of the floor is; none for what is new. Things come
+/// and go while one is on a floor: a chest is conjured up, something is put down, a door in the
+/// air opens and shuts.
+fn who_stands(standing: &[(Prop, Vec2)], wanted: &[Placed]) -> Vec<Option<usize>> {
+    let mut taken = vec![false; standing.len()];
+    wanted.iter().map(|p| {
+        let i = (0..standing.len()).find(|i| !taken[*i] && standing[*i] == (p.prop, p.at))?;
+        taken[i] = true;
+        Some(i)
+    }).collect()
 }
 
 #[derive(Clone)]
@@ -199,7 +221,7 @@ impl Shaper<'_> {
             mesh.corner(p[i], n, paint, t[i]);
         }
     }
-    fn model(&mut self, m: &BlockModel, at: Transform) {
+    pub(super) fn model(&mut self, m: &BlockModel, at: Transform) {
         self.art.add_model(&mut self.lit, &mut self.glow, m, at);
     }
 }
@@ -303,7 +325,17 @@ fn draw_square(s: &mut Shaper, water: &mut MeshBuilder, floor: &Floor, was: &[Ti
                 }
             }
             if st.ceiling {
-                let q = corners(st.high);
+                let up = super::hall::dome(floor, c);
+                let q = corners(st.high + up);
+                if up > 0.0 {
+                    for way in AROUND.iter().filter(|w| super::hall::dome(floor, c + **w) == 0.0) {
+                        let out = way.as_vec2();
+                        let along = Vec2::new(-out.y, out.x) * CELL / 2.0;
+                        let mid = low + CELL / 2.0 + out * CELL / 2.0;
+                        let (a, b) = (mid - along, mid + along);
+                        s.quad([v3(a, st.high), v3(b, st.high), v3(b, st.high + up), v3(a, st.high + up)], st.walls, [0.9, 0.9, 0.45, 0.45]);
+                    }
+                }
                 // In as many pieces as the walls under it, so that they meet all the way along.
                 let n = split(st).0;
                 let part = |i: i32, j: i32| {
@@ -818,7 +850,7 @@ fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     mut commands: Commands, play: Res<Play>, skin: Res<super::actors::Flesh>, mut stage: ResMut<Stage>, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
-    mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>, mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>, mut works: ResMut<super::lod::Works>,
+    mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>, mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>, mut works: ResMut<super::lod::Works>, mut people: Query<&mut Someone>,
 ) {
     let Some(floor) = play.floor() else { return };
     let enter = play.fx.contains(&Fx::Enter) || !stage.built;
@@ -846,7 +878,7 @@ pub fn build(
         (stage.props, stage.doors, stage.lamps) = (Vec::new(), Vec::new(), Vec::new());
         stage.was.clone_from(&floor.tiles);
         stage.now.clear();
-        put_props(&mut commands, stage, floor, &st, &art, &mut meshes, &play, &skin, &mut bones);
+        put_props(&mut commands, stage, floor, &st, &mut Makes { art: &art, meshes: &mut meshes, play: &play, skin: &skin, bones: &mut bones });
         let props = began.elapsed();
         put_doors(&mut commands, stage, floor, &art);
         dress(&mut commands, stage, floor, &st, &art, &mut meshes, &skin);
@@ -940,6 +972,16 @@ pub fn build(
         stage.now.clone_from(&floor.tiles);
     }
     if enter {
+        if floor.hall.is_some() && let Some(lord) = play.game.as_ref().and_then(|g| g.foes.iter().find(|f| f.kind.is_lord()).map(|f| f.kind)).or(Some(REGIONS[floor.region].lord)) {
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), firm: None, glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
+            super::hall::dress(&mut s, floor, st.high, st.ceiling);
+            for part in (!s.lit.is_empty()).then(|| s.lit.build_parts()).into_iter().flatten() {
+                stage.all.push(commands.spawn((Mesh3d(meshes.add(part)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AtMost(3))).id());
+            }
+            if st.ceiling {
+                stage.lamps.extend(super::hall::high_lamp(floor, st.high, crate::data::lords::entrance(lord)));
+            }
+        }
         info!("floor {} built in {:?}", floor.number, began.elapsed());
     }
     // Doors and lids go where the rules say they are.
@@ -952,11 +994,30 @@ pub fn build(
             v.set_if_neq(if felt && !open { Visibility::Inherited } else { Visibility::Hidden });
         }
     }
-    if stage.props.len() != floor.props.len() {
-        return;
+    // What was not there when one came in is stood there now, and what is gone is taken away.
+    let same = stage.props.len() == floor.props.len() && stage.props.iter().zip(&floor.props).all(|(s, p)| (s.prop, s.at) == (p.prop, p.at));
+    if !same {
+        let whose = who_stands(&stage.props.iter().map(|s| (s.prop, s.at)).collect::<Vec<_>>(), &floor.props);
+        let mut old: Vec<Option<Stood>> = std::mem::take(&mut stage.props).into_iter().map(Some).collect();
+        for (i, (p, was)) in floor.props.iter().zip(whose).enumerate() {
+            let stood = match was.and_then(|k| old[k].take()) {
+                Some(stood) => {
+                    if let Ok(mut who) = people.get_mut(stood.root) {
+                        who.prop = i;
+                    }
+                    stood
+                }
+                None => put_prop(&mut commands, stage, floor, &st, (i, p), &mut Makes { art: &art, meshes: &mut meshes, play: &play, skin: &skin, bones: &mut bones }),
+            };
+            stage.props.push(stood);
+        }
+        for gone in old.into_iter().flatten() {
+            stage.all.retain(|e| *e != gone.root);
+            commands.entity(gone.root).despawn();
+        }
     }
     let given = play.game.as_ref().is_some_and(|g| g.has_been_given());
-    for ((e, used), p) in stage.props.iter_mut().zip(&floor.props) {
+    for (Stood { handle: e, used, .. }, p) in stage.props.iter_mut().zip(&floor.props) {
         if p.prop == Prop::Watcher && let Ok(mut h) = hinges.get_mut(*e) {
             // The short way round to where it is to look.
             let to = h.on + short_way(p.yaw - h.on);
@@ -988,7 +1049,7 @@ pub fn build(
     for fx in &play.fx {
         let Fx::Sound(Snd::LowBell | Snd::MidBell | Snd::HighBell, Some(at)) = fx else { continue };
         let near = stage.props.iter().zip(&floor.props).find(|(_, p)| matches!(p.prop, Prop::Chime(_)) && p.at.distance(*at) < 0.5);
-        if let Some(((e, _), _)) = near && let Ok(mut r) = rung.get_mut(*e) {
+        if let Some((stood, _)) = near && let Ok(mut r) = rung.get_mut(stood.handle) {
             r.0 = 6.0;
         }
     }
@@ -1033,97 +1094,113 @@ fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Ar
     }
 }
 
-fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh, bones: &mut Assets<SkinnedMeshInverseBindposes>) {
-    let region = &REGIONS[floor.region];
-    let warm = if st.town { [1.0, 0.60, 0.26] } else { region.lamp };
+/// What props are made with.
+struct Makes<'a> {
+    art: &'a Art,
+    meshes: &'a mut Assets<Mesh>,
+    play: &'a Play,
+    skin: &'a super::actors::Flesh,
+    bones: &'a mut Assets<SkinnedMeshInverseBindposes>,
+}
+
+fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, with: &mut Makes) {
     // Whoever is new here is sculpted all at once, one to a thread.
     let new: Vec<_> = floor.props.iter().filter_map(|p| match p.prop { Prop::Person(w) if !stage.folk.contains_key(&w) => Some(w), _ => None }).collect();
     super::beings::gather(&new);
     for (i, p) in floor.props.iter().enumerate() {
-        let wet = if floor.tile_at(p.at) == Tile::Water { -0.30 } else { 0.0 };
-        let at = v3(p.at, wet);
-        let turn = Quat::from_rotation_y(p.yaw);
-        let mut lamp = |up: f32, color, power, reach| stage.lamps.push(Lamp { at: at + Vec3::Y * up, color, power, reach });
-        match p.prop {
-            // Nobody fills all of them any more.
-            Prop::Lamp if st.town => if i % 5 != 3 { lamp(2.7, warm, if i % 4 == 1 { 0.55 } else { 0.85 }, 12.0) },
-            Prop::Lamp => lamp(1.7, warm, 1.0, 11.0),
-            Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
-            Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
-            Prop::Down | Prop::Aside(_) | Prop::Up => {
-                // One lamp over it, and one that is where it goes: cold below, warm above.
-                let color = match p.prop {
-                    Prop::Aside(k) => REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp,
-                    Prop::Up => [1.0, 0.66, 0.32],
-                    _ => [0.45, 0.80, 0.92],
-                };
-                let mut put = |x: f32, y: f32, z: f32, power, reach| stage.lamps.push(Lamp { at: at + turn * Vec3::new(x, y, z), color, power, reach });
-                if p.prop == Prop::Up {
-                    put(0.0, 1.5, -1.7, 0.45, 6.5);
-                    put(0.0, 4.4, 0.7, 0.4, 4.0);
-                } else {
-                    put(0.0, 1.5, 0.6, 0.5, 7.0);
-                    put(0.0, -1.5, 0.4, 0.6, 4.0);
-                }
-            }
-            Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
-            Prop::Hand => lamp(1.1, [0.80, 0.78, 1.0], 0.5, 6.0),
-            Prop::Mouth(_) => lamp(0.9, [0.62, 0.50, 1.0], 0.45, 6.0),
-            Prop::Leaf(_) => lamp(0.3, [0.85, 0.95, 0.75], 0.10, 2.6),
-            Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
-            Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
-            Prop::Bed | Prop::SmallBed => lamp(1.1, [1.0, 0.65, 0.3], 0.5, 6.0),
-            _ => {}
-        }
-        if let Prop::Person(who) = p.prop {
-            let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
-            let body = if who == crate::data::story::Who::Wren { crate::data::foes::Body::Child } else { crate::data::foes::Body::Man };
-            let hide = stage.folk.entry(who).or_insert_with(|| hide(&super::beings::someone(who), body, meshes, bones));
-            let (doll, scale) = (Puppet::new(commands, hide, &skin.0, art), hide.scale);
-            let root = doll.root;
-            commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
-            stage.all.push(root);
-            stage.props.push((root, p.used));
-            continue;
-        }
-        // Each kind of thing is sculpted once, however many of it there are.
-        let relic = stage.relics.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match super::relics::relic(p.prop, st.town, floor.region) {
-            Some((still, moving)) => Relic { still: still.bake(meshes), moving: moving.map(|(at, m)| (at, m.bake(meshes))), cast: true },
-            None => {
-                let thing = models::prop(p.prop, st.town);
-                Relic { still: art.bake(&thing.model, meshes), moving: thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes))), cast: false }
-            }
-        }).clone();
-        let Relic { still, moving, cast } = relic;
-        let root = commands.spawn(Transform::from_translation(at).with_rotation(turn)).id();
-        if cast { skin.spawn(commands, root, &still, art) } else { art.spawn(commands, root, &still) }
-        stage.all.push(root);
-        let mut handle = root;
-        if let Some((joint, model)) = moving {
-            let e = commands.spawn(Transform::from_translation(joint)).id();
-            if cast { skin.spawn(commands, e, &model, art) } else { art.spawn(commands, e, &model) }
-            commands.entity(root).add_child(e);
-            let hinge = |turn: f32| Hinge { axis: Vec3::X, turn, slide: Vec3::ZERO, base: joint, on: f32::from(u8::from(p.used)), to: f32::from(u8::from(p.used)), speed: 6.0 };
-            match p.prop {
-                Prop::Chest { .. } | Prop::Casket(_) => { commands.entity(e).insert(hinge(1.9)); }
-                // The flame waits under the floor.
-                Prop::Taper => { commands.entity(e).insert(Hinge { slide: Vec3::Y * 3.0, speed: 30.0, ..hinge(0.0) }); }
-                Prop::Lever => { commands.entity(e).insert(hinge(1.5)); }
-                _ => { commands.entity(e).insert(Rung(0.0)); }
-            }
-            handle = e;
-        }
-        if matches!(p.prop, Prop::Key | Prop::Quest(_)) {
-            commands.entity(root).insert(Spins);
-        }
-        if p.used && goes(p.prop) {
-            commands.entity(root).insert(Visibility::Hidden);
-        }
-        if p.prop == Prop::Watcher {
-            commands.entity(root).insert(Hinge { axis: Vec3::Y, turn: 1.0, slide: Vec3::ZERO, base: at, on: p.yaw, to: p.yaw, speed: 5.0 });
-        }
-        stage.props.push((handle, p.used));
+        let stood = put_prop(commands, stage, floor, st, (i, p), with);
+        stage.props.push(stood);
     }
+}
+
+/// Stands one prop where it is to be: which of the floor's it is, and what.
+fn put_prop(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, (i, p): (usize, &Placed), with: &mut Makes) -> Stood {
+    let Makes { art, meshes, play, skin, bones } = with;
+    let (art, play, skin) = (*art, *play, *skin);
+    let region = &REGIONS[floor.region];
+    let warm = if st.town { [1.0, 0.60, 0.26] } else { region.lamp };
+    let wet = if floor.tile_at(p.at) == Tile::Water { -0.30 } else { 0.0 };
+    let at = v3(p.at, wet);
+    let turn = Quat::from_rotation_y(p.yaw);
+    let mut lamp = |up: f32, color, power, reach| stage.lamps.push(Lamp { at: at + Vec3::Y * up, color, power, reach });
+    match p.prop {
+        // Nobody fills all of them any more.
+        Prop::Lamp if st.town => if i % 5 != 3 { lamp(2.7, warm, if i % 4 == 1 { 0.55 } else { 0.85 }, 12.0) },
+        Prop::Lamp => lamp(1.7, warm, 1.0, 11.0),
+        Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
+        Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
+        Prop::Down | Prop::Aside(_) | Prop::Up => {
+            // One lamp over it, and one that is where it goes: cold below, warm above.
+            let color = match p.prop {
+                Prop::Aside(k) => REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp,
+                Prop::Up => [1.0, 0.66, 0.32],
+                _ => [0.45, 0.80, 0.92],
+            };
+            let mut put = |x: f32, y: f32, z: f32, power, reach| stage.lamps.push(Lamp { at: at + turn * Vec3::new(x, y, z), color, power, reach });
+            if p.prop == Prop::Up {
+                put(0.0, 1.5, -1.7, 0.45, 6.5);
+                put(0.0, 4.4, 0.7, 0.4, 4.0);
+            } else {
+                put(0.0, 1.5, 0.6, 0.5, 7.0);
+                put(0.0, -1.5, 0.4, 0.6, 4.0);
+            }
+        }
+        Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
+        Prop::Hand => lamp(1.1, [0.80, 0.78, 1.0], 0.5, 6.0),
+        Prop::Mouth(_) => lamp(0.9, [0.62, 0.50, 1.0], 0.45, 6.0),
+        Prop::Leaf(_) => lamp(0.3, [0.85, 0.95, 0.75], 0.10, 2.6),
+        Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
+        Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),
+        Prop::Bed | Prop::SmallBed => lamp(1.1, [1.0, 0.65, 0.3], 0.5, 6.0),
+        _ => {}
+    }
+    if let Prop::Person(who) = p.prop {
+        let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
+        let body = if who == crate::data::story::Who::Wren { crate::data::foes::Body::Child } else { crate::data::foes::Body::Man };
+        let hide = stage.folk.entry(who).or_insert_with(|| hide(&super::beings::someone(who), body, meshes, bones));
+        let (doll, scale) = (Puppet::new(commands, hide, &skin.0, art), hide.scale);
+        let root = doll.root;
+        commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
+        stage.all.push(root);
+        return Stood { prop: p.prop, at: p.at, root, handle: root, used: p.used };
+    }
+    // Each kind of thing is sculpted once, however many of it there are.
+    let relic = stage.relics.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match super::relics::relic(p.prop, st.town, floor.region) {
+        Some((still, moving)) => Relic { still: still.bake(meshes), moving: moving.map(|(at, m)| (at, m.bake(meshes))), cast: true },
+        None => {
+            let thing = models::prop(p.prop, st.town);
+            Relic { still: art.bake(&thing.model, meshes), moving: thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes))), cast: false }
+        }
+    }).clone();
+    let Relic { still, moving, cast } = relic;
+    let root = commands.spawn(Transform::from_translation(at).with_rotation(turn)).id();
+    if cast { skin.spawn(commands, root, &still, art) } else { art.spawn(commands, root, &still) }
+    stage.all.push(root);
+    let mut handle = root;
+    if let Some((joint, model)) = moving {
+        let e = commands.spawn(Transform::from_translation(joint)).id();
+        if cast { skin.spawn(commands, e, &model, art) } else { art.spawn(commands, e, &model) }
+        commands.entity(root).add_child(e);
+        let hinge = |turn: f32| Hinge { axis: Vec3::X, turn, slide: Vec3::ZERO, base: joint, on: f32::from(u8::from(p.used)), to: f32::from(u8::from(p.used)), speed: 6.0 };
+        match p.prop {
+            Prop::Chest { .. } | Prop::Casket(_) => { commands.entity(e).insert(hinge(1.9)); }
+            // The flame waits under the floor.
+            Prop::Taper => { commands.entity(e).insert(Hinge { slide: Vec3::Y * 3.0, speed: 30.0, ..hinge(0.0) }); }
+            Prop::Lever => { commands.entity(e).insert(hinge(1.5)); }
+            _ => { commands.entity(e).insert(Rung(0.0)); }
+        }
+        handle = e;
+    }
+    if matches!(p.prop, Prop::Key | Prop::Quest(_)) {
+        commands.entity(root).insert(Spins);
+    }
+    if p.used && goes(p.prop) {
+        commands.entity(root).insert(Visibility::Hidden);
+    }
+    if p.prop == Prop::Watcher {
+        commands.entity(root).insert(Hinge { axis: Vec3::Y, turn: 1.0, slide: Vec3::ZERO, base: at, on: p.yaw, to: p.yaw, speed: 5.0 });
+    }
+    Stood { prop: p.prop, at: p.at, root, handle, used: p.used }
 }
 
 /// The dead, and what has been done with them, along the walls and overhead.
@@ -1351,7 +1428,7 @@ pub fn set_up(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mate
 
 /// How high it is under the roof here.
 pub(super) fn high(floor: &Floor) -> f32 {
-    if floor.number == 0 { 7.5 } else { style(floor).high }
+    if floor.number == 0 { 7.5 } else { let st = style(floor); st.high + if st.ceiling && floor.hall.is_some() { super::hall::DOME } else { 0.0 } }
 }
 
 /// Whether this is one of the lamps that are nearly done.
@@ -1442,5 +1519,23 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
             s.lod_min_clamp = 1.0;
             (s.mag_filter, s.min_filter, s.mipmap_filter) = (bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest, bevy::image::ImageFilterMode::Nearest);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_comes_to_a_floor_is_stood_there_and_the_rest_is_left_as_it_was() {
+        let put = |prop, x: f32| Placed { prop, at: Vec2::new(x, 0.0), yaw: 0.0, used: false };
+        let (urn, lever, chest) = (put(Prop::Urn, 1.0), put(Prop::Lever, 2.0), put(Prop::Chest { rich: true }, 3.0));
+        let standing = [(urn.prop, urn.at), (lever.prop, lever.at)];
+        // The chest nobody saw: conjured up while one was on the floor.
+        assert_eq!(who_stands(&standing, &[urn, lever, chest]), [Some(0), Some(1), None]);
+        // One that is gone takes nothing else with it.
+        assert_eq!(who_stands(&standing, &[lever]), [Some(1)]);
+        // Two of a kind on one spot are two.
+        assert_eq!(who_stands(&standing, &[urn, urn]), [Some(0), None]);
     }
 }

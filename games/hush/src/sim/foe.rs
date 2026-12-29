@@ -6,7 +6,7 @@ use super::{
     far::Land,
     game::{Field, Fx, Game, Loot, Snd},
     hero::{Hit, Taken, WIDE},
-    map::{Floor, Tile, ahead, toward, turn},
+    map::{Floor, Prop, Tile, ahead, toward, turn},
     save::{usual_harm, usual_life},
 };
 use crate::data::{
@@ -14,7 +14,7 @@ use crate::data::{
     depths,
     foes::{Able, Kind, Missile, Move, Omen},
     gear::Use,
-    lords,
+    lords::{self, Feat},
     perks::Perk,
     regions,
 };
@@ -39,6 +39,8 @@ pub enum State {
     Dead { t: f32 },
     /// Making something of itself, to be looked at: seconds in, and in all.
     Show { act: Act, t: f32, long: f32 },
+    /// In the middle of what it does before everybody: seconds in, and in all.
+    Feat { feat: Feat, t: f32, long: f32 },
 }
 
 /// Why it is making something of itself.
@@ -69,6 +71,13 @@ const QUARREL_REST: f32 = 0.7;
 const GREAT_LIFE: f32 = 2.3;
 const GREAT_HARM: f32 = 1.15;
 const QUARREL_BITE: f32 = 0.10;
+/// The same of a guardian, over what its table says.
+const LORD_LIFE: f32 = 1.08;
+const LORD_HARM: f32 = 1.1;
+/// How much of its usual openings a guardian leaves in each part of its fight, and the least
+/// seconds between the end of one string of blows and the next.
+const LORD_OPEN: [f32; 3] = [1.0, 0.9, 0.78];
+const LORD_PATIENCE: [f32; 3] = [0.35, 0.28, 0.18];
 const ALLY_BITE: f32 = 0.16;
 
 /// What the old ones are called, before what they are.
@@ -128,6 +137,9 @@ pub struct Foe {
     pub(super) ended: Option<(bool, bool)>,
     /// Blows it has landed and had no answer to.
     pub(super) smug: u8,
+    /// Seconds until a guardian does the next of its feats, and how many it has in this part.
+    pub(super) feat_wait: f32,
+    pub(super) feats: usize,
     circle: f32,
     lost: f32,
     tick: f32,
@@ -143,13 +155,13 @@ fn hardened(level: f32) -> f32 {
 impl Foe {
     pub fn new(id: u32, kind: Kind, at: Vec2, yaw: f32, level: f32) -> Self {
         let f = kind.facts();
-        // A guardian grows a little less by the level: its fight is long already.
-        let max = f.hits * usual_harm(level) * hardened(level) * if kind.is_lord() { 0.92 } else { 1.0 };
+        let max = f.hits * usual_harm(level) * hardened(level) * if kind.is_lord() { LORD_LIFE } else { 1.0 };
+        let bite = f.bite * if kind.is_lord() { LORD_HARM } else { 1.0 };
         Self {
-            id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
+            id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
             fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, quarrel: None, ally: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
-            smug: 0, circle: if id.is_multiple_of(2) { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
+            smug: 0, feat_wait: lords::FIRST_FEAT, feats: 0, circle: if id.is_multiple_of(2) { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
 
@@ -158,7 +170,7 @@ impl Foe {
     }
     /// Can be hit and bumped into.
     pub fn solid(&self) -> bool {
-        !matches!(self.state, State::Dead { .. } | State::Under { .. } | State::Rise { .. })
+        !matches!(self.state, State::Dead { .. } | State::Under { .. } | State::Rise { .. }) && !self.airborne()
     }
     /// Somebody has hurt it: it has no other quarrel now.
     pub(super) fn stirred_up(&mut self) {
@@ -289,7 +301,7 @@ impl Game {
         let hero = self.body.at;
         let rolling = matches!(self.body.now, super::hero::Do::Dodge { .. });
         let foe = &mut self.foes[i];
-        let mut dt = dt;
+        let (whole, mut dt) = (dt, dt);
         foe.dared.1 = (foe.dared.1 - dt).max(0.0);
         if foe.slow.1 > 0.0 {
             foe.slow.1 -= dt;
@@ -300,6 +312,7 @@ impl Game {
         }
         foe.struck += dt;
         foe.wait -= dt;
+        foe.feat_wait -= dt;
         foe.blink -= dt;
         foe.fence -= dt;
         foe.stance_wait += dt;
@@ -320,7 +333,7 @@ impl Game {
             State::Idle => self.foe_idles(i, dt),
             State::Hunt => self.foe_hunts(i, dt),
             State::Wind { mv, blow, t, long } => {
-                let open = self.menace().open;
+                let open = self.menace().open * if self.foes[i].kind.is_lord() { LORD_OPEN[self.foes[i].part.min(2)] } else { 1.0 };
                 let foe = &mut self.foes[i];
                 let t = t + dt;
                 foe.state = State::Wind { mv, blow, t, long };
@@ -372,7 +385,7 @@ impl Game {
                         foe.toll = 0.0;
                     }
                     foe.state = State::Hunt;
-                    foe.wait = foe.wait.max(if foe.kind.is_lord() { 0.35 } else { 0.55 } * patience);
+                    foe.wait = foe.wait.max(if foe.kind.is_lord() { LORD_PATIENCE[foe.part.min(2)] } else { 0.55 } * patience);
                     if resting {
                         self.after_blows(i);
                     }
@@ -409,6 +422,8 @@ impl Game {
                 }
             }
             State::Show { act, t, long } => self.foe_shows(i, act, (t, t + dt, long), dt),
+            // What it has marked comes down when it said it would, whatever has slowed it.
+            State::Feat { feat, t, long } => self.feat_step(i, feat, (t, t + whole, long)),
             State::Dead { t } => {
                 self.foes[i].state = State::Dead { t: t + dt };
                 if self.foes[i].kind.is_lord() && (t..t + dt).contains(&lords::BURST) {
@@ -639,6 +654,7 @@ impl Game {
             self.met.push(kind);
         }
         self.foes[i].wake();
+        self.foes[i].feat_wait = lords::FIRST_FEAT + if met { lords::MET } else { lords::ENTRANCE };
         self.foes[i].state = State::Show { act: Act::Entrance, t: 0.0, long: if met { lords::MET } else { lords::ENTRANCE } };
         self.lord = Some(id);
         self.everyone(|g| g.body.lock = Some(id));
@@ -649,6 +665,10 @@ impl Game {
     fn foe_shows(&mut self, i: usize, act: Act, (was, t, long): (f32, f32, f32), dt: f32) {
         let hero = self.body.at;
         let entrance = lords::entrance(self.foes[i].kind);
+        let shout = long - lords::SHOUT;
+        if act == Act::Entrance {
+            self.light_the_hall(was / shout, t / shout);
+        }
         let foe = &mut self.foes[i];
         foe.state = State::Show { act, t, long };
         foe.pace = Vec2::ZERO;
@@ -658,7 +678,6 @@ impl Game {
         if act != Act::Entrance || t > long * 0.12 {
             foe.yaw += turn(foe.yaw, toward(to)).clamp(-most, most);
         }
-        let shout = long - lords::SHOUT;
         if let Some(e) = entrance.filter(|_| act == Act::Entrance) {
             let walking = long * 0.30..shout;
             if walking.contains(&t) && to.length() > AT_ARMS_LENGTH && e.walks > 0.0 {
@@ -680,10 +699,61 @@ impl Game {
                 });
             }
         }
+        if act == Act::Turn && (was..t).contains(&lords::TURN_BREAKS) {
+            self.lord_breaks_out(i);
+        }
         if t >= long {
             let foe = &mut self.foes[i];
             foe.state = State::Hunt;
             foe.wait = foe.wait.max(CATCH_BREATH);
+        }
+    }
+
+    /// The bowls in its hall take fire two by two, from the door to the back of it, as it gets up.
+    fn light_the_hall(&mut self, was: f32, now: f32) {
+        /// The part of an entrance in which they do.
+        const LIT: std::ops::Range<f32> = 0.10..0.88;
+        let Some((middle, gate)) = self.floor.hall else { return };
+        let way = (middle - Floor::middle(gate)).normalize_or(Vec2::Y);
+        let mut bowls: Vec<(i32, usize)> = (0..self.floor.props.len()).filter(|n| self.floor.props[*n].prop == Prop::Brazier).map(|n| ((self.floor.props[n].at.dot(way) * 2.0).round() as i32, n)).collect();
+        bowls.sort_unstable();
+        let mut rows: Vec<i32> = bowls.iter().map(|b| b.0).collect();
+        rows.dedup();
+        for (row, n) in bowls {
+            let k = rows.iter().position(|r| *r == row).unwrap_or(0) as f32 / rows.len().max(1) as f32;
+            let when = LIT.start + (LIT.end - LIT.start) * k;
+            if now < when || self.floor.props[n].used {
+                continue;
+            }
+            self.floor.props[n].used = true;
+            let at = self.floor.props[n].at;
+            if was <= when {
+                self.sound_at(Snd::Fire, at);
+                self.fx.push(Fx::Chips { at, high: 1.5, element: Element::Fire, many: 12, from: Vec2::ZERO });
+            }
+        }
+    }
+
+    /// It has become the next thing it is, and the room is told.
+    fn lord_breaks_out(&mut self, i: usize) {
+        let (at, high, kind) = (self.foes[i].at, self.foes[i].tall() * 0.6, self.foes[i].kind);
+        let element = lords::entrance(kind).map_or(Element::Light, lords::Entrance::element);
+        self.sound_at(Snd::LordPart, at);
+        for radius in [4.0, 8.0, 13.0] {
+            self.fx.push(Fx::Wave { at, radius, element });
+        }
+        self.fx.push(Fx::Chips { at, high, element, many: 70, from: Vec2::ZERO });
+        self.everyone(|g| {
+            g.fx.push(Fx::Shake(1.2));
+            g.fx.push(Fx::Rumble(1.0, 1.0, 0.6));
+        });
+    }
+
+    /// Somebody would rather get on with it: what is being shown is brought to the point, as a
+    /// blow would.
+    pub fn hurry_on(&mut self) {
+        if let Some(i) = self.lord.and_then(|id| self.foes.iter().position(|f| f.id == id)) {
+            self.foes[i].hurried();
         }
     }
 
@@ -756,6 +826,9 @@ impl Game {
             return;
         }
 
+        if kind.is_lord() && self.foes[i].feat_wait <= 0.0 && self.foes[i].wait <= 0.0 && sees && gap < super::feat::SEEN_FROM {
+            return self.begin_feat(i);
+        }
         let moves = kind.moves(self.foes[i].part);
         let mv = moves[self.foes[i].next % moves.len()];
         let throws = mv.omen == Omen::Dart;
@@ -1170,6 +1243,7 @@ impl Game {
             self.foes[i].state = State::Reel { t: YIELDS };
             (self.foes[i].burn, self.foes[i].bleed) = (0.0, 0.0);
             self.shots.clear();
+            self.perils.clear();
             self.lord_yields(kind);
             return;
         }
@@ -1316,7 +1390,7 @@ impl Game {
                     x if x > 0.34 => 1,
                     _ => 2,
                 };
-                if part > self.foes[i].part && !matches!(self.foes[i].state, State::Reel { .. } | State::Dead { .. } | State::Show { act: Act::Entrance, .. }) {
+                if part > self.foes[i].part && !matches!(self.foes[i].state, State::Reel { .. } | State::Dead { .. } | State::Show { act: Act::Entrance, .. }) && !self.foes[i].airborne() {
                     self.lord_turns(i, part);
                 }
             }
@@ -1329,7 +1403,10 @@ impl Game {
         (foe.part, foe.next, foe.state, foe.wait) = (part, 0, State::Show { act: Act::Turn, t: 0.0, long: lords::TURN }, 0.5);
         foe.cracked = false;
         foe.stance = foe.sturdy();
-        self.sound_at(Snd::LordPart, at);
+        // The first thing the new one does is show what it has.
+        (foe.feat_wait, foe.feats) = (lords::TURN + lords::FEAT_AFTER_TURN, 0);
+        self.perils.clear();
+        self.sound_at(Snd::Gather, at);
         self.fx.push(Fx::Wave { at, radius: 7.0, element: kind.facts().weak });
         self.fx.push(Fx::Shake(0.8));
         if let Some(e) = lords::entrance(kind) {

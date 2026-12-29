@@ -41,7 +41,7 @@ fn opens(tab: Tab) -> impl Fn(&Seen) -> bool {
     move |s| s.book == Some(tab)
 }
 
-const LESSONS: [Lesson; 23] = [
+const LESSONS: [Lesson; 24] = [
     Lesson { title: "WALK", text: "{walk} TO WALK, {look} TO LOOK.", when: |_, _| true, done: |g, s| g.body.walked > s.from + 5.0 && s.turned > 0.4 },
     Lesson { title: "GET SOMEBODY UP", text: "STAND BY THEM AND HOLD {act}.", when: |g, _| g.others.iter().any(|o| o.down.is_some()), done: |g, _| g.others.iter().all(|o| o.down.is_none()) },
     Lesson { title: "DODGE", text: "THE MARK OVER ITS HEAD CLOSES AS THE BLOW COMES. {dodge} JUST BEFORE IT SHUTS.", when: |g, _| coming(g), done: |g, _| matches!(g.body.now, Do::Dodge { .. }) },
@@ -65,6 +65,7 @@ const LESSONS: [Lesson; 23] = [
     Lesson { title: "YOUR ART", text: "IT IS FULL. {art}: THE ONE GREAT THING YOUR CALLING CAN DO.", when: |g, _| g.art_ready() && fight(g, 9.0), done: |g, _| matches!(g.body.now, Do::Art { .. }) },
     Lesson { title: "FORGOT SOMETHING?", text: "{pause}, HOW TO PLAY. EVERYTHING IS WRITTEN DOWN THERE.", when: |g, _| g.body.walked > 160.0 && !fight(g, 15.0), done: |g, _| g.paused() },
     Lesson { title: "A HAND, HOLDING THINGS", text: "NEAR WHERE YOU COME IN, ONE COMES UP OUT OF THE STONE. TAKE ONE OF THE THREE: IT LASTS UNTIL YOU GO DOWN AFRESH.", when: |g, _| hand(g), done: |g, _| g.has_been_given() },
+    Lesson { title: "IT SHOWS YOU WHERE", text: "STEP OUT OF WHAT IS LIT ON THE FLOOR BEFORE IT FILLS. {dodge} THROUGH A RING AS IT REACHES YOU, OR STAND BEHIND A PILLAR. A SHIELD IS NO USE.", when: |g, _| !g.perils.is_empty(), done: |g, _| g.perils.is_empty() && !g.foes.iter().any(|f| matches!(f.state, crate::sim::foe::State::Feat { .. })) },
 ];
 
 fn hand(g: &Game) -> bool {

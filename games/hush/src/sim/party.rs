@@ -318,6 +318,7 @@ impl Game {
         self.ask_what_becomes();
         self.shots_step(world);
         self.fields_step(world);
+        self.perils_step(world);
         self.omen_step(world);
         self.riddle_step();
         self.everyone(|g| {

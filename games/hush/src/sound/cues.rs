@@ -609,7 +609,7 @@ fn bed(b: Bed, seed: u32) -> Vec<i16> {
 #[allow(clippy::too_many_lines)]
 fn snd(s: Snd, seed: u32, d: &mut Dice) -> Vec<i16> {
     use Snd::*;
-    let mut t = Tape::new(match s { Bell | Knell | LordDie | LordWake | LordPart | Secret | Level | Sleep => 5.0, Gate | Fall | Reel | Lever => 2.4, _ => 1.4 }, seed);
+    let mut t = Tape::new(match s { Bell | Knell | LordDie | LordWake | LordPart | Secret | Level | Sleep => 5.0, Gate | Fall | Reel | Lever | Gather | Crash => 2.4, _ => 1.4 }, seed);
     let r = d.range(0.94, 1.07);
     let note = |t: &mut Tape, at: f32, n: f32, half: f32, g: f32| { t.ring(at, hertz(n), &[(1.0, 1.0, half), (1.003, 0.5, half * 1.1), (2.76, 0.10, half * 0.2), (5.4, 0.15, half * 0.08)], g); };
     let mut peak = 0.8;
@@ -692,6 +692,10 @@ fn snd(s: Snd, seed: u32, d: &mut Dice) -> Vec<i16> {
         FoeDie => { gore(&mut t, 0.0, 1.0); t.thump(0.1, (110.0, 50.0), 0.02, 0.07, 1.0); }
         LordWake => { t.thump(0.0, (110.0, 26.0), 0.12, 0.6, 1.5).growl(0.0, 3.6, (38.0, 33.0), (1200.0, 90.0), 0.015, (0.004, 2.8), 1.1).growl(0.0, 3.0, (57.0, 50.0), (1600.0, 120.0), 0.012, (0.004, 2.2), 0.7).air(0.0, 1.6, (1400.0, 90.0), 0.7, 0.001, 0.25, 0.9); throat(&mut t, 0.3, 2.2, &[(0.0, 60.0), (0.7, 118.0), (2.2, 44.0)], &[(0.0, OH), (0.7, AH), (2.2, OO)], 1.7, 0.9, 0.35, 0.9); t.drive(1.9).room(2.4, 0.2); peak = 0.98; }
         LordPart => { t.thump(0.0, (120.0, 28.0), 0.08, 0.35, 1.4).growl(0.0, 2.4, (46.0, 62.0), (900.0, 200.0), 0.02, (0.004, 1.8), 0.9); throat(&mut t, 0.1, 1.6, &[(0.0, 90.0), (0.4, 190.0), (1.6, 60.0)], &[(0.0, OH), (0.4, AH), (1.6, UR)], 1.5, 0.9, 0.3, 0.9); t.drive(1.7).room(1.8, 0.18); peak = 0.96; }
+        // The air goes out of the room, and up; then the floor; then a light, from a long way over it.
+        Gather => { t.whoosh(0.0, 0.95, (90.0, 700.0, 2600.0), 1.4, 0.92, 1.1).growl(0.0, 1.1, (31.0, 74.0), (120.0, 1500.0), 0.02, (0.8, 0.15), 1.0); for (at, n) in [(0.0, 38.0), (0.28, 45.0), (0.52, 50.0), (0.74, 56.0)] { note(&mut t, at, n, 0.5, 0.35); } t.drive(1.5).room(1.4, 0.16); peak = 0.9; }
+        Crash => { t.thump(0.0, (130.0 * r, 22.0), 0.12, 0.55, 1.7).air(0.0, 1.1, (3000.0, 80.0), 0.7, 0.0005, 0.16, 1.2).grains(0.03, 1.1, 90, (180.0, 1900.0), (0.004, 0.02), 1.0).growl(0.0, 1.2, (44.0, 28.0), (700.0, 80.0), 0.03, (0.004, 1.0), 0.8).drive(2.0).room(1.7, 0.18); peak = 0.98; }
+        Strike => { t.whoosh(0.0, 0.10, (5200.0, 1800.0, 400.0), 1.4, 0.7, 0.7).thump(0.06, (170.0 * r, 40.0), 0.04, 0.18, 1.3).air(0.06, 0.5, (4200.0, 300.0), 0.8, 0.0005, 0.07, 0.9); note(&mut t, 0.06, 69.0, 0.25, 0.3); t.drive(1.5).room(0.9, 0.14); peak = 0.8; }
         LordDie => { t.thump(0.0, (120.0, 24.0), 0.12, 0.8, 1.5).air(0.0, 2.6, (900.0, 60.0), 0.7, 0.002, 0.5, 1.0); throat(&mut t, 0.05, 3.2, &[(0.0, 150.0), (0.6, 120.0), (3.2, 26.0)], &[(0.0, AH), (1.2, OH), (3.2, OO)], 1.6, 0.8, 0.4, 1.0); t.ring(0.9, 146.8, &[(0.5, 0.8, 1.2), (1.0, 0.7, 0.8), (1.19, 0.7, 0.7), (2.0, 0.8, 0.5), (3.0, 0.2, 0.2)], 0.6).drive(1.6).room(2.6, 0.2); peak = 0.97; }
         Level => { for (at, n) in [(0.0, 50.0), (0.0, 57.0), (0.16, 62.0), (0.32, 65.0), (0.48, 69.0), (0.7, 74.0)] { note(&mut t, at, n, 0.9, 0.5); } for n in [50.0, 57.0, 62.0, 65.0] { throat(&mut t, 0.5, 2.6, &[(0.0, hertz(n))], &[(0.0, OO), (1.0, AH), (2.6, OO)], 1.0, 0.0, 0.3, 0.3); } peak = 0.75; }
         Learn => { for (at, n) in [(0.0, 57.0), (0.1, 64.0), (0.2, 72.0)] { note(&mut t, at, n, 0.5, 0.6); } t.whoosh(0.0, 0.8, (600.0, 2400.0, 900.0), 1.4, 0.4, 0.4); peak = 0.6; }
@@ -732,7 +736,7 @@ mod tests {
         for g in [Stuff::Flesh, Stuff::Bone, Stuff::Metal, Stuff::Stone, Stuff::Cloth, Stuff::Straw, Stuff::Nothing] {
             all.extend([Cue::Struck(g, false), Cue::Struck(g, true)]);
         }
-        all.extend([Snd::Swing, Snd::Hurt, Snd::Perfect, Snd::Kill, Snd::LordWake, Snd::Talk, Snd::Clean, Snd::Move].map(Cue::Snd));
+        all.extend([Snd::Swing, Snd::Hurt, Snd::Perfect, Snd::Kill, Snd::LordWake, Snd::Talk, Snd::Clean, Snd::Move, Snd::Gather, Snd::Crash, Snd::Strike].map(Cue::Snd));
         for cue in all {
             let s = draw(cue, 0);
             let most = s.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);

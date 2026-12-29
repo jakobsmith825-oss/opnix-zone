@@ -213,6 +213,22 @@ pub fn relic(prop: Prop, town: bool, region: usize) -> Option<Relic> {
             candle(&mut s, v(0.17, 0.69, 0.08), 0.12, true);
             candle(&mut s, v(-0.17, 0.69, 0.05), 0.07, true);
         }
+        Prop::Brazier => {
+            // As high as a chest, on three legs that were something's once.
+            let mut c = Clay::new(0.02, 0.006);
+            c.lathe(v(0.0, 1.02, 0.0), &[(0.0, 0.10), (0.06, 0.26), (0.20, 0.42), (0.30, 0.47), (0.34, 0.44)], 1.0, IRON);
+            c.fire(0.026, &mut s);
+            for i in 0..3 {
+                let a = i as f32 / 3.0 * TAU + 0.4;
+                let out = |r: f32, y: f32| v(a.cos() * r, y, a.sin() * r);
+                s.tube(&[(out(0.20, 1.12), 0.045), (out(0.30, 0.72), 0.034), (out(0.17, 0.34), 0.030), (out(0.40, 0.02), 0.050)], 6, IRON);
+            }
+            // What is to burn.
+            for i in 0..7 {
+                let a = i as f32 * 2.4;
+                s.tube(&[(v(a.cos() * 0.26, 1.30, a.sin() * 0.26), 0.045), (v(-a.cos() * 0.10, 1.42 + (i % 3) as f32 * 0.03, -a.sin() * 0.10), 0.035)], 5, HAFT);
+            }
+        }
         Prop::Hand => {
             // It has come up through the flags, and it is far too large. The palm is a dish, and
             // three small lights lie in it.

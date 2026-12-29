@@ -187,3 +187,30 @@ fn a_thing_nobody_knows_does_not_cost_the_rest() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(back.expect("it can be read").pack.len(), many);
 }
+
+/// A guardian's hall takes fire while it gets up, all of it, whether one looks on or not.
+#[test]
+fn the_bowls_in_a_hall_are_lit_as_its_guardian_gets_up() {
+    let lit = |hurry: bool| {
+        let mut game = Game::new(Save::new("BOT", 0, 0, 5));
+        game.pages.clear();
+        game.enter(3);
+        let i = game.foes.iter().position(|f| f.kind.is_lord()).expect("it is on its floor");
+        let bowls = |g: &Game, used: bool| g.floor.props.iter().filter(|p| p.prop == Prop::Brazier && p.used == used).count();
+        assert!(bowls(&game, false) >= 6 && bowls(&game, true) == 0);
+        game.body.at = game.foes[i].at + Vec2::new(0.0, 6.0);
+        game.make_entrance(i);
+        let mut secs = 0.0;
+        while matches!(game.lord_shows(), Some((_, hush::sim::foe::Act::Entrance, ..))) && secs < 20.0 {
+            if hurry && secs > hush::data::lords::HEARD_OUT + 0.1 {
+                game.hurry_on();
+            }
+            let ask = Input { yaw: game.body.yaw, ..Input::default() };
+            game.step(&ask);
+            secs += STEP;
+        }
+        assert_eq!(bowls(&game, false), 0);
+        secs
+    };
+    assert!(lit(true) + 3.0 < lit(false), "nobody could get on with it");
+}

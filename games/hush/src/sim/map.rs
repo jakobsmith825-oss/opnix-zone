@@ -113,6 +113,8 @@ pub enum Prop {
     Watcher,
     /// A leaf out of a book ([`crate::data::leaves`]).
     Leaf(u8),
+    /// A bowl on a stand in a guardian's hall. It is lit when the guardian gets up.
+    Brazier,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

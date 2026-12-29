@@ -9,7 +9,7 @@
 //! on another thread, and when a door opens the light comes through it over a moment.
 
 use super::{Play, eye::Eye, options::{Options, Set}, scene::{Lamp, Stage, across, fails, high, v3}, };
-use crate::sim::map::{CELL, Floor, Prop, Tile};
+use crate::sim::map::{CELL, Floor, Placed, Prop, Tile};
 use bevy::{
     asset::RenderAssetUsages,
     image::ImageSampler,
@@ -326,6 +326,16 @@ fn image(data: Vec<u8>) -> Image {
     image
 }
 
+/// The light of what somebody has set fire to: a candle, or a bowl in a guardian's hall.
+fn kindled(p: &Placed) -> Option<Lamp> {
+    let (high, color, power, reach) = match p.prop {
+        Prop::Taper => (1.15, [1.0, 0.66, 0.30], 0.75, 8.0),
+        Prop::Brazier => (2.0, [1.0, 0.56, 0.22], 1.5, 13.0),
+        _ => return None,
+    };
+    p.used.then(|| Lamp { at: v3(p.at, high), color, power, reach })
+}
+
 /// Works the light out again whenever a door, a lamp or the eye has moved far enough.
 #[allow(clippy::too_many_arguments)]
 pub fn fall(
@@ -335,7 +345,7 @@ pub fn fall(
     let r = &mut *rays;
     let here = Floor::cell(eye.at.xz());
     let whole = play.fx.contains(&crate::sim::Fx::Enter) || r.at.is_none();
-    let tapers = floor.props.iter().filter(|p| p.used && p.prop == Prop::Taper).count();
+    let tapers = floor.props.iter().filter_map(kindled).count();
     let moved = (here - (r.corner + SPAN / 2)).abs().max_element() > LEASH;
     let changed = r.was != floor.tiles || r.tapers != tapers;
     if whole || moved || changed || r.again {
@@ -348,7 +358,7 @@ pub fn fall(
             r.was.clone_from(&floor.tiles);
             r.tapers = tapers;
             let from = corner.as_vec2() * CELL;
-            let lit = floor.props.iter().filter(|p| p.used && p.prop == Prop::Taper).map(|p| Lamp { at: v3(p.at, 1.15), color: [1.0, 0.66, 0.30], power: 0.75, reach: 8.0 });
+            let lit = floor.props.iter().filter_map(kindled);
             let lamps = stage.lamps.iter().copied().chain(lit).filter(|l| l.at.xz().cmpge(from - l.reach).all() && l.at.xz().cmple(from + SPAN as f32 * CELL + l.reach).all());
             let lamps = lamps.map(|mut l| {
                 if fails(&l) {

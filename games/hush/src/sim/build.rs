@@ -679,8 +679,18 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
         let (room, gate) = dig.pocket(v(side, side), Tile::Door, &steps, true)?;
         let middle = room.0 + room.1 / 2;
         hall = Some((Floor::middle(middle), gate));
-        for c in [v(2, 2), v(side - 3, 2), v(2, side - 3), v(side - 3, side - 3)] {
-            dig.set(room.0 + c, Tile::Pillar);
+        // Pillars down both sides of the way up to it, and bowls between them that nobody has lit.
+        let (back, half) = (away(gate, middle), side / 2);
+        let (aisle, along) = (half - 2, half - 2);
+        for (across, up) in [-aisle, aisle].into_iter().flat_map(|x| [-along, 0, along].map(|y| (x, y))) {
+            dig.set(middle + back.perp() * across + back * up, Tile::Pillar);
+        }
+        // (Behind the guardian there is a chest, now and then, that wants the room.)
+        let by_stair = if regions::is_aside(number).is_some() { 3 } else { 2 };
+        for (out, up) in [(2, 1 - half), (aisle, -2), (aisle, 2), (by_stair, half - 1)] {
+            for across in [-out, out] {
+                hand.put(Prop::Brazier, middle + back.perp() * across + back * up, toward(-back.as_vec2()));
+            }
         }
         for c in [v(0, 0), v(side - 1, 0), v(0, side - 1), v(side - 1, side - 1)] {
             hand.put(Prop::Lamp, room.0 + c, 0.0);

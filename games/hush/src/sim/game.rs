@@ -72,6 +72,9 @@ pub enum Snd {
     Draw,
     /// The art is there to be used; it is asked for; it is let go.
     Ready, ArtWind, Art,
+    /// A guardian draws itself together for something large; it, or the floor, is struck; and a
+    /// light comes down where one was marked.
+    Gather, Crash, Strike,
 }
 
 impl Input {
@@ -275,6 +278,8 @@ pub struct Game {
     pub foes: Vec<Foe>,
     pub shots: Vec<Shot>,
     pub fields: Vec<Field>,
+    /// Places a guardian is about to strike.
+    pub perils: Vec<super::feat::Peril>,
     pub drops: Vec<Drop>,
     pub friend: Option<Friend>,
     /// Cells that have been seen, for the map.
@@ -357,7 +362,7 @@ impl Game {
         let sum = save.sum();
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
-            fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
+            fields: Vec::new(), perils: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
             flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, met: Vec::new(), ids: 1, leave: None, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::You, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, flowing: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
@@ -440,6 +445,7 @@ impl Game {
     /// Stands the delver and everyone else on the floor that is there now.
     pub(super) fn settle(&mut self) {
         (self.shots, self.fields, self.drops) = (Vec::new(), Vec::new(), Vec::new());
+        self.perils.clear();
         (self.keys, self.lord, self.crawl) = (0, None, 0.0);
         self.riddle = Default::default();
         self.seen = vec![self.in_town(); self.floor.tiles.len()];
@@ -608,6 +614,7 @@ impl Game {
         self.ask_what_becomes();
         self.shots_step(world);
         self.fields_step(world);
+        self.perils_step(world);
         self.omen_step(world);
         self.riddle_step();
         self.friend_step(STEP);

@@ -1,8 +1,8 @@
 //! Guardians making something of themselves: how they wait to be found, how they get up, how
 //! they change, how pleased they are, and how they go.
 
-use crate::data::lords::{self, Entrance, Posture};
-use crate::sim::foe::{Act, Foe};
+use crate::data::lords::{self, Entrance, Feat, Posture};
+use crate::sim::{feat::beats, foe::{Act, Foe}};
 use bevy::prelude::*;
 use oz_core::{body::Body, noise::smooth};
 use oz_engine::skeleton::{ARM, CHEST, HEAD, HEM, HIPS, JAW, LEG, NECK, Pose, TAIL, TAIL2, WAIST};
@@ -10,6 +10,8 @@ use std::f32::consts::PI;
 
 /// Metres one that floats is off the floor.
 const OFF_THE_FLOOR: f32 = 0.55;
+/// How far one that is changing is lifted, and one that brings the light down.
+const LIFTED: f32 = 0.7;
 
 fn upright(body: Body) -> bool {
     matches!(body, Body::Man | Body::Robe | Body::Hole | Body::Child)
@@ -208,7 +210,9 @@ pub fn shows(p: &mut Pose, foe: &Foe, act: Act, t: f32, long: f32, now: f32) {
         (Act::Entrance, Some(e)) => enters(p, body, e, t, long, now),
         (Act::Turn, _) => {
             // It goes in on itself; and what comes back out is worse.
-            let (into, out) = (smooth(t / 0.55), smooth((t - 0.75) / 0.16));
+            // Slowly, and off the floor, with everything in it wanting out.
+            let (into, out) = (smooth(t / 0.6), smooth((t - lords::TURN_BREAKS) / 0.14));
+            let up = smooth((t - 0.25) / (lords::TURN_BREAKS - 0.4)) * (1.0 - smooth((t - lords::TURN_BREAKS - 0.25) / 0.22));
             let mut small = p.clone();
             posture(&mut small, body, Posture::Unfold, now);
             small.shift.y = small.shift.y.min(0.0);
@@ -220,7 +224,8 @@ pub fn shows(p: &mut Pose, foe: &Foe, act: Act, t: f32, long: f32, now: f32) {
             roar(&mut q, body, now);
             p.blend(&q, out * (1.0 - smooth((t - long + 0.35) / 0.35)));
             (p.fast, p.firm) = if out > 0.0 { (26.0, 0.55) } else { (12.0, 0.8) };
-            p.plant = upright(body);
+            p.shift.y += LIFTED * up;
+            p.plant = upright(body) && up < 0.03;
         }
         _ => {
             let k = smooth(t / 0.22) * (1.0 - smooth((t - long + 0.28) / 0.28));
@@ -274,6 +279,102 @@ fn enters(p: &mut Pose, body: Body, e: &Entrance, t: f32, long: f32, now: f32) {
     roar(&mut q, body, now);
     p.blend(&q, loud);
     (p.fast, p.firm) = if loud > 0.0 { (30.0, 0.6) } else { (7.0, 0.85) };
+}
+
+/// Arms up over its head, or whatever it has for arms.
+fn calls_down(p: &mut Pose, body: Body, now: f32) {
+    let tremble = (now * 29.0).sin() * 0.03;
+    if upright(body) {
+        p.plant = false;
+        p.leg(0, 0.18, 0.55, -0.04);
+        p.leg(1, -0.10, 0.80, 0.06);
+        p.set(WAIST, 0.22, 0.0, 0.0);
+        p.set(CHEST, 0.42, tremble, 0.0);
+        p.arm(0, 2.55, 0.0, -0.50 + tremble, 0.35, -0.6);
+        p.arm(1, 2.55, 0.0, 0.50 + tremble, 0.35, -0.6);
+        p.set(HEM, 0.25, 0.0, 0.0);
+    } else {
+        creature(p, body, Posture::Rear, now);
+    }
+    p.set(NECK, 0.35, 0.0, tremble);
+    p.set(HEAD, 0.45, 0.0, tremble);
+    p.set(JAW, -0.8 + tremble, 0.0, 0.0);
+}
+
+/// Both hands in the floor, and all of it behind them.
+fn strikes_floor(p: &mut Pose, body: Body) {
+    p.plant = true;
+    if upright(body) {
+        p.leg(0, 1.25, 1.35, -0.20);
+        p.leg(1, -0.35, 1.25, 0.22);
+        p.set(WAIST, -0.62, 0.0, 0.0);
+        p.set(CHEST, -0.58, 0.0, 0.0);
+        p.arm(0, 0.75, 0.0, -0.18, 0.10, 0.5);
+        p.arm(1, 0.75, 0.0, 0.18, 0.10, 0.5);
+    } else {
+        p.set(HIPS, -0.22, 0.0, 0.0);
+        p.set(CHEST, -0.30, 0.0, 0.0);
+        p.shift.y -= 0.12;
+    }
+    p.set(NECK, 0.45, 0.0, 0.0);
+    p.set(HEAD, 0.35, 0.0, 0.0);
+    p.set(JAW, -0.7, 0.0, 0.0);
+}
+
+/// In the middle of what it does before everybody. The body keeps to the beat the rules keep.
+pub fn feat(p: &mut Pose, foe: &Foe, feat: Feat, t: f32, now: f32) {
+    /// The share of the way to the next beat in which it is still down from the last.
+    const HOLDS: f32 = 0.30;
+    let body = foe.kind.facts().body;
+    let (done, on) = beats(feat, foe.part, t);
+    let mut up = p.clone();
+    let mut down = p.clone();
+    (p.fast, p.firm) = (30.0, 0.7);
+    match feat {
+        Feat::Rain => {
+            // It hangs there for as long as it takes.
+            calls_down(&mut up, body, now);
+            let k = if done == 0 { smooth(on) } else { 1.0 };
+            p.blend(&up, k);
+            p.shift.y = up.shift.y + LIFTED * k + (now * 1.6).sin() * 0.08 * k;
+            p.plant = false;
+            // A jerk of the wrists for each.
+            let snap = if done > 0 { (1.0 - on * 3.0).max(0.0) } else { 0.0 };
+            for a in ARM {
+                p.add(a, -0.55 * snap, 0.0, 0.0);
+            }
+        }
+        Feat::Fall if foe.airborne() => {
+            // Folded, all the way up; and spread, all the way down.
+            posture(&mut up, body, Posture::Unfold, now);
+            roar(&mut down, body, now);
+            p.blend(&up, 1.0);
+            if on > 0.5 {
+                p.blend(&down, 1.0);
+            }
+            p.plant = false;
+        }
+        Feat::Fall => {
+            strikes_floor(&mut down, body);
+            p.blend(&down, if done == 0 { smooth(on * 1.3) } else { 1.0 });
+            p.plant = true;
+        }
+        Feat::Rings | Feat::Spokes => {
+            if feat == Feat::Rings { calls_down(&mut up, body, now) } else { roar(&mut up, body, now) }
+            up.plant = upright(body);
+            strikes_floor(&mut down, body);
+            // Up slowly, and down at once.
+            let k = if done == 0 { smooth(on * 1.25) } else { smooth((on - HOLDS) / 0.45) };
+            let falls = smooth((on - 0.93) / 0.07);
+            if done > 0 {
+                p.blend(&down, 1.0 - smooth((on - HOLDS) / 0.4));
+            }
+            p.blend(&up, k);
+            p.blend(&down, falls);
+            p.fast = if falls > 0.0 || done > 0 && on < 0.1 { 60.0 } else { 18.0 };
+            p.plant = up.plant || falls > 0.0;
+        }
+    }
 }
 
 fn gloats(p: &mut Pose, body: Body, which: usize, t: f32, now: f32) {

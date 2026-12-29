@@ -54,6 +54,9 @@ pub struct Script {
     held: Vec<Bind>,
 }
 
+/// The frame in which `conjured` puts its chest there.
+const CONJURED_AT: u32 = 60;
+
 /// `name[:floor[:foe or weapon[:seconds]]]`
 #[allow(clippy::needless_pass_by_value)]
 pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut eye: ResMut<super::eye::Eye>, mut s: Local<Script>) {
@@ -94,6 +97,12 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         return;
     }
     s.t += time.delta_secs();
+    if name == "conjured" && s.frames == CONJURED_AT && let Some(g) = &mut play.game {
+        // `conjured:7`: a chest that comes to a floor somebody has been standing on for a while.
+        let at = g.body.at + ahead(g.body.yaw) * 3.2;
+        g.foes.clear();
+        g.floor.props.push(crate::sim::map::Placed { prop: Prop::Chest { rich: true }, at, yaw: g.body.yaw + std::f32::consts::PI, used: false });
+    }
     if !s.begun {
         s.begun = true;
         let mut save = veteran(floor);
@@ -461,6 +470,11 @@ fn pose(g: &mut Game, name: &str, what: &str) {
                     g.make_entrance(i);
                 }
                 // `HUSH_SHOW=lord:3:TURN`: past the entrance, and at something else.
+                let feat = crate::data::lords::Feat::ALL.into_iter().find(|f| format!("{f:?}").to_uppercase() == what);
+                if let Some(feat) = feat {
+                    g.foes[i].part = 1;
+                    g.show_feat(i, feat);
+                }
                 let act = match what {
                     "TURN" => Some((Act::Turn, crate::data::lords::TURN)),
                     "TAUNT" => Some((Act::Taunt, crate::data::lords::TAUNT)),

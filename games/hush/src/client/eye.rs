@@ -13,6 +13,7 @@ use crate::{
     data::{
         arms::{Element, Path, Weapon},
         gear::What,
+        lords,
         magic::Work,
         regions::{Layout, REGIONS},
     },
@@ -333,7 +334,8 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     }).next().is_some();
     let drag = if near { 1.0 - 0.6 * o.part(Set::Magnet) } else { 1.0 };
     let push = eye.stick.turn(o.sticks(&d).1, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
-    let lock = game.body.lock.and_then(|id| game.foes.iter().find(|f| f.id == id));
+    // (What has gone up is let go of until it is down again.)
+    let lock = game.body.lock.and_then(|id| game.foes.iter().find(|f| f.id == id)).filter(|f| !f.airborne());
     let free = if lock.is_some() { 0.25 } else { 1.0 };
     eye.yaw -= (by.x + push.x) * free;
     eye.pitch = (eye.pitch - (by.y + push.y) * up * free).clamp(-1.35, 1.35);
@@ -354,6 +356,30 @@ pub fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<
     eye.yaw = eye.yaw.rem_euclid(TAU);
     let look = (eye.yaw, eye.pitch);
     play.look = look;
+}
+
+/// Seconds it takes to leave one's own eyes when a guardian is to be looked at.
+const LEAVES: f32 = 0.9;
+
+/// Where an entrance is looked at from, and what is looked at, `k` of the way to the shout. Twice
+/// round it, low: first close by its feet, coming up it; then from in front, from the floor, so
+/// that it stands over everything.
+fn staged(floor: &crate::sim::map::Floor, lord: &crate::sim::foe::Foe, hero: Vec2, k: f32) -> (Vec3, Vec3) {
+    /// The share of it that is seen from close by.
+    const CLOSE: f32 = 0.46;
+    let tall = lord.tall().max(1.4);
+    let front = (hero - lord.at).normalize_or(Vec2::Y);
+    let (turn, out, high, look) = if k < CLOSE {
+        let k = smooth(k / CLOSE);
+        (2.3 - 1.2 * k, tall * 0.55 + 1.2, 0.25 + tall * 0.55 * k, tall * (0.25 + 0.60 * k))
+    } else {
+        let k = ((k - CLOSE) / (1.0 - CLOSE)).clamp(0.0, 1.0);
+        (-0.55 + 0.75 * k, tall * (1.55 - 0.45 * k) + 1.2, 0.30, tall * (0.62 + 0.10 * k))
+    };
+    let way = Vec2::from_angle(turn).rotate(front);
+    // Never from inside a wall.
+    let out = (0..10).map(|n| out * (1.0 - n as f32 * 0.08)).find(|r| floor.sees(lord.at, lord.at + way * (r + 0.4))).unwrap_or(out * 0.25);
+    (v3(lord.at + way * out, high), v3(lord.at, look))
 }
 
 /// Which way whatever a blow just begun was meant for lies, if there is any doubt.
@@ -433,8 +459,8 @@ pub fn see(
     // The lamps go down for a guardian, as they do for anybody with a name.
     let lord = play.game.as_ref().and_then(|g| g.lord_shows());
     let gloom = match lord {
-        Some((_, Act::Entrance, t, long)) => 0.75 * smooth(t / 0.8) * (1.0 - smooth((t - long + 0.6) / 0.3)),
-        Some((_, Act::Turn, t, _)) => 0.65 * (1.0 - smooth((t - 0.7) / 0.2)),
+        Some((_, Act::Entrance, t, long)) => 0.5 * smooth(t / 0.8) * (1.0 - smooth((t - long + 0.6) / 0.3)),
+        Some((_, Act::Turn, t, _)) => 0.65 * (1.0 - smooth((t - lords::TURN_BREAKS) / 0.2)),
         _ => gloom,
     };
     eye.gloom += (gloom - eye.gloom) * (1.0 - (-3.0 * dt).exp());
@@ -574,10 +600,22 @@ pub fn see(
     let n = |k: f32| (now * k).sin() * (now * k * 0.61 + 1.7).sin();
     let quake = Vec3::new(n(61.0), n(53.0), n(47.0)) * eye.shake.min(1.4) * 0.045 * shake;
     let level = Quat::from_rotation_y(eye.yaw);
+    let own_eyes = v3(at, high);
     eye.at = v3(at, high) + down + level * (bob + quake);
     eye.turn = Quat::from_euler(EulerRot::YXZ, eye.yaw - (eye.knock.x * 0.55 + eye.carry.x) * shake + quake.x * 0.4, pitch - (eye.knock.y * 0.65 - eye.carry.y) * shake + quake.y * 0.5, roll + (eye.knock.x * 0.5 - eye.carry.x * 0.8) * shake);
+    if let Some((lord, _, t, long)) = lord.filter(|_| play.staged()) {
+        let (from, to) = staged(floor, lord, at, t / (long - lords::SHOUT));
+        // Out of one's own head, quickly; and back into it all at once, with the shout.
+        let k = smooth(t / LEAVES);
+        let turn = Transform::from_translation(from).looking_at(to, Vec3::Y).rotation;
+        eye.at = own_eyes.lerp(from, k) + turn * quake * 0.5;
+        eye.turn = eye.turn.slerp(turn, k);
+        // The bowls are lit behind one's back, too: one looks the right way when it is over.
+        eye.yaw = toward(lord.at - at);
+        eye.pitch = 0.05;
+    }
     *place = Transform::from_translation(eye.at).with_rotation(eye.turn);
-    let wide = (o.n(Set::View) as f32 + rush + 5.0 * ((speed - hero::WALK) / (hero::RUN - hero::WALK)).clamp(0.0, 1.0) - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + crate::data::lords::SHOUT) / 0.12)))).to_radians();
+    let wide = (o.n(Set::View) as f32 + rush + 5.0 * ((speed - hero::WALK) / (hero::RUN - hero::WALK)).clamp(0.0, 1.0) - eye.punch * 90.0 - lord.filter(|l| l.1 == Act::Entrance).map_or(0.0, |(_, _, t, long)| CLOSER * smooth(t / (long * 0.7)) * (1.0 - smooth((t - long + lords::SHOUT) / 0.12)))).to_radians();
     eye.fov += (wide - eye.fov) * (1.0 - (-14.0 * dt).exp());
     if eye.fov < 0.3 {
         eye.fov = wide;
@@ -635,7 +673,7 @@ pub fn see(
     eye.heave *= (-7.5 * dt).exp();
 
     // The hands.
-    show(&mut hands, !play.photo && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - crate::data::lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
+    show(&mut hands, !play.photo && !matches!(lord, Some((_, Act::Entrance, t, long)) if t < long - lords::SHOUT) && game.dying.is_none() && !game.paused() && !play.panel.open);
     let w = game.weapon();
     let home = rest(w);
     let mut hand = home;

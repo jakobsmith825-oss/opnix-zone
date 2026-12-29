@@ -11,6 +11,7 @@ mod dev;
 mod eye;
 mod friends;
 mod garb;
+mod hall;
 mod heads;
 mod lessons;
 mod lod;
@@ -81,6 +82,16 @@ pub struct Play {
     pub still: bool,
     /// For pictures: only what is there. No marks, no words, no hands, and a better lamp.
     pub photo: bool,
+    /// Somebody has seen enough of an entrance, and looks out of their own eyes again.
+    pub seen_enough: bool,
+}
+
+impl Play {
+    /// Whether a guardian has the picture to itself: the first time it is met, until it shouts.
+    pub fn staged(&self) -> bool {
+        use crate::{data::lords, sim::foe::Act};
+        !self.seen_enough && self.game.as_ref().is_some_and(|g| !g.paused() && g.down.is_none() && g.dying.is_none() && matches!(g.lord_shows(), Some((_, Act::Entrance, t, long)) if long > lords::MET && t < long - lords::SHOUT))
+    }
 }
 
 impl Play {
@@ -93,7 +104,7 @@ impl Play {
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
             game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
-            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(),
+            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(), seen_enough: false,
         }
     }
 
@@ -448,6 +459,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         return;
     }
 
+    let staged = play.staged();
     let Some(game) = &mut play.game else {
         let mut words = String::new();
         let mut erase = false;
@@ -560,6 +572,19 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     }
     // Alone, nothing goes on behind somebody's back.
     new.pause |= went && game.alone() && !game.paused() && game.dying.is_none();
+    if !matches!(game.lord_shows(), Some((_, crate::sim::foe::Act::Entrance, ..))) {
+        play.seen_enough = false;
+    } else if staged {
+        // Nobody walks about while they cannot see where; any of these is enough of it.
+        let enough = new.light || new.heavy || new.dodge || new.act || new.cast;
+        new = Input { yaw: new.yaw, pitch: new.pitch, pause: new.pause, menu: new.menu, ..Input::default() };
+        if enough && matches!(game.lord_shows(), Some((_, _, t, _)) if t > crate::data::lords::HEARD_OUT) {
+            play.seen_enough = true;
+            if !game.away {
+                game.hurry_on();
+            }
+        }
+    }
     let used = new.act && !game.paused() && game.prompt().is_some();
     let pointed = new.ping;
     let mut ask = play.ask.then(new);
