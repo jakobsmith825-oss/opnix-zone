@@ -146,8 +146,12 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
     let (sky_brightness, night_sky) = if day >= 0.5 { (1000.0 * (day - 0.5) * 2.0, false) } else { (900.0 * (0.5 - day) * 2.0, true) };
     let sky_brightness = sky_brightness.max(30.0) * (0.35 + 0.65 * sun_scale);
     let haze = Vec3::from(haze);
+    // (Over the islands the distance is blue, as it is at sea.)
+    let haze = if matches!(layout, Layout::Battlefield | Layout::BrokenCoast) { haze.lerp(Vec3::new(0.70, 0.82, 0.93), 0.85) } else { haze };
     let haze = if grey { haze.lerp(Vec3::new(0.52, 0.55, 0.58), 0.7) } else { haze };
-    let mut fog = mix(Vec3::new(0.02, 0.035, 0.07), haze * (0.6 + 0.4 * sun_scale));
+    // (A moonlit sea is never quite black.)
+    let dark = if matches!(layout, Layout::Battlefield | Layout::BrokenCoast) { Vec3::new(0.055, 0.08, 0.135) } else { Vec3::new(0.02, 0.035, 0.07) };
+    let mut fog = mix(dark, haze * (0.6 + 0.4 * sun_scale));
     let mut fog_start = (35.0 + 25.0 * day) * fog_scale;
     let mut fog_end = (120.0 + 110.0 * day) * fog_scale.max(0.4);
     // The valley is meant to be seen across: the haze stands a good way further back.

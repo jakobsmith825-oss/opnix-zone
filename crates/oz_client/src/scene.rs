@@ -6,7 +6,7 @@
 
 use crate::{
     ClientSet,
-    art::{Art, Baked, MeshBuilder},
+    art::{Art, Baked},
     settings::Settings,
     statics::Statics,
     view::{WorldCamera, spawn_camera},
@@ -37,10 +37,11 @@ const BUSH_SHAPES: i32 = 12;
 pub struct Sky {
     pub day: Handle<Image>,
     pub night: Handle<Image>,
-    fog: Vec3,
-    water: Vec3,
-    water_material: Handle<StandardMaterial>,
+    look: oz_core::worldgen::BiomeLook,
 }
+
+/// Where the sun stands, and by night the moon.
+const SUN: Vec3 = Vec3::new(-0.54, 0.6, -0.81);
 
 #[derive(Component)]
 struct Sun;
@@ -54,6 +55,8 @@ pub struct BuildScene;
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(MatchPhase::Active), (build_scene, spawn_camera).chain().in_set(BuildScene))
+            .init_resource::<Haze>()
+            .add_systems(PostUpdate, clear_air.before(bevy::transform::TransformSystems::Propagate).run_if(in_state(MatchPhase::Active)))
             .add_systems(Update, day_night.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
@@ -184,8 +187,8 @@ fn build_scene(
     surfaces: Res<crate::surfaces::Surfaces>,
     settings: Res<Settings>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut heights: crate::sky::Heights,
 ) {
     let look = rules.recipe.biome.look();
 
@@ -204,6 +207,10 @@ fn build_scene(
             if step == 1 {
                 // Level ground shades nothing but itself.
                 let box_of = crate::art::bounds_of(&chunk.positions)?;
+                // (The bed of the open sea is never seen.)
+                if box_of.center.y + box_of.half_extents.y < map.water - 0.3 {
+                    return None;
+                }
                 flat = box_of.half_extents.y < 0.5;
                 hem(&mut chunk);
                 bounds = crate::art::bounds_of(&chunk.positions);
@@ -232,16 +239,9 @@ fn build_scene(
         }
     }
 
-    // The sea: one big unlit slab whose colour follows the time of day.
-    let water_material = materials.add(StandardMaterial { base_color: Color::srgb_from_array(look.water), unlit: true, ..default() });
-    let extent = rules.recipe.half_extent * 2.0 + 900.0;
-    commands.spawn((
-        MatchEntity,
-        Mesh3d(art.primitive(Shape::Cube)),
-        MeshMaterial3d(water_material.clone()),
-        Transform::from_xyz(0.0, map.water - 0.1, 0.0).with_scale(Vec3::new(extent, 0.2, extent)),
-        NotShadowCaster,
-    ));
+    // The sea, and over open country the sky.
+    let slab = art.primitive(Shape::Cube);
+    heights.build(&mut commands, &map, slab, &mut meshes, &mut images);
 
     // Props, architecture and dressing, merged into tiles the GPU can skip (see `statics`).
     let mut statics = Statics::default();
@@ -300,27 +300,6 @@ fn build_scene(
     for (paint, triangle) in &map.paving {
         statics.paving(*triangle, *paint);
     }
-    // Foam streaks on the water give the sea some life for free.
-    let mut rng = Rng::new(rules.recipe.seed ^ 0xf0a);
-    let mut foam = MeshBuilder::default();
-    for i in 0..if map.recipe.half_extent > 500.0 { 9000 } else if map.war.is_some() { 3000 } else { 260 } {
-        let (x, z) = (rng.range(-1.0, 1.0) * rules.recipe.half_extent, rng.range(-1.0, 1.0) * rules.recipe.half_extent);
-        if map.height(x, z) > map.water - 0.1 {
-            continue;
-        }
-        let part = Part {
-            shape: Shape::Cube,
-            paint: if i % 4 == 0 { Paint::White } else { Paint::Aether },
-            pos: Vec3::new(x, map.water + 0.02, z),
-            size: Vec3::new(rng.range(0.7, 4.0), 0.02, 0.13),
-            rot: Quat::IDENTITY,
-            anim: Anim::None,
-        };
-        art.add_part(&mut foam, &part, Transform::IDENTITY);
-    }
-    if !foam.is_empty() {
-        commands.spawn((MatchEntity, Name::new("foam"), Mesh3d(meshes.add(foam.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
-    }
     statics.spawn(&art, &mut commands, &mut meshes, &surfaces.material, &art.unlit);
 
     // The objective.
@@ -335,9 +314,7 @@ fn build_scene(
     commands.insert_resource(Sky {
         day: images.add(cubemap(sky_cubemap(&look, false, size), size)),
         night: images.add(cubemap(sky_cubemap(&look, true, size), size)),
-        fog: Vec3::from(look.fog),
-        water: Vec3::from(look.water),
-        water_material,
+        look,
     });
     commands.insert_resource(GlobalAmbientLight { color: Color::srgb(0.71, 0.82, 1.0), brightness: 420.0, ..default() });
     crate::lighting::spawn_lamps(&mut commands, &map.lights);
@@ -347,8 +324,26 @@ fn build_scene(
         DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadow_maps_enabled: settings.shadows, ..default() },
         // Two short cascades: crisp shadows near the player, nothing wasted on the horizon.
         CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 18.0, ..default() }.build(),
-        Transform::from_xyz(-0.54, 0.6, -0.81).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+/// Where the haze begins and ends for somebody on the ground.
+#[derive(Resource, Default)]
+struct Haze(Vec2);
+
+/// The haze lies low: from up in the air you see further through it.
+fn clear_air(haze: Res<Haze>, map: Res<Map>, mut cameras: Query<(&Transform, &mut DistanceFog), With<WorldCamera>>) {
+    if map.war.is_none() || haze.0.y <= 0.0 {
+        return;
+    }
+    if let Ok((eye, mut fog)) = cameras.single_mut() {
+        let up = ((eye.translation.y - map.height(eye.translation.x, eye.translation.z) - 8.0) / 80.0).clamp(0.0, 1.0);
+        let wanted = haze.0 * (1.0 + 0.65 * up * up * (3.0 - 2.0 * up));
+        if !matches!(fog.falloff, FogFalloff::Linear { end, .. } if (end - wanted.y).abs() < 0.5) {
+            fog.falloff = FogFalloff::Linear { start: wanted.x, end: wanted.y };
+        }
+    }
 }
 
 /// Blends lighting, fog, sky and sea between day and night from `MatchState::daylight`.
@@ -358,12 +353,13 @@ fn day_night(
     sky: Res<Sky>,
     settings: Res<Settings>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    (map, firmament, mut heights): (Res<Map>, Res<crate::sky::Firmament>, crate::sky::Heights),
     mut suns: Query<(&mut DirectionalLight, &mut Visibility), With<Sun>>,
-    mut cameras: Query<(&mut Skybox, &mut DistanceFog), With<WorldCamera>>,
+    mut cameras: Query<(&Transform, &mut Skybox, &mut DistanceFog), With<WorldCamera>>,
     mut last: Local<Option<(f32, oz_core::worldgen::Weather, oz_core::worldgen::Layout)>>,
     lamp: Res<crate::tactical::Lamp>,
     stage: Res<crate::showroom::Stage>,
+    mut haze: ResMut<Haze>,
 ) {
     // The town's sun does not shine on the showroom (nor cost it the town's shadows).
     if let Ok((_, mut shown)) = suns.single_mut() {
@@ -376,9 +372,8 @@ fn day_night(
         return;
     }
     *last = Some((day, state.weather, layout));
-    let mix = |night: Vec3, noon: Vec3| night.lerp(noon, day);
     // The sky light comes from the core lighting rig: sun or moon, fill, fog and sky.
-    let rig = oz_core::lighting::rig(layout, day, state.weather, sky.fog.to_array());
+    let rig = oz_core::lighting::rig(layout, day, state.weather, sky.look.fog);
     if let Ok((mut sun, _)) = suns.single_mut() {
         sun.color = Color::srgb(rig.sun[0], rig.sun[1], rig.sun[2]);
         sun.illuminance = rig.sun_lux;
@@ -386,10 +381,13 @@ fn day_night(
     }
     ambient.color = Color::srgb(rig.ambient[0], rig.ambient[1], rig.ambient[2]);
     ambient.brightness = rig.ambient_brightness;
-    if let Ok((mut skybox, mut fog)) = cameras.single_mut() {
+    if let Ok((_, mut skybox, mut fog)) = cameras.single_mut() {
         // Cross-fade through black: dim the day sky, swap, brighten the night sky.
         let image = if rig.night_sky { &sky.night } else { &sky.day };
-        if skybox.image.as_ref() != Some(image) {
+        // (The open maps' sky is drawn by `sky`.)
+        if map.horde.is_none() {
+            skybox.image = None;
+        } else if skybox.image.as_ref() != Some(image) {
             skybox.image = Some(image.clone());
         }
         skybox.brightness = rig.sky_brightness;
@@ -397,13 +395,17 @@ fn day_night(
         // The horde murk is given in linear light, the open maps' haze in sRGB.
         fog.color = if oz_core::lighting::murk(layout).is_some() { Color::linear_rgb(r, g, b) } else { Color::srgb(r, g, b) };
         fog.falloff = FogFalloff::Linear { start: rig.fog_start, end: rig.fog_end };
+        haze.0 = Vec2::new(rig.fog_start, rig.fog_end);
         // The haze brightens toward the sun (or the moon through the murk).
         let [r, g, b] = rig.glare;
         fog.directional_light_color = Color::linear_rgb(r, g, b);
         fog.directional_light_exponent = 14.0;
     }
-    if let Some(mut material) = materials.get_mut(&sky.water_material) {
-        let water = mix(Vec3::new(0.02, 0.06, 0.10), sky.water);
-        material.base_color = Color::srgb(water.x, water.y, water.z);
-    }
+    let grey = match state.weather {
+        oz_core::worldgen::Weather::Clear => 0.0,
+        oz_core::worldgen::Weather::Fog => 0.45,
+        oz_core::worldgen::Weather::Overcast => 0.75,
+        oz_core::worldgen::Weather::Rain => 1.0,
+    };
+    heights.paint(&firmament, crate::sky::heavens(&sky.look, &map, day, grey, SUN));
 }

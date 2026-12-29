@@ -184,10 +184,13 @@ impl Vehicle {
             self.vel = kept * 0.8 - (self.vel - kept) * 0.25;
             self.speed = if air.jet { self.speed * 0.4 } else { self.vel.dot(ahead(self.yaw)) };
         } else {
+            let was = self.pos.y;
             self.pos = to;
             if stuck {
-                // Something has come down on it, or gone up round it: up and out.
-                self.pos.y += 2.0 * dt;
+                // Something has come down on it, or it has turned into something: up and out,
+                // and never deeper in.
+                self.vel.y = self.vel.y.max(0.0);
+                self.pos.y = to.y.max(was) + 2.0 * dt;
             }
         }
 

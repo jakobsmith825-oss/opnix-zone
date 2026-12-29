@@ -109,6 +109,16 @@ body blocked here, what floor is under this point (so stairs and upper
 storeys work), and where does this ray first hit (bullets, line of sight,
 grenades). Player-built structures are separate, dynamic `Solid`s.
 
+The battlefields are islands. `worldgen/battlefield/shore.rs` turns a list of circles (`COAST`
+in `battlefield.rs` and `coast.rs`) into a ragged coastline and lets the ground fall away to the
+sea there. Move or add circles to change the outline; the test `the_big_maps_are_islands` says
+if a road, base or trench ends up in the surf. `World::ashore` and `afloat` in `oz_sim`'s
+`player.rs` carry swimmers back.
+
+The sky and the sea are one shader, `oz_client/src/sky.wesl`, fed by `sky.rs`: clouds are cut
+through in slices at a height of their own, so they hold up from an aircraft, and sea and sky
+end in the same haze.
+
 Buildings come from `worldgen` as a list of `Block`s - walls cut around doors
 and windows, floor slabs with stairwells, stairs, railings, furniture, roofs
 and decorative trims. The same list drives rendering and collision.

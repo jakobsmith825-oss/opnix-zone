@@ -14,7 +14,7 @@ use oz_core::{
     collide::StaticWorld,
     content::{Catalog, PerkEffect, UpgradeEffect},
     synth::Sfx,
-    worldgen::{WADE_DEPTH, World as GameMap},
+    worldgen::{SWIM_DEPTH, WADE_DEPTH, World as GameMap},
 };
 use serde::{Deserialize, Serialize};
 
@@ -1006,7 +1006,18 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
     let ground = map.height(x, z);
     // Walking further out to sea is blocked, walking back up the beach never is.
     let wade_limit = map.water - WADE_DEPTH;
-    if !map.in_bounds(x, z) || (ground < wade_limit && ground < feet - 0.02 && statics.support(x, z, feet) < wade_limit) {
+    (ground >= wade_limit || ground >= feet - 0.02 || statics.support(x, z, feet) >= wade_limit) && has_room(map, statics, solids, x, z, feet, height)
+}
+
+/// Out of its depth: whoever came down in the sea (nobody walks in this far) has to swim.
+pub fn afloat(map: &GameMap, statics: &StaticWorld, feet: Vec3) -> bool {
+    let deep = map.water - WADE_DEPTH;
+    feet.y <= deep + 0.05 && map.height(feet.x, feet.z) < deep && statics.support(feet.x, feet.z, feet.y) < deep
+}
+
+/// Whether nothing solid is in the way of a body there, however deep the water.
+fn has_room(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, x: f32, z: f32, feet: f32, height: f32) -> bool {
+    if !map.in_bounds(x, z) {
         return false;
     }
     if statics.blocked(x, z, feet, height, BODY_RADIUS) {
@@ -1241,7 +1252,7 @@ pub fn move_players(
                 || statics.blocked(at.x, at.z, at.y + 0.05, low - 0.1, 0.18)
                 || (mover.grounded && (map.in_cliff(at) || perches.is_some_and(|p| !p.allows(at))))
                 || (!mover.grounded && !mover.climbing && at.distance_squared(mover.last_at) < 1e-8);
-            let boxed = !wedged && input.movement.length() > 0.3 && room(0.35, low) == 0;
+            let boxed = !wedged && !afloat(&map, &statics, at) && input.movement.length() > 0.3 && room(0.35, low) == 0;
             mover.last_at = at;
             mover.jammed = if wedged || boxed { mover.jammed + dt } else { 0.0 };
             mover.safe_check -= dt;
@@ -1276,6 +1287,10 @@ pub fn move_players(
             transform.translation = at + (free - at).clamp_length_max(DEPENETRATE_SPEED * dt);
         }
         headroom(&statics, transform.translation, &mut input);
+        let swims = afloat(&map, &statics, transform.translation);
+        if swims {
+            input.stance = stance::STAND;
+        }
         // Jump at something low ahead (a wall, a sill, a crate): vault it instead.
         if mover.grounded && input.held(buttons::JUMP) && input.stance != stance::PRONE {
             let facing = Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z;
@@ -1314,6 +1329,16 @@ pub fn move_players(
         let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost) * bogged;
         let step = Quat::from_rotation_y(input.yaw) * Vec3::new(wish.x, 0.0, -wish.y) * speed * dt;
         let height = stance::height(input.stance);
+        // Swimming is slow, and the sea carries everybody back to the shore: gently close in,
+        // too hard to swim against far out.
+        let step = if swims {
+            let at = transform.translation;
+            let deep = map.water - map.height(at.x, at.z);
+            let pull = map.ashore(at.xz()) * (0.7 + 3.0 * ((deep - 4.0) / 5.0).clamp(0.0, 1.0)) * dt;
+            step * 0.5 + Vec3::new(pull.x, 0.0, pull.y)
+        } else {
+            step
+        };
 
         let mut pos = transform.translation;
         let before = pos;
@@ -1323,7 +1348,7 @@ pub fn move_players(
             None => step,
         };
         let can_stand = |map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transform, &Solid), Without<Player>>, x: f32, z: f32, feet: f32, height: f32| {
-            !map.cliff_stops(before.xz(), Vec2::new(x, z), feet) && can_stand(map, statics, solids, x, z, feet, height)
+            !map.cliff_stops(before.xz(), Vec2::new(x, z), feet) && (can_stand(map, statics, solids, x, z, feet, height) || swims && has_room(map, statics, solids, x, z, feet, height))
         };
         // Along a wall that stands at an angle...
         let mut slid = false;
@@ -1369,6 +1394,8 @@ pub fn move_players(
         }
         mover.climbing = false;
         let ground = ground_under(&map, &statics, pos.x, pos.z, pos.y);
+        // (A swimmer hangs lower in the water than somebody wading stands.)
+        let ground = if swims && ground <= map.water - WADE_DEPTH { ground.min(map.height(pos.x, pos.z).max(map.water - SWIM_DEPTH)) } else { ground };
         // Only from standing, and not again straight after landing.
         if mover.grounded && standing && mover.jump_cd <= 0.0 && mover.stance_age > 0.15 && input.held(buttons::JUMP) {
             mover.vertical = JUMP_SPEED;

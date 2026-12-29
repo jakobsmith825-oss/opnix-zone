@@ -1,4 +1,4 @@
-//! Iron Valley: the battlefield. One fixed map, 600 m across, made for big teams and vehicles.
+//! Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 //!
 //! A river runs down the middle and splits round a hill with a ruined fort on it. The two
 //! headquarters are at the west and east ends of the main road, which crosses the river on two
@@ -6,8 +6,8 @@
 //! the farm and the village on the west side, the factory and the radio station on the east,
 //! each side's pair mirroring the other's (turn the map half round about its middle and the
 //! distances come out the same). Between them: trench lines, shell craters, wire, wrecks,
-//! watchtowers, a crashed transport in the north and an old abbey in the south. Steep hills
-//! close the valley in.
+//! watchtowers, a crashed transport in the north and an old abbey in the south. It is an
+//! island: beaches, bluffs, rocks and the open sea are where it ends (see [`shore`]).
 //!
 //! The ground is worked out by [`Ground`], everything on it by [`World::battlefield`].
 
@@ -20,8 +20,11 @@ use glam::{Quat, Vec2, Vec3};
 use std::{f32::consts::{FRAC_PI_2, TAU}, sync::OnceLock};
 
 pub mod coast;
+mod shore;
 
-pub const HALF_EXTENT: f32 = 300.0;
+pub const HALF_EXTENT: f32 = 400.0;
+/// Half of how far the valley's own places reach.
+const PLOT: f32 = 300.0;
 pub const ARENA: f32 = 272.0;
 pub const CELL: f32 = 1.25;
 /// How near an objective's flag you must be to take it.
@@ -105,6 +108,9 @@ struct Ground {
     trench_near: Near,
     track_near: Near,
     crater_near: Near,
+    /// How far inside the coastline a spot is (below zero out at sea), and the rocks standing off it.
+    shore: fn(Vec2) -> f32,
+    stacks: Vec<shore::Stack>,
     /// Distance from the middle of the nearest water.
     river: fn(Vec2) -> f32,
     /// Paved, cindered or bare yards: their colour, and how much of it shows.
@@ -231,11 +237,31 @@ fn valley(p: Vec2) -> f32 {
             h += up * (-(p.distance_squared(Vec2::new(c.0, c.1) * s)) / (r * r)).exp();
         }
     }
-    // The valley's sides.
-    let rim = x.abs().max(z.abs()) + 5.0 * noise::fbm(SEED ^ 2, x * 0.03, z * 0.03, 2);
-    let out = (rim - (ARENA - 6.0)).max(0.0);
-    h += out * 1.15 * (1.0 + 0.5 * noise::value(SEED ^ 3, x * 0.06, z * 0.06));
     h
+}
+
+/// The land of the island. The first dozen carry everything there is on it; the rest are capes
+/// and islets, no two alike.
+const COAST: [(f32, f32, f32); 27] = [
+    (0.0, 0.0, 236.0),
+    // Both headquarters and their airfields.
+    (-216.0, -36.0, 82.0), (-222.0, 72.0, 74.0), (216.0, 36.0, 82.0), (222.0, -72.0, 74.0),
+    // The four corners, and round the crash and the abbey.
+    (-168.0, -150.0, 84.0), (168.0, 150.0, 84.0), (-168.0, 166.0, 80.0), (168.0, -166.0, 80.0),
+    (44.0, -192.0, 86.0), (-44.0, 192.0, 86.0), (0.0, 0.0, 200.0),
+    // A long cape to the north-west, and a stub beside it.
+    (-226.0, -222.0, 40.0), (-266.0, -258.0, 28.0), (-300.0, -272.0, 17.0), (-78.0, -250.0, 36.0),
+    // North: a blunt head. East: a hook round a bay.
+    (92.0, -276.0, 40.0), (112.0, -318.0, 24.0), (236.0, 206.0, 40.0), (286.0, 196.0, 26.0), (312.0, 162.0, 17.0),
+    // South: a tongue of land bent to the east; and islets.
+    (52.0, 262.0, 44.0), (82.0, 304.0, 28.0), (120.0, 326.0, 17.0), (-262.0, 226.0, 24.0), (296.0, -196.0, 25.0), (-150.0, 306.0, 20.0),
+];
+
+/// How far inside the island's coastline a spot is: ragged, but well clear of the headquarters
+/// and their airfields.
+fn valley_shore(p: Vec2) -> f32 {
+    let calm = smooth((p.y.abs() - 100.0) / 60.0).max(smooth((230.0 - p.x.abs()) / 40.0));
+    shore::outline(p, &COAST, 13.0) + (17.0 * noise::fbm(SEED ^ 2, p.x * 0.015, p.y * 0.015, 3) + 6.0 * noise::fbm(SEED ^ 3, p.x * 0.05, p.y * 0.05, 2)) * (0.3 + 0.7 * calm)
 }
 
 /// No man's land: worn thin between the lines.
@@ -342,7 +368,7 @@ impl Ground {
         let tracks: Vec<Vec<Vec2>> = [1.0, -1.0].iter().flat_map(|s| west.iter().map(move |line| (line, *s))).map(|(line, s)| curve(line, s)).collect();
         let on_track = |p: Vec2, r: f32| tracks.iter().any(|t| t.windows(2).any(|w| segment(p, w[0], w[1]) < r));
         craters.retain(|c| !on_track(c.at, c.r + 1.5));
-        Self { seed: SEED, river: river_distance, base: valley, front: valley_front, bare: |p| smooth((p.x.abs().max(p.y.abs()) - 255.0) / 12.0), fields: &FIELDS, ..Self::laid(HALF_EXTENT, sites, trenches, craters, tracks) }
+        Self { seed: SEED, river: river_distance, base: valley, front: valley_front, bare: |p| smooth((36.0 - valley_shore(p)) / 14.0), fields: &FIELDS, shore: valley_shore, stacks: shore::stacks(SEED, valley_shore, 26, HALF_EXTENT), ..Self::laid(HALF_EXTENT, sites, trenches, craters, tracks) }
     }
 
     /// With everything where it can be found again.
@@ -355,6 +381,8 @@ impl Ground {
             sites,
             trenches,
             craters,
+            shore: |_| f32::MAX,
+            stacks: Vec::new(),
             river: |_| f32::MAX,
             gentle: 0.0,
             yard: |_| None,
@@ -446,7 +474,7 @@ impl Ground {
             // Spoil thrown up along the lip.
             h += 0.3 * (1.0 - ((t - 3.6) / 1.1).abs()).max(0.0);
         }
-        h
+        shore::fall(self.seed, p, (self.shore)(p), h, &self.stacks)
     }
 
     fn track(&self, p: Vec2) -> f32 {
@@ -471,6 +499,23 @@ fn land(layout: Layout) -> &'static Ground {
 
 pub(super) fn height(layout: Layout, x: f32, z: f32) -> f32 {
     land(layout).height(Vec2::new(x, z))
+}
+
+/// See [`World::surf`].
+pub(super) fn surf(layout: Layout, p: Vec2) -> f32 {
+    let g = land(layout);
+    if (g.shore)(p) > 6.0 && (g.river)(p) < 20.0 {
+        0.0
+    } else if layout == Layout::BrokenCoast && (g.shore)(p) > 0.0 {
+        mix(1.0, 0.6, smooth((coast::out_to_sea(p) - 6.0) / 10.0))
+    } else {
+        1.0
+    }
+}
+
+/// Whether the coastline runs by here.
+pub(super) fn near_shore(layout: Layout, p: Vec2) -> bool {
+    ((land(layout).shore)(p) - 8.0).abs() < 38.0
 }
 
 /// The ground's colour (sRGB) at `p`, `y` up, on a slope of normal `up`.
@@ -501,6 +546,10 @@ pub(super) fn color(layout: Layout, p: Vec2, y: f32, up: f32, water: f32) -> [f3
     }
     if y < water + 0.7 {
         c = c.lerp(v(0.52, 0.47, 0.36), smooth((water + 0.7 - y) / 0.6));
+    }
+    let inside = (g.shore)(p);
+    if inside < 40.0 {
+        c = shore::color(g.seed, p, inside, y - water, up, c);
     }
     let rock = smooth((0.80 - up) / 0.14) * (g.bare)(p);
     c.lerp(v(0.45, 0.44, 0.42), rock).to_array()
@@ -548,6 +597,7 @@ impl World {
         self.crash_site(rng);
         self.abbey(rng);
         self.no_mans_land(rng);
+        self.dress_shore(rng);
         self.valley_green(rng);
     }
 
@@ -1510,6 +1560,7 @@ impl World {
     fn clear_ground(&self, p: Vec2, margin: f32) -> bool {
         let g = land(self.recipe.layout);
         (g.river)(p) > 10.0
+            && (g.shore)(p) > 11.0 + margin
             && !g.towns.iter().any(|t| (p - t.0).abs().max_element() < t.1 + margin)
             && !self.near_road(p, margin + 0.6)
             && g.trench(p) > 3.4 + margin
@@ -1524,17 +1575,17 @@ impl World {
         let field = |p: Vec2| ground().in_field(p);
         let base = |p: Vec2| p.x.abs() > 212.0 && (-46.0..108.0).contains(&(-p.x.signum() * p.y));
         let mut trees: Vec<Vec2> = Vec::new();
-        for _ in 0..9000 {
+        for _ in 0..12_000 {
             if trees.len() >= 620 {
                 break;
             }
-            let p = Vec2::new(rng.range(-290.0, 290.0), rng.range(-290.0, 290.0));
+            let p = Vec2::new(rng.range(-335.0, 335.0), rng.range(-335.0, 335.0));
             if wood(p) < 0.16 || field(p) || base(p) || trees.iter().any(|t| t.distance_squared(p) < 13.0) || !self.clear_ground(p, 2.2) {
                 continue;
             }
             trees.push(p);
-            let rim = p.x.abs().max(p.y.abs()) > ARENA - 8.0;
-            if (rim || trees.len() % 3 == 0) && self.pine(p, rng.range(7.5, 12.0)) {
+            // (Pines behind the beaches.)
+            if (valley_shore(p) < 34.0 || trees.len() % 3 == 0) && self.pine(p, rng.range(7.5, 12.0)) {
                 continue;
             }
             self.props.push(Prop { kind: PropKind::Tree, pos: self.at(p), yaw: rng.range(0.0, TAU), scale: rng.range(3.8, 6.2) });
@@ -1553,7 +1604,7 @@ impl World {
             if bushes >= 260 {
                 break;
             }
-            let p = Vec2::new(rng.range(-262.0, 262.0), rng.range(-262.0, 262.0));
+            let p = Vec2::new(rng.range(-300.0, 300.0), rng.range(-300.0, 300.0));
             if (wood(p) < 0.05 && !rng.chance(0.18)) || field(p) || base(p) || !self.clear_ground(p, 0.9) {
                 continue;
             }
@@ -1568,16 +1619,16 @@ impl World {
             }
         }
         // Reeds by the water and grass on the turf.
-        for i in 0..26_000 {
+        for i in 0..31_000 {
             let p = if i % 6 == 0 {
                 let z = rng.range(-262.0, 262.0);
                 let (m, a) = river(z);
                 Vec2::new(m + if rng.chance(0.5) { a } else { -a } + rng.range(5.5, 10.0) * if rng.chance(0.5) { 1.0 } else { -1.0 }, z)
             } else {
-                Vec2::new(rng.range(-266.0, 266.0), rng.range(-266.0, 266.0))
+                Vec2::new(rng.range(-325.0, 325.0), rng.range(-325.0, 325.0))
             };
             let h = self.height(p.x, p.y);
-            if h < self.water + 0.25 || ground().mud(p) > 0.35 || ground().track(p) < 1.8 || field(p) || self.near_road(p, 0.0) || self.in_area(p, 0.0) {
+            if h < self.water + 0.25 || valley_shore(p) < 12.0 || ground().mud(p) > 0.35 || ground().track(p) < 1.8 || field(p) || self.near_road(p, 0.0) || self.in_area(p, 0.0) {
                 continue;
             }
             self.grass.push(Vec3::new(p.x, h, p.y));
