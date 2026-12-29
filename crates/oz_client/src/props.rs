@@ -10,7 +10,7 @@ use crate::{
     input::Controls,
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::worldgen::ClutterKind;
 use oz_sim::{
     breakables::{ClutterPiece, DOOR_REACH, Door, Pane, door},
@@ -312,7 +312,7 @@ fn find_door(map: Res<Map>, state: Res<MatchState>, camera: Query<&Transform, Wi
     prompt.0 = best;
 }
 
-fn use_doors(controls: Res<Controls>, players: Query<&Player, With<LocalPlayer>>, mut orders: EventWriter<CommandEvent>) {
+fn use_doors(controls: Res<Controls>, players: Query<&Player, With<LocalPlayer>>, mut orders: MessageWriter<CommandEvent>) {
     if let Ok(me) = players.single() && controls.interact && let crate::use_action::UseTarget::Door(index) = controls.use_target {
         orders.write(CommandEvent { player: me.id, command: PlayerCommand::Door(index as u16) });
     }

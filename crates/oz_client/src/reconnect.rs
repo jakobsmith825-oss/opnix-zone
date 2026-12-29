@@ -85,7 +85,7 @@ fn retry(time: Res<Time<Real>>, lost: Option<Res<LostHost>>, joining: Option<Res
     dirty.0 = true;
 }
 
-fn manual(mut events: EventReader<ActEvent>, lost: Option<Res<LostHost>>, mut reconnect: ResMut<Reconnect>, mut dirty: ResMut<UiDirty>) {
+fn manual(mut events: MessageReader<ActEvent>, lost: Option<Res<LostHost>>, mut reconnect: ResMut<Reconnect>, mut dirty: ResMut<UiDirty>) {
     for ActEvent(act) in events.read() {
         if *act == Act::Reconnect && lost.is_some() {
             reconnect.attempts = ATTEMPTS - 1;

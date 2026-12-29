@@ -261,8 +261,8 @@ pub fn fire_weapons(
     mut players: Query<(Entity, &mut Player, &Transform, &PlayerInput, &mut Arsenal, &mut Health, Option<&ViewTime>, Option<&crate::player::Mover>, Option<&crate::net::Remote>)>,
     solids: Query<(&Transform, &Solid), (Or<(With<Structure>, With<crate::breakables::Door>, With<crate::breakables::ClutterPiece>)>, Without<OreNode>)>,
     mut ores: Query<(&Transform, &mut OreNode)>,
-    (mut hits, mut traces, mut noises, mut aircraft): (EventWriter<Hit>, EventWriter<crate::breakables::Trace>, ResMut<crate::bots::Noises>, Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>),
-    (mut fx, mut ignite): (EventWriter<FxEvent>, EventWriter<crate::fire::Ignition>),
+    (mut hits, mut traces, mut noises, mut aircraft): (MessageWriter<Hit>, MessageWriter<crate::breakables::Trace>, ResMut<crate::bots::Noises>, Query<(Entity, &Transform, &mut crate::killstreak::Aircraft), Without<Player>>),
+    (mut fx, mut ignite): (MessageWriter<FxEvent>, MessageWriter<crate::fire::Ignition>),
     mut ore_carry: Local<[f32; 3]>,
 ) {
     let dt = sim_dt(&time);
@@ -761,7 +761,7 @@ pub fn can_reload(def: &WeaponDef, stats: &Resolved, weapon: &WeaponState) -> bo
     def.mag > 0 && weapon.ammo < stats.mag && (def.infinite_reserve || weapon.reserve > 0)
 }
 
-fn start_reload(def: &WeaponDef, stats: &Resolved, arsenal: &mut Arsenal, empty: bool, fx: &mut EventWriter<FxEvent>, at: Vec3) {
+fn start_reload(def: &WeaponDef, stats: &Resolved, arsenal: &mut Arsenal, empty: bool, fx: &mut MessageWriter<FxEvent>, at: Vec3) {
     let chamber = if empty && def.reload_style != ReloadStyle::Single { 0.25 } else { 0.0 };
     arsenal.reload_total = stats.reload + chamber;
     arsenal.reload = arsenal.reload_total;

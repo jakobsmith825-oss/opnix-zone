@@ -98,7 +98,7 @@ pub fn show(
             continue;
         }
         // (Small letters get something dark to stand on; see `update`.)
-        let plate = || (Plate, Node { padding: UiRect::axes(Val::Px(9.0), Val::Px(2.0)), display: Display::None, ..default() }, BackgroundColor(Color::NONE), BorderRadius::all(Val::Px(6.0)));
+        let plate = || (Plate, Node { border_radius: BorderRadius::all(Val::Px(6.0)), padding: UiRect::axes(Val::Px(9.0), Val::Px(2.0)), display: Display::None, ..default() }, BackgroundColor(Color::NONE));
         let shade = TextShadow { offset: Vec2::splat(2.5), color: paint(Vec3::ZERO, 0.75) };
         commands
             .spawn((Hud(seat), UiTargetCamera(overlay), GlobalZIndex(-10), node))
@@ -119,7 +119,7 @@ pub fn show(
                     c.spawn(plate()).with_child((Part(Bit::Hint, seat), text(&faces, "", 19.0, INK, false), shade));
                 });
                 page.spawn(Node { bottom: Val::Px(70.0), align_items: AlignItems::Center, column_gap: Val::Px(12.0), ..middle(Val::Auto) }).with_children(|c| {
-                    c.spawn((Part(Bit::TipBox, seat), Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), display: Display::None, ..default() }, BackgroundColor(paint(INK, 0.95)), BorderRadius::all(Val::Px(8.0)))).with_child((Part(Bit::TipKey, seat), text(&faces, "", 20.0, Vec3::splat(0.01), false)));
+                    c.spawn((Part(Bit::TipBox, seat), Node { border_radius: BorderRadius::all(Val::Px(8.0)), padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)), display: Display::None, ..default() }, BackgroundColor(paint(INK, 0.95)))).with_child((Part(Bit::TipKey, seat), text(&faces, "", 20.0, Vec3::splat(0.01), false)));
                     c.spawn((Part(Bit::Tip, seat), text(&faces, "", 22.0, INK, true), shade));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(12.0), ..default() }).with_children(|c| {
@@ -136,7 +136,7 @@ pub fn show(
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
                     c.spawn(plate()).with_child((Part(Bit::Power, seat), text(&faces, "", 20.0, INK, false), shade));
                     c.spawn((Part(Bit::Speed, seat), text(&faces, "0", 32.0, INK, true), shade));
-                    c.spawn((Node { width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)), BorderRadius::MAX)).with_child((Part(Bit::SpeedBar, seat), Node { width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0)), BorderRadius::MAX));
+                    c.spawn((Node { border_radius: BorderRadius::MAX, width: Val::Px(150.0), height: Val::Px(7.0), ..default() }, BackgroundColor(paint(Vec3::ZERO, 0.5)))).with_child((Part(Bit::SpeedBar, seat), Node { border_radius: BorderRadius::MAX, width: Val::Percent(0.0), height: Val::Percent(100.0), ..default() }, BackgroundColor(paint(INK, 1.0))));
                 });
                 page.spawn((Part(Bit::Corner, seat), Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() })).with_children(|c| {
                     c.spawn(plate()).with_child((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
@@ -242,7 +242,7 @@ pub fn update(
             Bit::TipKey => (tip.map_or(String::new(), |t| t.0), Vec3::splat(0.01)),
             Bit::Tip => (tip.map_or(String::new(), |t| t.1.into()), INK),
             Bit::Fps => (if settings.show_fps && *seat == 0 { format!("{:.0} FPS", frames.0) } else { String::new() }, DIM.lerp(INK, 0.6)),
-            Bit::Clock if matches!(run.source, Source::Endless(_)) => (format!("{:.0} M", trek.far), if trek.best > 20.0 && trek.far > trek.best { accent } else { INK }),
+            Bit::Clock if matches!(run.source, Source::Endless(_)) || online && club.room.endless.is_some() => (format!("{:.0} M", trek.far), if trek.best > 20.0 && trek.far > trek.best { accent } else { INK }),
             Bit::Clock => {
                 let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
                 (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
@@ -250,6 +250,7 @@ pub fn update(
             Bit::Rank(n) => match club.order.get(*n as usize).filter(|_| online && settings.show_board && club.order.len() > 1) {
                 Some(r) => {
                     let end = match (r.time, r.gap) {
+                        _ if r.far.is_some() => format!("{} M{}", r.far.unwrap_or(0), if r.time.is_some() { "  OUT" } else { "" }),
                         (Some(0), _) => "OUT".into(),
                         (Some(ms), _) if *n == 0 => clock(ms),
                         (_, Some(gap)) if *n > 0 => format!("+{gap:.1}"),
@@ -265,6 +266,12 @@ pub fn update(
                 Some((said, _)) => (said.clone(), INK),
                 None => (String::new(), INK),
             },
+            Bit::Under if online && club.room.endless.is_some() && !club.done() => {
+                let falls = trek.falls_left().map(|n| format!("{n} FALL{} LEFT", if n == 1 { "" } else { "S" }));
+                let clock = club.room.last.map(|t| format!("{}:{:02}", t as u32 / 60, t as u32 % 60));
+                let hurry = club.room.last.is_some_and(|t| t < 15.0);
+                (if trek.waits { "THE NEXT STRETCH IS ON ITS WAY".into() } else { clock.into_iter().chain(falls).collect::<Vec<_>>().join("    ") }, if hurry { crate::race::BAD } else { DIM.lerp(INK, 0.5) })
+            }
             Bit::Under if online => match (club.room.last, club.room.cup) {
                 (Some(left), _) if club.room.members.iter().any(|m| m.racing && m.time.is_none()) => (format!("{:.0} SECONDS LEFT", left.ceil()), if left < 10.0 { crate::race::BAD } else { crate::race::GOLD }),
                 (_, cup) if cup > 0 => (format!("RACE {} OF {cup}", club.room.raced + 1), DIM.lerp(INK, 0.5)),
@@ -286,7 +293,7 @@ pub fn update(
                 _ => (String::new(), DIM),
             },
             Bit::Speed => (if settings.show_speed { format!("{:.0} {}", speed * [3.6, 2.237, 1.0][settings.units as usize % 3], ["KM/H", "MPH", "M/S"][settings.units as usize % 3]) } else { String::new() }, INK),
-            Bit::Gems if trek.behind().is_some() => {
+            Bit::Gems if trek.behind().is_some() && !(online && club.done()) => {
                 let gap = trek.behind().unwrap_or(0.0).max(0.0);
                 (format!("THE DARK: {gap:.0} M"), if gap < 15.0 { crate::race::BAD } else { INK })
             }
@@ -359,7 +366,7 @@ pub fn update(
                 // It lands with a thump.
                 size += 26.0 * (shout.left - shout_length(shout)).clamp(0.0, 1.0);
             }
-            let size = (size * settings.hud_size).round();
+            let size = FontSize::Px((size * settings.hud_size).round());
             if font.font_size != size {
                 font.font_size = size;
             }

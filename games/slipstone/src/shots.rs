@@ -9,7 +9,7 @@ use crate::{
     save::Settings,
 };
 use bevy::{
-    input::{InputSystem, gamepad::{RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent}},
+    input::{InputSystems, gamepad::{RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent}},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -28,6 +28,8 @@ pub struct Script {
     aerial: bool,
     /// Frames of mashing left, and the dice for it.
     monkey: (u32, u32),
+    /// The stretch the pilot was put on last, while it rolls all of them.
+    cruise: Option<u32>,
 }
 
 pub fn install(app: &mut App) {
@@ -36,10 +38,10 @@ pub fn install(app: &mut App) {
     let dir = std::env::var_os("SLIPSTONE_SHOTS").map_or_else(|| PathBuf::from("."), PathBuf::from);
     // (Nobody is looking at the window, but the frames still have to come.)
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
-    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1) })
+    app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1), cruise: None })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
-        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu).before(bevy::ui::UiSystem::Focus))
-        .add_systems(PostUpdate, above.before(TransformSystem::TransformPropagate));
+        .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read_menu).before(bevy::ui::UiSystems::Focus))
+        .add_systems(PostUpdate, above.before(TransformSystems::Propagate));
 }
 
 /// Keys are being mashed: nothing that leaves the game or this computer.
@@ -60,12 +62,12 @@ fn play(
     (mut mouse, mut motion, mut scroll, mut panes): (ResMut<ButtonInput<MouseButton>>, ResMut<bevy::input::mouse::AccumulatedMouseMotion>, ResMut<bevy::input::mouse::AccumulatedMouseScroll>, Query<&mut Window>),
     mut script: ResMut<Script>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut launch: EventWriter<Launch>,
+    mut launch: MessageWriter<Launch>,
     mut racers: Query<&mut Racer>,
     mut settings: ResMut<Settings>,
-    mut exit: EventWriter<AppExit>,
-    mut plug: EventWriter<bevy::input::gamepad::GamepadConnectionEvent>,
-    mut keyboard: EventWriter<bevy::input::keyboard::KeyboardInput>,
+    mut exit: MessageWriter<AppExit>,
+    mut plug: MessageWriter<bevy::input::gamepad::GamepadConnectionEvent>,
+    mut keyboard: MessageWriter<bevy::input::keyboard::KeyboardInput>,
     windows: Query<Entity, With<Window>>,
     mut race: ResMut<crate::race::Run>,
 ) {
@@ -79,6 +81,16 @@ fn play(
     script.held.retain(|(_, left)| *left > 0);
     for key in up {
         keys.release(key);
+    }
+    if let Some(last) = script.cruise {
+        commands.queue(move |world: &mut World| {
+            let now = world.resource::<crate::endless::Trek>().stretch();
+            let going = world.resource::<crate::race::Run>().phase != crate::race::Phase::Count(999.0);
+            if now != last && going {
+                world.resource_mut::<Script>().cruise = Some(now);
+                crate::endless::autopilot(world);
+            }
+        });
     }
     if script.monkey.0 > 0 {
         script.monkey.0 -= 1;
@@ -119,8 +131,8 @@ fn play(
             script.watch = None;
         }
         if at % 2 == 0 {
-            commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-                let Some(data) = shot.event().0.data.as_ref() else { return error!("no picture to watch") };
+            commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                let Some(data) = shot.event().image.data.as_ref() else { return error!("no picture to watch") };
                 // (The middle half, where the numbers are not.)
                 let (n, mut sum, mut top) = (data.len(), 0u64, 0u8);
                 for px in data[n / 4..n * 3 / 4].chunks_exact(4).step_by(7) {
@@ -222,12 +234,12 @@ fn play(
                 let f = |i: usize| step.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
                 if step[0] == "button" || step[0] == "hold" {
                     let Some(button) = oz_input::pad::button_named(&step[1]) else { return };
-                    world.send_event(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, 1.0)));
+                    world.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, 1.0)));
                     world.resource_mut::<Lift>().0.push((gamepad, button, (f(2) * 30.0) as u32 + 1));
                 } else {
                     let axes = if step[0] == "stick" { [GamepadAxis::LeftStickX, GamepadAxis::LeftStickY] } else { [GamepadAxis::RightStickX, GamepadAxis::RightStickY] };
                     for (axis, v) in axes.into_iter().zip([f(1), f(2)]) {
-                        world.send_event(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(gamepad, axis, v)));
+                        world.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(gamepad, axis, v)));
                     }
                 }
             });
@@ -263,6 +275,33 @@ fn play(
             script.wait = 1;
         }
         "aerial" => script.aerial = true,
+        // `room host`, `room join 127.0.0.1`, `room endless`, `room build`, `room race`, `room ready`, `room start`.
+        "room" => {
+            let (what, more) = (word(1).to_string(), word(2).to_string());
+            commands.queue(move |world: &mut World| {
+                let settings = world.resource::<crate::save::Settings>().clone();
+                let mut club = world.resource_mut::<crate::online::Club>();
+                match what.as_str() {
+                    "host" => club.host(&settings),
+                    "join" => club.join(&more),
+                    "endless" => club.pick_endless(crate::endless::Plan::new(&settings)),
+                    "site" => club.open_site(&crate::level::Level { name: more, ..campaign::all()[0].level.clone() }, None),
+                    "build" => club.build(),
+                    "race" => club.tell(crate::online::Up::RaceSite),
+                    "ready" => club.ready(),
+                    "start" => club.start(),
+                    "end" => club.end(),
+                    _ => {
+                        let level = world.resource::<crate::editor::Editor>().level.to_bytes();
+                        let sum = level.iter().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(*b as u32));
+                        let club = world.resource::<crate::online::Club>();
+                        let who: Vec<String> = club.room.members.iter().map(|m| format!("{} {}M{}{}", m.name, m.far, if m.racing { " racing" } else { "" }, if m.building { " building" } else { "" })).collect();
+                        eprintln!("ROOM {what}: {:?} round {} on {} with {who:?}, editor {} bytes sum {sum:x}, trouble {:?}", club.room.part, club.room.round, club.room.level, level.len(), club.trouble);
+                    }
+                }
+            });
+            script.wait = 2;
+        }
         "endless" => {
             let order = crate::endless::launch(&settings, Some(crate::endless::Plan { seed: 5, ..crate::endless::Plan::new(&settings) }));
             launch.write(order);
@@ -270,6 +309,11 @@ fn play(
         }
         // The pilot rolls whatever stretch it is on.
         "autopilot" => commands.queue(|world: &mut World| crate::endless::autopilot(world)),
+        // ...and every one after it.
+        "cruise" => {
+            script.cruise = Some(u32::MAX);
+            script.wait = 1;
+        }
         // The pilot rolls this player's marble in a race with others.
         "autoroom" => {
             let level = race.level.clone();
@@ -302,7 +346,7 @@ fn play(
         "edit" => {
             let level = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();
             commands.queue(move |world: &mut World| {
-                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+                world.write_message(crate::editor::Edit { file: "shot".into(), level });
             });
             script.wait = 3;
         }
@@ -325,7 +369,7 @@ fn play(
             }
             level.pieces.push(Piece::new(K::Start, IVec3::new(0, 0, 44)));
             commands.queue(move |world: &mut World| {
-                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+                world.write_message(crate::editor::Edit { file: "shot".into(), level });
             });
             script.wait = 3;
         }
@@ -388,8 +432,8 @@ fn play(
         "shot" => {
             // (A plain bitmap: the game itself never needs a picture format.)
             let path = script.dir.join(format!("{}.ppm", word(1)));
-            commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-                let Ok(picture) = shot.event().0.clone().try_into_dynamic() else { return };
+            commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                let Ok(picture) = shot.event().image.clone().try_into_dynamic() else { return };
                 let picture = picture.to_rgb8();
                 let mut bytes = format!("P6 {} {} 255\n", picture.width(), picture.height()).into_bytes();
                 bytes.extend(picture.as_raw());
@@ -409,7 +453,7 @@ struct FakePad(Entity);
 #[derive(Resource, Default)]
 pub struct Lift(Vec<(Entity, GamepadButton, u32)>);
 
-pub fn lift(mut lift: ResMut<Lift>, mut raw: EventWriter<RawGamepadEvent>) {
+pub fn lift(mut lift: ResMut<Lift>, mut raw: MessageWriter<RawGamepadEvent>) {
     for (pad, button, left) in &mut lift.0 {
         *left = left.saturating_sub(1);
         if *left == 0 {

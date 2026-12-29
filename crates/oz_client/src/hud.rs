@@ -233,7 +233,7 @@ struct SoundPing { at: Vec3, by: Option<u8>, until: f32 }
 #[derive(Resource, Default)]
 struct SoundPings(Vec<SoundPing>);
 
-fn record_pings(time: Res<Time>, mut events: EventReader<FxEvent>, mut pings: ResMut<SoundPings>) {
+fn record_pings(time: Res<Time>, mut events: MessageReader<FxEvent>, mut pings: ResMut<SoundPings>) {
     let now = time.elapsed_secs();
     pings.0.retain(|p| p.until > now);
     for event in events.read() {
@@ -269,6 +269,11 @@ fn block(width: f32, height: f32, color: Color) -> impl Bundle {
     (Node { width: Val::Px(width * HUD_SIZE), height: Val::Px(height * HUD_SIZE), ..default() }, BackgroundColor(color))
 }
 
+/// A key-hint chip, square or round.
+fn chip_block(color: Color, radius: f32) -> impl Bundle {
+    (Node { width: Val::Px(12.0 * HUD_SIZE), height: Val::Px(12.0 * HUD_SIZE), border_radius: BorderRadius::all(Val::Px(radius)), ..default() }, BackgroundColor(color))
+}
+
 fn at(node: Node) -> Node {
     Node { position_type: PositionType::Absolute, ..node }
 }
@@ -292,7 +297,7 @@ fn number(parent: &mut ChildSpawnerCommands, kind: Num, size: f32, color: Color)
     parent.spawn((
         kind,
         Text::new(""),
-        TextFont { font_size: (size * HUD_SIZE).round(), ..default() },
+        TextFont { font_size: FontSize::Px((size * HUD_SIZE).round()), ..default() },
         TextColor(color),
         TextShadow { offset: Vec2::splat(2.0), color: Color::srgba(0.0, 0.0, 0.0, 0.9) },
     ));
@@ -307,7 +312,7 @@ fn column(gap: f32, align: AlignItems) -> Node {
 }
 
 fn framed(node: Node) -> impl Bundle {
-    (Node { padding: UiRect::all(Val::Px(10.0)), border: UiRect::all(Val::Px(2.0)), ..node }, BackgroundColor(FRAME), BorderColor(Color::srgba(0.30, 0.40, 0.42, 0.8)))
+    (Node { padding: UiRect::all(Val::Px(10.0)), border: UiRect::all(Val::Px(2.0)), ..node }, BackgroundColor(FRAME), BorderColor::all(Color::srgba(0.30, 0.40, 0.42, 0.8)))
 }
 
 fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<ScopeImages>) {
@@ -318,7 +323,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
             width: Val::Percent(100.0), bottom: Val::Percent(20.0), justify_content: JustifyContent::Center, ..default()
         })).with_children(|line| {
             line.spawn((
-                ScopePower, Text::new(""), TextFont { font_size: 18.0, ..default() }, TextColor(ui::TEXT),
+                ScopePower, Text::new(""), TextFont { font_size: FontSize::Px(18.0), ..default() }, TextColor(ui::TEXT),
                 Node { display: Display::None, padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), ..default() },
                 BackgroundColor(FRAME),
             ));
@@ -329,7 +334,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         MatchEntity,
         NetStats,
         Text::new(""),
-        TextFont { font_size: 12.0, ..default() },
+        TextFont { font_size: FontSize::Px(12.0), ..default() },
         TextColor(ui::DIM),
         Node { position_type: PositionType::Absolute, right: Val::Px(RADAR + 32.0), top: Val::Px(20.0), ..default() },
         GlobalZIndex(-30),
@@ -392,7 +397,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         hud.spawn((Zone::Coop, framed(at(Node { left: Val::Px(20.0), top: Val::Px(18.0), ..column(4.0, AlignItems::Start) })))).with_children(|panel| {
             let mut line = |kind: Num, chip: Color, round: bool| {
                 panel.spawn(row(8.0)).with_children(|line| {
-                    line.spawn((block(12.0, 12.0, chip), BorderRadius::all(Val::Px(if round { 6.0 } else { 0.0 }))));
+                    line.spawn(chip_block(chip, if round { 6.0 } else { 0.0 }));
                     number(line, kind, 16.0, ui::TEXT);
                 });
             };
@@ -409,7 +414,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
                     number(phase, Num::Day, 18.0, ui::TEXT);
                     phase.spawn((Node { width: Val::Px(TRACK), height: Val::Px(12.0), ..default() }, BackgroundColor(OFF))).with_children(|track| {
                         track.spawn((Fill::Phase, at(Node { height: Val::Px(12.0), ..default() }), BackgroundColor(AMBER)));
-                        track.spawn((Seg::Orb, at(Node { top: Val::Px(-4.0), width: Val::Px(20.0), height: Val::Px(20.0), ..default() }), BackgroundColor(AMBER), BorderRadius::all(Val::Px(10.0))));
+                        track.spawn((Seg::Orb, at(Node { top: Val::Px(-4.0), width: Val::Px(20.0), height: Val::Px(20.0), border_radius: BorderRadius::all(Val::Px(10.0)), ..default() }), BackgroundColor(AMBER)));
                     });
                 });
                 stack.spawn((Zone::Beacon, row(2.0))).with_children(|beacon| {
@@ -435,14 +440,14 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
             crate::tactical::RadarFrame,
             at(Node { right: Val::Px(20.0), top: Val::Px(18.0), width: Val::Px(RADAR), height: Val::Px(RADAR), border: UiRect::all(Val::Px(2.0)), overflow: Overflow::clip(), ..default() }),
             BackgroundColor(FRAME),
-            BorderColor(Color::srgba(0.30, 0.40, 0.42, 0.8)),
+            BorderColor::all(Color::srgba(0.30, 0.40, 0.42, 0.8)),
         ))
         .with_children(|radar| {
             let center = || at(Node { left: Val::Percent(50.0), top: Val::Percent(50.0), width: Val::Px(0.0), height: Val::Px(0.0), ..default() });
             // The map itself, under everything else (see `tactical::minimap`).
             radar.spawn((crate::tactical::MinimapPivot, center()));
             for i in 0..BLIPS {
-                radar.spawn((Seg::Blip(i), at(Node::default()), BackgroundColor(Color::NONE), BorderRadius::ZERO));
+                radar.spawn((Seg::Blip(i), at(Node::default()), BackgroundColor(Color::NONE)));
             }
             radar.spawn(center()).with_children(|anchor| {
                 // You: an arrowhead pointing the way you face, cyan with a dark outline.
@@ -492,7 +497,7 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
         for (kind, top, size, color) in [(Num::Notice, 21.0, 21.0, ui::TEXT), (Num::Prompt, 62.0, 19.0, ui::ACCENT), (Num::Hint, 79.0, 13.0, ui::DIM)] {
             hud.spawn(centered(top)).with_children(|c| {
                 let hint = matches!(kind, Num::Hint);
-                let mut line = c.spawn((kind, Text::new(""), TextFont { font_size: size, ..default() }, TextColor(color), TextLayout::new_with_justify(JustifyText::Center)));
+                let mut line = c.spawn((kind, Text::new(""), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color), TextLayout::justify(Justify::Center)));
                 if hint {
                     line.insert((BackgroundColor(Color::NONE), Node { padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)), ..default() }));
                 }
@@ -547,15 +552,14 @@ fn spawn_strip(hud: &mut ChildSpawnerCommands) {
         for i in 0..STRIP_ROWS {
             strip.spawn((StripRow(i), row(7.0), Visibility::Hidden)).with_children(|line| {
                 line.spawn((
-                    Node { padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)), border: UiRect::all(Val::Px(1.0)), min_width: Val::Px(26.0), justify_content: JustifyContent::Center, ..default() },
+                    Node { border_radius: BorderRadius::all(Val::Px(3.0)), padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)), border: UiRect::all(Val::Px(1.0)), min_width: Val::Px(26.0), justify_content: JustifyContent::Center, ..default() },
                     BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.8)),
-                    BorderColor(ui::ACCENT),
-                    BorderRadius::all(Val::Px(3.0)),
+                    BorderColor::all(ui::ACCENT),
                 ))
                 .with_children(|chip| {
-                    chip.spawn((StripKey(i), Text::new(""), TextFont { font_size: 12.0, ..default() }, TextColor(ui::ACCENT)));
+                    chip.spawn((StripKey(i), Text::new(""), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(ui::ACCENT)));
                 });
-                line.spawn((StripLabel(i), Text::new(""), TextFont { font_size: 13.0, ..default() }, TextColor(ui::TEXT), TextShadow::default()));
+                line.spawn((StripLabel(i), Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT), TextShadow::default()));
             });
         }
     });
@@ -853,7 +857,7 @@ fn update_shapes(
     enemies: Query<&Transform, With<Enemy>>,
     others: Query<(&Transform, &Player, &Health), Without<LocalPlayer>>,
     stations: Query<&Transform, With<Station>>,
-    mut segments: Query<(&Seg, &mut BackgroundColor, &mut Node, Option<&mut BorderRadius>), (Without<Fill>, Without<Zone>)>,
+    mut segments: Query<(&Seg, &mut BackgroundColor, &mut Node), (Without<Fill>, Without<Zone>)>,
     mut fills: Query<(&Fill, &mut Node, &mut BackgroundColor), (Without<Seg>, Without<Zone>)>,
     mut zones: Query<(&Zone, &mut Node), (Without<Seg>, Without<Fill>)>,
     mut hurt: Query<&mut BackgroundColor, (With<HurtOverlay>, Without<Seg>, Without<Fill>)>,
@@ -1062,7 +1066,7 @@ fn update_shapes(
         }
     };
 
-    for (segment, mut color, mut node, radius) in &mut segments {
+    for (segment, mut color, mut node) in &mut segments {
         let tint = match *segment {
             Seg::Health(i) => {
                 if i < health_lit {
@@ -1105,9 +1109,7 @@ fn update_shapes(
                     set(&mut node.top, Val::Px((start + contact.offset.y).round()));
                     set(&mut node.width, Val::Px(contact.diameter));
                     set(&mut node.height, Val::Px(contact.diameter));
-                    if let Some(mut radius) = radius {
-                        set(&mut *radius, if contact.round { BorderRadius::MAX } else { BorderRadius::ZERO });
-                    }
+                    set(&mut node.border_radius, if contact.round { BorderRadius::MAX } else { BorderRadius::ZERO });
                     contact.color
                 }
                 None => Color::NONE,

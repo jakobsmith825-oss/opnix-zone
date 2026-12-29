@@ -8,7 +8,7 @@ use crate::{
     save::{Profile, Settings},
     stage::{Kit, put, size},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*, render::{render_resource::{Face, TextureFormat}, view::RenderLayers}};
+use bevy::{camera::visibility::RenderLayers, light::NotShadowCaster, prelude::*, render::render_resource::{Face, TextureFormat}};
 use std::{
     collections::HashMap,
     f32::consts::{FRAC_PI_2, PI, TAU},

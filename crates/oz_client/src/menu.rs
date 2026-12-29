@@ -195,7 +195,7 @@ fn make_rules(modes: &Modes, menu: &MenuState) -> Option<Rules> {
 }
 
 /// Typed characters go to whichever text field is being edited.
-fn type_text(mut keys: EventReader<KeyboardInput>, held: Res<ButtonInput<KeyCode>>, mut menu: ResMut<MenuState>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>, screen: Res<Screen>, mut acts: EventWriter<ActEvent>) {
+fn type_text(mut keys: MessageReader<KeyboardInput>, held: Res<ButtonInput<KeyCode>>, mut menu: ResMut<MenuState>, mut settings: ResMut<Settings>, mut dirty: ResMut<UiDirty>, screen: Res<Screen>, mut acts: MessageWriter<ActEvent>) {
     // Ctrl+V (Cmd+V) on the join screen pastes the code, editing the field or not.
     let ctrl = held.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     if *screen == Screen::Join && ctrl && held.just_pressed(KeyCode::KeyV) {
@@ -294,7 +294,7 @@ fn watch_match(
 
 #[allow(clippy::too_many_arguments)]
 fn menu_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     mut menu: ResMut<MenuState>,
     mut settings: ResMut<Settings>,
@@ -303,11 +303,11 @@ fn menu_actions(
     mut pending: ResMut<PendingMatch>,
     mut next: ResMut<NextState<MatchPhase>>,
     mut commands: Commands,
-    mut exit: EventWriter<AppExit>,
+    mut exit: MessageWriter<AppExit>,
     mut spectate: ResMut<crate::spectate::Spectate>,
     lobby_first: Option<Res<LobbyFirstMenu>>,
     local: Query<&Player, With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     for ActEvent(act) in events.read() {
         let cycle = |value: usize, step: i32, len: usize| (value as i32 + step).rem_euclid(len as i32) as usize;
@@ -475,7 +475,7 @@ fn apply_settings(
     settings: Res<Settings>,
     mut scale: ResMut<UiScale>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut crate::retro::Retro, &mut Camera, Option<&bevy::core_pipeline::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
+    mut cameras: Query<(&mut crate::retro::Retro, Has<bevy::post_process::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
 ) {
     // Also when a world camera is made, so it takes its glow.
     let fresh = cameras.iter_mut().any(|(retro, ..)| bevy::ecs::change_detection::DetectChanges::is_added(&retro));
@@ -495,7 +495,7 @@ fn apply_settings(
             window.present_mode = present;
         }
     }
-    for (mut retro, mut camera, bloom, occluded, entity) in &mut cameras {
+    for (mut retro, bloom, occluded, entity) in &mut cameras {
         // With shadows on, the world camera also darkens corners and contact points (SSAO).
         if settings.shadows != occluded {
             if settings.shadows {
@@ -506,15 +506,12 @@ fn apply_settings(
         }
         retro.enabled = settings.dither as u8 as f32;
         // Glow: an HDR camera with bloom (only the world camera has a retro pass).
-        if camera.hdr != settings.glow {
-            camera.hdr = settings.glow;
-        }
-        match (settings.glow, bloom.is_some()) {
+        match (settings.glow, bloom) {
             (true, false) => {
                 commands.entity(entity).insert(crate::view::glow());
             }
             (false, true) => {
-                commands.entity(entity).remove::<bevy::core_pipeline::bloom::Bloom>();
+                commands.entity(entity).remove::<(bevy::post_process::bloom::Bloom, bevy::camera::Hdr)>();
             }
             _ => {}
         }
@@ -858,7 +855,7 @@ fn build_menu(
                             ui::label(panel, "NO AWARDS THIS TIME", 15.0, ui::DIM);
                         }
                         for (award, id, why) in awards {
-                            panel.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(3.0)), ..default() }).insert(BorderColor(ui::ACCENT)).with_children(|row| {
+                            panel.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)), border: UiRect::left(Val::Px(3.0)), ..default() }).insert(BorderColor::all(ui::ACCENT)).with_children(|row| {
                                 ui::label(row, format!("{award}   {}", name(id)), 17.0, ui::TEXT);
                                 ui::label(row, why, 13.0, ui::DIM);
                             });

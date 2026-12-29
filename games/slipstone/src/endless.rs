@@ -3,7 +3,7 @@
 
 use crate::{
     campaign::{Entry, Track},
-    level::{Kind, Laws, Skin},
+    level::{Kind, Laws, Level, Skin},
     physics::{Course, Event as Happened, Runner},
     pilot::Way,
     race::{BAD, GOLD, GOOD, Launch, Phase, Racer, Rig, Run, Scene, Source},
@@ -11,14 +11,16 @@ use crate::{
     sound::{Fx, Speaker},
     stage::{Kit, Stage},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::rng::Rng;
 use std::{
     f32::consts::{FRAC_PI_2, PI},
     sync::{Arc, Mutex},
 };
 
-pub const STYLES: [&str; 6] = ["A BIT OF ALL", "SPEEDWAY", "SKY HOPS", "ICE RIVER", "MACHINE ROW", "ROLLER COASTER"];
+pub const STYLES: [&str; 11] = ["A BIT OF ALL", "SPEEDWAY", "SKY HOPS", "ICE RIVER", "MACHINE ROW", "ROLLER COASTER", "TWISTER TUBE", "THE DROP", "PINBALL ALLEY", "SUPER SLIDE", "BOUNCE HOUSE"];
+/// None of them: straight on, for when nothing else works out.
+const PLAIN: u8 = 99;
 pub const GRADES: [&str; 4] = ["EASY", "NORMAL", "HARD", "INSANE"];
 pub const FALLS: [&str; 4] = ["ONE", "THREE", "FIVE", "ANY NUMBER"];
 pub const CHASES: [&str; 3] = ["NOBODY", "THE DARK", "THE FAST DARK"];
@@ -26,7 +28,7 @@ pub const LOOKS: [&str; 6] = ["CHANGES", "SKY GARDENS", "NEON HARBOR", "GLASSWIN
 pub const RULES: [&str; 4] = ["NORMAL", "MOON GRAVITY", "TURBO", "BOUNCY"];
 pub const SEEDS: [&str; 2] = ["NEW EVERY TIME", "TODAY'S, THE SAME FOR ALL"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub style: u8,
     pub grade: u8,
@@ -47,6 +49,21 @@ impl Plan {
     /// What a distance is compared with: only the same kind of run.
     pub fn key(&self, handling: u8) -> String {
         format!("{}-{}-{}-{}-{}-{handling}", self.style, self.grade, self.falls, self.chase, self.rules)
+    }
+
+    /// As it may come over the wire.
+    pub fn sane(self) -> Self {
+        let most = |v: u8, list: &[&str]| v.min(list.len() as u8 - 1);
+        Self { style: most(self.style, &STYLES), grade: most(self.grade, &GRADES), falls: most(self.falls, &FALLS), chase: most(self.chase, &CHASES), look: most(self.look, &LOOKS), rules: most(self.rules, &RULES), seed: self.seed }
+    }
+
+    /// In a few words.
+    pub fn told(&self) -> String {
+        let mut out = vec![GRADES[self.grade as usize]];
+        out.extend((self.chase > 0).then_some(CHASES[self.chase as usize]));
+        out.extend((self.rules > 0).then_some(RULES[self.rules as usize]));
+        out.push(["ONE FALL", "THREE FALLS", "FIVE FALLS", "FALLS DO NOT COUNT"][self.falls as usize]);
+        out.join("   ")
     }
 
     pub fn most_falls(&self) -> Option<u32> {
@@ -111,6 +128,40 @@ impl Stretch {
     }
 }
 
+/// Stretches from the host of a room. Nobody makes their own there: the same sums can come out a
+/// hair different on another kind of computer, and with them the course.
+static GIVEN: Mutex<Made> = Mutex::new(Vec::new());
+
+/// As it goes over the wire: the level, and the points of the way.
+pub fn pack(s: &Stretch) -> (Vec<u8>, Vec<[f32; 3]>) {
+    (s.entry.level.to_bytes(), s.entry.route.iter().map(|w| w.at.into()).collect())
+}
+
+pub fn receive(plan: Plan, n: u32, level: &[u8], way: &[[f32; 3]]) {
+    let points = || way.iter().map(|p| Vec3::from(*p));
+    let Some(level) = Level::from_bytes(level).filter(|_| way.len() > 1 && points().all(|p| p.is_finite())) else { return };
+    let route = points().map(|at| Way { at, speed: 10.0, act: crate::pilot::Act::Roll }).collect();
+    let mut all = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|m| m.0 == plan && m.1 != n);
+    all.push((plan, n, Arc::new(Stretch::new(Entry { level, route }))));
+}
+
+fn given(plan: &Plan, n: u32) -> Option<Arc<Stretch>> {
+    GIVEN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|m| m.0 == *plan && m.1 == n).map(|m| m.2.clone())
+}
+
+/// The stretch if it is made; else somebody sets to work on it.
+pub fn ready(plan: &Plan, n: u32) -> Option<Arc<Stretch>> {
+    static MAKING: Mutex<Option<(Plan, u32)>> = Mutex::new(None);
+    let had = MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|m| m.0 == *plan && m.1 == n).map(|m| m.2.clone());
+    let mut making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if had.is_none() && *making != Some((*plan, n)) {
+        *making = Some((*plan, n));
+        ahead(*plan, n);
+    }
+    had
+}
+
 type Made = Vec<(Plan, u32, Arc<Stretch>)>;
 static MADE: Mutex<Made> = Mutex::new(Vec::new());
 
@@ -148,7 +199,7 @@ fn make(plan: &Plan, n: u32) -> Entry {
             return entry;
         }
     }
-    let mut plain = lay(&mut rng, &Plan { style: 9, rules: 0, ..*plan }, 0.0, 6, world);
+    let mut plain = lay(&mut rng, &Plan { style: PLAIN, rules: 0, ..*plan }, 0.0, 6, world);
     plain.level.laws = plan.laws();
     plain
 }
@@ -170,6 +221,12 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
     }
     t.flat(40);
     let mut last = 99;
+    // These are long, or lead a long way down.
+    let parts = match plan.style {
+        6 | 7 => parts.div_ceil(3) + 1,
+        8 | 9 => parts.div_ceil(2) + 1,
+        _ => parts,
+    };
     for part in 0..parts {
         // Bends lead back to straight ahead, so the way never crosses itself.
         let side = match t.rot {
@@ -179,12 +236,17 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
         };
         let straight = t.rot == 0;
         let choices: &[u8] = match plan.style {
-            0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+            0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 26],
             1 => &[0, 0, 1, 4, 5, 6, 9, 16],
             2 => &[0, 2, 2, 3, 3, 10, 11],
             3 => &[0, 0, 1, 7, 8, 17],
             4 => &[0, 12, 13, 14, 15, 18],
             5 => &[1, 5, 7, 8, 9, 9, 16],
+            6 => &[20, 20, 21, 16],
+            7 => &[24, 25],
+            8 => &[22, 27, 13],
+            9 => &[23, 28, 8, 29],
+            10 => &[10, 26, 26, 3],
             _ => &[0, 1],
         };
         let mut what = choices[rng.below(choices.len())];
@@ -236,6 +298,56 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
             15 => { t.flat(12).logs(5, 5).flat(20); }
             16 => { t.flat(12).boost(6, 34).flat(12).corkscrew(8, 50, side).flat(24); }
             17 => { let r = pick(rng, 28.0, 22.0); t.bend(side, r, bank, -4).flat(8).bend(-side, r, bank, -4).flat(18); }
+            20 | 21 => {
+                // One tube, or one that lets go above the next.
+                let mut drum = |t: &mut Track, long: i32| {
+                    let turn = pick(rng, 130.0, 70.0);
+                    let (holes, drop) = (pick(rng, 2.0, 9.0).clamp(1, 9), pick(rng, 6.0, 14.0));
+                    t.drum(10, long, -drop, [turn, holes, rng.below(100) as i32, rng.below(2) as i32]);
+                };
+                t.wide(8).flat(14).pace(12.0);
+                drum(&mut t, 60);
+                if what == 21 {
+                    t.at = t.spot([0, -5, 0]);
+                    drum(&mut t, 50);
+                }
+                t.wide(width.max(12)).flat(24).pace(16.0).wide(width);
+            }
+            24 | 25 => {
+                let floors: Vec<[i32; 5]> = (0..4 + rng.below(3))
+                    .map(|_| {
+                        let gaps = if hard > 0.8 { 1 + rng.below(2) } else { 2 + rng.below(2) } as i32;
+                        let hot = (pick(rng, 0.0, 5.0) + rng.below(2) as i32 - 1).clamp(0, gaps * 2);
+                        [pick(rng, 120.0, 60.0), gaps, hot, rng.below(100) as i32, rng.below(2) as i32]
+                    })
+                    .collect();
+                t.wide(10).flat(16).shaft(12, 10, &floors).wide(width.max(12)).flat(28).wide(width);
+            }
+            22 | 27 => {
+                let rows = pick(rng, 4.0, 8.0);
+                t.flat(8).wide(24).pace(12.0).pinball(rows, 14, side).pace(16.0).wide(width).flat(20);
+            }
+            23 | 28 | 29 => {
+                // Half-pipes, straight and round corners, all downhill.
+                t.flat(10);
+                for turn in [0, side, 0, -side, 0].into_iter().skip(rng.below(2)).take(if what == 29 { 3 } else { 5 }) {
+                    let drop = pick(rng, 8.0, 14.0);
+                    if turn == 0 {
+                        t.lead(Kind::Pipe, &[10, 40, -drop]);
+                    } else {
+                        t.lead(Kind::PipeBend, &[28, 10, -drop / 2, (turn > 0) as i32]);
+                    }
+                }
+                t.wide(width.max(14)).flat(30).wide(width);
+            }
+            26 => {
+                t.flat(14);
+                for _ in 0..2 + rng.below(2) {
+                    let up = pick(rng, 0.0, 6.0);
+                    t.bounce(16, 14, up, 10.0).flat(20);
+                }
+                t.flat(12);
+            }
             _ => { t.flat(16).dodge(Kind::Hammer, 8, &[width + 4, 4, 65, pick(rng, 34.0, 26.0), 0], 16).flat(20); }
         }
         if part % 2 == 1 {
@@ -269,6 +381,8 @@ pub struct Trek {
     waited: f32,
     beat: f32,
     pub over: Option<Over>,
+    /// In a room: the next stretch has not come yet.
+    pub waits: bool,
     /// Best before this run.
     pub best: f32,
     said: u32,
@@ -321,15 +435,33 @@ pub fn go(
     mut sparks: ResMut<crate::fx::Sparks>,
     mut rigs: Query<&mut Rig>,
     scene: Res<Scene>,
+    club: Res<crate::online::Club>,
 ) {
-    let Source::Endless(plan) = run.source else {
+    let together = run.source == Source::Online;
+    let plan = match run.source {
+        Source::Endless(plan) => Some(plan),
+        Source::Online => club.endless(),
+        _ => None,
+    };
+    let Some(plan) = plan else {
         if trek.plan.is_some() {
             trek.keep(&mut profile);
             *trek = Trek::default();
         }
         return;
     };
-    let Some(mut racer) = racers.iter_mut().next() else { return };
+    // Who is home already looks on: wherever the one they watch is.
+    if together && trek.over.is_some() && trek.plan == Some(plan) {
+        let watched = run.watch.and_then(|e| racers.get(e).ok()).and_then(|r| r.remote.as_ref().map(|f| f.stretch));
+        if let Some(there) = watched.filter(|n| *n != trek.n).and_then(|n| given(&plan, n).map(|s| (n, s))) {
+            trek.n = there.0;
+            stage.show(&there.1.entry.level, 1, false);
+            run.level = there.1.entry.level.clone();
+            trek.now = Some(there.1);
+        }
+        return;
+    }
+    let Some(mut racer) = racers.iter_mut().find(|r| r.seat.is_some()) else { return };
     if *scene != Scene::Race {
         return;
     }
@@ -337,8 +469,14 @@ pub fn go(
     if trek.plan != Some(plan) || run.phase == Phase::Ready && trek.waited != 0.0 || trek.over.is_some() && run.phase == Phase::Ready {
         trek.keep(&mut profile);
         let key = plan.key(run.handling);
-        *trek = Trek { key, plan: Some(plan), now: Some(stretch(&plan, 0)), dark: -16.0, best: profile.far(&plan.key(run.handling)) as f32, ..default() };
-        ahead(plan, 1);
+        let now = if together { given(&plan, 0) } else { Some(stretch(&plan, 0)) };
+        if now.is_none() {
+            return;
+        }
+        *trek = Trek { key, plan: Some(plan), now, dark: -16.0, best: profile.far(&plan.key(run.handling)) as f32, ..default() };
+        if !together {
+            ahead(plan, 1);
+        }
     }
     let Some(now) = trek.now.clone() else { return };
     if run.phase != Phase::Going || run.paused {
@@ -353,8 +491,15 @@ pub fn go(
     // Through the gate and straight on.
     if racer.run.finished.is_some() {
         racer.events.retain(|e| !matches!(e, Happened::Finish { .. }));
-        let next = stretch(&plan, trek.n + 1);
-        ahead(plan, trek.n + 2);
+        let next = if together {
+            let next = given(&plan, trek.n + 1);
+            trek.waits = next.is_none();
+            let Some(next) = next else { return };
+            next
+        } else {
+            ahead(plan, trek.n + 2);
+            stretch(&plan, trek.n + 1)
+        };
         let gap = trek.here - trek.dark;
         trek.before += now.length();
         trek.n += 1;
@@ -440,6 +585,13 @@ pub fn go(
     }
 }
 
+impl Trek {
+    /// Which stretch of a room's run we are on.
+    pub fn stretch(&self) -> u32 {
+        self.n
+    }
+}
+
 /// Makes a stretch while the one before is being rolled.
 fn ahead(plan: Plan, n: u32) {
     std::thread::spawn(move || stretch(&plan, n));
@@ -455,7 +607,7 @@ pub fn dark(
     mut walls: Query<(Entity, &mut Transform), With<Dark>>,
 ) {
     let place = match (run.source.clone(), trek.now.as_ref(), trek.plan) {
-        (Source::Endless(_), Some(now), Some(plan)) if plan.chase > 0 && matches!(run.phase, Phase::Going | Phase::Done(_)) => Some(now.place(trek.dark)),
+        (Source::Endless(_) | Source::Online, Some(now), Some(plan)) if plan.chase > 0 && (trek.over.is_none() || run.source != Source::Online) && matches!(run.phase, Phase::Going | Phase::Done(_)) => Some(now.place(trek.dark)),
         _ => None,
     };
     let Some((at, way)) = place else {
@@ -492,12 +644,15 @@ pub fn dark(
 
 /// Lets the pilot roll, for pictures and checks.
 pub fn autopilot(world: &mut World) {
-    let Some(now) = world.resource::<Trek>().now.clone() else { return };
+    let trek = world.resource::<Trek>();
+    let Some(plan) = trek.plan else { return };
+    // (Made here even in a room: only then does the way say what to do at each point.)
+    let now = stretch(&plan, trek.n);
     // (Kept for good: a handful of stretches, only ever in a script.)
     let now: &'static Stretch = Box::leak(Box::new(Stretch::new(Entry { level: now.entry.level.clone(), route: now.entry.route.clone() })));
     let nerve = crate::pilot::best(&Course::new(&now.entry.level), &now.entry.route).map_or(1.0, |b| b.1);
     let mut racers = world.query::<&mut Racer>();
-    for mut racer in racers.iter_mut(world) {
+    for mut racer in racers.iter_mut(world).filter(|r| r.remote.is_none()) {
         racer.pilot = Some(crate::pilot::Pilot::new(&now.entry.route, nerve));
     }
     let mut run = world.resource_mut::<Run>();
@@ -517,9 +672,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stretch_from_the_host_is_the_same_course() {
+        for style in [0, 6, 7] {
+            let plan = Plan { style, grade: 1, falls: 1, chase: 1, look: 0, rules: 0, seed: 9 };
+            let mine = Stretch::new(make(&plan, 1));
+            let (level, way) = pack(&mine);
+            assert!(level.len() + way.len() * 12 < 12_000, "{} and {}", level.len(), way.len());
+            receive(plan, 1, &level, &way);
+            let theirs = given(&plan, 1).unwrap();
+            assert_eq!((&theirs.entry.level, theirs.length()), (&mine.entry.level, mine.length()));
+            receive(plan, 2, &level[..20], &way);
+            receive(plan, 2, &level, &[[f32::NAN; 3]; 9]);
+            assert!(given(&plan, 2).is_none());
+        }
+    }
+
+    #[test]
     fn stretches_are_long_repeat_exactly_and_can_be_finished() {
         let mut plain = 0;
-        for style in 0..6 {
+        for style in 0..STYLES.len() as u8 {
             for (grade, n) in [(0, 0), (1, 2), (3, 6)] {
                 let plan = Plan { style, grade, falls: 1, chase: 0, look: 0, rules: (style + grade) % 4, seed: 77 + style as u64 };
                 let began = std::time::Instant::now();

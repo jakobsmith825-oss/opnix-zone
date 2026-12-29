@@ -9,12 +9,12 @@ use crate::{
     stage::{Builder, Kit, Portrait, Stage, model},
 };
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
+    asset::RenderAssetUsages,
+    camera::RenderTarget,
     prelude::*,
     render::{
-        camera::RenderTarget,
-        render_asset::RenderAssetUsages,
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+        view::Tonemapping,
     },
 };
 use std::collections::HashMap;
@@ -132,7 +132,8 @@ pub fn photograph(
         .spawn((
             Portrait,
             Camera3d::default(),
-            Camera { target: RenderTarget::Image(image.into()), order: -5, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
+            RenderTarget::Image(image.into()),
+            Camera { order: -5, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
             Projection::Perspective(PerspectiveProjection { fov: FOV, far: 900.0, ..default() }),
             Tonemapping::AcesFitted,
             Msaa::Sample4,

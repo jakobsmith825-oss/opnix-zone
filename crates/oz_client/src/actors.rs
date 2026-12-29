@@ -9,7 +9,7 @@ use crate::{
     art::{AnimPart, Art, Baked, LegGroup},
     tactical::{GearAppearance, PickupModels},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::content::ShotLook;
 use oz_sim::prelude::*;
 

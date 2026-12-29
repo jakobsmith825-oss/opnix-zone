@@ -10,17 +10,15 @@ use crate::{
     ui::Overlay,
 };
 use bevy::{
-    core_pipeline::{bloom::Bloom, fxaa::Fxaa},
-    pbr::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver},
+    anti_alias::fxaa::Fxaa,
+    asset::RenderAssetUsages,
+    camera::{Hdr, RenderTarget, visibility::RenderLayers},
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     platform::collections::HashMap,
+    post_process::bloom::Bloom,
     prelude::*,
-    render::{
-        camera::RenderTarget,
-        mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
-        render_asset::RenderAssetUsages,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-        view::RenderLayers,
-    },
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     window::PrimaryWindow,
 };
 
@@ -34,6 +32,8 @@ pub struct Picture {
     pub bloom: f32,
     /// 0 none, 1 near and plain, 2 far and fine.
     pub shadows: u8,
+    /// Smoothed shadow edges: nine looks at the shadow map for every pixel, instead of one.
+    pub soft: bool,
     pub hdr: bool,
     /// Lamps along the course.
     pub lamps: bool,
@@ -55,6 +55,7 @@ impl Picture {
             smooth: [0, 0, 1, 2][q],
             bloom: if q > 1 { s.bloom } else { 0.0 },
             shadows: if s.shadows { [0, 1, 1, 2][q] } else { 0 },
+            soft: q >= 2,
             hdr: q > 0,
             lamps: q > 0,
             grain: q > 0,
@@ -176,23 +177,27 @@ fn draw_with(
     picture: Res<Picture>,
     mut kit: ResMut<Kit>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cameras: Query<(Entity, Ref<Rig>, &mut Camera)>,
+    cameras: Query<(Entity, Ref<Rig>)>,
     mut suns: Query<(Ref<DirectionalLight>, &mut CascadeShadowConfig)>,
     mut lamps: Query<(Ref<PointLight>, &mut Visibility), Without<OwnLight>>,
     mut map: ResMut<DirectionalLightShadowMap>,
 ) {
     let fresh = picture.is_changed();
-    for (e, rig, mut camera) in &mut cameras {
+    for (e, rig) in &cameras {
         if !fresh && !rig.is_added() {
             continue;
         }
-        camera.hdr = picture.hdr;
         let mut camera = commands.entity(e);
-        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }));
+        camera.insert((if picture.smooth == 2 { Msaa::Sample4 } else { Msaa::Off }, Fxaa { enabled: picture.smooth == 1, ..default() }, if picture.soft { ShadowFilteringMethod::Gaussian } else { ShadowFilteringMethod::Hardware2x2 }));
         if picture.bloom > 0.0 {
             camera.insert(Bloom { intensity: 0.16 * picture.bloom, ..Bloom::NATURAL });
         } else {
             camera.remove::<Bloom>();
+        }
+        if picture.hdr {
+            camera.insert(Hdr);
+        } else {
+            camera.remove::<Hdr>();
         }
     }
     for (sun, mut cascades) in &mut suns {
@@ -220,8 +225,8 @@ fn draw_with(
 
 fn sun(picture: Res<Picture>, mut suns: Query<&mut DirectionalLight>) {
     for mut sun in &mut suns {
-        if sun.shadows_enabled != (picture.shadows > 0) {
-            sun.shadows_enabled = picture.shadows > 0;
+        if sun.shadow_maps_enabled != (picture.shadows > 0) {
+            sun.shadow_maps_enabled = picture.shadows > 0;
         }
     }
 }
@@ -233,7 +238,7 @@ fn shrink(
     mut small: ResMut<Small>,
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<&mut Camera, With<Rig>>,
+    mut cameras: Query<&mut RenderTarget, With<Rig>>,
     overlay: Query<Entity, With<Overlay>>,
     canvas: Query<Entity, With<Canvas>>,
 ) {
@@ -245,7 +250,7 @@ fn shrink(
             commands.entity(e).despawn();
         }
         small.0 = want.map(|size| {
-            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::bevy_default(), RenderAssetUsages::default());
+            let mut image = Image::new_fill(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
             image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
             image.sampler = bevy::image::ImageSampler::linear();
             let image = images.add(image);
@@ -259,14 +264,14 @@ fn shrink(
             (image, size)
         });
     }
-    for mut camera in &mut cameras {
-        let now = match &camera.target {
+    for mut target in &mut cameras {
+        let now = match &*target {
             RenderTarget::Image(i) => Some(i.handle.id()),
             _ => None,
         };
         let want = small.0.as_ref().map(|s| s.0.clone());
         if now != want.as_ref().map(Handle::id) {
-            camera.target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
+            *target = want.map_or_else(RenderTarget::default, |i| RenderTarget::Image(i.into()));
         }
     }
 }
@@ -389,7 +394,7 @@ impl Plugin for PicturePlugin {
             .init_resource::<Pace>()
             .init_resource::<Small>()
             .add_systems(PreUpdate, (keep_up, decide, shrink).chain())
-            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
+            .add_systems(PostUpdate, (weld.after(crate::stage::rebuild), draw_with, sun).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
     }
 }
 

@@ -188,7 +188,7 @@ fn acoustics(sfx: Sfx, at: Option<Vec3>, ears: Option<Vec3>, distance: f32, stat
 
 #[allow(clippy::too_many_arguments)]
 fn play(
-    mut events: EventReader<PlaySfx>,
+    mut events: MessageReader<PlaySfx>,
     mut bank: ResMut<SoundBank>,
     mut commands: Commands,
     time: Res<Time<Real>>,
@@ -321,7 +321,7 @@ fn ambience(
 }
 
 /// Thunder rolls now and then while it rains.
-fn thunder(time: Res<Time>, state: Option<Res<MatchState>>, phase: Res<State<MatchPhase>>, mut wait: Local<f32>, mut sounds: EventWriter<PlaySfx>, mut seed: Local<u32>) {
+fn thunder(time: Res<Time>, state: Option<Res<MatchState>>, phase: Res<State<MatchPhase>>, mut wait: Local<f32>, mut sounds: MessageWriter<PlaySfx>, mut seed: Local<u32>) {
     if *phase.get() != MatchPhase::Active || state.is_none_or(|s| s.weather != Weather::Rain) {
         return;
     }

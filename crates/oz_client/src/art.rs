@@ -8,7 +8,7 @@
 
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
+    light::NotShadowCaster,
     platform::collections::HashMap,
     prelude::*,
     render::mesh::{MeshBuilder as _, PrimitiveTopology},
@@ -137,7 +137,7 @@ impl Art {
     pub fn add_part(&self, builder: &mut MeshBuilder, part: &Part, offset: Transform) {
         let template = &self.templates[&part.shape];
         let local = offset * Transform { translation: part.pos, rotation: part.rot, scale: part.size };
-        let matrix = local.compute_matrix();
+        let matrix = local.to_matrix();
         let rotation = local.rotation;
         let color = linear(part.paint);
         let uv = crate::surfaces::surface_uv(part.paint);
@@ -165,7 +165,7 @@ impl Art {
 
     /// A fused solid: its convex hull, faceted.
     pub fn add_hull(&self, builder: &mut MeshBuilder, hull: &Hull, offset: Transform) {
-        let matrix = offset.compute_matrix();
+        let matrix = offset.to_matrix();
         let color = linear(hull.paint);
         let uv = crate::surfaces::surface_uv(hull.paint);
         for triangle in convex_hull(&hull.points) {
@@ -288,8 +288,8 @@ mod tests {
         let builder = MeshBuilder { positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [0.0, 2.0, 1.0]], normals: vec![[0.0, 1.0, 0.0]; 3], colors: vec![[1.0; 4]; 3], uvs: vec![[0.0; 2]; 3] };
         let mesh = builder.build();
         assert!(mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD));
-        use bevy::render::mesh::MeshAabb;
-        let aabb = mesh.compute_aabb().expect("bounds");
+        use bevy::camera::primitives::MeshAabb;
+        let aabb = mesh.get_aabb().expect("bounds");
         assert!((aabb.half_extents.y - 1.0).abs() < 1e-5);
     }
 }

@@ -8,10 +8,9 @@ use crate::{
     physics::{BUMPER_HEIGHT, CRUMBLE_BACK, Course, Moving, saw_at, swing, POWER_BACK, World as CourseWorld, laser_on},
 };
 use bevy::{
-    core_pipeline::Skybox,
-    pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
+    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, Skybox},
     prelude::*,
-    render::view::RenderLayers,
+    camera::visibility::RenderLayers,
 };
 use std::{
     collections::HashMap,
@@ -142,7 +141,7 @@ impl Plugin for StagePlugin {
             .insert_resource(Stage::new(&Level::default()))
             .add_systems(PreStartup, make_kit)
             // (What is new must be there before the engine looks for new things to draw, or it stumbles over them.)
-            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
+            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
     }
 }
 
@@ -248,7 +247,7 @@ impl Kit {
             return;
         }
         for ((_, skin, _), handle) in &self.built {
-            if let (Some([_, normal, _]), Some(m), false) = (self.surfaces.get(skin), materials.get_mut(handle), *skin == Skin::Trim) {
+            if let (Some([_, normal, _]), Some(mut m), false) = (self.surfaces.get(skin), materials.get_mut(handle), *skin == Skin::Trim) {
                 m.normal_map_texture = grain.then(|| normal.clone());
             }
         }
@@ -402,7 +401,7 @@ impl Builder<'_, '_, '_> {
 
     pub fn light(&mut self, at: Vec3, c: Vec3, power: f32, range: f32) -> Entity {
         let root = self.root;
-        self.commands.spawn((PointLight { color: color(c), intensity: power, range, radius: 0.2, shadows_enabled: false, ..default() }, Transform::from_translation(at), all_layers(), ChildOf(root))).id()
+        self.commands.spawn((PointLight { color: color(c), intensity: power, range, radius: 0.2, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), all_layers(), ChildOf(root))).id()
     }
 
     pub fn holder(&mut self, at: Transform) -> Entity {
@@ -481,7 +480,7 @@ pub fn rebuild(
         crate::scenery::backdrop(&mut b, &stage.course, stage.editing);
         let l = look(level.world);
         commands.spawn((
-            DirectionalLight { color: color(l.sun), illuminance: l.lux, shadows_enabled: true, shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, ..default() },
+            DirectionalLight { color: color(l.sun), illuminance: l.lux, shadow_maps_enabled: true, shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, ..default() },
             CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.1, maximum_distance: 130.0, first_cascade_far_bound: 16.0, overlap_proportion: 0.2 }.build(),
             Transform::default().looking_to(-l.sun_dir, Vec3::Y),
             all_layers(),
@@ -518,7 +517,7 @@ fn dress_cameras(
         }
         commands.entity(camera).insert((
             light,
-            Skybox { image: maps.0.clone(), brightness: 850.0, rotation: Quat::IDENTITY },
+            Skybox { image: Some(maps.0.clone()), brightness: 850.0, rotation: Quat::IDENTITY },
             DistanceFog {
                 color: color(l.fog),
                 directional_light_color: color(l.sun * 0.35),
@@ -1230,6 +1229,51 @@ fn machine(b: &mut Builder, i: usize, index: usize, p: &Piece, world: u8) {
                 b.add(&cylinder, steel, Transform::from_rotation(Quat::from_rotation_z(FRAC_PI_2)) * size(0.4, p.m(1) + 0.8, 0.4));
             });
         }
+        Kind::Drum => {
+            let holder = b.holder(at);
+            b.commands.entity(holder).insert(Part(i, 0));
+            let [one, two, rim] = crate::twist::Drum::new(p).build(p.skin, p.tint);
+            let glow = b.glow(l.trim, 4.0);
+            b.within(holder, |b| {
+                for patch in [one, two] {
+                    let material = b.kit.surface(b.materials, world, patch.skin, patch.tint);
+                    let mesh = b.meshes.add(patch.mesh());
+                    b.add(&mesh, material, Transform::default());
+                }
+                let mesh = b.meshes.add(rim.mesh());
+                b.add(&mesh, glow, Transform::default());
+            });
+        }
+        Kind::Sieve => {
+            let s = crate::twist::Sieve::new(p);
+            let holder = b.holder(at);
+            b.commands.entity(holder).insert(Part(i, 0));
+            let ring = b.kit.thin_torus.clone();
+            let [one, two, hot, rim] = s.build(p.skin, p.tint);
+            let (glow, heat) = (b.glow(l.trim, 4.0), b.glow(Vec3::new(1.0, 0.04, 0.03), 1.6));
+            b.within(holder, |b| {
+                for patch in [one, two] {
+                    let material = b.kit.surface(b.materials, world, patch.skin, patch.tint);
+                    let mesh = b.meshes.add(patch.mesh());
+                    b.add(&mesh, material, Transform::default());
+                }
+                b.add(&ring, glow.clone(), size(s.radius, 1.0, s.radius));
+                for (patch, material) in [(hot, heat), (rim, glow.clone())] {
+                    if !patch.positions.is_empty() {
+                        let mesh = b.meshes.add(patch.mesh());
+                        b.add(&mesh, material, Transform::default());
+                    }
+                }
+            });
+            if s.wall > 0.0 {
+                let glass = b.veil(Vec3::new(0.6, 0.85, 1.0), 0.07);
+                let mesh = b.meshes.add(s.glass().mesh());
+                let e = b.add(&mesh, glass, at);
+                b.commands.entity(e).insert(NotShadowCaster);
+                b.add(&cylinder, dark, at * put(0.0, s.wall * 0.5, 0.0) * size(crate::twist::POST * 2.0, s.wall, crate::twist::POST * 2.0));
+                b.add(&cylinder, glow, at * put(0.0, s.wall * 0.5, 0.0) * size(crate::twist::POST * 2.04, 0.2, crate::twist::POST * 2.04));
+            }
+        }
         Kind::Spinner => {
             let glow = b.glow(Vec3::new(1.0, 0.16, 0.08), 5.0);
             b.add(&cylinder, dark.clone(), at * put(0.0, 0.5, 0.0) * size(1.1, 1.0, 1.1));
@@ -1344,7 +1388,7 @@ pub struct Bumped(pub Vec3, pub f32);
 #[derive(Resource, Default)]
 pub struct Sprung(pub HashMap<usize, f32>);
 
-fn move_parts(stage: Res<Stage>, mut parts: Query<(&Part, &mut Transform, &mut Visibility)>, mut bumped: Query<(&mut Bumped, &mut Transform), Without<Part>>, time: Res<Time>) {
+fn move_parts(stage: Res<Stage>, racers: Query<&crate::race::Racer>, mut parts: Query<(&Part, &mut Transform, &mut Visibility)>, mut bumped: Query<(&mut Bumped, &mut Transform), Without<Part>>, time: Res<Time>) {
     for (Part(i, n), mut at, mut seen) in &mut parts {
         let Some(m) = stage.course.moving.get(*i) else { continue };
         // Falling tiles and blinking ones are drawn for a moment after they stop being there.
@@ -1375,7 +1419,19 @@ fn move_parts(stage: Res<Stage>, mut parts: Query<(&Part, &mut Transform, &mut V
                 boxes = vec![(Vec3::ONE, Transform { translation: m.piece.transform() * (Vec3::Y * -0.2), ..m.piece.transform() })];
             }
         }
+        if m.piece.kind == Kind::Sieve {
+            // Floors everybody here has dropped through are out of the camera's way.
+            let near = |r: &&crate::race::Racer| r.seat.is_some() && r.run.pos.xz().distance(m.piece.pos().xz()) < m.piece.m(0) + 7.0;
+            let mut here = racers.iter().filter(near).peekable();
+            let passed = here.peek().is_some() && here.all(|r| r.run.pos.y < m.piece.pos().y - 0.5);
+            let step = time.delta_secs() * 6.0;
+            size = if passed { at.scale.x - step } else { at.scale.x + step }.clamp(0.0, 1.0);
+        }
         match boxes.get(*n) {
+            Some(_) if size <= 0.0 => {
+                at.scale = Vec3::splat(0.001);
+                seen.set_if_neq(Visibility::Hidden);
+            }
             Some((_, pose)) => {
                 *at = pose.with_scale(Vec3::splat(size.max(0.001)));
                 seen.set_if_neq(Visibility::Inherited);
@@ -1474,7 +1530,7 @@ fn animate(stage: Res<Stage>, racers: Query<&crate::race::Racer>, time: Res<Time
 fn scroll(kit: Res<Kit>, time: Res<Time>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let t = time.elapsed_secs();
     for (pad, speed) in [(&kit.arrows, 1.6), (&kit.belt, 1.0)] {
-        if let Some(m) = materials.get_mut(pad) {
+        if let Some(mut m) = materials.get_mut(pad) {
             m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, (t * speed).fract()));
         }
     }
