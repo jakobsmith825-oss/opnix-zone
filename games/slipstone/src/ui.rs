@@ -260,7 +260,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
             Slide(new),
             UiTargetCamera(camera),
             Node { width: Val::Percent(100.0), height: Val::Percent(100.0), left: Val::Px(-70.0 * new * new), position_type: PositionType::Absolute, flex_direction: FlexDirection::Column, padding: UiRect::axes(Val::Px(56.0), Val::Px(34.0)), ..default() },
-            BackgroundColor(paint(Vec3::new(0.0, 0.004, 0.012), if view.clear { 0.0 } else { 0.42 })),
+            BackgroundColor(paint(Vec3::new(0.0, 0.004, 0.012), if view.clear { 0.0 } else { 0.62 })),
         ))
         .with_children(|page| {
             // Heading.
@@ -333,7 +333,7 @@ pub fn draw<A>(commands: &mut Commands, faces: &Faces, view: &View<A>, cursor: u
                     if button.is_empty() {
                         foot.spawn(text(faces, what.clone(), 17.0, Vec3::new(1.0, 0.72, 0.25), false));
                     } else {
-                        foot.spawn((Press::Foot(n), Button, Node::default())).with_children(|c| cap(c, faces, button, what));
+                        foot.spawn((Press::Foot(n), Button, Node { padding: UiRect { left: Val::Px(5.0), right: Val::Px(12.0), top: Val::Px(4.0), bottom: Val::Px(4.0) }, ..default() }, BackgroundColor(paint(Vec3::new(0.0, 0.004, 0.012), 0.72)), BorderRadius::all(Val::Px(8.0)))).with_children(|c| cap(c, faces, button, what));
                     }
                 }
             });

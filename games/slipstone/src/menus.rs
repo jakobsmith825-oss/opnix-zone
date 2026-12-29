@@ -434,6 +434,8 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.title = WORLDS[*w].name.into();
             v.sub = WORLDS[*w].blurb.into();
             v.accent = look(*w as u8).ui;
+            v.tabs = WORLDS.iter().enumerate().map(|(n, world)| (world.name.to_string(), n == *w)).collect();
+            v.foot.push((menu.tabs(), "OTHER WORLDS".into()));
             v.shape = Shape::Cards(2);
             v.items = (w * LEVELS_PER_WORLD..(w + 1) * LEVELS_PER_WORLD).map(|n| {
                 let open = profile.level_open(n) || matches!(aim, Aim::Versus | Aim::Room);
@@ -524,11 +526,12 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
         }
         Page::Garage(seat, trails) => {
             v.title = if *trails { "TRAILS" } else { "MARBLES" }.into();
-            v.sub = format!("FOR PLAYER {}    {} NEXT PLAYER", seat + 1, menu.extra());
+            v.sub = format!("FOR PLAYER {}", seat + 1);
             v.tabs = vec![("MARBLES".into(), !trails), ("TRAILS".into(), *trails)];
             v.clear = true;
             v.low = true;
             v.foot.push((menu.tabs(), "MARBLES / TRAILS".into()));
+            v.foot.push((menu.extra(), "NEXT PLAYER".into()));
             let need = if *trails {
                 v.shape = Shape::Cards(2);
                 v.items = TRAILS.iter().enumerate().map(|(n, t)| {
@@ -1550,7 +1553,11 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
             Page::HowTo(editor) => Some(Page::HowTo(!editor)),
             Page::Levels(aim, w) => {
                 let to = (w as i32 + step).rem_euclid(5) as usize;
-                (desk.profile.world_open(to) || matches!(aim, Aim::Versus | Aim::Room)).then_some(Page::Levels(aim, to))
+                let open = desk.profile.world_open(to) || matches!(aim, Aim::Versus | Aim::Room);
+                if !open {
+                    desk.pages.say(format!("{} OPENS WITH {} MEDAL POINTS", WORLDS[to].name, WORLDS[to].medals));
+                }
+                open.then_some(Page::Levels(aim, to))
             }
             _ => None,
         };
