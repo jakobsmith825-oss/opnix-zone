@@ -2469,6 +2469,12 @@ pub fn label(
 ```
 
 ```rust
+pub fn title(root: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32)
+```
+
+The name of a page, on a plate of its own: what stands behind it may be bright.
+
+```rust
 pub fn button(
     parent: &mut ChildSpawnerCommands,
     order: &mut Order,

@@ -38,7 +38,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p iron_town --bins
+        run: cargo build --release -p iron_town -p hush --bins
       - name: Package
         shell: pwsh
         run: |
@@ -51,6 +51,8 @@ jobs:
             Copy-Item "target/release/$($g[2]).exe" "$stage/$($g[1])-Server.exe"
             Compress-Archive -Force -Path $stage -DestinationPath "dist/$($g[1])-windows.zip"
           }
+          # A game whose host is one of its players has no server of its own.
+          Copy-Item "target/release/hush.exe" "dist/Hush.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-builds

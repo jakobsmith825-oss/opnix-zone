@@ -369,7 +369,7 @@ pub fn build_controls(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<S
     let in_match = *phase.get() == MatchPhase::Active;
     let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
     root.with_children(|root| {
-        ui::label(root, "CONTROLS", 34.0, ui::TEXT);
+        ui::title(root, "CONTROLS", 34.0);
         root.spawn(ui::panel(700.0)).with_children(|panel| {
             panel.spawn(ui::row(8.0)).with_children(|tabs| {
                 ui::chip(tabs, order, "KEYBOARD AND MOUSE", Act::PadPage(false), !capture.pad_page, Val::Px(320.0));

@@ -26,6 +26,7 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | `src/sound` | Which sound goes with what, and the songs. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. |
 | `src/net.rs` | Friends: a lobby with a code, and what is said through it. |
+| `guide` | The guide book, laid out from the game's own tables. Its README says how to print it. |
 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
 picture and closes (`src/client/dev.rs` lists the scenes); `OPNIX_BENCH=60` times it instead.

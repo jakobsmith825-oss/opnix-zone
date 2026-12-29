@@ -159,11 +159,15 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         if name == "friends" {
             // The three others, doing something each: `friends:4` or `friends:4:FIGHT`, `DOWN`, `WALK`.
             place(g);
-            for (i, (who, w)) in [("TOBIAS", Weapon::Greatblade), ("ILSE", Weapon::Handbell), ("PERRIN", Weapon::Axe)].into_iter().enumerate() {
+            for (i, (who, w, suit)) in [("TOBIAS", Weapon::Greatblade, Suit::Redhand), ("ILSE", Weapon::Handbell, Suit::Crowfather), ("PERRIN", Weapon::Axe, Suit::Scrap)].into_iter().enumerate() {
                 let mut save = veteran(floor);
                 save.name = who.into();
                 let id = save.gain(What::Arm(w), 1, Vec::new(), None);
                 save.wear(id);
+                for slot in PLACES {
+                    let id = save.gain(What::Piece(suit, slot), 3, vec![crate::data::gear::Trait(12); 3], None);
+                    save.wear(id);
+                }
                 let Some(seat) = g.join(save) else { continue };
                 let (at, yaw) = (g.body.at, g.body.yaw);
                 if let Some(o) = g.others.iter_mut().find(|o| o.id == seat) {

@@ -134,7 +134,7 @@ pub fn build_name(mut commands: Commands, dirty: Res<UiDirty>, screen: Res<Scree
     let mut order = Order::default();
     let order = &mut order;
     ui::root(&mut commands, 0.7).with_children(|root| {
-        ui::label(root, "YOUR NAME", 34.0, ui::TEXT);
+        ui::title(root, "YOUR NAME", 34.0);
         root.spawn(ui::panel(660.0)).with_children(|panel| {
             panel.spawn((Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)), border: UiRect::all(Val::Px(2.0)), ..default() }, BorderColor::all(ui::ACCENT), BackgroundColor(Color::srgba(0.0, 0.02, 0.04, 0.9)))).with_children(|field| {
                 let cursor = if edit.draft.len() < NAME_MAX { "_" } else { "" };

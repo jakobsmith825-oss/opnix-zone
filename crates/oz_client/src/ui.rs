@@ -367,6 +367,11 @@ pub fn label(parent: &mut ChildSpawnerCommands, text: impl Into<String>, size: f
     parent.spawn((Text::new(text), TextFont { font_size: FontSize::Px(size), ..default() }, TextColor(color)));
 }
 
+/// The name of a page, on a plate of its own: what stands behind it may be bright.
+pub fn title(root: &mut ChildSpawnerCommands, text: impl Into<String>, size: f32) {
+    root.spawn((Node { padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)), ..default() }, BackgroundColor(PANEL))).with_children(|plate| label(plate, text, size, TEXT));
+}
+
 pub(crate) fn back_button(root: &mut ChildSpawnerCommands, order: &mut Order) {
     root.spawn(Node {
         position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(14.0), ..default()

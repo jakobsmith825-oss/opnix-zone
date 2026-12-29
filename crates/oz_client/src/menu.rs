@@ -560,7 +560,7 @@ fn build_menu(
         }
         Screen::Main if lobby_first.is_some() => {
             ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, title.0.clone(), 44.0, ui::TEXT);
+                ui::title(root, title.0.clone(), 44.0);
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "HOST LOBBY", Act::Go(Screen::HostSetup));
                     ui::button(panel, order, "JOIN LOBBY", Act::Go(Screen::Join));
@@ -574,7 +574,7 @@ fn build_menu(
         }
         Screen::HostSetup => {
             ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, "HOST LOBBY", 44.0, ui::TEXT);
+                ui::title(root, "HOST LOBBY", 44.0);
                 root.spawn(ui::panel(460.0)).with_children(|panel| {
                     ui::button(panel, order, "OPEN ONLINE LOBBY", Act::Host);
                     ui::button(panel, order, "OPEN OFFLINE LOBBY", Act::Solo);
@@ -592,7 +592,7 @@ fn build_menu(
             let mode = &modes.0[menu.mode % modes.0.len().max(1)];
             let lobby = has_lobby(&modes);
             ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, title.0.clone(), 44.0, ui::TEXT);
+                ui::title(root, title.0.clone(), 44.0);
                 ui::label(root, "A MODULAR, FULLY PROCEDURAL SHOOTER", 15.0, ui::ACCENT);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     ui::label(panel, "PLAY", 14.0, ui::ACCENT);
@@ -634,7 +634,7 @@ fn build_menu(
                 JoinStatus::Failed(why) => (why.clone(), ui::WARN),
             };
             ui::root_left(&mut commands, 0.0).with_children(|root| {
-                ui::label(root, if code_first { "JOIN LOBBY" } else { "JOIN GAME" }, 34.0, ui::TEXT);
+                ui::title(root, if code_first { "JOIN LOBBY" } else { "JOIN GAME" }, 34.0);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     ui::button(panel, order, field("NAME", &settings.callsign, false), Act::EditName);
                     // The code field with a PASTE button beside it (the lobby's code copies with a click).
@@ -674,7 +674,7 @@ fn build_menu(
         Screen::Settings => {
             let mut root = if *phase.get() == MatchPhase::Active { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
-                ui::label(root, "SETTINGS", 34.0, ui::TEXT);
+                ui::title(root, "SETTINGS", 34.0);
                 root.spawn(ui::panel(510.0)).with_children(|panel| {
                     for (label, page) in [("AIM AND CONTROLLER", Screen::Aim), ("DISPLAY", Screen::Display), ("HUD AND MINIMAP", Screen::HudOptions),
                         ("AUDIO", Screen::Audio), ("ACCESSIBILITY", Screen::Accessibility), ("WEAPON HANDLING", Screen::WeaponHandling), ("KEY BINDINGS", Screen::Controls)] {
@@ -730,7 +730,7 @@ fn build_menu(
             };
             let mut root = if *phase.get() == MatchPhase::Active { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
-                ui::label(root, title, 34.0, ui::TEXT);
+                ui::title(root, title, 34.0);
                 root.spawn(ui::panel(570.0)).with_children(|panel| {
                     for (label, setting) in rows {
                         let (name, value) = label.split_once("  ").unwrap_or((&label, ""));
@@ -744,7 +744,7 @@ fn build_menu(
         Screen::Audio => {
             let mut root = if *phase.get() == MatchPhase::Active { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
-                ui::label(root, "AUDIO", 34.0, ui::TEXT);
+                ui::title(root, "AUDIO", 34.0);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     for (label, gain, setting) in [
                         ("MASTER", settings.volume, Setting::Volume),
@@ -764,7 +764,7 @@ fn build_menu(
             let in_match = *phase.get() == MatchPhase::Active;
             let mut root = if in_match { ui::root(&mut commands, 0.75) } else { ui::root_left(&mut commands, 0.0) };
             root.with_children(|root| {
-                ui::label(root, "WEAPON HANDLING", 34.0, ui::TEXT);
+                ui::title(root, "WEAPON HANDLING", 34.0);
                 root.spawn(ui::panel(560.0)).with_children(|panel| {
                     let label = Settings::RELOAD_MODES[settings.reload_mode as usize].2;
                     ui::stepper(panel, order, format!("RELOAD             {label}"), Act::Set(Setting::ReloadMode, -1), Act::Set(Setting::ReloadMode, 1));
@@ -793,7 +793,7 @@ fn build_menu(
             let end_versus = host && rules.as_deref().is_some_and(|r| r.pvp()) && state.as_deref().is_some_and(|s| matches!(s.phase, Phase::Live | Phase::Won));
             let back_to_lobby = can_go_back_to_lobby(&modes, rules.as_deref(), &link);
             ui::root(&mut commands, 0.6).with_children(|root| {
-                ui::label(root, "PAUSED", 34.0, ui::TEXT);
+                ui::title(root, "PAUSED", 34.0);
                 root.spawn(ui::panel(420.0)).with_children(|panel| {
                     ui::button(panel, order, "BACK TO MATCH", Act::Back);
                     if versus {
