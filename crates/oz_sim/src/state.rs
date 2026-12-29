@@ -106,6 +106,23 @@ pub struct Rules {
     /// Extraction: the run so far, carried from round to round.
     #[serde(default)]
     pub run: crate::extraction::Run,
+    /// The forged map these rules play on; its recipe is `recipe`. (Snapshots carry it without
+    /// its objects: see `net::host_send`.)
+    #[serde(default)]
+    pub forge: Option<std::sync::Arc<oz_core::forge::ForgeMap>>,
+    /// Forge: everyone builds, nobody fights (see [`crate::forge`]).
+    #[serde(default)]
+    pub forging: bool,
+    /// A custom game (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: Option<crate::custom::Variant>,
+}
+
+impl Rules {
+    /// Can this mode be played on a forged map?
+    pub fn takes_forge(&self) -> bool {
+        self.pvp && !self.hunt && !self.ranked && !self.extract
+    }
 }
 
 /// The replicated heart of a match. Small enough to send with every snapshot.
@@ -195,6 +212,9 @@ pub struct MatchState {
     /// Extraction: the alert, the pickups, bags, abilities and the shop (see `extraction`).
     #[serde(default)]
     pub extract: crate::extraction::ExtractState,
+    /// Custom games: flags, hills, points by player, rounds (see [`crate::custom`]).
+    #[serde(default)]
+    pub custom: crate::custom::CustomState,
     /// Player ids owed a kill this frame. Authority bookkeeping, never sent.
     #[serde(skip)]
     pub credits: Vec<u8>,
@@ -308,6 +328,22 @@ pub enum PlayerCommand {
     Resupply(u32),
     /// Destroy your own robot, whatever state it is in: the way out when stuck in the map.
     SelfDestruct,
+    /// Host only: custom games and forged maps.
+    Custom(CustomOrder),
+    /// Forge: build something.
+    Forge(crate::forge::ForgeOrder),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum CustomOrder {
+    /// In the lobby: play these rules.
+    Variant(crate::custom::Variant),
+    /// In the lobby: play on this forged map (`None`: back to the game's own maps).
+    Map(Option<oz_core::forge::ForgeMap>),
+    /// From the lobby into Forge, with the map that is picked.
+    Edit,
+    /// From Forge to the lobby, to play on what was built.
+    Play,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

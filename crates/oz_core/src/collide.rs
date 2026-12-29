@@ -107,6 +107,7 @@ impl Ramp {
     }
 }
 
+#[derive(Clone)]
 pub struct StaticWorld {
     boxes: Vec<Aabb>,
     /// Under a ramp: not stood on (see [`Ramp`]).

@@ -16,6 +16,7 @@
 //! `office`, `station` and `mountain` (the big fixed maps).
 
 mod audit;
+mod canvas;
 mod city;
 mod details;
 mod interiors;
@@ -197,6 +198,12 @@ pub enum Layout {
     /// can climb, landing pads for the pickups and an insertion point (see `themes`).
     /// Different every seed.
     Metropolis,
+    /// Forge: a flat square of grass with nothing on it but two bases.
+    ProvingField,
+    /// Forge: one enormous empty hall with a steel floor, walls and a roof.
+    Hangar,
+    /// Forge: a raft in the middle of deep water. Whoever falls in is gone.
+    OpenSea,
 }
 
 /// How big a versus map is: the lobby's MAP SIZE setting picks from the maps of one size.
@@ -259,7 +266,7 @@ impl Layout {
     /// Which size class the map belongs to.
     pub fn size(self) -> MapSize {
         match self {
-            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall => MapSize::Small,
+            Layout::SmallTown | Layout::Crossroads | Layout::Dockyard | Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle | Layout::ShipyardSmall | Layout::TrainStationSmall | Layout::ProvingField | Layout::Hangar | Layout::OpenSea => MapSize::Small,
             Layout::MediumTown | Layout::OfficeTower | Layout::SpaceStation | Layout::Shipyard | Layout::TrainStation => MapSize::Medium,
             Layout::Town | Layout::Mountainside | Layout::Archipelago | Layout::ShipyardLarge | Layout::TrainStationLarge | Layout::Metropolis => MapSize::Large,
         }
@@ -280,6 +287,9 @@ impl Layout {
             Layout::Hospital => "HOLLOWMERE HOSPITAL",
             Layout::Isle => "WRAITHWATER ISLE",
             Layout::Metropolis => "NEON CITY",
+            Layout::ProvingField => "PROVING FIELD",
+            Layout::Hangar => "THE HANGAR",
+            Layout::OpenSea => "OPEN SEA",
             Layout::SmallTown => "SMALL TOWN",
             Layout::MediumTown => "MEDIUM TOWN",
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => "SHIPYARD",
@@ -287,9 +297,14 @@ impl Layout {
         }
     }
 
+    /// Deep water all round that nobody can wade: falling in is the end of you.
+    pub fn drowns(self) -> bool {
+        self == Layout::OpenSea
+    }
+
     /// Indoor maps: a roof over nearly all of the play area.
     pub fn is_indoor(self) -> bool {
-        matches!(self, Layout::OfficeTower | Layout::SpaceStation)
+        matches!(self, Layout::OfficeTower | Layout::SpaceStation | Layout::Hangar)
     }
 }
 
@@ -370,6 +385,8 @@ impl WorldRecipe {
             Layout::Archipelago => self.main_radius,
             Layout::Crossroads | Layout::Dockyard | Layout::SmallTown => 58.0,
             Layout::MediumTown => 58.0 * MEDIUM_TOWN_SCALE,
+            Layout::ProvingField | Layout::OpenSea => 60.0,
+            Layout::Hangar => 46.0,
             Layout::OfficeTower => 72.0,
             Layout::SpaceStation => 86.0,
             Layout::Shipyard | Layout::TrainStation => 74.0,
@@ -404,6 +421,9 @@ impl WorldRecipe {
             Layout::Necropolis => 0xD05C_FA11,
             Layout::Hospital => 0x4057_1DAE,
             Layout::Isle => 0x151E_DEAD,
+            Layout::ProvingField => 0xF1E1_D000,
+            Layout::Hangar => 0x4A26_A500,
+            Layout::OpenSea => 0x5EA5_1DE0,
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => 0x5A17_7A2D,
             Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => 0x7AA1_610C,
             _ => 7,
@@ -423,6 +443,8 @@ impl WorldRecipe {
             Layout::Necropolis => (92.0, 80.0),
             Layout::Hospital => (92.0, 80.0),
             Layout::Isle => (124.0, 100.0),
+            Layout::ProvingField | Layout::OpenSea => (92.0, 76.0),
+            Layout::Hangar => (72.0, 62.0),
             _ => (150.0, 128.0),
         };
         Self { layout, weather, half_extent, main_radius, ..Self::town(seed, biome) }
@@ -745,6 +767,8 @@ pub struct World {
     pub team_spawns: [Vec<Vec2>; 2],
     /// Sealed interiors use authored standing volumes for starts and respawns.
     spawn_volumes: Vec<Aabb>,
+    /// Exact spots for team spawns that do not stand on the ground (player-built maps).
+    pub raised_spawns: Vec<Vec3>,
     pub lights: Vec<MapLight>,
     pub doors: Vec<DoorSpec>,
     pub windows: Vec<WindowSpec>,
@@ -856,6 +880,7 @@ impl World {
             pads: Vec::new(),
             team_spawns: [Vec::new(), Vec::new()],
             spawn_volumes: Vec::new(),
+            raised_spawns: Vec::new(),
             lights: Vec::new(),
             side,
             heights: Vec::new(),
@@ -909,15 +934,18 @@ impl World {
             }
             _ => world.build_town(&mut rng.fork()),
         }
-        world.pave();
-        world.set_pieces();
-        world.dress_streets();
-        world.tidy_clutter();
-        world.settle_street_furniture();
-        world.clear_doorways();
-        world.check_access();
-        world.clear_pads();
-        world.glaze_cars();
+        // An empty world stays empty: no roads, no bins, no trees.
+        if !crate::forge::is_canvas(recipe.layout) {
+            world.pave();
+            world.set_pieces();
+            world.dress_streets();
+            world.tidy_clutter();
+            world.settle_street_furniture();
+            world.clear_doorways();
+            world.check_access();
+            world.clear_pads();
+            world.glaze_cars();
+        }
         if world.recipe.layout.is_horde() {
             for lamp in world.props.iter().filter(|prop| prop.kind == PropKind::Lamp) {
                 let paint = match world.recipe.layout {
@@ -977,6 +1005,8 @@ impl World {
         match self.recipe.layout {
             Layout::Town | Layout::Metropolis => return self.themed_height(x, z),
             Layout::Mountainside => return self.mountain_height(x, z),
+            Layout::ProvingField | Layout::Hangar => return self.canvas_height(x, z),
+            Layout::OpenSea => return SEABED,
             Layout::OfficeTower | Layout::SpaceStation | Layout::TrainStation | Layout::TrainStationSmall | Layout::TrainStationLarge => return self.square_land(x, z),
             Layout::Shipyard | Layout::ShipyardSmall | Layout::ShipyardLarge => return self.shipyard_height(x, z),
             Layout::CinderWorks | Layout::Blackfen | Layout::Necropolis | Layout::Hospital | Layout::Isle => return self.horde_height(x, z),
@@ -1091,6 +1121,9 @@ impl World {
     }
 
     pub fn spawn_feet(&self, at: Vec2) -> Vec3 {
+        if let Some(own) = self.raised_spawns.iter().find(|p| Vec2::new(p.x, p.z).distance_squared(at) < 1e-3) {
+            return *own;
+        }
         let floor = self.spawn_volumes.iter().find_map(|volume| {
             let (min, max) = (volume.min(), volume.max());
             (at.cmpge(Vec2::new(min.x, min.z)).all() && at.cmple(Vec2::new(max.x, max.z)).all()).then_some(min.y)
@@ -1192,6 +1225,7 @@ impl World {
             Layout::Crossroads => self.crossroads(rng),
             Layout::Dockyard => self.dockyard(rng),
             Layout::SmallTown | Layout::MediumTown => self.random_lots(rng),
+            Layout::ProvingField | Layout::Hangar | Layout::OpenSea => return self.canvas(),
             Layout::OfficeTower => return self.office_tower(rng),
             Layout::SpaceStation => return self.space_station(rng),
             Layout::Mountainside => return self.mountainside(rng),

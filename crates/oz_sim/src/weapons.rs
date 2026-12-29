@@ -238,11 +238,12 @@ struct Strike {
     pellets: u8,
     /// The weapon's class, for [`GunClass::lethal_headshot`].
     class: GunClass,
+    melee: bool,
 }
 
 impl Strike {
     fn plain(victim: Entity, damage: f32, attacker: usize, part: u8) -> Self {
-        Self { victim, damage, attacker, burn: 0.0, part, pellets: 1, class: GunClass::Tool }
+        Self { victim, damage, attacker, burn: 0.0, part, pellets: 1, class: GunClass::Tool, melee: false }
     }
 }
 
@@ -290,7 +291,8 @@ pub fn fire_weapons(
     let mut struck: Vec<Strike> = Vec::new();
     // Ammo packs dropped this frame: (where, reach, team).
     let mut resupply: Vec<(Vec3, f32, u8)> = Vec::new();
-    let lobby = state.phase == Phase::Lobby;
+    // (Builders carry no guns.)
+    let lobby = state.phase == Phase::Lobby || rules.forging;
 
     let now = time.elapsed_secs();
     for (entity, mut player, transform, input, mut arsenal, mut health, view, mover, remote) in &mut players {
@@ -439,7 +441,7 @@ pub fn fire_weapons(
             if let Some(me) = me {
                 let victim = targets
                     .iter()
-                    .filter(|body| body.team != player.team)
+                    .filter(|body| crate::custom::foes(&state, player.team, body.team) && body.id != player.id)
                     .filter_map(|body| {
                         let to = body.chest() - eye;
                         let distance = to.length();
@@ -448,7 +450,7 @@ pub fn fire_weapons(
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 if let Some((_, victim)) = victim {
-                    struck.push(Strike::plain(victim, MELEE_DAMAGE, me, crate::player::part::TORSO));
+                    struck.push(Strike { melee: true, ..Strike::plain(victim, MELEE_DAMAGE, me, crate::player::part::TORSO) });
                     landed = true;
                 }
             }
@@ -460,6 +462,13 @@ pub fn fire_weapons(
             fx.write(FxEvent::Sound { sfx: if landed { Sfx::ImpactMetal } else { Sfx::Swap }, at: Some(eye + dir) });
             noises.0.push(crate::bots::Noise { at: eye, radius: 7.0, team: player.team, shout: false });
             arsenal.trigger = input.held(buttons::FIRE);
+            continue;
+        }
+
+        // Custom games: both hands full, or nothing to shoot with. Melee is all there is.
+        if !crate::custom::may_shoot(&rules, &state, player.id, player.team) {
+            arsenal.trigger = input.held(buttons::FIRE);
+            arsenal.reload = 0.0;
             continue;
         }
 
@@ -594,7 +603,7 @@ pub fn fire_weapons(
         let player_hit = |dir: Vec3, reach: f32| {
             targets
                 .iter()
-                .filter(|body| body.team != player.team)
+                .filter(|body| crate::custom::foes(&state, player.team, body.team) && body.id != player.id)
                 .filter_map(|body| body.hit(eye, dir).filter(|(d, _)| *d <= reach).map(|(d, part)| (d, part, body.entity)))
                 .min_by(|a, b| a.0.total_cmp(&b.0))
         };
@@ -698,7 +707,7 @@ pub fn fire_weapons(
                             splash(&grid, &mut hits, end_at, stats.splash, stats.damage * 0.5, Some(player.id), Some(item.entity));
                         }
                     } else if let (Some((d, head, victim)), Some(me)) = (body, me) {
-                        struck.push(Strike { victim, damage: stats.damage * falloff(d), attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class });
+                        struck.push(Strike { victim, damage: stats.damage * falloff(d), attacker: me, burn: stats.burn, part: head, pellets: stats.pellets, class: def.class, melee: false });
                     } else {
                         if stats.splash > 0.0 && reach < MAX_RANGE {
                             splash(&grid, &mut hits, end, stats.splash, stats.damage * 0.5, Some(player.id), None);
@@ -712,7 +721,7 @@ pub fn fire_weapons(
                         && rules.pvp
                         && let Some(me) = me
                     {
-                        for body in targets.iter().filter(|b| b.team != player.team && Some(b.entity) != body.map(|h| h.2)) {
+                        for body in targets.iter().filter(|b| crate::custom::foes(&state, player.team, b.team) && b.id != player.id && Some(b.entity) != body.map(|h| h.2)) {
                             let distance = body.chest().distance(end_at);
                             if distance < stats.splash {
                                 struck.push(Strike::plain(body.entity, stats.damage * 0.4 * (1.0 - distance / stats.splash), me, crate::player::part::BLAST));
@@ -739,7 +748,7 @@ pub fn fire_weapons(
         }
     }
 
-    for Strike { victim, damage, attacker, burn, part, pellets, class } in struck {
+    for Strike { victim, damage, attacker, burn, part, pellets, class, melee } in struck {
         let attacker = &bodies[attacker];
         if let Ok((_, mut player, _, _, _, mut health, ..)) = players.get_mut(victim) {
             if burn > 0.0 && health.alive() && player.protect <= 0.0 && !state.is_downed(player.id) {
@@ -751,7 +760,9 @@ pub fn fire_weapons(
             // Falloff is already in `damage` (range 0 leaves it alone): this adds the part,
             // the pellet cap on the head, and the sniper's lethal headshot.
             let amount = player_damage(class, damage, f32::MAX, 0.0, pellets, part, health.hp);
+            state.custom.melee = melee;
             damage_player(&mut health, &mut player, amount, Some((&attacker.name, attacker.team, attacker.id)), &mut state, &mut fx);
+            state.custom.melee = false;
             player.last_hit = crate::player::part::TORSO;
         }
     }

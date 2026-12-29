@@ -13,6 +13,7 @@
 //! * [`content`] - enemy / structure / upgrade definitions and the [`content::Catalog`].
 //! * [`kit`] - a ready-made arsenal games can reuse.
 //! * [`economy`] - shared stock and costs.
+//! * [`forge`] - maps players build: the prop catalogue and the map format.
 //! * [`synth`] - procedural sound effects.
 //! * [`ttf`] - fonts drawn in code.
 //! * [`launcher`] - how a game knows the launcher started it.
@@ -24,6 +25,7 @@ pub mod arsenal;
 pub mod collide;
 pub mod content;
 pub mod economy;
+pub mod forge;
 pub mod kit;
 pub mod launcher;
 pub mod lighting;

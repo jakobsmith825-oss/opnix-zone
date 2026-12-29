@@ -358,7 +358,7 @@ pub fn blast_players<F: bevy::ecs::query::QueryFilter>(
         let distance = (target.translation + Vec3::Y).distance(at);
         // Indoors is safe from what falls out of the sky (the roof takes it).
         let roofed = from_above && at.y > target.translation.y + 2.0 && statics.raycast(target.translation + Vec3::Y * 1.7, Vec3::Y, 60.0).is_some();
-        if player.team != team && Some(player.id) != skip && distance < radius && !roofed && !sheltered(statics, at, target.translation) {
+        if crate::custom::foes(state, team, player.team) && player.id != owner && Some(player.id) != skip && distance < radius && !roofed && !sheltered(statics, at, target.translation) {
             let amount = blast_damage(damage, radius, distance) * blast_scale(content, &player);
             player.last_hit = crate::player::part::BLAST;
             // A big blast tears a leg off anyone it does not kill outright.
@@ -459,7 +459,7 @@ pub fn fly_projectiles(
                 // Direct hit, or caught in the blast when it lands.
                 let name = state.roster.iter().find(|r| r.id == owner).map_or(String::new(), |r| r.name.clone());
                 let direct = players.iter()
-                    .filter(|(_, health, player)| player.team != shot.team && health.alive())
+                    .filter(|(_, health, player)| crate::custom::foes(&state, shot.team, player.team) && player.id != owner && health.alive())
                     .filter_map(|(target, _, player)| {
                         // The body, and the head on top of it (a flat throw at eye height
                         // would otherwise pass over the body's sphere).

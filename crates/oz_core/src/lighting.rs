@@ -134,7 +134,7 @@ pub fn rig(layout: Layout, daylight: f32, weather: Weather, haze: [f32; 3]) -> R
         Weather::Rain => (0.12, 0.5),
         Weather::Fog => (0.35, 0.28),
     };
-    let indoors = layout == Layout::SpaceStation;
+    let indoors = matches!(layout, Layout::SpaceStation | Layout::Hangar);
     // Moonlight is cold and dim, noon a warm low sun; the colours from the black body.
     let moon = Vec3::from(kelvin(9500.0)) * Vec3::new(0.62, 0.72, 1.0);
     let noon = Vec3::from(kelvin(4300.0));
@@ -254,7 +254,7 @@ pub fn wetness(layout: Layout, weather: Weather) -> f32 {
     let place = match layout {
         Layout::Blackfen | Layout::Isle => 0.5,
         Layout::Hospital | Layout::CinderWorks => 0.2,
-        Layout::SpaceStation | Layout::OfficeTower | Layout::Necropolis => -1.0,
+        Layout::SpaceStation | Layout::Hangar | Layout::OfficeTower | Layout::Necropolis => -1.0,
         _ => 0.0,
     };
     (sky + place).clamp(0.0, 1.0)

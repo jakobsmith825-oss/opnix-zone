@@ -333,7 +333,7 @@ fn base_foot(map: &GameMap, team: u8) -> Vec3 {
 /// The best open, reachable spot near `want`: clear of both bases (unless `in_base`),
 /// at least 12 m from anything in `taken`, walkable, and (with a nav grid) reachable
 /// from both bases. Indoor maps choose among their waypoints.
-fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut NavScratch, want: Vec2, taken: &[Vec3], in_base: bool) -> Vec3 {
+pub(crate) fn spot(map: &GameMap, statics: &StaticWorld, nav: Option<&Nav>, scratch: &mut NavScratch, want: Vec2, taken: &[Vec3], in_base: bool) -> Vec3 {
     let bases = ends(map);
     let clear = |p: Vec2| in_base || bases.iter().all(|c| p.distance(*c) > BASE_RADIUS * 1.5 + POINT_RADIUS + 2.0);
     let apart = |p: Vec3| taken.iter().all(|t| t.xz().distance(p.xz()) > 12.0);
@@ -469,7 +469,7 @@ pub fn run_objectives(
 ) {
     let dt = sim_dt(&time);
     let state = &mut *state;
-    let key = std::sync::Arc::as_ptr(&map.0) as u64 ^ map.recipe.seed;
+    let key = std::sync::Arc::as_ptr(&map.0) as u64 ^ map.recipe.seed ^ u64::from(rules.bomb) << 60;
     if placed.key != key {
         let nav = nav.as_deref();
         placed.key = key;
@@ -477,6 +477,19 @@ pub fn run_objectives(
         if rules.bomb {
             placed.sites = [bomb_sites(&map, &statics, nav, &mut scratch, 0), bomb_sites(&map, &statics, nav, &mut scratch, 1)];
             placed.home = [bomb_home(&map, &statics, nav, &mut scratch, 0), bomb_home(&map, &statics, nav, &mut scratch, 1)];
+        }
+        // A forged map that says where they go has its way.
+        let forged = |role| {
+            let mut all: Vec<_> = rules.forge.iter().flat_map(|f| f.with_role(role)).collect();
+            all.sort_by_key(|o| o.id);
+            all.into_iter().map(|o| o.position()).collect::<Vec<_>>()
+        };
+        let (hills, sites) = (forged(oz_core::forge::Role::Hill), forged(oz_core::forge::Role::BombSite));
+        if rules.domination && hills.len() >= 3 {
+            placed.domination = hills[..3].to_vec();
+        }
+        if rules.bomb && sites.len() >= 2 {
+            placed.sites = [sites[..2].to_vec(), sites[..2].to_vec()];
         }
     }
     let agents: Vec<Agent> = players

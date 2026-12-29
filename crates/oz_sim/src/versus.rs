@@ -9,7 +9,7 @@ use crate::{
     player::{Arsenal, Health, Player, PlayerInput, respawn},
     session::{Content, Map, ModeDef, Modes, Relaunch},
     sim_dt,
-    state::{CommandEvent, FxEvent, LobbyAction, MatchState, Phase, PlayerCommand, RosterEntry, Rules, SimRng},
+    state::{CommandEvent, CustomOrder, FxEvent, LobbyAction, MatchState, Phase, PlayerCommand, RosterEntry, Rules, SimRng},
 };
 use bevy::prelude::*;
 use oz_core::{
@@ -218,7 +218,7 @@ pub fn unique_name(name: &str, taken: &[&str]) -> String {
 
 /// The versus modes: the ones that play out in a lobby.
 pub fn versus_modes(modes: &Modes) -> Vec<u8> {
-    modes.0.iter().enumerate().filter(|(_, m)| m.playable && (m.rules)(0).pvp).map(|(i, _)| i as u8).collect()
+    modes.0.iter().enumerate().filter(|(_, m)| m.playable && (m.rules)(0).pvp && !(m.rules)(0).forging).map(|(i, _)| i as u8).collect()
 }
 
 /// Every mode the lobby offers: the versus modes, then the co-op ones (which start straight
@@ -293,8 +293,12 @@ pub fn rules_for_mode(modes: &Modes, mode: u8, current: &Rules, humans: [usize; 
     let mut rules = (def.rules)(current.recipe.seed);
     rules.mode = mode;
     if current.pvp && rules.pvp && !rules.extract && !current.extract {
-        rules.recipe = current.recipe;
-        rules.map = current.map;
+        // (A forged map only comes along to a mode that can be played on one.)
+        if current.forge.is_none() || rules.takes_forge() {
+            rules.recipe = current.recipe;
+            rules.map = current.map;
+            rules.forge = current.forge.clone();
+        }
     }
     rules.lobby_all_modes = current.lobby_all_modes;
     rules.difficulty = current.difficulty;
@@ -496,6 +500,22 @@ pub fn fill_teams(
     let squad = state.team_size.max(1);
     // Ids handed out this frame are not in the query yet, so track them too.
     let mut taken: Vec<u8> = players.iter().map(|(_, player, _)| player.id).collect();
+    // Everyone for themselves, or one crowd: only how many there are counts.
+    if selected.custom.as_ref().is_some_and(crate::custom::Variant::tallied) && !rules.forging {
+        let humans = players.iter().filter(|(.., bot)| !bot).count();
+        let wanted = if selected.no_bots { humans } else { squad as usize * 2 };
+        let total = players.iter().count();
+        if total < wanted {
+            if let Some(id) = (FIRST_BOT_ID..=254).find(|id| !taken.contains(id)) {
+                spawn_bot(&mut commands, &mut ids, &content, &rules, &map, &mut rng, id, 0);
+            }
+        } else {
+            for (bot, ..) in players.iter().filter(|(.., bot)| *bot).take(total - wanted) {
+                commands.entity(bot).despawn();
+            }
+        }
+        return;
+    }
     for team in 0..2u8 {
         let members: Vec<_> = players.iter().filter(|(_, player, _)| player.team == team).collect();
         let humans = members.iter().filter(|(.., bot)| !bot).count();
@@ -545,7 +565,7 @@ pub fn run_versus(
     mut fx: MessageWriter<FxEvent>,
     loading: Query<(), With<crate::session::Loading>>,
     observer: Option<Res<crate::session::LocalObserver>>,
-    (modes, mut rng, mut relaunch, mut back, mut mode_settings): (Res<Modes>, ResMut<SimRng>, ResMut<Relaunch>, ResMut<LobbyReturn>, ResMut<LobbyModeSettings>),
+    (modes, mut rng, mut relaunch, mut back, mut mode_settings, forged): (Res<Modes>, ResMut<SimRng>, ResMut<Relaunch>, ResMut<LobbyReturn>, ResMut<LobbyModeSettings>, Option<Res<crate::forge::Forged>>),
 ) {
     let humans_now = |players: &Query<(&mut Player, &mut Health, &mut Transform, &mut Arsenal, &mut PlayerInput, Option<&Bot>)>| {
         let mut humans = [0; 2];
@@ -570,6 +590,12 @@ pub fn run_versus(
         };
     }
     for order in orders.read() {
+        if let PlayerCommand::Custom(wish) = &order.command {
+            if order.player == 0 && relaunch.0.is_none() && state.countdown <= 0.0 {
+                relaunch.0 = custom_order(wish, &modes, &rules, &mut state, &mut selected, forged.as_deref());
+            }
+            continue;
+        }
         let PlayerCommand::Lobby(action) = order.command else {
             continue;
         };
@@ -577,6 +603,13 @@ pub fn run_versus(
             continue;
         }
         let host = order.player == 0;
+        // Picking one of the game's own maps puts a forged one away.
+        let picks_map = matches!(action, LobbyAction::Map(_) | LobbyAction::MapKind | LobbyAction::MapSize(_) | LobbyAction::NewMap);
+        if host && picks_map && selected.forge.is_some() && state.phase == Phase::Lobby && state.countdown <= 0.0 {
+            selected.forge = None;
+            state.reroll = true;
+            state.change_in = SETTLE;
+        }
         match action {
             LobbyAction::ToggleReady => {
                 if let Some((mut player, ..)) = players.iter_mut().find(|(p, ..)| p.id == order.player) {
@@ -619,11 +652,11 @@ pub fn run_versus(
                     }
                 }
             }
-            LobbyAction::TimeOfDay(step) if host && state.phase == Phase::Lobby => {
+            LobbyAction::TimeOfDay(step) if host && (state.phase == Phase::Lobby || rules.forging) => {
                 state.time_mode = (state.time_mode as i32 + step as i32).rem_euclid(TIME_MODES.len() as i32) as u8;
                 state.clock = 0.0;
             }
-            LobbyAction::Weather(step) if host && state.phase == Phase::Lobby => {
+            LobbyAction::Weather(step) if host && (state.phase == Phase::Lobby || rules.forging) => {
                 state.weather_mode = (state.weather_mode as i32 + step as i32).rem_euclid(WEATHER_MODES.len() as i32) as u8;
                 state.weather = match state.weather_mode {
                     0 | 5 => selected.recipe.weather,
@@ -785,6 +818,13 @@ pub fn run_versus(
         }
     }
 
+    // A custom game's own rules come before whatever else touched them.
+    if let Some(variant) = selected.custom.clone().filter(|_| !selected.forging) {
+        variant.apply(&mut selected);
+        if !planning && *rules != selected {
+            *rules = selected.clone();
+        }
+    }
     if planning {
         state.lobby_rules = (selected != *rules).then_some(selected.clone());
     }
@@ -816,7 +856,7 @@ pub fn run_versus(
                     back.0 = Some(SavedLobby { rules: rules.clone(), pick: (state.next_mode, state.next_map), teams });
                     relaunch.0 = Some(coop);
                 }
-            } else if state.countdown <= 0.0 && planning && (selected.mode != rules.mode || selected.recipe != rules.recipe) {
+            } else if state.countdown <= 0.0 && planning && (selected.mode != rules.mode || selected.recipe != rules.recipe || selected.forge != rules.forge) {
                 state.countdown = 0.05;
                 relaunch.0 = Some(selected);
             } else if state.countdown <= 0.0 {
@@ -940,6 +980,63 @@ pub fn run_versus(
         }
         _ => {}
     }
+}
+
+/// Carries out what the host asked for with [`CustomOrder`]. Returns rules to go to at once.
+fn custom_order(wish: &CustomOrder, modes: &Modes, rules: &Rules, state: &mut MatchState, selected: &mut Rules, forged: Option<&crate::forge::Forged>) -> Option<Rules> {
+    let mode = |forging: bool| {
+        modes.0.iter().position(|m| m.playable && {
+            let r = (m.rules)(0);
+            if forging { r.forging } else { r.custom.is_some() && !r.forging }
+        })
+    };
+    let lobby = state.phase == Phase::Lobby;
+    match wish {
+        CustomOrder::Variant(variant) if lobby && selected.custom.is_some() => variant.clone().sane().apply(selected),
+        CustomOrder::Map(Some(map)) if lobby && selected.takes_forge() => {
+            let map = map.clone().sane();
+            selected.recipe = map.recipe;
+            selected.map = 0;
+            state.next_map = map_choice(selected);
+            state.reroll = false;
+            selected.forge = Some(std::sync::Arc::new(map));
+        }
+        CustomOrder::Map(None) if lobby && selected.forge.is_some() => {
+            selected.forge = None;
+            state.reroll = true;
+            state.change_in = SETTLE;
+        }
+        CustomOrder::Edit if lobby => {
+            let at = mode(true)?;
+            let mut next = (modes.0[at].rules)(selected.recipe.seed);
+            next.mode = at as u8;
+            if let Some(map) = &selected.forge {
+                next.recipe = map.recipe;
+                next.forge = Some(map.clone());
+            } else if oz_core::forge::base_allowed(selected.recipe.layout) {
+                next.recipe = selected.recipe;
+            }
+            // Kept for the way back.
+            next.custom = selected.custom.clone();
+            next.lobby_all_modes = rules.lobby_all_modes;
+            return Some(next);
+        }
+        CustomOrder::Play if rules.forging => {
+            let map = forged?.map.clone();
+            let at = mode(false)?;
+            let mut next = (modes.0[at].rules)(map.recipe.seed);
+            next.mode = at as u8;
+            next.recipe = map.recipe;
+            next.forge = Some(std::sync::Arc::new(map));
+            if let Some(variant) = &rules.custom {
+                variant.apply(&mut next);
+            }
+            next.lobby_all_modes = rules.lobby_all_modes;
+            return Some(next);
+        }
+        _ => {}
+    }
+    None
 }
 
 /// The rules to go back to the lobby with: the same mode, but an extraction run starts over

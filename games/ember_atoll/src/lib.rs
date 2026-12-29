@@ -48,6 +48,9 @@ pub fn frontier_rules(seed: u64) -> Rules {
         lobby_all_modes: false,
         extract: false,
         run: Default::default(),
+        forge: None,
+        forging: false,
+        custom: None,
     }
 }
 
@@ -79,6 +82,9 @@ pub fn horde_rules(seed: u64) -> Rules {
         lobby_all_modes: false,
         extract: false,
         run: Default::default(),
+        forge: None,
+        forging: false,
+        custom: None,
     }
 }
 

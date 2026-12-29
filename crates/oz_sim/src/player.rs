@@ -315,6 +315,8 @@ pub struct Player {
     pub melee_latch: bool,
     /// A reload press can start a reload or put a grenade pin back once.
     pub reload_held: bool,
+    /// What they are walking (or flying) about as: see [`crate::forge::form`].
+    pub form: u8,
 }
 
 /// Where a hit landed.
@@ -423,6 +425,7 @@ impl Player {
             melee: 0.0,
             melee_latch: false,
             reload_held: false,
+            form: crate::forge::form::ROBOT,
         }
     }
 
@@ -572,7 +575,7 @@ pub(crate) fn damage_with_reward_credit(
 fn damage(
     health: &mut Health,
     victim: &mut Player,
-    amount: f32,
+    mut amount: f32,
     attacker: Option<(&str, u8, u8)>,
     mut earns_reward: bool,
     impact: bool,
@@ -581,6 +584,23 @@ fn damage(
 ) -> bool {
     if !health.alive() || state.phase == Phase::Lobby || (victim.protect > 0.0 && attacker.is_some()) {
         return false;
+    }
+    // Custom games: how hard this hit counts, if it counts.
+    if state.custom.law.on {
+        if state.custom.law.damage <= 0.0 {
+            return false;
+        }
+        let bullet = impact && victim.last_hit != part::BLAST && !state.custom.melee;
+        amount *= crate::custom::play::hit_scale(state, attacker.map(|a| a.2), victim.id, victim.last_hit == part::HEAD, bullet);
+        if amount <= 0.0 {
+            return false;
+        }
+        if let Some((_, _, by)) = attacker.filter(|a| a.2 != victim.id && a.1 != victim.team)
+            && state.custom.law.vampire > 0.0
+        {
+            let owed = amount.min(health.hp) * state.custom.law.vampire;
+            state.custom.owed.push((by, owed));
+        }
     }
     health.hp -= amount;
     victim.calm = 0.0;
@@ -610,16 +630,25 @@ fn damage(
         victim.streak = 0;
         victim.streak_progress = 0;
     }
-    if let Some((name, team, id)) = attacker.or_else(|| downer.as_ref().map(|(name, team, id)| (name.as_str(), *team, *id))) {
+    let blame = attacker.or_else(|| downer.as_ref().map(|(name, team, id)| (name.as_str(), *team, *id)));
+    if killed && state.custom.law.on {
+        let melee = state.custom.melee;
+        state.custom.fallen.push(crate::custom::Fallen { victim: victim.id, by: blame.map(|b| b.2), melee });
+    }
+    if let Some((name, team, id)) = blame {
         if impact || killed {
             fx.write(FxEvent::HitMarker { player: id, kill: killed, head: victim.last_hit == part::HEAD });
         }
         if killed && id != victim.id {
             // Objective modes score points and rounds, not kills.
-            if state.obj.kind == crate::objective::kind::NONE {
-                state.scores[(team as usize).min(1)] += 1;
+            let own_side = team == victim.team;
+            if state.obj.kind == crate::objective::kind::NONE && state.custom.law.kills_score {
+                let score = &mut state.scores[(team as usize).min(1)];
+                *score = if own_side { score.saturating_sub(1) } else { *score + 1 };
             }
-            if earns_reward {
+            if own_side {
+                // Friendly fire: nothing to be proud of.
+            } else if earns_reward {
                 state.credits.push(id);
             } else {
                 state.support_credits.push(id);
@@ -813,6 +842,12 @@ pub struct Mover {
     pub stance_age: f32,
     /// Seconds before the next jump is allowed (no bunny hopping).
     pub jump_cd: f32,
+    /// Speed a pad threw this body at (or a WARDEN is flying at); wears off.
+    pub push: Vec3,
+    /// Seconds before a teleporter takes this body again.
+    pub pad_rest: f32,
+    /// A teleporter turned this body to face this way; whoever steers it takes it from here.
+    pub turned: Option<f32>,
 }
 
 /// Seconds a stance must hold before it can change again.
@@ -947,7 +982,7 @@ pub fn can_stand(map: &GameMap, statics: &StaticWorld, solids: &Query<(&Transfor
     let ground = map.height(x, z);
     // Walking further out to sea is blocked, walking back up the beach never is.
     let wade_limit = map.water - WADE_DEPTH;
-    if !map.in_bounds(x, z) || (ground < wade_limit && ground < feet - 0.02 && statics.support(x, z, feet) < wade_limit) {
+    if !map.in_bounds(x, z) || (!map.recipe.layout.drowns() && ground < wade_limit && ground < feet - 0.02 && statics.support(x, z, feet) < wade_limit) {
         return false;
     }
     if statics.blocked(x, z, feet, height, BODY_RADIUS) {
@@ -1042,11 +1077,13 @@ pub fn separate_robots(
     time: Res<Time>,
     map: Res<Map>,
     statics: Res<Statics>,
+    rules: Res<Rules>,
     mut robots: Query<(Entity, &mut Transform, &Health, Option<&Mover>, Has<crate::bots::Bot>, Has<LocalPlayer>), With<Player>>,
     mut bodies: Local<Vec<(Entity, Vec3)>>,
 ) {
     let dt = sim_dt(&time);
-    if dt <= 0.0 {
+    // (Builders fly through everything, each other too.)
+    if dt <= 0.0 || rules.forging {
         return;
     }
     bodies.clear();
@@ -1094,14 +1131,34 @@ pub fn move_players(
     solids: Query<(&Transform, &Solid), Without<Player>>,
     state: Res<MatchState>,
     perches: Option<Res<Perches>>,
+    rules: Res<Rules>,
+    pads: Option<Res<crate::custom::pads::Pads>>,
 ) {
     let dt = sim_dt(&time);
+    let pads = pads.as_deref();
+    let (gravity, jump) = match rules.custom.as_ref().filter(|_| !rules.forging) {
+        Some(v) => (GRAVITY * v.value(crate::custom::Opt::Gravity), JUMP_SPEED * v.value(crate::custom::Opt::Jump).sqrt()),
+        None => (GRAVITY, JUMP_SPEED),
+    };
     let perches = perches.as_deref().filter(|_| map.horde.is_some());
     // Horde: a vault may only land in an area that is open (no hopping the fence out of the
     // map, or past a door nobody has paid for).
     let open = map.horde.as_ref().map(|layout| (layout, layout.open_zones(state.horde.doors)));
     let allowed = |to: Vec3| open.is_none_or(|(layout, open)| layout.zone_of(to).is_some_and(|z| open & (1 << z) != 0)) && perches.is_none_or(|p| p.allows(to));
     for (mut transform, mut input, mut mover, health, player, arsenal) in &mut players {
+        // A WARDEN flies, through anything; only the edge of the map, the ground and the
+        // ceiling of the build space hold it.
+        if player.form == crate::forge::form::WARDEN {
+            let mut push = mover.push;
+            let at = crate::forge::fly(transform.translation, &input, &mut push, input.held(buttons::SPRINT), dt);
+            let edge = map.recipe.half_extent - 3.0;
+            let (x, z) = (at.x.clamp(-edge, edge), at.z.clamp(-edge, edge));
+            let low = map.height(x, z).max(map.water) + 0.15 - stance::eye(stance::STAND);
+            transform.translation = Vec3::new(x, at.y.clamp(low, oz_core::forge::CEILING), z);
+            transform.rotation = Quat::from_rotation_y(input.yaw);
+            *mover = Mover { push, last: transform.translation, ..default() };
+            continue;
+        }
         // Legless robots crawl; one leg short, they cannot stand.
         if player.lost & limb::LEGS == limb::LEGS {
             input.stance = stance::PRONE;
@@ -1112,6 +1169,7 @@ pub fn move_players(
             mover.speed = 0.0;
             mover.vault = None;
             mover.climbing = false;
+            mover.push = Vec3::ZERO;
             // A body never hangs in the air: killed mid-jump, mid-vault or on a ladder, it
             // drops to the floor under it (a step or a deck, not the ground below them).
             let pos = transform.translation;
@@ -1201,7 +1259,8 @@ pub fn move_players(
         } else {
             WALK_SPEED
         };
-        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost);
+        let speed = gait * perk_speed * load * stance::speed(input.stance) * if leaning { 0.5 } else { 1.0 } * limb::speed_penalty(player.lost)
+            * crate::custom::speed(&rules, &state, player.id, player.team);
         let step = Quat::from_rotation_y(input.yaw) * Vec3::new(wish.x, 0.0, -wish.y) * speed * dt;
         let height = stance::height(input.stance);
 
@@ -1215,9 +1274,31 @@ pub fn move_players(
             pos.z += step.z;
         }
 
+        // Thrown along by a pad: in short steps, so no wall is ever skipped.
+        if mover.push != Vec3::ZERO {
+            let steps = (mover.push.length() * dt / 0.2).ceil().max(1.0);
+            let part = mover.push * dt / steps;
+            for _ in 0..steps as usize {
+                for axis in [Vec3::new(part.x, 0.0, 0.0), Vec3::new(0.0, 0.0, part.z)] {
+                    if can_stand(&map, &statics, &solids, pos.x + axis.x, pos.z + axis.z, pos.y, height) {
+                        pos += axis;
+                    } else if axis.x != 0.0 {
+                        mover.push.x = 0.0;
+                    } else if axis.z != 0.0 {
+                        mover.push.z = 0.0;
+                    }
+                }
+            }
+            let drag = if mover.grounded { 5.0 } else { 0.25 };
+            mover.push *= (-dt * drag).exp();
+            if mover.push.length_squared() < 0.04 {
+                mover.push = Vec3::ZERO;
+            }
+        }
+
         // Ladders: push into one to climb it; at the top, walk off onto the roof.
         let facing = Vec2::new(-input.yaw.sin(), -input.yaw.cos());
-        let ladder = map.ladders.iter().find(|l| {
+        let ladder = map.ladders.iter().chain(pads.iter().flat_map(|p| &p.ladders)).find(|l| {
             let near = Vec2::new(before.x - l.foot.x, before.z - l.foot.z).length() < 0.8;
             near && before.y < l.top - 0.01 && before.y > l.foot.y - 0.6 && facing.dot(-l.out) > 0.35 && wish.y > 0.3
         });
@@ -1237,10 +1318,22 @@ pub fn move_players(
             continue;
         }
         mover.climbing = false;
+        // Pads: thrown up, along, or somewhere else altogether.
+        if let Some(pads) = pads
+            && let Some((to, yaw)) = pads.act(pos, &mut mover, dt)
+        {
+            transform.translation = to;
+            transform.rotation = Quat::from_rotation_y(yaw);
+            mover.turned = Some(yaw);
+            mover.vertical = 0.0;
+            mover.push = Vec3::ZERO;
+            mover.last = to;
+            continue;
+        }
         let ground = ground_under(&map, &statics, pos.x, pos.z, pos.y);
         // Only from standing, and not again straight after landing.
         if mover.grounded && standing && mover.jump_cd <= 0.0 && mover.stance_age > 0.15 && input.held(buttons::JUMP) {
-            mover.vertical = JUMP_SPEED;
+            mover.vertical = jump;
             mover.grounded = false;
             mover.jump_cd = 0.9;
         }
@@ -1255,7 +1348,7 @@ pub fn move_players(
                 pos.y = ground;
             }
         } else {
-            mover.vertical -= GRAVITY * dt;
+            mover.vertical -= gravity * dt;
             pos.y += mover.vertical * dt;
             mover.grounded = false;
             // Bump heads on ceilings.
@@ -1357,7 +1450,7 @@ pub fn vitals(
                 continue;
             }
             // The other team's base is off limits: no camping where people spawn.
-            if rules.pvp && !rules.hunt && !rules.bomb && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
+            if rules.pvp && !rules.hunt && !rules.bomb && rules.custom.is_none() && !rules.forging && rules.forge.is_none() && state.phase == Phase::Live && in_enemy_base(&map, player.team, transform.translation) {
                 if player.trespass == 0.0 {
                     fx.write(FxEvent::tell(player.id, "RESTRICTED AREA - LEAVE THE ENEMY BASE"));
                 }
@@ -1384,10 +1477,12 @@ pub fn vitals(
             // Health over the base is a shield (armour, plates): once it is shot through, it is
             // gone for this life and regeneration only brings you back to the base. (Horde's
             // perks are part of you and refill.)
-            if !rules.horde && health.max > BASE_HEALTH && health.hp < BASE_HEALTH {
-                health.max = BASE_HEALTH;
+            let base = crate::custom::health(&rules, &state, player.id, player.team, BASE_HEALTH);
+            if !rules.horde && health.max > base && health.hp < base {
+                health.max = base;
             }
             let (delay, rate) = regen(&content, &player);
+            let rate = rate * rules.custom.as_ref().map_or(1.0, |v| v.value(crate::custom::Opt::Regen)) * (base / BASE_HEALTH).max(1.0);
             if player.calm > delay && health.hp < health.max {
                 health.hp = (health.hp + rate * dt).min(health.max);
             }
@@ -1419,6 +1514,11 @@ pub fn vitals(
             player.respawn = player.respawn.max(0.5);
             continue;
         }
+        // Custom games: out of lives until the next round.
+        if !crate::custom::play::may_return(&rules, &state, player.id) {
+            player.respawn = player.respawn.max(0.5);
+            continue;
+        }
         player.respawn -= dt;
         // Watching the kill cam: the spawn waits for it, like the countdown never ran out.
         if player.respawn <= 0.0 && input.watching && player.watch_hold < KILLCAM_HOLD && !state.over() {
@@ -1429,7 +1529,12 @@ pub fn vitals(
         if player.respawn <= 0.0 && !state.over() {
             respawn(&content, &map, &rules, &state, &mut player, &mut health, &mut transform, &mut arsenal, &mut input);
             if rules.pvp {
-                if arena_spawns {
+                let near = |foe: bool| fighters.iter().filter(|f| (f.team != player.team) == foe).map(|f| f.at).collect::<Vec<Vec3>>();
+                if let Some(at) = crate::custom::play::spawn_spot(&rules, &state, &map, &player, &near(true), &near(false)) {
+                    transform.translation = at;
+                    fighters.push(crate::spawning::Fighter { team: player.team, at, firing: false });
+                    player.protect = 2.0;
+                } else if arena_spawns {
                     transform.translation = crate::spawning::position(&map, &statics, &nav, &solids, player.team, &fighters, &state, &mut spawn_history, now, &mut rng);
                     fighters.push(crate::spawning::Fighter { team: player.team, at: transform.translation, firing: false });
                     player.protect = 1.15;
@@ -1477,7 +1582,8 @@ pub fn respawn(
     if rules.loot {
         crate::loot::strip(content, player, arsenal);
     }
-    health.max = max_health(content, state, player);
+    crate::custom::play::equip(rules, state, content, player, arsenal);
+    health.max = crate::custom::health(rules, state, player.id, player.team, max_health(content, state, player));
     health.hp = health.max;
     transform.translation = spawn_point(map, player.id, rules.pvp.then_some(player.team));
     input.stance = stance::STAND;
@@ -1494,6 +1600,10 @@ pub fn base_centre(map: &GameMap, team: u8) -> Option<Vec2> {
 
 /// Is `at` inside the base of `team`'s enemies?
 pub fn in_enemy_base(map: &GameMap, team: u8, at: Vec3) -> bool {
+    // Everyone for themselves: there are no bases.
+    if team >= crate::custom::SOLO {
+        return false;
+    }
     let other = 1 - team.min(1);
     base_centre(map, other).is_some_and(|c| {
         let reach = map.team_spawns[other as usize].iter().map(|s| s.distance(c)).fold(0.0, f32::max) + BASE_RADIUS * 0.6;
