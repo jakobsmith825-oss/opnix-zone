@@ -1,5 +1,5 @@
 // Ordered-dither colour quantisation, applied after tonemapping.
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct Retro {
     enabled: f32,

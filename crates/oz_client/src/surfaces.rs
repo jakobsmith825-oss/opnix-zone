@@ -3,7 +3,7 @@
 //!
 //! The static world is still vertex-coloured and merged into a few big meshes. Each vertex
 //! also carries its surface in its first UV channel (`x` = array layer, `y` = tiles per
-//! metre, see [`surface_uv`]); the shader (`surfaces.wgsl`) projects that layer onto the
+//! metre, see [`surface_uv`]); the shader (`surfaces.wesl`) projects that layer onto the
 //! geometry in world space from all three axes and blends by the normal, so boxes, hulls
 //! and terrain need no unwrapping. The paint stays the colour, the texture adds the
 //! brickwork, the rust and the relief. Layer 0 is plain: no texture.
@@ -70,7 +70,7 @@ pub struct SurfacesPlugin;
 
 impl Plugin for SurfacesPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, SURFACES_SHADER, "surfaces.wgsl", Shader::from_wgsl);
+        load_internal_asset!(app, SURFACES_SHADER, "surfaces.wesl", Shader::from_wesl);
         app.add_plugins(MaterialPlugin::<Textured>::default()).add_systems(PreStartup, setup_surfaces);
     }
 }

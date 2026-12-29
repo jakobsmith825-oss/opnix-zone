@@ -248,7 +248,7 @@ fn spawn(mut commands: Commands) {
                 row_gap: Val::Px(3.0),
                 ..default()
             },
-            GlobalZIndex(-40),
+            GlobalZIndex(-39), // over the HUD, which is at -40
             Visibility::Hidden,
         ))
         .with_children(|panel| {

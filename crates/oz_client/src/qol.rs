@@ -59,7 +59,7 @@ fn spawn(mut commands: Commands) {
                 height: Val::Px(52.0),
                 ..default()
             },
-            GlobalZIndex(-40),
+            GlobalZIndex(-39), // over the HUD, which is at -40
             Visibility::Hidden,
         ))
         .with_children(|doll| {

@@ -59,7 +59,7 @@ pub struct RetroPlugin;
 
 impl Plugin for RetroPlugin {
     fn build(&self, app: &mut App) {
-        load_internal_asset!(app, RETRO_SHADER, "retro.wgsl", Shader::from_wgsl);
+        load_internal_asset!(app, RETRO_SHADER, "retro.wesl", Shader::from_wesl);
         app.add_plugins((ExtractComponentPlugin::<Retro>::default(), UniformComponentPlugin::<Retro>::default()));
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
