@@ -56,7 +56,7 @@ fn wanted(g: &Game) -> Vec<(Vec3, String, Color, f32)> {
     if let (Some(o), Some(p), true) = (&g.online, &g.play, g.driving()) && o.room.phase == Phase::Drive {
         return o.room.players.iter().filter_map(|q| {
             let m = q.machine? as usize;
-            (m < p.builds.len() && q.id != o.me && p.now.finished.get(m)?.is_none()).then(|| (p.focus(m) + Vec3::Y * 5.0, q.name.clone(), lobby::paint(q.paint), 0.0))
+            (m < p.builds.len() && q.id != o.me && !(p.is_battle() && p.now.fell[m]) && p.now.finished.get(m)?.is_none()).then(|| (p.focus(m) + Vec3::Y * 5.0, q.name.clone(), lobby::paint(q.paint), 0.0))
         }).collect();
     }
     Vec::new()
