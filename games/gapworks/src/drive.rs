@@ -215,10 +215,16 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     const DIGITS: [KeyCode; 10] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9, KeyCode::Digit0];
     if let Some(i) = DIGITS.iter().position(|k| hit(*k)) { return game.act(Act::Tool(Tool::ALL[i])) }
     for (k, act) in [
-        (KeyCode::KeyR, Act::Turn(1, back)), (KeyCode::KeyT, Act::Turn(2, back)), (KeyCode::KeyY, Act::Turn(0, back)), (KeyCode::KeyM, Act::Mirror), (KeyCode::KeyG, Act::Lift),
+        (KeyCode::KeyR, Act::Turn(1, back)), (KeyCode::KeyT, Act::Turn(2, back)), (KeyCode::KeyY, Act::Turn(0, back)), (KeyCode::KeyM, if shift { Act::MirrorEnds } else { Act::Mirror }), (KeyCode::KeyN, Act::Fill), (KeyCode::KeyK, Act::Go(Screen::Pieces)), (KeyCode::KeyJ, Act::Flipped(if shift { 2 } else { 0 })), (KeyCode::BracketLeft, Act::Resize(-1)), (KeyCode::BracketRight, Act::Resize(1)), (KeyCode::KeyE, Act::Again), (KeyCode::Numpad1, Act::See(0)), (KeyCode::Numpad3, Act::See(1)), (KeyCode::Numpad7, Act::See(2)), (KeyCode::Numpad0, Act::See(3)), (KeyCode::KeyG, Act::Lift),
         (KeyCode::Delete, Act::Delete), (KeyCode::KeyX, Act::Delete), (KeyCode::Backspace, Act::Delete), (KeyCode::KeyF, Act::Focus), (KeyCode::Space, Act::Test), (KeyCode::F5, Act::Test),
     ] {
         if hit(k) { return game.act(act) }
+    }
+    if !game.bench.selected.is_empty() && game.bench.tool == Tool::Select && game.bench.hand.is_none() {
+        // The way it is seen: right on the keyboard is right on the screen.
+        for (k, way) in [(KeyCode::ArrowRight, Vec3::X), (KeyCode::ArrowLeft, Vec3::NEG_X), (KeyCode::ArrowUp, Vec3::NEG_Z), (KeyCode::ArrowDown, Vec3::Z), (KeyCode::PageUp, Vec3::Y), (KeyCode::PageDown, Vec3::NEG_Y)] {
+            if hit(k) { return game.act(Act::Shove(along(v.bench.yaw, way))) }
+        }
     }
     for (b, act) in [
         (GamepadButton::RightTrigger, Act::Turn(1, 1)), (GamepadButton::LeftTrigger, Act::Turn(2, 1)), (GamepadButton::West, Act::Delete), (GamepadButton::North, Act::Test),
@@ -232,6 +238,12 @@ fn keys(mut game: ResMut<Game>, mut v: ResMut<View>, keys: Res<ButtonInput<KeyCo
     }
 }
 
+/// The grid direction nearest to a direction on the screen.
+fn along(yaw: f32, way: Vec3) -> IVec3 {
+    let d = Quat::from_rotation_y(yaw) * way;
+    if way.y != 0.0 { IVec3::Y * way.y as i32 } else if d.x.abs() >= d.z.abs() { IVec3::X * d.x.signum() as i32 } else { IVec3::Z * d.z.signum() as i32 }
+}
+
 /// Whether the machine being driven listens to this key.
 fn on_key(game: &Game, key: &str) -> bool {
     Ctl::ALL.into_iter().any(|c| game.settings.key(c) == key && taken(game, c))
@@ -241,24 +253,83 @@ fn taken(game: &Game, c: Ctl) -> bool {
     game.play.as_ref().is_some_and(|p| p.builds[p.me].channels.iter().any(|ch| ch.plus.contains(&c) || ch.minus.contains(&c)))
 }
 
-/// The pointer on the workbench: hover, and the main button.
-fn point(mut game: ResMut<Game>, mut last: Local<Option<crate::bench::Hit>>, mut line: Local<Option<i32>>, window: Single<&Window, With<PrimaryWindow>>, eye: Query<(&Camera, &GlobalTransform), With<Camera3d>>, panels: Query<&Interaction>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>) {
-    if !game.building() { return }
+/// A press on the workbench that has not been let go of yet.
+#[derive(Default)]
+pub struct Grip {
+    /// Where it began, while the Select tool is in use.
+    from: Option<Vec2>,
+    /// It began on a part; else it draws a box.
+    on: bool,
+    /// The click waits for the release: it may become a drag of the whole selection.
+    later: bool,
+    /// How high a line of parts runs.
+    line: Option<i32>,
+    last: Option<crate::bench::Hit>,
+    carrying: bool,
+}
+
+/// The box drawn to select what is in it.
+#[derive(Component)]
+struct Frame;
+
+/// The pointer on the workbench: hover, the main button, dragging and drawing a box.
+#[allow(clippy::too_many_arguments)]
+fn point(mut commands: Commands, mut game: ResMut<Game>, mut grip: Local<Grip>, window: Single<&Window, With<PrimaryWindow>>, eye: Query<(&Camera, &GlobalTransform), With<Camera3d>>, panels: Query<&Interaction>, mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, frames: Query<Entity, With<Frame>>, scale: Res<UiScale>) {
+    for e in &frames { commands.entity(e).despawn() }
+    if !game.building() { *grip = Grip::default(); return }
     let blocked = panels.iter().any(|i| *i != Interaction::None);
-    let ray = window.cursor_position().filter(|_| !blocked).and_then(|c| { let (camera, at) = eye.iter().next()?; camera.viewport_to_world(at, c).ok() });
+    let cursor = window.cursor_position();
+    let Some((camera, at)) = eye.iter().next() else { return };
+    let ray = cursor.filter(|_| !blocked).and_then(|c| camera.viewport_to_world(at, c).ok());
     let hit = ray.and_then(|r| game.bench.cast(r.origin, *r.direction));
-    let stale = hit != *last || hit.is_some() && game.bench.ghost.is_empty() && (game.bench.tool == Tool::Build || game.bench.hand.is_some());
-    if stale { game.bench.point(hit); *last = hit }
+    let stale = hit != grip.last || hit.is_some() && game.bench.ghost.is_empty() && (game.bench.tool == Tool::Build || game.bench.hand.is_some());
+    if stale { game.bench.point(hit); grip.last = hit }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     if !blocked && mouse.just_pressed(MouseButton::Left) {
-        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
-        *line = game.bench.ghost.first().map(|g| g.0.at.y);
+        if game.bench.tool == Tool::Select && game.bench.hand.is_none() && !alt {
+            let on = hit.and_then(|h| h.part);
+            *grip = Grip { from: cursor, on: on.is_some(), later: on.is_some_and(|id| game.bench.selected.contains(&id)), line: None, last: grip.last, carrying: false };
+            if on.is_some() && !grip.later { game.click(shift, false) }
+            return;
+        }
+        grip.line = game.bench.ghost.first().map(|g| g.0.at.y);
         game.click(shift, alt);
         game.bench.point(hit);
-    } else if !mouse.pressed(MouseButton::Left) { *line = None }
+        return;
+    }
+    if let (Some(from), Some(now)) = (grip.from, cursor) {
+        let far = from.distance(now) > 9.0;
+        if mouse.pressed(MouseButton::Left) {
+            if grip.on && far && !grip.carrying && !shift {
+                // Pulled away: it comes along.
+                grip.carrying = true;
+                game.act(Act::Lift);
+                game.bench.point(hit);
+            } else if !grip.on && far {
+                let (lo, hi) = (from.min(now) / scale.0, from.max(now) / scale.0);
+                commands.spawn((Frame, GlobalZIndex(4), Node { position_type: PositionType::Absolute, left: px(lo.x), top: px(lo.y), width: px(hi.x - lo.x), height: px(hi.y - lo.y), border: UiRect::all(px(2.0)), ..default() }, BackgroundColor(Color::srgba(1.0, 0.82, 0.15, 0.16)), BorderColor::all(Color::srgb(1.0, 0.82, 0.15))));
+            }
+            return;
+        }
+        if grip.carrying {
+            game.click(false, false);
+            // No room there: back to where it was.
+            if game.bench.hand.is_some() { game.bench.cancel(); game.version += 1 }
+        } else if grip.on {
+            if grip.later { game.click(shift, false) }
+        } else if far {
+            let (lo, hi) = (from.min(now), from.max(now));
+            let ids = game.bench.build.parts.iter().filter(|p| camera.world_to_viewport(at, p.centre()).is_ok_and(|s| s.cmpge(lo).all() && s.cmple(hi).all())).map(|p| p.id).collect();
+            game.bench.catch(ids, shift);
+        } else { game.click(shift, false) }
+        grip.from = None;
+        return;
+    }
+    if !mouse.pressed(MouseButton::Left) { grip.line = None; grip.from = None }
     else if game.settings.drag_place && stale && game.bench.tool == Tool::Build && game.bench.hand.is_none() && !game.bench.ghost.is_empty() {
         // Drawing a line of parts, all as high as the first.
-        if game.bench.ghost.iter().all(|g| g.1) && game.bench.ghost.first().map(|g| g.0.at.y) == *line { game.click(false, false); game.bench.point(hit) }
+        if game.bench.ghost.iter().all(|g| g.1) && game.bench.ghost.first().map(|g| g.0.at.y) == grip.line { game.click(false, false); game.bench.point(hit) }
     }
 }
 
@@ -493,6 +564,7 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
             let picked: Vec<Vec3> = b.build.parts.iter().filter(|p| b.selected.is_empty() || b.selected.contains(&p.id)).map(|p| p.centre()).collect();
             if !picked.is_empty() { o.focus = picked.iter().sum::<Vec3>() / picked.len() as f32 }
         }
+        if let Some(i) = game.see.take() { (o.yaw, o.pitch) = [(std::f32::consts::FRAC_PI_2, 0.0), (0.0, 0.0), (0.0, 1.5), (-0.5, 0.62)][i as usize % 4] }
         v.bench = o;
     } else if make {
         o.pitch = o.pitch.clamp(0.05, 1.5);

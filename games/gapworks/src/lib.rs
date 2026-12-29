@@ -14,6 +14,7 @@ mod maker;
 mod maker_view;
 mod net;
 mod panels;
+mod pieces;
 mod play;
 mod save;
 mod scene;

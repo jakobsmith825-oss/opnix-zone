@@ -152,6 +152,21 @@ pub fn build_pile(b: &Build) -> Pile {
     out
 }
 
+/// A machine drawn on blue squared paper.
+pub fn blueprint(b: &Build) -> Image {
+    const SIZE: usize = 150;
+    let ink = icon(&build_pile(b), SIZE, FRONT);
+    let mut out = Vec::with_capacity(ink.len());
+    for (i, px) in ink.chunks(4).enumerate() {
+        let (x, y) = (i % SIZE, i / SIZE);
+        let paper = if x.is_multiple_of(50) || y.is_multiple_of(50) { [92.0, 142.0, 204.0] } else if x.is_multiple_of(10) || y.is_multiple_of(10) { [52.0, 104.0, 172.0] } else { [36.0, 86.0, 154.0] };
+        let a = px[3] as f32 / 255.0;
+        out.extend([0, 1, 2].map(|c| (px[c] as f32 * a + paper[c] * (1.0 - a)) as u8));
+        out.push(255);
+    }
+    picture(SIZE, out)
+}
+
 pub fn level_pile(l: &Level) -> Pile {
     let mut out = Vec::new();
     let hex = |h: u32| linear([(h >> 16) as u8, (h >> 8) as u8, h as u8]);

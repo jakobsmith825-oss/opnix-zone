@@ -3,7 +3,7 @@
 
 use crate::{
     catalog::{Kind, def, find},
-    control::{Channel, blank_channels},
+    control::{Channel, Ctl, blank_channels},
     grid::Orient,
     part::*,
 };
@@ -504,15 +504,55 @@ impl Build {
 
     /// The same part on the other side of the middle line: `plane` is twice its z.
     pub fn mirrored(&self, part: &Part, plane: i32) -> Part {
-        let d = part.def();
-        let rot = part.orient().mirrored_z(d.symmetric);
+        self.mirrored_on(part, 2, plane)
+    }
+
+    /// Mirrored across world axis `across` (0 swaps front and back, 2 the sides).
+    pub fn mirrored_on(&self, part: &Part, across: usize, plane: i32) -> Part {
+        let rot = part.orient().mirrored(across, part.def().symmetric);
         let mut twin = Part { rot: rot.0, ..part.clone() };
         let lowest = |cells: Vec<IVec3>| cells.into_iter().reduce(|a, b| a.min(b)).unwrap_or(IVec3::ZERO);
-        let want = lowest(part.cells().map(|(c, _)| IVec3::new(c.x, c.y, plane - c.z)).collect());
+        let want = lowest(part.cells().map(|(mut c, _)| { c[across] = plane - c[across]; c }).collect());
         twin.at = IVec3::ZERO;
         twin.at = want - lowest(twin.cells().map(|(c, _)| c).collect());
         twin.stickers.clear();
         twin
+    }
+
+    /// The strength a wire needs on the mirror image of a part, so that the pair works together:
+    /// both sides drive the same way, and a steering channel turns the machine.
+    pub fn mirrored_gain(&self, part: &Part, twin: &Part, across: usize, from: Source, gain: f32) -> f32 {
+        let d = part.def();
+        let flip = |mut v: IVec3| { v[across] = -v[across]; v };
+        let (was, now) = (part.orient(), twin.orient());
+        let steers = || {
+            let Source::Channel(c) = from else { return false };
+            let ch = &self.channels[c as usize];
+            if ch.plus.is_empty() && ch.minus.is_empty() {
+                // No buttons yet. The first channel on a motor drives it; a second one steers.
+                return self.wires.iter().take_while(|w| w.from != from || w.to != part.id).any(|w| w.to == part.id && matches!(w.from, Source::Channel(_)));
+            }
+            ch.plus.iter().chain(&ch.minus).any(|c| matches!(c, Ctl::LLeft | Ctl::LRight | Ctl::RLeft | Ctl::RRight | Ctl::DLeft | Ctl::DRight))
+        };
+        let same = match d.device {
+            Some(Device::Motor { .. }) => {
+                let axis = d.joints.first().map_or(Vec3::X, |j| j.axis);
+                let (a, b) = (was.applyf(axis).round().as_ivec3(), now.applyf(axis).round().as_ivec3());
+                // Spins as before; on the other side that only looks backwards on its own shaft.
+                a.dot(b) as f32 * if across == 2 && steers() { -1.0 } else { 1.0 }
+            }
+            Some(Device::Servo { .. }) => {
+                let axis = d.joints.first().map_or(Vec3::X, |j| j.axis);
+                let (a, b) = (was.applyf(axis).round().as_ivec3(), now.applyf(axis).round().as_ivec3());
+                // Steering turns both sides alike; anything else moves like a pair of arms.
+                -flip(a).dot(b) as f32 * if across == 2 && steers() { -1.0 } else { 1.0 }
+            }
+            Some(Device::Tread { .. } | Device::Fan { .. } | Device::Rocket { .. }) => {
+                was.apply(IVec3::X).dot(now.apply(IVec3::X)) as f32 * if across == 2 && steers() { -1.0 } else { 1.0 }
+            }
+            _ => 1.0,
+        };
+        if same < 0.0 { -gain } else { gain }
     }
 
     pub fn shift(&mut self, by: IVec3) {

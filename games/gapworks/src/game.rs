@@ -55,6 +55,8 @@ pub enum Screen {
     Standings,
     /// Levels with a rule or an obstacle of their own.
     Puzzles,
+    /// Ready-made pieces for the workbench.
+    Pieces,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +81,7 @@ pub enum Field {
     FindPart,
     LevelName,
     Chat,
+    PieceName,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -129,6 +132,19 @@ pub enum Act {
     Picture(u8),
     Turn(usize, i32),
     Mirror,
+    /// Front and back too.
+    MirrorEnds,
+    /// What is missing on the other side.
+    Fill,
+    Again,
+    Flipped(usize),
+    Shove(bevy::math::IVec3),
+    Resize(i32),
+    /// Look from the front, the side or above.
+    See(u8),
+    Piece(usize),
+    OwnPiece(usize),
+    ErasePiece(usize),
     Undo,
     Redo,
     Copy,
@@ -169,6 +185,14 @@ pub enum Act {
     Load(usize),
     Erase(usize),
     Share(usize),
+    /// A saved machine onto the one on the bench, instead of in its place.
+    Attach(usize),
+    /// A saved machine to everybody in the room.
+    Send(usize),
+    ShareThis,
+    SharePiece(usize),
+    /// Keeps a blueprint somebody in the room shared.
+    KeepGift(usize),
     Import,
     // Settings
     Tab(usize),
@@ -352,6 +376,10 @@ pub struct Game {
     /// How long the machine being looked at has been out.
     pub lying: f32,
     pub focus: bool,
+    /// Where to look at the bench from, once.
+    pub see: Option<u8>,
+    /// Pieces the player kept.
+    pub pieces: Vec<Build>,
     pub camera: u8,
     pub pad: Pad,
     pub palette: bool,
@@ -380,7 +408,7 @@ impl Game {
             puzzles: save::load_puzzles(),
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
-            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, lying: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
+            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, lying: 0.0, focus: false, see: None, pieces: save::load_pieces(), camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
             online_level: 0, countdown: 0, clip: String::new(), last_best: None, heard: 0, recent: Vec::new(), watching: None,
         }
     }
@@ -667,6 +695,16 @@ impl Game {
             Act::Picture(p) => { self.sound(Snd::Press); self.bench.picture = p; if self.bench.tool != Tool::Sticker { self.bench.use_tool(Tool::Sticker) } }
             Act::Turn(a, q) => { self.sound(Snd::Turn); self.bench.turn(a, q) }
             Act::Mirror => { self.sound(Snd::Press); self.bench.mirror = !self.bench.mirror; let h = self.bench.hover; self.bench.point(h) }
+            Act::MirrorEnds => { self.sound(Snd::Press); self.bench.mirror_ends() }
+            Act::Fill => { let n = self.bench.fill(); if n == Note::Placed { self.say("The missing side is there now, wires too") } self.note(n) }
+            Act::Again => { let n = self.bench.again(); self.note(n) }
+            Act::Flipped(a) => { let n = self.bench.flip(a); self.note(n) }
+            Act::Shove(by) => { let n = self.bench.shove(by); self.note(n) }
+            Act::Resize(by) => { let n = self.bench.resize(by); self.note(n) }
+            Act::See(i) => { self.sound(Snd::Press); (self.see, self.focus) = (Some(i), true) }
+            Act::Piece(i) => if let Some(p) = crate::pieces::ALL.get(i) { self.take_piece(&(p.make)()) },
+            Act::OwnPiece(i) => if let Some(b) = self.pieces.get(i).cloned() { self.take_piece(&b) },
+            Act::ErasePiece(i) => if i < self.pieces.len() { self.pieces.remove(i); save::save_pieces(&self.pieces); self.sound(Snd::Remove) },
             Act::Undo => if self.bench.undo() { self.sound(Snd::Back) } else { self.sound(Snd::Refuse) },
             Act::Redo => if self.bench.redo() { self.sound(Snd::Press) } else { self.sound(Snd::Refuse) },
             Act::Copy => { let n = self.bench.copy(); if n == Note::Clicked { self.say("Copied") } self.note(n) }
@@ -774,7 +812,7 @@ impl Game {
                 if b.parts.is_empty() { return self.say("There is nothing on the mat to save") }
                 save::save_build(&b);
                 self.garage.retain(|g| g.name != b.name);
-                self.say(format!("Saved \"{}\" in your garage", b.name));
+                self.say(format!("Saved \"{}\" with your blueprints", b.name));
                 self.garage.push(b);
                 self.garage.sort_by_key(|b| b.name.to_lowercase());
                 self.sound(Snd::Place);
@@ -791,13 +829,24 @@ impl Game {
             }
             Act::Erase(i) => if i < self.garage.len() { let b = self.garage.remove(i); save::erase_build(&b.name); self.sound(Snd::Remove) },
             Act::Share(i) => {
-                let Some(b) = self.garage.get(i) else { return };
-                let ok = oz_client::clipboard::copy(&save::share(b));
-                self.say(if ok { "Copied. Paste it to a friend." } else { "No clipboard here" });
+                if let Some(b) = self.garage.get(i).cloned() { self.hand_out(&b) }
             }
+            Act::ShareThis => {
+                let b = self.bench.build.clone();
+                if b.parts.is_empty() { return self.say("There is nothing on the mat to share") }
+                self.hand_out(&b);
+            }
+            Act::SharePiece(i) => if let Some(b) = self.pieces.get(i).cloned() { self.hand_out(&b) },
+            Act::Attach(i) => if let Some(b) = self.garage.get(i).cloned() { self.take_piece(&b) },
+            Act::Send(i) => if let (Some(b), Some(o)) = (self.garage.get(i).cloned(), &mut self.online) {
+                o.say(Say::Blueprint(b));
+                self.sound(Snd::Press);
+                self.say("Everyone in the room can keep it now");
+            },
+            Act::KeepGift(i) => if let Some((_, b)) = self.online.as_ref().and_then(|o| o.gifts.get(i)).cloned() { self.keep(b) },
             Act::Import => match oz_client::clipboard::paste().as_deref().and_then(save::unshare) {
-                Some(b) => { save::save_build(&b); self.say(format!("\"{}\" is in your garage", b.name)); self.garage.retain(|g| g.name != b.name); self.garage.push(b); self.sound(Snd::Place) }
-                None => { self.sound(Snd::Refuse); self.say("No shared machine on the clipboard") }
+                Some(b) => self.keep(b),
+                None => { self.sound(Snd::Refuse); self.say("No blueprint code on the clipboard. Copy the whole code first.") }
             },
             // ---------------------------------------------------------------- settings
             Act::Tab(t) => { self.sound(Snd::Press); self.tab = t; self.bind = None }
@@ -814,7 +863,7 @@ impl Game {
                     Field::BuildName | Field::SaveAs => self.bench.build.name.clone(),
                     Field::PlayerName => self.settings.name.clone(),
                     Field::ChannelName(c) => self.bench.build.channels[c as usize].name.clone(),
-                    Field::JoinCode | Field::Chat => String::new(),
+                    Field::JoinCode | Field::Chat | Field::PieceName => String::new(),
                     Field::FindPart => self.find.clone(),
                     Field::LevelName => self.maker.plan.name.clone(),
                 };
@@ -1109,6 +1158,37 @@ impl Game {
         self.jump(&[Screen::Online, Screen::Room]);
     }
 
+    /// The code of a machine on the clipboard, to send to anyone.
+    fn hand_out(&mut self, b: &Build) {
+        let ok = oz_client::clipboard::copy(&save::share(b));
+        self.sound(if ok { Snd::Press } else { Snd::Refuse });
+        self.say(if ok { "Code copied. Paste it to a friend." } else { "No clipboard here" });
+    }
+
+    /// Somebody's blueprint among the player's own; one of the same name stays.
+    fn keep(&mut self, mut b: Build) {
+        b.name = oz_client::settings::sanitize(&b.name, 24).trim().to_string();
+        if b.name.is_empty() { b.name = "Blueprint".into() }
+        let same = |a: &Build| save::share(a) == save::share(&b);
+        if !self.garage.iter().any(same) {
+            let name = b.name.clone();
+            let taken = |n: &str| self.garage.iter().any(|g| save::same_file(&g.name, n));
+            if let Some(n) = std::iter::once(name.clone()).chain((2..).map(|i| format!("{name} {i}"))).find(|n| !taken(n)) { b.name = n }
+            save::save_build(&b);
+            self.garage.push(b.clone());
+            self.garage.sort_by_key(|b| b.name.to_lowercase());
+        }
+        self.sound(Snd::Place);
+        self.say(format!("\"{}\" is with your blueprints", b.name));
+    }
+
+    fn take_piece(&mut self, b: &Build) {
+        let n = self.bench.take(b);
+        let took = n == Note::Clicked;
+        self.note(n);
+        if took { while self.screen() != Screen::Bench && self.screens.len() > 1 { self.screens.pop(); } }
+    }
+
     fn apply(&mut self) {
         self.settings.tidy();
         self.camera = self.settings.camera;
@@ -1136,6 +1216,13 @@ impl Game {
             Field::BuildName => self.bench.change(|b| b.name = clean.chars().take(24).collect()),
             Field::SaveAs => { self.bench.change(|b| b.name = clean.chars().take(24).collect()); self.act(Act::Save) }
             Field::PlayerName => { self.settings.name = clean; self.settings.tidy(); save::save_settings(&self.settings) }
+            Field::PieceName => if let Some(b) = self.bench.piece(&clean.chars().take(20).collect::<String>()) {
+                self.pieces.retain(|p| p.name != b.name);
+                self.pieces.insert(0, b);
+                self.pieces.truncate(60);
+                save::save_pieces(&self.pieces);
+                self.say("Kept with your pieces");
+            },
             Field::ChannelName(c) => self.bench.change(|b| b.channels[c as usize].name = clean.chars().take(16).collect()),
         }
     }
@@ -1673,7 +1760,7 @@ impl Game {
                     self.open_bench(if keep.parts.iter().all(|p| p.def().unlock <= owned) { keep } else { Bench::default().build });
                     self.jump(&[Screen::Room, Screen::Bench]);
                     let bare = self.here().ring > 0.0 && self.bench.build.parts.is_empty();
-                    self.say(format!("Round {}: {}{}", round.1, self.here().name, if bare { ". Ready-made machines are in the Garage" } else { "" }));
+                    self.say(format!("Round {}: {}{}", round.1, self.here().name, if bare { ". Ready-made machines are under Blueprints" } else { "" }));
                     self.sound(Snd::Go);
                 }
                 Phase::Drive => { self.countdown = -1; self.jump(&[Screen::Room, Screen::Drive]) }

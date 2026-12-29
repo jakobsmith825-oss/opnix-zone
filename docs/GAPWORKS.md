@@ -114,10 +114,18 @@ moves a piece and everything after it, the "Go to" buttons jump between
 checkpoints, and Shift+Space drives from the last checkpoint. A doorway changes
 the room from there on. Room for 400 pieces over 1100 studs.
 
+**Puzzles** (levels 111 to 122, `levels/puzzles.rs`) have all parts but a rule
+(`Level.limit`: families, parts or a number that is not allowed) or an obstacle
+of their own: a `Button` can sit on a wall (`way`), have to be shot (`shot`) or
+only work together with another (`with`). Blocks in `Level.hung` hang from
+above. `answers()` holds two machines and drivers for each puzzle; tests drive
+them, also through the furnished room, and check that an ordinary car solves
+none. `cargo run -p oz_brick --example puzzles` prints how each goes.
+
 ## Modes
 
-Story, Creative (everything unlocked, any level), games against robots, and Play
-together.
+Story, Creative (everything unlocked, any level), puzzles, games against robots,
+and the online lobby.
 
 **Games** are told apart by `Level.sport`. `Cross` is getting over the gap;
 `Battle` has rules of its own (below); `Laps`, `Gold`, `Hill`, `Sumo` and
@@ -168,10 +176,19 @@ writes them as wav files to listen to.
 | Orbit / pan / zoom | right drag / middle drag / wheel | right stick / LB + right stick / triggers |
 | Pointer | mouse | left stick |
 | Place, select | left click | A |
-| Rotate | R (T, Y other axes) | X |
-| Delete | X, Delete | B |
+| Rotate | R (T, Y other axes) | LB, RB |
+| Delete | X, Delete | X |
 | Undo, redo | Ctrl Z, Ctrl Y | D-pad left, right |
-| Copy, duplicate, mirror | Ctrl C / V, Ctrl D, M | tool wheel |
+| Copy, duplicate | Ctrl C / V, Ctrl D | buttons |
+| Mirror sides, mirror ends | M, Shift M | Back button; button |
+| Fill the missing side | N | button |
+| Another one, as far on as the last | E | button |
+| Ready pieces and your own | K | button |
+| Shorter, longer | [ ] | buttons |
+| Flip ends, flip sides | J, Shift J | buttons |
+| Move the selection by a stud | arrows, Page Up / Down | buttons |
+| Move parts, select many | Select tool: drag a part, drag a box | hold A and move |
+| From the front, side, top, corner | numpad 1, 3, 7, 0 | buttons |
 | Copy the part under the pointer | Q | |
 | Find a part | Ctrl F | |
 | Row of parts | drag while placing | |
@@ -183,6 +200,16 @@ D-pad and the arrow keys also step between buttons.
 Driving: R restarts, C changes the camera (chase, side on, high, on board,
 fixed), Tab goes back to the bench. Your best run drives along as a glass
 ghost. F12 opens the dev panel.
+
+`bench.rs` holds all of this without a pixel, so tests drive it. Mirroring asks
+`Build::mirrored_gain` how a wire has to pull on the twin: both sides drive the
+same way, a steering channel turns. Ready pieces are in `pieces.rs`.
+
+**Blueprints** are saved machines. `save::share` squeezes one into a code
+(`GAPWORKS2:` and signs no chat makes bold), 300 to 600 letters long for most; `unshare`
+puts up with line breaks and words around it and refuses damaged codes and
+machines the game could not have made. Old `GAPWORKS1:` codes still open. In a
+room `Say::Blueprint` hands one to everybody.
 
 ## Order of work
 

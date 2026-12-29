@@ -35,6 +35,7 @@ pub struct Tints {
     bad: Handle<StandardMaterial>,
     chosen: Handle<StandardMaterial>,
     under: Handle<StandardMaterial>,
+    mirror: Handle<StandardMaterial>,
     stickers: HashMap<u8, Handle<StandardMaterial>>,
     card: Option<Handle<Mesh>>,
 }
@@ -60,6 +61,7 @@ pub fn set(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, tints: &mut Ti
     tints.bad = glass(b, Color::srgba(1.0, 0.18, 0.12, 0.55), 0.5);
     tints.chosen = glass(b, Color::srgba(1.0, 0.82, 0.15, 0.45), 0.9);
     tints.under = glass(b, Color::srgba(1.0, 1.0, 1.0, 0.22), 0.35);
+    tints.mirror = b.materials.add(StandardMaterial { base_color: Color::srgba(0.55, 0.85, 1.0, 0.13), alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, double_sided: true, ..default() });
     // The mat: dark green, a line every stud and a stronger one every four, and an arrow for "forward".
     let root = commands.spawn((Stage, Mat, Transform::default(), Visibility::default())).id();
     let half = MAT.as_vec3() + 0.5;
@@ -208,14 +210,24 @@ pub fn draw(
     for mut m in &mut mat { m.translation.y = bench.level() as f32 }
     // Ghosts and highlights.
     let hover = bench.hover.and_then(|h| h.part).filter(|_| bench.tool != Tool::Build && bench.hand.is_none());
-    let key = format!("{} {} {:?} {:?} {:?} {hover:?}", bench.version, bench.mirror, bench.ghost.iter().map(|(p, ok)| (p.kind, p.at, p.rot, *ok)).collect::<Vec<_>>(), bench.selected, bench.first);
+    let key = format!("{} {:?} {:?} {:?} {:?} {hover:?}", bench.version, (bench.mirror, bench.ends), bench.ghost.iter().map(|(p, ok)| (p.kind, p.at, p.rot, *ok)).collect::<Vec<_>>(), bench.selected, bench.first);
     if key == was.ghost { return }
     was.ghost = key;
     for e in &ghosts { commands.entity(e).despawn() }
-    if bench.mirror {
-        // Where the two halves meet.
+    let low = bench.level() as f32 - 0.48;
+    let high = bench.build.bounds().map_or(3.0, |(_, hi)| hi.y as f32 + 3.0);
+    let long = bench.build.bounds().map_or(vec3(14.0, 0.0, 12.0), |(lo, hi)| (hi - lo).as_vec3() + 9.0).min(MAT.as_vec3() * 2.0);
+    let middle = bench.build.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi).as_vec3() * 0.5);
+    for (at, across, line_at, line_long) in [
+        bench.mirror.then_some((vec3(middle.x, 0.0, 0.0), false, Vec3::ZERO, MAT.x)),
+        bench.ends.map(|e| (vec3(e as f32 * 0.5, 0.0, 0.0), true, vec3(e as f32 * 0.5, 0.0, 0.0), MAT.z)),
+    ].into_iter().flatten() {
+        // Where the two halves meet: a line on the mat and a pane of glass above it.
+        let turn = Quat::from_rotation_y(if across { std::f32::consts::FRAC_PI_2 } else { 0.0 });
+        let wide = if across { long.z } else { long.x };
+        commands.spawn((Ghost, Stage, Mesh3d(b.meshes.add(Rectangle::new(wide, high - low))), MeshMaterial3d(tints.mirror.clone()), Transform::from_translation(at + Vec3::Y * (low + high) * 0.5).with_rotation(turn), NotShadowCaster));
         let mut line = Shape::new();
-        line.at(Transform::from_xyz(0.0, bench.level() as f32 - 0.48, 0.0)).block(vec3(MAT.x as f32 * 2.0 + 1.0, 0.02, 0.22), 0.002);
+        line.at(Transform::from_translation(line_at + Vec3::Y * low).with_rotation(turn)).block(vec3(line_long as f32 * 2.0 + 1.0, 0.02, 0.22), 0.002);
         let look = kit.surface(&mut b, Ground::Paper, 0xffcc1f, 0.6);
         commands.spawn((Ghost, Stage, Mesh3d(b.meshes.add(line.mesh())), MeshMaterial3d(look), NotShadowCaster));
     }

@@ -71,7 +71,12 @@ impl Orient {
     /// The best stand-in for this orientation seen in a mirror across the z = 0 plane, for a part
     /// that is itself symmetric in `own` (0 x, 1 y, 2 z).
     pub fn mirrored_z(self, own: usize) -> Self {
-        let flip = |v: IVec3| IVec3::new(v.x, v.y, -v.z);
+        self.mirrored(2, own)
+    }
+
+    /// The same across any world axis: 0 swaps front and back, 2 swaps the sides.
+    pub fn mirrored(self, across: usize, own: usize) -> Self {
+        let flip = |mut v: IVec3| { v[across] = -v[across]; v };
         let mut axes = self.axes().map(flip);
         axes[own] = -axes[own];
         Self::from_axes(axes)

@@ -2554,6 +2554,7 @@ name = "gapworks"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "flate2",
  "oz_brick",
  "oz_client",
  "oz_core",

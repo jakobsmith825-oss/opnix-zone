@@ -14,7 +14,7 @@ pub const PORT: u16 = 27_690;
 /// Frames a second from the host.
 pub const FRAMES: f32 = 20.0;
 pub const MOST: usize = 8;
-const VERSION: u16 = 5;
+const VERSION: u16 = 6;
 /// `Rules::level` and `Room::level` for a level the host made.
 pub const HOMEMADE: u8 = 255;
 /// Robots have numbers from here on.
@@ -190,6 +190,8 @@ pub enum Say {
     Pad([u8; 20]),
     Cheer(u8),
     Chat(String),
+    /// A machine for everybody in the room to look at and keep.
+    Blueprint(Build),
     Paint(u8),
     /// Stuck, or on its roof: back to the last checkpoint.
     Rescue,
@@ -204,6 +206,7 @@ pub enum Tell {
     Frame(Frame),
     Cheer(u64, u8),
     Chat(u64, String),
+    Blueprint(u64, Build),
     /// The host's own level, before it is played.
     Course(Plan),
 }
@@ -376,6 +379,7 @@ impl Party {
                 let text = oz_client::settings::sanitize(&text, 120);
                 if !text.trim().is_empty() { self.out.push((None, Tell::Chat(from, text.trim().into()))) }
             }
+            Say::Blueprint(b) => if sound(&b) && !b.parts.is_empty() && self.room.players.iter().any(|p| p.id == from) { self.out.push((None, Tell::Blueprint(from, b))) },
             Say::Paint(c) => if self.room.phase == Phase::Lobby && !self.room.players.iter().any(|p| p.paint == c) && c < 8 {
                 if let Some(p) = self.player(from) { p.paint = c }
                 self.changed = true;
@@ -655,6 +659,8 @@ pub struct Online {
     pub trouble: Option<String>,
     /// Who said what, their colour, and how long ago.
     pub talk: Vec<(String, u8, String, f32)>,
+    /// Blueprints shared in this room, newest first, and by whom.
+    pub gifts: Vec<(String, Build)>,
     /// Grows with every new line.
     pub said: usize,
     pub course: Option<Plan>,
@@ -678,7 +684,7 @@ impl Online {
     fn with(lobby: Lobby<Say, Tell>, s: &Settings) -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
         let party = Party::new(&s.name, s.paint, seed);
-        Self { room: party.room.clone(), link: Link::Host(Box::new(lobby), Box::new(party)), me: HOST, trouble: None, talk: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 }
+        Self { room: party.room.clone(), link: Link::Host(Box::new(lobby), Box::new(party)), me: HOST, trouble: None, talk: Vec::new(), gifts: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 }
     }
 
     /// A room on this computer only, with robots to race.
@@ -704,7 +710,7 @@ impl Online {
 
     pub fn join(target: &str) -> Result<Self, String> {
         let attempt = Attempt::join(target.trim(), Boards::public()).map_err(|e| format!("That did not work: {e}"))?;
-        Ok(Self { link: Link::Guest(Box::new(attempt), false), room: Room::default(), me: u64::MAX, trouble: None, talk: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 })
+        Ok(Self { link: Link::Guest(Box::new(attempt), false), room: Room::default(), me: u64::MAX, trouble: None, talk: Vec::new(), gifts: Vec::new(), said: 0, course: None, since_ping: 0.0, machines: None, frames: Vec::new(), since_pad: 0.0, since_draft: 0.0, peers: Vec::new(), next: 1 })
     }
 
     pub fn is_host(&self) -> bool {
@@ -817,6 +823,14 @@ impl Online {
                 }
                 Tell::Course(mut p) => { p.tidy(); self.course = Some(p) }
                 Tell::Chat(who, text) => { let (name, paint) = self.who(who); self.line(name, paint, text) }
+                Tell::Blueprint(who, mut b) => if sound(&b) {
+                    let (name, paint) = self.who(who);
+                    b.name = oz_client::settings::sanitize(&b.name, 24);
+                    self.line(name.clone(), paint, format!("shared the blueprint \"{}\"", b.name));
+                    self.gifts.retain(|g| g.1.name != b.name || g.0 != name);
+                    self.gifts.insert(0, (name, b));
+                    self.gifts.truncate(12);
+                }
                 Tell::Machines(m) => if m.iter().all(sound) { self.machines = Some(m) },
                 Tell::Frame(f) => self.frames.push(f),
                 Tell::Cheer(who, what) => {
@@ -921,7 +935,7 @@ mod tests {
         for i in 0..4000 {
             host.update(0.02, Pad::default(), None, &a);
             guest.update(0.02, Pad::default(), None, &b);
-            if i == 1500 { guest.say(Say::Chat("hello there".into())); host.party().unwrap().start(); }
+            if i == 1500 { guest.say(Say::Chat("hello there".into())); guest.say(Say::Blueprint(oz_brick::proven::all()[0].1.build(40))); host.party().unwrap().start(); }
             if host.room.phase == Phase::Drive { break }
             if i > 1500 && host.room.phase == Phase::Build { for o in [&mut host, &mut guest] { if o.mine().is_some_and(|p| !p.ready) { o.say(Say::Ready(Some(oz_brick::proven::all()[0].1.build(1)))) } } }
             std::thread::sleep(std::time::Duration::from_micros(300));
@@ -931,6 +945,7 @@ mod tests {
         assert_eq!(guest.mine().unwrap().name, "Ann 2", "the same name twice gets a number");
         assert_ne!(guest.room.players[0].paint, guest.room.players[1].paint);
         assert!(host.talk.iter().any(|t| t.0 == "Ann 2" && t.2 == "hello there"));
+        assert!(host.gifts.len() == 1 && host.gifts[0].0 == "Ann 2" && guest.gifts.len() == 1, "blueprints reach everyone");
         // The host may send people away.
         let id = guest.me;
         host.kick(id);

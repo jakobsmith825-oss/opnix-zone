@@ -14,9 +14,10 @@ use crate::{
     tutor,
     ui::*,
 };
-use bevy::{input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
-use crate::game::is_puzzle;
-use oz_brick::{build::{Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, level::Sport, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
+use bevy::{math::IVec3, input::mouse::AccumulatedMouseScroll, platform::collections::HashMap, prelude::*, ui::ScrollPosition};
+use crate::{game::is_puzzle, pieces};
+use std::hash::{Hash, Hasher};
+use oz_brick::{build::{Build, Finish, Source}, catalog::{self, def, kind}, control::Mode as ChannelMode, level::Sport, levels::{self, custom::Kind as Piece}, part::{Family, Material}};
 
 #[derive(Component)]
 pub struct Panel;
@@ -27,6 +28,7 @@ pub struct Roll(pub u8);
 
 #[derive(Resource, Default)]
 pub struct Icons {
+    prints: HashMap<u64, Handle<Image>>,
     parts: HashMap<u16, Handle<Image>>,
     stickers: HashMap<u8, Handle<Image>>,
     pieces: HashMap<Piece, Handle<Image>>,
@@ -43,6 +45,12 @@ impl Icons {
     }
     fn part(&mut self, images: &mut Assets<Image>, k: u16) -> Handle<Image> {
         self.parts.entry(k).or_insert_with(|| images.add(art::part_icon(k))).clone()
+    }
+    /// A picture of a whole machine.
+    fn print(&mut self, images: &mut Assets<Image>, b: &Build) -> Handle<Image> {
+        let mut h = std::hash::DefaultHasher::new();
+        for p in &b.parts { (p.kind, p.at, p.rot, p.colour).hash(&mut h) }
+        self.prints.entry(h.finish()).or_insert_with(|| images.add(art::blueprint(b))).clone()
     }
     fn sticker(&mut self, images: &mut Assets<Image>, i: u8) -> Handle<Image> {
         self.stickers.entry(i).or_insert_with(|| images.add(art::sticker(i))).clone()
@@ -103,7 +111,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
                         let n = (s.cleared() as usize + 1).min(levels::all().len());
                         p.button(Act::Continue, Node { width: px(420.0), height: px(66.0), flex_direction: FlexDirection::Column, ..default() }, YELLOW, |p| { p.text("Carry on", 25.0, INK); p.text(format!("Level {n}: {}", levels::number(n).name), 16.0, INK); });
                     }
-                    for (word, act, colour) in [("Story", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Puzzles for odd machines", Act::Go(Screen::Puzzles), PLATE), ("Play together", Act::Go(Screen::Online), PLATE), ("Creative: every part, any level", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
+                    for (word, act, colour) in [("Story mode", Act::Go(Screen::Slots), if last.is_some() { PLATE } else { YELLOW }), ("Race, battle, football...", Act::Go(Screen::Games), PLATE), ("Puzzles for odd machines", Act::Go(Screen::Puzzles), PLATE), ("Online lobby", Act::Go(Screen::Online), PLATE), ("Creative mode: every part", Act::Creative, PLATE), ("Make your own levels", Act::Go(Screen::Makers), PLATE), ("How to build", Act::Go(Screen::Handbook), PLATE), ("Settings", Act::Go(Screen::Settings), PLATE), (if oz_core::launcher::quit_label() == "QUIT" { "Quit" } else { "Back to all games" }, Act::Ask("Leave the game?", Box::new(Act::Quit)), PLATE)] {
                         p.button(act, Node { width: px(420.0), height: px(54.0), ..default() }, colour, |p| { p.text(word, 24.0, INK); });
                     }
                 });
@@ -116,7 +124,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
         }
     }
     if let Some(at) = g.lesson && g.screen() == Screen::Bench && let Some(step) = tutor::first_machine().get(at) {
-        put(Node { width: Val::Percent(100.0), top: px(92.0), justify_content: JustifyContent::Center, ..default() }, 3, &mut |p| {
+        put(Node { width: Val::Percent(100.0), top: px(142.0), justify_content: JustifyContent::Center, ..default() }, 3, &mut |p| {
             p.plate(padded(column(6.0), 22.0, 14.0), YELLOW, |p| {
                 p.text(format!("{}.  {}", at + 1, step.title), 24.0, INK);
                 p.lines(step.text, 18.0, INK, 620.0);
@@ -158,7 +166,7 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
             p.press(Act::Go(Screen::Pause), "Menu", DIM);
             p.press(Act::Type(Field::BuildName), &b.build.name, NONE);
             p.press(Act::Save, "Save", DIM);
-            p.press(Act::Go(Screen::Garage), "Garage", DIM);
+            p.press(Act::Go(Screen::Garage), "Blueprints", DIM);
         });
         p.plate(padded(row(4.0), 8.0, 7.0), PLATE, |p| for (i, t) in Tool::ALL.into_iter().enumerate() {
             p.button(Act::Tool(t), Node { flex_direction: FlexDirection::Column, width: px(62.0), height: px(46.0), ..default() }, if b.tool == t { YELLOW } else { NONE }, |p| {
@@ -167,10 +175,20 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
             });
         });
         p.plate(padded(row(8.0), 8.0, 7.0), PLATE, |p| {
-            p.press(Act::Mirror, "Mirror", lit(b.mirror));
             p.press(Act::Undo, "Undo", if b.can_undo() { DIM } else { NONE });
             p.press(Act::Redo, "Redo", if b.can_redo() { DIM } else { NONE });
             p.press(Act::Test, "Test drive", GREEN);
+        });
+    });
+    // What makes building quick.
+    put(Node { left: px(392.0), right: px(358.0), top: px(84.0), justify_content: JustifyContent::Center, ..default() }, 1, &mut |p| {
+        p.plate(padded(row(5.0), 8.0, 5.0), PLATE, |p| {
+            p.press(Act::Go(Screen::Pieces), "Ready pieces", YELLOW);
+            p.press(Act::Mirror, "Mirror sides", lit(b.mirror));
+            p.press(Act::MirrorEnds, "Mirror ends", lit(b.ends.is_some()));
+            p.press(Act::Fill, "Fill side", DIM);
+            p.press(Act::Again, "Again", DIM);
+            for (i, word) in ["Front", "Side", "Top", "3D"].into_iter().enumerate() { p.press(Act::See(i as u8), word, NONE); }
         });
     });
     // The parts drawer.
@@ -212,12 +230,16 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
     });
     // What the tool in use needs.
     put(Node { right: px(18.0), top: px(96.0), ..default() }, 1, &mut |p| {
-        p.plate(Node { width: px(330.0), ..padded(column(10.0), 16.0, 14.0) }, PLATE, |p| tool_panel(p, l, pad_used));
+        // Long lists of choices roll rather than run into what is below.
+        let down = l.icons.down(10, b.tool as u8);
+        p.plate(Node { width: px(330.0), max_height: px(690.0), padding: pad(0.0, 14.0), ..default() }, PLATE, |p| {
+            p.c.spawn((rolling(10, Node { width: px(330.0), flex_shrink: 0.0, padding: pad(16.0, 0.0), ..column(10.0) }, down), Tab(b.tool as u8))).with_children(|c| tool_panel(&mut Pen { c }, l, pad_used));
+        });
     });
     // Along the bottom: keys, checklist, level.
     put(Node { left: px(18.0), right: px(18.0), bottom: px(18.0), align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween, ..default() }, 1, &mut |p| {
-        p.plate(padded(row(2.0), 12.0, 8.0), PLATE, |p| {
-            let keys: &[(&[&str], &str)] = if pad_used { &[(&["A"], "Place"), (&["LB", "RB"], "Turn"), (&["X"], "Remove"), (&["Y"], "Test"), (&["B"], "Back")] } else { &[(&["R", "T", "Y"], "Turn"), (&["Del"], "Remove"), (&["G"], "Pick up"), (&["Right drag"], "Look"), (&["Wheel"], "Zoom")] };
+        p.plate(Node { flex_shrink: 0.0, ..padded(row(2.0), 12.0, 8.0) }, PLATE, |p| {
+            let keys: &[(&[&str], &str)] = if pad_used { &[(&["A"], "Place"), (&["LB", "RB"], "Turn"), (&["X"], "Remove"), (&["Y"], "Test"), (&["B"], "Back")] } else { &[(&["R", "T", "Y"], "Turn"), (&["Del"], "Remove"), (&["M"], "Mirror"), (&["E"], "Again"), (&["Right drag"], "Look"), (&["Wheel"], "Zoom")] };
             for (caps, what) in keys { p.hint(caps, what); }
         });
         if !b.limit.say.is_empty() {
@@ -253,6 +275,14 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
     });
 }
 
+fn sizes(p: &mut Pen, b: &crate::bench::Bench) {
+    p.row(6.0, |p| {
+        p.text("Size", 16.0, SOFT);
+        p.press(Act::Resize(-1), "Smaller", if b.can_resize(-1) { DIM } else { NONE });
+        p.press(Act::Resize(1), "Bigger", if b.can_resize(1) { DIM } else { NONE });
+    });
+}
+
 fn paints(p: &mut Pen, g: &Game) {
     let b = &g.bench;
     p.node(wrap(5.0), (), |p| for c in PAINTS {
@@ -281,6 +311,7 @@ fn tool_panel(p: &mut Pen, l: &mut Look, pad: bool) {
                 p.press(Act::Turn(2, 1), "Tip", DIM);
                 p.press(Act::Turn(0, 1), "Roll", DIM);
             });
+            if b.can_resize(1) || b.can_resize(-1) { sizes(p, b) }
             p.press(Act::Brush, if b.brush { "New parts: my colour" } else { "New parts: own colour" }, lit(b.brush));
             if b.brush { paints(p, g) }
         }
@@ -326,7 +357,12 @@ fn tool_panel(p: &mut Pen, l: &mut Look, pad: bool) {
             } else {
                 p.text(format!("{} parts", b.selected.len()), 19.0, INK);
             }
-            p.node(wrap(5.0), (), |p| for (act, word) in [(Act::Lift, "Pick up"), (Act::Duplicate, "Copy"), (Act::SelectJoined, "All joined"), (Act::Delete, "Remove")] { p.press(act, word, DIM); });
+            p.node(wrap(5.0), (), |p| for (act, word) in [(Act::Lift, "Pick up"), (Act::Duplicate, "Copy"), (Act::SelectJoined, "All joined"), (Act::Delete, "Remove"), (Act::Flipped(0), "Flip ends"), (Act::Flipped(2), "Flip sides"), (Act::Type(Field::PieceName), "Keep as piece")] { p.press(act, word, DIM); });
+            if b.can_resize(1) || b.can_resize(-1) { sizes(p, b) }
+            p.node(wrap(4.0), (), |p| {
+                p.text("Move", 16.0, SOFT);
+                for (word, by) in [("Back", IVec3::NEG_X), ("Forward", IVec3::X), ("Left", IVec3::NEG_Z), ("Right", IVec3::Z), ("Up", IVec3::Y), ("Down", IVec3::NEG_Y)] { p.press(Act::Shove(by), word, DIM); }
+            });
             paints(p, g);
         }
         t => {
@@ -474,26 +510,74 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
         Screen::Games => games(p, l),
         Screen::Puzzles => puzzles(p, l),
         Screen::Standings => standings(p, l),
-        Screen::Garage => {
-            title(p, "Garage");
-            if g.garage.is_empty() { p.text("Nothing saved yet. Save on the workbench puts your machine here.", 19.0, SOFT); }
-            let down = l.icons.down.get(&(2, 0)).copied().unwrap_or(0.0);
-            p.c.spawn((rolling(2, Node { width: px(640.0), max_height: px(400.0), ..column(6.0) }, down), Tab(0))).with_children(|c| {
+        Screen::Pieces => {
+            title(p, "Ready pieces");
+            p.lines("Pick one, then click where it should go. Its wires come with it.", 18.0, SOFT, 760.0);
+            let b = &g.bench;
+            p.node(Node { width: px(790.0), ..wrap(8.0) }, (), |p| for (i, q) in pieces::ALL.iter().enumerate() {
+                let build = (q.make)();
+                let (mine, allowed) = (build.parts.iter().all(|p| b.owns(p.def())), build.parts.iter().all(|p| b.limit.allows(p.def())));
+                let icon = l.icons.print(l.images, &build);
+                p.button(Act::Piece(i), Node { width: px(258.0), height: px(80.0), column_gap: px(8.0), padding: pad(5.0, 4.0), justify_content: JustifyContent::FlexStart, ..default() }, if mine { DIM } else { NONE }, |p| {
+                    p.node(Node { width: px(70.0), height: px(70.0), flex_shrink: 0.0, ..default() }, ImageNode::new(icon).with_color(if mine { Color::WHITE } else { Color::srgba(0.6, 0.6, 0.65, 0.35) }), |_| {});
+                    p.node(column(2.0), (), |p| {
+                        p.text(q.name, 18.0, if mine { INK } else { SOFT });
+                        let locked = format!("From level {}", pieces::unlock(&build));
+                        p.lines(if mine { q.say } else if allowed { locked.as_str() } else { "Not in this puzzle" }, 13.0, SOFT, 166.0);
+                    });
+                });
+            });
+            p.text("Your own", 18.0, INK);
+            if g.pieces.is_empty() { p.lines("Select some parts on the bench and press \"Keep as piece\". They wait here for the next machine.", 16.0, SOFT, 760.0); }
+            let down = l.icons.down.get(&(9, 0)).copied().unwrap_or(0.0);
+            p.c.spawn((rolling(9, Node { width: px(790.0), max_height: px(150.0), ..wrap(8.0) }, down), Tab(0))).with_children(|c| {
                 let mut p = Pen { c };
-                for (i, b) in g.garage.iter().enumerate() {
-                    p.node(Node { flex_shrink: 0.0, ..row(8.0) }, (), |p| {
-                        p.text(format!("{}  ({} parts)", b.name, b.parts.len()), 19.0, INK).insert(Node { width: px(340.0), ..default() });
-                        p.press(Act::Load(i), "Open", YELLOW);
-                        p.press(Act::Share(i), "Share", DIM);
-                        p.press(Act::Ask("Throw this machine away?", Box::new(Act::Erase(i))), "Delete", DIM);
+                for (i, b) in g.pieces.iter().enumerate() {
+                    p.node(Node { flex_shrink: 0.0, ..row(3.0) }, (), |p| {
+                        p.press(Act::OwnPiece(i), &format!("{} ({})", b.name, b.parts.len()), YELLOW);
+                        p.press(Act::SharePiece(i), "Copy code", DIM);
+                        p.press(Act::Ask("Throw this piece away?", Box::new(Act::ErasePiece(i))), "X", NONE);
                     });
                 }
             });
+        }
+        Screen::Garage => {
+            title(p, "Blueprints");
+            let bench = g.screens.contains(&Screen::Bench);
+            p.row(8.0, |p| {
+                if bench { p.press(Act::Type(Field::SaveAs), "Save this machine as...", YELLOW); p.press(Act::ShareThis, "Copy its code", DIM); }
+                p.press(Act::Import, "Paste a code", DIM);
+            });
+            if let Some(o) = g.online.as_ref().filter(|o| !o.gifts.is_empty()) {
+                p.text("Shared in this room", 17.0, SOFT);
+                p.node(Node { max_width: px(800.0), ..wrap(6.0) }, (), |p| for (i, (who, b)) in o.gifts.iter().enumerate() { p.press(Act::KeepGift(i), &format!("Keep \"{}\" by {who}", b.name), YELLOW); });
+            }
+            if g.garage.is_empty() { p.lines("Nothing saved yet. Every machine you save is a blueprint: open it again, build it onto another one, or send its code to a friend.", 18.0, SOFT, 780.0); }
+            let down = l.icons.down(2, 0);
+            p.c.spawn((rolling(2, Node { width: px(800.0), max_height: px(if g.garage.len() > 2 { 350.0 } else { 180.0 }), align_content: AlignContent::FlexStart, ..wrap(8.0) }, down), Tab(0))).with_children(|c| {
+                let mut p = Pen { c };
+                for (i, b) in g.garage.iter().enumerate() {
+                    let icon = l.icons.print(l.images, b);
+                    p.node(Node { flex_shrink: 0.0, width: px(390.0), border_radius: BorderRadius::all(px(8.0)), padding: UiRect::all(px(8.0)), ..row(10.0) }, BackgroundColor(DIM), |p| {
+                        p.node(Node { width: px(150.0), height: px(150.0), flex_shrink: 0.0, ..default() }, ImageNode::new(icon), |_| {});
+                        p.node(column(5.0), (), |p| {
+                            p.lines(&b.name, 18.0, INK, 205.0);
+                            p.text(format!("{} parts", b.parts.len()), 14.0, SOFT);
+                            p.node(wrap(4.0), (), |p| {
+                                if bench { p.press(Act::Load(i), "Open", YELLOW); p.press(Act::Attach(i), "Build on", PLATE); }
+                                p.press(Act::Share(i), "Copy code", PLATE);
+                                if g.online.is_some() { p.press(Act::Send(i), "To the room", PLATE); }
+                                p.press(Act::Ask("Throw this machine away?", Box::new(Act::Erase(i))), "Delete", PLATE);
+                            });
+                        });
+                    });
+                }
+            });
+            if !bench { return }
             p.text("Ready-made racers", 17.0, SOFT);
             p.node(Node { max_width: px(640.0), ..wrap(6.0) }, (), |p| for (i, r) in oz_brick::racers::ALL.iter().enumerate() { p.press(Act::Racer(i), r.name, DIM); });
             p.text("Ready-made robots, to fight with or to take apart", 17.0, SOFT);
             p.node(Node { max_width: px(640.0), ..wrap(6.0) }, (), |p| for (i, f) in oz_brick::fighters::ALL.iter().enumerate() { p.press(Act::Fighter(i), f.name, DIM); });
-            p.row(8.0, |p| { p.press(Act::Type(Field::SaveAs), "Save this one as...", DIM); p.press(Act::Import, "Paste a shared machine", DIM); });
         }
         Screen::Pause => {
             title(p, "Paused");
@@ -502,7 +586,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             big(p, Act::Back, "Carry on", YELLOW);
             if g.mode == Mode::Online {
                 if driving && g.testing() { big(p, Act::Afresh, "Restart", DIM); big(p, Act::ToBench, "Back to the workbench", DIM) }
-                big(p, Act::Go(Screen::Garage), "Garage", DIM);
+                big(p, Act::Go(Screen::Garage), "Blueprints", DIM);
                 big(p, Act::Go(Screen::Settings), "Settings", DIM);
                 return big(p, Act::Ask("Leave the room?", Box::new(Act::Leave)), "Leave the room", DIM);
             }
@@ -551,7 +635,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
             p.row(12.0, |p| { p.press(Act::Yes, "Yes", YELLOW); p.press(Act::Back, "No", DIM); });
         }
         Screen::Typing => {
-            let what = match g.field { Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level", Field::Chat => "Say to everyone" };
+            let what = match g.field { Field::PieceName => "Name of this piece", Field::BuildName => "Name of this machine", Field::SaveAs => "Save as", Field::PlayerName => "Your name", Field::ChannelName(_) => "Name of this channel", Field::JoinCode => "Room code", Field::FindPart => "Find a part", Field::LevelName => "Name of this level", Field::Chat => "Say to everyone" };
             title(p, what);
             p.node(Node { border_radius: BorderRadius::all(px(8.0)), width: px(640.0), height: px(54.0), align_items: AlignItems::Center, overflow: Overflow::clip(), justify_content: if g.text.chars().count() > 34 { JustifyContent::FlexEnd } else { JustifyContent::FlexStart }, padding: pad(16.0, 0.0), ..default() }, BackgroundColor(Color::WHITE), |p| { let long = g.text.chars().count(); let end: String = g.text.chars().skip(long.saturating_sub(60)).collect(); p.text(format!("{end}_"), 26.0, INK); });
             for line in ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm'! "] {

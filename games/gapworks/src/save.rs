@@ -325,6 +325,12 @@ pub fn load_garage() -> Vec<Build> {
     all
 }
 
+/// Would these two names overwrite each other on disk?
+pub fn same_file(a: &str, b: &str) -> bool {
+    let safe = |n: &str| n.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>();
+    safe(a) == safe(b)
+}
+
 fn build_path(name: &str) -> Option<PathBuf> {
     let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     Some(dir()?.join("builds").join(format!("{safe}.json")))
@@ -343,7 +349,6 @@ pub fn erase_build(name: &str) {
 }
 
 /// A build as text to paste to a friend.
-/// The machine last on the bench outside the story.
 /// How far a puzzle has got: the stars, the best run, and what stands on its bench.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -368,6 +373,17 @@ pub fn save_puzzles(all: &BTreeMap<String, Puzzle>) {
     if let Some(d) = dir() { write(d.join("puzzles.json"), all); }
 }
 
+/// Pieces of machines, kept to be used again.
+pub fn load_pieces() -> Vec<Build> {
+    let all: Vec<Build> = dir().and_then(|d| read(d.join("pieces.json"))).unwrap_or_default();
+    all.into_iter().filter(|b| !b.parts.is_empty() && sound(b)).collect()
+}
+
+pub fn save_pieces(all: &Vec<Build>) {
+    if let Some(d) = dir() { write(d.join("pieces.json"), all); }
+}
+
+/// The machine last on the bench outside the story.
 pub fn load_creative() -> Option<Build> {
     read::<Build>(dir()?.join("creative.json")).filter(sound)
 }
@@ -399,13 +415,44 @@ pub fn erase_plan(name: &str) {
 }
 
 pub fn share_plan(p: &Plan) -> String {
-    format!("GAPLEVEL1:{}", serde_json::to_string(p).unwrap_or_default())
+    format!("GAPLEVEL2:{}", pack(p))
+}
+
+/// Codes to paste into a chat: squeezed, and written with signs no chat makes bold or a link of.
+const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+=";
+
+fn pack<T: Serialize>(what: &T) -> String {
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let _ = std::io::Write::write_all(&mut z, &serde_json::to_vec(what).unwrap_or_default());
+    let mut out = String::new();
+    for three in z.finish().unwrap_or_default().chunks(3) {
+        let n = three.iter().fold(0_u32, |n, b| n << 8 | *b as u32) << (8 * (3 - three.len()));
+        for i in 0..=three.len() { out.push(SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char) }
+    }
+    out
+}
+
+/// Whatever a chat did to it (line breaks, words before and after), or None if it is damaged.
+fn unpack<T: serde::de::DeserializeOwned>(text: &str, mark: &str) -> Option<T> {
+    let code = &text[text.find(mark)? + mark.len()..];
+    let signs: Vec<u32> = code.bytes().filter(|b| !b.is_ascii_whitespace()).map_while(|b| SIGNS.iter().position(|s| *s == b)).map(|i| i as u32).take(200_000).collect();
+    let mut bytes = Vec::with_capacity(signs.len());
+    for four in signs.chunks(4) {
+        let n = four.iter().fold(0, |n, s| n << 6 | s) << (6 * (4 - four.len()));
+        bytes.extend((0..four.len() - 1).map(|i| (n >> (16 - 8 * i)) as u8));
+    }
+    // A small code must not unfold into something endless. A damaged one fails its checksum here.
+    let mut json = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::ZlibDecoder::new(&bytes[..]), 4_000_000), &mut json).ok()?;
+    serde_json::from_slice(&json).ok()
 }
 
 pub fn unshare_plan(text: &str) -> Option<Plan> {
-    let at = text.find("GAPLEVEL1:")?;
     if text.len() > 200_000 { return None }
-    let mut p: Plan = serde_json::from_str(text[at + 10..].trim()).ok()?;
+    let mut p: Plan = match text.find("GAPLEVEL1:") {
+        Some(at) => serde_json::from_str(text[at + 10..].trim()).ok()?,
+        None => unpack(text, "GAPLEVEL2:")?,
+    };
     p.tidy();
     // Which machine won it is for this version of the game to find out.
     p.winner = p.winner.filter(|w| *w < oz_brick::proven::all().len());
@@ -413,27 +460,86 @@ pub fn unshare_plan(text: &str) -> Option<Plan> {
 }
 
 pub fn share(b: &Build) -> String {
-    format!("GAPWORKS1:{}", serde_json::to_string(b).unwrap_or_default())
+    format!("GAPWORKS2:{}", pack(&Slim::from(b)))
 }
 
 /// Reads shared text; refuses anything damaged, huge or self-overlapping.
 pub fn unshare(text: &str) -> Option<Build> {
-    let at = text.find("GAPWORKS1:")?;
-    let b: Build = serde_json::from_str(text[at + 10..].trim()).ok()?;
+    if text.len() > 2_000_000 { return None }
+    let b: Build = match text.find("GAPWORKS1:") {
+        Some(at) => serde_json::from_str(text[at + 10..].trim()).ok()?,
+        None => unpack::<Slim>(text, "GAPWORKS2:")?.build()?,
+    };
     sound(&b).then_some(b)
+}
+
+/// A machine with everything left out that is as usual, so that its code stays short.
+#[derive(Serialize, Deserialize)]
+struct Slim {
+    n: String,
+    /// Part, where, how it is turned.
+    p: Vec<(String, i32, i32, i32, u8)>,
+    /// By number: paint, material, finish, stickers, setting; only of parts that differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    l: Vec<(u32, oz_brick::build::Part)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    c: Vec<(u32, u32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    r: Vec<oz_brick::build::Rope>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    b: Vec<oz_brick::build::Belt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    w: Vec<(oz_brick::build::Source, u32, f32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    k: Vec<(u8, oz_brick::control::Channel)>,
+}
+
+impl From<&Build> for Slim {
+    fn from(b: &Build) -> Self {
+        use oz_brick::build::{Belt, Part, Rope, Source};
+        // Parts are numbered from one, in order.
+        let to = |id: u32| b.index(id).map_or(0, |i| i as u32 + 1);
+        let blank = oz_brick::control::blank_channels();
+        Slim {
+            n: b.name.clone(),
+            p: b.parts.iter().map(|p| (p.def().id.to_string(), p.at.x, p.at.y, p.at.z, p.rot)).collect(),
+            l: b.parts.iter().enumerate().filter(|(_, p)| Part { id: p.id, ..Part::new(p.kind, p.at, p.orient()) } != **p).map(|(i, p)| (i as u32, p.clone())).collect(),
+            c: b.cuts.iter().map(|(a, c)| (to(*a), to(*c))).collect(),
+            r: b.ropes.iter().map(|r| Rope { a: to(r.a), b: to(r.b), ..*r }).collect(),
+            b: b.belts.iter().map(|r| Belt { a: to(r.a), b: to(r.b) }).collect(),
+            w: b.wires.iter().map(|w| (match w.from { Source::Part(p) => Source::Part(to(p)), c => c }, to(w.to), w.gain)).collect(),
+            k: b.channels.iter().enumerate().filter(|(i, c)| blank.get(*i) != Some(*c)).map(|(i, c)| (i as u8, c.clone())).collect(),
+        }
+    }
+}
+
+impl Slim {
+    fn build(self) -> Option<Build> {
+        use oz_brick::build::{Part, Wire};
+        let mut b = Build { name: self.n, next: self.p.len() as u32 + 1, cuts: self.c, ropes: self.r, belts: self.b, ..Build::default() };
+        for (i, (id, x, y, z, rot)) in self.p.into_iter().enumerate() {
+            if rot > 23 { return None }
+            b.parts.push(Part { id: i as u32 + 1, ..Part::new(oz_brick::catalog::find(&id)?, bevy::math::IVec3::new(x, y, z), oz_brick::grid::Orient(rot)) });
+        }
+        for (i, p) in self.l { let q = b.parts.get_mut(i as usize)?; *q = Part { id: q.id, ..p } }
+        b.wires = self.w.into_iter().map(|(from, to, gain)| Wire { from, to, gain }).collect();
+        for (i, c) in self.k { *b.channels.get_mut(i as usize)? = c }
+        Some(b)
+    }
 }
 
 /// Is this a build the game could have made? (Builds arrive from friends and the network.)
 pub fn sound(b: &Build) -> bool {
+    use oz_brick::build::Source;
     let cells: usize = b.parts.iter().map(|p| p.def().cells.len()).sum();
     b.parts.len() <= 600
         && b.name.len() <= 64
         && b.channels.len() == oz_brick::control::CHANNELS
-        && b.parts.iter().all(|p| p.rot < 24 && p.at.abs().max_element() < 200 && p.tune.is_finite() && p.stickers.len() <= 64)
+        && b.parts.iter().all(|p| p.rot < 24 && p.at.min_element() > -200 && p.at.max_element() < 200 && p.tune.is_finite() && p.stickers.len() <= 64)
         && b.occupied().len() == cells
         && { let mut ids: Vec<_> = b.parts.iter().map(|p| p.id).collect(); ids.sort_unstable(); ids.dedup(); ids.len() == b.parts.len() && ids.last().is_none_or(|i| *i < b.next) }
         && b.wires.len() + b.ropes.len() + b.belts.len() <= 600
-        && b.wires.iter().all(|w| w.gain.is_finite() && b.get(w.to).is_some())
+        && b.wires.iter().all(|w| w.gain.is_finite() && b.get(w.to).is_some() && match w.from { Source::Channel(c) => (c as usize) < b.channels.len(), Source::Part(p) => b.get(p).is_some() })
         && b.ropes.iter().all(|r| r.slack.is_finite() && b.get(r.a).is_some() && b.get(r.b).is_some())
         && b.belts.iter().all(|r| b.get(r.a).is_some() && b.get(r.b).is_some())
 }
@@ -470,6 +576,30 @@ mod tests {
         let b = oz_brick::proven::all()[0].1.build(40);
         assert_eq!(unshare(&format!("look: {}", share(&b))), Some(b.clone()));
         assert_eq!(unshare("GAPWORKS1:{\"nope\""), None);
+        // Machines sent with older versions still open.
+        assert_eq!(unshare(&format!("GAPWORKS1:{}", serde_json::to_string(&b).unwrap())), Some(b.clone()));
+        // Broken over lines by a chat, with words behind: still the same machine.
+        let code = share(&b);
+        assert!(code.len() < 600, "{} signs", code.len());
+        let lines: Vec<&str> = code.as_bytes().chunks(40).map(|c| std::str::from_utf8(c).unwrap()).collect();
+        assert_eq!(unshare(&format!("{}\n try it!", lines.join("\n"))), Some(b.clone()));
+        // Cut short or changed: refused, not half a machine.
+        for cut in [12, 30, code.len() / 2, code.len() - 9] { assert_eq!(unshare(&code[..cut]), None); }
+        for i in (12..code.len()).step_by(7) {
+            let mut bad = code.clone().into_bytes();
+            bad[i] = if bad[i] == b'A' { b'B' } else { b'A' };
+            assert!(unshare(&String::from_utf8(bad).unwrap()).is_none_or(|x| x == b), "changed at {i}");
+        }
+        // Everything that can be on a machine goes along, for every machine in the game.
+        for make in oz_brick::levels::puzzles::answers().iter().map(|a| (a.build)()).chain(oz_brick::fighters::ALL.iter().map(|f| f.build())) {
+            let mut b = unshare(&share(&make)).expect("a sound machine");
+            b.parts[0].colour = [1, 2, 3];
+            b.parts[0].stickers.push(oz_brick::build::Sticker { cell: bevy::math::IVec3::ZERO, dir: bevy::math::IVec3::Y, picture: 3, turn: 1 });
+            assert_eq!(unshare(&share(&b)), Some(b));
+        }
+        let mut wild = b.clone();
+        wild.wires[0].from = oz_brick::build::Source::Channel(200);
+        assert_eq!(unshare(&share(&wild)), None);
         let mut twice = b.clone();
         twice.parts.push(twice.parts[0].clone());
         assert_eq!(unshare(&share(&twice)), None);

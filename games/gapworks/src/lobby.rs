@@ -124,6 +124,7 @@ fn seats(p: &mut Pen, l: &mut Look) {
     });
     p.node(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, width: px(1120.0), ..default() }, (), |p| {
         p.row(5.0, |p| for (i, c) in CHEERS.iter().enumerate() { p.press(Act::Cheer(i as u8), c, DIM); });
+        p.press(Act::Go(Screen::Garage), "Blueprints", DIM);
         let ready = o.mine().is_some_and(|p| p.ready);
         let waiting = room.players.iter().filter(|p| p.id != HOST && !p.ready).count();
         let go = Node { width: px(280.0), height: px(58.0), ..default() };
