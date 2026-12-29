@@ -2506,11 +2506,32 @@ pub fn gather(who: &[Who]) {
     });
 }
 
+/// What lies about below, each sculpted once, by whoever wants it first.
+pub fn dressed(n: usize) -> &'static Shape {
+    static ALL: [std::sync::OnceLock<Shape>; DRESSING] = [const { std::sync::OnceLock::new() }; DRESSING];
+    ALL[n].get_or_init(|| dressing(n))
+}
+
+/// All of it now, on as many threads as there are, for those who go down in a hurry.
+pub fn dressed_all() -> impl Iterator<Item = &'static Shape> {
+    std::thread::scope(|s| {
+        let hands = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+        for hand in 0..hands {
+            s.spawn(move || (hand..DRESSING).step_by(hands).for_each(|n| _ = dressed(n)));
+        }
+    });
+    (0..DRESSING).map(dressed)
+}
+
 /// Sculpts what walks below in the background, those met first, first. It keeps out of the
 /// way of the picture: one thread, and a breath between each.
 pub fn begin() {
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(2));
+        for n in 0..DRESSING {
+            dressed(n);
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
         for kind in Kind::all() {
             made(kind);
             std::thread::sleep(std::time::Duration::from_millis(15));

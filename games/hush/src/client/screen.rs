@@ -94,7 +94,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
             marks(s, game, &eye, &o, now);
             hud(s, game, &o, &d, now, dt);
         }
-        said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32));
+        said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         if let Some(t) = game.dying {
             let (cw, ch) = (s.c.w, s.c.h);
             s.c.rect(0, 0, cw, ch, fade(BLACK, (t - 0.8) / 1.4));
@@ -112,6 +112,10 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     if play.black > 0.0 {
         let (cw, ch) = (s.c.w, s.c.h);
         s.c.rect(0, 0, cw, ch, fade(BLACK, play.black));
+    }
+    // Most frames nothing on it has moved, and then there is nothing to send.
+    if images.get(&s.image).is_some_and(|i| i.data.as_ref() == Some(&s.c.data) && i.width() == s.c.w as u32) {
+        return;
     }
     if let Some(image) = images.get_mut(&s.image) {
         let size = Extent3d { width: s.c.w as u32, height: s.c.h as u32, depth_or_array_layers: 1 };
@@ -487,7 +491,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
 }
 
 /// Lines at the side, and large words in the middle.
-fn said(s: &mut Sheet, others: i32) {
+fn said(s: &mut Sheet, others: i32, page: bool) {
     let h = s.c.h;
     let mut y = h - 66 - others * 17;
     for (text, age) in s.notes.iter().rev() {
@@ -497,7 +501,7 @@ fn said(s: &mut Sheet, others: i32) {
             s.c.bold(12, y, 1, ink, line);
         }
     }
-    if let Some((big, small, age)) = &s.banner {
+    if let Some((big, small, age)) = s.banner.as_ref().filter(|_| !page) {
         let a = (age * 2.5).min(1.0) * ((4.2 - age) * 1.6).min(1.0);
         let (x, y) = (s.c.w / 2, s.c.h / 5);
         if !big.is_empty() {
@@ -636,12 +640,12 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
             }
         }
         Shape::Grid(n) => {
-            s.c.rect(0, 0, w, h, fade(BLACK, 0.84));
+            s.c.rect(0, 0, w, h, fade(BLACK, 0.92));
             head(s, v);
             grid(s, v, n);
         }
         Shape::List => {
-            s.c.rect(0, 0, w, h, fade(BLACK, if game.is_none() { 0.62 } else { 0.80 }));
+            s.c.rect(0, 0, w, h, fade(BLACK, if game.is_none() { 0.62 } else { 0.90 }));
             head(s, v);
             list(s, v);
         }
@@ -673,16 +677,36 @@ fn head(s: &mut Sheet, v: &View) {
         s.c.rect(26, 38, w - 52, 1, LINE);
         return;
     }
-    let all: i32 = v.tabs.iter().map(|t| width(t) + 15).sum::<i32>() - 15;
+    // As far apart as there is room for; if there is not enough even so, the one that is open
+    // is kept in view, and the ends say that there are more.
+    let words: i32 = v.tabs.iter().map(|t| width(t)).sum();
+    let gap = ((w - 44 - words) / (v.tabs.len() as i32 - 1).max(1)).clamp(8, 15);
+    let all = words + gap * (v.tabs.len() as i32 - 1);
+    let (left, room) = (22, w - 44);
     let mut x = w / 2 - all / 2;
+    if all > room {
+        let before: i32 = v.tabs.iter().take(v.tab).map(|t| width(t) + gap).sum();
+        let middle = before + v.tabs.get(v.tab).map_or(0, |t| width(t)) / 2;
+        x = left - (middle - room / 2).clamp(0, all - room);
+        if x < left {
+            s.c.text(8, 14, 1, AMBER, "<");
+        }
+        if x + all > left + room {
+            s.c.text(w - 14, 14, 1, AMBER, ">");
+        }
+    }
     for (i, t) in v.tabs.iter().enumerate() {
         let on = i == v.tab;
+        if x < left - 2 || x + width(t) > left + room + 2 {
+            x += width(t) + gap;
+            continue;
+        }
         s.c.text(x, 14, 1, if on { AMBER } else { DIM }, t);
         if on {
             s.c.rect(x - 2, 24, width(t) + 4, 1, AMBER);
         }
         s.tabs.push(([x - 6, 8, width(t) + 12, 20], i));
-        x += width(t) + 15;
+        x += width(t) + gap;
     }
     s.c.rect(26, 28, w - 52, 1, LINE);
     s.c.right(w - 26, 34, 1, DIM, &v.text);
@@ -780,6 +804,14 @@ fn grid(s: &mut Sheet, v: &View, columns: usize) {
         }
         if r.fresh {
             s.c.bold(x + 26, y + 2, 1, AMBER, "!");
+        }
+        // Up or down: against what is in hand, or on.
+        if r.better != 0 {
+            let ink = if r.better > 0 { GREEN } else { fade(RED, 0.75) };
+            for k in 0..4 {
+                let row = if r.better > 0 { k } else { 3 - k };
+                s.c.rect(x + 26 - row, y + 25 + k, row * 2 + 1, 1, ink);
+            }
         }
         if r.kept {
             s.c.bold(x + 3, y + 23, 1, DIM, "K");

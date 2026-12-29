@@ -565,11 +565,12 @@ const PLANK: Stain = Stain(0x3a_2c_20, 0.55);
 const SACK: Stain = Stain(0x4c_40_30, 0.55);
 const LINEN: Stain = Stain(0x5e_58_4c, 0.62);
 
-/// Trees that did not come back in the spring.
-pub fn tree(n: i32) -> Shape {
+/// Trees that did not come back in the spring. `far` is for those further off: the same tree,
+/// with straighter branches and then without its twigs.
+pub fn tree(n: i32, far: usize) -> Shape {
     let mut s = Shape::default();
     let r = |k: i32| hash(n, k, 130);
-    fn grow(s: &mut Shape, n: i32, seed: &mut i32, at: Vec3, way: Vec3, long: f32, thick: f32, left: i32) {
+    fn grow(s: &mut Shape, n: i32, seed: &mut i32, at: Vec3, way: Vec3, long: f32, thick: f32, left: i32, far: usize) {
         let mut h = || {
             *seed += 1;
             hash(n, *seed, 131)
@@ -588,21 +589,28 @@ pub fn tree(n: i32) -> Shape {
             let side = Quat::from_rotation_y(h() * TAU) * v(0.9, 0.35 + h() * 0.5, 0.0);
             (from, (w * 0.7 + side).normalize())
         }).collect();
-        s.tube(&path, [3, 3, 4, 6, 8][left as usize], BARK);
+        match far {
+            0 => s.tube(&path, [3, 3, 4, 6, 8][left as usize], BARK),
+            // The bend in the middle is kept, and the rest of them are not missed.
+            1 => s.tube(&if left > 0 { vec![path[0], path[path.len() / 2], path[path.len() - 1]] } else { vec![path[0], path[path.len() - 1]] }, if left > 2 { 5 } else { 3 }, BARK),
+            _ if left == 4 => s.tube(&[path[0], path[2], path[4]], 4, BARK),
+            _ if left > 0 => s.tube(&[path[0], path[path.len() - 1]], 3, BARK),
+            _ => s,
+        };
         if left > 0 {
             for (from, to) in forks {
-                grow(s, n, seed, from, to, long * 0.68, thick * 0.50, left - 1);
+                grow(s, n, seed, from, to, long * 0.68, thick * 0.50, left - 1, far);
             }
         }
     }
     let mut seed = 0;
     let thick = 0.24 + r(1) * 0.12;
-    grow(&mut s, n, &mut seed, v(0.0, 0.25, 0.0), v(r(2) - 0.5, 1.7, r(3) - 0.5).normalize(), 2.7 + r(4) * 0.9, thick, 4);
-    for i in 0..6 {
+    grow(&mut s, n, &mut seed, v(0.0, 0.25, 0.0), v(r(2) - 0.5, 1.7, r(3) - 0.5).normalize(), 2.7 + r(4) * 0.9, thick, 4, far);
+    for i in 0..if far > 1 { 0 } else { 6 } {
         let a = i as f32 * 1.05 + r(5);
         s.bow(v(0.0, 0.55, 0.0), v(a.cos() * 0.35, 0.10, a.sin() * 0.35), v(a.cos() * (0.7 + r(10 + i) * 0.5), -0.14, a.sin() * (0.7 + r(20 + i) * 0.5)), thick * 0.62, 0.05, BARK);
     }
-    if n % 4 == 1 {
+    if n % 4 == 1 && far == 0 {
         // Somebody hung a small bell in this one. It does not ring either.
         s.tube(&[(v(0.9, 3.4, 0.2), 0.008), (v(0.9, 2.3, 0.2), 0.008)], 4, ROPE);
         s.join(&super::beings::bell(0.16, BRONZE), Transform::from_xyz(0.9, 2.3, 0.2));
@@ -870,7 +878,7 @@ mod tests {
 
     #[test]
     fn everything_in_the_town_can_be_made() {
-        let all = [well(), stall(), board()].into_iter().chain((0..6).map(tree)).chain((0..JUNK).map(junk)).chain(lines().into_iter().map(|(a, b)| washing(a, b, 1)));
+        let all = [well(), stall(), board()].into_iter().chain((0..6).flat_map(|n| (0..3).map(move |far| tree(n, far)))).chain((0..JUNK).map(junk)).chain(lines().into_iter().map(|(a, b)| washing(a, b, 1)));
         for (i, s) in all.enumerate() {
             assert!((100..60_000).contains(&s.many()), "{i}: {}", s.many());
         }

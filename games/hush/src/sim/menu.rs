@@ -147,6 +147,8 @@ pub struct Row {
     pub on: bool,
     pub fresh: bool,
     pub kept: bool,
+    /// Better than what is on, or worse: 1, -1, or neither.
+    pub better: i8,
     /// Cannot be chosen now.
     pub off: bool,
 }
@@ -205,7 +207,29 @@ pub fn icon_of(t: &Thing) -> Icon {
 
 fn thing_row(save: &Save, t: &Thing) -> Row {
     let icon = icon_of(t);
-    Row { text: t.name(), right: String::new(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, off: false }
+    Row { text: t.name(), right: String::new(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, off: false, better: better(save, t) }
+}
+
+/// What this would be instead of.
+fn instead(save: &Save, what: What) -> Option<&Thing> {
+    match what {
+        What::Arm(_) => save.arm(),
+        What::Worn(Slot::Shield) | What::Held(_) => save.other(),
+        What::Worn(slot) => save.worn[slot as usize].and_then(|id| save.thing(id)),
+        What::Charm(_) => None,
+    }
+}
+
+/// Whether a thing is better than what is on, as far as one glance can tell: weapons by their
+/// harm a second, the rest, when they are of the same kind, by how well they are made.
+fn better(save: &Save, t: &Thing) -> i8 {
+    let Some(on) = instead(save, t.what).filter(|on| on.id != t.id && !save.is_on(t.id)) else { return 0 };
+    let (new, old) = match (t.what, on.what) {
+        (What::Arm(_), What::Arm(_)) => (t.pace(), on.pace()),
+        (a, b) if a == b => (4.0 + t.strength() + f32::from(t.rarity()) * 0.4, 4.0 + on.strength() + f32::from(on.rarity()) * 0.4),
+        _ => return 0,
+    };
+    if new > old * 1.03 { 1 } else if new < old * 0.97 { -1 } else { 0 }
 }
 
 /// Moves a choice about a list or a grid.
@@ -410,7 +434,7 @@ impl Game {
     /// What one needs to know of a thing: what it does, and against what is on.
     fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
         let mut out = vec![(t.name(), Tone::Rare(t.rarity()))];
-        let worn = match t.what {
+        match t.what {
             What::Arm(w) => {
                 let f = w.facts();
                 out.push((format!("{:.0} HARM A BLOW, {:.0} BREATH", t.harm(), f.breath), Tone::Plain));
@@ -419,15 +443,13 @@ impl Game {
                     out.push((f.element.name().into(), Tone::Gold));
                 }
                 out.push((if f.two_hands { "BOTH HANDS" } else { "ONE HAND: EITHER OF THEM" }.into(), Tone::Gold));
-                self.save.arm()
             }
             What::Worn(Slot::Shield) | What::Held(_) => {
                 out.push(("FOR THE OTHER HAND".into(), Tone::Gold));
-                self.save.other()
             }
-            What::Worn(slot) => self.save.worn[slot as usize].and_then(|id| self.save.thing(id)),
-            What::Charm(_) => None,
-        };
+            What::Worn(_) | What::Charm(_) => {}
+        }
+        let worn = instead(&self.save, t.what);
         for (perk, amount) in t.perks() {
             out.push((perk.text(amount), if perk.is_rule() { Tone::Gold } else if amount < 0 { Tone::Bad } else { Tone::Good }));
         }
@@ -437,14 +459,8 @@ impl Game {
         if let Some(worn) = worn.filter(|w| w.id != t.id) {
             out.push((String::new(), Tone::Plain));
             out.push((format!("AGAINST {}", worn.name()), Tone::Dim));
-            if let (What::Arm(a), What::Arm(b)) = (t.what, worn.what) {
-                let pace = |w: Weapon, harm: f32| {
-                    let f = w.facts();
-                    let string: f32 = f.string.iter().map(|b| b.harm).sum();
-                    let time: f32 = f.string.iter().map(|b| f.wind * b.wind + f.rest * b.rest * 0.55).sum();
-                    harm * string / time
-                };
-                let (new, old) = (pace(a, t.harm()), pace(b, worn.harm()));
+            if let (What::Arm(_), What::Arm(_)) = (t.what, worn.what) {
+                let (new, old) = (t.pace(), worn.pace());
                 let change = ((new / old - 1.0) * 100.0).round();
                 out.push((format!("{change:+.0}% HARM A SECOND"), if change < 0.0 { Tone::Bad } else { Tone::Good }));
             }
@@ -882,6 +898,11 @@ impl Game {
         }
         if let Some(point) = input.point.filter(|p| *p < len) {
             at = point;
+        }
+        // What has been looked at is not new any more.
+        if at != view.at && let Some(Page::Book(tab @ (Tab::Arms | Tab::Worn | Tab::Charms))) = self.pages.last().map(|o| o.page.clone())
+            && let Some(id) = self.cards(tab).get(view.at).copied() && let Some(t) = self.save.pack.iter_mut().find(|t| t.id == id) {
+            t.fresh = false;
         }
         if let Some(open) = self.pages.last_mut() {
             open.at = at;

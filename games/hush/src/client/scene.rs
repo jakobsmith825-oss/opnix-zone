@@ -809,7 +809,7 @@ fn leaves(art: &Art, meshes: &mut Assets<Mesh>) -> Leaves {
 #[allow(clippy::too_many_arguments)]
 pub fn build(
     mut commands: Commands, play: Res<Play>, skin: Res<super::actors::Flesh>, mut stage: ResMut<Stage>, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
-    mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>, mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>,
+    mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>, mut hinges: Query<&mut Hinge>, mut rung: Query<&mut Rung>, mut seen: Query<&mut Visibility>, mut works: ResMut<super::lod::Works>,
 ) {
     let Some(floor) = play.floor() else { return };
     let enter = play.fx.contains(&Fx::Enter) || !stage.built;
@@ -819,6 +819,15 @@ pub fn build(
         stage.water = Some(materials.add(StandardMaterial { base_color: Color::srgba(0.20, 0.27, 0.27, 0.86), alpha_mode: AlphaMode::Blend, perceptual_roughness: 0.30, metallic: 0.0, reflectance: 0.35, ..default() }));
     }
     let st = style(floor);
+    if stage.trees.is_empty() && (st.town || st.layout == Layout::Snow) {
+        for n in 0..6 {
+            let [near, mid, far] = [0, 1, 2].map(|k| village::tree(n, k).bake(&mut meshes));
+            if let (Some(a), Some(b), Some(c)) = (&near.lit, &mid.lit, &far.lit) {
+                works.keep([a, a, b, b, c, c]);
+            }
+            stage.trees.push(near);
+        }
+    }
     let began = std::time::Instant::now();
     if enter {
         stage.built = true;
@@ -1070,12 +1079,12 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
 
 /// The dead, and what has been done with them, along the walls and overhead.
 fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, skin: &super::actors::Flesh) {
-    use super::beings::{CANDLES, DRESSING, HUNG, dressing};
+    use super::beings::{CANDLES, HUNG, dressed_all};
     if st.town {
         return dress_town(commands, stage, floor, art, meshes, skin);
     }
     if stage.dressing.is_empty() {
-        stage.dressing = (0..DRESSING).map(|n| dressing(n).bake(meshes)).collect();
+        stage.dressing = dressed_all().map(|s| s.bake(meshes)).collect();
     }
     let seed = i32::from(floor.number) * 131;
     let own = match st.layout {
@@ -1086,9 +1095,6 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
         _ => None,
     }.map(|k| k + super::beings::ASIDE);
     if st.layout == Layout::Snow {
-        if stage.trees.is_empty() {
-            stage.trees = (0..6).map(|n| village::tree(n).bake(meshes)).collect();
-        }
         for c in (0..floor.w * floor.h).map(|i| IVec2::new(i % floor.w, i / floor.w)).filter(|c| floor.tile(*c) == Tile::Tree) {
             let r = |k: i32| hash(c.x, c.y, 220 + k);
             let e = commands.spawn(Transform::from_translation(v3(Floor::middle(c), -0.05)).with_rotation(Quat::from_rotation_y(r(1) * 6.3)).with_scale(Vec3::splat(0.95 + r(2) * 0.6))).id();
@@ -1141,8 +1147,7 @@ fn dress(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, 
 
 /// Dead trees, what was left out, and washing over the lanes.
 fn dress_town(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Art, meshes: &mut Assets<Mesh>, skin: &super::actors::Flesh) {
-    if stage.trees.is_empty() {
-        stage.trees = (0..6).map(|n| village::tree(n).bake(meshes)).collect();
+    if stage.junk.is_empty() {
         stage.junk = (0..village::JUNK).map(|n| village::junk(n).bake(meshes)).collect();
         stage.lines = village::lines().into_iter().enumerate().filter(|(i, _)| i % 2 == 0).map(|(i, (a, b))| village::washing(a, b, i as i32).bake(meshes)).collect();
     }

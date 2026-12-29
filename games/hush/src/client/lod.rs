@@ -15,7 +15,7 @@ use bevy::{
 use std::{collections::HashMap, sync::Arc};
 
 /// The width of a cell in each version after the first, in metres.
-const CELLS: [f32; 4] = [0.011, 0.026, 0.065, 0.150];
+const CELLS: [f32; 5] = [0.011, 0.026, 0.065, 0.150, 0.340];
 
 /// Not drawn at all from further off than this.
 #[derive(Component, Clone, Copy)]
@@ -66,11 +66,19 @@ impl Worth {
 pub struct Works {
     ready: HashMap<AssetId<Mesh>, Arc<Vec<Handle<Mesh>>>>,
     making: HashMap<AssetId<Mesh>, Task<Vec<Mesh>>>,
+    /// Those whose versions were made by hand, and are not let go.
+    kept: std::collections::HashSet<AssetId<Mesh>>,
 }
 
 impl Works {
     pub fn busy(&self) -> bool {
         !self.making.is_empty()
+    }
+
+    /// Versions made by hand, finest first: one of them for each of [`CELLS`], and one before.
+    pub fn keep(&mut self, all: [&Handle<Mesh>; CELLS.len() + 1]) {
+        self.kept.insert(all[0].id());
+        self.ready.insert(all[0].id(), Arc::new(all.map(Clone::clone).to_vec()));
     }
 }
 
@@ -104,7 +112,7 @@ pub fn weigh(o: Res<Options>, time: Res<Time<Real>>, mut w: ResMut<Worth>, mut p
 pub fn make(
     mut commands: Commands, mut works: ResMut<Works>, mut meshes: ResMut<Assets<Mesh>>, fresh: Query<(Entity, &Mesh3d), (Without<Fine>, Without<AsItIs>)>, all: Query<&Fine>, mut since: Local<u32>,
 ) {
-    let Works { ready, making } = &mut *works;
+    let Works { ready, making, kept } = &mut *works;
     let mut wait = 0;
     for (e, m) in &fresh {
         let id = m.0.id();
@@ -136,7 +144,7 @@ pub fn make(
     if *since > 600 && wait == 0 {
         *since = 0;
         let used: std::collections::HashSet<_> = all.iter().map(|f| Arc::as_ptr(&f.all)).collect();
-        ready.retain(|_, v| used.contains(&Arc::as_ptr(v)));
+        ready.retain(|id, v| kept.contains(id) || used.contains(&Arc::as_ptr(v)));
     }
 }
 
@@ -173,8 +181,9 @@ pub fn choose(
             *layers = want;
         }
         if let (false, Some((mut f, mut mesh))) = (gone, fine) {
-            let far = if skinned { (near - 0.4).max(0.0) } else { near };
-            let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c).count();
+            // What is in the hand has the eye inside its box, and is still not nearer than this.
+            let far = if skinned { (near - 0.4).max(0.0) } else { near.max(0.22) };
+            let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c * scale).count();
             if level != f.now {
                 f.now = level;
                 mesh.0 = f.all[level].clone();

@@ -73,8 +73,11 @@ pub fn blow(
     let Some(floor) = play.floor() else { return };
     let (now, from) = (time.elapsed_secs(), eye.at);
     let ink = |materials: &mut Assets<StandardMaterial>, h: &MeshMaterial3d<StandardMaterial>, c: Color| {
-        if let Some(m) = materials.get_mut(&h.0) {
-            m.base_color = c;
+        // A change is a trip to the graphics card, so one nobody could see is not made.
+        let c = c.to_srgba();
+        let c = Srgba::new(c.red, c.green, c.blue, (c.alpha * 96.0).round() / 96.0);
+        if materials.get(&h.0).is_some_and(|m| m.base_color.to_srgba() != c) && let Some(m) = materials.get_mut(&h.0) {
+            m.base_color = Color::Srgba(c);
         }
     };
     let mut near: Vec<_> = stage.lamps.iter().chain(&extra.0).filter(|l| l.power > 0.05).map(|l| (l.at.distance(from), *l)).filter(|(d, l)| *d < 48.0 && (floor.number == 0 || floor.sees(from.xz(), l.at.xz()))).collect();
@@ -109,11 +112,15 @@ pub fn blow(
             v.set_if_neq(Visibility::Hidden);
             continue;
         }
-        v.set_if_neq(Visibility::Inherited);
         let wide = 9.0 + hash(i, 5, 301) * 9.0;
         let face = Quat::from_rotation_y((from.x - at.x).atan2(from.z - at.y));
         *t = Transform::from_translation(v3(at, 0.55 + hash(i, 6, 301) * 0.8)).with_rotation(face).with_scale(Vec3::new(wide, 2.4 + hash(i, 7, 301) * 1.8, 1.0));
         let k = 0.38 * ((gap - 2.5) / 6.0).clamp(0.0, 1.0) * ((26.0 - gap) / 7.0).clamp(0.0, 1.0);
+        if k < 0.006 {
+            v.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        v.set_if_neq(Visibility::Inherited);
         ink(&mut materials, h, Color::srgba(tone.x, tone.y, tone.z, k));
     }
     for (r, mut t, mut v) in &mut rain {

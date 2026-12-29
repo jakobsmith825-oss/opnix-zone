@@ -146,6 +146,27 @@ fn every_page_can_be_opened_and_turned() {
 }
 
 #[test]
+fn the_pack_says_what_is_new_and_what_is_better() {
+    let mut game = start(0, 3);
+    let on = game.save.arm().unwrap().clone();
+    for (id, tier) in [(9001, 6), (9002, 0)] {
+        let mut t = on.clone();
+        (t.id, t.tier, t.fresh, t.plus) = (id, tier, true, 0);
+        game.save.pack.push(t);
+    }
+    let me = game.save.arm().unwrap().id;
+    game.save.pack.iter_mut().find(|t| t.id == me).unwrap().tier = 3;
+    game.open(Page::Book(Default::default()));
+    let rows = game.view().unwrap().rows;
+    assert!(rows.iter().any(|r| r.better == 1) && rows.iter().any(|r| r.better == -1));
+    assert!(rows.iter().filter(|r| r.on).all(|r| r.better == 0), "what is on is not better than itself");
+    for _ in 0..rows.len() {
+        game.step(&Input { menu: MenuInput { step: Some((1, 0)), ..MenuInput::default() }, ..Input::default() });
+    }
+    assert!(game.view().unwrap().rows.iter().all(|r| !r.fresh), "it was looked at");
+}
+
+#[test]
 fn a_clean_dodge_and_a_perfect_block_give_an_opening() {
     let mut game = start(0, 3);
     game.enter(1);

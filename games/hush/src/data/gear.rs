@@ -325,6 +325,15 @@ impl Thing {
         if let What::Arm(w) = self.what { w.facts().harm * (1.0 + 0.24 * self.strength()) } else { 0.0 }
     }
 
+    /// Harm for each second of swinging it, for telling one weapon from another.
+    pub fn pace(&self) -> f32 {
+        let What::Arm(w) = self.what else { return 0.0 };
+        let f = w.facts();
+        let string: f32 = f.string.iter().map(|b| b.harm).sum();
+        let time: f32 = f.string.iter().map(|b| f.wind * b.wind + f.rest * b.rest * 0.55).sum();
+        self.harm() * string / time
+    }
+
     pub fn perks(&self) -> Vec<(super::perks::Perk, i32)> {
         let mut all = match self.what {
             What::Worn(slot) => slot.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
