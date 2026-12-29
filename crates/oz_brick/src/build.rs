@@ -152,7 +152,7 @@ pub struct Build {
     pub belts: Vec<Belt>,
     pub wires: Vec<Wire>,
     pub channels: Vec<Channel>,
-    pub(crate) next: PartId,
+    pub next: PartId,
 }
 
 impl Default for Build {

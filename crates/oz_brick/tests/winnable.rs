@@ -54,5 +54,5 @@ fn special_machines_work() {
     assert!(t(10, Design::Geared { len: 12, wheel: "wheel_l" }, Style::Steady(1.0)).is_some(), "geared climber");
     assert!(t(22, Design::Crawler { long: true, weights: 0 }, Style::Steady(1.0)).is_some(), "tracks");
     assert!(t(34, Design::Hooker { len: 12, wheel: "wheel_l" }, Style::Steady(1.0)).is_some(), "grapple");
-    assert!(t(23, Design::Boat { len: 12, wheel: "wheel_m", propellers: 2, foam: true }, Style::Steady(1.0)).is_some(), "boat");
+    assert!(t(28, Design::Boat { len: 12, wheel: "wheel_m", propellers: 2, foam: true }, Style::Steady(1.0)).is_some(), "boat");
 }

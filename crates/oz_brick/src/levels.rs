@@ -19,6 +19,33 @@ pub fn unlocked(number: u8) -> impl Iterator<Item = u16> {
     crate::catalog::all().iter().enumerate().filter(move |(_, p)| p.unlock < number.max(1)).map(|(i, _)| i as u16)
 }
 
+static YARD: LazyLock<Level> = LazyLock::new(test_yard);
+
+/// Level 0: a flat floor with one of everything, for trying things out.
+pub fn yard() -> &'static Level {
+    &YARD
+}
+
+/// Level by the number players see; 0 is the test yard.
+pub fn number(n: usize) -> &'static Level {
+    n.checked_sub(1).and_then(|i| ALL.get(i)).unwrap_or(&YARD)
+}
+
+fn test_yard() -> Level {
+    use Ground as G;
+    let mut m = Make::new("Test Yard", Place::Workshop, "A bit of everything and nothing to lose.", "There is no wrong way to use the yard.")
+        .slab(-60.0, 120.0, 0.0, 2.0, G::Wood, PINE)
+        .slab(8.0, 20.0, 0.8, 0.8, G::Paper, RED)
+        .ramp(30.0, 0.0, 14.0, 5.0, G::Metal, CHROME).slab(43.9, 54.0, 5.0, 5.0, G::Metal, STEEL).ramp(54.0, 5.0, 14.0, -5.0, G::Slippery, 0xbfe0ea);
+    for i in 0..5 {
+        m = m.drum(76.0 + i as f32 * 4.0, -0.3, 1.2, G::Metal, [CHROME, 0xb8733c][i % 2]);
+    }
+    for i in 0..6 {
+        m = m.prop(Block::span(vec3(-6.0 + i as f32 * 2.4, 0.05, 9.0), vec3(-4.2 + i as f32 * 2.4, 1.8, 10.8), G::Wood, [RED, BLUE, GREEN, YELLOW][i % 4]), 0.12, false);
+    }
+    m.goal(104.0, 118.0, 0.0).par(20, 12.0)
+}
+
 const OAK: u32 = 0xb98552;
 const PINE: u32 = 0xd9b27c;
 const WALNUT: u32 = 0x7a4e32;

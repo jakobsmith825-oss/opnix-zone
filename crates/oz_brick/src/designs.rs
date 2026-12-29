@@ -238,7 +238,8 @@ impl Design {
                     if p.def().family == crate::part::Family::Beams { p.material = crate::part::Material::Foam; }
                 }
                 for i in 0..*propellers {
-                    let p = b.add("propeller", [-1, -i, 0], Orient(0));
+                    // Under the stern: the front face takes no neighbour.
+                    let p = b.add("propeller", [i, -1, 0], Orient(0));
                     b.wire(DRIVE, p, 1.0);
                 }
                 b

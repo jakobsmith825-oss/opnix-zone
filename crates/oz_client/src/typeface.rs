@@ -84,10 +84,15 @@ const GLYPHS: &[(char, &[&str])] = &[
 const PX: i16 = 100;
 const EM: u16 = 1000;
 
-struct Glyph {
-    advance: u16,
-    /// Rectangles (x0, y0, x1, y1) in font units, y up from the baseline.
-    rects: Vec<(i16, i16, i16, i16)>,
+pub struct Glyph {
+    pub advance: u16,
+    /// Closed clockwise outlines in font units (1000 to the em), y up from the baseline. They
+    /// may overlap.
+    pub outlines: Vec<Vec<(i16, i16)>>,
+}
+
+fn rect((x0, y0, x1, y1): (i16, i16, i16, i16)) -> Vec<(i16, i16)> {
+    vec![(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
 }
 
 fn glyph(rows: &[&str]) -> Glyph {
@@ -110,26 +115,34 @@ fn glyph(rows: &[&str]) -> Glyph {
             rects.push((start as i16 * PX, top - PX, c as i16 * PX, top));
         }
     }
-    Glyph { advance: ((width + 1) * PX) as u16, rects }
+    Glyph { advance: ((width + 1) * PX) as u16, outlines: rects.into_iter().map(rect).collect() }
 }
 
 /// A TrueType file for the glyphs above.
 pub fn build() -> Vec<u8> {
-    // Glyph 0 is .notdef (a hollow box), 1 is the space, then the drawn glyphs.
-    let mut glyphs = vec![
-        Glyph { advance: 600, rects: vec![(0, 0, 500, 100), (0, 600, 500, 700), (0, 100, 100, 600), (400, 100, 500, 600)] },
-        Glyph { advance: 400, rects: Vec::new() },
-    ];
-    let mut map: Vec<(u16, u16)> = vec![(32, 1)];
-    for (ch, rows) in GLYPHS {
-        let id = glyphs.len() as u16;
+    let mut glyphs = Vec::new();
+    let mut map: Vec<(char, u16)> = Vec::new();
+    for (i, (ch, rows)) in GLYPHS.iter().enumerate() {
         glyphs.push(glyph(rows));
-        map.push((*ch as u16, id));
+        map.push((*ch, i as u16));
         if ch.is_ascii_uppercase() {
-            map.push((ch.to_ascii_lowercase() as u16, id));
+            map.push((ch.to_ascii_lowercase(), i as u16));
         }
     }
-    map.push((0xA0, 1));
+    pack("Opnix Pixel", 400, glyphs, map)
+}
+
+/// Writes a TrueType file: drawn glyphs, which character shows which (index into `drawn`), and
+/// how wide a space is.
+pub fn pack(family: &str, space: u16, drawn: Vec<Glyph>, characters: Vec<(char, u16)>) -> Vec<u8> {
+    // Glyph 0 is .notdef (a hollow box), 1 is the space, then the drawn glyphs.
+    let mut glyphs = vec![
+        Glyph { advance: 600, outlines: [(0, 0, 500, 100), (0, 600, 500, 700), (0, 100, 100, 600), (400, 100, 500, 600)].map(rect).to_vec() },
+        Glyph { advance: space, outlines: Vec::new() },
+    ];
+    glyphs.extend(drawn);
+    let mut map: Vec<(u16, u16)> = vec![(32, 1), (0xA0, 1)];
+    map.extend(characters.iter().map(|(ch, i)| (*ch as u32 as u16, i + 2)));
     map.sort();
 
     // glyf + loca.
@@ -139,28 +152,29 @@ pub fn build() -> Vec<u8> {
     let (mut x_min, mut y_min, mut x_max, mut y_max) = (i16::MAX, i16::MAX, i16::MIN, i16::MIN);
     for g in &glyphs {
         loca.push(glyf.len() as u32);
-        if g.rects.is_empty() {
+        if g.outlines.is_empty() {
             continue;
         }
-        let gx0 = g.rects.iter().map(|r| r.0).min().unwrap();
-        let gy0 = g.rects.iter().map(|r| r.1).min().unwrap();
-        let gx1 = g.rects.iter().map(|r| r.2).max().unwrap();
-        let gy1 = g.rects.iter().map(|r| r.3).max().unwrap();
+        let points: Vec<(i16, i16)> = g.outlines.iter().flatten().copied().collect();
+        let gx0 = points.iter().map(|p| p.0).min().unwrap();
+        let gy0 = points.iter().map(|p| p.1).min().unwrap();
+        let gx1 = points.iter().map(|p| p.0).max().unwrap();
+        let gy1 = points.iter().map(|p| p.1).max().unwrap();
         (x_min, y_min, x_max, y_max) = (x_min.min(gx0), y_min.min(gy0), x_max.max(gx1), y_max.max(gy1));
-        let contours = g.rects.len() as u16;
+        let contours = g.outlines.len() as u16;
         max_contours = max_contours.max(contours);
-        max_points = max_points.max(contours * 4);
+        max_points = max_points.max(points.len() as u16);
         put_i16(&mut glyf, contours as i16);
         for v in [gx0, gy0, gx1, gy1] {
             put_i16(&mut glyf, v);
         }
-        for i in 0..contours {
-            put_u16(&mut glyf, i * 4 + 3);
+        let mut end = 0;
+        for outline in &g.outlines {
+            end += outline.len() as u16;
+            put_u16(&mut glyf, end - 1);
         }
         put_u16(&mut glyf, 0); // no instructions
-        glyf.extend(std::iter::repeat_n(1u8, contours as usize * 4)); // every point on the curve
-        // Clockwise (outer contour, y up): bottom-left, top-left, top-right, bottom-right.
-        let points: Vec<(i16, i16)> = g.rects.iter().flat_map(|&(x0, y0, x1, y1)| [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]).collect();
+        glyf.extend(std::iter::repeat_n(1u8, points.len())); // every point on the curve
         let mut last = 0;
         for (x, _) in &points {
             put_i16(&mut glyf, x - last);
@@ -219,7 +233,7 @@ pub fn build() -> Vec<u8> {
     let mut hmtx = Vec::new();
     for g in &glyphs {
         put_u16(&mut hmtx, g.advance);
-        put_i16(&mut hmtx, g.rects.iter().map(|r| r.0).min().unwrap_or(0));
+        put_i16(&mut hmtx, g.outlines.iter().flatten().map(|p| p.0).min().unwrap_or(0));
     }
 
     let mut maxp = Vec::new();
@@ -271,7 +285,9 @@ pub fn build() -> Vec<u8> {
     cmap.extend(sub);
 
     let mut name = Vec::new();
-    let strings = [(1u16, "Opnix Pixel"), (2, "Regular"), (3, "Opnix Pixel Regular"), (4, "Opnix Pixel"), (5, "Version 1.0"), (6, "OpnixPixel-Regular")];
+    let post_name = format!("{}-Regular", family.replace(' ', ""));
+    let full = format!("{family} Regular");
+    let strings = [(1u16, family), (2, "Regular"), (3, &full), (4, family), (5, "Version 1.0"), (6, &post_name)];
     let encoded: Vec<Vec<u8>> = strings.iter().map(|(_, s)| s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect()).collect();
     put_u16(&mut name, 0);
     put_u16(&mut name, strings.len() as u16);
