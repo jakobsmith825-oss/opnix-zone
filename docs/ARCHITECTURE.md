@@ -181,5 +181,6 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   Guns are assembled from their frame and fitted parts by `arsenal::assemble`.
 * **Maps** come from `oz_core::worldgen` (`Layout::Archipelago`, `Layout::Town`).
   A new generator only has to fill in the `World` struct.
-* **Sounds** come from `oz_core::synth`, rendered to WAV in memory at startup.
+* **Sounds** come from `oz_core::synth`, rendered to WAV in memory on
+  background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.

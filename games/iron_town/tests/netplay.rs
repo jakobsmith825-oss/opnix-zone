@@ -7,7 +7,7 @@
 //!   host (lag compensation rewinds to what the guest saw).
 
 use bevy::{prelude::*, state::app::StatesPlugin};
-use iron_town::{IronTownPlugin, deathmatch_rules, horde_rules, hunt_rules};
+use iron_town::{IronTownPlugin, battlefield_rules, deathmatch_rules, horde_rules, hunt_rules};
 use oz_sim::{net, prelude::*};
 use std::{
     collections::VecDeque,
@@ -570,4 +570,115 @@ fn horde_husk_wounds_and_daze_reach_the_guest() {
         }
         assert!(started.elapsed() < Duration::from_secs(30), "the guest's husks never showed the wounds and daze: {looks:?}");
     }
+}
+
+/// A guest climbs into a jeep, drives it, changes seats, builds and gets out: at every moment
+/// their screen and the host agree on where they are, near enough, and nothing jerks about.
+#[test]
+fn battlefield_a_guest_drives_builds_and_gets_out() {
+    use oz_sim::war::{WarOrder, WorkKind, vehicle::{Kind, VehicleBody}};
+    let mut rules = battlefield_rules(3);
+    rules.team_size = 1;
+    rules.no_bots = true;
+    let mut game = Game::with(rules);
+    let (me, id, team) = game.guest_me().unwrap();
+    let on_host = game.host_entity(id);
+    let map = game.host.world().resource::<Map>().clone();
+    let war = |game: &Game, host: bool| if host { &game.host } else { &game.guest }.world().resource::<MatchState>().war.clone();
+    let place = |game: &mut Game, host: bool, vehicle: u16| {
+        let world = if host { game.host.world_mut() } else { game.guest.world_mut() };
+        world.query::<(&VehicleBody, &Transform)>().iter(world).find(|(b, _)| b.id == vehicle).map(|(_, t)| t.translation)
+    };
+    assert_eq!(war(&game, true).vehicles.len(), map.war.as_ref().unwrap().pads.len());
+    assert_eq!(war(&game, false).vehicles.len(), war(&game, true).vehicles.len(), "the guest does not know the vehicles");
+    // Through the link, as a guest's own orders go.
+    let order = |game: &mut Game, order: WarOrder| {
+        game.guest.world_mut().write_message(CommandEvent { player: id, command: PlayerCommand::War(order) });
+    };
+    let wait = |game: &mut Game, what: &str, done: &dyn Fn(&Game) -> bool| {
+        let started = Instant::now();
+        while !done(game) {
+            game.frame();
+            assert!(started.elapsed() < Duration::from_secs(4), "{what} never happened");
+        }
+    };
+    let jeep = war(&game, true).vehicles.iter().find(|v| v.kind == Kind::Jeep && v.team == team).unwrap().clone();
+    // Out in the open, with 75 m of level going ahead.
+    let clear = game.host.world().resource::<Statics>().clone();
+    let open = (0..120 * 90)
+        .map(|i| map.ground(-225.0 + (i % 120) as f32 * 3.7, -180.0 + (i / 120) as f32 * 4.6))
+        .find(|g| {
+            (-1..=18).flat_map(|k| [-7.0, -3.5, 0.0, 3.5, 7.0].map(|x| (x, k))).map(|(x, k)| map.ground(g.x + x, g.z - k as f32 * 4.0)).all(|q| q.y > map.water + 0.3 && (q.y - g.y).abs() < 1.3 && !clear.blocked(q.x, q.z, q.y + 0.4, 2.0, 2.4))
+        })
+        .expect("a stretch of open ground");
+    for v in &mut game.host.world_mut().resource_mut::<MatchState>().war.vehicles {
+        if v.id == jeep.id {
+            (v.pos, v.yaw, v.turret) = (open, 0.0, 0.0);
+        }
+    }
+    game.run(0.5);
+    let jeep = war(&game, true).vehicle(jeep.id).unwrap().clone();
+    let beside = jeep.pos + Quat::from_rotation_y(jeep.yaw) * Vec3::X * 1.9;
+    game.guest.world_mut().get_mut::<Transform>(me).unwrap().translation = beside;
+    wait(&mut game, "walking up to the jeep", &|g| g.host.world().get::<Transform>(on_host).unwrap().translation.distance(beside) < 0.6);
+    order(&mut game, WarOrder::Enter(jeep.id));
+    wait(&mut game, "getting in", &|g| war(g, false).seat(id).is_some());
+
+    // Off they go, weaving a little.
+    let (mut worst, mut jerk, mut last) = (0.0f32, 0.0f32, None::<(Vec3, Instant)>);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(4) {
+        let t = started.elapsed().as_secs_f32();
+        game.guest.world_mut().get_mut::<PlayerInput>(me).unwrap().movement = Vec2::new((t * 1.5).sin() * 0.3, 1.0);
+        game.frame();
+        let (h, g) = (place(&mut game, true, jeep.id).unwrap(), place(&mut game, false, jeep.id).unwrap());
+        worst = worst.max(h.distance(g));
+        if let Some((was, when)) = last {
+            jerk = jerk.max((g.distance(was) - 22.0 * when.elapsed().as_secs_f32()).max(0.0));
+        }
+        last = Some((g, Instant::now()));
+        let own = game.guest.world().get::<Transform>(me).unwrap().translation;
+        assert!(own.distance(g) < 1.6, "the guest sits {} m from their jeep", own.distance(g));
+    }
+    let gone = place(&mut game, true, jeep.id).unwrap().distance(jeep.pos);
+    eprintln!("drove {gone:.0} m, host and guest at most {worst:.1} m apart, worst jump {jerk:.2} m");
+    assert!(gone > 35.0, "the guest's jeep only got {gone:.1} m on the host");
+    // 120 ms of round trip at 18 m/s is two metres; anything much over is them disagreeing.
+    assert!(worst < 5.5, "host and guest {worst:.1} m apart");
+    assert!(jerk < 0.8, "the jeep jumps {jerk:.2} m on the guest's screen");
+
+    // Brake, change seats, and out.
+    game.guest.world_mut().get_mut::<PlayerInput>(me).unwrap().movement = Vec2::ZERO;
+    game.guest.world_mut().get_mut::<PlayerInput>(me).unwrap().buttons = buttons::JUMP;
+    game.run(1.5);
+    let apart = place(&mut game, true, jeep.id).unwrap().distance(place(&mut game, false, jeep.id).unwrap());
+    assert!(apart < 0.4, "at rest the jeep is {apart:.2} m off on the guest's screen");
+    order(&mut game, WarOrder::Shift);
+    wait(&mut game, "changing seats", &|g| war(g, false).seat(id).is_some_and(|(_, s)| s == 1));
+    order(&mut game, WarOrder::Leave);
+    wait(&mut game, "getting out", &|g| war(g, false).seat(id).is_none());
+    game.guest.world_mut().get_mut::<PlayerInput>(me).unwrap().buttons = 0;
+    game.run(0.7);
+    let (host_view, own_view) = (game.host.world().get::<Transform>(on_host).unwrap().translation, game.guest.world().get::<Transform>(me).unwrap().translation);
+    assert!(host_view.distance(own_view) < 0.5, "out at {host_view} (host) / {own_view} (guest)");
+    let at = place(&mut game, true, jeep.id).unwrap();
+    assert!((1.0..5.0).contains(&host_view.xz().distance(at.xz())), "got out {} m from the jeep", host_view.distance(at));
+
+    // Sandbags, ordered by the guest, are solid on both machines.
+    let boxes = game.guest.world().resource::<Statics>().boxes().len();
+    game.host.world_mut().resource_mut::<MatchState>().war.earn(id, 500);
+    let statics = game.host.world().resource::<Statics>().clone();
+    let state = war(&game, true);
+    let (spot, yaw) = (0..32)
+        .map(|k| k as f32 * std::f32::consts::TAU / 32.0)
+        .find_map(|yaw| {
+            let p = own_view.xz() + Vec2::new(-yaw.sin(), -yaw.cos()) * 2.4;
+            oz_sim::war::site(WorkKind::Sandbags, &map, &statics, &state, team, p, own_view.y, yaw).ok().map(|s| (s, yaw))
+        })
+        .expect("room for sandbags beside the road");
+    order(&mut game, WarOrder::Build { kind: WorkKind::Sandbags, at: spot, turn: (yaw / std::f32::consts::TAU * 256.0) as u8 });
+    wait(&mut game, "building", &|g| war(g, false).works.iter().any(|w| w.ready()));
+    game.run(0.2);
+    assert_eq!(game.guest.world().resource::<Statics>().boxes().len(), boxes + WorkKind::Sandbags.def().parts.len(), "the guest walks through the sandbags");
+    assert_eq!(war(&game, true).funds(id), war(&game, false).funds(id));
 }

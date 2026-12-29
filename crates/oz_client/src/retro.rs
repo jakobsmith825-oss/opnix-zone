@@ -1,7 +1,7 @@
 //! Full-screen ordered colour quantisation, after tonemapping and before UI.
 //!
-//! The world camera renders to a low-resolution target (see `view`), so this
-//! pass runs on very few pixels and the chunky look is nearly free.
+//! The quantisation is the optional retro look (`Retro::enabled`); the colour grade,
+//! vignette and hit effects always apply.
 
 #![allow(dead_code)] // The `ShaderType` derive emits helper functions that are never called.
 
@@ -65,7 +65,7 @@ impl Plugin for RetroPlugin {
             render
                 .add_systems(RenderStartup, setup)
                 .add_systems(Render, prepare.in_set(RenderSystems::Prepare))
-                .add_systems(Core3d, retro.after(tonemapping).in_set(Core3dSystems::PostProcess));
+                .add_systems(Core3d, retro.after(tonemapping).after(bevy::anti_alias::fxaa::fxaa).in_set(Core3dSystems::PostProcess));
         }
     }
 }

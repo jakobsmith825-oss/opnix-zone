@@ -27,8 +27,20 @@ pub struct Nearby(pub Option<(Entity, u16)>);
 pub struct Placement {
     pub kind: Option<u16>,
     yaw: f32,
+    /// Battlefield: a field work instead (see `war`), how far it is turned from where you look,
+    /// where it would go and why it cannot.
+    pub work: Option<oz_sim::war::WorkKind>,
+    pub spin: f32,
+    pub spot: Option<(Vec3, f32)>,
+    pub why: Option<&'static str>,
     /// True for the frame placement was cancelled, so the same key does not also pause.
     pub just_closed: bool,
+}
+
+impl Placement {
+    pub fn active(&self) -> bool {
+        self.kind.is_some() || self.work.is_some()
+    }
 }
 
 /// Which weapon the attachment and mod pages are showing.

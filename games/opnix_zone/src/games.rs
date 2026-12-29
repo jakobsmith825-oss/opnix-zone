@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use oz_core::{
     kit::gun,
     model::{BlockModel, Paint},
-    synth::{self, Sfx},
+    synth::{self, Sfx, Space},
 };
 use slipstone::{
     geometry,
@@ -37,13 +37,13 @@ pub const GAMES: &[Game] = &[
     Game {
         id: "iron_town",
         title: "IRON TOWN",
-        blurb: "Robot firefights in a town of real buildings: versus, horde and extraction.",
+        blurb: "Robot firefights: versus, horde, extraction and a battlefield with tanks and jets.",
         players: "SOLO WITH BOTS OR UP TO 6V6 ONLINE",
         accent: [0.25, 0.85, 0.80],
         play: iron_town::client::run,
         serve: Some(serve_iron_town),
         scene: iron_town,
-        call: || synth::wav(&synth::render(Sfx::Reload)),
+        call: || synth::render_in(Sfx::Reload, 0, Space::Open).wav(),
     },
     Game {
         id: "slipstone",

@@ -155,6 +155,8 @@ struct Mats {
     smoke: Vec<Handle<StandardMaterial>>,
     dust: Vec<Handle<StandardMaterial>>,
     ring: Handle<Mesh>,
+    /// Lumps of cloud, for everything that billows.
+    puffs: Vec<Handle<Mesh>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,7 +172,7 @@ enum Ramp {
 /// ramp, drag through the air, bounce, spin, stretch along their flight and
 /// leave smoke trails.
 #[derive(Component)]
-struct Bit {
+pub(crate) struct Bit {
     velocity: Vec3,
     gravity: f32,
     drag: f32,
@@ -237,13 +239,29 @@ impl Bit {
 
 /// A short flash of real light.
 #[derive(Component)]
-struct Flare {
+pub(crate) struct Flare {
     life: f32,
     initial: f32,
     intensity: f32,
     /// How hard it shivers, and where in its shiver it started.
     shiver: f32,
     flicker: f32,
+}
+
+/// A lump of cloud: a ball with a few smaller balls pushed out of it, its creases shaded.
+fn puff_mesh(seed: u64) -> Mesh {
+    let mut rng = Rng::new(seed);
+    let lumps: Vec<(Vec3, f32)> = (0..9).map(|_| (Vec3::new(rng.range(-1.0, 1.0), rng.range(-0.8, 1.0), rng.range(-1.0, 1.0)).normalize_or(Vec3::Y), rng.range(0.16, 0.34))).collect();
+    let mut mesh = Sphere::new(1.0).mesh().ico(3).expect("valid subdivision");
+    if let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(at)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        for p in at.iter_mut() {
+            let v = Vec3::from(*p).normalize();
+            let out = lumps.iter().map(|(way, up)| up * (1.0 - v.angle_between(*way) / 0.85).max(0.0).sqrt()).fold(0.0, f32::max);
+            *p = (v * (0.72 + out)).to_array();
+        }
+    }
+    mesh.compute_smooth_normals();
+    mesh
 }
 
 fn ramp_material(color: Color, mode: AlphaMode, unlit: bool) -> StandardMaterial {
@@ -256,10 +274,13 @@ fn make_materials(mut commands: Commands, mut materials: ResMut<Assets<StandardM
         .into_iter()
         .map(|(r, g, b)| materials.add(ramp_material(Color::srgb(r, g, b), AlphaMode::Add, true)))
         .collect();
-    let smoke = [0.88, 0.72, 0.55, 0.38, 0.22, 0.1].into_iter().map(|a| materials.add(ramp_material(Color::srgba(0.1, 0.095, 0.09, a), AlphaMode::Blend, false))).collect();
-    let dust = [0.75, 0.6, 0.45, 0.3, 0.16, 0.07].into_iter().map(|a| materials.add(ramp_material(Color::srgba(0.78, 0.7, 0.58, a), AlphaMode::Blend, false))).collect();
+    // Smoke is black over the fire and pales as it thins. (In small steps: they are not to be seen.)
+    let steps = |n: usize| (0..n).map(move |i| i as f32 / n as f32);
+    let smoke = steps(14).map(|k| (0.1 + 0.2 * k, 0.82 * (1.0 - k).powf(1.25))).map(|(c, a)| materials.add(ramp_material(Color::srgba(c, c * 0.97, c * 0.94, a), AlphaMode::Blend, false))).collect();
+    let dust = steps(12).map(|k| 0.62 * (1.0 - k).powf(1.4)).map(|a| materials.add(ramp_material(Color::srgba(0.78, 0.7, 0.58, a), AlphaMode::Blend, false))).collect();
     let ring = meshes.add(Annulus::new(0.82, 1.0));
-    commands.insert_resource(Mats { fire, smoke, dust, ring });
+    let puffs = (0..3).map(|i| meshes.add(puff_mesh(40 + i))).collect();
+    commands.insert_resource(Mats { fire, smoke, dust, ring, puffs });
 }
 
 /// Spawns this module's particles within a budget.
@@ -295,7 +316,8 @@ impl Kit<'_, '_, '_> {
         let rotation = Quat::from_euler(EulerRot::YXZ, self.rng.range(0.0, TAU), self.rng.range(-0.5, 0.5), self.rng.range(-0.5, 0.5));
         let material = self.material(bit.ramp, paint);
         let transform = Transform::from_translation(at).with_rotation(rotation).with_scale(bit.size * bit.grow.0);
-        self.commands.spawn((MatchEntity, Mesh3d(self.art.primitive(shape)), MeshMaterial3d(material), transform, bit, NotShadowCaster));
+        let mesh = if bit.ramp != Ramp::Solid && shape == Shape::Shard { self.mats.puffs[self.rng.below(self.mats.puffs.len())].clone() } else { self.art.primitive(shape) };
+        self.commands.spawn((MatchEntity, Mesh3d(mesh), MeshMaterial3d(material), transform, bit, NotShadowCaster));
     }
 
     /// A flat ring on the ground that races outward.
@@ -393,7 +415,7 @@ fn react(
     local: Query<&Player, With<LocalPlayer>>,
     bodies: Query<(&Player, &Transform, &Health)>,
     cameras: Query<&Transform, With<WorldCamera>>,
-    (rigs, joints, bits, flares): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>),
+    (rigs, joints, bits, flares, cam, mut past): (Query<(&Rig, &Player)>, Query<&GlobalTransform>, Query<(), With<Bit>>, Query<(), With<Flare>>, Res<crate::killcam::KillCam>, MessageReader<crate::killcam::Past>),
     mut rng: Local<Option<Rng>>,
 ) {
     let Some(mats) = mats else { return };
@@ -414,7 +436,7 @@ fn react(
     punch.xp_age += dt;
     // The Hurt that comes right before a HitMarker names who was hit.
     let mut last_hurt: Option<u8> = None;
-    for event in events.read() {
+    for event in events.read().filter(|e| cam.lets(e)).chain(past.read().map(|e| &e.0).filter(|e| matches!(e, FxEvent::Explosion { .. }))) {
         match event {
             FxEvent::Shot { by, from, to, beam, muzzle_flash, local: predicted, .. } => {
                 let dir = (*to - *from).normalize_or(Vec3::NEG_Z);
@@ -643,11 +665,10 @@ fn react(
                 }
                 punch.edge = tint.map_or(Vec3::new(1.0, 0.55, 0.2), |t| tint_rgb(t).to_srgba().to_vec3());
                 punch.edge_a = punch.edge_a.max(close * 0.35 * calm);
-                // Sound travels: far blasts are seen before they are heard.
-                let delay = (distance / 340.0).min(0.5);
-                sounds.write(PlaySfx::new(Sfx::Rumble, Some(*at)).later(delay).quiet((0.6 + radius * 0.08).min(1.0)));
+                // (Sound travels: far blasts are seen before they are heard. See `audio`.)
+                sounds.write(PlaySfx::new(Sfx::Rumble, Some(*at)).quiet((0.6 + radius * 0.08).min(1.0)));
                 if distance < 40.0 {
-                    sounds.write(PlaySfx::new(Sfx::Crack, Some(*at)).later(delay).quiet(0.8));
+                    sounds.write(PlaySfx::new(Sfx::Crack, Some(*at)).quiet(0.8));
                 }
             }
             _ => {}
@@ -717,13 +738,18 @@ fn explode(kit: &mut Kit, at: Vec3, radius: f32, map: &Map, distance: f32, flare
     kit.spawn(Shape::Shard, Paint::Glow, at + Vec3::Y * r * 0.3, Bit::new(Vec3::Y * r * 0.9, 0.7, Vec3::splat(r * 0.3)).drag(1.5).grow(0.6, 1.6).ramp(Ramp::Fire));
     // The smoke column: thick and dark, it climbs, spreads and drifts with the wind for seconds.
     let wind = Vec3::new(0.6, 0.0, 0.25);
-    for i in 0..kit.count(11) {
-        let height = i as f32 / 11.0;
-        let drift = Vec3::new(kit.rng.range(-0.6, 0.6), r * (0.25 + height * 0.55), kit.rng.range(-0.6, 0.6)) + wind;
-        let size = Vec3::splat(r * kit.rng.range(0.2, 0.32));
-        let life = kit.rng.range(3.5, 5.5);
+    let puffs = kit.count(19);
+    for i in 0..puffs {
+        // A stem that lags behind and a head that rolls out at the top.
+        let height = i as f32 / puffs as f32;
+        let round = kit.rng.range(0.0, TAU);
+        let wide = (0.05 + 0.24 * height * height) * r * kit.rng.range(0.5, 1.0);
+        let drift = Vec3::new(round.cos() * wide, r * (0.2 + height * 0.62), round.sin() * wide) + wind;
+        let size = Vec3::splat(r * kit.rng.range(0.13, 0.2) * (0.8 + 0.6 * height));
+        let life = kit.rng.range(3.0, 5.0);
         let jitter = Vec3::new(kit.rng.range(-0.4, 0.4), kit.rng.range(0.0, 0.6), kit.rng.range(-0.4, 0.4)) * r * 0.4;
-        kit.spawn(Shape::Shard, Paint::Dark, at + jitter, Bit::new(drift, life, size).drag(0.35).grow(0.6, 2.4).ramp(Ramp::Smoke));
+        let roll = Vec3::new(kit.rng.range(-0.5, 0.5), kit.rng.range(-0.4, 0.4), kit.rng.range(-0.5, 0.5));
+        kit.spawn(Shape::Shard, Paint::Dark, at + jitter, Bit::new(drift, life, size).drag(0.4).grow(0.6, 2.2).ramp(Ramp::Smoke).spin(roll));
     }
     // Debris thrown high, trailing smoke, bouncing where it lands.
     for i in 0..kit.count(9) {
@@ -760,7 +786,6 @@ fn tick_bits(
     time: Res<Time>,
     mut commands: Commands,
     mats: Option<Res<Mats>>,
-    art: Res<Art>,
     map: Res<Map>,
     punch: Res<Punch>,
     mut bits: Query<(Entity, &mut Transform, &mut Bit, &mut MeshMaterial3d<StandardMaterial>)>,
@@ -842,7 +867,7 @@ fn tick_bits(
     for (i, at) in trails.into_iter().take(room).enumerate() {
         let size = Vec3::splat(0.14 + (i % 3) as f32 * 0.03);
         let bit = Bit::new(Vec3::Y * 0.5, 0.9, size).drag(1.0).grow(0.6, 2.0).ramp(Ramp::Smoke);
-        commands.spawn((MatchEntity, Mesh3d(art.primitive(Shape::Shard)), MeshMaterial3d(mats.smoke[1].clone()), Transform::from_translation(at).with_scale(size * 0.6), bit, NotShadowCaster));
+        commands.spawn((MatchEntity, Mesh3d(mats.puffs[i % mats.puffs.len()].clone()), MeshMaterial3d(mats.smoke[1].clone()), Transform::from_translation(at).with_scale(size * 0.6), bit, NotShadowCaster));
     }
 }
 
@@ -1002,10 +1027,13 @@ fn screen_pulse(time: Res<Time>, settings: Res<Settings>, cam: Res<crate::killca
 
 /// The kill hit-stop: the world camera stops drawing for a few frames, so the
 /// last frame holds on screen while the game (and the HUD) runs on.
-fn hit_stop(time: Res<Time>, cam: Res<crate::killcam::KillCam>, mut punch: ResMut<Punch>, mut cameras: Query<&mut Camera, With<WorldCamera>>) {
-    if cam.playing() {
+fn hit_stop(time: Res<Time>, settings: Res<Settings>, cam: Res<crate::killcam::KillCam>, mut punch: ResMut<Punch>, mut cameras: Query<&mut Camera, With<WorldCamera>>) {
+    if cam.playing() || !settings.hit_stop {
         punch.stop = 0.0;
         punch.stop_frames = 0;
+        if punch.frozen && !cam.playing() {
+            cameras.iter_mut().for_each(|mut camera| camera.is_active = true);
+        }
         punch.frozen = false;
         return;
     }

@@ -172,7 +172,7 @@ impl Drum {
         out[0].tint = tint;
         out[1].tint = tint;
         let (long, wide) = (self.length / self.rings as f32, TAU / self.sides as f32);
-        const CUTS: i32 = 3;
+        const CUTS: i32 = 2;
         for ring in 0..self.rings {
             for side in 0..self.sides {
                 if self.gone(ring, side) {
@@ -185,7 +185,11 @@ impl Drum {
                     let (a0, a1) = ((side as f32 + k as f32 / CUTS as f32) * wide, (side as f32 + (k + 1) as f32 / CUTS as f32) * wide);
                     let c = |z: f32, a: f32, r: f32, way: f32| (Self::point(z, a, r), Self::point(0.0, a, way), Vec2::new(a * self.radius, z) * 0.5);
                     body.quad([c(z0, a0, r0, -1.0), c(z0, a1, r0, -1.0), c(z1, a1, r0, -1.0), c(z1, a0, r0, -1.0)]);
-                    body.quad([c(z0, a1, r1, 1.0), c(z0, a0, r1, 1.0), c(z1, a0, r1, 1.0), c(z1, a1, r1, 1.0)]);
+                    // (The outside is only seen from far away.)
+                    if k == 0 {
+                        let a1 = (side + 1) as f32 * wide;
+                        body.quad([c(z0, a1, r1, 1.0), c(z0, a0, r1, 1.0), c(z1, a0, r1, 1.0), c(z1, a1, r1, 1.0)]);
+                    }
                 }
                 // The cut sides, where one shows.
                 let rim = &mut out[2];
@@ -354,7 +358,7 @@ impl Sieve {
         out
     }
 
-    /// The glass, seen from both sides.
+    /// The glass. (Its paint shows from both sides.)
     pub fn glass(&self) -> Patch {
         let mut out = Patch::new(Skin::Trim);
         const N: usize = 32;
@@ -363,7 +367,6 @@ impl Sieve {
             let c = |a: f32, y: f32, s: f32| (Self::point(a, self.radius, y), Self::point(a, s, 0.0), Vec2::new(a, y));
             let h = self.wall;
             out.quad([c(a1, 0.0, 1.0), c(a0, 0.0, 1.0), c(a0, h, 1.0), c(a1, h, 1.0)]);
-            out.quad([c(a0, 0.0, -1.0), c(a1, 0.0, -1.0), c(a1, h, -1.0), c(a0, h, -1.0)]);
         }
         out
     }

@@ -45,9 +45,9 @@ Always use `--release` to play; debug builds are much slower. Linux needs the
 usual Bevy system packages (ALSA, udev, X11 or Wayland, Vulkan); `shell.nix`
 provides them on Nix. Add `--no-default-features` to build without audio.
 
-Iron Town's main menu is only for getting into a game: **HOST LOBBY** opens one, online or
-offline, and **JOIN LOBBY** joins one. Your name, settings and the **MODEL VIEWER** (every
-operator pose side by side) are under **HOST LOBBY**. Everything about
+Iron Town's main menu is only for getting into a game: **PLAY SOLO** and **HOST ONLINE**
+open a lobby and **JOIN A FRIEND** joins one. **HOW TO PLAY**, your name, settings and the
+**MODEL VIEWER** (every operator pose side by side) sit below. Everything about
 the game itself - the mode (versus and co-op horde), the map size, the map and
 the match settings - is chosen by the host in the lobby; guests see the same
 values read-only.
@@ -57,9 +57,8 @@ Shortcuts past the menu: `--solo`, `--host`, `--join ADDRESS`, `--mode N`,
 
 ## Playing online (no server, no service, no VPN, no port forwarding)
 
-In Iron Town, choose **Host Lobby** to set up the match. Choose **Open Online
-Lobby** in versus modes to invite players, or **Play Offline** to play locally.
-The online lobby shows a join code like `K7Q-4MZ`. Friends choose **Join Lobby**
+In Iron Town, choose **Host Online** to open a lobby for friends, or **Play Solo** to play with
+bots. The online lobby shows a join code like `K7Q-4MZ`. Friends choose **Join a Friend**
 and enter the code. Horde currently starts when the host opens the match, and
 players can join it in progress.
 
@@ -271,10 +270,23 @@ calling one in (**X** / D-pad right) uses the newest first.
 | Kills | Reward | |
 |------:|--------|---|
 | 3 | Recon UAV | a radar plane circles the town: every enemy shows on your team's radar for 30 s |
+| 3 | Smoke screen | a 32 m wall of smoke across the spot you mark, for 16 s |
 | 4 | Supply drop | your whole team healed and rearmed, gear included |
+| 4 | Mortar team | six quick shells on one spot |
+| 4 | Counter UAV | the enemy's radar shows only static for 30 s |
 | 5 | Airstrike | a jet flies over where you aim and drops a line of bombs |
-| 7 | Attack drone | hovers above you for 30 s and shoots enemies it can see |
+| 5 | Drone strike | a kamikaze drone dives on the enemy nearest where you aim |
+| 6 | Sentry gun | a turret guards the spot in front of you for 45 s |
+| 6 | Heavy armor | a 150-point plate shield on you |
+| 7 | Attack drone | guide its missile, then it covers you for 30 s |
+| 7 | Napalm strike | a jet lays a line of fire that burns for 12 s |
+| 8 | EMP | enemy radar and minimap dark for 20 s; their aircraft and sentries drop |
 | 9 | Artillery barrage | shells rain down around where you aim |
+| 9 | Stealth bomber | a line of 14 bombs, and the enemy gets no warning |
+| 10 | Advanced UAV | 40 s of every enemy, Ghosts too, from too high up for most guns |
+| 10 | Attack helicopter | circles the spot you mark for 35 s and shoots every enemy it sees |
+| 11 | Drone swarm | six kamikaze drones, each after a different enemy |
+| 20 | Tactical nuke | ten seconds later, every enemy on the map is gone |
 
 Aircraft are real: the radar plane, the jet and the drone fly over the map,
 and the other team can **shoot them down** (bullets or rockets) - a downed
@@ -309,7 +321,14 @@ Gear, one kind per class:
 
 Perks: Lightweight, Plate Carrier, Fast Hands, Deadeye, Scavenger (kills refill
 a magazine), Ghost (never on radar), Flak Jacket (less explosive damage),
-Quick Draw (faster aiming and swaps), and Steady Hands (tighter hip fire).
+Quick Draw (faster aiming and swaps), Steady Hands (tighter hip fire), Dead
+Silence, Bandolier (one more piece of gear), Second Wind (faster healing),
+Hardline (killstreaks one kill cheaper), Tracker (hear enemies within 30 m),
+Free Runner (faster climbing), Second Chance, Adrenaline (45 health a kill),
+Headhunter (+40% head damage), Extended Mags (+40% rounds), Firm Grip (35% less
+kick), Cold Blooded (sentries, drones and helicopters do not see you),
+Demolition (+25% explosive damage), Martyr (a live grenade when you die) and
+Engineer (longer sentries, faster building, mends vehicles).
 
 **Match settings** (host, in the lobby): time of day - day, dusk, night or a
 full day/night cycle - and weather - the map's own, clear, overcast, rain, fog
@@ -527,6 +546,31 @@ The fixed maps:
     vault (a cluster of loot that trips an alarm when you raid it).
   * **Endless**: every round hostiles get tougher, more numerous and better
     shots, and prices rise a little, while your kit carries over.
+* **Battlefield** - two big teams (bots fill them) on very large maps of its own.
+  * **Iron Valley** (600 m across): a village, a farm, a fort, a factory and a
+    radio station to hold, with trenches, a river, roads and an airfield in
+    between.
+  * **Broken Coast** (1.5 km across, six times the ground, up to 16 a side):
+    seven points among a city of towers, a harbour, a railway yard, a suburb,
+    a farm, a factory and a hilltop, with two rivers to bridge between them.
+    Take a vehicle, or better still an aircraft.
+  * **Deploy** from headquarters, any point your team holds, a garrison
+    somebody built or a troop carrier.
+  * **Supplies** come in with time, faster the more points you hold, and for
+    kills, captures and wrecked vehicles. The field menu (B) spends them.
+  * **Field works**: sandbags (20), barbed wire (25), tank traps (30), a wall
+    with a firing slit (40), a supply crate (60), a machine gun nest (80), a
+    bunker (130), a garrison (150) and an anti-tank gun (160). With the
+    Engineer perk yours go up twice as fast. Everything can be shot to
+    pieces.
+  * **Support**: ammo, repairs, armour plates, an RPG, a lock-on anti-air
+    launcher, a recon UAV, supply drops, sentries, artillery and airstrikes.
+  * **Vehicles**: jeep, tank, eight-wheeled carrier, scout, attack and
+    transport helicopters, and a jump jet, each with seats for a crew. F gets
+    in and out, C moves to the next free seat, and E throws out flares.
+    Everybody climbs in by hand and foot: over a jeep's side, up a tank's
+    flank and down its hatch, up a carrier's ramp, up a jet's ladder.
+  * **Jump out** of anything high up and a parachute opens.
 
 ## Textures
 
@@ -629,6 +673,13 @@ joint eases toward them, so one state flows into the next.
   first. A flashbang leaves robots with spiral eyes, a lolling head and
   stars.
 
+* **Getting into vehicles**: hands and feet go from hold to hold on the
+  vehicle itself, wherever it stands or drives (`war/board.rs`); hatches,
+  canopies, doors and ladders open for whoever is on their way.
+* **Kill cams** wind the vehicles back too: you see your end from the seat it
+  came from, or from beside the sentry gun or drone that did it, with the
+  shots and blasts of the moment and the crew at their guns.
+
 * **Hits** knock husks the way the shot was going. Husk strides are timed
   to their speed so feet don't skate; crawlers and limpers scrape along the
   floor, and bodies thud down and their screens whine off.
@@ -643,6 +694,16 @@ of the player in horde mode, each looping one animation, for checking them.
 it down at 4 s and finishes it off at 7 s.
 
 ## Look and sound
+
+Every sound is synthesised when the game starts, on background threads: guns
+from their blast wave, gas and working parts, footsteps from what is underfoot
+(earth, road, boards, plate, water), husks from a torn voice box behind a
+broken loudspeaker, engines cylinder by cylinder. A shot is only the shot; what
+the room, the street or the hills give back is a sound of its own, distant
+fire loses its edge and arrives late, and walls muffle. Any sound can be
+replaced by a recording (see the top of `crates/oz_client/src/audio.rs`).
+`cargo run --release -p oz_core --example sounds -- DIR` writes them all to WAV
+files, and `OPNIX_SOUNDS=1` logs each one as it plays.
 
 The typeface (Opnix Pixel) is drawn in code like everything else and built
 into a TrueType font when the game starts. If [Piper](https://github.com/rhasspy/piper)
