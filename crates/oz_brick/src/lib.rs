@@ -6,12 +6,14 @@
 //! * [`control`] - the in-game controller and its channels.
 //! * [`level`], [`levels`] - obstacle courses as data.
 //! * [`sim`] - all of it running: rigid bodies, drivetrains, ropes, power, water, triggers.
+//! * [`fighters`] - ready-made robots for battles, and their drivers.
 //! * [`designs`], [`proven`] - reference machines and the drivers that prove each level can be won.
 
 pub mod build;
 pub mod catalog;
 pub mod control;
 pub mod designs;
+pub mod fighters;
 pub mod grid;
 pub mod level;
 pub mod levels;

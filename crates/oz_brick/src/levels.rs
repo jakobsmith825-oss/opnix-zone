@@ -1,9 +1,11 @@
-//! The eighty-five levels of the story, seventeen places of five. The first forty are here.
+//! The hundred levels of the story, twenty places of five. The first forty are here.
 //!
 //! Every one is won by at least two different reference machines using only parts unlocked by
 //! then: see `tests/winnable.rs`.
 
+pub mod arenas;
 pub mod custom;
+mod low;
 mod more;
 mod odd;
 
@@ -30,8 +32,9 @@ pub fn yard() -> &'static Level {
     &YARD
 }
 
-/// Level by the number players see; 0 is the test yard.
+/// Level by the number players see; 0 is the test yard, arenas follow far behind the story.
 pub fn number(n: usize) -> &'static Level {
+    if let Some(l) = n.checked_sub(arenas::FIRST).and_then(|i| arenas::all().get(i)) { return l }
     n.checked_sub(1).and_then(|i| ALL.get(i)).unwrap_or(&YARD)
 }
 
@@ -104,7 +107,8 @@ impl Make {
     /// A cabinet or plinth: solid to the floor.
     fn cabinet(self, x0: f32, x1: f32, y: f32, ground: Ground, top: u32, body: u32) -> Self {
         let stuff = match self.0.place {
-            Place::Backyard | Place::Winter => Ground::Brick,
+            Place::Backyard | Place::Winter | Place::FrontYard => Ground::Brick,
+            Place::Floor => Ground::Paper,
             Place::Beach => Ground::Sand,
             Place::Mall | Place::Playground | Place::Site | Place::Museum => Ground::Concrete,
             Place::Garage => Ground::Metal,
@@ -320,6 +324,7 @@ fn make() -> Vec<Level> {
     ];
     all.extend(more::make());
     all.extend(odd::make());
+    all.extend(low::make());
     // A lip-free start: every level begins on the same mat.
     for l in &mut all {
         l.start.x = -19.0;
@@ -333,7 +338,7 @@ mod tests {
 
     #[test]
     fn levels_five_to_a_place() {
-        assert_eq!(all().len(), 85);
+        assert_eq!(all().len(), 100);
         for (i, l) in all().iter().enumerate() {
             assert_eq!(l.place, Place::ALL[i / 5], "{}", l.name);
             assert!(l.goal.lo.x > l.start.x + 20.0 && !l.tip.is_empty());
@@ -343,10 +348,10 @@ mod tests {
 
     #[test]
     fn every_part_is_handed_out_by_the_story() {
-        assert_eq!(unlocked(85).count(), crate::catalog::all().len(), "something is never usable");
+        assert_eq!(unlocked(100).count(), crate::catalog::all().len(), "something is never usable");
         let start = unlocked(1).count();
         // Every level but the last hands something over or follows one that did.
-        for n in 1..=66u8 {
+        for n in 1..=68u8 {
             assert!((n..n + 4).any(|k| crate::catalog::all().iter().any(|p| p.unlock == k)), "nothing new for a while after level {n}");
         }
         assert!((12..=24).contains(&start), "{start} parts on day one");

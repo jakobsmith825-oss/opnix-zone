@@ -264,6 +264,12 @@ impl Build {
         self.skeleton_with(&self.touching(), &self.cuts.iter().copied().collect())
     }
 
+    /// The skeleton once these parts have come loose from everything they touched.
+    pub fn skeleton_without(&self, broken: &[bool]) -> Skeleton {
+        let left: Vec<Contact> = self.touching().into_iter().filter(|c| !broken[c.a.0] && !broken[c.b.0]).collect();
+        self.skeleton_with(&left, &self.cuts.iter().copied().collect())
+    }
+
     fn skeleton_with(&self, contacts: &[Contact], cuts: &HashSet<(PartId, PartId)>) -> Skeleton {
         let mut start = Vec::with_capacity(self.parts.len());
         let mut total = 0;

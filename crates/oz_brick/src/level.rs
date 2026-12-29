@@ -23,10 +23,13 @@ pub enum Place {
     Party,
     Attic,
     Moon,
+    Lake,
+    FrontYard,
+    Floor,
 }
 
 impl Place {
-    pub const ALL: [Place; 17] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop, Place::Bathroom, Place::Classroom, Place::Beach, Place::Winter, Place::Site, Place::Museum, Place::Party, Place::Attic, Place::Moon];
+    pub const ALL: [Place; 20] = [Place::Bedroom, Place::Kitchen, Place::Garage, Place::LivingRoom, Place::Mall, Place::Backyard, Place::Playground, Place::Workshop, Place::Bathroom, Place::Classroom, Place::Beach, Place::Winter, Place::Site, Place::Museum, Place::Party, Place::Attic, Place::Moon, Place::Lake, Place::FrontYard, Place::Floor];
     pub fn name(self) -> &'static str {
         match self {
             Place::Bedroom => "Bedroom Desks",
@@ -46,6 +49,9 @@ impl Place {
             Place::Party => "Birthday Table",
             Place::Attic => "Haunted Attic",
             Place::Moon => "Moon Diorama",
+            Place::Lake => "The Lake",
+            Place::FrontYard => "Front Yard",
+            Place::Floor => "Living-Room Floor",
         }
     }
 }
@@ -248,6 +254,8 @@ pub struct Level {
     pub par_time: f32,
     /// Largest machine that may start (studs).
     pub room: Vec3,
+    /// How far from the middle the machines of a battle start; 0 = not made for battles.
+    pub ring: f32,
 }
 
 impl Level {
@@ -255,7 +263,7 @@ impl Level {
         Self {
             name: name.into(), place, blurb: blurb.into(), tip: tip.into(), winds: Vec::new(), gravity: 1.0,
             blocks: Vec::new(), props: Vec::new(), pins: Vec::new(), movers: Vec::new(), buttons: Vec::new(), water: Vec::new(),
-            start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0),
+            start: Vec3::ZERO, goal: Zone { lo: Vec3::ZERO, hi: Vec3::ZERO }, floor: -20.0, par_parts: 30, par_time: 20.0, room: vec3(32.0, 24.0, 24.0), ring: 0.0,
         }
     }
 

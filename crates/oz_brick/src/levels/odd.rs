@@ -18,7 +18,7 @@ const CRUST: u32 = 0x85827c;
 const FOIL: u32 = 0xd8b04a;
 
 impl Make {
-    fn wind(mut self, x0: f32, x1: f32, y: f32, blow: Vec3) -> Self {
+    pub(super) fn wind(mut self, x0: f32, x1: f32, y: f32, blow: Vec3) -> Self {
         self.0.winds.push(Wind { zone: Zone::new([x0, y - 6.0, -WIDE], [x1, y + 20.0, WIDE]), blow });
         self
     }

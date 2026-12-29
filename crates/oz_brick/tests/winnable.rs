@@ -35,7 +35,7 @@ fn check(from: u8, to: u8) {
 }
 
 macro_rules! places { ($($name:ident $from:literal $to:literal)*) => { $(#[test] fn $name() { check($from, $to); })* } }
-places! { bedroom 1 5 kitchen 6 10 garage 11 15 living_room 16 20 mall 21 25 backyard 26 30 playground 31 35 workshop 36 40 bathroom 41 45 classroom 46 50 beach 51 55 winter 56 60 site 61 65 museum 66 70 party 71 75 attic 76 80 moon 81 85 }
+places! { bedroom 1 5 kitchen 6 10 garage 11 15 living_room 16 20 mall 21 25 backyard 26 30 playground 31 35 workshop 36 40 bathroom 41 45 classroom 46 50 beach 51 55 winter 56 60 site 61 65 museum 66 70 party 71 75 attic 76 80 moon 81 85 lake 86 90 front_yard 91 95 floor 96 100 }
 
 /// A box with no wheels must not win anything.
 #[test]

@@ -1,11 +1,12 @@
 //! Every part in the game. Shafts, outputs, hooks and sensors all face local +x.
 
+mod battle;
 mod extra;
 mod odd;
 
 use crate::part::*;
 use glam::{IVec3, Quat, Vec3, ivec3, vec3};
-use std::{collections::HashMap, f32::consts::FRAC_PI_2, sync::LazyLock};
+use std::{collections::HashMap, f32::consts::{FRAC_PI_2, FRAC_PI_4}, sync::LazyLock};
 
 /// Index into [`all`].
 pub type Kind = u16;
@@ -45,7 +46,7 @@ fn new(id: &'static str, name: &'static str, blurb: &'static str, family: Family
     PartDef {
         id, name, blurb, family, unlock, colour,
         cells: Vec::new(), sockets: Vec::new(), nodes: 1, joints: Vec::new(), gearing: Vec::new(), collide: Vec::new(), looks: Vec::new(),
-        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, symmetric: 2,
+        device: None, rim: None, tie: None, density: None, lift: 0.0, sail: 0.0, drag: 0.0, bounce: 0.0, bite: 1.0, cut: 0.0, tough: 1.0, symmetric: 2,
     }
 }
 
@@ -604,6 +605,17 @@ fn make() -> Vec<PartDef> {
     parts.push(spoiler);
     parts.extend(extra::make());
     parts.extend(odd::make());
+    parts.extend(battle::make());
+    // What is known to be hard or heavy fights that way too.
+    for p in &mut parts {
+        match p.id {
+            "receiver" => p.tough = 4.0,
+            "spiked" | "spiked_l" | "spiked_xl" => (p.bite, p.cut) = (1.8, 0.5),
+            "steel_wheel" | "anvil" | "bowling_ball" | "bullbar" => (p.bite, p.tough) = (1.6, 2.0),
+            "motor" | "motor_big" | "motor_fast" | "motor_race" | "motor_huge" | "tread6" | "tread10" | "tread14" => p.tough = 1.8,
+            _ => {}
+        }
+    }
     parts
 }
 

@@ -7,6 +7,9 @@
 //! scale). Each is an equation between turning speeds, solved with impulses between physics
 //! steps, so torque really is multiplied and really does push back on the frame.
 
+mod battle;
+pub use battle::{Ending, Out, PATIENCE, toughness};
+
 use crate::{
     build::{Build, PartId, RopeKind, Source, collide_mass, part_mass},
     control::{CHANNELS, Memory, Pad},
@@ -73,6 +76,15 @@ pub enum Event {
     Rocket { at: Vec3 },
     Kick { at: Vec3 },
     Pop { at: Vec3 },
+    /// Machines grinding on each other in a battle.
+    Spark { at: Vec3, force: f32 },
+    /// A part has come off.
+    Break { machine: usize, at: Vec3 },
+    /// A machine is out of the battle.
+    Out { machine: usize, at: Vec3 },
+    Shot { from: Vec3, to: Vec3, hit: bool },
+    /// A jammer's lightning.
+    Zap { from: Vec3, to: Vec3 },
 }
 
 /// One `factor * (turning speed of body relative to carrier about axis)` in a drivetrain equation.
@@ -115,6 +127,8 @@ enum End {
 struct RopeState {
     a: End,
     b: End,
+    /// The parts it is tied to.
+    tied: [Option<usize>; 2],
     length: f32,
     kind: RopeKind,
     /// Winches (part index) reeling it.
@@ -143,20 +157,27 @@ pub struct Machine {
     pub states: Vec<DeviceState>,
     /// Body of each half of each part.
     pub body_of: Vec<Vec<usize>>,
-    handles: Vec<RigidBodyHandle>,
+    pub(crate) handles: Vec<RigidBodyHandle>,
     joints: HashMap<(usize, usize), ImpulseJointHandle>,
+    /// Joints that let go on purpose.
+    released: Vec<(usize, usize)>,
+    /// Colliders of each part, in the order of its definition.
+    shells: Vec<Vec<ColliderHandle>>,
+    /// Still joined to the receiver, however far round.
+    pub live: Vec<bool>,
     couplings: Vec<Coupling>,
     ropes: Vec<RopeState>,
     memory: [Memory; CHANNELS],
     channels: [f32; CHANNELS],
     treads: Vec<(usize, Vec<ColliderHandle>)>,
-    receiver: Option<usize>,
+    pub(crate) receiver: Option<usize>,
     hold: f32,
     /// Share of the power asked for that the batteries can give.
     pub charge: f32,
     /// Volume and surface of water-relevant cells: (body, point, volume).
     wet: Vec<(usize, Vec3, f32)>,
     splashed: bool,
+    pub wounds: battle::Wounds,
 }
 
 /// A solid thing beside the course: furniture, a mug, the floor of the room.
@@ -206,7 +227,7 @@ impl Thing {
 }
 
 pub struct Sim {
-    world: PhysicsWorld,
+    pub(crate) world: PhysicsWorld,
     pub level: Level,
     pub machines: Vec<Machine>,
     pub time: f32,
@@ -223,7 +244,9 @@ pub struct Sim {
     ground_of: HashMap<ColliderHandle, Ground>,
     speeds: HashMap<RigidBodyHandle, Vec3>,
     /// Machines pass through each other (races side by side) or bump.
-    bump: bool,
+    pub(crate) bump: bool,
+    /// Machines can break each other.
+    fight: Option<battle::Fight>,
 }
 
 #[derive(Default)]
@@ -307,7 +330,7 @@ impl Sim {
         p.num_solver_iterations = 4;
         let mut sim = Self {
             world, machines: Vec::new(), time: 0.0, events: Vec::new(), pressed: vec![false; level.buttons.len()], props: Vec::new(), stirred: Vec::new(), movers: Vec::new(), flows: Vec::new(),
-            ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, level,
+            ground_of: HashMap::new(), speeds: HashMap::new(), bump: true, fight: None, level,
         };
         let everything = groups(1, u32::MAX);
         for b in sim.level.blocks.iter().filter(|b| !b.ghost) {
@@ -412,6 +435,10 @@ impl Sim {
     /// Puts a machine on the start mat, `lane` studs to the side. Returns its number.
     pub fn add_machine(&mut self, build: Build, lane: f32) -> usize {
         let spawn = Self::spawn_pose(&self.level, &build, lane);
+        self.stand(build, spawn)
+    }
+
+    fn stand(&mut self, build: Build, spawn: Pose) -> usize {
         let index = self.machines.len();
         let member = 2u32 << (index % 24);
         let collide = groups(member, if self.bump { u32::MAX } else { 1 | member });
@@ -434,7 +461,7 @@ impl Sim {
             handles.push(self.world.insert_body(body));
         }
         let mut treads = Vec::new();
-        let mut wet = Vec::new();
+        let mut shells = Vec::new();
         for (i, p) in build.parts.iter().enumerate() {
             let d = p.def();
             let stuff = p.material.stuff();
@@ -451,35 +478,19 @@ impl Sim {
                 belt.push(h);
             }
             if matches!(d.device, Some(Device::Tread { .. })) {
-                treads.push((i, belt));
+                treads.push((i, belt.clone()));
             }
-            let volume: f32 = d.collide.iter().map(|c| solid_volume(c.solid)).sum::<f32>() * 0.95 / d.cells.len() as f32;
-            wet.extend(p.cells().map(|(c, n)| (skeleton.body[i][n as usize], c.as_vec3(), volume)));
+            if let Some(f) = &mut self.fight { f.owner.extend(belt.iter().map(|h| (*h, (index, i)))) }
+            shells.push(belt);
         }
+        let wet = wet_cells(&build, &skeleton.body);
         let mut joints = HashMap::new();
         for (i, j) in &skeleton.joints {
-            let p = &build.parts[*i];
-            let d = &p.def().joints[*j];
+            let d = &build.parts[*i].def().joints[*j];
             let (a, b) = (handles[skeleton.body[*i][d.a as usize]], handles[skeleton.body[*i][d.b as usize]]);
-            let (at, axis) = (v(p.point(d.at)), v(p.orient().applyf(d.axis)));
-            // Softer than Rapier's own setting, which throws heavy wheels off light frames.
-            let base = |locked: JointAxesMask| GenericJointBuilder::new(locked).local_axis1(axis).local_axis2(axis).local_anchor1(at).local_anchor2(at).contacts_enabled(false).softness(SpringCoefficients::new(60.0, 1.0));
-            let joint = match d.kind {
-                JointKind::Spin { drag } => {
-                    let j = base(JointAxesMask::LOCKED_REVOLUTE_AXES);
-                    if drag > 0.0 { j.motor_model(JointAxis::AngX, MotorModel::ForceBased).motor_velocity(JointAxis::AngX, 0.0, 50.0 * drag).motor_max_force(JointAxis::AngX, drag) } else { j }
-                }
-                JointKind::Swing { min, max } => base(JointAxesMask::LOCKED_REVOLUTE_AXES).limits(JointAxis::AngX, [min, max]),
-                JointKind::Slide { min, max } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max]),
-                JointKind::Shock { min, max, stiffness, damping } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max])
-                    .motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, stiffness, damping),
-                JointKind::Ball => base(JointAxesMask::LOCKED_SPHERICAL_AXES),
-                JointKind::Clasp => base(JointAxesMask::LOCKED_FIXED_AXES),
-                JointKind::Universal => base(JointAxesMask::LOCKED_SPHERICAL_AXES | JointAxesMask::ANG_X),
-            };
-            joints.insert((*i, *j), self.world.insert_impulse_joint(a, b, joint.build()));
+            joints.insert((*i, *j), self.world.insert_impulse_joint(a, b, joint_of(&build, *i, *j).build()));
         }
-        let couplings = couplings(&build, &skeleton.body);
+        let couplings = couplings(&build, &skeleton.body, &[]);
         let end = |id: PartId| {
             let i = build.index(id)?;
             let p = &build.parts[i];
@@ -490,11 +501,12 @@ impl Sim {
             let far = match (a, b) { (End::Body(_, a), End::Body(_, b)) => a.distance(b), _ => 0.0 };
             let winch = [i, j].map(|k| matches!(build.parts[k].def().device, Some(Device::Winch { .. })).then_some(k));
             let length = if r.kind == RopeKind::Bungee { far * 0.85 } else { far };
-            Some(RopeState { a, b, length: (length + r.slack).max(0.3), kind: r.kind, winch, grapple: None, tension: 0.0 })
+            Some(RopeState { a, b, tied: [Some(i), Some(j)], length: (length + r.slack).max(0.3), kind: r.kind, winch, grapple: None, tension: 0.0 })
         }).collect();
         let receiver = build.parts.iter().position(|p| p.def().device == Some(Device::Receiver));
         self.machines.push(Machine {
             states: vec![DeviceState::default(); build.parts.len()],
+            released: Vec::new(), live: vec![true; build.parts.len()], wounds: battle::Wounds::new(&build, spawn), shells,
             pad: Pad::default(), spawn, finished: None, fell: false, body_of: skeleton.body, handles, joints, couplings, ropes,
             memory: Default::default(), channels: [0.0; CHANNELS], treads, receiver, hold: 0.0, charge: 1.0, wet, splashed: false, build,
         });
@@ -529,6 +541,7 @@ impl Sim {
             for m in 0..self.machines.len() {
                 drivetrain(&mut self.world, &mut self.machines[m]);
             }
+            self.clash();
         }
         let own = self.level.props.len();
         // New bodies wake in their first step whatever they are told: put them back to bed.
@@ -538,6 +551,7 @@ impl Sim {
             if begun { *stirred |= !body.is_sleeping() } else { body.sleep() }
         }
         self.listen();
+        self.mend_and_break();
         self.judge();
     }
 
@@ -552,7 +566,8 @@ impl Sim {
 
     fn think(&mut self, index: usize, belts: &mut Belts) {
         let mut m = std::mem::replace(&mut self.machines[index], Machine::empty());
-        let live = m.receiver.is_some();
+        let live = m.receiver.is_some() && m.wounds.out.is_none() && m.wounds.stun <= 0.0;
+        m.wounds.stun -= DT;
         for c in 0..CHANNELS {
             if let Some(channel) = m.build.channels.get(c) {
                 m.channels[c] = if live { m.memory[c].step(channel, &m.pad, DT) } else { 0.0 };
@@ -562,6 +577,11 @@ impl Sim {
         for i in 0..m.build.parts.len() {
             let p = &m.build.parts[i];
             let Some(device) = p.def().device else { continue };
+            if !live || !m.live[i] {
+                // Out of power, or lying somewhere by itself.
+                (m.states[i].input, m.states[i].output) = (0.0, 0.0);
+                continue;
+            }
             let read = |source: Source| match source {
                 Source::Channel(c) => m.channels.get(c as usize).copied().unwrap_or(0.0),
                 Source::Part(id) => m.build.index(id).map_or(0.0, |k| m.states[k].output),
@@ -617,8 +637,8 @@ impl Sim {
         }
         // Everyone shares the batteries.
         let (mut need, mut have) = (0.0, 0.0);
-        for (p, s) in m.build.parts.iter().zip(&m.states) {
-            if let Some(d) = p.def().device {
+        for ((p, s), live) in m.build.parts.iter().zip(&m.states).zip(&m.live) {
+            if *live && let Some(d) = p.def().device {
                 need += d.draw() * s.input.abs() * if matches!(d.tuning(), Some(("Power", ..))) { p.tune } else { 1.0 };
                 have += d.supply();
             }
@@ -626,6 +646,7 @@ impl Sim {
         m.charge = if need > have { have / need } else { 1.0 };
         for i in 0..m.build.parts.len() {
             self.act(&mut m, i, belts);
+            if self.fight.is_some() { self.strike(&mut m, index, i); }
         }
         self.machines[index] = m;
     }
@@ -689,6 +710,7 @@ impl Sim {
             }
             Device::Popper { force } if input > 0.5 => {
                 if let Some(h) = m.joints.remove(&(i, 0)) {
+                    m.released.push((i, 0));
                     self.world.impulse_joints.remove(h, true);
                     let pose = self.pose(body);
                     let (at, out) = (pose.point(p.point(p.def().joints[0].at)), pose.rot * p.orient().applyf(Vec3::X));
@@ -742,7 +764,7 @@ impl Sim {
                                 None => End::World(at),
                             };
                             let tie = p.point(p.def().tie.unwrap_or(Vec3::ZERO));
-                            m.ropes.push(RopeState { a: End::Body(m.body_of[i][0], tie), b: end, length: far + 0.2, kind: RopeKind::Rope, winch: [Some(i), None], grapple: Some(i), tension: 0.0 });
+                            m.ropes.push(RopeState { a: End::Body(m.body_of[i][0], tie), b: end, tied: [Some(i), None], length: far + 0.2, kind: RopeKind::Rope, winch: [Some(i), None], grapple: Some(i), tension: 0.0 });
                         }
                     }
                     _ => {}
@@ -862,7 +884,7 @@ impl Sim {
                     let spin = g(self.world.bodies[body].angvel()).dot(side) * input.signum();
                     self.world.bodies[body].apply_torque_impulse(v(side * input * torque * p.tune * (1.0 - spin / 7.0).clamp(0.0, 1.0) * SUB), true);
                 }
-                Some(Device::Gyro { torque }) => {
+                Some(Device::Gyro { torque }) if m.live[i] => {
                     let spin = g(self.world.bodies[body].angvel());
                     let up = pose.rot * Vec3::Y;
                     let t = up.cross(Vec3::Y) * torque * 2.5 - vec3(spin.x, 0.0, spin.z) * torque * 0.25;
@@ -975,6 +997,7 @@ impl Sim {
     }
 
     fn judge(&mut self) {
+        if self.fight.is_some() { return self.count_out() }
         for b in 0..self.level.buttons.len() {
             let button = self.level.buttons[b];
             let half = button.size * 0.5 + 0.3;
@@ -1105,7 +1128,7 @@ impl Sim {
 impl Machine {
     fn empty() -> Self {
         Self {
-            build: Build::default(), pad: Pad::default(), spawn: Pose::IDENTITY, finished: None, fell: false, states: Vec::new(), body_of: Vec::new(), handles: Vec::new(), joints: HashMap::new(),
+            build: Build::default(), pad: Pad::default(), spawn: Pose::IDENTITY, finished: None, fell: false, states: Vec::new(), body_of: Vec::new(), handles: Vec::new(), joints: HashMap::new(), released: Vec::new(), shells: Vec::new(), live: Vec::new(), wounds: Default::default(),
             couplings: Vec::new(), ropes: Vec::new(), memory: Default::default(), channels: [0.0; CHANNELS], treads: Vec::new(), receiver: None, hold: 0.0, charge: 1.0, wet: Vec::new(), splashed: false,
         }
     }
@@ -1133,8 +1156,40 @@ fn collide_turn(o: Orient, s: Solid) -> Quat {
     }
 }
 
+/// The joint as the physics engine wants it. All of a machine's bodies share build space.
+fn joint_of(build: &Build, i: usize, j: usize) -> GenericJointBuilder {
+    let p = &build.parts[i];
+    let d = &p.def().joints[j];
+    let (at, axis) = (v(p.point(d.at)), v(p.orient().applyf(d.axis)));
+    // Softer than Rapier's own setting, which throws heavy wheels off light frames.
+    let base = |locked: JointAxesMask| GenericJointBuilder::new(locked).local_axis1(axis).local_axis2(axis).local_anchor1(at).local_anchor2(at).contacts_enabled(false).softness(SpringCoefficients::new(60.0, 1.0));
+    match d.kind {
+        JointKind::Spin { drag } => {
+            let j = base(JointAxesMask::LOCKED_REVOLUTE_AXES);
+            if drag > 0.0 { j.motor_model(JointAxis::AngX, MotorModel::ForceBased).motor_velocity(JointAxis::AngX, 0.0, 50.0 * drag).motor_max_force(JointAxis::AngX, drag) } else { j }
+        }
+        JointKind::Swing { min, max } => base(JointAxesMask::LOCKED_REVOLUTE_AXES).limits(JointAxis::AngX, [min, max]),
+        JointKind::Slide { min, max } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max]),
+        JointKind::Shock { min, max, stiffness, damping } => base(JointAxesMask::LOCKED_PRISMATIC_AXES).limits(JointAxis::LinX, [min, max])
+            .motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, stiffness, damping),
+        JointKind::Ball => base(JointAxesMask::LOCKED_SPHERICAL_AXES),
+        JointKind::Clasp => base(JointAxesMask::LOCKED_FIXED_AXES),
+        JointKind::Universal => base(JointAxesMask::LOCKED_SPHERICAL_AXES | JointAxesMask::ANG_X),
+    }
+}
+
+/// Where water and wind take hold: one point for each cell.
+fn wet_cells(build: &Build, body_of: &[Vec<usize>]) -> Vec<(usize, Vec3, f32)> {
+    build.parts.iter().zip(body_of).flat_map(|(p, body)| {
+        let d = p.def();
+        let volume: f32 = d.collide.iter().map(|c| solid_volume(c.solid)).sum::<f32>() * 0.95 / d.cells.len() as f32;
+        p.cells().map(move |(c, n)| (body[n as usize], c.as_vec3(), volume)).collect::<Vec<_>>()
+    }).collect()
+}
+
 /// Every gear mesh, belt and gearbox as equations.
-fn couplings(build: &Build, body_of: &[Vec<usize>]) -> Vec<Coupling> {
+fn couplings(build: &Build, body_of: &[Vec<usize>], broken: &[bool]) -> Vec<Coupling> {
+    let whole = |i: usize| broken.get(i) != Some(&true);
     // What a wheel turns against: the other side of a shaft joint on its own axis.
     let carrier = |part: usize| {
         let p = &build.parts[part];
@@ -1164,15 +1219,15 @@ fn couplings(build: &Build, body_of: &[Vec<usize>]) -> Vec<Coupling> {
         let (ca, cb) = (ca.or(cb), cb.or(ca));
         out.push(Coupling { terms: vec![Term { body: ba, carrier: ca, axis, factor: r(p.def()) }, Term { body: bb, carrier: cb, axis, factor: r(q.def()) * sign }], limit, error: 0.0, spent: 0.0 });
     };
-    for (i, j) in build.meshes() {
+    for (i, j) in build.meshes().into_iter().filter(|(i, j)| whole(*i) && whole(*j)) {
         pair(i, j, 1.0, f32::INFINITY);
     }
     for b in &build.belts {
-        if let (Some(i), Some(j)) = (build.index(b.a), build.index(b.b)) {
+        if let (Some(i), Some(j)) = (build.index(b.a), build.index(b.b)) && whole(i) && whole(j) {
             pair(i, j, -1.0, 900.0);
         }
     }
-    for (i, p) in build.parts.iter().enumerate() {
+    for (i, p) in build.parts.iter().enumerate().filter(|(i, _)| whole(*i)) {
         for gearing in &p.def().gearing {
             let terms = gearing.0.iter().map(|(j, factor)| {
                 let d = &p.def().joints[*j];

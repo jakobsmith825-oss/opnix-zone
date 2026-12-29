@@ -17,11 +17,13 @@ pub enum Family {
     Control,
     Weights,
     Show,
+    Weapons,
+    Armour,
 }
 
 impl Family {
-    pub const ALL: [Family; 10] = [
-        Family::Beams, Family::Plates, Family::Wheels, Family::Drive, Family::Motors, Family::Joints, Family::Ropes, Family::Control, Family::Weights, Family::Show,
+    pub const ALL: [Family; 12] = [
+        Family::Beams, Family::Plates, Family::Wheels, Family::Drive, Family::Motors, Family::Joints, Family::Ropes, Family::Control, Family::Weights, Family::Show, Family::Weapons, Family::Armour,
     ];
 
     pub fn name(self) -> &'static str {
@@ -36,6 +38,8 @@ impl Family {
             Family::Control => "Control",
             Family::Weights => "Weight & Air",
             Family::Show => "Show",
+            Family::Weapons => "Weapons",
+            Family::Armour => "Armour",
         }
     }
 }
@@ -205,6 +209,14 @@ pub enum Device {
     Popper { force: f32 },
     /// Joint 0 turns one way only.
     Ratchet { torque: f32 },
+    /// Burns whatever is close in front of +x (damage a second).
+    Torch { heat: f32, reach: f32 },
+    /// Shoots along +x, then loads again for some seconds.
+    Cannon { force: f32, reach: f32, reload: f32 },
+    /// Knocks out the power of whatever it hits, for some seconds.
+    Jammer { reach: f32, time: f32 },
+    /// Patches up the most damaged part of its own machine (repair a second).
+    Mender { rate: f32 },
     Light,
     Horn,
     /// Carries the channels; also powers three small motors.
@@ -240,7 +252,9 @@ impl Device {
             Device::Winch { .. } | Device::Tread { .. } | Device::Grapple { .. } => 1.0,
             Device::Fan { .. } | Device::Repel { .. } | Device::Lifter { .. } => 1.5,
             Device::Flywheel { .. } => 1.0,
-            Device::Magnet { .. } | Device::Sticky { .. } => 0.5,
+            Device::Magnet { .. } | Device::Sticky { .. } | Device::Cannon { .. } => 0.5,
+            Device::Torch { .. } | Device::Jammer { .. } => 1.0,
+            Device::Mender { .. } => 2.0,
             _ => 0.0,
         }
     }
@@ -362,6 +376,12 @@ pub struct PartDef {
     pub drag: f32,
     /// Replaces the material's bounce when above 0.
     pub bounce: f32,
+    /// How much a blow from it hurts, compared with a plain brick.
+    pub bite: f32,
+    /// How much it hurts while sliding or spinning along something.
+    pub cut: f32,
+    /// How much it takes to break, compared with a plain part of its size.
+    pub tough: f32,
     /// Which of its own axes it looks the same along both ways; used by the mirror tool.
     pub symmetric: usize,
 }
