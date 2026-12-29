@@ -47,7 +47,26 @@ pub struct Nav {
     /// For each region a ladder leaves from, every region a search could get to from it,
     /// sorted. Any other region reaches only itself.
     reach: std::collections::HashMap<u32, Vec<u32>>,
+    /// Very large maps: a sparse web of waypoints, so a walk across the whole map is a search
+    /// over a few thousand of them instead of a million half-metre cells.
+    web: Option<Web>,
 }
+
+/// Waypoints every [`WEB_CELL`] metres, each linked to the neighbours it can walk straight to.
+struct Web {
+    side: usize,
+    /// The grid node of each waypoint (`u32::MAX`: nowhere to stand there).
+    node: Vec<u32>,
+    /// Which of [`NEIGHBOURS`] each waypoint walks straight to.
+    links: Vec<u8>,
+}
+
+const WEB_CELL: f32 = 5.0;
+/// Maps wider than this (from the middle) get a [`Web`].
+const WEB_FROM: f32 = 200.0;
+/// Walks longer than this go by the web.
+const FAR: f32 = 45.0;
+const NEIGHBOURS: [(i32, i32); 8] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)];
 
 /// Every walkable floor reachable in each half-metre column (see [`Nav::reach_floors`]): the
 /// ground, and on maps with storeys, each floor above it.
@@ -159,7 +178,7 @@ impl Nav {
             }
         }
         start.push(floor.len() as u32);
-        let mut nav = Nav { half, side, start, floor, column, links: Vec::new(), region: Vec::new(), linked: Vec::new(), reach: Default::default() };
+        let mut nav = Nav { half, side, start, floor, column, links: Vec::new(), region: Vec::new(), linked: Vec::new(), reach: Default::default(), web: None };
         nav.region = nav.regions();
         for ladder in &map.ladders {
             let out = Vec3::new(ladder.out.x, 0.0, ladder.out.y);
@@ -191,7 +210,121 @@ impl Nav {
                 nav.reach.insert(region, set);
             }
         }
+        if half > WEB_FROM {
+            nav.web = Some(nav.weave());
+        }
         nav
+    }
+
+    fn weave(&self) -> Web {
+        let side = (2.0 * self.half / WEB_CELL) as usize;
+        // The one big region is the outdoors.
+        let mut sizes = std::collections::HashMap::<u32, usize>::new();
+        for r in &self.region {
+            *sizes.entry(*r).or_default() += 1;
+        }
+        let home = sizes.into_iter().max_by_key(|(r, n)| (*n, *r)).map_or(0, |(r, _)| r);
+        let reach = (WEB_CELL / CELL * 0.4) as i32;
+        let node: Vec<u32> = (0..side * side)
+            .map(|i| {
+                let p = Vec2::new(-self.half + ((i % side) as f32 + 0.5) * WEB_CELL, -self.half + ((i / side) as f32 + 0.5) * WEB_CELL);
+                let Some(c) = self.column_at(p) else { return u32::MAX };
+                let (cx, cz) = ((c % self.side) as i32, (c / self.side) as i32);
+                let open = |x: i32, z: i32| {
+                    (x >= 0 && z >= 0 && x < self.side as i32 && z < self.side as i32).then(|| self.nodes(z as usize * self.side + x as usize).find(|n| self.region[*n] == home)).flatten()
+                };
+                let mut best = (i32::MIN, u32::MAX);
+                for dz in -reach..=reach {
+                    for dx in -reach..=reach {
+                        let Some(n) = open(cx + dx, cz + dz) else { continue };
+                        // The middle of the cell for choice, but clear of whatever stands there.
+                        let room = NEIGHBOURS.iter().filter(|(a, b)| open(cx + dx + a * 2, cz + dz + b * 2).is_some_and(|m| (self.floor[m] - self.floor[n]).abs() < 1.4)).count() as i32;
+                        let score = room * 6 - dx.abs() - dz.abs();
+                        if score > best.0 {
+                            best = (score, n as u32);
+                        }
+                    }
+                }
+                best.1
+            })
+            .collect();
+        let mut links = vec![0u8; node.len()];
+        for i in 0..node.len() {
+            for (k, (dx, dz)) in NEIGHBOURS.iter().enumerate() {
+                let (x, z) = ((i % side) as i32 + dx, (i / side) as i32 + dz);
+                if node[i] == u32::MAX || x < 0 || z < 0 || x >= side as i32 || z >= side as i32 {
+                    continue;
+                }
+                let j = z as usize * side + x as usize;
+                if node[j] != u32::MAX && self.line_clear(self.center(node[i] as usize), self.center(node[j] as usize)) {
+                    links[i] |= 1 << k;
+                }
+            }
+        }
+        Web { side, node, links }
+    }
+
+    /// The waypoint to join the web at from `p`: the nearest one it can walk straight to, else
+    /// just the nearest.
+    fn web_near(&self, web: &Web, p: Vec3) -> Option<usize> {
+        let (cx, cz) = (((p.x + self.half) / WEB_CELL) as i32, ((p.z + self.half) / WEB_CELL) as i32);
+        let mut near: Vec<(f32, usize)> = (-3..=3)
+            .flat_map(|dz| (-3..=3).map(move |dx| (cx + dx, cz + dz)))
+            .filter(|&(x, z)| x >= 0 && z >= 0 && x < web.side as i32 && z < web.side as i32)
+            .map(|(x, z)| z as usize * web.side + x as usize)
+            .filter(|i| web.links[*i] != 0)
+            .map(|i| (self.center(web.node[i] as usize).distance(p), i))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.iter().take(8).find(|(_, i)| self.line_clear(p, self.center(web.node[*i] as usize))).or(near.first()).map(|(_, i)| *i)
+    }
+
+    /// A walk right across a very large map: over the web, with a short search at each end.
+    fn path_far(&self, scratch: &mut NavScratch, web: &Web, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
+        let (start, goal) = (self.web_near(web, from)?, self.web_near(web, to)?);
+        let at = |i: usize| self.center(web.node[i] as usize);
+        let end = at(goal);
+        let mut cost = vec![f32::MAX; web.node.len()];
+        let mut came = vec![u32::MAX; web.node.len()];
+        let mut open = BinaryHeap::new();
+        cost[start] = 0.0;
+        open.push(Reverse((0u32, start as u32)));
+        while let Some(Reverse((_, i))) = open.pop() {
+            let i = i as usize;
+            if i == goal {
+                break;
+            }
+            let here = at(i);
+            for (_, (dx, dz)) in NEIGHBOURS.iter().enumerate().filter(|(k, _)| web.links[i] & (1 << k) != 0) {
+                let j = (i as i32 + dz * web.side as i32 + dx) as usize;
+                let there = at(j);
+                // Uphill is slower going.
+                let total = cost[i] + here.distance(there) + (there.y - here.y).max(0.0) * 1.5;
+                if total < cost[j] {
+                    cost[j] = total;
+                    came[j] = i as u32;
+                    open.push(Reverse((((total + there.distance(end)) * 16.0) as u32, j as u32)));
+                }
+            }
+        }
+        if cost[goal] == f32::MAX {
+            return None;
+        }
+        let mut stops = vec![goal];
+        while stops.last() != Some(&start) {
+            stops.push(came[*stops.last()?] as usize);
+        }
+        stops.reverse();
+        let mut path = self.path(scratch, from, at(start))?;
+        let (mut anchor, mut i) = (at(start), 1);
+        while i < stops.len() {
+            let furthest = (i..stops.len().min(i + 9)).rev().find(|j| self.line_clear(anchor, at(stops[*j]))).unwrap_or(i);
+            anchor = at(stops[furthest]);
+            path.push(anchor);
+            i = furthest + 1;
+        }
+        path.extend(self.path(scratch, end, to)?);
+        Some(path)
     }
 
     /// Labels every node with its region: nodes joined by any step a search could take
@@ -423,6 +556,12 @@ impl Nav {
             }
             return Some(path);
         }
+        if let Some(web) = &self.web
+            && from.xz().distance(to.xz()) > FAR
+            && let Some(path) = self.path_far(scratch, web, from, to)
+        {
+            return Some(path);
+        }
         let n = self.floor.len();
         if scratch.stamp.len() != n {
             *scratch = NavScratch { stamp: vec![0; n], cost: vec![0; n], came: vec![0; n], closed: vec![0; n], ..Default::default() };
@@ -546,6 +685,46 @@ mod tests {
         collide::Aabb,
         worldgen::{Biome, WorldRecipe},
     };
+
+    #[test]
+    fn crosses_a_whole_battlefield_quickly() {
+        let map = GameMap::generate(WorldRecipe::battlefield(Biome::IronShoals, oz_core::worldgen::Weather::Clear));
+        let mut statics = StaticWorld::new(map.recipe.half_extent);
+        for aabb in map.solids() {
+            statics.add(aabb);
+        }
+        let built = std::time::Instant::now();
+        let nav = Nav::build(&map, &statics);
+        eprintln!("built in {:?}: {} nodes", built.elapsed(), nav.walkable_cells());
+        let war = map.war.as_ref().unwrap();
+        let ground = |p: Vec2| map.ground(p.x, p.y);
+        let mut stops: Vec<(String, Vec3)> = war.points.iter().map(|(n, p)| (n.to_string(), ground(*p))).collect();
+        stops.extend([0, 1].map(|t| (format!("base {t}"), ground(map.team_spawns[t][0]))));
+        stops.extend(war.pads.iter().enumerate().map(|(i, p)| (format!("pad {i}"), ground(p.at))));
+        let mut scratch = NavScratch::default();
+        let (mut worst, mut searches, mut total) = (std::time::Duration::ZERO, 0, std::time::Duration::ZERO);
+        for (a, from) in &stops {
+            for (b, to) in stops.iter().filter(|(b, _)| b != a) {
+                let began = std::time::Instant::now();
+                let path = nav.path(&mut scratch, *from, *to).unwrap_or_else(|| panic!("no way from {a} to {b}"));
+                let took = began.elapsed();
+                worst = worst.max(took);
+                total += took;
+                searches += 1;
+                let mut at = *from;
+                let mut length = 0.0;
+                for p in &path {
+                    assert!(nav.line_clear(at, *p) || at.distance(*p) < 1.5, "{a} to {b}: blocked leg {at:?} -> {p:?}");
+                    length += at.distance(*p);
+                    at = *p;
+                }
+                assert!(at.xz().distance(to.xz()) < 2.0, "{a} to {b} stops short at {at:?}");
+                let straight = from.distance(*to);
+                assert!(length < straight * 1.9 + 60.0, "{a} to {b}: {length} m for {straight} m");
+            }
+        }
+        eprintln!("{searches} searches: mean {:?}, worst {worst:?}", total / searches);
+    }
 
     #[test]
     fn finds_a_way_around_a_wall_and_through_the_town() {

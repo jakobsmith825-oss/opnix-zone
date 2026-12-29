@@ -28,14 +28,24 @@ const AMMO_PIPS: u8 = 30;
 const SLOTS: u8 = 8;
 const GEAR_PIPS: u8 = 4;
 const BLIPS: u8 = 40;
-pub(crate) const RADAR: f32 = 190.0;
-pub(crate) const RADAR_RANGE: f32 = 60.0;
+pub(crate) const RADAR: f32 = 250.0;
+pub(crate) const RADAR_RANGE: f32 = 75.0;
+
+/// What the radar shows this frame, nearest the middle of the map being the viewer.
+#[derive(Resource, Default)]
+struct RadarContacts(Vec<RadarContact>);
+
+/// A fighter on the radar: a small arrow turned the way they face (see [`radar_arrows`]).
+#[derive(Component)]
+struct RadarFighter(u8);
 
 struct RadarContact {
     offset: Vec2,
     color: Color,
     diameter: f32,
     round: bool,
+    /// Which way they face (yaw), for fighters: drawn as an arrow.
+    facing: Option<f32>,
 }
 const TRACK: f32 = 260.0;
 const SCORE_TRACK: f32 = 190.0;
@@ -253,6 +263,7 @@ pub struct HudPlugin;
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SoundPings>()
+            .init_resource::<RadarContacts>()
             .add_systems(OnEnter(MatchPhase::Active), |mut pings: ResMut<SoundPings>| pings.0.clear())
             .add_systems(Update, record_pings.in_set(ClientSet::Present).before(update_shapes).run_if(in_state(MatchPhase::Active)))
             .init_resource::<Notices>()
@@ -261,7 +272,7 @@ impl Plugin for HudPlugin {
             .add_systems(Startup, bake_scope_images)
             .add_systems(OnEnter(MatchPhase::Active), spawn_hud)
             .init_resource::<CrossAim>()
-            .add_systems(Update, ((update_text, update_strip).chain(), (aim_crosshair, update_shapes).chain(), scope_and_stance.after(crate::view::FollowPlayer), safe_area, net_stats).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, ((update_text, update_strip).chain(), (aim_crosshair, update_shapes, radar_arrows).chain(), scope_and_stance.after(crate::view::FollowPlayer), safe_area, net_stats).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -310,7 +321,8 @@ fn framed(node: Node) -> impl Bundle {
     (Node { padding: UiRect::all(Val::Px(10.0)), border: UiRect::all(Val::Px(2.0)), ..node }, BackgroundColor(FRAME), BorderColor(Color::srgba(0.30, 0.40, 0.42, 0.8)))
 }
 
-fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<ScopeImages>) {
+fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<ScopeImages>, mut images: ResMut<Assets<Image>>) {
+    let arrow = images.add(arrow_image());
     notices.0.clear();
     let (mask, glass) = spawn_scope_mask(&mut commands, scopes.image(2));
     commands.entity(mask).insert(ScopeOverlay).with_children(|overlay| {
@@ -447,25 +459,17 @@ fn spawn_hud(mut commands: Commands, mut notices: ResMut<Notices>, scopes: Res<S
             for i in 0..BLIPS {
                 radar.spawn((Seg::Blip(i), at(Node::default()), BackgroundColor(Color::NONE), BorderRadius::ZERO));
             }
+            for i in 0..BLIPS {
+                radar.spawn((RadarFighter(i), ImageNode::new(arrow.clone()), at(Node { width: Val::Px(FIGHTER_ARROW), height: Val::Px(FIGHTER_ARROW), ..default() }), Visibility::Hidden));
+            }
             radar.spawn(center()).with_children(|anchor| {
-                // You: an arrowhead pointing the way you face, cyan with a dark outline.
-                anchor.spawn((crate::tactical::RadarArrow, at(Node { left: Val::Px(-8.0), top: Val::Px(-9.0), width: Val::Px(16.0), height: Val::Px(18.0), ..default() })))
-                    .with_children(|arrow| {
-                        // (top, half width) of each 2-px row: widening from the tip, then the notch.
-                        let rows: [(f32, f32); 8] = [(0.0, 1.0), (2.0, 2.0), (4.0, 3.0), (6.0, 4.0), (8.0, 5.0), (10.0, 6.0), (12.0, 7.0), (14.0, 8.0)];
-                        for (outline, grow, color) in [(true, 1.0, Color::srgba(0.0, 0.0, 0.0, 0.85)), (false, 0.0, Color::srgb(0.35, 0.95, 1.0))] {
-                            for (top, half) in rows {
-                                let half = half + grow;
-                                // The back of the arrow is cut in: the last rows leave a gap in the middle.
-                                let notch = if top >= 12.0 { (top - 10.0) * 0.75 } else { 0.0 };
-                                let pieces = if notch > 0.0 { vec![(8.0 - half, half - notch), (8.0 + notch, half - notch)] } else { vec![(8.0 - half, half * 2.0)] };
-                                for (left, width) in pieces {
-                                    let _ = outline;
-                                    arrow.spawn((at(Node { left: Val::Px(left), top: Val::Px(top - grow), width: Val::Px(width.max(1.0)), height: Val::Px(2.0 + grow * 2.0), ..default() }), BackgroundColor(color)));
-                                }
-                            }
-                        }
-                    });
+                // You: the same arrow as everyone else's, a little bigger and brighter.
+                const SIDE: f32 = 15.0;
+                anchor.spawn((
+                    crate::tactical::RadarArrow,
+                    ImageNode::new(arrow.clone()).with_color(Color::srgb(1.0, 0.96, 0.72)),
+                    at(Node { left: Val::Px(-SIDE * 0.5), top: Val::Px(-SIDE * 0.5), width: Val::Px(SIDE), height: Val::Px(SIDE), ..default() }),
+                ));
             });
         });
 
@@ -824,7 +828,7 @@ fn update_shapes(
     mut fills: Query<(&Fill, &mut Node, &mut BackgroundColor), (Without<Seg>, Without<Zone>)>,
     mut zones: Query<(&Zone, &mut Node), (Without<Seg>, Without<Fill>)>,
     mut hurt: Query<&mut BackgroundColor, (With<HurtOverlay>, Without<Seg>, Without<Fill>)>,
-    (mut wave_size, mut contacts, pings): (Local<u32>, Local<Vec<RadarContact>>, Res<SoundPings>),
+    (mut wave_size, mut contacts, pings): (Local<u32>, ResMut<RadarContacts>, Res<SoundPings>),
     (killcam, statics, map, aim, settings, time): (Res<crate::killcam::KillCam>, Res<Statics>, Res<Map>, Res<CrossAim>, Res<crate::settings::Settings>, Res<Time>),
 ) {
     let pick = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten())
@@ -890,13 +894,14 @@ fn update_shapes(
         set(&mut color.0, tint);
     }
 
-    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw);
+    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, map.war.is_some());
     let here = transform.translation.xz();
+    let contacts = &mut contacts.0;
     contacts.clear();
-    let mut contact = |at: Vec3, color: Color, range: f32, diameter: f32, round: bool| {
+    let mut contact = |at: Vec3, color: Color, range: f32, diameter: f32, round: bool, facing: Option<f32>| {
         let offset = at.xz() - here;
         if offset.length_squared() < range.min(radar.range).powi(2) && contacts.len() < BLIPS as usize {
-            contacts.push(RadarContact { offset: radar.project(offset), color, diameter, round });
+            contacts.push(RadarContact { offset: radar.project(offset), color, diameter, round, facing });
         }
     };
     let team = (me.team as usize).min(1);
@@ -910,7 +915,7 @@ fn update_shapes(
     for ping in pings.0.iter().rev() {
         if ping.by == Some(me.id) { continue; }
         let color = ping.by.and_then(|id| state.roster.iter().find(|r| r.id == id)).map_or(AMBER, |r| palette[usize::from(r.team.min(1))]);
-        contact(ping.at, color, radar.range, if ping.by.is_some() { 7.0 } else { 9.0 }, true);
+        contact(ping.at, color, radar.range, if ping.by.is_some() { 7.0 } else { 9.0 }, true, None);
     }
     for (other, player, other_health) in &others {
         if other_health.alive() && player.id != me.id {
@@ -937,14 +942,14 @@ fn update_shapes(
             } else {
                 palette[usize::from(player.team.min(1))]
             };
-            contact(other.translation, color, range, if downed { 8.0 } else { 5.0 }, !friend);
+            contact(other.translation, color, range, if downed { 8.0 } else { 5.0 }, !friend, (!downed).then(|| other.rotation.to_euler(EulerRot::YXZ).0));
         }
     }
     for station in &stations {
-        contact(station.translation, AMBER, RADAR_RANGE, 4.0, false);
+        contact(station.translation, AMBER, RADAR_RANGE, 4.0, false, None);
     }
     for enemy in &enemies {
-        contact(enemy.translation, if settings.blue_gold_markers { GOLD } else { RED }, RADAR_RANGE, 5.0, true);
+        contact(enemy.translation, if settings.blue_gold_markers { GOLD } else { RED }, RADAR_RANGE, 5.0, true, Some(enemy.rotation.to_euler(EulerRot::YXZ).0));
     }
     // An enemy EMP: the radar shows nothing but drifting static.
     if rules.pvp && state.emp[team] > 0.0 {
@@ -955,7 +960,7 @@ fn update_shapes(
             let b = (t.floor() * 2.3 + k as f32 * 1.618).cos() * 12_345.678;
             contacts.push(RadarContact {
                 offset: Vec2::new(a.fract(), b.fract()) * radar.center() * 0.9,
-                color: Color::srgba(0.7, 0.75, 0.8, 0.5), diameter: 4.0, round: false,
+                color: Color::srgba(0.7, 0.75, 0.8, 0.5), diameter: 4.0, round: false, facing: None,
             });
         }
     }
@@ -1065,7 +1070,7 @@ fn update_shapes(
                 set(&mut node.display, if i < me.gear_left { Display::Flex } else { Display::None });
                 CORAL
             }
-            Seg::Blip(i) => match contacts.get(i as usize) {
+            Seg::Blip(i) => match contacts.get(i as usize).filter(|contact| contact.facing.is_none()) {
                 Some(contact) => {
                     let start = radar.center() - contact.diameter * 0.5;
                     set(&mut node.left, Val::Px((start + contact.offset.x).round()));
@@ -1187,12 +1192,73 @@ fn scope_and_stance(
     }
 }
 
+/// Side of a fighter's arrow on the radar, pixels.
+const FIGHTER_ARROW: f32 = 12.0;
+
+/// Everyone the radar shows, as arrows turned the way they face.
+fn radar_arrows(
+    contacts: Res<RadarContacts>,
+    settings: Res<crate::settings::Settings>,
+    (map, subject, spectate): (Res<Map>, Res<crate::view::ViewSubject>, Res<crate::spectate::Spectate>),
+    players: Query<(&PlayerInput, Has<LocalPlayer>)>,
+    mut arrows: Query<(&RadarFighter, &mut ImageNode, &mut Node, &mut Transform, &mut Visibility)>,
+) {
+    let Some((input, _)) = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten()).and_then(|e| players.get(e).ok()).or_else(|| players.iter().find(|(_, local)| *local)) else { return };
+    let radar = crate::tactical::RadarLayout::new(&settings, input.yaw, map.war.is_some());
+    for (arrow, mut image, mut node, mut pose, mut shown) in &mut arrows {
+        let Some((contact, facing)) = contacts.0.get(arrow.0 as usize).and_then(|c| Some((c, c.facing?))) else {
+            shown.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        shown.set_if_neq(Visibility::Inherited);
+        let start = radar.center() - FIGHTER_ARROW * 0.5;
+        set(&mut node.left, Val::Px((start + contact.offset.x).round()));
+        set(&mut node.top, Val::Px((start + contact.offset.y).round()));
+        set(&mut image.color, contact.color);
+        set(&mut pose.rotation, Quat::from_rotation_z(radar.rotation - facing));
+    }
+}
+
+/// The arrow fighters are drawn with: white with a dark edge (tinted per team), pointing up.
+fn arrow_image() -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const SIDE: usize = 48;
+    // Tip, right heel, the notch between them, left heel.
+    let shape = [Vec2::new(0.0, -0.80), Vec2::new(0.62, 0.72), Vec2::new(0.0, 0.40), Vec2::new(-0.62, 0.72)];
+    // Signed distance to the outline (negative inside).
+    let distance = |p: Vec2| {
+        let (mut nearest, mut inside) = (f32::MAX, false);
+        for i in 0..4 {
+            let (a, b) = (shape[i], shape[(i + 1) % 4]);
+            let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+            nearest = nearest.min(p.distance(a + (b - a) * t));
+            if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+                inside = !inside;
+            }
+        }
+        if inside { -nearest } else { nearest }
+    };
+    let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
+    for i in 0..SIDE * SIDE {
+        let at = |v: usize| (v as f32 + 0.5) / SIDE as f32 * 2.0 - 1.0;
+        let d = distance(Vec2::new(at(i % SIDE), at(i / SIDE)));
+        let soft = 1.5 / SIDE as f32 * 2.0;
+        let fill = (0.5 - (d + 0.03) / soft).clamp(0.0, 1.0);
+        let cover = (0.5 - (d - 0.13) / soft).clamp(0.0, 1.0);
+        let shade = (fill * 255.0) as u8;
+        pixels.extend([shade, shade, shade, (cover * 255.0) as u8]);
+    }
+    let mut image = Image::new(Extent3d { width: SIDE as u32, height: SIDE as u32, depth_or_array_layers: 1 }, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, bevy::asset::RenderAssetUsages::RENDER_WORLD);
+    image.sampler = bevy::image::ImageSampler::linear();
+    image
+}
+
 /// Frame rate and ping in the corner, when switched on in Settings.
 fn net_stats(time: Res<Time<Real>>, settings: Res<crate::settings::Settings>, role: Res<NetRole>, ping: Res<oz_sim::net::Ping>, mut text: Query<(&mut Text, &mut Node), With<NetStats>>, mut fps: Local<f32>) {
     let Ok((mut text, mut node)) = text.single_mut() else {
         return;
     };
-    set(&mut node.right, Val::Px(crate::tactical::RadarLayout::new(&settings, 0.0).size + 32.0));
+    set(&mut node.right, Val::Px(crate::tactical::RadarLayout::new(&settings, 0.0, false).size + 32.0));
     let dt = time.delta_secs().max(1e-4);
     *fps += (1.0 / dt - *fps) * 0.05;
     let wanted = if !settings.net_stats {

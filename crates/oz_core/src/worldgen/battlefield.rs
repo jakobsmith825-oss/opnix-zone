@@ -24,6 +24,9 @@ pub const ARENA: f32 = 272.0;
 pub const CELL: f32 = 1.25;
 /// How near an objective's flag you must be to take it.
 pub const POINT_REACH: f32 = 14.0;
+/// The objectives, A to E.
+pub const POINTS: [(&str, Vec2); 5] =
+    [("FARM", Vec2::new(-150.0, -104.0)), ("VILLAGE", Vec2::new(-90.0, 104.0)), ("THE FORT", Vec2::new(0.0, 2.0)), ("FACTORY", Vec2::new(90.0, -104.0)), ("RADIO STATION", Vec2::new(150.0, 104.0))];
 const SEED: u64 = 0xBA77_1EF1;
 /// The headquarters: x of their middles (west negative).
 const BASE_X: f32 = 246.0;
@@ -340,7 +343,7 @@ impl World {
             self.road(a, b, w, if w >= 6.0 { Paint::Slate } else { Paint::Sand }, w >= 7.0);
         }
         self.war = Some(Box::new(WarLayout {
-            points: vec![("FARM", Vec2::new(-150.0, -104.0)), ("VILLAGE", Vec2::new(-90.0, 104.0)), ("THE FORT", Vec2::new(0.0, 2.0)), ("FACTORY", Vec2::new(90.0, -104.0)), ("RADIO STATION", Vec2::new(150.0, 104.0))],
+            points: POINTS.to_vec(),
             pads: Vec::new(),
         }));
         for &(_, p) in &self.war.as_ref().expect("just set").points.clone() {

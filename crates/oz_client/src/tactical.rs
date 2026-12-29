@@ -60,10 +60,11 @@ pub(crate) struct RadarLayout {
 }
 
 impl RadarLayout {
-    pub fn new(settings: &Settings, yaw: f32) -> Self {
-        let size = [146.0, crate::hud::RADAR, 234.0][usize::from(settings.minimap_size.min(2))];
+    /// `wide`: a very large map, seen from further up.
+    pub fn new(settings: &Settings, yaw: f32, wide: bool) -> Self {
+        let size = [190.0, crate::hud::RADAR, 310.0][usize::from(settings.minimap_size.min(2))];
         let zoom = [1.0, 1.5, 2.0][usize::from(settings.minimap_zoom.min(2))];
-        Self { size, range: crate::hud::RADAR_RANGE / zoom, rotation: if settings.minimap_heading { yaw } else { 0.0 } }
+        Self { size, range: crate::hud::RADAR_RANGE * if wide { 1.5 } else { 1.0 } / zoom, rotation: if settings.minimap_heading { yaw } else { 0.0 } }
     }
 
     pub fn center(&self) -> f32 {
@@ -648,7 +649,7 @@ const MAP_RES: f32 = 2.0;
 fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let extent = map.recipe.half_extent.max(1.0);
-    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, 640);
+    let size = ((extent * 2.0 * MAP_RES) as usize).clamp(4, if map.war.is_some() { 1200 } else { 640 });
     let pixels_per_meter = size as f32 / (extent * 2.0);
     let mut pixels = vec![0u8; size * size * 4];
     // Ground cut out of cliffs: what is open is drawn, and the water round it.
@@ -665,6 +666,42 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
                 };
                 let i = (v * size + u) * 4;
                 pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+    }
+    // Open country: the lie of the land (slopes shaded, lit from the north-west), the river and
+    // the roads.
+    if map.land.is_none() && (map.war.is_some() || !map.paving.is_empty()) {
+        for v in 0..size {
+            for u in 0..size {
+                let (x, z) = ((u as f32 + 0.5) / pixels_per_meter - extent, (v as f32 + 0.5) / pixels_per_meter - extent);
+                let y = map.height(x, z);
+                let color = if y < map.water {
+                    [30, 74, 98, 235]
+                } else {
+                    let slope = (y - map.height(x - 1.5, z - 1.5)).clamp(-1.6, 1.6) * 16.0;
+                    let high = (y * 1.1).clamp(-6.0, 34.0);
+                    let c = |base: f32| (base + slope + high).clamp(10.0, 200.0) as u8;
+                    [c(50.0), c(62.0), c(50.0), 235]
+                };
+                let i = (v * size + u) * 4;
+                pixels[i..i + 4].copy_from_slice(&color);
+            }
+        }
+        for (paint, corners) in &map.paving {
+            let color = if matches!(paint, Paint::Dark | Paint::Slate | Paint::Concrete) { [122, 122, 116, 245] } else { [134, 118, 86, 245] };
+            let [a, b, c] = corners.map(|p| (p.xz() + extent) * pixels_per_meter);
+            let (low, high) = (a.min(b).min(c).floor().max(Vec2::ZERO), a.max(b).max(c).ceil().min(Vec2::splat(size as f32)));
+            let side = |p: Vec2, q: Vec2, r: Vec2| (q - p).perp_dot(r - p);
+            for v in low.y as usize..high.y as usize {
+                for u in low.x as usize..high.x as usize {
+                    let p = Vec2::new(u as f32 + 0.5, v as f32 + 0.5);
+                    let (d, e, f) = (side(a, b, p), side(b, c, p), side(c, a, p));
+                    if (d >= -0.5 && e >= -0.5 && f >= -0.5) || (d <= 0.5 && e <= 0.5 && f <= 0.5) {
+                        let i = (v * size + u) * 4;
+                        pixels[i..i + 4].copy_from_slice(&color);
+                    }
+                }
             }
         }
     }
@@ -713,7 +750,8 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
         }
     }
     for prop in &map.props {
-        if let Some(half) = prop.solid_half() {
+        // Tree trunks and posts would only speckle a map this large.
+        if let Some(half) = prop.solid_half().filter(|h| map.war.is_none() || h.x.max(h.z) > 0.7) {
             layers[if half.y * 2.0 > 1.6 { 2 } else { 1 }].push((prop.pos.x - half.x, prop.pos.z - half.z, prop.pos.x + half.x, prop.pos.z + half.z));
         }
     }
@@ -728,7 +766,7 @@ fn bake_minimap(map: &oz_core::worldgen::World) -> (Image, f32) {
     }
     // Points of interest: team bases and the ladders up to the roofs.
     for (team, color) in [(0usize, [64u8, 204, 209, 255]), (1, [242, 133, 107, 255])] {
-        for p in &map.team_spawns[team] {
+        for p in map.team_spawns[team].iter().filter(|_| map.war.is_none()) {
             fill(p.x - 1.2, p.y - 1.2, p.x + 1.2, p.y + 1.2, color);
         }
     }
@@ -754,12 +792,12 @@ mod radar_tests {
         let mut settings = Settings::default();
         let yaw_west = std::f32::consts::FRAC_PI_2;
         let west = Vec2::new(-10.0, 0.0);
-        let north_up = RadarLayout::new(&settings, yaw_west);
+        let north_up = RadarLayout::new(&settings, yaw_west, false);
         assert_eq!(north_up.project(west), Vec2::new(-10.0 * north_up.pixels_per_meter(), 0.0));
 
         settings.minimap_zoom = 2;
         settings.minimap_heading = true;
-        let heading_up = RadarLayout::new(&settings, yaw_west);
+        let heading_up = RadarLayout::new(&settings, yaw_west, false);
         assert_eq!(heading_up.range, north_up.range * 0.5);
         let ahead = heading_up.project(west);
         assert!(ahead.x.abs() < 0.0001);
@@ -784,7 +822,7 @@ fn minimap(
     let target = subject.0.or_else(|| spectate.enabled.then_some(spectate.target).flatten());
     let pick = target.and_then(|entity| players.get(entity).ok()).or_else(|| players.iter().find(|(.., local)| *local));
     let Some((me, input, player, _)) = pick else { return };
-    let radar = RadarLayout::new(&settings, input.yaw);
+    let radar = RadarLayout::new(&settings, input.yaw, map.war.is_some());
     if let Ok(mut frame) = frames.single_mut() {
         crate::hud::set(&mut frame.width, Val::Px(radar.size));
         crate::hud::set(&mut frame.height, Val::Px(radar.size));
