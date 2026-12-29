@@ -12,6 +12,7 @@ license = "MIT"
 oz_core = { path = "crates/oz_core" }
 oz_net = { path = "crates/oz_net" }
 oz_input = { path = "crates/oz_input" }
+oz_rack = { path = "crates/oz_rack" }
 oz_sim = { path = "crates/oz_sim" }
 oz_client = { path = "crates/oz_client" }
 glam = { version = "0.29", features = ["serde"] }

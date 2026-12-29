@@ -30,6 +30,7 @@ pub mod model;
 pub mod noise;
 pub mod rng;
 pub mod sights;
+pub mod strokes;
 pub mod synth;
 pub mod particles;
 pub mod texture;

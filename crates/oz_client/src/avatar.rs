@@ -19,9 +19,9 @@ use oz_sim::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 pub const HIP: f32 = 0.92;
-const THIGH: f32 = 0.42;
-const NECK: f32 = 0.56;
-const SHOULDER: f32 = 0.44;
+pub const THIGH: f32 = 0.42;
+pub const NECK: f32 = 0.56;
+pub const SHOULDER: f32 = 0.44;
 /// Where the gun's grip sits relative to the shoulder line.
 const GRIP: Vec3 = Vec3::new(0.1, -0.12, -0.36);
 /// Where a rocket tube's grip sits: raised so the tube lies on top of the shoulder.
@@ -206,7 +206,7 @@ fn eye(paint: Paint, x: f32, y: f32) -> BlockModel {
 }
 
 /// The face layer drawn on the TV screen, in neck-pivot space.
-fn face_model(expression: usize) -> BlockModel {
+pub fn face_model(expression: usize) -> BlockModel {
     let z = -0.15;
     let pixel = |m: BlockModel, paint: Paint, x: f32, y: f32, w: f32, h: f32| m.cube(paint, [x, y, z], [w, h, 0.008]);
     let smile_mouth = |m: BlockModel, paint: Paint| {
@@ -291,7 +291,8 @@ pub fn team_light(team: u8) -> Paint {
     }
 }
 
-fn head_model(team: Paint, light: Paint) -> BlockModel {
+/// (The parts are public: other games on the framework have the same robots, with arms of their own.)
+pub fn head_model(team: Paint, light: Paint) -> BlockModel {
     BlockModel::new()
         .cylinder(Paint::Steel, [0.0, 0.02, 0.0], [0.09, 0.06, 0.09])
         // The set: casing, bezel, screen, and a deeper back.
@@ -317,7 +318,7 @@ fn head_model(team: Paint, light: Paint) -> BlockModel {
         .shard(light, [0.0, 0.66, 0.0], [0.035, 0.045, 0.035])
 }
 
-fn torso_model(team: Paint, light: Paint) -> BlockModel {
+pub fn torso_model(team: Paint, light: Paint) -> BlockModel {
     BlockModel::new()
         .cube(Paint::Dark, [0.0, 0.04, 0.0], [0.34, 0.14, 0.22])
         .cube(team, [0.0, 0.3, 0.0], [0.46, 0.44, 0.28])
@@ -340,11 +341,11 @@ fn arm_model(team: Paint, light: Paint, right: bool) -> BlockModel {
     BlockModel::new().segment(team, shoulder, elbow, 0.1).segment(Paint::Dark, elbow, hand, 0.085).shard(light, elbow, [0.07, 0.07, 0.07]).cube(Paint::Dark, hand, [0.09, 0.09, 0.09])
 }
 
-fn thigh_model(team: Paint) -> BlockModel {
+pub fn thigh_model(team: Paint) -> BlockModel {
     BlockModel::new().cube(team, [0.0, -THIGH * 0.5, 0.0], [0.16, THIGH, 0.18]).cube(Paint::Steel, [0.0, -THIGH + 0.02, -0.095], [0.13, 0.1, 0.03])
 }
 
-fn shin_model(light: Paint) -> BlockModel {
+pub fn shin_model(light: Paint) -> BlockModel {
     BlockModel::new().cube(Paint::Dark, [0.0, -0.2, 0.0], [0.14, 0.4, 0.16]).cube(light, [0.0, -0.2, -0.081], [0.05, 0.22, 0.006]).cube(Paint::Steel, [0.0, -0.44, -0.05], [0.17, 0.08, 0.29])
 }
 

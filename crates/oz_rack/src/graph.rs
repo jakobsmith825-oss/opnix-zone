@@ -1,0 +1,610 @@
+//! A patch and what plays it.
+//!
+//! [`Patch`] lives where the studio is edited. It builds modules, works out in which order they
+//! run and hands everything to the [`Engine`] as [`Cmd`]s. The engine lives on the sound thread:
+//! it takes commands, never allocates, and gives back what it no longer needs so it can be freed
+//! elsewhere.
+
+use crate::{
+    BLOCK, Buf, MEM, SCREEN,
+    def::{Beat, Def, Form, Io, Make, Note, Run},
+    dsp::{Noise, One, Svf, glide, pole, soft, svf_g},
+    modules,
+    reel::Reel,
+    space::{Ears, Ring, Room, Stand, Voice},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+/// Modules in a studio at most.
+pub const SLOTS: usize = 1024;
+const NOTES: usize = 32;
+/// The most jacks a module may have either way (cables are flagged in 64 bits).
+pub const JACKS: usize = 48;
+const LEDS: usize = 40;
+
+/// A module as it runs.
+pub struct Node {
+    run: Run,
+    outs: Vec<Buf>,
+    goal: Vec<f32>,
+    now: Vec<f32>,
+    smooth: Vec<bool>,
+    leds: Vec<f32>,
+    mem: [f64; MEM],
+    screen: [f32; SCREEN],
+    notes: Vec<Note>,
+    /// What each input last was and how far it is from what is plugged in now: a cable pulled
+    /// or pushed in never clicks.
+    last: Vec<f32>,
+    fix: Vec<f32>,
+    from: Vec<Option<(u16, u16)>>,
+    air: Buf,
+    phones: [Buf; 2],
+    voice: Option<Voice>,
+    quiet: u32,
+    stand: Stand,
+    near: [f32; 2],
+}
+
+/// The order modules run in and what each input reads.
+#[derive(Default)]
+pub struct Plan(Vec<(u16, Vec<Option<(u16, u16)>>)>);
+
+/// Sends what a master recorder is given somewhere (a file being written).
+pub type Tap = Box<dyn FnMut(f32, f32) + Send>;
+
+pub enum Cmd {
+    Node { slot: usize, node: Box<Node> },
+    /// Hands back a module that was taken out.
+    Clear(usize),
+    Plan(Plan),
+    Param { slot: usize, index: usize, value: f32 },
+    Note { slot: usize, note: Note },
+    Stand { slot: usize, stand: Stand },
+    Near { slot: usize, near: [f32; 2] },
+    Mem { slot: usize, mem: Box<[f64; MEM]> },
+    Ears(Ears),
+    Room(Room),
+    /// Which headphone station this player is plugged into.
+    Phones(Option<usize>),
+    Play { playing: bool, bpm: f32, beat: Option<f64> },
+    Volume(f32),
+    Shot { sound: Arc<[f32]>, at: Option<[f32; 3]>, gain: f32 },
+    /// Rain, wind, waves, night, city, hum: how much of each there is outside.
+    Outside([f32; 6]),
+    Tap { slot: usize, tap: Option<Tap> },
+}
+
+/// What the engine is done with, for somebody else to free.
+pub enum Trash {
+    Node(#[allow(dead_code)] Box<Node>),
+    Plan(#[allow(dead_code)] Plan),
+    Mem(#[allow(dead_code)] Box<[f64; MEM]>),
+    Tap(#[allow(dead_code)] Tap),
+    Shot(#[allow(dead_code)] Arc<[f32]>),
+}
+
+/// What can be seen of a running module.
+#[derive(Clone)]
+pub struct Look {
+    pub leds: [f32; LEDS],
+    pub outs: [f32; 24],
+    pub screen: [f32; SCREEN],
+    pub mem: [f64; MEM],
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { leds: [0.0; LEDS], outs: [0.0; 24], screen: [0.0; SCREEN], mem: [0.0; MEM] }
+    }
+}
+
+#[derive(Default)]
+pub struct View {
+    pub looks: Vec<Look>,
+    pub beat: f64,
+    /// How loud it is at the ears, left and right.
+    pub level: [f32; 2],
+}
+
+struct Playing {
+    sound: Arc<[f32]>,
+    pos: usize,
+    at: Option<[f32; 3]>,
+    gain: f32,
+}
+
+pub struct Engine {
+    sr: f32,
+    nodes: Vec<Option<Box<Node>>>,
+    plan: Plan,
+    ins: Vec<Buf>,
+    beat: Beat,
+    ears: Ears,
+    room: Room,
+    ring: Ring,
+    phones: Option<usize>,
+    /// 0 hearing the room, 1 in headphones.
+    worn: f32,
+    volume: f32,
+    vol: f32,
+    limit: f32,
+    muffle: [One; 2],
+    ghost: [f32; 2],
+    shots: Vec<Playing>,
+    outside: Outside,
+    tap: Option<(usize, Tap)>,
+    out: [Buf; 2],
+    used: usize,
+    blocks: u32,
+    level: [f32; 2],
+    pub view: Arc<Mutex<View>>,
+}
+
+impl Engine {
+    pub fn new(sr: f32) -> Self {
+        let view = View { looks: vec![Look::default(); SLOTS], ..Default::default() };
+        Self {
+            sr,
+            nodes: (0..SLOTS).map(|_| None).collect(),
+            plan: Plan::default(),
+            ins: vec![[0.0; BLOCK]; JACKS],
+            beat: Beat { bpm: 120.0, per_frame: 2.0 / sr as f64, ..Default::default() },
+            ears: Ears::default(),
+            room: Room::default(),
+            ring: Ring::new(sr),
+            phones: None,
+            worn: 0.0,
+            volume: 0.8,
+            vol: 0.0,
+            limit: 1.0,
+            muffle: [One(0.0); 2],
+            ghost: [0.0; 2],
+            shots: Vec::with_capacity(24),
+            outside: Outside::new(),
+            tap: None,
+            out: [[0.0; BLOCK]; 2],
+            used: BLOCK,
+            blocks: 0,
+            level: [0.0; 2],
+            view: Arc::new(Mutex::new(view)),
+        }
+    }
+
+    pub fn apply(&mut self, cmd: Cmd) -> Option<Trash> {
+        match cmd {
+            Cmd::Node { slot, node } => return self.nodes.get_mut(slot)?.replace(node).map(Trash::Node),
+            Cmd::Clear(slot) => return self.nodes.get_mut(slot)?.take().map(Trash::Node),
+            Cmd::Plan(plan) => {
+                for (slot, from) in &plan.0 {
+                    if let Some(Some(node)) = self.nodes.get_mut(*slot as usize) {
+                        for (n, src) in from.iter().enumerate() {
+                            if node.from[n] != *src {
+                                node.from[n] = *src;
+                                // Marked: the gap is measured when the next block comes in.
+                                node.fix[n] = f32::NAN;
+                            }
+                        }
+                    }
+                }
+                return Some(Trash::Plan(std::mem::replace(&mut self.plan, plan)));
+            }
+            Cmd::Param { slot, index, value } => {
+                let node = self.nodes.get_mut(slot)?.as_mut()?;
+                if value.is_finite() && index < node.goal.len() {
+                    node.goal[index] = value;
+                    if !node.smooth[index] {
+                        node.now[index] = value;
+                    }
+                }
+            }
+            Cmd::Note { slot, note } => {
+                let node = self.nodes.get_mut(slot)?.as_mut()?;
+                if node.notes.len() < NOTES {
+                    node.notes.push(note);
+                }
+            }
+            Cmd::Stand { slot, stand } => self.nodes.get_mut(slot)?.as_mut()?.stand = stand,
+            Cmd::Near { slot, near } => self.nodes.get_mut(slot)?.as_mut()?.near = near,
+            Cmd::Mem { slot, mem } => {
+                if let Some(Some(node)) = self.nodes.get_mut(slot) {
+                    node.mem = *mem;
+                }
+                return Some(Trash::Mem(mem));
+            }
+            Cmd::Ears(ears) => self.ears = ears,
+            Cmd::Room(room) => self.room = room,
+            Cmd::Phones(slot) => self.phones = slot,
+            Cmd::Play { playing, bpm, beat } => {
+                let bpm = bpm.clamp(20.0, 400.0);
+                self.beat.playing = playing;
+                self.beat.bpm = bpm;
+                self.beat.per_frame = bpm as f64 / 60.0 / self.sr as f64;
+                if let Some(beat) = beat {
+                    self.beat.beat = beat;
+                }
+            }
+            Cmd::Volume(v) => self.volume = v.clamp(0.0, 1.5),
+            Cmd::Shot { sound, at, gain } => {
+                if self.shots.len() == self.shots.capacity() {
+                    return Some(Trash::Shot(sound));
+                }
+                self.shots.push(Playing { sound, pos: 0, at, gain });
+            }
+            Cmd::Outside(levels) => self.outside.goal = levels,
+            Cmd::Tap { slot, tap } => {
+                let old = self.tap.take();
+                self.tap = tap.map(|t| (slot, t));
+                return old.map(|t| Trash::Tap(t.1));
+            }
+        }
+        None
+    }
+
+    /// Fills interleaved stereo. `trash` takes sounds that ended.
+    pub fn render(&mut self, out: &mut [f32], mut trash: impl FnMut(Trash)) {
+        for frame in out.as_chunks_mut::<2>().0 {
+            if self.used == BLOCK {
+                self.block(&mut trash);
+                self.used = 0;
+            }
+            frame[0] = self.out[0][self.used];
+            frame[1] = self.out[1][self.used];
+            self.used += 1;
+        }
+    }
+
+    fn block(&mut self, trash: &mut impl FnMut(Trash)) {
+        let mut air = [[0.0; BLOCK]; 2];
+        let mut send = [0.0; BLOCK];
+        let mut phones = [[0.0; BLOCK]; 2];
+        let knob = glide(0.006, self.sr / BLOCK as f32);
+        let fade = 1.0 - glide(0.0025, self.sr);
+        for (slot, from) in &self.plan.0 {
+            // (Taken out so the others can be read while it runs.)
+            let Some(mut node) = self.nodes.get_mut(*slot as usize).and_then(Option::take) else { continue };
+            let mut plugged = 0u64;
+            for (n, src) in from.iter().enumerate() {
+                let input = &mut self.ins[n];
+                *input = [0.0; BLOCK];
+                if let Some((s, port)) = src {
+                    plugged |= 1 << n;
+                    let other = if s == slot { Some(&node) } else { self.nodes[*s as usize].as_ref() };
+                    if let Some(buf) = other.and_then(|o| o.outs.get(*port as usize)) {
+                        *input = *buf;
+                    }
+                }
+                let fix = &mut node.fix[n];
+                if fix.is_nan() {
+                    *fix = node.last[n] - input[0];
+                }
+                if *fix != 0.0 {
+                    for v in input.iter_mut() {
+                        *v += *fix;
+                        *fix *= fade;
+                    }
+                    if fix.abs() < 1e-4 {
+                        *fix = 0.0;
+                    }
+                }
+                node.last[n] = input[BLOCK - 1];
+            }
+            for (now, goal) in node.now.iter_mut().zip(&node.goal) {
+                *now += (goal - *now) * knob;
+                if (goal - *now).abs() < 1e-5 {
+                    *now = *goal;
+                }
+            }
+            let n = &mut *node;
+            n.air = [0.0; BLOCK];
+            let mut io = Io {
+                sr: self.sr,
+                ins: &self.ins[..from.len()],
+                plugged,
+                outs: &mut n.outs,
+                p: &n.now,
+                leds: &mut n.leds,
+                mem: &mut n.mem,
+                screen: &mut n.screen,
+                beat: self.beat,
+                notes: &n.notes,
+                air: &mut n.air,
+                phones: &mut n.phones,
+                near: n.near,
+            };
+            (n.run)(&mut io);
+            n.notes.clear();
+            for v in n.outs.iter_mut().flatten().chain(n.air.iter_mut()) {
+                // The power rails; and nothing that is not a number ever gets further.
+                *v = if v.is_finite() { v.clamp(-12.0, 12.0) } else { 0.0 };
+            }
+            if let Some(voice) = &mut n.voice {
+                let loud = n.air.iter().any(|v| v.abs() > 1e-5);
+                n.quiet = if loud { 0 } else { n.quiet.saturating_add(1) };
+                if n.quiet < (0.35 * self.sr) as u32 / BLOCK as u32 {
+                    voice.run(&n.air, &n.stand, &self.ears, &self.room, self.sr, &mut air, &mut send);
+                }
+            }
+            if self.phones == Some(*slot as usize) {
+                phones = n.phones;
+            }
+            if let Some((_, tap)) = self.tap.as_mut().filter(|t| t.0 == *slot as usize) {
+                for s in 0..BLOCK {
+                    tap(n.outs[0][s] * 0.2, n.outs.get(1).map_or(n.outs[0][s], |r| r[s]) * 0.2);
+                }
+            }
+            self.nodes[*slot as usize] = Some(node);
+        }
+        let inside = self.room.holds(self.ears.at);
+        self.ring.run(&send, &self.room, inside, &mut air);
+        for shot in &mut self.shots {
+            let (l, r) = shot.at.map_or((1.0, 1.0), |at| {
+                let v = [at[0] - self.ears.at[0], at[1] - self.ears.at[1], at[2] - self.ears.at[2]];
+                let far = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(0.3);
+                let side = (v[0] * self.ears.right[0] + v[2] * self.ears.right[2]) / far;
+                let g = 1.0 / (0.6 + far * 0.6);
+                (g * (0.65 - 0.35 * side), g * (0.65 + 0.35 * side))
+            });
+            for s in 0..BLOCK {
+                let v = shot.sound.get(shot.pos + s).copied().unwrap_or(0.0) * shot.gain;
+                air[0][s] += v * l;
+                air[1][s] += v * r;
+            }
+            shot.pos += BLOCK;
+        }
+        while let Some(done) = self.shots.iter().position(|s| s.pos >= s.sound.len()) {
+            trash(Trash::Shot(self.shots.swap_remove(done).sound));
+        }
+        self.outside.run(self.sr, inside, &mut air);
+
+        let wear = glide(0.05, self.sr);
+        let vol = glide(0.03, self.sr);
+        let k = pole(420.0, self.sr);
+        let want = if self.phones.is_some() { 1.0 } else { 0.0 };
+        for s in 0..BLOCK {
+            self.worn += (want - self.worn) * wear;
+            self.vol += (self.volume - self.vol) * vol;
+            let mut both = [0.0; 2];
+            for ear in 0..2 {
+                // In headphones the room is far away and dull.
+                let room = air[ear][s];
+                let leak = self.muffle[ear].lp(room, k) * 0.14;
+                both[ear] = (room * (1.0 - self.worn) + (leak + phones[ear][s]) * self.worn) * self.vol + self.ghost[ear];
+                self.ghost[ear] *= 0.997;
+            }
+            // Turned down in an instant when it is too much, and back up over a third of a second.
+            let peak = both[0].abs().max(both[1].abs()) * self.limit;
+            if peak > 0.89 {
+                self.limit *= (0.89 / peak).max(0.98);
+            } else {
+                self.limit += (1.0 - self.limit) * 0.00006;
+            }
+            for ear in 0..2 {
+                let v = both[ear] * self.limit;
+                let v = if v.is_finite() { soft_top(v) } else { 0.0 };
+                self.out[ear][s] = v;
+                self.level[ear] = v.abs().max(self.level[ear] * 0.9998);
+            }
+        }
+        if self.beat.playing {
+            self.beat.beat += self.beat.per_frame * BLOCK as f64;
+        }
+        self.blocks = self.blocks.wrapping_add(1);
+        // About a hundred looks a second, and only when nobody else is looking.
+        if self.blocks.is_multiple_of(((self.sr / BLOCK as f32 / 100.0) as u32).max(1))
+            && let Ok(mut view) = self.view.try_lock()
+        {
+            for (slot, _) in &self.plan.0 {
+                if let (Some(node), Some(look)) = (&self.nodes[*slot as usize], view.looks.get_mut(*slot as usize)) {
+                    for (a, b) in look.leds.iter_mut().zip(&node.leds) {
+                        *a = *b;
+                    }
+                    for (a, b) in look.outs.iter_mut().zip(&node.outs) {
+                        *a = b.iter().fold(*a * 0.9, |m, v| m.max(v.abs()));
+                    }
+                    look.screen = node.screen;
+                    look.mem = node.mem;
+                }
+            }
+            view.beat = self.beat.beat;
+            view.level = self.level;
+        }
+    }
+}
+
+/// Untouched up to -3 dB or so, then rounded so it never goes over.
+fn soft_top(v: f32) -> f32 {
+    let a = v.abs();
+    if a < 0.7 { v } else { v.signum() * (0.7 + 0.3 * soft((a - 0.7) / 0.3)) }
+}
+
+/// The world beyond the window.
+struct Outside {
+    goal: [f32; 6],
+    now: [f32; 6],
+    noise: [Noise; 2],
+    bands: [[Svf; 4]; 2],
+    slow: f32,
+    open: f32,
+    shut: [One; 2],
+    drops: [f32; 2],
+    chirp: f32,
+}
+
+impl Outside {
+    fn new() -> Self {
+        Self { goal: [0.0; 6], now: [0.0; 6], noise: [Noise::new(71), Noise::new(913)], bands: Default::default(), slow: 0.0, open: 0.0, shut: [One(0.0); 2], drops: [0.0; 2], chirp: 0.0 }
+    }
+    fn run(&mut self, sr: f32, inside: bool, out: &mut [Buf; 2]) {
+        for (now, goal) in self.now.iter_mut().zip(self.goal) {
+            *now += (goal - *now) * 0.001;
+        }
+        if self.now.iter().all(|v| *v < 1e-4) {
+            return;
+        }
+        let [rain, wind, waves, night, city, hum] = self.now;
+        self.slow += BLOCK as f32 / sr;
+        let t = self.slow;
+        let gust = 0.55 + 0.3 * (t * 0.37).sin() + 0.15 * (t * 1.13).sin();
+        let swell = (0.5 + 0.5 * (t * 0.62).sin()).powi(3);
+        self.open += (if inside { 0.0 } else { 1.0 } - self.open) * 0.002;
+        let k = pole(500.0 + 9000.0 * self.open, sr);
+        let level = 0.35 + 0.65 * self.open;
+        let g = [svf_g(260.0 + 320.0 * gust, sr), svf_g(420.0 + 900.0 * swell, sr), svf_g(110.0, sr), svf_g(3000.0, sr)];
+        for ear in 0..2 {
+            for s in 0..BLOCK {
+                let n = self.noise[ear].next();
+                let b = &mut self.bands[ear];
+                let mut v = b[0].run(n, g[0], 0.6).bp * wind * gust * 0.08;
+                v += b[1].run(n, g[1], 1.2).lp * waves * (0.05 + 0.2 * swell);
+                v += b[2].run(n, g[2], 0.9).lp * city * 0.22;
+                if self.noise[ear].unit() > 0.9994 {
+                    self.drops[ear] = 1.0;
+                }
+                self.drops[ear] *= 0.985;
+                v += (b[3].run(n, g[3], 1.4).bp * 0.05 + n * self.drops[ear] * 0.07) * rain;
+                let time = t + s as f32 / sr;
+                // Crickets: two of them, one each side, taking turns.
+                let song = ((time * (3.1 + ear as f32 * 0.4)).fract() < 0.22) as u8 as f32 * (time * 27.0 * std::f32::consts::TAU).sin().max(0.0);
+                self.chirp += (song - self.chirp) * 0.01;
+                v += (time * (4100.0 + 330.0 * ear as f32) * std::f32::consts::TAU).sin() * self.chirp * night * 0.012;
+                v += ((time * 55.0 * std::f32::consts::TAU).sin() + 0.4 * (time * 82.6 * std::f32::consts::TAU).sin()) * hum * 0.018;
+                out[ear][s] += self.shut[ear].lp(v, k) * level;
+            }
+        }
+    }
+}
+
+// ---- Editing -------------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Held {
+    slot: usize,
+    def: usize,
+    ins: usize,
+    outs: usize,
+    reel: Option<Arc<Reel>>,
+}
+
+/// The patch as it is edited. Things are known by the studio's own numbers.
+pub struct Patch {
+    pub sr: f32,
+    held: BTreeMap<u32, Held>,
+    /// What each input is plugged into.
+    cables: BTreeMap<(u32, u8), (u32, u8)>,
+    free: Vec<usize>,
+}
+
+impl Patch {
+    pub fn new(sr: f32) -> Self {
+        Self { sr, held: BTreeMap::new(), cables: BTreeMap::new(), free: (0..SLOTS).rev().collect() }
+    }
+
+    /// Builds a module. `None` when the studio is full or it is already there.
+    pub fn add(&mut self, id: u32, def: usize, params: &[f32]) -> Option<Cmd> {
+        if self.held.contains_key(&id) {
+            return None;
+        }
+        let d: &Def = modules::all().get(def)?;
+        let slot = self.free.pop()?;
+        let counts = d.counts();
+        let reel = d.reel.map(|(tracks, seconds)| Arc::new(Reel::new(tracks, seconds, self.sr)));
+        let run = (d.make)(&Make { sr: self.sr, seed: id as u64 * 7919 + 17, reel: reel.clone() });
+        let start: Vec<f32> = counts.params.iter().enumerate().map(|(n, p)| params.get(n).copied().filter(|v| v.is_finite()).unwrap_or(p.def).clamp(p.min, p.max)).collect();
+        let node = Node {
+            run,
+            outs: vec![[0.0; BLOCK]; counts.outs.len()],
+            goal: start.clone(),
+            now: start,
+            smooth: counts.params.iter().map(|p| p.smooth && p.unit != "st").collect(),
+            leds: vec![0.0; counts.leds.len()],
+            mem: [0.0; MEM],
+            screen: [0.0; SCREEN],
+            notes: Vec::with_capacity(NOTES),
+            last: vec![0.0; counts.ins.len()],
+            fix: vec![0.0; counts.ins.len()],
+            from: vec![None; counts.ins.len()],
+            air: [0.0; BLOCK],
+            phones: [[0.0; BLOCK]; 2],
+            voice: matches!(d.form, Form::Deck { .. }).then(|| Voice::new(self.sr)),
+            quiet: u32::MAX,
+            stand: Stand::default(),
+            near: [9.0, 1.0],
+        };
+        self.held.insert(id, Held { slot, def, ins: counts.ins.len(), outs: counts.outs.len(), reel });
+        Some(Cmd::Node { slot, node: Box::new(node) })
+    }
+
+    /// Takes a module out with every cable it had. Send [`Patch::plan`] first, then this.
+    pub fn remove(&mut self, id: u32) -> Option<Cmd> {
+        let held = self.held.remove(&id)?;
+        self.cables.retain(|to, from| to.0 != id && from.0 != id);
+        // (Used again last, so what still sounds from it is not cut off by a newcomer.)
+        self.free.insert(0, held.slot);
+        Some(Cmd::Clear(held.slot))
+    }
+
+    pub fn plug(&mut self, from: (u32, u8), to: (u32, u8)) -> bool {
+        let good = self.held.get(&from.0).is_some_and(|h| (from.1 as usize) < h.outs) && self.held.get(&to.0).is_some_and(|h| (to.1 as usize) < h.ins);
+        if good {
+            self.cables.insert(to, from);
+        }
+        good
+    }
+
+    pub fn unplug(&mut self, to: (u32, u8)) -> bool {
+        self.cables.remove(&to).is_some()
+    }
+
+    pub fn slot(&self, id: u32) -> Option<usize> {
+        self.held.get(&id).map(|h| h.slot)
+    }
+    pub fn def(&self, id: u32) -> Option<&'static Def> {
+        self.held.get(&id).and_then(|h| modules::all().get(h.def))
+    }
+    pub fn reel(&self, id: u32) -> Option<&Arc<Reel>> {
+        self.held.get(&id)?.reel.as_ref()
+    }
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.held.keys().copied()
+    }
+
+    /// Every module after the ones it listens to; where cables go in a circle, one of them is a
+    /// block late.
+    pub fn plan(&self) -> Cmd {
+        let mut done: BTreeMap<u32, bool> = BTreeMap::new();
+        let mut order = Vec::new();
+        for start in self.held.keys() {
+            let mut stack = vec![(*start, false)];
+            while let Some((id, leaving)) = stack.pop() {
+                if leaving {
+                    done.insert(id, true);
+                    order.push(id);
+                    continue;
+                }
+                if done.contains_key(&id) {
+                    continue;
+                }
+                done.insert(id, false);
+                stack.push((id, true));
+                for (_, from) in self.cables.range((id, 0)..=(id, u8::MAX)) {
+                    if !done.contains_key(&from.0) {
+                        stack.push((from.0, false));
+                    }
+                }
+            }
+        }
+        let list = order
+            .into_iter()
+            .map(|id| {
+                let held = &self.held[&id];
+                let from = (0..held.ins as u8).map(|n| self.cables.get(&(id, n)).map(|(s, port)| (self.held[s].slot as u16, *port as u16))).collect();
+                (held.slot as u16, from)
+            })
+            .collect();
+        Cmd::Plan(Plan(list))
+    }
+}

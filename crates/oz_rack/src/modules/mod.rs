@@ -1,0 +1,54 @@
+//! Every module there is. Adding one is one entry in the file of its kind: its panel, jacks,
+//! lights, help and place in the catalogue all come from it.
+
+mod drums;
+mod filters;
+mod fx;
+mod gear;
+mod keys;
+mod modulation;
+mod seq;
+mod sources;
+mod tools;
+
+use crate::def::Def;
+use std::sync::OnceLock;
+
+/// The whole catalogue, in the order it is shown.
+pub fn all() -> &'static [Def] {
+    static ALL: OnceLock<Vec<Def>> = OnceLock::new();
+    ALL.get_or_init(|| [sources::all(), drums::all(), filters::all(), modulation::all(), seq::all(), tools::all(), fx::all(), keys::all(), gear::all()].into_iter().flatten().collect())
+}
+
+pub fn find(key: &str) -> Option<usize> {
+    all().iter().position(|d| d.key == key)
+}
+
+/// What nearly every module file wants.
+mod kit {
+    pub use crate::{BLOCK, GATE, def::*, dsp::*};
+    pub use Group::*;
+    pub const PI: f32 = std::f32::consts::PI;
+
+    pub const fn led(name: &'static str, tint: Tint) -> Ctl {
+        Ctl::Led(name, tint)
+    }
+    pub const fn inp(name: &'static str) -> Ctl {
+        Ctl::In(name)
+    }
+    pub const fn out(name: &'static str) -> Ctl {
+        Ctl::Out(name)
+    }
+    pub const fn push(name: &'static str) -> Ctl {
+        Ctl::Button { name }
+    }
+    pub const fn tog(name: &'static str, def: bool) -> Ctl {
+        Ctl::Toggle { name, def }
+    }
+    pub const fn steps(name: &'static str, n: u8) -> Ctl {
+        Ctl::Steps { name, n }
+    }
+    pub const WAVE: Ctl = Ctl::Screen(Show::Wave);
+    pub const BARS: Ctl = Ctl::Screen(Show::Bars);
+    pub const DOTS: Ctl = Ctl::Screen(Show::Dots);
+}

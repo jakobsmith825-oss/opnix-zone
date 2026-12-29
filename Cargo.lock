@@ -2986,6 +2986,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nightpatch"
+version = "0.1.0"
+dependencies = [
+ "oz_rack",
+]
+
+[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3490,6 +3497,10 @@ dependencies = [
  "serde",
  "ureq",
 ]
+
+[[package]]
+name = "oz_rack"
+version = "0.1.0"
 
 [[package]]
 name = "oz_sim"
