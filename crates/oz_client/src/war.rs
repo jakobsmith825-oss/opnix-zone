@@ -8,6 +8,7 @@ pub(crate) mod board;
 mod chute;
 pub mod machines;
 pub mod menu;
+mod ruts;
 pub mod models;
 
 use crate::{
@@ -139,7 +140,8 @@ impl Plugin for WarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Riding>()
             .init_resource::<Garage>()
-            .add_systems(OnEnter(MatchPhase::Active), |mut riding: ResMut<Riding>| *riding = Riding::default())
+            .init_resource::<ruts::Ruts>()
+            .add_systems(OnEnter(MatchPhase::Active), (ruts::setup, |mut riding: ResMut<Riding>| *riding = Riding::default()))
             .add_systems(
                 Update,
                 (use_vehicles, raise_works)
@@ -152,7 +154,7 @@ impl Plugin for WarPlugin {
                     .run_if(oz_sim::war::battle),
             )
             .add_systems(Update, reloading.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
-            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look, chute::fly).chain().in_set(ClientSet::Present).after(crate::killcam::Rewind).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
+            .add_systems(Update, (dress_vehicles, move_parts, dress_works, ghost_look, chute::fly, ruts::press).chain().in_set(ClientSet::Present).after(crate::killcam::Rewind).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle))
             .add_plugins((hud::WarHudPlugin, menu::WarMenuPlugin));
     }
 }
@@ -440,7 +442,13 @@ pub struct Machine {
     dust: f32,
     smoke: f32,
     puff: f32,
+    /// What it had left last time, and how long ago its turret blew off.
+    hp: f32,
+    popped: f32,
 }
+
+/// Seconds a turret is in the air when the shells under it go up.
+const POP: f32 = 2.5;
 
 /// Puts a vehicle together under `entity`.
 #[allow(clippy::too_many_arguments)]
@@ -481,11 +489,12 @@ pub fn assemble(commands: &mut Commands, art: &Art, surfaces: &Surfaces, meshes:
         commands.entity(e).insert(shown);
         moving.push(Moving { entity: e, role: p.role, on: p.on, at: p.at, rot: p.rot, way: 0.0 });
     }
-    Machine { look: (team, burnt), root, moving, rolled: [0.0; 2], steer: 0.0, recoil: 0.0, shots: 0, roof_recoil: 0.0, roof_shots: 0, loaded: 1.0, yaw: 0.0, speed: 0.0, spin: [0.0; 2], hang: 1.0, fold: 0.0, wash: 0.0, squat: default(), lean: default(), whip: default(), seats: [EMPTY; oz_sim::war::vehicle::SEATS], hatch: [0.0; oz_sim::war::vehicle::SEATS], side: [-1.0; oz_sim::war::vehicle::SEATS], braking: 0.0, dust: 0.0, smoke: 0.0, puff: 0.0 }
+    Machine { look: (team, burnt), root, moving, rolled: [0.0; 2], steer: 0.0, recoil: 0.0, shots: 0, roof_recoil: 0.0, roof_shots: 0, loaded: 1.0, yaw: 0.0, speed: 0.0, spin: [0.0; 2], hang: 1.0, fold: 0.0, wash: 0.0, squat: default(), lean: default(), whip: default(), seats: [EMPTY; oz_sim::war::vehicle::SEATS], hatch: [0.0; oz_sim::war::vehicle::SEATS], side: [-1.0; oz_sim::war::vehicle::SEATS], braking: 0.0, dust: 0.0, smoke: 0.0, puff: 0.0, hp: f32::MIN, popped: f32::MAX }
 }
 
 fn dress_vehicles(mut commands: Commands, art: Res<Art>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>, mut garage: ResMut<Garage>, state: Res<MatchState>, bodies: Query<(Entity, &VehicleBody, Option<&Machine>)>) {
-    for (entity, body, machine) in &bodies {
+    for (entity, body, has) in &bodies {
+        let machine = has;
         let look = (body.team, body.hp <= 0.0);
         if machine.is_some_and(|m| m.look == look) {
             continue;
@@ -495,6 +504,10 @@ fn dress_vehicles(mut commands: Commands, art: Res<Art>, surfaces: Res<Surfaces>
         }
         let mut machine = assemble(&mut commands, &art, &surfaces, &mut meshes, &mut garage, entity, body.kind, look.0, look.1);
         (machine.yaw, machine.speed) = (body.yaw, body.speed);
+        // It has just been knocked out (not one that was a wreck when we came).
+        if look.1 && has.is_some_and(|m| !m.look.1) && body.kind.spec().air.is_none() {
+            machine.popped = 0.0;
+        }
         if let Some(v) = state.war.vehicle(body.id) {
             (machine.shots, machine.roof_shots, machine.seats) = (v.shots, v.roof_shots, v.seats);
         }
@@ -527,7 +540,7 @@ fn gunfire(sparks: &mut oz_core::particles::Particles, muzzle: Vec3, aim: Quat, 
 fn move_parts(
     time: Res<Time>,
     state: Res<MatchState>,
-    (mut riding, map, statics): (ResMut<Riding>, Res<Map>, Res<Statics>),
+    (mut riding, map, statics, mut view, settings): (ResMut<Riding>, Res<Map>, Res<Statics>, ResMut<ViewState>, Res<Settings>),
     players: Query<(&Player, &PlayerInput)>,
     mut machines: Query<(&VehicleBody, &Transform, &mut Machine)>,
     (mut parts, mut lamps): (Query<&mut Transform, (Without<VehicleBody>, Without<WorldCamera>)>, Query<&mut Visibility>),
@@ -541,6 +554,7 @@ fn move_parts(
     }
     let t = time.elapsed_secs();
     let eye = camera.single().map_or(Vec3::ZERO, |c| c.translation);
+    let mut rumble = 0.0f32;
     for (body, place, mut m) in &mut machines {
         let far = eye.distance(place.translation);
         if far > if body.kind.flies() { 900.0 } else { 420.0 } {
@@ -579,6 +593,33 @@ fn move_parts(
             if board.aboard(spec.seats[board.seat].shut) {
                 m.lean.velocity -= board.side() * give * dt;
             }
+        }
+        // A hit rocks it on its springs, throws sparks off the plate and shakes whoever is inside.
+        let lost = if m.hp > body.hp && body.hp > 0.0 { ((m.hp - body.hp) / (spec.hp * 0.14)).clamp(0.12, 1.0) } else { 0.0 };
+        m.hp = body.hp;
+        if lost > 0.0 {
+            let way = Vec2::from_angle(t * 911.0);
+            m.squat.velocity += way.x * lost * if spec.tracks { 0.5 } else { 0.8 };
+            m.lean.velocity += way.y * lost * if spec.tracks { 0.5 } else { 0.8 };
+            if riding.seat.is_some_and(|(id, ..)| id == body.id) {
+                riding.kick = (riding.kick + 0.3 + 1.5 * lost).min(3.0);
+            }
+            if far < 160.0 {
+                let toward = (place.rotation.inverse() * (eye - place.translation)).normalize_or(Vec3::Y);
+                let at = place.transform_point(Vec3::new(toward.x * spec.half.x, spec.half.y * (0.9 + 0.5 * way.x), (toward.z * 0.7 + way.y * 0.4) * spec.half.z));
+                sparks.0.burst(&preset::SPARKS, at, place.rotation * toward, 0.7 + lost, Some(place.translation.y));
+            }
+        }
+        // The ground shakes as something heavy goes by.
+        let heavy = match body.kind {
+            Kind::Tank => 0.42,
+            Kind::Carrier => 0.2,
+            Kind::Transport if body.power > 0.6 => 0.16,
+            _ => 0.0,
+        };
+        if heavy > 0.0 && driven && far < 24.0 && riding.seat.is_none() {
+            let going = if flies.is_some() { 1.0 } else { (body.speed.abs() / 4.0).min(1.0) };
+            rumble = rumble.max(heavy * going * (1.0 - far / 24.0).powi(2) * 1.6);
         }
         let squat = m.squat.update(90.0, 7.0, dt).clamp(-0.09, 0.09);
         let lean = m.lean.update(80.0, 8.0, dt).clamp(-0.08, 0.08);
@@ -675,12 +716,36 @@ fn move_parts(
             fly_parts(&mut m, body, place, &air, (&map, &statics), &mut sparks.0, t, dt, far);
         }
         let turned_by = Vec2::new(body.nose.x, body.nose.y);
+        // The turret, off its ring: up, over, and down askew on the hull.
+        if m.popped < POP {
+            m.popped += dt;
+            if m.popped >= POP {
+                sparks.0.burst(&Emitter { count: (12, 16), spread: 1.6, speed: (1.0, 4.0), ..preset::DUST }, place.translation + Vec3::Y * 0.4, Vec3::Y, 1.5, None);
+                sparks.0.burst(&preset::SPARKS, place.translation + Vec3::Y * 1.4, Vec3::Y, 1.4, Some(place.translation.y));
+                (m.squat.velocity, m.lean.velocity) = (0.6, -0.5);
+            }
+        }
+        let popped = Some(m.popped / POP).filter(|_| body.hp <= 0.0 && flies.is_none() && m.popped < f32::MAX).map(|k| k.min(1.0));
         let Machine { moving, rolled, steer, recoil, roof_recoil, hatch, side, braking, spin, hang, fold, .. } = &mut *m;
         for part in moving.iter_mut() {
             let rest = Transform::from_translation(part.at).with_rotation(part.rot);
             let to = match part.role {
                 Role::Fixed => continue,
-                Role::Turret => rest.with_rotation(ring),
+                Role::Turret => match popped {
+                    Some(k) => {
+                        let up = 4.0 * k * (1.0 - k) * if body.kind == Kind::Tank { 8.0 } else { 5.0 };
+                        // (Out to one side, clear of the smoke that goes straight up.)
+                        let to = Vec3::new(0.42, 0.1, 0.55) * k + Vec3::new((PI * k).sin() * 3.6, up, 0.0);
+                        if k < 1.0 && far < 160.0 {
+                            let at = place.transform_point(part.at + to);
+                            sparks.0.burst(&smoke(1.0), at, Vec3::Y, 0.9, None);
+                            sparks.0.burst(&Emitter { count: (1, 2), spread: 0.4, ..preset::FLAME }, at, Vec3::Y, 1.4, None);
+                        }
+                        let tumble = Quat::from_rotation_y(1.1 * k) * Quat::from_rotation_z(0.2 * k) * Quat::from_rotation_x(TAU * k + 0.12 * k);
+                        Transform::from_translation(part.at + to).with_rotation(ring * tumble)
+                    }
+                    None => rest.with_rotation(ring),
+                },
                 Role::Gun => rest.with_rotation(pointing),
                 Role::Roof => {
                     // It follows its own gunner, or rests pointing ahead.
@@ -811,8 +876,10 @@ fn move_parts(
             }
         }
     }
+    if rumble > 0.0 {
+        view.shake = view.shake.max(rumble * settings.camera_shake.min(1.0));
+    }
 }
-
 /// Fire from guns fixed to the airframe: a minigun each side turn about, rockets leaving their
 /// pods, a jet's cannon under its belly.
 fn fixed_fire(sparks: &mut oz_core::particles::Particles, body: &VehicleBody, place: &Transform, shot: u8) {

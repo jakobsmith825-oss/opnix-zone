@@ -346,9 +346,18 @@ impl KillCam {
         // A blast far from where the killer was looking: a shell, a bomb or a mine of theirs.
         let Some(k) = self.sample(killer, t - 0.05) else { return Seen::Above };
         let eye = k.pos + Vec3::Y * stance::eye(k.flags & flags::STANCE);
-        let look = Quat::from_euler(EulerRot::YXZ, k.yaw, k.pitch, 0.0) * Vec3::NEG_Z;
-        let off = look.angle_between((chest - eye).normalize_or_zero());
-        if blast && off > 0.7 && (eye.distance(chest) > 40.0 || !k.alive && self.seat_at(killer, t - 0.05).is_none()) { Seen::Above } else { Seen::Eyes }
+        let off = |s: &Sample, eye: Vec3| (Quat::from_euler(EulerRot::YXZ, s.yaw, s.pitch, 0.0) * Vec3::NEG_Z).angle_between((chest - eye).normalize_or_zero());
+        let seat = self.seat_at(killer, t - 0.05);
+        let elsewhere = if eye.distance(chest) > 40.0 {
+            // From this far it was only them if they were aiming here with something in the last
+            // moments (a shell takes a while), or flying over with bombs.
+            let armed = seat.is_none_or(|(_, kind, seat)| kind.spec().seats[seat].gun != Gun::None);
+            let aimed = (0..9).filter_map(|i| self.sample(killer, t - 0.05 - i as f32 * 0.35)).any(|s| off(&s, s.pos + Vec3::Y * 1.6) < 0.2);
+            !(armed && (aimed || seat.is_some_and(|(_, kind, _)| kind.flies())))
+        } else {
+            !k.alive && seat.is_none() && off(&k, eye) > 0.7
+        };
+        if blast && elsewhere { Seen::Above } else { Seen::Eyes }
     }
 
     /// What did it, for the caption.
@@ -675,6 +684,18 @@ fn finish(cam: &mut KillCam, view: &mut ViewState, commands: &mut Commands, robo
     }
 }
 
+/// The present's smoke, fire and flying bits. A replay starts without them: what killed you would
+/// still be burning in front of the camera before it has happened.
+type Leftovers<'w, 's> = Query<'w, 's, Entity, Or<(With<crate::punch::Bit>, With<crate::punch::Flare>, With<crate::fx::Particle>)>>;
+
+/// The air as it was before.
+fn clear_air(commands: &mut Commands, sparks: &mut crate::particles::Sparks, leftovers: &Leftovers) {
+    sparks.0.live.clear();
+    for entity in leftovers {
+        commands.entity(entity).despawn();
+    }
+}
+
 /// Takes the camera for a replay starting at `start` through `killer`'s eyes: our own view
 /// is kept aside, and theirs starts clean, already holding their gun.
 fn take_view(cam: &mut KillCam, view: &mut ViewState, killer: u8, start: f32) {
@@ -705,10 +726,12 @@ fn run(
     mut tracers: Query<(Entity, &mut ReplayTracer)>,
     mut furniture: Query<(&ReplayUi, &mut BackgroundColor), Without<FadeOut>>,
     mut fades: Query<(Entity, &mut FadeOut, &mut BackgroundColor), Without<ReplayUi>>,
+    (mut sparks, leftovers): (ResMut<crate::particles::Sparks>, Leftovers),
     (hulls, mut past, map, statics): (Query<(&VehicleBody, &Transform, Option<&crate::war::Machine>), Without<Ghost>>, EventWriter<Past>, Res<Map>, Res<Statics>),
 ) {
     let now = time.elapsed_secs();
-    let dt = time.delta_secs().min(0.05);
+    // (In real time on a slow machine too, or the respawn would come before the shot does.)
+    let dt = time.delta_secs().min(0.25);
     for (entity, mut tracer) in &mut tracers {
         tracer.0 -= dt;
         if tracer.0 <= 0.0 {
@@ -760,6 +783,7 @@ fn run(
         let seen = cam.seen(clip.killer, clip.victim, clip.death, blast);
         let weapon = cam.means(&content, clip.killer, seen, clip.death);
         let overlay = overlay(&mut commands, "PLAY OF THE MATCH", &format!("{name}  -  {}", clip.title), &weapon, "");
+        clear_air(&mut commands, &mut sparks, &leftovers);
         take_view(&mut cam, &mut view, clip.killer, start);
         cam.replay = Some(Replay { before: start, seen, victim: clip.victim, arrow: None, along: Vec3::ZERO, flyers: Vec::new(), clock: start, end: clip.death + FINALE_AFTER, death: clip.death, killer: clip.killer, ghosts, overlay, finale: true, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
         cam.best = Some(clip);
@@ -792,6 +816,7 @@ fn run(
                 let weapon = cam.means(&content, killer, seen, died);
                 let skip = if controls.gamepad { format!("({})", controls.pad(GamepadButton::South)) } else { settings.bindings.label(crate::bindings::Action::Jump) };
                 let overlay = overlay(&mut commands, "KILLCAM", &format!("KILLED BY  {name}"), &weapon, &format!("[{skip}]  SKIP"));
+                clear_air(&mut commands, &mut sparks, &leftovers);
                 take_view(&mut cam, &mut view, killer, start);
                 cam.replay = Some(Replay { before: start, seen, victim: me.id, arrow: Some(arrow), along: Vec3::ZERO, flyers: Vec::new(), clock: start, end: died + AFTER, death: died, killer, ghosts, overlay, finale: false, shown: 0.0, hit: 0.0, hit_kill: false, hit_head: false });
             }
@@ -1121,7 +1146,8 @@ fn outside(cam: &KillCam, replay: &mut Replay, map: &GameMap, statics: &oz_core:
         }
         _ => {
             let turn = 0.6 + replay.shown * 0.12;
-            Some((room(victim, Vec3::new(turn.sin() * 5.5, 5.0, turn.cos() * 5.5)), victim))
+            // (Far enough off that the smoke of it does not roll over the camera.)
+            Some((room(victim, Vec3::new(turn.sin() * 11.0, 5.5, turn.cos() * 11.0)), victim + Vec3::Y * 0.6))
         }
     }
 }

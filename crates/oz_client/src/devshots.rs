@@ -23,7 +23,8 @@
 //! * `OPNIX_WAR=what,...`: (offline host, Battlefield) `rich`: supplies to spend; `works`: one of
 //!   every field work in a row ahead of you; `Jeep`, `Tank`, `Carrier` (`Tank1`: the second seat):
 //!   you start in one; `wreck`: the vehicle nearest you
-//!   is badly hurt after ten seconds; `burn`: another burns out; `die`: you do; `drop`: you fall
+//!   is badly hurt after ten seconds; `burn`: another burns out; `pop`: a tank ahead of you is hit,
+//!   then blows up; `field`: your vehicle starts out in the open; `die`: you do; `drop`: you fall
 //!   from high up; `byTank`, `byScout1`, `bySentry`, `bySky`: an enemy gets that 45 m ahead and
 //!   you can take one hit, for the kill cam (`OPNIX_CREW` looks at you under your parachute too).
 //! * `OPNIX_BOARD=0.5`: whoever starts in a vehicle climbs in and out of it over and over, at this
@@ -111,6 +112,29 @@ fn war_test(time: Res<Time>, map: Res<Map>, mut state: ResMut<MatchState>, mut m
             "wreck" if at_time(10.0) => {
                 if let Some(v) = state.war.vehicles.iter_mut().filter(|v| v.hp > 0.0).min_by(|a, b| a.pos.distance(at.translation).total_cmp(&b.pos.distance(at.translation))) {
                     v.hp *= 0.2;
+                }
+            }
+            // A tank ahead, then its end.
+            "pop" if *clock > 1.0 => {
+                let ahead = Quat::from_rotation_y(input.yaw) * Vec3::NEG_Z;
+                if let Some(v) = state.war.vehicles.iter_mut().find(|v| v.team == me.team && format!("{:?}", v.kind) == "Tank") {
+                    if at_time(1.6) {
+                        let p = at.translation + ahead * 15.0;
+                        (v.pos, v.yaw) = (map.ground(p.x, p.z), input.yaw + 0.9);
+                    }
+                    if at_time(4.0) {
+                        v.hp *= 0.6;
+                    }
+                    if at_time(6.0) {
+                        v.hp = 0.0;
+                    }
+                }
+            }
+            // Whatever you sit in, out in the open.
+            "field" if at_time(1.6) => {
+                if let Some(v) = state.war.vehicles.iter_mut().find(|v| v.seats.contains(&me.id)) {
+                    let p = v.pos + Quat::from_rotation_y(v.yaw) * Vec3::NEG_Z * 62.0;
+                    v.pos = map.ground(p.x, p.z);
                 }
             }
             "burn" if at_time(12.0) => {
