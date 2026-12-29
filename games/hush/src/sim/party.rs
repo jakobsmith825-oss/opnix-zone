@@ -93,14 +93,14 @@ impl Fx {
         match self {
             Fx::Sound(_, at) => at.is_some(),
             Fx::Harm { .. } | Fx::Chips { .. } | Fx::Wave { .. } | Fx::Ping { .. } | Fx::Enter | Fx::Changed | Fx::Saved => true,
-            Fx::Swing(..) | Fx::Shake(_) | Fx::Knock(_) | Fx::Rumble(..) | Fx::Bleed(_) | Fx::Banner(..) | Fx::Note(_) => false,
+            Fx::Swing(..) | Fx::Shake(_) | Fx::Knock(_) | Fx::Rumble(..) | Fx::Bleed(_) | Fx::Banner(..) | Fx::Cry(_) | Fx::Note(_) => false,
         }
     }
 }
 
 /// What others hear of what a delver hears of themselves.
 pub(super) fn overheard(sound: Snd) -> bool {
-    matches!(sound, Snd::Step | Snd::WetStep | Snd::Dodge | Snd::Clean | Snd::Swing | Snd::BigSwing | Snd::Loose | Snd::Block | Snd::Perfect | Snd::GuardBreak | Snd::Hurt | Snd::Fire | Snd::Frost | Snd::Light | Snd::Heal | Snd::Ward | Snd::Blink | Snd::Drink | Snd::Lamp | Snd::LampOut | Snd::Fall | Snd::Level)
+    matches!(sound, Snd::Step | Snd::WetStep | Snd::Dodge | Snd::Clean | Snd::Swing | Snd::BigSwing | Snd::Loose | Snd::Block | Snd::Perfect | Snd::GuardBreak | Snd::Hurt | Snd::Fire | Snd::Frost | Snd::Light | Snd::Heal | Snd::Ward | Snd::Blink | Snd::Drink | Snd::Lamp | Snd::LampOut | Snd::Fall | Snd::Level | Snd::ArtWind | Snd::Art)
 }
 
 impl Game {
@@ -506,6 +506,10 @@ impl Game {
             b.at.distance(foe.at) - if *id == foe.whom { 2.5 } else { 0.0 } - if *id == foe.sore && foe.struck < 4.0 { 3.0 } else { 0.0 }
                 + if matches!(self.floor.tile_at(b.at), super::map::Tile::Rock) || b.unseen > 0.0 { 20.0 } else { 0.0 }
         };
+        // One who has dared it comes before all.
+        if foe.dared.1 > 0.0 && self.bodies().any(|(id, _, up)| up && id == foe.dared.0) {
+            return foe.dared.0;
+        }
         // Not in the middle of a blow.
         let set = matches!(foe.state, super::foe::State::Wind { .. }) && self.bodies().any(|(id, _, up)| up && id == foe.whom);
         if set {
@@ -522,9 +526,9 @@ impl Game {
         self.everyone(|g| {
             let down = g.down.take().is_some();
             let at = if g.me == me { start } else { g.around(start, yaw, g.me) };
-            let rose = g.body.rose;
+            let (rose, art) = (g.body.rose, g.body.art);
             g.body = Body::new(&g.save, &g.sum, at, yaw);
-            g.body.rose = rose;
+            (g.body.rose, g.body.art) = (rose, art);
             if down {
                 g.body.life = g.body.life.max(g.body.max_life * 0.3);
             }

@@ -351,7 +351,7 @@ fn to_body(d: &Devices, o: &Options) -> Input {
     let wheel = d.scroll as i32;
     Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
-        block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), act_held: held(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
+        block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), act_held: held(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), art: hit(Do::Art), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
         lock_step: 0, spell_step: i32::from(hit(Do::SpellNext)) - i32::from(hit(Do::SpellBack)) + wheel, item_step: i32::from(hit(Do::ItemNext)), pack: hit(Do::Pack), journal: hit(Do::Map),
         pause: hit(Do::Pause), ping: hit(Do::Ping), say: hit(Do::Say), ..Input::default()
     }

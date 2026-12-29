@@ -19,7 +19,7 @@ pub struct Topic {
     pub lines: &'static [(&'static str, How)],
 }
 
-pub const HELP: [Topic; 14] = [
+pub const HELP: [Topic; 15] = [
     Topic { name: "START HERE", lines: &[
         ("GO DOWN THE WELL. FIND THE NINE BELLS. COME BACK UP WHEN YOU HAVE TO.", Plain),
         ("{walk}: WALK.   {look}: LOOK.", Do),
@@ -72,6 +72,13 @@ pub const HELP: [Topic; 14] = [
         ("READY THEM FROM THE PACK, ON THE PAGE OF SPELLS. BOOKS DOWN THERE TEACH MORE.", Plain),
         ("EVERY SPELL SAYS WHAT IT DOES ON THAT PAGE.", Dim),
     ] },
+    Topic { name: "YOUR ART", lines: &[
+        ("EVERY CALLING HAS ONE GREAT THING IT CAN DO. THE BAR MARKED ART FILLS AS YOU FIGHT.", Plain),
+        ("{art}: LET IT GO. A HEAVY BLOW FROM BEHIND YOUR GUARD DOES THE SAME.", Do),
+        ("CLEAN DODGES AND PERFECT BLOCKS FILL IT FASTEST. SO DOES BEING HURT.", Good),
+        ("NOTHING CAN TOUCH YOU WHILE YOU DRAW IT.", Good),
+        ("WHAT YOURS DOES STANDS IN THE PACK, ON THE PAGE OF SPELLS.", Dim),
+    ] },
     Topic { name: "FIRE, FROST AND THE REST", lines: &[
         ("A WEAPON THAT BURNS, FREEZES OR RINGS LOOKS IT, IN YOUR HAND AND ON THE FLOOR.", Plain),
         ("FIRE: THEY GO ON BURNING.", Do),
@@ -91,7 +98,7 @@ pub const HELP: [Topic; 14] = [
     ] },
     Topic { name: "GROWING", lines: &[
         ("FIGHTING, FINDING AND FINISHING THINGS TEACH YOU. EACH LEVEL IS A POINT TO SPEND.", Plain),
-        ("SPEND THEM IN THE PACK, ON THE PAGE OF SKILLS. FIVE BRANCHES. THE LAST ON EACH CHANGES HOW YOU FIGHT.", Plain),
+        ("SPEND THEM IN THE PACK, ON THE PAGE OF SKILLS. SEVEN BRANCHES. THE LAST ON EACH CHANGES HOW YOU FIGHT.", Plain),
         ("CHARMS CHANGE THE RULES. SOME ARE ONLY GIVEN FOR DEEDS.", Good),
         ("CHANGED YOUR MIND? IN THE TOWN, THE PAGE OF SKILLS CAN UNLEARN IT ALL FOR A LITTLE GOLD.", Plain),
     ] },

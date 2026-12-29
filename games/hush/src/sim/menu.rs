@@ -329,7 +329,7 @@ impl Game {
     pub fn open(&mut self, page: Page) {
         let at = match &page {
             Page::Rope => (self.ropes().len() + usize::from(self.kept.is_some())).saturating_sub(1),
-            Page::Book(Tab::Skills) => skills::first(CALLINGS[usize::from(self.save.calling) % 6].branch),
+            Page::Book(Tab::Skills) => skills::first(self.save.calling().branch),
             _ => 0,
         };
         let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0, on: None };
@@ -809,7 +809,7 @@ impl Game {
                 v.rows = self.pause_rows().into_iter().map(|(row, _)| row).collect();
                 let (h, m) = ((save.played / 3600.0) as u32, (save.played / 60.0) as u32 % 60);
                 v.detail = vec![
-                    (save.name.clone(), Tone::Gold), (format!("LEVEL {} {} {}", save.level, PEOPLES[usize::from(save.people) % 6].name, CALLINGS[usize::from(save.calling) % 6].name), Tone::Plain),
+                    (save.name.clone(), Tone::Gold), (format!("LEVEL {} {} {}", save.level, save.people().name, save.calling().name), Tone::Plain),
                     (format!("{h} H {m:02} M"), Tone::Dim), (format!("DEEPEST: FLOOR {}", save.deepest), Tone::Dim), (format!("CARRIED UP {} TIMES", save.falls), Tone::Dim),
                 ];
                 match self.pause_rows().get(open.at).map(|r| r.1) {
@@ -859,7 +859,7 @@ impl Game {
                     // Who they are, and what they have on.
                     let s = &o.save;
                     (v.figure, v.whose) = (true, Some(o.id));
-                    v.detail = vec![(s.name.clone(), Tone::Good), (format!("LEVEL {} {} {}", s.level, PEOPLES[usize::from(s.people) % 6].name, CALLINGS[usize::from(s.calling) % 6].name), Tone::Plain)];
+                    v.detail = vec![(s.name.clone(), Tone::Good), (format!("LEVEL {} {} {}", s.level, s.people().name, s.calling().name), Tone::Plain)];
                     if o.down.is_none() {
                         v.detail.push((format!("{:.0} OF {:.0} LIFE", o.body.life.max(0.0), o.body.max_life), Tone::Dim));
                     } else {
@@ -1754,11 +1754,11 @@ enum TalkPick {
     Leave,
 }
 
-fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
+/// What a work does, in numbers, when its harm is multiplied by so much.
+pub fn work_says(work: crate::data::magic::Work, might: f32) -> String {
     use crate::data::magic::Work;
-    let f = s.facts();
-    let harm = |h: f32| format!("{:.0} HARM", game.spell_harm(h));
-    let work = match f.work {
+    let harm = |h: f32| format!("{:.0} HARM", h * might);
+    match work {
         Work::Bolt { harm: h, count, blast, .. } => format!("{}{}{}", harm(h), if count > 1 { format!(" EACH, {count} OF THEM") } else { String::new() }, if blast > 0.0 { ", AND TO ALL AROUND" } else { "" }),
         Work::Nova { harm: h, radius, .. } => format!("{} TO ALL WITHIN {radius:.0} M", harm(h)),
         Work::Cone { harm: h, reach, .. } => format!("{} TO ALL AHEAD WITHIN {reach:.0} M", harm(h)),
@@ -1766,7 +1766,7 @@ fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
         Work::Heal(p) => format!("HEALS {:.0}% OF ALL LIFE", p * 100.0),
         Work::Share(p) => format!("HEALS {:.0}% OF ALL LIFE, YOURS AND EVERY FRIEND'S NEAR", p * 100.0),
         Work::Balm(p) => format!("HEALS {:.0}% OF ALL LIFE OVER TEN SECONDS", p * 100.0),
-        Work::Ward(h) => format!("STOPS {:.0} HARM", game.spell_harm(h)),
+        Work::Ward(h) => format!("STOPS {:.0} HARM", h * might),
         Work::Drain { harm: h, share } => format!("{}, {:.0}% OF IT YOURS", harm(h), share * 100.0),
         Work::Field { harm: h, secs, .. } => format!("{} EACH HALF SECOND, FOR {secs:.0} S", harm(h)),
         Work::Blink(m) => format!("{m:.0} M, THROUGH ANYTHING BUT WALLS"),
@@ -1776,7 +1776,17 @@ fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
         Work::Pull(m) => format!("PULLS ALL AHEAD WITHIN {m:.0} M"),
         Work::Unseen(secs) => format!("UNSEEN FOR {secs:.0} S"),
         Work::Sight => "SHOWS THE FLOOR, AND WALLS THAT ARE NOT WALLS".into(),
-    };
+        Work::Rush { harm: h, reach, .. } => format!("{} TO ALL IN THE WAY, FOR {reach:.0} M", harm(h)),
+        Work::Raise(m) => format!("FRIENDS DOWN WITHIN {m:.0} M GET UP"),
+        Work::Taunt { reach, secs } => format!("ALL WITHIN {reach:.0} M COME FOR YOU, FOR {secs:.0} S"),
+        Work::Pay(share) => format!("COSTS {:.0}% OF WHAT LIFE YOU HAVE", share * 100.0),
+        Work::Chance(works) => works.iter().map(|w| work_says(*w, might)).collect::<Vec<_>>().join(", OR "),
+    }
+}
+
+fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
+    let f = s.facts();
+    let work = work_says(f.work, game.spell_harm(1.0));
     vec![(f.name.into(), Tone::Gold), (format!("{:.0} SPIRIT", game.spell_cost(s)), Tone::Plain), (work, Tone::Good), (f.about.into(), Tone::Dim)]
 }
 
@@ -2006,7 +2016,7 @@ impl Front {
                 }
                 if let Some(Some(s)) = self.slots.get(self.at) {
                     v.detail = vec![
-                        (s.name.clone(), Tone::Gold), (format!("{} {}", PEOPLES[usize::from(s.people) % 6].name, CALLINGS[usize::from(s.calling) % 6].name), Tone::Plain), (format!("{} GOLD", s.gold), Tone::Dim),
+                        (s.name.clone(), Tone::Gold), (format!("{} {}", s.people().name, s.calling().name), Tone::Plain), (format!("{} GOLD", s.gold), Tone::Dim),
                         (format!("{} OF 9 BELLS", s.bells.len()), Tone::Dim), (format!("CARRIED UP {} TIMES", s.falls), Tone::Dim),
                         (format!("{} H {:02} M", (s.played / 3600.0) as u32, (s.played / 60.0) as u32 % 60), Tone::Dim),
                     ];
@@ -2022,19 +2032,20 @@ impl Front {
             FrontPage::People => {
                 v.title = "WHAT ARE YOU?".into();
                 v.rows = PEOPLES.iter().map(|p| row(p.name)).collect();
-                let p = &PEOPLES[self.at.min(5)];
+                let p = &PEOPLES[self.at.min(PEOPLES.len() - 1)];
                 v.detail = vec![(p.name.into(), Tone::Gold), (p.about.into(), Tone::Plain)];
                 v.detail.extend(p.perks.iter().map(|(k, n)| (k.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
             }
             FrontPage::Calling => {
                 v.title = "WHAT DO YOU DO?".into();
                 v.rows = CALLINGS.iter().map(|c| row(c.name)).collect();
-                let c = &CALLINGS[self.at.min(5)];
+                let c = &CALLINGS[self.at.min(CALLINGS.len() - 1)];
                 v.detail = vec![(c.name.into(), Tone::Gold), (c.about.into(), Tone::Plain)];
                 v.detail.extend(c.perks.iter().map(|(k, n)| (k.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
                 v.detail.push((format!("{} AND {}", c.arms[0].facts().name, c.arms[1].facts().name), Tone::Dim));
                 v.detail.push((c.spells.iter().map(|s| s.facts().name).collect::<Vec<_>>().join(", "), Tone::Dim));
                 v.detail.push((format!("LEARNS {} FIRST", c.branch.name()), Tone::Dim));
+                v.detail.extend([(format!("ART: {}", c.art.name), Tone::Gold), (c.art.about.into(), Tone::Plain)]);
             }
             FrontPage::Looks => {
                 v.title = "THE MIRROR".into();

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Do {
-    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause, Ping, Say,
+    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Art, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause, Ping, Say,
 }
 
 const fn k(key: KeyCode) -> Option<Bind> {
@@ -25,20 +25,20 @@ impl Action for Do {
     #[rustfmt::skip]
     fn all() -> &'static [Self] {
         &[
-            Do::North, Do::South, Do::West, Do::East, Do::Sprint, Do::Light, Do::Heavy, Do::Block, Do::Dodge, Do::Act, Do::Cast, Do::Item, Do::Swap,
+            Do::North, Do::South, Do::West, Do::East, Do::Sprint, Do::Light, Do::Heavy, Do::Block, Do::Dodge, Do::Act, Do::Cast, Do::Item, Do::Swap, Do::Art,
             Do::Lamp, Do::Lock, Do::SpellNext, Do::SpellBack, Do::ItemNext, Do::Pack, Do::Map, Do::Pause, Do::Ping, Do::Say,
         ]
     }
     fn id(self) -> &'static str {
         [
-            "north", "south", "west", "east", "sprint", "light", "heavy", "block", "dodge", "act", "cast", "item", "swap", "lamp", "lock", "spell_next",
+            "north", "south", "west", "east", "sprint", "light", "heavy", "block", "dodge", "act", "cast", "item", "swap", "art", "lamp", "lock", "spell_next",
             "spell_back", "item_next", "pack", "map", "pause", "ping", "say",
         ][self as usize]
     }
     fn title(self) -> &'static str {
         [
             "WALK FORWARD", "WALK BACK", "STEP LEFT", "STEP RIGHT", "RUN", "STRIKE", "HEAVY STRIKE", "BLOCK", "DODGE", "USE, OPEN, SPEAK", "CAST THE SPELL",
-            "USE THE THING READY", "OTHER WEAPON", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE", "POINT IT OUT TO FRIENDS", "SAY SOMETHING",
+            "USE THE THING READY", "OTHER WEAPON", "THE ART (OR HEAVY WHILE BLOCKING)", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE", "POINT IT OUT TO FRIENDS", "SAY SOMETHING",
         ][self as usize]
     }
     fn defaults(self) -> [Option<Bind>; 2] {
@@ -58,6 +58,7 @@ impl Action for Do {
             Do::Cast => [k(K::KeyQ), p(G::LeftTrigger)],
             Do::Item => [k(K::KeyF), p(G::West)],
             Do::Swap => [k(K::KeyX), p(G::North)],
+            Do::Art => [k(K::KeyT), None],
             Do::Lamp => [k(K::KeyL), p(G::DPadUp)],
             Do::Lock => [m(MouseButton::Middle), p(G::RightThumb)],
             Do::SpellNext => [k(K::Digit2), p(G::DPadRight)],
@@ -193,6 +194,8 @@ pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
                 name = format!("{}, THEN THE MAP,", o.binds.prompt(d, Do::Pack));
             } else if none && *a == Do::Say {
                 name = format!("{0} {0}", o.binds.prompt(d, Do::Act));
+            } else if none && *a == Do::Art {
+                name = format!("{} AND {} TOGETHER", o.binds.prompt(d, Do::Block), o.binds.prompt(d, Do::Heavy));
             } else if none && *a == Do::Ping {
                 name = o.binds.prompt(d, Do::Act);
             }

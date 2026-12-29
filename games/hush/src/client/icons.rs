@@ -188,7 +188,9 @@ pub fn draw_as(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon, touch: Ele
                 Work::Field { .. } | Work::Pull(_) => 6,
                 Work::Blink(_) | Work::Fury { .. } => 7,
                 Work::Unseen(_) | Work::Sight => 8,
-                Work::Friend { .. } => 9,
+                Work::Friend { .. } | Work::Raise(_) => 9,
+                Work::Rush { .. } | Work::Pay(_) => 7,
+                Work::Taunt { .. } | Work::Chance(_) => 1,
             };
             (&SPELLS[art], if matches!(f.work, Work::Heal(_) | Work::Share(_) | Work::Balm(_)) { GREEN } else { of_element(f.element) }, DIM)
         }

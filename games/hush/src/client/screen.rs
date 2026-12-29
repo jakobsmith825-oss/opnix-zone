@@ -40,6 +40,8 @@ pub struct Sheet {
     numbers: Vec<Number>,
     notes: Vec<(String, f32)>,
     banner: Option<(String, String, f32)>,
+    /// What was shouted with an art, and how long ago.
+    cry: Option<(String, f32)>,
     life: f32,
     from: usize,
     lord: f32,
@@ -182,6 +184,12 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
         n.1 += dt;
     }
     s.notes.retain(|n| n.1 < 4.6);
+    if let Some(c) = &mut s.cry {
+        c.1 += dt;
+        if c.1 > CRY {
+            s.cry = None;
+        }
+    }
     if let Some(b) = &mut s.banner {
         // Not now, if something is coming.
         b.2 += dt * if play.game.as_ref().is_some_and(|g| g.foes.iter().any(|f| f.awake() && f.at.distance(g.body.at) < 9.0)) { 2.5 } else { 1.0 };
@@ -228,6 +236,7 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
                     s.notes.remove(0);
                 }
             }
+            Fx::Cry(words) => s.cry = Some((words.clone(), 0.0)),
             Fx::Banner(big, small) => s.banner = Some((big.clone(), small.clone(), 0.0)),
             Fx::Enter => {
                 s.numbers.clear();
@@ -467,6 +476,9 @@ fn aside(s: &mut Sheet, game: &Game, at: Vec2, left: f32, omen: Omen) {
     }
 }
 
+/// Seconds the words of an art stand there.
+const CRY: f32 = 1.3;
+
 fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) {
     let (w, h) = (s.c.w, s.c.h);
     let b = &game.body;
@@ -612,6 +624,24 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         let words = format!("HOLD {} TO GET {name} UP", label(Do::Act));
         c.centred(w / 2, h * 3 / 5, 1, AMBER, &words);
         c.bar(w / 2 - 40, h * 3 / 5 + 13, 80, 3, d.lift / LIFT, GREEN);
+    }
+    // The art: how much of it there is, round what it is asked for with.
+    let art = game.art();
+    let ink = icons::of_element(art.element);
+    let (ax, ay) = (rx - 108, ry + 9);
+    let full = b.art >= 1.0;
+    c.plate(ax - 14, ay, 44, 12, SHADE, if full { mix(ink, PALE, 0.3 + 0.3 * (now * 5.0).sin()) } else { LINE });
+    c.rect(ax - 12, ay + 2, (40.0 * b.art.clamp(0.0, 1.0)) as i32, 8, if full { ink } else { mix(ink, BLACK, 0.5) });
+    if full {
+        let name = if d.is_pad() && o.binds.get(Do::Art, oz_input::hands::map::Slot::Pad).is_none() { format!("{} + {}", label(Do::Block), label(Do::Heavy)) } else { label(Do::Art) };
+        c.bold(ax + 8 - width(&name) / 2, ay - 9, 1, AMBER, &name);
+        c.bold(ax + 8 - width("ART") / 2, ay + 2, 1, BLACK, "ART");
+    } else {
+        c.bold(ax + 8 - width("ART") / 2, ay + 2, 1, DIM, "ART");
+    }
+    if let Some((words, age)) = &s.cry {
+        let k = (age * 9.0).min(1.0) * ((CRY - age) * 3.0).clamp(0.0, 1.0);
+        c.centred(w / 2, h / 2 - 64 - ((1.0 - (age * 9.0).min(1.0)) * 14.0) as i32, 3, fade(mix(ink, PALE, 0.45), k), words);
     }
     if b.answer > 0.0 {
         c.centred(w / 2, h / 2 + 26, 1, fade(AMBER, b.answer * 2.0), "NOW");

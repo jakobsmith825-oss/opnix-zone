@@ -106,6 +106,8 @@ pub struct Foe {
     /// Which delver it is after, and which one last hurt it.
     pub whom: u8,
     pub sore: u8,
+    /// Which delver has dared it, and for how many seconds more it cares.
+    pub dared: (u8, f32),
     /// Killed here, by a blow that ends things or not, and reeling or not; for the machine
     /// whose foe it is.
     pub(super) ended: Option<(bool, bool)>,
@@ -124,7 +126,7 @@ impl Foe {
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: f.bite / 100.0 * usual_life(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
-            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, blink: 2.0, whom: 0, sore: 0, ended: None,
+            fence: 0.0, cracked: false, stone: kind.can(Able::Stone), hidden: kind.can(Able::Hides), risen: false, small: false, great: false, loot: 0, tame: false, blink: 2.0, whom: 0, sore: 0, dared: (0, 0.0), ended: None,
             smug: 0, circle: if id % 2 == 0 { 1.0 } else { -1.0 }, lost: 0.0, tick: 0.0,
         }
     }
@@ -254,6 +256,7 @@ impl Game {
         let rolling = matches!(self.body.now, super::hero::Do::Dodge { .. });
         let foe = &mut self.foes[i];
         let mut dt = dt;
+        foe.dared.1 = (foe.dared.1 - dt).max(0.0);
         if foe.slow.1 > 0.0 {
             foe.slow.1 -= dt;
             dt *= foe.slow.0;
@@ -1002,6 +1005,19 @@ impl Game {
         if marrow > 0.0 && !self.far {
             self.body.ward = (self.body.ward + marrow).min(marrow * 3.0).max(self.body.ward);
         }
+        self.stir(super::works::stirs::KILL);
+    }
+
+    /// It dies burning, and takes whoever stands by it along ([`Perk::Pyre`]).
+    fn go_up(&mut self, at: Vec2) {
+        const WIDE: f32 = 3.2;
+        const HARM: f32 = 9.0;
+        self.fx.push(Fx::Wave { at, radius: WIDE, element: Element::Fire });
+        self.sound_at(Snd::Fire, at);
+        let harm = self.spell_harm(HARM);
+        for j in self.near(at, WIDE) {
+            self.harm_foe(j, Hit { harm, shake: 2.0, element: Element::Fire, from: at, by_hand: false, heavy: false, last: false });
+        }
     }
 
     pub fn foe_dies(&mut self, i: usize, finished: bool, reeling: bool) {
@@ -1080,6 +1096,9 @@ impl Game {
         }
         if reeling && self.sum.has(Perk::Encore) && !self.far {
             self.body.life = (self.body.life + self.body.max_life / 6.0).min(self.body.max_life);
+        }
+        if self.sum.has(Perk::Pyre) && self.foes[i].burn > 0.0 {
+            self.go_up(at);
         }
         if self.sum.has(Perk::Wildfire) && self.foes[i].burn > 0.0 {
             for j in self.near(at, 5.0) {

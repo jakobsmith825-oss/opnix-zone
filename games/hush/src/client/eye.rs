@@ -16,7 +16,7 @@ use crate::{
         magic::Work,
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, foe::{Act, State}, hero::{self, Do}, map::{Prop, ahead, toward, turn}},
+    sim::{Fx, foe::{Act, State}, hero::{self, Do}, map::{Prop, ahead, toward, turn}, works::ART_WIND},
 };
 use bevy::{camera::RenderTarget, core_pipeline::tonemapping::Tonemapping, light::NotShadowCaster, prelude::*};
 use oz_engine::{art::Art, retro::Retro};
@@ -410,6 +410,7 @@ pub fn see(
                     eye.carry += eye.slash * 0.030 * k;
                 }
             }
+            Fx::Cry(_) => eye.punch = -0.16,
             Fx::Sound(crate::sim::Snd::Block, None) => eye.guard = 1.0,
             Fx::Sound(crate::sim::Snd::Perfect, _) => (eye.guard, eye.punch) = (-0.8, 0.045),
             _ => {}
@@ -432,7 +433,7 @@ pub fn see(
     let held = game.hitstop > 0.0 || game.paused();
     let between = |t: f32| if held { t } else { (t + (play.between - 1.0) * crate::sim::game::STEP).max(0.0) };
     let done = between(b.t);
-    if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !held {
+    if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. } | Do::Art { .. }) && !held {
         eye.walked += speed * dt;
     }
     let running = speed > crate::sim::hero::WALK * 1.15 && matches!(b.now, Do::Stand) && !b.blocking;
@@ -607,6 +608,7 @@ pub fn see(
     match b.now {
         Do::Stand if b.blocking && !shield => (hand, quick) = (pose(0.24, -0.16, -0.56, 66.0, 20.0, -20.0), 26.0),
         Do::Cast { .. } | Do::Drink { .. } => hand = pose(0.46, -0.52, -0.52, 10.0, 40.0, -10.0),
+        Do::Art { said } => (hand, quick) = if said { (pose(0.40, -0.44, -0.80, -34.0, 14.0, -30.0), 40.0) } else { (pose(0.34, 0.02, -0.46, 78.0, 22.0, 14.0), 13.0) },
         Do::Dodge { .. } => hand = pose(0.44, -0.46, -0.50, 26.0, 60.0, -20.0),
         Do::Stagger { .. } => hand = pose(0.52, -0.56, -0.44, -20.0, 30.0, -30.0),
         _ => {}
@@ -680,6 +682,18 @@ pub fn see(
                 let c = if matches!(spell.facts().work, Work::Heal(_) | Work::Share(_) | Work::Balm(_)) { [0.5, 1.0, 0.55] } else { c };
                 let spot = eye.at + eye.turn * ((p.at + Vec3::new(0.0, 0.12, -0.04)) * HANDS);
                 bits.push(super::actors::Bit { at: spot, pace: Vec3::Y * 0.10, life: 0.12, size: 0.020, color: c, ..default() });
+            }
+            Do::Art { said } => {
+                // The free hand comes up with what is in the other, and out it all goes.
+                let k = smooth(b.t / 0.16);
+                p = p.to(if said { pose(-0.42, -0.26, -0.86, -20.0, 30.0, 20.0) } else { pose(-0.22, 0.02, -0.48, 40.0, 30.0, 0.0) }, k);
+                let color = rgb(game.art().element);
+                for i in 0..3 {
+                    let a = now * 11.0 + i as f32 * 2.1;
+                    let wide = 0.30 * (1.0 - (b.t / ART_WIND).min(1.0)) + 0.04;
+                    let spot = eye.at + eye.turn * ((p.at + Vec3::new(a.cos() * wide, 0.12 + a.sin() * wide, -0.04)) * HANDS);
+                    bits.push(super::actors::Bit { at: spot, pace: Vec3::Y * 0.15, life: 0.16, size: 0.024, color, ..default() });
+                }
             }
             Do::Drink { .. } => {
                 let k = smooth(b.t / 0.18);

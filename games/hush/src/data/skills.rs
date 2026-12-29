@@ -1,4 +1,4 @@
-//! The tree. Five branches, each a small tree of its own: it forks, crosses over, and ends
+//! The tree. Seven branches, each a small tree of its own: it forks, crosses over, and ends
 //! in two things that change how a fight goes. Only one of the two can be taken.
 
 use super::perks::{Perk::{self, *}, Perks};
@@ -11,15 +11,19 @@ pub enum Branch {
     Bell,
     /// For those who do not go down alone.
     Kin,
+    /// For those who are at their best when it is going badly.
+    Red,
+    /// Lamps, luck and the arts.
+    Wick,
 }
 
 impl Branch {
-    pub const ALL: [Branch; 5] = [Branch::Steel, Branch::Shadow, Branch::Lore, Branch::Bell, Branch::Kin];
+    pub const ALL: [Branch; 7] = [Branch::Steel, Branch::Shadow, Branch::Lore, Branch::Bell, Branch::Kin, Branch::Red, Branch::Wick];
     pub fn name(self) -> &'static str {
-        ["STEEL", "SHADOW", "LORE", "BELL", "KIN"][self as usize]
+        ["STEEL", "SHADOW", "LORE", "BELL", "KIN", "RED", "WICK"][self as usize]
     }
     pub fn about(self) -> &'static str {
-        ["STAND YOUR GROUND.", "BE ELSEWHERE.", "READ ON.", "BE HEARD.", "BE THERE."][self as usize]
+        ["STAND YOUR GROUND.", "BE ELSEWHERE.", "READ ON.", "BE HEARD.", "BE THERE.", "BLEED WELL.", "BURN LONG."][self as usize]
     }
 }
 
@@ -47,9 +51,9 @@ const fn last(branch: Branch, name: &'static str, at: (u8, u8), needs: &'static 
     Skill { name, about, branch, at, needs, ranks: 1, perks, bars: Some(bars) }
 }
 
-use Branch::{Bell as B, Kin as K, Lore as L, Shadow as H, Steel as S};
+use Branch::{Bell as B, Kin as K, Lore as L, Red as R, Shadow as H, Steel as S, Wick as W};
 
-pub static SKILLS: [Skill; PER_BRANCH * 5] = [
+pub static SKILLS: [Skill; PER_BRANCH * Branch::ALL.len()] = [
     skill(S, "HARD ARM", (2, 0), &[], 3, &[(Might, 4)], "SWING LIKE YOU MEAN IT."),
     skill(S, "BULL'S NECK", (1, 1), &[0], 3, &[(Life, 8)], "THERE IS MORE OF YOU TO GET THROUGH."),
     skill(S, "PRY OPEN", (3, 1), &[0], 3, &[(Shake, 12)], "EVERY STANCE HAS A HINGE."),
@@ -124,6 +128,36 @@ pub static SKILLS: [Skill; PER_BRANCH * 5] = [
     skill(K, "OLD SONGS", (4, 4), &[8], 3, &[(Lesson, 5), (Gold, 8)], "EVERYONE KNOWS THE SECOND VERSE."),
     last(K, "SOMEBODY PROMISED", (1, 5), &[9], 13, &[(Unbroken, 1), (Life, 15)], "THEY SAID THEY WOULD WAIT FOR YOU."),
     last(K, "CHORUS", (4, 5), &[10, 11], 12, &[(Chorus, 1)], "ALL OF YOU. LOUDER."),
+
+    skill(R, "THICK SKIN", (2, 0), &[], 3, &[(Life, 6), (Might, 2)], "THERE WAS A LOT OF IT TO BEGIN WITH."),
+    skill(R, "SPITE", (1, 1), &[0], 3, &[(Spite, 8)], "THAT WAS A MISTAKE. IT WAS THEIRS."),
+    skill(R, "WET EDGE", (3, 1), &[0], 3, &[(Bleed, 2)], "NEVER WIPE IT."),
+    skill(R, "OLD SCARS", (0, 2), &[1], 3, &[(Armour, 4)], "NOTHING GETS THROUGH THE SAME PLACE TWICE."),
+    skill(R, "THIRST", (2, 2), &[1, 2], 3, &[(Thirst, 1)], "IT IS WARM, AND THERE IS PLENTY."),
+    skill(R, "BIG SWING", (4, 2), &[2], 3, &[(Heavy, 10), (Shake, 5)], "FROM THE HEELS."),
+    skill(R, "CORNERED", (0, 3), &[3], 1, &[(Lastblood, 1)], "THE WALL IS BEHIND YOU. GOOD. LEAN ON IT."),
+    skill(R, "NAMES", (2, 3), &[4], 3, &[(Grudge, 10)], "YOU KNOW WHICH ONE IT WAS."),
+    skill(R, "PRIME CUTS", (4, 3), &[5, 4], 3, &[(Feast, 2), (Execute, 6)], "THE BEST OF IT IS NEAR THE BONE."),
+    skill(R, "NO SUPPER", (1, 4), &[6, 7], 3, &[(Haste, 4), (Breath, 5)], "HUNGRY PEOPLE ARE QUICK."),
+    skill(R, "HOT TEMPER", (3, 4), &[7, 8], 3, &[(Ready, 10), (Might, 3)], "IT DOES NOT TAKE MUCH."),
+    skill(R, "HANG THEM UP", (4, 4), &[8], 1, &[(Encore, 1)], "WASTE NOT."),
+    last(R, "RED SUNDAY", (1, 5), &[9], 13, &[(Wrath, 1), (Lastblood, 1), (Leech, 1)], "THE SHOP IS OPEN AFTER ALL."),
+    last(R, "SLAUGHTER", (4, 5), &[10, 11], 12, &[(Quake, 1), (Craft, 30), (Might, 6)], "SOMEBODY ELSE CAN SWEEP UP."),
+
+    skill(W, "TRIMMED", (2, 0), &[], 3, &[(Oil, 15), (Ready, 5)], "A SMALL FLAME, WELL KEPT."),
+    skill(W, "BY LAMPLIGHT", (1, 1), &[0], 3, &[(Beacon, 4)], "THEY HAVE TO LOOK AT IT. THEY CANNOT HELP IT."),
+    skill(W, "PRACTICE", (3, 1), &[0], 3, &[(Ready, 10)], "AGAIN. FROM THE START."),
+    skill(W, "LUCKY PENNY", (0, 2), &[1], 3, &[(Gold, 12), (Magnet, 1)], "FACE UP. IT WAS ALWAYS FACE UP."),
+    skill(W, "SPARKS", (2, 2), &[1, 2], 3, &[(Burn, 2)], "STAND DOWNWIND."),
+    skill(W, "FLOURISH", (4, 2), &[2], 3, &[(Craft, 12)], "IF YOU ARE GOING TO DO IT, DO IT."),
+    skill(W, "KEEN EYE", (0, 3), &[3], 2, &[(Find, 2), (Lesson, 5)], "IT WAS UNDER THE OTHER ONE."),
+    skill(W, "BLAZE", (2, 3), &[4], 1, &[(Blaze, 1)], "FILL IT TO THE TOP."),
+    skill(W, "SOMETHING LEFT", (4, 3), &[5, 4], 2, &[(Leftover, 15)], "NEVER THE LAST OF IT."),
+    skill(W, "WARM COAT", (1, 4), &[6, 7], 3, &[(Life, 5), (Mending, 2)], "SOMEBODY SEWED YOUR NAME IN IT."),
+    skill(W, "BONFIRE", (3, 4), &[7, 8], 1, &[(Pyre, 1)], "ONE GOES UP. THEN THEY ALL WANT TO."),
+    skill(W, "SHOWMAN", (4, 4), &[8], 3, &[(Ready, 8), (Spirit, 3)], "THEY CAME ALL THIS WAY."),
+    last(W, "NIGHT WATCH", (1, 5), &[9], 13, &[(Beacon, 12), (Halo, 1), (Lastlight, 1)], "TWELVE O'CLOCK, AND ALL IS NOT WELL."),
+    last(W, "GRAND FINALE", (4, 5), &[10, 11], 12, &[(Leftover, 25), (Craft, 25)], "AND FOR MY LAST."),
 ];
 
 /// Where a branch's skills begin in [`SKILLS`].

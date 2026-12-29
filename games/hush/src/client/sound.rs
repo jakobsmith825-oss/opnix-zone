@@ -231,6 +231,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                     _ => {
                         match s {
                             Snd::Perfect | Snd::Clean => e.tell(Command::Duck(0.75)),
+                            Snd::Art => e.tell(Command::Duck(0.85)),
                             Snd::Reel | Snd::LordPart => e.tell(Command::Duck(0.6)),
                             Snd::LordWake => {
                                 e.tell(Command::Duck(0.85));

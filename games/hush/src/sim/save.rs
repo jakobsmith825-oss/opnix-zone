@@ -6,7 +6,7 @@ use crate::data::{
     gear::{Held, NAMED, Named, Slot, TRAITS, Thing, Trait, Use, What},
     charms::CHARMS,
     magic::Spell,
-    people::{CALLINGS, PEOPLES},
+    people::{CALLINGS, Calling, PEOPLES, People},
     perks::{Perk, Sum},
     quests::Quest,
     regions,
@@ -115,7 +115,7 @@ pub struct Save {
 
 impl Save {
     pub fn new(name: &str, people: u8, calling: u8, seed: u64) -> Self {
-        let (people, calling) = (people % 6, calling % 6);
+        let (people, calling) = (people % PEOPLES.len() as u8, calling % CALLINGS.len() as u8);
         let facts = &CALLINGS[usize::from(calling)];
         let mut save = Self {
             name: name.into(), people, calling, level: 1, lesson: 0, points: 1, skills: vec![0; SKILLS.len()], gold: 40,
@@ -144,6 +144,14 @@ impl Save {
         let sum = save.sum();
         (save.life, save.spirit) = (save.max_life(&sum), save.max_spirit(&sum));
         save
+    }
+
+    pub fn people(&self) -> &'static People {
+        &PEOPLES[usize::from(self.people) % PEOPLES.len()]
+    }
+
+    pub fn calling(&self) -> &'static Calling {
+        &CALLINGS[usize::from(self.calling) % CALLINGS.len()]
     }
 
     /// Swaps the story two saves tell, and nothing of what belongs to the delver.
@@ -258,8 +266,8 @@ impl Save {
     /// Everything that makes them stronger, added up.
     pub fn sum(&self) -> Sum {
         let mut sum = Sum::default();
-        sum.add(PEOPLES[usize::from(self.people) % 6].perks);
-        sum.add(CALLINGS[usize::from(self.calling) % 6].perks);
+        sum.add(self.people().perks);
+        sum.add(self.calling().perks);
         for (skill, rank) in SKILLS.iter().zip(&self.skills) {
             for _ in 0..*rank {
                 sum.add(skill.perks);

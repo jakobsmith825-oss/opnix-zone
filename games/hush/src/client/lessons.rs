@@ -41,7 +41,7 @@ fn opens(tab: Tab) -> impl Fn(&Seen) -> bool {
     move |s| s.book == Some(tab)
 }
 
-const LESSONS: [Lesson; 21] = [
+const LESSONS: [Lesson; 22] = [
     Lesson { title: "WALK", text: "{walk} TO WALK, {look} TO LOOK.", when: |_, _| true, done: |g, s| g.body.walked > s.from + 5.0 && s.turned > 0.4 },
     Lesson { title: "GET SOMEBODY UP", text: "STAND BY THEM AND HOLD {act}.", when: |g, _| g.others.iter().any(|o| o.down.is_some()), done: |g, _| g.others.iter().all(|o| o.down.is_none()) },
     Lesson { title: "DODGE", text: "THE MARK OVER ITS HEAD CLOSES AS THE BLOW COMES. {dodge} JUST BEFORE IT SHUTS.", when: |g, _| coming(g), done: |g, _| matches!(g.body.now, Do::Dodge { .. }) },
@@ -62,6 +62,7 @@ const LESSONS: [Lesson; 21] = [
     Lesson { title: "THE LAMP", text: "LAMP OIL FILLS IT: {item_next} TO FIND IT, {item} TO POUR. {lamp} PUTS THE LAMP OUT AND SAVES WHAT IS LEFT.", when: |g, _| !g.in_town() && g.save.oil < 0.25 && !fight(g, 15.0), done: |g, _| g.save.oil > 0.4 },
     Lesson { title: "TOO MUCH TO CARRY", text: "{pause}, UP TO THE TOWN: SELL WHAT YOU HAVE. YOUR PLACE HERE IS KEPT FOR ALL OF YOU.", when: |g, _| !g.in_town() && g.save.pack.len() + 3 >= g.save.room() && !fight(g, 15.0), done: |g, _| g.in_town() },
     Lesson { title: "POINT", text: "{ping} POINTS AT WHAT YOU ARE LOOKING AT, FOR ALL OF YOU. {say} SAYS SOMETHING. GIVE AND TRADE FROM {pause}, FRIENDS.", when: |g, _| !g.others.is_empty() && !fight(g, 15.0), done: |_, s| s.pinged },
+    Lesson { title: "YOUR ART", text: "IT IS FULL. {art}: THE ONE GREAT THING YOUR CALLING CAN DO.", when: |g, _| g.art_ready() && fight(g, 9.0), done: |g, _| matches!(g.body.now, Do::Art { .. }) },
     Lesson { title: "FORGOT SOMETHING?", text: "{pause}, HOW TO PLAY. EVERYTHING IS WRITTEN DOWN THERE.", when: |g, _| g.body.walked > 160.0 && !fight(g, 15.0), done: |g, _| g.paused() },
 ];
 

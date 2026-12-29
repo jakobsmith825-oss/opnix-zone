@@ -107,6 +107,16 @@ perks! {
     Anger "WHILE A FRIEND IS DOWN: {}% MORE HARM",
     Campfire "FRIENDS NEAR YOU MEND {} LIFE EVERY TEN SECONDS",
     Unbroken "ONCE ON EACH FLOOR, YOU GET UP BY YOURSELF",
+    // Of the arts.
+    Ready "THE ART FILLS {}% FASTER",
+    Craft "THE ART HITS {}% HARDER",
+    Leftover "THE ART LEAVES {}% OF ITSELF BEHIND",
+    // Of what is left when there is not much.
+    Thirst "BLEEDING FOES GIVE {} LIFE A HIT",
+    Spite "BEING HURT: {}% MORE HARM FOR FOUR SECONDS",
+    Lastblood "UNDER A THIRD OF LIFE: BLOWS COME A FIFTH FASTER AND LEECH 2 LIFE",
+    Pyre "WHAT DIES BURNING GOES UP, AND TAKES THE REST WITH IT",
+    Beacon "WITH THE LAMP LIT: {}% LESS HARM TAKEN",
     Chorus "FOR EACH FRIEND NEAR: 10% MORE HARM, FOR YOU AND FOR THEM",
 }
 

@@ -39,6 +39,16 @@ pub enum Work {
     Unseen(f32),
     /// Shows the floor's map and what is hidden near.
     Sight,
+    /// Straight ahead for so many metres, through everything as wide as this to each side.
+    Rush { harm: f32, reach: f32, wide: f32 },
+    /// Friends who are down within these metres get up.
+    Raise(f32),
+    /// Everything within reach comes for this delver, and lets the others be.
+    Taunt { reach: f32, secs: f32 },
+    /// Takes this share of what life is left, first.
+    Pay(f32),
+    /// One of these, by chance.
+    Chance(&'static [Work]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

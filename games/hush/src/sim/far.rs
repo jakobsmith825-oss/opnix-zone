@@ -173,6 +173,10 @@ pub enum Want {
     Crawl(f32),
     /// A spell of theirs heals whoever is near them.
     Share(f32),
+    /// An art of theirs gets those up who are down within so many metres.
+    Raise(f32),
+    /// And this one has everything within so many metres after them, for so many seconds.
+    Taunt(f32, f32),
     Gone(u32),
     Shot(Shot),
     Field(Field),
@@ -707,6 +711,16 @@ impl Hosting {
             Want::Share(share) => {
                 if share.is_finite() {
                     game.with(id, |g| g.heal_near(share.clamp(0.0, 0.5)));
+                }
+            }
+            Want::Raise(reach) => {
+                if reach.is_finite() {
+                    game.with(id, |g| g.raise_near(reach.clamp(0.0, 20.0)));
+                }
+            }
+            Want::Taunt(reach, secs) => {
+                if reach.is_finite() && secs.is_finite() {
+                    game.with(id, |g| g.taunt(reach.clamp(0.0, 20.0), secs.clamp(0.0, 10.0)));
                 }
             }
             Want::Key(i) => {
@@ -1475,7 +1489,9 @@ impl Guest {
                 game.seen = vec![false; game.floor.tiles.len()];
                 unpack(&mut game.seen, &seen);
                 game.pages.retain(|p| matches!(p.page, Page::Say { .. }));
+                let art = game.body.art;
                 game.body = Body::new(&game.save, &game.sum, at, yaw);
+                game.body.art = art;
                 (game.body.life, game.body.spirit) = ((game.body.max_life * life).max(1.0), game.body.max_spirit * spirit);
                 game.flow_from = IVec2::MIN;
                 game.walk_flow();

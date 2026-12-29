@@ -43,6 +43,7 @@ pub struct Input {
     pub cast: bool,
     pub item: bool,
     pub swap: bool,
+    pub art: bool,
     pub lamp: bool,
     pub lock: bool,
     pub lock_step: i32,
@@ -67,6 +68,8 @@ pub enum Snd {
     LowBell, MidBell, HighBell,
     /// The other weapon comes round.
     Draw,
+    /// The art is there to be used; it is asked for; it is let go.
+    Ready, ArtWind, Art,
 }
 
 impl Input {
@@ -80,7 +83,7 @@ impl Input {
         let old = self;
         Self {
             light: old.light || new.light, heavy: old.heavy || new.heavy, dodge: old.dodge || new.dodge, act: old.act || new.act, cast: old.cast || new.cast, item: old.item || new.item,
-            swap: old.swap || new.swap, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
+            swap: old.swap || new.swap, art: old.art || new.art, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
             spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause, ping: old.ping || new.ping, say: old.say || new.say,
             menu: MenuInput {
                 step: new.menu.step.or(old.menu.step), accept: old.menu.accept || new.menu.accept, back: old.menu.back || new.menu.back, tab: if new.menu.tab != 0 { new.menu.tab } else { old.menu.tab },
@@ -112,6 +115,8 @@ pub enum Fx {
     Bleed(f32),
     /// Large words across the middle, and small ones under them.
     Banner(String, String),
+    /// What is shouted with an art.
+    Cry(String),
     /// A line at the side.
     Note(String),
     /// The floor changed: build it all again.

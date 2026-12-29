@@ -6,8 +6,8 @@ use super::{
     scene::{Lamp, v3},
 };
 use crate::{
-    data::{arms::Path, foes::{Body, Omen}},
-    sim::{Game, hero::Do, map::turn, party::Soul},
+    data::{arms::Path, foes::{Body, Omen}, people::Gesture},
+    sim::{Game, hero::Do, map::turn, party::Soul, works::ART_WIND},
 };
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use oz_engine::art::Art;
@@ -168,6 +168,59 @@ pub fn walk(
     }
 }
 
+/// The body gathering what it is about to let go of (`gather`, 0..1), and letting go of it.
+fn art_pose(p: &mut Pose, how: Gesture, gather: f32, said: bool, out: f32, now: f32) {
+    let shake = if said { 0.0 } else { (now * 41.0).sin() * 0.04 * gather };
+    let k = gather * (1.0 - out);
+    match how {
+        Gesture::Slam => {
+            // Both arms up over the head, and then the floor.
+            p.arm(0, 2.75 * k + 0.95 * out + shake, 0.0, 0.22, 0.45 * k + 0.15, 0.2);
+            p.arm(1, 2.75 * k + 0.95 * out - shake, 0.0, 0.22, 0.45 * k + 0.15, 0.2);
+            p.add(WAIST, 0.22 * k - 0.70 * out, 0.0, 0.0);
+            p.add(CHEST, 0.28 * k - 0.45 * out, 0.0, 0.0);
+            p.leg(0, 0.75 * out, 1.15 * out + 0.15, -0.16);
+            p.leg(1, 0.25 * out, 1.30 * out + 0.15, 0.18);
+        }
+        Gesture::Spread => {
+            p.arm(0, 0.55 + 0.75 * out, 0.2 * k, -0.15 + 1.25 * out, 1.9 * k + 0.1, -0.4 * out + shake);
+            p.arm(1, 0.55 + 0.75 * out, 0.2 * k, -0.15 + 1.25 * out, 1.9 * k + 0.1, -0.4 * out - shake);
+            p.add(CHEST, -0.42 * k + 0.38 * out, 0.0, 0.0);
+            p.add(HEAD, -0.30 * k + 0.55 * out, 0.0, 0.0);
+            p.leg(0, 0.15, 0.40 * k + 0.1, -0.20);
+            p.leg(1, 0.10, 0.45 * k + 0.1, 0.20);
+        }
+        Gesture::Kneel => {
+            let down = gather;
+            p.leg(0, 1.30 * down, 1.55 * down, -0.10);
+            p.leg(1, -0.15 * down, 1.65 * down, 0.12);
+            p.add(WAIST, -0.45 * k + 0.12 * out, 0.0, 0.0);
+            p.add(CHEST, -0.30 * k + 0.34 * out, 0.0, 0.0);
+            p.add(HEAD, -0.35 * k + 0.50 * out, 0.0, 0.0);
+            p.arm(0, 0.95 + 0.70 * out + shake, 0.0, 0.10 + 0.75 * out, 0.50 * k, 0.3);
+            p.arm(1, 0.60 + 0.80 * out - shake, 0.0, 0.20 + 0.75 * out, 1.30 * k, 0.3);
+        }
+        Gesture::Charge => {
+            p.add(WAIST, -0.45 * gather, 0.55 * k - 0.5 * out, 0.0);
+            p.add(CHEST, -0.35 * gather, 0.50 * k - 0.55 * out, 0.0);
+            p.arm(0, 1.10 * k + 0.45 * out, 0.4 * k, 0.05, 1.7 * k + 0.4, 0.0);
+            p.arm(1, -0.55 * k + 1.60 * out + shake, 0.0, 0.25, 1.3 * k + 0.15, 0.1);
+            p.leg(0, 1.05 * gather, 1.15 * gather, -0.10);
+            p.leg(1, -0.65 * gather, 0.45 * gather + 0.1, 0.12);
+        }
+        Gesture::Veil => {
+            p.arm(0, 1.65 * k + 0.6 * out, -0.75 * k, 0.15 + 0.9 * out, 1.75 * k + 0.2, 0.0);
+            p.arm(1, 0.35 * k + 1.35 * out, 0.9 * k - 0.5 * out, 0.1 + 0.9 * out, 1.5 * k + 0.1, shake);
+            p.add(WAIST, -0.30 * k, -0.7 * k + 0.6 * out, 0.0);
+            p.add(CHEST, -0.18 * k, -0.6 * k + 0.6 * out, 0.0);
+            p.add(HEAD, -0.22 * k, 0.8 * k - 0.4 * out, 0.0);
+            p.leg(0, 0.55 * gather, 0.80 * gather, -0.18);
+            p.leg(1, 0.05, 0.75 * gather, 0.18);
+        }
+    }
+    (p.plant, p.fast, p.firm) = (true, if said { 46.0 } else { 18.0 }, 0.8);
+}
+
 fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
     let b = &o.body;
     let seed = f32::from(o.id) * 1.9;
@@ -282,6 +335,10 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
             p.arm(0, 1.0 + 0.55 * k, 0.15, -0.30 + 0.3 * k, 1.1 * (1.0 - k), -0.5 * k);
             p.add(CHEST, 0.10 - 0.25 * k, -0.25 + 0.5 * k, 0.0);
             p.fast = 24.0;
+        }
+        Do::Art { said } => {
+            let k = smooth(b.t / ART_WIND);
+            art_pose(&mut p, o.save.calling().art.gesture, k, said, smooth((b.t - ART_WIND) / 0.10), now);
         }
         Do::Drink { .. } => {
             p.arm(0, 1.15, -0.25, 0.05, 2.05, 0.3);
