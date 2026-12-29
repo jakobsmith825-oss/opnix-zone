@@ -165,12 +165,15 @@ pub struct Shown {
     wires: bool,
     balance: bool,
     ghost: String,
+    /// How far the room has been let down.
+    level: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     mut commands: Commands, game: Res<Game>, mut kit: ResMut<Kit>, mut tints: ResMut<Tints>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>,
     models: Query<Entity, With<Model>>, ghosts: Query<Entity, With<Ghost>>, mut mat: Query<&mut Transform, With<Mat>>, mut was: Local<Shown>, fresh: Query<(), Added<Mat>>, mut lines: Query<&mut Visibility, With<Lines>>,
+    mut room: Query<&mut Transform, (With<Stage>, Without<ChildOf>, Without<Mat>, Without<Model>, Without<Ghost>)>,
 ) {
     if mat.is_empty() { return }
     let bench = &game.bench;
@@ -207,10 +210,16 @@ pub fn draw(
             commands.spawn((Mesh3d(b.meshes.add(if glow > 0.0 { s.mesh() } else { s.textured_mesh() })), MeshMaterial3d(kit.surface(&mut b, g, c, glow)), ChildOf(root)));
         }
     }
-    for mut m in &mut mat { m.translation.y = bench.level() as f32 }
+    // Wheels that reach below the frame push the mat down, and the desk with it.
+    let level = bench.level() as f32;
+    for mut m in &mut mat { m.translation.y = level }
+    if was.level != level {
+        for mut t in &mut room { t.translation.y += level - was.level }
+        was.level = level;
+    }
     // Ghosts and highlights.
     let hover = bench.hover.and_then(|h| h.part).filter(|_| bench.tool != Tool::Build && bench.hand.is_none());
-    let key = format!("{} {:?} {:?} {:?} {:?} {hover:?}", bench.version, (bench.mirror, bench.ends), bench.ghost.iter().map(|(p, ok)| (p.kind, p.at, p.rot, *ok)).collect::<Vec<_>>(), bench.selected, bench.first);
+    let key = format!("{} {:?} {:?} {:?} {:?} {hover:?}", bench.version, bench.planes, bench.ghost.iter().map(|(p, ok)| (p.kind, p.at, p.rot, *ok)).collect::<Vec<_>>(), bench.selected, bench.first);
     if key == was.ghost { return }
     was.ghost = key;
     for e in &ghosts { commands.entity(e).despawn() }
@@ -219,8 +228,8 @@ pub fn draw(
     let long = bench.build.bounds().map_or(vec3(14.0, 0.0, 12.0), |(lo, hi)| (hi - lo).as_vec3() + 9.0).min(MAT.as_vec3() * 2.0);
     let middle = bench.build.bounds().map_or(Vec3::ZERO, |(lo, hi)| (lo + hi).as_vec3() * 0.5);
     for (at, across, line_at, line_long) in [
-        bench.mirror.then_some((vec3(middle.x, 0.0, 0.0), false, Vec3::ZERO, MAT.x)),
-        bench.ends.map(|e| (vec3(e as f32 * 0.5, 0.0, 0.0), true, vec3(e as f32 * 0.5, 0.0, 0.0), MAT.z)),
+        bench.planes[2].map(|m| (vec3(middle.x, 0.0, m as f32 * 0.5), false, vec3(0.0, 0.0, m as f32 * 0.5), MAT.x)),
+        bench.planes[0].map(|e| (vec3(e as f32 * 0.5, 0.0, middle.z), true, vec3(e as f32 * 0.5, 0.0, 0.0), MAT.z)),
     ].into_iter().flatten() {
         // Where the two halves meet: a line on the mat and a pane of glass above it.
         let turn = Quat::from_rotation_y(if across { std::f32::consts::FRAC_PI_2 } else { 0.0 });

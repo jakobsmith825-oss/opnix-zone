@@ -88,6 +88,8 @@ type Across = &'static [usize];
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
     Placed,
+    /// Put down, but its mirror image would have hung in the air.
+    OneSided,
     Removed,
     Clicked,
     Painted,
@@ -119,8 +121,11 @@ pub struct Bench {
     pub channel: u8,
     /// Whatever is built on one side appears on the other.
     pub mirror: bool,
-    /// The same from front to back; holds twice the x of the middle.
-    pub ends: Option<i32>,
+    /// The same from front to back.
+    pub ends: bool,
+    /// Where the mirrors stand, for each world axis: twice the coordinate, so a middle between
+    /// two studs can be told. Found when a mirror is turned on and there is a machine to halve.
+    pub planes: [Option<i32>; 3],
     /// What was put down last, and how far from the time before: "again" goes on like that.
     last: Vec<PartId>,
     step: Option<IVec3>,
@@ -144,7 +149,7 @@ impl Default for Bench {
     fn default() -> Self {
         Self {
             build: Build { name: "My machine".into(), ..Build::default() }, undo: Vec::new(), redo: Vec::new(), tool: Tool::Build, part: kind("beam8"), spin: Orient(0), colour: [0xd8, 0x3a, 0x2f], brush: false,
-            material: None, finish: Finish::Gloss, picture: 0, picture_turn: 0, selected: Vec::new(), hand: None, lifted: None, clipboard: None, first: None, channel: 0, mirror: false, ends: None, last: Vec::new(), step: None,
+            material: None, finish: Finish::Gloss, picture: 0, picture_turn: 0, selected: Vec::new(), hand: None, lifted: None, clipboard: None, first: None, channel: 0, mirror: false, ends: false, planes: [None; 3], last: Vec::new(), step: None,
             auto_turn: true, keep_part: true, drawer: Family::Beams, hover: None, ghost: Vec::new(), copies: Vec::new(), version: 1, owned: 0, limit: Default::default(),
         }
     }
@@ -157,7 +162,8 @@ impl Bench {
         self.drop_hand();
         self.selected.clear();
         self.last.clear();
-        self.ends = None;
+        self.ends = false;
+        self.planes = [None; 3];
         self.first = None;
     }
 
@@ -213,6 +219,7 @@ impl Bench {
         self.selected.retain(|id| build.get(*id).is_some());
         self.last.retain(|id| build.get(*id).is_some());
         self.first = self.first.filter(|id| build.get(*id).is_some());
+        self.settle();
     }
 
     pub fn pick(&mut self, part: u16) {
@@ -334,6 +341,7 @@ impl Bench {
 
     /// Call whenever the pointer moved or anything changed: works out hover and ghost.
     pub fn point(&mut self, hit: Option<Hit>) {
+        self.settle();
         self.hover = hit;
         self.ghost.clear();
         self.copies.clear();
@@ -356,8 +364,11 @@ impl Bench {
         } else {
             return;
         };
+        // The whole machine takes its middle along.
+        let sides: &[Across] = if self.whole() { &[] } else { self.sides() };
+        if !sides.is_empty() { self.snap(&mut parts, hit) }
         self.copies = vec![0; parts.len()];
-        for (k, across) in self.sides().iter().enumerate() {
+        for (k, across) in sides.iter().enumerate() {
             // A part on the middle line is its own twin.
             for t in self.images(&parts, across).into_iter().flatten() {
                 parts.push(t);
@@ -365,11 +376,144 @@ impl Bench {
             }
         }
         self.ghost = parts.into_iter().map(|p| { let ok = Self::on_mat(&p) && self.build.fits(&p, &[]); (p, ok) }).collect();
+        self.hold_on(hit);
+    }
+
+    /// Turns down mirror images that would touch nothing the part itself is going to hang on.
+    fn hold_on(&mut self, hit: Hit) {
+        let Some(onto) = hit.part.and_then(|id| self.build.index(id)) else { return };
+        if self.copies.iter().all(|c| *c == 0) { return }
+        let first = self.build.parts.len();
+        let which: Vec<usize> = (0..self.ghost.len()).filter(|i| self.ghost[*i].1).collect();
+        let mut all = Build { parts: self.build.parts.clone(), ..Build::default() };
+        all.parts.extend(which.iter().map(|i| self.ghost[*i].0.clone()));
+        let group = groups(&all);
+        for (k, i) in which.iter().enumerate() {
+            if self.copies[*i] > 0 && group[first + k] != group[onto] { self.ghost[*i].1 = false }
+        }
+    }
+
+    /// Whether a mirror image is in the way of nothing and still not going to be placed.
+    fn one_sided(ghost: &[(Part, bool)], copies: &[usize], build: &Build) -> bool {
+        ghost.iter().zip(copies).any(|((p, ok), c)| !ok && *c > 0 && Self::on_mat(p) && build.fits(p, &[]))
+    }
+
+    /// What lies across the middle anyway goes exactly onto it, if it still covers the spot
+    /// pointed at. Off by one stud it could have no twin.
+    fn snap(&self, parts: &mut [Part], hit: Hit) {
+        for a in [0, 2] {
+            let on = if a == 2 { self.mirror } else { self.ends };
+            let Some(plane) = self.planes[a].filter(|_| on && hit.dir[a] == 0) else { continue };
+            let cells = || parts.iter().flat_map(|p| p.cells().map(|c| c.0).collect::<Vec<_>>());
+            let (lo, hi) = cells().fold((i32::MAX, i32::MIN), |(lo, hi), c| (lo.min(c[a]), hi.max(c[a])));
+            let off = plane - (lo + hi);
+            if off == 0 || off % 2 != 0 || 2 * lo > plane || 2 * hi < plane { continue }
+            let mut by = IVec3::ZERO;
+            by[a] = off / 2;
+            let spot = hit.cell + hit.dir - by;
+            if cells().any(|c| c == spot) && parts.iter().all(|p| self.build.fits(&Part { at: p.at + by, ..p.clone() }, &[])) {
+                for p in parts.iter_mut() { p.at += by }
+            }
+        }
+    }
+
+    /// Everything there is, is in hand.
+    fn whole(&self) -> bool {
+        self.lifted.is_some() && self.build.parts.is_empty()
+    }
+
+    /// Finds the middle for mirrors that have none yet. An empty mat has no middle.
+    fn settle(&mut self) {
+        for (a, on) in [(0, self.ends), (2, self.mirror)] {
+            if !on || (self.build.parts.is_empty() && self.lifted.is_none()) {
+                self.planes[a] = None;
+            } else if self.planes[a].is_none() && !self.build.parts.is_empty() {
+                self.planes[a] = Some(self.middle(a));
+            }
+        }
+    }
+
+    /// Twice the coordinate of the plane most of the machine is already the same on both sides
+    /// of. A wheel or motor on its own says nothing about it; a pair of them does.
+    fn middle(&self, a: usize) -> i32 {
+        let cells = self.build.occupied();
+        let inner = |p: &Part| !matches!(p.def().family, Family::Wheels | Family::Drive | Family::Motors);
+        let any = self.build.parts.iter().any(inner);
+        let (lo, hi) = self.build.parts.iter().filter(|p| !any || inner(p)).flat_map(|p| p.cells().map(|c| c.0[a]).collect::<Vec<_>>()).fold((i32::MAX, i32::MIN), |(lo, hi), c| (lo.min(c), hi.max(c)));
+        let score = |plane: i32| -> usize {
+            self.build.parts.iter().map(|p| {
+                let t = self.build.mirrored_on(p, a, plane);
+                let same = t.cells().next().and_then(|c| cells.get(&c.0)).map(|x| &self.build.parts[x.0]).filter(|q| q.kind == p.kind && q.cells().map(|c| c.0).collect::<HashSet<_>>() == t.cells().map(|c| c.0).collect::<HashSet<_>>());
+                same.filter(|q| q.id != p.id || !any || inner(p)).map_or(0, |_| p.cells().count())
+            }).sum()
+        };
+        (2 * lo..=2 * hi).max_by_key(|m| (score(*m), -(m - lo - hi).abs())).unwrap_or(0)
+    }
+
+    pub fn mirror_sides(&mut self) {
+        self.mirror = !self.mirror;
+        self.version += 1;
+        self.point(self.hover);
+    }
+
+    /// The mirror the player is likely to mean: the sides, or else the ends.
+    fn main_plane(&self) -> Option<usize> {
+        if self.mirror { Some(2) } else { self.ends.then_some(0) }
+    }
+
+    /// Moves the mirror by half studs.
+    pub fn move_middle(&mut self, by: i32) -> Note {
+        let Some(a) = self.main_plane() else { return Note::Refused("Turn a mirror on first") };
+        let Some(p) = self.planes[a] else { return Note::Refused("Put a part down first") };
+        self.planes[a] = Some((p + by).clamp(-2 * MAT[a], 2 * MAT[a]));
+        self.version += 1;
+        self.point(self.hover);
+        Note::Clicked
+    }
+
+    /// Puts the mirror through the middle of the selection, or of the part pointed at.
+    pub fn middle_here(&mut self) -> Note {
+        let ids = self.target();
+        if ids.is_empty() { return Note::Refused("Select the part in the middle first") }
+        if self.main_plane().is_none() { self.mirror = true }
+        let a = self.main_plane().unwrap_or(2);
+        let (lo, hi) = ids.iter().filter_map(|id| self.build.get(*id)).flat_map(|p| p.cells().map(|c| c.0[a]).collect::<Vec<_>>()).fold((i32::MAX, i32::MIN), |(lo, hi), c| (lo.min(c), hi.max(c)));
+        self.planes[a] = Some(lo + hi);
+        self.version += 1;
+        self.point(self.hover);
+        Note::Clicked
+    }
+
+    /// What stands where this part's mirror image would: its twin, or itself on the middle line.
+    fn counterpart(&self, id: PartId, across: Across) -> Option<PartId> {
+        let p = self.build.get(id)?;
+        let t = self.image(p, across);
+        let cell = t.cells().next()?.0;
+        self.build.parts.iter().find(|q| q.kind == p.kind && q.cells().any(|c| c.0 == cell)).map(|q| q.id)
+    }
+
+    /// Joins each new twin the way its original is joined: locked where that is locked, loose
+    /// where that is loose. Left to itself a twin may choose another neighbour.
+    fn join_alike(&mut self, pairs: &[(PartId, PartId, Across)]) {
+        let touching: Vec<(PartId, PartId)> = self.build.touching().iter().map(|c| (self.build.parts[c.a.0].id, self.build.parts[c.b.0].id)).collect();
+        let beside = |id: PartId| touching.iter().filter_map(move |(a, b)| if *a == id { Some(*b) } else { (*b == id).then_some(*a) }).collect::<Vec<_>>();
+        let known: HashMap<(PartId, usize), PartId> = pairs.iter().map(|(a, b, s)| ((*a, s.len() * 4 + s[0]), *b)).collect();
+        for (old, new, across) in pairs {
+            let near = beside(*new);
+            for n in beside(*old) {
+                let Some(m) = known.get(&(n, across.len() * 4 + across[0])).copied().or_else(|| self.counterpart(n, across)) else { continue };
+                if m == *new || !near.contains(&m) { continue }
+                let cut = (m.min(*new), m.max(*new));
+                self.build.cuts.retain(|c| *c != cut);
+                if self.build.is_cut(*old, n) { self.build.cuts.push(cut) }
+            }
+        }
+        self.build.cuts.sort_unstable();
     }
 
     /// The mirrors that are on, one entry for each image they make.
     fn sides(&self) -> &'static [Across] {
-        match (self.mirror, self.ends.is_some()) {
+        match (self.mirror && self.planes[2].is_some(), self.ends && self.planes[0].is_some()) {
             (false, false) => &[],
             (true, false) => &[&[2]],
             (false, true) => &[&[0]],
@@ -378,7 +522,7 @@ impl Bench {
     }
 
     fn image(&self, p: &Part, across: Across) -> Part {
-        across.iter().fold(p.clone(), |p, a| self.build.mirrored_on(&p, *a, if *a == 0 { self.ends.unwrap_or(0) } else { 0 }))
+        across.iter().fold(p.clone(), |p, a| self.build.mirrored_on(&p, *a, self.planes[*a].unwrap_or(0)))
     }
 
     /// Mirror images of the first parts of `all`, where they do not get in the way of any of them.
@@ -406,10 +550,8 @@ impl Bench {
     }
 
     pub fn mirror_ends(&mut self) {
-        self.ends = match self.ends {
-            Some(_) => None,
-            None => Some(self.build.bounds().map_or(0, |(lo, hi)| lo.x + hi.x)),
-        };
+        self.ends = !self.ends;
+        self.version += 1;
         self.point(self.hover);
     }
 
@@ -466,15 +608,22 @@ impl Bench {
                 self.checkpoint();
                 let onto = on;
                 let parts = std::mem::take(&mut self.ghost);
+                let copies = std::mem::take(&mut self.copies);
+                let half = Self::one_sided(&parts, &copies, &self.build);
+                let sides = self.sides();
                 let mut new = Vec::new();
-                for (i, (p, ok)) in parts.into_iter().enumerate() {
-                    if ok { new.extend(self.build.place(p, onto.filter(|_| i == 0))) }
+                let mut twins = Vec::new();
+                for ((p, ok), copy) in parts.into_iter().zip(copies) {
+                    let Some(id) = ok.then_some(p).and_then(|p| self.build.place(p, onto.filter(|_| copy == 0))) else { continue };
+                    if let Some(k) = copy.checked_sub(1) { twins.push((new[0], id, sides[k])) }
+                    new.push(id);
                 }
+                self.join_alike(&twins);
                 self.step = self.stride(&new);
                 self.last = new;
                 if !self.keep_part { self.tool = Tool::Select }
                 self.point(None);
-                Note::Placed
+                if half { Note::OneSided } else { Note::Placed }
             }
             Tool::Select => {
                 match on {
@@ -718,6 +867,8 @@ impl Bench {
         let onto = self.hover.and_then(|h| h.part);
         let ghost = std::mem::take(&mut self.ghost);
         let copies = std::mem::take(&mut self.copies);
+        let half = Self::one_sided(&ghost, &copies, &self.build);
+        let whole = self.whole();
         let sides = self.sides();
         // Old number to new, for the parts themselves and for each mirror image.
         let mut new: Vec<HashMap<PartId, PartId>> = vec![HashMap::default(); sides.len() + 1];
@@ -729,6 +880,7 @@ impl Bench {
                 all.push(id);
             }
         }
+        let twins: Vec<(PartId, PartId, Across)> = (1..new.len()).flat_map(|k| new[k].iter().filter_map(|(old, id)| Some((*new[0].get(old)?, *id, sides[k - 1]))).collect::<Vec<_>>()).collect();
         for (c, ch) in &clip.channels {
             let mine = &mut self.build.channels[*c as usize];
             if mine.plus.is_empty() && mine.minus.is_empty() && clip.wires.iter().any(|w| w.from == Source::Channel(*c)) { *mine = ch.clone() }
@@ -751,6 +903,7 @@ impl Bench {
                 if !self.build.cuts.contains(&c) { self.build.cuts.push(c) }
             }
         }
+        self.join_alike(&twins);
         // A belt whose pulleys no longer line up falls off.
         let b = &self.build;
         let good: Vec<Belt> = b.belts.iter().filter(|r| {
@@ -768,9 +921,10 @@ impl Bench {
             self.selected = all;
             self.tool = Tool::Select;
         }
+        if whole { self.planes = [None; 3] }
         self.version += 1;
         self.point(self.hover);
-        Note::Placed
+        if half { Note::OneSided } else { Note::Placed }
     }
 
     /// Puts another one down, as far from the last as that was from the one before.
@@ -803,6 +957,7 @@ impl Bench {
     fn rework(&mut self, change: impl Fn(&Part) -> Part, across: Option<Across>) -> Note {
         let ids = self.selected.clone();
         if ids.is_empty() { return Note::Refused("Select something first") }
+        let whole = ids.len() == self.build.parts.len();
         let mut out: Vec<Part> = ids.iter().filter_map(|id| self.build.get(*id)).map(&change).collect();
         let mut all = ids.clone();
         for id in &ids {
@@ -837,6 +992,7 @@ impl Bench {
         let hover = self.hover.take();
         let note = self.set_down();
         self.selected.truncate(ids.len());
+        if whole { self.planes = [None; 3] }
         self.point(hover);
         note
     }
@@ -916,10 +1072,13 @@ impl Bench {
     /// the whole machine. Across the mirrors that are on, or side to side.
     pub fn fill(&mut self) -> Note {
         if self.build.parts.is_empty() { return Note::Refused("Build one side first") }
+        self.settle();
+        if self.sides().is_empty() { self.planes[2] = Some(self.middle(2)) }
         let sides = if self.sides().is_empty() { &[&[2_usize] as Across][..] } else { self.sides() };
         let ids: Vec<PartId> = if self.tool == Tool::Select && !self.selected.is_empty() { self.selected.clone() } else { self.build.parts.iter().map(|p| p.id).collect() };
         let before = self.build.clone();
         let mut new = Vec::new();
+        let mut twins = Vec::new();
         for across in sides {
             let mut map: HashMap<PartId, PartId> = HashMap::default();
             let mut fresh = Vec::new();
@@ -931,6 +1090,7 @@ impl Bench {
                 } else if Self::on_mat(&t) && let Some(n) = self.build.place(t, None) {
                     map.insert(*id, n);
                     fresh.push(n);
+                    twins.push((*id, n, *across));
                 }
             }
             for w in &before.wires {
@@ -947,12 +1107,16 @@ impl Bench {
             }
             new.extend(fresh);
         }
-        if new.is_empty() { return Note::Refused("Both sides are the same already") }
+        self.join_alike(&twins);
+        if new.is_empty() { self.settle(); return Note::Refused("Both sides are the same already") }
+        let group = groups(&self.build);
+        let of = |id: PartId| self.build.index(id).map(|i| group[i]);
+        let half = twins.iter().any(|(a, b, _)| of(*a) != of(*b));
         let after = std::mem::replace(&mut self.build, before);
         self.checkpoint();
         self.build = after;
         self.point(self.hover);
-        Note::Placed
+        if half { Note::OneSided } else { Note::Placed }
     }
 
     /// Takes a whole small machine in hand, to be put onto this one.
@@ -1037,6 +1201,7 @@ impl Bench {
         if let Some((lo, hi)) = self.build.bounds() {
             let by = IVec3::new(-(lo.x + hi.x) / 2, -lo.y, 0);
             self.build.shift(by);
+            self.planes[0] = self.planes[0].map(|p| p + 2 * by.x);
         }
     }
 
@@ -1049,6 +1214,17 @@ impl Bench {
     pub fn drives(&self, channel: u8) -> String {
         drives(&self.build, channel)
     }
+}
+
+/// For each part, a number shared by all that hang together by touching.
+fn groups(build: &Build) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..build.parts.len()).collect();
+    fn root(g: &[usize], mut i: usize) -> usize { while g[i] != i { i = g[i] } i }
+    for c in build.touching() {
+        let (a, b) = (root(&group, c.a.0), root(&group, c.b.0));
+        group[a.max(b)] = a.min(b);
+    }
+    (0..group.len()).map(|i| root(&group, i)).collect()
 }
 
 pub fn drives(build: &Build, channel: u8) -> String {
@@ -1186,6 +1362,101 @@ mod tests {
         b.point(Some(Hit { part: Some(m), cell: IVec3::ZERO, dir: IVec3::Y }));
         b.click(false, false);
         assert_eq!(b.build.wires.len(), 2, "and off again together");
+    }
+
+    #[test]
+    fn the_mirror_stands_in_the_middle_of_the_machine_wherever_that_is() {
+        for z in [-9, 0, 7] {
+            for (spine, twice) in [("beam8", 2 * z), ("plate28", 2 * z + 1), ("brick22", 2 * z + 1)] {
+                if !oz_brick::catalog::all().iter().any(|d| d.id == spine) { continue }
+                let mut b = bench();
+                b.mirror_sides();
+                put(&mut b, spine, Vec3::new(3.0, 30.0, 9.0), Vec3::new(0.0, -0.5, z as f32));
+                assert_eq!(b.build.parts.len(), 1, "the first part is the middle");
+                let (lo, hi) = b.build.bounds().unwrap();
+                assert_eq!(b.planes[2], Some(lo.z + hi.z), "{spine}, about {twice}");
+                // A motor and a wheel on one side: both sides get them, and all hangs together.
+                let out = hi.z as f32;
+                let side = Vec3::new(0.0, 6.0, z as f32 + 30.0);
+                put(&mut b, "motor", side, Vec3::new(0.0, 0.0, out + 0.45));
+                let tip = b.build.bounds().unwrap().1.z as f32;
+                put(&mut b, "wheel_m", side, Vec3::new(0.0, 0.0, tip + 0.45));
+                assert_eq!(b.build.parts.len(), 5, "{spine} at {z}");
+                let s = b.build.skeleton();
+                assert_eq!((s.bodies, s.locked.len()), (3, 0), "{spine} at {z}: a frame and two wheels");
+                assert!(groups(&b.build).iter().all(|g| *g == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn turned_on_late_the_mirror_still_finds_the_spine() {
+        let (mut b, _) = one_side();
+        b.build.shift(IVec3::new(0, 0, 6));
+        b.mirror_sides();
+        assert_eq!(b.planes[2], Some(12), "not thrown off by the wheel on one side");
+        assert_eq!(b.fill(), Note::Placed);
+        assert_eq!(b.build.skeleton().bodies, 3);
+        // The whole machine is moved: the middle goes along and nothing is doubled.
+        let n = b.build.parts.len();
+        b.select_all();
+        assert_eq!(b.shove(IVec3::NEG_Z * 4), Note::Placed);
+        assert_eq!((b.build.parts.len(), b.planes[2]), (n, Some(4)));
+        // By hand, and back onto the spine.
+        assert_eq!(b.move_middle(3), Note::Clicked);
+        assert_eq!(b.planes[2], Some(7));
+        b.selected = vec![b.build.parts[0].id];
+        b.tool = Tool::Select;
+        assert_eq!(b.middle_here(), Note::Clicked);
+        assert_eq!(b.planes[2], Some(4));
+    }
+
+    #[test]
+    fn half_of_any_ready_machine_becomes_whole_again() {
+        let all = oz_brick::racers::ALL.iter().map(|r| r.build()).chain(oz_brick::fighters::ALL.iter().map(|f| f.build()));
+        for mut whole in all {
+            whole.shift(IVec3::new(0, 0, 5));
+            let mut b = bench();
+            b.build = whole.clone();
+            b.mirror_sides();
+            // Only those that are the same on both sides can be told from a half.
+            assert_eq!(b.planes[2], Some(10), "{}: the middle is found", whole.name);
+            // (One with something on one side only would get a second of it.)
+            if whole.parts.iter().any(|p| b.counterpart(p.id, &[2]).is_none() && !p.cells().any(|c| c.0.z == 5)) { continue }
+            let far: Vec<PartId> = whole.parts.iter().filter(|p| p.cells().all(|c| c.0.z < 5) && b.counterpart(p.id, &[2]).is_some()).map(|p| p.id).collect();
+            b.build.remove(&far);
+            assert_eq!(b.fill(), Note::Placed, "{}", whole.name);
+            let (was, now) = (whole.skeleton(), b.build.skeleton());
+            assert_eq!((b.build.parts.len(), now.bodies, now.locked.len()), (whole.parts.len(), was.bodies, was.locked.len()), "{}", whole.name);
+            assert_eq!(b.build.wires.len(), whole.wires.len(), "{}", whole.name);
+        }
+    }
+
+    #[test]
+    fn a_twin_with_nothing_to_hold_on_to_is_not_left_in_the_air() {
+        let mut b = bench();
+        put(&mut b, "beam8", ABOVE, Vec3::new(0.0, -0.5, 0.0));
+        b.mirror_sides();
+        b.move_middle(8);
+        b.pick(kind("motor"));
+        aim(&mut b, Vec3::new(0.0, 6.0, -30.0), Vec3::new(0.0, 0.0, -0.45));
+        assert_eq!(b.click(false, false), Note::OneSided);
+        assert_eq!(b.build.parts.len(), 2);
+    }
+
+    #[test]
+    fn a_twin_is_loose_where_its_original_is_loose() {
+        let (mut b, m) = one_side();
+        let spine = b.build.parts[0].id;
+        assert_eq!(b.build.toggle_link(spine, m), Some(true));
+        b.mirror_sides();
+        b.fill();
+        let twin = b.twins(m)[0];
+        assert!(b.build.is_cut(spine, twin));
+        b.undo();
+        b.build.toggle_link(spine, m);
+        b.fill();
+        assert!(!b.build.is_cut(spine, b.twins(m)[0]));
     }
 
     #[test]

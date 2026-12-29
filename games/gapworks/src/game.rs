@@ -134,6 +134,9 @@ pub enum Act {
     Mirror,
     /// Front and back too.
     MirrorEnds,
+    /// The mirror line by half studs, or through a part.
+    MoveMiddle(i32),
+    MiddleHere,
     /// What is missing on the other side.
     Fill,
     Again,
@@ -559,8 +562,13 @@ impl Game {
         self.saved = self.bench.version;
     }
 
+    fn about_mirror(&mut self, on: bool) {
+        if on { self.say(if self.bench.build.parts.is_empty() { "Your first part will be the middle" } else { "The yellow line is the middle of your machine" }) }
+    }
+
     fn note(&mut self, n: Note) {
         match n {
+            Note::OneSided => { self.note(Note::Placed); self.say("The other side has nothing to hold on to there. Is the yellow line in the middle?") }
             Note::Placed => { self.sound(Snd::Place); if let Some(s) = self.slot_mut() { s.placed += 1 } }
             Note::Removed => self.sound(Snd::Remove),
             Note::Clicked => self.sound(if self.bench.tool == Tool::Wire { Snd::Wire } else { Snd::Press }),
@@ -694,8 +702,10 @@ impl Game {
             }
             Act::Picture(p) => { self.sound(Snd::Press); self.bench.picture = p; if self.bench.tool != Tool::Sticker { self.bench.use_tool(Tool::Sticker) } }
             Act::Turn(a, q) => { self.sound(Snd::Turn); self.bench.turn(a, q) }
-            Act::Mirror => { self.sound(Snd::Press); self.bench.mirror = !self.bench.mirror; let h = self.bench.hover; self.bench.point(h) }
-            Act::MirrorEnds => { self.sound(Snd::Press); self.bench.mirror_ends() }
+            Act::Mirror => { self.sound(Snd::Press); self.bench.mirror_sides(); self.about_mirror(self.bench.mirror) }
+            Act::MoveMiddle(by) => { let n = self.bench.move_middle(by); self.note(n) }
+            Act::MiddleHere => { let n = self.bench.middle_here(); self.note(n) }
+            Act::MirrorEnds => { self.sound(Snd::Press); self.bench.mirror_ends(); self.about_mirror(self.bench.ends) }
             Act::Fill => { let n = self.bench.fill(); if n == Note::Placed { self.say("The missing side is there now, wires too") } self.note(n) }
             Act::Again => { let n = self.bench.again(); self.note(n) }
             Act::Flipped(a) => { let n = self.bench.flip(a); self.note(n) }

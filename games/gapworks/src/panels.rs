@@ -124,7 +124,7 @@ pub fn draw(mut commands: Commands, game: Res<Game>, view: Res<View>, old: Query
         }
     }
     if let Some(at) = g.lesson && g.screen() == Screen::Bench && let Some(step) = tutor::first_machine().get(at) {
-        put(Node { width: Val::Percent(100.0), top: px(142.0), justify_content: JustifyContent::Center, ..default() }, 3, &mut |p| {
+        put(Node { width: Val::Percent(100.0), top: px(if g.bench.mirror || g.bench.ends { 190.0 } else { 142.0 }), justify_content: JustifyContent::Center, ..default() }, 3, &mut |p| {
             p.plate(padded(column(6.0), 22.0, 14.0), YELLOW, |p| {
                 p.text(format!("{}.  {}", at + 1, step.title), 24.0, INK);
                 p.lines(step.text, 18.0, INK, 620.0);
@@ -181,15 +181,25 @@ fn bench(put: &mut Put, l: &mut Look, pad_used: bool) {
         });
     });
     // What makes building quick.
-    put(Node { left: px(392.0), right: px(358.0), top: px(84.0), justify_content: JustifyContent::Center, ..default() }, 1, &mut |p| {
+    put(Node { left: px(392.0), right: px(358.0), top: px(84.0), align_items: AlignItems::Center, ..column(6.0) }, 1, &mut |p| {
         p.plate(padded(row(5.0), 8.0, 5.0), PLATE, |p| {
             p.press(Act::Go(Screen::Pieces), "Ready pieces", YELLOW);
             p.press(Act::Mirror, "Mirror sides", lit(b.mirror));
-            p.press(Act::MirrorEnds, "Mirror ends", lit(b.ends.is_some()));
+            p.press(Act::MirrorEnds, "Mirror ends", lit(b.ends));
             p.press(Act::Fill, "Fill side", DIM);
             p.press(Act::Again, "Again", DIM);
             for (i, word) in ["Front", "Side", "Top", "3D"].into_iter().enumerate() { p.press(Act::See(i as u8), word, NONE); }
         });
+        if b.mirror || b.ends {
+            // Where the mirror stands, and how to put it somewhere else.
+            let (less, more) = if b.mirror { ("Left", "Right") } else { ("Back", "Forward") };
+            p.plate(padded(row(5.0), 8.0, 5.0), PLATE, |p| {
+                p.text("Mirror line", 16.0, SOFT);
+                p.press(Act::MoveMiddle(-1), less, DIM);
+                p.press(Act::MoveMiddle(1), more, DIM);
+                p.press(Act::MiddleHere, "Through selected part", if b.selected.is_empty() { NONE } else { YELLOW });
+            });
+        }
     });
     // The parts drawer.
     put(Node { left: px(18.0), top: px(96.0), bottom: px(96.0), ..default() }, 1, &mut |p| {
