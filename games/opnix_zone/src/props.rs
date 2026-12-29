@@ -105,6 +105,11 @@ impl Props<'_, '_> {
         body
     }
 
+    /// Gapworks' desks with a machine across them. What comes back wants to turn.
+    pub fn gapworks(&mut self, root: Entity) -> Entity {
+        gapworks::shelf::scene(&mut self.commands, &mut self.meshes, &mut self.materials, &mut self.images, root)
+    }
+
     /// A corner of a Nightpatch studio.
     pub fn studio(&mut self, root: Entity) {
         nightpatch::showcase::build(&mut self.commands, &mut self.rooms, &mut self.plates, &self.looks, (&mut self.meshes, &mut self.materials, &mut self.images), root);

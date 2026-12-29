@@ -63,4 +63,4 @@ co-op modes are planned:
 
 More weapon types (charge, melee) and per-enemy hit flashes. The menus still use Bevy's
 `Interaction`, which Bevy 0.20 marks as on its way out: move them to `Hovered` and `Pressed`
-before the next Bevy update (`#![allow(deprecated)]` in `oz_client`, `slipstone` and `sluice` marks them).
+before the next Bevy update (`#![allow(deprecated)]` in `oz_client`, `slipstone`, `gapworks` and `sluice` marks them).

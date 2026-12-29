@@ -16,6 +16,9 @@ oz_input.workspace = true
 oz_shell.workspace = true
 serde.workspace = true
 bincode.workspace = true
+# (Sines from code of its own rather than the system's: a marble then rolls the same on every
+# computer, and the same here as in the program with every game. The platinum times rest on it.)
+glam = { workspace = true, features = ["libm"] }
 bevy = { workspace = true, features = [
   "bevy_asset", "bevy_color", "bevy_core_pipeline", "bevy_render", "bevy_pbr",
   "bevy_camera", "bevy_light", "bevy_mesh", "bevy_image", "bevy_shader", "bevy_material", "bevy_anti_alias", "bevy_post_process",

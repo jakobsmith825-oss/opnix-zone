@@ -113,6 +113,17 @@ pub const GAMES: &[Game] = &[
         call: hush::client::cover::call,
     },
     Game {
+        id: "gapworks",
+        title: "GAPWORKS",
+        blurb: "Build a machine from bricks and motors, and drive it over the gap.",
+        players: "SOLO, OR UP TO 8 ONLINE: RACES, BATTLES, PUZZLES",
+        accent: [1.0, 0.80, 0.16],
+        play: gapworks::run,
+        serve: None,
+        scene: gapworks,
+        call: gapworks::shelf::call,
+    },
+    Game {
         id: "sluice",
         title: "SLUICE",
         blurb: "Not a game: a room for sharing files with friends, straight from computer to computer.",
@@ -267,6 +278,13 @@ fn hush(props: &mut Props, root: Entity) {
     props.lamp(root, Vec3::new(-2.1, 1.1, 1.3), Vec3::new(1.0, 0.50, 0.20), 260_000.0);
     props.lamp(root, Vec3::new(-0.45, 1.15, -0.45), Vec3::new(0.35, 0.95, 0.65), 160_000.0);
     props.embers(root, 10, Vec3::new(1.0, 0.45, 0.12));
+}
+
+/// A machine of bricks half way over the gap between two desks.
+fn gapworks(props: &mut Props, root: Entity) {
+    let stud = props.gapworks(root);
+    props.commands.entity(stud).insert(Motion::Turn(Vec3::Y, 1.4));
+    props.lamp(root, Vec3::new(0.0, 2.6, 1.6), Vec3::new(1.0, 0.86, 0.60), 110_000.0);
 }
 
 /// A gate across a channel, lifted a little, with parcels coming through on the water.

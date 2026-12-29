@@ -328,11 +328,23 @@ pub fn drive(course: &Course, route: &[Way], nerve: f32, limit: f32) -> Drove {
     Drove { ms: me.finished, splits: me.splits.clone(), falls: me.falls, reached: pilot.next, last: if me.falls > 0 { fell_at } else { me.pos }, gems: me.gems_taken(), ..out }
 }
 
-/// The best clean run over a spread of boldness.
+/// The best clean run over a spread of boldness; between those tried first, too, if none is clean.
 pub fn best(course: &Course, route: &[Way]) -> Option<(Drove, f32)> {
-    let runs = std::thread::scope(|scope| {
-        let hands: Vec<_> = (0..12).map(|i| 0.75 + i as f32 * 0.07).map(|nerve| scope.spawn(move || (drive(course, route, nerve, 150.0), nerve))).collect();
-        hands.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>()
-    });
-    runs.into_iter().filter(|(d, _)| d.ms.is_some()).min_by_key(|(d, _)| (d.falls, d.ms))
+    const TRIES: usize = 12;
+    const STEP: f32 = 0.07;
+    let spread = |from: f32| {
+        let runs = std::thread::scope(|scope| {
+            let hands: Vec<_> = (0..TRIES).map(|i| from + i as f32 * STEP).map(|nerve| scope.spawn(move || (drive(course, route, nerve, 150.0), nerve))).collect();
+            hands.into_iter().filter_map(|h| h.join().ok()).collect::<Vec<_>>()
+        });
+        runs.into_iter().filter(|(d, _)| d.ms.is_some()).min_by_key(|(d, _)| (d.falls, d.ms))
+    };
+    let mut best = None;
+    for part in [0.0, 0.5, 0.25, 0.75] {
+        best = best.into_iter().chain(spread(0.75 + part * STEP)).min_by_key(|(d, _): &(Drove, f32)| (d.falls, d.ms));
+        if best.as_ref().is_some_and(|(d, _)| d.falls == 0) {
+            break;
+        }
+    }
+    best
 }
