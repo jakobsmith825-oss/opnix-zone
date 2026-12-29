@@ -129,7 +129,8 @@ fn image(mut level: Vec<[u8; 4]>, mut size: usize, normals: bool) -> Image {
     image.texture_descriptor.mip_level_count = mips;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat, address_mode_v: ImageAddressMode::Repeat, address_mode_w: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, mipmap_filter: ImageFilterMode::Linear, anisotropy_clamp: 8, ..default()
+        // Software renderers turn the odd bump into a black dot with sharper filtering.
+        mag_filter: ImageFilterMode::Linear, min_filter: ImageFilterMode::Linear, mipmap_filter: ImageFilterMode::Linear, anisotropy_clamp: if normals { 1 } else { 8 }, ..default()
     });
     image
 }
@@ -147,8 +148,11 @@ pub fn paint(g: Ground) -> Maps {
     if let Some(surface) = engine {
         let m = generate(surface);
         let rough = m.detail.iter().map(|d| [255, 235 - d[3] / 3, 0, 255]).collect();
+        // The engine's sand is made for dunes; at this size its ripples would be trenches.
+        let deep = if g == Ground::Sand { 0.22 } else { 0.7 };
+        let normal = m.normal.iter().map(|n| { let v = (Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32) / 127.5 - 1.0) * Vec3::new(deep, deep, 1.0); let v = (v.normalize() * 0.5 + 0.5) * 255.0; [v.x as u8, v.y as u8, v.z as u8, n[3]] }).collect();
         let colour = m.detail.iter().map(|d| [d[0], d[1], d[2], 255]).collect();
-        return Maps { colour: image(colour, SIZE, false), normal: image(m.normal, SIZE, true), rough: image(rough, SIZE, false) };
+        return Maps { colour: image(colour, SIZE, false), normal: image(normal, SIZE, true), rough: image(rough, SIZE, false) };
     }
     let t: Vec<(f32, f32, f32)> = (0..N * N).map(|i| texel(g, ((i % N) as f32 + 0.5) / N as f32, ((i / N) as f32 + 0.5) / N as f32)).collect();
     let b = |f: f32| (f * 255.0).round().clamp(0.0, 255.0) as u8;

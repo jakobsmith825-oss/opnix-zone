@@ -9,8 +9,21 @@ mod game;
 mod net;
 mod play;
 mod save;
+mod scene;
+mod scenery;
 mod shapes;
+mod shots;
 mod textures;
 mod tutor;
 
-fn main() {}
+use bevy::{prelude::*, window::WindowResolution};
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window { title: "Gapworks".into(), resolution: WindowResolution::new(1600.0, 900.0), ..default() }),
+            ..default()
+        }))
+        .add_plugins((scene::plugin, shots::plugin))
+        .run();
+}

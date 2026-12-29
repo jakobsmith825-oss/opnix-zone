@@ -35,6 +35,8 @@ pub struct Shape {
     pub pos: Vec<[f32; 3]>,
     pub nor: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
+    /// Which way u runs, and on which side v is.
+    tan: Vec<[f32; 4]>,
     pub col: Vec<[f32; 4]>,
     pub idx: Vec<u32>,
     tint: [f32; 4],
@@ -61,7 +63,15 @@ impl Shape {
         self.nor.push((self.at.rotation * n).to_array());
         self.uv.push(uv.to_array());
         self.col.push(self.tint);
+        let t = self.at.rotation * n.any_orthonormal_vector();
+        self.tan.push([t.x, t.y, t.z, 1.0]);
         self.pos.len() as u32 - 1
+    }
+
+    /// The last point's texture runs along u and v.
+    fn runs(&mut self, n: Vec3, u: Vec3, v: Vec3) {
+        let t = self.at.rotation * u;
+        if let Some(last) = self.tan.last_mut() { *last = [t.x, t.y, t.z, if n.cross(u).dot(v) < 0.0 { -1.0 } else { 1.0 }] }
     }
 
     fn tri(&mut self, a: u32, b: u32, c: u32) {
@@ -81,6 +91,8 @@ impl Shape {
         let h = size * 0.5;
         let b = bevel.min(h.min_element() * 0.6);
         let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        // Posts have their grain running up them.
+        let post = size.y > 2.5 * size.x.max(size.z);
         // corner (sx, sy, sz) x face axis -> vertex
         let mut id = [[0u32; 3]; 8];
         for (c, ids) in id.iter_mut().enumerate() {
@@ -88,8 +100,11 @@ impl Shape {
             for f in 0..3 {
                 let inset = Vec3::splat(b) * (Vec3::ONE - axes[f]);
                 let p = s * (h - inset);
-                let uv = match f { 0 => vec2(p.z, -p.y), 1 => vec2(p.x, p.z), _ => vec2(p.x, -p.y) };
+                let (mut u, mut v) = match f { 0 => (Vec3::Z, -Vec3::Y), 1 => (Vec3::X, Vec3::Z), _ => (Vec3::X, -Vec3::Y) };
+                if (post && f != 1) || (f == 1 && size.z > 2.5 * size.x) { (u, v) = (v.abs(), u) }
+                let uv = vec2(p.dot(u), p.dot(v));
                 ids[f] = self.vert(p, axes[f] * s, uv);
+                self.runs(axes[f] * s, u, v);
             }
         }
         for f in 0..3 {
@@ -123,7 +138,12 @@ impl Shape {
                 let d = Vec3::new(0.0, a.cos(), a.sin());
                 let n = d * n2.y + Vec3::X * n2.x;
                 let u = a * r0.max(r1);
-                ring.push((self.vert(d * r0 + Vec3::X * x0, n, vec2(u, x0 + r0)), self.vert(d * r1 + Vec3::X * x1, n, vec2(u, x1 + r1))));
+                let (round, along) = (Vec3::new(0.0, -a.sin(), a.cos()), Vec3::new(x1 - x0, 0.0, 0.0) + d * (r1 - r0));
+                let first = self.vert(d * r0 + Vec3::X * x0, n, vec2(u, x0 + r0));
+                self.runs(n, round, along);
+                let second = self.vert(d * r1 + Vec3::X * x1, n, vec2(u, x1 + r1));
+                self.runs(n, round, along);
+                ring.push((first, second));
             }
             for p in ring.windows(2) {
                 self.quad(p[0].0, p[0].1, p[1].1, p[1].0);
@@ -326,9 +346,8 @@ impl Shape {
 
     /// With tangents, for normal-mapped surfaces.
     pub fn textured_mesh(self) -> Mesh {
-        let mut m = self.mesh();
-        let _ = m.generate_tangents();
-        m
+        let tan = self.tan.clone();
+        self.mesh().with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tan)
     }
 }
 
@@ -345,6 +364,10 @@ mod tests {
                 assert!(!s.is_empty());
                 assert!(s.nor.iter().all(|n| (Vec3::from_array(*n).length() - 1.0).abs() < 0.01), "{} has a broken normal", d.id);
                 assert!(s.idx.iter().all(|i| (*i as usize) < s.pos.len()));
+                for (t, n) in s.tan.iter().zip(&s.nor) {
+                    let t = Vec3::new(t[0], t[1], t[2]);
+                    assert!((t.length() - 1.0).abs() < 0.01 && t.dot(Vec3::from_array(*n)).abs() < 0.01, "{} has a broken tangent", d.id);
+                }
             }
         }
     }

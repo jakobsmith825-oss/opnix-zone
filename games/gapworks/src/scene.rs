@@ -1,0 +1,327 @@
+//! Puts a level, its surroundings and the machines on it into the 3D world.
+
+use crate::{
+    play::Snap,
+    scenery::{self, FLOOR, Mood},
+    shapes::{Shape, Skin, skin},
+    textures::{self, BOOST},
+};
+use bevy::{
+    core_pipeline::{bloom::Bloom, dof::{DepthOfField, DepthOfFieldMode}, tonemapping::Tonemapping},
+    pbr::{CascadeShadowConfigBuilder, DistanceFog, FogFalloff, NotShadowCaster, NotShadowReceiver, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel},
+    platform::collections::HashMap,
+    prelude::*,
+};
+use oz_brick::{
+    build::{Build, Finish},
+    level::{Block, Form, Ground, Level},
+    part::{Material, Prim},
+    sim::Pose,
+};
+
+/// Meshes and materials made so far; asking twice gives the same one.
+#[derive(Resource, Default)]
+pub struct Kit {
+    maps: HashMap<Ground, [Handle<Image>; 3]>,
+    surfaces: HashMap<(Ground, u32, u32), Handle<StandardMaterial>>,
+    parts: HashMap<(u16, u8), Vec<(Skin, Handle<Mesh>)>>,
+    skins: HashMap<(Skin, [u8; 3], Material, Finish), Handle<StandardMaterial>>,
+}
+
+/// Everything of the level now showing; despawned with it.
+#[derive(Component)]
+pub struct Stage;
+
+/// A body of a machine, a loose thing or a moving block, placed every frame from the snap.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub enum Moves {
+    Body(usize, usize),
+    Prop(usize),
+    Mover(usize),
+}
+
+pub struct Bench<'a> {
+    pub meshes: &'a mut Assets<Mesh>,
+    pub materials: &'a mut Assets<StandardMaterial>,
+    pub images: &'a mut Assets<Image>,
+}
+
+pub fn hex(h: u32) -> LinearRgba {
+    Color::srgb_u8((h >> 16) as u8, (h >> 8) as u8, h as u8).to_linear()
+}
+
+pub fn place(p: &Pose) -> Transform {
+    Transform::from_translation(p.at).with_rotation(p.rot)
+}
+
+impl Kit {
+    fn maps(&mut self, g: Ground, images: &mut Assets<Image>) -> [Handle<Image>; 3] {
+        self.maps.entry(g).or_insert_with(|| {
+            let m = textures::paint(g);
+            [images.add(m.colour), images.add(m.normal), images.add(m.rough)]
+        }).clone()
+    }
+
+    /// What a block of the level or its surroundings is made of.
+    pub fn surface(&mut self, b: &mut Bench, g: Ground, colour: u32, glow: f32) -> Handle<StandardMaterial> {
+        let key = (g, colour, glow.to_bits());
+        if let Some(h) = self.surfaces.get(&key) { return h.clone() }
+        let c = hex(colour);
+        let m = if glow > 0.0 {
+            StandardMaterial { base_color: c.into(), emissive: c * glow, perceptual_roughness: 0.6, ..default() }
+        } else {
+            let [colour, normal, rough] = self.maps(g, b.images);
+            StandardMaterial {
+                base_color: (c * BOOST).with_alpha(1.0).into(),
+                base_color_texture: Some(colour),
+                normal_map_texture: Some(normal),
+                metallic_roughness_texture: Some(rough),
+                perceptual_roughness: 1.0,
+                metallic: 1.0,
+                reflectance: if matches!(g, Ground::Fabric | Ground::Carpet | Ground::Grass | Ground::Dirt | Ground::Sand) { 0.2 } else { 0.5 },
+                uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1.0 / textures::tile(g))),
+                ..default()
+            }
+        };
+        let h = b.materials.add(m);
+        self.surfaces.insert(key, h.clone());
+        h
+    }
+
+    /// What a part of a machine is finished with.
+    pub fn skin(&mut self, b: &mut Bench, s: Skin, colour: [u8; 3], material: Material, finish: Finish) -> Handle<StandardMaterial> {
+        let key = if s == Skin::Paint { (s, colour, material, finish) } else { (s, [0; 3], Material::Plastic, Finish::Gloss) };
+        if let Some(h) = self.skins.get(&key) { return h.clone() }
+        let c = Color::srgb_u8(colour[0], colour[1], colour[2]).to_linear();
+        let m = match s {
+            Skin::Metal => StandardMaterial { base_color: Color::linear_rgb(0.62, 0.64, 0.67), metallic: 1.0, perceptual_roughness: 0.28, ..default() },
+            Skin::Flat => StandardMaterial { perceptual_roughness: 0.62, reflectance: 0.4, ..default() },
+            Skin::Glow(h) => StandardMaterial { base_color: hex(h).into(), emissive: hex(h) * 2.5, perceptual_roughness: 0.4, ..default() },
+            Skin::Paint => {
+                let mut m = StandardMaterial { base_color: c.into(), perceptual_roughness: 0.24, reflectance: 0.5, ..default() };
+                let ground = match material {
+                    Material::Plastic => None,
+                    Material::Wood => Some(Ground::Wood),
+                    Material::Steel => Some(Ground::Metal),
+                    Material::Rubber | Material::Foam => Some(Ground::Fabric),
+                    Material::Glide => Some(Ground::Plastic),
+                };
+                if let Some(g) = ground {
+                    let [colour, normal, _] = self.maps(g, b.images);
+                    m.base_color = (c * BOOST).with_alpha(1.0).into();
+                    (m.base_color_texture, m.normal_map_texture) = (Some(colour), Some(normal));
+                    m.uv_transform = bevy::math::Affine2::from_scale(Vec2::splat(2.0 / textures::tile(g)));
+                }
+                match material {
+                    Material::Steel => (m.metallic, m.perceptual_roughness) = (0.9, 0.35),
+                    Material::Wood => m.perceptual_roughness = 0.55,
+                    Material::Rubber => (m.perceptual_roughness, m.reflectance) = (0.85, 0.25),
+                    Material::Foam => (m.perceptual_roughness, m.reflectance) = (1.0, 0.1),
+                    Material::Glide => (m.perceptual_roughness, m.clearcoat) = (0.12, 1.0),
+                    Material::Plastic => {}
+                }
+                match finish {
+                    Finish::Gloss => {}
+                    Finish::Matte => m.perceptual_roughness = m.perceptual_roughness.max(0.7),
+                    Finish::Metallic => (m.metallic, m.perceptual_roughness, m.clearcoat) = (0.75, 0.38, 0.8),
+                    Finish::Clear => (m.base_color, m.alpha_mode, m.perceptual_roughness, m.clearcoat) = (m.base_color.with_alpha(0.42), AlphaMode::Blend, 0.08, 1.0),
+                    Finish::Neon => m.emissive = c * 2.2,
+                }
+                m
+            }
+        };
+        let h = b.materials.add(m);
+        self.skins.insert(key, h.clone());
+        h
+    }
+
+    /// One half of a part as a few meshes, one for each kind of surface.
+    fn part(&mut self, b: &mut Bench, kind: u16, node: u8) -> Vec<(Skin, Handle<Mesh>)> {
+        self.parts.entry((kind, node)).or_insert_with(|| {
+            let mut by: Vec<(Skin, Shape)> = Vec::new();
+            for l in oz_brick::catalog::def(kind).looks.iter().filter(|l| l.node == node) {
+                let (s, tint) = skin(l.tint);
+                let i = by.iter().position(|(k, _)| *k == s).unwrap_or_else(|| { by.push((s, Shape::new())); by.len() - 1 });
+                by[i].1.tint(tint).at(Transform::from_translation(l.at).with_rotation(l.rot)).prim(l.prim);
+            }
+            by.into_iter().map(|(s, shape)| (s, b.meshes.add(shape.textured_mesh()))).collect()
+        }).clone()
+    }
+}
+
+/// The mesh of a level block about its middle.
+fn block_mesh(s: &mut Shape, b: &Block, at: Transform) {
+    match b.form {
+        Form::Box => { s.at(at).block(b.size, 0.14); }
+        Form::Ball => { s.at(at).ball(b.size.x * 0.5); }
+        Form::Drum => { s.at(at * Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(b.size.x * 0.5, b.size.y); }
+        Form::Ramp => { s.at(at).ramp(b.size, 1.0); }
+    }
+}
+
+/// Ground, colour, glow, and whether it lets the sun through.
+type Key = (Ground, u32, u32, bool);
+
+/// Builds the whole set. `seed` picks among variations of the scenery.
+pub fn stage(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, level: &Level, seed: u32) {
+    let mood = scenery::mood(level.place);
+    let set = scenery::around(level, seed);
+    // Everything that stands still and looks alike becomes one mesh.
+    let mut still: HashMap<Key, Shape> = HashMap::default();
+    for x in &level.blocks {
+        block_mesh(still.entry((x.ground, x.colour, 0, false)).or_insert_with(Shape::new), x, Transform::from_translation(x.at).with_rotation(x.rot));
+    }
+    for (x, shell) in set.bits.iter().chain(&set.supports).map(|b| (b, false)).chain(set.shell.iter().map(|b| (b, true))) {
+        let s = still.entry((x.ground, x.colour, x.glow.to_bits(), shell)).or_insert_with(Shape::new);
+        s.at(Transform::from_translation(x.at).with_rotation(x.rot));
+        match x.prim {
+            Prim::Block(size) => { s.block(size, 0.35); }
+            p => { s.prim(p); }
+        }
+    }
+    let (lo, hi) = (level.goal.lo, level.goal.hi);
+    // The finish: a chequered band and a flag; a mat to start from.
+    for i in 0..13 {
+        for j in 0..2 {
+            let dark = (i + j) % 2 == 0;
+            let at = vec3(lo.x + 1.0 + j as f32 * 2.0, lo.y + 0.53, -12.0 + i as f32 * 2.0);
+            still.entry((Ground::Paper, if dark { 0x202226 } else { 0xf4f2ec }, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(at)).block(vec3(2.0, 0.08, 2.0), 0.01);
+        }
+    }
+    let pole = vec3(lo.x + 1.0, lo.y + 0.5, -14.6);
+    still.entry((Ground::Metal, 0xd8dde2, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(pole + Vec3::Y * 12.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))).disc(0.35, 24.0);
+    for i in 0..8 {
+        let x = i as f32 + 0.5;
+        let flag = still.entry((Ground::Fabric, 0xe8453a, 0, false)).or_insert_with(Shape::new);
+        flag.at(Transform::from_xyz(pole.x + x, pole.y + 20.5 - x * 0.06, pole.z + (x * 0.8).sin() * 0.5).with_rotation(Quat::from_rotation_y(-(x * 0.8).cos() * 0.4))).block(vec3(1.16, 6.0, 0.16), 0.02);
+    }
+    let _ = hi;
+    for x in &level.buttons {
+        still.entry((Ground::Metal, 0x50565e, 0, false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at - Vec3::Y * 0.12)).block(vec3(x.size + 1.0, 0.16, x.size + 1.0), 0.05);
+        still.entry((Ground::Plastic, 0xff5a3c, 0.6_f32.to_bits(), false)).or_insert_with(Shape::new).at(Transform::from_translation(x.at)).block(vec3(x.size, 0.24, x.size), 0.08);
+    }
+    for ((ground, colour, glow, shell), shape) in still {
+        let glow = f32::from_bits(glow);
+        let mut e = commands.spawn((Stage, Mesh3d(b.meshes.add(if glow > 0.0 { shape.mesh() } else { shape.textured_mesh() })), MeshMaterial3d(kit.surface(b, ground, colour, glow))));
+        if glow > 0.0 || shell { e.insert(NotShadowCaster); }
+    }
+    for (i, block) in level.props.iter().map(|p| &p.block).chain(level.movers.iter().map(|m| &m.block)).enumerate() {
+        let mut s = Shape::new();
+        block_mesh(&mut s, block, Transform::IDENTITY);
+        let what = if i < level.props.len() { Moves::Prop(i) } else { Moves::Mover(i - level.props.len()) };
+        commands.spawn((Stage, what, Transform::from_translation(block.at).with_rotation(block.rot), Mesh3d(b.meshes.add(s.textured_mesh())), MeshMaterial3d(kit.surface(b, block.ground, block.colour, 0.0))));
+    }
+    let wet = b.materials.add(StandardMaterial { base_color: Color::srgba(0.10, 0.42, 0.55, 0.62), perceptual_roughness: 0.06, reflectance: 0.6, alpha_mode: AlphaMode::Blend, ..default() });
+    for w in &level.water {
+        let mut s = Shape::new();
+        s.at(Transform::from_translation((w.lo + w.hi) * 0.5)).block(w.hi - w.lo - vec3(0.0, 0.0, 0.1), 0.02);
+        commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(wet.clone()), NotShadowCaster));
+    }
+    sky(commands, b, &mood);
+    lights(commands, &mood, &set);
+}
+
+/// A dome that fades from the sky's colour overhead to the haze at the horizon.
+fn sky(commands: &mut Commands, b: &mut Bench, mood: &Mood) {
+    let (top, low) = (hex(mood.sky), hex(mood.air));
+    let mut s = Shape::new();
+    s.lathe(&(0..=20).map(|i| { let a = i as f32 / 20.0 * std::f32::consts::PI; (-a.cos(), a.sin()) }).collect::<Vec<_>>(), 32);
+    for (p, c) in s.pos.iter().zip(&mut s.col) {
+        // The lathe turns about x; the dome stands on its end.
+        let t = p[0].max(0.0).powf(0.55);
+        let k = low.mix(&top, t);
+        *c = [k.red, k.green, k.blue, 1.0];
+    }
+    let bright = if mood.indoors { 1.0 } else { 1.15 };
+    let m = b.materials.add(StandardMaterial { base_color: Color::linear_rgb(bright, bright, bright), unlit: true, cull_mode: None, fog_enabled: false, ..default() });
+    commands.spawn((Stage, Mesh3d(b.meshes.add(s.mesh())), MeshMaterial3d(m), NotShadowCaster, NotShadowReceiver, Transform::from_xyz(0.0, FLOOR, 0.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(Vec3::splat(3500.0))));
+}
+
+fn lights(commands: &mut Commands, mood: &Mood, set: &scenery::Set) {
+    commands.spawn((
+        Stage,
+        DirectionalLight { color: hex(mood.sun).into(), illuminance: mood.lux * 0.8, shadows_enabled: true, shadow_depth_bias: 0.06, shadow_normal_bias: 2.0, ..default() },
+        CascadeShadowConfigBuilder { num_cascades: 4, first_cascade_far_bound: 70.0, maximum_distance: 520.0, minimum_distance: 1.0, overlap_proportion: 0.2 }.build(),
+        Transform::default().looking_to(mood.towards, Vec3::Y),
+    ));
+    for (at, colour, strength, reach) in &set.lamps {
+        commands.spawn((Stage, Transform::from_translation(*at), PointLight { color: hex(*colour).into(), intensity: strength * reach * reach * 2600.0, range: reach * 1.7, radius: 2.0, ..default() }));
+    }
+}
+
+/// How good it should look, out of the settings.
+#[derive(Clone, Copy, Debug)]
+pub struct Quality {
+    pub bloom: f32,
+    /// How strongly things near and far go soft, as if it were all tiny.
+    pub miniature: f32,
+    pub shade: bool,
+}
+
+/// The camera's own effects for a place.
+pub fn eye(b: &mut Bench, mood: &Mood, q: Quality, distance: f32) -> impl Bundle + use<> {
+    let c = |h: u32| { let l = hex(h); vec3(l.red, l.green, l.blue) };
+    let sun = -mood.towards.normalize();
+    let (diffuse, specular) = textures::studio(c(mood.sky), c(mood.side), c(mood.below), &[(sun, c(mood.sun) * 5.0, 0.25), (vec3(-0.6, 0.7, 0.5), Vec3::splat(1.4), 0.35)]);
+    (
+        Camera { hdr: true, ..default() },
+        Tonemapping::AcesFitted,
+        Bloom { intensity: 0.16 * q.bloom, ..Bloom::NATURAL },
+        EnvironmentMapLight { diffuse_map: b.images.add(diffuse), specular_map: b.images.add(specular), intensity: mood.fill * 0.72, ..default() },
+        DistanceFog { color: hex(mood.air).into(), falloff: FogFalloff::Linear { start: mood.far * 0.35, end: mood.far * 2.6 }, ..default() },
+        DepthOfField { mode: DepthOfFieldMode::Bokeh, focal_distance: distance, aperture_f_stops: 0.0065 / q.miniature.max(0.05), max_circle_of_confusion_diameter: 24.0, ..default() },
+        Msaa::Off,
+        ScreenSpaceAmbientOcclusion { quality_level: if q.shade { ScreenSpaceAmbientOcclusionQualityLevel::High } else { ScreenSpaceAmbientOcclusionQualityLevel::Low }, constant_object_thickness: 2.0 },
+    )
+}
+
+/// Spawns a machine: one entity for each body, with the part halves that belong to it inside.
+pub fn machine(commands: &mut Commands, kit: &mut Kit, b: &mut Bench, build: &Build, number: usize) {
+    let skeleton = build.skeleton();
+    let bodies: Vec<Entity> = (0..skeleton.bodies).map(|i| commands.spawn((Stage, Moves::Body(number, i), Transform::default(), Visibility::default())).id()).collect();
+    for (p, part) in build.parts.iter().enumerate() {
+        let at = Transform::from_translation(part.at.as_vec3()).with_rotation(part.orient().quat());
+        for node in 0..part.def().nodes {
+            for (s, mesh) in kit.part(b, part.kind, node) {
+                let look = kit.skin(b, s, part.colour, part.material, part.finish);
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(look), at, ChildOf(bodies[skeleton.body[p][node as usize]])));
+            }
+        }
+    }
+}
+
+/// Puts everything that moves where the snap says.
+pub fn follow(snap: &Snap, moving: &mut Query<(&Moves, &mut Transform)>) {
+    for (what, mut at) in moving {
+        let pose = match *what {
+            Moves::Body(m, i) => snap.bodies.get(m).and_then(|m| m.get(i)),
+            Moves::Prop(i) => snap.props.get(i),
+            Moves::Mover(i) => snap.movers.get(i),
+        };
+        if let Some(p) = pose { *at = place(p) }
+    }
+}
+
+/// Whether every shader asked for so far is ready to draw with. Things whose shader is still
+/// being compiled are simply not in the picture, so nothing should be shown before this is true.
+#[derive(Resource, Clone, Default)]
+pub struct Ready(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+impl Ready {
+    /// Frames since the last shader was compiled.
+    pub fn calm(&self) -> u32 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    use bevy::render::{Render, RenderApp, render_resource::PipelineCache};
+    let ready = Ready::default();
+    app.insert_resource(ready.clone()).init_resource::<Kit>();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.insert_resource(ready).add_systems(Render, |cache: Res<PipelineCache>, ready: Res<Ready>| {
+            let busy = cache.waiting_pipelines().next().is_some();
+            ready.0.store(if busy { 0 } else { ready.calm() + 1 }, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+}

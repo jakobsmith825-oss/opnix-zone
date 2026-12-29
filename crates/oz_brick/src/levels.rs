@@ -101,7 +101,14 @@ impl Make {
 
     /// A cabinet or plinth: solid to the floor.
     fn cabinet(self, x0: f32, x1: f32, y: f32, ground: Ground, top: u32, body: u32) -> Self {
-        self.slab(x0, x1, y, 1.2, ground, top).block(Block::span(vec3(x0 + 0.6, BELOW, -WIDE + 0.6), vec3(x1 - 0.6, y - 1.2, WIDE - 0.6), Ground::Wood, body))
+        let stuff = match self.0.place {
+            Place::Backyard | Place::Winter => Ground::Brick,
+            Place::Beach => Ground::Sand,
+            Place::Mall | Place::Playground | Place::Site | Place::Museum => Ground::Concrete,
+            Place::Garage => Ground::Metal,
+            _ => Ground::Wood,
+        };
+        self.slab(x0, x1, y, 1.2, ground, top).block(Block::span(vec3(x0 + 0.6, BELOW, -WIDE + 0.6), vec3(x1 - 0.6, y - 1.2, WIDE - 0.6), stuff, body))
     }
 
     /// A slope starting at (x, y) and rising `rise` over `run`.

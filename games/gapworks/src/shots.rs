@@ -1,0 +1,93 @@
+//! `GAPWORKS_SHOTS=folder gapworks [level...]`: photographs winning machines at work, one
+//! picture for each level, and leaves. For checking looks without playing.
+
+use crate::{play::Snap, scene::{self, Bench, Kit, Moves, Quality, Ready, Stage}, scenery};
+use bevy::{app::AppExit, prelude::*, render::view::screenshot::{Screenshot, ScreenshotCaptured}};
+use oz_brick::{levels, proven, sim::Sim};
+
+/// Quiet frames to wait for before each picture.
+const CALM: u32 = 3;
+
+#[derive(Resource)]
+struct Album {
+    folder: String,
+    levels: Vec<usize>,
+    at: usize,
+    wait: u32,
+    taken: bool,
+    snap: Snap,
+    from: Vec3,
+}
+
+pub fn wanted() -> Option<String> {
+    std::env::var("GAPWORKS_SHOTS").ok()
+}
+
+pub fn plugin(app: &mut App) {
+    let Some(folder) = wanted() else { return };
+    let mut picks: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
+    if picks.is_empty() { picks = (0..14).map(|p| p * 5 + 1).collect() }
+    // GAPWORKS_EYE="x,y,z": where the camera is, seen from the machine.
+    let from = std::env::var("GAPWORKS_EYE").ok().and_then(|s| { let v: Vec<f32> = s.split(',').filter_map(|f| f.trim().parse().ok()).collect(); (v.len() == 3).then(|| vec3(v[0], v[1], v[2])) }).unwrap_or(vec3(-46.0, 27.0, 50.0));
+    app.insert_resource(Album { folder, levels: picks, at: 0, wait: 0, taken: false, snap: Snap::default(), from }).add_systems(Update, shoot);
+}
+
+/// The first recorded winner, part of the way.
+fn moment(n: usize) -> (oz_brick::build::Build, Snap) {
+    let level = levels::number(n);
+    let (_, design, style) = proven::all().into_iter().rfind(|w| w.0 as usize == n).expect("a winner");
+    let mut build = design.build(n as u8);
+    crate::game::dress(&mut build, n as u64 * 7 + 3);
+    let mut sim = Sim::new(level.clone());
+    let m = sim.add_machine(build.clone(), 0.0);
+    for t in 0..60 * 40 {
+        if sim.receiver_at(m).is_some_and(|p| p.x > level.goal.lo.x * 0.22) { break }
+        sim.machines[m].pad = if t < 20 { default() } else { design.pad(style, &sim, m) };
+        sim.step();
+    }
+    (build, Snap::of(&sim))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shoot(
+    mut commands: Commands, mut album: ResMut<Album>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>,
+    old: Query<Entity, With<Stage>>, mut moving: Query<(&Moves, &mut Transform)>, mut exit: EventWriter<AppExit>, ready: Res<Ready>,
+) {
+    let Some(n) = album.levels.get(album.at).copied() else {
+        album.wait += 1;
+        if album.wait > 6 { exit.write(AppExit::Success); }
+        return;
+    };
+    let mut b = Bench { meshes: &mut meshes, materials: &mut materials, images: &mut images };
+    if album.wait == 0 {
+        for e in &old { commands.entity(e).despawn() }
+        let level = levels::number(n);
+        let (build, snap) = moment(n);
+        scene::stage(&mut commands, &mut kit, &mut b, level, n as u32);
+        scene::machine(&mut commands, &mut kit, &mut b, &build, 0);
+        let focus = snap.focus[0];
+        let at = focus + album.from;
+        let look = focus + vec3(12.0, 0.0, -8.0);
+        let eye = scene::eye(&mut b, &scenery::mood(level.place), Quality { bloom: 1.0, miniature: 1.0, shade: true }, at.distance(focus));
+        commands.spawn((Stage, Camera3d::default(), Projection::Perspective(PerspectiveProjection { fov: 0.78, near: 0.5, far: 5000.0, ..default() }), Transform::from_translation(at).looking_at(look, Vec3::Y), eye));
+        album.snap = snap;
+    }
+    scene::follow(&album.snap, &mut moving);
+    album.wait += 1;
+    if !album.taken && album.wait > 5 && ready.calm() >= CALM {
+        (album.taken, album.wait) = (true, 6);
+        let path = format!("{}/level{n:02}.ppm", album.folder);
+        commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
+            let Ok(image) = shot.event().0.clone().try_into_dynamic() else { return };
+            let rgb = image.to_rgb8();
+            let mut out = format!("P6 {} {} 255\n", rgb.width(), rgb.height()).into_bytes();
+            out.extend_from_slice(rgb.as_raw());
+            if let Err(e) = std::fs::write(&path, out) { error!("{path}: {e}") }
+        });
+    }
+    if album.taken && album.wait > 9 {
+        album.at += 1;
+        album.taken = false;
+        album.wait = 0;
+    }
+}

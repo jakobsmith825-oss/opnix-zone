@@ -62,7 +62,7 @@ slider (reach), differential > two axles, grapple > winch (climb).
   sources too, so a machine can react without the driver.
 * **Batteries** set how much power is shared: overload them and all sags.
 
-## Parts, by family (80+)
+## Parts, by family (150+)
 
 bricks, beams, plates and slopes | wheels, treads, skis, casters | axles,
 gears, pulleys, differential, worm drive | motors, servos, pistons, winches,
@@ -76,8 +76,10 @@ piece can have its own colour, finish and stickers.
 
 ## Levels
 
-Eight places of five levels: bedroom desks, kitchen, garage, living room,
-mall, backyard, playground, night workshop. Obstacles: gaps, steps, steep and
+Fourteen places of five levels: bedroom desks, kitchen, garage, living room,
+mall, backyard, playground, night workshop, bathroom, classroom, beach, snow
+day, building site, museum at night. Each stands in a furnished set
+(`scenery.rs`) that never reaches into the driving lane. Obstacles: gaps, steps, steep and
 slippery slopes, low ceilings, rubble, swinging bridges, moving lifts,
 buttons and doors, cargo, water, walls.
 
@@ -118,3 +120,8 @@ D-pad also steps between buttons.
 2. Levels, reference machines, solver, proof tests.
 3. Game: rendering, workbench, driving, menus, saves, settings, tutorial.
 4. Sound and music. 5. Multiplayer. 6. Dev mode, docs, screenshots.
+
+## Looking at it
+
+`GAPWORKS_SHOTS=folder gapworks 1 26 51` photographs a winning machine on each
+of those levels in the real renderer and leaves.
