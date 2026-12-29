@@ -37,6 +37,9 @@ pub enum Bit {
     Fps,
     /// The corner with place and gems.
     Corner,
+    /// Online: one line of the order of the race, and one of what was said.
+    Rank(u8),
+    Talk(u8),
 }
 
 impl Bit {
@@ -52,6 +55,7 @@ impl Bit {
             Bit::TipKey => 20.0,
             Bit::Tip => 22.0,
             Bit::Fps => 14.0,
+            Bit::Rank(_) | Bit::Talk(_) => 16.0,
             _ => 19.0,
         }
     }
@@ -119,7 +123,12 @@ pub fn show(
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(12.0), ..default() }).with_children(|c| {
                     c.spawn((Part(Bit::Fps, seat), text(&faces, "", 14.0, INK, false), shade));
                 });
-                page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), bottom: Val::Px(20.0), ..default() }).with_children(|c| {
+                page.spawn(Node { position_type: PositionType::Absolute, left: Val::Px(24.0), bottom: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(3.0), ..default() }).with_children(|c| {
+                    if seat == 0 {
+                        for n in 0..4 {
+                            c.spawn((Part(Bit::Talk(n), seat), text(&faces, "", 16.0, INK, false), shade));
+                        }
+                    }
                     c.spawn((Part(Bit::Song, seat), text(&faces, "", 16.0, INK, false), shade));
                 });
                 page.spawn(Node { position_type: PositionType::Absolute, right: Val::Px(24.0), bottom: Val::Px(22.0), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, ..default() }).with_children(|c| {
@@ -130,13 +139,18 @@ pub fn show(
                 page.spawn((Part(Bit::Corner, seat), Node { position_type: PositionType::Absolute, left: Val::Px(24.0), top: Val::Px(20.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(4.0), ..default() })).with_children(|c| {
                     c.spawn((Part(Bit::Place, seat), text(&faces, "", 19.0, INK, false), shade));
                     c.spawn((Part(Bit::Gems, seat), text(&faces, "", 24.0, INK, true), shade));
+                    if seat == 0 {
+                        for n in 0..crate::online::MOST as u8 {
+                            c.spawn((Part(Bit::Rank(n), seat), text(&faces, "", 16.0, INK, false), shade));
+                        }
+                    }
                 });
             });
     }
 }
 
 pub fn update(
-    (run, trek, speaker): (Res<Run>, Res<crate::endless::Trek>, Res<crate::sound::Speaker>),
+    (run, trek, speaker, club): (Res<Run>, Res<crate::endless::Trek>, Res<crate::sound::Speaker>, Res<crate::online::Club>),
     stage: Res<Stage>,
     menu: Res<Menu>,
     settings: Res<Settings>,
@@ -154,6 +168,8 @@ pub fn update(
         }
     }
     let accent = look(run.level.world).ui;
+    let online = run.source == Source::Online;
+    let watched = run.watch.and_then(|w| racers.get(w).ok()).and_then(|r| r.remote.as_ref()).map(|f| f.peer);
     let crowded = racers.iter().filter(|r| r.seat.is_some()).count() > 1;
     for (Part(bit, seat), words, color, font, mut node, fill) in &mut parts {
         let Some(racer) = racers.iter().find(|r| r.seat == Some(*seat)) else { continue };
@@ -211,6 +227,29 @@ pub fn update(
                 let before = if let Source::Marathon { sum, .. } = run.source { sum } else { 0 };
                 (clock(before + me.ms()), if me.finished.is_some() { accent } else { INK })
             }
+            Bit::Rank(n) => match club.order.get(*n as usize).filter(|_| online && settings.show_board && club.order.len() > 1) {
+                Some(r) => {
+                    let end = match (r.time, r.gap) {
+                        (Some(0), _) => "OUT".into(),
+                        (Some(ms), _) if *n == 0 => clock(ms),
+                        (_, Some(gap)) if *n > 0 => format!("+{gap:.1}"),
+                        _ => String::new(),
+                    };
+                    let mine = r.id == club.me;
+                    let tint = crate::marbles::DESIGNS[(r.design as usize).min(crate::marbles::DESIGNS.len() - 1)].color;
+                    (format!("{}{}  {}  {end}", if mine { "> " } else { "" }, n + 1, r.name), if mine { INK } else { tint.lerp(INK, 0.45) } * if r.time == Some(0) { 0.5 } else { 1.0 })
+                }
+                None => (String::new(), INK),
+            },
+            Bit::Talk(n) => match club.feed.get(*n as usize).filter(|_| online && settings.show_talk) {
+                Some((said, age)) => (said.clone(), INK * (9.0 - age).clamp(0.0, 1.0)),
+                None => (String::new(), INK),
+            },
+            Bit::Under if online => match (club.room.last, club.room.cup) {
+                (Some(left), _) if club.room.members.iter().any(|m| m.racing && m.time.is_none()) => (format!("{:.0} SECONDS LEFT", left.ceil()), if left < 10.0 { crate::race::BAD } else { crate::race::GOLD }),
+                (_, cup) if cup > 0 => (format!("RACE {} OF {cup}", club.room.raced + 1), DIM.lerp(INK, 0.5)),
+                _ => (String::new(), DIM),
+            },
             Bit::Under => match (&run.source, run.solo()) {
                 (Source::Endless(_), _) => {
                     let best = if trek.best > 0.0 { format!("BEST {:.0} M", trek.best) } else { String::new() };
@@ -248,6 +287,11 @@ pub fn update(
                 Phase::Going if !run.solo() && me.ticks < 90 => ("GO!".into(), crate::race::GOOD),
                 _ => (String::new(), INK),
             },
+            Bit::Hint if online && club.done() => {
+                let who = run.watch.and_then(|_| club.order.iter().find(|r| r.time.is_none() && watched == Some(r.id)));
+                let more = club.order.iter().filter(|r| r.time.is_none() && r.id != club.me).count() > 1;
+                (who.map_or(String::new(), |r| if more { format!("WATCHING {}    {} {} SOMEONE ELSE", r.name, menu.prompt(&settings, Do::TurnLeft), menu.prompt(&settings, Do::TurnRight)) } else { format!("WATCHING {}", r.name) }), INK)
+            }
             Bit::Hint => match run.phase {
                 Phase::Ready => (if run.level.hint.is_empty() { run.level.name.clone() } else { run.level.hint.clone() }, INK),
                 // Stuck for good? Say how to get out of it.
@@ -257,12 +301,15 @@ pub fn update(
             Bit::Place => {
                 if run.solo() || run.source == Source::Demo {
                     (String::new(), INK)
+                } else if online {
+                    let place = club.order.iter().position(|r| r.id == club.me).unwrap_or(0);
+                    (if club.order.len() > 1 { format!("{} OF {}", PLACES[place.min(7)], club.order.len()) } else { String::new() }, racer.color().lerp(INK, 0.4))
                 } else {
                     let mut all: Vec<&Racer> = racers.iter().collect();
                     all.sort_by_key(|r| standing(r));
                     let place = all.iter().position(|r| r.seat == Some(*seat)).unwrap_or(0) + 1;
                     let wins = if run.source == Source::Versus { format!("   WINS {} OF {}", run.scores[*seat], run.rounds) } else { String::new() };
-                    (format!("{}  {}{wins}", racer.name, ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"][(place - 1).min(7)]), racer.color().lerp(INK, 0.4))
+                    (format!("{}  {}{wins}", racer.name, PLACES[(place - 1).min(7)]), racer.color().lerp(INK, 0.4))
                 }
             }
         };
@@ -325,6 +372,8 @@ pub fn frames(time: Res<Time<Real>>, mut frames: ResMut<Frames>) {
 fn shout_length(s: &crate::race::Shout) -> f32 {
     s.full - 0.15
 }
+
+const PLACES: [&str; 8] = ["1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"];
 
 /// Smaller is further ahead.
 pub fn standing(r: &Racer) -> (u32, u32, i64) {

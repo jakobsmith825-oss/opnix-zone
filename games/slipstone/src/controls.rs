@@ -48,22 +48,24 @@ pub enum Do {
     Tools,
     Fast,
     Focus,
+    // Online.
+    Talk,
 }
 
 impl Action for Do {
     const ALL: &'static [Self] = &[
         Do::Forward, Do::Back, Do::Left, Do::Right, Do::Jump, Do::Power, Do::Checkpoint, Do::Restart, Do::LookBack, Do::TurnLeft, Do::TurnRight, Do::Center, Do::Pause,
-        Do::Place, Do::Grab, Do::Delete, Do::Turn, Do::Raise, Do::Lower, Do::Shelf, Do::NextPiece, Do::LastPiece, Do::Pick, Do::Undo, Do::Redo, Do::Test, Do::Tools, Do::Fast, Do::Focus,
+        Do::Place, Do::Grab, Do::Delete, Do::Turn, Do::Raise, Do::Lower, Do::Shelf, Do::NextPiece, Do::LastPiece, Do::Pick, Do::Undo, Do::Redo, Do::Test, Do::Tools, Do::Fast, Do::Focus, Do::Talk,
     ];
 
     fn id(self) -> &'static str {
-        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "camera_left", "camera_right", "camera_center", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast", "focus"][self as usize]
+        ["forward", "back", "left", "right", "jump", "power", "checkpoint", "restart", "look_back", "camera_left", "camera_right", "camera_center", "pause", "place", "grab", "delete", "turn", "raise", "lower", "shelf", "next", "last", "pick", "undo", "redo", "test", "tools", "fast", "focus", "talk"][self as usize]
     }
 
     fn title(self) -> &'static str {
         [
             "ROLL FORWARD", "ROLL BACK", "ROLL LEFT", "ROLL RIGHT", "JUMP", "USE POWER-UP", "BACK TO CHECKPOINT", "RESTART LEVEL", "LOOK BEHIND", "TURN CAMERA LEFT", "TURN CAMERA RIGHT", "CAMERA BEHIND ME", "PAUSE",
-            "PLACE", "GRAB / SELECT", "DELETE", "ROTATE", "RAISE", "LOWER", "PIECE SHELF", "NEXT PIECE", "LAST PIECE", "COPY PIECE", "UNDO", "REDO", "TEST DRIVE", "TOOLS MENU", "MOVE FAST", "VIEW TO THE PART",
+            "PLACE", "GRAB / SELECT", "DELETE", "ROTATE", "RAISE", "LOWER", "PIECE SHELF", "NEXT PIECE", "LAST PIECE", "COPY PIECE", "UNDO", "REDO", "TEST DRIVE", "TOOLS MENU", "MOVE FAST", "VIEW TO THE PART", "CHAT ONLINE",
         ][self as usize]
     }
 
@@ -101,6 +103,7 @@ impl Action for Do {
             Do::Tools => [key(K::Escape), None],
             Do::Fast => [key(K::ShiftLeft), None],
             Do::Focus => [key(K::KeyF), None],
+            Do::Talk => [key(K::KeyT), None],
         }
     }
 
@@ -128,12 +131,13 @@ impl Action for Do {
             Do::Pick => G::RightThumb,
             Do::Undo => G::LeftThumb,
             Do::Tools => G::Start,
+            Do::Talk => G::DPadUp,
             Do::Fast | Do::Redo | Do::Test | Do::Focus => return None,
         })
     }
 
     fn group(self) -> u8 {
-        (self as u8 >= Do::Place as u8) as u8
+        (self as u8 >= Do::Place as u8 && self != Do::Talk) as u8
     }
 }
 

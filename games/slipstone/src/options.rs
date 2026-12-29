@@ -85,6 +85,9 @@ pub static SETTINGS: &[Setting] = &[
     pick!(2, "SPEED IN", units, &["KM/H", "MPH", "M/S"], "WHAT THE SPEEDOMETER COUNTS"),
     switch!(2, "SHOW MEDAL TIMES", show_medals, "THE NEXT MEDAL STILL WITHIN REACH, UNDER THE CLOCK"),
     switch!(2, "SHOW FRAME RATE", show_fps, "FRAMES PER SECOND, IN THE CORNER"),
+    switch!(2, "NAMES OVER MARBLES", show_names, "WHO IS WHO WHEN YOU RACE ONLINE"),
+    switch!(2, "WHO IS AHEAD", show_board, "THE ORDER OF AN ONLINE RACE, WITH HOW FAR BEHIND EACH ONE IS"),
+    switch!(2, "CHAT WHILE RACING", show_talk, "WHAT THE OTHERS IN THE ROOM SAY, FOR A FEW SECONDS"),
     // ---- Sound
     slide!(3, "SOUND EFFECTS", sound, 0.0, 1.0, 0.1, "BUMPS, GEMS, SPRINGS AND THE REST"),
     slide!(3, "MUSIC", music, 0.0, 1.0, 0.1, "IT DRIVES HARDER THE FASTER YOU GO"),

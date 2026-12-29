@@ -39,6 +39,9 @@ fn write(path: &Path, bytes: &[u8]) -> bool {
 #[derive(Resource, Clone, PartialEq)]
 pub struct Settings {
     pub name: String,
+    /// The code of the room opened here, kept so friends can use it again, and the last one joined.
+    pub room_code: String,
+    pub last_room: String,
     pub sound: f32,
     pub music: f32,
     /// 0 the level's own, 1 shuffled, from 2 on that one always.
@@ -100,6 +103,9 @@ pub struct Settings {
     pub units: u8,
     pub show_medals: bool,
     pub show_fps: bool,
+    pub show_names: bool,
+    pub show_board: bool,
+    pub show_talk: bool,
     pub rolling: f32,
     pub quiet_away: bool,
     /// The camera stick: how fast, and which way round.
@@ -134,6 +140,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             name: "PLAYER".into(),
+            room_code: String::new(),
+            last_room: String::new(),
             sound: 0.8,
             music: 0.6,
             song: 0,
@@ -185,6 +193,9 @@ impl Default for Settings {
             units: 0,
             show_medals: true,
             show_fps: false,
+            show_names: true,
+            show_board: true,
+            show_talk: true,
             rolling: 0.8,
             quiet_away: true,
             look_x: 1.0,
@@ -228,7 +239,9 @@ impl Settings {
             };
             match key {
                 "version" => version = value.parse().unwrap_or(1),
-                "name" => s.name = value.chars().filter(char::is_ascii_graphic).take(12).collect(),
+                "name" => s.name = value.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(12).collect(),
+                "room_code" => s.room_code = value.trim().into(),
+                "last_room" => s.last_room = value.trim().into(),
                 "slack" => s.slack = value.parse().unwrap_or(0),
                 "marbles" => s.marbles = four(),
                 "trails" => s.trails = four(),
@@ -271,7 +284,7 @@ impl Settings {
         let Some(path) = home().map(|h| h.join("settings.txt")) else { return };
         let four = |a: &[u8; 4]| a.map(|n| n.to_string()).join(",");
         let knobs: String = SETTINGS.iter().map(|o| format!("{}={}\n", o.id, (o.get)(self))).collect();
-        let text = format!("version=3\nslack={}\nname={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, four(&self.marbles), four(&self.trails), self.controls.save_lines());
+        let text = format!("version=3\nslack={}\nname={}\nroom_code={}\nlast_room={}\n{knobs}marbles={}\ntrails={}\n{}", self.slack, self.name, self.room_code, self.last_room, four(&self.marbles), four(&self.trails), self.controls.save_lines());
         write(&path, text.as_bytes());
     }
 }

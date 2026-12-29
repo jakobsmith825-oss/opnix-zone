@@ -121,6 +121,8 @@ pub struct Run {
     pub slow: f32,
     /// Tests start from here instead of the start.
     pub from: Option<(Vec3, u8)>,
+    /// Home already: the camera is with this one instead.
+    pub watch: Option<Entity>,
 }
 
 impl Default for Run {
@@ -142,6 +144,7 @@ impl Default for Run {
             owed: 0.0,
             slow: 0.0,
             from: None,
+            watch: None,
         }
     }
 }
@@ -449,7 +452,7 @@ pub fn handling_of(settings: &Settings) -> u8 {
 }
 
 /// The run that set the platinum time; kept, so starting over does not work it out again.
-fn house(level: &Level) -> Option<Vec<Vec3>> {
+pub fn house(level: &Level) -> Option<Vec<Vec3>> {
     static KEPT: std::sync::Mutex<Option<(String, Vec<Vec3>)>> = std::sync::Mutex::new(None);
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, track)) = kept.as_ref().filter(|k| k.0 == level.name) {
@@ -489,12 +492,12 @@ fn learn(profile: &mut Profile, play: &Play, has_power: bool, dt: f32, spent: &m
 }
 
 /// Turns the cameras to marbles just put down, before anyone steers by them.
-fn face(racers: Query<(Entity, &Racer)>, mut rigs: Query<&mut Rig>, settings: Res<Settings>, scene: Res<Scene>) {
+fn face(racers: Query<(Entity, &Racer)>, mut rigs: Query<&mut Rig>, settings: Res<Settings>, scene: Res<Scene>, run: Res<Run>) {
     if *scene == Scene::Edit {
         return;
     }
     for mut rig in &mut rigs {
-        if let Some((e, racer)) = racers.iter().find(|(_, r)| r.seat == Some(rig.seat)) {
+        if let Some((e, racer)) = run.watch.and_then(|w| racers.get(w).ok()).or_else(|| racers.iter().find(|(_, r)| r.seat == Some(rig.seat))) {
             rig.aim(e, racer, &settings);
         }
     }
@@ -1138,7 +1141,8 @@ fn follow(
             *at = view;
             continue;
         }
-        let Some((entity, racer, body)) = racers.iter().find(|(_, r, _)| r.seat == Some(rig.seat)) else { continue };
+        let Some((entity, racer, body)) = run.watch.and_then(|w| racers.get(w).ok()).or_else(|| racers.iter().find(|(_, r, _)| r.seat == Some(rig.seat))) else { continue };
+        let watching = run.watch == Some(entity);
         let me = &racer.run;
         let pos = body.translation;
         let flat = Vec3::new(me.vel.x, 0.0, me.vel.z);
@@ -1154,7 +1158,7 @@ fn follow(
         let demo = racer.pilot.is_some();
         // Swing round behind the way it rolls, unless the player is looking or it is mid-loop.
         let level = me.normal.y > 0.55 || !me.on_ground;
-        let assist = if demo { 1.0 } else { settings.camera_assist };
+        let assist = if demo || watching { 1.0 } else { settings.camera_assist };
         if flat.length() > 3.0 && level && rig.idle > if demo { 0.0 } else { settings.follow_after } && me.vel.y.abs() < flat.length() * 1.3 && assist > 0.0 {
             let want = (-flat.x).atan2(-flat.z);
             let turn = wrap(want - rig.yaw);
@@ -1166,7 +1170,7 @@ fn follow(
             let rest = settings.camera_height * if me.on_ground { 0.40 } else { 0.40 + (-me.vel.y * 0.02).clamp(-0.1, 0.35) };
             rig.pitch += (rest - rig.pitch) * (1.0 - (-dt * 1.4).exp());
         }
-        let done = if let Phase::Done(t) = run.phase { t } else if me.finished.is_some() { 1.0 } else { 0.0 };
+        let done = if watching { 0.0 } else if let Phase::Done(t) = run.phase { t } else if me.finished.is_some() { 1.0 } else { 0.0 };
         if done > 0.0 && !demo {
             rig.yaw += dt * 0.7;
             rig.pitch += (0.25 - rig.pitch) * dt * 2.0;

@@ -737,8 +737,15 @@ times, a hidden relic, and ghosts of your best run and of the platinum one.
   middle turns the view (Shift slides, Ctrl zooms), W / E / R for handles that move, turn and size,
   F to look at a part, Ctrl+D another, X / Y / Z while dragging for one direction, F5 to play.
   *Settings, Mouse and keys, Editor mouse* makes the middle button slide the view as in Unity.
-* **Rooms.** Everyone stays in the room from race to race and the host changes maps. Players
-  connect straight to each other.
+* **Rooms.** PLAY ONLINE, OPEN A ROOM, send friends the code. Up to eight connect straight to each
+  other and stay together from race to race. The code is the same every time you open a room, and
+  BACK TO THE LAST ROOM joins without typing it.
+  * It starts when everyone is ready, or 20 seconds after most are.
+  * `T` (D-pad up) chats, while racing too. The host's RULES AND PLAYERS has cups of 3 to 12 races,
+    what follows a race (any map, the next level, the same again), who picks, and removing a player.
+  * A race shows who is ahead and by how much, and names over the marbles. Home first? The camera
+    goes to whoever is still rolling; turn left or right for another.
+  * A line that breaks is mended by itself, and points are kept.
 * **Weak machines.** Detail goes down by itself when it does not run smoothly. SETTINGS, PICTURE has
   QUALITY and SHARPNESS to do it by hand.
 * **Music.** Every song and sound is made by the game when it starts or is first needed. SETTINGS,
