@@ -424,3 +424,138 @@ fn a_whole_floor_together() {
     assert!(t.pulled < 0.23 && t.healed < 0.05);
     assert!(t.down.most < 6000);
 }
+
+/// Chooses the line of the page on friends that says this.
+fn on_friends(game: &mut Game, says: &str) {
+    game.pages.clear();
+    game.open(Page::Party);
+    let at = game.view().unwrap().rows.iter().position(|r| r.text.contains(says)).unwrap();
+    game.pages.last_mut().unwrap().at = at;
+}
+
+#[test]
+fn friends_give_point_and_go_to_each_other() {
+    for wire in [GOOD, BAD] {
+        let mut t = Table::new(wire, 1);
+        t.host.foes.clear();
+        let accept = Input { menu: MenuInput { accept: true, ..MenuInput::default() }, ..Input::default() };
+        let still = Input::default();
+        t.wait(5.0);
+        // From the guest to the host: a purse, and then a thing.
+        t.game.save.gold = 120;
+        t.game.save.gain(hush::data::gear::What::Charm(4), 0, Vec::new(), None);
+        t.wait(1.0);
+        let (gold, things, mine) = (t.host.save.gold, t.host.save.pack.len(), t.game.save.pack.len());
+        on_friends(&mut t.game, "GIVE HOST");
+        t.step(&still, &accept);
+        assert_eq!(t.game.pages.last().unwrap().page, Page::Give(0));
+        t.step(&still, &accept);
+        t.game.pages.last_mut().unwrap().at = 1;
+        t.step(&still, &accept);
+        t.wait(3.0);
+        assert_eq!((t.game.save.gold, t.host.save.gold), (70, gold + 50));
+        assert_eq!((t.game.save.pack.len(), t.host.save.pack.len()), (mine - 1, things + 1));
+        // And back.
+        on_friends(&mut t.host, "GIVE GUEST");
+        t.step(&accept, &still);
+        t.step(&accept, &still);
+        t.host.pages.clear();
+        t.wait(3.0);
+        assert_eq!((t.game.save.gold, t.host.save.gold), (120, gold));
+        t.game.pages.clear();
+        t.agree();
+        // Both see what either points at.
+        t.heard.clear();
+        t.step(&still, &Input { ping: true, ..still });
+        t.step(&Input { ping: true, ..still }, &still);
+        t.wait(1.5);
+        let whose: Vec<u8> = t.heard.iter().filter_map(|f| if let Fx::Ping { who, .. } = f { Some(*who) } else { None }).collect();
+        assert!(whose.contains(&0) && whose.contains(&t.id), "{whose:?}");
+        // Far apart, and then together.
+        let (_, stair) = find(&t.game, |p| p == Prop::Down);
+        t.host.body.at = stair + Vec2::new(0.0, 0.9);
+        t.wait(1.0);
+        assert!(t.game.body.at.distance(t.host.body.at) > 8.0);
+        on_friends(&mut t.game, "GO TO HOST");
+        t.step(&still, &accept);
+        assert!(t.game.pages.is_empty() && t.game.body.at.distance(t.host.body.at) < 3.0);
+        t.wait(1.0);
+        assert!(t.game.body.at.distance(t.host.body.at) < 3.0 && t.host.others[0].body.at.distance(t.game.body.at) < 0.5, "they stay there");
+    }
+}
+
+#[test]
+fn a_trade_is_what_both_agreed_to_and_nothing_else() {
+    for wire in [HOME, GOOD, BAD] {
+        let mut t = Table::new(wire, 1);
+        t.host.foes.clear();
+        let accept = Input { menu: MenuInput { accept: true, ..MenuInput::default() }, ..Input::default() };
+        let still = Input::default();
+        t.game.save.gold = 200;
+        t.game.save.gain(hush::data::gear::What::Charm(4), 0, Vec::new(), None);
+        t.host.save.gain(hush::data::gear::What::Charm(6), 0, Vec::new(), None);
+        t.wait(1.5);
+        let (gold, mine, theirs) = (t.host.save.gold, t.game.save.pack.len(), t.host.save.pack.len());
+        let has = |g: &Game, c: u8| g.save.pack.iter().filter(|t| t.what == hush::data::gear::What::Charm(c)).count();
+        let pick = |g: &mut Game, says: &str| {
+            let at = g.view().unwrap().rows.iter().position(|r| r.text.contains(says)).unwrap_or_else(|| panic!("no {says}"));
+            g.pages.last_mut().unwrap().at = at;
+        };
+        let last = |g: &mut Game| {
+            let n = g.view().unwrap().rows.len();
+            g.pages.last_mut().unwrap().at = n - 1;
+        };
+        let charm = |g: &Game, c: u8| g.save.pack.iter().find(|t| t.what == hush::data::gear::What::Charm(c)).unwrap().name();
+        let (a, b) = (charm(&t.game, 4), charm(&t.host, 6));
+        // The guest asks; the host opens their pack and is at the table.
+        on_friends(&mut t.game, "TRADE WITH HOST");
+        t.step(&still, &accept);
+        t.wait(1.0);
+        assert_eq!(t.host.asked(), Some(t.id));
+        t.step(&Input { pack: true, ..still }, &still);
+        assert_eq!(t.host.pages.last().unwrap().page, Page::Trade(t.id));
+        t.wait(1.0);
+        pick(&mut t.game, &a);
+        t.step(&still, &accept);
+        pick(&mut t.host, &b);
+        let at = t.host.pages.last().unwrap().at;
+        t.wait(1.0);
+        assert_eq!(t.host.pages.last().unwrap().at, at + 1, "still on their own thing");
+        t.step(&accept, &still);
+        t.wait(1.0);
+        // The host agrees; then the guest changes their mind about the gold, and it has to be agreed again.
+        t.host.pages.last_mut().unwrap().at = 0;
+        t.step(&accept, &still);
+        t.wait(1.0);
+        assert!(t.game.trade_of(t.id).unwrap().1.agreed);
+        pick(&mut t.game, "GOLD OF YOURS");
+        t.step(&still, &accept);
+        t.wait(1.0);
+        assert!(!t.host.trade_of(0).unwrap().0.agreed);
+        t.game.pages.last_mut().unwrap().at = 0;
+        t.step(&still, &accept);
+        t.wait(1.0);
+        assert_eq!((has(&t.game, 4), has(&t.host, 6), t.game.save.gold), (1, 1, 200), "nothing yet");
+        t.host.pages.last_mut().unwrap().at = 0;
+        t.step(&accept, &still);
+        t.wait(3.5);
+        assert!(t.game.pages.is_empty() && t.host.pages.is_empty() && t.game.trades.is_empty() && t.host.trades.is_empty());
+        assert_eq!((has(&t.game, 4), has(&t.game, 6), has(&t.host, 4), has(&t.host, 6)), (0, 1, 1, 0));
+        assert_eq!((t.game.save.gold, t.host.save.gold), (150, gold + 50));
+        assert_eq!((t.game.save.pack.len(), t.host.save.pack.len()), (mine, theirs));
+        t.agree();
+        // One who leaves takes everything back, and the other's page shuts.
+        on_friends(&mut t.host, "TRADE WITH GUEST");
+        t.step(&accept, &still);
+        t.wait(1.0);
+        t.step(&still, &Input { pack: true, ..still });
+        t.wait(1.0);
+        last(&mut t.game);
+        t.step(&still, &accept);
+        t.game.pages.clear();
+        t.wait(1.5);
+        assert!(t.host.trades.is_empty() && t.host.pages.iter().all(|p| p.page != Page::Trade(t.id)));
+        assert_eq!(t.game.save.pack.len(), mine);
+        t.agree();
+    }
+}

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Do {
-    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause,
+    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause, Ping,
 }
 
 const fn k(key: KeyCode) -> Option<Bind> {
@@ -26,19 +26,19 @@ impl Action for Do {
     fn all() -> &'static [Self] {
         &[
             Do::North, Do::South, Do::West, Do::East, Do::Sprint, Do::Light, Do::Heavy, Do::Block, Do::Dodge, Do::Act, Do::Cast, Do::Item, Do::Swap,
-            Do::Lamp, Do::Lock, Do::SpellNext, Do::SpellBack, Do::ItemNext, Do::Pack, Do::Map, Do::Pause,
+            Do::Lamp, Do::Lock, Do::SpellNext, Do::SpellBack, Do::ItemNext, Do::Pack, Do::Map, Do::Pause, Do::Ping,
         ]
     }
     fn id(self) -> &'static str {
         [
             "north", "south", "west", "east", "sprint", "light", "heavy", "block", "dodge", "act", "cast", "item", "swap", "lamp", "lock", "spell_next",
-            "spell_back", "item_next", "pack", "map", "pause",
+            "spell_back", "item_next", "pack", "map", "pause", "ping",
         ][self as usize]
     }
     fn title(self) -> &'static str {
         [
             "WALK FORWARD", "WALK BACK", "STEP LEFT", "STEP RIGHT", "RUN", "STRIKE", "HEAVY STRIKE", "BLOCK", "DODGE", "USE, OPEN, SPEAK", "CAST THE SPELL",
-            "USE THE THING READY", "OTHER WEAPON", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE",
+            "USE THE THING READY", "OTHER WEAPON", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE", "POINT IT OUT TO FRIENDS",
         ][self as usize]
     }
     fn defaults(self) -> [Option<Bind>; 2] {
@@ -66,6 +66,7 @@ impl Action for Do {
             Do::Pack => [k(K::Tab), p(G::Select)],
             Do::Map => [k(K::KeyM), None],
             Do::Pause => [k(K::Escape), p(G::Start)],
+            Do::Ping => [k(K::KeyC), None],
         }
     }
 }

@@ -177,6 +177,9 @@ fn ridge(floor: &Floor, st: &Style, corner: IVec2) -> f32 {
 pub(super) struct Shaper<'a> {
     art: &'a Art,
     lit: MeshBuilder,
+    /// Walls, floors and roofs, when they are kept from the rest: these are never made coarser,
+    /// so one stretch of wall always meets the next.
+    firm: Option<MeshBuilder>,
     glow: MeshBuilder,
     /// Those who are kept in the walls.
     skulls: Vec<Transform>,
@@ -189,7 +192,7 @@ impl Shaper<'_> {
     pub(super) fn quad(&mut self, p: [Vec3; 4], paint: Paint, t: [f32; 4]) {
         let n = (p[1] - p[0]).cross(p[3] - p[0]) + (p[3] - p[2]).cross(p[1] - p[2]);
         let n = n.normalize_or_zero();
-        let mesh = if paint.unlit() { &mut self.glow } else { &mut self.lit };
+        let mesh = if paint.unlit() { &mut self.glow } else { self.firm.as_mut().unwrap_or(&mut self.lit) };
         // Split along whichever way keeps the shade even.
         let order = if t[0] + t[2] > t[1] + t[3] { [0, 1, 2, 0, 2, 3] } else { [1, 2, 3, 1, 3, 0] };
         for i in order {
@@ -403,7 +406,9 @@ fn wall(s: &mut Shaper, st: &Style, (a, b): (Vec2, Vec2), out: Vec2, foot: f32, 
         let k = shade(0.0);
         s.quad([v3(a, foot), v3(b, foot), v3(b, 0.0), v3(a, 0.0)], st.walls, [k * 0.8, k * 0.8, k, k]);
     }
-    let w = CELL + 0.02;
+    // Just as long as the wall: a length that ran on into the next would lie in one plane with
+    // it, and the two would take turns to be in front.
+    let w = CELL;
     let m = BlockModel::new;
     match st.layout {
         _ if st.town => {
@@ -847,7 +852,7 @@ pub fn build(
             // same every time one comes home, so they are only built once.
             if stage.homes.is_empty() {
                 for n in 0..=town::HOUSES.len() {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), firm: None, glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
                     match town::HOUSES.get(n) {
                         Some(h) => village::house(&mut s, &mut stage.home_lamps, *h, n as i32),
                         None => village::chapel(&mut s, &mut stage.home_lamps),
@@ -882,7 +887,8 @@ pub fn build(
             for e in stage.squares.remove(&(x, y)).unwrap_or_default() {
                 commands.entity(e).despawn();
             }
-            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
+            let mut s = Shaper { art: &art, lit: MeshBuilder::default(), firm: None, glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
+            s.firm = Some(MeshBuilder::default());
             let mut water = MeshBuilder::default();
             draw_square(&mut s, &mut water, floor, &stage.was, &st, x, y);
             let mut made = Vec::new();
@@ -897,8 +903,11 @@ pub fn build(
                 skin.spawn(&mut commands, e, &stage.dressing[n], &art);
                 made.push(e);
             }
+            if let Some(firm) = s.firm.take().filter(|f| !f.is_empty()) {
+                made.push(commands.spawn((Mesh3d(meshes.add(firm.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AsItIs, bevy::render::view::RenderLayers::layer(0))).id());
+            }
             if !s.lit.is_empty() {
-                made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+                made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AtMost(if st.town { 4 } else { 3 }))).id());
             }
             if !s.glow.is_empty() {
                 made.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
@@ -911,7 +920,7 @@ pub fn build(
                 // Cobbles and grass, in smaller squares, and only underfoot.
                 const PART: i32 = SQUARE / 2;
                 for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), firm: None, glow: MeshBuilder::default(), skulls: Vec::new(), pieces: Vec::new() };
                     for c in (0..PART * PART).map(|k| IVec2::new(x * SQUARE + i * PART + k % PART, y * SQUARE + j * PART + k / PART)) {
                         village::underfoot(&mut s, floor, c);
                     }
@@ -1349,6 +1358,9 @@ pub fn shine(o: Res<Options>, worth: Res<super::lod::Worth>, time: Res<Time>, pl
     }
 }
 
+/// As steep as the side of anything painted on a wall is.
+const STEEP: f32 = 1.1;
+
 /// Coarser and harder than the framework's surfaces come: each fleck of a wall is a pixel
 /// one could point at, near or far, and the lamp does not round it off.
 pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: ResMut<Assets<oz_client::surfaces::Textured>>, mut images: ResMut<Assets<Image>>) {
@@ -1360,6 +1372,18 @@ pub fn coarsen(mut done: Local<bool>, surfaces: Res<Surfaces>, mut materials: Re
     material.extension.strength = Vec4::new(1.0, 0.20, 60.0, 0.55);
     // Nothing here has been clean for forty years.
     material.base.base_color = Color::srgb(0.80, 0.78, 0.76);
+    // The joints between stones are so steep in there that a lamp beside a wall cannot reach
+    // them: they came out as black strokes, here and there. No side is steeper than this.
+    if let Some(data) = images.get_mut(&material.extension.normal).and_then(|i| i.data.as_mut()) {
+        for t in data.chunks_exact_mut(4) {
+            let n = Vec3::new(f32::from(t[0]), f32::from(t[1]), f32::from(t[2])) / 127.5 - 1.0;
+            let slope = n.truncate() / n.z.max(0.02);
+            let n = slope.clamp_length_max(STEEP).extend(1.0).normalize();
+            for (t, n) in t.iter_mut().zip(n.to_array()) {
+                *t = ((n + 1.0) * 127.5).round() as u8;
+            }
+        }
+    }
     for map in [&material.extension.detail, &material.extension.normal] {
         if let Some(image) = images.get_mut(map) && let bevy::image::ImageSampler::Descriptor(s) = &mut image.sampler {
             s.lod_min_clamp = 1.0;

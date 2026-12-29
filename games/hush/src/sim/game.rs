@@ -50,6 +50,8 @@ pub struct Input {
     pub pack: bool,
     pub journal: bool,
     pub pause: bool,
+    /// Points out what is ahead to the others.
+    pub ping: bool,
     pub menu: MenuInput,
 }
 
@@ -76,7 +78,7 @@ impl Input {
         Self {
             light: old.light || new.light, heavy: old.heavy || new.heavy, dodge: old.dodge || new.dodge, act: old.act || new.act, cast: old.cast || new.cast, item: old.item || new.item,
             swap: old.swap || new.swap, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
-            spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause,
+            spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause, ping: old.ping || new.ping,
             menu: MenuInput {
                 step: new.menu.step.or(old.menu.step), accept: old.menu.accept || new.menu.accept, back: old.menu.back || new.menu.back, tab: if new.menu.tab != 0 { new.menu.tab } else { old.menu.tab },
                 alt: old.menu.alt || new.menu.alt, point: new.menu.point.or(old.menu.point), click: old.menu.click || new.menu.click, close: old.menu.close || new.menu.close,
@@ -114,6 +116,8 @@ pub enum Fx {
     /// Tiles or props changed.
     Changed,
     Saved,
+    /// Somebody points at something, and says what it is.
+    Ping { who: u8, at: Vec2, high: f32, word: String },
 }
 
 /// Something in flight.
@@ -208,6 +212,11 @@ pub enum DoorAsk {
     CopyInvite,
     PasteReply,
     SendHome(u8),
+    /// Walks to them. This one the door has nothing to do with.
+    GoTo(u8),
+    /// Nor with this: something out of the pack for them.
+    Give(u8),
+    Trade(u8),
 }
 
 /// How the player asked to be treated.
@@ -281,6 +290,11 @@ pub struct Game {
     /// This machine only shows somebody else's night: what is done to the world is asked for.
     pub away: bool,
     pub wants: Vec<super::far::Want>,
+    /// Who is trading with whom, and what is on the table.
+    pub trades: Vec<super::trade::Trade>,
+    pub sitting: Option<super::trade::Sitting>,
+    /// Trades that are done, for the machines of those who gave: who, which things, how much gold.
+    pub settled: Vec<(u8, Vec<u32>, u32)>,
     /// What the client knows of the door, and what was asked of it.
     pub door: Door,
     pub door_asks: Option<DoorAsk>,
@@ -296,7 +310,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -465,6 +479,7 @@ impl Game {
 
     /// One sixtieth of a second.
     pub fn step(&mut self, input: &Input) {
+        self.trade_step();
         if !self.others.is_empty() {
             return self.step_party(input);
         }
@@ -507,6 +522,11 @@ impl Game {
 
     /// Whether a page was asked for.
     pub(super) fn opens(&mut self, input: &Input) -> bool {
+        if input.pack && let Some(who) = self.asked() {
+            self.sit_down(who);
+            self.sound(Snd::Accept);
+            return true;
+        }
         let page = if input.pause { Page::Pause } else if input.pack { Page::Book(self.tab) } else if input.journal { Page::Book(Tab::Map) } else { return false };
         self.open(page);
         self.sound(Snd::Accept);
@@ -553,7 +573,22 @@ impl Game {
         }
     }
 
-    fn drop_for(&mut self, whose: u8, at: Vec2, loot: Loot) {
+    /// Hands something to another, who finds it at their feet.
+    pub(super) fn give_to(&mut self, to: u8, loot: Loot) {
+        let Some(at) = self.others.iter().find(|o| o.id == to).map(|o| o.body.at) else { return };
+        if self.away {
+            return self.wants.push(super::far::Want::Give(to, loot));
+        }
+        self.hand_over(to, at, loot);
+    }
+
+    pub(super) fn hand_over(&mut self, to: u8, at: Vec2, loot: Loot) {
+        let from = self.save.name.clone();
+        self.drop_for(to, at, loot);
+        self.with(to, |g| g.note(format!("FROM {from}:")));
+    }
+
+    pub(super) fn drop_for(&mut self, whose: u8, at: Vec2, loot: Loot) {
         let id = self.id();
         let mut to = at + Vec2::from_angle(self.rng.range(0.0, 6.3)) * self.rng.range(0.3, 0.9);
         if !self.floor.tile_at(to).walks() {
@@ -569,6 +604,51 @@ impl Game {
             let (what, tier, traits, named) = g.save.roll(&mut g.rng, floor, luck);
             g.drop_for(g.me, at, Loot::Thing(what, tier, traits, named));
         });
+    }
+
+    /// Looks along the view for what is worth pointing at, and points.
+    pub(super) fn point_out(&mut self, yaw: f32, pitch: f32) {
+        let way = ahead(yaw) * pitch.cos();
+        let (from, eye) = (self.body.at, 1.6);
+        let mut found = None;
+        let (mut at, mut high) = (from, eye);
+        for i in 1..150 {
+            let k = i as f32 * 0.25;
+            let (to, up) = (from + way * k, eye + pitch.sin() * k);
+            if let Some(f) = self.foes.iter().find(|f| f.alive() && f.shows() && f.at.distance(to) < f.wide() + 0.25 && up < f.tall() + 0.3) {
+                found = Some((f.at, f.tall() * 0.7, f.name()));
+                break;
+            }
+            if !self.floor.tile_at(to).sees() || up < 0.05 {
+                break;
+            }
+            (at, high) = (to, up);
+        }
+        let (at, high, word) = found.unwrap_or_else(|| {
+            let near = |p: Vec2| p.distance(at) < 1.6;
+            let prop = self.floor.props.iter().enumerate().filter(|(_, p)| near(p.at) && !p.used).map(|(i, p)| (p.at, self.prop_words(i))).find(|(_, w)| !w.is_empty());
+            let drop = self.drops.iter().find(|d| near(d.at)).map(|d| (d.at, "SOMETHING DROPPED".to_string()));
+            prop.or(drop).map_or((at, high.clamp(0.2, 2.4), "HERE".into()), |(p, w)| (p, 1.0, w))
+        });
+        self.fx.push(Fx::Ping { who: self.me, at, high, word });
+        self.sound(Snd::MidBell);
+    }
+
+    /// Goes to a friend, if nothing is after either of them. Says whether it did.
+    pub fn go_to(&mut self, id: u8) -> bool {
+        let Some(to) = self.others.iter().find(|o| o.id == id).map(|o| o.body.at) else { return false };
+        let hunted = |p: Vec2| self.foes.iter().any(|f| f.alive() && f.awake() && !f.tame && f.at.distance(p) < 14.0);
+        if self.down.is_some() || self.dying.is_some() || self.body.since_hurt < 4.0 || self.lord.is_some() || hunted(self.body.at) || hunted(to) {
+            return false;
+        }
+        let spot = (0..16).map(|i| to + Vec2::from_angle(i as f32 * 0.785) * if i < 8 { 1.3 } else { 0.9 }).find(|p| self.floor.tile_at(*p).walks() && self.floor.clear(to, *p, 0.35)).unwrap_or(to);
+        self.sound_at(Snd::Blink, self.body.at);
+        self.body.at = spot;
+        self.body.yaw = toward(to - spot);
+        self.body.pace = Vec2::ZERO;
+        self.flow_from = glam::IVec2::MIN;
+        self.sound(Snd::Blink);
+        true
     }
 
     /// What is ahead that can be used, and what doing so is called.

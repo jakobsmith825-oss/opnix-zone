@@ -81,7 +81,7 @@ impl Fx {
     pub(super) fn is_shared(&self) -> bool {
         match self {
             Fx::Sound(_, at) => at.is_some(),
-            Fx::Harm { .. } | Fx::Chips { .. } | Fx::Wave { .. } | Fx::Enter | Fx::Changed | Fx::Saved => true,
+            Fx::Harm { .. } | Fx::Chips { .. } | Fx::Wave { .. } | Fx::Ping { .. } | Fx::Enter | Fx::Changed | Fx::Saved => true,
             Fx::Swing(..) | Fx::Shake(_) | Fx::Knock(_) | Fx::Rumble(..) | Fx::Bleed(_) | Fx::Banner(..) | Fx::Note(_) => false,
         }
     }

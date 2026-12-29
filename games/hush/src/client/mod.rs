@@ -177,6 +177,7 @@ impl Play {
         let mut word = String::new();
         match ask {
             DoorAsk::Open => self.open_door(),
+            DoorAsk::GoTo(_) | DoorAsk::Give(_) | DoorAsk::Trade(_) => {}
             DoorAsk::Shut => {
                 if let Some(game) = &mut self.game {
                     for id in game.ids().into_iter().filter(|id| *id != 0) {
@@ -287,6 +288,55 @@ fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, cursor: Option<Vec2>
     m
 }
 
+/// Where someone was at the last two steps of the rules, to be drawn between them: the
+/// picture comes round at other times than the rules do.
+#[derive(Clone, Copy, Default)]
+pub struct Glide {
+    before: Vec2,
+    after: Vec2,
+}
+
+impl Glide {
+    pub fn at(at: Vec2) -> Self {
+        Self { before: at, after: at }
+    }
+
+    pub fn to(&mut self, now: Vec2, steps: u32, between: f32) -> Vec2 {
+        if steps > 0 {
+            self.before = if steps == 1 { self.after } else { self.after.lerp(now, 0.5) };
+            self.after = now;
+            if self.before.distance(now) > 2.5 {
+                self.before = now;
+            }
+        }
+        self.before.lerp(self.after, between.clamp(0.0, 1.0))
+    }
+}
+
+/// Evens out the clock. A screen shows pictures at an even pace, but the time between two of
+/// them is measured a little long or a little short; walking by it would shiver.
+#[derive(Default)]
+struct Even {
+    mean: f32,
+    owed: f32,
+}
+
+impl Even {
+    fn tick(&mut self, dt: f32) -> f32 {
+        self.mean = if self.mean == 0.0 { dt } else { self.mean + (dt - self.mean) * 0.06 };
+        // Something held the picture up: that is real, and is not spread about.
+        if (dt - self.mean).abs() > self.mean * 0.4 {
+            let all = dt + self.owed;
+            self.owed = 0.0;
+            return all.max(0.0);
+        }
+        self.owed += dt - self.mean;
+        let back = self.owed * 0.08;
+        self.owed -= back;
+        self.mean + back
+    }
+}
+
 /// What the buttons say to the delver.
 fn to_body(d: &Devices, o: &Options) -> Input {
     let b = &o.binds;
@@ -300,7 +350,7 @@ fn to_body(d: &Devices, o: &Options) -> Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
         block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), act_held: held(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
         lock_step: 0, spell_step: i32::from(hit(Do::SpellNext)) - i32::from(hit(Do::SpellBack)) + wheel, item_step: i32::from(hit(Do::ItemNext)), pack: hit(Do::Pack), journal: hit(Do::Map),
-        pause: hit(Do::Pause), ..Input::default()
+        pause: hit(Do::Pause), ping: hit(Do::Ping), ..Input::default()
     }
 }
 
@@ -312,12 +362,15 @@ struct Flick {
     away: bool,
     mouse: f32,
     page: bool,
+    even: Even,
+    /// Until the next "look here" may be said.
+    hush: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<screen::Sheet>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: EventReader<KeyboardInput>, mut play: ResMut<Play>, mut rumble: ResMut<Rumble>, mut flick: Local<Flick>) {
     let play = &mut *play;
-    let dt = time.delta_secs().min(0.1);
+    let dt = flick.even.tick(time.delta_secs().min(0.1));
     rumble.level = o.part(Set::Rumble);
     play.fx = std::mem::take(&mut play.later);
     play.steps = 0;
@@ -356,6 +409,7 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
             // Friends do not stand still because one of them is looking at the settings.
             if play.door.is_some() || play.visit.is_some() {
                 go_on(play, dt, Input { yaw: play.look.0, pitch: play.look.1, ..Input::default() }, &mut false);
+                play.between = play.owed / STEP;
             }
         }
         return;
@@ -430,6 +484,14 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     if o.on(Set::BlockHolds) {
         flick.block = (flick.block != o.binds.hit(&d, Do::Block)) && !new.light && !new.heavy && !new.dodge;
         new.block = flick.block;
+    }
+    // On a pad there is no button to spare, so the one that uses things points at them when
+    // there is nothing here to use.
+    flick.hush = (flick.hush - dt).max(0.0);
+    new.ping |= d.is_pad() && new.act && game.prompt().is_none() && game.fallen_near().is_none();
+    new.ping &= flick.hush <= 0.0 && !game.others.is_empty() && !game.paused();
+    if new.ping {
+        flick.hush = 0.7;
     }
     game.rules = crate::sim::game::Rules { harm: [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard) as usize], window: o.part(Set::Window), fright: o.n(Set::Fright) as u8 };
     if game.body.lock.is_some() {
@@ -561,5 +623,37 @@ fn leave(mut play: ResMut<Play>, mut closing: EventReader<bevy::window::WindowCl
     }
     if play.quit {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod even {
+    use super::*;
+
+    /// Walking at one pace looks like one pace, however the pictures fall between the steps.
+    #[test]
+    fn what_walks_evenly_is_seen_to() {
+        for hz in [48.0f32, 60.0, 75.0, 144.0] {
+            let (mut even, mut glide) = (Even::default(), Glide::default());
+            let (mut owed, mut at, mut real, mut told) = (0.0f32, Vec2::ZERO, 0.0f32, 0.0f32);
+            let mut was = Vec2::ZERO;
+            for i in 0..900 {
+                // The clock is a tenth out, one way and the other.
+                let dt = 1.0 / hz * (1.0 + 0.1 * (i as f32 * 2.3).sin());
+                let t = even.tick(dt);
+                (real, told, owed) = (real + dt, told + t, owed + t);
+                let mut steps = 0;
+                while owed >= STEP {
+                    owed -= STEP;
+                    at.x += 4.0 * STEP;
+                    steps += 1;
+                }
+                let seen = glide.to(at, steps, owed / STEP);
+                let pace = (seen.x - was.x) * hz;
+                assert!(i < 200 || (pace - 4.0).abs() < 0.35, "{hz} a second: {pace}");
+                was = seen;
+            }
+            assert!((real - told).abs() < 0.03, "no time is lost");
+        }
     }
 }

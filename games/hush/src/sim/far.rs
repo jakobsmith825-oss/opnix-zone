@@ -172,6 +172,9 @@ pub enum Want {
     Dealt(u32, Vec<Dealt>),
     Fx(Vec<Fx>),
     Fell,
+    /// Something of theirs for another.
+    Give(u8, super::game::Loot),
+    Trade(super::trade::TradeSay),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -225,6 +228,9 @@ pub enum Happen {
     Look(u8, Option<Look>),
     Up(f32),
     Call(Option<Call>),
+    Trades(Vec<super::trade::Trade>),
+    /// They have agreed: these things and this much gold are no longer theirs.
+    Settled(Vec<u32>, u32),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -491,6 +497,7 @@ pub struct Hosting {
     tale: Option<Box<Save>>,
     call: Option<Call>,
     lands: Vec<Land>,
+    trades: Vec<super::trade::Trade>,
 }
 
 impl Hosting {
@@ -591,7 +598,7 @@ impl Hosting {
             }
             Up::Want(on, shown, wants) => {
                 for want in wants {
-                    let stale = on != visit && !matches!(want, Want::Dealt(..));
+                    let stale = on != visit && !matches!(want, Want::Dealt(..) | Want::Give(..) | Want::Trade(_));
                     if !stale && sound(&shown) {
                         self.grant(game, n, &shown, want);
                     }
@@ -686,6 +693,15 @@ impl Hosting {
                     });
                 } else {
                     game.with(id, |g| g.note("SOMEBODY WAS THERE BEFORE YOU."));
+                }
+            }
+            Want::Trade(say) => game.with(id, |g| g.trade_said(say)),
+            Want::Give(to, loot) => {
+                // Whoever it was for has gone: it goes back to the one who gave it.
+                let to = if game.ids().contains(&to) { to } else { id };
+                let at = game.bodies().find(|(who, ..)| *who == to).map(|(_, b, _)| b.at);
+                if let Some(at) = at {
+                    game.with(id, |g| g.hand_over(to, at, loot));
                 }
             }
             Want::Home => game.with(id, |g| g.swallow(crate::data::gear::Use::Bellcord)),
@@ -835,6 +851,15 @@ impl Hosting {
         }
         // Each one's own.
         let looks: Vec<(u8, Look)> = if self.step % 20 == 1 || entered { std::iter::once((game.me, Look::of(&game.save))).chain(game.others.iter().map(|o| (o.id, Look::of(&o.save)))).collect() } else { Vec::new() };
+        for (who, ids, gold) in std::mem::take(&mut game.settled) {
+            if let Some(s) = self.seats.iter_mut().find(|s| s.id == who) {
+                s.out.push(Happen::Settled(ids, gold));
+            }
+        }
+        if self.trades != game.trades {
+            self.trades.clone_from(&game.trades);
+            self.tell_all(&Happen::Trades(self.trades.clone()));
+        }
         for s in &mut self.seats {
             for (id, look) in looks.iter().filter(|(id, _)| *id != s.id) {
                 match s.looks.iter_mut().find(|(who, _)| who == id) {
@@ -1126,6 +1151,7 @@ impl Guest {
             game.body.pace = Vec2::ZERO;
             game.down = Some(Down { t: down.t + STEP, ..down });
         } else {
+            game.trade_step();
             game.one(input);
             for land in lands {
                 let Some(i) = game.foes.iter().position(|f| f.id == land.foe) else { continue };
@@ -1442,6 +1468,8 @@ impl Guest {
                 }
             }
             Happen::Call(call) => game.call = call,
+            Happen::Trades(trades) => game.trades = trades,
+            Happen::Settled(ids, gold) => game.part_with(&ids, gold),
         }
     }
 }

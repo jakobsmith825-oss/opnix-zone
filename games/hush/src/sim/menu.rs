@@ -60,6 +60,9 @@ impl Tab {
     }
 }
 
+/// Gold is handed over in this much at a time.
+const PURSE: u32 = 50;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Page {
     Say { name: String, lines: Vec<String>, n: usize, then: Box<Then> },
@@ -82,6 +85,20 @@ pub enum Page {
     Credits,
     /// Which hand is to have it.
     Hold(u32),
+    /// What of one's own another is to have.
+    Give(u8),
+    /// The table between two who trade.
+    Trade(u8),
+}
+
+/// What a line of the trade does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Put {
+    Agree,
+    Gold,
+    Theirs(usize),
+    TheirGold,
+    Mine(u32),
 }
 
 /// What comes when a speech is over.
@@ -203,6 +220,11 @@ pub fn icon_of(t: &Thing) -> Icon {
         What::Charm(c) => Icon::Charm(c),
         What::Held(h) => Icon::Held(h),
     }
+}
+
+/// Another's thing, looked at: its number is not one of ours.
+fn theirs(t: &Thing) -> Thing {
+    Thing { id: u32::MAX, fresh: false, kept: false, ..t.clone() }
 }
 
 fn thing_row(save: &Save, t: &Thing) -> Row {
@@ -415,6 +437,59 @@ impl Game {
         all.iter().map(|t| t.id).collect()
     }
 
+    /// The lines of a trade: the agreement, what they put up, and what one has to put up.
+    fn table(&self, to: u8) -> Vec<(Row, Put)> {
+        let trade = self.trade_of(self.me).filter(|(_, t)| t.who == to);
+        let name = self.name_of(to);
+        let (agreed, they) = trade.map_or((false, false), |(m, t)| (m.agreed, t.agreed));
+        let mut rows = vec![(Row { right: if they { format!("{name} AGREES") } else { String::new() }, tone: if they { Tone::Good } else { Tone::Gold }, on: agreed, off: !trade.is_some_and(|(_, t)| t.here), ..row(if agreed { "YOU AGREE" } else { "AGREE TO THIS" }) }, Put::Agree)];
+        if let Some((_, t)) = trade {
+            rows.extend(t.things.iter().enumerate().map(|(i, t)| (Row { right: format!("FROM {name}"), ..thing_row(&self.save, &theirs(t)) }, Put::Theirs(i))));
+            if t.gold > 0 {
+                rows.push((Row { right: format!("FROM {name}"), tone: Tone::Gold, ..row(format!("{} GOLD", t.gold)) }, Put::TheirGold));
+            }
+        }
+        let (up, gold) = self.sitting.as_ref().map_or((&[][..], 0), |s| (&s.things[..], s.gold));
+        rows.push((Row { right: if gold > 0 { "YOU GIVE".into() } else { String::new() }, on: gold > 0, ..row(format!("{gold} GOLD OF YOURS")) }, Put::Gold));
+        for t in self.givable().iter().filter_map(|id| self.save.thing(*id)) {
+            let on = up.contains(&t.id);
+            rows.push((Row { right: if on { "YOU GIVE".into() } else { String::new() }, on, ..thing_row(&self.save, t) }, Put::Mine(t.id)));
+        }
+        rows
+    }
+
+    fn at_the_table(&mut self, to: u8, at: usize, alt: bool) {
+        let Some((_, put)) = self.table(to).into_iter().nth(at) else { return };
+        let have = self.save.gold;
+        let trade = self.trade_of(self.me).map(|(m, t)| (m.agreed, t.turn, t.here));
+        let Some(s) = &mut self.sitting else { return };
+        match put {
+            Put::Agree if !alt => {
+                let Some((agreed, turn, true)) = trade else { return self.sound(Snd::Deny) };
+                self.sound(Snd::Accept);
+                return self.trade_says(super::trade::TradeSay::Agree(!agreed, turn));
+            }
+            Put::Gold => s.gold = if alt { s.gold.saturating_sub(PURSE) } else if s.gold + PURSE <= have { s.gold + PURSE } else { 0 },
+            Put::Mine(id) if !alt => {
+                if let Some(i) = s.things.iter().position(|t| *t == id) {
+                    s.things.remove(i);
+                } else if s.things.len() < super::trade::MOST {
+                    s.things.push(id);
+                } else {
+                    return self.sound(Snd::Deny);
+                }
+            }
+            _ => return,
+        }
+        self.sound(Snd::Move);
+        self.put_up();
+    }
+
+    /// What can be handed on: what the forge has touched stays with whoever had it done.
+    fn givable(&self) -> Vec<u32> {
+        self.saleable().into_iter().rev().filter(|id| self.save.thing(*id).is_some_and(|t| t.plus == 0)).collect()
+    }
+
     fn saleable(&self) -> Vec<u32> {
         let mut all: Vec<&Thing> = self.save.pack.iter().filter(|t| !t.kept && !self.save.is_on(t.id)).collect();
         all.sort_by_key(|t| (t.rarity() == 4, t.price()));
@@ -559,6 +634,30 @@ impl Game {
                     v.detail.push(("IT KEEPS ITS MAKE AND ITS EDGE. EVERYTHING ELSE ABOUT IT COMES OUT NEW, AND NOW AND THEN THERE IS MORE OF IT.".into(), Tone::Gold));
                 }
                 v.hint = "(A) PAY HIM   (B) BACK".into();
+            }
+            Page::Trade(to) => {
+                let name = self.name_of(*to).to_string();
+                v.title = format!("TRADE WITH {name}");
+                let rows = self.table(*to);
+                let there = self.trade_of(self.me).is_some_and(|(_, t)| t.here);
+                v.text = if there { format!("{} GOLD", save.gold) } else { format!("WAITING FOR {name}") };
+                v.detail = match rows.get(open.at).map(|r| r.1) {
+                    Some(Put::Theirs(i)) => self.trade_of(self.me).and_then(|(_, t)| t.things.get(i)).map_or_else(Vec::new, |t| self.detail(&theirs(t))),
+                    Some(Put::Mine(id)) => save.thing(id).map_or_else(Vec::new, |t| self.detail(t)),
+                    Some(Put::Gold) => vec![(format!("(A) {PURSE} MORE. (X) {PURSE} LESS."), Tone::Plain)],
+                    _ => vec![("PUT UP WHAT YOU WOULD PART WITH. NOTHING CHANGES HANDS UNTIL BOTH OF YOU AGREE, AND ANY CHANGE MEANS AGREEING AGAIN.".into(), Tone::Dim), ("WHAT YOU WEAR, KEEP OR HAVE HAD FORGED IS NOT SHOWN.".into(), Tone::Dim)],
+                };
+                v.rows = rows.into_iter().map(|r| r.0).collect();
+                v.hint = "(A) PUT UP OR TAKE BACK   (B) LEAVE".into();
+            }
+            Page::Give(to) => {
+                v.title = format!("FOR {}", self.name_of(*to));
+                v.text = format!("{} GOLD", save.gold);
+                let all = self.givable();
+                v.rows = vec![Row { text: format!("{PURSE} GOLD"), icon: None, off: save.gold < PURSE, ..Row::default() }];
+                v.rows.extend(all.iter().filter_map(|id| save.thing(*id)).map(|t| thing_row(save, t)));
+                v.detail = open.at.checked_sub(1).and_then(|i| all.get(i)).and_then(|id| save.thing(*id)).map_or_else(|| vec![("IT IS LAID AT THEIR FEET. WHAT YOU WEAR, KEEP OR HAVE HAD FORGED IS NOT SHOWN.".into(), Tone::Dim)], |t| self.detail(t));
+                v.hint = "(A) GIVE   (B) BACK".into();
             }
             Page::Hold(id) => {
                 let Some(t) = save.thing(*id) else { return Some(v) };
@@ -1116,8 +1215,47 @@ impl Game {
             }
             Page::Party if !alt => {
                 let ask = self.party_rows().into_iter().nth(at).and_then(|(_, ask)| ask);
+                if let Some(DoorAsk::Trade(id)) = ask {
+                    self.sound(Snd::Accept);
+                    return self.sit_down(id);
+                }
+                if let Some(DoorAsk::Give(id)) = ask {
+                    self.sound(Snd::Accept);
+                    return self.open(Page::Give(id));
+                }
+                if let Some(DoorAsk::GoTo(id)) = ask {
+                    if self.go_to(id) {
+                        self.pages.clear();
+                    } else {
+                        self.sound(Snd::Deny);
+                        self.door.word = "NOT WHILE SOMETHING IS NEAR ONE OF YOU.".into();
+                        self.fx.push(Fx::Note("NOT WHILE SOMETHING IS NEAR ONE OF YOU.".into()));
+                    }
+                    return;
+                }
                 self.sound(if ask.is_some() { Snd::Accept } else { Snd::Deny });
                 self.door_asks = ask;
+            }
+            Page::Trade(to) => self.at_the_table(to, at, alt),
+            Page::Give(to) if !alt => {
+                if !self.others.iter().any(|o| o.id == to) {
+                    self.pages.pop();
+                    return self.sound(Snd::Deny);
+                }
+                let loot = if at == 0 {
+                    if self.save.gold < PURSE {
+                        return self.sound(Snd::Deny);
+                    }
+                    self.save.gold -= PURSE;
+                    super::game::Loot::Gold(PURSE)
+                } else {
+                    let Some(i) = self.givable().get(at - 1).and_then(|id| self.save.pack.iter().position(|t| t.id == *id)) else { return };
+                    let t = self.save.pack.remove(i);
+                    super::game::Loot::Thing(t.what, t.tier, t.traits, t.named)
+                };
+                self.give_to(to, loot);
+                self.fx.push(Fx::Saved);
+                self.sound(Snd::Accept);
             }
             Page::Hold(id) if !alt => {
                 let Some((_, to)) = self.hold_rows(id).into_iter().nth(at) else { return };
@@ -1211,6 +1349,12 @@ impl Game {
             let right = format!("LEVEL {}{}{ping}", save.level, if id == 0 { "  HOST" } else { "" });
             let sends = !self.away && id != 0;
             rows.push((Row { text: if sends { format!("{}: SEND HOME", save.name) } else { save.name.clone() }, right, tone: Tone::Good, ..Row::default() }, sends.then_some(DoorAsk::SendHome(id))));
+            if id != self.me {
+                rows.push((row(&format!("   GO TO {}", save.name)), Some(DoorAsk::GoTo(id))));
+                let asked = self.asked() == Some(id);
+                rows.push((Row { right: if asked { "WAITING FOR YOU".into() } else { String::new() }, tone: if asked { Tone::Gold } else { Tone::Plain }, ..row(format!("   TRADE WITH {}", save.name)) }, Some(DoorAsk::Trade(id))));
+                rows.push((row(&format!("   GIVE {} SOMETHING", save.name)), Some(DoorAsk::Give(id))));
+            }
         }
         rows
     }

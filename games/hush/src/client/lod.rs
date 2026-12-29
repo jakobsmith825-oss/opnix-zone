@@ -28,6 +28,10 @@ pub struct Fine {
     now: usize,
 }
 
+/// No coarser than this one of its versions, however far off.
+#[derive(Component, Clone, Copy)]
+pub struct AtMost(pub usize);
+
 /// Leaves things as they are.
 #[derive(Component)]
 pub struct AsItIs;
@@ -152,7 +156,7 @@ pub fn make(
 #[allow(clippy::type_complexity)]
 pub fn choose(
     eye: Res<Eye>, o: Res<Options>, w: Res<Worth>, mut turn: Local<u32>, fog: Query<&DistanceFog, With<WorldEye>>,
-    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>), Without<Camera>>,
+    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>, Option<&AtMost>), Without<Camera>>,
 ) {
     *turn += 1;
     let end = fog.single().ok().map_or(340.0, |f| match f.falloff {
@@ -162,7 +166,7 @@ pub fn choose(
     // How wide a pixel is, a metre away; coarser machines look with bigger ones.
     let rows = if o.rows() == 0 { 1080.0 } else { o.rows() as f32 };
     let pixel = 1.37 / rows * [1.9, 1.3, 1.0][w.level];
-    for (e, at, aabb, mut layers, fine, reach, skinned) in &mut all {
+    for (e, at, aabb, mut layers, fine, reach, skinned, most) in &mut all {
         // A third of them each frame is often enough.
         if (e.index() + *turn) % 3 != 0 {
             continue;
@@ -183,7 +187,7 @@ pub fn choose(
         if let (false, Some((mut f, mut mesh))) = (gone, fine) {
             // What is in the hand has the eye inside its box, and is still not nearer than this.
             let far = if skinned { (near - 0.4).max(0.0) } else { near.max(0.22) };
-            let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c * scale).count();
+            let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c * scale).count().min(most.map_or(usize::MAX, |m| m.0));
             if level != f.now {
                 f.now = level;
                 mesh.0 = f.all[level].clone();

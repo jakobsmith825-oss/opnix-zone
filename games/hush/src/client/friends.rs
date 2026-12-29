@@ -52,6 +52,7 @@ fn dressed(fit: Outfit) -> Made {
 struct Friend {
     fit: Outfit,
     doll: Puppet,
+    glide: super::Glide,
     at: Vec2,
     yaw: f32,
     phase: f32,
@@ -100,7 +101,7 @@ pub fn walk(
                     (f.doll, f.fit) = (doll, fit);
                 }
                 None => {
-                    friends.here.insert(o.id, Friend { fit, doll, at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, hurt: 9.0, drip: 0.0 });
+                    friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, hurt: 9.0, drip: 0.0 });
                 }
             }
             continue;
@@ -109,7 +110,8 @@ pub fn walk(
         let jump = o.body.at.distance(f.at) > 3.0;
         let k = if jump { 1.0 } else { 1.0 - (-30.0 * dt).exp() };
         let before = f.at;
-        f.at = f.at.lerp(o.body.at, k);
+        let to = f.glide.to(o.body.at, play.steps, play.between);
+        f.at = f.at.lerp(if jump { o.body.at } else { to }, k);
         f.yaw += turn(f.yaw, o.body.yaw) * (1.0 - (-24.0 * dt).exp());
         let step = if jump || dt <= 0.0 { Vec2::ZERO } else { f.at - before };
         if jump {

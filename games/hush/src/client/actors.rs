@@ -51,6 +51,7 @@ struct Actor {
     doll: Puppet,
     mind: Mind,
     white: bool,
+    glide: super::Glide,
     at: Vec2,
     yaw: f32,
     glow: f32,
@@ -116,7 +117,7 @@ pub fn act(
             }
             let hide = cast.hides.entry(foe.kind).or_insert_with(|| puppet::hide(&beings::made(foe.kind), foe.kind.facts().body, &mut meshes, &mut bones));
             let doll = Puppet::new(&mut commands, hide, &skin, &art);
-            cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, at: foe.at, yaw: foe.yaw, glow: 0.0 });
+            cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, glide: super::Glide::at(foe.at), at: foe.at, yaw: foe.yaw, glow: 0.0 });
             continue;
         }
         let a = cast.foes.get_mut(&foe.id).expect("it was just looked for");
@@ -127,12 +128,14 @@ pub fn act(
         }
         if far {
             a.at = foe.at;
+            a.glide = super::Glide::at(foe.at);
             continue;
         }
         let jump = foe.at.distance(a.at) > 2.5;
-        let k = if jump { 1.0 } else { 1.0 - (-28.0 * dt).exp() };
+        let k = if jump { 1.0 } else { 1.0 - (-34.0 * dt).exp() };
         let before = a.at;
-        a.at = a.at.lerp(foe.at, k);
+        let to = a.glide.to(foe.at, play.steps, play.between);
+        a.at = a.at.lerp(if jump { foe.at } else { to }, k);
         let speed = if jump || dt == 0.0 { 0.0 } else { a.at.distance(before) / dt };
         let gone = if jump { 0.0 } else { a.at.distance(before) };
         a.yaw += turn(a.yaw, foe.yaw) * (1.0 - (-18.0 * dt).exp());

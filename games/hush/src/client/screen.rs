@@ -41,7 +41,20 @@ pub struct Sheet {
     from: usize,
     lord: f32,
     map_at: Vec2,
+    pings: Vec<Pointed>,
 }
+
+/// Somebody has pointed at something.
+struct Pointed {
+    who: u8,
+    at: Vec2,
+    high: f32,
+    word: String,
+    age: f32,
+}
+
+/// For how long it is shown.
+const POINTED: f32 = 7.0;
 
 struct Number {
     at: Vec3,
@@ -143,8 +156,15 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
             s.banner = None;
         }
     }
+    s.pings.iter_mut().for_each(|p| p.age += dt);
+    s.pings.retain(|p| p.age < POINTED);
     for fx in &play.fx {
         match fx {
+            Fx::Ping { who, at, high, word } => {
+                // Each has one finger to point with.
+                s.pings.retain(|p| p.who != *who);
+                s.pings.push(Pointed { who: *who, at: *at, high: *high, word: word.clone(), age: 0.0 });
+            }
             Fx::Harm { at, high, amount, great, element } => {
                 let side = if s.numbers.len().is_multiple_of(2) { 1.0 } else { -1.0 };
                 s.numbers.push(Number { at: v3(*at, *high), text: format!("{:.0}", amount.max(1.0)), ink: if *great { AMBER } else { icons::of_element(*element) }, great: *great, age: 0.0, side });
@@ -157,7 +177,10 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
                 }
             }
             Fx::Banner(big, small) => s.banner = Some((big.clone(), small.clone(), 0.0)),
-            Fx::Enter => s.numbers.clear(),
+            Fx::Enter => {
+                s.numbers.clear();
+                s.pings.clear();
+            }
             _ => {}
         }
     }
@@ -228,7 +251,11 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
         }
         let Some((x, y)) = place(v3(o.body.at, if down.is_some() { 1.15 } else { 2.05 })).filter(|(x, _)| *x > 2.0 && *x < w - 2.0) else {
             if down.is_some() {
-                beside(s, game, o.body.at, now);
+                let ink = if (now * 5.0).sin() > 0.0 { RED } else { PALE };
+                beside(s, game, o.body.at, (s.c.h / 2, ink), &format!("DOWN  {gap:.0} M"));
+            } else if gap > 5.0 {
+                // Which way they went, without having to look for them.
+                beside(s, game, o.body.at, (s.c.h / 2 + 14 + i32::from(o.id) * 12, fade(SEATS[usize::from(o.id) % 4], 0.8)), &format!("{}  {gap:.0} M", o.save.name));
             }
             continue;
         };
@@ -249,6 +276,21 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
                 s.c.bar(x - 14, y + 2, 28, 2, o.body.life / o.body.max_life, RED);
             }
         }
+    }
+    // What has been pointed at: a ring that closes on it, and its name.
+    for p in std::mem::take(&mut s.pings) {
+        let ink = fade(SEATS[usize::from(p.who) % 4], ((POINTED - p.age) * 1.2).min(1.0));
+        let gap = p.at.distance(game.body.at);
+        if let Some((x, y)) = place(v3(p.at, p.high)).filter(|(x, y)| *x > 4.0 && *x < w - 4.0 && *y > 4.0 && *y < h - 4.0) {
+            let r = 6.0 + 26.0 * (1.0 - p.age * 3.0).max(0.0);
+            s.c.ring(x, y, r + (now * 5.0).sin(), 1.4, ink);
+            s.c.rect(x as i32 - 1, y as i32 - 1, 3, 3, ink);
+            s.c.centred(x as i32, y as i32 - 22, 1, ink, &p.word);
+            s.c.centred(x as i32, y as i32 + 11, 1, fade(PALE, 0.7), &format!("{gap:.0} M"));
+        } else {
+            beside(s, game, p.at, (s.c.h / 2 - 14 - i32::from(p.who) * 12, ink), &format!("{}  {gap:.0} M", p.word));
+        }
+        s.pings.push(p);
     }
     let numbers = std::mem::take(&mut s.numbers);
     for n in numbers.iter().filter(|_| o.on(Set::Numbers)) {
@@ -271,15 +313,13 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
 const SEATS: [Ink; 4] = [[216, 150, 70, 255], [104, 172, 196, 255], [154, 182, 96, 255], [206, 100, 98, 255]];
 
 /// Someone who needs lifting, and is not in view: which way to turn.
-fn beside(s: &mut Sheet, game: &Game, at: Vec2, now: f32) {
+fn beside(s: &mut Sheet, game: &Game, at: Vec2, (h, ink): (i32, Ink), words: &str) {
     let turn = game.bearing(at);
-    let (w, h) = (s.c.w, s.c.h);
-    let ink = if (now * 5.0).sin() > 0.0 { RED } else { PALE };
-    let words = format!("DOWN  {:.0} M", at.distance(game.body.at));
+    let w = s.c.w;
     if turn > 0.0 {
-        s.c.bold(6, h / 2, 1, ink, &format!("< {words}"));
+        s.c.bold(6, h, 1, ink, &format!("< {words}"));
     } else {
-        s.c.right(w - 6, h / 2, 1, ink, &format!("{words} >"));
+        s.c.right(w - 6, h, 1, ink, &format!("{words} >"));
     }
 }
 
@@ -607,6 +647,9 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
     }
     for o in &game.others {
         dot(c, o.body.at, if o.down.is_some() && (now * 5.0).sin() > 0.0 { RED } else { SEATS[usize::from(o.id) % 4] }, 3, true);
+    }
+    for p in s.pings.iter().filter(|p| (p.age * 6.0).sin() > -0.3) {
+        dot(c, p.at, SEATS[usize::from(p.who) % 4], 3, true);
     }
     // Which way one looks.
     let way = game.body.ahead();
@@ -1025,14 +1068,27 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
         let q = spot(to);
         s.c.ring(q.x as f32, q.y as f32, 7.0 + (now * 4.0).sin(), 1.3, AMBER);
     }
-    let me = spot(game.body.at);
-    let way = game.body.ahead();
-    for i in 0..9 {
-        let k = i as f32;
-        let side = way.perp() * (k * 0.45);
-        let p = me.as_vec2() + way * (6.0 - k);
-        s.c.line(((p + side).x as i32, (p + side).y as i32), ((p - side).x as i32, (p - side).y as i32), [255, 246, 226, 255]);
+    let arrow = |c: &mut Canvas, at: Vec2, way: Vec2, ink: Ink| {
+        for i in 0..9 {
+            let k = i as f32;
+            let side = way.perp() * (k * 0.45);
+            let p = at + way * (6.0 - k);
+            c.line(((p + side).x as i32, (p + side).y as i32), ((p - side).x as i32, (p - side).y as i32), ink);
+        }
+    };
+    for p in &s.pings {
+        let q = spot(p.at);
+        s.c.ring(q.x as f32, q.y as f32, 5.0 + (now * 5.0).sin(), 1.3, SEATS[usize::from(p.who) % 4]);
     }
+    // The others, each in their own colour and with their name.
+    for o in &game.others {
+        let q = spot(o.body.at);
+        let ink = if o.down.is_some() && (now * 5.0).sin() > 0.0 { RED } else { SEATS[usize::from(o.id) % 4] };
+        arrow(&mut s.c, q.as_vec2(), o.body.ahead(), ink);
+        let long = width(&o.save.name);
+        s.c.bold((q.x - long / 2).clamp(left, (right - long).max(left)), q.y + 8, 1, ink, &o.save.name);
+    }
+    arrow(&mut s.c, spot(game.body.at).as_vec2(), game.body.ahead(), [255, 246, 226, 255]);
     s.map_at = game.body.at;
     let x = right + 14;
     s.c.text(x, top + 14, 1, AMBER, &if game.in_town() { "LOWMARCH".to_string() } else { format!("FLOOR {}", f.number) });
@@ -1044,6 +1100,16 @@ fn big_map(s: &mut Sheet, game: &Game, now: f32) {
         s.c.text(x, y, 1, *ink, &c.to_string());
         s.c.text(x + 12, y, 1, DIM, name);
         y += 12;
+    }
+    // And how far off they are.
+    if !game.others.is_empty() {
+        y += 6;
+        for o in &game.others {
+            s.c.rect(x, y + 1, 3, 7, SEATS[usize::from(o.id) % 4]);
+            y = s.c.block(x + 8, y, w - 26 - x, if o.down.is_some() { RED } else { PALE }, &o.save.name);
+            s.c.text(x + 8, y, 1, DIM, &if o.down.is_some() { "DOWN".to_string() } else { format!("{:.0} M OFF", o.body.at.distance(game.body.at)) });
+            y += 14;
+        }
     }
 }
 

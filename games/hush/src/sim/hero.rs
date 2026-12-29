@@ -301,6 +301,9 @@ impl Game {
             self.save.ready_use = at as u8;
             self.sound(Snd::Move);
         }
+        if input.ping {
+            self.point_out(input.yaw, input.pitch);
+        }
         if input.lamp {
             self.save.lamp = !self.save.lamp;
             self.sound(Snd::Lamp);

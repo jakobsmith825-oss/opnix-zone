@@ -13,6 +13,7 @@ pub mod riddle;
 pub mod menu;
 pub mod save;
 pub mod town;
+pub mod trade;
 pub mod world;
 
 pub use game::{Fx, Game, Input, Snd};

@@ -193,6 +193,35 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             (o.body.now, o.body.t) = (crate::sim::hero::Do::Strike { blow: i, heavy: false, landed: t > 0.2 }, t);
         }
     }
+    if name == "friends" && s.t > 0.3 && s.t - time.delta_secs() <= 0.3 && let Some(g) = &mut play.game {
+        // Spread about the floor for the map; pointing at things; or being given one.
+        let far: Vec<Vec2> = g.floor.props.iter().map(|p| p.at).filter(|p| p.distance(g.body.at) > 12.0 && g.floor.tile_at(*p).walks()).step_by(9).collect();
+        match what.as_str() {
+            "MAP" => {
+                for (o, at) in g.others.iter_mut().zip(&far) {
+                    o.body.at = *at;
+                }
+                g.seen.fill(true);
+                g.open(Page::Book(Tab::Map));
+            }
+            "PING" => {
+                let at = g.body.at + g.body.ahead() * 6.0;
+                g.fx.push(crate::sim::game::Fx::Ping { who: 1, at, high: 0.4, word: "OPEN".into() });
+                g.others[0].body.at = far[0];
+                g.others[2].body.at = far[1];
+            }
+            "GIVE" => g.open(Page::Give(1)),
+            "TRADE" => {
+                let mine: Vec<u32> = g.save.pack.iter().filter(|t| !g.save.is_on(t.id)).map(|t| t.id).take(1).collect();
+                let theirs = (0..3).map(|i| crate::data::gear::Thing { id: 900 + i, what: What::Charm(5 + i as u8), tier: 2, plus: 0, traits: Vec::new(), named: None, fresh: false, kept: false }).collect();
+                let side = |who, agreed| crate::sim::trade::Side { who, here: true, agreed, ..default() };
+                g.trades = vec![crate::sim::trade::Trade([side(0, false), crate::sim::trade::Side { things: theirs, gold: 150, ..side(1, true) }])];
+                g.sitting = Some(crate::sim::trade::Sitting { me: 0, to: 1, set: true, things: mine, gold: 50, lines: 4 });
+                g.open(Page::Trade(1));
+            }
+            _ => {}
+        }
+    }
     let press = |d: &mut Devices, held: &mut Vec<Bind>, bind: Bind| {
         d.press(bind);
         held.push(bind);
