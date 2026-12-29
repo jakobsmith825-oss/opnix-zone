@@ -4,6 +4,8 @@
 //! * [`sim`]: the rules, which never draw anything and can be played by a test.
 //! * [`client`]: what is seen, heard and pressed.
 
+//! * [`sound`]: what is heard, made from nothing.
 pub mod client;
 pub mod data;
 pub mod sim;
+pub mod sound;

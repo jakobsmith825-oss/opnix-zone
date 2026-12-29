@@ -91,6 +91,20 @@ impl<A: Action> ActionMap<A> {
         }
     }
 
+    /// No button does two things: of any two that share one, the later goes back to its usual
+    /// button if that is free, and to none if it is not. For settings edited by hand, or old.
+    pub fn untangle(&mut self) {
+        for slot in 0..2 {
+            for i in 0..self.binds.len() {
+                let taken = |binds: &[[Option<Bind>; 2]], b: Bind| binds.iter().enumerate().any(|(j, pair)| j != i && pair[slot] == Some(b));
+                let Some(bind) = self.binds[i][slot] else { continue };
+                if self.binds[..i].iter().any(|pair| pair[slot] == Some(bind)) {
+                    self.binds[i][slot] = A::all()[i].defaults()[slot].filter(|b| !taken(&self.binds, *b));
+                }
+            }
+        }
+    }
+
     pub fn save_lines(&self) -> String {
         let name = |bind: Option<Bind>| bind.map_or("NONE".into(), Bind::name);
         A::all().iter().zip(&self.binds).map(|(a, [keys, pad])| format!("bind.{0}={1}\npad.{0}={2}\n", a.id(), name(*keys), name(*pad))).collect()

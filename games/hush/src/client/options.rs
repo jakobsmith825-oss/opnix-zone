@@ -50,12 +50,12 @@ impl Action for Do {
             Do::West => [k(K::KeyA), None],
             Do::East => [k(K::KeyD), None],
             Do::Sprint => [k(K::ShiftLeft), p(G::LeftThumb)],
-            Do::Light => [m(MouseButton::Left), p(G::RightTrigger)],
-            Do::Heavy => [k(K::KeyR), p(G::RightTrigger2)],
-            Do::Block => [m(MouseButton::Right), p(G::LeftTrigger)],
+            Do::Light => [m(MouseButton::Left), p(G::RightTrigger2)],
+            Do::Heavy => [k(K::KeyR), p(G::RightTrigger)],
+            Do::Block => [m(MouseButton::Right), p(G::LeftTrigger2)],
             Do::Dodge => [k(K::Space), p(G::East)],
             Do::Act => [k(K::KeyE), p(G::South)],
-            Do::Cast => [k(K::KeyQ), p(G::LeftTrigger2)],
+            Do::Cast => [k(K::KeyQ), p(G::LeftTrigger)],
             Do::Item => [k(K::KeyF), p(G::West)],
             Do::Swap => [k(K::KeyX), p(G::North)],
             Do::Lamp => [k(K::KeyL), p(G::DPadUp)],
@@ -161,6 +161,9 @@ impl Default for Options {
     }
 }
 
+/// Which arrangement of the pad the settings were written for.
+const LAYOUT: &str = "layout=2";
+
 /// Where delvers and settings live.
 pub fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("HUSH_HOME") {
@@ -203,12 +206,19 @@ impl Options {
         let mut o = Self::default();
         let Ok(text) = std::fs::read_to_string(Self::file()) else { return o };
         o.read(&text);
+        o.binds.untangle();
         o
     }
 
     fn read(&mut self, text: &str) {
+        // Block and strike went to the triggers after the first builds; what those wrote down
+        // was only what came with them.
+        let old = !text.lines().any(|l| l.trim() == LAYOUT);
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             let (key, value) = (key.trim(), value.trim());
+            if old && key.starts_with("pad.") {
+                continue;
+            }
             if let Some((i, k)) = KNOBS.iter().enumerate().find(|(_, k)| k.id == key) {
                 if let Ok(v) = value.parse() {
                     self.now[i] = k.kind.hold(v);
@@ -221,6 +231,7 @@ impl Options {
 
     fn write(&self) -> String {
         let mut text: String = KNOBS.iter().zip(self.now).map(|(k, v)| format!("{}={v}\n", k.id)).collect();
+        text.push_str(&format!("{LAYOUT}\n"));
         text.push_str(&self.binds.save_lines());
         text
     }
@@ -404,6 +415,13 @@ mod tests {
         let mut back = Options::default();
         back.read(&o.write());
         assert_eq!(back.now, o.now);
+        // Settings from before the triggers changed places get the new places; ones that share a button do not.
+        let mut old = Options::default();
+        old.read("pad.block=PAD_LB\npad.cast=PAD_LT");
+        assert_eq!(old.binds, Options::default().binds);
+        old.read("layout=2\npad.cast=PAD_LT");
+        old.binds.untangle();
+        assert_eq!((old.binds.get(Do::Block, Slot::Pad), old.binds.get(Do::Cast, Slot::Pad)), (p(GamepadButton::LeftTrigger2), p(GamepadButton::LeftTrigger)));
         back.read("pixels=99\nview=-4\nshake=what");
         assert_eq!((back.n(Set::Pixels), back.n(Set::View), back.n(Set::Shake)), (5, 60, o.n(Set::Shake)));
         for i in 0..KNOBS.len() {

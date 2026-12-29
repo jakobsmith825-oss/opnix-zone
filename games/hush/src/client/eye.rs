@@ -52,6 +52,8 @@ pub struct Eye {
     /// How long what is in the right hand is.
     long: f32,
     drift: f32,
+    /// How used to the dark the eyes are, 0 to 1.
+    dark: f32,
 }
 
 #[derive(Component)]
@@ -266,7 +268,10 @@ pub fn see(
     fog.falloff = FogFalloff::Linear { start: if town { 3.0 } else { 3.0 }, end: sight };
     let tint = Vec3::from(dark).normalize_or(Vec3::ONE);
     ambient.color = Color::srgb(0.45 + tint.x * 0.55, 0.45 + tint.y * 0.55, 0.45 + tint.z * 0.55);
-    ambient.brightness = if town { 300.0 } else { 62.0 * glow };
+    // The eyes get used to the dark: without the lamp there is less to see, and never nothing.
+    let lamp_on = play.game.as_ref().is_none_or(|g| g.save.lamp && g.save.oil > 0.0);
+    eye.dark += (if lamp_on || town { 0.0 } else { 1.0 } - eye.dark) * (1.0 - (-dt * if lamp_on { 5.0 } else { 0.9 }).exp());
+    ambient.brightness = if town { 300.0 } else { 62.0 * glow + eye.dark * 430.0 };
     if let Ok(mut m) = moon.single_mut() {
         m.shadows_enabled = town && o.on(Set::Shadows) && worth.moon_shadows();
         m.illuminance = if town { 900.0 } else if matches!(region.layout, Layout::Streets) { 260.0 } else if region.layout == Layout::Islands { 160.0 } else { 0.0 };
@@ -378,7 +383,7 @@ pub fn see(
     let answer = (b.answer / 0.6).clamp(0.0, 1.0) * 0.35;
     let slow = if game.crawl > 0.0 { 0.45 } else { 0.0 };
     if red > answer.max(slow) {
-        (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (0.62, 0.02, 0.03, red * 0.85);
+        (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (0.62, 0.02, 0.03, red * 0.62);
     } else if slow > 0.0 {
         (retro.edge_r, retro.edge_g, retro.edge_b, retro.edge_a) = (0.35, 0.55, 0.85, slow);
     } else {
@@ -393,8 +398,9 @@ pub fn see(
     let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
-        l.intensity = if lit { 640_000.0 * flick * low } else { 5_000.0 };
-        l.range = if lit { 21.0 } else { 6.0 };
+        l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
+        l.intensity = if lit { 640_000.0 * flick * low } else { 60_000.0 + 330_000.0 * eye.dark };
+        l.range = if lit { 21.0 } else { 19.0 };
         l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
     if let Ok(mut l) = glimmer.single_mut() {

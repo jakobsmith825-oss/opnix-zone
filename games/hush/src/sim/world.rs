@@ -1065,7 +1065,7 @@ impl Game {
         }
         if self.save.lamp && self.save.oil > 0.0 {
             let before = self.save.oil;
-            self.save.oil = (before - dt / (620.0 * self.sum.more(Perk::Oil))).max(0.0);
+            self.save.oil = (before - dt / (900.0 * self.sum.more(Perk::Oil))).max(0.0);
             if before > 0.12 && self.save.oil <= 0.12 {
                 self.note("THE LAMP IS LOW.");
             }

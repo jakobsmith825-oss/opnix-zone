@@ -130,6 +130,11 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
 
 fn pose(g: &mut Game, name: &str, what: &str) {
     let tab = |t: Tab| Page::Book(t);
+    if name == "dark" {
+        // The lamp has gone out.
+        g.save.oil = 0.0;
+        g.body.unseen = 99.0;
+    }
     match name {
         "tree" => g.open(tab(Tab::Skills)),
         "arms" => g.open(tab(Tab::Arms)),

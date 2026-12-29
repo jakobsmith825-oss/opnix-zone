@@ -168,6 +168,64 @@ struct Memory {
     nav: nav::Repeat,
     who: device::Watch,
     muted: HashSet<Bind>,
+    echo: Echo,
+}
+
+/// Seconds after a pad button in which a key or a click is taken for the same finger.
+const SAME_FINGER: f32 = 0.15;
+/// Frames a key or a click waits, while a pad is in hand, to see whether a pad button follows.
+const TRIAL: u8 = 2;
+
+/// Launchers such as Steam can make a pad press keys and mouse buttons as well as its own:
+/// one pull of a trigger is then also a click, and does two things at once. While a pad is
+/// in hand, what comes with its buttons is not listened to.
+#[derive(Default)]
+struct Echo {
+    since_pad: f32,
+    since_busy: f32,
+    waiting: Vec<(Bind, u8)>,
+}
+
+impl Echo {
+    #[allow(clippy::too_many_arguments)]
+    /// Takes the echoes out of what is down and what was pressed, and adds them to `muted`.
+    fn hush(&mut self, before: &HashSet<Bind>, down: &mut HashSet<Bind>, quick: &mut HashSet<Bind>, muted: &mut HashSet<Bind>, pad: &PadNow, in_hand: bool, dt: f32) {
+        self.since_pad = if pad.pressed { 0.0 } else { self.since_pad + dt };
+        let same = self.since_pad < SAME_FINGER;
+        let walks = |b: &Bind| matches!(b, Bind::Key(KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD));
+        let echo = |b: &Bind| same || pad.trigger && matches!(b, Bind::Mouse(_)) || pad.stick && walks(b);
+        let fresh: Vec<Bind> = down.difference(before).chain(quick.iter()).copied().filter(|b| !b.is_pad() && !muted.contains(b) && !self.waiting.iter().any(|w| w.0 == *b)).collect();
+        for b in fresh {
+            if echo(&b) && (in_hand || pad.pressed) {
+                muted.insert(b);
+            } else if in_hand && !self.waiting.iter().any(|w| w.0 == b) {
+                self.waiting.push((b, TRIAL));
+            }
+        }
+        self.waiting.retain_mut(|(b, left)| {
+            if echo(b) {
+                muted.insert(*b);
+                return false;
+            }
+            *left -= 1;
+            if *left == 0 {
+                // Nothing came with it: it was really pressed.
+                quick.insert(*b);
+                return false;
+            }
+            down.remove(b);
+            quick.remove(b);
+            true
+        });
+    }
+}
+
+/// What the pad in hand is doing.
+#[derive(Default)]
+struct PadNow {
+    pressed: bool,
+    trigger: bool,
+    stick: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,52 +252,55 @@ fn gather(
     let mut down: HashSet<Bind> = keys.get_pressed().map(|k| Bind::Key(*k)).chain(mouse.get_pressed().map(|b| Bind::Mouse(*b))).collect();
     // A tap that began and ended between two frames still counts as a press.
     let mut quick: HashSet<Bind> = keys.get_just_pressed().map(|k| Bind::Key(*k)).chain(mouse.get_just_pressed().map(|b| Bind::Mouse(*b))).collect();
-    let typed = !quick.is_empty();
     (d.left, d.right, d.triggers) = (Vec2::ZERO, Vec2::ZERO, [0.0; 2]);
     let mut pad_used = None;
-    for (entity, pad, name) in &pads {
+    let mut now = PadNow::default();
+    // One pad at a time. The same pad can be there twice, once as itself and once as what a
+    // launcher makes of it, and the two do not agree about which button is which.
+    let busy = |pad: &Gamepad| pad.get_pressed().next().is_some() || pad.get_just_pressed().next().is_some() || pad.left_stick().length().max(pad.right_stick().length()) > device::STICK_WAKES;
+    let kept = d.pad.filter(|e| pads.get(*e).is_ok_and(|(_, pad, _)| busy(pad)) || pads.contains(*e) && memory.echo.since_busy < 1.0);
+    let hand = kept.or_else(|| pads.iter().find(|(_, pad, _)| busy(pad)).map(|(e, ..)| e)).or(d.pad.filter(|e| pads.contains(*e))).or_else(|| pads.iter().next().map(|(e, ..)| e));
+    memory.echo.since_busy += time.delta_secs();
+    if let Some((entity, pad, name)) = hand.and_then(|e| pads.get(e).ok()) {
+        if busy(pad) {
+            memory.echo.since_busy = 0.0;
+        }
         down.extend(pad.get_pressed().map(|b| Bind::Pad(*b)));
         quick.extend(pad.get_just_pressed().map(|b| Bind::Pad(*b)));
-        let (left, right) = (pad.left_stick(), pad.right_stick());
-        if left.length_squared() > d.left.length_squared() {
-            d.left = left;
-        }
-        if right.length_squared() > d.right.length_squared() {
-            d.right = right;
-        }
-        for (slot, button) in d.triggers.iter_mut().zip([GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2]) {
-            *slot = slot.max(pad.get(button).unwrap_or(0.0));
-        }
-        let moved = left.length().max(right.length());
-        if pad.get_just_pressed().next().is_some() || moved > device::STICK_WAKES {
+        (d.left, d.right) = (pad.left_stick(), pad.right_stick());
+        d.triggers = [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2].map(|b| pad.get(b).unwrap_or(0.0));
+        let moved = d.left.length().max(d.right.length());
+        let fresh = pad.get_just_pressed().next().is_some() || pad.get_pressed().any(|b| !d.down.contains(&Bind::Pad(*b)));
+        now = PadNow { pressed: fresh, trigger: d.triggers.iter().any(|t| *t > 0.05), stick: moved > 0.15 };
+        if now.pressed || moved > device::STICK_WAKES {
             pad_used = Some((entity, PadFamily::of(pad.vendor_id(), name.map_or("", |n| n.as_str()))));
         }
-        if d.pad.is_none() {
-            d.pad = Some(entity);
-        }
     }
-    if d.pad.is_some_and(|pad| !pads.contains(pad)) {
-        d.pad = pads.iter().next().map(|(entity, ..)| entity);
-        if d.pad.is_none() {
-            d.device = Device::Keyboard;
-        }
+    d.pad = hand;
+    if d.pad.is_none() {
+        d.device = Device::Keyboard;
     }
+    let memory = &mut *memory;
+    memory.echo.hush(&d.down, &mut down, &mut quick, &mut memory.muted, &now, d.device == Device::Pad, time.delta_secs());
     if !memory.muted.is_empty() {
         memory.muted.retain(|bind| down.contains(bind));
         down.retain(|bind| !memory.muted.contains(bind));
         quick.retain(|bind| !memory.muted.contains(bind));
     }
+    let typed = quick.iter().any(|b| !b.is_pad());
     let gone: HashSet<Bind> = d.down.difference(&down).copied().chain(quick.difference(&down).copied()).collect();
     d.hit = down.difference(&d.down).copied().chain(quick).collect();
     d.up = gone;
     d.down = down;
-    d.mouse = motion.delta;
-    d.scroll = if scroll.delta.y > 0.0 { 1.0 } else if scroll.delta.y < 0.0 { -1.0 } else { 0.0 };
+    // The same goes for a stick that also moves the pointer, or turns the wheel.
+    let still = d.device == Device::Pad && now.stick;
+    d.mouse = if still { Vec2::ZERO } else { motion.delta };
+    d.scroll = if still { 0.0 } else if scroll.delta.y > 0.0 { 1.0 } else if scroll.delta.y < 0.0 { -1.0 } else { 0.0 };
     if let Some((entity, family)) = pad_used {
         d.pad = Some(entity);
         d.family = family;
     }
-    d.device = memory.who.judge(d.device, typed || d.scroll != 0.0, motion.delta, pad_used.is_some(), time.delta_secs());
+    d.device = memory.who.judge(d.device, typed || d.scroll != 0.0, d.mouse, pad_used.is_some(), time.delta_secs());
     d.nav = memory.nav.step(d, time.delta_secs());
 }
 
@@ -270,6 +331,81 @@ mod tests {
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Space);
         app.update();
         assert_eq!(read(&app), (false, false, true));
+    }
+
+    fn pad_press(app: &mut App, pad: Entity, button: GamepadButton, on: bool) {
+        let mut pads = app.world_mut().query::<&mut Gamepad>();
+        let mut pad = pads.get_mut(app.world_mut(), pad).expect("it is there");
+        if on { pad.digital_mut().press(button) } else { pad.digital_mut().release(button) }
+    }
+
+    fn hits(app: &App) -> Vec<Bind> {
+        let mut all: Vec<Bind> = app.world().resource::<Devices>().hit.iter().copied().collect();
+        all.sort_by_key(|b| b.name());
+        all
+    }
+
+    /// Steam's desktop layout makes a trigger click the mouse, before or after its own button.
+    #[test]
+    fn a_trigger_that_also_clicks_does_one_thing() {
+        let click = Bind::Mouse(MouseButton::Right);
+        let pull = Bind::Pad(GamepadButton::LeftTrigger2);
+        for early in [-1i32, 0, 1] {
+            let mut app = app();
+            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            pad_press(&mut app, pad, GamepadButton::South, true);
+            app.update();
+            pad_press(&mut app, pad, GamepadButton::South, false);
+            app.world_mut().resource_mut::<Devices>().hit.clear();
+            app.world_mut().get_mut::<Gamepad>(pad).expect("a pad").digital_mut().clear();
+            // Long enough that the first press has nothing to do with it.
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+            app.update();
+            let mut seen = Vec::new();
+            for frame in 0..6 {
+                if frame == 2 {
+                    pad_press(&mut app, pad, GamepadButton::LeftTrigger2, true);
+                }
+                if frame == 2 + early {
+                    app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Right);
+                }
+                app.update();
+                app.world_mut().get_mut::<Gamepad>(pad).expect("a pad").digital_mut().clear();
+                seen.extend(hits(&app));
+                assert!(!app.world().resource::<Devices>().down(click), "a click came through, {early}");
+            }
+            assert_eq!(seen, vec![pull], "{early}");
+        }
+    }
+
+    #[test]
+    fn someone_who_puts_the_pad_down_can_click() {
+        let mut app = app();
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        pad_press(&mut app, pad, GamepadButton::South, true);
+        app.update();
+        pad_press(&mut app, pad, GamepadButton::South, false);
+        app.world_mut().get_mut::<Gamepad>(pad).expect("a pad").digital_mut().clear();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            app.update();
+            seen.extend(hits(&app));
+        }
+        assert_eq!(seen, vec![Bind::Mouse(MouseButton::Left)]);
+        assert!(app.world().resource::<Devices>().down(Bind::Mouse(MouseButton::Left)) && !app.world().resource::<Devices>().is_pad());
+    }
+
+    #[test]
+    fn the_same_pad_twice_is_one_pad() {
+        let mut app = app();
+        let (a, b) = (app.world_mut().spawn(Gamepad::default()).id(), app.world_mut().spawn(Gamepad::default()).id());
+        pad_press(&mut app, a, GamepadButton::LeftTrigger2, true);
+        pad_press(&mut app, b, GamepadButton::LeftTrigger, true);
+        app.update();
+        assert_eq!(hits(&app).len(), 1);
     }
 
     #[test]
