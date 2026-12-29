@@ -20,5 +20,5 @@ pub fn weigh(o: Res<Options>, time: Res<Time<Real>>, eye: Res<Eye>, fog: Query<&
     });
     // Coarser machines look with bigger pixels.
     let rows = if o.rows() == 0 { 1080.0 } else { o.rows() as f32 };
-    *looked = Looked { at: eye.at, pixel: 1.37 / rows * [1.9, 1.3, 1.0][w.level], end, reach: [0.6, 0.85, 1.0][w.level], ..default() };
+    *looked = Looked { at: eye.at, pixel: 1.37 / rows * [2.6, 1.6, 1.0][w.level], end, reach: [0.6, 0.85, 1.0][w.level], ..default() };
 }

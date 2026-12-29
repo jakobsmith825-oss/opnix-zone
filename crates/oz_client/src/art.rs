@@ -63,6 +63,15 @@ impl MeshBuilder {
     }
 
     pub fn build(self) -> Mesh {
+        crate::lod::joined(&self.loose())
+    }
+
+    /// A thing as big as a house, in several pieces (see [`crate::lod::split`]).
+    pub fn build_parts(self) -> Vec<Mesh> {
+        crate::lod::split(&self.loose(), 5000, 6.0)
+    }
+
+    fn loose(self) -> Mesh {
         Mesh::new(PrimitiveTopology::TriangleList, KEEP_FOR_BOUNDS)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)

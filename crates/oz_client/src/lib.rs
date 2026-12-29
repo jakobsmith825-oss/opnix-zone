@@ -52,12 +52,15 @@ pub mod launch;
 pub mod lighting;
 pub mod loadout;
 pub mod lobby;
+pub mod lean;
 pub mod lod;
 pub mod menu;
 pub mod naming;
 pub mod objectives;
 pub mod particles;
 pub mod pace;
+#[cfg(feature = "profile")]
+pub mod profile;
 pub mod predict;
 pub mod present;
 pub mod qol;
@@ -98,6 +101,15 @@ pub struct ClientPlugin {
     pub title: String,
 }
 
+/// The engine's log goes to the debug log, and to the profiler if this was built with it.
+fn log_layer(app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    #[cfg(feature = "profile")]
+    if let Some(clock) = profile::layer(app) {
+        return Some(clock);
+    }
+    debuglog::log_layer(app)
+}
+
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let settings = settings::Settings::load();
@@ -113,7 +125,7 @@ impl Plugin for ClientPlugin {
                     ..default()
                 })
                 .set(ImagePlugin::default_nearest())
-                .set(bevy::log::LogPlugin { custom_layer: debuglog::log_layer, ..default() }),
+                .set(bevy::log::LogPlugin { custom_layer: log_layer, ..default() }),
         );
         app.insert_resource(settings)
         .insert_resource(GameTitle(self.title.clone()))

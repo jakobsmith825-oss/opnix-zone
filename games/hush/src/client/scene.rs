@@ -49,7 +49,7 @@ pub struct Stage {
     skull: Option<Baked>,
     relics: HashMap<String, Relic>,
     folk: HashMap<crate::data::story::Who, puppet::Hide>,
-    homes: Vec<(Handle<Mesh>, Option<Handle<Mesh>>)>,
+    homes: Vec<(Vec<Handle<Mesh>>, Option<Handle<Mesh>>)>,
     home_lamps: Vec<Lamp>,
     trees: Vec<Baked>,
     junk: Vec<Baked>,
@@ -857,14 +857,16 @@ pub fn build(
                         Some(h) => village::house(&mut s, &mut stage.home_lamps, *h, n as i32),
                         None => village::chapel(&mut s, &mut stage.home_lamps),
                     }
-                    stage.homes.push((meshes.add(s.lit.build()), (!s.glow.is_empty()).then(|| meshes.add(s.glow.build()))));
+                    stage.homes.push((s.lit.build_parts().into_iter().map(|m| meshes.add(m)).collect(), (!s.glow.is_empty()).then(|| meshes.add(s.glow.build()))));
                 }
             }
             stage.lamps.extend(&stage.home_lamps);
             for (lit, glow) in &stage.homes {
-                stage.all.push(commands.spawn((Mesh3d(lit.clone()), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+                for part in lit {
+                    stage.all.push(commands.spawn((Mesh3d(part.clone()), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::Closely(1.8))).id());
+                }
                 if let Some(glow) = glow {
-                    stage.all.push(commands.spawn((Mesh3d(glow.clone()), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+                    stage.all.push(commands.spawn((Mesh3d(glow.clone()), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster, super::lod::AtMost(1))).id());
                 }
             }
         }
@@ -906,11 +908,11 @@ pub fn build(
             if let Some(firm) = s.firm.take().filter(|f| !f.is_empty()) {
                 made.push(commands.spawn((Mesh3d(meshes.add(firm.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AsItIs, bevy::render::view::RenderLayers::layer(0))).id());
             }
-            if !s.lit.is_empty() {
-                made.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AtMost(if st.town { 4 } else { 3 }))).id());
+            for part in (!s.lit.is_empty()).then(|| s.lit.build_parts()).into_iter().flatten() {
+                made.push(commands.spawn((Mesh3d(meshes.add(part)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY, super::lod::AtMost(if st.town { 4 } else { 3 }))).id());
             }
             if !s.glow.is_empty() {
-                made.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+                made.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster, super::lod::AtMost(1))).id());
             }
             if !water.is_empty() {
                 let material = stage.water.clone().expect("it was made above");

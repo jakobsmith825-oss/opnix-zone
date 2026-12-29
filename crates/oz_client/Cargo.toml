@@ -7,6 +7,8 @@ license.workspace = true
 [features]
 default = ["audio"]
 audio = ["bevy/bevy_audio", "bevy/wav"]
+# `OPNIX_PROFILE=secs` prints what each system and render pass takes.
+profile = ["bevy/trace"]
 
 [dependencies]
 oz_core.workspace = true

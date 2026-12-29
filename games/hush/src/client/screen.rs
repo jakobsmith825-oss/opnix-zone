@@ -513,9 +513,11 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
 
     small_map(s, game, now);
     let c = &mut s.c;
-    c.right(w - 12, 84, 1, AMBER, &format!("{} GOLD", game.save.gold));
+    let gold = format!("{} GOLD", game.save.gold);
+    c.bold(w - 12 - width(&gold), 84, 1, AMBER, &gold);
     if game.keys > 0 {
-        c.right(w - 12, 95, 1, PALE, &format!("{} KEY{}", game.keys, if game.keys > 1 { "S" } else { "" }));
+        let keys = format!("{} KEY{}", game.keys, if game.keys > 1 { "S" } else { "" });
+        c.bold(w - 12 - width(&keys), 95, 1, PALE, &keys);
     }
     // What the story wants.
     // Not over the name of what is trying to kill one.
@@ -625,7 +627,7 @@ fn said(s: &mut Sheet, others: i32, page: bool) {
             s.c.rect(x - half as i32, y + 14, half as i32 * 2, 1, fade(AMBER, a));
         }
         for (i, line) in wrap(small, 330).iter().enumerate() {
-            s.c.centred(x, y + 20 + i as i32 * LEAD, 1, fade(if big.is_empty() { AMBER } else { DIM }, a), line);
+            s.c.bold(x - width(line) / 2, y + 20 + i as i32 * LEAD, 1, fade(if big.is_empty() { AMBER } else { mix(DIM, PALE, 0.4) }, a), line);
         }
     }
 }

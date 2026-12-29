@@ -268,6 +268,14 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         "cast" if every(s.t, 0.9) => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyQ)),
         "block" => press(&mut d, &mut s.held, Bind::Mouse(MouseButton::Right)),
         "walk" => press(&mut d, &mut s.held, Bind::Key(KeyCode::KeyW)),
+        // Struck from the right and behind; or killed by whoever is there.
+        "hurt" if every(s.t, 0.6) => if let Some(g) = &mut play.game {
+            let from = g.body.at + (g.body.ahead().perp() - g.body.ahead() * 0.6) * 1.5;
+            g.take_blow(None, 12.0, true, from, false);
+        },
+        "die" if every(s.t, 0.3) => if let Some(g) = &mut play.game {
+            g.body.life = 0.0;
+        },
         _ => {}
     }
 }
@@ -468,7 +476,7 @@ pub fn shoot(mut commands: Commands, play: Res<Play>, mut t: Local<u32>, mut exi
 
 /// `HUSH_BENCH=N` with `HUSH_SHOW`: how long N frames take once things have settled, what is
 /// in them, and then out.
-pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, &ViewVisibility)>, lights: Query<&PointLight>, works: Res<super::lod::Works>, worth: Res<super::lod::Worth>, mut n: Local<(u32, f32, Vec<f32>)>, mut exit: EventWriter<AppExit>) {
+pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh3d, &ViewVisibility)>, whose: Query<(&Mesh3d, &ViewVisibility, Option<&super::lod::AtMost>, Option<&super::lod::Reach>, Has<super::lod::AsItIs>)>, lights: Query<&PointLight>, works: Res<super::lod::Works>, worth: Res<super::lod::Worth>, mut n: Local<(u32, f32, Vec<f32>)>, mut exit: EventWriter<AppExit>) {
     let Some(many) = std::env::var("HUSH_BENCH").ok().and_then(|n| n.parse::<u32>().ok()) else { return };
     if n.0 < 12 || !works.busy() {
         n.0 += 1;
@@ -491,6 +499,15 @@ pub fn bench(time: Res<Time<Real>>, meshes: Res<Assets<Mesh>>, all: Query<(&Mesh
         }
     }
     if std::env::var_os("HUSH_WHO").is_some() {
+        // Each sort of thing: how coarse it may get, how far it is seen, and whether it changes at all.
+        let mut sorts: std::collections::BTreeMap<String, (usize, usize)> = std::collections::BTreeMap::new();
+        for (m, _, most, reach, as_it_is) in whose.iter().filter(|w| w.1.get()) {
+            let e = sorts.entry(format!("most {:?}, reach {:?}, as it is {as_it_is}", most.map(|m| m.0), reach.map(|r| r.0))).or_default();
+            *e = (e.0 + 1, e.1 + tris(m));
+        }
+        for (sort, (many, all)) in sorts {
+            println!("  {sort}: {many} meshes, {}k", all / 1000);
+        }
         // What weighs most, by how large it is and how often it is there.
         let mut by: std::collections::HashMap<_, (usize, usize, Vec3)> = std::collections::HashMap::new();
         for (m, _) in all.iter().filter(|(_, v)| v.get()) {

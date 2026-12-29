@@ -9,17 +9,20 @@
 //! put in its place. [`crate::pace`] says how generous to be.
 
 use bevy::{
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{RenderApp, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}, mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh}, primitives::Aabb, view::RenderLayers},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 pub struct LodPlugin;
 
 impl Plugin for LodPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Works>().init_resource::<Looked>();
+        #[cfg(feature = "profile")]
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
 
     /// Things change what they are made of here all the time, and Bevy 0.16 then loses count
@@ -49,6 +52,11 @@ pub struct Fine {
 /// No coarser than this one of its versions, however far off.
 #[derive(Component, Clone, Copy)]
 pub struct AtMost(pub usize);
+
+/// Looked at this many times more closely than the rest: for what is made of thin pieces, which
+/// come apart sooner than round things do.
+#[derive(Component, Clone, Copy)]
+pub struct Closely(pub f32);
 
 /// Leaves things as they are.
 #[derive(Component)]
@@ -82,7 +90,7 @@ pub struct Works {
     ready: HashMap<AssetId<Mesh>, Arc<Vec<Handle<Mesh>>>>,
     making: HashMap<AssetId<Mesh>, Task<Vec<Mesh>>>,
     /// Those whose versions were made by hand, and are not let go.
-    kept: std::collections::HashSet<AssetId<Mesh>>,
+    kept: HashSet<AssetId<Mesh>>,
 }
 
 impl Works {
@@ -132,7 +140,7 @@ pub fn make(
     *since += 1;
     if *since > 600 && wait == 0 {
         *since = 0;
-        let used: std::collections::HashSet<_> = all.iter().map(|f| Arc::as_ptr(&f.all)).collect();
+        let used: HashSet<_> = all.iter().map(|f| Arc::as_ptr(&f.all)).collect();
         ready.retain(|id, v| kept.contains(id) || used.contains(&Arc::as_ptr(v)));
     }
 }
@@ -141,11 +149,11 @@ pub fn make(
 #[allow(clippy::type_complexity)]
 pub fn choose(
     eye: Res<Looked>, mut turn: Local<u32>,
-    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>, Option<&AtMost>), (Without<Camera>, Without<Elsewhere>)>,
+    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>, Option<&AtMost>, Option<&Closely>), (Without<Camera>, Without<Elsewhere>)>,
 ) {
     *turn += 1;
     let (end, pixel) = (eye.end, eye.pixel);
-    for (e, at, aabb, mut layers, fine, reach, skinned, most) in &mut all {
+    for (e, at, aabb, mut layers, fine, reach, skinned, most, closely) in &mut all {
         // A third of them each frame is often enough.
         if !(e.index() + *turn).is_multiple_of(3) {
             continue;
@@ -172,6 +180,7 @@ pub fn choose(
         if let (false, Some((mut f, mut mesh))) = (gone, fine) {
             // What is in the hand has the eye inside its box, and is still not nearer than this.
             let far = if skinned { (near - 0.4).max(0.0) } else { near.max(0.22) };
+            let far = far / closely.map_or(1.0, |c| c.0);
             let level = CELLS.iter().take(f.all.len() - 1).filter(|c| far * pixel * 2.2 > **c * scale).count().min(most.map_or(usize::MAX, |m| m.0));
             if level != f.now {
                 f.now = level;
@@ -187,6 +196,91 @@ fn versions(mesh: &Mesh) -> Vec<Mesh> {
     for cell in CELLS {
         let from = out.last().unwrap_or(mesh);
         out.push(coarser(from, cell).unwrap_or_else(|| from.clone()));
+    }
+    out
+}
+
+/// The mesh of these corners of another, every three a triangle, with no corner said twice: what
+/// is shared is worked out once by the graphics card, not once for each triangle around it.
+fn pick(mesh: &Mesh, corners: &[u32]) -> Mesh {
+    let words = |v: &V, i: usize, key: &mut Vec<u32>| match v {
+        V::Float32x2(a) => key.extend(a[i].map(f32::to_bits)),
+        V::Float32x3(a) => key.extend(a[i].map(f32::to_bits)),
+        V::Float32x4(a) => key.extend(a[i].map(f32::to_bits)),
+        V::Uint16x4(a) => key.extend(a[i].map(u32::from)),
+        // Nothing here is made of anything else; if it were, it is told apart and stays whole.
+        _ => key.push(i as u32),
+    };
+    let mut find: HashMap<u64, u32> = HashMap::default();
+    let mut from: Vec<u32> = Vec::with_capacity(corners.len() / 2);
+    let (mut key, mut other) = (Vec::new(), Vec::new());
+    let index = corners.iter().map(|&c| {
+        key.clear();
+        mesh.attributes().for_each(|(_, v)| words(v, c as usize, &mut key));
+        let hash = std::hash::BuildHasher::hash_one(find.hasher(), &key);
+        match find.get(&hash) {
+            Some(&n) => {
+                other.clear();
+                mesh.attributes().for_each(|(_, v)| words(v, from[n as usize] as usize, &mut other));
+                if key == other {
+                    return n;
+                }
+            }
+            None => {
+                find.insert(hash, from.len() as u32);
+            }
+        }
+        from.push(c);
+        from.len() as u32 - 1
+    }).collect();
+    let mut out = Mesh::new(mesh.primitive_topology(), mesh.asset_usage);
+    for (kind, v) in mesh.attributes() {
+        let some = from.iter().map(|i| *i as usize);
+        let v = match v {
+            V::Float32x2(a) => V::Float32x2(some.map(|i| a[i]).collect()),
+            V::Float32x3(a) => V::Float32x3(some.map(|i| a[i]).collect()),
+            V::Float32x4(a) => V::Float32x4(some.map(|i| a[i]).collect()),
+            V::Uint16x4(a) => V::Uint16x4(some.map(|i| a[i]).collect()),
+            _ => continue,
+        };
+        out.insert_attribute(*kind, v);
+    }
+    out.insert_indices(Indices::U32(index));
+    out
+}
+
+fn corners(mesh: &Mesh) -> Vec<u32> {
+    mesh.indices().map_or_else(|| (0..mesh.count_vertices() as u32).collect(), |i| i.iter().map(|i| i as u32).collect())
+}
+
+/// The same mesh with no corner in it twice.
+pub fn joined(mesh: &Mesh) -> Mesh {
+    pick(mesh, &corners(mesh))
+}
+
+/// One big mesh as several, each of no more than so many triangles or no more than `least` metres
+/// long: what is behind one's back is then not drawn, and what is far off is drawn coarser, which
+/// it never is while the eye stands inside the box around all of it.
+pub fn split(mesh: &Mesh, most: usize, least: f32) -> Vec<Mesh> {
+    let Some(V::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return vec![mesh.clone()] };
+    let all = corners(mesh);
+    let mut heaps: Vec<Vec<([u32; 3], Vec3)>> = vec![all.chunks_exact(3).map(|t| {
+        let t = [t[0], t[1], t[2]];
+        (t, t.iter().map(|i| Vec3::from(at[*i as usize])).sum::<Vec3>() / 3.0)
+    }).collect()];
+    let mut out = Vec::new();
+    while let Some(mut heap) = heaps.pop() {
+        let (low, high) = heap.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), (_, p)| (a.min(*p), b.max(*p)));
+        let size = high - low;
+        if heap.len() <= most || size.max_element() <= least {
+            out.push(pick(mesh, &heap.iter().flat_map(|(t, _)| *t).collect::<Vec<_>>()));
+            continue;
+        }
+        let way = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 };
+        let middle = heap.len() / 2;
+        heap.select_nth_unstable_by(middle, |a, b| a.1[way].total_cmp(&b.1[way]));
+        heaps.push(heap.split_off(middle));
+        heaps.push(heap);
     }
     out
 }
@@ -213,8 +307,8 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
     }
     // Made of separate flat pieces, its corners must still meet, so all in a cell share a place.
     let flat = uv.is_some();
-    let mut meet: HashMap<[i32; 3], (Vec3, f32)> = HashMap::new();
-    let mut find: HashMap<([i32; 3], u8, u32), u32> = HashMap::new();
+    let mut meet: HashMap<[i32; 3], (Vec3, f32)> = HashMap::default();
+    let mut find: HashMap<([i32; 3], u8, u32), u32> = HashMap::default();
     let mut heaps: Vec<Heap> = Vec::new();
     let mut to = Vec::with_capacity(at.len());
     for i in 0..at.len() {
@@ -240,7 +334,7 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
         }
     }
     let mut kept: Vec<u32> = Vec::with_capacity(index.len() / 2);
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: HashSet<[u32; 3]> = HashSet::default();
     let place: Vec<Vec3> = heaps.iter().map(|h| {
         let own = h.at / h.many;
         if flat { meet.get(&(Vec3::from(at[h.like]) / cell).floor().as_ivec3().to_array()).map_or(own, |m| m.0 / m.1) } else { own }
@@ -280,6 +374,19 @@ pub fn coarser(mesh: &Mesh, cell: f32) -> Option<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_split_box_is_all_there() {
+        let whole = Cuboid::new(8.0, 1.0, 8.0).mesh().build();
+        let many = |m: &Mesh| m.indices().map_or(m.count_vertices(), |i| i.len()) / 3;
+        let mut loose = whole.clone();
+        loose.duplicate_vertices();
+        assert_eq!((loose.count_vertices(), joined(&loose).count_vertices()), (36, 24));
+        let parts = split(&loose, 4, 0.5);
+        assert!(parts.len() > 2 && parts.iter().all(|p| many(p) <= 4));
+        assert_eq!(parts.iter().map(many).sum::<usize>(), 12);
+        assert_eq!(split(&loose, 4, 100.0).len(), 1);
+    }
 
     #[test]
     fn a_coarser_ball_is_still_a_ball() {

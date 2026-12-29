@@ -52,7 +52,7 @@ pub struct BuildScene;
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(MatchPhase::Active), (build_scene, spawn_camera).chain().in_set(BuildScene))
-            .add_systems(Update, day_night.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
+            .add_systems(Update, (shadows_reach, day_night).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
 
@@ -160,6 +160,7 @@ fn build_scene(
     art: Res<Art>,
     surfaces: Res<crate::surfaces::Surfaces>,
     settings: Res<Settings>,
+    worth: Res<crate::pace::Worth>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -180,7 +181,7 @@ fn build_scene(
                 .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, chunk.normals)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, chunk.colors)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(mesh)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+            commands.spawn((MatchEntity, Mesh3d(meshes.add(crate::lod::joined(&mesh))), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
         }
     }
 
@@ -267,11 +268,11 @@ fn build_scene(
     }
     regions.entry((i32::MAX, 0)).or_default().1 = foam;
     for (_, (lit, unlit)) in regions {
-        if !lit.is_empty() {
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
+        for part in (!lit.is_empty()).then(|| lit.build_parts()).into_iter().flatten() {
+            commands.spawn((MatchEntity, Mesh3d(meshes.add(part)), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY));
         }
-        if !unlit.is_empty() {
-            commands.spawn((MatchEntity, Mesh3d(meshes.add(unlit.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
+        for part in (!unlit.is_empty()).then(|| unlit.build_parts()).into_iter().flatten() {
+            commands.spawn((MatchEntity, Mesh3d(meshes.add(part)), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster));
         }
     }
 
@@ -297,10 +298,28 @@ fn build_scene(
         MatchEntity,
         Sun,
         DirectionalLight { color: Color::srgb(1.0, 0.76, 0.54), illuminance: 6500.0, shadows_enabled: settings.shadows, ..default() },
-        // Two short cascades: crisp shadows near the player, nothing wasted on the horizon.
-        CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 18.0, ..default() }.build(),
+        cascades(worth.level),
         Transform::from_xyz(-0.54, 0.6, -0.81).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+/// Two short cascades: crisp shadows near the player, nothing wasted on the horizon. A slow
+/// machine has the near one only, a little longer.
+fn cascades(level: usize) -> bevy::pbr::CascadeShadowConfig {
+    match level {
+        0 => CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 28.0, first_cascade_far_bound: 28.0, ..default() }.build(),
+        _ => CascadeShadowConfigBuilder { num_cascades: 2, maximum_distance: 70.0, first_cascade_far_bound: 18.0, ..default() }.build(),
+    }
+}
+
+/// The sun's shadows reach as far as this machine keeps up with.
+fn shadows_reach(worth: Res<crate::pace::Worth>, mut suns: Query<&mut bevy::pbr::CascadeShadowConfig, With<Sun>>, mut was: Local<Option<usize>>) {
+    if *was != Some(worth.level) {
+        *was = Some(worth.level);
+        for mut sun in &mut suns {
+            *sun = cascades(worth.level);
+        }
+    }
 }
 
 /// Blends lighting, fog, sky and sea between day and night from `MatchState::daylight`.

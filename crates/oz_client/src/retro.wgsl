@@ -18,7 +18,6 @@ struct Retro {
     time: f32,
     colours: f32,
     keep: f32,
-    palette: array<vec4<f32>, 48>,
     lift: f32,
 }
 
@@ -27,7 +26,7 @@ fn hash2(p: vec2<f32>) -> f32 {
 }
 
 // The map's colour grade, in perceptual light: shadows and highlights tinted apart,
-// saturation and contrast, then a fine grain that lives mostly in the dark.
+// saturation and contrast, then a fine grain that lives mostly in the dark. Left perceptual.
 fn graded(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     var c = pow(clamp(linear, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
     let l = dot(c, vec3<f32>(0.299, 0.587, 0.114));
@@ -39,12 +38,14 @@ fn graded(linear: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
     c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / retro.lift));
     let n = hash2(pixel + vec2<f32>(fract(retro.time * 7.13) * 311.0, fract(retro.time * 3.7) * 173.0)) - 0.5;
     c = c + n * retro.grain * (1.2 - l);
-    return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var scene_sampler: sampler;
 @group(0) @binding(2) var<uniform> retro: Retro;
+// The nearest colour of the palette to every other: worked out once, not for each pixel.
+@group(0) @binding(3) var nearest: texture_3d<f32>;
 
 fn bayer(p: vec2<u32>) -> f32 {
     var pattern = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
@@ -68,10 +69,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let vignette = 1.0 - (0.14 + 0.25 * retro.aberration) * smoothstep(0.35, 1.75, reach);
     rgb = graded(rgb, in.position.xy);
     if retro.enabled < 0.5 {
-        return vec4<f32>(rgb * vignette, 1.0);
+        return vec4<f32>(pow(rgb, vec3<f32>(2.2)) * vignette, 1.0);
     }
     // Quantise in perceptual rather than linear light.
-    let srgb = pow(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+    let srgb = rgb;
     let n = max(2.0, retro.levels);
     let cell = vec2<u32>(in.position.xy);
     if retro.colours > 0.5 {
@@ -80,19 +81,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let dimmed = srgb * vignette;
         let light = dot(dimmed, vec3<f32>(0.299, 0.587, 0.114));
         let want = dimmed + bayer(cell) * retro.strength * mix(0.05, 0.16, smoothstep(0.0, 0.5, light));
-        var best = retro.palette[0].rgb;
-        var least = 1e9;
-        for (var i = 0u; i < u32(retro.colours); i = i + 1u) {
-            let c = retro.palette[i].rgb;
-            let d = want - c;
-            // Brightness tells more to the eye than hue does.
-            let l = dot(d, vec3<f32>(0.299, 0.587, 0.114));
-            let far = dot(d * d, vec3<f32>(0.35, 0.45, 0.30)) + l * l * 1.4;
-            if far < least {
-                least = far;
-                best = c;
-            }
-        }
+        let at = vec3<i32>(clamp(want, vec3<f32>(0.0), vec3<f32>(1.0)) * 63.0 + 0.5);
+        let best = textureLoad(nearest, at, 0).rgb;
         // Kept to loosely, the picture is only stepped a little toward the old colours.
         let soft = clamp(dimmed + bayer(cell) * retro.strength * 0.05, vec3<f32>(0.0), vec3<f32>(1.0));
         return vec4<f32>(pow(mix(soft, best, retro.keep), vec3<f32>(2.2)), 1.0);

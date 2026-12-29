@@ -239,6 +239,13 @@ impl Play {
     }
 }
 
+fn profile(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    #[cfg(feature = "profile")]
+    return oz_client::profile::layer(_app);
+    #[cfg(not(feature = "profile"))]
+    None
+}
+
 pub fn run() {
     let o = Options::load();
     let mut app = App::new();
@@ -251,7 +258,8 @@ pub fn run() {
                 }),
                 ..default()
             })
-            .set(ImagePlugin::default_nearest()),
+            .set(ImagePlugin::default_nearest())
+            .set(bevy::log::LogPlugin { custom_layer: profile, ..default() }),
     );
     app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, lod::LodPlugin, InputPlugin));
     #[cfg(feature = "audio")]

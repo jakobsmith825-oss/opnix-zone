@@ -70,6 +70,7 @@ pub struct SurfacesPlugin;
 impl Plugin for SurfacesPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SURFACES_SHADER, "surfaces.wgsl", Shader::from_wgsl);
+        app.add_plugins(crate::lean::LeanPlugin);
         app.add_plugins(MaterialPlugin::<Textured>::default()).add_systems(PreStartup, setup_surfaces);
     }
 }

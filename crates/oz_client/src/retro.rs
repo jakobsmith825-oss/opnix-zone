@@ -15,13 +15,15 @@ use bevy::{
     prelude::*,
     render::{
         RenderApp,
+        extract_resource::{ExtractResource, ExtractResourcePlugin},
         extract_component::{ComponentUniforms, DynamicUniformIndex, ExtractComponent, ExtractComponentPlugin, UniformComponentPlugin},
         render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, ViewNode, ViewNodeRunner},
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
+            binding_types::{sampler, texture_2d, texture_3d, uniform_buffer},
             *,
         },
-        renderer::{RenderContext, RenderDevice},
+        renderer::{RenderContext, RenderDevice, RenderQueue},
+        Render, RenderSet,
         view::ViewTarget,
     },
 };
@@ -53,31 +55,22 @@ pub struct Retro {
     pub colours: f32,
     /// How closely it keeps to them, 0..1.
     pub keep: f32,
-    /// The only colours the picture may have, as sRGB. Dithered between, like an old card.
-    pub palette: [Vec4; PALETTE],
     /// Brightness, 1 being as it was made.
     pub lift: f32,
     pub _pad: Vec3,
 }
 
-/// The most colours a palette can hold.
-pub const PALETTE: usize = 48;
+/// The only colours the picture may have (`0xRRGGBB`), while [`Retro::colours`] is not nothing.
+/// Dithered between, like an old card. One palette for all cameras.
+#[derive(Resource, Clone, Default, ExtractResource)]
+pub struct Palette(pub &'static [u32]);
 
-impl Retro {
-    /// Holds the picture to these colours (`0xRRGGBB`).
-    pub fn paint_with(&mut self, colours: &[u32]) {
-        let many = colours.len().min(PALETTE);
-        self.colours = many as f32;
-        for (slot, c) in self.palette.iter_mut().zip(colours) {
-            let part = |shift: u32| (c >> shift & 255) as f32 / 255.0;
-            *slot = Vec4::new(part(16), part(8), part(0), 1.0);
-        }
-    }
-}
+/// How finely the nearest colours are looked up: this many steps each of red, green and blue.
+const STEPS: u32 = 64;
 
 impl Default for Retro {
     fn default() -> Self {
-        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, colours: 0.0, keep: 1.0, lift: 1.0, _pad: Vec3::ZERO, palette: [Vec4::ZERO; PALETTE] }
+        Self { enabled: 1.0, levels: 8.0, strength: 0.85, aberration: 0.0, edge_r: 0.0, edge_g: 0.0, edge_b: 0.0, edge_a: 0.0, shadows: Vec3::ONE, saturation: 1.0, highlights: Vec3::ONE, contrast: 1.0, grain: 0.0, time: 0.0, colours: 0.0, keep: 1.0, lift: 1.0, _pad: Vec3::ZERO }
     }
 }
 
@@ -86,9 +79,12 @@ pub struct RetroPlugin;
 impl Plugin for RetroPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, RETRO_SHADER, "retro.wgsl", Shader::from_wgsl);
+        app.init_resource::<Palette>().add_plugins(ExtractResourcePlugin::<Palette>::default());
         app.add_plugins((ExtractComponentPlugin::<Retro>::default(), UniformComponentPlugin::<Retro>::default()));
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
+                .init_resource::<Nearest>()
+                .add_systems(Render, look_up.in_set(RenderSet::PrepareResources))
                 .add_render_graph_node::<ViewNodeRunner<RetroNode>>(Core3d, RetroLabel)
                 .add_render_graph_edges(Core3d, (Node3d::Tonemapping, RetroLabel, Node3d::EndMainPassPostProcessing));
         }
@@ -99,6 +95,43 @@ impl Plugin for RetroPlugin {
             render.init_resource::<RetroPipeline>();
         }
     }
+}
+
+/// The nearest colour of the [`Palette`] to every other.
+#[derive(Resource, Default)]
+struct Nearest(Option<TextureView>);
+
+/// The nearest of `colours` to each of [`STEPS`]³, red first.
+fn nearest(colours: &[u32]) -> Vec<u8> {
+    let all: Vec<Vec3> = colours.iter().map(|c| Vec3::new((c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32) / 255.0).collect();
+    let step = |i: u32| i as f32 / (STEPS - 1) as f32;
+    let mut out = Vec::with_capacity((STEPS * STEPS * STEPS * 4) as usize);
+    for i in 0..STEPS * STEPS * STEPS {
+        let want = Vec3::new(step(i % STEPS), step(i / STEPS % STEPS), step(i / STEPS / STEPS));
+        // Brightness tells more to the eye than hue does.
+        let far = |c: &Vec3| {
+            let d = want - *c;
+            (d * d).dot(Vec3::new(0.35, 0.45, 0.30)) + d.dot(Vec3::new(0.299, 0.587, 0.114)).powi(2) * 1.4
+        };
+        let best = all.iter().min_by(|a, b| far(a).total_cmp(&far(b))).copied().unwrap_or(want);
+        out.extend((best * 255.0).round().to_array().map(|c| c as u8));
+        out.push(255);
+    }
+    out
+}
+
+fn look_up(palette: Res<Palette>, device: Res<RenderDevice>, queue: Res<RenderQueue>, mut to: ResMut<Nearest>) {
+    if to.0.is_some() && !palette.is_changed() {
+        return;
+    }
+    // With no palette nobody looks, but there has to be something to look at.
+    let steps = if palette.0.is_empty() { 1 } else { STEPS };
+    let data = if palette.0.is_empty() { vec![255; 4] } else { nearest(palette.0) };
+    let texture = device.create_texture_with_data(&queue, &TextureDescriptor {
+        label: Some("retro-nearest"), size: Extent3d { width: steps, height: steps, depth_or_array_layers: steps }, mip_level_count: 1, sample_count: 1,
+        dimension: TextureDimension::D3, format: TextureFormat::Rgba8Unorm, usage: TextureUsages::TEXTURE_BINDING, view_formats: &[],
+    }, TextureDataOrder::default(), &data);
+    to.0 = Some(texture.create_view(&TextureViewDescriptor::default()));
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
@@ -123,7 +156,7 @@ impl FromWorld for RetroPipeline {
             "retro-layout",
             &BindGroupLayoutEntries::sequential(
                 ShaderStages::FRAGMENT,
-                (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), uniform_buffer::<Retro>(true)),
+                (texture_2d(TextureSampleType::Float { filterable: true }), sampler(SamplerBindingType::Filtering), uniform_buffer::<Retro>(true), texture_3d(TextureSampleType::Float { filterable: false })),
             ),
         );
         let sampler = device.create_sampler(&SamplerDescriptor::default());
@@ -157,8 +190,9 @@ impl ViewNode for RetroNode {
         let id = if target.is_hdr() { data.hdr } else { data.id };
         let Some(pipeline) = world.resource::<PipelineCache>().get_render_pipeline(id) else { return Ok(()) };
         let Some(uniform) = world.resource::<ComponentUniforms<Retro>>().uniforms().binding() else { return Ok(()) };
+        let Some(nearest) = &world.resource::<Nearest>().0 else { return Ok(()) };
         let buffers = target.post_process_write();
-        let bindings = ctx.render_device().create_bind_group("retro-bindings", &data.layout, &BindGroupEntries::sequential((buffers.source, &data.sampler, uniform.clone())));
+        let bindings = ctx.render_device().create_bind_group("retro-bindings", &data.layout, &BindGroupEntries::sequential((buffers.source, &data.sampler, uniform.clone(), nearest)));
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("retro-pass"),
             color_attachments: &[Some(RenderPassColorAttachment { view: buffers.destination, resolve_target: None, ops: Operations::default() })],
@@ -170,5 +204,19 @@ impl ViewNode for RetroNode {
         pass.set_bind_group(0, &bindings, &[index.index()]);
         pass.draw(0..3, 0..1);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_colour_finds_its_nearest() {
+        let table = nearest(&[0x000000, 0xff0000, 0xffffff]);
+        let at = |r: u32, g: u32, b: u32| &table[((b * STEPS + g) * STEPS + r) as usize * 4..][..3];
+        assert_eq!(at(3, 2, 1), [0, 0, 0]);
+        assert_eq!(at(60, 4, 4), [255, 0, 0]);
+        assert_eq!(at(62, 60, 58), [255, 255, 255]);
     }
 }

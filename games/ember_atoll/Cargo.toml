@@ -7,6 +7,7 @@ license.workspace = true
 [features]
 default = ["audio"]
 audio = ["oz_client/audio"]
+profile = ["oz_client/profile"]
 
 [dependencies]
 oz_core.workspace = true

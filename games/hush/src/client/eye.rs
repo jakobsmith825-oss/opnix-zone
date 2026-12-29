@@ -200,6 +200,7 @@ fn swing(w: Weapon, path: Path, t: f32, wind: f32, rest_for: f32) -> Pose {
 pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let target = images.add(oz_client::view::target_image(640, 360));
     commands.insert_resource(Target(target.clone()));
+    commands.insert_resource(oz_client::retro::Palette(&INKS));
     commands.spawn((Moon, DirectionalLight { color: Color::srgb(0.55, 0.68, 1.0), illuminance: 0.0, shadows_enabled: false, ..default() }, bevy::pbr::CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: 30.0, ..default() }.build(), Transform::from_xyz(-0.45, 0.62, -0.78).looking_at(Vec3::ZERO, Vec3::Y)));
     commands.insert_resource(AmbientLight { color: Color::srgb(0.6, 0.7, 1.0), brightness: 30.0, ..default() });
     commands
@@ -209,7 +210,7 @@ pub fn set_up(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             DistanceFog { color: Color::BLACK, falloff: FogFalloff::Linear { start: 4.0, end: 30.0 }, ..default() }, Transform::default(),
         ))
         .with_children(|eye| {
-            eye.spawn((HandLamp, PointLight { intensity: 0.0, range: 16.0, radius: 0.05, shadow_depth_bias: 0.12, shadow_normal_bias: 1.4, ..default() }, Transform::from_xyz(-0.26, 0.22, 0.05)));
+            eye.spawn((HandLamp, PointLight { intensity: 0.0, range: 16.0, radius: 2.2, shadow_depth_bias: 0.12, shadow_normal_bias: 1.4, ..default() }, Transform::from_xyz(-0.26, 0.22, 0.05)));
             eye.spawn((Hands, Transform::from_scale(Vec3::splat(HANDS)), Visibility::Inherited)).with_children(|hands| {
                 hands.spawn((Right, Transform::default(), Visibility::Inherited));
                 hands.spawn((Left, Transform::default(), Visibility::Inherited));
@@ -340,7 +341,7 @@ pub fn see(
     eye.hour += (hour - eye.hour) * (1.0 - (-1.2 * dt).exp());
     retro.lift *= 1.0 - 0.42 * eye.gloom;
     if retro.colours < 1.0 {
-        retro.paint_with(&INKS);
+        retro.colours = INKS.len() as f32;
     }
     retro.strength = o.part(Set::Dither) * 1.4;
     retro.grain = 0.0;
@@ -477,20 +478,23 @@ pub fn see(
     let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0) - eye.gloom * (0.15 + 0.3 * n(23.0).max(0.0));
     let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
     // Right against a wall there is not much for it to do.
-    let gap = (1..28).map(|i| i as f32 * 0.1).find(|k| !floor.tile_at(at + ahead(eye.yaw) * *k).sees()).unwrap_or(2.8);
+    // One at the side of the view counts for less than one straight ahead: less of it is seen.
+    let gap = [(0.0, 1.0), (0.45, 1.25), (-0.45, 1.25), (0.85, 1.7), (-0.85, 1.7)].into_iter().map(|(way, less)| {
+        (1..28).map(|i| i as f32 * 0.1).find(|k| !floor.tile_at(at + ahead(eye.yaw + way) * *k).sees()).unwrap_or(2.8) * less
+    }).fold(2.8, f32::min);
     eye.gap += (gap - eye.gap) * (1.0 - (-8.0 * dt).exp());
-    // As the square of how near it is, which is how much brighter it makes it.
-    let near_wall = (eye.gap / 2.7).clamp(0.11, 1.0).powi(2) * (1.0 - dread.dip * 0.93);
+    // Its softness (its `radius`) does most of this; what is left is for the eye to get used to.
+    let near_wall = (0.3 + eye.gap / 2.7 * 0.7).min(1.0) * (1.0 - dread.dip * 0.93);
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
-        l.intensity = if lit { 1_250_000.0 * flick * low * near_wall } else { 60_000.0 + 330_000.0 * eye.dark };
+        l.intensity = if lit { 1_600_000.0 * flick * low * near_wall } else { 60_000.0 + 330_000.0 * eye.dark };
         l.range = if lit { 25.0 } else { 19.0 };
         l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
     if let Ok(mut l) = glimmer.single_mut() {
         l.color = if lit || town { Color::srgb(1.0, 0.90, 0.78) } else { Color::srgb(0.6, 0.7, 1.0) };
-        l.intensity = if lit { 2_600.0 * flick } else if town { 1_700.0 } else { 700.0 };
+        l.intensity = if lit { 150_000.0 * flick } else if town { 40_000.0 } else { 700.0 };
     }
 
     // The hands.
