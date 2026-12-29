@@ -4,6 +4,7 @@
 crates/
   oz_core     pure Rust, no Bevy   data + algorithms: worldgen, collision, block models, modular arsenal, content, synth
   oz_net      pure Rust, no Bevy   host/client message transport (framed TCP)
+  oz_rack     pure Rust, no Bevy   modular synthesizer: modules, their panels, and the engine that plays them
   oz_input    Bevy input           controllers, keys and mouse as named actions, prompts for each
   oz_sound    pure Rust, no Bevy   instruments, songs, sound effects, the mixer
   oz_engine   Bevy                 the picture, creatures, words on the screen, sound out loud, tools for testing
@@ -14,6 +15,7 @@ crates/
 games/
   iron_town    content + deathmatch director
   slipstone    a marble racing game of its own on oz_core, oz_net, oz_input, oz_shell and oz_arcade
+  nightpatch   a shared music studio on oz_rack (its synthesizer), oz_core, oz_net, oz_input and oz_shell
   reflex, ledge, starbreak   each: rules without a screen, a round that ties them to a room, a scene, a board, sounds
   hush         a first-person co-op roguelike on oz_core, oz_sound, oz_input, oz_net, oz_shell and oz_engine
   opnix_zone   every game in one program, and the shelf to pick them from

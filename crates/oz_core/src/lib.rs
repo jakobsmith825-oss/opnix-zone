@@ -39,6 +39,7 @@ pub mod rng;
 pub mod robot;
 pub mod sights;
 pub mod spread;
+pub mod strokes;
 pub mod synth;
 pub mod particles;
 pub mod texture;

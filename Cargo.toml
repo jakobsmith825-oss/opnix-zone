@@ -13,6 +13,7 @@ license = "MIT"
 oz_core = { path = "crates/oz_core" }
 oz_net = { path = "crates/oz_net" }
 oz_input = { path = "crates/oz_input" }
+oz_rack = { path = "crates/oz_rack" }
 oz_shell = { path = "crates/oz_shell" }
 oz_sim = { path = "crates/oz_sim" }
 oz_sound = { path = "crates/oz_sound" }

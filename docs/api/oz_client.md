@@ -292,12 +292,6 @@ pub fn file_name(sfx: Sfx) -> String
 
 The file name a sound pack uses for a sound: `Shot(3)` -> `shot_3`, `StepWood` -> `step_wood`.
 
-```rust
-pub fn underfoot(map: &World, statics: &StaticWorld, feet: Vec3) -> Sfx
-```
-
-What a step on this spot sounds like.
-
 
 ## `oz_client::avatar`
 
@@ -1350,6 +1344,17 @@ pub struct Steady {
 Scope stabilizing, for the HUD: a robot locks its servos and the sway slows to a stop.
 
 * `pub fn duration(stance_now: u8) -> f32` - How long a lock lasts: longer braced low.
+
+
+## `oz_client::underfoot`
+
+What a step sounds like where it lands, and whether that is under a roof.
+
+```rust
+pub fn underfoot(map: &World, statics: &StaticWorld, feet: Vec3) -> Sfx
+```
+
+What a step on this spot sounds like.
 
 
 ## `oz_client::use_action`

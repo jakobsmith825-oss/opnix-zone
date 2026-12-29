@@ -51,6 +51,7 @@ pub mod help;
 pub mod hud;
 pub mod primer;
 pub mod input;
+pub mod underfoot;
 pub mod use_action;
 pub mod juice;
 pub mod killcam;

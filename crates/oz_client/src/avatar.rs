@@ -692,7 +692,7 @@ fn pose_players(
                 let (sfx, volume) = match pose.stance {
                     stance::PRONE => (Sfx::Crawl, 0.5),
                     stance::CROUCH => (Sfx::StepSoft, 0.6),
-                    _ => (crate::audio::underfoot(&map, &statics, transform.translation), if pose.sprinting { 2.0 } else { 1.4 }),
+                    _ => (crate::underfoot::underfoot(&map, &statics, transform.translation), if pose.sprinting { 2.0 } else { 1.4 }),
                 };
                 // Dead Silence: barely a whisper.
                 let perk = state.roster.iter().find(|r| r.id == player.id).map_or(player.perk, |r| r.perk);
