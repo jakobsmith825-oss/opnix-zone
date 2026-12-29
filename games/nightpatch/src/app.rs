@@ -1,6 +1,7 @@
 //! Puts the game together.
 
 use crate::{
+    arcade::{self, Arcade},
     booth::{self, Booth},
     hands::{self, Me, Shades},
     hud,
@@ -14,9 +15,12 @@ use crate::{
     session::Session,
     shape,
     shots,
+    show,
     sound::{self, Sound},
     stage::{self, Quality, Stage},
-    starts, ui,
+    starts,
+    studio::{Room, Studio},
+    ui,
 };
 use bevy::{
     core_pipeline::{bloom::Bloom, tonemapping::Tonemapping},
@@ -43,6 +47,7 @@ pub fn run() {
     let settings = Settings::load();
     let frames = [128, 256, 512, 1024][settings.buffer as usize % 4];
     ui::install(&mut app);
+    outside::install(&mut app);
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(AmbientLight::NONE)
         .insert_resource(Sound::open(frames, shots::wanted()))
@@ -56,13 +61,15 @@ pub fn run() {
         .init_resource::<Air>()
         .init_resource::<Me>()
         .init_resource::<Menu>()
+        .init_resource::<Arcade>()
         .init_resource::<Booth>()
         .init_resource::<Shades>()
         .init_resource::<Wardrobe>()
         .add_systems(Startup, (shape::setup, eye, open, hud::raise))
         .add_systems(Update, (tick, menu::run, hands::walk, hands::hold, hands::shades, stage::follow, stage::switch, stage::move_parts, stage::wander, outside::weather, hands::eyes, see).chain())
         .add_systems(Update, (hands::others, people::animate, people::loose_cables).chain().after(hands::hold))
-        .add_systems(Update, (booth::shoot, ui::draw, ui::feel, hud::tell, hud::names, hud::photo).chain().after(menu::run))
+        .add_systems(Update, (booth::shoot, ui::draw, ui::feel, hud::tell, hud::names, hud::pins, hud::photo).chain().after(menu::run))
+        .add_systems(Update, (arcade::play, show::draw, show::dance).chain().after(stage::follow).before(hud::tell))
         .add_systems(PostUpdate, (hear, menu::goodbye));
     shots::install(&mut app);
     app.run();
@@ -75,6 +82,15 @@ fn open(mut session: ResMut<Session>, mut sound: ResMut<Sound>, mut menu: ResMut
         Some(studio) => (slug, studio),
         None => (None, starts::night()),
     };
+    let mut studio = studio;
+    // (For pictures: another of the first studios, or an empty room somewhere else.)
+    if let Some(s) = std::env::var("NIGHTPATCH_START").ok().and_then(|n| starts::ALL.get(n.parse::<usize>().ok()?)).filter(|_| shots::wanted()) {
+        studio = (s.1)();
+    }
+    if let Some(n) = std::env::var("NIGHTPATCH_OUTSIDE").ok().and_then(|n| n.parse().ok()).filter(|_| shots::wanted()) {
+        let room = Room { outside: n, ..studio.room.clone() };
+        studio = Studio { room, ..Studio::default() };
+    }
     let first = slug.is_none();
     menu.move_in(slug, studio, &mut session, &mut sound, &mut settings);
     if first && !shots::wanted() {
@@ -92,10 +108,11 @@ fn eye(mut commands: Commands) {
         IsDefaultUiCamera,
         Camera3d::default(),
         Camera { hdr: true, ..default() },
-        Projection::Perspective(PerspectiveProjection { near: 0.02, far: 1500.0, fov: 65f32.to_radians(), ..default() }),
+        Projection::Perspective(PerspectiveProjection { near: 0.02, far: 3000.0, fov: 65f32.to_radians(), ..default() }),
         Tonemapping::AcesFitted,
         Bloom { intensity: 0.13, ..Bloom::NATURAL },
         Msaa::Sample4,
+        bevy::render::view::RenderLayers::from_layers(&[0, outside::LAYER]),
         Transform::from_xyz(0.0, 1.6, 2.0),
     ));
 }

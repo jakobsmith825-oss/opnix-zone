@@ -27,14 +27,20 @@ pub struct Thing {
     pub on: bool,
     /// In the order the module lists them.
     pub params: Vec<f32>,
+    /// What is written on it.
+    #[serde(default)]
+    pub words: String,
 }
+
+/// The most letters a board holds.
+pub const MOST_WORDS: usize = 320;
 
 impl Thing {
     /// As it comes from the shop.
     pub fn new(key: &str, place: Place) -> Self {
         let item = find(key);
         let params = item.and_then(|i| i.module()).map(|m| crate::reach::counts()[m].params.iter().map(|p| p.def).collect()).unwrap_or_default();
-        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params }
+        Self { key: key.into(), place, color: item.map_or(0, |i| i.color), on: true, params, words: String::new() }
     }
 }
 
@@ -103,6 +109,8 @@ pub enum Op {
     Paint { id: Id, color: u8 },
     Switch { id: Id, on: bool },
     Param { id: Id, index: u16, value: f32 },
+    /// Words on a board, a music stand, or the best score on a cabinet.
+    Write { id: Id, words: String },
     Note { id: Id, note: u8, on: bool, vel: f32 },
     /// A hand near an instrument that is played without touching it: metres away, and how high.
     Near { id: Id, near: [f32; 2] },
@@ -140,6 +148,10 @@ impl Default for Studio {
 
 fn good(v: &[f32]) -> bool {
     v.iter().all(|x| x.is_finite() && x.abs() < 1000.0)
+}
+
+fn tidy_words(words: &str) -> String {
+    words.chars().filter(|c| *c == '\n' || !c.is_control()).take(MOST_WORDS).collect()
 }
 
 impl Studio {
@@ -200,6 +212,7 @@ impl Studio {
                     thing.params.clear();
                 }
                 thing.color %= COLORS.len() as u8;
+                thing.words = tidy_words(&thing.words);
                 self.things.insert(*id, thing);
                 true
             }
@@ -222,6 +235,7 @@ impl Studio {
             }
             Op::Paint { id, color } => self.things.get_mut(id).map(|t| t.color = color % COLORS.len() as u8).is_some(),
             Op::Switch { id, on } => self.things.get_mut(id).map(|t| t.on = *on).is_some(),
+            Op::Write { id, words } => self.things.get_mut(id).map(|t| t.words = tidy_words(words)).is_some(),
             Op::Param { id, index, value } => {
                 let Some(t) = self.things.get_mut(id) else { return false };
                 let Some(m) = find(&t.key).and_then(|i| i.module()) else { return false };
@@ -294,6 +308,7 @@ impl Studio {
             Op::Move { id, .. } => old(id).map(|t| Op::Move { id: *id, place: t.place }).into_iter().collect(),
             Op::Paint { id, .. } => old(id).map(|t| Op::Paint { id: *id, color: t.color }).into_iter().collect(),
             Op::Switch { id, .. } => old(id).map(|t| Op::Switch { id: *id, on: t.on }).into_iter().collect(),
+            Op::Write { id, .. } => old(id).map(|t| Op::Write { id: *id, words: t.words.clone() }).into_iter().collect(),
             Op::Param { id, index, .. } => old(id).and_then(|t| Some(Op::Param { id: *id, index: *index, value: *t.params.get(*index as usize)? })).into_iter().collect(),
             Op::Plug { to, .. } | Op::Unplug { to } => match self.cables.get(to) {
                 Some(c) => vec![Op::Plug { from: c.from, to: *to, color: c.color }],

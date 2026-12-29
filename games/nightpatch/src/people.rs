@@ -63,12 +63,16 @@ pub struct Pose {
     pub phones: bool,
     /// Holding a mug.
     pub mug: bool,
+    /// Pointing this out to everybody.
+    pub ping: Option<[f32; 3]>,
+    pub typing: bool,
 }
 
 impl Pose {
     pub fn is_sound(&self) -> bool {
         let ok = |v: &[f32]| v.iter().all(|x| x.is_finite() && x.abs() < 200.0);
         ok(&self.at)
+            && self.ping.is_none_or(|p| ok(&p))
             && ok(&[self.yaw, self.pitch, self.seat.unwrap_or(0.0)])
             && match self.hand { Hand::Free => true, Hand::At(a) => ok(&a), Hand::Cable { from, to, .. } => ok(&from) && ok(&to) }
             && self.play.is_none_or(|p| ok(&p[0]) && ok(&p[1]))

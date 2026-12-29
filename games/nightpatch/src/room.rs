@@ -356,7 +356,7 @@ pub fn raise(commands: &mut Commands, room: &Room, looks: &Looks, meshes: &mut A
             ChildOf(root),
         ));
     }
-    outside::raise(commands, root, room, looks, meshes, materials, images);
+    outside::raise(commands, root, room, looks, meshes, materials);
 
     let inside = glow * room.strip_light * 0.35 + hex(0xffd9a6) * room.light * 0.5 + 0.02;
     air.map = Some(reflections(inside, paint, floor_tone, view.sky * view.spill, &open, images));

@@ -381,11 +381,6 @@ impl Plates {
     fn small(&mut self, meshes: &mut Assets<Mesh>) -> Small {
         self.small
             .get_or_insert_with(|| {
-                let bar = |size: Vec3, soft: f32, color: Vec3, meshes: &mut Assets<Mesh>| {
-                    let mut s = Shape::default();
-                    s.slab(Satin, Vec3::Z * size.z * 0.5, size, soft, color);
-                    s.one(meshes)
-                };
                 let led = (0..7u8)
                     .map(|t| {
                         let t = [Tint::Red, Tint::Amber, Tint::Green, Tint::Cyan, Tint::Blue, Tint::Violet, Tint::White][t as usize];
@@ -459,6 +454,9 @@ pub struct Moving {
     pub entity: Entity,
     pub rest: Transform,
     pub shown: f32,
+    /// Steps: where in the row, and whether the music is there now.
+    pub column: usize,
+    pub lit: bool,
 }
 
 pub struct Screen {
@@ -502,23 +500,25 @@ pub fn spawn(commands: &mut Commands, plates: &mut Plates, looks: &Looks, stores
             (Ctl::Knob { big, .. }, Spot::Param(n)) => {
                 let rest = outward(at);
                 let e = put(knob_meshes[big as usize].clone(), satin.clone(), rest, true);
-                m.knobs.push(Moving { param: n, part: Part::Knob, entity: e, rest, shown: f32::NAN });
+                m.knobs.push(Moving { param: n, part: Part::Knob, entity: e, rest, shown: f32::NAN, lit: false, column: 0 });
             }
             (Ctl::Slider { .. }, Spot::Param(n)) => {
                 let rest = Transform::from_translation(at).with_scale(Vec3::splat(cell));
                 let e = put(small.slider.clone(), satin.clone(), rest, true);
-                m.knobs.push(Moving { param: n, part: Part::Slider((p.h - 0.55) * cell), entity: e, rest, shown: f32::NAN });
+                m.knobs.push(Moving { param: n, part: Part::Slider((p.h - 0.55) * cell), entity: e, rest, shown: f32::NAN, lit: false, column: 0 });
             }
             (Ctl::Button { .. } | Ctl::Toggle { .. }, Spot::Param(n)) => {
                 let rest = Transform::from_translation(at).with_scale(Vec3::splat(cell));
                 let e = put(caps[0].clone(), looks.glow[1].clone(), rest, false);
-                m.knobs.push(Moving { param: n, part: Part::Button, entity: e, rest, shown: f32::NAN });
+                m.knobs.push(Moving { param: n, part: Part::Button, entity: e, rest, shown: f32::NAN, lit: false, column: 0 });
             }
             (Ctl::Steps { .. }, Spot::Param(n)) => {
                 let k = (p.w - 0.1) / 0.38;
+                // (Counted along its own row.)
+                let column = face.places.iter().filter(|o| matches!(o.ctl, Ctl::Steps { .. }) && (o.y - p.y).abs() < 0.01 && o.x < p.x - 0.01).count();
                 let rest = Transform::from_translation(at).with_scale(Vec3::new(cell * k, cell, cell));
                 let e = put(caps[1].clone(), looks.glow[1].clone(), rest, false);
-                m.knobs.push(Moving { param: n, part: Part::Step, entity: e, rest, shown: f32::NAN });
+                m.knobs.push(Moving { param: n, part: Part::Step, entity: e, rest, shown: f32::NAN, lit: false, column });
             }
             (Ctl::Switch { .. }, Spot::Param(n)) => {
                 let e = put(small.word.clone(), default(), Transform::from_translation(at + Vec3::Z * 0.0012).with_scale(Vec3::splat(cell)), false);

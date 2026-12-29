@@ -13,7 +13,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-iron_town ember_atoll slipstone}")
+GAMES=("${@:-iron_town ember_atoll slipstone nightpatch}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 
@@ -28,6 +28,7 @@ for game in "${GAMES[@]}"; do
     ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
     # (No server: rooms are hosted from inside the game.)
     slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
+    nightpatch)  title="Nightpatch";  name=Nightpatch; server="";           blurb="A music studio to build, patch and play in together" ;;
     *) echo "unknown game: $game" >&2; exit 1 ;;
   esac
   if command -v cargo-zigbuild >/dev/null; then

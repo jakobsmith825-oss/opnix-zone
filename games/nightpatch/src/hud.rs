@@ -23,6 +23,8 @@ pub enum Part {
     Name,
     Can,
     Tip,
+    /// The box with the next few in it.
+    Corner,
     Studio,
     Beat,
     Level(usize),
@@ -44,7 +46,7 @@ fn px(v: f32) -> Val {
 }
 
 /// The keys worth a button at the bottom of the screen.
-const HINTS: [(&str, &str); 8] = [("B", "ADD"), ("TAB", "POINTER"), ("P", "PLAY"), ("R", "RECORD"), ("H", "HEADPHONES"), ("L", "CABLES"), ("T", "TALK"), ("ESC", "MENU")];
+const HINTS: [(&str, &str); 9] = [("B", "ADD"), ("TAB", "POINTER"), ("P", "PLAY"), ("R", "RECORD"), ("H", "HEADPHONES"), ("L", "CABLES"), ("T", "TALK"), ("Q", "POINT"), ("ESC", "MENU")];
 
 pub fn raise(mut commands: Commands, letters: Res<Letters>) {
     let text = |part: Part, size: f32, c: u32, loud: bool| (words(&letters, "", size, color(c, 1.0), loud), part);
@@ -52,7 +54,7 @@ pub fn raise(mut commands: Commands, letters: Res<Letters>) {
         // A dot to aim with.
         p.spawn((Part::Cross, Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), width: px(6.0), height: px(6.0), margin: UiRect { left: px(-3.0), top: px(-3.0), ..default() }, ..default() }, BackgroundColor(color(INK, 0.8)), BorderRadius::all(px(3.0))));
         // The studio, top left.
-        p.spawn((Node { position_type: PositionType::Absolute, left: px(18.0), top: px(16.0), flex_direction: FlexDirection::Column, row_gap: px(5.0), padding: UiRect::axes(px(13.0), px(10.0)), ..default() }, BackgroundColor(glass(0.5)), BorderRadius::all(px(10.0)))).with_children(|p| {
+        p.spawn((Part::Corner, Node { position_type: PositionType::Absolute, left: px(18.0), top: px(16.0), flex_direction: FlexDirection::Column, row_gap: px(5.0), padding: UiRect::axes(px(13.0), px(10.0)), ..default() }, BackgroundColor(glass(0.5)), BorderRadius::all(px(10.0)))).with_children(|p| {
             p.spawn(text(Part::Studio, 15.0, INK, true));
             p.spawn(text(Part::Beat, 13.0, COOL, false));
             for n in 0..2 {
@@ -163,6 +165,7 @@ pub fn tell(
             Part::Cross => !open && !me.free && !me.third,
             Part::Tip => look.is_some(),
             Part::TypeBox => menu.chatting().is_some(),
+            Part::Corner => !open,
             Part::Hint(_) => settings.hints && !open,
             _ => continue,
         };
@@ -191,8 +194,9 @@ pub fn names(mut commands: Commands, letters: Res<Letters>, menu: Res<Menu>, ses
         }
         for c in below {
             if let Ok((mut t, mut c)) = texts.get_mut(*c) {
-                if t.0 != r.name {
-                    t.0.clone_from(&r.name);
+                let want = if r.goal.typing { format!("{} ...", r.name) } else { r.name.clone() };
+                if t.0 != want {
+                    t.0 = want;
                 }
                 let g = hex(GLOWS[r.style.light as usize % GLOWS.len()].1);
                 c.set_if_neq(TextColor(Color::linear_rgb(g.x, g.y, g.z)));
@@ -206,9 +210,50 @@ pub fn names(mut commands: Commands, letters: Res<Letters>, menu: Res<Menu>, ses
     }
 }
 
+#[derive(Component)]
+pub struct Pin(u8);
+
+/// What somebody points out: a mark everybody sees, through walls of gear too.
+pub fn pins(mut commands: Commands, time: Res<Time>, letters: Res<Letters>, menu: Res<Menu>, me: Res<Me>, session: Res<Session>, scale: Res<UiScale>, eyes: Query<(&Camera, &GlobalTransform), With<Eye>>, mut all: Query<(Entity, &Pin, &mut Node, &mut Visibility)>) {
+    let Ok((camera, eye)) = eyes.single() else { return };
+    let mut now: Vec<(u8, Vec3)> = session.poses.iter().filter(|p| p.0 != session.me).filter_map(|p| Some((p.0, Vec3::from(p.1.ping?)))).collect();
+    now.extend(me.ping.map(|p| (session.me, p.0)));
+    for (e, pin, mut node, mut v) in &mut all {
+        let Some(n) = now.iter().position(|p| p.0 == pin.0) else {
+            commands.entity(e).despawn();
+            continue;
+        };
+        let (_, at) = now.swap_remove(n);
+        let spot = camera.world_to_viewport(eye, at).ok().filter(|_| menu.hidden == 0);
+        v.set_if_neq(if spot.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        if let Some(s) = spot {
+            let hop = 5.0 * (time.elapsed_secs() * 5.0).sin().abs();
+            (node.left, node.top) = (px(s.x / scale.0 - 100.0), px(s.y / scale.0 - 48.0 - hop));
+        }
+    }
+    for (who, _) in now {
+        let person = session.people.iter().find(|p| p.who == who);
+        let g = hex(GLOWS[person.map_or(1, |p| p.style.light) as usize % GLOWS.len()].1);
+        let tone = Color::linear_rgb(g.x, g.y, g.z);
+        commands.spawn((Pin(who), Visibility::Hidden, Node { position_type: PositionType::Absolute, width: px(200.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(4.0), ..default() })).with_children(|p| {
+            p.spawn(words(&letters, person.map_or(session.name.clone(), |p| p.name.clone()), 13.0, tone, true));
+            p.spawn((Node { width: px(15.0), height: px(15.0), border: UiRect::all(px(3.0)), ..default() }, BorderColor(tone), BorderRadius::all(px(8.0))));
+        });
+    }
+}
+
 /// F2: a picture without any of this on it.
-pub fn photo(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>) {
-    if keys.just_pressed(KeyCode::F2) && !menu.busy() {
+pub fn photo(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>, mut menu: ResMut<Menu>, mut session: ResMut<Session>, mut sound: ResMut<Sound>, mut me: ResMut<Me>, time: Res<Time>) {
+    let mut due = false;
+    if me.timer > 0.0 {
+        let was = me.timer.ceil();
+        me.timer -= time.delta_secs();
+        if me.timer.ceil() < was {
+            sound.fx(Fx::Tick, None, 0.6);
+        }
+        due = me.timer <= 0.0;
+    }
+    if due || keys.just_pressed(KeyCode::F2) && !menu.busy() {
         menu.hidden = 4;
     }
     if menu.hidden > 0 {

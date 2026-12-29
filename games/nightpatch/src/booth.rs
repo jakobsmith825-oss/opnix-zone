@@ -9,6 +9,7 @@ use crate::{
     things::{Item, On, What, find, items},
 };
 use bevy::{
+    core_pipeline::tonemapping::Tonemapping,
     platform::collections::HashMap,
     prelude::*,
     render::{camera::RenderTarget, render_asset::RenderAssetUsages, render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages}},
@@ -100,7 +101,7 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
         }
         None => {
             let lens = Projection::Perspective(PerspectiveProjection { fov: 28f32.to_radians(), near: 0.02, far: 60.0, ..default() });
-            booth.camera = Some(commands.spawn((Camera3d::default(), Camera { target, order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Msaa::Sample4, place)).id());
+            booth.camera = Some(commands.spawn((Camera3d::default(), Camera { target, order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Tonemapping::AcesFitted, Msaa::Sample4, place)).id());
             for (at, c, k) in [(Vec3::new(2.4, 3.2, 3.2), 0xffdcb0, 420_000.0), (Vec3::new(-3.2, 1.4, 1.8), 0x86a8ff, 210_000.0), (Vec3::new(-0.6, 2.6, -2.6), 0xffffff, 200_000.0)] {
                 let c = hex(c);
                 commands.spawn((PointLight { color: LinearRgba::rgb(c.x, c.y, c.z).into(), intensity: k, range: 12.0, ..default() }, Transform::from_translation(WHERE + at)));

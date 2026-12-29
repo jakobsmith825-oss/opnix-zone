@@ -86,6 +86,13 @@ pub struct Me {
     pub dir: Vec3,
     /// Playing this with the computer's keys: which one, how many octaves up.
     pub play: Option<Id>,
+    /// Playing at this arcade cabinet.
+    pub arcade: Option<Id>,
+    /// Pointing something out to everybody: where, and until when.
+    pub ping: Option<(Vec3, f32)>,
+    /// A photo is taken when this runs out.
+    pub timer: f32,
+    pub typing: bool,
     pub octave: i32,
     keys: Vec<(KeyCode, Id, u8)>,
     /// What a MIDI keyboard plays.
@@ -112,7 +119,7 @@ pub struct Me {
 impl Default for Me {
     fn default() -> Self {
         Self {
-            at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, octave: 0, keys: vec![],
+            at: Vec3::new(1.6, 0.0, 1.6), fall: 0.0, yaw: -0.5, pitch: -0.05, crouch: false, high: EYES, seat: None, zoom: 0.0, free: false, grip: Grip::None, look: None, from: Vec3::Y, dir: Vec3::NEG_Z, play: None, arcade: None, ping: None, timer: 0.0, typing: false, octave: 0, keys: vec![],
             instrument: None, midi: vec![], phones: None, emote: None, mug: false, third: false, cable_color: 0, thin: 0, playing_until: 0.0, play_hands: None, touch: Vec3::ZERO, cable_ends: None, wheel: None, clock: 0.0, stride: 0.0,
         }
     }
@@ -146,7 +153,7 @@ impl Me {
             _ => Hand::Free,
         };
         let play = (self.play.is_some() || self.clock < self.playing_until).then_some(self.play_hands).flatten();
-        Pose { at: self.at.to_array(), yaw: self.yaw, pitch: self.pitch, seat: self.seat.map(|s| s.1), crouch: self.crouch, hand, play, emote: self.emote, phones: self.phones.is_some(), mug: self.mug }
+        Pose { at: self.at.to_array(), yaw: self.yaw, pitch: self.pitch, seat: self.seat.map(|s| s.1), crouch: self.crouch, hand, play, emote: self.emote, phones: self.phones.is_some(), mug: self.mug, ping: self.ping.map(|p| p.0.to_array()), typing: self.typing }
     }
 }
 
@@ -289,6 +296,8 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     let me = &mut *me;
     let dt = time.delta_secs().min(0.05);
     me.clock += dt;
+    me.ping = me.ping.filter(|p| p.1 > me.clock);
+    me.typing = menu.typing.is_some();
     let busy = menu.busy();
     let loose = busy || me.free;
     if let Ok(mut w) = windows.single_mut() {
@@ -314,7 +323,7 @@ pub fn walk(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonI
     me.zoom += (zoom as u8 as f32 - me.zoom) * (1.0 - (-dt * 14.0).exp());
 
     let axis = |a: KeyCode, b: KeyCode| keys.pressed(a) as i8 as f32 - keys.pressed(b) as i8 as f32;
-    let still = busy || me.play.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.pressed(KeyCode::KeyZ);
+    let still = busy || me.play.is_some() || me.arcade.is_some() || keys.pressed(KeyCode::ControlLeft) && keys.pressed(KeyCode::KeyZ);
     let go = if still { Vec2::ZERO } else { Vec2::new(axis(KeyCode::KeyD, KeyCode::KeyA), axis(KeyCode::KeyW, KeyCode::KeyS)).clamp_length_max(1.0) };
     me.crouch = !still && keys.pressed(KeyCode::KeyC);
     if let Some((id, _)) = me.seat {
@@ -436,6 +445,9 @@ fn control(studio: &Studio, id: Id, spot: Spot) -> Option<Ctl> {
     reach::faces()[find(&t.key)?.module()?].places.iter().find(|p| p.spot == spot).map(|p| p.ctl)
 }
 
+/// What the televisions show, as the screen draws them.
+const TV_CHANNELS: [&str; 8] = ["SIGNAL", "CIRCLES", "TUNNEL", "PLASMA", "NIGHT DRIVE", "AQUARIUM", "BOUNCE", "FIREWORKS"];
+
 /// What a thing does when it is used.
 fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> bool {
     let Some(t) = session.studio.things.get(&id) else { return false };
@@ -481,9 +493,38 @@ fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> b
         "phones" => {
             wear(me, Some(id), session, sound);
         }
+        "tv" | "oldtv" | "wallscreen" => {
+            let next = (t.params.first().copied().unwrap_or(0.0) + 1.0).rem_euclid(TV_CHANNELS.len() as f32);
+            session.act_kept(vec![Op::Param { id, index: 0, value: next }], sound);
+            session.notes.push(format!("CHANNEL {}: {}", next as u8 + 1, TV_CHANNELS[next as usize % TV_CHANNELS.len()]));
+            sound.fx(Fx::Click, Some(at.translation), 0.6);
+        }
+        "arcade" => {
+            me.arcade = Some(id);
+            me.seat = None;
+            sound.fx(Fx::Coin, Some(at.translation), 0.5);
+            session.notes.push("W A S D: FLY   SPACE: SHOOT   ESC: LEAVE".into());
+        }
+        "vending" | "popcorn" | "water" | "tea" => {
+            me.mug = true;
+            sound.fx(if item.key == "vending" { Fx::Clunk } else if item.key == "popcorn" { Fx::Pop } else { Fx::Coffee }, Some(at.translation), 0.6);
+            session.notes.push(match item.key { "vending" => "SOMETHING FIZZY", "popcorn" => "A CUP OF POPCORN", "tea" => "TEA", _ => "A CUP OF WATER" }.into());
+        }
+        "gong" => sound.fx(Fx::Gong, Some(at.translation + Vec3::Y * 0.7), 1.0),
+        "duck" | "bear" => sound.fx(Fx::Quack, Some(at.translation), if item.key == "duck" { 0.6 } else { 0.15 }),
+        "guitars" | "bass_big" => sound.fx(Fx::Strum, Some(at.translation), 0.7),
+        "football" | "pool" => {
+            let k = oz_net::random_u64() % 5;
+            sound.fx(Fx::Clunk, Some(at.translation), 0.5);
+            session.say(match (item.key, k) { ("football", 0 | 1) => "SCORES", ("football", 2) => "HITS THE POST", ("football", _) => "SPINS THE GOALIE", (_, 0) => "POTS THE EIGHT. TOO EARLY", (_, 1 | 2) => "POTS ONE", _ => "MISSES EVERYTHING" });
+        }
+        "tripod" => {
+            me.timer = 3.2;
+            session.notes.push("SMILE: A PHOTO IN THREE SECONDS".into());
+        }
         _ if item.glows() || item.trick => {
             session.act(Op::Switch { id, on: !on }, sound);
-            sound.fx(if item.key == "arcade" { Fx::Coin } else { Fx::Click }, Some(at.translation), 0.4);
+            sound.fx(Fx::Click, Some(at.translation), 0.4);
         }
         _ => return false,
     }
@@ -897,6 +938,17 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
     let tap = |k: KeyCode| keys.just_pressed(k);
     let target = me.look.map(|l| l.1.id());
     let carrying = matches!(me.grip, Grip::Carry(_));
+    if me.arcade.is_some() {
+        if tap(Escape) || tap(Tab) || tap(KeyE) {
+            me.arcade = None;
+        }
+        return;
+    }
+    if tap(KeyQ) && !ctrl && !carrying {
+        let far = me.look.map(|l| l.0).or_else(|| room::meet(session.studio.room.size, me.from, me.dir).map(|h| h.0)).unwrap_or(3.0);
+        me.ping = Some((me.from + me.dir * far, me.clock + 4.0));
+        sound.fx(Fx::Pop, Some(me.from + me.dir * far), 0.4);
+    }
     if ctrl {
         if tap(KeyZ) || tap(KeyY) {
             if !matches!(me.grip, Grip::None) {
@@ -970,6 +1022,10 @@ fn short_keys(me: &mut Me, keys: &ButtonInput<KeyCode>, shift: bool, ctrl: bool,
     let Some(id) = target else { return };
     let Some(thing) = session.studio.things.get(&id).cloned() else { return };
     let Some(item) = find(&thing.key) else { return };
+    if tap(KeyE) && matches!(item.key, "whiteboard" | "stand_music") {
+        menu.open_board(id, &thing.words);
+        return;
+    }
     if tap(KeyE) && !use_thing(me, id, session, sound) && keyboard(&thing.key).is_some() {
         me.play = Some(id);
     }
@@ -1216,6 +1272,14 @@ pub fn words(me: &Me, session: &Session) -> Option<(String, String)> {
                 can.push("H: HEADPHONES");
             } else if item.key == "theremin" {
                 can.push("HOLD AND MOVE: PLAY");
+            } else if matches!(item.key, "tv" | "oldtv" | "wallscreen") {
+                can.push("E: NEXT CHANNEL");
+            } else if matches!(item.key, "whiteboard" | "stand_music") {
+                can.push("E: WRITE");
+            } else if matches!(item.key, "arcade" | "football" | "pool") {
+                can.push("E: PLAY");
+            } else if matches!(item.key, "vending" | "popcorn" | "water" | "tea" | "coffee") {
+                can.push("E: HAVE ONE");
             } else if item.trick || item.glows() || item.key == "mug" {
                 can.push("E: USE");
             }

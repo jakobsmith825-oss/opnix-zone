@@ -4,6 +4,7 @@
 
 use crate::{
     ink::{hash, hex},
+    more,
     shape::*,
     things::{CELL, DECK_CELL, Item, ROW, What},
 };
@@ -11,17 +12,17 @@ use bevy::prelude::*;
 use oz_rack::face::ROWS;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const BLACK: u32 = 0x131418;
-const STEEL: u32 = 0xaab0b8;
-const BRASS: u32 = 0xc9a25a;
+pub const BLACK: u32 = 0x131418;
+pub const STEEL: u32 = 0xaab0b8;
+pub const BRASS: u32 = 0xc9a25a;
 
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
+pub fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
-fn turn(axis: Vec3, a: f32) -> Transform {
+pub fn turn(axis: Vec3, a: f32) -> Transform {
     Transform::from_rotation(Quat::from_axis_angle(axis, a))
 }
-fn at(p: Vec3) -> Transform {
+pub fn at(p: Vec3) -> Transform {
     Transform::from_translation(p)
 }
 
@@ -51,6 +52,15 @@ pub fn panel_of(item: &Item, w: f32, h: f32) -> Transform {
         "drumkit" => at(v(-0.72, 0.78, 0.45)) * turn(Vec3::Y, PI) * turn(Vec3::X, -1.1),
         "chimes" => at(v(0.0, -0.05, 0.055)),
         "wallbox" => at(v(0.0, 0.0, 0.034)),
+        "tv" => at(v(0.5, 0.25, deep * 0.5 + 0.006)),
+        "wallscreen" => at(v(item.size[0] * 0.5 - 0.22, -high * 0.5 + 0.1, 0.058)),
+        "oldtv" => at(v(0.215, 0.31, 0.218)),
+        "spot" => at(v(0.0, -0.13, 0.067)),
+        "laser" => at(v(0.0, 0.13, -0.102)) * turn(Vec3::Y, PI),
+        "tubes" => at(v(0.0, 0.11, 0.13)) * turn(Vec3::X, -0.5),
+        "organ" => at(v(0.0, 0.745, 0.05)) * turn(Vec3::X, -FRAC_PI_2 + 0.04),
+        "radio" => at(v(0.062, high * 0.5, deep * 0.5 + 0.005)),
+        "bowls" => at(v(0.0, 0.057, 0.0)) * flat,
         "keys" | "stage" | "poly" | "strings" => at(v(0.0, 0.082, 0.0)) * turn(Vec3::X, -FRAC_PI_2 + 0.03),
         // The rest lean toward you.
         _ => at(v(0.0, high * 0.5 + h * DECK_CELL * 0.5 * 0.19_f32.sin() + 0.028, 0.0)) * turn(Vec3::X, -FRAC_PI_2 + 0.19),
@@ -78,6 +88,13 @@ pub fn lamp_at(item: &Item) -> Vec3 {
         "lamp_pendant" => v(0.0, -0.82, 0.0),
         "lamp_tube" => v(0.12, 0.8, 0.12),
         "disco" => v(0.0, -0.55, 0.0),
+        "lamp_arc" => v(0.4, 1.4, 0.0),
+        "lamp_tree" => v(0.0, 1.2, 0.0),
+        "lamp_mushroom" => v(0.0, 0.42, 0.0),
+        "lanterns" => v(0.0, -0.5, 0.0),
+        "lamp_star" => v(0.0, 0.35, 0.0),
+        "vending" => v(0.0, 1.2, 0.7),
+        "popcorn" => v(0.0, 1.2, 0.0),
         "fireplace" => v(0.0, 0.4, 0.35),
         "fishtank" => v(0.0, 0.4, 0.3),
         _ if item.on == crate::things::On::Wall => v(0.0, 0.0, 0.22),
@@ -85,26 +102,26 @@ pub fn lamp_at(item: &Item) -> Vec3 {
     }
 }
 
-fn legs(s: &mut Shape, w: f32, d: f32, h: f32, r: f32, splay: f32, finish: Finish, color: Vec3) {
+pub fn legs(s: &mut Shape, w: f32, d: f32, h: f32, r: f32, splay: f32, finish: Finish, color: Vec3) {
     for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         s.stick(finish, v(x * (w * 0.5 + splay), 0.0, z * (d * 0.5 + splay)), v(x * w * 0.5, h, z * d * 0.5), r, color);
     }
 }
 
-fn pot(s: &mut Shape, r: f32, h: f32, color: Vec3) {
+pub fn pot(s: &mut Shape, r: f32, h: f32, color: Vec3) {
     s.lathe(Satin, Vec3::ZERO, &[(0.0, 0.0), (r * 0.72, 0.0), (r * 0.8, 0.01), (r, h * 0.92), (r, h), (r * 0.9, h), (r * 0.88, h * 0.86)], 28, 0.0, color);
     s.lathe(Matte, Vec3::ZERO, &[(r * 0.89, h * 0.87), (0.0, h * 0.89)], 20, 0.0, hex(0x2a1c14));
 }
 
 /// A bent glass tube with light in it, on little stand-offs.
-fn neon(s: &mut Shape, points: &[Vec3], r: f32, glow: Vec3) {
+pub fn neon(s: &mut Shape, points: &[Vec3], r: f32, glow: Vec3) {
     s.tube(Glow, points, |_| r, 8, glow);
     for p in points.iter().step_by((points.len() / 4).max(1)) {
         s.stick(Metal, v(p.x, p.y, 0.0), *p, 0.004, hex(STEEL));
     }
 }
 
-fn arc(mid: Vec3, r: f32, from: f32, to: f32, n: usize) -> Vec<Vec3> {
+pub fn arc(mid: Vec3, r: f32, from: f32, to: f32, n: usize) -> Vec<Vec3> {
     (0..=n).map(|k| { let a = from + (to - from) * k as f32 / n as f32; mid + v(a.cos() * r, a.sin() * r, 0.0) }).collect()
 }
 
@@ -116,6 +133,9 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
     let black = hex(BLACK);
     let steel = hex(STEEL);
     let brass = hex(BRASS);
+    if more::build(s, item, c, g) {
+        return out;
+    }
     match (item.key, item.what) {
         (_, What::Rack { rows, cells, foot, lean }) => {
             let high = rows as f32 * ROW + 0.06;
@@ -686,18 +706,6 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
                 });
             }
         }
-        ("tv", _) => {
-            s.slab(Wood, v(0.0, 0.26, -0.04), v(w, 0.42, 0.36), 0.03, c * 1.2);
-            s.slab(Satin, v(-0.06, 0.26, 0.142), v(0.42, 0.34, 0.02), 0.03, black);
-            for y in [0.36, 0.28] {
-                s.with(at(v(0.225, y, 0.14)) * turn(Vec3::X, FRAC_PI_2), |s| { s.lathe(Metal, Vec3::ZERO, &[(0.026, 0.0), (0.022, 0.022), (0.0, 0.022)], 20, 0.05, brass); });
-            }
-            for k in 0..6 {
-                s.slab(Matte, v(0.225, 0.13 + k as f32 * 0.016, 0.1415), v(0.07, 0.006, 0.004), 0.0, black);
-            }
-            s.stick(Metal, v(0.0, 0.47, -0.05), v(-0.2, 0.72, -0.07), 0.004, steel).stick(Metal, v(0.0, 0.47, -0.05), v(0.17, 0.74, -0.07), 0.004, steel);
-            legs(s, w - 0.16, 0.2, 0.07, 0.012, 0.02, Wood, c);
-        }
         ("fan", _) => {
             s.lathe(Metal, Vec3::ZERO, &[(0.0, 0.0), (0.11, 0.0), (0.11, 0.02), (0.02, 0.035), (0.013, 0.18)], 28, 0.0, c);
             s.with(at(v(0.0, 0.31, 0.0)), |s| {
@@ -905,18 +913,7 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
             }
         }
         (_, What::Gear(_)) => {
-            // A wedge that leans toward you, with wooden ends.
-            let [w, h, d] = [w - 0.02, h, d - 0.02];
-            let lean = 0.19f32;
-            let half = d * 0.5 * lean.sin();
-            s.with(at(v(0.0, h * 0.5 + half, 0.0)) * turn(Vec3::X, lean), |s| {
-                s.slab(Satin, v(0.0, 0.0, 0.0), v(w, 0.052, d), 0.008, c);
-                for x in [-1.0, 1.0] {
-                    s.slab(Wood, v(x * (w * 0.5 + 0.007), 0.004, 0.0), v(0.016, 0.068, d + 0.012), 0.005, hex(0x7a4a2c));
-                }
-            });
-            s.slab(Matte, v(0.0, 0.03 + half * 0.5, -d * 0.34), v(w * 0.94, 0.05 + half, d * 0.24), 0.006, black);
-            s.slab(Matte, v(0.0, 0.012, d * 0.3), v(w * 0.94, 0.02, 0.05), 0.004, black);
+            more::wedge(s, item, c);
         }
         _ => {
             s.slab(Satin, v(0.0, h * 0.5, 0.0), v(w, h, d), 0.02, c);
@@ -935,6 +932,8 @@ pub enum Motion {
     Swim(f32),
     Flame(f32),
     Rise(f32),
+    /// Round and round on rails.
+    Round(f32),
 }
 
 pub fn moving(item: &Item, c: Vec3, g: Vec3) -> Vec<(Shape, Transform, Motion)> {
@@ -970,6 +969,16 @@ pub fn moving(item: &Item, c: Vec3, g: Vec3) -> Vec<(Shape, Transform, Motion)> 
                 add(at(v((k as f32 - 3.0) * 0.085, 0.16, 0.02 * (k % 3) as f32)), Motion::Flame(k as f32), &|s| { s.lathe(Glow, Vec3::ZERO, &[(0.0, 0.0), (0.045, 0.03), (0.05, 0.08), (0.028, 0.18), (0.0, 0.29)], 9, 0.0, tone * 0.9); });
             }
         }
+        "train" => for k in 0..4 {
+            let tone = [c, hex(0x3f6bff) * 0.7, hex(0xd9a02f), hex(0x2f8a4a)][k];
+            add(Transform::IDENTITY, Motion::Round(k as f32 * 0.24), &|s| {
+                s.with(at(v(0.42, 0.045, 0.0)), |s| {
+                    s.slab(Gloss, v(0.0, 0.0, 0.0), v(0.055, 0.035, 0.085), 0.005, tone);
+                    for (x, z) in [(-0.024, -0.025), (0.024, -0.025), (-0.024, 0.025), (0.024, 0.025)] { s.ball(Metal, v(x, -0.018, z), v(0.008, 0.024, 0.024), hex(BLACK)); }
+                    if k == 0 { s.slab(Gloss, v(0.0, 0.035, 0.02), v(0.05, 0.04, 0.035), 0.004, tone).rod(Metal, v(0.0, 0.016, -0.026), 0.009, 0.04, hex(BRASS)).ball(Glow, v(0.0, 0.004, -0.045), Vec3::splat(0.013), hex(0xfff1c0)); }
+                });
+            });
+        },
         "disco" => add(Transform::IDENTITY, Motion::Spin(Vec3::Y, 0.5), &|_| {}),
         "lamp_lava" => {
             for k in 0..3 {

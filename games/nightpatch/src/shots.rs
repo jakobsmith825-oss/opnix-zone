@@ -3,7 +3,7 @@
 //! A frame is a thirtieth of a second here however long it takes to draw.
 
 use bevy::{
-    input::InputSystem,
+    input::{ButtonState, InputSystem, keyboard::{Key, KeyboardInput}},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -35,7 +35,7 @@ pub fn install(app: &mut App) {
         .add_systems(PreUpdate, play.after(InputSystem));
 }
 
-fn play(mut commands: Commands, mut script: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut exit: EventWriter<AppExit>) {
+fn play(mut commands: Commands, mut script: ResMut<Script>, mut keys: ResMut<ButtonInput<KeyCode>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut exit: EventWriter<AppExit>, mut windows: Query<(Entity, &mut Window)>, mut typed: EventWriter<KeyboardInput>) {
     let mut up = Vec::new();
     for (key, left) in &mut script.held {
         *left = left.saturating_sub(1);
@@ -67,6 +67,16 @@ fn play(mut commands: Commands, mut script: ResMut<Script>, mut keys: ResMut<But
             let long = (num(2).unwrap_or(0.0) * 30.0) as u32 + 2;
             script.held.push((key, long));
         }
+        "move" => {
+            if let Some((_, mut w)) = windows.iter_mut().next() {
+                w.set_cursor_position(Some(Vec2::new(num(1).unwrap_or(0.0), num(2).unwrap_or(0.0))));
+            }
+        }
+        "type" => {
+            let Some((window, _)) = windows.iter().next() else { return };
+            let words = step[1..].join(" ");
+            typed.write_batch(words.chars().map(|c| KeyboardInput { key_code: KeyCode::F24, logical_key: if c == ' ' { Key::Space } else { Key::Character(c.to_string().into()) }, state: ButtonState::Pressed, text: None, repeat: false, window }));
+        }
         "press" => mouse.press(MouseButton::Left),
         "release" => mouse.release(MouseButton::Left),
         "shot" => {
@@ -87,6 +97,6 @@ fn oz_core_key(name: &str) -> KeyCode {
     match name {
         "Tab" => Tab, "Escape" => Escape, "Enter" => Enter, "Space" => Space, "Up" => ArrowUp, "Down" => ArrowDown, "Left" => ArrowLeft, "Right" => ArrowRight,
         "A" => KeyA, "B" => KeyB, "C" => KeyC, "D" => KeyD, "E" => KeyE, "F" => KeyF, "G" => KeyG, "H" => KeyH, "M" => KeyM, "N" => KeyN, "P" => KeyP, "Q" => KeyQ, "R" => KeyR, "S" => KeyS, "T" => KeyT, "V" => KeyV, "W" => KeyW, "X" => KeyX, "Z" => KeyZ,
-        "F1" => F1, "F2" => F2, _ => F24,
+        "F1" => F1, "F2" => F2, "F5" => F5, "1" => Digit1, "2" => Digit2, _ => F24,
     }
 }

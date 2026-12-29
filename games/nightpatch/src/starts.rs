@@ -98,7 +98,7 @@ const WHITE: u8 = 9;
 
 /// A lived-in room over the city, with a whole band patched up.
 /// Studios to start from.
-pub const ALL: [(&str, fn() -> Studio); 1] = [("NIGHT STUDIO", night)];
+pub const ALL: [(&str, fn() -> Studio); 4] = [("NIGHT STUDIO", night), ("THE LOUNGE", lounge), ("CABIN", cabin), ("EMPTY ROOM", empty)];
 
 pub fn night() -> Studio {
     let room = Room { size: [9.4, 3.2, 7.4], wall: 0, wall_color: 7, floor: 0, windows: [2, 0, 0, 0], outside: 0, light: 0.42, strip: 11, strip_light: 0.55, panel_light: 0.6 };
@@ -278,6 +278,107 @@ pub fn night() -> Studio {
     s.on("books", shelf, -0.5, 0.0, 10.0);
     s.studio.playing = true;
     s.studio
+}
+
+/// Machines that play by themselves, a dance floor, and a big screen that watches the music.
+pub fn lounge() -> Studio {
+    let room = Room { size: [11.0, 3.6, 8.6], wall: 0, wall_color: 8, floor: 1, windows: [0, 2, 0, 0], outside: 1, light: 0.22, strip: 6, strip_light: 0.8, panel_light: 0.7 };
+    let mut s = Setup::new("THE LOUNGE", room, 118.0);
+    let desk = s.put("desk_big", [-3.4, 0.0, -3.2], 0.0);
+    let mix = s.on("desk", desk, -0.42, -0.02, 0.0);
+    let master = s.on("master", desk, 0.3, 0.02, 0.0);
+    let phones = s.on("phones", desk, 0.62, 0.02, 0.0);
+    let left = s.put("monitor", [-4.5, 0.905, -3.55], 22.0);
+    let right = s.put("monitor", [-2.3, 0.905, -3.55], -22.0);
+    s.put("bar_stool", [-3.4, 0.0, -2.3], 0.0);
+    let one = s.put("desk_small", [-1.55, 0.0, -3.2], 0.0);
+    let groove = s.on("groovebox", one, 0.0, 0.0, 0.0);
+    let two = s.put("desk_small", [-5.0, 0.0, -1.4], 90.0);
+    let acid = s.on("acidbox", two, 0.0, 0.0, 0.0);
+    let three = s.put("desk_small", [-5.0, 0.0, 0.3], 90.0);
+    let lead = s.on("leadbox", three, 0.0, 0.0, 0.0);
+    s.plug(groove, mix, "LEFT > 1", ORANGE);
+    s.plug(groove, mix, "RIGHT > 2", ORANGE);
+    s.nth(mix, 3, -0.8);
+    s.nth(mix, 9, 0.8);
+    s.plug(acid, mix, "OUT > 3", GREEN);
+    s.plug(lead, mix, "OUT > 4", PINK);
+    s.plug(mix, master, "LEFT > LEFT", WHITE);
+    s.plug(mix, master, "RIGHT > RIGHT", WHITE);
+    s.plug(master, left, "LEFT > IN", WHITE);
+    s.plug(master, right, "RIGHT > IN", WHITE);
+    s.plug(mix, phones, "PHONES L > LEFT", WHITE);
+    s.plug(mix, phones, "PHONES R > RIGHT", WHITE);
+    let screen = s.put("wallscreen", [1.6, 1.95, -4.28], 0.0);
+    s.nth(screen, 0, 4.0);
+    s.plug(master, screen, "LEFT > LEFT", BLUE);
+    s.plug(master, screen, "RIGHT > RIGHT", BLUE);
+    s.put("dancefloor", [1.6, 0.0, -1.5], 0.0);
+    s.put("disco", [1.6, 3.6, -1.5], 0.0);
+    for (x, turn) in [(-0.4, 0.0), (3.6, 0.0)] {
+        let lamp = s.put("spot", [x, 3.6, 0.6], turn + 180.0);
+        s.nth(lamp, 1, if x < 0.0 { 0.55 } else { 0.9 });
+        s.plug(groove, lamp, "KICK > LEFT", RED);
+    }
+    let laser = s.put("laser", [1.6, 0.0, -3.9], 0.0);
+    s.plug(groove, laser, "CHORDS > LEFT", MINT);
+    let tubes = s.put("tubes", [4.2, 0.0, -3.7], -20.0);
+    s.plug(groove, tubes, "DRUMS > LEFT", YELLOW);
+    s.put("sofa", [1.2, 0.0, 2.4], 180.0);
+    s.put("sofa", [3.6, 0.0, 2.4], 180.0);
+    let table = s.put("table_low", [2.4, 0.0, 1.2], 0.0);
+    s.on("duck", table, 0.2, 0.0, 30.0);
+    s.on("pizza", table, -0.25, 0.0, 10.0);
+    s.put("arcade", [-1.2, 0.0, 3.8], 180.0);
+    s.put("vending", [-2.4, 0.0, 3.8], 180.0);
+    s.put("football", [-3.2, 0.0, 1.8], 0.0);
+    s.put("neon_wave", [2.4, 2.2, 4.3], 180.0);
+    s.put("poster_cat", [-3.8, 1.75, 4.3], 180.0);
+    s.put("poster_moon", [-4.8, 1.75, 4.3], 180.0);
+    s.put("plant_palm", [4.9, 0.0, 3.7], 0.0);
+    s.put("plant_split", [-5.0, 0.0, 3.7], 0.0);
+    s.put("whiteboard", [-5.5, 1.75, 2.0], 90.0);
+    s.studio.playing = true;
+    s.studio
+}
+
+/// Snow outside, a fire inside, and little enough to begin with.
+pub fn cabin() -> Studio {
+    let room = Room { size: [7.0, 2.9, 6.0], wall: 2, wall_color: 4, floor: 0, windows: [2, 0, 0, 1], outside: 4, light: 0.3, strip: 1, strip_light: 0.25, panel_light: 0.55 };
+    let mut s = Setup::new("CABIN", room, 78.0);
+    let desk = s.put("desk_big", [0.0, 0.0, -2.2], 0.0);
+    let mix = s.on("desk", desk, -0.42, -0.02, 0.0);
+    let tape = s.on("fourtrack", desk, 0.07, -0.02, 0.0);
+    let master = s.on("master", desk, 0.44, 0.02, 0.0);
+    let phones = s.on("phones", desk, 0.66, 0.02, 0.0);
+    let glass = s.on("glassbox", desk, 0.0, 0.33, 0.0);
+    let left = s.put("monitor", [-0.95, 0.905, -2.5], 22.0);
+    let right = s.put("monitor", [0.95, 0.905, -2.5], -22.0);
+    s.plug(glass, mix, "LEFT > 1", BLUE);
+    s.plug(glass, mix, "RIGHT > 2", BLUE);
+    s.plug(glass, tape, "LEFT > IN 1", BLUE);
+    s.plug(tape, mix, "LEFT > 3", YELLOW);
+    s.plug(mix, master, "LEFT > LEFT", WHITE);
+    s.plug(mix, master, "RIGHT > RIGHT", WHITE);
+    s.plug(master, left, "LEFT > IN", WHITE);
+    s.plug(master, right, "RIGHT > IN", WHITE);
+    s.plug(mix, phones, "PHONES L > LEFT", WHITE);
+    s.plug(mix, phones, "PHONES R > RIGHT", WHITE);
+    s.put("chair", [0.0, 0.0, -1.2], 180.0);
+    s.put("fireplace", [3.2, 0.0, 0.3], -90.0);
+    s.put("rug_round", [1.3, 0.0, 0.5], 0.0);
+    s.put("armchair", [1.1, 0.0, 1.5], 140.0);
+    s.put("piano", [-0.6, 0.0, 2.6], 180.0);
+    s.put("bench", [-0.6, 0.0, 1.8], 0.0);
+    s.put("cat", [2.0, 0.0, 0.4], -70.0);
+    s.put("plant_snake", [-3.1, 0.0, -2.5], 0.0);
+    s.put("lamp_floor", [2.9, 0.0, 2.5], 0.0);
+    s.studio
+}
+
+/// Yours to fill.
+pub fn empty() -> Studio {
+    Setup::new("EMPTY ROOM", Room { size: [8.0, 3.0, 7.0], wall_color: 1, light: 0.6, ..Room::default() }, 110.0).studio
 }
 
 #[cfg(test)]

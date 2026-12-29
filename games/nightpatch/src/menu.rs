@@ -12,7 +12,7 @@ use crate::{
     sound::{Fx, Sound},
     stage::Quality,
     starts,
-    studio::{FLOORS, OUTSIDE, Op, Room, Studio, WALLS, WINDOWS},
+    studio::{Id, FLOORS, OUTSIDE, Op, Room, Studio, WALLS, WINDOWS},
     things::{COLORS, GLOWS, Shelf, What, find, items},
     ui::{Block, Card, Does, Fill, Page, Says, Slides},
 };
@@ -45,6 +45,8 @@ pub enum Field {
     Code,
     Studio,
     Chat,
+    /// A board somebody writes on.
+    Board,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,11 +118,14 @@ pub enum Act {
     Join(String),
     PasteJoin,
     Kick(u8),
+    /// Go and stand next to somebody.
+    Visit(u8),
     Pick(Pick, u8),
     Flip(u8),
     Record,
     Listen(String),
     Hush,
+    Wipe,
     Quit,
 }
 
@@ -131,6 +136,7 @@ enum Screen {
     Main,
     Shop,
     Chat,
+    Board(Id),
 }
 
 #[derive(Resource, Default)]
@@ -140,6 +146,7 @@ pub struct Menu {
     shelf: Option<Shelf>,
     pub typing: Option<Field>,
     text: String,
+    wrote: Option<String>,
     pub page: Option<Page>,
     pub drawn: Option<Page>,
     /// A key has already done something this frame.
@@ -190,6 +197,11 @@ impl Menu {
         self.screen = Screen::Chat;
         self.text.clear();
         self.typing = Some(Field::Chat);
+    }
+    pub fn open_board(&mut self, id: Id, words: &str) {
+        self.screen = Screen::Board(id);
+        self.text = words.into();
+        self.typing = Some(Field::Board);
     }
     fn close(&mut self) {
         self.screen = Screen::None;
@@ -284,6 +296,13 @@ impl Menu {
         match self.screen {
             Screen::None | Screen::Chat => None,
             Screen::Shop => Some(self.shop()),
+            Screen::Board(_) => Some(Page {
+                title: "WRITE".into(),
+                sub: "EVERYBODY SEES IT WHILE YOU TYPE.".into(),
+                blocks: vec![Block::Field { label: "WORDS".into(), text: self.text.replace('\n', " / "), field: Field::Board, open: true }, say("ENTER BEGINS A NEW LINE. A LINE THAT BEGINS WITH * IS RED, ONE WITH - IS BLUE."), Block::Row(vec![("DONE".into(), Act::Close, true), ("WIPE IT CLEAN".into(), Act::Wipe, false)])],
+                foot: "ESC: DONE".into(),
+                ..default()
+            }),
             Screen::Main => Some(self.main(session, settings, sound)),
         }
     }
@@ -374,7 +393,7 @@ impl Menu {
                             if p.who == session.me {
                                 out.push(say(format!("{}  (YOU)", p.name)));
                             } else {
-                                out.push(button(p.name.clone(), format!("{} MS   ASK TO LEAVE", p.ping), Act::Kick(p.who)));
+                                out.push(Block::Row(vec![(format!("{}   {} MS", p.name, p.ping), Act::Visit(p.who), false), ("GO THERE".into(), Act::Visit(p.who), false), ("ASK TO LEAVE".into(), Act::Kick(p.who), false)]));
                             }
                         }
                         out.push(head("THE CODE DOES NOT WORK?"));
@@ -522,24 +541,29 @@ pub fn run(
                             session.say(&menu.text.clone());
                             menu.close();
                         }
+                        Field::Board => menu.text.push('\n'),
                         Field::Code => acts.push(Act::Join(menu.text.clone())),
                         _ => {}
                     }
-                    if !matches!(field, Field::Search) {
+                    if !matches!(field, Field::Search | Field::Board) {
                         menu.commit(session, sound, &mut settings);
                     }
                 }
                 _ => {}
             }
         }
-        let most = match field { Field::Name => 14, Field::Studio => 24, Field::Chat => 120, Field::Search => 30, Field::Code => 900 };
+        let most = match field { Field::Name => 14, Field::Studio => 24, Field::Chat => 120, Field::Search => 30, Field::Code => 900, Field::Board => crate::studio::MOST_WORDS };
         menu.text.truncate(menu.text.char_indices().nth(most).map_or(menu.text.len(), |c| c.0));
+        if let Screen::Board(id) = menu.screen && menu.wrote.as_ref() != Some(&menu.text) {
+            menu.wrote = Some(menu.text.clone());
+            session.act(Op::Write { id, words: menu.text.to_ascii_uppercase() }, sound);
+        }
     }
     if keys.just_pressed(KeyCode::Escape) && menu.busy() {
-        if menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat)) { menu.typing = None } else { acts.push(Act::Close) }
+        if menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat | Field::Board)) { menu.typing = None } else { acts.push(Act::Close) }
         menu.ate = true;
     }
-    if keys.just_pressed(KeyCode::KeyR) && !menu.busy() && me.play.is_none() && matches!(me.grip, crate::hands::Grip::None) {
+    if keys.just_pressed(KeyCode::KeyR) && !menu.busy() && me.play.is_none() && me.arcade.is_none() && matches!(me.grip, crate::hands::Grip::None) {
         acts.push(Act::Record);
     }
     if keys.just_pressed(KeyCode::F11) {
@@ -547,7 +571,7 @@ pub fn run(
     }
 
     for act in acts {
-        if !matches!(act, Act::Type(_)) && menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat)) {
+        if !matches!(act, Act::Type(_)) && menu.typing.is_some_and(|f| !matches!(f, Field::Search | Field::Chat | Field::Board)) {
             menu.commit(session, sound, &mut settings);
         }
         sound.fx(Fx::Tick, None, 0.3);
@@ -718,6 +742,7 @@ impl Menu {
         let asked = self.sure.take();
         match act {
             Act::Close => self.close(),
+            Act::Wipe => self.text.clear(),
             Act::Go(tab) => {
                 self.tab = Some(tab);
                 self.typing = None;
@@ -800,6 +825,16 @@ impl Menu {
             },
             Act::Join(t) => self.go(t, session, sound, settings),
             Act::Kick(who) => session.kick(who),
+            Act::Visit(who) => {
+                if let Some((_, p)) = session.poses.iter().find(|p| p.0 == who) {
+                    let to = Vec3::from(p.at) + Quat::from_rotation_y(-p.yaw) * Vec3::new(0.55, 0.0, -0.9);
+                    let [w, _, d] = session.studio.room.size;
+                    me.seat = None;
+                    me.at = Vec3::new(to.x.clamp(-w * 0.5 + 0.3, w * 0.5 - 0.3), 0.0, to.z.clamp(-d * 0.5 + 0.3, d * 0.5 - 0.3));
+                    me.yaw = p.yaw + std::f32::consts::PI;
+                    self.close();
+                }
+            }
             Act::Pick(what, n) => self.pick(what, n, session, sound, settings),
             Act::Flip(n) => {
                 let v = match n { 0 => &mut settings.fullscreen, 1 => &mut settings.upside_down, 2 => &mut settings.keep_takes, _ => &mut settings.hints };

@@ -213,6 +213,7 @@ pub fn spawn(commands: &mut Commands, stage: &mut Stage, plates: &mut Plates, lo
         let k = item.light * 26_000.0 / g.element_sum().max(0.35);
         commands.spawn((Lamp(k), PointLight { color: LinearRgba::rgb(g.x, g.y, g.z).into(), intensity: k, range: 5.0 + item.light * 3.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(build::lamp_at(item)), ChildOf(root)));
     }
+    crate::show::fit(commands, item, id, root, meshes, materials, images);
     if item.key.starts_with("poster_") {
         let (mesh, material) = stage.pictures.entry(item.key).or_insert_with(|| (meshes.add(Rectangle::new(item.size[0] - 0.03, item.size[1] - 0.03)), materials.add(StandardMaterial { base_color_texture: Some(images.add(poster(item.key).image(false))), perceptual_roughness: 0.7, ..default() }))).clone();
         commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.0, 0.017), NotShadowCaster, ChildOf(root)));
@@ -224,6 +225,64 @@ fn poster(key: &str) -> Canvas {
     let (w, h) = (384.0, 544.0);
     let v = Vec2::new;
     match key {
+        "poster_moon" => {
+            let mut c = Canvas::new(384, 544, hex(0x10182c));
+            c.paint(Vec2::ZERO, v(w, h), hex(0x3a4a78), |p| (p.y / h).powi(2));
+            for k in 0..120 { c.disc(v(w * hash(k, 1), h * 0.75 * hash(k, 2)), 0.6 + 1.2 * hash(k, 3).powi(4), Vec3::ONE, 0.8) }
+            c.disc(v(192.0, 190.0), 104.0, hex(0xf4ecd6), 1.0);
+            for (x, y, r) in [(150.0, 160.0, 24.0), (225.0, 215.0, 34.0), (205.0, 135.0, 14.0), (165.0, 240.0, 17.0), (250.0, 160.0, 11.0)] { c.disc(v(x, y), r, hex(0xcfc4a8), 0.7) }
+            for k in 0..4 {
+                let y = 380.0 + k as f32 * 34.0;
+                c.paint(v(0.0, y - 60.0), v(w, h), hex(0x24305a).lerp(hex(0x070a14), k as f32 / 3.0), |p| (p.y - y - ((p.x * (0.012 + k as f32 * 0.004) + k as f32 * 2.0).sin() * 24.0)).clamp(0.0, 1.0));
+            }
+            c.text(v(192.0, 508.0), "STAY UP LATE", 26.0, 330.0, Side::Middle, hex(0xf4ecd6));
+            c
+        }
+        "poster_cat" => {
+            let mut c = Canvas::new(384, 544, hex(0xf0a63a));
+            let ink = hex(0x17131c);
+            c.disc(v(192.0, 400.0), 150.0, ink, 1.0);
+            c.disc(v(192.0, 236.0), 104.0, ink, 1.0);
+            for s in [-1.0f32, 1.0] {
+                c.paint(v(192.0 + s * 66.0 - 60.0, 80.0), v(192.0 + s * 66.0 + 60.0, 220.0), ink, |p| { let k = (p.y - 90.0) * 0.42; (k - (p.x - 192.0 - s * 78.0).abs()).clamp(0.0, 1.0) });
+                c.disc(v(192.0 + s * 42.0, 228.0), 25.0, hex(0xe8f06a), 1.0);
+                c.slab(v(192.0 + s * 42.0, 228.0), v(9.0, 40.0), 4.0, ink, 1.0);
+                for k in 0..3 { c.line(v(192.0 + s * 30.0, 274.0 + k as f32 * 6.0), v(192.0 + s * 128.0, 258.0 + k as f32 * 18.0), 2.0, hex(0xf6efe0), 0.9) }
+                // Headphones.
+                c.slab(v(192.0 + s * 104.0, 232.0), v(34.0, 74.0), 15.0, hex(0xd8453a), 1.0);
+            }
+            c.paint(v(70.0, 100.0), v(314.0, 236.0), hex(0xd8453a), |p| (8.0 - (p.distance(v(192.0, 236.0)) - 118.0).abs()).clamp(0.0, 1.0));
+            c.disc(v(192.0, 266.0), 7.0, hex(0xe88a8a), 1.0);
+            c.text(v(192.0, 508.0), "LISTEN", 34.0, 300.0, Side::Middle, hex(0xf6efe0));
+            c
+        }
+        "poster_keys" => {
+            let mut c = Canvas::new(384, 544, hex(0x1f5f64));
+            for k in 0..12 {
+                let y = 44.0 + k as f32 * 34.0;
+                let bend = (k as f32 * 0.55).sin() * 34.0;
+                c.slab(v(192.0 + bend, y), v(236.0, 31.0), 3.0, hex(0xf3ead9), 1.0);
+                if ![2, 6, 9].contains(&(k % 12)) { c.slab(v(192.0 + bend - 46.0, y + 17.0), v(142.0, 18.0), 3.0, hex(0x14181c), 1.0) }
+            }
+            c.text(v(192.0, 490.0), "88 WAYS OUT", 30.0, 330.0, Side::Middle, hex(0xf0a63a));
+            c
+        }
+        "poster_grid" => {
+            let mut c = Canvas::new(384, 544, hex(0xe9e2d2));
+            let tones = [0xd8453a, 0xf0a63a, 0x1f5f64, 0x17131c, 0x5a86c0];
+            for y in 0..8 { for x in 0..6 {
+                let m = v(52.0 + x as f32 * 56.0, 56.0 + y as f32 * 56.0);
+                let t = hex(tones[(hash(x, y) * 4.99) as usize]);
+                match (hash(x + 9, y) * 4.0) as u8 {
+                    0 => c.disc(m, 24.0, t, 1.0),
+                    1 => c.slab(m, v(48.0, 48.0), 2.0, t, 1.0),
+                    2 => c.paint(m - 24.0, m + 24.0, t, |p| (48.0 - p.distance(m - 24.0)).clamp(0.0, 1.0)),
+                    _ => { c.ring(m, 17.0, 12.0, t, 1.0) }
+                }
+            } }
+            c.text(v(192.0, 514.0), "FOUR BARS, AGAIN", 24.0, 330.0, Side::Middle, hex(0x17131c));
+            c
+        }
         "poster_sun" => {
             let mut c = Canvas::new(384, 544, hex(0x1c1838));
             c.paint(Vec2::ZERO, v(w, h), hex(0xe0566a), |p| (p.y / h).powi(2) * 0.8);
@@ -326,6 +385,8 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
                 Part::Button | Part::Step => {
                     place.translation = k.rest.translation - Vec3::Z * if t > 0.5 && k.part == Part::Button { 0.06 * m.cell } else { 0.0 };
                     set(k.entity, looks.glow_at(if t > 0.5 { 0.62 * bright } else { 0.09 }));
+                    // (A step that was lit by the running light is looked at again.)
+                    k.lit = false;
                 }
             }
         }
@@ -335,6 +396,16 @@ pub fn move_parts(mut commands: Commands, time: Res<Time>, session: Res<Session>
             }
         }
         if let Some(look) = look {
+            // The step that plays now.
+            let now = look.mem.get(40).map_or(0, |v| *v as usize);
+            for k in m.knobs.iter_mut().filter(|k| k.part == Part::Step) {
+                let lit = now > 0 && k.column + 1 == now;
+                if lit != k.lit {
+                    k.lit = lit;
+                    let on = params.get(k.param).is_some_and(|v| *v > 0.5);
+                    set(k.entity, looks.glow_at(match (lit, on) { (true, true) => 1.0, (true, false) => 0.3, (false, true) => 0.62 * bright, _ => 0.09 }));
+                }
+            }
             for (n, (e, shown)) in m.leds.iter_mut().enumerate() {
                 let k = (look.leds.get(n).copied().unwrap_or(0.0).clamp(0.0, 1.0) * bright * (GLOW_STEPS - 1) as f32).round() as u8;
                 if k != *shown {
@@ -425,6 +496,11 @@ pub fn wander(time: Res<Time>, session: Res<Session>, mut parts: Query<(&Moves, 
                 let k = if on { 0.75 + 0.35 * (t * (7.0 + n) + n * 3.0).sin() * (t * 5.3 + n).cos() } else { 0.02 };
                 at.scale = Vec3::new(0.9 + 0.2 * (t * 9.0 + n).sin(), k.max(0.02), 1.0);
                 at.rotation = Quat::from_rotation_y(t * 0.8 + n) * Quat::from_rotation_x((t * 3.0 + n).sin() * 0.1);
+            }
+            Motion::Round(n) => {
+                if on {
+                    at.rotation = Quat::from_rotation_y(t * 0.9 - n);
+                }
             }
             Motion::Rise(n) => {
                 let a = t * 0.11 * (1.0 + n * 0.2) + n * 0.37;

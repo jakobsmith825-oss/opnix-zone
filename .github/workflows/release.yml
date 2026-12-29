@@ -38,12 +38,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo build --release -p iron_town -p ember_atoll -p slipstone --bins
+        run: cargo build --release -p iron_town -p ember_atoll -p slipstone -p nightpatch --bins
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          foreach ($g in @(@("iron_town","IronTown","iron_server"), @("ember_atoll","EmberAtoll","ember_server"), @("slipstone","Slipstone",""))) {
+          foreach ($g in @(@("iron_town","IronTown","iron_server"), @("ember_atoll","EmberAtoll","ember_server"), @("slipstone","Slipstone",""), @("nightpatch","Nightpatch",""))) {
             $stage = "target/zip/$($g[1])"
             New-Item -ItemType Directory -Force $stage | Out-Null
             Copy-Item "target/release/$($g[0]).exe" "dist/$($g[1]).exe"

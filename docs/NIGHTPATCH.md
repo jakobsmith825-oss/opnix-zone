@@ -25,9 +25,14 @@ Zone framework; players are Iron Town's television-headed robots.
 |---|---|
 | `crates/oz_rack` | Pure Rust, no Bevy, no sound card: module catalogue, DSP, patch graph, tape reels, speakers in a room, headphones |
 | `games/nightpatch/src/studio.rs` | The studio as data: room, things, cables, players; every change is an `Op` |
-| `games/nightpatch/src/net.rs` | Hosting, joining by code, late joiners |
+| `games/nightpatch/src/session.rs` | Hosting, joining by code, late joiners |
 | `games/nightpatch/src/sound.rs` | The sound card and what the engine is told |
-| `games/nightpatch/src/{panel,build,room,outside}.rs` | Everything seen |
+| `games/nightpatch/src/things.rs` | The catalogue: adding a piece of furniture is one line here and a shape in `build.rs` or `more.rs` |
+| `games/nightpatch/src/{panel,build,more,room}.rs` | Panels, furniture, the room |
+| `games/nightpatch/src/outside.{rs,wgsl}` | The nine places outside: shapes, and a shader for sky, city, ground, water and leaves |
+| `games/nightpatch/src/show.rs` | Living pictures (televisions, boards, the dance floor), stage lights, the mirror ball |
+| `games/nightpatch/src/arcade.rs` | The game in the arcade cabinet |
+| `games/nightpatch/src/shots.rs` | Drives the game from a script, for pictures |
 | `games/nightpatch/src/hands.rs` | Pointing, turning, plugging, playing, placing |
 
 Signals are volts, as on real racks: audio about 5 V each way, pitch 1 V per octave from C4,

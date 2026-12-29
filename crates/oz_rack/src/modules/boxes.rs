@@ -679,6 +679,7 @@ pub fn all() -> Vec<Def> {
             })
         }).deck(8.4, 5.6).tape(2, 180.0),
         def("tv", "TELEVISION", Stage, "Plug in some sound and it draws it, in eight ways. With nothing plugged in it still finds something to show.", &tv, television).deck(8.4, 5.4),
+        def("oldtv", "OLD TELEVISION", Stage, "The same eight channels, with legs and an aerial. It has seen things.", &tv, television).deck(8.4, 5.4),
         def("wallscreen", "BIG SCREEN", Stage, "The television, for the whole wall. Dim the lights first.", &tv, television).deck(8.4, 5.4),
         def("spot", "STAGE LIGHT", Stage, "A lamp with ears. On SOUND it follows what is plugged in; PULSE and BLINK keep time with the clock. DIM and HUE take any voltage.", &light, stage_light).deck(5.4, 5.4),
         def("laser", "LASER FAN", Stage, "Beams that open and close with the music.", &light, stage_light).deck(5.4, 5.4),

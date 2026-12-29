@@ -169,7 +169,7 @@ fn clean(text: &str) -> String {
 /// How much a guest must be allowed for this.
 fn needs(op: &Op) -> u8 {
     match op {
-        Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } => 1,
+        Op::Note { .. } | Op::Near { .. } | Op::Param { .. } | Op::Plug { .. } | Op::Unplug { .. } | Op::Play { .. } | Op::Write { .. } => 1,
         _ => 2,
     }
 }
@@ -240,6 +240,13 @@ impl Session {
 
     /// What this player does. True when it is possible.
     pub fn act(&mut self, op: Op, sound: &mut Sound) -> bool {
+        sound.by_me = true;
+        let done = self.act_now(op, sound);
+        sound.by_me = false;
+        done
+    }
+
+    fn act_now(&mut self, op: Op, sound: &mut Sound) -> bool {
         match self.line.get() {
             Line::Alone => self.take(&op, sound),
             Line::Host(_) => {
