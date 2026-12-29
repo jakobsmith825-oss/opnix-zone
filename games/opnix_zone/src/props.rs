@@ -102,6 +102,11 @@ impl Props<'_, '_> {
         body
     }
 
+    /// Gapworks' desks with a machine across them. What comes back wants to turn.
+    pub fn gapworks(&mut self, root: Entity) -> Entity {
+        gapworks::shelf::scene(&mut self.commands, &mut self.meshes, &mut self.materials, &mut self.images, root)
+    }
+
     pub fn lamp(&mut self, root: Entity, at: Vec3, color: Vec3, lumens: f32) {
         self.commands.spawn((Lamp(lumens), PointLight { color: Color::linear_rgb(color.x, color.y, color.z), intensity: 0.0, range: 9.0, radius: 0.12, ..default() }, Transform::from_translation(at), ChildOf(root)));
     }

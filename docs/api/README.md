@@ -30,6 +30,29 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_arcade::ui`](oz_arcade.md#oz_arcadeui): Draws a [`View`]: a title, things to choose from and a panel of words. Screens describe what they show; how it looks, scrolls and answers the mouse is all here.
 * [`oz_arcade::prelude`](oz_arcade.md#oz_arcadeprelude): What most files of a game want.
 
+## [`oz_brick`](oz_brick.md)
+
+`oz_brick` - brick contraptions with real physics, and nothing about how they are drawn.
+
+* [`oz_brick::build`](oz_brick.md#oz_brickbuild): A contraption: parts on the grid, what is tied and wired to what, and the questions the workbench asks about it (does this fit, what moves with what, what is wrong with it).
+* [`oz_brick::catalog`](oz_brick.md#oz_brickcatalog): Every part in the game. Shafts, outputs, hooks and sensors all face local +x.
+* [`oz_brick::control`](oz_brick.md#oz_brickcontrol): The in-game controller, and the channels that turn it into signals.
+* [`oz_brick::designs`](oz_brick.md#oz_brickdesigns): Reference machines, and the drivers that take them through a level. They are built from ordinary parts with ordinary wires: anything they can do, a player can do.
+* [`oz_brick::fighters`](oz_brick.md#oz_brickfighters): Ready-made robots for battles, and the drivers inside them. Ordinary parts and ordinary wires again: a player can take any of them to the bench and improve it.
+* [`oz_brick::grid`](oz_brick.md#oz_brickgrid): The stud grid: whole-number cells, and the 24 ways a part can sit in them.
+* [`oz_brick::level`](oz_brick.md#oz_bricklevel): What a level is made of. Machines drive towards +x; y is up; one unit is one stud.
+* [`oz_brick::levels`](oz_brick.md#oz_bricklevels): The hundred levels of the story, twenty places of five, and ten big journeys after them. The first forty are here.
+* [`oz_brick::levels::arenas`](oz_brick.md#oz_bricklevelsarenas): Places to break each other's machines in. Not part of the story: they are for battles, and are numbered from [`FIRST`] on.
+* [`oz_brick::levels::fields`](oz_brick.md#oz_bricklevelsfields): Places for the games that are neither a crossing, a race nor a battle: gold rush, king of the hill, sumo and football.
+* [`oz_brick::levels::puzzles`](oz_brick.md#oz_bricklevelspuzzles): Twelve puzzles. Each has a rule or an obstacle that an ordinary car does not get past, and at least two quite different answers, which stand at the end of this file and are driven by the tests.
+* [`oz_brick::levels::tracks`](oz_brick.md#oz_bricklevelstracks): Racetracks. Each is a handful of points that a smooth line goes through; the road, the fences, the bridges and the start all follow from it.
+* [`oz_brick::levels::custom`](oz_brick.md#oz_bricklevelscustom): Levels players make: a short list of pieces that compiles to a `Level`, and a check that drives reference machines over it to see whether it can be won.
+* [`oz_brick::part`](oz_brick.md#oz_brickpart): What a part is: the cells it fills, the faces that connect, how its halves move, what it does when powered, how it collides and what it looks like. All data; see [`crate::catalog`].
+* [`oz_brick::proven`](oz_brick.md#oz_brickproven): Machines known to win each level, found by `examples/prove.rs` and checked by `tests/winnable.rs`. Generated; do not edit by hand.
+* [`oz_brick::racers`](oz_brick.md#oz_brickracers): Ready-made machines for the tracks, and robots at the wheel in every game. Nothing here that a player could not build and wire as well.
+* [`oz_brick::sim`](oz_brick.md#oz_bricksim): Machines running in a level: rigid bodies, drivetrains, ropes, power, wind, water, triggers.
+* [`oz_brick::sim::contest`](oz_brick.md#oz_bricksimcontest): Games that are not about reaching a flag: laps round a track, gold studs, the hill, sumo and football. Who started where, who has what, and when it is over.
+
 ## [`oz_client`](oz_client.md)
 
 `oz_client` - everything a player sees, hears and touches.
