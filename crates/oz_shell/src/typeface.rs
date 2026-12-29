@@ -127,6 +127,13 @@ pub fn build() -> Vec<u8> {
     ttf::build("Opnix Pixel", &glyphs, map)
 }
 
+/// The same typeface under a name of its own, for where a game has made another the default.
+pub const LETTERING: Handle<Font> = bevy::asset::uuid_handle!("5b1f0a52-6f0e-4a0b-9d43-0f7e2c7a9e11");
+
+pub(crate) fn letter(mut fonts: ResMut<Assets<Font>>) {
+    let _ = fonts.insert(LETTERING.id(), Font::from_bytes(build()));
+}
+
 pub struct TypefacePlugin;
 
 impl Plugin for TypefacePlugin {

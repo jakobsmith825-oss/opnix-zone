@@ -19,11 +19,12 @@ pub fn home() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("OPNIX_HOME") {
         return Some(PathBuf::from(home).join(game().id));
     }
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .map(|dir| dir.join("opnix-zone").join(game().id))
+    oz_shell::shared::config_dir().map(|dir| dir.join(game().id))
+}
+
+/// Name, volume and window are the same in every game, but not in a folder set apart for a test.
+fn shares() -> bool {
+    KEEPING.load(Ordering::Relaxed) && std::env::var_os("OPNIX_HOME").is_none()
 }
 
 fn write(name: &str, text: &str) {
@@ -117,9 +118,25 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::read(&read("settings.txt"))
+        let mut s = Self::read(&read("settings.txt"));
+        if shares() {
+            let shared = oz_shell::Shared::load();
+            s.name = clean_name(&shared.name);
+            s.set("volume", shared.volume);
+            s.set("fullscreen", shared.fullscreen as u8 as f32);
+            s.set("vsync", shared.vsync as u8 as f32);
+        }
+        s
     }
     pub fn save(&self) {
+        if shares() {
+            let mut shared = oz_shell::Shared::load();
+            if clean_name(&shared.name) != self.name {
+                shared.name = self.name.clone();
+            }
+            (shared.volume, shared.fullscreen, shared.vsync) = (self.get("volume"), self.on("fullscreen"), self.on("vsync"));
+            shared.save();
+        }
         write("settings.txt", &self.write());
     }
 }

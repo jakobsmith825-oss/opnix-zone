@@ -1,4 +1,4 @@
-//! What a game says about itself. There is one per process.
+//! What a game says about itself. One at a time: the shelf may run several, one after another.
 
 use crate::{
     controls::Do,
@@ -10,7 +10,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use oz_input::bind::Bind;
-use std::sync::OnceLock;
+use std::sync::RwLock;
 
 /// One thing a player can do.
 pub struct Deed {
@@ -73,19 +73,20 @@ pub struct Game {
     pub unpack: fn(&mut World, &[u8]),
 }
 
-static GAME: OnceLock<&'static Game> = OnceLock::new();
+static GAME: RwLock<Option<&'static Game>> = RwLock::new(None);
 
-/// Call once, before anything else here.
+/// Call before anything else here, each time a game begins.
 pub fn install(game: &'static Game) {
-    let _ = GAME.set(game);
+    *GAME.write().unwrap_or_else(|e| e.into_inner()) = Some(game);
 }
 
 pub fn game() -> &'static Game {
-    GAME.get().copied().unwrap_or(&NONE)
+    GAME.read().unwrap_or_else(|e| e.into_inner()).unwrap_or(&NONE)
 }
 
 /// For tests of the shell without a game.
-static NONE: Game = Game {
+static NONE: Game = EMPTY;
+const EMPTY: Game = Game {
     title: "NOTHING",
     id: "nothing",
     tagline: "",
@@ -113,4 +114,18 @@ static NONE: Game = Game {
 pub fn deed(action: Do) -> Option<&'static Deed> {
     let i = action.0 as usize;
     crate::controls::COMMON.get(i).or_else(|| game().deeds.get(i.checked_sub(crate::controls::COMMON.len())?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_game_after_another_in_the_same_program() {
+        static OTHER: Game = Game { id: "other", ..EMPTY };
+        install(&OTHER);
+        assert_eq!(game().id, "other");
+        install(&NONE);
+        assert_eq!(game().id, "nothing");
+    }
 }

@@ -55,6 +55,11 @@ rate before more effects.
 music are generated. (The icons in `packaging/` are the exception.) No copied names, art or
 music from other games.
 
+**It is part of one program.** The shelf and all games feel like one thing: one window that never
+closes, one loading screen, one name, volume and fullscreen setting for all. Use `oz_shell` for the
+window, leaving (`Leave::Home`, never `AppExit`) and these settings. **BACK TO ALL GAMES** is in the
+main menu and the pause menu.
+
 **It is on the shelf.** Every game is an entry in `games/opnix_zone/src/games.rs`, with a
 scene of its own made from its real models, and so runs from the one `opnix_zone` program.
 
@@ -63,6 +68,7 @@ scene of its own made from its real models, and so runs from the one `opnix_zone
 | You need | It is in |
 |---|---|
 | Actions, rebinding, prompts, menu movement, rumble | `crates/oz_input` |
+| The window, loading screen, leaving a game, shared settings | `crates/oz_shell` |
 | Random numbers, noise, block models, textures, particles, synth, fonts, maps | `crates/oz_core` |
 | Join codes, hole punching, LAN, transport | `crates/oz_net` |
 | Shooter simulation, bots, weapons, replay | `crates/oz_sim` |
@@ -75,7 +81,8 @@ second game needs something, move it into a crate rather than copying it. Bevy's
 once, in the top `Cargo.toml`.
 
 A game is a library with `run()`, and a `main.rs` that only calls it. It never assumes it is
-the only game in the program, and keeps its files in a folder of its own under
+the only game in the program or that the process ends with it (threads and sockets stop when
+dropped), and keeps its files in a folder of its own under
 `opnix-zone/` in the user's config folder.
 
 ## Before you say it is done

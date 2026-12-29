@@ -114,9 +114,10 @@ fn load(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     }
 }
 
+/// How loud everything is: silent while the player is elsewhere.
 #[cfg(feature = "audio")]
 fn awake(settings: &Settings, windows: &Query<&Window>) -> f32 {
-    if settings.on("quiet_away") && !windows.iter().any(|w| w.focused) { 0.0 } else { 1.0 }
+    if settings.on("quiet_away") && !windows.iter().any(|w| w.focused) { 0.0 } else { settings.get("volume") }
 }
 
 #[cfg(feature = "audio")]

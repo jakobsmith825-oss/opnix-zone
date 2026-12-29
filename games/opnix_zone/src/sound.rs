@@ -2,8 +2,8 @@
 
 use crate::{
     games::GAMES,
-    keeping::{LOUDEST, Settings},
-    menu::{Happened, Leaving},
+    keeping::Settings,
+    menu::Happened,
 };
 use bevy::{audio::{AudioSinkPlayback, PlaybackMode, Volume}, prelude::*};
 use slipstone::{
@@ -54,11 +54,6 @@ fn prepare(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     });
 }
 
-fn level(settings: &Settings) -> f32 {
-    // Squared, so each step sounds like as much as the one before.
-    (settings.volume as f32 / LOUDEST as f32).powi(2)
-}
-
 fn effects(mut commands: Commands, clips: Res<Clips>, settings: Res<Settings>, mut happened: MessageReader<Happened>) {
     for what in happened.read() {
         let clip = match what {
@@ -67,7 +62,7 @@ fn effects(mut commands: Commands, clips: Res<Clips>, settings: Res<Settings>, m
             Happened::Back | Happened::Quit => &clips.back,
             Happened::Picked(game) => &clips.calls[*game],
         };
-        commands.spawn((AudioPlayer::new(clip.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(level(&settings)), ..default() }));
+        commands.spawn((AudioPlayer::new(clip.clone()), PlaybackSettings { mode: PlaybackMode::Despawn, volume: Volume::Linear(settings.shared.volume), ..default() }));
     }
 }
 
@@ -76,7 +71,6 @@ fn song(
     mut sources: ResMut<Assets<AudioSource>>,
     writing: Option<Res<Writing>>,
     settings: Res<Settings>,
-    leaving: Res<Leaving>,
     windows: Query<&Window>,
     time: Res<Time<Real>>,
     mut playing: Query<(&mut Music, &mut AudioSink)>,
@@ -86,10 +80,10 @@ fn song(
         commands.remove_resource::<Writing>();
     }
     // Quiet while nobody is looking.
-    let want = if leaving.0.is_none() && windows.iter().any(|w| w.focused) { 1.0 } else { 0.0 };
+    let want = if windows.iter().any(|w| w.focused) { 1.0 } else { 0.0 };
     for (mut music, mut sink) in &mut playing {
         let step = time.delta_secs() / FADE;
         music.0 += (want - music.0).clamp(-step, step);
-        sink.set_volume(Volume::Linear(music.0 * MUSIC * level(&settings)));
+        sink.set_volume(Volume::Linear(music.0 * MUSIC * settings.shared.volume));
     }
 }

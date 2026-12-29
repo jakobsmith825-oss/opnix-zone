@@ -71,11 +71,10 @@ pub fn space(dry: &[f32], wet: f32, tail: f32) -> Vec<f32> {
             l += v * (0.5 - pan * 0.5);
             r += v * (0.5 + pan * 0.5);
         }
-        let mut taps = [0.0; 4];
         for j in 0..4 {
             low[j] += (lines[j][at[j]] - low[j]) * 0.45;
-            taps[j] = low[j];
         }
+        let taps = low;
         let sum = taps.iter().sum::<f32>() * 0.5;
         for j in 0..4 {
             lines[j][at[j]] = x(0) * 0.4 + (taps[j] - sum) * feed;

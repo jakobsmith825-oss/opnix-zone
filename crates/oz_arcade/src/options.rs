@@ -29,7 +29,7 @@ pub const fn switch(id: &'static str, tab: usize, title: &'static str, usual: bo
     Opt { id, tab, title, about, shape: Shape::Switch, usual: usual as u8 as f32 }
 }
 
-static SHARED: [Opt; 35] = [
+static SHARED: [Opt; 36] = [
     Opt { id: "quality", tab: 1, title: "QUALITY", about: "LOWEST: NO SHADOWS OR GLOW, FOR OLD COMPUTERS", shape: Shape::Pick(&["LOWEST", "LOW", "MEDIUM", "HIGH"]), usual: 3.0 },
     slide("sharpness", 1, "SHARPNESS", (0.4, 1.0, 0.1), 1.0, "LOWER DRAWS THE 3D PICTURE SMALLER: THE BIGGEST HELP FOR A WEAK GRAPHICS CHIP. TEXT STAYS SHARP"),
     switch("shadows", 1, "SHADOWS", true, "TURN OFF ON SLOW COMPUTERS"),
@@ -45,6 +45,7 @@ static SHARED: [Opt; 35] = [
     switch("show_talk", 2, "CHAT WHILE PLAYING", true, "WHAT THE OTHERS SAY, FOR A FEW SECONDS"),
     switch("show_tips", 2, "TIPS WHILE PLAYING", true, "WHICH BUTTON DOES WHAT, WHEN IT MATTERS"),
     switch("show_fps", 2, "FRAME RATE AND PING", false, "IN THE CORNER"),
+    slide("volume", 3, "VOLUME", (0.0, 1.0, 0.1), 0.8, "OVER EVERYTHING, AND THE SAME IN EVERY GAME"),
     slide("sound", 3, "SOUND EFFECTS", (0.0, 1.0, 0.05), 0.8, "EVERYTHING THAT HAPPENS"),
     slide("music", 3, "MUSIC", (0.0, 1.0, 0.05), 0.6, "THE DRUMS COME IN WHEN IT GETS HOT"),
     slide("ambience", 3, "SURROUNDINGS", (0.0, 1.0, 0.05), 0.7, "WIND, ENGINES AND THE ROOM ITSELF"),

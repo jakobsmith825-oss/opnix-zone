@@ -4,6 +4,9 @@ use bevy::prelude::*;
 use oz_sim::player::ReloadMode;
 use std::{fs, path::PathBuf};
 
+/// Letters in a name.
+const NAME: usize = 16;
+
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Settings {
     pub sensitivity: f32,
@@ -159,14 +162,7 @@ impl Default for Settings {
     }
 }
 
-/// The game's folder in the user's config directory.
-pub fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .map(|dir| dir.join("opnix-zone"))
-}
+pub use oz_shell::shared::config_dir;
 
 fn path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("settings.txt"))
@@ -176,6 +172,7 @@ impl Settings {
     pub fn load() -> Self {
         let mut s = Self::default();
         let Some(text) = path().and_then(|p| fs::read_to_string(p).ok()) else {
+            s.share(&oz_shell::Shared::load());
             s.ensure_token();
             return s;
         };
@@ -239,7 +236,7 @@ impl Settings {
                 "minimap_heading" => s.minimap_heading = flag,
                 "reduced_debris" => s.reduced_debris = flag,
                 "crosshair" => s.crosshair = value.parse::<u8>().unwrap_or(0).min(3),
-                "callsign" => s.callsign = sanitize(value, 16),
+                "callsign" => s.callsign = sanitize(value, NAME),
                 "last_address" => s.last_address = sanitize(value, 64),
                 "token" => s.token = value.parse().unwrap_or(0),
                 "class" => s.classes.push(sanitize(value, 200)),
@@ -253,8 +250,15 @@ impl Settings {
             (s.pixel_size, s.dither) = (1, false);
         }
         s.bindings.keep_scope_binding_unique();
+        s.share(&oz_shell::Shared::load());
         s.ensure_token();
         s
+    }
+
+    /// What is the same in every game counts more than what this file says.
+    fn share(&mut self, shared: &oz_shell::Shared) {
+        self.callsign = shared.name_or(&Self::default().callsign, NAME);
+        (self.volume, self.fullscreen, self.vsync) = (shared.volume, shared.fullscreen, shared.vsync);
     }
 
     /// Makes up a reconnect token the first time the game runs, and saves it.
@@ -273,6 +277,10 @@ impl Settings {
 
     pub fn save(&self) {
         let Some(path) = path() else { return };
+        let mut shared = oz_shell::Shared::load();
+        shared.rename(&self.callsign, &Self::default().callsign, NAME);
+        (shared.volume, shared.fullscreen, shared.vsync) = (self.volume, self.fullscreen, self.vsync);
+        shared.save();
         let text = format!(
             "sensitivity={}\nads_sensitivity={}\nfov={}\nnet_stats={}\nshow_controls={}\ninvert_y={}\npixel_size={}\ndither={}\nshadows={}\nfullscreen={}\nvsync={}\nvolume={}\ncallsign={}\nlast_address={}\n",
             self.sensitivity,

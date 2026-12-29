@@ -273,7 +273,7 @@ struct Desk<'w> {
     speaker: ResMut<'w, Speaker>,
     launch: MessageWriter<'w, Launch>,
     edit: MessageWriter<'w, Edit>,
-    exit: MessageWriter<'w, AppExit>,
+    exit: MessageWriter<'w, oz_shell::Leave>,
 }
 
 // ---- What pages say ------------------------------------------------------------------------
@@ -420,7 +420,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
                 i("MARBLES", Act::Go(Page::Garage(0, false))),
                 i("SETTINGS", Act::Go(Page::Settings(0))),
                 i("HOW TO PLAY", Act::Go(Page::HowTo(false))),
-                i(oz_core::launcher::quit_label(), Act::Quit),
+                i(oz_shell::quit_label(), Act::Quit),
             ];
             let t = profile.tally();
             let all = campaign::all().len() as u32;
@@ -564,6 +564,10 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             }
             v.items.extend([i("HOW TO PLAY", Act::Go(Page::HowTo(false))), i("SETTINGS", Act::Go(Page::Settings(0)))]);
             v.items.push(if run.source == Source::Online { i(match (pages.sure == Some(Act::LeaveRoom), club.hosting && club.room.members.len() > 1) { (true, true) => "REALLY? IT CLOSES THE ROOM FOR ALL", (true, false) => "REALLY LEAVE", _ => "LEAVE THE ROOM" }, Act::LeaveRoom) } else { i("LEAVE", Act::Leave) });
+            // (A room is left first, so nobody closes one for the others by accident.)
+            if oz_shell::launched() && run.source != Source::Online {
+                v.items.push(i(oz_shell::quit_label(), Act::Quit));
+            }
             v.side = level_side(profile, &run.level, run.official(), accent);
         }
         Page::Garage(seat, trails) => {
@@ -1264,7 +1268,7 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
         }
         Act::Quit => {
             desk.club.leave();
-            desk.exit.write(AppExit::Success);
+            desk.exit.write(oz_shell::Leave::Home);
         }
         Act::Continue => {
             let n = next_level(&desk.profile);

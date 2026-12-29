@@ -162,7 +162,7 @@ fn compose(world: &World, page: Page) -> View<Act> {
             (v.title, v.sub, v.logo, v.clear) = (g.title.into(), g.tagline.into(), true, true);
             v.items = vec![it("PLAY", Act::Alone), it("PLAY WITH FRIENDS", Act::Go(Page::Online))];
             v.items.extend(g.extras.iter().map(|(s, a)| it(s, *a)));
-            v.items.extend([it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0))), it(oz_core::launcher::quit_label(), Act::Quit)]);
+            v.items.extend([it("HOW TO PLAY", Act::Go(Page::HowTo)), it("SETTINGS", Act::Go(Page::Settings(0))), it(oz_shell::quit_label(), Act::Quit)]);
             foot.pop();
         }
         Page::Online => {
@@ -290,6 +290,10 @@ fn compose(world: &World, page: Page) -> View<Act> {
                 v.items.extend([it("START AGAIN", Act::Restart), it("END THIS ROUND", Act::EndRound)]);
             }
             v.items.push(it(if room.online() { "LEAVE THE ROOM" } else { "TO THE TITLE" }, Act::Leave));
+            // (A room is left first, so nobody closes one for the others by accident.)
+            if oz_shell::launched() && !room.online() {
+                v.items.push(it(oz_shell::quit_label(), Act::Quit));
+            }
             v.side = (g.brief)(world);
         }
         Page::Game(n) => {
@@ -392,7 +396,7 @@ fn act(world: &mut World, what: Act, by: i32) {
                         }
                     }
                     Act::Quit if once => {
-                        world.write_message(AppExit::Success);
+                        world.write_message(oz_shell::Leave::Home);
                     }
                     _ => {}
                 }

@@ -140,11 +140,10 @@ impl Bus {
         let warm = (R * 3.0) as usize;
         for k in 0..n + warm {
             let i = (k + n - warm % n) % n;
-            let mut taps = [0.0f32; 8];
             for j in 0..8 {
                 low[j] += (lines[j][at[j]] - low[j]) * damp;
-                taps[j] = low[j];
             }
+            let taps = low;
             let sum: f32 = taps.iter().sum::<f32>() * 0.25;
             for j in 0..8 {
                 let input = if j % 2 == 0 { self.l[i] } else { self.r[i] };

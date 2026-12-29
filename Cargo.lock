@@ -1674,8 +1674,6 @@ dependencies = [
 [[package]]
 name = "bevy_winit"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2234,17 +2232,6 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
-
-[[package]]
-name = "ember_atoll"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "oz_client",
- "oz_core",
- "oz_net",
- "oz_sim",
-]
 
 [[package]]
 name = "encase"
@@ -3921,13 +3908,13 @@ name = "opnix_zone"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "ember_atoll",
  "iron_town",
  "ledge",
  "oz_arcade",
  "oz_client",
  "oz_core",
  "oz_input",
+ "oz_shell",
  "oz_sim",
  "reflex",
  "slipstone",
@@ -3982,6 +3969,7 @@ dependencies = [
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "serde",
 ]
 
@@ -3994,6 +3982,7 @@ dependencies = [
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "oz_sim",
 ]
 
@@ -4021,6 +4010,14 @@ dependencies = [
  "ring",
  "serde",
  "ureq",
+]
+
+[[package]]
+name = "oz_shell"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oz_core",
 ]
 
 [[package]]
@@ -4712,6 +4709,7 @@ dependencies = [
  "oz_core",
  "oz_input",
  "oz_net",
+ "oz_shell",
  "serde",
 ]
 

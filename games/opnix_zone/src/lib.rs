@@ -1,10 +1,9 @@
 //! Opnix Zone: every game in one program, and the shelf to pick them from.
 //!
 //! The program is several things depending on how it is called ([`order`]). Without arguments
-//! it keeps no window itself: it starts *itself* again as the shelf, then as the game picked
-//! there, then as the shelf again ([`keeper`]). A window system can only be opened once per
-//! process, and this way a game that stops in any way at all leads back to the shelf, with all
-//! its memory given back.
+//! it starts *itself* again as the shelf and waits ([`keeper`]). The shelf and every game picked
+//! there run one after the other in that one process and in one window (`oz_shell`). Should a
+//! game crash, the one that waits opens the shelf again and says what stopped.
 //!
 //! A new game is one entry in [`games::GAMES`].
 
@@ -25,7 +24,10 @@ use order::Order;
 pub fn run(args: impl Iterator<Item = String>) -> i32 {
     match order::read(args) {
         Order::Keep => keeper::keep(),
-        Order::Shelf { stopped } => shelf::run(stopped),
+        Order::Shelf { stopped } => {
+            shelf::run(stopped);
+            0
+        }
         Order::Play(game) => {
             (GAMES[game].play)();
             0

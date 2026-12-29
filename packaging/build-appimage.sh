@@ -14,7 +14,7 @@
 # it they need a glibc as new as the build machine's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-GAMES=("${@:-opnix_zone iron_town ember_atoll slipstone reflex ledge starbreak}")
+GAMES=("${@:-opnix_zone iron_town slipstone reflex ledge starbreak}")
 read -ra GAMES <<< "${GAMES[*]}"
 mkdir -p dist target/appimage
 BUILT=${CARGO_TARGET_DIR:-target} # where cargo puts what it builds
@@ -29,7 +29,6 @@ for game in "${GAMES[@]}"; do
     # (Servers: "AppImage iron_town server ...", which the program does itself.)
     opnix_zone)  title="Opnix Zone";  name=OpnixZone;  server="";           blurb="Every Opnix Zone game in one program" ;;
     iron_town)   title="Iron Town";   name=IronTown;   server=iron_server;  blurb="Retro robot team deathmatch with bots and online play" ;;
-    ember_atoll) title="Ember Atoll"; name=EmberAtoll; server=ember_server; blurb="Retro co-op robot shooter on procedural islands" ;;
     # (No server: rooms are hosted from inside the game.)
     slipstone)   title="Slipstone";   name=Slipstone;  server="";           blurb="Marble racing against the clock, with a level editor and peer-to-peer rooms" ;;
     reflex)      title="REFLEX";      name=Reflex;     server="";           blurb="Turn their light back on eighteen keepers, first person, alone or together" ;;
