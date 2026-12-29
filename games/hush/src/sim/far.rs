@@ -67,6 +67,9 @@ pub struct Look {
     pub hand: Option<(What, u8, Option<u8>)>,
     pub worn: Vec<(What, u8, Option<u8>)>,
     pub off: Option<(What, u8, Option<u8>)>,
+    /// What the thing in hand does to what it hits, to be seen on it.
+    pub traits: Vec<Trait>,
+    pub looks: crate::data::looks::Looks,
 }
 
 /// A guest's own body, told thirty times a second. Only the newest matters.
@@ -162,6 +165,10 @@ pub enum Want {
     Sprung(usize),
     Pick { page: Page, at: usize, alt: bool },
     Home,
+    /// Pours a tonic into somebody.
+    Nurse(u8),
+    /// Reads the scroll that opens a door to the town.
+    Portal,
     Hatch,
     Crawl(f32),
     /// A spell of theirs heals whoever is near them.
@@ -175,6 +182,12 @@ pub enum Want {
     /// Something of theirs for another.
     Give(u8, super::game::Loot),
     Trade(super::trade::TradeSay),
+    /// Something of theirs, put down where they stand.
+    Leave(super::held::Left),
+    /// Up to the town, and everybody's place kept.
+    Climb,
+    /// And down again to it.
+    Return,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -199,7 +212,7 @@ pub struct Gift {
     pub second_wind: Option<bool>,
     pub uses: Vec<(u8, i16)>,
     pub spells: Vec<Spell>,
-    pub things: Vec<(What, u8, Vec<Trait>, Option<u8>)>,
+    pub things: Vec<(What, u8, Vec<Trait>, Option<u8>, u8)>,
     pub felled: Vec<(Kind, u32)>,
     pub life: f32,
     pub spirit: f32,
@@ -229,6 +242,10 @@ pub enum Happen {
     Up(f32),
     Call(Option<Call>),
     Trades(Vec<super::trade::Trade>),
+    /// What has been put down on this floor.
+    Left(Vec<super::held::Left>),
+    /// The floor where everybody's place is kept.
+    Kept(Option<u16>),
     /// They have agreed: these things and this much gold are no longer theirs.
     Settled(Vec<u32>, u32),
 }
@@ -348,17 +365,17 @@ impl Shown {
 impl Look {
     pub fn of(save: &Save) -> Self {
         let thing = |id: &Option<u32>| id.and_then(|id| save.thing(id)).map(|t| (t.what, t.tier, t.named));
-        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.worn.iter().filter_map(thing).collect(), off: save.other().map(|t| (t.what, t.tier, t.named)) }
+        Self { name: save.name.clone(), people: save.people, calling: save.calling, level: save.level, hand: save.arm().map(|t| (t.what, t.tier, t.named)), worn: save.worn.iter().filter_map(thing).collect(), off: save.other().map(|t| (t.what, t.tier, t.named)), traits: save.arm().map_or_else(Vec::new, |t| t.traits.clone()), looks: save.looks }
     }
 
     /// Enough of a delver to be drawn and to stand among the others.
     fn save(&self) -> Save {
         let mut save = Save::new(&self.name, self.people, self.calling, 1);
-        save.level = self.level;
+        (save.level, save.looks) = (self.level, self.looks);
         save.pack.clear();
         (save.hands, save.off, save.hand, save.worn, save.charms) = ([None; 2], [None; 2], 0, [None; 5], [None; 3]);
         if let Some((what, tier, named)) = self.hand {
-            save.hands[0] = Some(save.gain(what, tier, Vec::new(), named));
+            save.hands[0] = Some(save.gain(what, tier, self.traits.clone(), named));
         }
         if let Some((what, tier, named)) = self.off {
             save.off[0] = Some(save.gain(what, tier, Vec::new(), named));
@@ -446,7 +463,7 @@ impl Gift {
             g.second_wind = (b.second_wind != a.second_wind).then_some(b.second_wind);
             g.uses = (0..b.uses.len()).filter(|i| b.uses[*i] != a.uses[*i]).map(|i| (i as u8, i16::from(b.uses[i]) - i16::from(a.uses[i]))).collect();
             g.spells = b.spells.iter().filter(|s| !a.spells.contains(s)).copied().collect();
-            g.things = b.pack.iter().filter(|t| t.id >= a.next_id).map(|t| (t.what, t.tier, t.traits.clone(), t.named)).collect();
+            g.things = b.pack.iter().filter(|t| t.id >= a.next_id).map(|t| (t.what, t.tier, t.traits.clone(), t.named, t.plus)).collect();
             g.felled = b.felled.iter().map(|(k, n)| (*k, n - a.felled.iter().find(|(j, _)| j == k).map_or(0, |(_, m)| *m).min(*n))).filter(|(_, n)| *n > 0).collect();
         }
         (g != Self::default()).then_some(g)
@@ -498,6 +515,7 @@ pub struct Hosting {
     call: Option<Call>,
     lands: Vec<Land>,
     trades: Vec<super::trade::Trade>,
+    left: usize,
 }
 
 impl Hosting {
@@ -541,6 +559,7 @@ impl Hosting {
         self.tiles.clone_from(&game.floor.tiles);
         self.props.clone_from(&game.floor.props);
         self.seen.clone_from(&game.seen);
+        self.left = game.floor.left.len();
     }
 
     fn show_floor(&mut self, game: &mut Game, n: usize) {
@@ -550,6 +569,7 @@ impl Hosting {
         (s.here, s.down) = (false, o.down.is_some());
         s.told.clear();
         s.known = Known::of(o);
+        s.out.push(Happen::Kept(game.kept));
         s.out.push(Happen::Floor {
             visit: self.visit, placed: s.placed, floor: Box::new(game.floor.clone()), seen: pack(&game.seen), at: o.body.at, yaw: o.body.yaw,
             life: o.body.life / o.body.max_life, spirit: o.body.spirit / o.body.max_spirit.max(1.0),
@@ -598,7 +618,7 @@ impl Hosting {
             }
             Up::Want(on, shown, wants) => {
                 for want in wants {
-                    let stale = on != visit && !matches!(want, Want::Dealt(..) | Want::Give(..) | Want::Trade(_));
+                    let stale = on != visit && !matches!(want, Want::Dealt(..) | Want::Give(..) | Want::Trade(_) | Want::Leave(_));
                     if !stale && sound(&shown) {
                         self.grant(game, n, &shown, want);
                     }
@@ -695,6 +715,9 @@ impl Hosting {
                     game.with(id, |g| g.note("SOMEBODY WAS THERE BEFORE YOU."));
                 }
             }
+            Want::Leave(left) => game.with(id, |g| g.leave_here(left)),
+            Want::Climb => game.with(id, Game::climb),
+            Want::Return => game.with(id, Game::go_back),
             Want::Trade(say) => game.with(id, |g| g.trade_said(say)),
             Want::Give(to, loot) => {
                 // Whoever it was for has gone: it goes back to the one who gave it.
@@ -705,6 +728,8 @@ impl Hosting {
                 }
             }
             Want::Home => game.with(id, |g| g.swallow(crate::data::gear::Use::Bellcord)),
+            Want::Nurse(to) => game.with(id, |g| g.tend(to)),
+            Want::Portal => game.with(id, |g| g.swallow(crate::data::gear::Use::Portal)),
             Want::Hatch => {
                 if game.in_town() && game.floor.find(|p| p == super::map::Prop::Hatch).is_none() {
                     game.enter_hatch();
@@ -945,6 +970,10 @@ impl Hosting {
                 }
             }
         }
+        if self.left != game.floor.left.len() {
+            self.left = game.floor.left.len();
+            self.tell_all(&Happen::Left(game.floor.left.clone()));
+        }
         if self.props.len() != game.floor.props.len() {
             self.props.clone_from(&game.floor.props);
             self.tell_all(&Happen::Props(self.props.clone()));
@@ -1048,6 +1077,8 @@ pub struct Guest {
     step: u32,
     seq: u32,
     owed: Vec<Owed>,
+    /// What lay about for them on the floor they went up from, and which floor that is.
+    lay: Option<((u16, i32, i32, [u32; 2]), Vec<super::game::Drop>)>,
     landed: Vec<Land>,
     looks: Vec<(u8, Look)>,
     shots: Vec<u32>,
@@ -1089,7 +1120,7 @@ impl Guest {
         // Numbers of one's own, which nobody else gives out.
         game.ids = u32::from(id) << 26;
         let guest = Self {
-            clock: Clock::default(), home, snaps: VecDeque::new(), later: VecDeque::new(), visit: 0, placed: 0, step: 0, seq: 0, owed: Vec::new(), landed: Vec::new(), looks: Vec::new(), shots: Vec::new(), sent: None, sent_for: 0,
+            clock: Clock::default(), home, snaps: VecDeque::new(), later: VecDeque::new(), visit: 0, placed: 0, step: 0, seq: 0, owed: Vec::new(), lay: None, landed: Vec::new(), looks: Vec::new(), shots: Vec::new(), sent: None, sent_for: 0,
             out: Vec::new(), ready: false,
         };
         (guest, game)
@@ -1387,8 +1418,15 @@ impl Guest {
                 self.owed.clear();
                 self.shots.clear();
                 self.landed.clear();
+                // What lay about for them where they were is there when they come back.
+                let place = |f: &super::map::Floor| (f.number, f.w, f.h, f.start.to_array().map(f32::to_bits));
+                let lay = std::mem::take(&mut game.drops);
+                if !game.in_town() {
+                    self.lay = Some((place(&game.floor), lay));
+                }
                 game.floor = *floor;
-                (game.shots, game.fields, game.drops, game.foes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let found = self.lay.take_if(|(at, _)| *at == place(&game.floor)).map(|(_, all)| all).unwrap_or_default();
+                (game.shots, game.fields, game.drops, game.foes) = (Vec::new(), Vec::new(), found, Vec::new());
                 (game.keys, game.lord, game.crawl, game.hitstop, game.friend, game.dying, game.down, game.call) = (0, None, 0.0, 0.0, None, None, None, None);
                 game.drafts.clear();
                 game.seen = vec![false; game.floor.tiles.len()];
@@ -1428,6 +1466,7 @@ impl Guest {
             Happen::Seen(bits) => unpack(&mut game.seen, &bits),
             Happen::Shot(mut shot) => {
                 shot.at += shot.way * late;
+                shot.high += shot.rise * late;
                 shot.left -= late;
                 game.shots.push(shot);
             }
@@ -1469,6 +1508,8 @@ impl Guest {
             }
             Happen::Call(call) => game.call = call,
             Happen::Trades(trades) => game.trades = trades,
+            Happen::Left(left) => game.floor.left = left,
+            Happen::Kept(floor) => game.kept = floor,
             Happen::Settled(ids, gold) => game.part_with(&ids, gold),
         }
     }
@@ -1502,8 +1543,11 @@ fn take_gift(game: &mut Game, g: &Gift) {
             }
         }
     }
-    for (what, tier, traits, named) in &g.things {
-        s.gain(*what, *tier, traits.clone(), *named);
+    for (what, tier, traits, named, plus) in &g.things {
+        let id = s.gain(*what, *tier, traits.clone(), *named);
+        if let Some(t) = s.pack.iter_mut().find(|t| t.id == id) {
+            t.plus = *plus;
+        }
     }
     for (kind, n) in &g.felled {
         for _ in 0..*n {

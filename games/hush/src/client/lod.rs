@@ -156,7 +156,7 @@ pub fn make(
 #[allow(clippy::type_complexity)]
 pub fn choose(
     eye: Res<Eye>, o: Res<Options>, w: Res<Worth>, mut turn: Local<u32>, fog: Query<&DistanceFog, With<WorldEye>>,
-    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>, Option<&AtMost>), Without<Camera>>,
+    mut all: Query<(Entity, &GlobalTransform, &Aabb, &mut RenderLayers, Option<(&mut Fine, &mut Mesh3d)>, Option<&Reach>, Has<SkinnedMesh>, Option<&AtMost>), (Without<Camera>, Without<super::portrait::Sitter>)>,
 ) {
     *turn += 1;
     let end = fog.single().ok().map_or(340.0, |f| match f.falloff {

@@ -219,7 +219,8 @@ impl Game {
         let sum = save.sum();
         let at = self.beside(id);
         let before = self.others.len();
-        let name = save.name.clone();
+        let (name, seed) = (save.name.clone(), save.seed);
+        let back = self.missed.iter().position(|m| m.0 == name && m.1 == seed).map(|i| self.missed.remove(i)).is_some();
         let mut soul = Soul::stranger(id, save, sum, at);
         // The first thing they see is a face they know.
         let yaw = if at.distance(self.body.at) > 0.3 { super::map::toward(self.body.at - at) } else { self.body.yaw };
@@ -230,7 +231,7 @@ impl Game {
             g.restock();
             g.walk_flow();
         });
-        let (host, line) = (self.save.name.clone(), format!("{name} COMES DOWN THE ROAD WITH A LAMP."));
+        let (host, line) = (self.save.name.clone(), if back { format!("{name} IS BACK.") } else { format!("{name} COMES DOWN THE ROAD WITH A LAMP.") });
         self.note(line.clone());
         self.note_others(&line);
         self.with(id, |g| g.fx.push(Fx::Banner(format!("{host}'S NIGHT"), "WHAT YOU FIND IS YOURS. THE STORY IS THEIRS.".into())));
@@ -242,6 +243,14 @@ impl Game {
         let n = self.others.iter().position(|o| o.id == id)?;
         self.with(id, Game::keep_body);
         let soul = self.others.remove(n);
+        self.missed.push((soul.save.name.clone(), soul.save.seed));
+        // Nothing they had begun is left for whoever sits here next.
+        self.hushed.retain(|q| *q != id);
+        self.trades.retain(|t| t.sides(id).is_none());
+        self.call.take_if(|c| c.by == id);
+        if let Some(place) = &mut self.place {
+            place.forget(id);
+        }
         self.regauge(self.others.len() + 1);
         self.drops.retain(|d| d.whose != id);
         let line = format!("{} WENT HOME.", soul.save.name);
@@ -367,7 +376,11 @@ impl Game {
         let lift = (down.lift - STEP * 0.5).max(0.0);
         self.down = Some(Down { t: down.t + STEP, lift });
         if down.lift >= LIFT {
-            self.get_up(0.4);
+            let warm = self.others.iter().filter(|o| o.down.is_none() && o.body.at.distance(self.body.at) < LIFT_REACH + 1.0).map(|o| o.sum.get(Perk::Warmhand)).max().unwrap_or(0);
+            self.get_up(0.4 + warm as f32 / 100.0);
+        } else if down.t > 2.5 && self.sum.has(Perk::Unbroken) && self.body.rose != Some(self.floor.number) {
+            self.body.rose = Some(self.floor.number);
+            self.get_up(0.35);
         }
     }
 
@@ -402,8 +415,8 @@ impl Game {
         if self.alone() {
             return true;
         }
-        let near = self.bodies().filter(|(_, _, up)| *up).filter(|(_, b, _)| b.at.distance(at) < GATHER).count();
-        let up = self.bodies().filter(|(_, _, up)| *up).count();
+        let near = self.bodies().filter(|(id, _, up)| *up && (*id == self.me || !self.hushed.contains(id))).filter(|(_, b, _)| b.at.distance(at) < GATHER).count();
+        let up = self.bodies().filter(|(id, _, up)| *up && (*id == self.me || !self.hushed.contains(id))).count();
         let waited = self.call.as_ref().is_some_and(|c| c.to == to && c.at.distance(at) < 1.0 && c.t > PATIENCE);
         if near == up || waited {
             self.call = None;

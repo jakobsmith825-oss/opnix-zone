@@ -101,6 +101,10 @@ pub enum Prop {
     Taper,
     /// A stair to one of the places off to the side.
     Aside(u8),
+    /// Something somebody has put down: which of [`Floor::left`].
+    Left(u16),
+    /// A door in the air, and the other side of it.
+    Portal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +130,8 @@ pub struct Floor {
     pub start_yaw: f32,
     /// The guardian's hall: its middle and its door, if there is one.
     pub hall: Option<(Vec2, IVec2)>,
+    /// What has been put down here, whether or not it still lies there.
+    pub left: Vec<super::held::Left>,
 }
 
 pub const AROUND: [IVec2; 4] = [IVec2::new(0, -1), IVec2::new(1, 0), IVec2::new(0, 1), IVec2::new(-1, 0)];
@@ -289,7 +295,7 @@ mod tests {
             }
         }
         tiles[3 * 7 + 3] = Tile::Pillar;
-        Floor { number: 1, region: 0, w: 7, h: 7, tiles, props: vec![], foes: vec![], start: Vec2::splat(5.0), start_yaw: 0.0, hall: None }
+        Floor { number: 1, region: 0, w: 7, h: 7, tiles, props: vec![], foes: vec![], start: Vec2::splat(5.0), start_yaw: 0.0, hall: None, left: vec![] }
     }
 
     #[test]

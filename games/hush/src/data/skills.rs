@@ -1,7 +1,7 @@
-//! The tree. Four branches, each a small tree of its own: it forks, crosses over, and ends
+//! The tree. Five branches, each a small tree of its own: it forks, crosses over, and ends
 //! in two things that change how a fight goes. Only one of the two can be taken.
 
-use super::perks::{Perk::*, Perks};
+use super::perks::{Perk::{self, *}, Perks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Branch {
@@ -9,15 +9,17 @@ pub enum Branch {
     Shadow,
     Lore,
     Bell,
+    /// For those who do not go down alone.
+    Kin,
 }
 
 impl Branch {
-    pub const ALL: [Branch; 4] = [Branch::Steel, Branch::Shadow, Branch::Lore, Branch::Bell];
+    pub const ALL: [Branch; 5] = [Branch::Steel, Branch::Shadow, Branch::Lore, Branch::Bell, Branch::Kin];
     pub fn name(self) -> &'static str {
-        ["STEEL", "SHADOW", "LORE", "BELL"][self as usize]
+        ["STEEL", "SHADOW", "LORE", "BELL", "KIN"][self as usize]
     }
     pub fn about(self) -> &'static str {
-        ["STAND YOUR GROUND.", "BE ELSEWHERE.", "READ ON.", "BE HEARD."][self as usize]
+        ["STAND YOUR GROUND.", "BE ELSEWHERE.", "READ ON.", "BE HEARD.", "BE THERE."][self as usize]
     }
 }
 
@@ -45,9 +47,9 @@ const fn last(branch: Branch, name: &'static str, at: (u8, u8), needs: &'static 
     Skill { name, about, branch, at, needs, ranks: 1, perks, bars: Some(bars) }
 }
 
-use Branch::{Bell as B, Lore as L, Shadow as H, Steel as S};
+use Branch::{Bell as B, Kin as K, Lore as L, Shadow as H, Steel as S};
 
-pub static SKILLS: [Skill; PER_BRANCH * 4] = [
+pub static SKILLS: [Skill; PER_BRANCH * 5] = [
     skill(S, "HARD ARM", (2, 0), &[], 3, &[(Might, 4)], "SWING LIKE YOU MEAN IT."),
     skill(S, "BULL'S NECK", (1, 1), &[0], 3, &[(Life, 8)], "THERE IS MORE OF YOU TO GET THROUGH."),
     skill(S, "PRY OPEN", (3, 1), &[0], 3, &[(Shake, 12)], "EVERY STANCE HAS A HINGE."),
@@ -107,6 +109,21 @@ pub static SKILLS: [Skill; PER_BRANCH * 4] = [
     skill(B, "CONGREGATION", (4, 4), &[8], 3, &[(Feast, 2), (Sip, 1)], "ALL RISE."),
     last(B, "HELD BREATH", (1, 5), &[9], 13, &[(Stillness, 1), (Shake, 15)], "THE SILENCE BEFORE IS HALF THE NOTE."),
     last(B, "TENOR BELL", (4, 5), &[10, 11], 12, &[(Quake, 1), (Toll, 4), (Might, 8)], "THE BIG ONE. RUNG ONCE A YEAR, IF THAT."),
+
+    skill(K, "NOT ALONE", (2, 0), &[], 3, &[(Perk::Kin, 4), (Life, 3)], "TWO LAMPS. THE DARK COUNTS THEM."),
+    skill(K, "BACK TO BACK", (1, 1), &[0], 3, &[(Vigil, 5)], "YOU WATCH THAT WAY."),
+    skill(K, "TWO ON ONE", (3, 1), &[0], 3, &[(Flank, 7)], "IT IS LOOKING AT THEM. GOOD."),
+    skill(K, "LEAN ON ME", (0, 2), &[1], 3, &[(Shelter, 4)], "STAND BEHIND ME. NO, BEHIND."),
+    skill(K, "PASS IT ROUND", (2, 2), &[1, 2], 3, &[(Sharecup, 20)], "LEAVE SOME."),
+    skill(K, "GOOD COMPANY", (4, 2), &[2], 3, &[(Rally, 3)], "THAT ONE WAS FOR ALL OF US."),
+    skill(K, "STRONG BACK", (0, 3), &[3], 1, &[(Shoulder, 1)], "UP. COME ON. UP."),
+    skill(K, "WARM HANDS", (2, 3), &[4], 2, &[(Warmhand, 15)], "THEY ARE ALWAYS COLD, THE ONES WHO FALL."),
+    skill(K, "FOR THEM", (4, 3), &[5, 4], 3, &[(Anger, 15)], "NOBODY TOUCHES THEM AGAIN."),
+    skill(K, "CAMPFIRE", (1, 4), &[6, 7], 3, &[(Campfire, 5)], "SIT. A MINUTE. IT WILL KEEP."),
+    skill(K, "SHARED WEIGHT", (3, 4), &[7, 8], 3, &[(Life, 6), (Ease, 3)], "HALF EACH IS LESS THAN HALF."),
+    skill(K, "OLD SONGS", (4, 4), &[8], 3, &[(Lesson, 5), (Gold, 8)], "EVERYONE KNOWS THE SECOND VERSE."),
+    last(K, "SOMEBODY PROMISED", (1, 5), &[9], 13, &[(Unbroken, 1), (Life, 15)], "THEY SAID THEY WOULD WAIT FOR YOU."),
+    last(K, "CHORUS", (4, 5), &[10, 11], 12, &[(Chorus, 1)], "ALL OF YOU. LOUDER."),
 ];
 
 /// Where a branch's skills begin in [`SKILLS`].

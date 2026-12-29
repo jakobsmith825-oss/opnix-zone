@@ -230,3 +230,131 @@ fn falling_costs_half_and_someone_carries_you_home() {
     }
     assert!(game.in_town() && game.save.gold == 50 && game.save.falls == 1 && game.paused());
 }
+
+/// What is loosed goes up, down and along just as one looks.
+#[test]
+fn a_bow_shoots_where_one_looks() {
+    let mut game = start(1, 9);
+    game.enter(1);
+    game.save.hand = 1;
+    assert!(game.weapon().facts().shot > 0.0, "a knave has a bow in the second hand");
+    let home = game.body.at;
+    // The longest clear way there is.
+    let long = |yaw: f32| (1..80).map(|i| i as f32 * 0.25).take_while(|k| game.floor.tile_at(home + hush::sim::map::ahead(yaw) * *k).sees()).last().unwrap_or(0.0);
+    let yaw = (0..64).map(|i| i as f32 * 0.098).max_by(|a, b| long(*a).total_cmp(&long(*b))).unwrap();
+    assert!(long(yaw) > 5.0);
+    let rat = game.foes.iter().position(|f| f.tall() < 1.2 && !f.hidden);
+    let mut foe = game.foes[rat.unwrap_or(0)].clone();
+    let tall = foe.tall();
+    foe.at = home + hush::sim::map::ahead(yaw) * 4.0;
+    let shoot = |pitch: f32, foe: Option<&hush::sim::foe::Foe>| {
+        let mut save = game.save.clone();
+        save.hand = 1;
+        let mut g = Game::new(save);
+        g.pages.clear();
+        g.floor = game.floor.clone();
+        g.foes = foe.cloned().into_iter().collect();
+        g.body.at = home;
+        let (mut lands, mut low) = (0.0f32, 9.0f32);
+        for i in 0..90 {
+            if let Some(f) = g.foes.first_mut() {
+                f.at = home + hush::sim::map::ahead(yaw) * 4.0;
+            }
+            g.step(&Input { yaw, pitch, light: i == 2, ..Input::default() });
+            for s in &g.shots {
+                (lands, low) = (s.at.distance(home), low.min(s.high));
+            }
+        }
+        (lands, low, g.foes.first().map_or(0.0, |f| f.life))
+    };
+    // At the floor three metres off: it gets there, and no farther.
+    let (lands, low, _) = shoot(-(1.64f32 / 3.0).atan(), None);
+    assert!((2.4..3.3).contains(&lands) && low < 0.45, "{lands} {low}");
+    // At something at its own height, and well over its head.
+    let whole = foe.life;
+    assert!(shoot(((tall * 0.5 - 1.64) / 4.0).atan(), Some(&foe)).2 < whole, "it was aimed at");
+    assert_eq!(shoot(0.5, Some(&foe)).2, whole, "it was not");
+}
+
+/// Running is paid for out of the same breath, and cheaply; run dry, one walks.
+#[test]
+fn running_costs_a_little_breath() {
+    let mut game = start(0, 3);
+    let run = |g: &mut Game, secs: f32| {
+        let home = g.body.at;
+        for _ in 0..(secs * 60.0) as i32 {
+            g.body.at = home;
+            g.step(&Input { yaw: g.body.yaw, walk: Vec2::Y, sprint: true, ..Input::default() });
+        }
+    };
+    run(&mut game, 2.0);
+    assert_eq!(game.body.breath, game.body.max_breath, "nothing in the town");
+    game.enter(1);
+    game.foes.clear();
+    let full = game.body.breath;
+    run(&mut game, 2.0);
+    let spent = full - game.body.breath;
+    assert!((5.0..14.0).contains(&spent), "{spent}");
+    run(&mut game, 40.0);
+    assert!(game.body.winded || game.body.breath > 0.0);
+    for _ in 0..240 {
+        game.step(&Input { yaw: game.body.yaw, ..Input::default() });
+    }
+    assert!(!game.body.winded && game.body.breath > full * 0.9);
+}
+
+#[test]
+fn coming_and_going_leaves_nothing_behind() {
+    let mut g = Game::new(Save::new("HOST", 0, 0, 5));
+    g.enter(4);
+    let alone: (usize, f32) = (g.foes.len(), g.foes.iter().map(|f| f.max).sum());
+    let ann = Save::new("ANN", 0, 0, 9);
+    let id = g.join(ann.clone()).expect("a seat");
+    let two: (usize, f32) = (g.foes.len(), g.foes.iter().map(|f| f.max).sum());
+    assert!(two.0 > alone.0 && two.1 > alone.1 * 1.5, "there is more for two: {alone:?} {two:?}");
+    for _ in 0..5 {
+        g.part(id).expect("they were here");
+        assert_eq!(g.join(ann.clone()), Some(id));
+    }
+    let now: (usize, f32) = (g.foes.len(), g.foes.iter().map(|f| f.max).sum());
+    assert_eq!(now.0, two.0);
+    assert!((now.1 - two.1).abs() < two.1 * 0.01, "{two:?} {now:?}");
+
+    // The only one standing goes home: the night does not hang on nobody.
+    g.body.life = 0.0;
+    for _ in 0..5 {
+        g.step(&Input::default());
+    }
+    assert!(g.down.is_some() && g.dying.is_none());
+    g.part(id);
+    for _ in 0..5 {
+        g.step(&Input::default());
+    }
+    assert!(g.dying.is_some());
+}
+
+#[test]
+fn friends_make_each_other_stronger() {
+    let mut g = Game::new(Save::new("HOST", 0, 0, 5));
+    let id = g.join(Save::new("ANN", 0, 0, 9)).expect("a seat");
+    let all = |s: &mut Save| s.skills.iter_mut().skip(56).for_each(|r| *r = 1);
+    let before = g.might();
+    g.with(id, |g| {
+        all(&mut g.save);
+        g.tally();
+    });
+    assert!(g.might() > before * 1.05, "their song is for both");
+    // A hurt friend ahead is given a tonic.
+    g.save.stock(hush::data::gear::Use::Tonic, 2);
+    let had = g.save.count(hush::data::gear::Use::Tonic);
+    let at = g.others[0].body.at;
+    g.body.yaw = hush::sim::map::toward(at - g.body.at);
+    g.others[0].body.life = 5.0;
+    g.pages.clear();
+    if g.prompt().is_none() {
+        let yaw = g.body.yaw;
+        g.step(&Input { act: true, yaw, ..Input::default() });
+        assert_eq!(g.save.count(hush::data::gear::Use::Tonic), had - 1);
+        assert!(g.others[0].body.life > 5.0);
+    }
+}

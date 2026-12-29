@@ -2,46 +2,34 @@
 
 use super::{
     actors::{Bits, Flesh, Shines},
-    beings, manner,
-    puppet::{self, ARM, CHEST, HEAD, HEM, HEM2, HIPS, Hide, JAW, NECK, Pose, Puppet, WAIST, smooth, stride},
+    beings::{self, Outfit}, manner,
+    puppet::{self, ARM, CHEST, HEAD, HEM, HEM2, HIPS, Hide, JAW, NECK, Pose, Puppet, WAIST, smooth, sprint, stride},
     scene::{Lamp, v3},
 };
 use crate::{
-    data::{arms::{Path, Weapon}, foes::{Body, Omen}, gear::What},
+    data::{arms::Path, foes::{Body, Omen}},
     sim::{Game, hero::Do, map::turn, party::Soul},
 };
 use bevy::{prelude::*, render::mesh::skinning::SkinnedMeshInverseBindposes};
 use oz_client::art::Art;
 use std::{collections::HashMap, f32::consts::{PI, TAU}, sync::{Arc, LazyLock, Mutex}};
 
-/// What about someone changes how they are drawn.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Outfit {
-    pub seat: u8,
-    pub weapon: Option<Weapon>,
-    pub off: Option<What>,
-    pub lit: bool,
-}
-
-impl Outfit {
-    fn of(o: &Soul) -> Self {
-        let weapon = o.save.hands[usize::from(o.save.hand) % 2].and_then(|id| o.save.thing(id)).and_then(|t| if let What::Arm(w) = t.what { Some(w) } else { None });
-        Self { seat: o.id, weapon, off: o.save.other().map(|t| t.what), lit: o.save.lamp && o.save.oil > 0.0 }
-    }
-}
-
 type Made = Option<Arc<beings::Rig>>;
 /// Dressed so far, and those being dressed: that takes a moment, so another thread does it.
 static DRESSED: LazyLock<Mutex<HashMap<Outfit, Made>>> = LazyLock::new(Mutex::default);
 
-fn dressed(fit: Outfit) -> Made {
+pub fn dressed(fit: Outfit) -> Made {
     let mut all = DRESSED.lock().ok()?;
     if let Some(made) = all.get(&fit) {
         return made.clone();
     }
+    // A long time at the mirror is a great many faces.
+    if all.len() > 40 {
+        all.retain(|_, made| made.is_none());
+    }
     all.insert(fit, None);
     std::thread::spawn(move || {
-        let rig = Arc::new(beings::delver(fit.seat, fit.weapon, fit.off, fit.lit));
+        let rig = Arc::new(beings::delver(&fit));
         if let Ok(mut all) = DRESSED.lock() {
             all.insert(fit, Some(rig));
         }
@@ -59,6 +47,8 @@ struct Friend {
     speed: f32,
     ahead: f32,
     side: f32,
+    /// How hard they are turning, and gathering speed: they lean with both.
+    bank: Vec2,
     hurt: f32,
     drip: f32,
 }
@@ -88,7 +78,7 @@ pub fn walk(
         return;
     }
     for o in others {
-        let fit = Outfit::of(o);
+        let fit = Outfit::of(&o.save, o.id);
         // Dressed anew behind the curtain: until it is done they keep what they have on.
         if friends.here.get(&o.id).is_none_or(|f| f.fit != fit) && let Some(rig) = dressed(fit) {
             let hide = friends.hides.entry(fit).or_insert_with(|| puppet::hide(&rig, Body::Man, &mut meshes, &mut bones));
@@ -101,7 +91,7 @@ pub fn walk(
                     (f.doll, f.fit) = (doll, fit);
                 }
                 None => {
-                    friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, hurt: 9.0, drip: 0.0 });
+                    friends.here.insert(o.id, Friend { fit, doll, glide: super::Glide::at(o.body.at), at: o.body.at, yaw: o.body.yaw, phase: 0.0, speed: 0.0, ahead: 0.0, side: 0.0, bank: Vec2::ZERO, hurt: 9.0, drip: 0.0 });
                 }
             }
             continue;
@@ -112,7 +102,8 @@ pub fn walk(
         let before = f.at;
         let to = f.glide.to(o.body.at, play.steps, play.between);
         f.at = f.at.lerp(if jump { o.body.at } else { to }, k);
-        f.yaw += turn(f.yaw, o.body.yaw) * (1.0 - (-24.0 * dt).exp());
+        let turned = turn(f.yaw, o.body.yaw) * (1.0 - (-24.0 * dt).exp());
+        f.yaw += turned;
         let step = if jump || dt <= 0.0 { Vec2::ZERO } else { f.at - before };
         if jump {
             bits.puff(v3(before, 0.8), [0.10, 0.09, 0.14], 12);
@@ -122,7 +113,12 @@ pub fn walk(
         let front = Vec2::new(-f.yaw.sin(), -f.yaw.cos());
         let pace = step / dt.max(1e-3);
         f.speed += (pace.length() - f.speed) * ease;
-        f.ahead += (pace.dot(front) - f.ahead) * ease;
+        let more = (pace.dot(front) - f.ahead) * ease;
+        f.ahead += more;
+        if dt > 0.0 {
+            let to = Vec2::new((more / dt * 0.012).clamp(-0.12, 0.12), (turned / dt * f.speed * 0.010).clamp(-0.22, 0.22));
+            f.bank += (to - f.bank) * (1.0 - (-6.0 * dt).exp());
+        }
         f.side += (pace.dot(Vec2::new(-front.y, front.x)) - f.side) * ease;
         let want = pose(f, o, step.length(), now);
         // Struck: it goes through them.
@@ -154,6 +150,10 @@ pub fn walk(
         if f.drip > 0.12 {
             f.drip = 0.0;
             let around = v3(f.at, 0.4 + (now * 7.0).sin().abs() * 1.1);
+            if let Some((_, does)) = fit.weapon {
+                let hand = f.at + front * 0.62 + Vec2::new(-front.y, front.x) * 0.30;
+                bits.touch(does, v3(hand, 0.95 + (now * 13.0).sin() * 0.22), 1.0);
+            }
             if o.body.burning > 0.0 {
                 bits.ember(around);
             }
@@ -172,23 +172,44 @@ fn pose(f: &mut Friend, o: &Soul, gone: f32, now: f32) -> Pose {
     let swing = 0.26 + 0.20 * pace + 0.22 * run;
     // Going back, the legs go the other way round.
     let way = if f.ahead < -0.4 { -1.0 } else { 1.0 };
-    f.phase = (f.phase + way * gone * PI / (2.0 * 0.82 * f.doll.scale * swing.sin()).max(0.05)).rem_euclid(TAU * 100.0);
+    // Running, each step carries farther than the legs are long.
+    let step = (2.0 * 0.82 * f.doll.scale * swing.sin()).max(0.05) * (1.0 - run) + 1.42 * f.doll.scale * run;
+    f.phase = (f.phase + way * gone * PI / step).rem_euclid(TAU * 100.0);
     let (sin, cos) = f.phase.sin_cos();
     let breath = (now * 1.8 + seed).sin();
     let side = (f.side / 3.5).clamp(-1.0, 1.0);
     let mut p = Pose::default();
-    stride(&mut p, f.phase, swing * pace.max(0.02), 0.70 * pace + run * 0.4, 0.12 + run * 0.10);
+    stride(&mut p, f.phase, swing * pace.max(0.02), 0.70 * pace, 0.12);
+    sprint(&mut p, f.phase, run);
     // Facing one way and going another: the hips go where the feet do.
-    p.set(HIPS, 0.0, sin * 0.12 * pace - side * 0.45, cos * 0.05 * pace);
-    p.set(WAIST, -0.05 - 0.09 * pace - run * 0.16, side * 0.22 - sin * 0.10 * pace, -cos * 0.04 * pace);
-    p.set(CHEST, -0.05 + breath * 0.025 - run * 0.10, side * 0.22 - sin * 0.15 * pace, 0.0);
-    p.set(NECK, 0.05 + b.pitch * 0.35 + run * 0.1, 0.0, 0.0);
-    p.set(HEAD, 0.05 + b.pitch * 0.45, (now * 0.5 + seed).sin() * 0.12 * (1.0 - pace), 0.0);
-    let (la, ra) = (sin * 0.20 * pace, -sin * 0.26 * pace);
+    // The shoulders go against the hips, and the head stays where it looks.
+    let (hip, chest) = (sin * (0.12 * pace + 0.14 * run), sin * (0.15 * pace + 0.22 * run));
+    p.set(HIPS, -run * 0.08, -hip - side * 0.45, cos * 0.05 * pace);
+    p.set(WAIST, -0.05 - 0.09 * pace - run * 0.10, side * 0.22 + hip + chest * 0.4, -cos * 0.04 * pace);
+    p.set(CHEST, -0.05 + breath * 0.025 - run * (0.10 + cos * cos * 0.05), side * 0.22 + chest * 0.6, 0.0);
+    p.set(NECK, 0.05 + b.pitch * 0.35 + run * 0.20, -chest * 0.5, 0.0);
+    p.set(HEAD, 0.05 + b.pitch * 0.45 + run * 0.16, (now * 0.5 + seed).sin() * 0.12 * (1.0 - pace) - chest * 0.5, 0.0);
+    p.tip = Vec2::new(-0.10 * run - f.bank.x, f.bank.y);
+    // Arms go with the other leg.
+    let (la, ra) = (-sin * 0.20 * pace, sin * 0.26 * pace);
     // The lamp held a little out, the iron held low and ready.
     p.arm(0, if f.fit.lit && f.fit.off.is_none() { 0.62 } else { 0.34 } + la * 0.6 + breath * 0.02, 0.0, -0.14, 0.92 + la.max(0.0) * 0.4 + run * 0.3, 0.0);
     p.arm(1, 0.36 + ra + breath * 0.03, 0.0, 0.14, 0.95 + ra.max(0.0) * 0.4 + run * 0.3, -0.10);
-    p.fast = 15.0;
+    if run > 0.0 {
+        // Elbows bent and driving; the lamp is kept from the worst of it, and the iron is carried low.
+        let steady = if f.fit.lit && f.fit.off.is_none() { 0.45 } else { 1.0 };
+        let (l, r) = (-sin * 0.85 * steady, sin * 0.70);
+        let mut full = Pose::default();
+        full.arm(0, 0.12 + (1.0 - steady) * 0.65 + l, 0.30 * l, -0.16, 1.45 - l * 0.35, 0.0);
+        full.arm(1, 0.02 + r, 0.30 * r.min(0.0), 0.18, 1.30 - r * 0.35, -0.25);
+        for a in ARM {
+            for j in a..a + 3 {
+                p.turn[j] = p.turn[j].lerp(full.turn[j], run);
+            }
+        }
+    }
+    // Quick enough that the legs are where they should be and not where they were.
+    p.fast = 15.0 + run * 23.0;
 
     if o.down.is_some() {
         // On the knees and one hand, and not getting up by themselves.

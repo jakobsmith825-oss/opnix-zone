@@ -47,7 +47,7 @@ const WORN: [Art; 5] = [
     ["............", "..oooo......", "..o##o......", "..o##o......", "..o#*o......", "..o##o......", "..o##ooo....", "..o#*###oo..", "..o#######o.", "..oooooooooo", "..xx....xxx.", "............"],
 ];
 #[rustfmt::skip]
-const USES: [Art; 8] = [
+const USES: [Art; 9] = [
     [".....oo.....", ".....oo.....", "....o..o....", "....o..o....", "...o....o...", "..o######o..", ".o###*####o.", ".o##*#####o.", ".o########o.", ".o########o.", "..o######o..", "...oooooo..."],
     ["....oooo....", ".....##.....", "....o..o....", "....o##o....", "....o#*o....", "....o#*o....", "....o##o....", "....o##o....", "....o##o....", "....o##o....", "....oooo....", "............"],
     ["............", ".......oo...", "......oo....", "..ooooo.....", ".o#####ooo..", "o###*####.o.", "o##*#####.o.", "o########oo.", ".o######o...", "..oooooo....", "............", "............"],
@@ -56,6 +56,7 @@ const USES: [Art; 8] = [
     [".......*.*..", "........*...", ".......o....", "......o.....", "....oooo....", "...o####o...", "..o##*###o..", "..o#*####o..", "..o######o..", "..o######o..", "...o####o...", "....oooo...."],
     ["............", "....o..o....", "....oooo....", ".....oo.....", "....o##o....", "...o####o...", "..o##*###o..", "..o#*####o..", "..o######o..", "..o######o..", "...oooooo...", ".*.*........"],
     ["............", "............", "............", "..oooooooo..", ".o########o.", "o##*#xx####o", "o#*##xx##oo.", ".o######o...", "..oooooo....", "............", "............", "............"],
+    ["............", ".oooooooooo.", "o##########o", ".oooooooooo.", "..o##xx##o..", "..o#x**x#o..", "..o#x**x#o..", "..o#x**x#o..", "..o######o..", ".oooooooooo.", "o##########o", ".oooooooooo."],
 ];
 #[rustfmt::skip]
 const CHARMS: [Art; 36] = [
@@ -134,6 +135,11 @@ const BONE: Ink = [206, 192, 164, 255];
 
 /// Draws one, 12 pixels square at a size of 1.
 pub fn draw(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon) {
+    draw_as(c, x, y, size, icon, Element::None);
+}
+
+/// The same, and what it does to what it hits is all over it.
+pub fn draw_as(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon, touch: Element) {
     // Everything in the pack has been in the ground.
     let old = |i: Ink| { let g = ((u32::from(i[0]) * 3 + u32::from(i[1]) * 5 + u32::from(i[2]) * 2) / 10) as u8; mix(mix(i, [g, g, g, i[3]], 0.30), super::canvas::BLACK, 0.16) };
     let (art, own, edge): (&Art, Ink, Ink) = match icon {
@@ -168,6 +174,7 @@ pub fn draw(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon) {
             Use::Firepot => [150, 84, 60, 255],
             Use::Saltbag => PALE,
             Use::Whistle => IRON,
+            Use::Portal => [190, 170, 132, 255],
         }, [92, 86, 92, 255]),
         Icon::Spell(s) => {
             let f = s.facts();
@@ -186,6 +193,14 @@ pub fn draw(c: &mut Canvas, x: i32, y: i32, size: i32, icon: Icon) {
             (&SPELLS[art], if matches!(f.work, Work::Heal(_) | Work::Share(_) | Work::Balm(_)) { GREEN } else { of_element(f.element) }, DIM)
         }
     };
+    let own = if touch == Element::None { own } else { mix(own, of_element(touch), 0.72) };
+    if touch != Element::None {
+        // Motes of it, coming off.
+        for (i, (a, b)) in [(1, 2), (10, 1), (9, 6), (2, 9), (6, 0)].into_iter().enumerate() {
+            let k = if i % 2 == 0 { size } else { (size + 1) / 2 };
+            c.rect(x + a * size, y + b * size, k, k, of_element(touch));
+        }
+    }
     c.sprite(x, y, size, art, |b| old(match b {
         b'o' => edge,
         b'*' => mix(own, [255, 250, 236, 255], 0.55),

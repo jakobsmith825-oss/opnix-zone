@@ -52,6 +52,8 @@ pub struct Input {
     pub pause: bool,
     /// Points out what is ahead to the others.
     pub ping: bool,
+    /// Opens the page of things to say.
+    pub say: bool,
     pub menu: MenuInput,
 }
 
@@ -78,10 +80,10 @@ impl Input {
         Self {
             light: old.light || new.light, heavy: old.heavy || new.heavy, dodge: old.dodge || new.dodge, act: old.act || new.act, cast: old.cast || new.cast, item: old.item || new.item,
             swap: old.swap || new.swap, lamp: old.lamp || new.lamp, lock: old.lock || new.lock, lock_step: if new.lock_step != 0 { new.lock_step } else { old.lock_step },
-            spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause, ping: old.ping || new.ping,
+            spell_step: old.spell_step + new.spell_step, item_step: old.item_step + new.item_step, pack: old.pack || new.pack, journal: old.journal || new.journal, pause: old.pause || new.pause, ping: old.ping || new.ping, say: old.say || new.say,
             menu: MenuInput {
                 step: new.menu.step.or(old.menu.step), accept: old.menu.accept || new.menu.accept, back: old.menu.back || new.menu.back, tab: if new.menu.tab != 0 { new.menu.tab } else { old.menu.tab },
-                alt: old.menu.alt || new.menu.alt, point: new.menu.point.or(old.menu.point), click: old.menu.click || new.menu.click, close: old.menu.close || new.menu.close,
+                alt: old.menu.alt || new.menu.alt, point: new.menu.point.or(old.menu.point), click: old.menu.click || new.menu.click, close: old.menu.close || new.menu.close, drop: old.menu.drop || new.menu.drop,
             },
             ..new
         }
@@ -126,6 +128,9 @@ pub struct Shot {
     pub id: u32,
     pub at: Vec2,
     pub way: Vec2,
+    /// How far off the floor it is, and how fast it climbs.
+    pub high: f32,
+    pub rise: f32,
     pub harm: f32,
     pub shake: f32,
     pub element: Element,
@@ -141,6 +146,10 @@ pub struct Shot {
     /// Loosed by a spell (rather than a bow).
     pub spell: bool,
 }
+
+/// How high the eyes are, and the hand that looses things.
+pub const EYE: f32 = 1.64;
+const HAND: f32 = 1.45;
 
 /// A place on the floor that keeps working.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,13 +192,26 @@ pub struct Friend {
     pub wait: f32,
 }
 
+/// Things worth saying in a hurry.
+pub const WORDS: [&str; 10] = ["HELP ME!", "COME HERE", "WAIT", "GO ON", "BEHIND YOU!", "THANK YOU", "I NEED TONICS", "I HAVE THINGS TO SPARE", "GO BACK TO TOWN?", "WELL FOUGHT"];
+
 /// How many more foes there are on a floor for each friend, and how much more life each has.
-const MORE_FOES: f32 = 0.22;
+const MORE_FOES: f32 = 0.45;
+
+/// The kinds that are never made more of.
+fn joins(kind: Kind) -> bool {
+    !(kind.is_lord() || kind == Kind::Straw || kind.can(Able::Hides) || kind.can(Able::Stone))
+}
 
 fn party_life(kind: Kind, others: usize) -> f32 {
     // The first friend makes the most difference: from then on somebody is always free to hit.
-    let (lord, rest) = [(1.0, 1.0), (2.3, 1.8), (3.2, 2.15), (3.9, 2.4)][others.min(3)];
+    let (lord, rest) = [(1.0, 1.0), (2.3, 1.5), (3.3, 1.75), (4.2, 1.95)][others.min(3)];
     if kind.is_lord() { lord } else { rest }
+}
+
+/// How much harder each of them hits.
+fn party_harm(others: usize) -> f32 {
+    1.0 + 0.07 * others.min(3) as f32
 }
 
 /// The way friends come in, as far as a page has to know.
@@ -279,6 +301,12 @@ pub struct Game {
     /// Whose turn it is in hand, and everyone else ([`super::party`]).
     pub me: u8,
     pub others: Vec<Soul>,
+    /// How many friends this floor has been filled for. Coming and going does not fill it again.
+    pub(super) crowded: usize,
+    /// Those of whom nothing has been heard for a moment. Nothing is handed to them.
+    pub hushed: Vec<u8>,
+    /// Who has been here tonight and gone home.
+    pub(super) missed: Vec<(String, u64)>,
     pub down: Option<Down>,
     pub call: Option<Call>,
     pub(super) shared: usize,
@@ -295,6 +323,11 @@ pub struct Game {
     pub sitting: Option<super::trade::Sitting>,
     /// Trades that are done, for the machines of those who gave: who, which things, how much gold.
     pub settled: Vec<(u8, Vec<u32>, u32)>,
+    /// The floor that was left to go up for a while, as it was; and which it is.
+    pub(super) place: Option<Box<super::held::Place>>,
+    pub kept: Option<u16>,
+    /// What was put down in the town: it is there every time.
+    pub(super) attic: Vec<(super::held::Left, Vec2)>,
     /// What the client knows of the door, and what was asked of it.
     pub door: Door,
     pub door_asks: Option<DoorAsk>,
@@ -310,7 +343,7 @@ impl Game {
         let mut game = Self {
             body: Body::new(&save, &sum, floor.start, floor.start_yaw), rng: Rng::new(save.seed ^ 0x5eed), sum, floor, save, foes: Vec::new(), shots: Vec::new(),
             fields: Vec::new(), drops: Vec::new(), friend: None, seen: Vec::new(), keys: 0, time: 0.0, hitstop: 0.0, crawl: 0.0, fx: Vec::new(), riddle: super::riddle::Riddle::default(), night: Default::default(), quiet: 0, pages: Vec::new(),
-            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
+            flow: Vec::new(), flow_from: glam::IVec2::MIN, lord: None, ids: 1, leave: false, drafts: Vec::new(), dying: None, shelves: Vec::new(), tab: Tab::Arms, settings: false, rules: Rules::default(), me: 0, others: Vec::new(), crowded: 0, hushed: Vec::new(), missed: Vec::new(), down: None, call: None, shared: 0, world: 0.0, far: false, away: false, wants: Vec::new(), trades: Vec::new(), sitting: None, settled: Vec::new(), place: None, kept: None, attic: Vec::new(), door: Door::default(), door_asks: None, lands: Vec::new(),
         };
         if game.save.errands.is_empty() {
             let quest = crate::data::quests::Quest::Stair;
@@ -350,8 +383,14 @@ impl Game {
 
     /// Goes to a floor (0 is the town).
     pub fn enter(&mut self, number: u16) {
+        if number > 0 && number != super::world::BARN {
+            // One goes on from here: nobody holds the old rope.
+            (self.place, self.kept) = (None, None);
+        }
         self.everyone(Self::keep_body);
+        self.stow();
         self.floor = if number == 0 { town::build(&self.save) } else { build::build(&self.save, number) };
+        self.unstow();
         self.settle();
         if number > 0 {
             if regions::is_aside(number).is_none() {
@@ -381,6 +420,7 @@ impl Game {
         self.seen = vec![self.in_town(); self.floor.tiles.len()];
         self.stand_all();
         self.drafts.clear();
+        self.crowded = self.others.len();
         let level = self.level();
         let spawns = self.floor.foes.clone();
         self.foes.clear();
@@ -389,18 +429,22 @@ impl Game {
         let mut owed = 0.0;
         for (kind, at) in spawns {
             self.add_foe(kind, at, level);
-            if kind.is_lord() || kind == Kind::Straw || kind.can(Able::Hides) || kind.can(Able::Stone) {
+            if !joins(kind) {
                 continue;
             }
             owed += more;
             if owed >= 1.0 {
                 owed -= 1.0;
-                let beside = at + Vec2::from_angle(self.rng.range(0.0, 6.28)) * 1.4;
-                let beside = if self.floor.clear(at, beside, 0.4) { beside } else { at + Vec2::new(0.3, 0.2) };
-                self.add_foe(kind, beside, level);
+                self.add_beside(kind, at, level);
             }
         }
         self.raise_great();
+    }
+
+    fn add_beside(&mut self, kind: Kind, at: Vec2, level: f32) {
+        let beside = at + Vec2::from_angle(self.rng.range(0.0, 6.28)) * 1.4;
+        let beside = if self.floor.clear(at, beside, 0.4) { beside } else { at + Vec2::new(0.3, 0.2) };
+        self.add_foe(kind, beside, level);
     }
 
     /// Here and there one has been down here longer than the rest. It is larger and harder,
@@ -410,7 +454,7 @@ impl Game {
         if number < 2 || self.in_town() || number == super::world::BARN {
             return;
         }
-        for _ in 0..if self.depth() > 9 { 2 } else { 1 } {
+        for _ in 0..if self.depth() > 9 { 2 } else { 1 } + self.others.len() / 2 {
             let fit: Vec<usize> = (0..self.foes.len()).filter(|i| {
                 let f = &self.foes[*i];
                 !f.kind.is_lord() && !f.great && !f.hidden && !f.stone && f.kind != Kind::Straw && !f.kind.can(Able::Bursts) && !f.kind.can(Able::Splits) && f.at.distance(self.floor.start) > 24.0
@@ -432,6 +476,7 @@ impl Game {
             foe.yaw = toward(self.floor.start - at);
         }
         foe.max *= party_life(kind, self.others.len());
+        foe.harm *= party_harm(self.others.len());
         foe.life = foe.max;
         self.foes.push(foe);
         id
@@ -440,9 +485,32 @@ impl Game {
     /// Somebody came or went: what is still standing is as much as it should be for those
     /// who are here now, and as hurt as it was.
     pub(super) fn regauge(&mut self, before: usize) {
-        for foe in &mut self.foes {
+        // Those who wait where the party left its place, too.
+        let waiting = self.place.as_mut().map(|p| p.foes.iter_mut()).into_iter().flatten();
+        for foe in self.foes.iter_mut().chain(waiting) {
             let k = party_life(foe.kind, self.others.len()) / party_life(foe.kind, before);
             (foe.life, foe.max) = (foe.life * k, foe.max * k);
+            foe.harm *= party_harm(self.others.len()) / party_harm(before);
+        }
+        self.crowd_in();
+    }
+
+    /// Whoever comes halfway down is counted too: those who have not been met have company.
+    pub(super) fn crowd_in(&mut self) {
+        let more = self.others.len().saturating_sub(self.crowded);
+        if more == 0 || self.in_town() || self.lord.is_some() || self.floor.number == super::world::BARN {
+            return;
+        }
+        let apart: Vec<(Kind, Vec2, f32)> = self.foes.iter().filter(|f| f.alive() && !f.awake() && !f.hidden && !f.tame && !f.great && joins(f.kind))
+            .filter(|f| self.bodies().all(|(_, b, _)| b.at.distance(f.at) > 16.0)).map(|f| (f.kind, f.at, f.level)).collect();
+        self.crowded += more;
+        let mut owed = 0.0;
+        for (kind, at, level) in apart {
+            owed += MORE_FOES * more as f32;
+            if owed >= 1.0 {
+                owed -= 1.0;
+                self.add_beside(kind, at, level);
+            }
         }
     }
 
@@ -527,7 +595,7 @@ impl Game {
             self.sound(Snd::Accept);
             return true;
         }
-        let page = if input.pause { Page::Pause } else if input.pack { Page::Book(self.tab) } else if input.journal { Page::Book(Tab::Map) } else { return false };
+        let page = if input.pause { Page::Pause } else if input.pack { Page::Book(self.tab) } else if input.journal { Page::Book(Tab::Map) } else if input.say && !self.alone() { Page::Words } else { return false };
         self.open(page);
         self.sound(Snd::Accept);
         true
@@ -562,8 +630,22 @@ impl Game {
 
     pub fn throw(&mut self, at: Vec2, way: Vec2, theirs: bool, missile: Missile, speed: f32, harm: f32, element: Element) -> &mut Shot {
         let id = self.id();
-        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, harm, shake: 0.8, element, theirs, whose: self.me, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
+        self.shots.push(Shot { id, at, way: way.normalize_or_zero() * speed, high: 1.25, rise: 0.0, harm, shake: 0.8, element, theirs, whose: self.me, missile, left: 2.6, blast: 0.0, pierce: false, hit: [0; 6], spell: false });
         self.shots.last_mut().expect("it was just pushed")
+    }
+
+    /// Looses something of the delver's own at a place and a height, from the hand, turned aside a little.
+    pub fn loose(&mut self, (to, high): (Vec2, f32), aside: f32, missile: Missile, speed: f32, harm: f32, element: Element) -> &mut Shot {
+        let way = self.body.ahead();
+        let hand = self.body.at + way * 0.5;
+        // What is at one's very feet is still a little way off.
+        let flat = Some(to - hand).filter(|f| f.dot(way) > 0.15).unwrap_or(way * 0.15);
+        let climb = high - HAND;
+        let long = flat.length().hypot(climb).max(0.1);
+        let shot = self.throw(hand, flat, false, missile, speed * flat.length() / long, harm, element);
+        shot.way = Vec2::from_angle(aside).rotate(shot.way);
+        (shot.high, shot.rise) = (HAND, speed * climb / long);
+        shot
     }
 
     pub fn drop_loot(&mut self, at: Vec2, loot: Loot) {
@@ -571,6 +653,30 @@ impl Game {
         for whose in self.ids() {
             self.drop_for(whose, at, loot.clone());
         }
+    }
+
+    /// Whether nothing would come of handing anything to them just now: the line is down, and
+    /// what is on its way could be lost.
+    pub(super) fn is_quiet(&mut self, to: Option<u8>) -> bool {
+        let quiet = match to {
+            Some(id) => self.hushed.contains(&id) || self.hushed.contains(&0),
+            None => self.away && !self.hushed.is_empty(),
+        };
+        if quiet {
+            self.note("THE LINE IS QUIET. WAIT A MOMENT.");
+            self.sound(Snd::Deny);
+        }
+        quiet
+    }
+
+    /// Everything of one's own that still lies about is taken along. For when there is no
+    /// going back for it.
+    pub fn gather_up(&mut self) {
+        let at = self.body.at;
+        for d in self.drops.iter_mut().filter(|d| d.whose == self.me) {
+            (d.at, d.age) = (at, 1.0);
+        }
+        self.drops_step(STEP);
     }
 
     /// Hands something to another, who finds it at their feet.
@@ -649,6 +755,54 @@ impl Game {
         self.flow_from = glam::IVec2::MIN;
         self.sound(Snd::Blink);
         true
+    }
+
+    /// What so many come to, for the page of friends.
+    pub fn crowd(&self) -> String {
+        let n = self.others.len();
+        format!("{} OF YOU: {:.1} TIMES AS MANY OF THEM, {:.1} TIMES THE LIFE IN EACH, {:.1} IN THEIR LORDS, AND THEY HIT {:.0}% HARDER.", n + 1, 1.0 + MORE_FOES * n as f32, party_life(Kind::Straw, n), party_life(Kind::Mae, n), (party_harm(n) - 1.0) * 100.0)
+    }
+
+    /// Something short, said out loud: everyone sees who said it and where.
+    pub fn call_out(&mut self, word: usize) {
+        let at = self.body.at;
+        self.fx.push(Fx::Ping { who: self.me, at, high: 2.35, word: WORDS[word % WORDS.len()].into() });
+        self.sound(Snd::HighBell);
+    }
+
+    /// A friend right ahead who could do with a tonic, if there is one to give.
+    pub fn hurt_near(&self) -> Option<u8> {
+        if self.save.count(crate::data::gear::Use::Tonic) == 0 || self.down.is_some() {
+            return None;
+        }
+        let b = &self.body;
+        self.others.iter().filter(|o| o.down.is_none() && o.body.life > 0.0 && o.body.life < o.body.max_life * 0.7 && o.body.at.distance(b.at) < 2.6)
+            .filter(|o| (o.body.at - b.at).normalize_or_zero().dot(b.ahead()) > 0.75).min_by(|x, y| x.body.at.distance(b.at).total_cmp(&y.body.at.distance(b.at))).map(|o| o.id)
+    }
+
+    /// Pours one of one's own tonics into them.
+    pub(super) fn nurse(&mut self, id: u8) {
+        if self.is_quiet(Some(id)) {
+            return;
+        }
+        let name = self.name_of(id).to_string();
+        self.save.uses[crate::data::gear::Use::Tonic as usize] -= 1;
+        self.note(format!("YOU GIVE {name} A TONIC."));
+        self.sound(Snd::Drink);
+        if self.away {
+            return self.wants.push(super::far::Want::Nurse(id));
+        }
+        self.tend(id);
+    }
+
+    pub(super) fn tend(&mut self, id: u8) {
+        let name = self.save.name.clone();
+        self.with(id, |g| {
+            if g.down.is_none() {
+                g.heal(0.45);
+                g.note(format!("{name} GIVES YOU A TONIC."));
+            }
+        });
     }
 
     /// What is ahead that can be used, and what doing so is called.

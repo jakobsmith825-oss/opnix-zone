@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 use super::{
     far::Want,
-    foe::State,
-    game::{Field, Friend, Fx, Game, Input, STEP, Snd},
+    foe::{Foe, State},
+    game::{EYE, Field, Friend, Fx, Game, Input, STEP, Snd},
     map::{Floor, Prop, Tile, ahead, toward, turn},
     save::{Save, usual_harm},
 };
@@ -20,6 +20,8 @@ use glam::Vec2;
 
 pub const WALK: f32 = 4.5;
 pub const RUN: f32 = 6.9;
+/// Of breath, each second of running.
+const RUN_BREATH: f32 = 5.0;
 /// Across the shoulders.
 pub const WIDE: f32 = 0.42;
 /// How long a press is remembered.
@@ -72,6 +74,10 @@ pub struct Body {
     pub life: f32,
     pub spirit: f32,
     pub breath: f32,
+    /// Ran until there was none left, and has to get some back before running again.
+    pub winded: bool,
+    /// The floor on which they last got up by themselves.
+    pub rose: Option<u16>,
     pub max_life: f32,
     pub max_spirit: f32,
     pub max_breath: f32,
@@ -121,7 +127,7 @@ impl Body {
     pub fn new(save: &Save, sum: &Sum, at: Vec2, yaw: f32) -> Self {
         let (max_life, max_spirit, max_breath) = (save.max_life(sum), save.max_spirit(sum), save.max_breath(sum));
         Self {
-            at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, max_life, max_spirit, max_breath,
+            at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, winded: false, rose: None, max_life, max_spirit, max_breath,
             now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
             swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, within: false, asked: [9.0; 6], light_for: 0.0,
@@ -310,7 +316,11 @@ impl Game {
             self.flow_from = glam::IVec2::MIN;
         }
         if input.act && self.fallen_near().is_none() && !matches!(self.body.now, Do::Stagger { .. }) {
-            self.act();
+            if self.prompt().is_none() && let Some(id) = self.hurt_near() {
+                self.nurse(id);
+            } else {
+                self.act();
+            }
             if self.paused() {
                 return;
             }
@@ -365,6 +375,7 @@ impl Game {
     fn timers(&mut self, dt: f32) {
         let regen = self.sum.get(Perk::Mending) as f32 / 10.0;
         let lungs = self.sum.more(Perk::Lungs);
+        let fire = self.by_friends(Perk::Campfire) as f32 / 10.0;
         let b = &mut self.body;
         for t in [&mut b.since_blow, &mut b.since_breath, &mut b.since_hurt, &mut b.since_block, &mut b.swapped] {
             *t += dt;
@@ -379,8 +390,9 @@ impl Game {
         if b.since_breath > wait && !matches!(b.now, Do::Strike { .. } | Do::Dodge { .. }) {
             let share = if b.blocking { 0.35 } else { 1.0 } * if b.bread > 0.0 { 2.0 } else { 1.0 };
             b.breath = (b.breath + 34.0 * lungs * share * dt).min(b.max_breath);
+            b.winded &= b.breath < 20.0;
         }
-        let mut heal = regen * dt;
+        let mut heal = (regen + fire) * dt;
         if b.balm.1 > 0.0 {
             heal += b.balm.0 * dt;
             b.balm.1 -= dt;
@@ -583,7 +595,16 @@ impl Game {
             Do::Stagger { .. } => 0.2,
             Do::Dodge { .. } => 0.0,
         };
-        let running = input.sprint && input.walk.y > 0.3 && matches!(b.now, Do::Stand) && !b.blocking;
+        let running = input.sprint && input.walk.y > 0.3 && matches!(b.now, Do::Stand) && !b.blocking && !b.winded;
+        if running && !self.in_town() {
+            // A little of the same breath that blows and dodges are made of.
+            let cost = RUN_BREATH * self.sum.less(Perk::Ease) * dt;
+            let b = &mut self.body;
+            b.breath = (b.breath - cost).max(0.0);
+            b.since_breath = b.since_breath.min(0.35);
+            b.winded = b.breath <= 0.0;
+        }
+        let b = &self.body;
         let wet = self.floor.tile_at(b.at) == Tile::Water;
         let speed = if running { RUN } else { WALK } * fast * share * if wet { 0.72 } else { 1.0 } * if b.rooted > 0.0 { 0.0 } else { 1.0 };
         let way = ahead(b.yaw);
@@ -671,6 +692,16 @@ impl Game {
     }
 
     /// Everything that makes a hand's blow harder, before who it lands on.
+    /// Friends on their feet and near enough to count.
+    pub fn company(&self) -> impl Iterator<Item = &super::party::Soul> {
+        self.others.iter().filter(|o| o.down.is_none() && o.body.at.distance(self.body.at) < 12.0)
+    }
+
+    /// What those near have learned that does one good.
+    fn by_friends(&self, perk: Perk) -> i32 {
+        self.company().map(|o| o.sum.get(perk)).sum()
+    }
+
     pub fn might(&self) -> f32 {
         let b = &self.body;
         let mut more = self.sum.more(Perk::Might);
@@ -695,6 +726,11 @@ impl Game {
         if self.sum.has(Perk::Kin) && self.others.iter().any(|o| o.down.is_none() && o.body.at.distance(b.at) < 12.0) {
             more *= self.sum.more(Perk::Kin);
         }
+        if self.others.iter().any(|o| o.down.is_some()) {
+            more *= self.sum.more(Perk::Anger);
+        }
+        let own = self.sum.has(Perk::Chorus);
+        more *= 1.0 + 0.10 * self.company().filter(|o| own || o.sum.has(Perk::Chorus)).count() as f32;
         if self.sum.has(Perk::Rhythm) {
             more *= 1.0 + 0.03 * b.rhythm.min(10) as f32;
         }
@@ -730,12 +766,11 @@ impl Game {
         let way = self.body.ahead();
         if weapon.shot > 0.0 && blow.path == Path::Shot {
             // What a bow or a staff looses is aimed a little for you.
-            let aim = self.aim(way, 24.0, 0.13);
+            let aim = self.aim(30.0, 0.05);
             let spread: &[f32] = if blow.special == Special::Fan { &[-0.16, 0.0, 0.16] } else { &[0.0] };
             let missile = if weapon.element == Element::Light { Missile::Wisp } else { Missile::Arrow };
-            let at = self.body.at + way * 0.5;
-            for turn in spread {
-                let shot = self.throw(at, Vec2::from_angle(*turn).rotate(aim), false, missile, weapon.shot, hit.harm, weapon.element);
+            for aside in spread {
+                let shot = self.loose(aim, *aside, missile, weapon.shot, hit.harm, weapon.element);
                 shot.shake = hit.shake;
                 shot.pierce = blow.special == Special::Pierce;
                 shot.blast = if blow.special == Special::Ring { 2.6 } else { 0.0 };
@@ -765,10 +800,8 @@ impl Game {
                 }
             }
             Special::Wave => {
-                let aim = self.aim(way, 14.0, 0.1);
-                let at = self.body.at + way * 0.8;
-                let element = weapon.element;
-                let shot = self.throw(at, aim, false, Missile::Note, 15.0, hit.harm * 0.6, element);
+                let aim = self.aim(14.0, 0.08);
+                let shot = self.loose(aim, 0.0, Missile::Note, 15.0, hit.harm * 0.6, weapon.element);
                 (shot.pierce, shot.left, shot.shake) = (true, 0.8, hit.shake * 0.6);
             }
             Special::Embers => {
@@ -791,8 +824,8 @@ impl Game {
             _ => {}
         }
         if heavy && self.sum.has(Perk::Ghostblow) {
-            let (at, way) = (self.body.at + self.body.ahead() * 0.9, self.body.ahead());
-            let shot = self.throw(at, way, false, Missile::Note, 15.0, hit.harm * 0.6, Element::Light);
+            let aim = self.aim(16.0, 0.08);
+            let shot = self.loose(aim, 0.0, Missile::Note, 15.0, hit.harm * 0.6, Element::Light);
             (shot.pierce, shot.left) = (true, 1.1);
         }
         if self.sum.has(Perk::Thunder) && self.body.landed / 5 != before / 5 {
@@ -865,19 +898,36 @@ impl Game {
         struck
     }
 
-    /// The way ahead, bent toward a foe that is nearly there already.
-    fn aim(&self, way: Vec2, reach: f32, bend: f32) -> Vec2 {
-        let (at, yaw) = (self.body.at, toward(way));
-        let locked = self.body.lock.and_then(|id| self.foes.iter().find(|f| f.id == id)).filter(|f| turn(yaw, toward(f.at - at)).abs() < 0.6);
-        let foe = locked.or_else(|| {
-            self.foes.iter().filter(|f| f.shows() && f.at.distance(at) < reach && turn(yaw, toward(f.at - at)).abs() < bend && self.floor.sees(at, f.at))
-                .min_by(|a, b| turn(yaw, toward(a.at - at)).abs().total_cmp(&turn(yaw, toward(b.at - at)).abs()))
-        });
-        foe.map_or(way, |f| {
-            // Lead what walks.
-            let gap = f.at.distance(at);
-            (f.at + f.pace * (gap / 24.0) - at).normalize_or(way)
-        })
+    /// The place being looked at, no farther than so far, and how high it is. Whatever stands
+    /// within `bend` of the line, all round, is what was meant.
+    fn aim(&self, reach: f32, bend: f32) -> (Vec2, f32) {
+        let (at, way, yaw) = (self.body.at, self.body.ahead(), self.body.yaw);
+        let climb = self.body.pitch.clamp(-1.5, 1.5).tan();
+        let fair = |f: &&Foe| f.shows() && f.solid() && f.at.distance(at) < reach && self.floor.sees(at, f.at);
+        let lead = |f: &Foe| f.pace * (f.at.distance(at) / 24.0);
+        let locked = self.body.lock.and_then(|id| self.foes.iter().find(|f| f.id == id)).filter(fair).filter(|f| turn(yaw, toward(f.at - at)).abs() < 0.6);
+        if let Some(f) = locked {
+            return (f.at + lead(f), f.tall() * 0.6);
+        }
+        let meant = self.foes.iter().filter(fair).filter_map(|f| {
+            let gap = f.at.distance(at).max(0.3);
+            let looked = EYE + climb * gap;
+            let high = looked.clamp(f.tall() * 0.12, f.tall() * 0.95);
+            let half = (f.wide() * 0.8 / gap).atan();
+            let side = turn(yaw, toward(f.at - at)).abs();
+            let off = (side - half).max(0.0).hypot(((looked - EYE) / gap).atan() - ((high - EYE) / gap).atan());
+            let to = if side < half { at + way * gap } else { f.at };
+            (off < bend).then_some((off + gap * 0.0005, to + lead(f), high))
+        }).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, to, high)) = meant {
+            return (to, high);
+        }
+        // Nobody: the floor, a wall, or as far as it goes.
+        let floor = if climb < -0.01 { EYE / -climb } else { f32::MAX };
+        let mut far = reach.min(floor);
+        let wall = (1..=(far / 0.25) as i32).map(|i| i as f32 * 0.25).find(|k| !self.floor.tile_at(at + way * *k).sees());
+        far = wall.unwrap_or(far).max(0.4);
+        (at + way * far, (EYE + climb * far).max(0.0))
     }
 
     pub fn spell_cost(&self, spell: Spell) -> f32 {
@@ -923,7 +973,7 @@ impl Game {
         self.fx.push(Fx::Rumble(0.2, 0.5, 0.1));
         match facts.work {
             Work::Bolt { harm, count, speed, blast, pierce } => {
-                let aim = self.aim(way, 26.0, 0.18);
+                let aim = self.aim(30.0, 0.06);
                 let harm = self.spell_harm(harm);
                 let missile = match facts.element {
                     Element::Fire => Missile::Coal,
@@ -935,7 +985,7 @@ impl Game {
                     for i in 0..count {
                         let turn = twin + (f32::from(i) - f32::from(count - 1) / 2.0) * 0.09;
                         let share = if twins.len() > 1 { 0.65 } else { 1.0 };
-                        let shot = self.throw(at + way * 0.6, Vec2::from_angle(turn).rotate(aim), false, missile, speed, harm * share, facts.element);
+                        let shot = self.loose(aim, turn, missile, speed, harm * share, facts.element);
                         (shot.blast, shot.pierce, shot.spell, shot.shake) = (blast, pierce, true, 1.5);
                     }
                 }
@@ -1014,9 +1064,9 @@ impl Game {
             }
             Work::Field { harm, radius, secs } => {
                 let harm = self.spell_harm(harm);
-                let aim = self.aim(way, 9.0, 0.5);
-                let near = self.near(at, 8.0).into_iter().find(|i| (self.foes[*i].at - at).normalize_or_zero().dot(aim) > 0.95);
-                let to = near.map_or(at + way * 4.0, |i| self.foes[i].at);
+                // Where one looks: at someone, or at the floor.
+                let (to, high) = self.aim(10.0, 0.12);
+                let to = if high < 0.3 || self.near(to, 0.4).iter().any(|i| self.foes[*i].shows()) { to } else { at + (to - at).clamp_length_max(5.0) * 0.95 };
                 self.fields.push(Field { id: 0, at: to, radius, harm, element: facts.element, left: secs, tick: 0.0, theirs: false, whose: self.me });
             }
             Work::Blink(reach) => {
@@ -1121,10 +1171,27 @@ impl Game {
                 return;
             }
         }
+        if thing == Use::Portal {
+            if let Some(why) = self.no_door() {
+                self.note(why);
+                return self.sound(Snd::Deny);
+            }
+            if self.away {
+                return self.wants.push(Want::Portal);
+            }
+        }
         self.save.uses[thing as usize] -= 1;
-        let (at, way) = (self.body.at, self.body.ahead());
+        let at = self.body.at;
         match thing {
-            Use::Tonic => self.heal(0.45 * (self.sum.more(Perk::Tonic) + 0.08 * f32::from(self.save.favour(1)))),
+            Use::Tonic => {
+                let share = 0.45 * self.sum.get(Perk::Sharecup) as f32 / 100.0;
+                if share > 0.0 && self.away {
+                    self.wants.push(Want::Share(share));
+                } else if share > 0.0 {
+                    self.heal_near(share);
+                }
+                self.heal(0.45 * (self.sum.more(Perk::Tonic) + 0.08 * f32::from(self.save.favour(1))));
+            }
             Use::Cordial => {
                 self.body.spirit = (self.body.spirit + self.body.max_spirit * 0.6).min(self.body.max_spirit);
                 self.sound(Snd::Ward);
@@ -1142,10 +1209,11 @@ impl Game {
                 self.sound(Snd::Bell);
                 self.go_home();
             }
+            Use::Portal => self.open_portal(),
             Use::Firepot => {
                 let harm = self.spell_harm(16.0) / self.sum.more(Perk::Lore);
-                let aim = self.aim(way, 14.0, 0.3);
-                let shot = self.throw(at + way * 0.5, aim, false, Missile::Coal, 14.0, harm, Element::Fire);
+                let aim = self.aim(14.0, 0.10);
+                let shot = self.loose(aim, 0.0, Missile::Coal, 14.0, harm, Element::Fire);
                 (shot.blast, shot.left) = (2.8, 0.9);
             }
             Use::Saltbag => {
@@ -1289,6 +1357,8 @@ impl Game {
             return;
         }
         let mut harm = harm * self.rules.harm * (1.0 - self.sum.get(Perk::Armour) as f32 / 100.0).max(0.4);
+        let vigil = if self.company().next().is_some() { self.sum.get(Perk::Vigil) } else { 0 };
+        harm *= 1.0 - (vigil + self.by_friends(Perk::Shelter)).min(35) as f32 / 100.0;
         if self.sum.has(Perk::Glass) {
             harm *= 2.0;
         }
@@ -1355,6 +1425,9 @@ impl Game {
             great = true;
         } else if open {
             harm *= 1.2;
+        }
+        if !self.others.is_empty() && foe.awake() && foe.whom != self.me {
+            harm *= self.sum.more(Perk::Flank);
         }
         if self.body.grudge == Some(foe.id) {
             harm *= self.sum.more(Perk::Grudge);

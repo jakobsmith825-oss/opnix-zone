@@ -4,11 +4,11 @@
 //! not there; nobody down here was meant to be heard. Faces look toward -z.
 
 use super::{
-    heads::{self, Cut, Look},
+    heads::{self, Beard, Cut, Look},
     flesh::{Clay, Shape, Stain, v},
     steel::{self, BONE, BRONZE, GORE, HAFT, IRON, LEATHER, ROPE, RUST, STEEL, VOID, WRAP},
 };
-use crate::data::{arms::Weapon, foes::{Body, Kind}, gear::What, story::Who};
+use crate::data::{arms::{Element, Weapon}, foes::{Body, Kind}, gear::What, looks::{Knob, Looks}, story::Who};
 use bevy::prelude::*;
 use std::{collections::HashMap, f32::consts::{FRAC_PI_2, PI, TAU}, sync::{Arc, LazyLock, Mutex}};
 
@@ -58,10 +58,10 @@ const COLD: u32 = 0x7a_a4_b0;
 const DULL: u32 = 0x8c_1c_12;
 const HOT: u32 = 0xe0_70_20;
 
-fn zed(a: f32) -> Quat {
+pub(super) fn zed(a: f32) -> Quat {
     Quat::from_rotation_z(a)
 }
-fn ex(a: f32) -> Quat {
+pub(super) fn ex(a: f32) -> Quat {
     Quat::from_rotation_x(a)
 }
 fn limb(at: Vec3, shape: Shape) -> Limb {
@@ -217,7 +217,7 @@ fn hair(s: &mut Shape, long: f32, over: f32, ink: Stain) {
 }
 
 /// A cowl, with nothing to be seen in it unless something is put there.
-fn hood(cloth: Stain, deep: f32) -> Shape {
+pub(super) fn hood(cloth: Stain, deep: f32) -> Shape {
     let s = &mut Shape::default();
     let mut c = Clay::new(0.020, 0.0022);
     c.egg(v(0.0, 0.145, 0.020), v(0.112, 0.140, 0.135), ex(0.25), cloth).ball(v(0.0, 0.235, 0.060), v(0.050, 0.055, 0.080), cloth);
@@ -226,10 +226,26 @@ fn hood(cloth: Stain, deep: f32) -> Shape {
     c.egg(v(0.0, 0.112, -0.060 - (1.0 - deep) * 0.02), v(0.080, 0.112, 0.120), ex(0.10), VOID).cut();
     c.fire(0.0115, s);
     // The hem of it, heavier than the rest.
-    let rim: Vec<_> = (0..=14).map(|i| {
-        let a = i as f32 / 14.0 * TAU * 0.80 - FRAC_PI_2 + TAU * 0.10;
-        (v(a.cos() * 0.088, 0.118 + a.sin() * 0.122, -0.098 - a.sin() * 0.022), 0.011)
-    }).collect();
+    let within = |p: Vec3, at: Vec3, r: Vec3, tip: f32| (ex(-tip) * (p - at) / r).length() < 1.0;
+    let cloth_at = |p: Vec3| {
+        let low = p.y + 0.12;
+        let wide = [(0.0, 0.205), (0.05, 0.165), (0.12, 0.110), (0.18, 0.090)].windows(2).find(|w| low >= w[0].0 && low < w[1].0).map_or(0.0, |w: &[(f32, f32)]| w[0].1 + (w[1].1 - w[0].1) * (low - w[0].0) / (w[1].0 - w[0].0));
+        within(p, v(0.0, 0.145, 0.020), v(0.112, 0.140, 0.135), 0.25) || p.x.hypot((p.z - 0.012) / 0.85) < wide
+    };
+    // Where the opening has been cut, found by feeling along it.
+    let edge = |a: f32| {
+        let mut last = v(a.cos() * 0.06, 0.112 + a.sin() * 0.08, -0.08);
+        for r in 20..75 {
+            let (x, y) = (a.cos() * r as f32 * 0.002, 0.112 + a.sin() * r as f32 * 0.002);
+            let Some(z) = (0..150).map(|k| -0.20 + k as f32 * 0.002).find(|z| cloth_at(v(x, y, *z))) else { return last };
+            last = v(x, y, z);
+            if !within(last, v(0.0, 0.112, -0.060 - (1.0 - deep) * 0.02), v(0.080, 0.112, 0.120), 0.10) {
+                return last;
+            }
+        }
+        last
+    };
+    let rim: Vec<_> = (0..=22).map(|i| (edge(i as f32 / 22.0 * TAU * 0.80 - FRAC_PI_2 + TAU * 0.10), 0.0085)).collect();
     s.tube(&rim, 5, cloth.dim(1.15));
     std::mem::take(s)
 }
@@ -477,7 +493,7 @@ fn robes(cloth: Stain, tear: f32) -> Shape {
 
 // ---- arms and legs, hung from nought -------------------------------------------------------
 
-const WRIST: Vec3 = v(0.0, -0.575, -0.130);
+pub(super) const WRIST: Vec3 = v(0.0, -0.575, -0.130);
 
 /// Four fingers and a thumb about `at`, each so long, spread or shut.
 fn hand(s: &mut Shape, at: Vec3, long: f32, skin: Stain, shut: bool, claw: Stain) {
@@ -2341,7 +2357,7 @@ pub fn person(who: Who) -> Rig {
         Who::Mae => (skins[2], Stain(0x24_2a_24, 0.42), 0.46, 0.0, 0x24_1a_16, 1.74),
         Who::Iva => (skins[3], Stain(0x40_1e_20, 0.38), 0.40, 0.20, 0x5a_34_20, 1.80),
         Who::Wren => {
-            let head = heads::head(&Look { skin: skins[2], dye: HAIR, iris: 0x3c_4a_4c, age: 0.0, jaw: 0.84, nose: 0.1, cut: Cut::Loose(0.24), beard: 0.0, seed: 4.4 });
+            let head = heads::head(&Look { skin: skins[2], dye: HAIR, iris: 0x3c_4a_4c, age: 0.0, jaw: 0.84, nose: 0.1, cut: Cut::Loose(0.24), beard: 0.0, seed: 4.4, more: heads::More::default() });
             return Rig { parts: child(skins[2], Stain(0x5a_1e_1c, 0.36), sized(&head, 0.98, Vec3::ZERO), 0.2), scale: 1.0 };
         }
     };
@@ -2368,7 +2384,7 @@ pub fn person(who: Who) -> Rig {
         _ => (0.25, 0.96, 0.8, Cut::Tied(locks), 0.0),
     };
     let iris = [0x3c_4a_4c, 0x38_26_18, 0x34_40_2c, 0x4a_40_2a][who as usize % 4];
-    let mut head = heads::head(&Look { skin, dye, iris, age, jaw, nose, cut, beard, seed: who as i32 as f32 * 1.7 + 0.3 });
+    let mut head = heads::head(&Look { skin, dye, iris, age, jaw, nose, cut, beard, seed: who as i32 as f32 * 1.7 + 0.3, more: heads::More::default() });
     match who {
         Who::Widow | Who::Sister | Who::Mae => head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018))),
         Who::Fisher | Who::Rook => {
@@ -2408,30 +2424,103 @@ pub fn person(who: Who) -> Rig {
     Rig { parts: m.parts(), scale: tall / 1.8 }
 }
 
-/// One of those who go down: a coat for the road, something buckled over it, and a scarf
-/// to be known by in the dark. `seat` says which of the four.
-pub fn delver(seat: u8, weapon: Option<Weapon>, off: Option<What>, lit: bool) -> Rig {
-    let n = usize::from(seat) % 4;
-    let skin = [Stain(0x86_66_50, 0.30), Stain(0x5c_40_30, 0.32), Stain(0x90_74_60, 0.32), Stain(0x74_5a_48, 0.30)][n].dim(0.72);
-    let cloth = [Stain(0x38_30_2a, 0.44), Stain(0x28_32_38, 0.42), Stain(0x2e_34_26, 0.46), Stain(0x3a_28_30, 0.42)][n].dim(0.85);
+/// What about a delver changes how they are drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Outfit {
+    pub seat: u8,
+    pub looks: Looks,
+    pub weapon: Option<(Weapon, Element)>,
+    pub off: Option<(What, Element)>,
+    pub lit: bool,
+    pub worn: [super::garb::On; 5],
+}
+
+impl Outfit {
+    pub fn of(save: &crate::sim::save::Save, seat: u8) -> Self {
+        let weapon = save.arm().and_then(|t| if let What::Arm(w) = t.what { Some((w, t.element())) } else { None });
+        let worn = save.worn.map(|id| id.and_then(|id| save.thing(id)).map(|t| (t.tier, t.named)));
+        // Those who chose nothing are told apart by where they sit.
+        Self { seat: if save.looks.made { 0 } else { seat }, looks: save.looks, weapon, off: save.other().map(|t| (t.what, t.element())), lit: save.lamp && save.oil > 0.0, worn }
+    }
+}
+
+/// How a face is to be sculpted, by what was chosen in the mirror.
+fn chosen_face(l: &Looks, covered: bool) -> Look {
+    let m = |k| l.much(k);
+    let ink = |k| Stain(l.ink(k), 0.3);
+    let long = f32::from(l.get(Knob::Long)) / 10.0;
+    let cut = match l.get(Knob::Cut) {
+        0 => Cut::Bald,
+        1 => Cut::Cropped,
+        2 => Cut::Loose(0.012 + long * 0.045),
+        3 => Cut::Loose(0.060 + long * 0.090),
+        4 => Cut::Loose(0.150 + long * 0.200),
+        5 => Cut::Tied(0.060 + long * 0.260),
+        6 => Cut::Top(0.040 + long * 0.160),
+        7 => Cut::Braid(0.120 + long * 0.320),
+        8 => Cut::Braids(0.100 + long * 0.220),
+        9 => Cut::Crest(0.030 + long * 0.090),
+        10 => Cut::Swept(0.040 + long * 0.120),
+        _ => Cut::Curls(0.040 + long * 0.180),
+    };
+    // Nothing comes through the top of a helmet.
+    let cut = match cut {
+        Cut::Top(n) if covered => Cut::Tied(n),
+        Cut::Crest(_) if covered => Cut::Cropped,
+        c => c,
+    };
+    let (beard, kind) = match l.get(Knob::Beard) {
+        0 => (0.0, Beard::Grown),
+        1 => (0.01, Beard::Stubble),
+        2 => (0.024, Beard::Grown),
+        3 => (0.070, Beard::Grown),
+        4 => (0.165, Beard::Grown),
+        5 => (0.02, Beard::Lip),
+        6 => (0.050, Beard::Chin),
+        _ => (0.060, Beard::Braided),
+    };
+    let covers = l.get(Knob::Patch);
+    let ring = l.get(Knob::Ring);
+    Look {
+        skin: Stain(l.ink(Knob::Skin), 0.30).dim(0.76), dye: ink(Knob::Dye).dim(0.85), iris: l.ink(Knob::Iris), age: (0.5 + m(Knob::Age) * 0.5).powf(1.35) * 0.95, jaw: 1.0 + 0.17 * m(Knob::Jaw), nose: 0.9 + 0.75 * m(Knob::Nose), cut, beard,
+        // Whatever is not chosen follows from what is, so that it stays as it is.
+        seed: f32::from(l.get(Knob::Cut)) * 1.7 + 0.9,
+        more: heads::More {
+            wide: m(Knob::Wide), chin: m(Knob::Chin), cheek: m(Knob::Cheek), nose_wide: m(Knob::NoseWide), lips: m(Knob::Lips), mouth: m(Knob::Mouth), ears: m(Knob::Ears), eye_big: m(Knob::EyeBig), apart: m(Knob::EyeApart), open: m(Knob::EyeOpen), sunk: m(Knob::Sunken),
+            brow: m(Knob::Brow), thick: m(Knob::Thick), scar: l.get(Knob::Scar), paint: (l.get(Knob::Paint) > 0).then(|| (l.get(Knob::Paint), l.ink(Knob::PaintInk))), patch: [0.0, -1.0, 1.0][usize::from(covers)], rings: [ring & 1 != 0, ring & 2 != 0],
+            beard: kind, beard_dye: Some(ink(Knob::BeardDye).dim(0.85)),
+        },
+    }
+}
+
+/// One of those who go down: a coat for the road, whatever they have found since over it, and
+/// a scarf to be known by in the dark.
+pub fn delver(fit: &Outfit) -> Rig {
+    use super::garb;
+    let l = if fit.looks.made { fit.looks } else { Looks::of_seat(fit.seat) };
+    let [_, coat_on, cap_on, gloves_on, boots_on] = fit.worn;
+    let hooded = l.get(Knob::Hood) == 1 && cap_on.is_none();
+    let mut face = chosen_face(&l, garb::covers(cap_on));
+    let skin = face.skin;
+    let cloth = Stain(l.ink(Knob::Cloth), 0.42).dim(0.88);
     // Seen by its owner's friends long before the rest of them is.
-    let mark = [Stain(0x8a_5a_1c, 0.5), Stain(0x2c_66_78, 0.5), Stain(0x5c_70_2c, 0.5), Stain(0x86_2c_30, 0.5)][n];
-    let (cut, beard, jaw, nose) = [(Cut::Loose(0.09), 0.02, 1.04, 1.0), (Cut::Tied(0.16), 0.0, 0.92, 0.8), (Cut::Under, 0.03, 1.08, 1.2), (Cut::Cropped, 0.0, 0.96, 0.9)][n];
-    let dye = Stain([0x24_18_10, 0x14_10_10, 0x3a_2a_1c, 0x4a_22_14][n], 0.3).dim(0.8);
-    let mut head = heads::head(&Look { skin, dye, iris: [0x3c_4a_4c, 0x38_26_18, 0x34_40_2c, 0x4a_40_2a][n], age: [0.35, 0.2, 0.5, 0.25][n], jaw, nose, cut, beard, seed: f32::from(seat) * 2.3 + 0.9 });
-    if n == 2 {
+    let mark = Stain(l.ink(Knob::Scarf), 0.40);
+    if hooded && face.cut != Cut::Bald {
+        face.cut = Cut::Under;
+    }
+    let mut head = heads::head(&face);
+    if hooded {
         head = over(hood(cloth, 0.6), &sized(&head, 0.95, v(0.0, 0.0, -0.018)));
     }
-    let mut trunk = coat(cloth, [0.52, 0.60, 0.46, 0.40][n], 0.35, 0.02);
-    // A breastplate somebody else left behind.
-    let mut c = Clay::new(0.012, 0.0035);
-    c.lathe(v(0.0, 1.13, -0.008), &[(0.0, 0.148), (0.07, 0.166), (0.18, 0.196), (0.25, 0.186), (0.29, 0.150)], 0.80, IRON.dim(0.8));
-    c.bone(v(0.0, 1.38, -0.140), v(0.0, 1.15, -0.128), 0.010, 0.014, IRON.dim(0.9));
-    c.slab(v(-0.05, 1.29, -0.16), v(0.040, 0.004, 0.05), 0.002, zed(0.8), VOID).cut();
-    c.fire(0.013, &mut trunk);
-    for x in [-1.0f32, 1.0] {
-        trunk.tube(&[(v(x * 0.115, 1.385, -0.115), 0.013), (v(x * 0.125, 1.455, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
+    head = garb::cap(head, cap_on);
+    let mut trunk = coat(cloth, 0.52, 0.35, 0.02);
+    if coat_on.is_none() {
+        // Straps, for want of anything better.
+        for x in [-1.0f32, 1.0] {
+            trunk.tube(&[(v(x * 0.115, 1.080, -0.128), 0.012), (v(x * 0.105, 1.300, -0.148), 0.013), (v(x * 0.125, 1.450, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
+        }
     }
+    garb::coat(&mut trunk, coat_on);
     for (y, w, tip) in [(1.470f32, 0.088f32, 0.014f32), (1.500, 0.079, -0.012), (1.526, 0.070, 0.008)] {
         let coil: Vec<_> = (0..=14).map(|i| {
             let a = i as f32 / 14.0 * TAU;
@@ -2447,23 +2536,36 @@ pub fn delver(seat: u8, weapon: Option<Weapon>, off: Option<What>, lit: bool) ->
     c.slab(v(0.0, 1.27, 0.212), v(0.126, 0.052, 0.070), 0.022, Quat::IDENTITY, LEATHER.dim(0.65));
     c.fire(0.013, &mut trunk);
     trunk.tube(&[(v(-0.17, 1.345, 0.19), 0.045), (v(0.0, 1.352, 0.20), 0.048), (v(0.17, 1.345, 0.19), 0.045)], 8, WRAP.dim(0.8));
-    let mut m = Man::new(trunk, head, arm(skin, Some(cloth.dim(0.9)), 1.02, 0.05, true), leg(skin, Some(ASH), 1.02)).lean(0.02).wide(0.215);
-    if let Some(w) = weapon {
-        m = m.arm(w);
+    let (broad, stout) = (l.much(Knob::Broad), l.much(Knob::Stout));
+    let trunk = trunk.moved(Transform::from_scale(v(1.0 + 0.08 * broad + 0.07 * stout, 1.0, 1.0 + 0.03 * broad + 0.15 * stout)));
+    let thick = 1.02 + 0.07 * broad + 0.12 * stout;
+    let mut limb = arm(skin, Some(cloth.dim(0.9)), thick, 0.05, true);
+    garb::glove(&mut limb, gloves_on);
+    let mut walks = leg(skin, Some(ASH), thick);
+    garb::boot(&mut walks, boots_on);
+    let mut m = Man::new(trunk, head, limb, walks).lean(0.02).wide(0.215 + 0.020 * broad + 0.010 * stout);
+    let armed = |w: Weapon, e: Element| { let mut s = steel::weapon(w); garb::touched(&mut s, e); s };
+    if let Some((w, e)) = fit.weapon {
+        give(&mut m.arms[1], &armed(w, e), -0.35);
     }
-    if let Some(off) = off {
+    if let Some((off, e)) = fit.off {
         match off {
-            What::Arm(w) => give(&mut m.arms[0], &steel::weapon(w), -0.35),
-            What::Held(h) if !h.is_shield() => give(&mut m.arms[0], &steel::held(h), 0.0),
-            What::Held(h) => m = m.shield_like(&steel::held(h)),
+            What::Arm(w) => give(&mut m.arms[0], &armed(w, e), -0.35),
+            What::Held(h) => {
+                let mut held = steel::held(h);
+                if !matches!(h, crate::data::gear::Held::Torch) {
+                    garb::touched(&mut held, e);
+                }
+                if h.is_shield() { m = m.shield_like(&held) } else { give(&mut m.arms[0], &held, 0.0) }
+            }
             _ => m = m.shield_like(&steel::shield()),
         }
         // Both hands are spoken for, so it swings at the belt.
-        m.trunk.join(&steel::hand_lamp(lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));
+        m.trunk.join(&steel::hand_lamp(fit.lit).moved(Transform::from_scale(Vec3::splat(0.75))), Transform::from_xyz(-0.200, 0.93, -0.05));
     } else {
-        give(&mut m.arms[0], &steel::hand_lamp(lit), 0.0);
+        give(&mut m.arms[0], &steel::hand_lamp(fit.lit), 0.0);
     }
-    Rig { parts: m.parts(), scale: [1.80, 1.74, 1.84, 1.70][n] / 1.8 }
+    Rig { parts: m.parts(), scale: (1.80 + 0.12 * l.much(Knob::Tall)) / 1.8 }
 }
 
 /// Everyone sculpted so far. Shaping takes a moment each, so it is begun early, out of the way.

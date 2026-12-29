@@ -75,10 +75,22 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         f.doors = vec![("ROWAN".into(), 2, String::new())];
         f.word = "KNOCKING...".into();
         f.page = match what.as_str() {
+            "HELP" => super::FrontPage::Help,
             "FRIENDS" => super::FrontPage::Friends,
             "DOOR" => super::FrontPage::Door,
             "KNOCK" => super::FrontPage::Knocking,
             "SHUT" => super::FrontPage::Shut,
+            "SLOTS" => {
+                f.slots[0] = Some(veteran(6));
+                super::FrontPage::Slots
+            }
+            w if w.starts_with("LOOKS") => {
+                // `front:0:LOOKS/PART/SEED`: a face made by chance, or the first of the four.
+                let mut n = w.split('/').skip(1).filter_map(|n| n.parse::<u64>().ok());
+                f.part = n.next().unwrap_or(0) as usize;
+                f.looks = n.next().map_or(crate::data::looks::Looks::of_seat(0), |s| crate::data::looks::Looks::anybody(&mut oz_core::rng::Rng::new(s)));
+                super::FrontPage::Looks
+            }
             _ => super::FrontPage::Title,
         };
         return;
@@ -95,6 +107,16 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
             save.wear(id);
         }
         // `HUSH_OFF`: what the other hand holds: a weapon, a shield, or nothing.
+        // `HUSH_ON=tier`: dressed in that from head to foot. `HUSH_DOES=trait`: what the weapon has on it.
+        if let Some(tier) = std::env::var("HUSH_ON").ok().and_then(|t| t.parse().ok()) {
+            for slot in [Slot::Coat, Slot::Cap, Slot::Gloves, Slot::Boots] {
+                let id = save.gain(What::Worn(slot), tier, Vec::new(), None);
+                save.wear(id);
+            }
+        }
+        if let Some(t) = std::env::var("HUSH_DOES").ok().and_then(|t| t.parse().ok()) && let Some(id) = save.hands[usize::from(save.hand)] && let Some(arm) = save.pack.iter_mut().find(|t| t.id == id) {
+            arm.traits = vec![crate::data::gear::Trait(t)];
+        }
         if let Ok(off) = std::env::var("HUSH_OFF").map(|o| o.to_uppercase()) {
             let what = Weapon::ALL.into_iter().find(|w| w.facts().name.replace(' ', "") == off).map(What::Arm)
                 .or_else(|| crate::data::gear::Held::ALL.into_iter().find(|h| h.name().replace(' ', "") == off).map(What::Held));
@@ -187,6 +209,14 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
         (eye.yaw, eye.pitch) = look;
     }
     if name == "friends" && let Some(g) = &mut play.game {
+        // `RUN`: across the view, one behind another, and round again.
+        let (here, way) = (g.body.at, g.body.ahead());
+        for (i, o) in g.others.iter_mut().enumerate().filter(|_| what == "RUN") {
+            let side = way.perp() * -1.0;
+            let long = (s.t * 6.7 + i as f32 * 2.25) % 6.75 - 3.4;
+            o.body.at = here + way * 3.6 + side * long;
+            (o.body.yaw, o.body.pace) = (crate::sim::map::toward(side), side * 6.7);
+        }
         // Each at a different place in what they do.
         for (i, o) in g.others.iter_mut().enumerate().filter(|_| what == "FIGHT") {
             let t = (s.t * 0.6 + i as f32 * 0.33) % 1.2;
@@ -249,6 +279,29 @@ fn pose(g: &mut Game, name: &str, what: &str) {
         g.body.unseen = 99.0;
     }
     match name {
+        "worn" => g.open(tab(Tab::Worn)),
+        "supplies" => g.open(tab(Tab::Supplies)),
+        "mirror" => g.open(Page::Mirror(what.parse().unwrap_or(0))),
+        "left" => {
+            // Things put down: `left:4`.
+            place(g);
+            g.foes.clear();
+            let ids: Vec<u32> = g.save.pack.iter().filter(|t| !g.save.is_on(t.id)).map(|t| t.id).take(5).collect();
+            let yaw = g.body.yaw;
+            let at = g.body.at;
+            for (i, id) in ids.into_iter().enumerate() {
+                (g.body.at, g.body.yaw) = (at + ahead(yaw) * 1.3, yaw + (i as f32 - 2.0) * 0.5);
+                g.put_down(id);
+            }
+            (g.body.at, g.body.yaw) = (at, yaw);
+        }
+        "door" => g.open_portal(),
+        "rope" => {
+            g.body.yaw = 0.0;
+            g.foes.clear();
+            g.climb();
+            g.open(Page::Rope);
+        }
         "tree" => g.open(tab(Tab::Skills)),
         "arms" => g.open(tab(Tab::Arms)),
         "charms" => g.open(tab(Tab::Charms)),
@@ -265,7 +318,22 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             let mut save = veteran(3);
             save.name = "TOBIAS".into();
             g.join(save);
-            g.open(Page::Party);
+            // `party:3:WHO` looks at a friend, `party:3:WORDS` says something, `party:3:HURT` has one who needs help.
+            match what {
+                "WORDS" => g.open(Page::Words),
+                "HURT" => {
+                    let (at, yaw) = (g.body.at, g.body.yaw);
+                    g.foes.clear();
+                    g.others[0].body.at = at + ahead(yaw) * 1.8;
+                    g.others[0].body.life *= 0.2;
+                    g.others[0].body.yaw = yaw + 2.6;
+                    g.save.stock(crate::data::gear::Use::Tonic, 2);
+                }
+                _ => g.open(Page::Party),
+            }
+            if what == "WHO" && let Some(open) = g.pages.last_mut() {
+                open.at = 6;
+            }
         }
         "lord" => {
             // At the guardian's door, looking in.

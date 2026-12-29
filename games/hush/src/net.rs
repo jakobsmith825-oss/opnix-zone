@@ -16,7 +16,13 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 /// Both sides must have been built from rules that say the same things.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
+/// Seconds without a word before a line is called quiet. Something is said four times in each.
+const QUIET: f32 = 1.5;
+/// And before it is given up: by the host, who then has an empty seat, and by a guest, who
+/// then knocks again.
+const GONE: f32 = 12.0;
+const DEAD: f32 = 8.0;
 /// How this game is known among the others that answer on a home network.
 const GAME: &str = "HUSH";
 
@@ -92,6 +98,15 @@ impl Door {
         }
     }
 
+    /// The seat of the same delver, when the line it was on has gone silent: they fell off, and
+    /// are at the door again before anyone noticed.
+    fn ghost(&self, game: &Game, save: &Save) -> Option<PeerId> {
+        self.seats.iter().find(|(peer, id)| {
+            let same = game.others.iter().any(|o| o.id == *id && o.save.name == save.name && o.save.seed == save.seed);
+            same && self.lobby.host.silent_for(*peer).is_none_or(|t| t.as_secs_f32() > QUIET)
+        }).map(|(peer, _)| *peer)
+    }
+
     /// Hears what came. Once a frame, before any steps.
     pub fn poll(&mut self, game: &mut Game) {
         for event in self.lobby.poll() {
@@ -106,7 +121,13 @@ impl Door {
                     } else {
                         match bincode::deserialize::<Save>(&save).ok().filter(Save::is_whole) {
                             None => Err("THEIR BOOK COULD NOT READ YOUR DELVER."),
-                            Some(save) => self.hosting.welcome(game, save).ok_or("THERE IS NO ROOM. FOUR IS ALL THE STAIR WILL TAKE."),
+                            Some(save) => {
+                                if let Some(old) = self.ghost(game, &save) {
+                                    self.stand(game, old);
+                                    self.lobby.host.kick(old);
+                                }
+                                self.hosting.welcome(game, save).ok_or("THERE IS NO ROOM. FOUR IS ALL THE STAIR WILL TAKE.")
+                            }
                         }
                     };
                     match said {
@@ -127,6 +148,13 @@ impl Door {
                 }
             }
         }
+        let silent = |peer: &PeerId| self.lobby.host.silent_for(*peer).map_or(f32::MAX, |t| t.as_secs_f32());
+        let gone: Vec<PeerId> = self.seats.iter().map(|(peer, _)| *peer).filter(|p| silent(p) > GONE).collect();
+        for peer in gone {
+            self.stand(game, peer);
+            self.lobby.host.kick(peer);
+        }
+        game.hushed = self.seats.iter().filter(|(peer, _)| self.lobby.host.silent_for(*peer).is_some_and(|t| t.as_secs_f32() > QUIET)).map(|(_, id)| *id).collect();
         let lobby = &mut self.lobby;
         self.leaving.retain(|(peer, since)| {
             let go = since.elapsed().as_secs_f32() > 1.0;
@@ -176,13 +204,15 @@ pub struct Visit {
     pub host: String,
     asked: bool,
     shut: Option<String>,
+    /// The line went dead, which is not the same as being shown out.
+    lost: bool,
     born: Instant,
 }
 
 impl Visit {
     /// `target` is a code, an invite, or an address.
     pub fn knock(target: &str, save: Save, boards: Boards) -> std::io::Result<Self> {
-        Ok(Self { attempt: Attempt::join(target, boards)?, save, guest: None, host: String::new(), asked: false, shut: None, born: Instant::now() })
+        Ok(Self { attempt: Attempt::join(target, boards)?, save, guest: None, host: String::new(), asked: false, shut: None, lost: false, born: Instant::now() })
     }
 
     /// What to send back to whoever sent the invite.
@@ -195,6 +225,11 @@ impl Visit {
     /// Seconds since anything was heard.
     pub fn silence(&self) -> f32 {
         self.attempt.client.silent_for().as_secs_f32()
+    }
+
+    /// Whether it is worth knocking again at once.
+    pub fn is_lost(&self) -> bool {
+        self.lost
     }
 
     /// Hears what came. Gives the game to play in once they are let in.
@@ -216,10 +251,16 @@ impl Visit {
                 }
                 ClientEvent::Disconnected => {
                     if self.shut.is_none() {
+                        // Someone who leaves says so. A line that fails goes quiet first.
+                        self.lost = self.guest.is_some() && self.silence() > QUIET;
                         self.shut = Some(if self.guest.is_some() { format!("{}'S LAMP WENT OUT. WHAT YOU FOUND IS STILL YOURS.", self.host) } else { "NOBODY CAME TO THE DOOR.".into() });
                     }
                 }
             }
+        }
+        if self.asked && self.shut.is_none() && self.silence() > DEAD {
+            self.lost = self.guest.is_some();
+            self.shut = Some(if self.lost { format!("NOTHING MORE IS HEARD FROM {}. WHAT YOU FOUND IS STILL YOURS.", self.host) } else { "NOBODY CAME TO THE DOOR.".into() });
         }
         if let Some(why) = &self.shut {
             return (Knock::Shut(why.clone()), game);
@@ -244,6 +285,7 @@ impl Visit {
     }
 
     pub fn step(&mut self, game: &mut Game, input: &Input) {
+        game.hushed = if self.silence() > QUIET { vec![0] } else { Vec::new() };
         let Some(guest) = &mut self.guest else { return };
         guest.step(game, input, self.born.elapsed().as_secs_f64());
         for (up, latest) in guest.said() {

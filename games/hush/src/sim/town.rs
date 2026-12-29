@@ -80,7 +80,7 @@ pub fn people(save: &Save) -> Vec<(Who, bool)> {
 }
 
 pub fn build(save: &Save) -> Floor {
-    let mut floor = Floor { number: 0, region: 0, w: W, h: H, tiles: vec![Tile::Floor; (W * H) as usize], props: Vec::new(), foes: Vec::new(), start: cell(31, 22), start_yaw: 0.0, hall: None };
+    let mut floor = Floor { number: 0, region: 0, w: W, h: H, tiles: vec![Tile::Floor; (W * H) as usize], props: Vec::new(), foes: Vec::new(), start: cell(31, 22), start_yaw: 0.0, hall: None, left: Vec::new() };
     let mut fill = |x: i32, y: i32, w: i32, h: i32, tile: Tile| {
         for j in y..y + h {
             for i in x..x + w {

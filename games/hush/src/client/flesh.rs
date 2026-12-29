@@ -138,6 +138,39 @@ impl Shape {
         self.lit.at.iter().fold(0.0, |r: f32, p| r.max(-p[2]))
     }
 
+    /// Every corner of it and which way that faces.
+    pub fn corners(&self) -> Vec<(Vec3, Vec3)> {
+        self.lit.at.iter().zip(&self.lit.normal).map(|(p, n)| (Vec3::from(*p), Vec3::from(*n))).collect()
+    }
+
+    /// Colours it over: `f` is given where, which way that faces, and how much of a colour is
+    /// to go on it and which.
+    pub fn paint(&mut self, mut f: impl FnMut(Vec3, Vec3) -> (Stain, f32)) {
+        for ((p, n), c) in self.lit.at.iter().zip(&self.lit.normal).zip(&mut self.lit.color) {
+            let (stain, k) = f(Vec3::from(*p), Vec3::from(*n));
+            if k > 0.0 {
+                let was = Vec3::new(c[0], c[1], c[2]);
+                let to = was.lerp(worn(stain, Vec3::from(*p), 1.0), k.min(1.0));
+                *c = [to.x, to.y, to.z, 1.0];
+            }
+        }
+    }
+
+    /// The same, giving light instead of taking it.
+    pub fn alight(&self, hex: u32) -> Shape {
+        let mut s = Shape { glow: self.lit.clone(), ..Shape::default() };
+        let c = Stain(hex, 0.0).linear();
+        s.glow.color.iter_mut().for_each(|k| *k = [c.x, c.y, c.z, 1.0]);
+        s
+    }
+
+    /// The nearest place to the front of a face, `x` across and `y` up.
+    pub fn front(&self, x: f32, y: f32) -> Vec3 {
+        let near = |p: &[f32; 3]| (p[0] - x).powi(2) + (p[1] - y).powi(2);
+        let z = self.lit.at.iter().filter(|p| p[2] < 0.0 && near(p) < 0.006f32.powi(2)).map(|p| p[2]).fold(0.0, f32::min);
+        v(x, y, z)
+    }
+
     /// How many triangles there are to it.
     #[cfg(test)]
     pub fn many(&self) -> usize {

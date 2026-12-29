@@ -323,13 +323,13 @@ fn upright_pose(p: &mut Pose, foe: &Foe, how: Gait, m: &Mind, swing: f32, pace: 
         Gait::Stride => (0.10, 0.70),
     };
     stride(p, a, swing * pace.max(0.02), knee * pace + run * 0.35, crouch + run * 0.10);
-    p.set(HIPS, 0.0, sin * 0.13 * pace, cos * 0.055 * pace);
-    p.set(WAIST, -0.05 - 0.10 * pace - run * 0.14, -sin * 0.10 * pace, -cos * 0.045 * pace);
-    p.set(CHEST, -0.05 + breath * 0.025 - run * 0.08, -sin * 0.17 * pace, -cos * 0.03 * pace);
+    p.set(HIPS, 0.0, -sin * 0.13 * pace, cos * 0.055 * pace);
+    p.set(WAIST, -0.05 - 0.10 * pace - run * 0.14, sin * 0.10 * pace, -cos * 0.045 * pace);
+    p.set(CHEST, -0.05 + breath * 0.025 - run * 0.08, sin * 0.17 * pace, -cos * 0.03 * pace);
     p.set(NECK, 0.04 + run * 0.10, 0.0, 0.0);
     p.set(HEAD, 0.06 + breath * 0.02, (now * 0.6).sin() * 0.22, (now * 0.43).sin() * 0.06);
     // Arms go with the other leg.
-    let (la, ra) = (sin * 0.42 * pace, -sin * 0.30 * pace);
+    let (la, ra) = (-sin * (0.42 + run * 0.25) * pace, sin * (0.30 + run * 0.25) * pace);
     p.arm(0, 0.06 + la + breath * 0.03, 0.0, -0.10, 0.30 + la.max(0.0) * 0.7 + run * 0.6, 0.10);
     p.arm(1, 0.16 + ra + breath * 0.03, 0.0, 0.10, if armed { 0.72 } else { 0.35 } + ra.max(0.0) * 0.5 + run * 0.4, 0.05);
     match how {

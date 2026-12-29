@@ -70,6 +70,8 @@ pub fn prop(prop: Prop, trim: Paint, town: bool) -> Thing {
             }
             still(s.cube(trim, [-1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [1.02, 0.95, -1.12], [0.30, 1.9, 0.30]).cube(trim, [0.0, 1.98, -1.12], [2.6, 0.24, 0.36]).cube(P::Aether, [0.0, 0.03, -0.7], [0.7, 0.02, 0.25]))
         }
+        // Whoever draws what drops draws this.
+        Prop::Left(_) | Prop::Portal => still(m),
         Prop::Aside(k) => {
             // A way down that is made of where it goes.
             let there = &crate::data::regions::REGIONS[(crate::data::regions::COUNT + usize::from(k)) % crate::data::regions::REGIONS.len()];

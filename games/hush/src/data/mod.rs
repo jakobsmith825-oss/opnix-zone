@@ -7,6 +7,8 @@ pub mod deeds;
 pub mod events;
 pub mod foes;
 pub mod gear;
+pub mod help;
+pub mod looks;
 pub mod magic;
 pub mod people;
 pub mod perks;

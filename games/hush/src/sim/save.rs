@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
@@ -108,6 +108,7 @@ pub struct Save {
     pub stocked: u32,
     /// What the town has done for them for good, by [`FAVOURS`].
     pub favours: Vec<u8>,
+    pub looks: crate::data::looks::Looks,
 }
 
 impl Save {
@@ -121,7 +122,7 @@ impl Save {
             uses: vec![0; Use::ALL.len()], ready_use: 0, spells: facts.spells.to_vec(), ready: facts.spells.to_vec(), ready_at: 0,
             seed, nights: 0, falls: 0, deepest: 0, beaten: Vec::new(), errands: Vec::new(), bells: Vec::new(), freed: Vec::new(),
             heartbell: false, knows: false, mae_spared: false, mae_met: false, ending: None, again: 0, met: Vec::new(), straw_hits: 0,
-            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(),
+            fifth_beaten: false, mire_beaten: false, felled: Vec::new(), tablets: Vec::new(), named_found: Vec::new(), second_wind: true, played: 0.0, off: [None; 2], deeds: Vec::new(), stocked: 0, favours: Vec::new(), looks: Default::default(),
         };
         for (hand, weapon) in facts.arms.into_iter().enumerate() {
             let id = save.gain(What::Arm(weapon), 0, Vec::new(), None);
@@ -133,6 +134,7 @@ impl Save {
         save.off = [Some(off); 2];
         save.uses[Use::Tonic as usize] = 3;
         save.uses[Use::Oil as usize] = 1;
+        save.uses[Use::Portal as usize] = 1;
         for thing in &mut save.pack {
             thing.fresh = false;
         }
@@ -459,7 +461,7 @@ impl Save {
         // What came after is nought: an empty hand, an empty list, a zero.
         let mut rest = rest.to_vec();
         if version < VERSION {
-            rest.extend([0; 64]);
+            rest.extend([0; 128]);
         }
         let mut save: Self = bincode::deserialize(&rest).ok()?;
         if version < 2 {
@@ -495,6 +497,26 @@ pub fn usual_life(level: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::data::arms::Weapon;
+
+    /// One saved before there was a mirror comes back whole, with looks of nobody's choosing.
+    #[test]
+    fn an_older_file_is_still_somebody() {
+        let dir = std::env::temp_dir().join(format!("hush-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut save = Save::new("OLD", 2, 3, 9);
+        save.favours = vec![1, 2, 0, 0];
+        let now = bincode::serialize(&save).unwrap();
+        let looks = bincode::serialized_size(&save.looks).unwrap() as usize;
+        let mut old = 2u32.to_le_bytes().to_vec();
+        old.extend(&now[..now.len() - looks]);
+        std::fs::write(Save::path(&dir, 0), old).unwrap();
+        assert_eq!(Save::read(&dir, 0).as_ref(), Some(&save));
+        assert!(!save.looks.made);
+        save.looks = crate::data::looks::Looks::of_seat(2);
+        save.write(&dir, 0).unwrap();
+        assert_eq!(Save::read(&dir, 0).unwrap().looks, save.looks);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_delver_survives_the_file() {

@@ -405,7 +405,7 @@ mod tests {
 
     /// Two rooms, a wall between them, and a door in it.
     fn rooms(door: Tile) -> Floor {
-        let mut f = Floor { number: 1, region: 0, w: SPAN, h: SPAN, tiles: vec![Tile::Rock; (SPAN * SPAN) as usize], props: Vec::new(), foes: Vec::new(), start: Vec2::ZERO, start_yaw: 0.0, hall: None };
+        let mut f = Floor { number: 1, region: 0, w: SPAN, h: SPAN, tiles: vec![Tile::Rock; (SPAN * SPAN) as usize], props: Vec::new(), foes: Vec::new(), start: Vec2::ZERO, start_yaw: 0.0, hall: None, left: Vec::new() };
         for y in 10..16 {
             for x in 10..21 {
                 if x != 15 {

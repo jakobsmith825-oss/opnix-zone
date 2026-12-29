@@ -5,6 +5,7 @@ pub mod build;
 pub mod far;
 pub mod foe;
 pub mod game;
+pub mod held;
 pub mod hero;
 pub mod map;
 pub mod omen;

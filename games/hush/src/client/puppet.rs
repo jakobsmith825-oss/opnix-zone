@@ -505,6 +505,32 @@ pub fn stride(p: &mut Pose, phase: f32, swing: f32, knee: f32, crouch: f32) {
     p.plant = true;
 }
 
+/// A run, by when each foot comes down: how far round, hip, knee.
+const RUN: [(f32, f32, f32); 8] = [(0.0, 0.46, 0.22), (0.12, 0.16, 0.52), (0.30, -0.46, 0.16), (0.42, -0.50, 0.95), (0.58, 0.12, 1.80), (0.74, 0.88, 1.40), (0.88, 0.76, 0.62), (1.0, 0.46, 0.22)];
+
+/// Legs at a run: driven up in front, folded behind, and both off the ground between one and the next.
+pub fn sprint(p: &mut Pose, phase: f32, k: f32) {
+    for (s, at) in [(0, phase), (1, phase + PI)] {
+        let t = ((at - PI / 2.0) / (2.0 * PI)).rem_euclid(1.0);
+        let i = RUN.windows(2).position(|w| t < w[1].0).unwrap_or(RUN.len() - 2);
+        let n = RUN.len() - 1;
+        let (a, b) = (RUN[i], RUN[i + 1]);
+        let (before, after) = (RUN[(i + n - 1) % n], RUN[(i + 2 - usize::from(i + 2 > n) * n) % RUN.len()]);
+        let u = (t - a.0) / (b.0 - a.0);
+        let curve = |w: f32, x: f32, y: f32, z: f32| 0.5 * (2.0 * x + (y - w) * u + (2.0 * w - 5.0 * x + 4.0 * y - z) * u * u + (3.0 * x - w - 3.0 * y + z) * u * u * u);
+        let (hip, knee) = (curve(before.1, a.1, b.1, after.1), curve(before.2, a.2, b.2, after.2).max(0.05));
+        let (h, n, f) = (p.turn[LEG[s]].x, -p.turn[LEG[s] + 1].x, p.turn[LEG[s] + 2].x);
+        let (hip, knee) = (h + (hip - h) * k, n + (knee - n) * k);
+        p.leg(s, hip, knee, 0.0);
+        // The toe points as it leaves, and is pulled up again before it lands.
+        let toe = if t > 0.22 && t < 0.62 { -0.55 * ((t - 0.22) / 0.40 * PI).sin() } else { 0.0 };
+        p.turn[LEG[s] + 2].x = f + ((knee - hip) * 0.55 + toe - f) * k;
+        if t > 0.31 && t < 0.50 {
+            p.shift.y = ((t - 0.31) / 0.19 * PI).sin() * 0.085 * k;
+        }
+    }
+}
+
 /// Someone of the town, at whatever they do: `near` when there is somebody to look at.
 pub fn at_rest(who: Who, now: f32, seed: f32, look: Vec2, talking: bool, asleep: bool) -> Pose {
     let mut p = Pose { fast: 6.0, firm: 0.9, ..Pose::default() };

@@ -559,3 +559,119 @@ fn a_trade_is_what_both_agreed_to_and_nothing_else() {
         t.agree();
     }
 }
+
+/// Something is put down by one and taken up by the other, forge's work and all; and the whole
+/// party goes up, comes down again, and stands where it stood.
+#[test]
+fn things_lie_where_they_are_put_and_a_place_is_kept_for_everyone() {
+    use hush::data::gear::{Slot, Trait, What};
+    for wire in [GOOD, BAD] {
+        let mut t = Table::new(wire, 3);
+        let still = Input::default();
+        let act = Input { act: true, ..still };
+        t.wait(4.0);
+        t.host.foes.iter_mut().for_each(|f| f.at += Vec2::splat(0.0));
+        t.host.foes.retain(|f| f.at.distance(t.host.body.at) > 25.0);
+        t.wait(2.0);
+        // The guest puts a cap down.
+        let id = t.game.save.gain(What::Worn(Slot::Cap), 3, vec![Trait(12)], None);
+        t.game.save.pack.iter_mut().find(|t| t.id == id).unwrap().plus = 2;
+        let (mine, theirs) = (t.game.save.pack.len(), t.host.save.pack.len());
+        assert!(t.game.put_down(id));
+        assert!(!t.game.put_down(t.game.save.hands[0].unwrap()), "what is in the hand stays there");
+        t.wait(2.0);
+        assert_eq!(t.game.save.pack.len(), mine - 1);
+        assert_eq!((t.host.floor.left.len(), t.game.floor.left.len()), (1, 1));
+        let (_, at) = find(&t.host, |p| matches!(p, Prop::Left(_)));
+        assert_eq!(find(&t.game, |p| matches!(p, Prop::Left(_))).1, at);
+        // The host takes it up.
+        t.host.body.at = at + Vec2::new(0.0, 0.5);
+        t.host.body.yaw = toward(Vec2::new(0.0, -1.0));
+        t.step(&Input { yaw: t.host.body.yaw, ..act }, &still);
+        t.wait(2.0);
+        assert_eq!(t.host.save.pack.len(), theirs + 1);
+        let got = t.host.save.pack.last().unwrap();
+        assert_eq!((got.what, got.tier, got.plus, got.traits.len()), (What::Worn(Slot::Cap), 3, 2, 1));
+        assert!(t.host.floor.props.iter().all(|p| !matches!(p.prop, Prop::Left(_)) || p.used));
+
+        // Up, asked for by the guest, and down again.
+        t.wait(3.0);
+        let floor = t.host.floor.clone();
+        let (foes, seen) = (t.host.foes.len(), t.host.seen.iter().filter(|s| **s).count());
+        let (host, guest) = (t.host.body.at, t.game.body.at);
+        assert_eq!(t.game.stays(), None);
+        t.game.climb();
+        t.wait(4.0);
+        assert!(t.host.in_town() && t.game.in_town());
+        assert_eq!((t.host.kept, t.game.kept), (Some(3), Some(3)));
+        t.game.pages.clear();
+        t.host.sleep();
+        // Whatever is put down in the town is still there after.
+        let id = t.host.save.gain(What::Charm(4), 0, Vec::new(), None);
+        t.host.put_down(id);
+        let well = find(&t.host, |p| p == Prop::Well).1;
+        t.host.body.at = well + Vec2::new(0.0, 1.6);
+        t.host.pages.clear();
+        t.game.body.at = well + Vec2::new(1.2, 1.6);
+        t.wait(2.0);
+        t.host.go_back();
+        t.wait(4.0);
+        assert_eq!((t.host.floor.number, t.game.floor.number), (3, 3));
+        assert!(t.host.floor.tiles == floor.tiles && t.host.floor.props == floor.props && t.game.floor.props == floor.props, "it is the same floor");
+        assert_eq!(t.host.foes.len(), foes);
+        assert!(t.host.seen.iter().filter(|s| **s).count() >= seen);
+        assert!(t.host.body.at.distance(host) < 0.5 && t.game.body.at.distance(guest) < 1.0, "{} {}", t.host.body.at.distance(host), t.game.body.at.distance(guest));
+        assert_eq!((t.host.kept, t.game.kept), (None, None));
+        assert!(t.host.foes.iter().filter(|f| f.alive()).all(|f| f.at.distance(t.host.body.at) > 4.0));
+        t.host.go_home();
+        t.wait(2.0);
+        assert!(t.host.floor.props.iter().any(|p| matches!(p.prop, Prop::Left(_)) && !p.used));
+        // Going somewhere else lets go of it.
+        t.host.enter(1);
+        assert_eq!(t.host.kept, None);
+    }
+}
+
+#[test]
+fn a_door_in_the_air_is_for_everyone_up_and_back() {
+    use hush::data::gear::Use;
+    for wire in [GOOD, BAD] {
+        let mut t = Table::new(wire, 3);
+        let still = Input::default();
+        t.wait(4.0);
+        t.host.foes.retain(|f| f.at.distance(t.host.body.at) > 25.0);
+        t.wait(1.0);
+        t.game.save.uses[Use::Portal as usize] = 0;
+        t.game.save.stock(Use::Portal, 2);
+        t.wait(2.0);
+        t.game.swallow(Use::Portal);
+        t.wait(3.0);
+        assert_eq!(t.game.save.count(Use::Portal), 1, "one was read");
+        let (_, at) = find(&t.host, |p| p == Prop::Portal);
+        assert_eq!(find(&t.game, |p| p == Prop::Portal).1, at);
+        // There is one: another would be wasted.
+        t.game.swallow(Use::Portal);
+        t.wait(2.0);
+        assert_eq!(t.game.save.count(Use::Portal), 1);
+        // The host steps through what the guest opened.
+        t.host.body.at = at + Vec2::new(0.0, 0.7);
+        t.host.body.yaw = toward(Vec2::new(0.0, -1.0));
+        let host = t.host.body.at;
+        t.step(&Input { yaw: t.host.body.yaw, act: true, ..still }, &still);
+        t.wait(4.0);
+        assert!(t.host.in_town() && t.game.in_town(), "{} {}", t.host.floor.number, t.game.floor.number);
+        t.host.pages.clear();
+        t.game.pages.clear();
+        let (_, there) = find(&t.game, |p| p == Prop::Portal);
+        // And the guest goes back down by it, with everyone.
+        t.host.body.at = there + Vec2::new(0.8, 0.8);
+        t.game.body.at = there + Vec2::new(0.0, 0.7);
+        t.game.body.yaw = toward(Vec2::new(0.0, -1.0));
+        t.wait(1.0);
+        t.step(&still, &Input { yaw: toward(Vec2::new(0.0, -1.0)), act: true, ..still });
+        t.wait(4.0);
+        assert_eq!((t.host.floor.number, t.game.floor.number), (3, 3));
+        assert!(t.host.body.at.distance(host) < 1.0);
+        assert!(t.game.floor.find(|p| p == Prop::Portal).is_none(), "it shut behind them");
+    }
+}

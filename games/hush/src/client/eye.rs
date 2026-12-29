@@ -5,13 +5,14 @@ use super::{
     Play,
     actors::{Bits, rgb},
     flesh::Shape,
+    garb,
     steel,
     options::{Options, Set},
     scene::v3,
 };
 use crate::{
     data::{
-        arms::{Path, Weapon},
+        arms::{Element, Path, Weapon},
         gear::What,
         magic::Work,
         regions::{Layout, REGIONS},
@@ -41,6 +42,10 @@ pub struct Eye {
     before: Vec2,
     after: Vec2,
     walked: f32,
+    /// How far it is to a wall ahead, up to a little way.
+    gap: f32,
+    /// How far into a run the hands are.
+    run: f32,
     lean: f32,
     shake: f32,
     knock: Vec2,
@@ -59,7 +64,9 @@ pub struct Eye {
     low: f32,
     punch: f32,
     sway: Vec2,
-    held: Option<(Weapon, Option<What>, bool)>,
+    held: Option<super::beings::Outfit>,
+    /// How much of what a weapon does is owed to the air about it.
+    shed: f32,
     hand: Option<Pose>,
     left: Option<Pose>,
     last_t: f32,
@@ -403,6 +410,8 @@ pub fn see(
     if matches!(b.now, Do::Stand | Do::Strike { .. } | Do::Cast { .. }) && !game.paused() {
         eye.walked += speed * dt;
     }
+    let running = speed > crate::sim::hero::WALK * 1.15 && matches!(b.now, Do::Stand) && !b.blocking;
+    eye.run += (f32::from(u8::from(running)) - eye.run) * (1.0 - (-9.0 * dt).exp());
     let gait = (speed / 5.0).min(1.3) * o.part(Set::Bob);
     let step = eye.walked * 1.9;
     let bob = Vec3::new((step).sin() * 0.022, (step * 2.0).cos().abs() * 0.034 - 0.017, 0.0) * gait;
@@ -465,10 +474,14 @@ pub fn see(
     let lit = game.save.lamp && game.save.oil > 0.0;
     let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0) - eye.gloom * (0.15 + 0.3 * n(23.0).max(0.0));
     let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
+    // Right against a wall there is not much for it to do.
+    let gap = (1..10).map(|i| i as f32 * 0.3).find(|k| !floor.tile_at(at + ahead(eye.yaw) * *k).sees()).unwrap_or(3.0);
+    eye.gap += (gap - eye.gap) * (1.0 - (-8.0 * dt).exp());
+    let near_wall = (eye.gap / 2.7).clamp(0.12, 1.0).powf(1.5);
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
-        l.intensity = if lit { 1_250_000.0 * flick * low } else { 60_000.0 + 330_000.0 * eye.dark };
+        l.intensity = if lit { 1_250_000.0 * flick * low * near_wall } else { 60_000.0 + 330_000.0 * eye.dark };
         l.range = if lit { 25.0 } else { 19.0 };
         l.shadows_enabled = o.on(Set::Shadows) && lit && worth.lamp_shadows();
     }
@@ -483,7 +496,7 @@ pub fn see(
     let home = rest(w);
     let mut hand = home;
     let mut quick = 16.0;
-    let cutting;
+    let mut cutting = false;
     let mut other: Option<Pose> = None;
     let mut spun = 0.0;
     if let Do::Strike { blow: n, heavy, .. } = b.now {
@@ -527,7 +540,19 @@ pub fn see(
                 let out = |z: f32| eye.at + eye.turn * ((p.at + p.quat() * Vec3::new(0.0, 0.0, -z)) * HANDS);
                 bits.trail.push((out(long), out(long * 0.45), 0.0));
             }
-            bits.trail_color = if b.turned { [1.0, 0.78, 0.34] } else { rgb(by.facts().element) };
+            let own = if made.off { game.save.other() } else { game.save.arm() }.map_or(Element::None, crate::data::gear::Thing::element);
+            bits.trail_color = if b.turned { [1.0, 0.78, 0.34] } else { rgb(own) };
+        }
+    }
+    // What it does comes off it all the time, and more while it is swung.
+    let touch = game.save.arm().map_or(Element::None, crate::data::gear::Thing::element);
+    if touch != Element::None && !game.paused() && let Some(p) = eye.hand {
+        eye.shed += dt * if cutting { 90.0 } else { 9.0 };
+        while eye.shed > 1.0 {
+            eye.shed -= 1.0;
+            let along = 0.35 + 0.65 * ((now * 37.0 + eye.shed * 9.0).sin() * 43.7).fract().abs();
+            let spot = eye.at + eye.turn * ((p.at + p.quat() * Vec3::new(0.0, 0.0, -eye.long * along)) * HANDS);
+            bits.touch(touch, spot, HANDS * 0.40);
         }
     }
     eye.last_t = if matches!(b.now, Do::Strike { .. }) { b.t } else { 0.0 };
@@ -542,6 +567,11 @@ pub fn see(
     if b.swapped < 0.26 {
         hand.at.y -= (1.0 - b.swapped / 0.26) * 0.7;
     }
+    if eye.run > 0.01 && matches!(b.now, Do::Stand) {
+        // Carried across and out of the way, and swung with the other foot.
+        hand = hand.to(Pose { at: home.at + Vec3::new(0.05, -0.09, 0.06), turn: home.turn + Vec3::new(16.0, 18.0, -10.0) }, eye.run);
+        quick = 11.0;
+    }
     let was = eye.hand.unwrap_or(hand);
     let hand = was.to(hand, 1.0 - (-quick * dt).exp());
     eye.hand = Some(hand);
@@ -549,13 +579,16 @@ pub fn see(
     let pull = Vec2::new(turn(place.rotation.to_euler(EulerRot::YXZ).0, eye.yaw), 0.0) + Vec2::new(-b.pace.dot(side) * 0.006, 0.0);
     eye.sway += (pull - eye.sway) * (1.0 - (-9.0 * dt).exp());
     let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
+    let pump = (step).sin() * eye.run * (0.35 + 0.65 * o.part(Set::Bob));
+    let drive = |k: f32| Vec3::new(-k.abs() * 0.020, k * 0.050, -k * 0.085);
     // Held in what it hit, shivering, and then thrown a little back the way it came.
     let shiver = if game.hitstop > 0.0 { (now * 170.0).sin() * 0.010 * eye.jar } else { 0.0 };
     let thrown = (-eye.slash * 0.055 * eye.jar).extend(0.045 * eye.jar + 0.07 * eye.guard);
     if let Ok(mut t) = right.single_mut() {
         *t = hand.place();
-        t.translation += idle + thrown + Vec3::new(shiver, -shiver, 0.0);
-        t.rotation = Quat::from_rotation_y(spun) * t.rotation;
+        let two = w.facts().two_hands || game.hands() == hero::Hands::Both;
+        t.translation += idle + thrown + drive(pump * if two { 0.4 } else { 1.0 }) + Vec3::new(shiver, -shiver, 0.0);
+        t.rotation = Quat::from_rotation_y(spun) * Quat::from_rotation_x(pump * if two { 0.05 } else { 0.14 }) * t.rotation;
     }
     if let Ok(mut t) = left.single_mut() {
         let two = w.facts().two_hands;
@@ -629,11 +662,17 @@ fn draw_of(game: &crate::sim::Game) -> f32 {
 /// Puts what is carried into the hands.
 pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut skin: Local<Option<Handle<StandardMaterial>>>, mut eye: ResMut<Eye>, right: Query<Entity, With<Right>>, left: Query<Entity, With<Left>>) {
     let Some(game) = &play.game else { return };
-    let (w, off, lit) = (game.weapon(), game.other_hand(), game.save.lamp && game.save.oil > 0.0);
-    if eye.held == Some((w, off, lit)) {
+    let fit = super::beings::Outfit::of(&game.save, game.me);
+    if eye.held == Some(fit) {
         return;
     }
-    eye.held = Some((w, off, lit));
+    eye.held = Some(fit);
+    let (w, off, touch) = (game.weapon(), game.other_hand(), [fit.weapon.map_or(Element::None, |w| w.1), fit.off.map_or(Element::None, |o| o.1)]);
+    let sleeve = |left: bool| garb::sleeve(left, &fit.looks, fit.seat, fit.worn[3], fit.worn[1]);
+    let made = |mut s: Shape, e: Element| {
+        garb::touched(&mut s, e);
+        s
+    };
     let (Ok(right), Ok(left)) = (right.single(), left.single()) else { return };
     // The lamp is far nearer to the hands than to anything else, so they take less of it.
     let skin = skin.get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::linear_rgb(0.05, 0.05, 0.05), perceptual_roughness: 0.7, reflectance: 0.05, ..default() })).clone();
@@ -650,8 +689,9 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
     };
     let arm = steel::weapon(w);
     eye.long = arm.reach();
+    let arm = made(arm, touch[0]);
     let both = |mut thing: Shape, left: bool, at: Vec3| {
-        thing.join(&steel::sleeve(left), Transform::from_translation(at));
+        thing.join(&sleeve(left), Transform::from_translation(at));
         thing
     };
     fill(right, &both(arm.clone(), false, Vec3::ZERO));
@@ -659,10 +699,10 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
         both(arm, true, Vec3::ZERO)
     } else {
         match off {
-            None => steel::sleeve(true),
-            Some(What::Arm(o)) => both(steel::weapon(o), true, Vec3::ZERO),
-            Some(What::Held(h)) if h.is_shield() => both(steel::held(h), true, Vec3::new(0.0, 0.0, 0.07)),
-            Some(What::Held(h)) => both(steel::held(h), true, Vec3::ZERO),
+            None => sleeve(true),
+            Some(What::Arm(o)) => both(made(steel::weapon(o), touch[1]), true, Vec3::ZERO),
+            Some(What::Held(h)) if h.is_shield() => both(made(steel::held(h), touch[1]), true, Vec3::new(0.0, 0.0, 0.07)),
+            Some(What::Held(h)) => both(made(steel::held(h), if h == crate::data::gear::Held::Torch { Element::None } else { touch[1] }), true, Vec3::ZERO),
             Some(_) => both(steel::shield(), true, Vec3::new(0.0, 0.0, 0.07)),
         }
     };

@@ -156,3 +156,40 @@ fn a_full_house_says_so_and_a_shut_one_is_told_of() {
     let (Knock::Shut(why), _) = guests[0].0.poll() else { panic!("nobody told them") };
     assert!(why.contains("STILL YOURS"), "{why}");
 }
+
+#[test]
+fn whoever_falls_off_is_missed_and_can_come_straight_back() {
+    let mut t = Table::set(0.0);
+    let ann = delver("ANN", 3);
+    t.knock(ann.clone(), 0.0);
+    assert!(t.until(10.0, |t| t.guests[0].0.is_ready()));
+    t.host.enter(3);
+    assert!(t.until(8.0, |t| t.guests[0].1.as_ref().is_some_and(|g| g.floor.number == 3)));
+    let foes = t.host.foes.len();
+
+    // Their machine stops dead, and they are back before anybody has noticed.
+    for _ in 0..2 {
+        std::mem::forget(t.guests.remove(0));
+        assert!(!t.until(2.0, |t| t.host.others.is_empty()));
+        assert_eq!(t.host.hushed.len(), 1, "it shows that nothing is heard of them");
+        t.knock(ann.clone(), 0.0);
+        assert!(t.until(10.0, |t| t.guests[0].0.is_ready()));
+        assert_eq!(t.host.others.len(), 1, "there are not two of them");
+        assert_eq!(t.guests[0].1.as_ref().expect("in").floor.number, 3);
+        assert_eq!(t.host.foes.len(), foes, "and no more foes than there were");
+    }
+    // The host's machine stops for a while: the guest knows, and that it was nobody's wish.
+    let (visit, _, _) = &mut t.guests[0];
+    let from = Instant::now();
+    while from.elapsed().as_secs() < 14 && !matches!(visit.poll().0, Knock::Shut(_)) {
+        visit.flush();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(visit.is_lost());
+    t.guests.clear();
+    t.knock(ann, 0.0);
+    assert!(t.until(10.0, |t| t.guests[0].0.is_ready() && t.host.others.len() == 1));
+    // And if they do not come back, the seat is free again.
+    std::mem::forget(t.guests.remove(0));
+    assert!(t.until(18.0, |t| t.host.others.is_empty()), "nobody waits for ever");
+}

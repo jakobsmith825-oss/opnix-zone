@@ -2,7 +2,7 @@
 //! things with a name of their own.
 
 use super::{
-    arms::Weapon,
+    arms::{Element, Weapon},
     charms::CHARMS,
     perks::{Perk::*, Perks},
 };
@@ -334,6 +334,19 @@ impl Thing {
         self.harm() * string / time
     }
 
+    /// What it does to whatever it hits, so plainly that it can be seen on it from across a room.
+    pub fn element(&self) -> Element {
+        if let What::Arm(w) = self.what && w.facts().element != Element::None {
+            return w.facts().element;
+        }
+        if !matches!(self.what, What::Arm(_) | What::Held(_)) {
+            return Element::None;
+        }
+        let perks = self.perks();
+        let of = |p: super::perks::Perk| perks.iter().filter(|(k, _)| *k == p).map(|(_, n)| *n).sum::<i32>();
+        [(of(Burn), Element::Fire), (of(Chill), Element::Frost), (of(Toll), Element::Toll), (of(Bleed), Element::Blood)].into_iter().filter(|(n, _)| *n > 0).max_by_key(|(n, _)| *n).map_or(Element::None, |(_, e)| e)
+    }
+
     pub fn perks(&self) -> Vec<(super::perks::Perk, i32)> {
         let mut all = match self.what {
             What::Worn(slot) => slot.worth(i32::from(self.tier) + i32::from(self.plus) / 2),
@@ -366,10 +379,12 @@ pub enum Use {
     Firepot,
     Saltbag,
     Whistle,
+    /// A way up to the town that stays open behind whoever takes it.
+    Portal,
 }
 
 impl Use {
-    pub const ALL: [Use; 8] = [Use::Tonic, Use::Cordial, Use::Oil, Use::Bread, Use::Bellcord, Use::Firepot, Use::Saltbag, Use::Whistle];
+    pub const ALL: [Use; 9] = [Use::Tonic, Use::Cordial, Use::Oil, Use::Bread, Use::Bellcord, Use::Firepot, Use::Saltbag, Use::Whistle, Use::Portal];
 
     /// Name, what it does, its price on the first floor, how many can be carried.
     pub fn facts(self) -> (&'static str, &'static str, u32, u8) {
@@ -382,6 +397,7 @@ impl Use {
             Use::Firepot => ("FIREPOT", "THROW IT. THE FLOOR BURNS WHERE IT BREAKS.", 22, 9),
             Use::Saltbag => ("BAG OF SALT", "A HANDFUL AT YOUR FEET. NOTHING DEAD CAN STAND IT.", 28, 5),
             Use::Whistle => ("TIN WHISTLE", "EVERYTHING NEAR COMES TO LOOK. OR EVERYTHING FAR AWAY LEAVES YOU ALONE.", 15, 5),
+            Use::Portal => ("SCROLL OF THE OPEN DOOR", "READ IT AND A DOOR OPENS IN THE AIR. ANYONE CAN STEP THROUGH TO THE TOWN, EVEN WITH SOMETHING AFTER THEM, AND BACK AGAIN TO THE SAME SPOT.", 75, 4),
         }
     }
 }

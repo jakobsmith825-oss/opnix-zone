@@ -26,6 +26,9 @@ use oz_client::art::{Art, Baked, MeshBuilder};
 use oz_core::{model::{BlockModel, Paint as P}, worldgen::srgb_to_linear, rng::Rng};
 use std::{collections::HashMap, f32::consts::{PI, TAU}};
 
+/// Where the door in the air is kept among what lies about.
+const DOOR: usize = usize::MAX;
+
 /// Lights that come and go: burning floors, shots, a great blow.
 #[derive(Resource, Default)]
 pub struct Shines(pub Vec<Lamp>);
@@ -59,6 +62,8 @@ struct Actor {
 
 #[derive(Resource, Default)]
 pub struct Cast {
+    /// What was put down: on which floor, and which of them.
+    left: HashMap<([u32; 2], usize), Entity>,
     foes: HashMap<u32, Actor>,
     shots: HashMap<u32, Entity>,
     drops: HashMap<u32, Entity>,
@@ -207,8 +212,8 @@ pub fn act(
         here
     });
     for s in &game.shots {
-        let high = 1.25;
-        let spot = v3(s.at, high);
+        let over = play.between * crate::sim::game::STEP;
+        let spot = v3(s.at + s.way * over, s.high + s.rise * over);
         if let Some(e) = cast.shots.get(&s.id) {
             if let Ok(mut t) = at.get_mut(*e) {
                 t.translation = spot;
@@ -233,7 +238,7 @@ pub fn act(
                 let m = if s.missile == Missile::Spark || s.missile == Missile::Wisp && !s.theirs { BlockModel::new().shard(tip, [0.0; 3], [0.10, 0.10, 0.20]).shard(P::White, [0.0; 3], [0.05, 0.05, 0.13]) } else { models::shot(s.missile) };
                 art.bake(&m, &mut meshes)
             });
-            let e = commands.spawn(Transform::from_translation(spot).looking_to(v3(s.way, 0.0), Vec3::Y)).id();
+            let e = commands.spawn(Transform::from_translation(spot).looking_to(v3(s.way, s.rise), Vec3::Y)).id();
             art.spawn(&mut commands, e, baked);
             cast.shots.insert(s.id, e);
         }
@@ -269,6 +274,71 @@ pub fn act(
             let e = commands.spawn(Transform::from_translation(v3(d.at, 0.4))).id();
             skin.spawn(&mut commands, e, baked, &art);
             cast.drops.insert(d.id, e);
+        }
+    }
+
+    // What somebody has put down.
+    let lies = |n: usize| game.floor.props.iter().find(|p| matches!(p.prop, crate::sim::map::Prop::Left(k) if usize::from(k) == n) && !p.used);
+    let floor = game.floor.start.to_array().map(f32::to_bits);
+    let door = game.floor.props.iter().find(|p| p.prop == crate::sim::map::Prop::Portal);
+    cast.left.retain(|(on, n), e| {
+        let here = *on == floor && if *n == DOOR { door.is_some() } else { lies(*n).is_some() };
+        if !here {
+            commands.entity(*e).despawn();
+        }
+        here
+    });
+    for (n, left) in game.floor.left.iter().enumerate() {
+        let Some(p) = lies(n) else { continue };
+        let loot = match left {
+            crate::sim::held::Left::Thing(t) => Loot::Thing(t.what, t.tier, t.traits.clone(), t.named),
+            crate::sim::held::Left::Use(u) => Loot::Use(*u),
+        };
+        bits.beam(v3(p.at, 0.0), 0.8, [0.80, 0.74, 0.60], 0.07);
+        if !cast.left.contains_key(&(floor, n)) {
+            let (key, model) = looks(&loot);
+            let baked = cast.baked.entry(key).or_insert_with(|| model.bake(&mut meshes));
+            // It lies there: nothing about it floats.
+            let e = commands.spawn(Transform::from_translation(v3(p.at, if matches!(loot, Loot::Thing(What::Arm(_), ..)) { 0.06 } else { 0.24 })).with_rotation(Quat::from_rotation_y(p.yaw + n as f32) * Quat::from_rotation_z(if matches!(loot, Loot::Thing(What::Arm(_), ..)) { 1.4 } else { 0.0 }))).id();
+            skin.spawn(&mut commands, e, baked, &art);
+            cast.left.insert((floor, n), e);
+        }
+    }
+
+    if let Some(p) = door {
+        // A door with nothing round it, and light from the other side.
+        let swell = 0.85 + (now * 2.1).sin() * 0.10 + (now * 5.3).sin() * 0.05;
+        shines.0.push(Lamp { at: v3(p.at + crate::sim::map::ahead(p.yaw) * 0.5, 1.3), color: [0.45, 0.65, 1.0], power: 0.8 * swell, reach: 9.0 });
+        bits.ring(v3(p.at, 0.04), 0.95, 0.07, [0.45, 0.65, 1.0], 0.5 * swell);
+        let side = crate::sim::map::ahead(p.yaw).perp();
+        let r = |k: f32| ((now * k).sin() * 43.7).fract();
+        bits.push(Bit { at: v3(p.at + side * r(31.0) * 0.6, 1.15 + r(47.0) * 1.05), pace: v3(crate::sim::map::ahead(p.yaw), 0.0) * (0.3 + r(13.0).abs() * 0.5) + Vec3::Y * 0.25, life: 0.9, size: 0.022, color: [0.55, 0.72, 1.0], ..Bit::default() });
+        if let Some(e) = cast.left.get(&(floor, DOOR)) {
+            if let Ok(mut t) = at.get_mut(*e) {
+                // It opens from a line.
+                t.scale.x += (1.0 - t.scale.x) * (1.0 - (-4.0 * dt).exp());
+            }
+        } else {
+            let mut m = BlockModel::new();
+            // Chalk, gone over more than once.
+            for (i, off) in [0.0f32, 0.035, -0.03].into_iter().enumerate() {
+                let (w, h) = (0.66 + off, 2.28 + off);
+                let t = [0.050, 0.022, 0.018][i];
+                m = m.cube(P::White, [-w, h / 2.0, off * 0.4], [t, h, t]).cube(P::White, [w, h / 2.0, -off * 0.4], [t, h, t]).cube(P::White, [0.0, h, 0.0], [w * 2.0 + 0.12, t, t]);
+            }
+            // Within, the same door again, and again, smaller and farther off.
+            m = m.cube(P::Screen, [0.0, 1.13, 0.0], [1.30, 2.24, 0.010]);
+            for (i, side) in (1..7).flat_map(|i| [(i, 1.0f32), (i, -1.0)]) {
+                let k = 0.74f32.powi(i);
+                let (w, h, t) = (0.64 * k, 2.20 * k, 0.020 * k + 0.004);
+                let (low, z, ink) = (0.95 * (1.0 - k), side * (0.006 + i as f32 * 0.002), if i < 3 { P::Blue } else { P::White });
+                m = m.cube(ink, [-w, low + h / 2.0, z], [t, h, 0.004]).cube(ink, [w, low + h / 2.0, z], [t, h, 0.004]).cube(ink, [0.0, low + h, z], [w * 2.0 + t, t, 0.004]);
+            }
+            m = m.cube(P::Spark, [0.0, 1.14, 0.0], [0.09, 0.26, 0.05]);
+            let baked = cast.baked.entry("portal".into()).or_insert_with(|| art.bake(&m, &mut meshes));
+            let e = commands.spawn(Transform::from_translation(v3(p.at, 0.0)).with_rotation(Quat::from_rotation_y(p.yaw)).with_scale(Vec3::new(0.05, 1.0, 1.0))).id();
+            art.spawn(&mut commands, e, baked);
+            cast.left.insert((floor, DOOR), e);
         }
     }
 
@@ -349,6 +419,7 @@ fn looks(loot: &Loot) -> (String, Shape) {
                 Use::Bellcord => 0x5a_1a_1a,
                 Use::Saltbag => 0x86_82_78,
                 Use::Whistle => 0x56_58_5e,
+                Use::Portal => 0x74_66_44,
             };
             c.lathe(v(0.0, -0.12, 0.0), &[(0.0, 0.060), (0.04, 0.085), (0.13, 0.078), (0.17, 0.030), (0.22, 0.028)], 1.0, Stain(ink, 0.25)).lathe(v(0.0, 0.10, 0.0), &[(0.0, 0.022), (0.045, 0.026)], 1.0, steel::HAFT);
             c.fire(0.0105, &mut s);
@@ -362,9 +433,12 @@ fn looks(loot: &Loot) -> (String, Shape) {
             s.ember(v(0.0, 0.0, -0.055), 0.016, 0x9a_60_c0);
             "book".into()
         }
-        Loot::Thing(What::Arm(w), ..) => {
-            s = steel::weapon(*w).moved(Transform::from_scale(Vec3::splat(0.8)));
-            format!("{w:?}")
+        Loot::Thing(What::Arm(w), tier, traits, named) => {
+            let does = crate::data::gear::Thing { id: 0, what: What::Arm(*w), tier: *tier, traits: traits.clone(), named: *named, plus: 0, kept: false, fresh: false }.element();
+            s = steel::weapon(*w);
+            super::garb::touched(&mut s, does);
+            s = s.moved(Transform::from_scale(Vec3::splat(0.8)));
+            format!("{w:?}{does:?}")
         }
         Loot::Thing(What::Held(h), ..) => {
             s = steel::held(*h);
@@ -449,6 +523,21 @@ impl Default for Bits {
 }
 
 impl Bits {
+    /// What comes off a weapon that does more than cut, wherever a piece of it is.
+    pub fn touch(&mut self, what: Element, at: Vec3, small: f32) {
+        let r = |b: &mut Self, k: f32| b.rng.range(-k, k);
+        let color = rgb(what);
+        let bit = match what {
+            Element::None => return,
+            Element::Fire => Bit { at, pace: Vec3::new(r(self, 0.12), 0.50 + r(self, 0.2), r(self, 0.12)), life: 0.45, size: 0.045 * small, color: [1.0, 0.45 + r(self, 0.2), 0.10], fall: -0.6, ..Bit::default() },
+            Element::Frost => Bit { at, pace: Vec3::new(r(self, 0.10), -0.22, r(self, 0.10)), life: 0.90, size: 0.050 * small, color: [0.35, 0.62, 0.80], fall: 0.05, grow: 0.04 * small, ..Bit::default() },
+            Element::Blood => Bit { at, pace: Vec3::new(r(self, 0.05), -0.2, r(self, 0.05)), life: 0.60, size: 0.026 * small, color: [0.62, 0.02, 0.03], fall: 3.0, ..Bit::default() },
+            Element::Toll => Bit { at, pace: Vec3::new(r(self, 0.25), r(self, 0.25), r(self, 0.25)), life: 0.35, size: 0.026 * small, color, ..Bit::default() },
+            Element::Light => Bit { at, pace: Vec3::new(r(self, 0.15), 0.12, r(self, 0.15)), life: 0.8, size: 0.028 * small, color, fall: -0.1, ..Bit::default() },
+        };
+        self.push(bit);
+    }
+
     pub fn push(&mut self, bit: Bit) {
         if self.all.len() < 900 {
             self.all.push(bit);
@@ -572,6 +661,12 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 }
                 // A star where it landed.
                 let size = if *great { 0.75 } else { 0.42 };
+                // And whatever else it does, all over what it hit.
+                let does = play.game.as_ref().filter(|g| at.distance(g.body.at) < 4.5 && *element == Element::None).and_then(|g| g.save.arm()).map_or(*element, crate::data::gear::Thing::element);
+                for i in 0..if does == Element::None { 0 } else if *great { 26 } else { 14 } {
+                    let a = i as f32 * 2.4;
+                    b.touch(does, spot + Vec3::new(a.cos() * 0.28, (a * 1.7).sin() * 0.34, a.sin() * 0.28), 1.3);
+                }
                 b.push(Bit { at: spot + to * 0.5, pace: Vec3::ZERO, life: 0.08, size, color: [c[0], c[1], c[2]], ..Bit::default() });
             }
             Fx::Wave { at, radius, element } => b.waves.push(Wave { at: v3(*at, 0.08), radius: *radius, color: rgb(*element), age: 0.0 }),

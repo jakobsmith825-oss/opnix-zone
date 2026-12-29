@@ -9,12 +9,15 @@ mod eye;
 mod fair;
 mod flesh;
 mod friends;
+mod garb;
 mod heads;
+mod lessons;
 mod lod;
 mod icons;
 mod manner;
 mod models;
 mod options;
+mod portrait;
 mod puppet;
 mod rays;
 mod relics;
@@ -63,12 +66,15 @@ pub struct Play {
     pub steps: u32,
     pub between: f32,
     pub fx: Vec<Fx>,
+    pub lessons: lessons::Lessons,
     /// What happened between frames, for the next one.
     later: Vec<Fx>,
     pub look: (f32, f32),
     ask: Input,
     pub black: f32,
     quit: bool,
+    /// Seconds since it was last written down.
+    kept: f32,
     /// For pictures: nothing moves by itself.
     pub still: bool,
 }
@@ -82,8 +88,8 @@ impl Play {
         let dir = options::home();
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
-            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), later: Vec::new(),
-            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, still: false,
+            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
+            look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false,
         }
     }
 
@@ -124,6 +130,10 @@ impl Play {
 
     /// Back to the title, however it came to that.
     fn go_home(&mut self) {
+        // What a guest found and had not picked up yet comes with them.
+        if self.visit.is_some() && let Some(game) = &mut self.game {
+            game.gather_up();
+        }
         self.keep();
         (self.game, self.door, self.visit) = (None, None, None);
         let dir = options::home();
@@ -147,7 +157,9 @@ impl Play {
             }
             match knock {
                 Knock::Waiting(word) => {
-                    self.front.word = word.into();
+                    if !self.front.word.starts_with("THE LINE") {
+                        self.front.word = word.into();
+                    }
                     let reply = visit.reply().is_some();
                     if reply != self.front.reply {
                         (self.front.reply, self.front.at) = (reply, 0);
@@ -155,6 +167,7 @@ impl Play {
                 }
                 Knock::In => {}
                 Knock::Shut(why) => {
+                    let lost = visit.is_lost() && self.game.is_some();
                     if self.game.is_some() {
                         self.go_home();
                         self.front.who = self.front.slots[self.front.slot].clone().map(Box::new);
@@ -162,6 +175,11 @@ impl Play {
                     }
                     self.visit = None;
                     self.front.shut(why);
+                    // Nobody meant that. Back in, without having to ask.
+                    if lost && let (Some(FrontDoes::Knock(slot, save, to)), _) = self.front.knock(self.front.last.clone()) {
+                        self.front.word = "THE LINE WENT DEAD. GOING BACK IN...".into();
+                        self.knock(slot, *save, &to);
+                    }
                 }
             }
         }
@@ -207,6 +225,7 @@ impl Play {
     }
 
     fn keep(&mut self) {
+        self.kept = 0.0;
         if let Some(game) = &mut self.game {
             game.keep_body();
             // A guest writes down what they found, and their own story, not the host's.
@@ -237,15 +256,15 @@ pub fn run() {
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>();
-    app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, weather::set_up, actors::set_up).chain());
+    app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>().init_resource::<portrait::Portrait>();
+    app.add_systems(Startup, (eye::set_up, screen::set_up, scene::set_up, weather::set_up, actors::set_up, portrait::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
     if std::env::var_os("HUSH_SHOT").is_some() {
         // Pictures are the same however slow the machine that takes them.
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_micros(33_333)));
     }
     app.add_systems(Update, (
-        scene::coarsen, eye::look, step, eye::stepped, scene::build, rays::fall, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
+        scene::coarsen, eye::look, step, eye::stepped, scene::build, rays::fall, (scene::move_things, (actors::act, friends::walk).chain(), eye::take_up, eye::resize), eye::see, actors::bits, scene::shine, weather::blow, screen::draw, portrait::sit, (lod::weigh, lod::make, lod::choose).chain(), (window, leave, dev::shoot, dev::bench),
     ).chain());
     app.run();
 }
@@ -270,6 +289,7 @@ fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, cursor: Option<Vec2>
     m.accept = key(KeyCode::Enter) || key(KeyCode::Space) || key(KeyCode::KeyE) && tab == 0 || pad(GamepadButton::South);
     m.back = key(KeyCode::Escape) || key(KeyCode::Backspace) || pad(GamepadButton::East);
     m.alt = key(KeyCode::KeyX) || pad(GamepadButton::West);
+    m.drop = key(KeyCode::KeyZ) || key(KeyCode::Delete) || pad(GamepadButton::North);
     m.tab = i32::from(key(KeyCode::KeyE) && tab > 0 || pad(GamepadButton::RightTrigger)) - i32::from(key(KeyCode::KeyQ) || pad(GamepadButton::LeftTrigger));
     m.close = o.binds.hit(d, Do::Pack) || o.binds.hit(d, Do::Map) || pad(GamepadButton::Start);
     if let Some(at) = cursor {
@@ -350,7 +370,7 @@ fn to_body(d: &Devices, o: &Options) -> Input {
         walk: if stick.length() > keys.length() { stick } else { keys }, sprint: held(Do::Sprint), light: hit(Do::Light), light_held: held(Do::Light), heavy: hit(Do::Heavy),
         block: held(Do::Block), dodge: hit(Do::Dodge), act: hit(Do::Act), act_held: held(Do::Act), cast: hit(Do::Cast), item: hit(Do::Item), swap: hit(Do::Swap), lamp: hit(Do::Lamp), lock: hit(Do::Lock),
         lock_step: 0, spell_step: i32::from(hit(Do::SpellNext)) - i32::from(hit(Do::SpellBack)) + wheel, item_step: i32::from(hit(Do::ItemNext)), pack: hit(Do::Pack), journal: hit(Do::Map),
-        pause: hit(Do::Pause), ping: hit(Do::Ping), ..Input::default()
+        pause: hit(Do::Pause), ping: hit(Do::Ping), say: hit(Do::Say), ..Input::default()
     }
 }
 
@@ -365,6 +385,8 @@ struct Flick {
     even: Even,
     /// Until the next "look here" may be said.
     hush: f32,
+    /// Since a pad last pointed: twice at once is something to say.
+    twice: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -488,7 +510,13 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     // On a pad there is no button to spare, so the one that uses things points at them when
     // there is nothing here to use.
     flick.hush = (flick.hush - dt).max(0.0);
-    new.ping |= d.is_pad() && new.act && game.prompt().is_none() && game.fallen_near().is_none();
+    let free = d.is_pad() && new.act && !game.paused() && game.prompt().is_none() && game.fallen_near().is_none() && game.hurt_near().is_none();
+    flick.twice += dt;
+    if free {
+        new.say |= flick.twice < 0.4;
+        flick.twice = 0.0;
+    }
+    new.ping |= free && !new.say;
     new.ping &= flick.hush <= 0.0 && !game.others.is_empty() && !game.paused();
     if new.ping {
         flick.hush = 0.7;
@@ -518,11 +546,21 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     play.between = play.owed / STEP;
     play.mind_door();
     let Some(game) = &mut play.game else { return };
+    let (o, had) = (&mut *o, play.lessons.shown().is_some_and(|l| l.3));
+    if play.lessons.step(game, o, new.act && game.prompt().is_some(), new.ping, dt) {
+        o.save();
+    }
+    if !had && play.lessons.shown().is_some_and(|l| l.3) {
+        play.fx.push(Fx::Sound(Snd::Accept, None));
+    }
     if game.settings {
         game.settings = false;
         play.panel.show();
     }
-    let (left, saved) = (game.leave, play.fx.contains(&Fx::Saved) || play.fx.contains(&Fx::Enter));
+    // Whatever happens to the machine or the line, not much is lost.
+    play.kept += dt;
+    let due = play.kept > 60.0 && game.dying.is_none();
+    let (left, saved) = (game.leave, due || play.fx.contains(&Fx::Saved) || play.fx.contains(&Fx::Enter));
     for fx in &play.fx {
         if let Fx::Rumble(heavy, light, secs) = fx {
             rumble.kick(*heavy, *light, *secs);
@@ -619,7 +657,8 @@ fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<
 
 fn leave(mut play: ResMut<Play>, mut closing: EventReader<bevy::window::WindowCloseRequested>, mut exit: EventWriter<AppExit>) {
     if closing.read().next().is_some() {
-        play.keep();
+        // Friends are told, rather than left to wonder.
+        play.go_home();
     }
     if play.quit {
         exit.write(AppExit::Success);

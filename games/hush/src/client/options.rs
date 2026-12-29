@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[rustfmt::skip]
 pub enum Do {
-    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause, Ping,
+    North, South, West, East, Sprint, Light, Heavy, Block, Dodge, Act, Cast, Item, Swap, Lamp, Lock, SpellNext, SpellBack, ItemNext, Pack, Map, Pause, Ping, Say,
 }
 
 const fn k(key: KeyCode) -> Option<Bind> {
@@ -26,19 +26,19 @@ impl Action for Do {
     fn all() -> &'static [Self] {
         &[
             Do::North, Do::South, Do::West, Do::East, Do::Sprint, Do::Light, Do::Heavy, Do::Block, Do::Dodge, Do::Act, Do::Cast, Do::Item, Do::Swap,
-            Do::Lamp, Do::Lock, Do::SpellNext, Do::SpellBack, Do::ItemNext, Do::Pack, Do::Map, Do::Pause, Do::Ping,
+            Do::Lamp, Do::Lock, Do::SpellNext, Do::SpellBack, Do::ItemNext, Do::Pack, Do::Map, Do::Pause, Do::Ping, Do::Say,
         ]
     }
     fn id(self) -> &'static str {
         [
             "north", "south", "west", "east", "sprint", "light", "heavy", "block", "dodge", "act", "cast", "item", "swap", "lamp", "lock", "spell_next",
-            "spell_back", "item_next", "pack", "map", "pause", "ping",
+            "spell_back", "item_next", "pack", "map", "pause", "ping", "say",
         ][self as usize]
     }
     fn title(self) -> &'static str {
         [
             "WALK FORWARD", "WALK BACK", "STEP LEFT", "STEP RIGHT", "RUN", "STRIKE", "HEAVY STRIKE", "BLOCK", "DODGE", "USE, OPEN, SPEAK", "CAST THE SPELL",
-            "USE THE THING READY", "OTHER WEAPON", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE", "POINT IT OUT TO FRIENDS",
+            "USE THE THING READY", "OTHER WEAPON", "LAMP", "LOCK ON", "NEXT SPELL", "LAST SPELL", "NEXT THING", "PACK", "MAP", "PAUSE", "POINT IT OUT TO FRIENDS", "SAY SOMETHING",
         ][self as usize]
     }
     fn defaults(self) -> [Option<Bind>; 2] {
@@ -67,6 +67,7 @@ impl Action for Do {
             Do::Map => [k(K::KeyM), None],
             Do::Pause => [k(K::Escape), p(G::Start)],
             Do::Ping => [k(K::KeyC), None],
+            Do::Say => [k(K::KeyV), None],
         }
     }
 }
@@ -148,7 +149,7 @@ const KNOBS: [Knob; 38] = [
     knob(Set::Hard, 4, "hard", "HOW HARD THEY HIT", Kind::Pick(&["GENTLY", "FAIRLY", "AS THEY MEAN IT", "CRUELLY"]), 2, "ONLY YOU ARE HURT LESS OR MORE. CHANGE IT WHENEVER YOU LIKE; NOTHING IS HELD AGAINST YOU."),
     knob(Set::Window, 4, "window", "TIME TO ANSWER", Kind::Level(50, 200, 10), 100, "HOW LONG A DODGE OR A SHIELD HAS TO BE PERFECT."),
     knob(Set::Marks, 4, "marks", "MARKS OVER HEADS", Kind::Flag, 1, "THE RING, THE DIAMOND, THE TRIANGLE AND THE DART. WITHOUT THEM YOU MUST WATCH THE HANDS."),
-    knob(Set::Teach, 4, "teach", "LESSONS", Kind::Flag, 1, "A LINE ON WHAT TO PRESS, THE FIRST TIME IT WOULD HELP."),
+    knob(Set::Teach, 4, "teach", "LESSONS", Kind::Flag, 1, "A LINE ON WHAT TO PRESS, THE FIRST TIME IT WOULD HELP. TURN IT OFF AND ON TO BE TOLD EVERYTHING AGAIN."),
     knob(Set::Fright, 4, "fright", "FRIGHTS", Kind::Pick(&["NONE SUDDEN", "SOME", "ALL OF THEM"]), 2, "THINGS THAT ARE NOT THERE, AND THINGS THAT ARE. NONE SUDDEN KEEPS THE DARK AND LEAVES OUT THE JUMPING."),
     knob(Set::Swing, 3, "swing", "BLOWS FIND THEIR WAY", Kind::Level(0, 100, 10), 60, "ON A PAD, A STRIKE TURNS YOU A LITTLE TOWARDS WHAT IT WAS MEANT FOR."),
     knob(Set::Buttons, 3, "buttons", "PAD: STRIKE WITH", Kind::Pick(&["TRIGGERS", "BUMPERS", "FACE BUTTONS"]), 0, "TRIGGERS: RIGHT STRIKES, LEFT BLOCKS. BUMPERS: THE SAME, ONE UP. FACE BUTTONS: FOR HANDS THAT LEARNED ON AN OLDER PAD. EVERY BUTTON CAN STILL BE CHANGED BY ITSELF."),
@@ -160,11 +161,42 @@ const KNOBS: [Knob; 38] = [
 pub struct Options {
     now: [i32; KNOBS.len()],
     pub binds: ActionMap<Do>,
+    /// Which of the lessons have been had: a bit for each.
+    pub taught: u64,
+}
+
+/// Puts the names of buttons where a text has `{light}` and the like.
+pub fn name_buttons(text: &str, o: &Options, d: &Devices) -> String {
+    if !text.contains('{') {
+        return text.into();
+    }
+    let pad = d.is_pad();
+    let mut said = text.replace("{walk}", if pad { "LEFT STICK" } else { "W A S D" }).replace("{look}", if pad { "RIGHT STICK" } else { "THE MOUSE" });
+    for a in Do::all() {
+        let slot = format!("{{{}}}", a.id());
+        if said.contains(&slot) {
+            let mut name = o.binds.prompt(d, *a);
+            if name == "?" && *a == Do::Pause {
+                // Its key cannot be given to anything else, and so has no name of its own.
+                name = "ESC".into();
+            }
+            // There is no button for these on a pad: they are had another way.
+            if name == "-" && pad && *a == Do::Map {
+                name = format!("{}, THEN THE MAP,", o.binds.prompt(d, Do::Pack));
+            } else if name == "-" && pad && *a == Do::Say {
+                name = format!("{0} {0}", o.binds.prompt(d, Do::Act));
+            } else if name == "-" && pad && *a == Do::Ping {
+                name = o.binds.prompt(d, Do::Act);
+            }
+            said = said.replace(&slot, &name);
+        }
+    }
+    said.replace("MOUSE1", "LEFT MOUSE").replace("MOUSE2", "RIGHT MOUSE").replace("MOUSE3", "MIDDLE MOUSE")
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { now: std::array::from_fn(|i| KNOBS[i].usual), binds: ActionMap::default() }
+        Self { now: std::array::from_fn(|i| KNOBS[i].usual), binds: ActionMap::default(), taught: 0 }
     }
 }
 
@@ -230,6 +262,8 @@ impl Options {
                 if let Ok(v) = value.parse() {
                     self.now[i] = k.kind.hold(v);
                 }
+            } else if key == "taught" {
+                self.taught = value.parse().unwrap_or(0);
             } else {
                 self.binds.load_line(key, value);
             }
@@ -239,6 +273,7 @@ impl Options {
     fn write(&self) -> String {
         let mut text: String = KNOBS.iter().zip(self.now).map(|(k, v)| format!("{}={v}\n", k.id)).collect();
         text.push_str(&format!("{LAYOUT}\n"));
+        text.push_str(&format!("taught={}\n", self.taught));
         text.push_str(&self.binds.save_lines());
         text
     }

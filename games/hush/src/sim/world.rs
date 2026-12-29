@@ -75,10 +75,12 @@ impl Game {
             Prop::Down => if regions::is_aside(self.floor.number).is_some() && self.floor.hall.is_some() { "BACK TO THE STAIR".into() } else { "GO DOWN".into() },
             Prop::Aside(k) => format!("ANOTHER WAY DOWN: {}", REGIONS[(regions::COUNT + usize::from(k)) % REGIONS.len()].name),
             Prop::Rope => "CLIMB HOME".into(),
+            Prop::Portal => if self.in_town() { "STEP THROUGH, BACK DOWN" } else { "STEP THROUGH, TO THE TOWN" }.into(),
             Prop::Person(who) => format!("SPEAK WITH {}", who.name().split(',').next().unwrap_or("")),
             Prop::Event(e) => EVENTS[usize::from(e) % EVENTS.len()].name.into(),
             Prop::Bed => "SLEEP".into(),
             Prop::Quest(_) => "TAKE IT".into(),
+            Prop::Left(n) => self.floor.left.get(usize::from(n)).map_or(String::new(), |l| format!("TAKE {}", l.name())),
             Prop::Well => "THE WELL".into(),
             Prop::Hatch => "LIFT THE HATCH".into(),
             Prop::Board => "THE BOARD".into(),
@@ -303,6 +305,8 @@ impl Game {
                 }
             }
             Prop::Person(who) => self.meet(who),
+            Prop::Left(_) => self.take_up(i),
+            Prop::Portal => self.step_through(),
             Prop::Event(e) => {
                 self.sound(Snd::Talk);
                 self.open(Page::Event { event: e, prop: i });
@@ -390,7 +394,7 @@ impl Game {
     fn enter_barn(&mut self) {
         self.everyone(Self::keep_body);
         let (w, h) = (15, 17);
-        let mut floor = Floor { number: BARN, region: 0, w, h, tiles: vec![Tile::Rock; (w * h) as usize], props: Vec::new(), foes: vec![(Kind::StrawKing, Floor::middle(IVec2::new(7, 5)))], start: Floor::middle(IVec2::new(7, 14)), start_yaw: 0.0, hall: None };
+        let mut floor = Floor { number: BARN, region: 0, w, h, tiles: vec![Tile::Rock; (w * h) as usize], props: Vec::new(), foes: vec![(Kind::StrawKing, Floor::middle(IVec2::new(7, 5)))], start: Floor::middle(IVec2::new(7, 14)), start_yaw: 0.0, hall: None, left: Vec::new() };
         for y in 1..h - 1 {
             for x in 1..w - 1 {
                 floor.set(IVec2::new(x, y), Tile::Floor);
@@ -416,6 +420,7 @@ impl Game {
     }
 
     pub fn go_home(&mut self) {
+        self.keep_place();
         self.fx.push(Fx::Saved);
         self.enter(0);
         self.floor.start = Floor::middle(IVec2::new(31, 25));
@@ -431,7 +436,7 @@ impl Game {
             g.save.stocked = 0;
             g.restock();
         });
-        self.banner("", "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT.");
+        self.banner("", if self.kept.is_some() { "YOU SLEEP. THERE IS NOTHING IN IT. THE STAIR MOVES ABOUT, BUT THE ROPE YOU LEFT HOLDS." } else { "YOU SLEEP. THERE IS NOTHING IN IT. UNDER YOU THE STAIR MOVES ABOUT." });
         self.fx.push(Fx::Saved);
     }
 
@@ -957,15 +962,17 @@ impl Game {
     fn shot_step(&mut self, s: &mut super::game::Shot, dt: f32) -> bool {
             if self.far && !s.theirs {
                 // Only to be looked at: whoever loosed it knows what it hit.
-                (s.left, s.at) = (s.left - dt, s.at + s.way * dt);
-                return s.left > 0.0 && self.floor.tile_at(s.at).sees() && (s.pierce || self.near(s.at, 0.3).is_empty());
+                (s.left, s.at, s.high) = (s.left - dt, s.at + s.way * dt, s.high + s.rise * dt);
+                return s.left > 0.0 && s.high > 0.04 && self.floor.tile_at(s.at).sees() && (s.pierce || !self.near(s.at, 0.3).iter().any(|i| s.high < self.foes[*i].tall() + 0.25));
             }
             s.left -= dt;
             let was = s.at;
             s.at += s.way * dt;
+            s.high += s.rise * dt;
+            let roof = if self.in_town() { 14.0 } else { regions::REGIONS[self.floor.region % REGIONS.len()].height.unwrap_or(7.0) };
             let tile = self.floor.tile_at(s.at);
             let wall = !tile.sees() || tile.round().is_some_and(|r| s.at.distance(Floor::middle(Floor::cell(s.at))) < r);
-            if wall || s.left <= 0.0 {
+            if wall || s.left <= 0.0 || s.high < 0.04 || s.high > roof {
                 self.shot_ends(s, was);
                 if tile == Tile::Hidden && !s.theirs {
                     self.open_hidden(Floor::cell(s.at));
@@ -989,7 +996,7 @@ impl Game {
                             s.id = self.id();
                         }
                         (s.theirs, s.whose) = (false, self.me);
-                        s.way = -s.way * 1.3;
+                        (s.way, s.rise) = (-s.way * 1.3, 0.0);
                         s.harm *= 2.5 * usual_harm(self.save.level as f32) / usual_life(self.save.level as f32) * 2.0;
                         s.left = 2.0;
                         return true;
@@ -1003,6 +1010,9 @@ impl Game {
                 return false;
             }
             for i in self.near(s.at, 0.32) {
+                if s.high > self.foes[i].tall() + 0.25 {
+                    continue;
+                }
                 let id = self.foes[i].id;
                 if s.hit.contains(&id) {
                     continue;
@@ -1014,14 +1024,14 @@ impl Game {
                     return false;
                 }
                 if !s.pierce {
-                    self.fx.push(Fx::Chips { at: s.at, high: 1.2, element: s.element, many: 6, from: Vec2::ZERO });
+                    self.fx.push(Fx::Chips { at: s.at, high: s.high, element: s.element, many: 6, from: Vec2::ZERO });
                     return false;
                 }
                 s.hit.rotate_right(1);
                 s.hit[0] = id;
             }
             // Urns are fair game.
-            let urn = self.floor.props.iter().position(|p| matches!(p.prop, Prop::Urn | Prop::Barrel) && !p.used && p.at.distance(s.at) < 0.5);
+            let urn = self.floor.props.iter().position(|p| matches!(p.prop, Prop::Urn | Prop::Barrel) && !p.used && s.high < 1.5 && p.at.distance(s.at) < 0.5);
             if let Some(i) = urn.filter(|_| !self.in_town()) {
                 self.break_urn(i);
             }
@@ -1029,7 +1039,7 @@ impl Game {
     }
 
     fn shot_ends(&mut self, s: &super::game::Shot, at: Vec2) {
-        self.fx.push(Fx::Chips { at, high: 1.1, element: s.element, many: 6, from: -s.way.normalize_or_zero() });
+        self.fx.push(Fx::Chips { at, high: s.high.max(0.05), element: s.element, many: 6, from: -s.way.normalize_or_zero() });
         if s.blast > 0.0 && !s.theirs {
             self.fx.push(Fx::Wave { at, radius: s.blast, element: s.element });
             self.fx.push(Fx::Shake(0.3));

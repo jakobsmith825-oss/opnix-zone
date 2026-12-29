@@ -873,7 +873,7 @@ fn attempt(save: &Save, number: u16, rng: Rng) -> Option<Floor> {
     let look = AROUND.iter().max_by_key(|a| (1..9).take_while(|i| dig.get(start + **a * *i).walks()).count())?;
     Some(Floor {
         number, region: region_at, w: dig.w, h: dig.h, props: hand.props, foes,
-        start: Floor::middle(start), start_yaw: toward(look.as_vec2()), hall, tiles: dig.tiles,
+        start: Floor::middle(start), start_yaw: toward(look.as_vec2()), hall, left: Vec::new(), tiles: dig.tiles,
     })
 }
 
@@ -925,7 +925,7 @@ fn roomy(dig: &Dig, c: IVec2) -> bool {
 }
 
 fn steps(dig: &Dig, from: IVec2) -> Vec<u16> {
-    let floor = Floor { number: 0, region: 0, w: dig.w, h: dig.h, tiles: dig.tiles.clone(), props: vec![], foes: vec![], start: Vec2::ZERO, start_yaw: 0.0, hall: None };
+    let floor = Floor { number: 0, region: 0, w: dig.w, h: dig.h, tiles: dig.tiles.clone(), props: vec![], foes: vec![], start: Vec2::ZERO, start_yaw: 0.0, hall: None, left: Vec::new() };
     floor.distances(from, |t| t.walks() || t == Tile::Door)
 }
 

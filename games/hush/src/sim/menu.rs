@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use super::{
-    game::{DoorAsk, Fx, Game, STEP, Snd},
+    game::{DoorAsk, WORDS, Fx, Game, STEP, Snd},
     save::{SLOTS, SPELLS_READY, Save},
 };
 use crate::data::{
@@ -11,6 +11,8 @@ use crate::data::{
     charms::CHARMS,
     events::{Cost, EVENTS},
     foes::Kind,
+    help::{HELP, How},
+    looks::{Knob, Looks, Part, Sort},
     gear::{self, Held, Slot, Thing, Trait, Use, What},
     magic::Spell,
     people::{CALLINGS, PEOPLES},
@@ -33,6 +35,8 @@ pub struct MenuInput {
     /// The row the mouse is on, if it moved there.
     pub point: Option<usize>,
     pub click: bool,
+    /// The fourth: put it down.
+    pub drop: bool,
     /// The button that opened it, pressed again.
     pub close: bool,
 }
@@ -75,6 +79,8 @@ pub enum Page {
     Book(Tab),
     Event { event: u8, prop: usize },
     Free(Who),
+    /// What one looks like, and which side of it.
+    Mirror(usize),
     MaeChoice,
     EndChoice,
     Sleep,
@@ -82,6 +88,8 @@ pub enum Page {
     /// Who is here, and how others come.
     Party,
     Help,
+    /// Something short to say to the others.
+    Words,
     Credits,
     /// Which hand is to have it.
     Hold(u32),
@@ -142,6 +150,8 @@ pub enum Tone {
     Gold,
     /// The colour of how rare a thing is, 0..4.
     Rare(u8),
+    /// The colour of what a weapon does.
+    Touch(Element),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +164,19 @@ pub enum Icon {
     Held(Held),
 }
 
+/// How a knob of the mirror is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dial {
+    Much(u8),
+    Ink(u32),
+    Kind,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
+    /// What it does to what it hits, if that is plain to see.
+    pub touch: Element,
+    pub dial: Option<Dial>,
     pub text: String,
     pub right: String,
     pub tone: Tone,
@@ -189,6 +210,8 @@ pub enum Shape {
     Speech,
     #[default]
     List,
+    /// Knobs, and the one they are turned on.
+    Mirror,
     Grid(usize),
     Tree,
     Map,
@@ -197,6 +220,10 @@ pub enum Shape {
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub shape: Shape,
+    /// One's own figure stands beside the rows.
+    pub figure: bool,
+    /// It is not one's own, but this friend's.
+    pub whose: Option<u8>,
     pub title: String,
     pub text: String,
     pub tabs: Vec<&'static str>,
@@ -207,6 +234,16 @@ pub struct View {
     pub nodes: Vec<Node>,
     /// What the buttons do: (A) (B) (X) are named for whatever is in the hand.
     pub hint: String,
+}
+
+impl Game {
+    /// Which page of the book is open.
+    pub fn book(&self) -> Option<Tab> {
+        match self.pages.last()?.page {
+            Page::Book(tab) => Some(tab),
+            _ => None,
+        }
+    }
 }
 
 fn row(text: impl Into<String>) -> Row {
@@ -229,7 +266,7 @@ fn theirs(t: &Thing) -> Thing {
 
 fn thing_row(save: &Save, t: &Thing) -> Row {
     let icon = icon_of(t);
-    Row { text: t.name(), right: String::new(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, off: false, better: better(save, t) }
+    Row { text: t.name(), tone: Tone::Rare(t.rarity()), icon: Some(icon), on: save.is_on(t.id), fresh: t.fresh, kept: t.kept, better: better(save, t), touch: t.element(), ..Row::default() }
 }
 
 /// What this would be instead of.
@@ -282,7 +319,7 @@ fn roam(at: usize, len: usize, columns: usize, (x, y): (i32, i32)) -> usize {
 impl Game {
     pub fn open(&mut self, page: Page) {
         let at = match &page {
-            Page::Rope => self.ropes().len().saturating_sub(1),
+            Page::Rope => (self.ropes().len() + usize::from(self.kept.is_some())).saturating_sub(1),
             Page::Book(Tab::Skills) => skills::first(CALLINGS[usize::from(self.save.calling) % 6].branch),
             _ => 0,
         };
@@ -337,7 +374,7 @@ impl Game {
         }
         self.shelves = vec![
             (Who::Bram, gear), (Who::Ness, uses(&[Use::Bread, Use::Tonic, Use::Cordial])),
-            (Who::Merrin, uses(&[Use::Bellcord, Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle])), (Who::Odd, odd),
+            (Who::Merrin, uses(&[Use::Portal, Use::Bellcord, Use::Oil, Use::Firepot, Use::Saltbag, Use::Whistle])), (Who::Odd, odd),
         ];
     }
 
@@ -509,14 +546,22 @@ impl Game {
     /// What one needs to know of a thing: what it does, and against what is on.
     fn detail(&self, t: &Thing) -> Vec<(String, Tone)> {
         let mut out = vec![(t.name(), Tone::Rare(t.rarity()))];
+        let does = match t.element() {
+            Element::None => "",
+            Element::Fire => "FIRE: WHAT IT HITS BURNS",
+            Element::Frost => "FROST: WHAT IT HITS SLOWS DOWN",
+            Element::Toll => "THE TOLL: WHAT IT HITS REELS SOONER",
+            Element::Blood => "BLOOD: WHAT IT HITS GOES ON BLEEDING",
+            Element::Light => "LIGHT: THE DARK HAS NO ANSWER TO IT",
+        };
+        if !does.is_empty() {
+            out.push((does.into(), Tone::Touch(t.element())));
+        }
         match t.what {
             What::Arm(w) => {
                 let f = w.facts();
                 out.push((format!("{:.0} HARM A BLOW, {:.0} BREATH", t.harm(), f.breath), Tone::Plain));
                 out.push((format!("{} BLOWS TO A STRING, {:.1} S EACH", f.string.len(), f.wind + f.rest), Tone::Dim));
-                if f.element != Element::None {
-                    out.push((f.element.name().into(), Tone::Gold));
-                }
                 out.push((if f.two_hands { "BOTH HANDS" } else { "ONE HAND: EITHER OF THEM" }.into(), Tone::Gold));
             }
             What::Worn(Slot::Shield) | What::Held(_) => {
@@ -675,7 +720,13 @@ impl Game {
                     let name = if floor > regions::BOTTOM && regions::is_aside(floor).is_none() { "THE DEEP STAIR" } else { region.name };
                     v.rows.push(Row { text: name.into(), right: format!("FLOOR {}", regions::depth(floor)), ..Row::default() });
                 }
-                v.detail = self.ropes().get(open.at).map_or_else(Vec::new, |f| {
+                if let Some(floor) = self.kept {
+                    v.rows.push(Row { tone: Tone::Gold, right: format!("FLOOR {}", regions::depth(floor)), ..row("BACK TO WHERE YOU WERE") });
+                }
+                v.detail = self.ropes().get(open.at).map_or_else(|| self.kept.map_or_else(Vec::new, |f| vec![
+                    (REGIONS[regions::of(f)].name.to_string(), Tone::Gold), ("EVERYONE STANDS WHERE THEY STOOD. WHAT WAS DEAD IS STILL DEAD, AND WHAT LAY THERE STILL LIES THERE.".into(), Tone::Plain),
+                    ("GOING ANYWHERE ELSE LETS GO OF THIS ROPE. SO DOES LEAVING THE GAME.".into(), Tone::Dim),
+                ]), |f| {
                     let region = regions::of(*f);
                     let mut out = vec![(REGIONS[region].name.to_string(), Tone::Gold), (REGIONS[region].about.into(), Tone::Dim)];
                     out.push((format!("BEST GONE TO AT LEVEL {:.0}", regions::level(*f)), if save.level as f32 + 2.0 < regions::level(*f) { Tone::Bad } else { Tone::Plain }));
@@ -737,19 +788,25 @@ impl Game {
             }
             Page::Pause => {
                 v.title = "PAUSED".into();
-                v.rows = ["GO ON", "PACK", "FRIENDS", "SETTINGS", "HOW TO FIGHT"].map(row).to_vec();
-                if save.ending.is_some() && self.me == 0 {
-                    v.rows.push(row("BEGIN AGAIN, AS STRONG AS YOU ARE"));
-                }
-                v.rows.push(row("SAVE AND LEAVE"));
+                v.figure = true;
+                v.rows = self.pause_rows().into_iter().map(|(row, _)| row).collect();
                 let (h, m) = ((save.played / 3600.0) as u32, (save.played / 60.0) as u32 % 60);
                 v.detail = vec![
                     (save.name.clone(), Tone::Gold), (format!("LEVEL {} {} {}", save.level, PEOPLES[usize::from(save.people) % 6].name, CALLINGS[usize::from(save.calling) % 6].name), Tone::Plain),
                     (format!("{h} H {m:02} M"), Tone::Dim), (format!("DEEPEST: FLOOR {}", save.deepest), Tone::Dim), (format!("CARRIED UP {} TIMES", save.falls), Tone::Dim),
                 ];
+                match self.pause_rows().get(open.at).map(|r| r.1) {
+                    Some(Pause::Climb) => v.detail.push(("EVERYONE GOES UP TOGETHER: SELL, SEW, SLEEP. THEN THE WELL, OR THIS PAGE, TAKES YOU ALL BACK TO THIS VERY SPOT.".into(), Tone::Good)),
+                    Some(Pause::Return) => v.detail.push(("EVERYONE STANDS WHERE THEY STOOD, AND ALL IS AS YOU LEFT IT.".into(), Tone::Good)),
+                    _ => {}
+                }
                 if !self.in_town() {
                     v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
                 }
+            }
+            Page::Mirror(part) => {
+                v.title = "THE MIRROR".into();
+                mirror(&self.save.looks, *part, open.at, &mut v);
             }
             Page::Party => {
                 v.title = "FRIENDS".into();
@@ -774,11 +831,32 @@ impl Game {
                         ("THERE IS MORE DOWN THERE WHEN THERE ARE MORE OF YOU.".into(), Tone::Dim),
                     ]
                 };
+                if !self.alone() {
+                    v.detail.push((String::new(), Tone::Plain));
+                    v.detail.push((self.crowd(), Tone::Dim));
+                }
+                if let Some(o) = self.shown_friend(open.at) {
+                    // Who they are, and what they have on.
+                    let s = &o.save;
+                    (v.figure, v.whose) = (true, Some(o.id));
+                    v.detail = vec![(s.name.clone(), Tone::Good), (format!("LEVEL {} {} {}", s.level, PEOPLES[usize::from(s.people) % 6].name, CALLINGS[usize::from(s.calling) % 6].name), Tone::Plain)];
+                    if o.down.is_none() {
+                        v.detail.push((format!("{:.0} OF {:.0} LIFE", o.body.life.max(0.0), o.body.max_life), Tone::Dim));
+                    } else {
+                        v.detail.push(("DOWN".into(), Tone::Bad));
+                    }
+                    let on = s.pack.iter().filter(|t| s.is_on(t.id)).map(|t| (t.name(), Tone::Rare(t.rarity())));
+                    v.detail.extend(on);
+                }
             }
             Page::Help => {
-                v.title = "HOW TO FIGHT".into();
-                v.detail = HELP.iter().map(|(t, tone)| ((*t).to_string(), *tone)).collect();
-                v.hint = "(B) BACK".into();
+                help(&mut v, open.at);
+            }
+            Page::Words => {
+                v.title = "SAY".into();
+                v.rows = WORDS.iter().map(|w| row(*w)).collect();
+                v.detail = vec![("THEY SEE IT OVER YOUR HEAD, THROUGH WALLS.".into(), Tone::Dim)];
+                v.hint = "(A) SAY IT   (B) BACK".into();
             }
             Page::Credits => {
                 v.title = "HUSH".into();
@@ -807,7 +885,7 @@ impl Game {
                 if tab == Tab::Arms {
                     v.text = format!("{}   {}", self.set_name(0), self.set_name(1));
                 }
-                v.hint = format!("(A) {}   (X) KEEP   (LB)(RB) TURN THE PAGE", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
+                v.hint = format!("(A) {}   (X) KEEP   (Y) DROP   (LB)(RB) TURN", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
             }
             Tab::Supplies => {
                 v.shape = Shape::Grid(4);
@@ -815,7 +893,7 @@ impl Game {
                 let u = Use::ALL[open.at.min(Use::ALL.len() - 1)];
                 v.detail = vec![(u.facts().0.into(), Tone::Gold), (u.facts().1.into(), Tone::Plain), (format!("{} OF {}", save.count(u), u.facts().3), Tone::Dim)];
                 v.text = format!("{} GOLD", save.gold);
-                v.hint = "(A) KEEP IT READY   (X) USE IT NOW   (LB)(RB) TURN THE PAGE".into();
+                v.hint = "(A) KEEP IT READY   (X) USE IT NOW   (Y) DROP ONE   (LB)(RB) TURN".into();
             }
             Tab::Spells => {
                 v.shape = Shape::Grid(6);
@@ -839,7 +917,10 @@ impl Game {
                 if let Some(other) = s.bars {
                     v.detail.push((format!("TAKING IT SHUTS {}", SKILLS[skills::first(s.branch) + usize::from(other)].name), Tone::Bad));
                 }
-                v.hint = "(A) LEARN   (LB)(RB) TURN THE PAGE".into();
+                v.hint = "(A) LEARN   (X) UNLEARN ALL   (LB)(RB) TURN THE PAGE".into();
+                if open.turn > 0 {
+                    v.text = format!("(X) AGAIN: UNLEARN EVERYTHING FOR {} GOLD", self.unlearn_price());
+                }
             }
             Tab::Quests => {
                 let all = self.quest_order();
@@ -1015,6 +1096,25 @@ impl Game {
             self.sound(Snd::Move);
             return;
         }
+        if let Page::Mirror(part) = page && !input.back {
+            let open = self.pages.last_mut().expect("a page is up");
+            if input.tab != 0 {
+                open.page = Page::Mirror((part as i32 + input.tab).rem_euclid(Part::ALL.len() as i32) as usize);
+                open.at = 0;
+                return self.sound(Snd::Move);
+            }
+            let (done, heard) = at_mirror(&mut self.save.looks, part, at, input, &mut self.rng);
+            if let Some(heard) = heard {
+                self.sound(heard);
+            }
+            if done || heard.is_some() {
+                self.fx.push(Fx::Saved);
+            }
+            if done {
+                self.pages.pop();
+            }
+            return;
+        }
         let must = matches!(page, Page::MaeChoice | Page::EndChoice | Page::Free(_));
         if (input.back || input.close && (tab.is_some() || page == Page::Pause)) && !must {
             // Seen is no longer new.
@@ -1026,14 +1126,19 @@ impl Game {
             return;
         }
         let accept = input.accept || input.click;
-        if !accept && !input.alt {
+        if !accept && !input.alt && !input.drop {
             return;
+        }
+        if let Some(tab) = tab.filter(|_| input.drop && !accept) {
+            return self.drop_from_book(tab, at);
         }
         if accept && view.rows.get(at).is_some_and(|r| r.off) {
             self.sound(Snd::Deny);
             return;
         }
-        self.choose_on(page, at, !accept);
+        if accept || input.alt {
+            self.choose_on(page, at, !accept);
+        }
     }
 
     pub(super) fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
@@ -1151,6 +1256,10 @@ impl Game {
                     self.recast(id);
                 }
             }
+            Page::Rope if !alt && at == self.ropes().len() && self.kept.is_some() => {
+                self.pages.clear();
+                self.go_back();
+            }
             Page::Rope if !alt => {
                 if let Some(floor) = self.ropes().get(at).copied() {
                     self.pages.clear();
@@ -1186,22 +1295,32 @@ impl Game {
                 }
             }
             Page::Pause if !alt => {
-                let rows = self.view().map_or(0, |v| v.rows.len());
+                let Some((_, what)) = self.pause_rows().into_iter().nth(at) else { return };
                 self.sound(Snd::Accept);
-                match at {
-                    0 => {
+                match what {
+                    Pause::On => {
                         self.pages.pop();
                     }
-                    1 => self.open(Page::Book(self.tab)),
-                    2 => self.open(Page::Party),
-                    3 => self.settings = true,
-                    4 => self.open(Page::Help),
-                    _ if at + 1 == rows => {
+                    Pause::Pack => self.open(Page::Book(self.tab)),
+                    Pause::Friends => self.open(Page::Party),
+                    Pause::Climb => {
+                        self.pages.clear();
+                        self.climb();
+                    }
+                    Pause::Return => {
+                        self.pages.clear();
+                        self.go_back();
+                    }
+                    Pause::Mirror => self.open(Page::Mirror(0)),
+                    Pause::Settings => self.settings = true,
+                    Pause::Help => self.open(Page::Help),
+                    Pause::Leave => {
                         self.keep_body();
                         self.fx.push(Fx::Saved);
                         self.leave = true;
                     }
-                    _ => {
+                    Pause::Again => {
+                        (self.place, self.kept) = (None, None);
                         self.save.begin_again();
                         let quest = Quest::Stair;
                         self.save.errands.push(super::save::Errand { quest, step: 0, count: 0, done: false });
@@ -1242,6 +1361,9 @@ impl Game {
                     self.pages.pop();
                     return self.sound(Snd::Deny);
                 }
+                if self.is_quiet(Some(to)) {
+                    return;
+                }
                 let loot = if at == 0 {
                     if self.save.gold < PURSE {
                         return self.sound(Snd::Deny);
@@ -1276,6 +1398,10 @@ impl Game {
                     self.body.string = 0;
                     self.tally();
                 }
+            }
+            Page::Words if !alt => {
+                self.pages.clear();
+                self.call_out(at);
             }
             Page::Credits | Page::Help if !alt => {
                 self.pages.pop();
@@ -1326,6 +1452,25 @@ impl Game {
         rows
     }
 
+    fn pause_rows(&self) -> Vec<(Row, Pause)> {
+        let mut rows = vec![(row("GO ON"), Pause::On), (row("PACK"), Pause::Pack), (row("FRIENDS"), Pause::Friends)];
+        if !self.in_town() {
+            let why = self.stays();
+            rows.push((Row { off: why.is_some(), right: if why.is_some() { "NOT NOW".into() } else { String::new() }, ..row("UP TO THE TOWN, KEEP THIS PLACE") }, Pause::Climb));
+        } else {
+            if let Some(f) = self.kept {
+                rows.push((Row { tone: Tone::Gold, right: format!("FLOOR {}", regions::depth(f)), ..row("BACK DOWN TO WHERE YOU WERE") }, Pause::Return));
+            }
+            rows.push((row("THE MIRROR"), Pause::Mirror));
+        }
+        rows.extend([(row("SETTINGS"), Pause::Settings), (row("HOW TO PLAY"), Pause::Help)]);
+        if self.save.ending.is_some() && self.me == 0 {
+            rows.push((row("BEGIN AGAIN, AS STRONG AS YOU ARE"), Pause::Again));
+        }
+        rows.push((row("SAVE AND LEAVE"), Pause::Leave));
+        rows
+    }
+
     fn party_rows(&self) -> Vec<(Row, Option<DoorAsk>)> {
         let mut rows = Vec::new();
         if !self.away {
@@ -1357,6 +1502,22 @@ impl Game {
             }
         }
         rows
+    }
+
+    /// Which friend a row of the page of friends is about.
+    fn shown_friend(&self, at: usize) -> Option<&super::party::Soul> {
+        let mut ids = self.ids();
+        ids.sort_unstable();
+        // Four rows for each friend and one for oneself, after whatever the door has to say.
+        let mut n = self.party_rows().len() - self.others.len() * 4 - 1;
+        for id in ids {
+            let many = if id == self.me { 1 } else { 4 };
+            if (n..n + many).contains(&at) {
+                return self.others.iter().find(|o| o.id == id);
+            }
+            n += many;
+        }
+        None
     }
 
     fn told(&mut self, said: String) {
@@ -1399,6 +1560,21 @@ impl Game {
         }
     }
 
+    /// Puts what is chosen on the ground.
+    fn drop_from_book(&mut self, tab: Tab, at: usize) {
+        match tab {
+            Tab::Arms | Tab::Worn | Tab::Charms => {
+                if let Some(id) = self.cards(tab).get(at).copied() {
+                    self.put_down(id);
+                }
+            }
+            Tab::Supplies => {
+                self.put_down_use(Use::ALL[at.min(Use::ALL.len() - 1)]);
+            }
+            _ => {}
+        }
+    }
+
     fn choose_in_book(&mut self, tab: Tab, at: usize, alt: bool) {
         match tab {
             Tab::Arms | Tab::Worn | Tab::Charms => {
@@ -1434,7 +1610,7 @@ impl Game {
                 let thing = Use::ALL[at.min(Use::ALL.len() - 1)];
                 if alt {
                     if self.save.count(thing) > 0 {
-                        if matches!(thing, Use::Firepot | Use::Saltbag | Use::Bellcord) {
+                        if matches!(thing, Use::Firepot | Use::Saltbag | Use::Bellcord | Use::Portal) {
                             self.pages.clear();
                         }
                         self.swallow(thing);
@@ -1462,7 +1638,28 @@ impl Game {
                 self.save.ready_at = self.save.ready_at.min(self.save.ready.len() as u8 - 1);
                 self.sound(Snd::Accept);
             }
-            Tab::Skills if !alt => {
+            Tab::Skills if alt => {
+                let price = self.unlearn_price();
+                let spent: u32 = self.save.skills.iter().map(|n| u32::from(*n)).sum();
+                if !self.in_town() || self.save.gold < price || spent == 0 {
+                    self.note(if !self.in_town() { "THAT IS FOR THE TOWN, WITH A NIGHT TO THINK.".to_string() } else if spent == 0 { "THERE IS NOTHING TO UNLEARN.".into() } else { format!("IT TAKES {price} GOLD.") });
+                    return self.sound(Snd::Deny);
+                }
+                // Asked twice, so that a thumb cannot do it.
+                let Some(open) = self.pages.last_mut() else { return };
+                if open.turn == 0 {
+                    open.turn = 1;
+                    return self.sound(Snd::Move);
+                }
+                open.turn = 0;
+                self.save.gold -= price;
+                self.save.points += spent;
+                self.save.skills.fill(0);
+                self.tally();
+                self.sound(Snd::Learn);
+                self.fx.push(Fx::Saved);
+            }
+            Tab::Skills => {
                 if self.save.learn_skill(at) {
                     self.tally();
                     self.sound(Snd::Learn);
@@ -1472,6 +1669,10 @@ impl Game {
             }
             _ => {}
         }
+    }
+
+    fn unlearn_price(&self) -> u32 {
+        self.save.level * 15
     }
 
     /// The step of the story being followed, for the corner of the view.
@@ -1535,31 +1736,31 @@ fn spell_detail(game: &Game, s: Spell) -> Vec<(String, Tone)> {
     vec![(f.name.into(), Tone::Gold), (format!("{:.0} SPIRIT", game.spell_cost(s)), Tone::Plain), (work, Tone::Good), (f.about.into(), Tone::Dim)]
 }
 
-const HELP: [(&str, Tone); 13] = [
-    ("WHITE RING: A PLAIN BLOW. A SHIELD STOPS IT.", Tone::Plain),
-    ("RED DIAMOND: A GRAB OR A THRUST. IT GOES THROUGH A SHIELD. DODGE.", Tone::Bad),
-    ("ORANGE TRIANGLE: IT HITS ALL ROUND. DODGE THROUGH IT OR GET OUT.", Tone::Gold),
-    ("BLUE DART: SOMETHING WILL FLY.", Tone::Plain),
-    ("THE MARK CLOSES AS THE BLOW COMES. WHEN IT SHUTS, IT LANDS.", Tone::Dim),
-    ("", Tone::Plain),
-    ("DODGE LATE AND THE WORLD SLOWS. YOUR NEXT BLOW IS A GREAT ONE.", Tone::Good),
-    ("RAISE THE SHIELD JUST BEFORE THE BLOW: A PERFECT BLOCK COSTS NOTHING, AND BREAKS THEIR STANCE.", Tone::Good),
-    ("HEAVY BLOWS BREAK STANCES AND CRACK SHELLS. WHAT REELS TAKES NEARLY TWICE THE HARM.", Tone::Good),
-    ("FROM BEHIND, OR ON WHAT HAS NOT SEEN YOU, EVERY BLOW IS A GREAT ONE.", Tone::Good),
-    ("THE WHITE BAR IS BREATH. EVERYTHING COSTS IT. LET IT COME BACK.", Tone::Dim),
-    ("EACH FOE DOES THE SAME THINGS IN THE SAME ORDER, EVERY TIME. LEARN IT.", Tone::Dim),
-    ("HIT ANY WALL WITH A DRAFT.", Tone::Dim),
-];
+/// The pages of help: what there is on the left, and the one that is looked at.
+fn help(v: &mut View, at: usize) {
+    v.title = "HOW TO PLAY".into();
+    v.rows = HELP.iter().map(|t| row(t.name)).collect();
+    let topic = &HELP[at.min(HELP.len() - 1)];
+    v.detail = vec![(topic.name.into(), Tone::Gold)];
+    for (text, how) in topic.lines {
+        v.detail.push((String::new(), Tone::Plain));
+        v.detail.push(((*text).into(), match how { How::Plain => Tone::Plain, How::Do => Tone::Gold, How::Good => Tone::Good, How::Bad => Tone::Bad, How::Dim => Tone::Dim }));
+    }
+    v.hint = "UP DOWN ANOTHER PAGE   (B) BACK".into();
+}
 
 // ---- before the game ---------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrontPage {
     Title,
+    Help,
     Slots,
     Erase(usize),
     People,
     Calling,
+    /// What one looks like.
+    Looks,
     Name,
     /// With friends: open one's own door, or knock at another.
     Friends,
@@ -1568,6 +1769,58 @@ pub enum FrontPage {
     Knocking,
     /// It did not open, or it shut again.
     Shut,
+}
+
+/// What the pause page can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pause {
+    On,
+    Pack,
+    Friends,
+    Climb,
+    Return,
+    Mirror,
+    Settings,
+    Help,
+    Again,
+    Leave,
+}
+
+/// The rows of one side of the mirror.
+fn mirror(looks: &Looks, part: usize, at: usize, v: &mut View) {
+    let part = part % Part::ALL.len();
+    v.tabs = Part::ALL.iter().map(|p| p.name()).collect();
+    v.tab = part;
+    v.shape = Shape::Mirror;
+    v.rows = Knob::ALL.iter().filter(|k| k.part() as usize == part).map(|k| Row { right: looks.says(*k), dial: Some(match k.sort() { Sort::Much => Dial::Much(looks.get(*k)), Sort::Ink(_) => Dial::Ink(looks.ink(*k)), Sort::Kind(_) => Dial::Kind }), ..row(k.name()) }).collect();
+    v.rows.push(row("SOMEBODY ELSE ENTIRELY"));
+    v.rows.push(Row { tone: Tone::Gold, ..row("THAT IS ME") });
+    v.at = at.min(v.rows.len() - 1);
+    v.hint = "LEFT AND RIGHT CHANGE IT   (LB)(RB) TURN THE PAGE   (X) CHANCE   (B) BACK".into();
+}
+
+/// Turns what is chosen there. True once they are content.
+fn at_mirror(looks: &mut Looks, part: usize, at: usize, input: &MenuInput, rng: &mut Rng) -> (bool, Option<Snd>) {
+    let knobs: Vec<Knob> = Knob::ALL.into_iter().filter(|k| k.part() as usize == part % Part::ALL.len()).collect();
+    let press = input.accept || input.click;
+    if let Some(k) = knobs.get(at) {
+        let by = input.step.map_or(0, |s| s.0) + i32::from(press);
+        if input.alt {
+            looks.put(*k, rng.range(0.0, f32::from(k.sort().many()) - 0.001) as u8);
+        } else if by != 0 {
+            let was = looks.get(*k);
+            looks.turn(*k, by);
+            if press && looks.get(*k) == was {
+                looks.put(*k, 0);
+            }
+        }
+        return (false, (by != 0 || input.alt).then_some(Snd::Move));
+    }
+    if at == knobs.len() && (press || input.alt) {
+        *looks = Looks::anybody(rng);
+        return (false, Some(Snd::Accept));
+    }
+    (press, press.then_some(Snd::Accept))
 }
 
 /// Who the evening is with.
@@ -1605,6 +1858,9 @@ pub struct Front {
     pub people: usize,
     pub calling: usize,
     pub name: String,
+    pub looks: Looks,
+    /// Which side of the mirror.
+    pub part: usize,
     pub with: With,
     /// The delver who knocks.
     pub who: Option<Box<Save>>,
@@ -1626,8 +1882,21 @@ const LETTERS: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const NAMES: [&str; 14] = ["ROWAN", "ASH", "PERRIN", "SABLE", "MARLOW", "WYNN", "TARN", "LARK", "EMBER", "QUILL", "BRIAR", "SORREL", "FENN", "HOLLIS"];
 
 impl Front {
+    /// Whoever is on this page, to be shown standing there.
+    pub fn figure(&self) -> Option<Save> {
+        match self.page {
+            FrontPage::Slots => self.slots.get(self.at)?.clone(),
+            FrontPage::Looks | FrontPage::Name => {
+                let mut save = Save::new("", self.people as u8, self.calling as u8, 1);
+                save.looks = self.looks;
+                Some(save)
+            }
+            _ => None,
+        }
+    }
+
     pub fn new(slots: [Option<Save>; SLOTS]) -> Self {
-        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new(), with: With::Nobody, who: None, code: [None; 6], turning: None, cursor: 0, doors: Vec::new(), word: String::new(), reply: false, last: String::new() }
+        Self { page: FrontPage::Title, at: 0, t: 0.0, slots, slot: 0, people: 0, calling: 0, name: String::new(), looks: Looks::default(), part: 0, with: With::Nobody, who: None, code: [None; 6], turning: None, cursor: 0, doors: Vec::new(), word: String::new(), reply: false, last: String::new() }
     }
 
     fn go(&mut self, page: FrontPage, at: usize) {
@@ -1639,9 +1908,10 @@ impl Front {
         match self.page {
             FrontPage::Title => {
                 v.title = "HUSH".into();
-                v.rows = ["PLAY", "PLAY WITH FRIENDS", "SETTINGS", "QUIT"].map(row).to_vec();
+                v.rows = ["PLAY", "PLAY WITH FRIENDS", "HOW TO PLAY", "SETTINGS", "QUIT"].map(row).to_vec();
                 v.hint = "(A) CHOOSE".into();
             }
+            FrontPage::Help => help(&mut v, self.at),
             FrontPage::Friends => {
                 v.title = "NOBODY SHOULD GO DOWN ALONE".into();
                 v.rows = vec![Row { right: "HOST".into(), ..row("OPEN MY DOOR") }, Row { right: "JOIN".into(), ..row("KNOCK ON A FRIEND'S DOOR") }];
@@ -1722,6 +1992,10 @@ impl Front {
                 v.detail.push((c.spells.iter().map(|s| s.facts().name).collect::<Vec<_>>().join(", "), Tone::Dim));
                 v.detail.push((format!("LEARNS {} FIRST", c.branch.name()), Tone::Dim));
             }
+            FrontPage::Looks => {
+                v.title = "THE MIRROR".into();
+                mirror(&self.looks, self.part, self.at, &mut v);
+            }
             FrontPage::Name => {
                 v.title = "WHAT WILL HESK WRITE DOWN?".into();
                 v.text.clone_from(&self.name);
@@ -1729,6 +2003,7 @@ impl Front {
                 v.hint = "TYPE A NAME, OR (A) CHOOSE   (B) BACK".into();
             }
         }
+        v.figure = self.figure().is_some();
         v
     }
 
@@ -1823,12 +2098,25 @@ impl Front {
                 self.name.pop();
             }
         }
+        if self.page == FrontPage::Looks && !input.back {
+            if input.tab != 0 {
+                self.part = (self.part as i32 + input.tab).rem_euclid(Part::ALL.len() as i32) as usize;
+                self.at = 0;
+                return (None, Some(Snd::Move));
+            }
+            let (done, heard) = at_mirror(&mut self.looks, self.part, self.at, input, &mut Rng::new(seed ^ u64::from(self.t.to_bits())));
+            if done {
+                self.go(FrontPage::Name, 0);
+            }
+            return (None, heard.or(sound));
+        }
         if input.back {
             match self.page {
                 FrontPage::Title => return (None, None),
                 FrontPage::Slots if self.with != With::Nobody => self.go(FrontPage::Friends, usize::from(self.with == With::Guest)),
                 FrontPage::Slots => self.go(FrontPage::Title, 0),
                 FrontPage::Friends => self.go(FrontPage::Title, 1),
+                FrontPage::Help => self.go(FrontPage::Title, 2),
                 FrontPage::Door => self.go(FrontPage::Slots, self.slot),
                 FrontPage::Shut => self.go(FrontPage::Door, 0),
                 FrontPage::Knocking => {
@@ -1838,7 +2126,8 @@ impl Front {
                 FrontPage::Erase(i) => self.go(FrontPage::Slots, i),
                 FrontPage::People => self.go(FrontPage::Slots, self.slot),
                 FrontPage::Calling => self.go(FrontPage::People, self.people),
-                FrontPage::Name => self.go(FrontPage::Calling, self.calling),
+                FrontPage::Looks => self.go(FrontPage::Calling, self.calling),
+                FrontPage::Name => self.go(FrontPage::Looks, 0),
             }
             return (None, Some(Snd::Back));
         }
@@ -1856,9 +2145,11 @@ impl Front {
                     self.with = With::Nobody;
                     self.go([FrontPage::Slots, FrontPage::Friends][at], 0);
                 }
-                2 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
+                2 => self.go(FrontPage::Help, 0),
+                3 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
                 _ => return (Some(FrontDoes::Quit), None),
             },
+            FrontPage::Help => {}
             FrontPage::Friends => {
                 self.with = [With::Host, With::Guest][at.min(1)];
                 self.go(FrontPage::Slots, 0);
@@ -1909,15 +2200,21 @@ impl Front {
                 if self.name.is_empty() {
                     self.name = NAMES[(seed % NAMES.len() as u64) as usize].into();
                 }
-                self.go(FrontPage::Name, 0);
+                if !self.looks.made {
+                    self.looks = Looks::anybody(&mut Rng::new(seed));
+                }
+                self.part = 0;
+                self.go(FrontPage::Looks, 0);
             }
+            FrontPage::Looks => {}
             FrontPage::Name if at == 1 => {
                 let now = NAMES.iter().position(|n| *n == self.name).unwrap_or(0);
                 self.name = NAMES[(now + 1) % NAMES.len()].into();
             }
             FrontPage::Name => {
                 let name = self.name.trim();
-                let save = Save::new(if name.is_empty() { NAMES[0] } else { name }, self.people as u8, self.calling as u8, seed);
+                let mut save = Save::new(if name.is_empty() { NAMES[0] } else { name }, self.people as u8, self.calling as u8, seed);
+                save.looks = std::mem::take(&mut self.looks);
                 return self.chosen(save, Snd::Level);
             }
         }
@@ -1926,3 +2223,42 @@ impl Front {
 }
 
 const _: () = assert!(PER_BRANCH == 14);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From the title to a delver with a face, with nothing but what a pad has.
+    #[test]
+    fn a_face_is_made_before_a_name_is_written() {
+        let mut f = Front::new([None, None, None]);
+        let press = MenuInput { accept: true, ..MenuInput::default() };
+        for page in [FrontPage::Slots, FrontPage::People, FrontPage::Calling, FrontPage::Looks] {
+            f.step(&press, "", false, 5);
+            assert_eq!(f.page, page);
+        }
+        assert!(f.looks.made && f.figure().is_some());
+        let was = f.looks;
+        f.step(&MenuInput { step: Some((1, 0)), ..MenuInput::default() }, "", false, 5);
+        assert_ne!(f.looks, was);
+        // Every side of it, every knob both ways.
+        for part in Part::ALL {
+            assert_eq!(f.part, part as usize);
+            let rows = f.view().rows.len();
+            for _ in 0..rows {
+                for x in [-1, 1] {
+                    f.step(&MenuInput { step: Some((x, 0)), ..MenuInput::default() }, "", false, 5);
+                }
+                f.step(&MenuInput { step: Some((0, 1)), ..MenuInput::default() }, "", false, 5);
+            }
+            f.step(&MenuInput { tab: 1, ..MenuInput::default() }, "", false, 5);
+        }
+        assert_eq!(f.page, FrontPage::Looks);
+        let mine = f.looks;
+        f.at = f.view().rows.len() - 1;
+        f.step(&press, "", false, 5);
+        assert_eq!(f.page, FrontPage::Name);
+        let (does, _) = f.step(&press, "", false, 5);
+        assert!(matches!(does, Some(FrontDoes::Play(0, save, _)) if save.looks == mine));
+    }
+}

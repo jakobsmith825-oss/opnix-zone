@@ -114,6 +114,10 @@ impl Foe {
     pub fn shows(&self) -> bool {
         self.solid() && !self.hidden
     }
+    /// It has lost whoever it was after, and stays where it is.
+    pub(super) fn calm(&mut self) {
+        (self.state, self.home, self.lost) = (State::Idle, self.at, 0.0);
+    }
     pub fn awake(&self) -> bool {
         !matches!(self.state, State::Idle)
     }
@@ -896,6 +900,15 @@ impl Game {
         self.body.life = (self.body.life + feast).min(self.body.max_life);
         self.body.spirit = (self.body.spirit + sip + 0.5).min(self.body.max_spirit);
         self.wards();
+        let rally = self.sum.get(Perk::Rally) as f32;
+        if rally > 0.0 && !self.others.is_empty() && !self.away {
+            let me = self.me;
+            self.everyone(|g| {
+                if g.me != me && g.down.is_none() && g.body.at.distance(at) < 14.0 {
+                    g.body.life = (g.body.life + rally).min(g.body.max_life);
+                }
+            });
+        }
         if reeling && self.sum.has(Perk::Reaper) {
             self.body.breath = self.body.max_breath;
         }
