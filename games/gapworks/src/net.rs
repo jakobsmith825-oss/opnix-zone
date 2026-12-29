@@ -866,6 +866,22 @@ mod tests {
     }
 
     #[test]
+    fn a_friend_finds_the_room_by_nothing_but_its_code() {
+        let (a, b) = (settings("Ann"), settings("Bo"));
+        let mut host = Online::with(Lobby::open(0, Some(Boards::chosen())).unwrap(), &a);
+        let code = host.code().unwrap();
+        assert!(oz_net::rendezvous::normalize_code(&code).is_some(), "{code} is a code, not an address");
+        let mut guest = Online::join(&code).unwrap();
+        let start = std::time::Instant::now();
+        while host.room.players.len() < 2 || guest.mine().is_none() {
+            host.update(0.01, Pad::default(), None, &a);
+            guest.update(0.01, Pad::default(), None, &b);
+            assert!(start.elapsed().as_secs() < 30, "{} {}", host.status(), guest.status());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn two_players_build_race_and_score_over_the_network() {
         let mut host = Online::with(Lobby::open(0, None).unwrap(), &settings("Ann"));
         let mut guest = Online::join(&host.code().unwrap()).unwrap();
