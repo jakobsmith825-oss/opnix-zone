@@ -209,8 +209,8 @@ fn track_hands(
 fn spawn(mut commands: Commands) {
     commands.spawn((
         MatchEntity, ObjectFocusLabel, Visibility::Hidden, GlobalZIndex(-20),
-        Text::new(""), TextFont { font_size: 15.0, ..default() }, TextColor(ui::TEXT), TextShadow::default(),
-        TextLayout::new_with_justify(JustifyText::Center),
+        Text::new(""), TextFont { font_size: FontSize::Px(15.0), ..default() }, TextColor(ui::TEXT), TextShadow::default(),
+        TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute, width: Val::Px(240.0),
             margin: UiRect { top: Val::Px(-32.0), left: Val::Px(-120.0), ..default() },
@@ -218,7 +218,7 @@ fn spawn(mut commands: Commands) {
         },
     ));
     commands.spawn((
-        MatchEntity, ObjectFocusOutline, Visibility::Hidden, GlobalZIndex(-21), BorderColor(ui::ACCENT),
+        MatchEntity, ObjectFocusOutline, Visibility::Hidden, GlobalZIndex(-21), BorderColor::all(ui::ACCENT),
         Node {
             position_type: PositionType::Absolute, width: Val::Px(18.0), height: Val::Px(18.0),
             margin: UiRect { top: Val::Px(-9.0), left: Val::Px(-9.0), ..default() },
@@ -229,8 +229,8 @@ fn spawn(mut commands: Commands) {
         position_type: PositionType::Absolute, width: Val::Percent(100.0), bottom: Val::Percent(22.0),
         justify_content: JustifyContent::Center, ..default()
     })).with_children(|root| {
-        root.spawn((SoundCaptions, Visibility::Hidden, Text::new(""), TextFont { font_size: 16.0, ..default() },
-            TextColor(ui::TEXT), TextLayout::new_with_justify(JustifyText::Center),
+        root.spawn((SoundCaptions, Visibility::Hidden, Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() },
+            TextColor(ui::TEXT), TextLayout::justify(Justify::Center),
             BackgroundColor(Color::srgba(0.025, 0.04, 0.06, 0.92)),
             Node { padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)), ..default() }));
     });
@@ -258,13 +258,13 @@ fn spawn(mut commands: Commands) {
                         StreakSlot(slot),
                         Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)), border: UiRect::left(Val::Px(3.0)), min_width: Val::Px(170.0), justify_content: JustifyContent::End, ..default() },
                         BackgroundColor(Color::srgba(0.02, 0.04, 0.06, 0.7)),
-                        BorderColor(Color::srgba(0.3, 0.4, 0.42, 0.5)),
+                        BorderColor::all(Color::srgba(0.3, 0.4, 0.42, 0.5)),
                     ))
                     .with_children(|row| {
-                        row.spawn((Text::new(""), TextFont { font_size: 13.0, ..default() }, TextColor(ui::TEXT)));
+                        row.spawn((Text::new(""), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::TEXT)));
                     });
             }
-            panel.spawn((StreakText, Text::new(""), TextFont { font_size: 11.0, ..default() }, TextColor(ui::DIM), TextLayout::new_with_justify(JustifyText::Right)));
+            panel.spawn((StreakText, Text::new(""), TextFont { font_size: FontSize::Px(11.0), ..default() }, TextColor(ui::DIM), TextLayout::justify(Justify::Right)));
         });
 
     // The meter under the crosshair: grenade fuse or scope stabilizer.
@@ -288,7 +288,7 @@ fn spawn(mut commands: Commands) {
             meter.spawn((Node { width: Val::Px(90.0), height: Val::Px(4.0), ..default() }, BackgroundColor(Color::srgba(0.1, 0.14, 0.17, 0.85)))).with_children(|track| {
                 track.spawn((HandFill, Node { height: Val::Percent(100.0), width: Val::Percent(0.0), ..default() }, BackgroundColor(ui::TEXT)));
             });
-            meter.spawn((HandText, Text::new(""), TextFont { font_size: 12.0, ..default() }, TextColor(ui::TEXT), TextShadow::default()));
+            meter.spawn((HandText, Text::new(""), TextFont { font_size: FontSize::Px(12.0), ..default() }, TextColor(ui::TEXT), TextShadow::default()));
         });
 
     // Terrorist hunt status, under the score bar.
@@ -296,10 +296,10 @@ fn spawn(mut commands: Commands) {
         MatchEntity,
         HuntText,
         Text::new(""),
-        TextFont { font_size: 15.0, ..default() },
+        TextFont { font_size: FontSize::Px(15.0), ..default() },
         TextColor(ui::TEXT),
         TextShadow::default(),
-        TextLayout::new_with_justify(JustifyText::Center),
+        TextLayout::justify(Justify::Center),
         Node { position_type: PositionType::Absolute, top: Val::Px(50.0), width: Val::Percent(100.0), justify_content: JustifyContent::Center, ..default() },
         GlobalZIndex(-38),
     ));
@@ -388,7 +388,7 @@ fn focus_objects(
         node.left = Val::Percent(uv.x * 100.0);
         node.top = Val::Percent(uv.y * 100.0);
     }
-    border.0 = tint;
+    *border = BorderColor::all(tint);
     if text.0 != name {
         text.0 = name.to_owned();
     }
@@ -397,7 +397,7 @@ fn focus_objects(
 fn show_sound_captions(
     time: Res<Time<Real>>, settings: Res<Settings>, screen: Res<Screen>, state: Res<MatchState>,
     local: Query<(&Player, &PlayerInput, &Transform, &Health), With<LocalPlayer>>,
-    mut sounds: EventReader<crate::fx::PlaySfx>,
+    mut sounds: MessageReader<crate::fx::PlaySfx>,
     mut recent: Local<std::collections::VecDeque<Caption>>,
     mut caption: Query<(&mut Text, &mut Visibility), With<SoundCaptions>>,
 ) {
@@ -533,7 +533,7 @@ fn update(
             };
             if background.0 != fill {
                 background.0 = fill;
-                border.0 = edge;
+                *border = BorderColor::all(edge);
             }
         }
         let hardline = killstreak::hardline(&content, player);
@@ -736,8 +736,8 @@ fn minimap(
     map: Res<Map>,
     mut images: ResMut<Assets<Image>>,
     players: Query<(&Transform, &PlayerInput, &Player, Has<LocalPlayer>), (Without<MinimapPivot>, Without<RadarArrow>)>,
-    mut pivots: Query<(Entity, Option<&Children>, &mut Transform), (With<MinimapPivot>, Without<RadarArrow>)>,
-    mut arrows: Query<&mut Transform, (With<RadarArrow>, Without<MinimapPivot>)>,
+    mut pivots: Query<(Entity, Option<&Children>, &mut UiTransform), (With<MinimapPivot>, Without<RadarArrow>)>,
+    mut arrows: Query<&mut UiTransform, (With<RadarArrow>, Without<MinimapPivot>)>,
     mut layers: Query<(&MinimapImage, &mut Node)>,
     mut frames: Query<&mut Node, (With<RadarFrame>, Without<MinimapImage>)>,
     (state, rules): (Res<MatchState>, Res<Rules>),
@@ -756,7 +756,7 @@ fn minimap(
     let jammed = rules.pvp && state.emp[(player.team as usize).min(1)] > 0.0;
     let shown = if jammed { Display::None } else { Display::Flex };
     let scale = radar.pixels_per_meter();
-    crate::hud::set(&mut pivot_pose.rotation, Quat::from_rotation_z(radar.rotation));
+    crate::hud::set(&mut pivot_pose.rotation, Rot2::radians(radar.rotation));
     if children.is_none_or(|c| c.is_empty()) {
         let (image, extent) = bake_minimap(&map.0);
         let handle = images.add(image);
@@ -770,7 +770,7 @@ fn minimap(
         return;
     }
     for mut arrow in &mut arrows {
-        crate::hud::set(&mut arrow.rotation, Quat::from_rotation_z(radar.rotation - input.yaw));
+        crate::hud::set(&mut arrow.rotation, Rot2::radians(radar.rotation - input.yaw));
     }
     for (layer, mut node) in &mut layers {
         if node.display != shown {
@@ -980,7 +980,7 @@ fn dress_loot(
                         Mesh3d(art.primitive(Shape::Cube)),
                         MeshMaterial3d(art.paint(Paint::Green)),
                         Transform::from_xyz(0.51, 0.58 - i as f32 * 0.2, 0.0).with_scale(Vec3::new(0.02, 0.12, 0.3)),
-                        bevy::pbr::NotShadowCaster,
+                        bevy::light::NotShadowCaster,
                         ChildOf(entity),
                     ));
                 }
@@ -993,7 +993,7 @@ fn dress_loot(
                         MeshMaterial3d(art.paint(Paint::Bone)),
                         Transform::default(),
                         Visibility::Hidden,
-                        bevy::pbr::NotShadowCaster,
+                        bevy::light::NotShadowCaster,
                         ChildOf(entity),
                     ));
                 }
@@ -1017,7 +1017,7 @@ fn dress_loot(
             Mesh3d(art.primitive(Shape::Cylinder)),
             MeshMaterial3d(art.paint(paint)),
             Transform::from_xyz(0.0, 0.02, 0.0).with_scale(Vec3::new(0.44, 0.02, 0.44)),
-            bevy::pbr::NotShadowCaster,
+            bevy::light::NotShadowCaster,
             ChildOf(entity),
         ));
     }
@@ -1137,7 +1137,7 @@ fn loot_prompt(
     rules: Res<Rules>,
     players: Query<(&Player, &Transform, &Arsenal, &Health), With<LocalPlayer>>,
     pickups: Query<(&Transform, &oz_sim::loot::Pickup)>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut actions: ResMut<crate::hud::HandActions>,
 ) {
     use oz_sim::loot::Loot;
@@ -1164,7 +1164,7 @@ fn loot_prompt(
 /// A flat up-pointing chevron in the XY plane (seen from both sides): `width` across the
 /// tips, `height` from tips to point, arms `thick` deep.
 fn chevron_mesh(width: f32, height: f32, thick: f32) -> Mesh {
-    use bevy::render::{mesh::Indices, render_asset::RenderAssetUsages, render_resource::PrimitiveTopology};
+    use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology}};
     let half = width / 2.0;
     let inner = half * (height - thick) / height;
     let base = -height / 2.0;
@@ -1208,7 +1208,7 @@ fn point_at_ledge(
             MeshMaterial3d(art.paint(Paint::Glow)),
             Transform::default(),
             Visibility::Hidden,
-            bevy::pbr::NotShadowCaster,
+            bevy::light::NotShadowCaster,
         ));
         return;
     };
@@ -1258,9 +1258,9 @@ fn toggles(
     content: Res<Content>,
     players: Query<(&Player, &Arsenal, &PlayerInput, &Health), With<LocalPlayer>>,
     mut lamp: ResMut<Lamp>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut notices: ResMut<crate::hud::Notices>,
-    mut sounds: EventWriter<crate::fx::PlaySfx>,
+    mut sounds: MessageWriter<crate::fx::PlaySfx>,
     mut unscrewed: Local<std::collections::HashSet<u8>>,
 ) {
     use oz_core::arsenal::slot;

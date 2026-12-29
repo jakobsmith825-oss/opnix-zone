@@ -115,7 +115,7 @@ pub struct Faces {
 
 pub fn install(app: &mut App) {
     let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
-    let mut add = |bytes: Vec<u8>| Font::try_from_bytes(bytes).map(|f| fonts.add(f)).unwrap_or_default();
+    let mut add = |bytes: Vec<u8>| fonts.add(Font::from_bytes(bytes));
     let faces = Faces { text: add(build("Slipstone", 84.0, 0.0)), loud: add(build("Slipstone Loud", 142.0, 0.2)) };
     app.insert_resource(faces);
 }
@@ -125,7 +125,9 @@ mod tests {
     #[test]
     fn both_faces_are_valid_fonts() {
         for bytes in [super::build("A", 84.0, 0.0), super::build("B", 142.0, 0.2)] {
-            assert!(bevy::prelude::Font::try_from_bytes(bytes).is_ok());
+            let mut fonts = bevy::text::FontCx::default();
+            let families = fonts.collection.register_fonts(bytes.into(), None);
+            assert!(families.len() == 1 && !families[0].1.is_empty());
         }
     }
 }

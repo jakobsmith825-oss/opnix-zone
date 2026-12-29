@@ -8,7 +8,7 @@ use crate::{
     physics::Course,
     stage::{Alive, Builder, put, size},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*, render::mesh::VertexAttributeValues};
+use bevy::{light::NotShadowCaster, prelude::*, render::mesh::VertexAttributeValues};
 use oz_core::rng::Rng;
 use std::f32::consts::{FRAC_PI_2, TAU};
 

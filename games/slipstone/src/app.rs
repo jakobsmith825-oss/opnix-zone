@@ -19,7 +19,7 @@ pub fn run() {
         primary_window: Some(Window {
             title: "Slipstone".into(),
             name: Some("slipstone".into()),
-            resolution: { let (w, h) = size.unwrap_or((1280.0, 720.0)); WindowResolution::new(w, h).with_scale_factor_override(1.0) },
+            resolution: { let (w, h) = size.unwrap_or((1280.0, 720.0)); WindowResolution::new(w as u32, h as u32).with_scale_factor_override(1.0) },
             mode: mode(settings.fullscreen),
             present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
             ..default()
@@ -30,14 +30,14 @@ pub fn run() {
     app.insert_resource(settings)
         .insert_resource(save::Profile::load())
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(AmbientLight::NONE)
+        .insert_resource(GlobalAmbientLight::NONE)
         .init_resource::<controls::Menu>()
         .init_resource::<marbles::Wardrobe>()
         .init_resource::<shots::Lift>()
         .init_resource::<hud::Frames>()
         .add_plugins((stage::StagePlugin, race::RacePlugin, fx::FxPlugin, sound::SoundPlugin, editor::EditorPlugin, menus::MenuPlugin, crate::picture::PicturePlugin))
         .add_systems(Startup, (marbles::open, ui::overlay))
-        .add_systems(PreUpdate, controls::read_menu.after(bevy::input::InputSystem))
+        .add_systems(PreUpdate, controls::read_menu.after(bevy::input::InputSystems))
         .add_systems(First, shots::lift)
         .add_systems(Update, (marbles::whirl, marbles::stand_out, apply, hud::frames, ui::scale, (hud::show, hud::update, hud::plates).chain().after(race::Racing)));
     shots::install(&mut app);

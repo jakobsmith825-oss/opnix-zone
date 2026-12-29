@@ -15,7 +15,7 @@ use crate::{
     sound::{Fx, Speaker},
     stage::{Kit, Stage},
 };
-use bevy::{prelude::*, render::view::RenderLayers};
+use bevy::{prelude::*, camera::visibility::RenderLayers};
 use oz_net::{
     ClientEvent, HostEvent,
     lan::{Beacon, Finder, Found},
@@ -993,7 +993,7 @@ pub fn follow(
     mut run: ResMut<Run>,
     mut scene: ResMut<Scene>,
     mut pages: ResMut<Pages>,
-    mut launch: EventWriter<Launch>,
+    mut launch: MessageWriter<Launch>,
     mut racers: Query<(Entity, &mut Racer)>,
     stage: Res<Stage>,
     time: Res<Time<Real>>,
@@ -1206,7 +1206,7 @@ pub fn tags(
             commands
                 .spawn((Tag(e), UiTargetCamera(overlay), GlobalZIndex(-11), Visibility::Hidden, Node { position_type: PositionType::Absolute, width: Val::Px(240.0), margin: UiRect::left(Val::Px(-120.0)), justify_content: JustifyContent::Center, ..default() }))
                 .with_children(|c| {
-                    c.spawn((Node { padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)), ..default() }, BackgroundColor(Color::BLACK.with_alpha(0.4)), BorderRadius::all(Val::Px(5.0))))
+                    c.spawn((Node { border_radius: BorderRadius::all(Val::Px(5.0)), padding: UiRect::axes(Val::Px(8.0), Val::Px(1.0)), ..default() }, BackgroundColor(Color::BLACK.with_alpha(0.4))))
                         .with_child((crate::ui::text(&faces, racer.name.clone(), 15.0, racer.color().lerp(Vec3::ONE, 0.55), false), TextShadow { offset: Vec2::splat(2.0), color: Color::BLACK.with_alpha(0.8) }));
                 });
             continue;

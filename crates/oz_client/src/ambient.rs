@@ -8,7 +8,7 @@ use crate::{
     art::{Art, MeshBuilder},
     view::WorldCamera,
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::{model::Part, worldgen::Weather};
 use oz_sim::prelude::*;
 

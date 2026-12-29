@@ -34,7 +34,7 @@ fn state(app: &App) -> &MatchState {
 fn start(app: &mut App, rules: Rules) {
     app.world_mut().resource_mut::<PendingMatch>().0 = Some(MatchSetup::offline(rules, "TEST"));
     run(app, 2.0, |_| {});
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     run(app, 6.0, |_| {});
     assert_eq!(state(app).phase, Phase::Live);
 }
@@ -133,15 +133,15 @@ fn loot_a_city_get_out_shop_and_go_again_harder() {
     // Buy: armour, and an ability; then ready up.
     app.world_mut().resource_mut::<MatchState>().extract.run.kit_mut(0).cash += 5000;
     for item in [shop::ARMOUR, shop::ABILITY + ability::JUMP_JET] {
-        app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(item) });
+        app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(item) });
         app.update();
     }
     let kit = state(&app).extract.run.kit(0).unwrap().clone();
     assert_eq!((kit.armour, kit.ability), (1, ability::JUMP_JET), "bought");
     // Bots shopped by themselves.
     assert!(state(&app).extract.run.crew.iter().filter(|k| k.id != 0).all(|k| k.armour > 0 || k.primary != oz_core::kit::gun::SMG as u8), "bots spend their share");
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::CONTRACT + 2) });
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::READY) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::CONTRACT + 2) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::READY) });
     // The next round goes in on its own, on a new city.
     let mut seconds = 0.0;
     while !(state(&app).phase == Phase::Live && state(&app).extract.run.round() == 2) {
@@ -158,7 +158,7 @@ fn loot_a_city_get_out_shop_and_go_again_harder() {
     assert_eq!(health.max, 100.0 + extraction::ARMOUR_HP[1], "the armour bought goes in with you");
     // The jump jet throws you up.
     let feet = app.world().get::<Transform>(me).unwrap().translation;
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::ABILITY) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Mode(extraction::act::ABILITY) });
     run(&mut app, 0.5, shielded);
     let up = app.world().get::<Transform>(me).unwrap().translation.y - feet.y;
     assert!(up > 2.0, "the jump jet lifts you ({up:.2} m)");

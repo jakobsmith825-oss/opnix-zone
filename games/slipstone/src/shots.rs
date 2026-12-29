@@ -9,7 +9,7 @@ use crate::{
     save::Settings,
 };
 use bevy::{
-    input::{InputSystem, gamepad::{RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent}},
+    input::{InputSystems, gamepad::{RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent}},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
     time::TimeUpdateStrategy,
@@ -38,8 +38,8 @@ pub fn install(app: &mut App) {
     app.insert_resource(bevy::winit::WinitSettings { focused_mode: bevy::winit::UpdateMode::Continuous, unfocused_mode: bevy::winit::UpdateMode::Continuous });
     app.insert_resource(Script { steps, wait: 5, held: Vec::new(), dir, bench: None, watch: None, aerial: false, monkey: (0, 1) })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(1.0 / 30.0)))
-        .add_systems(PreUpdate, play.after(InputSystem).before(crate::controls::read_menu).before(bevy::ui::UiSystem::Focus))
-        .add_systems(PostUpdate, above.before(TransformSystem::TransformPropagate));
+        .add_systems(PreUpdate, play.after(InputSystems).before(crate::controls::read_menu).before(bevy::ui::UiSystems::Focus))
+        .add_systems(PostUpdate, above.before(TransformSystems::Propagate));
 }
 
 /// Keys are being mashed: nothing that leaves the game or this computer.
@@ -60,12 +60,12 @@ fn play(
     (mut mouse, mut motion, mut scroll, mut panes): (ResMut<ButtonInput<MouseButton>>, ResMut<bevy::input::mouse::AccumulatedMouseMotion>, ResMut<bevy::input::mouse::AccumulatedMouseScroll>, Query<&mut Window>),
     mut script: ResMut<Script>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut launch: EventWriter<Launch>,
+    mut launch: MessageWriter<Launch>,
     mut racers: Query<&mut Racer>,
     mut settings: ResMut<Settings>,
-    mut exit: EventWriter<AppExit>,
-    mut plug: EventWriter<bevy::input::gamepad::GamepadConnectionEvent>,
-    mut keyboard: EventWriter<bevy::input::keyboard::KeyboardInput>,
+    mut exit: MessageWriter<AppExit>,
+    mut plug: MessageWriter<bevy::input::gamepad::GamepadConnectionEvent>,
+    mut keyboard: MessageWriter<bevy::input::keyboard::KeyboardInput>,
     windows: Query<Entity, With<Window>>,
     mut race: ResMut<crate::race::Run>,
 ) {
@@ -119,8 +119,8 @@ fn play(
             script.watch = None;
         }
         if at % 2 == 0 {
-            commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-                let Some(data) = shot.event().0.data.as_ref() else { return error!("no picture to watch") };
+            commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                let Some(data) = shot.event().image.data.as_ref() else { return error!("no picture to watch") };
                 // (The middle half, where the numbers are not.)
                 let (n, mut sum, mut top) = (data.len(), 0u64, 0u8);
                 for px in data[n / 4..n * 3 / 4].chunks_exact(4).step_by(7) {
@@ -222,12 +222,12 @@ fn play(
                 let f = |i: usize| step.get(i).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
                 if step[0] == "button" || step[0] == "hold" {
                     let Some(button) = oz_input::pad::button_named(&step[1]) else { return };
-                    world.send_event(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, 1.0)));
+                    world.write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(gamepad, button, 1.0)));
                     world.resource_mut::<Lift>().0.push((gamepad, button, (f(2) * 30.0) as u32 + 1));
                 } else {
                     let axes = if step[0] == "stick" { [GamepadAxis::LeftStickX, GamepadAxis::LeftStickY] } else { [GamepadAxis::RightStickX, GamepadAxis::RightStickY] };
                     for (axis, v) in axes.into_iter().zip([f(1), f(2)]) {
-                        world.send_event(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(gamepad, axis, v)));
+                        world.write_message(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(gamepad, axis, v)));
                     }
                 }
             });
@@ -302,7 +302,7 @@ fn play(
         "edit" => {
             let level = campaign::all().iter().chain(campaign::bonus()).nth(number(1) as usize).unwrap_or(&campaign::all()[0]).level.clone();
             commands.queue(move |world: &mut World| {
-                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+                world.write_message(crate::editor::Edit { file: "shot".into(), level });
             });
             script.wait = 3;
         }
@@ -325,7 +325,7 @@ fn play(
             }
             level.pieces.push(Piece::new(K::Start, IVec3::new(0, 0, 44)));
             commands.queue(move |world: &mut World| {
-                world.send_event(crate::editor::Edit { file: "shot".into(), level });
+                world.write_message(crate::editor::Edit { file: "shot".into(), level });
             });
             script.wait = 3;
         }
@@ -388,8 +388,8 @@ fn play(
         "shot" => {
             // (A plain bitmap: the game itself never needs a picture format.)
             let path = script.dir.join(format!("{}.ppm", word(1)));
-            commands.spawn(Screenshot::primary_window()).observe(move |shot: Trigger<ScreenshotCaptured>| {
-                let Ok(picture) = shot.event().0.clone().try_into_dynamic() else { return };
+            commands.spawn(Screenshot::primary_window()).observe(move |shot: On<ScreenshotCaptured>| {
+                let Ok(picture) = shot.event().image.clone().try_into_dynamic() else { return };
                 let picture = picture.to_rgb8();
                 let mut bytes = format!("P6 {} {} 255\n", picture.width(), picture.height()).into_bytes();
                 bytes.extend(picture.as_raw());
@@ -409,7 +409,7 @@ struct FakePad(Entity);
 #[derive(Resource, Default)]
 pub struct Lift(Vec<(Entity, GamepadButton, u32)>);
 
-pub fn lift(mut lift: ResMut<Lift>, mut raw: EventWriter<RawGamepadEvent>) {
+pub fn lift(mut lift: ResMut<Lift>, mut raw: MessageWriter<RawGamepadEvent>) {
     for (pad, button, left) in &mut lift.0 {
         *left = left.saturating_sub(1);
         if *left == 0 {

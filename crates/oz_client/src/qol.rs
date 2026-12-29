@@ -72,9 +72,8 @@ fn spawn(mut commands: Commands) {
         commands.spawn((
             MatchEntity,
             HitMark(i),
-            Node { position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0), ..default() },
+            Node { border_radius: BorderRadius::all(Val::Px(5.0)), position_type: PositionType::Absolute, width: Val::Px(10.0), height: Val::Px(10.0), ..default() },
             BackgroundColor(Color::srgba(1.0, 0.15, 0.1, 0.0)),
-            BorderRadius::all(Val::Px(5.0)),
             GlobalZIndex(-39),
             Visibility::Hidden,
         ));
@@ -132,7 +131,7 @@ fn doll(
 /// blast that went off nearby.
 fn track_hits(
     time: Res<Time>,
-    mut events: EventReader<FxEvent>,
+    mut events: MessageReader<FxEvent>,
     mut hits: ResMut<Hits>,
     players: Query<(&Player, &Transform), With<LocalPlayer>>,
     mut recent: Local<Vec<(Vec3, Vec3, f32, u8)>>,

@@ -75,13 +75,13 @@ fn bench(content: &Content, arsenal: &Arsenal, rules: &Rules, class: &Class, fro
 }
 
 fn gunsmith_actions(
-    mut events: EventReader<ActEvent>,
+    mut events: MessageReader<ActEvent>,
     mut screen: ResMut<Screen>,
     content: Res<Content>,
     rules: Res<Rules>,
     class: Res<Class>,
     players: Query<(&Player, &Arsenal), With<LocalPlayer>>,
-    mut orders: EventWriter<CommandEvent>,
+    mut orders: MessageWriter<CommandEvent>,
 ) {
     let Ok((player, arsenal)) = players.single() else {
         return;
@@ -225,10 +225,10 @@ pub fn build_gunsmith(
                 };
                 ui::chip(right, order, format!("{name:<18}{status}"), Act::Part(slot, variant as u8), fitted, Val::Percent(100.0));
             }
-            right.spawn((PartBlurb, Text::new(""), TextFont { font_size: 14.0, ..default() }, TextColor(ui::DIM), Node { min_height: Val::Px(36.0), ..default() }));
+            right.spawn((PartBlurb, Text::new(""), TextFont { font_size: FontSize::Px(14.0), ..default() }, TextColor(ui::DIM), Node { min_height: Val::Px(36.0), ..default() }));
             for (index, name) in BARS.iter().enumerate() {
                 right.spawn(ui::row(10.0)).with_children(|row| {
-                    row.spawn((Text::new(*name), TextFont { font_size: 13.0, ..default() }, TextColor(ui::DIM), Node { width: Val::Px(110.0), ..default() }));
+                    row.spawn((Text::new(*name), TextFont { font_size: FontSize::Px(13.0), ..default() }, TextColor(ui::DIM), Node { width: Val::Px(110.0), ..default() }));
                     track(row, index);
                 });
             }

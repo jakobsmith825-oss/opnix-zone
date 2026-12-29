@@ -77,7 +77,7 @@ fn walking_over_rooftops_is_smooth() {
     rules.no_bots = true;
     app.world_mut().resource_mut::<PendingMatch>().0 = Some(MatchSetup::offline(rules, "TEST"));
     run(&mut app, 1.0);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     run(&mut app, 6.0);
     let map = app.world().resource::<Map>().0.clone();
     assert!(!map.ramps.is_empty(), "the town has no pitched roofs");
@@ -138,7 +138,7 @@ fn crawl_over_the_roofs(seed: u64) {
     rules.no_bots = true;
     app.world_mut().resource_mut::<PendingMatch>().0 = Some(MatchSetup::offline(rules, "TEST"));
     run(&mut app, 1.0);
-    app.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+    app.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
     run(&mut app, 6.0);
     let map = app.world().resource::<Map>().0.clone();
     let statics = map.statics();

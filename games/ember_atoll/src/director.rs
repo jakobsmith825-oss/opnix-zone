@@ -70,11 +70,11 @@ fn run_director(
     mut rng: ResMut<SimRng>,
     mut ids: ResMut<NetIds>,
     mut commands: Commands,
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     enemies: Query<(), With<Enemy>>,
     players: Query<&Health, With<Player>>,
     mut ores: Query<&mut OreNode>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let mut skip_day = false;

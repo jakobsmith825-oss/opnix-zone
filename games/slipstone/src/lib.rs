@@ -1,3 +1,6 @@
+// `Interaction` and `Button`: Bevy means to replace them with `Hovered`/`Pressed` in a later
+// version. They work as ever in this one; every menu leans on them, so that is its own job.
+#![allow(deprecated)]
 pub mod app;
 pub mod campaign;
 pub mod clipboard;

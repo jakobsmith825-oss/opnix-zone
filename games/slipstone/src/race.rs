@@ -15,10 +15,10 @@ use crate::{
     stage::{Bumped, Kit, MAX_SEATS, Sprung, Stage},
 };
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
+    camera::{Hdr, Viewport, visibility::RenderLayers},
     input::gamepad::GamepadRumbleRequest,
     prelude::*,
-    render::{camera::Viewport, view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, RenderLayers}},
+    render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection, Tonemapping},
 };
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -300,7 +300,7 @@ impl Rig {
 }
 
 /// Put racers on a level.
-#[derive(Event, Clone)]
+#[derive(Message, Clone)]
 pub struct Launch {
     pub source: Source,
     pub level: Level,
@@ -318,7 +318,7 @@ impl Plugin for RacePlugin {
         app.init_resource::<Run>()
             .init_resource::<Scene>()
             .init_resource::<crate::endless::Trek>()
-            .add_event::<Launch>()
+            .add_message::<Launch>()
             .add_systems(Update, (launch, face, steer, tick, crate::endless::go, react, haunt, follow, make_way, seats, crate::endless::dark).chain().in_set(Racing));
     }
 }
@@ -341,7 +341,7 @@ pub fn medal_color(medal: Medal) -> Vec3 {
 
 fn launch(
     mut commands: Commands,
-    mut launches: EventReader<Launch>,
+    mut launches: MessageReader<Launch>,
     mut run: ResMut<Run>,
     mut stage: ResMut<Stage>,
     mut scene: ResMut<Scene>,
@@ -510,7 +510,7 @@ fn steer(
     time: Res<Time>,
     scene: Res<Scene>,
     mut run: ResMut<Run>,
-    mut again: EventWriter<Launch>,
+    mut again: MessageWriter<Launch>,
     mut racers: Query<&mut Racer>,
     mut rigs: Query<&mut Rig>,
     stage: Res<Stage>,
@@ -709,7 +709,7 @@ fn react(
     mut rigs: Query<&mut Rig>,
     mut speaker: ResMut<Speaker>,
     mut sparks: ResMut<Sparks>,
-    mut rumble: EventWriter<GamepadRumbleRequest>,
+    mut rumble: MessageWriter<GamepadRumbleRequest>,
     pads: Query<Entity, With<Gamepad>>,
     settings: Res<Settings>,
     mut profile: ResMut<Profile>,
@@ -1299,7 +1299,8 @@ fn seats(
 fn spawn_camera(commands: &mut Commands, seat: usize) {
     commands.spawn((
         Camera3d::default(),
-        Camera { hdr: true, order: seat as isize, ..default() },
+        Hdr,
+        Camera { order: seat as isize, ..default() },
         Projection::Perspective(PerspectiveProjection { fov: 1.0, near: 0.08, far: 2_400.0, ..default() }),
         Tonemapping::AcesFitted,
         ColorGrading { global: ColorGradingGlobal { post_saturation: 1.12, ..default() }, midtones: ColorGradingSection { contrast: 1.08, ..default() }, ..default() },

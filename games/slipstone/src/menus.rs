@@ -24,7 +24,7 @@ use bevy::{
     ecs::system::SystemParam,
     input::{ButtonState, keyboard::{Key, KeyboardInput}},
     prelude::*,
-    render::view::RenderLayers,
+    camera::visibility::RenderLayers,
 };
 use oz_input::{actions::Action, bind::{Bind, KEYS}};
 use oz_net::meet::Progress;
@@ -258,9 +258,9 @@ struct Desk<'w> {
     editor: ResMut<'w, Editor>,
     menu: Res<'w, Menu>,
     speaker: ResMut<'w, Speaker>,
-    launch: EventWriter<'w, Launch>,
-    edit: EventWriter<'w, Edit>,
-    exit: EventWriter<'w, AppExit>,
+    launch: MessageWriter<'w, Launch>,
+    edit: MessageWriter<'w, Edit>,
+    exit: MessageWriter<'w, AppExit>,
 }
 
 // ---- What pages say ------------------------------------------------------------------------
@@ -1026,7 +1026,7 @@ fn results(v: &mut View<Act>, desk: &Desk, racers: &[(String, Vec3, Option<u32>,
 // ---- What pages do -------------------------------------------------------------------------
 
 /// Looked away, or the controller went flat: the race waits. (Not online, where others are rolling.)
-fn lost(mut desk: Desk, mut looks: EventReader<bevy::window::WindowFocused>, mut pads: EventReader<bevy::input::gamepad::GamepadConnectionEvent>, racers: Query<&Racer>, script: Option<Res<crate::shots::Script>>) {
+fn lost(mut desk: Desk, mut looks: MessageReader<bevy::window::WindowFocused>, mut pads: MessageReader<bevy::input::gamepad::GamepadConnectionEvent>, racers: Query<&Racer>, script: Option<Res<crate::shots::Script>>) {
     let away = looks.read().filter(|f| !f.focused).count() > 0;
     let device = desk.menu.device;
     let gone = pads.read().filter(|p| p.disconnected() && (racers.iter().any(|r| r.hold == Hold::Pad(p.gamepad)) || device == oz_input::device::Device::Pad(p.gamepad))).count() > 0;
@@ -1477,7 +1477,7 @@ fn rows(racers: &Query<&Racer>) -> Vec<Row> {
     racers.iter().map(|r| (r.name.clone(), r.color(), r.run.finished, r.seat)).collect()
 }
 
-fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, choices: Query<(&Interaction, &Choice), Changed<Interaction>>, presses: Query<(&Interaction, &Press, Option<&bevy::ui::RelativeCursorPosition>)>, racers: Query<&Racer>, time: Res<Time<Real>>) {
+fn act(mut desk: Desk, inputs: Inputs, mut typed: MessageReader<KeyboardInput>, choices: Query<(&Interaction, &Choice), Changed<Interaction>>, presses: Query<(&Interaction, &Press, Option<&bevy::ui::RelativeCursorPosition>)>, racers: Query<&Racer>, time: Res<Time<Real>>) {
     let words: Vec<KeyboardInput> = typed.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
     if let Some((_, left)) = &mut desk.pages.note {
         *left -= time.delta_secs();
@@ -1647,7 +1647,7 @@ fn act(mut desk: Desk, inputs: Inputs, mut typed: EventReader<KeyboardInput>, ch
     if let Some(n) = desk.pages.held {
         if let (Some(Act::Set(set)), true) = (shown.items.get(n).map(|i| i.act.clone()), inputs.mouse.pressed(MouseButton::Left)) {
             at = n;
-            let k = presses.iter().find(|p| *p.1 == Press::Slide(n)).and_then(|p| p.2?.normalized);
+            let k = presses.iter().find(|p| *p.1 == Press::Slide(n)).and_then(|p| p.2?.normalized).map(|k| k + 0.5);
             if let Some(k) = k {
                 let was = SETTINGS[set].shown(&desk.settings);
                 SETTINGS[set].slide_to(&mut desk.settings, k.x);
@@ -1837,22 +1837,22 @@ fn stand(
 }
 
 /// Keeps the mouse out of sight and inside the window while it turns a view.
-fn hold_mouse(mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>, scene: Res<Scene>, run: Res<Run>, pages: Res<Pages>, editor: Res<Editor>, script: Option<Res<crate::shots::Script>>, mut from: Local<Option<Vec2>>) {
+fn hold_mouse(mut windows: Query<(&mut Window, &mut bevy::window::CursorOptions), With<bevy::window::PrimaryWindow>>, scene: Res<Scene>, run: Res<Run>, pages: Res<Pages>, editor: Res<Editor>, script: Option<Res<crate::shots::Script>>, mut from: Local<Option<Vec2>>) {
     use bevy::window::CursorGrabMode as Grab;
-    let Ok(mut window) = windows.single_mut() else { return };
+    let Ok((mut window, mut cursor)) = windows.single_mut() else { return };
     let want = window.focused && script.is_none() && !pages.open() && match *scene {
         Scene::Race => run.source != Source::Demo,
         Scene::Edit => editor.looking(),
         Scene::Menu => false,
     };
-    if want == (window.cursor_options.grab_mode != Grab::None) {
+    if want == (cursor.grab_mode != Grab::None) {
         return;
     }
     if want {
         *from = window.cursor_position();
-        (window.cursor_options.grab_mode, window.cursor_options.visible) = (Grab::Locked, false);
+        (cursor.grab_mode, cursor.visible) = (Grab::Locked, false);
     } else {
-        (window.cursor_options.grab_mode, window.cursor_options.visible) = (Grab::None, true);
+        (cursor.grab_mode, cursor.visible) = (Grab::None, true);
         // Back to where it was taken, if it could only be kept inside.
         if let Some(at) = from.take().filter(|at| window.focused && window.cursor_position().is_some_and(|now| now.distance(*at) > 2.0)) {
             window.set_cursor_position(Some(at));

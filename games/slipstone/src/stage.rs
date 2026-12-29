@@ -8,10 +8,9 @@ use crate::{
     physics::{BUMPER_HEIGHT, CRUMBLE_BACK, Course, Moving, saw_at, swing, POWER_BACK, World as CourseWorld, laser_on},
 };
 use bevy::{
-    core_pipeline::Skybox,
-    pbr::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
+    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, Skybox},
     prelude::*,
-    render::view::RenderLayers,
+    camera::visibility::RenderLayers,
 };
 use std::{
     collections::HashMap,
@@ -142,7 +141,7 @@ impl Plugin for StagePlugin {
             .insert_resource(Stage::new(&Level::default()))
             .add_systems(PreStartup, make_kit)
             // (What is new must be there before the engine looks for new things to draw, or it stumbles over them.)
-            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystem::TransformPropagate).before(bevy::asset::AssetEvents));
+            .add_systems(PostUpdate, (rebuild, (move_parts, move_models, animate, scroll).after(rebuild), dress_cameras).before(TransformSystems::Propagate).before(bevy::asset::AssetEventSystems));
     }
 }
 
@@ -248,7 +247,7 @@ impl Kit {
             return;
         }
         for ((_, skin, _), handle) in &self.built {
-            if let (Some([_, normal, _]), Some(m), false) = (self.surfaces.get(skin), materials.get_mut(handle), *skin == Skin::Trim) {
+            if let (Some([_, normal, _]), Some(mut m), false) = (self.surfaces.get(skin), materials.get_mut(handle), *skin == Skin::Trim) {
                 m.normal_map_texture = grain.then(|| normal.clone());
             }
         }
@@ -402,7 +401,7 @@ impl Builder<'_, '_, '_> {
 
     pub fn light(&mut self, at: Vec3, c: Vec3, power: f32, range: f32) -> Entity {
         let root = self.root;
-        self.commands.spawn((PointLight { color: color(c), intensity: power, range, radius: 0.2, shadows_enabled: false, ..default() }, Transform::from_translation(at), all_layers(), ChildOf(root))).id()
+        self.commands.spawn((PointLight { color: color(c), intensity: power, range, radius: 0.2, shadow_maps_enabled: false, ..default() }, Transform::from_translation(at), all_layers(), ChildOf(root))).id()
     }
 
     pub fn holder(&mut self, at: Transform) -> Entity {
@@ -481,7 +480,7 @@ pub fn rebuild(
         crate::scenery::backdrop(&mut b, &stage.course, stage.editing);
         let l = look(level.world);
         commands.spawn((
-            DirectionalLight { color: color(l.sun), illuminance: l.lux, shadows_enabled: true, shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, ..default() },
+            DirectionalLight { color: color(l.sun), illuminance: l.lux, shadow_maps_enabled: true, shadow_depth_bias: 0.03, shadow_normal_bias: 1.4, ..default() },
             CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.1, maximum_distance: 130.0, first_cascade_far_bound: 16.0, overlap_proportion: 0.2 }.build(),
             Transform::default().looking_to(-l.sun_dir, Vec3::Y),
             all_layers(),
@@ -518,7 +517,7 @@ fn dress_cameras(
         }
         commands.entity(camera).insert((
             light,
-            Skybox { image: maps.0.clone(), brightness: 850.0, rotation: Quat::IDENTITY },
+            Skybox { image: Some(maps.0.clone()), brightness: 850.0, rotation: Quat::IDENTITY },
             DistanceFog {
                 color: color(l.fog),
                 directional_light_color: color(l.sun * 0.35),
@@ -1474,7 +1473,7 @@ fn animate(stage: Res<Stage>, racers: Query<&crate::race::Racer>, time: Res<Time
 fn scroll(kit: Res<Kit>, time: Res<Time>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let t = time.elapsed_secs();
     for (pad, speed) in [(&kit.arrows, 1.6), (&kit.belt, 1.0)] {
-        if let Some(m) = materials.get_mut(pad) {
+        if let Some(mut m) = materials.get_mut(pad) {
             m.uv_transform = bevy::math::Affine2::from_translation(Vec2::new(0.0, (t * speed).fract()));
         }
     }

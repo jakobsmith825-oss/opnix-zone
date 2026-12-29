@@ -68,4 +68,7 @@ a fixed timestep, and assertions on `MatchState`.
 Take Bevy with `bevy.workspace = true` (or `{ workspace = true, features = [...] }`), never with a
 version of your own. The version stands once, in the `Cargo.toml` at the top, so a new Bevy reaches
 every game and every shared crate in one go: change it there, run `cargo test --workspace`, and
-start each game once.
+start each game once. Bevy does change things without a compile error, so look before trusting it:
+compare pictures of the menus and of play from before and after. (UI nodes, for one, moved from
+`Transform` to `UiTransform`: a query for the old one still compiles and finds nothing.)
+`glam` in the same file must be the version Bevy uses.

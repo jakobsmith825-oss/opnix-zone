@@ -67,7 +67,7 @@ impl Patch {
     }
 
     pub fn mesh(self) -> Mesh {
-        use bevy::render::{mesh::{Indices, PrimitiveTopology}, render_asset::RenderAssetUsages};
+        use bevy::{asset::RenderAssetUsages, mesh::{Indices, PrimitiveTopology}};
         // Which way the texture runs on each face, for bumps.
         let mut tangents = vec![[1.0f32, 0.0, 0.0, 1.0]; self.positions.len()];
         for t in self.indices.chunks(3) {

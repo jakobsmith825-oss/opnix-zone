@@ -11,18 +11,19 @@
 #![allow(dead_code)] // The `AsBindGroup` derive emits helpers that are never called.
 
 use bevy::{
-    asset::{RenderAssetUsages, load_internal_asset, weak_handle},
+    asset::{RenderAssetUsages, load_internal_asset, uuid_handle},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
-    render::render_resource::{AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
+    shader::ShaderRef,
+    render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension},
 };
 use oz_core::{
     model::Paint,
     texture::{SIZE, Surface, downsample, generate},
 };
 
-const SURFACES_SHADER: Handle<Shader> = weak_handle!("0f1e8f2a-4c1b-4d7e-9a36-7b2c5e9d1a44");
+const SURFACES_SHADER: Handle<Shader> = uuid_handle!("0f1e8f2a-4c1b-4d7e-9a36-7b2c5e9d1a44");
 
 /// The textured world material: the standard PBR material plus the surface arrays.
 pub type Textured = ExtendedMaterial<StandardMaterial, SurfaceMaps>;

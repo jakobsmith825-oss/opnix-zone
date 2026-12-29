@@ -121,7 +121,7 @@ impl Game {
             game.run(0.5);
             return game;
         }
-        game.host.world_mut().send_event(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
+        game.host.world_mut().write_message(CommandEvent { player: 0, command: PlayerCommand::Lobby(LobbyAction::Start) });
         let started = Instant::now();
         while game.host.world().resource::<MatchState>().phase != Phase::Live {
             game.frame();
@@ -323,7 +323,7 @@ fn horde_a_guest_who_bled_out_comes_back_with_the_squad_next_round() {
         let world = game.host.world_mut();
         let husks: Vec<Entity> = world.query_filtered::<Entity, With<oz_sim::zombies::Husk>>().iter(world).collect();
         for husk in husks {
-            world.send_event(oz_sim::combat::Hit::plain(husk, 1.0e7, Some(0)));
+            world.write_message(oz_sim::combat::Hit::plain(husk, 1.0e7, Some(0)));
         }
     };
     let started = Instant::now();

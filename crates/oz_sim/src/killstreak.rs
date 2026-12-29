@@ -332,8 +332,8 @@ pub fn run_supply(
     mut planes: Query<(Entity, &mut Cargo, &mut Transform), (Without<SupplyCrate>, Without<Player>)>,
     mut crates: Query<(Entity, &crate::net::NetId, &mut SupplyCrate, &mut Transform, &mut crate::loot::Pickup), (Without<Cargo>, Without<Player>)>,
     mut players: Query<(&Transform, &mut Player, &mut Health, &mut Arsenal), (Without<Cargo>, Without<SupplyCrate>)>,
-    mut orders: EventReader<CommandEvent>,
-    mut fx: EventWriter<FxEvent>,
+    mut orders: MessageReader<CommandEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     for (entity, mut cargo, mut transform) in &mut planes {
@@ -401,7 +401,7 @@ pub fn run_supply(
 /// Authority: turns call-in commands into rewards.
 #[allow(clippy::too_many_arguments)]
 pub fn use_streaks(
-    mut orders: EventReader<CommandEvent>,
+    mut orders: MessageReader<CommandEvent>,
     rules: Res<Rules>,
     map: Res<Map>,
     statics: Res<Statics>,
@@ -410,7 +410,7 @@ pub fn use_streaks(
     mut commands: Commands,
     mut players: Query<(&mut Player, &Transform, &PlayerInput, &Health, Has<crate::bots::Bot>)>,
     mut aircraft: Query<(&mut Aircraft, Option<&Recon>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     for order in orders.read() {
         let (expected, target, heading) = match order.command {
@@ -609,7 +609,7 @@ pub fn run_streaks(
     mut sentries: Query<(Entity, &mut Sentry, &mut Transform), (Without<Player>, Without<Airstrike>, Without<Recon>, Without<Drone>)>,
     mut players: Query<(&Transform, &mut Health, &mut Player, &PlayerInput), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Drone>, Without<Sentry>)>,
     smokes: Query<(&Transform, &SmokeCloud), (Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);
     let state_ref = &mut *state;
@@ -803,7 +803,7 @@ pub fn steer(velocity: Vec3, to: Vec3, speed: f32, max_turn: f32) -> Vec3 {
 
 /// Authority: bots call in what they earn - strikes while they are in a firefight, the rest
 /// as soon as they have it (a sentry where they stand, an EMP or a radar plane any time).
-pub fn bots_call_in(state: Res<MatchState>, bots: Query<(&Player, &PlayerInput, &Health), With<crate::bots::Bot>>, mut orders: EventWriter<CommandEvent>) {
+pub fn bots_call_in(state: Res<MatchState>, bots: Query<(&Player, &PlayerInput, &Health), With<crate::bots::Bot>>, mut orders: MessageWriter<CommandEvent>) {
     if state.phase != Phase::Live {
         return;
     }
@@ -838,7 +838,7 @@ pub fn shoot_down(
     mut state: ResMut<MatchState>,
     shots: Query<(Entity, &Transform, &crate::combat::Projectile), Without<Aircraft>>,
     mut aircraft: Query<(Entity, &Transform, &mut Aircraft, Option<&Recon>)>,
-    mut fx: EventWriter<FxEvent>,
+    mut fx: MessageWriter<FxEvent>,
 ) {
     use oz_core::content::ShotLook;
     for (shot_entity, at, shot) in &shots {

@@ -13,8 +13,8 @@ pub(crate) fn actions(
     mut dirty: ResMut<UiDirty>,
     players: Query<(&Player, &Arsenal, &Health), With<LocalPlayer>>,
     prompt: Res<crate::zombies_hud::Prompt>,
-    mut events: EventReader<ActEvent>,
-    mut orders: EventWriter<CommandEvent>,
+    mut events: MessageReader<ActEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut last: Local<Option<(u32, u8, oz_core::weapon_progression::WeaponProgression)>>,
 ) {
     let Ok((player, arsenal, health)) = players.single() else { return };
@@ -123,8 +123,8 @@ pub(crate) fn mod_actions(
     mut dirty: ResMut<UiDirty>,
     players: Query<(&Player, &Arsenal, &Health), With<LocalPlayer>>,
     prompt: Res<crate::zombies_hud::Prompt>,
-    mut events: EventReader<ActEvent>,
-    mut orders: EventWriter<CommandEvent>,
+    mut events: MessageReader<ActEvent>,
+    mut orders: MessageWriter<CommandEvent>,
     mut last: Local<Option<(u32, u8, [Option<(oz_core::arsenal::ModKind, u8)>; oz_core::arsenal::MOD_SLOTS])>>,
 ) {
     let Ok((player, arsenal, health)) = players.single() else { return };

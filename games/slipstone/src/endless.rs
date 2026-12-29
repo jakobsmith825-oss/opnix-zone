@@ -11,7 +11,7 @@ use crate::{
     sound::{Fx, Speaker},
     stage::{Kit, Stage},
 };
-use bevy::{pbr::NotShadowCaster, prelude::*};
+use bevy::{light::NotShadowCaster, prelude::*};
 use oz_core::rng::Rng;
 use std::{
     f32::consts::{FRAC_PI_2, PI},
