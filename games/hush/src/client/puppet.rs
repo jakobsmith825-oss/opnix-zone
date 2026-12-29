@@ -281,7 +281,7 @@ pub struct Hide {
     glow: Option<Handle<Mesh>>,
     rest: Handle<SkinnedMeshInverseBindposes>,
     frame: Frame,
-    scale: f32,
+    pub scale: f32,
     aabb: Aabb,
 }
 

@@ -26,6 +26,14 @@ use std::collections::HashMap;
 const SQUARE: i32 = 8;
 const DOOR_HIGH: f32 = 2.75;
 
+/// A thing as it stands, and the part of it that moves.
+#[derive(Clone)]
+struct Relic {
+    still: Baked,
+    moving: Option<(Vec3, Baked)>,
+    cast: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct Stage {
     /// Tiles as they were dug, and as they were last drawn.
@@ -36,8 +44,11 @@ pub struct Stage {
     doors: Vec<(Entity, IVec2, Tile)>,
     all: Vec<Entity>,
     pub lamps: Vec<Lamp>,
-    baked: HashMap<String, Baked>,
     dressing: Vec<Baked>,
+    relics: HashMap<String, Relic>,
+    folk: HashMap<crate::data::story::Who, puppet::Hide>,
+    homes: Vec<(Handle<Mesh>, Option<Handle<Mesh>>)>,
+    home_lamps: Vec<Lamp>,
     trees: Vec<Baked>,
     junk: Vec<Baked>,
     lines: Vec<Baked>,
@@ -549,6 +560,7 @@ pub fn build(
         stage.water = Some(materials.add(StandardMaterial { base_color: Color::srgba(0.20, 0.27, 0.27, 0.86), alpha_mode: AlphaMode::Blend, perceptual_roughness: 0.30, metallic: 0.0, reflectance: 0.35, ..default() }));
     }
     let st = style(floor);
+    let began = std::time::Instant::now();
     if enter {
         stage.built = true;
         for e in stage.all.drain(..).chain(stage.squares.drain().flat_map(|(_, e)| e)) {
@@ -558,19 +570,28 @@ pub fn build(
         stage.was.clone_from(&floor.tiles);
         stage.now.clear();
         put_props(&mut commands, stage, floor, &st, &art, &mut meshes, &play, &skin, &mut bones);
+        let props = began.elapsed();
         put_doors(&mut commands, stage, floor, &art);
         dress(&mut commands, stage, floor, &st, &art, &mut meshes, &skin);
+        debug!("props took {props:?}, dressing {:?}", began.elapsed() - props);
         if st.town {
-            // Each house by itself, so that those behind one's back are not drawn.
-            for n in 0..=town::HOUSES.len() {
-                let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
-                match town::HOUSES.get(n) {
-                    Some(h) => village::house(&mut s, &mut stage.lamps, *h, n as i32),
-                    None => village::chapel(&mut s, &mut stage.lamps),
+            // Each house by itself, so that those behind one's back are not drawn. They are the
+            // same every time one comes home, so they are only built once.
+            if stage.homes.is_empty() {
+                for n in 0..=town::HOUSES.len() {
+                    let mut s = Shaper { art: &art, lit: MeshBuilder::default(), glow: MeshBuilder::default() };
+                    match town::HOUSES.get(n) {
+                        Some(h) => village::house(&mut s, &mut stage.home_lamps, *h, n as i32),
+                        None => village::chapel(&mut s, &mut stage.home_lamps),
+                    }
+                    stage.homes.push((meshes.add(s.lit.build()), (!s.glow.is_empty()).then(|| meshes.add(s.glow.build()))));
                 }
-                stage.all.push(commands.spawn((Mesh3d(meshes.add(s.lit.build())), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
-                if !s.glow.is_empty() {
-                    stage.all.push(commands.spawn((Mesh3d(meshes.add(s.glow.build())), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
+            }
+            stage.lamps.extend(&stage.home_lamps);
+            for (lit, glow) in &stage.homes {
+                stage.all.push(commands.spawn((Mesh3d(lit.clone()), MeshMaterial3d(surfaces.material.clone()), Transform::IDENTITY)).id());
+                if let Some(glow) = glow {
+                    stage.all.push(commands.spawn((Mesh3d(glow.clone()), MeshMaterial3d(art.unlit.clone()), Transform::IDENTITY, NotShadowCaster)).id());
                 }
             }
         }
@@ -623,6 +644,9 @@ pub fn build(
             stage.squares.insert((x, y), made);
         }
         stage.now.clone_from(&floor.tiles);
+    }
+    if enter {
+        info!("floor {} built in {:?}", floor.number, began.elapsed());
     }
     // Doors and lids go where the rules say they are.
     for (e, cell, was) in &stage.doors {
@@ -696,6 +720,9 @@ fn put_doors(commands: &mut Commands, stage: &mut Stage, floor: &Floor, art: &Ar
 fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Style, art: &Art, meshes: &mut Assets<Mesh>, play: &Play, skin: &super::actors::Flesh, bones: &mut Assets<SkinnedMeshInverseBindposes>) {
     let region = &REGIONS[floor.region];
     let warm = if st.town { [1.0, 0.60, 0.26] } else { region.lamp };
+    // Whoever is new here is sculpted all at once, one to a thread.
+    let new: Vec<_> = floor.props.iter().filter_map(|p| match p.prop { Prop::Person(w) if !stage.folk.contains_key(&w) => Some(w), _ => None }).collect();
+    super::beings::gather(&new);
     for (i, p) in floor.props.iter().enumerate() {
         let wet = if floor.tile_at(p.at) == Tile::Water { -0.30 } else { 0.0 };
         let at = v3(p.at, wet);
@@ -714,29 +741,30 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             _ => {}
         }
         if let Prop::Person(who) = p.prop {
-            let rig = super::beings::person(who);
             let asleep = play.game.as_ref().is_some_and(|g| town::people(&g.save).iter().any(|(w, awake)| *w == who && !awake));
             let body = if who == crate::data::story::Who::Wren { crate::data::foes::Body::Child } else { crate::data::foes::Body::Man };
-            let doll = Puppet::new(commands, &puppet::hide(&rig, body, meshes, bones), skin, art);
+            let hide = stage.folk.entry(who).or_insert_with(|| puppet::hide(&super::beings::someone(who), body, meshes, bones));
+            let (doll, scale) = (Puppet::new(commands, hide, skin, art), hide.scale);
             let root = doll.root;
-            commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(rig.scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
+            commands.entity(root).insert((Transform::from_translation(at).with_rotation(turn).with_scale(Vec3::splat(scale)), Visibility::Inherited, Someone { prop: i, who, doll, asleep }));
             stage.all.push(root);
             stage.props.push((root, p.used));
             continue;
         }
-        let (made, moving) = match super::relics::relic(p.prop, st.town) {
-            Some((still, moving)) => (Some(still), moving.map(|(at, m)| (at, m.bake(meshes), true))),
-            None => (None, None),
-        };
-        let cast = made.is_some();
-        let thing = if cast { models::Thing::default() } else { models::prop(p.prop, st.trim, st.town) };
-        let moving = moving.or_else(|| thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes), false)));
-        let still = stage.baked.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match made { Some(m) => m.bake(meshes), None => art.bake(&thing.model, meshes) }).clone();
+        // Each kind of thing is sculpted once, however many of it there are.
+        let relic = stage.relics.entry(format!("{:?}{}{:?}", kind_of(p.prop), st.town, st.trim)).or_insert_with(|| match super::relics::relic(p.prop, st.town) {
+            Some((still, moving)) => Relic { still: still.bake(meshes), moving: moving.map(|(at, m)| (at, m.bake(meshes))), cast: true },
+            None => {
+                let thing = models::prop(p.prop, st.trim, st.town);
+                Relic { still: art.bake(&thing.model, meshes), moving: thing.moving.as_ref().map(|(at, m)| (*at, art.bake(m, meshes))), cast: false }
+            }
+        }).clone();
+        let Relic { still, moving, cast } = relic;
         let root = commands.spawn(Transform::from_translation(at).with_rotation(turn)).id();
         if cast { skin.spawn(commands, root, &still, art) } else { art.spawn(commands, root, &still) }
         stage.all.push(root);
         let mut handle = root;
-        if let Some((joint, model, cast)) = moving {
+        if let Some((joint, model)) = moving {
             let e = commands.spawn(Transform::from_translation(joint)).id();
             if cast { skin.spawn(commands, e, &model, art) } else { art.spawn(commands, e, &model) }
             commands.entity(root).add_child(e);

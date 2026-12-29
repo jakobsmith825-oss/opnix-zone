@@ -2080,11 +2080,40 @@ pub fn made(kind: Kind) -> Arc<Rig> {
     rig
 }
 
-/// Sculpts them all in the background, those met first, first.
+static FOLK: LazyLock<Mutex<HashMap<Who, Arc<Rig>>>> = LazyLock::new(Mutex::default);
+
+pub fn someone(who: Who) -> Arc<Rig> {
+    if let Some(rig) = FOLK.lock().ok().and_then(|m| m.get(&who).cloned()) {
+        return rig;
+    }
+    let rig = Arc::new(person(who));
+    if let Ok(mut m) = FOLK.lock() {
+        m.insert(who, rig.clone());
+    }
+    rig
+}
+
+/// Sculpts all of these, on as many threads as there are.
+pub fn gather(who: &[Who]) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let hands = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+    std::thread::scope(|s| {
+        for _ in 0..hands.min(who.len()) {
+            s.spawn(|| while let Some(w) = who.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                someone(*w);
+            });
+        }
+    });
+}
+
+/// Sculpts what walks below in the background, those met first, first. It keeps out of the
+/// way of the picture: one thread, and a breath between each.
 pub fn begin() {
     std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(2));
         for kind in Kind::all() {
             made(kind);
+            std::thread::sleep(std::time::Duration::from_millis(15));
         }
     });
 }
