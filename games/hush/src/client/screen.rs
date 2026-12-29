@@ -122,7 +122,8 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
             }
         }
         if !play.photo {
-            card(s, game);
+            let enough = play.staged().then(|| super::options::name_buttons("{act} GET ON WITH IT", &o, &d));
+            card(s, game, enough);
             said(s, play.game.as_ref().map_or(0, |g| g.others.len() as i32), play.panel.open || game.view().is_some_and(|v| !matches!(v.shape, Shape::Speech)));
         }
         if let Some(t) = game.dying {
@@ -307,7 +308,7 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
                 s.c.rect(x - half, y + 3, ((half * 2) as f32 * foe.stance / foe.sturdy()) as i32, 1, AMBER);
             }
         }
-        if locked && let Some((x, y)) = place(v3(foe.at, foe.tall() * 0.62)) {
+        if locked && !foe.airborne() && let Some((x, y)) = place(v3(foe.at, foe.tall() * 0.62)) {
             let (x, y) = (x as i32, y as i32);
             for (i, j) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
                 s.c.rect(x + i * 5 - i32::from(i < 0), y + j * 5, 2, 1, PALE);
@@ -679,7 +680,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
 }
 
 /// A guardian's name, large, between two bars of dark, for as long as it takes to say.
-fn card(s: &mut Sheet, game: &Game) {
+fn card(s: &mut Sheet, game: &Game, enough: Option<String>) {
     let Some((f, Act::Entrance, t, long)) = game.lord_shows() else { return };
     let Some(e) = lords::entrance(f.kind) else { return };
     let part = |from: f32, over: f32| ((t - from) / over).clamp(0.0, 1.0);
@@ -691,7 +692,7 @@ fn card(s: &mut Sheet, game: &Game) {
     s.c.rect(0, h - bar, w, bar, [0, 0, 0, 255]);
     let name = f.kind.facts().name;
     let size = (1..=4).rev().find(|n| width(name) * n < w - 60).unwrap_or(1);
-    let (a, y) = (ease(part(long * 0.24, 0.6)) * away, h * 2 / 3);
+    let (a, y) = (ease(part(long * 0.24, 0.6)) * away, h * 5 / 7);
     s.c.centred(w / 2 + 1, y + 1, size, fade([0, 0, 0, 255], a * 0.8), name);
     s.c.centred(w / 2, y, size, fade(PALE, a), name);
     let half = ((width(name) * size / 2 + 26) as f32 * ease(part(long * 0.24, 0.9))) as i32;
@@ -703,6 +704,9 @@ fn card(s: &mut Sheet, game: &Game) {
         for (i, line) in wrap(e.says, 330).iter().enumerate() {
             s.c.centred(w / 2, h / 5 + i as i32 * LEAD, 1, fade(mix(DIM, PALE, 0.6), a), line);
         }
+    }
+    if let Some(enough) = enough.filter(|_| t > lords::HEARD_OUT) {
+        s.c.text(w - 14 - width(&enough), h - bar / 2 - 4, 1, fade(DIM, ease(part(lords::HEARD_OUT, 0.5))), &enough);
     }
 }
 

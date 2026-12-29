@@ -402,6 +402,10 @@ impl Game {
                     let at = self.body.at + self.body.ahead() * 2.0;
                     let at = if self.floor.tile_at(at).walks() { Floor::middle(Floor::cell(at)) } else { self.body.at };
                     self.floor.props.push(Placed { prop: Prop::Chest { rich: true }, at, yaw: self.body.yaw + std::f32::consts::PI, used: false });
+                    // It is seen to arrive: nobody is to open it by walking into it.
+                    self.fx.push(Fx::Wave { at, radius: 3.0, element: crate::data::arms::Element::Toll });
+                    self.fx.push(Fx::Chips { at, high: 0.6, element: crate::data::arms::Element::Toll, many: 40, from: Vec2::ZERO });
+                    self.fx.push(Fx::Shake(0.4));
                     self.sound_at(Snd::Secret, at);
                     self.banner("", "NOBODY RINGS A FOURTH. THERE IS A CHEST WHERE THERE WAS NOT ONE.");
                     self.deed_if(deeds::TOLL, |g| g.down.is_none());

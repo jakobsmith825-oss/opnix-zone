@@ -4,7 +4,7 @@
 use glam::Vec2;
 use hush::{
     data::foes::{Kind, Omen},
-    sim::{Game, Input, foe::State, hero::Do, map::{Floor, Tile, toward, turn}, menu::MenuInput},
+    sim::{Game, Input, feat::Shape, foe::State, hero::Do, map::{Floor, Tile, toward, turn}, menu::MenuInput},
 };
 
 pub struct Bot {
@@ -48,6 +48,21 @@ impl Bot {
             if game.body.life < game.body.max_life * 0.35 {
                 input.item = true;
                 game.save.ready_use = 0;
+            }
+        }
+        if let Some(dodge) = self.dodge.filter(|_| fight) {
+            // What is marked is walked out of; what is nearly here is dodged.
+            let soon = game.perils.iter().filter_map(|p| p.strikes_in(at).filter(|_| game.floor.sees(p.at, at)).map(|left| (left, p))).min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((left, p)) = soon {
+                if left < dodge {
+                    input.dodge = true;
+                    input.light = false;
+                }
+                if matches!(p.shape, Shape::Circle { .. }) {
+                    let turned = toward((at - p.at).normalize_or(Vec2::X)) - yaw;
+                    walk = Vec2::new(-turned.sin(), turned.cos());
+                    input.light = false;
+                }
             }
         }
         input.walk = walk;

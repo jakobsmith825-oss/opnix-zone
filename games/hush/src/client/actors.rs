@@ -13,10 +13,10 @@ use crate::{
         arms::Element,
         foes::{Body, Kind, Missile},
         gear::What,
-        lords::{self, Air},
+        lords::{self, Air, Entrance},
         regions::{Layout, REGIONS},
     },
-    sim::{Fx, Snd, game::Loot, foe::{Act, Foe, State}, map::turn},
+    sim::{Fx, Snd, feat::{self, Peril, Shape as Mark}, game::Loot, foe::{Act, Foe, State}, map::turn},
     sound::cues::{Stuff, stuff},
 };
 use bevy::{
@@ -68,6 +68,8 @@ struct Actor {
     at: Vec2,
     yaw: f32,
     glow: f32,
+    /// How much larger it has become, part by part.
+    grown: f32,
 }
 
 #[derive(Resource, Default)]
@@ -99,7 +101,7 @@ const RARE: [[f32; 3]; 5] = [[0.75, 0.72, 0.66], [0.40, 0.85, 0.42], [0.36, 0.62
 #[allow(clippy::too_many_arguments)]
 pub fn act(
     mut commands: Commands, time: Res<Time>, (play, o): (Res<Play>, Res<super::options::Options>), mut cast: ResMut<Cast>, art: Res<Art>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>,
-    skin: Res<Flesh>, mut shines: ResMut<Shines>, mut bits: ResMut<Bits>, mut at: Query<&mut Transform>, mut seen: Query<&mut Visibility>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>, mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    (skin, eye): (Res<Flesh>, Res<Eye>), mut shines: ResMut<Shines>, mut bits: ResMut<Bits>, mut at: Query<&mut Transform>, mut seen: Query<&mut Visibility>, mut skins: Query<&mut MeshMaterial3d<StandardMaterial>>, mut bones: ResMut<Assets<SkinnedMeshInverseBindposes>>,
 ) {
     let cast = &mut *cast;
     shines.0.clear();
@@ -132,14 +134,14 @@ pub fn act(
             }
             let hide = cast.hides.entry(foe.kind).or_insert_with(|| hide(&beings::made(foe.kind), foe.kind.facts().body, &mut meshes, &mut bones));
             let doll = Puppet::new(&mut commands, hide, &skin.0, &art);
-            cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, glide: super::Glide::at(foe.at), at: foe.at, yaw: foe.yaw, glow: 0.0 });
+            cast.foes.insert(foe.id, Actor { doll, mind: Mind::default(), white: false, glide: super::Glide::at(foe.at), at: foe.at, yaw: foe.yaw, glow: 0.0, grown: 1.0 });
             continue;
         }
         let a = cast.foes.get_mut(&foe.id).expect("it was just looked for");
         let under = matches!(foe.state, State::Under { .. });
         let far = foe.at.distance(hero) > 52.0;
         if let Ok(mut v) = seen.get_mut(a.doll.root) {
-            v.set_if_neq(if under || far { Visibility::Hidden } else { Visibility::Inherited });
+            v.set_if_neq(if under || far || foe.aloft() > UP_THERE { Visibility::Hidden } else { Visibility::Inherited });
         }
         if far {
             a.at = foe.at;
@@ -154,9 +156,14 @@ pub fn act(
         let speed = if jump || dt == 0.0 { 0.0 } else { a.at.distance(before) / dt };
         let gone = if jump { 0.0 } else { a.at.distance(before) };
         a.yaw += turn(a.yaw, foe.yaw) * (1.0 - (-18.0 * dt).exp());
-        if jump && !under {
+        if jump && !under && !matches!(foe.state, State::Feat { .. }) {
             bits.puff(v3(before, 0.8), [0.1, 0.08, 0.16], 14);
             bits.puff(v3(foe.at, 0.8), [0.1, 0.08, 0.16], 14);
+        }
+        // Each time it changes there is more of it.
+        let grown = if foe.kind.is_lord() { 1.0 + GROWS * foe.part as f32 } else { 1.0 };
+        if !matches!(foe.state, State::Show { act: Act::Turn, t, .. } if t < lords::TURN_BREAKS) {
+            a.grown += (grown - a.grown) * (1.0 - (-6.0 * dt).exp());
         }
         // Hit, it is knocked where it stands, and the world waits a moment for it.
         let jolt = if still { (now * 90.0 + foe.id as f32).sin() * 0.05 * (1.0 - foe.struck * 8.0).max(0.0) } else { 0.0 };
@@ -168,9 +175,9 @@ pub fn act(
             }
         });
         if let Ok(mut t) = at.get_mut(a.doll.root) {
-            t.translation = v3(a.at, -manner::gone(foe)) + Vec3::new(jolt, 0.0, -jolt);
+            t.translation = v3(a.at, foe.aloft() - manner::gone(foe)) + Vec3::new(jolt, 0.0, -jolt);
             t.rotation = Quat::from_rotation_y(a.yaw) * a.doll.lean();
-            t.scale = Vec3::splat(a.doll.scale * foe.size());
+            t.scale = Vec3::splat(a.doll.scale * foe.size() * a.grown);
         }
         let flash = foe.struck < 0.07 && foe.alive() && o.on(super::options::Set::Flash);
         if flash != a.white {
@@ -201,7 +208,7 @@ pub fn act(
             }
         }
         if let Some(e) = lords::entrance(foe.kind).filter(|_| foe.awake() || foe.at.distance(hero) < AURA_SEEN) {
-            aura(&mut bits, &mut shines, foe, e, a.at, now, dt);
+            aura(&mut bits, &mut shines, foe, e, a.at, &super::hall::Moment { now, dt, eye: eye.at });
         }
         if foe.great && foe.alive() && !foe.hidden {
             // The old ones carry a little of somebody else's light.
@@ -384,6 +391,13 @@ pub fn act(
         _ => {}
     }
 
+    for p in &game.perils {
+        if let Some(e) = lords::entrance(p.kind) {
+            peril(&mut bits, &mut shines, p, e, eye.at);
+        }
+    }
+    super::hall::lit(&mut bits, &mut shines, game, now, dt, eye.at);
+
     // Places that burn, or worse.
     for (i, f) in game.fields.iter().enumerate() {
         let c = rgb(f.element);
@@ -404,6 +418,68 @@ pub fn act(
     }
 }
 
+/// How much larger a guardian is with each change.
+const GROWS: f32 = 0.09;
+/// Metres off the floor from which one that has leapt is out of the light.
+const UP_THERE: f32 = 13.0;
+
+/// A place a guardian is about to strike, in its own light: how large it is, how long there is
+/// left, and what comes down on it.
+fn peril(bits: &mut Bits, shines: &mut Shines, p: &Peril, e: &Entrance, eye: Vec3) {
+    const FLOOR: f32 = 0.07;
+    /// How high the light stands that comes down on a mark.
+    const COLUMN: f32 = 11.0;
+    /// How wide a mark is to have all of its light, in metres.
+    const FULL: f32 = 2.1;
+    let c = e.light;
+    let hot = c.map(|c| 0.45 + c * 0.55);
+    let at = v3(p.at, FLOOR);
+    // Where there are many of them, each is less.
+    let large = if let Mark::Circle { radius, .. } = p.shape { (radius / FULL).min(1.0) } else { 1.0 };
+    match p.shape {
+        Mark::Circle { radius, wait } if p.t < wait => {
+            let k = (p.t / wait).clamp(0.0, 1.0);
+            // The edge is there at once; what fills it says when.
+            bits.ring(at, radius, 0.09 + 0.05 * k, hot, 0.95);
+            bits.disc(at, radius, c, 0.10 + 0.16 * k);
+            bits.disc(at + Vec3::Y * 0.01, radius * k, c, 0.28 + 0.25 * k);
+            let turn = p.t * 1.6;
+            for i in 0..6 {
+                let a = turn + i as f32 * TAU / 6.0;
+                let spot = |a: f32, r: f32, ink: f32| (at + Vec3::Y * 0.02 + v3(Vec2::from_angle(a) * r, 0.0), [hot[0], hot[1], hot[2], ink]);
+                bits.quad([spot(a - 0.10, radius * 0.93, 0.8), spot(a + 0.10, radius * 0.93, 0.8), spot(a, radius * 0.66, 0.0), spot(a, radius * 0.66, 0.0)]);
+            }
+            // It stands up from its edge, for whoever is in it and looking ahead.
+            let within = v3(p.at, eye.y).distance(eye) < radius + 0.4;
+            let (tall, ink, a) = if within { (1.0 + 0.5 * k, hot, 0.55 + 0.4 * k) } else { (0.25 + 0.45 * k, c, (0.25 + 0.35 * k) * large) };
+            bits.wall(at, radius, tall, ink, a);
+            // A thread of it is there already.
+            bits.column(at, COLUMN, 0.03 + 0.10 * k * k, c, (0.25 + 0.4 * k) * large * large, eye);
+        }
+        Mark::Circle { radius, wait } => {
+            let left = (1.0 - (p.t - wait) / feat::LINGERS).clamp(0.0, 1.0) * (0.3 + 0.7 * bits.bright) * large;
+            bits.column(at, COLUMN, radius * (0.35 + 0.65 * left), c, 0.75 * left * left, eye);
+            bits.column(at, COLUMN, radius * 0.45 * left, hot, 0.9 * left, eye);
+            bits.disc(at, radius, hot, 0.8 * left);
+            shines.0.push(Lamp { at: at + Vec3::Y * 1.4, color: c, power: 1.6 * left, reach: radius * 3.0 + 2.0 });
+        }
+        Mark::Ring { reach } => {
+            let front = p.front();
+            if front >= reach {
+                return;
+            }
+            let k = 1.0 - (front / reach).powi(3);
+            bits.ring(at, front, 0.40, hot, 0.95 * k);
+            bits.ring(at, (front - 0.40).max(0.0), 1.1, c, 0.30 * k);
+            bits.wall(at, front, 0.95, c, 0.75 * k);
+            for i in 0..4 {
+                let spot = p.at + Vec2::from_angle(i as f32 * TAU / 4.0 + 0.6) * front;
+                shines.0.push(Lamp { at: v3(spot, 0.6), color: c, power: 0.55 * k, reach: 5.5 });
+            }
+        }
+    }
+}
+
 /// Metres from which one that is still waiting has anything in the air about it.
 const AURA_SEEN: f32 = 26.0;
 
@@ -415,23 +491,26 @@ fn swell(foe: &Foe) -> f32 {
             let shout = long - lords::SHOUT;
             0.35 + 1.3 * smooth((t / shout - 0.15) / 0.8) + if t > shout { 0.6 } else { 0.0 }
         }
-        State::Show { act: Act::Turn, .. } => 1.9,
-        State::Show { act: Act::Taunt, .. } => 1.0,
+        State::Show { act: Act::Turn, t, .. } => 0.8 + 1.4 * smooth(t / lords::TURN_BREAKS),
+        State::Feat { .. } => 1.7,
+        State::Show { act: Act::Taunt, .. } => 1.2,
         State::Dead { t } if t < lords::BURST => 0.5 + 1.8 * smooth((t - 0.8) / 1.6),
         State::Dead { .. } => 0.0,
-        _ => 0.30 + 0.25 * foe.part as f32,
+        _ => 0.55 + 0.35 * foe.part as f32,
     }
 }
 
-fn aura(bits: &mut Bits, shines: &mut Shines, foe: &Foe, e: &lords::Entrance, at: Vec2, now: f32, dt: f32) {
-    let k = swell(foe);
+fn aura(bits: &mut Bits, shines: &mut Shines, foe: &Foe, e: &Entrance, at: Vec2, air: &super::hall::Moment) {
+    let (now, dt) = (air.now, air.dt);
+    let k = if foe.airborne() { 0.0 } else { swell(foe) };
     if k <= 0.0 {
         return;
     }
     let (tall, wide) = (foe.tall(), foe.wide().clamp(0.6, 2.2));
     let flick = 1.0 + 0.08 * (now * 13.0).sin() + 0.05 * (now * 31.0).sin();
     shines.0.push(Lamp { at: v3(at, tall * 0.6), color: e.light, power: 0.75 * k * flick, reach: 6.0 + 5.0 * k });
-    let showing = matches!(foe.state, State::Show { .. } | State::Dead { .. });
+    super::hall::burns(bits, foe, e, at, k, air);
+    let showing = matches!(foe.state, State::Show { .. } | State::Dead { .. } | State::Feat { .. });
     if showing {
         // Something is written round its feet, and turns.
         let r = wide + 0.7 + 0.5 * k;
@@ -618,6 +697,8 @@ pub struct Bits {
     stains: std::collections::VecDeque<(Vec3, f32, [f32; 3])>,
     waves: Vec<Wave>,
     light: Vec<Corner>,
+    /// How bright what comes down may be: less for those who have turned flashes off.
+    bright: f32,
     rng: Rng,
     /// Points of a blade's way through the air, as pairs, with their ages.
     pub trail: Vec<(Vec3, Vec3, f32)>,
@@ -629,7 +710,7 @@ pub struct Bits {
 
 impl Default for Bits {
     fn default() -> Self {
-        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), stars: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0, owed: 0.0 }
+        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), stars: Vec::new(), light: Vec::new(), bright: 1.0, rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0, owed: 0.0 }
     }
 }
 
@@ -718,13 +799,35 @@ impl Bits {
             self.quad([(at + v3(u * r0, 0.0), ink), (at + v3(v * r0, 0.0), ink), (at + v3(v * r1, 0.0), ink), (at + v3(u * r1, 0.0), ink)]);
         }
     }
-    fn disc(&mut self, at: Vec3, radius: f32, c: [f32; 3], a: f32) {
+    pub fn disc(&mut self, at: Vec3, radius: f32, c: [f32; 3], a: f32) {
         let n = 20;
         for i in 0..n {
             let (u, v) = (Vec2::from_angle(i as f32 / n as f32 * TAU), Vec2::from_angle((i + 1) as f32 / n as f32 * TAU));
             for p in [Vec2::ZERO, v, u] {
                 self.light.push((at + v3(p * radius, 0.0), [c[0], c[1], c[2], a]));
             }
+        }
+    }
+    /// Light standing on the floor, turned to whoever looks: brightest down its middle.
+    pub fn column(&mut self, at: Vec3, tall: f32, wide: f32, c: [f32; 3], a: f32, eye: Vec3) {
+        let way = Vec3::new(eye.x - at.x, 0.0, eye.z - at.z);
+        // From inside there is nothing to be seen of it but white.
+        let a = a * ((way.length() - wide * 0.5) / (wide + 0.6)).clamp(0.0, 1.0);
+        let side = way.normalize_or(Vec3::Z).cross(Vec3::Y) * wide;
+        let ink = |a: f32| [c[0], c[1], c[2], a];
+        for m in [-1.0, 1.0] {
+            let (low, high) = (at, at + Vec3::Y * tall);
+            self.quad([(low, ink(a)), (low + side * m, ink(0.0)), (high + side * m, ink(0.0)), (high, ink(a * 0.25))]);
+        }
+    }
+    /// A low wall of it, all the way round.
+    pub fn wall(&mut self, at: Vec3, radius: f32, tall: f32, c: [f32; 3], a: f32) {
+        const SIDES: usize = 36;
+        let ink = |a: f32| [c[0], c[1], c[2], a];
+        for i in 0..SIDES {
+            let p = |i: usize| at + v3(Vec2::from_angle(i as f32 / SIDES as f32 * TAU) * radius, 0.0);
+            let (u, w, up) = (p(i), p(i + 1), Vec3::Y * tall);
+            self.quad([(u, ink(a)), (w, ink(a)), (w + up, ink(0.0)), (u + up, ink(0.0))]);
         }
     }
     fn beam(&mut self, at: Vec3, tall: f32, c: [f32; 3], wide: f32) {
@@ -753,6 +856,7 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
     let b = &mut *bits;
     let dt = time.delta_secs();
     let (blood, bright) = (o.on(super::options::Set::Blood), if o.on(super::options::Set::Flash) { 1.0 } else { 0.15 });
+    b.bright = bright;
     let here = |at: Vec2| play.game.as_ref().and_then(|g| g.foes.iter().filter(|f| f.at.distance_squared(at) < 1.0).min_by(|a, b| a.at.distance_squared(at).total_cmp(&b.at.distance_squared(at)))).map(|f| (stuff(f.kind), f.tall()));
     let cut = eye.turn * eye.slash.extend(-0.5);
     for fx in &play.fx {

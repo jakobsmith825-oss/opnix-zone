@@ -266,6 +266,7 @@ impl Game {
         // It shuts behind the last of them.
         self.floor.props.retain(|p| p.prop != Prop::Portal);
         (self.shots, self.fields, self.lord, self.crawl) = (Vec::new(), Vec::new(), None, 0.0);
+        self.perils.clear();
         (self.foes, self.drops, self.seen, self.keys, self.riddle, self.night) = (p.foes, p.drops, p.seen, p.keys, p.riddle, p.night);
         self.crowded = p.crowded;
         self.drafts.clear();

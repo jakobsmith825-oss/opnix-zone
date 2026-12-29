@@ -23,6 +23,7 @@ use super::{
 use crate::data::{
     foes::Kind,
     gear::{Slot, Trait, What},
+    lords::Feat,
     magic::Spell,
 };
 use glam::{IVec2, Vec2};
@@ -240,6 +241,10 @@ pub enum Happen {
     Shot(Shot),
     Gone(u32),
     Field(Field),
+    /// A guardian has marked a place.
+    Peril(super::feat::Peril),
+    /// None of those marked will come down after all.
+    Calm,
     Drop(Drop),
     Fx(Vec<Fx>),
     Page(Page),
@@ -427,6 +432,10 @@ impl Seen {
                 (s.mv, s.long) = (act as u8, ms(long));
                 (9, ms(t))
             }
+            State::Feat { feat, t, long } => {
+                (s.mv, s.long) = (feat as u8, ms(long));
+                (10, ms(t))
+            }
         };
         s
     }
@@ -449,6 +458,7 @@ impl Seen {
             7 => State::Under { t: less, to: large(self.to.unwrap_or(self.at)) },
             8 => State::Dead { t: t + on },
             9 => State::Show { act: [Act::Entrance, Act::Turn, Act::Taunt][usize::from(self.mv) % 3], t: t + on, long: f32::from(self.long) / 1000.0 },
+            10 => State::Feat { feat: Feat::ALL[usize::from(self.mv) % Feat::ALL.len()], t: t + on, long: f32::from(self.long) / 1000.0 },
             _ => State::Hunt,
         }
     }
@@ -525,6 +535,8 @@ pub struct Hosting {
     props: Vec<Placed>,
     seen: Vec<bool>,
     shots: Vec<u32>,
+    /// Whether a guardian had anything marked when they were last told.
+    perils: bool,
     tale: Option<Box<Save>>,
     call: Option<Call>,
     lands: Vec<Land>,
@@ -549,6 +561,9 @@ impl Hosting {
                     game.fields[i].id = game.id();
                 }
             }
+            for i in 0..game.perils.len() {
+                game.perils[i].id = game.id();
+            }
         }
         let soul = game.others.iter_mut().find(|o| o.id == id)?;
         soul.far = true;
@@ -562,6 +577,9 @@ impl Hosting {
         }
         for field in &game.fields {
             self.seats[n].out.push(Happen::Field(*field));
+        }
+        for peril in &game.perils {
+            self.seats[n].out.push(Happen::Peril(*peril));
         }
         if game.call.is_some() {
             self.seats[n].out.push(Happen::Call(game.call.clone()));
@@ -921,6 +939,16 @@ impl Hosting {
                 self.tell_but(field.whose, !field.theirs, &Happen::Field(field));
             }
         }
+        if game.perils.is_empty() && self.perils {
+            self.tell_all(&Happen::Calm);
+        }
+        self.perils = !game.perils.is_empty();
+        for i in 0..game.perils.len() {
+            if game.perils[i].id == 0 {
+                game.perils[i].id = game.id();
+                self.tell_all(&Happen::Peril(game.perils[i]));
+            }
+        }
         // Each one's own.
         let looks: Vec<(u8, Look)> = if self.step % 20 == 1 || entered { std::iter::once((game.me, Look::of(&game.save))).chain(game.others.iter().map(|o| (o.id, Look::of(&o.save)))).collect() } else { Vec::new() };
         for (who, ids, gold) in std::mem::take(&mut game.settled) {
@@ -1268,6 +1296,7 @@ impl Guest {
         }
         game.shots_step(on);
         game.fields_step(on);
+        game.perils_step(on);
         if game.body.life <= 0.0 && game.down.is_none() && game.dying.is_none() {
             game.go_down();
             game.wants.push(Want::Fell);
@@ -1333,7 +1362,7 @@ impl Guest {
             if let Some(n) = next {
                 let (to, toward) = (large(n.at), f32::from(n.yaw) / 10_000.0);
                 // It went under and came up elsewhere: that is not walked.
-                at = if from.distance(to) > 1.5 && s.state == 7 { if k < 1.0 { from } else { to } } else { from.lerp(to, k) };
+                at = if from.distance(to) > 1.5 && matches!(s.state, 7 | 10) { if k < 1.0 { from } else { to } } else { from.lerp(to, k) };
                 turned = yaw + super::map::turn(yaw, toward) * k;
             }
             let was = foe.at;
@@ -1483,6 +1512,7 @@ impl Guest {
             Happen::Floor { visit, placed, floor, seen, at, yaw, life, spirit } => {
                 (self.visit, self.placed, self.ready) = (visit, placed, true);
                 self.owed.clear();
+                game.perils.clear();
                 self.shots.clear();
                 self.landed.clear();
                 // What lay about for them where they were is there when they come back.
@@ -1541,6 +1571,11 @@ impl Guest {
             }
             Happen::Gone(id) => game.shots.retain(|s| s.id != id),
             Happen::Field(field) => game.fields.push(field),
+            Happen::Peril(mut peril) => {
+                peril.t += late;
+                game.perils.push(peril);
+            }
+            Happen::Calm => game.perils.clear(),
             Happen::Drop(drop) => game.drops.push(drop),
             Happen::Fx(all) => game.fx.extend(all),
             Happen::Page(page) => game.open(page),

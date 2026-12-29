@@ -19,7 +19,7 @@ pub struct Topic {
     pub lines: &'static [(&'static str, How)],
 }
 
-pub const HELP: [Topic; 18] = [
+pub const HELP: [Topic; 19] = [
     Topic { name: "START HERE", lines: &[
         ("GO DOWN THE WELL. FIND THE NINE BELLS. COME BACK UP WHEN YOU HAVE TO.", Plain),
         ("{walk}: WALK.   {look}: LOOK.", Do),
@@ -58,6 +58,14 @@ pub const HELP: [Topic; 18] = [
         ("{block}: RAISE YOUR SHIELD, OR WHAT YOU HAVE. EACH BLOW STOPPED COSTS BREATH.", Do),
         ("RAISE IT JUST BEFORE THE BLOW: A PERFECT BLOCK COSTS NOTHING, AND BREAKS THEIR STANCE.", Good),
         ("TOO QUICK FOR YOU? SETTINGS, THE FIGHT, TIME TO ANSWER.", Dim),
+    ] },
+    Topic { name: "GUARDIANS", lines: &[
+        ("THE LAST HALL OF EACH PLACE IS KEPT BY SOMEBODY. THEY CHANGE TWICE BEFORE THEY FALL, AND EACH TIME THEY DO MORE.", Plain),
+        ("WHAT LIGHTS UP ON THE FLOOR IS ABOUT TO BE STRUCK. WALK OUT OF IT BEFORE IT FILLS.", Do),
+        ("A RING THAT RUNS OUT: {dodge} THROUGH IT AS IT REACHES YOU, OR STAND BEHIND A PILLAR.", Do),
+        ("NEITHER CAN BE BLOCKED.", Bad),
+        ("AFTERWARDS THEY ARE SPENT FOR A MOMENT. THAT IS YOURS.", Good),
+        ("SEEN AN ENTRANCE BEFORE? {act}, AND IT GETS ON WITH IT.", Dim),
     ] },
     Topic { name: "BOWS AND AIMING", lines: &[
         ("ARROWS, BOLTS, STAFF LIGHTS AND THROWN SPELLS GO WHERE THE MARK IN THE MIDDLE IS: UP, DOWN, AT THE FLOOR.", Plain),

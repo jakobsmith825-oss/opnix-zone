@@ -35,7 +35,7 @@ impl Prop {
     pub fn quiet(self, used: bool) -> bool {
         match self {
             Prop::Watcher => used,
-            Prop::Snare(_) | Prop::Lamp | Prop::Bones | Prop::Stall | Prop::Key | Prop::Barrel | Prop::Urn => true,
+            Prop::Snare(_) | Prop::Lamp | Prop::Bones | Prop::Stall | Prop::Key | Prop::Barrel | Prop::Urn | Prop::Brazier => true,
             Prop::Tablet(..) | Prop::Person(_) | Prop::Grave | Prop::Bell(_) | Prop::Chime(_) => false,
             _ => used,
         }
@@ -59,7 +59,7 @@ impl Prop {
             Prop::Bed | Prop::SmallBed => 0.6,
             Prop::Bell(_) | Prop::Heartbell | Prop::Event(_) => 0.6,
             Prop::Mouth(_) => 0.5,
-            Prop::Watcher => 0.35,
+            Prop::Watcher | Prop::Brazier => 0.35,
             Prop::Hand => 0.2,
             _ => return None,
         })
@@ -607,6 +607,7 @@ impl Game {
         });
         self.shots.retain(|s| !s.theirs);
         self.fields.retain(|f| !f.theirs);
+        self.perils.clear();
         for foe in &mut self.foes {
             // What it raised goes with it.
             if foe.risen && !foe.kind.is_lord() && foe.at.distance(at) < 30.0 && foe.alive() {

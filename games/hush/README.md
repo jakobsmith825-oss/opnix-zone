@@ -12,6 +12,9 @@ cargo run --release -p hush
 * **A story that is kept.** The host's save drives it; friends bring their own delver, and
   what they find is theirs.
 * **Dungeons under a town**, each region with its own creatures, lord, secrets and songs.
+* **Guardians** at the end of every region, each in a hall of its own that takes fire as they
+  get up. They leap, call down light and send rings across the floor; what they are about to
+  strike is lit first. They change twice before they fall.
 * **Friends** opens a door with a code. No server, no account: see the main README.
 
 Every key and button can be changed under **Options**, and **Help** explains what things do.
@@ -22,11 +25,12 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | Folder | What is in it |
 |--------|---------------|
 | `src/data` | Everything the game knows: weapons, creatures, gear, spells, quests, regions, words. |
-| `src/sim` | The rules. No Bevy, no pictures: a `Game` that is stepped, saved and sent. |
+| `src/sim` | The rules. No Bevy, no pictures: a `Game` that is stepped, saved and sent. What guardians do before everybody is in `feat.rs`. |
 | `src/sound` | Which sound goes with what, and the songs. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. |
 | `src/net.rs` | Friends: a lobby with a code, and what is said through it. |
 | `guide` | The guide book, laid out from the game's own tables. Its README says how to print it. |
 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
-picture and closes (`src/client/dev.rs` lists the scenes); `OPNIX_BENCH=60` times it instead.
+picture and closes (`src/client/dev.rs` lists the scenes; `lord:3` is a guardian getting up,
+`lord:3:RAIN` one of its feats, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.

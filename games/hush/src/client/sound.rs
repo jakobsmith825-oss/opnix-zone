@@ -46,7 +46,7 @@ fn begin(mut commands: Commands, mut live: ResMut<Assets<Live>>) {
     let say = speaker::start(&mut commands, &mut live);
     let shelf = Shelf::open(speaker::spare_threads().min(2));
     use Snd::*;
-    let mut first: Vec<Cue> = [Move, Accept, Back, Talk, Deny, Swing, BigSwing, Dodge, Hurt, Block, Perfect, Clean, Reel, Kill, Slam, Wind, Grab, Throw, GuardBreak, Door, Chest, Find, Gold, Lamp, Tired, Urn, Loose, Fire, Frost, Light, Drink, Heal, Fall, LampOut, Gate, LordWake].map(Cue::Snd).into();
+    let mut first: Vec<Cue> = [Move, Accept, Back, Talk, Deny, Swing, BigSwing, Dodge, Hurt, Block, Perfect, Clean, Reel, Kill, Slam, Wind, Grab, Throw, GuardBreak, Door, Chest, Find, Gold, Lamp, Tired, Urn, Loose, Fire, Frost, Light, Drink, Heal, Fall, LampOut, Gate, LordWake, LordPart, Gather, Crash, Strike].map(Cue::Snd).into();
     first.extend([Cue::Step(Ground::Mud), Cue::Bed(Bed::Rain), Cue::Bed(Bed::Heart), Cue::Spatter, Cue::Fall]);
     shelf.want(&first);
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.subsec_nanos());
@@ -240,6 +240,14 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                             Snd::Water => read("WATER MOVES", &h),
                             Snd::Door => read("A DOOR", &h),
                             Snd::Gate => read("A GATE COMES DOWN", &h),
+                            Snd::Gather => {
+                                e.tell(Command::Duck(0.55));
+                                read("IT DRAWS ITSELF UP", &h);
+                            }
+                            Snd::Crash => {
+                                e.tell(Command::Duck(0.5));
+                                read("THE FLOOR BREAKS", &h);
+                            }
                             Snd::Slam => read("THE FLOOR SHAKES", &h),
                             _ => {}
                         }
@@ -272,7 +280,7 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                 }
                 let under = matches!(f.state, State::Under { .. });
                 let known = f.awake() && !f.stone && f.kind != Kind::Straw;
-                heat = heat.max(if known && (far < 8.5 || matches!(f.state, State::Wind { .. })) { 2.0 } else if known { 1.1 } else if far < 9.0 && !f.hidden { 0.75 } else { 0.0 });
+                heat = heat.max(if known && (far < 8.5 || matches!(f.state, State::Wind { .. } | State::Feat { .. })) { 2.0 } else if known { 1.1 } else if far < 9.0 && !f.hidden { 0.75 } else { 0.0 });
                 if f.hidden || f.stone || under || f.kind == Kind::Straw {
                     continue;
                 }
