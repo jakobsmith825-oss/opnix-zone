@@ -913,10 +913,12 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
                 c.thing.color = (c.thing.color + 1) % COLORS.len() as u8;
             }
             let dt = (me.clock - c.when).clamp(0.0, 0.05);
+            // (The press that picked it up does not drop it again.)
+            let fresh = c.when == 0.0;
             c.when = me.clock;
             let small = tumble::light(item);
             // Turned over: step by step, or freely with the right button held.
-            if small && tap(KeyCode::KeyX) {
+            if small && !fresh && tap(KeyCode::KeyX) {
                 let side = Quat::from_rotation_y((-me.yaw / FRAC_PI_2).round() * FRAC_PI_2) * Vec3::X;
                 c.tilt = (Quat::from_axis_angle(side, -FRAC_PI_2) * c.tilt).normalize();
                 sound.fx(Fx::Tick, None, 0.2);
@@ -980,7 +982,7 @@ pub fn hold(input: Input, mut menu: ResMut<Menu>, mut session: ResMut<Session>, 
                 c.wind = Some(me.clock);
             }
             let thrown = c.wind.filter(|_| !keys.pressed(KeyCode::KeyF)).map(|w| ((me.clock - w) / WIND).clamp(0.12, 1.0));
-            let drop = small && (tap(KeyCode::KeyG) || down && c.place.is_none());
+            let drop = small && !fresh && (tap(KeyCode::KeyG) || down && c.place.is_none());
             if thrown.is_some() || drop || down && small && c.tilted() {
                 let (speed, spin) = match thrown {
                     Some(t) => {
