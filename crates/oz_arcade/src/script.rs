@@ -160,7 +160,14 @@ fn step(world: &mut World, script: &mut Script) {
             eprintln!("HOSTING on {:?}", room.port());
         }),
         "join" => world.resource_scope(|world, mut room: Mut<Room>| room.join(word(1), &mut world.resource_mut::<Settings>())),
-        "begin" => world.resource_mut::<Room>().start(2.5),
+        "begin" => {
+            let settings = world.resource::<Settings>().clone();
+            let mut room = world.resource_mut::<Room>();
+            if room.seats().is_empty() {
+                room.alone(&settings);
+            }
+            room.start(2.5);
+        }
         "pad" => {
             let gamepad = world.spawn(Name::new("Xbox pad")).id();
             world.send_event(GamepadConnectionEvent { gamepad, connection: GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } });

@@ -26,6 +26,8 @@ const LATE: f32 = 0.12;
 const EARLY: f32 = 0.14;
 const HANDS: f32 = 1.3;
 pub const TALL: f32 = 1.66;
+/// How far from a wall he falls past it.
+const OFF: f32 = 1.3;
 pub const LOW: f32 = 0.72;
 /// How long a fall takes, from below the ledge to being back up.
 const BACK: f32 = 1.5;
@@ -220,6 +222,17 @@ impl Runner {
             *gone += h;
             self.vel.y = (self.vel.y - FALLING * h).max(-42.0);
             self.at += self.vel * h;
+            // Off the wall of whatever he did not reach.
+            for r in way.roofs.iter().skip(self.last.saturating_sub(2) as usize).take(8) {
+                if r.kind == Kind::Roof && self.at.y < r.at.y - 0.1 && r.has(self.at.xz(), OFF) {
+                    let l = r.local(self.at.xz());
+                    let deep = r.half + OFF - l.abs();
+                    let back = if deep.x < deep.y { Vec2::new(l.x.signum() * deep.x, 0.0) } else { Vec2::new(0.0, l.y.signum() * deep.y) };
+                    let p = r.world(l + back);
+                    (self.at.x, self.at.z) = (p.x, p.y);
+                    (self.vel.x, self.vel.z) = (0.0, 0.0);
+                }
+            }
             if *gone > BACK {
                 self.up_again(way, t);
                 fx.push(Fx::Up);

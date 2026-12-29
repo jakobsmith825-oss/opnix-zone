@@ -674,7 +674,7 @@ fn own(s: &mut Scene, easel: &mut Easel, me: &Runner, way: &Way, t: f32, color: 
     if me.sliding && me.on.is_some() {
         let base = Transform::from_translation(me.at + Vec3::Y * 0.22).with_rotation(Quat::from_rotation_y(me.yaw));
         for side in [-1.0f32, 1.0] {
-            let thigh = base * Transform::from_xyz(side * 0.13, if side > 0.0 { 0.12 } else { 0.04 }, 0.1).with_rotation(Quat::from_rotation_x(1.5 + side * 0.08));
+            let thigh = base * Transform::from_xyz(side * 0.13, if side > 0.0 { 0.20 } else { 0.12 }, -0.12).with_rotation(Quat::from_rotation_x(1.62 + side * 0.08));
             robot::piece(easel, Piece::Thigh, thigh, color, false);
             robot::piece(easel, Piece::Shin, thigh * Transform::from_xyz(0.0, -0.42, 0.0).with_rotation(Quat::from_rotation_x(-0.1 - side * 0.1)), color, false);
         }
