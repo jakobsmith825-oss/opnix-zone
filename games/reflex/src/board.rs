@@ -19,26 +19,26 @@ pub fn show(b: Board, r: &Round, room: &Room, hud: &mut Hud, settings: &Settings
     for i in 0..me.most {
         let on = i < me.hearts;
         let beat = if me.hearts == 1 && on { 1.0 + (b.time * 9.0).sin() * 0.15 } else { 1.0 };
-        hud.diamond(At::BottomLeft, Vec2::new(44.0 + i as f32 * 36.0, -98.0), 14.0 * beat, if on { Vec3::new(1.0, 0.22, 0.2) } else { Vec3::splat(0.12) }, if on { 1.0 } else { 0.7 });
+        hud.diamond(At::Bottom, Vec2::new((i as f32 - (me.most as f32 - 1.0) * 0.5) * 34.0, -84.0), 14.0 * beat, if on { Vec3::new(1.0, 0.22, 0.2) } else { Vec3::splat(0.12) }, if on { 1.0 } else { 0.7 });
     }
-    hud.bar(At::BottomLeft, Vec2::new(30.0, -66.0), Vec2::new(230.0, 10.0), me.light / 100.0, if me.broken { RED } else { PALE });
-    hud.word(At::BottomLeft, Vec2::new(270.0, -60.0), 13.0, grey, if me.broken { "BROKEN" } else { "WARD" });
+    hud.bar(At::Bottom, Vec2::new(-370.0, -41.0), Vec2::new(230.0, 10.0), me.light / 100.0, if me.broken { RED } else { PALE });
+    hud.word(At::Bottom, Vec2::new(-255.0, -58.0), 13.0, grey, if me.broken { "BROKEN" } else { "WARD" });
     for i in 0..me.most_dashes() as u8 {
         let k = (me.dashes - i as f32).clamp(0.0, 1.0);
-        hud.bar(At::BottomLeft, Vec2::new(30.0 + i as f32 * 60.0, -44.0), Vec2::new(50.0, 6.0), k, if k >= 1.0 { Vec3::new(0.5, 1.0, 0.7) } else { Vec3::splat(0.35) });
+        hud.bar(At::Bottom, Vec2::new(140.0 + i as f32 * 60.0, -39.0), Vec2::new(50.0, 6.0), k, if k >= 1.0 { Vec3::new(0.5, 1.0, 0.7) } else { Vec3::splat(0.35) });
     }
-    hud.word(At::BottomLeft, Vec2::new(40.0 + me.most_dashes() * 60.0, -40.0), 13.0, grey, "DASH");
+    hud.word(At::Bottom, Vec2::new(135.0 + me.most_dashes() * 30.0, -58.0), 13.0, grey, "DASH");
     let ready = me.glint >= me.full();
     hud.bar(At::Bottom, Vec2::new(-120.0, -40.0), Vec2::new(240.0, 8.0), me.glint / me.full(), if ready { GOLD * (0.8 + (b.time * 10.0).sin() * 0.2) } else { GOLD * 0.55 });
     hud.word(At::Bottom, Vec2::new(0.0, -58.0), if ready { 18.0 } else { 13.0 }, if ready { GOLD } else { grey }, if ready { format!("FLARE IS READY: {}", menu.prompt(settings, FLARE)) } else { "FLARE".into() });
     if me.streak > 2 {
-        hud.loud(At::BottomRight, Vec2::new(-30.0, -70.0), 30.0 + b.parry * 10.0, GOLD, format!("{} IN A ROW", me.streak));
+        hud.loud(At::Bottom, Vec2::new(if settings.on("hand") { -480.0 } else { 480.0 }, -80.0), 30.0 + b.parry * 10.0, GOLD, format!("{} IN A ROW", me.streak));
     }
     // The middle of what you look at.
     let c = if b.parry > 0.3 { PALE } else { Vec3::ONE };
     hud.disc(At::Middle, Vec2::ZERO, 3.0 + b.parry * 5.0, c, 0.85, if b.parry > 0.0 { 2.0 } else { 0.0 });
     // What comes from where you do not look.
-    for (side, near, tone) in threats(r) {
+    for (side, near, tone) in threats(r).into_iter().filter(|_| settings.on("threats")) {
         let way = Vec2::new(-side.sin(), -side.cos());
         let at = way * Vec2::new(250.0, 210.0);
         let ink = if tone == Tone::Gold { GOLD } else { RED };
@@ -98,7 +98,7 @@ pub fn show(b: Board, r: &Round, room: &Room, hud: &mut Hud, settings: &Settings
             }
         }
     }
-    for (p, left, text, ink) in b.marks {
+    for (p, left, text, ink) in b.marks.iter().filter(|_| settings.on("numbers")) {
         if let Some(q) = hud.find(&easel.eye, easel.fov, *p) {
             hud.write(At::Share(q), Vec2::ZERO, 22.0, *ink, (left * 2.0).min(1.0), text.clone(), true);
         }

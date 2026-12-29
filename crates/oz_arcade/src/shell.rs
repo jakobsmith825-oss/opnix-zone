@@ -75,6 +75,8 @@ const PAD_TAB: usize = TABS.len() + 1;
 
 #[derive(Resource)]
 pub struct Shell {
+    /// A page of the game's own that comes up when this round is over.
+    pub results: Option<u8>,
     pages: Vec<Page>,
     cursors: Vec<usize>,
     first: usize,
@@ -94,7 +96,7 @@ pub struct Shell {
 
 impl Default for Shell {
     fn default() -> Self {
-        Self { pages: vec![Page::Title], cursors: vec![0], first: 0, loose: false, typed: String::new(), waiting: None, note: None, drawn: None, page_drawn: None, mouse: Vec2::ZERO, round: 0, playing: false, joining: false, accent: game().accent }
+        Self { results: None, pages: vec![Page::Title], cursors: vec![0], first: 0, loose: false, typed: String::new(), waiting: None, note: None, drawn: None, page_drawn: None, mouse: Vec2::ZERO, round: 0, playing: false, joining: false, accent: game().accent }
     }
 }
 
@@ -471,6 +473,9 @@ fn follow(world: &mut World) {
                 shell.close();
             } else if !room.playing() && (shell.playing && !room.seats().is_empty() || arrived) {
                 shell.show(&[Page::Title, Page::Setup]);
+                if let (true, Some(page)) = (shell.playing, shell.results.take()) {
+                    shell.go(Page::Game(page));
+                }
             }
             (shell.playing, shell.round) = (room.playing(), room.round());
             room.paused = shell.busy() && room.playing();

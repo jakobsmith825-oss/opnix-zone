@@ -23,6 +23,7 @@ use bevy::{input::gamepad::GamepadButton as G, prelude::*};
 use oz_arcade::{
     app::{self, GameSet, playing},
     game::{Deed, Game},
+    options::{Opt, Shape, slide, switch},
     shell::{Act, Page},
 };
 use oz_input::bind::Bind;
@@ -41,7 +42,12 @@ pub static GAME: Game = Game {
         Deed { id: "flare", title: "FLARE", about: "FILLED BY WHAT YOU SEND BACK: EVERYTHING NEAR YOU GOES BACK AT ONCE", keys: [Some(Bind::Mouse(MouseButton::Right)), Some(Bind::Key(KeyCode::KeyE))], pad: Some(G::LeftTrigger2) },
         Deed { id: "jump", title: "JUMP", about: "OVER WHAT COMES LOW ALONG THE FLOOR", keys: [Some(Bind::Key(KeyCode::Space)), None], pad: Some(G::South) },
     ],
-    options: &[],
+    options: &[
+        switch("threats", 0, "WARN OF WHAT COMES FROM BEHIND", true, "MARKS AROUND THE MIDDLE POINT TO SHARDS YOU DO NOT SEE"),
+        switch("numbers", 0, "NUMBERS WHERE YOU HIT", true, "HOW MUCH EACH SHARD YOU SENT BACK HAS DONE"),
+        Opt { id: "hand", tab: 0, title: "THE MIRROR IS IN THE", about: "WHICH HAND HOLDS IT", shape: Shape::Pick(&["LEFT HAND", "RIGHT HAND"]), usual: 0.0 },
+        slide("ward_glass", 0, "GLASS OF THE WARD", (0.0, 2.0, 0.25), 1.0, "HOW MUCH OF IT YOU SEE WHILE IT IS UP"),
+    ],
     songs: heard::SONGS,
     sounds: heard::SOUNDS,
     hums: heard::HUMS,
@@ -67,6 +73,14 @@ pub fn run() {
         words.0.push(("bot", |w, _| w.resource_mut::<round::Round>().bot = Some(default())));
         words.0.push(("keeper", |w, n| *w.resource_mut::<hall::Plan>() = hall::Plan { mode: hall::Mode::Practice, keeper: n.first().map_or(0, |k| *k as u8), ..default() }));
         words.0.push(("show", |w, n| w.resource_mut::<scene::Scene>().show = n.first().map(|k| *k as u8)));
+        // `hurry`: whatever stands there is as good as beaten.
+        words.0.push(("hurry", |w, _| {
+            if let Some(h) = &mut w.resource_mut::<round::Round>().host {
+                (h.hall.left, h.hall.boss.life) = (0, h.hall.boss.life.min(1.0));
+                h.hall.foes.clear();
+                h.hall.boss.phase = 3;
+            }
+        }));
         words.0.push(("act", |w, n| *w.resource_mut::<hall::Plan>() = hall::Plan { act: n.first().map_or(0, |k| *k as u8), ..default() }));
         app.insert_resource(words);
     });

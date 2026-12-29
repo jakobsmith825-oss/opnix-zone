@@ -2,7 +2,7 @@
 //! `OZ_SCRIPT="wait 1; key Enter; shot title" OZ_SHOTS=dir reflex`. One frame is a thirtieth of
 //! a second here however long it takes to draw. A game adds words of its own with [`Words`].
 
-use crate::{easel::Easel, options, save::Settings, shell::Shell};
+use crate::{easel::Easel, options, room::Room, save::Settings, shell::Shell};
 use bevy::{
     input::{
         InputSystem,
@@ -154,6 +154,13 @@ fn step(world: &mut World, script: &mut Script) {
             send(Key::Enter);
             script.wait = 2;
         }
+        // `host`, and on the other machine `join 127.0.0.1:27671`; then `begin` on the first.
+        "host" => world.resource_scope(|world, mut room: Mut<Room>| {
+            room.open(&mut world.resource_mut::<Settings>(), true);
+            eprintln!("HOSTING on {:?}", room.port());
+        }),
+        "join" => world.resource_scope(|world, mut room: Mut<Room>| room.join(word(1), &mut world.resource_mut::<Settings>())),
+        "begin" => world.resource_mut::<Room>().start(2.5),
         "pad" => {
             let gamepad = world.spawn(Name::new("Xbox pad")).id();
             world.send_event(GamepadConnectionEvent { gamepad, connection: GamepadConnection::Connected { name: "Xbox pad".into(), vendor_id: Some(0x045e), product_id: None } });
@@ -166,6 +173,8 @@ fn step(world: &mut World, script: &mut Script) {
                 let frames = (number(2) * 30.0) as u32 + 1;
                 script.lift.push((b, frames));
                 script.wait = frames + 1;
+            } else {
+                error!("no pad, or no button called {}", word(1));
             }
         }
         "stick" | "rstick" => {

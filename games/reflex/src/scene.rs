@@ -355,7 +355,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, room: Res<Room>, mut easel: Res
     }
     let t = s.time;
     let playing = room.playing();
-    let k = if playing { r.hall.keeper } else if r.show_last && r.last.is_some() && matches!(shell.page(), Some(Page::Game(_))) { r.last.as_ref().map_or(0, |l| l.keeper) } else { s.show.unwrap_or_else(|| idle_keeper(t)) };
+    let k = if playing { r.hall.keeper } else if r.last.is_some() && shell.page() == Some(Page::Game(crate::pages::RESULT)) { r.last.as_ref().map_or(0, |l| l.keeper) } else { s.show.unwrap_or_else(|| idle_keeper(t)) };
     if s.hall != Some(k) {
         s.hall = Some(k);
         s.title = None;
@@ -420,7 +420,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, room: Res<Room>, mut easel: Res
             sparks.add(Spark { at, vel: -me.vel * 0.5, color: PALE * 0.5, size: 0.012, life: 0.25, tail: 0.06, ..default() });
         }
     }
-    hand(s, &r, &mut easel, t);
+    hand(s, &r, &mut easel, t, &settings);
     // ---- The keeper -------------------------------------------------------------------------
     let hall = &r.hall;
     let boss = &hall.boss;
@@ -443,7 +443,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, room: Res<Room>, mut easel: Res
             State::Windup => if let Some(m) = mv {
                 let e = (gone / m.windup as f32).min(1.0);
                 own = pose(m.pose, e, t);
-                tint = Vec3::ONE + c * e * 1.6;
+                tint = Vec3::ONE + c * e * 0.7;
                 spread = e;
                 // It draws light in, and a ring on the floor closes as the moment comes.
                 if sparks.rng.chance(0.7) {
@@ -487,11 +487,11 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Round>, room: Res<Room>, mut easel: Res
                 }
             }
         }
-        tint += Vec3::splat(s.struck * 3.0);
+        tint += Vec3::splat(s.struck * 0.8);
         let at = Transform::from_xyz(place.x, high, place.y).with_rotation(yaw) * own;
         draw_keeper(&mut easel, k, at, t, tint, spread);
         let toward = (me.at.xz() - place).normalize_or_zero() * 2.6;
-        easel.lamp(Vec3::new(place.x + toward.x, high + 1.5, place.y + toward.y), Vec3::ONE.lerp(c, 0.6) * tint.min(Vec3::splat(2.0)), 900.0, 20.0);
+        easel.lamp(Vec3::new(place.x + toward.x, high + 1.5, place.y + toward.y), Vec3::ONE.lerp(c, 0.6) * tint.min(Vec3::splat(1.5)), 480.0, 20.0);
         for (i, p) in boss.copies.iter().enumerate() {
             let yaw = Quat::from_rotation_y(-(me.at.xz() - *p).to_angle() - PI * 0.5);
             draw_keeper(&mut easel, k, Transform::from_xyz(p.x, high + (t * 1.3 + i as f32).sin() * 0.15, p.y).with_rotation(yaw) * own, t + i as f32, tint * 0.8, spread);
@@ -687,7 +687,7 @@ pub fn sky_hue(n: usize) -> [f32; 3] {
 }
 
 /// The mirror in your hand, and the glass of the ward before you.
-fn hand(s: &mut Scene, r: &Round, easel: &mut Easel, t: f32) {
+fn hand(s: &mut Scene, r: &Round, easel: &mut Easel, t: f32, settings: &Settings) {
     let me = &r.me;
     let up = me.ward || me.window > 0.0;
     s.raise += (up as u8 as f32 - s.raise) * 0.45;
@@ -697,20 +697,23 @@ fn hand(s: &mut Scene, r: &Round, easel: &mut Easel, t: f32) {
     let rest = Vec3::new(-0.4, -0.3, -0.62);
     let raised = Vec3::new(-0.2, -0.2, -0.56 - s.parry * 0.14);
     let at = rest.lerp(raised, e) + sway + Vec3::Y * if me.down { -0.4 } else { 0.0 };
-    let turned = Quat::from_euler(EulerRot::YXZ, 0.55 * (1.0 - e), -0.12, 0.3 * (1.0 - e) - 0.08);
+    let side = if settings.on("hand") { -1.0 } else { 1.0 };
+    let at = at * Vec3::new(side, 1.0, 1.0);
+    let turned = Quat::from_euler(EulerRot::YXZ, 0.55 * (1.0 - e) * side, -0.12, (0.3 * (1.0 - e) - 0.08) * side);
     let light = me.light / 100.0;
     let shine = if me.broken { Vec3::new(0.5, 0.2, 0.2) } else { Vec3::splat(0.7 + light * 0.5 + s.parry * 3.0) };
     easel.put_light("mirror", eye * Transform::from_translation(at).with_rotation(turned).with_scale(Vec3::splat(0.62)), Paint::Tint(shine));
     // How much light is left, in the glass itself.
     let glass = eye * Transform::from_translation(at + Vec3::Z * 0.014).with_rotation(turned);
     easel.put_light("glass", glass.with_scale(Vec3::splat(0.105 * light.max(0.02))), Paint::Light(if me.broken { RED * 0.6 } else if s.parry > 0.2 { Vec3::new(4.0, 5.0, 6.0) } else { Vec3::new(0.12, 0.2, 0.3) * (0.7 + (t * 2.0).sin() * 0.08) }));
-    if e > 0.05 {
+    let glass = settings.get("ward_glass");
+    if e > 0.05 && glass > 0.0 {
         let wide = 0.42 * me.cover() / 1.4;
         let front = eye * Transform::from_xyz(0.0, -0.02, -0.75);
         let c = if me.window > 0.0 { Vec3::new(0.35, 0.5, 0.7) } else { Vec3::new(0.05, 0.09, 0.14) };
-        easel.put_light("glass", front.with_scale(Vec3::new(wide, wide * 0.92, 1.0)), Paint::Haze(c * e * 0.14));
+        easel.put_light("glass", front.with_scale(Vec3::new(wide, wide * 0.92, 1.0)), Paint::Haze(c * e * 0.14 * glass));
         let rim = front.rotation * Quat::from_rotation_x(PI * 0.5);
-        easel.put_light("rim", Transform { translation: front.translation, rotation: rim, scale: Vec3::new(wide, 0.2, wide * 0.92) }, Paint::Light((if me.window > 0.0 { Vec3::new(3.0, 4.0, 5.0) } else { PALE * (0.3 + light) }) * e));
+        easel.put_light("rim", Transform { translation: front.translation, rotation: rim, scale: Vec3::new(wide, 0.2, wide * 0.92) }, Paint::Light((if me.window > 0.0 { Vec3::new(3.0, 4.0, 5.0) } else { PALE * (0.3 + light) }) * e * glass));
     }
 }
 

@@ -39,13 +39,12 @@ pub struct Round {
     pub steps: f32,
     pub last: Option<Last>,
     pub counted: bool,
-    pub show_last: bool,
 }
 
 impl Default for Round {
     fn default() -> Self {
         let plan = Plan::default();
-        Self { no: 0, host: None, hall: Host::new(plan, 1).hall, me: Warden::new(1, false, 0, 1), bot: None, fx: Vec::new(), news: Vec::new(), others: Vec::new(), now: 0.0, steps: 0.0, last: None, counted: false, show_last: false }
+        Self { no: 0, host: None, hall: Host::new(plan, 1).hall, me: Warden::new(1, false, 0, 1), bot: None, fx: Vec::new(), news: Vec::new(), others: Vec::new(), now: 0.0, steps: 0.0, last: None, counted: false }
     }
 }
 
@@ -153,15 +152,12 @@ fn finish(last: &mut Option<Last>, hall: &Hall, me: &Warden, steps: f32, profile
     *last = Some(Last { won, halls: hall.no + won as u8, seconds, parries: me.parries, hurts: me.hurts, streak: me.best, keeper: hall.keeper, best });
 }
 
-/// The page with the result, once everyone is back in the room.
-pub fn after(mut r: ResMut<Round>, room: Res<Room>, mut shell: ResMut<Shell>, mut was: Local<bool>) {
-    let now = room.playing();
-    if *was && !now && !room.seats().is_empty() && r.last.is_some() {
-        shell.go(Page::Game(crate::pages::RESULT));
-        shell.accent = oz_arcade::game::game().accent;
-        r.show_last = true;
+/// The page with the result comes up once the round is over.
+pub fn after(r: Res<Round>, room: Res<Room>, mut shell: ResMut<Shell>) {
+    let over = room.playing() && r.last.is_some() && matches!(r.hall.stage, Stage::Won | Stage::Lost);
+    if over && shell.results.is_none() {
+        shell.results = Some(crate::pages::RESULT);
     }
-    *was = now;
 }
 
 /// Where the three panes stand.

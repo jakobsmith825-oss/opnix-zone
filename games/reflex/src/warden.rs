@@ -213,6 +213,11 @@ impl Warden {
                 }
                 self.hearts = (self.hearts + 1).min(self.most);
                 self.offer = Pane::offer(&self.panes, &mut self.rng);
+                // In front of the three panes, side by side.
+                (self.at, self.vel, self.yaw, self.pitch) = (Vec3::new(me as f32 * 1.1 - 1.6, 0.0, 1.0), Vec3::ZERO, 0.0, 0.0);
+                if me == 0 && hall.plan.mode != crate::hall::Mode::Practice {
+                    self.at.x = 0.0;
+                }
                 self.back.clear();
             }
             News::Stage(_) => self.offer.clear(),

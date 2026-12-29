@@ -125,6 +125,12 @@ pub struct Room {
     tokens: HashMap<u8, u64>,
 }
 
+/// This color, or the next that nobody else wears.
+fn free_color(seats: &[Seat], id: u8, want: u8) -> u8 {
+    let n = game().colors.len().max(1) as u8;
+    (0..n).map(|k| (want % n + k) % n).find(|c| !seats.iter().any(|s| s.id != id && s.color % n == *c)).unwrap_or(want)
+}
+
 fn pack<T: Serialize>(v: &T) -> Vec<u8> {
     bincode::serialize(v).unwrap_or_default()
 }
@@ -497,6 +503,7 @@ impl Room {
                         if name.len() > 14 { break }
                     }
                     self.shared.seats.retain(|s| s.id != id);
+                    let color = free_color(&self.shared.seats, id, color);
                     self.shared.seats.push(Seat { id, name, color, ready: false, here: true, ping: 0 });
                     self.shared.seats.sort_by_key(|s| s.id);
                     self.tokens.insert(id, token);
@@ -518,6 +525,7 @@ impl Room {
                             }
                         }
                         Up::Suit(name, color) => {
+                            let color = free_color(&self.shared.seats, id, color);
                             if let Some(s) = self.shared.seats.iter_mut().find(|s| s.id == id) {
                                 (s.name, s.color) = (clean_name(&name), color);
                                 self.dirty = true;

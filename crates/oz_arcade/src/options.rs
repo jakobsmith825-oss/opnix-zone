@@ -22,10 +22,10 @@ pub struct Opt {
 
 pub const TABS: [&str; 7] = ["PLAY", "PICTURE", "SCREEN", "SOUND", "VIEW", "CONTROLLER", "MOUSE"];
 
-const fn slide(id: &'static str, tab: usize, title: &'static str, range: (f32, f32, f32), usual: f32, about: &'static str) -> Opt {
+pub const fn slide(id: &'static str, tab: usize, title: &'static str, range: (f32, f32, f32), usual: f32, about: &'static str) -> Opt {
     Opt { id, tab, title, about, shape: Shape::Slide(range.0, range.1, range.2), usual }
 }
-const fn switch(id: &'static str, tab: usize, title: &'static str, usual: bool, about: &'static str) -> Opt {
+pub const fn switch(id: &'static str, tab: usize, title: &'static str, usual: bool, about: &'static str) -> Opt {
     Opt { id, tab, title, about, shape: Shape::Switch, usual: usual as u8 as f32 }
 }
 
