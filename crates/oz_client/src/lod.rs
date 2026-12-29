@@ -5,15 +5,32 @@
 //! time it is used; every few frames each thing takes the one that suits how many pixels it
 //! covers, and what the fog has or what is smaller than a pixel is not drawn at all.
 //!
-//! Run [`make`] and then [`choose`] each frame, after everything has been put in its place,
-//! with [`Looked`] and [`Works`] in the world. [`crate::pace`] says how generous to be.
+//! Add [`LodPlugin`], and run [`make`] and then [`choose`] each frame, after everything has been
+//! put in its place. [`crate::pace`] says how generous to be.
 
 use bevy::{
     prelude::*,
-    render::{mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh}, primitives::Aabb, view::RenderLayers},
+    render::{RenderApp, batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport}, mesh::{Indices, VertexAttributeValues as V, skinning::SkinnedMesh}, primitives::Aabb, view::RenderLayers},
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
 use std::{collections::HashMap, sync::Arc};
+
+pub struct LodPlugin;
+
+impl Plugin for LodPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Works>().init_resource::<Looked>();
+    }
+
+    /// Things change what they are made of here all the time, and Bevy 0.16 then loses count
+    /// of its indirect draws now and again, which is the end of the game. Said one by one they
+    /// are never miscounted.
+    fn finish(&self, app: &mut App) {
+        if let Some(mut can) = app.get_sub_app_mut(RenderApp).and_then(|r| r.world_mut().get_resource_mut::<GpuPreprocessingSupport>()) {
+            can.max_supported_mode = can.min(GpuPreprocessingMode::PreprocessingOnly);
+        }
+    }
+}
 
 /// The width of a cell in each version after the first, in metres.
 const CELLS: [f32; 5] = [0.011, 0.026, 0.065, 0.150, 0.340];
@@ -47,10 +64,12 @@ pub struct Looked {
     pub end: f32,
     /// How much of its [`Reach`] each thing is given.
     pub reach: f32,
+    /// What is further off than this is on some other stage, and is left alone.
+    pub other: f32,
 }
 impl Default for Looked {
     fn default() -> Self {
-        Self { at: Vec3::ZERO, pixel: 0.003, end: 340.0, reach: 1.0 }
+        Self { at: Vec3::ZERO, pixel: 0.003, end: 340.0, reach: 1.0, other: f32::MAX }
     }
 }
 
@@ -138,6 +157,12 @@ pub fn choose(
             let p = m.inverse().transform_point3(eye.at) - Vec3::from(aabb.center);
             (p - p.clamp(-half, half)).length() * scale
         };
+        if near > eye.other {
+            if *layers != RenderLayers::layer(0) {
+                *layers = RenderLayers::layer(0);
+            }
+            continue;
+        }
         let small = half.length() * scale < near * pixel * 0.7;
         let gone = near > end || small || reach.is_some_and(|r| near > r.0 * eye.reach);
         let want = if gone { RenderLayers::none() } else { RenderLayers::layer(0) };

@@ -4,7 +4,7 @@
 //! for less: first for less detail, and when that is not enough, for larger pixels. One that
 //! has kept up easily for a good while is asked for more, more warily each time it was wrong.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, window::Monitor};
 
 /// How much is worth drawing just now: nought is least and two is most.
 #[derive(Resource)]
@@ -16,13 +16,24 @@ pub struct Worth {
     coarse: u32,
     /// How often AUTO has had to come down again, so that it does not go to and fro for ever.
     sorry: f32,
+    /// How often a second the slowest screen here can show anything at all.
+    screen: f32,
 }
 impl Default for Worth {
     fn default() -> Self {
-        Self { level: 1, coarse: 0, slow: 0.0, fast: 0.0, sorry: 1.0 }
+        Self { level: 1, coarse: 0, slow: 0.0, fast: 0.0, sorry: 1.0, screen: 60.0 }
     }
 }
 impl Worth {
+    /// One that begins there.
+    pub fn at(level: usize) -> Self {
+        Self { level: level.min(2), ..Self::default() }
+    }
+    /// A screen that shows fifty pictures a second is not a machine that cannot keep up.
+    pub fn screens<'a>(&mut self, all: impl Iterator<Item = &'a Monitor>) {
+        let slowest = all.filter_map(|m| m.refresh_rate_millihertz).map(|r| r as f32 / 1000.0).fold(60.0, f32::min);
+        self.screen = if slowest > 20.0 { slowest } else { 60.0 };
+    }
     pub fn coarser(&self) -> u32 {
         self.coarse
     }
@@ -50,8 +61,8 @@ impl Worth {
         }
         // One long frame is a door opening. Many are a machine that cannot keep up.
         let dt = dt.min(0.1);
-        self.slow = if dt > 1.0 / 52.0 { self.slow + dt } else { (self.slow - dt * 2.0).max(0.0) };
-        self.fast = if dt < 1.0 / 56.0 { self.fast + dt } else { (self.fast - dt * 4.0).max(0.0) };
+        self.slow = if dt * self.screen > 1.0 / 0.87 { self.slow + dt } else { (self.slow - dt * 2.0).max(0.0) };
+        self.fast = if dt * self.screen < 1.0 / 0.93 { self.fast + dt } else { (self.fast - dt * 4.0).max(0.0) };
         if self.slow > 1.5 && (self.level > 0 || self.coarse < 2) {
             if self.level > 0 { self.level -= 1 } else { self.coarse += 1 }
             self.sorry *= 3.0;
@@ -79,6 +90,10 @@ mod tests {
         assert_eq!((w.level, w.coarser()), (2, 0));
         w.watch(Some(0), 0.016);
         assert_eq!(w.level, 0);
+        // Nor is one with a slow screen.
+        let mut w = Worth { screen: 50.0, ..Worth::default() };
+        run(&mut w, 1.0 / 50.0, 30.0);
+        assert_eq!((w.level, w.coarser()), (2, 0));
         // A door that opens now and then is not a slow machine.
         let mut w = Worth::default();
         for _ in 0..20 {

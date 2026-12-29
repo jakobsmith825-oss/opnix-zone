@@ -64,6 +64,8 @@ pub struct Eye {
     low: f32,
     punch: f32,
     sway: Vec2,
+    /// Which way it looked a frame ago: yaw, pitch.
+    looked: Vec2,
     held: Option<super::beings::Outfit>,
     /// How much of what a weapon does is owed to the air about it.
     shed: f32,
@@ -376,8 +378,8 @@ pub fn see(
         match fx {
             Fx::Shake(k) => eye.shake = eye.shake.max(*k),
             Fx::Knock(way) => {
-                let (f, r) = (ahead(b.yaw), ahead(b.yaw).perp());
-                eye.knock += Vec2::new(way.dot(r), way.dot(f)) * 0.06;
+                // To the right, and ahead: the rules have turned it to face as one does.
+                eye.knock += *way * 0.06;
             }
             Fx::Bleed(k) => eye.bleed = eye.bleed.max(*k),
             Fx::Harm { great, .. } => {
@@ -576,10 +578,14 @@ pub fn see(
     let was = eye.hand.unwrap_or(hand);
     let hand = was.to(hand, 1.0 - (-quick * dt).exp());
     eye.hand = Some(hand);
-    // They trail a little behind the head.
-    let pull = Vec2::new(turn(place.rotation.to_euler(EulerRot::YXZ).0, eye.yaw), 0.0) + Vec2::new(-b.pace.dot(side) * 0.006, 0.0);
-    eye.sway += (pull - eye.sway) * (1.0 - (-9.0 * dt).exp());
-    let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
+    // They trail behind the head, and a heavy thing further than a light one.
+    let looks = Vec2::new(eye.yaw, eye.pitch);
+    let rate = Vec2::new(turn(eye.looked.x, looks.x), eye.looked.y - looks.y) / dt.max(0.001);
+    eye.looked = looks;
+    let heavy = if w.facts().two_hands { 0.015 } else { 0.010 };
+    let pull = (rate * heavy).clamp_length_max(0.075) * (0.4 + 0.6 * o.part(Set::Bob)) + Vec2::new(-b.pace.dot(side) * 0.006, 0.0);
+    eye.sway += (pull - eye.sway) * (1.0 - (-11.0 * dt).exp());
+    let idle = Vec3::new((now * 1.1).sin() * 0.004 + eye.sway.x, (now * 1.7).sin() * 0.006 + eye.sway.y, 0.0) + Vec3::new((step).sin() * 0.020, -(step * 2.0).cos().abs() * 0.022, 0.0) * gait;
     let pump = (step).sin() * eye.run * (0.35 + 0.65 * o.part(Set::Bob));
     let drive = |k: f32| Vec3::new(-k.abs() * 0.020, k * 0.050, -k * 0.085);
     // Held in what it hit, shivering, and then thrown a little back the way it came.
@@ -589,7 +595,8 @@ pub fn see(
         *t = hand.place();
         let two = w.facts().two_hands || game.hands() == hero::Hands::Both;
         t.translation += idle + thrown + drive(pump * if two { 0.4 } else { 1.0 }) + Vec3::new(shiver, -shiver, 0.0);
-        t.rotation = Quat::from_rotation_y(spun) * Quat::from_rotation_x(pump * if two { 0.05 } else { 0.14 }) * t.rotation;
+        // The point of it comes round last.
+        t.rotation = Quat::from_euler(EulerRot::YXZ, spun - eye.sway.x * 2.2, eye.sway.y * 1.8, -eye.sway.x * 1.4) * Quat::from_rotation_x(pump * if two { 0.05 } else { 0.14 }) * t.rotation;
     }
     if let Ok(mut t) = left.single_mut() {
         let two = w.facts().two_hands;

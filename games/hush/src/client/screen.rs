@@ -43,6 +43,10 @@ pub struct Sheet {
     lord: f32,
     map_at: Vec2,
     pings: Vec<Pointed>,
+    /// How much life each foe near here had a moment ago: what a blow took is seen to go.
+    was: std::collections::HashMap<u32, f32>,
+    /// Where one was hurt from: which way, facing which way, and how long since.
+    hurts: Vec<(f32, f32, f32)>,
 }
 
 /// Somebody has pointed at something.
@@ -172,8 +176,24 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
     }
     s.pings.iter_mut().for_each(|p| p.age += dt);
     s.pings.retain(|p| p.age < POINTED);
+    s.hurts.iter_mut().for_each(|h| h.2 += dt);
+    s.hurts.retain(|h| h.2 < 1.1);
+    if let Some(g) = &play.game {
+        let ease = 1.0 - (-3.5 * dt).exp();
+        let old = std::mem::take(&mut s.was);
+        s.was = g.foes.iter().filter(|f| f.alive() && f.at.distance(g.body.at) < 16.0).map(|f| {
+            let was = old.get(&f.id).copied().unwrap_or(f.life).max(f.life);
+            (f.id, was + (f.life - was) * ease)
+        }).collect();
+    }
     for fx in &play.fx {
         match fx {
+            Fx::Knock(way) => if let Some(g) = &play.game && way.length() > 0.01 {
+                s.hurts.push(((-way.x).atan2(-way.y), g.body.yaw, 0.0));
+                if s.hurts.len() > 6 {
+                    s.hurts.remove(0);
+                }
+            },
             Fx::Ping { who, at, high, word } => {
                 // Each has one finger to point with.
                 s.pings.retain(|p| p.who != *who);
@@ -241,7 +261,9 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
             if foe.great {
                 s.c.centred(x, y - 10, 1, AMBER, &foe.name());
             }
-            s.c.bar(x - half, y, half * 2, 2, foe.life / foe.max, RED);
+            let was = s.was.get(&foe.id).copied().unwrap_or(foe.life);
+            s.c.bar(x - half, y, half * 2, 2, was / foe.max, PALE);
+            s.c.rect(x - half, y, (((half * 2) as f32 * foe.life / foe.max).ceil() as i32).clamp(0, half * 2), 2, RED);
             if foe.sturdy() > 1.5 {
                 s.c.rect(x - half, y + 3, ((half * 2) as f32 * foe.stance / foe.sturdy()) as i32, 1, AMBER);
             }
@@ -284,9 +306,29 @@ fn marks(s: &mut Sheet, game: &Game, eye: &Eye, o: &Options, now: f32) {
             }
         } else {
             let k = (1.15 - gap / 40.0).clamp(0.35, 1.0);
+            // Not through the large words, while there are any.
+            let words = s.banner.is_some() && (x - s.c.w / 2).abs() < 130 && (y - s.c.h / 5).abs() < 44;
+            if words {
+                continue;
+            }
             s.c.centred(x, y - 8, 1, fade(FRIEND, k), &o.save.name);
             if gap < 18.0 && o.body.life < o.body.max_life * 0.995 {
                 s.c.bar(x - 14, y + 2, 28, 2, o.body.life / o.body.max_life, RED);
+            }
+        }
+    }
+    // Where it came from, about the middle of the view.
+    if o.on(Set::Marks) {
+        for (way, yaw, age) in &s.hurts {
+            let (a, k) = (way + crate::sim::map::turn(*yaw, game.body.yaw), (1.1 - age).min(1.0));
+            let r = 44.0 + 10.0 * (1.0 - age * 6.0).max(0.0);
+            for i in -14..=14 {
+                let edge = 1.0 - (i as f32 / 15.0).abs();
+                let t = a + i as f32 * 0.024;
+                for d in 0..1 + (edge * 4.0) as i32 {
+                    let r = r + d as f32;
+                    s.c.dot((w / 2.0 + t.sin() * r) as i32, (h / 2.0 - t.cos() * r) as i32, fade(RED, k * 0.85));
+                }
             }
         }
     }
@@ -476,7 +518,8 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         c.right(w - 12, 95, 1, PALE, &format!("{} KEY{}", game.keys, if game.keys > 1 { "S" } else { "" }));
     }
     // What the story wants.
-    if let Some(ask) = game.follows() {
+    // Not over the name of what is trying to kill one.
+    if let Some(ask) = game.follows().filter(|_| game.lord.is_none()) {
         let y = c.h;
         let mut at = 12;
         for line in wrap(&ask, 190) {
@@ -1237,14 +1280,16 @@ fn title_page(s: &mut Sheet, v: &View, d: &Devices, now: f32) {
     }
     s.c.rect(x, y + 76, at - x - 18, 1, AMBER);
     s.c.text(x, y + 84, 1, DIM, "NOBODY IN LOWMARCH HAS DREAMED FOR A YEAR.");
+    // As far apart as there is room for.
+    let apart = ((h - 26 - (y + 118)) / v.rows.len().max(1) as i32).clamp(15, 20);
     for (i, r) in v.rows.iter().enumerate() {
-        let y = y + 118 + i as i32 * 20;
+        let y = y + 118 + i as i32 * apart;
         let on = i == v.at;
         if on {
             s.c.rect(x - 12, y + 1, 5, 5, AMBER);
         }
         s.c.text(x, y, if on { 2 } else { 2 }, if on { PALE } else { DIM }, &r.text);
-        s.spots.push(([x - 14, y - 3, 180, 20], i));
+        s.spots.push(([x - 14, y - 3, 180, apart], i));
     }
     let hint = d.family_hint(&v.hint);
     s.c.text(x, h - 18, 1, DIM, &hint);

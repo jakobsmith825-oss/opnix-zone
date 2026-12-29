@@ -88,7 +88,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials
             fog_enabled: blend == Blend::Plain,
             ..default()
         });
-        commands.spawn((Batch(blend), Mesh3d(meshes.add(empty_mesh())), MeshMaterial3d(material), Transform::IDENTITY, Visibility::Visible, NoFrustumCulling, NotShadowCaster));
+        commands.spawn((Batch(blend), Mesh3d(meshes.add(empty_mesh())), MeshMaterial3d(material), Transform::IDENTITY, Visibility::Visible, NoFrustumCulling, NotShadowCaster, crate::lod::AsItIs));
     }
 }
 

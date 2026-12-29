@@ -29,9 +29,12 @@ needless_range_loop = "allow"
 
 [profile.dev]
 opt-level = 1
+# Enough for a backtrace. All of it is more than a gigabyte for each program and each test.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 [profile.release]
 lto = "thin"

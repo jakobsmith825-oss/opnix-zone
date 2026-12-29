@@ -8,10 +8,10 @@ use bevy::prelude::*;
 use oz_core::lighting::{self, Flicker};
 use oz_sim::{prelude::*, session::Statics};
 
-/// Most map lights lit at once.
-const LIVE: usize = 40;
+/// Most map lights lit at once, at each level of detail.
+const LIVE: [usize; 3] = [14, 26, 40];
 /// Most map lights casting shadows at once.
-const SHADOWED: usize = 2;
+const SHADOWED: [usize; 3] = [0, 1, 2];
 /// How often the budget is reworked (seconds).
 const REBUDGET: f32 = 0.2;
 
@@ -74,6 +74,7 @@ fn light_lamps(
     eyes: Query<&GlobalTransform, With<WorldCamera>>,
     mut lamps: Query<(&mut Lamp, &mut PointLight, &mut Visibility, &Transform)>,
     mut clock: Local<f32>,
+    worth: Res<crate::pace::Worth>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
@@ -84,7 +85,7 @@ fn light_lamps(
     if *clock <= 0.0 {
         *clock = REBUDGET;
         let wanted: Vec<_> = lamps.iter().map(|(lamp, _, _, at)| (at.translation, lamp.range, lamp.base * if lamp.key { 1.5 } else { 1.0 } * if lamp.dusk { dusk } else { 1.0 })).collect();
-        let picked = lighting::budget(&wanted, eye, LIVE, if settings.shadows { SHADOWED } else { 0 });
+        let picked = lighting::budget(&wanted, eye, LIVE[worth.level], if settings.shadows { SHADOWED[worth.level] } else { 0 });
         for ((mut lamp, ..), (level, shadows)) in lamps.iter_mut().zip(picked) {
             lamp.target = level;
             lamp.shadows = shadows && lamp.key;

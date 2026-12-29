@@ -17,6 +17,8 @@ pub struct Settings {
     /// Size of one rendered pixel on screen. Higher = chunkier and much cheaper to render.
     pub pixel_size: u32,
     pub dither: bool,
+    /// How much is drawn: 0 follows the frame rate, 1 to 3 are low to high.
+    pub detail: u8,
     pub shadows: bool,
     /// Bloom: lamps, beams, screens and plasma glow into the air around them.
     pub glow: bool,
@@ -76,6 +78,7 @@ impl Default for Settings {
             invert_y: false,
             pixel_size: 3,
             dither: true,
+            detail: 0,
             shadows: true,
             glow: true,
             camera_shake: 1.0,
@@ -152,6 +155,7 @@ impl Settings {
                 "net_stats" => s.net_stats = flag,
                 "pixel_size" => s.pixel_size = number.unwrap_or(3.0).clamp(1.0, 6.0) as u32,
                 "dither" => s.dither = flag,
+                "detail" => s.detail = number.unwrap_or(0.0).clamp(0.0, 3.0) as u8,
                 "shadows" => s.shadows = flag,
                 "glow" => s.glow = flag,
                 "camera_shake" => s.camera_shake = number.unwrap_or(1.0).clamp(0.0, 1.0),
@@ -234,7 +238,7 @@ impl Settings {
             self.callsign,
             self.last_address
         );
-        let text = text + &format!("effects={}\nglow={}\n", if self.full_effects { "full" } else { "reduced" }, self.glow);
+        let text = text + &format!("effects={}\nglow={}\ndetail={}\n", if self.full_effects { "full" } else { "reduced" }, self.glow, self.detail);
         let text = text + &format!(
             "effects_volume={}\nambience_volume={}\nannouncer_volume={}\nquiet_mix={}\nsound_captions={}\n",
             self.effects_volume, self.ambience_volume, self.announcer_volume, self.quiet_mix, self.sound_captions,

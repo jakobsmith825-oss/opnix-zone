@@ -1,11 +1,11 @@
 //! The first-person view: cameras, the low-resolution render target and the viewmodel.
 //!
 //! The 3D world is rendered into a small texture (window size divided by the
-//! `pixel_size` setting) and blown up with nearest-neighbour filtering. That
+//! `pixel_size` setting) and shown large by [`crate::present`], under the UI. That
 //! is where both the chunky look and most of the frame rate come from: at
 //! pixel size 3 the GPU shades one ninth of the pixels.
 
-use crate::{ClientSet, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
+use crate::{ClientSet, lod::{self, Looked}, pace::Worth, present::{Picture, PresentOverPlugin}, art::Art, retro::Retro, scene::Sky, settings::Settings, tactical::{GearAppearance, PickupModels}};
 use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::{Skybox, tonemapping::Tonemapping},
@@ -14,6 +14,7 @@ use bevy::{
     prelude::*,
     render::{
         camera::RenderTarget,
+        view::VisibilitySystems,
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     },
     window::PrimaryWindow,
@@ -65,9 +66,6 @@ pub struct WorldCamera;
 /// The UI camera; it also presents the world texture.
 #[derive(Component)]
 pub struct UiCamera;
-
-#[derive(Component)]
-struct WorldImage;
 
 #[derive(Component)]
 struct GunRoot;
@@ -194,7 +192,11 @@ impl Plugin for ViewPlugin {
             .init_resource::<ViewSubject>()
             .insert_resource(ClearColor(Color::srgb(0.02, 0.03, 0.05)))
             .add_systems(Startup, setup_presentation)
+            .insert_resource(Worth::at(2))
+            .add_plugins((PresentOverPlugin, lod::LodPlugin))
             .add_systems(Update, resize_target)
+            .add_systems(Update, weigh.in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)))
+            .add_systems(PostUpdate, (lod::make, lod::choose).chain().after(TransformSystem::TransformPropagate).before(VisibilitySystems::CheckVisibility).run_if(in_state(MatchPhase::Active)))
             .add_systems(Update, (follow_player, viewmodel, dress_held_gear, camera_tour).chain().in_set(FollowPlayer).in_set(ClientSet::Present).run_if(in_state(MatchPhase::Active)));
     }
 }
@@ -264,14 +266,7 @@ pub fn target_image(width: u32, height: u32) -> Image {
 
 fn setup_presentation(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let handle = images.add(target_image(426, 240));
-    commands.spawn((UiCamera, Camera2d, Camera { order: 1, ..default() }, Msaa::Off));
-    commands.spawn((
-        WorldImage,
-        ImageNode::new(handle.clone()),
-        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
-        GlobalZIndex(-100),
-        Visibility::Hidden,
-    ));
+    commands.spawn((UiCamera, crate::present::over(1)));
     commands.insert_resource(WorldTarget(handle));
 }
 
@@ -282,23 +277,58 @@ fn resize_target(
     phase: Res<State<MatchPhase>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
-    mut view: Query<&mut Visibility, With<WorldImage>>,
+    worth: Res<Worth>,
+    show: Res<crate::showroom::Shown>,
+    mut picture: ResMut<Picture>,
 ) {
-    if let Ok(mut visibility) = view.single_mut() {
-        let wanted = if *phase.get() == MatchPhase::Active { Visibility::Visible } else { Visibility::Hidden };
-        if *visibility != wanted {
-            *visibility = wanted;
-        }
-    }
     let Ok(window) = windows.single() else { return };
-    let scale = settings.pixel_size.max(1);
-    let (width, height) = ((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    let scale = settings.pixel_size.max(1) + worth.coarser();
+    // The showroom hides the match; with neither there is only the dark behind the menu.
+    let (world, each) = match &show.0 {
+        Some((image, each)) => (image.clone(), *each),
+        None if *phase.get() == MatchPhase::Active => (target.0.clone(), scale),
+        None => (Handle::default(), 1),
+    };
+    if (&picture.world, picture.each) != (&world, each) {
+        (picture.world, picture.each) = (world, each);
+    }
+    let (width, height) = (window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
     let current = images.get(&target.0).map(|image| image.size());
     if current != Some(UVec2::new(width, height))
         && let Some(image) = images.get_mut(&target.0)
     {
         image.resize(Extent3d { width, height, depth_or_array_layers: 1 });
     }
+}
+
+/// What the DETAIL setting asks for, or what this machine keeps up with, and from where the
+/// world is looked at.
+fn weigh(
+    time: Res<Time<Real>>,
+    settings: Res<Settings>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    screens: Query<&bevy::window::Monitor>,
+    eyes: Query<(&GlobalTransform, &Projection), With<WorldCamera>>,
+    mut looked: ResMut<Looked>,
+    mut worth: ResMut<Worth>,
+    mut sun: ResMut<bevy::pbr::DirectionalLightShadowMap>,
+) {
+    let mut now = std::mem::take(&mut *worth.bypass_change_detection());
+    now.screens(screens.iter());
+    let changed = now.watch(usize::from(settings.detail).checked_sub(1), time.delta_secs());
+    *worth.bypass_change_detection() = now;
+    if changed {
+        worth.set_changed();
+    }
+    let size = [1024, 1024, 2048][worth.level];
+    if sun.size != size {
+        sun.size = size;
+    }
+    let (Ok(window), Some((at, lens))) = (windows.single(), eyes.iter().next()) else { return };
+    let fov = if let Projection::Perspective(p) = lens { p.fov } else { 1.2 };
+    let rows = window.physical_height().max(16) / (settings.pixel_size.max(1) + worth.coarser());
+    // The showroom stands three kilometres up, and is none of this one's business.
+    *looked = Looked { at: at.translation(), pixel: 2.0 * (fov * 0.5).tan() / rows as f32 * [1.6, 1.2, 1.0][worth.level], end: 700.0, reach: 1.0, other: 1500.0 };
 }
 
 /// Spawned by `scene` once the sky exists.

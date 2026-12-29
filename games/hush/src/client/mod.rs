@@ -253,11 +253,11 @@ pub fn run() {
             })
             .set(ImagePlugin::default_nearest()),
     );
-    app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, InputPlugin));
+    app.add_plugins((ArtPlugin, SurfacesPlugin, RetroPlugin, PresentPlugin, lod::LodPlugin, InputPlugin));
     #[cfg(feature = "audio")]
     app.add_plugins(sound::SoundPlugin);
     app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
-    app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<lod::Works>().init_resource::<lod::Looked>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<watchers::Dread>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>().init_resource::<portrait::Portrait>();
+    app.init_resource::<rays::Rays>().init_resource::<lod::Worth>().init_resource::<scene::Stage>().init_resource::<eye::Eye>().init_resource::<watchers::Dread>().init_resource::<actors::Cast>().init_resource::<friends::Friends>().init_resource::<actors::Shines>().init_resource::<actors::Bits>().init_resource::<screen::Sheet>().init_resource::<portrait::Portrait>();
     app.add_systems(Startup, (eye::set_up, scene::set_up, weather::set_up, actors::set_up, portrait::set_up).chain());
     app.add_systems(PreUpdate, dev::drive.after(GatherInput));
     if std::env::var_os("HUSH_SHOT").is_some() {

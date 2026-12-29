@@ -1031,7 +1031,7 @@ fn put_props(commands: &mut Commands, stage: &mut Stage, floor: &Floor, st: &Sty
             Prop::Event(_) => lamp(0.9, [1.0, 0.6, 0.25], 0.6, 7.0),
             Prop::Spring => lamp(1.1, [0.4, 0.9, 1.0], 0.7, 7.0),
             Prop::Down => lamp(0.8, [0.4, 0.8, 0.9], 0.45, 6.0),
-            Prop::Aside(k) => lamp(1.2, REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp, 0.8, 7.0),
+            Prop::Aside(k) => lamp(1.2, REGIONS[(crate::data::regions::COUNT + usize::from(k)) % REGIONS.len()].lamp, 0.45, 7.0),
             Prop::Bell(_) | Prop::Heartbell => lamp(2.2, [1.0, 0.85, 0.5], 0.6, 8.0),
             Prop::Casket(_) => lamp(0.9, [0.62, 0.55, 1.0], 0.45, 6.0),
             Prop::Quest(_) => lamp(1.2, [1.0, 0.75, 0.35], 0.6, 6.0),

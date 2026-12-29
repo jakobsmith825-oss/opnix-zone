@@ -420,6 +420,7 @@ fn menu_actions(
                     Setting::Dither => settings.dither = !settings.dither,
                     Setting::Shadows => settings.shadows = !settings.shadows,
                     Setting::Glow => settings.glow = !settings.glow,
+                    Setting::Detail => settings.detail = (i32::from(settings.detail) + step as i32).rem_euclid(4) as u8,
                     Setting::Fullscreen => settings.fullscreen = !settings.fullscreen,
                     Setting::Vsync => settings.vsync = !settings.vsync,
                     Setting::Volume => settings.volume = (settings.volume + 0.1 * step).clamp(0.0, 1.0),
@@ -473,13 +474,14 @@ fn menu_actions(
 fn apply_settings(
     mut commands: Commands,
     settings: Res<Settings>,
+    worth: Res<crate::pace::Worth>,
     mut scale: ResMut<UiScale>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut cameras: Query<(&mut crate::retro::Retro, &mut Camera, Option<&bevy::core_pipeline::bloom::Bloom>, Has<bevy::pbr::ScreenSpaceAmbientOcclusion>, Entity)>,
 ) {
     // Also when a world camera is made, so it takes its glow.
     let fresh = cameras.iter_mut().any(|(retro, ..)| bevy::ecs::change_detection::DetectChanges::is_added(&retro));
-    if !settings.is_changed() && !fresh {
+    if !settings.is_changed() && !worth.is_changed() && !fresh {
         return;
     }
     if scale.0 != settings.ui_scale {
@@ -495,10 +497,12 @@ fn apply_settings(
             window.present_mode = present;
         }
     }
+    // What a machine that is behind can best do without.
+    let (corners, glow) = (settings.shadows && worth.level == 2, settings.glow && worth.level > 0);
     for (mut retro, mut camera, bloom, occluded, entity) in &mut cameras {
         // With shadows on, the world camera also darkens corners and contact points (SSAO).
-        if settings.shadows != occluded {
-            if settings.shadows {
+        if corners != occluded {
+            if corners {
                 commands.entity(entity).insert(crate::lighting::occlusion());
             } else {
                 commands.entity(entity).remove::<(bevy::pbr::ScreenSpaceAmbientOcclusion, bevy::core_pipeline::prepass::DepthPrepass, bevy::core_pipeline::prepass::NormalPrepass)>();
@@ -506,10 +510,10 @@ fn apply_settings(
         }
         retro.enabled = settings.dither as u8 as f32;
         // Glow: an HDR camera with bloom (only the world camera has a retro pass).
-        if camera.hdr != settings.glow {
-            camera.hdr = settings.glow;
+        if camera.hdr != glow {
+            camera.hdr = glow;
         }
-        match (settings.glow, bloom.is_some()) {
+        match (glow, bloom.is_some()) {
             (true, false) => {
                 commands.entity(entity).insert(crate::view::glow());
             }
@@ -693,6 +697,7 @@ fn build_menu(
                     (format!("FIELD OF VIEW  {:.0}", settings.fov), Setting::Fov),
                     (format!("PIXEL SIZE  {}", settings.pixel_size), Setting::PixelSize),
                     (format!("RETRO DITHER  {}", on_off(settings.dither)), Setting::Dither),
+                    (format!("DETAIL  {}", ["AUTO", "LOW", "MEDIUM", "HIGH"][usize::from(settings.detail.min(3))]), Setting::Detail),
                     (format!("SHADOWS  {}", on_off(settings.shadows)), Setting::Shadows),
                     (format!("GLOW  {}", on_off(settings.glow)), Setting::Glow),
                     (format!("EFFECTS  {}", if settings.full_effects { "FULL" } else { "REDUCED" }), Setting::Effects),

@@ -54,8 +54,9 @@ pub enum Stage {
 #[derive(Component)]
 struct ShowCamera;
 
-#[derive(Component)]
-struct ShowImage;
+/// The stage's picture and the size of its pixels, while it is up.
+#[derive(Resource, Default)]
+pub(crate) struct Shown(pub Option<(Handle<Image>, u32)>);
 
 #[derive(Component)]
 struct Subject;
@@ -90,6 +91,7 @@ pub struct ShowroomPlugin;
 impl Plugin for ShowroomPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Stage>()
+            .init_resource::<Shown>()
             .init_resource::<Turn>()
             .add_systems(Startup, setup_stage)
             .add_systems(Update, (resize, rebuild, spin, idle_robots, toggle).chain().in_set(ClientSet::Present).before(crate::avatar::animate_rigs));
@@ -115,13 +117,6 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
         Tonemapping::Reinhard,
         Retro::default(),
         Transform::from_translation(STAGE + Vec3::new(0.0, 1.3, 6.0)).looking_at(STAGE + Vec3::Y, Vec3::Y),
-    ));
-    commands.spawn((
-        ShowImage,
-        ImageNode::new(target.clone()),
-        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
-        GlobalZIndex(-90),
-        Visibility::Hidden,
     ));
 
     // The set: a dark studio floor, a curved back wall with light strips, and pedestals.
@@ -159,11 +154,15 @@ fn setup_stage(mut commands: Commands, mut images: ResMut<Assets<Image>>, art: R
     commands.insert_resource(ShowTarget(target));
 }
 
+fn show_scale(settings: &Settings) -> u32 {
+    (settings.pixel_size / 2).max(2)
+}
+
 fn resize(settings: Res<Settings>, target: Res<ShowTarget>, windows: Query<&Window, With<PrimaryWindow>>, mut images: ResMut<Assets<Image>>) {
     let Ok(window) = windows.single() else { return };
     // Menus are a little crisper than the game: half the pixel size, at least 2.
-    let scale = (settings.pixel_size / 2).max(2);
-    let wanted = UVec2::new((window.physical_width() / scale).max(16), (window.physical_height() / scale).max(16));
+    let scale = show_scale(&settings);
+    let wanted = UVec2::new(window.physical_width().div_ceil(scale).max(16), window.physical_height().div_ceil(scale).max(16));
     if images.get(&target.0).map(|i| i.size()) != Some(wanted)
         && let Some(image) = images.get_mut(&target.0)
     {
@@ -406,7 +405,9 @@ fn idle_robots(time: Res<Time<Real>>, mut robots: Query<(&mut Pose, &Idle)>) {
 fn toggle(
     stage: Res<Stage>,
     mut show: Query<&mut Camera, (With<ShowCamera>, Without<WorldCamera>)>,
-    mut image: Query<&mut Visibility, With<ShowImage>>,
+    settings: Res<Settings>,
+    target: Res<ShowTarget>,
+    mut shown: ResMut<Shown>,
 ) {
     let up = *stage != Stage::Hidden;
     if let Ok(mut camera) = show.single_mut()
@@ -414,10 +415,5 @@ fn toggle(
     {
         camera.is_active = up;
     }
-    if let Ok(mut visibility) = image.single_mut() {
-        let wanted = if up { Visibility::Visible } else { Visibility::Hidden };
-        if *visibility != wanted {
-            *visibility = wanted;
-        }
-    }
+    shown.0 = up.then(|| (target.0.clone(), show_scale(&settings)));
 }

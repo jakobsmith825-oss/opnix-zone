@@ -367,7 +367,19 @@ impl Game {
         self.fx.push(Fx::Rumble(1.0, 1.0, 0.5));
         let line = format!("{} IS DOWN.", self.save.name);
         self.note_others(&line);
-        self.fx.push(Fx::Banner(String::new(), "YOU ARE DOWN. SOMEBODY IS STILL STANDING.".into()));
+        let learned = self.undone_by().map_or(String::new(), |l| format!(" {l}"));
+        self.fx.push(Fx::Banner(String::new(), format!("YOU ARE DOWN. SOMEBODY IS STILL STANDING.{learned}")));
+    }
+
+    /// What did it, and how it is beaten: a fall is worth something if it teaches.
+    pub(super) fn undone_by(&self) -> Option<String> {
+        let at = self.body.at;
+        let near = |f: &&super::foe::Foe| f.alive() && f.at.distance(at) < 24.0;
+        let foe = self.body.grudge.and_then(|id| self.foes.iter().find(|f| f.id == id)).filter(near)
+            // A shot or a fire has nobody's name on it: whoever stands nearest and is awake.
+            .or_else(|| self.foes.iter().filter(near).filter(|f| f.awake()).min_by(|a, b| a.at.distance(at).total_cmp(&b.at.distance(at))))?;
+        let facts = foe.kind.facts();
+        Some(format!("{}: {}", foe.name(), facts.beaten).trim_end_matches([' ', ':']).to_string())
     }
 
     fn lie(&mut self, down: Down) {

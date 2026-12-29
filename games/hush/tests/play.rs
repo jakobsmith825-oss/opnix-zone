@@ -231,6 +231,23 @@ fn falling_costs_half_and_someone_carries_you_home() {
     assert!(game.in_town() && game.save.gold == 50 && game.save.falls == 1 && game.paused());
 }
 
+/// Whoever is killed is told what did it, and how it is beaten.
+#[test]
+fn a_fall_teaches() {
+    let mut game = start(0, 8);
+    game.enter(2);
+    let foe = game.foes.first().expect("somebody lives here").clone();
+    game.body.at = foe.at;
+    game.body.grudge = Some(foe.id);
+    game.body.life = 0.0;
+    for _ in 0..200 {
+        game.step(&Input::default());
+    }
+    let Some(Page::Say { lines, .. }) = game.pages.last().map(|p| &p.page) else { panic!("nothing was said") };
+    let facts = foe.kind.facts();
+    assert!(lines.last().is_some_and(|l| l.contains(facts.name) && l.contains(facts.beaten)), "{lines:?}");
+}
+
 /// What is loosed goes up, down and along just as one looks.
 #[test]
 fn a_bow_shoots_where_one_looks() {

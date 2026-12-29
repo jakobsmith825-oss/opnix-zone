@@ -106,7 +106,7 @@ impl Plugin for ClientPlugin {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: self.title.clone(),
-                        resolution: (1280.0_f32, 720.0_f32).into(),
+                        resolution: frametime::window_size().into(),
                         present_mode: if settings.vsync { PresentMode::AutoVsync } else { PresentMode::AutoNoVsync },
                         ..default()
                     }),

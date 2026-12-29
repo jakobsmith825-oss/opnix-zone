@@ -449,12 +449,17 @@ impl Game {
             self.sound(Snd::Fall);
             self.fx.push(Fx::Rumble(1.0, 1.0, 0.5));
             self.keys = 0;
+            if self.others.is_empty() && let Some(line) = self.undone_by() {
+                self.fx.push(Fx::Banner(String::new(), line));
+            }
         }
         self.dying = Some(long);
         if long < 2.6 {
             return;
         }
         self.dying = None;
+        // Before the floor it happened on is gone.
+        let learned = self.undone_by().filter(|_| self.others.is_empty());
         self.save.falls += 1;
         self.save.nights += 1;
         let save = &self.save;
@@ -478,7 +483,7 @@ impl Game {
             self.deed(deeds::CARRIED);
         }
         self.fx.push(Fx::Saved);
-        self.tell("", &[words], Then::Nothing);
+        self.tell("", &[&[words][..], learned.as_deref().as_slice()].concat(), Then::Nothing);
     }
 
     pub fn teach(&mut self, lesson: f32) {

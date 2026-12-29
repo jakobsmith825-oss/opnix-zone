@@ -8,15 +8,18 @@
 //! by the engine they would be painted over one another at the full size of the screen and
 //! then copied, four or five times over every pixel there is; on a wide screen that costs
 //! more than the world does. Here every pixel of the screen is written once, straight to it.
+//!
+//! A game whose words are Bevy's own UI lays no sheet: it puts [`Over`] on the 2D camera the UI
+//! belongs to ([`over`] makes one), and what that camera draws is the sheet.
 
 use bevy::{
     asset::{load_internal_asset, weak_handle},
-    core_pipeline::fullscreen_vertex_shader::fullscreen_shader_vertex_state,
+    core_pipeline::{core_2d::graph::{Core2d, Node2d}, fullscreen_vertex_shader::fullscreen_shader_vertex_state},
     ecs::query::QueryItem,
     prelude::*,
     render::{
         Extract, Render, RenderApp, RenderSet,
-        camera::CameraRenderGraph,
+        camera::{CameraOutputMode, CameraRenderGraph},
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_asset::RenderAssets,
         render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, RenderSubGraph, ViewNode, ViewNodeRunner},
@@ -29,12 +32,23 @@ use bevy::{
 use std::{num::NonZeroU64, ops::Range};
 
 const SHADER: Handle<Shader> = weak_handle!("5b0c2c1e-7a4d-4b8e-9d57-2f6a1e0c9b34");
-const HOW: u64 = 32;
+const HOW: u64 = 48;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, RenderSubGraph)]
 struct Show;
 #[derive(Clone, Debug, Hash, PartialEq, Eq, RenderLabel)]
 struct ShowAll;
+#[derive(Clone, Debug, Hash, PartialEq, Eq, RenderLabel)]
+struct ShowUnder;
+
+/// On a 2D camera whose picture is laid over the world, and which puts nothing on the screen by itself.
+#[derive(Component, Clone, Copy, Default, ExtractComponent)]
+pub struct Over;
+
+/// A camera for the UI, with the world under it.
+pub fn over(order: isize) -> impl Bundle {
+    (Over, Camera2d, Camera { order, output_mode: CameraOutputMode::Skip, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() }, Msaa::Off)
+}
 
 /// The eye that looks at nothing but the finished picture.
 #[derive(Component, Clone, Copy, ExtractComponent)]
@@ -44,6 +58,7 @@ struct Shown;
 #[derive(Resource, Default)]
 pub struct Picture {
     /// The world, drawn small, and how many of the window's pixels each of its own covers.
+    /// While it is no image at all there is only `ClearColor`.
     pub world: Handle<Image>,
     pub each: u32,
     /// The same for the sheet over it.
@@ -91,6 +106,24 @@ pub fn fit(window: UVec2, rows: u32, coarser: u32) -> (u32, UVec2) {
 
 pub struct PresentPlugin;
 
+/// The same, for a game with an [`Over`] camera and no sheet.
+pub struct PresentOverPlugin;
+
+impl Plugin for PresentOverPlugin {
+    fn build(&self, app: &mut App) {
+        load_internal_asset!(app, SHADER, "present.wgsl", Shader::from_wgsl);
+        app.init_resource::<Picture>();
+        app.add_plugins(ExtractComponentPlugin::<Over>::default());
+        let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
+        render.init_resource::<Laid>().add_systems(ExtractSchedule, take).add_systems(Render, send_over.in_set(RenderSet::PrepareResources));
+        render.add_render_graph_node::<ViewNodeRunner<UnderNode>>(Core2d, ShowUnder).add_render_graph_edge(Core2d, Node2d::Upscaling, ShowUnder);
+    }
+
+    fn finish(&self, app: &mut App) {
+        PresentPlugin.finish(app);
+    }
+}
+
 impl Plugin for PresentPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "present.wgsl", Shader::from_wgsl);
@@ -119,13 +152,13 @@ struct Laid {
     rows: Range<u32>,
     data: Vec<u8>,
     texture: Option<(Texture, TextureView, UVec2)>,
-    how: [u32; 8],
+    how: [u32; 12],
     world: Option<AssetId<Image>>,
     inset: Option<AssetId<Image>>,
     pipeline: Option<(TextureFormat, CachedRenderPipelineId)>,
 }
 
-fn take(mut laid: ResMut<Laid>, picture: Extract<Res<Picture>>) {
+fn take(mut laid: ResMut<Laid>, picture: Extract<Res<Picture>>, back: Extract<Res<ClearColor>>) {
     let laid = &mut *laid;
     let (size, turn, rows) = (picture.size(), picture.turn, picture.rows.clone());
     if turn != laid.turn || size != laid.size {
@@ -143,7 +176,8 @@ fn take(mut laid: ResMut<Laid>, picture: Extract<Res<Picture>>) {
     }
     let frame = picture.inset.as_ref().map_or([0.0; 4], |(_, f)| f.map(|n| n as f32)).map(f32::to_bits);
     (laid.world, laid.inset) = (Some(picture.world.id()), picture.inset.as_ref().map(|(i, _)| i.id()));
-    laid.how = [picture.each.max(1), picture.sheet_each.max(1), 0, 0, frame[0], frame[1], frame[2], frame[3]];
+    let back = back.0.to_linear().to_f32_array().map(f32::to_bits);
+    laid.how = [picture.each.max(1), picture.sheet_each.max(1), 0, 0, frame[0], frame[1], frame[2], frame[3], back[0], back[1], back[2], back[3]];
 }
 
 fn send(mut laid: ResMut<Laid>, press: Res<Press>, device: Res<RenderDevice>, queue: Res<RenderQueue>, cache: Res<PipelineCache>, views: Query<&ViewTarget, With<Shown>>) {
@@ -172,11 +206,24 @@ fn send(mut laid: ResMut<Laid>, press: Res<Press>, device: Res<RenderDevice>, qu
     }
     let bytes: Vec<u8> = laid.how.iter().flat_map(|n| n.to_le_bytes()).collect();
     queue.write_buffer(&press.how, 0, &bytes);
-    // The press is made for the kind of screen there is.
-    if let Some(view) = views.iter().next() {
+    laid.make_ready(&press, &cache, views.iter().next());
+}
+
+fn send_over(mut laid: ResMut<Laid>, press: Res<Press>, queue: Res<RenderQueue>, cache: Res<PipelineCache>, images: Res<RenderAssets<GpuImage>>, views: Query<&ViewTarget, With<Over>>) {
+    let laid = &mut *laid;
+    laid.how[1..4].copy_from_slice(&[1, 1, u32::from(laid.world.is_none_or(|id| images.get(id).is_none()))]);
+    let bytes: Vec<u8> = laid.how.iter().flat_map(|n| n.to_le_bytes()).collect();
+    queue.write_buffer(&press.how, 0, &bytes);
+    laid.make_ready(&press, &cache, views.iter().next());
+}
+
+impl Laid {
+    /// The press is made for the kind of screen there is.
+    fn make_ready(&mut self, press: &Press, cache: &PipelineCache, view: Option<&ViewTarget>) {
+        let Some(view) = view else { return };
         let format = view.out_texture_format();
-        if laid.pipeline.is_none_or(|p| p.0 != format) {
-            laid.pipeline = Some((format, cache.queue_render_pipeline(press.pipeline(format))));
+        if self.pipeline.is_none_or(|p| p.0 != format) {
+            self.pipeline = Some((format, cache.queue_render_pipeline(press.pipeline(format))));
         }
     }
 }
@@ -229,6 +276,28 @@ impl ViewNode for ShowNode {
         if let (Some(pipeline), Some(bindings)) = (pipeline, &bindings) {
             pass.set_render_pipeline(pipeline);
             pass.set_bind_group(0, bindings, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct UnderNode;
+
+impl ViewNode for UnderNode {
+    type ViewQuery = (&'static ViewTarget, &'static Over);
+
+    fn run(&self, _: &mut RenderGraphContext, ctx: &mut RenderContext, (target, _): QueryItem<Self::ViewQuery>, world: &World) -> Result<(), NodeRunError> {
+        let (press, laid, images) = (world.resource::<Press>(), world.resource::<Laid>(), world.resource::<RenderAssets<GpuImage>>());
+        let of = |id: Option<AssetId<Image>>| id.and_then(|id| images.get(id)).map(|i| &i.texture_view);
+        let sheet = target.main_texture_view();
+        let scene = of(laid.world).unwrap_or(sheet);
+        let bindings = ctx.render_device().create_bind_group("present-bindings", &press.layout, &BindGroupEntries::sequential((scene, sheet, of(laid.inset).unwrap_or(scene), press.how.as_entire_binding())));
+        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor { label: Some("present"), color_attachments: &[Some(target.out_texture_color_attachment(Some(LinearRgba::BLACK)))], depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None });
+        if let Some(pipeline) = laid.pipeline.and_then(|(_, id)| world.resource::<PipelineCache>().get_render_pipeline(id)) {
+            pass.set_render_pipeline(pipeline);
+            pass.set_bind_group(0, &bindings, &[]);
             pass.draw(0..3, 0..1);
         }
         Ok(())

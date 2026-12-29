@@ -93,6 +93,7 @@ pub enum Setting {
     Dither,
     Shadows,
     Glow,
+    Detail,
     Fullscreen,
     Vsync,
     Volume,
