@@ -24,6 +24,8 @@ pub struct Booth {
     /// Wanted next, the last of these first.
     pub queue: Vec<&'static str>,
     camera: Option<Entity>,
+    /// The lamps are up.
+    lit: bool,
     model: Option<(&'static str, Entity, Handle<Image>, u8)>,
 }
 
@@ -57,7 +59,7 @@ fn frame(item: &Item) -> (Vec3, Vec3) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res<Looks>>, mut stage: ResMut<Stage>, mut plates: ResMut<Plates>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, mut cameras: Query<(&mut Camera, &mut Transform)>) {
+pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res<Looks>>, mut stage: ResMut<Stage>, mut plates: ResMut<Plates>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>) {
     let Some(looks) = looks else { return };
     let booth = &mut *booth;
     if let Some((key, e, image, left)) = &mut booth.model {
@@ -68,8 +70,8 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
         commands.entity(*e).despawn();
         booth.done.insert(key, image.clone());
         booth.model = None;
-        if let Some(Ok((mut c, _))) = booth.camera.map(|c| cameras.get_mut(c)) {
-            c.is_active = false;
+        if let Some(c) = booth.camera.take() {
+            commands.entity(c).despawn();
         }
         // (A frame in between, so nobody is in somebody else's picture.)
         return;
@@ -94,18 +96,14 @@ pub fn shoot(mut commands: Commands, mut booth: ResMut<Booth>, looks: Option<Res
         * 1.08;
     let place = Transform::from_translation(WHERE + mid + from * far).with_rotation(look.rotation);
     let target = RenderTarget::Image(image.clone().into());
-    match booth.camera.and_then(|c| cameras.get_mut(c).ok()) {
-        Some((mut c, mut at)) => {
-            (c.target, c.is_active) = (target, true);
-            *at = place;
-        }
-        None => {
-            let lens = Projection::Perspective(PerspectiveProjection { fov: 28f32.to_radians(), near: 0.02, far: 60.0, ..default() });
-            booth.camera = Some(commands.spawn((Camera3d::default(), Camera { target, order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Tonemapping::AcesFitted, Msaa::Sample4, place)).id());
-            for (at, c, k) in [(Vec3::new(2.4, 3.2, 3.2), 0xffdcb0, 420_000.0), (Vec3::new(-3.2, 1.4, 1.8), 0x86a8ff, 210_000.0), (Vec3::new(-0.6, 2.6, -2.6), 0xffffff, 200_000.0)] {
-                let c = hex(c);
-                commands.spawn((PointLight { color: LinearRgba::rgb(c.x, c.y, c.z).into(), intensity: k, range: 12.0, ..default() }, Transform::from_translation(WHERE + at)));
-            }
+    // (A camera of its own for every picture: one that is switched off and on again forgets what it should draw.)
+    let lens = Projection::Perspective(PerspectiveProjection { fov: 28f32.to_radians(), near: 0.02, far: 60.0, ..default() });
+    booth.camera = Some(commands.spawn((Camera3d::default(), Camera { target, order: -1, clear_color: ClearColorConfig::Custom(Color::srgb(0.075, 0.07, 0.095)), ..default() }, lens, Tonemapping::AcesFitted, Msaa::Sample4, place)).id());
+    if !booth.lit {
+        booth.lit = true;
+        for (at, c, k) in [(Vec3::new(2.4, 3.2, 3.2), 0xffdcb0, 1_000_000.0), (Vec3::new(-3.2, 1.4, 1.8), 0x86a8ff, 520_000.0), (Vec3::new(-0.6, 2.6, -2.6), 0xffffff, 520_000.0)] {
+            let c = hex(c);
+            commands.spawn((PointLight { color: LinearRgba::rgb(c.x, c.y, c.z).into(), intensity: k, range: 12.0, ..default() }, Transform::from_translation(WHERE + at)));
         }
     }
     let e = stage::spawn(&mut commands, &mut stage, &mut plates, &looks, (&mut meshes, &mut materials, &mut images), u32::MAX, item, item.color, Transform::from_translation(WHERE));

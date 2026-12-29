@@ -282,7 +282,7 @@ pub fn night() -> Studio {
 
 /// Machines that play by themselves, a dance floor, and a big screen that watches the music.
 pub fn lounge() -> Studio {
-    let room = Room { size: [11.0, 3.6, 8.6], wall: 0, wall_color: 8, floor: 1, windows: [0, 2, 0, 0], outside: 1, light: 0.22, strip: 6, strip_light: 0.8, panel_light: 0.7 };
+    let room = Room { size: [11.0, 3.6, 8.6], wall: 0, wall_color: 8, floor: 1, windows: [0, 2, 0, 0], outside: 1, light: 0.34, strip: 6, strip_light: 0.8, panel_light: 0.7 };
     let mut s = Setup::new("THE LOUNGE", room, 118.0);
     let desk = s.put("desk_big", [-3.4, 0.0, -3.2], 0.0);
     let mix = s.on("desk", desk, -0.42, -0.02, 0.0);
@@ -327,7 +327,7 @@ pub fn lounge() -> Studio {
     s.put("sofa", [1.2, 0.0, 2.4], 180.0);
     s.put("sofa", [3.6, 0.0, 2.4], 180.0);
     let table = s.put("table_low", [2.4, 0.0, 1.2], 0.0);
-    s.on("duck", table, 0.2, 0.0, 30.0);
+    s.on("rubber_duck", table, 0.2, 0.0, 30.0);
     s.on("pizza", table, -0.25, 0.0, 10.0);
     s.put("arcade", [-1.2, 0.0, 3.8], 180.0);
     s.put("vending", [-2.4, 0.0, 3.8], 180.0);
@@ -389,9 +389,27 @@ mod tests {
     fn the_first_studio_is_sound() {
         let s = night();
         assert!(s.things.len() > 90 && s.cables.len() > 60, "{} {}", s.things.len(), s.cables.len());
+        sounds_right("night", &s);
+    }
+
+    #[test]
+    fn the_lounge_plays_by_itself() {
+        sounds_right("lounge", &lounge());
+    }
+
+    #[test]
+    fn every_first_studio_can_be_built() {
+        for (name, make) in ALL {
+            let s = make();
+            assert_eq!(s.name, name);
+            assert!(s.things.values().all(|t| find(&t.key).is_some()));
+        }
+    }
+
+    fn sounds_right(name: &str, s: &Studio) {
         let mut sound = crate::sound::Sound::open(0, true);
         sound.kept = Some(vec![]);
-        sound.load(&s);
+        sound.load(s);
         sound.ears(bevy::math::Vec3::new(0.2, 1.2, -1.7), bevy::math::Quat::IDENTITY);
         for _ in 0..400 {
             sound.pump(1.0 / 50.0);
@@ -400,7 +418,7 @@ mod tests {
         let tail = &kept[kept.len() / 2..];
         let loud = (tail.iter().map(|v| v * v).sum::<f32>() / tail.len() as f32).sqrt();
         let peak = tail.iter().fold(0.0f32, |a, b| a.max(b.abs()));
-        assert!(loud > 0.03 && loud < 0.35 && peak <= 1.0, "level {loud}, peak {peak}");
+        assert!(loud > 0.03 && loud < 0.35 && peak <= 1.0, "{name}: level {loud}, peak {peak}");
         if let Some(to) = std::env::var_os("NIGHTPATCH_WAV") {
             std::fs::write(to, crate::save::wav(&kept, 48_000)).unwrap();
         }

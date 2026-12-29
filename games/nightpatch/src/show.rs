@@ -155,8 +155,15 @@ pub fn fit(commands: &mut Commands, item: &'static Item, id: Id, root: Entity, m
         }
         "disco" | "lamp_star" if id != u32::MAX => {
             let mesh = meshes.add(flat(&vec![([Vec3::ZERO; 4], [1.0; 4]); room::sparkles().len() * if item.key == "disco" { 1 } else { 2 }]));
+            // Every point is round and soft.
+            if let Some(m) = meshes.get_mut(&mesh) {
+                m.insert_attribute(Mesh::ATTRIBUTE_UV_0, [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].repeat(m.count_vertices() / 4));
+            }
+            let mut dot = Canvas::new(32, 32, Vec3::ZERO);
+            for y in 0..32 { for x in 0..32 { let r = Vec2::new(x as f32 - 15.5, y as f32 - 15.5).length() / 15.5; dot.px[y * 32 + x] = Vec3::splat((1.0 - r * r).max(0.0).powi(2)); } }
+            let dot = images.add(dot.image(false));
             let from = if item.key == "disco" { Vec3::new(0.0, -0.55, 0.0) } else { Vec3::new(0.0, 0.14, 0.0) };
-            let material = materials.add(glowing(Vec3::splat(1.0)));
+            let material = materials.add(StandardMaterial { base_color_texture: Some(dot), ..glowing(Vec3::splat(1.6)) });
             // (In the room's own measure, not the ball's: it is moved by hand.)
             commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), NotShadowCaster, NotShadowReceiver, NoFrustumCulling, Sparks { root, id, from, mesh, stars: item.key == "lamp_star" }));
         }
@@ -230,7 +237,7 @@ pub fn dance(
             };
             let p = from + dir * far + normal * 0.012;
             let (x, y) = normal.any_orthonormal_pair();
-            let r = if s.stars { 0.008 + 0.012 * hash(n as i32, 3) } else { 0.018 + 0.009 * far };
+            let r = if s.stars { 0.008 + 0.012 * hash(n as i32, 3) } else { 0.022 + 0.010 * far };
             at.extend([x + y, y - x, -x - y, x - y].map(|o| (p + o * r).to_array()));
             let c = (if s.stars { tint.lerp(Vec3::ONE, hash(n as i32, 4)) * (0.6 + 0.5 * (t * 2.0 + n as f32).sin()) } else { tint.lerp(wheel(n as f32 * 0.13), 0.35) * 0.9 }) * if s.stars { 1.3 } else { 1.0 };
             color.extend([[c.x, c.y, c.z, 1.0]; 4]);
@@ -478,12 +485,15 @@ fn board(c: &mut Canvas, words: &str, music: bool) {
         }
         out
     };
-    let mut best = (0.0, Vec::new());
+    let mut most_worth = 0.0;
+    let mut best = (10.0, Vec::new());
     for most in [8, 12, 16, 22, 28, 36, 46, 60] {
         let lines = wrap(most);
         let long = lines.iter().map(|l| crate::ink::text_width(&l.0)).fold(1.0f32, f32::max);
         let size = ((h - 24.0) / lines.len() as f32 / 1.45).min((w - 32.0) / long).min(h * 0.2);
-        if size > best.0 { best = (size, lines) }
+        // (Fewer lines read better than slightly bigger letters.)
+        let worth = size * (1.0 - 0.05 * lines.len() as f32).max(0.2);
+        if worth > most_worth { (most_worth, best) = (worth, (size, lines)) }
     }
     let (size, lines) = best;
     for (k, (line, n)) in lines.iter().enumerate() {

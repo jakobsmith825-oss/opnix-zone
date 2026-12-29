@@ -13,23 +13,30 @@ use bevy::{
     render::{
         mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
         view::{NoFrustumCulling, RenderLayers},
-        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, ShaderType, SpecializedMeshPipelineError},
+        render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError},
     },
 };
 use std::f32::consts::{PI, TAU};
 
 const SHADER: Handle<Shader> = weak_handle!("6e1c0b7a-52d3-4f0e-9a4d-0c1f6b7e2d91");
 
-/// The light and air of a place, as the shader knows it.
-#[derive(ShaderType, Clone, Copy, Debug, Default)]
-pub struct Scene {
-    sun: Vec4,
-    sun_color: Vec4,
-    up: Vec4,
-    mid: Vec4,
-    down: Vec4,
-    what: Vec4,
+// (What the derive writes has a function nobody calls.)
+#[allow(dead_code)]
+mod scene {
+    use bevy::{math::Vec4, render::render_resource::ShaderType};
+
+    /// The light and air of a place, as the shader knows it.
+    #[derive(ShaderType, Clone, Copy, Debug, Default)]
+    pub struct Scene {
+        pub sun: Vec4,
+        pub sun_color: Vec4,
+        pub up: Vec4,
+        pub mid: Vec4,
+        pub down: Vec4,
+        pub what: Vec4,
+    }
 }
+pub use scene::Scene;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
 pub struct Outside {

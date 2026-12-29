@@ -75,7 +75,7 @@ pub enum Group {
 impl Group {
     pub const ALL: [Group; 12] = [Group::Machine, Group::Stage, Group::Source, Group::Drum, Group::Filter, Group::Mod, Group::Seq, Group::Tool, Group::Fx, Group::Keys, Group::Mix, Group::Speaker];
     pub fn name(self) -> &'static str {
-        ["SOUND SOURCES", "DRUMS", "FILTERS", "MODULATION", "CLOCKS & SEQUENCERS", "TOOLS", "EFFECTS", "KEYS & PADS", "MIX & TAPE", "SPEAKERS", "SYNTHS & MACHINES", "SCREENS & STAGE LIGHT"][self as usize]
+        ["SOUND SOURCES", "DRUMS", "FILTERS", "MODULATION", "CLOCKS & SEQUENCERS", "TOOLS", "EFFECTS", "KEYS & PADS", "MIX & TAPE", "SPEAKERS", "SYNTHS & MACHINES", "SCREENS & STAGE"][self as usize]
     }
 }
 

@@ -815,10 +815,9 @@ mod tests {
         b.s.step_back(false, &mut b.sound);
         c.s.say("  lovely\n");
         until(&mut [&mut a, &mut b, &mut c], "the same everywhere", |s| s[1..].iter().all(|g| g.s.studio == s[0].s.studio && g.s.waiting.is_empty()));
-        assert_eq!(mugs(&a), before + 21 - 1);
-        for s in [&a, &b, &c] {
-            assert_eq!(s.s.talk.last().map(|t| (t.0.as_str(), t.1.as_str())), Some(("CY", "lovely")));
-        }
+        // (What was taken back was a cable: the last thing they did.)
+        assert_eq!(mugs(&a), before + 21);
+        until(&mut [&mut a, &mut b, &mut c], "heard what CY said", |s| s.iter().all(|s| s.s.talk.last().is_some_and(|t| t.0 == "CY" && t.1 == "lovely")));
         // And in time with each other.
         run(&mut [&mut a, &mut b, &mut c], 200);
         let beat = |s: &Seat| s.sound.view.lock().unwrap().beat;

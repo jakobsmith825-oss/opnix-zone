@@ -713,7 +713,7 @@ pub fn run(
             booth.want(cards.into_iter());
         }
         menu.page = Some(page);
-    } else if menu.screen == Screen::Main || menu.page.is_some() {
+    } else if matches!(menu.screen, Screen::Main | Screen::Board(_)) || menu.page.is_some() {
         // (Lists come from the disk: not every frame.)
         if menu.drawn.is_none() != menu.page.is_none() || (now * 6.0) as u32 != ((now - time.delta_secs()) * 6.0) as u32 || !ui.p0().is_empty() || menu.screen == Screen::None || menu.typing.is_some() || menu.page.is_none() {
             menu.page = menu.build(session, &settings, sound);

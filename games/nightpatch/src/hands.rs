@@ -511,7 +511,7 @@ fn use_thing(me: &mut Me, id: Id, session: &mut Session, sound: &mut Sound) -> b
             session.notes.push(match item.key { "vending" => "SOMETHING FIZZY", "popcorn" => "A CUP OF POPCORN", "tea" => "TEA", _ => "A CUP OF WATER" }.into());
         }
         "gong" => sound.fx(Fx::Gong, Some(at.translation + Vec3::Y * 0.7), 1.0),
-        "duck" | "bear" => sound.fx(Fx::Quack, Some(at.translation), if item.key == "duck" { 0.6 } else { 0.15 }),
+        "rubber_duck" | "bear" => sound.fx(Fx::Quack, Some(at.translation), if item.key == "rubber_duck" { 0.6 } else { 0.15 }),
         "guitars" | "bass_big" => sound.fx(Fx::Strum, Some(at.translation), 0.7),
         "football" | "pool" => {
             let k = oz_net::random_u64() % 5;
@@ -1330,7 +1330,7 @@ mod tests {
                 let dir = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z;
                 if let Some((place, _, true)) = aim(&s, item, Vec3::new(-1.0, 1.5, 0.3), dir, 0.7, None, false) {
                     let mut t = s.clone();
-                    assert!(t.apply(&Op::Add { id: 77, thing: Thing::new(item.key, place) }), "{} at {place:?}", item.key);
+                    assert!(t.apply(&Op::Add { id: 7777, thing: Thing::new(item.key, place) }), "{} at {place:?}", item.key);
                     landed += 1;
                 }
             }

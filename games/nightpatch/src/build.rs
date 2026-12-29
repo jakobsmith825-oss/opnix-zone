@@ -656,7 +656,7 @@ pub fn build(item: &Item, c: Vec3, g: Vec3) -> Shape {
             });
             s.slab(Satin, v(0.0, 1.2, -0.2), v(w - 0.05, 0.62, 0.3), 0.004, black);
             s.slab(Satin, v(0.0, 1.62, 0.02), v(w - 0.05, 0.22, 0.48), 0.006, black);
-            s.slab(Glow, v(0.0, 1.62, 0.262), v(w - 0.09, 0.17, 0.01), 0.002, hex(0x3f6bff) * 0.5);
+            s.slab(Glow, v(0.0, 1.62, 0.262), v(w - 0.09, 0.17, 0.01), 0.002, hex(0x3f6bff) * 0.12);
         }
         ("fishtank", _) => {
             s.slab(Wood, v(0.0, 0.02, 0.0), v(w, 0.04, d), 0.005, black);
