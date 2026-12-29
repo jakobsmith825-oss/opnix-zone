@@ -62,14 +62,14 @@ slider (reach), differential > two axles, grapple > winch (climb).
   sources too, so a machine can react without the driver.
 * **Batteries** set how much power is shared: overload them and all sags.
 
-## Parts, by family (223)
+## Parts, by family (286)
 
 bricks, beams, plates and slopes | wheels, treads, skis, casters | axles,
 gears, pulleys, differential, worm drive | motors, servos, pistons, winches,
 fans, rockets | hinges, ball joints, sliders, shocks | ropes, hooks, magnets,
 grapples, sticky pads | receiver, batteries, sensors, logic | weights,
-balloons, floats | weapons: saws, drums, hammers, axes, flippers, jaws, spikes,
-rams, torches, cannons | armour: plates, wedges, bumpers, shields, cages,
+balloons, floats | weapons: saws, drums, hammers, axes, flippers, catapults,
+pushers, boxing gloves, jaws, spikes, rams, torches, cannons | armour: plates, wedges, bumpers, shields, cages,
 menders | seats, lights, stickers and other show parts.
 
 Structure and wheels can be made of **plastic, wood, steel, rubber, foam or

@@ -304,6 +304,8 @@ pub struct Game {
     /// Words that jump out of a fight, and how red the edges are after being hurt.
     pub pops: Vec<Pop>,
     pub hurt: f32,
+    /// How long the machine being looked at has been out.
+    pub lying: f32,
     pub focus: bool,
     pub camera: u8,
     pub pad: Pad,
@@ -331,7 +333,7 @@ impl Game {
             screens: vec![Screen::Title], mode: Mode::Story, settings, stories: (0..save::SLOTS).map(save::load_story).collect(), current: None,
             creative: { let mut b = Bench::default(); if let Some(last) = save::load_creative() { b.build = last } b }, bench: Bench::default(), garage: save::load_garage(), level: 1, play: None, demo: None, result: None, best: HashMap::new(), tries: 0, online: None, plans: save::load_plans(), maker: Maker::default(), course: None, stage: OWN, winner: None, trying: false,
             ask: None, field: Field::BuildName, text: String::new(), capitals: true, tab: 0, page: 0, listen: None, armed: false, bind: None, lesson: None, looked: 0.0, find: String::new(), toasts: Vec::new(), sounds: Vec::new(),
-            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
+            fresh: Vec::new(), version: 1, plays: 0, quit: false, dev: false, dev_panel: false, shake: 0.0, pops: Vec::new(), hurt: 0.0, lying: 0.0, focus: false, camera, pad: Pad::default(), palette: false, clock: 0.0, saved: 0, since_save: 0.0, slide: None, since_slide: 1.0,
             online_level: 0, countdown: 0, clip: String::new(), last_best: None, heard: 0, recent: Vec::new(), watching: None,
         }
     }
@@ -1211,7 +1213,7 @@ impl Game {
                 }
                 Event::Out { at, machine } => {
                     self.shake = 1.0;
-                    if battle { pop(&mut self.pops, at, if machine == mine { "Ouch!" } else { "Knock-out!" }, 1.9, 0xff8a28); gone.push(machine) }
+                    if battle { pop(&mut self.pops, at, if machine == mine { "Ouch!" } else { "K.O.!" }, 1.9, 0xff8a28); gone.push(machine) }
                     (Snd::Out, at)
                 }
                 Event::Shot { from, to, .. } => (Snd::Shot(to), from),
@@ -1317,6 +1319,12 @@ impl Game {
         if self.watching.is_none() && let Some(p) = self.play.as_ref().filter(|p| p.is_remote()) && mine.is_none_or(|m| p.now.finished.get(m).is_some_and(Option::is_some) || p.now.fell.get(m) == Some(&true)) && phase == Phase::Drive && p.now.finished.get(p.me).is_none_or(|f| f.is_some_and(|t| p.now.time > t + 3.0)) {
             // Yours is in (or down): after a moment, whoever is still going.
             self.watching = (0..p.builds.len()).find(|m| p.now.finished[*m].is_none() && !p.now.fell[*m]);
+        }
+        // Whoever is out looks on over the shoulder of somebody who is not.
+        let out = self.play.as_ref().filter(|p| p.is_remote() && phase == Phase::Drive && p.now.fell.get(p.me) == Some(&true));
+        self.lying = if out.is_some() { self.lying + dt } else { 0.0 };
+        if self.lying > 2.2 && let Some(p) = out {
+            if let Some(m) = (0..p.builds.len()).find(|m| p.now.finished[*m].is_none() && !p.now.fell[*m]) { (self.watching, self.lying) = (Some(m), 0.0) }
         }
         let me = self.watching.or(mine).unwrap_or(0);
         if let Some(machines) = o.machines.take() {

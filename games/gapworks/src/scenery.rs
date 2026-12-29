@@ -1139,6 +1139,8 @@ pub fn around(level: &Level, seed: u32) -> Set {
             let top = FLOOR + 9.5;
             // Reeds and rushes, in clumps on both sides.
             for i in 0..26 {
+                // Nobody wants to watch a fight from behind the reeds.
+                if level.ring > 0.0 && i % 3 == 0 { continue }
                 let (x, zz) = (s.between(x0 - 60.0, x1 + 90.0), if i % 3 == 0 { s.between(30.0, 90.0) } else { s.between(-190.0, -34.0) });
                 for k in 0..7 {
                     let (dx, dz, h) = (s.between(-7.0, 7.0), s.between(-5.0, 5.0), s.between(20.0, 44.0));

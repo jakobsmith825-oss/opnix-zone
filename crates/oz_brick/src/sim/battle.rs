@@ -11,7 +11,10 @@ const LEAN: f32 = 9.0;
 /// Damage per unit of push above that.
 const BLOW: f32 = 0.3;
 /// Share of every blow that shakes the receiver as well, wherever it is.
-const SHAKE: f32 = 0.21;
+const SHAKE: f32 = 0.3;
+/// The most of a receiver that shaking takes in one go, and how much of that is ready again
+/// after a second. Nobody is gone in a blink because three others arrived at once.
+const JOLT: (f32, f32) = (0.3, 0.13);
 /// Damage per unit of push and stud a second of slipping, for a cutting edge.
 const SAW: f32 = 0.0028;
 
@@ -49,6 +52,8 @@ pub struct Wounds {
     pub stun: f32,
     /// Seconds since it last got anywhere.
     pub idle: f32,
+    /// How much of its receiver was shaken loose lately. It dies down, and there is a most.
+    jolt: f32,
     /// Where it was then, and which way its receiver faced.
     seen: (Vec3, Vec3),
     last: Option<usize>,
@@ -227,6 +232,9 @@ impl Sim {
         let Some(fight) = &mut self.fight else { return };
         let blows = std::mem::take(&mut fight.blows);
         let mut off: Vec<(usize, usize, Vec3)> = Vec::new();
+        for m in &mut self.machines {
+            if let Some(full) = m.receiver.and_then(|r| m.wounds.full.get(r)) { m.wounds.jolt = (m.wounds.jolt - JOLT.1 * full * DT).max(0.0) }
+        }
         for b in blows {
             let m = &mut self.machines[b.to.0];
             let (core, live) = (m.receiver, m.live[b.to.1]);
@@ -235,6 +243,11 @@ impl Sim {
             let hurt = b.hurt.min(w.left[b.to.1]);
             // Debris can be hit as often as anybody likes.
             let shaken = core.filter(|c| *c != b.to.1 && live && !w.broken[*c]).map(|c| (c, hurt * SHAKE));
+            let shaken = shaken.map(|(c, hurt)| {
+                let hurt = hurt.min((JOLT.0 * w.full[c] - w.jolt).max(0.0));
+                w.jolt += hurt;
+                (c, hurt)
+            });
             for (i, hurt) in [Some((b.to.1, hurt)), shaken].into_iter().flatten() {
                 w.left[i] = (w.left[i] - hurt).max(0.0);
                 if w.left[i] <= 0.0 { w.broken[i] = true; off.push((b.to.0, i, b.at)) }

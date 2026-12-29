@@ -404,7 +404,7 @@ fn sheet(p: &mut Pen, l: &mut Look, s: Screen) {
                         for (i, pair) in levels::arenas::all().chunks(2).enumerate() {
                             p.node(Node { flex_shrink: 0.0, ..row(6.0) }, (), |p| for (k, a) in pair.iter().enumerate() {
                                 let n = levels::arenas::FIRST + i * 2 + k;
-                                p.button(Act::Level(n), Node { width: px(262.0), height: px(46.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| { p.text(a.name.clone(), 18.0, INK); });
+                                p.button(Act::Level(n), Node { width: px(240.0), height: px(46.0), ..default() }, if picked == n { YELLOW } else { DIM }, |p| { p.text(a.name.clone(), 18.0, INK); });
                             });
                         }
                         if battle { return }

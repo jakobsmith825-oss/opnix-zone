@@ -494,7 +494,10 @@ fn look(mut game: ResMut<Game>, mut v: ResMut<View>, time: Res<Time>, mouse: Res
             o.focus = o.focus.lerp((a + b) * 0.5, 1.0 - (-4.0 * dt).exp());
             if p.now.time < 0.1 { o.far = ((b.x - a.x).abs() * 0.95 + 45.0).min(140.0) }
         } else if let Some(p) = run {
-            let want = p.focus(p.me).max(vec3(-60.0, -43.0, -60.0));
+            let me = p.focus(p.me);
+            // In a fight whoever is closest belongs in the picture too.
+            let near = (0..p.builds.len()).filter(|m| p.is_battle() && *m != p.me && !p.now.fell[*m]).map(|m| p.focus(m)).min_by(|a, b| a.distance_squared(me).total_cmp(&b.distance_squared(me))).filter(|n| n.distance(me) < 45.0);
+            let want = near.map_or(me, |n| me.lerp(n, 0.3)).max(vec3(-60.0, -43.0, -60.0));
             o.focus = o.focus.lerp(want, 1.0 - (-(12.0 - 9.0 * s.cam_ease) * dt).exp());
         }
         v.drive = o;

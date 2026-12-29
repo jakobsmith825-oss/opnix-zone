@@ -183,8 +183,8 @@ pub fn draw(mut commands: Commands, g: Res<Game>, v: Res<View>, old: Query<Entit
         });
     }
     if fell && done.is_none() {
-        put(Node { width: Val::Percent(100.0), top: Val::Percent(27.0), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
-            p.plate(padded(column(8.0), 40.0, 18.0), PLATE, |q| { let say = if !battle { "Down it goes!" } else { match play.now.out.get(play.me).copied().flatten() { Some(Out::Broken) => "Broken!", Some(Out::Still) => "Counted out", _ => "Thrown out!" } }; q.text(say, 34.0, RED); });
+        put(Node { width: Val::Percent(100.0), top: Val::Percent(if battle { 15.0 } else { 27.0 }), justify_content: JustifyContent::Center, ..default() }, &mut |p| {
+            p.plate(padded(column(8.0), if battle { 24.0 } else { 40.0 }, if battle { 8.0 } else { 18.0 }), PLATE, |q| { let say = if !battle { "Down it goes!" } else { match play.now.out.get(play.me).copied().flatten() { Some(Out::Broken) => "Broken!", Some(Out::Still) => "Counted out", _ => "Thrown out!" } }; q.text(say, 34.0, RED); });
         });
     }
 }
