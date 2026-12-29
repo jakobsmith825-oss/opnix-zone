@@ -586,7 +586,7 @@ pub fn exit(piece: &Piece) -> (IVec3, u8) {
     let (local, turned) = match piece.kind {
         Kind::Ramp | Kind::Hill => (IVec3::new(0, p[1] as i32, -p[2] as i32), 0),
         Kind::Stairs | Kind::Wave => (IVec3::new(0, p[1] as i32, -p[2] as i32), 0),
-        Kind::Pipe | Kind::Tube => (IVec3::new(0, p[2] as i32, -p[1] as i32), 0),
+        Kind::Pipe | Kind::Tube | Kind::Drum => (IVec3::new(0, p[2] as i32, -p[1] as i32), 0),
         Kind::Bend | Kind::Spiral | Kind::PipeBend => {
             let pipe = piece.kind == Kind::PipeBend;
             let right = p[if pipe { 3 } else { 4 }] == 1;
@@ -623,6 +623,11 @@ pub fn spin(v: IVec3, rot: u8) -> IVec3 {
 
 /// Rough outline of a piece (for the editor and the map's extent): its middle and half size.
 pub fn bounds(piece: &Piece) -> (Vec3, Vec3) {
+    if crate::twist::twists(piece.kind) {
+        let (r, m) = (piece.m(0), |i| piece.m(i));
+        let (centre, half) = if piece.kind == Kind::Drum { (Vec3::new(0.0, r + m(2) * 0.5, -m(1) * 0.5), Vec3::new(r + SLAB, r + SLAB + m(2).abs() * 0.5, m(1) * 0.5)) } else { (Vec3::Y * m(1) * 0.5, Vec3::new(r, m(1) * 0.5 + 0.4, r)) };
+        return (piece.transform() * centre, (piece.turn() * half).abs());
+    }
     let patches = build(piece);
     let points = patches.iter().flat_map(|p| p.positions.iter());
     let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);

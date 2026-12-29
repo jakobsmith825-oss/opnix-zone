@@ -18,7 +18,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub const STYLES: [&str; 6] = ["A BIT OF ALL", "SPEEDWAY", "SKY HOPS", "ICE RIVER", "MACHINE ROW", "ROLLER COASTER"];
+pub const STYLES: [&str; 11] = ["A BIT OF ALL", "SPEEDWAY", "SKY HOPS", "ICE RIVER", "MACHINE ROW", "ROLLER COASTER", "TWISTER TUBE", "THE DROP", "PINBALL ALLEY", "SUPER SLIDE", "BOUNCE HOUSE"];
+/// None of them: straight on, for when nothing else works out.
+const PLAIN: u8 = 99;
 pub const GRADES: [&str; 4] = ["EASY", "NORMAL", "HARD", "INSANE"];
 pub const FALLS: [&str; 4] = ["ONE", "THREE", "FIVE", "ANY NUMBER"];
 pub const CHASES: [&str; 3] = ["NOBODY", "THE DARK", "THE FAST DARK"];
@@ -148,7 +150,7 @@ fn make(plan: &Plan, n: u32) -> Entry {
             return entry;
         }
     }
-    let mut plain = lay(&mut rng, &Plan { style: 9, rules: 0, ..*plan }, 0.0, 6, world);
+    let mut plain = lay(&mut rng, &Plan { style: PLAIN, rules: 0, ..*plan }, 0.0, 6, world);
     plain.level.laws = plan.laws();
     plain
 }
@@ -170,6 +172,12 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
     }
     t.flat(40);
     let mut last = 99;
+    // These are long, or lead a long way down.
+    let parts = match plan.style {
+        6 | 7 => parts.div_ceil(3) + 1,
+        8 | 9 => parts.div_ceil(2) + 1,
+        _ => parts,
+    };
     for part in 0..parts {
         // Bends lead back to straight ahead, so the way never crosses itself.
         let side = match t.rot {
@@ -179,12 +187,17 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
         };
         let straight = t.rot == 0;
         let choices: &[u8] = match plan.style {
-            0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+            0 => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 22, 23, 26],
             1 => &[0, 0, 1, 4, 5, 6, 9, 16],
             2 => &[0, 2, 2, 3, 3, 10, 11],
             3 => &[0, 0, 1, 7, 8, 17],
             4 => &[0, 12, 13, 14, 15, 18],
             5 => &[1, 5, 7, 8, 9, 9, 16],
+            6 => &[20, 20, 21, 16],
+            7 => &[24, 25],
+            8 => &[22, 27, 13],
+            9 => &[23, 28, 8, 29],
+            10 => &[10, 26, 26, 3],
             _ => &[0, 1],
         };
         let mut what = choices[rng.below(choices.len())];
@@ -236,6 +249,56 @@ fn lay(rng: &mut Rng, plan: &Plan, hard: f32, parts: usize, world: u8) -> Entry 
             15 => { t.flat(12).logs(5, 5).flat(20); }
             16 => { t.flat(12).boost(6, 34).flat(12).corkscrew(8, 50, side).flat(24); }
             17 => { let r = pick(rng, 28.0, 22.0); t.bend(side, r, bank, -4).flat(8).bend(-side, r, bank, -4).flat(18); }
+            20 | 21 => {
+                // One tube, or one that lets go above the next.
+                let mut drum = |t: &mut Track, long: i32| {
+                    let turn = pick(rng, 130.0, 70.0);
+                    let (holes, drop) = (pick(rng, 2.0, 9.0).clamp(1, 9), pick(rng, 6.0, 14.0));
+                    t.drum(10, long, -drop, [turn, holes, rng.below(100) as i32, rng.below(2) as i32]);
+                };
+                t.wide(8).flat(14).pace(12.0);
+                drum(&mut t, 60);
+                if what == 21 {
+                    t.at = t.spot([0, -5, 0]);
+                    drum(&mut t, 50);
+                }
+                t.wide(width.max(12)).flat(24).pace(16.0).wide(width);
+            }
+            24 | 25 => {
+                let floors: Vec<[i32; 5]> = (0..4 + rng.below(3))
+                    .map(|_| {
+                        let gaps = if hard > 0.8 { 1 + rng.below(2) } else { 2 + rng.below(2) } as i32;
+                        let hot = (pick(rng, 0.0, 5.0) + rng.below(2) as i32 - 1).clamp(0, gaps * 2);
+                        [pick(rng, 120.0, 60.0), gaps, hot, rng.below(100) as i32, rng.below(2) as i32]
+                    })
+                    .collect();
+                t.wide(10).flat(16).shaft(12, 10, &floors).wide(width.max(12)).flat(28).wide(width);
+            }
+            22 | 27 => {
+                let rows = pick(rng, 4.0, 8.0);
+                t.flat(8).wide(24).pace(12.0).pinball(rows, 14, side).pace(16.0).wide(width).flat(20);
+            }
+            23 | 28 | 29 => {
+                // Half-pipes, straight and round corners, all downhill.
+                t.flat(10);
+                for turn in [0, side, 0, -side, 0].into_iter().skip(rng.below(2)).take(if what == 29 { 3 } else { 5 }) {
+                    let drop = pick(rng, 8.0, 14.0);
+                    if turn == 0 {
+                        t.lead(Kind::Pipe, &[10, 40, -drop]);
+                    } else {
+                        t.lead(Kind::PipeBend, &[28, 10, -drop / 2, (turn > 0) as i32]);
+                    }
+                }
+                t.wide(width.max(14)).flat(30).wide(width);
+            }
+            26 => {
+                t.flat(14);
+                for _ in 0..2 + rng.below(2) {
+                    let up = pick(rng, 0.0, 6.0);
+                    t.bounce(16, 14, up, 10.0).flat(20);
+                }
+                t.flat(12);
+            }
             _ => { t.flat(16).dodge(Kind::Hammer, 8, &[width + 4, 4, 65, pick(rng, 34.0, 26.0), 0], 16).flat(20); }
         }
         if part % 2 == 1 {
@@ -519,7 +582,7 @@ mod tests {
     #[test]
     fn stretches_are_long_repeat_exactly_and_can_be_finished() {
         let mut plain = 0;
-        for style in 0..6 {
+        for style in 0..STYLES.len() as u8 {
             for (grade, n) in [(0, 0), (1, 2), (3, 6)] {
                 let plan = Plan { style, grade, falls: 1, chase: 0, look: 0, rules: (style + grade) % 4, seed: 77 + style as u64 };
                 let began = std::time::Instant::now();

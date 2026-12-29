@@ -8,6 +8,7 @@
 use crate::{
     geometry,
     level::{Kind, Level, Piece, Skin},
+    twist,
 };
 use bevy::prelude::*;
 use std::{
@@ -365,9 +366,16 @@ impl Course {
                 Kind::Carousel => p.m(0) + 12.0,
                 Kind::Pillar => p.m(0).max(p.m(1)) + p.m(2) + p.m(3) + 12.0,
                 Kind::Wheel => p.m(0) * 2.0 + 12.0,
+                Kind::Drum => p.m(0) * 2.0 + p.m(1) + p.m(2).abs() + 2.0,
+                Kind::Sieve => p.m(0) + p.m(1) + 2.0,
                 _ => 45.0,
             };
             if p.pos().distance_squared(at) > reach * reach {
+                continue;
+            }
+            if twist::twists(p.kind) {
+                let skin = p.skin;
+                twist::touches(p, at, time, |t| out.push(Contact { depth: t.depth, normal: t.normal, velocity: t.velocity, skin, moving: Some(i) }));
                 continue;
             }
             if p.kind == Kind::Bumper {
@@ -430,6 +438,10 @@ impl Course {
         let mut best = far;
         for m in &self.moving {
             let p = &m.piece;
+            if p.kind == Kind::Drum {
+                best = twist::Drum::new(p).ray(from, dir).map_or(best, |t| best.min(t));
+                continue;
+            }
             if !matches!(p.kind, Kind::Pillar | Kind::Piano | Kind::Gate | Kind::Door | Kind::Lift | Kind::Mover) {
                 continue;
             }
@@ -478,6 +490,11 @@ impl Course {
         (best < far).then_some(best)
     }
 
+    /// Inside a shaft of trapdoor floors.
+    pub fn in_shaft(&self, at: Vec3) -> bool {
+        self.moving.iter().any(|m| m.piece.kind == Kind::Sieve && twist::Sieve::new(&m.piece).holds(at))
+    }
+
     pub fn piece(&self, index: usize) -> &Piece {
         &self.level.pieces[index]
     }
@@ -515,6 +532,7 @@ impl Moving {
                 let k = 0.5 - 0.5 * ((time + p.s(5)) / p.s(4) * TAU).cos();
                 vec![(Vec3::new(p.m(0), p.m(3), p.m(1)) * 0.5, at(Vec3::Y * (p.m(2) * k - p.m(3) * 0.5)))]
             }
+            Kind::Drum | Kind::Sieve => vec![(Vec3::ZERO, twist::pose(p, time))],
             Kind::Spinner => {
                 let (arm, arms) = (p.m(0), p.p[2].max(1));
                 let way = if p.p[3] == 1 { -1.0 } else { 1.0 };
@@ -986,6 +1004,10 @@ impl Runner {
                 self.vel = along * 0.8 + n * out + Vec3::Y * 1.5;
                 events.push(Event::Bumper(m.piece.pos()));
                 return;
+            }
+            if m.piece.kind == Kind::Sieve && n.y > 0.5 {
+                let s = twist::Sieve::new(&m.piece);
+                self.zapped |= s.slices[s.slice(self.pos, world.time())] == twist::Slice::Hot;
             }
             if m.piece.kind == Kind::Crumble && n.y > 0.5 && m.crumbled(world, world.time()).is_none() {
                 world.touched.insert(m.index, world.tick);

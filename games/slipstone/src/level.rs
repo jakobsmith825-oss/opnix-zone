@@ -139,6 +139,8 @@ pub enum Kind {
     Light,
     Start,
     Pillar,
+    Drum,
+    Sieve,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,13 +174,13 @@ const fn raw(name: &'static str, min: i16, max: i16, default: i16) -> Param {
 pub const MAX_PARAMS: usize = 7;
 
 impl Kind {
-    pub const ALL: [Kind; 63] = [
-        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Corkscrew, Kind::Kicker, Kind::Funnel, Kind::Rails, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Lift, Kind::Carousel, Kind::Flipper, Kind::Swing, Kind::Pusher, Kind::Piano, Kind::Roller, Kind::Door, Kind::Smash, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Trampoline, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Saw, Kind::Key, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start, Kind::Pillar,
+    pub const ALL: [Kind; 65] = [
+        Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Ring, Kind::Corkscrew, Kind::Kicker, Kind::Funnel, Kind::Rails, Kind::Belt, Kind::Turntable, Kind::Mover, Kind::Spinner, Kind::Crumble, Kind::Blinker, Kind::Crusher, Kind::Hammer, Kind::Wheel, Kind::Lift, Kind::Carousel, Kind::Flipper, Kind::Swing, Kind::Pusher, Kind::Piano, Kind::Roller, Kind::Door, Kind::Smash, Kind::Bumper, Kind::Gate, Kind::Boost, Kind::Hoop, Kind::Spring, Kind::Trampoline, Kind::Cannon, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Laser, Kind::Saw, Kind::Key, Kind::Switch, Kind::Warp, Kind::Check, Kind::Goal, Kind::Gem, Kind::Clock, Kind::Power, Kind::Relic, Kind::Decor, Kind::Light, Kind::Start, Kind::Pillar, Kind::Drum, Kind::Sieve,
     ];
 
     pub fn title(self) -> &'static str {
         [
-            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CORKSCREW", "KICKER", "FUNNEL", "RAILS", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "LIFT", "CAROUSEL", "FLIPPER", "SWING", "PUSHER", "WAVE FLOOR", "ROLLING LOG", "DOOR", "SMASH WALL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "TRAMPOLINE", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SAW", "KEY", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START", "RISING PILLAR",
+            "BLOCK", "RAMP", "HILL", "STAIRS", "WAVE", "BEND", "SPIRAL", "LOOP", "HALF-PIPE", "PIPE BEND", "TUNNEL", "DISC", "DOME", "BOWL", "ARCH", "CORKSCREW", "KICKER", "FUNNEL", "RAILS", "CONVEYOR", "TURNTABLE", "MOVING PLATFORM", "SPINNER", "CRUMBLING TILE", "BLINKING TILE", "CRUSHER", "HAMMER", "FERRIS WHEEL", "LIFT", "CAROUSEL", "FLIPPER", "SWING", "PUSHER", "WAVE FLOOR", "ROLLING LOG", "DOOR", "SMASH WALL", "BUMPER", "GATE", "BOOST PAD", "BOOST RING", "SPRING", "TRAMPOLINE", "CANNON", "FAN", "GRAVITY FIELD", "THICK AIR", "MAGNET", "LASER", "SAW", "KEY", "SWITCH", "WARP", "CHECKPOINT", "GOAL", "GEM", "CLOCK", "POWER-UP", "RELIC", "DECORATION", "LIGHT", "START", "RISING PILLAR", "TWISTER TUBE", "TRAPDOOR FLOOR",
         ][self as usize]
     }
 
@@ -246,6 +248,8 @@ impl Kind {
             Kind::Decor => "SCENERY. NOT SOLID",
             Kind::Light => "A LAMP OF ANY COLOR",
             Kind::Start => "WHERE THE RUN BEGINS",
+            Kind::Drum => "TURNS AS YOU ROLL THROUGH IT. MIND THE HOLES",
+            Kind::Sieve => "FALL THROUGH ITS GAPS, FLOOR AFTER FLOOR. RED IS HOT",
             Kind::Pillar => "A COLUMN GOING UP AND DOWN. STAND A FOREST OF THEM",
         }
     }
@@ -308,7 +312,11 @@ impl Kind {
         const TRAMPOLINE: &[Param] = &[half("WIDTH", 2, 40, 8), half("LENGTH", 2, 40, 8), raw("POWER", 8, 45, 17)];
         const SAW: &[Param] = &[half("RADIUS", 1, 10, 2), half("RUN", 0, 80, 14), tenth("TIME", 5, 200, 25), tenth("DELAY", 0, 200, 0)];
         const KEY: &[Param] = &[raw("KEY COLOR", 1, 9, 1)];
+        const DRUM: &[Param] = &[half("RADIUS", 5, 30, 10), half("LENGTH", 6, 80, 50), half("RISE", -60, 60, -8), tenth("TURN TIME", 0, 400, 90), raw("HOLES", 0, 9, 4), raw("PATTERN", 0, 99, 1), raw("BACKWARDS", 0, 1, 0)];
+        const SIEVE: &[Param] = &[half("RADIUS", 6, 40, 12), half("GLASS", 0, 40, 10), tenth("TURN TIME", 0, 400, 80), raw("GAPS", 1, 4, 2), raw("HOT SLICES", 0, 8, 0), raw("PATTERN", 0, 99, 1), raw("BACKWARDS", 0, 1, 0)];
         match self {
+            Kind::Drum => DRUM,
+            Kind::Sieve => SIEVE,
             Kind::Corkscrew => CORKSCREW,
             Kind::Kicker => KICKER,
             Kind::Funnel => FUNNEL,
@@ -378,19 +386,19 @@ impl Kind {
 
     /// Solid, but it moves or goes away.
     pub fn moving(self) -> bool {
-        (Kind::Mover as u8..=Kind::Gate as u8).contains(&(self as u8)) || self == Kind::Pillar
+        (Kind::Mover as u8..=Kind::Gate as u8).contains(&(self as u8)) || self as u8 >= Kind::Pillar as u8
     }
 
     /// Whether the skin and the tint change anything.
     pub fn skinned(self) -> bool {
-        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker | Kind::Lift | Kind::Carousel | Kind::Flipper | Kind::Swing | Kind::Piano | Kind::Roller | Kind::Pillar)
+        self.solid() || matches!(self, Kind::Mover | Kind::Wheel | Kind::Blinker | Kind::Lift | Kind::Carousel | Kind::Flipper | Kind::Swing | Kind::Piano | Kind::Roller | Kind::Pillar | Kind::Drum | Kind::Sieve)
     }
 
     /// Shelves of the editor's toolbox.
     pub const SHELVES: [(&'static str, &'static [Kind]); 9] = [
         ("TRACK", &[Kind::Box, Kind::Ramp, Kind::Hill, Kind::Stairs, Kind::Wave, Kind::Rails, Kind::Disc, Kind::Dome, Kind::Bowl, Kind::Funnel]),
         ("CURVES", &[Kind::Bend, Kind::Spiral, Kind::Loop, Kind::Corkscrew, Kind::Kicker, Kind::Pipe, Kind::PipeBend, Kind::Tube, Kind::Ring]),
-        ("RIDES", &[Kind::Mover, Kind::Lift, Kind::Pillar, Kind::Swing, Kind::Wheel, Kind::Carousel, Kind::Piano, Kind::Roller, Kind::Belt, Kind::Turntable]),
+        ("RIDES", &[Kind::Mover, Kind::Lift, Kind::Pillar, Kind::Swing, Kind::Wheel, Kind::Carousel, Kind::Piano, Kind::Roller, Kind::Belt, Kind::Turntable, Kind::Drum, Kind::Sieve]),
         ("TROUBLE", &[Kind::Crumble, Kind::Blinker, Kind::Flipper, Kind::Spinner, Kind::Hammer, Kind::Crusher, Kind::Pusher, Kind::Saw, Kind::Laser]),
         ("BOUNCE", &[Kind::Trampoline, Kind::Spring, Kind::Bumper, Kind::Cannon]),
         ("FORCES", &[Kind::Boost, Kind::Hoop, Kind::Fan, Kind::Gravity, Kind::Slow, Kind::Magnet, Kind::Power]),
@@ -493,6 +501,7 @@ pub fn turn(rot: u8) -> Quat {
 /// How far from the middle a piece can be (half metres).
 const FAR: i32 = 4_000;
 pub const MAX_PIECES: usize = 1_200;
+const LATER: u8 = 63;
 
 /// Knobs that change how a whole level plays, in percent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -631,7 +640,11 @@ impl Level {
         }
         let mut last = IVec3::ZERO;
         for p in &self.pieces {
-            out.push(p.kind as u8 | (p.rot & 3) << 6);
+            // Six bits for the kind; the last of those numbers means "one of the later ones".
+            out.push((p.kind as u8).min(LATER) | (p.rot & 3) << 6);
+            if p.kind as u8 >= LATER {
+                out.push(p.kind as u8 - LATER);
+            }
             out.push(p.skin as u8 | p.tint << 4);
             // Neighbours are close together: steps from the last piece are mostly one byte each.
             let step = p.at - last;
@@ -672,7 +685,8 @@ impl Level {
         let mut level = Self { name, author, hint, world, par, laws, pieces: Vec::new() };
         let mut last = IVec3::ZERO;
         while let Some(first) = byte() {
-            let kind = *Kind::ALL.get((first & 63) as usize)?;
+            let kind = first & 63;
+            let kind = *Kind::ALL.get(if kind == LATER { LATER as usize + byte()? as usize } else { kind as usize })?;
             let paint = byte()?;
             let skin = Skin::ALL.get((paint & 15) as usize).copied().unwrap_or_default();
             let mut number = || {
@@ -745,6 +759,13 @@ mod tests {
             assert_eq!(Level::from_share(&format!("  {}\n", code)).as_ref(), Some(level), "{}", level.name);
             assert!(code.len() < 4_000, "{} is {} letters: too long for a chat message", level.name, code.len());
         }
+    }
+
+    #[test]
+    fn every_kind_survives_a_share_code() {
+        let pieces = Kind::ALL.iter().enumerate().map(|(i, k)| Piece { rot: i as u8 % 4, ..Piece::new(*k, IVec3::splat(i as i32)) }).collect();
+        let level = Level { pieces, ..default() };
+        assert_eq!(Level::from_share(&level.to_share()).map(|l| l.pieces), Some(level.pieces));
     }
 
     #[test]

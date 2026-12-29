@@ -358,7 +358,7 @@ fn reach(piece: &Piece) -> i32 {
 fn joint(p: &Piece) -> Option<(IVec3, u8)> {
     match p.kind {
         Kind::Disc | Kind::Turntable | Kind::Bowl | Kind::Dome | Kind::Funnel => Some((p.at + spin(IVec3::new(0, 0, -reach(p)), p.rot), geometry::exit(p).1)),
-        k if k.solid() || reach(p) > 0 => Some(geometry::exit(p)),
+        k if k.solid() || k == Kind::Drum || reach(p) > 0 => Some(geometry::exit(p)),
         _ => None,
     }
 }
@@ -372,6 +372,7 @@ pub fn mirrored(mut p: Piece) -> Piece {
         Kind::PipeBend => p.p[3] = 1 - p.p[3],
         Kind::Loop | Kind::Rails => p.p[2] = -p.p[2],
         Kind::Corkscrew => p.p[3] = 1 - p.p[3],
+        Kind::Drum | Kind::Sieve => p.p[6] = 1 - p.p[6],
         Kind::Carousel => p.p[5] = 1 - p.p[5],
         Kind::Roller if p.p[3] == 0 => p.p[2] = -p.p[2],
         Kind::Mover | Kind::Warp => p.p[if p.kind == Kind::Mover { 2 } else { 0 }] *= -1,

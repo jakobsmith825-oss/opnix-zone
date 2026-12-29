@@ -98,6 +98,8 @@ pub enum Act {
     Extra(Aim, usize),
     /// A run as set, or the last one once more.
     Run(bool),
+    /// An endless run with nothing behind you and as many falls as you like.
+    Fun,
     /// Marble powers in this room.
     Powers,
     Own(Aim, String),
@@ -477,7 +479,7 @@ fn view(page: &Page, cursor: usize, desk: &Desk, racers: &[(String, Vec3, Option
             v.title = "ENDLESS".into();
             v.sub = "MADE UP AS YOU GO. NOBODY HAS ROLLED IT BEFORE".into();
             let plan = crate::endless::Plan::new(settings);
-            v.items = vec![i("GO", Act::Run(false)).color(GOOD)];
+            v.items = vec![i("GO", Act::Run(false)).color(GOOD), i("JUST FOR FUN", Act::Fun).value("NO DARK, NO LIMIT").color(GOLD)];
             v.items.extend(SETTINGS.iter().enumerate().filter(|s| s.1.tab == options::ENDLESS).map(|(n, s)| i(s.title, Act::Set(n)).turns(s.shown(settings)).along(s.along(settings))));
             v.items.push(handling(settings));
             let best = profile.far(&plan.key(crate::race::handling_of(settings)));
@@ -1248,6 +1250,10 @@ fn obey(desk: &mut Desk, act: Act, by: i32) {
             if let Source::Campaign(n) = desk.run.source {
                 open_level(desk, Aim::Solo, campaign::all()[n + 1].level.clone(), Some(n + 1), None);
             }
+        }
+        Act::Fun => {
+            (desk.settings.run_chase, desk.settings.run_falls) = (0, crate::endless::FALLS.len() as u8 - 1);
+            obey(desk, Act::Run(false), 0)
         }
         Act::Run(same) => {
             let plan = match &desk.run.source {
