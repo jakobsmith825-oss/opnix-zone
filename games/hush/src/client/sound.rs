@@ -124,6 +124,9 @@ fn anthem(kind: Kind) -> &'static Piece {
 
 const FLOORS: [&Piece; 13] = [&score::CRYPT, &score::DROWNED, &score::CLOCKS, &score::MOTHWOOD, &score::KILNS, &score::BELOW, &score::SALT, &score::TOWER, &score::HUSH, &score::WINTER, &score::THROAT, &score::STACKS, &score::FAIR];
 
+/// And in the middle of each.
+const DEEPER: [&Piece; 13] = [&score::CRYPT_DEEP, &score::DROWNED_DEEP, &score::CLOCKS_DEEP, &score::WOOD_DEEP, &score::KILNS_DEEP, &score::BELOW_DEEP, &score::SALT_DEEP, &score::TOWER_DEEP, &score::COLD_ROOMS, &score::COLD_ROOMS, &score::WARM_ROOMS, &score::COLD_ROOMS, &score::WARM_ROOMS];
+
 /// How a thing sounds from here.
 struct Heard {
     gain: f32,
@@ -181,7 +184,7 @@ fn side(pan: f32) -> &'static str {
 }
 
 #[allow(clippy::too_many_lines)]
-fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, mut ears: ResMut<Ears>) {
+fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, mut ears: ResMut<Ears>, mut dread: ResMut<super::watchers::Dread>) {
     let dt = time.delta_secs().min(0.1);
     let (play, e) = (&mut *play, &mut *ears);
     let levels = [Set::Volume, Set::Music, Set::Voices].map(|s| o.n(s));
@@ -244,10 +247,13 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
                     Snd::Hit | Snd::BigHit => {
                         let great = *s == Snd::BigHit;
                         let Some(f) = who else { continue };
+                        // Each in a row that nothing has answered is pitched a little over the last.
+                        let climb = 1.0 + game.as_ref().map_or(0.0, |g| g.body.rhythm.min(8) as f32) * 0.022;
                         // It lands on the ear as hard however far the blade is.
                         let h = Heard { gain: h.gain.max(0.7), ..h };
-                        e.play(Cue::Struck(stuff(f.kind), great), &h, if great { 1.15 } else { 0.95 }, if lord { 0.88 } else { 1.0 }, 0.0, Bus::Near);
+                        e.play(Cue::Struck(stuff(f.kind), great), &h, if great { 1.25 } else { 1.0 }, if lord { 0.88 } else { 1.0 } * climb, 0.0, Bus::Near);
                         if great {
+                            e.tell(Say::Duck(0.28));
                             e.play(Cue::Spatter, &h, 0.4, 1.0, 0.16, Bus::Near);
                         }
                         if f.alive() && (great || e.dice.unit() < 0.55) {
@@ -290,6 +296,11 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
             Fx::Changed | Fx::Saved => {}
             _ => {}
         }
+    }
+
+    if let Some((what, at)) = dread.said.take() {
+        let h = from_here(&eye, None, at);
+        e.play(Cue::Far(what), &Heard { gain: h.gain.max(0.5), wet: 0.35, ..h }, 0.9, 1.0, 0.0, Bus::Dark);
     }
 
     let open = panel.open || game.as_ref().is_some_and(|g| g.paused());
@@ -383,10 +394,18 @@ fn hear(time: Res<Time<Real>>, mut play: ResMut<Play>, o: Res<Options>, eye: Res
         } else if e.over {
             &score::SUNG
         } else if town {
-            if g.save.deepest >= 12 && g.save.ending.is_none() { &score::HOME_LATE } else { &score::HOME }
+            if g.save.deepest >= 12 && g.save.ending.is_none() { &score::HOME_LATE } else if !g.alone() { &score::TOGETHER } else { &score::HOME }
         } else {
             match g.strange() {
-                Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief) | None => FLOORS[floor.region],
+                Some(crate::sim::omen::Strange::Bearers | crate::sim::omen::Strange::Thief) | None => {
+                    if g.foes.iter().any(|f| f.great && f.alive() && f.awake() && f.at.distance(me) < 16.0) {
+                        &score::NAMED
+                    } else if crate::data::regions::nth(floor.number) % 3 == 1 {
+                        DEEPER[floor.region]
+                    } else {
+                        FLOORS[floor.region]
+                    }
+                }
                 Some(_) => &score::HUNTED,
             }
         });

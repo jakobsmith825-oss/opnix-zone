@@ -289,9 +289,12 @@ fn struck(s: Stuff, great: bool, seed: u32, d: &mut Dice) -> Vec<i16> {
         }
     }
     if great {
-        t.thump(0.0, (88.0, 34.0), 0.05, 0.13, 0.9);
+        // The crack of it, and then the floor hears.
+        t.air(0.0, 0.05, (3200.0, 900.0), 0.6, 0.0002, 0.009, 1.1).thump(0.0, (88.0, 34.0), 0.05, 0.13, 1.0).thump(0.025, (62.0, 27.0), 0.07, 0.19, 0.8);
+    } else {
+        t.thump(0.0, (96.0, 44.0), 0.03, 0.06, 0.6);
     }
-    t.drive(1.7).room(0.35, 0.09);
+    t.drive(2.0).room(0.35, 0.09);
     t.done(if great { 0.96 } else { 0.86 })
 }
 

@@ -644,6 +644,208 @@ pub static HUNTED: Piece = Piece {
     ], ..LORD
 };
 
+// ---- further down ---
+//
+// The middle floor of each place has a song of its own.
+
+pub static CRYPT_DEEP: Piece = Piece {
+    name: "EVERY SHELF IS TAKEN", beat: 56.0, bar: 3, root: 36, mode: LOCRIAN, chords: &[(0, M), (1, J), (0, M), (6, DIM), (0, HURT), (8, J), (1, J), (0, NEAR)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.34, 0.0, 0, "", Under(1)),
+        l(Cello, 0.0, CALM, 0.22, -0.3, 1, "x.xx", Tune("1 - - | b2 - 1 | 4 - 3 | 1 - - | 5 - 4 | 6 - - | 2 - - | 1 - -", 8)),
+        l(Bones, 0.0, ALL, 0.12, 0.6, 0, "", Stray(0.12)),
+        l(Bell, 0.0, ALL, 0.12, 0.4, 0, "", Toll(4, 1)),
+        l(Men, 0.0, ALL, 0.13, 0.1, 0, "..xx", Pad(2)),
+        l(Creak, 0.0, ALL, 0.11, -0.8, 0, "", Stray(0.05)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 - 0 . 0 -")),
+        l(Frame, 0.6, ALL, 0.24, 0.2, 0, "", Beat("X . x")),
+        l(Shiver, 1.3, ALL, 0.22, -0.4, 1, "", Turn("0 1 0 2 1 0 0 1 0 3 2 1")),
+        l(Taiko, 1.3, ALL, 0.56, 0.0, 0, "", Beat("X . X x . x X . . X x x")),
+        l(Bones, 1.4, ALL, 0.22, 0.5, 0, "", Beat("x X x x X X")),
+        l(Brass, 1.5, ALL, 0.24, 0.1, 0, "", Turn("0 - 0 1 - .")),
+        l(Rise, 1.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static DROWNED_DEEP: Piece = Piece {
+    name: "THE STOPPED FERRY", beat: 62.0, bar: 6, root: 33, mode: DORIAN, chords: &[(0, NINE), (5, M), (0, NINE), (10, J), (3, COLD), (5, M), (8, COLD), (7, SUS)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.30, 0.0, 0, "", Under(1)),
+        l(Piano, 0.0, CALM, 0.24, 0.2, 1, "xx.x", Turn("0 1 2 3 2 1 0 1 2 3 2 1")),
+        l(Viol, 0.0, CALM, 0.14, -0.4, 2, ".xx.", Tune("5 - - 4 - 3 | 4 - - - - - | 3 - - 2 - 1 | 2 - - - - - | 7, - - 1 - 2 | 4 - - 3 - - | 2 - - 1 - 7, | 1 - - - - -", 8)),
+        l(Glass, 0.0, ALL, 0.12, 0.5, 2, "", Pad(2)),
+        l(Drip, 0.0, ALL, 0.14, -0.7, 0, "", Stray(0.18)),
+        l(Bell, 0.0, ALL, 0.10, 0.7, 1, "..xx", Toll(4, 5)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 - - 0 - .")),
+        l(Heart, 0.6, ALL, 0.42, 0.0, 0, "", Beat("X . . x . .")),
+        l(Shiver, 1.3, ALL, 0.22, 0.3, 1, "", Turn("0 1 2 1 2 3 2 1 2 1 0 1")),
+        l(Taiko, 1.3, ALL, 0.56, 0.0, 0, "", Beat("X . . x . x X . x . x .")),
+        l(Men, 1.4, ALL, 0.28, 0.0, 0, "", Tune("1 - - 1 - 2 | 1 - - - - - | 1 - - 3 - 2 | 1 - - 7, - -", 4)),
+        l(Rise, 0.9, ALL, 0.20, 0.0, 0, "", Into(2)),
+    ], ..PLAIN
+};
+pub static CLOCKS_DEEP: Piece = Piece {
+    name: "SEVEN TO THE HOUR", beat: 104.0, bar: 7, root: 38, mode: HUNGARIAN, chords: &[(0, M), (0, M), (8, J), (0, COLD), (6, DIM), (7, SEV), (8, J), (7, SEV)],
+    lines: &[
+        l(Tick, 0.0, ALL, 0.12, -0.5, 0, "", Beat("X x x X x X x")),
+        l(Drone, 0.0, ALL, 0.24, 0.0, 0, "", Under(1)),
+        l(Harp, 0.0, CALM, 0.22, 0.3, 1, "x.xx", Turn("0 . 1 2 . 3 .")),
+        l(Box, 0.0, CALM, 0.18, -0.3, 2, ".x.x", Turn("3 . . 2 . 1 .")),
+        l(Glass, 0.0, ALL, 0.10, 0.6, 2, "", Pad(2)),
+        l(Chain, 0.0, ALL, 0.07, 0.8, 0, "", Stray(0.03)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 . 0 0 . 0 .")),
+        l(Stick, 0.7, ALL, 0.14, 0.5, 0, "", Beat("x . o x . x .")),
+        l(Viol, 1.3, ALL, 0.24, -0.3, 2, "", Turn("0 1 2 3 2 1 2")),
+        l(Taiko, 1.3, ALL, 0.54, 0.0, 0, "", Beat("X . . X . X x")),
+        l(Anvil, 1.4, ALL, 0.14, 0.4, 0, "", Beat(". . . X . . x")),
+        l(Brass, 1.5, ALL, 0.24, 0.0, 0, "", Turn("0 - . 1 - 0 .")),
+        l(Rise, 1.0, ALL, 0.20, 0.0, 0, "", Into(2)),
+    ], ..PLAIN
+};
+pub static WOOD_DEEP: Piece = Piece {
+    name: "WALK BEHIND THE LANTERN", beat: 72.0, root: 38, mode: DORIAN, chords: &[(0, M), (0, M), (10, J), (5, J), (0, M), (3, J), (10, J), (0, TWO)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.24, 0.0, 0, "", Under(1)),
+        l(Lute, 0.0, CALM, 0.26, 0.3, 0, "xx.x", Turn("0 . 2 1 . 3 2 .")),
+        l(Reed, 0.0, CALM, 0.14, -0.3, 1, ".x.x", Tune("5 - 4 3 | 4 - - - | 2 - 3 4 | 3 - 1 - | 5 - 7 5 | 4 - 3 - | 2 - 7, - | 1 - - -", 8)),
+        l(Wail, 0.0, ALL, 0.09, 0.7, 1, "", Stray(0.05)),
+        l(Creak, 0.0, ALL, 0.10, -0.8, 0, "", Stray(0.06)),
+        l(Choir, 0.0, ALL, 0.09, 0.0, 2, "..xx", Pad(2)),
+        l(Frame, 0.5, ALL, 0.26, 0.1, 0, "", Beat("X . . x X . x .")),
+        l(Bass, 0.6, ALL, 0.30, 0.0, 0, "", Turn("0 . . 0 . . 0 .")),
+        l(Lute, 1.3, ALL, 0.34, 0.4, 0, "", Turn("0 1 2 1 3 1 2 1 0 1 2 1 3 2 1 0")),
+        l(Taiko, 1.3, ALL, 0.54, 0.0, 0, "", Beat("X . . X . . X . X . x X . x X x")),
+        l(Viol, 1.4, ALL, 0.24, -0.3, 2, "", Tune("5 5 4 3 | 4 - 2 - | 2 2 3 4 | 3 - 1 - | 5 5 7 5 | 4 - 3 - | 2 1 7, 2 | 1 - - -", 8)),
+        l(Rise, 0.9, ALL, 0.18, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static KILNS_DEEP: Piece = Piece {
+    name: "IT WANTS MORE TIN", beat: 92.0, root: 31, mode: PHRYGIAN, chords: &[(0, FIFTH), (0, FIFTH), (1, FIFTH), (0, FIFTH), (3, FIFTH), (1, FIFTH), (0, NEAR), (0, FIFTH)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.34, 0.0, 0, "", Under(1)),
+        l(Anvil, 0.0, ALL, 0.10, -0.5, 0, "", Beat("X . x . . X . .")),
+        l(Chain, 0.0, ALL, 0.10, 0.7, 0, "", Stray(0.07)),
+        l(Boom, 0.0, ALL, 0.30, 0.0, 0, "", Toll(2, 1)),
+        l(Organ, 0.0, CALM, 0.14, 0.2, 1, ".xx.", Tune("1 - - - | - - b2 - | 1 - - - | - - - - | 4 - - - | 3 - b2 - | 1 - - - | - - - -", 8)),
+        l(Saw, 0.6, ALL, 0.18, 0.0, 0, "", Turn("0 . 0 . 0 0 . 0")),
+        l(Taiko, 0.7, ALL, 0.38, 0.0, 0, "", Beat("X . x . X . . .")),
+        l(Saw, 1.3, ALL, 0.24, 0.1, 0, "", Turn("0 0 0 . 0 0 1 . 0 0 0 . 1 1 0 .")),
+        l(Taiko, 1.3, ALL, 0.60, 0.0, 0, "", Beat("X . x X . x X . X . x X . X x x")),
+        l(Anvil, 1.4, ALL, 0.20, 0.5, 0, "", Beat(". . X . . . X . . . X . . X . x")),
+        l(Men, 1.4, ALL, 0.30, 0.0, 0, "", Turn("0 - . . 0 - . . 1 - . . 0 - . .")),
+        l(Rise, 1.0, ALL, 0.22, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static BELOW_DEEP: Piece = Piece {
+    name: "WHOSE WINDOW IS LIT", beat: 52.0, root: 40, mode: MINOR, chords: &[(0, COLD), (8, COLD), (5, NINE), (1, J), (0, COLD), (3, COLD), (6, DIM), (7, SUS)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.30, 0.0, -1, "", Under(1)),
+        l(Piano, 0.0, CALM, 0.24, -0.2, 1, "x.xx", Tune(SONG4, 8)),
+        l(Strings, 0.0, ALL, 0.10, 0.3, 1, ".xxx", Pad(3)),
+        l(Shiver, 0.0, CALM, 0.06, -0.6, 2, "..x.", Pad(2)),
+        l(Creak, 0.0, ALL, 0.11, 0.7, 0, "", Stray(0.07)),
+        l(Tick, 0.0, ALL, 0.05, -0.5, 0, "", Beat("x . x .")),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 - . 0 0 - . .")),
+        l(Heart, 0.6, ALL, 0.44, 0.0, 0, "", Beat("X x . .")),
+        l(Cello, 1.3, ALL, 0.34, 0.3, 1, "", Turn("0 1 2 1 0 1 3 1 0 1 2 1 3 2 1 0")),
+        l(Taiko, 1.3, ALL, 0.54, 0.0, 0, "", Beat("X . . X . x . . X . . X . x X x")),
+        l(Child, 1.4, ALL, 0.16, 0.6, 2, "", Tune(SONG4, 8)),
+        l(Rise, 1.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static SALT_DEEP: Piece = Piece {
+    name: "KEEP YOUR MOUTH SHUT", beat: 60.0, bar: 3, root: 35, mode: HARMONIC, chords: &[(0, M), (5, M), (0, M), (7, SEV), (8, J), (5, M), (11, DIM), (0, M)],
+    lines: &[
+        l(Men, 0.0, ALL, 0.20, -0.2, 0, "", Pad(2)),
+        l(Choir, 0.0, ALL, 0.14, 0.2, 1, ".x.x", Tune("1 - - | 2 - 3 | 1 - - | 7, - - | 6, - 1 | 4 - 3 | 2 - 7, | 1 - -", 8)),
+        l(Organ, 0.0, ALL, 0.12, 0.0, 0, "..xx", Pad(3)),
+        l(Breath, 0.0, ALL, 0.12, 0.8, 0, "", Stray(0.08)),
+        l(Bell, 0.0, ALL, 0.12, -0.6, 1, "", Toll(4, 1)),
+        l(Organ, 0.6, ALL, 0.20, 0.0, -1, "", Under(1)),
+        l(Heart, 0.6, ALL, 0.38, 0.0, 0, "", Beat("X . .")),
+        l(Organ, 1.3, ALL, 0.26, 0.3, 1, "", Turn("0 1 2 3 2 1 0 2 1 3 2 1")),
+        l(Taiko, 1.3, ALL, 0.58, 0.0, 0, "", Beat("X . x X . . X . x X x x")),
+        l(Choir, 1.4, ALL, 0.32, 0.0, 1, "", Turn("0 - 0 1 - .")),
+        l(Rise, 1.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+pub static TOWER_DEEP: Piece = Piece {
+    name: "THE ROPE GOES UP", beat: 86.0, bar: 5, root: 33, mode: MINOR, chords: &[(0, M), (8, J), (3, J), (10, J), (0, M), (5, M), (6, DIM), (7, J)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.30, 0.0, 0, "", Under(1)),
+        l(Bell, 0.0, ALL, 0.16, 0.4, 1, "", Toll(2, 1)),
+        l(Bell, 0.0, ALL, 0.10, -0.5, 1, ".xxx", Toll(4, 3)),
+        l(Cello, 0.0, CALM, 0.22, -0.2, 1, "x.xx", Tune("1 - 2 3 - | 5 - - 4 - | 3 - - 2 - | 2 - - - - | 1 - 2 3 - | 4 - - 6 - | 5 - 4 2 - | 1 - - - -", 8)),
+        l(Creak, 0.0, ALL, 0.12, 0.8, 0, "", Stray(0.05)),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 . 0 . 0")),
+        l(Stick, 0.7, ALL, 0.16, -0.5, 0, "", Beat("x . x o x")),
+        l(Strings, 1.3, ALL, 0.24, 0.3, 1, "", Turn("0 1 2 3 2 1 2 3 2 1")),
+        l(Taiko, 1.3, ALL, 0.56, 0.0, 0, "", Beat("X . x . X . X . x x")),
+        l(Brass, 1.5, ALL, 0.28, 0.0, 0, "", Tune("1 - 2 3 - | 5 - - 4 - | 3 - - 2 - | 2 - - - - | 1 - 2 3 - | 4 - - 6 - | 5 - 4 2 - | 1 - - - -", 8)),
+        l(Rise, 1.0, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// For the places where nothing keeps warm.
+pub static COLD_ROOMS: Piece = Piece {
+    name: "SOMEBODY COUNTED THE BEDS", beat: 48.0, root: 38, mode: MINOR, chords: &[(0, TWO), (8, COLD), (0, TWO), (6, DIM), (5, NINE), (8, COLD), (1, J), (0, SUS)],
+    lines: &[
+        l(Drone, 0.0, ALL, 0.28, 0.0, 0, "", Under(1)),
+        l(Glass, 0.0, ALL, 0.16, -0.4, 2, "", Pad(3)),
+        l(Piano, 0.0, CALM, 0.20, 0.3, 1, "x.x.", Tune("1 - - - | 3 - - - | 2 - - - | . . . . | 4 - - - | 3 - - - | 2 - - - | 1 - - -", 8)),
+        l(Breath, 0.0, ALL, 0.15, 0.7, 0, "", Stray(0.09)),
+        l(Wail, 0.0, ALL, 0.09, -0.8, 1, "", Stray(0.05)),
+        l(Heart, 0.6, ALL, 0.44, 0.0, 0, "", Beat("X . x .")),
+        l(Bass, 0.6, ALL, 0.32, 0.0, 0, "", Turn("0 - - 0 - - 0 -")),
+        l(Shiver, 1.3, ALL, 0.24, 0.3, 2, "", Turn("0 1 0 1 2 1 2 1 0 1 0 1 3 2 1 0")),
+        l(Taiko, 1.3, ALL, 0.56, 0.0, 0, "", Beat("X . . . X . x . X . . x X . x x")),
+        l(Rise, 0.9, ALL, 0.20, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// And for those that are warmer than they should be.
+pub static WARM_ROOMS: Piece = Piece {
+    name: "IT IS PLEASED TO SEE YOU", beat: 66.0, bar: 3, root: 32, mode: LOCRIAN, chords: &[(0, NEAR), (1, J), (0, HURT), (6, DIM)],
+    lines: &[
+        l(Heart, 0.0, ALL, 0.42, 0.0, 0, "", Beat("X x .")),
+        l(Drone, 0.0, ALL, 0.32, 0.0, 0, "", Under(1)),
+        l(Box, 0.0, CALM, 0.16, 0.5, 3, "x.x.", Tune("5 - 3 | 4 - b2 | 3 b2 1 | b2 - -", 4)),
+        l(Reed, 0.0, ALL, 0.11, -0.4, 0, ".x.x", Pad(2)),
+        l(Drip, 0.0, ALL, 0.15, 0.7, 0, "", Stray(0.18)),
+        l(Breath, 0.0, ALL, 0.18, -0.6, 0, "", Stray(0.10)),
+        l(Saw, 0.6, ALL, 0.20, 0.0, 0, "", Turn("0 - 0 1 - .")),
+        l(Taiko, 1.3, ALL, 0.58, 0.0, 0, "", Beat("X . x X x . X . X x x x")),
+        l(Shiver, 1.3, ALL, 0.24, 0.3, 2, "", Turn("0 1 0 1 2 1 0 1 0 3 2 1")),
+        l(Brass, 1.5, ALL, 0.26, 0.0, 0, "", Turn("0 - - 1 - 0")),
+        l(Rise, 0.9, ALL, 0.22, 0.0, 0, "", Into(4)),
+    ], ..PLAIN
+};
+/// One of those that have been down here longest, and have been given a name.
+pub static NAMED: Piece = Piece {
+    name: "IT HAS A NAME", beat: 132.0, root: 38, mode: PHRYGIAN, chords: &[(0, M), (0, M), (1, J), (0, M), (8, J), (10, J), (1, J), (0, FIFTH)],
+    lines: &[
+        l(Taiko, 0.0, ALL, 0.60, 0.0, 0, "", Beat("X . x X . x X . X . x X . X x x")),
+        l(Saw, 0.0, ALL, 0.24, 0.0, 0, "", Turn("0 0 . 0 0 . 0 . 0 0 . 0 1 . 1 .")),
+        l(Cello, 0.0, ALL, 0.32, 0.3, 1, "", Turn("0 1 0 2 0 1 0 3 0 1 0 2 3 2 1 0")),
+        l(Bones, 0.0, ALL, 0.20, -0.5, 0, "", Beat(". . X . . X . x")),
+        l(Brass, 0.0, ALL, 0.30, -0.1, 0, ".x", Tune("1 - - b2 | 1 - - - | 4 - 3 b2 | 1 - - - | 6 - 5 4 | 5 - - - | 4 - 3 b2 | 1 - - -", 8)),
+        l(Men, 0.0, ALL, 0.28, 0.0, 1, "x.", Turn("0 - . . 0 - . . 0 - . 0 1 - . .")),
+        l(Bell, 0.0, ALL, 0.20, 0.5, 0, "", Toll(4, 1)),
+        l(Rise, 0.0, ALL, 0.22, 0.0, 0, "", Into(4)),
+    ], ..LORD
+};
+/// The town, when somebody has come to it with you.
+pub static TOGETHER: Piece = Piece {
+    name: "MORE THAN ONE LAMP", beat: 74.0, bar: 3, root: 38, mode: DORIAN, chords: &[(0, M), (5, J), (10, J), (0, M), (3, J), (10, J), (5, J), (0, M)],
+    lines: &[
+        l(Lute, 0.0, ALL, 0.30, 0.3, 0, "", Turn("0 1 2 3 2 1")),
+        l(Bass, 0.0, ALL, 0.26, 0.0, 0, "", Turn("0 - 0")),
+        l(Reed, 0.0, ALL, 0.18, -0.3, 1, "x.x.", Tune("1 - 2 | 3 - 5 | 4 - 2 | 1 - - | 5 - 7 | 6 - 4 | 3 - 2 | 1 - -", 8)),
+        l(Viol, 0.0, ALL, 0.16, -0.4, 2, ".xx.", Tune(SONG, 8)),
+        l(Cello, 0.0, ALL, 0.18, 0.3, 1, "..xx", Tune(REST, 8)),
+        l(Frame, 0.0, ALL, 0.18, 0.2, 0, ".xxx", Beat("X . x")),
+        l(Harp, 0.0, ALL, 0.14, 0.5, 1, "...x", Turn("0 1 2")),
+        l(Strings, 0.0, ALL, 0.10, 0.0, 1, "..xx", Pad(3)),
+    ], ..PLAIN
+};
+
 // ---- ends ---
 
 pub static FALLEN: Piece = Piece {
@@ -672,9 +874,10 @@ pub static SUNG: Piece = Piece {
 };
 
 #[cfg(test)]
-pub static EVERY: [&Piece; 35] = [
+pub static EVERY: [&Piece; 47] = [
     &TITLE, &HOME, &HOME_LATE, &CRYPT, &DROWNED, &CLOCKS, &MOTHWOOD, &KILNS, &BELOW, &SALT, &TOWER, &HUSH, &CHOIRLESS, &FERRYWIFE, &HOURWARDEN, &STAG, &BELLFOUNDER, &OTHER,
     &CHOIRMOTHER, &MAE, &SLEEPER, &MIREMAW, &FIFTH_DELVER, &STRAW_KING, &WINTER, &THROAT, &STACKS, &FAIR, &NURSE, &WORD, &KEEPER, &RINGMASTER, &HUNTED, &FALLEN, &SUNG,
+    &CRYPT_DEEP, &DROWNED_DEEP, &CLOCKS_DEEP, &WOOD_DEEP, &KILNS_DEEP, &BELOW_DEEP, &SALT_DEEP, &TOWER_DEEP, &COLD_ROOMS, &WARM_ROOMS, &NAMED, &TOGETHER,
 ];
 
 // ---- playing it ---

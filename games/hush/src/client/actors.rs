@@ -499,10 +499,20 @@ struct Wave {
 
 type Corner = (Vec3, [f32; 4]);
 
+/// Where a blow landed, for a blink.
+struct Star {
+    at: Vec3,
+    along: Vec3,
+    size: f32,
+    color: [f32; 3],
+    age: f32,
+}
+
 /// Everything small and brief, drawn as two meshes made again each frame: one of solid
 /// bits and one of light laid over the world.
 #[derive(Resource)]
 pub struct Bits {
+    stars: Vec<Star>,
     all: Vec<Bit>,
     /// What has been spilt here: where, how wide, its colour. The oldest goes first.
     stains: std::collections::VecDeque<(Vec3, f32, [f32; 3])>,
@@ -518,7 +528,7 @@ pub struct Bits {
 
 impl Default for Bits {
     fn default() -> Self {
-        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0 }
+        Self { all: Vec::new(), stains: std::collections::VecDeque::new(), waves: Vec::new(), stars: Vec::new(), light: Vec::new(), rng: Rng::new(7), trail: Vec::new(), trail_color: [1.0; 3], dust: 0.0 }
     }
 }
 
@@ -564,7 +574,7 @@ impl Bits {
             let way = self.way();
             let pace = (along * self.rng.range(0.4, 1.5) + way * 0.55 + Vec3::Y * 0.35) * self.rng.range(1.2, 4.6);
             let (color, wet, size, life, fall) = match stuff {
-                Stuff::Flesh if blood => ([self.rng.range(0.40, 0.62), 0.03, 0.04], true, self.rng.range(0.02, 0.06), 1.6, 9.5),
+                Stuff::Flesh if blood => ([self.rng.range(0.40, 0.62), 0.03, 0.04], true, self.rng.range(0.012, 0.045), 1.6, 9.5),
                 Stuff::Metal => ([1.0, self.rng.range(0.55, 0.9), 0.30], false, self.rng.range(0.012, 0.030), self.rng.range(0.15, 0.5), 7.0),
                 Stuff::Bone => ([0.50, 0.46, 0.38], false, self.rng.range(0.02, 0.07), self.rng.range(0.5, 1.3), 9.5),
                 Stuff::Stone => ([0.26, 0.25, 0.25], false, self.rng.range(0.03, 0.09), self.rng.range(0.4, 1.1), 9.5),
@@ -659,15 +669,22 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
                 if let Some((stuff, _)) = here(*at) {
                     b.spill(spot, cut, stuff, if *great { 22 } else { 11 }, blood);
                 }
+                // Bright along the edge of it, for as long as a blink.
+                for i in 0..if *great { 14 } else { 6 } {
+                    let k = b.rng.range(-1.0, 1.0);
+                    let way = b.way();
+                    let bit = Bit { at: spot + to * 0.35 + cut * k * 0.45, pace: cut * k.signum() * b.rng.range(3.0, 8.0) + way * 0.5, life: b.rng.range(0.07, 0.17), size: if *great { 0.05 } else { 0.032 } * (1.4 - i as f32 * 0.05), color: [1.0, 0.92, 0.78], ..Bit::default() };
+                    b.push(bit);
+                }
                 // A star where it landed.
-                let size = if *great { 0.75 } else { 0.42 };
+                let size = if *great { 0.95 } else { 0.55 };
                 // And whatever else it does, all over what it hit.
                 let does = play.game.as_ref().filter(|g| at.distance(g.body.at) < 4.5 && *element == Element::None).and_then(|g| g.save.arm()).map_or(*element, crate::data::gear::Thing::element);
                 for i in 0..if does == Element::None { 0 } else if *great { 26 } else { 14 } {
                     let a = i as f32 * 2.4;
                     b.touch(does, spot + Vec3::new(a.cos() * 0.28, (a * 1.7).sin() * 0.34, a.sin() * 0.28), 1.3);
                 }
-                b.push(Bit { at: spot + to * 0.5, pace: Vec3::ZERO, life: 0.08, size, color: [c[0], c[1], c[2]], ..Bit::default() });
+                b.stars.push(Star { at: spot + to * 0.45, along: cut.normalize_or(Vec3::X), size, color: c, age: 0.0 });
             }
             Fx::Wave { at, radius, element } => b.waves.push(Wave { at: v3(*at, 0.08), radius: *radius, color: rgb(*element), age: 0.0 }),
             Fx::Enter => {
@@ -732,6 +749,22 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
     }
     waves.retain(|w| w.age < 0.5);
     b.waves = waves;
+    let mut stars = std::mem::take(&mut b.stars);
+    for s in &mut stars {
+        // It goes on burning while everything else is held.
+        s.age += time.delta_secs();
+        let left = (1.0 - s.age / 0.11).max(0.0);
+        let (to, c) = ((eye.at - s.at).normalize_or(Vec3::Z), s.color);
+        let along = s.along.reject_from_normalized(to).normalize_or(eye.turn * Vec3::X);
+        let up = along.cross(to);
+        for (way, long) in [(along, 1.0), (-along, 1.0), (up, 0.38), (-up, 0.38)] {
+            let (tip, wide) = (way * s.size * long * (0.6 + 0.4 * left), way.cross(to) * s.size * 0.055 * left);
+            let (hot, cold) = ([1.0, 0.96, 0.88, left], [c[0], c[1], c[2], 0.0]);
+            b.quad([(s.at - wide, hot), (s.at + tip, cold), (s.at + tip, cold), (s.at + wide, hot)]);
+        }
+    }
+    stars.retain(|s| s.age < 0.11);
+    b.stars = stars;
     // The way a blade went.
     let c = b.trail_color;
     for p in &mut b.trail {
@@ -773,9 +806,20 @@ pub fn bits(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut bits: ResMut<Bi
             for bit in &b.all {
                 let left = 1.0 - bit.age / bit.life;
                 let half = (bit.size + bit.grow * bit.age) * left.sqrt() * 0.5;
-                let (r, u) = (right * half, up * half);
+                // What flies is drawn out along its way, and is thinner for it.
+                let way = bit.pace - (eye.turn * Vec3::Z) * bit.pace.dot(eye.turn * Vec3::Z);
+                let speed = way.length();
+                let long = if bit.grow > 0.0 || bit.fall < 1.0 && bit.life > 0.2 { 0.0 } else { (speed * 0.32).min(2.6) };
+                let (r, u) = if long > 0.15 {
+                    let u = way / speed;
+                    (u.cross(eye.turn * Vec3::Z) * half / (1.0 + long * 0.45), u * half * (1.0 + long))
+                } else {
+                    (right * half, up * half)
+                };
                 let c = [srgb_to_linear(bit.color[0]), srgb_to_linear(bit.color[1]), srgb_to_linear(bit.color[2]), 1.0];
-                for p in [-r - u, r - u, r + u, -r - u, r + u, -r + u] {
+                // Six corners, not four: a thing that small is never square.
+                let (n, m) = (u * 0.45, r);
+                for p in [-u, m - n, m + n, -u, m + n, u, -u, u, n - m, -u, n - m, -m - n] {
                     positions.push((bit.at + p).to_array());
                     colors.push(c);
                 }

@@ -9,6 +9,7 @@ crates/
 games/
   ember_atoll  content + siege director (+ dedicated server binary)
   iron_town    content + deathmatch director
+  hush         a first-person co-op roguelike; its own simulation, on oz_core, oz_input, oz_net and oz_client
 ```
 
 Dependencies only point downward: `games -> oz_client -> oz_sim -> oz_core / oz_net`.
@@ -155,3 +156,19 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   A new generator only has to fill in the `World` struct.
 * **Sounds** come from `oz_core::synth`, rendered to WAV in memory at startup.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
+
+## Drawing smoothly, at any size of screen
+
+Three parts of `oz_client` keep a game quick on a weak machine and on a very
+wide screen. HUSH uses all three; Iron Town and Ember Atoll do not yet.
+
+* **`present`**: the world is drawn to a small image, and `PresentPlugin` puts
+  it, the sheet of words over it and one inset picture on the screen in a
+  single pass, so each screen pixel is written once. `fit` works out how
+  large each pixel should be. `Picture::lay` sends only the rows of the sheet
+  that have changed.
+* **`pace`**: `Worth::watch` is told how long each frame took. When a machine
+  falls behind it lowers the level of detail, then makes the pixels larger; it
+  goes back up warily once there is time to spare.
+* **`lod`**: each mesh can carry plainer copies of itself, and is drawn with the
+  one that suits how large it is on the screen, or not at all past its reach.

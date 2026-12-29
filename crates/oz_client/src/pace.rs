@@ -1,0 +1,90 @@
+//! How much a machine can be asked to draw, found out by watching it.
+//!
+//! [`Worth::watch`] is told how long each frame took. A machine that cannot keep up is asked
+//! for less: first for less detail, and when that is not enough, for larger pixels. One that
+//! has kept up easily for a good while is asked for more, more warily each time it was wrong.
+
+use bevy::prelude::*;
+
+/// How much is worth drawing just now: nought is least and two is most.
+#[derive(Resource)]
+pub struct Worth {
+    pub level: usize,
+    slow: f32,
+    fast: f32,
+    /// AUTO makes each pixel this much larger when less detail was not enough.
+    coarse: u32,
+    /// How often AUTO has had to come down again, so that it does not go to and fro for ever.
+    sorry: f32,
+}
+impl Default for Worth {
+    fn default() -> Self {
+        Self { level: 1, coarse: 0, slow: 0.0, fast: 0.0, sorry: 1.0 }
+    }
+}
+impl Worth {
+    pub fn coarser(&self) -> u32 {
+        self.coarse
+    }
+    pub fn lights(&self) -> usize {
+        [2, 4, 6][self.level]
+    }
+    pub fn moon_shadows(&self) -> bool {
+        self.level > 0
+    }
+    /// The hand lamp's shadows are what makes a corridor frightening. They go last.
+    pub fn lamp_shadows(&self) -> bool {
+        self.level > 0
+    }
+    pub fn mist(&self) -> usize {
+        [8, 14, 22][self.level]
+    }
+
+    /// `ask` is what somebody has chosen, 0 to 2; with nothing chosen the frame decides. Says
+    /// whether anything is different.
+    pub fn watch(&mut self, ask: Option<usize>, dt: f32) -> bool {
+        let was = (self.level, self.coarse);
+        if let Some(level) = ask {
+            (self.level, self.coarse) = (level.min(2), 0);
+            return was != (self.level, self.coarse);
+        }
+        // One long frame is a door opening. Many are a machine that cannot keep up.
+        let dt = dt.min(0.1);
+        self.slow = if dt > 1.0 / 52.0 { self.slow + dt } else { (self.slow - dt * 2.0).max(0.0) };
+        self.fast = if dt < 1.0 / 56.0 { self.fast + dt } else { (self.fast - dt * 4.0).max(0.0) };
+        if self.slow > 1.5 && (self.level > 0 || self.coarse < 2) {
+            if self.level > 0 { self.level -= 1 } else { self.coarse += 1 }
+            self.sorry *= 3.0;
+            (self.slow, self.fast) = (0.0, 0.0);
+        } else if self.fast > 12.0 * self.sorry && (self.level < 2 || self.coarse > 0) {
+            if self.coarse > 0 { self.coarse -= 1 } else { self.level += 1 }
+            (self.slow, self.fast) = (0.0, 0.0);
+        }
+        was != (self.level, self.coarse)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_machine_is_asked_for_less_and_a_fast_one_for_more() {
+        let run = |w: &mut Worth, dt: f32, secs: f32| (0..(secs / dt) as u32).for_each(|_| { w.watch(None, dt); });
+        let mut w = Worth::default();
+        run(&mut w, 1.0 / 30.0, 8.0);
+        assert_eq!((w.level, w.coarser()), (0, 2));
+        let mut w = Worth::default();
+        run(&mut w, 1.0 / 60.0, 30.0);
+        assert_eq!((w.level, w.coarser()), (2, 0));
+        w.watch(Some(0), 0.016);
+        assert_eq!(w.level, 0);
+        // A door that opens now and then is not a slow machine.
+        let mut w = Worth::default();
+        for _ in 0..20 {
+            w.watch(None, 0.09);
+            run(&mut w, 1.0 / 60.0, 0.5);
+        }
+        assert!(w.level >= 1);
+    }
+}

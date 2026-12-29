@@ -15,7 +15,7 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping, prelude::*,
     render::{camera::RenderTarget, mesh::skinning::SkinnedMeshInverseBindposes, view::RenderLayers},
 };
-use oz_client::{art::Art, retro::Retro};
+use oz_client::{art::Art, present::{Picture, fit}, retro::Retro};
 use oz_input::hands::{Bind, Devices};
 use std::sync::{Arc, Mutex};
 
@@ -34,13 +34,10 @@ pub struct Figure {
 }
 
 #[derive(Component)]
-pub struct Glass;
-#[derive(Component)]
 pub struct PortraitEye;
 
 /// Whatever belongs to the figure, so that nobody else hides it or puts it in the world.
-#[derive(Component)]
-pub struct Sitter;
+pub use super::lod::Elsewhere as Sitter;
 
 type Slot = Arc<Mutex<Option<beings::Rig>>>;
 
@@ -68,20 +65,19 @@ pub fn set_up(mut commands: Commands, mut portrait: ResMut<Portrait>, mut images
     for (at, color, power) in [(Vec3::new(-1.1, 2.1, -1.7), Color::srgb(1.0, 0.76, 0.50), 620_000.0), (Vec3::new(1.5, 2.2, 1.2), Color::srgb(0.45, 0.62, 1.0), 520_000.0), (Vec3::new(0.9, 1.3, -2.3), Color::srgb(0.86, 0.86, 1.0), 330_000.0)] {
         commands.spawn((PointLight { intensity: power, color, range: 9.0, radius: 0.0, shadows_enabled: false, ..default() }, Transform::from_translation(AT + at), layer.clone()));
     }
-    commands.spawn((Glass, ImageNode::new(portrait.image.clone()), Node { position_type: PositionType::Absolute, ..default() }, GlobalZIndex(11), Visibility::Hidden));
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sit(
-    mut commands: Commands, time: Res<Time>, sheet: Res<Sheet>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, art: Res<Art>, skin: Res<Flesh>, windows: Query<&Window>, mut portrait: ResMut<Portrait>,
+    mut commands: Commands, time: Res<Time>, sheet: Res<Sheet>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, art: Res<Art>, skin: Res<Flesh>, windows: Query<&Window>, (mut portrait, mut picture): (ResMut<Portrait>, ResMut<Picture>),
     (mut meshes, mut bones, mut images): (ResMut<Assets<Mesh>>, ResMut<Assets<SkinnedMeshInverseBindposes>>, ResMut<Assets<Image>>),
-    mut glass: Query<(&mut Node, &mut Visibility), With<Glass>>, mut eye: Query<(&mut Camera, &mut Transform, &mut Retro), (With<PortraitEye>, Without<WorldEye>)>, world: Query<&Retro, (With<WorldEye>, Without<PortraitEye>)>, mut at: Query<&mut Transform, Without<PortraitEye>>,
+    mut eye: Query<(&mut Camera, &mut Transform, &mut Retro), (With<PortraitEye>, Without<WorldEye>)>, world: Query<&Retro, (With<WorldEye>, Without<PortraitEye>)>, mut at: Query<&mut Transform, Without<PortraitEye>>,
 ) {
     let p = &mut *portrait;
-    let (Ok((mut node, mut seen)), Ok((mut camera, mut place, mut retro)), Ok(window)) = (glass.single_mut(), eye.single_mut(), windows.single()) else { return };
+    let (Ok((mut camera, mut place, mut retro)), Ok(window)) = (eye.single_mut(), windows.single()) else { return };
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
     let Some(figure) = sheet.figure.clone().filter(|_| play.black <= 0.5) else {
-        seen.set_if_neq(Visibility::Hidden);
+        picture.inset = None;
         camera.is_active = false;
         p.idle += dt;
         if p.idle > 20.0 && let Some((_, doll)) = p.doll.take() {
@@ -125,14 +121,9 @@ pub fn sit(
 
     // Where it is on the glass, in whole pixels of the world's own size.
     let size = sheet.size.max(1);
-    let scale = window.scale_factor();
-    let [x, y, w, h] = figure.at.map(|n| (n * size) as f32 / scale);
-    let want = Node { position_type: PositionType::Absolute, left: Val::Px(x), top: Val::Px(y), width: Val::Px(w), height: Val::Px(h), ..default() };
-    node.set_if_neq(want);
-    seen.set_if_neq(if p.doll.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+    picture.inset = p.doll.as_ref().map(|_| (p.image.clone(), figure.at.map(|n| n * size)));
     camera.is_active = true;
-    let tall = window.physical_height().max(1);
-    let each = (tall as f32 / if o.rows() == 0 { tall } else { o.rows().min(tall) } as f32).round().max(1.0);
+    let each = fit(window.physical_size(), o.rows(), 0).0 as f32;
     let pixels = UVec2::new(((figure.at[2] * size) as f32 / each).ceil() as u32, ((figure.at[3] * size) as f32 / each).ceil() as u32).max(UVec2::splat(8));
     if images.get(&p.image).is_some_and(|i| i.size() != pixels) && let Some(image) = images.get_mut(&p.image) {
         image.resize(bevy::render::render_resource::Extent3d { width: pixels.x, height: pixels.y, depth_or_array_layers: 1 });

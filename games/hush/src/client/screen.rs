@@ -18,18 +18,15 @@ use crate::{
         party::LIFT,
     },
 };
-use bevy::{
-    asset::RenderAssetUsages,
-    image::ImageSampler,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-};
+use bevy::prelude::*;
+use oz_client::present::Picture;
 use oz_input::hands::Devices;
 
 #[derive(Resource, Default)]
 pub struct Sheet {
     c: Canvas,
-    image: Handle<Image>,
+    /// A page lies over nearly all of the world.
+    pub covers: bool,
     pub size: i32,
     /// What can be pointed at: where, and which it is.
     pub spots: Vec<([i32; 4], usize)>,
@@ -69,18 +66,6 @@ struct Number {
     side: f32,
 }
 
-#[derive(Component)]
-pub struct Paper;
-
-pub fn set_up(mut commands: Commands, mut sheet: ResMut<Sheet>, mut images: ResMut<Assets<Image>>, target: Res<super::eye::Target>) {
-    let mut image = Image::new_fill(Extent3d { width: 640, height: 360, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-    image.sampler = ImageSampler::nearest();
-    sheet.image = images.add(image);
-    commands.spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::None, ..default() }, Msaa::Off));
-    let full = || Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
-    commands.spawn((ImageNode::new(target.0.clone()), full(), GlobalZIndex(-10)));
-    commands.spawn((Paper, ImageNode::new(sheet.image.clone()), full(), GlobalZIndex(10)));
-}
 
 fn tone(t: Tone) -> Ink {
     match t {
@@ -95,7 +80,7 @@ fn tone(t: Tone) -> Ink {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, eye: Res<Eye>, mut sheet: ResMut<Sheet>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>) {
+pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, eye: Res<Eye>, mut sheet: ResMut<Sheet>, windows: Query<&Window>, mut picture: ResMut<Picture>) {
     let Ok(window) = windows.single() else { return };
     let (w, h) = (window.physical_width().max(16) as i32, window.physical_height().max(16) as i32);
     let size = ((h as f32 / [450.0, 360.0, 300.0, 240.0][o.n(Set::Words) as usize]).round() as i32).max(1);
@@ -105,6 +90,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     s.spots.clear();
     s.tabs.clear();
     s.figure = None;
+    s.covers = false;
     s.own = play.game.as_ref().map(|g| super::beings::Outfit::of(&g.save, g.me)).or_else(|| play.front.figure().as_ref().map(super::portrait::of));
     let dt = time.delta_secs();
     hear(s, &play, dt);
@@ -139,17 +125,8 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
         let (cw, ch) = (s.c.w, s.c.h);
         s.c.rect(0, 0, cw, ch, fade(BLACK, play.black));
     }
-    // Most frames nothing on it has moved, and then there is nothing to send.
-    if images.get(&s.image).is_some_and(|i| i.data.as_ref() == Some(&s.c.data) && i.width() == s.c.w as u32) {
-        return;
-    }
-    if let Some(image) = images.get_mut(&s.image) {
-        let size = Extent3d { width: s.c.w as u32, height: s.c.h as u32, depth_or_array_layers: 1 };
-        if image.texture_descriptor.size != size {
-            image.resize(size);
-        }
-        image.data = Some(s.c.data.clone());
-    }
+    picture.sheet_each = size.max(1) as u32;
+    picture.lay(s.c.w.max(1) as u32, &s.c.data);
 }
 
 /// The page, with the buttons called what they are.
@@ -728,6 +705,7 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
         Shape::Speech => speech(s, v),
         Shape::Tree => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.90));
+            s.covers = true;
             head(s, v);
             tree(s, v, now);
         }

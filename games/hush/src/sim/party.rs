@@ -269,9 +269,9 @@ impl Game {
         self.around(self.body.at, self.body.yaw, id)
     }
     pub(super) fn around(&self, at: Vec2, yaw: f32, id: u8) -> Vec2 {
-        let turn = [0.0, 1.57, -1.57, 3.14][usize::from(id) % 4];
+        let turn = [0.0, 1.57, -1.57, std::f32::consts::PI][usize::from(id) % 4];
         // Any side of them will do that is really clear of the walls, and that one could walk to.
-        let sides = [0.0, 0.8, -0.8, 1.57, -1.57, 2.4, -2.4, 3.14];
+        let sides = [0.0, 0.8, -0.8, 1.57, -1.57, 2.4, -2.4, std::f32::consts::PI];
         let spots = sides.iter().flat_map(|more| [1.5f32, 1.0].map(|far| at + ahead(yaw + turn + more) * far));
         let taken = |to: Vec2| self.floor.props.iter().any(|p| p.prop.bulk(p.used).is_some_and(|w| p.at.distance(to) < w + super::hero::WIDE));
         spots.map(|to| (to, self.floor.slide(to, super::hero::WIDE + 0.15, false))).find(|(to, slid)| to.distance(*slid) < 0.02 && !taken(*slid) && self.floor.clear(at, *to, 0.3)).map_or(at, |(to, _)| to)

@@ -889,6 +889,10 @@ impl Game {
         self.foes[i].life = 0.0;
         self.foes[i].state = State::Dead { t: 0.0 };
         self.foes[i].pace = Vec2::ZERO;
+        // The last of a fight goes down slowly, and one has time to see it.
+        if self.alone() && !kind.is_lord() && kind != Kind::Straw && (finished || self.foes[i].great) && !self.foes.iter().any(|f| f.alive() && f.awake() && !f.tame && f.at.distance(at) < 16.0) {
+            self.crawl = self.crawl.max(if self.foes[i].great { 0.7 } else { 0.35 });
+        }
         self.hitstop = self.hitstop.max(if kind.is_lord() { 0.3 } else if finished { 0.13 } else { 0.08 });
         self.sound_at(if kind.is_lord() { Snd::LordDie } else { Snd::Kill }, at);
         let high = self.foes[i].tall() * 0.6;

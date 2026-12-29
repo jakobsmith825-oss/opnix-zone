@@ -43,6 +43,7 @@ fn veteran(floor: u16) -> Save {
     let shield = save.gain(What::Worn(Slot::Shield), 1, Vec::new(), None);
     save.wear(shield);
     save.uses = vec![4, 2, 1, 3, 1, 2, 1, 1];
+    save.uses.resize(crate::data::gear::Use::ALL.len(), 1);
     save.spells = crate::data::magic::Spell::all().take(14).collect();
     save.tablets = vec![(0, 0), (0, 1), (1, 0)];
     save
@@ -340,7 +341,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             if let Some(i) = g.foes.iter().position(|f| f.kind.is_lord()) {
                 let at = g.foes[i].at;
                 let gap = 7.0;
-                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927)).find(|w| g.floor.clear(at, at + *w * gap, 0.6)).unwrap_or(Vec2::Y);
+                let way = (0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8)).find(|w| g.floor.clear(at, at + *w * gap, 0.6)).unwrap_or(Vec2::Y);
                 g.body.at = at + way * gap;
                 g.body.yaw = toward(-way);
                 g.foes[i].wake();
@@ -355,7 +356,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             }
             if let Some(i) = g.floor.find(want) {
                 let p = g.floor.props[i];
-                let way = std::iter::once(ahead(p.yaw)).chain((0..16).map(|i| Vec2::from_angle(i as f32 * 0.3927))).find(|w| g.floor.clear(p.at, p.at + *w * 1.7, 0.4)).unwrap_or(Vec2::Y);
+                let way = std::iter::once(ahead(p.yaw)).chain((0..16).map(|i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_8))).find(|w| g.floor.clear(p.at, p.at + *w * 1.7, 0.4)).unwrap_or(Vec2::Y);
                 (g.body.at, g.body.yaw) = (p.at + way * 1.7, toward(-way));
                 g.foes.retain(|f| f.at.distance(p.at) > 14.0);
                 if what == "CANDLE" {
@@ -397,7 +398,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             }
             // The most open place there is, with something in it if asked.
             let kind = Kind::all().find(|k| k.facts().name.replace(' ', "") == what);
-            if let Some(kind) = kind.or_else(|| (name != "look" && name != "walk").then_some(g.foes[0].kind)) {
+            if let Some(kind) = kind.or_else(|| (!matches!(name, "look" | "walk" | "eyes")).then_some(g.foes[0].kind)) {
                 place(g);
                 let (best, yaw) = (g.body.at, g.body.yaw);
                 let level = g.level();

@@ -643,8 +643,9 @@ impl Game {
             self.save.met.push(who);
         }
         // Whatever they were waiting to hear comes first.
-        let waiting: Vec<Quest> = self.save.errands.iter().filter(|e| !e.done).map(|e| e.quest).filter(|q| self.save.step_of(*q).is_some_and(|s| s.goal == Goal::Talk(who))).collect();
-        for quest in waiting {
+        // One at a time; the next is for the next time they talk.
+        let waiting: Option<Quest> = self.save.errands.iter().filter(|e| !e.done).map(|e| e.quest).find(|q| self.save.step_of(*q).is_some_and(|s| s.goal == Goal::Talk(who)));
+        if let Some(quest) = waiting {
             if quest == Quest::Stair {
                 let first = self.save.errand(quest).is_some_and(|e| e.step < 5);
                 self.advance(quest);

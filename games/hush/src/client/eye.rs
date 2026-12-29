@@ -296,7 +296,7 @@ pub fn stepped(play: Res<Play>, mut eye: ResMut<Eye>) {
 pub fn see(
     time: Res<Time>, play: Res<Play>, o: Res<Options>, mut eye: ResMut<Eye>, mut bits: ResMut<Bits>, mut ambient: ResMut<AmbientLight>, mut moon: Query<&mut DirectionalLight, With<Moon>>,
     mut camera: Query<(&mut Transform, &mut Projection, &mut DistanceFog, &mut Retro), With<WorldEye>>,
-    mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
+    dread: Res<super::watchers::Dread>, mut lamp: Query<&mut PointLight, (With<HandLamp>, Without<Glimmer>)>, mut glimmer: Query<&mut PointLight, (With<Glimmer>, Without<HandLamp>)>,
     mut hands: Query<&mut Visibility, With<Hands>>, mut sky: Query<&mut Camera, With<WorldEye>>, worth: Res<super::lod::Worth>,
     mut right: Query<&mut Transform, (With<Right>, Without<WorldEye>, Without<Left>)>, mut left: Query<&mut Transform, (With<Left>, Without<WorldEye>, Without<Right>)>,
 ) {
@@ -475,9 +475,10 @@ pub fn see(
     let flick = 0.95 + 0.05 * n(7.0) + 0.03 * n(17.0) - eye.gloom * (0.15 + 0.3 * n(23.0).max(0.0));
     let low = (game.save.oil * 6.0).min(1.0) * 0.6 + 0.4;
     // Right against a wall there is not much for it to do.
-    let gap = (1..10).map(|i| i as f32 * 0.3).find(|k| !floor.tile_at(at + ahead(eye.yaw) * *k).sees()).unwrap_or(3.0);
+    let gap = (1..28).map(|i| i as f32 * 0.1).find(|k| !floor.tile_at(at + ahead(eye.yaw) * *k).sees()).unwrap_or(2.8);
     eye.gap += (gap - eye.gap) * (1.0 - (-8.0 * dt).exp());
-    let near_wall = (eye.gap / 2.7).clamp(0.12, 1.0).powf(1.5);
+    // As the square of how near it is, which is how much brighter it makes it.
+    let near_wall = (eye.gap / 2.7).clamp(0.11, 1.0).powi(2) * (1.0 - dread.dip * 0.93);
     if let Ok(mut l) = lamp.single_mut() {
         l.color = Color::srgb(1.0, 0.86, 0.70);
         l.color = if lit { l.color } else { Color::srgb(0.62, 0.74, 1.0) };
@@ -710,13 +711,21 @@ pub fn take_up(mut commands: Commands, play: Res<Play>, art: Res<Art>, mut meshe
 }
 
 /// The picture is as many pixels as the options say, and the window stretches them.
-pub fn resize(o: Res<Options>, target: Res<Target>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>) {
+pub fn resize(o: Res<Options>, target: Res<Target>, worth: Res<super::lod::Worth>, sheet: Res<super::screen::Sheet>, windows: Query<&Window>, mut images: ResMut<Assets<Image>>, mut world: Query<&mut Camera, With<WorldEye>>, mut picture: ResMut<oz_client::present::Picture>, mut turn: Local<u32>) {
     let Ok(window) = windows.single() else { return };
-    let (w, h) = (window.physical_width().max(16), window.physical_height().max(16));
-    let rows = if o.rows() == 0 { h } else { o.rows().min(h) };
-    // Every pixel of it covers the same whole number of the window's.
-    let each = ((h as f32 / rows as f32).round() as u32).max(1);
-    let size = UVec2::new(w.div_ceil(each), h.div_ceil(each));
+    // Under a page there is next to nothing of the world to see, and it is drawn seldom.
+    *turn = turn.wrapping_add(1);
+    if let Ok(mut camera) = world.single_mut() {
+        let active = !sheet.covers || *turn % 5 == 0;
+        if camera.is_active != active {
+            camera.is_active = active;
+        }
+    }
+    let (each, size) = oz_client::present::fit(window.physical_size().max(UVec2::splat(16)), o.rows(), worth.coarser());
+    picture.each = each;
+    if picture.world != target.0 {
+        picture.world = target.0.clone();
+    }
     if images.get(&target.0).is_some_and(|i| i.size() != size) && let Some(image) = images.get_mut(&target.0) {
         image.resize(bevy::render::render_resource::Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
     }

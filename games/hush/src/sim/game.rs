@@ -442,7 +442,7 @@ impl Game {
     }
 
     fn add_beside(&mut self, kind: Kind, at: Vec2, level: f32) {
-        let beside = at + Vec2::from_angle(self.rng.range(0.0, 6.28)) * 1.4;
+        let beside = at + Vec2::from_angle(self.rng.range(0.0, std::f32::consts::TAU)) * 1.4;
         let beside = if self.floor.clear(at, beside, 0.4) { beside } else { at + Vec2::new(0.3, 0.2) };
         self.add_foe(kind, beside, level);
     }
