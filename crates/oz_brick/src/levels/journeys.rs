@@ -247,7 +247,7 @@ pub(super) fn make() -> Vec<Level> {
             .planks(10, 10.0, [OAK, WALNUT]).coins(&[[16.0, 2.0, 0.0]]).road(24.0).gap(8.0).road(26.0).gap(9.0).coins(&[[4.5, 3.0, 0.0]]).road(36.0).check()
             .bumps(6, 1.2, 6.5, G::Wood, WALNUT).of(G::Stone, STONE).rocks(38.0, 1.2, G::Stone, 0x86806f).coins(&[[20.0, 3.4, 0.0]]).slope(24.0, 6.0, G::Wood, OAK).road(18.0).check()
             .of(G::Wood, PINE).windy(40.0, 11.0).gap(8.0).up(-2.0).road(36.0).rollers(4, 1.6).coins(&[[14.0, 3.0, 0.0]]).road(30.0).planks(10, 8.0, [OAK, PINE]).road(24.0).check()
-            .stairs(4, 1.0, 10.0).hammer(4.0, STONE).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).up(-3.0).road(36.0).rocks(30.0, 1.0, G::Stone, STONE).coins(&[[16.0, 3.0, 0.0]]).road(10.0).gap(8.0).flag(19, 50.0),
+            .stairs(4, 1.0, 10.0).hammer(4.0, STONE).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).up(-3.0).road(36.0).rocks(30.0, 1.0, G::Stone, STONE).coins(&[[16.0, 3.0, 0.0]]).road(10.0).gap(8.0).flag(30, 50.0),
         Trip::new("The Grand Tour", P::Bedroom, "Where it all began, and then every room there is. Bring sandwiches.", "By now you know everything there is to know. Use all of it.", G::Wood, OAK)
             .gap(6.0).road(34.0).stairs(3, 1.1, 10.0).coins(&[[15.0, 2.0, 8.0]]).road(10.0).gap(8.0).road(36.0).check()
             .slope(26.0, -3.3, G::Paper, RED).bumps(5, 1.0, 7.0, G::Plastic, BLUE).coins(&[[17.0, 3.4, 0.0]]).road(12.0).into(P::Kitchen).of(G::Tile, WHITE).paved(36.0, G::Slippery, ICE).belt(26.0, -7.0).road(16.0).gap(8.0).coins(&[[4.0, 3.0, 0.0]]).road(30.0).check()
