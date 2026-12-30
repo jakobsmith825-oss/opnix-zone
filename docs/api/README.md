@@ -131,6 +131,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::war::machines`](oz_client.md#oz_clientwarmachines): What vehicles and mounted guns look like, piece by piece.
 * [`oz_client::war::menu`](oz_client.md#oz_clientwarmenu): The field menu: put works up, buy kit, and the battle map with everywhere you can deploy. It opens on its key in play, and on the map by itself while you are down.
 * [`oz_client::war::models`](oz_client.md#oz_clientwarmodels): What field works look like (vehicles and guns are in `machines`).
+* [`oz_client::woods`](oz_client.md#oz_clientwoods): Woods and undergrowth: tens of thousands of trees, and grass, ferns and crops wherever somebody is.
 * [`oz_client::wreck`](oz_client.md#oz_clientwreck): Robots coming apart.
 * [`oz_client::zombies_hud`](oz_client.md#oz_clientzombies_hud): Horde mode on screen: the husks' shambling rigs, the map's furniture (chalk wall buys, perk machines, the salvage crate, the reforge, the generator, arc grates, relay beacons, doors and boards), power-ups, and the HUD - the round in the corner, everyone's points with +10 popups, perk badges, what Use would do here, and the down / revive bars.
 
@@ -169,8 +170,11 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::ttf`](oz_core.md#oz_corettf): Writes TrueType fonts, so a game can draw its own lettering in code.
 * [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
+* [`oz_core::worldgen::cover`](oz_core.md#oz_coreworldgencover): What lies on the ground: turf, sand, bare rock, fallen leaves. Every corner of the ground has a share of each, and what is drawn goes from one to the next by degrees, the grass thinning out into the sand and the rock coming up through both.
 * [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 * [`oz_core::worldgen::battlefield::coast`](oz_core.md#oz_coreworldgenbattlefieldcoast): The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
+* [`oz_core::worldgen::battlefield::picture`](oz_core.md#oz_coreworldgenbattlefieldpicture): A battlefield from straight above, for the lobby and for telling the maps apart: drawn from the lie of the land alone, without building anything.
+* [`oz_core::worldgen::battlefield::theatre`](oz_core.md#oz_coreworldgenbattlefieldtheatre): The great battlefields: islands four kilometres across, no two alike.
 
 ## [`oz_engine`](oz_engine.md)
 
@@ -257,6 +261,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 `oz_sim` - the authoritative, headless game simulation.
 
+* [`oz_sim::around`](oz_sim.md#oz_simaround): What stands near a place: things of a map sorted into squares, so that on a map with thousands of doors, cars and crates nobody has to look at all of them.
 * [`oz_sim::bots`](oz_sim.md#oz_simbots): AI-controlled players.
 * [`oz_sim::breakables`](oz_sim.md#oz_simbreakables): The parts of a map that change as you play: doors, glass and street clutter.
 * [`oz_sim::breakables::door`](oz_sim.md#oz_simbreakablesdoor): 
@@ -311,6 +316,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::war`](oz_sim.md#oz_simwar): Battlefield: supplies, field works, garrisons and vehicles, on top of the five wide points of [`crate::objective`].
 * [`oz_sim::war::air`](oz_sim.md#oz_simwarair): Flying: helicopters and the jump jet.
 * [`oz_sim::war::crew`](oz_sim.md#oz_simwarcrew): Bots in a battle: at the wheel, on the guns, putting up works, and going after armour.
+* [`oz_sim::war::parking`](oz_sim.md#oz_simwarparking): Where vehicles stand at the start of a match, in every mode: the motor pools and posts of a battlefield, the places marked in Forge, and those a custom game asks for by the bases.
 * [`oz_sim::war::vehicle`](oz_sim.md#oz_simwarvehicle): Vehicles: jeeps, tanks and troop carriers, and the guns that never move.
 * [`oz_sim::war::deploy`](oz_sim.md#oz_simwardeploy): Deployment choices.
 * [`oz_sim::weapons`](oz_sim.md#oz_simweapons): Data-driven weapon firing for every player the authority knows about: humans, remote clients and bots alike.

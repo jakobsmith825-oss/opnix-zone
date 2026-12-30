@@ -1408,7 +1408,7 @@ pub fn find(
     cam: Res<crate::killcam::KillCam>,
     map: Res<Map>,
     statics: Res<Statics>,
-    solids: Query<(&Transform, &oz_sim::combat::Solid)>,
+    solids: oz_sim::around::Solids,
 )
 ```
 
@@ -2337,6 +2337,8 @@ pub struct Settings {
     pub minimap_zoom: u8,
     pub minimap_heading: bool,
     pub reduced_debris: bool,
+    /// How much grows underfoot on the battlefields: 0 (nothing) to [`Settings::UNDERGROWTH`]'s last.
+    pub undergrowth: u8,
     pub crosshair: u8,
     pub callsign: String,
     pub last_address: String,
@@ -2357,6 +2359,7 @@ pub struct Settings {
 * `pub fn load() -> Self`
 * `pub fn save(&self)`
 * `pub const RELOAD_MODES: [(ReloadMode, &'static str, &'static str); 3]`
+* `pub const UNDERGROWTH: [&'static str; 3]` - What [`Settings::undergrowth`] is called, least first.
 * `pub const GRAPHICS: [(&'static str, Graphics); 3]` - The graphics presets, cheapest first.
 * `pub fn graphics(&self) -> Option<usize>` - The preset these settings amount to, if any.
 * `pub fn set_graphics(&mut self, preset: usize)`
@@ -2622,6 +2625,7 @@ Horde atmosphere: the things that make the dark feel occupied without getting in
 * **Ground mist**: big, faint, slow particles breathed out low over open ground around you,
   fading in and out so nothing ever pops. Never thick enough to block aim.
 * **Motes**: embers rising off the foundry, spores in the fen, dust over the dunes,
+  leaves and snow coming down,
   floating through the light round the camera.
 * **Distant sounds**: every so often, far off in the dark, a husk moans, metal creaks or
   something heavy drops. Quiet, spaced out, and never on top of you.
@@ -2633,10 +2637,36 @@ pub struct DreadPlugin;
 ```
 
 ```rust
-pub fn air(layout: Layout) -> (Vec3, f32, Paint, bool)
+pub enum Drift {
+    /// Up, as sparks do.
+    Rise,
+    /// Nowhere in particular, as dust does.
+    Hang,
+    /// Down, out of the sky only: snow, leaves. How fast, in metres a second.
+    Fall { speed: f32 },
+}
 ```
 
-What each horde map's air carries: (mist tint, mist strength, mote paint, motes rise?).
+Which way the motes in the air go.
+
+```rust
+pub struct Air {
+    pub mist: Vec3,
+    pub mist_strength: f32,
+    pub mote: Paint,
+    /// How long and wide the largest is, and how thick, in metres.
+    pub mote_size: Vec2,
+    pub drift: Drift,
+}
+```
+
+What a horde map's air carries.
+
+```rust
+pub fn air(layout: Layout) -> Air
+```
+
+What each horde map's air carries.
 
 
 ## `oz_client::statics`
@@ -2645,10 +2675,12 @@ The static world as drawn: thousands of small pieces merged into meshes the GPU 
 skip. What is behind you, too far away to cover a pixel, or buried inside a wall costs
 nothing.
 
-Three savings, none of them visible:
+Four savings, none of them visible:
 - pieces are merged per [`TILE`] rather than all together, so frustum culling works;
 - pieces are sorted by how thick they are ([`Tier`]), and a tile of thin ones (grass,
   cables, trims) is hidden once it is narrower than a pixel. Zooming in brings it back;
+- on the great battlefields, tiles of thin pieces are only built when somebody comes near
+  ([`Stored`]): all of them at once would fill a graphics card;
 - the faces of a block that lie inside another block or under the ground are never built.
 
 ```rust
@@ -2683,13 +2715,19 @@ Collects the pieces of the static world, then spawns them.
 * `pub fn paving(&mut self, triangle: [Vec3; 3], paint: Paint)` - Road and painted ground: flat, so its thickness is its narrow side.
 * `pub fn blade(&mut self, foot: Vec3, lean: Quat, height: f32, paint: Paint)` - A blade of grass: three narrow sides leaning to a point. Blades come in tufts, which are seen from further than one blade would be.
 * `pub fn blocks(&mut self, map: &Map, drawn: &[Part])` - Every block of the map (as `drawn`: see `World::drawn_blocks`), minus the faces nobody can see.
-* `pub fn spawn<M: Material>(self, art: &Art, commands: &mut Commands, meshes: &mut Assets<Mesh>, lit: &Handle<M>, unlit: &Handle<StandardMaterial>)`
+* `pub fn spawn<M: Material>(self, art: &Art, commands: &mut Commands, meshes: &mut Assets<Mesh>, lit: &Handle<M>, unlit: &Handle<StandardMaterial>, vast: bool)`
 
 ```rust
 pub struct Detail { /* private fields */ }
 ```
 
 A tile of thin pieces, drawn only while it is close enough to make out.
+
+```rust
+pub struct Stored(Vec<Piece>);
+```
+
+The pieces of a tile that is built when it comes into view and let go when it is well out of it.
 
 ```rust
 pub struct StaticsPlugin;
@@ -2801,12 +2839,6 @@ pub fn surface_uv(paint: Paint) -> [f32; 2]
 ```
 
 UV that selects `paint`'s surface for a vertex (see the module docs).
-
-```rust
-pub fn ground_uv(layout: oz_core::worldgen::Layout) -> [f32; 2]
-```
-
-UV for a terrain vertex: rippled sand in the desert, earth everywhere else.
 
 ```rust
 pub struct SurfacesPlugin;
@@ -3078,6 +3110,7 @@ pub enum Setting {
     MinimapZoom,
     MinimapHeading,
     ReducedDebris,
+    Undergrowth,
     Crosshair,
 }
 ```
@@ -3899,6 +3932,7 @@ pub fn follow_map(
     mut looks: ResMut<Looks>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut drawn: ResMut<Drawn>,
+    (surfaces, mut garage): (Res<crate::surfaces::Surfaces>, ResMut<crate::war::Garage>),
     lamps: Query<Entity, With<BuiltLamp>>,
     mut lit: Local<Vec<ForgeObject>>,
     mut shown: Query<&mut Visibility, With<Placed>>,
@@ -4594,6 +4628,57 @@ pub fn work(kind: WorkKind, team: u8) -> BlockModel
 ```
 
 A finished work, facing -Z, standing on the origin.
+
+
+## `oz_client::woods`
+
+Woods and undergrowth: tens of thousands of trees, and grass, ferns and crops wherever
+somebody is.
+
+- **Trees** stand in tiles. A tile is drawn as a handful of plain shapes, a tree to each, until
+  you come near; then its trees are built whole, and its bushes (see [`crate::bushes`]) with
+  them. So a forest to the horizon costs a few thousand triangles.
+- **Undergrowth** ([`oz_core::worldgen::World::undergrowth`]) is not kept anywhere: the tiles
+  round the camera are grown on threads of their own and let go when it has moved on. A
+  quarter of it, the biggest, is seen from further off than the rest.
+
+```rust
+pub struct Wood { /* private fields */ }
+```
+
+A tile of trees: what stands in it, and what is drawn of it now.
+
+```rust
+pub struct Nursery {
+    /// The model of a tree in the leaves of this map.
+    pub model: fn(&Prop, oz_core::worldgen::Layout) -> BlockModel,
+    /// Shared shapes of bush, nearest first.
+    pub bushes: Arc<Vec<crate::lod::Lod>>,
+}
+```
+
+How a prop looks, and how a bush is planted: both `scene`'s own business.
+
+```rust
+pub fn grows(kind: PropKind) -> bool
+```
+
+Is it a tree, or a bush in a wood?
+
+```rust
+pub fn plant(
+    commands: &mut Commands,
+    art: &Art,
+    meshes: &mut Assets<Mesh>,
+    map: &oz_core::worldgen::World,
+)
+```
+
+Sorts what grows on a big map into tiles and draws the plain version of each.
+
+```rust
+pub struct WoodsPlugin;
+```
 
 
 ## `oz_client::wreck`

@@ -93,6 +93,7 @@ pub mod forge;
 pub mod view;
 pub mod war;
 mod weapon_upgrades;
+pub mod woods;
 pub mod wreck;
 pub mod zombies_hud;
 
@@ -167,7 +168,7 @@ impl Plugin for ClientPlugin {
             tactical::TacticalPlugin,
         ));
         app.add_plugins((devshots::DevShotsPlugin, debuglog::DebugLogPlugin, frametime::FrameTimePlugin));
-        app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
+        app.add_plugins((killcam::KillCamPlugin, bushes::BushesPlugin, woods::WoodsPlugin, career::CareerPlugin, qol::QolPlugin, naming::NamingPlugin, objectives::ObjectivesPlugin, punch::PunchPlugin));
         app.add_plugins((dizzy::DizzyPlugin, help::HelpPlugin, war::WarPlugin, forge::ForgePlugin, custom_ui::CustomUiPlugin, share_ui::ShareUiPlugin, custom_hud::CustomHudPlugin));
         #[cfg(feature = "audio")]
         app.add_plugins((audio::AudioFxPlugin, announcer::AnnouncerPlugin));
