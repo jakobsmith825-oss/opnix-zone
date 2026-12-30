@@ -843,7 +843,7 @@ impl Heart {
         lua.load("function wait(seconds) return coroutine.yield(seconds or 0) end").set_name("=wait").exec()?;
         // So much of a step of 1/60 second long work may take.
         const SHARE: Duration = Duration::from_millis(7);
-        let c = Rc::downgrade(&cx);
+        let c = Rc::downgrade(cx);
         let tired = lua.create_function(move |_, ()| Ok(c.upgrade().and_then(|c| c.until.get()).is_none_or(|end| end.saturating_duration_since(Instant::now()) + SHARE < PATIENCE)))?;
         lua.load("local tired = ... function breathe() if tired() then coroutine.yield(0) end end").set_name("=wait").call::<()>(tired)?;
         let open = lua.create_function(|lua, (title, words, items): (String, String, String)| {

@@ -891,3 +891,15 @@ fn the_ground_gives_way_where_it_is_dug_and_holds_where_it_is_laid() {
     assert_eq!(e.said(), vec![]);
     assert_eq!(var(&e, "Own", "out").trim(), "4 3 4");
 }
+
+#[test]
+fn long_work_takes_as_many_steps_as_it_needs() {
+    let mut e = scripted("function start() local n = 0 for i = 1, 60 do for k = 1, 400000 do n += k end breathe() end steps = world.time() * 60 done = true end");
+    let began = std::time::Instant::now();
+    while var(&e, "Own", "done") != "true" && began.elapsed().as_secs() < 30 {
+        e.step();
+    }
+    assert_eq!(e.said(), vec![], "it is not stopped for being long");
+    assert_eq!(var(&e, "Own", "done"), "true");
+    assert!(var(&e, "Own", "steps").parse::<f32>().unwrap() > 5.0, "and not all of it is in one step");
+}
