@@ -16,6 +16,9 @@ cargo run --release -p coldstart
   keep them. Carried home to the great fire they make the days lighter and everybody by it
   stronger, for good: ten steps, and the last one is morning. A piece shows from afar, and you
   can carry three.
+* **Somebody called Marrow** walked out last winter to find the sun, and talks to you over the radio
+  while you follow: seven chapters, each with a place to arrive at, a piece of the sun at the end of
+  it and a leaf in your journal (**PAGES**, THE ROAD). It has an end, and somebody new by the fire.
 * **Days and curfews.** By day you loot. When the siren goes there is a minute to find four walls:
   board the windows, put out the lamps, keep low. Behind the boards there is a bench, a stove,
   a guitar and a lot to mend. Some nights are not like the others: a red one, fog, falling
@@ -26,6 +29,8 @@ cargo run --release -p coldstart
   hint. The nesting doll has two more in it. The janitor gets up again unless it was steel or the
   head. Wallflowers come only while nobody looks; others only while you do. Shoot the gasman while
   he stands among his friends.
+* **Nobody appears out of nothing.** They are there before you look, or they claw their way out of the
+  ground, come down out of the dark or jump out of something, and have to finish that before they can touch you.
 * **Keep at it and you run hot:** close kills, clean shots and parries fill the bar, and for some
   seconds you hit harder, reload faster and run faster. Whoever stands back stays cold.
 * **The Pit**, a street away from Kindling: ring the bell, and they come out of the gates round
@@ -74,7 +79,7 @@ taking down what you put up, leaving and coming back, and enemies without an end
 | Folder | What is in it |
 |--------|---------------|
 | `src/data` | Everything the game knows: guns, blades, creatures, skills, encounters, nights, words. `foes.rs` has every creature with its habits and attacks, `bodies.rs` and `costumes.rs` what they look like. |
-| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `trade.rs` the table between two, `pastime.rs` and `ball.rs` what is played, `fairground.rs` where. |
+| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `arrive.rs` how somebody gets here without popping up in front of anybody, `story.rs` the way after Marrow (its words are in `data/lore.rs`), `trade.rs` the table between two, `pastime.rs` and `ball.rs` what is played, `fairground.rs` where. |
 | `src/sound` | What each sound is made of, and the music. |
 | `src/client` | Pictures, hands and pages. It asks the rules and never decides. `signs.rs` is the one list that the map, the little map, the compass and the marks in the world are all drawn from; `pastimes.rs` draws what is played and how people wave; `chart.rs` draws the land itself, on a thread of its own. |
 | `src/net.rs` | Friends: a door with a code, and what is said through it. |
@@ -83,8 +88,13 @@ For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up 
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
 time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
-`play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel). `OPNIX_FRAMES=60,90,120` takes several,
+`play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel;
+`tale:x,z,yaw,pitch,n` a scene of the long story). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.
+
+Whatever puts somebody or something into the world goes through `Game::comes_in` or `comes_by`, never
+straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything
+comes to be where somebody can see it. `tests/tale.rs` plays the long story from the first call to the last.
 
 The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
 (`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard

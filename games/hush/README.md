@@ -32,7 +32,7 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 | `guide` | The guide book, laid out from the game's own tables. Its README says how to print it. |
 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
-picture and closes (`src/client/dev.rs` lists the scenes; `lord:3` is a guardian getting up,
+picture and closes (`src/client/dev.rs` lists the scenes; `sent:7` is somebody climbing out of the floor, `lord:3` is a guardian getting up,
 `lord:3:RAIN` one of its feats, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
 
 ### Guardian models
