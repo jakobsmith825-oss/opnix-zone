@@ -409,12 +409,20 @@ impl Game {
         }
     }
 
+    /// Where a line meets one of them, as it was last seen; or as the rules have it, if nobody looked.
+    fn met(&self, f: &Foe, from: Vec3, dir: Vec3) -> Option<(f32, bool)> {
+        match self.shown.get(&f.id) {
+            Some(limbs) if limbs.first().is_some_and(|l| l.mid.distance(f.middle()) < SEEN_NEAR + f.kind.facts().tall) => super::shown::met(limbs, f.kind.facts().tall, from, dir),
+            _ => f.met_by(from, dir),
+        }
+    }
+
     /// The first of them a line meets.
     pub fn mark(&self, from: Vec3, dir: Vec3, far: f32) -> Option<Mark> {
         let mut best: Option<Mark> = None;
         for (i, f) in self.foes.iter().enumerate() {
             if !f.alive() || !f.wild() { continue }
-            if let Some((t, head)) = f.met_by(from, dir)
+            if let Some((t, head)) = self.met(f, from, dir)
                 && t < far
                 && best.is_none_or(|b| t < b.far)
             {
@@ -427,7 +435,7 @@ impl Game {
     /// The next of them on that line, behind one that is met.
     fn mark_beyond(&self, from: Vec3, dir: Vec3, far: f32, first: Mark) -> Option<Mark> {
         let past = first.far + self.foes[first.foe].kind.facts().wide;
-        let next = self.foes.iter().enumerate().filter(|(i, f)| *i != first.foe && f.alive() && f.wild()).filter_map(|(i, f)| f.met_by(from, dir).map(|(t, head)| Mark { far: t, foe: i, head })).filter(|m| m.far > first.far && m.far < far).min_by(|a, b| a.far.total_cmp(&b.far))?;
+        let next = self.foes.iter().enumerate().filter(|(i, f)| *i != first.foe && f.alive() && f.wild()).filter_map(|(i, f)| self.met(f, from, dir).map(|(t, head)| Mark { far: t, foe: i, head })).filter(|m| m.far > first.far && m.far < far).min_by(|a, b| a.far.total_cmp(&b.far))?;
         (next.far < past + PIERCES).then_some(next)
     }
 
@@ -788,19 +796,26 @@ impl Game {
         match kind { K::Pistol => Cue::Pistol, K::Revolver | K::Lever => Cue::Revolver, K::Smg => Cue::Smg, K::Rifle | K::Burst => Cue::Rifle, K::Shotgun | K::Double => Cue::Shotgun, K::Sniper => Cue::Long, K::Lmg => Cue::Heavy, K::Launcher => Cue::Launcher }
     }
 
-    /// Turns the eye toward somebody, for whoever plays with a stick.
-    pub fn helped_aim(&self) -> Option<(f32, f32)> {
+    /// Who is nearly aimed at, and the way to them: for whoever plays with a stick.
+    pub fn helped_aim(&self) -> Option<(u32, f32, f32)> {
         let h = &self.hero;
         let (eye, dir) = (h.eye(), h.dir());
         self.foes.iter().filter(|f| f.alive() && f.wild() && f.kind != Kind::Dummy).filter_map(|f| {
             let d = f.middle() - eye;
             let far = d.length();
             let off = dir.angle_between(d);
-            (far < 42.0 && off < 0.16 && self.places.sees(eye, f.middle())).then(|| (off, toward(xz(d)), (d.y / far).asin()))
-        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| (b.1, b.2))
+            let wide = (f.kind.facts().wide * HELPS_WIDE / far.max(1.0)).clamp(HELPS_LEAST, HELPS_MOST);
+            (far < 42.0 && off < wide && self.places.sees(eye, f.middle())).then(|| (off, f.id, toward(xz(d)), (d.y / far).asin()))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|b| (b.1, b.2, b.3))
     }
 }
 
+/// Metres from where the rules have somebody in which they can have been drawn.
+const SEEN_NEAR: f32 = 1.5;
+/// How far beside somebody the help with aiming begins: so many times as wide as they are, and in radians.
+const HELPS_WIDE: f32 = 1.8;
+const HELPS_LEAST: f32 = 0.03;
+const HELPS_MOST: f32 = 0.11;
 /// Seconds of white after looking into a flash.
 pub const BLIND_SECONDS: f32 = 2.6;
 /// Tokens one of them takes at once.

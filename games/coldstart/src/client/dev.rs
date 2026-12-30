@@ -27,7 +27,7 @@ fn veteran() -> Life {
 }
 
 #[derive(Default)]
-pub struct Script { frames: u32, typed: u32, done: bool }
+pub struct Script { frames: u32, typed: u32, done: bool, bot: Option<super::bot::Bot>, asked: bool }
 
 pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>, warmup: Res<oz_engine::warmup::Warmup>) {
     let Ok(scene) = std::env::var("COLDSTART_SHOW") else { return };
@@ -38,7 +38,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; types(&mut d, s.typed) } return }
+    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; if types(&mut d, s.typed) { if !std::mem::replace(&mut s.asked, true) { s.bot = super::bot::Bot::called() } if let Some(b) = &mut s.bot { b.plays(&mut d, &play) } } } return }
     s.done = true;
     let life = veteran();
     match &*name {
@@ -245,9 +245,10 @@ const LOOKS: f32 = 14.0;
 /// Plays as a hand would: `COLDSTART_KEYS=DOWN,PAD_SOUTH,W*90,LOOK*40,WAIT*30`. Ways are the cross of a pad, all
 /// else is what it is called in the settings file; the number says for how many frames. `LOOK` turns to the
 /// right, `BACK` to the left. With `COLDSTART_SHOW=title` it begins where everybody does.
-fn types(d: &mut Devices, frame: u32) {
-    let Ok(keys) = std::env::var("COLDSTART_KEYS") else { return };
-    let Some(mut n) = frame.checked_sub(FIRST_KEY) else { return };
+/// Says when it is through.
+fn types(d: &mut Devices, frame: u32) -> bool {
+    let Ok(keys) = std::env::var("COLDSTART_KEYS") else { return true };
+    let Some(mut n) = frame.checked_sub(FIRST_KEY) else { return false };
     if keys.contains("PAD") { d.device = oz_input::hands::Device::Pad }
     for word in keys.split(',') {
         let (word, long) = word.split_once('*').map_or((word, KEY_FRAMES), |(w, n)| (w, n.parse().unwrap_or(KEY_FRAMES)));
@@ -255,13 +256,14 @@ fn types(d: &mut Devices, frame: u32) {
         if n >= long { n -= long; continue }
         use oz_input::hands::Direction::*;
         let way = match word { "UP" => Some(Up), "DOWN" => Some(Down), "LEFT" => Some(Left), "RIGHT" => Some(Right), _ => None };
-        if way.is_some() { if n == 0 { d.nav.step = way } return }
-        match word { "WAIT" => return, "LOOK" => { d.mouse.x += LOOKS; return } "BACK" => { d.mouse.x -= LOOKS; return } _ => {} }
-        let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return };
+        if way.is_some() { if n == 0 { d.nav.step = way } return false }
+        match word { "WAIT" => return false, "LOOK" => { d.mouse.x += LOOKS; return false } "BACK" => { d.mouse.x -= LOOKS; return false } _ => {} }
+        let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return false };
         // Held, it is not pressed anew each frame.
         if n + 1 == long { d.release(bind) } else if n == 0 { d.press(bind) } else { d.hold(bind) }
-        return;
+        return false;
     }
+    true
 }
 
 /// What has to stay as it is until the picture is taken.

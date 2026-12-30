@@ -160,6 +160,14 @@ impl Places {
         self.at(Vec3::new(x, 0.0, z)).map_or(0.0, |c| c.height(x, z))
     }
 
+    /// Whether that is a frozen lake.
+    pub fn ice(&self, at: Vec3) -> bool {
+        self.at(at).is_some_and(|c| {
+            let k = (at - c.corner()) / super::world::CELL;
+            c.ground.get((k.z as usize).min(31) * 32 + (k.x as usize).min(31)) == Some(&oz_core::model::Paint::Haze) && c.height(at.x, at.z) < -2.5
+        })
+    }
+
     /// Everything hard that may touch a box.
     fn near(&self, min: Vec2, max: Vec2, mut each: impl FnMut(Vec3, Vec3, What)) {
         // Highways and fences reach a little over the edge of their chunk: so does the search.

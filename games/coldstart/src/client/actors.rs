@@ -5,7 +5,7 @@ use super::{Play, pastimes, easel::{Easel, key}, fx::Fx, props, scene::Shine, sk
 use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, lore::Scene, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
-        Game, body::flat, car::Car, chunk::{CarKind, Job}, director::{Event, Stage},
+        Game, body::flat, shown, car::{Car, Lies}, chunk::{CarKind, Job}, director::{Event, Stage},
         arrive::Comes, foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Mate, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
@@ -34,6 +34,8 @@ struct Gait {
     seen: f32,
 }
 
+/// How soon somebody shown is where they are, in shares a second.
+const FOLLOWS: f32 = 34.0;
 /// A stance held by somebody is left for the next one this fast, in shares a second; and when a blow lands.
 const EASES: f32 = 15.0;
 const SNAPS: f32 = 38.0;
@@ -41,6 +43,8 @@ const SNAPS: f32 = 38.0;
 const SHUFFLE: f32 = 0.55;
 const BANKS: f32 = 0.022;
 const BANKS_MOST: f32 = 0.16;
+/// Seconds until a hole in the ice has frozen over.
+const HOLE_STAYS: f32 = 40.0;
 /// Links left of the chain a chandelier hung on.
 const CHAIN: usize = 7;
 /// Seconds a friend who comes into the world takes, and what stands by the road to come and to go.
@@ -63,6 +67,10 @@ pub struct Cast {
     held: HashMap<u64, Stance>,
     /// What stands by the road, and how much of it is there.
     by_road: HashMap<u32, (Event, f32)>,
+    /// How far each limb of a body reaches, to both sides of where it is joined on.
+    bounds: HashMap<u64, Vec<Option<(Vec3, Vec3)>>>,
+    /// Where the ice broke, how long what went through is, and when.
+    holes: HashMap<u32, (Vec3, f32, f32)>,
 }
 
 impl Gait {
@@ -80,7 +88,7 @@ impl Cast {
     /// Where somebody is shown, on the way to where they are.
     fn goes(&mut self, id: u64, at: Vec3, yaw: f32, stride: f32, dt: f32, now: f32) -> Gait {
         let g = self.gaits.entry(id).or_insert(Gait { at, yaw, phase: hash3(id as i32, 1, 2) * TAU, pace: 0.0, turns: 0.0, since: now, seen: now });
-        let k = 1.0 - (-18.0 * dt).exp();
+        let k = 1.0 - (-FOLLOWS * dt).exp();
         let was = g.at;
         if g.at.distance(at) > 5.0 { g.at = at } else { g.at += (at - g.at) * k }
         let turned = turn(g.yaw, yaw) * (1.0 - (-14.0 * dt).exp());
@@ -380,13 +388,14 @@ impl Cast {
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: ResMut<Cast>, mut easel: ResMut<Easel>, mut fx: ResMut<Fx>, mut meshes: ResMut<Assets<Mesh>>) {
-    let Play { game: Some(game), shines, film, .. } = &mut *play else { cast.gaits.clear(); return };
+    let Play { game: Some(game), shines, film, rolling, limbs: drawn, .. } = &mut *play else { cast.gaits.clear(); return };
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     let seed = Some(game.places.world.seed);
     if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ..Cast::default() } }
     let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
     shines.clear();
+    drawn.clear();
     cast.flinch.retain(|_, f| { f.1 *= (-11.0 * dt).exp(); f.1 > 0.01 });
     let near = |p: Vec3, m: f32| p.distance(eye.at) < m;
     let ahead = |p: Vec3, wide: f32| (p - eye.at).dot(eye.dir()) > -wide;
@@ -399,7 +408,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let look = f.id % bodies::LOOKS;
         let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
         let who = key(("foe", f.id));
-        let g = cast.goes(who, f.at, f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
+        let g = cast.goes(who, rolling.foe(f), f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
         let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
         let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 } * f.grown();
         let mut at = g.at + Vec3::Y * f.lift();
@@ -425,6 +434,17 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         }
         let b = &cast.bodies[&looks];
         let placed = body(easel, meshes, b, who, looks, root, &stance);
+        if f.alive() {
+            // What is seen is what can be hit.
+            let bounds = cast.bounds.entry(looks).or_insert_with(|| b.limbs.iter().map(|l| l.model.bounds()).collect());
+            let is_head = |i: usize| match facts.build { Build::Man | Build::Crawl => i == HEAD, Build::Beast | Build::Tripod => i == 1, _ => false };
+            let mut limbs: Vec<shown::Limb> = bounds.iter().zip(&placed).enumerate().filter_map(|(i, (bound, (p, q)))| {
+                let (lo, hi) = (*bound)?;
+                Some(shown::Limb { mid: root.transform_point(*p + *q * ((lo + hi) * 0.5 * b.size)), turn: root.rotation * *q, half: (hi - lo) * 0.5 * b.size * size, head: is_head(i) })
+            }).collect();
+            if matches!(facts.build, Build::Flyer | Build::Mite) { let (mid, wide) = f.head(); if wide > 0.0 { limbs.push(shown::Limb { mid: mid + (g.at - f.at), turn: root.rotation, half: Vec3::splat(wide * 0.85), head: true }) } }
+            drawn.insert(f.id, limbs);
+        }
         let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
         let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);
         // What it carries.
@@ -516,7 +536,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);
         cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
         let (mut at, mut yaw) = (g.at, g.yaw);
-        if let Some((id, seat)) = m.pose.seat && let Some(c) = game.cars.iter().find(|c| c.id == id) { at = c.seat_at(seat) - Vec3::Y * 0.5; yaw = c.yaw }
+        if let Some((id, seat)) = m.pose.seat && let Some(c) = game.cars.iter().find(|c| c.id == id) { let l = rolling.lies(c); at = l.out(c.kind.facts().seats[usize::from(seat).min(c.kind.facts().seats.len() - 1)]) - Vec3::Y * 0.5; yaw = l.yaw }
         // Whoever comes along comes with a little light, and is not simply there.
         let here = if film.plays() { 1.0 } else { ((now - g.since) / JOINS).clamp(0.0, 1.0) };
         if here < 1.0 { fx.mote(at + Vec3::Y * 0.9, [1.0, 0.72, 0.36], dt * 60.0) }
@@ -549,7 +569,17 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
 
     // ---- What is driven ----
-    for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, cast, easel, meshes, shines, fx.as_mut(), c, dt, now) }
+    // Where one went through the ice there is a hole for a while.
+    for c in &game.cars {
+        let level = game.places.ground(c.at.x, c.at.z);
+        if near(c.at, 90.0) && c.at.y < level - 0.3 && game.places.ice(c.at) { cast.holes.insert(c.id, (Vec3::new(c.at.x, level, c.at.z), c.half().z, now)); }
+    }
+    cast.holes.retain(|_, h| now - h.2 < HOLE_STAYS);
+    for (id, (at, long, since)) in &cast.holes {
+        let there = 1.0 - smooth((now - since - HOLE_STAYS + 6.0) / 6.0);
+        easel.put(meshes, key(("hole", *id)), key("a hole in the ice"), Transform::from_translation(*at).with_scale(Vec3::new(long * there, 1.0, long * there)), hole);
+    }
+    for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, cast, easel, meshes, shines, fx.as_mut(), c, rolling.lies(c), dt, now) }
     for (i, (at, _)) in train::near(eye.at, game.clock).enumerate().filter(|(_, w)| near(w.0, eye.far + 30.0)) {
         let first = i == 0;
         easel.put(meshes, key(("train", i)), key(("train", first, i % 3)), Transform::from_translation(at), move || wagon(first, i));
@@ -749,14 +779,14 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
 }
 
 #[allow(clippy::too_many_arguments)]
-fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut Vec<Shine>, fx: &mut Fx, c: &Car, dt: f32, now: f32) {
+fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut Vec<Shine>, fx: &mut Fx, c: &Car, lies: Lies, dt: f32, now: f32) {
     let who = key(("car", c.id));
     let mine = game.hero.seat.is_some_and(|s| s.0 == c.id);
-    let g = if mine { Gait { at: c.at, yaw: c.yaw, phase: 0.0, pace: 0.0, turns: 0.0, since: now, seen: now } } else { cast.goes(who, c.at, c.yaw, 0.0, dt, now) };
-    let turned = Quat::from_euler(EulerRot::YXZ, g.yaw, c.pitch, c.roll);
+    let turned = lies.turned();
     let runs = c.runs() && c.seats[0].is_some();
-    let hum = if runs { Vec3::Y * 0.004 * (now * 95.0).sin() } else { Vec3::ZERO };
-    let root = Transform::from_translation(g.at + hum).with_rotation(turned);
+    // It hums, but not round the ears of whoever looks out of it.
+    let hum = if runs && !mine { Vec3::Y * 0.004 * (now * 95.0).sin() } else { Vec3::ZERO };
+    let root = Transform::from_translation(lies.at + hum).with_rotation(turned);
     let worn = c.parts[3] < 0.5;
     let paint = c.paint.paint();
     easel.put(meshes, who, key(("car", c.kind, paint, worn)), root, || props::car(c.kind, paint, worn));
@@ -778,6 +808,18 @@ fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh
     if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
     let pace = c.pace().abs();
     if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.dust(root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0)) } }
+}
+
+/// Black water a metre across, and the floes round it.
+fn hole() -> BlockModel {
+    let mut m = BlockModel::new().cylinder(Paint::Dark, [0.0, 0.015, 0.0], [2.3, 0.03, 2.3]);
+    for i in 0..14 {
+        let (a, r) = (i as f32 * TAU / 14.0, 1.06 + 0.22 * hash3(i, 3, 1));
+        let paint = if i % 3 == 0 { Paint::White } else { Paint::Haze };
+        m = m.cube(paint, [a.sin() * r, 0.05, a.cos() * r], [0.30 + 0.2 * hash3(i, 1, 7), 0.09, 0.26]).rotated([14.0 * (hash3(i, 5, 2) - 0.5), a.to_degrees(), 20.0 * (hash3(i, 9, 4) - 0.3)]);
+    }
+    for i in 0..5 { let a = i as f32 * 1.9; m = m.cube(Paint::White, [a.sin() * 0.55, 0.03, a.cos() * 0.6], [0.26, 0.05, 0.2]).rotated([4.0, i as f32 * 50.0, 6.0]) }
+    m
 }
 
 /// A wagon of the train; its middle is at the middle of it, and it goes toward +Z.

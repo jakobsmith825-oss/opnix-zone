@@ -128,8 +128,9 @@ pub fn take_up(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, mut feel: ResMut
         // Both hands on the wheel.
         let Some(c) = game.my_car() else { return };
         let bike = c.kind == crate::sim::chunk::CarKind::Bike;
-        let mid = if bike { c.out(Vec3::new(0.0, 1.06, -0.4)) } else { c.out(crate::sim::car::Car::wheel_at(c.kind)) };
-        let (yaw, back) = (Quat::from_euler(EulerRot::YXZ, c.yaw, c.pitch, c.roll), eye.turn.inverse());
+        let lies = play.rolling.lies(c);
+        let mid = lies.out(if bike { Vec3::new(0.0, 1.06, -0.4) } else { crate::sim::car::Car::wheel_at(c.kind) });
+        let (yaw, back) = (lies.turned(), eye.turn.inverse());
         for side in 0..2 {
             let s = if side == 0 { -1.0 } else { 1.0 };
             let a = -c.steer * 1.6;

@@ -411,6 +411,12 @@ pub enum News {
     Shown { by: Who, what: Item },
     Handed { from: Who, what: Loot },
     Crash(f32),
+    /// Somebody was run over: where, which way they went, and how hard, from 0 to 1.
+    Ram { at: Vec3, way: Vec3, hard: f32 },
+    /// The ice cracks under something: 1 is through.
+    Ice { at: Vec3, how: f32 },
+    /// Something goes down where it broke.
+    Sinks { at: Vec3 },
     /// Somebody sits down to trade.
     Trades,
     /// Where one wanted to go is reached.
@@ -483,6 +489,8 @@ pub struct Game {
     pub hero: Hero,
     pub mates: Vec<Mate>,
     pub foes: Vec<Foe>,
+    /// How everybody was last drawn: what is shot at is what is seen.
+    pub shown: super::shown::Shown,
     pub cars: Vec<Car>,
     pub drops: Vec<Drop>,
     pub shots: Vec<Shot>,
@@ -571,7 +579,7 @@ impl Game {
         let mut places = Places::new(save.seed);
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
-            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
+            me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), shown: super::shown::Shown::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, scene: None, calls: None, stash: save.stash, clock: save.clock,
             news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         let bed = g.bed();

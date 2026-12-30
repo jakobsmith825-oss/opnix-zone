@@ -145,7 +145,7 @@ pub const KNOBS: [Knob; 32] = [
     knob(Set::RunHolds, 3, "running", "RUN", Kind::Pick(&["HOLD", "PRESS ONCE", "ONCE ON A PAD"]), 2, "PRESSED ONCE, YOU RUN UNTIL YOU STOP WALKING."),
     knob(Set::CrouchHolds, 3, "crouching", "CROUCH", Kind::Pick(&["HOLD", "PRESS ONCE", "ONCE ON A PAD"]), 2, "WHETHER THE BUTTON MUST BE HELD."),
     knob(Set::AimHolds, 3, "aiming", "AIM", Kind::Pick(&["HOLD", "PRESS ONCE"]), 0, "WHETHER THE BUTTON MUST BE HELD."),
-    knob(Set::Help, 3, "help", "AIM HELP ON A PAD", Kind::Level(0, 100, 10), 60, "THE VIEW SLOWS OVER WHAT YOU AIM AT, AND FOLLOWS IT A LITTLE."),
+    knob(Set::Help, 3, "help", "AIM HELP ON A PAD", Kind::Level(0, 100, 10), 40, "THE VIEW SLOWS OVER WHAT YOU AIM AT, AND GOES WITH IT A LITTLE. IT NEVER PULLS."),
     knob(Set::Rumble, 3, "rumble", "RUMBLE", Kind::Level(0, 100, 10), 100, ""),
     knob(Set::Stops, 4, "stops", "PACK STOPS TIME ALONE", Kind::Flag, 1, "WITH NOBODY ELSE THERE, THE WORLD WAITS WHILE YOU LOOK INTO YOUR PACK OR AT THE MAP. AT A BENCH OR A FIRE IT GOES ON."),
     knob(Set::Hard, 4, "hard", "HOW HARD THEY HIT", Kind::Pick(&["GENTLY", "FAIRLY", "AS THEY MEAN IT", "CRUELLY"]), 2, "ONLY YOU ARE HURT LESS OR MORE. CHANGE IT WHENEVER YOU LIKE."),

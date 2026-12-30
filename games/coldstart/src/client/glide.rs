@@ -1,0 +1,90 @@
+//! What moves, drawn between two steps of the rules: the picture comes round at other times than the
+//! rules do, and whatever is drawn where the last step left it shivers against all that is not.
+
+use crate::sim::{Game, game::Who, car::{Car, Lies}, foe::Foe};
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+/// Metres in one step that are a leap, and are not drawn as a way.
+const LEAPS: f32 = 3.5;
+/// How much of the way to where somebody else says their car is one that is shown goes in a step.
+const FOLLOWS: f32 = 0.24;
+
+/// Where someone was at the last two steps.
+#[derive(Clone, Copy, Default)]
+pub struct Glide { before: Vec3, after: Vec3 }
+impl Glide {
+    pub fn to(&mut self, now: Vec3, steps: u32, between: f32) -> Vec3 {
+        if steps > 0 {
+            self.before = if steps == 1 { self.after } else { self.after.lerp(now, 0.5) };
+            self.after = now;
+            if self.before.distance(now) > LEAPS { self.before = now }
+        }
+        self.before.lerp(self.after, between.clamp(0.0, 1.0))
+    }
+}
+
+/// How every car lies at the last two steps, where everybody else is, and how much of the way between them it
+/// is now.
+#[derive(Default)]
+pub struct Rolling { cars: HashMap<u32, (Lies, Lies)>, foes: HashMap<u32, Glide>, k: f32 }
+
+impl Rolling {
+    /// Looks at them all, after so many steps.
+    pub fn look(&mut self, game: &Game, steps: u32, between: f32) {
+        self.k = between.clamp(0.0, 1.0);
+        if steps > 0 {
+            self.foes.retain(|id, _| game.foes.iter().any(|f| f.id == *id));
+            for f in &game.foes { self.foes.entry(f.id).or_insert(Glide { before: f.at, after: f.at }).to(f.at, steps, between); }
+        }
+        if steps == 0 { return }
+        let driven = |c: &Car| game.hero.seat == Some((c.id, 0));
+        let theirs = |c: &Car, me: Who| !driven(c) && c.seats[0].is_some_and(|s| s != me);
+        self.cars.retain(|id, _| game.cars.iter().any(|c| c.id == *id));
+        for c in &game.cars {
+            let now = c.lies();
+            let (before, after) = self.cars.entry(c.id).or_insert((now, now));
+            let to = if theirs(c, game.me) { (0..steps).fold(*after, |l, _| l.toward(&now, FOLLOWS)) } else { now };
+            *before = if steps == 1 { *after } else { after.toward(&to, 1.0 - 1.0 / steps as f32) };
+            *after = to;
+            if before.at.distance(now.at) > LEAPS { (*before, *after) = (now, now) }
+        }
+    }
+
+    /// Where one of them is in this picture.
+    pub fn foe(&self, f: &Foe) -> Vec3 {
+        self.foes.get(&f.id).map_or(f.at, |g| g.before.lerp(g.after, self.k))
+    }
+
+    /// How one lies in this picture.
+    pub fn lies(&self, c: &Car) -> Lies {
+        self.cars.get(&c.id).map_or_else(|| c.lies(), |(a, b)| a.toward(b, self.k))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_car_is_drawn_evenly_whatever_the_screen_does() {
+        let mut g = Game::open(crate::sim::game::WorldSave::default(), crate::sim::body::Life::new("X"));
+        let mut c = Car::new(77, crate::sim::chunk::CarKind::Hatch, Vec3::ZERO, 0.0, 1.0);
+        c.used = true;
+        g.cars.push(c);
+        let mut r = Rolling::default();
+        // Pictures at 144 a second, rules at 60: as far from one picture to the next every time.
+        let (mut owed, mut last, mut went) = (0.0_f32, None, Vec::new());
+        for _ in 0..200 {
+            owed += 60.0 / 144.0;
+            let steps = owed as u32;
+            owed -= steps as f32;
+            if let Some(c) = g.cars.iter_mut().find(|c| c.id == 77) { c.at.x += 0.3 * steps as f32 }
+            r.look(&g, steps, owed);
+            let at = r.lies(g.cars.iter().find(|c| c.id == 77).unwrap()).at.x;
+            if let Some(l) = last { went.push(at - l) }
+            last = Some(at);
+        }
+        for w in &went[8..] { assert!((w - 0.125).abs() < 0.01, "{w}") }
+    }
+}

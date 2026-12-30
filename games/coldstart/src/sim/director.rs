@@ -56,6 +56,8 @@ pub struct Director {
     /// Called by a scream: where, and how many.
     pub owed: Vec<(Vec3, usize)>,
     pub run_over: Vec<(u32, u64)>,
+    /// How far the ice has given way under each car that stands on some: 1 is through.
+    pub ice: HashMap<u32, f32>,
     day: Option<u32>,
     /// Those a nurse would see to, this step.
     pub wounded: Vec<(u32, Vec3)>,

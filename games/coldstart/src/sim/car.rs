@@ -31,16 +31,18 @@ pub struct Facts {
     pub weight: f32,
     /// Where people sit: to the right, up, and back from the middle. The first one drives.
     pub seats: &'static [Vec3],
+    /// Metres over the road from which the driver looks: over the wheel, the bars and the bonnet.
+    pub eyes: f32,
     /// Kilograms that go in the back.
     pub boot: f32,
 }
 
 static FACTS: [Facts; 5] = [
-    Facts { name: "HATCHBACK", half: Vec3::new(0.86, 0.72, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.38, 0.35, -0.1), Vec3::new(0.38, 0.35, -0.1), Vec3::new(-0.38, 0.35, 0.8), Vec3::new(0.38, 0.35, 0.8)] },
-    Facts { name: "PICKUP", half: Vec3::new(0.98, 0.9, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.42, 0.6, -0.4), Vec3::new(0.42, 0.6, -0.4), Vec3::new(-0.5, 0.75, 1.3), Vec3::new(0.5, 0.75, 1.3)] },
-    Facts { name: "VAN", half: Vec3::new(1.0, 1.12, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.45, 0.6, -1.0), Vec3::new(0.45, 0.6, -1.0), Vec3::new(-0.5, 0.55, 0.6), Vec3::new(0.5, 0.55, 0.6)] },
-    Facts { name: "TRUCK", half: Vec3::new(1.2, 1.5, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.05, -2.5), Vec3::new(0.55, 1.05, -2.5), Vec3::new(-0.7, 1.3, 1.0), Vec3::new(0.7, 1.3, 1.0)] },
-    Facts { name: "DIRT BIKE", half: Vec3::new(0.36, 0.6, 1.0), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.42, 0.1), Vec3::new(0.0, 0.5, 0.62)] },
+    Facts { name: "HATCHBACK", eyes: 1.23, half: Vec3::new(0.86, 0.72, 1.95), power: 8.5, top: 26.0, grip: 7.5, rough: 0.5, turn: 1.9, tank: 32.0, weight: 1.0, boot: 90.0, seats: &[Vec3::new(-0.38, 0.35, -0.1), Vec3::new(0.38, 0.35, -0.1), Vec3::new(-0.38, 0.35, 0.8), Vec3::new(0.38, 0.35, 0.8)] },
+    Facts { name: "PICKUP", eyes: 1.49, half: Vec3::new(0.98, 0.9, 2.45), power: 9.0, top: 25.0, grip: 6.6, rough: 0.82, turn: 1.6, tank: 50.0, weight: 1.5, boot: 220.0, seats: &[Vec3::new(-0.42, 0.6, -0.4), Vec3::new(0.42, 0.6, -0.4), Vec3::new(-0.5, 0.75, 1.3), Vec3::new(0.5, 0.75, 1.3)] },
+    Facts { name: "VAN", eyes: 1.66, half: Vec3::new(1.0, 1.12, 2.55), power: 6.8, top: 22.0, grip: 5.8, rough: 0.55, turn: 1.4, tank: 55.0, weight: 1.8, boot: 380.0, seats: &[Vec3::new(-0.45, 0.6, -1.0), Vec3::new(0.45, 0.6, -1.0), Vec3::new(-0.5, 0.55, 0.6), Vec3::new(0.5, 0.55, 0.6)] },
+    Facts { name: "TRUCK", eyes: 2.12, half: Vec3::new(1.2, 1.5, 3.7), power: 5.6, top: 20.0, grip: 5.4, rough: 0.75, turn: 1.1, tank: 110.0, weight: 3.4, boot: 900.0, seats: &[Vec3::new(-0.55, 1.05, -2.5), Vec3::new(0.55, 1.05, -2.5), Vec3::new(-0.7, 1.3, 1.0), Vec3::new(0.7, 1.3, 1.0)] },
+    Facts { name: "DIRT BIKE", eyes: 1.66, half: Vec3::new(0.36, 0.6, 1.0), power: 13.0, top: 29.0, grip: 7.0, rough: 1.0, turn: 2.5, tank: 11.0, weight: 0.4, boot: 15.0, seats: &[Vec3::new(0.0, 0.42, 0.1), Vec3::new(0.0, 0.5, 0.62)] },
 ];
 
 impl CarKind {
@@ -59,6 +61,57 @@ const BODY: usize = 3;
 const DEAD: f32 = 0.08;
 const DRINKS: f32 = 0.034;
 const GRAVITY: f32 = 15.0;
+/// How stiff the springs are, how soon they come to rest, and how far they give.
+const SPRING: f32 = 130.0;
+const DAMPS: f32 = 19.0;
+const SAGS: f32 = 0.34;
+/// Metres over the ground at which the wheels are still on it.
+const TOUCHES: f32 = 0.16;
+/// The fastest a slope carries it up or down, in metres a second.
+const CLIMBS: f32 = 11.0;
+/// How soon it lies as the ground does.
+const TILTS: f32 = 7.0;
+/// How soon the wheel is over, and back.
+const WHEEL_OVER: f32 = 4.5;
+const WHEEL_BACK: f32 = 7.5;
+/// Of its grip, what it bears sideways in a bend, in metres a second, every second.
+const BEARS: f32 = 1.9;
+/// How much of its speed something it hits gives back, and how soon it comes round along that.
+const BOUNCES: f32 = 0.12;
+const SCRAPES: f32 = 3.5;
+/// Metres a second at which it comes out of what it is stuck in.
+const COMES_OUT: f32 = 1.5;
+/// Seconds the ice holds a small car; heavier ones less. A bike it holds for as long as that is quick.
+const ICE_HOLDS: f32 = 1.7;
+const ICE_LIGHT: f32 = 0.5;
+const ICE_QUICK: f32 = 7.0;
+/// Metres a second at which something sinks, and how deep it is when nobody stays in it.
+const SINKS: f32 = 0.85;
+const TOO_DEEP: f32 = 0.7;
+/// Of life and of warmth, what a bath costs.
+const BATH_HARM: f32 = 14.0;
+const BATH_COLD: f32 = 45.0;
+/// Metres a second from which something in the way is run over.
+const RAMS: f32 = 3.0;
+
+/// Where a car is and how it lies: at a step of the rules, or as it is drawn between two of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lies { pub at: Vec3, pub yaw: f32, pub pitch: f32, pub roll: f32 }
+
+impl Lies {
+    /// How it is turned.
+    pub fn turned(&self) -> glam::Quat {
+        glam::Quat::from_euler(glam::EulerRot::YXZ, self.yaw, self.pitch, self.roll)
+    }
+    /// A place of the car's own, in the world.
+    pub fn out(&self, p: Vec3) -> Vec3 {
+        self.at + self.turned() * p
+    }
+    /// Part of the way from here to there.
+    pub fn toward(&self, o: &Lies, k: f32) -> Lies {
+        Lies { at: self.at.lerp(o.at, k), yaw: self.yaw + turn(self.yaw, o.yaw) * k, pitch: self.pitch + (o.pitch - self.pitch) * k, roll: self.roll + (o.roll - self.roll) * k }
+    }
+}
 
 /// One car.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -129,10 +182,31 @@ impl Car {
     }
     /// A place of the car's own, in the world.
     pub fn out(&self, p: Vec3) -> Vec3 {
-        self.at + glam::Quat::from_euler(glam::EulerRot::YXZ, self.yaw, self.pitch, self.roll) * p
+        self.lies().out(p)
     }
     pub fn seat_at(&self, n: u8) -> Vec3 {
         self.out(self.kind.facts().seats.get(usize::from(n)).copied().unwrap_or(Vec3::Y))
+    }
+
+    /// Where it is and how it lies.
+    pub fn lies(&self) -> Lies {
+        Lies { at: self.at, yaw: self.yaw, pitch: self.pitch, roll: self.roll }
+    }
+    /// The first thing that is in the way of either end of it, were it moved by so much.
+    fn meets(&self, places: &Places, by: Vec2) -> Option<What> {
+        let half = self.half();
+        let ahead = flat(self.yaw) * (half.z - half.x);
+        [ahead, -ahead].iter().find_map(|e| {
+            let p = self.at + Vec3::new(e.x + by.x, UP, e.y + by.y);
+            places.blocked(p, half.x * 0.92, (half.y * 2.0 - UP).max(0.5))
+        })
+    }
+
+    /// Where the eyes of whoever sits there are, as the car sees it.
+    pub fn eyes(&self, seat: u8) -> Vec3 {
+        let f = self.kind.facts();
+        let at = f.seats.get(usize::from(seat)).copied().unwrap_or(f.seats[0]);
+        at + Vec3::Y * (f.eyes - f.seats[0].y)
     }
 
     /// One step of driving. Returns how hard it hit something, and what.
@@ -141,7 +215,7 @@ impl Car {
         let f = self.kind.facts();
         let ahead = flat(self.yaw);
         let floor = self.floor(places);
-        let on = self.at.y <= floor.0 + 0.12;
+        let on = self.at.y <= floor.0 + TOUCHES;
         let rough = match ground { Paint::Slate | Paint::Metal | Paint::Planks => 1.0, Paint::Haze | Paint::White => f.rough * 0.62, _ => f.rough };
         let tyres = 0.45 + 0.55 * self.parts[TYRES];
         let runs = self.runs() && self.seats[0].is_some();
@@ -160,10 +234,24 @@ impl Car {
             // Downhill it goes by itself.
             pace -= self.pitch.sin() * 9.0 * dt * f32::from(u8::from(pace.abs() > 0.3 || self.pitch.abs() > 0.12));
         }
-        self.steer += (steer - self.steer) * (1.0 - (-9.0 * dt).exp());
-        let bites = (pace / 5.0).clamp(-1.0, 1.0) * (1.0 - (pace.abs() / f.top * 0.52).min(0.6));
-        let by = -self.steer * f.turn * bites * if on { 1.0 } else { 0.25 } * if slide { 1.35 } else { 1.0 };
+        // A key is all or nothing; a wheel is not. It goes back faster than it goes over.
+        let hands = if steer.abs() < self.steer.abs() || steer * self.steer < 0.0 { WHEEL_BACK } else { WHEEL_OVER };
+        self.steer += (steer - self.steer) * (1.0 - (-hands * dt).exp());
+        // Slow, it turns as tight as its wheels do; fast, as tight as its tyres bear.
+        let tight = f.turn * (pace / 5.0).clamp(-1.0, 1.0);
+        let bears = f.grip * BEARS / pace.abs().max(1.0);
+        let bites = tight.clamp(-bears, bears);
+        let by = -self.steer * bites * if on { 1.0 } else { 0.25 } * if slide { 1.35 } else { 1.0 };
+        let was_yaw = self.yaw;
         self.yaw += by * dt;
+        if self.meets(places, Vec2::ZERO).is_some() {
+            // No room to turn, or something was put where it stands: back, or a little out of it.
+            self.yaw = was_yaw;
+            if self.meets(places, Vec2::ZERO).is_some() {
+                let out = (1..=12).flat_map(|r| (0..8).map(move |i| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4) * r as f32 * 0.12)).find(|by| self.meets(places, *by).is_none());
+                if let Some(by) = out { let by = by.clamp_length_max(COMES_OUT * dt); self.at.x += by.x; self.at.z += by.y }
+            }
+        }
         self.vel = ahead * pace + side;
         // Only so much of it follows round a bend; the rest slides.
         let ahead = flat(self.yaw);
@@ -174,49 +262,85 @@ impl Car {
         side *= (-grip * dt).exp();
         self.skids = if on { was } else { 0.0 };
         self.vel = ahead * pace + side;
-        self.parts[TYRES] = (self.parts[TYRES] - was * was * 0.000_008 * dt * 60.0 / 60.0 - pace.abs() * (1.0 - rough) * 0.000_004).max(0.0);
+        self.parts[TYRES] = (self.parts[TYRES] - was * was * 0.000_008 * dt - pace.abs() * (1.0 - rough) * 0.000_004).max(0.0);
 
         // Where the front and the back of it get to.
         let mut hit = None;
         let mut hard = 0.0;
         let step = self.vel * dt;
-        let ends = [ahead * (f.half.z - f.half.x), -ahead * (f.half.z - f.half.x)];
-        let free = |by: Vec2| ends.iter().find_map(|e| {
-            let p = self.at + Vec3::new(e.x + by.x, UP, e.y + by.y);
-            places.blocked(p, f.half.x * 0.92, (f.half.y * 2.0 - UP).max(0.5))
-        });
         let mut go = step;
-        if let Some(what) = free(step) {
+        if let Some(what) = self.meets(places, step).filter(|_| self.meets(places, Vec2::ZERO).is_none()) {
             hit = Some(what);
             let (x, z) = (Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y));
             let before = self.vel;
-            if free(x).is_none() { go = x; self.vel.y *= -0.22 } else if free(z).is_none() { go = z; self.vel.x *= -0.22 } else { go = Vec2::ZERO; self.vel *= -0.25 }
+            // It goes on along whatever it scrapes, and comes round to that.
+            if self.meets(places, x).is_none() { go = x; self.vel.y *= -BOUNCES } else if self.meets(places, z).is_none() { go = z; self.vel.x *= -BOUNCES } else { go = Vec2::ZERO; self.vel *= -BOUNCES }
             hard = (before - self.vel).length() * 0.8;
+            if go != Vec2::ZERO && pace > 2.0 { self.yaw += turn(self.yaw, super::body::toward(go)) * (1.0 - (-SCRAPES * dt).exp()) }
         }
         if hard > 4.5 { self.parts[BODY] = (self.parts[BODY] - (hard - 4.0) * 0.012 / f.weight.sqrt()).max(0.0); self.parts[ENGINE] = (self.parts[ENGINE] - (hard - 4.0) * 0.004).max(0.0) }
         self.at.x += go.x;
         self.at.z += go.y;
-        // Up and down.
+        // Up and down, on springs: a kerb is felt and not flown over, a ramp is.
         let (height, pitch, roll) = self.floor(places);
-        self.rise -= GRAVITY * dt;
-        let falls = self.at.y + self.rise * dt;
-        if falls <= height + 0.02 {
-            let climbs = ((height - self.at.y) / dt).clamp(-9.0, 9.0);
-            if self.rise < -7.5 { hard = hard.max(-self.rise * 0.45); self.parts[BODY] = (self.parts[BODY] + self.rise * 0.003).max(0.0) }
-            // What a bump gives it, it keeps: this is how it jumps.
-            self.rise = if climbs > 1.0 { climbs * 0.8 } else { climbs.max(-2.5) };
-            self.at.y += (height - self.at.y) * (1.0 - (-22.0 * dt).exp());
-            if self.at.y < height - 0.3 { self.at.y = height - 0.3 }
-            let k = 1.0 - (-10.0 * dt).exp();
+        let was_over = self.at.y > height;
+        let climbs = (pitch.tan() * self.pace()).clamp(-CLIMBS, CLIMBS);
+        let falls = self.rise - climbs;
+        let pushed = SPRING * (height - self.at.y) - DAMPS * falls;
+        self.rise += pushed.max(-GRAVITY) * dt;
+        self.at.y += self.rise * dt;
+        let low = height - SAGS;
+        if self.at.y < low { self.at.y = low; self.rise = self.rise.max(climbs) }
+        if was_over && self.at.y <= height && falls < -7.5 { hard = hard.max(-falls * 0.45); self.parts[BODY] = (self.parts[BODY] + falls * 0.003).max(0.0) }
+        if self.at.y <= height + TOUCHES {
+            let k = 1.0 - (-TILTS * dt).exp();
             self.pitch += (pitch - self.pitch) * k;
-            let leans = if self.kind == CarKind::Bike { self.steer * bites * -0.62 } else { self.steer * bites * 0.055 };
+            let leans = self.steer * bites / f.turn * if self.kind == CarKind::Bike { -0.62 } else { 0.05 };
             self.roll += (roll + leans - self.roll) * k;
         } else {
-            self.at.y = falls;
             self.pitch += (-0.12 - self.pitch) * (1.0 - (-0.8 * dt).exp());
         }
         if self.seats[0].is_some() && runs { self.parts[BATTERY] = (self.parts[BATTERY] + 0.002 * dt).min(1.0) }
         (hard, hit)
+    }
+
+    /// Through the ice, nose first.
+    fn sinks(&mut self, dt: f32) {
+        self.vel *= (-2.2 * dt).exp();
+        self.at.x += self.vel.x * dt;
+        self.at.z += self.vel.y * dt;
+        self.rise += (-SINKS - self.rise) * (1.0 - (-3.0 * dt).exp());
+        self.at.y += self.rise * dt;
+        self.pitch += (-0.30 - self.pitch) * (1.0 - (-0.9 * dt).exp());
+        self.roll += (0.10 - self.roll) * (1.0 - (-0.6 * dt).exp());
+        self.parts[ENGINE] = 0.0;
+    }
+
+    /// Two that run into each other: both give way, the lighter one more. Returns how hard it was.
+    fn bumps(&mut self, o: &mut Car, both: bool) -> f32 {
+        if self.at.distance_squared(o.at) > 64.0 || (self.at.y - o.at.y).abs() > 1.6 { return 0.0 }
+        // Each is three rounds in a row.
+        let rounds = |c: &Car| { let h = c.half(); let along = flat(c.yaw) * (h.z - h.x); ([xz(c.at) - along, xz(c.at), xz(c.at) + along], h.x) };
+        let ((a, wide), (b, theirs)) = (rounds(self), rounds(o));
+        let deepest = a.iter().flat_map(|p| b.iter().map(move |q| *p - *q)).map(|d| (d, wide + theirs - d.length())).max_by(|x, y| x.1.total_cmp(&y.1));
+        let Some((d, deep)) = deepest.filter(|d| d.1 > 0.0) else { return 0.0 };
+        let way = d.normalize_or(Vec2::X);
+        let (mine, other) = (self.kind.facts().weight, o.kind.facts().weight);
+        let share = if both { other / (mine + other) } else { 1.0 };
+        self.at.x += way.x * deep * share;
+        self.at.z += way.y * deep * share;
+        let meet = (self.vel - o.vel).dot(way);
+        if both { o.at.x -= way.x * deep * (1.0 - share); o.at.z -= way.y * deep * (1.0 - share) }
+        if meet >= 0.0 { return 0.0 }
+        let push = -meet * 1.2;
+        self.vel += way * push * share;
+        if both {
+            o.vel -= way * push * (1.0 - share);
+            // Hit at a corner, it is turned.
+            let ahead = flat(o.yaw);
+            o.yaw += (ahead.x * way.y - ahead.y * way.x) * push * 0.012;
+        }
+        -meet * share
     }
 
     /// The ground under it: how high, how steep along, and across.
@@ -241,8 +365,9 @@ impl Game {
     /// Where whoever sits in one is.
     pub(super) fn ride(&mut self) {
         let Some((id, seat)) = self.hero.seat else { return };
-        let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.hero.seat = None; return };
-        let (at, vel) = (c.seat_at(seat), c.vel);
+        let Some(c) = self.cars.iter().find(|c| c.id == id) else { self.hero.seat = None; self.hero.at.y = self.hero.at.y.max(self.places.ground(self.hero.at.x, self.hero.at.z)); return };
+        let (at, vel, deep) = (c.seat_at(seat), c.vel, self.places.ground(c.at.x, c.at.z) - c.at.y);
+        if deep > TOO_DEEP && self.places.ice(c.at) { self.bathes(); return }
         self.hero.at = at - Vec3::Y * 0.35;
         self.hero.vel = Vec3::new(vel.x, 0.0, vel.y);
         self.hero.on_ground = true;
@@ -255,16 +380,38 @@ impl Game {
         let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.seat.map(|s| s.0) == driving && driving.is_some()).count() as f32 * 0.0);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
-        for c in &mut cars {
+        let (mut gone, mut pushed) = (Vec::new(), Vec::new());
+        for n in 0..cars.len() {
+            let (before, rest) = cars.split_at_mut(n);
+            let Some((c, after)) = rest.split_first_mut() else { continue };
             let mine = driving == Some(c.id);
             // Another's is where they say it is.
             if !mine && c.seats[0].is_some_and(|s| s != me) { continue }
             if !mine && !self.keeps { continue }
+            // Through the ice: whoever keeps it says how deep it is.
+            let level = self.places.ground(c.at.x, c.at.z);
+            let ice = self.places.ice(c.at);
+            if ice && (c.at.y < level - 0.12 - SAGS || self.director.ice.get(&c.id).is_some_and(|k| *k >= 1.0)) {
+                c.sinks(dt);
+                if self.steps.is_multiple_of(9) { self.news.push(News::Sinks { at: Vec3::new(c.at.x, level, c.at.z) }) }
+                if self.keeps && c.at.y < level - c.half().y * 2.0 - 0.5 { gone.push(c.id) }
+                continue;
+            }
             if !mine && c.vel.length() < 0.05 && c.rise.abs() < 0.3 && c.used { c.honks = false; continue }
             if !mine && !c.used { continue }
             let ground = self.surface(c.at);
             let (gas, brake, steer, slide) = if mine { (input.gas, input.brake, input.go.x, input.jump || input.dodge) } else { (0.0, 0.35, 0.0, false) };
-            let (hard, what) = c.drive(&self.places, gas, brake, steer, slide, ground, dt);
+            let (mut hard, what) = c.drive(&self.places, gas, brake, steer, slide, ground, dt);
+            if mine || c.vel.length() > 0.5 {
+                for o in before.iter_mut().chain(after) {
+                    let theirs = o.seats[0].is_some_and(|s| s != me);
+                    let k = c.bumps(o, self.keeps && !theirs);
+                    if k > 0.8 && self.keeps && !theirs { pushed.push(o.id) }
+                    hard = hard.max(k);
+                }
+                hard = hard.max(self.by_train(c));
+            }
+            if ice { self.on_ice(c, mine, dt) } else { self.director.ice.remove(&c.id); }
             if mine {
                 let pace = c.pace().abs();
                 c.honks = input.horn;
@@ -287,15 +434,74 @@ impl Game {
                 self.runs_over(c, dt);
             }
         }
+        // What was pushed is where it was pushed to from now on.
+        for c in cars.iter_mut().filter(|c| pushed.contains(&c.id) && !c.used) {
+            c.used = true;
+            if let Some((chunk, n)) = c.spot.take() { self.change(chunk, |k| if !k.driven.contains(&n) { k.driven.push(n) }) }
+        }
         cars.append(&mut self.cars);
         self.cars = cars;
+        for id in gone { self.is_lost(id) }
         if self.hero.seat.is_some() { self.ride() }
+    }
+
+    /// What the ice says to that. A bike it bears, for as long as nobody stops.
+    fn on_ice(&mut self, c: &Car, mine: bool, dt: f32) {
+        let weight = c.kind.facts().weight;
+        if weight < ICE_LIGHT && c.vel.length() > ICE_QUICK { return }
+        let k = self.director.ice.entry(c.id).or_insert(0.0);
+        let was = *k;
+        *k += weight.sqrt() / ICE_HOLDS * dt;
+        let now = *k;
+        let at = Vec3::new(c.at.x, self.places.ground(c.at.x, c.at.z), c.at.z);
+        if (was * 4.0).floor() < (now * 4.0).floor() || was == 0.0 { self.news.push(News::Ice { at, how: now }) }
+        if mine && was == 0.0 { self.toast(if weight < ICE_LIGHT { "THE ICE CRACKS. KEEP MOVING." } else { "THE ICE CRACKS. GET OFF IT." }) }
+        if mine && was < 1.0 && now >= 1.0 { self.toast("THROUGH THE ICE. GET OUT."); self.hero.shake = self.hero.shake.max(0.7) }
+    }
+
+    /// Out of a car that is under water, cold and wet.
+    fn bathes(&mut self) {
+        self.leave_car();
+        let at = self.hero.at;
+        self.hero.at.y = self.places.ground(at.x, at.z).max(at.y);
+        self.hero.life.warmth = (self.hero.life.warmth - BATH_COLD).max(0.0);
+        self.news.push(News::Cue(Cue::Splash));
+        self.toast("SOAKED. FIND A FIRE.");
+        self.hurt(BATH_HARM, at);
+    }
+
+    /// It is at the bottom of the lake. What was in the back comes up.
+    fn is_lost(&mut self, id: u32) {
+        let Some(n) = self.cars.iter().position(|c| c.id == id) else { return };
+        let c = self.cars.remove(n);
+        self.director.ice.remove(&id);
+        let at = Vec3::new(c.at.x, self.places.ground(c.at.x, c.at.z) + 0.3, c.at.z);
+        let heaps: Vec<Heap> = crate::data::stuff::Stuff::ALL.into_iter().zip(&c.heaps).filter(|(_, n)| **n > 0).map(|(s, n)| crate::data::stuff::heap(s, *n)).collect();
+        if !heaps.is_empty() { self.ask(Ask::Leave { at, heaps }) }
+        for (i, item) in c.items.into_iter().enumerate() { let a = i as f32 * 2.4; self.ask(Ask::Toss { at, vel: Vec3::new(a.sin() * 2.2, 3.0, a.cos() * 2.2), item }) }
+        self.news.push(News::Sinks { at });
+    }
+
+    /// The train does not stop for a car.
+    fn by_train(&self, c: &mut Car) -> f32 {
+        use super::world::train;
+        for (mid, pace) in train::near(c.at, self.clock) {
+            let (d, wide) = (c.at - mid, train::WAGON + Vec3::new(c.half().x, 0.0, c.half().z * 0.8));
+            if d.x.abs() < wide.x && d.z.abs() < wide.z && c.at.y < mid.y {
+                let out = if d.x < 0.0 { -1.0 } else { 1.0 };
+                c.at.x = mid.x + out * (wide.x + 0.05);
+                c.vel = Vec2::new(out * 7.0, pace * 0.8);
+                c.yaw += out * 0.02 * pace;
+                return pace * 1.1;
+            }
+        }
+        0.0
     }
 
     /// Whoever is in the way of it.
     fn runs_over(&mut self, c: &mut Car, _dt: f32) {
         let speed = c.vel.length();
-        if speed < 3.5 { return }
+        if speed < RAMS { return }
         let f = c.kind.facts();
         let ahead = flat(c.yaw);
         let right = Vec2::new(-ahead.y, ahead.x);
@@ -305,7 +511,7 @@ impl Game {
             let (a, b) = (d.dot(ahead), d.dot(right));
             if a.abs() > f.half.z + wide || b.abs() > f.half.x + wide || (e.at.y - c.at.y).abs() > 1.6 || d.dot(c.vel) < 0.0 { return None }
             let harm = speed * speed * 0.9 * f.weight * super::foe::Foe::strength(e.level).powi(2);
-            Some(Blow { foe: e.id, harm, shake: speed * f.weight, element: Element::None, takes: false, push: c.vel * 0.9 + right * b.signum() * speed * 0.4, head: false, at: e.middle(), blade: false })
+            Some(Blow { foe: e.id, harm, shake: speed * f.weight, element: Element::None, takes: false, push: c.vel * 1.15 + right * b.signum() * speed * 0.4, head: false, at: e.middle(), blade: false })
         }).collect();
         for b in hit {
             // Once for each time: it is thrown clear.
@@ -315,7 +521,8 @@ impl Game {
             let heavy = self.foes.iter().find(|e| e.id == b.foe).map_or(1.0, |e| e.kind.facts().poise * 0.09);
             c.vel *= (1.0 - heavy * 0.35 / f.weight).clamp(0.15, 0.97);
             c.parts[BODY] = (c.parts[BODY] - 0.006 * heavy).max(0.0);
-            self.hero.shake = self.hero.shake.max(0.35);
+            self.hero.shake = self.hero.shake.max((0.16 + speed * 0.014 + heavy * 0.05).min(0.6));
+            self.news.push(News::Ram { at: b.at, way: Vec3::new(c.vel.x, 2.0, c.vel.y), hard: (speed / 18.0).min(1.0) });
             self.news.push(News::Harm { at: b.at, amount: b.harm, head: false, element: Element::None, foe: b.foe });
             self.cue(Cue::Crunch);
             self.ask(Ask::Blow(b));
@@ -374,8 +581,6 @@ impl Game {
         self.hero.at = to;
         self.hero.vel = Vec3::ZERO;
         self.hero.on_ground = false;
-        // It rolls on, if nobody stopped it.
-        let _ = turn(0.0, 0.0);
     }
 
     /// The next seat that is free.
