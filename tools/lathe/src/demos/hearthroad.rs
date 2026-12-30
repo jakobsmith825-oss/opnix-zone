@@ -26,8 +26,7 @@ const PACE: f32 = 0.25;
 /// Nearer to the middle of the road, or of the river, nobody can build, in metres.
 const ROAD_KEEPS: f32 = 1.75;
 const RIVER_KEEPS: f32 = 3.7;
-/// How far a lamp shines, in metres. Farther, all of them would lie over each other, and that is
-/// what costs a weak machine most: 15 instead of 8 made a picture take ten times as long.
+/// How far a lamp shines, in metres: to the next one, so that pools of light are left apart.
 const LANTERN: f32 = 8.0;
 /// How high the water stands.
 const WATER: f32 = -0.45;
@@ -186,9 +185,9 @@ fn screen(s: &mut Scene) {
     s.add(next, n(K::Slots, "Who").with("items", "{coming}").with("many", 4.0).with("columns", 4.0).with("large", 46.0).with("gap", 5.0).with("color", "#2a2038").with("tall", 15.0));
     s.add(next, button("Next", "{next_words}   [next]", 178.0).with("color", "#6a4418"));
     s.add(screen, n(K::Label, "Hint").with("text", "{hint}").with("anchor", "top").with("offset", [0.0, 96.0, 0.0]).with("tall", 16.0).with("color", "#c8d4e8"));
-    let pace = s.add(screen, n(K::Stack, "Pace").with("anchor", "top right").with("offset", [-18.0, 16.0, 0.0]).with("way", "across").with("gap", 8.0).with("cover", 0.0));
-    s.add(pace, button("Hold", "{hold_words}   [hold]", 128.0));
-    s.add(pace, button("Speed", "X{speed}   [speed]", 96.0));
+    let pace = s.add(screen, n(K::Stack, "Pace").with("anchor", "top right").with("offset", [-18.0, 16.0, 0.0]).with("gap", 8.0).with("cover", 0.0));
+    s.add(pace, button("Hold", "{hold_words}   [hold]", 244.0));
+    s.add(pace, button("Speed", "X{speed}   [speed]", 244.0));
     let boss = s.add(screen, n(K::Group, "Boss").hide());
     s.add(boss, n(K::Label, "Title").with("text", "{boss_name}").with("anchor", "top").with("offset", [0.0, 124.0, 0.0]).with("tall", 20.0).with("loud", true).with("color", "#ff9ae0"));
     s.add(boss, n(K::Bar, "Life").with("shows", "boss_life").with("most", 1.0).with("anchor", "top").with("offset", [0.0, 144.0, 0.0]).with("measure", [420.0, 12.0, 0.0]).with("color", "#ff4a8a"));
