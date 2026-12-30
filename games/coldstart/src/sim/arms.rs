@@ -281,6 +281,7 @@ impl Game {
     }
 
     fn fire(&mut self, gun: &crate::data::guns::Gun) {
+        let house = self.on_the_house();
         let spread = self.spread();
         let might = self.might();
         let mut rng = self.rng.fork();
@@ -289,7 +290,7 @@ impl Game {
         let s = gun.stats;
         let last = h.loaded() == 1;
         let free = match gun.quirk { Quirk::Finds(c) => rng.chance(c), _ => false } || rng.chance(h.perk(Perk::Frugal) / 6.0);
-        if !free && let Some(l) = h.loaded_mut() { *l -= 1 }
+        if !free && !house && let Some(l) = h.loaded_mut() { *l -= 1 }
         let mut harm = s.damage * might * (1.0 + 0.02 * h.skill(Skill::Guns)) * (1.0 - WORN * wear);
         if last && let Quirk::LastWord(x) = gun.quirk { harm *= x }
         if h.arms.fresh { harm *= 1.0 + h.perk(Perk::HotBarrel); h.arms.fresh = false }
@@ -346,6 +347,9 @@ impl Game {
                 self.burst(end, reach, harm * if s.pellets > 1 { 2.0 } else { 0.5 }, gun.element, 1.0);
             }
         }
+        let lines: Vec<(Vec3, Vec3)> = ends.iter().map(|e| (eye, *e)).collect();
+        self.shoots_targets(&lines);
+        self.shot_kicks(&lines);
         let to = ends[0];
         for (i, end) in ends.iter().enumerate() {
             self.news.push(News::Fired { who: self.me, from, to: *end, gun: gun.seed, silent: i > 0 });
@@ -500,6 +504,7 @@ impl Game {
     }
 
     fn blow_lands(&mut self, blow: &'static Blow, heavy: bool) {
+        self.blow_kicks(heavy);
         let mut rng = self.rng.fork();
         let might = self.might();
         let h = &self.hero;

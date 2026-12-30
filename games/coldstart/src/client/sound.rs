@@ -303,6 +303,13 @@ fn happened(e: &mut Ears, n: &News, g: &Game, eye: &Eye) {
         News::Trades | News::Handed { .. } => e.play(Sound::Cue(Cue::Coin), NEAR, 0.7, 1.0, 0.0, Bus::Player),
         News::Crash(k) => e.play(Sound::Cue(Cue::Crash), NEAR, 0.4 + 0.6 * k.min(1.0), 1.0, 0.0, Bus::Player),
         News::Rises { at, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Heal), h, 0.8, 0.8, 0.0, Bus::World) }
+        News::Through(_) => e.play(Sound::Cue(Cue::Ding), NEAR, 0.8, 1.25, 0.0, Bus::Player),
+        News::Target { at, friend, .. } => { let h = from_here(eye, g, *at); e.play(Sound::Cue(if *friend { Cue::Deny } else { Cue::Ding }), Heard { gain: h.gain.max(0.4), ..h }, 0.8, 1.0, 0.0, Bus::World) }
+        News::Goal { .. } => e.play(Sound::Cue(Cue::Horn), NEAR, 0.4, 1.7, 0.0, Bus::World),
+        News::Firework(at) => { let h = from_here(eye, g, *at); e.play(Sound::Cue(Cue::Rocket), Heard { gain: h.gain.max(0.18), ..h }, 1.0, 1.0, 0.0, Bus::World) }
+        News::Rolled { won: Some(won), .. } => e.play(Sound::Cue(if *won { Cue::Rare } else { Cue::Miss }), NEAR, 0.6, 1.0, 0.7, Bus::Player),
+        News::Five(_) => e.play(Sound::Cue(Cue::Clap), NEAR, 1.0, 1.0, 0.0, Bus::Player),
+        News::Today => e.play(Sound::Cue(Cue::Skill), NEAR, 0.4, 1.3, 0.0, Bus::Menu),
         News::Robbed(_) => e.play(Sound::Cue(Cue::Down), NEAR, 0.5, 1.6, 0.0, Bus::Player),
         News::Clean => e.play(Sound::Cue(Cue::Good), NEAR, 0.6, 1.0, 0.0, Bus::Player),
         _ => {}

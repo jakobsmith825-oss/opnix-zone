@@ -205,6 +205,22 @@ impl Fx {
     pub fn flash(&mut self, at: Vec3, rgb: [f32; 3], power: f32, long: f32) {
         if self.flashes.len() < 12 { self.flashes.push((at, rgb, power, long, long)) }
     }
+    /// A rocket goes up from under there, and opens.
+    pub fn firework(&mut self, at: Vec3, bright: f32) {
+        const INKS: [[f32; 3]; 6] = [[1.0, 0.62, 0.22], [1.0, 0.25, 0.42], [0.35, 0.9, 1.0], [0.6, 1.0, 0.4], [0.85, 0.5, 1.0], [1.0, 0.92, 0.7]];
+        let n = self.rng.below(INKS.len());
+        let (a, b) = (INKS[n], INKS[(n + 1 + self.rng.below(INKS.len() - 1)) % INKS.len()]);
+        self.lines.push(Line { a: at - Vec3::Y * 13.0, b: at, age: 0.0, long: 0.35, wide: 0.05, rgb: [3.0, 2.2, 1.2] });
+        for (rgb, many, fast) in [(a, 130, 9.0), (b, 70, 5.0)] {
+            for _ in 0..many {
+                let way = self.round().normalize_or(Vec3::Y);
+                let vel = way * fast * self.rng.range(0.85, 1.05);
+                let long = self.rng.range(1.1, 2.1);
+                self.bits.push(Bit { at, vel, age: 0.0, long, size: 0.07, grows: -0.5, falls: 3.2, rgb: rgb.map(|c| c * 6.0), streak: 0.09, glows: true });
+            }
+        }
+        self.flash(at, a, 6.0 * bright, 0.7);
+    }
     pub fn tracer(&mut self, a: Vec3, b: Vec3, e: Element, thick: f32) {
         let rgb = if e == Element::None { [3.6, 2.3, 1.0] } else { e.rgb().map(|c| c * 3.6) };
         self.lines.push(Line { a, b, age: 0.0, long: 0.09, wide: 0.011 * thick, rgb });

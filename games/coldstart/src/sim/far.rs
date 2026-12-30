@@ -114,6 +114,7 @@ impl Hosting {
         out.push(Tell::Events(game.events.clone()));
         out.push(Tell::Hearth(game.embers));
         out.push(Tell::Bout { now: game.bout, best: game.best_round });
+        out.append(&mut game.pastimes_now());
         out.push(Tell::Marks(game.marks.clone()));
         out.push(Tell::Notes(game.notes.clone()));
         out.push(Tell::Keep(Keep::Stash, game.stash.0.clone(), game.stash.1.clone()));

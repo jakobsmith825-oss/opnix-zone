@@ -47,6 +47,10 @@ pub enum Thing {
     Mess(IVec2, u16),
     Placed(IVec2, u32),
     Lamp(IVec2, u16),
+    /// Something is buried there.
+    Hoard(Vec3),
+    /// A hand that is held up.
+    Five(Who),
 }
 
 /// What can be done with it: at once, and by holding on.
@@ -86,6 +90,9 @@ pub enum Doing {
     Make(usize),
     Mend(Slot),
     Tune,
+    /// What hangs on the magnet, and what is under the cross.
+    Fish(Vec3),
+    Dig(Vec3),
 }
 
 impl Doing {
@@ -96,6 +103,8 @@ impl Doing {
             Doing::Make(n) => format!("MAKING: {}", RECIPES[n].name),
             Doing::Mend(_) => "CLEANING AND MENDING".into(),
             Doing::Tune => "PLAYING".into(),
+            Doing::Fish(_) => "SOMETHING PULLS".into(),
+            Doing::Dig(_) => "DIGGING".into(),
         }
     }
 }
@@ -132,6 +141,7 @@ impl Game {
         if let Some((id, seat)) = h.seat {
             return Some(Prompt { what: Thing::Car(id, seat), at: h.at, tap: "GET OUT".into(), hold: Some("CHANGE SEATS".into()) });
         }
+        if h.rides.is_some() { return Some(Prompt { what: Thing::Station(Station::Ride, h.at), at: h.at, tap: "GET OUT".into(), hold: None }) }
         let (eye, dir) = (h.eye(), h.dir());
         let mut best: Option<(f32, Prompt)> = None;
         let mut offer = |at: Vec3, reach: f32, weight: f32, make: &dyn Fn() -> Option<(Thing, String, Option<String>)>| {
@@ -149,6 +159,7 @@ impl Game {
             offer(m.at + Vec3::Y * 0.4, 3.0, 2.0, &|| Some((Thing::Raise(m.id), format!("HOLD TO GET {} UP", m.name), Some("GETTING THEM UP".into()))));
         }
         for m in self.mates.iter().filter(|m| !m.down && m.pose.seat.is_none()) {
+            if self.offers_five(m.id) { offer(m.at + Vec3::Y * 1.5, 3.0, 2.0, &|| Some((Thing::Five(m.id), format!("HIGH FIVE, {}!", m.name), None))) }
             offer(m.at + Vec3::Y * 1.3, 2.4, -0.6, &|| Some((Thing::Mate(m.id), if self.wants_to_trade() == Some(m.id) { format!("YES, TRADE WITH {}", m.name) } else { format!("TRADE WITH {}", m.name) }, Some("SHARE ROUNDS".into()))));
         }
         for e in self.events.iter().filter(|e| e.waits()) {
@@ -169,6 +180,7 @@ impl Game {
             offer(c.out(Vec3::new(0.0, f.half.y, -f.half.z)), 2.3, 0.25, &|| Some((Thing::Hood(c.id), "LOOK UNDER THE BONNET".into(), None)));
             offer(c.out(Vec3::new(0.0, f.half.y, f.half.z)), 2.3, 0.25, &|| Some((Thing::Boot(c.id), "OPEN THE BACK".into(), None)));
         }
+        for at in &self.hoards { offer(*at + Vec3::Y * 0.3, REACH + 0.6, 1.0, &|| Some((Thing::Hoard(*at), "DIG".into(), None))) }
         let here = chunk_of(eye);
         for x in -1..=1 {
             for z in -1..=1 {
@@ -219,6 +231,7 @@ impl Game {
             Station::Bench => "USE THE BENCH", Station::Stove | Station::Fire => "COOK SOMETHING", Station::Bed => "LIE DOWN", Station::Stash => "OPEN THE STASH", Station::Radio => "LISTEN", Station::Quests => "READ THE BOARD", Station::Guitar => "PLAY THE GUITAR",
             Station::Piano => "PLAY THE PIANO", Station::Tap => "DRINK", Station::Window => "LOOK OUT", Station::Dummy => return None,
             Station::Slots => return Some((Thing::Station(s, at), format!("PULL IT. {} TOKENS", super::pit::PULL), None)),
+            Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => return Some((Thing::Station(s, at), self.pastime_words(s, at)?, None)),
             Station::Bell => match self.bout { None => "RING THE BELL", Some(_) => return None },
         };
         Some((Thing::Station(s, at), words.into(), None))
@@ -341,6 +354,8 @@ impl Game {
                 if left == 0 { self.toast("SPOTLESS. IT LOOKS LIKE SOMEBODY LIVES HERE."); self.grow(60.0); self.cue(Cue::Good) }
             }
             Thing::Placed(chunk, id) => self.at_placed(chunk, id),
+            Thing::Hoard(at) => { self.cue(Cue::Dig); self.begin(Doing::Dig(at)) }
+            Thing::Five(_) => self.emote(super::game::FIVES),
             Thing::Lamp(chunk, lamp) => { self.ask(Ask::Lamp { chunk, lamp }); self.cue(Cue::Click) }
         }
     }
@@ -371,6 +386,7 @@ impl Game {
             Station::Dummy => {}
             Station::Slots => self.pull(),
             Station::Bell => self.ask(Ask::Ring),
+            Station::Race | Station::Range | Station::Mast | Station::Magnet | Station::Wheel | Station::Dice | Station::Ride | Station::Firework => self.at_pastime(s, at),
         }
     }
 
@@ -420,6 +436,8 @@ impl Game {
             Doing::Make(_) => (h.skill(Skill::Craft), 2, 9, 0.16),
             Doing::Mend(_) => (h.skill(Skill::Craft), 3, 9, 0.18),
             Doing::Tune => (6.0, 8, 9, 0.2),
+            Doing::Fish(_) => (h.skill(Skill::Scavenging), 3, 3, 0.19),
+            Doing::Dig(_) => (h.skill(Skill::Scavenging), 4, 9, 0.24),
         };
         let room = (room * (1.0 + 0.03 * skill)).min(0.42);
         let mut t = Task { job, needle: 0.0, way: 1.0, pace: 0.85, spot: 0.5, room, hits: 0, need, misses: 0, allowed, since: 9.0, good: false };
@@ -447,7 +465,7 @@ impl Game {
             if t.good {
                 t.hits += 1;
                 t.pace *= 1.07;
-                self.cue(match t.job { Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, _ => Cue::Hammer });
+                self.cue(match t.job { Doing::Tune => Cue::Pluck, Doing::Lock(..) => Cue::Click, Doing::Fix(..) => Cue::Rack, Doing::Fish(_) => Cue::Reel, Doing::Dig(_) => Cue::Dig, _ => Cue::Hammer });
                 if t.job == Doing::Tune { self.make_noise(20.0) }
             } else {
                 t.misses += 1;
@@ -458,7 +476,7 @@ impl Game {
         }
         if t.hits >= t.need { self.done(t); return }
         if t.misses >= t.allowed {
-            self.toast(if matches!(t.job, Doing::Lock(..)) { "THE PICK SNAPPED. EVERYTHING HEARD THAT." } else { "NOT TODAY" });
+            self.toast(if matches!(t.job, Doing::Fish(_)) { "IT LET GO" } else if matches!(t.job, Doing::Lock(..)) { "THE PICK SNAPPED. EVERYTHING HEARD THAT." } else { "NOT TODAY" });
             self.make_noise(30.0);
             self.cue(Cue::Locked);
             return;
@@ -495,6 +513,7 @@ impl Game {
                 self.ask(Ask::Tune { good, longer });
                 self.grow(8.0 * good);
             }
+            Doing::Fish(_) | Doing::Dig(_) => self.pastime_done(t.job, well),
         }
     }
 
@@ -742,6 +761,7 @@ impl Game {
         s.health = health.clamp(1.0, BOARD_HEALTH * 6.0);
         self.change(c, |k| { k.gates.insert(n, s); });
         self.tell(Tell::Cue { cue: Cue::Hammer, at: g.mid });
+        self.did_deed(super::pastime::Deed::Board, 1);
     }
     pub(super) fn unboard(&mut self, who: Who, c: IVec2, n: u16) {
         let mut s = self.places.shut(c, n);

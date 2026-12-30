@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 /// How many lives there is room for.
 pub const LIVES: usize = 5;
 /// Raised whenever what is written changes.
-const VERSION: u32 = 2;
-/// Version 1 is the same, without what a world has at its end since: read with nothing in it.
-const BEFORE: u32 = 1;
+const VERSION: u32 = 3;
+/// Those before it are the same, without what a world has at its end since: read with nothing in it.
+const BEFORE: [u32; 2] = [1, 2];
 /// More than enough nothing for all of that.
-const NOTHING: usize = 64;
+const NOTHING: usize = 128;
 const MARK: &[u8; 4] = b"COLD";
 
 /// Somebody, and the world they keep.
@@ -29,7 +29,7 @@ pub fn read(dir: &Path, n: usize) -> Option<Kept> {
     [path(dir, n), path(dir, n).with_extension("before")].iter().find_map(|p| {
         let all = std::fs::read(p).ok()?;
         let all = all.strip_prefix(MARK)?;
-        let k: Kept = if let Some(old) = all.strip_prefix(&BEFORE.to_le_bytes()) { let mut old = old.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok()? } else { bincode::deserialize(all.strip_prefix(&VERSION.to_le_bytes())?).ok()? };
+        let k: Kept = if let Some(old) = BEFORE.iter().find_map(|v| all.strip_prefix(&v.to_le_bytes())) { let mut old = old.to_vec(); old.extend([0; NOTHING]); bincode::deserialize(&old).ok()? } else { bincode::deserialize(all.strip_prefix(&VERSION.to_le_bytes())?).ok()? };
         k.life.is_whole().then_some(k)
     })
 }
@@ -69,12 +69,21 @@ mod tests {
         assert!(read(&dir, 3).is_none());
         // One written before there were embers is read as it was.
         let mut old = MARK.to_vec();
-        old.extend(BEFORE.to_le_bytes());
+        old.extend(BEFORE[0].to_le_bytes());
         let whole = bincode::serialize(&k).unwrap();
-        // 2 + 1 + 2 + 4 bytes, the length of an empty list and 8 more: what is new in version 2.
-        old.extend(&whole[..whole.len() - 25]);
+        // 2 + 1 + 2 + 4 bytes, the length of an empty list and 8 more: what is new in version 2. And in
+        // version 3 two empty lists and the 12 bytes of a day.
+        const NEW: [usize; 2] = [25, 8 + 12 + 8];
+        old.extend(&whole[..whole.len() - NEW[0] - NEW[1]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.life.level, k.world.embers, k.world.seed)), Some((7, 0, 5)));
+        k.world.embers = 9;
+        let mut old = MARK.to_vec();
+        old.extend(BEFORE[1].to_le_bytes());
+        let whole = bincode::serialize(&k).unwrap();
+        old.extend(&whole[..whole.len() - NEW[1]]);
+        std::fs::write(path(&dir, 2), old).unwrap();
+        assert_eq!(read(&dir, 2).map(|k| (k.world.embers, k.world.hoards.len(), k.world.today.day)), Some((9, 0, 0)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

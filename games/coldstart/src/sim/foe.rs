@@ -494,6 +494,7 @@ impl Game {
         }
         let f = f.clone();
         self.tell(Tell::Died { foe: id, at, kind, by, blade: b.blade, level, again: f.mind.again });
+        if !f.mind.again { self.did_deed(super::pastime::Deed::Fell, 1) }
         if !f.mind.raised {
             self.leaves(&f);
             if facts_great(f.kind) { self.great_fell(at, by) }
@@ -664,8 +665,8 @@ impl Game {
         }
         vel += f.mind.push;
         self.moves(f, vel, dt);
-        if f.wild() && Self::in_sanctuary(f.at) && f.quest.is_none() {
-            let out_of_it = xz(f.at) - Vec2::splat(32.0);
+        if f.wild() && f.quest.is_none() && let Some(mid) = Self::safe_middle(f.at) {
+            let out_of_it = xz(f.at) - mid;
             f.mind.target = None;
             f.mind.goal = Some(f.at + { let d = out_of_it.normalize_or(Vec2::X) * 30.0; Vec3::new(d.x, 0.0, d.y) });
             if f.awake() { f.mood = Mood::Walk }

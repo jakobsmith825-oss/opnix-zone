@@ -1,12 +1,12 @@
 //! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
 //! rules say of them.
 
-use super::{Play, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
+use super::{Play, pastimes, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
 use crate::{
     data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, Habit, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
     sim::{
         Game, body::flat, car::Car, chunk::{CarKind, Job}, director::Stage,
-        foe::{Foe, Mood, Side, turn}, game::{Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
+        foe::{Foe, Mood, Side, turn}, game::{EMOTES_FROM, Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
     },
 };
 use bevy::prelude::*;
@@ -252,6 +252,7 @@ fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
 
 /// How somebody holds themself who is played by another.
 fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
+    if p.doing >= EMOTES_FROM && p.down.is_none() { return pastimes::emote_stance(p.doing, p.t) }
     if p.seat.is_some() { return bodies::sits().set(ARM_L, 1.1, 0.1, 0.0).set(ARM_R, 1.1, -0.1, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0) }
     if p.resting { return bodies::lies() }
     if p.down.is_some() { return bodies::slumps().set(ARM_R, 1.4 + 0.2 * (now * 3.0).sin(), 0.0, 0.2) }
@@ -426,7 +427,7 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         let stance = mate_stance(&m.pose, &g, now);
         let placed = body(easel, meshes, b, who, looks, root, &stance);
         let (hand, turned) = (root.transform_point(placed[FORE_R].0 + placed[FORE_R].1 * Vec3::new(0.0, -0.3, -0.03)), root.rotation * placed[FORE_R].1);
-        if m.pose.seat.is_none() && m.pose.down.is_none() && !m.pose.resting {
+        if m.pose.seat.is_none() && m.pose.down.is_none() && !m.pose.resting && m.pose.doing < EMOTES_FROM {
             let striking = matches!(m.pose.doing, 1 | 3);
             if let (Some(gun), false) = (m.pose.gun, striking) {
                 easel.put(meshes, key((who, "hand")), key(("gun", gun)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0 - 0.1), scale: Vec3::splat(0.9) }, || props::gun(&gun.build()));
@@ -438,6 +439,14 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
         if m.pose.hot { fx.sparks(at + Vec3::Y * 0.9, Vec3::Y, usize::from(hash3((now * 20.0) as i32, i32::from(m.id), 9) > 0.5), [1.0, 0.5, 0.15], 1.6) }
         if m.pose.lamp { let d = crate::sim::body::look(m.pose.yaw, m.pose.pitch - 0.12); shines.push(Shine { at: at + Vec3::Y * 1.7 + d * 2.4, rgb: [1.0, 0.86, 0.66], power: 0.45, reach: 11.0 }) }
     }
+
+    // Whoever waves or dances sees themself do it.
+    if let Some(e) = game.hero.emote {
+        let looks = key(("oneself", game.hero.life.paint));
+        let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(game.hero.life.paint, u32::from(game.me) * 2 + 1));
+        body(easel, meshes, b, key("oneself"), looks, Transform::from_translation(game.hero.at).with_rotation(Quat::from_rotation_y(e.yaw)), &pastimes::emote_stance(EMOTES_FROM + e.what, e.t));
+    }
+    pastimes::draw(game, easel, meshes, shines, fx.as_mut(), &mut cast.doors, eye.at, dt, now);
 
     // ---- What is driven ----
     for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, cast, easel, meshes, shines, fx.as_mut(), c, dt, now) }

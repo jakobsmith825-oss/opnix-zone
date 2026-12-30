@@ -115,6 +115,14 @@ impl Game {
             Ask::Tune { good, longer } => Ask::Tune { good: within(good, 0.0, 1.0)?, longer },
             Ask::Kindle { many } if near(super::ember::HEARTH, REACH) => Ask::Kindle { many: many.min(super::ember::CARRIES) },
             Ask::Ring if near(super::pit::MIDDLE, 40.0) => Ask::Ring,
+            Ask::Begin { what, at } if near(at, REACH) => Ask::Begin { what, at },
+            Ask::Target { n } if self.pastime.as_ref().is_some_and(|p| near(p.at, REACH)) => Ask::Target { n },
+            Ask::Kick { vel } if vel.is_finite() && near(self.ball.at, 80.0) => Ask::Kick { vel: vel.clamp_length_max(super::ball::FASTEST) },
+            Ask::Fish { at, well } if near(at, REACH) => Ask::Fish { at, well: within(well, 0.0, 1.0)? },
+            Ask::Dig { at } if near(at, REACH) => Ask::Dig { at },
+            Ask::Wheel { at } if near(at, REACH) => Ask::Wheel { at },
+            Ask::Dice { at } if near(at, REACH) => Ask::Dice { at },
+            Ask::Firework { at } if near(at, REACH) => Ask::Firework { at },
             // These name nothing that could be too much: what they ask is looked at where it is done.
             Ask::Rise | Ask::Answer { .. } | Ask::HandIn { .. } | Ask::Drop { .. } | Ask::Table(_) | Ask::Hello { .. } | Ask::Bye => ask,
             _ => return None,
@@ -161,5 +169,21 @@ mod tests {
         assert!(g.fair(who, Ask::Kindle { many: 500 }).is_some_and(|a| matches!(a, Ask::Kindle { many } if many <= super::super::ember::CARRIES)));
         let quest = super::super::story::Quest { id: 0, what: super::super::story::Errand::Find, name: "X".repeat(5000), about: String::new(), at: Vec3::ZERO, pays: u16::MAX, least: Rare::Great, left: 1, met: false, chapter: Some(9) };
         assert!(matches!(g.fair(who, Ask::Accept { quest }), Some(Ask::Accept { quest }) if quest.pays <= QUEST_PAYS && quest.chapter.is_none() && quest.name.len() <= WORDS));
+    }
+
+    #[test]
+    fn nobody_plays_from_the_other_end_of_the_town() {
+        use crate::sim::{chunk::Station, fairground, pastime::Sport};
+        let mut g = Game::new(5, Life::new("TEST"));
+        let mut at = |s: Station| g.places.chunk(fairground::AT).stations.iter().find(|x| x.0 == s).map(|x| x.1).unwrap();
+        let (race, dice, pond) = (at(Station::Race), at(Station::Dice), at(Station::Magnet));
+        assert!(g.fair(0, Ask::Begin { what: Sport::Race, at: race }).is_none());
+        assert!(g.fair(0, Ask::Dice { at: dice }).is_none());
+        assert!(g.fair(0, Ask::Fish { at: pond, well: 1.0 }).is_none());
+        assert!(g.fair(0, Ask::Target { n: 3 }).is_none(), "there is no range on");
+        g.hero.at = race;
+        assert!(g.fair(0, Ask::Begin { what: Sport::Race, at: race }).is_some());
+        assert!(g.fair(0, Ask::Kick { vel: Vec3::splat(f32::NAN) }).is_none());
+        assert!(matches!(g.fair(0, Ask::Kick { vel: Vec3::X * 900.0 }), Some(Ask::Kick { vel }) if vel.length() < 60.0));
     }
 }

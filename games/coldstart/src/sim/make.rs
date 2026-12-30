@@ -27,6 +27,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
         Land::Kindling => kindling(&mut c, &mut rng),
         Land::Settlement => settlement(world, &mut c, &mut rng),
         _ if at == super::pit::AT => pit(&mut c),
+        _ if at == super::fairground::AT => super::fairground::build(&mut c, &mut rng),
         Land::City | Land::Homes | Land::Works => town(world, &mut c, &mut rng),
         _ => {
             wild(world, &mut c, &mut rng, place.is_some());
@@ -35,7 +36,10 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
             }
         }
     }
-    if at != super::pit::AT { super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at))) }
+    if at != super::pit::AT && at != super::fairground::AT {
+        super::tableaux::tell(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x7e11, at)));
+        pastimes(world, &mut c, &mut Rng::new(chunk_seed(world.seed ^ 0x9a57, at)));
+    }
     c.sort();
     // Nobody is found standing inside of something.
     let stand = |c: &Chunk, p: &Vec3| !c.near(Vec2::new(p.x - 0.4, p.z - 0.4), Vec2::new(p.x + 0.4, p.z + 0.4)).any(|s| s.min.y < p.y + 1.6 && s.max.y > p.y + 0.4 && s.min.x < p.x + 0.4 && s.max.x > p.x - 0.4 && s.min.z < p.z + 0.4 && s.max.z > p.z - 0.4);
@@ -48,7 +52,7 @@ pub fn make(world: &World, at: IVec2) -> Chunk {
 /// A place out in the country with something in it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[rustfmt::skip]
-enum Alone { Cabin, Camp, Farm, Fuel, Motel, Mast, Graves, Crash, Lodge, Ring }
+enum Alone { Cabin, Camp, Farm, Fuel, Motel, Mast, Graves, Crash, Lodge, Ring, Vault, Range }
 
 fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> {
     if land.urban() || land == Land::Settlement || world.rail(at) || world.corners(at).height_free() {
@@ -58,7 +62,7 @@ fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> 
     let road = beside(at.x) != beside(at.y);
     let chance = rng.unit();
     if road {
-        return match chance { c if c < 0.10 => Some(Alone::Fuel), c if c < 0.17 => Some(Alone::Motel), c if c < 0.23 => Some(Alone::Crash), _ => None };
+        return match chance { c if c < 0.10 => Some(Alone::Fuel), c if c < 0.17 => Some(Alone::Motel), c if c < 0.23 => Some(Alone::Crash), c if c < 0.265 => Some(Alone::Range), _ => None };
     }
     if beside(at.x) || beside(at.y) {
         return None;
@@ -67,7 +71,7 @@ fn lonely(world: &World, at: IVec2, land: Land, rng: &mut Rng) -> Option<Alone> 
         Land::Farms if chance < 0.42 => Some(Alone::Farm),
         Land::Hills if chance < 0.12 => Some(Alone::Mast),
         Land::Glass if chance < 0.22 => Some(Alone::Ring),
-        _ => match chance { c if c < 0.10 => Some(Alone::Cabin), c if c < 0.18 => Some(Alone::Camp), c if c < 0.205 => Some(Alone::Graves), c if c < 0.222 => Some(Alone::Lodge), c if c < 0.24 => Some(Alone::Crash), _ => None },
+        _ => match chance { c if c < 0.10 => Some(Alone::Cabin), c if c < 0.18 => Some(Alone::Camp), c if c < 0.205 => Some(Alone::Graves), c if c < 0.222 => Some(Alone::Lodge), c if c < 0.24 => Some(Alone::Crash), c if c < 0.268 => Some(Alone::Vault), c if c < 0.28 => Some(Alone::Range), _ => None },
     }
 }
 
@@ -393,7 +397,7 @@ fn hearth(c: &mut Chunk, at: Vec3, large: bool) {
     c.lamps.push(Lamp { at: w + Vec3::Y * 1.3, rgb: [1.0, 0.5, 0.17], power: if large { 1.5 } else { 1.0 }, reach: if large { 26.0 } else { 17.0 }, flickers: true });
 }
 
-fn person(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32, job: Job) {
+pub(super) fn person(c: &mut Chunk, rng: &mut Rng, at: Vec3, yaw: f32, job: Job) {
     let w = c.corner();
     let y = c.height(w.x + at.x, w.z + at.z).max(at.y);
     c.people.push(Person { at: Vec3::new(w.x + at.x, y, w.z + at.z), yaw, name: names::someone(rng), job, seed: rng.next_u64() as u32 });
@@ -552,7 +556,7 @@ fn pit(c: &mut Chunk) {
 }
 
 /// A machine that takes tokens and mostly keeps them.
-fn slots(c: &mut Chunk, at: Vec3, yaw: f32) {
+pub(super) fn slots(c: &mut Chunk, at: Vec3, yaw: f32) {
     c.put(0, &BlockModel::new().cube(Paint::Red, [0.0, 0.85, 0.0], [0.86, 1.7, 0.62]).cube(Paint::Gold, [0.0, 1.74, 0.0], [0.94, 0.1, 0.7]).cube(Paint::Glow, [0.0, 1.98, 0.0], [0.7, 0.34, 0.2]).cube(Paint::Dark, [0.0, 1.2, -0.315], [0.66, 0.34, 0.02]).cube(Paint::Cream, [-0.21, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Cream, [0.0, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Cream, [0.21, 1.2, -0.33], [0.17, 0.26, 0.02]).cube(Paint::Coral, [-0.21, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Gold, [0.0, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Coral, [0.21, 1.2, -0.345], [0.09, 0.1, 0.01]).cube(Paint::Steel, [0.0, 0.5, -0.36], [0.6, 0.08, 0.2]).cube(Paint::Dark, [0.0, 0.66, -0.315], [0.5, 0.2, 0.02]).segment(Paint::Steel, [0.48, 0.95, 0.0], [0.56, 1.45, -0.05], 0.05).shard(Paint::Spark, [0.56, 1.5, -0.05], [0.13, 0.13, 0.13]), at, yaw);
     let w = c.corner() + at;
     c.solid(w - Vec3::new(0.45, 0.0, 0.45), w + Vec3::new(0.45, 1.9, 0.45), 0);
@@ -653,6 +657,45 @@ fn wild(world: &World, c: &mut Chunk, rng: &mut Rng, place: bool) {
     }
 }
 
+/// What somebody up on a mast would know of a chunk, without anybody making it.
+pub fn hearsay(world: &World, at: IVec2) -> Option<(String, super::together::Place)> {
+    use super::together::Place as P;
+    let land = world.land(at);
+    if at == super::fairground::AT { return Some(("THE LAST FAIR".into(), P::Fair)) }
+    if land == Land::Settlement { return Some((settlement_name(world, at), P::Settlement)) }
+    if post_of(world, at).is_some() && land.urban() { return Some(("A RACE".into(), P::Race)) }
+    let (name, what) = match lonely(world, at, land, &mut Rng::new(chunk_seed(world.seed, at)))? {
+        Alone::Cabin => ("CABIN", P::Camp), Alone::Camp => ("A CAMP", P::Camp), Alone::Farm => ("FARMHOUSE", P::Farm), Alone::Fuel => ("LAST FUEL", P::Fuel), Alone::Motel => ("A MOTEL", P::Odd), Alone::Mast => ("RADIO MAST", P::Mast),
+        Alone::Lodge => ("A TALL HOTEL", P::Tower), Alone::Ring => ("STONES OF GLASS", P::Odd), Alone::Crash => ("FLIGHT 41", P::Odd), Alone::Vault => ("A VAULT", P::Vault), Alone::Range => ("SHOOTING RANGE", P::Range), Alone::Graves => return None,
+    };
+    Some((name.into(), what))
+}
+
+/// How many of the crossings have a post at which one can race, how many yards a drain that was left
+/// open, and how many places in the country a well.
+const POSTS: f32 = 0.12;
+const DRAINS: f32 = 0.16;
+const WELLS: f32 = 0.07;
+
+/// Where in its chunk a post for races stands, if there is one: beside a crossing, off the road.
+fn post_of(world: &World, at: IVec2) -> Option<Vec2> {
+    let land = world.land(at);
+    if matches!(land, Land::Kindling | Land::Settlement) || at == super::pit::AT || at == super::fairground::AT { return None }
+    let mut rng = Rng::new(chunk_seed(world.seed ^ 0x7ace, at));
+    let cross = at.x.rem_euclid(HIGHWAY) == 0 && at.y.rem_euclid(HIGHWAY) == 0;
+    ((land.urban() && rng.chance(POSTS)) || (cross && rng.chance(0.8))).then_some(Vec2::splat(KERB + 0.1))
+}
+
+/// Something to do besides staying alive, here and there.
+fn pastimes(world: &World, c: &mut Chunk, rng: &mut Rng) {
+    let w = c.corner();
+    if let Some(p) = post_of(world, c.at) && super::tableaux::free(c, p, 0.5) { super::fairground::race_post(c, Vec3::new(p.x, c.height(w.x + p.x, w.z + p.y), p.y)); }
+    let town = c.land.urban() && c.land != Land::Kindling;
+    if (town && rng.chance(DRAINS) || !c.land.urban() && c.land != Land::Settlement && rng.chance(WELLS)) && let Some(p) = super::tableaux::room_for(world, c, rng, 2.2) {
+        super::fairground::well(c, Vec3::new(p.x, c.height(w.x + p.x, w.z + p.y), p.y));
+    }
+}
+
 fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
     let base = c.heights[16 * SIDE + 16];
     let w = c.corner();
@@ -733,7 +776,24 @@ fn alone(c: &mut Chunk, rng: &mut Rng, place: Alone) {
             c.block(0, Paint::Iron, Vec3::new(mid - 2.0, y - 0.12, mid - 2.0), Vec3::new(mid + 2.0, y, mid + 2.0));
             c.put(0, &BlockModel::new().cube(Paint::Iron, [0.0, 4.0, 0.0], [0.2, 8.0, 0.2]).cube(Paint::Red, [0.0, 8.1, 0.0], [0.4, 0.4, 0.4]).cube(Paint::Teal, [0.9, 0.35, 0.9], [1.0, 0.7, 0.7]).cube(Paint::Gold, [0.9, 0.72, 0.9], [1.04, 0.1, 0.74]), Vec3::new(mid, y, mid), 0.0);
             c.holds.push(Hold { at: w + Vec3::new(mid + 0.9, y + 0.7, mid + 0.9), kind: Holds::Prize, locked: false, least: Rare::Fine });
+            // What wakes it, at the foot.
+            let foot = Vec3::new(mid + 5.4, base, mid + 1.0);
+            c.put(0, &BlockModel::new().cube(Paint::Olive, [0.0, 0.55, 0.0], [1.0, 1.0, 1.7]).cube(Paint::Dark, [-0.52, 0.7, 0.2], [0.05, 0.5, 0.8]).cube(Paint::Spark, [-0.56, 0.9, -0.5], [0.05, 0.12, 0.12]).cube(Paint::Red, [-0.56, 0.6, -0.5], [0.08, 0.2, 0.1]).cylinder(Paint::Iron, [0.2, 1.3, 0.5], [0.16, 0.6, 0.16]).segment(Paint::Rubber, [-0.4, 0.1, -0.8], [-3.6, 0.06, -1.2], 0.09), foot, 0.0);
+            c.solid(w + foot - Vec3::new(0.5, 0.0, 0.85), w + foot + Vec3::new(0.5, 1.05, 0.85), 0);
+            c.stations.push((Station::Mast, w + foot + Vec3::new(-0.55, 0.9, -0.4)));
+            c.lamps.push(Lamp { at: w + foot + Vec3::new(-0.8, 1.7, 0.0), rgb: [1.0, 0.66, 0.26], power: 0.6, reach: 8.0, flickers: true });
             c.lamps.push(Lamp { at: w + Vec3::new(mid, y + 8.0, mid), rgb: [1.0, 0.14, 0.1], power: 1.4, reach: 34.0, flickers: true });
+        }
+        Alone::Vault => {
+            super::fairground::vault(c, Vec3::new(mid, base, mid - 2.0));
+            for (x, z) in [(mid - 9.5, mid + 6.0), (mid + 8.0, mid + 9.0)] { tree(c, rng, Scenery::DeadTree, x, z) }
+            for (x, yaw) in [(mid - 4.2, 0.3), (mid + 4.6, -0.5)] { c.put(0, &Thingless::crate_model(), Vec3::new(x, base, mid + 3.4), yaw) }
+            c.pages.push((w + Vec3::new(mid + 2.0, base + 0.05, mid + 1.6), rng.below(1 << 15) as u16));
+        }
+        Alone::Range => {
+            super::fairground::range(c, Vec3::new(mid, base, mid + 9.0));
+            super::fairground::dice_table(c, Vec3::new(mid + 11.0, base, mid + 11.0));
+            if rng.chance(0.6) { car(c, rng, Vec3::new(mid - 11.0, base, mid + 13.0), 0.4) }
         }
         Alone::Graves => {
             for i in 0..18 {

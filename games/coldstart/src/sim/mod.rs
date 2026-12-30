@@ -2,6 +2,7 @@
 
 pub mod arms;
 pub mod bag;
+pub mod ball;
 pub mod body;
 pub mod build;
 pub mod car;
@@ -10,11 +11,13 @@ pub mod deeds;
 pub mod director;
 pub mod ember;
 pub mod fair;
+pub mod fairground;
 pub mod far;
 pub mod foe;
 pub mod game;
 pub mod loot;
 pub mod make;
+pub mod pastime;
 pub mod path;
 pub mod pit;
 pub mod places;

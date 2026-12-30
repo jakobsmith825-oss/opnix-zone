@@ -259,6 +259,24 @@ fn cue(c: Cue, seed: u32, d: &mut Dice) -> Vec<i16> {
         Cue::Accept => { let mut t = tape(0.4); click(&mut t, 0.0, 1500.0, 0.8); t.thump(0.0, (240.0, 130.0), 0.008, 0.02, 0.5); bell(&mut t, 0.02, 74.0, 0.10, 0.5); bell(&mut t, 0.06, 81.0, 0.14, 0.35); t.done(0.45) }
         Cue::Back => { let mut t = tape(0.3); click(&mut t, 0.0, 1200.0, 0.7); bell(&mut t, 0.02, 69.0, 0.07, 0.5); bell(&mut t, 0.06, 62.0, 0.09, 0.4); t.done(0.38) }
         Cue::Deny => { let mut t = tape(0.3); tone(&mut t, 0.0, 0.07, 196.0, 0.8); tone(&mut t, 0.10, 0.10, 165.0, 0.8); t.drive(1.5); t.done(0.38) }
+        Cue::Whistle => { let mut t = tape(1.0); for (at, long) in [(0.0, 0.16), (0.24, 0.55)] { t.put(at, long, move |s, dice| { let hz = 2350.0 + 130.0 * (s * 34.0 * std::f32::consts::TAU).sin(); ((s * hz * std::f32::consts::TAU).sin() * 0.7 + dice.both() * 0.16) * swell(s, long, 0.012, 0.05) }); } t.high(900.0).room(0.8, 0.2); t.done(0.5) }
+        // Many voices, none of them quite the same, and hands.
+        Cue::Cheer => {
+            let mut t = tape(3.0);
+            for _ in 0..16 { let (at, hz, long) = (d.range(0.0, 0.35), d.range(190.0, 460.0), d.range(1.0, 2.0)); let mut p = 0.0_f32; t.put(at, long, move |s, dice| { let hz = hz * (1.0 + 0.22 * (s * 2.4).sin().max(0.0) + 0.02 * dice.both()); p = (p + hz / RATE as f32).fract(); (saw(p, hz / RATE as f32) * 0.16 + dice.both() * 0.03) * swell(s, long, 0.12, 0.6) }); }
+            t.grains(0.15, 2.3, 210, (900.0, 3200.0), (0.002, 0.007), 0.5).low(2800.0).high(220.0).room(1.6, 0.35);
+            t.done(0.62)
+        }
+        Cue::Ding => { let mut t = tape(1.0); t.ring(0.0, d.range(1480.0, 1620.0), &[(1.0, 1.0, 0.28), (2.76, 0.5, 0.12), (5.4, 0.25, 0.05)], 1.0).thump(0.0, (420.0, 200.0), 0.006, 0.012, 0.6).room(0.5, 0.15); t.done(0.6) }
+        Cue::Kick => { let mut t = tape(0.4); t.thump(0.0, (190.0, 78.0), 0.012, 0.05, 1.2).air(0.0, 0.03, (1800.0, 700.0), 0.7, 0.0008, 0.012, 0.5).ring(0.0, 230.0, &[(1.0, 0.7, 0.05)], 0.5); t.done(0.75) }
+        Cue::Clap => { let mut t = tape(0.7); for at in [0.0, 0.007, 0.016] { t.air(at, 0.10, (1500.0, 1100.0), 1.1, 0.0004, 0.016, 1.0); } t.thump(0.0, (240.0, 130.0), 0.006, 0.02, 0.5).room(0.6, 0.22); t.done(0.8) }
+        Cue::Rolls => { let mut t = tape(1.1); for i in 0..9_u8 { let at = f32::from(i) * 0.05 + f32::from(i).powi(2) * 0.005 + d.range(0.0, 0.02); let k = 1.0 - f32::from(i) * 0.08; t.ring(at, d.range(1700.0, 2700.0), &[(1.0, 1.0, 0.012), (1.7, 0.6, 0.007)], k).thump(at, (330.0, 210.0), 0.004, 0.012, 0.5 * k); } t.done(0.6) }
+        Cue::Reel => { let mut t = tape(0.6); for i in 0..8_u8 { click(&mut t, f32::from(i) * 0.05, 1300.0 + 60.0 * f32::from(i), 0.7); } t.air(0.0, 0.4, (500.0, 1100.0), 0.8, 0.03, 0.14, 0.4); t.done(0.55) }
+        Cue::Dig => { let mut t = tape(0.7); t.thump(0.0, (130.0, 62.0), 0.012, 0.05, 0.8).air(0.0, 0.12, (2600.0, 1100.0), 0.7, 0.002, 0.035, 0.9).grains(0.08, 0.45, 60, (500.0, 2400.0), (0.001, 0.006), 0.6); t.done(0.6) }
+        // A ton of it, rolling aside.
+        Cue::Vault => { let mut t = tape(3.4); clang(&mut t, 0.0, 190.0, 0.5, 1.0); t.thump(0.0, (90.0, 38.0), 0.03, 0.14, 1.2); t.put(0.35, 2.4, |s, dice| { let hz = 46.0 + 10.0 * (s * 3.0).sin(); (saw((s * hz).fract(), hz / RATE as f32) * 0.5 + dice.both() * 0.28) * swell(s, 2.4, 0.3, 0.5) }); t.low(1500.0); clang(&mut t, 2.75, 150.0, 0.4, 0.9); t.thump(2.75, (80.0, 34.0), 0.03, 0.16, 1.2).drive(1.4).room(1.8, 0.3); t.done(0.85) }
+        // Up with a hiss, a crack, and then it rains.
+        Cue::Rocket => { let mut t = tape(3.0); t.put(0.0, 0.5, |s, dice| (dice.both() * 0.3 + (s * (900.0 + 1500.0 * s) * std::f32::consts::TAU).sin() * 0.22) * swell(s, 0.5, 0.05, 0.12)); t.thump(0.5, (150.0, 42.0), 0.03, 0.13, 1.2).air(0.5, 0.3, (4200.0, 900.0), 0.6, 0.001, 0.07, 1.0).grains(0.62, 1.6, 170, (2600.0, 7800.0), (0.0006, 0.004), 0.55).room(2.6, 0.4); t.done(0.75) }
         // A string, plucked: noise that goes round and round until it is a note.
         Cue::Pluck => {
             let mut t = tape(1.8);

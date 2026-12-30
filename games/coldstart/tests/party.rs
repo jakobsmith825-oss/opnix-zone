@@ -187,3 +187,42 @@ fn notes_on_the_map_are_everybodys_and_a_mark_goes_when_one_is_there() {
     p.guest().set_mark(there);
     p.until("arrived", |h, g| h.marks.is_empty() && g.marks.is_empty());
 }
+
+#[test]
+fn what_is_played_is_played_by_both() {
+    use coldstart::sim::{ball, chunk::Station, fairground, game::{EMOTES_FROM, FIVES}, pastime::Sport};
+    let mut p = Pair::new(0.06);
+    let at = |g: &mut Game, s: Station| g.places.chunk(fairground::AT).stations.iter().find(|x| x.0 == s).expect("it is there").1;
+    let post = at(&mut p.host, Station::Race);
+    for (g, x) in [(&mut p.host, 1.2), (p.guest.as_mut().expect("in"), -1.2)] { g.need_land(post); g.move_to(Vec3::new(post.x + x, 0.1, post.z + 1.4)); }
+    p.until("both are there", |h, g| h.mates[0].at.distance(post) < 4.0 && g.mates[0].at.distance(post) < 4.0);
+    // Hands meet, and both see it.
+    p.guest().emote(FIVES);
+    p.until("a hand is up", |h, _| h.mates[0].pose.doing == EMOTES_FROM + FIVES && h.offers_five(1));
+    p.host.emote(FIVES);
+    p.until("they are met", |h, g| h.hero.emote.is_some_and(|e| e.met) && g.hero.emote.is_some_and(|e| e.met));
+    // The ball goes where the guest kicks it, for both.
+    p.guest().ask(Ask::Kick { vel: Vec3::new(9.0, 3.0, 0.0) });
+    p.until("it rolls", |h, g| h.ball.at.x > ball::MIDDLE.x + 2.0 && g.ball.at.x > ball::MIDDLE.x + 2.0);
+    p.until("it lies where it lies", |h, g| h.ball.vel.length() < 0.1 && h.ball.at.distance(g.ball.at) < 0.2);
+    // One pot, the same dice.
+    let table = at(&mut p.host, Station::Dice);
+    p.guest().move_to(table + Vec3::new(1.4, -0.9, 0.0));
+    p.until("at the table", |h, _| h.mates[0].at.distance(table) < 3.0);
+    p.guest().ask(Ask::Dice { at: table });
+    p.until("a pot", |h, g| h.pot.as_ref().is_some_and(|p| p.who == [1]) && g.pot.is_some());
+    p.host.move_to(table + Vec3::new(-1.4, -0.9, 0.6));
+    p.host.ask(Ask::Dice { at: table });
+    p.until("they fall", |h, g| h.rolled.as_ref().is_some_and(|a| g.rolled.as_ref().is_some_and(|b| a.0.throws == b.0.throws && a.0.throws.len() == 2)));
+    // A race that the guest begins, and the host wins.
+    for g in [&mut p.host, p.guest.as_mut().expect("in")] { g.move_to(Vec3::new(post.x, 0.1, post.z + 1.4)); }
+    p.until("at the start", |h, _| h.mates[0].at.distance(post) < 4.0);
+    p.guest().ask(Ask::Begin { what: Sport::Race, at: post });
+    p.until("off they go", |h, g| [h, g].iter().all(|g| g.pastime.as_ref().is_some_and(|p| p.t > 0.0 && p.entrants.len() == 2) && g.rings.len() > 3));
+    let first = p.host.rings[0];
+    assert_eq!(p.guest().rings.first(), Some(&first));
+    let y = p.guest().places.ground(first.x, first.z);
+    p.guest().move_to(Vec3::new(first.x, y + 0.1, first.z));
+    p.until("through the first ring", |h, g| [h, g].iter().all(|g| g.pastime.as_ref().is_some_and(|p| p.entrants.iter().any(|e| e.who == 1 && e.score == 1))));
+    assert!(p.guest().next_ring().is_some_and(|r| r != first) && p.host.next_ring() == Some(first));
+}

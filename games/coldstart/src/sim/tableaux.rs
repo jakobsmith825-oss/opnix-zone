@@ -505,7 +505,7 @@ const WALLS: [&str; 26] = [
     "STAY OFF THE LINE", "GOD IS A TIMER", "TEN MORE MINUTES", "THE TOWER LIES", "FEED THE CAT", "NOT EMPTY", "WE LEFT THE KEY", "LAST ONE OUT", "BOARD YOUR WINDOWS", "DAD WAS HERE", "IT SMILED AT ME", "MARROW KNOWS", "REMEMBER ORANGES",
 ];
 
-fn free(c: &Chunk, at: Vec2, room: f32) -> bool {
+pub(super) fn free(c: &Chunk, at: Vec2, room: f32) -> bool {
     let w = c.corner();
     let p = at + Vec2::new(w.x, w.z);
     c.solids.iter().all(|s| s.min.x > p.x + room || s.max.x < p.x - room || s.min.z > p.y + room || s.max.z < p.y - room) && c.holds.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > room + 0.6)
@@ -519,6 +519,19 @@ pub fn tell(world: &World, c: &mut Chunk, rng: &mut Rng) {
         rooms(c, rng);
     }
     signpost(world, c, rng);
+}
+
+/// Somewhere level in a chunk that is finished, off the road and out of the houses, with so much room.
+pub(super) fn room_for(world: &World, c: &Chunk, rng: &mut Rng, r: f32) -> Option<Vec2> {
+    let w = c.corner();
+    (0..30).find_map(|_| {
+        let p = Vec2::new(rng.range(4.5, CHUNK - 4.5), rng.range(4.5, CHUNK - 4.5));
+        let h = |d: Vec2| c.height(w.x + p.x + d.x, w.z + p.y + d.y);
+        let (a, b) = [h(Vec2::ZERO), h(Vec2::X * r), h(Vec2::NEG_X * r), h(Vec2::Y * r), h(Vec2::NEG_Y * r)].into_iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(h), b.max(h)));
+        let road = world.roads_near(p + Vec2::new(w.x, w.z)).iter().any(|d| *d < 3.4 + r) || c.land.urban() && !(8.0..CHUNK - 8.0).contains(&p.x.min(p.y)) || (world.rail(c.at) && (p.x - 32.0).abs() < 4.0 + r);
+        let indoors = c.homes.iter().any(|h| p.x + w.x > h.min.x - 0.6 && p.x + w.x < h.max.x + 0.6 && p.y + w.z > h.min.z - 0.6 && p.y + w.z < h.max.z + 0.6);
+        (b - a <= 0.4 && a > -2.2 && !road && free(c, p, r) && !indoors).then_some(p)
+    })
 }
 
 fn somewhere(world: &World, c: &mut Chunk, rng: &mut Rng) {

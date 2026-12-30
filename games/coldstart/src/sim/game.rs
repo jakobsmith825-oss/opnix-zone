@@ -40,6 +40,8 @@ pub const DAY_SECONDS: f64 = GREY_SECONDS + CURFEW_SECONDS;
 const SLEEP_TIMES: f64 = 22.0;
 /// Metres round the fire at home in which nothing dares to come.
 pub const SANCTUARY: f32 = 74.0;
+/// And round the middle of the fair, out to its corners.
+pub const FAIR_SAFE: f32 = 46.0;
 /// The most who can be out there together.
 pub const MOST_PLAYERS: usize = 4;
 
@@ -193,6 +195,20 @@ pub enum Ask {
     Kindle { many: u16 },
     /// The bell at the Pit.
     Ring,
+    /// A race, a range or a mast is to begin.
+    Begin { what: super::pastime::Sport, at: Vec3 },
+    /// A target was hit.
+    Target { n: u8 },
+    /// The ball goes that way.
+    Kick { vel: Vec3 },
+    /// Something hangs on the magnet: how steady the hand was.
+    Fish { at: Vec3, well: f32 },
+    Dig { at: Vec3 },
+    /// One of the two wheels of a vault.
+    Wheel { at: Vec3 },
+    /// The stake is paid.
+    Dice { at: Vec3 },
+    Firework { at: Vec3 },
     /// A thief has so many of one's tokens.
     Stolen { foe: u32, many: u16 },
     /// Something handed to another, wherever they are.
@@ -238,6 +254,21 @@ pub enum Tell {
     Hearth(u16),
     /// How it stands in the Pit.
     Bout { now: Option<super::pit::Bout>, best: u16 },
+    Pastime(Option<super::pastime::Pastime>),
+    /// Somebody stands by the mast that is waking, or nobody does.
+    Held(bool),
+    Target { at: Vec3, friend: bool, who: Who },
+    Ball(super::ball::Ball),
+    Goal { side: u8, score: [u8; 2] },
+    Firework { at: Vec3 },
+    /// Where something is buried that is known of.
+    Hoards(Vec<Vec3>),
+    Wheel { at: Vec3, left: f32, who: Who },
+    Pot(Option<super::pastime::Pot>),
+    Rolled(super::pastime::Rolled),
+    Today(super::pastime::Today),
+    /// What was done where, today.
+    Did(Vec<((i32, i32, u8), u8)>),
     /// Everybody near this eats until they are as good as new.
     Feast { at: Vec3 },
     /// Everybody near this weighs next to nothing for a while.
@@ -280,7 +311,8 @@ pub struct Pose {
     pub lamp: bool,
     pub resting: bool,
     pub aim: f32,
-    /// 0: nothing, 1: a blow, 2: a dodge, 3: blocking, 4: reloading; and how far into it.
+    /// 0: nothing, 1: a blow, 2: a dodge, 3: blocking, 4: reloading, from [`EMOTES_FROM`] on one of the
+    /// [`EMOTES`]; and how far into it.
     pub doing: u8,
     pub t: f32,
     pub blow: u8,
@@ -341,6 +373,18 @@ pub enum News {
     Kindled { step: u8, left: u16, more: bool, words: &'static str },
     Reels(u16),
     Round(u16),
+    /// A ring of a race is behind one.
+    Through(Vec3),
+    /// A target falls over.
+    Target { at: Vec3, friend: bool, mine: bool },
+    Goal { side: u8, score: [u8; 2], over: bool },
+    Firework(Vec3),
+    /// The dice lie still: whether one has won, if one was in it.
+    Rolled { won: Option<bool>, pot: u16, at: Vec3 },
+    /// There is less left to do today.
+    Today,
+    /// Two hands meet.
+    Five(Vec3),
     /// So many tokens are gone.
     Robbed(u16),
     Parry { at: Vec3 },
@@ -405,6 +449,10 @@ pub struct WorldSave {
     pub trades: Vec<Traded>,
     /// A mark for each [`Kind`](crate::data::foes::Kind) one has met.
     pub met: u64,
+    // From version 3 on.
+    pub hoards: Vec<Vec3>,
+    pub today: super::pastime::Today,
+    pub did: Vec<((i32, i32, u8), u8)>,
 }
 
 /// What the shops of one world have sold somebody. Kept, so that going out and coming in again fills no
@@ -465,6 +513,24 @@ pub struct Game {
     pub(super) pit_hurries: f32,
     /// What the reels show, for how long they have run, and what was won.
     pub reels: Option<([u8; 3], f32, u16)>,
+    /// What they are at together, and the rings when it is a race.
+    pub pastime: Option<super::pastime::Pastime>,
+    pub rings: Vec<Vec3>,
+    /// Somebody stands near enough to the mast that is waking; seconds until more of them come.
+    pub mast_held: bool,
+    pub(super) mast_wave: f32,
+    /// What is buried and known of.
+    pub hoards: Vec<Vec3>,
+    pub(super) hoard_glint: f32,
+    /// Wheels that are turned: which, seconds left, and by whom.
+    pub wheels: Vec<(Vec3, f32, Who)>,
+    pub pot: Option<super::pastime::Pot>,
+    /// What the dice show, and for how long they have.
+    pub rolled: Option<(super::pastime::Rolled, f32)>,
+    pub today: super::pastime::Today,
+    pub did: Vec<((i32, i32, u8), u8)>,
+    pub ball: super::ball::Ball,
+    pub(super) touched: f32,
     pub pings: Vec<Pinged>,
     /// Where each of them wants to go.
     pub marks: Vec<(Who, Vec3)>,
@@ -490,7 +556,7 @@ impl Game {
         places.changed = save.changed.into_iter().collect();
         let mut g = Self {
             me: 0, keeps: true, places, hero: Hero::new(life, Vec3::new(32.0, 0.5, 48.0)), mates: Vec::new(), foes: Vec::new(), cars: save.cars, drops: Vec::new(), shots: Vec::new(), patches: Vec::new(), events: Vec::new(), quests: save.quests, chapter: save.chapter, stash: save.stash, clock: save.clock,
-            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
+            news: Vec::new(), rng: Rng::new(save.seed ^ save.clock.to_bits()), task: None, asked: Vec::new(), told: Vec::new(), director: Director::default(), ids: save.ids.max(1), shot_ids: 0, steps: 0, sleeping: false, bought: BTreeMap::new(), taught: 0, trades: Vec::new(), met: save.met, embers: save.embers, first_fell: save.first_fell, owes_ember: false, bout: None, gave: false, best_round: save.best_round, pit_ember: save.pit_ember, pit_hurries: 0.0, pastime: None, rings: Vec::new(), mast_held: true, mast_wave: 0.0, hoards: save.hoards, hoard_glint: 0.0, wheels: Vec::new(), pot: None, rolled: None, today: save.today, did: save.did, ball: super::ball::Ball::default(), touched: 0.0, reels: None, pings: Vec::new(), marks: Vec::new(), notes: save.notes, tables: Vec::new(), table: None, sat: false, seen: save.seen.into_iter().collect(), known: save.known,
         };
         let bed = g.bed();
         g.move_to(bed);
@@ -542,6 +608,7 @@ impl Game {
 
     pub fn save(&self) -> WorldSave {
         WorldSave {
+            hoards: self.hoards.clone(), today: self.today, did: self.did.clone(),
             embers: self.embers, first_fell: self.first_fell, best_round: self.best_round, pit_ember: self.pit_ember, trades: self.dealt(), met: self.met,
             seed: self.places.world.seed, clock: self.clock, changed: self.places.changed.iter().filter(|(_, c)| **c != Changed::default()).map(|(c, k)| (*c, k.clone())).collect(), cars: self.cars.iter().filter(|c| c.used).cloned().map(|mut c| { c.seats = [None; 4]; c }).collect(),
             quests: self.quests.clone(), chapter: self.chapter, stash: self.stash.clone(), friends: self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()).map(|f| (f.name.clone().unwrap_or_default(), f.kind, f.level)).collect(), ids: self.ids, seen: self.seen.iter().copied().collect(), known: self.known.clone(), notes: self.notes.clone(),
@@ -585,8 +652,13 @@ impl Game {
     pub fn friends_near(&self, metres: f32) -> usize {
         self.foes.iter().filter(|f| f.side == Side::Friend && f.alive() && f.at.distance(self.hero.at) < metres).count()
     }
+    /// The middle of the safe place this is in: home, or the fair.
+    pub fn safe_middle(at: Vec3) -> Option<Vec2> {
+        let mid = |c: IVec2| (c.as_vec2() + 0.5) * CHUNK;
+        [(mid(IVec2::ZERO), SANCTUARY), (mid(super::fairground::AT), FAIR_SAFE)].into_iter().find(|(m, r)| xz(at).distance(*m) < *r).map(|m| m.0)
+    }
     pub fn in_sanctuary(at: Vec3) -> bool {
-        xz(at).distance(Vec2::splat(CHUNK / 2.0)) < SANCTUARY
+        Self::safe_middle(at).is_some()
     }
     pub fn level_here(&self) -> u8 {
         super::world::level_at(xz(self.hero.at))
@@ -643,7 +715,7 @@ impl Game {
 
     /// Asks for something: settled at once by whoever keeps the world.
     pub fn ask(&mut self, ask: Ask) {
-        self.gave |= matches!(ask, Ask::Toss { .. } | Ask::Leave { .. } | Ask::Store { .. } | Ask::Hand { .. } | Ask::Table(_) | Ask::Kindle { .. });
+        self.gave |= matches!(ask, Ask::Toss { .. } | Ask::Leave { .. } | Ask::Store { .. } | Ask::Hand { .. } | Ask::Table(_) | Ask::Kindle { .. } | Ask::Dice { .. });
         if self.keeps { self.settle(0, ask) } else { self.asked.push(ask) }
     }
     /// Tells everybody, this machine as well.
@@ -687,6 +759,7 @@ impl Game {
             self.look_round();
         }
         self.listen(input);
+        self.emotes_step(input, STEP);
         self.body_step(input, STEP);
         self.arms_step(input, STEP);
         self.use_step(input, STEP);
@@ -700,6 +773,8 @@ impl Game {
         self.meets();
         self.ember_step();
         self.reels_step(STEP);
+        self.pastimes_step(STEP);
+        self.ball_step(STEP);
         if self.keeps {
             self.foes_step(STEP);
             self.works_step(STEP);
@@ -1025,9 +1100,17 @@ impl Game {
             Ask::Stolen { foe, many } => if let Some(f) = self.foes.iter_mut().find(|f| f.id == foe && f.alive()) { f.mind.holds = f.mind.holds.saturating_add(many); f.mind.flees = true },
             Ask::Kindle { many } => self.kindle(who, many),
             Ask::Ring => self.ring_bell(who),
+            Ask::Begin { what, at } => self.begins(what, at),
+            Ask::Target { n } => self.target_hit(who, n),
+            Ask::Kick { vel } => self.kicked(who, vel),
+            Ask::Fish { at, well } => self.casts(who, at, well),
+            Ask::Dig { at } => self.digs_up(who, at),
+            Ask::Wheel { at } => self.turns_wheel(who, at),
+            Ask::Dice { at } => self.stakes(who, at),
+            Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),
             Ask::Hand { to, what } => self.tell_one(to, Tell::Handed { from: who, what }),
-            Ask::Seen { chunks, found } => self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }),
+            Ask::Seen { chunks, found } => { if found.as_ref().is_some_and(|k| who == self.me || !self.known.iter().any(|o| o.at == k.at)) { self.did_deed(super::pastime::Deed::Find, 1) } self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }) }
             Ask::Spend { chest, heaps } => self.spend_from(chest, &heaps),
             Ask::Tell { words } => self.tell_others(who, Tell::Toast(words)),
             Ask::Say { words } => self.tell(Tell::Say { who, words }),
@@ -1111,6 +1194,9 @@ impl Game {
                 if let Some(b) = now && b.wait == 0.0 && self.bout.is_none_or(|w| w.round != b.round) { self.news.push(News::Round(b.round)) }
                 (self.bout, self.best_round) = (now, best);
             }
+            Tell::Ball(b) => self.ball = b,
+            Tell::Goal { side, score } => self.goal(side, score),
+            Tell::Pastime(_) | Tell::Held(_) | Tell::Target { .. } | Tell::Firework { .. } | Tell::Hoards(_) | Tell::Wheel { .. } | Tell::Pot(_) | Tell::Rolled(_) | Tell::Today(_) | Tell::Did(_) => self.hears_pastime(tell),
             Tell::Rises { at, good } => self.news.push(News::Rises { at, good }),
             Tell::Fired { who, from, to, gun } => self.news.push(News::Fired { who, from, to, gun, silent: false }),
             Tell::Seat(s) => self.seated(s),
@@ -1178,14 +1264,16 @@ impl Game {
     pub fn pose(&self) -> Pose {
         let h = &self.hero;
         use super::body::Do;
+        let emote = h.emote.or_else(|| self.ride_emote());
         let (doing, t, blow) = match h.now {
+            _ if emote.is_some() => emote.map_or((0, 0.0, 0), |e| (EMOTES_FROM + e.what, e.t, 0)),
             Do::Strike { n, heavy, .. } => (1, h.t, n + if heavy { 100 } else { 0 }),
             Do::Dodge { .. } => (2, h.t, 0),
             _ if h.block.is_some() => (3, 0.0, 0),
             _ => h.arms.reload.map_or((0, 0.0, 0), |t| (4, t, 0)),
         };
         Pose {
-            at: h.at, vel: h.vel, yaw: h.yaw, pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
+            at: h.at, vel: h.vel, yaw: emote.map_or(h.yaw, |e| e.yaw), pitch: h.pitch, health: h.life.health / h.most(), down: h.down, crouch: h.crouch, lamp: h.lamp, resting: h.resting, aim: h.arms.aim, doing, t, blow, gun: h.gun().map(|g| g.0.seed), blade: Some(h.blade.seed), seat: h.seat, seen: h.seen, noise: h.noise,
             stories: h.perk(Perk::Campfire) > 0.0, back_to_back: h.perk(Perk::BackToBack) > 0.0, shares: h.perk(Perk::Quartermaster) > 0.0, ember: self.carries() > 0, hot: h.hot > 0.0,
         }
     }
@@ -1200,3 +1288,69 @@ impl Game {
 
 /// What can be said without typing.
 pub const SHOUTS: [&str; 8] = ["OVER HERE!", "HELP!", "THANK YOU.", "GET IN!", "QUIET.", "I NEED ROUNDS.", "LET'S GO HOME.", "HA HA HA."];
+
+/// What can be done with one's arms and legs for the others to see.
+pub const EMOTES: [&str; 8] = ["WAVE", "DANCE", "SIT DOWN", "HIGH FIVE", "CLAP", "BOW", "SALUTE", "CHEER"];
+/// Which of them is which, where it matters.
+pub const DANCES: u8 = 1;
+pub const SITS: u8 = 2;
+pub const FIVES: u8 = 3;
+/// Not one of them, but what somebody does in a cabin of the big wheel.
+pub const RIDES: u8 = 8;
+/// From here on a [`Pose`]'s `doing` is one of the [`EMOTES`].
+pub const EMOTES_FROM: u8 = 10;
+/// Seconds each of them takes. Dancing and sitting go on until one has had enough.
+const EMOTE_SECONDS: [f32; 8] = [2.6, f32::MAX, f32::MAX, 4.0, 3.2, 2.4, 2.4, 2.8];
+/// How near two have to be for their hands to meet, and to dance together.
+const FIVE_REACH: f32 = 2.7;
+const DANCES_NEAR: f32 = 9.0;
+/// Seconds of dancing together after which it does one good.
+const DANCED: f32 = 6.0;
+/// Seconds a hand stays up after it was met, for the other machine to see it.
+const FIVE_STAYS: f32 = 0.5;
+
+/// Something somebody does for the others to see.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Emote {
+    pub what: u8,
+    pub t: f32,
+    /// Which way they stand meanwhile: one can look round oneself.
+    pub yaw: f32,
+    /// The other hand has been met.
+    pub met: bool,
+}
+
+impl Game {
+    /// Begins one of the [`EMOTES`].
+    pub fn emote(&mut self, what: u8) {
+        let h = &mut self.hero;
+        if h.down.is_some() || h.seat.is_some() || h.rides.is_some() || h.resting || usize::from(what) >= EMOTES.len() { return }
+        h.emote = Some(Emote { what, t: 0.0, yaw: h.yaw, met: false });
+        if matches!(what, 4 | 7) { self.cue(if what == 4 { Cue::Clap } else { Cue::Good }) }
+    }
+    /// Whether another holds a hand up.
+    pub fn offers_five(&self, who: Who) -> bool {
+        self.mates.iter().any(|m| m.id == who && m.pose.doing == EMOTES_FROM + FIVES && m.at.distance(self.hero.at) < FIVE_REACH)
+    }
+    fn emotes_step(&mut self, input: &Input, dt: f32) {
+        let Some(mut e) = self.hero.emote else { return };
+        let was = e.t;
+        e.t += dt;
+        let ends = input.go.length() > 0.3 || input.jump || input.dodge || input.fire || input.melee || input.aim || self.hero.since_hurt < 0.1 || self.hero.seat.is_some() || self.hero.down.is_some() || self.task.is_some();
+        if ends || e.t > EMOTE_SECONDS[usize::from(e.what)] { self.hero.emote = None; return }
+        if e.what == FIVES && !e.met && e.t > 0.15 && let Some(m) = self.mates.iter().find(|m| self.offers_five(m.id)) {
+            let at = (m.at + self.hero.at) / 2.0 + Vec3::Y * 1.75;
+            e.met = true;
+            e.t = EMOTE_SECONDS[usize::from(FIVES)] - FIVE_STAYS;
+            self.hero.life.cheer = self.hero.life.cheer.max(180.0);
+            self.hero.shake = self.hero.shake.max(0.25);
+            self.news.push(News::Five(at));
+        }
+        if e.what == DANCES && was < DANCED && e.t >= DANCED && self.mates.iter().any(|m| m.pose.doing == EMOTES_FROM + DANCES && m.at.distance(self.hero.at) < DANCES_NEAR) {
+            self.hero.life.cheer = self.hero.life.cheer.max(240.0);
+            self.toast("NOBODY DANCES LIKE THE TWO OF YOU");
+            self.cue(Cue::Good);
+        }
+        self.hero.emote = Some(e);
+    }
+}

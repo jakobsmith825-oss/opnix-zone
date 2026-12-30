@@ -248,6 +248,7 @@ impl Game {
         let level = f32::from(level_at(xz(q.at)));
         let learned = (70.0 + f32::from(q.pays) * 0.6) * (1.0 + 0.08 * level) * if q.chapter.is_some() { 3.0 } else { 1.0 };
         self.tell(Tell::Paid { tokens: q.pays, learned, words: q.name.clone() });
+        self.did_deed(super::pastime::Deed::Errand, 1);
         let at = if matches!(q.what, Errand::Fetch(_)) { self.hero.at } else { q.at };
         for _ in 0..self.players() { self.reward(at, 1, q.least) }
         if matches!(q.what, Errand::Find) && q.chapter.is_none() { self.tell(Tell::Speech { at: q.at + Vec3::Y * 1.8, words: "YOU CAME. NOBODY EVER COMES. TAKE THIS, I'LL FIND MY OWN WAY NOW.".into() }) }

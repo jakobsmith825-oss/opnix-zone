@@ -54,7 +54,7 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     // `at:x,z,yaw`: somewhere in particular.
     let place = |g: &mut Game, x: f32, z: f32, yaw: f32| { g.need_land(Vec3::new(x, 0.0, z)); let y = g.places.support(Vec3::new(x, g.places.ground(x, z) + 1.0, z), 0.3, 2.0); g.move_to(Vec3::new(x, y + 0.05, z)); g.hero.yaw = yaw };
     match &*name {
-        "at" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
+        "at" | "play" | "more" | "fire" | "pit" | "zoo" | "zoo2" | "omen" | "fight" | "juice" | "night" | "friends" | "car" | "build" | "camp" => place(&mut g, at(0, 32.0), at(1, 50.0), at(2, 0.0)),
         _ => {}
     }
     if let Some(n) = name.strip_prefix("omen").map(|_| at(4, 1.0) as u32) {
@@ -84,6 +84,37 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     }
     // `fire:x,z,yaw,pitch,n`: with so many embers in the great fire.
     if &*name == "fire" { g.embers = at(4, 10.0) as u16; g.first_fell = true }
+    // `play:x,z,yaw,pitch,n`: what is done together, one after another.
+    if &*name == "play" {
+        use crate::sim::{chunk::Station, game::{EMOTES_FROM, Emote}, pastime::{Pot, Rolled, Sport, VAULT, MAST}};
+        g.first_fell = true;
+        g.hero.life.hand = crate::sim::body::Hand::Blade;
+        let here = g.hero.at;
+        let c = crate::sim::world::chunk_of(here);
+        let one = |g: &mut Game, what: Station| g.places.chunk(c).stations.iter().find(|s| s.0 == what).map_or(here, |s| s.1);
+        match at(4, 0.0) as u8 {
+            1 => { let p = one(&mut g, Station::Race); g.begins(Sport::Race, p); if let Some(p) = &mut g.pastime { p.t = 9.0; for e in &mut p.entrants { e.score = at(5, 0.0) as i16 } } }
+            2 => { g.hero.life.hand = crate::sim::body::Hand::Gun(1); let p = one(&mut g, Station::Range); g.begins(Sport::Range, p); if let Some(p) = &mut g.pastime { p.t = at(5, 5.0) } }
+            3 => { let p = one(&mut g, Station::Mast); g.begins(Sport::Mast, p); if let Some(p) = &mut g.pastime { p.t = 50.0 } }
+            4 => { let day = g.day(); g.places.changed.entry(c).or_default().opened.insert(VAULT, day); g.wheels.clear() }
+            5 => g.hero.emote = Some(Emote { what: at(5, 1.0) as u8, t: 1.0, yaw: g.hero.yaw + 3.6, met: false }),
+            6 => { let p = one(&mut g, Station::Dice); g.rolled = Some((Rolled { at: p, throws: vec![(Some(0), [6, 5]), (Some(1), [2, 3]), (None, [4, 1])], winner: Some(0), pot: 30 }, 0.4)); g.pot = Some(Pot { at: p, left: 4.0, who: vec![0, 1] }) }
+            7 => { let f = face(&g); g.hoards.push(here + Vec3::new(f.x, 0.0, f.y) * 5.0) }
+            8 => g.hero.rides = Some((at(5, 3.0) as u8, 0.0)),
+            10 => for x in [-9.0, 0.0, 8.0] { g.news.push(crate::sim::game::News::Firework(here + Vec3::new(face(&g).x * 26.0 + x, 15.0 + x * 0.3, face(&g).y * 26.0))) },
+            9 => { let day = g.day(); g.places.changed.entry(c).or_default().opened.insert(MAST, day); }
+            _ => {}
+        }
+        if at(6, 0.0) > 0.0 {
+            let f = face(&g);
+            for n in 0..3_u8 {
+                let p = here + Vec3::new(f.x, 0.0, f.y) * (4.2 + f32::from(n % 2)) + Vec3::new(-f.y, 0.0, f.x) * (f32::from(n) * 1.9 - 1.9);
+                let p = Vec3::new(p.x, g.places.support(p + Vec3::Y, 0.3, 2.0), p.z);
+                let what = [7, 1, 0, 3, 4, 5, 6, 2][(usize::from(n) + at(6, 0.0) as usize - 1) % 8];
+                g.mates.push(Mate { id: n + 1, name: ["WREN", "MOSS", "TIN"][usize::from(n)].into(), paint: n * 2 + 1, level: 12, at: p, down: false, stories: false, back_to_back: false, since: 0.0, pose: Pose { at: p, yaw: g.hero.yaw + 3.0, health: 90.0, doing: EMOTES_FROM + what, t: 1.1 + 0.2 * f32::from(n), ..g.pose() } });
+            }
+        }
+    }
     if &*name == "pit" {
         g.first_fell = true;
         g.hero.life.hand = crate::sim::body::Hand::Gun(1);
@@ -167,6 +198,8 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
 /// What has to stay as it is until the picture is taken.
 fn hold(name: &str, play: &mut Play) {
     play.black = 0.0;
+    // The wheel of gestures, as it is while its button is held.
+    if name == "wheel" { (play.shout, play.gestures, play.still) = (Some(Vec2::new(0.7, 0.05)), true, true); if let Some(g) = &mut play.game { g.hero.emote = None } }
     if let Some(g) = &mut play.game && matches!(name, "fight" | "juice" | "night" | "friends") { g.hero.life.health = g.hero.life.health.max(60.0) }
     if name == "juice" && let Some(g) = &mut play.game {
         // One after the other is shot at, falls, and leaves something.
@@ -178,7 +211,7 @@ fn hold(name: &str, play: &mut Play) {
         if n == 60 { let at = g.hero.at + Vec3::new(face_of(g).x, 0.6, face_of(g).y) * 3.0; for i in g.hero.life.bag.items.iter().take(4).copied().collect::<Vec<_>>() { g.settle(g.me, crate::sim::game::Ask::Toss { at, vel: Vec3::new(0.4, 2.0, 0.6), item: i }); g.news.push(crate::sim::game::News::Got(crate::sim::loot::Loot::Item(i))) } }
         if n == 75 { g.news.push(crate::sim::game::News::Level(9)) }
     }
-    if name == "friends" && let Some(g) = &mut play.game { for m in &mut g.mates { m.since = 0.0 } }
+    if matches!(name, "friends" | "play") && let Some(g) = &mut play.game { for m in &mut g.mates { m.since = 0.0 } }
 }
 
 fn face_of(g: &Game) -> Vec2 {

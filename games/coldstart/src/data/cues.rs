@@ -22,4 +22,6 @@ pub enum Cue {
     Move, Accept, Back, Deny,
     // The guitar.
     Pluck,
+    // What is played.
+    Whistle, Cheer, Ding, Kick, Clap, Rolls, Reel, Dig, Vault, Rocket,
 }

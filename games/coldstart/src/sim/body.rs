@@ -220,6 +220,10 @@ pub struct Hero {
     pub wind_left: bool,
     pub lamp: bool,
     pub seat: Option<(u32, u8)>,
+    /// A cabin of the big wheel, and for how long.
+    pub rides: Option<(u8, f32)>,
+    /// What they do for the others to see.
+    pub emote: Option<super::game::Emote>,
     pub resting: bool,
     /// Metres from which they can be heard, right now.
     pub noise: f32,
@@ -259,7 +263,7 @@ impl Hero {
         let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
         let mut h = Self {
             life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
-            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
+            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, rides: None, emote: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
             mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, blind: 0.0, floats: 0.0, heat: 0.0, hot: 0.0, since_warm: 9.0, hearth: 0.0, swing_heavy_after: false,
         };
         h.dress();
@@ -435,6 +439,8 @@ impl Game {
     pub(super) fn body_step(&mut self, input: &Input, dt: f32) {
         self.needs(dt);
         if self.hero.down.is_some() {
+            // Nobody stays up there who cannot hold on.
+            self.rides_wheel(true, dt);
             self.lying(dt);
             return;
         }
@@ -445,6 +451,7 @@ impl Game {
             self.ride();
             return;
         }
+        if self.rides_wheel(input.jump || input.dodge || input.tap, dt) { return }
         if input.go.length() > 0.4 || input.jump || input.dodge {
             self.hero.resting = false;
         }

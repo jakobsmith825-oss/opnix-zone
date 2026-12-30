@@ -31,6 +31,15 @@ cargo run --release -p coldstart
 * **The Pit**, a street away from Kindling: ring the bell, and they come out of the gates round
   after round, somebody with a name every fifth. It pays by the round. The machine beside it
   mostly does not.
+* **The Last Fair**, two blocks south of home, where nothing hunts you: race through rings of light on
+  foot or on wheels, shoot at the range on the house (not the grandmother), kick a ball at a goal, throw
+  dice against the others and the dealer, fish with a magnet, ride the big wheel, light fireworks.
+* **The same is out in the world**, with more at stake: races and ranges, open drains and wells, maps to
+  things that are buried, vaults whose two wheels want turning at once, and radio masts that show the land
+  round about to whoever keeps them running while everything comes to see what the noise is.
+* **Three things to do each day**, shared by all, and a reward that grows with days in a row.
+* **Wave, dance, sit down, hold up a hand** for a friend to clap: hold the button that points things out,
+  and turn the wheel over with the one that fires.
 * **Seventy-four things that can happen** on the way: some are what they look like.
 * **Friends.** A door with a code: no server and no account. You share one map, notes and marks; trade
   across a table where nothing changes hands until both shake on it; hand rounds over; pick
@@ -65,13 +74,14 @@ taking down what you put up, leaving and coming back, and enemies without an end
 | Folder | What is in it |
 |--------|---------------|
 | `src/data` | Everything the game knows: guns, blades, creatures, skills, encounters, nights, words. `foes.rs` has every creature with its habits and attacks, `bodies.rs` and `costumes.rs` what they look like. |
-| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `trade.rs` the table between two. |
+| `src/sim` | The rules. No Bevy, no pictures. `world.rs` and `make.rs` make the land, `places.rs` keeps what is near, `ember.rs` is the great fire and running hot, `pit.rs` the Pit and the machine, `far.rs` is what friends are told, `fair.rs` what they may ask for, `trade.rs` the table between two, `pastime.rs` and `ball.rs` what is played, `fairground.rs` where. |
 | `src/sound` | What each sound is made of, and the music. |
-| `src/client` | Pictures, hands and pages. It asks the rules and never decides. `signs.rs` is the one list that the map, the little map, the compass and the marks in the world are all drawn from; `chart.rs` draws the land itself, on a thread of its own. |
+| `src/client` | Pictures, hands and pages. It asks the rules and never decides. `signs.rs` is the one list that the map, the little map, the compass and the marks in the world are all drawn from; `pastimes.rs` draws what is played and how people wave; `chart.rs` draws the land itself, on a thread of its own. |
 | `src/net.rs` | Friends: a door with a code, and what is said through it. |
 
 For whoever works on it: `COLDSTART_SHOW=<scene> OPNIX_SHOT=<file.png>` sets up a scene, takes its
 picture and closes (`src/client/dev.rs` lists them: `fight`, `juice`, `night`, `map`, `trade` and
 so on; `at:x,z,yaw,pitch` is any place, `more:x,z,yaw,pitch,0` to `5` the later creatures six at a
-time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`). `OPNIX_FRAMES=60,90,120` takes several,
+time, `fire:x,z,yaw,pitch,n` the great fire with n embers, `omen:x,z,yaw,pitch,n` a special night, `pit`,
+`play:x,z,yaw,pitch,n` what is played: 1 a race, 2 the range, 3 a mast, 4 a vault, 5 a gesture, 6 dice, 7 something buried, 8 the wheel). `OPNIX_FRAMES=60,90,120` takes several,
 `COLDSTART_DETAIL=0` to `2` sets the detail, and `OPNIX_BENCH=60` times it instead.

@@ -5,7 +5,7 @@ use super::{Play, chart::{self, View, ink}, signs::{self, Look as Of}, options::
 use crate::{
     sim::ember::{SUNRISE, fire},
     data::{cues::Cue, foes::Kind, lore::NOTES, nights::Night, stuff::{Element, Stuff}},
-    sim::{Game, body::{Hand, flat}, director::Stage, foe::Mood, game::{News, Phase, SHOUTS}, loot::Loot, together::Known},
+    sim::{Game, body::{Hand, flat}, director::Stage, foe::Mood, game::{EMOTES, News, Phase, SHOUTS}, loot::Loot, together::Known},
 };
 use bevy::prelude::*;
 use oz_engine::canvas::{self, AMBER, BLACK, DIM, Ink, LINE, PALE, SHADE, fade, mix, wrap};
@@ -45,6 +45,8 @@ pub struct Hud {
     taken: f32,
     hand: Option<Hand>,
     dawned: f32,
+    /// Seconds the list of the day is still shown for.
+    today: f32,
     /// How many of them fell one after another, seconds left to go on with it, and since the last.
     chain: (u32, f32, f32),
     /// What fell, newest last.
@@ -57,6 +59,8 @@ pub struct Hud {
     prompt: (f32, String),
 }
 
+/// Seconds the list of the day is shown for once something on it is done.
+const TODAY_SHOWS: f32 = 8.0;
 /// Seconds between two of them for the count to go on.
 const CHAIN: f32 = 6.0;
 /// What a count is called, from two on.
@@ -68,7 +72,7 @@ const FLAME: [&str; 9] = ["...#...", "...##..", "..###..", ".##o##.", ".#ooo##",
 
 /// What is told once, and the text of it.
 #[rustfmt::skip]
-const LESSONS: [&str; 22] = [
+const LESSONS: [&str; 23] = [
     "{walk} WALKS, {look} LOOKS. {run} RUNS WHILE YOU HAVE THE BREATH FOR IT.",
     "{use} OPENS, TAKES AND SPEAKS. LOOK INTO EVERYTHING.",
     "{fire} FIRES. ROUNDS ARE FEW: {aim} AIMS, AND HEADS COUNT DOUBLE.",
@@ -85,12 +89,13 @@ const LESSONS: [&str; 22] = [
     "YOU ARE RUNNING DOWN. EAT SOMETHING, OR A BATTERY WILL DO.",
     "YOU HAVE A PERK TO CHOOSE: {pack}, THEN SELF.",
     "{map} SHOWS THE MAP. MARK A PLACE AND EVERYBODY SEES IT.",
-    "{ping} POINTS THINGS OUT TO FRIENDS. HOLD IT TO SHOUT.",
+    "{ping} POINTS THINGS OUT TO FRIENDS. HOLD IT TO SHOUT; {fire} THEN TURNS TO WAVING AND DANCING.",
     "BLADES, GUNS AND PLATE WEAR DOWN. CLEAN THEM AT A BENCH.",
     "A CAR WANTS AN ENGINE, TYRES, A BATTERY AND FUEL. LOOK UNDER THE BONNET TO SEE WHAT IS WRONG.",
     "{crouch} CHANGES WHERE YOU SEE FROM. {jump} IS THE HANDBRAKE, {melee} THE HORN, {use} GETS OUT.",
     "YOU CARRY TOO MUCH TO RUN. PUT SOME OF IT IN A CHEST, A BOOT, OR A FRIEND.",
     "A TOWER. THE GOOD CHEST IS ON THE ROOF, AND SO IS WHOEVER THINKS IT IS THEIRS.",
+    "THERE IS A FAIR TWO BLOCKS SOUTH OF HOME. NOTHING HUNTS THERE, AND THERE IS PLENTY TO WIN.",
 ];
 
 /// Seconds somebody new is introduced.
@@ -104,17 +109,17 @@ fn lesson(g: &Game, o: &Options) -> Option<usize> {
         0 => h.seat.is_none(), 1 => h.seat.is_none() && g.prompt().is_some(), 2 => near < 25.0 && matches!(h.life.hand, Hand::Gun(_)), 3 => near < 4.0, 4 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 5.0), 5 => g.foes.iter().any(|f| f.mood == Mood::Wind && f.at.distance(h.at) < 9.0 && f.attack().is_some_and(|a| matches!(a.how, crate::data::foes::How::Slam(_)))),
         6 => h.gun().is_some() && h.loaded() == 0, 7 => h.roofed && !h.lamp && near > 12.0, 8 => h.life.health < h.most() * 0.5, 9 => g.phase() == Phase::Siren, 10 => g.phase() == Phase::Curfew, 11 => g.clock > 200.0 && near > 20.0 && h.life.bag.has(Stuff::Wood) >= 6, 12 => h.life.warmth < 40.0, 13 => h.life.charge < 40.0,
         14 => h.life.points > 0 && near > 15.0, 15 => g.clock > 90.0 && near > 20.0, 16 => !g.mates.is_empty(), 17 => h.life.guns.iter().flatten().any(|i| i.wear() > 0.35), 18 => g.cars.iter().any(|c| c.at.distance(h.at) < 6.0 && !c.runs()), 19 => h.seat.is_some_and(|s| s.1 == 0), 20 => h.laden(),
-        21 => g.places.at(h.at).and_then(|k| k.home(h.at)).is_some_and(|x| x.1.tower), _ => false,
+        21 => g.places.at(h.at).and_then(|k| k.home(h.at)).is_some_and(|x| x.1.tower), 22 => g.clock > 45.0 && Game::in_sanctuary(h.at) && !g.known.iter().any(|k| k.at == crate::sim::fairground::AT), _ => false,
     };
     // The pressing ones first.
-    [4, 5, 6, 9, 10, 2, 3, 0, 1, 12, 13, 8, 19, 18, 20, 7, 14, 21, 16, 15, 11, 17].into_iter().find(|n| o.taught & (1 << n) == 0 && wants(*n))
+    [4, 5, 6, 9, 10, 2, 3, 0, 1, 12, 13, 8, 19, 18, 20, 7, 14, 21, 22, 16, 15, 11, 17].into_iter().find(|n| o.taught & (1 << n) == 0 && wants(*n))
 }
 
 /// The words for something heard, for whoever does not hear it.
 fn caption(c: Cue) -> Option<&'static str> {
     Some(match c {
         Cue::Groan => "GROANING", Cue::Growl => "GROWLING", Cue::Shriek | Cue::Scream => "A SCREAM", Cue::FoeStep => "HEAVY STEPS", Cue::Servo => "SERVOS TURNING", Cue::WindUp => "SOMETHING DRAWS BACK", Cue::Beep => "BEEPING", Cue::Horn => "A DEEP HORN", Cue::Bark => "BARKING", Cue::Caw => "A BIRD LAUGHS", Cue::Hatch => "SOMETHING HATCHES", Cue::Lob => "A PARCEL IS SENT", Cue::Flash => "A SHUTTER CLICKS", Cue::Heal => "SOMETHING IS MENDED", Cue::Blast => "A BLAST", Cue::Glass => "GLASS BREAKS",
-        Cue::WoodHit => "SOMETHING BEATS ON WOOD", Cue::WoodBreak => "BOARDS GIVE WAY", Cue::DoorOpen => "A DOOR OPENS", Cue::SirenFar => "A SIREN, FAR OFF", Cue::Phone => "A PHONE RINGS", Cue::Bell => "A BELL", Cue::Knock => "KNOCKING", Cue::TrainHorn => "THE TRAIN", Cue::CarHorn => "A CAR HORN", Cue::Crash => "A CRASH", Cue::Pluck => "A GUITAR",
+        Cue::WoodHit => "SOMETHING BEATS ON WOOD", Cue::WoodBreak => "BOARDS GIVE WAY", Cue::DoorOpen => "A DOOR OPENS", Cue::SirenFar => "A SIREN, FAR OFF", Cue::Phone => "A PHONE RINGS", Cue::Bell => "A BELL", Cue::Whistle => "A WHISTLE", Cue::Cheer => "PEOPLE CHEER", Cue::Rocket => "FIREWORKS", Cue::Vault => "SOMETHING HEAVY ROLLS ASIDE", Cue::Knock => "KNOCKING", Cue::TrainHorn => "THE TRAIN", Cue::CarHorn => "A CAR HORN", Cue::Crash => "A CRASH", Cue::Pluck => "A GUITAR",
         Cue::Pistol | Cue::Revolver | Cue::Smg | Cue::Rifle | Cue::Long | Cue::Shotgun | Cue::Heavy => "SHOTS", _ => return None,
     })
 }
@@ -179,6 +184,10 @@ impl Hud {
                 News::Dawn(d) => { self.banner = Some((format!("DAY {}", d + 1), "THE GREY. YOU ARE STILL HERE.".into(), 0.0, PALE)); self.dawned = 0.0 }
                 News::Siren => { let n = g.tonight(); self.banner = Some((if n == Night::Usual { "THE SIREN" } else { n.facts().name }.into(), n.facts().warning.into(), 0.0, night_ink(n))) }
                 News::Curfew => { let n = g.tonight(); self.banner = Some((n.facts().name.into(), n.facts().begins.into(), 0.0, night_ink(n))) }
+                News::Today => self.today = TODAY_SHOWS,
+                News::Goal { side, score, over } => self.banner = Some((if *over { "THAT IS THE GAME".into() } else { "GOAL".into() }, format!("{} : {}", score[0], score[1]), 0.0, if *side == 0 { [96, 214, 214, 255] } else { [240, 120, 92, 255] })),
+                News::Rolled { won: Some(won), pot, .. } => self.toast(if *won { format!("YOU WIN {pot} TOKENS") } else { "NOT THIS TIME".into() }, if *won { AMBER } else { PALE }),
+                News::Five(_) => self.toast("HIGH FIVE!".into(), AMBER),
                 News::Met(k) => if self.met.len() < 3 { self.met.push(*k) },
                 News::Hot => self.banner = Some(("RUNNING HOT".into(), "STAY ON THEM.".into(), 1.6, [255, 170, 80, 255])),
                 News::Kindled { step, left, more, words } => self.banner = Some((if *step == SUNRISE { "THE SUN IS UP".into() } else if *more { format!("THE GREAT FIRE: {step} OF {SUNRISE}") } else { format!("{left} MORE") }, (*words).into(), 0.0, AMBER)),
@@ -336,7 +345,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     if let Some((f, _)) = aimed && g.places.sees(eye.at, f.middle()) {
         let facts = f.kind.facts();
         let wide = if facts.great { 220 } else { 110 };
-        let y = 46;
+        // Under the clock of whatever is being played.
+        let y = if g.pastime.is_some() { 92 } else { 46 };
         let name = f.twist.map_or(facts.name.to_string(), |t| format!("{} {}", t.name(), facts.name));
         c.centred(mx, y, 1, if f.level > l.level + 2 { BAD } else { PALE }, &format!("{name}   {}", f.level));
         c.bar(mx - wide / 2, y + 11, wide, 3, f.health / f.most, [214, 70, 52, 255]);
@@ -581,6 +591,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.centred(mx, 40, 2, AMBER, &if b.wait > 0.0 { format!("ROUND {} IN {:.0}", b.round + 1, b.wait.ceil()) } else { format!("ROUND {}", b.round) });
         c.centred(mx, 58, 1, DIM, &if b.wait > 0.0 { format!("BEST: {}", g.best_round) } else { format!("{} LEFT", b.left) });
     }
+    super::pastimes::hud(c, g, (mx, my), now);
     if let Some((show, t, won)) = g.reels {
         // Three windows, each still when its reel is.
         for (n, stop) in crate::sim::pit::REEL_STOPS.into_iter().enumerate() {
@@ -600,6 +611,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.right(w - 10, under + 10, 1, DIM, &format!("{}  {}", q.line(), if q.at == Vec3::ZERO { String::new() } else { distance(q.at.distance(hero.at)) }));
         under += 26;
     }
+    hud.today -= dt;
+    if !carded && (hud.today > 0.0 || Game::in_sanctuary(hero.at)) { under = super::pastimes::today(c, g, w - 10, under, hud.today > 0.0) }
     for e in g.events.iter().filter(|e| matches!(e.stage, Stage::Race(_) | Stage::Runs(_)) && e.at.distance(hero.at) < 400.0) {
         let (Stage::Race(s) | Stage::Runs(s)) = e.stage else { continue };
         c.right(w - 10, under, 1, BAD, &format!("{} {s:.0}", e.facts().name));
@@ -619,7 +632,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         c.right(x - 26, y, 1, if t.age < 0.12 { [255, 255, 255, 255] } else { fade(t.ink, k) }, &words);
         match t.what { Some(Loot::Heap(heap)) => play.desk.icons.stuff(c, heap.what, [x - 22, y - 3, 20, 13], k), Some(Loot::Item(i)) => play.desk.icons.item(c, &i, [x - 24, y - 3, 24, 13], k), None => {} }
     }
-    let mut y = 62;
+    let mut y = if g.pastime.is_some() { 74 } else { 62 };
     for t in &hud.toasts {
         let k = (1.0 - (t.age - 3.2).max(0.0) / 0.8).min(t.age * 8.0);
         let wide = canvas::width(&t.words);
@@ -708,7 +721,7 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if let crate::sim::deeds::Thing::Drop(id) = p.what && let Some(Loot::Item(i)) = g.drops.iter().find(|x| x.id == id).map(|x| x.what) { card(c, &mut play.desk.icons, g, &i, mx + 60, my - 50) }
     }
     // ---- A line of help ----
-    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() {
+    if o.on(Set::Teach) && g.task.is_none() && hero.down.is_none() && play.build.is_none() && play.shout.is_none() {
         if let Some(k) = hud.met.first().copied() {
             // Who that is, and what there is to know: short enough to read while running.
             hud.met_for += dt;
@@ -738,16 +751,8 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
     }
     // ---- Shouting ----
     if let Some(at) = play.shout {
-        let r = 74.0;
-        c.disc(mx, my, 24, SHADE);
-        for (n, s) in SHOUTS.iter().enumerate() {
-            let a = n as f32 / SHOUTS.len() as f32 * std::f32::consts::TAU;
-            let (x, y) = (mx + (a.sin() * r * 1.5) as i32, my - (a.cos() * r) as i32);
-            let on = picked(at) == Some(n as u8);
-            let wide = canvas::width(s) + 12;
-            c.plate(x - wide / 2, y - 7, wide, 15, if on { [88, 62, 30, 245] } else { SHADE }, if on { AMBER } else { LINE });
-            c.centred(x, y - 3, 1, if on { PALE } else { DIM }, s);
-        }
+        let names: &[&str] = if play.gestures { &EMOTES } else { &SHOUTS };
+        super::pastimes::choice(c, (mx, my), names, picked(at), &name_buttons(if play.gestures { "{fire} WORDS" } else { "{fire} GESTURES" }, o, d));
     }
 }
 

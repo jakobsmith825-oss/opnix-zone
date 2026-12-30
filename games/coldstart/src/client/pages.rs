@@ -409,6 +409,7 @@ pub fn pause(ui: &mut Ui, desk: &mut Desk, open: &mut Option<Open>, game: &Game,
     if next(ui, 4, "SETTINGS") { desk.settings = true }
     if next(ui, 5, if guest { "SAY GOODBYE" } else { "SAVE AND LEAVE" }) { wants = Some(Wants::Home) }
     if next(ui, 6, oz_shell::frame::quit_label()) { wants = Some(Wants::Quit) }
+    super::pastimes::today(&mut ui.c, game, w - 34, 40, true);
     let l = &game.hero.life;
     let facts = [format!("LEVEL {}", l.level), format!("{} FELLED", l.felled), format!("{} NIGHTS", l.nights), { let (know, all) = game.acquaintances(); format!("{know} OF {all} KINDS MET") }, format!("{:.1} KM ON FOOT", l.walked / 1000.0), format!("{:.1} KM ON WHEELS", l.driven / 1000.0), format!("PUT BACK TOGETHER {} TIMES", l.deaths), format!("{} PLACES FOUND", game.known.len())];
     for (i, f) in facts.iter().enumerate() { ui.c.right(w - 34, h - 132 + i as i32 * 12, 1, DIM, f) }
@@ -1147,6 +1148,8 @@ fn board(ui: &mut Ui, g: &mut Game, at: Vec3) {
     ui.c.bold(14, 14, 2, AMBER, "SOMEBODY WANTS SOMETHING DONE");
     let offers = g.offers(at);
     let w = ui.c.w;
+    let low = ui.c.h - 62;
+    super::pastimes::today(&mut ui.c, g, w - 14, low, true);
     let mut take = None;
     let mut y = 40;
     // What was asked for can be handed in at any board.

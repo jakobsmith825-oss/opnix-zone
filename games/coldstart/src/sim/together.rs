@@ -70,7 +70,7 @@ pub struct Pinged {
 
 /// What a place on the map is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Place { Home, Settlement, Tower, Farm, Fuel, Camp, Odd }
+pub enum Place { Home, Settlement, Tower, Farm, Fuel, Camp, Odd, Fair, Race, Range, Mast, Vault }
 
 /// What somebody writes on the map for the others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -161,8 +161,9 @@ impl Game {
     fn worth_a_name(&self, c: IVec2) -> Option<Known> {
         let k = self.places.made.get(&c)?;
         let near = |p: Vec3, r: f32| xz(self.hero.at).distance(xz(p)) < r;
-        if let Some(name) = &k.name { return Some(Known { at: c, name: name.clone(), what: if k.land == Land::Kindling { Place::Home } else { Place::Settlement }, spot: k.people.first().map_or(self.hero.at, |p| p.at) }) }
+        if let Some(name) = &k.name { return Some(Known { at: c, name: name.clone(), what: if c == super::fairground::AT { Place::Fair } else if k.land == Land::Kindling { Place::Home } else { Place::Settlement }, spot: k.people.first().map_or(self.hero.at, |p| p.at) }) }
         if let Some(h) = k.homes.iter().find(|h| h.tower && near((h.min + h.max) / 2.0, 30.0)) { return Some(Known { at: c, name: h.name.clone(), what: Place::Tower, spot: k.throne.unwrap_or(h.max) }) }
+        if let Some((name, what, spot)) = self.worth_a_visit(c).filter(|w| near(w.2, 34.0)) { return Some(Known { at: c, name, what, spot }) }
         if k.land.urban() { return None }
         let h = k.homes.first()?;
         use super::build::Sort as S;

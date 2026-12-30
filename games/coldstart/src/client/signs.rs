@@ -31,6 +31,10 @@ pub enum Look {
     Way { mine: bool },
     Ping { danger: bool },
     Mate { down: bool },
+    /// The next ring of a race.
+    Ring,
+    /// Something is buried there.
+    Cross,
 }
 
 /// One of them.
@@ -48,7 +52,7 @@ pub struct Sign {
 impl Sign {
     /// It is shown at the edge as well when it is somewhere beyond.
     pub fn keeps(&self) -> bool {
-        matches!(self.look, Look::Errand { .. } | Look::Way { .. } | Look::Ping { .. } | Look::Mate { .. })
+        matches!(self.look, Look::Errand { .. } | Look::Way { .. } | Look::Ping { .. } | Look::Mate { .. } | Look::Ring | Look::Cross)
     }
     /// The world has a mark for it as well, from so many metres.
     pub fn stands(&self) -> f32 {
@@ -63,12 +67,14 @@ impl Sign {
 /// Everything there is a sign for, the most pressing last.
 pub fn all(g: &Game) -> Vec<Sign> {
     let sign = |at, look, ink, name: String| Sign { at, look, ink, name, yaw: 0.0, who: 0 };
-    let mut all: Vec<Sign> = g.known.iter().map(|k| sign(k.spot, Look::Place(k.what), if matches!(k.what, Place::Home | Place::Settlement) { AMBER } else { [206, 192, 166, 255] }, k.name.clone())).collect();
+    let mut all: Vec<Sign> = g.known.iter().map(|k| sign(k.spot, Look::Place(k.what), if matches!(k.what, Place::Home | Place::Settlement | Place::Fair) { AMBER } else if matches!(k.what, Place::Race | Place::Range | Place::Mast | Place::Vault) { [126, 220, 206, 255] } else { [206, 192, 166, 255] }, k.name.clone())).collect();
     for k in g.places.changed.values() { all.extend(k.placed.iter().filter(|p| p.what == Works::Cot).map(|p| sign(p.at, Look::Camp, GOOD, "YOUR CAMP".into()))) }
     all.extend(g.cars.iter().filter(|c| c.used && g.hero.seat.is_none_or(|s| s.0 != c.id)).map(|c| sign(c.at, Look::Car, STEEL, format!("YOUR {}", c.kind.facts().name))));
     all.extend(g.notes.iter().map(|n| Sign { who: n.who, ..sign(n.at, Look::Note(n.what), if n.what == Note::Danger { BAD } else { ink(paint_of(g, n.who)) }, n.what.words().into()) }));
     all.extend(g.foes.iter().filter(|f| f.side != Side::Friend && f.alive() && f.wild() && f.hunts() && f.at.distance(g.hero.at) < HEARD).map(|f| sign(f.at, Look::Foe(f.kind), BAD, f.kind.facts().name.into())));
     all.extend(g.quests.iter().filter(|q| q.at != Vec3::ZERO).map(|q| sign(q.at, Look::Errand { story: q.chapter.is_some() }, if q.chapter.is_some() { AMBER } else { [240, 232, 214, 255] }, q.name.clone())));
+    all.extend(g.hoards.iter().map(|h| sign(*h, Look::Cross, [240, 110, 76, 255], "BURIED".into())));
+    all.extend(g.next_ring().map(|r| sign(r, Look::Ring, [255, 206, 84, 255], "NEXT RING".into())));
     all.extend(g.pings.iter().map(|p| Sign { who: p.who, ..sign(p.at, Look::Ping { danger: p.what.danger() }, if p.what.danger() { BAD } else { ink(paint_of(g, p.who)) }, if matches!(p.what, Pointed::Here) { g.name_of(p.who) } else { p.what.words() }) }));
     all.extend(g.marks.iter().map(|(who, at)| Sign { who: *who, ..sign(*at, Look::Way { mine: *who == g.me }, ink(paint_of(g, *who)), if *who == g.me { "YOUR MARK".into() } else { format!("{}'S MARK", g.name_of(*who)) }) }));
     all.extend(g.mates.iter().map(|m| Sign { yaw: m.pose.yaw, who: m.id, ..sign(m.at, Look::Mate { down: m.down }, ink(m.paint), m.name.clone()) }));
@@ -95,11 +101,19 @@ const DOWN: Rows = &["..www..", "..www..", "wwwwwww", "wwwwwww", "wwwwwww", "..w
 const EYE: Rows = &["a...a", ".a.a.", "aaaaa", "awawa", "aaaaa", ".a.a."];
 const DIAMOND: Rows = &["...a...", "..awa..", ".awwba.", "awwbbba", ".awbba.", "..aba..", "...a..."];
 
+const FAIR: Rows = &["..aaaaa..", ".aa.a.aa.", "aa..a..aa", "a.a.a.a.a", "aaaawaaaa", "a.a.a.a.a", "aa.bab.aa", ".aabababa", "..baaab..", ".bb...bb."];
+const CHECKS: Rows = &["wkwkwk.", "kwkwkw.", "wkwkwk.", "kwkwkw.", "a......", "a......", "a......", "a......"];
+const TARGET: Rows = &["..aaaa..", ".awwwwa.", "awaaaawa", "awawwawa", "awawwawa", "awaaaawa", ".awwwwa.", "..aaaa.."];
+const MAST: Rows = &["a...a...a", "a.a.w.a.a", "a.a.a.a.a", "a...a...a", "...aba...", "...a.a...", "..aabaa..", "..a...a..", ".aa...aa."];
+const VAULT: Rows = &["aaaaaaaaa", "abbbbbbba", "abbawabba", "abaaaaaba", "abwakawba", "abaaaaaba", "abbawabba", "abbbbbbba", "aaaaaaaaa"];
+const RING: Rows = &[".aaaaa.", "aa...aa", "a.....a", "a.....a", "a.....a", "aa...aa", ".aaaaa."];
+const CROSS: Rows = &["aa...aa", "aaa.aaa", ".aaaaa.", "..aaa..", ".aaaaa.", "aaa.aaa", "aa...aa"];
+
 fn rows(l: Look) -> Rows {
     match l {
-        Look::Foe(_) => EYE, Look::Camp => TENT, Look::Car => CAR, Look::Way { .. } => FLAG, Look::Ping { .. } => DIAMOND, Look::Errand { .. } => BANG, Look::Mate { .. } => DOWN,
+        Look::Foe(_) => EYE, Look::Camp => TENT, Look::Car => CAR, Look::Way { .. } => FLAG, Look::Ping { .. } => DIAMOND, Look::Errand { .. } => BANG, Look::Mate { .. } => DOWN, Look::Ring => RING, Look::Cross => CROSS,
         Look::Note(n) => match n { Note::Loot => LOOT, Note::Danger => DANGER, Note::Shelter => SHELTER, Note::Car => WRENCH },
-        Look::Place(p) => match p { Place::Home => HOME, Place::Settlement => TOWN, Place::Tower => TOWER, Place::Farm => FARM, Place::Fuel => FUEL, Place::Camp => TENT, Place::Odd => ODD },
+        Look::Place(p) => match p { Place::Home => HOME, Place::Settlement => TOWN, Place::Tower => TOWER, Place::Farm => FARM, Place::Fuel => FUEL, Place::Camp => TENT, Place::Odd => ODD, Place::Fair => FAIR, Place::Race => CHECKS, Place::Range => TARGET, Place::Mast => MAST, Place::Vault => VAULT },
     }
 }
 

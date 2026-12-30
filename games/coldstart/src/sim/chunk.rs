@@ -52,7 +52,7 @@ pub struct Hold {
 /// Something to do something at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[rustfmt::skip]
-pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell }
+pub enum Station { Bench, Stove, Bed, Fire, Stash, Radio, Quests, Guitar, Dummy, Piano, Tap, Window, Slots, Bell, Race, Range, Mast, Magnet, Wheel, Dice, Ride, Firework }
 
 /// Somebody who lives here, and what they do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

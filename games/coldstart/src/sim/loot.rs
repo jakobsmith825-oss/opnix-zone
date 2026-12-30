@@ -96,6 +96,8 @@ pub fn thing(rng: &mut Rng, level: u8, luck: f32, least: Rare, sort: Option<u8>)
 
 /// A thief with more tokens than this has something better as well.
 const RICH: u16 = 60;
+/// How many of them carry a map to something that is buried.
+const MAPS: f32 = 0.012;
 
 impl Game {
     /// Lets something fall, a little way off.
@@ -118,6 +120,7 @@ impl Game {
         // There is something in it for each of them.
         for _ in 0..1 + (self.players() - 1).div_ceil(2) { found.append(&mut find(&mut rng, hold.kind, house, chunk.level, hold.least, luck.clamp(0.5, 4.0))) }
         self.tell(Tell::Cue { cue: Cue::Chest, at: hold.at });
+        self.did_deed(super::pastime::Deed::Open, 1);
         if found.is_empty() { self.tell_one(_who, Tell::Toast("EMPTY".into())) }
         for f in found { self.throw(f, hold.at + Vec3::Y * 0.35, 1.7) }
     }
@@ -140,6 +143,7 @@ impl Game {
         let mut holds = f.mind.holds;
         while holds > 0 { let n = holds.min(u16::max(9, f.mind.holds / 8)); holds -= n; self.throw(Loot::Heap(heap(Stuff::Token, n)), at, 2.6) }
         if f.kind == Kind::Vendor { for w in [Stuff::Syrup, Stuff::Tin, Stuff::Syrup] { self.throw(Loot::Heap(heap(w, 1)), at, 2.2) } }
+        if rng.chance(MAPS) { self.finds_map(f.at) }
         let roll = |rng: &mut Rng, p: f32| rng.chance(p * share);
         if facts.threat < 0.7 && !roll(&mut rng, 0.25) { return }
         if roll(&mut rng, 0.55) { let n = rng.range(1.0, 3.0 + facts.threat) as u16; self.throw(Loot::Heap(heap(Stuff::Scrap, n)), at, 1.0) }

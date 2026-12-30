@@ -12,6 +12,7 @@ mod hud;
 mod icons;
 pub mod options;
 mod pages;
+mod pastimes;
 mod props;
 mod saves;
 mod scene;
@@ -100,6 +101,8 @@ pub struct Play {
     /// It would stand where it is shown.
     pub stands: bool,
     pub shout: Option<Vec2>,
+    /// The wheel is turned over: gestures instead of words.
+    pub gestures: bool,
     pub gives_up: f32,
     pub taught: bool,
     /// How dark the screen is, coming in and going out.
@@ -135,7 +138,7 @@ impl Play {
     fn new() -> Self {
         Self {
             game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
-            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gestures: false, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0, omen: (crate::data::nights::Night::Usual, 0.0),
         }
     }
     /// Whether anything is open that the hands are needed for.
@@ -454,10 +457,12 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query
                 let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
                 play.shout = Some(stick.unwrap_or(to).clamp_length_max(1.0));
                 if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
+                if hit(Do::Fire) || hit(Do::Swap) { play.gestures = !play.gestures; play.heard.push(Heard::Move) }
+                (new.fire, new.fire_held, new.aim, new.swap) = (false, false, false, 0);
             }
-        } else if let Some(at) = play.shout.take() {
+        } else if let Some(at) = play.shout.take_if(|_| !play.still) {
             flick.ping = 0.0;
-            if let Some(words) = hud::picked(at) { game.ask(Ask::Say { words }) }
+            if let Some(n) = hud::picked(at) { if play.gestures { game.emote(n) } else { game.ask(Ask::Say { words: n }) } }
         } else {
             new.ping = std::mem::take(&mut flick.ping) > 0.0;
         }
@@ -518,12 +523,14 @@ impl Glide {
 
 /// How the eye goes along with the body.
 #[derive(Resource, Default)]
-struct Gait { glide: Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, wide: f32 }
+struct Gait { glide: Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, wide: f32, back: f32 }
 
 /// Metres off at which the lamp on one's head is as bright as it gets.
 const LAMP_WHOLE: f32 = 9.0;
 /// Metres behind a car the eye is, from outside, and over it.
 const BEHIND: (f32, f32) = (6.4, 2.3);
+/// Metres behind oneself the eye is while one waves or dances.
+const STEPS_BACK: f32 = 3.4;
 
 fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResMut<Eye>, mut g: ResMut<Gait>, mut feel: ResMut<hands::Feel>) {
     let play = &mut *play;
@@ -587,6 +594,16 @@ fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResM
             at = from + way * long;
         } else { at = sits + lag + Vec3::Y * 0.72 }
         g.shake = g.shake.max(c.pace().abs() * 0.0016 * sway);
+    }
+    // A step back, to see oneself wave.
+    let back = f32::from(u8::from(game.hero.emote.is_some()));
+    g.back += (back - g.back) * ease(7.0);
+    if g.back > 0.01 {
+        let from = feet + Vec3::Y * 1.5;
+        let way = -crate::sim::body::look(yaw, pitch - 0.16);
+        let far = STEPS_BACK * oz_core::noise::smooth(g.back);
+        let long = game.places.ray(from, way, far + 0.4).map_or(far, |r| (r.far - 0.4).clamp(0.0, far));
+        at = at.lerp(from + way * long, oz_core::noise::smooth(g.back));
     }
     if game.hero.down.is_some() { eye.roll += (0.5 - eye.roll) * ease(4.0) } else { eye.roll += (g.lean - eye.roll) * ease(12.0) }
     let n = |f: f32| (now * f).sin() * (now * f * 0.63 + 1.7).sin();
@@ -667,6 +684,17 @@ fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<ha
             News::Robbed(_) => { fx.sparks(eye_at + eye.dir() * 0.7, Vec3::Y, 16, [1.0, 0.8, 0.3], 3.0); rumble.kick(0.6, 0.6, 0.18) }
             News::Hot => { fx.rises(game.hero.at, [1.0, 0.5, 0.15]); fx.hoop(game.hero.at + Vec3::Y * 0.2, Vec3::Y, 5.0, 0.4, [3.0, 1.3, 0.4]); play.drawn = 1.0; rumble.kick(0.7, 1.0, 0.35) }
             News::Kindled { more, .. } => { let at = crate::sim::ember::HEARTH; for i in 0..if *more { 5 } else { 2 } { fx.rises(at + Vec3::Y * i as f32, [1.0, 0.62, 0.2]) } fx.hoop(at + Vec3::Y * 0.3, Vec3::Y, 16.0, 0.9, [3.0, 1.6, 0.5]); fx.flash(at + Vec3::Y * 2.0, [1.0, 0.6, 0.2], 9.0, 0.7); rumble.kick(1.0, 0.7, if *more { 0.9 } else { 0.4 }) }
+            News::Through(at) => { fx.hoop(*at, eye.dir(), 6.0, 0.45, [4.0, 2.8, 0.9]); fx.sparks(*at, Vec3::Y, 26, [1.0, 0.8, 0.3], 6.0); play.drawn = 0.6; rumble.kick(0.3, 0.7, 0.12) }
+            News::Target { at, friend, mine } => {
+                use oz_core::model::Paint as P;
+                fx.pieces(*at, Vec3::new(0.0, 1.0, -2.0), 9, 0.8, if *friend { &[P::Rose, P::Snow] } else { &[P::Carpet, P::Porcelain, P::Wood] }, false);
+                fx.sparks(*at, Vec3::Z, 14, if *friend { [1.0, 0.3, 0.3] } else { [1.0, 0.85, 0.4] }, 4.0);
+                if *mine { rumble.kick(0.3, 0.5, 0.08) }
+            }
+            News::Goal { side, .. } => { let at = game.ball.at; fx.rises(at, if *side == 0 { [0.3, 0.9, 0.9] } else { [1.0, 0.4, 0.3] }); if at.distance(game.hero.at) < 40.0 { rumble.kick(0.7, 0.9, 0.5) } }
+            News::Firework(at) => fx.firework(*at, bright),
+            News::Rolled { won: Some(true), .. } => { fx.sparks(eye_at + eye.dir() * 0.9, Vec3::Y, 30, [1.0, 0.8, 0.3], 3.5); rumble.kick(0.5, 0.8, 0.3) }
+            News::Five(at) => { fx.sparks(*at, Vec3::Y, 40, [1.0, 0.85, 0.4], 5.0); fx.hoop(*at, *at - eye_at, 1.3, 0.3, [4.0, 3.0, 1.2]); fx.flash(*at, [1.0, 0.85, 0.5], 1.4 * bright, 0.15); rumble.kick(0.8, 1.0, 0.15) }
             News::Round(_) => rumble.kick(0.5, 0.5, 0.3),
             News::Reels(won) if *won > crate::sim::pit::PULL => { fx.sparks(eye_at + eye.dir() * 0.9, Vec3::Y, 40, [1.0, 0.8, 0.3], 4.0); rumble.kick(0.6, 1.0, 0.5) }
             News::Siren => rumble.kick(0.4, 0.4, 0.4),
