@@ -457,7 +457,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
             r.arms[0].ember(hang - Vec3::Y * 0.27, 0.042, 0x9c_c8_e0);
             let mut spike = Shape::default();
             spike.tube(&[(v(0.0, 0.0, 0.16), 0.016), (v(0.01, 0.0, -0.20), 0.036), (v(-0.01, 0.02, -0.62), 0.028), (v(0.0, 0.0, -1.12), 0.001)], 6, RIME);
-            give(&mut r.arms[1], &spike, -0.2);
+            regalia::hold(&mut r.arms[1], spike, -0.2, FROZEN, false);
             r.parts()
         }
         Kind::SwallowedWord => {
@@ -548,7 +548,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
                 let ring: Vec<_> = (0..=10).map(|k| { let a = k as f32 / 10.0 * TAU; (v(m * 0.055 + a.cos() * 0.045, 0.0, 0.19 + a.sin() * 0.055), 0.011) }).collect();
                 shears.tube(&ring, 5, IRON);
             }
-            give(&mut r.arms[1], &shears, -0.2);
+            regalia::hold(&mut r.arms[1], shears, -0.2, LEATHER, false);
             for x in [-1.0f32, 1.0] {
                 let mut more = wide_sleeve(gown.dim(0.85), Stain(0x70_64_52, 0.4), 0.21);
                 if x > 0.0 {
@@ -606,7 +606,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
             for (p, _) in path.iter().skip(4).step_by(2) {
                 tooth(&mut whip, *p, v(0.022, 0.026, 0.0), 0.007);
             }
-            give(&mut m.arms[1], &whip, 0.15);
+            regalia::hold(&mut m.arms[1], whip, 0.15, BLACK, false);
             m.arms[0].tube(&[(WRIST + v(0.0, -0.06, 0.24), 0.012), (WRIST + v(0.0, -0.08, -0.50), 0.012)], 6, BLACK);
             m.arms[0].ember(WRIST + v(0.0, -0.08, -0.52), 0.030, 0xc8_b8_90);
             m.parts()
@@ -639,7 +639,7 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
             let t = with(coat(cloth, 0.75, 0.9, 0.12), |s| {
                 let ring: Vec<_> = (0..=14).map(|k| { let a = k as f32 / 14.0 * TAU; (v(a.cos() * 0.170, 0.99, a.sin() * 0.138 - 0.01), 0.018) }).collect();
                 s.tube(&ring, 5, LEATHER);
-                let heads: [Shape; 6] = [skull(BONE, Shut), face_of(CORPSE, Sewn, 0.8, 0.0125), helm(RUST, false), face_of(GREASE, Open(0.05), 0.5, 0.0125), sack(SHROUD), skull(OLD, Open(0.04))];
+                let heads: [Shape; 6] = [skull_at(BONE, Shut, 0.013), face_of(CORPSE, Sewn, 0.8, 0.0125), helm(RUST, false), face_of(GREASE, Open(0.05), 0.5, 0.0125), sack(SHROUD), skull_at(OLD, Open(0.04), 0.013)];
                 for (i, h) in heads.iter().enumerate() {
                     let a = 0.25 + i as f32 / 6.0 * TAU;
                     s.join(h, Transform::from_xyz(a.cos() * 0.235, 0.76 - (i % 2) as f32 * 0.07, a.sin() * 0.205).with_rotation(outward(a) * zed((i as f32 * 1.7).sin() * 0.4)).with_scale(Vec3::splat(0.80)));
@@ -655,7 +655,8 @@ pub(super) fn anatomy(kind: Kind) -> [Limb; 6] {
                 // It is on a stick.
                 s.tube(&[(v(0.0, -0.16, 0.02), 0.022), (v(0.0, 0.05, 0.0), 0.020)], 6, HAFT);
             });
-            let mut m = Man::new(t, head, arm(BLACK, Some(cloth), 1.05, 0.12, true), leg(BLACK, Some(cloth), 1.05)).lean(0.12).wide(0.225).arm(Weapon::Greatblade);
+            let mut m = Man::new(t, head, arm(BLACK, Some(cloth), 1.05, 0.12, true), leg(BLACK, Some(cloth), 1.05)).lean(0.12).wide(0.225);
+            regalia::hold(&mut m.arms[1], steel::weapon(Weapon::Greatblade), -0.35, IRON, false);
             m.arms[0].join(&skull(BONE, Open(0.03)), Transform::from_translation(WRIST + v(0.0, -0.32, -0.04)).with_scale(Vec3::splat(0.85)));
             m.arms[0].tube(&[(WRIST + v(0.0, -0.06, -0.03), 0.008), (WRIST + v(0.0, -0.14, -0.03), 0.010)], 4, HAIR);
             m.parts()

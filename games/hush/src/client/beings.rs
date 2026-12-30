@@ -65,6 +65,11 @@ pub(super) enum Mouth {
 }
 
 pub(super) fn skull(bone: Stain, mouth: Mouth) -> Shape {
+    skull_at(bone, mouth, 0.0085)
+}
+
+// Repeated trophies need fewer triangles than a face seen up close.
+fn skull_at(bone: Stain, mouth: Mouth, grain: f32) -> Shape {
     let s = &mut Shape::default();
     let open = if let Mouth::Open(o) = mouth { o } else { 0.0 };
     let mut c = Clay::new(0.018, 0.0016);
@@ -80,21 +85,21 @@ pub(super) fn skull(bone: Stain, mouth: Mouth) -> Shape {
         c.ball(v(x * 0.074, 0.112, -0.030), v(0.016, 0.026, 0.026), bone.dim(0.4)).cut();
         c.egg(v(x * 0.006, 0.072, -0.106), v(0.006, 0.014, 0.022), zed(x * 0.25), VOID).cut();
     }
-    c.fire(0.0085, s);
+    c.fire(grain, s);
     // The jaw hangs by itself.
     let mut jaw = Clay::new(0.010, 0.0014);
     for x in [-1.0f32, 1.0] {
         jaw.bone(v(x * 0.056, 0.074, -0.010), v(x * 0.047, 0.020 - open * 0.6, -0.022), 0.011, 0.012, bone).bone(v(x * 0.047, 0.020 - open * 0.6, -0.022), v(x * 0.014, 0.008 - open, -0.082), 0.013, 0.014, bone);
     }
-    jaw.fire(0.0085, s);
+    jaw.fire(grain, s);
     for i in 0..7 {
         let x = (i as f32 - 3.0) * 0.0078;
         let z = -0.092 + x * x * 7.0;
         if i != 4 {
-            s.tube(&[(v(x, 0.040, z), 0.0042), (v(x, 0.022, z - 0.001), 0.0030)], 4, bone.dim(1.1));
+            s.tube(&[(v(x, 0.051, z + 0.012), 0.0042), (v(x, 0.022, z - 0.001), 0.0030)], 4, bone.dim(1.1));
         }
         if i != 1 {
-            s.tube(&[(v(x * 0.9, 0.017 - open, z + 0.002), 0.0036), (v(x * 0.9, 0.032 - open, z), 0.0028)], 4, bone);
+            s.tube(&[(v(x * 0.9, 0.008 - open, z + 0.012), 0.0036), (v(x * 0.9, 0.032 - open, z), 0.0028)], 4, bone);
         }
     }
     if mouth == Mouth::Wired {
@@ -507,13 +512,19 @@ fn hand(s: &mut Shape, at: Vec3, long: f32, skin: Stain, shut: bool, claw: Stain
     }
 }
 
-fn bone_arm(bone: Stain, long: f32) -> Shape {
+fn bone_forearm(bone: Stain) -> Shape {
     let s = &mut Shape::default();
     let elbow = v(0.0, -0.31, 0.055);
     s.tube(&[(v(0.0, 0.0, 0.0), 0.026), (v(0.0, -0.05, 0.008), 0.0155), (v(0.0, -0.25, 0.045), 0.0135), (elbow, 0.024)], 6, bone);
     for x in [-1.0f32, 1.0] {
         s.tube(&[(elbow + v(x * 0.010, 0.0, 0.0), 0.0125), (elbow.lerp(WRIST, 0.5) + v(x * 0.016, 0.0, 0.0), 0.0085), (WRIST + v(x * 0.010, 0.0, 0.0), 0.0115)], 5, bone);
     }
+    s.tube(&[(WRIST + v(0.0, 0.018, 0.011), 0.014), (WRIST, 0.022), (WRIST - Vec3::Y * 0.009, 0.016)], 7, bone);
+    std::mem::take(s)
+}
+
+fn bone_arm(bone: Stain, long: f32) -> Shape {
+    let s = &mut bone_forearm(bone);
     let way = v(0.0, -0.86, -0.50).normalize();
     for i in 0..4 {
         let x = (i as f32 - 1.5) * 0.015;
@@ -871,7 +882,20 @@ fn moth(skin: Stain, wing: Stain, nurse: bool) -> [Limb; 6] {
         h.rag(&[v(-0.09, 0.17, 0.0), v(-0.06, 0.185, -0.095), v(0.06, 0.185, -0.095), v(0.09, 0.17, 0.0)], v(0.0, -0.36, -0.015), 0.5, LINEN.dim(0.8));
         h.rag(&[v(0.10, 0.20, -0.03), v(0.07, 0.20, 0.09), v(-0.07, 0.20, 0.09), v(-0.10, 0.20, -0.03)], v(0.0, -0.46, 0.06), 0.5, LINEN.dim(0.6));
     }
+    if !nurse {
+        for x in [-1.0f32,1.0] {
+            for i in 0..13 {
+                let f = i as f32/12.0;
+                let root = v(x*(0.024+0.144*f),0.144+0.142*f,-0.079);
+                h.tube(&[(root,0.007),(root+v(x*0.063,0.009,-0.016),0.001)],4,ROPE.dim(1.7));
+                h.tube(&[(root,0.006),(root+v(-x*0.006,0.064,-0.011),0.001)],4,ROPE.dim(1.4));
+                t.tube(&[(v(0.0,1.32,0.0),0.031),(v(x*(0.32-0.17*f),1.403-0.217*f,-0.093),0.001)],5,BONE.dim(1.3-f*0.7));
+            }
+            h.tube(&[(v(0.022*x,0.14,-0.079),0.007),(v(0.17*x,0.287,-0.079),0.003)],5,ROPE);
+        }
+    }
     let pane = |m: f32| {
+        if !nurse { return mourning_wing(m); }
         let mut s = Shape::default();
         // Three fingers of bone, and skin between them.
         let ends = [v(m * 0.72, 0.30, 0.02), v(m * 0.80, 0.02, 0.06), v(m * 0.56, -0.34, 0.10)];
@@ -890,6 +914,167 @@ fn moth(skin: Stain, wing: Stain, nurse: bool) -> [Limb; 6] {
 }
 
 /// Broad and low, on too many legs, drawn 1.4 m across. `shell` is what it lives under.
+// Pleats share their edge with the braid so that the trim follows every fold.
+fn folds(s: &mut Shape, at: Vec3, neck: Vec3, hem: Vec3, dye: Stain, trim: Stain) {
+    let mut top = Vec::new();
+    let mut foot = Vec::new();
+    for i in 0..=48 {
+        let a = TAU * i as f32 / 48.0;
+        let d = v(a.sin(), 0.0, -a.cos());
+        let pleat = (12.0 * a).cos();
+        let point = (4.0 * a).cos().abs();
+        top.push(at + d * neck);
+        foot.push(at + d * hem * (1.0 + 0.052 * pleat)
+            - Vec3::Y * (hem.y + neck.y * (point + 0.2 * pleat)));
+    }
+    s.sheet(&top, &foot, dye);
+    s.tube(&foot.iter().map(|&p| (p, 0.006)).collect::<Vec<_>>(), 4, trim);
+}
+
+fn mourning_wing(side: f32) -> Shape {
+    let mut s = Shape::default();
+    let ochre = Stain(0xab_65_31, 0.23);
+    let ivory = Stain(0xd2_b2_80, 0.24);
+    let silk = Stain(0x47_27_24, 0.38);
+    let p = |x: f32, y: f32| v(side * x, y, 0.11 * x - 0.09 * y);
+    let mut ridge = Vec::new();
+    let mut torn = Vec::new();
+    for i in 0..=64 {
+        let t = i as f32 / 64.0;
+        let x = 0.013 + 0.795 * t;
+        let y = 0.49 * x - 1.53 * (x - 0.59).max(0.0);
+        let drop = 0.13 + 0.51 * (PI * t).sin() + 0.043 * (t * 33.0).sin()
+            + 0.055 * (t * 123.0).cos() + if i % 5 == 1 { 0.08 } else { 0.0 };
+        ridge.push(p(x, y));
+        torn.push(p(x, -drop));
+    }
+    s.sheet(&ridge, &torn, silk);
+    for i in [9, 19, 34, 46, 59] {
+        let end = torn[i];
+        let elbow = p(end.x.abs() * 0.78, -0.125 - 0.075 * (i as f32).sin());
+        let fork = elbow.lerp(end, 0.48) + v(0.034*side, 0.0, -0.004);
+        s.tube(&[(p(0.10, -0.04), 0.009), (elbow, 0.008), (fork,0.005),(end, 0.001)], 4, ochre.dim(0.86));
+        for j in [i-5,i+4] {
+            s.tube(&[(fork, 0.005), (torn[j], 0.001)], 3, ochre.dim(0.77));
+        }
+    }
+    for j in 0..2 {
+        let a = p(0.03, -0.012);
+        let b = p(0.59, 0.29 - j as f32 * 0.27);
+        let c = p(0.84, -0.035 - j as f32 * 0.29);
+        s.tube(&[(a, 0.022), (b, 0.016), (c, 0.002)], 6, BONE.dim(1.28));
+        s.tube(&[(b, 0.020), (b.lerp(c, 0.12), 0.017)], 6, ivory);
+    }
+    // A funeral cross inside the pale diamond on each wing.
+    let mark = |x, y| p(x, y) - Vec3::Z * 0.012;
+    for sign in [-1.0, 1.0] {
+        let line: Vec<_> = (0..=24).map(|i| {
+            let t = i as f32 / 12.0 - 1.0;
+            (mark(0.445 + t * 0.224, 0.055 + t * 0.041 + sign * (1.0 - t.abs()) * 0.156), if i % 3 == 0 { 0.024 } else { 0.011 })
+        }).collect();
+        s.tube(&line, 4, ivory);
+        for i in (2..23).step_by(2) {
+            let a = line[i].0;
+            s.tube(&[(a, 0.009), (a + v(side * 0.009, sign * 0.043, 0.0), 0.001)], 4, ivory);
+        }
+    }
+    s.tube(&[(mark(0.445,-0.032),0.003),(mark(0.445,0.077),0.008),(mark(0.445,0.14),0.002)],4,ivory);
+    s.tube(&[(mark(0.393,0.077),0.003),(mark(0.497,0.077),0.005)],4,ivory);
+    s
+}
+
+fn road_gear(trunk: &mut Shape, cloth: Stain, mark: Stain) {
+    let hide = Stain(0x60_39_25, 0.34);
+    let brass = Stain(0xb0_7b_43, 0.24);
+    folds(trunk, v(0.0,1.01,0.0), v(0.15,0.099,0.12), v(0.255,0.40,0.197), cloth.dim(1.7), LEATHER);
+    folds(trunk, v(0.0,1.06,0.0), v(0.14,0.105,0.12), v(0.251,0.28,0.20), cloth.dim(2.35), cloth);
+    for i in 0..3 {
+        let line: Vec<_> = (0..=25).map(|j| {
+            let a = TAU * j as f32 / 24.0;
+            (v((0.116+0.046*i as f32) * a.sin(),1.535 - i as f32 * 0.052 - (0.032+0.024*i as f32) * a.cos() + 0.052 * (a + i as f32*1.95).sin(), -(0.144+0.025*i as f32) * a.cos()),0.037 + 0.009*(3.0*a).sin())
+        }).collect();
+        trunk.tube(&line, 7, mark.dim(0.98 - i as f32 * 0.073));
+    }
+    for i in 0..2 {
+        let mut top = Vec::new();
+        let mut bottom = Vec::new();
+        for j in 0..=30 {
+            let t = j as f32 / 30.0;
+            let a = v(-0.074 - t * (0.65 - i as f32 * 0.09),1.495 + (t * 8.0).sin() * 0.045 - t * (0.105 + i as f32 * 0.27),0.13 + t * 0.14);
+            top.push(a);
+            bottom.push(a - Vec3::Y * (0.132 + 0.034 * (t * 26.0).cos() - 0.06 * t.powi(6)));
+        }
+        trunk.sheet(&top,&bottom,mark.dim(1.18 - i as f32 * 0.34));
+        trunk.rag(&bottom[17..],v(-0.07,-0.06,0.0),0.85,mark);
+    }
+    for x in [-1.0,1.0] {
+        trunk.tube(&[(v(0.139*x,1.00,-0.091),0.023),(v(0.0,1.171,-0.167),0.025),(v(-0.147*x,1.363,-0.121),0.026)],5,hide);
+    }
+    trunk.tube(&[(v(0.0,0.935,0.0),0.18),(v(0.0,1.014,0.0),0.175)],12,hide.dim(0.69));
+    let mut kit = Clay::new(0.008,0.002);
+    for i in 0..2 {
+        let x = 0.103 + i as f32 * 0.081;
+        kit.slab(v(x,0.901,-0.15),v(0.038,0.063,0.035),0.008,Quat::IDENTITY,hide);
+        kit.slab(v(x,0.932,-0.182),v(0.039,0.027,0.01),0.006,Quat::IDENTITY,hide.dim(1.28));
+        trunk.rivet(v(x,0.918,-0.197),brass);
+    }
+    kit.fire(0.006,trunk);
+    for y in [0.976,1.177] {
+        let path = [(-0.038,-0.027),(0.038,-0.027),(0.038,0.027),(-0.038,0.027),(-0.038,-0.027)];
+        trunk.tube(&path.map(|(x,h)|(v(x,y+h,-0.194),0.006)),5,brass);
+    }
+}
+
+fn road_limbs(m: &mut Man) {
+    let hide = Stain(0x59_36_27,0.32);
+    let brass = Stain(0xb9_86_4a,0.22);
+    for arm in &mut m.arms {
+        arm.tube(&[(v(0.0,-0.32,0.046),0.061),(WRIST,0.043)],8,hide);
+        for i in 0..7 {
+            let a = v(0.0,-0.31,0.055).lerp(WRIST,0.12 + 0.125 * i as f32);
+            arm.tube(&[(a,0.068 - 0.003*i as f32),(a+v(0.0,-0.024,-0.016),0.065 - 0.003*i as f32)],8,if i < 3 {WRAP.dim(1.9)} else {LEATHER});
+        }
+    }
+    for i in 0..3 {
+        let t = i as f32;
+        folds(&mut m.arms[1],v(0.0,0.095 - t*0.062,0.0),v(0.056,0.021,0.054),v(0.156-t*0.014,0.087,0.139-t*0.01),hide.dim(1.35-t*0.22),brass);
+    }
+    for leg in &mut m.legs {
+        leg.tube(&[(v(0.0,-0.455,-0.022),0.075),(v(0.0,-0.81,0.016),0.053)],9,hide.dim(0.65));
+        leg.tube(&[(v(0.0,-0.816,0.028),0.058),(v(0.0,-0.838,-0.136),0.039)],8,hide);
+        for i in 0..3 {
+            let a = v(0.0,-0.48 - i as f32*0.129,-0.025+i as f32*0.018);
+            leg.tube(&[(a,0.078),(a-Vec3::Y*0.027,0.076)],8,hide.dim(1.11));
+            leg.rivet(a+v(0.03,-0.02,-0.074),brass);
+        }
+    }
+}
+
+// Sculpt the fingers around the local Z axis of a staff before it is rotated into the wrist.
+fn clasp(shaft: &mut Shape, tilt: f32, skin: Stain) {
+    let wrist = ex(-tilt) * v(0.0,0.075,0.045);
+    let mut palm = Clay::new(0.006,0.001);
+    palm.ball(wrist,Vec3::splat(0.021),skin);
+    palm.bone(wrist,v(0.002,0.055,0.0),0.017,0.018,skin);
+    for i in 0..4 {
+        let z = (i as f32-1.5)*0.025;
+        let base = v(0.034,0.04,z);
+        palm.bone(wrist,base,0.009,0.012,skin);
+        palm.bone(v(-0.016,0.049,z),base,0.011,0.013,skin);
+        let path = [base,v(0.044,0.012,z),v(0.038,-0.022,z),
+            v(0.011,-0.042,z+0.003),v(-0.019,-0.038,z+0.006),v(-0.034,-0.014,z)];
+        for (j,pair) in path.windows(2).enumerate() {
+            let radius = if j<3 {0.011} else {0.009};
+            palm.bone(pair[0],pair[1],radius,radius*0.87,skin);
+            palm.ball(pair[0],Vec3::splat(radius*1.13),skin);
+        }
+    }
+    palm.bone(wrist,v(-0.042,0.038,-0.034),0.014,0.016,skin);
+    palm.bone(v(-0.042,0.038,-0.034),v(-0.051,-0.026,-0.034),0.016,0.014,skin);
+    palm.bone(v(-0.051,-0.026,-0.034),v(-0.005,-0.054,-0.009),0.014,0.009,skin);
+    palm.fire(0.0045,shaft);
+}
+
 fn crab(skin: Stain, shell: Shape, claws: Option<Stain>) -> [Limb; 6] {
     let leg = |m: f32| {
         let mut s = Shape::default();
@@ -981,9 +1166,11 @@ fn child(skin: Stain, gown: Stain, head: Shape, tear: f32) -> [Limb; 6] {
 
 // ---- each of them --------------------------------------------------------------------------
 
+mod regalia;
+
 fn anatomy(kind: Kind) -> [Limb; 6] {
     use Mouth::{Open, Sewn, Shut, Wired};
-    match kind {
+    let mut parts = match kind {
         Kind::Handful => {
             // Nobody knows whose they were. They have learned to go about together.
             let mut t = Shape::default();
@@ -1656,7 +1843,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 let mut c = Clay::new(0.015, 0.005);
                 c.slab(v(0.0, 0.0, -0.80), v(0.085, 0.165, 0.090), 0.02, Quat::IDENTITY, IRON);
                 c.fire(0.018, &mut hammer);
-                give(&mut m.arms[1], &hammer, -0.35);
+                regalia::hold(&mut m.arms[1], hammer, -0.35, coal, false);
                 // A bell he never finished, worn for a shoulder.
                 m.arms[0].join(&bell(0.40, VERDIGRIS), Transform::from_xyz(-0.02, 0.22, 0.0).with_rotation(zed(0.35)));
             }
@@ -1993,10 +2180,13 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 Kind::LateShadow => with(hood(cloth, 1.0), |s| stare(s, 0.112, -0.060, 0.026, 0.0045, 0xb0_b8_c4)),
                 _ => over(hood(cloth, 0.8), &sized(&skull(OLD, Open(0.02)), 0.95, v(0.0, 0.0, -0.015))),
             };
-            let mut m = Man::new(coat(cloth, 0.55, 0.8, 0.06), head, if kind == Kind::FifthDelver { over(bone_arm(OLD, 0.05), &arm(OLD, Some(cloth), 0.9, 0.05, true)) } else { arm(skin, Some(cloth), 1.0, 0.06, true) }, leg(skin, Some(cloth), 1.0)).lean(0.06).arm(Weapon::Sword);
-            if kind != Kind::LateShadow {
+            let mut m = Man::new(coat(cloth, 0.55, 0.8, 0.06), head, if kind == Kind::FifthDelver { over(bone_arm(OLD, 0.05), &arm(OLD, Some(cloth), 0.9, 0.05, true)) } else { arm(skin, Some(cloth), 1.0, 0.06, true) }, leg(skin, Some(cloth), 1.0)).lean(0.06);
+            if kind == Kind::LateShadow {
+                m = m.arm(Weapon::Sword);
+            } else {
+                regalia::hold(&mut m.arms[1], steel::weapon(Weapon::Sword), -0.35, skin, false);
                 let lamp = steel::hand_lamp(kind == Kind::OtherHesk);
-                give(&mut m.arms[0], &lamp, 0.0);
+                regalia::hold(&mut m.arms[0], lamp, 0.0, skin, true);
             }
             m.parts()
         }
@@ -2076,57 +2266,342 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
             [limb(Vec3::ZERO, b), limb(v(0.0, 0.44, 0.27), l), Limb::default(), Limb::default(), limb(v(-0.28, 0.12, 0.0), f.clone()), limb(v(0.28, 0.12, 0.0), f)]
         }
         Kind::Choirless => {
-            let robe = Stain(0x36_1c_1c, 0.54);
-            let t = with(bones(BONE.dim(0.8), 0.08), |s| {
-                s.skirt(v(0.0, 1.50, -0.05), 0.225, 0.150, v(0.0, -0.62, 0.02), 0.09, 0.7, robe);
-                s.skirt(v(0.0, 0.97, 0.0), 0.145, 0.105, v(0.0, -0.92, 0.03), 0.13, 0.6, robe.dim(0.8));
-                s.rag(&[v(-0.07, 1.44, -0.20), v(0.07, 1.44, -0.20)], v(0.0, -1.16, -0.08), 0.4, LINEN.dim(0.6));
-                // Little skulls on a cord: the ones who used to answer him.
-                for i in 0..7 {
-                    let a = 3.5 + i as f32 * 0.42;
-                    s.join(&skull(OLD, Shut), Transform::from_xyz(a.cos() * 0.20, 1.34 - (a - 4.75).cos() * 0.10, -0.06 + a.sin() * 0.19).with_rotation(Quat::from_rotation_y(-(a - 4.71))).with_scale(Vec3::splat(0.40)));
+            let gold = Stain(0x94_64_32,0.24);
+            let wine = Stain(0x49_0e_14,0.34);
+            let parchment = Stain(0x7f_65_47,0.32);
+            let mut t = bones(BONE.dim(0.8),0.08);
+            // A dark habit shows through the open fronts of the processional cope.
+            t.skirt(v(0.0,1.48,0.0),0.206,0.15,v(0.0,-1.49,0.0),0.055,0.12,wine.dim(0.36));
+            let braid = gold.dim(0.79);
+            for side in [-1.0f32,1.0] {
+                let p = |x,y,z| v(side*x,y,z);
+                // Long narrow pleats fall from the shoulders, splitting into separate tails.
+                for layer in 0..3 {
+                    let n = layer as f32;
+                    let mut high = Vec::new();
+                    let mut mid = Vec::new();
+                    let mut low = Vec::new();
+                    for j in 0..=48 {
+                        let u = j as f32 / 48.0;
+                        let fold = (u*TAU*6.0+n).sin();
+                        let fray = (u*129.0+side+n).sin().abs();
+                        let notch = if (j+3*layer)%11==0 {0.21} else {0.0};
+                        let reach = 0.715 - 0.142*n;
+                        high.push(p(0.063+u*0.21,1.51-0.12*u,-0.16+0.32*u));
+                        mid.push(p(0.065+u*(0.421-0.082*n),0.78+0.15*u,-0.19-0.026*n+0.38*u+0.034*fold));
+                        low.push(p(0.098+u*reach-0.051*n,0.012+0.059*fray+0.037*(fold+1.0)+notch+u*u*(0.071-0.033*n),-0.207-0.03*n+u*0.56+0.06*fold));
+                    }
+                    let dye = wine.dim(0.93+0.165*n);
+                    t.sheet(&high,&mid,dye);
+                    t.sheet(&mid,&low,dye);
+                    for j in (5..46).step_by(8) {
+                        t.rag(&low[j..j+3],p(0.024,-0.136,0.042),0.68,dye);
+                    }
                 }
-            });
-            let head = with(skull(BONE.dim(0.85), Open(0.030)), |s| {
-                let mut c = Clay::new(0.010, 0.0028);
-                c.lathe(v(0.0, 0.185, 0.012), &[(0.0, 0.092), (0.10, 0.112), (0.20, 0.085), (0.29, 0.020)], 0.62, robe).slab(v(0.0, 0.40, 0.012), v(0.012, 0.12, 0.2), 0.004, Quat::IDENTITY, VOID).cut();
-                c.fire(0.0125, s);
-                s.tube(&[(v(0.0, 0.20, -0.062), 0.009), (v(0.0, 0.43, -0.050), 0.008)], 4, BRONZE).tube(&[(v(-0.05, 0.34, -0.062), 0.008), (v(0.05, 0.34, -0.062), 0.008)], 4, BRONZE);
-                for x in [-1.0f32, 1.0] {
-                    s.rag(&[v(x * 0.04, 0.19, 0.075), v(x * 0.085, 0.19, 0.045)], v(x * 0.03, -0.48, 0.08), 0.5, robe.dim(0.9));
+                // Peaked layered shoulders, each with a broken border of old gold.
+                for i in 0..3 {
+                    let n = i as f32;
+                    let mut ridge = Vec::new();
+                    let mut border = Vec::new();
+                    for j in 0..=24 {
+                        let u = j as f32/24.0;
+                        let peak = (PI*u).sin();
+                        let z = -0.304+u*0.505+0.012*(u*27.0).sin();
+                        ridge.push(p(0.056+0.177*peak,1.515-0.147*n+0.08*peak,z*0.76));
+                        border.push(p(0.105+(0.452+0.105*n)*peak,1.223-0.241*n+0.244*peak+0.081*(u*PI*5.0).sin(),z+0.036*n));
+                    }
+                    t.sheet(&ridge,&border,wine.dim(1.33-0.231*n));
+                    t.tube(&border.iter().map(|&a|(a,0.007)).collect::<Vec<_>>(),4,braid);
+                    for j in (1..23).step_by(2) {
+                        t.tube(&[(border[j],0.008),(border[j].lerp(ridge[j],0.18),0.001)],4,gold);
+                    }
+                    t.rag(&border[10..22],p(0.108,-0.42,0.06),0.71,wine.dim(0.84));
                 }
-                stare(s, 0.104, -0.072, 0.029, 0.0055, COLD);
-            });
-            let mut m = Man::new(t, head, bone_arm(BONE.dim(0.8), 0.08), bone_leg(BONE.dim(0.7))).lean(0.08);
+                let collar = [p(0.04,1.42,-0.219),p(0.20,1.56,-0.168),p(0.341,1.70,0.04),p(0.165,1.60,0.16)];
+                t.sheet(&collar,&collar.map(|a|a-Vec3::Y*0.24),wine);
+                t.tube(&collar.map(|a|(a,0.009)),5,gold);
+                // The two embroidered stoles hang straight over the open coat.
+                let at = |u:f32,f:f32|p(0.092+0.077*f+0.024*(f*6.0).sin()+u,1.402-1.326*f,-0.311-0.028*f);
+                let band = |u| (0..=24).map(|i|at(u,i as f32/24.0)).collect::<Vec<_>>();
+                t.sheet(&band(-0.067),&band(0.067),parchment.dim(0.89));
+                for u in [-0.063,0.063] {
+                    t.tube(&band(u).iter().map(|&a|(a,0.006)).collect::<Vec<_>>(),4,braid);
+                }
+                for i in 0..5 {
+                    let f = 0.305+0.147*i as f32;
+                    let stitch = |u,h|at(u,f+h)-Vec3::Z*0.009;
+                    t.tube(&[(stitch(0.0,-0.067),0.002),(stitch(0.0,0.0),0.006),(stitch(0.0,0.064),0.002)],4,wine);
+                    for x in [-1.0,1.0] {
+                        for y in [-0.024,0.012,0.042] {
+                            t.tube(&[(stitch(0.0,y),0.005),(stitch(0.032*x,y-0.018),0.003),(stitch(0.043*x,y-0.036),0.001)],4,wine);
+                        }
+                    }
+                }
+                t.rag(&[at(-0.061,1.0),at(0.061,1.0)],v(0.0,-0.082,0.0),0.58,braid);
+            }
+            // His office is a punishment. The iron mitre is nailed to the jaw.
+            let iron = Stain(0x43_39_35,0.30);
+            let ivory = Stain(0xa1_88_67,0.33);
+            let mut head = skull(ivory,Mouth::Wired).moved(Transform::from_scale(v(1.20,1.44,1.13)));
+            let mut hood = Clay::new(0.012,0.003);
+            hood.egg(v(0.0,0.151,0.063),v(0.159,0.228,0.185),ex(0.11),BLACK);
+            hood.egg(v(0.0,0.079,-0.112),v(0.118,0.192,0.15),ex(0.11),VOID).cut();
+            hood.fire(0.012,&mut head);
+            let mut sockets = Clay::new(0.007,0.001);
+            for x in [-1.0,1.0] {
+                let p = |u,h,z|v(x*u,h,z);
+                let brim = [p(0.0,0.159,-0.162),p(0.086,0.20,-0.135),p(0.149,0.149,-0.04),p(0.142,0.176,0.114),p(0.0,0.184,0.189)];
+                let crest = [p(0.0,0.487,-0.031),p(0.077,0.61,-0.015),p(0.153,0.411,0.012),p(0.122,0.497,0.093),p(0.0,0.466,0.122)];
+                head.sheet(&brim,&crest,wine.dim(0.48));
+                head.tube(&brim.map(|q|(q,0.015)),6,iron);
+                for i in 1..4 {
+                    let a = brim[i];
+                    let b = crest[i];
+                    head.tube(&[(a,0.022),(a.lerp(b,0.63),0.013),(b,0.002)],5,gold);
+                }
+                for i in 0..4 {
+                    let n = i as f32;
+                    let a = p(0.109+0.01*n,0.172,-0.1+n*0.067);
+                    head.bow(a,a+p(0.068,0.186,0.012),a+p(0.072+n*0.033,0.385-n*0.068,0.076),0.021,0.001,iron);
+                }
+                // Deep sockets under the visor. The mouth is pinned behind long bone splints.
+                head.tube(&[(p(0.0,0.153,-0.138),0.014),(p(0.078,0.203,-0.119),0.024),(p(0.12,0.15,-0.069),0.018)],5,iron);
+                head.tube(&[(p(0.011,0.129,-0.122),0.014),(p(0.063,0.151,-0.118),0.021)],6,VOID);
+                head.ember(p(0.041,0.135,-0.137),0.0049,0xff_43_17);
+                // Each splint begins inside the cheek and emerges through a common jaw ridge.
+                sockets.bone(p(0.0,0.076,-0.102),p(0.049,0.086,-0.097),0.022,0.024,ivory.dim(0.68));
+                sockets.bone(p(0.049,0.086,-0.097),p(0.083,0.119,-0.048),0.024,0.014,ivory.dim(0.68));
+                // The teeth have broken at different heights. The outer pair hook back under the chin.
+                let lengths = if x < 0.0 { [0.225,0.118,0.186,0.093] } else { [0.192,0.145,0.112,0.171] };
+                for (i, length) in lengths.into_iter().enumerate() {
+                    let n = i as f32;
+                    let root = p(0.057-0.015*n,0.097-0.007*n,-0.091-0.003*n);
+                    let lip = p(0.059-0.015*n,0.061-0.005*n,-0.118-0.004*n);
+                    let bend = [0.026,0.005,0.009,-0.002][i];
+                    let kink = lip + p(bend,-length*0.34,-0.022-n*0.004);
+                    let tip = lip + p([0.001,-0.017,0.002,-0.013][i],-length,0.02+0.01*x);
+                    head.tube(&[(root,0.009),(lip,0.0125),(kink,0.0075),
+                        (tip.lerp(kink,0.46)+p(0.005,0.0,-0.012),0.0038),(tip,0.0003)],6,ivory.dim(0.88+0.04*n));
+                }
+                head.bow(p(0.064,0.10,-0.072),p(0.143,0.062,-0.138),p(0.112,-0.051,-0.19),0.015,0.001,iron);
+                head.rag(&[p(0.085,0.188,-0.109),p(0.148,0.213,0.0),p(0.125,0.198,0.117)],p(0.089,-0.568,-0.033),0.44,BLACK);
+                // Iron fins run along the raised shoulders.
+                for i in 0..5 {
+                    let n = i as f32;
+                    let a = p(0.16+0.069*n,1.501-0.022*n,-0.053+n*0.018);
+                    let b = a+p(0.08+0.026*n,0.325-0.049*n,0.086);
+                    t.tube(&[(a-Vec3::Y*0.09,0.06),(a,0.045),(b,0.001)],5,iron);
+                    t.tube(&[(a-Vec3::Z*0.047,0.008),(b,0.001)],4,gold);
+                }
+                t.chain(p(0.39,1.431,-0.238),p(0.0,1.115,-0.39),0.035,iron.dim(1.7));
+                t.chain(p(0.32,1.477,-0.284),p(0.0,1.209,-0.39),0.021,gold);
+            }
+            sockets.fire(0.004,&mut head);
+            head.tube(&[(v(0.0,0.16,-0.16),0.004),(v(0.0,0.264,-0.137),0.018),(v(0.0,0.664,-0.015),0.001)],5,gold);
+            head.tube(&[(v(-0.065,0.334,-0.118),0.003),(v(0.0,0.334,-0.123),0.011),(v(0.065,0.334,-0.118),0.003)],4,gold);
+            let head = head.moved(Transform::from_xyz(0.0,0.002,-0.046).with_rotation(ex(-0.295)*zed(-0.125)));
+            let mut m = Man::new(t,head,bone_arm(ivory,0.16),bone_leg(BONE.dim(0.7))).lean(0.179).wide(0.313);
+            // Neither hand should retain the default spread fingers.
+            m.arms = [bone_forearm(ivory).moved(Transform::from_scale(v(-1.0,1.0,1.0))), bone_forearm(ivory)];
+            // The hand that takes tongues.
+            for i in 0..4 {
+                let x = (i as f32 - 1.5)*0.026;
+                let knuckle = WRIST + v(x,-0.106,-0.093);
+                let nail = knuckle+v(x*0.95,-0.116+x.abs(),-0.061);
+                m.arms[0].tube(&[(WRIST,0.013),(knuckle,0.011),(nail,0.009),(nail+v(0.012,-0.085,0.047),0.001)],5,ivory);
+            }
+            for arm in &mut m.arms {
+                arm.tube(&[(Vec3::ZERO,0.103),(v(0.0,-0.29,0.038),0.099),(v(0.0,-0.452,-0.058),0.133)],10,wine.dim(0.77));
+                let rim:Vec<_> = (0..=16).map(|i| {
+                    let a = i as f32*TAU/16.0;
+                    v(0.136*a.cos(),-0.453+0.077*a.sin(),-0.058+0.127*a.sin())
+                }).collect();
+                arm.tube(&rim.iter().map(|&a|(a,0.009)).collect::<Vec<_>>(),5,gold);
+                arm.rag(&rim[..9],v(0.0,-0.525,0.096),0.54,wine);
+            }
             let mut crook = Shape::default();
-            crook.tube(&[(v(0.0, 0.0, 0.95), 0.018), (v(0.0, 0.0, -0.85), 0.017)], 7, IRON);
-            crook.join(&bell(0.30, BRONZE.dim(0.8)), Transform::from_xyz(0.0, 0.0, -0.86).with_rotation(ex(-FRAC_PI_2)));
-            give(&mut m.arms[1], &crook, 0.1);
+            let shaft = |h: f32|v(0.0,0.0,-h);
+            crook.tube(&[(shaft(-0.94),0.012),(shaft(-0.80),0.031),(shaft(0.67),0.028),(shaft(1.39),0.042),(shaft(1.555),0.001)],7,iron);
+            for h in [-0.81,-0.19,0.13,0.69,0.745,1.21,1.311] {
+                crook.tube(&[(shaft(h),0.045),(shaft(h+0.026),0.043)],7,gold);
+            }
+            // A bell hung inside the hook of the crozier.
+            let edge = [shaft(0.91),v(0.122,0.0,-1.238),v(0.329,0.0,-1.31),v(0.503,0.0,-1.08),v(0.475,0.0,-0.711)];
+            let hollow = [shaft(0.91),v(0.108,0.0,-1.026),v(0.274,0.0,-1.112),v(0.402,0.0,-1.0),edge[4]];
+            for sign in [-1.0,1.0] {
+                let bevel:Vec<_> = edge.iter().zip(hollow).map(|(&a,b)|a.lerp(b,0.46)+Vec3::Y*(sign*0.037)).collect();
+                crook.sheet(&edge,&bevel,iron);
+                crook.sheet(&bevel,&hollow,STEEL);
+            }
+            crook.tube(&edge.map(|a|(a,0.009)),5,gold);
+            crook.chain(v(0.253,0.0,-1.158),v(0.253,0.0,-0.93),0.0,BRONZE);
+            crook.join(&bell(0.193,BRONZE.dim(1.5)),Transform::from_xyz(0.253,0.0,-0.93).with_rotation(ex(-FRAC_PI_2)));
+            let tilt = 0.1;
+            clasp(&mut crook,tilt,ivory);
+            give(&mut m.arms[1], &crook, tilt);
             m.parts()
         }
         Kind::Ferrywife => {
-            let cloth = Stain(0x22_2a_2c, 0.5);
-            let head = with(face(DROWNED, Open(0.050), 1.0), |s| { hair(s, 0.80, 0.5, WEED); stare(s, 0.110, -0.078, 0.030, 0.0050, COLD); });
-            let t = with(robes(cloth, 0.9), |s| {
-                for i in 0..14 {
-                    let a = i as f32 * 2.4;
-                    let p = v(a.cos() * 0.19, 1.58, a.sin() * 0.14);
-                    s.tube(&[(p, 0.013), (p * v(1.15, 0.72, 1.15), 0.012), (p * v(1.35, 0.35, 1.35), 0.002)], 4, WEED);
-                }
-                // Nets, and what was in them.
-                for i in 0..5 {
-                    s.join(&skull(OLD, Open(0.02)), Transform::from_xyz((i as f32 - 2.0) * 0.095, 0.78 - (i % 2) as f32 * 0.09, -0.225).with_scale(Vec3::splat(0.62)).with_rotation(zed(i as f32 * 0.5 - 1.0)));
-                }
-            });
-            let mut r = Robed::new(t, head, wide_sleeve(cloth, DROWNED, 0.15));
-            let mut oar = Shape::default();
-            oar.tube(&[(v(0.0, 0.0, 0.70), 0.018), (v(0.0, 0.0, -0.95), 0.019)], 7, HAFT);
-            oar.blade(&[(-0.90, -0.03, 0.03, 0.020), (-1.05, -0.095, 0.095, 0.014), (-1.45, -0.105, 0.10, 0.011), (-1.52, -0.07, 0.075, 0.006)], HAFT.dim(1.2), 1.0);
-            for i in 0..5 {
-                oar.tube(&[(v(0.0, 0.095, -1.10 - i as f32 * 0.075), 0.010), (v(0.0, 0.155, -1.12 - i as f32 * 0.075), 0.001)], 4, IRON);
+            let shroud = Stain(0x24_40_43,0.41);
+            let weed = Stain(0x13_24_23,0.43);
+            let salt = Stain(0x98_a6_95,0.24);
+            let hemp = Stain(0x78_62_40,0.44);
+            let patina = Stain(0x48_74_6a,0.34);
+            // The jaw has stretched out of its sockets. Short rows of pike teeth line the opening.
+            let mut head = Shape::default();
+            let mut flesh = Clay::new(0.009,0.002);
+            flesh.ball(v(0.0,0.14,0.012),v(0.094,0.121,0.104),salt);
+            flesh.egg(v(0.0,0.03,-0.042),v(0.068,0.137,0.061),ex(0.1),salt);
+            flesh.bone(v(0.0,0.14,-0.08),v(0.0,0.086,-0.118),0.012,0.009,salt);
+            for x in [-1.0,1.0] {
+                flesh.bone(v(x*0.024,0.087,-0.085),v(x*0.081,0.106,-0.032),0.015,0.016,salt);
+                flesh.bone(v(x*0.067,0.074,-0.03),v(x*0.031,-0.092,-0.066),0.016,0.012,salt);
+                flesh.egg(v(x*0.039,0.127,-0.088),v(0.031,0.024,0.031),zed(0.24*x),VOID).cut();
             }
-            give(&mut r.arms[1], &oar, 0.15);
-            give(&mut r.arms[0], &sized(&steel::hand_lamp(true), 1.3, Vec3::ZERO), 0.0);
+            flesh.egg(v(0.0,-0.008,-0.092),v(0.042,0.079,0.056),ex(0.04),VOID).cut();
+            // A lip inside the rim of the mouth seats the roots even at the thin chin.
+            for sign in [-1.0,1.0] {
+                let lip = |u: f32|v(u,-0.008+sign*(0.081*(1.0-u*u*540.0).sqrt()+0.006),-0.083);
+                for j in -4..4 {
+                    flesh.bone(lip(j as f32*0.008),lip((j+1) as f32*0.008),0.009,0.009,salt.dim(0.77));
+                }
+            }
+            flesh.fire(0.0054,&mut head);
+            for x in [-1.0,1.0] {
+                head.tube(&[(v(x*0.036,0.118,-0.061),0.018),(v(x*0.041,0.135,-0.068),0.016)],7,VOID);
+                head.ember(v(x*0.04,0.126,-0.082),0.0047,0x92_db_ca);
+                for i in 0..4 {
+                    let u = 0.005+0.009*i as f32;
+                    let h = 0.081*(1.0-u*u*540.0).sqrt();
+                    for sign in [-1.0,1.0] {
+                        let root = v(x*u,-0.008+sign*(h+0.006),-0.083);
+                        let length = 0.031+0.021*(i as f32*2.1+sign+x).sin().abs();
+                        head.tube(&[(root,0.0045),(root+v(0.0,-sign*0.014,-0.015),0.004),
+                            (root+v(-x*0.005,-sign*length,-0.006),0.0005)],5,BONE.dim(1.4));
+                    }
+                }
+            }
+            hair(&mut head,0.66,0.0,weed);
+            // Wet hair parts in a low point and is knotted around the base of the bone comb.
+            let mut locks = Clay::new(0.011,0.002);
+            locks.egg(v(0.0,0.207,0.026),v(0.113,0.082,0.116),ex(-0.19),weed);
+            for x in [-1.0,1.0] {
+                let peak = v(0.0,0.184,-0.088);
+                let temple = v(x*0.079,0.202,-0.061);
+                locks.bone(peak,temple,0.017,0.032,weed);
+                locks.bone(temple,v(x*0.106,0.102,-0.012),0.033,0.024,weed);
+                for j in 0..4 {
+                    let f = j as f32;
+                    let a = v(x*(0.012+0.016*f),0.206,-0.083+0.003*f);
+                    head.bow(a,a+v(-x*0.027,-0.047,-0.026),a+v(x*0.008,-0.137+0.019*f,-0.034),0.005,0.0006,weed);
+                }
+            }
+            locks.fire(0.010,&mut head);
+            // A shipwreck veil of streaming kelp, caught on the ribs of a drowned fish.
+            for x in [-1.0,1.0] {
+                let p = |u,y,z|v(x*u,y,z);
+                for i in 0..15 {
+                    let k = i as f32;
+                    let phase = k*2.39+x;
+                    let root = p(0.053,0.194,0.003);
+                    let brow = p(0.09+k*0.004,0.132,-0.071+0.012*k);
+                    let curl = p(0.22+0.15*phase.sin(),-0.159,-0.055+0.015*k);
+                    let end = p(0.35+0.24*phase.sin(),-0.88+0.23*phase.cos(),0.13+0.14*phase.sin());
+                    head.tube(&[(root,0.022),(brow,0.019),(curl,0.014),(end.lerp(curl,0.44)+p(0.093,0.0,0.02),0.009),(end,0.001)],5,weed.dim(1.41+0.56*phase.cos()));
+                }
+                let mut roots = Vec::new();
+                let mut web = Vec::new();
+                for i in 0..7 {
+                    let f = i as f32/6.0;
+                    let root = p(0.032+0.046*f,0.21-0.086*f,-0.013);
+                    let tip = p(0.105+0.343*f,0.471-0.29*f+0.047*(f*17.0+x).sin(),0.127);
+                    let joint = root.lerp(tip,0.53)+p(0.04,0.015,0.0);
+                    roots.push(root);
+                    web.push(joint);
+                    head.tube(&[(root,0.016),(joint,0.01),(tip,0.001)],5,OLD.dim(1.39));
+                    if i%2==1 {
+                        head.bow(joint,joint+p(0.02,-0.12,-0.013),joint+p(0.046,-0.228,0.01),0.006,0.001,patina);
+                    }
+                }
+                head.sheet(&roots,&web,shroud);
+            }
+            let head = head.moved(Transform::from_xyz(0.0,0.0,-0.123).with_rotation(zed(0.166)*ex(-0.18)));
+            let mut t = robes(shroud,0.85);
+            for side in [-1.0,1.0] {
+                for layer in 0..3 {
+                    let n = layer as f32;
+                    let mut top = Vec::new();
+                    let mut waist = Vec::new();
+                    let mut hem = Vec::new();
+                    for i in 0..=36 {
+                        let u = i as f32/36.0;
+                        let wave = (u*32.0+n).sin();
+                        top.push(v(side*(0.037+0.189*u),1.585-0.082*u,-0.142+0.272*u));
+                        waist.push(v(side*(0.089+u*(0.26-0.031*n)),1.10+wave*0.037,-0.17+0.35*u+0.034*wave));
+                        let torn = 0.094*(i as f32*2.84+side).sin()+if i%5==1 {0.177} else {0.0};
+                        hem.push(v(side*(0.122+(0.554-0.096*n)*u)+0.138*u,0.036+0.135*n+0.315*u+torn,-0.288+0.586*u+0.068*wave));
+                    }
+                    t.sheet(&top,&waist,weed);
+                    t.sheet(&waist,&hem,shroud.dim(1.08+n*0.36));
+                    for j in (2..34).step_by(6) {
+                        t.rag(&hem[j..j+3],v(0.078,-0.22,0.036),0.59,weed);
+                    }
+                }
+            }
+            // A fishing net cinched around the dead, with a rope bridle over each shoulder.
+            let knot = |u:f32,f:f32|v(u*(0.239+0.086*f),1.34-0.61*f+0.143*u*u-0.088*u,-0.25-0.129*f+0.155*u*u);
+            for side in [-1.0,1.0] {
+                let shoulder = v(side*0.198,1.57,-0.065);
+                t.tube(&[(v(side*0.159,1.52,0.055),0.024),(shoulder,0.021),(knot(side,0.0),0.019),(knot(side,1.0),0.015)],6,hemp);
+                for i in 0..6 {
+                    let a = shoulder.lerp(knot(side,0.0),i as f32*0.16);
+                    t.tube(&[(a,0.025),(a+v(0.0,-0.011,-0.006),0.025)],6,patina);
+                }
+            }
+            for j in 0..=8 {
+                let f = j as f32/8.0;
+                let band:Vec<_> = (0..=16).map(|i|(knot(i as f32/8.0-1.0,f),if j==0||j==8 {0.013} else {0.004})).collect();
+                t.tube(&band,5,hemp);
+                if j<8 {
+                    for i in 0..8 {
+                        let u = i as f32/4.0-1.0;
+                        for d in [0.0,0.25] {
+                            t.tube(&[(knot(u+d,f),0.004),(knot(u+0.25-d,f+0.125),0.004)],4,hemp.dim(0.88));
+                        }
+                    }
+                }
+            }
+            let drowned = skull_at(BONE,Open(0.037),0.0165);
+            for i in -2..=2 {
+                let u = i as f32*0.386;
+                let at = knot(u,0.91)+v(0.0,-0.06,0.043);
+                t.join(&drowned,Transform::from_translation(at).with_scale(Vec3::splat(0.71)).with_rotation(zed(u*0.59)));
+                t.chain(knot(u,0.99),knot(u,0.99)+v(0.06,-0.176-0.094*u,0.027),0.014,BRONZE);
+            }
+            let mut arm = bone_forearm(DROWNED);
+            arm.tube(&[(Vec3::ZERO,0.083),(v(0.0,-0.319,0.044),0.048),(WRIST,0.034)],9,shroud);
+            for i in 0..5 {
+                let a = WRIST.lerp(v(0.0,-0.319,0.044),0.12+i as f32*0.116);
+                arm.tube(&[(a,0.045),(a+v(0.0,0.019,0.012),0.046)],7,if i==1 {BRONZE} else {hemp});
+            }
+            arm.rag(&[v(-0.045,-0.14,0.075),v(0.0,-0.32,0.074),v(0.044,-0.48,-0.04)],v(0.121,-0.73,0.105),0.58,shroud.dim(1.45));
+            let mut r = Robed::new(t,head,arm);
+            let mut oar = Shape::default();
+            oar.tube(&[(v(0.0,0.0,0.71),0.021),(Vec3::ZERO,0.03),(v(0.0,0.0,-1.39),0.023)],8,HAFT.dim(1.5));
+            oar.blade(&[(-0.78,-0.029,0.029,0.024),(-1.026,-0.096,0.13,0.018),(-1.34,-0.123,0.137,0.014),(-1.49,-0.104,0.035,0.009),(-1.525,-0.102,-0.09,0.003)],HAFT.dim(1.65),1.0);
+            for i in 0..5 {
+                let z = -1.041-i as f32*0.067;
+                oar.tube(&[(v(0.0,0.08,z),0.023),(v(0.0,0.16,z),0.014),(v(0.0,0.216,z+0.073),0.001)],5,OLD.dim(1.35));
+            }
+            for h in [0.67,-0.65,-0.73,-0.786,-0.859] {
+                oar.tube(&[(v(0.0,0.0,h),0.036),(v(0.0,0.0,h+0.029),0.037)],7,patina);
+            }
+            clasp(&mut oar,0.15,salt);
+            give(&mut r.arms[1],&oar,0.15);
+            let mut lamp = sized(&steel::hand_lamp(true),1.57,Vec3::ZERO);
+            lamp.tube(&[(v(0.0,0.0,-0.071),0.029),(v(0.0,0.0,0.071),0.029)],8,BRONZE);
+            clasp(&mut lamp,0.0,salt);
+            give(&mut r.arms[0],&lamp.moved(Transform::from_scale(v(-1.0,1.0,1.0))),0.0);
             r.parts()
         }
         Kind::Hourwarden => {
@@ -2157,7 +2632,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 stare(s, 0.127, -0.104, 0.045, 0.0055, DULL);
             });
             let mut m = Man::new(t, head, plate_arm(metal), plate_leg(metal)).wide(0.250);
-            give(&mut m.arms[1], &sized(&steel::weapon(Weapon::Greatblade), 1.15, Vec3::ZERO), -0.35);
+            regalia::hold(&mut m.arms[1], sized(&steel::weapon(Weapon::Greatblade), 1.15, Vec3::ZERO), -0.35, metal, false);
             m.parts()
         }
         Kind::LanternStag => {
@@ -2195,7 +2670,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                     h.rag(&[p, p + v(0.03, 0.02, 0.0)], v(x * 0.02, -0.34 - i as f32 * 0.08, 0.05), 0.6, DRIED);
                 }
             }
-            h.chain(v(-0.30, 0.55, 0.05), v(0.30, 0.55, 0.05), 0.10, IRON);
+            h.chain(v(-0.416, 0.55, 0.075), v(0.416, 0.55, 0.075), 0.10, IRON);
             h.join(&steel::hand_lamp(true), Transform::from_xyz(0.0, 0.46, 0.05).with_scale(Vec3::splat(1.6)));
             let leg = |back: bool| with(Shape::default(), |s| {
                 let mut c = Clay::new(0.03, 0.005);
@@ -2211,7 +2686,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 // The choir. They come in when she does.
                 for (i, (x, y, k)) in [(-0.15f32, 1.40f32, 0.62f32), (0.14, 1.44, 0.60), (0.0, 1.30, 0.70), (-0.12, 1.17, 0.62), (0.13, 1.20, 0.64), (0.02, 1.05, 0.66), (-0.11, 0.92, 0.58), (0.12, 0.94, 0.60)].into_iter().enumerate() {
                     let tilt = ((i * 37) % 7) as f32 * 0.16 - 0.5;
-                    s.join(&face(Stain(0x74_6c_62, 0.42), Open(0.045 + (i % 3) as f32 * 0.008), 0.9), Transform::from_xyz(x, y - 0.06, -0.125 - (1.0 - x.abs() * 4.0).max(0.0) * 0.03).with_rotation(zed(tilt) * Quat::from_rotation_y(-x * 3.0)).with_scale(Vec3::splat(k)));
+                    s.join(&face_of(Stain(0x74_6c_62, 0.42), Open(0.045 + (i % 3) as f32 * 0.008), 0.9, 0.0115), Transform::from_xyz(x, y - 0.06, -0.125 - (1.0 - x.abs() * 4.0).max(0.0) * 0.03).with_rotation(zed(tilt) * Quat::from_rotation_y(-x * 3.0)).with_scale(Vec3::splat(k)));
                 }
             });
             let head = with(face(SALT, Sewn, 0.9), |s| {
@@ -2248,8 +2723,9 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 }
                 s.skirt(v(0.0, 1.49, -0.09), 0.185, 0.130, v(0.0, -0.40, 0.05), 0.04, 0.6, cloth.dim(0.8));
             });
-            let mut m = Man::new(t, head, arm(skin, Some(cloth), 0.92, 0.05, true), leg(skin, Some(ASH), 0.92)).lean(0.10).wide(0.190).arm(Weapon::Dagger);
-            give(&mut m.arms[0], &steel::weapon(Weapon::Hooks), -0.35);
+            let mut m = Man::new(t, head, arm(skin, Some(cloth), 0.92, 0.05, true), leg(skin, Some(ASH), 0.92)).lean(0.10).wide(0.190);
+            regalia::hold(&mut m.arms[1], steel::weapon(Weapon::Dagger), -0.35, LEATHER, false);
+            regalia::hold(&mut m.arms[0], steel::weapon(Weapon::Hooks), -0.35, LEATHER, true);
             m.parts()
         }
         Kind::FirstSleeper => {
@@ -2276,7 +2752,7 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 // Every blade anyone ever practised with is still in him.
                 for (i, (x, y, yaw, tip)) in [(0.10f32, 1.30f32, 2.6f32, 0.4f32), (-0.12, 1.18, 3.5, 0.2), (0.02, 1.02, 3.0, -0.3), (-0.05, 1.38, 0.4, 0.5), (0.14, 1.12, -0.6, 0.3)].into_iter().enumerate() {
                     let w = steel::weapon(if i % 2 == 0 { Weapon::Sword } else { Weapon::Dagger });
-                    s.join(&w.carried(), Transform::from_translation(v(x, y, 0.0) + Quat::from_rotation_y(yaw) * ex(tip) * v(0.0, 0.0, 0.62)).with_rotation(Quat::from_rotation_y(yaw) * ex(tip)));
+                    s.join(&w.carried(), Transform::from_translation(v(x, y, 0.0) + Quat::from_rotation_y(yaw) * ex(tip) * v(0.0, 0.0, if i % 2 == 0 { 0.62 } else { 0.24 })).with_rotation(Quat::from_rotation_y(yaw) * ex(tip)));
                 }
             });
             let head = with(sack(Stain(0x5a_4a_32, 0.52)), |s| {
@@ -2290,11 +2766,13 @@ fn anatomy(kind: Kind) -> [Limb; 6] {
                 sewn(s, 0.080, 0.042, -0.092, 9);
             });
             let mut m = Man::new(t, head, arm(STRAW, Some(cloth), 1.2, 0.10, false), leg(STRAW, Some(cloth), 1.1)).lean(0.06).wide(0.225);
-            give(&mut m.arms[1], &steel::weapon(Weapon::Scythe), 0.1);
+            regalia::hold(&mut m.arms[1], steel::weapon(Weapon::Scythe), 0.1, STRAW, false);
             m.parts()
         }
         _ => aside::anatomy(kind),
-    }
+    };
+    regalia::finish(kind, &mut parts);
+    parts
 }
 
 
@@ -2502,7 +2980,7 @@ pub fn delver(fit: &Outfit) -> Rig {
     head = garb::on_head(head, &fit.worn);
     let mut trunk = coat(garb::under(&fit.worn, Slot::Coat, cloth), 0.52, 0.35, 0.02);
     if on(Slot::Coat).is_none() {
-        // Straps, for want of anything better.
+        road_gear(&mut trunk, cloth, mark);
         for x in [-1.0f32, 1.0] {
             trunk.tube(&[(v(x * 0.115, 1.080, -0.128), 0.012), (v(x * 0.105, 1.300, -0.148), 0.013), (v(x * 0.125, 1.450, -0.02), 0.014), (v(x * 0.110, 1.38, 0.115), 0.013)], 5, LEATHER);
         }
@@ -2534,6 +3012,7 @@ pub fn delver(fit: &Outfit) -> Rig {
     let mut walks = leg(skin, Some(garb::under(&fit.worn, Slot::Legs, ASH)), thick);
     garb::on_leg(&mut walks, &fit.worn);
     let mut m = Man::new(trunk, head, limb, walks).lean(0.02).wide(0.215 + 0.020 * broad + 0.010 * stout);
+    if on(Slot::Coat).is_none() { road_limbs(&mut m); }
     let armed = |w: Weapon, e: Element| { let mut s = steel::weapon(w); garb::touched(&mut s, e); s };
     if let Some((w, e)) = fit.weapon {
         give(&mut m.arms[1], &armed(w, e), -0.35);

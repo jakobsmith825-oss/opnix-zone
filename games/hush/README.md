@@ -34,3 +34,12 @@ Settings and saves live in the user's config folder under `opnix-zone/hush`, or 
 For whoever works on it: `HUSH_SHOW=<scene> OPNIX_SHOT=<file.png>` plays a scene, takes its
 picture and closes (`src/client/dev.rs` lists the scenes; `lord:3` is a guardian getting up,
 `lord:3:RAIN` one of its feats, and `OPNIX_FRAMES=60,90,120` takes several); `OPNIX_BENCH=60` times it instead.
+
+### Guardian models
+
+The six animated body parts are built in `src/client/beings.rs` and `beings/aside.rs`.
+The Choirless and Ferrywife have custom hands and weapons in their builders.
+`beings/regalia.rs` adds the other guardians’ equipment to the moving parts and
+shares a grip that moves with the weapon. Keep each complete model below 110,000
+triangles, including its glowing surfaces. Check with
+`cargo test -p hush everything_has_a_body_that_stands_on_the_floor`.
