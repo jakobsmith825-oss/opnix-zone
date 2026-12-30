@@ -110,10 +110,18 @@ impl Canvas {
     }
 
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink) {
+        let (from, to) = (x.max(0), (x + w).min(self.w));
+        if from >= to || ink[3] == 0 {
+            return;
+        }
         for j in y.max(0)..(y + h).min(self.h) {
-            for i in x.max(0)..(x + w).min(self.w) {
-                self.dot(i, j, ink);
+            if ink[3] < 255 {
+                (from..to).for_each(|i| self.dot(i, j, ink));
+                continue;
             }
+            // Pages are made of these: whole rows at a time.
+            let row = (j * self.w) as usize;
+            self.data[(row + from as usize) * 4..(row + to as usize) * 4].as_chunks_mut().0.fill(ink);
         }
     }
 

@@ -1008,7 +1008,7 @@ impl Game {
                         v.detail.push(("LEAVING NOW ENDS THIS VIGIL FOR YOU. ONLY HOW DEEP YOU CAME IS KEPT.".into(), Tone::Bad));
                     }
                 } else if !self.in_town() {
-                    v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
+                    v.detail.push(("LEAVE NOW AND YOU WAKE IN THE TOWN, WITH ALL YOU CARRY.".into(), Tone::Bad));
                 }
             }
             Page::Doors { three, .. } => {
@@ -1756,6 +1756,7 @@ impl Game {
                     Pause::Goals => self.open(Page::Goals),
                     Pause::Mirror => self.open(Page::Mirror(0)),
                     Pause::Settings => self.settings = true,
+                    Pause::Guide => self.guide = true,
                     Pause::Help => self.open(Page::Help),
                     Pause::Leave(to) => {
                         self.keep_body();
@@ -1955,7 +1956,7 @@ impl Game {
             }
             rows.push((row("THE MIRROR"), Pause::Mirror));
         }
-        rows.extend([(row("SETTINGS"), Pause::Settings), (row("HOW TO PLAY"), Pause::Help)]);
+        rows.extend([(row("SETTINGS"), Pause::Settings), (row("HOW TO PLAY"), Pause::Help), (row("THE GUIDE"), Pause::Guide)]);
         if self.save.ending.is_some() && self.me == 0 {
             rows.push((row("BEGIN AGAIN, AS STRONG AS YOU ARE"), Pause::Again));
         }
@@ -2376,6 +2377,8 @@ enum Pause {
     Mirror,
     Settings,
     Help,
+    /// The magazine with everything in it.
+    Guide,
     Again,
     GiveUp,
     Goals,
@@ -2452,6 +2455,8 @@ pub enum FrontDoes {
     Leave,
     Erase(usize),
     Settings,
+    /// Open the magazine with everything in it.
+    Guide,
     Quit,
 }
 
@@ -2517,7 +2522,7 @@ impl Front {
         match self.page {
             FrontPage::Title => {
                 v.title = "HUSH".into();
-                v.rows = ["PLAY", "PLAY WITH FRIENDS", "THE ENDLESS VIGIL", "HOW TO PLAY", "SETTINGS", oz_shell::quit_label()].map(row).to_vec();
+                v.rows = ["PLAY", "PLAY WITH FRIENDS", "THE ENDLESS VIGIL", "HOW TO PLAY", "THE GUIDE", "SETTINGS", oz_shell::quit_label()].map(row).to_vec();
                 v.hint = "(A) CHOOSE".into();
             }
             FrontPage::Help => help(&mut v, self.at),
@@ -2771,7 +2776,8 @@ impl Front {
                     self.go([FrontPage::Slots, FrontPage::Friends, FrontPage::Vigil][at], 0);
                 }
                 3 => self.go(FrontPage::Help, 0),
-                4 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
+                4 => return (Some(FrontDoes::Guide), Some(Snd::Page)),
+                5 => return (Some(FrontDoes::Settings), Some(Snd::Accept)),
                 _ => return (Some(FrontDoes::Quit), None),
             },
             FrontPage::Help => {}
@@ -2858,6 +2864,27 @@ const _: () = assert!(PER_BRANCH == 8);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::Input;
+
+    /// The magazine can be opened from the title, and from the middle of an evening.
+    #[test]
+    fn the_guide_can_be_reached_from_both_menus() {
+        let mut f = Front::new([None, None, None]);
+        let at = |rows: &[Row]| rows.iter().position(|r| r.text == "THE GUIDE").expect("it is in the menu");
+        f.at = at(&f.view().rows);
+        let press = MenuInput { accept: true, ..MenuInput::default() };
+        assert_eq!(f.step(&press, "", false, 5).0, Some(FrontDoes::Guide));
+
+        let mut g = Game::new(Save::new("ASH", 0, 0, 1));
+        g.pages.clear();
+        g.open(Page::Pause);
+        let to = at(&g.view().expect("the pause page is open").rows);
+        for _ in 0..to {
+            g.step(&Input { menu: MenuInput { step: Some((0, 1)), ..MenuInput::default() }, ..Input::default() });
+        }
+        g.step(&Input { menu: press, ..Input::default() });
+        assert!(g.guide && !g.settings);
+    }
 
     /// From the title to a delver with a face, with nothing but what a pad has.
     #[test]
