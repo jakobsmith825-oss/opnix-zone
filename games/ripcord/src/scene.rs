@@ -83,7 +83,7 @@ pub struct Scene {
     bolts: Vec<(Vec3, Vec3, f32, Vec3)>,
     /// Numbers in the air: where, what, color, age.
     pub pops: Vec<(Vec3, String, Vec3, f32)>,
-    life: Life,
+    pub life: Life,
 }
 
 /// Where a battle's floor plane is in the world, leaning if it leans.
@@ -879,4 +879,29 @@ fn on_stage(s: &mut Scene, easel: &mut Easel, p: &Pages, profile: &Profile, shel
 /// Where a player sees the names of others: over their heads.
 pub fn head(at: Vec3) -> Vec3 {
     at.xz().extend(at.y + 2.25).xzy()
+}
+
+// ---- For the shelf --------------------------------------------------------------------------------------
+
+/// A dish at dusk with two at it, for the shelf of all games.
+pub fn portrait(easel: &mut Easel) {
+    robot::shapes(easel);
+    models::shapes(easel);
+    life::shapes(easel);
+    easel.put("dish2", Transform::from_xyz(0.0, DISH_Y, 0.0), Paint::Own);
+    for (k, (hue, wear)) in [(Vec3::new(1.0, 0.45, 0.15), Wear::Nothing), (folk::coat(47), Wear::Crown)].into_iter().enumerate() {
+        let d = Vec2::from_angle(PI * k as f32 + 0.35);
+        let place = Transform::from_xyz(d.x * 4.3, 0.12, d.y * 4.3).with_rotation(Quat::from_rotation_y(city::heading(-d))).with_scale(Vec3::splat(1.35));
+        let pose = stance(Does::Plays, 0.0, 0.0, k as f32);
+        let hands = robot::draw(easel, place, &pose, hue);
+        life::put(easel, &Body { at: place.translation, yaw: 0.0, pose, hue, wear, holds: Holds::Nothing }, robot::crown(place, &pose), hands);
+    }
+}
+/// One of its tops, to be turned.
+pub fn top_portrait(easel: &mut Easel) {
+    put_top(easel, &folk::card_like(40, HOMES[4], 7, true).build, Transform::default(), 0.0, 0.0);
+}
+/// And the one it meets.
+pub fn foe_portrait(easel: &mut Easel) {
+    put_top(easel, &folk::card_like(40, HOMES[2], 11, true).build, Transform::default(), 0.0, 0.0);
 }

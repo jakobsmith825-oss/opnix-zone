@@ -4560,6 +4560,7 @@ dependencies = [
  "oz_shell",
  "oz_sim",
  "reflex",
+ "ripcord",
  "slipstone",
  "sluice",
  "starbreak",

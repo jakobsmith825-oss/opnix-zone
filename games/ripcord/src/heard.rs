@@ -65,6 +65,13 @@ sounds! {
     LEVEL: 1.6, 0.5, 1.4, |m| for (i, n) in [0.0, 0.0, 7.0, 12.0].into_iter().enumerate() { m.bell([0.0, 0.12, 0.24, 0.42][i], semis(n), 0.26, 3.6); };
     WIN: 2.2, 0.5, 1.8, |m| for (i, n) in [0.0, 4.0, 7.0, 12.0, 7.0, 12.0, 16.0].into_iter().enumerate() { m.bell(i as f32 * 0.11, semis(n), 0.24, 3.4); };
     LOSE: 1.4, 0.4, 1.2, |m| for (i, n) in [3.0, 0.0, -4.0, -9.0].into_iter().enumerate() { m.bell(i as f32 * 0.17, semis(n), 0.2, 5.0); };
+    // Somebody says a word or two, as robots do.
+    HELLO: 0.6, 0.2, 0.4, |m| for i in 0..5 { let hz = [330.0, 440.0, 392.0, 523.0, 349.0][i]; m.each(i as f32 * 0.085, move |t, _| if t < 0.07 { ((TAU * hz * t).sin() * 0.5 + (TAU * hz * 2.02 * t).sin() * 0.25) * (t * 90.0).min(1.0) * (1.0 - t / 0.07) * 0.6 } else { 0.0 }); };
+    FLAP: 1.1, 0.25, 0.5, |m| for i in 0..15 { m.sweep(i as f32 * 0.055, |t| 0.5 * (-t * 60.0).exp(), |_| 1100.0 + (i * 371 % 900) as f32, 0.6); };
+    // Cups on tables.
+    CUP: 0.3, 0.3, 0.4, |m| m.strike(0.0, 0.3, &[(2210.0, 0.5, 30.0), (3480.0, 0.3, 36.0), (5230.0, 0.15, 44.0)]);
+    CRACKLE: 0.3, 0.1, 0.2, |m| for i in 0..4 { m.sweep((i * 7 % 5) as f32 * 0.04, |t| 0.5 * (-t * 160.0).exp(), |_| 1800.0 + (i * 933 % 2500) as f32, 0.6); };
+    TRAM: 3.4, 0.4, 1.0, |m| { m.sweep(0.0, |t| 0.5 * (t * 1.2).min(1.0) * ((3.4 - t) * 1.2).clamp(0.0, 1.0), |t| 140.0 + 40.0 * (t * 4.0).sin(), 0.8); for i in 0..6 { m.strike(0.3 + i as f32 * 0.42, 0.25, &[(88.0, 0.8, 22.0), (410.0, 0.2, 30.0)]); m.strike(0.38 + i as f32 * 0.42, 0.2, &[(96.0, 0.8, 22.0)]); } m.bell(0.2, 1320.0, 0.08, 6.0); };
     ASK: 0.8, 0.4, 0.8, |m| for i in 0..3 { m.bell(i as f32 * 0.13, semis(if i == 2 { 12.0 } else { 7.0 }), 0.22, 9.0); };
     MOVE: 0.06, 0.1, 0.1, |m| m.bell(0.0, 1174.0, 0.14, 60.0);
     ACCEPT: 0.3, 0.2, 0.5, |m| { m.bell(0.0, semis(2.0), 0.2, 16.0); m.bell(0.05, semis(9.0), 0.2, 14.0); };
@@ -235,8 +242,14 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
         speaker.play_as(one(S::ASK), 0.8, 1.0);
     }
     ears.asks = r.asks.len();
+    for (what, at) in &scene.life.sounds {
+        use crate::life::Noise;
+        let (s, volume) = match what { Noise::Flap => (S::FLAP, 0.6), Noise::Cup => (S::CUP, 0.35), Noise::Crackle => (S::CRACKLE, 0.5), Noise::Tram => (S::TRAM, 1.0), Noise::Talk => (S::HELLO, 0.22) };
+        speaker.at(one(s), *at, volume, 0.85 + (at.x * 3.7 + at.z * 1.9).fract().abs() * 0.4);
+    }
     for e in &r.events {
         match e {
+            Event::Hello => speaker.play_as(one(S::HELLO), 0.6, 0.9 + (r.t * 7.0).fract() * 0.35),
             Event::Found(Found::Coins(_)) | Event::Watched(_) => speaker.play_as(one(S::COINS), 0.7, 1.0),
             Event::Found(_) | Event::Gave(..) => speaker.play_as(one(S::RARE), 0.7, 1.0),
             Event::Busy | Event::No(_) | Event::Quit(_) => speaker.play_as(one(S::DENY), 0.6, 1.0),

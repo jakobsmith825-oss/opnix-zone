@@ -66,7 +66,7 @@ fn news(hud: &mut Hud, r: &Town, room: &Room) {
             Event::Gave(id, part) => hud.toast(format!("{} GIVES YOU {}", room.name(*id), part.part().name), part.part().rare.color()),
             Event::Watched(n) => hud.toast(format!("+{n} COINS FOR CHEERING"), GOLD),
             Event::Won(who) => hud.toast(format!("{who} WINS"), Vec3::ONE),
-            Event::Begins => {}
+            Event::Begins | Event::Hello => {}
             Event::Quit(0) => hud.toast("YOU GAVE UP. NO HARM DONE", GREY),
             Event::Quit(n) => hud.toast(format!("YOU GAVE UP. THAT COST {n} COINS"), RED),
             Event::Court(k) => hud.toast(format!("YOU FOUND {}. IT IS ON NO MAP BUT YOURS", folk::COURTS[*k]), GREEN),

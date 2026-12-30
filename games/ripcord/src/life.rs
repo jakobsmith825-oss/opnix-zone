@@ -195,14 +195,29 @@ pub fn people(out: &mut Vec<Body>, t: f32, clock: f32, from: Vec3, sight: f32) {
 pub struct Life {
     /// Seconds since each flock of pigeons took fright, or none.
     fright: Vec<Option<f32>>,
+    /// What could be heard this frame, and where.
+    pub sounds: Vec<(Noise, Vec3)>,
+}
+
+/// What the town sounds like, close to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Noise {
+    Flap,
+    Cup,
+    Crackle,
+    Tram,
+    Talk,
 }
 
 /// Birds in one flock, and how long they stay away.
 const FLOCK: usize = 8;
 const AWAY: f32 = 11.0;
+/// A passing tram is heard in stretches of so many seconds.
+const TRAM_HEARD: f32 = 2.9;
 
 impl Life {
     pub fn draw(&mut self, easel: &mut Easel, sparks: &mut Sparks, t: f32, clock: f32, from: Vec3, near: &[Vec3], dt: f32) {
+        self.sounds.clear();
         self.pigeons(easel, clock, from, near, dt);
         // ---- Trams on the line around the town: two cars each, opposite one another.
         for n in 0..2 {
@@ -211,6 +226,9 @@ impl Life {
                 let d = Vec2::from_angle(a);
                 let at = Vec3::new(d.x * RAIL_FAR, RAIL_HIGH, d.y * RAIL_FAR);
                 easel.put("tram", Transform::from_translation(at).with_rotation(Quat::from_rotation_y(city::yaw_of(d.perp()))), Paint::Own);
+                if car == 0 && at.distance(from) < 45.0 && ((clock - dt) / TRAM_HEARD).floor() != (clock / TRAM_HEARD).floor() {
+                    self.sounds.push((Noise::Tram, at));
+                }
                 if car == 0 && at.distance(from) < 50.0 {
                     easel.lamp(at + Vec3::Y * 0.8 + d.perp().extend(0.0).xzy() * 5.0, Vec3::new(1.0, 0.9, 0.7), 900.0, 18.0);
                 }
@@ -246,6 +264,9 @@ impl Life {
             }
             match what {
                 Prop::Barrel => {
+                    if p.distance(from) < 14.0 && sparks.rng.chance((dt * 2.2).min(1.0)) {
+                        self.sounds.push((Noise::Crackle, p));
+                    }
                     if sparks.rng.chance((dt * 26.0).min(1.0)) {
                         let off = sparks.way() * Vec3::new(0.2, 0.0, 0.2);
                         let up = sparks.rng.range(0.7, 1.7);
@@ -253,6 +274,7 @@ impl Life {
                     }
                     easel.lamp(p + Vec3::Y * 1.3, Vec3::new(1.0, 0.45, 0.15), 260.0 * (1.0 + (clock * 11.0 + n as f32).sin() * 0.12 + (clock * 17.0).sin() * 0.08), 8.0);
                 }
+                Prop::Table if p.distance(from) < 16.0 && sparks.rng.chance((dt * 0.5).min(1.0)) => self.sounds.push((if sparks.rng.chance(0.6) { Noise::Cup } else { Noise::Talk }, p)),
                 Prop::Table if sparks.rng.chance((dt * 1.6).min(1.0)) => sparks.puff(p + Vec3::new(0.12, 0.95, 0.1), Vec3::splat(0.10), 1, 0.06),
                 _ => {}
             }
@@ -300,7 +322,10 @@ impl Life {
                         *fright = None;
                     }
                 }
-                None if near.iter().any(|p| p.distance(c) < 3.2) => *fright = Some(0.0),
+                None if near.iter().any(|p| p.distance(c) < 3.2) => {
+                    *fright = Some(0.0);
+                    self.sounds.push((Noise::Flap, c));
+                }
                 None => {}
             }
             for k in 0..FLOCK {

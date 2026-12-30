@@ -1,0 +1,74 @@
+# RIPCORD
+
+*Two tops go into a dish. What the last one spinning says is so.*
+
+A town to walk through, alone or with up to seven friends, whose people settle everything with
+spinning tops. The battles are the heart; everything else gives a reason for the next one.
+
+## A battle
+
+| You do | It beats | It loses to |
+|---|---|---|
+| **Dash** | whoever does nothing, and a slam in the air | a parry: guard raised just before it lands |
+| **Guard** | takes the edge off a dash | a slam |
+| **Slam** | a guard | stepping aside |
+| **Special** | what the core does, when its charge is full: fighting well fills it | |
+| **Trick** | a small move of one's own, for some charge | |
+
+* Everything costs **wind**, which comes back by keeping away.
+* Three ways to win: they **stop**, they fly **out** through a gate, or they **burst**, because every
+  hard hit loosens their lock.
+* The cord comes first: a needle, and a golden zone. A perfect pull is worth having, never the match.
+* Eighteen dishes, each with one idea: ice, lava, bumpers, wind, a pit, doors, planets, a turning arm.
+  Whoever asks for a battle lays out theirs.
+
+The rules are in `battle.rs` and know nothing of screens. The host runs them; a guest's own top
+answers at once and is put right softly.
+
+## Parts
+
+Crest, blade, disc, tip, core and cord: 222 in all, in six rarities and six tribes. A part has numbers
+and mostly a **rule** (`rules.rs`), which is data and not code, so a build is a sum of ideas: trails of
+fire and a tip that never stands still, spin stolen by turning backwards, a burst that is survived
+once. Three or five of a tribe wake its gifts. Spares become scrap, and scrap makes parts better.
+
+A test plays hundreds of battles between builds, so that no tribe wins too often and rarer is better
+but not certain.
+
+## The town
+
+`city.rs` lays it out from splines: streets that wind, a canal, ten squares, five **hidden courts** at
+the end of narrow gaps, houses along everything, seven shops. `build.rs` puts it up; `life.rs` fills it
+with passers-by, people at café tables, trams, pigeons, cats. What moves there is worked out from the
+room's clock, so every machine sees the same and nothing of it is sent.
+
+| Who | Where | What it is good for |
+|---|---|---|
+| People of the six quarters | squares | parts; the last of each eight is a champion with a badge |
+| People of the hidden courts | on no map until found, or heard of over tea | a name: twice as much; losing costs coins |
+| OVERWIND's people | before the glass tower, and on the greens | money: five times as much; they want a name first |
+| THE CORDMASTER | the plaza | the end |
+
+* **A name** has seven steps, NOBODY to LEGEND. The better somebody is, the more of a name they ask
+  for. A step once made is never lost.
+* Some are **itching for a battle**, for a minute or so: a golden mark over them, and half as much again.
+* **The Warm Cup** sells drinks that work for the next battles, and a rumour that puts a hidden court on
+  the map.
+
+## The story
+
+Thirteen chapters (`story.rs`), each told by somebody of the town and each ending with something done:
+a battle, a name, a badge, a court found. OVERWIND, in the only straight building in town, buys the
+ground under the dishes. The six badges are more than badges. What sleeps under the plaza turns over.
+Each player goes through it at their own pace, and battles won together count for both.
+
+## Fair
+
+Coins are only earned. Every pack shows its chances, and something epic or better comes within a
+known number of packs. Parts are never lost by losing.
+
+## Pictures and films
+
+`OZ_SCRIPT` takes, besides the words every arcade game knows: `rich`, `gear tribe seed`, `bot skill`,
+`go x z yaw`, `open page tab`, `duel who dish`, `brawl site dish seed level`, `titan seed`, `seed n`, and
+`cam`, which is explained at `scene::filmed`.

@@ -162,6 +162,8 @@ pub enum Event {
     Watched(i64),
     Won(String),
     Begins,
+    /// Somebody was greeted, and answers.
+    Hello,
     /// Gave up, and what that cost.
     Quit(i64),
     /// A court no map shows.
@@ -483,6 +485,7 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
             }
             Near::Passer(n) => {
                 let k = r.t as usize + n as usize * 7;
+                r.events.push(Event::Hello);
                 r.word = Some((n as usize, folk::CHATTER[k % folk::CHATTER.len()], 3.5));
             }
             Near::Crate(n) => {
