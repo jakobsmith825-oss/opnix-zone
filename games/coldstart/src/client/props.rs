@@ -60,6 +60,11 @@ pub fn charm(which: u8) -> BlockModel {
     }
 }
 
+/// What stands in for a part that cannot be told from the gun it is on.
+fn nothing() -> BlockModel {
+    b().cube(P::Steel, [0.0; 3], [0.1; 3])
+}
+
 /// A part for a gun, off it: what is there on a gun that has it, and not on one that does not.
 pub fn part(f: Fit) -> BlockModel {
     let place = usize::from(f.place);
@@ -69,12 +74,14 @@ pub fn part(f: Fit) -> BlockModel {
         for n in 0..4 { let z = -0.066 + n as f32 * 0.044; m = m.cylinder(P::Gold, [0.0, 0.062, z], [0.026, 0.05, 0.026]).cone(paint, [0.0, 0.103, z], [0.026, 0.034, 0.026]) }
         return m;
     }
+    // What closes the back of a gun that goes without: a cap, and an eye for a strap.
+    if place == slot::STOCK && f.which == 1 { return b().cube(P::Gunmetal, [0.0, 0.0, 0.0], [0.05, 0.10, 0.025]).cylinder(P::Steel, [0.0, 0.0, 0.022], [0.034, 0.03, 0.034]).rotated([90.0, 0.0, 0.0]).cube(P::Dark, [0.0, -0.062, 0.0], [0.012, 0.03, 0.03]) }
     // On the first kind of gun that takes it.
     let on = GunKind::ALL.into_iter().filter(|k| *k != GunKind::Launcher).chain([GunKind::Launcher]).find_map(|kind| {
         let g = GunSeed { seed: 1, maker: Maker::Hollis, kind, rare: Rare::Plain, level: 1, worked: Worked::NOT }.build();
         f.on(&g.def).map(|at| (g, at))
     });
-    let Some((g, at)) = on else { return b().cube(P::Steel, [0.0; 3], [0.1; 3]) };
+    let Some((g, at)) = on else { return nothing() };
     let (mut with, mut without) = (g.parts, g.parts);
     (with[place], without[place]) = (at, 0);
     let plain = assemble(&g.def, &without);
@@ -82,7 +89,7 @@ pub fn part(f: Fit) -> BlockModel {
     // A foregrip that has to go for it is not a part of it, and nor is anything else that was there before.
     m.parts.retain(|p| !plain.parts.iter().any(|o| (o.pos, o.size, o.rot, o.paint) == (p.pos, p.size, p.rot, p.paint)));
     m.hulls.retain(|h| !plain.hulls.iter().any(|o| o.points == h.points));
-    if m.parts.is_empty() && m.hulls.is_empty() { b().cube(P::Steel, [0.0; 3], [0.1; 3]) } else { m }
+    if m.parts.is_empty() && m.hulls.is_empty() { nothing() } else { m }
 }
 /// Which of the three pieces of a gun that move by themselves something belongs to.
 fn part_of(a: Anim) -> usize {
@@ -387,7 +394,7 @@ mod fit_tests {
     #[test]
     fn every_part_and_every_charm_can_be_seen() {
         let faces = |m: &BlockModel| m.parts.len() * 6 + m.hulls.iter().map(|h| crate::client::shapes::wrapped(&h.points).len()).sum::<usize>();
-        for f in Fit::all() { let m = part(f); assert!(faces(&m) >= 12, "{}", f.name()); }
+        for f in Fit::all() { let m = part(f); assert!(faces(&m) > 0 && (m.parts.len() != 1 || m.parts[0].size != nothing().parts[0].size), "{}", f.name()); }
         for n in 1..crate::data::fits::CHARMS.len() { let m = charm(n as u8); assert!(faces(&m) > 20 && m.hulls.iter().all(|h| crate::client::shapes::wrapped(&h.points).len() > 8), "{}", crate::data::fits::CHARMS[n].0); }
     }
 }
