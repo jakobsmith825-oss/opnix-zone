@@ -247,6 +247,37 @@ mod tests {
         assert_eq!(bricks(&e), 1, "what was built is there again");
     }
 
+    /// Everybody has a bag of their own, sees what the others build, and one who comes later comes in too.
+    #[test]
+    fn friends_live_on_one_island() {
+        let mut p = brightholm::make().sane();
+        p.scripts.insert("hands".into(), r#"
+            function start()
+                wait(0.2)
+                local isle = world.find("Isle")
+                isle:find("New"):send("press", players()[1])
+                while not isle.ready do wait(0.1) end
+                wait(1)
+                local a, b = players()[1].node, players()[2].node
+                here = tostring(a.here) .. tostring(b.here)
+                a:gain("planks", 5)
+                bags = a:has("planks") .. " " .. b:has("planks")
+                while #players() < 3 do wait(0.1) end
+                wait(1)
+                late = tostring(players()[3].node.here)
+            end"#.into());
+        p.scenes.get_mut("isle").unwrap().add(TOP, n(Kind::Group, "Hands").runs("hands"));
+        let mut e = two(p, "isle");
+        (0..60 * 14).for_each(|_| e.step());
+        e.join(Person::new(2, "CID", glam::Vec3::X));
+        (0..60 * 4).for_each(|_| e.step());
+        assert_eq!(e.said(), vec![]);
+        let id = e.stage().find(0, "Hands").unwrap();
+        let all = e.variables(id);
+        let of = |name: &str| all.iter().find(|v| v.0 == name).map_or("nil", |v| v.1.trim_matches('"'));
+        assert_eq!((of("here"), of("bags"), of("late")), ("truetrue", "5 0", "true"));
+    }
+
     #[test]
     fn every_key_and_button_a_game_names_is_there() {
         for p in DEMOS.iter().map(|d| (d.make)()).chain([Project::fresh("NEW")]) {
