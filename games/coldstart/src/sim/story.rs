@@ -13,7 +13,7 @@ use crate::data::{
     foes::Kind,
     lore::{BY_THE_FIRE, CALLS_AT, CHAPTERS, ENDS, Goes, Scene},
     names,
-    stuff::{Heap, Rare, Stuff, heap},
+    stuff::{Heap, KINDS, Rare, Stuff, heap},
 };
 use glam::{IVec2, Vec3};
 use oz_core::rng::Rng;
@@ -80,6 +80,17 @@ pub struct Quest {
     pub chapter: Option<u8>,
 }
 
+impl Errand {
+    /// Under which number it is written down that a place has asked for this today. Those of the
+    /// [sports](super::pastime::Sport) are all below [`ASKED`].
+    pub(super) fn mark(self) -> u8 {
+        const OTHERS: u8 = ASKED + KINDS as u8;
+        match self { Self::Fetch(h) => ASKED + h.what as u8, Self::Find => OTHERS, Self::Climb => OTHERS + 1, Self::Slay(_) => OTHERS + 2, Self::Nest(_) => OTHERS + 3, Self::Deliver => OTHERS + 4 }
+    }
+}
+/// The first of the numbers for errands.
+const ASKED: u8 = 100;
+
 impl Quest {
     /// One line on what is left to be done.
     pub fn line(&self) -> String {
@@ -109,11 +120,12 @@ fn seek(w: &World, rng: &mut Rng, from: Vec3, away: f32, fits: impl Fn(Land) -> 
 }
 
 impl Game {
-    /// Three things to do that a board or a radio knows of today.
+    /// Three things to do that a board or a radio knows of today, without those taken already.
     pub fn offers(&mut self, at: Vec3) -> Vec<Quest> {
         let c = chunk_of(at);
         let mut rng = Rng::new(chunk_seed(self.places.world.seed ^ u64::from(self.day()) << 8, c));
-        (0..3).filter_map(|_| self.errand(&mut rng, at)).collect()
+        let all: Vec<Quest> = (0..3).filter_map(|_| self.errand(&mut rng, at)).collect();
+        all.into_iter().filter(|q| self.did_today(q.at, q.what.mark()) == 0).collect()
     }
 
     pub(super) fn offer_near(&mut self, at: Vec3) -> Option<Quest> {
@@ -299,6 +311,8 @@ impl Game {
         let Some(id) = f.quest else { return };
         if let Some(q) = self.quests.iter_mut().find(|q| q.id == id) {
             q.left = q.left.saturating_sub(1);
+            // They went for somebody, and fell where that was: what they had lies there too.
+            if q.left == 0 && matches!(q.what, Errand::Slay(_)) { q.at = f.at }
             if !self.mates.is_empty() { let q = self.quests.clone(); let c = self.chapter; self.told.push((None, Tell::Quests(q, c))) }
         }
     }

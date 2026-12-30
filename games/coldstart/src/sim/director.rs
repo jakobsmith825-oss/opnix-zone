@@ -478,7 +478,7 @@ impl Game {
         self.heard(at, 80.0);
         let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.at.distance(at) < reach).map(|f| f.id).collect();
         for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
-        self.tell(Tell::Patch(super::game::Patch { at, what: Stuff::Firebomb, left: 3.0, harm }));
+        self.tell(Tell::Patch(super::game::Patch { at, what: Stuff::Firebomb, left: 3.0, harm, by: None }));
     }
 
     pub(super) fn answer(&mut self, who: Who, id: u32) {
@@ -516,7 +516,7 @@ impl Game {
                 stage = Stage::Over(0.1);
             }
             Turn::Tip => {
-                if let Some(q) = self.offer_near(at) {
+                if self.quests.len() < super::story::MOST_QUESTS && let Some(q) = self.offer_near(at) {
                     words = format!("{words} {}", q.name);
                     self.settle(who, Ask::Accept { quest: q });
                 } else { self.reward(at, 1, Rare::Good) }

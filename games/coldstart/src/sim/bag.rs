@@ -97,6 +97,11 @@ fn most(what: Stuff) -> u16 {
     match what.facts().sort { Sort::Ammo => match what { Stuff::Rocket => 12, Stuff::Shell => 80, _ => 360 }, Sort::Money => 9999, Sort::Sun => super::ember::CARRIES, Sort::Material => 400, _ => 30 }
 }
 
+/// From how many things on nothing more is picked up; and how many a life may have that was written
+/// before there was an end to it.
+const THINGS: usize = 300;
+pub(super) const THINGS_EVER: usize = 4000;
+
 /// Kilograms anybody can carry.
 pub const CARRY: f32 = 70.0;
 
@@ -131,6 +136,14 @@ impl Bag {
     }
     pub fn has(&self, what: Stuff) -> u16 {
         self.heaps.get(what as usize).copied().unwrap_or(0)
+    }
+    /// How much more of it there is room for.
+    pub fn room(&self, what: Stuff) -> u16 {
+        most(what).saturating_sub(self.has(what))
+    }
+    /// Whether no more things can be picked up.
+    pub fn is_full(&self) -> bool {
+        self.items.len() >= THINGS
     }
     /// Puts it in, and returns how much did not fit.
     pub fn put(&mut self, heap: Heap) -> u16 {

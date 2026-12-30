@@ -377,7 +377,7 @@ impl Game {
 
     pub(super) fn drive_step(&mut self, input: &Input, dt: f32) {
         let driving = self.hero.seat.filter(|s| s.1 == 0).map(|s| s.0);
-        let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.seat.map(|s| s.0) == driving && driving.is_some()).count() as f32 * 0.0);
+        let (engines, roadie) = (self.hero.skill(Skill::Engines), self.hero.perk(Perk::Roadie) + self.mates.iter().filter(|m| m.pose.roadie && driving.is_some() && m.pose.seat.map(|s| s.0) == driving).count() as f32);
         let mut cars = std::mem::take(&mut self.cars);
         let me = self.me;
         let (mut gone, mut pushed) = (Vec::new(), Vec::new());
