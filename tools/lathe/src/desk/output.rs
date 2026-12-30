@@ -64,14 +64,25 @@ impl Desk {
                 _ => "V back to shaping   [ ] width   M both sides   right mouse turns   Ctrl+Z takes back",
             }.into(),
             Space::Bench(Shelf::Sprites) => "B pen   E rub   D shade   G fill   V choose a part   Alt take color   [ ] width   wheel zoom   middle push   Ctrl+C/V between sprites".into(),
-            _ => String::new(),
+            Space::Bench(Shelf::Sounds) => "Space play   drag a number   right click back to usual   Ctrl+Z takes back".into(),
+            Space::Bench(Shelf::Songs) => "Space play and stop   click a note in   drag to move or hold   right click takes away   Ctrl+Z takes back".into(),
+            _ => "Ctrl+Shift+P find anything   Ctrl+/ all keys".into(),
         }
     }
 
     fn said(&mut self, ui: &mut egui::Ui) {
         let mut go = None;
         let mut wipe = false;
-        egui::Panel::right("wipe").resizable(false).exact_size(64.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| wipe = theme::press(ui, None, "Clear", theme::Press::Quiet).clicked());
+let mut copy = false;
+        egui::Panel::right("wipe").resizable(false).exact_size(76.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| {
+            wipe = theme::press(ui, None, "Clear", theme::Press::Quiet).tip("Ctrl+Shift+K").clicked();
+            copy = ui.add_enabled_ui(!self.log.is_empty(), |ui| theme::press(ui, None, "Copy", theme::Press::Quiet)).inner.tip("Copies all of it").clicked();
+        });
+        if copy {
+            let line = |s: &Said| s.place.as_ref().map_or_else(|| s.text.clone(), |(script, line)| format!("{script}:{line} {}", s.text));
+            ui.ctx().copy_text(self.log.iter().map(line).collect::<Vec<_>>().join("\n"));
+            self.say(format!("{} lines copied", self.log.len()), false);
+        }
         egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
             if self.log.is_empty() {
                 ui.label(theme::dim("What scripts print, and what went wrong, is shown here."));

@@ -397,6 +397,7 @@ pub struct Easel {
 * `pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - This frame, light comes from here. The strongest near the camera are kept.
 * `pub fn clear(&mut self)` - Takes down what was built before.
 * `pub fn build(&mut self, sculpt: Sculpt)` - Puts something up to stay.
+* `pub fn sweep(&mut self) -> usize` - Throws away what waits to be drawn and says how many things that were: for weighing a game where there is no screen.
 * `pub fn sky_ready(&self) -> bool`
 
 ```rust

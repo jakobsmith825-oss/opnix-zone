@@ -443,7 +443,7 @@ impl Desk {
                 to = Some((true, undone.len() - i));
             }
         }
-        if !undone.is_empty() {
+        if !undone.is_empty() && !done.is_empty() {
             parts::rule(ui);
         }
         for (i, w) in done.iter().enumerate() {
