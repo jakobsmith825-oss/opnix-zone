@@ -1,0 +1,218 @@
+//! Turns what a chunk is made of into meshes, on any thread: walls and furniture from their blocks,
+//! the ground from its heights, trees and rocks from a few numbers.
+
+use crate::sim::{chunk::{Chunk, Ribbon, Scenery, Stand}, world::{CELL, SIDE}};
+use bevy::{math::Affine3A, prelude::*};
+use oz_core::{model::{BlockModel, Paint, Part, Shape}, noise::{fbm, hash3}, rng::Rng};
+use oz_engine::art::MeshBuilder;
+use std::f32::consts::TAU;
+
+/// What light falls on, and what is a light itself.
+#[derive(Default)]
+pub struct Built {
+    pub lit: MeshBuilder,
+    pub glow: MeshBuilder,
+}
+
+/// Sides of what is round.
+const ROUND: usize = 9;
+
+fn quad(m: &mut MeshBuilder, [a, b, c, d]: [Vec3; 4], paint: Paint, tints: [f32; 2]) {
+    let n = (b - a).cross(c - a).normalize_or_zero();
+    for (p, t) in [(a, tints[0]), (b, tints[0]), (c, tints[1]), (a, tints[0]), (c, tints[1]), (d, tints[1])] {
+        m.corner(p, n, paint, t);
+    }
+}
+
+impl Built {
+    fn of(&mut self, paint: Paint) -> &mut MeshBuilder {
+        if paint.unlit() && paint != Paint::Screen { &mut self.glow } else { &mut self.lit }
+    }
+
+    pub fn part(&mut self, p: &Part, tint: f32) {
+        let at = Affine3A::from_scale_rotation_translation(p.size, p.rot, p.pos);
+        // Older toward the ground.
+        let (low, high) = if p.shape == Shape::Cube && p.size.y > 1.2 { (tint * 0.72, tint * 1.04) } else { (tint, tint) };
+        let m = self.of(p.paint);
+        let t = |v: [f32; 3]| at.transform_point3(Vec3::from(v));
+        match p.shape {
+            Shape::Cube => {
+                const H: f32 = 0.5;
+                quad(m, [t([-H, -H, H]), t([H, -H, H]), t([H, H, H]), t([-H, H, H])], p.paint, [low, high]);
+                quad(m, [t([H, -H, -H]), t([-H, -H, -H]), t([-H, H, -H]), t([H, H, -H])], p.paint, [low, high]);
+                quad(m, [t([H, -H, H]), t([H, -H, -H]), t([H, H, -H]), t([H, H, H])], p.paint, [low, high]);
+                quad(m, [t([-H, -H, -H]), t([-H, -H, H]), t([-H, H, H]), t([-H, H, -H])], p.paint, [low, high]);
+                quad(m, [t([-H, H, H]), t([H, H, H]), t([H, H, -H]), t([-H, H, -H])], p.paint, [high, high]);
+                quad(m, [t([-H, -H, -H]), t([H, -H, -H]), t([H, -H, H]), t([-H, -H, H])], p.paint, [low, low]);
+            }
+            Shape::Cylinder | Shape::Cone | Shape::Shard => {
+                let sides = if p.shape == Shape::Shard { 4 } else { ROUND };
+                let ring = |i: usize, y: f32, r: f32| { let a = i as f32 / sides as f32 * TAU; t([a.cos() * r, y, a.sin() * r]) };
+                for i in 0..sides {
+                    match p.shape {
+                        Shape::Cylinder => {
+                            quad(m, [ring(i + 1, -0.5, 0.5), ring(i, -0.5, 0.5), ring(i, 0.5, 0.5), ring(i + 1, 0.5, 0.5)], p.paint, [low, high]);
+                            tri(m, [ring(i + 1, 0.5, 0.5), ring(i, 0.5, 0.5), t([0.0, 0.5, 0.0])], p.paint, high);
+                            tri(m, [ring(i, -0.5, 0.5), ring(i + 1, -0.5, 0.5), t([0.0, -0.5, 0.0])], p.paint, low);
+                        }
+                        Shape::Cone => {
+                            tri(m, [ring(i + 1, -0.5, 0.5), ring(i, -0.5, 0.5), t([0.0, 0.5, 0.0])], p.paint, tint);
+                            tri(m, [ring(i, -0.5, 0.5), ring(i + 1, -0.5, 0.5), t([0.0, -0.5, 0.0])], p.paint, tint * 0.7);
+                        }
+                        _ => {
+                            tri(m, [ring(i + 1, 0.0, 0.5), ring(i, 0.0, 0.5), t([0.0, 0.5, 0.0])], p.paint, tint);
+                            tri(m, [ring(i, 0.0, 0.5), ring(i + 1, 0.0, 0.5), t([0.0, -0.5, 0.0])], p.paint, tint * 0.8);
+                        }
+                    }
+                }
+            }
+
+        }
+    }
+
+    pub fn model(&mut self, model: &BlockModel) {
+        for (i, p) in model.parts.iter().enumerate() {
+            // No two boards are the same age.
+            self.part(p, 0.88 + 0.22 * hash3(i as i32, (p.pos.x * 10.0) as i32, (p.pos.z * 10.0) as i32));
+        }
+    }
+
+    fn ribbon(&mut self, r: &Ribbon, corner: Vec3) {
+        let up = Vec3::Y * r.lift;
+        let p: Vec<Vec3> = r.points.iter().map(|p| *p - corner + up).collect();
+        let side = |i: usize| { let d = p[(i + 1).min(p.len() - 1)] - p[i.max(1) - 1]; Vec3::new(-d.z, 0.0, d.x).normalize_or_zero() * r.half };
+        for i in 0..p.len() - 1 {
+            let (a, b) = (side(i), side(i + 1));
+            // Old asphalt is in patches, and the edges of it have gone.
+            let n = |q: Vec3| 0.82 + 0.34 * (0.5 + 0.5 * fbm(5, (q.x + corner.x) / 7.0, (q.z + corner.z) / 7.0, 2));
+            let (t0, t1) = (n(p[i]), n(p[i + 1]));
+            quad(self.of(r.paint), [p[i] - a, p[i] + a, p[i + 1] + b, p[i + 1] - b], r.paint, [t0, t1]);
+            if r.line && i % 2 == 0 && hash3((p[i].x + corner.x) as i32, 3, (p[i].z + corner.z) as i32) > 0.22 {
+                let (a, b, y) = (a * 0.022, b * 0.022, Vec3::Y * 0.012);
+                let q = p[i].lerp(p[i + 1], 0.75);
+                quad(&mut self.lit, [p[i] - a + y, p[i] + a + y, q + b + y, q - b + y], Paint::Mustard, [0.6, 0.6]);
+            }
+        }
+    }
+}
+
+fn tri(m: &mut MeshBuilder, [a, b, c]: [Vec3; 3], paint: Paint, tint: f32) {
+    let n = (b - a).cross(c - a).normalize_or_zero();
+    for p in [a, b, c] {
+        m.corner(p, n, paint, tint);
+    }
+}
+
+/// The ground of a chunk, and the roads on it.
+pub fn ground(c: &Chunk) -> Built {
+    let mut b = Built::default();
+    let corner = c.corner();
+    let at = |i: usize, k: usize| Vec3::new(i as f32 * CELL, c.heights[k * SIDE + i], k as f32 * CELL);
+    let normal = |i: usize, k: usize| {
+        let h = |i: usize, k: usize| c.heights[k.min(SIDE - 1) * SIDE + i.min(SIDE - 1)];
+        Vec3::new(h(i.max(1) - 1, k) - h(i + 1, k), 2.0 * CELL, h(i, k.max(1) - 1) - h(i, k + 1)).normalize()
+    };
+    for k in 0..SIDE - 1 {
+        for i in 0..SIDE - 1 {
+            let paint = c.ground[k * (SIDE - 1) + i];
+            let shade = |i: usize, k: usize| {
+                let p = corner + at(i, k);
+                let n = 0.55 + 0.45 * (0.5 + 0.5 * fbm(77, p.x / 9.0, p.z / 9.0, 3));
+                if paint == Paint::Haze { 0.45 + 0.4 * n } else { n }
+            };
+            for t in [[(i, k), (i, k + 1), (i + 1, k)], [(i + 1, k + 1), (i + 1, k), (i, k + 1)]] {
+                for (i, k) in t {
+                    b.lit.corner(at(i, k), normal(i, k), paint, shade(i, k));
+                }
+            }
+        }
+    }
+    for r in &c.ribbons {
+        b.ribbon(r, corner);
+    }
+    b
+}
+
+/// The trees, rocks and grass of a chunk: what is large, and what is only seen from close by.
+pub fn scenery(c: &Chunk) -> (Built, Built) {
+    let (mut large, mut small) = (Built::default(), Built::default());
+    for s in &c.scenery {
+        let b = if matches!(s.what, Scenery::Grass | Scenery::Reed | Scenery::Crop | Scenery::Bush | Scenery::Stump) { &mut small } else { &mut large };
+        stand(b, s, s.at - c.corner());
+    }
+    (large, small)
+}
+
+fn stand(b: &mut Built, s: &Stand, at: Vec3) {
+    let mut rng = Rng::new((s.at.x.to_bits() as u64) << 32 | u64::from(s.at.z.to_bits()));
+    let turn = Quat::from_rotation_y(s.yaw);
+    let z = s.size;
+    let mut put = |shape: Shape, paint: Paint, pos: Vec3, size: Vec3, rot: Quat, tint: f32| b.part(&Part { shape, paint, pos: at + turn * (pos * z), size: size * z, rot: turn * rot, anim: oz_core::model::Anim::None }, tint);
+    let limb = |from: Vec3, to: Vec3| (from.midpoint(to), Quat::from_rotation_arc(Vec3::Y, (to - from).normalize_or(Vec3::Y)), from.distance(to));
+    match s.what {
+        Scenery::Pine => {
+            let tall = rng.range(6.5, 11.0);
+            put(Shape::Cylinder, Paint::Walnut, Vec3::Y * tall * 0.3, Vec3::new(0.36, tall * 0.6, 0.36), Quat::IDENTITY, 0.8);
+            for i in 0..5 {
+                let t = i as f32 / 5.0;
+                let y = tall * (0.26 + t * 0.70);
+                let wide = (1.0 - t) * 3.5 + 0.7;
+                let lean = Quat::from_euler(EulerRot::XYZ, rng.range(-0.1, 0.1), rng.range(0.0, TAU), rng.range(-0.1, 0.1));
+                put(Shape::Cone, if s.at.x as i32 % 3 == 0 { Paint::Leaf } else { Paint::Olive }, Vec3::new(rng.range(-0.1, 0.1), y, rng.range(-0.1, 0.1)), Vec3::new(wide, tall * 0.24, wide), lean, 0.5 + 0.22 * t);
+            }
+        }
+        Scenery::Birch | Scenery::DeadTree => {
+            let paint = if s.what == Scenery::Birch { Paint::Bone } else { Paint::Burnt };
+            let tall = rng.range(4.5, 7.5);
+            let top = Vec3::new(rng.range(-0.5, 0.5), tall, rng.range(-0.5, 0.5));
+            let (mid, rot, long) = limb(Vec3::ZERO, top);
+            put(Shape::Cylinder, paint, mid, Vec3::new(0.26, long, 0.26), rot, 0.75);
+            for i in 0..8 {
+                let t = 0.38 + 0.07 * i as f32;
+                let a = rng.range(0.0, TAU);
+                let from = top * t;
+                let long = rng.range(0.9, 2.3) * (1.35 - t);
+                let to = from + Vec3::new(a.cos() * long, long * rng.range(0.35, 0.9), a.sin() * long);
+                let (mid, rot, l) = limb(from, to);
+                put(Shape::Cylinder, paint, mid, Vec3::new(0.09, l, 0.09), rot, 0.7);
+                let twig = to + Vec3::new((a + 0.8).cos() * 0.6, 0.5, (a + 0.8).sin() * 0.6);
+                let (mid, rot, l) = limb(to, twig);
+                put(Shape::Cylinder, paint, mid, Vec3::new(0.045, l, 0.045), rot, 0.7);
+            }
+        }
+        Scenery::Snag => {
+            let tall = rng.range(1.8, 4.2);
+            put(Shape::Cylinder, Paint::Burnt, Vec3::Y * tall / 2.0, Vec3::new(0.46, tall, 0.46), Quat::from_rotation_z(rng.range(-0.12, 0.12)), 0.75);
+            put(Shape::Shard, Paint::Burnt, Vec3::Y * tall, Vec3::new(0.42, 1.1, 0.42), Quat::from_rotation_z(rng.range(-0.3, 0.3)), 0.9);
+        }
+        Scenery::Stump => put(Shape::Cylinder, Paint::Walnut, Vec3::Y * 0.2, Vec3::new(0.7, 0.45, 0.7), Quat::IDENTITY, 0.8),
+        Scenery::Rock | Scenery::Boulder => {
+            let g = if s.what == Scenery::Rock { 1.0 } else { 2.7 };
+            for _ in 0..3 {
+                let r = Vec3::new(rng.range(0.7, 1.3), rng.range(0.6, 1.0), rng.range(0.7, 1.3)) * g;
+                put(Shape::Cube, Paint::Rock, Vec3::new(rng.range(-0.3, 0.3), 0.22, rng.range(-0.3, 0.3)) * g, r * 0.75, Quat::from_euler(EulerRot::XYZ, rng.range(-0.6, 0.6), rng.range(0.0, TAU), rng.range(-0.6, 0.6)), rng.range(0.6, 0.95));
+            }
+        }
+        Scenery::Bush => {
+            for _ in 0..4 {
+                let r = rng.range(0.5, 1.0);
+                put(Shape::Shard, Paint::Spines, Vec3::new(rng.range(-0.4, 0.4), 0.3, rng.range(-0.4, 0.4)), Vec3::splat(r), Quat::from_euler(EulerRot::XYZ, rng.range(-1.0, 1.0), rng.range(0.0, TAU), 0.0), rng.range(0.6, 1.0));
+            }
+        }
+        Scenery::Grass | Scenery::Reed | Scenery::Crop => {
+            let (many, tall, paint) = match s.what { Scenery::Grass => (9, 0.55, Paint::Olive), Scenery::Reed => (11, 1.5, Paint::Tan), _ => (10, 1.15, Paint::Ochre) };
+            for _ in 0..many {
+                let (h, a) = (tall * rng.range(0.6, 1.2), rng.range(0.0, TAU));
+                let from = Vec3::new(rng.range(-0.7, 0.7), 0.0, rng.range(-0.7, 0.7));
+                put(Shape::Shard, paint, from + Vec3::new(a.cos() * 0.1, h * 0.42, a.sin() * 0.1), Vec3::new(0.07, h, 0.07), Quat::from_euler(EulerRot::XYZ, a.sin() * 0.3, a, a.cos() * 0.3), rng.range(0.55, 1.0));
+            }
+        }
+        Scenery::Shard => {
+            for i in 0..4 {
+                let h = rng.range(1.4, 4.4) / (1.0 + i as f32 * 0.4);
+                let lean = Quat::from_euler(EulerRot::XYZ, rng.range(-0.35, 0.35), rng.range(0.0, TAU), rng.range(-0.35, 0.35));
+                put(Shape::Shard, if i == 0 { Paint::Violet } else { Paint::Purple }, Vec3::new(rng.range(-0.5, 0.5), h * 0.35, rng.range(-0.5, 0.5)), Vec3::new(0.5, h, 0.5), lean, if i == 0 { 0.35 } else { 0.9 });
+            }
+        }
+    }
+}

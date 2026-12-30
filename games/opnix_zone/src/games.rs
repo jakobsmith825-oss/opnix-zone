@@ -113,6 +113,17 @@ pub const GAMES: &[Game] = &[
         call: hush::client::cover::call,
     },
     Game {
+        id: "coldstart",
+        title: "COLD START",
+        blurb: "The sun is out and so are they. Loot, drive, board it up, and last till morning.",
+        players: "SOLO, OR UP TO 4 TOGETHER ONLINE",
+        accent: [1.0, 0.42, 0.20],
+        play: coldstart::client::run,
+        serve: None,
+        scene: coldstart,
+        call: coldstart::client::cover::call,
+    },
+    Game {
         id: "gapworks",
         title: "GAPWORKS",
         blurb: "Build a machine from bricks and motors, and drive it over the gap.",
@@ -278,6 +289,21 @@ fn hush(props: &mut Props, root: Entity) {
     props.lamp(root, Vec3::new(-2.1, 1.1, 1.3), Vec3::new(1.0, 0.50, 0.20), 260_000.0);
     props.lamp(root, Vec3::new(-0.45, 1.15, -0.45), Vec3::new(0.35, 0.95, 0.65), 160_000.0);
     props.embers(root, 10, Vec3::new(1.0, 0.45, 0.12));
+}
+
+/// A fire by a broken road: one keeps watch, one keeps warm, and one has seen the light.
+fn coldstart(props: &mut Props, root: Entity) {
+    use coldstart::client::cover;
+    props.model(root, &cover::camp(), Transform::IDENTITY);
+    props.model(root, &cover::watch(), Transform::from_xyz(1.55, 0.12, 0.75).with_rotation(Quat::from_rotation_y(0.45)).with_scale(Vec3::splat(1.2)));
+    props.model(root, &cover::friend(), Transform::from_xyz(-1.15, 0.12, 0.95).with_rotation(Quat::from_rotation_y(0.9)).with_scale(Vec3::splat(1.2)));
+    let husk = props.model(root, &cover::husk(), Transform::from_xyz(-2.1, 0.12, -1.0).with_rotation(Quat::from_rotation_y(0.5)).with_scale(Vec3::splat(1.2)));
+    props.commands.entity(husk).insert(Motion::Bob { base: 0.12, by: 0.03, speed: 0.7 });
+    props.lamp(root, Vec3::new(0.1, 0.9, 1.0), Vec3::new(1.0, 0.50, 0.18), 420_000.0);
+    // What is left of the sun, behind it all.
+    props.lamp(root, Vec3::new(0.6, 3.2, -2.6), Vec3::new(1.0, 0.24, 0.12), 260_000.0);
+    props.lamp(root, Vec3::new(2.6, 2.6, 2.6), Vec3::new(0.55, 0.70, 1.0), 120_000.0);
+    props.embers(root, 14, Vec3::new(1.0, 0.45, 0.12));
 }
 
 /// A machine of bricks half way over the gap between two desks.

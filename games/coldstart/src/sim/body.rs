@@ -1,0 +1,825 @@
+//! Somebody: walking, tiring, freezing, learning, and getting up again.
+
+use super::{
+    bag::{Bag, CARRY, Item},
+    car::Car,
+    game::{Ask, Game, News, STEP},
+    places::STEP as UP,
+};
+use crate::data::{
+    blades::{Blade, BladeKind, BladeSeed},
+    cues::Cue,
+    guns::{Gun, GunKind, GunSeed, Maker},
+    skills::{Perk, SKILL_MOST, Skill, level_next, skill_next},
+    stuff::{Heap, Rare, Stuff, heap},
+    worn::{Core, Plate},
+};
+use glam::{Vec2, Vec3};
+use oz_core::{arsenal::Resolved, model::Paint};
+use serde::{Deserialize, Serialize};
+
+pub const WALK: f32 = 5.0;
+pub const RUN: f32 = 8.0;
+const CREEP: f32 = 2.5;
+const JUMP: f32 = 6.2;
+pub const GRAVITY: f32 = 15.0;
+pub const EYE: f32 = 1.68;
+const EYE_LOW: f32 = 1.05;
+pub const TALL: f32 = 1.78;
+const TALL_LOW: f32 = 1.2;
+pub const WIDE: f32 = 0.3;
+/// How long a press is remembered.
+pub const REMEMBER: f32 = 0.22;
+/// A dodge, from HUSH: how long, how much of it nothing can touch, how fast it sets off and slows.
+pub const DODGE: f32 = 0.42;
+pub const SAFE: f32 = 0.27;
+const DODGE_PACE: f32 = 12.5;
+const DODGE_SLOWS: f32 = 1.3;
+const DODGE_BREATH: f32 = 18.0;
+const RUN_BREATH: f32 = 6.0;
+const BREATH_BACK: f32 = 34.0;
+const BREATH_WAITS: f32 = 0.55;
+/// Seconds somebody lies there before it is over, with friends about and without.
+pub const BLEED: f32 = 45.0;
+const BLEED_ALONE: f32 = 6.0;
+/// What a whole day of being up and about takes from a charge of 100.
+const CHARGE_A_SECOND: f32 = 100.0 / 1500.0;
+/// And the cold, out in it at night with nothing on.
+const COLD_A_SECOND: f32 = 100.0 / 420.0;
+const WARM_A_SECOND: f32 = 5.5;
+
+/// What the player asks of their body, this step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    /// To the right, and ahead.
+    pub go: Vec2,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub jump: bool,
+    pub run: bool,
+    pub crouch: bool,
+    pub fire: bool,
+    pub fire_held: bool,
+    pub aim: bool,
+    pub melee: bool,
+    pub melee_held: bool,
+    pub dodge: bool,
+    pub reload: bool,
+    pub swap: i8,
+    pub slot: Option<u8>,
+    pub throw: bool,
+    pub item: i8,
+    pub tap: bool,
+    pub hold: bool,
+    pub lamp: bool,
+    pub ping: bool,
+    /// Of a car: go and brake, from 0 to 1, and the horn.
+    pub gas: f32,
+    pub brake: f32,
+    pub horn: bool,
+}
+
+/// What is in the hands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hand {
+    Gun(u8),
+    Blade,
+}
+
+/// What the body is busy with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Do {
+    Stand,
+    Strike { n: u8, heavy: bool, landed: bool },
+    Dodge { way: Vec2 },
+    Stagger { long: f32 },
+}
+
+/// What was pressed a moment ago.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Light,
+    Heavy,
+    Dodge,
+    Jump,
+    Fire,
+}
+
+/// All that is kept of somebody from one evening to the next.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Life {
+    pub name: String,
+    pub paint: u8,
+    pub level: u8,
+    pub learned: f32,
+    pub points: u8,
+    pub perks: Vec<Perk>,
+    pub skills: Vec<(u8, f32)>,
+    pub guns: [Option<Item>; 2],
+    pub blade: Item,
+    pub plate: Option<Item>,
+    pub core: Option<Item>,
+    pub hand: Hand,
+    pub bag: Bag,
+    pub item: Stuff,
+    pub health: f32,
+    pub charge: f32,
+    pub warmth: f32,
+    /// Seconds of having eaten well, and of music.
+    pub cheer: f32,
+    pub tune: f32,
+    /// Pages found, and days lived through.
+    pub pages: Vec<u16>,
+    pub felled: u32,
+    pub nights: u32,
+    pub walked: f32,
+    pub driven: f32,
+    pub deaths: u32,
+}
+
+impl Life {
+    pub fn new(name: &str) -> Self {
+        let mut bag = Bag::new();
+        for h in [heap(Stuff::Light, 60), heap(Stuff::Wood, 8), heap(Stuff::Scrap, 8), heap(Stuff::Cloth, 3), heap(Stuff::Patch, 2), heap(Stuff::Tin, 2), heap(Stuff::Flare, 2), heap(Stuff::Token, 40)] {
+            bag.put(h);
+        }
+        let gun = GunSeed { seed: 0x1a57, maker: Maker::Junction, kind: GunKind::Pistol, rare: Rare::Plain, level: 1 };
+        Self {
+            name: name.into(), paint: 0, level: 1, learned: 0.0, points: 0, perks: Vec::new(), skills: vec![(0, 0.0); Skill::ALL.len()], guns: [Some(Item::gun(gun)), None], blade: Item::Blade { seed: BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }, wear: 0.0 },
+            plate: None, core: None, hand: Hand::Gun(0), bag, item: Stuff::Patch, health: 100.0, charge: 90.0, warmth: 90.0, cheer: 0.0, tune: 0.0, pages: Vec::new(), felled: 0, nights: 0, walked: 0.0, driven: 0.0, deaths: 0,
+        }
+    }
+    /// Nothing in it that would break anything: it may come from a file, or from a stranger.
+    pub fn is_whole(&self) -> bool {
+        self.skills.len() == Skill::ALL.len() && self.skills.iter().all(|s| s.0 <= SKILL_MOST && s.1.is_finite()) && self.bag.items.len() < 400 && self.name.len() < 40 && self.level >= 1 && [self.health, self.charge, self.warmth, self.cheer, self.tune, self.learned].iter().all(|v| v.is_finite())
+            && matches!(self.blade, Item::Blade { .. }) && self.guns.iter().flatten().all(|g| matches!(g, Item::Gun { .. })) && self.plate.is_none_or(|p| matches!(p, Item::Plate { .. })) && self.core.is_none_or(|p| matches!(p, Item::Core { .. }))
+    }
+}
+
+/// How the gun in hand is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Arms {
+    /// Seconds until it can fire again.
+    pub cool: f32,
+    /// How far into a reload, in seconds.
+    pub reload: Option<f32>,
+    /// Rounds of a burst still to come, and until the next one.
+    pub burst: u8,
+    pub burst_in: f32,
+    /// Seconds the trigger has been held for.
+    pub held: f32,
+    /// Seconds since the last shot.
+    pub since: f32,
+    /// Since it was taken in hand.
+    pub drawn: f32,
+    /// How far up it is to the eye, from 0 to 1.
+    pub aim: f32,
+    pub bloom: f32,
+    pub fresh: bool,
+    /// Rounds that fill themselves in, by parts.
+    pub fills: f32,
+    pub jammed: bool,
+    pub shots: u32,
+}
+
+/// The one who is played on this machine.
+pub struct Hero {
+    pub life: Life,
+    pub at: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub on_ground: bool,
+    pub crouch: bool,
+    pub run: bool,
+    pub now: Do,
+    pub t: f32,
+    pub asked: [f32; 5],
+    /// Which blow of the string is next, and how long ago the last one was.
+    pub next: u8,
+    pub idle: f32,
+    /// Set by a clean dodge or a parry: how long the answer to it is still open.
+    pub answer: f32,
+    pub block: Option<f32>,
+    pub light_for: f32,
+    pub arms: Arms,
+    pub built: [Option<Gun>; 2],
+    pub blade: Blade,
+    pub plate: Option<Plate>,
+    pub core: Option<Core>,
+    pub guard: f32,
+    pub guard_waits: f32,
+    pub breath: f32,
+    pub breath_waits: f32,
+    /// Seconds left, lying there.
+    pub down: Option<f32>,
+    /// How far a friend has got with getting them up.
+    pub getting_up: f32,
+    pub wind_left: bool,
+    pub lamp: bool,
+    pub seat: Option<(u32, u8)>,
+    pub resting: bool,
+    /// Metres from which they can be heard, right now.
+    pub noise: f32,
+    /// How easily they are found, from 0 to 1, and how closed the place is they are in.
+    pub seen: f32,
+    pub shelter: f32,
+    pub roofed: bool,
+    pub lit: f32,
+    pub fire_near: bool,
+    /// Climbs of the aim still to be handed to the eye: pitch and yaw, in radians.
+    pub kick: Vec2,
+    pub shake: f32,
+    pub hitstop: f32,
+    /// How much of every hit gets through to them: a setting of their own, and not kept with a life.
+    pub mercy: f32,
+    pub stride: f32,
+    pub mending: f32,
+    pub ills: [f32; 5],
+    /// How long the use button has been held on what is in front.
+    pub hold: f32,
+    pub since_hurt: f32,
+    pub thrown_wait: f32,
+    pub swing_heavy_after: bool,
+}
+
+impl Hero {
+    pub fn new(life: Life, at: Vec3) -> Self {
+        let blade = BladeSeed { seed: 7, kind: BladeKind::Pipe, rare: Rare::Plain, level: 1 }.build();
+        let mut h = Self {
+            life, at, vel: Vec3::ZERO, yaw: 0.0, pitch: 0.0, on_ground: true, crouch: false, run: false, now: Do::Stand, t: 0.0, asked: [9.0; 5], next: 0, idle: 9.0, answer: 0.0, block: None, light_for: 0.0, arms: Arms::default(), built: [None, None], blade, plate: None, core: None,
+            guard: 0.0, guard_waits: 0.0, breath: 100.0, breath_waits: 0.0, down: None, getting_up: 0.0, wind_left: true, lamp: true, seat: None, resting: false, noise: 0.0, seen: 0.3, shelter: 0.0, roofed: false, lit: 0.0, fire_near: false, kick: Vec2::ZERO, shake: 0.0, hitstop: 0.0, mercy: 1.0, stride: 0.0,
+            mending: 0.0, ills: [0.0; 5], hold: 0.0, since_hurt: 9.0, thrown_wait: 0.0, swing_heavy_after: false,
+        };
+        h.dress();
+        h.guard = h.guard_most();
+        h
+    }
+
+    /// Builds what is worn and held again: after anything of it changed.
+    pub fn dress(&mut self) {
+        for i in 0..2 {
+            self.built[i] = match self.life.guns[i] { Some(Item::Gun { seed, .. }) => if self.built[i].as_ref().is_some_and(|b| b.seed == seed) { self.built[i].take() } else { Some(seed.build()) }, _ => None };
+        }
+        if let Item::Blade { seed, .. } = self.life.blade { self.blade = seed.build() }
+        self.plate = match self.life.plate { Some(Item::Plate { seed, .. }) => Some(seed.build()), _ => None };
+        self.core = match self.life.core { Some(Item::Core { seed }) => Some(seed.build()), _ => None };
+        self.guard = self.guard.min(self.guard_most());
+        if let Hand::Gun(n) = self.life.hand
+            && self.life.guns[usize::from(n)].is_none()
+        {
+            self.life.hand = if self.life.guns[usize::from(1 - n)].is_some() { Hand::Gun(1 - n) } else { Hand::Blade };
+        }
+    }
+
+    /// How often somebody has a perk: once learned, and once more in a core.
+    pub fn perk(&self, p: Perk) -> f32 {
+        f32::from(u8::from(self.life.perks.contains(&p)) + u8::from(self.core.as_ref().is_some_and(|c| c.gives.contains(&p))))
+    }
+    pub fn skill(&self, s: Skill) -> f32 {
+        f32::from(self.life.skills[s as usize].0)
+    }
+    pub fn most(&self) -> f32 {
+        100.0 + 5.0 * self.skill(Skill::Body) + 7.0 * f32::from(self.life.level - 1)
+    }
+    pub fn guard_most(&self) -> f32 {
+        let wear = self.life.plate.map_or(0.0, |p| p.wear());
+        self.plate.as_ref().map_or(0.0, |p| p.guard) * (1.0 - 0.5 * wear)
+    }
+    pub fn breath_most(&self) -> f32 {
+        100.0 + 3.0 * self.skill(Skill::Body)
+    }
+    pub fn carries(&self) -> f32 {
+        CARRY * (1.0 + 0.5 * self.perk(Perk::Pockets)) + 1.5 * self.skill(Skill::Body)
+    }
+    pub fn laden(&self) -> bool {
+        self.life.bag.kilograms() + self.life.guns.iter().flatten().chain([&self.life.blade]).chain(&self.life.plate).map(Item::kilograms).sum::<f32>() > self.carries()
+    }
+    pub fn eye(&self) -> Vec3 {
+        let up = if self.down.is_some() { 0.5 } else if self.crouch { EYE_LOW } else { EYE };
+        self.at + Vec3::Y * up
+    }
+    pub fn tall(&self) -> f32 {
+        if self.crouch || self.down.is_some() { TALL_LOW } else { TALL }
+    }
+    pub fn dir(&self) -> Vec3 {
+        look(self.yaw, self.pitch)
+    }
+    pub fn gun(&self) -> Option<(&Gun, &Item)> {
+        let Hand::Gun(n) = self.life.hand else { return None };
+        self.built[usize::from(n)].as_ref().zip(self.life.guns[usize::from(n)].as_ref())
+    }
+    pub fn stats(&self) -> Option<&Resolved> {
+        self.gun().map(|g| &g.0.stats)
+    }
+    pub fn loaded(&self) -> u16 {
+        match self.gun() { Some((_, Item::Gun { loaded, .. })) => *loaded, _ => 0 }
+    }
+    pub fn loaded_mut(&mut self) -> Option<&mut u16> {
+        let Hand::Gun(n) = self.life.hand else { return None };
+        match &mut self.life.guns[usize::from(n)] { Some(Item::Gun { loaded, .. }) => Some(loaded), _ => None }
+    }
+    pub fn asks(&mut self, a: Asked) -> bool {
+        if self.asked[a as usize] < REMEMBER {
+            self.asked[a as usize] = 9.0;
+            return true;
+        }
+        false
+    }
+    pub fn begin(&mut self, now: Do) {
+        (self.now, self.t) = (now, 0.0);
+    }
+    pub fn spend(&mut self, breath: f32) -> bool {
+        if self.breath <= 0.0 {
+            return false;
+        }
+        self.breath -= breath;
+        self.breath_waits = BREATH_WAITS;
+        true
+    }
+    pub fn busy(&self) -> bool {
+        self.down.is_some() || self.seat.is_some() || self.resting
+    }
+    /// How good somebody is feeling: well fed, warm, sung to.
+    pub fn spirits(&self) -> f32 {
+        1.0 + 0.06 * f32::from(u8::from(self.life.cheer > 0.0)) + 0.06 * f32::from(u8::from(self.life.tune > 0.0)) - 0.12 * f32::from(u8::from(self.life.charge < 15.0)) - 0.12 * f32::from(u8::from(self.life.warmth < 15.0))
+    }
+}
+
+/// Which way somebody looks. Yaw 0 is toward -z, and it grows to the left.
+pub fn look(yaw: f32, pitch: f32) -> Vec3 {
+    Vec3::new(-yaw.sin() * pitch.cos(), pitch.sin(), -yaw.cos() * pitch.cos())
+}
+pub fn flat(yaw: f32) -> Vec2 {
+    Vec2::new(-yaw.sin(), -yaw.cos())
+}
+/// The yaw that looks along a way.
+pub fn toward(d: Vec2) -> f32 {
+    (-d.x).atan2(-d.y)
+}
+pub fn xz(v: Vec3) -> Vec2 {
+    Vec2::new(v.x, v.z)
+}
+
+impl Game {
+    /// Somebody got better at something.
+    pub fn learn(&mut self, s: Skill, by: f32) {
+        let more = 1.0 + 0.25 * self.near_campfire_stories();
+        let slot = &mut self.hero.life.skills[s as usize];
+        if slot.0 >= SKILL_MOST {
+            return;
+        }
+        slot.1 += by * more;
+        let mut up = false;
+        while slot.0 < SKILL_MOST && slot.1 >= skill_next(slot.0) {
+            slot.1 -= skill_next(slot.0);
+            slot.0 += 1;
+            up = true;
+        }
+        let level = slot.0;
+        if up {
+            self.news.push(News::Learned(s, level));
+            self.cue(Cue::Skill);
+            self.grow(24.0 + 6.0 * f32::from(level));
+        }
+    }
+
+    /// And at being who they are.
+    pub fn grow(&mut self, by: f32) {
+        let life = &mut self.hero.life;
+        life.learned += by;
+        let mut up = false;
+        while life.level < 60 && life.learned >= level_next(life.level) {
+            life.learned -= level_next(life.level);
+            life.level += 1;
+            life.points += 1;
+            up = true;
+        }
+        if up {
+            self.hero.life.health = self.hero.most();
+            let level = self.hero.life.level;
+            self.news.push(News::Level(level));
+            self.cue(Cue::LevelUp);
+        }
+    }
+
+    fn near_campfire_stories(&self) -> f32 {
+        if !self.hero.fire_near {
+            return 0.0;
+        }
+        self.hero.perk(Perk::Campfire) + self.mates.iter().filter(|m| m.stories && m.at.distance(self.hero.at) < 12.0).count() as f32
+    }
+
+    /// Takes note of what was asked for.
+    pub(super) fn listen(&mut self, input: &Input) {
+        let h = &mut self.hero;
+        for (a, on) in [(Asked::Light, input.fire), (Asked::Heavy, input.melee), (Asked::Dodge, input.dodge), (Asked::Jump, input.jump), (Asked::Fire, input.fire)] {
+            h.asked[a as usize] = if on { 0.0 } else { h.asked[a as usize] + STEP };
+        }
+        h.light_for = if input.fire_held { h.light_for + STEP } else { 0.0 };
+        (h.yaw, h.pitch) = (input.yaw, input.pitch.clamp(-1.5, 1.5));
+    }
+
+    pub(super) fn body_step(&mut self, input: &Input, dt: f32) {
+        self.needs(dt);
+        if self.hero.down.is_some() {
+            self.lying(dt);
+            return;
+        }
+        if self.hero.seat.is_some() {
+            let h = &mut self.hero;
+            h.now = Do::Stand;
+            h.block = None;
+            self.ride();
+            return;
+        }
+        if input.go.length() > 0.4 || input.jump || input.dodge {
+            self.hero.resting = false;
+        }
+        if self.hero.resting {
+            return;
+        }
+        let h = &mut self.hero;
+        h.t += dt;
+        h.idle += dt;
+        h.answer = (h.answer - dt).max(0.0);
+        if let Do::Dodge { .. } = h.now
+            && h.t >= DODGE
+        {
+            h.begin(Do::Stand);
+        }
+        if let Do::Stagger { long } = h.now
+            && h.t >= long
+        {
+            h.begin(Do::Stand);
+        }
+        self.walk(input, dt);
+    }
+
+    fn walk(&mut self, input: &Input, dt: f32) {
+        let laden = self.hero.laden();
+        let h = &mut self.hero;
+        let ahead = flat(h.yaw);
+        let right = Vec2::new(-ahead.y, ahead.x);
+        let mut go = ahead * input.go.y + right * input.go.x;
+        if go.length() > 1.0 {
+            go = go.normalize();
+        }
+        // Standing up needs the room for it.
+        if input.crouch {
+            h.crouch = true;
+        } else if h.crouch && self.places.blocked(h.at + Vec3::Y * 0.05, WIDE, TALL).is_none() {
+            h.crouch = false;
+        }
+        let stride = 1.0 + 0.10 * h.perk(Perk::LongStride);
+        let slowed = if h.ills[4] > 0.0 { 0.6 } else { 1.0 };
+        let can_run = input.run && input.go.y > 0.3 && !h.crouch && !laden && h.breath > 0.0 && h.block.is_none() && h.arms.aim < 0.4;
+        h.run = can_run && go.length() > 0.4;
+        if h.run && h.on_ground {
+            h.breath -= RUN_BREATH * dt / stride;
+            h.breath_waits = 0.3;
+        }
+        let striking = matches!(h.now, Do::Strike { .. });
+        let mut pace = if h.crouch { CREEP } else if h.run { RUN } else { WALK } * stride * slowed * h.spirits().max(0.75);
+        if h.arms.aim > 0.4 { pace *= 0.62 }
+        if h.block.is_some() { pace *= 0.6 }
+        if striking { pace *= 0.55 }
+        if laden { pace *= 0.55 }
+        if matches!(h.now, Do::Stagger { .. }) { pace *= 0.25 }
+
+        // A dodge can be made out of nearly anything.
+        if h.on_ground && !matches!(h.now, Do::Dodge { .. } | Do::Stagger { .. }) && h.asked[Asked::Dodge as usize] < REMEMBER && !(striking && h.t < 0.05) && h.spend(DODGE_BREATH) {
+            h.asked[Asked::Dodge as usize] = 9.0;
+            let way = if go.length() > 0.2 { go.normalize() } else { -ahead };
+            h.begin(Do::Dodge { way });
+            h.block = None;
+            h.arms.reload = None;
+            self.cue(Cue::Dodge);
+            self.learn(Skill::Body, 0.6);
+        }
+        let h = &mut self.hero;
+        let mut flat_vel = Vec2::new(h.vel.x, h.vel.z);
+        if let Do::Dodge { way } = h.now {
+            flat_vel = way * (DODGE_PACE * (1.0 - h.t / DODGE * DODGE_SLOWS * 0.72)).max(2.0);
+        } else {
+            let grip = if h.on_ground { 13.0 } else { 2.6 };
+            flat_vel += (go * pace - flat_vel) * (1.0 - (-grip * dt).exp());
+        }
+        if h.on_ground && !matches!(h.now, Do::Dodge { .. } | Do::Stagger { .. }) && h.asked[Asked::Jump as usize] < REMEMBER {
+            h.asked[Asked::Jump as usize] = 9.0;
+            if !laden {
+                h.vel.y = JUMP;
+                h.on_ground = false;
+                self.cue(Cue::Jump);
+            }
+        }
+        let h = &mut self.hero;
+        let tall = h.tall();
+        let was = h.at;
+        let step = if h.on_ground { UP } else { 0.12 };
+        let (mut at, _) = self.places.walk(h.at, flat_vel * dt, WIDE, tall, step);
+        // The rest of what is hard: cars, and a train.
+        let carried = self.push_out(&mut at, tall);
+        let h = &mut self.hero;
+        if carried.is_none() && dt > 0.0 {
+            // What a wall stopped is not carried on.
+            let real = Vec2::new(at.x - was.x, at.z - was.z) / dt;
+            if real.length() < flat_vel.length() * 0.9 {
+                flat_vel = real;
+            }
+        }
+        h.vel.y -= GRAVITY * dt;
+        at.y += h.vel.y * dt;
+        let floor = self.places.support(Vec3::new(at.x, was.y.max(at.y), at.z), WIDE * 0.8, if h.on_ground { UP } else { 0.05 }).max(carried.map_or(f32::MIN, |c| c.0));
+        if h.on_ground && h.vel.y <= 0.0 && at.y > floor && at.y - floor < 0.5 {
+            // Down steps and slopes the feet stay on the ground.
+            at.y = floor;
+        }
+        let head = h.vel.y > 0.0 && self.places.blocked(Vec3::new(at.x, at.y, at.z), WIDE * 0.9, tall).is_some();
+        if head {
+            at.y = was.y;
+            h.vel.y = 0.0;
+        }
+        let mut landed = 0.0;
+        if at.y <= floor {
+            if !h.on_ground {
+                landed = -h.vel.y;
+            }
+            at.y = floor;
+            h.vel.y = 0.0;
+            h.on_ground = true;
+        } else if at.y > floor + 0.02 {
+            h.on_ground = false;
+        }
+        if let Some((_, by)) = carried {
+            at.z += by * dt;
+        }
+        h.at = at;
+        (h.vel.x, h.vel.z) = (flat_vel.x, flat_vel.y);
+        let went = xz(at - was).length();
+        h.life.walked += went;
+        let run = h.run;
+        if landed > 3.0 {
+            h.shake = h.shake.max((landed * 0.03).min(0.5));
+            self.cue(Cue::Land);
+            if landed > 14.5 {
+                self.hurt((landed - 14.5) * 9.0, at);
+            }
+        }
+        if went > 0.0 && self.hero.on_ground && !matches!(self.hero.now, Do::Dodge { .. }) {
+            self.learn(Skill::Body, went * if run { 0.02 } else { 0.008 });
+            self.hero.stride += went;
+            let long = if run { 2.5 } else { 1.9 };
+            if self.hero.stride > long {
+                self.hero.stride = 0.0;
+                self.footstep();
+            }
+        }
+    }
+
+    fn footstep(&mut self) {
+        let h = &self.hero;
+        let quiet = 1.0 / (1.0 + h.perk(Perk::LightFeet));
+        let loud = if h.crouch { 1.5 } else if h.run { 15.0 } else { 6.5 } * quiet;
+        let ground = self.surface(h.at);
+        self.make_noise(loud);
+        self.news.push(News::Step { surface: ground, loud: if self.hero.crouch { 0.25 } else if self.hero.run { 1.0 } else { 0.6 } });
+    }
+
+    /// What it is that is stood on.
+    pub fn surface(&self, at: Vec3) -> Paint {
+        let Some(c) = self.places.at(at) else { return Paint::Mud };
+        if at.y > c.height(at.x, at.z) + 0.05 {
+            return if let Some((_, h)) = c.home(at) { if h.tower { Paint::Carpet } else { Paint::Planks } } else if c.land.urban() { Paint::Slate } else { Paint::Metal };
+        }
+        let near = self.places.world.roads_near(xz(at)).iter().any(|d| *d < 5.0);
+        if near || c.land.urban() {
+            return Paint::Slate;
+        }
+        let k = c.corner();
+        let (i, j) = (((at.x - k.x) / 2.0) as usize, ((at.z - k.z) / 2.0) as usize);
+        c.ground.get(j.min(31) * 32 + i.min(31)).copied().unwrap_or(Paint::Mud)
+    }
+
+    /// Being alive takes something.
+    fn needs(&mut self, dt: f32) {
+        let curfew = self.phase().curfew();
+        let snow = self.places.at(self.hero.at).is_some_and(|c| c.land == super::world::Land::Snow);
+        let wall_warm = self.home_warmth();
+        let resting = self.hero.resting;
+        let h = &mut self.hero;
+        let l = &mut h.life;
+        let slow = if resting { 0.5 } else { 1.0 };
+        l.charge = (l.charge - CHARGE_A_SECOND * dt * slow).max(0.0);
+        let coat = h.plate.as_ref().map_or(0.0, |p| p.warm);
+        let insulated = 1.0 / (1.0 + f32::from(u8::from(l.perks.contains(&Perk::Insulated))));
+        let warm = h.fire_near;
+        if warm {
+            l.warmth = (l.warmth + WARM_A_SECOND * dt).min(100.0);
+        } else {
+            let out = if h.roofed { 0.28 * (1.0 - 0.7 * h.shelter) / wall_warm } else { 1.0 };
+            let night = if curfew { 1.0 } else { 0.5 } * if snow { 1.7 } else { 1.0 };
+            let ride = if h.seat.is_some() { 0.35 } else { 1.0 };
+            l.warmth = (l.warmth - COLD_A_SECOND * dt * out * night * ride * (1.0 - coat) * insulated).max(0.0);
+        }
+        l.cheer = (l.cheer - dt).max(0.0);
+        l.tune = (l.tune - dt).max(0.0);
+        h.since_hurt += dt;
+        for i in &mut h.ills {
+            *i = (*i - dt).max(0.0);
+        }
+        h.breath_waits = (h.breath_waits - dt).max(0.0);
+        if h.breath_waits <= 0.0 {
+            let back = BREATH_BACK * if h.block.is_some() { 0.5 } else { 1.0 } * h.spirits();
+            h.breath = (h.breath + back * dt).min(100.0 + 3.0 * f32::from(h.life.skills[Skill::Body as usize].0));
+        }
+        h.guard_waits = (h.guard_waits - dt).max(0.0);
+        let most = h.guard_most();
+        if h.guard_waits <= 0.0 && h.guard < most {
+            h.guard = (h.guard + most * 0.45 * dt).min(most);
+        }
+        // A patched one mends over some seconds; everybody mends a little when they are fed and warm.
+        let top = h.most();
+        if h.mending > 0.0 {
+            let by = (16.0 * dt).min(h.mending);
+            h.mending -= by;
+            h.life.health = (h.life.health + by).min(top);
+        } else if h.since_hurt > 8.0 && h.life.charge > 40.0 && h.life.warmth > 40.0 {
+            let share = if h.resting { 3.0 } else if warm { 1.6 } else { 0.7 };
+            h.life.health = (h.life.health + share * dt).min(top);
+        }
+        // Empty or frozen: it goes, slowly, but never the last of it.
+        if (h.life.charge <= 0.0 || h.life.warmth <= 0.0) && h.life.health > 12.0 {
+            h.life.health -= 0.9 * dt;
+        }
+        if h.ills[1] > 0.0 && h.down.is_none() {
+            h.life.health -= 5.0 * dt;
+            if h.life.health <= 0.0 {
+                self.fall();
+            }
+        }
+    }
+
+    /// Something hurts. Plate first, then whoever is behind it.
+    pub fn hurt(&mut self, harm: f32, from: Vec3) {
+        if self.hero.down.is_some() || harm <= 0.0 || self.hero.life.health <= 0.0 {
+            return;
+        }
+        let h = &mut self.hero;
+        h.since_hurt = 0.0;
+        h.resting = false;
+        let harm = harm * h.mercy * (1.0 + 0.2 * h.perk(Perk::GlassJaw));
+        let held = harm.min(h.guard);
+        h.guard -= held;
+        h.guard_waits = h.plate.as_ref().map_or(5.0, |p| p.waits);
+        if let Some(w) = h.life.plate.as_mut().and_then(Item::wear_mut) {
+            *w = (*w + held * 0.0006).min(1.0);
+        }
+        let through = harm - held;
+        h.life.health -= through;
+        h.shake = h.shake.max((0.15 + harm * 0.012).min(0.8));
+        self.news.push(News::Hurt { amount: harm, through, from });
+        self.cue(if through > 0.0 { Cue::Hurt } else { Cue::Clang });
+        if self.hero.life.health <= 0.0 {
+            self.fall();
+        }
+    }
+
+    fn fall(&mut self) {
+        let h = &mut self.hero;
+        h.life.health = 0.0;
+        if h.wind_left && h.perk(Perk::SecondWind) > 0.0 {
+            h.wind_left = false;
+            h.life.health = h.most() * 0.4;
+            h.guard = h.guard_most();
+            self.news.push(News::Toast("SECOND WIND".into()));
+            self.cue(Cue::Up);
+            return;
+        }
+        let alone = self.mates.iter().all(|m| m.down) && self.friends_near(40.0) == 0;
+        let h = &mut self.hero;
+        h.down = Some(if alone { BLEED_ALONE } else { BLEED });
+        h.getting_up = 0.0;
+        h.begin(Do::Stand);
+        (h.block, h.arms.reload, h.arms.aim) = (None, None, 0.0);
+        if h.seat.is_some() {
+            self.leave_car();
+        }
+        self.cue(Cue::Down);
+        self.news.push(News::Down);
+    }
+
+    fn lying(&mut self, dt: f32) {
+        let floor = self.places.support(self.hero.at + Vec3::Y * 0.3, WIDE, UP);
+        let h = &mut self.hero;
+        h.at.y = h.at.y + (floor - h.at.y) * 0.3;
+        h.vel = Vec3::ZERO;
+        if h.getting_up >= 1.0 {
+            self.get_up(0.35);
+            return;
+        }
+        let Some(left) = &mut self.hero.down else { return };
+        *left -= dt;
+        if *left <= 0.0 {
+            self.over();
+        }
+    }
+
+    /// Back on their feet, with so much of their health.
+    pub fn get_up(&mut self, share: f32) {
+        let h = &mut self.hero;
+        h.down = None;
+        h.getting_up = 0.0;
+        h.life.health = h.most() * share;
+        h.guard = h.guard_most() * 0.5;
+        h.since_hurt = 0.0;
+        self.cue(Cue::Up);
+        self.news.push(News::Toast("BACK ON YOUR FEET".into()));
+    }
+
+    /// It is over, for now: what was carried loose stays where they fell, and they wake up in bed.
+    fn over(&mut self) {
+        let at = self.hero.at;
+        let mut left: Vec<Heap> = Vec::new();
+        for s in Stuff::ALL {
+            let many = self.hero.life.bag.has(s) / 2;
+            if many > 0 {
+                let h = heap(s, many);
+                self.hero.life.bag.pay(&[h]);
+                left.push(h);
+            }
+        }
+        self.ask(Ask::Leave { at, heaps: left });
+        self.hero.life.deaths += 1;
+        self.hero.life.charge = self.hero.life.charge.max(50.0);
+        self.hero.life.warmth = 80.0;
+        let bed = self.bed();
+        self.move_to(bed);
+        self.get_up(0.7);
+        self.news.push(News::Died);
+    }
+
+    /// Puts the hero somewhere else altogether.
+    pub fn move_to(&mut self, at: Vec3) {
+        self.need_land(at);
+        let h = &mut self.hero;
+        h.seat = None;
+        h.at = at;
+        h.vel = Vec3::ZERO;
+        let y = self.places.support(at + Vec3::Y * 0.6, WIDE, 0.8);
+        self.hero.at.y = y;
+        self.hero.on_ground = true;
+        self.news.push(News::Moved);
+    }
+
+    /// Out of cars and wagons. Returns the height to stand on and how fast it goes, when on one.
+    fn push_out(&mut self, at: &mut Vec3, tall: f32) -> Option<(f32, f32)> {
+        for c in &self.cars {
+            push_from(c, at, tall);
+        }
+        use super::world::train;
+        let mut on = None;
+        let near = (at.x / 64.0 - 4.5).rem_euclid(16.0);
+        if near.min(16.0 - near) * 64.0 > 4.0 {
+            return None;
+        }
+        let (at0, clock) = (*at, self.clock);
+        let mut hit = None;
+        for (mid, pace) in train::near(at0, clock) {
+            let (d, half) = (*at - mid, train::WAGON + Vec3::new(WIDE, 0.0, WIDE));
+            if d.x.abs() < half.x && d.z.abs() < half.z && at.y < mid.y + half.y + 0.35 {
+                if at.y > mid.y + half.y - 0.5 {
+                    on = Some((mid.y + half.y, pace));
+                } else if at.y + tall > mid.y - half.y {
+                    // In front of it, or beside it.
+                    if d.z > half.z - 1.2 && pace > 6.0 {
+                        hit = Some(mid);
+                    }
+                    at.x = mid.x + half.x.copysign(d.x);
+                }
+            }
+        }
+        if let Some(mid) = hit {
+            self.hurt(400.0, mid);
+        }
+        on
+    }
+}
+
+/// Keeps a body out of a car, or on top of it.
+fn push_from(c: &Car, at: &mut Vec3, tall: f32) {
+    let half = c.half();
+    let d = *at - c.at;
+    if d.length_squared() > 30.0 || at.y > c.at.y + half.y * 2.0 - 0.05 || at.y + tall < c.at.y {
+        return;
+    }
+    let (s, k) = c.yaw.sin_cos();
+    // The car's own directions: to its right, and back.
+    let (x, z) = (d.x * k - d.z * s, d.x * s + d.z * k);
+    let (hx, hz) = (half.x + WIDE, half.z + WIDE);
+    if x.abs() < hx && z.abs() < hz {
+        let (x, z) = if hx - x.abs() < hz - z.abs() { (hx.copysign(x), z) } else { (x, hz.copysign(z)) };
+        at.x = c.at.x + x * k + z * s;
+        at.z = c.at.z - x * s + z * k;
+    }
+}

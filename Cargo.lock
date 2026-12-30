@@ -2009,6 +2009,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "coldstart"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "glam 0.33.12",
+ "oz_core",
+ "oz_engine",
+ "oz_input",
+ "oz_net",
+ "oz_shell",
+ "oz_sound",
+ "serde",
+]
+
+[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4547,6 +4563,7 @@ name = "opnix_zone"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "coldstart",
  "gapworks",
  "hush",
  "iron_town",

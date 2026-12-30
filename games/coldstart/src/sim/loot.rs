@@ -1,0 +1,301 @@
+//! What is in things, what falls out of things, and who gets it.
+
+use super::{
+    bag::Item,
+    build::Sort as House,
+    chunk::Holds,
+    foe::{Foe, Side},
+    game::{Ask, Game, Keep, News, STEP, Tell, Who},
+    world::level_at,
+};
+use crate::data::{
+    blades::BladeSeed,
+    cues::Cue,
+    foes::Kind,
+    guns::GunSeed,
+    skills::{Perk, Skill},
+    stuff::{Heap, KINDS, Rare, Sort, Stuff, heap},
+    worn::{CoreSeed, PlateSeed},
+};
+use glam::{IVec2, Vec3};
+use oz_core::rng::Rng;
+use serde::{Deserialize, Serialize};
+
+/// Something to pick up.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Loot {
+    Heap(Heap),
+    Item(Item),
+}
+
+/// That, lying about.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Drop {
+    pub id: u32,
+    pub at: Vec3,
+    pub vel: Vec3,
+    pub what: Loot,
+    pub age: f32,
+    pub rests: bool,
+}
+
+/// Days until somebody has put something in it again.
+const FILLS_AGAIN: u32 = 4;
+/// Seconds things lie about.
+const LASTS: f32 = 600.0;
+/// Metres from which heaps come by themselves.
+const COMES: f32 = 2.1;
+
+/// Something of the kind that is kept in one of these.
+fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: f32) -> Vec<Loot> {
+    use Holds::*;
+    use Stuff as S;
+    let mut out = Vec::new();
+    let l = f32::from(level);
+    let many = |rng: &mut Rng, lo: f32, hi: f32| rng.range(lo, hi + 0.99) as u16;
+    let mut give = |rng: &mut Rng, what: Stuff, lo: f32, hi: f32, p: f32| if rng.chance(p) { let n = many(rng, lo, hi); if n > 0 { out.push(Loot::Heap(heap(what, n))) } };
+    match kind {
+        Fridge => { give(rng, S::Tin, 1.0, 2.0, 0.6); give(rng, S::Syrup, 1.0, 1.0, 0.35); give(rng, S::Shroom, 1.0, 3.0, 0.5) }
+        Cupboard => { give(rng, S::Tin, 1.0, 2.0, 0.6); give(rng, S::Grain, 1.0, 2.0, 0.35); give(rng, S::Chems, 1.0, 2.0, 0.4); give(rng, S::Battery, 1.0, 1.0, 0.2) }
+        Drawers => { give(rng, S::Cloth, 1.0, 2.0, 0.5); give(rng, S::Token, 3.0, 12.0, 0.6); give(rng, S::Light, 6.0, 16.0, 0.35); give(rng, S::Battery, 1.0, 1.0, 0.2) }
+        Wardrobe => { give(rng, S::Cloth, 2.0, 5.0, 0.9); give(rng, S::Token, 2.0, 8.0, 0.3) }
+        Shelf => { give(rng, S::Scrap, 2.0, 5.0, 0.5); give(rng, S::Wire, 1.0, 2.0, 0.4); give(rng, S::Tin, 1.0, 1.0, 0.3); give(rng, S::Grain, 1.0, 2.0, 0.2) }
+        Locker => { give(rng, S::Light, 10.0, 24.0, 0.5); give(rng, S::Heavy, 6.0, 16.0, 0.4); give(rng, S::Shell, 3.0, 8.0, 0.4); give(rng, S::Patch, 1.0, 1.0, 0.35) }
+        Crate => { give(rng, S::Wood, 3.0, 6.0, 0.6); give(rng, S::Scrap, 3.0, 8.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.25); give(rng, S::Shell, 3.0, 8.0, 0.3); give(rng, S::Pipebomb, 1.0, 1.0, 0.12) }
+        Register => { give(rng, S::Token, 14.0, 40.0, 1.0) }
+        Toolbox => { give(rng, S::Parts, 1.0, 3.0, 0.8); give(rng, S::Scrap, 3.0, 7.0, 0.7); give(rng, S::Wire, 1.0, 3.0, 0.6); give(rng, S::Fuel, 2.0, 6.0, 0.3) }
+        Cabinet => { give(rng, S::Patch, 1.0, 2.0, 0.85); give(rng, S::Chems, 1.0, 3.0, 0.6); give(rng, S::Surge, 1.0, 1.0, 0.2) }
+        Safe => { give(rng, S::Token, 40.0, 110.0, 1.0); give(rng, S::Cell, 12.0, 30.0, 0.5) }
+        Bin => { give(rng, S::Scrap, 1.0, 4.0, 0.7); give(rng, S::Cloth, 1.0, 2.0, 0.4); give(rng, S::Shroom, 1.0, 2.0, 0.3) }
+        Trunk => { give(rng, S::Fuel, 2.0, 7.0, 0.6); give(rng, S::Parts, 1.0, 2.0, 0.6); give(rng, S::Flare, 1.0, 2.0, 0.4); give(rng, S::Heavy, 6.0, 14.0, 0.3) }
+        Rack => { give(rng, S::Light, 14.0, 30.0, 0.6); give(rng, S::Heavy, 10.0, 24.0, 0.6); give(rng, S::Shell, 5.0, 12.0, 0.6); give(rng, S::Cell, 10.0, 24.0, 0.4) }
+        Prize => { give(rng, S::Token, 60.0, 140.0, 1.0); give(rng, S::Surge, 1.0, 2.0, 0.8); give(rng, S::Rocket, 1.0, 3.0, 0.5); give(rng, S::Heavy, 14.0, 30.0, 0.8); give(rng, S::Pipebomb, 1.0, 2.0, 0.6) }
+    }
+    let _ = house;
+    // And something that is not like any other.
+    let things = match kind { Prize => 4, Rack => 1 + usize::from(rng.chance(0.4)), Safe => 1, Locker | Crate => usize::from(rng.chance(0.22)), Wardrobe | Toolbox | Trunk => usize::from(rng.chance(0.13)), _ => usize::from(rng.chance(0.045)) };
+    for i in 0..things {
+        let better = if i == 0 { least } else { Rare::Plain };
+        let item = thing(rng, level, luck * (1.0 + l * 0.035), better, match kind { Wardrobe => Some(2), Toolbox => Some(1), Rack => Some(0), _ => None });
+        out.push(Loot::Item(item));
+    }
+    out
+}
+
+/// One gun, blade, plate or core: 0, 1, 2 or 3, or any of them.
+pub fn thing(rng: &mut Rng, level: u8, luck: f32, least: Rare, sort: Option<u8>) -> Item {
+    let sort = sort.unwrap_or_else(|| { let c = rng.unit(); if c < 0.62 { 0 } else if c < 0.80 { 1 } else if c < 0.94 { 2 } else { 3 } });
+    let level = (i32::from(level) + rng.below(3) as i32 - 1).max(1) as u8;
+    match sort {
+        0 => { let mut s = GunSeed::roll(rng, level, luck); if s.rare < least { s = GunSeed::of(rng, level, least) } Item::gun(s) }
+        1 => { let mut s = BladeSeed::roll(rng, level, luck); s.rare = s.rare.max(least); Item::Blade { seed: s, wear: rng.range(0.0, 0.35) } }
+        2 => { let mut s = PlateSeed::roll(rng, level, luck); s.rare = s.rare.max(least); Item::Plate { seed: s, wear: rng.range(0.0, 0.35) } }
+        _ => { let mut s = CoreSeed::roll(rng, luck); s.rare = s.rare.max(least); Item::Core { seed: s } }
+    }
+}
+
+impl Game {
+    /// Lets something fall, a little way off.
+    pub fn throw(&mut self, what: Loot, at: Vec3, wide: f32) {
+        let a = self.rng.range(0.0, std::f32::consts::TAU);
+        let vel = Vec3::new(a.cos() * wide * 0.6, self.rng.range(2.6, 4.4), a.sin() * wide * 0.6);
+        let id = self.new_id();
+        self.tell(Tell::Drop(Drop { id, at, vel, what, age: 0.0, rests: false }));
+    }
+
+    pub(super) fn open_hold(&mut self, _who: Who, c: IVec2, n: u16, luck: f32) {
+        let chunk = self.places.chunk(c);
+        let Some(hold) = chunk.holds.get(usize::from(n)).copied() else { return };
+        let day = self.day();
+        if !self.can_open(c, n) { return }
+        self.change(c, |k| { k.opened.insert(n, day); });
+        let mut rng = Rng::new(super::world::chunk_seed(chunk.level.into(), c) ^ (u64::from(n) << 20) ^ (u64::from(day / FILLS_AGAIN) << 40) ^ self.rng.next_u64());
+        let house = chunk.home(hold.at).map_or(House::House, |h| h.1.sort);
+        let mut found = Vec::new();
+        // There is something in it for each of them.
+        for _ in 0..1 + (self.players() - 1).div_ceil(2) { found.append(&mut find(&mut rng, hold.kind, house, chunk.level, hold.least, luck.clamp(0.5, 4.0))) }
+        self.tell(Tell::Cue { cue: Cue::Chest, at: hold.at });
+        if found.is_empty() { self.tell_one(_who, Tell::Toast("EMPTY".into())) }
+        for f in found { self.throw(f, hold.at + Vec3::Y * 0.35, 1.7) }
+    }
+
+    /// There may be something in it.
+    pub fn can_open(&self, c: IVec2, n: u16) -> bool {
+        self.places.changed.get(&c).and_then(|k| k.opened.get(&n)).is_none_or(|d| self.day() >= d + FILLS_AGAIN)
+    }
+
+    /// What is left of one of them.
+    pub(super) fn leaves(&mut self, f: &Foe) {
+        let facts = f.kind.facts();
+        let at = f.at + Vec3::Y * 0.7;
+        let luck = 1.0 + 0.1 * f32::from(f.level) + if f.twist.is_some() { 1.5 } else { 0.0 };
+        let mut rng = self.rng.fork();
+        let share = 1.0 + 0.4 * (self.players() - 1) as f32;
+        let roll = |rng: &mut Rng, p: f32| rng.chance(p * share);
+        if f.kind == Kind::Tick && !roll(&mut rng, 0.25) { return }
+        if roll(&mut rng, 0.55) { let n = rng.range(1.0, 3.0 + facts.threat) as u16; self.throw(Loot::Heap(heap(Stuff::Scrap, n)), at, 1.0) }
+        if roll(&mut rng, 0.30) { let n = rng.range(2.0, 6.0 + 3.0 * facts.threat) as u16; self.throw(Loot::Heap(heap(Stuff::Token, n)), at, 1.0) }
+        if roll(&mut rng, 0.42) {
+            let (what, n) = [(Stuff::Light, 10.0), (Stuff::Light, 12.0), (Stuff::Heavy, 7.0), (Stuff::Shell, 4.0), (Stuff::Cell, 8.0)][rng.below(5)];
+            self.throw(Loot::Heap(heap(what, (n * rng.range(0.6, 1.4)) as u16)), at, 1.2);
+        }
+        if roll(&mut rng, 0.10) { self.throw(Loot::Heap(heap(if rng.chance(0.5) { Stuff::Patch } else { Stuff::Battery }, 1)), at, 1.0) }
+        let things = if facts.great { 3 } else { usize::from(roll(&mut rng, 0.03 + 0.028 * facts.threat + if f.twist.is_some() { 0.35 } else { 0.0 } + if f.side == Side::Rustler { 0.10 } else { 0.0 })) };
+        for i in 0..things {
+            let least = if facts.great && i == 0 { Rare::Great } else if facts.great { Rare::Fine } else { Rare::Plain };
+            let item = thing(&mut rng, f.level, luck, least, None);
+            self.throw(Loot::Item(item), at, 1.6);
+        }
+    }
+
+    pub(super) fn drops_step(&mut self, dt: f32) {
+        let me = self.hero.at + Vec3::Y * 0.6;
+        let can = self.hero.down.is_none();
+        let mut grabs = Vec::new();
+        let mut drops = std::mem::take(&mut self.drops);
+        for d in &mut drops {
+            d.age += dt;
+            let far = d.at.distance(me);
+            if let (Loot::Heap(h), true) = (d.what, can && d.age > 0.55 && far < COMES) {
+                // Only what there is room for.
+                let mut bag = self.hero.life.bag.clone();
+                if bag.put(h) < h.many {
+                    d.at += (me - d.at) * (1.0 - (-9.0 * dt).exp());
+                    if far < 0.7 && d.age < 1.0e6 { grabs.push(d.id); d.age = 1.0e6 }
+                    continue;
+                }
+            }
+            if d.rests { continue }
+            d.vel.y -= 13.0 * dt;
+            let (at, hit) = self.places.walk(d.at, glam::Vec2::new(d.vel.x, d.vel.z) * dt, 0.12, 0.2, 0.05);
+            if hit.is_some() { d.vel.x *= -0.4; d.vel.z *= -0.4 }
+            d.at.x = at.x;
+            d.at.z = at.z;
+            d.at.y += d.vel.y * dt;
+            let floor = self.places.support(Vec3::new(d.at.x, d.at.y.max(at.y), d.at.z), 0.1, 0.3) + 0.12;
+            if d.at.y <= floor && d.vel.y < 0.0 {
+                d.at.y = floor;
+                d.vel = Vec3::new(d.vel.x * 0.5, -d.vel.y * 0.35, d.vel.z * 0.5);
+                if d.vel.length() < 0.8 { d.rests = true; d.vel = Vec3::ZERO }
+            }
+        }
+        drops.append(&mut self.drops);
+        self.drops = drops;
+        for id in grabs { self.ask(Ask::Grab { id }) }
+        if self.keeps && self.steps.is_multiple_of(300) {
+            let old: Vec<u32> = self.drops.iter().filter(|d| (d.age > LASTS && d.age < 1.0e6) || d.age > 1.0e6 + 5.0).map(|d| d.id).collect();
+            for id in old { self.tell(Tell::Gone(id)) }
+        }
+        let _ = STEP;
+    }
+
+    pub(super) fn got(&mut self, l: Loot) {
+        match l {
+            Loot::Heap(h) => {
+                let more = if matches!(h.what.facts().sort, Sort::Ammo | Sort::Money) { 1.0 + 0.4 * self.hero.perk(Perk::Magpie) } else { 1.0 };
+                let h = heap(h.what, (f32::from(h.many) * more).round() as u16);
+                let left = self.hero.life.bag.put(h);
+                if left > 0 { let at = self.hero.at; self.ask(Ask::Leave { at, heaps: vec![heap(h.what, left)] }) }
+                self.cue(if h.what == Stuff::Token { Cue::Coin } else { Cue::Pick });
+                self.learn(Skill::Scavenging, 0.4);
+                if h.what.facts().sort == Sort::Ammo && self.hero.perk(Perk::Quartermaster) > 0.0 && !self.mates.is_empty() {
+                    let half = heap(h.what, (h.many / 2).max(1));
+                    let at = self.hero.at;
+                    let near: Vec<Who> = self.mates.iter().filter(|m| m.at.distance(at) < 20.0).map(|m| m.id).collect();
+                    if self.keeps { for m in near { self.tell_one(m, Tell::Refund(vec![half])) } }
+                }
+            }
+            Loot::Item(i) => {
+                self.hero.life.bag.items.push(i);
+                self.cue(match i.rare() { Rare::Storied => Cue::Storied, Rare::Fine | Rare::Great => Cue::Rare, _ => Cue::Pick });
+                self.learn(Skill::Scavenging, 2.0);
+                if i.rare() >= Rare::Great && !self.mates.is_empty() { let words = format!("{} FOUND {}", self.hero.life.name, i.name()); self.ask(Ask::Tell { words }) }
+                self.wear_if_empty();
+            }
+        }
+        self.news.push(News::Got(l));
+    }
+
+    /// The first gun one finds is taken in hand, and the first coat put on.
+    fn wear_if_empty(&mut self) {
+        let l = &mut self.hero.life;
+        let Some(i) = l.bag.items.last().copied() else { return };
+        match i {
+            Item::Gun { .. } if l.guns[1].is_none() => { l.guns[1] = Some(i); l.bag.items.pop(); }
+            Item::Plate { .. } if l.plate.is_none() => { l.plate = Some(i); l.bag.items.pop(); }
+            Item::Core { .. } if l.core.is_none() => { l.core = Some(i); l.bag.items.pop(); }
+            _ => return,
+        }
+        self.hero.dress();
+        self.hero.guard = self.hero.guard_most();
+    }
+
+    // ---- What is kept for everybody ----
+
+    fn keep(&mut self, k: Keep) -> Option<(&mut Vec<u16>, &mut Vec<Item>)> {
+        match k {
+            Keep::Stash => Some((&mut self.stash.0, &mut self.stash.1)),
+            Keep::Boot(id) => self.cars.iter_mut().find(|c| c.id == id).map(|c| { c.used = true; (&mut c.heaps, &mut c.items) }),
+            Keep::Chest(..) => None,
+        }
+    }
+
+    pub(super) fn with_keep(&mut self, k: Keep, how: impl FnOnce(&mut Vec<u16>, &mut Vec<Item>)) {
+        if let Keep::Chest(c, id) = k {
+            self.change(c, |k| if let Some(p) = k.placed.iter_mut().find(|p| p.id == id) {
+                let mut heaps = vec![0; KINDS];
+                for h in &p.heaps { heaps[h.what as usize] += h.many }
+                how(&mut heaps, &mut p.items);
+                p.heaps = Stuff::ALL.iter().filter(|s| heaps[**s as usize] > 0).map(|s| heap(*s, heaps[*s as usize])).collect();
+            });
+        } else {
+            if let Some((h, i)) = self.keep(k) { h.resize(KINDS, 0); how(h, i) }
+            match k { Keep::Boot(id) => self.show_car(id), _ => if !self.mates.is_empty() { let s = self.stash.clone(); self.told.push((None, Tell::Keep(Keep::Stash, s.0, s.1))) } }
+        }
+    }
+
+    pub(super) fn store(&mut self, _who: Who, k: Keep, h: Option<Heap>, item: Option<Item>) {
+        self.with_keep(k, |heaps, items| {
+            if let Some(h) = h { heaps[h.what as usize] = heaps[h.what as usize].saturating_add(h.many) }
+            if let Some(i) = item && items.len() < 200 { items.push(i) }
+        });
+    }
+
+    pub(super) fn fetch(&mut self, who: Who, k: Keep, h: Option<Heap>, item: Option<Item>) {
+        let mut give = Vec::new();
+        self.with_keep(k, |heaps, items| {
+            if let Some(h) = h { let n = heaps[h.what as usize].min(h.many); if n > 0 { heaps[h.what as usize] -= n; give.push(Loot::Heap(heap(h.what, n))) } }
+            if let Some(i) = item && let Some(n) = items.iter().position(|o| *o == i) { items.remove(n); give.push(Loot::Item(i)) }
+        });
+        for g in give { self.tell_one(who, Tell::Give(g)) }
+    }
+
+    pub(super) fn boxed(&mut self, k: Keep, heaps: Vec<u16>, items: Vec<Item>) {
+        if k == Keep::Stash { self.stash = (heaps, items) }
+    }
+
+    /// What is in one of them.
+    pub fn kept(&self, k: Keep) -> (Vec<u16>, Vec<Item>) {
+        let mut heaps = vec![0; KINDS];
+        match k {
+            Keep::Stash => { let mut h = self.stash.0.clone(); h.resize(KINDS, 0); (h, self.stash.1.clone()) }
+            Keep::Boot(id) => self.boot(id).map_or((heaps, Vec::new()), |b| { let mut h = b.0.to_vec(); h.resize(KINDS, 0); (h, b.1.to_vec()) }),
+            Keep::Chest(c, id) => {
+                let Some(p) = self.places.changed.get(&c).and_then(|k| k.placed.iter().find(|p| p.id == id)) else { return (heaps, Vec::new()) };
+                for h in &p.heaps { heaps[h.what as usize] += h.many }
+                (heaps, p.items.clone())
+            }
+        }
+    }
+
+    /// Something out of a place that is this far out.
+    pub fn reward(&mut self, at: Vec3, things: usize, least: Rare) {
+        let level = level_at(super::body::xz(at)).max(1);
+        let mut rng = self.rng.fork();
+        for i in 0..things { let t = thing(&mut rng, level, 2.0, if i == 0 { least } else { Rare::Plain }, None); self.throw(Loot::Item(t), at + Vec3::Y, 1.6) }
+        let n = (rng.range(18.0, 40.0) * (1.0 + 0.1 * f32::from(level))) as u16;
+        self.throw(Loot::Heap(heap(Stuff::Token, n)), at + Vec3::Y, 1.4);
+        let (what, n) = [(Stuff::Light, 24), (Stuff::Heavy, 16), (Stuff::Shell, 10), (Stuff::Fuel, 6), (Stuff::Patch, 2)][rng.below(5)];
+        self.throw(Loot::Heap(heap(what, n)), at + Vec3::Y, 1.4);
+    }
+}

@@ -1,0 +1,830 @@
+//! What is seen, heard and pressed. The rules run at their own even pace, sixty steps to the second,
+//! whatever the screen does; everything here only watches them and draws.
+
+mod actors;
+mod chart;
+pub mod cover;
+mod dev;
+mod easel;
+mod fx;
+mod hands;
+mod hud;
+mod icons;
+pub mod options;
+mod pages;
+mod props;
+mod saves;
+mod scene;
+mod shapes;
+mod signs;
+mod sky;
+#[cfg(feature = "audio")]
+mod sound;
+mod turntable;
+mod ui;
+
+use crate::{
+    net::{Door, Knock, Near, Visit},
+    sim::{Game, body::{Input, Life, flat}, game::{Ask, News, STEP, WorldSave}},
+};
+use bevy::{
+    input::keyboard::{Key, KeyboardInput},
+    light::{DirectionalLightShadowMap, PointLightShadowMap},
+    prelude::*,
+    render::view::ColorGrading,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
+use options::{Do, Options, Set};
+use oz_engine::{clipboard, eye::WorldEye, lod::Looked, pace::Worth, present::{Picture, PresentPlugin}, start::{EnginePlugin, present_mode, window_mode}};
+use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, LookStick, Rumble, nav::Repeat, shape};
+use oz_net::rendezvous::Boards;
+use pages::{Desk, Front, Open, Wants};
+use saves::{Kept, LIVES};
+use sky::Eye;
+use std::f32::consts::{PI, TAU};
+use ui::{Heard, Said, Ui};
+
+/// Seconds between one writing down of everything and the next.
+const KEEPS_EVERY: f32 = 60.0;
+/// A slow machine is played slowly, not in leaps: so many steps in one picture at most.
+const MOST_STEPS: f32 = 6.0;
+/// Seconds after the window comes back in which a click is only that.
+const COMES_BACK: f32 = 0.25;
+/// Seconds of holding until pointing out becomes shouting.
+const SHOUTS_AFTER: f32 = 0.26;
+/// Seconds of holding until the pack is the map.
+const MAP_AFTER: f32 = 0.24;
+/// Seconds of holding on until one has given up.
+const GIVES_UP: f32 = 1.4;
+/// The world behind the title.
+const TITLE_SEED: u64 = 1;
+/// Pixels a page has to have, across and down, to hold what is on it.
+const PAGE: (u32, u32) = (600, 330);
+
+/// What is being played, or what is behind the title.
+#[derive(Resource)]
+pub struct Play {
+    pub game: Option<Game>,
+    /// Somebody is in it. If not, it is only looked at.
+    pub on: bool,
+    slot: usize,
+    door: Option<Door>,
+    visit: Option<Visit>,
+    near: Near,
+    /// Where was last knocked, to go back there by oneself when the line fails.
+    last_to: Option<String>,
+    owed: f32,
+    /// Steps taken this frame, and how far the next one is along.
+    pub steps: u32,
+    pub between: f32,
+    /// What happened this frame.
+    pub news: Vec<News>,
+    /// What the pages want heard.
+    pub heard: Vec<Heard>,
+    /// Which way one looks: ahead of the rules, so that it answers at once.
+    pub look: Vec2,
+    ask: Input,
+    pub shines: Vec<scene::Shine>,
+    pub grey: f32,
+    pub night_eyes: f32,
+    /// How bright the lamp on one's head is: less when what it falls on is near, as an eye would have it.
+    pub head_lamp: f32,
+    pub desk: Desk,
+    pub open: Option<Open>,
+    /// Which of the works is about to be put up, and how it is turned.
+    pub build: Option<(usize, u8)>,
+    /// It would stand where it is shown.
+    pub stands: bool,
+    pub shout: Option<Vec2>,
+    pub gives_up: f32,
+    pub taught: bool,
+    /// How dark the screen is, coming in and going out.
+    pub black: f32,
+    quit: bool,
+    kept: f32,
+    pub still: bool,
+    /// Seconds left in which everything goes slowly, and how slowly.
+    slow: (f32, f32),
+    /// Knocks the eye still feels: how far it is leant over, and how far it is drawn in.
+    leant: f32,
+    drawn: f32,
+}
+
+/// The seconds a great moment lasts, and what is left of the pace of things while it does.
+const GREAT_MOMENT: (f32, f32) = (0.34, 0.22);
+const GOOD_MOMENT: (f32, f32) = (0.10, 0.35);
+/// Metres from which something that comes apart is felt.
+const FELT_FROM: f32 = 14.0;
+
+pub(crate) fn fresh_seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.as_nanos() as u64)
+}
+pub(crate) fn new_kept(life: &Life) -> Kept {
+    Kept { life: life.clone(), world: WorldSave { seed: fresh_seed(), ..WorldSave::default() } }
+}
+fn read_all() -> Vec<Option<Kept>> {
+    let dir = options::home();
+    (0..LIVES).map(|n| saves::read(&dir, n)).collect()
+}
+
+impl Play {
+    fn new() -> Self {
+        Self {
+            game: None, on: false, slot: 0, door: None, visit: None, near: Near::default(), last_to: None, owed: 0.0, steps: 0, between: 0.0, news: Vec::new(), heard: Vec::new(), look: Vec2::ZERO, ask: Input::default(), shines: Vec::new(), grey: 1.0, night_eyes: 0.0, head_lamp: 0.0,
+            desk: Desk::new(read_all()), open: None, build: None, stands: false, shout: None, gives_up: 0.0, taught: false, black: 1.0, quit: false, kept: 0.0, still: false, slow: (0.0, 1.0), leant: 0.0, drawn: 0.0,
+        }
+    }
+    /// Whether anything is open that the hands are needed for.
+    pub fn pages_open(&self) -> bool {
+        self.open.is_some() || self.desk.settings || !self.on
+    }
+    /// Everything goes slowly for a moment.
+    pub fn is_slow(&self) -> bool {
+        self.slow.0 > 0.0 && self.alone()
+    }
+    fn alone(&self) -> bool {
+        self.door.is_none() && self.visit.is_none()
+    }
+    fn say(&mut self, words: &str) {
+        self.news.push(News::Toast(words.into()));
+    }
+
+    fn enter(&mut self, game: Game) {
+        self.look = Vec2::new(game.hero.yaw, 0.0);
+        self.game = Some(game);
+        (self.on, self.black, self.open, self.build, self.owed, self.ask, self.kept) = (true, 1.0, None, None, 0.0, Input::default(), 0.0);
+        self.desk.map = None;
+    }
+
+    fn begin(&mut self, slot: usize, life: Life) {
+        self.slot = slot;
+        let world = self.desk.lives.get(slot).and_then(Option::as_ref).map_or_else(|| WorldSave { seed: fresh_seed(), ..WorldSave::default() }, |k| k.world.clone());
+        self.enter(Game::open(world, life));
+        self.keep();
+    }
+
+    fn open_door(&mut self) {
+        match Door::open(Some(Boards::chosen())) {
+            Ok(door) => self.door = Some(door),
+            Err(error) => {
+                warn!("Could not open the door: {error}");
+                self.say("THE DOOR WILL NOT OPEN. IS THE NETWORK THERE?");
+            }
+        }
+    }
+
+    fn knock(&mut self, slot: usize, life: Life, to: String) {
+        self.slot = slot;
+        match Visit::knock(&to, life, Boards::chosen()) {
+            Ok(visit) => (self.visit, self.last_to) = (Some(visit), Some(to)),
+            Err(_) => self.desk.front = Front::Shut { why: "THERE IS NO SUCH DOOR.".into() },
+        }
+    }
+
+    /// Writes down whoever plays, and their world if it is theirs.
+    fn keep(&mut self) {
+        self.kept = 0.0;
+        let (Some(game), true) = (&self.game, self.on) else { return };
+        let life = game.life_to_keep();
+        let world = if game.keeps { game.save() } else { self.desk.lives.get(self.slot).and_then(Option::as_ref).map_or_else(|| new_kept(&life).world, |k| k.world.clone()) };
+        let kept = Kept { life, world };
+        if let Err(error) = saves::write(&options::home(), self.slot, &kept) {
+            warn!("Could not save: {error}");
+            self.say("NOTHING CAN BE SAVED. IS THE DISK FULL?");
+        }
+        if let Some(l) = self.desk.lives.get_mut(self.slot) { *l = Some(kept) }
+    }
+
+    /// Back to the title, however it came to that.
+    fn go_home(&mut self) {
+        if !self.on { self.visit = None; return }
+        self.keep();
+        if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) { door.shut(game) }
+        if let (Some(visit), Some(game)) = (&mut self.visit, &mut self.game) { game.ask(Ask::Bye); visit.step(game, &Input::default()); visit.flush() }
+        (self.game, self.door, self.visit, self.open, self.build, self.on) = (None, None, None, None, None, false);
+        (self.desk.settings, self.desk.front, self.desk.last, self.black) = (false, Front::Title, self.slot, 1.0);
+    }
+
+    /// Hears what friends said since the last frame.
+    fn listen(&mut self) {
+        if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) { door.poll(game) }
+        let Some(visit) = &mut self.visit else {
+            if !self.on && matches!(self.desk.front, Front::Join { .. }) { self.near.poll() }
+            return;
+        };
+        let (knock, new) = visit.poll();
+        let lost = visit.is_lost();
+        if let Some(game) = new { self.enter(game) }
+        match knock {
+            Knock::Waiting(word) => if !self.desk.word.starts_with("THE LINE") && !self.desk.word.starts_with("COPIED") { self.desk.word = word.into() },
+            Knock::In => {}
+            Knock::Shut(why) => {
+                let (was_in, slot, to) = (self.on, self.slot, self.last_to.clone());
+                if was_in { self.go_home() }
+                self.visit = None;
+                self.desk.front = Front::Shut { why };
+                // Nobody meant that. Back in, without having to ask.
+                if lost && was_in && let (Some(to), Some(k)) = (to, self.desk.lives.get(slot).and_then(Option::as_ref)) {
+                    let life = k.life.clone();
+                    self.knock(slot, life, to);
+                    if self.visit.is_some() { (self.desk.front, self.desk.word) = (Front::Knocking { slot }, "THE LINE WENT DEAD. GOING BACK IN...".into()) }
+                }
+            }
+        }
+    }
+
+    fn does(&mut self, wants: Wants) {
+        match wants {
+            Wants::Begin { slot, life } => self.begin(slot, *life),
+            Wants::Knock { slot, life, to } => self.knock(slot, *life, to),
+            Wants::Leave => self.visit = None,
+            Wants::Home => self.go_home(),
+            Wants::Quit => { self.go_home(); self.quit = true }
+            Wants::OpenDoor => self.open_door(),
+            Wants::ShutDoor => { if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) { door.shut(game) } self.door = None }
+            Wants::SendHome(id) => if let (Some(door), Some(game)) = (&mut self.door, &mut self.game) { door.send_home(game, id) },
+            Wants::CopyCode | Wants::CopyInvite => {
+                let text = self.door.as_ref().and_then(|d| if matches!(wants, Wants::CopyCode) { d.code() } else { d.invite() });
+                self.say(if text.is_some_and(|t| clipboard::copy(&t)) { "COPIED. SEND IT TO THEM." } else { "THERE IS NOWHERE TO COPY IT TO" });
+            }
+            Wants::PasteReply => {
+                let took = clipboard::paste().is_some_and(|t| self.door.as_mut().is_some_and(|d| d.accept_reply(&t)));
+                self.say(if took { "THEY CAN COME IN NOW" } else { "THAT IS NOT A REPLY" });
+            }
+        }
+    }
+
+    /// As many steps as are owed. What is still held stays for the next.
+    fn go_on(&mut self, dt: f32) {
+        let Some(game) = &mut self.game else { return };
+        self.owed = (self.owed + if self.still { 0.0 } else { dt }).min(STEP * MOST_STEPS);
+        while self.owed >= STEP {
+            self.owed -= STEP;
+            (self.ask.yaw, self.ask.pitch) = (self.look.x, self.look.y);
+            let was = game.my_car().map(|c| c.yaw);
+            match (&mut self.door, &mut self.visit) {
+                (Some(door), _) => door.step(game, &self.ask),
+                (_, Some(visit)) => visit.step(game, &self.ask),
+                _ => game.step(&self.ask),
+            }
+            self.steps += 1;
+            self.look += Vec2::new(-game.hero.kick.x, game.hero.kick.y) * KICK_STAYS;
+            // Whoever sits in a car is turned with it.
+            if let (Some(was), Some(c)) = (was, game.my_car()) { self.look.x += (c.yaw - was + PI).rem_euclid(TAU) - PI }
+            self.news.append(&mut game.news);
+            // Said once; what is held goes on.
+            let a = self.ask;
+            self.ask = Input { go: a.go, run: a.run, crouch: a.crouch, aim: a.aim, fire_held: a.fire_held, melee_held: a.melee_held, hold: a.hold, gas: a.gas, brake: a.brake, horn: a.horn, ..Input::default() };
+        }
+        self.look.y = self.look.y.clamp(-LOOKS_UP, LOOKS_UP);
+        self.between = self.owed / STEP;
+        if let Some(door) = &mut self.door { door.flush() }
+        if let Some(visit) = &mut self.visit { visit.flush() }
+    }
+}
+
+/// How much of a gun's kick has to be pulled back by hand; the rest settles by itself.
+const KICK_STAYS: f32 = 0.6;
+const LOOKS_UP: f32 = 1.42;
+
+pub fn run() {
+    let o = Options::load();
+    let mut app = App::new();
+    app.add_plugins(EnginePlugin { vsync: o.on(Set::Vsync), fullscreen: o.on(Set::Full), ..EnginePlugin::new("COLD START") });
+    app.configure_sets(PreUpdate, GatherInput.after(oz_shell::Deaf));
+    app.add_plugins((PresentPlugin, InputPlugin));
+    app.insert_resource(ClearColor(Color::BLACK)).insert_resource(o).insert_resource(Play::new());
+    app.init_resource::<Worth>().init_resource::<scene::Stage>().init_resource::<Eye>().init_resource::<easel::Easel>().init_resource::<actors::Cast>().init_resource::<fx::Fx>().init_resource::<hands::Feel>().init_resource::<hud::Hud>().init_resource::<Gait>().init_resource::<Paper>();
+    #[cfg(feature = "audio")]
+    app.add_plugins(sound::SoundPlugin);
+    app.add_systems(Startup, (sky::set_up, scene::set_up, fx::set_up).chain());
+    app.add_systems(PreUpdate, dev::drive.after(GatherInput));
+    app.add_systems(Update, (
+        (scene::age, weigh, look, step, stand, happened).chain(), (scene::build, actors::act, ghost, hands::take_up, turntable::turn, fx::draw, fx::scatter, flashes, easel::hang).chain(), (sky::see, scene::shine, bright).chain(), paper, (oz_engine::lod::make, oz_engine::lod::choose).chain(), (window, leave).chain(),
+    ).chain());
+    app.run();
+}
+
+/// Radians of a mouse's count at a speed of 1.
+const MOUSE: f32 = 0.0044;
+
+fn look(time: Res<Time>, d: Res<Devices>, o: Res<Options>, mut play: ResMut<Play>, mut stick: Local<LookStick>) {
+    let dt = time.delta_secs().min(0.05);
+    let play = &mut *play;
+    if play.pages_open() || play.shout.is_some() || play.black > 0.7 { return }
+    let Some(game) = &play.game else { return };
+    let aim = game.hero.arms.aim;
+    let slow = 1.0 + (o.part(Set::AimSpeed) - 1.0) * aim;
+    stick.deadzone = o.part(Set::Dead);
+    let up = if o.on(Set::Invert) { 1.0 } else { -1.0 };
+    let mouse = d.mouse * MOUSE * o.part(Set::Mouse);
+    // Over somebody one aims at, a stick is slower, and goes with them a little.
+    let mut drag = 1.0;
+    let help = o.part(Set::Help);
+    if d.is_pad() && help > 0.0 && matches!(game.hero.life.hand, crate::sim::body::Hand::Gun(_)) && let Some((yaw, pitch)) = game.helped_aim() {
+        let off = Vec2::new((yaw - play.look.x + PI).rem_euclid(TAU) - PI, pitch - play.look.y);
+        drag = 1.0 - 0.5 * help * (1.0 - off.length() / 0.16).clamp(0.0, 1.0);
+        if d.right.length() > 0.2 || d.left.length() > 0.3 || aim > 0.3 { play.look += off * (1.0 - (-dt * 3.2 * help * (0.35 + aim)).exp()) }
+    }
+    let push = stick.turn(d.right, 2.0 * drag, dt) * Vec2::new(o.part(Set::StickX), o.part(Set::StickY));
+    let by = (mouse + push) * slow;
+    play.look += Vec2::new(-by.x, by.y * up);
+    play.look.y = play.look.y.clamp(-LOOKS_UP, LOOKS_UP);
+}
+
+#[derive(Default)]
+struct Flick {
+    run: bool,
+    crouch: bool,
+    aim: bool,
+    even: Even,
+    front: bool,
+    back: f32,
+    /// How long the button that points things out has been held.
+    ping: f32,
+    /// And the one for the pack.
+    pack: f32,
+    /// A page was open a frame ago: what is still held then was meant for it.
+    page: bool,
+}
+
+/// Evens out the clock. A screen shows pictures at an even pace, but the time between two of them is
+/// measured a little long or a little short; walking by it would shiver.
+#[derive(Default)]
+struct Even { mean: f32, owed: f32 }
+impl Even {
+    fn tick(&mut self, dt: f32) -> f32 {
+        self.mean = if self.mean == 0.0 { dt } else { self.mean + (dt - self.mean) * 0.06 };
+        // Something held the picture up: that is real, and is not spread about.
+        if (dt - self.mean).abs() > self.mean * 0.4 { return (dt + std::mem::take(&mut self.owed)).max(0.0) }
+        self.owed += dt - self.mean;
+        let back = self.owed * 0.08;
+        self.owed -= back;
+        self.mean + back
+    }
+}
+
+/// What the buttons say to the body.
+fn to_body(d: &Devices, o: &Options, game: &Game) -> Input {
+    let b = &o.binds;
+    let hit = |a| b.hit(d, a);
+    let held = |a| b.down(d, a);
+    let axis = |plus, minus| f32::from(u8::from(held(plus))) - f32::from(u8::from(held(minus)));
+    let keys = Vec2::new(axis(Do::East, Do::West), axis(Do::North, Do::South));
+    let stick = shape(d.left, o.part(Set::Dead));
+    let go = if stick.length() > keys.length() { stick } else { keys.clamp_length_max(1.0) };
+    if game.task.is_some() {
+        // Any of these stops the needle.
+        let tap = hit(Do::Use) || hit(Do::Fire) || hit(Do::Jump);
+        return Input { tap, go: if go.length() > 0.7 { go } else { Vec2::ZERO }, dodge: hit(Do::Dodge) || hit(Do::Pause), ..Input::default() };
+    }
+    let driving = game.hero.seat.is_some_and(|s| s.1 == 0);
+    if driving {
+        let gas = d.triggers[1].max(keys.y).clamp(0.0, 1.0);
+        let brake = d.triggers[0].max(-keys.y).clamp(0.0, 1.0);
+        return Input { go: Vec2::new(go.x, 0.0), gas, brake, horn: held(Do::Melee), jump: held(Do::Jump), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default() };
+    }
+    let free = d.is_pad() && hit(Do::Use) && game.prompt().is_none();
+    Input {
+        go, run: held(Do::Run), crouch: held(Do::Crouch), jump: hit(Do::Jump), dodge: hit(Do::Dodge), fire: hit(Do::Fire), fire_held: held(Do::Fire), aim: held(Do::Aim), melee: hit(Do::Melee), melee_held: held(Do::Melee), reload: hit(Do::Reload) || free,
+        swap: i8::from(hit(Do::Swap)) - (d.scroll.clamp(-1.0, 1.0) as i8), slot: if hit(Do::First) { Some(0) } else if hit(Do::Second) { Some(1) } else if hit(Do::Blade) { Some(2) } else { None },
+        throw: hit(Do::Throw), item: i8::from(hit(Do::ItemNext)), tap: hit(Do::Use), hold: held(Do::Use), lamp: hit(Do::Lamp), ..Input::default()
+    }
+}
+
+/// Presses are kept until a step has taken them.
+fn then(a: Input, b: Input) -> Input {
+    Input {
+        jump: a.jump && a.gas == 0.0 && b.gas == 0.0 || b.jump, dodge: a.dodge || b.dodge, fire: a.fire || b.fire, melee: a.melee || b.melee, reload: a.reload || b.reload, swap: if b.swap != 0 { b.swap } else { a.swap }, slot: b.slot.or(a.slot), throw: a.throw || b.throw, item: if b.item != 0 { b.item } else { a.item },
+        tap: a.tap || b.tap, lamp: a.lamp || b.lamp, ping: a.ping || b.ping, ..b
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query<&Window, With<PrimaryWindow>>, mut play: ResMut<Play>, mut flick: Local<Flick>) {
+    let play = &mut *play;
+    let flick = &mut *flick;
+    let dt = flick.even.tick(time.delta_secs().min(0.1));
+    play.news.clear();
+    play.steps = 0;
+    play.black = (play.black - dt * 1.4).max(0.0);
+    let front = windows.single().is_ok_and(|w| w.focused);
+    let went = flick.front && !front;
+    flick.back = if front && !flick.front { 0.0 } else { flick.back + dt };
+    flick.front = front;
+    play.listen();
+    if !play.on {
+        if play.game.is_none() {
+            // Something to look at behind the title.
+            let mut g = Game::open(WorldSave { seed: TITLE_SEED, clock: 300.0, chapter: 99, ..WorldSave::default() }, Life::new("NOBODY"));
+            g.news.clear();
+            play.game = Some(g);
+        }
+        return;
+    }
+    let hit = |a| o.binds.hit(&d, a);
+    let mut new = Input::default();
+    if play.pages_open() {
+        flick.page = true;
+        (flick.ping, play.shout) = (0.0, None);
+    } else if let Some(game) = &mut play.game {
+        new = to_body(&d, &o, game);
+        // The button that shut a page is not also a blow.
+        if flick.page { flick.page = d.anything_down() && (new.fire_held || new.hold || new.aim); if flick.page { new = Input { go: new.go, ..Input::default() } } }
+        if flick.back < COMES_BACK { (new.fire, new.fire_held, new.aim) = (false, false, false) }
+        if o.once(Set::RunHolds, d.is_pad()) { flick.run = (flick.run != hit(Do::Run)) && new.go.length() > 0.3 && !hit(Do::Crouch); new.run = flick.run }
+        if o.once(Set::CrouchHolds, d.is_pad()) { flick.crouch = (flick.crouch != hit(Do::Crouch)) && !new.run && !new.jump; new.crouch = flick.crouch }
+        if o.once(Set::AimHolds, d.is_pad()) { flick.aim = (flick.aim != hit(Do::Aim)) && !new.run; new.aim = flick.aim }
+        game.hero.mercy = [0.45, 0.72, 1.0, 1.4][o.n(Set::Hard).clamp(0, 3) as usize];
+        if game.hero.seat.is_some() && hit(Do::Crouch) { let to = 1 - o.n(Set::Seat); o.set(Set::Seat, to); o.save() }
+        // Pointing, and shouting for who holds on.
+        let hit = |a| o.binds.hit(&d, a);
+        let shouts = o.binds.down(&d, Do::Shout);
+        if o.binds.down(&d, Do::Ping) || shouts {
+            flick.ping += dt;
+            if shouts || flick.ping > SHOUTS_AFTER {
+                let at = play.shout.unwrap_or(Vec2::ZERO);
+                let to = at + Vec2::new(d.mouse.x, -d.mouse.y) * 0.012;
+                let stick = [d.right, d.left].into_iter().find(|s| s.length() > 0.4);
+                play.shout = Some(stick.unwrap_or(to).clamp_length_max(1.0));
+                if stick.is_some() && d.left.length() > 0.4 { new.go = Vec2::ZERO }
+            }
+        } else if let Some(at) = play.shout.take() {
+            flick.ping = 0.0;
+            if let Some(words) = hud::picked(at) { game.ask(Ask::Say { words }) }
+        } else {
+            new.ping = std::mem::take(&mut flick.ping) > 0.0;
+        }
+        // Down, holding on to the button lets go.
+        play.gives_up = if game.hero.down.is_some() && new.hold { play.gives_up + dt / GIVES_UP } else { 0.0 };
+        if play.gives_up >= 1.0 { game.hero.down = Some(0.0); play.gives_up = 0.0 }
+        // Building takes the hands.
+        if let Some((n, turn)) = &mut play.build {
+            let many = crate::data::recipes::Works::ALL.len() as i32;
+            let by = i32::from(hit(Do::Melee)) - i32::from(hit(Do::Throw)) - d.scroll.clamp(-1.0, 1.0) as i32;
+            if by != 0 { *n = (*n as i32 + by).rem_euclid(many) as usize; play.heard.push(Heard::Move) }
+            if hit(Do::Swap) || hit(Do::Reload) { *turn = (*turn + 1) % 4; play.heard.push(Heard::Move) }
+            if hit(Do::Fire) && flick.back > COMES_BACK { game.put_up(crate::data::recipes::Works::ALL[*n], *turn); }
+            let done = hit(Do::Build) || hit(Do::Dodge) || hit(Do::Pause) || game.hero.down.is_some() || game.hero.seat.is_some();
+            new = Input { go: new.go, run: new.run, crouch: new.crouch, jump: new.jump, ping: new.ping, ..Input::default() };
+            if done { play.build = None; play.heard.push(Heard::Back) }
+        } else if game.task.is_none() && game.hero.down.is_none() {
+            if hit(Do::Build) && game.hero.seat.is_none() && !game.hero.resting { play.build = Some((0, 0)); play.heard.push(Heard::Accept) }
+            // Pressed, the pack; held, the map: both are one button away.
+            let pack = o.binds.down(&d, Do::Pack);
+            flick.pack = if hit(Do::Pack) { dt } else if pack && flick.pack > 0.0 { flick.pack + dt } else if flick.pack > 0.0 { flick.pack = 0.0; play.open = Some(Open::Pack(play.desk.tab)); 0.0 } else { 0.0 };
+            if flick.pack > MAP_AFTER { flick.pack = 0.0; play.open = Some(Open::Pack(pages::MAP)) } else if hit(Do::Map) { play.open = Some(Open::Pack(pages::MAP)) } else if hit(Do::Pause) { play.open = Some(Open::Pause) }
+        } else if game.hero.down.is_some() && hit(Do::Pause) { play.open = Some(Open::Pause) }
+        // Alone, nothing goes on behind somebody's back.
+        if went && play.open.is_none() && play.door.is_none() && play.visit.is_none() { play.open = Some(Open::Pause) }
+        if play.open.is_some() { play.heard.push(Heard::Accept); new = Input::default() }
+    }
+    let stops = play.alone() && (play.desk.settings || match play.open { Some(Open::Pause) => true, Some(Open::Pack(_)) => o.on(Set::Stops), _ => false });
+    play.ask = if play.pages_open() { Input::default() } else { then(play.ask, new) };
+    // Alone, a great blow is seen more slowly; with others the world cannot wait for one of them.
+    play.slow.0 -= dt;
+    let pace = if play.is_slow() { play.slow.1 } else { 1.0 };
+    if !stops { play.go_on(dt * pace) }
+    let opens = play.news.iter().rev().find_map(|n| if let News::Opens(p) = n { Some(*p) } else { None });
+    if let Some(p) = opens && play.open.is_none() { play.open = Some(Open::World(p)); play.build = None; play.heard.push(Heard::Accept) }
+    if play.news.iter().any(|n| matches!(n, News::Moved)) { play.black = 1.0; if let Some(g) = &play.game { play.look = Vec2::new(g.hero.yaw, 0.0) } }
+    // Whatever happens to the machine or the line, not much is lost.
+    play.kept += dt;
+    if play.kept > KEEPS_EVERY && play.game.as_ref().is_some_and(|g| g.hero.down.is_none()) || play.news.iter().any(|n| matches!(n, News::Dawn(_))) { play.keep() }
+}
+
+/// Where someone was at the last two steps of the rules, to be drawn between them: the picture comes
+/// round at other times than the rules do.
+#[derive(Clone, Copy, Default)]
+struct Glide { before: Vec3, after: Vec3 }
+impl Glide {
+    fn to(&mut self, now: Vec3, steps: u32, between: f32) -> Vec3 {
+        if steps > 0 {
+            self.before = if steps == 1 { self.after } else { self.after.lerp(now, 0.5) };
+            self.after = now;
+            if self.before.distance(now) > 3.5 { self.before = now }
+        }
+        self.before.lerp(self.after, between.clamp(0.0, 1.0))
+    }
+}
+
+/// How the eye goes along with the body.
+#[derive(Resource, Default)]
+struct Gait { glide: Glide, step: f32, stride: f32, shake: f32, land: f32, fell: f32, high: f32, lean: f32, punch: f32, wide: f32 }
+
+/// Metres off at which the lamp on one's head is as bright as it gets.
+const LAMP_WHOLE: f32 = 9.0;
+/// Metres behind a car the eye is, from outside, and over it.
+const BEHIND: (f32, f32) = (6.4, 2.3);
+
+fn stand(time: Res<Time>, o: Res<Options>, mut play: ResMut<Play>, mut eye: ResMut<Eye>, mut g: ResMut<Gait>, mut feel: ResMut<hands::Feel>) {
+    let play = &mut *play;
+    let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
+    let Some(game) = &mut play.game else { return };
+    play.grey = game.grey();
+    let ease = |k: f32| 1.0 - (-k * dt).exp();
+    eye.far = 62.0 + 78.0 * play.grey;
+    if !play.on {
+        // Slowly past the fire, for as long as nobody goes in.
+        let a = 0.5 + 0.35 * (now * 0.05).sin();
+        let mid = Vec3::new(32.0, 1.2, 32.0);
+        eye.at = mid + Vec3::new(a.sin() * 17.0, 1.6 + 0.4 * (now * 0.11).sin(), a.cos() * 17.0);
+        eye.at.y = eye.at.y.max(game.places.ground(eye.at.x, eye.at.z) + 1.4);
+        (eye.yaw, eye.pitch, eye.roll, eye.fov) = (a + 0.42, 0.02, 0.0, 56.0);
+        (play.head_lamp, play.night_eyes) = (0.0, 0.0);
+        return;
+    }
+    let h = &mut game.hero;
+    play.night_eyes = h.perk(crate::data::skills::Perk::NightEyes);
+    let (shake, sway) = (o.part(Set::Shake), o.part(Set::Sway));
+    feel.sway_level = sway;
+    g.shake = (g.shake * (-4.5 * dt).exp()).max(std::mem::take(&mut h.shake) * shake);
+    let high = h.eye().y - h.at.y;
+    g.high += (high - g.high) * ease(14.0);
+    let pace = Vec2::new(h.vel.x, h.vel.z).length();
+    if h.on_ground && g.fell < -4.0 { g.land = (-g.fell * 0.018).min(0.25) }
+    g.fell = if h.on_ground { 0.0 } else { h.vel.y };
+    g.land *= (-9.0 * dt).exp();
+    let walks = if h.on_ground && h.seat.is_none() && h.down.is_none() { (pace / 5.0).min(1.5) } else { 0.0 };
+    g.stride += (walks - g.stride) * ease(8.0);
+    g.step += pace * dt * 1.55;
+    g.punch = g.punch * (-9.0 * dt).exp() + h.kick.y * (1.0 - KICK_STAYS) * play.steps as f32;
+    let side = h.vel.x * -flat(h.yaw).y + h.vel.z * flat(h.yaw).x;
+    g.lean += ((-side * 0.0022).clamp(-0.03, 0.03) * sway - g.lean) * ease(8.0);
+    let (aim, run) = (h.arms.aim, h.run && pace > 6.0);
+    let scope = h.gun().map_or(1.0, |(g, _)| if g.stats.zoom_steps.is_empty() { 0.80 } else { 0.42 });
+    g.wide += (f32::from(u8::from(run)) * 5.0 - g.wide) * ease(6.0);
+    let mut fov = (o.n(Set::View) as f32 + g.wide) * (1.0 + (scope - 1.0) * oz_core::noise::smooth(aim));
+    let feet = g.glide.to(h.at, play.steps, play.between);
+    let mut at = feet + Vec3::Y * (g.high - g.land + (g.step * 2.0).cos() * 0.022 * g.stride * sway * (1.0 - aim * 0.8));
+    (eye.yaw, eye.pitch) = (play.look.x, play.look.y + g.punch);
+    let (yaw, pitch) = (play.look.x, play.look.y);
+    let wants = if game.hero.lamp && game.hero.seat.is_none() { let far = game.places.ray(at, crate::sim::body::look(yaw, pitch), LAMP_WHOLE).map_or(LAMP_WHOLE, |r| r.far); (far / LAMP_WHOLE).powf(1.4).max(0.03) } else { 0.0 };
+    play.head_lamp += (wants - play.head_lamp) * ease(7.0);
+    if let Some(c) = game.my_car() {
+        fov += (c.pace().abs() * 0.35).min(9.0);
+        let (_, seat) = game.hero.seat.unwrap_or_default();
+        let sits = c.seat_at(seat);
+        let lag = feet - game.hero.at;
+        if o.n(Set::Seat) == 1 {
+            let from = c.at + Vec3::Y * BEHIND.1 + lag;
+            let way = -crate::sim::body::look(yaw, pitch - 0.10);
+            let long = game.places.ray(from, way, BEHIND.0).map_or(BEHIND.0, |r| (r.far - 0.4).max(0.6));
+            at = from + way * long;
+        } else { at = sits + lag + Vec3::Y * 0.72 }
+        g.shake = g.shake.max(c.pace().abs() * 0.0016 * sway);
+    }
+    if game.hero.down.is_some() { eye.roll += (0.5 - eye.roll) * ease(4.0) } else { eye.roll += (g.lean - eye.roll) * ease(12.0) }
+    let n = |f: f32| (now * f).sin() * (now * f * 0.63 + 1.7).sin();
+    let k = g.shake * g.shake * 0.12 + g.shake * 0.008;
+    eye.yaw += n(41.0) * k;
+    eye.pitch += n(37.0) * k;
+    eye.roll += n(33.0) * k * 0.8;
+    // A knock leans the head over, and lets go of it; a kill pulls the eye in for a moment.
+    play.leant *= (-7.0 * dt).exp();
+    play.drawn *= (-6.0 * dt).exp();
+    eye.roll += play.leant * shake;
+    eye.at = at;
+    eye.fov = fov * (1.0 - play.drawn * 0.06 * shake);
+}
+
+/// What happened, as light, sparks and a knock in the hand.
+#[allow(clippy::too_many_arguments)]
+fn happened(mut play: ResMut<Play>, o: Res<Options>, eye: Res<Eye>, feel: Res<hands::Feel>, mut cast: ResMut<actors::Cast>, mut fx: ResMut<fx::Fx>, mut rumble: ResMut<Rumble>) {
+    rumble.level = o.part(Set::Rumble);
+    let play = &mut *play;
+    let eye_at = play.eye_at();
+    let Some(game) = &play.game else { return };
+    if !play.on { return }
+    let bright = if o.on(Set::Flash) { 1.0 } else { 0.25 };
+    for n in &play.news {
+        match n {
+            News::Fired { who, from, to, gun, silent } => {
+                let g = gun.build();
+                let mine = *who == game.me;
+                let from = if mine { feel.muzzle } else { *from };
+                fx.tracer(from, *to, g.element, if g.stats.pellets > 1 { 0.6 } else { 1.0 });
+                if !silent { fx.flash(from, [1.0, 0.72, 0.38], 1.1 * bright, 0.07) }
+                if mine {
+                    // The case goes out to the right, and what is left of the powder ahead.
+                    let (right, ahead) = (eye.turn * Vec3::X, eye.dir());
+                    let class = g.def.class;
+                    use oz_core::arsenal::GunClass as C;
+                    if g.element == crate::data::stuff::Element::None && !matches!(class, C::Launcher) { let shell = g.stats.pellets > 1; fx.casing(from.lerp(eye.at, 0.72) + right * 0.03, right * 2.1 + Vec3::Y * 1.7 + game.hero.vel, eye.turn * Quat::from_rotation_x(1.57), if shell { 0.055 } else { 0.03 }, if shell { oz_core::model::Paint::Coral } else { oz_core::model::Paint::Gold }) }
+                    if !silent { fx.sparks(from, ahead * 1.6, 4, [1.0, 0.7, 0.35], 6.0) }
+                    fx.smoke(from + ahead * 0.1, 0.03, 0.2, 0.7);
+                }
+                if mine { let k = (g.stats.recoil * 14.0).clamp(0.2, 1.0); rumble.kick(k * 0.7, k, 0.05 + 0.06 * k) }
+            }
+            News::Harm { at, element, head, amount, foe } => {
+                cast.flinches(*foe, (*at - eye_at).normalize_or(Vec3::Z), (amount / 40.0).clamp(0.25, 1.0));
+                if *head { fx.hoop(*at, *at - eye_at, 0.35, 0.16, [3.0, 2.2, 0.9]); play.drawn = play.drawn.max(0.35) }
+                // What runs in them comes out behind.
+                fx.pieces(*at, (*at - eye_at).normalize_or(Vec3::Z) * 2.5, 1 + usize::from(*head) * 2, 0.35, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel], false);
+                let rgb = if *element == crate::data::stuff::Element::None { [1.0, 0.66, 0.3] } else { element.rgb() }; fx.sparks(*at, (eye_at - *at).normalize_or(Vec3::Y), if *head { 14 } else { 7 }, rgb, 4.4) }
+            News::Struck { at, normal, paint } => fx.struck(*at, *normal, matches!(paint, oz_core::model::Paint::Linen | oz_core::model::Paint::Canvas | oz_core::model::Paint::Oak | oz_core::model::Paint::Wood | oz_core::model::Paint::Planks)),
+            News::Blast { at, reach, element } => { fx.blast(*at, *reach, *element); let near = 1.0 - (at.distance(game.hero.at) / 30.0).min(1.0); if near > 0.0 { rumble.kick(near, near * 0.6, 0.35) } }
+            News::Died2 { at, kind, mine } => {
+                let facts = kind.facts();
+                fx.falls_apart(*at, (*at - eye_at).normalize_or(Vec3::Z) * if *mine { 3.4 } else { 1.2 }, facts.tall / 1.8, &[oz_core::model::Paint::Rust, oz_core::model::Paint::Steel, oz_core::model::Paint::Bone, oz_core::model::Paint::Dark, oz_core::model::Paint::Copper]);
+                if *mine {
+                    play.drawn = 1.0;
+                    let last = !game.foes.iter().any(|f| f.alive() && f.wild() && f.hunts() && f.at.distance(game.hero.at) < 40.0);
+                    if o.on(Set::Slow) { play.slow = if facts.great || last { GREAT_MOMENT } else { GOOD_MOMENT } }
+                    rumble.kick(0.6, 0.5, 0.14);
+                } else if at.distance(eye_at) < FELT_FROM { rumble.kick(0.2, 0.2, 0.1) }
+            }
+            News::Parry { at } => { fx.sparks(*at, Vec3::Y, 34, [1.0, 0.9, 0.5], 6.5); fx.hoop(*at, *at - eye_at, 1.5, 0.28, [4.0, 3.2, 1.6]); play.drawn = 1.0; if o.on(Set::Slow) { play.slow = GOOD_MOMENT } fx.flash(*at, [1.0, 0.85, 0.5], 1.4 * bright, 0.12); rumble.kick(0.7, 1.0, 0.16) }
+            News::Hurt { amount, from, .. } => {
+                let k = (amount / 30.0).clamp(0.25, 1.0);
+                let to = *from - game.hero.at;
+                let side = Vec2::new(to.x, to.z).normalize_or_zero().dot(Vec2::new(-flat(play.look.x).y, flat(play.look.x).x));
+                play.leant = (play.leant + side * 0.11 * k).clamp(-0.2, 0.2); rumble.kick(k, k * 0.5, 0.18) }
+            News::Trades => rumble.kick(0.2, 0.7, 0.18),
+            News::Arrived => { fx.rises(game.hero.at, [0.4, 1.0, 0.5]); rumble.kick(0.2, 0.7, 0.25) }
+            News::Got(l) => rumble.kick(0.0, if matches!(l, crate::sim::loot::Loot::Item(_)) { 0.55 } else { 0.25 }, 0.05),
+            News::Crash(k) => rumble.kick(k.clamp(0.2, 1.0), 0.6, 0.3),
+            News::Down | News::Curfew => rumble.kick(1.0, 0.4, 0.6),
+            News::Level(_) => { fx.rises(game.hero.at, [1.0, 0.72, 0.28]); rumble.kick(0.5, 0.8, 0.5) }
+            News::Clean => { fx.sparks(eye_at + eye.dir() * 0.6 - Vec3::Y * 0.2, Vec3::Y, 10, [0.6, 0.85, 1.0], 1.6); rumble.kick(0.0, 0.5, 0.06) }
+            News::Step { surface, loud } => { use oz_core::model::Paint as P; if !matches!(surface, P::Planks | P::Tile | P::Carpet | P::Lino | P::Concrete) && *loud > 0.3 { fx.dust(game.hero.at + Vec3::Y * 0.04 - Vec3::new(game.hero.vel.x, 0.0, game.hero.vel.z) * 0.05, 0.05, loud * 2.5) } }
+            News::Siren => rumble.kick(0.4, 0.4, 0.4),
+            _ => {}
+        }
+    }
+    if play.news.iter().any(|n| matches!(n, News::Harm { .. })) { rumble.kick(0.35, 0.3, 0.07) }
+}
+impl Play {
+    fn eye_at(&self) -> Vec3 {
+        self.game.as_ref().map_or(Vec3::ZERO, |g| g.hero.eye())
+    }
+}
+
+/// What is about to be put up, where it would stand.
+fn ghost(time: Res<Time>, mut play: ResMut<Play>, mut easel: ResMut<easel::Easel>, mut meshes: ResMut<Assets<Mesh>>) {
+    let play = &mut *play;
+    let (Some(game), Some((n, turn)), true) = (&play.game, play.build, play.on) else { return };
+    let what = crate::data::recipes::Works::ALL[n];
+    let (at, stands) = game.would_stand(what, turn);
+    play.stands = stands;
+    let k = 0.985 + 0.015 * (time.elapsed_secs() * 5.0).sin();
+    easel.light(&mut meshes, easel::key("ghost"), easel::key(("works", what, false)), Transform { translation: at, rotation: Quat::from_rotation_y(f32::from(turn) * PI / 2.0), scale: Vec3::splat(k) }, || props::works(what, false));
+    let f = what.facts();
+    let paint = if stands { oz_core::model::Paint::Green } else { oz_core::model::Paint::Red };
+    let (w, l) = (f.half[0] * 2.0 + 0.1, f.half[2] * 2.0 + 0.1);
+    for (i, (x, z, sx, sz)) in [(0.0, l / 2.0, w, 0.03), (0.0, -l / 2.0, w, 0.03), (w / 2.0, 0.0, 0.03, l), (-w / 2.0, 0.0, 0.03, l)].into_iter().enumerate() {
+        let turned = Quat::from_rotation_y(f32::from(turn) * PI / 2.0);
+        easel.light(&mut meshes, easel::key(("ghost", i)), easel::key(("edge", paint)), Transform { translation: at + turned * Vec3::new(x, 0.04, z), rotation: turned, scale: Vec3::new(sx, 0.03, sz) }, || oz_core::model::BlockModel::new().cube(paint, [0.0; 3], [1.0; 3]));
+    }
+}
+
+/// The light of shots and blasts.
+fn flashes(fx: Res<fx::Fx>, mut play: ResMut<Play>) {
+    for (at, rgb, power, left, of) in &fx.flashes { play.shines.push(scene::Shine { at: *at, rgb: *rgb, power: power * left / of, reach: 16.0 }) }
+}
+
+fn bright(o: Res<Options>, mut commands: Commands, eyes: Query<Entity, With<WorldEye>>) {
+    if !o.is_changed() { return }
+    let Ok(e) = eyes.single() else { return };
+    let mut g = ColorGrading::default();
+    g.global.exposure = o.part(Set::Bright).max(0.1).log2();
+    commands.entity(e).insert(g);
+}
+
+/// How much is drawn, by what was chosen or by how well the machine keeps up.
+fn weigh(o: Res<Options>, time: Res<Time<Real>>, eye: Res<Eye>, mut looked: ResMut<Looked>, mut w: ResMut<Worth>, screens: Query<&bevy::window::Monitor>, mut point: ResMut<PointLightShadowMap>, mut moon: ResMut<DirectionalLightShadowMap>) {
+    w.screens(screens.iter());
+    let asked = std::env::var("COLDSTART_DETAIL").ok().and_then(|d| d.parse().ok());
+    let changed = w.watch(asked.or_else(|| (o.n(Set::Detail) as usize).checked_sub(1)), time.delta_secs());
+    if changed || w.is_added() {
+        point.size = [256, 512, 1024][w.level.min(2)];
+        moon.size = [512, 1024, 2048][w.level.min(2)];
+    }
+    let level = w.level.min(2);
+    *looked = Looked { at: eye.at, pixel: 1.37 / 1080.0 * [2.6, 1.6, 1.0][level], end: eye.far, reach: [0.6, 0.85, 1.0][level], ..default() };
+}
+
+/// What everything written is written on.
+#[derive(Resource, Default)]
+struct Paper { ui: Ui, letters: Repeat, drag: f32, each: u32 }
+
+/// What the hands say to a page.
+fn to_page(d: &Devices, paper: &mut Paper, play: &Play, cursor: Option<Vec2>, dt: f32) -> Said {
+    let key = |k| d.hit(Bind::Key(k));
+    let pad = |b| d.hit(Bind::Pad(b));
+    let mouse = |b| Bind::Mouse(b);
+    let typing = !play.on && !play.desk.settings && play.desk.is_typing();
+    let map = play.on && !play.desk.settings && play.open == Some(Open::Pack(pages::MAP));
+    let tabs = play.desk.settings || matches!(play.open, Some(Open::Pack(_)));
+    // Letters walk through pages too, for those whose hand is already there.
+    let letters = paper.letters.letters(d, dt).filter(|_| !typing && !map);
+    // The stick moves the map itself; the cross goes from one thing on it to the next.
+    let steps = d.nav.step.filter(|_| !(map && d.left.length() > 0.4));
+    let step = steps.or(letters).map(|w| match w { Direction::Up => (0, -1), Direction::Down => (0, 1), Direction::Left => (-1, 0), Direction::Right => (1, 0) });
+    let enter = key(KeyCode::Enter) && !(typing && ((100..200).contains(&paper.ui.at) || (20..40).contains(&paper.ui.at)));
+    let at = cursor.map(|c| (c / paper.each.max(1) as f32).as_ivec2()).map(|p| (p.x, p.y));
+    let left = mouse(MouseButton::Left);
+    if d.hit(left) { paper.drag = 0.0 }
+    let mut turn = shape(d.right, 0.15) * dt;
+    // Over the map the letters move it, as they do the body.
+    let way = |a, b| f32::from(u8::from(d.down(Bind::Key(a)))) - f32::from(u8::from(d.down(Bind::Key(b))));
+    let held = Vec2::new(way(KeyCode::KeyD, KeyCode::KeyA), way(KeyCode::KeyS, KeyCode::KeyW));
+    let mut click = d.hit(left);
+    if d.down(left) || d.up(left) {
+        paper.drag += d.mouse.length();
+        if map { click = d.up(left) && paper.drag < 5.0 }
+    }
+    // The map is moved by the pixel, a thing is turned by the radian.
+    turn = if map { (turn + (shape(d.left, 0.15) + if map { held } else { Vec2::ZERO }) * dt) * 300.0 - if d.down(left) { d.mouse / paper.each.max(1) as f32 } else { Vec2::ZERO } } else { turn * 3.0 + if d.down(left) && at.is_some_and(|p| p.0 > paper.ui.c.w - 212) { d.mouse * 0.012 } else { Vec2::ZERO } };
+    let zoom = if map { d.scroll.clamp(-1.0, 1.0) + (d.triggers[1] - d.triggers[0]) * dt * 5.0 + (f32::from(u8::from(d.down(Bind::Key(KeyCode::Equal)))) - f32::from(u8::from(d.down(Bind::Key(KeyCode::Minus))))) * dt * 5.0 } else { 0.0 };
+    let again = matches!(play.open, Some(Open::Pack(t)) if t != pages::MAP) && key(KeyCode::Tab) || map && key(KeyCode::KeyM) || play.open.is_some() && (pad(GamepadButton::Start) || pad(GamepadButton::Select));
+    Said {
+        step, scroll: if map { 0 } else { d.scroll.clamp(-1.0, 1.0) as i32 }, accept: enter || key(KeyCode::Space) && !typing || key(KeyCode::KeyE) && !tabs && !typing || pad(GamepadButton::South),
+        back: key(KeyCode::Escape) || key(KeyCode::Backspace) && !typing || pad(GamepadButton::East) || d.hit(mouse(MouseButton::Right)) || again,
+        alt: key(KeyCode::KeyX) && !typing || pad(GamepadButton::West), more: (key(KeyCode::KeyZ) || key(KeyCode::Delete)) && !typing || pad(GamepadButton::North),
+        tab: i32::from(key(KeyCode::KeyE) && !typing || pad(GamepadButton::RightTrigger)) - i32::from(key(KeyCode::KeyQ) && !typing || pad(GamepadButton::LeftTrigger)),
+        at, moved: d.mouse.length() > 0.5, click, drags: map && d.down(left), go: [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6].iter().position(|k| key(*k) && !typing), turn: (turn.x, turn.y), zoom,
+    }
+}
+
+/// Which page it is, so that a new one begins at its beginning.
+fn page_of(play: &Play) -> u64 {
+    let d = &play.desk;
+    if d.settings { return easel::key(("settings", d.page())) }
+    if !play.on { return easel::key(("front", std::mem::discriminant(&d.front))) }
+    match play.open {
+        None => 1,
+        Some(Open::Pack(n)) => easel::key(("pack", n, d.is_choosing())),
+        Some(Open::Pause) => 2,
+        Some(Open::World(p)) => easel::key(("world", std::mem::discriminant(&p))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paper(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, windows: Query<&Window, With<PrimaryWindow>>, mut typed: MessageReader<KeyboardInput>, eye: Res<Eye>, mut play: ResMut<Play>, mut hud: ResMut<hud::Hud>, mut paper: ResMut<Paper>, mut picture: ResMut<Picture>) {
+    let Ok(w) = windows.single() else { return };
+    let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
+    let play = &mut *play;
+    let paper = &mut *paper;
+    let (wide, high) = (w.physical_width().max(320), w.physical_height().max(200));
+    let paged = play.pages_open();
+    // As large as a page still fits; what is written while one plays may be larger, or smaller.
+    let fits = (wide / PAGE.0).min(high / PAGE.1).max(1);
+    let words = o.n(Set::Words);
+    let each = if words == 0 { fits.saturating_sub(1).max(1) } else if words == 2 && !paged { fits + 1 } else { fits };
+    paper.each = each;
+    let cursor = w.physical_cursor_position().filter(|_| !d.is_pad());
+    let text: Vec<Key> = typed.read().filter(|k| k.state.is_pressed()).map(|k| k.logical_key.clone()).collect();
+    let ctrl = d.down(Bind::Key(KeyCode::ControlLeft)) || d.down(Bind::Key(KeyCode::ControlRight)) || d.down(Bind::Key(KeyCode::SuperLeft));
+    let said = if paged { to_page(&d, paper, play, cursor, dt) } else { Said::default() };
+    let ui = &mut paper.ui;
+    ui.tick(dt);
+    ui.begin(wide.div_ceil(each) as i32, high.div_ceil(each) as i32, said, page_of(play));
+    if let (Some(game), true) = (&play.game, play.on) { let news = std::mem::take(&mut play.news); hud.hear(&news, game, &o); play.news = news } else { hud.clear() }
+    let mut wants = None;
+    if play.desk.settings {
+        if pages::settings(ui, &mut play.desk, o.bypass_change_detection(), &d) { o.set_changed(); o.save() }
+    } else if !play.on {
+        wants = pages::front(ui, &mut play.desk, play.visit.as_ref(), &play.near.doors, &text, ctrl, &d, now);
+    } else if play.open.is_some() {
+        let door = play.door.as_ref().map(|d| (d.code(), d.invite().is_some(), d.pings()));
+        let guest = play.visit.is_some();
+        if let Some(game) = &mut play.game { wants = pages::over(ui, &mut play.desk, &mut play.open, game, door, guest, &o, &d, now).wants }
+        // What is said goes on being seen over a page.
+        hud.toasts_only(ui, dt);
+    } else {
+        hud::draw(ui, &mut hud, play, &eye, o.bypass_change_detection(), &d, dt, now);
+        if let (Some((n, _)), Some(game)) = (play.build, &play.game) { let stands = play.stands; pages::build_bar(ui, &mut play.desk, game, n, stands, &o, &d) }
+        if std::mem::take(&mut play.taught) { o.save() }
+    }
+    if paged { ui.comes_in() }
+    // Kept for a frame: what was chosen lights up by it.
+    if cfg!(feature = "audio") { play.heard.extend_from_slice(&ui.heard) }
+    if play.black > 0.0 { let (w, h) = (ui.c.w, ui.c.h); ui.c.rect(0, 0, w, h, [2, 2, 4, (play.black.min(1.0) * 255.0) as u8]) }
+    picture.sheet_each = each;
+    picture.lay(ui.c.w as u32, &ui.c.data);
+    if let Some(wants) = wants { play.does(wants) }
+}
+
+/// The mouse belongs to the eyes in play, and to the page when there is one.
+fn window(play: Res<Play>, o: Res<Options>, d: Res<Devices>, mut windows: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>) {
+    let Ok((mut w, mut cursor)) = windows.single_mut() else { return };
+    let playing = !play.pages_open() && w.focused;
+    let grab = if playing { if cfg!(target_os = "linux") || cfg!(target_os = "macos") { CursorGrabMode::Locked } else { CursorGrabMode::Confined } } else { CursorGrabMode::None };
+    let shown = !playing && !d.is_pad();
+    if cursor.grab_mode != grab { cursor.grab_mode = grab }
+    if cursor.visible != shown { cursor.visible = shown }
+    if playing && grab == CursorGrabMode::Confined { let middle = Vec2::new(w.width(), w.height()) / 2.0; w.set_cursor_position(Some(middle)) }
+    if o.is_changed() {
+        let mode = window_mode(o.on(Set::Full));
+        if w.mode != mode { w.mode = mode }
+        let present = present_mode(o.on(Set::Vsync));
+        if w.present_mode != present { w.present_mode = present }
+    }
+}
+
+fn leave(mut play: ResMut<Play>, mut closing: MessageReader<bevy::window::WindowCloseRequested>, mut leaves: MessageWriter<oz_shell::Leave>) {
+    // Friends are told, rather than left to wonder.
+    if closing.read().next().is_some() { play.go_home() }
+    if std::mem::take(&mut play.quit) { leaves.write(oz_shell::Leave::Home); }
+}

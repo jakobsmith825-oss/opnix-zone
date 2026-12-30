@@ -1,0 +1,163 @@
+//! What somebody carries.
+
+use crate::data::{
+    blades::BladeSeed,
+    guns::GunSeed,
+    stuff::{Heap, KINDS, Rare, Sort, Stuff},
+    worn::{CoreSeed, PlateSeed},
+};
+use serde::{Deserialize, Serialize};
+
+/// One thing that is not like any other.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Item {
+    /// `loaded` is how many rounds are in it.
+    Gun { seed: GunSeed, loaded: u16, wear: f32 },
+    Blade { seed: BladeSeed, wear: f32 },
+    Plate { seed: PlateSeed, wear: f32 },
+    Core { seed: CoreSeed },
+}
+
+/// `wear` runs from 0, as new, to 1, when it does half of what it should.
+pub const WORN_OUT: f32 = 1.0;
+
+impl Item {
+    pub fn gun(seed: GunSeed) -> Self {
+        Self::Gun { seed, loaded: seed.build().stats.mag, wear: 0.0 }
+    }
+    pub fn rare(&self) -> Rare {
+        match self { Item::Gun { seed, .. } => seed.rare, Item::Blade { seed, .. } => seed.rare, Item::Plate { seed, .. } => seed.rare, Item::Core { seed } => seed.rare }
+    }
+    pub fn level(&self) -> u8 {
+        match self { Item::Gun { seed, .. } => seed.level, Item::Blade { seed, .. } => seed.level, Item::Plate { seed, .. } => seed.level, Item::Core { .. } => 1 }
+    }
+    pub fn name(&self) -> String {
+        match self { Item::Gun { seed, .. } => seed.build().name, Item::Blade { seed, .. } => seed.build().name, Item::Plate { seed, .. } => seed.build().name, Item::Core { seed } => seed.build().name }
+    }
+    /// The same for one thing as long as it is that thing, however worn or empty it is.
+    pub fn tag(&self) -> u64 {
+        let (sort, seed, rare, level) = match self { Item::Gun { seed, .. } => (1, u64::from(seed.seed), seed.rare, seed.level), Item::Blade { seed, .. } => (2, u64::from(seed.seed), seed.rare, seed.level), Item::Plate { seed, .. } => (3, u64::from(seed.seed), seed.rare, seed.level), Item::Core { seed } => (4, u64::from(seed.seed), seed.rare, 0) };
+        seed ^ (sort << 60) ^ ((rare as u64) << 56) ^ (u64::from(level) << 48)
+    }
+    pub fn kilograms(&self) -> f32 {
+        match self {
+            Item::Gun { seed, .. } => [1.2, 1.4, 2.8, 3.8, 3.6, 3.6, 3.8, 3.4, 5.5, 8.0, 6.5][seed.kind as usize],
+            Item::Blade { seed, .. } => [2.0, 1.4, 1.4, 3.2, 5.5, 2.0, 2.2, 0.4, 1.8, 1.0][seed.kind as usize],
+            Item::Plate { .. } => 4.0,
+            Item::Core { .. } => 0.3,
+        }
+    }
+    pub fn worth(&self) -> u32 {
+        let whole = match self { Item::Gun { seed, .. } => seed.build().worth(), Item::Blade { seed, .. } => seed.build().worth(), Item::Plate { seed, .. } => 16 + u32::from(seed.level) * 5 * (1 + seed.rare as u32), Item::Core { seed } => 60 * (1 + seed.rare as u32) };
+        (whole as f32 * (1.0 - 0.5 * self.wear())) as u32
+    }
+    pub fn wear(&self) -> f32 {
+        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => *wear, Item::Core { .. } => 0.0 }
+    }
+    pub fn wear_mut(&mut self) -> Option<&mut f32> {
+        match self { Item::Gun { wear, .. } | Item::Blade { wear, .. } | Item::Plate { wear, .. } => Some(wear), Item::Core { .. } => None }
+    }
+    /// What is left of it when it is taken apart.
+    pub fn scrap(&self) -> Vec<Heap> {
+        let (r, heap) = (self.rare() as u16, crate::data::stuff::heap);
+        match self {
+            Item::Gun { .. } => vec![heap(Stuff::Scrap, 5 + 3 * r), heap(Stuff::Wire, 1 + r), heap(Stuff::Parts, r / 2 + 1)],
+            Item::Blade { .. } => vec![heap(Stuff::Scrap, 4 + 2 * r)],
+            Item::Plate { .. } => vec![heap(Stuff::Scrap, 4 + 2 * r), heap(Stuff::Cloth, 2 + r)],
+            Item::Core { .. } => vec![heap(Stuff::Wire, 3), heap(Stuff::Battery, 1 + r)],
+        }
+    }
+}
+
+/// Everything on somebody.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bag {
+    pub heaps: Vec<u16>,
+    pub items: Vec<Item>,
+    /// What is not to be sold or taken apart, and what may go.
+    pub kept: Vec<u64>,
+    pub junk: Vec<u64>,
+}
+
+/// The most of one kind of round that can be carried, and of anything else.
+fn most(what: Stuff) -> u16 {
+    match what.facts().sort { Sort::Ammo => match what { Stuff::Rocket => 12, Stuff::Shell => 80, _ => 360 }, Sort::Money => 9999, Sort::Material => 400, _ => 30 }
+}
+
+/// Kilograms anybody can carry.
+pub const CARRY: f32 = 70.0;
+
+/// How the things in a bag are laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Order { Newest, Best, Kind, Worth }
+impl Order {
+    pub fn name(self) -> &'static str { ["NEWEST", "BEST", "KIND", "WORTH"][self as usize] }
+    pub fn next(self) -> Self { [Order::Best, Order::Kind, Order::Worth, Order::Newest][self as usize] }
+}
+
+impl Bag {
+    pub fn is_kept(&self, i: &Item) -> bool { self.kept.contains(&i.tag()) }
+    pub fn is_junk(&self, i: &Item) -> bool { self.junk.contains(&i.tag()) }
+    /// Nothing, then kept, then junk, then nothing again.
+    pub fn mark_next(&mut self, n: usize) {
+        let Some(t) = self.items.get(n).map(Item::tag) else { return };
+        if self.kept.contains(&t) { self.kept.retain(|k| *k != t); self.junk.push(t) } else if self.junk.contains(&t) { self.junk.retain(|k| *k != t) } else { self.kept.push(t) }
+    }
+    /// Lays them out; what was found last is last in the bag, so that is shown the other way round.
+    pub fn sort(&mut self, by: Order) {
+        let sort = |i: &Item| match i { Item::Gun { seed, .. } => (0, seed.kind as u8), Item::Blade { seed, .. } => (1, seed.kind as u8), Item::Plate { .. } => (2, 0), Item::Core { .. } => (3, 0) };
+        match by {
+            Order::Newest => self.items.reverse(),
+            Order::Best => self.items.sort_by_key(|i| std::cmp::Reverse((i.rare() as u8, i.level()))),
+            Order::Kind => self.items.sort_by_key(|i| (sort(i), std::cmp::Reverse((i.rare() as u8, i.level())))),
+            Order::Worth => self.items.sort_by_key(|i| std::cmp::Reverse(i.worth())),
+        }
+    }
+    pub fn new() -> Self {
+        Self { heaps: vec![0; KINDS], items: Vec::new(), kept: Vec::new(), junk: Vec::new() }
+    }
+    pub fn has(&self, what: Stuff) -> u16 {
+        self.heaps.get(what as usize).copied().unwrap_or(0)
+    }
+    /// Puts it in, and returns how much did not fit.
+    pub fn put(&mut self, heap: Heap) -> u16 {
+        self.heaps.resize(KINDS, 0);
+        let slot = &mut self.heaps[heap.what as usize];
+        let room = most(heap.what).saturating_sub(*slot).min(heap.many);
+        *slot += room;
+        heap.many - room
+    }
+    pub fn afford(&self, cost: &[Heap]) -> bool {
+        cost.iter().all(|h| self.has(h.what) >= h.many)
+    }
+    /// Takes all of it, or nothing.
+    pub fn pay(&mut self, cost: &[Heap]) -> bool {
+        if !self.afford(cost) {
+            return false;
+        }
+        for h in cost {
+            self.heaps[h.what as usize] -= h.many;
+        }
+        true
+    }
+    pub fn kilograms(&self) -> f32 {
+        Stuff::ALL.iter().map(|s| f32::from(self.has(*s)) * s.facts().kilograms).sum::<f32>() + self.items.iter().map(Item::kilograms).sum::<f32>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::stuff::heap;
+
+    #[test]
+    fn paying_is_all_or_nothing() {
+        let mut b = Bag::new();
+        assert_eq!(b.put(heap(Stuff::Wood, 5)), 0);
+        assert!(!b.pay(&[heap(Stuff::Wood, 3), heap(Stuff::Scrap, 1)]));
+        assert_eq!(b.has(Stuff::Wood), 5);
+        assert!(b.pay(&[heap(Stuff::Wood, 3)]));
+        assert_eq!(b.has(Stuff::Wood), 2);
+        assert_eq!(b.put(heap(Stuff::Rocket, 20)), 8);
+    }
+}

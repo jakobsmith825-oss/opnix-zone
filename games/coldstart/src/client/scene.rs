@@ -1,0 +1,209 @@
+//! The land as it is drawn: made on other threads as it comes near, let go of when it is far.
+
+use super::{Play, shapes::{self, Built}, sky::Eye};
+use crate::sim::{chunk::Chunk, make::make, world::{CHUNK, chunk_of}};
+use bevy::{prelude::*, tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future::poll_once}};
+use oz_engine::{art::Art, lod::{AsItIs, AtMost, Reach}, pace::Worth, surfaces::{Surfaces, Textured}};
+use std::{collections::HashMap, sync::Arc};
+
+/// How far out land is kept in memory for whoever is not here: a little further than it is drawn.
+const KEEPS: f32 = CHUNK * 4.5;
+/// Metres to which land is drawn, at each level of detail.
+const DRAWS: [f32; 3] = [105.0, 140.0, 175.0];
+/// How near small things have to be.
+const SMALL: f32 = 46.0;
+/// How many chunks are worked on at once.
+const HANDS: usize = 4;
+
+/// A piece of a chunk, ready to be shown.
+struct Piece {
+    mesh: Mesh,
+    glow: bool,
+    reach: f32,
+}
+
+/// What came back from another thread.
+pub struct Painted {
+    chunk: Arc<Chunk>,
+    pieces: Vec<Piece>,
+}
+
+/// Everything about the land that is on the screen.
+#[derive(Resource, Default)]
+pub struct Stage {
+    shown: HashMap<IVec2, Entity>,
+    making: HashMap<IVec2, Task<Painted>>,
+    /// What is a light itself.
+    pub glow: Handle<StandardMaterial>,
+    pub lights: Vec<Entity>,
+}
+
+impl Stage {
+    /// Takes everything down: another world is coming.
+    pub fn clear(&mut self, commands: &mut Commands) {
+        for (_, e) in self.shown.drain() {
+            commands.entity(e).despawn();
+        }
+        self.making.clear();
+    }
+}
+
+fn paint(chunk: Arc<Chunk>) -> Painted {
+    let mut pieces = Vec::new();
+    let mut add = |b: Built, reach: f32| {
+        for (m, glow) in [(b.lit, false), (b.glow, true)] {
+            if !m.is_empty() {
+                pieces.extend(m.build_parts().into_iter().map(|mesh| Piece { mesh, glow, reach }));
+            }
+        }
+    };
+    add(shapes::ground(&chunk), 0.0);
+    let (large, small) = shapes::scenery(&chunk);
+    add(large, 0.0);
+    add(small, SMALL);
+    for l in &chunk.layers {
+        let mut b = Built::default();
+        b.model(&l.model);
+        add(b, l.reach);
+    }
+    Painted { chunk, pieces }
+}
+
+/// The part of the city that is not of the city: what is one with its material.
+pub fn set_up(mut commands: Commands, mut stage: ResMut<Stage>, mut materials: ResMut<Assets<StandardMaterial>>) {
+    stage.glow = materials.add(StandardMaterial { base_color: Color::linear_rgb(3.4, 3.4, 3.4), unlit: true, ..default() });
+    stage.lights = (0..6).map(|_| commands.spawn((PointLight { intensity: 0.0, range: 12.0, radius: 0.1, ..default() }, Transform::default())).id()).collect();
+}
+
+/// Brings land in and lets it go.
+pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, worth: Res<Worth>, mut stage: ResMut<Stage>, surfaces: Res<Surfaces>, mut meshes: ResMut<Assets<Mesh>>) {
+    let Some(game) = &mut play.game else {
+        if !stage.shown.is_empty() {
+            stage.clear(&mut commands);
+        }
+        return;
+    };
+    let far = DRAWS[worth.level.min(2)];
+    let off = |c: &IVec2| {
+        let lo = c.as_vec2() * CHUNK;
+        let p = Vec2::new(eye.at.x, eye.at.z);
+        p.distance(p.clamp(lo, lo + CHUNK))
+    };
+    let stage = &mut *stage;
+    // What has come back.
+    let done: Vec<(IVec2, Painted)> = stage.making.iter_mut().filter_map(|(c, t)| block_on(poll_once(t)).map(|p| (*c, p))).collect();
+    for (c, painted) in done {
+        stage.making.remove(&c);
+        game.places.made.entry(c).or_insert_with(|| painted.chunk.clone());
+        let root = commands.spawn((Transform::from_translation(painted.chunk.corner()), Visibility::Inherited)).id();
+        for p in painted.pieces {
+            let mut e = commands.spawn((Mesh3d(meshes.add(p.mesh)), ChildOf(root), AtMost(3)));
+            if p.glow {
+                e.insert((MeshMaterial3d(stage.glow.clone()), AsItIs, bevy::light::NotShadowCaster));
+            } else {
+                e.insert(MeshMaterial3d(surfaces.material.clone()));
+            }
+            if p.reach > 0.0 {
+                e.insert(Reach(p.reach));
+            }
+        }
+        stage.shown.insert(c, root);
+    }
+    // What is too far off now.
+    let gone: Vec<IVec2> = stage.shown.keys().filter(|c| off(c) > far + CHUNK * 0.7).copied().collect();
+    for c in gone {
+        if let Some(e) = stage.shown.remove(&c) {
+            commands.entity(e).despawn();
+        }
+    }
+    let homes: Vec<Vec3> = game.everybody().collect();
+    game.places.made.retain(|c, _| off(c) < KEEPS || homes.iter().any(|h| (c.as_vec2() * CHUNK + CHUNK / 2.0).distance(Vec2::new(h.x, h.z)) < KEEPS));
+    // What is wanted, nearest first.
+    let here = chunk_of(eye.at);
+    let r = (far / CHUNK).ceil() as i32 + 1;
+    let mut want: Vec<(f32, IVec2)> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| here + IVec2::new(x, z))).map(|c| (off(&c), c)).filter(|(d, c)| *d < far && !stage.shown.contains_key(c) && !stage.making.contains_key(c)).collect();
+    want.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, c) in want.into_iter().take(HANDS.saturating_sub(stage.making.len())) {
+        let world = game.places.world;
+        let have = game.places.made.get(&c).cloned();
+        stage.making.insert(c, AsyncComputeTaskPool::get().spawn(async move { paint(have.unwrap_or_else(|| Arc::new(make(&world, c)))) }));
+    }
+}
+
+/// How much one lamp of power 1 gives, in lumens.
+const LUMENS: f32 = 1_500_000.0;
+
+/// A light that wants to be seen this frame.
+#[derive(Clone, Copy)]
+pub struct Shine {
+    pub at: Vec3,
+    pub rgb: [f32; 3],
+    pub power: f32,
+    pub reach: f32,
+}
+
+/// There are more lamps than any machine can light by: the nearest ones get the lights there are.
+pub fn shine(time: Res<Time>, play: Res<Play>, eye: Res<Eye>, worth: Res<Worth>, stage: Res<Stage>, mut lights: Query<(&mut PointLight, &mut Transform)>) {
+    let mut all: Vec<Shine> = play.shines.clone();
+    let now = time.elapsed_secs();
+    if let Some(game) = &play.game {
+        let here = chunk_of(eye.at);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                let c = here + IVec2::new(x, z);
+                let Some(chunk) = game.places.made.get(&c) else { continue };
+                let dark = game.places.changed.get(&c).map(|k| &k.dark);
+                for (n, l) in chunk.lamps.iter().enumerate() {
+                    if dark.is_some_and(|d| d.contains(&(n as u16))) {
+                        continue;
+                    }
+                    // Old lamps stutter; fires breathe.
+                    let k = if !l.flickers { 1.0 } else if l.rgb[2] < 0.2 { 0.86 + 0.14 * (now * 11.0 + n as f32).sin() * (now * 7.3).sin() } else if ((now * 9.0 + n as f32 * 3.7).sin() * (now * 1.7 + l.at.x).sin()) > 0.72 { 0.15 } else { 1.0 };
+                    all.push(Shine { at: l.at, rgb: l.rgb, power: l.power * k, reach: l.reach });
+                }
+            }
+        }
+    }
+    let weight = |s: &Shine| s.at.distance(eye.at) - s.reach * 0.7 - if (s.at - eye.at).dot(eye.dir()) > 0.0 { 4.0 } else { 0.0 };
+    all.sort_by(|a, b| weight(a).total_cmp(&weight(b)));
+    let most = worth.lights();
+    let edge = all.get(most).map_or(f32::MAX, weight);
+    for (n, e) in stage.lights.iter().enumerate() {
+        let Ok((mut light, mut at)) = lights.get_mut(*e) else { continue };
+        match all.get(n).filter(|_| n < most) {
+            Some(s) => {
+                // One that is about to give its light to another goes out slowly first.
+                let k = ((edge - weight(s)) / 3.0).clamp(0.0, 1.0);
+                at.translation = s.at;
+                light.color = Color::linear_rgb(s.rgb[0], s.rgb[1], s.rgb[2]);
+                light.intensity = LUMENS * s.power * k;
+                light.range = s.reach;
+            }
+            None => light.intensity = 0.0,
+        }
+    }
+}
+
+/// The engine's surfaces, older: harder grain, and wet enough to take the light.
+pub fn age(mut done: Local<bool>, surfaces: Res<Surfaces>, art: Res<Art>, mut materials: ResMut<Assets<Textured>>) {
+    if *done {
+        return;
+    }
+    let _ = &art;
+    let Some(mut m) = materials.get_mut(&surfaces.material) else { return };
+    *done = true;
+    m.extension.strength = Vec4::new(0.95, 0.55, 46.0, 0.35);
+    m.base.base_color = Color::srgb(0.86, 0.85, 0.86);
+}
+
+/// Fires that are part of the land near a chunk, and whether they are large ones.
+pub fn fires(game: &crate::sim::Game, here: IVec2) -> Vec<(Vec3, bool)> {
+    let mut all = Vec::new();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            let Some(k) = game.places.made.get(&(here + IVec2::new(x, z))) else { continue };
+            all.extend(k.stations.iter().filter(|s| s.0 == crate::sim::chunk::Station::Fire).map(|s| (s.1 - Vec3::Y * 0.05, x == 0 && z == 0 && here == IVec2::ZERO)));
+        }
+    }
+    all
+}

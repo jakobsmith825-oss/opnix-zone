@@ -1,0 +1,545 @@
+//! Everybody and everything that moves or has been changed: asked for anew every frame, from what the
+//! rules say of them.
+
+use super::{Play, easel::{Easel, key}, fx::Fx, props, scene::Shine, sky::Eye};
+use crate::{
+    data::{bodies::{self, Body, Stance, bend, man::*}, foes::{Build, How, Kind, Twist}, happenings::Prop, recipes::Works, stuff::{Element, Rare, Stuff}},
+    sim::{
+        Game, body::flat, car::Car, chunk::{CarKind, Job}, director::Stage,
+        foe::{Foe, Mood, Side, turn}, game::{Pose, ShotKind}, loot::Loot, world::{CHUNK, chunk_of, train},
+    },
+};
+use bevy::prelude::*;
+use oz_core::{model::{BlockModel, Paint}, noise::{hash3, smooth}};
+use std::{collections::HashMap, f32::consts::{PI, TAU}};
+
+/// Metres to which each sort of thing is drawn: doors and boards, small things, and what somebody built.
+const DOORS: f32 = 62.0;
+const SMALL: f32 = 38.0;
+const BUILT: f32 = 120.0;
+/// Seconds one that has fallen takes to sink away at the end.
+const SINKS: f32 = 1.6;
+
+/// How somebody goes, from one frame to the next.
+#[derive(Clone, Copy)]
+struct Gait {
+    at: Vec3,
+    yaw: f32,
+    /// How far into a stride, and how fast, smoothed.
+    phase: f32,
+    pace: f32,
+    seen: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct Cast {
+    gaits: HashMap<u64, Gait>,
+    bodies: HashMap<u64, Body>,
+    spin: HashMap<u32, f32>,
+    doors: HashMap<(IVec2, u16), f32>,
+    /// Who was hit: which way it was thrown, and how much of it is still felt.
+    flinch: HashMap<u32, (Vec3, f32)>,
+    /// What lies about and has been seen.
+    known: std::collections::HashSet<u32>,
+}
+
+impl Cast {
+    /// Where somebody is shown, on the way to where they are.
+    fn goes(&mut self, id: u64, at: Vec3, yaw: f32, stride: f32, dt: f32, now: f32) -> Gait {
+        let g = self.gaits.entry(id).or_insert(Gait { at, yaw, phase: hash3(id as i32, 1, 2) * TAU, pace: 0.0, seen: now });
+        let k = 1.0 - (-18.0 * dt).exp();
+        let was = g.at;
+        if g.at.distance(at) > 5.0 { g.at = at } else { g.at += (at - g.at) * k }
+        g.yaw += turn(g.yaw, yaw) * (1.0 - (-14.0 * dt).exp());
+        let pace = Vec2::new(g.at.x - was.x, g.at.z - was.z).length() / dt.max(1e-4);
+        g.pace += (pace.min(12.0) - g.pace) * (1.0 - (-10.0 * dt).exp());
+        g.phase += g.pace * dt * stride;
+        g.seen = now;
+        *g
+    }
+}
+
+/// The turns of legs and arms in the middle of a stride.
+fn stride(phase: f32, pace: f32, mut s: Stance, arms: f32) -> Stance {
+    let a = (pace / 3.6).min(1.0) * 0.72 + if pace > 4.5 { 0.18 } else { 0.0 };
+    let (l, r) = (phase.sin() * a, -phase.sin() * a);
+    let lift = |p: f32| -(p.cos().max(0.0) * a * 1.35) - a * 0.18;
+    s = s.set(LEG_L, l, 0.0, -0.02).set(LEG_R, r, 0.0, 0.02).set(SHIN_L, lift(phase), 0.0, 0.0).set(SHIN_R, lift(phase + PI), 0.0, 0.0);
+    s.turns[ARM_L] *= bend(-l * arms, 0.0, 0.0);
+    s.turns[ARM_R] *= bend(-r * arms, 0.0, 0.0);
+    s.turns[CHEST] *= bend(-a * 0.12 - if pace > 4.5 { 0.16 } else { 0.0 }, phase.sin() * a * 0.14, 0.0);
+    s.up.y -= (phase * 2.0).cos().abs() * a * 0.035;
+    s
+}
+
+/// How one on two legs holds itself, for what it is doing.
+fn foe_stance(f: &Foe, g: &Gait, now: f32) -> Stance {
+    let id = f.id as f32;
+    let t = f.t;
+    let kind = f.kind;
+    let shamble = matches!(kind, Kind::Husk | Kind::Screamer);
+    let sway = (now * 1.3 + id).sin();
+    let mut s = bodies::stands();
+    if shamble {
+        // One shoulder low, the head to one side: nobody ever taught it to stand.
+        let side = if f.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+        s = s.set(HIPS, -0.05, 0.0, 0.05 * side).set(CHEST, -0.18, 0.12 * side, 0.09 * side).set(HEAD, 0.12, 0.2 * sway, -0.24 * side).set(ARM_L, 0.28, 0.0, -0.05).set(ARM_R, 0.1, 0.0, 0.05);
+    }
+    if kind == Kind::Lamphead && !f.awake() { return s.set(ARM_L, 0.0, 0.0, 0.0).set(ARM_R, 0.0, 0.0, 0.0) }
+    if kind == Kind::Mannequin && f.mood != Mood::Dead {
+        // Another pose each time it is not looked at.
+        let n = (f.at.x * 0.7).floor() as i32 + (f.at.z * 0.7).floor() as i32;
+        let h = |k: i32| hash3(n, f.id as i32, k) * 2.0 - 1.0;
+        let reach = if f.awake() { 1.0 } else { 0.25 };
+        s = s.set(ARM_L, 0.5 + h(1) * 1.3 * reach + reach * 0.5, 0.0, -0.2 - 0.2 * h(2)).set(ARM_R, 0.5 + h(3) * 1.3 * reach + reach * 0.5, 0.0, 0.2 + 0.2 * h(4)).set(FORE_L, 0.4 + 0.4 * h(5), 0.0, 0.0).set(FORE_R, 0.4 + 0.4 * h(6), 0.0, 0.0).set(HEAD, h(7) * 0.2, h(8) * 0.5, h(9) * 0.3).set(LEG_L, h(10) * 0.35, 0.0, 0.0).set(LEG_R, -h(10) * 0.35, 0.0, 0.0);
+        if !matches!(f.mood, Mood::Wind | Mood::Act) { return s }
+    }
+    if f.awake() && matches!(kind, Kind::Husk | Kind::Runner | Kind::Boiler | Kind::Collector) {
+        s = s.set(ARM_L, 1.15 + 0.12 * sway, 0.12, -0.08).set(ARM_R, 0.95 - 0.12 * sway, -0.12, 0.08).set(FORE_L, 0.35, 0.0, 0.0).set(FORE_R, 0.5, 0.0, 0.0).set(HEAD, 0.15, 0.0, 0.2 * sway);
+    }
+    let armed = kind == Kind::Rustler || (f.side == Side::Friend && kind != Kind::Hound);
+    if armed && f.awake() { s = s.set(ARM_R, 1.35, -0.12, 0.0).set(FORE_R, 0.15, 0.0, 0.0).set(ARM_L, 1.25, 0.55, 0.0).set(FORE_L, 0.25, 0.0, 0.0) }
+    if kind == Kind::Warden { s = s.set(ARM_L, 0.95, 0.35, 0.0).set(FORE_L, 0.35, 0.0, 0.0).set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0) }
+    s = stride(g.phase, g.pace, s, if armed || f.awake() { 0.25 } else { 0.7 });
+    if kind.facts().build == Build::Crawl {
+        let p = g.phase * 1.2;
+        s = Stance::default().set(HIPS, -1.36, 0.0, 0.06 * p.sin()).set(CHEST, 0.42, 0.0, 0.0).set(HEAD, 0.85, 0.12 * sway, 0.1).set(ARM_L, 2.3 + 0.55 * p.sin(), 0.0, -0.3).set(ARM_R, 2.3 - 0.55 * p.sin(), 0.0, 0.3).set(FORE_L, 0.3 - 0.4 * p.cos(), 0.0, 0.0).set(FORE_R, 0.3 + 0.4 * p.cos(), 0.0, 0.0);
+        s.up = Vec3::new(0.0, -0.78, 0.45);
+    }
+    let a = f.attack();
+    match f.mood {
+        Mood::Wind => {
+            let k = smooth((t / a.map_or(0.6, |a| a.wind)).clamp(0.0, 1.0) * 1.15);
+            let up = match a.map(|a| a.how) {
+                Some(How::Slam(_)) => s.set(ARM_L, 3.0, 0.0, -0.1).set(ARM_R, 3.0, 0.0, 0.1).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0).set(CHEST, 0.35, 0.0, 0.0).set(HEAD, -0.2, 0.0, 0.0),
+                Some(How::Lunge(_)) => { let mut s = s.set(HIPS, -0.35, 0.0, 0.0).set(ARM_L, -0.7, 0.0, -0.3).set(ARM_R, -0.7, 0.0, 0.3).set(LEG_L, 0.9, 0.0, 0.0).set(SHIN_L, -1.2, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0).set(SHIN_R, -1.2, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.24; s }
+                Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.5, 0.0, -1.1).set(ARM_R, 0.5, 0.0, 1.1).set(CHEST, 0.4, 0.0, 0.0).set(HEAD, 0.5, 0.0, 0.1 * (now * 50.0).sin()),
+                Some(How::Shot(_) | How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, 0.05, -0.2, 0.0),
+                _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 2.5, -0.3, 0.7).set(FORE_R, 0.9, 0.0, 0.0).set(CHEST, 0.12, -0.6, 0.0).set(ARM_L, 0.7, 0.0, -0.2) } else { s.set(ARM_L, 2.5, 0.3, -0.7).set(FORE_L, 0.9, 0.0, 0.0).set(CHEST, 0.12, 0.6, 0.0).set(ARM_R, 0.7, 0.0, 0.2) },
+            };
+            s = s.toward(&up, k);
+        }
+        Mood::Act | Mood::Rest => {
+            let rest = a.map_or(0.6, |a| a.rest);
+            let k = if f.mood == Mood::Act { 1.0 } else { 1.0 - smooth((t / rest).clamp(0.0, 1.0)) };
+            let out = match a.map(|a| a.how) {
+                Some(How::Slam(_)) => { let mut s = s.set(ARM_L, 0.6, 0.0, 0.05).set(ARM_R, 0.6, 0.0, -0.05).set(FORE_L, 0.0, 0.0, 0.0).set(FORE_R, 0.0, 0.0, 0.0).set(CHEST, -0.85, 0.0, 0.0).set(HEAD, 0.4, 0.0, 0.0); s.up.y -= 0.1; s }
+                Some(How::Lunge(_)) => s.set(HIPS, -0.55, 0.0, 0.0).set(ARM_L, 2.0, 0.0, 0.1).set(ARM_R, 2.0, 0.0, -0.1).set(HEAD, 0.6, 0.0, 0.0).set(LEG_L, -0.4, 0.0, 0.0).set(LEG_R, 0.5, 0.0, 0.0),
+                Some(How::Scream | How::Blast(_)) => s.set(ARM_L, 0.3, 0.0, -1.4).set(ARM_R, 0.3, 0.0, 1.4).set(HEAD, 0.6, 0.0, 0.15 * (now * 60.0).sin()),
+                Some(How::Shot(_)) => s.set(ARM_R, 1.8, 0.0, 0.0),
+                Some(How::Beam) => s.set(ARM_R, 1.55, 0.0, 0.0).set(HEAD, 0.0, 0.0, 0.05 * (now * 40.0).sin()),
+                _ => if f.attack.is_multiple_of(2) { s.set(ARM_R, 0.75, 0.9, -0.3).set(FORE_R, 0.1, 0.0, 0.0).set(CHEST, -0.32, 0.75, 0.0) } else { s.set(ARM_L, 0.75, -0.9, 0.3).set(FORE_L, 0.1, 0.0, 0.0).set(CHEST, -0.32, -0.75, 0.0) },
+            };
+            s = s.toward(&out, k);
+        }
+        Mood::Stagger => {
+            let k = (1.0 - t * 0.8).clamp(0.3, 1.0);
+            let back = s.set(CHEST, 0.45, 0.25, 0.1).set(HEAD, 0.4, 0.0, 0.3).set(ARM_L, -0.5, 0.0, -0.8).set(ARM_R, -0.4, 0.0, 0.8).set(LEG_L, 0.4, 0.0, 0.0).set(SHIN_L, -0.5, 0.0, 0.0).set(HIPS, 0.12, 0.0, 0.0);
+            s = s.toward(&back, k);
+        }
+        Mood::Look => s.turns[HEAD] *= bend(0.0, (now * 1.7 + id).sin() * 0.8, 0.0),
+        Mood::Dead => {
+            if f.side == Side::Friend { return s.toward(&bodies::slumps(), smooth(t * 2.0)) }
+            // Backward or on its face; then the springs give.
+            let face = f.id.is_multiple_of(3);
+            let k = smooth(((t - 0.05) * 2.1).clamp(0.0, 1.0)).powi(2);
+            let mut down = bodies::lies().set(ARM_L, 0.4, 0.0, -1.0).set(ARM_R, -0.2, 0.0, 0.8).set(LEG_L, 0.25, 0.0, -0.2).set(SHIN_L, -0.7, 0.0, 0.0).set(HEAD, 0.2, 0.7, 0.0);
+            if face { down = down.set(HIPS, -PI / 2.0, 0.0, 0.0).set(HEAD, 0.1, 1.1, 0.0) }
+            s = s.toward(&down, k);
+        }
+        _ => {}
+    }
+    s
+}
+
+/// The same for what is not built like a man.
+fn odd_stance(f: &Foe, g: &Gait, now: f32, n: usize) -> Stance {
+    let mut s = Stance::default();
+    let (p, a) = (g.phase, (g.pace / 4.0).min(1.0));
+    let wind = if f.mood == Mood::Wind { smooth((f.t / f.attack().map_or(0.6, |a| a.wind)).clamp(0.0, 1.0)) } else { 0.0 };
+    let act = if f.mood == Mood::Act { 1.0 } else { 0.0 };
+    match f.kind.facts().build {
+        Build::Beast => {
+            for i in 0..4 {
+                // A trot; a bound when it runs.
+                let q = p + if g.pace > 4.0 { (if i < 2 { 0.0 } else { 2.4 }) + (i % 2) as f32 * 0.3 } else if i == 0 || i == 3 { 0.0 } else { PI };
+                s = s.set(4 + i * 2, q.sin() * 0.8 * a - 0.3 * wind + if i < 2 { 0.9 * act } else { -0.8 * act }, 0.0, 0.0).set(5 + i * 2, -q.cos().max(0.0) * a - 0.1, 0.0, 0.0);
+            }
+            s = s.set(0, 0.05 * (p * 1.0).sin() * a - 0.18 * wind, 0.0, 0.0).set(1, 0.1 * (now * 1.1 + f.id as f32).sin() + if f.awake() { -0.1 } else { 0.0 }, if f.awake() { 0.0 } else { 0.5 * (now * 0.7 + f.id as f32).sin() }, 0.0).set(2, -0.1 - 0.5 * (wind + act) - if f.awake() { 0.12 * (now * 13.0).sin().abs() } else { 0.0 }, 0.0, 0.0).set(3, 0.3, (now * if f.side == Side::Friend { 11.0 } else { 2.0 }).sin() * 0.6, 0.0);
+            s.up = Vec3::Y * ((p * 1.0).sin().abs() * 0.05 * a - 0.12 * wind);
+        }
+        Build::Mite => { for i in 1..=6 { let q = p * 2.4 + (i % 2) as f32 * PI + i as f32 * 0.4; s = s.set(i, q.cos() * 0.5 * a, q.sin() * 0.5 * a, 0.2 * act) } s.up = Vec3::Y * (0.02 * (p * 3.0).sin() + 0.25 * act - 0.05 * wind) }
+        Build::Tripod => {
+            for i in 0..3 {
+                let q = p * 0.55 + i as f32 * TAU / 3.0;
+                let out = i as f32 * TAU / 3.0 + 0.5;
+                let axis = Quat::from_rotation_y(out) * Vec3::X;
+                let lift = q.sin().max(0.0) * a * 0.32;
+                s.turns[2 + i * 2] = Quat::from_axis_angle(axis, -lift) * Quat::from_rotation_y(q.cos() * 0.14 * a);
+                s.turns[3 + i * 2] = Quat::from_axis_angle(axis, lift * 1.2);
+            }
+            let look = f.aim - (f.at + Vec3::Y * 6.4);
+            let up = if f.awake() { look.y.atan2(Vec2::new(look.x, look.z).length()).clamp(-1.2, 0.3) } else { -0.5 };
+            s = s.set(0, 0.02 * (now * 0.9).sin(), 0.0, 0.02 * (now * 0.7).cos()).set(1, up, if f.awake() { 0.0 } else { 0.9 * (now * 0.5 + f.id as f32).sin() }, 0.0);
+            s.up = Vec3::Y * (0.08 * (now * 1.1).sin());
+        }
+        Build::Flyer => {
+            let aloft = Vec3::Y * 0.12 * (now * 2.3 + f.id as f32).sin();
+            s.up = aloft;
+            if f.kind == Kind::Choir {
+                for i in 1..n { let a = now * (0.5 + 0.9 * (wind + act)) + i as f32 * TAU / (n - 1) as f32; s = s.set(i, 0.0, a, 0.0) }
+                s = s.set(0, 0.08 * (now * 0.8).sin(), now * 0.2, 0.0);
+            } else {
+                for i in 1..n { s = s.set(i, 0.0, now * 42.0 * if i % 2 == 0 { 1.0 } else { -1.0 }, 0.0) }
+                s = s.set(0, -0.10 * g.pace.min(5.0) - 0.3 * wind, 0.0, 0.1 * (now * 1.9).sin());
+            }
+        }
+        _ => {}
+    }
+    if f.mood == Mood::Dead {
+        let k = smooth((f.t * 1.6).clamp(0.0, 1.0)).powi(2);
+        match f.kind.facts().build {
+            Build::Tripod => { s.up.y -= 5.0 * k; s.turns[0] = bend(0.5 * k, 0.0, 0.35 * k); for i in 0..3 { let out = i as f32 * TAU / 3.0 + 0.5; let axis = Quat::from_rotation_y(out) * Vec3::X; s.turns[2 + i * 2] = Quat::from_axis_angle(axis, -0.4 * k); s.turns[3 + i * 2] = Quat::from_axis_angle(axis, -0.9 * k) } }
+            Build::Flyer => s.turns[0] = bend(2.2 * k, 0.6 * k, 1.1 * k),
+            _ => { s.turns[0] = bend(0.0, 0.0, 1.5 * k); s.up.y -= 0.42 * k * f.kind.facts().tall }
+        }
+    }
+    s
+}
+
+/// How somebody holds themself who is played by another.
+fn mate_stance(p: &Pose, g: &Gait, now: f32) -> Stance {
+    if p.seat.is_some() { return bodies::sits().set(ARM_L, 1.1, 0.1, 0.0).set(ARM_R, 1.1, -0.1, 0.0).set(FORE_L, 0.3, 0.0, 0.0).set(FORE_R, 0.3, 0.0, 0.0) }
+    if p.resting { return bodies::lies() }
+    if p.down.is_some() { return bodies::slumps().set(ARM_R, 1.4 + 0.2 * (now * 3.0).sin(), 0.0, 0.2) }
+    let mut s = bodies::stands().set(HEAD, p.pitch * 0.7, 0.0, 0.0);
+    let up = p.pitch * 0.9;
+    match (p.gun.is_some() && p.doing != 1, p.doing) {
+        (_, 1) => {
+            let k = (p.t * 3.2).clamp(0.0, 1.0);
+            let side = if p.blow.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let a = s.set(ARM_R, 2.4, -0.5 * side, 0.7 * side).set(FORE_R, 0.7, 0.0, 0.0).set(CHEST, 0.1, -0.6 * side, 0.0);
+            let b = s.set(ARM_R, 0.8, 0.9 * side, 0.0).set(FORE_R, 0.1, 0.0, 0.0).set(CHEST, -0.25, 0.7 * side, 0.0);
+            s = if k < 0.5 { s.toward(&a, smooth(k * 2.0)) } else { a.toward(&b, smooth((k - 0.5) * 2.0)) };
+        }
+        (_, 3) => s = s.set(ARM_R, 1.5, 0.5, 0.5).set(FORE_R, 0.9, 0.0, 0.0).set(ARM_L, 1.2, -0.3, 0.0).set(FORE_L, 0.8, 0.0, 0.0),
+        (true, _) => {
+            let k = 0.75 + 0.25 * p.aim;
+            s = s.set(ARM_R, 1.45 * k + up, -0.1, 0.0).set(FORE_R, 0.25, 0.0, 0.0).set(ARM_L, 1.35 * k + up, 0.62, 0.0).set(FORE_L, 0.25, 0.0, 0.0);
+            if p.doing == 4 { s = s.set(ARM_L, 0.9 + 0.3 * (p.t * 7.0).sin(), 0.3, 0.0).set(FORE_L, 1.1, 0.0, 0.0) }
+        }
+        _ => s = s.set(ARM_R, 0.5, 0.0, 0.1).set(FORE_R, 0.7, 0.0, 0.0),
+    }
+    s = stride(g.phase, g.pace, s, if p.gun.is_some() { 0.12 } else { 0.7 });
+    if p.crouch && g.pace < 4.0 {
+        s.up.y -= 0.36;
+        for (l, k) in [(LEG_L, SHIN_L), (LEG_R, SHIN_R)] { s.turns[l] *= bend(0.95, 0.0, 0.0); s.turns[k] *= bend(-1.55, 0.0, 0.0) }
+        s.turns[CHEST] *= bend(-0.25, 0.0, 0.0);
+    }
+    if p.doing == 2 { s.up.y -= 0.3; s.turns[HIPS] = bend(-0.5, 0.0, 0.0) }
+    s
+}
+
+/// Puts a body down, limb by limb.
+#[allow(clippy::too_many_arguments)]
+fn body(easel: &mut Easel, meshes: &mut Assets<Mesh>, b: &Body, who: u64, looks: u64, root: Transform, stance: &Stance) -> Vec<(Vec3, Quat)> {
+    let placed = b.place(stance);
+    for (i, (l, (at, q))) in b.limbs.iter().zip(&placed).enumerate() {
+        if l.model.parts.is_empty() { continue }
+        let t = Transform { translation: root.transform_point(*at), rotation: root.rotation * *q, scale: root.scale * b.size };
+        easel.put(meshes, key((who, i)), key(("limb", looks, i)), t, || l.model.clone());
+    }
+    placed
+}
+
+fn cube(p: Paint) -> impl FnOnce() -> BlockModel {
+    move || BlockModel::new().cube(p, [0.0; 3], [1.0; 3])
+}
+fn shard(p: Paint) -> impl FnOnce() -> BlockModel {
+    move || BlockModel::new().shard(p, [0.0; 3], [1.0; 3])
+}
+
+impl Cast {
+    /// Something was hit, from that way and so hard: it is thrown back, and rights itself.
+    pub fn flinches(&mut self, foe: u32, way: Vec3, hard: f32) {
+        let f = self.flinch.entry(foe).or_insert((way, 0.0));
+        *f = (way, (f.1 + hard).min(1.3));
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: ResMut<Cast>, mut easel: ResMut<Easel>, mut fx: ResMut<Fx>, mut meshes: ResMut<Assets<Mesh>>) {
+    let Play { game: Some(game), shines, .. } = &mut *play else { cast.gaits.clear(); return };
+    let game: &Game = game;
+    let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
+    let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
+    shines.clear();
+    cast.flinch.retain(|_, f| { f.1 *= (-11.0 * dt).exp(); f.1 > 0.01 });
+    let near = |p: Vec3, m: f32| p.distance(eye.at) < m;
+    let ahead = |p: Vec3, wide: f32| (p - eye.at).dot(eye.dir()) > -wide;
+
+    // ---- Whoever is out there ----
+    for f in &game.foes {
+        if !near(f.at, eye.far + 12.0) || !ahead(f.at, 9.0) { continue }
+        let facts = f.kind.facts();
+        let person = f.side == Side::Friend && matches!(f.kind, Kind::Usher | Kind::Rustler);
+        let look = f.id % bodies::LOOKS;
+        let looks = if person { key(("friend", look)) } else { key((f.kind, look)) };
+        let who = key(("foe", f.id));
+        let g = cast.goes(who, f.at, f.yaw, if facts.build == Build::Tripod { 0.9 } else { 2.9 / (facts.tall / 1.8).max(0.5) }, dt, now);
+        let b = cast.bodies.entry(looks).or_insert_with(|| if person { bodies::person((look + 3) as u8, look + 2) } else { bodies::of(f.kind, look) });
+        let mut size = if f.twist == Some(Twist::Swollen) { 1.28 } else { 1.0 };
+        let mut at = g.at;
+        if f.mood == Mood::Dead && f.side != Side::Friend { let k = ((f.t - (9.0 - SINKS)) / SINKS).clamp(0.0, 1.0); at.y -= 0.6 * k; size *= 1.0 - 0.3 * k }
+        if f.kind.aloft() > 0.0 && f.mood == Mood::Dead { at.y = at.y.min(f.at.y) }
+        let shakes = if f.mood == Mood::Stagger { Vec3::new((now * 60.0).sin(), 0.0, (now * 71.0).cos()) * 0.015 } else { Vec3::ZERO };
+        // A hit leans it back, and makes it wider for as long as it is felt.
+        let (way, hit) = cast.flinch.get(&f.id).copied().unwrap_or((Vec3::Z, 0.0));
+        let lean = if facts.great { 0.06 } else { 0.24 };
+        let thrown = Quat::from_axis_angle(Vec3::Y.cross(way).normalize_or(Vec3::X), hit * lean);
+        let root = Transform { translation: at + shakes + Vec3::new(way.x, 0.0, way.z) * hit * 0.09, rotation: thrown * Quat::from_rotation_y(g.yaw), scale: Vec3::new(1.0 + 0.10 * hit, 1.0 - 0.07 * hit, 1.0 + 0.10 * hit) * size };
+        let stance = if bodies::walks_on_two(f.kind) { foe_stance(f, &g, now) } else { odd_stance(f, &g, now, b.limbs.len()) };
+        let placed = body(easel, meshes, b, who, looks, root, &stance);
+        let limb = |n: usize, off: Vec3| placed.get(n).map_or(root.translation, |(p, q)| root.transform_point(*p + *q * (off * b.size)));
+        let turned = |n: usize| root.rotation * placed.get(n).map_or(Quat::IDENTITY, |p| p.1);
+        // What it carries.
+        if person || f.kind == Kind::Rustler {
+            let long = |r: f32| BlockModel::new().cube(Paint::Gunmetal, [0.0, 0.0, -0.12], [0.05, 0.09, 0.5]).cube(Paint::Oak, [0.0, -0.05, 0.2], [0.05, 0.12, 0.24]).cylinder(Paint::Steel, [0.0, 0.02, -0.48], [0.03, r, 0.03]).rotated([90.0, 0.0, 0.0]).cube(Paint::Dark, [0.0, -0.12, -0.08], [0.04, 0.14, 0.07]);
+            easel.put(meshes, key((who, "gun")), key("a rifle"), Transform { translation: limb(FORE_R, Vec3::new(0.0, -0.32, -0.04)), rotation: turned(FORE_R) * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::splat(b.size) }, || long(0.34));
+        }
+        if !f.alive() { continue }
+        let head = f.head().0 + (g.at - f.at);
+        // What is different about it goes round it.
+        if let Some(t) = f.twist {
+            let p = match t.element() { Element::None => match t { Twist::Plated => Paint::Steel, Twist::Quiet => Paint::Dark, _ => Paint::Violet }, e => e.paint() };
+            for i in 0..4 { let a = now * 1.6 + i as f32 * TAU / 4.0; easel.light(meshes, key((who, "twist", i)), key(("shard", p)), Transform { translation: f.middle() + (g.at - f.at) + Vec3::new(a.sin(), 0.25 * (now * 2.0 + i as f32).sin(), a.cos()) * (facts.wide + 0.32), rotation: Quat::from_rotation_y(a), scale: Vec3::new(0.09, 0.26, 0.09) }, shard(p)) }
+        }
+        // It is about to: a spark that grows, for as long as there is to answer.
+        if f.mood == Mood::Wind && f.wild() && let Some(a) = f.attack() {
+            let k = (f.t / a.wind).clamp(0.0, 1.0);
+            let blocked = !matches!(a.how, How::Slam(_) | How::Blast(_));
+            let p = if blocked { Paint::Spark } else { Paint::Red };
+            let grown = if k > 0.72 { 0.24 } else { 0.07 + 0.08 * k };
+            easel.light(meshes, key((who, "omen")), key(("shard", p)), Transform { translation: head + Vec3::Y * (0.38 * (facts.tall / 1.8).min(2.0)), rotation: Quat::from_rotation_y(now * 9.0), scale: Vec3::new(grown * 0.5, grown * 1.7, grown * 0.5) }, shard(p));
+        }
+        match f.kind {
+            Kind::Lamphead => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.4, f.facing().y) * 1.5, rgb: if f.awake() { [1.0, 0.25, 0.12] } else { [1.0, 0.75, 0.42] }, power: 0.42, reach: 13.0 }),
+            Kind::Strider | Kind::Collector | Kind::Choir => shines.push(Shine { at: head + Vec3::new(f.facing().x, -0.8, f.facing().y) * 1.3, rgb: if f.kind == Kind::Strider { [1.0, 0.18, 0.1] } else { [0.3, 0.9, 1.0] }, power: 0.8, reach: 17.0 }),
+            Kind::Boiler => { fx.smoke(head + Vec3::Y * 0.2, 0.16, 0.5, dt * 6.0); shines.push(Shine { at: f.middle(), rgb: [1.0, 0.42, 0.12], power: 0.4 + if f.mood == Mood::Wind { f.t } else { 0.0 }, reach: 8.0 }) }
+            _ => {}
+        }
+        if let Some(a) = f.attack() && (f.mood == Mood::Act || f.mood == Mood::Wind) && a.how == How::Beam {
+            let hot = f.mood == Mood::Act;
+            let d = f.aim - head;
+            let far = d.length();
+            let w = if hot { 0.13 + 0.03 * (now * 50.0).sin() } else { 0.018 };
+            easel.light(meshes, key((who, "beam")), key(("cube", Paint::Red)), Transform { translation: head + d * 0.5, rotation: Quat::from_rotation_arc(Vec3::Z, d.normalize_or(Vec3::Z)), scale: Vec3::new(w, w, far) }, cube(Paint::Red));
+            if hot { shines.push(Shine { at: f.aim + Vec3::Y * 0.3, rgb: [1.0, 0.25, 0.1], power: 1.0, reach: 9.0 }); fx.sparks(f.aim, Vec3::Y, 2, Element::Fire.rgb(), 4.0) }
+        }
+        for (i, e) in [(1, Element::Fire), (2, Element::Shock), (3, Element::Acid), (4, Element::Frost)] { if f.ills[i] > 0.0 { fx.ill(f.middle() + (g.at - f.at), facts.wide, facts.tall, e, dt) } }
+    }
+
+    // ---- Those who play ----
+    for m in &game.mates {
+        let who = key(("mate", m.id));
+        let looks = key(("mate", m.paint, m.id));
+        let g = cast.goes(who, m.at, m.pose.yaw, 2.9, dt, now);
+        let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person(m.paint, u32::from(m.id) * 2 + 1));
+        let (mut at, mut yaw) = (g.at, g.yaw);
+        if let Some((id, seat)) = m.pose.seat && let Some(c) = game.cars.iter().find(|c| c.id == id) { at = c.seat_at(seat) - Vec3::Y * 0.5; yaw = c.yaw }
+        let root = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw));
+        let stance = mate_stance(&m.pose, &g, now);
+        let placed = body(easel, meshes, b, who, looks, root, &stance);
+        let (hand, turned) = (root.transform_point(placed[FORE_R].0 + placed[FORE_R].1 * Vec3::new(0.0, -0.3, -0.03)), root.rotation * placed[FORE_R].1);
+        if m.pose.seat.is_none() && m.pose.down.is_none() && !m.pose.resting {
+            let striking = matches!(m.pose.doing, 1 | 3);
+            if let (Some(gun), false) = (m.pose.gun, striking) {
+                easel.put(meshes, key((who, "hand")), key(("gun", gun)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0 - 0.1), scale: Vec3::splat(0.9) }, || props::gun(&gun.build()));
+            } else if let Some(blade) = m.pose.blade {
+                easel.put(meshes, key((who, "hand")), key(("blade", blade.kind, blade.rare)), Transform { translation: hand, rotation: turned * Quat::from_rotation_x(-PI / 2.0), scale: Vec3::ONE }, || props::blade(blade.kind, blade.rare));
+            }
+        }
+        if m.pose.lamp { let d = crate::sim::body::look(m.pose.yaw, m.pose.pitch - 0.12); shines.push(Shine { at: at + Vec3::Y * 1.7 + d * 2.4, rgb: [1.0, 0.86, 0.66], power: 0.45, reach: 11.0 }) }
+    }
+
+    // ---- What is driven ----
+    for c in game.cars.iter().filter(|c| near(c.at, eye.far + 20.0)) { car(game, cast, easel, meshes, shines, fx.as_mut(), c, dt, now) }
+    for (i, (at, _)) in train::near(eye.at, game.clock).enumerate().filter(|(_, w)| near(w.0, eye.far + 30.0)) {
+        let first = i == 0;
+        easel.put(meshes, key(("train", i)), key(("train", first, i % 3)), Transform::from_translation(at), move || wagon(first, i));
+        if first { shines.push(Shine { at: at + Vec3::new(0.0, 0.4, 9.5), rgb: [1.0, 0.85, 0.6], power: 1.6, reach: 26.0 }) }
+        else if i % 2 == 1 { shines.push(Shine { at: at + Vec3::Y * 0.6, rgb: [1.0, 0.62, 0.3], power: 0.5, reach: 9.0 }) }
+    }
+
+    // ---- What lies about ----
+    for d in game.drops.iter().filter(|d| near(d.at, 55.0) && ahead(d.at, 2.0)) {
+        let who = key(("drop", d.id));
+        let bob = if d.rests { 0.05 + 0.03 * (now * 2.2 + d.id as f32).sin() } else { 0.0 };
+        match d.what {
+            Loot::Heap(h) => easel.light(meshes, who, key(("stuff", h.what)), Transform::from_translation(d.at + Vec3::Y * bob).with_rotation(Quat::from_rotation_y(d.id as f32)), || props::stuff(h.what)),
+            Loot::Item(i) => {
+                let (r, p) = (i.rare(), i.rare().paint());
+                let glow = r.ink().map(|v| (f32::from(v) / 255.0).powf(2.2));
+                // The first time it is seen it says how good it is.
+                if cast.known.insert(d.id) && d.age < 1.0 { fx.shows_up(d.at, [glow[0], glow[1], glow[2]], r as u8 as f32 / 4.0) }
+                if r >= Rare::Good { fx.mote(d.at + Vec3::Y * 0.3, [glow[0], glow[1], glow[2]], dt * (2.0 + 5.0 * r as u8 as f32)) }
+                easel.light(meshes, who, key(("item", i.tag())), Transform::from_translation(d.at + Vec3::Y * (0.28 + bob)).with_rotation(Quat::from_rotation_y(now * 0.8 + d.id as f32) * Quat::from_rotation_z(0.25)), || props::item(&i));
+                // How good it is can be seen from across the street.
+                let tall = [0.35, 0.9, 1.5, 2.6, 5.0][r as usize];
+                easel.light(meshes, key((who, "beam")), key(("cube", p)), Transform::from_translation(d.at + Vec3::Y * tall * 0.5).with_scale(Vec3::new(0.012 + 0.004 * r as u8 as f32, tall, 0.012 + 0.004 * r as u8 as f32)), cube(p));
+                if r >= Rare::Fine && !shines.iter().any(|s| s.at.distance(d.at) < 2.5) { let k = r.ink().map(|v| (f32::from(v) / 255.0).powf(2.2)); shines.push(Shine { at: d.at + Vec3::Y * 0.5, rgb: k, power: 0.25, reach: 5.0 }) }
+            }
+        }
+    }
+    for s in &game.shots {
+        let way = s.vel.normalize_or(Vec3::NEG_Z);
+        let t = Transform::from_translation(s.at).with_rotation(Quat::from_rotation_arc(Vec3::NEG_Z, way));
+        match s.kind {
+            ShotKind::Thrown(w) => easel.light(meshes, key(("shot", s.id)), key(("stuff", w)), t.with_rotation(Quat::from_rotation_x(now * 11.0)).with_scale(Vec3::splat(0.8)), || props::stuff(w)),
+            ShotKind::Rocket => { easel.light(meshes, key(("shot", s.id)), key("a rocket"), t, || BlockModel::new().cylinder(Paint::Olive, [0.0; 3], [0.09, 0.4, 0.09]).rotated([90.0, 0.0, 0.0]).shard(Paint::Spark, [0.0, 0.0, 0.24], [0.12, 0.12, 0.3])); fx.smoke(s.at, 0.14, 0.7, 1.0); shines.push(Shine { at: s.at, rgb: [1.0, 0.6, 0.25], power: 0.8, reach: 10.0 }) }
+            _ => { let p = if s.element == Element::None { Paint::Spark } else { s.element.paint() }; easel.light(meshes, key(("shot", s.id)), key(("shard", p)), t.with_scale(Vec3::new(0.07, 0.07, if s.kind == ShotKind::Bolt { 0.5 } else { 0.8 })), shard(p)); if s.kind == ShotKind::Bolt { shines.push(Shine { at: s.at, rgb: s.element.rgb(), power: 0.4, reach: 7.0 }) } }
+        }
+    }
+    for p in &game.patches {
+        match p.what {
+            Stuff::Flare => { fx.sparks(p.at + Vec3::Y * 0.1, Vec3::Y, 2, [1.0, 0.25, 0.15], 2.4); shines.push(Shine { at: p.at + Vec3::Y * 0.5, rgb: [1.0, 0.16, 0.10], power: 0.9 + 0.2 * (now * 23.0).sin(), reach: 16.0 }) }
+            Stuff::Firebomb => { for i in 0..5 { let a = i as f32 * 1.26 + p.left; fx.flame(p.at + Vec3::new(a.sin(), 0.0, a.cos()) * 1.3, 0.5, dt * 0.6) } shines.push(Shine { at: p.at + Vec3::Y * 0.8, rgb: [1.0, 0.45, 0.13], power: 1.3 + 0.3 * (now * 17.0).sin(), reach: 13.0 }) }
+            _ => shines.push(Shine { at: p.at + Vec3::Y * 0.4, rgb: [0.8, 0.5, 1.0], power: 0.4, reach: 7.0 }),
+        }
+    }
+
+    // ---- What happens by the road ----
+    for e in game.events.iter().filter(|e| near(e.at, 110.0)) {
+        if matches!(e.stage, Stage::Over(_)) && !matches!(e.facts().prop, Prop::Grave | Prop::Well | Prop::Statue | Prop::Carousel | Prop::Piano | Prop::Phone | Prop::Vending) { continue }
+        let p = e.facts().prop;
+        let wave = if matches!(p, Prop::Stranger | Prop::Small) { 0.04 * (now * 3.0).sin() } else { 0.0 };
+        easel.put(meshes, key(("event", e.id)), key(("prop", p as u8)), Transform::from_translation(e.at).with_rotation(Quat::from_rotation_y(e.yaw) * Quat::from_rotation_z(wave)), || props::event(p));
+        let (rgb, power) = match p { Prop::Camper => ([1.0, 0.5, 0.18], 0.9 + 0.15 * (now * 9.0).sin()), Prop::Television => ([0.7, 0.8, 1.0], 0.5 + 0.2 * hash3((now * 9.0) as i32, 1, 1)), Prop::Phone | Prop::Vending | Prop::Carousel => ([1.0, 0.76, 0.45], 0.7), _ => ([1.0, 0.72, 0.42], 0.3) };
+        shines.push(Shine { at: e.at + Vec3::new(0.0, if p == Prop::Phone { 2.2 } else { 0.9 }, 0.0) - Vec3::new(flat(e.yaw + PI).x, 0.0, flat(e.yaw + PI).y) * if p == Prop::Camper { 1.3 } else { 0.7 }, rgb, power, reach: 9.0 });
+        if p == Prop::Camper { let f = flat(e.yaw); fx.flame(e.at + Vec3::new(f.x, 0.05, f.y) * 1.3, 0.3, dt) }
+        if let Stage::Race(_) = e.stage { easel.light(meshes, key(("goal", e.id)), key(("cube", Paint::Glow)), Transform::from_translation(e.goal + Vec3::Y * 20.0).with_scale(Vec3::new(0.3, 40.0, 0.3)), cube(Paint::Glow)) }
+    }
+
+    // ---- What is in the houses, and what has been done to them ----
+    let here = chunk_of(eye.at);
+    for x in -2..=2 {
+        for z in -2..=2 {
+            let c = here + IVec2::new(x, z);
+            let Some(k) = game.places.made.get(&c) else { continue };
+            let changed = game.places.changed.get(&c);
+            let lo = c.as_vec2() * CHUNK;
+            let p = Vec2::new(eye.at.x, eye.at.z);
+            let off = p.distance(p.clamp(lo, lo + CHUNK));
+            if off < DOORS {
+                for (n, g) in k.gates.iter().enumerate().filter(|(_, g)| near(g.mid, if g.door { DOORS } else { DOORS * 0.7 }) && ahead(g.mid, 2.0)) {
+                    let s = game.places.shut(c, n as u16);
+                    let who = key(("gate", c, n));
+                    let size = g.half.to_array().map(|v| (v * 50.0) as i32);
+                    if !s.broken || s.boards > 0 {
+                        // A door swings about its edge.
+                        let want = if s.open && s.boards == 0 { 1.0 } else { 0.0 };
+                        let a = cast.doors.entry((c, n as u16)).or_insert(want);
+                        *a += (want - *a) * (1.0 - (-9.0 * dt).exp());
+                        if !s.broken {
+                            let paint = [Paint::Teal, Paint::Coral, Paint::Oak, Paint::Slate, Paint::Mustard, Paint::Bone][(hash3(c.x, i32::from(g.home), c.y) * 5.99) as usize];
+                            let along = g.half.x > g.half.z;
+                            let edge = if along { Vec3::X * g.half.x } else { Vec3::Z * g.half.z };
+                            let swing = Quat::from_rotation_y(if g.door { *a * 1.75 } else { 0.0 });
+                            easel.put(meshes, who, key(("gate", size, g.door, paint)), Transform { translation: g.mid - edge + swing * edge, rotation: swing, scale: Vec3::ONE }, || props::gate(g.half, g.door, paint));
+                        }
+                    }
+                    if s.boards > 0 { easel.put(meshes, key((who, "boards")), key(("boards", size, s.boards)), Transform::from_translation(g.mid), || props::boards(g.half, s.boards)) }
+                }
+            }
+            if off < SMALL {
+                for (n, at) in k.mess.iter().enumerate().filter(|(n, at)| near(**at, SMALL) && !changed.is_some_and(|k| k.cleared.contains(&(*n as u16)))) { easel.light(meshes, key(("mess", c, n)), key(("mess", n % 7)), Transform::from_translation(*at), || props::mess(n as u32 % 7)) }
+                for (n, (at, _)) in k.pages.iter().enumerate().filter(|(n, p)| near(p.0, SMALL) && !changed.is_some_and(|k| k.taken.contains(&(*n as u16)))) {
+                    easel.light(meshes, key(("page", c, n)), key("page"), Transform::from_translation(*at + Vec3::Y * (0.14 + 0.02 * (now * 1.8).sin())).with_rotation(Quat::from_rotation_y((eye.at.x - at.x).atan2(eye.at.z - at.z) + PI) * Quat::from_rotation_x(0.3)), props::page);
+                    fx.mote(*at + Vec3::Y * 0.3, [1.0, 0.86, 0.6], dt * 1.5);
+                }
+            }
+            for (n, p) in k.people.iter().enumerate().filter(|(_, p)| near(p.at, 75.0) && ahead(p.at, 2.0)) {
+                let who = key(("person", c, n));
+                let looks = key(("person", p.seed % 8, p.seed % 7));
+                let b = cast.bodies.entry(looks).or_insert_with(|| bodies::person((p.seed % 8) as u8, p.seed));
+                let d = game.hero.at - p.at;
+                let mind = d.length() < 6.0;
+                let look = if mind { turn(p.yaw, (-d.x).atan2(-d.z)).clamp(-1.1, 1.1) } else { 0.5 * (now * 0.4 + p.seed as f32).sin() };
+                let breath = (now * 1.5 + p.seed as f32).sin();
+                let mut s = match p.job { Job::Mechanic => bodies::kneels(), Job::Cook => bodies::stands().set(ARM_R, 1.1, 0.3 * (now * 2.0).sin(), 0.0).set(FORE_R, 0.5, 0.0, 0.0), Job::Resident if p.seed.is_multiple_of(3) => bodies::looks_up(), Job::Trader => bodies::stands().set(ARM_L, 0.5, 0.4, 0.0).set(ARM_R, 0.5, -0.4, 0.0).set(FORE_L, 1.2, 0.0, 0.0).set(FORE_R, 1.2, 0.0, 0.0), _ => bodies::stands() };
+                if mind && d.length() > 3.2 && matches!(p.job, Job::Trader | Job::Friend | Job::Keeper) { s = s.set(ARM_R, 2.7, 0.0, 0.35 * (now * 7.0).sin()).set(FORE_R, 0.3, 0.0, 0.0) }
+                s.turns[HEAD] = bend(0.03 * breath, look, 0.0) * s.turns[HEAD];
+                s.turns[CHEST] *= bend(0.015 * breath, look * 0.2, 0.0);
+                body(easel, meshes, b, who, looks, Transform::from_translation(p.at).with_rotation(Quat::from_rotation_y(p.yaw)), &s);
+            }
+            for p in changed.iter().flat_map(|k| &k.placed).filter(|p| near(p.at, BUILT)) {
+                let on = p.on;
+                easel.put(meshes, key(("placed", c, p.id)), key(("works", p.what, on)), Transform::from_translation(p.at).with_rotation(Quat::from_rotation_y(f32::from(p.turn) * PI / 2.0)), || props::works(p.what, on));
+                if !on { continue }
+                match p.what {
+                    Works::Fire => { fx.flame(p.at + Vec3::Y * 0.1, 0.34, dt); shines.push(Shine { at: p.at + Vec3::Y * 0.7, rgb: [1.0, 0.5, 0.17], power: 1.0 + 0.16 * (now * 11.0).sin() * (now * 7.3).sin(), reach: 13.0 }) }
+                    Works::Lamp => shines.push(Shine { at: p.at + Vec3::Y * 1.5, rgb: [1.0, 0.74, 0.42], power: 0.7, reach: 10.0 }),
+                    Works::Bench => shines.push(Shine { at: p.at + Vec3::Y * 1.9, rgb: [1.0, 0.76, 0.46], power: 0.25, reach: 5.0 }),
+                    Works::Generator => fx.smoke(p.at + Vec3::Y * 1.0, 0.1, 0.4, dt * 3.0),
+                    _ => {}
+                }
+            }
+        }
+    }
+    // What is on fire in the land itself.
+    for (at, large) in super::scene::fires(game, here) { if near(at, 60.0) { fx.flame(at, if large { 0.55 } else { 0.32 }, dt) } }
+
+    if cast.known.len() > 3000 { cast.known.clear() }
+    cast.gaits.retain(|_, g| now - g.seen < 3.0);
+    if cast.doors.len() > 600 { cast.doors.clear() }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn car(game: &Game, cast: &mut Cast, easel: &mut Easel, meshes: &mut Assets<Mesh>, shines: &mut Vec<Shine>, fx: &mut Fx, c: &Car, dt: f32, now: f32) {
+    let who = key(("car", c.id));
+    let mine = game.hero.seat.is_some_and(|s| s.0 == c.id);
+    let g = if mine { Gait { at: c.at, yaw: c.yaw, phase: 0.0, pace: 0.0, seen: now } } else { cast.goes(who, c.at, c.yaw, 0.0, dt, now) };
+    let turned = Quat::from_euler(EulerRot::YXZ, g.yaw, c.pitch, c.roll);
+    let runs = c.runs() && c.seats[0].is_some();
+    let hum = if runs { Vec3::Y * 0.004 * (now * 95.0).sin() } else { Vec3::ZERO };
+    let root = Transform::from_translation(g.at + hum).with_rotation(turned);
+    let worn = c.parts[3] < 0.5;
+    let paint = c.paint.paint();
+    easel.put(meshes, who, key(("car", c.kind, paint, worn)), root, || props::car(c.kind, paint, worn));
+    let (wheels, r, w) = props::wheels(c.kind);
+    let spin = cast.spin.entry(c.id).or_default();
+    *spin = (*spin - c.pace() * dt / r).rem_euclid(TAU);
+    for (i, p) in wheels.iter().enumerate() {
+        let steer = if p.z < 0.0 { -c.steer * 0.45 } else { 0.0 };
+        easel.put(meshes, key((who, i)), key(("wheel", (r * 100.0) as i32, (w * 100.0) as i32)), Transform { translation: root.transform_point(*p), rotation: turned * Quat::from_rotation_y(steer) * Quat::from_rotation_x(*spin), scale: Vec3::ONE }, || props::wheel(r, w));
+    }
+    let f = c.kind.facts();
+    if c.kind != CarKind::Bike {
+        let seat = f.seats[0];
+        easel.light(meshes, key((who, "steer")), key("steering"), Transform { translation: root.transform_point(Vec3::new(seat.x, seat.y + 0.72, seat.z - 0.52)), rotation: turned * Quat::from_rotation_x(-0.45) * Quat::from_rotation_z(-c.steer * 1.6), scale: Vec3::ONE }, props::steering);
+    }
+    if c.lamps && c.parts[2] > 0.08 {
+        shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.8, -f.half.z - 5.0)), rgb: [1.0, 0.86, 0.62], power: 1.5, reach: 24.0 });
+        shines.push(Shine { at: root.transform_point(Vec3::new(0.0, f.half.y * 0.9, f.half.z + 0.6)), rgb: [1.0, 0.1, 0.06], power: 0.3, reach: 6.0 });
+    }
+    if runs { fx.smoke(root.transform_point(Vec3::new(f.half.x * 0.5, 0.3, f.half.z + 0.1)), 0.09, 0.5, dt * if c.parts[0] < 0.4 { 14.0 } else { 4.0 }) }
+    let pace = c.pace().abs();
+    if pace > 5.0 { for p in wheels.iter().filter(|p| p.z > 0.0) { fx.dust(root.transform_point(Vec3::new(p.x, 0.05, p.z)), 0.16 + 0.2 * c.skids.min(1.0), dt * (pace * 0.35 + c.skids * 14.0)) } }
+}
+
+/// A wagon of the train; its middle is at the middle of it, and it goes toward +Z.
+fn wagon(first: bool, n: usize) -> BlockModel {
+    use Paint as P;
+    let h = train::WAGON;
+    let mut m = BlockModel::new().cube(P::Dark, [0.0, -h.y - 0.15, 0.0], [h.x * 1.7, 0.3, h.z * 2.0]);
+    let paint = [P::Navy, P::Carpet, P::Olive][n % 3];
+    m = m.cube(paint, [0.0, -h.y * 0.45, 0.0], [h.x * 2.0, h.y * 1.1, h.z * 2.0]).cube(P::Cream, [0.0, h.y * 0.16, 0.0], [h.x * 2.02, 0.1, h.z * 2.01]).cube(paint, [0.0, h.y * 0.92, 0.0], [h.x * 2.0, h.y * 0.18, h.z * 2.0]).cube(P::Slate, [0.0, h.y * 1.04, 0.0], [h.x * 1.8, 0.14, h.z * 1.96]);
+    for i in 0..7 {
+        let z = i as f32 * 1.8 - 5.4;
+        let lit = !(i + n).is_multiple_of(4);
+        for x in [-1.0, 1.0] { m = m.cube(if lit { P::Glow } else { P::Dark }, [x * h.x * 0.98, h.y * 0.5, z], [0.03, 0.72, 1.25]).cube(paint, [x * h.x, h.y * 0.5, z + 0.9], [0.06, h.y * 0.75, 0.4]) }
+    }
+    for z in [-4.6, -3.4, 3.4, 4.6] { for x in [-0.72, 0.72] { m = m.cylinder(P::Iron, [x, -h.y - 0.35, z], [0.9, 0.12, 0.9]).rotated([0.0, 0.0, 90.0]) } }
+    if first { m = m.cylinder(P::White, [0.0, 0.1, h.z + 0.03], [0.5, 0.06, 0.5]).rotated([90.0, 0.0, 0.0]).cube(P::Red, [-0.9, -0.5, h.z + 0.03], [0.24, 0.16, 0.05]).cube(P::Red, [0.9, -0.5, h.z + 0.03], [0.24, 0.16, 0.05]).cube(P::Iron, [0.0, -h.y - 0.2, h.z + 0.3], [2.6, 0.5, 0.5]).merged(&{ let mut l = crate::sim::tableaux::letters("9:40", P::Glow, 0.42, 0.05); for p in &mut l.parts { p.pos.z += 0.0 } l }, [0.0, h.y * 0.72, h.z + 0.04]) }
+    m
+}
