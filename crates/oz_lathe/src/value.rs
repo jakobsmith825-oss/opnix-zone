@@ -97,7 +97,7 @@ pub fn tidy(n: f32) -> String {
 /// Names for colors, for whoever does not think in numbers.
 pub const COLORS: &[(&str, u32)] = &[
     ("white", 0xff_ff_ff), ("black", 0x0c_0c_12), ("grey", 0x8a_90_9c), ("silver", 0xc4_cc_d8), ("red", 0xf0_3c_3c), ("orange", 0xff_8a_2a), ("gold", 0xff_c4_3c), ("yellow", 0xff_e8_4a),
-    ("lime", 0xa4_f0_3c), ("green", 0x3c_c8_5a), ("teal", 0x2a_b8_a4), ("cyan", 0x4a_e0_ff), ("sky", 0x6a_b4_ff), ("blue", 0x3a_6a_f0), ("navy", 0x1c_2a_5a), ("purple", 0x9a_5a_f0),
+    ("lime", 0xa4_f0_3c), ("green", 0x3c_c8_5a), ("teal", 0x2a_b8_a4), ("cyan", 0x4a_e0_ff), ("sky", 0x6a_b4_ff), ("blue", 0x3a_6a_f0), ("navy", 0x1c_2a_5a), ("purple", 0x9a_5a_f0), ("violet", 0xb4_7a_ff),
     ("pink", 0xff_7a_c0), ("brown", 0x8a_5a_36), ("sand", 0xe0_c4_8a), ("skin", 0xe0_a8_84),
 ];
 

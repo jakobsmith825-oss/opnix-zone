@@ -112,6 +112,36 @@ fn colored(text: &str) -> LayoutJob {
     job
 }
 
+/// Whether what follows this line stands further in.
+fn opens(line: &str) -> bool {
+    let end = line.trim();
+    end.ends_with("then") || end.ends_with(" do") || end == "do" || end.ends_with("else") || end.ends_with('{') || end.starts_with("function ") && !end.ends_with(" end") || end.contains("function(") && end.ends_with(')') || end.starts_with("local function")
+}
+
+/// Whether this line closes what stands above it.
+fn closes(line: &str) -> bool {
+    let line = line.trim_start();
+    let word = line.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
+    matches!(word, "end" | "else" | "elseif" | "until") || line.starts_with('}')
+}
+
+/// Enter was pressed after this text: how many letters its last line has to go back, when it
+/// closes a block, and what the new line begins with.
+fn lead(before: &str) -> (usize, String) {
+    const STEP: usize = 4;
+    let pad = |l: &str| l.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+    let mut lines = before.rsplit('\n');
+    let last = lines.next().unwrap_or("");
+    let above = lines.find(|l| !l.trim().is_empty());
+    let mut gone = 0;
+    if closes(last) && let Some(above) = above {
+        let want = if opens(above) { pad(above) } else { pad(above).saturating_sub(STEP) };
+        gone = pad(last).saturating_sub(want);
+    }
+    let stays: String = last.chars().take(pad(last)).skip(gone).collect();
+    (gone, if opens(last) { stays + &" ".repeat(STEP) } else { stays })
+}
+
 fn byte(text: &str, chars: usize) -> usize {
     text.char_indices().nth(chars).map_or(text.len(), |c| c.0)
 }
@@ -331,14 +361,12 @@ impl Desk {
                     }
                     // A new line begins where the last one did, and further in after what opens a block.
                     if text != was && text.len() == was.len() + 1 && text[..at].ends_with('\n') && take.is_none() {
-                        let last = text[..at - 1].rsplit('\n').next().unwrap_or("");
-                        let pad: String = last.chars().take_while(|c| c.is_whitespace()).collect();
-                        let end = last.trim_end();
-                        let opens = end.ends_with("then") || end.ends_with(" do") || end == "do" || end.ends_with("else") || end.ends_with('{') || end.starts_with("function ") || end.contains("function(") && end.ends_with(')') || end.trim_start().starts_with("local function");
-                        let deeper = if opens { format!("{pad}    ") } else { pad };
+                        let (gone, deeper) = lead(&text[..at - 1]);
+                        let start = text[..at - 1].rfind('\n').map_or(0, |i| i + 1);
                         text.insert_str(at, &deeper);
+                        text.replace_range(start..start + gone, "");
                         let mut s = out.state.clone();
-                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c) + deeper.chars().count()))));
+                        s.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(usize::from(c) + deeper.chars().count() - gone))));
                         s.store(ui.ctx(), id);
                     }
                     if text != was {
@@ -428,6 +456,27 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What stands there when somebody types this, line for line.
+    fn typed(lines: &[&str]) -> String {
+        let mut text = String::new();
+        for l in lines {
+            text.push_str(l);
+            let (gone, deeper) = lead(&text);
+            let start = text.rfind('\n').map_or(0, |i| i + 1);
+            text.replace_range(start..start + gone, "");
+            text.push('\n');
+            text.push_str(&deeper);
+        }
+        text
+    }
+
+    #[test]
+    fn lines_find_their_own_place() {
+        let t = typed(&["function start()", "for i = 1, 3 do", "if i > 2 then", "hop()", "else", "ending = 1", "end", "end", "local t = {", "a = 1", "}", "end"]);
+        assert_eq!(t, "function start()\n    for i = 1, 3 do\n        if i > 2 then\n            hop()\n        else\n            ending = 1\n        end\n    end\n    local t = {\n        a = 1\n    }\nend\n");
+        assert_eq!(typed(&["while true do", "end"]), "while true do\nend\n");
+    }
 
     #[test]
     fn colors_lose_no_letter() {
