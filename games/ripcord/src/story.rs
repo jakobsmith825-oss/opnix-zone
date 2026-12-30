@@ -148,8 +148,8 @@ mod tests {
         assert!(!turn(&mut p), "not before there is a top");
         purse::begin(&mut p, 0);
         for n in 0..CHAPTERS.len() {
-            assert_eq!(now(&p), n);
             assert!(turn(&mut p));
+            assert_eq!(now(&p), n);
             p.set("chapter_told", 1);
             assert!(!turn(&mut p), "{} is over before it began", CHAPTERS[n].name);
             match CHAPTERS[n].goal {

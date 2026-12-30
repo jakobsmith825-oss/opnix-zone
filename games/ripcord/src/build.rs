@@ -141,8 +141,8 @@ fn ground(all: &mut Pieces, rng: &mut Rng) {
                 }
             }
             // Puddles.
-            if rng.chance(0.13) {
-                let p = a + sa * rng.range(-0.7, 0.7) * street.half;
+            let p = a + sa * rng.range(-0.7, 0.7) * street.half;
+            if rng.chance(0.13) && (0..SITES).all(|n| CITY.dishes[n].distance(p) > room(n) + 2.2) {
                 puddle(s, p, y + 0.06, rng);
             }
         }
@@ -228,11 +228,13 @@ fn square(s: &mut Sculpt, site: usize, rng: &mut Rng) {
     for k in 0..if site >= HIDDEN { 2 } else { 4 } {
         let a = (k as f32 + 0.5) * if site >= HIDDEN { PI } else { PI * 0.5 } + site as f32;
         let d = Vec2::from_angle(a);
-        let p = at + d * (DISH_ROOM + 0.25);
-        s.of(Surface::Grime).rod(up(p, 0.0), up(p, 4.6), 0.07, 0.05, Vec3::splat(0.14));
-        s.rod(up(p, 4.6), up(p - d * 0.9, 5.0), 0.05, 0.05, Vec3::splat(0.14));
-        s.glow(3.4).ball(up(p - d * 0.9, 4.93), Vec3::new(0.2, 0.09, 0.2), hue.lerp(Vec3::ONE, 0.55));
-        s.shaft(up(p - d * 0.9, 4.9), up(at, 0.6), 0.15, 2.6, hue.lerp(Vec3::ONE, 0.5) * 0.045);
+        // (Well back, out of the way of whoever looks into it.)
+        let p = at + d * (r - 0.9);
+        let head = p - d * 1.5;
+        s.of(Surface::Grime).rod(up(p, 0.0), up(p, 6.2), 0.08, 0.05, Vec3::splat(0.14));
+        s.rod(up(p, 6.2), up(head, 6.7), 0.05, 0.05, Vec3::splat(0.14));
+        s.glow(3.4).ball(up(head, 6.62), Vec3::new(0.24, 0.1, 0.24), hue.lerp(Vec3::ONE, 0.55));
+        s.shaft(up(head, 6.6), up(at, 0.6), 0.18, 2.8, hue.lerp(Vec3::ONE, 0.5) * 0.030);
     }
     if site == 0 {
         // The plaza keeps the pattern of the thing that sleeps under it.
@@ -252,7 +254,7 @@ fn water(all: &mut Pieces) {
         let (a, b, sa, sb) = (points[i], points[i + 1], side[i], side[i + 1]);
         let s = all.at(a);
         let at = |p: Vec2, d: Vec2, far: f32, y: f32| up(p + d * far, y);
-        s.wet(Surface::Plain);
+        s.wet(Surface::Sand);
         let ink = Vec3::new(0.018, 0.045, 0.065) * (1.0 + 0.3 * (i as f32 * 0.9).sin());
         flat(s, at(a, -sa, CANAL + 0.2, WATER), at(a, sa, CANAL + 0.2, WATER), at(b, sb, CANAL + 0.2, WATER), at(b, -sb, CANAL + 0.2, WATER), ink);
         for k in [-1.0, 1.0] {
@@ -290,7 +292,7 @@ fn water(all: &mut Pieces) {
             s.of(Surface::Stone).block_at(Transform::from_translation(up(mid, -0.24)).with_rotation(along), Vec3::new(street.half * 2.0 + 0.5, 0.46, long), Vec3::new(0.27, 0.25, 0.24));
             for k in [-1.0, 1.0] {
                 let p = mid + side[i] * k * (street.half + 0.12);
-                s.block_at(Transform::from_translation(up(p, 0.42)).with_rotation(along), Vec3::new(0.30, 0.85, long), Vec3::new(0.29, 0.27, 0.26));
+                s.of(Surface::Stone).block_at(Transform::from_translation(up(p, 0.42)).with_rotation(along), Vec3::new(0.30, 0.85, long), Vec3::new(0.29, 0.27, 0.26));
                 s.block_at(Transform::from_translation(up(p, 0.88)).with_rotation(along), Vec3::new(0.40, 0.10, long), Vec3::splat(0.36));
                 s.glow(1.4).block_at(Transform::from_translation(up(p - side[i] * k * 0.17, 0.16)).with_rotation(along), Vec3::new(0.03, 0.04, long), WARM);
                 s.pool(up(p - side[i] * k * 0.6, 0.075), Vec3::Y, up(street.points[i + 1] - street.points[i], 0.0) * 0.6, 0.8, WARM * 0.16);

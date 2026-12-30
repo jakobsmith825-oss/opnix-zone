@@ -5292,6 +5292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ripcord"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bincode",
+ "oz_arcade",
+ "oz_core",
+ "oz_input",
+ "serde",
+]
+
+[[package]]
 name = "robust"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

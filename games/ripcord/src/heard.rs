@@ -34,7 +34,7 @@ sounds! {
     PERFECT: 1.1, 0.4, 1.2, |m| { for (i, n) in [0.0, 7.0, 12.0, 16.0].into_iter().enumerate() { m.bell(i as f32 * 0.05, semis(n), 0.22, 4.0); } m.sweep(0.0, |t| 0.4 * (-t * 7.0).exp(), |t| 1500.0 + t * 6000.0, 0.6); };
     GO: 0.7, 0.4, 0.9, |m| { m.bell(0.0, semis(7.0), 0.3, 6.0); m.bell(0.0, semis(12.0), 0.25, 6.0); m.strike(0.0, 0.5, &[(82.0, 0.9, 9.0)]); };
     CLINK: 0.25, 0.2, 0.4, |m| { m.strike(0.0, 0.5, &[(1870.0, 0.5, 26.0), (2960.0, 0.35, 32.0), (4410.0, 0.2, 40.0)]); m.sweep(0.0, |t| 0.3 * (-t * 60.0).exp(), |_| 5000.0, 0.6); };
-    SMASH: 0.7, 0.3, 0.7, |m| { m.strike(0.0, 1.0, &[(74.0, 1.0, 11.0), (196.0, 0.6, 15.0), (610.0, 0.45, 13.0), (1130.0, 0.35, 11.0), (2350.0, 0.22, 16.0)]); m.sweep(0.0, |t| 0.8 * (-t * 26.0).exp(), |t| 3200.0 - t * 5000.0, 0.8); };
+    SMASH: 0.7, 0.3, 0.7, |m| { m.strike(0.0, 0.9, &[(74.0, 1.0, 11.0), (196.0, 0.6, 15.0), (610.0, 0.45, 13.0), (1130.0, 0.35, 11.0), (2350.0, 0.22, 16.0)]); m.sweep(0.0, |t| 0.8 * (-t * 26.0).exp(), |t| 3200.0 - t * 4000.0, 0.8); };
     BLOCK: 0.35, 0.2, 0.4, |m| { m.strike(0.0, 0.8, &[(170.0, 0.8, 22.0), (430.0, 0.5, 26.0), (905.0, 0.3, 30.0)]); m.sweep(0.0, |t| 0.4 * (-t * 45.0).exp(), |_| 1400.0, 0.8); };
     PARRY: 1.1, 0.5, 1.2, |m| { m.strike(0.0, 0.9, &[(1240.0, 0.7, 5.0), (1862.0, 0.6, 6.0), (3105.0, 0.4, 8.0), (4960.0, 0.25, 11.0)]); m.strike(0.0, 0.6, &[(98.0, 1.0, 12.0)]); m.sweep(0.0, |t| 0.5 * (-t * 30.0).exp(), |_| 6000.0, 0.5); };
     PLATE: 0.6, 0.3, 0.6, |m| for i in 0..5 { m.strike(i as f32 * 0.035, 0.45, &[(1400.0 + i as f32 * 260.0, 0.5, 14.0), (3100.0 + i as f32 * 340.0, 0.25, 20.0)]); };
@@ -239,7 +239,7 @@ pub fn play(r: Res<Town>, p: Res<Pages>, room: Res<Room>, shell: Res<Shell>, sce
         match e {
             Event::Found(Found::Coins(_)) | Event::Watched(_) => speaker.play_as(one(S::COINS), 0.7, 1.0),
             Event::Found(_) | Event::Gave(..) => speaker.play_as(one(S::RARE), 0.7, 1.0),
-            Event::Busy | Event::No(_) => speaker.play_as(one(S::DENY), 0.6, 1.0),
+            Event::Busy | Event::No(_) | Event::Quit(_) => speaker.play_as(one(S::DENY), 0.6, 1.0),
             Event::Court(_) => speaker.play_as(one(S::MYTHIC), 0.45, 1.3),
             Event::Paid(_) => { speaker.play_as(one(S::COINS), 0.8, 1.0); speaker.play_as(one(S::WIN), 0.6, 1.0) }
             Event::Rank(_) => speaker.play_as(one(S::LEVEL), 0.8, 0.9),

@@ -729,6 +729,11 @@ mod tests {
     /// `MAP=town.ppm cargo test`: the city from above.
     fn draw(c: &City) {
         let Some(path) = std::env::var_os("MAP") else { return };
+        println!("dishes {:?}", c.dishes);
+        for s in &c.shops {
+            println!("{:?} {} {}", s.kind, c.houses[s.house].at, s.door);
+        }
+        println!("canal {:?}", c.canal.points.iter().step_by(6).collect::<Vec<_>>());
         const K: f32 = 4.0;
         let n = (EDGE * 2.0 * K) as usize + 40;
         let been = walked(c);

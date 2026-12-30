@@ -162,6 +162,8 @@ pub enum Event {
     Watched(i64),
     Won(String),
     Begins,
+    /// Gave up, and what that cost.
+    Quit(i64),
     /// A court no map shows.
     Court(usize),
     Paid(String),
@@ -319,7 +321,7 @@ pub fn run(mut r: ResMut<Town>, mut room: ResMut<Room>, play: Res<Play>, mut pro
     }
     let busy = shell.as_ref().is_some_and(|s| s.busy());
     match mine {
-        Some((b, i)) => fight(r, b, i, &mut room, &play, dt),
+        Some((b, i)) => fight(r, b, i, &mut room, &mut profile, &play, dt),
         None => walk(r, &mut room, &play, &mut profile, dt, busy, shell.as_deref_mut()),
     }
     if mine.is_none() && !busy && purse::begun(&profile) && r.watch.is_none() {
@@ -366,7 +368,7 @@ fn rumble(r: &Town, room: &Room, shakes: &mut oz_arcade::controls::Shakes) {
 
 // ---- What this player does ------------------------------------------------------------------------
 
-fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, play: &Play, dt: f32) {
+fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, profile: &mut Profile, play: &Play, dt: f32) {
     let battle = &r.all.battles[b].1;
     let place = stand(battle, i);
     let c = CITY.dishes[battle.site as usize % SITES];
@@ -395,6 +397,15 @@ fn fight(r: &mut Town, b: usize, i: usize, room: &mut Room, play: &Play, dt: f32
     if r.leaving > LEAVES {
         r.leaving = 0.0;
         room.say(&Say::Leave);
+        // (Running does not save the stake.)
+        if let Kind::Trainer(foe) = r.all.battles[b].1.kind {
+            let lost = purse::wager(profile, foe);
+            purse::pay(profile, lost);
+            purse::fame(profile, foe, false, false);
+            profile.save();
+            r.events.push(Event::Quit(lost));
+        }
+        return;
     }
     // Steering goes out when it changed, a guard at once.
     r.sent_at += dt;
@@ -439,6 +450,9 @@ fn walk(r: &mut Town, room: &mut Room, play: &Play, profile: &mut Profile, dt: f
     r.near = nearest(r, room);
     if busy {
         return;
+    }
+    if !r.asks.is_empty() && play.hit(POWER) && let Some((from, ..)) = r.asks.pop() {
+        room.say(&Say::No(from));
     }
     if play.hit(TRICK) {
         match r.asks.pop() {
@@ -709,7 +723,7 @@ fn host(r: &mut Town, room: &mut Room, dt: f32) {
                         None => begin(h, all, Kind::Friends, vec![(Who::Player(from), 0), (Who::Player(id), 1)], Place { arena: o.arena, near, site: None }, 0),
                         Some(foe) => {
                             // Their neighbour comes along.
-                            let other = if foe == LAST { LAST - 1 } else { foe ^ 1 };
+                            let other = folk::partner(foe);
                             seat(all, Who::Trainer(foe)).is_none() && seat(all, Who::Trainer(other)).is_none() && begin(h, all, Kind::Trainer(foe), vec![(Who::Player(from), 0), (Who::Trainer(foe), 1), (Who::Player(id), 0), (Who::Trainer(other), 1)], Place { arena: o.arena, near, site: None }, o.beaten)
                         }
                     };

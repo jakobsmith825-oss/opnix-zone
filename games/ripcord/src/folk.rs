@@ -7,6 +7,7 @@ use crate::{
     rules::{Rare, Tribe},
 };
 use bevy::prelude::*;
+use std::{f32::consts::PI, sync::LazyLock};
 use oz_core::rng::Rng;
 
 /// Trainers in each of the six districts; the last of them is its champion.
@@ -35,6 +36,18 @@ pub fn side(n: u8) -> Side {
         k if k == LAST as usize => Side::Cord,
         k if k <= LAST as usize + ALLEYS * 2 => Side::Alley,
         _ => Side::Corpo,
+    }
+}
+/// Who comes along when somebody is asked for two against two: a neighbour.
+pub fn partner(n: u8) -> u8 {
+    match side(n) {
+        Side::Street => n ^ 1,
+        Side::Cord => LAST - 1,
+        Side::Alley => LAST + 1 + ((n - LAST - 1) ^ 1),
+        Side::Corpo => {
+            let first = (FOLK - CORPOS) as u8;
+            first + ((n - first) ^ 1)
+        }
     }
 }
 /// The tribe they swear by.
@@ -241,34 +254,87 @@ pub struct Passer {
     pub stride: f32,
 }
 
+/// The way somebody walks, over and over.
+struct Round {
+    street: usize,
+    /// Between these places of it.
+    from: f32,
+    to: f32,
+    pace: f32,
+    /// How far from its middle, as a share of its half.
+    side: f32,
+    start: f32,
+    walk: f32,
+    rest: f32,
+    /// Dishes in the way: where along the street, how far beside it, and on which side to pass
+    /// (0 for one's own).
+    dishes: Vec<(f32, f32, f32)>,
+}
+
+/// Room to walk around a dish.
+const ROUND_DISH: f32 = city::DISH_ROOM + 1.0;
+
+static ROUNDS: LazyLock<Vec<Round>> = LazyLock::new(|| {
+    let city = &*city::CITY;
+    // (Long streets have more of them; alleys have none.)
+    let open: Vec<usize> = (0..city.streets.len()).filter(|n| city.streets[*n].half > 2.0).collect();
+    let whole: f32 = open.iter().map(|n| city.streets[*n].long()).sum();
+    (0..PASSERS)
+        .map(|n| {
+            let mut rng = Rng::new(n as u64 * 131 + 17);
+            let mut pick = rng.unit() * whole;
+            let street = *open.iter().find(|n| { pick -= city.streets[**n].long(); pick <= 0.0 }).unwrap_or(&open[0]);
+            let s = &city.streets[street];
+            // They turn before a dish the street ends at.
+            let free = |k: f32| city.dishes.iter().all(|d| d.distance(s.along(k).0) > ROUND_DISH + 0.5);
+            let (mut from, mut to) = (0.5, s.long() - 0.5);
+            while !free(from) && from < to - 4.0 { from += 0.5 }
+            while !free(to) && from < to - 4.0 { to -= 0.5 }
+            let dishes = city.dishes.iter().filter_map(|d| {
+                let k = (0..(s.long() * 2.0) as i32).map(|k| k as f32 * 0.5).min_by(|a, b| s.along(*a).0.distance(*d).total_cmp(&s.along(*b).0.distance(*d)))?;
+                let (mid, way) = s.along(k);
+                let aside = (*d - mid).dot(way.perp());
+                (mid.distance(*d) < ROUND_DISH + s.half && k > from && k < to).then_some((k, aside, if aside.abs() < 2.5 { 0.0 } else { -aside.signum() }))
+            }).collect();
+            Round { dishes, street, from, to, pace: rng.range(0.9, 1.9), side: rng.range(0.22, 0.66), start: rng.range(0.0, 500.0), walk: rng.range(12.0, 30.0), rest: rng.range(2.0, 7.0) }
+        })
+        .collect()
+});
+
 /// Where a passer-by is, the same on every machine.
 pub fn passer(n: usize, t: f32) -> Passer {
     let city = &*city::CITY;
-    let mut rng = Rng::new(n as u64 * 131 + 17);
-    // (Long streets have more of them; alleys have none.)
-    let open: Vec<_> = city.streets.iter().filter(|s| s.half > 2.0).collect();
-    let whole: f32 = open.iter().map(|s| s.long()).sum();
-    let mut pick = rng.unit() * whole;
-    let street = open.iter().find(|s| { pick -= s.long(); pick <= 0.0 }).unwrap_or(&open[0]);
-    let (pace, side, start) = (rng.range(0.9, 1.9), rng.range(0.45, 0.80), rng.range(0.0, 500.0));
+    let r = &ROUNDS[n % PASSERS];
+    let street = &city.streets[r.street];
     // They walk for a while, and stop for a word or to look at something.
-    let (walk, rest) = (rng.range(12.0, 30.0), rng.range(2.0, 7.0));
-    let t = t + start;
-    let gone = |t: f32| ((t / (walk + rest)).floor() * walk + (t % (walk + rest)).min(walk)) * pace;
+    let t = t + r.start;
+    let whole = r.walk + r.rest;
+    let s = ((t / whole).floor() * r.walk + (t % whole).min(r.walk)) * r.pace;
     let there = |s: f32| {
-        let long = street.long();
+        let long = r.to - r.from;
         let k = s.rem_euclid(long * 2.0);
-        let (back, k) = if k > long { (true, long * 2.0 - k) } else { (false, k) };
-        let (at, way) = street.along(k);
-        let way = if back { -way } else { way };
-        // On the right, and around whatever stands there.
-        city.bump(at + way.perp() * street.half * side, 0.0)
+        let back = k > long;
+        let k = if back { long * 2.0 - k } else { k };
+        let (mid, way) = street.along(r.from + k);
+        let own = if back { -1.0 } else { 1.0 };
+        // On the right, but across the middle where they turn around.
+        let mut off = own * street.half * r.side * (k.min(long - k) / 3.0).min(1.0);
+        for (at, aside, side) in &r.dishes {
+            // Around a dish in good time, in one bow.
+            let bow = ((r.from + k - at) / (ROUND_DISH + 6.0)).clamp(-1.0, 1.0) * PI * 0.5;
+            let side = if *side == 0.0 { own } else { *side };
+            let clear = aside + side * (ROUND_DISH + 0.6);
+            off += ((off * side).max(clear * side) * side - off) * (bow.cos().powi(2) * 1.25).min(1.0);
+        }
+        let p = mid + way.perp() * off;
+        // (Small things are stepped around.)
+        let clear = city.bump(p, 0.0);
+        if clear.distance(p) < 0.5 { clear } else { p }
     };
-    let s = gone(t);
-    let (at, next) = (there(s), there(s + 0.5));
-    let moving = t % (walk + rest) < walk;
+    let (at, next) = (there(s), there(s + 0.8));
+    let moving = t % whole < r.walk;
     let yaw = city::heading(next - at) + if moving { 0.0 } else { 1.3 * if n.is_multiple_of(2) { 1.0 } else { -1.0 } };
-    Passer { at, yaw, pace: if moving { pace } else { 0.0 }, stride: s * 2.1 }
+    Passer { at, yaw, pace: if moving { r.pace } else { 0.0 }, stride: s * 2.1 }
 }
 
 /// What one hears in passing.
@@ -311,6 +377,7 @@ mod tests {
         for n in 0..PASSERS {
             for t in 0..40 {
                 let (a, b) = (passer(n, t as f32 * 3.0), passer(n, t as f32 * 3.0 + 0.1));
+                assert!(city::CITY.dishes.iter().all(|d| d.distance(a.at) > city::DISH_ROOM - 0.3), "{n} walks through a dish");
                 assert!(a.at.is_finite() && a.at.length() < city::EDGE + 0.1);
                 assert!(a.at.distance(b.at) < 2.2, "{n} jumps from {} to {}", a.at, b.at);
             }

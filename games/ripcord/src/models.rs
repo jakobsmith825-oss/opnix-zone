@@ -12,6 +12,7 @@ use bevy::{
     asset::RenderAssetUsages,
     mesh::PrimitiveTopology,
 };
+use bevy::math::Vec3Swizzles;
 use oz_arcade::{easel::{Surface, around}, prelude::*};
 use oz_core::{rng::Rng, strokes};
 use std::f32::consts::{PI, TAU};
@@ -233,7 +234,13 @@ pub fn put_top(easel: &mut Easel, build: &Build, at: Transform, spin: f32, apart
 fn floor_band(a: &Arena, r0: f32, r1: f32) -> Mesh {
     let mut f = Facets::default();
     f.band(72, 0.0, TAU, |t| polar(t, r1, a.floor(r1)), |t| polar(t, r0, a.floor(r0)));
-    f.mesh()
+    // (Round, not in facets: it shines, and one would see every edge.)
+    let normals: Vec<[f32; 3]> = f.0.iter().map(|p| {
+        let r = p.xz().length();
+        let steep = (a.floor(r + 0.01) - a.floor((r - 0.01).max(0.0))) / 0.02;
+        Vec3::new(-p.x / r.max(1e-3) * steep, 1.0, -p.z / r.max(1e-3) * steep).normalize().to_array()
+    }).collect();
+    f.mesh().with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
 }
 
 /// How high the rim is over the street.
@@ -246,7 +253,7 @@ fn dish(a: &Arena) -> Sculpt {
     let mut s = Sculpt::new();
     let [ground, ink] = a.ink.map(Vec3::from);
     // (Dark floors, so that what shines on them is seen.)
-    let ground = ground * 0.55;
+    let ground = ground * 0.30;
     let hole = a.features.iter().find_map(|f| if let Feature::Pit { r } = f { Some(*r) } else { None }).unwrap_or(0.02);
     let icy = a.features.iter().any(|f| matches!(f, Feature::Ice { .. }));
     // Rings of floor, with painted ones between.
@@ -260,9 +267,36 @@ fn dish(a: &Arena) -> Sculpt {
             _ if i % 2 == 0 => ground,
             _ => ground * 1.18,
         };
-        s.of(if icy { Surface::Tiles } else { Surface::Enamel }).add(floor_band(a, r(i), r(i + 1)), Transform::IDENTITY, tint);
+        s.wet(if icy { Surface::Tiles } else { Surface::Enamel }).add(floor_band(a, r(i), r(i + 1)), Transform::IDENTITY, tint);
     }
     let high = rim(a);
+    // Fine lines let into the floor: spokes, a scale along the rim, and a star in the middle.
+    let line = |s: &mut Sculpt, angle: f32, from: f32, to: f32, wide: f32| {
+        const STEPS: usize = 6;
+        for k in 0..STEPS {
+            let r = |k: usize| from + (to - from) * k as f32 / STEPS as f32;
+            let (r0, r1) = (r(k), r(k + 1));
+            let mut f = Facets::default();
+            let p = |r: f32, side: f32| polar(angle, r, a.floor(r) + 0.006) + Vec3::new(-angle.sin(), 0.0, angle.cos()) * side * wide;
+            f.quad(p(r0, -1.0), p(r0, 1.0), p(r1, 1.0), p(r1, -1.0));
+            f.quad(p(r1, -1.0), p(r1, 1.0), p(r0, 1.0), p(r0, -1.0));
+            s.add(f.mesh(), Transform::IDENTITY, ink);
+        }
+    };
+    s.glow(0.42);
+    let free = hole.max(a.radius * 0.17);
+    for k in 0..12 {
+        let angle = k as f32 / 12.0 * TAU;
+        if k % 2 == 0 {
+            line(&mut s, angle, free, a.radius * 0.48, 0.008);
+        }
+        line(&mut s, angle, a.radius * 0.56, a.radius * 0.90, 0.008);
+    }
+    s.glow(0.9);
+    for k in 0..72 {
+        line(&mut s, k as f32 / 72.0 * TAU, a.radius * if k % 6 == 0 { 0.945 } else { 0.965 }, a.radius * 0.99, 0.011);
+    }
+    s.ring(Vec3::Y * (a.floor(a.radius * 0.52) + 0.004), Vec3::Y, a.radius * 0.52, 0.010, ink).ring(Vec3::Y * (a.floor(free) + 0.004), Vec3::Y, free, 0.012, ink);
     // The wall, in pieces, with the gates left out.
     const PIECES: usize = 72;
     for i in 0..PIECES {
@@ -273,10 +307,15 @@ fn dish(a: &Arena) -> Sculpt {
         let top = if open { high + 0.015 } else { high + WALL };
         f.band(1, from, to, |t| polar(t, r, high - 0.02), |t| polar(t, r, top));
         f.band(1, from, to, |t| polar(t, r, top), |t| polar(t, out, top));
-        f.band(1, from, to, |t| polar(t, out, top), |t| polar(t, out + 0.06, -DISH_Y));
+        f.band(1, from, to, |t| polar(t, out + 0.06, -DISH_Y), |t| polar(t, out, top));
         let mesh = f.mesh();
         if open {
-            s.glow(1.5).add(mesh, Transform::IDENTITY, Vec3::new(1.0, 0.16, 0.05));
+            s.of(Surface::Panel).add(mesh, Transform::IDENTITY, Vec3::new(0.10, 0.05, 0.05));
+            let mut f = Facets::default();
+            f.band(1, from, to, |t| polar(t, r - 0.10, high + 0.012), |t| polar(t, r + 0.02, high + 0.02));
+            f.band(1, from, to, |t| polar(t, r + 0.02, high + 0.02), |t| polar(t, out + 0.01, high + 0.02));
+            f.band(1, from, to, |t| polar(t, out + 0.03, high - 0.10), |t| polar(t, out + 0.02, high + 0.02));
+            s.glow(1.5).add(f.mesh(), Transform::IDENTITY, Vec3::new(1.0, 0.16, 0.05));
         } else {
             s.of(Surface::Panel).add(mesh, Transform::IDENTITY, ground * 0.6 + 0.05);
             let mut f = Facets::default();
@@ -289,7 +328,7 @@ fn dish(a: &Arena) -> Sculpt {
     let edge = DISH_ROOM - 0.1;
     f.band(48, 0.0, TAU, |t| polar(t, edge, -DISH_Y + 0.10), |t| polar(t, a.radius + 0.16, -DISH_Y + 0.12));
     f.band(48, 0.0, TAU, |t| polar(t, edge, -DISH_Y), |t| polar(t, edge, -DISH_Y + 0.10));
-    s.of(Surface::Concrete).add(f.mesh(), Transform::IDENTITY, Vec3::splat(0.26));
+    s.of(Surface::Concrete).add(f.mesh(), Transform::IDENTITY, Vec3::splat(0.13));
     s.glow(0.9).ring(Vec3::Y * (-DISH_Y + 0.11), Vec3::Y, edge - 0.12, 0.025, ink);
     for f in a.features {
         let at = |p: Vec2, up: f32| flat(p, a.floor(p.length()) + up);
@@ -378,7 +417,17 @@ pub fn shapes(easel: &mut Easel) {
         s.glow(1.4).ring(Vec3::Y * 0.1, Vec3::Y, 0.12, 0.012, Vec3::new(1.0, 0.4, 0.1));
     });
     make("ice", &|s| {
-        s.of(Surface::Tiles).rod(Vec3::ZERO, Vec3::Y * 0.012, 1.0, 1.0, Vec3::new(0.55, 0.8, 0.95));
+        let edge = |a: f32| 0.93 + 0.05 * (a * 3.0).sin() + 0.03 * (a * 7.0 + 1.0).sin();
+        s.wet(Surface::Plain).add(disc(40, &edge, 0.0, 0.0, 0.012, 0.03), Transform::IDENTITY, Vec3::new(0.10, 0.30, 0.42));
+        let mut rim = Facets::default();
+        rim.band(40, 0.0, TAU, |a| polar(a, edge(a), 0.014), |a| polar(a, edge(a) - 0.035, 0.016));
+        s.glow(0.8).add(rim.mesh(), Transform::IDENTITY, Vec3::new(0.45, 0.85, 1.0));
+        // Cracks, from the middle out.
+        for k in 0..5 {
+            let a = k as f32 * 1.27 + 0.4;
+            let (p, q, r) = (polar(a, 0.08, 0.014), polar(a + 0.25, 0.42, 0.014), polar(a - 0.05, 0.80, 0.014));
+            s.glow(0.45).rod(p, q, 0.008, 0.008, Vec3::new(0.55, 0.9, 1.0)).rod(q, r, 0.008, 0.004, Vec3::new(0.55, 0.9, 1.0));
+        }
     });
     make("cog", &|s| {
         s.glow(1.4).add(disc(64, &|a| 0.16 + 0.03 * (a * 8.0).sin().signum(), 0.07, 0.0, 0.05, 0.012), Transform::IDENTITY, Vec3::ONE);

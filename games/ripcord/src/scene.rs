@@ -360,10 +360,11 @@ fn dish_view(b: &Battle, i: Option<usize>, r: &Town, radius: f32, wide: &mut f32
     let own = i.map(|i| b.tops[i].pos.clamp_length_max(radius)).unwrap_or(mid);
     let spread = up.iter().map(|p| p.distance(mid)).fold(0.0f32, f32::max);
     let look = mid * 0.45 + own * 0.25;
-    let far = 5.3 + radius * 0.40 + spread * 0.8;
-    let pitch = 0.88 - r.orbit.y * 0.8;
+    let far = 4.5 + radius * 0.38 + spread * 0.8;
+    let pitch = 0.76 - r.orbit.y * 0.8;
     let off = Vec3::new(yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()) * far;
-    let at = c + Vec3::new(look.x, 0.35, look.y);
+    // (A little towards the other side, whose top would hide under the score.)
+    let at = c + Vec3::new(look.x - side.x * 0.5, 0.35, look.y - side.y * 0.5);
     *wide = -28.0;
     Transform::from_translation(at + off).looking_at(at, Vec3::Y)
 }
@@ -419,7 +420,8 @@ fn battle(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Ba
         return;
     }
     let ink = Vec3::from(a.ink[1]);
-    easel.lamp(g.translation + Vec3::Y * 4.6, Vec3::new(1.0, 0.93, 0.84), 2500.0, 15.0);
+    easel.spot(g.translation + Vec3::new(2.2, 6.4, 1.6), g.translation, Vec3::new(1.0, 0.92, 0.82), 4_200.0, 15.0, 0.62);
+    easel.lamp(g.translation + Vec3::Y * 4.6, Vec3::new(1.0, 0.93, 0.84), 420.0, 15.0);
     easel.lamp(g.translation + Vec3::new(3.4, 2.4, -3.0), ink, 700.0, 10.0);
     easel.lamp(g.translation + Vec3::new(-3.4, 2.4, 3.0), Vec3::new(0.35, 0.55, 1.0), 800.0, 10.0);
     for f in a.features {
@@ -635,7 +637,9 @@ fn happen(s: &mut Scene, b: &Battle, id: u32, fx: crate::battle::Fx, sparks: &mu
     let hue = who.map_or(Vec3::ONE, |t| t.card.build.main_tribe().color());
     let mine = me == Some(fx.who as usize);
     let near = me.is_some();
-    let pop = |s: &mut Scene, words: &str, ink: Vec3| s.pops.push((at + Vec3::Y * 0.5, words.into(), ink, 0.0));
+    // (Words from a battle across the town would hang over the houses.)
+    let seen = s.cam.is_none_or(|c| c.translation.distance(at) < 22.0);
+    let pop = |s: &mut Scene, words: &str, ink: Vec3| if seen { s.pops.push((at + Vec3::Y * 0.5, words.into(), ink, 0.0)) };
     // (Towards the eye, or the floor cuts them in half.)
     let eye = s.cam.map_or(at + Vec3::Y, |c| c.translation);
     let glare = |p: Vec3, size: f32| p + (eye - p).normalize_or(Vec3::Y) * (size * 0.8).min(eye.distance(p) * 0.5);
