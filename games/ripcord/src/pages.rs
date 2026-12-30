@@ -186,7 +186,11 @@ pub fn brief(world: &World) -> Vec<Line> {
     let mut out = vec![big("WHIRL CITY", 24.0, accent), line("IN THIS TOWN TOPS DECIDE EVERYTHING, AND OVERWIND IS BUYING THE DISHES. WALK ABOUT, PLAY ITS PEOPLE, TAKE THEIR PARTS, MAKE A NAME."), gap()];
     if purse::begun(p) {
         let (level, xp) = purse::level(p);
-        out.extend([pair("CHAPTER", CHAPTERS[story::now(p)].name), pair("THEY CALL YOU", purse::RANKS[purse::rank(p)].0), pair("LEVEL", level.to_string()), bar(if level < TOP_LEVEL { xp as f32 / purse::step(level) as f32 } else { 1.0 }, accent), pair("COINS", purse::coins(p).to_string()), pair("PARTS", format!("{} OF {}", purse::known(p), parts::count())), pair("BADGES", format!("{} OF {DISTRICTS}", purse::badges(p))), pair("PEOPLE BEATEN", format!("{} OF {}", purse::people(p), folk::FOLK)), pair("BATTLES WON", format!("{} OF {}", p.get("wins"), p.get("fights")))]);
+        out.extend([pair("CHAPTER", CHAPTERS[story::now(p)].name), pair("THEY CALL YOU", purse::RANKS[purse::rank(p)].0), pair("LEVEL", level.to_string()), bar(if level < TOP_LEVEL { xp as f32 / purse::step(level) as f32 } else { 1.0 }, accent), pair("COINS", purse::coins(p).to_string()), pair("PARTS", format!("{} OF {}", purse::known(p), parts::count())), pair("BADGES", {
+            // (Nobody above knows of the two below.)
+            let of = if p.get("below") > 0 { folk::PEOPLES } else { DISTRICTS };
+            format!("{} OF {of}", (0..of).filter(|d| purse::has_badge(p, *d)).count())
+        }), pair("PEOPLE BEATEN", format!("{} OF {}", purse::people(p), folk::FOLK)), pair("BATTLES WON", format!("{} OF {}", p.get("wins"), p.get("fights")))]);
     } else {
         out.push(line("YOU ARE NEW HERE. YOUR FIRST TOP IS ON THE HOUSE."));
     }
