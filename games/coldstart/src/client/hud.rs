@@ -638,6 +638,11 @@ pub fn draw(ui: &mut Ui, hud: &mut Hud, play: &mut Play, eye: &Eye, o: &mut Opti
         if matches!(e.stage, Stage::Race(_)) { c.right(w - 10, under + 10, 1, DIM, &format!("GET THERE: {}", distance(e.goal.distance(hero.at)))) }
         under += 24;
     }
+    for (what, todo) in g.encounters.iter().filter(|e| e.at.distance(hero.at) < 70.0 || e.who == Some(g.me)).filter_map(|e| g.encounter_lines(e)) {
+        c.right(w - 10, under, 1, AMBER, &what);
+        c.right(w - 10, under + 10, 1, PALE, &todo);
+        under += 24;
+    }
     for (n, t) in hud.got.iter().rev().enumerate() {
         let k = (1.0 - (t.age - 2.8).max(0.0) / 0.8).min(t.age * 8.0);
         let words = if t.many > 0 { format!("+{} {}", t.many, t.words) } else { t.words.clone() };

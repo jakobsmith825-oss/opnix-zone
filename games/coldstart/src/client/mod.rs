@@ -8,6 +8,7 @@ mod chart;
 pub mod cover;
 mod dev;
 mod easel;
+mod encounters;
 mod film;
 mod fx;
 mod hands;

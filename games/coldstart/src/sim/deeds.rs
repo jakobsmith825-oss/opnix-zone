@@ -43,6 +43,8 @@ pub enum Thing {
     Person(IVec2, u16),
     Friend(u32),
     Event(u32),
+    /// Something of a meeting.
+    Meet(u32, u8),
     Drop(u32),
     Page(IVec2, u16),
     Mess(IVec2, u16),
@@ -170,6 +172,9 @@ impl Game {
         }
         for e in self.events.iter().filter(|e| e.waits()) {
             offer(e.at + Vec3::Y * 1.0, 3.2, 0.9, &|| { let f = e.facts(); let more = f.asks.map_or(String::new(), |h| format!(" ({} {})", h.many, h.what.name())); Some((Thing::Event(e.id), format!("{}{more}", f.verb), None)) });
+        }
+        for (id, h) in self.meet_prompts() {
+            offer(h.at, 3.2, 1.0, &|| Some((Thing::Meet(id, h.n), h.verb.clone(), None)));
         }
         for f in self.foes.iter().filter(|f| f.side == Side::Friend && f.alive()) {
             offer(f.at + Vec3::Y * 0.9, 2.2, -0.5, &|| Some((Thing::Friend(f.id), format!("TALK TO {}", f.name.as_deref().unwrap_or("YOUR FRIEND")), None)));
@@ -347,6 +352,7 @@ impl Game {
                 if let Some(h) = asks && !self.hero.life.bag.pay(&[h]) { self.lack(&[h]); return }
                 self.ask(Ask::Answer { event });
             }
+            Thing::Meet(id, n) => self.uses_meeting(id, n),
             Thing::Drop(id) => self.ask(Ask::Grab { id }),
             Thing::Page(chunk, page) => self.ask(Ask::Page { chunk, page }),
             Thing::Mess(chunk, mess) => {

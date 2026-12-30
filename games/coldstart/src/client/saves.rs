@@ -72,16 +72,16 @@ mod tests {
         old.extend(BEFORE[0].to_le_bytes());
         let whole = bincode::serialize(&k).unwrap();
         // 2 + 1 + 2 + 4 bytes, the length of an empty list and 8 more: what is new in version 2. And in
-        // version 3 two empty lists and the 12 bytes of a day.
-        const NEW: [usize; 2] = [25, 8 + 12 + 8];
-        old.extend(&whole[..whole.len() - NEW[0] - NEW[1]]);
+        // version 3 two empty lists and the 12 bytes of a day. After version 4 one more empty list.
+        const NEW: [usize; 3] = [25, 8 + 12 + 8, 8];
+        old.extend(&whole[..whole.len() - NEW[0] - NEW[1] - NEW[2]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.life.level, k.world.embers, k.world.seed)), Some((7, 0, 5)));
         k.world.embers = 9;
         let mut old = MARK.to_vec();
         old.extend(BEFORE[1].to_le_bytes());
         let whole = bincode::serialize(&k).unwrap();
-        old.extend(&whole[..whole.len() - NEW[1]]);
+        old.extend(&whole[..whole.len() - NEW[1] - NEW[2]]);
         std::fs::write(path(&dir, 2), old).unwrap();
         assert_eq!(read(&dir, 2).map(|k| (k.world.embers, k.world.hoards.len(), k.world.today.day)), Some((9, 0, 0)));
         std::fs::remove_dir_all(dir).unwrap();
