@@ -25,9 +25,8 @@ use bevy::{
     prelude::*,
 };
 use oz_core::{
-    collide::StaticWorld,
     synth::{self, Sfx, Space},
-    worldgen::{Weather, World},
+    worldgen::Weather,
 };
 use oz_sim::prelude::*;
 use std::sync::{
@@ -54,7 +53,7 @@ fn dynamic_gain(sound: Sfx, quiet: bool) -> f32 {
 }
 
 /// How loud something is `far` metres off, for something that carries `carry` metres.
-fn fade(far: f32, carry: f32) -> f32 {
+pub(crate) fn fade(far: f32, carry: f32) -> f32 {
     (1.0 + (far / carry).powi(2)).powf(-0.8)
 }
 
@@ -262,14 +261,14 @@ fn next_take(before: Option<usize>, count: usize, roll: usize) -> usize {
 }
 
 /// Is something solid between the ears and there?
-fn behind(statics: &Statics, ears: Vec3, at: Vec3) -> bool {
+pub(crate) fn behind(statics: &Statics, ears: Vec3, at: Vec3) -> bool {
     let span = at + Vec3::Y * 0.6 - ears;
     let distance = span.length();
     distance > 2.0 && statics.raycast(ears, span / distance, distance - 0.8).is_some()
 }
 
 /// Which way of hearing `sfx` it is, from `distance` metres.
-fn heard_as(sfx: Sfx, distance: f32, hidden: bool, roofed: bool, around: Space) -> Space {
+pub(crate) fn heard_as(sfx: Sfx, distance: f32, hidden: bool, roofed: bool, around: Space) -> Space {
     let (mid, far) = (sfx.carry() * 0.9, sfx.carry() * 3.0);
     if distance > far || (hidden && distance > mid) {
         Space::Far

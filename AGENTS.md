@@ -48,8 +48,11 @@ is a dead end. Progress and settings are kept.
 **Play together.** Where a game allows it: friends join with a short code, with no server,
 account or port forwarding (`oz_net`), bots fill empty places, and players can share one screen.
 
-**Runs on weak machines.** Quality settings that matter, sensible defaults, a steady frame
-rate before more effects.
+**Runs on weak machines, at its best settings.** Everything on has to be affordable: it is the
+default. A machine that cannot keep up draws fewer pixels by itself (KEEP IT SMOOTH), and the
+rest stays as it was set. Read [docs/PERFORMANCE.md](docs/PERFORMANCE.md) before you add an effect, a
+camera or a light, measure with `tools/bench.sh` before and after, and **write down there what
+you learned**.
 
 **Everything is made in code.** No asset files: models, textures, fonts, maps, sounds and
 music are generated. (The icons in `packaging/` are the exception.) No copied names, art or
@@ -72,6 +75,7 @@ scene of its own made from its real models, and so runs from the one `opnix_zone
 | Random numbers, noise, block models, textures, particles, synth, fonts, maps | `crates/oz_core` |
 | Join codes, hole punching, LAN, transport | `crates/oz_net` |
 | The picture, creatures, words on the screen, frame pacing, levels of detail, testing by picture | `crates/oz_engine` |
+| Quicker light, a smaller world under sharp words, lamp shadows that take turns | `oz_engine::{swift, small, turns}` |
 | Instruments, songs, sound effects, the mixer | `crates/oz_sound` |
 | Shooter simulation, bots, weapons, replay | `crates/oz_sim` |
 | Shooter rendering, HUD, menus, settings, audio | `crates/oz_client` |

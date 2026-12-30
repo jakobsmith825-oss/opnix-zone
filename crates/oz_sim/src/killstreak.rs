@@ -388,7 +388,7 @@ const MISSILE_DESCENT: f32 = 14.0;
 const MISSILE_LATERAL_SPEED: f32 = 24.0;
 /// A sentinel shooter id for drone tracers, so the owner's client does not
 /// mistake them for its own predicted shots.
-pub const DRONE_SHOOTER: u8 = 254;
+pub const DRONE_SHOOTER: u8 = crate::objective::NOBODY;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Airstrike {
@@ -792,7 +792,7 @@ pub fn run_streaks(
     mut sentries: Query<(Entity, &mut Sentry, &mut Transform), (Without<Player>, Without<Airstrike>, Without<Recon>, Without<Drone>)>,
     mut players: Query<(&Transform, &mut Health, &mut Player, &PlayerInput), (Without<crate::combat::Projectile>, Without<crate::structures::Structure>, Without<Drone>, Without<Sentry>)>,
     smokes: Query<(&Transform, &SmokeCloud), (Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
-    solids: Query<(&Transform, &crate::combat::Solid), (crate::combat::Barriers, Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
+    solids: crate::around::Solids<(crate::combat::Barriers, Without<Player>, Without<Drone>, Without<Airstrike>, Without<Recon>, Without<Sentry>)>,
     mut fx: MessageWriter<FxEvent>,
 ) {
     let dt = sim_dt(&time);

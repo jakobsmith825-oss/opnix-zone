@@ -3,9 +3,7 @@
 
 use crate::{face::Faces, sky};
 use bevy::{
-    camera::{CameraOutputMode, visibility::RenderLayers},
     prelude::*,
-    render::render_resource::BlendState,
     ui::{FocusPolicy, RelativeCursorPosition},
 };
 
@@ -195,18 +193,7 @@ pub fn first(was: usize, cursor: usize, count: usize, loose: bool) -> usize {
 pub struct Overlay;
 
 pub fn overlay(mut commands: Commands) {
-    commands.spawn((
-        Overlay,
-        Camera2d,
-        Camera {
-            order: 20,
-            clear_color: ClearColorConfig::Custom(Color::NONE),
-            output_mode: CameraOutputMode::Write { blend_state: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING), clear_color: ClearColorConfig::None },
-            ..default()
-        },
-        RenderLayers::layer(30),
-        Msaa::Off,
-    ));
+    commands.spawn((Overlay, oz_engine::small::words(20)));
 }
 
 /// Everything is laid out for 1280 by 720 and grows with the window.

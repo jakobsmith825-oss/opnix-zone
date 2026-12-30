@@ -55,8 +55,8 @@ pub struct WarHudPlugin;
 impl Plugin for WarHudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Chips>()
-            .add_systems(OnEnter(MatchPhase::Active), (spawn.run_if(oz_sim::war::battle), |mut chips: ResMut<Chips>| *chips = Chips::default()))
-            .add_systems(Update, (chips, update, gunsight).in_set(ClientSet::Present).after(crate::view::FollowPlayer).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::battle));
+            .add_systems(OnEnter(MatchPhase::Active), (spawn, |mut chips: ResMut<Chips>| *chips = Chips::default()))
+            .add_systems(Update, (chips, update, gunsight).in_set(ClientSet::Present).after(crate::view::FollowPlayer).run_if(in_state(MatchPhase::Active)).run_if(oz_sim::war::motorised));
     }
 }
 
@@ -178,7 +178,7 @@ fn chips(
 #[allow(clippy::too_many_arguments)]
 fn update(
     time: Res<Time>,
-    (state, map): (Res<MatchState>, Res<Map>),
+    (state, map, rules): (Res<MatchState>, Res<Map>, Res<oz_sim::state::Rules>),
     (screen, controls, settings, riding, placing, killcam): (Res<Screen>, Res<Controls>, Res<Settings>, Res<Riding>, Res<Placement>, Res<crate::killcam::KillCam>),
     me: Query<(&Player, &Health), With<LocalPlayer>>,
     mut nodes: Query<(&Bit, &mut Node, Option<&mut BackgroundColor>, Option<&mut BorderColor>, Option<&mut Visibility>), Without<Text>>,
@@ -201,7 +201,7 @@ fn update(
     let big = ride.is_some_and(|(v, _)| v.spec().seats.iter().any(|s| matches!(s.gun, Gun::Cannon(..)) || s.gun.magazine().is_some()));
     for (bit, mut node, back, edge, shown) in &mut nodes {
         let on = match bit {
-            Bit::Supplies => Some(playing && health.alive()),
+            Bit::Supplies => Some(playing && health.alive() && rules.battle),
             Bit::Vehicle => Some(playing && ride.is_some()),
             _ => None,
         };

@@ -8,6 +8,7 @@ mod signs;
 mod book;
 pub mod cover;
 mod dev;
+mod ends;
 mod eye;
 mod friends;
 mod garb;
@@ -49,7 +50,7 @@ use bevy::{
 use options::{RUN_ONCE, RUN_ONCE_ON_PAD, Do, Options, Panel, Said, Set};
 use oz_engine::{clipboard, present::PresentPlugin, start::{EnginePlugin, present_mode, window_mode}};
 use oz_net::rendezvous::Boards;
-use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, nav::Repeat, shape};
+use oz_input::hands::{Bind, Devices, Direction, GatherInput, InputPlugin, Rumble, map::Slot, nav::Repeat, shape};
 
 /// The evening, or the title before it.
 #[derive(Resource)]
@@ -58,6 +59,8 @@ pub struct Play {
     pub front: Front,
     pub panel: Panel,
     slot: usize,
+    /// On a vigil: who they are in the story, to whom nothing happens meanwhile.
+    own: Option<Save>,
     /// Friends come in by the one, or one is at a friend's by the other.
     pub door: Option<Door>,
     pub visit: Option<Visit>,
@@ -87,10 +90,11 @@ pub struct Play {
 }
 
 impl Play {
-    /// Whether a guardian has the picture to itself: the first time it is met, until it shouts.
+    /// Whether a guardian has the picture to itself: the first time it is met, until it shouts;
+    /// and when it ends.
     pub fn staged(&self) -> bool {
         use crate::{data::lords, sim::foe::Act};
-        !self.seen_enough && self.game.as_ref().is_some_and(|g| !g.paused() && g.down.is_none() && g.dying.is_none() && matches!(g.lord_shows(), Some((_, Act::Entrance, t, long)) if long > lords::MET && t < long - lords::SHOUT))
+        !self.seen_enough && self.game.as_ref().is_some_and(|g| !g.paused() && g.down.is_none() && g.dying.is_none() && (matches!(g.lord_shows(), Some((_, Act::Entrance, t, long)) if long > lords::MET && t < long - lords::SHOUT) || g.lord_ends().is_some()))
     }
 }
 
@@ -103,14 +107,25 @@ impl Play {
         let dir = options::home();
         let slots = std::array::from_fn(|i| Save::read(&dir, i));
         Self {
-            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
+            game: None, front: Front::new(slots), panel: Panel::default(), slot: 0, own: None, door: None, visit: None, near: Near::default(), behind: town::build(&Save::new("", 0, 0, 1)), owed: 0.0, steps: 0, between: 0.0, fx: Vec::new(), lessons: lessons::Lessons::default(), later: Vec::new(),
             look: (0.0, 0.0), ask: Input::default(), black: 1.0, quit: false, kept: 0.0, still: false, photo: dev::photo(), seen_enough: false,
         }
     }
 
     fn begin(&mut self, slot: usize, save: Save) {
+        self.own = None;
+        self.play(slot, Game::new(save));
+    }
+
+    /// An endless vigil, and which of all there could be.
+    fn begin_vigil(&mut self, slot: usize, save: Save, run: u32) {
+        let game = Game::vigil(&save, run);
+        self.own = Some(save);
+        self.play(slot, game);
+    }
+
+    fn play(&mut self, slot: usize, mut game: Game) {
         self.slot = slot;
-        let mut game = Game::new(save);
         self.later = std::mem::take(&mut game.fx);
         self.look = (game.body.yaw, 0.0);
         self.game = Some(game);
@@ -151,7 +166,7 @@ impl Play {
             game.gather_up();
         }
         self.keep();
-        (self.game, self.door, self.visit, self.panel.open) = (None, None, None, false);
+        (self.game, self.own, self.door, self.visit, self.panel.open) = (None, None, None, None, false);
         let dir = options::home();
         let old = std::mem::replace(&mut self.front, Front::new(std::array::from_fn::<_, SLOTS, _>(|i| Save::read(&dir, i))));
         (self.front.slot, self.front.last, self.front.code) = (old.slot, old.last, old.code);
@@ -245,7 +260,12 @@ impl Play {
         if let Some(game) = &mut self.game {
             game.keep_body();
             // A guest writes down what they found, and their own story, not the host's.
-            let save = self.visit.as_ref().map_or_else(|| game.save.clone(), |v| v.keep(game));
+            // Of a vigil only how deep they came is written down, and what they won.
+            let save = match (&self.visit, &self.own) {
+                (Some(visit), _) => visit.keep(game),
+                (None, Some(own)) => own.after_the_vigil(&game.save),
+                (None, None) => game.as_written(),
+            };
             if let Err(error) = save.write(&options::home(), self.slot) {
                 warn!("Could not save: {error}");
                 self.later.push(Fx::Note("THE BOOK COULD NOT BE WRITTEN. NOTHING IS SAVED.".into()));
@@ -301,9 +321,12 @@ fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, letters: Option<Dire
         if moved || pressed {
             m.point = on;
         }
-        m.click = pressed && (on.is_some() || sheet.spots.is_empty());
+        m.click = pressed && (on.is_some() || sheet.spots.is_empty() && sheet.columns.is_empty());
         if pressed && let Some((_, i)) = sheet.tabs.iter().find(|(r, _)| inside(r)) {
             m.tab = *i as i32 + 1 - tab as i32;
+        }
+        if pressed && let Some((_, i)) = sheet.columns.iter().find(|(r, _)| inside(r)) {
+            m.section = Some(*i);
         }
     }
     m
@@ -391,11 +414,15 @@ struct Flick {
     letters: Repeat,
     /// Until the lock may be swept to the next one again.
     swept: f32,
+    /// Seconds the button of the pack has been down, if it began over no page.
+    asks: Option<f32>,
     /// The window was the one in front, and seconds since it came back.
     front: bool,
     back: f32,
 }
 
+/// Seconds the button of the pack is held for the map.
+const MAP_HELD: f32 = 0.25;
 /// Seconds after the window comes back in which a click is only that.
 const COMES_BACK: f32 = 0.25;
 /// Seconds between one sweep of the lock and the next.
@@ -434,9 +461,9 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         return;
     }
     if play.panel.open {
-        let m = to_page(&d, &o, &sheet, letters, cursor, moved, play.panel.tab + 1);
+        let m = to_page(&d, &o, &sheet, letters, cursor, moved, 1);
         let waited = play.panel.is_waiting();
-        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point };
+        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point, section: m.section };
         // Only what is changed is a change.
         if play.panel.step(said, o.bypass_change_detection(), &d) {
             o.set_changed();
@@ -502,6 +529,15 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
                     }
                 }
             }
+            Some(FrontDoes::Vigil(slot, save, with)) => {
+                play.begin_vigil(slot, *save, seed as u32 ^ (seed >> 32) as u32);
+                if with == Whose::Host {
+                    play.open_door();
+                    if let Some(game) = &mut play.game {
+                        game.open(crate::sim::menu::Page::Party);
+                    }
+                }
+            }
             Some(FrontDoes::Knock(slot, save, to)) => play.knock(slot, *save, &to),
             Some(FrontDoes::Leave) => play.visit = None,
             Some(FrontDoes::Copy) => {
@@ -523,6 +559,20 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     };
 
     let mut new = to_body(&d, &o);
+    // On a pad the button of the pack is that of the map too, for whoever holds it down: so the
+    // pack waits to be let go of.
+    if o.binds.get(Do::Map, Slot::Pad).is_none() && d.is_pad() && !game.paused() {
+        let down = o.binds.down(&d, Do::Pack);
+        let was = flick.asks;
+        flick.asks = match (was, down) {
+            (_, false) => None,
+            (None, true) if new.pack => Some(0.0),
+            (None, true) => None,
+            (Some(t), true) => Some(t + dt),
+        };
+        new.pack = !down && was.is_some_and(|t| t < MAP_HELD);
+        new.journal |= down && was.is_some_and(|t| t < MAP_HELD) && flick.asks.is_some_and(|t| t >= MAP_HELD);
+    }
     if o.n(Set::RunHolds) == RUN_ONCE || o.n(Set::RunHolds) == RUN_ONCE_ON_PAD && d.is_pad() {
         flick.run = (flick.run != o.binds.hit(&d, Do::Sprint)) && new.walk.length() > 0.3;
         new.sprint = flick.run;
@@ -572,13 +622,14 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
     }
     // Alone, nothing goes on behind somebody's back.
     new.pause |= went && game.alone() && !game.paused() && game.dying.is_none();
-    if !matches!(game.lord_shows(), Some((_, crate::sim::foe::Act::Entrance, ..))) {
+    let ends = game.lord_ends().map(|(_, t)| t);
+    if !matches!(game.lord_shows(), Some((_, crate::sim::foe::Act::Entrance, ..))) && ends.is_none() {
         play.seen_enough = false;
     } else if staged {
         // Nobody walks about while they cannot see where; any of these is enough of it.
         let enough = new.light || new.heavy || new.dodge || new.act || new.cast;
         new = Input { yaw: new.yaw, pitch: new.pitch, pause: new.pause, menu: new.menu, ..Input::default() };
-        if enough && matches!(game.lord_shows(), Some((_, _, t, _)) if t > crate::data::lords::HEARD_OUT) {
+        if enough && ends.or(game.lord_shows().map(|(_, _, t, _)| t)).is_some_and(|t| t > crate::data::lords::HEARD_OUT) {
             play.seen_enough = true;
             if !game.away {
                 game.hurry_on();

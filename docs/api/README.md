@@ -95,12 +95,13 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::menu`](oz_client.md#oz_clientmenu): Front end: main menu, join screen, settings, pause and game over.
 * [`oz_client::naming`](oz_client.md#oz_clientnaming): Choosing your name.
 * [`oz_client::objectives`](oz_client.md#oz_clientobjectives): Objective modes on screen (see `oz_sim::objective`).
-* [`oz_client::pace`](oz_client.md#oz_clientpace): Keeps the game smooth on big screens: an ultrawide or 4K monitor has two to four times the pixels of an ordinary one, and every one of them is lit, shaded and glowed over. When frames come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more again once there is time for them.
+* [`oz_client::pace`](oz_client.md#oz_clientpace): Keeps the game smooth on big screens and small graphics cards: when frames come too slowly the world is drawn with fewer pixels (the HUD stays sharp), and with more again once there is time for them. How that is decided is in [`oz_engine::pace`].
 * [`oz_client::particles`](oz_client.md#oz_clientparticles): Draws `oz_core::particles` and feeds it from the game.
 * [`oz_client::predict`](oz_client.md#oz_clientpredict): Client-side shot prediction.
 * [`oz_client::qol`](oz_client.md#oz_clientqol): Small things that make the game easier to read:
 * [`oz_client::props`](oz_client.md#oz_clientprops): How the breakable parts of a map look: doors on their hinges, window glass, and street clutter - and what it looks like when they break. The simulation (`oz_sim::breakables`) decides what breaks; this module dresses the pieces and plays the moment they go.
 * [`oz_client::punch`](oz_client.md#oz_clientpunch): Combat punch: the loud, chunky layer of feedback on top of [`crate::fx`] and [`crate::juice`]. Everything here is client-side and cosmetic: it only reads `FxEvent`s and replicated components, so it works the same for the host, offline and online clients, and never touches the simulation.
+* [`oz_client::reel`](oz_client.md#oz_clientreel): A film camera for trailers: `OPNIX_REEL=shots.txt` films a match by a list of shots, frame by frame (however long each takes to draw), with the sounds the game makes, then quits.
 * [`oz_client::reconnect`](oz_client.md#oz_clientreconnect): Getting back into a match after the connection drops.
 * [`oz_client::retro`](oz_client.md#oz_clientretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_client::scene`](oz_client.md#oz_clientscene): The static world: terrain, sea, props, sky, and the day/night lighting.
@@ -132,6 +133,7 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_client::war::machines`](oz_client.md#oz_clientwarmachines): What vehicles and mounted guns look like, piece by piece.
 * [`oz_client::war::menu`](oz_client.md#oz_clientwarmenu): The field menu: put works up, buy kit, and the battle map with everywhere you can deploy. It opens on its key in play, and on the map by itself while you are down.
 * [`oz_client::war::models`](oz_client.md#oz_clientwarmodels): What field works look like (vehicles and guns are in `machines`).
+* [`oz_client::woods`](oz_client.md#oz_clientwoods): Woods and undergrowth: tens of thousands of trees, and grass, ferns and crops wherever somebody is.
 * [`oz_client::wreck`](oz_client.md#oz_clientwreck): Robots coming apart.
 * [`oz_client::zombies_hud`](oz_client.md#oz_clientzombies_hud): Horde mode on screen: the husks' shambling rigs, the map's furniture (chalk wall buys, perk machines, the salvage crate, the reforge, the generator, arc grates, relay beacons, doors and boards), power-ups, and the HUD - the round in the corner, everyone's points with +10 popups, perk badges, what Use would do here, and the down / revive bars.
 
@@ -170,8 +172,11 @@ game could want it, add it to the engine (see `AGENTS.md`).
 * [`oz_core::ttf`](oz_core.md#oz_corettf): Writes TrueType fonts, so a game can draw its own lettering in code.
 * [`oz_core::weapon_progression`](oz_core.md#oz_coreweapon_progression): Repeatable weapon upgrades with finite gameplay multipliers.
 * [`oz_core::worldgen`](oz_core.md#oz_coreworldgen): Procedural maps.
+* [`oz_core::worldgen::cover`](oz_core.md#oz_coreworldgencover): What lies on the ground: turf, sand, bare rock, fallen leaves. Every corner of the ground has a share of each, and what is drawn goes from one to the next by degrees, the grass thinning out into the sand and the rock coming up through both.
 * [`oz_core::worldgen::battlefield`](oz_core.md#oz_coreworldgenbattlefield): Iron Valley: the battlefield. One fixed map, an island 600 m across, made for big teams and vehicles.
 * [`oz_core::worldgen::battlefield::coast`](oz_core.md#oz_coreworldgenbattlefieldcoast): The Broken Coast: a battlefield a mile across, six times the size of Iron Valley.
+* [`oz_core::worldgen::battlefield::picture`](oz_core.md#oz_coreworldgenbattlefieldpicture): A battlefield from straight above, for the lobby and for telling the maps apart: drawn from the lie of the land alone, without building anything.
+* [`oz_core::worldgen::battlefield::theatre`](oz_core.md#oz_coreworldgenbattlefieldtheatre): The great battlefields: islands four kilometres across, no two alike.
 
 ## [`oz_engine`](oz_engine.md)
 
@@ -190,14 +195,16 @@ creatures, words and sound. It knows nothing of any game, nor of shooting: the s
 * [`oz_engine::lod`](oz_engine.md#oz_enginelod): Drawing no more than can be seen.
 * [`oz_engine::pace`](oz_engine.md#oz_enginepace): How much a machine can be asked to draw, found out by watching it.
 * [`oz_engine::present`](oz_engine.md#oz_enginepresent): What is drawn small is shown large, in one go.
-* [`oz_engine::profile`](oz_engine.md#oz_engineprofile): Where a frame's time goes: `cargo run -p hush --features profile` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame.
 * [`oz_engine::retro`](oz_engine.md#oz_engineretro): Full-screen ordered colour quantisation, after tonemapping and before UI.
 * [`oz_engine::rig`](oz_engine.md#oz_enginerig): A creature in six sculpted pieces, before it is given bones by [`crate::skeleton`].
 * [`oz_engine::sculpt`](oz_engine.md#oz_enginesculpt): Clay: bodies, cloth and iron shaped by hand rather than put together from blocks.
 * [`oz_engine::skeleton`](oz_engine.md#oz_engineskeleton): Bodies that bend. A sculpted rig is skinned over two dozen joints, every joint is a spring, and a [`Pose`] only says where the joints would like to be: weight, lag and follow-through come from the springs, and the feet find the floor by themselves.
-* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives.
+* [`oz_engine::small`](oz_engine.md#oz_enginesmall): The world drawn smaller than the window, and the words over it still sharp.
+* [`oz_engine::speaker`](oz_engine.md#oz_enginespeaker): `oz_sound` to the ears: [`start`] the mixer once and tell it everything through the channel it gives. With `OPNIX_HEAR=film.wav` it goes into that file instead, in step with the pictures [`crate::capture`] takes.
 * [`oz_engine::start`](oz_engine.md#oz_enginestart): What every game begins with: the one window of Opnix Zone, its loading screen, and the engine's own drawing. Leave with `oz_shell::Leave`, never with `AppExit`.
 * [`oz_engine::surfaces`](oz_engine.md#oz_enginesurfaces): Textured surfaces: every [`oz_core::texture::Surface`] baked into two texture arrays (colour detail and normals, with mipmaps) and drawn by one material.
+* [`oz_engine::swift`](oz_engine.md#oz_engineswift): Bevy's own light, without the work nobody sees.
+* [`oz_engine::turns`](oz_engine.md#oz_engineturns): Lamps draw their shadows only when these change, and then one after the other.
 * [`oz_engine::typeface`](oz_engine.md#oz_enginetypeface): The game's own typeface, built in code like everything else.
 * [`oz_engine::warmup`](oz_engine.md#oz_enginewarmup): Whether the renderer has everything it needs. Bevy compiles its pipelines on other threads and draws nothing with one that is not finished, so for the first moments (longer on a slow machine) the picture is black or has holes in it.
 
@@ -251,6 +258,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 * [`oz_shell::curtain`](oz_shell.md#oz_shellcurtain): The way from one place to the next: the picture goes dark, the loading screen says where to, and it opens again once everything there can be drawn. The same screen stands on both sides of the change, so it reads as one.
 * [`oz_shell::frame`](oz_shell.md#oz_shellframe): The one window, and what is in it now.
+* [`oz_shell::profile`](oz_shell.md#oz_shellprofile): Where a frame's time goes, in any game: `cargo run --release -p opnix_zone --features profile -- slipstone` with `OPNIX_PROFILE=5` prints, every five seconds, what each system, render pass and wait took of each frame. `OPNIX_PROFILE_TOP=n` prints only the first n of them.
 * [`oz_shell::shared`](oz_shell.md#oz_shellshared): What a player sets once for every game: their name, how loud it is, and the window.
 * [`oz_shell::typeface`](oz_shell.md#oz_shelltypeface): The game's own typeface, built in code like everything else.
 
@@ -258,6 +266,7 @@ settings that are about the player rather than a game ([`shared`]).
 
 `oz_sim` - the authoritative, headless game simulation.
 
+* [`oz_sim::around`](oz_sim.md#oz_simaround): What stands near a place: things of a map sorted into squares, so that on a map with thousands of doors, cars and crates nobody has to look at all of them.
 * [`oz_sim::bots`](oz_sim.md#oz_simbots): AI-controlled players.
 * [`oz_sim::breakables`](oz_sim.md#oz_simbreakables): The parts of a map that change as you play: doors, glass and street clutter.
 * [`oz_sim::breakables::door`](oz_sim.md#oz_simbreakablesdoor): 
@@ -300,6 +309,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::player::flags`](oz_sim.md#oz_simplayerflags): Presentation bits in [`Player::flags`], replicated so others see what you are doing.
 * [`oz_sim::player::part`](oz_sim.md#oz_simplayerpart): Where a hit landed.
 * [`oz_sim::player::limb`](oz_sim.md#oz_simplayerlimb): Bits of [`Player::lost`].
+* [`oz_sim::referee`](oz_sim.md#oz_simreferee): The host's referee: what a guest's machine says is only taken if a body could have done it.
 * [`oz_sim::replay`](oz_sim.md#oz_simreplay): Bounded, versioned recordings taken from the authoritative simulation.
 * [`oz_sim::replay::archive`](oz_sim.md#oz_simreplayarchive): Stream an authoritative match to a replay file on a background writer.
 * [`oz_sim::revival`](oz_sim.md#oz_simrevival): Optional teammate revives for casual matches. The authority owns the timer, line-of-sight check and final score. Clients use the same crawl restrictions.
@@ -312,6 +322,7 @@ settings that are about the player rather than a game ([`shared`]).
 * [`oz_sim::war`](oz_sim.md#oz_simwar): Battlefield: supplies, field works, garrisons and vehicles, on top of the five wide points of [`crate::objective`].
 * [`oz_sim::war::air`](oz_sim.md#oz_simwarair): Flying: helicopters and the jump jet.
 * [`oz_sim::war::crew`](oz_sim.md#oz_simwarcrew): Bots in a battle: at the wheel, on the guns, putting up works, and going after armour.
+* [`oz_sim::war::parking`](oz_sim.md#oz_simwarparking): Where vehicles stand at the start of a match, in every mode: the motor pools and posts of a battlefield, the places marked in Forge, and those a custom game asks for by the bases.
 * [`oz_sim::war::vehicle`](oz_sim.md#oz_simwarvehicle): Vehicles: jeeps, tanks and troop carriers, and the guns that never move.
 * [`oz_sim::war::deploy`](oz_sim.md#oz_simwardeploy): Deployment choices.
 * [`oz_sim::weapons`](oz_sim.md#oz_simweapons): Data-driven weapon firing for every player the authority knows about: humans, remote clients and bots alike.

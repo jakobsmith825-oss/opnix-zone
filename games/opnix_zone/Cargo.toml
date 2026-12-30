@@ -8,6 +8,9 @@ license.workspace = true
 default = ["audio"]
 audio = ["iron_town/audio", "slipstone/audio", "nightpatch/audio", "reflex/audio", "ledge/audio", "starbreak/audio", "ripcord/audio", "hush/audio", "gapworks/audio", "sluice/audio", "oz_client/audio"]
 
+# `OPNIX_PROFILE=secs`: where a frame goes, in every game.
+profile = ["oz_shell/profile"]
+
 [dependencies]
 iron_town = { path = "../iron_town", default-features = false }
 gapworks = { path = "../gapworks", default-features = false }
