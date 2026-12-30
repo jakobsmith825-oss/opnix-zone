@@ -42,6 +42,13 @@ pub struct Bout {
     pub wait: f32,
 }
 
+impl Bout {
+    /// How many rounds were won: between two of them the last one counts as well.
+    pub fn held(&self) -> u16 {
+        if self.wait > 0.0 { self.round } else { self.round.saturating_sub(1) }
+    }
+}
+
 /// What a pull costs, and what the machine shows: how often of ten thousand pulls, and what it pays.
 pub const PULL: u16 = 10;
 pub const PAYS_OUT: [(u16, u16); 5] = [(30, 500), (150, 120), (700, 35), (1600, 15), (1400, 10)];
@@ -141,7 +148,7 @@ impl Game {
         self.foes.retain(|f| !f.mind.pit);
         self.bout = None;
         self.tell(Tell::Bout { now: None, best: self.best_round });
-        self.tell(Tell::Toast(format!("THE PIT CLOSES. {} ROUNDS HELD. THE BEST IS {}.", b.round.saturating_sub(1), self.best_round)));
+        self.tell(Tell::Toast(format!("THE PIT CLOSES. {} ROUNDS HELD. THE BEST IS {}.", b.held(), self.best_round)));
     }
 
     // ---- The machine ----
@@ -186,6 +193,13 @@ pub const REEL_STOPS: [f32; 3] = [0.5, 0.8, 1.15];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_round_that_was_won_counts_in_the_pause_after_it() {
+        assert_eq!(Bout { round: 0, left: 0, wait: BREATHER }.held(), 0);
+        assert_eq!(Bout { round: 3, left: 4, wait: 0.0 }.held(), 2);
+        assert_eq!(Bout { round: 3, left: 0, wait: 1.0 }.held(), 3);
+    }
 
     #[test]
     fn the_house_wins_but_not_by_much() {

@@ -2589,6 +2589,22 @@ pub fn spread<T: Send>(n: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T>
 `make(0), make(1), ... make(n - 1)`, in that order, worked out on every core at once.
 
 
+## `oz_core::spring`
+
+A spring for what is held or worn: it goes to where it should be, and may go a little past.
+
+```rust
+pub struct Spring {
+    pub value: f32,
+    pub velocity: f32,
+}
+```
+
+How far something is from its rest, and how fast it is going.
+
+* `pub fn update(&mut self, target: f32, stiffness: f32, damping: f32, dt: f32) -> f32` - Goes on for `dt` seconds. `stiffness` sets the speed, `damping` below 1 overshoots a little.
+
+
 ## `oz_core::strokes`
 
 Lettering drawn as strokes on a small grid: thickened into a real font here, or drawn
@@ -2619,6 +2635,76 @@ pub fn build(family: &str, weight: f32, lean: f32) -> Vec<u8>
 ```
 
 `weight`: stroke width in font units. `lean`: sideways per unit of height.
+
+
+## `oz_core::swing`
+
+How a blow with something in the hand goes through the air, as whoever swings it sees it:
+drawn back, through what it hits, and home again, by the same clock the rules strike by.
+
+```rust
+pub enum Way {
+    /// From the right, or from the left, across.
+    Right,
+    Left,
+    /// Down from above, and down with everything one has.
+    Over,
+    Slam,
+    Up,
+    Thrust,
+    /// Once round.
+    Spin,
+}
+```
+
+The way a blow goes.
+
+```rust
+pub struct Pose {
+    pub at: Vec3,
+    /// Yaw (left), pitch (up), and roll of the wrist, in degrees.
+    pub turn: Vec3,
+}
+```
+
+Where a hand is before the eye, and how what it holds is turned. The thing points along -Z.
+
+* `pub fn to(self, other: Self, t: f32) -> Self` - Part of the way to another one.
+* `pub fn mirror(self) -> Self` - The same, by the other hand.
+* `pub fn quat(self) -> Quat` - How it is turned.
+
+```rust
+pub const fn pose(x: f32, y: f32, z: f32, yaw: f32, pitch: f32, roll: f32) -> Pose
+```
+
+A pose from its parts.
+
+```rust
+pub const DRAWS: f32 = 0.58;
+```
+
+The share of the wind-up spent drawing back; the rest of it is the blow coming.
+
+```rust
+pub fn blow(way: Way, long: bool) -> [Pose; 3]
+```
+
+Drawn back, where it lands, and where it ends. A long thing is drawn back farther.
+
+```rust
+pub fn swing(
+    home: Pose,
+    [back,
+    mid,
+    end,
+    ]: [Pose; 3],
+    t: f32,
+    wind: f32,
+    rest: f32,
+) -> Pose
+```
+
+Where it is `t` seconds into a blow that takes `wind` seconds to land and `rest` to be over.
 
 
 ## `oz_core::synth`

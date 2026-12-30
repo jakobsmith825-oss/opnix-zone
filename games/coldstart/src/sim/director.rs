@@ -15,7 +15,7 @@ use super::{
 use crate::data::{
     cues::Cue,
     foes::{Habit, Kind, Twist, who_walks},
-    happenings::{HAPPENINGS, Happening, Turn, not_people, pick, turned, wanted},
+    happenings::{HAPPENINGS, Happening, Prop, Turn, not_people, pick, turned, wanted},
     nights::Night,
     lore::NOTES,
     stuff::{Element, Rare, Stuff, heap},
@@ -44,12 +44,18 @@ const RAIN_EVERY: u64 = 40;
 const STAR_EMBER: f32 = 0.04;
 /// Days until somebody has moved in again.
 const EMPTY_FOR: u32 = 3;
+/// How near somebody on their feet has to stay to what is held out for.
+const HOLDS_WITHIN: f32 = 45.0;
+/// Steps between one wail of an alarm and the next: as long as the siren lasts.
+const ALARM_EVERY: u64 = 60 * 11 / 2;
 
 /// What the director keeps in mind.
 #[derive(Default)]
 pub struct Director {
     /// On which day who lives in a chunk was last put there.
     filled: HashMap<IVec2, u32>,
+    /// Who sits at the top of a tower: nobody, when they were let go alive and have to come back.
+    thrones: HashMap<IVec2, Option<u32>>,
     cars: HashMap<IVec2, bool>,
     next_event: f32,
     next_wave: f32,
@@ -101,6 +107,10 @@ impl Event {
         let c = self.facts().calls;
         c[usize::from(self.call) % c.len()]
     }
+    /// How it makes itself heard while it waits.
+    pub fn cue(&self) -> Cue {
+        match self.facts().prop { Prop::Phone => Cue::Phone, Prop::Pinned => Cue::Scream, _ => Cue::Bell }
+    }
 }
 
 impl Game {
@@ -129,10 +139,11 @@ impl Game {
         let day = self.day();
         let near: Vec<IVec2> = self.everybody().flat_map(|p| { let c = chunk_of(p); (-1..=1).flat_map(move |x| (-1..=1).map(move |z| c + IVec2::new(x, z))) }).filter(|c| {
             let lo = c.as_vec2() * 64.0;
-            self.director.filled.get(c) != Some(&day) && self.everybody().any(|p| { let p = xz(p); (p - p.clamp(lo, lo + 64.0)).length() < WAKES - 20.0 })
+            (self.director.filled.get(c) != Some(&day) || self.director.thrones.get(c) == Some(&None)) && self.everybody().any(|p| { let p = xz(p); (p - p.clamp(lo, lo + 64.0)).length() < WAKES - 20.0 })
         }).collect();
         for c in near {
             let first = !self.director.filled.contains_key(&c);
+            let only_the_great = self.director.filled.get(&c) == Some(&day);
             self.director.filled.insert(c, day);
             let chunk = self.places.chunk(c);
             if c == super::pit::AT || chunk.land.name() == "KINDLING" || chunk.people.len() > 3 { continue }
@@ -141,11 +152,14 @@ impl Game {
             let level = chunk.level;
             let curfew = self.phase().curfew();
             let near_someone = |g: &Self, p: Vec3, r: f32| g.everybody().any(|e| e.distance(p) < r);
-            if let Some(t) = chunk.throne && !quiet && self.quests.iter().all(|q| q.at.distance(t) > 12.0) && !near_someone(self, t, 12.0) {
+            if let Some(t) = chunk.throne && !quiet && self.quests.iter().all(|q| q.at.distance(t) > 12.0) && !near_someone(self, t, 12.0) && !self.sits(c) {
                 let kind = if chunk.home(t).is_some_and(|h| h.1.sort == super::build::Sort::Hotel) || rng.chance(0.4) { Kind::Concierge } else { Kind::Foreman };
                 let boss = self.comes_in(kind, level + 1, t);
                 boss.mind.goal = None;
+                let id = boss.id;
+                self.director.thrones.insert(c, Some(id));
             }
+            if only_the_great { continue }
             let homes = chunk.homes.iter().filter(|h| h.tower).count();
             let share = if quiet { 0.06 } else if first { 0.24 } else { 0.14 } + 0.012 * f32::from(level.min(12));
             for l in &chunk.lairs {
@@ -161,6 +175,11 @@ impl Game {
                 if let Some(l) = self.unseen_near(*l, 22.0) { self.put(kind, level, l, &mut rng) }
             }
         }
+    }
+
+    /// Whether the one from the top of the tower there is still about, wherever they have gone.
+    fn sits(&self, c: IVec2) -> bool {
+        self.director.thrones.get(&c).copied().flatten().is_some_and(|id| self.foes.iter().any(|f| f.id == id && f.alive()))
     }
 
     /// One of them, or a few of those that never come alone.
@@ -205,7 +224,12 @@ impl Game {
         let far = |p: Vec3| all.iter().map(|a| xz(*a - p).length()).fold(f32::MAX, f32::min);
         let day = self.day();
         let seen: Vec<u32> = self.foes.iter().filter(|f| far(f.at) >= LETS_GO * 0.9 && self.witnessed(f.at)).map(|f| f.id).collect();
-        self.foes.retain(|f| seen.contains(&f.id) || f.side == Side::Friend || f.quest.is_some() && far(f.at) < 260.0 || far(f.at) < LETS_GO * if f.awake() { 0.9 } else { 1.0 });
+        let stays = |f: &Foe| seen.contains(&f.id) || f.side == Side::Friend || f.quest.is_some() && far(f.at) < 260.0 || far(f.at) < LETS_GO * if f.awake() { 0.9 } else { 1.0 };
+        // Whoever is run away from is not beaten: they sit there again the next time.
+        for id in self.director.thrones.values_mut() {
+            if id.is_some_and(|id| self.foes.iter().any(|f| f.id == id && f.alive() && !stays(f))) { *id = None }
+        }
+        self.foes.retain(stays);
         // Land nobody is near is filled again only when there is a new day, unless it was left at once.
         self.director.filled.retain(|_, d| *d == day || *d + 12 > day);
         let gone: Vec<u32> = self.cars.iter().filter(|c| !c.used && far(c.at) > 260.0).map(|c| c.id).collect();
@@ -369,7 +393,7 @@ impl Game {
         let e = Event { id, what: what as u8, turn, call: self.rng.below(f.calls.len()) as u8, at, yaw: self.rng.range(0.0, TAU), stage: Stage::Waits, goal: at };
         self.events.push(e);
         self.tell(Tell::Speech { at: at + Vec3::Y * 1.9, words: e.calls().into() });
-        self.tell(Tell::Cue { cue: match f.prop { crate::data::happenings::Prop::Phone => Cue::Phone, crate::data::happenings::Prop::Pinned => Cue::Scream, _ => Cue::Bell }, at });
+        self.tell(Tell::Cue { cue: e.cue(), at });
         self.tell_events();
     }
 
@@ -379,6 +403,7 @@ impl Game {
 
     fn events_step(&mut self, dt: f32) {
         let all: Vec<Vec3> = self.everybody().collect();
+        let up: Vec<Vec3> = std::iter::once((self.hero.at, self.hero.down.is_some())).chain(self.mates.iter().map(|m| (m.at, m.down))).filter(|p| !p.1).map(|p| p.0).collect();
         let mut events = std::mem::take(&mut self.events);
         let mut changed = false;
         let mut after: Vec<(Event, bool)> = Vec::new();
@@ -392,7 +417,12 @@ impl Game {
                 }
                 Stage::Runs(t) => {
                     *t -= dt;
-                    if *t <= 0.0 { after.push((*e, true)); e.stage = Stage::Over(4.0); changed = true }
+                    // What nobody stays with is not held.
+                    if e.turn == Turn::Siege && !up.iter().any(|p| xz(*p - e.at).length() < HOLDS_WITHIN) {
+                        e.stage = Stage::Over(2.0);
+                        after.push((*e, true));
+                        changed = true;
+                    } else if *t <= 0.0 { after.push((*e, true)); e.stage = Stage::Over(4.0); changed = true }
                 }
                 Stage::Race(t) => {
                     *t -= dt;
@@ -406,9 +436,10 @@ impl Game {
         events.append(&mut self.events);
         self.events = events;
         for (e, end) in after {
-            if !end { self.tell(Tell::Speech { at: e.at + Vec3::Y * 1.9, words: e.calls().into() }); continue }
+            if !end { self.tell(Tell::Speech { at: e.at + Vec3::Y * 1.9, words: e.calls().into() }); self.tell(Tell::Cue { cue: e.cue(), at: e.at }); continue }
             match (e.turn, e.stage) {
                 (Turn::Bang, _) => self.explode(e.at + Vec3::Y * 0.5, 5.5, 46.0 * Foe::strength(level_at(xz(e.at)))),
+                (Turn::Siege, Stage::Over(_)) => self.tell(Tell::Toast("NOBODY HELD IT. THEY TOOK IT.".into())),
                 (Turn::Siege, _) => { self.tell(Tell::Toast("IT IS DONE. IT IS YOURS.".into())); self.reward(e.at, 2, Rare::Fine); self.thank(e.at, 90.0) }
                 (Turn::Race, Stage::Race(ok)) => if ok > 0.0 { self.tell(Tell::Toast("IN TIME!".into())); self.reward(e.goal, 2, Rare::Good); self.thank(e.goal, 70.0) } else { self.tell(Tell::Toast("TOO LATE. THE LIGHT GOES OUT.".into())) },
                 (Turn::Alarm, _) => {}
@@ -416,6 +447,10 @@ impl Game {
             }
         }
         if changed { self.tell_events() }
+        if self.steps.is_multiple_of(ALARM_EVERY) {
+            let wail: Vec<Vec3> = self.events.iter().filter(|e| e.turn == Turn::Alarm && matches!(e.stage, Stage::Runs(_))).map(|e| e.at).collect();
+            for at in wail { self.tell(Tell::Cue { cue: Cue::SirenFar, at }) }
+        }
         // It rains.
         if self.steps.is_multiple_of(RAIN_EVERY) {
             let falls: Vec<Event> = self.events.iter().filter(|e| e.turn == Turn::Rain && matches!(e.stage, Stage::Runs(t) if t > 0.6)).copied().collect();
@@ -473,8 +508,9 @@ impl Game {
 
     /// Something that hurts everybody goes off.
     pub fn explode(&mut self, at: Vec3, reach: f32, harm: f32) {
-        self.tell(Tell::Blast { at, reach, element: Element::Fire });
-        self.tell(Tell::Cue { cue: Cue::Blast, at });
+        // For those on foot it is something that comes down right here: everybody answers for themselves.
+        let shot = Shot { id: self.new_shot_id(), whose: Whose::Foe(0), at: at + Vec3::Y * 0.3, vel: Vec3::NEG_Y * 30.0, gravity: 0.0, kind: ShotKind::Parcel, harm, reach, element: Element::Fire, left: 1.0, level: level_at(xz(at)) };
+        self.tell(Tell::Shot(shot));
         self.heard(at, 80.0);
         let near: Vec<u32> = self.foes.iter().filter(|f| f.alive() && f.at.distance(at) < reach).map(|f| f.id).collect();
         for id in near { self.struck_by(Whose::Foe(0), &Blow { foe: id, harm: harm * 3.0, shake: 9.0, element: Element::Fire, takes: true, push: Vec2::ZERO, head: false, at, blade: false }) }
