@@ -36,6 +36,8 @@ pub struct Drop {
     pub at: Vec3,
     pub vel: Vec3,
     pub what: Loot,
+    /// Somebody had it before: put down, not found.
+    pub had: bool,
     pub age: f32,
     pub rests: bool,
 }
@@ -47,12 +49,29 @@ impl Drop {
     }
 }
 
+/// How something comes into the bag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Came {
+    /// Out in the world, where nobody had it.
+    Found,
+    /// Bought, or made of other things.
+    Made,
+    /// It was somebody's already: put away, put down or handed over.
+    Back,
+}
+
 /// Days until somebody has put something in it again.
 const FILLS_AGAIN: u32 = 4;
 /// Seconds things lie about.
 const LASTS: f32 = 600.0;
 /// Metres from which heaps come by themselves.
 const COMES: f32 = 2.1;
+/// How much more a magpie finds in everything.
+const MAGPIE_MORE: f32 = 0.4;
+/// Metres from a quartermaster within which everybody has rounds of what they pick up.
+const SHARES_WITHIN: f32 = 20.0;
+/// Things that go into one chest.
+pub const CHEST_HOLDS: usize = 200;
 
 /// Something of the kind that is kept in one of these.
 fn find(rng: &mut Rng, kind: Holds, house: House, level: u8, least: Rare, luck: f32) -> Vec<Loot> {
@@ -114,10 +133,17 @@ const MAPS: f32 = 0.012;
 impl Game {
     /// Lets something fall, a little way off.
     pub fn throw(&mut self, what: Loot, at: Vec3, wide: f32) {
+        self.falls(what, at, wide, false);
+    }
+    /// The same with something that was somebody's: whoever picks it up has not found it.
+    pub(super) fn throw_back(&mut self, what: Loot, at: Vec3, wide: f32) {
+        self.falls(what, at, wide, true);
+    }
+    fn falls(&mut self, what: Loot, at: Vec3, wide: f32, had: bool) {
         let a = self.rng.range(0.0, std::f32::consts::TAU);
         let vel = Vec3::new(a.cos() * wide * 0.6, self.rng.range(2.6, 4.4), a.sin() * wide * 0.6);
         let id = self.new_id();
-        self.tell(Tell::Drop(Drop { id, at, vel, what, age: 0.0, rests: false }));
+        self.tell(Tell::Drop(Drop { id, at, vel, what, had, age: 0.0, rests: false }));
     }
 
     pub(super) fn open_hold(&mut self, _who: Who, c: IVec2, n: u16, luck: f32) {
@@ -215,31 +241,39 @@ impl Game {
         let _ = STEP;
     }
 
-    pub(super) fn got(&mut self, l: Loot) {
+    /// Takes something into the bag. Only what was found is more for a magpie: else whatever is put away
+    /// and taken out again would grow.
+    pub(super) fn got(&mut self, l: Loot, came: Came) {
+        let mut shown = l;
         match l {
             Loot::Heap(h) => {
-                let more = if matches!(h.what.facts().sort, Sort::Ammo | Sort::Money) { 1.0 + 0.4 * self.hero.perk(Perk::Magpie) } else { 1.0 };
+                let more = if came == Came::Found && matches!(h.what.facts().sort, Sort::Ammo | Sort::Money) { 1.0 + MAGPIE_MORE * self.hero.perk(Perk::Magpie) } else { 1.0 };
                 let h = heap(h.what, (f32::from(h.many) * more).round() as u16);
+                shown = Loot::Heap(h);
                 let left = self.hero.life.bag.put(h);
                 if left > 0 { let at = self.hero.at; self.ask(Ask::Leave { at, heaps: vec![heap(h.what, left)] }) }
                 self.cue(if h.what == Stuff::Token { Cue::Coin } else { Cue::Pick });
-                self.learn(Skill::Scavenging, 0.4);
-                if h.what.facts().sort == Sort::Ammo && self.hero.perk(Perk::Quartermaster) > 0.0 && !self.mates.is_empty() {
-                    let half = heap(h.what, (h.many / 2).max(1));
-                    let at = self.hero.at;
-                    let near: Vec<Who> = self.mates.iter().filter(|m| m.at.distance(at) < 20.0).map(|m| m.id).collect();
-                    if self.keeps { for m in near { self.tell_one(m, Tell::Refund(vec![half])) } }
-                }
+                if came != Came::Back { self.learn(Skill::Scavenging, 0.4) }
             }
             Loot::Item(i) => {
                 self.hero.life.bag.items.push(i);
                 self.cue(match i.rare() { Rare::Storied => Cue::Storied, Rare::Fine | Rare::Great => Cue::Rare, _ => Cue::Pick });
-                self.learn(Skill::Scavenging, 2.0);
-                if i.rare() >= Rare::Great && !self.mates.is_empty() { let words = format!("{} FOUND {}", self.hero.life.name, i.name()); self.ask(Ask::Tell { words }) }
+                if came != Came::Back { self.learn(Skill::Scavenging, 2.0) }
+                if came != Came::Back && i.rare() >= Rare::Great && !self.mates.is_empty() { let words = format!("{} FOUND {}", self.hero.life.name, i.name()); self.ask(Ask::Tell { words }) }
                 self.wear_if_empty();
             }
         }
-        self.news.push(News::Got(l));
+        self.news.push(News::Got(shown));
+    }
+
+    /// Rounds a quartermaster finds are found for everybody near, as well: half as many for each.
+    pub(super) fn shares_rounds(&mut self, who: Who, l: Loot) {
+        let Loot::Heap(h) = l else { return };
+        let shares = if who == self.me { self.hero.perk(Perk::Quartermaster) > 0.0 } else { self.mates.iter().any(|m| m.id == who && m.pose.shares) };
+        if !shares || h.what.facts().sort != Sort::Ammo { return }
+        let (at, half) = (self.of(who), heap(h.what, (h.many / 2).max(1)));
+        let near: Vec<Who> = self.mates.iter().map(|m| m.id).chain([self.me]).filter(|m| *m != who && self.of(*m).distance(at) < SHARES_WITHIN).collect();
+        for m in near { self.tell_one(m, Tell::Refund(vec![half])) }
     }
 
     /// The first gun one finds is taken in hand, and the first coat put on.
@@ -280,11 +314,27 @@ impl Game {
         }
     }
 
-    pub(super) fn store(&mut self, _who: Who, k: Keep, h: Option<Heap>, item: Option<Item>) {
+    pub(super) fn store(&mut self, who: Who, k: Keep, h: Option<Heap>, item: Option<Item>) {
+        // What finds no place, for the chest is full or gone, goes back to whoever brought it.
+        let (mut over, mut out) = (h, item);
         self.with_keep(k, |heaps, items| {
-            if let Some(h) = h { heaps[h.what as usize] = heaps[h.what as usize].saturating_add(h.many) }
-            if let Some(i) = item && items.len() < 200 { items.push(i) }
+            if let Some(h) = h {
+                let slot = &mut heaps[h.what as usize];
+                let goes_in = h.many.min(u16::MAX - *slot);
+                *slot += goes_in;
+                over = (goes_in < h.many).then(|| heap(h.what, h.many - goes_in));
+            }
+            if let Some(i) = item && items.len() < CHEST_HOLDS { items.push(i); out = None }
         });
+        let back: Vec<Loot> = over.map(Loot::Heap).into_iter().chain(out.map(Loot::Item)).collect();
+        self.gives_back(who, back);
+    }
+
+    /// What somebody held out and nobody could take is theirs again.
+    pub(super) fn gives_back(&mut self, who: Who, all: Vec<Loot>) {
+        if all.is_empty() { return }
+        for l in all { self.tell_one(who, Tell::Back(l)) }
+        self.tell_one(who, Tell::Toast("NO ROOM FOR THAT. YOU HAVE IT BACK.".into()));
     }
 
     pub(super) fn fetch(&mut self, who: Who, k: Keep, h: Option<Heap>, item: Option<Item>) {
@@ -293,7 +343,7 @@ impl Game {
             if let Some(h) = h { let n = heaps[h.what as usize].min(h.many); if n > 0 { heaps[h.what as usize] -= n; give.push(Loot::Heap(heap(h.what, n))) } }
             if let Some(i) = item && let Some(n) = items.iter().position(|o| *o == i) { items.remove(n); give.push(Loot::Item(i)) }
         });
-        for g in give { self.tell_one(who, Tell::Give(g)) }
+        for g in give { self.tell_one(who, Tell::Back(g)) }
     }
 
     pub(super) fn boxed(&mut self, k: Keep, heaps: Vec<u16>, items: Vec<Item>) {

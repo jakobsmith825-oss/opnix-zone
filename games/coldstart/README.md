@@ -127,6 +127,11 @@ Whatever puts somebody or something into the world goes through `Game::comes_in`
 straight through `spawn`; `tests/arrivals.rs` walks about by day and by night and fails when anything
 comes to be where somebody can see it. `tests/tale.rs` plays the long story from the first call to the last.
 
+What friends do to each other is in `tests/friends.rs`, with up to four in one world and no line between
+them, and in `tests/party.rs`, over a real line that loses some of it. What somebody lets go of (`Ask::Store`,
+`Hand`, `Leave`, `Toss`) comes back to them as `Tell::Back` when it finds no place; `Tell::Give` is only for
+what was found, because perks make that more.
+
 The trailer is made here too: `games/coldstart/trailer.sh <folder>` has the game play every shot of it
 (`src/client/film.rs`: cameras, lamps and who does what), writes down each picture and what is heard
 with it, and cuts them to `examples/trailer_music.rs`. It needs ffmpeg and a display; add names of
