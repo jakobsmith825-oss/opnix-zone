@@ -166,7 +166,7 @@ fn part(id: Id) -> [Sculpt; 2] {
         Slot::Crest => {
             let k = [0.0, 6.0, 3.0, 5.0, 8.0, 4.0][n % 6];
             let r = move |a: f32| 0.128 + if k > 0.0 { 0.012 * (a * k).cos() } else { 0.0 };
-            s.add(disc(48, &r, 0.055, 0.25, 0.318, 0.028), still, p.tribe.color() * 0.55 + 0.05);
+            s.add(disc(48, &r, 0.055, 0.25, 0.32, 0.028), still, p.tribe.color() * 0.55 + 0.05);
             // Its face: a few raised bars, never twice the same.
             let bars = 3 + rng.below(4);
             for (a, _) in around(bars) {
@@ -174,7 +174,7 @@ fn part(id: Id) -> [Sculpt; 2] {
                 s.block_at(place, Vec3::new(0.05, 0.022, 0.016 + (n % 3) as f32 * 0.006), body * 1.1);
             }
             if glows {
-                g.ring(Vec3::Y * 0.318, Vec3::Y, 0.064, 0.006, light);
+                g.ring(Vec3::Y * 0.32, Vec3::Y, 0.064, 0.006, light);
             }
         }
         Slot::Core => {
@@ -422,7 +422,7 @@ pub fn shapes(easel: &mut Easel) {
             s.block_at(Transform::from_translation(d * 0.10 + Vec3::Y * 0.025).looking_to(d + Vec3::Y * 0.3, Vec3::Y), Vec3::new(0.05, 0.01, 0.14), Vec3::new(0.10, 0.36, 0.12));
         }
         s.of(Surface::Enamel);
-        for (k, (_, d)) in around(6).into_iter().enumerate() {
+        for (k, (_, d)) in around(6).enumerate() {
             s.block_at(Transform::from_translation(d * 0.085 + Vec3::Y * 0.125).looking_to(d + Vec3::Y * 0.55, Vec3::Y), Vec3::new(0.075, 0.014, 0.12), if k % 2 == 0 { Vec3::new(0.95, 0.25, 0.50) } else { Vec3::new(0.98, 0.52, 0.66) });
         }
     });
@@ -453,7 +453,7 @@ pub fn shapes(easel: &mut Easel) {
             s.ball(Vec3::new(a.cos() * far, 0.42 + 0.2 * (k as f32 * 1.7).sin(), a.sin() * far), Vec3::new(0.42, 0.5, 0.42), Vec3::new(0.10 + 0.04 * (k % 3) as f32, 0.40, 0.14));
         }
         s.glow(1.2);
-        for (k, (_, d)) in around(8).into_iter().enumerate() {
+        for (k, (_, d)) in around(8).enumerate() {
             s.ball(d * 0.9 + Vec3::Y * (0.3 + 0.35 * (k % 2) as f32), Vec3::splat(0.07), Vec3::new(1.0, 0.35, 0.6));
         }
     });

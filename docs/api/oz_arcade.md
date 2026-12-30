@@ -178,9 +178,13 @@ A shape put together from simple ones, each with a color, a surface, or its own 
 
 * `pub fn new() -> Self`
 * `pub fn of(&mut self, surface: Surface) -> &mut Self` - What follows is made of this.
+* `pub fn wet(&mut self, surface: Surface) -> &mut Self` - The same, but wet, or polished: lamps are mirrored in it.
 * `pub fn glow(&mut self, power: f32) -> &mut Self` - What follows shines this many times as bright as white.
 * `pub fn plain(&mut self) -> &mut Self` - What follows is plain and does not shine.
 * `pub fn add(&mut self, mesh: Mesh, at: Transform, tint: Vec3) -> &mut Self`
+* `pub fn pool(&mut self, centre: Vec3, normal: Vec3, long: Vec3, wide: f32, tint: Vec3) -> &mut Self` - A soft patch of light on something: bright in the middle, nothing at the edge. It lies across `normal`, and is `long` in one direction and `wide` in the other.
+* `pub fn shaft(&mut self, from: Vec3, to: Vec3, r0: f32, r1: f32, tint: Vec3) -> &mut Self` - The light one sees in the air under a lamp, fading on its way.
+* `pub fn lit(&mut self, corners: [(Vec3, Vec3); 4]) -> &mut Self` - A four-cornered piece of light, each corner as bright as it says.
 * `pub fn block(&mut self, centre: Vec3, size: Vec3, tint: Vec3) -> &mut Self`
 * `pub fn block_at(&mut self, at: Transform, size: Vec3, tint: Vec3) -> &mut Self`
 * `pub fn ball(&mut self, centre: Vec3, radii: Vec3, tint: Vec3) -> &mut Self`
@@ -245,6 +249,8 @@ Whatever belongs to the place being played in; goes when a new one is built.
 
 ```rust
 pub struct Easel {
+    /// Darkens corners and where things touch, at the highest quality.
+    pub corners: bool,
     pub air: Option<Air>,
     /// Where the camera is.
     pub eye: Transform,
@@ -264,6 +270,7 @@ pub struct Easel {
 * `pub fn put_light(&mut self, name: &str, at: Transform, paint: Paint)` - The same without a shadow, for small or bright things.
 * `pub fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, paint: Paint)` - A bar of light between two points.
 * `pub fn lamp(&mut self, at: Vec3, color: Vec3, power: f32, reach: f32)` - This frame, light comes from here. The strongest near the camera are kept.
+* `pub fn spot(&mut self, at: Vec3, to: Vec3, color: Vec3, power: f32, reach: f32, wide: f32)` - A floodlight that throws shadows, from here to there, `wide` in radians. The first two asked for are lit.
 * `pub fn clear(&mut self)` - Takes down what was built before.
 * `pub fn build(&mut self, sculpt: Sculpt)` - Puts something up to stay.
 * `pub fn sky_ready(&self) -> bool`
@@ -320,6 +327,25 @@ pub struct Faces {
 ```rust
 pub fn install(app: &mut App)
 ```
+
+
+## `oz_arcade::film`
+
+Films a game from a script (see [`crate::script`]): `film name` writes every frame from then on
+to `name.rgb` and everything heard to `name.txt`, `cut` ends it, `caption WORDS` puts words over
+the picture. Frames are as many pixels as the window, three bytes each, thirty a second; a pipe
+of that name works too, so a film need not fit on the disk before it is made small.
+
+```rust
+pub struct Film { /* private fields */ }
+```
+
+What is being filmed, and the words over it.
+
+* `pub fn rolling(&self) -> bool`
+* `pub fn roll(&mut self, dir: &Path, name: &str)` - Starts a film in this folder.
+* `pub fn cut(&mut self)`
+* `pub fn say(&mut self, words: String, size: f32)` - Words over the picture from now on; none takes them away.
 
 
 ## `oz_arcade::game`
@@ -603,6 +629,12 @@ pub fn piece(easel: &mut Easel, piece: Piece, at: Transform, color: Vec3, shadow
 One loose piece, for hands seen by their owner.
 
 ```rust
+pub fn crown(place: Transform, s: &Stance) -> Transform
+```
+
+The top of its head when it stands like that, for hats. Looks along -Z.
+
+```rust
 pub fn draw(
     easel: &mut Easel,
     place: Transform,
@@ -883,6 +915,7 @@ pub struct Shell {
 * `pub fn show(&mut self, pages: &[Page])` - These, one behind the other.
 * `pub fn back(&mut self)`
 * `pub fn say(&mut self, note: impl Into<String>)`
+* `pub fn cursor(&self) -> usize` - Which thing on the page is under the cursor, so a page can say more about it.
 * `pub fn told(&self) -> String` - For scripts: where we are and what is on it.
 
 ```rust

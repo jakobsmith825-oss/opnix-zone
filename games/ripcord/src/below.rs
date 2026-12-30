@@ -159,6 +159,13 @@ pub fn build(easel: &mut Easel) {
                 s.of(if grows { Surface::Ground } else { Surface::Stone });
                 face(s, up(BELOW + a * r0, 0.0), up(BELOW + b * r0, 0.0), up(BELOW + b * r1, 0.0), up(BELOW + a * r1, 0.0), tint);
             }
+            // Where the one people's ground meets the other's lies a band of brass, with lights let in.
+            if i == 0 && a.x.abs() < 0.01 {
+                s.of(Surface::Tread).block(up(BELOW + a * (HALL * 0.5 + 6.0), 0.02), Vec3::new(1.1, 0.08, HALL - 6.0), Vec3::new(0.34, 0.24, 0.10));
+                for n in 0..14 {
+                    s.glow(1.3).block(up(BELOW + a * (12.5 + n as f32 * 2.8), 0.07), Vec3::new(0.16, 0.02, 0.5), if n % 2 == 0 { JADE } else { CREAM });
+                }
+            }
             // The wall leans in as it goes up, and closes far overhead.
             let ribs = [(HALL + 3.6, -0.2), (HALL + 5.0, 4.0), (HALL + 3.0, 10.0), (HALL - 6.0, 18.0), (HALL - 22.0, 25.0), (HALL - 38.0, 29.0), (2.0, 30.0)];
             for w in ribs.windows(2) {

@@ -448,7 +448,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
         let x = (k as f32 - (teams.len() - 1) as f32 * 0.5) * wide;
         let lead = b.tops.iter().position(|t| t.team == *team).unwrap_or(0);
         let hue = side_color(b, lead, me);
-        let names: Vec<String> = b.tops.iter().filter(|t| t.team == *team).map(|t| name(t.who, room)).collect();
+        let names: Vec<String> = b.tops.iter().filter(|t| t.team == *team).map(|t| name(t.who, b.kind, room)).collect();
         hud.plate(At::Top, Vec2::new(x - wide * 0.5 + 6.0, 16.0), Vec2::new(wide - 12.0, 58.0), Vec3::new(0.0, 0.004, 0.012), 0.55, 9.0);
         hud.word(At::Top, Vec2::new(x, 34.0), if names.len() > 2 { 12.0 } else { 17.0 }, hue, names.join(" + "));
         for n in 0..b.need() {
@@ -459,7 +459,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
     hud.word(At::Top, Vec2::new(0.0, 88.0), 13.0, GREY, b.arena().name);
     // How far down one is, and how often one may still lose; or how far one has come in a cup.
     let way = match b.kind {
-        Kind::Deep(doings::FIRST_FLOOR) => "THE FIRST TOP".to_string(),
+        Kind::Deep(doings::FIRST_FLOOR) => "IT WAS HERE BEFORE THE TOWN".to_string(),
         Kind::Deep(n) => format!("FLOOR {n}     {} TO LOSE", doings::lives(p)),
         Kind::Cup(n, round) => format!("{}     ROUND {} OF {}", doings::TROPHIES[n as usize % doings::TROPHIES.len()].name, round + 1, doings::ROUNDS),
         _ => String::new(),
@@ -512,7 +512,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
                 hud.loud(At::Middle, Vec2::new(0.0, -170.0), 44.0, Vec3::ONE, "BOTH DOWN. AGAIN");
             } else {
                 let lead = b.tops.iter().position(|t| t.team == team).unwrap_or(0);
-                hud.loud(At::Middle, Vec2::new(0.0, -180.0), 44.0, side_color(b, lead, me), format!("{}  +{points}", name(b.tops[lead].who, room)));
+                hud.loud(At::Middle, Vec2::new(0.0, -180.0), 44.0, side_color(b, lead, me), format!("{}  +{points}", name(b.tops[lead].who, b.kind, room)));
                 // What ended it, large for a moment.
                 let how = b.tops.iter().filter(|t| t.team != team).filter_map(|t| t.end.map(|e| (e, t.ended))).max_by(|x, y| x.1.total_cmp(&y.1)).map_or("", |e| e.0.told());
                 let k = (1.0 - b.t * 1.6).max(0.0);
@@ -524,7 +524,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
             let words = match me {
                 Some(i) if b.tops[i].team == team => "YOU WIN".to_string(),
                 Some(_) => "YOU LOSE".to_string(),
-                None => format!("{} WINS", name(b.tops[lead].who, room)),
+                None => format!("{} WINS", name(b.tops[lead].who, b.kind, room)),
             };
             hud.loud(At::Middle, Vec2::new(0.0, -170.0), 64.0, side_color(b, lead, me), words);
         }
@@ -557,7 +557,7 @@ fn battle(hud: &mut Hud, p: &Profile, easel: &Easel, b: &Battle, me: Option<usiz
         for (n, t) in b.tops.iter().enumerate().filter(|(n, _)| *n != i) {
             let at = stand(b, n);
             if let Some(q) = hud.find(&easel.eye, easel.fov, head(at.extend(0.0).xzy())) {
-                hud.write(At::Share(q), Vec2::ZERO, 14.0, side_color(b, n, me), 0.9, name(t.who, room), false);
+                hud.write(At::Share(q), Vec2::ZERO, 14.0, side_color(b, n, me), 0.9, name(t.who, b.kind, room), false);
             }
         }
     }

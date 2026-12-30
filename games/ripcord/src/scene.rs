@@ -249,7 +249,7 @@ pub fn draw(mut s: ResMut<Scene>, r: Res<Town>, mut p: ResMut<Pages>, room: Res<
     if playing {
         easel.dim *= 1.0 - (r.dark * 1.6).min(1.0);
         glad(s, &r, sparks);
-        finds(easel, sparks, &r, &profile, s.time, from, dt);
+        finds(easel, sparks, &r, profile, s.time, from, dt);
     }
     below::draw(easel, sparks, s.time, from, dt, playing && story::choice(profile) == Some(story::Fate::Wakes));
     for (n, c) in CITY.dishes.iter().enumerate() {
@@ -651,7 +651,7 @@ fn battle(s: &mut Scene, easel: &mut Easel, sparks: &mut Sparks, id: u32, b: &Ba
             }
             Stuff::Well => {
                 for k in 0..3 {
-                    let k = ((s.time * 0.9 + k as f32 / 3.0).fract() * -1.0 + 1.0) * t.r;
+                    let k = (-(s.time * 0.9 + k as f32 / 3.0).fract() + 1.0) * t.r;
                     easel.put_light("ring", Transform::from_translation(on(b, t.at, 0.06)).with_scale(Vec3::splat(k.max(0.05))), Paint::Haze(Vec3::new(0.5, 0.2, 1.0) * 0.16 * fade));
                 }
                 easel.put_light("ball", Transform::from_translation(on(b, t.at, 0.1)).with_scale(Vec3::splat(0.14)), Paint::Light(Vec3::new(0.35, 0.1, 0.8)));

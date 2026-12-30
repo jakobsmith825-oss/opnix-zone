@@ -1140,13 +1140,12 @@ impl Battle {
             }
         }
         t.pos += t.vel * H;
-        if t.leap > 0.0 && t.aloft() {
-            if let Some(f) = self.nearest(i) {
+        if t.leap > 0.0 && t.aloft()
+            && let Some(f) = self.nearest(i) {
                 let to = self.tops[f].pos;
                 let t = &mut self.tops[i];
                 t.vel = (to - t.pos) * 5.0;
             }
-        }
         let t = &mut self.tops[i];
         if live {
             // Tiring.

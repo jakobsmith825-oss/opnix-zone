@@ -30,7 +30,7 @@ impl Film {
     }
     /// Starts a film in this folder.
     pub fn roll(&mut self, dir: &Path, name: &str) {
-        let open = |end: &str| File::options().write(true).create(true).open(dir.join(format!("{name}.{end}"))).map_err(|e| error!("{name}.{end}: {e}")).ok();
+        let open = |end: &str| File::options().write(true).create(true).truncate(false).open(dir.join(format!("{name}.{end}"))).map_err(|e| error!("{name}.{end}: {e}")).ok();
         self.reel = open("rgb").zip(open("txt")).map(|(f, heard)| Reel { frames: Arc::new(Mutex::new(f)), heard });
     }
     pub fn cut(&mut self) {

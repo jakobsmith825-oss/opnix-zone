@@ -717,7 +717,7 @@ fn hear(r: &mut Town, n: News, room: &mut Room, profile: &mut Profile, shell: Op
         }
         News::Over { site, kind, won, tops, stake } => {
             let me = tops.iter().find(|t| t.0 == Who::Player(room.me));
-            let winners: Vec<String> = tops.iter().filter(|t| t.1 == won).map(|t| name(t.0, room)).collect();
+            let winners: Vec<String> = tops.iter().filter(|t| t.1 == won).map(|t| name(t.0, kind, room)).collect();
             let worth = |team: u8| tops.iter().filter(|t| t.1 != team).map(|t| t.2).max().unwrap_or(1);
             let Some((_, team, _, tally)) = me else {
                 if r.me.at.xz().distance(CITY.dishes[site as usize % SITES]) < NEAR {
@@ -809,8 +809,9 @@ fn stake(card: &Card, seed: u64) -> Vec<Id> {
     out
 }
 
-pub fn name(who: Who, room: &Room) -> String {
+pub fn name(who: Who, kind: Kind, room: &Room) -> String {
     match who {
+        Who::Giant if matches!(kind, Kind::Deep(_)) => "THE FIRST TOP".into(),
         Who::Player(id) => room.name(id),
         Who::Trainer(n) | Who::Bot(n) => folk::person(n).name.into(),
         Who::Giant => "THE BIG ONE".into(),

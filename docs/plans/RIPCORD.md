@@ -27,10 +27,12 @@ answers at once and is put right softly.
 
 ## Parts
 
-Crest, blade, disc, tip, core and cord: 222 in all, in six rarities and six tribes. A part has numbers
+Crest, blade, disc, tip, core and cord: 510 in all, in six rarities and eight tribes. A part has numbers
 and mostly a **rule** (`rules.rs`), which is data and not code, so a build is a sum of ideas: trails of
 fire and a tip that never stands still, spin stolen by turning backwards, a burst that is survived
-once. Three or five of a tribe wake its gifts. Spares become scrap, and scrap makes parts better.
+once. Three or five of a tribe wake its gifts, and 36 pairs are **duets** (`extras.rs`): put into one top
+they wake something of their own. A part can be **stamped** with a small habit, and three spares
+**forged** into one of the next rarity. Spares become scrap, and scrap makes parts better.
 
 A test plays hundreds of battles between builds, so that no tribe wins too often and rarer is better
 but not certain.
@@ -47,7 +49,8 @@ room's clock, so every machine sees the same and nothing of it is sent.
 | People of the six quarters | squares | parts; the last of each eight is a champion with a badge |
 | People of the hidden courts | on no map until found, or heard of over tea | a name: twice as much; losing costs coins |
 | OVERWIND's people | before the glass tower, and on the greens | money: five times as much; they want a name first |
-| THE CORDMASTER | the plaza | the end |
+| THE CORDMASTER | the plaza | the last cord |
+| THE BLOOM and THE HOURS | the Undertown | two more tribes, two more badges |
 
 * **A name** has seven steps, NOBODY to LEGEND. The better somebody is, the more of a name they ask
   for. A step once made is never lost.
@@ -55,10 +58,28 @@ room's clock, so every machine sees the same and nothing of it is sent.
 * **The Warm Cup** sells drinks that work for the next battles, and a rumour that puts a hidden court on
   the map.
 
+**The Undertown** (`below.rs`) is a cavern of its own, far to the side of the town in the same world, reached
+by the lift before the glass tower once the story has it moving. `below::is(p)` tells where somebody is;
+the air, the song, the map and the crowd change by that.
+
+## More to do
+
+All in `doings.rs`, without a screen:
+
+| What | How it goes |
+|---|---|
+| **Cups** | nine, three on each green: three opponents in a row, lose one and it is over |
+| **The Deep** | from the well downwards: beat a floor, choose one of three gifts that work only there, three lives, a guardian every tenth floor |
+| **Lost springs** | sixty, some only for those who jump; every tenth brings a pack |
+| **Parcels** | from the café to somebody across the town, against the clock |
+| **The magnet** | into the canal: pull while the needle is on the bright part |
+| **Favours** | twenty people with something on their heart (`story::FAVOURS`); a sign over them says so |
+
 ## The story
 
-Thirteen chapters (`story.rs`), each told by somebody of the town and each ending with something done:
-a battle, a name, a badge, a court found. OVERWIND, in the only straight building in town, buys the
+Five acts and 38 chapters (`story.rs`), each told by somebody of the town and each ending with something done:
+a battle, a name, a badge, a court found, a floor reached. The last one asks something, and the town
+remembers the answer. OVERWIND, in the only straight building in town, buys the
 ground under the dishes. The six badges are more than badges. What sleeps under the plaza turns over.
 Each player goes through it at their own pace, and battles won together count for both.
 
@@ -71,4 +92,4 @@ known number of packs. Parts are never lost by losing.
 
 `OZ_SCRIPT` takes, besides the words every arcade game knows: `rich`, `gear tribe seed`, `bot skill`,
 `go x z yaw`, `open page tab`, `duel who dish`, `brawl site dish seed level`, `titan seed`, `seed n`, and
-`cam`, which is explained at `scene::filmed`.
+`tale chapter`, `deep floor` (200 is the first top), `run`, `cast`, and `cam`, which is explained at `scene::filmed`.
