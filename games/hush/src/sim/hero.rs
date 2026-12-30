@@ -164,6 +164,7 @@ pub struct Body {
     within: bool,
     asked: [f32; ASKS],
     light_for: f32,
+    pub tricks: super::tricks::Tricks,
 }
 
 impl Body {
@@ -173,7 +174,7 @@ impl Body {
             at, yaw, pitch: 0.0, pace: Vec2::ZERO, life: save.life.min(max_life), spirit: save.spirit.min(max_spirit), breath: max_breath, winded: false, rose: None, max_life, max_spirit, max_breath,
             late: Input::default(), poised: false, now: Do::Stand, t: 0.0, string: 0, since_blow: 9.0, since_breath: 9.0, since_hurt: 99.0, blocking: false, block_for: 0.0, since_block: 9.0, answer: 0.0,
             lock: None, ward: 0.0, balm: (0.0, 0.0), fury: (0.0, 0.0), unseen: 0.0, rooted: 0.0, bread: 0.0, burning: 0.0, rhythm: 0, landed: 0, grudge: None, turned_aside: 0, still: 0.0, walked: 0.0,
-            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, stride: 0.0, slides: false, art: 0.0, spite: 0.0, within: false, asked: [9.0; ASKS], light_for: 0.0,
+            swapped: 9.0, flow: 0.0, flow_wait: 0.0, turned: false, quick: 1.0, stride: 0.0, slides: false, art: 0.0, spite: 0.0, within: false, asked: [9.0; ASKS], light_for: 0.0, tricks: Default::default(),
         }
     }
 
@@ -357,6 +358,9 @@ impl Game {
         if input.lamp {
             self.save.lamp = !self.save.lamp;
             self.sound(Snd::Lamp);
+            if self.save.lamp {
+                self.flash();
+            }
             self.flow_from = glam::IVec2::MIN;
         }
         if input.act && self.fallen_near().is_none() && !matches!(self.body.now, Do::Stagger { .. }) {
@@ -423,6 +427,7 @@ impl Game {
         self.choose(input);
         self.guard(input, dt);
         self.walk(input, dt);
+        self.tricks_step(matches!(self.body.now, Do::Dodge { .. }), dt);
     }
 
     fn timers(&mut self, dt: f32) {
@@ -509,7 +514,7 @@ impl Game {
             Hands::Both => (1.06, 1.0),
             _ => (1.0, 1.0),
         };
-        let fast = self.sum.more(Perk::Haste) * if self.cornered() { CORNERED_HASTE } else { 1.0 };
+        let fast = self.sum.more(Perk::Haste) * self.body.tricks.hurry() * if self.cornered() { CORNERED_HASTE } else { 1.0 };
         (s.blow, w.wind * s.blow.wind * wind * self.body.quick / fast, w.rest * s.blow.rest * rest / fast)
     }
 
@@ -628,6 +633,7 @@ impl Game {
             return;
         }
         let dodging = matches!(self.body.now, Do::Dodge { .. });
+        let farther = self.trick_strike(heavy, dodging, w.shot == 0.0);
         self.body.turned = turned;
         // The step into the blow is not moving about.
         self.body.poised = self.body.still > POISE;
@@ -644,10 +650,10 @@ impl Game {
         // The feet carry the blow to whoever it is meant for.
         if w.shot == 0.0 {
             let (at, way) = (self.body.at, self.body.ahead());
-            let near = self.foes.iter().filter(|f| f.shows()).map(|f| (f.at - at, f.wide())).filter(|(to, wide)| to.length() - wide < w.reach + 1.8 && to.normalize_or_zero().dot(way) > 0.8).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
+            let near = self.foes.iter().filter(|f| f.shows()).map(|f| (f.at - at, f.wide())).filter(|(to, wide)| to.length() - wide < w.reach + 1.8 + farther && to.normalize_or_zero().dot(way) > 0.8).min_by(|a, b| a.0.length().total_cmp(&b.0.length()));
             let step = match near {
-                Some((to, wide)) => (to.length() - wide - w.reach * 0.6).clamp(0.0, facts.step + 1.2),
-                None => facts.step * 0.6,
+                Some((to, wide)) => (to.length() - wide - w.reach * 0.6).clamp(0.0, facts.step + 1.2 + farther),
+                None => facts.step * 0.6 + farther * 0.6,
             };
             self.body.pace = way * step / wind.max(0.1) * 1.5;
         }
@@ -655,7 +661,7 @@ impl Game {
 
     fn walk(&mut self, input: &Input, dt: f32) {
         let b = &self.body;
-        let fast = self.sum.more(Perk::Stride);
+        let fast = self.sum.more(Perk::Stride) * self.body.tricks.hurry().sqrt();
         let share = match b.now {
             Do::Stand if b.blocking => if self.other_hand() == Some(What::Held(Held::Tower)) { 0.38 } else { 0.55 },
             Do::Stand => 1.0,
@@ -788,6 +794,9 @@ impl Game {
         if b.fury.1 > 0.0 {
             more *= 1.0 + b.fury.0 / 100.0;
         }
+        if self.ways.now.round {
+            more *= super::doors::ROUND_MIGHT;
+        }
         if b.spite > 0.0 {
             more *= self.sum.more(Perk::Spite);
         }
@@ -846,6 +855,7 @@ impl Game {
         if self.sum.has(Perk::Stillness) && self.body.poised {
             hit.harm *= 1.6;
         }
+        self.trick_blow(&mut hit);
         let way = self.body.ahead();
         if weapon.shot > 0.0 && blow.path == Path::Shot {
             // What a bow or a staff looses is aimed a little for you.
@@ -912,6 +922,7 @@ impl Game {
         if heavy {
             self.blow_shakes(hit, &struck);
         }
+        self.trick_landed(hit, &struck);
         self.blow_echoes(hit, &struck, before);
         if last {
             self.string_done(harm);
@@ -1223,6 +1234,7 @@ impl Game {
                 }
                 self.body.answer = ANSWER;
                 self.ready_flow();
+                self.trick_block();
                 if self.sum.has(Perk::Bash) {
                     let at = self.body.at;
                     for i in self.near(at, 2.6) {
@@ -1342,15 +1354,17 @@ impl Game {
             return 0.0;
         }
         let even = self.evened().0;
+        let opening = if hit.by_hand { self.trick_opening(&self.foes[i]) } else { 1.0 };
+        let pent_up = if hit.by_hand && hit.heavy { self.trick_sets_off(i) } else { 0.0 };
         let foe = &mut self.foes[i];
         let to = (hit.from - foe.at).normalize_or_zero();
         let behind = foe.awake() && to.dot(ahead(foe.yaw)) < -0.25 || !foe.awake() && !foe.practice();
         let reeling = matches!(foe.state, State::Reel { .. });
         let open = matches!(foe.state, State::Rest { .. } | State::Show { act: Act::Taunt, .. });
         let aloof = foe.hurried();
-        let mut harm = hit.harm * even;
+        let mut harm = (hit.harm * opening + pent_up) * even;
         let mut shake = hit.shake;
-        let mut great = false;
+        let mut great = opening > 1.0 || pent_up > 0.0;
         if hit.element != Element::None && hit.element == facts.weak {
             harm *= 1.35;
             shake *= 1.4;
@@ -1477,8 +1491,17 @@ impl Game {
             }
         }
         self.foe_shaken(i);
-        if self.foes[i].life <= 0.0 {
-            self.foe_dies(i, hit.by_hand && (hit.heavy || hit.last), reeling);
+        let ends = hit.by_hand && reeling && self.foes[i].life > 0.0 && self.finishes(i);
+        if self.foes[i].life <= 0.0 || ends {
+            let over = -self.foes[i].life;
+            let finished = ends || hit.by_hand && (hit.heavy || hit.last);
+            self.foe_dies(i, finished, reeling);
+            if !self.foes[i].alive() {
+                if ends {
+                    self.finished(foe_at);
+                }
+                self.trick_kill(i, over, finished);
+            }
         }
         harm
     }

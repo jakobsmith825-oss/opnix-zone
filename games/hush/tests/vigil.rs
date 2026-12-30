@@ -52,6 +52,10 @@ fn go_down(game: &mut Game) {
     game.body.at = at + off * 1.2;
     game.body.yaw = toward(-off);
     game.step(&Input { yaw: game.body.yaw, act: true, ..Input::default() });
+    // The plain door, if there are three.
+    if matches!(game.pages.last().map(|p| &p.page), Some(Page::Doors { .. })) {
+        press(game, yes());
+    }
 }
 
 fn begin(game: &mut Game) {

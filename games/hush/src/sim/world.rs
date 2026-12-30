@@ -313,6 +313,9 @@ impl Game {
                 if !self.gathered(at, next) {
                     return;
                 }
+                if let Some(next) = self.forks() {
+                    return self.show_doors(next);
+                }
                 self.sound(Snd::Accept);
                 self.fx.push(Fx::Saved);
                 self.tell_shares();
@@ -1214,6 +1217,7 @@ impl Game {
                 Loot::Gold(gold) => {
                     self.save.gold += gold;
                     self.sound(Snd::Gold);
+                    self.gold_rings();
                 }
                 Loot::Use(thing) => {
                     let (name, _, price, _) = thing.facts();

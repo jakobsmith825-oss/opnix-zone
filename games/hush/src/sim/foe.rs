@@ -145,6 +145,9 @@ pub struct Foe {
     tick: f32,
 }
 
+/// What a blow of any but a guardian is multiplied by: a room of them is to be taken seriously.
+const FOE_HARM: f32 = 1.15;
+
 /// Those who go down are better dressed the deeper they are, and what waits for them has seen it.
 fn hardened(level: f32) -> f32 {
     const EACH_LEVEL: f32 = 0.006;
@@ -156,7 +159,7 @@ impl Foe {
     pub fn new(id: u32, kind: Kind, at: Vec2, yaw: f32, level: f32) -> Self {
         let f = kind.facts();
         let max = f.hits * usual_harm(level) * hardened(level) * if kind.is_lord() { LORD_LIFE } else { 1.0 };
-        let bite = f.bite * if kind.is_lord() { LORD_HARM } else { 1.0 };
+        let bite = f.bite * if kind.is_lord() { LORD_HARM } else { FOE_HARM };
         Self {
             id, kind, at, yaw, home: at, pace: Vec2::ZERO, life: max, max, harm: bite / 100.0 * usual_life(level) * hardened(level), level, stance: f.sturdy, stance_wait: 0.0,
             state: State::Idle, next: 0, part: 0, wait: 0.6, struck: 9.0, burn: 0.0, chill: 0.0, bleed: 0.0, toll: 0.0, slow: (1.0, 0.0), shove: Vec2::ZERO,
@@ -1329,6 +1332,8 @@ impl Game {
             self.teach(kind.facts().hits * 9.0 * (1.0 + 0.25 * (level - 1.0)));
         }
         self.felled(kind);
+        self.way_felled();
+        self.glory_felled(kind, at);
         self.omen_felled();
         if kind.is_lord() {
             self.lord_falls(kind, at);

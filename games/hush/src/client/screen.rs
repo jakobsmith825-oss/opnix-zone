@@ -33,6 +33,12 @@ pub struct Sheet {
     /// What can be pointed at: where, and which it is.
     pub spots: Vec<([i32; 4], usize)>,
     pub tabs: Vec<([i32; 4], usize)>,
+    /// The skill learned last, and seconds since.
+    pub learned: Option<(usize, f32)>,
+    /// How full the line of lessons looks, and seconds since it last grew.
+    pub lesson: (f32, f32),
+    /// The lines of the list at the side.
+    pub columns: Vec<([i32; 4], usize)>,
     /// Where one's own figure is to stand, if this page has room for it.
     pub figure: Option<super::portrait::Figure>,
     /// Who that would be.
@@ -45,6 +51,8 @@ pub struct Sheet {
     life: f32,
     from: usize,
     lord: f32,
+    /// The streak as it was last seen, and seconds since it last went up.
+    streak: (u32, f32),
     map_at: Vec2,
     pings: Vec<Pointed>,
     /// How much life each foe near here had a moment ago: what a blow took is seen to go.
@@ -104,6 +112,7 @@ pub fn draw(time: Res<Time>, play: Res<Play>, o: Res<Options>, d: Res<Devices>, 
     s.c.fit(w / size, h / size);
     s.spots.clear();
     s.tabs.clear();
+    s.columns.clear();
     s.figure = None;
     s.covers = false;
     s.found.0 += time.delta_secs();
@@ -203,6 +212,9 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
             s.cry = None;
         }
     }
+    if let Some((_, t)) = &mut s.learned {
+        *t += dt;
+    }
     if let Some(b) = &mut s.banner {
         // Not now, if something is coming.
         b.2 += dt * if play.game.as_ref().is_some_and(|g| g.foes.iter().any(|f| f.awake() && f.at.distance(g.body.at) < 9.0)) { 2.5 } else { 1.0 };
@@ -249,6 +261,7 @@ fn hear(s: &mut Sheet, play: &Play, dt: f32) {
                     s.notes.remove(0);
                 }
             }
+            Fx::Learned(which) => s.learned = Some((*which, 0.0)),
             Fx::Cry(words) => s.cry = Some((words.clone(), 0.0)),
             Fx::Banner(big, small) => s.banner = Some((big.clone(), small.clone(), 0.0)),
             Fx::Enter => {
@@ -492,6 +505,41 @@ fn aside(s: &mut Sheet, game: &Game, at: Vec2, left: f32, omen: Omen) {
 /// Seconds the words of an art stand there.
 const CRY: f32 = 1.3;
 
+/// How much the rest is moved up for it.
+const LESSON_ROOM: i32 = 14;
+/// How high the line of lessons is, and into how many it is cut.
+const LESSON_HIGH: i32 = 9;
+const LESSON_PARTS: i32 = 10;
+
+/// The line along the foot of the view: how near the next level is.
+fn lesson_line(c: &mut Canvas, seen: &mut (f32, f32), game: &Game, dt: f32) {
+    let (w, h) = (c.w, c.h);
+    let now = game.save.level as f32 + (game.save.lesson as f32 / game.save.needed().max(1) as f32).min(1.0);
+    if (now - seen.0).abs() > 2.0 {
+        *seen = (now, 9.0);
+    }
+    if now > seen.0 + 0.0005 {
+        seen.1 = 0.0;
+    }
+    seen.0 += (now - seen.0) * (1.0 - (-4.0 * dt).exp());
+    seen.1 += dt;
+    let y = h - LESSON_HIGH - 1;
+    let label = format!("LEVEL {}", game.save.level);
+    let (left, right) = (12, w - 12);
+    let long = right - left;
+    let part = seen.0.fract();
+    let lit = (1.0 - seen.1 / 0.8).clamp(0.0, 1.0);
+    c.rect(left - 1, y - 2, long + 2, LESSON_HIGH + 1, fade(BLACK, 0.7));
+    c.rect(left, y - 1, long, LESSON_HIGH - 1, DEEP);
+    c.rect(left, y - 1, (long as f32 * part) as i32, LESSON_HIGH - 1, mix(AMBER, PALE, lit * 0.6));
+    c.rect(left, y - 1, (long as f32 * part) as i32, 1, mix(AMBER, PALE, 0.4 + lit * 0.6));
+    c.frame(left - 1, y - 2, long + 2, LESSON_HIGH + 1, LINE);
+    for k in 1..LESSON_PARTS {
+        c.rect(left + long * k / LESSON_PARTS, y - 1, 1, LESSON_HIGH - 1, fade(BLACK, 0.55));
+    }
+    c.bold(w / 2 - width(&label) / 2, y - 12, 1, mix(AMBER, PALE, lit), &label);
+}
+
 fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) {
     let (w, h) = (s.c.w, s.c.h);
     let b = &game.body;
@@ -499,7 +547,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     let label = |a: Do| o.binds.prompt(d, a).replace("MOUSE1", "LMB").replace("MOUSE2", "RMB").replace("MOUSE3", "MMB");
     // Life, spirit, breath: longer when there is more of it.
     s.life += (b.life - s.life) * (1.0 - (-3.0 * dt).exp());
-    let (x, y) = (12, h - 38);
+    let (x, y) = (12, h - 38 - LESSON_ROOM);
     let wide = (70.0 + b.max_life * 0.32).min(190.0) as i32;
     c.bar(x, y, wide, 7, s.life.max(b.life) / b.max_life, [120, 40, 40, 255]);
     let full = (wide as f32 * (b.life / b.max_life).clamp(0.0, 1.0)) as i32;
@@ -519,12 +567,10 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     c.rect(x, y + 26, 5, 6, if on { AMBER } else { LINE });
     c.rect(x + 1, y + 25, 3, 1, DIM);
     c.bar(x + 9, y + 28, 40, 2, oil, if oil < 0.2 { RED } else if on { AMBER } else { DIM });
-    // Level, and how near the next is.
-    c.bold(x, y - 13, 1, AMBER, &format!("{}", game.save.level));
-    let k = game.save.lesson as f32 / game.save.needed().max(1) as f32;
-    c.bar(x + 16, y - 9, 40, 1, k, AMBER);
+    // Level, and how near the next is, along the whole foot of the view.
+    lesson_line(c, &mut s.lesson, game, dt);
     if game.save.points > 0 {
-        c.bold(x + 62, y - 13, 1, if (now * 3.0).sin() > 0.0 { AMBER } else { PALE }, &format!("{} TO LEARN  {}", game.save.points, label(Do::Pack)));
+        c.bold(x, y - 13, 1, if (now * 3.0).sin() > 0.0 { AMBER } else { PALE }, &format!("{} TO LEARN  {}", game.save.points, label(Do::Pack)));
     }
 
     // What is in hand, ready to be said, ready to be used.
@@ -540,7 +586,7 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
         c.bold(x + 15 - width(name) / 2, y - 9, 1, DIM, name);
         c.bold(x + 28 - width(small), y + 21, 1, PALE, small);
     };
-    let (rx, ry) = (w - 42, h - 42);
+    let (rx, ry) = (w - 42, h - 42 - LESSON_ROOM);
     slot(c, rx, ry, Some(Icon::Arm(game.weapon())), &label(Do::Light), "", false);
     let spell = game.save.ready_spell();
     let cost = spell.map(|s| game.spell_cost(s));
@@ -573,6 +619,24 @@ fn hud(s: &mut Sheet, game: &Game, o: &Options, d: &Devices, now: f32, dt: f32) 
     if game.keys > 0 {
         let keys = format!("{} KEY{}", game.keys, if game.keys > 1 { "S" } else { "" });
         c.bold(w - 12 - width(&keys), 95, 1, PALE, &keys);
+    }
+    // The streak: larger for a moment each time it goes up, and what is left of it under it.
+    let glory = game.glory;
+    if glory.streak != s.streak.0 {
+        s.streak = (glory.streak, 0.0);
+    }
+    s.streak.1 += dt;
+    if glory.step() > 0 {
+        const POPS: f32 = 0.16;
+        let hot = [PALE, AMBER, [232, 140, 60, 255], [226, 92, 52, 255], [150, 190, 255, 255]][glory.step() - 1];
+        let new = s.streak.1 < POPS;
+        let (size, y) = (if new { 4 } else { 3 }, h / 3);
+        let many = glory.streak.to_string();
+        let ink = if new { mix(hot, PALE, 0.7) } else if glory.along() < 0.3 && (now * 10.0).sin() > 0.0 { mix(hot, BLACK, 0.4) } else { hot };
+        c.bold(w - 12 - width(&many) * size, y - 4 * size, size, ink, &many);
+        c.bold(w - 12 - width(glory.name()), y + 16, 1, ink, glory.name());
+        let long = 46;
+        c.bar(w - 12 - long, y + 27, long, 2, glory.along(), hot);
     }
     // What the story wants.
     // Not over the name of what is trying to kill one.
@@ -852,7 +916,7 @@ fn small_map(s: &mut Sheet, game: &Game, now: f32) {
 /// Sheet pixels across, at the least: larger letters than that leave no room for words.
 const NARROWEST: i32 = 380;
 /// A sheet narrower than this has one column, with this much of it kept for what is said of a row.
-const SIDE_BY_SIDE: i32 = 560;
+const SIDE_BY_SIDE: i32 = 500;
 const UNDER: i32 = 64;
 /// The line that says what the buttons do, under every page.
 pub(super) const FOOT: i32 = 26;
@@ -873,27 +937,27 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
             s.c.rect(0, 0, w, h, fade(BLACK, 0.90));
             s.covers = true;
             head(s, v);
-            super::book::tree(s, v, now);
+            inside(s, v, |s, v| super::book::tree(s, v, now));
         }
         Shape::Map => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.88));
             s.covers = true;
             head(s, v);
             if let Some(game) = game {
-                big_map(s, game, now);
+                inside(s, v, |s, _| big_map(s, game, now));
             }
         }
         Shape::Grid(n) => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.92));
             s.covers = true;
             head(s, v);
-            grid(s, v, n);
+            inside(s, v, |s, v| grid(s, v, n));
         }
         Shape::Doll => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.92));
             s.covers = true;
             head(s, v);
-            super::book::doll(s, v);
+            inside(s, v, super::book::doll);
         }
         Shape::Offer => {
             s.c.rect(0, 0, w, h, fade(BLACK, 0.70));
@@ -909,7 +973,7 @@ fn page(s: &mut Sheet, v: &View, d: &Devices, game: Option<&Game>, now: f32, tit
             s.c.rect(0, 0, w, h, fade(BLACK, if game.is_none() { 0.62 } else { 0.90 }));
             s.covers = game.is_some();
             head(s, v);
-            list(s, v);
+            inside(s, v, list);
         }
     }
     // What the buttons do, under it all.
@@ -939,11 +1003,11 @@ fn head(s: &mut Sheet, v: &View) {
         s.c.rect(26, 38, w - 52, 1, LINE);
         return;
     }
-    // As far apart as there is room for; if there is not enough even so, the one that is open
-    // is kept in view, and the ends say that there are more.
-    if !v.parts.is_empty() {
+    if !v.column.is_empty() {
         return parts(s, v);
     }
+    // As far apart as there is room for; if there is not enough even so, the one that is open
+    // is kept in view, and the ends say that there are more.
     let words: i32 = v.tabs.iter().map(|t| width(t)).sum();
     let gap = ((w - 44 - words) / (v.tabs.len() as i32 - 1).max(1)).clamp(8, 15);
     let all = words + gap * (v.tabs.len() as i32 - 1);
@@ -977,37 +1041,73 @@ fn head(s: &mut Sheet, v: &View) {
     s.c.right(w - 26, 34, 1, DIM, &v.text);
 }
 
-/// The parts of the book side by side, and under the one that is open its own pages.
+/// The parts of the book side by side.
 fn parts(s: &mut Sheet, v: &View) {
     let w = s.c.w;
-    let each = (w - 52) / v.parts.len() as i32;
-    for (i, (name, pages)) in v.parts.iter().enumerate() {
-        let (x, on) = (26 + i as i32 * each, pages.contains(&v.tab));
+    let each = (w - 52) / v.tabs.len() as i32;
+    for (i, name) in v.tabs.iter().enumerate() {
+        let (x, on) = (26 + i as i32 * each, i == v.tab);
         if on {
-            s.c.rect(x, 8, each - 4, 16, LIT);
-            s.c.rect(x, 23, each - 4, 1, AMBER);
+            s.c.rect(x, 8, each - 4, 18, LIT);
+            s.c.rect(x, 25, each - 4, 1, AMBER);
         }
-        s.c.text(x + (each - 4 - width(name)) / 2, 12, 1, if on { AMBER } else { DIM }, name);
-        s.tabs.push(([x, 6, each - 4, 20], if on { v.tab } else { pages.start }));
+        s.c.text(x + (each - 4 - width(name)) / 2, 13, 1, if on { AMBER } else { DIM }, name);
+        s.tabs.push(([x, 6, each - 4, 20], i));
     }
-    s.c.rect(26, 24, w - 52, 1, LINE);
-    let pages = v.parts.iter().find(|p| p.1.contains(&v.tab)).map_or(0..0, |p| if p.1.len() > 1 { p.1.clone() } else { 0..0 });
-    // What does not fit beside the names of the pages is left out from the end.
-    let room = w - 56 - pages.clone().map(|i| width(v.tabs[i]) + 14).sum::<i32>();
-    let mut said = v.text.as_str();
-    while !said.is_empty() && width(said) > room {
-        said = said.rsplit_once("   ").map_or("", |cut| cut.0).trim_end();
+    s.c.rect(26, 26, w - 52, 1, LINE);
+    s.c.right(w - 26, 32, 1, DIM, &v.text);
+}
+
+/// The page itself: all of the sheet, or what the list at its side leaves of it.
+fn inside(s: &mut Sheet, v: &View, draw: impl FnOnce(&mut Sheet, &View)) {
+    if v.column.is_empty() {
+        return draw(s, v);
     }
-    s.c.right(w - 26, 31, 1, DIM, said);
-    let mut x = 30;
-    for i in pages.clone() {
-        let (name, on) = (v.tabs[i], i == v.tab);
-        s.c.text(x, 31, 1, if on { PALE } else { DIM }, name);
+    column(s, v);
+    beside_column(s, v, draw);
+}
+
+/// How much of a page the list at its side takes.
+const COLUMN: i32 = 104;
+/// From one line of it to the next.
+const LINE_OF_COLUMN: i32 = 20;
+
+/// The list at the side: what there is in this part, and which of it is open.
+fn column(s: &mut Sheet, v: &View) {
+    let left = 26;
+    let each = LINE_OF_COLUMN.min((s.c.h - 48 - FOOT) / v.column.len().max(1) as i32);
+    for (i, (name, beside)) in v.column.iter().enumerate() {
+        let (y, on) = (48 + i as i32 * each, i == v.section);
         if on {
-            s.c.rect(x, 40, width(name), 1, AMBER);
+            s.c.rect(left, y - 5, COLUMN - 10, each - 2, if v.aside { LIT } else { DEEP });
+            s.c.rect(left, y - 5, 2, each - 2, if v.aside { AMBER } else { DIM });
         }
-        s.tabs.push(([x - 5, 27, width(name) + 10, 16], i));
-        x += width(name) + 14;
+        s.c.text(left + 8, y, 1, if on && v.aside { SEEN } else if on { AMBER } else { DIM }, name);
+        s.c.right(left + COLUMN - 16, y, 1, if beside == "NEW" { GREEN } else { PALE }, beside);
+        s.columns.push(([left, y - 5, COLUMN - 10, each], i));
+    }
+    s.c.rect(left + COLUMN - 6, 44, 1, s.c.h - 44 - FOOT, LINE);
+}
+
+/// Nothing of the page is chosen while one is in the list at its side.
+const NONE: usize = usize::MAX;
+
+/// Draws what is on the page beside that list, as if the rest of the sheet were all there is.
+fn beside_column(s: &mut Sheet, v: &View, draw: impl FnOnce(&mut Sheet, &View)) {
+    let aside = COLUMN;
+    let mut inner = Canvas::default();
+    inner.fit((s.c.w - aside).max(16), s.c.h);
+    std::mem::swap(&mut s.c, &mut inner);
+    let mut v = v.clone();
+    if v.aside && v.shape != Shape::Tree {
+        v.at = NONE;
+    }
+    draw(s, &v);
+    std::mem::swap(&mut s.c, &mut inner);
+    s.c.lay(&inner, (aside, 0));
+    s.spots.iter_mut().for_each(|(r, _)| r[0] += aside);
+    if let Some(f) = &mut s.figure {
+        f.at[0] += aside;
     }
 }
 
@@ -1099,6 +1199,9 @@ fn list(s: &mut Sheet, v: &View) {
 
 fn scroll(from: usize, at: usize, len: usize, many: usize) -> usize {
     let from = from.min(len.saturating_sub(many));
+    if at >= len {
+        return from;
+    }
     if at < from { at } else if at >= from + many { at + 1 - many } else { from }
 }
 
@@ -1198,7 +1301,7 @@ fn grid(s: &mut Sheet, v: &View, columns: usize) {
         s.spots.push(([x, y, cell, cell], i));
     }
     if rows > many {
-        s.c.text(left, h - 28, 1, DIM, &format!("ROW {} OF {rows}", v.at / columns + 1));
+        s.c.text(left, h - 28, 1, DIM, &format!("ROW {} OF {rows}", (v.at / columns).min(rows - 1) + 1));
     }
     let x = left + columns as i32 * cell + 18;
     if let Some(icon) = v.rows.get(v.at).and_then(|r| r.icon) {

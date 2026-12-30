@@ -28,7 +28,8 @@ fn veteran(floor: u16) -> Save {
     save.deepest = deep;
     save.gold = 412;
     save.points = 3;
-    for i in [0, 0, 0, 1, 1, 2, 2, 3, 4, 14, 14, 15, 28, 28, 29, 42, 42, 43, 43, 44] {
+    save.lesson = save.needed() * 3 / 5;
+    for i in [0, 1, 2, 3, 4, 8, 9, 16, 24] {
         save.points += 1;
         save.learn_skill(i);
     }
@@ -76,6 +77,7 @@ fn vigil(g: &mut Game, level: u16, camp: bool, what: &str) {
     match what {
         "SETOUT" => g.open(Page::SetOut),
         "TALLY" => g.open(Page::Tally { night: 2, level: 12, felled: 143, secs: 1724, before: 9, won: vec![5, 9] }),
+        "DOORS" => g.open(Page::Doors { from: g.floor.number, three: [0, 7, 10] }),
         "NIGHTS" => g.open(Page::Nights),
         "GOALS" => {
             g.save.vows = vec![0, 1, 3, 9];
@@ -491,6 +493,7 @@ fn pose(g: &mut Game, name: &str, what: &str) {
             g.open(Page::Rope);
         }
         "tree" => g.open(tab(Tab::Skills)),
+        "foes" => g.open(tab(Tab::Foes)),
         "arms" => g.open(tab(Tab::Arms)),
         "charms" => g.open(tab(Tab::Charms)),
         "map" => {

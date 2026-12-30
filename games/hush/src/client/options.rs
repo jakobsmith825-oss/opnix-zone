@@ -379,7 +379,7 @@ impl Options {
     }
 }
 
-/// The settings pages, drawn like every other page: one tab for each kind, and the buttons.
+/// The settings pages, drawn like every other page: one page for each kind, and the buttons.
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
@@ -387,6 +387,9 @@ pub struct Panel {
     pub at: usize,
     /// Waiting for the button this action is to have.
     waiting: bool,
+    /// In the page, and not in the list of pages; and whether a mouse brought one there.
+    inside: bool,
+    pointed: bool,
 }
 
 /// What the buttons said to a page this frame.
@@ -397,6 +400,8 @@ pub struct Said {
     pub back: bool,
     pub tab: i32,
     pub point: Option<usize>,
+    /// A line of the list at the side was clicked.
+    pub section: Option<usize>,
 }
 
 impl Panel {
@@ -416,7 +421,9 @@ impl Panel {
     }
 
     pub fn view(&self, o: &Options, d: &Devices) -> View {
-        let tabs = PAGES.into_iter().chain(["BUTTONS"]).collect();
+        let column = PAGES.into_iter().chain(["BUTTONS"]).map(|p| (p.to_string(), String::new())).collect();
+        let (section, aside) = (self.tab, !self.inside);
+        const ASIDE: &str = "(A) GO IN   (B) BACK";
         if self.buttons() {
             let mut rows: Vec<Row> = Do::all().iter().map(|a| {
                 let name = |slot| o.binds.get(*a, slot).map_or("-".to_string(), |b| d.label(b));
@@ -424,8 +431,8 @@ impl Panel {
             }).collect();
             rows.push(Row { text: "PUT THEM ALL BACK".into(), ..Row::default() });
             return View {
-                shape: Shape::List, tabs, tab: self.tab, rows, at: self.at,
-                hint: if self.waiting { "PRESS WHAT IT SHOULD BE, KEY OR PAD. ESCAPE LEAVES IT AS IT IS." } else { "(LB)(RB) PAGE   (A) CHANGE   (B) BACK" }.into(), ..View::default()
+                shape: Shape::List, title: "SETTINGS".into(), column, section, aside, rows, at: self.at,
+                hint: if self.waiting { "PRESS WHAT IT SHOULD BE, KEY OR PAD. ESCAPE LEAVES IT AS IT IS." } else if aside { ASIDE } else { "(A) CHANGE   (B) BACK" }.into(), ..View::default()
             };
         }
         let knobs = self.knobs();
@@ -435,7 +442,7 @@ impl Panel {
             let k = &KNOBS[*i];
             vec![(k.title.into(), Tone::Gold), (k.about.into(), Tone::Plain), (if o.now[*i] == k.usual { "" } else { "YOU HAVE CHANGED THIS ONE." }.into(), Tone::Dim)]
         });
-        View { shape: Shape::List, tabs, tab: self.tab, at: self.at, rows, detail, hint: "(LB)(RB) PAGE   LEFT RIGHT CHANGE IT   (B) BACK".into(), ..View::default() }
+        View { shape: Shape::List, title: "SETTINGS".into(), column, section, aside, at: self.at, rows, detail, hint: if aside { ASIDE } else { "LEFT RIGHT CHANGE IT   (B) BACK" }.into(), ..View::default() }
     }
 
     /// Says whether anything was changed.
@@ -457,14 +464,34 @@ impl Panel {
             }
             return false;
         }
-        if said.tab != 0 {
-            (self.tab, self.at) = ((self.tab as i32 + said.tab).rem_euclid(PAGES.len() as i32 + 1) as usize, 0);
+        let about = if self.inside { 0 } else { said.step.map_or(0, |s| s.1) };
+        if said.tab != 0 || about != 0 {
+            (self.tab, self.at) = ((self.tab as i32 + said.tab + about).rem_euclid(PAGES.len() as i32 + 1) as usize, 0);
+            return false;
+        }
+        if let Some(to) = said.section {
+            (self.tab, self.at, self.inside) = (to.min(PAGES.len()), 0, false);
             return false;
         }
         let knobs = self.knobs();
         let len = if self.buttons() { Do::all().len() } else { knobs.len() } + 1;
         if let Some(point) = said.point.filter(|p| *p < len) {
-            self.at = point;
+            (self.at, self.inside, self.pointed) = (point, true, true);
+        }
+        // One goes into a page from the list at its side, and back to it; a mouse is in both.
+        if !self.inside {
+            if said.back {
+                self.open = false;
+            }
+            self.inside = said.accept || said.step.is_some_and(|s| s.0 > 0);
+            return false;
+        }
+        if said.step.is_some() {
+            self.pointed = false;
+        }
+        if said.back && !self.pointed {
+            self.inside = false;
+            return false;
         }
         if said.back {
             self.open = false;
@@ -508,6 +535,28 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_setting_is_got_at_with_a_stick_and_two_buttons() {
+        let (mut o, d) = (Options::default(), Devices::default());
+        let step = |x, y| Said { step: Some((x, y)), ..Said::default() };
+        let mut panel = Panel::default();
+        panel.show();
+        for page in 0..PAGES.len() {
+            panel.step(Said { accept: true, ..Said::default() }, &mut o, &d);
+            for _ in 1..panel.knobs().len() {
+                panel.step(step(0, 1), &mut o, &d);
+            }
+            assert!(panel.step(step(1, 0), &mut o, &d) || panel.step(step(-1, 0), &mut o, &d));
+            panel.step(step(-1, 0), &mut o, &d);
+            panel.step(Said { back: true, ..Said::default() }, &mut o, &d);
+            assert!(panel.open && panel.tab == page, "back to the list");
+            panel.step(step(0, 1), &mut o, &d);
+        }
+        assert!(panel.buttons());
+        panel.step(Said { back: true, ..Said::default() }, &mut o, &d);
+        assert!(!panel.open);
+    }
 
     #[test]
     fn what_is_set_for_every_game_counts_here() {

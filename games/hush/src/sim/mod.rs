@@ -3,10 +3,12 @@
 
 pub mod build;
 pub mod doll;
+pub mod doors;
 pub mod far;
 pub mod feat;
 pub mod foe;
 pub mod game;
+pub mod glory;
 pub mod held;
 pub mod hero;
 pub mod map;
@@ -17,6 +19,7 @@ pub mod menu;
 pub mod save;
 pub mod town;
 pub mod trade;
+pub mod tricks;
 pub mod vigil;
 pub mod wardrobe;
 pub mod works;

@@ -7,6 +7,7 @@ use super::{
     save::{SLOTS, SPELLS_READY, Save},
 };
 use crate::data::{
+    doors::{self, HELD_OPEN},
     arms::{Element, Weapon},
     boons::{self, BOONS},
     charms::CHARMS,
@@ -44,6 +45,8 @@ pub struct MenuInput {
     pub drop: bool,
     /// The button that opened it, pressed again.
     pub close: bool,
+    /// A line of the list at the side was clicked.
+    pub section: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,14 +68,36 @@ pub enum Tab {
     Deeds,
 }
 
-/// The parts of the book, and which of its pages each has.
-pub const PARTS: [(&str, &[Tab]); 5] = [
-    ("YOU", &[Tab::You]),
-    ("PACK", &[Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies]),
-    ("POWERS", &[Tab::Spells, Tab::Skills, Tab::Gifts]),
-    ("THE WAY", &[Tab::Quests, Tab::Map]),
-    ("LORE", &[Tab::Foes, Tab::Stones, Tab::Deeds]),
+/// One line of the list at the side of the book: what it is called, which page it opens, and for
+/// the skills which branch.
+type Section = (&'static str, Tab, usize);
+
+/// The book has three parts, and each has a list at its side of what is in it.
+pub const BOOK: [(&str, &[Section]); 3] = [
+    ("GEAR", &[("ON YOU", Tab::You, 0), ("ARMS", Tab::Arms, 0), ("CLOTHES", Tab::Worn, 0), ("CHARMS", Tab::Charms, 0), ("SUPPLIES", Tab::Supplies, 0)]),
+    ("SKILLS", &[
+        ("STEEL", Tab::Skills, 0), ("SHADOW", Tab::Skills, 1), ("LORE", Tab::Skills, 2), ("BELL", Tab::Skills, 3), ("KIN", Tab::Skills, 4), ("RED", Tab::Skills, 5), ("WICK", Tab::Skills, 6),
+        ("SPELLS", Tab::Spells, 0), ("GIFTS", Tab::Gifts, 0),
+    ]),
+    ("JOURNAL", &[("MAP", Tab::Map, 0), ("QUESTS", Tab::Quests, 0), ("FOES", Tab::Foes, 0), ("WRITINGS", Tab::Stones, 0), ("DEEDS", Tab::Deeds, 0)]),
 ];
+
+/// Where the book was last open: which part, and what of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bookmark {
+    pub part: usize,
+    of: [Option<usize>; BOOK.len()],
+}
+
+/// Whether one is in the list at the side of a page, or in what it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    #[default]
+    Aside,
+    /// Something of it is pointed at with a mouse.
+    Pointed,
+    Inside,
+}
 
 impl Tab {
     pub const ALL: [Tab; 13] = [Tab::You, Tab::Arms, Tab::Worn, Tab::Charms, Tab::Supplies, Tab::Spells, Tab::Skills, Tab::Gifts, Tab::Quests, Tab::Map, Tab::Foes, Tab::Stones, Tab::Deeds];
@@ -140,6 +165,8 @@ pub enum Page {
     Riddle { riddle: u8, prop: usize, order: [u8; 4] },
     /// Whether everyone is here, and a vigil is to begin.
     SetOut,
+    /// The doors at the foot of the stair of that floor ([`super::doors`]): which three.
+    Doors { from: u16, three: [u8; HELD_OPEN] },
     /// How hard it is to be.
     Nights,
     /// What there is to win on one.
@@ -175,6 +202,7 @@ pub struct Open {
     /// What the person last said.
     pub said: String,
     pub turn: usize,
+    pub focus: Focus,
     /// What the row of the page of friends does that is chosen: rows come and go above it.
     pub on: Option<DoorAsk>,
 }
@@ -285,8 +313,11 @@ pub struct View {
     pub text: String,
     pub tabs: Vec<&'static str>,
     pub tab: usize,
-    /// The tabs in parts: what each is called, and which of the tabs are in it.
-    pub parts: Vec<(&'static str, std::ops::Range<usize>)>,
+    /// The list at the side: what each line is called and what is said beside it; which of them is
+    /// open; and whether one is in there, and not in the page.
+    pub column: Vec<(String, String)>,
+    pub section: usize,
+    pub aside: bool,
     pub rows: Vec<Row>,
     pub at: usize,
     pub detail: Vec<(String, Tone)>,
@@ -377,6 +408,29 @@ fn nearest(at: usize, all: impl Iterator<Item = (f32, f32)> + Clone, step: (i32,
     all.enumerate().filter_map(|(i, to)| far(to).map(|d| (d, i))).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(at, |(_, i)| i)
 }
 
+/// Moves about a branch of the skills: along a row of it, or to the nearest of the row above or
+/// below. Where there is nothing that way, one stays.
+fn climb(at: usize, all: &[Node], (x, y): (i32, i32)) -> usize {
+    let Some(from) = all.get(at) else { return at };
+    let own = || all.iter().enumerate().filter(|(_, n)| n.branch == from.branch);
+    let aside = |n: &Node| (n.at.0 - from.at.0).abs();
+    let on = |row: f32| own().filter(move |(_, n)| n.at.1 == row);
+    let to = if x != 0 {
+        on(from.at.1).filter(|(_, n)| (n.at.0 - from.at.0) * x as f32 > 0.0).min_by(|a, b| aside(a.1).total_cmp(&aside(b.1)))
+    } else {
+        // Up the page is up the tree.
+        let rows = own().map(|(_, n)| n.at.1).filter(|r| (r - from.at.1) * -y as f32 > 0.0);
+        rows.min_by(|a, b| (a - from.at.1).abs().total_cmp(&(b - from.at.1).abs())).and_then(|row| on(row).min_by(|a, b| aside(a.1).total_cmp(&aside(b.1))))
+    };
+    to.map_or(at, |(i, _)| i)
+}
+
+/// Which part of the book a page is in, and which line of its list.
+fn section_of(tab: Tab, at: usize) -> (usize, usize) {
+    let branch = if tab == Tab::Skills { at.min(SKILLS.len() - 1) / PER_BRANCH } else { 0 };
+    BOOK.iter().enumerate().find_map(|(part, (_, all))| all.iter().position(|s| s.1 == tab && s.2 == branch).map(|i| (part, i))).unwrap_or_default()
+}
+
 /// Moves a choice about a list or a grid.
 fn roam(at: usize, len: usize, columns: usize, (x, y): (i32, i32)) -> usize {
     if len == 0 {
@@ -406,10 +460,10 @@ impl Game {
     pub fn open(&mut self, page: Page) {
         let at = match &page {
             Page::Rope => (self.ropes().len() + usize::from(self.kept.is_some())).saturating_sub(1),
-            Page::Book(Tab::Skills) => skills::first(self.save.calling().branch),
+            Page::Book(Tab::Skills) => self.next_to_learn(self.save.calling().branch as usize),
             _ => 0,
         };
-        let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0, on: None };
+        let mut open = Open { page, at, t: 0.0, said: String::new(), turn: 0, focus: Focus::Aside, on: None };
         if let Page::Talk(who) = open.page {
             open.said = self.small_talk(who, 0);
         }
@@ -944,6 +998,32 @@ impl Game {
                     v.detail.push(("LEAVING NOW WAKES YOU IN THE TOWN NEXT TIME. WHAT YOU CARRY COMES WITH YOU.".into(), Tone::Bad));
                 }
             }
+            Page::Doors { three, .. } => {
+                v.title = "THREE DOORS".into();
+                v.text = format!("{} GOLD", save.gold);
+                v.rows = three.iter().map(|d| doors::door(*d)).map(|d| Row { tone: if d.gold >= 1.5 { Tone::Gold } else { Tone::Plain }, right: d.worth().into(), ..row(d.name) }).collect();
+                let next = &self.ways.next;
+                let stake = next.stake_of(self.me);
+                v.rows.push(Row { right: if stake > 0 { format!("{stake} GOLD") } else { "NOTHING".into() }, off: stake == 0 && save.gold < super::doors::WAGERS[1], ..row("A WAGER THAT NOBODY GOES DOWN") });
+                let price = self.round_price();
+                v.rows.push(Row { right: if next.round { "PAID FOR".into() } else { format!("{price} GOLD") }, off: next.round || save.gold < price, ..row("A ROUND FOR EVERYBODY") });
+                v.detail = match three.get(open.at).map(|d| doors::door(*d)) {
+                    Some(d) => {
+                        let mut out = vec![(d.name.into(), Tone::Gold), (d.about.into(), Tone::Plain), (String::new(), Tone::Plain), (format!("{:.0}% OF THE USUAL GOLD", d.gold * 100.0), Tone::Good)];
+                        if let Some(luck) = d.find {
+                            out.push((if luck >= 5 { "SOMETHING VERY GOOD FOR EACH OF YOU" } else { "SOMETHING GOOD FOR EACH OF YOU" }.into(), Tone::Good));
+                        }
+                        if d.tonics > 0 {
+                            out.push(("A TONIC FOR EACH OF YOU".into(), Tone::Good));
+                        }
+                        out.extend(d.asks().map(|a| (a, Tone::Bad)));
+                        out
+                    }
+                    None if open.at == HELD_OPEN => vec![("PUT GOLD ON IT".into(), Tone::Gold), ("IF NOBODY GOES DOWN BEHIND THE DOOR, IT COMES BACK DOUBLED. IF ANYBODY DOES, IT IS GONE.".into(), Tone::Plain), ("EACH OF YOU CAN WAGER THEIR OWN.".into(), Tone::Dim)],
+                    None => vec![("EVERYBODY DRINKS".into(), Tone::Gold), ("ALL OF YOU ARE WHOLE AGAIN NOW, AND HIT A SEVENTH HARDER UNTIL THE NEXT STAIR.".into(), Tone::Plain), ("ONE OF YOU PAYS FOR ALL.".into(), Tone::Dim)],
+                };
+                v.hint = if open.at < HELD_OPEN { "(A) GO THROUGH   (B) NOT YET" } else if open.at == HELD_OPEN { "(A) MORE   (B) NOT YET" } else { "(A) PAY   (B) NOT YET" }.into();
+            }
             Page::Nights => {
                 v.title = "HOW HARD?".into();
                 let now = usize::from(self.night_of_vigil());
@@ -1055,16 +1135,125 @@ impl Game {
             }
         }
         v.at = v.at.min(v.rows.len().max(v.nodes.len()).saturating_sub(1));
+        if v.aside {
+            v.hint = "(LB)(RB) TURN THE PAGE   (A) GO IN   (B) CLOSE".into();
+        }
         Some(v)
+    }
+
+    /// What is said beside a line of the list at the side: what is new, and what there is to do.
+    fn beside_section(&self, (_, tab, branch): &Section) -> String {
+        let save = &self.save;
+        let some = |n: usize| if n > 0 { n.to_string() } else { String::new() };
+        match tab {
+            Tab::Arms | Tab::Worn | Tab::Charms if self.cards(*tab).iter().any(|id| save.thing(*id).is_some_and(|t| t.fresh)) => "NEW".into(),
+            Tab::Skills => some(save.skills[branch * PER_BRANCH..(branch + 1) * PER_BRANCH].iter().map(|n| usize::from(*n)).sum()),
+            Tab::Spells => some(save.spells.len()),
+            Tab::Gifts => some(save.boons.len()),
+            _ => String::new(),
+        }
+    }
+
+    /// The first skill of a branch that could be learned now; or its root.
+    fn next_to_learn(&self, branch: usize) -> usize {
+        let all = branch * PER_BRANCH..(branch + 1) * PER_BRANCH;
+        all.clone().find(|i| skills::open(&self.save.skills, *i) && self.save.skills[*i] < SKILLS[*i].ranks).unwrap_or(all.start)
+    }
+
+    /// Opens the book where it was last open.
+    pub fn open_book(&mut self) {
+        let part = self.mark.part.min(BOOK.len() - 1);
+        self.open_part(part);
+    }
+
+    /// Opens a part of the book, where that was last open.
+    fn open_part(&mut self, part: usize) {
+        let usual = if part == 1 { self.save.calling().branch as usize } else { 0 };
+        self.open_section(part, self.mark.of[part].unwrap_or(usual));
+    }
+
+    fn open_section(&mut self, part: usize, section: usize) {
+        let section = section.min(BOOK[part].1.len() - 1);
+        self.mark.part = part;
+        self.mark.of[part] = Some(section);
+        let (_, tab, branch) = BOOK[part].1[section];
+        self.open(Page::Book(tab));
+        if tab == Tab::Skills {
+            let at = self.next_to_learn(branch);
+            if let Some(open) = self.pages.last_mut() {
+                open.at = at;
+            }
+        }
+    }
+
+    /// Goes about the list at the side of the book, or from it into the page and back. True if
+    /// there was no more to what was pressed than that.
+    fn about_the_book(&mut self, tab: Tab, view: &View, input: &MenuInput) -> bool {
+        let Some(open) = self.pages.last_mut() else { return false };
+        let (part, section) = (view.tab, view.section);
+        let to = if input.tab != 0 {
+            Some(((part as i32 + input.tab).rem_euclid(BOOK.len() as i32) as usize, None))
+        } else if let Some(to) = input.section {
+            Some((part, Some(to)))
+        } else if let Some((0, y)) = input.step.filter(|_| open.focus == Focus::Aside) {
+            Some((part, Some(roam(section, BOOK[part].1.len(), 1, (0, y)))))
+        } else {
+            None
+        };
+        if let Some((part, section)) = to {
+            self.pages.pop();
+            match section {
+                Some(section) => self.open_section(part, section),
+                None => self.open_part(part),
+            }
+            self.sound(Snd::Move);
+            return true;
+        }
+        let some = view.rows.len().max(view.nodes.len()) > 0;
+        if open.focus != Focus::Aside {
+            // Off the left edge is the list again.
+            let left = input.step.is_some_and(|s| s.0 < 0) && match view.shape {
+                Shape::Grid(columns) => view.at.is_multiple_of(columns),
+                Shape::Tree => climb(view.at, &view.nodes, (-1, 0)) == view.at,
+                Shape::Doll => nearest(view.at, super::doll::PLACES.iter().map(|p| p.1), (-1, 0)) == view.at,
+                _ => true,
+            };
+            if left || input.back && open.focus == Focus::Inside {
+                open.focus = Focus::Aside;
+                open.turn = 0;
+                self.sound(if left { Snd::Move } else { Snd::Back });
+                return true;
+            }
+            if input.step.is_some() || input.accept {
+                open.focus = Focus::Inside;
+            }
+            return false;
+        }
+        if some && input.point.is_some() {
+            open.focus = Focus::Pointed;
+            return false;
+        }
+        if input.accept || input.step.is_some_and(|s| s.0 > 0) {
+            if some && tab != Tab::Map {
+                open.focus = Focus::Inside;
+                self.sound(Snd::Accept);
+            }
+            return true;
+        }
+        // Nothing of the page is chosen: nothing is done to it.
+        input.alt || input.drop || input.step.is_some()
     }
 
     fn view_book(&self, tab: Tab, open: &Open, v: &mut View) {
         let save = &self.save;
-        v.tabs = Tab::ALL.iter().map(|t| t.name()).collect();
-        v.tab = tab as usize;
-        v.parts = PARTS.iter().map(|(name, tabs)| (*name, tabs[0] as usize..tabs[tabs.len() - 1] as usize + 1)).collect();
+        let (part, section) = section_of(tab, open.at);
+        v.tabs = BOOK.iter().map(|p| p.0).collect();
+        v.tab = part;
+        v.column = BOOK[part].1.iter().map(|s| (s.0.to_string(), self.beside_section(s))).collect();
+        v.section = section;
+        v.aside = open.focus == Focus::Aside;
         v.title = tab.name().into();
-        v.hint = "(LB)(RB) TURN THE PAGE   (B) CLOSE".into();
+        v.hint = "(B) BACK".into();
         match tab {
             Tab::You => self.view_you(open.at, v),
             Tab::Gifts => self.view_gifts(open.at, v),
@@ -1078,7 +1267,7 @@ impl Game {
                 if tab == Tab::Arms {
                     v.text = format!("{}   {}", self.set_name(0), self.set_name(1));
                 }
-                v.hint = format!("(A) {}   (X) KEEP   (Y) DROP   (LB)(RB) TURN", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
+                v.hint = format!("(A) {}   (X) KEEP   (Y) DROP   (B) BACK", if tab == Tab::Arms { "CHOOSE A HAND" } else { "PUT ON OR OFF" });
             }
             Tab::Supplies => {
                 v.shape = Shape::Grid(4);
@@ -1086,7 +1275,7 @@ impl Game {
                 let u = Use::ALL[open.at.min(Use::ALL.len() - 1)];
                 v.detail = vec![(u.facts().0.into(), Tone::Gold), (u.facts().1.into(), Tone::Plain), (format!("{} OF {}", save.count(u), u.facts().3), Tone::Dim)];
                 v.text = format!("{} GOLD", save.gold);
-                v.hint = "(A) KEEP IT READY   (X) USE IT NOW   (Y) DROP ONE   (LB)(RB) TURN".into();
+                v.hint = "(A) KEEP IT READY   (X) USE IT NOW   (Y) DROP ONE   (B) BACK".into();
             }
             Tab::Spells => {
                 v.shape = Shape::Grid(6);
@@ -1096,7 +1285,7 @@ impl Game {
                 v.detail.extend([(String::new(), Tone::Plain), (format!("YOUR ART: {}", art.name), Tone::Gold), (art.about.into(), Tone::Plain)]);
                 v.detail.extend(art.works.iter().map(|w| (work_says(*w, self.art_might()), Tone::Good)));
                 v.text = format!("{} OF {SPELLS_READY} READY", save.ready.len());
-                v.hint = "(A) READY IT, OR PUT IT AWAY   (LB)(RB) TURN THE PAGE".into();
+                v.hint = "(A) READY IT, OR PUT IT AWAY   (B) BACK".into();
             }
             Tab::Skills => {
                 v.shape = Shape::Tree;
@@ -1104,16 +1293,14 @@ impl Game {
                 v.text = format!("{} TO SPEND", save.points);
                 let i = open.at.min(SKILLS.len() - 1);
                 let (s, rank) = (&SKILLS[i], save.skills[i]);
-                v.detail = vec![(s.name.into(), Tone::Gold), (format!("{}   {rank} OF {}", s.branch.name(), s.ranks), Tone::Dim)];
+                let state = if rank > 0 { ("YOURS", Tone::Good) } else if v.nodes[i].barred { ("SHUT FOR GOOD", Tone::Bad) } else if !v.nodes[i].open { ("LEARN ONE BELOW IT FIRST", Tone::Dim) } else if save.points > 0 { ("YOURS FOR A POINT", Tone::Good) } else { ("ONE LEVEL AWAY", Tone::Dim) };
+                v.detail = vec![(s.name.into(), Tone::Gold), (state.0.into(), state.1), (String::new(), Tone::Plain)];
                 v.detail.extend(s.perks.iter().map(|(p, n)| (p.text(*n), if *n < 0 { Tone::Bad } else { Tone::Good })));
-                if s.ranks > 1 {
-                    v.detail.push(("FOR EACH RANK".into(), Tone::Dim));
-                }
-                v.detail.push((s.about.into(), Tone::Plain));
+                v.detail.push((s.about.into(), Tone::Dim));
                 if let Some(other) = s.bars {
                     v.detail.push((format!("TAKING IT SHUTS {}", SKILLS[skills::first(s.branch) + usize::from(other)].name), Tone::Bad));
                 }
-                v.hint = "(A) LEARN   (X) UNLEARN ALL   (LB)(RB) TURN THE PAGE".into();
+                v.hint = "(A) LEARN   (X) UNLEARN ALL   (B) BACK".into();
                 if open.turn > 0 {
                     v.text = format!("(X) AGAIN: UNLEARN EVERYTHING FOR {} GOLD", self.unlearn_price());
                 }
@@ -1265,11 +1452,14 @@ impl Game {
             self.keep_row();
         }
         let Some(view) = self.view() else { return };
+        if let Page::Book(tab) = page && self.about_the_book(tab, &view, input) {
+            return;
+        }
         let len = view.rows.len().max(view.nodes.len());
         let mut at = view.at;
         if let Some(step) = input.step {
             let to = match view.shape {
-                Shape::Tree => nearest(at, view.nodes.iter().map(|n| n.at), step),
+                Shape::Tree => climb(at, &view.nodes, step),
                 Shape::Doll => nearest(at, super::doll::PLACES.iter().map(|p| p.1), step),
                 Shape::Offer => roam(at, len, 1, (0, step.0 + step.1)),
                 Shape::Grid(columns) => roam(at, len, columns, step),
@@ -1297,14 +1487,6 @@ impl Game {
             (open.at, open.on) = (at, on);
         }
         let tab = if let Page::Book(tab) = page { Some(tab) } else { None };
-        if let Some(tab) = tab.filter(|_| input.tab != 0) {
-            let next = Tab::ALL[(tab as i32 + input.tab).rem_euclid(Tab::ALL.len() as i32) as usize];
-            self.pages.pop();
-            self.open(Page::Book(next));
-            self.tab = next;
-            self.sound(Snd::Move);
-            return;
-        }
         if let Page::Mirror(part) = page && !input.back {
             let open = self.pages.last_mut().expect("a page is up");
             if input.tab != 0 {
@@ -1357,7 +1539,7 @@ impl Game {
     pub(super) fn choose_on(&mut self, page: Page, at: usize, alt: bool) {
         if self.away && !alt {
             let asks = match &page {
-                Page::Rope | Page::Event { .. } | Page::Riddle { .. } | Page::Free(_) | Page::Sleep => true,
+                Page::Rope | Page::Doors { .. } | Page::Event { .. } | Page::Riddle { .. } | Page::Free(_) | Page::Sleep => true,
                 Page::Talk(who) => matches!(self.talk_rows(*who).get(at), Some((_, TalkPick::Quest(_)))),
                 _ => false,
             };
@@ -1366,7 +1548,8 @@ impl Game {
                     if let Some((_, TalkPick::Quest(q))) = self.talk_rows(*who).get(at) {
                         self.told(q.facts().ask.into());
                     }
-                } else {
+                } else if !matches!(page, Page::Doors { .. } if at >= HELD_OPEN) {
+                    // (One goes on standing before the doors when it was only a wager.)
                     self.pages.pop();
                 }
                 self.sound(Snd::Accept);
@@ -1530,7 +1713,7 @@ impl Game {
                     Pause::On => {
                         self.pages.pop();
                     }
-                    Pause::Pack => self.open(Page::Book(self.tab)),
+                    Pause::Pack => self.open_book(),
                     Pause::Friends => self.open(Page::Party),
                     Pause::Climb => {
                         self.pages.clear();
@@ -1614,6 +1797,14 @@ impl Game {
                     }
                 }
             }
+            Page::Doors { from, three } if !alt => match three.get(at) {
+                Some(door) => {
+                    self.pages.pop();
+                    self.go_through(from, *door);
+                }
+                None if at == HELD_OPEN => self.wager_more(),
+                None => self.buy_round(),
+            },
             Page::Nights if !alt => {
                 self.pages.pop();
                 self.choose_night(at);
@@ -1970,6 +2161,13 @@ impl Game {
                 if self.save.learn_skill(at) {
                     self.tally();
                     self.sound(Snd::Learn);
+                    let s = &SKILLS[at.min(SKILLS.len() - 1)];
+                    self.fx.push(Fx::Rumble(0.5, 0.9, 0.3));
+                    self.fx.push(Fx::Learned(at));
+                    self.fx.push(Fx::Banner(s.name.into(), s.perks.first().map_or(String::new(), |(p, n)| p.text(*n))));
+                    if s.perks.iter().any(|(p, _)| *p == Perk::Company) {
+                        self.meet_company();
+                    }
                 } else {
                     self.sound(Snd::Deny);
                 }
@@ -1984,6 +2182,9 @@ impl Game {
 
     /// The step of the story being followed, for the corner of the view.
     pub fn follows(&self) -> Option<String> {
+        if self.vigil.is_none() && let Some(line) = self.way_says() {
+            return Some(line);
+        }
         if self.vigil.is_some() {
             return self.vigil_says();
         }
@@ -2625,7 +2826,7 @@ impl Front {
     }
 }
 
-const _: () = assert!(PER_BRANCH == 14);
+const _: () = assert!(PER_BRANCH == 8);
 
 #[cfg(test)]
 mod tests {

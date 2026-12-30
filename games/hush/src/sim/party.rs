@@ -8,7 +8,7 @@ use super::{
     game::{Friend, Fx, Game, Input, STEP, Snd},
     hero::{Body, Do},
     map::{Floor, ahead},
-    menu::{Goods, Open, Page, Tab, Then},
+    menu::{Goods, Open, Page, Then},
     save::Save,
 };
 use crate::data::{perks::{Perk, Sum}, story::Who};
@@ -37,7 +37,7 @@ pub struct Soul {
     pub input: Input,
     pub pages: Vec<Open>,
     pub shelves: Vec<(Who, Vec<Goods>)>,
-    pub tab: Tab,
+    pub mark: super::menu::Bookmark,
     pub hitstop: f32,
     pub friend: Option<Friend>,
     pub down: Option<Down>,
@@ -54,7 +54,7 @@ pub struct Soul {
 impl Soul {
     pub(super) fn stranger(id: u8, save: Save, sum: Sum, at: Vec2) -> Self {
         Self {
-            id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), tab: Tab::You, hitstop: 0.0, friend: None, down: None,
+            id, body: Body::new(&save, &sum, at, 0.0), sum, save, input: Input::default(), pages: Vec::new(), shelves: Vec::new(), mark: Default::default(), hitstop: 0.0, friend: None, down: None,
             fx: Vec::new(), shared: 0, leave: None, settings: false, far: false, flow: Vec::new(), flow_from: IVec2::MIN,
         }
     }
@@ -93,7 +93,7 @@ impl Fx {
         match self {
             Fx::Sound(_, at) => at.is_some(),
             Fx::Harm { .. } | Fx::Chips { .. } | Fx::Wave { .. } | Fx::Ping { .. } | Fx::Enter | Fx::Changed | Fx::Saved => true,
-            Fx::Swing(..) | Fx::Shake(_) | Fx::Knock(_) | Fx::Rumble(..) | Fx::Bleed(_) | Fx::Banner(..) | Fx::Cry(_) | Fx::Note(_) => false,
+            Fx::Swing(..) | Fx::Shake(_) | Fx::Knock(_) | Fx::Rumble(..) | Fx::Bleed(_) | Fx::Banner(..) | Fx::Cry(_) | Fx::Note(_) | Fx::Learned(_) => false,
         }
     }
 }
@@ -166,7 +166,7 @@ impl Game {
         std::mem::swap(&mut self.body, &mut o.body);
         std::mem::swap(&mut self.pages, &mut o.pages);
         std::mem::swap(&mut self.shelves, &mut o.shelves);
-        std::mem::swap(&mut self.tab, &mut o.tab);
+        std::mem::swap(&mut self.mark, &mut o.mark);
         std::mem::swap(&mut self.hitstop, &mut o.hitstop);
         std::mem::swap(&mut self.friend, &mut o.friend);
         std::mem::swap(&mut self.down, &mut o.down);
@@ -324,6 +324,9 @@ impl Game {
         self.omen_step(world);
         self.riddle_step();
         self.vigil_step(world);
+        self.company_step(world);
+        self.way_step(world);
+        self.glory_step(world);
         self.everyone(|g| {
             if g.body.life <= 0.0 && g.down.is_none() && !g.far {
                 g.go_down();
@@ -444,9 +447,18 @@ impl Game {
     fn lifting(&mut self, input: &Input) {
         let Some((id, _)) = self.fallen_near().filter(|_| input.act_held && matches!(self.body.now, Do::Stand)) else { return };
         let quick = self.sum.has(Perk::Shoulder);
-        if let Some(Down { lift, .. }) = self.others.iter_mut().find(|o| o.id == id).and_then(|o| o.down.as_mut()) {
+        let mut rises = None;
+        if let Some((at, Down { lift, .. })) = self.others.iter_mut().find(|o| o.id == id).and_then(|o| Some((o.body.at, o.down.as_mut()?))) {
+            let was = *lift;
             // The half is what slips away meanwhile.
             *lift += STEP * if quick { 2.5 } else { 1.5 };
+            if was < LIFT && *lift >= LIFT {
+                self.credit_lift(self.me);
+                rises = Some(at);
+            }
+        }
+        if let Some(at) = rises {
+            self.uprising(at);
         }
     }
 

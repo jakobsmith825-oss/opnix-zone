@@ -134,11 +134,11 @@ fn waves(level: u16) -> u16 {
 }
 
 /// How many foes there are on a level, all its waves together.
-fn foes(level: u16, others: usize, night: u8) -> usize {
+fn foes(level: u16, others: usize, night: u8, door: &super::doors::Way) -> usize {
     let alone = (FOES + FOES_A_LEVEL * f32::from(level)).min(MOST_FOES);
     // A guardian's level is about the guardian.
     let share = if level.is_multiple_of(regions::VIGIL_LORDS) { 0.4 } else { 1.0 };
-    (alone * vows::night(night).many * share * (1.0 + FOES_A_FRIEND * others as f32)).round() as usize
+    (alone * vows::night(night).many * door.many() * share * (1.0 + FOES_A_FRIEND * others as f32)).round() as usize
 }
 
 /// How many of those come in that wave (from 1): each wave is larger than the one before it.
@@ -255,6 +255,7 @@ impl Game {
             g.keep_body();
             g.body.rose = None;
         });
+        self.take_way();
         self.floor = build::build(&self.save, number);
         self.settle();
         (self.night, self.quiet) = (Default::default(), 0);
@@ -300,8 +301,12 @@ impl Game {
     fn begin_level(&mut self, level: u16) {
         let lords = regions::is_lords(self.floor.number);
         let night = vows::night(self.night_of_vigil());
+        let door = &self.ways.now;
+        let (many, more_greats, odd) = (foes(level, self.others.len(), self.night_of_vigil(), door), door.greats(), door.strange());
+        self.time_way(many);
         let strange = (!lords && level >= STRANGE_FROM && self.rng.chance(night.strange)).then(|| [Strange::Blackout, Strange::RedHour, Strange::Toll][self.rng.below(3)]);
-        let greats = if lords || level < GREAT_FROM { 0 } else { usize::from(1 + (level - GREAT_FROM) / A_GREAT_EVERY) + night.greats + self.others.len() / 2 };
+        let strange = odd.or(strange);
+        let greats = more_greats + if lords || level < GREAT_FROM { 0 } else { usize::from(1 + (level - GREAT_FROM) / A_GREAT_EVERY) + night.greats + self.others.len() / 2 };
         let Some(vigil) = &mut self.vigil else { return };
         (vigil.watch.waves, vigil.wait, vigil.since, vigil.strange, vigil.greats) = (waves(level), FIRST, 0.0, strange, greats);
         let place = REGIONS[self.floor.region].name;
@@ -397,7 +402,7 @@ impl Game {
         }
         let (wave, waves) = (vigil.watch.wave, vigil.watch.waves);
         if wave < waves {
-            let few = (in_wave(foes(level, self.others.len(), vigil.watch.night), wave.max(1), waves) as f32 * FEW_LEFT) as usize;
+            let few = (in_wave(foes(level, self.others.len(), vigil.watch.night, &self.ways.now), wave.max(1), waves) as f32 * FEW_LEFT) as usize;
             if wave == 0 && vigil.wait <= 0.0 || wave > 0 && (standing <= few || vigil.since > TOO_LONG) {
                 self.next_wave(level);
             }
@@ -421,7 +426,7 @@ impl Game {
         (vigil.wait, vigil.since) = (if vigil.watch.wave == 1 { 0.0 } else { BREATHER }, 0.0);
         let (wave, waves) = (vigil.watch.wave, vigil.watch.waves);
         let strange = if wave == waves.min(2) { vigil.strange.take() } else { None };
-        let many = in_wave(foes(level, self.others.len(), vigil.watch.night), wave, waves);
+        let many = in_wave(foes(level, self.others.len(), vigil.watch.night, &self.ways.now), wave, waves);
         let coming = (0..many).fold(Vec::new(), |mut all, _| {
             let kind = self.one_of_them(level, all.iter().any(|k: &Kind| k.can(Able::Mends)));
             all.push(kind);
@@ -513,7 +518,7 @@ impl Game {
         self.shots.retain(|s| !s.theirs);
         self.fields.retain(|f| !f.theirs);
         let here = self.level();
-        let gold = ((PAY + PAY_A_LEVEL * here) * vows::night(self.night_of_vigil()).pay) as u32;
+        let gold = ((PAY + PAY_A_LEVEL * here) * vows::night(self.night_of_vigil()).pay * self.ways.now.gold()) as u32;
         self.everyone(|g| {
             if g.down.is_some() {
                 g.get_up(GOT_UP_WITH);
@@ -526,6 +531,8 @@ impl Game {
         self.sound(Snd::Secret);
         self.fx.push(Fx::Rumble(0.4, 0.4, 0.3));
         self.banner(format!("LEVEL {level} IS QUIET"), format!("THE WAY DOWN IS OPEN. {gold} GOLD FOR EACH OF YOU."));
+        self.way_pays("");
+        self.tell_shares();
         self.teach(LESSON * super::save::needed_at(here));
         self.judge();
         self.fx.push(Fx::Saved);
@@ -592,7 +599,7 @@ impl Game {
             format!("LEVEL {level}. WAVE {} OF {}. {} LEFT.", w.wave, w.waves, w.left)
         } else {
             format!("LEVEL {level}. {} LEFT.", w.left)
-        })
+        } + &self.way_says().map_or(String::new(), |line| format!(" {line}")))
     }
 
     /// Where that is.
@@ -621,13 +628,13 @@ mod tests {
         // Like with like: guardians' levels are about the guardian.
         let plain: Vec<u16> = (1..400u16).filter(|l| !l.is_multiple_of(regions::VIGIL_LORDS)).collect();
         for w in plain.windows(2) {
-            assert!(foes(w[0], 0, 1) <= foes(w[1], 0, 1) && waves(w[0]) <= waves(w[1]));
+            assert!(foes(w[0], 0, 1, &Default::default()) <= foes(w[1], 0, 1, &Default::default()) && waves(w[0]) <= waves(w[1]));
         }
         for level in 1..400 {
             let at = |l| regions::level(regions::vigil_floor(l));
             assert!(at(level + 1) > at(level), "{level}");
             assert!(regions::depth(regions::vigil_floor(level + 1)) >= regions::depth(regions::vigil_floor(level)));
-            assert!(foes(level, 3, 1) > foes(level, 0, 1) && foes(level, 0, 3) > foes(level, 0, 0));
+            assert!(foes(level, 3, 1, &Default::default()) > foes(level, 0, 1, &Default::default()) && foes(level, 0, 3, &Default::default()) > foes(level, 0, 0, &Default::default()));
         }
     }
 
@@ -635,7 +642,7 @@ mod tests {
     fn the_waves_of_a_level_come_to_all_of_it() {
         for level in 1..60 {
             for others in 0..4 {
-                let (all, waves) = (foes(level, others, 1), waves(level));
+                let (all, waves) = (foes(level, others, 1, &Default::default()), waves(level));
                 let each: Vec<usize> = (1..=waves).map(|w| in_wave(all, w, waves)).collect();
                 assert_eq!(each.iter().sum::<usize>(), all, "{level}: {each:?}");
                 assert!(each.iter().all(|n| *n > 0));

@@ -117,6 +117,16 @@ impl Canvas {
         }
     }
 
+    /// Lays another sheet over this one, with its corner there.
+    pub fn lay(&mut self, other: &Canvas, (x, y): (i32, i32)) {
+        for j in 0..other.h {
+            for i in 0..other.w {
+                let at = ((j * other.w + i) * 4) as usize;
+                self.dot(x + i, y + j, [other.data[at], other.data[at + 1], other.data[at + 2], other.data[at + 3]]);
+            }
+        }
+    }
+
     pub fn frame(&mut self, x: i32, y: i32, w: i32, h: i32, ink: Ink) {
         self.rect(x, y, w, 1, ink);
         self.rect(x, y + h - 1, w, 1, ink);

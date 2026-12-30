@@ -319,9 +319,12 @@ fn to_page(d: &Devices, o: &Options, sheet: &screen::Sheet, letters: Option<Dire
         if moved || pressed {
             m.point = on;
         }
-        m.click = pressed && (on.is_some() || sheet.spots.is_empty());
+        m.click = pressed && (on.is_some() || sheet.spots.is_empty() && sheet.columns.is_empty());
         if pressed && let Some((_, i)) = sheet.tabs.iter().find(|(r, _)| inside(r)) {
             m.tab = *i as i32 + 1 - tab as i32;
+        }
+        if pressed && let Some((_, i)) = sheet.columns.iter().find(|(r, _)| inside(r)) {
+            m.section = Some(*i);
         }
     }
     m
@@ -452,9 +455,9 @@ fn step(time: Res<Time>, d: Res<Devices>, mut o: ResMut<Options>, sheet: Res<scr
         return;
     }
     if play.panel.open {
-        let m = to_page(&d, &o, &sheet, letters, cursor, moved, play.panel.tab + 1);
+        let m = to_page(&d, &o, &sheet, letters, cursor, moved, 1);
         let waited = play.panel.is_waiting();
-        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point };
+        let said = Said { step: m.step, accept: m.accept || m.click, back: m.back || m.close, tab: m.tab, point: m.point, section: m.section };
         // Only what is changed is a change.
         if play.panel.step(said, o.bypass_change_detection(), &d) {
             o.set_changed();

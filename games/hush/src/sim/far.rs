@@ -176,6 +176,8 @@ pub enum Want {
     Crawl(f32),
     /// A spell of theirs heals whoever is near them.
     Share(f32),
+    /// An art of theirs brings those near them nearer to one of their own.
+    Duet,
     /// An art of theirs gets those up who are down within so many metres.
     Raise(f32),
     /// And this one has everything within so many metres after them, for so many seconds.
@@ -262,6 +264,10 @@ pub enum Happen {
     Kept(Option<u16>),
     /// How the vigil goes.
     Vigil(super::vigil::Watch),
+    /// The doors: which they went through, how that goes, and what is settled about the next.
+    Ways(super::doors::Ways),
+    /// The streak went on, was cut short, or is over.
+    Glory(super::glory::Glory),
     /// The vigil begins anew, and they with it.
     Fresh(Box<Save>),
     /// They have agreed: these things and this much gold are no longer theirs.
@@ -550,6 +556,10 @@ pub struct Hosting {
     trades: Vec<super::trade::Trade>,
     left: usize,
     watch: super::vigil::Watch,
+    ways: super::doors::Ways,
+    glory: super::glory::Glory,
+    /// Seconds since that was told.
+    glory_age: f32,
 }
 
 impl Hosting {
@@ -592,6 +602,8 @@ impl Hosting {
         if let Some(vigil) = &game.vigil {
             self.seats[n].out.push(Happen::Vigil(vigil.watch.clone()));
         }
+        self.seats[n].out.push(Happen::Ways(game.ways.clone()));
+        self.seats[n].out.push(Happen::Glory(game.glory));
         if game.call.is_some() {
             self.seats[n].out.push(Happen::Call(game.call.clone()));
         }
@@ -755,6 +767,7 @@ impl Hosting {
                     game.with(id, |g| g.heal_near(share.clamp(0.0, 0.5)));
                 }
             }
+            Want::Duet => game.with(id, Game::duet),
             Want::Raise(reach) => {
                 if reach.is_finite() {
                     game.with(id, |g| g.raise_near(reach.clamp(0.0, 20.0)));
@@ -936,6 +949,18 @@ impl Hosting {
             }
         } else {
             self.tell_floor(game);
+        }
+        if self.ways != game.ways {
+            self.ways.clone_from(&game.ways);
+            self.tell_all(&Happen::Ways(self.ways.clone()));
+        }
+        // Theirs runs down by itself, as this does.
+        let expected = self.glory.left - self.glory_age;
+        if self.glory.streak != game.glory.streak || (game.glory.left - expected).abs() > 0.5 {
+            (self.glory, self.glory_age) = (game.glory, 0.0);
+            self.tell_all(&Happen::Glory(self.glory));
+        } else {
+            self.glory_age += game.flowing;
         }
         if let Some(watch) = game.vigil.as_ref().map(|v| &v.watch).filter(|w| **w != self.watch) {
             self.watch.clone_from(watch);
@@ -1312,6 +1337,7 @@ impl Guest {
         }
         game.crawl -= STEP;
         game.time += STEP;
+        game.glory_step(on);
         let lands = self.show(game, on);
         // From here on, what changes about a foe was done by this delver.
         let before: Vec<Before> = game.foes.iter().map(|f| Before { id: f.id, life: f.life, stance: f.stance, burn: f.burn, chill: f.chill, bleed: f.bleed, toll: f.toll, slow: f.slow, shove: f.shove, loot: f.loot, cracked: f.cracked, fence: f.fence, awake: f.awake(), state: f.state }).collect();
@@ -1597,6 +1623,8 @@ impl Guest {
                     vigil.watch = watch;
                 }
             }
+            Happen::Ways(ways) => game.ways = ways,
+            Happen::Glory(glory) => game.glory = glory,
             Happen::Fresh(save) => {
                 game.save = *save;
                 game.drops.clear();

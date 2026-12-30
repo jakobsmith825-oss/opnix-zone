@@ -6,6 +6,7 @@ pub mod boons;
 pub mod charms;
 pub mod deeds;
 pub mod depths;
+pub mod doors;
 pub mod events;
 pub mod foes;
 pub mod gear;

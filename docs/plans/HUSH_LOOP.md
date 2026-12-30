@@ -56,4 +56,6 @@ better. This page is the whiteboard: what is wrong, what the loop should be, and
 | The endless vigil, waves, camps | `sim/vigil.rs`, `sim/build/arena.rs` |
 | How hard, goals and what they win | `data/vows.rs` |
 | Streaks, joint blows, honours | `sim/glory.rs` |
+| What a door does, wagers, rounds | `sim/doors.rs` |
+| Skills that are moves | `data/skills.rs`, `sim/tricks.rs` |
 | The three doors, wagers | `data/doors.rs`, `sim/vigil.rs` |

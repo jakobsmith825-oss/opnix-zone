@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Raise it when an old file can no longer be read.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
+/// Until this one there was another tree of skills.
+const NEW_TREE: u32 = 6;
 pub const SLOTS: usize = 3;
 /// How many things fit in the pack.
 pub const PACK: usize = 60;
@@ -627,6 +629,11 @@ impl Save {
             save.off = [save.worn[0].take(); 2];
         }
         save.uses.resize(Use::ALL.len(), 0);
+        if version < NEW_TREE {
+            // What was learned is there to be spent again.
+            save.points += save.skills.iter().map(|n| u32::from(*n)).sum::<u32>();
+            save.skills.clear();
+        }
         save.skills.resize(SKILLS.len(), 0);
         // One thing nobody has heard of is no reason to lose the rest.
         save.pack.retain(is_known);
@@ -658,7 +665,7 @@ fn is_known(t: &Thing) -> bool {
 
 /// How many lessons somebody of a level needs for the next.
 pub fn needed_at(level: f32) -> f32 {
-    320.0 + 80.0 * (level - 1.0)
+    480.0 + 120.0 * (level - 1.0)
 }
 
 /// What a plain hit does to a foe, and all the life one has, at a level: what foes are
@@ -707,7 +714,11 @@ mod tests {
         let mut old = 2u32.to_le_bytes().to_vec();
         old.extend(&now[..now.len() - since]);
         std::fs::write(Save::path(&dir, 0), old).unwrap();
-        assert_eq!(Save::read(&dir, 0).as_ref(), Some(&save));
+        // What they had learned of the old tree is theirs to spend again.
+        let mut back = save.clone();
+        back.points += back.skills.iter().map(|n| u32::from(*n)).sum::<u32>();
+        back.skills.fill(0);
+        assert_eq!(Save::read(&dir, 0).as_ref(), Some(&back));
         assert!(!save.looks.made);
         save.looks = crate::data::looks::Looks::of_seat(2);
         save.write(&dir, 0).unwrap();
