@@ -226,6 +226,11 @@ fn colored(text: &str, size: f32) -> LayoutJob {
 fn high(size: f32) -> f32 {
     (size * HIGH).round()
 }
+/// How high it becomes on a screen with so many dots a point: rows end at whole dots, and what is
+/// drawn beside them must end there too, or it is a line off after a page.
+fn high_on(size: f32, dots: f32) -> f32 {
+    (high(size) * dots).round() / dots
+}
 
 /// What a function is given, one by one, from the line that says it: `hop(high: number, by: Node)`.
 fn arguments(line: &str) -> Option<(&str, Vec<&str>, &str)> {
@@ -260,7 +265,7 @@ fn places(all: &[(&String, Facts)], words: &str) -> Vec<(String, String, String,
     let mut out = Vec::new();
     for (script, facts) in all {
         out.push((script.to_string(), "script".to_string(), script.to_string(), 1));
-        out.extend(facts.functions.iter().map(|(f, args, _, line)| (format!("{f}({args})"), format!("{script}:{line}"), script.to_string(), *line)));
+        out.extend(facts.functions.iter().chain(&facts.helpers).map(|(f, args, _, line)| (format!("{f}({args})"), format!("{script}:{line}"), script.to_string(), *line)));
     }
     let worth = |name: &str, home: &str| {
         let n = name.to_lowercase();
@@ -402,7 +407,7 @@ impl Desk {
         let r = self.code.read.as_ref()?;
         let of = |f: &Facts, script: &str| {
             let own = |line: String, about: &str| (line, if script == r.name { about.to_string() } else { format!("{about}\nIn {script}.").trim().to_string() });
-            f.functions.iter().find(|f| f.0 == last).map(|(n, args, about, _)| own(format!("{n}({args})"), about)).or_else(|| f.exports.iter().find(|e| e.name == last).map(|e| own(format!("{}: {}", e.name, e.sort.word()), &e.about)))
+            f.functions.iter().chain(&f.helpers).find(|f| f.0 == last).map(|(n, args, about, _)| own(format!("{n}({args})"), about)).or_else(|| f.exports.iter().find(|e| e.name == last).map(|e| own(format!("{}: {}", e.name, e.sort.word()), &e.about)))
         };
         let dotted = word.len() > last.len();
         let library = || (!dotted && book::libraries().contains(&word)).then(|| {
@@ -539,7 +544,8 @@ impl Desk {
         egui::Panel::top("codebar").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let functions = self.code.read.as_ref().map(|r| r.facts.functions.clone()).unwrap_or_default();
+                let mut functions = self.code.read.as_ref().map(|r| [r.facts.functions.clone(), r.facts.helpers.clone()].concat()).unwrap_or_default();
+                functions.sort_by_key(|f| f.3);
                 theme::menu(ui, Icon::Shelf(Shelf::Scripts), "FUNCTIONS", |ui| {
                     if functions.is_empty() {
                         ui.label(theme::dim("There is none yet."));
@@ -983,7 +989,7 @@ impl Desk {
     /// The sheet one writes on, and all that is drawn around the words.
     fn sheet_of_code(&mut self, ui: &mut egui::Ui, id: egui::Id, name: &str, words: &mut String) {
         let size = self.code.size;
-        let tall = high(size);
+        let tall = high_on(size, ui.pixels_per_point());
         // What is offered takes these keys before the text sees them.
         let mut take = None;
         if !self.code.offers.is_empty() && ui.ctx().memory(|m| m.has_focus(id)) {
@@ -1616,6 +1622,19 @@ mod tests {
         assert_eq!(at(21.0, 45.0), (8, Some(8)));
         assert_eq!(at(0.0, 45.0).0, 5);
         assert_eq!(at(300.0, 900.0), (text.len(), None));
+    }
+
+    #[test]
+    fn lines_are_as_high_as_the_words_in_them() {
+        for dots in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let mut fonts = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+            fonts.begin_pass(egui::epaint::text::TextOptions::default());
+            for size in [SMALL, 13.0, 14.5, LARGE] {
+                let sheet = fonts.with_pixels_per_point(dots).layout_job(colored(&"x = 1\n".repeat(200), size));
+                let end = sheet.rows[200].pos.y;
+                assert!((end - 200.0 * high_on(size, dots)).abs() < 0.5, "{size} at {dots}: {end}");
+            }
+        }
     }
 
     #[test]

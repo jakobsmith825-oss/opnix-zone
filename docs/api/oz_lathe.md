@@ -1452,6 +1452,8 @@ pub struct Facts {
     pub signals: Vec<(String, String, String)>,
     /// Its functions: name, arguments, the `---` lines above. And the line it is on.
     pub functions: Vec<(String, String, String, usize)>,
+    /// The same of its `local` functions, which nobody else can call.
+    pub helpers: Vec<(String, String, String, usize)>,
 }
 ```
 

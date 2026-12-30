@@ -1214,6 +1214,8 @@ pub struct Facts {
     pub signals: Vec<(String, String, String)>,
     /// Its functions: name, arguments, the `---` lines above. And the line it is on.
     pub functions: Vec<(String, String, String, usize)>,
+    /// The same of its `local` functions, which nobody else can call.
+    pub helpers: Vec<(String, String, String, usize)>,
 }
 
 /// Reads them.
@@ -1227,7 +1229,7 @@ pub fn facts(text: &str) -> Facts {
             above.push(words.trim());
             continue;
         }
-        if top && !above.is_empty() && !t.starts_with("function") {
+        if top && !above.is_empty() && !t.starts_with("function") && !t.starts_with("local function") {
             out.about = above.join("\n");
             above.clear();
         }
@@ -1248,10 +1250,11 @@ pub fn facts(text: &str) -> Facts {
             if let Some(name) = args.first().and_then(|a| quoted(a)) {
                 out.signals.push((name, args.iter().skip(2).filter_map(|a| quoted(a)).collect::<Vec<_>>().join(", "), args.get(1).and_then(|a| quoted(a)).unwrap_or_default()));
             }
-        } else if let Some(rest) = line.strip_prefix("function ")
+        } else if let Some(rest) = line.strip_prefix("local ").unwrap_or(line).strip_prefix("function ")
             && let Some((name, rest)) = rest.split_once('(')
         {
-            out.functions.push((name.trim().into(), rest.split(')').next().unwrap_or("").trim().into(), above.join("\n"), n + 1));
+            let list = if line.starts_with("local ") { &mut out.helpers } else { &mut out.functions };
+            list.push((name.trim().into(), rest.split(')').next().unwrap_or("").trim().into(), above.join("\n"), n + 1));
         }
         if !t.is_empty() {
             above.clear();

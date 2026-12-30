@@ -407,6 +407,8 @@ fn a_script_says_what_it_is() {
     assert_eq!(f.exports.iter().map(|e| (e.name.as_str(), e.usual.clone())).collect::<Vec<_>>(), vec![("speed", Value::Number(5.0)), ("tint", oz_lathe::value::color("red").unwrap().into()), ("drops", "coin".into())]);
     assert_eq!(f.signals[0].0, "bitten");
     assert_eq!((f.functions[0].0.as_str(), f.functions[0].2.as_str(), f.functions[0].3), ("hurt", "Takes some health.", 10));
+    let f = facts("local function aim(at)\nend\nfunction tick()\nend\n");
+    assert_eq!((f.functions.len(), f.helpers[0].0.as_str(), f.helpers[0].3), (1, "aim", 1));
 }
 
 #[test]
