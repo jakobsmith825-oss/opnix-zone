@@ -1,5 +1,6 @@
 //! What a game says about itself: name, buttons, levels and players.
 
+use super::parts::{self, Slide, Pick, Tip};
 use super::{Desk, inspector::{name_of, row}, theme};
 use bevy_egui::egui::{self, Key as K, RichText};
 use oz_input::{bind::{Bind, KEYS}, pad::{Family, button_named}};
@@ -18,7 +19,7 @@ pub struct Bench {
 const PADS: [&str; 12] = ["south", "east", "west", "north", "left_shoulder", "right_shoulder", "left_trigger", "right_trigger", "left_stick", "right_stick", "dpad_down", "dpad_left"];
 
 fn pad_name(id: &str) -> String {
-    button_named(id).map_or(id.replace('_', " ").to_uppercase(), |b| format!("{}  (PS: {})", Family::Xbox.label(b), Family::PlayStation.label(b)))
+    button_named(id).map_or(id.replace('_', " ").to_uppercase(), |b| format!("{}  (ps: {})", Family::Xbox.label(b), Family::PlayStation.label(b)))
 }
 
 /// How wide the page is at most, in points.
@@ -34,16 +35,16 @@ impl Desk {
                 ui.set_max_width(WIDEST);
                 ui.columns(2, |cols| {
                     cols[0].vertical(|ui| {
-                    theme::head(ui, "THE GAME");
+                    theme::head(ui, "The game");
                     row(ui, "name", "What it is called.", false, |ui| { ui.add(theme::line(&mut a.title, "").font(theme::heavy(15.0))); });
                     row(ui, "in one line", "Stands under its name.", false, |ui| { ui.add(theme::line(&mut a.tagline, "")); });
-                    row(ui, "color", "Of its menus.", false, |ui| { theme::color(ui, &mut a.accent); });
-                    row(ui, "most players", "How many can play together. 1 is alone.", false, |ui| { ui.add(egui::Slider::new(&mut a.most, 1..=8)); });
+                    row(ui, "color", "Of its menus.", false, |ui| { parts::color(ui, &mut a.accent); });
+                    row(ui, "most players", "How many can play together. 1 is alone.", false, |ui| { ui.add(Slide::new(&mut a.most, 1..=8)); });
                     row(ui, "begins with", "The scene it begins with.", false, |ui| { if let Some(s) = name_of(ui, &self.project, "start", Shelf::Scenes, &a.start) { a.start = s; } });
                     row(ui, "song", "Plays in its menus.", false, |ui| { if let Some(s) = name_of(ui, &self.project, "menu song", Shelf::Songs, &a.song) { a.song = s; } });
                     row(ui, "own menu", "For a game with a main menu of its own: it begins at once. The menu every game gets, with friends and settings, comes when one leaves.", false, |ui| { theme::tick(ui, &mut a.own_menu); });
                     ui.add_space(10.0);
-                    theme::head(ui, "LEVELS");
+                    theme::head(ui, "Levels");
                     ui.label(theme::dim("Scenes that can be chosen before playing, in this order. None: it always begins at the start."));
                     let mut deed = None;
                     for (i, l) in a.levels.iter().enumerate() {
@@ -61,28 +62,27 @@ impl Desk {
                     if let Some((i, up)) = deed {
                         if up { a.levels.swap(i, i - 1); } else { a.levels.remove(i); }
                     }
-                    theme::menu(ui, super::icons::Icon::Plus, "LEVEL", |ui| {
+                    theme::menu(ui, super::icons::Icon::Plus, "Level", |ui| {
                         for s in self.project.scenes.keys() {
-                            if !a.levels.contains(s) && ui.button(s).clicked() {
+                            if !a.levels.contains(s) && parts::act(ui, s).clicked() {
                                 a.levels.push(s.clone());
                             }
                         }
                     });
                     });
                     cols[1].vertical(|ui| {
-                    theme::head(ui, "BUTTONS");
+                    theme::head(ui, "Buttons");
                     ui.label(theme::dim("Moving and looking are there already. Whoever plays can put these elsewhere, and prompts follow. In a script: player:hit(\"jump\")"));
                     let mut gone = None;
                     for (i, b) in a.actions.iter_mut().enumerate() {
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                        egui::Frame::new().fill(theme::STRIP).stroke(egui::Stroke::new(1.0, theme::EDGE)).corner_radius(8).inner_margin(10).show(ui, |ui| {
                             ui.push_id(i, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(theme::dim("ID"));
-                                    if ui.add(theme::line(&mut b.id, "jump").font(theme::code(12.5)).desired_width(84.0)).lost_focus() {
+                                    if ui.add(theme::line(&mut b.id, "jump").font(theme::code(12.5)).wide(100.0)).lost_focus() {
                                         b.id = clean(&b.id);
                                     }
-                                    ui.label(theme::dim("SHOWN AS"));
-                                    ui.add(theme::line(&mut b.title, "JUMP").desired_width(104.0));
+                                    ui.label(theme::dim("in scripts, shown as"));
+                                    ui.add(theme::line(&mut b.title, "Jump").wide(120.0));
                                     if theme::sign(ui, super::icons::Icon::Cross, "Takes it out").clicked() {
                                         gone = Some(i);
                                     }
@@ -91,12 +91,12 @@ impl Desk {
                                 ui.horizontal(|ui| {
                                     for slot in 0..2 {
                                         let waits = self.game.waiting == Some((i, slot));
-                                        let word = if waits { "PRESS A KEY".to_string() } else { b.keys.get(slot).cloned().unwrap_or_else(|| "-".into()) };
-                                        if theme::press(ui, None, &word, if waits { theme::Press::On } else { theme::Press::Plain }).on_hover_text("Click, then press the key or the mouse button").clicked() && !self.game.deaf {
+                                        let word = if waits { "Press a key".to_string() } else { b.keys.get(slot).map_or_else(|| "-".into(), |k| theme::nice(k.to_lowercase())) };
+                                        if theme::press(ui, None, &word, if waits { theme::Press::On } else { theme::Press::Plain }).tip("Click, then press the key or the mouse button").clicked() && !self.game.deaf {
                                             self.game.waiting = Some((i, slot));
                                         }
                                     }
-                                    egui::ComboBox::from_id_salt("pad").selected_text(pad_name(&b.pad)).width(150.0).show_ui(ui, |ui| PADS.iter().for_each(|p| { ui.selectable_value(&mut b.pad, p.to_string(), pad_name(p)); }));
+                                    Pick::new("pad").now(pad_name(&b.pad)).wide(150.0).show(ui, |ui| PADS.iter().for_each(|p| { parts::option_of(ui, &mut b.pad, p.to_string(), pad_name(p)); }));
                                 });
                             });
                         });
@@ -104,7 +104,7 @@ impl Desk {
                     if let Some(i) = gone {
                         a.actions.remove(i);
                     }
-                    if a.actions.len() < MOST_ACTIONS && theme::press(ui, super::icons::Icon::Plus, "BUTTON", theme::Press::Plain).clicked() {
+                    if a.actions.len() < MOST_ACTIONS && theme::press(ui, super::icons::Icon::Plus, "Button", theme::Press::Plain).clicked() {
                         let pad = PADS.iter().find(|p| !a.actions.iter().any(|b| b.pad == **p)).unwrap_or(&"north");
                         let id = free_id(&a.actions);
                         a.actions.push(Action::new(&id, &id.replace('_', " ").to_uppercase(), "", &[], pad));
@@ -161,7 +161,7 @@ fn pressed(ctx: &egui::Context) -> Option<Option<String>> {
                 egui::Event::Key { key: K::Escape, pressed: true, .. } => return Some(None),
                 egui::Event::Key { key, pressed: true, .. } => {
                     let name = NAMED.iter().find(|(k, _)| k == key).map_or_else(|| key.name().to_uppercase(), |(_, n)| n.to_string());
-                    let same = |k: &&(bevy::prelude::KeyCode, &str)| k.1.replace([' ', '_'], "") == name.replace(' ', "") || k.1.strip_prefix("DIGIT") == Some(&name);
+                    let same = |k: &&(bevy::prelude::KeyCode, &str)| k.1.replace([' ', '_'], "") == name.replace(' ', "") || k.1.strip_prefix("Digit") == Some(&name);
                     if let Some(k) = KEYS.iter().find(same) {
                         return Some(Some(Bind::Key(k.0).name().replace(' ', "_")));
                     }

@@ -56,9 +56,9 @@ impl Target {
     /// Its name.
     pub fn title(self) -> &'static str {
         match self {
-            Target::Here => "THIS COMPUTER",
-            Target::Windows => "WINDOWS",
-            Target::Linux => "LINUX",
+            Target::Here => "This computer",
+            Target::Windows => "Windows",
+            Target::Linux => "Linux",
         }
     }
     /// What it is and for whom.

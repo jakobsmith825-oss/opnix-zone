@@ -17,7 +17,7 @@
 //! * [`economy`] - shared stock and costs.
 //! * [`forge`] - maps players build: the prop catalogue and the map format.
 //! * [`synth`] - procedural sound effects.
-//! * [`ttf`] - fonts drawn in code.
+//! * [`letters`] - letters to read, as fonts; [`strokes`] - letters for show; [`ttf`] - font files.
 //! * [`launcher`] - how a game knows the launcher started it.
 //! * [`lighting`] - light behaviours, sky rigs, flares and the light budget.
 
@@ -31,6 +31,7 @@ pub mod economy;
 pub mod flush;
 pub mod forge;
 pub mod kit;
+pub mod letters;
 pub mod lighting;
 pub mod material;
 pub mod model;

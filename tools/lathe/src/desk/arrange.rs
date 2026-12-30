@@ -1,6 +1,7 @@
 //! Putting many things in order: choosing with a frame, pulling things over the ground, in line,
 //! evenly apart, together in a group, again and again, and strewn about with a brush.
 
+use super::parts::{self, Number, Slide, Tip};
 use super::{Desk, Hear, gizmo::{Lens, edges}, icons::{self, Icon}, theme::{self, HOT, Press}, view::{bounds, tidy}};
 use bevy_egui::egui::{self, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, Stroke, vec2};
 use glam::{Quat, Vec3};
@@ -198,7 +199,7 @@ impl Desk {
         let all = self.movable();
         let Some((low, high)) = self.chosen.last().and_then(|l| self.reach(*l)) else { return };
         if all.len() < 2 {
-            return self.say("CHOOSE SEVERAL FIRST. THE LAST ONE STAYS", true);
+            return self.say("Choose several first. The last one stays", true);
         }
         let want = low[axis] + (high[axis] - low[axis]) * side;
         let to = all.into_iter().filter_map(|(id, mut s)| {
@@ -212,7 +213,7 @@ impl Desk {
     pub(super) fn even_out(&mut self, axis: usize) {
         let mut all: Vec<(Id, Spot, f32)> = self.movable().into_iter().filter_map(|(id, s)| self.reach(id).map(|r| (id, s, (r.0[axis] + r.1[axis]) * 0.5))).collect();
         if all.len() < 3 {
-            return self.say("CHOOSE THREE OR MORE", true);
+            return self.say("Choose three or more", true);
         }
         all.sort_by(|a, b| a.2.total_cmp(&b.2));
         let (first, step) = (all[0].2, (all[all.len() - 1].2 - all[0].2) / (all.len() - 1) as f32);
@@ -241,7 +242,7 @@ impl Desk {
     pub(super) fn group(&mut self) {
         let Some(s) = self.sheet().cloned() else { return };
         let all = self.movable();
-        let Some(under) = all.last().and_then(|a| s.node(a.0)).map(|n| n.parent) else { return self.say("CHOOSE SOMETHING FIRST", true) };
+        let Some(under) = all.last().and_then(|a| s.node(a.0)).map(|n| n.parent) else { return self.say("Choose something first", true) };
         let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
         for (id, spot) in &all {
             let (a, b) = self.reach(*id).unwrap_or((spot.at, spot.at));
@@ -273,7 +274,7 @@ impl Desk {
             edits.push(Edit::Cut { scene: self.scene.clone(), id: g });
         }
         if edits.is_empty() {
-            return self.say("CHOOSE A GROUP", true);
+            return self.say("Choose a group", true);
         }
         self.edit(edits);
         self.chosen = out;
@@ -298,7 +299,7 @@ impl Desk {
     /// All of them but the last look at the last.
     pub(super) fn face_last(&mut self) {
         let mut all = self.movable();
-        let Some((_, last)) = all.pop().filter(|_| !all.is_empty()) else { return self.say("CHOOSE SEVERAL FIRST. ALL WILL LOOK AT THE LAST ONE", true) };
+        let Some((_, last)) = all.pop().filter(|_| !all.is_empty()) else { return self.say("Choose several first. All will look at the last one", true) };
         self.settle_down(all.into_iter().map(|(id, s)| {
             let way = last.at - s.at;
             let up = if way.normalize_or_zero().y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
@@ -312,11 +313,11 @@ impl Desk {
     pub(super) fn lock_or_not(&mut self) {
         let free = self.node().is_some_and(|n| !n.locked);
         self.each(|n| n.locked = free);
-        self.say(if free { "FASTENED. THE VIEW DOES NOT TAKE HOLD OF IT NOW" } else { "FREE AGAIN" }, false);
+        self.say(if free { "Fastened. The view does not take hold of it now" } else { "Free again" }, false);
     }
     /// Opens the box that makes more of what is chosen.
     pub(super) fn repeat(&mut self) {
-        let Some((low, high)) = self.movable().last().and_then(|m| self.reach(m.0)) else { return self.say("CHOOSE SOMETHING FIRST", true) };
+        let Some((low, high)) = self.movable().last().and_then(|m| self.reach(m.0)) else { return self.say("Choose something first", true) };
         let size = ((high - low) * 4.0).ceil() / 4.0;
         self.arrange.repeat = Some(Repeat { way: Way::Line, many: [5, 1, 5], step: size.max(Vec3::splat(0.25)) * Vec3::X, turn: 0.0, wide: size.x.max(1.0) * 3.0, face: true, ground: false });
     }
@@ -339,8 +340,8 @@ impl Desk {
     /// The list of all this, above the view.
     pub(super) fn arrange_menu(&mut self, ui: &mut egui::Ui) {
         ui.set_width(300.0);
-        ui.label(theme::dim("IN LINE WITH THE LAST ONE CHOSEN"));
-        for (axis, word, sides) in [(0, "X", ["LEFT", "MIDDLE", "RIGHT"]), (1, "Y", ["BOTTOM", "MIDDLE", "TOP"]), (2, "Z", ["BACK", "MIDDLE", "FRONT"])] {
+        ui.label(theme::dim("In line with the last one chosen"));
+        for (axis, word, sides) in [(0, "X", ["Left", "Middle", "Right"]), (1, "Y", ["Bottom", "Middle", "Top"]), (2, "Z", ["Back", "Middle", "Front"])] {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(word).color(theme::AXES[axis]).font(theme::heavy(12.0)));
                 for (side, name) in [0.0, 0.5, 1.0].into_iter().zip(sides) {
@@ -348,24 +349,24 @@ impl Desk {
                         self.align(axis, side);
                     }
                 }
-                if theme::press(ui, Icon::Both, "SPREAD", Press::Quiet).on_hover_text("The same distance from each to the next").clicked() {
+                if theme::press(ui, Icon::Both, "Spread", Press::Quiet).tip("The same distance from each to the next").clicked() {
                     self.even_out(axis);
                 }
             });
         }
-        ui.separator();
+        parts::rule(ui);
         let mut done = false;
         let deeds: &[(Icon, &str, &str, &str, fn(&mut Desk))] = &[
-            (Icon::Down, "DROP TO THE GROUND", "End", "Down to what is under it", Desk::drop_down),
-            (Icon::Kind(Kind::Group), "GROUP", "Ctrl+G", "All that is chosen goes into a new group", Desk::group),
-            (Icon::Out, "OUT OF THE GROUP", "Ctrl+Shift+G", "What is in it comes out, and the group goes", Desk::ungroup),
-            (Icon::Plus, "REPEAT...", "", "More of it: in a line, a grid or a ring", Desk::repeat),
-            (Icon::Brush, "STREW ABOUT...", "", "A brush for trees, stones and grass", Desk::begin_scatter),
-            (Icon::Dice, "MIX UP", "", "Each is turned any way, and a little larger or smaller", Desk::mix_up),
-            (Icon::Eye, "LOOK AT THE LAST ONE", "", "Turns lamps, cameras and people towards the one chosen last", Desk::face_last),
-            (Icon::Kind(Kind::Camera), "PUT IT WHERE I LOOK FROM", "", "For cameras: what you see now is what it sees", Desk::where_i_look),
-            (Icon::Shut, "HIDE OR SHOW", "H", "Not drawn, and nothing in it either", Desk::hide_or_show),
-            (Icon::Lock, "FASTEN OR FREE", "L", "What is fastened cannot be taken by accident in the view", Desk::lock_or_not),
+            (Icon::Down, "Drop to the ground", "End", "Down to what is under it", Desk::drop_down),
+            (Icon::Kind(Kind::Group), "Group", "Ctrl+G", "All that is chosen goes into a new group", Desk::group),
+            (Icon::Out, "Out of the group", "Ctrl+Shift+G", "What is in it comes out, and the group goes", Desk::ungroup),
+            (Icon::Plus, "Repeat...", "", "More of it: in a line, a grid or a ring", Desk::repeat),
+            (Icon::Brush, "Strew about...", "", "A brush for trees, stones and grass", Desk::begin_scatter),
+            (Icon::Dice, "Mix up", "", "Each is turned any way, and a little larger or smaller", Desk::mix_up),
+            (Icon::Eye, "Look at the last one", "", "Turns lamps, cameras and people towards the one chosen last", Desk::face_last),
+            (Icon::Kind(Kind::Camera), "Put it where I look from", "", "For cameras: what you see now is what it sees", Desk::where_i_look),
+            (Icon::Shut, "Hide or show", "H", "Not drawn, and nothing in it either", Desk::hide_or_show),
+            (Icon::Lock, "Fasten or free", "L", "What is fastened cannot be taken by accident in the view", Desk::lock_or_not),
         ];
         for (icon, word, key, about, deed) in deeds {
             let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), egui::Sense::click());
@@ -376,7 +377,7 @@ impl Desk {
             icons::draw(ui.painter(), *icon, rect.left_center() + vec2(12.0, 0.0), 14.0, ink);
             ui.painter().text(rect.left_center() + vec2(28.0, 0.0), egui::Align2::LEFT_CENTER, word, egui::FontId::proportional(13.0), ink);
             ui.painter().text(rect.right_center() - vec2(6.0, 0.0), egui::Align2::RIGHT_CENTER, key, egui::FontId::proportional(11.5), theme::DIM);
-            if r.on_hover_text(*about).clicked() {
+            if r.tip(*about).clicked() {
                 deed(self);
                 done = true;
             }
@@ -521,9 +522,9 @@ impl Desk {
         }
         let many: usize = to.iter().map(|t| t.1.len()).sum();
         let (mut open, mut make) = (true, false);
-        egui::Window::new("REPEAT").open(&mut open).collapsible(false).resizable(false).default_pos(self.pane.left_top() + vec2(12.0, 12.0)).show(ui.ctx(), |ui| {
+        parts::sheet(ui.ctx(), "repeat", "Repeat", &mut open, self.pane.left_top() + vec2(12.0, 12.0), 300.0, |ui| {
             ui.horizontal(|ui| {
-                for (w, word) in [(Way::Line, "LINE"), (Way::Grid, "GRID"), (Way::Ring, "RING")] {
+                for (w, word) in [(Way::Line, "Line"), (Way::Grid, "Grid"), (Way::Ring, "Ring")] {
                     if theme::tool(ui, r.way == w, None, word).clicked() {
                         r.way = w;
                         if w == Way::Grid {
@@ -532,38 +533,38 @@ impl Desk {
                     }
                 }
             });
-            fn drag(v: &mut f32) -> egui::DragValue<'_> {
-                egui::DragValue::new(v).speed(0.05).max_decimals(2)
+            fn drag(v: &mut f32) -> Number<'_> {
+                Number::new(v).speed(0.05).max_decimals(2)
             }
             egui::Grid::new("repeat").num_columns(4).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
-                ui.label("HOW MANY");
+                ui.label("How many");
                 for i in if r.way == Way::Grid { 0..3 } else { 0..1 } {
-                    ui.add(egui::DragValue::new(&mut r.many[i]).range(1..=100).speed(0.1));
+                    ui.add(Number::new(&mut r.many[i]).range(1..=100).speed(0.1));
                 }
                 ui.end_row();
                 if r.way == Way::Ring {
-                    ui.label("RADIUS");
+                    ui.label("Radius");
                     ui.add(drag(&mut r.wide).range(0.1..=200.0).suffix(" m"));
                     ui.end_row();
-                    ui.label("TURN WITH IT");
+                    ui.label("Turn with it");
                     theme::tick(ui, &mut r.face);
                 } else {
-                    ui.label("STEP");
+                    ui.label("Step");
                     for i in 0..3 {
                         ui.add(drag(&mut r.step[i]).suffix(" m"));
                     }
                     ui.end_row();
-                    ui.label("EACH TURNED");
-                    ui.add(egui::DragValue::new(&mut r.turn).speed(1.0).suffix(" deg"));
+                    ui.label("Each turned");
+                    ui.add(Number::new(&mut r.turn).speed(1.0).suffix(" deg"));
                 }
                 ui.end_row();
-                ui.label("ON THE GROUND");
+                ui.label("On the ground");
                 theme::tick(ui, &mut r.ground);
                 ui.end_row();
             });
             ui.horizontal(|ui| {
-                make = theme::press(ui, Icon::Plus, &format!("MAKE {many}"), Press::Hot).clicked();
-                ui.label(theme::dim("SHOWN AS LINES UNTIL THEN"));
+                make = theme::press(ui, Icon::Plus, &format!("Make {many}"), Press::Hot).clicked();
+                ui.label(theme::dim("Shown as lines until then"));
             });
         });
         self.arrange.repeat = (open && !make).then_some(r);
@@ -586,9 +587,9 @@ impl Desk {
         let Some(mut b) = self.arrange.scatter.take() else { return false };
         let mut done = false;
         egui::Area::new("strew".into()).fixed_pos(self.pane.left_top() + vec2(8.0, 8.0)).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            parts::card().show(ui, |ui| {
                 ui.set_width(250.0);
-                theme::head(ui, "STREW ABOUT");
+                theme::head(ui, "Strew about");
                 egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| ui.horizontal_wrapped(|ui| {
                     for shelf in [Shelf::Models, Shelf::Scenes] {
                         for name in self.project.names(shelf).into_iter().filter(|n| shelf != Shelf::Scenes || *n != self.scene) {
@@ -599,29 +600,29 @@ impl Desk {
                         }
                     }
                 }));
-                ui.separator();
+                parts::rule(ui);
                 egui::Grid::new("strewn").num_columns(2).spacing(vec2(10.0, 5.0)).show(ui, |ui| {
                     let slide = |ui: &mut egui::Ui, word: &str, about: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, end: &str| {
-                        ui.label(word).on_hover_text(about);
-                        ui.add(egui::Slider::new(v, range).logarithmic(true).max_decimals(2).suffix(end));
+                        ui.label(word).tip(about);
+                        ui.add(Slide::new(v, range).logarithmic(true).max_decimals(2).suffix(end));
                         ui.end_row();
                     };
-                    slide(ui, "WIDTH", "How far the brush reaches", &mut b.wide, 0.25..=30.0, " m");
-                    slide(ui, "APART", "How far each is from the next at least", &mut b.apart, 0.05..=15.0, " m");
-                    slide(ui, "SMALLEST", "The size of each is somewhere between", &mut b.small, 0.1..=5.0, "");
-                    slide(ui, "LARGEST", "The size of each is somewhere between", &mut b.large, 0.1..=5.0, "");
-                    ui.label("AT ONCE");
-                    ui.add(egui::Slider::new(&mut b.many, 1..=30));
+                    slide(ui, "Width", "How far the brush reaches", &mut b.wide, 0.25..=30.0, " m");
+                    slide(ui, "Apart", "How far each is from the next at least", &mut b.apart, 0.05..=15.0, " m");
+                    slide(ui, "Smallest", "The size of each is somewhere between", &mut b.small, 0.1..=5.0, "");
+                    slide(ui, "Largest", "The size of each is somewhere between", &mut b.large, 0.1..=5.0, "");
+                    ui.label("At once");
+                    ui.add(Slide::new(&mut b.many, 1..=30));
                     ui.end_row();
-                    ui.label("LEAN WITH THE SLOPE");
+                    ui.label("Lean with the slope");
                     theme::tick(ui, &mut b.lean);
                     ui.end_row();
                 });
                 ui.horizontal(|ui| {
-                    if theme::tool(ui, b.rub, Icon::Cross, "RUB OUT").on_hover_text("Or hold Shift").clicked() {
+                    if theme::tool(ui, b.rub, Icon::Cross, "Rub out").tip("Or hold Shift").clicked() {
                         b.rub = !b.rub;
                     }
-                    done = theme::press(ui, None, "DONE  (ESC)", Press::Hot).clicked();
+                    done = theme::press(ui, None, "Done  (Esc)", Press::Hot).clicked();
                 });
             });
         });
@@ -709,7 +710,7 @@ impl Desk {
         for n in self.chosen.iter().filter_map(|c| self.sheet()?.node(*c)) {
             *many.entry(n.kind.facts().name).or_default() += 1;
         }
-        Some(format!("{} CHOSEN: {}", self.chosen.len(), many.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ")))
+        Some(format!("{} chosen: {}", self.chosen.len(), many.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ")))
     }
 }
 

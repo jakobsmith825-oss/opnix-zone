@@ -1,6 +1,7 @@
 //! The view of the scene: looking around, choosing, the handles, laying cells, and dropping
 //! things into it.
 
+use super::parts::{self, Number, Tip};
 use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, icons::{self, Icon}, theme, tree::{Carried, nice}};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Rect, Sense, Stroke, vec2};
 use glam::{Quat, Vec2, Vec3};
@@ -58,13 +59,13 @@ enum Brush {
 
 /// What the hand can do with tiles: the word for it, and what it is.
 const BRUSHES: &[(Brush, &str, &str)] = &[
-    (Brush::Off, "MOVE IT", "Choose and move the whole grid"),
-    (Brush::Lay, "LAY", "Click and pull to lay cells (1). Shift takes them"),
-    (Brush::Box, "BOX", "Pull from corner to corner (2). Shift takes them"),
-    (Brush::Take, "TAKE", "Takes cells away (3)"),
-    (Brush::Fill, "FILL", "Fills all that is alike and hangs together (4)"),
-    (Brush::Pick, "PICK", "Goes on with the tile you click (5). Alt does it with every brush"),
-    (Brush::Stamp, "STAMP", "Pull a frame around a piece, then lay it again and again (6). R turns it"),
+    (Brush::Off, "Move it", "Choose and move the whole grid"),
+    (Brush::Lay, "Lay", "Click and pull to lay cells (1). Shift takes them"),
+    (Brush::Box, "Box", "Pull from corner to corner (2). Shift takes them"),
+    (Brush::Take, "Take", "Takes cells away (3)"),
+    (Brush::Fill, "Fill", "Fills all that is alike and hangs together (4)"),
+    (Brush::Pick, "Pick", "Goes on with the tile you click (5). Alt does it with every brush"),
+    (Brush::Stamp, "Stamp", "Pull a frame around a piece, then lay it again and again (6). R turns it"),
 ];
 
 /// Everything that is like this cell and hangs together with it in its layer: the same tile, or
@@ -174,7 +175,7 @@ impl Desk {
                 self.held = true;
             }
             if !self.held {
-                painter.text(rect.center_bottom() - vec2(0.0, 24.0), Align2::CENTER_CENTER, if self.halted { "TIME STANDS STILL" } else { "CLICK TO PLAY" }, theme::heavy(16.0), HOT);
+                painter.text(rect.center_bottom() - vec2(0.0, 24.0), Align2::CENTER_CENTER, if self.halted { "Time stands still" } else { "Click to play" }, theme::heavy(16.0), HOT);
             }
             self.numbers(&painter);
             return;
@@ -246,7 +247,7 @@ impl Desk {
         let Carried(shelf, name) = c;
         let at = at.map(|a| (a * 4.0).round() / 4.0);
         match shelf {
-            Shelf::Scenes if *name == self.scene => self.say("A SCENE CANNOT STAND IN ITSELF", true),
+            Shelf::Scenes if *name == self.scene => self.say("A scene cannot stand in itself", true),
             Shelf::Scenes => self.add(Node::new(Kind::Scene, nice(name)).with("scene", name.clone()), at),
             Shelf::Models => self.add(Node::new(Kind::Model, nice(name)).with("model", name.clone()), at),
             Shelf::Sprites => self.add(Node::new(Kind::Sprite, nice(name)).with("sprite", name.clone()), at),
@@ -263,48 +264,50 @@ impl Desk {
     }
 
     fn tools(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            for (tool, icon, word, about) in [(Tool::Pick, Icon::Pick, "PICK", "Only choose (Q)"), (Tool::Move, Icon::Move, "MOVE", "Pull the arrows (W)"), (Tool::Turn, Icon::Turn, "TURN", "Pull the rings (E)"), (Tool::Size, Icon::Size, "SIZE", "Pull the knobs (R)")] {
-                if theme::press(ui, icon, word, if self.gizmo.tool == tool { Press::On } else { Press::Quiet }).on_hover_text(about).clicked() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
+            for (tool, icon, word, about) in [(Tool::Pick, Icon::Pick, "Pick", "Only choose (Q)"), (Tool::Move, Icon::Move, "Move", "Pull the arrows (W)"), (Tool::Turn, Icon::Turn, "Turn", "Pull the rings (E)"), (Tool::Size, Icon::Size, "Size", "Pull the knobs (R)")] {
+                if theme::press(ui, icon, word, if self.gizmo.tool == tool { Press::On } else { Press::Quiet }).tip(about).clicked() {
                     self.gizmo.tool = tool;
                 }
             }
-            ui.separator();
-            if theme::tool(ui, self.gizmo.own, None, "OWN AXES").on_hover_text("Along the thing itself, not along the world (T)").clicked() {
+            parts::rule(ui);
+            if theme::tool(ui, self.gizmo.own, None, "Local").tip("Along the thing itself, not along the world (T)").clicked() {
                 self.gizmo.own = !self.gizmo.own;
             }
-            if theme::tool(ui, self.gizmo.snap, None, "STEPS").on_hover_text("Everything goes in even steps. Hold Ctrl for the other way").clicked() {
+            if theme::tool(ui, self.gizmo.snap, None, "Steps").tip("Everything goes in even steps. Hold Ctrl for the other way").clicked() {
                 self.gizmo.snap = !self.gizmo.snap;
             }
-            ui.add_enabled(self.gizmo.snap, egui::DragValue::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
-            ui.separator();
-            theme::menu(ui, Icon::Eye, "VIEW", |ui| {
+            if self.gizmo.snap {
+                ui.add(Number::new(&mut self.gizmo.step).range(0.05..=10.0).speed(0.05).suffix(" m"));
+            }
+            parts::rule(ui);
+            theme::menu(ui, Icon::Eye, "View", |ui| {
                 ui.set_width(210.0);
-                if ui.add_enabled(!self.chosen.is_empty(), egui::Button::new("SHOW WHAT IS CHOSEN  (F)")).clicked() {
+                if ui.add_enabled_ui(!self.chosen.is_empty(), |ui| parts::act(ui, "Show what is chosen (F)")).inner.clicked() {
                     self.find_chosen();
                     ui.close();
                 }
-                ui.separator();
-                for (word, yaw, pitch, flat) in [("FREE", 0.6, -0.42, false), ("FROM ABOVE", 0.0, -FRAC_PI_2, true), ("FROM IN FRONT", 0.0, 0.0, true), ("FROM THE SIDE", FRAC_PI_2, 0.0, true)] {
+                parts::rule(ui);
+                for (word, yaw, pitch, flat) in [("Free", 0.6, -0.42, false), ("From above", 0.0, -FRAC_PI_2, true), ("From in front", 0.0, 0.0, true), ("From the side", FRAC_PI_2, 0.0, true)] {
                     let on = self.orbit.flat == flat && (!flat || (self.orbit.yaw - yaw).abs() < 0.01 && (self.orbit.pitch - pitch).abs() < 0.01);
-                    if ui.add(egui::Button::selectable(on, word)).clicked() {
+                    if parts::Entry::new(on, word).show(ui).clicked() {
                         self.orbit.look(yaw, pitch, flat);
                         ui.close();
                     }
                 }
-                ui.separator();
-                for (on, word, about) in [(&mut self.view.marks, "MARKS  (G)", "The net on the floor, boxes, and signs of what cannot be seen"), (&mut self.cost.on, "NUMBERS WHILE IT PLAYS", "How long each picture takes, and what for")] {
+                parts::rule(ui);
+                for (on, word, about) in [(&mut self.view.marks, "Marks  (G)", "The net on the floor, boxes, and signs of what cannot be seen"), (&mut self.cost.on, "Numbers while it plays", "How long each picture takes, and what for")] {
                     ui.horizontal(|ui| {
                         theme::tick(ui, on);
-                        ui.label(word).on_hover_text(about);
+                        ui.label(word).tip(about);
                     });
                 }
             });
-            if theme::press(ui, Icon::Kind(Kind::Menu), "SCREEN", Press::Quiet).on_hover_text("Lay out what is on the screen: numbers, bars, menus (B)").clicked() {
+            if theme::press(ui, Icon::Kind(Kind::Menu), "Screen", Press::Quiet).tip("Lay out what is on the screen: numbers, bars, menus (B)").clicked() {
                 self.screen.on = true;
             }
-            theme::menu(ui, Icon::Both, "ARRANGE", |ui| self.arrange_menu(ui));
+            theme::menu(ui, Icon::Both, "Arrange", |ui| self.arrange_menu(ui));
         });
     }
 
@@ -524,17 +527,17 @@ impl Desk {
     fn palette(&mut self, ui: &mut egui::Ui, g: &Node) {
         let set = self.project.tiles_of(&g.text("tiles")).clone();
         egui::Area::new("palette".into()).fixed_pos(self.pane.left_top() + vec2(8.0, 8.0)).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            parts::card().show(ui, |ui| {
                 ui.set_max_width(196.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                     for (b, word, about) in BRUSHES {
-                        if theme::tool(ui, self.view.brush == *b, None, word).on_hover_text(*about).clicked() {
+                        if theme::tool(ui, self.view.brush == *b, None, word).tip(*about).clicked() {
                             self.view.brush = *b;
                         }
                     }
                 });
-                ui.separator();
+                parts::rule(ui);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                     for (i, t) in set.tiles.iter().enumerate() {
@@ -544,7 +547,7 @@ impl Desk {
                         if self.view.tile as usize == i || mixed {
                             ui.painter().rect_stroke(rect, 4.0, Stroke::new(2.5, if mixed { theme::GO } else { HOT }), egui::StrokeKind::Outside);
                         }
-                        if r.on_hover_text(format!("{}  (Shift: mixes it in)", t.name)).clicked() {
+                        if r.tip(format!("{}  (Shift: mixes it in)", t.name)).clicked() {
                             if ui.input(|i| i.modifiers.shift) {
                                 let i = i as u8;
                                 if mixed { self.view.mix.retain(|m| *m != i) } else if i != self.view.tile { self.view.mix.push(i) }
@@ -560,15 +563,15 @@ impl Desk {
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
-                    if theme::press(ui, Icon::Turn, &format!("{}", self.view.turns as u32 * 90), Press::Plain).on_hover_text("Turns what is laid next (R)").clicked() {
+                    if theme::press(ui, Icon::Turn, &format!("{}", self.view.turns as u32 * 90), Press::Plain).tip("Turns what is laid next (R)").clicked() {
                         self.turn_tiles();
                     }
-                    if theme::press(ui, Icon::Plus, "LAYER BEHIND", Press::Plain).on_hover_text("One more grid behind this one that nobody bumps into, for what is farther away").clicked() {
+                    if theme::press(ui, Icon::Plus, "Layer behind", Press::Plain).tip("One more grid behind this one that nobody bumps into, for what is farther away").clicked() {
                         self.layer_behind(g);
                     }
                 });
                 if self.view.brush == Brush::Stamp {
-                    ui.label(theme::dim(if self.view.stamp.is_empty() { "PULL A FRAME AROUND WHAT YOU WANT AGAIN" } else { "CLICK TO LAY IT. CTRL AND PULL FOR ANOTHER" }));
+                    ui.label(theme::dim(if self.view.stamp.is_empty() { "Pull a frame around what you want again" } else { "Click to lay it. Ctrl and pull for another" }));
                 }
             });
         });
@@ -600,7 +603,7 @@ impl Desk {
         n.name = s.free_name(g.parent, "Behind");
         n.place.at.z -= g.number("cell");
         self.plant(vec![n], g.parent);
-        self.say("LAY WHAT IS FARTHER AWAY ON THIS ONE", false);
+        self.say("Lay what is farther away on this one", false);
     }
 
     fn lay(&mut self, ui: &egui::Ui, painter: &egui::Painter, lens: &Lens, g: &Node, r: &egui::Response, hand: Option<Pos2>) {

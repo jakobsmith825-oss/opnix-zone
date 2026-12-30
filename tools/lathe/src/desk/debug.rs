@@ -1,6 +1,7 @@
 //! The debugger: the game beside its script, stopped in the middle of a line; who called whom, what
 //! everything is, and going on line by line.
 
+use super::parts::{self, Tip};
 use super::{Desk, Hear, Space, icons::{self, Icon}, text, theme::{self, Press}};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, RichText, Sense, Stroke, vec2};
 use oz_lathe::{
@@ -181,16 +182,16 @@ impl Desk {
                         changed = true;
                     }
                     let what = if !s.tell.is_empty() { format!("   says {}", s.tell) } else if !s.when.is_empty() { format!("   if {}", s.when) } else { String::new() };
-                    if ui.link(RichText::new(format!("{script}:{}{what}", s.line)).font(theme::code(12.0))).clicked() {
+                    if parts::link(ui, format!("{script}:{}{what}", s.line), theme::INK, theme::code(12.0)).clicked() {
                         go = Some((script.clone(), s.line));
                     }
                 });
             }
         }
-        if !self.bug.stops.is_empty() && ui.button("TAKE ALL AWAY").clicked() {
+        if !self.bug.stops.is_empty() && parts::act(ui, "Take all away").clicked() {
             wipe = true;
         }
-        ui.separator();
+        parts::rule(ui);
         ui.horizontal(|ui| {
             let mut on = !self.bug.pass_errors;
             if theme::tick(ui, &mut on).changed() {
@@ -199,7 +200,7 @@ impl Desk {
                     s.engine.stop_at_errors(on);
                 }
             }
-            ui.label("STOP WHERE SOMETHING GOES WRONG");
+            ui.label("Stop where something goes wrong");
         });
         if wipe {
             self.bug.stops.clear();
@@ -221,25 +222,25 @@ impl Desk {
         let before = s.clone();
         let (mut done, mut away) = (false, false);
         let r = egui::Area::new("stop box".into()).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(10).show(ui, |ui| {
+            parts::card().inner_margin(10).show(ui, |ui| {
                 ui.set_width(300.0);
-                theme::head(ui, &format!("STOP AT LINE {line}"));
-                ui.label(theme::dim("ONLY IF"));
+                theme::head(ui, &format!("Stop at line {line}"));
+                ui.label(theme::dim("Only if"));
                 let r = ui.add(theme::line(&mut s.when, "always").font(theme::code(12.5)));
                 if std::mem::take(&mut self.bug.fresh) {
                     r.request_focus();
                 }
-                r.on_hover_text("Anything that is true or not there: hp < 10");
-                ui.label(theme::dim("DO NOT STOP, ONLY SAY"));
-                ui.add(theme::line(&mut s.tell, "stops").font(theme::code(12.5))).on_hover_text("Writes what this is into OUTPUT each time, and the game goes on");
+                r.tip("Anything that is true or not there: hp < 10");
+                ui.label(theme::dim("Do not stop, only say"));
+                ui.add(theme::line(&mut s.tell, "stops").font(theme::code(12.5))).tip("Writes what this is into OUTPUT each time, and the game goes on");
                 ui.horizontal(|ui| {
                     let mut on = !s.off;
                     theme::tick(ui, &mut on);
                     s.off = !on;
-                    ui.label("USED");
+                    ui.label("Used");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        done = theme::press(ui, None, "DONE", Press::Hot).clicked();
-                        away = theme::press(ui, Icon::Cross, "TAKE AWAY", Press::Quiet).clicked();
+                        done = theme::press(ui, None, "Done", Press::Hot).clicked();
+                        away = theme::press(ui, Icon::Cross, "Take away", Press::Quiet).clicked();
                     });
                 });
             });
@@ -385,7 +386,7 @@ impl Desk {
                 self.held = true;
             }
             if !self.held {
-                painter.text(rect.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, if self.halted { "TIME STANDS STILL" } else { "CLICK TO PLAY" }, theme::heavy(13.0), HOT);
+                painter.text(rect.center_bottom() - vec2(0.0, 16.0), Align2::CENTER_CENTER, if self.halted { "Time stands still" } else { "Click to play" }, theme::heavy(13.0), HOT);
             }
         }
         // (Only the picture is seen through.)
@@ -398,16 +399,16 @@ impl Desk {
             ui.spacing_mut().item_spacing.x = 4.0;
             if halted {
                 for (icon, word, press, about, how) in [
-                    (Icon::Play, "GO ON", Press::Go, "Runs on until something stops it (F5)", Go::On),
-                    (Icon::Over, "OVER", Press::Plain, "To the next line of this function (F10)", Go::Over),
-                    (Icon::Into, "INTO", Press::Plain, "To the next line, and into what this one calls (F11)", Go::Into),
-                    (Icon::Out, "OUT", Press::Plain, "Until this function is done (Shift+F11)", Go::Out),
+                    (Icon::Play, "Go on", Press::Go, "Runs on until something stops it (F5)", Go::On),
+                    (Icon::Over, "Over", Press::Plain, "To the next line of this function (F10)", Go::Over),
+                    (Icon::Into, "Into", Press::Plain, "To the next line, and into what this one calls (F11)", Go::Into),
+                    (Icon::Out, "Out", Press::Plain, "Until this function is done (Shift+F11)", Go::Out),
                 ] {
-                    if theme::press(ui, icon, word, press).on_hover_text(about).clicked() {
+                    if theme::press(ui, icon, word, press).tip(about).clicked() {
                         self.go_on(how);
                     }
                 }
-            } else if theme::press(ui, Icon::Halt, "STOP AT THE NEXT LINE", Press::Plain).on_hover_text("Stops at the next line of any script that runs (F10)").clicked() {
+            } else if theme::press(ui, Icon::Halt, "Stop at the next line", Press::Plain).tip("Stops at the next line of any script that runs (F10)").clicked() {
                 self.stop_soon();
             }
         });
@@ -416,7 +417,7 @@ impl Desk {
         egui::Panel::bottom("try").frame(egui::Frame::NONE).show(ui, |ui| {
             ui.add_space(5.0);
             let id = egui::Id::new("try line");
-            let r = ui.add(theme::line(&mut self.bug.line, "TRY A LINE:  hp = 5").font(theme::code(12.5)).id(id)).on_hover_text("Runs it right here, as if it stood in the script. What it gives is written into OUTPUT.");
+            let r = ui.add(theme::line(&mut self.bug.line, "Try a line:  hp = 5").font(theme::code(12.5)).id(id)).tip("Runs it right here, as if it stood in the script. What it gives is written into OUTPUT.");
             if r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) && !self.bug.line.trim().is_empty() {
                 self.try_line();
                 ui.memory_mut(|m| m.request_focus(id));
@@ -442,10 +443,10 @@ impl Desk {
 
     fn why(&self, ui: &mut egui::Ui, h: &Halt) {
         let (ink, words, more) = match &h.why {
-            Why::Stop => (HOT, "STOPPED HERE", None),
-            Why::Step => (HOT, "ONE STEP ON", None),
-            Why::Asked => (HOT, "STOPPED", None),
-            Why::Wrong(e) => (BAD, "THIS WENT WRONG", Some(e.as_str())),
+            Why::Stop => (HOT, "Stopped here", None),
+            Why::Step => (HOT, "One step on", None),
+            Why::Asked => (HOT, "Stopped", None),
+            Why::Wrong(e) => (BAD, "This went wrong", Some(e.as_str())),
         };
         let f = &h.frames[self.bug.frame.min(h.frames.len() - 1)];
         egui::Frame::new().fill(ink.gamma_multiply(0.13)).stroke(Stroke::new(1.0, ink.gamma_multiply(0.6))).corner_radius(theme::ROUND).inner_margin(egui::Margin::symmetric(9, 6)).show(ui, |ui| {
@@ -468,7 +469,7 @@ impl Desk {
 
     fn callers(&mut self, ui: &mut egui::Ui, h: &Halt) {
         let mut look = None;
-        theme::section(ui, "WHO CALLED WHOM", true, |ui| {
+        theme::section(ui, "Who called whom", true, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for (i, f) in h.frames.iter().enumerate() {
                 let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0), Sense::click());
@@ -531,7 +532,7 @@ impl Desk {
                 // All of it is marked: what is typed takes its place.
                 super::code::put_mark(ui.ctx(), id, &words, (0, words.len()));
             }
-            let field = ui.put(space, theme::line(&mut words, "").font(theme::code(12.0)).min_size(vec2(0.0, TALL)).id(id));
+            let field = ui.put(space, theme::line(&mut words, "").font(theme::code(12.0)).id(id));
             field.request_focus();
             if ui.input(|i| i.key_pressed(K::Enter)) {
                 acts.push(Act::Set(path.clone(), words));
@@ -552,7 +553,7 @@ impl Desk {
         let over = r.hover_pos();
         let on_value = over.is_some_and(|p| p.x > from - 5.0);
         let can = watch.is_none() && matches!(row.seen.sort, "number" | "flag" | "text" | "nil" | "vector");
-        let r = r.on_hover_text(format!("{}: {}\n{}", row.path, row.seen.sort, if can { format!("{}\nClick to change it.", row.seen.text) } else { row.seen.text.clone() }));
+        let r = r.tip(format!("{}: {}\n{}", row.path, row.seen.sort, if can { format!("{}\nClick to change it.", row.seen.text) } else { row.seen.text.clone() }));
         if r.clicked() {
             if row.seen.deep && !(can && on_value) {
                 acts.push(Act::Open(row.path.clone()));
@@ -562,14 +563,15 @@ impl Desk {
             }
         }
         r.context_menu(|ui| {
+            ui.set_max_width(parts::MENU);
             if let Some(i) = watch {
-                if ui.button("DO NOT WATCH").clicked() {
+                if parts::act(ui, "Do not watch").clicked() {
                     acts.push(Act::Forget(i));
                 }
-            } else if ui.button("WATCH").clicked() {
+            } else if parts::act(ui, "Watch").clicked() {
                 acts.push(Act::Watch(row.path.clone()));
             }
-            if ui.button("COPY").clicked() {
+            if parts::act(ui, "Copy").clicked() {
                 acts.push(Act::Copy(row.seen.text.clone()));
             }
         });
@@ -589,12 +591,12 @@ impl Desk {
             if runs { self.name_of(f.who) } else { f.script.clone() }
         };
         let who = self.halt().and_then(|h| h.frames.get(self.bug.frame).map(whose)).unwrap_or_default();
-        for (title, rows) in ["IN THIS FUNCTION", "AROUND IT", &format!("OF {who}")].into_iter().zip(groups) {
+        for (title, rows) in ["In this function", "Around it", &format!("Of {who}")].into_iter().zip(groups) {
             if rows.is_empty() {
                 continue;
             }
             // (Every node's name is another title, but one that is closed stays so.)
-            let key = if title.starts_with("OF ") { "OF WHOM" } else { title };
+            let key = if title.starts_with("Of ") { "Of whom" } else { title };
             ui.push_id(key, |ui| {
                 theme::section_as(ui, key, title, true, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -607,14 +609,15 @@ impl Desk {
     }
 
     fn watched(&mut self, ui: &mut egui::Ui, acts: &mut Vec<Act>) {
-        theme::section(ui, "WATCHED", true, |ui| {
+        theme::section(ui, "Watched", true, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for i in 0..self.bug.watches.len() {
                 ui.push_id(("watch", i), |ui| {
                     if let Some(e) = self.bug.wrong.get(i).and_then(|e| e.as_ref()) {
                         let r = ui.add(egui::Label::new(RichText::new(format!("{}   {e}", self.bug.watches[i])).font(theme::code(12.0)).color(DIM)).sense(Sense::click()).truncate());
                         r.context_menu(|ui| {
-                            if ui.button("DO NOT WATCH").clicked() {
+            ui.set_max_width(parts::MENU);
+                            if parts::act(ui, "Do not watch").clicked() {
                                 acts.push(Act::Forget(i));
                             }
                         });
@@ -625,7 +628,7 @@ impl Desk {
                 });
             }
             ui.add_space(3.0);
-            let r = ui.add(theme::line(&mut self.bug.new, "WATCH:  hp * 2").font(theme::code(12.0))).on_hover_text("Anything you want to see each time it stops. Right click takes one away.");
+            let r = ui.add(theme::line(&mut self.bug.new, "WATCH:  hp * 2").font(theme::code(12.0))).tip("Anything you want to see each time it stops. Right click takes one away.");
             if r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) && !self.bug.new.trim().is_empty() {
                 acts.push(Act::Watch(self.bug.new.trim().to_string()));
                 self.bug.new.clear();
@@ -640,12 +643,12 @@ impl Desk {
         let (Some(s), Some(script)) = (&self.session, self.opened(Shelf::Scripts)) else { return };
         let who: Vec<_> = s.engine.stage().lives.iter().filter(|(_, l)| l.node.script == script).map(|(id, l)| (*id, l.node.name.clone())).collect();
         ui.label(theme::dim(match who.len() {
-            0 => format!("NOBODY RUNS {} NOW", script.to_uppercase()),
-            _ => format!("WHAT {} HOLDS RIGHT NOW", script.to_uppercase()),
+            0 => format!("Nobody runs {} now", theme::nice(&script)),
+            _ => format!("What {} holds right now", theme::nice(&script)),
         }));
         for (id, name) in who.iter().take(MOST) {
             ui.push_id(id, |ui| {
-                egui::CollapsingHeader::new(RichText::new(name).font(theme::heavy(12.0))).default_open(who.len() <= 3).show(ui, |ui| {
+                theme::section(ui, name, who.len() <= 3, |ui| {
                     for (name, value) in s.engine.variables(*id) {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(name).font(theme::code(12.0)).color(SOFT));
@@ -656,7 +659,7 @@ impl Desk {
             });
         }
         if who.len() > MOST {
-            ui.label(theme::dim(format!("AND {} MORE", who.len() - MOST)));
+            ui.label(theme::dim(format!("And {} more", who.len() - MOST)));
         }
         ui.add_space(6.0);
         ui.label(theme::dim("Click beside the number of a line to stop there. Change the script and the game goes on with it at once."));
@@ -675,7 +678,7 @@ impl Desk {
                 self.bug.change = None;
                 let done = self.session.as_ref().map(|s| s.engine.answer(self.bug.frame, &format!("{path} = {words}")));
                 if let Some(Err(e)) = done {
-                    self.say(e.to_uppercase(), true);
+                    self.say(theme::nice(&e), true);
                 } else {
                     self.hear.push(Hear::Click(1));
                 }
@@ -699,7 +702,7 @@ impl Desk {
     /// From outside: something to be watched.
     pub(super) fn watch(&mut self, ctx: &egui::Context, words: String) {
         self.act(ctx, Act::Watch(words));
-        self.say("WATCHED", false);
+        self.say("Watched", false);
     }
 
     /// Runs the line that was written, where the game stands or in a node with the open script.

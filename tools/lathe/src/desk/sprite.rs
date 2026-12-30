@@ -1,5 +1,6 @@
 //! Where sprites are drawn: pixels, pictures one after another, and the movements they make.
 
+use super::parts::{self, Number, Pick, Tip};
 use super::{Desk, theme};
 use crate::snap::{self, Drawn, Seen};
 use bevy_egui::egui::{self, Color32, Key as K, Modifiers as M, PointerButton as B, Rect, Sense, Stroke, vec2};
@@ -99,12 +100,12 @@ impl Picked {
 
 /// Sets of colors that go well together.
 const PALETTES: &[(&str, &[&str])] = &[
-    ("BRIGHT", &oz_lathe::assets::USUAL_INKS),
-    ("FOREST", &["#10141c", "#1c2c30", "#2c4a3c", "#4a7a44", "#86a84a", "#d4d06a", "#f4f0c8", "#5a3a30", "#8a5a3c", "#c48a54", "#e8c088", "#b03a3a", "#e0743c", "#4a5a7a", "#7a9ab0", "#b8d4d0"]),
-    ("DUSK", &["#0e0a1a", "#241a3a", "#46285a", "#7a3a6a", "#b8506a", "#e87a5a", "#ffb060", "#ffe4a0", "#1e2c50", "#2e5078", "#4a88a0", "#8ac8b8", "#5a4a5a", "#8e7a80", "#c8b4a8", "#fff4e4"]),
-    ("CAVE", &["#08080e", "#181a26", "#2a2e40", "#444c60", "#6c7688", "#a0a8b0", "#dce0dc", "#30202a", "#563040", "#8a4a44", "#c87a4a", "#f0b860", "#1a4a50", "#2a8a80", "#60d0a8", "#c8ffd8"]),
-    ("FOUR GREENS", &["#0f2a1c", "#2f5a34", "#7aa04a", "#d4e08a"]),
-    ("GREYS", &["#0a0a0c", "#28282c", "#4a4a50", "#707078", "#9a9aa2", "#c4c4ca", "#eaeaee", "#ffffff"]),
+    ("Bright", &oz_lathe::assets::USUAL_INKS),
+    ("Forest", &["#10141c", "#1c2c30", "#2c4a3c", "#4a7a44", "#86a84a", "#d4d06a", "#f4f0c8", "#5a3a30", "#8a5a3c", "#c48a54", "#e8c088", "#b03a3a", "#e0743c", "#4a5a7a", "#7a9ab0", "#b8d4d0"]),
+    ("Dusk", &["#0e0a1a", "#241a3a", "#46285a", "#7a3a6a", "#b8506a", "#e87a5a", "#ffb060", "#ffe4a0", "#1e2c50", "#2e5078", "#4a88a0", "#8ac8b8", "#5a4a5a", "#8e7a80", "#c8b4a8", "#fff4e4"]),
+    ("Cave", &["#08080e", "#181a26", "#2a2e40", "#444c60", "#6c7688", "#a0a8b0", "#dce0dc", "#30202a", "#563040", "#8a4a44", "#c87a4a", "#f0b860", "#1a4a50", "#2a8a80", "#60d0a8", "#c8ffd8"]),
+    ("Four greens", &["#0f2a1c", "#2f5a34", "#7aa04a", "#d4e08a"]),
+    ("Greys", &["#0a0a0c", "#28282c", "#4a4a50", "#707078", "#9a9aa2", "#c4c4ca", "#eaeaee", "#ffffff"]),
 ];
 
 /// The color of a set that comes nearest to one.
@@ -230,19 +231,19 @@ impl Desk {
             }
         }
         if m.parts.is_empty() {
-            return self.say("DRAW SOMETHING FIRST", true);
+            return self.say("Draw something first", true);
         }
         let model = self.project.free_name(Shelf::Models, name);
         edits.push(Edit::Thing { shelf: Shelf::Models, name: model.clone(), text: serde_json::to_string_pretty(&m).ok() });
         self.edit(edits);
         self.settle(false);
         self.show(Shelf::Models, &model);
-        self.say("DRAG THE PIECES TOGETHER, THEN HANG THEM ON LIMBS", false);
+        self.say("Drag the pieces together, then hang them on limbs", false);
     }
 
     pub(super) fn sprite_space(&mut self, ui: &mut egui::Ui) {
         let Some((name, was)) = self.opened(Shelf::Sprites).and_then(|n| Some((n.clone(), self.project.sprites.get(&n)?.clone()))) else {
-            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, "NO SPRITE IS OPEN. + NEW MAKES ONE."));
+            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, super::icons::Icon::Shelf(Shelf::Sprites), "No sprite is open"));
             return;
         };
         let mut s = was.clone();
@@ -261,14 +262,14 @@ impl Desk {
                 let own = self.project.free_name(Shelf::Sprites, &model);
                 self.put(Shelf::Sprites, &own, &new);
                 self.show(Shelf::Sprites, &own);
-                self.say(format!("{} IS A NEW SPRITE", own.to_uppercase()), false);
+                self.say(format!("{} is a new sprite", theme::nice(&own)), false);
                 return;
             }
         }
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
         egui::Panel::right("inks").default_size(232.0).show(ui, |ui| {
             ui.add_space(4.0);
-            theme::head(ui, "COLORS");
+            theme::head(ui, "Colors");
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                 for i in 0..s.inks.len() {
@@ -288,16 +289,16 @@ impl Desk {
             b.ink = b.ink.min(s.inks.len().saturating_sub(1));
             ui.horizontal(|ui| {
                 if let Some(c) = s.inks.get_mut(b.ink) {
-                    theme::color(ui, c);
-                    ui.label(theme::dim("CHANGES THIS COLOR EVERYWHERE"));
+                    parts::color(ui, c);
+                    ui.label(theme::dim("Changes this color everywhere"));
                 }
             });
-            if s.inks.len() < INKS.len() && theme::press(ui, super::icons::Icon::Plus, "COLOR", theme::Press::Plain).clicked() {
+            if s.inks.len() < INKS.len() && theme::press(ui, super::icons::Icon::Plus, "Color", theme::Press::Plain).clicked() {
                 let c = s.inks.get(b.ink).copied().unwrap_or(glam::Vec3::ONE);
                 s.inks.push(c * 0.8);
                 b.ink = s.inks.len() - 1;
             }
-            egui::ComboBox::from_id_salt("palettes").selected_text("OTHER COLORS").width(150.0).show_ui(ui, |ui| {
+            Pick::new("palettes").now("Other colors").wide(150.0).show(ui, |ui| {
                 ui.label(theme::dim("Each color becomes the one of the set\nthat is most like it. Undo brings them back."));
                 for (word, set) in PALETTES {
                     let inks: Vec<glam::Vec3> = set.iter().filter_map(|c| oz_lathe::value::color(c)).collect();
@@ -320,14 +321,14 @@ impl Desk {
                     }
                 }
             });
-            ui.separator();
+            parts::rule(ui);
             let (w, h) = s.size();
             let (mut nw, mut nh) = (w, h);
             let mut changing = false;
             ui.horizontal(|ui| {
-                theme::head(ui, "SIZE");
-                let a = ui.add(egui::DragValue::new(&mut nw).range(1..=64)).on_hover_text("How many pixels wide");
-                let b = ui.add(egui::DragValue::new(&mut nh).range(1..=64)).on_hover_text("How many pixels high");
+                theme::head(ui, "Size");
+                let a = ui.add(Number::new(&mut nw).range(1..=64)).tip("How many pixels wide");
+                let b = ui.add(Number::new(&mut nh).range(1..=64)).tip("How many pixels high");
                 changing = [a, b].iter().any(|r| r.has_focus() || r.dragged() || r.changed());
             });
             if !changing {
@@ -339,21 +340,21 @@ impl Desk {
                     f.iter_mut().for_each(|r| *r = format!("{:.<nw$}", r.chars().take(nw).collect::<String>()));
                 }
             }
-            ui.separator();
-            theme::head(ui, "MOVEMENTS");
+            parts::rule(ui);
+            theme::head(ui, "Movements");
             ui.label(theme::dim("idle, run and jump play by themselves in a walker"));
             let mut gone = None;
             let last = s.frames.len() - 1;
             for (i, r) in s.reels.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {
-                        if theme::tool(ui, b.reel == Some(i), super::icons::Icon::Play, "").on_hover_text("Shows it below").clicked() {
+                        if theme::tool(ui, b.reel == Some(i), super::icons::Icon::Play, "").tip("Shows it below").clicked() {
                             b.reel = if b.reel == Some(i) { None } else { Some(i) };
                         }
-                        ui.add(egui::TextEdit::singleline(&mut r.name).desired_width(58.0));
-                        ui.add(egui::DragValue::new(&mut r.from).range(0..=last)).on_hover_text("Its first picture");
-                        ui.add(egui::DragValue::new(&mut r.to).range(0..=last)).on_hover_text("Its last picture");
-                        ui.add(egui::DragValue::new(&mut r.fps).range(0.5..=30.0).speed(0.1)).on_hover_text("Pictures a second");
+                        ui.add(theme::line(&mut r.name, "name").wide(78.0));
+                        ui.add(Number::new(&mut r.from).range(0..=last)).tip("Its first picture");
+                        ui.add(Number::new(&mut r.to).range(0..=last)).tip("Its last picture");
+                        ui.add(Number::new(&mut r.fps).range(0.5..=30.0).speed(0.1)).tip("Pictures a second");
                         if theme::sign(ui, super::icons::Icon::Cross, "Takes it away").clicked() {
                             gone = Some(i);
                         }
@@ -364,7 +365,7 @@ impl Desk {
                 s.reels.remove(i);
                 b.reel = None;
             }
-            if theme::press(ui, super::icons::Icon::Plus, "MOVEMENT", theme::Press::Plain).clicked() {
+            if theme::press(ui, super::icons::Icon::Plus, "Movement", theme::Press::Plain).clicked() {
                 let name = ["idle", "run", "jump", "attack"].iter().find(|n| !s.reels.iter().any(|r| r.name == **n)).unwrap_or(&"more");
                 s.reels.push(Reel { name: name.to_string(), from: b.frame, to: last, fps: 8.0 });
                 b.reel = Some(s.reels.len() - 1);
@@ -375,7 +376,7 @@ impl Desk {
             let shown = b.reel.and_then(|i| s.reels.get(i)).map_or(b.frame, |r| s.frame(&r.name, b.clock));
             show(ui.painter(), &s, shown, r.shrink(10.0));
         });
-        egui::Panel::bottom("frames").exact_size(92.0).show(ui, |ui| {
+        egui::Panel::bottom("frames").exact_size(104.0).show(ui, |ui| {
             egui::ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     for i in 0..s.frames.len() {
@@ -400,11 +401,11 @@ impl Desk {
                                     b.frame = to as usize;
                                 }
                             }
-                            if theme::tool(ui, b.ahead, Some(I::Eye), "").on_hover_text("Shows the next picture faintly too, not only the one before").clicked() {
+                            if theme::tool(ui, b.ahead, Some(I::Eye), "").tip("Shows the next picture faintly too, not only the one before").clicked() {
                                 b.ahead = !b.ahead;
                             }
                         });
-                        if theme::press(ui, super::icons::Icon::Plus, "COPY", theme::Press::Plain).on_hover_text("Another picture like this one, after it").clicked() {
+                        if theme::press(ui, super::icons::Icon::Plus, "Copy", theme::Press::Plain).tip("Another picture like this one, after it").clicked() {
                             let f = s.frames[b.frame].clone();
                             s.frames.insert(b.frame + 1, f);
                             // (Movements stay with their pictures, and the new one is part of what it was copied from.)
@@ -414,7 +415,7 @@ impl Desk {
                             }
                             b.frame += 1;
                         }
-                        if ui.add_enabled_ui(s.frames.len() > 1, |ui| theme::press(ui, super::icons::Icon::Cross, "REMOVE", theme::Press::Quiet)).inner.clicked() {
+                        if ui.add_enabled_ui(s.frames.len() > 1, |ui| theme::press(ui, super::icons::Icon::Cross, "Remove", theme::Press::Quiet)).inner.clicked() {
                             let gone = b.frame;
                             s.frames.remove(gone);
                             b.frame = b.frame.min(s.frames.len() - 1);
@@ -429,34 +430,41 @@ impl Desk {
             });
         });
         egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for (t, word, k) in [(Tool::Pick, "CHOOSE", K::V), (Tool::Pen, "PEN", K::B), (Tool::Rub, "RUB OUT", K::E), (Tool::Shade, "SHADE", K::D), (Tool::Fill, "FILL", K::G), (Tool::Line, "LINE", K::L), (Tool::Box, "BOX", K::U), (Tool::Ball, "BALL", K::O), (Tool::Take, "TAKE COLOR", K::I)] {
-                    if theme::tool(ui, b.tool == t, None, word).on_hover_text(format!("{}   {}", k.name(), match t { Tool::Pick => "Draw a frame around a part. Drag moves it, Ctrl+C, X and V, Delete", Tool::Shade => "The next darker color; with Shift the next lighter", Tool::Take => "Or hold Alt with any other", Tool::Rub => "Or use the right button", _ => "" })).clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, k)) {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
+                for (t, word, k) in [(Tool::Pick, "Choose", K::V), (Tool::Pen, "Pen", K::B), (Tool::Rub, "Rub out", K::E), (Tool::Shade, "Shade", K::D), (Tool::Fill, "Fill", K::G), (Tool::Line, "Line", K::L), (Tool::Box, "Box", K::U), (Tool::Ball, "Ball", K::O), (Tool::Take, "Take color", K::I)] {
+                    if theme::tool(ui, b.tool == t, None, word).tip(format!("{}   {}", k.name(), match t { Tool::Pick => "Draw a frame around a part. Drag moves it, Ctrl+C, X and V, Delete", Tool::Shade => "The next darker color; with Shift the next lighter", Tool::Take => "Or hold Alt with any other", Tool::Rub => "Or use the right button", _ => "" })).clicked() || !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(M::NONE, k)) {
                         (b.tool, b.picked) = (t, None);
                     }
                 }
+                parts::rule(ui);
+                if theme::press(ui, super::icons::Icon::Both, "Puppet", theme::Press::Plain).tip("Makes a model you can rig and move out of it: what stands by itself in the picture - a head, an arm, a leg - becomes a piece of its own").clicked() {
+                    b.puppet = true;
+                }
+                if theme::press(ui, super::icons::Icon::Shelf(Shelf::Models), "From a model", theme::Press::Plain).tip("Draws this sprite after one of your models, with all of its movements").clicked() {
+                    b.after = self.project.models.keys().next().map(|m| (m.clone(), Drawn::default()));
+                }
             });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                ui.label(theme::dim("PEN"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
+                ui.label(theme::dim("Pen"));
                 for n in 0..4 {
-                    if theme::tool(ui, b.wide == n, None, &format!("{}", n + 1)).on_hover_text("How many pixels the pen, rubber and shade cover: [ and ]").clicked() {
+                    if theme::tool(ui, b.wide == n, None, &format!("{}", n + 1)).tip("How many pixels the pen, rubber and shade cover: [ and ]").clicked() {
                         b.wide = n;
                     }
                 }
                 if !ui.ctx().text_edit_focused() {
                     b.wide = (b.wide + ui.input(|i| i.key_pressed(K::CloseBracket) as i32 - i.key_pressed(K::OpenBracket) as i32)).clamp(0, 7);
                 }
-                if theme::tool(ui, b.dither, Some(super::icons::Icon::Shelf(Shelf::Tiles)), "DITHER").on_hover_text("Colors only every other pixel: two colors look like one between them").clicked() {
+                if theme::tool(ui, b.dither, Some(super::icons::Icon::Shelf(Shelf::Tiles)), "Dither").tip("Colors only every other pixel: two colors look like one between them").clicked() {
                     b.dither = !b.dither;
                 }
-                if theme::tool(ui, b.mirror, None, "MIRROR").on_hover_text("Draws on both sides at once").clicked() {
+                if theme::tool(ui, b.mirror, None, "Mirror").tip("Draws on both sides at once").clicked() {
                     b.mirror = !b.mirror;
                 }
-                ui.separator();
+                parts::rule(ui);
                 let mut whole = |ui: &mut egui::Ui, icon: Option<super::icons::Icon>, word: &str, about: &str, f: &dyn Fn(&Grid) -> Grid| {
-                    if theme::press(ui, icon, word, theme::Press::Quiet).on_hover_text(about).clicked() {
+                    if theme::press(ui, icon, word, theme::Press::Quiet).tip(about).clicked() {
                         s.frames[b.frame] = text(&f(&grid(&s, b.frame)));
                     }
                 };
@@ -466,17 +474,10 @@ impl Desk {
                 whole(ui, Some(I::Right), "", "One pixel to the right", &|g| g.iter().map(|r| { let mut r = r.clone(); r.rotate_right(1); r }).collect());
                 whole(ui, Some(I::Up), "", "One pixel up", &|g| { let mut g = g.clone(); g.rotate_left(1); g });
                 whole(ui, Some(I::Down), "", "One pixel down", &|g| { let mut g = g.clone(); g.rotate_right(1); g });
-                whole(ui, None, "TURN", "A quarter around, to the right", &|g| { let (w, h) = (g.first().map_or(0, Vec::len), g.len()); (0..h).map(|y| (0..w).map(|x| { let (a, c) = (x as f32 - (w as f32 - 1.0) * 0.5, y as f32 - (h as f32 - 1.0) * 0.5); let (i, k) = (((w as f32 - 1.0) * 0.5 + c).round(), ((h as f32 - 1.0) * 0.5 - a).round()); if i < 0.0 || k < 0.0 { '.' } else { g.get(k as usize).and_then(|r| r.get(i as usize)).copied().unwrap_or('.') } }).collect()).collect() });
+                whole(ui, None, "Turn", "A quarter around, to the right", &|g| { let (w, h) = (g.first().map_or(0, Vec::len), g.len()); (0..h).map(|y| (0..w).map(|x| { let (a, c) = (x as f32 - (w as f32 - 1.0) * 0.5, y as f32 - (h as f32 - 1.0) * 0.5); let (i, k) = (((w as f32 - 1.0) * 0.5 + c).round(), ((h as f32 - 1.0) * 0.5 - a).round()); if i < 0.0 || k < 0.0 { '.' } else { g.get(k as usize).and_then(|r| r.get(i as usize)).copied().unwrap_or('.') } }).collect()).collect() });
                 let ink = INKS.chars().nth(b.ink).unwrap_or('0');
-                whole(ui, None, "OUTLINE", "A line of the chosen color around all that is there", &|g| outlined(g, ink));
-                whole(ui, None, "CLEAR", "Rubs out this picture", &|g| g.iter().map(|r| vec!['.'; r.len()]).collect());
-                ui.separator();
-                if theme::press(ui, Some(I::Both), "PUPPET", theme::Press::Plain).on_hover_text("Makes a model you can rig and move out of it: what stands by itself in the picture - a head, an arm, a leg - becomes a piece of its own").clicked() {
-                    b.puppet = true;
-                }
-                if theme::press(ui, Some(I::Shelf(Shelf::Models)), "FROM A MODEL", theme::Press::Plain).on_hover_text("Draws this sprite after one of your models, with all of its movements").clicked() {
-                    b.after = self.project.models.keys().next().map(|m| (m.clone(), Drawn::default()));
-                }
+                whole(ui, None, "Outline", "A line of the chosen color around all that is there", &|g| outlined(g, ink));
+                whole(ui, None, "Clear", "Rubs out this picture", &|g| g.iter().map(|r| vec!['.'; r.len()]).collect());
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BASE)).show(ui, |ui| {
@@ -679,21 +680,20 @@ impl Desk {
     fn drawn_after(ctx: &egui::Context, b: &mut Bench, project: &oz_lathe::project::Project) -> Option<(String, Sprite, bool)> {
         let (mut name, mut how) = b.after.clone()?;
         let (mut open, mut done) = (true, None);
-        egui::Window::new("A SPRITE FROM A MODEL").open(&mut open).collapsible(false).resizable(false).default_pos(ctx.content_rect().center() - vec2(240.0, 220.0)).show(ctx, |ui| {
-            ui.set_width(470.0);
+        parts::sheet(ctx, "after a model", "A sprite from a model", &mut open, ctx.content_rect().center() - vec2(240.0, 220.0), 470.0, |ui| {
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("after").selected_text(&name).width(130.0).show_ui(ui, |ui| project.models.keys().for_each(|m| { ui.selectable_value(&mut name, m.clone(), m); }));
-                egui::ComboBox::from_id_salt("from").selected_text(how.from.word()).width(120.0).show_ui(ui, |ui| Seen::ALL.iter().for_each(|f| { ui.selectable_value(&mut how.from, *f, f.word()); }));
-                ui.label("HIGH");
-                ui.add(egui::DragValue::new(&mut how.tall).range(8..=64)).on_hover_text("In pixels");
+                Pick::new("after").now(&name).wide(130.0).show(ui, |ui| project.models.keys().for_each(|m| { parts::option_of(ui, &mut name, m.clone(), m); }));
+                Pick::new("from").now(how.from.word()).wide(120.0).show(ui, |ui| Seen::ALL.iter().for_each(|f| { parts::option_of(ui, &mut how.from, *f, f.word()); }));
+                ui.label("High");
+                ui.add(Number::new(&mut how.tall).range(8..=64)).tip("In pixels");
             });
             ui.horizontal(|ui| {
-                ui.label("LINE");
+                ui.label("Line");
                 theme::tick(ui, &mut how.line);
-                ui.label("SHADES");
-                ui.add(egui::DragValue::new(&mut how.steps).range(1..=6)).on_hover_text("In so many steps from dark to light");
-                ui.label("PICTURES A SECOND");
-                ui.add(egui::DragValue::new(&mut how.fps).range(2.0..=20.0).speed(0.1));
+                ui.label("Shades");
+                ui.add(Number::new(&mut how.steps).range(1..=6)).tip("In so many steps from dark to light");
+                ui.label("Pictures a second");
+                ui.add(Number::new(&mut how.fps).range(2.0..=20.0).speed(0.1));
             });
             // It is only drawn anew when something about it is another.
             let mark = crate::shapes::mark(&(&name, how, project.models.get(&name)));
@@ -718,15 +718,15 @@ impl Desk {
                 show(ui.painter(), &made, *f, Rect::from_min_size(r.min + vec2(w * i as f32, 0.0), vec2(w, r.height())).shrink(12.0));
             }
             let (w, h) = made.size();
-            ui.label(theme::dim(format!("{w} x {h} PIXELS   {} PICTURES   {} COLORS   {}", made.frames.len(), made.inks.len(), made.reels.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))));
+            ui.label(theme::dim(format!("{w} x {h} pixels   {} pictures   {} colors   {}", made.frames.len(), made.inks.len(), made.reels.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))));
             ui.horizontal(|ui| {
-                if theme::press(ui, None, "DRAW IT", theme::Press::Hot).on_hover_text("As a new sprite with the name of the model").clicked() {
+                if theme::press(ui, None, "Draw it", theme::Press::Hot).tip("As a new sprite with the name of the model").clicked() {
                     done = Some((name.clone(), (*made).clone(), false));
                 }
-                if theme::press(ui, None, "OVER THIS ONE", theme::Press::Plain).on_hover_text("In place of what the open sprite is now. Undo brings that back").clicked() {
+                if theme::press(ui, None, "Over this one", theme::Press::Plain).tip("In place of what the open sprite is now. Undo brings that back").clicked() {
                     done = Some((name.clone(), (*made).clone(), true));
                 }
-                ui.label(theme::dim("THEN GO OVER IT BY HAND"));
+                ui.label(theme::dim("Then go over it by hand"));
             });
         });
         b.after = (open && done.is_none()).then_some((name, how));

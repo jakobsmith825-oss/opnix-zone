@@ -18,8 +18,25 @@ struct Ask {
     at: Option<Vec3>,
 }
 
+/// Something tried out in an editor: a file as [`wav`] makes it.
+pub struct Trial {
+    pub wav: Vec<u8>,
+    /// Goes round until something else is tried out in its place.
+    pub round: bool,
+    /// How loud, of what the player's own volume allows.
+    pub volume: f32,
+}
+
+/// So many things can be tried out beside each other: a song, and the note one adds to it.
+pub const TRIALS: usize = 2;
+
 #[derive(Resource, Default)]
 pub struct Speaker {
+    /// What is to be tried out next in each place; `Some(None)` ends what is there.
+    trials: [Option<Option<Trial>>; TRIALS],
+    /// Where what is tried out has got to, in seconds since it began.
+    heard: [Option<f32>; TRIALS],
+    lost: bool,
     queue: Vec<Ask>,
     hums: Vec<(f32, f32)>,
     /// Which of the game's songs, and how much of its drums (0..1).
@@ -43,6 +60,23 @@ impl Speaker {
     /// A song made while the game runs, or changed.
     pub fn learn_song(&mut self, song: usize, what: Song) {
         self.songs.insert(song, what);
+    }
+    /// Tries something out, in place of what is tried out there now. Only the player's volume has
+    /// a say in how loud it is, and not how loud they want music or sounds in a game.
+    pub fn audition(&mut self, place: usize, what: Trial) {
+        self.trials[place % TRIALS] = Some(Some(what));
+    }
+    /// Ends what is tried out there.
+    pub fn hold(&mut self, place: usize) {
+        self.trials[place % TRIALS] = Some(None);
+    }
+    /// Where what is tried out there has got to, in seconds since it began; none when nothing is.
+    pub fn heard(&self, place: usize) -> Option<f32> {
+        self.heard[place % TRIALS]
+    }
+    /// Nothing can be heard at all: there is nothing in this computer to play it.
+    pub fn lost(&self) -> bool {
+        self.lost
     }
     pub fn play(&mut self, sound: usize) {
         self.ask(sound, 1.0, 1.0, None);
@@ -161,6 +195,65 @@ fn play(mut commands: Commands, mut bank: ResMut<Bank>, mut sources: ResMut<Asse
     }
 }
 
+/// What is tried out: comes in at once and goes without a click.
+#[cfg(feature = "audio")]
+#[derive(Component)]
+struct Tried {
+    place: usize,
+    volume: f32,
+    level: f32,
+    going: bool,
+}
+
+#[cfg(feature = "audio")]
+fn audition(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>, mut speaker: ResMut<Speaker>, settings: Res<Settings>, windows: Query<&Window>, time: Res<Time<Real>>, mut tried: Query<(Entity, &mut Tried, Option<&mut AudioSink>)>) {
+    /// How long it takes to come and to go, in seconds.
+    const EDGE: f32 = 0.03;
+    let new: Vec<_> = speaker.trials.iter_mut().map(Option::take).collect();
+    let loud = awake(&settings, &windows);
+    speaker.heard = Default::default();
+    for (e, mut t, sink) in &mut tried {
+        t.going |= new[t.place].is_some();
+        if let Some(mut sink) = sink {
+            let step = time.delta_secs() / EDGE;
+            t.level = if t.going { t.level - step } else { (t.level + step).min(1.0) };
+            sink.set_volume(Volume::Linear(t.level.max(0.0) * t.volume * loud));
+            if t.going && t.level <= 0.0 || sink.empty() {
+                commands.entity(e).despawn();
+            } else if !t.going {
+                speaker.heard[t.place] = Some(sink.position().as_secs_f32());
+            }
+        } else if t.going {
+            commands.entity(e).despawn();
+        }
+    }
+    for (place, trial) in new.into_iter().enumerate() {
+        let Some(Some(t)) = trial else { continue };
+        let mode = if t.round { PlaybackMode::Loop } else { PlaybackMode::Once };
+        // (A short sound begins with its loudest part: it is there from the first moment.)
+        let level = if t.round { 0.0 } else { 1.0 };
+        commands.spawn((Tried { place, volume: t.volume, level, going: false }, AudioPlayer::new(sources.add(AudioSource { bytes: t.wav.into() })), PlaybackSettings { mode, volume: Volume::Linear(level * t.volume * loud), ..default() }));
+        speaker.heard[place] = Some(0.0);
+    }
+}
+
+/// Notices when nothing of what is to be played ever begins: then there is no device for it. What
+/// waits is thrown away, or it would pile up for as long as the game runs.
+#[cfg(feature = "audio")]
+fn listen(mut commands: Commands, mut speaker: ResMut<Speaker>, time: Res<Time<Real>>, mut waited: Local<f32>, dumb: Query<Entity, (With<AudioPlayer>, Without<AudioSink>, Without<SpatialAudioSink>)>, sounding: Query<(), Or<(With<AudioSink>, With<SpatialAudioSink>)>>) {
+    /// How long a sound may take to begin, in seconds.
+    const PATIENCE: f32 = 3.0;
+    if !sounding.is_empty() {
+        (*waited, speaker.lost) = (0.0, false);
+    } else if !dumb.is_empty() {
+        *waited += time.delta_secs().min(0.1);
+        if *waited > PATIENCE {
+            speaker.lost = true;
+            dumb.iter().for_each(|e| commands.entity(e).despawn());
+        }
+    }
+}
+
 #[cfg(feature = "audio")]
 fn hum(speaker: Res<Speaker>, settings: Res<Settings>, windows: Query<&Window>, time: Res<Time<Real>>, mut hums: Query<(&mut Hum, &mut AudioSink)>) {
     let level = settings.get("ambience") * awake(&settings, &windows);
@@ -233,12 +326,13 @@ impl Plugin for SpeakerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Speaker>();
         #[cfg(feature = "audio")]
-        app.init_resource::<Jukebox>().add_systems(Startup, load).add_systems(PostUpdate, (play, hum, jukebox));
+        app.init_resource::<Jukebox>().add_systems(Startup, load).add_systems(PostUpdate, (play, hum, jukebox, audition, listen));
         #[cfg(not(feature = "audio"))]
         app.add_systems(PostUpdate, |mut speaker: ResMut<Speaker>| {
             speaker.queue.clear();
             speaker.learnt.clear();
             speaker.songs.clear();
+            speaker.trials = Default::default();
         });
     }
 }

@@ -24,7 +24,7 @@ pub struct Pad {
 const FAST: f32 = 780.0;
 const ROWS: [&str; 5] = ["1234567890-=", "qwertyuiop()", "asdfghjkl:\"_", "zxcvbnm,./{}", "[]+*<>~#%&;'"];
 /// What the last row of the letters does.
-const DEEDS: [(&str, K); 7] = [("SPACE", K::Space), ("ERASE", K::Backspace), ("NEW LINE", K::Enter), ("BIG", K::F20), ("<", K::ArrowLeft), (">", K::ArrowRight), ("DONE", K::Escape)];
+const DEEDS: [(&str, K); 7] = [("Space", K::Space), ("Erase", K::Backspace), ("New line", K::Enter), ("Big", K::F20), ("<", K::ArrowLeft), (">", K::ArrowRight), ("Done", K::Escape)];
 
 fn press(out: &mut Vec<Event>, key: K) {
     for pressed in [true, false] {
@@ -220,11 +220,11 @@ impl Pad {
                 }
                 ui.horizontal(|ui| {
                     for (x, (word, _)) in DEEDS.iter().enumerate() {
-                        key(ui, self.key == (ROWS.len(), x) || self.upper && *word == "BIG", word, 61.5);
+                        key(ui, self.key == (ROWS.len(), x) || self.upper && *word == "Big", word, 61.5);
                     }
                 });
                 let l = |b| menu.family.label(b);
-                ui.label(theme::dim(format!("{} TYPE   {} ERASE   {} SPACE   {} DONE", l(GamepadButton::South), l(GamepadButton::West), l(GamepadButton::North), l(GamepadButton::East))));
+                ui.label(theme::dim(format!("{} type   {} erase   {} space   {} done", l(GamepadButton::South), l(GamepadButton::West), l(GamepadButton::North), l(GamepadButton::East))));
             });
         });
     }

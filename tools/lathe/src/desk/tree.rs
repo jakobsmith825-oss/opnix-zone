@@ -1,6 +1,7 @@
 //! The scene as a tree, the shelves with everything else of the project, and the two boxes that
 //! come up over them: what to add, and what to call it.
 
+use super::parts::{self, Tip};
 use super::{Desk, Hear, Space, icons::{self, Icon}, theme};
 use bevy_egui::egui::{self, Key as K, Modifiers as M, RichText, Sense, vec2};
 use oz_lathe::{
@@ -73,9 +74,9 @@ impl Desk {
     pub(super) fn tree(&mut self, ui: &mut egui::Ui) {
         ui.add_space(3.0);
         ui.horizontal(|ui| {
-            theme::head(ui, &self.scene.to_uppercase());
+            theme::head(ui, &theme::nice(&self.scene));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::hot(ui, Icon::Plus, "ADD").on_hover_text("Adds a node to the one that is chosen (Shift+A)").clicked() {
+                if theme::hot(ui, Icon::Plus, "Add").tip("Adds a node to the one that is chosen (Shift+A)").clicked() {
                     self.tree.adding = Some(String::new());
                 }
             });
@@ -161,7 +162,7 @@ impl Desk {
         if (row.hovered() || n.hidden) && deep > 0 {
             let eye = egui::Rect::from_center_size(egui::pos2(right, rect.center().y), vec2(16.0, TALL));
             icons::draw(painter, if n.hidden { Icon::Shut } else { Icon::Eye }, eye.center(), 14.0, if n.hidden { BAD } else { DIM });
-            if ui.interact(eye, row.id.with("eye"), Sense::click()).on_hover_text("Drawn or not").clicked() {
+            if ui.interact(eye, row.id.with("eye"), Sense::click()).tip("Drawn or not").clicked() {
                 deeds.push(Deed::Hide(n.id));
             }
         }
@@ -174,7 +175,7 @@ impl Desk {
             let mark = egui::Rect::from_center_size(egui::pos2(right, rect.center().y), vec2(16.0, TALL));
             let bad = self.log.iter().any(|l| l.wrong && l.place.as_ref().is_some_and(|p| p.0 == n.script));
             icons::draw(painter, Icon::Shelf(Shelf::Scripts), mark.center(), 13.0, if bad { BAD } else { theme::SOFT });
-            if ui.interact(mark, row.id.with("script"), Sense::click()).on_hover_text(format!("{} - opens its script", n.script)).clicked() {
+            if ui.interact(mark, row.id.with("script"), Sense::click()).tip(format!("{} - opens its script", n.script)).clicked() {
                 deeds.push(Deed::Script(n.script.clone()));
             }
         }
@@ -188,9 +189,10 @@ impl Desk {
             deeds.push(Deed::Choose(n.id, false));
         }
         row.context_menu(|ui| {
+                    ui.set_max_width(parts::MENU);
             ui.set_min_width(190.0);
-            for (word, id) in [("ADD INSIDE", "add"), ("RENAME  (F2)", "name"), ("DOUBLE  (Ctrl+D)", "double"), ("GROUP  (Ctrl+G)", "group"), ("COPY  (Ctrl+C)", "copy"), ("CUT  (Ctrl+X)", "cut"), ("PASTE INSIDE  (Ctrl+V)", "paste"), ("NEW SCRIPT FOR IT", "script"), ("MAKE A SCENE OF IT", "scene"), ("SHOW IN THE VIEW  (F)", "look"), ("FASTEN OR FREE  (L)", "lock"), ("REMOVE  (Del)", "gone")] {
-                if ui.button(word).clicked() {
+            for (word, id) in [("Add inside", "add"), ("Rename  (F2)", "name"), ("Double  (Ctrl+D)", "double"), ("Group  (Ctrl+G)", "group"), ("Copy  (Ctrl+C)", "copy"), ("Cut  (Ctrl+X)", "cut"), ("Paste inside  (Ctrl+V)", "paste"), ("New script for it", "script"), ("Make a scene of it", "scene"), ("Show in the view  (F)", "look"), ("Fasten or free  (L)", "lock"), ("Remove  (Del)", "gone")] {
+                if parts::act(ui, word).clicked() {
                     deeds.push(Deed::Menu(n.id, id));
                     ui.close();
                 }
@@ -231,7 +233,7 @@ impl Desk {
             Deed::Move(id, to, before) => {
                 let Some(n) = scene.node(id) else { return };
                 if id == to || scene.within(to, id) {
-                    return self.say("NOTHING STANDS IN ITSELF", true);
+                    return self.say("Nothing stands in itself", true);
                 }
                 // It stays where it is in the world.
                 let (on, now) = (scene.spot(to), scene.spot(id));
@@ -295,17 +297,17 @@ impl Desk {
                 let each = vec2((ui.available_width() - 2.0 * 6.0) / Shelf::ALL.len() as f32, 0.0).min(vec2(44.0, 0.0));
                 for s in Shelf::ALL {
                     let how = if s == shelf { theme::Press::On } else { theme::Press::Quiet };
-                    if theme::press_wide(ui, Icon::Shelf(s), "", how, each).on_hover_text(s.folder().to_uppercase()).clicked() {
+                    if theme::press_wide(ui, Icon::Shelf(s), "", how, each).tip(theme::nice(&s.folder())).clicked() {
                         self.tree.shelf = Some(s);
                     }
                 }
             });
         }
         ui.horizontal(|ui| {
-            theme::head(ui, &shelf.folder().to_uppercase());
+            theme::head(ui, &theme::nice(shelf.folder()));
             ui.label(theme::dim(self.project.names(shelf).len().to_string()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::hot(ui, Icon::Plus, "NEW").on_hover_text(format!("Makes a new {}", shelf.one())).clicked() {
+                if theme::hot(ui, Icon::Plus, "New").tip(format!("Makes a new {}", shelf.one())).clicked() {
                     self.tree.naming = Some(Naming { what: Named::New(shelf), text: String::new(), fresh: true });
                 }
             });
@@ -313,7 +315,7 @@ impl Desk {
         // (A few are found by looking.)
         const MANY: usize = 8;
         if self.project.names(shelf).len() > MANY {
-            ui.add(theme::line(&mut self.tree.find, "FIND"));
+            ui.add(theme::line(&mut self.tree.find, "Find"));
         } else {
             self.tree.find.clear();
         }
@@ -325,16 +327,14 @@ impl Desk {
             for name in &names {
                 let on = open.as_ref() == Some(name) && (own.is_some() || shelf == Shelf::Scenes);
                 let start = shelf == Shelf::Scenes && *name == self.project.about.start;
-                let words = RichText::new(if start { format!("{name}  (START)") } else { name.clone() });
                 // (Room on the left for its picture.)
-                let r = ui.scope(|ui| {
-                    ui.spacing_mut().button_padding.x = 28.0;
-                    ui.add(egui::Button::selectable(on, words).right_text("").truncate().min_size(vec2(ui.available_width(), 23.0)).sense(Sense::click_and_drag()))
-                }).inner;
+                let r = parts::Entry::new(on, name).inset(30.0).right(if start { "start" } else { "" }).drags().show(ui);
                 let face = if shelf == Shelf::Models && ui.is_rect_visible(r.rect) { self.face_of(ui, name) } else { None };
                 if let Some(t) = face {
                     let at = egui::Rect::from_center_size(r.rect.left_center() + vec2(15.0, 0.0), vec2(22.0, 22.0));
                     ui.painter().image(t, at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                } else if let Some(s) = self.project.sprites.get(name).filter(|_| shelf == Shelf::Sprites && ui.is_rect_visible(r.rect)) {
+                    super::sprite::show(ui.painter(), s, 0, egui::Rect::from_center_size(r.rect.left_center() + vec2(15.0, 0.0), vec2(20.0, 20.0)));
                 } else {
                     icons::draw(ui.painter(), Icon::Shelf(shelf), r.rect.left_center() + vec2(15.0, 0.0), 13.0, if on { HOT } else { DIM });
                 }
@@ -346,20 +346,21 @@ impl Desk {
                     deed = Some((name.clone(), "open"));
                 }
                 r.context_menu(|ui| {
+                    ui.set_max_width(parts::MENU);
                     ui.set_min_width(170.0);
-                    for (word, id) in [("OPEN", "open"), ("RENAME", "name"), ("DOUBLE", "double"), ("WHERE IS IT USED?", "uses"), ("REMOVE", "gone")] {
-                        if ui.button(word).clicked() {
+                    for (word, id) in [("Open", "open"), ("Rename", "name"), ("Double", "double"), ("Where is it used?", "uses"), ("Remove", "gone")] {
+                        if parts::act(ui, word).clicked() {
                             deed = Some((name.clone(), id));
                             ui.close();
                         }
                     }
-                    if shelf == Shelf::Scenes && ui.button("BEGIN THE GAME WITH IT").clicked() {
+                    if shelf == Shelf::Scenes && parts::act(ui, "Begin the game with it").clicked() {
                         deed = Some((name.clone(), "start"));
                         ui.close();
                     }
                 });
                 let used = if shelf == Shelf::Scenes || shelf == Shelf::Models { "Drag it into the view, or open it" } else { "Drag it onto a node, or open it" };
-                r.on_hover_text(used);
+                r.tip(used);
             }
             if names.is_empty() {
                 ui.label(theme::dim(format!("No {} yet.", shelf.folder())));
@@ -368,8 +369,9 @@ impl Desk {
         let Some((name, what)) = deed else { return };
         match what {
             "open" => {
-                if shelf == Shelf::Sounds {
-                    self.hear.push(Hear::Named(name.clone()));
+                // (One that is open already is heard again; another is when it is opened.)
+                if let Some(s) = self.project.sounds.get(&name).filter(|_| shelf == Shelf::Sounds && self.opened(shelf).as_ref() == Some(&name)) {
+                    self.ears.sound(s);
                 }
                 self.show(shelf, &name);
             }
@@ -387,10 +389,10 @@ impl Desk {
             }
             _ => {
                 if shelf == Shelf::Scenes && self.project.scenes.len() < 2 {
-                    return self.say("A GAME NEEDS AT LEAST ONE SCENE", true);
+                    return self.say("A game needs at least one scene", true);
                 }
                 self.edit(vec![Edit::Thing { shelf, name: name.clone(), text: None }]);
-                self.say(format!("{} IS GONE. UNDO BRINGS IT BACK", name.to_uppercase()), false);
+                self.say(format!("{} is gone. Undo brings it back", theme::nice(&name)), false);
             }
         }
     }
@@ -406,14 +408,14 @@ impl Desk {
         let mut close = false;
         // (Its upper edge stays where it is while the list gets shorter.)
         let place = egui::Modal::default_area("adding".into()).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 70.0));
-        let modal = egui::Modal::new("adding".into()).area(place).show(ctx, |ui| {
+        let modal = egui::Modal::new("adding".into()).frame(parts::card()).area(place).show(ctx, |ui| {
             ui.set_width(720.0);
             ui.horizontal(|ui| {
-                theme::head(ui, "ADD A NODE");
-                let into = self.node().map_or("THE SCENE".to_string(), |n| n.name.clone());
-                ui.label(theme::dim(format!("INTO {into}")));
+                theme::head(ui, "Add a node");
+                let into = self.node().map_or("The scene".to_string(), |n| n.name.clone());
+                ui.label(theme::dim(format!("Into {into}")));
             });
-            let text = ui.add(theme::line(&mut find, "FIND: A NAME, WHAT IT DOES, OR WHAT GODOT CALLS IT"));
+            let text = ui.add(theme::line(&mut find, "Find: a name, what it does, or what Godot calls it"));
             text.request_focus();
             let words = find.to_lowercase();
             let fits = |k: &Kind| {
@@ -440,7 +442,7 @@ impl Desk {
                                 let r = ui.horizontal(|ui| {
                                     theme::kind_sign(ui, *k);
                                     let lit = Some(k) == first && !words.is_empty();
-                                    ui.add(egui::Button::selectable(lit, f.name).right_text("").min_size(vec2(ui.available_width(), 20.0)))
+                                    parts::Entry::new(lit, f.name).show(ui)
                                 }).inner;
                                 let r = r.on_hover_ui(|ui| {
                                     ui.set_max_width(330.0);
@@ -457,7 +459,7 @@ impl Desk {
                         }
                         // The project's own things, at the end of the last column.
                         if ui.id() == ui.id() && ui.max_rect().right() > ctx.viewport_rect().center().x + 200.0 {
-                            for (shelf, kind, prop, word) in [(Shelf::Scenes, Kind::Scene, "scene", "YOUR SCENES"), (Shelf::Models, Kind::Model, "model", "YOUR MODELS")] {
+                            for (shelf, kind, prop, word) in [(Shelf::Scenes, Kind::Scene, "scene", "Your scenes"), (Shelf::Models, Kind::Model, "model", "Your models")] {
                                 let names: Vec<String> = self.project.names(shelf).into_iter().filter(|n| n.contains(&words) && *n != self.scene).collect();
                                 if names.is_empty() {
                                     continue;
@@ -468,7 +470,7 @@ impl Desk {
                                     let r = ui.horizontal(|ui| {
                                         let (at, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover());
                                         icons::draw(ui.painter(), Icon::Shelf(shelf), at.center(), 15.0, HOT);
-                                        ui.add(egui::Button::selectable(false, name.as_str()).right_text("").min_size(vec2(ui.available_width(), 20.0)))
+                                        parts::Entry::new(false, &name).show(ui)
                                     }).inner;
                                     if r.clicked() {
                                         made = Some(Node::new(kind, nice(&name)).with(prop, name));
@@ -480,7 +482,7 @@ impl Desk {
                 });
             });
             ui.add_space(4.0);
-            close = theme::press(ui, None, "CANCEL  (ESC)", theme::Press::Quiet).clicked();
+            close = theme::press(ui, None, "Cancel  (Esc)", theme::Press::Quiet).clicked();
         });
         if let Some(node) = made {
             self.add(node, None);
@@ -521,43 +523,42 @@ impl Desk {
     pub(super) fn namer(&mut self, ctx: &egui::Context) {
         let Some(mut naming) = self.tree.naming.take() else { return };
         let (title, free) = match &naming.what {
-            Named::Node(_) => ("RENAME".to_string(), true),
-            Named::New(s) => (format!("NEW {}", s.one().to_uppercase()), false),
-            Named::Thing(s, _) => (format!("RENAME THIS {}", s.one().to_uppercase()), false),
-            Named::ScriptFor(_) => ("NEW SCRIPT".into(), false),
-            Named::SceneOf(_) => ("NEW SCENE".into(), false),
+            Named::Node(_) => ("Rename".to_string(), true),
+            Named::New(s) => (format!("New {}", theme::nice(&s.one())), false),
+            Named::Thing(s, _) => (format!("Rename this {}", theme::nice(&s.one())), false),
+            Named::ScriptFor(_) => ("New script".into(), false),
+            Named::SceneOf(_) => ("New scene".into(), false),
         };
         let mut done = false;
         let mut close = false;
-        let modal = egui::Modal::new("naming".into()).show(ctx, |ui| {
+        let modal = egui::Modal::new("naming".into()).frame(parts::card()).show(ctx, |ui| {
             let whole = matches!(naming.what, Named::New(Shelf::Models));
             ui.set_width(if whole { 500.0 } else { 320.0 });
             theme::head(ui, &title);
             if whole {
                 super::model::starters(ui, &mut self.model.boxes, &mut self.tree.starter);
             }
-            let out = theme::line(&mut naming.text, "ITS NAME").show(ui);
-            out.response.response.request_focus();
+            let id = egui::Id::new("its name");
             if naming.fresh {
                 naming.fresh = false;
-                let mut state = out.state.clone();
-                let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(naming.text.chars().count()));
-                state.cursor.set_char_range(Some(all));
-                state.store(ctx, out.response.response.id);
+                let mut state = egui::text_edit::TextEditState::default();
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(naming.text.chars().count()))));
+                state.store(ctx, id);
             }
+            ui.add(theme::line(&mut naming.text, "Its name").id(id)).request_focus();
             let name = if free { naming.text.trim().to_string() } else { clean(&naming.text) };
             if !free && !name.is_empty() && name != naming.text {
                 ui.label(theme::dim(format!("It will be called {name}")));
             }
             ui.horizontal(|ui| {
                 done = theme::hot(ui, None, "OK").clicked() || ui.input(|i| i.key_pressed(K::Enter));
-                close = theme::press(ui, None, "CANCEL", theme::Press::Plain).clicked();
+                close = theme::press(ui, None, "Cancel", theme::Press::Plain).clicked();
             });
         });
         if done {
             let name = if free { naming.text.trim().to_string() } else { clean(&naming.text) };
             if name.is_empty() {
-                self.say("IT NEEDS A NAME", true);
+                self.say("It needs a name", true);
                 self.tree.naming = Some(naming);
                 return;
             }
@@ -618,7 +619,7 @@ impl Desk {
             }
             Named::SceneOf(id) => {
                 let Some(s) = self.sheet().cloned() else { return };
-                let Some(n) = s.node(id).filter(|n| n.parent != 0).cloned() else { return self.say("THE TOP IS A SCENE ALREADY", true) };
+                let Some(n) = s.node(id).filter(|n| n.parent != 0).cloned() else { return self.say("The top is a scene already", true) };
                 let name = self.project.free_name(Shelf::Scenes, &name);
                 let mut new = Scene { nodes: s.branch(id).iter().filter_map(|i| s.node(*i).cloned()).collect() };
                 new.nodes[0].parent = 0;
@@ -630,7 +631,7 @@ impl Desk {
                     Edit::Cut { scene: scene.clone(), id },
                     Edit::Node { scene, node: Box::new(there), before: None },
                 ]);
-                self.say(format!("{} IS A SCENE NOW, AND CAN BE USED AGAIN AND AGAIN", name.to_uppercase()), false);
+                self.say(format!("{} is a scene now, and can be used again and again", theme::nice(&name)), false);
             }
         }
     }

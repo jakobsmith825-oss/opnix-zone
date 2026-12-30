@@ -79,9 +79,9 @@ struct Script {
     hand: Option<(Vec2, Vec2, u32, u32)>,
     pointer: Vec2,
     typing: VecDeque<char>,
-    /// The letter that Ctrl is held for, and in how many frames Ctrl comes up again. It goes down
+    /// The keys that are held for a letter, that letter, and in how many frames they come up again. They go down
     /// a frame before the letter and up a frame after: whoever listens asks once a frame.
-    ctrl: Option<(Key, u32)>,
+    ctrl: Option<(Vec<Key>, Key, u32)>,
 }
 
 pub fn install(app: &mut App) {
@@ -116,12 +116,12 @@ fn step(world: &mut World, script: &mut Script) {
         point(world, script.pointer);
         script.hand = (gone < many).then_some((from, to, many, gone));
     }
-    if let Some((letter, left)) = script.ctrl.take() {
+    if let Some((held, letter, left)) = script.ctrl.take() {
         match left {
-            0 => send(world, Key::Control, ButtonState::Released),
+            0 => held.iter().for_each(|k| send(world, k.clone(), ButtonState::Released)),
             _ => strike(world, letter.clone()),
         }
-        script.ctrl = left.checked_sub(1).map(|left| (letter, left));
+        script.ctrl = left.checked_sub(1).map(|left| (held, letter, left));
     }
     // (A letter every other frame, as quick as a quick typist.)
     if script.wait.is_multiple_of(2) && let Some(c) = script.typing.pop_front() {
@@ -220,14 +220,19 @@ fn step(world: &mut World, script: &mut Script) {
         // `with a`: a letter with Ctrl held.
         "with" => {
             send(world, Key::Control, ButtonState::Pressed);
-            script.ctrl = Some((Key::Character(word(1).into()), 1));
+            script.ctrl = Some((vec![Key::Control], Key::Character(word(1).into()), 1));
             script.wait = 5;
         }
         // `press Home`, `press p`: a key for those who read messages, down and up.
         "press" => {
-            let keys = [("End", Key::End), ("Home", Key::Home), ("Down", Key::ArrowDown), ("Up", Key::ArrowUp), ("Left", Key::ArrowLeft), ("Right", Key::ArrowRight), ("Esc", Key::Escape), ("Tab", Key::Tab), ("Back", Key::Backspace), ("Delete", Key::Delete), ("Space", Key::Space), ("Enter", Key::Enter), ("F10", Key::F10), ("F12", Key::F12)];
-            let key = keys.into_iter().find(|k| k.0 == word(1)).map_or_else(|| Key::Character(word(1).into()), |k| k.1);
-            strike(world, key);
+            let keys = [("End", Key::End), ("Home", Key::Home), ("Down", Key::ArrowDown), ("Up", Key::ArrowUp), ("Left", Key::ArrowLeft), ("Right", Key::ArrowRight), ("Esc", Key::Escape), ("Escape", Key::Escape), ("Tab", Key::Tab), ("Back", Key::Backspace), ("Delete", Key::Delete), ("Space", Key::Space), ("Enter", Key::Enter), ("F1", Key::F1), ("F2", Key::F2), ("F3", Key::F3), ("F5", Key::F5), ("F6", Key::F6), ("F7", Key::F7), ("F8", Key::F8), ("F9", Key::F9), ("F10", Key::F10), ("F11", Key::F11), ("F12", Key::F12)];
+            // (`Ctrl+K`, `Shift+A`: with others held down.)
+            let mut held: Vec<&str> = word(1).split('+').filter(|k| !k.is_empty()).collect();
+            let last = held.pop().unwrap_or("+");
+            let held: Vec<Key> = held.iter().map(|k| match *k { "Ctrl" => Key::Control, "Alt" => Key::Alt, _ => Key::Shift }).collect();
+            let key = keys.into_iter().find(|k| k.0 == last).map_or_else(|| Key::Character(last.into()), |k| k.1);
+            held.iter().for_each(|k| send(world, k.clone(), ButtonState::Pressed));
+            if held.is_empty() { strike(world, key) } else { script.ctrl = Some((held, key, 1)) }
             script.wait = 3;
         }
         // The mouse is held from `down` to `up`.

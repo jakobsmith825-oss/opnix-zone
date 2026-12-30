@@ -2,6 +2,7 @@
 //! limbs. This is the workspace and the panel at its side; the view with its tools is in `build`,
 //! the line of time in `moves`, the board for drawing lines in `board`.
 
+use super::parts::{self, Number, Slide, Pick, Tip};
 use super::{Desk, Hear, board, boxes::{self, Boxes}, gizmo, icons::Icon, inspector::{row, three}, theme};
 use bevy_egui::egui::{self, RichText, Sense, Stroke, vec2};
 use glam::{Quat, Vec3};
@@ -75,7 +76,7 @@ pub struct Bench {
     /// Where the hand went so far.
     pub(super) trace: Vec<Mark>,
     /// Pieces slide over others while the mouse is held: from where, and how far beside the hand.
-    pub(super) slide: Option<super::build::Slide>,
+    pub(super) slide: Option<super::build::Glide>,
     pub(super) frame: Option<egui::Pos2>,
     /// The place of a tube that is moved.
     pub(super) point: Option<usize>,
@@ -166,7 +167,7 @@ impl Desk {
 
     pub(super) fn model_space(&mut self, ui: &mut egui::Ui) {
         let Some((name, was)) = self.model() else {
-            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, "NO MODEL IS OPEN. + NEW MAKES ONE."));
+            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, super::icons::Icon::Shelf(Shelf::Models), "No model is open"));
             return;
         };
         if self.model.seen != name {
@@ -421,14 +422,14 @@ impl Desk {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(3.0);
             ui.horizontal(|ui| {
-                theme::head(ui, "PIECES");
+                theme::head(ui, "Pieces");
                 ui.label(theme::dim(m.parts.len().to_string()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::press(ui, None, "ALL", Press::Quiet).on_hover_text("Chooses all of them (Ctrl+A)").clicked() {
+                    if theme::press(ui, None, "All", Press::Quiet).tip("Chooses all of them (Ctrl+A)").clicked() {
                         self.model.parts = (0..m.parts.len()).collect();
                         self.model.limb = None;
                     }
-                    if theme::press(ui, None, "CENTER", Press::Quiet).on_hover_text("Sets the whole model on the ground, in the middle it turns around").clicked() {
+                    if theme::press(ui, None, "Center", Press::Quiet).tip("Sets the whole model on the ground, in the middle it turns around").clicked() {
                         m.center();
                     }
                 });
@@ -436,6 +437,7 @@ impl Desk {
             let more = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             egui::ScrollArea::vertical().id_salt("pieces").max_height(132.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().item_spacing.y = 1.0;
                 for i in 0..m.parts.len() {
                     let p = m.parts[i].clone();
                     let on = self.model.parts.contains(&i);
@@ -449,7 +451,7 @@ impl Desk {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                         if p.carve { ui.painter().rect_stroke(r, 3.0, Stroke::new(1.5, theme::SOFT), egui::StrokeKind::Inside); } else { ui.painter().rect_filled(r, 3.0, theme::paint(p.color)); }
-                        let r = ui.add(egui::Button::selectable(on, (word, egui::Atom::grow())).truncate().min_size(vec2(ui.available_width(), 18.0)));
+                        let r = parts::Entry::new(on, &word).show(ui);
                         if r.clicked() || r.secondary_clicked() && !on {
                             self.choose_part(m, i, more, true);
                         }
@@ -457,31 +459,31 @@ impl Desk {
                     });
                 }
             });
-            ui.separator();
+            parts::rule(ui);
             if !self.model.parts.is_empty() {
                 self.part_side(ui, m);
-                ui.separator();
+                parts::rule(ui);
             }
             self.limb_side(ui, m);
-            ui.separator();
-            theme::section(ui, "CLAY", m.soft > 0.0, |ui| {
+            parts::rule(ui);
+            theme::section(ui, "Clay", m.soft > 0.0, |ui| {
                 if row(ui, "soft", "Pieces melt into each other over so many metres, like clay. 0 leaves them as they are.", m.soft > 0.0, |ui| {
                     ui.spacing_mut().slider_width = ui.available_width() - 56.0;
-                    ui.add(egui::Slider::new(&mut m.soft, 0.0..=0.5).step_by(0.005));
+                    ui.add(Slide::new(&mut m.soft, 0.0..=0.5).step_by(0.005));
                 }) { m.soft = 0.0; }
                 if row(ui, "fine", "How finely the clay is worked. Twice as fine shows more and takes longer to make.", m.fine != 1.0, |ui| {
                     ui.spacing_mut().slider_width = ui.available_width() - 56.0;
-                    ui.add(egui::Slider::new(&mut m.fine, 0.5..=2.5).step_by(0.1));
+                    ui.add(Slide::new(&mut m.fine, 0.5..=2.5).step_by(0.1));
                 }) { m.fine = 1.0; }
                 row(ui, "one skin", "The clay of all limbs is one skin that bends at the joints, as a body does. Otherwise each limb is a piece of its own.", m.skin, |ui| { theme::tick(ui, &mut m.skin); });
             });
             if !m.paint.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(theme::dim(format!("{} STROKES OF PAINT", m.paint.len())));
-                    if theme::press(ui, Icon::Undo, "LAST", Press::Quiet).on_hover_text("Takes the last stroke off").clicked() {
+                    ui.label(theme::dim(format!("{} strokes of paint", m.paint.len())));
+                    if theme::press(ui, Icon::Undo, "Last", Press::Quiet).tip("Takes the last stroke off").clicked() {
                         m.paint.pop();
                     }
-                    if theme::press(ui, Icon::Cross, "ALL", Press::Quiet).on_hover_text("Takes all paint off").clicked() {
+                    if theme::press(ui, Icon::Cross, "All", Press::Quiet).tip("Takes all paint off").clicked() {
                         m.paint.clear();
                     }
                 });
@@ -491,27 +493,28 @@ impl Desk {
 
     /// What can be done to the chosen pieces.
     pub(super) fn part_menu(&mut self, ui: &mut egui::Ui, m: &mut Model) {
-        let deed = |ui: &mut egui::Ui, word: &str, key: &str| ui.add(egui::Button::new(word).shortcut_text(key).min_size(vec2(200.0, 0.0))).clicked();
-        if deed(ui, "ONE MORE BESIDE IT", "CTRL+D") {
+        ui.set_max_width(parts::MENU);
+        let deed = |ui: &mut egui::Ui, word: &str, key: &str| parts::act_key(ui, word, key).clicked();
+        if deed(ui, "One more beside it", "Ctrl+D") {
             self.double_parts(m);
         }
-        if deed(ui, "COPY", "CTRL+C") {
+        if deed(ui, "Copy", "Ctrl+C") {
             self.copy_parts(m);
         }
-        if deed(ui, "TOGETHER", "CTRL+G") {
+        if deed(ui, "Together", "Ctrl+G") {
             self.group_parts(m, true);
         }
-        if deed(ui, "EACH ALONE", "CTRL+SHIFT+G") {
+        if deed(ui, "Each alone", "Ctrl+Shift+G") {
             self.group_parts(m, false);
         }
-        if deed(ui, "INTO THE MIDDLE", "") {
+        if deed(ui, "Into the middle", "") {
             self.model.parts.iter().for_each(|i| m.parts[*i].at.x = 0.0);
         }
-        if deed(ui, "DOWN TO THE FLOOR", "") {
+        if deed(ui, "Down to the floor", "") {
             let low = Model::of(self.model.parts.iter().map(|i| Part { carve: false, ..m.parts[*i].clone() }).collect()).bounds().0.y;
             self.model.parts.iter().for_each(|i| m.parts[*i].at.y -= low);
         }
-        if deed(ui, "OVER TO THE OTHER SIDE", "") {
+        if deed(ui, "Over to the other side", "") {
             for i in &self.model.parts {
                 let p = &mut m.parts[*i];
                 let (limb, mirror) = (p.limb.clone(), p.mirror);
@@ -519,14 +522,14 @@ impl Desk {
             }
         }
         // (A hole only goes through what is before it in the list.)
-        if deed(ui, "FIRST IN THE LIST", "") {
+        if deed(ui, "First in the list", "") {
             self.order(m, false);
         }
-        if deed(ui, "LAST IN THE LIST", "") {
+        if deed(ui, "Last in the list", "") {
             self.order(m, true);
         }
-        ui.separator();
-        if deed(ui, "REMOVE", "DEL") {
+        parts::rule(ui);
+        if deed(ui, "Remove", "Del") {
             self.cut_part(m);
         }
     }
@@ -543,7 +546,7 @@ impl Desk {
         let mut from = self.model.parts.clone();
         from.sort_unstable();
         self.model.spare = from.iter().filter_map(|i| m.parts.get(*i)).cloned().collect();
-        self.say(format!("{} COPIED. CTRL+V PUTS THEM INTO ANY MODEL", self.model.spare.len()), false);
+        self.say(format!("{} copied. Ctrl+V puts them into any model", self.model.spare.len()), false);
     }
     pub(super) fn group_parts(&mut self, m: &mut Model, together: bool) {
         let group = if together { m.parts.iter().map(|p| p.group).max().unwrap_or(0) + 1 } else { 0 };
@@ -558,7 +561,7 @@ impl Desk {
             ui.label(theme::dim("The chosen pieces turn around a joint of their own. A name from here knows how to walk, fly or roll by itself."));
             for names in [["head", "neck", "jaw"], ["arm", "hand", "wing"], ["leg", "shin", "tail"], ["fore", "hind", "ear"], ["wheel", "rotor", "limb"]] {
                 ui.horizontal(|ui| for n in names {
-                    if theme::press_wide(ui, None, &n.to_uppercase(), Press::Plain, vec2(70.0, 0.0)).clicked() {
+                    if theme::press_wide(ui, None, &theme::nice(n), Press::Plain, vec2(70.0, 0.0)).clicked() {
                         self.rig(m, n);
                         ui.close();
                     }
@@ -573,7 +576,7 @@ impl Desk {
         let was = m.parts[i].clone();
         let mut p = was.clone();
         ui.horizontal(|ui| {
-            theme::head(ui, &if many > 1 { format!("{many} PIECES") } else { "THIS PIECE".into() });
+            theme::head(ui, &if many > 1 { format!("{many} pieces") } else { "This piece".into() });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::sign(ui, Icon::Cross, "Takes it away (Del)").clicked() {
                     self.cut_part(m);
@@ -582,7 +585,7 @@ impl Desk {
                     self.double_parts(m);
                 }
                 if m.parts[i].limb.is_empty() {
-                    self.hang(ui, "LIMB", m).on_hover_text("Hangs it on a limb: it turns around a joint, and can be moved");
+                    self.hang(ui, "Limb", m).tip("Hangs it on a limb: it turns around a joint, and can be moved");
                 }
             });
         });
@@ -609,29 +612,29 @@ impl Desk {
         });
         row(ui, "color", "Its color; and beside it the one it fades to at its top, if you like.", p.fade.is_some(), |ui| {
             ui.horizontal(|ui| {
-                theme::color(ui, &mut p.color);
+                parts::color(ui, &mut p.color);
                 let mut fades = p.fade.is_some();
-                ui.label(theme::dim("TOP"));
+                ui.label(theme::dim("Top"));
                 if theme::tick(ui, &mut fades).changed() {
                     p.fade = fades.then_some((p.color * 1.4).min(Vec3::ONE));
                 }
                 if let Some(f) = &mut p.fade {
-                    theme::color(ui, f);
+                    parts::color(ui, f);
                 }
             });
         });
         row(ui, "surface", "What it is made of.", p.surface != "plain", |ui| {
-            egui::ComboBox::from_id_salt("surface").selected_text(&p.surface).width(ui.available_width() - 8.0).show_ui(ui, |ui| SURFACES.iter().for_each(|s| { ui.selectable_value(&mut p.surface, s.to_string(), *s); }));
+            Pick::new("surface").now(&p.surface).wide(ui.available_width() - 8.0).show(ui, |ui| SURFACES.iter().for_each(|s| { parts::option_of(ui, &mut p.surface, s.to_string(), *s); }));
         });
         row(ui, "metal", "Polished: it takes its color from what is around it.", p.metal, |ui| { theme::tick(ui, &mut p.metal); });
         if m.soft > 0.0 {
             row(ui, "hard", "Does not melt into the clay: teeth, buttons, armour.", p.hard, |ui| { theme::tick(ui, &mut p.hard); });
         }
-        row(ui, "glow", "How brightly it shines by itself.", p.glow > 0.0, |ui| { ui.add(egui::DragValue::new(&mut p.glow).range(0.0..=12.0).speed(0.05)); });
-        theme::section(ui, "FORM", true, |ui| {
+        row(ui, "glow", "How brightly it shines by itself.", p.glow > 0.0, |ui| { ui.add(Number::new(&mut p.glow).range(0.0..=12.0).speed(0.05)); });
+        theme::section(ui, "Form", true, |ui| {
             row(ui, "form", "Its form.", false, |ui| {
-                egui::ComboBox::from_id_salt("form").selected_text(format!("{:?}", p.form)).width(ui.available_width() - 8.0).show_ui(ui, |ui| for f in Form::ALL {
-                    if ui.selectable_label(p.form == f, format!("{f:?}")).clicked() && p.form != f {
+                Pick::new("form").now(format!("{:?}", p.form)).wide(ui.available_width() - 8.0).show(ui, |ui| for f in Form::ALL {
+                    if parts::option(ui, p.form == f, format!("{f:?}")).clicked() && p.form != f {
                         p.form = f;
                         // (A line made for another form means nothing here.)
                         (p.line, p.curved) = (f.line(), matches!(f, Form::Spun | Form::Tube));
@@ -640,11 +643,11 @@ impl Desk {
             });
             let slide = |ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64| {
                 ui.spacing_mut().slider_width = ui.available_width() - 56.0;
-                ui.add(egui::Slider::new(v, range).step_by(step));
+                ui.add(Slide::new(v, range).step_by(step));
             };
             if matches!(p.form, Form::Spun | Form::Outline) {
                 row(ui, "line", "The line it is made from: draw your own, or take a ready one.", false, |ui| {
-                    if theme::press(ui, Icon::Pen, "DRAW IT", if self.model.board.open { Press::On } else { Press::Plain }).clicked() {
+                    if theme::press(ui, Icon::Pen, "Draw it", if self.model.board.open { Press::On } else { Press::Plain }).clicked() {
                         self.model.board.open = !self.model.board.open;
                     }
                 });
@@ -652,7 +655,7 @@ impl Desk {
             if p.form == Form::Sheet {
                 row(ui, "sprite", "What is on it.", false, |ui| {
                     let mut to = p.sprite.clone();
-                    egui::ComboBox::from_id_salt("sprite").selected_text(if to.is_empty() { "none" } else { &to }).width(ui.available_width() - 8.0).show_ui(ui, |ui| self.project.sprites.keys().for_each(|s| { ui.selectable_value(&mut to, s.clone(), s); }));
+                    Pick::new("sprite").now(if to.is_empty() { "none" } else { &to }).wide(ui.available_width() - 8.0).show(ui, |ui| self.project.sprites.keys().for_each(|s| { parts::option_of(ui, &mut to, s.clone(), s); }));
                     if to != p.sprite {
                         // (Its pixels stay as large as they were.)
                         let tall = |p: &Part| p.look.as_ref().map_or(16, |s| s.size().1) as f32;
@@ -666,9 +669,9 @@ impl Desk {
                 });
                 let many = p.look.as_ref().map_or(1, |s| s.frames.len());
                 if many > 1 {
-                    row(ui, "picture", "Which of its pictures. A key of a movement can show another.", p.picture > 0, |ui| { ui.add(egui::DragValue::new(&mut p.picture).range(0..=many as u32 - 1).speed(0.05)); });
+                    row(ui, "picture", "Which of its pictures. A key of a movement can show another.", p.picture > 0, |ui| { ui.add(Number::new(&mut p.picture).range(0..=many as u32 - 1).speed(0.05)); });
                 }
-                if theme::press(ui, Icon::Pen, if p.sprite.is_empty() { "DRAW IT" } else { "OPEN ITS SPRITE" }, Press::Plain).on_hover_text("Pixels for this sheet, in the place for sprites").clicked() {
+                if theme::press(ui, Icon::Pen, if p.sprite.is_empty() { "Draw it" } else { "Open its sprite" }, Press::Plain).tip("Pixels for this sheet, in the place for sprites").clicked() {
                     if p.sprite.is_empty() {
                         p.sprite = self.project.free_name(Shelf::Sprites, if p.name.is_empty() { "sheet" } else { &p.name });
                         self.put(Shelf::Sprites, &p.sprite.clone(), &oz_lathe::assets::Sprite::default());
@@ -688,21 +691,21 @@ impl Desk {
             }
             row(ui, "hole", "Not a thing but a hole: takes away what is inside of it from the pieces before it in the list.", p.carve, |ui| { theme::tick(ui, &mut p.carve); });
         });
-        theme::section(ui, "MORE THAN ONE", p.many > 1 || p.mirror, |ui| {
+        theme::section(ui, "More than one", p.many > 1 || p.mirror, |ui| {
             row(ui, "both sides", "Stands on the other side as well. What hangs on x_left hangs there on x_right.", p.mirror, |ui| { theme::tick(ui, &mut p.mirror); });
-            if row(ui, "many", "How many there are of it, one after another.", p.many > 1, |ui| { ui.add(egui::DragValue::new(&mut p.many).range(1..=MOST_COPIES).speed(0.1)); }) { p.many = 1; }
+            if row(ui, "many", "How many there are of it, one after another.", p.many > 1, |ui| { ui.add(Number::new(&mut p.many).range(1..=MOST_COPIES).speed(0.1)); }) { p.many = 1; }
             ui.horizontal(|ui| {
-                if theme::press(ui, None, "IN A ROW", Press::Plain).on_hover_text("One beside the other").clicked() {
+                if theme::press(ui, None, "In a row", Press::Plain).tip("One beside the other").clicked() {
                     p.many = p.many.max(4);
                     (p.step, p.swing) = (Vec3::X * p.size.x * 1.25, Vec3::ZERO);
                 }
-                if theme::press(ui, None, "ALL AROUND", Press::Plain).on_hover_text("In a ring around the middle of the model").clicked() {
+                if theme::press(ui, None, "All around", Press::Plain).tip("In a ring around the middle of the model").clicked() {
                     p.many = p.many.max(6);
                     let axis = p.swing.abs().max_position();
                     (p.step, p.swing) = (Vec3::ZERO, Vec3::ZERO);
                     p.swing[if axis == 0 && was.swing.x == 0.0 { 1 } else { axis }] = 360.0 / p.many as f32;
                 }
-                if theme::press(ui, None, "STAIR", Press::Plain).on_hover_text("Around and up").clicked() {
+                if theme::press(ui, None, "Stair", Press::Plain).tip("Around and up").clicked() {
                     p.many = p.many.max(10);
                     (p.step, p.swing) = (Vec3::Y * p.size.y * 1.3, Vec3::Y * 24.0);
                 }
@@ -716,13 +719,13 @@ impl Desk {
                     p.swing *= was.many as f32 / p.many as f32;
                 }
                 row(ui, "hub", "The point they are turned around.", p.hub != Vec3::ZERO, |ui| { three(ui, &mut p.hub, 0.01); });
-                if row(ui, "grow", "How large each is against the one before.", p.grow != 1.0, |ui| { ui.add(egui::DragValue::new(&mut p.grow).range(0.5..=1.5).speed(0.002)); }) { p.grow = 1.0; }
+                if row(ui, "grow", "How large each is against the one before.", p.grow != 1.0, |ui| { ui.add(Number::new(&mut p.grow).range(0.5..=1.5).speed(0.002)); }) { p.grow = 1.0; }
             }
         });
         row(ui, "limb", "What it moves with.", !p.limb.is_empty(), |ui| {
-            egui::ComboBox::from_id_salt("limb").selected_text(if p.limb.is_empty() { "body" } else { &p.limb }).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut p.limb, String::new(), "body");
-                m.limbs.iter().for_each(|l| { ui.selectable_value(&mut p.limb, l.name.clone(), &l.name); });
+            Pick::new("limb").now(if p.limb.is_empty() { "body" } else { &p.limb }).wide(ui.available_width() - 8.0).show(ui, |ui| {
+                parts::option_of(ui, &mut p.limb, String::new(), "body");
+                m.limbs.iter().for_each(|l| { parts::option_of(ui, &mut p.limb, l.name.clone(), &l.name); });
             });
         });
         if p != was {
@@ -737,11 +740,11 @@ impl Desk {
 
     fn limb_side(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         ui.horizontal(|ui| {
-            theme::head(ui, "LIMBS");
+            theme::head(ui, "Limbs");
             ui.label(theme::dim(m.limbs.len().to_string()));
             let can = !self.model.parts.is_empty();
             ui.add_enabled_ui(can, |ui| {
-                self.hang(ui, "HANG IT ON A LIMB", m).on_disabled_hover_text("Choose pieces first");
+                self.hang(ui, "Hang it on a limb", m).on_disabled_hover_text("Choose pieces first");
             });
         });
         if m.limbs.is_empty() {
@@ -754,22 +757,24 @@ impl Desk {
             let mut kids: Vec<String> = m.limbs.iter().filter(|l| l.from == name).map(|l| l.name.clone()).collect();
             kids.sort_by(|a, b| b.cmp(a));
             todo.extend(kids.into_iter().map(|k| (k, deep + 1)));
+            ui.spacing_mut().item_spacing.y = 1.0;
             ui.horizontal(|ui| {
                 ui.add_space(deep as f32 * 12.0);
                 let on = self.model.limb.as_ref() == Some(&name);
-                if ui.add(egui::Button::selectable(on, (if name.is_empty() { "body" } else { &name }, egui::Atom::grow())).min_size(vec2(ui.available_width(), 18.0))).clicked() {
+                if parts::Entry::new(on, if name.is_empty() { "body" } else { &name }).show(ui).clicked() {
                     self.model.limb = Some(name.clone());
                     self.model.parts.clear();
                 }
             });
         }
-        ui.add_space(3.0);
-        if moves::can_move(m) && theme::press_wide(ui, Icon::Play, "MAKE IT MOVE", Press::Hot, vec2(ui.available_width(), 26.0)).on_hover_text("Makes it walk, run, jump and more, from the names of its limbs. All of it are ordinary keys you can change.").clicked() {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.add_space(5.0);
+        if moves::can_move(m) && theme::press_wide(ui, Icon::Play, "Make it move", Press::Hot, vec2(ui.available_width(), 26.0)).tip("Makes it walk, run, jump and more, from the names of its limbs. All of it are ordinary keys you can change.").clicked() {
             self.enliven(m);
         }
         let names: Vec<String> = m.limbs.iter().map(|l| l.name.clone()).collect();
         let Some(i) = self.model.limb.as_ref().and_then(|l| m.limbs.iter().position(|o| o.name == *l)) else { return };
-        ui.separator();
+        parts::rule(ui);
         let was = m.limbs[i].name.clone();
         let mut name = was.clone();
         row(ui, "name", "Its name. Those in _left and _right belong together.", false, |ui| { ui.push_id(i, |ui| ui.add(theme::line(&mut name, ""))); });
@@ -790,21 +795,21 @@ impl Desk {
         let hold: Vec<&String> = names.iter().filter(|n| !m.hangs(n, &m.limbs[i].name)).collect();
         let l = &mut m.limbs[i];
         row(ui, "hangs from", "The limb it hangs from.", false, |ui| {
-            egui::ComboBox::from_id_salt("from").selected_text(if l.from.is_empty() { "body" } else { &l.from }).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut l.from, String::new(), "body");
-                hold.iter().for_each(|n| { ui.selectable_value(&mut l.from, (*n).clone(), *n); });
+            Pick::new("from").now(if l.from.is_empty() { "body" } else { &l.from }).wide(ui.available_width() - 8.0).show(ui, |ui| {
+                parts::option_of(ui, &mut l.from, String::new(), "body");
+                hold.iter().for_each(|n| { parts::option_of(ui, &mut l.from, (*n).clone(), *n); });
             });
         });
         let (mine, other, joint, from) = (l.name.clone(), across(&l.name), l.joint, across(&l.from));
         ui.horizontal(|ui| {
-            if other != mine && !names.contains(&other) && theme::press(ui, Icon::Plus, &other.to_uppercase(), Press::Plain).on_hover_text("The same on the other side").clicked() {
+            if other != mine && !names.contains(&other) && theme::press(ui, Icon::Plus, &theme::nice(&other), Press::Plain).tip("The same on the other side").clicked() {
                 m.limbs.push(Limb { name: other, from, joint: joint * Vec3::new(-1.0, 1.0, 1.0) });
             }
-            if theme::press(ui, None, "ITS PIECES", Press::Plain).on_hover_text("Chooses all pieces that hang on it").clicked() {
+            if theme::press(ui, None, "Its pieces", Press::Plain).tip("Chooses all pieces that hang on it").clicked() {
                 self.model.parts = (0..m.parts.len()).filter(|k| m.parts[*k].limb == mine).collect();
                 self.model.limb = None;
             }
-            if theme::press(ui, Icon::Cross, "REMOVE", Press::Quiet).clicked() {
+            if theme::press(ui, Icon::Cross, "Remove", Press::Quiet).clicked() {
                 self.cut_part(m);
             }
         });
@@ -820,9 +825,11 @@ impl Desk {
     /// The boxes that lie over the view: ready parts, and the board for lines.
     pub(super) fn model_boxes(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         if self.model.kit {
-            let size = vec2(286.0, (self.pane.height() - 20.0).min(560.0));
-            egui::Window::new("READY PARTS").id("kit".into()).open(&mut self.model.kit).collapsible(false).resizable(false).fixed_size(size).default_pos(self.pane.left_top() + vec2(10.0, 10.0)).show(ui.ctx(), |ui| {
-                ui.label(theme::dim("DRAG ONE ONTO THE MODEL. ARMS, LEGS AND WHEELS COME IN PAIRS, WITH THEIR JOINTS."));
+            let tall = (self.pane.height() - 60.0).min(520.0);
+            let mut open = true;
+            parts::sheet(ui.ctx(), "kit", "Ready parts", &mut open, self.pane.left_top() + vec2(10.0, 10.0), 286.0, |ui| {
+                ui.set_height(tall);
+                ui.label(theme::dim("Drag one onto the model. Arms, legs and wheels come in pairs, with their joints."));
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     for d in kit::KIT {
                         theme::head(ui, d.name);
@@ -838,6 +845,7 @@ impl Desk {
                     }
                 });
             });
+            self.model.kit = open;
         }
         let one = self.model.parts.last().copied().filter(|i| m.parts.get(*i).is_some_and(|p| matches!(p.form, Form::Spun | Form::Outline)));
         if let Some(i) = one {
@@ -884,7 +892,7 @@ pub(super) fn starters(ui: &mut egui::Ui, boxes: &mut boxes::Boxes, chosen: &mut
             }
         }
     });
-    ui.label(RichText::new("EVERY PIECE CAN BE CHANGED AFTERWARDS").size(11.0).color(HOT));
+    ui.label(RichText::new("Every piece can be changed afterwards").size(11.0).color(HOT));
 }
 
 #[cfg(test)]

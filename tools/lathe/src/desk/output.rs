@@ -1,5 +1,7 @@
 //! What scripts said and got wrong, and the bar at the bottom of the desk.
 
+use super::parts::{self, Slide, Tip};
+use super::icons::{self, Icon};
 use super::{Desk, Space, theme};
 use bevy_egui::egui::{self, RichText};
 use oz_arcade::controls::Menu;
@@ -9,16 +11,28 @@ use theme::{BAD, GO, INK};
 impl Desk {
     /// The bar at the bottom: hints, how much has been said, and all of it when it is open.
     pub(super) fn foot(&mut self, ui: &mut egui::Ui, menu: &Menu) {
-        egui::Panel::bottom("foot").exact_size(24.0).frame(egui::Frame::new().fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
+        egui::Panel::bottom("foot").exact_size(30.0).frame(egui::Frame::new().fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 2))).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let wrong = self.log.iter().filter(|l| l.wrong).count();
-                let words = if wrong > 0 { RichText::new(format!("OUTPUT: {wrong} WRONG")).color(BAD) } else { RichText::new(format!("OUTPUT ({})", self.log.len())) };
-                if theme::choice(ui, self.output, words).clicked() {
+                let words = if wrong > 0 { format!("Output: {wrong} wrong") } else { format!("Output  {}", self.log.len()) };
+                if theme::press(ui, None, &words, if self.output { theme::Press::On } else if wrong > 0 { theme::Press::Bad } else { theme::Press::Quiet }).clicked() {
                     self.output = !self.output;
                 }
-                ui.label(theme::dim(self.hint(menu)));
+                let hint = self.hint(menu);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(theme::dim(if self.unsaved.is_some() { "CHANGED" } else { "SAVED" }));
+                    if self.ears.lost {
+                        ui.label(RichText::new("No sound device found").size(12.5).color(BAD)).tip("LATHE could not open anything that plays sound. Check that speakers or headphones are connected and chosen in your system's settings, then start LATHE again.");
+                    }
+                    let mut v = self.loud.0;
+                    if ui.add(Slide::new(&mut v, 0.0..=1.0).step_by(0.05).wide(74.0).bare()).tip("How loud everything is").changed() {
+                        self.loud.1 = Some(v);
+                    }
+                    let (rect, r) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                    icons::draw(ui.painter(), Icon::Shelf(Shelf::Sounds), rect.center(), 15.0, if v <= 0.0 { BAD } else if r.hovered() { INK } else { theme::DIM });
+                    if r.tip(if v <= 0.0 { "Silent. Click to hear again" } else { "Click for silence" }).clicked() {
+                        self.loud.1 = Some(if v > 0.0 { 0.0 } else { 0.8 });
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(theme::dim(hint)).truncate()));
                 });
             });
         });
@@ -30,26 +44,26 @@ impl Desk {
     fn hint(&self, menu: &Menu) -> String {
         let pad = menu.device.is_pad();
         if self.held {
-            return format!("PLAYING. {} GIVES THE POINTER BACK", if pad { menu.family.label(oz_arcade::prelude::GamepadButton::Start) } else { "ESC" });
+            return format!("Playing. {} gives the pointer back", if pad { menu.family.label(oz_arcade::prelude::GamepadButton::Start) } else { "Esc" });
         }
         if self.session.is_some() {
-            return if self.halt().is_some() { "F5 GO ON   F10 OVER   F11 INTO   SHIFT+F11 OUT   F8 STOP PLAYING" } else { "CLICK INTO THE VIEW TO GO ON PLAYING" }.into();
+            return if self.halt().is_some() { "F5 go on   F10 over   F11 into   Shift+F11 out   F8 stop playing" } else { "Click into the view to go on playing" }.into();
         }
         if pad {
             let l = |b| menu.family.label(b);
             use oz_arcade::prelude::GamepadButton as G;
-            return format!("{} CLICK   {} BACK   {} MENU   {}/{} WORKSPACE   {}/{} ZOOM   HOLD {} CHOOSE MORE", l(G::South), l(G::East), l(G::West), l(G::LeftTrigger), l(G::RightTrigger), l(G::LeftTrigger2), l(G::RightTrigger2), l(G::RightThumb));
+            return format!("{} click   {} back   {} menu   {}/{} workspace   {}/{} zoom   hold {} choose more", l(G::South), l(G::East), l(G::West), l(G::LeftTrigger), l(G::RightTrigger), l(G::LeftTrigger2), l(G::RightTrigger2), l(G::RightThumb));
         }
         match self.space {
-            Space::Scene if self.screen.on => "DRAG WIDGETS, ALSO INTO EACH OTHER   PULL THE KNOBS TO SIZE   DOUBLE CLICK TO WRITE   ARROWS NUDGE   CTRL NO STEPS   B WORLD".into(),
-            Space::Scene => "RIGHT MOUSE + WASD FLY   MIDDLE TURN   WHEEL ZOOM   F FIND   Q W E R TOOLS   SHIFT+A ADD".into(),
-            Space::Bench(Shelf::Scripts) => "CTRL+P GO TO   CTRL+F FIND   F12 WHERE IT IS MADE   F9 STOP HERE   F5 PLAY   RIGHT CLICK FOR MORE".into(),
+            Space::Scene if self.screen.on => "Drag widgets, also into each other   pull the knobs to size   double click to write   arrows nudge   Ctrl no steps   B world".into(),
+            Space::Scene => "Right mouse + WASD fly   middle turn   wheel zoom   F find   Q W E R tools   Shift+A add".into(),
+            Space::Bench(Shelf::Scripts) => "Ctrl+P go to   Ctrl+F find   F12 where it is made   F9 stop here   F5 play   right click for more".into(),
             Space::Bench(Shelf::Models) => match (self.model.clip.is_some(), self.model.hand) {
-                (true, _) => "PULL HANDS, FEET AND BODY INTO PLACE   E RINGS   SPACE PLAY   , . KEY TO KEY   CTRL+C/V COPY KEYS   DEL REMOVE",
-                (_, super::model::Hand::Shape) => "DRAG PIECES OVER THE MODEL   SHIFT CHOOSE MORE   W E R HANDLES   P DRAW   B PAINT   M BOTH SIDES   CTRL+D ONE MORE   F FIND",
-                _ => "V BACK TO SHAPING   [ ] WIDTH   M BOTH SIDES   RIGHT MOUSE TURNS   CTRL+Z TAKES BACK",
+                (true, _) => "Pull hands, feet and body into place   E rings   space play   , . Key to key   Ctrl+C/V copy keys   Del remove",
+                (_, super::model::Hand::Shape) => "Drag pieces over the model   Shift choose more   W E R handles   P draw   B paint   M both sides   Ctrl+D one more   F find",
+                _ => "V back to shaping   [ ] width   M both sides   right mouse turns   Ctrl+Z takes back",
             }.into(),
-            Space::Bench(Shelf::Sprites) => "B PEN   E RUB   D SHADE   G FILL   V CHOOSE A PART   ALT TAKE COLOR   [ ] WIDTH   WHEEL ZOOM   MIDDLE PUSH   CTRL+C/V BETWEEN SPRITES".into(),
+            Space::Bench(Shelf::Sprites) => "B pen   E rub   D shade   G fill   V choose a part   Alt take color   [ ] width   wheel zoom   middle push   Ctrl+C/V between sprites".into(),
             _ => String::new(),
         }
     }
@@ -57,14 +71,14 @@ impl Desk {
     fn said(&mut self, ui: &mut egui::Ui) {
         let mut go = None;
         let mut wipe = false;
-        egui::Panel::right("wipe").resizable(false).exact_size(64.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| wipe = theme::press(ui, None, "CLEAR", theme::Press::Quiet).clicked());
+        egui::Panel::right("wipe").resizable(false).exact_size(64.0).show_separator_line(false).frame(egui::Frame::NONE).show(ui, |ui| wipe = theme::press(ui, None, "Clear", theme::Press::Quiet).clicked());
         egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
             if self.log.is_empty() {
                 ui.label(theme::dim("What scripts print, and what went wrong, is shown here."));
             }
             for Said { text, wrong, place, times } in &self.log {
                 ui.horizontal_top(|ui| {
-                    if let Some((script, line)) = place && ui.link(RichText::new(format!("{script}:{line}")).font(theme::code(12.0))).on_hover_text("Shows that line").clicked() {
+                    if let Some((script, line)) = place && parts::link(ui, format!("{script}:{line}"), theme::HOT, theme::code(12.5)).tip("Shows that line").clicked() {
                         go = Some((script.clone(), *line));
                     }
                     let many = if *times > 1 { format!("  x{times}") } else { String::new() };

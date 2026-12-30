@@ -1,6 +1,7 @@
 //! The line of time: movements, and when each limb is told where to be. Keys can be chosen, moved,
 //! copied, turned to the other side and eased; and moments marked that scripts are told of.
 
+use super::parts::{self, Number, Pick, Tip};
 use super::{Desk, Hear, icons::Icon, theme};
 use bevy_egui::egui::{self, Align2, Color32, FontId, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::Vec3;
@@ -107,7 +108,7 @@ impl Desk {
         let mut keys: Vec<Key> = c.keys.iter().filter(|k| self.is_chosen(k)).cloned().collect();
         let first = keys.iter().map(|k| k.at).fold(f32::MAX, f32::min);
         keys.iter_mut().for_each(|k| k.at -= first);
-        self.say(format!("{} KEYS COPIED. CTRL+V PUTS THEM WHERE THE LINE OF TIME IS", keys.len()), false);
+        self.say(format!("{} keys copied. Ctrl+V puts them where the line of time is", keys.len()), false);
         (self.model.times.spare, self.model.times.fresh) = (keys, true);
     }
     pub(super) fn paste_keys(&mut self, m: &mut Model) {
@@ -138,8 +139,8 @@ impl Desk {
     fn movements(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
-            theme::head(ui, "MOVEMENTS");
-            if theme::choice(ui, self.model.clip.is_none(), "STANDING").on_hover_text("As it was built. Pieces are changed here").clicked() {
+            theme::head(ui, "Movements");
+            if theme::choice(ui, self.model.clip.is_none(), "Standing").tip("As it was built. Pieces are changed here").clicked() {
                 self.model.clip = None;
                 self.model.times.chosen.clear();
             }
@@ -151,23 +152,23 @@ impl Desk {
                     self.model.parts.clear();
                 }
             }
-            theme::menu(ui, Icon::Plus, "MOVEMENT", |ui| {
+            theme::menu(ui, Icon::Plus, "Movement", |ui| {
                 ui.set_max_width(250.0);
                 let free = |m: &Model, n: &str| (1..).map(|i| if i == 1 { n.to_string() } else { format!("{n}_{i}") }).find(|n| !m.clips.iter().any(|c| c.name == *n)).unwrap_or_default();
                 let mut new = None;
                 if moves::can_move(m) {
-                    ui.label(theme::dim("MADE FROM THE NAMES OF THE LIMBS, TO BE CHANGED AS YOU LIKE:"));
+                    ui.label(theme::dim("Made from the names of the limbs, to be changed as you like:"));
                     ui.horizontal_wrapped(|ui| for (n, ..) in moves::MOVES {
-                        if theme::press(ui, None, &n.to_uppercase(), Press::Plain).clicked() {
+                        if theme::press(ui, None, &theme::nice(n), Press::Plain).clicked() {
                             new = Some(Clip { name: free(m, n), ..moves::make(m, n) });
                         }
                     });
-                    ui.separator();
+                    parts::rule(ui);
                 }
-                if ui.button("AN EMPTY ONE").clicked() {
+                if parts::act(ui, "An empty one").clicked() {
                     new = Some(Clip { name: free(m, "move"), seconds: 1.0, again: true, keys: Vec::new(), cues: Vec::new() });
                 }
-                if let Some(c) = self.model.clip.and_then(|c| m.clips.get(c)) && ui.button(format!("ANOTHER {}", c.name.to_uppercase())).clicked() {
+                if let Some(c) = self.model.clip.and_then(|c| m.clips.get(c)) && parts::act(ui, format!("Another {}", theme::nice(&c.name))).clicked() {
                     new = Some(Clip { name: free(m, &c.name), ..c.clone() });
                 }
                 ui.label(theme::dim("idle, walk, run and jump play by themselves in a Walker"));
@@ -188,7 +189,7 @@ impl Desk {
         let Some(i) = self.model.clip.filter(|i| *i < m.clips.len()) else {
             self.model.clip = None;
             ui.add_space(4.0);
-            ui.label(theme::dim(if m.limbs.is_empty() { "TO MAKE IT MOVE, HANG PIECES ON LIMBS FIRST: CHOOSE THEM, THEN + HANG IT ON A LIMB." } else { "+ MOVEMENT MAKES IT WALK, RUN OR WAVE. THEN PULL ITS HANDS AND FEET WHERE THEY SHOULD BE: THAT MAKES A KEY." }));
+            ui.label(theme::dim(if m.limbs.is_empty() { "To make it move, hang pieces on limbs first: choose them, then + hang it on a limb." } else { "+ Movement makes it walk, run or wave. Then pull its hands and feet where they should be: that makes a key." }));
             return;
         };
         let mut gone = false;
@@ -196,55 +197,55 @@ impl Desk {
         let stand = self.stand_now(m);
         let c = &mut m.clips[i];
         let all = moments(c);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             let t = self.model.time;
             if theme::sign(ui, Icon::First, "To the key before ( , )").clicked() || ui.input(|i| i.key_pressed(egui::Key::Comma)) && !ui.ctx().text_edit_focused() {
                 (self.model.time, self.model.running) = (all.iter().copied().rfind(|k| *k < t - SAME).unwrap_or(0.0), false);
             }
-            if theme::press(ui, if self.model.running { Icon::Halt } else { Icon::Play }, if self.model.running { "HALT" } else { "PLAY" }, Press::Plain).on_hover_text("Space").clicked() {
+            if theme::press(ui, if self.model.running { Icon::Halt } else { Icon::Play }, if self.model.running { "Halt" } else { "Play" }, Press::Plain).tip("Space").clicked() {
                 self.model.running = !self.model.running;
             }
             if theme::sign(ui, Icon::Last, "To the key after ( . )").clicked() || ui.input(|i| i.key_pressed(egui::Key::Period)) && !ui.ctx().text_edit_focused() {
                 (self.model.time, self.model.running) = (all.iter().copied().find(|k| *k > t + SAME).unwrap_or(c.seconds), false);
             }
             ui.label(egui::RichText::new(format!("{t:.2}")).font(theme::code(12.0)).color(HOT));
-            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(70.0));
+            ui.add(theme::line(&mut c.name, "name").wide(90.0));
             let was = c.seconds;
-            if ui.add(egui::DragValue::new(&mut c.seconds).range(0.1..=20.0).speed(0.02).suffix(" s")).on_hover_text("How long it takes. The keys go along").changed() && self.model.times.stretch {
+            if ui.add(Number::new(&mut c.seconds).range(0.1..=20.0).speed(0.02).suffix(" s")).tip("How long it takes. The keys go along").changed() && self.model.times.stretch {
                 let k = c.seconds / was;
                 c.keys.iter_mut().for_each(|key| key.at *= k);
                 c.cues.iter_mut().for_each(|cue| cue.at *= k);
                 self.model.times.chosen.clear();
             }
-            theme::tick(ui, &mut c.again).on_hover_text("Again and again");
-            ui.label(theme::dim("AGAIN"));
-            ui.separator();
-            if theme::tool(ui, self.model.times.ghosts, Icon::Eye, "GHOSTS").on_hover_text("Shows how it stood before (blue) and will stand after (red)").clicked() {
+            theme::tick(ui, &mut c.again).tip("Again and again");
+            ui.label(theme::dim("Again"));
+            parts::rule(ui);
+            if theme::tool(ui, self.model.times.ghosts, Icon::Eye, "Ghosts").tip("Shows how it stood before (blue) and will stand after (red)").clicked() {
                 self.model.times.ghosts = !self.model.times.ghosts;
             }
-            if theme::tool(ui, self.model.times.feet, None, "FEET STAY").on_hover_text("When you move the body, the knees bend and the feet stay where they are").clicked() {
+            if theme::tool(ui, self.model.times.feet, None, "Feet stay").tip("When you move the body, the knees bend and the feet stay where they are").clicked() {
                 self.model.times.feet = !self.model.times.feet;
             }
-            theme::menu(ui, None, "POSE", |ui| {
+            theme::menu(ui, None, "Pose", |ui| {
                 let now = grid(self.model.time);
-                if ui.button("KEY EVERY LIMB HERE").clicked() {
+                if parts::act(ui, "Key every limb here").clicked() {
                     lay(c, stand.iter().map(|k| Key { at: now, ..k.clone() }).collect());
                 }
-                if ui.button("COPY HOW IT STANDS").clicked() {
+                if parts::act(ui, "Copy how it stands").clicked() {
                     (self.model.times.spare, self.model.times.fresh) = (stand.clone(), true);
                 }
                 let can = !self.model.times.spare.is_empty();
-                if ui.add_enabled(can, egui::Button::new("PUT IT HERE")).clicked() {
+                if ui.add_enabled_ui(can, |ui| parts::act(ui, "Put it here")).inner.clicked() {
                     lay(c, self.model.times.spare.iter().map(|k| Key { at: k.at + now, ..k.clone() }).filter(|k| k.at <= c.seconds + SAME).collect());
                 }
-                if ui.add_enabled(can, egui::Button::new("PUT IT HERE, LEFT FOR RIGHT")).clicked() {
+                if ui.add_enabled_ui(can, |ui| parts::act(ui, "Put it here, left for right")).inner.clicked() {
                     lay(c, self.model.times.spare.iter().map(|k| Key { at: k.at + now, ..flipped(k) }).filter(|k| k.at <= c.seconds + SAME).collect());
                 }
-                ui.separator();
-                half = ui.button("SECOND HALF LIKE THE FIRST, LEFT FOR RIGHT").on_hover_text("Make one step of a walk; this makes the other").clicked();
+                parts::rule(ui);
+                half = parts::act(ui, "Second half like the first, left for right").tip("Make one step of a walk; this makes the other").clicked();
             });
-            if theme::press(ui, Icon::Plus, "CUE", Press::Plain).on_hover_text("Marks this moment. Scripts are told: node:on(\"cue\", ...)").clicked() {
+            if theme::press(ui, Icon::Plus, "Cue", Press::Plain).tip("Marks this moment. Scripts are told: node:on(\"cue\", ...)").clicked() {
                 c.cues.push(Cue { at: grid(self.model.time), name: "hit".into() });
                 self.model.times.cue = Some(c.cues.len() - 1);
                 self.model.times.chosen.clear();
@@ -252,25 +253,25 @@ impl Desk {
             // How the chosen keys go on.
             if !self.model.times.chosen.is_empty() {
                 let now = c.keys.iter().find(|k| self.is_chosen(k)).map(|k| k.ease).unwrap_or_default();
-                egui::ComboBox::from_id_salt("ease").selected_text(format!("{now:?}").to_uppercase()).width(64.0).show_ui(ui, |ui| for e in Ease::ALL {
-                    if ui.selectable_label(now == e, format!("{e:?}").to_uppercase()).clicked() {
+                Pick::new("ease").now(theme::nice(&format!("{now:?}"))).wide(64.0).show(ui, |ui| for e in Ease::ALL {
+                    if parts::option(ui, now == e, theme::nice(&format!("{e:?}"))).clicked() {
                         let chosen = &self.model.times.chosen;
                         c.keys.iter_mut().filter(|k| chosen.iter().any(|h| h.0 == k.limb && same(h.1, k.at))).for_each(|k| k.ease = e);
                     }
-                }).response.on_hover_text("How it goes on from the chosen keys to the next");
+                }).tip("How it goes on from the chosen keys to the next");
                 // Another picture on the sheets of their limb, from there on.
                 let of = |k: &Key| self.is_chosen(k) && k.limb == self.model.times.chosen[0].0;
                 let many = m.parts.iter().filter(|p| p.limb == self.model.times.chosen[0].0).filter_map(|p| p.look.as_ref()).map(|s| s.frames.len()).max().unwrap_or(1);
                 if many > 1 && let Some(now) = c.keys.iter().find(|k| of(k)).map(|k| k.picture) {
-                    egui::ComboBox::from_id_salt("picture").selected_text(now.map_or("PICTURE".into(), |p| format!("PICTURE {p}"))).width(84.0).show_ui(ui, |ui| for p in std::iter::once(None).chain((0..many as u32).map(Some)) {
-                        if ui.selectable_label(now == p, p.map_or("AS BEFORE".into(), |p| format!("PICTURE {p}"))).clicked() {
+                    Pick::new("picture").now(now.map_or("Picture".into(), |p| format!("Picture {p}"))).wide(84.0).show(ui, |ui| for p in std::iter::once(None).chain((0..many as u32).map(Some)) {
+                        if parts::option(ui, now == p, p.map_or("As before".into(), |p| format!("Picture {p}"))).clicked() {
                             c.keys.iter_mut().filter(|k| of(k)).for_each(|k| k.picture = p);
                         }
-                    }).response.on_hover_text("Which picture of their sprite the sheets on this limb show from this key on: a mouth that opens, eyes that close");
+                    }).tip("Which picture of their sprite the sheets on this limb show from this key on: a mouth that opens, eyes that close");
                 }
             }
             if let Some(cue) = self.model.times.cue.and_then(|i| c.cues.get_mut(i)) {
-                ui.add(egui::TextEdit::singleline(&mut cue.name).desired_width(56.0)).on_hover_text("What scripts are told");
+                ui.add(theme::line(&mut cue.name, "name").wide(76.0)).tip("What scripts are told");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| gone = theme::sign(ui, Icon::Cross, "Takes this movement away").clicked());
         });
@@ -309,7 +310,7 @@ impl Desk {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let on = limb.is_some() && self.model.limb.as_deref().unwrap_or("") == limb.map_or("", |l| l.as_str());
                     let (label, r) = ui.allocate_exact_size(vec2(NAMES, ROW), Sense::click());
-                    let word = match limb { None if n == 0 => "ALL", None => "CUES", Some(l) if l.is_empty() => "body", Some(l) => l };
+                    let word = match limb { None if n == 0 => "All", None => "Cues", Some(l) if l.is_empty() => "body", Some(l) => l };
                     ui.painter().text(label.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, word, FontId::proportional(11.5), if on { HOT } else if limb.is_some() { INK } else { DIM });
                     if let (true, Some(l)) = (r.clicked(), limb) {
                         self.model.limb = (!l.is_empty()).then(|| l.clone());
@@ -383,7 +384,7 @@ impl Desk {
             self.model.times.drag = Some((c.keys.clone(), self.model.times.chosen.clone(), at));
         }
         let Some(p) = r.interact_pointer_pos() else {
-            r.clone().on_hover_text("Click: go there. Drag a key to move it, Shift chooses more, Delete takes away");
+            r.clone().tip("Click: go there. Drag a key to move it, Shift chooses more, Delete takes away");
             return;
         };
         if r.dragged() && let Some((keys, chosen, start)) = &self.model.times.drag {

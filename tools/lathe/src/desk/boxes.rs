@@ -1,6 +1,7 @@
 //! Small pictures of things to choose from: ready parts, forms, stuffs and whole models. They are
 //! drawn once, one a frame, so that opening a box full of them does not make anybody wait.
 
+use super::parts::{Tip};
 use super::theme;
 use crate::snap;
 use bevy_egui::egui::{self, Color32, ColorImage, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, TextureId, pos2, vec2};
@@ -65,7 +66,7 @@ impl Boxes {
                 p.image(t, Rect::from_min_size(rect.min, vec2(side, side)).shrink(2.0), whole(), Color32::WHITE);
             }
             if !name.is_empty() {
-                let g = p.layout_no_wrap(name.to_uppercase(), egui::FontId::proportional(LETTERS), if r.hovered() || on { theme::INK } else { theme::SOFT });
+                let g = p.layout_no_wrap(theme::nice(&name), egui::FontId::proportional(LETTERS), if r.hovered() || on { theme::INK } else { theme::SOFT });
                 p.with_clip_rect(rect).galley(pos2(rect.center().x - g.size().x * 0.5, rect.bottom() - LETTERS - 5.0), g, theme::INK);
             }
         }
@@ -81,7 +82,7 @@ impl Boxes {
     /// A form.
     pub fn form(&mut self, ui: &mut egui::Ui, form: Form, make: impl FnOnce() -> Model) -> Response {
         let t = self.picture(ui.ctx(), &format!("form {form:?}"), None, SIDE, || snap::small(&make(), SIDE, snap::best()));
-        Self::plate(ui, FORM, false, t, "").on_hover_text(format!("{}: drag it onto the model, or click to put it on top", format!("{form:?}").to_uppercase()))
+        Self::plate(ui, FORM, false, t, "").tip(format!("{}: drag it onto the model, or click to put it on top", theme::nice(&format!("{form:?}"))))
     }
     /// A stuff to make things of.
     pub fn stuff(&mut self, ui: &mut egui::Ui, s: &'static kit::Stuff, on: bool) -> Response {
@@ -90,7 +91,7 @@ impl Boxes {
             s.on(&mut p);
             snap::sample(&p, SIDE)
         });
-        Self::plate(ui, STUFF, on, t, "").on_hover_text(s.name.to_uppercase())
+        Self::plate(ui, STUFF, on, t, "").tip(theme::nice(&s.name))
     }
     /// A whole model to begin with.
     pub fn starter(&mut self, ui: &mut egui::Ui, name: &str, make: fn() -> Model, on: bool) -> Response {

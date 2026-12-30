@@ -1,6 +1,7 @@
 //! The view in which models are built: pieces are dropped onto one another and slide over each
 //! other's surfaces, tubes are drawn and paint is put on by hand, and limbs are pulled into place.
 
+use super::parts::{self, Slide, Tip};
 use super::{Desk, Hear, gizmo::{self, Lens, Pull, Tool, edges, hits, meets}, icons::Icon, model::{ASIDE, Bench, Carry, Hand, MIDDLE, Mark, START, round}, theme};
 use bevy_egui::egui::{self, Align2, Color32, Key as K, Modifiers as M, PointerButton as B, Pos2, Sense, Stroke, StrokeKind, vec2};
 use glam::{Quat, Vec3};
@@ -29,7 +30,7 @@ pub(super) struct Touch {
 
 /// Pieces that are dragged: how they were, where they were taken, and which way what they lay on
 /// faced there.
-pub(super) struct Slide {
+pub(super) struct Glide {
     was: Vec<(usize, Part)>,
     at: Vec3,
     normal: Option<Vec3>,
@@ -109,70 +110,67 @@ impl Desk {
 
     fn model_tools(&mut self, ui: &mut egui::Ui, m: &mut Model) {
         egui::Panel::top("tools").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 3))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for (hand, icon, word, about) in [(Hand::Shape, Icon::Pick, "SHAPE", "Choose pieces, move and shape them (V)"), (Hand::Draw, Icon::Pen, "DRAW", "Draw tubes on the model or in the air: tails, cables, hair, branches (P)"), (Hand::Paint, Icon::Brush, "PAINT", "Paint on it (B)")] {
-                    if theme::tool(ui, self.model.hand == hand, icon, word).on_hover_text(about).clicked() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
+                for (hand, icon, word, about) in [(Hand::Shape, Icon::Pick, "Shape", "Choose pieces, move and shape them (V)"), (Hand::Draw, Icon::Pen, "Draw", "Draw tubes on the model or in the air: tails, cables, hair, branches (P)"), (Hand::Paint, Icon::Brush, "Paint", "Paint on it (B)")] {
+                    if theme::tool(ui, self.model.hand == hand, icon, word).tip(about).clicked() {
                         self.model.hand = hand;
                     }
                 }
-                ui.separator();
+                parts::rule(ui);
                 if self.model.hand == Hand::Shape {
                     for (tool, icon, about) in [(Tool::Move, Icon::Move, "Move (W)"), (Tool::Turn, Icon::Turn, "Turn (E)"), (Tool::Size, Icon::Size, "Size (R)")] {
-                        if theme::tool(ui, self.gizmo.tool == tool, icon, "").on_hover_text(about).clicked() {
+                        if theme::tool(ui, self.gizmo.tool == tool, icon, "").tip(about).clicked() {
                             self.gizmo.tool = tool;
                         }
                     }
-                    if theme::tool(ui, self.gizmo.snap, None, "STEPS").on_hover_text("The handles go in even steps (or hold Ctrl)").clicked() {
+                    if theme::tool(ui, self.gizmo.snap, None, "Steps").tip("The handles go in even steps (or hold Ctrl)").clicked() {
                         self.gizmo.snap = !self.gizmo.snap;
                     }
-                    if !m.flat && theme::tool(ui, self.model.lean, None, "LEAN").on_hover_text("What is put on something lies flat on it").clicked() {
+                    if !m.flat && theme::tool(ui, self.model.lean, None, "Lean").tip("What is put on something lies flat on it").clicked() {
                         self.model.lean = !self.model.lean;
                     }
-                    ui.separator();
+                    parts::rule(ui);
                 }
-                if theme::tool(ui, m.flat, Icon::Shelf(Shelf::Sprites), "PAPER").on_hover_text("A 2D puppet: worked on from the side, flat pieces one in front of another. It walks, fights and turns around like any other model").clicked() {
+                if theme::tool(ui, m.flat, Icon::Shelf(Shelf::Sprites), "Paper").tip("A 2D puppet: worked on from the side, flat pieces one in front of another. It walks, fights and turns around like any other model").clicked() {
                     m.flat = !m.flat;
                     let o = self.model.orbit.get_or_insert(START);
                     if m.flat { o.look(ASIDE, 0.0, true) } else { o.look(START.yaw, START.pitch, false) }
                 }
                 if m.flat {
                     for (nearer, icon, about) in [(true, Icon::Up, "One layer nearer ( ] )"), (false, Icon::Down, "One layer farther away ( [ )")] {
-                        if ui.add_enabled_ui(!self.model.parts.is_empty(), |ui| theme::tool(ui, false, icon, "")).inner.on_hover_text(about).clicked() {
+                        if ui.add_enabled_ui(!self.model.parts.is_empty(), |ui| theme::tool(ui, false, icon, "")).inner.tip(about).clicked() {
                             self.layer(m, nearer);
                         }
                     }
                 }
-                if theme::tool(ui, self.model.both, Icon::Both, "BOTH").on_hover_text("What is put on, drawn or painted is there on the other side too (M)").clicked() {
+                if theme::tool(ui, self.model.both, Icon::Both, "Both").tip("What is put on, drawn or painted is there on the other side too (M)").clicked() {
                     self.model.both = !self.model.both;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    for (word, yaw, pitch, flat) in [("TOP", PI, -FRAC_PI_2, true), ("SIDE", FRAC_PI_2, 0.0, true), ("FRONT", PI, 0.0, true), ("FREE", START.yaw, START.pitch, false)] {
-                        let o = self.model.orbit.get_or_insert(START);
-                        let on = o.flat == flat && (!flat || (o.yaw - yaw).abs() < 0.01 && (o.pitch - pitch).abs() < 0.01);
-                        if theme::tool(ui, on, None, word).clicked() {
-                            o.look(yaw, pitch, flat);
-                        }
-                    }
-                });
+                parts::rule(ui);
+                const VIEWS: [(&str, f32, f32, bool); 4] = [("Free", START.yaw, START.pitch, false), ("Front", PI, 0.0, true), ("Side", FRAC_PI_2, 0.0, true), ("Top", PI, -FRAC_PI_2, true)];
+                let o = self.model.orbit.get_or_insert(START);
+                let on = VIEWS.iter().position(|v| o.flat == v.3 && (!v.3 || (o.yaw - v.1).abs() < 0.01 && (o.pitch - v.2).abs() < 0.01)).unwrap_or(usize::MAX);
+                if let Some(v) = parts::segments(ui, on, &VIEWS.map(|v| v.0)).map(|i| VIEWS[i]) {
+                    o.look(v.1, v.2, v.3);
+                }
             });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(3.0, 4.0);
                 let slide = |ui: &mut egui::Ui, word: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, about: &str| {
                     ui.label(theme::dim(word));
-                    ui.spacing_mut().slider_width = 84.0;
-                    ui.add(egui::Slider::new(v, range).step_by(0.005)).on_hover_text(about);
+                    ui.add(Slide::new(v, range).step_by(0.005).wide(100.0)).tip(about);
                 };
                 match self.model.hand {
                     Hand::Shape => {
-                        if theme::press(ui, Icon::Plus, "READY PARTS", if self.model.kit { Press::On } else { Press::Hot }).on_hover_text("Eyes, arms, wheels, windows, swords... to put on (Shift+A)").clicked() {
+                        if theme::press(ui, Icon::Plus, "Ready parts", if self.model.kit { Press::On } else { Press::Hot }).tip("Eyes, arms, wheels, windows, swords... to put on (Shift+A)").clicked() {
                             self.model.kit = !self.model.kit;
                         }
                         if !self.project.sprites.is_empty() {
-                            theme::menu(ui, Icon::Shelf(Shelf::Sprites), "SPRITE", |ui| {
+                            theme::menu(ui, Icon::Shelf(Shelf::Sprites), "Sprite", |ui| {
                                 ui.label(theme::dim("A sheet cut out along its pixels, to hang on a limb like any piece"));
                                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| for name in self.project.sprites.keys().cloned().collect::<Vec<_>>() {
-                                    if ui.button(&name).clicked() {
+                                    if parts::act(ui, &name).clicked() {
                                         self.add_sheet(m, &name);
                                         ui.close();
                                     }
@@ -190,27 +188,27 @@ impl Desk {
                         }
                     }
                     Hand::Draw => {
-                        slide(ui, "THICK", &mut self.model.wide, 0.005..=0.4, "How thick, from its middle, in metres ( [ and ] )");
-                        slide(ui, "END", &mut self.model.thin, 0.0..=1.5, "How thick its end is against its beginning");
-                        theme::color(ui, &mut self.model.ink);
-                        if theme::tool(ui, self.model.cuts, None, "CUTS").on_hover_text("What is drawn is taken away: grooves, tunnels, mouths").clicked() {
+                        slide(ui, "Thick", &mut self.model.wide, 0.005..=0.4, "How thick, from its middle, in metres ( [ and ] )");
+                        slide(ui, "End", &mut self.model.thin, 0.0..=1.5, "How thick its end is against its beginning");
+                        parts::color(ui, &mut self.model.ink);
+                        if theme::tool(ui, self.model.cuts, None, "Cuts").tip("What is drawn is taken away: grooves, tunnels, mouths").clicked() {
                             self.model.cuts = !self.model.cuts;
                         }
-                        ui.label(theme::dim("DRAW ON THE MODEL OR IN THE AIR"));
+                        ui.label(theme::dim("Draw on the model or in the air"));
                     }
                     Hand::Paint => {
-                        slide(ui, "WIDE", &mut self.model.wide, 0.005..=0.4, "How wide the brush is, from its middle, in metres ( [ and ] )");
-                        slide(ui, "SOFT", &mut self.model.soft, 0.0..=1.0, "How soft its edge is");
-                        theme::color(ui, &mut self.model.ink);
+                        slide(ui, "Wide", &mut self.model.wide, 0.005..=0.4, "How wide the brush is, from its middle, in metres ( [ and ] )");
+                        slide(ui, "Soft", &mut self.model.soft, 0.0..=1.0, "How soft its edge is");
+                        parts::color(ui, &mut self.model.ink);
                         for s in STUFFS.iter().filter(|s| s.glow == 0.0).step_by(2) {
                             let c = oz_lathe::value::color(s.color).unwrap_or(Vec3::ONE);
                             let (rect, r) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::click());
                             ui.painter().rect_filled(rect.shrink2(vec2(1.0, 2.0)), 3.0, theme::paint(c));
-                            if r.on_hover_text(s.name).clicked() {
+                            if r.tip(s.name).clicked() {
                                 self.model.ink = c;
                             }
                         }
-                        ui.label(theme::dim("CTRL FILLS A PIECE   SHIFT TAKES A COLOR"));
+                        ui.label(theme::dim("Ctrl fills a piece   Shift takes a color"));
                     }
                 }
             });
@@ -264,7 +262,7 @@ impl Desk {
         let v = (hi - lo).max(Vec3::ZERO);
         let many: usize = self.model.solid.1.iter().filter(|s| !s.hole).map(|s| s.net.index.len()).sum();
         let at = painter.clip_rect().right_bottom() - vec2(10.0, 8.0);
-        let words = painter.layout_no_wrap(format!("{:.2} x {:.2} x {:.2} M    {many} TRIANGLES", v.x, v.y, v.z), theme::code(11.0), theme::SOFT);
+        let words = painter.layout_no_wrap(format!("{:.2} x {:.2} x {:.2} m    {many} triangles", v.x, v.y, v.z), theme::code(11.0), theme::SOFT);
         let rect = Align2::RIGHT_BOTTOM.anchor_size(at, words.size());
         painter.rect_filled(rect.expand(4.0), theme::ROUND, theme::BASE.gamma_multiply(0.7));
         painter.galley(rect.min, words, theme::SOFT);
@@ -412,7 +410,7 @@ impl Desk {
                     let mine = self.model.parts.clone();
                     let on = self.touch(m, ray, &mine, false);
                     let (at, normal) = on.map_or((t.at, None), |o| (o.at, Some(o.normal)));
-                    self.model.slide = Some(Slide { was: mine.iter().map(|i| (*i, m.parts[*i].clone())).collect(), at, normal, last: at, turn: Quat::IDENTITY });
+                    self.model.slide = Some(Glide { was: mine.iter().map(|i| (*i, m.parts[*i].clone())).collect(), at, normal, last: at, turn: Quat::IDENTITY });
                 }
             } else {
                 self.model.frame = Some(o);

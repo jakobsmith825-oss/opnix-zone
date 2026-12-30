@@ -1,6 +1,7 @@
 //! One box that finds everything: what can be done, everything on the shelves, every node of every
 //! scene, functions of scripts and pages of the manual. And: where something is used.
 
+use super::parts::{self, Tip};
 use super::{Desk, SPACES, Space, icons::{self, Icon}, theme::{self, DIM, HOT, INK}};
 use bevy_egui::egui::{self, Align2, Key as K, Modifiers as M, vec2};
 use oz_lathe::{book, doc::Shelf, kinds::Kind, project::Project, scene::Id, script::facts, value::Value};
@@ -38,29 +39,29 @@ enum Act {
 
 /// What can be done from anywhere: its name, its keys, its picture.
 const DEEDS: &[(&str, &str, Icon, fn(&mut Desk))] = &[
-    ("PLAY", "F5", Icon::Play, |d| d.play(false)),
-    ("PLAY THIS SCENE", "F6", Icon::Play, |d| d.play(true)),
-    ("STOP", "F8", Icon::Stop, |d| d.stop()),
-    ("WHOLE GAME", "", Icon::Whole, |d| d.play_whole()),
-    ("SAVE", "Ctrl+S", Icon::Folder, |d| d.save_now()),
-    ("KEEP THIS VERSION", "", Icon::Folder, |d| d.keep_version()),
-    ("MAKE A PROGRAM OF IT (EXPORT)", "", Icon::Folder, |d| d.ship()),
-    ("LAY OUT THE SCREEN", "B", Icon::Kind(Kind::Menu), |d| { d.space = Space::Scene; d.screen.on = !d.screen.on; }),
-    ("UNDO", "Ctrl+Z", Icon::Undo, |d| d.undo(false)),
-    ("REDO", "Ctrl+Y", Icon::Redo, |d| d.undo(true)),
-    ("ADD A NODE", "Shift+A", Icon::Plus, |d| { d.space = Space::Scene; d.tree.adding = Some(String::new()); }),
-    ("DOUBLE", "Ctrl+D", Icon::Plus, |d| d.double()),
-    ("GROUP", "Ctrl+G", Icon::Kind(Kind::Group), |d| d.group()),
-    ("OUT OF THE GROUP", "Ctrl+Shift+G", Icon::Out, |d| d.ungroup()),
-    ("DROP TO THE GROUND", "End", Icon::Down, |d| d.drop_down()),
-    ("REPEAT IN A LINE, A GRID OR A RING", "", Icon::Plus, |d| { d.space = Space::Scene; d.repeat(); }),
-    ("STREW TREES AND STONES ABOUT", "", Icon::Brush, |d| { d.space = Space::Scene; d.begin_scatter(); }),
-    ("MIX UP TURNS AND SIZES", "", Icon::Dice, |d| d.mix_up()),
-    ("LOOK AT THE LAST ONE CHOSEN", "", Icon::Eye, |d| d.face_last()),
-    ("PUT IT WHERE I LOOK FROM", "", Icon::Kind(Kind::Camera), |d| d.where_i_look()),
-    ("HIDE OR SHOW", "H", Icon::Shut, |d| d.hide_or_show()),
-    ("FASTEN OR FREE", "L", Icon::Lock, |d| d.lock_or_not()),
-    ("NUMBERS: HOW FAST IT RUNS", "", Icon::Halt, |d| d.cost.on = !d.cost.on),
+    ("Play", "F5", Icon::Play, |d| d.play(false)),
+    ("Play this scene", "F6", Icon::Play, |d| d.play(true)),
+    ("Stop", "F8", Icon::Stop, |d| d.stop()),
+    ("Whole game", "", Icon::Whole, |d| d.play_whole()),
+    ("Save", "Ctrl+S", Icon::Folder, |d| d.save_now()),
+    ("Keep this version", "", Icon::Folder, |d| d.keep_version()),
+    ("Make a program of it (export)", "", Icon::Folder, |d| d.ship()),
+    ("Lay out the screen", "B", Icon::Kind(Kind::Menu), |d| { d.space = Space::Scene; d.screen.on = !d.screen.on; }),
+    ("Undo", "Ctrl+Z", Icon::Undo, |d| d.undo(false)),
+    ("Redo", "Ctrl+Y", Icon::Redo, |d| d.undo(true)),
+    ("Add a node", "Shift+A", Icon::Plus, |d| { d.space = Space::Scene; d.tree.adding = Some(String::new()); }),
+    ("Double", "Ctrl+D", Icon::Plus, |d| d.double()),
+    ("Group", "Ctrl+G", Icon::Kind(Kind::Group), |d| d.group()),
+    ("Out of the group", "Ctrl+Shift+G", Icon::Out, |d| d.ungroup()),
+    ("Drop to the ground", "End", Icon::Down, |d| d.drop_down()),
+    ("Repeat in a line, a grid or a ring", "", Icon::Plus, |d| { d.space = Space::Scene; d.repeat(); }),
+    ("Strew trees and stones about", "", Icon::Brush, |d| { d.space = Space::Scene; d.begin_scatter(); }),
+    ("Mix up turns and sizes", "", Icon::Dice, |d| d.mix_up()),
+    ("Look at the last one chosen", "", Icon::Eye, |d| d.face_last()),
+    ("Put it where I look from", "", Icon::Kind(Kind::Camera), |d| d.where_i_look()),
+    ("Hide or show", "H", Icon::Shut, |d| d.hide_or_show()),
+    ("Fasten or free", "L", Icon::Lock, |d| d.lock_or_not()),
+    ("Numbers: how fast it runs", "", Icon::Halt, |d| d.cost.on = !d.cost.on),
 ];
 
 /// How well something fits what was typed; less is better.
@@ -168,22 +169,22 @@ impl Desk {
         let mut shut = hit(K::Escape);
         let mut fresh = false;
         let r = egui::Area::new("seek all".into()).order(egui::Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, 80.0]).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(10).show(ui, |ui| {
+            parts::card().inner_margin(10).show(ui, |ui| {
                 ui.set_width(WIDE);
                 if let Some((_, name)) = &s.uses {
-                    theme::head(ui, &format!("WHERE {} IS USED", name.to_uppercase()));
+                    theme::head(ui, &format!("Where {} is used", theme::nice(&name)));
                 }
-                let r = ui.add(theme::line(&mut s.words, "FIND ANYTHING: A SCENE, A NODE, A FUNCTION, WHAT TO DO, A WORD OF THE MANUAL"));
+                let r = ui.add(theme::line(&mut s.words, "Find anything: a scene, a node, a function, what to do").finds());
                 r.request_focus();
                 fresh = r.changed();
                 ui.add_space(5.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let from = s.at.saturating_sub(SEEN - 1);
                 for (i, (_, f)) in list.iter().enumerate().skip(from).take(SEEN) {
-                    let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 24.0), egui::Sense::click());
+                    let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 28.0), egui::Sense::click());
                     let on = i == s.at;
                     if on || r.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, if on { theme::LIT } else { theme::OVER });
+                        ui.painter().rect_filled(rect, 5.0, if on { theme::LIT } else { theme::OVER });
                     }
                     let p = ui.painter().with_clip_rect(rect);
                     icons::draw(&p, f.icon, rect.left_center() + vec2(14.0, 0.0), 14.0, if on { HOT } else { DIM });
@@ -194,7 +195,7 @@ impl Desk {
                     }
                 }
                 if list.is_empty() {
-                    ui.label(theme::dim(if s.uses.is_some() { "NOWHERE" } else { "THERE IS NOTHING LIKE THAT" }));
+                    ui.label(theme::dim(if s.uses.is_some() { "Nowhere" } else { "There is nothing like that" }));
                 }
             });
         });
@@ -235,23 +236,23 @@ impl Desk {
         let Some(home) = self.folder.as_ref().map(|f| f.join(VERSIONS)) else { return };
         let n = versions(&home).first().map_or(0, |v| v.0) + 1;
         match self.project.save(&home.join(n.to_string())) {
-            Ok(()) => self.say(format!("VERSION {n} IS KEPT"), false),
-            Err(e) => self.say(format!("COULD NOT KEEP IT: {e}"), true),
+            Ok(()) => self.say(format!("Version {n} is kept"), false),
+            Err(e) => self.say(format!("Could not keep it: {e}"), true),
         }
     }
     /// The kept versions, in the menu of the game.
     pub(super) fn versions_menu(&mut self, ui: &mut egui::Ui) {
         let Some(home) = self.folder.as_ref().map(|f| f.join(VERSIONS)) else { return };
-        if ui.button("KEEP THIS VERSION").on_hover_text("As it is now, to come back to whatever happens later").clicked() {
+        if parts::act(ui, "Keep this version").tip("As it is now, to come back to whatever happens later").clicked() {
             self.keep_version();
         }
         let all = versions(&home);
         if all.is_empty() {
             return;
         }
-        ui.menu_button("BACK TO A VERSION", |ui| {
+        parts::more(ui, "Back to a version", |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| for (n, age) in all {
-                if ui.button(format!("VERSION {n}   {age}")).on_hover_text("What there is now is kept as a version first").clicked() {
+                if parts::act(ui, format!("Version {n}   {age}")).tip("What there is now is kept as a version first").clicked() {
                     self.back_to(n);
                     ui.close();
                 }
@@ -266,11 +267,11 @@ impl Desk {
                 self.keep_version();
                 if p.save(&folder).is_ok() {
                     self.load(folder);
-                    self.say(format!("THIS IS VERSION {n}"), false);
+                    self.say(format!("This is version {n}"), false);
                 }
             }
-            Ok((_, wrong)) => self.say(format!("THAT VERSION CANNOT BE READ: {}", wrong.join(", ")), true),
-            Err(e) => self.say(format!("THAT VERSION CANNOT BE READ: {e}"), true),
+            Ok((_, wrong)) => self.say(format!("That version cannot be read: {}", wrong.join(", ")), true),
+            Err(e) => self.say(format!("That version cannot be read: {e}"), true),
         }
     }
 
@@ -287,10 +288,10 @@ impl Desk {
         let mean = self.cost.frames.iter().sum::<f32>() / self.cost.frames.len().max(1) as f32;
         let worst = self.cost.frames.iter().copied().fold(0.0, f32::max);
         let lines = [
-            format!("{:.0} PICTURES A SECOND", 1.0 / mean.max(1e-4)),
+            format!("{:.0} pictures a second", 1.0 / mean.max(1e-4)),
             format!("{:.1} ms EACH, THE SLOWEST {:.1}", mean * 1000.0, worst * 1000.0),
             format!("GAME {:.2} ms   DRAWING {:.2} ms", self.cost.step, self.cost.show),
-            format!("{} NODES", s.engine.stage().lives.len()),
+            format!("{} nodes", s.engine.stage().lives.len()),
         ];
         for (i, l) in lines.iter().enumerate() {
             painter.text(at + vec2(10.0, 13.0 + i as f32 * 16.0), Align2::LEFT_CENTER, l, theme::heavy(if i == 0 { 13.0 } else { 11.5 }), if i == 0 { HOT } else { INK });
@@ -360,7 +361,7 @@ mod tests {
         let p = (crate::demos::find("wyrmgate").unwrap().make)();
         let all = everything(&p);
         let best = |w: &str| all.iter().filter_map(|f| Some((worth(&f.word, &f.home, w)?, f))).min_by_key(|f| f.0).map(|f| f.1.word.clone());
-        assert_eq!(best("strew").as_deref(), Some("STREW TREES AND STONES ABOUT"));
+        assert_eq!(best("strew").as_deref(), Some("Strew trees and stones about"));
         assert!(all.iter().any(|f| f.word == "dragon" && matches!(f.act, Act::Open(Shelf::Scripts, _))));
         assert!(!users(&p, Shelf::Models, "dragon").is_empty(), "the dragon stands somewhere");
         assert!(!users(&p, Shelf::Scripts, "dragon").is_empty(), "and its script runs somewhere");

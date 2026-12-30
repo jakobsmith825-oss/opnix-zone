@@ -59,16 +59,21 @@ fn layer(m: &mut Mix, t: &Tone) {
     }
 }
 
+/// How long a sound is from its first to its last moment, in seconds, without its echo.
+pub fn long(s: &Sound) -> f32 {
+    (s.seconds() * 1.05 + 0.05).clamp(0.05, LONGEST)
+}
+
 /// A sound as a file in memory.
 pub fn sound(s: &Sound) -> Vec<u8> {
-    let mut m = Mix::new((s.seconds() * 1.05 + 0.05).clamp(0.05, LONGEST));
+    let mut m = Mix::new(long(s));
     s.tones.iter().for_each(|t| layer(&mut m, t));
     wav(&space(&m.out, s.echo.clamp(0.0, 1.0) * 0.6, 0.15 + s.echo.clamp(0.0, 1.0) * 1.3), 2)
 }
 
 /// The shape of a sound, so many points from its start to its end, each at most 1.
 pub fn wave(s: &Sound, points: usize) -> Vec<f32> {
-    let mut m = Mix::new((s.seconds() * 1.05 + 0.05).clamp(0.05, LONGEST));
+    let mut m = Mix::new(long(s));
     s.tones.iter().for_each(|t| layer(&mut m, t));
     let each = (m.out.len() / points.max(1)).max(1);
     m.out.chunks(each).take(points).map(|c| c.iter().fold(0.0f32, |a, b| a.max(b.abs())).min(1.0)).collect()

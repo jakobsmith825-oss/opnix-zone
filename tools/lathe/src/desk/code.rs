@@ -3,6 +3,7 @@
 //! words themselves is in [`super::text`]; what a game that stands still shows is in
 //! [`super::debug`].
 
+use super::parts::{self, Tip};
 use super::{Desk, Space, debug::{STOP, TELL}, help, icons::{self, Icon}, text::{self, Mark, Piece, Sort, Unknown}, theme::{self, Press}};
 use bevy_egui::egui::{self, Align2, Color32, Event, Key as K, Modifiers as M, Rect, RichText, Shape, Stroke, TextBuffer, pos2, text::{CCursor, CCursorRange, LayoutJob, TextFormat}, text_edit::TextEditState, vec2};
 use oz_lathe::{
@@ -161,28 +162,28 @@ enum Deed {
 /// All of them: what they are called, their keys, and those as words. With SHIFT comes before
 /// without, or it would never be seen.
 const DEEDS: &[(Deed, &str, M, K, &str)] = &[
-    (Deed::Seek, "GO TO...", M::COMMAND, K::P, "Ctrl+P"),
-    (Deed::Made, "GO TO WHERE IT IS MADE", M::NONE, K::F12, "F12"),
-    (Deed::Back, "BACK TO WHERE I WAS", M::ALT, K::ArrowLeft, "Alt+Left"),
+    (Deed::Seek, "Go to...", M::COMMAND, K::P, "Ctrl+P"),
+    (Deed::Made, "Go to where it is made", M::NONE, K::F12, "F12"),
+    (Deed::Back, "Back to where I was", M::ALT, K::ArrowLeft, "Alt+Left"),
     (Deed::Ahead, "", M::ALT, K::ArrowRight, ""),
-    (Deed::FindAll, "FIND IN ALL SCRIPTS", M::COMMAND.plus(M::SHIFT), K::F, "Ctrl+Shift+F"),
-    (Deed::Find, "FIND", M::COMMAND, K::F, "Ctrl+F"),
-    (Deed::Swap, "FIND AND CHANGE", M::COMMAND, K::H, "Ctrl+H"),
+    (Deed::FindAll, "Find in all scripts", M::COMMAND.plus(M::SHIFT), K::F, "Ctrl+Shift+F"),
+    (Deed::Find, "Find", M::COMMAND, K::F, "Ctrl+F"),
+    (Deed::Swap, "Find and change", M::COMMAND, K::H, "Ctrl+H"),
     (Deed::Last, "", M::SHIFT, K::F3, ""),
-    (Deed::Next, "FIND THE NEXT", M::NONE, K::F3, "F3"),
-    (Deed::Remark, "REMARK, OR NOT", M::COMMAND, K::Slash, "Ctrl+/"),
-    (Deed::Out, "FURTHER OUT", M::SHIFT, K::Tab, "Shift+Tab"),
-    (Deed::In, "FURTHER IN", M::NONE, K::Tab, "Tab"),
-    (Deed::Up, "LINE UP", M::ALT, K::ArrowUp, "Alt+Up"),
-    (Deed::Down, "LINE DOWN", M::ALT, K::ArrowDown, "Alt+Down"),
-    (Deed::Double, "LINE ONCE MORE", M::COMMAND, K::D, "Ctrl+D"),
-    (Deed::Strike, "LINE AWAY", M::COMMAND.plus(M::SHIFT), K::K, "Ctrl+Shift+K"),
-    (Deed::StopIf, "STOP HERE ONLY IF...", M::SHIFT, K::F9, "Shift+F9"),
-    (Deed::Stop, "STOP HERE", M::NONE, K::F9, "F9"),
-    (Deed::Help, "WHAT IS THIS?", M::NONE, K::F1, "F1"),
-    (Deed::Bigger, "BIGGER LETTERS", M::COMMAND, K::Plus, "Ctrl++"),
+    (Deed::Next, "Find the next", M::NONE, K::F3, "F3"),
+    (Deed::Remark, "Remark, or not", M::COMMAND, K::Slash, "Ctrl+/"),
+    (Deed::Out, "Further out", M::SHIFT, K::Tab, "Shift+Tab"),
+    (Deed::In, "Further in", M::NONE, K::Tab, "Tab"),
+    (Deed::Up, "Line up", M::ALT, K::ArrowUp, "Alt+Up"),
+    (Deed::Down, "Line down", M::ALT, K::ArrowDown, "Alt+Down"),
+    (Deed::Double, "Line once more", M::COMMAND, K::D, "Ctrl+D"),
+    (Deed::Strike, "Line away", M::COMMAND.plus(M::SHIFT), K::K, "Ctrl+Shift+K"),
+    (Deed::StopIf, "Stop here only if...", M::SHIFT, K::F9, "Shift+F9"),
+    (Deed::Stop, "Stop here", M::NONE, K::F9, "F9"),
+    (Deed::Help, "What is this?", M::NONE, K::F1, "F1"),
+    (Deed::Bigger, "Bigger letters", M::COMMAND, K::Plus, "Ctrl++"),
     (Deed::Bigger, "", M::COMMAND, K::Equals, ""),
-    (Deed::Smaller, "SMALLER LETTERS", M::COMMAND, K::Minus, "Ctrl+-"),
+    (Deed::Smaller, "Smaller letters", M::COMMAND, K::Minus, "Ctrl+-"),
     (Deed::Usual, "", M::COMMAND, K::Num0, ""),
     (Deed::Tab, "", M::CTRL, K::Tab, ""),
 ];
@@ -441,13 +442,13 @@ impl Desk {
                 self.space = Space::Help;
             }
             Some((script, line)) => self.go_to(&script, line),
-            None => self.say("THAT IS MADE NOWHERE", true),
+            None => self.say("That is made nowhere", true),
         }
     }
 
     pub(super) fn code_space(&mut self, ui: &mut egui::Ui) {
         let Some(name) = self.opened(Shelf::Scripts) else {
-            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, "NO SCRIPT IS OPEN. + NEW MAKES ONE."));
+            egui::CentralPanel::default().show(ui, |ui| super::empty(ui, super::icons::Icon::Shelf(Shelf::Scripts), "No script is open"));
             return;
         };
         self.code.tabs.retain(|t| self.project.scripts.contains_key(t));
@@ -499,7 +500,7 @@ impl Desk {
                         let on = t == name;
                         let words = ui.painter().layout_no_wrap(t.clone(), theme::code(12.0), Color32::PLACEHOLDER);
                         let (rect, r) = ui.allocate_exact_size(vec2(words.size().x + 40.0, TALL), egui::Sense::click());
-                        let r = r.on_hover_text("Middle click closes it. Ctrl+Tab goes to the next.");
+                        let r = r.tip("Middle click closes it. Ctrl+Tab goes to the next.");
                         if on || r.hovered() {
                             ui.painter().rect_filled(rect, 0.0, if on { theme::WELL } else { theme::PANEL });
                         }
@@ -546,41 +547,41 @@ impl Desk {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let mut functions = self.code.read.as_ref().map(|r| [r.facts.functions.clone(), r.facts.helpers.clone()].concat()).unwrap_or_default();
                 functions.sort_by_key(|f| f.3);
-                theme::menu(ui, Icon::Shelf(Shelf::Scripts), "FUNCTIONS", |ui| {
+                theme::menu(ui, Icon::Shelf(Shelf::Scripts), "Functions", |ui| {
                     if functions.is_empty() {
                         ui.label(theme::dim("There is none yet."));
                     }
                     for (f, args, about, line) in &functions {
-                        if ui.button(RichText::new(format!("{f}({args})")).font(theme::code(12.0))).on_hover_text(about).clicked() {
+                        if parts::act(ui, format!("{f}({args})")).tip(about).clicked() {
                             self.go_to(name, *line);
                         }
                     }
                 });
-                theme::menu(ui, Icon::Down, "EDIT", |ui| {
+                theme::menu(ui, Icon::Down, "Edit", |ui| {
                     ui.set_min_width(260.0);
                     for place in MENU {
                         let Some((deed, words, _, _, keys)) = place.and_then(|p| DEEDS.iter().find(|d| d.0 == p)) else {
-                            ui.separator();
+                            parts::rule(ui);
                             continue;
                         };
-                        if ui.add(egui::Button::new(*words).shortcut_text(*keys)).clicked() {
+                        if parts::act_key(ui, words, keys).clicked() {
                             self.code.todo = Some(*deed);
                             ui.close();
                         }
                     }
                 });
                 let many = self.bug.stops.values().map(Vec::len).sum::<usize>();
-                theme::menu(ui, Icon::Halt, &if many > 0 { format!("STOPS ({many})") } else { "STOPS".into() }, |ui| self.stops_menu(ui));
-                if theme::press(ui, Icon::Find, "FIND", if self.code.find.open { Press::On } else { Press::Plain }).on_hover_text("In this script (Ctrl+F) or in all of them (Ctrl+Shift+F)").clicked() {
+                theme::menu(ui, Icon::Halt, &if many > 0 { format!("Stops ({many})") } else { "Stops".into() }, |ui| self.stops_menu(ui));
+                if theme::press(ui, Icon::Find, "Find", if self.code.find.open { Press::On } else { Press::Plain }).tip("In this script (Ctrl+F) or in all of them (Ctrl+Shift+F)").clicked() {
                     self.code.find.open = !self.code.find.open;
                     self.code.find.focus = self.code.find.open;
                 }
-                if theme::press(ui, Icon::Right, "GO TO", Press::Plain).on_hover_text("Any script and any function by its name, or a line (Ctrl+P)").clicked() {
+                if theme::press(ui, Icon::Right, "Go to", Press::Plain).tip("Any script and any function by its name, or a line (Ctrl+P)").clicked() {
                     self.code.seek = Some(Seek::default());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let users = self.runners(name);
-                    let words = if users.is_empty() { "NO NODE RUNS IT YET".into() } else { format!("RUNS ON: {}", users.join(", ")) };
+                    let words = if users.is_empty() { "No node runs it yet".into() } else { format!("Runs on: {}", users.join(", ")) };
                     ui.add(egui::Label::new(theme::dim(words)).truncate());
                 });
             });
@@ -594,8 +595,8 @@ impl Desk {
                 let mut go = None;
                 let Some(r) = &self.code.read else { return };
                 if let Some(w) = &r.wrong {
-                    let at = w.place.as_ref().map_or(String::new(), |p| format!("LINE {}: ", p.1));
-                    if ui.link(RichText::new(format!("{at}{}", w.text)).color(BAD).font(theme::code(12.0))).clicked() {
+                    let at = w.place.as_ref().map_or(String::new(), |p| format!("Line {}: ", p.1));
+                    if parts::link(ui, format!("{at}{}", w.text), BAD, theme::code(12.0)).clicked() {
                         go = w.place.as_ref().map(|p| p.1 as usize);
                     }
                 }
@@ -609,14 +610,14 @@ impl Desk {
                     ui.label(about);
                 } else if let (Some(w), Some(l)) = (w, made) {
                     ui.label(RichText::new(w).font(theme::code(12.5)).color(HOT));
-                    if ui.link(theme::dim(format!("MADE IN LINE {l}"))).clicked() {
+                    if parts::link(ui, format!("Made in line {l}"), DIM, egui::FontId::proportional(12.5)).clicked() {
                         go = Some(l);
                     }
                 } else if let Some(e) = w.and_then(|w| book::find(w).into_iter().next()) {
                     help::entry(ui, e);
                 } else if let Some(u) = r.unknown.first() {
                     let line = line_of(&r.text, u.at.start);
-                    if ui.link(RichText::new(format!("LINE {line}: {}", doubt(u))).color(DOUBT).font(theme::code(12.0))).clicked() {
+                    if parts::link(ui, format!("Line {line}: {}", doubt(u)), DOUBT, theme::code(12.0)).clicked() {
                         go = Some(line);
                     }
                 } else if r.wrong.is_none() {
@@ -639,7 +640,7 @@ impl Desk {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let f = &mut self.code.find;
                 let field = egui::Id::new("find words");
-                let r = ui.add(theme::line(&mut f.words, "FIND").font(theme::code(12.5)).id(field).desired_width(170.0));
+                let r = ui.add(theme::line(&mut f.words, "Find").font(theme::code(12.5)).id(field).wide(170.0));
                 if std::mem::take(&mut f.focus) {
                     r.request_focus();
                     let mut s = TextEditState::load(ui.ctx(), field).unwrap_or_default();
@@ -656,23 +657,23 @@ impl Desk {
                 }
                 shut = ui.input(|i| i.key_pressed(K::Escape)) && !ui.memory(|m| m.has_focus(id));
                 let (rect, _) = ui.allocate_exact_size(vec2(58.0, 24.0), egui::Sense::hover());
-                ui.painter().text(rect.center(), Align2::CENTER_CENTER, if f.words.is_empty() { String::new() } else if many == 0 { "NOTHING".into() } else { format!("{} OF {many}", f.now + 1) }, egui::FontId::proportional(11.5), if many == 0 { BAD } else { SOFT });
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, if f.words.is_empty() { String::new() } else if many == 0 { "Nothing".into() } else { format!("{} of {many}", f.now + 1) }, egui::FontId::proportional(11.5), if many == 0 { BAD } else { SOFT });
                 if theme::sign(ui, Icon::Up, "The one before (Shift+F3)").clicked() {
                     step = -1;
                 }
                 if theme::sign(ui, Icon::Down, "The next (F3)").clicked() {
                     step = 1;
                 }
-                if theme::tool(ui, f.exact, None, "Aa").on_hover_text("Large and small letters are not the same").clicked() {
+                if theme::tool(ui, f.exact, None, "Aa").tip("Large and small letters are not the same").clicked() {
                     f.exact = !f.exact;
                 }
-                if theme::tool(ui, f.all, None, "ALL SCRIPTS").on_hover_text("Lists every place in every script (Ctrl+Shift+F)").clicked() {
+                if theme::tool(ui, f.all, None, "All scripts").tip("Lists every place in every script (Ctrl+Shift+F)").clicked() {
                     f.all = !f.all;
                 }
-                ui.separator();
-                ui.add(theme::line(&mut f.with, "PUT THIS THERE").font(theme::code(12.5)).id(egui::Id::new("find with")).desired_width(150.0));
-                one = ui.add_enabled_ui(many > 0, |ui| theme::press(ui, None, "THIS ONE", Press::Plain)).inner.clicked();
-                all = ui.add_enabled_ui(!f.words.is_empty(), |ui| theme::press(ui, None, if f.all { "IN ALL SCRIPTS" } else { "ALL OF THEM" }, Press::Plain)).inner.on_hover_text("Ctrl+Z takes it back").clicked();
+                parts::rule(ui);
+                ui.add(theme::line(&mut f.with, "Put this there").font(theme::code(12.5)).id(egui::Id::new("find with")).wide(150.0));
+                one = ui.add_enabled_ui(many > 0, |ui| theme::press(ui, None, "This one", Press::Plain)).inner.clicked();
+                all = ui.add_enabled_ui(!f.words.is_empty(), |ui| theme::press(ui, None, if f.all { "In all scripts" } else { "All of them" }, Press::Plain)).inner.tip("Ctrl+Z takes it back").clicked();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| shut |= theme::sign(ui, Icon::Cross, "Esc").clicked());
             });
         });
@@ -699,7 +700,7 @@ impl Desk {
                 self.edit(others.into_iter().map(|(name, t)| Edit::Thing { shelf: Shelf::Scripts, name, text: Some(t) }).collect());
             }
             *words = put(words);
-            self.say(format!("CHANGED {many}"), false);
+            self.say(format!("Changed {many}"), false);
             return;
         }
         if step != 0 {
@@ -742,7 +743,7 @@ impl Desk {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 if all.is_empty() {
-                    ui.label(theme::dim(if f.words.is_empty() { "WRITE ABOVE WHAT TO LOOK FOR" } else { "IT IS NOWHERE" }));
+                    ui.label(theme::dim(if f.words.is_empty() { "Write above what to look for" } else { "It is nowhere" }));
                 }
                 for (i, (script, line, words)) in all.iter().enumerate() {
                     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 19.0), egui::Sense::click());
@@ -777,7 +778,7 @@ impl Desk {
         let all: Vec<(&String, Facts)> = self.project.scripts.iter().map(|(n, s)| (n, facts(s))).collect();
         let line = seek.words.trim().trim_start_matches(':').parse::<usize>().ok();
         let list = match (line, self.opened(Shelf::Scripts)) {
-            (Some(l), Some(here)) => vec![(format!("LINE {l}"), here.clone(), here, l)],
+            (Some(l), Some(here)) => vec![(format!("Line {l}"), here.clone(), here, l)],
             _ => places(&all, &seek.words),
         };
         let hit = |k| ctx.input_mut(|i| i.consume_key(M::NONE, k));
@@ -792,10 +793,10 @@ impl Desk {
         let mut take = hit(K::Enter).then_some(seek.at);
         let mut shut = hit(K::Escape);
         let r = egui::Area::new("seek".into()).order(egui::Order::Foreground).anchor(Align2::CENTER_TOP, [0.0, 90.0]).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(8).show(ui, |ui| {
+            parts::card().inner_margin(8).show(ui, |ui| {
                 ui.set_width(WIDE);
                 let was = seek.words.clone();
-                ui.add(theme::line(&mut seek.words, "A SCRIPT, A FUNCTION OR A LINE").font(theme::code(14.0))).request_focus();
+                ui.add(theme::line(&mut seek.words, "A script, a function or a line").font(theme::code(14.0))).request_focus();
                 if seek.words != was {
                     seek.at = 0;
                 }
@@ -803,7 +804,7 @@ impl Desk {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let from = seek.at.saturating_sub(SEEN - 1);
                 for (i, (name, home, ..)) in list.iter().enumerate().skip(from).take(SEEN) {
-                    let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 22.0), egui::Sense::click());
+                    let (rect, r) = ui.allocate_exact_size(vec2(WIDE, 26.0), egui::Sense::click());
                     if i == seek.at || r.hovered() {
                         ui.painter().rect_filled(rect, 4.0, if i == seek.at { theme::LIT } else { theme::OVER });
                     }
@@ -814,7 +815,7 @@ impl Desk {
                     }
                 }
                 if list.is_empty() {
-                    ui.label(theme::dim("NOTHING IS CALLED THAT"));
+                    ui.label(theme::dim("Nothing is called that"));
                 }
             });
         });
@@ -1351,7 +1352,7 @@ impl Desk {
         }
         let rect = paper.rect(words, piece);
         egui::Area::new("pointed".into()).order(egui::Order::Tooltip).interactable(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(rect.left_top() - vec2(4.0, 4.0)).constrain(true).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(8).show(ui, |ui| {
+            parts::card().inner_margin(8).show(ui, |ui| {
                 ui.set_max_width(440.0);
                 if let Some(v) = value {
                     ui.add(egui::Label::new(RichText::new(format!("{word} = {v}")).font(theme::code(13.0)).color(DOUBT)).wrap());
@@ -1387,32 +1388,33 @@ impl Desk {
         let mut deed = None;
         let mut watch = false;
         r.context_menu(|ui| {
+            ui.set_max_width(parts::MENU);
             ui.set_min_width(230.0);
             let mut entry = |ui: &mut egui::Ui, d: Deed, words: String| {
                 let keys = DEEDS.iter().find(|e| e.0 == d).map_or("", |e| e.4);
-                if ui.add(egui::Button::new(words).shortcut_text(keys)).clicked() {
+                if parts::act_key(ui, words, keys).clicked() {
                     deed = Some(d);
                     ui.close();
                 }
             };
             if !word.is_empty() {
-                entry(ui, Deed::Made, format!("GO TO WHERE {word} IS MADE"));
-                entry(ui, Deed::FindAll, format!("FIND {word} IN ALL SCRIPTS"));
-                entry(ui, Deed::Help, format!("WHAT IS {word}?"));
-                if ui.button(format!("WATCH {word}")).on_hover_text("Shows what it is each time the game stops").clicked() {
+                entry(ui, Deed::Made, format!("Go to where {word} is made"));
+                entry(ui, Deed::FindAll, format!("Find {word} in all scripts"));
+                entry(ui, Deed::Help, format!("What is {word}?"));
+                if parts::act(ui, format!("Watch {word}")).tip("Shows what it is each time the game stops").clicked() {
                     watch = true;
                     ui.close();
                 }
-                ui.separator();
+                parts::rule(ui);
             }
-            entry(ui, Deed::Stop, "STOP HERE, OR NOT".into());
-            entry(ui, Deed::StopIf, "STOP HERE ONLY IF...".into());
-            ui.separator();
-            entry(ui, Deed::Remark, "REMARK, OR NOT".into());
-            entry(ui, Deed::In, "FURTHER IN".into());
-            entry(ui, Deed::Out, "FURTHER OUT".into());
-            entry(ui, Deed::Double, "LINE ONCE MORE".into());
-            entry(ui, Deed::Strike, "LINE AWAY".into());
+            entry(ui, Deed::Stop, "Stop here, or not".into());
+            entry(ui, Deed::StopIf, "Stop here only if...".into());
+            parts::rule(ui);
+            entry(ui, Deed::Remark, "Remark, or not".into());
+            entry(ui, Deed::In, "Further in".into());
+            entry(ui, Deed::Out, "Further out".into());
+            entry(ui, Deed::Double, "Line once more".into());
+            entry(ui, Deed::Strike, "Line away".into());
         });
         if watch {
             self.watch(&r.ctx, word);
@@ -1435,7 +1437,7 @@ impl Desk {
         let Some((line, about)) = self.about(&word) else { return };
         let Some((name, all, after)) = arguments(&line) else { return };
         egui::Area::new("given".into()).order(egui::Order::Foreground).interactable(false).pivot(Align2::LEFT_BOTTOM).fixed_pos(spot.left_top() - vec2(0.0, 5.0)).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+            parts::card().inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                 ui.set_max_width(520.0);
                 let mut job = LayoutJob::default();
                 let put = |job: &mut LayoutJob, t: &str, c: Color32| job.append(t, 0.0, TextFormat { font_id: theme::code(12.5), color: c, ..Default::default() });
@@ -1462,7 +1464,7 @@ impl Desk {
         let up = spot.bottom() + 230.0 > clip.bottom();
         let (pivot, at) = if up { (Align2::LEFT_BOTTOM, spot.left_top()) } else { (Align2::LEFT_TOP, spot.left_bottom() + vec2(0.0, 2.0)) };
         egui::Area::new("offers".into()).order(egui::Order::Foreground).pivot(pivot).fixed_pos(at).interactable(false).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).inner_margin(4).show(ui, |ui| {
+            parts::card().inner_margin(4).show(ui, |ui| {
                 ui.set_width(430.0);
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let from = self.code.at.saturating_sub(SEEN - 1);

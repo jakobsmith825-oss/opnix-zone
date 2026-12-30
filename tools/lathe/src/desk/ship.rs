@@ -1,6 +1,8 @@
 //! Making a program of a game: for which computers, what is missing for that, what would go wrong,
 //! and where it is when it is done.
 
+use super::parts;
+use super::parts::{Tip};
 use super::{Desk, icons::Icon, theme::{self, Press}};
 use crate::export::{self, Making, Target};
 use bevy_egui::egui::{self, vec2};
@@ -68,23 +70,23 @@ impl Desk {
         let (project, name) = (self.project.clone(), self.ship_name());
         let (mut go, mut close) = (None, false);
         let ship = &mut self.ship;
-        let modal = egui::Modal::new("ship".into()).show(ctx, |ui| {
+        let modal = egui::Modal::new("ship".into()).frame(parts::card()).show(ctx, |ui| {
             ui.set_width(540.0);
-            theme::head(ui, "MAKE A PROGRAM OF IT");
+            theme::head(ui, "Make a program of it");
             ui.label(theme::dim("One file that anybody can start, without LATHE. It has the menus, settings, controllers and rooms for friends in it."));
             if !ship.wrong.is_empty() {
                 ui.add_space(6.0);
-                theme::head(ui, "LOOK AT THIS FIRST");
+                theme::head(ui, "Look at this first");
                 for (words, place) in &ship.wrong {
                     let r = ui.add(egui::Label::new(egui::RichText::new(words).color(theme::BAD)).sense(egui::Sense::click()));
-                    if place.is_some() && r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Goes there").clicked() {
+                    if place.is_some() && r.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Goes there").clicked() {
                         go.clone_from(place);
                     }
                 }
             }
             for (way, target) in ship.ways.iter_mut().zip(Target::ALL) {
                 ui.add_space(6.0);
-                egui::Frame::new().fill(theme::PANEL).stroke((1.0, theme::STRIP)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::new().fill(theme::PLATE.gamma_multiply(0.55)).stroke((1.0, theme::EDGE)).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -100,18 +102,18 @@ impl Desk {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let all = ship.ways.iter().all(|w| w.making.is_none());
-                if ui.add_enabled_ui(all, |ui| theme::press(ui, None, "ALL THAT ARE READY", Press::Plain)).inner.on_hover_text("One after the other is made").clicked() {
+                if ui.add_enabled_ui(all, |ui| theme::press(ui, None, "All that are ready", Press::Plain)).inner.tip("One after the other is made").clicked() {
                     for (way, target) in ship.ways.iter_mut().zip(Target::ALL).filter(|(w, _)| w.ready) {
                         (way.making, way.end) = (Some(Making::begin(project.clone(), name.clone(), target)), None);
                     }
                 }
-                if theme::press(ui, Icon::Folder, "OPEN THE FOLDER", Press::Plain).on_hover_text("Where the programs are").clicked()
+                if theme::press(ui, Icon::Folder, "Open the folder", Press::Plain).tip("Where the programs are").clicked()
                     && let Some(f) = export::programs()
                 {
                     let _ = std::fs::create_dir_all(&f);
                     oz_shell::outside::open(&f);
                 }
-                close = theme::press(ui, None, "CLOSE", Press::Plain).clicked();
+                close = theme::press(ui, None, "Close", Press::Plain).clicked();
             });
         });
         for way in &mut ship.ways {
@@ -132,12 +134,12 @@ impl Desk {
 /// What can be done about one kind now.
 fn button(ui: &mut egui::Ui, way: &mut Way, target: Target, project: &std::sync::Arc<Project>, name: &str) {
     if way.making.is_some() || way.fetching.is_some() {
-        ui.spinner();
+        parts::busy(ui);
     } else if way.ready {
-        if theme::press(ui, Icon::Play, "MAKE IT", Press::Hot).clicked() {
+        if theme::press(ui, Icon::Play, "Make it", Press::Hot).clicked() {
             (way.making, way.end) = (Some(Making::begin(project.clone(), name.into(), target)), None);
         }
-    } else if theme::press(ui, Icon::Down, "FETCH LATHE FOR IT", Press::Plain).on_hover_text("Such a program is LATHE for that system with your game in it. This fetches it, once, from where LATHE is published").clicked() {
+    } else if theme::press(ui, Icon::Down, "Fetch LATHE for it", Press::Plain).tip("Such a program is LATHE for that system with your game in it. This fetches it, once, from where LATHE is published").clicked() {
         (way.fetching, way.end) = (target.fetch(), None);
     }
 }
@@ -145,28 +147,28 @@ fn button(ui: &mut egui::Ui, way: &mut Way, target: Target, project: &std::sync:
 /// How far it is, where it is, or what went wrong.
 fn state(ui: &mut egui::Ui, way: &mut Way) {
     if let Some(f) = &way.fetching {
-        let bar = egui::ProgressBar::new(f.share().unwrap_or(0.0)).desired_height(8.0).fill(theme::HOT);
-        ui.add(bar);
+        let wide = ui.available_width();
+        parts::progress(ui, f.share().unwrap_or(0.0), wide);
         if let Some(end) = f.end() {
             way.fetching = None;
             way.ready = Target::ALL.iter().any(|t| t.base().is_some_and(|b| Some(&b) == end.as_ref().ok()));
             way.end = match end {
                 Ok(_) if way.ready => None,
-                Ok(_) => Some(Err("WHAT IS PUBLISHED THERE IS OF ANOTHER VERSION THAN THIS LATHE".into())),
-                Err(e) => Some(Err(format!("IT COULD NOT BE FETCHED: {e}"))),
+                Ok(_) => Some(Err("What is published there is of another version than this LATHE".into())),
+                Err(e) => Some(Err(format!("It could not be fetched: {e}"))),
             };
         }
     }
     match &way.end {
         Some(Ok(file)) => {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("DONE").color(theme::GO));
+                ui.label(egui::RichText::new("Done").color(theme::GO));
                 let size = std::fs::metadata(file).map_or(0, |m| m.len());
                 /// Bytes in a megabyte.
                 const MEGA: u64 = 1_000_000;
                 ui.label(theme::dim(format!("{} MB", size / MEGA)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::press(ui, Icon::Folder, "SHOW IT", Press::Plain).clicked() {
+                    if theme::press(ui, Icon::Folder, "Show it", Press::Plain).clicked() {
                         oz_shell::outside::show(file);
                     }
                 });

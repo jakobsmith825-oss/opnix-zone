@@ -1,6 +1,8 @@
 //! The board on which the line of a turned or cut out piece is drawn: points to push about, ready
 //! lines to begin with, and a free hand.
 
+use super::parts;
+use super::parts::{Tip};
 use super::{icons::Icon, theme};
 use bevy_egui::egui::{self, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::{Vec2, Vec3};
@@ -56,20 +58,19 @@ impl Board {
             part.line = part.form.line();
         }
         let mut open = true;
-        egui::Window::new(if spun { "THE LATHE" } else { "THE OUTLINE" }).id("board".into()).open(&mut open).collapsible(false).resizable(false).default_pos(at).show(ctx, |ui| {
-            ui.set_width(WIDE);
+        parts::sheet(ctx, "board", if spun { "Turned shape" } else { "Outline" }, &mut open, at, WIDE, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                 if spun {
                     for (name, line) in LATHED {
-                        if theme::press(ui, None, &name.to_uppercase(), Press::Plain).clicked() {
+                        if theme::press(ui, None, &theme::nice(name), Press::Plain).clicked() {
                             (part.line, part.curved) = (line.iter().map(|p| Vec3::new(p.0, p.1, 0.0)).collect(), true);
                             self.chosen = None;
                         }
                     }
                 } else {
                     for (name, line, curved) in outlines() {
-                        if theme::press(ui, None, &name.to_uppercase(), Press::Plain).clicked() {
+                        if theme::press(ui, None, &theme::nice(name), Press::Plain).clicked() {
                             (part.line, part.curved) = (line, curved);
                             self.chosen = None;
                         }
@@ -79,13 +80,13 @@ impl Board {
             let (rect, r) = ui.allocate_exact_size(vec2(WIDE, WIDE), Sense::click_and_drag());
             self.sheet(ui, rect, &r, part, spun);
             ui.horizontal(|ui| {
-                if theme::press(ui, Icon::Pen, "FREE HAND", if self.free { Press::On } else { Press::Plain }).on_hover_text(if spun { "Draw the right side in one go, from its foot up" } else { "Draw around it in one go" }).clicked() {
+                if theme::press(ui, Icon::Pen, "Free hand", if self.free { Press::On } else { Press::Plain }).tip(if spun { "Draw the right side in one go, from its foot up" } else { "Draw around it in one go" }).clicked() {
                     self.free = !self.free;
                 }
                 theme::tick(ui, &mut part.curved);
-                ui.label("CURVED");
+                ui.label("Curved");
             });
-            ui.label(theme::dim(if self.free { "DRAW WITH THE MOUSE HELD" } else { "DRAG POINTS. DOUBLE CLICK: ONE MORE. RIGHT CLICK: TAKES ONE AWAY" }));
+            ui.label(theme::dim(if self.free { "Draw with the mouse held" } else { "Drag points. Double click: one more. Right click: takes one away" }));
         });
         self.open = open;
     }

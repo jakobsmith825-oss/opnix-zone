@@ -33,17 +33,17 @@ pub struct Demo {
 
 /// All of them.
 pub const DEMOS: &[Demo] = &[
-    Demo { id: "brightholm", kind: "BLOCK WORLD", teaches: "A WORLD OF CELLS THAT CHANGES, LIGHT IN CAVES, DAY AND NIGHT, A BAG, MAKING THINGS, BUILDING, SAVING", make: brightholm::make },
-    Demo { id: "coin_dash", kind: "3D PLATFORMER", teaches: "PLAYERS, COINS, ENEMIES, MOVING PLATFORMS, CO-OP", make: coin_dash::make },
-    Demo { id: "lanternwood", kind: "OPEN WORLD RPG", teaches: "QUESTS, TALKING, SHOPS, A BAG, LEVELS, SPELLS, A DUNGEON, A BOSS, SAVING", make: lanternwood::make },
-    Demo { id: "wyrmgate", kind: "BOSS FIGHT", teaches: "MODELS WITH BONES, MOVEMENTS FROM CODE, HANDS THAT TAKE HOLD, A DRAGON THAT LOOKS AT YOU", make: wyrmgate::make },
-    Demo { id: "emberhop", kind: "PIXEL SIDE-SCROLLER", teaches: "SPRITES, A FLAT WORLD, LEVELS OF TILES, STOMPING", make: emberhop::make },
-    Demo { id: "papertrail", kind: "PAPER PUPPETS", teaches: "2D MODELS WITH LIMBS, SPRITES ON THEM, TILE LAYERS, A MAIN MENU, A TALK, A BOOK", make: papertrail::make },
-    Demo { id: "last_watch", kind: "FIRST-PERSON SHOOTER", teaches: "THEIR OWN EYES, A RIFLE, WAVES, ENEMIES THAT FIND THEIR WAY", make: last_watch::make },
-    Demo { id: "swarm", kind: "HUNDREDS AGAINST YOU", teaches: "CROWDS, ONE SCRIPT FOR MANY, CHOOSING WHAT GROWS", make: swarm::make },
-    Demo { id: "topple", kind: "PHYSICS TOY", teaches: "BODIES, TOWERS, A CANNON, AIMING", make: topple::make },
-    Demo { id: "moonboxes", kind: "PUZZLE", teaches: "A BOARD OF CELLS, TAKING BACK, NO PHYSICS AT ALL", make: moonboxes::make },
-    Demo { id: "dust_rally", kind: "RACING", teaches: "LAND WITH A ROAD, CARS, RIVALS, PLACES", make: dust_rally::make },
+    Demo { id: "brightholm", kind: "Block world", teaches: "A world of cells that changes, light in caves, day and night, a bag, making things, building, saving", make: brightholm::make },
+    Demo { id: "coin_dash", kind: "3D platformer", teaches: "Players, coins, enemies, moving platforms, co-op", make: coin_dash::make },
+    Demo { id: "lanternwood", kind: "Open world RPG", teaches: "Quests, talking, shops, a bag, levels, spells, a dungeon, a boss, saving", make: lanternwood::make },
+    Demo { id: "wyrmgate", kind: "Boss fight", teaches: "Models with bones, movements from code, hands that take hold, a dragon that looks at you", make: wyrmgate::make },
+    Demo { id: "emberhop", kind: "Pixel side-scroller", teaches: "Sprites, a flat world, levels of tiles, stomping", make: emberhop::make },
+    Demo { id: "papertrail", kind: "Paper puppets", teaches: "2D models with limbs, sprites on them, tile layers, a main menu, a talk, a book", make: papertrail::make },
+    Demo { id: "last_watch", kind: "First-person shooter", teaches: "Their own eyes, a rifle, waves, enemies that find their way", make: last_watch::make },
+    Demo { id: "swarm", kind: "Hundreds against you", teaches: "Crowds, one script for many, choosing what grows", make: swarm::make },
+    Demo { id: "topple", kind: "Physics toy", teaches: "Bodies, towers, a cannon, aiming", make: topple::make },
+    Demo { id: "moonboxes", kind: "Puzzle", teaches: "A board of cells, taking back, no physics at all", make: moonboxes::make },
+    Demo { id: "dust_rally", kind: "Racing", teaches: "Land with a road, cars, rivals, places", make: dust_rally::make },
 ];
 
 /// By its name.

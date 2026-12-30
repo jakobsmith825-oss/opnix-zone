@@ -1,6 +1,7 @@
 //! The screen as something to lay out by hand: widgets are dragged, sized and put into each other
 //! on a picture of the finished screen, and whole menus come ready made.
 
+use super::parts::{self, Tip};
 use super::{Desk, Hear, icons::Icon, theme::{self, HOT, Press}};
 use crate::{board::share, widgets::{self, Eyes, Laid}};
 use bevy_egui::egui::{self, Align2, Color32, CursorIcon, Key as K, Modifiers as M, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2 as V2, vec2};
@@ -149,7 +150,7 @@ impl Desk {
         let hand = ui.input(|i| i.pointer.hover_pos()).filter(|_| r.hovered() || r.dragged());
         let under = |p: Pos2| laid.iter().rev().find(|(l, _)| rect(l).contains(p));
         if laid.is_empty() {
-            painter.text(all.center(), Align2::CENTER_CENTER, "NOTHING ON THE SCREEN YET: ADD A WIDGET, OR SOMETHING READY MADE", theme::heavy(13.0), theme::DIM);
+            painter.text(all.center(), Align2::CENTER_CENTER, "Nothing on the screen yet: add a widget, or something ready made", theme::heavy(13.0), theme::DIM);
         }
 
         // Knobs of what is chosen.
@@ -349,7 +350,7 @@ impl Desk {
         let Some((p, _)) = laid.iter().find(|l| l.1 == id) else { return };
         let b = rect(p);
         let place = Rect::from_center_size(Pos2::new(b.center().x, b.top() + 14.0_f32.min(b.height() * 0.5)), vec2(b.width().max(200.0), 28.0));
-        let field = ui.put(place, egui::TextEdit::singleline(&mut text).font(theme::heavy(14.0)).horizontal_align(egui::Align::Center).id_salt("words"));
+        let field = ui.put(place, theme::line(&mut text, "").font(theme::heavy(14.0)).middle().id(ui.id().with("words")));
         if !field.has_focus() && !field.lost_focus() {
             field.request_focus();
         }
@@ -418,7 +419,7 @@ impl Desk {
     fn pile_up(&mut self, across: bool) {
         let mut all = self.hanging();
         if all.is_empty() {
-            return self.say("CHOOSE SOME WIDGETS FIRST", true);
+            return self.say("Choose some widgets first", true);
         }
         all.sort_by(|a, b| { let k = |p: &Laid| if across { p.on(WHOLE).x } else { p.on(WHOLE).y }; k(&a.1).total_cmp(&k(&b.1)) });
         let Some(s) = self.sheet() else { return };
@@ -438,27 +439,27 @@ impl Desk {
     pub(super) fn screen_tools(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if theme::press(ui, Icon::Back, "WORLD", Press::Quiet).on_hover_text("Back to the world (B)").clicked() {
+            if theme::press(ui, Icon::Back, "World", Press::Quiet).tip("Back to the world (B)").clicked() {
                 self.screen.on = false;
             }
-            ui.separator();
-            theme::menu(ui, Icon::Plus, "WIDGET", |ui| {
+            parts::rule(ui);
+            theme::menu(ui, Icon::Plus, "Widget", |ui| {
                 ui.set_width(200.0);
                 for k in Kind::ALL.iter().filter(|k| k.facts().group == Group::Screen) {
                     let r = ui.horizontal(|ui| {
                         theme::kind_sign(ui, *k);
-                        ui.add(egui::Button::selectable(false, k.facts().name).right_text("").min_size(vec2(ui.available_width(), 20.0)))
-                    }).inner.on_hover_text(k.facts().about);
+                        parts::Entry::new(false, k.facts().name).show(ui)
+                    }).inner.tip(k.facts().about);
                     if r.clicked() {
                         self.new_widget(*k);
                         ui.close();
                     }
                 }
             });
-            theme::menu(ui, Icon::Kind(Kind::Menu), "READY MADE", |ui| {
+            theme::menu(ui, Icon::Kind(Kind::Menu), "Ready made", |ui| {
                 ui.set_width(210.0);
                 for (name, about, make) in READY {
-                    if ui.add(egui::Button::selectable(false, *name).right_text("").min_size(vec2(ui.available_width(), 22.0))).on_hover_text(*about).clicked() {
+                    if parts::act(ui, name).tip(*about).clicked() {
                         let nodes = make(&self.project);
                         let top = self.sheet().and_then(|s| s.top()).map_or(0, |t| t.id);
                         self.plant(nodes, top);
@@ -467,11 +468,11 @@ impl Desk {
                     }
                 }
             });
-            ui.separator();
-            if theme::tool(ui, self.screen.snap, None, "STEPS").on_hover_text("Things are drawn to each other and to even steps. Hold Ctrl for the other way").clicked() {
+            parts::rule(ui);
+            if theme::tool(ui, self.screen.snap, None, "Steps").tip("Things are drawn to each other and to even steps. Hold Ctrl for the other way").clicked() {
                 self.screen.snap = !self.screen.snap;
             }
-            theme::menu(ui, Icon::Pick, "HANGS FROM", |ui| {
+            theme::menu(ui, Icon::Pick, "Hangs from", |ui| {
                 ui.set_min_width(170.0);
                 let now = self.hanging();
                 ui.label(theme::dim("Where it stays when the window has another form."));
@@ -482,7 +483,7 @@ impl Desk {
                         ui.painter().rect(at, 4.0, if on { HOT } else if r.hovered() { theme::PLATE } else { theme::BASE }, Stroke::new(1.0, theme::OVER), StrokeKind::Inside);
                         let s = part(h);
                         ui.painter().circle_filled(at.shrink(8.0).lerp_inside(vec2(s.x, s.y)), 4.0, if on { theme::BASE } else { HOT });
-                        if r.on_hover_text(*h).clicked() {
+                        if r.tip(*h).clicked() {
                             let edits = now.iter().map(|(n, p)| Edit::Node { scene: self.scene.clone(), node: Box::new(hung(n, p.on(WHOLE), p.size, h)), before: None }).collect();
                             self.edit(edits);
                         }
@@ -493,20 +494,20 @@ impl Desk {
                 });
                 ui.horizontal(|ui| {
                     theme::tick(ui, &mut self.screen.by_itself);
-                    ui.label("BY ITSELF").on_hover_text("What is let go hangs from the part of the screen it is in");
+                    ui.label("By itself").tip("What is let go hangs from the part of the screen it is in");
                 });
             });
-            theme::menu(ui, Icon::Both, "LINE UP", |ui| {
+            theme::menu(ui, Icon::Both, "Line up", |ui| {
                 ui.set_min_width(200.0);
-                for (word, axis, k) in [("LEFT EDGES", 0, 0.0), ("MIDDLES", 0, 0.5), ("RIGHT EDGES", 0, 1.0), ("UPPER EDGES", 1, 0.0), ("MIDDLES, UP AND DOWN", 1, 0.5), ("LOWER EDGES", 1, 1.0)] {
-                    if ui.button(word).clicked() {
+                for (word, axis, k) in [("Left edges", 0, 0.0), ("Middles", 0, 0.5), ("Right edges", 0, 1.0), ("Upper edges", 1, 0.0), ("Middles, up and down", 1, 0.5), ("Lower edges", 1, 1.0)] {
+                    if parts::act(ui, word).clicked() {
                         self.line_up(axis, k);
                         ui.close();
                     }
                 }
-                ui.separator();
-                for (word, across) in [("INTO A STACK, DOWN", false), ("INTO A STACK, ACROSS", true)] {
-                    if ui.button(word).clicked() {
+                parts::rule(ui);
+                for (word, across) in [("Into a stack, down", false), ("Into a stack, across", true)] {
+                    if parts::act(ui, word).clicked() {
                         self.pile_up(across);
                         ui.close();
                     }
@@ -525,10 +526,10 @@ impl Desk {
         let sprite = self.project.sprites.keys().next().cloned().unwrap_or_default();
         let n = Node::new(kind, kind.facts().name).with("anchor", "middle").with("offset", [0.0, 0.0, 0.0]);
         let n = match kind {
-            Kind::Label => n.with("text", "WORDS"),
+            Kind::Label => n.with("text", "Words"),
             Kind::Picture => n.with("sprite", sprite).with("scale", 4.0),
             Kind::Stack => n.with("measure", [240.0, 120.0, 0.0]),
-            Kind::Menu => n.with("title", "MENU").with("measure", [320.0, 200.0, 0.0]),
+            Kind::Menu => n.with("title", "Menu").with("measure", [320.0, 200.0, 0.0]),
             Kind::Slots => n.with("items", sprite),
             _ => n,
         };
@@ -544,14 +545,14 @@ type Ready = (&'static str, &'static str, fn(&Project) -> Vec<Node>);
 
 /// Everything that comes ready made.
 const READY: &[Ready] = &[
-    ("MAIN MENU", "A title with PLAY and OPTIONS. PLAY shuts it and the game begins; nothing has to be written", main_menu),
-    ("PAUSE AND OPTIONS", "Volume, a switch and a way back", |_| options(1, 0, false)),
-    ("HEALTH AND SCORE", "Bars and numbers in the corners. They show the variables health, magic and score", health),
-    ("BAG WITH TABS", "Places for things, a map and quests behind each other", bag),
-    ("SHOP", "Things with a price. Buttons are faint while they cannot be pressed", shop),
-    ("HOTBAR", "A row of places at the lower edge, one of them lit", hotbar),
-    ("RADAR AND DIAL", "A small map and a ring that fills", radar),
-    ("SAY SOMETHING", "A box for words at the lower edge", words_box),
+    ("Main menu", "A title with PLAY and OPTIONS. PLAY shuts it and the game begins; nothing has to be written", main_menu),
+    ("Pause and options", "Volume, a switch and a way back", |_| options(1, 0, false)),
+    ("Health and score", "Bars and numbers in the corners. They show the variables health, magic and score", health),
+    ("Bag with tabs", "Places for things, a map and quests behind each other", bag),
+    ("Shop", "Things with a price. Buttons are faint while they cannot be pressed", shop),
+    ("Hotbar", "A row of places at the lower edge, one of them lit", hotbar),
+    ("Radar and dial", "A small map and a ring that fills", radar),
+    ("Say something", "A box for words at the lower edge", words_box),
 ];
 
 /// A node with a number and what it is in, for [`Desk::plant`], which gives it a new one.
@@ -566,19 +567,19 @@ fn hang(n: Node, anchor: &str, x: f32, y: f32) -> Node {
 
 fn options(id: Id, under: Id, open: bool) -> Vec<Node> {
     vec![
-        hang(at(id, under, Kind::Menu, "Options"), "middle", 0.0, 0.0).with("title", "OPTIONS").with("open", open).with("measure", [380.0, 0.0, 0.0]),
-        at(id + 1, id, Kind::Slider, "Speed").with("text", "HOW FAST").with("low", 1.0),
-        at(id + 2, id, Kind::Switch, "Hints").with("text", "SHOW HINTS"),
+        hang(at(id, under, Kind::Menu, "Options"), "middle", 0.0, 0.0).with("title", "Options").with("open", open).with("measure", [380.0, 0.0, 0.0]),
+        at(id + 1, id, Kind::Slider, "Speed").with("text", "How fast").with("low", 1.0),
+        at(id + 2, id, Kind::Switch, "Hints").with("text", "Show hints"),
         at(id + 3, id, Kind::Field, "Name"),
-        at(id + 4, id, Kind::Button, "Back").with("text", "BACK").with("does", "shut"),
+        at(id + 4, id, Kind::Button, "Back").with("text", "Back").with("does", "shut"),
     ]
 }
 
 fn main_menu(p: &Project) -> Vec<Node> {
     let mut out = vec![
         hang(at(1, 0, Kind::Menu, "Main menu"), "left", 90.0, 0.0).with("title", p.about.title.clone()).with("back", false).with("measure", [320.0, 0.0, 0.0]).with("dim", 0.3),
-        at(2, 1, Kind::Button, "Play").with("text", "PLAY").with("does", "shut"),
-        at(3, 1, Kind::Button, "To options").with("text", "OPTIONS").with("does", "open").with("menu", "Options"),
+        at(2, 1, Kind::Button, "Play").with("text", "Play").with("does", "shut"),
+        at(3, 1, Kind::Button, "To options").with("text", "Options").with("does", "open").with("menu", "Options"),
     ];
     out.extend(options(10, 0, false));
     out
@@ -589,7 +590,7 @@ fn health(_: &Project) -> Vec<Node> {
         hang(at(1, 0, Kind::Stack, "Health"), "top left", 24.0, 24.0).with("gap", 8.0).with("pad", 12.0).with("cover", 0.55),
         at(2, 1, Kind::Bar, "Health bar").with("shows", "health").with("full", 70.0).with("most", 100.0).with("color", "#ff4a5a").with("measure", [260.0, 16.0, 0.0]),
         at(3, 1, Kind::Bar, "Magic bar").with("shows", "magic").with("full", 40.0).with("most", 100.0).with("color", "#4a9aff").with("measure", [260.0, 10.0, 0.0]),
-        hang(at(4, 0, Kind::Label, "Score"), "top right", -28.0, 40.0).with("text", "SCORE {score}").with("tall", 30.0).with("loud", true).with("color", "gold"),
+        hang(at(4, 0, Kind::Label, "Score"), "top right", -28.0, 40.0).with("text", "Score {score}").with("tall", 30.0).with("loud", true).with("color", "gold"),
     ]
 }
 
@@ -597,24 +598,24 @@ fn bag(p: &Project) -> Vec<Node> {
     let mine: Vec<String> = p.sprites.keys().take(3).cloned().collect();
     vec![
         hang(at(1, 0, Kind::Menu, "Bag"), "middle", 0.0, 0.0).with("title", "BAG").with("open", false),
-        at(2, 1, Kind::Tabs, "Pages").with("items", "ITEMS | MAP | QUESTS").with("measure", [150.0, 36.0, 0.0]),
+        at(2, 1, Kind::Tabs, "Pages").with("items", "Items | map | quests").with("measure", [150.0, 36.0, 0.0]),
         at(3, 2, Kind::Slots, "Items").with("many", 18.0).with("columns", 6.0).with("large", 68.0).with("gap", 8.0).with("items", mine.join(" | ")),
         at(4, 2, Kind::Radar, "Map").with("measure", [440.0, 220.0, 0.0]).with("round", 12.0).with("turns", false),
         at(5, 2, Kind::Stack, "Quests").with("cover", 0.0),
-        at(6, 5, Kind::Label, "First quest").with("text", "* FIND THE KEY").with("tall", 20.0),
-        at(7, 5, Kind::Label, "Second quest").with("text", "* OPEN THE GATE").with("tall", 20.0),
+        at(6, 5, Kind::Label, "First quest").with("text", "* Find the key").with("tall", 20.0),
+        at(7, 5, Kind::Label, "Second quest").with("text", "* Open the gate").with("tall", 20.0),
     ]
 }
 
 fn shop(p: &Project) -> Vec<Node> {
     let mut mine = p.sprites.keys().cloned().cycle();
     let mut out = vec![
-        hang(at(1, 0, Kind::Menu, "Shop"), "middle", 0.0, 0.0).with("title", "WHAT WILL IT BE?").with("open", false).with("stops", "me"),
-        at(2, 1, Kind::Label, "Gold").with("text", "YOU HAVE {gold} GOLD").with("tall", 18.0).with("color", "gold"),
+        hang(at(1, 0, Kind::Menu, "Shop"), "middle", 0.0, 0.0).with("title", "What will it be?").with("open", false).with("stops", "me"),
+        at(2, 1, Kind::Label, "Gold").with("text", "You have {gold} gold").with("tall", 18.0).with("color", "gold"),
         at(3, 1, Kind::Stack, "Shelf").with("way", "rows").with("columns", 2.0).with("cover", 0.0),
-        at(20, 1, Kind::Button, "Leave").with("text", "LEAVE").with("does", "shut"),
+        at(20, 1, Kind::Button, "Leave").with("text", "Leave").with("does", "shut"),
     ];
-    for (i, word) in ["POTION  5", "SWORD  40", "SHIELD  30", "ARROWS  10"].into_iter().enumerate() {
+    for (i, word) in ["Potion  5", "Sword  40", "Shield  30", "Arrows  10"].into_iter().enumerate() {
         out.push(at(4 + i as Id, 3, Kind::Button, word.split(' ').next().unwrap_or(word)).with("text", word).with("sprite", mine.next().unwrap_or_default()).with("measure", [230.0, 64.0, 0.0]));
     }
     out
@@ -631,8 +632,8 @@ fn radar(_: &Project) -> Vec<Node> {
 
 fn words_box(_: &Project) -> Vec<Node> {
     vec![
-        hang(at(1, 0, Kind::Stack, "Says"), "bottom", 0.0, -28.0).with("title", "OLD MARN").with("line", "middle").with("measure", [760.0, 120.0, 0.0]),
-        at(2, 1, Kind::Label, "Words").with("text", "THE GATE IS SHUT, AND THE KEY IS LOST.\nWILL YOU LOOK FOR IT?").with("tall", 22.0),
+        hang(at(1, 0, Kind::Stack, "Says"), "bottom", 0.0, -28.0).with("title", "Old marn").with("line", "middle").with("measure", [760.0, 120.0, 0.0]),
+        at(2, 1, Kind::Label, "Words").with("text", "The gate is shut, and the key is lost.\nWill you look for it?").with("tall", 22.0),
     ]
 }
 
