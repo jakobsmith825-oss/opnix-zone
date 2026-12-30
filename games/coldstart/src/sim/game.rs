@@ -6,13 +6,13 @@ use super::{
     bag::Item,
     body::{Hero, Input, Life, TALL, WIDE, xz},
     car::Car,
-    director::{Director, Event},
+    director::{Director, Event, Stage},
     foe::{Foe, Side},
     places::{Changed, Places},
     story::Quest,
     together::{Known, Pinged, Pointed, Note, Noted},
     deeds::Task,
-    loot::{Drop, Loot},
+    loot::{Came, Drop, Loot},
     world::{CHUNK, chunk_of},
 };
 use crate::data::{
@@ -213,6 +213,8 @@ pub enum Ask {
     Stolen { foe: u32, many: u16 },
     /// Something handed to another, wherever they are.
     Hand { to: Who, what: Loot },
+    /// A car nobody drives was run into, and goes on like that.
+    Shove { car: u32, vel: Vec2 },
     /// A thing held up for the others to see.
     Show { what: Item },
     /// Land that has been seen, and what was found on it.
@@ -232,7 +234,10 @@ pub enum Tell {
     Chunk(IVec2, Changed),
     Drop(Drop),
     Gone(u32),
+    /// Something found.
     Give(Loot),
+    /// Something that had been somebody's already: it is no find, and nothing is added to it.
+    Back(Loot),
     /// It was not there any more: what was given for it comes back.
     Refund(Vec<Heap>),
     Quests(Vec<Quest>, u8),
@@ -797,6 +802,7 @@ impl Game {
                 return;
             }
         }
+        for m in &mut self.mates { m.since += STEP }
         self.pass_time();
         self.need_land_near();
         if self.steps.is_multiple_of(6) {
@@ -829,13 +835,15 @@ impl Game {
         } else {
             if let Some(b) = &mut self.bout { b.wait = (b.wait - STEP).max(0.0) }
             self.beams_step(STEP);
+            // What runs out runs out here as well: it is told of only when something comes of it.
+            for e in &mut self.events { if let Stage::Runs(t) | Stage::Race(t) | Stage::Over(t) = &mut e.stage { *t = (*t - STEP).max(0.0) } }
         }
     }
 
     fn pass_time(&mut self) {
         let was = (self.day(), self.phase());
         let everybody = self.hero.resting && self.mates.iter().all(|m| m.pose.resting);
-        let hunted = self.keeps && self.foes.iter().any(|f| f.wild() && f.alive() && f.hunts() && self.everybody().any(|p| p.distance(f.at) < 14.0));
+        let hunted = self.foes.iter().any(|f| f.wild() && f.alive() && f.hunts() && self.everybody().any(|p| p.distance(f.at) < 14.0));
         self.sleeping = everybody && !hunted && (self.phase().curfew() || self.hour() > GREY_SECONDS - 240.0);
         self.clock += f64::from(STEP) * if self.sleeping { SLEEP_TIMES } else { 1.0 };
         let now = (self.day(), self.phase());
@@ -1075,8 +1083,8 @@ impl Game {
 
     pub fn settle(&mut self, who: Who, ask: Ask) {
         match ask {
-            Ask::Leave { at, heaps } => for h in heaps { self.throw(Loot::Heap(h), at + Vec3::Y * 0.6, 2.2) },
-            Ask::Toss { at, vel, item } => { let id = self.new_id(); self.tell(Tell::Drop(Drop { id, at, vel, what: Loot::Item(item), age: 0.0, rests: false })) }
+            Ask::Leave { at, heaps } => for h in heaps { self.throw_back(Loot::Heap(h), at + Vec3::Y * 0.6, 2.2) },
+            Ask::Toss { at, vel, item } => { let id = self.new_id(); self.tell(Tell::Drop(Drop { id, at, vel, what: Loot::Item(item), had: true, age: 0.0, rests: false })) }
             Ask::Fired { from, to, gun } => self.tell_others(who, Tell::Fired { who, from, to, gun }),
             Ask::MendNear { at, by } => {
                 let near: Vec<Who> = self.mates.iter().filter(|m| m.at.distance(at) < 9.0).map(|m| m.id).collect();
@@ -1108,7 +1116,8 @@ impl Game {
             Ask::Grab { id } => {
                 if let Some(d) = self.drops.iter().find(|d| d.id == id).cloned() {
                     self.tell(Tell::Gone(id));
-                    self.tell_one(who, Tell::Give(d.what));
+                    self.tell_one(who, if d.had { Tell::Back(d.what) } else { Tell::Give(d.what) });
+                    if !d.had { self.shares_rounds(who, d.what) }
                 }
             }
             Ask::Store { chest, heap, item } => self.store(who, chest, heap, item),
@@ -1155,7 +1164,12 @@ impl Game {
             Ask::Firework { at } => self.lights_firework(at),
             Ask::Table(says) => self.at_table(who, says),
             Ask::Show { what } => self.tell_others(who, Tell::Shown { by: who, what }),
-            Ask::Hand { to, what } => self.tell_one(to, Tell::Handed { from: who, what }),
+            // Whoever it was for may have gone home on the way.
+            Ask::Hand { to, what } => if to == self.me || self.mates.iter().any(|m| m.id == to) { self.tell_one(to, Tell::Handed { from: who, what }) } else {
+                self.tell_one(who, Tell::Back(what));
+                self.tell_one(who, Tell::Toast("THEY ARE GONE. YOU HAVE IT BACK.".into()));
+            },
+            Ask::Shove { car, vel } => self.shoved(car, vel),
             Ask::Seen { chunks, found } => { if found.as_ref().is_some_and(|k| who == self.me || !self.known.iter().any(|o| o.at == k.at)) { self.did_deed(super::pastime::Deed::Find, 1) } self.tell_others(who, Tell::Seen { chunks, found: found.into_iter().collect() }) }
             Ask::Spend { chest, heaps } => self.spend_from(chest, &heaps),
             Ask::Tell { words } => self.tell_others(who, Tell::Toast(words)),
@@ -1198,7 +1212,8 @@ impl Game {
             Tell::Chunk(c, k) => { self.places.changed.insert(c, k); }
             Tell::Drop(d) => self.drops.push(d),
             Tell::Gone(id) => self.drops.retain(|d| d.id != id),
-            Tell::Give(l) => self.got(l),
+            Tell::Give(l) => self.got(l, Came::Found),
+            Tell::Back(l) => self.got(l, Came::Back),
             Tell::Refund(heaps) => for h in heaps { self.hero.life.bag.put(h); },
             Tell::Quests(q, chapter) => (self.quests, self.chapter) = (q, chapter),
             Tell::Tale(n, beat) => self.tale(n, beat),
@@ -1254,7 +1269,7 @@ impl Game {
             Tell::Notes(n) => self.notes = n,
             Tell::Table(h) => self.table_says(h),
             Tell::Shown { by, what } => self.news.push(News::Shown { by, what }),
-            Tell::Handed { from, what } => { let name = self.name_of(from); self.got(what); self.toast(format!("{name} GAVE YOU {}", super::together::words_for(&what))); self.news.push(News::Handed { from, what }) }
+            Tell::Handed { from, what } => { let name = self.name_of(from); self.got(what, Came::Back); self.toast(format!("{name} GAVE YOU {}", super::together::words_for(&what))); self.news.push(News::Handed { from, what }) }
             Tell::Seen { chunks, found } => { self.seen.extend(chunks); for f in found { if !self.known.iter().any(|k| k.at == f.at) { self.known.push(f) } } }
             Tell::Say { who, words } => {
                 let name = self.name_of(who);

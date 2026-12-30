@@ -199,8 +199,10 @@ impl Game {
         if let Some(w) = self.held_here() { self.toast(w); self.cue(Cue::Deny); return }
         let Some(m) = self.mates.iter().find(|m| m.id == who) else { return };
         let (at, car, name) = (m.at, m.pose.seat, m.name.clone());
-        // Straight into the car, if there is room in it.
-        if let Some((id, _)) = car && self.cars.iter().any(|c| c.id == id && c.seats[..c.kind.facts().seats.len()].iter().any(Option::is_none)) {
+        // Straight into the car, if there is room in it. One that is far off is not known here: then
+        // whoever keeps the world says whether there is.
+        let full = |id: u32| self.cars.iter().any(|c| c.id == id && c.seats[..c.kind.facts().seats.len()].iter().all(Option::is_some));
+        if let Some((id, _)) = car && !full(id) {
             self.move_to(at);
             self.ask(Ask::Sit { car: id, seat: 1 });
             return;
