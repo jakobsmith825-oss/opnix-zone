@@ -261,7 +261,7 @@ impl Desk {
                 let own = self.project.free_name(Shelf::Sprites, &model);
                 self.put(Shelf::Sprites, &own, &new);
                 self.show(Shelf::Sprites, &own);
-                self.say(&format!("{} IS A NEW SPRITE", own.to_uppercase()), false);
+                self.say(format!("{} IS A NEW SPRITE", own.to_uppercase()), false);
                 return;
             }
         }
