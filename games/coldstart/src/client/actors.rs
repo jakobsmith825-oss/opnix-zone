@@ -49,6 +49,8 @@ const PROP_EASES: f32 = 0.45;
 
 #[derive(Resource, Default)]
 pub struct Cast {
+    /// The world they are all in: what is remembered of one is of no use in another.
+    seed: Option<u64>,
     gaits: HashMap<u64, Gait>,
     bodies: HashMap<u64, Body>,
     spin: HashMap<u32, f32>,
@@ -381,6 +383,8 @@ pub fn act(time: Res<Time>, mut play: ResMut<Play>, eye: Res<Eye>, mut cast: Res
     let Play { game: Some(game), shines, film, .. } = &mut *play else { cast.gaits.clear(); return };
     let game: &Game = game;
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
+    let seed = Some(game.places.world.seed);
+    if cast.seed != seed { *cast = Cast { seed, bodies: std::mem::take(&mut cast.bodies), ..Cast::default() } }
     let (cast, easel, meshes) = (&mut *cast, &mut *easel, &mut *meshes);
     shines.clear();
     cast.flinch.retain(|_, f| { f.1 *= (-11.0 * dt).exp(); f.1 > 0.01 });

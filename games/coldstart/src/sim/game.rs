@@ -4,7 +4,7 @@
 
 use super::{
     bag::Item,
-    body::{Hero, Input, Life, xz},
+    body::{Hero, Input, Life, TALL, WIDE, xz},
     car::Car,
     director::{Director, Event},
     foe::{Foe, Side},
@@ -558,6 +558,9 @@ pub struct Game {
     pub known: Vec<Known>,
 }
 
+/// Where everybody begins, looking north at the great fire, and where they wake when there is no bed for them.
+const BY_THE_FIRE: Vec3 = Vec3::new(32.0, 0.1, 39.0);
+
 impl Game {
     /// A world as it is before anybody has done anything.
     pub fn new(seed: u64, life: Life) -> Self {
@@ -573,12 +576,18 @@ impl Game {
         };
         let bed = g.bed();
         g.move_to(bed);
+        g.face_the_room();
         g.news.clear();
         if g.quests.is_empty() && g.chapter == 0 {
+            // The first thing anybody sees is the fire and who sits round it, not a bedroom wall.
+            g.move_to(BY_THE_FIRE);
+            g.hero.yaw = 0.0;
+            g.news.clear();
             g.begin_story();
         }
         for (name, kind, level) in save.friends {
-            g.befriend(name, kind, level, bed + Vec3::X);
+            let beside = g.places.free_near(g.hero.at + Vec3::X, super::body::WIDE, super::body::TALL, 3.0).unwrap_or(bed);
+            g.befriend(name, kind, level, beside);
         }
         g
     }
@@ -685,7 +694,21 @@ impl Game {
             return c + Vec3::Y * 0.6;
         }
         let home = self.places.chunk(IVec2::ZERO);
-        home.stations.iter().find(|s| s.0 == super::chunk::Station::Bed).map_or(Vec3::new(32.0, 0.5, 48.0), |s| s.1 + Vec3::new(0.9, 0.0, 0.0))
+        // The first bed there is room beside, with a way out of the room it is in.
+        home.stations.iter().filter(|s| s.0 == super::chunk::Station::Bed).filter_map(|s| {
+            let low = s.1 - Vec3::Y * 0.5;
+            self.places.free_near(low, WIDE, TALL, 3.0).filter(|p| self.places.way_out(*p, WIDE, TALL))
+        }).next().unwrap_or(BY_THE_FIRE)
+    }
+
+    /// Turns the hero to where there is most room, and not to a wall.
+    pub fn face_the_room(&mut self) {
+        const WAYS: u8 = 16;
+        const FAR: f32 = 12.0;
+        let eye = self.hero.eye();
+        let room = |yaw: f32| self.places.ray(eye, super::body::look(yaw, 0.0), FAR).map_or(FAR, |s| s.far);
+        let best = (0..WAYS).map(|n| f32::from(n) * std::f32::consts::TAU / f32::from(WAYS)).max_by(|a, b| room(*a).total_cmp(&room(*b)));
+        if let Some(yaw) = best { (self.hero.yaw, self.hero.pitch) = (yaw, 0.0) }
     }
 
     /// Makes the land round a place, now.

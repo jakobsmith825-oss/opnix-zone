@@ -314,6 +314,8 @@ fn city_lot(world: &World, c: &mut Chunk, rng: &mut Rng, min: Vec2, max: Vec2, f
             let at = Vec3::new(max.x - 1.4, 0.0, max.y - 1.0);
             c.holds.push(Hold { at: w + at + Vec3::Y, kind: Holds::Bin, locked: false, least: Rare::Plain });
             c.put(0, &BlockModel::new().cube(Paint::Teal, [0.0, 0.6, 0.0], [1.6, 1.2, 0.9]).cube(Paint::Dark, [0.0, 1.24, -0.05], [1.64, 0.08, 0.95]), at, 0.0);
+            let (mid, half) = (c.corner() + at, Vec3::new(0.8, 0.0, 0.45));
+            c.solid(mid - half, mid + half + Vec3::Y * 1.28, 0);
         }
     }
 }

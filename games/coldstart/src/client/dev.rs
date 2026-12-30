@@ -27,9 +27,9 @@ fn veteran() -> Life {
 }
 
 #[derive(Default)]
-pub struct Script { frames: u32, done: bool }
+pub struct Script { frames: u32, typed: u32, done: bool }
 
-pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>) {
+pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mut s: Local<Script>, warmup: Res<oz_engine::warmup::Warmup>) {
     let Ok(scene) = std::env::var("COLDSTART_SHOW") else { return };
     let mut parts = scene.split(':');
     let name = parts.next().unwrap_or_default().to_string();
@@ -38,11 +38,11 @@ pub fn drive(time: Res<Time>, mut d: ResMut<Devices>, mut play: ResMut<Play>, mu
     s.frames += 1;
     if s.frames < 3 { return }
     let _ = &time;
-    if s.done { hold(&name, &mut play); types(&mut d, s.frames); return }
+    if s.done { hold(&name, &mut play); if s.typed > 0 || warmup.is_done() { s.typed += 1; types(&mut d, s.typed) } return }
     s.done = true;
     let life = veteran();
     match &*name {
-        "title" => return,
+        "title" => { s.done = true; return }
         "lives" => { play.desk.lives[0] = Some(super::new_kept(&life)); play.desk.front = Front::Lives { join: false }; return }
         "new" => { play.desk.front = Front::New { slot: 0, join: false }; return }
         "join" => { play.desk.lives[0] = Some(super::new_kept(&life)); play.desk.front = Front::Join { slot: 0 }; play.desk.code = "K7Q4".into(); return }
@@ -239,19 +239,28 @@ fn loot_of(seed: u64) -> Vec<Item> {
 /// Frames between one press and the next of `COLDSTART_KEYS`, and before the first of them.
 const KEY_FRAMES: u32 = 4;
 const FIRST_KEY: u32 = 14;
+/// How far the mouse goes in a frame of looking round, in counts.
+const LOOKS: f32 = 14.0;
 
-/// Goes through pages as a hand would: `COLDSTART_KEYS=DOWN,PAD_SOUTH,RIGHT` and so on. Ways are the cross of
-/// a pad, all else is what it is called in the settings file.
+/// Plays as a hand would: `COLDSTART_KEYS=DOWN,PAD_SOUTH,W*90,LOOK*40,WAIT*30`. Ways are the cross of a pad, all
+/// else is what it is called in the settings file; the number says for how many frames. `LOOK` turns to the
+/// right, `BACK` to the left. With `COLDSTART_SHOW=title` it begins where everybody does.
 fn types(d: &mut Devices, frame: u32) {
     let Ok(keys) = std::env::var("COLDSTART_KEYS") else { return };
-    let Some(n) = frame.checked_sub(FIRST_KEY) else { return };
+    let Some(mut n) = frame.checked_sub(FIRST_KEY) else { return };
     if keys.contains("PAD") { d.device = oz_input::hands::Device::Pad }
-    let Some(word) = keys.split(',').nth((n / KEY_FRAMES) as usize) else { return };
-    use oz_input::hands::Direction::*;
-    let way = match word { "UP" => Some(Up), "DOWN" => Some(Down), "LEFT" => Some(Left), "RIGHT" => Some(Right), _ => None };
-    if way.is_some() { if n % KEY_FRAMES == 0 { d.nav.step = way } return }
-    let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return };
-    if n % KEY_FRAMES == 0 { d.press(bind) } else { d.release(bind) }
+    for word in keys.split(',') {
+        let (word, long) = word.split_once('*').map_or((word, KEY_FRAMES), |(w, n)| (w, n.parse().unwrap_or(KEY_FRAMES)));
+        // The last frame of each is for letting go.
+        if n >= long { n -= long; continue }
+        use oz_input::hands::Direction::*;
+        let way = match word { "UP" => Some(Up), "DOWN" => Some(Down), "LEFT" => Some(Left), "RIGHT" => Some(Right), _ => None };
+        if way.is_some() { if n == 0 { d.nav.step = way } return }
+        match word { "WAIT" => return, "LOOK" => { d.mouse.x += LOOKS; return } "BACK" => { d.mouse.x -= LOOKS; return } _ => {} }
+        let Some(bind) = oz_input::hands::Bind::parse(word) else { warn!("No such button: {word}"); return };
+        if n + 1 < long { d.press(bind) } else { d.release(bind) }
+        return;
+    }
 }
 
 /// What has to stay as it is until the picture is taken.

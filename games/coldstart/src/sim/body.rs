@@ -4,7 +4,7 @@ use super::{
     bag::{Bag, CARRY, Item},
     car::Car,
     game::{Ask, Game, News, STEP},
-    places::STEP as UP,
+    places::{FEET, STEP as UP},
 };
 use crate::data::{
     blades::{Blade, BladeKind, BladeSeed},
@@ -30,6 +30,10 @@ const EYE_LOW: f32 = 1.05;
 pub const TALL: f32 = 1.78;
 const TALL_LOW: f32 = 1.2;
 pub const WIDE: f32 = 0.3;
+/// Half of how wide somebody is who stands about.
+const SOMEBODY: f32 = 0.25;
+/// Metres somebody is put to the side at most when there is no room where they are.
+const MOVES_ASIDE: f32 = 3.0;
 /// How long a press is remembered.
 pub const REMEMBER: f32 = 0.22;
 /// A dodge, from HUSH: how long, how much of it nothing can touch, how fast it sets off and slows.
@@ -476,6 +480,12 @@ impl Game {
     }
 
     fn walk(&mut self, input: &Input, dt: f32) {
+        // A door that shut on somebody, a crate put down where they stood, the edge of a ledge they slid
+        // off: whoever is inside something is let out of it.
+        let (at, tall) = (self.hero.at, self.hero.tall());
+        // Kerbs and steps are none of that: the feet go up those by themselves.
+        if self.places.blocked(at + Vec3::Y * UP, WIDE, tall - UP).is_some()
+            && let Some(p) = self.places.free_near(at, WIDE, tall, MOVES_ASIDE) { self.hero.at = p }
         let laden = self.hero.laden();
         let h = &mut self.hero;
         let ahead = flat(h.yaw);
@@ -549,7 +559,7 @@ impl Game {
         }
         h.vel.y -= GRAVITY * if h.floats > 0.0 { FLOATS } else { 1.0 } * dt;
         at.y += h.vel.y * dt;
-        let floor = self.places.support(Vec3::new(at.x, was.y.max(at.y), at.z), WIDE * 0.8, if h.on_ground { UP } else { 0.05 }).max(carried.map_or(f32::MIN, |c| c.0));
+        let floor = self.places.support(Vec3::new(at.x, was.y.max(at.y), at.z), WIDE * FEET, if h.on_ground { UP } else { 0.05 }).max(carried.map_or(f32::MIN, |c| c.0));
         if h.on_ground && h.vel.y <= 0.0 && at.y > floor && at.y - floor < 0.5 {
             // Down steps and slopes the feet stay on the ground.
             at.y = floor;
@@ -778,6 +788,7 @@ impl Game {
         self.hero.life.warmth = 80.0;
         let bed = self.bed();
         self.move_to(bed);
+        self.face_the_room();
         self.get_up(0.7);
         self.news.push(News::Died);
     }
@@ -791,6 +802,8 @@ impl Game {
         h.vel = Vec3::ZERO;
         let y = self.places.support(at + Vec3::Y * 0.6, WIDE, 0.8);
         self.hero.at.y = y;
+        // Beds, benches and walls stand differently in every world: where there is no room, beside it.
+        if let Some(p) = self.places.free_near(self.hero.at, WIDE, TALL, MOVES_ASIDE) { self.hero.at = p }
         self.hero.on_ground = true;
         self.news.push(News::Moved);
     }
@@ -799,6 +812,15 @@ impl Game {
     fn push_out(&mut self, at: &mut Vec3, tall: f32) -> Option<(f32, f32)> {
         for c in &self.cars {
             push_from(c, at, tall);
+        }
+        // Whoever lives here is walked round, not through. A wall behind one counts for more.
+        let here = super::world::chunk_of(*at);
+        for p in self.places.made.get(&here).into_iter().flat_map(|k| &k.people) {
+            let (off, room) = (Vec2::new(at.x - p.at.x, at.z - p.at.z), WIDE + SOMEBODY);
+            if off.length() >= room || (at.y - p.at.y).abs() > TALL { continue }
+            let to = off.try_normalize().unwrap_or(Vec2::X) * room;
+            let to = Vec3::new(p.at.x + to.x, at.y, p.at.z + to.y);
+            if self.places.blocked(to, WIDE, tall).is_none() { *at = to }
         }
         use super::world::train;
         let mut on = None;

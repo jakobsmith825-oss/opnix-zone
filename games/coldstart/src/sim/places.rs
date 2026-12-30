@@ -10,7 +10,7 @@ use super::{
 use crate::data::{recipes::Works, stuff::Heap};
 use glam::{IVec2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, HashMap}, sync::Arc};
+use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, sync::Arc};
 
 /// The most boards that fit over one opening.
 pub const BOARDS: u8 = 3;
@@ -129,6 +129,8 @@ pub struct Places {
     pub changed: HashMap<IVec2, Changed>,
 }
 
+/// How much of a body's width its feet have: what is under them holds it.
+pub const FEET: f32 = 0.8;
 /// How far up one steps without jumping.
 pub const STEP: f32 = 0.46;
 
@@ -211,6 +213,63 @@ impl Places {
             }
         });
         hit
+    }
+
+    /// Whether a body gets so far from a place on foot, looking at no more than so many spots half a stride apart.
+    pub fn gets_away(&self, from: Vec3, wide: f32, tall: f32, far: f32, most: usize) -> bool {
+        const STRIDE: f32 = 0.4;
+        const DROP: f32 = 1.2;
+        let spot = |p: Vec3| ((p.x / STRIDE).round() as i32, (p.y / STRIDE).round() as i32, (p.z / STRIDE).round() as i32);
+        let (mut seen, mut left) = (HashSet::from([spot(from)]), VecDeque::from([from]));
+        while let Some(p) = left.pop_front() {
+            if Vec2::new(p.x - from.x, p.z - from.z).length() >= far { return true }
+            if seen.len() > most { return false }
+            for by in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+                let (mut q, hit) = self.walk(p, by * STRIDE, wide, tall, STEP);
+                if hit.is_some() { continue }
+                q.y = self.support(q, wide, STEP);
+                if p.y - q.y < DROP && seen.insert(spot(q)) { left.push_back(q) }
+            }
+        }
+        false
+    }
+
+    /// Whether somebody who wakes up there can get out of the house and away from it, once its doors are open.
+    pub fn way_out(&self, from: Vec3, wide: f32, tall: f32) -> bool {
+        /// Further than any house at home is long, and more spots than one of them has.
+        const OUT: f32 = 18.0;
+        const SPOTS: usize = 20_000;
+        let c = chunk_of(from);
+        let mut open = Self { world: self.world, made: self.made.clone(), changed: self.changed.get(&c).map(|k| (c, k.clone())).into_iter().collect() };
+        let many = self.made.get(&c).map_or(0, |k| k.gates.len()) as u16;
+        let changed = open.changed.entry(c).or_default();
+        for n in 0..many { changed.gates.insert(n, Shut { open: true, broken: true, boards: 0, health: 0.0 }); }
+        open.gets_away(from, wide, tall, OUT, SPOTS)
+    }
+
+    /// The nearest place to `at` where a body has room to stand, and can leave again, no further off than `far`.
+    /// Never through a wall, if there is another.
+    pub fn free_near(&self, at: Vec3, wide: f32, tall: f32, far: f32) -> Option<Vec3> {
+        const WAYS: u16 = 16;
+        const RING: f32 = 0.08;
+        /// How much higher or lower one may be put, and how far one has to get from there.
+        const RISE: f32 = 0.7;
+        const AWAY: f32 = 1.4;
+        let head = Vec3::Y * 1.4;
+        let mut second = None;
+        for ring in 0..=(far / RING).ceil() as u16 {
+            for way in 0..if ring == 0 { 1 } else { WAYS } {
+                let (s, k) = (f32::from(way) * std::f32::consts::TAU / f32::from(WAYS)).sin_cos();
+                let p = at + Vec3::new(s, 0.0, k) * f32::from(ring) * RING;
+                let p = Vec3::new(p.x, self.support(p, wide, STEP), p.z);
+                // On an edge one only hangs by the hip, and slides off it into the wall again.
+                let holds = self.support(p, wide * FEET, STEP) > p.y - 0.02;
+                if !holds || (p.y - at.y).abs() > RISE || self.blocked(p, wide, tall).is_some() || !self.gets_away(p, wide, tall, AWAY, 80) { continue }
+                if ring == 0 || self.sees(at + head, p + head) { return Some(p) }
+                second = second.or(Some(p));
+            }
+        }
+        second
     }
 
     /// Moves a body along the ground, up steps and along walls. Returns where it is, and what
@@ -332,7 +391,7 @@ fn slab(from: Vec3, inv: Vec3, min: Vec3, max: Vec3) -> Option<(f32, Vec3)> {
 mod tests {
     use super::*;
     use crate::sim::{build::Sort, chunk::Station, world::Land};
-    use std::collections::{HashSet, VecDeque};
+
 
     const WIDE: f32 = 0.3;
     const TALL: f32 = 1.75;

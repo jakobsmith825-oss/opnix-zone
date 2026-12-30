@@ -129,7 +129,9 @@ const GOOD_MOMENT: (f32, f32) = (0.10, 0.35);
 /// Metres from which something that comes apart is felt.
 const FELT_FROM: f32 = 14.0;
 
+/// A world nobody has seen, or for testing the one that `COLDSTART_SEED` says.
 pub(crate) fn fresh_seed() -> u64 {
+    if let Some(seed) = std::env::var("COLDSTART_SEED").ok().and_then(|s| s.parse().ok()) { return seed }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |t| t.as_nanos() as u64)
 }
 pub(crate) fn new_kept(life: &Life) -> Kept {

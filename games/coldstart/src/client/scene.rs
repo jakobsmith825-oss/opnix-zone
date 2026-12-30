@@ -31,6 +31,8 @@ pub struct Painted {
 /// Everything about the land that is on the screen.
 #[derive(Resource, Default)]
 pub struct Stage {
+    /// Whose land it is. There is another world behind the title, and each life has its own.
+    seed: Option<u64>,
     shown: HashMap<IVec2, Entity>,
     making: HashMap<IVec2, Task<Painted>>,
     /// What is a light itself.
@@ -83,6 +85,9 @@ pub fn build(mut commands: Commands, mut play: ResMut<Play>, eye: Res<Eye>, wort
         }
         return;
     };
+    // The land of one world is never left standing in another: it would be walked through.
+    let seed = game.places.world.seed;
+    if stage.seed.replace(seed) != Some(seed) { stage.clear(&mut commands) }
     let far = DRAWS[worth.level.min(2)];
     let off = |c: &IVec2| {
         let lo = c.as_vec2() * CHUNK;
