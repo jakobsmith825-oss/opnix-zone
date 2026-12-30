@@ -86,11 +86,25 @@ const EASY: f32 = 3.7e6;
 const LEAST: f32 = 0.52e6;
 /// Nor less than this share of the window, each way.
 const LEAST_SHARE: f32 = 0.6;
+/// A step smaller than this many times is not worth taking: nobody could measure whether it helped.
+const WORTH_A_STEP: f32 = 1.08;
 /// Frames a second nobody needs more of, and those everybody should have.
 const MOST_WANTED: f32 = 90.0;
 const LEAST_WANTED: f32 = 50.0;
 /// Seconds of frames looked at before deciding anything.
 const LOOK: f32 = 1.0;
+/// But no fewer frames than this: on a slow machine a second is only two or three, and says little.
+const LOOK_FRAMES: u32 = 4;
+/// After a change this many seconds and frames do not count: it is slow itself, and frames asked for
+/// before it are still on their way.
+const SETTLE: f32 = 0.4;
+const SETTLE_FRAMES: u32 = 4;
+/// A single frame that took longer than this many seconds is a hitch and says nothing about pixels.
+/// Two and more in a row are how quick the machine is.
+const HITCH: f32 = 0.25;
+/// Seconds until fewer pixels are tried again after they did not help: the first time, and at most.
+const FIRST_DOUBT: f32 = 3.0;
+const LAST_DOUBT: f32 = 90.0;
 
 /// The share of the wanted resolution the world is drawn at, each way.
 #[derive(Resource, Debug, Clone)]
@@ -98,21 +112,27 @@ pub struct Pace {
     pub share: f32,
     clock: f32,
     frames: u32,
+    /// The last frame was one of those longer than [`HITCH`].
+    stalled: bool,
     /// Seconds before frames count again (a change of size is itself a slow frame).
     settle: f32,
+    settle_frames: u32,
     /// What was changed last, to see whether it helped: the share and the frame time before.
     trial: Option<(f32, f32)>,
     /// Seconds until trying more pixels, or fewer, again; and how long a failure bars it.
     up: f32,
     down: f32,
     patience: f32,
+    /// How long it bars fewer pixels when those did not help. Short at first: a level that has only
+    /// just appeared is slower than the loading before it, whatever is done.
+    doubt: f32,
     /// Pixels wanted, to start afresh when the window or a setting changes.
     size: f32,
 }
 
 impl Default for Pace {
     fn default() -> Self {
-        Self { share: 1.0, clock: 0.0, frames: 0, settle: 2.0, trial: None, up: 8.0, down: 0.0, patience: 15.0, size: 0.0 }
+        Self { share: 1.0, clock: 0.0, frames: 0, stalled: false, settle: 2.0, settle_frames: 0, trial: None, up: 8.0, down: 0.0, patience: 15.0, doubt: FIRST_DOUBT, size: 0.0 }
     }
 }
 
@@ -131,12 +151,17 @@ impl Pace {
     /// Nothing worth measuring is drawn just now: a pause, or another window in front.
     pub fn rest(&mut self) {
         self.settle = self.settle.max(0.5);
+        self.stalled = false;
     }
 
     fn change(&mut self, share: f32, frame: f32) {
         self.trial = Some((self.share, frame));
         self.share = share;
-        self.settle = 0.4;
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        (self.settle, self.settle_frames) = (SETTLE, SETTLE_FRAMES);
     }
 
     /// One frame that took `dt` seconds, when `goal` seconds would do.
@@ -144,13 +169,16 @@ impl Pace {
         self.up -= dt;
         self.down -= dt;
         self.settle -= dt;
-        // (A hitch says nothing about pixels.)
-        if self.settle > 0.0 || dt > 0.25 {
+        let hitch = dt > HITCH && !self.stalled;
+        self.stalled = dt > HITCH;
+        let settled = self.settle <= 0.0 && self.settle_frames == 0;
+        self.settle_frames = self.settle_frames.saturating_sub(1);
+        if !settled || hitch {
             return;
         }
         self.clock += dt;
         self.frames += 1;
-        if self.clock < LOOK {
+        if self.clock < LOOK || self.frames < LOOK_FRAMES {
             return;
         }
         let frame = self.clock / self.frames as f32;
@@ -160,7 +188,7 @@ impl Pace {
             if share < self.share && slow {
                 // More was too much: back, and longer until the next try.
                 self.share = share;
-                self.settle = 0.4;
+                self.settle();
                 self.up = self.patience;
                 self.patience = (self.patience * 2.0).min(240.0);
                 return;
@@ -168,15 +196,17 @@ impl Pace {
             if share > self.share && frame > before * 0.95 {
                 // Fewer pixels changed nothing: they are not what takes the time.
                 self.share = share;
-                self.settle = 0.4;
-                self.down = 45.0;
+                self.settle();
+                self.down = self.doubt;
+                self.doubt = (self.doubt * 2.5).min(LAST_DOUBT);
                 return;
             }
         }
-        if slow && self.down <= 0.0 && self.share > self.floor() + 0.01 {
+        if slow && self.down <= 0.0 && self.share > self.floor() * WORTH_A_STEP {
             // As far as it takes, if time goes with the pixels, but never a leap.
             let wanted = (goal / frame).sqrt().clamp(0.78, 0.92);
-            self.change((self.share * wanted).max(self.floor()), frame);
+            let next = self.share * wanted;
+            self.change(if next < self.floor() * WORTH_A_STEP { self.floor() } else { next }, frame);
             self.up = self.up.max(12.0);
         } else if !slow && self.up <= 0.0 && self.share < 1.0 {
             self.change((self.share * 1.09).min(1.0), frame);
@@ -245,6 +275,31 @@ mod tests {
         // And does not keep fiddling: a few tries for more in the minutes after.
         let (_, changes) = play(&mut pace, 3.0, 4.6, 300.0);
         assert!(changes <= 14, "{changes} changes in five minutes");
+    }
+
+    #[test]
+    fn the_slowest_machines_are_helped_too_and_a_hitch_is_not_slowness() {
+        let mut pace = Pace::default();
+        pace.fit(1280.0 * 720.0);
+        play(&mut pace, 30.0, 600.0, 15.0);
+        assert!(pace.share < 0.8, "still at {}", pace.share);
+        assert_eq!(play(&mut pace, 30.0, 600.0, 60.0).1, 0, "and leaves it there");
+        let mut pace = Pace::default();
+        pace.fit(1920.0 * 1080.0);
+        for _ in 0..20 {
+            play(&mut pace, 4.0, 2.0, 2.0);
+            pace.frame(1.5, 1.0 / 60.0);
+        }
+        assert_eq!(pace.share, 1.0);
+    }
+
+    #[test]
+    fn a_quick_loading_screen_does_not_fool_it_for_long() {
+        let mut pace = Pace::default();
+        pace.fit(1280.0 * 720.0);
+        play(&mut pace, 80.0, 0.0, 3.1);
+        play(&mut pace, 40.0, 300.0, 15.0);
+        assert!(pace.share < 0.8, "still at {}", pace.share);
     }
 
     #[test]

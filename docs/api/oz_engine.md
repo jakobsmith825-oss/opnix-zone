@@ -1017,6 +1017,13 @@ pub struct Share {
 How large the world is drawn, each way, against the window.
 
 ```rust
+pub struct Pixels(pub UVec2);
+```
+
+How many pixels the world has just now, each way. For games that share it out among several
+cameras: a `Viewport` counts in these, not in the window's.
+
+```rust
 pub fn words(order: isize) -> impl Bundle
 ```
 
@@ -1026,6 +1033,7 @@ that is blended over theirs, so theirs may be smoothed and hers need not.)
 ```rust
 pub fn keep_pace(
     time: Res<Time<Real>>,
+    curtain: Option<Res<oz_shell::curtain::Curtain>>,
     share: Res<Share>,
     windows: Query<&Window, With<PrimaryWindow>>,
     monitors: Query<&Monitor>,
@@ -1034,7 +1042,8 @@ pub fn keep_pace(
 ```
 
 Watches the frames, and draws fewer pixels while there is no time for all of them. A game runs
-this only while it is being played: a loading level says nothing about pixels.
+this only while it is being played: a loading level says nothing about pixels. (Behind the
+curtain it waits by itself.)
 
 ```rust
 pub struct SmallPlugin;

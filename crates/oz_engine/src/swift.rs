@@ -105,8 +105,14 @@ mod tests {
 
     /// Cargo knows where it put it.
     fn pbr_functions() -> std::path::PathBuf {
-        let told = std::process::Command::new(env!("CARGO")).args(["metadata", "--format-version", "1", "--offline"]).output().expect("cargo");
-        let told = String::from_utf8_lossy(&told.stdout);
+        let ask = |words: &[&str]| {
+            let told = std::process::Command::new(env!("CARGO")).args(words).output().expect("cargo");
+            String::from_utf8_lossy(&told.stdout).into_owned()
+        };
+        // (Only for this kind of computer: what others need may never have been downloaded.)
+        let about = ask(&["-vV"]);
+        let host = about.lines().find_map(|line| line.strip_prefix("host: ")).expect("cargo says where it runs");
+        let told = ask(&["metadata", "--format-version", "1", "--offline", "--filter-platform", host]);
         let end = told.split("\"manifest_path\":\"").filter_map(|s| s.split('"').next()).find(|p| p.contains("bevy_pbr-")).expect("bevy_pbr");
         std::path::Path::new(end).with_file_name("src").join("render/pbr_functions.wesl")
     }

@@ -5,7 +5,8 @@ measurements saves the next one a day. The parts themselves are described in
 [ARCHITECTURE.md](ARCHITECTURE.md), "Drawing smoothly".
 
 The aim: **everything on, on a weak computer.** The best settings are the usual ones. When a machine
-cannot keep up it draws fewer pixels by itself (KEEP IT SMOOTH), and nothing else changes.
+cannot keep up it draws fewer pixels by itself (KEEP IT SMOOTH), and nothing else changes. That is
+worth another 15 to 25 % at 1280 x 720; larger windows have more pixels to give up.
 
 ## Measuring
 
@@ -52,16 +53,17 @@ graphics card, before and after the first round of this:
 
 | | before | after | what did it |
 |---|---|---|---|
-| Shelf | 1190 | 550 | lamp shadows take turns, FXAA for MSAA |
-| Slipstone | 850 | 540 | FXAA for MSAA, depth first, swift light |
-| Reflex | 970 | 610 | the same |
-| Ledge | 1810 | 640 | the same |
-| Starbreak | 1200 | 460 | the same |
+| Shelf | 1190 | 540 | lamp shadows take turns, FXAA for MSAA |
+| Slipstone, a race | 810 | 480 | FXAA for MSAA, depth first, swift light |
+| Reflex | 970 | 600 | the same |
+| Ledge | 1810 | 630 | the same |
+| Starbreak | 1200 | 450 | the same |
 | Nightpatch, GOOD (the usual) | 2470 | 1050 | the same, and lamp shadows take turns |
-| Nightpatch, EVERYTHING | 2470 | 2110 | keeps MSAA until the machine falls behind |
-| Gapworks | 1500 | 1090 | plainer blur and occlusion that look the same, three cascades for four |
-| Iron Town, horde | 910 | 770 | swift light, plainer occlusion, smaller bloom |
-| Hush | 220 | 230 | nothing changed: it was made for this |
+| Nightpatch, EVERYTHING | 2470 | 2140 | keeps MSAA until the machine falls behind |
+| Gapworks | 1500 | 1070 | plainer blur and occlusion that look the same, three cascades for four |
+| Iron Town, horde | 910 | 760 | swift light, plainer occlusion, smaller bloom |
+| Iron Town, lobby | 720 | 570 | the same |
+| Hush | 220 | 220 | nothing changed: it was made for this |
 
 ## What was learned
 
@@ -97,6 +99,14 @@ part of it is there at any quality, so turning it off is still a saving.
 **A picture for the world and one for the words.** The small picture has the format windows have
 (`Bgra8UnormSrgb`), or every pipeline is made again when it first turns small, and the screen is
 black meanwhile. Changing MSAA, HDR or the shadow filter while playing does the same: choose moments.
+
+**Try the automatic part on something really slow.** For long `Pace` took every frame over a quarter
+of a second for a hitch, so the slowest machines of all were never helped. The software renderer is
+such a machine: start a game as a player would (no script, `vsync=false` in `shared.txt`,
+`OPNIX_PROFILE=3 RUST_LOG=warn,oz_engine=debug,oz_client::pace=debug`) and it says what it chooses. Under
+Xvfb no window has the focus, and then nothing is judged: `xdotool search --onlyvisible --name . windowfocus`.
+It also has to count frames, not only seconds, before it believes a change: at three frames a second
+the next ones were asked for before it. And a step has to be large enough to be measured.
 
 **Low settings must be cheaper.** Gapworks' LOW put MSAA on. Look at what each step really does.
 

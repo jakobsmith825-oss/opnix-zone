@@ -148,15 +148,20 @@ fn shrink(
 }
 
 /// Watches the frames, and draws fewer pixels while there is no time for all of them. A game runs
-/// this only while it is being played: a loading level says nothing about pixels.
-pub fn keep_pace(time: Res<Time<Real>>, share: Res<Share>, windows: Query<&Window, With<PrimaryWindow>>, monitors: Query<&Monitor>, mut pace: ResMut<Pace>) {
+/// this only while it is being played: a loading level says nothing about pixels. (Behind the
+/// curtain it waits by itself.)
+pub fn keep_pace(time: Res<Time<Real>>, curtain: Option<Res<oz_shell::curtain::Curtain>>, share: Res<Share>, windows: Query<&Window, With<PrimaryWindow>>, monitors: Query<&Monitor>, mut pace: ResMut<Pace>) {
     let Ok(window) = windows.single() else { return };
     if !share.auto {
         return;
     }
     pace.fit((window.physical_width() * window.physical_height()) as f32 * share.chosen * share.chosen);
-    if window.focused {
+    if window.focused && curtain.is_none_or(|c| c.open()) {
+        let was = pace.share;
         pace.frame(time.delta_secs(), crate::pace::goal(&monitors));
+        if pace.share != was {
+            debug!("the world is drawn at {:.0} % of the window each way", pace.share * share.chosen * 100.0);
+        }
     } else {
         pace.rest();
     }
