@@ -262,6 +262,14 @@ and look pitch in its `pitch` byte, so everyone sees what everyone is doing.
   background threads at startup and mixed by `oz_client::audio`.
 * **Sky** is a generated cubemap; day/night is a blend driven by `MatchState::daylight`.
 
+## HUSH guardian models
+
+`hush::client::beings::anatomy` builds six parts for each creature. Guardian
+equipment in `beings/regalia.rs` follows the part it joins. The grip and
+weapon share the held vertices used by the animator. The cuff belongs to
+the arm and overlaps the palm at the wrist. The game counts triangles on
+both lit and glowing surfaces before accepting a model in its body test.
+
 ## Drawing smoothly, at any size of screen
 
 These parts of `oz_engine` keep a game quick on a weak machine and on a very
